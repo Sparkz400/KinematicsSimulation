@@ -2201,6 +2201,21 @@ pub struct PlanLimits {
     /// largest over the motors); at least `SPEED_KEPT`.
     #[serde(default = "speed_kept")]
     pub speed_kept: f64,
+    /// Per motor (in the order of `Machine::motors`) what the keep-back at a place takes from the motor's loop and drive
+    /// (`LoopKeep`, `PlanLimits::kept_at`): with it the share kept back is that of the place's own pose (its drive
+    /// trains, rigid inertias and jerks) and `speed_kept` is the least of them. No entry: `speed_kept` everywhere.
+    #[serde(default)]
+    pub loops: Vec<LoopKeep>,
+}
+
+/// What `speed_kept_of` takes of one motor's loop and drive: the loop's integral gain (N m per rad), the share of the
+/// torque J a its precontrol gives, the drive's peak torque (N m) and the top speed (rad/s) the share is taken over.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct LoopKeep {
+    pub ki: f64,
+    pub torque_ff: f64,
+    pub peak_torque: f64,
+    pub max_speed: f64,
 }
 
 fn one() -> f64 {
@@ -2256,7 +2271,42 @@ impl PlanLimits {
             margin: 1.0,
             hermite: false,
             speed_kept: SPEED_KEPT,
+            loops: Vec::new(),
         }
+    }
+
+    /// The share of every speed rating kept back at the tool pose `pose`, `speed_kept_of` of each motor with the train,
+    /// the rigid inertia and the jerk it has there (the most over the motors, at least `SPEED_KEPT`); `speed_kept`
+    /// where no `loops` are given.
+    pub fn kept_at(&self, machine: &dyn Machine, pose: &[f64]) -> f64 {
+        self.kept_at_reserve(machine, pose, self.reserve)
+    }
+
+    /// `kept_at` with the torque reserve `reserve` the motors' acceleration comes from (`reserve` of these limits, which
+    /// the plan holds times the margin).
+    fn kept_at_reserve(&self, machine: &dyn Machine, pose: &[f64], reserve: f64) -> f64 {
+        if self.loops.is_empty() {
+            return self.speed_kept;
+        }
+        let trains = machine.trains(pose);
+        let jerks = crate::control::motor_jerks(machine, pose);
+        crate::control::rigid_inertias(machine, pose)
+            .iter()
+            .zip(&self.loops)
+            .enumerate()
+            .filter(|(_, (inertia, _))| **inertia > 0.0)
+            .map(|(k, (&inertia, p))| {
+                let acc = reserve * p.peak_torque / inertia;
+                let train = trains.get(k).copied().flatten().map_or(0.0, |t| train_speed(t, jerks[k], acc));
+                speed_kept_of(p.ki, inertia, p.torque_ff, acc, p.max_speed, train)
+            })
+            .fold(SPEED_KEPT, f64::max)
+    }
+
+    /// The share the motors' curves are built with: where each place keeps back its own share (`kept_at`) the least
+    /// there is, which each place's speed ceiling then lowers (`Place::scale`).
+    fn curve_kept(&self) -> f64 {
+        if self.loops.is_empty() { self.speed_kept } else { SPEED_KEPT }
     }
 
     /// These limits with the margin taken into the reserves: the torque share and the share of the belt's room.
@@ -2270,6 +2320,11 @@ impl PlanLimits {
     /// Each motor's drive as the plan holds it: its maximum current no more than the drive's rating, and its maximum
     /// speed no more than the gearbox's input speed rating, times the margin, less `speed_kept`.
     fn rated(&self, drives: &[&DriveParams]) -> Vec<DriveParams> {
+        self.rated_keeping(drives, self.speed_kept)
+    }
+
+    /// `rated` with the share `kept` kept back of the speed ratings.
+    fn rated_keeping(&self, drives: &[&DriveParams], kept: f64) -> Vec<DriveParams> {
         drives
             .iter()
             .enumerate()
@@ -2277,7 +2332,7 @@ impl PlanLimits {
                 let [current, speed, _] = self.ratings.get(m).copied().unwrap_or([f64::INFINITY; 3]);
                 let mut drive = (*drive).clone();
                 drive.drive_max_current = drive.drive_max_current.min(current);
-                drive.max_speed = drive.max_speed.min(speed) * self.margin * (1.0 - self.speed_kept);
+                drive.max_speed = drive.max_speed.min(speed) * self.margin * (1.0 - kept);
                 drive
             })
             .collect()
@@ -2416,10 +2471,12 @@ pub fn plan_time_optimal(
     tolerance: impl Into<Tolerance>,
     slack: f64,
 ) -> Result<Vec<(f64, Vec<f64>)>, CommandError> {
-    let (rated, limits) = (limits.rated(drives), &limits.with_margin());
+    let (rated, wide) = (limits.rated(drives), limits.rated_keeping(drives, limits.curve_kept()));
+    let (limits, wide) = (&limits.with_margin(), wide.iter().collect::<Vec<&DriveParams>>());
     let drives: Vec<&DriveParams> = rated.iter().collect();
     let ((geo, _), _) = time_optimal_geometry(machine, &drives, limits, start, pieces, tolerance, slack)?;
-    let curves: Arc<[MotorCurve]> = drives
+    // The curves reach as far as the least share kept back goes; each place's speed ceiling lowers them (`Place::scale`).
+    let curves: Arc<[MotorCurve]> = wide
         .iter()
         .enumerate()
         .map(|(m, drive)| MotorCurve::new(drive, limits.reserve, limits.braking(m), |w| limits.shaft_friction(m, w)))
@@ -2771,6 +2828,9 @@ struct Place {
     /// Per axis, 3 |p''| v |a| + |p'''| v^3 <= room as [3 |p''|, |p'''|, room]: the part of the axis jerk that speed and
     /// acceleration take on a curve. The rest of the jerk limit is for the ramps.
     bends: Vec<[f64; 3]>,
+    /// The share of the curves' top speed the motors may turn at here: the place's own share kept back for the loops'
+    /// following (`PlanLimits::kept_at`) against the one the curves are built with.
+    scale: f64,
     /// The highest speed at which the place holds every row and bend without acceleration.
     top: f64,
 }
@@ -2894,6 +2954,10 @@ impl Place {
     fn bounds(&self, i: usize, v: f64) -> (f64, f64) {
         match self.turn.get(i) {
             Some(turn) => {
+                // Beyond the place's own ceiling no room (the curve's own end is where its table ends).
+                if (turn * v).abs() > self.scale * self.curves[i].max_speed() * (1.0 - 1e-12) {
+                    return (f64::INFINITY, f64::NEG_INFINITY);
+                }
                 let (low, high) = self.curves[i].range(turn * v);
                 // The guides' friction takes its torque off the room on its side, at its most over the speeds up to v
                 // (from none at a standstill).
@@ -3156,6 +3220,9 @@ fn piece_limits(
     let checks = machine.rating_checks();
     let mut places = Vec::new();
     for [pose, d1, d2, d3] in &derivatives {
+        // The share of the speed ratings kept back here, and what the speed ceiling is of the curves' (`PlanLimits::kept_at`).
+        let kept = limits.kept_at_reserve(machine, pose, limits.reserve / limits.margin);
+        let scale = (1.0 - kept) / (1.0 - limits.curve_kept());
         let torques = |vel: &[f64], acc: &[f64]| {
             let mut out = vec![0.0; motors];
             machine.feedforward_torque_moving(pose, vel, acc, &mut out);
@@ -3301,7 +3368,7 @@ fn piece_limits(
                 } else if c != 0.0 {
                     reserve
                 } else {
-                    limits.margin * (1.0 - limits.speed_kept)
+                    limits.margin * (1.0 - kept)
                 };
                 let cubics = if plan && c != 0.0 {
                     let bent: f64 = (0..axes.len())
@@ -3333,7 +3400,8 @@ fn piece_limits(
         // of fixed bounds and the bends directly, then the motors' rows against their curves, which do not widen with
         // the speed, by halving.
         let turn: Vec<f64> = (0..motors).map(|m| (ahead[m] - behind[m]) / (2.0 * TURN_STEP)).collect();
-        let mut x = (0..motors).map(|m| (curves[m].max_speed() / turn[m].abs()).powi(2)).fold(f64::INFINITY, f64::min);
+        let mut x =
+            (0..motors).map(|m| (scale * curves[m].max_speed() / turn[m].abs()).powi(2)).fold(f64::INFINITY, f64::min);
         for [_, d, e, low, high] in rows[motors..].iter().filter(|r| r[1] != 0.0) {
             x = x.min(if *d > 0.0 { (high - e) / d } else { (e - low) / -d });
         }
@@ -3354,7 +3422,7 @@ fn piece_limits(
                 Friction::new(c * over, b * over, rises)
             })
             .collect();
-        let mut place = Place { rows, low, turn, curves: curves.clone(), guide, speed, bends, top: x.sqrt() };
+        let mut place = Place { rows, low, turn, curves: curves.clone(), guide, speed, bends, top: x.sqrt(), scale };
         // A motor that turns here and has to hold the tool against more than its curve less its friction leaves no room.
         if (0..motors).any(|m| place.turn[m] != 0.0 && !place.holds(m, 0.0)) {
             return Err(CommandError { key: "error-path-torque" });
@@ -5034,6 +5102,7 @@ line,0.3,0.13",
                 speed: Vec::new(),
                 bends: Vec::new(),
                 top: if k == 20 { 0.5 } else { 1.0 },
+                scale: 1.0,
             })
             .collect();
         let x = smoothed(&places, 0.01, jerk, 1.0);
@@ -5058,6 +5127,7 @@ line,0.3,0.13",
                 speed: Vec::new(),
                 bends: Vec::new(),
                 top: 4.0 - 2.0 * k as f64 / 40.0,
+                scale: 1.0,
             })
             .collect();
         let limits = piece_limits_of(places, 0.01, 20.0).unwrap();
@@ -5202,6 +5272,8 @@ line,0.3,0.13",
     struct Table {
         axes: [AxisInfo; 2],
         motors: [sim_core::MotorInfo; 2],
+        /// The load's frequency of the drive trains (Hz) at x < 0 and at x >= 0; 0: rigid.
+        train_hz: [f64; 2],
     }
 
     impl Machine for Table {
@@ -5243,12 +5315,42 @@ line,0.3,0.13",
         fn energy(&self, s: &[f64]) -> f64 {
             0.5 * (s[2] * s[2] + s[3] * s[3])
         }
+        fn trains(&self, pose: &[f64]) -> Vec<Option<sim_core::Train>> {
+            let hz = self.train_hz[(pose[0] >= 0.0) as usize];
+            vec![(hz > 0.0).then_some(sim_core::Train { hz, load_share: 0.5 }); 2]
+        }
         fn set_payload_attached(&mut self, _: bool) {}
         fn signal_infos(&self) -> Vec<sim_core::SignalInfo> {
             Vec::new()
         }
         fn base_signals(&self, _: &[f64], _: &[f64], _: &mut Vec<f64>) {}
         fn scene(&self, _: &[f64], _: &mut sim_core::Scene) {}
+    }
+
+    /// The share kept back of the speed ratings is the one of the place's own pose (`PlanLimits::kept_at`), not the
+    /// start's. On the `Table` the motors' inertia is J = 1e-4 kg m^2 (0.01 N m per m/s^2 over 100 rad per m, twice),
+    /// their peak torque 3.8 N m, so a = 3.8 / 1e-4 = 38000 rad/s^2; the loops' precontrol is full (the loop's own share
+    /// is the least, 0.01), the jerk limit far quicker than the trains' swing, so each adds the swing after a step of a:
+    /// s a / (w sqrt(1 - s)) with s = 0.5, w = 2 pi f, over the top speed 400 rad/s. A train of 30 Hz on the left and
+    /// 60 Hz on the right: 142.56 rad/s, 0.3564 and so 0.3664 kept back on the left; 71.28 rad/s, 0.1782 and 0.1882 on
+    /// the right (with the start pose's share, taken at x = 0.1 on the right, the left would keep 0.1882 back).
+    #[test]
+    fn the_share_kept_back_is_taken_at_the_place_not_the_start() {
+        let axis =
+            |id| AxisInfo { id, key: "", unit: "m", min: -1.0, max: 1.0, max_vel: 10.0, max_acc: 1e4, max_jerk: 1e12 };
+        let motor = |id| sim_core::MotorInfo { id, key: "" };
+        let table = Table { axes: [axis("x"), axis("y")], motors: [motor("a"), motor("b")], train_hz: [30.0, 60.0] };
+        let mut plan = PlanLimits::new(1.0, [0.0; 3]);
+        plan.loops = vec![LoopKeep { ki: 100.0, torque_ff: 1.0, peak_torque: 3.8, max_speed: 400.0 }; 2];
+        let by_hand = |hz: f64| {
+            let w = std::f64::consts::TAU * hz;
+            SPEED_KEPT + 0.5 * 38000.0 / (w * 0.5_f64.sqrt()) / 400.0
+        };
+        for (x, hz) in [(-0.1, 30.0), (0.1, 60.0)] {
+            let kept = plan.kept_at(&table, &[x, 0.0]);
+            assert!((kept / by_hand(hz) - 1.0).abs() < 1e-4, "x = {x}: {kept} against {} by hand", by_hand(hz));
+        }
+        assert!((by_hand(30.0) - 0.3664).abs() < 1e-4 && (by_hand(60.0) - 0.1882).abs() < 1e-4);
     }
 
     /// The transition curves are sized with the motors' torque at the speed the piece runs at (`motor_limits`). On the
@@ -5262,7 +5364,7 @@ line,0.3,0.13",
         let axis =
             |id| AxisInfo { id, key: "", unit: "m", min: -1.0, max: 1.0, max_vel: 10.0, max_acc: 1e4, max_jerk: 1e12 };
         let motor = |id| sim_core::MotorInfo { id, key: "" };
-        let table = Table { axes: [axis("x"), axis("y")], motors: [motor("a"), motor("b")] };
+        let table = Table { axes: [axis("x"), axis("y")], motors: [motor("a"), motor("b")], train_hz: [0.0, 0.0] };
         let r = 0.05;
         let arc = Geo::Arc {
             centre: [0.0, 0.0],
@@ -5433,6 +5535,7 @@ line,0.3,0.13",
                 speed: Vec::new(),
                 bends: Vec::new(),
                 top: top(k as f64 / count as f64),
+                scale: 1.0,
             })
             .collect();
         piece_limits_of(places, length / count as f64, 1000.0).unwrap()
@@ -5507,6 +5610,7 @@ line,0.3,0.13",
                     speed: Vec::new(),
                     bends: Vec::new(),
                     top: 10.0,
+                    scale: 1.0,
                 })
                 .collect();
             let limits = piece_limits_of(places, length / count as f64, 1e5).unwrap();
@@ -5586,6 +5690,7 @@ line,0.3,0.13",
             speed: Vec::new(),
             bends: Vec::new(),
             top: 1.0,
+            scale: 1.0,
         };
         for sign in [1.0, -1.0] {
             let (up, down) = (place(sign, 0.0075, 0.0).most(1.0, 1.0), place(sign, 0.0075, 0.0).most(1.0, -1.0));
