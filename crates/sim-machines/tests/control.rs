@@ -1252,6 +1252,9 @@ fn shipped_configs() -> Vec<(String, Config, &'static MachineEntry)> {
         sim_components::load_config(exct, machine_t_gantry::EXCT_30_CONFIG).unwrap(),
         exct,
     ));
+    // The T-gantry's conveyor example: its gains are the default's (the same mechanics and poses), measured here.
+    let conveyor = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../machine-t-gantry/conveyor.toml"));
+    configs.push(("t-gantry-conveyor".into(), sim_components::load_config(exct, &conveyor.unwrap()).unwrap(), exct));
     configs
 }
 
@@ -1454,6 +1457,7 @@ mod across_the_bounds {
         mover_track: "mover-track",
         overhead_crane: "overhead-crane",
         exct_30: "EXCT-30",
+        t_gantry_conveyor: "t-gantry-conveyor",
     );
 }
 
