@@ -238,13 +238,47 @@ struct Tuner<'a> {
     entry: &'a MachineEntry,
     targets: Targets,
     evaluations: usize,
+    /// The runs of one pass of `measure` (the poses of `margin_poses`), to tell a pose's index from the pass's.
+    poses: usize,
+}
+
+/// The switches of the friction the shipped gains are also judged without (`loops_keep_their_margins`): the motors' and
+/// the guides', joints', winches' or dancer's (whichever the machine has). In a cruise friction adds no damping to the loop.
+const FRICTION_SWITCHES: [&str; 5] = [
+    "effects.motor_friction",
+    "effects.guide_friction",
+    "effects.joint_friction",
+    "effects.winch_friction",
+    "effects.dancer_friction",
+];
+
+/// `cfg` with the friction off as `FRICTION_SWITCHES` say (the motors' and the first other kind the config has), or None
+/// where it is off already.
+fn without_friction(cfg: &Config) -> Result<Option<Config>, ConfigError> {
+    let other = FRICTION_SWITCHES[1..].iter().find(|key| cfg.bool(key).is_ok());
+    let mut off = cfg.clone();
+    let mut changed = false;
+    for key in [FRICTION_SWITCHES[0]].iter().chain(other) {
+        if cfg.bool(key).unwrap_or(false) {
+            off.set_text(&format!("{key} = false"))?;
+            changed = true;
+        }
+    }
+    Ok(changed.then_some(off))
 }
 
 impl Tuner<'_> {
+    /// The margins at every pose with friction as configured, then (where the config has friction on) with it off, those
+    /// runs named `friction=off` and `friction=off start.pose=[...]`: a gain has to meet the targets in both.
     fn measure(&mut self, cfg: &Config) -> Result<Vec<(String, Vec<LoopMargins>)>, ConfigError> {
         check_cancelled();
         plan_steps(1);
-        let runs = velocity_loop_margins(self.entry, cfg, &[])?;
+        let mut runs = velocity_loop_margins(self.entry, cfg, &[])?;
+        self.poses = runs.len();
+        if let Some(off) = without_friction(cfg)? {
+            let more = velocity_loop_margins(self.entry, &off, &[])?;
+            runs.extend(more.into_iter().map(|(name, m)| (format!("friction=off {name}").trim_end().to_string(), m)));
+        }
         step_done();
         self.evaluations += 1;
         Ok(runs)
@@ -259,7 +293,7 @@ impl Tuner<'_> {
             .enumerate()
             .min_by(|a, b| a.1.gain_margin_db.total_cmp(&b.1.gain_margin_db))
             .ok_or_else(|| ConfigError::Invalid("margins".into()))?;
-        Ok(Probe { gain, least, worst, worst_pose })
+        Ok(Probe { gain, least, worst, worst_pose: worst_pose % self.poses })
     }
 
     /// The largest gain of motor `motor` that meets the targets: bracket, then bisection. Returns the best probe (the
@@ -370,10 +404,11 @@ impl Tuner<'_> {
 /// notch stays it is on, and every motor without one gets `notch_frequency_hz = 0` (no notch). A final call of
 /// `velocity_loop_margins` on the whole tuned config verifies all motors; a motor that fails there is lowered by
 /// `JOINT_FACTOR`, at most `JOINT_ROUNDS` times, and says so (`lowered_in_joint_check`). The gains returned are those
-/// of the last verification; where no gain meets the targets `met` is false and the gains are the best found.
+/// of the last verification. Every measurement is taken with friction as configured and with it off (`measure`).
+/// Where no gain meets the targets `met` is false and the gains are the best found.
 /// One search takes at most `BRACKET + BISECTIONS + 1` calls per motor (and as many for the notch).
 pub fn velocity_loops(entry: &MachineEntry, cfg: &Config, targets: &Targets) -> Result<Tuned, ConfigError> {
-    let mut tuner = Tuner { entry, targets: *targets, evaluations: 0 };
+    let mut tuner = Tuner { entry, targets: *targets, evaluations: 0, poses: 1 };
     let motors: Vec<String> = (entry.build)(cfg)?.motors().iter().map(|m| m.id.to_string()).collect();
     let before_runs = tuner.measure(cfg)?;
     let (mut config, mut gains, mut places) = (cfg.clone(), Vec::new(), Vec::new());
@@ -417,6 +452,11 @@ pub fn velocity_loops(entry: &MachineEntry, cfg: &Config, targets: &Targets) -> 
             // that gain).
             let resolved = resolve(entry, &config)?;
             let pose = &crate::analysis::margin_poses(&resolved)?[fail.worst_pose];
+            // With the payload the cycle has at that pose (`margin_payloads`).
+            let mut resolved = resolved;
+            if !crate::analysis::margin_payloads(&resolved)?[fail.worst_pose] {
+                resolved.set_text("effects.payload = false")?;
+            }
             let mode = (entry.build)(&resolved)?
                 .modes(pose)
                 .iter()
