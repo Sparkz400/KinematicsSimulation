@@ -2847,4 +2847,19 @@ preload_n = 200.0
             assert!((g.mesh_friction(-100.0, 1.0) - back).abs() < 1e-9);
         }
     }
+
+/// The step is cut where a stop's face is met within it, not while an axis rests in the stop (stroke 1 m, dt = 1 ms,    /// the reach 2 steps at the speed: 2 mm at 1 m/s): 1 mm short of the face going in, or 1 mm beyond it going out or    /// in, is cut by `STOP_SUBSTEPS`; mid-stroke, 1 mm inside at rest, 5 cm inside, or with no stops is not (it was cut    /// all the while before: carriages held up in their stops 10 s took 68.5 s against 5.9 s).
+    #[test]
+    fn the_step_is_cut_at_a_stops_face_and_not_while_resting_in_it() {
+        let stop = HardStop { stiffness: 1e6, damping: 200.0 };
+        let (stroke, dt) = (1.0, 1e-3);
+        let cut = |pos: f64, vel: f64| stop.substeps(pos, vel, stroke, dt);
+        assert_eq!(cut(0.999, 1.0), STOP_SUBSTEPS);
+        assert_eq!(cut(0.5, 1.0), 1);
+        assert_eq!(cut(1.001, -1.0), STOP_SUBSTEPS);
+        assert_eq!(cut(1.001, 1.0), STOP_SUBSTEPS);
+        assert_eq!(cut(1.001, 0.0), 1);
+        assert_eq!(cut(1.05, 1.0), 1);
+        assert_eq!(HardStop { stiffness: 0.0, damping: 0.0 }.substeps(0.999, 1.0, stroke, dt), 1);
+    }
 }
