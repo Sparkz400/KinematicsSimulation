@@ -591,3 +591,34 @@ fn the_default_cycle_passes_its_verdicts_and_a_faster_reach_slips_the_wafer() {
     let slip = fast.iter().find(|v| v.check == "wafer-slip").unwrap();
     assert!(!slip.ok && slip.value > 2.9, "{slip:?}");
 }
+
+/// The fit's twist of the wafer handler's trains (`Machine::twist_at`, which `identify::fit_joints` reads; it had none
+/// and the fit took every train rigid): each motor twists by its gearbox's spring under what reaches it, ratio x the
+/// static twist of (torque - rotor inertia acc) i, the lift's spring where its nut is (fixed bearing at z = 0, the
+/// stiffness following the nut: softer at 0.3 m than at 0.1 m, `the_fits_twist_behind_a_screw_is_the_springs_at_the_nut`
+/// has the hand figure); the far end's `twist` is no less than at 0.3 m; with rigid gearboxes there is none.
+#[test]
+fn the_fits_twist_of_the_wafer_handlers_trains_is_their_springs() {
+    let d = handler(&["effects.screw_stiffness_with_position = true", "screw.fixed_bearing_at_m = 0.0"]);
+    let (lift, i) = (&d.lift.joint, std::f64::consts::TAU / 0.01);
+    let at = |z: f64| {
+        let mut out = [0.0; 3];
+        d.twist_at(&[0.0, 0.0, i * z], &[0.0, 0.0, 1.0], &[0.0; 3], &mut out);
+        out[2]
+    };
+    close(at(0.1), i * lift.gearbox.at(0.1).static_twist(i), 1e-12, "lift's twist at 0.1");
+    assert!(at(0.3) > at(0.1) && at(0.1) > 0.0, "{} at 0.3, {} at 0.1", at(0.3), at(0.1));
+    let mut far = [0.0; 3];
+    d.twist(&[0.0, 0.0, 1.0], &[0.0; 3], &mut far);
+    assert!(far[2] >= at(0.3), "{} against {}", far[2], at(0.3));
+    let mut arm = [0.0; 3];
+    d.twist_at(&[0.0; 3], &[1.0, 2.0, 0.0], &[0.0; 3], &mut arm);
+    for k in 0..2 {
+        let j = &d.joints[k];
+        close(arm[k], j.ratio() * j.gearbox.static_twist([1.0, 2.0][k] * j.ratio()), 1e-12, "arm motor's twist");
+        assert!(arm[k] > 0.0);
+    }
+    let mut rigid = [1.0; 3];
+    handler(&RIGID).twist_at(&[0.0; 3], &[1.0; 3], &[0.0; 3], &mut rigid);
+    assert_eq!(rigid, [0.0; 3]);
+}
