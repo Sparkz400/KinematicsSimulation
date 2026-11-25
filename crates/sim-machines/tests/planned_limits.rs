@@ -35,11 +35,11 @@ impl Worst {
 }
 
 /// The drive as the plan holds it (`PlanLimits::rated`): the drive's current rating and the gearbox's input speed rating.
-fn rated(sim: &Sim, limits: &PlanLimits, m: usize) -> sim_components::drive::DriveParams {
+fn rated(sim: &Sim, limits: &PlanLimits, m: usize, kept: f64) -> sim_components::drive::DriveParams {
     let [current, speed, _] = limits.ratings.get(m).copied().unwrap_or([f64::INFINITY; 3]);
     let mut drive = sim.control.drive_params_of(m).clone();
     drive.drive_max_current = drive.drive_max_current.min(current);
-    drive.max_speed = drive.max_speed.min(speed) * limits.margin * (1.0 - limits.speed_kept);
+    drive.max_speed = drive.max_speed.min(speed) * limits.margin * (1.0 - kept);
     drive
 }
 
@@ -62,7 +62,6 @@ fn measure(sim: &Sim, points: &[(f64, Vec<f64>)]) -> Worst {
             out
         })
         .collect();
-    let drives: Vec<_> = (0..motors).map(|m| rated(sim, limits, m)).collect();
     let checks = machine.rating_checks();
     let mut worst = Worst::default();
     let rate = |x: &[Vec<f64>], i: usize| -> [Vec<f64>; 3] {
@@ -77,6 +76,9 @@ fn measure(sim: &Sim, points: &[(f64, Vec<f64>)]) -> Worst {
     for i in 2..poses.len() - 2 {
         let t = (i as f64 - 3.0) * dt;
         let p = &poses[i];
+        // The share kept back of the speed ratings at this pose (`PlanLimits::kept_at`), as the plan holds it there.
+        let kept = limits.kept_at(machine, p);
+        let drives: Vec<_> = (0..motors).map(|m| rated(sim, limits, m, kept)).collect();
         let [v, a, j] = rate(&poses, i);
         for (k, axis) in axes.iter().enumerate() {
             worst.note("axis jerk", j[k].abs() / axis.max_jerk, t, || {
@@ -176,7 +178,7 @@ fn measure(sim: &Sim, points: &[(f64, Vec<f64>)]) -> Worst {
                 } else if pushed[k] != still[k] {
                     reserve
                 } else {
-                    limits.margin * (1.0 - limits.speed_kept)
+                    limits.margin * (1.0 - kept)
                 };
                 worst.note("own checks", values[k].abs() / (share * check.limit), t, || {
                     format!("{} {:.4} of {:.4}", check.check, values[k], share * check.limit)

@@ -935,6 +935,8 @@ impl Controller {
         // top, where the motor's drive train is elastic (`Machine::trains`), the speed its twist adds at the most jerk
         // the axes' limits give the motor there, or at a step of that acceleration where the jerk limit is quicker than the
         // train's swing (`path::train_speed`, `motor_jerks`).
+        // That is `PlanLimits::speed_kept`, at the start pose; the time-optimal plan keeps back each place's own
+        // (`PlanLimits::kept_at`: the train, the inertia and the jerk there).
         let start_pose = cfg.f64s("start.pose")?;
         let trains = machine.trains(&start_pose);
         let jerks = motor_jerks(machine, &start_pose);
@@ -949,6 +951,16 @@ impl Controller {
                 path::speed_kept_of(p.ki, inertia, p.torque_ff, acc, p.max_speed, train)
             })
             .fold(path::PlanLimits::new(1.0, [0.0; 3]).speed_kept, f64::max);
+        // What `PlanLimits::kept_at` takes of each motor at any other pose than the start's: the same figures per motor.
+        let loops: Vec<path::LoopKeep> = motor_params
+            .iter()
+            .map(|p| path::LoopKeep {
+                ki: p.ki,
+                torque_ff: p.torque_ff,
+                peak_torque: p.peak_torque,
+                max_speed: p.max_speed,
+            })
+            .collect();
         let plan_limits = path::PlanLimits {
             reserve: torque_reserve,
             tension,
@@ -959,6 +971,7 @@ impl Controller {
             margin,
             hermite: !spline_c2,
             speed_kept,
+            loops,
         };
         // A path through via points has to be one the planner times, from where the segment before ends; timed as fast as
         // the motors allow, so has the straight way of every other segment.
