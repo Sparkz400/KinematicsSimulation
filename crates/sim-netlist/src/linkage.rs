@@ -447,7 +447,11 @@ impl Legs {
             if !(d >= 0.0) {
                 return None;
             }
-            *t = 2.0 * ((-b - d.sqrt()) / (c - a)).atan();
+            // a cos t + b sin t + c = 0 by u = tan(t / 2): (c - a) u^2 + 2 b u + (a + c) = 0, the root
+            // (-b - sqrt d) / (c - a) = (a + c) / (sqrt d - b). Below the base (b = 2 L_a z < 0) the second form stays
+            // finite where c = a, at which the first is 0 / 0 (as in `spatial::Legs::inverse_moved`).
+            let s = d.sqrt();
+            *t = if b <= 0.0 { 2.0 * (a + c).atan2(s - b) } else { 2.0 * ((-b - s) / (c - a)).atan() };
         }
         Some(out)
     }
