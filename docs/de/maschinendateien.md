@@ -19,6 +19,7 @@ Referenzdokumente, auf die verwiesen wird, gibt es nur auf Englisch.
 - [Schneckengetriebe](#schneckengetriebe)
 - [Die Umschlingung des Riemens und eine sich neigende Achse](#die-umschlingung-des-riemens-und-eine-sich-neigende-achse)
 - [Die anderen Beispiele: ein CoreXY und ein XYZ-Portal](#die-anderen-beispiele-ein-corexy-und-ein-xyz-portal)
+- [Netze für die 3D-Ansicht](#netze-für-die-3d-ansicht)
 - [Was geprüft wird, und wie Fehler lauten](#was-geprüft-wird-und-wie-fehler-lauten)
 - [Das Modell dahinter](#das-modell-dahinter)
 - [Was Maschinendateien noch nicht können](#was-maschinendateien-noch-nicht-können)
@@ -819,6 +820,33 @@ er hält Schlitten und Nutzlast, m g r / i = 3,5 kg · 9,81 m/s² · 0,02 m / 10
 
 Beide bestehen mit den Platzhalterwerten des T-Portals jedes Urteil ihres Zyklus (`sim-cli verdicts --machine-file ...`);
 keine ist eine reale Maschine.
+
+## Netze für die 3D-Ansicht
+
+Die App zeichnet jedes Teil, das eine Maschine meldet, als Quader, Zylinder (mit Flansch und Wellenstumpf, wo er etwas
+länger als breit ist), genutete Stange (ein langer Quader mit fast quadratischem Querschnitt) oder Streifen. Ein Teil
+kann stattdessen aus einem CAD-Modell gezeichnet werden. Wo die Modelle liegen, sagt die Konfiguration oder
+Maschinendatei in einer optionalen Tabelle `[scene]`:
+
+```toml
+[scene]
+meshes_dir = "meshes"       # ein Verzeichnis, relativ zu dieser Datei (oder absolut)
+```
+
+In diesem Verzeichnis sucht die App für jedes Teil der Szene `<Teil-id>.glb`, so wie die Teil-ids der 3D-Ansicht heißen
+(`motor`, `belt`, ...; ein Teil in der Ansicht anzuklicken zeigt seine id). Ein Teil mit Datei wird daraus gezeichnet;
+ein Teil ohne bleibt, wie es war, und ebenso die ganze Ansicht, wo der Schlüssel fehlt oder das Verzeichnis nicht da
+ist. Gemeldet wird nichts, da die meisten Teile kein Modell haben. Gelesen werden nur glTF-Binärdateien (`.glb`), und
+jede muss alles enthalten, was sie braucht (eingebettete Texturen). Ein Modell behält die Größe, in der es gemacht
+wurde, mit seinem Ursprung am Ort des Teils in der Szene und den Achsen von glTF, wie die 3D-Ansicht sie hat (x nach
+rechts, y nach oben, z zum Betrachter); es bewegt und dreht sich mit dem Teil und wird nicht an es angepasst gestreckt.
+CAD-Dateien von Herstellern dürfen meist nicht weitergegeben werden: Die Netze gehören neben die eigene Konfiguration,
+nicht in ein Repository, das veröffentlicht wird. Wo der Schlüssel fehlt, werden die Netze im eigenen Ordner
+`assets/meshes/<Name der Konfigurationsdatei>/` der App weiter gefunden.
+
+`scene.meshes_dir` ist ein Schlüssel, den die Konfiguration jeder Maschine annimmt. Die App liest ihn neu, wenn sich die
+Konfiguration ändert (das Parameterfeld nimmt `scene.meshes_dir = "meshes"`), und zeichnet die Teile neu; die
+Kommandozeile und die übrigen Oberflächen ignorieren ihn.
 
 ## Was geprüft wird, und wie Fehler lauten
 
