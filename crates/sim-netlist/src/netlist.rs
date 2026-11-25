@@ -295,6 +295,18 @@ pub const NODES: &[(&str, &str, &[Field])] = &[
             ),
             field("velocity_y", Kind::Coefficients("axis"), false, "As velocity_x, along y."),
             field("velocity_z", Kind::Coefficients("axis"), false, "As velocity_x, along z."),
+            field(
+                "yaw_lever_m",
+                Kind::Number,
+                false,
+                "With effects.gantry_yaw and machine.gantry: where the span lies across the yawing bridge from its centre, m, so that the yaw moves its belt along the bridge's axis by that times the yaw angle (as a body's lever): its speed over ground gets the lever times the yaw rate along that axis, and the belt's kinetic energy the yaw with it. Default 0 (a span the yaw does not move, or whose lever is not known).",
+            ),
+            field(
+                "yaw_lever_axes",
+                Kind::Coefficients("axis"),
+                false,
+                "How much its lever grows per metre of each axis (a run that ends on the head moving across the bridge); with yaw_lever_m. Default 0.",
+            ),
             POS,
         ],
     ),
@@ -817,6 +829,9 @@ pub struct SpanNode {
     pub axes: Vec<f64>,
     /// Its belt's speed over ground along x, y and z per unit speed of each axis, where the file gives it.
     pub velocity: Option<[Vec<f64>; 3]>,
+    /// Where it lies across a yawing gantry's bridge from its centre, m, and how that grows per metre of each axis
+    /// (`yaw_lever_m`, `yaw_lever_axes`); `None` where the file gives neither.
+    pub yaw_lever: Option<(f64, Vec<f64>)>,
 }
 
 pub struct BodyNode {
@@ -1521,12 +1536,22 @@ impl Netlist {
             } else {
                 None
             };
+            let yaw_lever = if node.get("yaw_lever_m").is_some() || node.get("yaw_lever_axes").is_some() {
+                let constant = match node.get("yaw_lever_m") {
+                    Some(v) => number(cfg, v, &node.at("yaw_lever_m"), &mut refs)?,
+                    None => 0.0,
+                };
+                Some((constant, coefficients(node, "yaw_lever_axes", &mut refs)?))
+            } else {
+                None
+            };
             span_nodes.push(SpanNode {
                 id: id_of(node),
                 section,
                 length,
                 axes: coefficients(node, "axes", &mut refs)?,
                 velocity,
+                yaw_lever,
             });
         }
         let lean = lean_node(cfg, &leans, &axes, &bodies, &axis_nodes, &body_nodes, &mut refs)?;

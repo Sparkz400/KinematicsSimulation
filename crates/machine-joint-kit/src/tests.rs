@@ -802,6 +802,49 @@ fn a_level_link_sags_under_its_weight_as_a_cantilever_does() {
     assert!((exact - 48.506e-6).abs() < 1e-9 && bend > 0.0);
 }
 
+/// Two-way the tube's own weight bends its tip as the exact cantilever does, q L^4 / (8 E I) = 48.506 um: the exact first
+/// mode alone gives 49.16 um (1.3 % high), and the static coordinate without inertia beside it (`arm::Static`: the
+/// tip-force shape less its part along the first mode, K-orthogonal to it, its amplitude from the weights' load on it)
+/// completes the span of the first mode and the static shape, in which the tip's deflection is exact. `link.1.bend` is
+/// the first mode's coordinate, `link.1.bend_static` the static part's tip. Without the coordinate there is no such
+/// signal and the sum is the first mode's alone.
+#[test]
+fn a_level_link_sags_under_its_weight_as_a_cantilever_does_two_way() {
+    let mut cfg = URDF_ARM.config();
+    let m = {
+        // The tube of `one_bending_link`, acting back on its joint.
+        let one = one_bending_link();
+        drop(one);
+        let path = std::env::temp_dir().join("joint-kit-test-one-link.urdf");
+        for edit in [
+            format!("arm.urdf_file = {:?}", path.to_str().unwrap()),
+            "arm.gear_ratios = [120.0]".into(),
+            "effects.payload = false".into(),
+            "effects.link_bending = true".into(),
+            "effects.link_bending_reaction = true".into(),
+            "link_bending.outer_diameter_m = [0.06]".into(),
+            "link_bending.wall_m = [0.004]".into(),
+            "link_bending.youngs_modulus_pa = 2.1e11".into(),
+            "link_bending.damping_ratio = 0.0".into(),
+        ] {
+            cfg.set_text(&edit).unwrap();
+        }
+        (URDF_ARM.build)(&cfg).unwrap()
+    };
+    let (mut state, mut torque) = (Vec::new(), vec![0.0]);
+    m.equilibrium(&[0.0], &mut state, &mut torque);
+    let mut values = Vec::new();
+    m.signals(&state, &torque, &mut values);
+    let signal = |id: &str| values[m.signal_infos().iter().position(|s| s.id == id).unwrap()];
+    let (bend, rest) = (signal("link.1.bend"), signal("link.1.bend_static"));
+    let ei = 2.1e11 * sim_components::beam::tube_second_moment(0.06, 0.004);
+    let exact = 4.5 * 9.80665 / 0.8 * 0.8f64.powi(4) / (8.0 * ei);
+    println!("bend {bend}, static {rest}, tip {}, exact {exact}", bend + rest);
+    assert!(bend > exact && rest < 0.0, "the first mode alone is high: {bend} against {exact}, the rest {rest}");
+    near(bend + rest, exact, 1e-4, "the tip's sag");
+    assert!((bend / exact - 1.0 - 0.013).abs() < 0.002, "the first mode alone is 1.3 % high");
+}
+
 /// A steel tube 60 x 4 mm, 0.8 m long along x, on joint 1 about y (its URDF mass and inertia `tube`: kg, then ixx, iyy,
 /// izz about its centre in the middle), and at its end a body on joint 2 about x, the tube's own axis, with its centre
 /// on that axis (`tip`, likewise): the load beyond the tube as a tip mass and a tip inertia. Joint 1 between `lower`
@@ -1349,6 +1392,78 @@ fn the_palletisers_forearm_sags_on_its_rod_by_hand() {
     let both = (PALLETISER.build)(&cfg).unwrap();
     let pose = [1.2, -0.5, 1.3, 0.0];
     assert_eq!(both.trains(&pose)[2].unwrap().hz, m.trains(&pose)[2].unwrap().hz);
+}
+
+/// The rocking forearm on a two-motor rocker (motor 1 turns the post about the vertical, which at joints 0 does not
+/// couple to the forearm: the forearm lies along x, every product of the two turns is 0; motor 2 the forearm as
+/// `rocker`'s one). The motors held, the arm's modes are joint 1 alone and the two of
+/// `the_rocking_forearm_rings_as_the_two_masses_by_hand` (I_c = 0.18, I_f = 6.72 kg m^2, k_g = 2e5, k c^2 = 1.926e7 N m/rad): 26.96 Hz and 1676 Hz, which `held_modes`
+/// (several motors) used to leave out by holding the rocking. With the rod's damper c = 100 N m s/rad on r alone the
+/// modes' damping is phi^T C phi / (2 w phi^T M phi), phi = (w^2 I_f, k_g - w^2 (I_c + I_f)) over (q, r) from the
+/// first row of (K - w^2 M) phi = 0: 4.29e-6 and 0.027078. The train of motor 2 (the load's frequency against the
+/// motor held) is the low mode's, 26.96 Hz, not the rocking held (sqrt(k_g / (I_c + I_f)) / 2 pi = 27.10 Hz).
+#[test]
+fn an_arms_held_modes_and_trains_take_the_rocking_forearm_free() {
+    let edits = [
+        "effects.joint_elasticity = true",
+        "effects.gearbox_stiffness_curve = false",
+        "effects.gearbox_backlash = false",
+        "gearbox.stiffness_nm_rad = 2.0e5",
+        "motor.rotor_inertia_kgm2 = 1.0e4",
+        "arm.gear_ratios = [160.0, 160.0]",
+        "arm.joint_coupling = [[1.0, 0.0], [0.0, 1.0]]",
+        "arm.bars_carries = [0.0, 2.0]",
+        "arm.bars_axial_damping_n_s_m = [0.0, 1111.1111111111]",
+    ];
+    let m = rocker(&edits);
+    let (ic, i_f, kg, kr): (f64, f64, f64, f64) =
+        (0.045 + 6.0 * 0.15 * 0.15, 1.0 + 20.0 * 0.25 + 8.0 * 0.09, 2e5, 2.14e8 * 0.09);
+    let (a, b, c) = (ic * i_f, kg * i_f + kr * (ic + i_f), kg * kr);
+    let root = (b * b - 4.0 * a * c).sqrt();
+    let by_hand = |l: f64| {
+        let (w, phi): (f64, [f64; 2]) = (l.sqrt(), [l * i_f, kg - l * (ic + i_f)]);
+        let whole = (ic + i_f) * phi[0] * phi[0] + 2.0 * i_f * phi[0] * phi[1] + i_f * phi[1] * phi[1];
+        (w / std::f64::consts::TAU, 100.0 * phi[1] * phi[1] / (2.0 * w * whole))
+    };
+    let (low, high) = (by_hand(2.0 * c / (b + root)), by_hand((b + root) / (2.0 * a)));
+    let modes = m.modes(&[0.0, 0.0]);
+    println!("by hand {low:?} and {high:?}; the machine's {modes:?}");
+    let nearest = |hz: f64| *modes.iter().min_by(|x, y| (x.hz - hz).abs().total_cmp(&(y.hz - hz).abs())).unwrap();
+    near(nearest(low.0).hz, low.0, 1e-6, "the arm on the gearbox");
+    near(nearest(high.0).hz, high.0, 1e-6, "the crank between the springs");
+    near(nearest(high.0).damping, high.1, 0.01, "the rod's damping of the high mode");
+    near(nearest(low.0).damping, low.1, 0.01, "the rod's damping of the low mode");
+    let train = m.trains(&[0.0, 0.0])[1].expect("a train").hz;
+    near(train, low.0, 1e-4, "the train of the carrying motor");
+}
+
+/// The palletiser's flange where the pose says at rest with the rocking on (effects.bar_rocking), in tool space: the
+/// rocking's sag turns the forearm by 2.45e-5 rad (`the_palletisers_forearm_sags_on_its_rod_by_hand`), which moved the
+/// flange by some 30 um below the pose that was asked for; `equilibrium` now inverts the pose less that move and
+/// `tool_state` adds it, so the pose reads as commanded.
+#[test]
+fn the_rocking_forearm_moves_the_tool_pose() {
+    let mut cfg = PALLETISER.config();
+    cfg.set_text("effects.bar_rocking = true").unwrap();
+    let m = (PALLETISER.build)(&cfg).unwrap();
+    let pose = [1.4, 0.3, 1.0, 0.5];
+    let (mut state, mut torque) = (Vec::new(), [0.0; 4]);
+    m.equilibrium(&pose, &mut state, &mut torque);
+    let (mut read, mut speed) = ([0.0; 4], [0.0; 4]);
+    m.tool_state(&state, &mut read, &mut speed);
+    println!("read {read:?} for {pose:?}");
+    for (r, p) in read.iter().zip(&pose) {
+        assert!((r - p).abs() < 1e-9, "{r} against {p}");
+    }
+    // Without the rocking's shift in the pose the sag alone moves the flange 1.2 m x 2.45e-5 rad = 29 um.
+    let rocked = state[state.len() - 2];
+    assert!(rocked > 2.0e-5, "the forearm sags {rocked} rad");
+    let mut flat = state.clone();
+    let at = state.len() - 2;
+    flat[at] = 0.0;
+    m.tool_state(&flat, &mut read, &mut speed);
+    let moved = read.iter().zip(&pose).map(|(r, p)| (r - p).powi(2)).sum::<f64>().sqrt();
+    assert!((20e-6..60e-6).contains(&moved), "the flange moves {moved} m by the sag");
 }
 
 /// With the rocking on and no losses the palletiser keeps its energy within the suite's 0.1 % of what its pulse puts in,
