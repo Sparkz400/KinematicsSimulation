@@ -276,6 +276,8 @@ pub struct Crane {
     floor: Option<f64>,
     /// Coulomb friction coefficient between the standing load and the floor.
     floor_friction: f64,
+    /// crane.hook_block_friction_coefficient: the hook block rubbing along the payload's faces.
+    hook_friction: f64,
     height: f64,
     /// Where the girder's middle is along the trolley's y (the yaw turns about it).
     y_centre: f64,
@@ -415,6 +417,7 @@ impl Crane {
         let side_b = skew.is_some().then(|| drives[0].clone());
         Ok(Self {
             floor_friction: cfg.non_negative("crane.floor_friction_coefficient")?,
+            hook_friction: cfg.non_negative("crane.hook_block_friction_coefficient")?,
             y_centre: 0.5 * strokes[1],
             rope_mass: if rope_mass_on { mass_per_m } else { 0.0 },
             capacity: cfg.positive("hoist.capacity_m")?,
@@ -841,11 +844,16 @@ impl Crane {
     /// The floor's Coulomb friction on the standing load that pushes it with `n` and slides at the horizontal speed `v`
     /// (N): mu n tanh(|v| / v_s) against the motion, smoothed over `crane.rolling_smoothing_m_s` like the wheels'.
     fn floor_friction_force(&self, n: f64, v: [f64; 2]) -> [f64; 2] {
+        self.coulomb(self.floor_friction, n, v)
+    }
+
+    /// Coulomb friction mu n tanh(|v| / v_s) against the horizontal speed `v`, as `floor_friction_force` has it.
+    fn coulomb(&self, mu: f64, n: f64, v: [f64; 2]) -> [f64; 2] {
         let speed = v[0].hypot(v[1]);
-        if speed == 0.0 || self.floor_friction == 0.0 {
+        if speed == 0.0 || mu == 0.0 {
             return [0.0; 2];
         }
-        let f = -self.floor_friction * n * (speed / self.rolling_smoothing).tanh() / speed;
+        let f = -mu * n * (speed / self.rolling_smoothing).tanh() / speed;
         [f * v[0], f * v[1]]
     }
 
