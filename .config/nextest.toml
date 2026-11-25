@@ -626,6 +626,7 @@ not ((package(sim-machines) & binary(control) & test(/^across_the_bounds::.*_fri
 | (binary_id(=sim-machines::collision) & test(=the_tripod_stops_at_the_face))
 | (binary_id(=sim-machines::collision) & test(=the_urdf_arm_stops_at_the_face))
 | (binary_id(=sim-machines::collision) & test(=the_wafer_handler_stops_at_the_face))
+| (binary_id(=sim-machines::stops) & test(=a_machine_driven_into_a_stop_keeps_its_energy))
 | (binary_id(=sim-machines::control) & test(=a_cycle_of_one_segment_is_analysed))
 | (binary_id(=sim-machines::control) & test(=a_move_arrives_and_comes_to_rest))
 | (binary_id(=sim-machines::control) & test(=a_shaper_following_the_pose_gives_the_shaped_positions_own_rates))

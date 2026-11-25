@@ -1579,6 +1579,7 @@ Its own keys (estimates, each with a `[bounds]` entry where it is a part's prope
 | `effects.joint_elasticity` | true/false | The three drives are elastic: the gearbox's stiffness, damping and backlash (`[gearbox]`) between the motor's rotor (a state) and the wheel or drum | false |
 | `effects.bridge_skew` | true/false | The bridge a rigid girder on two end carriages with a drive each (the bridge's command shared equally), the wheels' lateral stiffness holding the skew; signals `bridge.skew_angle`, `bridge.travel_a/b`, `bridge.torque_a/b` | false |
 | `crane.floor_friction_coefficient` | – | With `effects.floor_contact`: Coulomb friction of the standing load on the floor (smoothed over `rolling_smoothing_m_s`) | 0.3 |
+| `crane.hook_block_friction_coefficient` | – | With `effects.hook_block` and `effects.floor_contact`: Coulomb friction of the hook block rubbing along the payload's faces (smoothed over `rolling_smoothing_m_s`) | 0.3 |
 | `crane.sling_length_m` | m | With `effects.hook_block`: the sling from the hook block to the load's centre of mass | 1.0 |
 | `crane.bridge_gauge_m`, `bridge_wheelbase_m` | m | With `effects.bridge_skew`: the rails' distance and an end carriage's wheelbase | 5.6, 2.0 |
 | `crane.bridge_wheel_lateral_stiffness_n_m` | N/m | With `effects.bridge_skew`: the lateral stiffness of one carriage's wheels; the girder's yaw is held with k b^2 / 2 per rad | 2e6 |

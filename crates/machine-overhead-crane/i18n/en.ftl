@@ -68,6 +68,7 @@ effect-hook_block = Hook block and load swing apart on a sling (double pendulum)
 effect-joint_elasticity = Drives are elastic (gearbox twist and backlash)
 effect-bridge_skew = Bridge on two end carriages with a skew angle
 param-floor_friction_coefficient = Friction between the standing load and the floor
+param-hook_block_friction_coefficient = Friction between the hook block and the load's faces
 param-sling_length_m = Sling length, hook block to load [m]
 param-bridge_gauge_m = Distance of the bridge's rails [m]
 param-bridge_wheelbase_m = Wheelbase of an end carriage [m]

@@ -155,11 +155,14 @@ pub struct Sim {
     tool_buffers: [Vec<f64>; 3],
     payload_attached: bool,
     /// What switching the payload has added to the machine's energy since the start: a payload picked up brings
-    /// its energy along, one put down takes it away. For the energy budget.
+    /// its energy along, one put down takes it away, unless the machine keeps it as a free body (the crane's with the
+    /// hook block and the floor: letting go books the sling's elastic energy alone, a pick of it where it lies nothing).
     pub payload_energy: f64,
     /// The work the obstacles' pushes took out of the machine since the start (effects.crash, `pushes`): what the
     /// contacts' damping lost and their springs hold. For the energy budget.
     pub crash_energy: f64,
+    /// Why the last pick was refused at the moment of the grip (`Machine::refuses_pick` at the tool's real pose).
+    pub pick_refused: Option<&'static str>,
     /// Axis limits that exceed what the drives allow, found when the config was applied.
     pub limit_violations: Vec<LimitViolation>,
     /// The parts that warm with their losses, and whether they do (effects.part_heating, or effects.thermal_feedback,
@@ -458,6 +461,7 @@ impl Sim {
             payload_attached: true,
             payload_energy: 0.0,
             crash_energy: 0.0,
+            pick_refused: None,
             limit_violations,
             heated,
             part_heating,
@@ -718,6 +722,20 @@ impl Sim {
     /// together (with the drives disabled, the mechanics alone without torque).
     pub fn step(&mut self) {
         self.control.update(self.step, self.machine.as_ref(), &self.state, &mut self.torque);
+        if self.control.payload_attached != self.payload_attached {
+            // A pick the machine cannot make where the tool really is (a hook block that hangs inside the payload) is
+            // refused as the cycle's segment is at load (`Machine::refuses_pick`): the payload stays off.
+            if self.control.payload_attached {
+                let motors = self.machine.motors().len();
+                let (mut angle, mut speed) = (vec![0.0; motors], vec![0.0; motors]);
+                self.machine.motor_state(&self.state, &mut angle, &mut speed);
+                let mut tool = vec![0.0; self.machine.axes().len()];
+                self.machine.forward(&angle, &mut tool);
+                if let Some(why) = self.machine.refuses_pick(&tool) {
+                    (self.pick_refused, self.control.payload_attached) = (Some(why), false);
+                }
+            }
+        }
         if self.control.payload_attached != self.payload_attached {
             self.payload_attached = self.control.payload_attached;
             let before = self.machine.energy(&self.state);

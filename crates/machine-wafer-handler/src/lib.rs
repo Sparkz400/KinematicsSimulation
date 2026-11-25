@@ -825,6 +825,22 @@ impl WaferHandler {
         [s[at], s[at + 1]]
     }
 
+    /// `Machine::twist` and `twist_at`: the motors' angles for the lift's nut place, or none for the far end's.
+    fn twist_for(&self, angle: Option<&[f64]>, torque: &[f64], acc: &[f64], out: &mut [f64]) {
+        let joints = [&self.joints[0], &self.joints[1], &self.lift.joint];
+        for (k, j) in joints.into_iter().enumerate() {
+            out[k] = if self.elastic {
+                let gear = match angle {
+                    Some(a) if k == 2 => j.gearbox.at(a[k] / j.ratio()),
+                    _ => std::borrow::Cow::Borrowed(&j.gearbox),
+                };
+                j.ratio() * gear.static_twist((torque[k] - j.rotor_inertia * acc[k]) * j.ratio())
+            } else {
+                0.0
+            };
+        }
+    }
+
     /// The Z stroke's state: [position, speed, brake], and with elastic gearboxes [rotor angle, rotor speed] after them,
     /// and the gear's arm's where it has one (`Lift::relaxes`).
     fn lift_state<'a>(&self, s: &'a [f64]) -> &'a [f64] {
@@ -1390,6 +1406,13 @@ impl Machine for WaferHandler {
     fn set_brake_engaged(&mut self, engaged: bool) {
         self.brake_engaged = engaged;
     }
+    /// A stop met within the step (`HardStop::substeps`, `RotaryJoint::stop_substeps`).
+    fn substeps_wanted(&self, s: &[f64], _torque: &[f64], dt: f64, _substeps: u32) -> u32 {
+        let ((q, qd), lift) = (self.coordinates(s), self.lift_state(s));
+        (0..2)
+            .map(|k| self.joints[k].stop_substeps(q[k], qd[k], dt))
+            .fold(self.lift.joint.stop_substeps(lift[0], lift[1], dt), u32::max)
+    }
     /// The push acts on the arm's coordinates beyond the gearboxes (`pushed`, on the bands' too where they are elastic)
     /// and on the lift's load, in either model; its power is the budget's crash row.
     fn set_tool_force(&mut self, force: &[f64]) -> bool {
@@ -1553,6 +1576,18 @@ impl Machine for WaferHandler {
             self.joints[1].train(whole(&self.joints[1], mass[1][1])),
             lift.train_at(tool_pose[2], whole(lift, self.lift.mass(self.payload_attached))),
         ]
+    }
+
+    /// The gearboxes' static twist under what reaches them, the rotor's own acceleration taken off (`Gearbox::
+    /// static_twist`), per motor in motor radians; zeros with rigid gearboxes. The lift's takes the screw's far end.
+    fn twist(&self, torque: &[f64], acc: &[f64], out: &mut [f64]) {
+        self.twist_for(None, torque, acc, out)
+    }
+
+    /// `twist` with the lift's spring where its nut is, the rotor's angle over the ratio (`Gearbox::at`): what
+    /// `identify::fit_joints` takes for a trace of this machine.
+    fn twist_at(&self, angle: &[f64], torque: &[f64], acc: &[f64], out: &mut [f64]) {
+        self.twist_for(Some(angle), torque, acc, out)
     }
 
     /// How far the reach's motor is from the singular full extension: 1 / sin(phi), the most dr/dphi over this one (1
