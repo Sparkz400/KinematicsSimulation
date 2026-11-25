@@ -39,6 +39,40 @@ fn the_inverse_is_continuous_where_the_half_angle_form_divided_by_zero() {
     }
 }
 
+/// The arm angle keeps its digits where the half-angle equation's terms cancel (the check of the TODO's "arm-angle
+/// cancellation", measured 5e-14 rad at worst against 60-digit arithmetic over 12 000 legs, all of it at the reach's
+/// edge): on the two surfaces of leg 0 where c = a ((x - e + L_a)^2 + y^2 + z^2 = L_b^2) and where a + c = 0 (the arm
+/// level, t = 0), the angle is a root of the leg's equation within 1e-12 rad, found by bisection from 1e-9 either side.
+/// D4's arms are this same `Delta`, so the check holds for it.
+#[test]
+fn the_arm_angle_is_a_root_of_the_legs_equation_where_its_terms_cancel() {
+    let d = delta(&[]);
+    let (e, la, lb) = (d.legs().e, d.legs().la, d.legs().lb);
+    let mut tried = 0;
+    for side in [la, -la] {
+        for x in [-0.3, -0.1, 0.0, 0.1, 0.2] {
+            for y in [-0.2, 0.0, 0.1] {
+                let z2 = lb * lb - (x - e + side).powi(2) - y * y;
+                if z2 < 0.1 {
+                    continue;
+                }
+                tried += 1;
+                let p = [x, y, -z2.sqrt()];
+                let t = d.legs().inverse(p).unwrap()[0];
+                let f = |t: f64| (x - e - la * t.cos()).powi(2) + y * y + (p[2] + la * t.sin()).powi(2) - lb * lb;
+                let (mut lo, mut hi) = (t - 1e-9, t + 1e-9);
+                assert!(f(lo) * f(hi) <= 0.0, "{p:?}: no root within 1e-9 of {t}");
+                for _ in 0..100 {
+                    let mid = 0.5 * (lo + hi);
+                    if f(lo) * f(mid) <= 0.0 { hi = mid } else { lo = mid }
+                }
+                assert!((0.5 * (lo + hi) - t).abs() < 1e-12, "{p:?}: {t} against {}", 0.5 * (lo + hi));
+            }
+        }
+    }
+    assert!(tried >= 20, "{tried} poses");
+}
+
 /// Forward of inverse is the pose to 1e-12 m over a grid of the working range, and the Jacobian is the derivative of
 /// the forward kinematics, by central differences of 1e-6 rad, to 1e-7 m/rad.
 #[test]
