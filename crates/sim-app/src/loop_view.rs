@@ -93,6 +93,9 @@ pub fn loop_response(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
             && h.pose > 0
         {
             at += &format!(", start.pose = {pose:?}");
+            if sim_components::analysis::margin_payloads(config).is_ok_and(|p| !p[h.pose]) {
+                at += ", effects.payload = false";
+            }
         }
         ui.label(RichText::new(model.tr.tr_arg("loop-hammers", &at)).color(LIMIT));
     } else if !m.stable() {
