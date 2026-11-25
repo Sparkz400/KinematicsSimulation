@@ -1810,6 +1810,16 @@ impl Controller {
         self.motor_params.get(k).unwrap_or(&self.params)
     }
 
+    /// Every motor encoder without its rounding to counts and its noise, the speed still their difference per cycle
+    /// (`DriveParams::speed_from_positions`): for the small-signal loop measurement (`analysis::velocity_loop_response`),
+    /// whose test swing at high frequencies is a fraction of a count (a mover's 3 N swings it 0.03 um at 1.6 kHz against
+    /// 1 um counts), so that the rounding, not the loop, would be measured.
+    pub fn unrounded_encoders(&mut self) {
+        for p in std::iter::once(&mut self.params).chain(&mut self.motor_params) {
+            (p.encoder_step, p.encoder_noise) = (0.0, 0.0);
+        }
+    }
+
     /// Each motor's own drive and motor data (`drive_params_of`), in the order of `Machine::motors`.
     pub fn motor_drives(&self, machine: &dyn Machine) -> Vec<&DriveParams> {
         (0..machine.motors().len()).map(|k| self.drive_params_of(k)).collect()
