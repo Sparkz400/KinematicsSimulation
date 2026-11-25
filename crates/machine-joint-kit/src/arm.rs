@@ -1629,6 +1629,27 @@ impl Mechanism for Arm {
         let rocking = self.rocking.iter().map(|r| (r.stiffness, 0.0));
         rocking.chain(self.swing.map_or_else(Vec::new, |s| vec![s; 2])).collect()
     }
+    /// The rod's damper, which `dynamics` applies to the rocking, for the modes' damping figures.
+    fn passive_extra_damping(&self) -> Vec<f64> {
+        self.rocking.iter().map(|r| r.damping).collect()
+    }
+    fn passive_in_modes(&self) -> usize {
+        self.rocks()
+    }
+    /// The flange where the rocking r puts it: the tool pose at the motors' joints with r, less that without (`full`
+    /// turns the URDF joints by r's column). In joint space the tool is the joints, which r does not move.
+    fn passive_shift(&self, q: &[f64], passive: &[f64], out: &mut [f64]) {
+        out.iter_mut().for_each(|o| *o = 0.0);
+        if self.rocking.is_none() || matches!(self.tool, Tool::Joints) || passive.is_empty() {
+            return;
+        }
+        let n = self.ratios.len();
+        let rocked: Vec<f64> = q[..n].iter().copied().chain([passive[0]]).collect();
+        let mut straight = vec![0.0; out.len()];
+        Mechanism::forward(self, &rocked, out);
+        Mechanism::forward(self, &q[..n], &mut straight);
+        out.iter_mut().zip(&straight).for_each(|(o, s)| *o -= s);
+    }
     fn passive_signals(&self) -> Vec<SignalInfo> {
         let rocking = self
             .rocking

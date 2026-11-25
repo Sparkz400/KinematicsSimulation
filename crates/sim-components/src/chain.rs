@@ -348,6 +348,22 @@ pub trait Mechanism: Send {
     fn passive_rest(&self, _q: &[f64]) -> Vec<f64> {
         vec![0.0; self.passive_joints().len()]
     }
+    /// How far the tool pose moves at joints q (the driven ones) when the passive joints stand at `passive` rather than
+    /// at zero, into `out` (zeroed first): a forearm rocking on its rod. Zero by default (a swinging payload's joints
+    /// do not move the flange's frame).
+    fn passive_shift(&self, _q: &[f64], _passive: &[f64], out: &mut [f64]) {
+        out.iter_mut().for_each(|o| *o = 0.0);
+    }
+    /// The damping (N m s/rad) of each passive joint's own damper that `dynamics` applies (not in `passive_joints`'
+    /// pair), in their order, for the modes' damping figures; missing entries 0.
+    fn passive_extra_damping(&self) -> Vec<f64> {
+        Vec::new()
+    }
+    /// How many of the first passive joints the arm's trains and held modes take free (a rocking forearm: stiff, but a
+    /// mode of its own), rather than hold. 0 by default.
+    fn passive_in_modes(&self) -> usize {
+        0
+    }
     /// A loss row of the mechanism's own (a contact's damper, a guide's friction), booked beside the joints' and the
     /// two-way modes': its id (`power.<id>`) and the owner's key; `None` (no row) by default.
     fn loss_row(&self) -> Option<(&'static str, &'static str)> {
@@ -843,11 +859,25 @@ impl<M: Mechanism> JointMachine<M> {
         if n < 2 || !self.elastic {
             return Vec::new();
         }
-        let (load, _) = self.load(q, &vec![0.0; n]);
         let gear = |k: usize| &self.joints[k].drive.gearbox;
-        let k: Vec<f64> = (0..n).map(|j| gear(j).at(q[j]).stiffness).collect();
-        let c = |j: usize, w: f64| if damped { gear(j).at(q[j]).damping_at(w) } else { 0.0 };
-        generalized_modes(&load[..n * n], &k, c, n)
+        let free = self.mechanism.passive_in_modes();
+        // The passive joints taken free (a rocking forearm) are coordinates of their own on their springs and dampers.
+        let (load, size) = match self.load_with_free(q) {
+            Some(whole) => {
+                let (all, size) = (n + self.passive.len(), n + free);
+                ((0..size * size).map(|rc| whole[rc / size * all + rc % size]).collect::<Vec<_>>(), size)
+            }
+            None => (self.load(q, &vec![0.0; n]).0, n),
+        };
+        let extra = self.mechanism.passive_extra_damping();
+        let k: Vec<f64> =
+            (0..size).map(|j| if j < n { gear(j).at(q[j]).stiffness } else { self.passive[j - n].0 }).collect();
+        let c = |j: usize, w: f64| match j {
+            _ if !damped => 0.0,
+            j if j < n => gear(j).at(q[j]).damping_at(w),
+            j => self.passive[j - n].1 + extra.get(j - n).copied().unwrap_or(0.0),
+        };
+        generalized_modes(&load, &k, c, size)
     }
 
     /// The tool's move by the bending modes at joints q, deflections d: `Mechanism::flex_shift`.
@@ -856,6 +886,13 @@ impl<M: Mechanism> JointMachine<M> {
         if self.flex > 0 {
             self.mechanism.flex_shift(q, d, &mut out);
         }
+        out
+    }
+
+    /// The tool's move by the passive joints at `passive` (`Mechanism::passive_shift`), at the driven joints q.
+    fn passive_shift(&self, q: &[f64], passive: &[f64]) -> Vec<f64> {
+        let mut out = vec![0.0; self.axes.len()];
+        self.mechanism.passive_shift(q, passive, &mut out);
         out
     }
 
@@ -926,6 +963,16 @@ impl<M: Mechanism> JointMachine<M> {
         let (mut mass, mut bias) = (vec![0.0; all * all], vec![0.0; all]);
         self.mechanism.dynamics(q, qd, &mut mass, &mut bias);
         (mass, bias)
+    }
+
+    /// The mass matrix of all joints at driven joints q with the passive ones at rest (`Mechanism::passive_rest`), where
+    /// the mechanism has passive joints its trains and held modes take free (`passive_in_modes`); else `None`.
+    fn load_with_free(&self, q: &[f64]) -> Option<Vec<f64>> {
+        if self.mechanism.passive_in_modes() == 0 {
+            return None;
+        }
+        let qa: Vec<f64> = q.iter().copied().chain(self.mechanism.passive_rest(q)).collect();
+        Some(self.load_all(&qa, &vec![0.0; qa.len()]).0)
     }
 
     /// Where the passive joints' angles start in the state; their speeds follow them.
@@ -1301,8 +1348,13 @@ impl<M: Mechanism> JointMachine<M> {
             }
         }
         (0..size * size).for_each(|rc| m[rc] -= to_q[rc / size] * to_q[rc % size] / m_qq);
+        let extra = self.mechanism.passive_extra_damping();
         let (k, c): (Vec<f64>, Vec<f64>) =
-            std::iter::once((gear.stiffness, gear.damping)).chain(sprung.iter().map(|&p| self.passive[p - 1])).unzip();
+            std::iter::once((gear.stiffness, gear.damping))
+                .chain(sprung.iter().map(|&p| {
+                    (self.passive[p - 1].0, self.passive[p - 1].1 + extra.get(p - 1).copied().unwrap_or(0.0))
+                }))
+                .unzip();
         let c = |r: usize, w: f64| match r {
             _ if !damped => 0.0,
             0 => gear.damping_at(w),
@@ -1364,16 +1416,25 @@ impl<M: Mechanism> Machine for JointMachine<M> {
     fn equilibrium(&self, tool: &[f64], state: &mut Vec<f64>, torque: &mut [f64]) {
         let n = self.n();
         let (mut q, mut bent, mut pose) = (vec![0.0; n], vec![0.0; self.flex], tool.to_vec());
-        for _ in 0..if self.flex > 0 { 3 } else { 1 } {
+        let rocks = self.mechanism.passive_in_modes() > 0;
+        for _ in 0..if self.flex > 0 || rocks { 3 } else { 1 } {
             if !self.mechanism.inverse(&pose, &mut q) {
                 q.fill(f64::NAN);
             }
+            let mut shift = vec![0.0; self.axes.len()];
             if self.flex > 0 {
                 let mut load = vec![0.0; self.flex];
                 self.mechanism.flex_loads(&q, &vec![0.0; n], &vec![0.0; n], &mut load);
                 let modes = self.mechanism.flex_modes();
                 bent = load.iter().zip(&modes).map(|(l, m)| l / m.stiffness).collect();
-                let shift = self.flex_shift(&q, &bent);
+                shift = self.flex_shift(&q, &bent);
+            }
+            // The rocking forearm rests sagged on its rod: the flange stands where the pose says.
+            if rocks {
+                let sagged = self.passive_shift(&q, &self.mechanism.passive_rest(&q));
+                shift.iter_mut().zip(&sagged).for_each(|(s, d)| *s += d);
+            }
+            if self.flex > 0 || rocks {
                 pose = tool.iter().zip(&shift).map(|(t, s)| t - s).collect();
             }
         }
@@ -1514,6 +1575,20 @@ impl<M: Mechanism> Machine for JointMachine<M> {
             let (d, rate) = self.flex_state(s);
             pos.iter_mut().zip(self.flex_shift(q, d)).for_each(|(p, d)| *p += d);
             vel.iter_mut().zip(self.flex_shift(q, rate)).for_each(|(v, d)| *v += d);
+        }
+        if self.mechanism.passive_in_modes() > 0 {
+            let (p, at) = (self.passive.len(), self.passive_at());
+            pos.iter_mut().zip(self.passive_shift(q, &s[at..at + p])).for_each(|(x, d)| *x += d);
+            // The rate of that move: the shift is nearly linear in the passive joints, so by a step of 1e-6 rad along them.
+            let rate = &s[at + p..at + 2 * p];
+            let fastest = rate.iter().fold(0.0f64, |a, r| a.max(r.abs()));
+            if fastest > 0.0 {
+                let h = 1e-6 / fastest;
+                let (a, b) =
+                    (rate.iter().map(|r| r * h).collect::<Vec<_>>(), rate.iter().map(|r| -r * h).collect::<Vec<_>>());
+                let (ahead, behind) = (self.passive_shift(q, &a), self.passive_shift(q, &b));
+                vel.iter_mut().zip(ahead.iter().zip(&behind)).for_each(|(v, (a, b))| *v += (a - b) / (2.0 * h));
+            }
         }
     }
     fn set_tool_velocity(&self, s: &mut [f64], vel: &[f64]) {
@@ -1791,10 +1866,35 @@ impl<M: Mechanism> Machine for JointMachine<M> {
             return Vec::new();
         }
         let (mass, _) = self.load(&q, &vec![0.0; self.n()]);
+        let free = self.mechanism.passive_in_modes();
+        let (all, whole) = (self.n() + self.passive.len(), self.load_with_free(&q));
         (0..self.n())
             .map(|k| {
                 let j = &self.joints[k].drive;
-                j.train_at(q[k], mass[k * self.n() + k] / (j.ratio() * j.ratio()) + j.rotor_inertia)
+                let load = match &whole {
+                    // A rocking forearm on its spring moves with the joint's own mode: the load inertia the joint
+                    // rings against is its held one less what the free joints take back at that frequency.
+                    Some(m) if free > 0 => {
+                        let (own, stiffness) = (m[k * all + k], j.gearbox.at(q[k]).stiffness);
+                        let mut eff = own;
+                        for _ in 0..3 {
+                            let w2 = stiffness / eff;
+                            let a: Vec<f64> = (0..free * free)
+                                .map(|rc| {
+                                    let (r, c) = (rc / free, rc % free);
+                                    m[(self.n() + r) * all + self.n() + c]
+                                        - if r == c { self.passive[r].0 / w2 } else { 0.0 }
+                                })
+                                .collect();
+                            let b: Vec<f64> = (0..free).map(|r| m[(self.n() + r) * all + k]).collect();
+                            let Some(x) = solve(&a, &b) else { break };
+                            eff = own - b.iter().zip(&x).map(|(b, x)| b * x).sum::<f64>();
+                        }
+                        eff
+                    }
+                    _ => mass[k * self.n() + k],
+                };
+                j.train_at(q[k], load / (j.ratio() * j.ratio()) + j.rotor_inertia)
             })
             .collect()
     }
