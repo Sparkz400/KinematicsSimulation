@@ -1294,7 +1294,7 @@ impl Machine for Crane {
         if self.full {
             let at = |d: usize| (self.travel(s, d), self.drive(d));
             return (0..self.layout.drives)
-                .map(|d| at(d))
+                .map(at)
                 .map(|((pos, speed), j)| j.stop_substeps(pos, speed, dt))
                 .max()
                 .unwrap_or(1);
