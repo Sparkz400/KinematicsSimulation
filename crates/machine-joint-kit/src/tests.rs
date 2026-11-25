@@ -802,6 +802,49 @@ fn a_level_link_sags_under_its_weight_as_a_cantilever_does() {
     assert!((exact - 48.506e-6).abs() < 1e-9 && bend > 0.0);
 }
 
+/// Two-way the tube's own weight bends its tip as the exact cantilever does, q L^4 / (8 E I) = 48.506 um: the exact first
+/// mode alone gives 49.16 um (1.3 % high), and the static coordinate without inertia beside it (`arm::Static`: the
+/// tip-force shape less its part along the first mode, K-orthogonal to it, its amplitude from the weights' load on it)
+/// completes the span of the first mode and the static shape, in which the tip's deflection is exact. `link.1.bend` is
+/// the first mode's coordinate, `link.1.bend_static` the static part's tip. Without the coordinate there is no such
+/// signal and the sum is the first mode's alone.
+#[test]
+fn a_level_link_sags_under_its_weight_as_a_cantilever_does_two_way() {
+    let mut cfg = URDF_ARM.config();
+    let m = {
+        // The tube of `one_bending_link`, acting back on its joint.
+        let one = one_bending_link();
+        drop(one);
+        let path = std::env::temp_dir().join("joint-kit-test-one-link.urdf");
+        for edit in [
+            format!("arm.urdf_file = {:?}", path.to_str().unwrap()),
+            "arm.gear_ratios = [120.0]".into(),
+            "effects.payload = false".into(),
+            "effects.link_bending = true".into(),
+            "effects.link_bending_reaction = true".into(),
+            "link_bending.outer_diameter_m = [0.06]".into(),
+            "link_bending.wall_m = [0.004]".into(),
+            "link_bending.youngs_modulus_pa = 2.1e11".into(),
+            "link_bending.damping_ratio = 0.0".into(),
+        ] {
+            cfg.set_text(&edit).unwrap();
+        }
+        (URDF_ARM.build)(&cfg).unwrap()
+    };
+    let (mut state, mut torque) = (Vec::new(), vec![0.0]);
+    m.equilibrium(&[0.0], &mut state, &mut torque);
+    let mut values = Vec::new();
+    m.signals(&state, &torque, &mut values);
+    let signal = |id: &str| values[m.signal_infos().iter().position(|s| s.id == id).unwrap()];
+    let (bend, rest) = (signal("link.1.bend"), signal("link.1.bend_static"));
+    let ei = 2.1e11 * sim_components::beam::tube_second_moment(0.06, 0.004);
+    let exact = 4.5 * 9.80665 / 0.8 * 0.8f64.powi(4) / (8.0 * ei);
+    println!("bend {bend}, static {rest}, tip {}, exact {exact}", bend + rest);
+    assert!(bend > exact && rest < 0.0, "the first mode alone is high: {bend} against {exact}, the rest {rest}");
+    near(bend + rest, exact, 1e-4, "the tip's sag");
+    assert!((bend / exact - 1.0 - 0.013).abs() < 0.002, "the first mode alone is 1.3 % high");
+}
+
 /// A steel tube 60 x 4 mm, 0.8 m long along x, on joint 1 about y (its URDF mass and inertia `tube`: kg, then ixx, iyy,
 /// izz about its centre in the middle), and at its end a body on joint 2 about x, the tube's own axis, with its centre
 /// on that axis (`tip`, likewise): the load beyond the tube as a tip mass and a tip inertia. Joint 1 between `lower`
