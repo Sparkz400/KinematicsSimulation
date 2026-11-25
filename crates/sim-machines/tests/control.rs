@@ -1397,7 +1397,8 @@ fn each_loop_is_measured_at_its_own_amplitude_and_the_hoist_without_the_efficien
 fn the_loop_margins_do_not_read_the_encoder_counts() {
     use sim_components::analysis::velocity_loop_margins;
     let entry = sim_machines::find("linear-motor-axis").unwrap();
-    let margin = |edit: &[&str]| velocity_loop_margins(entry, &config(entry, edit), &[]).unwrap()[0].1[0].gain_margin_db;
+    let margin =
+        |edit: &[&str]| velocity_loop_margins(entry, &config(entry, edit), &[]).unwrap()[0].1[0].gain_margin_db;
     let fine = margin(&["drive.encoder_counts_per_rev = 6.2831853e11"]);
     for edit in [&[][..], &["effects.torque_ripple = false"]] {
         let found = margin(edit);
