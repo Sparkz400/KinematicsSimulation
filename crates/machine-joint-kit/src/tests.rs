@@ -1466,6 +1466,40 @@ fn the_rocking_forearm_moves_the_tool_pose() {
     assert!((20e-6..60e-6).contains(&moved), "the flange moves {moved} m by the sag");
 }
 
+/// The tool's velocity on a two-way bending arm with gravity (the palletiser, tool space, rigid gears, no bars) is the
+/// rate of its pose: with the first mode's deflection d held and the arm moving along q' (the state's joint speeds), the
+/// central difference of `tool_state`'s pose over +-1e-5 s equals its velocity to 1e-6 of it. The static coordinate
+/// (`arm::Static`, its tip moves with q) and the modes' shift at their changing place are in the rate; without them
+/// the velocity misses d' s own share, some 1e-5 of the speed.
+#[test]
+fn the_tool_velocity_of_a_two_way_bending_arm_is_the_rate_of_its_pose() {
+    let mut cfg = bent_config(false, true);
+    cfg.set_text("kinematics.tool_space = true").unwrap();
+    let m = (PALLETISER.build)(&cfg).unwrap();
+    let (mut state, mut torque) = (Vec::new(), [0.0; 4]);
+    m.equilibrium(&[1.4, 0.3, 1.0, 0.5], &mut state, &mut torque);
+    // Rigid gears: q, q', the rotors' third block, then the bending mode's deflection and rate.
+    let n = 4;
+    state[n..2 * n].copy_from_slice(&[0.3, -0.2, 0.25, 0.1]);
+    state[3 * n] = 3.0e-4;
+    state[3 * n + 1] = 0.0;
+    let at = |s: f64| {
+        let mut moved = state.clone();
+        for k in 0..n {
+            moved[k] += s * state[n + k];
+        }
+        let (mut pos, mut vel) = ([0.0; 4], [0.0; 4]);
+        m.tool_state(&moved, &mut pos, &mut vel);
+        (pos, vel)
+    };
+    let (h, (ahead, _), (behind, _), (_, vel)) = (1e-5, at(1e-5), at(-1e-5), at(0.0));
+    let size = vel.iter().map(|v| v * v).sum::<f64>().sqrt();
+    for i in 0..4 {
+        let rate = (ahead[i] - behind[i]) / (2.0 * h);
+        assert!((rate - vel[i]).abs() < 1e-6 * size, "axis {i}: rate {rate}, velocity {}", vel[i]);
+    }
+}
+
 /// With the rocking on and no losses the palletiser keeps its energy within the suite's 0.1 % of what its pulse puts in,
 /// rigid and elastic, with gravity; with the rod's damper on its loss row closes the budget.
 #[test]

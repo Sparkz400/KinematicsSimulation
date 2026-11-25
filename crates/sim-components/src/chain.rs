@@ -1590,6 +1590,21 @@ impl<M: Mechanism> Machine for JointMachine<M> {
             let mut shift = vec![0.0; self.axes.len()];
             self.mechanism.static_shift(q, &mut shift);
             pos.iter_mut().zip(&shift).for_each(|(x, d)| *x += d);
+            // The rate of the static part and of the modes' shift along the joints' motion (their places change with q), by
+            // central differences over 1e-6 rad along q'.
+            let fastest = qd.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+            if fastest > 0.0 {
+                let h = 1e-6 / fastest;
+                let (d, _) = self.flex_state(s);
+                let at = |sign: f64| -> Vec<f64> {
+                    let moved: Vec<f64> = q.iter().zip(qd).map(|(q, v)| q + sign * h * v).collect();
+                    let mut stat = vec![0.0; self.axes.len()];
+                    self.mechanism.static_shift(&moved, &mut stat);
+                    stat.iter().zip(self.flex_shift(&moved, d)).map(|(a, b)| a + b).collect()
+                };
+                let (ahead, behind) = (at(1.0), at(-1.0));
+                vel.iter_mut().zip(ahead.iter().zip(&behind)).for_each(|(v, (a, b))| *v += (a - b) / (2.0 * h));
+            }
         }
         if self.mechanism.passive_in_modes() > 0 {
             let (p, at) = (self.passive.len(), self.passive_at());
