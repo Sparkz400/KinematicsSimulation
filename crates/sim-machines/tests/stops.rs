@@ -87,3 +87,17 @@ fn file_without_losses(entry: &MachineEntry) -> sim_core::Config {
     }
     cfg
 }
+
+/// An axis pushed into its stop and held there for 1 s (the cut kept while it rests in the stop: the contact's frequency
+/// is what the base step cannot hold uncut) stays finite, its energy less the torques' work within 1e-6 of the push's
+/// work. Hand bound for the cut: RK4 at the 15.6 us sub-step holds |lambda h| < 2.78, so a stop of k, c needs
+/// m >= k / 3.2e10 for its spring and m >= c / 1.78e5 for its damper (the linear stops of 2e6 N/m, 2000 N s/m: 11 g).
+#[test]
+fn an_axis_resting_in_its_stop_for_a_second_stays_bounded() {
+    let entry = sim_machines::find("single-axis").unwrap();
+    let cfg = (entry.suite_configs)().into_iter().next().unwrap();
+    let m = (entry.build)(&cfg).unwrap();
+    let r = stop_run(m.as_ref(), 0, 1.0, DT, 1.0, 1.0);
+    assert!(!r.broke && r.cut > 0, "{} cut of {}", r.cut, r.steps);
+    assert!(r.drift < 1e-6 * r.push_work.max(1e-3), "{} J of {} J", r.drift, r.push_work);
+}

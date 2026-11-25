@@ -393,8 +393,8 @@ const STOP_REACH: f64 = 2.0;
 /// error in steps at each contact, falling with about the third power of the sub-step: an arm's upper link, swinging
 /// into its joint's stop with a bending link and parallelogram bars, kept its energy to 1.3e-5 J of 2.8 mJ over 10 s
 /// at the 15.6 us sub-steps, 3.2e-7 J cut by 4 and 5.3e-9 J by 16 (1.8e-8 J with the stops off); three carriages
-/// pulsed into their stops, on springs alone, 7.7e-9 J, 2.6e-11 J cut by 16. Cut while resting in
-/// a stop, carriages held up in theirs 10 s took 68.5 s (98 % of the steps), against 5.9 s cut at the face only.
+/// pulsed into their stops, on springs alone, 7.7e-9 J, 2.6e-11 J cut by 16. An axis resting in a stop is cut all the
+/// while.
 pub const STOP_SUBSTEPS: u32 = 16;
 
 /// End stops of an axis whose stroke runs from 0 to `stroke`: a spring and a damper at both ends that act
@@ -432,20 +432,11 @@ impl HardStop {
         0.5 * self.stiffness * Self::beyond(pos, stroke).powi(2)
     }
 
-    /// Whether an axis at `pos` moving at `vel` may cross a stop's face within a base step `dt` (s), where the damper
-    /// takes hold or lets go (`STOP_SUBSTEPS`): the face nearer than `STOP_REACH` steps at its speed, the one it moves
-    /// towards from outside, the one it is beyond from inside. An axis resting in a stop is not near its face. Never
-    /// without stops.
+    /// Whether an axis at `pos` moving at `vel` meets a stop within a base step `dt` (s): in one already, or nearer to
+    /// the one it moves towards than `STOP_REACH` steps at its speed (`STOP_SUBSTEPS`). Never without stops.
     pub fn met_within(&self, pos: f64, vel: f64, stroke: f64, dt: f64) -> bool {
-        let beyond = Self::beyond(pos, stroke);
-        let face = if beyond != 0.0 {
-            beyond.abs()
-        } else if vel > 0.0 {
-            stroke - pos
-        } else {
-            pos
-        };
-        self.stiffness > 0.0 && face < STOP_REACH * vel.abs() * dt
+        let gap = if vel > 0.0 { stroke - pos } else { pos };
+        self.stiffness > 0.0 && (Self::beyond(pos, stroke) != 0.0 || gap < STOP_REACH * vel.abs() * dt)
     }
 
     /// The parts a sub-step is cut into for these stops (`met_within`): `STOP_SUBSTEPS`, else 1.
@@ -2848,21 +2839,19 @@ preload_n = 200.0
         }
     }
 
-    /// The step is cut where a stop's face is met within it, not while an axis rests in the stop (stroke 1 m, dt = 1 ms,
-    /// the reach 2 steps at the speed: 2 mm at 1 m/s): 1 mm short of the face going in, or 1 mm beyond it going out or
-    /// in, is cut by `STOP_SUBSTEPS`; mid-stroke, 1 mm inside at rest, 5 cm inside, or with no stops is not (it was cut
-    /// all the while before: carriages held up in their stops 10 s took 68.5 s against 5.9 s).
+    /// The step is cut where a stop is met within it and while an axis rests in it (the stiff contact's frequency is
+    /// what the base step cannot hold: stroke 1 m, dt = 1 ms, the reach 2 steps at the speed, 2 mm at 1 m/s): 1 mm
+    /// short of the face going in, and 1 mm or 5 cm inside it at rest, is cut by `STOP_SUBSTEPS`; mid-stroke, or with no
+    /// stops, it is not.
     #[test]
-    fn the_step_is_cut_at_a_stops_face_and_not_while_resting_in_it() {
+    fn the_step_is_cut_at_a_stop_and_while_resting_in_it() {
         let stop = HardStop { stiffness: 1e6, damping: 200.0 };
         let (stroke, dt) = (1.0, 1e-3);
         let cut = |pos: f64, vel: f64| stop.substeps(pos, vel, stroke, dt);
         assert_eq!(cut(0.999, 1.0), STOP_SUBSTEPS);
         assert_eq!(cut(0.5, 1.0), 1);
-        assert_eq!(cut(1.001, -1.0), STOP_SUBSTEPS);
-        assert_eq!(cut(1.001, 1.0), STOP_SUBSTEPS);
-        assert_eq!(cut(1.001, 0.0), 1);
-        assert_eq!(cut(1.05, 1.0), 1);
+        assert_eq!(cut(1.001, 0.0), STOP_SUBSTEPS);
+        assert_eq!(cut(1.05, 0.0), STOP_SUBSTEPS);
         assert_eq!(HardStop { stiffness: 0.0, damping: 0.0 }.substeps(0.999, 1.0, stroke, dt), 1);
     }
 }
