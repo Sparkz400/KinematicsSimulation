@@ -452,6 +452,11 @@ pub fn velocity_loops(entry: &MachineEntry, cfg: &Config, targets: &Targets) -> 
             // that gain).
             let resolved = resolve(entry, &config)?;
             let pose = &crate::analysis::margin_poses(&resolved)?[fail.worst_pose];
+            // With the payload the cycle has at that pose (`margin_payloads`).
+            let mut resolved = resolved;
+            if !crate::analysis::margin_payloads(&resolved)?[fail.worst_pose] {
+                resolved.set_text("effects.payload = false")?;
+            }
             let mode = (entry.build)(&resolved)?
                 .modes(pose)
                 .iter()
