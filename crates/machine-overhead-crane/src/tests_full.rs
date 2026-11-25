@@ -1176,3 +1176,72 @@ fn a_pick_commanded_with_the_hook_block_inside_the_payload_is_refused_at_the_gri
     let (refused, energy, held) = grip(2.5);
     assert!(refused.is_none() && held && energy != 0.0, "{refused:?} {energy} {held}");
 }
+
+/// The hook block sliding on the payload's top rubs with Coulomb friction mu_f N along the face (`faces`; the floor's
+/// coefficient, 0.3 here): the payload let go and set down on the floor, the hook block on it with the rope slack, N = m_hook g
+/// by hand, the block pushed to 1 m/s along x slows by mu g t = 0.3 x 9.80665 x 0.1 = 0.2942 m/s in 0.1 s (the 5 mm/s
+/// smoothing is far under its speed); without the coefficient it keeps its 1 m/s. Before, no friction acted along a face.
+#[test]
+fn the_hook_block_rubs_along_the_payloads_top() {
+    let slide = |mu: f64| {
+        let mut m = crane(&lossless(&[
+            "effects.hook_block = true",
+            "effects.floor_contact = true",
+            "effects.holding_brake = true",
+            &format!("crane.floor_friction_coefficient = {mu}"),
+        ]));
+        m.set_brake_engaged(true);
+        let floor = m.floor.unwrap();
+        let (mut s, hold) = at_rest(&m, [5.0, 2.0, floor + m.sling.unwrap() + 0.01]);
+        let gap = m.lower(&s).0[2] - floor;
+        s[2] += gap + 1.2;
+        let mut rk = Rk4::new(m.state_len());
+        let mut run = |m: &mut Crane, s: &mut Vec<f64>, seconds: f64| {
+            for _ in 0..(seconds / DT) as usize {
+                advance(m, &mut rk, s, &hold, DT, 4);
+                m.after_step(s, DT);
+            }
+        };
+        run(&mut m, &mut s, 1.5);
+        m.set_payload_attached(false);
+        run(&mut m, &mut s, 0.5);
+        s[LOAD_SPEED] = 1.0;
+        run(&mut m, &mut s, 0.1);
+        s[LOAD_SPEED]
+    };
+    assert!((slide(0.0) - 1.0).abs() < 1e-3, "{}", slide(0.0));
+    let rubbed = slide(0.3);
+    assert!((rubbed - (1.0 - 0.3 * 9.80665 * 0.1)).abs() < 0.02, "{rubbed}");
+}
+
+/// A payload let go in the air falls free to the floor (it vanished before): from rest at h over the floor its point is at
+/// z0 - g t^2 / 2 with the speed -g t after t (by hand, 0.2 s), lands at t = sqrt(2 h / g) at its place on the floor and
+/// stands there as the box the hook block meets (`left`), no longer falling; the machine's energy is the same all
+/// the way (the payload's fall is not in it).
+#[test]
+fn a_payload_let_go_in_the_air_falls_to_the_floor() {
+    let mut m = crane(&lossless(&["effects.hook_block = true", "effects.floor_contact = true"]));
+    let floor = m.floor.unwrap();
+    let (mut s, _) = at_rest(&m, [5.0, 2.0, floor + 3.0]);
+    let p2 = m.lower(&s).0;
+    let h = p2[2] - floor;
+    assert!(h > 1.5, "{h}");
+    m.set_payload_attached(false);
+    let calls = std::cell::Cell::new(0usize);
+    let run_to = |m: &mut Crane, s: &mut Vec<f64>, seconds: f64| {
+        while (calls.get() as f64) < (seconds / DT).round() {
+            m.after_step(s, DT);
+            calls.set(calls.get() + 1);
+        }
+    };
+    run_to(&mut m, &mut s, DT);
+    let energy = m.energy(&s);
+    run_to(&mut m, &mut s, 0.2);
+    let (t, g) = (calls.get() as f64 * DT, m.g);
+    let (c, v) = (m.left.unwrap(), m.fall.unwrap());
+    assert!((c[2] - (p2[2] - 0.5 * g * t * t)).abs() < 1e-9 && (v[2] + g * t).abs() < 1e-9, "{c:?} {v:?} at {t} s");
+    assert!(c[0] == p2[0] && c[1] == p2[1] && m.faces(&s).is_empty());
+    run_to(&mut m, &mut s, (2.0 * h / g).sqrt() + 0.05);
+    assert!(m.fall.is_none() && m.left == Some([p2[0], p2[1], floor]), "{:?} {:?}", m.left, m.fall);
+    assert!((m.energy(&s) - energy).abs() < 1e-9, "{} J against {energy} J", m.energy(&s));
+}

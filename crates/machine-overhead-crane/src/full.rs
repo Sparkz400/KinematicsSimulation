@@ -212,13 +212,13 @@ impl Crane {
     }
 
     /// With effects.hook_block: the span d from the hook block's point to the payload's (P2 - P1) and its rate, the
-    /// sling's while a payload hangs on it, else to the payload set down on the floor (`left`, standing still); `None`
+    /// sling's while a payload hangs on it, else to the payload set down on the floor (`left`, standing still; not while it falls); `None`
     /// with neither.
     pub(crate) fn payload_span(&self, s: &[f64]) -> Option<(V3, V3)> {
         if let Some(a0) = self.layout.sling.filter(|_| self.payload_mass() > 0.0) {
             return Some(([s[a0], s[a0 + 1], s[a0 + 2]], [s[a0 + 3], s[a0 + 4], s[a0 + 5]]));
         }
-        let c = self.left?;
+        let c = self.left.filter(|_| self.fall.is_none())?;
         Some((sub(c, [s[LOAD], s[LOAD + 1], s[LOAD + 2]]), [-s[LOAD_SPEED], -s[LOAD_SPEED + 1], -s[LOAD_SPEED + 2]]))
     }
 
@@ -423,8 +423,9 @@ impl Crane {
         // one-sided constraint, the depth's acceleration r . q'' = 0 where it would go in, its push lambda >= 0 out of
         // the payload on the hook block and back on the payload (on the span's coordinate; against the payload set down
         // on the hook block's own). As the floor's, it holds a body at rest only; one coming in lands at the step's end
-        // (`after_step`, plastic, booked). Nothing along the faces: no friction there.
-        let resting: Vec<Vec<f64>> = self
+        // (`after_step`, plastic, booked). Along the faces it rubs with Coulomb friction mu_f N (`crane.floor_friction_coefficient`,
+        // as the floor's), N the face's push, on the span coordinate of the sling or the hook block's own.
+        let resting: Vec<(Face, Vec<f64>)> = self
             .faces(s)
             .iter()
             .filter(|f| f.depth.abs() <= FLOOR_ROUNDING && f.rate.abs() <= FLOOR_ROUNDING)
@@ -435,12 +436,24 @@ impl Crane {
                 };
                 let mut row = vec![0.0; n];
                 row[lay.pos.iter().position(|&p| p == state).expect("a coordinate")] = sign;
-                row
+                (*f, row)
             })
             .collect();
+        // Where a face's friction acts: the span's coordinates (the payload's rate against the hook block's), or the
+        // hook block's own against the payload set down.
+        let rubbed = |k: usize| match lay.sling.filter(|_| m2 > 0.0) {
+            Some(a0) => (a0 + k, s[a0 + 3 + k]),
+            None => (LOAD + k, s[LOAD_SPEED + k]),
+        };
         let (mut acc, mut tension, mut push, mut fric) = (nan(), 0.0, 0.0, [0.0; 2]);
+        let (mut face_force, mut face_power) = (vec![[0.0; 3]; resting.len()], 0.0);
         for _ in 0..6 {
-            let rhs_f: Vec<f64> = (0..n).map(|i| rhs[i] + jac[i][0] * fric[0] + jac[i][1] * fric[1]).collect();
+            let mut rhs_f: Vec<f64> = (0..n).map(|i| rhs[i] + jac[i][0] * fric[0] + jac[i][1] * fric[1]).collect();
+            for (force, (face, _)) in face_force.iter().zip(&resting) {
+                for j in (0..3).filter(|&j| j != face.k) {
+                    rhs_f[lay.pos.iter().position(|&p| p == rubbed(j).0).expect("a coordinate")] += force[j];
+                }
+            }
             let q0 = solve(&mm, &rhs_f).unwrap_or_else(nan);
             let mut set: Vec<(Vec<f64>, Vec<f64>, f64)> = rope_row.iter().cloned().collect();
             let mut taut = rope_row.is_some();
@@ -457,13 +470,16 @@ impl Crane {
                 }
                 floor_at = Some(set.len() - 1);
             }
-            for row in &resting {
+            let mut held = Vec::new();
+            for (i, (_, row)) in resting.iter().enumerate() {
                 if dn(row, &a) > 0.0 {
                     set.push((row.clone(), row.iter().map(|v| -v).collect(), 0.0));
                     (a, lam) = constrained(&mm, &q0, &set);
                     if lam.last().is_some_and(|l| *l < 0.0) {
                         set.pop();
                         (a, lam) = constrained(&mm, &q0, &set);
+                    } else {
+                        held.push((i, set.len() - 1));
                     }
                 }
             }
@@ -472,11 +488,21 @@ impl Crane {
             }
             (acc, tension) = (a, if taut { lam[0] } else { 0.0 });
             fric = self.floor_friction_force(push, vh);
-            if push == 0.0 {
+            // Each face held rubs along the other two axes against the rate there (`rubbed`).
+            face_force.fill([0.0; 3]);
+            face_power = 0.0;
+            for &(i, at) in &held {
+                let t: Vec<usize> = (0..3).filter(|&j| j != resting[i].0.k).collect();
+                let v = [rubbed(t[0]).1, rubbed(t[1]).1];
+                let f = self.floor_friction_force(lam[at].max(0.0), v);
+                (face_force[i][t[0]], face_force[i][t[1]]) = (f[0], f[1]);
+                face_power -= f[0] * v[0] + f[1] * v[1];
+            }
+            if push == 0.0 && face_force.iter().all(|f| *f == [0.0; 3]) {
                 break;
             }
         }
-        let (floor_force, floor_power) = (push, -(fric[0] * vh[0] + fric[1] * vh[1]));
+        let (floor_force, floor_power) = (push, face_power - (fric[0] * vh[0] + fric[1] * vh[1]));
         if !self.elastic {
             (rope.tension, rope.drum) = (tension, tension);
         }

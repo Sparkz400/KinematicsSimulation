@@ -287,6 +287,9 @@ pub struct Crane {
     /// effects.hook_block with the floor: where the payload's point stands since it was set down there and let go, until
     /// the next pick (`after_step`); the hook block meets its box as it met it on the sling (`faces`).
     left: Option<V3>,
+    /// The velocity of the payload let go in the air while it falls to the floor (`after_step`): free, with `left` its
+    /// point; the hook block does not meet it on the way. `None` once it stands.
+    fall: Option<V3>,
     /// effects.joint_elasticity.
     elastic_drives: bool,
     /// effects.bridge_skew: the yaw and the second end carriage's drive (the first is `drives[0]`).
@@ -429,6 +432,7 @@ impl Crane {
             payload: if cfg.bool("effects.payload")? { cfg.non_negative("crane.payload_kg")? } else { 0.0 },
             attached: true,
             left: None,
+            fall: None,
             picked: false,
             pick_loss: 0.0,
             floor: if cfg.bool("effects.floor_contact")? {
@@ -1152,14 +1156,31 @@ impl Machine for Crane {
         let picked = std::mem::take(&mut self.picked);
         if picked {
             // A payload set down standing on the floor stays there, a box the hook block meets (`faces`), until the next
-            // pick; one let go in the air is gone.
+            // pick; one let go in the air falls free to the floor (`fall`) and stands there.
             self.left = None;
+            self.fall = None;
             if let (false, Some(a0), Some(floor)) = (self.attached, self.layout.sling, self.floor) {
                 let p2: V3 = std::array::from_fn(|k| s[LOAD + k] + s[a0 + k]);
                 if self.payload > 0.0 && p2[2] <= floor + FLOOR_ROUNDING {
                     // On the floor, where the step's end would have stood it.
                     self.left = Some([p2[0], p2[1], floor]);
+                } else if self.payload > 0.0 {
+                    self.left = Some(p2);
+                    self.fall = Some(std::array::from_fn(|k| s[LOAD_SPEED + k] + s[a0 + 3 + k]));
                 }
+            }
+        }
+        if let (Some(v), Some(c), Some(floor)) = (self.fall, self.left, self.floor) {
+            // Free fall for this step, or to the floor within it (exact for a constant g): the payload then stands where
+            // it landed, its fall's energy never in the machine's (the payload left it at the grip's release).
+            let g = self.g;
+            let t = (v[2] + (v[2] * v[2] + 2.0 * g * (c[2] - floor)).sqrt()) / g;
+            if t <= dt {
+                self.left = Some([c[0] + v[0] * t, c[1] + v[1] * t, floor]);
+                self.fall = None;
+            } else {
+                self.left = Some([c[0] + v[0] * dt, c[1] + v[1] * dt, c[2] + v[2] * dt - 0.5 * g * dt * dt]);
+                self.fall = Some([v[0], v[1], v[2] - g * dt]);
             }
         }
         if !picked && self.floor.is_none() && self.faces(s).is_empty() {
