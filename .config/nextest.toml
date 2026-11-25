@@ -726,6 +726,7 @@ not ((package(sim-machines) & binary(control) & test(/^across_the_bounds::.*_fri
 | (binary_id(=sim-machines::tune) & test(=a_resonance_that_holds_the_gain_back_gets_a_notch_and_a_higher_gain))
 | (binary_id(=sim-machines::tune) & test(=an_unstable_gain_is_lowered_to_one_that_meets_the_targets))
 | (binary_id(=sim-machines::tune) & test(=targets_no_gain_meets_are_reported_not_met))
+| (binary_id(=sim-machines::tune) & test(=the_gains_found_hold_their_margins_with_the_friction_off_too))
 | (binary_id(=sim-machines::views) & test(=comparing_friction_on_and_off_gives_the_friction_torque))
 | (binary_id(=sim-opcua::interop) & test(=a_user_certificate_lets_in_its_holder_only))
 | (binary_id(=sim-opcua::interop) & test(=a_user_name_and_password_keep_others_out))
