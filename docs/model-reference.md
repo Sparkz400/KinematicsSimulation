@@ -2054,8 +2054,14 @@ between the springs), to 1e-6 (`the_rocking_forearm_rings_as_the_two_masses_by_h
 rod by −h_r / (k c²) (`passive_rest`, by fixed point): on the palletiser upright, forearm level, carton on, g (20 × 0.55 +
 33 × 1.2 − 8 × 0.3) / 1.926e7 = 2.4542e-5 rad, to 1e-6 (`the_palletisers_forearm_sags_on_its_rod_by_hand`); the energy
 holds rigid and elastic (1.0e-8 J of 2.8 mJ, 6.1e-9 J of 10.2 mJ) and the loss budget closes
-(`the_rocking_forearm_keeps_the_energy`). Not in: the tool pose, which reads the motors' joints (r moves the flange by
-some 30 µm at rest), the planner's trains and the held modes of an arm of several motors (they hold the passive joints).
+(`the_rocking_forearm_keeps_the_energy`). The rocking is in the tool pose in tool space (`Mechanism::passive_shift`: the
+flange with r less that without; it stands 1.2 m × 2.45e-5 rad ≈ 29 µm lower at rest, which `equilibrium` takes out of
+the joints it inverts to, so the pose reads as commanded, `the_rocking_forearm_moves_the_tool_pose`). The planner's
+trains and the held modes of an arm of several motors take it free as a coordinate of its own (the train of the
+carrying motor is the low two-mass mode's, 26.96 Hz and not the 27.10 Hz of the forearm held), and the rod's damper
+c_a c² is in the modes' damping figures, φᵀCφ / (2 ω φᵀMφ) by hand
+(`an_arms_held_modes_and_trains_take_the_rocking_forearm_free`). Not in: the two-way link bending's coupled modes,
+which still hold the passive joints.
 
 **A four-bar of unequal links** (`arm.four_bar_*`, since 22 November). A loop the URDF leaves out whose bars do not
 stay parallel to a link: a crank point C on one link drives a coupler of length l_c to the point T, which a follower of
