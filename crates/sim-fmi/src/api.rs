@@ -677,8 +677,9 @@ impl Instance {
     }
 }
 
-/// The serialized state's format; a state of another one (format 2 replayed its steps) is refused by name.
-const STATE_MAGIC: &[u8] = b"sim-fmi state 3\0";
+/// The serialized state's format; a state of another one (format 2 replayed its steps, format 3 had the snapshot layout
+/// of before 25 November) is refused by name.
+const STATE_MAGIC: &[u8] = b"sim-fmi state 4\0";
 
 impl FmuState {
     /// The state as bytes: the format, the FMU's version, then little-endian numbers, lengths as u64, texts as UTF-8,
@@ -1414,8 +1415,11 @@ mod tests {
     /// format or version, not as damaged; a whole state of this version reads back, and one byte more is damage.
     #[test]
     fn a_state_of_another_format_or_version_is_refused_by_name() {
-        let old = [b"sim-fmi state 2\0".as_slice(), &[0; 40]].concat();
-        assert_eq!(FmuState::from_bytes(&old).err(), Some(("fmi-error-fmu-state-version", "sim-fmi state 2".into())));
+        for format in [2, 3] {
+            let old = [format!("sim-fmi state {format}\0").as_bytes(), &[0; 40]].concat();
+            let named = Some(("fmi-error-fmu-state-version", format!("sim-fmi state {format}")));
+            assert_eq!(FmuState::from_bytes(&old).err(), named);
+        }
         let mut other = STATE_MAGIC.to_vec();
         other.extend(5u64.to_le_bytes());
         other.extend(b"0.9.0");
