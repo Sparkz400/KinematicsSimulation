@@ -1066,6 +1066,31 @@ impl TGantry {
         (hanging, lean)
     }
 
+    /// Whether an obstacle's push acts at the payload's own point (`contact_state`): with the lean and a payload, which
+    /// hangs 0.06 m below the flange's lever and so stands back from the tool's point as the Z axis leans.
+    fn pushes_at_payload(&self) -> bool {
+        self.elastic && self.flex.is_some() && self.payload() > 0.0
+    }
+
+    /// The payload's centre as `collision_bodies` places it (`hanging`, undrawn-exaggerated, plus the frame's sway), as
+    /// [x, z] up to the constant offsets of the scene, and its velocity, which is linear in the state's rates. The
+    /// payload hangs `arm + 0.06` m below the carriage, `arm` the tool's lever, and the lean turns it about the
+    /// carriage by asin(xi), xi = tip(z) u / arm: x_p = x + q + (arm + 0.06) xi, z_p = (z - c) sqrt(1 - xi^2).
+    fn payload_point(&self, s: &[f64]) -> ([f64; 2], [f64; 2]) {
+        let (x, z, q, u) = (s[X], s[Z], s[Q], s[U]);
+        let (vx, vz, vq, vu) = (s[V + X], s[V + Z], s[V + Q], s[V + U]);
+        let (drop, tip) = (self.axes[1].max + self.span_min + 0.042, self.flex_at(z).2);
+        let arm = (drop - z).max(0.05);
+        // The lever's rate: the arm shortens as z rises (unless it is held at its floor).
+        let arm_rate = if drop - z > 0.05 { -vz } else { 0.0 };
+        let xi = (tip * u / arm).clamp(-0.5, 0.5);
+        let xi_rate = ((self.tip_slope(z)[0] * u * vz + tip * vu) * arm - tip * u * arm_rate) / (arm * arm);
+        let (drop_z, cos) = (z - (drop + 0.06), (1.0 - xi * xi).sqrt());
+        let pos = [x + q + (arm + 0.06) * xi, drop_z * cos];
+        let vel = [vx + vq + arm_rate * xi + (arm + 0.06) * xi_rate, vz * cos - drop_z * xi * xi_rate / cos];
+        (pos, vel)
+    }
+
     /// Bearing friction of the idlers as forces opposing (vx, vz): each idler holds back the belt that
     /// passes it (see the module comment for the speeds).
     fn idler_friction(&self, vx: f64, vz: f64) -> (f64, f64) {
@@ -2142,13 +2167,46 @@ impl Machine for TGantry {
     fn set_dwelling(&mut self, dwelling: bool) {
         self.dwelling = dwelling;
     }
-    /// The push acts at the tool tip in either model; its power is the budget's crash row, not the process's.
+    /// The push acts on the contact point (`contact_state`) in either model; its power is the budget's crash row, not
+    /// the process's.
     fn set_tool_force(&mut self, force: &[f64]) -> bool {
         self.push = [force[0], force[1]];
         true
     }
+    /// With the lean and a payload the push acts at the payload's point (`payload_point`), which stands back from the
+    /// tool's by the lean: the slopes of the clearance along it and the generalised forces are those of the box that
+    /// touches. Else at the tool.
+    fn contact_state(&self, s: &[f64], pos: &mut [f64], vel: &mut [f64]) {
+        if self.pushes_at_payload() {
+            let (p, v) = self.payload_point(s);
+            pos[..2].copy_from_slice(&p);
+            vel[..2].copy_from_slice(&v);
+        } else {
+            self.tool_state(s, pos, vel)
+        }
+    }
+    /// The state with the payload's point at `at` (x and z moved, the lean as it is): its place moves with x one for one
+    /// and with z by the lean's cosine, so a few corrections settle it.
+    fn contact_placed(&self, s: &[f64], at: &[f64], out: &mut Vec<f64>) {
+        if !self.pushes_at_payload() {
+            let mut torque = vec![0.0; self.motors().len()];
+            return self.equilibrium(at, out, &mut torque);
+        }
+        out.clear();
+        out.extend_from_slice(s);
+        for _ in 0..3 {
+            let (p, _) = self.payload_point(out);
+            out[X] += at[0] - p[0];
+            out[Z] += at[1] - p[1];
+        }
+    }
     fn set_brake_engaged(&mut self, engaged: bool) {
         self.brake_engaged = engaged;
+    }
+    /// A stop met within the step (`HardStop::substeps`, `RotaryJoint::stop_substeps`).
+    fn substeps_wanted(&self, s: &[f64], _torque: &[f64], dt: f64, _substeps: u32) -> u32 {
+        let v = if self.elastic { [s[V + X], s[V + Z]] } else { [s[2], s[3]] };
+        (0..2).map(|k| self.stops.substeps(s[k], v[k], self.axes[k].max, dt)).max().unwrap_or(1)
     }
 
     fn memory(&self) -> Vec<f64> {

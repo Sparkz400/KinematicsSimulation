@@ -1015,3 +1015,46 @@ fn the_winders_dancer_stands_on_a_slab_by_its_spring() {
         budget.supply
     );
 }
+
+/// The T-gantry's payload hangs below the leaning Z axis and stands back from the tool's point by the lean times its
+/// lever (the tool 0.042 m under the idler's centre, the payload 0.06 m lower still), so that the tool's speed is not
+/// the payload's: the lean's rate moves the payload 1 + 0.06 / arm times as far. A push on the payload (the box
+/// that touches a slab) is then at the payload's point (`Machine::contact_state`): its rates are those of the box's
+/// centre as the collision bodies place it, by central differences of the placed boxes, and the point placed at
+/// `contact_placed` is where it was asked to be. With the tool's point (the default) the rates would be off by the
+/// difference of the lean's speed, here some 8 % of it.
+#[test]
+fn a_payload_under_a_leaning_z_axis_is_pushed_at_its_own_point() {
+    let entry = find("t-gantry").unwrap();
+    let Sim { machine, state, .. } = Sim::new(entry, &with(entry, &["effects.tool_flex = true"])).unwrap();
+    let (x, z, q, u, v) = (0, 1, 6, 7, 9);
+    let mut s = state.clone();
+    (s[x], s[z], s[q], s[u]) = (0.4, -0.1, 2e-4, 3e-4);
+    (s[v + x], s[v + z], s[v + q], s[v + u]) = (0.3, -0.2, 0.01, 0.05);
+    let n = machine.contact_axes();
+    let (mut pos, mut vel, mut tool, mut tool_vel) = (vec![0.0; n], vec![0.0; n], vec![0.0; n], vec![0.0; n]);
+    machine.contact_state(&s, &mut pos, &mut vel);
+    machine.tool_state(&s, &mut tool, &mut tool_vel);
+    // The payload is the last of the collision bodies (z axis, flange, payload).
+    let centre = |s: &[f64]| *machine.collision_bodies(s).last().unwrap();
+    let eps = 1e-7;
+    let moved = |sign: f64| {
+        let mut at = s.clone();
+        for i in [x, z, q, u] {
+            at[i] += sign * eps * s[v + i];
+        }
+        centre(&at).centre
+    };
+    let (up, down) = (moved(1.0), moved(-1.0));
+    let along = [up[0] - down[0], up[2] - down[2]].map(|d| d / (2.0 * eps));
+    println!("payload point's speed {vel:?}, the boxes' {along:?}, the tool's {tool_vel:?}");
+    for k in 0..2 {
+        assert!((vel[k] - along[k]).abs() < 1e-6, "axis {k}: {} against the boxes' {}", vel[k], along[k]);
+    }
+    assert!((vel[0] - tool_vel[0]).abs() > 1e-3, "the payload moves with the tool: {} and {}", vel[0], tool_vel[0]);
+    // Placed at a point 2 mm off, the payload's box is there.
+    let mut placed = Vec::new();
+    machine.contact_placed(&s, &[pos[0] + 2e-3, pos[1] - 3e-3], &mut placed);
+    let (here, there) = (centre(&s).centre, centre(&placed).centre);
+    assert!((there[0] - here[0] - 2e-3).abs() < 1e-9 && (there[2] - here[2] + 3e-3).abs() < 1e-9, "{here:?} {there:?}");
+}

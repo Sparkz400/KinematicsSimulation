@@ -439,6 +439,11 @@ impl HardStop {
         self.stiffness > 0.0 && (Self::beyond(pos, stroke) != 0.0 || gap < STOP_REACH * vel.abs() * dt)
     }
 
+    /// The parts a sub-step is cut into for these stops (`met_within`): `STOP_SUBSTEPS`, else 1.
+    pub fn substeps(&self, pos: f64, vel: f64, stroke: f64, dt: f64) -> u32 {
+        if self.met_within(pos, vel, stroke, dt) { STOP_SUBSTEPS } else { 1 }
+    }
+
     /// Power the stops take, W: what the axis loses to them less what their springs store.
     pub fn loss_power(&self, pos: f64, vel: f64, stroke: f64) -> f64 {
         -(self.force(pos, vel, stroke) + self.stiffness * Self::beyond(pos, stroke)) * vel
@@ -2832,5 +2837,21 @@ preload_n = 200.0
             assert!((g.mesh_friction(-100.0, -1.0) + 20.0).abs() < 1e-12);
             assert!((g.mesh_friction(-100.0, 1.0) - back).abs() < 1e-9);
         }
+    }
+
+    /// The step is cut where a stop is met within it and while an axis rests in it (the stiff contact's frequency is
+    /// what the base step cannot hold: stroke 1 m, dt = 1 ms, the reach 2 steps at the speed, 2 mm at 1 m/s): 1 mm
+    /// short of the face going in, and 1 mm or 5 cm inside it at rest, is cut by `STOP_SUBSTEPS`; mid-stroke, or with no
+    /// stops, it is not.
+    #[test]
+    fn the_step_is_cut_at_a_stop_and_while_resting_in_it() {
+        let stop = HardStop { stiffness: 1e6, damping: 200.0 };
+        let (stroke, dt) = (1.0, 1e-3);
+        let cut = |pos: f64, vel: f64| stop.substeps(pos, vel, stroke, dt);
+        assert_eq!(cut(0.999, 1.0), STOP_SUBSTEPS);
+        assert_eq!(cut(0.5, 1.0), 1);
+        assert_eq!(cut(1.001, 0.0), STOP_SUBSTEPS);
+        assert_eq!(cut(1.05, 0.0), STOP_SUBSTEPS);
+        assert_eq!(HardStop { stiffness: 0.0, damping: 0.0 }.substeps(0.999, 1.0, stroke, dt), 1);
     }
 }
