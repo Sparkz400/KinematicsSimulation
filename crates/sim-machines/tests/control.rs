@@ -1272,7 +1272,7 @@ fn loops_keep_their_margins(names: &[&str], across: Option<bool>) {
 /// its cycle, which measures that pose's run as the whole measurement does (each pose's run is settled at its own start
 /// pose, with its own modes among the frequencies), so that a slow config's poses can be tests of their own.
 fn loops_keep_their_margins_at(names: &[&str], across: Option<bool>, pose: Option<usize>) {
-    use sim_components::analysis::{bounds, margin_poses, velocity_loop_margins};
+    use sim_components::analysis::{bounds, margin_payloads, margin_poses, velocity_loop_margins};
     let configs: Vec<_> = shipped_configs().into_iter().filter(|(name, ..)| names.contains(&name.as_str())).collect();
     assert_eq!(configs.len(), names.len(), "{names:?}");
     let (phase, gain) = (35.0, 6.0);
@@ -1304,7 +1304,12 @@ fn loops_keep_their_margins_at(names: &[&str], across: Option<bool>, pose: Optio
             let cfg = match pose {
                 Some(k) => {
                     let at = margin_poses(&cfg).unwrap().swap_remove(k);
-                    config_of(&cfg, &[format!("start.pose = {at:?}"), "cycle.segment = []".into()])
+                    let mut edits = vec![format!("start.pose = {at:?}"), "cycle.segment = []".to_string()];
+                    // The payload the cycle has there (`margin_payloads`), as `velocity_loop_margins` takes it.
+                    if !margin_payloads(&cfg).unwrap()[k] {
+                        edits.push("effects.payload = false".into());
+                    }
+                    config_of(&cfg, &edits)
                 }
                 None => cfg,
             };
@@ -1760,4 +1765,33 @@ fn a_pick_whose_hook_block_would_hang_inside_the_payload_is_refused() {
     assert_eq!(with(2.7, true), Some(("error-pick-hook-in-payload", "cycle.segment[2]".to_string())));
     assert_eq!(with(2.5, true), None);
     assert_eq!(with(2.7, false), None);
+}
+
+/// The margins at a pose of the cycle are taken in the payload state the cycle has there (`margin_payloads`), not the
+/// start's. The single axis starts at 0.1 m with the payload on and the cycle's first segment arrives at 0.9 m with it
+/// off (the second returns to the start with it on, a state already measured): two states, and the run at 0.9 m is
+/// named for it and is, to the bit, the config started at 0.9 m with `effects.payload = false` and no cycle, which
+/// is not what the same pose with the payload on measures. Fails where the runs keep the start's state (the run is
+/// named `start.pose=[0.9]` and measures the loaded axis).
+#[test]
+fn the_margins_at_a_pose_follow_the_payload_the_cycle_has_there() {
+    use sim_components::analysis::{margin_payloads, velocity_loop_margins};
+    let entry = sim_machines::find("single-axis").unwrap();
+    let cfg = entry.config();
+    assert_eq!(margin_payloads(&cfg).unwrap(), [true, false]);
+    let runs = velocity_loop_margins(entry, &cfg, &[]).unwrap();
+    assert_eq!(
+        runs.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(),
+        ["", "start.pose=[0.9] effects.payload=false"]
+    );
+    let figures = |cfg: &Config| {
+        let measured = velocity_loop_margins(entry, cfg, &[]).unwrap();
+        measured[0].1.iter().map(|m| (m.crossover_hz, m.phase_margin_deg, m.gain_margin_db)).collect::<Vec<_>>()
+    };
+    let at_0_9 = ["start.pose = [0.9]", "cycle.segment = []"];
+    let unloaded = figures(&config_of(&cfg, &[at_0_9[0], at_0_9[1], "effects.payload = false"]));
+    let loaded = figures(&config_of(&cfg, &at_0_9));
+    let run: Vec<_> = runs[1].1.iter().map(|m| (m.crossover_hz, m.phase_margin_deg, m.gain_margin_db)).collect();
+    assert_eq!(run, unloaded);
+    assert_ne!(run, loaded);
 }

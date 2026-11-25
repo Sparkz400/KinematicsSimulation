@@ -4693,7 +4693,12 @@ pub fn velocity_loop_responses(
     // Each config at its own start pose (`velocity_loop_margins` measures several poses): its modes there.
     let mut own: Vec<Vec<f64>> = Vec::with_capacity(configs.len());
     for cfg in configs {
-        let modes = machine.modes(&cfg.f64s("start.pose")?);
+        // A run without the payload (`margin_payloads`) has the modes of the machine without it.
+        let modes = if cfg.bool("effects.payload").ok() == first.bool("effects.payload").ok() {
+            machine.modes(&cfg.f64s("start.pose")?)
+        } else {
+            (entry.build)(&crate::catalog::resolve(entry, cfg)?)?.modes(&cfg.f64s("start.pose")?)
+        };
         own.push(frequencies.iter().copied().chain(modes.iter().map(|m| m.hz).filter(|f| range.contains(f))).collect());
     }
     let motors = machine.motors().len();
@@ -4784,30 +4789,50 @@ pub fn velocity_loop_responses(
 }
 
 /// The poses the loops are judged at (`velocity_loop_margins`, `backlash_hammering`): the start pose first, then each
-/// other pose the cycle stops at (the targets of `cycle.segment`), once each. The start pose alone without a cycle.
+/// other pose the cycle stops at (the targets of `cycle.segment`), once each; a pose the cycle reaches with the payload
+/// on and with it off is listed once for each (`margin_payloads`). The start pose alone without a cycle.
 pub fn margin_poses(cfg: &Config) -> Result<Vec<Vec<f64>>, ConfigError> {
-    let mut poses = vec![cfg.f64s("start.pose")?];
+    Ok(margin_states(cfg)?.into_iter().map(|(pose, _)| pose).collect())
+}
+
+/// Whether the payload is on at each pose of `margin_poses`: on at the start (the controller starts with it attached),
+/// then as the segment that arrives there has it (`payload` is the gripper's state once the segment has arrived). All on
+/// where the machine has no payload (`effects.payload` off), which changes nothing in it.
+pub fn margin_payloads(cfg: &Config) -> Result<Vec<bool>, ConfigError> {
+    Ok(margin_states(cfg)?.into_iter().map(|(_, payload)| payload).collect())
+}
+
+fn margin_states(cfg: &Config) -> Result<Vec<(Vec<f64>, bool)>, ConfigError> {
+    let mut states = vec![(cfg.f64s("start.pose")?, true)];
+    let has_payload = cfg.bool("effects.payload").unwrap_or(false);
     let number = |v: &toml::Value| v.as_float().or_else(|| v.as_integer().map(|i| i as f64));
     for segment in cfg.array("cycle.segment").into_iter().flatten() {
         let target: Vec<f64> =
             segment.get("target").and_then(|t| t.as_array()).into_iter().flatten().filter_map(number).collect();
-        if target.len() == poses[0].len() && !poses.contains(&target) {
-            poses.push(target);
+        let payload = !has_payload || segment.get("payload").and_then(|p| p.as_bool()).unwrap_or(true);
+        let state = (target, payload);
+        if state.0.len() == states[0].0.len() && !states.contains(&state) {
+            states.push(state);
         }
     }
-    Ok(poses)
+    Ok(states)
 }
 
-/// `cfg` with the machine starting at `pose`.
-fn at_pose(cfg: &Config, pose: &[f64]) -> Result<Config, ConfigError> {
+/// `cfg` with the machine starting at `pose`, with the payload gone (`effects.payload` off: its mass is 0) where it is
+/// not `payload`.
+fn at_pose(cfg: &Config, pose: &[f64], payload: bool) -> Result<Config, ConfigError> {
     let mut at = cfg.clone();
     at.set_text(&format!("start.pose = {pose:?}"))?;
+    if !payload {
+        at.set_text("effects.payload = false")?;
+    }
     Ok(at)
 }
 
 /// The margins of every motor's velocity loop for the config as it is, at each pose of `margin_poses` (the start pose
-/// first), and with each value of `bounds` at its low and at its high bound, one at a time (as `verdict_bands`), at the
-/// start pose: per run its name ("" for the config as it is, "start.pose=[x y ...]" at another pose, "path=value"
+/// first) in the payload state the cycle has there (`margin_payloads`), and with each value of `bounds` at its low and at
+/// its high bound, one at a time (as `verdict_bands`), at the start pose: per run its name ("" for the config as it is,
+/// "start.pose=[x y ...]" at another pose, with " effects.payload=false" where the payload is off there, "path=value"
 /// otherwise) and the margins per motor, from the refined responses of `velocity_loop_responses`. A hammering's `pose`
 /// is the run's.
 pub fn velocity_loop_margins(
@@ -4818,10 +4843,11 @@ pub fn velocity_loop_margins(
     let resolved = &crate::catalog::resolve(entry, cfg)?;
     let (bounds, cfg) = (&followed(cfg, resolved, bounds), resolved);
     let mut runs = vec![(String::new(), cfg.clone())];
-    let poses = margin_poses(cfg)?;
-    for pose in &poses[1..] {
+    let (poses, payloads) = (margin_poses(cfg)?, margin_payloads(cfg)?);
+    for (pose, &payload) in poses.iter().zip(&payloads).skip(1) {
         let text: Vec<String> = pose.iter().map(|x| format!("{x}")).collect();
-        runs.push((format!("start.pose=[{}]", text.join(" ")), at_pose(cfg, pose)?));
+        let off = if payload { "" } else { " effects.payload=false" };
+        runs.push((format!("start.pose=[{}]{off}", text.join(" ")), at_pose(cfg, pose, payload)?));
     }
     for (path, low, high) in bounds {
         for value in [low, high] {
@@ -5019,8 +5045,8 @@ fn after_a_sweep(sim: &mut Sim, motor: usize, amplitude: f64) -> [(f64, usize, f
 /// not the cause). On the measurement's config (`lossless`), at each pose of `margin_poses`: where it hammers at
 /// several, the one with the largest peak of the torque. `None` without the play.
 pub fn backlash_hammering(entry: &MachineEntry, cfg: &Config, motor: usize) -> Result<Option<Hammering>, ConfigError> {
-    let poses = margin_poses(cfg)?;
-    let found = on_all_cores(poses.len(), |k| hammering_at(entry, &at_pose(cfg, &poses[k])?, motor));
+    let (poses, payloads) = (margin_poses(cfg)?, margin_payloads(cfg)?);
+    let found = on_all_cores(poses.len(), |k| hammering_at(entry, &at_pose(cfg, &poses[k], payloads[k])?, motor));
     let mut worst: Option<Hammering> = None;
     for (pose, h) in found.into_iter().enumerate() {
         if let Some(h) = h?
