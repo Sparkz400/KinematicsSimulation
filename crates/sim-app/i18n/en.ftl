@@ -625,3 +625,16 @@ ui-loop-unit-circle = Unit circle
 ui-view-more = More…
 ui-view-less = Less
 ui-view-more-hint = Shows or hides the view's other controls: what is drawn besides the parts, the mode, the compared run, the path's colours and the exaggeration. In a small window they start hidden, so that the machine stays in sight.
+
+ui-view-triad = Axes
+ui-view-triad-hint = Draws the machine's x (red), y (green) and z (blue) axes as the camera sees them, in the bottom left corner of the view. x is to the right, y into the depth and z up, as in the scene coordinates of the config (obstacles).
+ui-view-grid = Grid
+ui-view-grid-hint = Draws a grid on the floor under the machine and writes the size of its cells, to read sizes by. The cell size changes with the size of the machine.
+ui-view-grid-spacing = Grid cell { $arg } mm
+ui-view-travel = Travel
+ui-view-travel-hint = Draws where each axis can take the tool, from its lower to its upper limit with the other axes where the machine started, and writes the limits. Only for axes that move the tool in the 3D view.
+ui-view-ortho = Parallel
+ui-view-ortho-hint = Draws the view without perspective: parallel edges stay parallel and sizes do not shrink with distance, so the Front, Side and Top views read as drawings.
+ui-view-axis-x = X
+ui-view-axis-y = Y
+ui-view-axis-z = Z

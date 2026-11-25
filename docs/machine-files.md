@@ -18,6 +18,7 @@ Deutsche Fassung: [Maschinendateien](de/maschinendateien.md).
 - [Worm gears](#worm-gears)
 - [The belt's wrap and a leaning axis](#the-belts-wrap-and-a-leaning-axis)
 - [The other examples: a CoreXY and an XYZ portal](#the-other-examples-a-corexy-and-an-xyz-portal)
+- [Meshes for the 3D view](#meshes-for-the-3d-view)
 - [What is checked, and how errors read](#what-is-checked-and-how-errors-read)
 - [The model behind it](#the-model-behind-it)
 - [What machine files cannot do yet](#what-machine-files-cannot-do-yet)
@@ -780,6 +781,31 @@ m g r / i = 3.5 kg * 9.81 m/s² * 0.02 m / 10 = 0.0686 N m.
 
 Both pass every verdict on their cycles with the T-gantry's placeholder values (`sim-cli verdicts --machine-file ...`);
 neither is a real machine.
+
+## Meshes for the 3D view
+
+The app draws every part a machine reports as a box, a cylinder (with a flange and a shaft stub where it is a little
+longer than wide), a grooved bar (a long box of nearly square section) or a strip. A part can be drawn from a CAD model
+instead. The config or machine file says where the models are, in an optional table `[scene]`:
+
+```toml
+[scene]
+meshes_dir = "meshes"       # a directory, relative to this file (or absolute)
+```
+
+In that directory the app looks for `<part id>.glb` for every part of the scene, as the 3D view's part ids are named
+(`motor`, `belt`, ...; picking a part in the view shows its id). A part with a file is drawn from it; a part without one
+stays as it was, and so does the whole view where the key is absent or the directory is not there. Nothing is reported,
+since most parts have no model. Only glTF binary files (`.glb`) are read, and each must hold all it needs (embedded
+textures). A model keeps the size it was made at, with its origin at the part's place in the scene and glTF's axes as
+the 3D view has them (x to the right, y up, z towards the viewer); it moves and turns with the part and is not
+stretched to it. Vendor CAD files may usually not be passed on: keep the meshes beside your own config, not in a
+repository you publish. Where the key is absent, the meshes in the app's own `assets/meshes/<config file name>/`
+folder are still found.
+
+`scene.meshes_dir` is a key that every machine's config takes. The app reads it again when the config changes (the
+parameter field takes `scene.meshes_dir = "meshes"`) and draws the parts anew; the command line and the other front
+ends ignore it.
 
 ## What is checked, and how errors read
 
