@@ -1811,9 +1811,9 @@ impl Controller {
     }
 
     /// Every motor encoder without its rounding to counts and its noise, the speed still their difference per cycle
-    /// (`DriveParams::speed_from_positions`): for the small-signal loop measurement (`analysis::velocity_loop_response`),
-    /// whose test swing at high frequencies is a fraction of a count (a mover's 3 N swings it 0.03 um at 1.6 kHz against
-    /// 1 um counts), so that the rounding, not the loop, would be measured.
+    /// (`DriveParams::speed_from_positions`): for the small-signal loop measurement
+    /// (`analysis::velocity_loop_response`), whose test swing at high frequencies is a fraction of a count (a mover's
+    /// 3 N swings it 0.03 um at 1.6 kHz against 1 um counts): with them the rounding, not the loop, is measured.
     pub fn unrounded_encoders(&mut self) {
         for p in std::iter::once(&mut self.params).chain(&mut self.motor_params) {
             (p.encoder_step, p.encoder_noise) = (0.0, 0.0);
