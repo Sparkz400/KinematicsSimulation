@@ -155,7 +155,8 @@ pub struct Sim {
     tool_buffers: [Vec<f64>; 3],
     payload_attached: bool,
     /// What switching the payload has added to the machine's energy since the start: a payload picked up brings
-    /// its energy along, one put down takes it away. For the energy budget.
+    /// its energy along, one put down takes it away, unless the machine keeps it as a free body (the crane's with the
+    /// hook block and the floor: letting go books the sling's elastic energy alone, a pick of it where it lies nothing).
     pub payload_energy: f64,
     /// The work the obstacles' pushes took out of the machine since the start (effects.crash, `pushes`): what the
     /// contacts' damping lost and their springs hold. For the energy budget.

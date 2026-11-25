@@ -190,15 +190,29 @@ impl Crane {
         }
     }
 
+    /// The body the payload is while it is a mass in the equations: P2 with the payload on the sling or let go and free
+    /// (`free`), else the hook block's P1 (place and speed). Where the floor and the payload's energy stand.
+    pub(crate) fn body(&self, s: &[f64]) -> (V3, V3) {
+        let (p, v) = ([s[LOAD], s[LOAD + 1], s[LOAD + 2]], [s[LOAD_SPEED], s[LOAD_SPEED + 1], s[LOAD_SPEED + 2]]);
+        match self.sling_state(s) {
+            Some(sl) if self.body_mass() > 0.0 => (add(p, sl.span), add(v, sl.rate)),
+            _ => (p, v),
+        }
+    }
+
     /// The sling's length with the payload hanging on it at rest, l_s (1 + m_p g / EA); l_s with none.
     pub(crate) fn sling_rest(&self) -> Option<f64> {
         self.sling.map(|ls| ls * (1.0 + self.payload_mass() * self.g / self.ea))
     }
 
-    /// The sling at a state (`Sling`); `None` without effects.hook_block.
+    /// The sling at a state (`Sling`); `None` without effects.hook_block. A payload that appears under the hook block
+    /// (`appear`, till `after_step` puts it there) hangs plumb on its sling at rest, whatever the state's span says.
     pub(crate) fn sling_state(&self, s: &[f64]) -> Option<Sling> {
         let (ls, a0) = (self.sling?, self.layout.sling?);
-        let (span, rate) = ([s[a0], s[a0 + 1], s[a0 + 2]], [s[a0 + 3], s[a0 + 4], s[a0 + 5]]);
+        let (mut span, mut rate) = ([s[a0], s[a0 + 1], s[a0 + 2]], [s[a0 + 3], s[a0 + 4], s[a0 + 5]]);
+        if self.appear {
+            (span, rate) = (self.appear_span(s), [0.0; 3]);
+        }
         let length = norm(span);
         let u = if length > 0.0 { sc(span, 1.0 / length) } else { [0.0, 0.0, -1.0] };
         let (stretch, speed) = (length - ls, dot(u, rate));
@@ -211,28 +225,28 @@ impl Crane {
         Some(Sling { span, rate, u, stretch, speed, tension, damper })
     }
 
-    /// With effects.hook_block: the span d from the hook block's point to the payload's (P2 - P1) and its rate, the
-    /// sling's while a payload hangs on it, else to the payload set down on the floor (`left`, standing still; not while it falls); `None`
-    /// with neither.
+    /// With effects.hook_block: the span d from the hook block's point to the payload's (P2 - P1) and its rate, while the
+    /// payload is a mass in the equations (on the sling or let go: the span is its own free coordinates then, its
+    /// weight and the contacts the only forces); `None` without.
     pub(crate) fn payload_span(&self, s: &[f64]) -> Option<(V3, V3)> {
-        if let Some(a0) = self.layout.sling.filter(|_| self.payload_mass() > 0.0) {
-            return Some(([s[a0], s[a0 + 1], s[a0 + 2]], [s[a0 + 3], s[a0 + 4], s[a0 + 5]]));
-        }
-        let c = self.left.filter(|_| self.fall.is_none())?;
-        Some((sub(c, [s[LOAD], s[LOAD + 1], s[LOAD + 2]]), [-s[LOAD_SPEED], -s[LOAD_SPEED + 1], -s[LOAD_SPEED + 2]]))
+        self.sling_state(s).filter(|_| self.body_mass() > 0.0).map(|sl| (sl.span, sl.rate))
     }
 
     /// The faces of the payload's box the hook block's box is against or in (`payload_span`): the top (the hook block
-    /// over the payload's box, touching counts, its bottom at the top or lower: d_z >= -h_z) and the four sides (the two
+    /// over the payload's box, touching counts, its bottom at the top or lower: -h_z <= d_z <= 0), the bottom (the
+    /// payload over the hook block's box, resting on it or let fall onto it: 0 < d_z <= h_z) and the four sides (the two
     /// boxes overlapping in height and along the side, the hook block's point on that side's half of the payload). h is
-    /// half of the two boxes' sizes, the scene's: 0.36, 0.34 and 0.28 m. Not the bottom: the payload hangs under the
-    /// hook block or stands on the floor.
+    /// half of the two boxes' sizes, the scene's: 0.36, 0.34 and 0.28 m.
     pub(crate) fn faces(&self, s: &[f64]) -> Vec<Face> {
         let Some((d, rate)) = self.payload_span(s) else { return Vec::new() };
         let h: V3 = std::array::from_fn(|k| 0.5 * (HOOK_BOX[k] + PAYLOAD_BOX[k]));
         let mut out = Vec::new();
-        if (0..2).all(|j| d[j].abs() <= h[j]) && d[2] >= -h[2] - FLOOR_ROUNDING {
-            out.push(Face { k: 2, sigma: 1.0, depth: h[2] + d[2], rate: rate[2] });
+        if (0..2).all(|j| d[j].abs() <= h[j]) {
+            if (-h[2] - FLOOR_ROUNDING..=0.0).contains(&d[2]) {
+                out.push(Face { k: 2, sigma: 1.0, depth: h[2] + d[2], rate: rate[2] });
+            } else if d[2] > 0.0 && d[2] <= h[2] + FLOOR_ROUNDING {
+                out.push(Face { k: 2, sigma: -1.0, depth: h[2] - d[2], rate: -rate[2] });
+            }
         }
         for k in 0..2 {
             let across = 1 - k;
@@ -276,7 +290,7 @@ impl Crane {
             jp[3 + k][k] = 1.0;
         }
         let (m1, m2) = match self.sling {
-            Some(_) => (self.hook, self.payload_mass()),
+            Some(_) => (self.hook, self.body_mass()),
             None => (self.load_mass(), 0.0),
         };
         // P2 = P1 + d: the sling's span d is coordinates 6 to 8.
@@ -412,7 +426,7 @@ impl Crane {
         }
         // The floor under the standing body (one-sided, N >= 0), its friction iterated with N; standing, the rigid rope
         // may go slack (t >= 0), as the plain model's.
-        let (low, low_v) = self.lower(s);
+        let (low, low_v) = self.body(s);
         let vh = [low_v[0], low_v[1]];
         // Standing: on the floor and still. Falling onto it, the body runs on through the step, whose end puts it back
         // on the floor at rest (`after_step`, plastic, booked); a push on a body still moving down would do work.
@@ -594,10 +608,10 @@ impl Crane {
         let vp = [s[LOAD_SPEED], s[LOAD_SPEED + 1], s[LOAD_SPEED + 2]];
         let (_, psid) = self.yaw(s);
         let (m1, m2) = match self.sling {
-            Some(_) => (self.hook, self.payload_mass()),
+            Some(_) => (self.hook, self.body_mass()),
             None => (self.load_mass(), 0.0),
         };
-        let (low, low_v) = self.lower(s);
+        let (low, low_v) = self.body(s);
         let mut kinetic = 0.5 * self.bridge * s[RATES] * s[RATES]
             + 0.5 * self.trolley * dot(vs, vs)
             + 0.5 * self.masses[2] * ld * ld
@@ -636,7 +650,7 @@ impl Crane {
         }
         if let (Some(sl), Some(ls)) = (self.sling_state(s), self.sling)
             && sl.stretch > 0.0
-            && m2 > 0.0
+            && self.payload_mass() > 0.0
         {
             elastic += 0.5 * self.ea * sl.stretch * sl.stretch / ls;
         }
