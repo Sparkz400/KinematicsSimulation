@@ -100,6 +100,8 @@ pub struct Arm {
     bending: Vec<BentLink>,
     /// effects.link_bending_reaction: the modes two-way (`Mechanism::flex_coupling`).
     reaction: bool,
+    /// effects.link_bending_reaction: per bend the static correction beside its exact first mode (`Static`).
+    statics: Vec<Static>,
     /// The bars that are bodies of their own (`bars`), after the chain's bodies in `with_bars`.
     bars: Vec<Bar>,
     /// effects.bar_rocking: the forearm rocking on its rod's spring, a passive joint after the motors' (`Rocking`).
@@ -149,6 +151,40 @@ struct BentLink {
     stiffness: f64,
     damping_ratio: f64,
     kind: FlexKind,
+}
+
+/// Two-way, beside a bend's exact first mode (coordinate d, shape w_1) a coordinate without inertia, the static part
+/// of the cantilever's response: the shape w_2 = p - c w_1 of the tip-force shape p = (3 xi^2 - xi^3) / 2, c = K(p, w_1) /
+/// K(w_1, w_1), which is K-orthogonal to w_1 (so that no frequency of the modes changes) and has K_22 = K(p, p) - c K(p,
+/// w_1). Its amplitude s = Q_2 / K_22 follows the weights' load on it at the joints' q (Q_2 = Q_p - c Q_1, the loads
+/// `modal` gives on the shapes), state-free, and adds V_s = -Q_2^2 / (2 K_22) to the potential: the span of w_1 and p
+/// holds the cantilever's static shape under a tip load, and under its own weight bends its tip as the exact beam.
+#[derive(Debug, Clone, Copy)]
+struct Static {
+    /// The exact mode's index in `bending`.
+    mode: usize,
+    /// The tip-force shape's link (a polynomial one, `shape` `Some`).
+    poly: BentLink,
+    c: f64,
+    k22: f64,
+}
+
+impl Static {
+    fn of(mode: usize, link: &BentLink) -> Self {
+        let poly = BentLink { shape: Some([1.5, -0.5]), ..*link };
+        let [a, b] = [1.5, -0.5];
+        // K(p, w_1) / (E I / L^3) = w_1'(1) p''(1) - 6 b w_1(1) by parts (p'' = 2 a + 6 b xi, w_1'(0) = w_1(0) = 0).
+        let k12 = link.bend * (CANTILEVER_TIP_SLOPE * (2.0 * a + 6.0 * b) - 6.0 * b);
+        let c = k12 / link.stiffness;
+        Static { mode, poly, c, k22: poly.stiffness_with(&poly) - c * k12 }
+    }
+    /// The shape's tip deflection and its tip's turn (per unit of s, rad): p's less c times the exact mode's.
+    fn tip(&self) -> f64 {
+        self.poly.tip() - self.c
+    }
+    fn tip_turn(&self) -> f64 {
+        self.poly.tip_turn() - self.c * CANTILEVER_TIP_SLOPE / self.poly.length
+    }
 }
 
 impl BentLink {
@@ -972,6 +1008,7 @@ pub fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
         tool: Tool::Joints,
         bending,
         reaction,
+        statics: Vec::new(),
         bars,
         rocking,
         angular_limits: None,
@@ -985,6 +1022,10 @@ pub fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
         ));
     }
     arm.ritz();
+    if arm.reaction {
+        let exact = |l: &BentLink| l.shape.is_none() && l.kind != FlexKind::Twist;
+        arm.statics = arm.bending.iter().enumerate().filter(|(_, l)| exact(l)).map(|(i, l)| Static::of(i, l)).collect();
+    }
     if cfg.bool("kinematics.tool_space")? {
         let refuse = || ConfigError::Invalid("kinematics.tool_space".into());
         let names = cfg.get("kinematics.tool_axes")?.as_array().ok_or_else(refuse)?.clone();
@@ -1231,19 +1272,74 @@ impl Arm {
     /// Every mode's `field` on every body of `states` (none before its link), the bars' (`bar_field`) after them: `states`
     /// as `with_bars` gives them.
     fn fields(&self, states: &[BodyState]) -> Vec<Vec<(V3, V3)>> {
+        self.bending.iter().map(|l| self.fields_of(l, states)).collect()
+    }
+
+    /// One mode's `field` on every body of `states` and bar after them (`fields`).
+    fn fields_of(&self, l: &BentLink, states: &[BodyState]) -> Vec<(V3, V3)> {
         let bodies = states.len() - self.bars.len();
-        self.bending
-            .iter()
-            .map(|l| {
-                (0..states.len())
-                    .map(|k| match k {
-                        _ if k >= bodies => bar_field(l, &states[..bodies], &self.bars[k - bodies], &states[k]),
-                        _ if k < l.body => ([0.0; 3], [0.0; 3]),
-                        _ => field(l, states, k),
-                    })
-                    .collect()
+        (0..states.len())
+            .map(|k| match k {
+                _ if k >= bodies => bar_field(l, &states[..bodies], &self.bars[k - bodies], &states[k]),
+                _ if k < l.body => ([0.0; 3], [0.0; 3]),
+                _ => field(l, states, k),
             })
             .collect()
+    }
+
+    /// The weights' load on a mode's coordinate, Q_g = sum -m g t_z (`modal`).
+    fn gravity_on(&self, l: &BentLink, states: &[BodyState]) -> f64 {
+        let fields = self.fields_of(l, states);
+        states.iter().zip(&fields).map(|(b, (t, _))| -b.inertial.mass * self.g * t[2]).sum()
+    }
+
+    /// Each static coordinate's load Q_2 = Q_p - c Q_1 at the bodies `states` and its amplitude s = Q_2 / K_22
+    /// (`Static`).
+    fn static_loads(&self, states: &[BodyState]) -> Vec<(f64, f64)> {
+        self.statics
+            .iter()
+            .map(|st| {
+                let load = self.gravity_on(&st.poly, states) - st.c * self.gravity_on(&self.bending[st.mode], states);
+                (load, load / st.k22)
+            })
+            .collect()
+    }
+
+    /// The tool's move by bend coordinates `amps` of the (link, tip, turn per unit) of `shapes` at joints q: each
+    /// moves the flange with its tip and turns it with its slope (`Mechanism::flex_shift`).
+    fn bend_shift(&self, q: &[f64], shapes: &[(BentLink, f64, f64, f64)], out: &mut [f64]) {
+        out.iter_mut().for_each(|o| *o = 0.0);
+        if matches!(self.tool, Tool::Joints) {
+            return;
+        }
+        let full = self.full(q);
+        let frames = self.chain.frames(&full);
+        let (flange_rot, flange) = self.chain.tip(&full);
+        let (mut moved, mut turned) = ([0.0; 3], [0.0; 3]);
+        for (link, tip_by, turn_by, d) in shapes {
+            let (rot, origin) = frames[link.body];
+            let tip = add(origin, mul(&rot, link.dir.map(|v| v * link.length)));
+            // A flange a parallelogram holds against the mode moves with the tip and does not turn (`held_from`).
+            let held = frames.len() > link.held_from;
+            let turn = mul(&rot, link.turn).map(|v| if held { 0.0 } else { v * turn_by * d });
+            let swing = cross(turn, std::array::from_fn(|i| flange[i] - tip[i]));
+            moved = add(moved, add(mul(&rot, link.across).map(|v| v * tip_by * d), swing));
+            turned = add(turned, turn);
+        }
+        match &self.tool {
+            Tool::Scara(_) => {
+                out[..3].copy_from_slice(&moved);
+                out[3] = turned[2];
+            }
+            // The tool's axes of the bent flange less those of the straight one, whichever of the six they are.
+            Tool::Pose(p) => {
+                let (mut bent, mut straight) = (vec![0.0; out.len()], vec![0.0; out.len()]);
+                p.forward(&|_: &[f64]| (matmul(&exp(turned), &flange_rot), add(flange, moved)), q, &mut bent);
+                p.forward(&|_: &[f64]| (flange_rot, flange), q, &mut straight);
+                out.iter_mut().zip(bent.iter().zip(&straight)).for_each(|(o, (b, s))| *o = b - s);
+            }
+            Tool::Joints => {}
+        }
     }
 
     /// `modal` with the fields worked out already (the bodies where they were, at other speeds).
@@ -1509,7 +1605,36 @@ impl Mechanism for Arm {
                 }
             }
         }
-        let potential = -(0..f).map(|i| d[i] * gravity[i]).sum::<f64>();
+        let mut potential = -(0..f).map(|i| d[i] * gravity[i]).sum::<f64>();
+        // The static coordinates (`Static`): V_s = -Q_2^2 / (2 K_22) = -s Q_2 / 2 of the potential, and their weights'
+        // load's change with the joints, G_j = s dQ_2 / dq_j (as for d above, the fields' rates at unit speed of j).
+        if !self.statics.is_empty() && self.g != 0.0 {
+            let loads = self.static_loads(&now);
+            potential -= loads.iter().map(|(load, s)| 0.5 * s * load).sum::<f64>();
+            for j in 0..all {
+                let unit: Vec<f64> = (0..all).map(|c| f64::from(u8::from(c == j))).collect();
+                let states = self.bodies(q, &unit);
+                let ahead = (!self.bars.is_empty()).then(|| {
+                    let at = |s: f64| q.iter().zip(&unit).map(|(q, u)| q + s * u).collect::<Vec<_>>();
+                    (self.bodies(&at(-h), &unit), self.bodies(&at(h), &unit))
+                });
+                let lift = |l: &BentLink| -> f64 {
+                    let mut v: f64 = (l.body..bodies)
+                        .map(|k| -states[k].inertial.mass * self.g * field_rate(l, &states, k)[2])
+                        .sum();
+                    if let Some((behind, ahead)) = &ahead {
+                        let (b, a) = (self.fields_of(l, behind), self.fields_of(l, ahead));
+                        v -= (bodies..states.len())
+                            .map(|k| states[k].inertial.mass * self.g * (a[k].0[2] - b[k].0[2]) / (2.0 * h))
+                            .sum::<f64>();
+                    }
+                    v
+                };
+                for (st, (_, s)) in self.statics.iter().zip(&loads) {
+                    joint[j] += s * (lift(&st.poly) - st.c * lift(&self.bending[st.mode]));
+                }
+            }
+        }
         Some(FlexCoupling { mass, coupling, momentum, force, joint, potential })
     }
 
@@ -1517,38 +1642,24 @@ impl Mechanism for Arm {
     /// dir x across, about the tip (a twist: about the link's line by d). In joint space the tool is the joints, which
     /// the bending does not move.
     fn flex_shift(&self, q: &[f64], d: &[f64], out: &mut [f64]) {
-        out.iter_mut().for_each(|o| *o = 0.0);
-        if matches!(self.tool, Tool::Joints) {
+        let shapes: Vec<_> = self.bending.iter().zip(d).map(|(l, d)| (*l, l.tip(), l.tip_turn(), *d)).collect();
+        self.bend_shift(q, &shapes, out);
+    }
+
+    /// The tool's move by the static coordinates (`Static`) at joints q (the weights' load, not the motion's).
+    fn static_shift(&self, q: &[f64], out: &mut [f64]) {
+        if self.statics.is_empty() || self.g == 0.0 {
+            out.iter_mut().for_each(|o| *o = 0.0);
             return;
         }
-        let full = self.full(q);
-        let frames = self.chain.frames(&full);
-        let (flange_rot, flange) = self.chain.tip(&full);
-        let (mut moved, mut turned) = ([0.0; 3], [0.0; 3]);
-        for (link, d) in self.bending.iter().zip(d) {
-            let (rot, origin) = frames[link.body];
-            let tip = add(origin, mul(&rot, link.dir.map(|v| v * link.length)));
-            // A flange a parallelogram holds against the mode moves with the tip and does not turn (`held_from`).
-            let held = frames.len() > link.held_from;
-            let turn = mul(&rot, link.turn).map(|v| if held { 0.0 } else { v * link.tip_turn() * d });
-            let swing = cross(turn, std::array::from_fn(|i| flange[i] - tip[i]));
-            moved = add(moved, add(mul(&rot, link.across).map(|v| v * link.tip() * d), swing));
-            turned = add(turned, turn);
-        }
-        match &self.tool {
-            Tool::Scara(_) => {
-                out[..3].copy_from_slice(&moved);
-                out[3] = turned[2];
-            }
-            // The tool's axes of the bent flange less those of the straight one, whichever of the six they are.
-            Tool::Pose(p) => {
-                let (mut bent, mut straight) = (vec![0.0; out.len()], vec![0.0; out.len()]);
-                p.forward(&|_: &[f64]| (matmul(&exp(turned), &flange_rot), add(flange, moved)), q, &mut bent);
-                p.forward(&|_: &[f64]| (flange_rot, flange), q, &mut straight);
-                out.iter_mut().zip(bent.iter().zip(&straight)).for_each(|(o, (b, s))| *o = b - s);
-            }
-            Tool::Joints => {}
-        }
+        let states = self.bodies(q, &vec![0.0; q.len()]);
+        let shapes: Vec<_> = self
+            .statics
+            .iter()
+            .zip(self.static_loads(&states))
+            .map(|(st, (_, s))| (self.bending[st.mode], st.tip(), st.tip_turn(), s))
+            .collect();
+        self.bend_shift(q, &shapes, out);
     }
 
     /// The moving chain's, taken to the motors' joints where the URDF's are coupled to them: with q_urdf = C q,
@@ -1767,6 +1878,15 @@ impl Mechanism for Arm {
         if self.track.is_some() {
             out.push(SignalInfo::new("axis.j1.guide_load", JOINT_KEYS[0], "quantity-guide-load", "N"));
         }
+        for st in &self.statics {
+            let body = self.bending[st.mode].body;
+            out.push(SignalInfo::new(
+                format!("link.{}.bend_static", body + 1),
+                JOINT_KEYS[body],
+                "quantity-link-bend",
+                "m",
+            ));
+        }
         if self.angular_limits.is_some() {
             out.extend([
                 SignalInfo::new("tool.angular_speed", "tool-orientation", "quantity-angular-speed", "rad/s"),
@@ -1794,6 +1914,12 @@ impl Mechanism for Arm {
         }
         if self.track.is_some() {
             out.push(self.guide_load(q, qd, qdd));
+        }
+        if !self.statics.is_empty() {
+            // The tip's static deflection beside the first mode's (`link.<n>.bend`): s times the shape's tip.
+            let states = self.bodies(q, &vec![0.0; q.len()]);
+            let loads = if self.g == 0.0 { vec![(0.0, 0.0); self.statics.len()] } else { self.static_loads(&states) };
+            out.extend(self.statics.iter().zip(&loads).map(|(st, (_, s))| s * st.tip()));
         }
         if let (Some(_), Tool::Pose(p)) = (self.angular_limits, &self.tool) {
             // The motors' joints: the passive ones' rates do not move the planned flange.

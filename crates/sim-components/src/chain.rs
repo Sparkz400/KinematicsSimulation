@@ -482,6 +482,11 @@ pub trait Mechanism: Send {
     fn flex_loads(&self, _q: &[f64], _qd: &[f64], _qdd: &[f64], _out: &mut [f64]) {}
     /// How far the tool pose moves at joints q when the modes deflect by `deflection`, into `out` (zeroed first).
     fn flex_shift(&self, _q: &[f64], _deflection: &[f64], _out: &mut [f64]) {}
+    /// How far the tool pose moves at joints q by the bending's static part that has no coordinate of its own (the
+    /// weights' load on a shape without inertia, state-free), into `out` (zeroed first): zero by default.
+    fn static_shift(&self, _q: &[f64], out: &mut [f64]) {
+        out.iter_mut().for_each(|o| *o = 0.0);
+    }
     /// effects.link_bending_reaction: the modes two-way, coordinates of their own beside the joints, at all joints' q and
     /// qd (passive ones included) and the modes' deflections d and rates dd (`FlexCoupling`). `None` where they are
     /// one-way (`flex_loads`), the default.
@@ -1434,6 +1439,11 @@ impl<M: Mechanism> Machine for JointMachine<M> {
                 let sagged = self.passive_shift(&q, &self.mechanism.passive_rest(&q));
                 shift.iter_mut().zip(&sagged).for_each(|(s, d)| *s += d);
             }
+            if self.two_way {
+                let mut statics = vec![0.0; self.axes.len()];
+                self.mechanism.static_shift(&q, &mut statics);
+                shift.iter_mut().zip(&statics).for_each(|(s, d)| *s += d);
+            }
             if self.flex > 0 || rocks {
                 pose = tool.iter().zip(&shift).map(|(t, s)| t - s).collect();
             }
@@ -1575,6 +1585,11 @@ impl<M: Mechanism> Machine for JointMachine<M> {
             let (d, rate) = self.flex_state(s);
             pos.iter_mut().zip(self.flex_shift(q, d)).for_each(|(p, d)| *p += d);
             vel.iter_mut().zip(self.flex_shift(q, rate)).for_each(|(v, d)| *v += d);
+        }
+        if self.two_way {
+            let mut shift = vec![0.0; self.axes.len()];
+            self.mechanism.static_shift(q, &mut shift);
+            pos.iter_mut().zip(&shift).for_each(|(x, d)| *x += d);
         }
         if self.mechanism.passive_in_modes() > 0 {
             let (p, at) = (self.passive.len(), self.passive_at());
