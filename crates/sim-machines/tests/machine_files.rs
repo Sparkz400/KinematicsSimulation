@@ -600,12 +600,12 @@ fn the_corexy_moves_as_worked_out_by_hand() {
 /// L = 4.2 m, so at x = 0.3, y = 0.1 the belt weighs mu (4.2 + 8 * 0.55) = 0.86 kg on X where the lumps had 0.42,
 /// 0.42 kg on Y, and -0.08 kg between them. The CoreXY's belts move as a whole along X and along Y (0.39 kg, as the
 /// lumps had it) and add -0.01 kg between them (belt A's 1.2 m off the clamps against B's 1.3 m). The portals' belts
-/// ride on the axes that carry them: X carries every belt (4.8 m on the XYZ portal, 3.8 m on the C portal, the Y belt's
-/// 2.0 and 1.4 m on the dual and rack gantries), Y the belts on it.
+/// ride on the axes that carry them: X carries every belt (4.8 m on the XYZ portal, 3.8 m on the C and screw portals,
+/// the Y belt's 2.0 and 1.4 m on the dual and rack gantries), Y the belts on it.
 #[test]
 fn the_belts_runs_keep_the_energy_and_give_the_moved_mass_by_hand() {
     type Sum = fn(&[f64], &[f64]) -> f64;
-    let cases: [(&str, &[f64], &[f64], Sum); 6] = [
+    let cases: [(&str, &[f64], &[f64], Sum); 7] = [
         ("h-bot.toml", &[0.3, 0.1], &[0.6, 0.2], |q, v| {
             4.2 * (v[0] * v[0] + v[1] * v[1])
                 + 8.0 * (0.65 - q[1]) * v[0] * v[0]
@@ -616,6 +616,7 @@ fn the_belts_runs_keep_the_energy_and_give_the_moved_mass_by_hand() {
             4.8 * v[0] * v[0] + 2.4 * v[1] * v[1] + 1.0 * v[2] * v[2]
         }),
         ("portal-c.toml", &[0.3, 0.2, 0.1, 0.0], &[0.6, 0.4, 0.2, 0.0], |_, v| 3.8 * v[0] * v[0] + 1.4 * v[1] * v[1]),
+        ("screw-portal.toml", &[0.3, 0.2, 0.1], &[0.6, 0.4, 0.2], |_, v| 3.8 * v[0] * v[0] + 1.4 * v[1] * v[1]),
         ("dual-gantry.toml", &[1.0, 0.3], &[0.6, 0.4], |_, v| 2.0 * (v[0] * v[0] + v[1] * v[1])),
         ("rack-gantry.toml", &[1.0, 0.2], &[0.6, 0.4], |_, v| 1.4 * (v[0] * v[0] + v[1] * v[1])),
     ];
@@ -1014,8 +1015,9 @@ fn the_portals_x_and_y_belts_ring_on_their_loops_by_hand() {
 /// bridge 0.7 m from the Y pulley): sections x2 2.3 m and y2 1.3 m, the clamp to the motor 0.1 + q. With the pulleys held
 /// each axis rings on its two sections, k = EA (1 + 300 / 5e5) (1 / l1 + 1 / l2), carrying what rides on it: X at its
 /// far end (1.1 and 1.3 m) the bridge, the Y carriage, the Z slide and the payload, 13.5 kg, with the C portal's gripper
-/// 1.5 kg and its belts' runs beyond the half of the 3.8 m of belt lumped on each pulley, 0.1 (3.8 - 1.9) kg (the other
-/// files have no spans), the five-axis head's 3 + 4 kg (the five-axis table's file has the screw portal's belts, its
+/// 1.5 kg and its belts' runs beyond the half of the 3.8 m of belt lumped on each pulley, 0.1 (3.8 - 1.9) kg (all four
+/// files have the spans since 25 November 2026, which also take 0.05 kg off Y's), the five-axis head's 3 + 4 kg (the
+/// table's file has the same belts, its
 /// tool's coordinates are the workpiece's on the table, so it is not compared at a pose here). Y in the
 /// middle of its stroke with X at its start (0.35 and 1.05 m) on the screw portal: the Y carriage, Z slide and payload,
 /// 7.5 kg. Each the lowest mode there. Before the loops (the run from the motor to the far idler 0.1 m) the screw
@@ -1026,12 +1028,12 @@ fn the_screw_portals_belts_ring_on_their_loops_by_hand() {
         (5e5 * (1.0 + 300.0 / 5e5) * (1.0 / l1 + 1.0 / l2) / m).sqrt() / std::f64::consts::TAU
     };
     for (name, x_mass, y_mass, pose_x, pose_y) in [
-        ("screw-portal.toml", 13.5, Some(7.5), vec![1.0, 0.25, 0.1], vec![0.0, 0.25, 0.1]),
+        ("screw-portal.toml", 13.5 + 0.19, Some(7.5 - 0.05), vec![1.0, 0.25, 0.1], vec![0.0, 0.25, 0.1]),
         // The C portal's tip is 0.1 m along x off its C axis at C = 0; its lowest mode with X at its start is the
         // gripper turning C with Y (58.9 Hz), and the five-axis head's couples Y with its rotaries (55.7 Hz against the
         // belt's 57.7 alone), so Y is not compared there.
         ("portal-c.toml", 15.0 + 0.19, None, vec![1.1, 0.25, 0.1, 0.0], vec![0.1, 0.25, 0.1, 0.0]),
-        ("five-axis.toml", 20.5, None, vec![1.0, 0.25, 0.1, 0.0, 0.0], vec![0.0, 0.25, 0.1, 0.0, 0.0]),
+        ("five-axis.toml", 20.5 + 0.19, None, vec![1.0, 0.25, 0.1, 0.0, 0.0], vec![0.0, 0.25, 0.1, 0.0, 0.0]),
     ] {
         let entry = file(name);
         let machine = (entry.build)(&entry.config()).unwrap();
@@ -1061,4 +1063,37 @@ fn the_3d_view_draws_the_belt_of_a_machine_file() {
         let count = |id: &str| scene.parts.iter().filter(|p| p.id == id).count();
         assert_eq!((count("belt"), count("idler")), (strips, idlers), "{name}");
     }
+}
+
+/// A belt in the `y-z` plane (no shipped file has one): the dual gantry's Y belt stands along y with its wheels turning
+/// about x instead of lying flat (`plane = "x-y"`, wheels about z), everything else of the file as shipped. The wheels
+/// are at z = 0 as the clamp is, so the loop is the flat one turned a quarter about the belt's own line, and the frame
+/// momentum of the machine (at x = 1.0, y = 0.3, moving along y alone at 0.2 m/s) is the flat belt's about x: the
+/// pulley's and rotor's spin, -(1e-4 + 5 x 0.3e-4) vy / r, and the runs' offsets from the wheels' line,
+/// mu vy (-(0.1 + y) e1 - 1.0 e2 - (0.9 - y) e3) (the hand value of sim-netlist's
+/// `the_dual_gantrys_frame_momentum_with_its_y_belt_flat_by_hand`, whose z component this is), while the Y carriage's
+/// 5 x vy stays about z and nothing is
+/// about y. The wheels' sense is the flat one seen from +x.
+#[test]
+fn a_belt_in_the_y_z_plane_turns_its_wheels_about_x() {
+    let text = std::fs::read_to_string(root().join("machines/dual-gantry.toml")).unwrap().replace("\r\n", "\n");
+    let standing = text.replace("plane = \"x-y\"", "plane = \"y-z\"");
+    assert_eq!(standing.matches("plane = \"y-z\"").count(), 2, "both sections of the Y belt");
+    let entry = sim_machines::load_text(&standing, "dual-gantry-y-z").unwrap();
+    let machine = (entry.build)(&entry.config()).unwrap();
+    let (x, y, vy) = (1.0, 0.3, 0.2);
+    let (mut state, mut torque) = (Vec::new(), vec![0.0; machine.motors().len()]);
+    machine.equilibrium(&[x, y], &mut state, &mut torque);
+    machine.set_tool_velocity(&mut state, &[0.0, vy]);
+    let f = machine.frame_momentum(&state).unwrap();
+    let (r, rf, mu) = (0.02, 0.012, 0.1);
+    let tangent = |d: f64, r: f64| r * (d * d - r * r).sqrt() / (2.0 * d);
+    let (e1, e2, e3) =
+        (tangent(y + 0.07, r), 0.5 * (r + rf) * (1.0 - ((r - rf) / 1.0f64).powi(2)).sqrt(), tangent(0.93 - y, rf));
+    let runs = mu * vy * (-(0.1 + y) * e1 - 1.0 * e2 - (0.9 - y) * e3);
+    let lx = -(1e-4 + 5.0 * 0.3e-4) * vy / r + runs;
+    eprintln!("angular {:?}, by hand [{lx}, 0, {}]", f.angular, 5.0 * x * vy);
+    assert!(f.angular[1].abs() < 1e-12, "{:?}", f.angular);
+    assert!((f.angular[2] - 5.0 * x * vy).abs() < 1e-12, "{:?}", f.angular);
+    assert!((f.angular[0] - lx).abs() < 1e-12, "{} against {lx}", f.angular[0]);
 }
