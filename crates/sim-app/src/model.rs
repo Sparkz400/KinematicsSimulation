@@ -2049,6 +2049,17 @@ impl Model {
         self.analysis_jobs.iter().any(|job| job.0 == kind)
     }
 
+    /// Any background job is still under way: its answer comes with `poll`, which the window must go on calling, so
+    /// it does not idle meanwhile (`update_mode` in main.rs).
+    pub fn working(&self) -> bool {
+        self.exporting()
+            || self.recording_runs()
+            || self.report_running()
+            || self.tuning_running()
+            || self.analysis_running()
+            || self.loop_response.running()
+    }
+
     /// The progress (runs done and planned so far, the plan grows as the job goes) and the cancel switch of a
     /// background job under way; `None` where there is none.
     pub fn job_progress(&self, job: JobRef) -> Option<Arc<Progress>> {
