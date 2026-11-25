@@ -1146,3 +1146,33 @@ fn the_bridge_s_skew_is_among_the_modes() {
     assert!(modes.len() == 7 && near(&modes, low) < 1e-9, "{modes:?} against {low} Hz");
     assert!(low < held && low > 0.995 * held, "{low} Hz against {held} Hz");
 }
+
+/// A pick at the moment of the grip (`Sim::step`) with the hook block hanging inside the payload is refused as the cycle's
+/// segment is at load (`Machine::refuses_pick`): at the floor 2.7 m the hook block at 2.85 m hangs 0.15 m over the payload's
+/// point, less than the boxes' half heights (0.28 m), the payload is not taken (no payload energy, the reason kept);
+/// with the floor at 2.5 m, 0.35 m over it, the same grip takes it. The cycle here has no pick segment, so that the
+/// config loads: the grip is set on the controller by hand after the payload is let go.
+#[test]
+fn a_pick_commanded_with_the_hook_block_inside_the_payload_is_refused_at_the_grip() {
+    let grip = |floor: f64| {
+        let mut cfg = ENTRY.config();
+        for set in [
+            "effects.floor_contact = true".to_string(),
+            "effects.hook_block = true".to_string(),
+            format!("crane.floor_height_m = {floor}"),
+            "start.pose = [1.0, 1.0, 2.85]".to_string(),
+            "cycle.segment = [{ target = [1.0, 1.0, 2.85], dwell_s = 0.2, payload = false }]".to_string(),
+        ] {
+            cfg.set_text(&set).unwrap();
+        }
+        let mut sim = Sim::new(&ENTRY, &cfg).unwrap();
+        sim.control.payload_attached = false;
+        sim.step();
+        sim.control.payload_attached = true;
+        sim.step();
+        (sim.pick_refused, sim.payload_energy, sim.control.payload_attached)
+    };
+    assert_eq!(grip(2.7), (Some("error-pick-hook-in-payload"), 0.0, false));
+    let (refused, energy, held) = grip(2.5);
+    assert!(refused.is_none() && held && energy != 0.0, "{refused:?} {energy} {held}");
+}
