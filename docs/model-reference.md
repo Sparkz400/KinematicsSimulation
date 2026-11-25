@@ -1878,7 +1878,7 @@ J̇ q̇) to f:
   overlapping in height and along a side, h = 0.36 m along x and 0.34 m along y, the same one-sided contact on the
   span's d_x or d_y, resting and landing (plastic, at the common momentum's speed; the top first where both qualify);
   0.5 m/s into a standing payload's side leaves both at 15 x 0.5 / 265 m/s and books 1.769 J
-  (`the_hook_block_meets_the_payloads_sides`). Along the faces it rubs with Coulomb friction mu_f N (the floor's coefficient, N the face's push, its power in the floor's row: `the_hook_block_rubs_along_the_payloads_top`); no bottom face, which a payload on the hook block from above would need as a state of its own. A payload set down
+  (`the_hook_block_meets_the_payloads_sides`). Along the faces it rubs with Coulomb friction mu_f N (`crane.hook_block_friction_coefficient`, N the face's push, its power in the floor's row: `the_hook_block_rubs_along_the_payloads_top`); no bottom face, which a payload on the hook block from above would need as a state of its own. A payload set down
   standing on the floor and let go stays there as a box the hook block meets the same way (`left`, drawn as
   `payload-set-down`), until the next pick: a hook block resting on it stays (it dropped through before,
   `a_hook_block_on_the_payload_stays_on_it_when_the_payload_is_let_go`); one let go in the air falls free to the floor (`fall`, exact for a constant g, `a_payload_let_go_in_the_air_falls_to_the_floor`) and stands there; the hook block does not meet it on the way. A pick at the grip with the hook block inside the payload is refused in the simulation as the segment is at load (`Sim::pick_refused`). A set-down

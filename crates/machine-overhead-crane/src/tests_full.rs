@@ -1188,7 +1188,7 @@ fn the_hook_block_rubs_along_the_payloads_top() {
             "effects.hook_block = true",
             "effects.floor_contact = true",
             "effects.holding_brake = true",
-            &format!("crane.floor_friction_coefficient = {mu}"),
+            &format!("crane.hook_block_friction_coefficient = {mu}"),
         ]));
         m.set_brake_engaged(true);
         let floor = m.floor.unwrap();

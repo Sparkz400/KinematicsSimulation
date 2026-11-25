@@ -423,8 +423,9 @@ impl Crane {
         // one-sided constraint, the depth's acceleration r . q'' = 0 where it would go in, its push lambda >= 0 out of
         // the payload on the hook block and back on the payload (on the span's coordinate; against the payload set down
         // on the hook block's own). As the floor's, it holds a body at rest only; one coming in lands at the step's end
-        // (`after_step`, plastic, booked). Along the faces it rubs with Coulomb friction mu_f N (`crane.floor_friction_coefficient`,
-        // as the floor's), N the face's push, on the span coordinate of the sling or the hook block's own.
+        // (`after_step`, plastic, booked). Along the faces it rubs with Coulomb friction mu N
+        // (`crane.hook_block_friction_coefficient`), N the face's push, on the span coordinate of the sling or the hook
+        // block's own.
         let resting: Vec<(Face, Vec<f64>)> = self
             .faces(s)
             .iter()
@@ -494,7 +495,7 @@ impl Crane {
             for &(i, at) in &held {
                 let t: Vec<usize> = (0..3).filter(|&j| j != resting[i].0.k).collect();
                 let v = [rubbed(t[0]).1, rubbed(t[1]).1];
-                let f = self.floor_friction_force(lam[at].max(0.0), v);
+                let f = self.coulomb(self.hook_friction, lam[at].max(0.0), v);
                 (face_force[i][t[0]], face_force[i][t[1]]) = (f[0], f[1]);
                 face_power -= f[0] * v[0] + f[1] * v[1];
             }
