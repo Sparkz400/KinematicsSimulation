@@ -1473,7 +1473,7 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
-pub const RATINGS_BEYOND_DEFAULT: [&str; 88] = [
+pub const RATINGS_BEYOND_DEFAULT: [&str; 90] = [
     // A guide's moment ratings (Mx, My, Mz), which its equivalent load takes where a machine gives the moments.
     "ratings.guide_moment_x_nm",
     "ratings.guide_moment_y_nm",
@@ -1529,6 +1529,9 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 88] = [
     "ratings.settling_tolerance_rad",
     "ratings.pulley_max_torque_nm",
     "ratings.motor_bearing_load_rating_n",
+    // Where the 3D view finds CAD meshes of the parts (`<id>.glb`), a directory relative to the config file (sim-app).
+    "scene",
+    "scene.meshes_dir",
     "conveyor",
     "conveyor.enabled",
     "conveyor.direction",
