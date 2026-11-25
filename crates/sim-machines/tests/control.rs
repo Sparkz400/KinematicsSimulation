@@ -1300,7 +1300,7 @@ fn loops_keep_their_margins_at(names: &[&str], across: Option<bool>, pose: Optio
             let skip = !friction && !cfg.bool("effects.cable_chain").unwrap_or(false);
             let cfg = match pose {
                 Some(k) => {
-                    let at = &margin_poses(&cfg).unwrap()[k];
+                    let at = margin_poses(&cfg).unwrap().swap_remove(k);
                     config_of(&cfg, &[format!("start.pose = {at:?}"), "cycle.segment = []".into()])
                 }
                 None => cfg,
