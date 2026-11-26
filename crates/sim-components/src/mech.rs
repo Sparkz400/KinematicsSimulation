@@ -2720,11 +2720,12 @@ preload_n = 200.0
     /// 4462.87 N m s/rad, 70 cuts of a 15.625 us sub-step on 1e-3 kg m^2; with the friction's anchor committed none.
     /// Measured on the moves into a slab (`collision.rs`, `assert_stops_at_the_face`), cut against uncut, 26 November
     /// 2026: steps of the push cut 37114 of 40000 (SCARA), 41600 of 48000 (URDF arm), 43282 of 64000 (arm on a track),
-    /// 35276 of 48000 (palletiser), 36524 of 40000 (hexapod with effects.gearbox_mesh_friction), now 0 on each, the
-    /// mover track none either way; every hold force, depth, crash row and budget the same to 1e-6 relative or better (palletiser
-    /// 5853.6933 N against 5853.6968 N, unaccounted 2.547e-3 against 2.579e-3 J of 2293 J; hexapod 52 710.6168 N both,
-    /// 4.8907e-4 J of 1707 J both), the hexapod's run 974 s against 2131 s beside other jobs. Without the mesh friction
-    /// (the shipped hexapod: 36629 of 40000 steps cut, 52 047.6 N, 5.06e-4 J of 1728 J) the faded switch keeps its cuts.
+    /// 35276 of 48000 (palletiser), 36524 of 40000 (Stewart platform with effects.gearbox_mesh_friction), now 0 on
+    /// each, the track of movers none either way; every hold force, depth, crash row and budget the same to 1e-6
+    /// relative or better (palletiser 5853.6933 N against 5853.6968 N, unaccounted 2.547e-3 against 2.579e-3 J of
+    /// 2293 J; Stewart platform 52 710.6168 N both, 4.8907e-4 J of 1707 J both), its run 974 s against 2131 s beside
+    /// other jobs. Without the mesh friction (the shipped Stewart platform: 36629 of 40000 steps cut, 52 047.6 N,
+    /// 5.06e-4 J of 1728 J) the faded switch keeps its cuts.
     #[test]
     fn the_mesh_friction_asks_no_cuts_for_the_efficiency_switch() {
         let stuck = meshing();
