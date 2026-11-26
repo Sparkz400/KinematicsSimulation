@@ -371,16 +371,17 @@ impl Geo {
                     );
                     (0..n).map(|i| if turns(i) { turned[i - at] } else { from[i] + s * dir[i] }).collect()
                 };
-                // The orientation's rates by central differences over 1e-4 of the piece (the slerp goes on smoothly past
-                // its ends): truncation ~1e-8 of them, rounding ~1e-16 / 1e-8 of the rotation vector. The place's are exact:
-                // by differences they were bends of rounding noise on every axis, which `piece_limits` cannot pass.
-                let h = 1e-4 * length;
-                let (ahead, here, behind) = (pose(s + h), pose(s), pose(s - h));
-                let first =
-                    (0..n).map(|i| if turns(i) { (ahead[i] - behind[i]) / (2.0 * h) } else { dir[i] }).collect();
-                let second = (0..n)
-                    .map(|i| if turns(i) { (ahead[i] - 2.0 * here[i] + behind[i]) / (h * h) } else { 0.0 })
-                    .collect();
+                // The orientation's rates in closed form (`rigid::slerp_rates`, past the ends too). The place's are exact
+                // as well: by differences they were bends of rounding noise on every axis, which `piece_limits` cannot
+                // pass.
+                let here = pose(s);
+                let [_, turn, bend] = crate::rigid::slerp_rates(
+                    [from[at], from[at + 1], from[at + 2]],
+                    [to[at], to[at + 1], to[at + 2]],
+                    s / length,
+                );
+                let first = (0..n).map(|i| if turns(i) { turn[i - at] / length } else { dir[i] }).collect();
+                let second = (0..n).map(|i| if turns(i) { bend[i - at] / (length * length) } else { 0.0 }).collect();
                 [here, first, second]
             }
             Geo::Arc { centre, radius, from_angle, turn, .. } => {
@@ -447,18 +448,17 @@ impl Geo {
                 dir.extend(by.iter().map(|b| b / length));
                 curve.extend(by.iter().map(|_| 0.0));
                 if let Some(k) = turn.filter(|k| slerps(from, by, *k)) {
-                    // The orientation's rates by central differences, as `Slerp` has them (the slerp goes on smoothly past
-                    // its ends).
-                    let h = 1e-4 * length;
-                    let (ahead, here, behind) = (
-                        carried_tail(from, by, *length, *turn, s + h),
-                        carried_tail(from, by, *length, *turn, s),
-                        carried_tail(from, by, *length, *turn, s - h),
+                    // The orientation's rates in closed form, as `Slerp` has them.
+                    let end = |i: usize| from[i] + by[i];
+                    let [_, turned, bent] = crate::rigid::slerp_rates(
+                        [from[k], from[k + 1], from[k + 2]],
+                        [end(k), end(k + 1), end(k + 2)],
+                        s / length,
                     );
-                    for i in k..k + 3 {
-                        let at = pose.len() - by.len() + i;
-                        dir[at] = (ahead[i] - behind[i]) / (2.0 * h);
-                        curve[at] = (ahead[i] - 2.0 * here[i] + behind[i]) / (h * h);
+                    for i in 0..3 {
+                        let at = pose.len() - by.len() + k + i;
+                        dir[at] = turned[i] / length;
+                        curve[at] = bent[i] / (length * length);
                     }
                 }
                 [pose, dir, curve]
@@ -5229,6 +5229,53 @@ line,0.3,0.13",
             let most = (0..=20_000).map(|k| rate(k as f64 / 20_000.0).abs()).fold(0.0, f64::max);
             let [v, ..] = limits(&piece, &bounds);
             assert!((v * most - 1.0).abs() < 1e-4, "axis {axis}: {v} against {}", 1.0 / most);
+        }
+    }
+
+    /// The orientation's rates on a turning slerp are the closed form's: for three pairs of rotation vectors (one of 2.8
+    /// rad turns, one of 0.03 rad where the series of the closed form takes over, one of 0.7 rad), at the
+    /// ends and past them, `Geo::at`'s rates agree within 1e-9 (relative to the larger of 1 and the rate) with seven-point
+    /// central differences of its own pose over 2 % of the piece. The place's axes keep their even rate and no bend.
+    #[test]
+    fn a_slerps_orientation_rates_are_the_closed_forms() {
+        let cases = [
+            ([0.0, 0.0, 0.0, 2.0, 0.5, -0.4], [0.1, 0.0, 0.0, -1.0, 0.8, 1.3]),
+            ([0.0, 0.0, 0.0, 0.01, 0.02, 0.0], [0.1, 0.0, 0.0, 0.0, 0.01, 0.03]),
+            ([0.0, 0.0, 0.0, 0.3, -0.2, 0.1], [0.1, 0.0, 0.0, -0.2, 0.3, 0.5]),
+        ];
+        for (from, to) in cases {
+            let length = from.iter().zip(&to).map(|(f, t)| (t - f) * (t - f)).sum::<f64>().sqrt();
+            let piece = Geo::Slerp { from: from.to_vec(), to: to.to_vec(), length, at: 3 };
+            let h = 0.02;
+            for share in [0.0, 0.3, 1.0, -0.05, 1.04] {
+                let pose = |k: f64| piece.at((share + k * h) * length).into_iter().next().unwrap();
+                let p: Vec<Vec<f64>> = (-3..=3).map(|k| pose(k as f64)).collect();
+                let [_, first, second] = piece.at(share * length);
+                let by_1 = [-1.0 / 60.0, 3.0 / 20.0, -0.75, 0.0, 0.75, -3.0 / 20.0, 1.0 / 60.0];
+                let by_2 = [1.0 / 90.0, -3.0 / 20.0, 1.5, -49.0 / 18.0, 1.5, -3.0 / 20.0, 1.0 / 90.0];
+                let rate = |i: usize| (0..7).map(|k| by_1[k] * p[k][i]).sum::<f64>() / (h * length);
+                let bend = |i: usize| (0..7).map(|k| by_2[k] * p[k][i]).sum::<f64>() / (h * h * length * length);
+                // The vector's own size is the scale: a small component of a large rate has the vector's absolute error.
+                let size = |f: &dyn Fn(usize) -> f64| (3..6).map(|i| f(i).abs()).fold(1.0, f64::max);
+                let (big_rate, big_bend) = (size(&rate), size(&bend));
+                for i in 3..6 {
+                    assert!(
+                        (first[i] - rate(i)).abs() < 1e-9 * big_rate,
+                        "rate {i} at {share}: {} to {}",
+                        first[i],
+                        rate(i)
+                    );
+                    assert!(
+                        (second[i] - bend(i)).abs() < 1e-9 * big_bend,
+                        "bend {i} at {share}: {} to {}",
+                        second[i],
+                        bend(i)
+                    );
+                }
+                for i in 0..3 {
+                    assert_eq!((first[i], second[i]), ((to[i] - from[i]) / length, 0.0));
+                }
+            }
         }
     }
 

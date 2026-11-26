@@ -1361,7 +1361,12 @@ impl Gearbox {
     /// power: the two flanks meet over tanh(T w / 0.5 W), so the factor changes with w by up to T^2 |ln eta| / 0.5 W
     /// (N m s/rad, or N s/m on a travel). 0 while the power `output_torque` times `output_speed` stands more than
     /// `FADE_NEAR` times the 0.5 W off zero, where the factor stands still (`fade_substeps` refines the step by it).
+    /// 0 too where the mesh friction holds (its anchor committed, `torque_arm`): the friction's bristle then sticks and
+    /// slides between the drive's and the driven-back bound, and the faded factor is not in the torque at all.
     pub fn fade_damping(&self, output_torque: f64, output_speed: f64) -> f64 {
+        if self.mesh_stiffness > 0.0 && !self.mesh_anchor.is_nan() {
+            return 0.0;
+        }
         if (output_torque * output_speed).abs() > FADE_NEAR * EFFICIENCY_FADE_W {
             return 0.0;
         }
@@ -2707,6 +2712,29 @@ preload_n = 200.0
         // Off, as before: the faded efficiency.
         let faded = Gearbox { mesh_stiffness: 0.0, ..g.clone() };
         assert!((faded.torque(rotor(1.0), 0.0, 1.0, 1.0).output - 100.0 * faded.loss_factor(100.0, 1.0)).abs() < 1e-9);
+    }
+
+    /// Where the mesh friction holds, the step is not cut for the efficiency's switch: the friction's bristle sticks and
+    /// slides between the drive's bound and the driven-back one, and the faded factor whose damper the cuts resolve is not
+    /// in the torque. Passing 100 N m at rest the faded gear's switch is a damper of 100^2 |ln 0.8| / 0.5 W =
+    /// 4462.87 N m s/rad, 70 cuts of a 15.625 us sub-step on 1e-3 kg m^2; with the friction's anchor committed none.
+    /// Measured on the moves into a slab (`collision.rs`, `assert_stops_at_the_face`), cut against uncut, 26 November
+    /// 2026: steps of the push cut 37114 of 40000 (SCARA), 41600 of 48000 (URDF arm), 43282 of 64000 (arm on a track),
+    /// 35276 of 48000 (palletiser), 36524 of 40000 (hexapod with effects.gearbox_mesh_friction), now 0 on each, the
+    /// mover track none either way; every hold force, depth, crash row and budget the same to 1e-6 relative or better (palletiser
+    /// 5853.6933 N against 5853.6968 N, unaccounted 2.547e-3 against 2.579e-3 J of 2293 J; hexapod 52 710.6168 N both,
+    /// 4.8907e-4 J of 1707 J both), the hexapod's run 974 s against 2131 s beside other jobs. Without the mesh friction
+    /// (the shipped hexapod: 36629 of 40000 steps cut, 52 047.6 N, 5.06e-4 J of 1728 J) the faded switch keeps its cuts.
+    #[test]
+    fn the_mesh_friction_asks_no_cuts_for_the_efficiency_switch() {
+        let stuck = meshing();
+        assert_eq!(stuck.fade_damping(100.0, 0.0), 0.0);
+        assert_eq!(fade_substeps(stuck.fade_damping(100.0, 0.0), 15.625e-6, 1e-3), 1);
+        // Before the first step's commit the gear has the faded efficiency, and its switch is cut for.
+        let faded = Gearbox { mesh_anchor: f64::NAN, ..meshing() };
+        let damping = faded.fade_damping(100.0, 0.0);
+        assert!((damping - 1e4 * 0.8f64.ln().abs() / 0.5).abs() < 1e-9, "{damping}");
+        assert_eq!(fade_substeps(damping, 15.625e-6, 1e-3), 70);
     }
 
     /// With the no-load running torque (`GearDrag`) at the input: a catalogue efficiency of 0.9 at 50 N m out with
