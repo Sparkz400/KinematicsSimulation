@@ -736,7 +736,7 @@ tolerance_m = "gantry.sync_tolerance_m"
   entlang der Brücke geschoben wird, wo er auch steht (-4,2 N m für den Kopf von 7 kg bei 2 m/s²), und ein Kopf
   außerhalb der Mitte lässt sie gieren, wenn die Brücke beschleunigt (-m e a). Ein starrer Riemen lässt den H-Bot gieren
   (der Kopf kann bei festgehaltenen Motoren entlang der Brücke fahren), er giert also in beiden Modellen; mit dem Effekt
-  an wächst der Bahnfehler seines Zyklus von 0,06 auf 1,12 mm. Beim CoreXY zieht jeder Riemen an beiden Enden: sein
+  an wächst der Bahnfehler seines Zyklus von 0,06 auf 1,09 mm. Beim CoreXY zieht jeder Riemen an beiden Enden: sein
   Moment ist die Summe der Zugkräfte des einen Riemens gegen die des anderen, -0,19 N m für den Zug von 8 N, der einen
   H-Bot mit -2,4 gieren ließe, und sein Bahnfehler bleibt 0,02 mm. Ein starrer Riemen hält das Gieren eines CoreXY: sein
   starres Modell hat keins. (Im Text vom 14. November standen 0,80, 0,20 und 0,06 mm; sein eigener Stand gibt 1,07, 0,25
@@ -744,8 +744,9 @@ tolerance_m = "gantry.sync_tolerance_m"
   0,225 mm: die Trume der Riemen der Dateien tragen ihre eigene Masse, beim H-Bot mu (L + 8 (0,65 - y)) auf X, wo die
   Klumpen mu L hatten (0,86 gegen 0,42 kg bei y = 0,1 m), und 2 mu (2 x - 1) zwischen X und Y; mit effects.belt_mass aus
   sind es vorher und nachher 1,07 mm. Welcher der beiden Terme die Brücke mehr gieren lässt, ist nicht getrennt. Die
-  Trume des Riemens entlang der Brücke folgen ihrem Gieren seit dem 25. November (`yaw_lever_m`), was diese Zahlen noch
-  nicht kennen. Die 0,06 mm des CoreXY wurden
+  Trume des Riemens entlang der Brücke folgen ihrem Gieren seit dem 25. November (`yaw_lever_m`): die 1,12 mm des H-Bots
+  wurden damit 1,09 mm, gerechnet am 26. November (`sim-cli analyze --machine-file machines/h-bot.toml --set
+  effects.gantry_yaw=true`; CoreXY 0,02 mm, Zahnstangenportal 0,23 mm). Die 0,06 mm des CoreXY wurden
   am 14. November mit dem Merge d360b7ed 0,02 mm.)
 
 **Körper auf Drehachsen und der Werkzeugmittelpunkt.** Ein Körper darf mit Drehachsen fahren: `offset_m` ist sein

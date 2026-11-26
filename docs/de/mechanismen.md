@@ -806,8 +806,9 @@ Die Kurve der Presse wechselt die Geschwindigkeit mit 4-5-6-7-Gesetzen: ein 3-4-
 Enden 6 Δv / Δm² + 60 c / Δm³ = 67,4 rad/rad³ Ruck (Δv 1,468, Δm 0,5 rad, c −0,067 rad), bei π rad/s Leitwert
 2090 rad/s³, mehr als die 2000 der Kurbel; das 4-5-6-7 hat dort keinen eigenen Ruck. Die Drehzahlregler der vier
 Maschinen haben Tn 0,01 s (das Messer Kp 0,25): der Integrator nimmt die Reibung am Ende einer Fahrt dreimal so schnell
-auf wie mit 0,03 s, und die Fehler beim Verweilen fallen auf 0,13 mrad (Kurbel), 0,16 mrad (Messer), 0,14 mm (Säge) und
-0,23 mrad (Scheibe), mit mindestens 35,8° und 8 dB Reserve (am 15. November neu eingestellt, damit die Reserven auch ohne Reibung halten:
+auf wie mit 0,03 s, und die Fehler beim Verweilen fallen auf 0,13 mrad (Kurbel), 0,06 mrad (Messer), 0,03 mm (Säge) und
+0,02 mrad (Scheibe) (Messer, Säge und Scheibe mit der Reibungsvorsteuerung, mit der ihre Konfigurationen ausgeliefert
+werden), mit mindestens 36,5° und 10,0 dB Reserve (am 15. November neu eingestellt, damit die Reserven auch ohne Reibung halten:
 das Messer Kp 0,18, mindestens 37,8° und 9,9 dB, Schleppfehler im Zyklus 8,86 → 12,1 mrad; die Säge Tn 0,04 s, kv
 57 1/s und Kp 0,25 mit einem Kerbfilter auf der Resonanz von Getriebe und Zahnstange, 360 Hz, 250 Hz breit
 (`effects.notch_filter`, je Maschine der erste Schlüssel ihrer Datei), mindestens 40,2° und 11,51 dB, nach einer langen
@@ -888,9 +889,9 @@ Haltebremsen die Wickel binnen etwa 50 ms greifen, und die Bahn hängt durch. Am
 Bahn die Bahn; nach einem Halt der Kategorie 1 halten die Haltebremsen den Zug, den der Tänzer hält.
 
 **Drehzahlregler.** Der Aufwickler auf seinem Kern hat ein Zehntel der Trägheit des vollen Abwicklers am Motor, darum
-hat jeder seine eigene Verstärkung (1,2 und 3,0 N m s/rad, Tn 30 ms): `sim-cli margins winder` gibt 73,6° und 20,5 dB am
-Abwickler, 58,8° und 9,56 dB am Aufwickler (52,0° und 9,19 dB ohne Reibung), über die Grenzen mindestens 54,9° und
-8,91 dB (`--bands`).
+hat jeder seine eigene Verstärkung (1,2 und 3,0 N m s/rad, Tn 30 ms): `sim-cli margins winder` gibt 68,9° und 20,45 dB am
+Abwickler, 57,5° und 9,50 dB am Aufwickler (51,6° und 9,18 dB ohne Reibung), über die Grenzen mindestens 53,6° und
+8,85 dB (`--bands`).
 
 ```text
 sim-cli verdicts winder
@@ -994,7 +995,7 @@ Hebel: 30:1 auf Rädern von 80 mm, 25:1 auf 50 mm, 40:1 auf einer Trommel von 80
   Wirkungsgrad seines Getriebes (92 %), unter 0,5 W eingeblendet, wirkt sonst als Dämpfer von 1,1e6 N s/m am Seil,
   4,5 N m s/rad am Motor, von dem das Testmoment nicht losbricht, und der Kreis zeigt keine Durchtrittsfrequenz. Ohne die
   Getriebeverluste, mit einem Zehntel des eigenen Nennmoments des Hubmotors (0,66 N m) als Testmoment, liegt sie bei
-  50,4 Hz mit 73,7° und 21,0 dB (bei 0,32 N m, einem Zehntel des gemeinsamen Antriebswerts: 48,5 Hz, 83,1°, 21,3 dB; die
+  50,5 Hz mit 77,6° und 20,95 dB (bei 0,32 N m, einem Zehntel des gemeinsamen Antriebswerts: 48,5 Hz, 83,1°, 21,3 dB; die
   Reibung des Motors dämpft das kleinere Signal stärker).
 - **Eigene Prüfungen:** `rope-max-tension`, `rope-min-tension` (kein Schlaffseil), `residual-sway` (Amplitude des
   Pendelns bei jedem Verweilen gegen `crane.residual_sway_max_m`), `hoist-brake` (Seilmoment am Hubmotor gegen das
