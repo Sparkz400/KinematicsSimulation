@@ -7,6 +7,44 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ## [Unreleased]
 
+### Added
+
+- The app's 3D view: switches Axes (a triad in the corner), Grid (a floor grid with its cell size), Travel (each axis's
+  ends from its limits) and Orthographic (a camera without perspective; Front, Side and Top then give true elevations).
+- `[scene] meshes_dir` names a folder of CAD meshes (`<part id>.glb`) relative to the config or machine file; a part
+  without one keeps its drawn shape.
+- Machine files: a span's `yaw_lever_m` and `yaw_lever_axes` put its belt run on a yawing gantry's yaw; the H-bot's and
+  CoreXY's runs along the bridge carry it.
+- `crane.hook_block_friction_coefficient`: the hook block's friction along the payload's faces (default the floor's
+  0.3, so no figure moves).
+
+### Changed
+
+- The app redraws only a few times a second while paused and untouched, and every frame while anything moves, a job
+  runs or the window is used. Without CAD meshes, motors get a flange and shaft, long square bars a grooved profile.
+- `sim-cli tune` also measures with the motor and guide friction off, so the gains it suggests keep the margins in
+  both cases, as the shipped configs' sweeps require. The T-gantry conveyor example takes the default's gains.
+- Margins are measured at each pose in the payload state the cycle has there (`margin_payloads`); `tune`'s notch and
+  the app's hammering pose follow it.
+- The time-optimal plan keeps back the speed share of each place's own pose, not the start pose's.
+- Stops: the step is cut finer at a joint stop on every machine (was the joint machines and the linear delta only).
+- The rocking forearm (`effects.bar_rocking`) moves the tool pose and is a free coordinate in an arm's trains and held
+  modes, with its rod's damping in the modes' figures.
+- Two-way link bending bends as the exact cantilever under its own weight and a static tip load (a static coordinate
+  without inertia, signal `link.<n>.bend_static`); its tool velocity includes the shift's rate.
+- The screw portal and five-axis machine files sum their belt mass run by run (spans), as the other portals do.
+- The T-gantry's obstacle push acts at its payload under the leaning Z axis, not at the tool point.
+- The crane: a pick with the hook block inside the payload is refused at the grip (`Sim::pick_refused`); the hook
+  block rubs along the payload's faces; a payload let go is a free body that falls, lands, rests on or under the hook
+  block and is picked again where it lies, its energy in the machine's books.
+- The wafer handler's trace fit takes its trains' twist (`twist_at`).
+- The velocity loops' margins are measured without the encoders' rounding and noise, the speed still taken as the
+  position difference per cycle: at high frequencies the test swing was under one count, so the mover track and the
+  linear motor axis read the rounding (mover track now 13.2 to 17.3 dB gain margin, linear motor axis 22.10 dB with the
+  payload, 19.44 dB without).
+- The planner's orientation rates on a turning slerp are exact (closed form), not difference quotients.
+- The FMU's saved state is format 4; a state saved by an earlier version is refused by name.
+
 ## [1.1.0] - 2026-11-25
 
 ### Reliability, usability, functions and speed (23 to 25 November)
