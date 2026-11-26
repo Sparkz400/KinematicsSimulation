@@ -505,7 +505,7 @@ fn step_bode_and_tuning(entry: &'static sim_core::MachineEntry) {
         // without the gear's losses (12.6 Hz), and an axis without a band is one the gear holds back. With the gears' mesh
         // friction (effects.gearbox_mesh_friction) an arm's joint that holds a weight rises but then sticks within the
         // stuck mesh's band, (1 - eta) of the torque it holds, short of the step, and never settles to it: the six-axis
-        // arm's joints 2 and 3 (3.97 and 6.02 Hz with the mesh friction off; 8.07 and 7.20 Hz without the gear's losses,
+        // arm's joints 2 and 3 (3.97 and 6.02 Hz with the mesh friction off; 8.62 and 7.15 Hz without the gear's losses,
         // which take the mesh's band with them).
         let lossless = std::cell::OnceCell::new();
         for (i, row) in tuning.lines().enumerate().skip(1) {
