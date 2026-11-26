@@ -1879,13 +1879,14 @@ impl Mechanism for Arm {
             out.push(SignalInfo::new("axis.j1.guide_load", JOINT_KEYS[0], "quantity-guide-load", "N"));
         }
         for st in &self.statics {
-            let body = self.bending[st.mode].body;
-            out.push(SignalInfo::new(
-                format!("link.{}.bend_static", body + 1),
-                JOINT_KEYS[body],
-                "quantity-link-bend",
-                "m",
-            ));
+            let (body, across) = (self.bending[st.mode].body, self.bending[st.mode].kind == FlexKind::BendAcross);
+            // One per bend, named as its exact mode's (`link.<n>.bend`, `link.<n>.bend_across`).
+            let (id, key) = if across {
+                ("bend_across_static", "quantity-link-bend-across-static")
+            } else {
+                ("bend_static", "quantity-link-bend-static")
+            };
+            out.push(SignalInfo::new(format!("link.{}.{id}", body + 1), JOINT_KEYS[body], key, "m"));
         }
         if self.angular_limits.is_some() {
             out.extend([

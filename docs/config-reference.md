@@ -1197,7 +1197,7 @@ arms' configs): each link from its joint to the next joint (the flange after the
 plane its joint turns it in; its own URDF mass spread along it, everything beyond at its tip. One-way each bend has two
 modes, a Ritz pair over the static shapes under a tip force and a tip moment (its first within 0.48 % of the exact
 beam's frequency, the static sag exact); two-way the exact first mode alone. Signals `link.<n>.bend` (m, the first
-mode's tip deflection), `link.<n>.bend_2` (one-way, the second mode's coordinate), `link.<n>.bend_static` (two-way, the tip's static deflection beside the first mode's), `link.<n>.bend_across`,
+mode's tip deflection), `link.<n>.bend_2` (one-way, the second mode's coordinate), `link.<n>.bend_static` and `link.<n>.bend_across_static` (two-way, the tip's static deflection beside the first mode's, in and across the joint's plane), `link.<n>.bend_across`,
 `link.<n>.bend_across_2` (m) and `link.<n>.twist` (rad) for the other directions. Estimates: cast aluminium. `effects.link_bending_reaction` (in the same configs, off as shipped;
 acts only with `effects.link_bending`): the bending acts back on the joints, joints, gearboxes and links one coupled
 system, the bending's energy and its damping (`power.link_bending`) in the machine's; off, the bending is one-way.
