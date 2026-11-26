@@ -44,6 +44,13 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
   payload, 19.44 dB without).
 - The planner's orientation rates on a turning slerp are exact (closed form), not difference quotients.
 - The FMU's saved state is format 4; a state saved by an earlier version is refused by name.
+- A gear with mesh friction no longer cuts the step for the efficiency switch it does not use: holds against an
+  obstacle on the arms and the palletiser run 2 to 4 times faster, with the same results.
+
+### Fixed
+
+- The planar delta's inverse kinematics is exact where its half-angle equation's leading term vanishes (it returned
+  NaN there).
 
 ## [1.1.0] - 2026-11-25
 
