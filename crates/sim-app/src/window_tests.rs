@@ -512,9 +512,12 @@ fn a_drag_that_starts_on_a_panel_does_not_turn_the_camera() {
     }
     // Nor does one on the view's own controls (the deflections' slider sits there): the slider moves instead, the
     // sign that the drag was taken.
+    // Found by its label: the timeline's slider lies over the view too.
     let view = d.regions()[4];
-    let slider =
-        d.find_where("the deflections' slider over the view", |w| w.role == Role::Slider && view.contains_rect(w.rect));
+    let label = d.tr("ui-view-exaggeration");
+    let slider = d.find_where("the deflections' slider over the view", |w| {
+        w.role == Role::Slider && w.label == label && view.contains_rect(w.rect)
+    });
     let exaggerate = slider.rect.center();
     d.drag(MouseButton::Left, Vec2::new(exaggerate.x, exaggerate.y), Vec2::new(300.0, 100.0), 10);
     d.wait("the slider moved", |d| d.state().model.exaggeration > 1.0);
