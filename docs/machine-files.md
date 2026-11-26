@@ -703,7 +703,7 @@ tolerance_m = "gantry.sync_tolerance_m"
   the belt's moment on the bridge is -0.3 m times its pull on the head along the bridge: it racks whenever the head is
   pushed along the bridge, wherever the head is (-4.2 N m for the 7 kg head at 2 m/s²), and a head off the centre racks
   it as the bridge accelerates (-m e a). A rigid belt lets the H-bot rack (the head can move along the bridge with the
-  motors held), so it racks in both models; with the effect on the path error of its cycle grows from 0.06 to 1.12 mm.
+  motors held), so it racks in both models; with the effect on the path error of its cycle grows from 0.06 to 1.09 mm.
   In the CoreXY each belt pulls both ends: its moment is the one belt's tension sum against the other's, -0.19 N m for
   the 8 N pull that would rack an H-bot with -2.4, and its path error stays 0.02 mm. A rigid belt holds a CoreXY's yaw:
   its rigid model has none. (These figures were 0.80, 0.20 and 0.06 mm in the text of 14 November; its own build gives
@@ -711,7 +711,9 @@ tolerance_m = "gantry.sync_tolerance_m"
   (024b876a): the files' belt runs carry their own mass, the H-bot's mu (L + 8 (0.65 - y)) on X where the lumps had
   mu L (0.86 against 0.42 kg at y = 0.1 m) and 2 mu (2 x - 1) between X and Y; with effects.belt_mass off the figure is
   1.07 mm before and after. Which of the two terms racks the bridge more was not separated. The belt's runs along the
-  bridge follow its yaw since 25 November (`yaw_lever_m`, below), which these figures predate. The CoreXY's 0.06 became 0.02 mm on 14 November, with the merge
+  bridge follow its yaw since 25 November (`yaw_lever_m`, below): the H-bot's 1.12 became 1.09 mm with that, run on 26
+  November (`sim-cli analyze --machine-file machines/h-bot.toml --set effects.gantry_yaw=true`; the CoreXY 0.02 mm, the
+  rack gantry 0.23 mm). The CoreXY's 0.06 became 0.02 mm on 14 November, with the merge
   d360b7ed.)
 
 **Bodies on rotary axes, and the tool centre point.** A body may move with rotary axes: `offset_m` is its centre of
