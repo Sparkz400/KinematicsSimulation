@@ -1351,12 +1351,15 @@ fn the_energy_closes_through_pick_release_fall_rest_hook_block_on_top_and_re_pic
     let (place, speed) = m.body(&s);
     assert!(m.free && (place[2] - floor).abs() < 1e-9 && speed.iter().all(|v| v.abs() < 1e-9), "{place:?} {speed:?}");
     // The hook block lowered onto it: the drum pays out until the rope has 0.5 m to spare when the box sits on the
-    // payload's.
+    // payload's. Set in the state, not driven: no motor turns it, so what it does to the books is the energy's change
+    // by the edit (the hook block's rope stretch let go, 0.011 J). Booked as the held torque times the drum's turn, it
+    // was the work of lowering the hook block slowly by the 3.22 m paid out, -m_h g dl = -15 x 9.80665 x 3.2201 =
+    // -473.67 J, which no motor did: the hook block falls its 2.72 m freely and its landing is booked, so the books
+    // stayed 473.67 J open, the failure seen.
     let top = floor + 0.5 * (HOOK_BOX[2] + PAYLOAD_BOX[2]);
-    let before = motors(&m, &s);
+    let before = m.energy(&s);
     s[2] += s[LOAD + 2] - top + 0.5;
-    let after = motors(&m, &s);
-    work.set(work.get() + (0..3).map(|k| hold[k] * (after[k] - before[k])).sum::<f64>());
+    work.set(work.get() + m.energy(&s) - before);
     run(&mut m, &mut s, &hold, 1.5);
     let place = m.body(&s).0;
     assert!(
