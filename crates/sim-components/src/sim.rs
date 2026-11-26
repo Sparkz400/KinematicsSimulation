@@ -996,7 +996,7 @@ impl Sim {
         joint.clear();
         joint.extend_from_slice(state);
         joint.resize(n + WINDING_STATES * torque.len() + 1, 0.0);
-        let finer = if *tool_push { PUSH_SUBSTEPS } else { 1 };
+        let finer = if *tool_push { PUSH_SUBSTEPS * machine.push_substeps().max(1) } else { 1 };
         let substeps = *substeps * finer.max(*cuts);
         let h = *dt / substeps as f64;
         let [pos, vel, force] = tool_buffers;
@@ -1064,7 +1064,7 @@ impl Sim {
         }
         // The work the obstacles' pushes take out of the machine over the step (`pushed`).
         joint.push(0.0);
-        let finer = if *tool_push { PUSH_SUBSTEPS } else { 1 };
+        let finer = if *tool_push { PUSH_SUBSTEPS * machine.push_substeps().max(1) } else { 1 };
         let substeps = *substeps * finer.max(*cuts);
         let h = *dt / substeps as f64;
         for _ in 0..substeps {

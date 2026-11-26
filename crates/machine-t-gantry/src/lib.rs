@@ -166,8 +166,9 @@ pub struct TGantry {
     /// Force on the tool in [X, Z] while the cycle dwells.
     process: [f64; 2],
     dwelling: bool,
-    /// An obstacle's push on the tool in [X, Z] (`Machine::set_tool_force`), held until changed.
-    push: [f64; 2],
+    /// An obstacle's push on the contact coordinates (`Machine::set_tool_force`): the tool's [X, Z], or with the lean the
+    /// elastic model's `coordinates`. Held until changed.
+    push: Stack<f64, MAX_COORDINATES>,
     stops: HardStop,
     /// Holding brake of one motor shaft.
     brake: HoldingBrake,
@@ -509,7 +510,7 @@ impl TGantry {
                 on("process_force", cfg.f64("process.force_z_n")?)?,
             ],
             dwelling: false,
-            push: [0.0; 2],
+            push: Stack::of_len(2),
             stops: HardStop::from_config(cfg)?,
             brake,
             brake_engaged: false,
@@ -1066,29 +1067,12 @@ impl TGantry {
         (hanging, lean)
     }
 
-    /// Whether an obstacle's push acts at the payload's own point (`contact_state`): with the lean and a payload, which
-    /// hangs 0.06 m below the flange's lever and so stands back from the tool's point as the Z axis leans.
-    fn pushes_at_payload(&self) -> bool {
-        self.elastic && self.flex.is_some() && self.payload() > 0.0
-    }
-
-    /// The payload's centre as `collision_bodies` places it (`hanging`, undrawn-exaggerated, plus the frame's sway), as
-    /// [x, z] up to the constant offsets of the scene, and its velocity, which is linear in the state's rates. The
-    /// payload hangs `arm + 0.06` m below the carriage, `arm` the tool's lever, and the lean turns it about the
-    /// carriage by asin(xi), xi = tip(z) u / arm: x_p = x + q + (arm + 0.06) xi, z_p = (z - c) sqrt(1 - xi^2).
-    fn payload_point(&self, s: &[f64]) -> ([f64; 2], [f64; 2]) {
-        let (x, z, q, u) = (s[X], s[Z], s[Q], s[U]);
-        let (vx, vz, vq, vu) = (s[V + X], s[V + Z], s[V + Q], s[V + U]);
-        let (drop, tip) = (self.axes[1].max + self.span_min + 0.042, self.flex_at(z).2);
-        let arm = (drop - z).max(0.05);
-        // The lever's rate: the arm shortens as z rises (unless it is held at its floor).
-        let arm_rate = if drop - z > 0.05 { -vz } else { 0.0 };
-        let xi = (tip * u / arm).clamp(-0.5, 0.5);
-        let xi_rate = ((self.tip_slope(z)[0] * u * vz + tip * vu) * arm - tip * u * arm_rate) / (arm * arm);
-        let (drop_z, cos) = (z - (drop + 0.06), (1.0 - xi * xi).sqrt());
-        let pos = [x + q + (arm + 0.06) * xi, drop_z * cos];
-        let vel = [vx + vq + arm_rate * xi + (arm + 0.06) * xi_rate, vz * cos - drop_z * xi * xi_rate / cos];
-        (pos, vel)
+    /// Whether an obstacle's push acts on the elastic model's coordinates themselves (`contact_state`): with the lean,
+    /// whose parts stand back from the tool's point each by its own lever (the payload 0.06 m below the flange, the Z
+    /// axis's foot above it), so that no one point is where they touch. On the coordinates the clearance's slopes along
+    /// each are those of whichever part touches, and so are the generalised forces.
+    fn pushes_on_coordinates(&self) -> bool {
+        self.elastic && self.flex.is_some()
     }
 
     /// Bearing friction of the idlers as forces opposing (vx, vz): each idler holds back the belt that
@@ -2170,34 +2154,41 @@ impl Machine for TGantry {
     /// The push acts on the contact point (`contact_state`) in either model; its power is the budget's crash row, not
     /// the process's.
     fn set_tool_force(&mut self, force: &[f64]) -> bool {
-        self.push = [force[0], force[1]];
+        self.push = Stack::new();
+        force.iter().for_each(|f| self.push.push(*f));
         true
     }
-    /// With the lean and a payload the push acts at the payload's point (`payload_point`), which stands back from the
-    /// tool's by the lean: the slopes of the clearance along it and the generalised forces are those of the box that
-    /// touches. Else at the tool.
+    /// The tool's two axes, or with the lean the elastic model's coordinates (`pushes_on_coordinates`).
+    fn contact_axes(&self) -> usize {
+        if self.pushes_on_coordinates() { self.coordinates().len() } else { 2 }
+    }
+    /// With the lean the elastic model's coordinates and their rates (`pushes_on_coordinates`); a payload pushed at
+    /// its own point stood back by the lean from the Z axis's foot, which then went into the obstacle unheld (the
+    /// T-gantry's move into a slab sprang back with 107 J out of the crash row). Else the tool's.
     fn contact_state(&self, s: &[f64], pos: &mut [f64], vel: &mut [f64]) {
-        if self.pushes_at_payload() {
-            let (p, v) = self.payload_point(s);
-            pos[..2].copy_from_slice(&p);
-            vel[..2].copy_from_slice(&v);
-        } else {
-            self.tool_state(s, pos, vel)
+        if !self.pushes_on_coordinates() {
+            return self.tool_state(s, pos, vel);
+        }
+        for (k, &c) in self.coordinates().iter().enumerate() {
+            (pos[k], vel[k]) = (s[c], s[V + c]);
         }
     }
-    /// The state with the payload's point at `at` (x and z moved, the lean as it is): its place moves with x one for one
-    /// and with z by the lean's cosine, so a few corrections settle it.
+    /// With the lean the contact's spring holds the lean through its lever, a mode faster than the load's on the belt:
+    /// the move into a slab left 6.3e-5 of its supply out of the budget at the simulation's own refinement (4 times
+    /// `sim.substeps`), 3.3e-5 at 8 times and 2.3e-5 at 16, near the 1.9e-5 that finer steps still leave.
+    fn push_substeps(&self) -> u32 {
+        if self.pushes_on_coordinates() { 4 } else { 1 }
+    }
+    /// The state with the coordinates at `at`, the rest as it is; else the rest at the tool pose `at`.
     fn contact_placed(&self, s: &[f64], at: &[f64], out: &mut Vec<f64>) {
-        if !self.pushes_at_payload() {
+        if !self.pushes_on_coordinates() {
             let mut torque = vec![0.0; self.motors().len()];
             return self.equilibrium(at, out, &mut torque);
         }
         out.clear();
         out.extend_from_slice(s);
-        for _ in 0..3 {
-            let (p, _) = self.payload_point(out);
-            out[X] += at[0] - p[0];
-            out[Z] += at[1] - p[1];
+        for (&c, &a) in self.coordinates().iter().zip(at) {
+            out[c] = a;
         }
     }
     fn set_brake_engaged(&mut self, engaged: bool) {

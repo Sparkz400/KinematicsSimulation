@@ -664,6 +664,9 @@ impl Machine for Based {
     fn contact_axes(&self) -> usize {
         self.inner.contact_axes()
     }
+    fn push_substeps(&self) -> u32 {
+        self.inner.push_substeps()
+    }
     /// The machine's, moved with the base as the tool is (`tool_shift`).
     /// One-way (without effects.base_reaction) the base is outside the energy budget: neither its energy nor its
     /// damping is booked (`effect_signals`, `loss_powers`), since the machine does not feel it and nothing in the budget
