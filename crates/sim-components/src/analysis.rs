@@ -4409,7 +4409,10 @@ pub struct LoopPoint {
 ///
 /// Measured with `effects.gearbox_efficiency` off: at standstill the efficiency's fade with the transmitted power
 /// (`Gearbox::loss_factor`) would act as a large damper on the small-signal torque and hide the loop (a crane hoist read
-/// no gain crossover); the small-signal loop is that of the lossless gearbox.
+/// no gain crossover); the small-signal loop is that of the lossless gearbox. And with the motor encoders unrounded and
+/// without noise (`Controller::unrounded_encoders`), their speed still the difference per cycle: above some 270 Hz the
+/// mover track's test swing is less than a count, and the rounding read its gain margin as 16.3 to 32.9 dB, mover by
+/// mover as each stood in its count, where the loop has 16.96 to 17.29 dB (its force ripple's +-2 %).
 pub fn velocity_loop_response(
     entry: &MachineEntry,
     cfg: &Config,
@@ -4436,6 +4439,8 @@ fn loop_point(mut sim: Sim, motor: usize, frequency: f64, amplitude: f64) -> Res
     if motor >= sim.control.drives.len() {
         return Err(ConfigError::Invalid("motor".into()));
     }
+    // The settling below starts from the rounded encoder's state and runs out its count's step.
+    sim.control.unrounded_encoders();
     let every = (sim.control.drive_params().velocity_cycle / sim.dt).round() as u64;
     let (omega, t0, period) = (std::f64::consts::TAU * frequency, sim.time(), 1.0 / frequency);
     let whole = |seconds: f64| ((seconds / period).ceil().max(5.0) * period / sim.dt).round() as u64;

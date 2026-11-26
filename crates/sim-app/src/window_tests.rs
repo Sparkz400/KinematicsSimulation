@@ -512,9 +512,12 @@ fn a_drag_that_starts_on_a_panel_does_not_turn_the_camera() {
     }
     // Nor does one on the view's own controls (the deflections' slider sits there): the slider moves instead, the
     // sign that the drag was taken.
+    // Found by its label: the timeline's slider lies over the view too.
     let view = d.regions()[4];
-    let slider =
-        d.find_where("the deflections' slider over the view", |w| w.role == Role::Slider && view.contains_rect(w.rect));
+    let label = d.tr("ui-view-exaggeration");
+    let slider = d.find_where("the deflections' slider over the view", |w| {
+        w.role == Role::Slider && w.label == label && view.contains_rect(w.rect)
+    });
     let exaggerate = slider.rect.center();
     d.drag(MouseButton::Left, Vec2::new(exaggerate.x, exaggerate.y), Vec2::new(300.0, 100.0), 10);
     d.wait("the slider moved", |d| d.state().model.exaggeration > 1.0);
@@ -1074,12 +1077,24 @@ fn every_tool_tab_starts_its_computation() {
     ] {
         // The job just started replaced its button with a wider progress bar and Cancel, which moves the buttons after it
         // (a wrapped row): laid out again before the next is looked for, or the click lands where it was.
+        // On Windows CI (25 November 2026) one such click still started nothing: clicked again while the button is
+        // there. A job started replaces its button, so a second click cannot start a second job.
         d.frames(2);
         let label = d.tr(key);
         let tools = d.regions()[TOOLS];
-        let button = d.find_where(key, |w| w.role == Role::Button && w.label == label && tools.contains_rect(w.rect));
-        d.click_at(Vec2::new(button.rect.center().x, button.rect.center().y));
-        d.wait(key, |d| d.state().model.running(kind));
+        d.eventually(key, |d| {
+            if d.state().model.running(kind) || d.state().model.has_result(kind) {
+                return Ok(());
+            }
+            let button = d
+                .widgets()
+                .into_iter()
+                .find(|w| w.role == Role::Button && w.label == label && tools.contains_rect(w.rect));
+            if let Some(button) = button {
+                d.click_at(Vec2::new(button.rect.center().x, button.rect.center().y));
+            }
+            Err(format!("messages: {:?}", d.messages()))
+        });
     }
     // The frequency response and the tuning measure; the motor search searches.
     d.tab("ui-sweep-tab");

@@ -61,6 +61,28 @@ fn the_kinematics_round_trip_and_the_jacobian_is_the_derivative_of_the_forward_k
     assert!(tried > 2500, "{tried} poses");
 }
 
+/// The arm angle where the half-angle equation's leading coefficient vanishes. Leg 0 solves a cos t + b sin t + c = 0
+/// with a = -2 L_a (x - e), b = 2 L_a z, c = (x - e)^2 + z^2 + L_a^2 - L_b^2; c = a where (x - e + L_a)^2 + z^2 = L_b^2,
+/// and the half-angle root (-b - sqrt d) / (c - a) is then 0 / 0 (sqrt d = |b| = -b below the base): NaN before.
+/// Legs of binary-exact lengths e = 0.25, L_a = 0.5, L_b = 1.25 at the plate (0.5, -1.0): x - e + L_a = 0.75 and
+/// 0.75^2 + 1^2 = 1.25^2, so a = c = -0.25 exactly, b = -1, d = 1, and the elbows-out root is tan(t / 2) =
+/// (a + c) / (sqrt d - b) = -1/4: cos t = 15/17, sin t = -8/17 (check: -0.25 15/17 + 8/17 - 0.25 = 0). On the D2's own
+/// legs (e = 0.1, L_a = 0.4, L_b = 0.7) the plate (0.12, -0.56) has 0.42^2 + 0.56^2 = 0.7^2, c = a to rounding. Both
+/// round trip through `forward` to 1e-12 m.
+#[test]
+fn the_inverse_is_exact_where_the_half_angle_equations_leading_coefficient_vanishes() {
+    let legs = Legs::new(0.25, 0.5, 1.25);
+    let t = legs.inverse([0.5, -1.0]).unwrap();
+    assert!((t[0] - 2.0 * (-0.25f64).atan()).abs() < 1e-15, "{t:?}");
+    assert!((t[0].cos() - 15.0 / 17.0).abs() < 1e-15 && (t[0].sin() + 8.0 / 17.0).abs() < 1e-15, "{t:?}");
+    let d = delta(&[]);
+    for (legs, p) in [(&legs, [0.5, -1.0]), (d.legs(), [0.12, -0.56])] {
+        let t = legs.inverse(p).unwrap();
+        let back = legs.forward(t).unwrap();
+        assert!((back[0] - p[0]).abs() < 1e-12 && (back[1] - p[1]).abs() < 1e-12, "{p:?}: {t:?} gives {back:?}");
+    }
+}
+
 /// The arm angle at the centre, from the leg's own equation solved by halving: (e + L_a cos t)^2 + (z + L_a sin t)^2 =
 /// L_b^2, and the plate's height per arm angle when both turn together: differentiating that, dz/dt = -L_a cos t +
 /// (e + L_a cos t) L_a sin t / (z + L_a sin t), half of it per arm.

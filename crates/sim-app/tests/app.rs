@@ -1128,6 +1128,35 @@ fn the_regenerative_supply_shows_in_the_apps_tables(entry: &'static MachineEntry
 }
 per_machine!(the_regenerative_supply_shows_in_the_apps_tables);
 
+/// A DC link without the regenerative supply: the budget has the rows the analysis counts, with the line module's loss
+/// (it draws through the rectifier whether or not it feeds back) and no `mains` row, and the app's table and flow
+/// diagram show one row and one bar per row that is not zero: the table the supply, those rows and what is left over,
+/// the flow diagram two more than the rows (supply, shaft work) and one per side for what that side leaves over.
+fn a_dc_link_without_regeneration_shows_the_budget_rows_it_has(entry: &'static MachineEntry) {
+    let mut model = Model::new(entry, "en");
+    model.set_paused(true);
+    model.set_param("effects.dc_link", toml::Value::Boolean(true));
+    model.set_param("effects.regenerative_supply", toml::Value::Boolean(false));
+    model.run_analysis(Analysis::Cycle);
+    wait_for_analysis(&mut model);
+    let cfg = model.config.clone();
+    let budget = sim_components::analysis::analyse_cycle(&mut sim_components::Sim::new(entry, &cfg).unwrap())
+        .unwrap()
+        .budget
+        .unwrap();
+    let id = |id: &str| budget.rows.iter().find(|r| r.id == id).map(|r| r.energy);
+    assert!(id("line_module").is_some_and(|e| e > 0.0) && id("mains").is_none(), "{}: {:?}", entry.id, budget.rows);
+    let nonzero = budget.rows.iter().filter(|r| r.energy != 0.0).count();
+    let shown = model.budget_table().unwrap();
+    assert_eq!(shown.len(), 3 + nonzero, "{}: {shown:?}", entry.id);
+    assert_eq!(rows_named(&shown, "Line module loss, drawing and feeding back"), 1, "{}: {shown:?}", entry.id);
+    let [first, second, third] = model.budget_flows().unwrap();
+    let electrical_rest = budget.electrical_unaccounted();
+    let rests = [electrical_rest, budget.unaccounted() - electrical_rest].iter().filter(|e| **e != 0.0).count();
+    assert_eq!(first.len() + second.len() + third.len(), 2 + nonzero + rests, "{}", entry.id);
+}
+per_machine!(a_dc_link_without_regeneration_shows_the_budget_rows_it_has);
+
 /// The sensitivity ranking in the app: the values the config gives bounds, each run at its low and its high
 /// bound, strongest first, the top rows shown with the parameter panel's names.
 fn the_app_ranks_the_uncertain_parameters(entry: &'static MachineEntry) {
