@@ -279,11 +279,12 @@ fn the_default_cycle_passes_its_verdicts() {
 /// swept kick at rest (`backlash_hammering`) the loop keeps swinging at 650 Hz with 0.77 N m peak of the 1.95 N m the
 /// motor has (`sim-cli margins`, run 21 November 2026), so `velocity_loop_margins` calls it not stable at the start
 /// pose. At 0.1 it hammers at 705 to 710 Hz, the 710 Hz the config's note found in a traverse, hardest (2.63 N m) over
-/// the pick, the cycle's third pose (`margin_poses`: [-0.1525, -0.5, 0.095, pi / 2], the tool turned by 90 degrees);
-/// at the shipped 0.033, and at 0.06, it does not at any of the cycle's four poses.
+/// the pick with the payload on (`margin_poses`: [-0.1525, -0.5, 0.07, pi / 2], the tool turned by 90 degrees; found
+/// 0.095 over it, the list's third, before the poses were listed per payload state); at the shipped 0.033, and at 0.06, it does not at
+/// any of the cycle's poses.
 #[test]
 fn the_tool_turn_hammering_across_its_play_is_found_by_the_margins() {
-    use sim_components::analysis::{backlash_hammering, velocity_loop_margins};
+    use sim_components::analysis::{backlash_hammering, margin_payloads, margin_poses, velocity_loop_margins};
     let at = |kv: f64| {
         let mut cfg = ENTRY.config();
         cfg.set_text(&format!("drive.4.velocity_kp_nm_s_rad = {kv}")).unwrap();
@@ -295,7 +296,12 @@ fn the_tool_turn_hammering_across_its_play_is_found_by_the_margins() {
     // The start pose's run (the first).
     assert!((h.frequency_hz - 650.0).abs() < 15.0 && h.torque_nm > 0.3 && h.pose == 0, "{h:?}");
     let h = backlash_hammering(&ENTRY, &at(0.1), 3).unwrap().expect("0.1 hammers");
-    assert!((h.frequency_hz - 710.0).abs() < 15.0 && h.pose == 2, "{h:?}");
+    // Over the pick with the payload on: the poses are listed per payload state since the margins take the cycle's
+    // (`margin_payloads`), so the pick's poses are no longer the third and fourth of the list but at 3 (without the
+    // payload, on the way in) and 4, 5 (with it): found at 4, [-0.1525, -0.5, 0.07, pi / 2], at 2.63 N m.
+    let (poses, payloads) = (margin_poses(&at(0.1)).unwrap(), margin_payloads(&at(0.1)).unwrap());
+    let over_pick = poses[h.pose][0] == -0.1525 && poses[h.pose][3] == std::f64::consts::FRAC_PI_2;
+    assert!((h.frequency_hz - 710.0).abs() < 15.0 && over_pick && payloads[h.pose], "{h:?} at {:?}", poses[h.pose]);
     for kv in [0.033, 0.06] {
         assert_eq!(backlash_hammering(&ENTRY, &at(kv), 3).unwrap(), None, "{kv}");
     }
