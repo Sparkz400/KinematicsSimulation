@@ -1155,7 +1155,10 @@ fn the_bridge_s_skew_is_among_the_modes() {
 /// A pick at the moment of the grip (`Sim::step`) with the hook block hanging inside the payload is refused as the cycle's
 /// segment is at load (`Machine::refuses_pick`): at the floor 2.7 m the hook block at 2.85 m hangs 0.15 m over the payload's
 /// point, less than the boxes' half heights (0.28 m), the payload is not taken (the grip's step books no payload energy,
-/// the reason kept); with the floor at 2.5 m, 0.35 m over it, the same grip takes it. The cycle here has no pick
+/// the reason kept); with the floor at 2.5 m, 0.35 m over it, the same grip takes it where it lies on the floor, and
+/// books nothing either: the sling slack, the payload still. (It booked 0.013 J while the payload's reach was taken
+/// before the let-go step set it on the floor: at 1.0017 m, beyond the sling's 1 m, so the grip made it a new payload
+/// moving with the hook block, 250 / 2 x 0.0102^2 = 0.0130 J, `Crane::measure_reach`.) The cycle here has no pick
 /// segment, so that the config loads: the grip is set on the controller by hand after the payload is let go. Letting it
 /// go books the sling's elastic energy, -(m_p g)^2 l_s / (2 EA) = -(250 x 9.80665)^2 x 1 m / (2 x 1.44e6 N) = -2.0870 J
 /// (the payload stays in the machine as a free body; it took its whole energy along before), so the grip's step is
@@ -1183,7 +1186,7 @@ fn a_pick_commanded_with_the_hook_block_inside_the_payload_is_refused_at_the_gri
     };
     assert_eq!(grip(2.7), (Some("error-pick-hook-in-payload"), 0.0, false));
     let (refused, energy, held) = grip(2.5);
-    assert!(refused.is_none() && held && energy != 0.0, "{refused:?} {energy} {held}");
+    assert!(refused.is_none() && held && energy == 0.0, "{refused:?} {energy} {held}");
 }
 
 /// The hook block sliding on the payload's top rubs with Coulomb friction mu_f N along the face (`faces`; the floor's
