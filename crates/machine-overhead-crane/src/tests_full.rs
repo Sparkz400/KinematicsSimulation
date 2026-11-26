@@ -1221,9 +1221,9 @@ fn the_hook_block_rubs_along_the_payloads_top() {
 
 /// A payload let go in the air is a free body in the equations (it vanished before, then fell as a point outside the
 /// machine's energy): from rest at h over the floor its point is at z0 - g t^2 / 2 with the speed -g t after t (by hand,
-/// 0.2 s), the hook block staying where the rope's new rest put it; the energy of the machine is the same all the way
-/// (the fall is in it), the landing at t = sqrt(2 h / g) plastic: the payload stands on the floor at its place, still,
-/// the floor carrying m_p g, and the m_p g h of its fall is what `after_step` booked.
+/// 0.2 s), the hook block staying where the rope's new rest put it; the energy of the machine with the motors' work is
+/// the same all the way (the fall is in it), the landing at t = sqrt(2 h / g) plastic: the payload stands on the floor
+/// at its place, still, the floor carrying m_p g, and the m_p g h of its fall is what `after_step` booked.
 #[test]
 fn a_payload_let_go_in_the_air_falls_to_the_floor() {
     let mut m = crane(&lossless(&["effects.hook_block = true", "effects.floor_contact = true"]));
@@ -1236,19 +1236,32 @@ fn a_payload_let_go_in_the_air_falls_to_the_floor() {
     // The drives hold the hook block alone now.
     let (_, hold) = at_rest(&m, [5.0, 2.0, floor + 3.0]);
     let mut rk = Rk4::new(m.state_len());
-    let (calls, booked) = (std::cell::Cell::new(0usize), std::cell::Cell::new(0.0));
+    let (calls, booked, work) = (std::cell::Cell::new(0usize), std::cell::Cell::new(0.0), std::cell::Cell::new(0.0));
+    let motors = |m: &Crane, s: &[f64]| -> [f64; 3] {
+        let (mut pos, mut vel) = ([0.0; 3], [0.0; 3]);
+        m.motor_state(s, &mut pos, &mut vel);
+        pos
+    };
+    // The motors' work on their angles is not in the machine's energy, and the drum turns: in the grip's step its rope
+    // still has the payload's stretch and pulls 250 kg's weight more than `hold` holds, after it the drum pays out at
+    // 1.27 mm/s, the held torque taking m_h g v = 15 x 9.80665 x 1.27e-3 = 0.19 W (0.0375 J over the 0.2 s, the
+    // failure seen without the work).
     let mut run_to = |m: &mut Crane, s: &mut Vec<f64>, seconds: f64| {
         while (calls.get() as f64) < (seconds / DT).round() {
+            let before = motors(m, s);
             advance(m, &mut rk, s, &hold, DT, 4);
             m.after_step(s, DT);
+            let after = motors(m, s);
+            work.set(work.get() + (0..3).map(|k| hold[k] * (after[k] - before[k])).sum::<f64>());
             booked.set(booked.get() + m.pick_loss * DT);
             calls.set(calls.get() + 1);
         }
         calls.get() as f64 * DT
     };
     let first = run_to(&mut m, &mut s, DT);
-    let (energy, h1) = (m.energy(&s), m.body(&s).0[2] - floor);
+    let (energy, h1, v1) = (m.energy(&s), m.body(&s).0[2] - floor, m.body(&s).1[2]);
     booked.set(0.0);
+    work.set(0.0);
     let t = run_to(&mut m, &mut s, 0.2);
     let (place, speed) = m.body(&s);
     let g = m.g;
@@ -1258,14 +1271,17 @@ fn a_payload_let_go_in_the_air_falls_to_the_floor() {
     );
     assert!((place[0] - p2[0]).abs() < 1e-9 && (place[1] - p2[1]).abs() < 1e-9 && m.faces(&s).is_empty(), "{place:?}");
     assert!(booked.get() == 0.0, "{} J booked in the air", booked.get());
-    assert!((m.energy(&s) - energy).abs() < 1e-6, "{} J against {energy} J", m.energy(&s));
+    let held = energy + work.get();
+    assert!((m.energy(&s) - held).abs() < 1e-6, "{} J against {held} J", m.energy(&s));
     run_to(&mut m, &mut s, ((2.0 * h / g).sqrt() + 0.05).max(first));
     let (place, speed) = m.body(&s);
     assert!(m.free && (place[2] - floor).abs() < 1e-9 && speed.iter().all(|v| v.abs() < 1e-9), "{place:?} {speed:?}");
-    // The fall's m g h1 is what the plastic landing took, and the machine's energy is lower by that.
-    let fall = m.payload * g * h1;
+    // The fall's m g h1 and the m v1^2 / 2 it had after the grip's step (v1 = -g DT: 250 / 2 x (9.80665 x 62.5e-6)^2 =
+    // 4.7e-5 J, left out before) are what the plastic landing took, and the machine's energy is lower by that.
+    let fall = m.payload * (g * h1 + 0.5 * v1 * v1);
     let booked = booked.get();
-    assert!((booked - fall).abs() < 1e-5 && (energy - m.energy(&s) - fall).abs() < 1e-5, "{booked} J, {fall} J");
+    let lost = energy + work.get() - m.energy(&s);
+    assert!((booked - fall).abs() < 1e-5 && (lost - fall).abs() < 1e-5, "{booked} J, {lost} J, {fall} J");
     let mut signals = Vec::new();
     m.base_signals(&s, &hold, &mut signals);
     assert!((signals[6] / (m.payload * g) - 1.0).abs() < 1e-9, "the floor carries {} N", signals[6]);
