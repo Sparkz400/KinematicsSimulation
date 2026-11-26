@@ -1046,7 +1046,10 @@ fn two_way_bending_trades_energy_without_loss_at_every_instant() {
             let ratios = cfg.f64s("arm.gear_ratios").unwrap();
             (0..n).for_each(|k| state[3 * n + k] = ratios[k] * speeds[k]);
         }
-        let modes = m.signal_infos().iter().filter(|s| s.id.starts_with("link.")).count();
+        // One `link.` signal per mode state; the static coordinates' `link.<n>.bend_static` have no state. Counted with
+        // them (6 more, 16 for 10 modes), the 1 mm went into the joints' states and 0.05 m into the modes': 9.4e5 J of
+        // springs, whose ulp is 2^-33 J = 1.16e-10 J, 5.8e-4 W over 2e-7 s: two of them were the failure seen, 1.16e-3 W.
+        let modes = m.signal_infos().iter().filter(|s| s.id.starts_with("link.") && !s.id.ends_with("_static")).count();
         let at = state.len() - 2 * modes;
         for i in 0..modes {
             (state[at + i], state[at + modes + i]) = (1e-3 * (1.0 - 0.3 * i as f64 / modes as f64), 0.05);
