@@ -1154,9 +1154,12 @@ fn the_bridge_s_skew_is_among_the_modes() {
 
 /// A pick at the moment of the grip (`Sim::step`) with the hook block hanging inside the payload is refused as the cycle's
 /// segment is at load (`Machine::refuses_pick`): at the floor 2.7 m the hook block at 2.85 m hangs 0.15 m over the payload's
-/// point, less than the boxes' half heights (0.28 m), the payload is not taken (no payload energy, the reason kept);
-/// with the floor at 2.5 m, 0.35 m over it, the same grip takes it. The cycle here has no pick segment, so that the
-/// config loads: the grip is set on the controller by hand after the payload is let go.
+/// point, less than the boxes' half heights (0.28 m), the payload is not taken (the grip's step books no payload energy,
+/// the reason kept); with the floor at 2.5 m, 0.35 m over it, the same grip takes it. The cycle here has no pick
+/// segment, so that the config loads: the grip is set on the controller by hand after the payload is let go. Letting it
+/// go books the sling's elastic energy, -(m_p g)^2 l_s / (2 EA) = -(250 x 9.80665)^2 x 1 m / (2 x 1.44e6 N) = -2.0870 J
+/// (the payload stays in the machine as a free body; it took its whole energy along before), so the grip's step is
+/// counted on its own.
 #[test]
 fn a_pick_commanded_with_the_hook_block_inside_the_payload_is_refused_at_the_grip() {
     let grip = |floor: f64| {
@@ -1173,9 +1176,10 @@ fn a_pick_commanded_with_the_hook_block_inside_the_payload_is_refused_at_the_gri
         let mut sim = Sim::new(&ENTRY, &cfg).unwrap();
         sim.control.payload_attached = false;
         sim.step();
+        let let_go = sim.payload_energy;
         sim.control.payload_attached = true;
         sim.step();
-        (sim.pick_refused, sim.payload_energy, sim.control.payload_attached)
+        (sim.pick_refused, sim.payload_energy - let_go, sim.control.payload_attached)
     };
     assert_eq!(grip(2.7), (Some("error-pick-hook-in-payload"), 0.0, false));
     let (refused, energy, held) = grip(2.5);
