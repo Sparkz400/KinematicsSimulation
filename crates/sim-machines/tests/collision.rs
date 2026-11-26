@@ -788,7 +788,7 @@ fn slab_budget(id: &str, target: &[f64], settings: &[&str]) -> (f64, f64, f64) {
 fn slab_across(id: &str, target: &[f64], settings: &[&str]) -> String {
     let entry = find(id).unwrap();
     let probe = Sim::new(entry, &with(entry, settings)).unwrap();
-    let n = probe.machine.contact_axes();
+    let n = probe.machine.axes().len();
     let machine = probe.machine.as_ref();
     let (mut start, mut vel) = (vec![0.0; n], vec![0.0; n]);
     machine.tool_state(&probe.state, &mut start, &mut vel);
@@ -1016,15 +1016,16 @@ fn the_winders_dancer_stands_on_a_slab_by_its_spring() {
     );
 }
 
-/// The T-gantry's payload hangs below the leaning Z axis and stands back from the tool's point by the lean times its
-/// lever (the tool 0.042 m under the idler's centre, the payload 0.06 m lower still), so that the tool's speed is not
-/// the payload's: the lean's rate moves the payload 1 + 0.06 / arm times as far. A push on the payload (the box
-/// that touches a slab) is then at the payload's point (`Machine::contact_state`): its rates are those of the box's
-/// centre as the collision bodies place it, by central differences of the placed boxes, and the point placed at
-/// `contact_placed` is where it was asked to be. With the tool's point (the default) the rates would be off by the
-/// difference of the lean's speed, here some 8 % of it.
+/// With the T-gantry's Z axis leaning, its parts stand back from the tool's point each by its own lever: the payload
+/// (0.06 m below the flange) and the Z axis's foot move along x at speeds that differ by the lean's rate times their
+/// distance, so no one point is where they touch. The push then acts on the elastic model's coordinates (x, z, the
+/// frame's sway q, the lean u: `Machine::contact_state`), and the clearance's slopes along them (`contact_placed`, by
+/// central differences, as `Sim` takes them) times their rates give each part's own speed, the payload's as the Z
+/// axis's, to 1e-6 m/s by central differences of the placed boxes. Before, it acted at the payload's point alone: the
+/// Z axis's foot, leaning on as the payload stood at the slab, went into it unheld (`the_t_gantry_stops_at_the_face`
+/// sprang back off the slab with 107 J taken from the crash row).
 #[test]
-fn a_payload_under_a_leaning_z_axis_is_pushed_at_its_own_point() {
+fn a_leaning_z_axis_is_pushed_on_its_coordinates_at_whichever_part_touches() {
     let entry = find("t-gantry").unwrap();
     let Sim { machine, state, .. } = Sim::new(entry, &with(entry, &["effects.tool_flex = true"])).unwrap();
     let (x, z, q, u, v) = (0, 1, 6, 7, 9);
@@ -1032,29 +1033,38 @@ fn a_payload_under_a_leaning_z_axis_is_pushed_at_its_own_point() {
     (s[x], s[z], s[q], s[u]) = (0.4, -0.1, 2e-4, 3e-4);
     (s[v + x], s[v + z], s[v + q], s[v + u]) = (0.3, -0.2, 0.01, 0.05);
     let n = machine.contact_axes();
-    let (mut pos, mut vel, mut tool, mut tool_vel) = (vec![0.0; n], vec![0.0; n], vec![0.0; n], vec![0.0; n]);
+    assert_eq!(n, 4, "x, z, q, u");
+    let (mut pos, mut vel) = (vec![0.0; n], vec![0.0; n]);
     machine.contact_state(&s, &mut pos, &mut vel);
-    machine.tool_state(&s, &mut tool, &mut tool_vel);
-    // The payload is the last of the collision bodies (z axis, flange, payload).
-    let centre = |s: &[f64]| *machine.collision_bodies(s).last().unwrap();
-    let eps = 1e-7;
-    let moved = |sign: f64| {
-        let mut at = s.clone();
-        for i in [x, z, q, u] {
-            at[i] += sign * eps * s[v + i];
-        }
-        centre(&at).centre
+    assert_eq!(
+        (pos.clone(), vel.clone()),
+        (vec![s[x], s[z], s[q], s[u]], vec![s[v + x], s[v + z], s[v + q], s[v + u]])
+    );
+    // The front (+x) face of the collision body `k` (0 the Z axis, the last the payload) at a state.
+    let face = |k: usize, s: &[f64]| {
+        let b = machine.collision_bodies(s)[k];
+        b.centre[0] + 0.5 * b.size[0]
     };
-    let (up, down) = (moved(1.0), moved(-1.0));
-    let along = [up[0] - down[0], up[2] - down[2]].map(|d| d / (2.0 * eps));
-    println!("payload point's speed {vel:?}, the boxes' {along:?}, the tool's {tool_vel:?}");
-    for k in 0..2 {
-        assert!((vel[k] - along[k]).abs() < 1e-6, "axis {k}: {} against the boxes' {}", vel[k], along[k]);
+    let (h, eps) = (1e-6, 1e-7);
+    let mut speeds = Vec::new();
+    for k in [0, machine.collision_bodies(&s).len() - 1] {
+        let along = |m: usize, sign: f64| {
+            let mut at = pos.clone();
+            at[m] += sign * h;
+            let mut placed = Vec::new();
+            machine.contact_placed(&s, &at, &mut placed);
+            face(k, &placed)
+        };
+        let predicted: f64 = (0..n).map(|m| (along(m, 1.0) - along(m, -1.0)) / (2.0 * h) * vel[m]).sum();
+        let moved = |sign: f64| {
+            let mut at = s.clone();
+            [x, z, q, u].iter().for_each(|&i| at[i] += sign * eps * s[v + i]);
+            face(k, &at)
+        };
+        let own = (moved(1.0) - moved(-1.0)) / (2.0 * eps);
+        println!("part {k}: its face at {own} m/s, by the slopes {predicted} m/s");
+        assert!((own - predicted).abs() < 1e-6, "part {k}: {own} against {predicted}");
+        speeds.push(own);
     }
-    assert!((vel[0] - tool_vel[0]).abs() > 1e-3, "the payload moves with the tool: {} and {}", vel[0], tool_vel[0]);
-    // Placed at a point 2 mm off, the payload's box is there.
-    let mut placed = Vec::new();
-    machine.contact_placed(&s, &[pos[0] + 2e-3, pos[1] - 3e-3], &mut placed);
-    let (here, there) = (centre(&s).centre, centre(&placed).centre);
-    assert!((there[0] - here[0] - 2e-3).abs() < 1e-9 && (there[2] - here[2] + 3e-3).abs() < 1e-9, "{here:?} {there:?}");
+    assert!((speeds[0] - speeds[1]).abs() > 1e-3, "the Z axis's foot and the payload move alike: {speeds:?}");
 }

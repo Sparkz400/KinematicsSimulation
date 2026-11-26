@@ -372,6 +372,12 @@ pub trait Machine: Send {
         let mut torque = vec![0.0; self.motors().len()];
         self.equilibrium(at, out, &mut torque);
     }
+    /// How many times finer still than the simulation's own refinement under a push on the contact coordinates
+    /// (`Sim`'s `PUSH_SUBSTEPS`) a base step with one is to be taken: where the contact's spring holds a coordinate far
+    /// lighter than the load's (a leaning axis pushed through its lever). 1 by default.
+    fn push_substeps(&self) -> u32 {
+        1
+    }
     /// Told every step whether the drives are disabled, for machines with holding brakes.
     fn set_brake_engaged(&mut self, _engaged: bool) {}
     /// How many parts the coming base step `dt` (s), taken in `substeps` sub-steps, is to have each sub-step cut into,
