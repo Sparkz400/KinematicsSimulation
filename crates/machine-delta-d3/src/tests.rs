@@ -56,9 +56,11 @@ fn the_arm_angle_is_a_root_of_the_legs_equation_where_its_terms_cancel() {
                 if z2 < 0.1 {
                     continue;
                 }
-                tried += 1;
                 let p = [x, y, -z2.sqrt()];
-                let t = d.legs().inverse(p).unwrap()[0];
+                // A pose found for leg 0 alone may be out of the other legs' reach.
+                let Some(t) = d.legs().inverse(p) else { continue };
+                let t = t[0];
+                tried += 1;
                 let f = |t: f64| (x - e - la * t.cos()).powi(2) + y * y + (p[2] + la * t.sin()).powi(2) - lb * lb;
                 let (mut lo, mut hi) = (t - 1e-9, t + 1e-9);
                 assert!(f(lo) * f(hi) <= 0.0, "{p:?}: no root within 1e-9 of {t}");
