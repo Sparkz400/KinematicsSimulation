@@ -31,20 +31,24 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - The rocking forearm (`effects.bar_rocking`) moves the tool pose and is a free coordinate in an arm's trains and held
   modes, with its rod's damping in the modes' figures.
 - Two-way link bending bends as the exact cantilever under its own weight and a static tip load (a static coordinate
-  without inertia, signal `link.<n>.bend_static`); its tool velocity includes the shift's rate.
+  without inertia, signals `link.<n>.bend_static` and `link.<n>.bend_across_static`); its tool velocity includes the
+  shift's rate.
 - The screw portal and five-axis machine files sum their belt mass run by run (spans), as the other portals do.
 - The T-gantry's obstacle push acts, with the Z axis's lean, on the elastic model's own coordinates, so whichever part
   touches (the payload, the Z axis's foot) is held; the step is cut four times finer under it (`Machine::push_substeps`).
+  A compliant base's deflections are contact coordinates too, so the push reaches the base through the slopes of the
+  part that touches.
 - Gains retuned so that every pose keeps 35 degrees of phase margin without the payload too: the six-axis arm's
-  `[drive.2]` velocity gain 0.15 -> 0.3, the linear motor axis's 8000 -> 6500 N s/m.
+  `[drive.2]` velocity gain 0.15 -> 0.3, the arm on a track's `[drive.3]` 0.15 -> 0.3, the linear motor axis's
+  8000 -> 6500 N s/m.
 - The crane: a pick with the hook block inside the payload is refused at the grip (`Sim::pick_refused`); the hook
   block rubs along the payload's faces; a payload let go is a free body that falls, lands, rests on or under the hook
   block and is picked again where it lies, its energy in the machine's books.
 - The wafer handler's trace fit takes its trains' twist (`twist_at`).
 - The velocity loops' margins are measured without the encoders' rounding and noise, the speed still taken as the
   position difference per cycle: at high frequencies the test swing was under one count, so the mover track and the
-  linear motor axis read the rounding (mover track now 13.2 to 17.3 dB gain margin, linear motor axis 22.10 dB with the
-  payload, 19.44 dB without).
+  linear motor axis read the rounding (mover track now 13.2 to 17.3 dB gain margin, linear motor axis 23.90 dB with the
+  payload at its new gain).
 - The planner's orientation rates on a turning slerp are exact (closed form), not difference quotients.
 - The FMU's saved state is format 4; a state saved by an earlier version is refused by name.
 - A gear with mesh friction no longer cuts the step for the efficiency switch it does not use: holds against an
@@ -54,6 +58,12 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 - The planar delta's inverse kinematics is exact where its half-angle equation's leading term vanishes (it returned
   NaN there).
+- Margins: the phase margin is read at each crossover whichever way the loop crosses, and stability from the net
+  Nyquist count, so a resonance crossing inside the unit circle after the phase passed -180 degrees no longer reads a
+  stable loop as unstable (the six-axis arm's base turn at its backlash bound, the linear motor axis at its damping's
+  low bound).
+- The crane: a payload set down within the sling's length is picked where it lies, not taken as a new payload at the
+  hook block's speed (that booked 0.013 J).
 
 ## [1.1.0] - 2026-11-25
 
