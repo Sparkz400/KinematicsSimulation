@@ -33,7 +33,10 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - Two-way link bending bends as the exact cantilever under its own weight and a static tip load (a static coordinate
   without inertia, signal `link.<n>.bend_static`); its tool velocity includes the shift's rate.
 - The screw portal and five-axis machine files sum their belt mass run by run (spans), as the other portals do.
-- The T-gantry's obstacle push acts at its payload under the leaning Z axis, not at the tool point.
+- The T-gantry's obstacle push acts, with the Z axis's lean, on the elastic model's own coordinates, so whichever part
+  touches (the payload, the Z axis's foot) is held; the step is cut four times finer under it (`Machine::push_substeps`).
+- Gains retuned so that every pose keeps 35 degrees of phase margin without the payload too: the six-axis arm's
+  `[drive.2]` velocity gain 0.15 -> 0.3, the linear motor axis's 8000 -> 6500 N s/m.
 - The crane: a pick with the hook block inside the payload is refused at the grip (`Sim::pick_refused`); the hook
   block rubs along the payload's faces; a payload let go is a free body that falls, lands, rests on or under the hook
   block and is picked again where it lies, its energy in the machine's books.
