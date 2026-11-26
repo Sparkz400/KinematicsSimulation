@@ -607,6 +607,7 @@ not ((package(sim-machines) & binary(control) & test(/^across_the_bounds::.*_fri
 | (binary_id(=sim-machines::collision) & test(=a_push_at_the_tool_stops_a_load_on_a_belt_at_the_obstacles_face))
 | (binary_id(=sim-machines::collision) & test(=on_a_compliant_base_a_machine_files_axis_stops_at_the_face))
 | (binary_id(=sim-machines::collision) & test(=on_a_compliant_base_the_single_axis_stops_at_the_face))
+| (binary_id(=sim-machines::collision) & test(=on_a_compliant_base_the_t_gantry_stops_at_the_face))
 | (binary_id(=sim-machines::collision) & test(=the_axis_not_in_contact_stops_on_its_fault_reaction_ramp))
 | (binary_id(=sim-machines::collision) & test(=the_collision_bodies_are_boxes_of_the_scene))
 | (binary_id(=sim-machines::collision) & test(=the_cranes_load_stops_at_the_face))
