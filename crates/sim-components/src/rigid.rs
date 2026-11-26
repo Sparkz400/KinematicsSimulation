@@ -127,6 +127,38 @@ pub fn slerp(a: V3, b: V3, s: f64) -> V3 {
     from_quaternion(q.map(|v| v / norm))
 }
 
+/// The rotation vector of `slerp(a, b, s)` and its first and second derivative by `s`, in closed form. The slerp turns
+/// at the constant angular velocity w = log(q_b q_a*) in space, so the rotation vector r has r' = J^-1 w with the
+/// inverse left Jacobian J^-1 = I - [r]/2 + c [r]^2 (c = 1/theta^2 - cot(theta/2) / (2 theta), theta = |r|), and r''
+/// follows by differentiating that along r'. Valid past the slerp's ends too, short of theta = 2 pi.
+pub fn slerp_rates(a: V3, b: V3, s: f64) -> [V3; 3] {
+    let (qa, mut qb) = (quaternion(a), quaternion(b));
+    if (0..4).map(|i| qa[i] * qb[i]).sum::<f64>() < 0.0 {
+        qb = qb.map(|v| -v);
+    }
+    // q_b q_a*: the conjugate has the vector part of q_a negated.
+    let (va, vb) = ([-qa[1], -qa[2], -qa[3]], [qb[1], qb[2], qb[3]]);
+    let rel = add(add(scale(va, qb[0]), scale(vb, qa[0])), cross(vb, va));
+    let w = from_quaternion([qb[0] * qa[0] - dot(vb, va), rel[0], rel[1], rel[2]]);
+    let r = slerp(a, b, s);
+    let theta = dot(r, r).sqrt();
+    // c and c' / theta, by their series where the closed forms lose their digits to cancelling.
+    let (c, c_over) = if theta < 0.05 {
+        let t2 = theta * theta;
+        (1.0 / 12.0 + t2 / 720.0 + t2 * t2 / 30240.0, 1.0 / 360.0 + t2 / 7560.0)
+    } else {
+        let (tan, sin) = ((0.5 * theta).tan(), (0.5 * theta).sin());
+        let c_by_theta = -2.0 / theta.powi(3) + 0.25 / (theta * sin * sin) + 0.5 / (theta * theta * tan);
+        (1.0 / (theta * theta) - 0.5 / (theta * tan), c_by_theta / theta)
+    };
+    let (rw, rrw_of) = (cross(r, w), |v: V3| cross(r, v));
+    let rrw = rrw_of(rw);
+    let first = add(sub(w, scale(rw, 0.5)), scale(rrw, c));
+    let (fw, f_rw) = (cross(first, w), cross(first, rw));
+    let second = add(add(scale(fw, -0.5), scale(add(f_rw, rrw_of(fw)), c)), scale(rrw, c_over * dot(r, first)));
+    [r, first, second]
+}
+
 /// Mass, centre of mass and inertia about it, in a body's frame.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Inertial {
