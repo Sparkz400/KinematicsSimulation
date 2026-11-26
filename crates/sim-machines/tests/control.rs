@@ -1392,7 +1392,8 @@ fn each_loop_is_measured_at_its_own_amplitude_and_the_hoist_without_the_efficien
 /// test force swings its 13 kg less than one 1 um count above some 240 Hz, and with the rounding its gain margin (read
 /// near 1.4 kHz) was 24.03 dB, 35.07 dB with the force ripple off, as the carriage stood in its count. Without it both
 /// lie within 0.2 dB of the loop with counts 1e5 times finer, the speed still their difference per cycle (run, 25
-/// November 2026: 22.10 dB all three).
+/// November 2026: 22.10 dB all three). An ideal encoder, the true speed without the difference's half-cycle lag, would
+/// read all three alike too, but 15.2 dB: hence the figure.
 #[test]
 fn the_loop_margins_do_not_read_the_encoder_counts() {
     use sim_components::analysis::velocity_loop_margins;
@@ -1400,6 +1401,7 @@ fn the_loop_margins_do_not_read_the_encoder_counts() {
     let margin =
         |edit: &[&str]| velocity_loop_margins(entry, &config(entry, edit), &[]).unwrap()[0].1[0].gain_margin_db;
     let fine = margin(&["drive.encoder_counts_per_rev = 6.2831853e11"]);
+    assert!((fine - 22.10).abs() < 0.02, "{fine} dB");
     for edit in [&[][..], &["effects.torque_ripple = false"]] {
         let found = margin(edit);
         assert!((found - fine).abs() < 0.2, "{edit:?}: {found} dB against {fine} dB with the finer counts");

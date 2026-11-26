@@ -4411,8 +4411,8 @@ pub struct LoopPoint {
 /// (`Gearbox::loss_factor`) would act as a large damper on the small-signal torque and hide the loop (a crane hoist read
 /// no gain crossover); the small-signal loop is that of the lossless gearbox. And with the motor encoders unrounded and
 /// without noise (`Controller::unrounded_encoders`), their speed still the difference per cycle: above some 270 Hz the
-/// mover track's test swing is less than a count, and the rounding read its gain margin as 20 to 34 dB, mover by mover
-/// as each stood in its count, where the loop has 17.1 dB.
+/// mover track's test swing is less than a count, and the rounding read its gain margin as 16.3 to 32.9 dB, mover by
+/// mover as each stood in its count, where the loop has 16.96 to 17.29 dB (its force ripple's +-2 %).
 pub fn velocity_loop_response(
     entry: &MachineEntry,
     cfg: &Config,
