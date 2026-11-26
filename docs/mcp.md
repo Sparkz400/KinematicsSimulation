@@ -140,10 +140,10 @@ mass.paylod_kg (did you mean mass.payload_kg, mass.z_axis_kg, mass.carriage_kg?)
 It retries with `mass.payload_kg`, then calls `analyze_cycle {"session": "heavier"}`:
 
 ```json
-{"motors": [{"motor": "a", "cycle_s": 6.08, "peak_torque_nm": 0.6235, "rms_torque_nm": 0.1857,
-             "peak_speed_rad_s": 200.5, "utilisation": 0.1645, "thermal_utilisation": 0.1462,
-             "winding_rise_k": 1.55, "rms_current_a": 0.4129, "energy_in_j": 94.9, "energy_regenerated_j": 12.2},
-            {"motor": "b", "peak_torque_nm": 0.4617, "thermal_utilisation": 0.1303, "...": "..."}],
+{"motors": [{"motor": "a", "cycle_s": 6.08, "peak_torque_nm": 0.6296, "rms_torque_nm": 0.1885,
+             "peak_speed_rad_s": 200.6, "utilisation": 0.1662, "thermal_utilisation": 0.1484,
+             "winding_rise_k": 1.60, "rms_current_a": 0.4191, "energy_in_j": 96.0, "energy_regenerated_j": 12.9},
+            {"motor": "b", "peak_torque_nm": 0.4666, "thermal_utilisation": 0.1327, "...": "..."}],
  "notes": "utilisation and thermal_utilisation above 1 fail. ... Only one machine (a ball screw bench) was measured; ..."}
 ```
 
@@ -161,14 +161,14 @@ and `check_sizing {"session": "heavier", "bands": true, "top": 3}`:
 ```
 
 > **Model:** Yes. With 3.5 kg every one of the 40 checks passes, also at the worst corner of the estimated values'
-> bounds. The motors are lightly loaded (motor A at 16 % of its torque-speed curve and 15 % thermally); the rows
+> bounds. The motors are lightly loaded (motor A at 17 % of its torque-speed curve and 15 % thermally); the rows
 > closest to their limits are the DC link's (braking energy at its limit, voltage 13 % below it), not the motors.
 > These numbers rest on estimated friction, damping and stiffness (this default config is a placeholder machine, not
 > a product), so treat them as a comparison with the 2 kg case rather than as a guarantee.
 
 Asked for a smaller motor, it calls `find_motor {"session": "heavier", "series": "1FK2", "top": 2}`: all 28 candidates
 of the series pass, the lightest first, 1FK2203-2AK with the drive 6SL3210-5HE10-4UF0 (1.16 kg, tightest check
-`settling` at 0.53, three of its values `estimated`).
+`gearbox-radial-load` at 0.43, three of its values `estimated`).
 
 ### Tests
 
@@ -234,39 +234,45 @@ delta-d3	Delta picker (3 arms)
 
 $ sim-cli verdicts t-gantry
 check,motor,value,limit,result
-motor-peak,a,0.1482,1.000,ok
-motor-thermal,a,1.279,100.0,ok
-motor-s1,a,0.1688,1.270,ok
+motor-peak,a,0.1478,1.000,ok
+motor-thermal,a,1.282,100.0,ok
+motor-s1,a,0.1690,1.270,ok
 ...                                      (40 rows)
 
 $ sim-cli verdicts t-gantry --set mass.payload_kg=40 | grep -v ',ok$'
 check,motor,value,limit,result
-braking-resistor-continuous,b,26.86,20.00,FAIL
-settling,,0.0003396,0.0001000,FAIL
+braking-resistor-continuous,b,27.06,20.00,FAIL
+settling,,0.0003377,0.0001000,FAIL
 belt-least-tension,,0,0,FAIL
 
 $ sim-cli verdicts t-gantry --bands
 check,motor,value,limit,result,low,high,worst_case
-motor-peak,a,0.1482,1.000,ok,0.1436,0.1554,ok
-motor-thermal,a,1.279,100.0,ok,1.205,1.453,ok
+motor-peak,a,0.1478,1.000,ok,0.1436,0.1552,ok
+motor-thermal,a,1.282,100.0,ok,1.207,1.456,ok
 ...
 
 $ sim-cli analyze t-gantry --set mass.payload_kg=3.5 --out load.csv
 $ cut -d, -f1-7,11 load.csv
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,thermal_utilisation,winding_rise_k
-a,6.080000,0.630199,0.188265,200.5251,0.1664,0.1482,1.59
-b,6.080000,0.467014,0.168400,200.5256,0.1230,0.1326,1.27
+a,6.080000,0.629550,0.188476,200.5643,0.1662,0.1484,1.60
+b,6.080000,0.466639,0.168570,200.5542,0.1229,0.1327,1.27
 
 $ sim-cli search t-gantry --series 1FK2 --out search.csv
 Not simulated (a part the config cannot take, or a cycle that does not run; the reason is in the table): 0 / 28 candidates
 $ cut -d, -f2,4,7,9-11 search.csv | head -3
 motor,drive,mass_kg,result,tightest_check,tightest_utilisation
-1FK2203-2AK,6SL3210-5HE10-4UF0,1.16,ok,settling,0.4324
-1FK2103-2AH,6SL3210-5HE10-4UF0,1.18,ok,gearbox-radial-load,0.4302
+1FK2203-2AK,6SL3210-5HE10-4UF0,1.16,ok,gearbox-radial-load,0.4301
+1FK2103-2AH,6SL3210-5HE10-4UF0,1.18,ok,gearbox-radial-load,0.4303
 
 $ sim-cli optimise t-gantry --runs 8
 setting,before,after
 cycle_s,6.0800,3.6220
+dwell_error_peak_m,4.296e-5,4.672e-5
+dwell_angle_error_peak_rad,-0.000e0,-0.000e0
+bands_fastest_cycle_s,,3.6220
+bands_fastest_fails,,
+bands_steps_back,,0
+bands_excused,,
 axis.x.max_velocity_m_s,0.8,1.44
 axis.z.max_velocity_m_s,0.4,0.72
 effects.corner_blending,false,true
@@ -274,12 +280,12 @@ effects.corner_blending,false,true
 
 $ sim-cli margins t-gantry
 run,motor,crossover_hz,phase_margin_deg,gain_margin_db,peak_sensitivity,peak_frequency_hz,play_margin_db,result
-,a,185.6,54.9,9.19,1.882,277.3,,ok
-,b,179.8,52.1,9.09,1.878,277.3,,ok
+,a,178.1,57.7,9.93,1.773,277.3,,ok
+,b,170.5,56.1,9.84,1.768,277.3,,ok
 
 $ sim-cli accuracy t-gantry --points 3 --repeats 2 --out acc.csv
-Accuracy along ISO 230-2, axis x [m]: B 2.657e-5, R 2.658e-5, E 5.119e-5, M 3.850e-5, A 5.120e-5 (...)
-Accuracy at the tool along ISO 9283, over the axes in metres: AP 5.625e-5, RP 1.569e-7, vAP 2.657e-5 (...)
+Accuracy along ISO 230-2, axis x [m]: B 2.618e-5, R 2.621e-5, E 5.072e-5, M 3.724e-5, A 5.073e-5 (...)
+Accuracy at the tool along ISO 9283, over the axes in metres: AP 5.625e-5, RP 1.565e-7, vAP 2.618e-5 (...)
 
 $ sim-cli sensitivity single-axis | cut -d, -f1-8 | head -3
 parameter,value,low,high,peak_torque_low,peak_torque_high,rms_torque_low,rms_torque_high
@@ -289,8 +295,8 @@ gearbox.ratio,5.0,4.0,6.0,+0.1650,-0.0906,+0.1631,-0.0982
 $ sim-cli analyze t-gantry --path corner.path --out path.csv
 $ cut -d, -f1-3,16-18 path.csv
 motor,cycle_s,peak_torque_nm,path_error_peak_m,path_error_rms_m,tracking_error_peak_m
-a,2.128000,0.546983,1.324e-4,4.412e-5,1.779e-4
-b,2.128000,0.303047,1.324e-4,4.412e-5,1.779e-4
+a,2.128000,0.542380,1.299e-4,4.397e-5,1.771e-4
+b,2.128000,0.302509,1.299e-4,4.397e-5,1.771e-4
 
 $ sim-cli fmu t-gantry --out t.fmu --binary target/release/sim_fmi.dll
 ```
