@@ -972,6 +972,17 @@ fn on_a_compliant_base_the_single_axis_stops_at_the_face() {
     }
 }
 
+/// The T-gantry on its compliant base, two-way and one-way: its contact coordinates are its own (`x, z, q, u` with the
+/// lean) and the base's deflections after them (`Based::contact_state`), so the push reaches the base through the
+/// slopes of the part that touches, not through the tool's move by the base. Through the tool's move it sprang back
+/// off the slab (no force at rest, 96 J taken out of the crash row with the push at its coordinates, 69 J with it at
+/// the tool before).
+#[test]
+fn on_a_compliant_base_the_t_gantry_stops_at_the_face() {
+    let base = ["effects.base_compliance = true", "effects.base_reaction = true"];
+    assert_stops_at_the_face_with("t-gantry", &[0.9, 0.35], 1.3, &base);
+}
+
 /// The winder's moving parts are its dancer and the weight on it (`collision_bodies`), which the web holds and no motor
 /// moves: the push acts on the dancer's travel (`Machine::contact_state`). A slab under it, its top 0.05 mm above the
 /// dancer's lowest point at the start: it lifts the dancer, which then stands on it by F / k (at 141 N), and the

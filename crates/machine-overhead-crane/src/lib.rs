@@ -515,6 +515,17 @@ impl Crane {
         if self.attached || self.free { self.payload } else { 0.0 }
     }
 
+    /// How far the payload is from the hook block at the end of a step (`after_step`), where the next grip finds it:
+    /// within the sling's length it is picked where it lies (`set_payload_attached`). Taken before the step's landing on
+    /// the floor, a payload let go under a stretched sling (1.0017 m) and set on the floor 0.35 m below the hook block
+    /// in that step counted as out of reach, and the grip made it a new payload under the hook block at the hook
+    /// block's speed: 250 / 2 x 0.0102^2 = 0.013 J booked.
+    fn measure_reach(&mut self, s: &[f64]) {
+        if self.body_mass() > 0.0 {
+            self.reach = self.payload_span(s).map_or(0.0, |(d, _)| norm(d));
+        }
+    }
+
     /// Where the payload hangs at rest under the hook block when it goes on there (`after_step`): plumb at the sling's
     /// stretched length, or standing on the floor where that is lower, with the sling slack.
     fn appear_span(&self, s: &[f64]) -> V3 {
@@ -1193,14 +1204,12 @@ impl Machine for Crane {
             }
         }
         let picked = std::mem::take(&mut self.picked);
-        let (in_place, appear) = (std::mem::take(&mut self.in_place), self.appear);
+        let in_place = std::mem::take(&mut self.in_place);
         // The payload carried through the grip where it is (let go: free; picked again where it lies): it keeps its
         // place and speed when the rope takes the hook block to its new rest.
         let keep = self.free || in_place;
-        if self.body_mass() > 0.0 && !appear {
-            self.reach = self.payload_span(s).map_or(0.0, |(d, _)| norm(d));
-        }
         if !picked && self.floor.is_none() && self.faces(s).is_empty() {
+            self.measure_reach(s);
             return;
         }
         let (before, empty) = (self.energy(s), self.body_mass() == 0.0);
@@ -1299,6 +1308,7 @@ impl Machine for Crane {
             }
         }
         self.pick_loss += (before - self.energy(s)) / dt;
+        self.measure_reach(s);
     }
 
     /// What the gearboxes' hysteresis carries between steps (elastic drives only).

@@ -369,22 +369,16 @@ impl Based {
         damping - (0..6).map(|j| rate[j] * w[j]).sum::<f64>()
     }
 
-    /// An obstacle's push (`push`) on each of the base's directions: its virtual work per unit of each, through how far
-    /// the base's move shifts the contact coordinates (`tool_shift`, linear in the move). Zero without a push.
-    fn pushed(&self, state: &[f64]) -> Vec<f64> {
+    /// An obstacle's push on each of the base's directions: the generalised forces `Sim` gives the base's own contact
+    /// coordinates (`contact_state`, after the machine's), its virtual work per unit of each wherever the parts touch.
+    /// Zero without a push.
+    fn pushed(&self, _state: &[f64]) -> Vec<f64> {
         let m = self.dofs.len();
-        if self.push.iter().all(|f| *f == 0.0) {
+        let k = self.inner.contact_axes();
+        if self.push.len() < k + m {
             return vec![0.0; m];
         }
-        let k = self.push.len();
-        let (mut pose, mut vel) = (vec![0.0; k], vec![0.0; k]);
-        self.inner.contact_state(&state[..self.n()], &mut pose, &mut vel);
-        let on = |d: &Dof| {
-            let mut unit = [0.0; 6];
-            unit[d.index] = 1.0;
-            self.tool_shift(&pose, &unit).iter().zip(&self.push).map(|(s, f)| s * f).sum()
-        };
-        self.dofs.iter().map(on).collect()
+        self.push[k..k + m].to_vec()
     }
 
     /// The base's deflection at rest under the machine at state `s` (its own).
@@ -659,37 +653,40 @@ impl Machine for Based {
     fn set_tool_force(&mut self, force: &[f64]) -> bool {
         self.push.clear();
         self.push.extend_from_slice(force);
-        self.inner.set_tool_force(force)
+        let k = self.inner.contact_axes();
+        self.inner.set_tool_force(&force[..k.min(force.len())])
     }
+    /// The machine's contact coordinates, then the base's deflections (`dofs`): the clearance's slopes along these
+    /// are those of whichever part touches, and the push's generalised forces on them act on the base directly
+    /// (`pushed`). Before, the push reached the base through the tool's move by the base's deflection (`tool_shift`),
+    /// which is the touching part's only where it is at the tool: the T-gantry's, whose contact coordinates are its
+    /// own (`x, z, q, u`), sprang back off a slab on its compliant base.
     fn contact_axes(&self) -> usize {
-        self.inner.contact_axes()
+        self.inner.contact_axes() + self.dofs.len()
     }
     fn push_substeps(&self) -> u32 {
         self.inner.push_substeps()
     }
-    /// The machine's, moved with the base as the tool is (`tool_shift`).
+    /// The machine's (`contact_axes`), then the base's deflections and their rates.
     /// One-way (without effects.base_reaction) the base is outside the energy budget: neither its energy nor its
     /// damping is booked (`effect_signals`, `loss_powers`), since the machine does not feel it and nothing in the budget
-    /// drives it. So there the rates leave the base's out, and the crash row books the push's work on the machine alone;
-    /// its work on the base goes where the base's other loads' does (`pushed`). Two-way they are the tool's, base and all.
+    /// drives it. So there the base's rates are left out (0), and the crash row books the push's work on the machine
+    /// alone; its work on the base goes where the base's other loads' does (`pushed`). Two-way they are in.
     fn contact_state(&self, state: &[f64], pos: &mut [f64], vel: &mut [f64]) {
-        self.inner.contact_state(&state[..self.n()], pos, vel);
-        if self.reaction.is_some() {
-            let rate = self.tool_shift(pos, &self.full(state, true));
-            vel.iter_mut().zip(rate).for_each(|(v, d)| *v += d);
+        let (n, m, k) = (self.n(), self.dofs.len(), self.inner.contact_axes());
+        self.inner.contact_state(&state[..n], &mut pos[..k], &mut vel[..k]);
+        for j in 0..m {
+            pos[k + j] = state[n + j];
+            vel[k + j] = if self.reaction.is_some() { state[n + m + j] } else { 0.0 };
         }
-        let shift = self.tool_shift(pos, &self.full(state, false));
-        pos.iter_mut().zip(shift).for_each(|(p, d)| *p += d);
     }
-    /// The machine's parts placed at `at` less the base's move, the base where it is.
+    /// The machine's parts placed at `at`'s first coordinates, the base deflected by the rest, its rates as they are.
     fn contact_placed(&self, state: &[f64], at: &[f64], out: &mut Vec<f64>) {
-        let n = self.n();
-        let mut own = at.to_vec();
-        let shift = self.tool_shift(at, &self.full(state, false));
-        own.iter_mut().zip(shift).for_each(|(p, d)| *p -= d);
-        self.inner.contact_placed(&state[..n], &own, out);
+        let (n, m, k) = (self.n(), self.dofs.len(), self.inner.contact_axes());
+        self.inner.contact_placed(&state[..n], &at[..k], out);
         out.truncate(n);
-        out.extend_from_slice(&state[n..]);
+        out.extend_from_slice(&at[k..k + m]);
+        out.extend_from_slice(&state[n + m..]);
     }
     fn set_brake_engaged(&mut self, engaged: bool) {
         self.inner.set_brake_engaged(engaged)
