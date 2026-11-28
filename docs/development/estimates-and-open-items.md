@@ -460,7 +460,11 @@ Fixed (after the second audit, 21 November):
   turret ring test's loop model now runs against a ring with the rotor linear (motor and joint friction and the gear's
   efficiency off): 5.636 against 5.628 Hz at the shipped Kp 1.2, Kv 20 and 5.351 against 5.345 at Kp 0.4, Kv 50; with
   the friction on the rotor sticks part of each swing and rings stiffer (5.774 and 5.340 Hz). Not run since: the
-  palletiser's bounds sweeps (`across_the_bounds::palletiser::with(out)_friction`). The T-gantry machine file has the
+  palletiser's bounds sweeps (`across_the_bounds::palletiser::with(out)_friction`). `sim-cli margins` on 28 November
+  (the least over the poses the cycle stops at, as shipped / friction off), after the URDF arm's [drive.2] and the arm
+  on a track's [drive.3] velocity gains went 0.15 -> 0.3: URDF arm 55.8 / 39.7 degrees, 8.82 / 8.25 dB; arm on a track
+  54.4 / 37.5 degrees, 8.53 / 7.97 dB; palletiser 53.1 / 38.9 degrees, 8.66 / 8.47 dB (its flange motor friction off;
+  settling: URDF arm 2.053 mrad, arm on a track 24.14 um, palletiser 2.185 mm). The T-gantry machine file has the
   crate's 0.037 and 45 since 22 November (its two netlist comparisons pass). The T-gantry's analyze, verdicts, tuning, margins, step and
   Bode blocks of the guides are re-run with the new gains; its optimise, sensitivity, stop, accuracy and path blocks
   are from Kp 0.04 and Kv 50 and not re-run. The shipped margins test is one per
