@@ -4,13 +4,6 @@ What is not built is in [ROADMAP.md](../../ROADMAP.md); what is estimated, chose
 [estimates-and-open-items.md](estimates-and-open-items.md). This file lists what is left after the round that
 finished the physics audit of 21 and 22 November 2026 (state of 26 November 2026).
 
-## Decisions
-
-- `effects.rotor_gyroscopic` (hexapod) ships off: on, it moves the default cycle's peak torques by up to 0.08 %
-  (open-items section 4). Switch it on and re-record the hexapod's figures, or keep it off.
-- No verdict judges following error. It rose with the belt loops (C portal 177 to 253 um, screw portal 100 to
-  152 um). A limit per machine would need a figure from the user's process.
-
 ## Physics still open (limits the models keep)
 
 - Two-way link bending: the sag is exact, the frequency stays the first mode's, 1.2 % high with a tip mass and up to

@@ -159,7 +159,8 @@ Fixed since (22 November), each was a row of the table above:
   `the_energy_closes_through_pick_release_fall_rest_hook_block_on_top_and_re_pick`). Left: a pick out of the sling's
   reach makes a new load appear under the hook block (as the first pick does) instead of being refused.
 - The rotors' gyroscopic coupling with the legs' swing. Hexapod: in the equations (`effects.rotor_gyroscopic`, off
-  as shipped, since it moves the figures; on, the platform no longer misses the moment the frame's reaction had): the leg passes h u' (h = J i q')
+  as shipped, kept off on 28 November 2026: its 0.08 % on the peak torques is far inside the estimates' bounds, so it
+  stays a switch for the frame's reaction; on, the platform no longer misses the moment the frame's reaction had): the leg passes h u' (h = J i q')
   to the platform as a couple, F = h (u x u') / L at its joint, no work; to 1e-7 against the rate of the rotors'
   momentum in `frame_momentum` (0.030 N, 1.3e-3 N m at the test's twist), the bias -J^-T of it
   (`the_rotors_turning_with_their_legs_push_the_platform_as_their_momentum_turns`, fails with the term out of the

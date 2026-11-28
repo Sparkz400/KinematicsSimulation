@@ -1474,7 +1474,7 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
-pub const RATINGS_BEYOND_DEFAULT: [&str; 90] = [
+pub const RATINGS_BEYOND_DEFAULT: [&str; 92] = [
     // A guide's moment ratings (Mx, My, Mz), which its equivalent load takes where a machine gives the moments.
     "ratings.guide_moment_x_nm",
     "ratings.guide_moment_y_nm",
@@ -1528,6 +1528,9 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 90] = [
     // The factor on a program's programmed feeds, 1 without it (`control::Controller::feed_override`).
     "profile.feed_override",
     "ratings.settling_tolerance_rad",
+    // The tool's error while it moves ("tracking", "tracking-angle"): no shipped config asks a limit for it.
+    "ratings.tracking_tolerance_m",
+    "ratings.tracking_tolerance_rad",
     "ratings.pulley_max_torque_nm",
     "ratings.motor_bearing_load_rating_n",
     // Where the 3D view finds CAD meshes of the parts (`<id>.glb`), a directory relative to the config file (sim-app).
@@ -1828,6 +1831,14 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
     // The turn's (an arm's orientation, a turning tool or table), on its own: no metres and radians added.
     if let Some(limit) = rating("settling_tolerance_rad") {
         out.push(at_most("settling-angle", None, load.dwell_angle_error_peak, limit));
+    }
+    // The tool's error while it moves, from where its setpoint was at the same moment, where the config asks a limit
+    // for it: the drives' following error window (p2546) trips a drive at its motor, this judges the tool.
+    if let Some(limit) = rating("tracking_tolerance_m") {
+        out.push(at_most("tracking", None, load.tracking_error_peak, limit));
+    }
+    if let Some(limit) = rating("tracking_tolerance_rad") {
+        out.push(at_most("tracking-angle", None, load.tracking_angle_error_peak, limit));
     }
     // A vacuum gripper (effects.gripper_time): the most the held part asked of the cup against its hold over the
     // safety factor (`gripper`).
@@ -5394,6 +5405,26 @@ line_module_efficiency = 0.9
         assert!((supply_energy(&cfg, &load) - (102.0 / 0.9 - 36.0)).abs() < 1e-9, "{}", supply_energy(&cfg, &load));
         let off = Config::parse("format_version = 1\n[effects]\ndc_link = false\n").unwrap();
         assert!((supply_energy(&off, &load) - 60.0).abs() < 1e-12);
+    }
+
+    /// The tool's error while it moves is judged only where the config asks a limit for it, in m and in rad each on
+    /// its own: no row without the keys, and with them a row each that passes up to its limit.
+    #[test]
+    fn tracking_is_judged_where_a_limit_is_set() {
+        let load = CycleLoad { tracking_error_peak: 2e-4, tracking_angle_error_peak: 3e-3, ..CycleLoad::default() };
+        let base = "format_version = 1\n[effects]\ndc_link = false\npart_heating = false\nthermal_feedback = false\n";
+        let checks = |text: &str| -> Vec<(&'static str, bool)> {
+            let cfg = Config::parse(text).unwrap();
+            verdicts(&cfg, &load)
+                .unwrap()
+                .into_iter()
+                .filter(|v| v.check.starts_with("tracking"))
+                .map(|v| (v.check, v.ok))
+                .collect()
+        };
+        assert!(checks(base).is_empty());
+        let set = format!("{base}[ratings]\ntracking_tolerance_m = 1e-4\ntracking_tolerance_rad = 5e-3\n");
+        assert_eq!(checks(&set), [("tracking", false), ("tracking-angle", true)]);
     }
 
     /// The refinement finds a sharp resonance that the 60 points of the loop measurement miss. Two masses on a spring,
