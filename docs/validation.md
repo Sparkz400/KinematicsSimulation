@@ -813,7 +813,7 @@ hoist 40:1 on an 80 mm drum (500 rad/m).
 | Arm, 5- and 7-axis arm in tool space | 5673 → 5665, 6154 → 6136, 5868 → 5855; 7.649 → 7.695, 7.940 → 7.988, 7.920 → 7.960 mrad | 2330 → 2315, 2301 → 2285, 2309 → 2283; 3.139 → 3.226, 2.892 → 3.004, 3.072 → 3.147 mrad | no |
 | SCARA | 166.5 → 28.6; 1.776 → 1.701 mrad | 70.9 → 8.3; 0.270 → 0.080 mrad | yes |
 | SCARA in tool space | 542.5 → 512.8; 1.566 → 1.264 mrad | 84.3 → 30.6; 0.0215 → 0.0020 mrad | yes |
-| Palletiser | 6181 → 6185; 2.684 → 2.637 mrad | 2312 → 2308; 0.0038 → 0.0036 mrad | no |
+| Palletiser | 5794 → 5793; 2.636 → 2.527 mrad | 2185 → 2182; 0.0017 → 0.0016 mrad | no |
 | Slider crank (and cam) | 4.444 → 4.467 mrad (2.265 → 2.269) | 0.134 → 0.047 mrad | no |
 | Rotary knife | 11.15 → 10.89 mrad | 0.214 → 0.061 mrad | yes |
 | Rotary knife cam | 5.359 → 5.362 mrad | – | yes (as the rotary knife: the cam configs are the shipped one running its cam) |
@@ -842,7 +842,7 @@ The machine files (`machines/*.toml`, `sim-cli analyze --machine-file`) by the s
 | `induction-lift.toml` | 284.6 → 291.5 | 217.9 → 202.8 | no |
 | `stepper-axis.toml`, `pneumatic-axis.toml`, `scissor-lift.toml` | unchanged (15.2 to 206.2) | unchanged | no |
 
-Where it settles worse (the single axis, the linear delta: belt axes whose guides have a LuGre contact), the cause is not worked out; the single axis does the same with its shipped characteristic, so it is not the machine model's value. The guides' feedforward fades in over their Stribeck speed (`Lugre::feedforward`), so that a stop puts no torque step on the axis (the plain steady value changed the figures above by under 10 %). The arm's joints, the slider crank and the palletiser change by under 3 %.
+Where it settles worse (the single axis, the linear delta: belt axes whose guides have a LuGre contact), the cause is not worked out; the single axis does the same with its shipped characteristic, so it is not the machine model's value. The guides' feedforward fades in over their Stribeck speed (`Lugre::feedforward`), so that a stop puts no torque step on the axis (the plain steady value changed the figures above by under 10 %). The arm's joints, the slider crank and the palletiser's place change by under 3 % (the palletiser's turn by 4 %).
 
 ## Vendor formulas and vendor documents
 
