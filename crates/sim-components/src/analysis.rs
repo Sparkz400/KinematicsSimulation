@@ -1149,10 +1149,11 @@ impl Tally {
             path_error_rms: (self.path_error[0].1 / self.path_error[0].2.max(1) as f64).sqrt(),
             tracking_error_peak: self.tracking_error[0],
             dwell_error_peak: self.dwell_error[0],
-            path_angle_error_peak: self.path_error[1].0,
+            // + 0.0: a machine without turning axes keeps the peaks' start of -0.0, which printed as "-0.000e0".
+            path_angle_error_peak: self.path_error[1].0 + 0.0,
             path_angle_error_rms: (self.path_error[1].1 / self.path_error[1].2.max(1) as f64).sqrt(),
-            tracking_angle_error_peak: self.tracking_error[1],
-            dwell_angle_error_peak: self.dwell_error[1],
+            tracking_angle_error_peak: self.tracking_error[1] + 0.0,
+            dwell_angle_error_peak: self.dwell_error[1] + 0.0,
             path_error_series: {
                 let start = self.path_series.first().map_or(0.0, |s| s[0]);
                 self.path_series.iter().map(|&[t, place, turn]| [t - start, place, turn]).collect()
