@@ -884,7 +884,7 @@ ausgleicht. Der Bahnzug-Sollwert fällt über den Radius des Aufwicklers, von 10
 Achse gebremst) hält die Bahn bei jedem Radius zwischen 30 und 250 N. Ein Halt der Kategorie 1 bremst jeden Motor an
 seiner eigenen AUS3-Rampe: in der Mitte des Wickels, wo die Radien gleich sind, behält die Bahn ihren Zug; nahe einem
 Ende verzögern die beiden Oberflächen im Verhältnis ihrer Radien (1,35 gegen 0,40 m/s² am vollen Wickel und am Kern),
-der Tänzer läuft nach 0,46 s in seinen Anschlag und die Bahn wird über 1200 N gedehnt. Kategorie 0 lässt die
+der Tänzer läuft nach 0,47 s in seinen Anschlag und die Bahn wird über 1100 N gedehnt. Kategorie 0 lässt die
 Haltebremsen die Wickel binnen etwa 50 ms greifen, und die Bahn hängt durch. Am Wickler hält nur ein Halt entlang der
 Bahn die Bahn; nach einem Halt der Kategorie 1 halten die Haltebremsen den Zug, den der Tänzer hält.
 

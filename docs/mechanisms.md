@@ -910,7 +910,7 @@ at 2 m/s (the draw), which the loop takes out. The tension setpoint tapers over 
 keeps the web between 30 and 250 N at every radius. A category 1 stop brakes each motor on its own OFF3 ramp: in
 the middle of the roll, where the radii are equal, the web keeps its tension; near either end the two surfaces slow in
 the ratio of their radii (1.35 against 0.40 m/s² on the full roll and the core), the dancer runs into its stop after
-0.46 s and the web is stretched beyond 1200 N. Category 0 lets the holding brakes take the rolls within some 50 ms and the
+0.47 s and the web is stretched beyond 1100 N. Category 0 lets the holding brakes take the rolls within some 50 ms and the
 web goes slack. On a winder only a stop along the line keeps the web; after a category 1 stop the holding brakes keep
 the tension the dancer holds.
 
