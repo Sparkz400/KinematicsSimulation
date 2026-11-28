@@ -379,6 +379,24 @@ Not re-run on 21 November 2026 (the figures stand as dated in the text):
   passing; `sim-cli analyze`, which the page's sizing check equals); the 1.661 s stays as the session's, its path unknown.
 - The T-gantry budget named in the list of 17 November: no such table is in `docs/validation.md`.
 
+Re-run on 26 and 28 November 2026 on the branch that finished the audit (stops on every machine, two-way bending's
+static coordinate, the crane's free payload, the T-gantry's push on its coordinates, the retuned six-axis arm, arm on a
+track and linear motor axis, margins per payload state without encoder rounding):
+
+- `docs/user-guide.md`, `docs/de/benutzerhandbuch.md`, `docs/overview.md`, `docs/mcp.md`, `docs/mechanisms.md`,
+  `docs/machine-files.md` and their German twins: every `$ sim-cli` block and the figures quoted from them, among them
+  the T-gantry's `optimise --worst` (3.382 s, 3769 corner runs) and `--robust` (all four candidates fail
+  `thermal-warm-start` at their worst corner, since 8ee76bb9), the two-box height profile, the D3's Morris figures, the
+  margins of every machine with `--bands` where the docs quote them.
+- `docs/model-reference.md`: the whole base table, the arm's link bending table, the worst-corner optimiser.
+- `docs/validation.md`: the friction feedforward table; `docs/config-reference.md`: the margins of the hexapod, tripod,
+  rotary hexapod, parallel SCARA and the arms.
+
+Not re-run then (the figures stand as dated in the text): the D2 gearbox's 233 N m (from lines the text does not name),
+the SCARA's fit of its links (a Rust test's figures), `docs/fmi.md`'s fmpy and OMSimulator logs (the FMUs' counts of
+outputs, inputs and parameters checked unchanged), the arms' hand calculations, gear twist and modes quoted from tests,
+and every wall time.
+
 ## 10. Reported by the document agents
 
 Figure shifts between the documents of 17 November and main 59a2aff7 (21 November), attributed by building sim-cli at
