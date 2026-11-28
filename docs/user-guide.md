@@ -1167,7 +1167,8 @@ On its cycle the motors use at most 37 % of their torque curve, the gearboxes se
 cranks keep at least 65° from their dead centres, the rods carry at most 767 N against the 3530 N their buckling allows,
 and the platform settles within 0.42 mm: much of it the gearboxes' twist and backlash under the seat's weight, which the
 motors' encoders do not see. The velocity loops' gain is 0.10 N m s/rad (46.8° and 11.1 dB at the
-level pose, 38.7° and 9.6 dB with the friction off; 0.12 left 34.2° there).
+level pose, 38.5° and 9.6 dB with the friction off, at least 38.0° over the poses the cycle stops at; 0.12 left 31.2°
+at the least of them, 28 November 2026).
 
 `cable-planar` hangs a carriage of 3 kg (up to 2 kg on it) in a vertical plane from 4 cables, `cable-spatial` a platform
 of 4 kg (up to 4 kg) with six degrees of freedom from 8; each cable runs over a swivelling pulley onto a winch behind a

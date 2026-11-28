@@ -1147,7 +1147,8 @@ Im Zyklus nutzen die Motoren höchstens 37 % ihrer Momentenkennlinie, die Getrie
 die Kurbeln bleiben mindestens 65° von ihren Totpunkten, die Stangen tragen höchstens 767 N gegen die 3530 N, die ihr
 Knicken erlaubt, und die Plattform beruhigt sich auf 0,42 mm: vieles davon ist die Verdrehung und das Spiel der Getriebe
 unter dem Gewicht des Sitzes, die die Geber der Motoren nicht sehen. Die Drehzahlregler haben
-0,10 N m s/rad (46,8° und 11,1 dB in der waagrechten Lage, 38,7° und 9,6 dB ohne Reibung; 0,12 ließ dort 34,2°).
+0,10 N m s/rad (46,8° und 11,1 dB in der waagrechten Lage, 38,5° und 9,6 dB ohne Reibung, mindestens 38,0° über die
+Lagen, an denen der Zyklus hält; 0,12 ließ an der ungünstigsten davon 31,2°, 28. November 2026).
 
 `cable-planar` hängt einen Schlitten von 3 kg (bis zu 2 kg darauf) in einer senkrechten Ebene an 4 Seile,
 `cable-spatial` eine Plattform von 4 kg (bis zu 4 kg) mit sechs Freiheitsgraden an 8; jedes Seil läuft über eine
