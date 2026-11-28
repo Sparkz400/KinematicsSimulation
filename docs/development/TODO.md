@@ -24,6 +24,10 @@ finished the physics audit of 21 and 22 November 2026 (state of 26 November 2026
   step (36629 of 40000 steps of its slab test); a cheaper treatment (semi-implicit or a stick decision) is open.
 - The palletiser's turret ring with the rotor's Coulomb friction is described, not modelled.
 - The crane: a pick out of the sling's reach makes a new load appear under the hook block instead of being refused.
+- The warm start does not reach its fixed point in four passes at the worst corners of the EXCT-30's 1FK2 candidates
+  since the catalogue motors' speed-loop gain is retuned (8ee76bb9; 1FK2204-5AF 0.04 -> 0.108): `thermal-warm-start`
+  fails by 2.48 K of 0.1 K there although each pass repeats the last (0.0017 K). A faster fixed-point step
+  (extrapolating the rises) would let those corners judge the machine instead of the warm start.
 - The `y-z` belt plane of machine files has no shipped file and no test (its sign is unverified).
 
 ## Data and verification (no code can close these)

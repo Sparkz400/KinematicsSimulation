@@ -659,8 +659,8 @@ impl Machine for Based {
     /// The machine's contact coordinates, then the base's deflections (`dofs`): the clearance's slopes along these
     /// are those of whichever part touches, and the push's generalised forces on them act on the base directly
     /// (`pushed`). Before, the push reached the base through the tool's move by the base's deflection (`tool_shift`),
-    /// which is the touching part's only where it is at the tool: the T-gantry's, whose contact coordinates are its
-    /// own (`x, z, q, u`), sprang back off a slab on its compliant base.
+    /// which is the touching part's only where it is at the tool: a gantry whose leaning Z axis has contact
+    /// coordinates of its own (`x, z, q, u`) sprang back off a slab on its compliant base.
     fn contact_axes(&self) -> usize {
         self.inner.contact_axes() + self.dofs.len()
     }
