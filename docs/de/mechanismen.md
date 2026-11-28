@@ -249,8 +249,8 @@ Schub längs der Schienen ist der der Zahnstange; den Rest teilen die Wagen als 
 die Führungsurteile, die eine Last gleich auf einen Satz von vier verteilen und den Satz als einen bewerten
 (`parts.axis = "<wagen>x4"`), diesen Wagen beurteilen: `guide-load` gegen `ratings.guide_max_load_n`, `guide-life` aus
 `ratings.guide_dynamic_load_rating_n` und der Geschwindigkeit der Schiene. Die Momente entscheiden die Größe: Auf dem
-Standardzyklus trägt der höchstbelastete Wagen in der Spitze 895 N gegen die 320 N, die ein Viertel des Gewichts gibt.
-Ausgeliefert: vier HIWIN HGH20CA (Katalog), 3580 N gegen 73360 N, eine Lebensdauer von 1,4 Millionen Stunden.
+Standardzyklus trägt der höchstbelastete Wagen in der Spitze 896 N gegen die 320 N, die ein Viertel des Gewichts gibt.
+Ausgeliefert: vier HIWIN HGH20CA (Katalog), 3584 N gegen 73360 N, eine Lebensdauer von 1,6 Millionen Stunden.
 
 Redundanz: sieben Gelenke für eine Werkzeuglage aus sechs. Im Werkzeugraum (`config/arm-on-track-tool.toml`) ist die
 Stellung der Schiene eine eigene Achse, `"j1"` vor denen der Lage in `kinematics.tool_axes`: sieben Achsen, die Schiene
