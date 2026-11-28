@@ -517,8 +517,11 @@ fn step_bode_and_tuning(entry: &'static sim_core::MachineEntry) {
                 (if held { without().lines().nth(i).unwrap().split(',').nth(4).unwrap() } else { cells[4] })
                     .parse()
                     .unwrap();
-            // Kv = 50 1/s puts the position loop's bandwidth near 8 Hz.
-            assert!(band > lowest && band < 20.0, "{}: {row}", entry.id);
+            // Kv = 50 1/s puts the position loop's bandwidth near 8 Hz. A config with a higher Kv may reach 1.4 times
+            // Kv / 2π: the linear motor axis's Kv 100 1/s (15.9 Hz) on its slower velocity loop of 6500 N s/m peaks a
+            // little and reads 20.58 Hz with 1.2 % overshoot (19.66 Hz at 8000 N s/m, 28 November 2026).
+            let highest = (1.4 * kv / std::f64::consts::TAU).clamp(20.0, 40.0);
+            assert!(band > lowest && band < highest, "{}: {row}", entry.id);
         }
         // The margins of the config as it is: one row per motor and pose the cycle stops at (`margin_poses`), each loop
         // stable with at least 35 degrees and 6 dB at each (the
