@@ -809,8 +809,8 @@ hoist 40:1 on an 80 mm drum (500 rad/m).
 | Rack axis | 118.4 → 50.3 | 61.7 → 7.9 | yes |
 | Linear motor axis | 43.5 → 39.6 | 24.5 → 6.6 | yes |
 | Rotary table | 2.584 → 2.506 mrad | 0.0341 → 0.0224 mrad | yes |
-| Six-axis arm (joints) | 4.453 → 4.413 mrad | 1.968 → 1.921 mrad | no (gain under 3 %; its tool-space configs follow worse) |
-| Arm, 5- and 7-axis arm in tool space | 5869 → 5856, 6154 → 6136, 5868 → 5855; 7.910 → 7.946, 7.940 → 7.988, 7.920 → 7.960 mrad | 2303 → 2278, 2301 → 2285, 2309 → 2283; 3.089 → 3.163, 2.892 → 3.004, 3.072 → 3.147 mrad | no |
+| Six-axis arm (joints) | 4.286 → 4.291 mrad | 2.053 → 2.044 mrad | no (gain under 3 %; its tool-space configs follow worse) |
+| Arm, 5- and 7-axis arm in tool space | 5673 → 5665, 6154 → 6136, 5868 → 5855; 7.649 → 7.695, 7.940 → 7.988, 7.920 → 7.960 mrad | 2330 → 2315, 2301 → 2285, 2309 → 2283; 3.139 → 3.226, 2.892 → 3.004, 3.072 → 3.147 mrad | no |
 | SCARA | 166.5 → 28.6; 1.776 → 1.701 mrad | 70.9 → 8.3; 0.270 → 0.080 mrad | yes |
 | SCARA in tool space | 542.5 → 512.8; 1.566 → 1.264 mrad | 84.3 → 30.6; 0.0215 → 0.0020 mrad | yes |
 | Palletiser | 6181 → 6185; 2.684 → 2.637 mrad | 2312 → 2308; 0.0038 → 0.0036 mrad | no |
