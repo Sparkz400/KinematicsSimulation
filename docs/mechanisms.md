@@ -245,8 +245,8 @@ F_y / 4 ± M_z / (2 l) across it, its load the sum of both magnitudes (the catal
 `axis.j1.guide_load` is the most loaded block's load times four, so that the guide verdicts, which share a load equally
 among a set of four and rate the set as one (`parts.axis = "<block>x4"`), judge that block: `guide-load` against
 `ratings.guide_max_load_n`, `guide-life` from `ratings.guide_dynamic_load_rating_n` and the track's speed. The moments
-decide the size: on the default cycle the most loaded block carries 895 N at its peak against the 320 N a quarter of
-the weight gives. Shipped: four HIWIN HGH20CA (catalogue), 3580 N against 73360 N, a life of 1.4 million hours.
+decide the size: on the default cycle the most loaded block carries 896 N at its peak against the 320 N a quarter of
+the weight gives. Shipped: four HIWIN HGH20CA (catalogue), 3584 N against 73360 N, a life of 1.6 million hours.
 
 Redundancy: seven joints for a tool pose of six. In tool space (`config/arm-on-track-tool.toml`) the track's position
 is an axis of its own, `"j1"` ahead of the pose's in `kinematics.tool_axes`: seven axes, the track given and the arm's
