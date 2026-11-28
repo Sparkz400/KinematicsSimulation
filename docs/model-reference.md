@@ -2616,6 +2616,7 @@ For the machine:
 | --- | --- | --- |
 | `settling` | Dwell error peak | `ratings.settling_tolerance_m` |
 | `settling-angle` | The same for the turning axes on their own (an arm's orientation, a turning tool or table), rad: no metres and radians added | `ratings.settling_tolerance_rad` |
+| `tracking`, `tracking-angle` | The tool's most from where its setpoint was at the same moment while it moves (`tracking_error_peak`, lagging along the path included), of the axes in m and in rad each on its own; judged only where the config sets the limit, none shipped does. The drives' following error window (`drive.following_error_window_rad`, p2546) trips a drive at its motor; this judges the tool | `ratings.tracking_tolerance_m`, `ratings.tracking_tolerance_rad` |
 | `belt-tension` | Highest belt tension | `ratings.belt_max_tension_n` |
 | `belt-least-tension` | Lowest belt tension | Passes if it is **above** `ratings.belt_min_tension_n` and no section spent any time slack |
 | `gearbox-radial-load` | Radial load peak | `ratings.shaft_max_radial_load_n` |

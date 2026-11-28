@@ -15,6 +15,8 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
   without one keeps its drawn shape.
 - Machine files: a span's `yaw_lever_m` and `yaw_lever_axes` put its belt run on a yawing gantry's yaw; the H-bot's and
   CoreXY's runs along the bridge carry it.
+- Checks `tracking` and `tracking-angle`: the tool's error while it moves against `ratings.tracking_tolerance_m` and
+  `ratings.tracking_tolerance_rad`, judged only where a config sets them (none shipped does, so no verdict moves).
 - `crane.hook_block_friction_coefficient`: the hook block's friction along the payload's faces (default the floor's
   0.3, so no figure moves).
 

@@ -12,9 +12,11 @@ on:
     - cron: "0 1 * * 0"
   workflow_dispatch:
 
-# A newer push to a pull request stops the run of the older one; runs on main all finish.
+# A newer push to a pull request stops the run of the older one; runs on main all finish. The full and the fast run
+# are groups of their own: `gh pr create --label full-tests` sends "opened" without the label and "labeled" at once,
+# and in one group the fast run cancelled the full one (pull request 10, 28 November 2026).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 'full' || 'fast' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
