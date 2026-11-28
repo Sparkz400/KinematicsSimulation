@@ -2200,7 +2200,7 @@ The cycles of the default configs with the shipped estimates (`[base]` of each c
 | Single axis | 100 kg, 25 Hz along x | 2.011e-4 → 2.115e-4 → 2.078e-4 | 2.076e-5 → 2.534e-5 → 2.542e-5 |
 | Screw axis | 100 kg, 25 Hz along x | 7.985e-5 → 1.764e-4 → 1.819e-4 | 4.52e-5 → 1.181e-4 → 1.040e-4 |
 | Rack axis | 100 kg, 25 Hz along x | 1.184e-4 → 4.012e-4 → 3.643e-4 | 6.17e-5 → 1.634e-4 → 9.30e-5 |
-| Linear motor axis | 100 kg, 25 Hz along x | 4.351e-5 → 2.469e-4 → 2.656e-4 | 2.453e-5 → 1.260e-4 → 1.362e-4 |
+| Linear motor axis | 100 kg, 25 Hz along x | 5.652e-5 → 2.538e-4 → 2.776e-4 | 2.954e-5 → 1.324e-4 → 1.460e-4 |
 | Rotary table (rad) | 20 kg m², 30 Hz twist | 2.584e-3 → 2.753e-3 → 2.794e-3 | 3.41e-5 → 9.18e-5 → 4.92e-5 |
 | SCARA (rad, joints) | 30 kg m² tilts, 5 twist | 1.776e-3 → 1.776e-3 → 1.834e-3 | 2.699e-4 → 2.699e-4 → 2.717e-4 |
 | Six-axis arm (rad, joints) | 60 kg m² tilts, 10 twist | 4.453e-3 → 4.453e-3 → refused | 1.968e-3 → 1.968e-3 → refused |
@@ -2208,7 +2208,7 @@ The cycles of the default configs with the shipped estimates (`[base]` of each c
 | Slider-crank, rotary knife, flying saw, disc cam | 20 kg m², 30 Hz twist about z | unchanged (4.444e-3 rad, 11.15e-3 rad, 3.814e-4 m, 3.190e-4 rad off; one-way and two-way equal them, 26 November) | unchanged |
 | Hexapod | 150 kg, 20/20/50 Hz | 2.540e-5 → 1.470e-4 → 1.482e-4 | 1.551e-5 → 4.144e-5 → 4.65e-5 |
 | Planar cable robot | 20 kg m², 30 Hz twist about z | 7.142e-4, unchanged | 1.577e-4, unchanged |
-| Spatial cable robot, its turn (rad) | as the planar | 2.149e-3 → 2.156e-3 → 2.154e-3 (place 3.569e-4 m unchanged) | 8.281e-4 → 8.295e-4 → 8.309e-4 |
+| Spatial cable robot, its turn (rad) | as the planar | 1.441e-3, unchanged (place 2.977e-4 m unchanged) | 7.217e-4 → 7.204e-4 → 7.138e-4 (place 3.674e-5 → 3.680e-5 → 3.704e-5 m) |
 
 The deltas' dwell error is their own settling, which the base's 0.1 mm sway shifts in phase; the T-gantry's tracking error grows by 37 % one-way, its traverse pushing the stand along x, and by 17 % two-way, where the drives hold the carriage against the stand's sway, but its dwell error is 13 % higher. The axes on their bed (25 Hz) feel it most: one-way the bed's sway is all in the tool's error, two-way the rack axis's dwell error is 43 % lower, as its drive holds the carriage still over the moving bed. Where the tool is the joints (SCARA, six-axis arm) the one-way base moves nothing (`base_shift`) and only the two-way base shows, in the motors. Two-way refused the six-axis arm and the palletiser: their pedestal's 60 kg m² about x is less than what the arm moves on it there (64.6 kg m²; the palletiser 110 and 185 kg m² about x and y), so `base.inertia_*_kgm2` of those configs has to be raised before they can stand on a two-way base. The crank and cam machines' base turns about z only, and their motion is in the x-z plane: it does not move. The hexapod's two-way cycle (elastic legs), stopped after 20 minutes on 15 November, ran on 17 November.
 
