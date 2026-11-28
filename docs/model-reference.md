@@ -1334,12 +1334,12 @@ The six-axis arm's cycle in tool space (`arm-tool.toml`, the shipped `[link_bend
 
 | Bending | Path error peak | Path error RMS | Tracking peak | Dwell peak (settling) | Dwell angle peak |
 | --- | --- | --- | --- | --- | --- |
-| off (shipped) | 3.781e-3 | 1.718e-3 | 5.869e-3 | 2.303e-3 | 3.089e-3 |
-| one-way, in_plane | 3.881e-3 | 1.778e-3 | 6.017e-3 | 2.397e-3 | 3.228e-3 |
-| two-way, in_plane | 3.817e-3 | 1.774e-3 | 5.962e-3 | 2.389e-3 | 3.215e-3 |
-| two-way, all three directions | 3.823e-3 | 1.778e-3 | 5.962e-3 | 2.389e-3 | 3.215e-3 |
+| off (shipped) | 3.782e-3 | 1.717e-3 | 5.673e-3 | 2.330e-3 | 3.139e-3 |
+| one-way, in_plane | 3.923e-3 | 1.798e-3 | 5.875e-3 | 2.454e-3 | 3.329e-3 |
+| two-way, in_plane | 3.927e-3 | 1.795e-3 | 5.775e-3 | 2.501e-3 | 3.393e-3 |
+| two-way, all three directions | 3.933e-3 | 1.798e-3 | 5.775e-3 | 2.501e-3 | 3.393e-3 |
 
-The links' own modes (51.5, 91.9 and 485.9 Hz at 2 % damping, `sim-cli modes` with the bending on) lie above the arm's lowest modes (8 to 28 Hz) and the position loops, so the bending adds 1 to 4 % to the tool's errors and the reaction changes them against one-way by less than 2 % (re-run 17 November 2026 after the model changes), the other directions by less again: the shipped default stays as it was (bending off, one-way when switched on); two-way is for links soft enough to come near the gears' or the loops' frequencies, and where the bending's energy or its load on the motors matters.
+The links' own modes (45.3, 78.7, 210.8, 428.5, 1014.8 and 3890 Hz at 2 % damping, two to a link, `sim-cli modes` with the bending on one-way) lie above the arm's lowest modes (8 to 28 Hz) and the position loops, so the bending adds 3 to 6 % to the tool's errors and the reaction changes them against one-way by less than 2 % (re-run 28 November 2026), the other directions by less again: the shipped default stays as it was (bending off, one-way when switched on); two-way is for links soft enough to come near the gears' or the loops' frequencies, and where the bending's energy or its load on the motors matters.
 
 The joints' units are their own (`JointSpec::unit`), no longer the axes': a joint's position signal, its force's unit and whether it has a gearbox output torque follow the joint. The time-optimal planner reads the motors' limits through `feedforward_torque_moving`, so along a line of the tool it slows where a motor reaches its rated speed. Before timing a path as fast as the motors allow, `Controller::plan_path` checks the path as planned within the axis limits: a pose on it the machine cannot go to (a singularity, where the motors would have to turn infinitely fast) is refused with `error-path-range` at once, where the time-optimal timing would slow to a standstill there.
 
