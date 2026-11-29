@@ -787,12 +787,12 @@ hoist 40:1 on an 80 mm drum (500 rad/m).
 
 ## Friction feedforward in the shipped configs
 
-`sim-cli analyze` of every shipped config with `effects.friction_feedforward = false` and with it on and `drive.friction_feedforward_model = "machine"` (15 November 2026, re-run 17 November after the stage of modelled effects, and on 21 November 2026 after the screw and rack damping, the screw stiffness that follows the nut, the T-gantry's belt runs' weight and the XYZ portal's Z belt loop: `sim-cli analyze ID [--config FILE | --machine-file FILE] --set effects.friction_feedforward=false`, and `=true --set 'drive.friction_feedforward_model="machine"'`): the following error while moving (`tracking_error_peak`, the tool's distance from the setpoint; `_angle_` for the axes in rad) and the settling at pick and place (`dwell_error_peak`, the second half of the dwells). Place in um, turn in mrad; "–" where the machine has none (no dwell in a conveyor or cam cycle). **On** marks where it is switched on as shipped. The velocity loop's margins do not change with a feedforward (`sim-cli margins` gives the same figures with it on and off), so every config keeps the margins it was tuned to: `sim-cli margins MACHINE --bands` of every config switched on gives (17 November, the same after the stage of modelled effects) the rotary knife 45.6° and 10.98 dB, the T-gantry 46.2° and 8.38 dB, the D4 45.9° and 8.92 dB (35.8° and 8.0 dB, 48.9° and 8.63 dB, 40.4° and 8.92 dB on 15 November; the other configs not re-run).
+`sim-cli analyze` of every shipped config with `effects.friction_feedforward = false` and with it on and `drive.friction_feedforward_model = "machine"` (15 November 2026, re-run 17 November after the stage of modelled effects, and on 21 November 2026 after the screw and rack damping, the screw stiffness that follows the nut, the T-gantry's belt runs' weight and the XYZ portal's Z belt loop, and on 26 November 2026 after the stops cut finer, the retuned gains and the margins measured without the encoders' rounding (the linear motor axis, the six-axis arm with its tool-space config and the palletiser again on 28 November, after the retuned gains and the gear cuts without mesh friction): `sim-cli analyze ID [--config FILE | --machine-file FILE] --set effects.friction_feedforward=false`, and `=true --set 'drive.friction_feedforward_model="machine"'`): the following error while moving (`tracking_error_peak`, the tool's distance from the setpoint; `_angle_` for the axes in rad) and the settling at pick and place (`dwell_error_peak`, the second half of the dwells). Place in um, turn in mrad; "–" where the machine has none (no dwell in a conveyor or cam cycle). **On** marks where it is switched on as shipped. The velocity loop's margins do not change with a feedforward (`sim-cli margins` gives the same figures with it on and off), so every config keeps the margins it was tuned to: `sim-cli margins MACHINE --bands` of every config switched on gives (26 November) the rotary knife 42.6° and 10.03 dB, the T-gantry 49.6° and 9.09 dB, the D4 45.9° and 8.92 dB (45.6° and 10.98 dB, 46.2° and 8.38 dB, 45.9° and 8.92 dB on 17 November; 35.8° and 8.0 dB, 48.9° and 8.63 dB, 40.4° and 8.92 dB on 15 November; the other configs not re-run).
 
 | Config | Following off → on | Settling off → on | On |
 | --- | --- | --- | --- |
-| T-gantry | 199.9 → 182.0 | 48.4 → 43.4 | yes |
-| T-gantry conveyor | 676.8 → 664.0 | – | yes |
+| T-gantry | 201.5 → 181.2 | 48.8 → 43.0 | yes |
+| T-gantry conveyor | 679.0 → 666.5 | – | yes |
 | T-gantry EXCT-30 | 543.3 → 519.6 | 40.5 → 35.4 | yes |
 | Single axis | 201.1 → 126.3 (characteristic 118.5) | 20.8 → 42.5 (characteristic 38.8) | no |
 | D3 | 1460 → 1130 | 305.2 → 179.3 | yes |
@@ -807,16 +807,16 @@ hoist 40:1 on an 80 mm drum (500 rad/m).
 | Parallel SCARA | 1012 → 1039; 4.702 → 1.131 mrad | 334.7 → 239.5; 0.760 → 0.095 mrad | no (place follows worse) |
 | Screw axis | 79.9 → 31.1 | 45.2 → 7.4 | yes |
 | Rack axis | 118.4 → 50.3 | 61.7 → 7.9 | yes |
-| Linear motor axis | 43.5 → 39.6 | 24.5 → 6.6 | yes |
+| Linear motor axis | 56.5 → 45.0 | 29.5 → 8.0 | yes |
 | Rotary table | 2.584 → 2.506 mrad | 0.0341 → 0.0224 mrad | yes |
-| Six-axis arm (joints) | 4.453 → 4.413 mrad | 1.968 → 1.921 mrad | no (gain under 3 %; its tool-space configs follow worse) |
-| Arm, 5- and 7-axis arm in tool space | 5869 → 5856, 6154 → 6136, 5868 → 5855; 7.910 → 7.946, 7.940 → 7.988, 7.920 → 7.960 mrad | 2303 → 2278, 2301 → 2285, 2309 → 2283; 3.089 → 3.163, 2.892 → 3.004, 3.072 → 3.147 mrad | no |
+| Six-axis arm (joints) | 4.286 → 4.291 mrad | 2.053 → 2.044 mrad | no (gain under 3 %; its tool-space configs follow worse) |
+| Arm, 5- and 7-axis arm in tool space | 5673 → 5665, 6154 → 6136, 5868 → 5855; 7.649 → 7.695, 7.940 → 7.988, 7.920 → 7.960 mrad | 2330 → 2315, 2301 → 2285, 2309 → 2283; 3.139 → 3.226, 2.892 → 3.004, 3.072 → 3.147 mrad | no |
 | SCARA | 166.5 → 28.6; 1.776 → 1.701 mrad | 70.9 → 8.3; 0.270 → 0.080 mrad | yes |
 | SCARA in tool space | 542.5 → 512.8; 1.566 → 1.264 mrad | 84.3 → 30.6; 0.0215 → 0.0020 mrad | yes |
-| Palletiser | 6181 → 6185; 2.684 → 2.637 mrad | 2312 → 2308; 0.0038 → 0.0036 mrad | no |
+| Palletiser | 5794 → 5793; 2.636 → 2.527 mrad | 2185 → 2182; 0.0017 → 0.0016 mrad | no |
 | Slider crank (and cam) | 4.444 → 4.467 mrad (2.265 → 2.269) | 0.134 → 0.047 mrad | no |
-| Rotary knife | 12.31 → 12.07 mrad | 0.248 → 0.072 mrad | yes |
-| Rotary knife cam | 5.694 → 5.697 mrad | – | yes (as the rotary knife: the cam configs are the shipped one running its cam) |
+| Rotary knife | 11.15 → 10.89 mrad | 0.214 → 0.061 mrad | yes |
+| Rotary knife cam | 5.359 → 5.362 mrad | – | yes (as the rotary knife: the cam configs are the shipped one running its cam) |
 | Flying saw (and cam) | 381.4 → 369.6 (428.9 → 342.1) | 179.9 → 25.7 | characteristic, as before: 369.3 and 26.3 (341.9) |
 | Disc cam | 0.319 → 0.232 mrad | 0.228 → 0.024 mrad | yes |
 | Disc cam cam | 0.158 → 0.158 mrad | – | yes |
@@ -828,21 +828,21 @@ The machine files (`machines/*.toml`, `sim-cli analyze --machine-file`) by the s
 
 | Machine file | Following off → on | Settling off → on | On |
 | --- | --- | --- | --- |
-| `t-gantry.toml` (no frame, no leaning Z) | 115.6 → 105.6 | 47.1 → 41.8 | yes |
+| `t-gantry.toml` (no frame, no leaning Z) | 119.1 → 106.7 | 47.5 → 41.7 | yes |
 | `delta-d3.toml`, `planar-delta.toml` | as the D3 and D2 above | | yes |
-| `screw-portal.toml` | 188.2 → 152.3 (143.5 → 99.5 before its X and Y belts were loops round their far idlers, 22 November) | 32.9 → 27.4 (31.3 → 22.1) | yes |
+| `screw-portal.toml` | 189.2 → 154.9 (143.5 → 99.5 before its X and Y belts were loops round their far idlers, 22 November) | 32.8 → 27.3 (31.3 → 22.1) | yes |
 | `xyz-portal.toml` | 189.0 → 159.4 (142.7 → 107.3 before its X and Y belts were loops, 141.9 → 104.4 before its Z belt was, 21 November) | 31.7 → 27.5 (30.6 → 22.7, 29.9 → 22.3) | yes |
 | `corexy.toml` | 77.0 → 49.1 | 15.6 → 22.0 | no |
 | `h-bot.toml` | 121.8 → 111.2 | 13.2 → 18.9 | no |
 | `dual-gantry.toml` | 169.6 → 112.4 (165.5 → 109.8 before its Y belt was a loop, 21 November) | 16.1 → 37.9 (10.2 → 31.7) | no |
 | `rack-gantry.toml` | 82.3 → 57.5 (81.6 → 56.8 before its Y belt was a loop) | 16.7 → 24.6 (14.6 → 22.2) | no |
 | `portal-c.toml` | 253.1 → 231.7; 0.590 → 0.601 mrad (177.4 → 144.9; 0.576 → 0.588 before its belts were loops) | 34.9 → 27.7; 8.0e-5 → 7.3e-5 mrad (34.0 → 23.6; 7.3e-5 → 8.0e-5) | no |
-| `five-axis.toml` | 231.2 → 152.4; 0.150 → 0.154 mrad (201.1 → 132.1; 0.151 → 0.155) | 35.3 → 36.4; 0.055 → 0.059 mrad (33.6 → 32.3) | no |
-| `five-axis-table.toml` | 210.8 → 129.9; 0.088 → 0.099 mrad (189.0 → 112.6) | 32.2 → 38.2; 0.022 → 0.010 mrad (30.3 → 34.3) | no |
+| `five-axis.toml` | 231.9 → 152.7; 0.150 → 0.154 mrad (201.1 → 132.1; 0.151 → 0.155) | 35.3 → 36.3; 0.055 → 0.059 mrad (33.6 → 32.3) | no |
+| `five-axis-table.toml` | 211.9 → 130.4; 0.088 → 0.099 mrad (189.0 → 112.6) | 32.1 → 38.2; 0.022 → 0.010 mrad (30.3 → 34.3) | no |
 | `induction-lift.toml` | 284.6 → 291.5 | 217.9 → 202.8 | no |
 | `stepper-axis.toml`, `pneumatic-axis.toml`, `scissor-lift.toml` | unchanged (15.2 to 206.2) | unchanged | no |
 
-Where it settles worse (the single axis, the linear delta: belt axes whose guides have a LuGre contact), the cause is not worked out; the single axis does the same with its shipped characteristic, so it is not the machine model's value. The guides' feedforward fades in over their Stribeck speed (`Lugre::feedforward`), so that a stop puts no torque step on the axis (the plain steady value changed the figures above by under 10 %). The arm's joints, the slider crank and the palletiser change by under 3 %.
+Where it settles worse (the single axis, the linear delta: belt axes whose guides have a LuGre contact), the cause is not worked out; the single axis does the same with its shipped characteristic, so it is not the machine model's value. The guides' feedforward fades in over their Stribeck speed (`Lugre::feedforward`), so that a stop puts no torque step on the axis (the plain steady value changed the figures above by under 10 %). The arm's joints, the slider crank and the palletiser's place change by under 3 % (the palletiser's turn by 4 %).
 
 ## Vendor formulas and vendor documents
 
@@ -1007,7 +1007,7 @@ Fitted again on the S-profile, the config lands on the measurement within its st
 held force: viscous 764 against 773 ± 24 N s/m, Coulomb 320 against 324 ± 7 N, constant 15.7 against 15.2 ± 1.5 N;
 moved mass 550 against 496 ± 3 kg, held force −162 against −242 ± 6 N (before the screw's efficiency: viscous 792,
 Coulomb 325, moved mass 584 kg). The checks (re-run 17 November 2026, `sim-cli fit screw-axis --config machine.toml --trace FILE --map map.toml`):
-moved mass 545 against 499 ± 135 kg on the sine, 545 against 510 ± 11 kg at constant speed (562 against 578 ± 8 and
+moved mass 546 against 499 ± 135 kg on the sine, 545 against 510 ± 11 kg at constant speed (562 against 578 ± 8 and
 557 against 529 ± 3 as written on 16 November, before the error became that of fitted − config and the gearbox and
 friction fixes since; 555 and 572 before the screw's efficiency).
 
@@ -1205,7 +1205,7 @@ The default configs of both machines are placeholders throughout.
 
 **Effect views.** The torque parts are a definition: the rest is what inertia, gravity and friction leave, so the sum cannot be wrong, and inertia is taken at the load's acceleration (see the model reference for why). The hand calculations check the three named parts where they can be worked out; a measurement could not check them, since no sensor sees a torque split into parts. The energy budget's electrical side is checked against itself (the integration's error), not against a measured supply.
 
-**Drive stability.** With the winding current integrated together with the mechanics (12 November), the old velocity gain of 0.08 N m s/rad left the default configs little margin (single axis 1° and 0.3 dB, T-gantry 12° and 2 dB, measured with `sim-cli margins`); the old drive model had hidden this behind a numerical phase lead. The default configs now have 0.025 (single axis) and 0.04 (T-gantry), with at least 35° and 6 dB in every one-at-a-time bounds run, with friction on and off; `across_the_bounds::*` (control, a test per config, run by CI; `the_shipped_velocity_loops_keep_their_margins` checks the configs as they are) holds that, and since its retuning from 0.6 to 0.45 the EXCT-30 too (measured 39.4° and 8.46 dB on 17 November, `sim-cli margins t-gantry --config crates/machine-t-gantry/exct-30.toml --bands --set effects.motor_friction=false --set effects.guide_friction=false`; 38.6° and 8.3 dB before; it had 29.6° and 5.8 dB). The margins are measured on the simulated loop, at one amplitude, with the machine holding its start pose; 60 points from 10 Hz to 2 kHz (and below 10 Hz to a crossover there, to 1 Hz) can miss a sharp resonance between them. They are not checked against a real drive's measurement function. The sampled bands (`--samples`) are not run for the margins.
+**Drive stability.** With the winding current integrated together with the mechanics (12 November), the old velocity gain of 0.08 N m s/rad left the default configs little margin (single axis 1° and 0.3 dB, T-gantry 12° and 2 dB, measured with `sim-cli margins`); the old drive model had hidden this behind a numerical phase lead. The default configs now have 0.025 (single axis) and 0.037 (T-gantry), with at least 35° and 6 dB in every one-at-a-time bounds run, with friction on and off; `across_the_bounds::*` (control, a test per config, run by CI; `the_shipped_velocity_loops_keep_their_margins` checks the configs as they are) holds that, and since its retuning from 0.6 to 0.45 the EXCT-30 too (measured 40.6° and 8.61 dB on 26 November, 39.4° and 8.46 dB on 17 November, `sim-cli margins t-gantry --config crates/machine-t-gantry/exct-30.toml --bands --set effects.motor_friction=false --set effects.guide_friction=false`; 38.6° and 8.3 dB before; it had 29.6° and 5.8 dB). The margins are measured on the simulated loop, at one amplitude, with the machine holding its start pose; 60 points from 10 Hz to 2 kHz (and below 10 Hz to a crossover there, to 1 Hz) can miss a sharp resonance between them. They are not checked against a real drive's measurement function. The sampled bands (`--samples`) are not run for the margins.
 
 **Combinations.** Each effect has a test of its own. That all effects together give the right result is checked only by energy conservation (losses off), step-size convergence and determinism, not against an independent number.
 

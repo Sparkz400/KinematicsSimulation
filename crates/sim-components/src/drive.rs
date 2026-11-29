@@ -57,6 +57,10 @@ pub struct DriveParams {
     pub limit: bool,
     /// Encoder step in rad; 0 for an ideal encoder.
     pub encoder_step: f64,
+    /// The velocity loop's speed is the encoder's difference per cycle (a real encoder: `encoder_step` or
+    /// `encoder_noise` above 0), else the true speed. Its own field so that the loop measurement can take the rounding
+    /// and the noise away and keep the difference (`Controller::unrounded_encoders`).
+    pub speed_from_positions: bool,
     /// Low-pass gains per velocity cycle; 1 when the filter is off.
     pub velocity_filter: f64,
     pub torque_filter: f64,
@@ -583,6 +587,9 @@ impl DriveParams {
             true if matches!(motor, Motor::Stepper(_)) => 4.0 / std::f64::consts::PI,
             true => 2.0 * 3f64.sqrt() / std::f64::consts::PI,
         };
+        let encoder_noise = noise("encoder_noise_counts")? * TAU / cfg.positive("drive.encoder_counts_per_rev")?;
+        let encoder_step =
+            if on("encoder_resolution")? { TAU / cfg.positive("drive.encoder_counts_per_rev")? } else { 0.0 };
         Ok(Self {
             // Copper at the rated rise; a rated current above the stall current (a misprint, see catalog) gives no iron loss.
             iron_loss_rated: resistance
@@ -617,7 +624,7 @@ impl DriveParams {
             regenerative,
             line_max_power: line("line_module_max_power_w")?,
             line_efficiency,
-            encoder_noise: noise("encoder_noise_counts")? * TAU / cfg.positive("drive.encoder_counts_per_rev")?,
+            encoder_noise,
             current_noise: noise("current_noise_a")?,
             noise_seed: seed as u64,
             kt,
@@ -661,11 +668,8 @@ impl DriveParams {
             no_load_speed,
             max_speed,
             limit: on("torque_limit")?,
-            encoder_step: if on("encoder_resolution")? {
-                TAU / cfg.positive("drive.encoder_counts_per_rev")?
-            } else {
-                0.0
-            },
+            encoder_step,
+            speed_from_positions: encoder_step > 0.0 || encoder_noise > 0.0,
             velocity_filter: low_pass("velocity_filter", "velocity_filter_s")?,
             torque_filter: low_pass("torque_filter", "torque_filter_s")?,
             notch,
@@ -1501,8 +1505,8 @@ impl Drive {
     /// Velocity loop: PI on the measured speed (from `read_encoder`), plus torque feedforward, then filters and limits.
     pub fn velocity_loop(&mut self, p: &DriveParams, true_speed: f64) {
         // A real encoder gives positions only; the speed is their difference per cycle.
-        let real = p.encoder_step > 0.0 || p.encoder_noise > 0.0;
-        let raw = if real { (self.encoder - self.last_encoder) / p.velocity_cycle } else { true_speed };
+        let raw =
+            if p.speed_from_positions { (self.encoder - self.last_encoder) / p.velocity_cycle } else { true_speed };
         self.last_encoder = self.encoder;
         self.speed += p.velocity_filter * (raw - self.speed);
 
@@ -1878,6 +1882,7 @@ pub(crate) mod tests {
             max_speed: 420.0,
             limit: true,
             encoder_step: 0.0,
+            speed_from_positions: false,
             velocity_filter: 1.0,
             torque_filter: 1.0,
             notch: None,
@@ -2133,7 +2138,12 @@ pub(crate) mod tests {
     fn speed_from_a_noisy_encoder_has_the_hand_calculated_rms() {
         let step = TAU / 1048576.0;
         let rms = |filter: f64| {
-            let p = DriveParams { encoder_noise: 2.0 * step, velocity_filter: filter, ..params() };
+            let p = DriveParams {
+                encoder_noise: 2.0 * step,
+                speed_from_positions: true,
+                velocity_filter: filter,
+                ..params()
+            };
             let mut d = Drive::at_rest(&p, 0.0, 0.0, 0.0);
             let mut sum = 0.0;
             for _ in 0..200_000 {
@@ -2484,7 +2494,7 @@ pub(crate) mod tests {
     #[test]
     fn encoder_resolution_quantises_position_and_speed() {
         let mut p = params();
-        p.encoder_step = TAU / 4096.0;
+        (p.encoder_step, p.speed_from_positions) = (TAU / 4096.0, true);
         let mut d = Drive::at_rest(&p, 0.0, 0.0, 0.0);
         d.pos_set = 0.4 * p.encoder_step;
         d.read_encoder(&p, 0.0);

@@ -788,7 +788,7 @@ fn slab_budget(id: &str, target: &[f64], settings: &[&str]) -> (f64, f64, f64) {
 fn slab_across(id: &str, target: &[f64], settings: &[&str]) -> String {
     let entry = find(id).unwrap();
     let probe = Sim::new(entry, &with(entry, settings)).unwrap();
-    let n = probe.machine.contact_axes();
+    let n = probe.machine.axes().len();
     let machine = probe.machine.as_ref();
     let (mut start, mut vel) = (vec![0.0; n], vec![0.0; n]);
     machine.tool_state(&probe.state, &mut start, &mut vel);
@@ -972,6 +972,17 @@ fn on_a_compliant_base_the_single_axis_stops_at_the_face() {
     }
 }
 
+/// The T-gantry on its compliant base, two-way and one-way: its contact coordinates are its own (`x, z, q, u` with the
+/// lean) and the base's deflections after them (`Based::contact_state`), so the push reaches the base through the
+/// slopes of the part that touches, not through the tool's move by the base. Through the tool's move it sprang back
+/// off the slab (no force at rest, 96 J taken out of the crash row with the push at its coordinates, 69 J with it at
+/// the tool before).
+#[test]
+fn on_a_compliant_base_the_t_gantry_stops_at_the_face() {
+    let base = ["effects.base_compliance = true", "effects.base_reaction = true"];
+    assert_stops_at_the_face_with("t-gantry", &[0.9, 0.35], 1.3, &base);
+}
+
 /// The winder's moving parts are its dancer and the weight on it (`collision_bodies`), which the web holds and no motor
 /// moves: the push acts on the dancer's travel (`Machine::contact_state`). A slab under it, its top 0.05 mm above the
 /// dancer's lowest point at the start: it lifts the dancer, which then stands on it by F / k (at 141 N), and the
@@ -1014,4 +1025,57 @@ fn the_winders_dancer_stands_on_a_slab_by_its_spring() {
         budget.unaccounted(),
         budget.supply
     );
+}
+
+/// With the T-gantry's Z axis leaning, its parts stand back from the tool's point each by its own lever: the payload
+/// (0.06 m below the flange) and the Z axis's foot move along x at speeds that differ by the lean's rate times their
+/// distance, so no one point is where they touch. The push then acts on the elastic model's coordinates (x, z, the
+/// frame's sway q, the lean u: `Machine::contact_state`), and the clearance's slopes along them (`contact_placed`, by
+/// central differences, as `Sim` takes them) times their rates give each part's own speed, the payload's as the Z
+/// axis's, to 1e-6 m/s by central differences of the placed boxes. Before, it acted at the payload's point alone: the
+/// Z axis's foot, leaning on as the payload stood at the slab, went into it unheld (`the_t_gantry_stops_at_the_face`
+/// sprang back off the slab with 107 J taken from the crash row).
+#[test]
+fn a_leaning_z_axis_is_pushed_on_its_coordinates_at_whichever_part_touches() {
+    let entry = find("t-gantry").unwrap();
+    let Sim { machine, state, .. } = Sim::new(entry, &with(entry, &["effects.tool_flex = true"])).unwrap();
+    let (x, z, q, u, v) = (0, 1, 6, 7, 9);
+    let mut s = state.clone();
+    (s[x], s[z], s[q], s[u]) = (0.4, -0.1, 2e-4, 3e-4);
+    (s[v + x], s[v + z], s[v + q], s[v + u]) = (0.3, -0.2, 0.01, 0.05);
+    let n = machine.contact_axes();
+    assert_eq!(n, 4, "x, z, q, u");
+    let (mut pos, mut vel) = (vec![0.0; n], vec![0.0; n]);
+    machine.contact_state(&s, &mut pos, &mut vel);
+    assert_eq!(
+        (pos.clone(), vel.clone()),
+        (vec![s[x], s[z], s[q], s[u]], vec![s[v + x], s[v + z], s[v + q], s[v + u]])
+    );
+    // The front (+x) face of the collision body `k` (0 the Z axis, the last the payload) at a state.
+    let face = |k: usize, s: &[f64]| {
+        let b = machine.collision_bodies(s)[k];
+        b.centre[0] + 0.5 * b.size[0]
+    };
+    let (h, eps) = (1e-6, 1e-7);
+    let mut speeds = Vec::new();
+    for k in [0, machine.collision_bodies(&s).len() - 1] {
+        let along = |m: usize, sign: f64| {
+            let mut at = pos.clone();
+            at[m] += sign * h;
+            let mut placed = Vec::new();
+            machine.contact_placed(&s, &at, &mut placed);
+            face(k, &placed)
+        };
+        let predicted: f64 = (0..n).map(|m| (along(m, 1.0) - along(m, -1.0)) / (2.0 * h) * vel[m]).sum();
+        let moved = |sign: f64| {
+            let mut at = s.clone();
+            [x, z, q, u].iter().for_each(|&i| at[i] += sign * eps * s[v + i]);
+            face(k, &at)
+        };
+        let own = (moved(1.0) - moved(-1.0)) / (2.0 * eps);
+        println!("part {k}: its face at {own} m/s, by the slopes {predicted} m/s");
+        assert!((own - predicted).abs() < 1e-6, "part {k}: {own} against {predicted}");
+        speeds.push(own);
+    }
+    assert!((speeds[0] - speeds[1]).abs() > 1e-3, "the Z axis's foot and the payload move alike: {speeds:?}");
 }

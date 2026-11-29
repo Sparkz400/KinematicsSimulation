@@ -18,6 +18,7 @@ Deutsche Fassung: [Maschinendateien](de/maschinendateien.md).
 - [Worm gears](#worm-gears)
 - [The belt's wrap and a leaning axis](#the-belts-wrap-and-a-leaning-axis)
 - [The other examples: a CoreXY and an XYZ portal](#the-other-examples-a-corexy-and-an-xyz-portal)
+- [Meshes for the 3D view](#meshes-for-the-3d-view)
 - [What is checked, and how errors read](#what-is-checked-and-how-errors-read)
 - [The model behind it](#the-model-behind-it)
 - [What machine files cannot do yet](#what-machine-files-cannot-do-yet)
@@ -277,7 +278,7 @@ the file. The order of the motors in the file is the order of the motor signals 
 | | `body`, `at_m` | | a body it rides on and where the 3D view draws it (from that body) |
 | `frame` | `axis` | required | the horizontal axis the frame sways along (`effects.frame_compliance`, elastic model); at most one |
 | | `mass_kg`, `stiffness_n_m`, `damping_n_s_m` | required | the frame's mass, stiffness and damping in its sway |
-| `span` | `section` | required | a free belt span of that section, for its sideways mode (`effects.belt_span_vibration`) |
+| `span` | `section` | required | a free belt span of that section, for its sideways mode (`effects.belt_span_vibration`); `yaw_lever_m` and `yaw_lever_axes` where it lies across a yawing bridge from its centre (m, and per metre of each axis): the yaw moves its belt with it |
 | | `length_m` | required | its length with every axis at 0, m |
 | | `axes` | | how much longer it gets per metre of each axis |
 | `screw` | `gearbox`, `axis` | required | a ball screw on that gearbox's output, its nut driving that axis ([below](#screws-racks-linear-motors-and-rotary-tables)) |
@@ -702,14 +703,17 @@ tolerance_m = "gantry.sync_tolerance_m"
   the belt's moment on the bridge is -0.3 m times its pull on the head along the bridge: it racks whenever the head is
   pushed along the bridge, wherever the head is (-4.2 N m for the 7 kg head at 2 m/s²), and a head off the centre racks
   it as the bridge accelerates (-m e a). A rigid belt lets the H-bot rack (the head can move along the bridge with the
-  motors held), so it racks in both models; with the effect on the path error of its cycle grows from 0.06 to 1.12 mm.
+  motors held), so it racks in both models; with the effect on the path error of its cycle grows from 0.06 to 1.09 mm.
   In the CoreXY each belt pulls both ends: its moment is the one belt's tension sum against the other's, -0.19 N m for
   the 8 N pull that would rack an H-bot with -2.4, and its path error stays 0.02 mm. A rigid belt holds a CoreXY's yaw:
   its rigid model has none. (These figures were 0.80, 0.20 and 0.06 mm in the text of 14 November; its own build gives
   1.07, 0.25 and 0.06 mm. The H-bot's 1.07 became 1.12 mm, the rack gantry's 0.224 became 0.225 mm, on 16 November
   (024b876a): the files' belt runs carry their own mass, the H-bot's mu (L + 8 (0.65 - y)) on X where the lumps had
   mu L (0.86 against 0.42 kg at y = 0.1 m) and 2 mu (2 x - 1) between X and Y; with effects.belt_mass off the figure is
-  1.07 mm before and after. Which of the two terms racks the bridge more was not separated. The CoreXY's 0.06 became 0.02 mm on 14 November, with the merge
+  1.07 mm before and after. Which of the two terms racks the bridge more was not separated. The belt's runs along the
+  bridge follow its yaw since 25 November (`yaw_lever_m`, below): the H-bot's 1.12 became 1.09 mm with that, run on 26
+  November (`sim-cli analyze --machine-file machines/h-bot.toml --set effects.gantry_yaw=true`; the CoreXY 0.02 mm, the
+  rack gantry 0.23 mm). The CoreXY's 0.06 became 0.02 mm on 14 November, with the merge
   d360b7ed.)
 
 **Bodies on rotary axes, and the tool centre point.** A body may move with rotary axes: `offset_m` is its centre of
@@ -780,6 +784,31 @@ m g r / i = 3.5 kg * 9.81 m/s² * 0.02 m / 10 = 0.0686 N m.
 
 Both pass every verdict on their cycles with the T-gantry's placeholder values (`sim-cli verdicts --machine-file ...`);
 neither is a real machine.
+
+## Meshes for the 3D view
+
+The app draws every part a machine reports as a box, a cylinder (with a flange and a shaft stub where it is a little
+longer than wide), a grooved bar (a long box of nearly square section) or a strip. A part can be drawn from a CAD model
+instead. The config or machine file says where the models are, in an optional table `[scene]`:
+
+```toml
+[scene]
+meshes_dir = "meshes"       # a directory, relative to this file (or absolute)
+```
+
+In that directory the app looks for `<part id>.glb` for every part of the scene, as the 3D view's part ids are named
+(`motor`, `belt`, ...; picking a part in the view shows its id). A part with a file is drawn from it; a part without one
+stays as it was, and so does the whole view where the key is absent or the directory is not there. Nothing is reported,
+since most parts have no model. Only glTF binary files (`.glb`) are read, and each must hold all it needs (embedded
+textures). A model keeps the size it was made at, with its origin at the part's place in the scene and glTF's axes as
+the 3D view has them (x to the right, y up, z towards the viewer); it moves and turns with the part and is not
+stretched to it. Vendor CAD files may usually not be passed on: keep the meshes beside your own config, not in a
+repository you publish. Where the key is absent, the meshes in the app's own `assets/meshes/<config file name>/`
+folder are still found.
+
+`scene.meshes_dir` is a key that every machine's config takes. The app reads it again when the config changes (the
+parameter field takes `scene.meshes_dir = "meshes"`) and draws the parts anew; the command line and the other front
+ends ignore it.
 
 ## What is checked, and how errors read
 
@@ -863,6 +892,20 @@ derivations):
   that carry it (on X 0.32 kg more on the XYZ portal, 0.19 kg on the C portal, 0.2 and 0.14 kg on the dual and rack
   gantries). Checked by hand and for energy and feedforward
   (`the_belts_runs_keep_the_energy_and_give_the_moved_mass_by_hand`).
+- The belt's runs on a yawing bridge (`yaw_lever_m`, `yaw_lever_axes` of a span, with `effects.gantry_yaw` and
+  `machine.gantry`): where a run lies across the bridge, l_s = l0_s + b_s . q from its centre (m; b_s per metre of each
+  axis for a run that ends on the head), the yaw moves it along the bridge's axis d by l_s times the yaw angle, as it
+  moves a body at that lever. Its speed over ground is V_s v + l_s psi' d + e du, so the yaw's column of V_s holds l_s d
+  and the mass matrix gets mu L_s V_s' V_s with it (`span_rows`); Lagrange's speed terms carry the lever's change with
+  the coordinates, -mu L_s [(b . v) (d . y) on the yaw's row, and on every row i: (V_i . d) (b . v) psi' - (d . y) b_i psi'].
+  A span without a lever is as before (the yaw does not move it). The H-bot's runs along x and the CoreXY's along y
+  carry their ends' ±0.3 m, which their sections' yaw coefficients fix (axes times lever: the H-bot's -0.3, 0.3 + 0.3,
+  -0.3; the CoreXY's -0.3, -0.3, 0.3, 0.3); the runs across the bridge (the H-bot's and CoreXY's along the other axis,
+  the dual and rack gantries' Y belts) have none, since their files do not say where along the bridge each lies, so the
+  yaw leaves them at their bridge's speed. By hand on the H-bot at x = 0.37 m the yaw's entry of the belt's mass
+  matrix grows by mu 0.3² 2.6 m = 0.0234 kg m², its coupling to x by 0.0156 and to y by -0.078 kg m
+  (`the_belts_runs_along_the_bridge_ride_its_yaw`); the energy closes (`the_energy_closes_with_the_belts_runs_on_the_yaw`).
+  Not in: the frame's momentum (`effects.base_compliance`) still takes the runs at the axes' speeds without the yaw.
 - The belt's mode (elastic model): the axes, and the frame where it sways, on the belt's stiffness with the pulleys
   held, K = Σ_s EA / l_s c_s c_s^T (l_s the section's unstretched belt at rest, as the crates take it), against their mass matrix; the lowest is `resonance_hz` at a pose, so
   `effects.shaper_follows_pose` sets the shaper to it, and the app shows its shape (scaled to 1 m of tool travel).

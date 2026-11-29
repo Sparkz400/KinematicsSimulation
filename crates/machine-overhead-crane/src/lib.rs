@@ -276,6 +276,8 @@ pub struct Crane {
     floor: Option<f64>,
     /// Coulomb friction coefficient between the standing load and the floor.
     floor_friction: f64,
+    /// crane.hook_block_friction_coefficient: the hook block rubbing along the payload's faces.
+    hook_friction: f64,
     height: f64,
     /// Where the girder's middle is along the trolley's y (the yaw turns about it).
     y_centre: f64,
@@ -284,9 +286,16 @@ pub struct Crane {
     capacity: f64,
     /// effects.hook_block: the sling's length.
     sling: Option<f64>,
-    /// effects.hook_block with the floor: where the payload's point stands since it was set down there and let go, until
-    /// the next pick (`after_step`); the hook block meets its box as it met it on the sling (`faces`).
-    left: Option<V3>,
+    /// effects.hook_block with the floor: the payload was let go and is a free body in the equations (its place P2 = P1 +
+    /// d, the span's coordinates, its weight and the contacts of the floor and the hook block the only forces on it: it
+    /// falls, lands on the floor, stands, the hook block meets its box, `faces`) until the next pick. A pick takes it
+    /// where it is if the sling reaches it (`reach` at most the sling's length: `in_place`), else this one is gone and
+    /// the next load appears under the hook block (`appear`), as the first pick's did.
+    free: bool,
+    in_place: bool,
+    appear: bool,
+    /// The length of the span at the last `after_step` while the payload is a mass in the equations (m).
+    reach: f64,
     /// effects.joint_elasticity.
     elastic_drives: bool,
     /// effects.bridge_skew: the yaw and the second end carriage's drive (the first is `drives[0]`).
@@ -412,6 +421,7 @@ impl Crane {
         let side_b = skew.is_some().then(|| drives[0].clone());
         Ok(Self {
             floor_friction: cfg.non_negative("crane.floor_friction_coefficient")?,
+            hook_friction: cfg.non_negative("crane.hook_block_friction_coefficient")?,
             y_centre: 0.5 * strokes[1],
             rope_mass: if rope_mass_on { mass_per_m } else { 0.0 },
             capacity: cfg.positive("hoist.capacity_m")?,
@@ -428,7 +438,10 @@ impl Crane {
             hook: cfg.positive("crane.hook_mass_kg")?,
             payload: if cfg.bool("effects.payload")? { cfg.non_negative("crane.payload_kg")? } else { 0.0 },
             attached: true,
-            left: None,
+            free: false,
+            in_place: false,
+            appear: false,
+            reach: 0.0,
             picked: false,
             pick_loss: 0.0,
             floor: if cfg.bool("effects.floor_contact")? {
@@ -495,6 +508,29 @@ impl Crane {
     /// The payload's mass while it hangs on the hook.
     fn payload_mass(&self) -> f64 {
         if self.attached { self.payload } else { 0.0 }
+    }
+
+    /// The payload's mass while it is a mass in the equations: on the hook, or let go and free (`free`).
+    fn body_mass(&self) -> f64 {
+        if self.attached || self.free { self.payload } else { 0.0 }
+    }
+
+    /// How far the payload is from the hook block at the end of a step (`after_step`), where the next grip finds it:
+    /// within the sling's length it is picked where it lies (`set_payload_attached`). Taken before the step's landing on
+    /// the floor, a payload let go under a stretched sling (1.0017 m) and set on the floor 0.35 m below the hook block
+    /// in that step counted as out of reach, and the grip made it a new payload under the hook block at the hook
+    /// block's speed: 250 / 2 x 0.0102^2 = 0.013 J booked.
+    fn measure_reach(&mut self, s: &[f64]) {
+        if self.body_mass() > 0.0 {
+            self.reach = self.payload_span(s).map_or(0.0, |(d, _)| norm(d));
+        }
+    }
+
+    /// Where the payload hangs at rest under the hook block when it goes on there (`after_step`): plumb at the sling's
+    /// stretched length, or standing on the floor where that is lower, with the sling slack.
+    fn appear_span(&self, s: &[f64]) -> V3 {
+        let rest = self.sling_rest().unwrap_or(0.0);
+        [0.0, 0.0, self.floor.map_or(-rest, |floor| (-rest).max(floor - s[LOAD + 2]))]
     }
 
     /// The stretch the motor angles count on (`inverse`, `forward`): the empty hook's, whatever hangs on it. So the
@@ -837,11 +873,16 @@ impl Crane {
     /// The floor's Coulomb friction on the standing load that pushes it with `n` and slides at the horizontal speed `v`
     /// (N): mu n tanh(|v| / v_s) against the motion, smoothed over `crane.rolling_smoothing_m_s` like the wheels'.
     fn floor_friction_force(&self, n: f64, v: [f64; 2]) -> [f64; 2] {
+        self.coulomb(self.floor_friction, n, v)
+    }
+
+    /// Coulomb friction mu n tanh(|v| / v_s) against the horizontal speed `v`, as `floor_friction_force` has it.
+    fn coulomb(&self, mu: f64, n: f64, v: [f64; 2]) -> [f64; 2] {
         let speed = v[0].hypot(v[1]);
-        if speed == 0.0 || self.floor_friction == 0.0 {
+        if speed == 0.0 || mu == 0.0 {
             return [0.0; 2];
         }
-        let f = -self.floor_friction * n * (speed / self.rolling_smoothing).tanh() / speed;
+        let f = -mu * n * (speed / self.rolling_smoothing).tanh() / speed;
         [f * v[0], f * v[1]]
     }
 
@@ -930,9 +971,9 @@ impl Machine for Crane {
         let speed = [s[LOAD_SPEED], s[LOAD_SPEED + 1], s[LOAD_SPEED + 2]];
         let hook = if self.sling.is_some() { self.hook } else { self.load_mass() };
         add_point(&mut f, hook, load, speed);
-        if self.sling.is_some() && self.payload_mass() > 0.0 {
-            let (place, v) = self.lower(s);
-            add_point(&mut f, self.payload_mass(), place, v);
+        if self.sling.is_some() && self.body_mass() > 0.0 {
+            let (place, v) = self.body(s);
+            add_point(&mut f, self.body_mass(), place, v);
         }
         if self.rope_mass > 0.0 {
             // The free rope's top end runs off the sheave at the drum's speed along the rope; the wound rope at the sheave.
@@ -1109,8 +1150,21 @@ impl Machine for Crane {
         self.energy_parts(s).iter().sum()
     }
 
+    /// With the hook block and the floor a payload let go stays in the machine as a free body (`free`); a pick takes it
+    /// where it is when the sling reaches it (`in_place`), else this payload is gone and the next appears under the hook
+    /// block (`appear`). Without them it leaves with the grip, as the payload of a pick did.
     fn set_payload_attached(&mut self, attached: bool) {
-        self.picked |= attached != self.attached;
+        if attached == self.attached {
+            return;
+        }
+        self.picked = true;
+        if attached {
+            self.in_place = self.free && self.sling.is_some_and(|ls| self.reach <= ls);
+            self.appear = self.free && !self.in_place;
+            self.free = false;
+        } else {
+            self.free = self.payload > 0.0 && self.sling.is_some() && self.floor.is_some();
+        }
         self.attached = attached;
     }
 
@@ -1150,40 +1204,35 @@ impl Machine for Crane {
             }
         }
         let picked = std::mem::take(&mut self.picked);
-        if picked {
-            // A payload set down standing on the floor stays there, a box the hook block meets (`faces`), until the next
-            // pick; one let go in the air is gone.
-            self.left = None;
-            if let (false, Some(a0), Some(floor)) = (self.attached, self.layout.sling, self.floor) {
-                let p2: V3 = std::array::from_fn(|k| s[LOAD + k] + s[a0 + k]);
-                if self.payload > 0.0 && p2[2] <= floor + FLOOR_ROUNDING {
-                    // On the floor, where the step's end would have stood it.
-                    self.left = Some([p2[0], p2[1], floor]);
-                }
-            }
-        }
+        let in_place = std::mem::take(&mut self.in_place);
+        // The payload carried through the grip where it is (let go: free; picked again where it lies): it keeps its
+        // place and speed when the rope takes the hook block to its new rest.
+        let keep = self.free || in_place;
         if !picked && self.floor.is_none() && self.faces(s).is_empty() {
+            self.measure_reach(s);
             return;
         }
-        let (before, empty) = (self.energy(s), self.payload_mass() == 0.0);
-        if let (true, Some(a0), Some(rest)) = (picked || empty, self.layout.sling, self.sling_rest()) {
+        let (before, empty) = (self.energy(s), self.body_mass() == 0.0);
+        if let (true, Some(a0)) = (empty || (picked && self.attached && !in_place), self.layout.sling) {
             // The payload goes on plumb under the hook block at its speed, the sling at its rest stretch (the sling at
             // rest when it was picked: what the payload's energy was counted at); turning the sling into the rope's line
             // here would lift the payload and spin it at the rope's rate, energy from nowhere. Nothing on it, the sling
             // rests plumb at its length. Neither below the floor: a payload picked there stands on it, the sling slack,
-            // and the empty sling's span follows the floor so that the payload is counted where it stands.
-            let z = self.floor.map_or(-rest, |floor| (-rest).max(floor - s[LOAD + 2]));
-            s[a0..a0 + 6].copy_from_slice(&[0.0, 0.0, z, 0.0, 0.0, 0.0]);
+            // and the empty sling's span follows the floor so that the payload is counted where it stands. A payload let
+            // go is a body of the equations and stays where it is; one picked where it lies likewise (`in_place`).
+            let [x, y, z] = self.appear_span(s);
+            s[a0..a0 + 6].copy_from_slice(&[x, y, z, 0.0, 0.0, 0.0]);
         }
+        self.appear = false;
         let mut standing = false;
         if let Some(floor) = self.floor {
-            let (low, low_v) = self.lower(s);
+            let (low, low_v) = self.body(s);
             // P2 = P1 + d rounds: the sling's payload stands within 1e-12 m of the floor.
             standing = low[2] <= floor + FLOOR_ROUNDING;
             if standing && (low[2] < floor || low_v[2] < 0.0) {
                 // With the sling the payload stands (its span shortens, the sling going slack), not the hook block.
                 let (at, rate, (base, base_v)) = match self.layout.sling {
-                    Some(a0) if self.payload_mass() > 0.0 => (a0 + 2, a0 + 5, (s[LOAD + 2], s[LOAD_SPEED + 2])),
+                    Some(a0) if self.body_mass() > 0.0 => (a0 + 2, a0 + 5, (s[LOAD + 2], s[LOAD_SPEED + 2])),
                     _ => (LOAD + 2, LOAD_SPEED + 2, (0.0, 0.0)),
                 };
                 s[at] = floor - base;
@@ -1192,12 +1241,13 @@ impl Machine for Crane {
                 }
             }
         }
-        // The hook block's box into the payload's within this step, through its top or a side (`faces`; the top first
-        // where both qualify, else the shallowest): plastic, put back on that face (the payload where it is) and the two
-        // at one speed across it: on the top the payload's where it stands on the floor, against the payload set down
-        // the hook block stopped, else their common momentum's. Booked with the pick's loss. Only what came in within
-        // this step: a hook block already deeper (a payload picked under a hook block hanging lower than 0.28 m over it)
-        // is left as it was, which pushing it out would make energy.
+        // The hook block's box into the payload's within this step, through its top, its bottom or a side (`faces`; the
+        // top first where both qualify, else the shallowest): plastic, put back on that face (the payload where it is; a
+        // payload that fell onto the hook block's top is put back up on it, the hook block where it is) and the two at
+        // one speed across it: on the top the payload's where it stands on the floor, else their common momentum's.
+        // Booked with the pick's loss. Only what came in within this step: a hook block already deeper (a payload
+        // picked under a hook block hanging lower than 0.28 m over it) is left as it was, which pushing it out would
+        // make energy.
         let landed = self
             .faces(s)
             .into_iter()
@@ -1205,16 +1255,22 @@ impl Machine for Crane {
             .min_by(|a, b| (a.k != 2).cmp(&(b.k != 2)).then(a.depth.total_cmp(&b.depth)));
         if let Some(f) = landed {
             let k = f.k;
-            s[LOAD + k] += f.sigma * f.depth;
-            match self.layout.sling.filter(|_| self.payload_mass() > 0.0) {
+            match self.layout.sling.filter(|_| self.body_mass() > 0.0) {
                 Some(a0) => {
+                    let from_above = k == 2 && f.sigma < 0.0;
+                    if !from_above {
+                        s[LOAD + k] += f.sigma * f.depth;
+                    }
                     s[a0 + k] -= f.sigma * f.depth;
                     let (v1, v2) = (s[LOAD_SPEED + k], s[LOAD_SPEED + k] + s[a0 + 3 + k]);
-                    let (m1, m2) = (self.hook, self.payload_mass());
-                    let v = if standing && k == 2 { v2 } else { (m1 * v1 + m2 * v2) / (m1 + m2) };
+                    let (m1, m2) = (self.hook, self.body_mass());
+                    let v = if standing && k == 2 && !from_above { v2 } else { (m1 * v1 + m2 * v2) / (m1 + m2) };
                     (s[LOAD_SPEED + k], s[a0 + 3 + k]) = (v, 0.0);
                 }
-                None => s[LOAD_SPEED + k] = 0.0,
+                None => {
+                    s[LOAD + k] += f.sigma * f.depth;
+                    s[LOAD_SPEED + k] = 0.0;
+                }
             }
         }
         if self.floor.is_some() && !self.elastic && self.rope(s).stretch > 1e-9 {
@@ -1242,9 +1298,17 @@ impl Machine for Crane {
                 s[2] -= shift;
             }
             let factor = self.rest_stretch(s[2]);
+            let carried = self.layout.sling.filter(|_| keep && self.body_mass() > 0.0).map(|a0| (a0, self.body(s)));
             self.place_on_rope(s, s[2] * factor, factor);
+            if let Some((a0, (place, speed))) = carried {
+                for k in 0..3 {
+                    s[a0 + k] = place[k] - s[LOAD + k];
+                    s[a0 + 3 + k] = speed[k] - s[LOAD_SPEED + k];
+                }
+            }
         }
         self.pick_loss += (before - self.energy(s)) / dt;
+        self.measure_reach(s);
     }
 
     /// What the gearboxes' hysteresis carries between steps (elastic drives only).
@@ -1267,6 +1331,18 @@ impl Machine for Crane {
     }
     fn set_brake_engaged(&mut self, engaged: bool) {
         self.brake_engaged = engaged;
+    }
+    /// A stop met within the step (`HardStop::substeps`, `RotaryJoint::stop_substeps`).
+    fn substeps_wanted(&self, s: &[f64], _torque: &[f64], dt: f64, _substeps: u32) -> u32 {
+        if self.full {
+            let at = |d: usize| (self.travel(s, d), self.drive(d));
+            return (0..self.layout.drives)
+                .map(at)
+                .map(|((pos, speed), j)| j.stop_substeps(pos, speed, dt))
+                .max()
+                .unwrap_or(1);
+        }
+        (0..3).map(|k| self.drives[k].stop_substeps(s[k], s[RATES + k], dt)).max().unwrap_or(1)
     }
     /// The push acts where the parts that touch are: on the hook's point (with it the payload under it), and with the
     /// hook block on the hook block's and the payload's at the sling's end (`push_on`); its power is the crash row.
@@ -1591,7 +1667,8 @@ impl Machine for Crane {
             };
             out.parts.push(Part::new("payload", Shape::Box { size: PAYLOAD_BOX }, place, [0.2, 0.5, 0.75]));
         }
-        if let Some(place) = self.left {
+        if self.free {
+            let place = self.body(s).0;
             out.parts.push(Part::new("payload-set-down", Shape::Box { size: PAYLOAD_BOX }, place, [0.2, 0.5, 0.75]));
         }
         out.labels.push(Label {

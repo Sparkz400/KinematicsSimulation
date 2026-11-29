@@ -1149,10 +1149,11 @@ impl Tally {
             path_error_rms: (self.path_error[0].1 / self.path_error[0].2.max(1) as f64).sqrt(),
             tracking_error_peak: self.tracking_error[0],
             dwell_error_peak: self.dwell_error[0],
-            path_angle_error_peak: self.path_error[1].0,
+            // + 0.0: a machine without turning axes keeps the peaks' start of -0.0, which printed as "-0.000e0".
+            path_angle_error_peak: self.path_error[1].0 + 0.0,
             path_angle_error_rms: (self.path_error[1].1 / self.path_error[1].2.max(1) as f64).sqrt(),
-            tracking_angle_error_peak: self.tracking_error[1],
-            dwell_angle_error_peak: self.dwell_error[1],
+            tracking_angle_error_peak: self.tracking_error[1] + 0.0,
+            dwell_angle_error_peak: self.dwell_error[1] + 0.0,
             path_error_series: {
                 let start = self.path_series.first().map_or(0.0, |s| s[0]);
                 self.path_series.iter().map(|&[t, place, turn]| [t - start, place, turn]).collect()
@@ -1473,7 +1474,7 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
-pub const RATINGS_BEYOND_DEFAULT: [&str; 88] = [
+pub const RATINGS_BEYOND_DEFAULT: [&str; 92] = [
     // A guide's moment ratings (Mx, My, Mz), which its equivalent load takes where a machine gives the moments.
     "ratings.guide_moment_x_nm",
     "ratings.guide_moment_y_nm",
@@ -1527,8 +1528,14 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 88] = [
     // The factor on a program's programmed feeds, 1 without it (`control::Controller::feed_override`).
     "profile.feed_override",
     "ratings.settling_tolerance_rad",
+    // The tool's error while it moves ("tracking", "tracking-angle"): no shipped config asks a limit for it.
+    "ratings.tracking_tolerance_m",
+    "ratings.tracking_tolerance_rad",
     "ratings.pulley_max_torque_nm",
     "ratings.motor_bearing_load_rating_n",
+    // Where the 3D view finds CAD meshes of the parts (`<id>.glb`), a directory relative to the config file (sim-app).
+    "scene",
+    "scene.meshes_dir",
     "conveyor",
     "conveyor.enabled",
     "conveyor.direction",
@@ -1824,6 +1831,14 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
     // The turn's (an arm's orientation, a turning tool or table), on its own: no metres and radians added.
     if let Some(limit) = rating("settling_tolerance_rad") {
         out.push(at_most("settling-angle", None, load.dwell_angle_error_peak, limit));
+    }
+    // The tool's error while it moves, from where its setpoint was at the same moment, where the config asks a limit
+    // for it: the drives' following error window (p2546) trips a drive at its motor, this judges the tool.
+    if let Some(limit) = rating("tracking_tolerance_m") {
+        out.push(at_most("tracking", None, load.tracking_error_peak, limit));
+    }
+    if let Some(limit) = rating("tracking_tolerance_rad") {
+        out.push(at_most("tracking-angle", None, load.tracking_angle_error_peak, limit));
     }
     // A vacuum gripper (effects.gripper_time): the most the held part asked of the cup against its hold over the
     // safety factor (`gripper`).
@@ -4406,7 +4421,10 @@ pub struct LoopPoint {
 ///
 /// Measured with `effects.gearbox_efficiency` off: at standstill the efficiency's fade with the transmitted power
 /// (`Gearbox::loss_factor`) would act as a large damper on the small-signal torque and hide the loop (a crane hoist read
-/// no gain crossover); the small-signal loop is that of the lossless gearbox.
+/// no gain crossover); the small-signal loop is that of the lossless gearbox. And with the motor encoders unrounded and
+/// without noise (`Controller::unrounded_encoders`), their speed still the difference per cycle: above some 270 Hz the
+/// test swing of a track of linear-motor movers is less than a count, and the rounding read its gain margin as 16.3 to
+/// 32.9 dB, mover by mover as each stood in its count, where the loop has 16.96 to 17.29 dB (its force ripple's +-2 %).
 pub fn velocity_loop_response(
     entry: &MachineEntry,
     cfg: &Config,
@@ -4433,6 +4451,8 @@ fn loop_point(mut sim: Sim, motor: usize, frequency: f64, amplitude: f64) -> Res
     if motor >= sim.control.drives.len() {
         return Err(ConfigError::Invalid("motor".into()));
     }
+    // The settling below starts from the rounded encoder's state and runs out its count's step.
+    sim.control.unrounded_encoders();
     let every = (sim.control.drive_params().velocity_cycle / sim.dt).round() as u64;
     let (omega, t0, period) = (std::f64::consts::TAU * frequency, sim.time(), 1.0 / frequency);
     let whole = |seconds: f64| ((seconds / period).ceil().max(5.0) * period / sim.dt).round() as u64;
@@ -4492,9 +4512,11 @@ fn loop_point(mut sim: Sim, motor: usize, frequency: f64, amplitude: f64) -> Res
 pub struct LoopMargins {
     /// The gain crossover (|L| = 1) with the smallest phase margin; NaN without one.
     pub crossover_hz: f64,
-    /// 180 degrees plus the phase of L at that crossover, the phase unwrapped along the frequency axis and taken
-    /// between -270 and 90 degrees at the first point; NaN without a crossover in the measured band (not measurable,
-    /// not infinite: nothing is known beyond the band). Negative: the loop is unstable.
+    /// The angle between L and -1 at that crossover (180 degrees plus the phase of L, the phase unwrapped along the
+    /// frequency axis and taken between -270 and 90 degrees at the first point, by whole turns to between -180 and 180,
+    /// either sign), the smallest over the crossovers; NaN without a crossover in the measured band (not measurable,
+    /// not infinite: nothing is known beyond the band). Negative where L encircles -1 (`gain_margin_db` negative):
+    /// the loop is unstable.
     pub phase_margin_deg: f64,
     /// By how much the gain may rise before L reaches -1, in dB, at the worst crossing of the negative real axis
     /// where the phase falls through -180 degrees and that a later rising crossing beyond -1 does not undo;
@@ -4569,8 +4591,14 @@ pub fn loop_margins(points: &[LoopPoint]) -> LoopMargins {
     // arm 2 of a five-bar laid flat, +8 degrees at 18 Hz) and turned every phase after it by -360 degrees.
     let shift = phase.first().map_or(0.0, |p| -360.0 * ((p - 90.0) / 360.0).ceil());
     phase.iter_mut().for_each(|p| *p += shift);
+    // At each crossover the angle between L and -1, whichever way round: a resonance that lifts |L| over 1 after the
+    // phase has passed -180 degrees inside the unit circle crosses it again with L away from -1 on the other side (the
+    // linear motor axis's coupling at its damping's low bound: |L| 1.53 at 1482 Hz, the crossings at -233.4 and -333.7
+    // degrees, 53.4 degrees from -1 at the nearer one, read as 180 - 333.7 = -153.7). Whether L encircles -1 is the
+    // count below; it gives the margin its sign.
     for &(i, share) in &crossovers {
-        let margin = 180.0 + phase[i - 1] + (phase[i] - phase[i - 1]) * share;
+        let turned = 180.0 + phase[i - 1] + (phase[i] - phase[i - 1]) * share;
+        let margin = (turned - 360.0 * ((turned - 180.0) / 360.0).ceil()).abs();
         if !(margin >= m.phase_margin_deg) {
             (m.phase_margin_deg, m.crossover_hz) =
                 (margin, points[i - 1].frequency * (points[i].frequency / points[i - 1].frequency).powf(share));
@@ -4581,36 +4609,50 @@ pub fn loop_margins(points: &[LoopPoint]) -> LoopMargins {
     // phase by -90 degrees from there (the small circle of the Nyquist contour around s = 0). Beyond -1 (|L| > 1) a
     // falling crossing is an encirclement of -1 and a later rising one beyond -1 undoes it (Nyquist: the loop is
     // stable when none is left). The gain margin is the worst falling crossing not undone: negative where |L| > 1.
-    let (mut open, mut worst) = (Vec::new(), f64::INFINITY);
-    let samples: Vec<(f64, f64)> = points
+    // A rising crossing beyond -1 with nothing to undo and the falling one beyond -1 that comes next, within 5 % of
+    // its frequency (`PAIRED`), undo each other too: Nyquist's count is the net one (the servo loops' open loops are
+    // stable), and the two are one wiggle of points that turned by half a turn from one to the next where |L| is far
+    // over 1 (the arm's base turn in its gearbox's play at the upper bound rose at 14.28 Hz and fell at 14.32 Hz, at
+    // |L| 65 and 35: -30.8 dB for a loop that runs quiet). Further apart, or with another crossing between them, the
+    // fall counts (a rise left over is no encirclement).
+    const PAIRED: f64 = 1.05;
+    let (mut open, mut ahead, mut worst) = (Vec::new(), None::<f64>, f64::INFINITY);
+    let samples: Vec<(f64, f64, f64)> = points
         .first()
-        .map(|_| (0.0, gain[0]))
+        .map(|p| (p.frequency, 0.0, gain[0]))
         .into_iter()
-        .chain(phase.iter().copied().zip(gain.iter().copied()))
+        .chain(
+            points
+                .iter()
+                .map(|p| p.frequency)
+                .zip(phase.iter().copied().zip(gain.iter().copied()))
+                .map(|(f, (p, g))| (f, p, g)),
+        )
         .collect();
     for w in samples.windows(2) {
-        let ((pa, ga), (pb, gb)) = (w[0], w[1]);
+        let ((_, pa, ga), (fb, pb, gb)) = (w[0], w[1]);
         let at = |level: f64| ga + (gb - ga) * (pa - level) / (pa - pb);
         let mut level = -180.0 + 360.0 * ((pa + 180.0) / 360.0).floor();
         while pb < level && level <= pa {
             let g = at(level);
-            if g > 0.0 {
-                open.push(g)
-            } else {
-                worst = worst.min(-g)
+            if g <= 0.0 {
+                worst = worst.min(-g);
+            } else if !ahead.is_some_and(|rise| fb <= rise * PAIRED) {
+                open.push(g);
             }
+            ahead = None;
             level -= 360.0;
         }
         level += 360.0;
         while pa < level && level <= pb {
-            // shortcut: a rising crossing beyond -1 with nothing to undo (an unstable open loop) is not counted.
-            if at(level) > 0.0 {
-                open.pop();
-            }
+            ahead = (at(level) > 0.0 && open.pop().is_none()).then_some(fb);
             level += 360.0;
         }
     }
     m.gain_margin_db = open.iter().fold(worst, |w, g| w.min(-g)) * 20.0 / std::f64::consts::LN_10;
+    if m.gain_margin_db < 0.0 {
+        m.phase_margin_deg = -m.phase_margin_deg;
+    }
     m
 }
 
@@ -4693,7 +4735,12 @@ pub fn velocity_loop_responses(
     // Each config at its own start pose (`velocity_loop_margins` measures several poses): its modes there.
     let mut own: Vec<Vec<f64>> = Vec::with_capacity(configs.len());
     for cfg in configs {
-        let modes = machine.modes(&cfg.f64s("start.pose")?);
+        // A run without the payload (`margin_payloads`) has the modes of the machine without it.
+        let modes = if cfg.bool("effects.payload").ok() == first.bool("effects.payload").ok() {
+            machine.modes(&cfg.f64s("start.pose")?)
+        } else {
+            (entry.build)(&crate::catalog::resolve(entry, cfg)?)?.modes(&cfg.f64s("start.pose")?)
+        };
         own.push(frequencies.iter().copied().chain(modes.iter().map(|m| m.hz).filter(|f| range.contains(f))).collect());
     }
     let motors = machine.motors().len();
@@ -4784,30 +4831,50 @@ pub fn velocity_loop_responses(
 }
 
 /// The poses the loops are judged at (`velocity_loop_margins`, `backlash_hammering`): the start pose first, then each
-/// other pose the cycle stops at (the targets of `cycle.segment`), once each. The start pose alone without a cycle.
+/// other pose the cycle stops at (the targets of `cycle.segment`), once each; a pose the cycle reaches with the payload
+/// on and with it off is listed once for each (`margin_payloads`). The start pose alone without a cycle.
 pub fn margin_poses(cfg: &Config) -> Result<Vec<Vec<f64>>, ConfigError> {
-    let mut poses = vec![cfg.f64s("start.pose")?];
+    Ok(margin_states(cfg)?.into_iter().map(|(pose, _)| pose).collect())
+}
+
+/// Whether the payload is on at each pose of `margin_poses`: on at the start (the controller starts with it attached),
+/// then as the segment that arrives there has it (`payload` is the gripper's state once the segment has arrived). All on
+/// where the machine has no payload (`effects.payload` off), which changes nothing in it.
+pub fn margin_payloads(cfg: &Config) -> Result<Vec<bool>, ConfigError> {
+    Ok(margin_states(cfg)?.into_iter().map(|(_, payload)| payload).collect())
+}
+
+fn margin_states(cfg: &Config) -> Result<Vec<(Vec<f64>, bool)>, ConfigError> {
+    let mut states = vec![(cfg.f64s("start.pose")?, true)];
+    let has_payload = cfg.bool("effects.payload").unwrap_or(false);
     let number = |v: &toml::Value| v.as_float().or_else(|| v.as_integer().map(|i| i as f64));
     for segment in cfg.array("cycle.segment").into_iter().flatten() {
         let target: Vec<f64> =
             segment.get("target").and_then(|t| t.as_array()).into_iter().flatten().filter_map(number).collect();
-        if target.len() == poses[0].len() && !poses.contains(&target) {
-            poses.push(target);
+        let payload = !has_payload || segment.get("payload").and_then(|p| p.as_bool()).unwrap_or(true);
+        let state = (target, payload);
+        if state.0.len() == states[0].0.len() && !states.contains(&state) {
+            states.push(state);
         }
     }
-    Ok(poses)
+    Ok(states)
 }
 
-/// `cfg` with the machine starting at `pose`.
-fn at_pose(cfg: &Config, pose: &[f64]) -> Result<Config, ConfigError> {
+/// `cfg` with the machine starting at `pose`, with the payload gone (`effects.payload` off: its mass is 0) where it is
+/// not `payload`.
+fn at_pose(cfg: &Config, pose: &[f64], payload: bool) -> Result<Config, ConfigError> {
     let mut at = cfg.clone();
     at.set_text(&format!("start.pose = {pose:?}"))?;
+    if !payload {
+        at.set_text("effects.payload = false")?;
+    }
     Ok(at)
 }
 
 /// The margins of every motor's velocity loop for the config as it is, at each pose of `margin_poses` (the start pose
-/// first), and with each value of `bounds` at its low and at its high bound, one at a time (as `verdict_bands`), at the
-/// start pose: per run its name ("" for the config as it is, "start.pose=[x y ...]" at another pose, "path=value"
+/// first) in the payload state the cycle has there (`margin_payloads`), and with each value of `bounds` at its low and at
+/// its high bound, one at a time (as `verdict_bands`), at the start pose: per run its name ("" for the config as it is,
+/// "start.pose=[x y ...]" at another pose, with " effects.payload=false" where the payload is off there, "path=value"
 /// otherwise) and the margins per motor, from the refined responses of `velocity_loop_responses`. A hammering's `pose`
 /// is the run's.
 pub fn velocity_loop_margins(
@@ -4818,10 +4885,11 @@ pub fn velocity_loop_margins(
     let resolved = &crate::catalog::resolve(entry, cfg)?;
     let (bounds, cfg) = (&followed(cfg, resolved, bounds), resolved);
     let mut runs = vec![(String::new(), cfg.clone())];
-    let poses = margin_poses(cfg)?;
-    for pose in &poses[1..] {
+    let (poses, payloads) = (margin_poses(cfg)?, margin_payloads(cfg)?);
+    for (pose, &payload) in poses.iter().zip(&payloads).skip(1) {
         let text: Vec<String> = pose.iter().map(|x| format!("{x}")).collect();
-        runs.push((format!("start.pose=[{}]", text.join(" ")), at_pose(cfg, pose)?));
+        let off = if payload { "" } else { " effects.payload=false" };
+        runs.push((format!("start.pose=[{}]{off}", text.join(" ")), at_pose(cfg, pose, payload)?));
     }
     for (path, low, high) in bounds {
         for value in [low, high] {
@@ -5019,8 +5087,8 @@ fn after_a_sweep(sim: &mut Sim, motor: usize, amplitude: f64) -> [(f64, usize, f
 /// not the cause). On the measurement's config (`lossless`), at each pose of `margin_poses`: where it hammers at
 /// several, the one with the largest peak of the torque. `None` without the play.
 pub fn backlash_hammering(entry: &MachineEntry, cfg: &Config, motor: usize) -> Result<Option<Hammering>, ConfigError> {
-    let poses = margin_poses(cfg)?;
-    let found = on_all_cores(poses.len(), |k| hammering_at(entry, &at_pose(cfg, &poses[k])?, motor));
+    let (poses, payloads) = (margin_poses(cfg)?, margin_payloads(cfg)?);
+    let found = on_all_cores(poses.len(), |k| hammering_at(entry, &at_pose(cfg, &poses[k], payloads[k])?, motor));
     let mut worst: Option<Hammering> = None;
     for (pose, h) in found.into_iter().enumerate() {
         if let Some(h) = h?
@@ -5337,6 +5405,26 @@ line_module_efficiency = 0.9
         assert!((supply_energy(&cfg, &load) - (102.0 / 0.9 - 36.0)).abs() < 1e-9, "{}", supply_energy(&cfg, &load));
         let off = Config::parse("format_version = 1\n[effects]\ndc_link = false\n").unwrap();
         assert!((supply_energy(&off, &load) - 60.0).abs() < 1e-12);
+    }
+
+    /// The tool's error while it moves is judged only where the config asks a limit for it, in m and in rad each on
+    /// its own: no row without the keys, and with them a row each that passes up to its limit.
+    #[test]
+    fn tracking_is_judged_where_a_limit_is_set() {
+        let load = CycleLoad { tracking_error_peak: 2e-4, tracking_angle_error_peak: 3e-3, ..CycleLoad::default() };
+        let base = "format_version = 1\n[effects]\ndc_link = false\npart_heating = false\nthermal_feedback = false\n";
+        let checks = |text: &str| -> Vec<(&'static str, bool)> {
+            let cfg = Config::parse(text).unwrap();
+            verdicts(&cfg, &load)
+                .unwrap()
+                .into_iter()
+                .filter(|v| v.check.starts_with("tracking"))
+                .map(|v| (v.check, v.ok))
+                .collect()
+        };
+        assert!(checks(base).is_empty());
+        let set = format!("{base}[ratings]\ntracking_tolerance_m = 1e-4\ntracking_tolerance_rad = 5e-3\n");
+        assert_eq!(checks(&set), [("tracking", false), ("tracking-angle", true)]);
     }
 
     /// The refinement finds a sharp resonance that the 60 points of the loop measurement miss. Two masses on a spring,
@@ -5926,6 +6014,73 @@ line_module_efficiency = 0.9
             (std::f64::consts::TAU * 9.7 / w * zg / pg, -std::f64::consts::FRAC_PI_2 + zp - pp - w * 1e-3)
         }));
         assert!((m.phase_margin_deg - 58.1).abs() < 0.5 && (m.crossover_hz / 94.3 - 1.0).abs() < 0.02, "{m:?}");
+    }
+
+    /// Points of L from (frequency, |L|, phase in degrees).
+    fn points_of(rows: &[(f64, f64, f64)]) -> Vec<LoopPoint> {
+        rows.iter()
+            .map(|&(f, gain, deg)| {
+                let (re, im) = (gain * deg.to_radians().cos(), gain * deg.to_radians().sin());
+                LoopPoint { frequency: f, re, im, sensitivity: 1.0 / (1.0 + re).hypot(im), plant: [0.0; 2] }
+            })
+            .collect()
+    }
+
+    /// A loop of |L| = 100 Hz / f, phase -135 - 90 log10(f / 100 Hz) degrees (the crossover at 100 Hz with 45 degrees,
+    /// through -180 degrees at 316 Hz with |L| 0.316, 10.0 dB), and a resonance at 1500 Hz that lifts |L| to 1.67 and
+    /// turns the phase by -180 degrees over it: |L| over 1 between phases -260 and -400, never through -180 or -540
+    /// degrees there, so L does not encircle -1 and the loop is stable with 45 degrees, its crossovers on the resonance
+    /// 80 and 140 degrees from -1. Read as 180 plus the phase it was -220 degrees, unstable (the linear motor axis's
+    /// coupling at its damping's low bound read -153.7 so).
+    #[test]
+    fn a_resonance_beyond_the_phase_crossing_inside_the_unit_circle_keeps_the_loop_stable() {
+        let rows: Vec<(f64, f64, f64)> = log_spaced(10.0, 2000.0, 400)
+            .into_iter()
+            .map(|f| {
+                let lift = 1.0 + 24.0 * (-((f - 1500.0) / 60.0).powi(2)).exp();
+                let turn = -90.0 * (((f - 1500.0) / 40.0).tanh() + 1.0);
+                (f, 100.0 / f * lift, -135.0 - 90.0 * (f / 100.0).log10() + turn)
+            })
+            .collect();
+        let m = loop_margins(&points_of(&rows));
+        assert!(
+            m.stable() && (m.phase_margin_deg - 45.0).abs() < 0.1 && (m.crossover_hz / 100.0 - 1.0).abs() < 1e-3,
+            "{m:?}"
+        );
+        assert!((m.gain_margin_db - 10.0).abs() < 0.05, "{m:?}");
+    }
+
+    /// The Nyquist count is the net one: a rising crossing of the negative real axis beyond -1 that comes before the
+    /// falling one it pairs with undoes it as well (no encirclement), as the base turn of the six-axis arm in its
+    /// gearbox's play read it, the phase of points at |L| 30 to 65 turning by half a turn from one to the next (a rise
+    /// at 14.28 Hz, a fall at 14.32 Hz). Here at |L| 30 the phase rises from 80 through 180 degrees and falls back, then
+    /// comes down to the crossover at 100 Hz with 45 degrees and stays: stable, no crossing left, an infinite gain
+    /// margin. Counted in their order the fall was an encirclement: -29.5 dB and unstable.
+    #[test]
+    fn a_rise_beyond_minus_one_before_its_fall_undoes_it() {
+        let mut rows = vec![(10.0, 30.0, 80.0), (10.4, 30.0, 200.0), (10.6, 30.0, 150.0), (11.5, 30.0, 80.0)];
+        rows.extend([(12.0, 30.0, 0.0), (12.5, 30.0, -90.0)]);
+        rows.extend(log_spaced(13.0, 2000.0, 100).into_iter().map(|f| (f, 100.0 / f, -135.0)));
+        let m = loop_margins(&points_of(&rows));
+        assert!(m.stable() && m.gain_margin_db.is_infinite() && (m.phase_margin_deg - 45.0).abs() < 0.1, "{m:?}");
+    }
+
+    /// The pairing is of neighbours only: a rise beyond -1 at 10 Hz (the phase from 80 to 200 degrees at |L| 30, held
+    /// there) does not undo a fall beyond -1 at 300 Hz (from 200 to 150 degrees at |L| 2, held to the crossover at
+    /// 1000 Hz): that one encircles -1, the loop is unstable, -6.02 dB, the crossover 30 degrees past -1.
+    #[test]
+    fn a_rise_beyond_minus_one_does_not_undo_a_fall_far_above_it() {
+        let mut rows = vec![(10.0, 30.0, 80.0), (10.4, 30.0, 200.0)];
+        rows.extend(log_spaced(11.0, 3000.0, 200).into_iter().map(|f| {
+            // |L| 2 up to 300 Hz, then falling to 1 at 1000 Hz.
+            let gain = 2.0 * (300.0 / f.max(300.0)).powf(0.5f64.ln() / 0.3f64.ln());
+            (f, gain, if f < 300.0 { 200.0 } else { 150.0 })
+        }));
+        let m = loop_margins(&points_of(&rows));
+        assert!(
+            !m.stable() && (m.gain_margin_db + 6.02).abs() < 0.1 && (m.phase_margin_deg + 30.0).abs() < 0.1,
+            "{m:?}"
+        );
     }
 
     /// With the belt's wrap known (effects.belt_wrap) the teeth in mesh are wrap r / p in place of

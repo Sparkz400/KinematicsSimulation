@@ -630,7 +630,7 @@ const SENSITIVITY_KEYS: [&str; 6] = [
 ];
 const OPTIMISED_KEYS: [&str; 3] = ["ui-analysis-setting", "ui-analysis-before", "ui-analysis-after"];
 /// Every check a cycle can be judged by (`verdicts`); each has a label "check-<name>".
-const CHECKS: [&str; 54] = [
+const CHECKS: [&str; 56] = [
     "motor-peak",
     "motor-thermal",
     "stepper-synchronism",
@@ -644,6 +644,8 @@ const CHECKS: [&str; 54] = [
     "braking-resistor-peak",
     "settling",
     "settling-angle",
+    "tracking",
+    "tracking-angle",
     "belt-tension",
     "belt-least-tension",
     "gearbox-input-speed",
@@ -2047,6 +2049,17 @@ impl Model {
 
     pub fn running(&self, kind: Analysis) -> bool {
         self.analysis_jobs.iter().any(|job| job.0 == kind)
+    }
+
+    /// Any background job is still under way: its answer comes with `poll`, which the window must go on calling, so
+    /// it does not idle meanwhile (`update_mode` in main.rs).
+    pub fn working(&self) -> bool {
+        self.exporting()
+            || self.recording_runs()
+            || self.report_running()
+            || self.tuning_running()
+            || self.analysis_running()
+            || self.loop_response.running()
     }
 
     /// The progress (runs done and planned so far, the plan grows as the job goes) and the cancel switch of a

@@ -291,6 +291,9 @@ struct Span {
     c: Vec<f64>,
     /// Its belt's speed over ground along x, y, z per unit speed of each coordinate.
     velocity: Option<[Vec<f64>; 3]>,
+    /// With a yawing gantry: where it lies across the bridge, l = l0 + b . q (`machine.span` yaw_lever_m, _axes): the
+    /// yaw rate adds l along the bridge's axis to its speed over ground (`span_rows`).
+    lever: Option<(f64, Vec<f64>)>,
 }
 
 /// What a motor drives without a belt: an axis, through its gearbox in the axis's unit (see the module comment).
@@ -1134,6 +1137,7 @@ impl ConfigMachine {
                 length: s.length,
                 c: pad(&s.axes),
                 velocity: s.velocity.as_ref().map(|v| [pad(&v[0]), pad(&v[1]), pad(&v[2])]),
+                lever: s.yaw_lever.as_ref().map(|(l, b)| (*l, pad(b))),
             })
             .collect();
         // The belt run by run (`runs_mass`): every span with its speed over ground, and the spans the whole belt.
@@ -2099,7 +2103,7 @@ impl ConfigMachine {
             return (block, column, total);
         }
         for s in &self.spans {
-            let Some(v) = &s.velocity else { continue };
+            let Some(v) = self.span_rows(s, q) else { continue };
             let weight = self.run_mass * (s.length + dot(&s.c, q));
             total += weight;
             for i in 0..n {
@@ -2122,7 +2126,7 @@ impl ConfigMachine {
 
     /// The forces the runs' speeds ask for in Lagrange's equations of `runs_mass` (whose lengths change, dL_s/dt = c_s . v):
     /// on the coordinates -mu sum_s [(c_s . v) V_s' y_s - 1/2 c_s |y_s|^2], on the sway -mu sum_s (c_s . v) e . y_s.
-    fn runs_speed(&self, v: &[f64], e: [f64; 3], du: f64) -> (Vec<f64>, f64) {
+    fn runs_speed(&self, q: &[f64], v: &[f64], e: [f64; 3], du: f64) -> (Vec<f64>, f64) {
         let n = self.n();
         let (mut force, mut on_frame) = (vec![0.0; n], 0.0);
         if self.run_mass == 0.0 {
@@ -2130,15 +2134,41 @@ impl ConfigMachine {
         }
         let mu = self.run_mass;
         for s in &self.spans {
-            let Some(rows) = &s.velocity else { continue };
+            let Some(rows) = self.span_rows(s, q) else { continue };
             let y: [f64; 3] = std::array::from_fn(|k| dot(&rows[k], v) + e[k] * du);
             let (grows, squared) = (dot(&s.c, v), y.iter().map(|y| y * y).sum::<f64>());
             for (i, f) in force.iter_mut().enumerate() {
                 *f -= mu * (grows * (0..3).map(|k| rows[k][i] * y[k]).sum::<f64>() - 0.5 * s.c[i] * squared);
             }
             on_frame -= mu * grows * (0..3).map(|k| e[k] * y[k]).sum::<f64>();
+            // The lever's own change with the coordinates (b), the rows' d/dt and d/dq in Lagrange's equations: with
+            // V = V0 + l d e_yaw^T, dV/dt = (b . v) d e_yaw^T, so on the yaw's row -mu L (b . v) d . y and on every
+            // row -mu L [(V_i . d) (b . v) v_yaw - (d . y) b_i v_yaw], on the sway -mu L (b . v) (e . d) v_yaw.
+            if let (Some(g), Some((_, b))) = (&self.gantry, &s.lever) {
+                let (d, weight, rate) = (self.dirs[g.axis], s.length + dot(&s.c, q), dot(b, v));
+                let along: f64 = (0..3).map(|k| d[k] * y[k]).sum();
+                let with_e: f64 = (0..3).map(|k| d[k] * e[k]).sum();
+                for (i, f) in force.iter_mut().enumerate() {
+                    let column: f64 = (0..3).map(|k| rows[k][i] * d[k]).sum();
+                    let yaw_row = if i == g.coord { rate * along } else { 0.0 };
+                    *f -= mu * weight * (yaw_row + column * rate * v[g.coord] - along * b[i] * v[g.coord]);
+                }
+                on_frame -= mu * weight * rate * with_e * v[g.coord];
+            }
         }
         (force, on_frame)
+    }
+
+    /// A span's belt speed over ground per unit speed of each coordinate at q, its rows (`Span::velocity`) with the yaw's
+    /// column where the span lies across a yawing bridge: its lever l (`Span::lever`) along the bridge's axis. `None`
+    /// where the file gives the span no speeds.
+    fn span_rows<'a>(&self, s: &'a Span, q: &[f64]) -> Option<std::borrow::Cow<'a, [Vec<f64>; 3]>> {
+        let rows = s.velocity.as_ref()?;
+        let (Some(g), Some((l0, b))) = (&self.gantry, &s.lever) else { return Some(std::borrow::Cow::Borrowed(rows)) };
+        let (lever, d) = (l0 + dot(b, q), self.dirs[g.axis]);
+        let mut own = rows.clone();
+        (0..3).for_each(|k| own[k][g.coord] += lever * d[k]);
+        Some(std::borrow::Cow::Owned(own))
     }
 
     /// The elastic model's mass matrix over its coordinates that carry mass: the axes (on the frame), then the frame's
@@ -2227,7 +2257,7 @@ impl ConfigMachine {
         let (chain, chain_on_frame) = self.chain_inertia(vq, du);
         let process = self.process_force();
         let on_q = self.on_coordinates(q, &process);
-        let (runs, runs_on_frame) = self.runs_speed(vq, self.sway_direction(), du);
+        let (runs, runs_on_frame) = self.runs_speed(q, vq, self.sway_direction(), du);
         for i in 0..n {
             force[i] += chain[i] + on_q[i] + runs[i];
         }
@@ -2355,7 +2385,7 @@ impl ConfigMachine {
             self.chain_inertia(v, 0.0),
             self.on_coordinates(q, &self.process_force()),
         );
-        let (inertial, yaw, runs) = (self.inertial(q, v), self.yaw_force(q, v), self.runs_speed(v, [0.0; 3], 0.0).0);
+        let (inertial, yaw, runs) = (self.inertial(q, v), self.yaw_force(q, v), self.runs_speed(q, v, [0.0; 3], 0.0).0);
         let base: Vec<f64> = (0..n)
             .map(|i| {
                 let mesh: f64 = (0..m)
@@ -2742,7 +2772,7 @@ impl ConfigMachine {
             (acc, moved)
         };
         let (drive_mass, (chain, _)) = (self.drive_mass(), self.chain_inertia(vq, self.sway(s).1));
-        let (inertial, runs) = (self.inertial(q, vq), self.runs_speed(vq, self.sway_direction(), self.sway(s).1).0);
+        let (inertial, runs) = (self.inertial(q, vq), self.runs_speed(q, vq, self.sway_direction(), self.sway(s).1).0);
         let inertia: Vec<f64> =
             (0..n).map(|i| moved[i] + dot(&drive_mass[i], &acc) - chain[i] - inertial[i] - runs[i]).collect();
         let gravity: Vec<f64> = self.gravity(q).iter().map(|g| -g).collect();
@@ -3861,7 +3891,7 @@ impl Machine for ConfigMachine {
         let mass = self.rigid_mass(&q);
         let (gravity, inertial) = (self.gravity(&q), self.inertial(&q, &dq));
         // The rigid model's speed terms as `rigid_solve` has them: the belt's runs and the growing chains.
-        let (runs, chain) = (self.runs_speed(&dq, [0.0; 3], 0.0).0, self.chain_inertia(&dq, 0.0).0);
+        let (runs, chain) = (self.runs_speed(&q, &dq, [0.0; 3], 0.0).0, self.chain_inertia(&dq, 0.0).0);
         let forces: Vec<f64> =
             (0..self.n()).map(|i| dot(&mass[i], &ddq) - gravity[i] - inertial[i] - runs[i] - chain[i]).collect();
         out.copy_from_slice(&self.to_motors(&forces));
@@ -4072,6 +4102,11 @@ impl Machine for ConfigMachine {
     }
     fn set_brake_engaged(&mut self, engaged: bool) {
         self.brake_engaged = engaged;
+    }
+    /// A stop met within the step (`HardStop::substeps`, `RotaryJoint::stop_substeps`).
+    fn substeps_wanted(&self, s: &[f64], _torque: &[f64], dt: f64, _substeps: u32) -> u32 {
+        let at = if self.elastic { self.vel() } else { self.n() };
+        (0..self.nt()).map(|i| self.stops.substeps(s[i], s[at + i], self.stroke[i], dt)).max().unwrap_or(1)
     }
 
     fn memory(&self) -> Vec<f64> {
@@ -4536,3 +4571,7 @@ impl Machine for ConfigMachine {
 #[cfg(test)]
 #[path = "wheel_sense_tests.rs"]
 mod wheel_sense_tests;
+
+#[cfg(test)]
+#[path = "yaw_run_tests.rs"]
+mod yaw_run_tests;

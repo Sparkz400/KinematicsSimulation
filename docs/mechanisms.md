@@ -245,8 +245,8 @@ F_y / 4 ± M_z / (2 l) across it, its load the sum of both magnitudes (the catal
 `axis.j1.guide_load` is the most loaded block's load times four, so that the guide verdicts, which share a load equally
 among a set of four and rate the set as one (`parts.axis = "<block>x4"`), judge that block: `guide-load` against
 `ratings.guide_max_load_n`, `guide-life` from `ratings.guide_dynamic_load_rating_n` and the track's speed. The moments
-decide the size: on the default cycle the most loaded block carries 895 N at its peak against the 320 N a quarter of
-the weight gives. Shipped: four HIWIN HGH20CA (catalogue), 3580 N against 73360 N, a life of 1.4 million hours.
+decide the size: on the default cycle the most loaded block carries 896 N at its peak against the 320 N a quarter of
+the weight gives. Shipped: four HIWIN HGH20CA (catalogue), 3584 N against 73360 N, a life of 1.6 million hours.
 
 Redundancy: seven joints for a tool pose of six. In tool space (`config/arm-on-track-tool.toml`) the track's position
 is an axis of its own, `"j1"` ahead of the pose's in `kinematics.tool_axes`: seven axes, the track given and the arm's
@@ -836,8 +836,8 @@ The press's cam changes speed by 4-5-6-7 laws: a 3-4-5 into the slow zone asks 6
 of jerk at its ends (Δv 1.468, Δm 0.5 rad, c −0.067 rad), at π rad/s of master 2090 rad/s³, more than the crank's
 2000; the 4-5-6-7 has no jerk of its own there. The four machines' speed loops have Tn 0.01 s (the knife's Kp 0.25):
 the integrator takes up the friction at the end of a move three times as fast as with 0.03 s, and the dwell errors fall
-to 0.13 mrad (crank), 0.16 mrad (knife), 0.14 mm (saw) and 0.23 mrad (disc), with at least 35.8° and 8 dB of margin in
-every run across the bounds (`sim-cli margins <id> --bands`); the settling tolerances are 0.3 mrad, 0.3 mrad, 0.25 mm and
+to 0.13 mrad (crank), 0.06 mrad (knife), 0.03 mm (saw) and 0.02 mrad (disc) (the knife, saw and disc with the friction
+feedforward their configs ship with), with at least 36.5° and 10.0 dB of margin in every run across the bounds (`sim-cli margins <id> --bands`); the settling tolerances are 0.3 mrad, 0.3 mrad, 0.25 mm and
 0.5 mrad. Retuned on 15 November so that the margins hold with friction off too (the sweep `across_the_bounds`): the
 knife's Kp 0.18 (at the softest gearbox damping of its bounds 0.25 left 29.7°; now at least 37.8° and 9.9 dB; its
 cycle's following error 8.86 → 12.1 mrad, the cam's 4.72 → 5.70 mrad, settling 0.042 → 0.072 mrad), the saw's Tn
@@ -910,13 +910,13 @@ at 2 m/s (the draw), which the loop takes out. The tension setpoint tapers over 
 keeps the web between 30 and 250 N at every radius. A category 1 stop brakes each motor on its own OFF3 ramp: in
 the middle of the roll, where the radii are equal, the web keeps its tension; near either end the two surfaces slow in
 the ratio of their radii (1.35 against 0.40 m/s² on the full roll and the core), the dancer runs into its stop after
-0.46 s and the web is stretched beyond 1200 N. Category 0 lets the holding brakes take the rolls within some 50 ms and the
+0.47 s and the web is stretched beyond 1100 N. Category 0 lets the holding brakes take the rolls within some 50 ms and the
 web goes slack. On a winder only a stop along the line keeps the web; after a category 1 stop the holding brakes keep
 the tension the dancer holds.
 
 **Speed loops.** The rewind on its core has a tenth of the full unwind's inertia at the motor, so each has its own gain
-(1.2 and 3.0 N m s/rad, Tn 30 ms): `sim-cli margins winder` gives 73.6° and 20.5 dB on the unwind, 58.8° and 9.56 dB on
-the rewind (52.0° and 9.19 dB without friction), at least 54.9° and 8.91 dB across the bounds (`--bands`).
+(1.2 and 3.0 N m s/rad, Tn 30 ms): `sim-cli margins winder` gives 68.9° and 20.45 dB on the unwind, 57.5° and 9.50 dB on
+the rewind (51.6° and 9.18 dB without friction), at least 53.6° and 8.85 dB across the bounds (`--bands`).
 
 ```text
 sim-cli verdicts winder
@@ -1032,7 +1032,7 @@ hoist, S210 drives), its wheel or drum the lever: 30:1 on 80 mm wheels, 25:1 on 
   converges on the default cycle, 0.019 K; with `effects.hook_block` the sway one pass leaves carries into the next and
   the verdict `thermal-cycle-repeat` names it). A workshop crane's real cycle over the runway takes a minute: a segment's target of [8.0, 4.0, 1.0].
 - **The drives' velocity loops** are tuned as stiff as the other machines' (bridge and trolley some 60 Hz, 2.0 and 0.24
-  N m s/rad). The hoist's is measured at rest under the 265 kg (`sim-cli margins`) with the gearbox's efficiency effect off: with it on, the 92 % gearbox's efficiency, faded in below 0.5 W, is a damper of 2601² ln(1 / 0.92) / 0.5 W = 1.1e6 N s/m at the rope, 4.5 N m s/rad at the motor, which the test torque does not break away from, and the loop shows no gain crossover. Without the gear's losses, with a tenth of the hoist's own rated torque (0.66 N m) as the test torque, it crosses over at 50.4 Hz with 73.7° and 21.0 dB (at 0.32 N m, a tenth of the shared drive's rating: 48.5 Hz, 83.1°, 21.3 dB, where the motor's friction damps the smaller signal more).
+  N m s/rad). The hoist's is measured at rest under the 265 kg (`sim-cli margins`) with the gearbox's efficiency effect off: with it on, the 92 % gearbox's efficiency, faded in below 0.5 W, is a damper of 2601² ln(1 / 0.92) / 0.5 W = 1.1e6 N s/m at the rope, 4.5 N m s/rad at the motor, which the test torque does not break away from, and the loop shows no gain crossover. Without the gear's losses, with a tenth of the hoist's own rated torque (0.66 N m) as the test torque, it crosses over at 50.5 Hz with 77.6° and 20.95 dB (at 0.32 N m, a tenth of the shared drive's rating: 48.5 Hz, 83.1°, 21.3 dB, where the motor's friction damps the smaller signal more).
 - **Verdicts of its own:** `rope-max-tension` (the highest tension against `rope.breaking_load_n` / `safety_factor`,
   4444 N), `rope-min-tension` (any fall below `rope.min_tension_n`, 50 N, fails: no slack rope), `residual-sway` (the
   load's sway amplitude √(d² + (d' / ω)²) at every dwell, d its horizontal offset from under the sheave, against

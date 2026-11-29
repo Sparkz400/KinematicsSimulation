@@ -1866,6 +1866,35 @@
                 },
                 "description": "As velocity_x, along z. Keys: ids of machine.axis nodes.",
                 "type": "object"
+              },
+              "yaw_lever_axes": {
+                "additionalProperties": {
+                  "oneOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "description": "Dotted path of a number in the file.",
+                      "pattern": "^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+$",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "description": "How much its lever grows per metre of each axis (a run that ends on the head moving across the bridge); with yaw_lever_m. Default 0. Keys: ids of machine.axis nodes.",
+                "type": "object"
+              },
+              "yaw_lever_m": {
+                "description": "With effects.gantry_yaw and machine.gantry: where the span lies across the yawing bridge from its centre, m, so that the yaw moves its belt along the bridge's axis by that times the yaw angle (as a body's lever): its speed over ground gets the lever times the yaw rate along that axis, and the belt's kinetic energy the yaw with it. Default 0 (a span the yaw does not move, or whose lever is not known).",
+                "oneOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "description": "Dotted path of a number in the file.",
+                    "pattern": "^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+$",
+                    "type": "string"
+                  }
+                ]
               }
             },
             "required": [

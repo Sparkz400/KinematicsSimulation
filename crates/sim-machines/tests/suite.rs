@@ -31,6 +31,61 @@ fn every_machine_describes_a_scene() {
     }
 }
 
+/// Each signal id names one signal (a CSV column, an FMU variable, a plot): every machine's, as the simulation lists
+/// them, on its default config, its suite configs and the default with every effect on that builds (and links bending
+/// in all their directions where they can). Nothing checked it before, and the default configs alone do not show it:
+/// the six-axis arm's two-way bends in and across their joints' planes each named their static part
+/// `link.<n>.bend_static`.
+#[test]
+fn every_machines_signal_ids_are_unique() {
+    // A machine to a thread: building each effect in turn takes half a minute over all of them.
+    let twice: Vec<String> = std::thread::scope(|scope| {
+        let workers: Vec<_> = MACHINES.iter().map(|entry| scope.spawn(move || twice_in(entry))).collect();
+        workers.into_iter().flat_map(|w| w.join().unwrap()).collect()
+    });
+    assert!(twice.is_empty(), "{twice:#?}");
+}
+
+/// The signal ids `every_machines_signal_ids_are_unique` finds twice on one machine's configs.
+fn twice_in(entry: &sim_core::MachineEntry) -> Vec<String> {
+    use sim_components::Sim;
+    let mut twice = Vec::new();
+    let mut configs = vec![entry.config()];
+    configs.extend((entry.suite_configs)());
+    // Effects on one by one, each kept where the machine still builds with it (some exclude others, some ask for
+    // values the default leaves out).
+    let mut all = entry.config();
+    if all.get("link_bending.directions").is_ok() {
+        all.set_text(r#"link_bending.directions = ["in_plane", "out_of_plane", "torsion"]"#).unwrap();
+    }
+    let builds =
+        |cfg: &sim_core::Config| sim_components::catalog::resolve(entry, cfg).and_then(|r| (entry.build)(&r)).is_ok();
+    let effects: Vec<String> = all
+        .get("effects")
+        .ok()
+        .and_then(|e| e.as_table())
+        .into_iter()
+        .flatten()
+        .filter(|(_, v)| v.is_bool())
+        .map(|(k, _)| k.clone())
+        .collect();
+    for key in effects {
+        let mut more = all.clone();
+        more.set_text(&format!("effects.{key} = true")).unwrap();
+        if builds(&more) {
+            all = more;
+        }
+    }
+    configs.push(all);
+    for (k, cfg) in configs.iter().enumerate() {
+        let Ok(sim) = Sim::new(entry, cfg) else { continue };
+        let mut ids: Vec<String> = sim.signal_infos().into_iter().map(|s| s.id).collect();
+        ids.sort_unstable();
+        twice.extend(ids.windows(2).filter(|w| w[0] == w[1]).map(|w| format!("{} config {k}: {}", entry.id, w[0])));
+    }
+    twice
+}
+
 #[test]
 fn ids_are_unique_and_findable() {
     for entry in MACHINES {

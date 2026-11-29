@@ -972,12 +972,16 @@ axes = { x = 1 }
 velocity_x = { x = 1 }
 velocity_y = { y = 1 }
 
+# Where the runs along the bridge's axis (y) lie across the bridge, m from its centre (yaw_lever_m, with
+# effects.gantry_yaw): at its ends, 0.3 m either side, where the sections' yaw coefficients of [[machine.gantry]] say
+# (axes y times the lever: -0.3 for a1, a2, 0.3 for b1, b2). The runs along x have no lever given (0).
 [[machine.span]]
 id = "a_2"
 section = "a1"
 length_m = 0.15
 axes = { y = 1 }
 velocity_y = { x = 1, y = 1 }
+yaw_lever_m = -0.3
 
 [[machine.span]]
 id = "a_3"
@@ -997,6 +1001,7 @@ section = "a2"
 length_m = 0.55
 axes = { y = -1 }
 velocity_y = { x = 1, y = 1 }
+yaw_lever_m = 0.3
 
 [[machine.span]]
 id = "a_6"
@@ -1020,6 +1025,7 @@ section = "b1"
 length_m = 0.55
 axes = { y = -1 }
 velocity_y = { x = -1, y = 1 }
+yaw_lever_m = -0.3
 
 [[machine.span]]
 id = "b_3"
@@ -1039,6 +1045,7 @@ section = "b2"
 length_m = 0.45
 axes = { y = 1 }
 velocity_y = { x = -1, y = 1 }
+yaw_lever_m = 0.3
 
 [[machine.span]]
 id = "b_6"

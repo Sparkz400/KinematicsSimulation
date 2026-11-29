@@ -767,9 +767,10 @@ fn the_hook_block_meets_the_payloads_sides() {
 }
 
 /// A hook block resting on the payload's top stays there once the payload is let go (effects.hook_block, with the
-/// floor): the payload set down stays where it stands, a box the hook block meets (`left`), drawn as such and not as
-/// a part that rides with the load. Over 1 s the hook block stays 0.28 m over its point (it dropped through before);
-/// the next pick takes the box away.
+/// floor): the payload set down is a free body in the equations (its span's coordinates) and stands on the floor where
+/// it stands, a box the hook block meets (`faces`), drawn as such and not as a part that rides with the load. Over 1 s
+/// the hook block stays 0.28 m over its point (it dropped through before); the next pick, the hook block within the
+/// sling's reach, takes it where it lies: on again as the part that rides with the load.
 #[test]
 fn a_hook_block_on_the_payload_stays_on_it_when_the_payload_is_let_go() {
     let mut m = crane(&lossless(&[
@@ -795,14 +796,18 @@ fn a_hook_block_on_the_payload_stays_on_it_when_the_payload_is_let_go() {
     assert!((s[LOAD + 2] - p2[2] - 0.28).abs() < 1e-12);
     m.set_payload_attached(false);
     run(&mut m, &mut s, 1.0);
-    assert!(m.left.is_some_and(|c| (0..3).all(|k| (c[k] - p2[k]).abs() < 1e-9)), "{:?}", m.left);
+    let stood = m.body(&s).0;
+    assert!(m.free && (0..3).all(|k| (stood[k] - p2[k]).abs() < 1e-9), "{:?} against {p2:?}", stood);
     assert!((s[LOAD + 2] - p2[2] - 0.28).abs() < 1e-9, "the hook block at {} over the floor", s[LOAD + 2] - floor);
     let mut scene = Scene::default();
     m.scene(&s, &mut scene);
     assert!(scene.parts.iter().any(|p| p.id == "payload-set-down") && !scene.parts.iter().any(|p| p.id == "payload"));
     m.set_payload_attached(true);
     m.after_step(&mut s, DT);
-    assert!(m.left.is_none());
+    let lifted = m.body(&s).0;
+    assert!(!m.free && (0..3).all(|k| (lifted[k] - stood[k]).abs() < 1e-9), "{lifted:?} against {stood:?}");
+    m.scene(&s, &mut scene);
+    assert!(scene.parts.iter().any(|p| p.id == "payload") && !scene.parts.iter().any(|p| p.id == "payload-set-down"));
 }
 
 /// A hook block already deeper than the payload's top at a pick (0.2 m over the floor, the payload's top 0.4 m) is
@@ -1145,4 +1150,263 @@ fn the_bridge_s_skew_is_among_the_modes() {
     // Beside the swing, the bounce on the hoist's gearbox and the rope (two), the bridge's and the trolley's.
     assert!(modes.len() == 7 && near(&modes, low) < 1e-9, "{modes:?} against {low} Hz");
     assert!(low < held && low > 0.995 * held, "{low} Hz against {held} Hz");
+}
+
+/// A pick at the moment of the grip (`Sim::step`) with the hook block hanging inside the payload is refused as the cycle's
+/// segment is at load (`Machine::refuses_pick`): at the floor 2.7 m the hook block at 2.85 m hangs 0.15 m over the payload's
+/// point, less than the boxes' half heights (0.28 m), the payload is not taken (the grip's step books no payload energy,
+/// the reason kept); with the floor at 2.5 m, 0.35 m over it, the same grip takes it where it lies on the floor, and
+/// books nothing either: the sling slack, the payload still. (It booked 0.013 J while the payload's reach was taken
+/// before the let-go step set it on the floor: at 1.0017 m, beyond the sling's 1 m, so the grip made it a new payload
+/// moving with the hook block, 250 / 2 x 0.0102^2 = 0.0130 J, `Crane::measure_reach`.) The cycle here has no pick
+/// segment, so that the config loads: the grip is set on the controller by hand after the payload is let go. Letting it
+/// go books the sling's elastic energy, -(m_p g)^2 l_s / (2 EA) = -(250 x 9.80665)^2 x 1 m / (2 x 1.44e6 N) = -2.0870 J
+/// (the payload stays in the machine as a free body; it took its whole energy along before), so the grip's step is
+/// counted on its own.
+#[test]
+fn a_pick_commanded_with_the_hook_block_inside_the_payload_is_refused_at_the_grip() {
+    let grip = |floor: f64| {
+        let mut cfg = ENTRY.config();
+        for set in [
+            "effects.floor_contact = true".to_string(),
+            "effects.hook_block = true".to_string(),
+            format!("crane.floor_height_m = {floor}"),
+            "start.pose = [1.0, 1.0, 2.85]".to_string(),
+            "cycle.segment = [{ target = [1.0, 1.0, 2.85], dwell_s = 0.2, payload = false }]".to_string(),
+        ] {
+            cfg.set_text(&set).unwrap();
+        }
+        let mut sim = Sim::new(&ENTRY, &cfg).unwrap();
+        sim.control.payload_attached = false;
+        sim.step();
+        let let_go = sim.payload_energy;
+        sim.control.payload_attached = true;
+        sim.step();
+        (sim.pick_refused, sim.payload_energy - let_go, sim.control.payload_attached)
+    };
+    assert_eq!(grip(2.7), (Some("error-pick-hook-in-payload"), 0.0, false));
+    let (refused, energy, held) = grip(2.5);
+    assert!(refused.is_none() && held && energy == 0.0, "{refused:?} {energy} {held}");
+}
+
+/// The hook block sliding on the payload's top rubs with Coulomb friction mu_f N along the face (`faces`; the floor's
+/// coefficient, 0.3 here): the payload let go and set down on the floor, the hook block on it with the rope slack, N = m_hook g
+/// by hand, the block pushed to 1 m/s along x slows by mu g t = 0.3 x 9.80665 x 0.1 = 0.2942 m/s in 0.1 s (the 5 mm/s
+/// smoothing is far under its speed); without the coefficient it keeps its 1 m/s. Before, no friction acted along a face.
+#[test]
+fn the_hook_block_rubs_along_the_payloads_top() {
+    let slide = |mu: f64| {
+        let mut m = crane(&lossless(&[
+            "effects.hook_block = true",
+            "effects.floor_contact = true",
+            "effects.holding_brake = true",
+            &format!("crane.hook_block_friction_coefficient = {mu}"),
+        ]));
+        m.set_brake_engaged(true);
+        let floor = m.floor.unwrap();
+        let (mut s, hold) = at_rest(&m, [5.0, 2.0, floor + m.sling.unwrap() + 0.01]);
+        let gap = m.lower(&s).0[2] - floor;
+        s[2] += gap + 1.2;
+        let mut rk = Rk4::new(m.state_len());
+        let mut run = |m: &mut Crane, s: &mut Vec<f64>, seconds: f64| {
+            for _ in 0..(seconds / DT) as usize {
+                advance(m, &mut rk, s, &hold, DT, 4);
+                m.after_step(s, DT);
+            }
+        };
+        run(&mut m, &mut s, 1.5);
+        m.set_payload_attached(false);
+        run(&mut m, &mut s, 0.5);
+        s[LOAD_SPEED] = 1.0;
+        run(&mut m, &mut s, 0.1);
+        s[LOAD_SPEED]
+    };
+    assert!((slide(0.0) - 1.0).abs() < 1e-3, "{}", slide(0.0));
+    let rubbed = slide(0.3);
+    assert!((rubbed - (1.0 - 0.3 * 9.80665 * 0.1)).abs() < 0.02, "{rubbed}");
+}
+
+/// A payload let go in the air is a free body in the equations (it vanished before, then fell as a point outside the
+/// machine's energy): from rest at h over the floor its point is at z0 - g t^2 / 2 with the speed -g t after t (by hand,
+/// 0.2 s), the hook block staying where the rope's new rest put it; the energy of the machine with the motors' work is
+/// the same all the way (the fall is in it), the landing at t = sqrt(2 h / g) plastic: the payload stands on the floor
+/// at its place, still, the floor carrying m_p g, and the m_p g h of its fall is what `after_step` booked.
+#[test]
+fn a_payload_let_go_in_the_air_falls_to_the_floor() {
+    let mut m = crane(&lossless(&["effects.hook_block = true", "effects.floor_contact = true"]));
+    let floor = m.floor.unwrap();
+    let (mut s, _) = at_rest(&m, [5.0, 2.0, floor + 3.0]);
+    let p2 = m.lower(&s).0;
+    let h = p2[2] - floor;
+    assert!(h > 1.5, "{h}");
+    m.set_payload_attached(false);
+    // The drives hold the hook block alone now.
+    let (_, hold) = at_rest(&m, [5.0, 2.0, floor + 3.0]);
+    let mut rk = Rk4::new(m.state_len());
+    let (calls, booked, work) = (std::cell::Cell::new(0usize), std::cell::Cell::new(0.0), std::cell::Cell::new(0.0));
+    let motors = |m: &Crane, s: &[f64]| -> [f64; 3] {
+        let (mut pos, mut vel) = ([0.0; 3], [0.0; 3]);
+        m.motor_state(s, &mut pos, &mut vel);
+        pos
+    };
+    // The motors' work on their angles is not in the machine's energy, and the drum turns: in the grip's step its rope
+    // still has the payload's stretch and pulls 250 kg's weight more than `hold` holds, after it the drum pays out at
+    // 1.27 mm/s, the held torque taking m_h g v = 15 x 9.80665 x 1.27e-3 = 0.19 W (0.0375 J over the 0.2 s, the
+    // failure seen without the work).
+    let mut run_to = |m: &mut Crane, s: &mut Vec<f64>, seconds: f64| {
+        while (calls.get() as f64) < (seconds / DT).round() {
+            let before = motors(m, s);
+            advance(m, &mut rk, s, &hold, DT, 4);
+            m.after_step(s, DT);
+            let after = motors(m, s);
+            work.set(work.get() + (0..3).map(|k| hold[k] * (after[k] - before[k])).sum::<f64>());
+            booked.set(booked.get() + m.pick_loss * DT);
+            calls.set(calls.get() + 1);
+        }
+        calls.get() as f64 * DT
+    };
+    let first = run_to(&mut m, &mut s, DT);
+    let (energy, h1, v1) = (m.energy(&s), m.body(&s).0[2] - floor, m.body(&s).1[2]);
+    booked.set(0.0);
+    work.set(0.0);
+    let t = run_to(&mut m, &mut s, 0.2);
+    let (place, speed) = m.body(&s);
+    let g = m.g;
+    assert!(
+        (place[2] - (p2[2] - 0.5 * g * t * t)).abs() < 1e-8 && (speed[2] + g * t).abs() < 1e-8,
+        "{place:?} {speed:?} at {t} s"
+    );
+    assert!((place[0] - p2[0]).abs() < 1e-9 && (place[1] - p2[1]).abs() < 1e-9 && m.faces(&s).is_empty(), "{place:?}");
+    assert!(booked.get() == 0.0, "{} J booked in the air", booked.get());
+    let held = energy + work.get();
+    assert!((m.energy(&s) - held).abs() < 1e-6, "{} J against {held} J", m.energy(&s));
+    run_to(&mut m, &mut s, ((2.0 * h / g).sqrt() + 0.05).max(first));
+    let (place, speed) = m.body(&s);
+    assert!(m.free && (place[2] - floor).abs() < 1e-9 && speed.iter().all(|v| v.abs() < 1e-9), "{place:?} {speed:?}");
+    // The fall's m g h1 and the m v1^2 / 2 it had after the grip's step (v1 = -g DT: 250 / 2 x (9.80665 x 62.5e-6)^2 =
+    // 4.7e-5 J, left out before) are what the plastic landing took, and the machine's energy is lower by that.
+    let fall = m.payload * (g * h1 + 0.5 * v1 * v1);
+    let booked = booked.get();
+    let lost = energy + work.get() - m.energy(&s);
+    assert!((booked - fall).abs() < 1e-5 && (lost - fall).abs() < 1e-5, "{booked} J, {lost} J, {fall} J");
+    let mut signals = Vec::new();
+    m.base_signals(&s, &hold, &mut signals);
+    assert!((signals[6] / (m.payload * g) - 1.0).abs() < 1e-9, "the floor carries {} N", signals[6]);
+}
+
+/// The grip's books close over a payload's whole life with the hook block and the floor (effects.hook_block,
+/// effects.floor_contact, the losses off): hanging, let go in the air (what the grip books is the sling's elastic energy
+/// alone: the payload stays in the machine), fallen to the floor and stood there (plastic: booked with `power.other`), the
+/// hook block lowered onto it from above (it falls some 2.7 m onto the payload's top: plastic again) and the payload
+/// picked where it lies (the grip books nothing: the sling slack, the payload's energy unchanged). With the motors' work on
+/// their angles, the energy plus what was booked less the grips' stays put: the falls are free and the rope slack, so
+/// that nothing but the integrator's rounding is left.
+#[test]
+fn the_energy_closes_through_pick_release_fall_rest_hook_block_on_top_and_re_pick() {
+    let mut m = crane(&lossless(&[
+        "effects.hook_block = true",
+        "effects.floor_contact = true",
+        "effects.holding_brake = true",
+    ]));
+    m.set_brake_engaged(true);
+    let floor = m.floor.unwrap();
+    let (mut s, hold_both) = at_rest(&m, [5.0, 2.0, floor + 3.0]);
+    let e0 = m.energy(&s);
+    let mut rk = Rk4::new(m.state_len());
+    let motors = |m: &Crane, s: &[f64]| -> [f64; 3] {
+        let (mut pos, mut vel) = ([0.0; 3], [0.0; 3]);
+        m.motor_state(s, &mut pos, &mut vel);
+        pos
+    };
+    let (work, booked, least) = (std::cell::Cell::new(0.0), std::cell::Cell::new(0.0), std::cell::Cell::new(0.0f64));
+    // The brake's power (the losses but `power.other`, which carries `after_step`'s).
+    let damped = |m: &Crane, s: &[f64], torque: &[f64; 3]| {
+        let mut powers = Vec::new();
+        m.loss_powers(s, torque, &mut powers);
+        powers[..10].iter().sum::<f64>()
+    };
+    // Base steps under `torque`: the motors' work on their angles, the brake's damping (trapezoid per sub-step) and the
+    // loss `after_step` booked.
+    let mut run = |m: &mut Crane, s: &mut Vec<f64>, torque: &[f64; 3], seconds: f64| {
+        for _ in 0..(seconds / DT).round() as usize {
+            let before = motors(m, s);
+            for _ in 0..4 {
+                let p0 = damped(m, s, torque);
+                advance(m, &mut rk, s, torque, DT / 4.0, 1);
+                booked.set(booked.get() + 0.5 * (p0 + damped(m, s, torque)) * DT / 4.0);
+            }
+            m.after_step(s, DT);
+            let after = motors(m, s);
+            work.set(work.get() + (0..3).map(|k| torque[k] * (after[k] - before[k])).sum::<f64>());
+            booked.set(booked.get() + m.pick_loss * DT);
+            least.set(least.get().min(m.pick_loss * DT));
+        }
+    };
+    // Hanging, then let go in the air: the sling's stretch energy goes with the grip, nothing else.
+    run(&mut m, &mut s, &hold_both, 0.1);
+    let mut grip = 0.0;
+    let before = m.energy(&s);
+    m.set_payload_attached(false);
+    grip += m.energy(&s) - before;
+    assert!(grip < 0.0 && grip > -5.0, "the grip booked {grip} J on letting go");
+    let (_, hold) = at_rest(&m, [5.0, 2.0, floor + 3.0]);
+    run(&mut m, &mut s, &hold, 1.5);
+    let (place, speed) = m.body(&s);
+    assert!(m.free && (place[2] - floor).abs() < 1e-9 && speed.iter().all(|v| v.abs() < 1e-9), "{place:?} {speed:?}");
+    // The hook block lowered onto it: the drum pays out until the rope has 0.5 m to spare when the box sits on the
+    // payload's. Set in the state, not driven: no motor turns it, so what it does to the books is the energy's change
+    // by the edit (the hook block's rope stretch let go, 0.011 J). Booked as the held torque times the drum's turn, it
+    // was the work of lowering the hook block slowly by the 3.22 m paid out, -m_h g dl = -15 x 9.80665 x 3.2201 =
+    // -473.67 J, which no motor did: the hook block falls its 2.72 m freely and its landing is booked, so the books
+    // stayed 473.67 J open, the failure seen.
+    let top = floor + 0.5 * (HOOK_BOX[2] + PAYLOAD_BOX[2]);
+    let before = m.energy(&s);
+    s[2] += s[LOAD + 2] - top + 0.5;
+    work.set(work.get() + m.energy(&s) - before);
+    run(&mut m, &mut s, &hold, 1.5);
+    let place = m.body(&s).0;
+    assert!(
+        (s[LOAD + 2] - top).abs() < 1e-9 && (place[2] - floor).abs() < 1e-9,
+        "hook {} payload {}",
+        s[LOAD + 2],
+        place[2]
+    );
+    // The payload picked where it lies: the sling slack, the energy the same before and after the grip.
+    let before = m.energy(&s);
+    m.set_payload_attached(true);
+    grip += m.energy(&s) - before;
+    assert!((m.energy(&s) - before).abs() < 1e-9, "the pick in place booked {} J", m.energy(&s) - before);
+    run(&mut m, &mut s, &hold, 0.5);
+    assert!(!m.free && m.attached && (m.body(&s).0[2] - floor).abs() < 1e-9);
+    assert!(m.sling_state(&s).unwrap().tension == 0.0);
+    // Both falls are in the books (the payload's m g h of 2 m is 4.9 kJ, the hook block's of 2.7 m 0.4 kJ).
+    let (booked, least) = (booked.get(), least.get());
+    let closed = m.energy(&s) - e0 - work.get() - grip + booked;
+    assert!(booked > 5000.0 && least > -1e-9, "{booked} J booked, a step {least} J");
+    assert!(closed.abs() < 0.05, "{closed} J of {booked} J booked do not close");
+}
+
+/// A payload let fall onto the hook block's top lands on its bottom face (`faces`: the payload over the hook block,
+/// 0 < d_z <= 0.28 m): plastic, the payload put back up on the box's top (the hook block where it is), the two at
+/// their common momentum's speed. By hand, the hook block at rest and the payload 0.4 mm into it at 1 m/s down (a
+/// step of 1 ms in): v = m_p (-1) / (m_h + m_p) = -250 / 265 = -0.943396 m/s for both, the span back at 0.28 m, and
+/// the loss booked, the kinetic energy m_h m_p v^2 / (2 (m_h + m_p)) = 7.0755 J less the payload's rise
+/// m_p g 0.4 mm = 0.9807 J, 6.0948 J. Before, the payload under the hook block was the only place a payload could be.
+#[test]
+fn a_payload_let_fall_onto_the_hook_block_lands_on_its_top() {
+    let mut m = crane(&lossless(&["effects.hook_block = true", "effects.floor_contact = true"]));
+    let floor = m.floor.unwrap();
+    let (mut s, _) = at_rest(&m, [5.0, 2.0, floor + 3.0]);
+    m.attached = false;
+    m.free = true;
+    let a0 = m.layout.sling.unwrap();
+    s[a0..a0 + 6].copy_from_slice(&[0.0, 0.0, 0.28 - 4e-4, 0.0, 0.0, -1.0]);
+    s[LOAD_SPEED + 2] = 0.0;
+    assert!(m.faces(&s).iter().any(|f| f.k == 2 && f.sigma < 0.0 && (f.depth - 4e-4).abs() < 1e-12));
+    m.after_step(&mut s, 1e-3);
+    let v = -m.payload / (m.hook + m.payload);
+    assert!((s[a0 + 2] - 0.28).abs() < 1e-12 && s[a0 + 5] == 0.0, "{} {}", s[a0 + 2], s[a0 + 5]);
+    assert!((s[LOAD_SPEED + 2] - v).abs() < 1e-12, "{} against {v}", s[LOAD_SPEED + 2]);
+    let hand = 0.5 * m.hook * m.payload / (m.hook + m.payload) - m.payload * G * 4e-4;
+    assert!((m.pick_loss * 1e-3 - hand).abs() < 1e-9, "{} J against {hand} J", m.pick_loss * 1e-3);
 }

@@ -105,12 +105,9 @@ Sizes are measured by a run where it says so, otherwise worked out by hand.
 
 | Left out | Machine | Size |
 | --- | --- | --- |
-| The sag model is a shallow parabola | cable robots | 8.7e-5 to 1.7e-4 N from the exact catenary (measured). |
-| A hook block already lower than the payload's top at a pick (under 0.28 m over its point) is left inside it: pushing it out would make energy; refusing such a pick needs `sim.rs`, the coordinator's call | crane | None in the shipped cycle (its picks hang the hook block 1 m over the payload). |
-| Two-way bending (`effects.link_bending_reaction`) keeps the exact first mode alone: a Ritz pair beside a joint lets the joint turn on the small inertia of the link's own body, where the gearbox efficiency's smoothed switch under load is a damper too stiff for RK4 (six-axis arm, gravity, elastic gears, in-plane: largest rate eigenvalue 3.4e5 1/s against 5.0e4 with one mode, RK4 holding to some 1.8e5 at 15.6 µs; it drifted 5.9e-6 rad in 1 s at rest). A second coordinate without inertia (the pair's static part) needs a state-free coordinate in `chain.rs` | joint kit | Two-way the bend stands 1.2 % high with a tip mass, up to 15.7 % with a tip inertia (0.3 m L²), its own-weight sag 1.3 % high (measured, the test tube). |
-| The forearm rocking on its rod (`effects.bar_rocking`) does not move the tool pose (it reads the motors' joints), and the planner's trains and an arm's held modes hold it | joint kit | The palletiser's flange some 30 µm lower at rest (2.45e-5 rad on 1.2 m) than it reads. |
-| Every machine takes an obstacle's push on its contact coordinates (the tool's, the crane's load, the winder's dancer) since 22 November, not at the touching part's own point (a payload under a leaning Z axis is held through the tool point). One-way base compliance (without `effects.base_reaction`) keeps its base outside the budget: the push's work on the base is in no row (the contact's damping does not see the base's speed there) | obstacle contact | One-way: the push deflects the base by F / k_base all the same, the budget closes to 7e-7 (measured). Contact needs a load above c·h/2.79 (about 56 g) to stay stable. |
-| The stepper's detent after a trip took its pulses off (`Sim::advance_with_windings` gives such a drive the iron's drag only) | stepper | The detent's torque, T_d, is missing while it coasts; the books stay closed (its potential is never stored since 22 November). |
+| The sag model is a shallow parabola | cable robots | 8.7e-5 to 1.7e-4 N from the exact catenary (measured). The exact catenary is not worth its cost: a Newton solve with sinh/asinh per cable and evaluation, likely above 10 % of a cycle, for 1e-4 N (judged 25 November). |
+| Two-way bending (`effects.link_bending_reaction`): the own-weight sag and a static tip load are exact since 25 November (a static coordinate without inertia, `arm::Static`); the frequencies stay the first mode's: a massless coordinate cannot move them without moving the bare beam's, and one with inertia is the Ritz pair that RK4 does not hold beside a joint at 15.6 µs (largest rate eigenvalue 3.4e5 1/s against 5.0e4 with one mode) | joint kit | Two-way the frequency stands 1.2 % high with a tip mass, up to 15.7 % with a tip inertia (0.3 m L²) (measured, the test tube); the sag exact. |
+| An obstacle's push acts on contact coordinates (the tool's, the crane's load, the winder's dancer); since 26 November the T-gantry's acts with the lean on its elastic model's coordinates, at whichever part touches (`Machine::push_substeps`), and a compliant base takes the push through that part's slopes. Other machines whose touching part moves differently from their tool (a payload on a bending arm, the winder's roll) still take it at the tool or their contact coordinates. One-way base compliance (without `effects.base_reaction`) keeps its base outside the budget by design: the push's work on the base is in no row | obstacle contact | One-way: the push deflects the base by F / k_base all the same, the budget closes to 7e-7 (measured). Contact needs a load above c·h/2.79 (about 56 g) to stay stable. |
 
 Fixed since (22 November), each was a row of the table above:
 - Joint kit, the bend-mode overestimate (1.2 to 2.6 % with tip masses, measured now up to 15.7 % with a tip inertia):
@@ -124,7 +121,9 @@ Fixed since (22 November), each was a row of the table above:
   as shipped; `arm.bars_axial_damping_n_s_m`): a passive joint whose column is the carried motor joint's, the crank
   turning with the motor joint alone; the two-mass modes by hand to 1e-6, the rest sag by hand to 1e-6, energy and loss
   budget (`the_rocking_forearm_rings_as_the_two_masses_by_hand`, `the_palletisers_forearm_sags_on_its_rod_by_hand`,
-  `the_rocking_forearm_keeps_the_energy`). Left: the row above on the tool pose.
+  `the_rocking_forearm_keeps_the_energy`). Since 25 November also in the tool pose, the trains and an arm's held modes
+  with the rod's damping (`the_rocking_forearm_moves_the_tool_pose`,
+  `an_arms_held_modes_and_trains_take_the_rocking_forearm_free`).
 - Joint kit, a four-bar on bending links (refused before): its pins move with the mode, its bars turn by the loop's
   Jacobian at the deflected pins; the parallelogram limit gives the parallel bars' modes to 1e-9, energy with the bend
   acting back (`a_four_bar_on_a_bending_link_has_the_parallelograms_modes_in_its_limit`). A loop at a dead point at
@@ -152,10 +151,16 @@ Fixed since (22 November), each was a row of the table above:
   slack rope placed the hook block at the rope's end (28 J made). Tests: `the_hook_block_meets_the_payloads_sides`,
   `a_hook_block_on_the_payload_stays_on_it_when_the_payload_is_let_go`,
   `a_hook_block_on_the_rigid_rope_lands_on_the_payload_and_lifts_off_alone`,
-  `a_hook_block_inside_the_payload_at_a_pick_is_neither_pushed_out_nor_held`. Left: the row above; no friction along
-  the faces, no bottom face, a payload let go in the air vanishes.
+  `a_hook_block_inside_the_payload_at_a_pick_is_neither_pushed_out_nor_held`. Since 25 November: a pick at the grip with the hook block
+  inside the payload is refused (`Sim::pick_refused`); the hook block rubs along the payload's faces
+  (`crane.hook_block_friction_coefficient`); a payload let go is a free body that falls, lands and rests on the floor
+  or on or under the hook block's faces, its energy in the machine's books, picked again where it lies
+  (`a_payload_let_go_in_the_air_falls_to_the_floor`, `the_hook_block_rubs_along_the_payloads_top`,
+  `the_energy_closes_through_pick_release_fall_rest_hook_block_on_top_and_re_pick`). Left: a pick out of the sling's
+  reach makes a new load appear under the hook block (as the first pick does) instead of being refused.
 - The rotors' gyroscopic coupling with the legs' swing. Hexapod: in the equations (`effects.rotor_gyroscopic`, off
-  as shipped, since it moves the figures; on, the platform no longer misses the moment the frame's reaction had): the leg passes h u' (h = J i q')
+  as shipped, kept off on 28 November 2026: its 0.08 % on the peak torques is far inside the estimates' bounds, so it
+  stays a switch for the frame's reaction; on, the platform no longer misses the moment the frame's reaction had): the leg passes h u' (h = J i q')
   to the platform as a couple, F = h (u x u') / L at its joint, no work; to 1e-7 against the rate of the rotors'
   momentum in `frame_momentum` (0.030 N, 1.3e-3 N m at the test's twist), the bias -J^-T of it
   (`the_rotors_turning_with_their_legs_push_the_platform_as_their_momentum_turns`, fails with the term out of the
@@ -187,15 +192,15 @@ Fixed since (22 November), each was a row of the table above:
   the run's own timing (`charts::setpoint_age_of`: the profile cycle from the setpoints' changes, the ticks at its
   multiples of the simulation's time), within 1e-13 s of the recorded column on the T-gantry sampled every 1 and every
   0.25 ms; the tool error without the column is the one with it (peak 0.082 mm over the cycle's first second, 0.446 mm
-  as held). Left: a file sampled at a multiple of its profile cycle above one does not hold the cycle, and reads it as
-  its sample period. No code in the repository reads such files back; the function serves `charts::tool_error` on
+  as held). Cannot be read back: a file sampled at or above its profile cycle does not hold the cycle (every sample
+  changes, so the changes' common divisor is the sample period); only the `setpoint_age` column does. No code in the repository reads such files back; the function serves `charts::tool_error` on
   any columns.
 - The stepper's detent while disabled (`stepper.rs`, `drive.rs`, `control.rs`): the magnets' detent acts with the
   drive disabled too, and its potential is never stored: its work is the shaft's and the magnets' share is booked as
   the step's change of U (`Drive::detent_moved`, the row "emf"). On the stepper axis without its losses, moved,
   disabled 50 ms and enabled again, the books are open by 2.3e-6 J (2.1e-6 J with the detent off), against 9.8e-5 J
-  before (`the_steppers_detent_neither_appears_nor_vanishes_at_a_disable_or_an_enable`). Left: after a trip's pulse
-  stop, row above.
+  before (`the_steppers_detent_neither_appears_nor_vanishes_at_a_disable_or_an_enable`). After a trip's pulse stop
+  too since 6e9510c3 (`a_tripped_stepper_coasts_on_its_detent_while_the_others_ramp`).
 - The arm tube's single mode (D3, D4, H4 with `arm_tube_inertia`): sized against the exact Euler-Bernoulli cantilever
   with the elbow at its tip (`beam::cantilever_first_frequency`), the first exact mode's shape with the static
   stiffness read the modes 0.82 to 0.98 % low and the sag under the arm's own weight 2.1 to 2.3 % high. The tube now
@@ -375,6 +380,24 @@ Not re-run on 21 November 2026 (the figures stand as dated in the text):
   passing; `sim-cli analyze`, which the page's sizing check equals); the 1.661 s stays as the session's, its path unknown.
 - The T-gantry budget named in the list of 17 November: no such table is in `docs/validation.md`.
 
+Re-run on 26 and 28 November 2026 on the branch that finished the audit (stops on every machine, two-way bending's
+static coordinate, the crane's free payload, the T-gantry's push on its coordinates, the retuned six-axis arm, arm on a
+track and linear motor axis, margins per payload state without encoder rounding):
+
+- `docs/user-guide.md`, `docs/de/benutzerhandbuch.md`, `docs/overview.md`, `docs/mcp.md`, `docs/mechanisms.md`,
+  `docs/machine-files.md` and their German twins: every `$ sim-cli` block and the figures quoted from them, among them
+  the T-gantry's `optimise --worst` (3.382 s, 3769 corner runs) and `--robust` (all four candidates fail
+  `thermal-warm-start` at their worst corner, since 8ee76bb9), the two-box height profile, the D3's Morris figures, the
+  margins of every machine with `--bands` where the docs quote them.
+- `docs/model-reference.md`: the whole base table, the arm's link bending table, the worst-corner optimiser.
+- `docs/validation.md`: the friction feedforward table; `docs/config-reference.md`: the margins of the hexapod, tripod,
+  rotary hexapod, parallel SCARA and the arms.
+
+Not re-run then (the figures stand as dated in the text): the D2 gearbox's 233 N m (from lines the text does not name),
+the SCARA's fit of its links (a Rust test's figures), `docs/fmi.md`'s fmpy and OMSimulator logs (the FMUs' counts of
+outputs, inputs and parameters checked unchanged), the arms' hand calculations, gear twist and modes quoted from tests,
+and every wall time.
+
 ## 10. Reported by the document agents
 
 Figure shifts between the documents of 17 November and main 59a2aff7 (21 November), attributed by building sim-cli at
@@ -430,8 +453,9 @@ Fixed (after the second audit, 21 November):
   reference, hammering across a backlash), the bounds at the start pose only. The five-bar's tool turn at 0.1 hammers
   hardest over the pick (2.63 N m); its margin across the play is least at the start pose (3.56 dB). The T-gantry's
   motor A has its least margins at [0.1, 0.05]: 46.4° and 8.44 dB (54.9° and 9.19 dB at the start). `sim-cli margins`
-  on 4 cores: five-bar 26.8 to 99.4 s, T-gantry 8.6 to 31.8 s. Each pose is measured in the start's payload state (the
-  segments' `payload` is not followed). Every loop stays stable (`ok`) at every
+  on 4 cores: five-bar 26.8 to 99.4 s, T-gantry 8.6 to 31.8 s. Each pose is measured in the payload state the cycle has there
+  (`margin_payloads`, since 25 November: `effects.payload` off where the cycle has released it; a pose reached in both
+  states is measured in both). Every loop stays stable (`ok`) at every
   cycle pose; these fell below the tuning's 35 degrees at a pose other than the start (as shipped / motor and guide
   friction off; start pose in brackets) and are retuned for at least 35 degrees over the poses (22 November):
   URDF arm motor 1 at [0.8, 0.45, -0.55, 0.3, 0.5, 1] 21.7 / 16.6 degrees (52.7 / 41.5), crossover 8 Hz against the
@@ -455,7 +479,11 @@ Fixed (after the second audit, 21 November):
   turret ring test's loop model now runs against a ring with the rotor linear (motor and joint friction and the gear's
   efficiency off): 5.636 against 5.628 Hz at the shipped Kp 1.2, Kv 20 and 5.351 against 5.345 at Kp 0.4, Kv 50; with
   the friction on the rotor sticks part of each swing and rings stiffer (5.774 and 5.340 Hz). Not run since: the
-  palletiser's bounds sweeps (`across_the_bounds::palletiser::with(out)_friction`). The T-gantry machine file has the
+  palletiser's bounds sweeps (`across_the_bounds::palletiser::with(out)_friction`). `sim-cli margins` on 28 November
+  (the least over the poses the cycle stops at, as shipped / friction off), after the URDF arm's [drive.2] and the arm
+  on a track's [drive.3] velocity gains went 0.15 -> 0.3: URDF arm 55.8 / 39.7 degrees, 8.82 / 8.25 dB; arm on a track
+  54.4 / 37.5 degrees, 8.53 / 7.97 dB; palletiser 53.1 / 38.9 degrees, 8.66 / 8.47 dB (its flange motor friction off;
+  settling: URDF arm 2.053 mrad, arm on a track 24.14 um, palletiser 2.185 mm). The T-gantry machine file has the
   crate's 0.037 and 45 since 22 November (its two netlist comparisons pass). The T-gantry's analyze, verdicts, tuning, margins, step and
   Bode blocks of the guides are re-run with the new gains; its optimise, sensitivity, stop, accuracy and path blocks
   are from Kp 0.04 and Kv 50 and not re-run. The shipped margins test is one per
@@ -464,8 +492,15 @@ Fixed (after the second audit, 21 November):
   hexapod 182 / 200 s, tripod 203 / 167 s, the rest under 160 s. No machine's extra poses were left out as adding
   nothing: where the rigid machine's torques per acceleration, holding torques and modes are the start's at every pose
   (mover track, rack, linear motor, rotary table, rotary knife, flying saw, disc cam, Geneva drive, cam indexer), the
-  loops still differ on the mover track (motor 2 21.39 against 30.04 dB; cause not looked into), the linear
-  motor (24.03 against 30.78 dB) and the rotary knife (65.3 against 46.2 degrees), so that test cannot tell.
+  loops differed on the mover track, the linear motor and the rotary knife. Looked into on 26 November: the mover
+  track's and linear motor's test swing above some 270 Hz is under one 1 um encoder count, so each mover read the
+  count's rounding (21.0 to 26.8 dB). `loop_point` now measures with unrounded, noise-free encoders and keeps the speed
+  as the position difference per cycle (an ideal encoder drops its half-cycle lag and reads 11.39 dB): mover track
+  16.96 to 17.29 dB with the payload (the +-0.17 dB is the +-2 % force ripple at each mover's place in its pole pitch,
+  predicted within 0.01 dB), 13.2 to 13.6 dB without it; linear motor 22.10 dB at both poses with the payload, 19.44
+  dB without. The rotary knife's difference is physical: at pose 0 the blade stands in the cut, whose force brakes
+  the forward swing above 0.05 rad/s and damps the low-frequency crossing (77 against 49.7 degrees); the gain margin,
+  read at the high crossing, is the same. Current noise and the load-side scale's rounding are still in the loop.
 - The hexapod's lowest held mode (183.2 Hz) lies below its planner trains (289.6 Hz, each leg's M_kk with the others
   held), and the trains are right for the allowance's jerk term: with one motor driven and the others held the twist
   rate is [K^-1 M]_kk j = M_kk j / K_k, the modal sum of its column over the held modes (model reference, the planner's
@@ -577,9 +612,10 @@ Fixed:
 - With a jerk limit of 2000 m/s³ the time-optimal corner path's motors reached 420.7 and 423.5 rad/s
   past the drive's 420, though the plan held them to 415.8: the belts' twist (with them rigid 416.5).
   The plan now keeps back the speed an elastic train adds, s j / w², at most the swing after a step of
-  the acceleration (`Machine::trains`, `path::train_speed`): 414.4 and 416.7 rad/s. Taken at the start
-  pose only, and the step's acceleration is the motor's own torque on its rigid inertia, so at a very
-  high jerk limit more is kept back than needed (T-gantry at 1e5 m/s³: 28 % kept, 6 % overshot).
+  the acceleration (`Machine::trains`, `path::train_speed`): 414.4 and 416.7 rad/s. Taken per place since
+  25 November (`PlanLimits::kept_at`: each place's train, rigid inertia and jerk); the step's acceleration is still
+  the motor's own torque on its rigid inertia, so at a very high jerk limit more is kept back than the overshoot
+  needs (T-gantry at 1e5 m/s³, start pose: 28 % kept, 6 % overshot).
 - The time-optimal plan ran the single axis past its torque while braking (gearbox efficiency 0.9,
   peak 0.5 N m, jerk 1e5 m/s³, rotor 3e-4 kg m², incline -30°, `drive.max_speed_rad_s = 399.1596`;
   "out and back" 1.00459 of 0.4 N m at -387 rad/s on the current main). Not the torque limits
@@ -648,8 +684,9 @@ Fixed:
   effects.belt_mass off both give 1.070. The runs put mu (L + 8 (0.65 - y)) of belt on the H-bot's X (0.86 kg at
   y = 0.1 m where the lumps had 0.42, the hand value of `the_belts_runs_keep_the_energy_and_give_the_moved_mass_by_hand`)
   and 2 mu (2 x - 1) between X and Y: the belt's own kinetic energy, so the more correct figure, kept (which of the two
-  terms racks the bridge more was not separated). Left out still: the runs do not
-  follow the yaw (`machine.span`'s speeds are per axis speed). The CoreXY's 0.063 → 0.020 mm came with d360b7ed (14
+  terms racks the bridge more was not separated). Since 25 November the runs along the bridge follow the
+  yaw (`yaw_lever_m`, `yaw_lever_axes` on the H-bot's and CoreXY's spans; runs across it have lever 0); the figures
+  above predate it. The CoreXY's 0.063 → 0.020 mm came with d360b7ed (14
   November, the gantry branch merged with that day's other branches), before the 17 November texts. The bisect logs in
   the earlier scratchpad (`bisect-*.log`) were the ISW screw's (worst sample 3.6487 N m), not these.
 
@@ -706,7 +743,7 @@ Fixed:
   33.6 -> 35.3 um, 351.5 -> 362.7 N, 234.2 -> 210.8 N; five-axis table 30.3 -> 32.2 um, 343.3 -> 360.4 N,
   261.0 -> 248.5 N. The softer return sections raise the following error (validation.md's friction feedforward table,
   re-run: screw portal on 99.5 -> 152.3 um, C portal off 177.4 -> 253.1 um), within every verdict. The screw portal
-  and the five-axis files have no spans (their belt mass stays lumped).
+  and the five-axis files have spans since 25 November.
 - The XYZ portal draws its loops so too (section 4: its X and Y belts loops by length without a far idler, its Z pulley
   at its `at_m`, not on the Y carriage): far_x on the frame, far_y on the bridge, far_z on the Y carriage 0.5 m above
   the Z pulley, which rides on the Y carriage (`body`). The wheels' check covers x2/x, y2/y, z1/z and z2/z (18 sections,

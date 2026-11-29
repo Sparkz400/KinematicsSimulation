@@ -1256,6 +1256,9 @@ fn shipped_configs() -> Vec<(String, Config, &'static MachineEntry)> {
         sim_components::load_config(exct, machine_t_gantry::EXCT_30_CONFIG).unwrap(),
         exct,
     ));
+    // The T-gantry's conveyor example: its gains are the default's (the same mechanics and poses), measured here.
+    let conveyor = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../machine-t-gantry/conveyor.toml"));
+    configs.push(("t-gantry-conveyor".into(), sim_components::load_config(exct, &conveyor.unwrap()).unwrap(), exct));
     configs
 }
 
@@ -1266,7 +1269,14 @@ fn shipped_configs() -> Vec<(String, Config, &'static MachineEntry)> {
 /// EXCT-30 at 0.45 N m s/rad). Every measurement has to be valid and the loop stable (`LoopMargins::stable`). `across`
 /// sweeps the bounds in the pass with friction as configured (`Some(true)`) or the one without (`Some(false)`).
 fn loops_keep_their_margins(names: &[&str], across: Option<bool>) {
-    use sim_components::analysis::{bounds, velocity_loop_margins};
+    loops_keep_their_margins_at(names, across, None)
+}
+
+/// `loops_keep_their_margins` at one of the poses of `margin_poses` alone (`Some(k)`): the config started there without
+/// its cycle, which measures that pose's run as the whole measurement does (each pose's run is settled at its own start
+/// pose, with its own modes among the frequencies), so that a slow config's poses can be tests of their own.
+fn loops_keep_their_margins_at(names: &[&str], across: Option<bool>, pose: Option<usize>) {
+    use sim_components::analysis::{bounds, margin_payloads, margin_poses, velocity_loop_margins};
     let configs: Vec<_> = shipped_configs().into_iter().filter(|(name, ..)| names.contains(&name.as_str())).collect();
     assert_eq!(configs.len(), names.len(), "{names:?}");
     let (phase, gain) = (35.0, 6.0);
@@ -1295,6 +1305,18 @@ fn loops_keep_their_margins(names: &[&str], across: Option<bool>) {
             // to the bit (13 November 2026, on all four configs), so they are left out there. Not with the cable chain on:
             // its drag takes the guide's Stribeck speed (`friction_x.stribeck_m_s`) whether guide friction is on or not.
             let skip = !friction && !cfg.bool("effects.cable_chain").unwrap_or(false);
+            let cfg = match pose {
+                Some(k) => {
+                    let at = margin_poses(&cfg).unwrap().swap_remove(k);
+                    let mut edits = vec![format!("start.pose = {at:?}"), "cycle.segment = []".to_string()];
+                    // The payload the cycle has there (`margin_payloads`), as `velocity_loop_margins` takes it.
+                    if !margin_payloads(&cfg).unwrap()[k] {
+                        edits.push("effects.payload = false".into());
+                    }
+                    config_of(&cfg, &edits)
+                }
+                None => cfg,
+            };
             let mut bounded = if across.is_some() { bounds(&cfg).unwrap() } else { Vec::new() };
             bounded.retain(|(path, ..)| {
                 !skip
@@ -1366,6 +1388,27 @@ fn each_loop_is_measured_at_its_own_amplitude_and_the_hoist_without_the_efficien
     near(margins.last().unwrap(), 50.5, 77.6, 20.95);
 }
 
+/// The loop is measured without the encoder's rounding (`Controller::unrounded_encoders`): the linear motor axis's 30 N
+/// test force swings its 13 kg less than one 1 um count above some 240 Hz, and with the rounding its gain margin (read
+/// near 1.4 kHz) was 24.03 dB, 35.07 dB with the force ripple off, as the carriage stood in its count. Without it both
+/// lie within 0.2 dB of the loop with counts 1e5 times finer, the speed still their difference per cycle (run, 25
+/// November 2026: 22.10 dB all three). An ideal encoder, the true speed without the difference's half-cycle lag, would
+/// read all three alike too, but 15.2 dB: hence the figure. Those at the velocity gain of 8000 N s/m; at the shipped
+/// 6500 since 26 November the margin is 20 log10(8000 / 6500) = 1.80 dB more, 23.90 dB (run: 23.8998).
+#[test]
+fn the_loop_margins_do_not_read_the_encoder_counts() {
+    use sim_components::analysis::velocity_loop_margins;
+    let entry = sim_machines::find("linear-motor-axis").unwrap();
+    let margin =
+        |edit: &[&str]| velocity_loop_margins(entry, &config(entry, edit), &[]).unwrap()[0].1[0].gain_margin_db;
+    let fine = margin(&["drive.encoder_counts_per_rev = 6.2831853e11"]);
+    assert!((fine - 23.90).abs() < 0.02, "{fine} dB");
+    for edit in [&[][..], &["effects.torque_ripple = false"]] {
+        let found = margin(edit);
+        assert!((found - fine).abs() < 0.2, "{edit:?}: {found} dB against {fine} dB with the finer counts");
+    }
+}
+
 /// The shipped velocity loops keep their margins across the bounds (`loops_keep_their_margins`), a module per config
 /// with a test per pass, friction as configured and friction off: in all 8600 s of processor time in a full run, 10
 /// minutes alone on the 16 threads of the 8-core development machine. Split by pass since 17 November 2026: the platform
@@ -1374,19 +1417,12 @@ fn each_loop_is_measured_at_its_own_amplitude_and_the_hoist_without_the_efficien
 /// leaves them out; CI runs them one at a time after the other tests.
 mod across_the_bounds {
     macro_rules! swept {
-        ($($test:ident: $name:literal),* $(,)?) => {
+        ($($test:ident: $name:literal $([$($pose:ident $k:literal),+])?),* $(,)?) => {
             /// The configs swept here, in the order of `shipped_configs`.
             pub const SWEPT: &[&str] = &[$($name),*];
             $(
                 mod $test {
-                    /// The config as it is at each pose its cycle stops at, without friction and, the EXCT-30, with it
-                    /// (`loops_keep_their_margins`): a test per config since 22 November 2026, when the margins took
-                    /// the cycle's poses (all of them in one test ran past the 15-minute limit). Not over the bounds, so
-                    /// the default filter keeps it.
-                    #[test]
-                    fn as_configured() {
-                        super::super::loops_keep_their_margins(&[$name], None);
-                    }
+                    swept!(@configured $name $([$($pose $k),+])?);
                     #[test]
                     fn with_friction() {
                         super::super::loops_keep_their_margins(&[$name], Some(true));
@@ -1397,6 +1433,24 @@ mod across_the_bounds {
                     }
                 }
             )*
+        };
+        // The config as it is at each pose its cycle stops at, without friction and, the EXCT-30, with it
+        // (`loops_keep_their_margins`): a test per config since 22 November 2026, when the margins took the cycle's
+        // poses (all of them in one test ran past the 15-minute limit), and one per pose where a config's poses
+        // together do (`loops_keep_their_margins_at`). Not over the bounds, so the default filter keeps them.
+        (@configured $name:literal) => {
+            #[test]
+            fn as_configured() {
+                super::super::loops_keep_their_margins(&[$name], None);
+            }
+        };
+        (@configured $name:literal [$($pose:ident $k:literal),+]) => {
+            $(
+                #[test]
+                fn $pose() {
+                    super::super::loops_keep_their_margins_at(&[$name], None, Some($k));
+                }
+            )+
         };
     }
     swept!(
@@ -1420,7 +1474,7 @@ mod across_the_bounds {
         palletiser: "palletiser",
         hexapod: "hexapod",
         cable_planar: "cable-planar",
-        cable_spatial: "cable-spatial",
+        cable_spatial: "cable-spatial" [as_configured_at_start 0, as_configured_at_pose_1 1, as_configured_at_pose_2 2],
         disc_cam: "disc-cam",
         tripod: "tripod",
         wafer_handler: "wafer-handler",
@@ -1433,6 +1487,7 @@ mod across_the_bounds {
         mover_track: "mover-track",
         overhead_crane: "overhead-crane",
         exct_30: "EXCT-30",
+        t_gantry_conveyor: "t-gantry-conveyor",
     );
 }
 
@@ -1735,4 +1790,33 @@ fn a_pick_whose_hook_block_would_hang_inside_the_payload_is_refused() {
     assert_eq!(with(2.7, true), Some(("error-pick-hook-in-payload", "cycle.segment[2]".to_string())));
     assert_eq!(with(2.5, true), None);
     assert_eq!(with(2.7, false), None);
+}
+
+/// The margins at a pose of the cycle are taken in the payload state the cycle has there (`margin_payloads`), not the
+/// start's. The single axis starts at 0.1 m with the payload on and the cycle's first segment arrives at 0.9 m with it
+/// off (the second returns to the start with it on, a state already measured): two states, and the run at 0.9 m is
+/// named for it and is, to the bit, the config started at 0.9 m with `effects.payload = false` and no cycle, which
+/// is not what the same pose with the payload on measures. Fails where the runs keep the start's state (the run is
+/// named `start.pose=[0.9]` and measures the loaded axis).
+#[test]
+fn the_margins_at_a_pose_follow_the_payload_the_cycle_has_there() {
+    use sim_components::analysis::{margin_payloads, velocity_loop_margins};
+    let entry = sim_machines::find("single-axis").unwrap();
+    let cfg = entry.config();
+    assert_eq!(margin_payloads(&cfg).unwrap(), [true, false]);
+    let runs = velocity_loop_margins(entry, &cfg, &[]).unwrap();
+    assert_eq!(
+        runs.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(),
+        ["", "start.pose=[0.9] effects.payload=false"]
+    );
+    let figures = |cfg: &Config| {
+        let measured = velocity_loop_margins(entry, cfg, &[]).unwrap();
+        measured[0].1.iter().map(|m| (m.crossover_hz, m.phase_margin_deg, m.gain_margin_db)).collect::<Vec<_>>()
+    };
+    let at_0_9 = ["start.pose = [0.9]", "cycle.segment = []"];
+    let unloaded = figures(&config_of(&cfg, &[at_0_9[0], at_0_9[1], "effects.payload = false"]));
+    let loaded = figures(&config_of(&cfg, &at_0_9));
+    let run: Vec<_> = runs[1].1.iter().map(|m| (m.crossover_hz, m.phase_margin_deg, m.gain_margin_db)).collect();
+    assert_eq!(run, unloaded);
+    assert_ne!(run, loaded);
 }

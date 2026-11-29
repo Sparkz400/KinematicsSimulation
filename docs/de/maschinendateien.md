@@ -19,6 +19,7 @@ Referenzdokumente, auf die verwiesen wird, gibt es nur auf Englisch.
 - [Schneckengetriebe](#schneckengetriebe)
 - [Die Umschlingung des Riemens und eine sich neigende Achse](#die-umschlingung-des-riemens-und-eine-sich-neigende-achse)
 - [Die anderen Beispiele: ein CoreXY und ein XYZ-Portal](#die-anderen-beispiele-ein-corexy-und-ein-xyz-portal)
+- [Netze für die 3D-Ansicht](#netze-für-die-3d-ansicht)
 - [Was geprüft wird, und wie Fehler lauten](#was-geprüft-wird-und-wie-fehler-lauten)
 - [Das Modell dahinter](#das-modell-dahinter)
 - [Was Maschinendateien noch nicht können](#was-maschinendateien-noch-nicht-können)
@@ -282,7 +283,7 @@ Motorsignale und von `--motor N`.
 | | `body`, `at_m` | | ein Körper, auf dem sie mitfährt, und wo die 3D-Ansicht sie zeichnet (von diesem Körper aus) |
 | `frame` | `axis` | Pflicht | die waagrechte Achse, entlang der der Rahmen schwingt (`effects.frame_compliance`, elastisches Modell); höchstens einer |
 | | `mass_kg`, `stiffness_n_m`, `damping_n_s_m` | Pflicht | Masse, Steifigkeit und Dämpfung des Rahmens in seiner Schwingung |
-| `span` | `section` | Pflicht | ein freies Riementrum dieses Abschnitts, für seine Querschwingung (`effects.belt_span_vibration`) |
+| `span` | `section` | Pflicht | ein freies Riementrum dieses Abschnitts, für seine Querschwingung (`effects.belt_span_vibration`); `yaw_lever_m` und `yaw_lever_axes`, wo es quer zu einer gierenden Brücke von ihrer Mitte liegt (m, und je Meter jeder Achse): das Gieren bewegt seinen Riemen mit |
 | | `length_m` | Pflicht | seine Länge bei allen Achsen auf 0, m |
 | | `axes` | | wie viel länger es je Meter jeder Achse wird |
 | `screw` | `gearbox`, `axis` | Pflicht | ein Kugelgewindetrieb am Abtrieb dieses Getriebes, dessen Mutter diese Achse treibt ([unten](#spindeln-zahnstangen-linearmotoren-und-rundtische)) |
@@ -735,7 +736,7 @@ tolerance_m = "gantry.sync_tolerance_m"
   entlang der Brücke geschoben wird, wo er auch steht (-4,2 N m für den Kopf von 7 kg bei 2 m/s²), und ein Kopf
   außerhalb der Mitte lässt sie gieren, wenn die Brücke beschleunigt (-m e a). Ein starrer Riemen lässt den H-Bot gieren
   (der Kopf kann bei festgehaltenen Motoren entlang der Brücke fahren), er giert also in beiden Modellen; mit dem Effekt
-  an wächst der Bahnfehler seines Zyklus von 0,06 auf 1,12 mm. Beim CoreXY zieht jeder Riemen an beiden Enden: sein
+  an wächst der Bahnfehler seines Zyklus von 0,06 auf 1,09 mm. Beim CoreXY zieht jeder Riemen an beiden Enden: sein
   Moment ist die Summe der Zugkräfte des einen Riemens gegen die des anderen, -0,19 N m für den Zug von 8 N, der einen
   H-Bot mit -2,4 gieren ließe, und sein Bahnfehler bleibt 0,02 mm. Ein starrer Riemen hält das Gieren eines CoreXY: sein
   starres Modell hat keins. (Im Text vom 14. November standen 0,80, 0,20 und 0,06 mm; sein eigener Stand gibt 1,07, 0,25
@@ -743,7 +744,9 @@ tolerance_m = "gantry.sync_tolerance_m"
   0,225 mm: die Trume der Riemen der Dateien tragen ihre eigene Masse, beim H-Bot mu (L + 8 (0,65 - y)) auf X, wo die
   Klumpen mu L hatten (0,86 gegen 0,42 kg bei y = 0,1 m), und 2 mu (2 x - 1) zwischen X und Y; mit effects.belt_mass aus
   sind es vorher und nachher 1,07 mm. Welcher der beiden Terme die Brücke mehr gieren lässt, ist nicht getrennt. Die
-  0,06 mm des CoreXY wurden
+  Trume des Riemens entlang der Brücke folgen ihrem Gieren seit dem 25. November (`yaw_lever_m`): die 1,12 mm des H-Bots
+  wurden damit 1,09 mm, gerechnet am 26. November (`sim-cli analyze --machine-file machines/h-bot.toml --set
+  effects.gantry_yaw=true`; CoreXY 0,02 mm, Zahnstangenportal 0,23 mm). Die 0,06 mm des CoreXY wurden
   am 14. November mit dem Merge d360b7ed 0,02 mm.)
 
 **Körper auf Drehachsen und der Werkzeugmittelpunkt.** Ein Körper darf mit Drehachsen fahren: `offset_m` ist sein
@@ -820,6 +823,33 @@ er hält Schlitten und Nutzlast, m g r / i = 3,5 kg · 9,81 m/s² · 0,02 m / 10
 Beide bestehen mit den Platzhalterwerten des T-Portals jedes Urteil ihres Zyklus (`sim-cli verdicts --machine-file ...`);
 keine ist eine reale Maschine.
 
+## Netze für die 3D-Ansicht
+
+Die App zeichnet jedes Teil, das eine Maschine meldet, als Quader, Zylinder (mit Flansch und Wellenstumpf, wo er etwas
+länger als breit ist), genutete Stange (ein langer Quader mit fast quadratischem Querschnitt) oder Streifen. Ein Teil
+kann stattdessen aus einem CAD-Modell gezeichnet werden. Wo die Modelle liegen, sagt die Konfiguration oder
+Maschinendatei in einer optionalen Tabelle `[scene]`:
+
+```toml
+[scene]
+meshes_dir = "meshes"       # ein Verzeichnis, relativ zu dieser Datei (oder absolut)
+```
+
+In diesem Verzeichnis sucht die App für jedes Teil der Szene `<Teil-id>.glb`, so wie die Teil-ids der 3D-Ansicht heißen
+(`motor`, `belt`, ...; ein Teil in der Ansicht anzuklicken zeigt seine id). Ein Teil mit Datei wird daraus gezeichnet;
+ein Teil ohne bleibt, wie es war, und ebenso die ganze Ansicht, wo der Schlüssel fehlt oder das Verzeichnis nicht da
+ist. Gemeldet wird nichts, da die meisten Teile kein Modell haben. Gelesen werden nur glTF-Binärdateien (`.glb`), und
+jede muss alles enthalten, was sie braucht (eingebettete Texturen). Ein Modell behält die Größe, in der es gemacht
+wurde, mit seinem Ursprung am Ort des Teils in der Szene und den Achsen von glTF, wie die 3D-Ansicht sie hat (x nach
+rechts, y nach oben, z zum Betrachter); es bewegt und dreht sich mit dem Teil und wird nicht an es angepasst gestreckt.
+CAD-Dateien von Herstellern dürfen meist nicht weitergegeben werden: Die Netze gehören neben die eigene Konfiguration,
+nicht in ein Repository, das veröffentlicht wird. Wo der Schlüssel fehlt, werden die Netze im eigenen Ordner
+`assets/meshes/<Name der Konfigurationsdatei>/` der App weiter gefunden.
+
+`scene.meshes_dir` ist ein Schlüssel, den die Konfiguration jeder Maschine annimmt. Die App liest ihn neu, wenn sich die
+Konfiguration ändert (das Parameterfeld nimmt `scene.meshes_dir = "meshes"`), und zeichnet die Teile neu; die
+Kommandozeile und die übrigen Oberflächen ignorieren ihn.
+
 ## Was geprüft wird, und wie Fehler lauten
 
 Eine Maschinendatei wird beim Laden vollständig geprüft, bevor etwas läuft:
@@ -893,6 +923,20 @@ vielen Motoren. Es ist das Modell der Crates Einzelachse und T-Portal, für jede
   nimmt (`mech::ToothJump`); eine Scheibe mit einem Abschnitt nur auf einer Seite (eine Trommel) lehnt den Effekt ab.
 - Trumschwingung (`machine.span`): die erste Querschwingung jedes Trums bei der Spannung seines Abschnitts, gegen das,
   was die Antriebe anregen (`mech::span_frequency`).
+- Die Trume des Riemens auf einer gierenden Brücke (`yaw_lever_m`, `yaw_lever_axes` eines Trums, mit `effects.gantry_yaw`
+  und `machine.gantry`): wo ein Trum quer zur Brücke von ihrer Mitte liegt, l_s = l0_s + b_s · q (m; b_s je Meter jeder
+  Achse bei einem Trum, das am Kopf endet), bewegt das Gieren es entlang der Achse d der Brücke um l_s mal den Gierwinkel,
+  wie einen Körper an diesem Hebel. Seine Geschwindigkeit über Grund ist V_s v + l_s psi' d + e du, die Giersäule von V_s
+  enthält also l_s d, und die Massenmatrix bekommt mu L_s V_s' V_s damit (`span_rows`); die Geschwindigkeitsterme nach
+  Lagrange tragen die Änderung des Hebels mit den Koordinaten. Ein Trum ohne Hebel ist wie zuvor (das Gieren bewegt es
+  nicht). Die Trume des H-Bots entlang x und die des CoreXY entlang y tragen die ±0,3 m ihrer Enden, die die
+  Gierbeiwerte ihrer Abschnitte festlegen (Achsen mal Hebel); die Trume quer zur Brücke (und die Y-Riemen des Zweiantriebs-
+  und des Zahnstangenportals) haben keinen, da ihre Dateien nicht sagen, wo entlang der Brücke jedes liegt: das Gieren
+  lässt sie bei der Geschwindigkeit ihrer Brücke. Von Hand beim H-Bot bei x = 0,37 m wächst der Eintrag des Gierens in
+  der Massenmatrix des Riemens um mu 0,3² · 2,6 m = 0,0234 kg m², seine Kopplung an x um 0,0156 und an y um -0,078 kg m
+  (`the_belts_runs_along_the_bridge_ride_its_yaw`); die Energie bleibt erhalten
+  (`the_energy_closes_with_the_belts_runs_on_the_yaw`). Nicht darin: der Impuls des Rahmens (`effects.base_compliance`)
+  nimmt die Trume weiter mit den Achsgeschwindigkeiten ohne das Gieren.
 - Die Riemenmasse Trum für Trum: wo jedes Trum die Geschwindigkeit seines Riemens über Grund je Achsgeschwindigkeit
   angibt (`velocity_x`, `velocity_y`, `velocity_z`, entlang der Achsen der 3D-Ansicht) und die Trume zusammen der ganze
   Riemen sind (sonst abgelehnt), bewegt sich jedes Trum, L_s = L0_s + c_s · q lang, mit V_s v über Grund, mit dem

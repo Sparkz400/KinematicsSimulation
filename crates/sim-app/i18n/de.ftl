@@ -625,3 +625,16 @@ ui-loop-unit-circle = Einheitskreis
 ui-view-more = Mehr…
 ui-view-less = Weniger
 ui-view-more-hint = Zeigt oder verbirgt die übrigen Bedienelemente der Ansicht: was außer den Teilen gezeichnet wird, die Eigenform, den Vergleichslauf, die Farben der Bahn und die Überhöhung. In einem kleinen Fenster sind sie zuerst verborgen, damit die Maschine sichtbar bleibt.
+
+ui-view-triad = Achsen
+ui-view-triad-hint = Zeichnet die Achsen x (rot), y (grün) und z (blau) der Maschine, wie die Kamera sie sieht, in die linke untere Ecke der Ansicht. x zeigt nach rechts, y in die Tiefe und z nach oben, wie in den Szenenkoordinaten der Konfiguration (Hindernisse).
+ui-view-grid = Raster
+ui-view-grid-hint = Zeichnet ein Raster auf den Boden unter der Maschine und schreibt die Größe seiner Zellen dazu, um Größen daran abzulesen. Die Zellgröße richtet sich nach der Größe der Maschine.
+ui-view-grid-spacing = Rasterzelle { $arg } mm
+ui-view-travel = Verfahrweg
+ui-view-travel-hint = Zeichnet, wohin jede Achse das Werkzeug bringen kann, von ihrer unteren bis zu ihrer oberen Grenze, die anderen Achsen dort, wo die Maschine gestartet ist, und schreibt die Grenzen dazu. Nur für Achsen, die das Werkzeug in der 3D-Ansicht bewegen.
+ui-view-ortho = Parallel
+ui-view-ortho-hint = Zeichnet die Ansicht ohne Perspektive: parallele Kanten bleiben parallel, und Größen schrumpfen nicht mit dem Abstand, so dass Vorne, Seite und Oben wie Zeichnungen zu lesen sind.
+ui-view-axis-x = X
+ui-view-axis-y = Y
+ui-view-axis-z = Z

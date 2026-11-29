@@ -119,8 +119,10 @@ velocity_delay_cycles = 1
 kv_1_s = 100.0
 # A direct drive on a linear scale is tuned harder than a geared one. Found with `velocity_loop_margins` over the
 # [bounds], friction on and off: at least 42 degrees and 10 dB at kp 8000 N s/m (16000 left 20 degrees with friction
-# off); it settles to 25 um (4000, kv 50: 86 um).
-velocity_kp_nm_s_rad = 8000.0
+# off); it settles to 25 um (4000, kv 50: 86 um). 6500 since 26 November 2026, when the margins took the cycle's
+# return pose [0.9] without the payload (8 kg moving for 13, the loop's gain 1.6 times): 8000 left it 32.8 degrees
+# with friction off, 6500 38.3 degrees and 10.47 dB (6000: 40.0); the settling 7.9 um against 6.6 um at 8000.
+velocity_kp_nm_s_rad = 6500.0
 velocity_tn_s = 0.02
 velocity_feedforward_factor = 1.0
 torque_feedforward_factor = 1.0
