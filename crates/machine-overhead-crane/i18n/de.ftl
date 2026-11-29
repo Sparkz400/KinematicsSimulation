@@ -68,6 +68,7 @@ effect-hook_block = Hakenflasche und Last pendeln getrennt am Anschlagmittel (Do
 effect-joint_elasticity = Antriebe sind elastisch (Getriebeverdrehung und Spiel)
 effect-bridge_skew = Brücke auf zwei Kopfträgern mit Schränkungswinkel
 param-floor_friction_coefficient = Reibung zwischen stehender Last und Boden
+param-hook_block_friction_coefficient = Reibung zwischen Hakenflasche und den Flächen der Last
 param-sling_length_m = Länge des Anschlagmittels, Hakenflasche bis Last [m]
 param-bridge_gauge_m = Abstand der Brückenschienen [m]
 param-bridge_wheelbase_m = Radstand eines Kopfträgers [m]

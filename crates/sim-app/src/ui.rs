@@ -155,6 +155,22 @@ pub struct Overlays {
     /// The view's controls open (`true`) or folded to their first row; `None` until the user picks one: open where the
     /// view is at least `CONTROLS_OPEN_FROM` tall, so that at 1280 x 720 they leave the machine in sight.
     pub controls: Option<bool>,
+    /// The machine's x, y and z axes (red, green, blue) in a corner of the view, as the camera sees them.
+    pub triad: bool,
+    /// A grid on the floor with its spacing written (`nice_spacing`): a scale to read sizes by.
+    pub grid: bool,
+    /// Each axis's travel limits as a line in the scene where the machine maps its axes into it (`Session::travel`).
+    pub travel: bool,
+    /// The camera without perspective: parallel lines stay parallel and sizes do not shrink with distance.
+    pub ortho: bool,
+}
+
+/// The grid's spacing in m: 1, 2 or 5 times a power of ten, the one that gives about ten cells across `width`.
+pub fn nice_spacing(width: f32) -> f32 {
+    let raw = (width / 10.0).max(1e-4);
+    let decade = 10f32.powf(raw.log10().floor());
+    let step = [1.0, 2.0, 5.0, 10.0].into_iter().find(|s| s * decade >= raw * 0.9).unwrap_or(10.0);
+    step * decade
 }
 
 /// The view's height in logical pixels from which its controls start open (`Overlays::controls`): opened, their rows
@@ -632,6 +648,18 @@ pub fn view_controls(ui: &mut Ui, model: &Model, overlays: Overlays, view: ViewI
             ui.checkbox(&mut shown.forces, tr("ui-view-forces")).on_hover_text(tr("ui-view-forces-hint"));
             ui.checkbox(&mut shown.planned, tr("ui-view-planned")).on_hover_text(tr("ui-view-planned-hint"));
             ui.checkbox(&mut shown.load, tr("ui-view-load")).on_hover_text(tr("ui-view-load-hint"));
+            if shown != overlays {
+                actions.push(Action::Overlays(shown));
+            }
+        });
+        // The aids for reading the view: which way the axes point, how large things are, how far each axis goes, and a
+        // camera without perspective (the front, side and top presets above are then true elevations).
+        ui.horizontal_wrapped(|ui| {
+            let mut shown = overlays;
+            ui.checkbox(&mut shown.triad, tr("ui-view-triad")).on_hover_text(tr("ui-view-triad-hint"));
+            ui.checkbox(&mut shown.grid, tr("ui-view-grid")).on_hover_text(tr("ui-view-grid-hint"));
+            ui.checkbox(&mut shown.travel, tr("ui-view-travel")).on_hover_text(tr("ui-view-travel-hint"));
+            ui.checkbox(&mut shown.ortho, tr("ui-view-ortho")).on_hover_text(tr("ui-view-ortho-hint"));
             if shown != overlays {
                 actions.push(Action::Overlays(shown));
             }

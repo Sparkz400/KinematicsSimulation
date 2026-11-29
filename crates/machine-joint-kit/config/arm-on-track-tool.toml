@@ -659,6 +659,10 @@ brake_torque_nm = 3.2
 velocity_kp_nm_s_rad = 0.4
 kv_1_s = 30.0
 
+# The arm's shoulder's own gain, as `arm-on-track.toml` has it (26 November 2026, the reasons there).
+[drive.3]
+velocity_kp_nm_s_rad = 0.3
+
 [drive.5]
 velocity_kp_nm_s_rad = 0.05
 

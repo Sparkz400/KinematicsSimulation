@@ -143,6 +143,7 @@ def test_analyze_matches_the_cli():
     assert len(frame) == len(rows)
 
 
+@pytest.mark.slow
 def test_verdicts_and_bands_match_the_cli():
     cfg = ks.Config(FIRST)
     plain = ks.verdicts(cfg)
@@ -162,6 +163,7 @@ def test_a_heavier_payload_raises_the_torque():
     assert ks.analyze(heavy)["rms_torque_nm"].max() > ks.analyze(light)["rms_torque_nm"].max()
 
 
+@pytest.mark.slow
 def test_sizing_ranks_passing_motors_first():
     found = ks.sizing(ks.Config(LAST))
     assert len(found["motor"]) > 0
@@ -169,6 +171,7 @@ def test_sizing_ranks_passing_motors_first():
     assert passes == sorted(passes, reverse=True)
 
 
+@pytest.mark.slow
 def test_sizing_gives_the_wide_table_and_ranks_by_energy():
     # The columns of `sim-cli search`: figures per candidate, one utilisation column per check, and the front.
     found = ks.sizing(ks.Config(LAST), series="1FK2104", drives="neighbours", rank_by="energy")
@@ -242,6 +245,7 @@ def test_sweep_matches_the_cli():
         ks.sweep(cfg, from_hz=0.0)
 
 
+@pytest.mark.slow
 def test_optimise_matches_the_cli():
     cfg = ks.Config(FIRST)
     result = ks.optimise(cfg, runs=3, nominal=True)
@@ -354,6 +358,7 @@ def test_tuning_matches_the_cli():
         np.testing.assert_allclose(result[column], floats(rows, column), atol=0.51 * 10**-places, err_msg=column)
 
 
+@pytest.mark.slow
 def test_margins_match_the_cli():
     result = ks.margins(ks.Config(FIRST))
     rows = cli("margins", FIRST)
@@ -402,6 +407,7 @@ def test_sensitivity_matches_the_cli():
 
 
 
+@pytest.mark.slow
 def test_global_sensitivity_matches_the_cli():
     cfg = ks.Config(FIRST)
     result = ks.global_sensitivity(cfg, method="morris", samples=2, groups=["friction_x"], results=["rms-torque:a"])
@@ -484,6 +490,7 @@ def test_fmu_matches_the_cli(tmp_path):
         ks.fmu(ks.Config(FIRST), tmp_path / "four.fmu", binaries=[binary], fmi=4)
 
 
+@pytest.mark.slow
 def test_verdicts_at_the_worst_corner_match_the_cli():
     # As the CLI's own test: the first machine with one motor, from cold, so that the search stays short (the first
     # machine's took half an hour on CI, twice).
@@ -501,6 +508,7 @@ def test_verdicts_at_the_worst_corner_match_the_cli():
             ks.verdicts(cfg, **bad)
 
 
+@pytest.mark.slow
 def test_sizing_of_one_motor_and_by_vendor_match_the_cli():
     # The first machine file of machines/ with two motors or more; its last motor sized on its own.
     files = sorted((ROOT / "machines").glob("*.toml"))

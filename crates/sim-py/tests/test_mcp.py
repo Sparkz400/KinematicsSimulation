@@ -95,7 +95,7 @@ def test_sessions_config_and_a_misspelt_key():
     assert ks.Config(GANTRY, text=text).leaves() == ks.Config(GANTRY).leaves()
 
 
-@pytest.mark.parametrize("machine", [GANTRY, AXIS])
+@pytest.mark.parametrize("machine", [pytest.param(GANTRY, marks=pytest.mark.slow), AXIS])
 def test_describe_check_analyze_margins_accuracy(machine):
     cfg = ks.Config(machine)
     about = call("describe_machine", session=machine)
@@ -155,6 +155,7 @@ def test_run_path_gives_the_path_error_and_a_refusal_in_words():
     assert error and "travel range" in text
 
 
+@pytest.mark.slow
 def test_sizing_search_optimiser_and_sensitivity_on_the_axis():
     found = call("find_motor", session=AXIS, series="1FK2", top=2)
     s = ks.sizing(ks.Config(AXIS), series="1FK2")

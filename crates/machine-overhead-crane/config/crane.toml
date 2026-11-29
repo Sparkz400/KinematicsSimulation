@@ -267,6 +267,10 @@ payload_kg = 250.0
 # [estimate] With effects.floor_contact: Coulomb friction between the standing load and the floor (steel or wood on
 # concrete, 0.3 as for a crate on a workshop floor), smoothed over crane.rolling_smoothing_m_s.
 floor_friction_coefficient = 0.3
+# [estimate] With effects.hook_block and effects.floor_contact: Coulomb friction of the hook block rubbing along the
+# payload's faces (steel hook block on a painted steel or wooden load, 0.3 as the floor's; no measured value), smoothed
+# over crane.rolling_smoothing_m_s.
+hook_block_friction_coefficient = 0.3
 # [estimate] With effects.hook_block: the sling from the hook block to the load's centre of mass (m).
 sling_length_m = 1.0
 # [estimate] With effects.bridge_skew: the rails' distance, the girder with a 0.3 m margin outside the trolley's stroke
@@ -642,6 +646,7 @@ crane.hook_mass_kg = [10.0, 25.0]
 crane.floor_height_m = [0.3, 0.6]
 crane.rolling_coefficient = [0.004, 0.01]
 crane.floor_friction_coefficient = [0.2, 0.5]
+crane.hook_block_friction_coefficient = [0.15, 0.6]
 crane.sling_length_m = [0.5, 2.0]
 crane.bridge_gauge_m = [4.0, 8.0]
 crane.bridge_wheelbase_m = [1.5, 3.0]

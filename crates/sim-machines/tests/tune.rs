@@ -180,3 +180,26 @@ fn a_notch_at_zero_hertz_is_none_for_that_motor_alone() {
         assert!(moved(1) > 0.1 && moved(0) < moved(1), "{pose}: {:?} against {:?}", a, b);
     }
 }
+
+/// The gains found hold the margins also with the friction off, as the shipped gains are judged
+/// (`control::loops_keep_their_margins`): the T-gantry's friction-off pass is what stops its gain (0.04 left 33.0 degrees
+/// at the left with Z down, 22 November 2026), where with friction as configured alone `tune` found some 0.049 (the
+/// user guide's figure for it). Started at the shipped 0.037, the tuned config's margins measured by an independent
+/// call with motor and guide friction off are at least 35 degrees and 6 dB for every motor, and no motor's gain is
+/// above 0.045; with the friction-off pass taken out of `tune` they are not (about 33 degrees).
+#[test]
+fn the_gains_found_hold_their_margins_with_the_friction_off_too() {
+    let entry = entry("t-gantry");
+    let tuned = velocity_loops(entry, &entry.config(), &Targets { notch: false, ..Targets::default() }).unwrap();
+    assert!(tuned.met, "{tuned:?}");
+    let off = with(&tuned.config, &["effects.motor_friction = false".into(), "effects.guide_friction = false".into()]);
+    for (pose, margins) in velocity_loop_margins(entry, &off, &[]).unwrap() {
+        for (k, m) in margins.iter().enumerate() {
+            assert!(
+                m.stable() && m.phase_margin_deg >= 35.0 && m.gain_margin_db >= 6.0,
+                "friction off, run '{pose}', motor {k}: {m:?}"
+            );
+        }
+    }
+    assert!(tuned.motors.iter().all(|m| m.after.kp < 0.045), "{tuned:?}");
+}

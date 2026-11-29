@@ -1,7 +1,8 @@
 name: CI
 
 # A push to a branch other than main runs nothing: its pull request does (otherwise each push of a pull request's
-# branch ran the workflow twice). The long sweeps run weekly and by hand, not on a push (see the job "sweeps").
+# branch ran the workflow twice). A pull request and a push to main run the fast checks, within 15 minutes; every test
+# runs nightly on main (and by hand, or on a pull request labelled full-tests), the long sweeps on Sunday's night.
 on:
   push:
     branches: [main]
@@ -9,24 +10,28 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
   schedule:
+    # Monday to Saturday the full run; on Sunday the full run and the sweeps (the job "sweeps" asks for this cron).
+    - cron: "0 1 * * 1-6"
     - cron: "0 1 * * 0"
   workflow_dispatch:
 
-# A newer push to a pull request stops the run of the older one; runs on main all finish.
+# A newer push to a pull request stops the run of the older one; runs on main all finish. The full and the fast run
+# are groups of their own: `gh pr create --label full-tests` sends "opened" without the label and "labeled" at once,
+# and in one group the fast run cancelled the full one (pull request 10, 28 November 2026).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 'full' || 'fast' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
-  # A pull request runs the fast tests (profile ci: the default filter of .config/nextest.toml leaves out the tests that
-  # take over 20 s each); a push to main, the weekly run, a run by hand and a pull request labelled full-tests run every
-  # test (profile ci-full). The branch protection of main requires the full run's partitions 3 to 6, which only a
-  # labelled pull request has: a slow test cannot turn main red unseen (it did twice in November 2026).
-  TEST_PROFILE: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 'ci-full' || 'ci' }}
+  # Every test (profile ci-full, pytest with its slow tests) nightly, by hand and on a pull request labelled
+  # full-tests; else the fast ones (profile ci: none over 10 s on a runner; pytest -m "not slow"), so that a pull
+  # request's checks, which the branch protection of main requires, take 15 minutes at most.
+  FULL: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests') }}
+  TEST_PROFILE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 'ci-full' || 'ci' }}
   # The jobs "test" split the tests into this many partitions per platform; keep it equal to the length of their
   # matrix's list "partition".
-  PARTITIONS: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 6 || 2 }}
+  PARTITIONS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 6 || 4 }}
 
 # The jobs that need the test binaries wait for "build" and run even when it failed for the other platform
 # (`!cancelled()`); where their own platform's archive is missing, they fail at its download. No job skips the steps
@@ -115,7 +120,7 @@ jobs:
           compression-level: 0
 
   # The tests in partitions (settings in .config/nextest.toml), each on a runner of its own: nextest deals the tests of
-  # each binary out in turn (`--partition count`). A stuck test is stopped after 30 minutes (profile ci) or 90 (ci-full).
+  # each binary out in turn (`--partition count`). A stuck test is stopped after 5 minutes (profile ci) or 90 (ci-full).
   # The PLC tests run against the wall clock: on a runner busy with the simulation tests they miss their times, so they
   # run in the job "plc".
   test:
@@ -125,13 +130,13 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest]
-        partition: ${{ fromJSON((github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && '[1, 2, 3, 4, 5, 6]' || '[1, 2]') }}
+        partition: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && '[1, 2, 3, 4, 5, 6]' || '[1, 2, 3, 4]') }}
     name: test (${{ matrix.os }}, ${{ matrix.partition }})
     runs-on: ${{ matrix.os }}
-    # A push's partitions took up to 75 minutes on 16 November 2026 (Windows, 2 and 4), and the tests that took over
-    # 30 s then took 1.7 times as long on 22 November (median of 29, a pull request's run); on 25 November two Windows
-    # partitions ran past 150 minutes.
-    timeout-minutes: 240
+    # The fast run's partitions take some 3 minutes (about 50 runner-minutes of tests over four partitions of four
+    # threads). The full run's took up to 168 minutes (29 November 2026, Windows, its slowest test stopped at 90; the
+    # tool tables may take 150 since, .config/nextest.toml).
+    timeout-minutes: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 300 || 12 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # nextest starts every binary of the archive to list its tests: the app's needs Bevy's libraries on Linux.
@@ -207,7 +212,7 @@ jobs:
   # every sweep the others do not name, so that a new one is run, not left out.
   sweeps:
     needs: build
-    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ !cancelled() && (github.event.schedule == '0 1 * * 0' || github.event_name == 'workflow_dispatch') }}
     strategy:
       fail-fast: false
       matrix:
@@ -386,10 +391,13 @@ jobs:
           pip install maturin==1.16.0
           (cd crates/sim-py && maturin build --release --locked --out ../../target/wheels)
           pip install target/wheels/*.whl "pytest==9.2.0" "pytest-xdist==3.8.0" pandas matplotlib nbformat nbclient ipykernel "fmpy==0.3.32" "mcp==2.3.0"
-      # One worker per core (-n auto); --durations lists the slowest, to see which test made the job slow.
+      # One worker per core (-n auto); --durations lists the slowest, to see which test made the job slow. The fast run
+      # leaves out the tests marked slow (over a minute on a runner; the two sizing tests took 19 and 17 minutes).
       - name: Tests
         shell: bash
-        run: pytest crates/sim-py/tests -q -n auto --durations=10
+        run: |
+          if [ "$FULL" = "true" ]; then marks=(); else marks=(-m "not slow"); fi
+          pytest crates/sim-py/tests -q -n auto --durations=15 "${marks[@]}"
       # STEP reading needs OpenCascade (cadquery-ocp); the FreeCAD macro's test skips without FreeCAD. The tests find
       # the sim-cli built above in target/release.
       - name: CAD mass tests

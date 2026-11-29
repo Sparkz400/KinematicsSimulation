@@ -935,6 +935,8 @@ impl Controller {
         // top, where the motor's drive train is elastic (`Machine::trains`), the speed its twist adds at the most jerk
         // the axes' limits give the motor there, or at a step of that acceleration where the jerk limit is quicker than the
         // train's swing (`path::train_speed`, `motor_jerks`).
+        // That is `PlanLimits::speed_kept`, at the start pose; the time-optimal plan keeps back each place's own
+        // (`PlanLimits::kept_at`: the train, the inertia and the jerk there).
         let start_pose = cfg.f64s("start.pose")?;
         let trains = machine.trains(&start_pose);
         let jerks = motor_jerks(machine, &start_pose);
@@ -949,6 +951,16 @@ impl Controller {
                 path::speed_kept_of(p.ki, inertia, p.torque_ff, acc, p.max_speed, train)
             })
             .fold(path::PlanLimits::new(1.0, [0.0; 3]).speed_kept, f64::max);
+        // What `PlanLimits::kept_at` takes of each motor at any other pose than the start's: the same figures per motor.
+        let loops: Vec<path::LoopKeep> = motor_params
+            .iter()
+            .map(|p| path::LoopKeep {
+                ki: p.ki,
+                torque_ff: p.torque_ff,
+                peak_torque: p.peak_torque,
+                max_speed: p.max_speed,
+            })
+            .collect();
         let plan_limits = path::PlanLimits {
             reserve: torque_reserve,
             tension,
@@ -959,6 +971,7 @@ impl Controller {
             margin,
             hermite: !spline_c2,
             speed_kept,
+            loops,
         };
         // A path through via points has to be one the planner times, from where the segment before ends; timed as fast as
         // the motors allow, so has the straight way of every other segment.
@@ -1795,6 +1808,16 @@ impl Controller {
     /// Motor and drive data of motor `k`: `drive_params` with that motor's own values (`catalog::motor_config`).
     pub fn drive_params_of(&self, k: usize) -> &DriveParams {
         self.motor_params.get(k).unwrap_or(&self.params)
+    }
+
+    /// Every motor encoder without its rounding to counts and its noise, the speed still their difference per cycle
+    /// (`DriveParams::speed_from_positions`): for the small-signal loop measurement
+    /// (`analysis::velocity_loop_response`), whose test swing at high frequencies is a fraction of a count (a mover's
+    /// 3 N swings it 0.03 um at 1.6 kHz against 1 um counts): with them the rounding, not the loop, is measured.
+    pub fn unrounded_encoders(&mut self) {
+        for p in std::iter::once(&mut self.params).chain(&mut self.motor_params) {
+            (p.encoder_step, p.encoder_noise) = (0.0, 0.0);
+        }
     }
 
     /// Each motor's own drive and motor data (`drive_params_of`), in the order of `Machine::motors`.

@@ -383,6 +383,36 @@ impl Runner {
     }
 }
 
+/// How many pieces each axis's travel is cut into (`travel_lines`): enough for a turning axis's arc to read as one.
+const TRAVEL_STEPS: usize = 24;
+
+/// Each axis's travel as a line in the scene: where the tool goes (`Machine::scene_point`) as that axis alone runs
+/// from its `min` to its `max` with the others at `pose`. Axes that do not move the tool in the scene (no mapping, or
+/// less than a millimetre) and limits that are not numbers have none; the lines come with the index of their axis.
+pub fn travel_lines(machine: &dyn sim_core::Machine, pose: &[f64]) -> Vec<(usize, Vec<[f64; 3]>)> {
+    let mut lines = Vec::new();
+    for (i, axis) in machine.axes().iter().enumerate().filter(|(i, _)| *i < pose.len()) {
+        if !(axis.min.is_finite() && axis.max.is_finite() && axis.max > axis.min) {
+            continue;
+        }
+        let line: Option<Vec<[f64; 3]>> = (0..=TRAVEL_STEPS)
+            .map(|k| {
+                let mut at = pose.to_vec();
+                at[i] = axis.min + (axis.max - axis.min) * k as f64 / TRAVEL_STEPS as f64;
+                machine.scene_point(&at)
+            })
+            .collect();
+        // How far the line strays from its first point: a turning axis whose end meets its start still has reach.
+        let reach = line.as_ref().map_or(0.0, |l| {
+            l.iter().map(|p| (0..3).map(|c| (p[c] - l[0][c]).powi(2)).sum::<f64>().sqrt()).fold(0.0, f64::max)
+        });
+        if let Some(line) = line.filter(|_| reach >= 1e-3) {
+            lines.push((i, line));
+        }
+    }
+    lines
+}
+
 pub struct Session {
     requests: Sender<Request>,
     events: Arc<Mutex<Outbox>>,
@@ -390,6 +420,9 @@ pub struct Session {
     news: Arc<Mutex<ViewNews>>,
     pub signals: Vec<SignalInfo>,
     pub axes: Vec<AxisInfo>,
+    /// Where each axis's travel lies in the scene (`travel_lines`) with the other axes where the machine started, with
+    /// the index of the axis: for the 3D view's travel limits.
+    pub travel: Vec<(usize, Vec<[f64; 3]>)>,
     pub motors: Vec<MotorInfo>,
     /// Per motor: linear (m, m/s, N), `Machine::motor_linear`.
     pub motor_linear: Vec<bool>,
@@ -401,6 +434,7 @@ impl Session {
         let signals = runner.sim.signal_infos();
         let (axes, motors) = (runner.sim.machine.axes().to_vec(), runner.sim.machine.motors().to_vec());
         let motor_linear = (0..motors.len()).map(|k| runner.sim.machine.motor_linear(k)).collect();
+        let travel = travel_lines(runner.sim.machine.as_ref(), runner.sim.control.planned_pos());
         let (requests, inbox) = channel();
         let events = Arc::new(Mutex::new(Outbox::default()));
         let outbox = events.clone();
@@ -470,10 +504,12 @@ impl Session {
                 let Ok(mut outbox) = outbox.lock() else { return };
                 batch.drain(..).for_each(|event| outbox.push(event));
                 drop(outbox);
-                std::thread::sleep(Duration::from_millis(1));
+                // Paused and not swinging in a mode, nothing moves: look for requests less often, so that a paused
+                // machine in a window that idles (`update_mode` in main.rs) costs next to no processor time.
+                std::thread::sleep(Duration::from_millis(if paused && mode.is_none() { 20 } else { 1 }));
             }
         });
-        Ok(Self { requests, events, thread, news: window_news, signals, axes, motors, motor_linear })
+        Ok(Self { requests, events, thread, news: window_news, signals, axes, travel, motors, motor_linear })
     }
 
     /// The travelled path's points with their speed and plan since the last call, whether the path started anew

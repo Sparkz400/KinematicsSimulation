@@ -166,8 +166,9 @@ pub struct TGantry {
     /// Force on the tool in [X, Z] while the cycle dwells.
     process: [f64; 2],
     dwelling: bool,
-    /// An obstacle's push on the tool in [X, Z] (`Machine::set_tool_force`), held until changed.
-    push: [f64; 2],
+    /// An obstacle's push on the contact coordinates (`Machine::set_tool_force`): the tool's [X, Z], or with the lean the
+    /// elastic model's `coordinates`. Held until changed.
+    push: Stack<f64, MAX_COORDINATES>,
     stops: HardStop,
     /// Holding brake of one motor shaft.
     brake: HoldingBrake,
@@ -509,7 +510,7 @@ impl TGantry {
                 on("process_force", cfg.f64("process.force_z_n")?)?,
             ],
             dwelling: false,
-            push: [0.0; 2],
+            push: Stack::of_len(2),
             stops: HardStop::from_config(cfg)?,
             brake,
             brake_engaged: false,
@@ -1064,6 +1065,14 @@ impl TGantry {
             p.angle += lean;
         }
         (hanging, lean)
+    }
+
+    /// Whether an obstacle's push acts on the elastic model's coordinates themselves (`contact_state`): with the lean,
+    /// whose parts stand back from the tool's point each by its own lever (the payload 0.06 m below the flange, the Z
+    /// axis's foot above it), so that no one point is where they touch. On the coordinates the clearance's slopes along
+    /// each are those of whichever part touches, and so are the generalised forces.
+    fn pushes_on_coordinates(&self) -> bool {
+        self.elastic && self.flex.is_some()
     }
 
     /// Bearing friction of the idlers as forces opposing (vx, vz): each idler holds back the belt that
@@ -2142,13 +2151,53 @@ impl Machine for TGantry {
     fn set_dwelling(&mut self, dwelling: bool) {
         self.dwelling = dwelling;
     }
-    /// The push acts at the tool tip in either model; its power is the budget's crash row, not the process's.
+    /// The push acts on the contact point (`contact_state`) in either model; its power is the budget's crash row, not
+    /// the process's.
     fn set_tool_force(&mut self, force: &[f64]) -> bool {
-        self.push = [force[0], force[1]];
+        self.push = Stack::new();
+        force.iter().for_each(|f| self.push.push(*f));
         true
+    }
+    /// The tool's two axes, or with the lean the elastic model's coordinates (`pushes_on_coordinates`).
+    fn contact_axes(&self) -> usize {
+        if self.pushes_on_coordinates() { self.coordinates().len() } else { 2 }
+    }
+    /// With the lean the elastic model's coordinates and their rates (`pushes_on_coordinates`); a payload pushed at
+    /// its own point stood back by the lean from the Z axis's foot, which then went into the obstacle unheld (the
+    /// T-gantry's move into a slab sprang back with 107 J out of the crash row). Else the tool's.
+    fn contact_state(&self, s: &[f64], pos: &mut [f64], vel: &mut [f64]) {
+        if !self.pushes_on_coordinates() {
+            return self.tool_state(s, pos, vel);
+        }
+        for (k, &c) in self.coordinates().iter().enumerate() {
+            (pos[k], vel[k]) = (s[c], s[V + c]);
+        }
+    }
+    /// With the lean the contact's spring holds the lean through its lever, a mode faster than the load's on the belt:
+    /// the move into a slab left 6.3e-5 of its supply out of the budget at the simulation's own refinement (4 times
+    /// `sim.substeps`), 3.3e-5 at 8 times and 2.3e-5 at 16, near the 1.9e-5 that finer steps still leave.
+    fn push_substeps(&self) -> u32 {
+        if self.pushes_on_coordinates() { 4 } else { 1 }
+    }
+    /// The state with the coordinates at `at`, the rest as it is; else the rest at the tool pose `at`.
+    fn contact_placed(&self, s: &[f64], at: &[f64], out: &mut Vec<f64>) {
+        if !self.pushes_on_coordinates() {
+            let mut torque = vec![0.0; self.motors().len()];
+            return self.equilibrium(at, out, &mut torque);
+        }
+        out.clear();
+        out.extend_from_slice(s);
+        for (&c, &a) in self.coordinates().iter().zip(at) {
+            out[c] = a;
+        }
     }
     fn set_brake_engaged(&mut self, engaged: bool) {
         self.brake_engaged = engaged;
+    }
+    /// A stop met within the step (`HardStop::substeps`, `RotaryJoint::stop_substeps`).
+    fn substeps_wanted(&self, s: &[f64], _torque: &[f64], dt: f64, _substeps: u32) -> u32 {
+        let v = if self.elastic { [s[V + X], s[V + Z]] } else { [s[2], s[3]] };
+        (0..2).map(|k| self.stops.substeps(s[k], v[k], self.axes[k].max, dt)).max().unwrap_or(1)
     }
 
     fn memory(&self) -> Vec<f64> {
