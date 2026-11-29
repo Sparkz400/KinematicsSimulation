@@ -860,6 +860,14 @@ slow-timeout = { period = "60s", terminate-after = 30 }
 slow-timeout = { period = "60s", terminate-after = 90 }
 default-filter = "not ((package(sim-machines) & binary(control) & test(/^across_the_bounds::/)) | test(=the_exct_30_config_passes_settling_at_the_worst_corner_of_its_bounds))"
 
+# The command line's tool tables per machine run sim-cli, whose margins spread over every core: beside three other tests
+# on a runner's four the rotary hexapod's took 4652 s (28 November 2026, 470 s alone on 16 threads; the margins at each
+# payload state doubled its poses), the mover track's 5323 s on 25 November. Still a guard against a hang, inside the
+# job's 240 minutes.
+[[profile.ci-full.overrides]]
+filter = "package(sim-cli) & binary(cli) & test(/^step_bode_and_tuning_write_csv_for_every_machine::/)"
+slow-timeout = { period = "60s", terminate-after = 150 }
+
 # Each partition's times, which CI keeps as the artifacts junit-*: tools/slow_tests.py reads them all.
 [profile.ci-full.junit]
 path = "junit.xml"
