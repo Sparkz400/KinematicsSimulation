@@ -45,11 +45,11 @@ release built incrementally: after a change only what changed is compiled again.
 `.config/nextest.toml`. It does not run doctests, hence the second line.
 
 Its default profile runs the fast tests: it leaves out every test that takes over 20 s, written into its filter by
-`tools/slow_tests.py` from the timings of a full run. A pull request runs those. A push to main runs all of them (the
-profile `full` locally, `ci-full` in CI), and so does a pull request with the label `full-tests` (some two hours).
-Main's branch protection requires the full run's partitions, so label a pull request `full-tests` once it is ready to
-merge: a slow test it breaks shows before the merge, not after. The long sweeps run weekly and by hand (Actions, CI, "Run workflow"), not on
-a push, as they take hours: the velocity loops' margins across the bounds (`across_the_bounds::*` in the control tests
+`tools/slow_tests.py` from the timings of a full run. A pull request and a push to main run fewer in CI (profile `ci`:
+none that took over 10 s on a runner either), so that their checks, which main's branch protection requires, end within
+15 minutes. Every test runs nightly on main (the profile `full` locally, `ci-full` in CI, some three hours), by hand
+(Actions, CI, "Run workflow"), and on a pull request with the label `full-tests`, which is worth it for a change to the
+physics before its merge. The long sweeps run on Sunday's nightly run and by hand, as they take hours: the velocity loops' margins across the bounds (`across_the_bounds::*` in the control tests
 of sim-machines) and the EXCT-30's search for the worst corner of its bounds, which no profile runs by itself. The
 filter names each slow test exactly, so a new or renamed test (or a check split into one test per machine,
 `<check>::machine_06`) runs in the default profile until the list is written again.
@@ -72,15 +72,16 @@ red one hides none of the others; Windows and Linux each:
 
 - `lint`: `cargo fmt --check` and clippy, without waiting for any test; red in the first minutes.
 - `build`: every test binary, built once and packed with `cargo nextest archive`.
-- `test`: the archive run in partitions, each on a runner of its own (`--partition count:k/n`, n = 2 on a pull request,
-  6 on main), with the profile `ci` (fast tests) on a pull request and `ci-full` (all) on main. On main every partition
-  keeps its `junit.xml` as an artifact `junit-<os>-<k>`; `python tools/slow_tests.py junit-*/junit.xml` writes the slow
-  list from them as from a local full run (CI's runners have 4 cores, so the times are longer than on 16 threads).
+- `test`: the archive run in partitions, each on a runner of its own (`--partition count:k/n`, n = 4 on a pull request
+  and a push, 6 in the full run), with the profile `ci` (fast tests) or `ci-full` (all). In the full run every partition
+  keeps its `junit.xml` as an artifact `junit-<os>-<k>`; `python tools/slow_tests.py --ci junit-*/junit.xml` writes the
+  pull requests' list from them (the tests over 10 s on a runner, CI's runners have 4 cores), and without `--ci` the
+  default's list as from a local full run.
 - `plc`: the OPC UA tests that run against the wall clock, one at a time.
-- `sweeps` (weekly and by hand, not on a push): the long sweeps in fifteen groups (the slowest machines each alone), the
+- `sweeps` (Sunday's nightly run and by hand): the long sweeps in fifteen groups (the slowest machines each alone), the
   last taking every sweep the others do not name; a group may take up to GitHub's 6 hours.
 - `doctests`, `fmu` (the FMU check with fmpy), `python` (wheel, clippy of sim-py, pytest with one worker per core,
-  CAD mass tests), `deny`, `wasm`.
+  CAD mass tests; the tests marked slow only in the full run), `deny`, `wasm`.
 
 The jobs that run the archive wait for `build`, but run even when the other platform's build failed.
 
