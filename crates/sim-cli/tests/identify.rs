@@ -317,27 +317,31 @@ fn an_output_file_is_replaced_whole_or_not_at_all() {
     assert_eq!(std::fs::read_to_string(&out_file).unwrap(), "keep me\n");
 
     let dir = datasets().join("example-synthetic-belt-axis");
-    let done = cli(&[
-        "identify",
-        "--trace",
-        dir.join("trace.csv").to_str().unwrap(),
-        "--map",
-        dir.join("map.toml").to_str().unwrap(),
-        "--out",
-        out_file.to_str().unwrap(),
-    ]);
+    let (trace, map) = (dir.join("trace.csv"), dir.join("map.toml"));
+    let identify_to = |out: &str| {
+        cli(&["identify", "--trace", trace.to_str().unwrap(), "--map", map.to_str().unwrap(), "--out", out])
+    };
+    let temps = || -> Vec<String> {
+        std::fs::read_dir(out_file.parent().unwrap())
+            .unwrap()
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|n| n.starts_with('.') && n.ends_with("-atomic-out.csv"))
+            .collect()
+    };
+    let done = identify_to(out_file.to_str().unwrap());
     assert!(done.status.success(), "{}", text(&done.stderr));
     assert!(std::fs::read_to_string(&out_file).unwrap().starts_with("quantity,of,value"));
-    let left: Vec<_> = std::fs::read_dir(out_file.parent().unwrap())
-        .unwrap()
-        .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|n| n.starts_with('.') && n.ends_with("-atomic-out.csv"))
-        .collect();
-    assert!(left.is_empty(), "{left:?}");
+    assert!(temps().is_empty(), "{:?}", temps());
+    // A file that cannot be replaced (read-only, which Windows does not rename over) leaves no temporary file either.
+    let mut permissions = std::fs::metadata(&out_file).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&out_file, permissions.clone()).unwrap();
+    let _ = identify_to(out_file.to_str().unwrap());
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    std::fs::set_permissions(&out_file, permissions).unwrap();
+    assert!(temps().is_empty(), "{:?}", temps());
     // The null device is written to directly: there is no file to replace, and no folder to put one beside it in.
-    let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
-    let (trace, map) = (dir.join("trace.csv"), dir.join("map.toml"));
-    let discarded =
-        cli(&["identify", "--trace", trace.to_str().unwrap(), "--map", map.to_str().unwrap(), "--out", null]);
+    let discarded = identify_to(if cfg!(windows) { "NUL" } else { "/dev/null" });
     assert!(discarded.status.success(), "{}", text(&discarded.stderr));
 }

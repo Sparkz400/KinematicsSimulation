@@ -1237,11 +1237,17 @@ impl Write for Atomic {
         }
     }
     fn flush(&mut self) -> std::io::Result<()> {
-        if let Some(writer) = self.writer.take() {
-            writer.into_inner().map_err(|e| e.into_error())?.sync_all()?;
-            std::fs::rename(&self.temp, &self.target)?;
+        let Some(writer) = self.writer.take() else { return Ok(()) };
+        let done = writer
+            .into_inner()
+            .map_err(|e| e.into_error())
+            .and_then(|file| file.sync_all())
+            .and_then(|()| std::fs::rename(&self.temp, &self.target));
+        // The temporary file is not left behind when it could not be moved into place.
+        if done.is_err() {
+            let _ = std::fs::remove_file(&self.temp);
         }
-        Ok(())
+        done
     }
 }
 
