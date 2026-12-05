@@ -280,6 +280,13 @@ pub struct PathRun {
     pub orientation_speed: f64,
 }
 
+/// Why `Sim::plan_run` refused a path: its text does not read, or the controller cannot plan it.
+#[derive(Debug)]
+pub enum PathRunError {
+    Read(crate::program::ProgramError),
+    Plan(CommandError),
+}
+
 /// The config with `[path]` set: the analysis of the cycle runs this path (file name and text, as `--path FILE` reads
 /// it) instead, timed within the axis limits or with `time_optimal` as fast as the motors allow. An optional table
 /// (`analysis::RATINGS_BEYOND_DEFAULT`): a config without it runs its cycle.
@@ -589,7 +596,7 @@ impl Sim {
         if s.state.len() != self.state.len()
             || s.memory.len() != self.machine.memory().len()
             || s.torque.len() != self.torque.len()
-            || s.control.drives.len() != self.control.drives.len()
+            || !self.control.same_shape(&s.control)
             || s.heated.len() != self.heated.len()
             || s.obstacles.len() != self.obstacles.len()
         {
@@ -634,18 +641,24 @@ impl Sim {
     /// The config's `[path]` (`with_path`) planned from where the machine stands, as `sim-cli run --path` plans a file:
     /// one run at the axes' limits as a path, a program with feeds run by run (`plan_program`). `None` without one.
     pub fn plan_configured_path(&self) -> Option<Result<Vec<(f64, Vec<f64>)>, CommandError>> {
-        let run = self.path.as_ref()?;
+        Some(self.plan_run(self.path.as_ref()?).map_err(|e| match e {
+            PathRunError::Read(e) => CommandError { key: e.key },
+            PathRunError::Plan(e) => e,
+        }))
+    }
+
+    /// `run` planned from where the machine stands (see `plan_configured_path`); a text that does not read is refused
+    /// with the reader's error, which has the line.
+    pub fn plan_run(&self, run: &PathRun) -> Result<Vec<(f64, Vec<f64>)>, PathRunError> {
         let start = self.control.planned_pos();
         let runs =
-            match crate::program::read_with(&run.file, &run.program, self.machine.axes(), start, run.orientation_speed)
-            {
-                Ok(runs) => runs,
-                Err(e) => return Some(Err(CommandError { key: e.key })),
-            };
-        Some(match crate::program::as_path(&runs) {
+            crate::program::read_with(&run.file, &run.program, self.machine.axes(), start, run.orientation_speed)
+                .map_err(PathRunError::Read)?;
+        match crate::program::as_path(&runs) {
             Some(pieces) => self.plan_path(pieces, run.time_optimal),
             None => self.plan_program(&runs, run.time_optimal),
-        })
+        }
+        .map_err(PathRunError::Plan)
     }
 
     /// The timing for a path from where the machine stands, to run with `Command::Trajectory`.
