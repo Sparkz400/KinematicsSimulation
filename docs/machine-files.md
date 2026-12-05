@@ -92,7 +92,7 @@ An FMU of a machine file carries the file among its resources (`resources/machin
 when it is instantiated, for FMI 2.0 and 3.0 alike; the tool that imports it needs nothing else.
 
 App: **Open** in the config file row (or **Open…** for the file dialog) opens a machine file like a config, and the machine changes with it.
-**Save** writes the edited values back over the file, keeping its comments; a JSON file is not written over. The app
+**Save** writes the edited values back over the file, keeping its comments; a JSON file is not written over. A machine file is written only by the config that was opened from it: Save of any other config to that path is refused with a message. The app
 can also start with one: `sim-app --machine-file machines/h-bot.toml`.
 
 PLC link: `sim-opcua --machine-file machines/h-bot.toml [--port N] [--lang en|de]`, in place of a machine's id.
