@@ -361,6 +361,21 @@ async fn the_plc_disables_and_enables_the_drives() {
     }
 }
 
+/// A Boolean is accepted for every flag: false on a trigger is a write that does nothing, as `command.reset_pacing`.
+/// A cycle under way runs on through false writes to disable, enable, move and run_path.
+#[tokio::test(flavor = "multi_thread")]
+async fn false_on_a_trigger_is_good_and_does_nothing() {
+    let plc = connect(MACHINES[0], "false-triggers").await;
+    assert!(plc.write(vec![("command.cycle".into(), Variant::Boolean(true))]).await[0].is_good());
+    plc.carried_out(0.3).await;
+    assert!(plc.busy().await);
+    for name in ["command.disable", "command.enable", "command.move", "command.run_path"] {
+        assert!(plc.write(vec![(name.into(), Variant::Boolean(false))]).await[0].is_good(), "{name}");
+    }
+    plc.carried_out(0.2).await;
+    assert!(plc.busy().await, "a false write stopped the cycle");
+}
+
 /// Polls until a move that was started is over.
 async fn move_done(plc: &Plc) {
     let (mut was_busy, from, wall) = (false, plc.now().await, std::time::Instant::now());

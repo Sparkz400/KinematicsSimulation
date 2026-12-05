@@ -335,6 +335,26 @@ pub fn certificate_days_left(pki_dir: &Path) -> Option<f64> {
     Some((end - now) / 86_400.0)
 }
 
+/// The private key's folder `<pki>/private` with mode 0700 (made so, or an existing one tightened) and the key in it
+/// with 0600: async-opcua writes the key with the process's umask, which leaves it readable to other users. Called
+/// before the server is built, where the folder is made, and after it, when the key exists.
+#[cfg(unix)]
+fn protect_private_key(pki_dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    let private = pki_dir.join("private");
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&private)?;
+    std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o700))?;
+    match std::fs::set_permissions(private.join("private.pem"), std::fs::Permissions::from_mode(0o600)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(not(unix))]
+fn protect_private_key(_pki_dir: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
 /// Sets the server's certificate and private key in `pki_dir` aside (`.old` beside them, replacing an older one), so
 /// that the next start creates new ones, valid for 365 days. Clients that trusted the old certificate must trust the
 /// new one. Nothing to do without one.
@@ -521,6 +541,8 @@ pub async fn serve_secured(
             builder = builder.add_endpoint(format!("{name}_{suffix}"), ("/", policy, mode, &user_tokens[..]));
         }
     }
+    let protect = |e: std::io::Error| LinkError("opcua-error-start", e.to_string());
+    protect_private_key(pki_dir).map_err(protect)?;
     let (server, handle) = builder
         .application_name("sim-opcua")
         // Not the namespace URI: the application URI becomes namespace 1, and the same URI twice
@@ -537,6 +559,7 @@ pub async fn serve_secured(
         .with_node_manager(InMemoryNodeManagerBuilder::new(timed))
         .build()
         .map_err(|e| LinkError("opcua-error-start", e.to_string()))?;
+    protect_private_key(pki_dir).map_err(protect)?;
     let manager = handle
         .node_managers()
         .get_of_type::<InMemoryNodeManager<Timed>>()
@@ -653,14 +676,23 @@ pub async fn serve_secured(
                 None => StatusCode::BadTypeMismatch,
             });
         };
+    // A trigger: true sends the input, false is a valid write that does nothing (a Boolean is accepted for every flag).
+    let on_trigger = |name: &str, input: fn() -> Input| {
+        let inputs = inputs.clone();
+        manager.inner().simple.add_write_callback(node(name.into()), move |value, _| match flag(&value) {
+            Some(true) => inputs.send(input()).map_or(StatusCode::BadShutdown, |_| StatusCode::Good),
+            Some(false) => StatusCode::Good,
+            None => StatusCode::BadTypeMismatch,
+        });
+    };
     for (i, axis) in axes.iter().enumerate() {
         on_write(format!("command.target.{axis}"), |v, i| Some(Input::Target(i, number(v)?)), i, inputs.clone());
         on_write(format!("command.setpoint.{axis}"), |v, i| Some(Input::Setpoint(i, number(v)?)), i, inputs.clone());
     }
-    on_write("command.move".into(), |v, _| flag(v)?.then_some(Input::Move), 0, inputs.clone());
+    on_trigger("command.move", || Input::Move);
     on_write("command.cycle".into(), |v, _| Some(Input::Cycle(flag(v)?)), 0, inputs.clone());
-    on_write("command.disable".into(), |v, _| flag(v)?.then_some(Input::Disable), 0, inputs.clone());
-    on_write("command.enable".into(), |v, _| flag(v)?.then_some(Input::Enable), 0, inputs.clone());
+    on_trigger("command.disable", || Input::Disable);
+    on_trigger("command.enable", || Input::Enable);
     on_write(
         "command.stop_category".into(),
         |v, _| {
@@ -672,7 +704,7 @@ pub async fn serve_secured(
     );
     on_write("command.path".into(), |v, _| Some(Input::Path(text(v)?)), 0, inputs.clone());
     on_write("command.path_time_optimal".into(), |v, _| Some(Input::PathTimeOptimal(flag(v)?)), 0, inputs.clone());
-    on_write("command.run_path".into(), |v, _| flag(v)?.then_some(Input::RunPath), 0, inputs.clone());
+    on_trigger("command.run_path", || Input::RunPath);
     // The client timing starts anew at once, in this write: the loop would count the writes that come before its tick.
     let (reset, timing) = (inputs.clone(), clients.clone());
     manager.inner().simple.add_write_callback(node("command.reset_pacing".into()), move |value, _| {
@@ -792,6 +824,34 @@ async fn simulate(mut s: SimLoop) {
             axis.variables(true, (0.0, 0.0)).into_iter().map(|(name, _, _)| node(format!("axis.{id}.{name}"))).collect()
         })
         .collect();
+    // The names of the variables published every tick, built once.
+    let target_nodes: Vec<NodeId> = s.axes.iter().map(|axis| node(format!("command.target.{axis}"))).collect();
+    let setpoint_nodes: Vec<NodeId> = s.axes.iter().map(|axis| node(format!("command.setpoint.{axis}"))).collect();
+    let [path_node, time_optimal_node, busy_node, refused_node] =
+        ["command.path", "command.path_time_optimal", "status.busy", "status.refused"].map(|n| node(n.into()));
+    let pacing_nodes = [
+        "status.cycle_period_s",
+        "status.jitter_max_s",
+        "status.jitter_rms_s",
+        "status.overruns",
+        "status.cycles",
+        "status.realtime_factor",
+        "status.steps",
+    ]
+    .map(|n| node(n.into()));
+    let client_nodes = [
+        "status.client_writes",
+        "status.client_write_mean_s",
+        "status.client_write_std_s",
+        "status.client_write_max_s",
+        "status.client_reads",
+        "status.client_read_mean_s",
+        "status.client_read_std_s",
+        "status.client_read_max_s",
+    ]
+    .map(|n| node(n.into()));
+    // The axes whose text inputs (master, cam table) a client wrote: published once, not every tick.
+    let mut texts_changed = vec![false; s.plc.len()];
     // Whether a PLCopen axis was powered at the last tick: switched off all together, the drives go off.
     let mut was_powered = false;
     let mut last = Instant::now();
@@ -843,7 +903,10 @@ async fn simulate(mut s: SimLoop) {
                     }
                 }
                 Input::AxisNumber(i, name, v) => _ = s.plc[i].set_param(&name, v),
-                Input::AxisText(i, name, t) => _ = s.plc[i].set_text(&name, t),
+                Input::AxisText(i, name, t) => {
+                    _ = s.plc[i].set_text(&name, t);
+                    texts_changed[i] = true;
+                }
                 Input::ResetPacing => {
                     let mut pacing = s.pacing.lock().unwrap();
                     *pacing = Pacing { cycle_s: pacing.cycle_s, ..Default::default() };
@@ -931,45 +994,53 @@ async fn simulate(mut s: SimLoop) {
         s.sim.sample(&mut sample);
         let mut values: Vec<(NodeId, DataValue)> =
             signal_nodes.iter().cloned().zip(sample.iter().map(|v| DataValue::new_now(*v))).collect();
-        for (i, axis) in s.axes.iter().enumerate() {
-            values.push((node(format!("command.target.{axis}")), DataValue::new_now(target[i])));
-            values.push((node(format!("command.setpoint.{axis}")), DataValue::new_now(setpoint[i])));
+        for i in 0..s.axes.len() {
+            values.push((target_nodes[i].clone(), DataValue::new_now(target[i])));
+            values.push((setpoint_nodes[i].clone(), DataValue::new_now(setpoint[i])));
         }
-        values.push((node("command.path".into()), DataValue::new_now(path.as_str())));
-        values.push((node("command.path_time_optimal".into()), DataValue::new_now(time_optimal)));
-        values.push((node("status.busy".into()), DataValue::new_now(s.sim.control.busy())));
-        values.push((node("status.refused".into()), DataValue::new_now(refused.map_or("", |(_, key)| key))));
+        values.push((path_node.clone(), DataValue::new_now(path.as_str())));
+        values.push((time_optimal_node.clone(), DataValue::new_now(time_optimal)));
+        values.push((busy_node.clone(), DataValue::new_now(s.sim.control.busy())));
+        values.push((refused_node.clone(), DataValue::new_now(refused.map_or("", |(_, key)| key))));
         let pacing = s.pacing.lock().unwrap().clone();
-        for (name, value) in [
-            ("status.cycle_period_s", Variant::from(pacing.period_s())),
-            ("status.jitter_max_s", pacing.jitter_max_s.into()),
-            ("status.jitter_rms_s", pacing.jitter_rms_s().into()),
-            ("status.overruns", pacing.overruns.into()),
-            ("status.cycles", pacing.cycles.into()),
-            ("status.realtime_factor", pacing.realtime_factor().into()),
-            ("status.steps", s.sim.step.into()),
-        ] {
-            values.push((node(name.into()), DataValue::new_now(value)));
+        for (name, value) in pacing_nodes.iter().zip([
+            Variant::from(pacing.period_s()),
+            pacing.jitter_max_s.into(),
+            pacing.jitter_rms_s().into(),
+            pacing.overruns.into(),
+            pacing.cycles.into(),
+            pacing.realtime_factor().into(),
+            s.sim.step.into(),
+        ]) {
+            values.push((name.clone(), DataValue::new_now(value)));
         }
         let clients = s.clients.lock().unwrap().clone();
-        for (name, value) in [
-            ("status.client_writes", Variant::from(clients.writes.count)),
-            ("status.client_write_mean_s", clients.writes.mean_s().into()),
-            ("status.client_write_std_s", clients.writes.std_s().into()),
-            ("status.client_write_max_s", clients.writes.max_s.into()),
-            ("status.client_reads", clients.reads.count.into()),
-            ("status.client_read_mean_s", clients.reads.mean_s().into()),
-            ("status.client_read_std_s", clients.reads.std_s().into()),
-            ("status.client_read_max_s", clients.reads.max_s.into()),
-        ] {
-            values.push((node(name.into()), DataValue::new_now(value)));
+        for (name, value) in client_nodes.iter().zip([
+            Variant::from(clients.writes.count),
+            clients.writes.mean_s().into(),
+            clients.writes.std_s().into(),
+            clients.writes.max_s.into(),
+            clients.reads.count.into(),
+            clients.reads.mean_s().into(),
+            clients.reads.std_s().into(),
+            clients.reads.max_s.into(),
+        ]) {
+            values.push((name.clone(), DataValue::new_now(value)));
         }
         let drives_on = s.sim.control.enabled();
-        for ((axis, nodes), (position, velocity)) in s.plc.iter().zip(&axis_nodes).zip(&actual) {
+        for (((axis, nodes), (position, velocity)), changed) in
+            s.plc.iter().zip(&axis_nodes).zip(&actual).zip(texts_changed.iter_mut())
+        {
             let at = |index: &Option<usize>| index.map_or(f64::NAN, |k| sample[k]);
-            for (id, (_, value, _)) in nodes.iter().zip(axis.variables(drives_on, (at(position), at(velocity)))) {
-                values.push((id.clone(), DataValue::new_now(value)));
+            // The text inputs only after a client wrote one: a cam table is long.
+            for (id, (_, value, _)) in
+                nodes.iter().zip(axis.variables_with(drives_on, (at(position), at(velocity)), *changed))
+            {
+                if !matches!(value, Variant::Empty) {
+                    values.push((id.clone(), DataValue::new_now(value)));
+                }
             }
+            *changed = false;
         }
         let _ =
             manager.set_values(s.handle.subscriptions(), values.iter().map(|(id, value)| (id, None, value.clone())));

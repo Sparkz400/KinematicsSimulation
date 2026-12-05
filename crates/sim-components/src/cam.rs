@@ -231,16 +231,13 @@ impl Cam {
             let p = n - 1;
             let h: Vec<f64> = (0..p).map(|i| rows[i + 1].0 - rows[i].0).collect();
             let d: Vec<f64> = (0..p).map(|i| (rows[i + 1].1 - rows[i].1) / h[i]).collect();
-            let mut a = vec![0.0; p * p];
-            let mut b = vec![0.0; p];
-            for i in 0..p {
-                let before = (i + p - 1) % p;
-                a[i * p + before] += 1.0 / h[before];
-                a[i * p + i] += 2.0 * (1.0 / h[before] + 1.0 / h[i]);
-                a[i * p + (i + 1) % p] += 1.0 / h[i];
-                b[i] = 3.0 * (d[before] / h[before] + d[i] / h[i]);
-            }
-            let mut k = crate::chain::solve(&a, &b).ok_or(0usize)?;
+            // Row i has k_{i-1} (the first row's wraps to the last unknown), k_i and k_{i+1}: a cyclic tridiagonal system.
+            let before = |i: usize| (i + p - 1) % p;
+            let lower: Vec<f64> = (0..p).map(|i| 1.0 / h[before(i)]).collect();
+            let upper: Vec<f64> = (0..p).map(|i| 1.0 / h[i]).collect();
+            let diagonal: Vec<f64> = (0..p).map(|i| 2.0 * (lower[i] + upper[i])).collect();
+            let b: Vec<f64> = (0..p).map(|i| 3.0 * (d[before(i)] / h[before(i)] + d[i] / h[i])).collect();
+            let mut k = solve_cyclic_tridiagonal(&lower, &diagonal, &upper, &b).ok_or(0usize)?;
             k.push(k[0]);
             k
         };
@@ -327,6 +324,39 @@ impl Cam {
         }
         peak
     }
+}
+
+/// Solves the cyclic tridiagonal system with `lower[i]` before, `diagonal[i]` on and `upper[i]` after the unknown `i`
+/// (`lower[0]` and `upper[n - 1]` wrap round to the other end), n >= 2, in O(n): the Thomas algorithm with the Sherman-
+/// Morrison correction for the two corners. It does not pivot, so the system must be diagonally dominant, as the
+/// spline's is; `None` where the result is not finite.
+fn solve_cyclic_tridiagonal(lower: &[f64], diagonal: &[f64], upper: &[f64], rhs: &[f64]) -> Option<Vec<f64>> {
+    let n = rhs.len();
+    let (beta, alpha, gamma) = (lower[0], upper[n - 1], -diagonal[0]);
+    let mut diagonal = diagonal.to_vec();
+    diagonal[0] -= gamma;
+    diagonal[n - 1] -= alpha * beta / gamma;
+    let thomas = |rhs: &[f64]| {
+        let (mut c, mut x) = (vec![0.0; n], rhs.to_vec());
+        c[0] = upper[0] / diagonal[0];
+        x[0] /= diagonal[0];
+        for i in 1..n {
+            let pivot = diagonal[i] - lower[i] * c[i - 1];
+            c[i] = upper[i] / pivot;
+            x[i] = (x[i] - lower[i] * x[i - 1]) / pivot;
+        }
+        for i in (0..n - 1).rev() {
+            x[i] -= c[i] * x[i + 1];
+        }
+        x
+    };
+    let mut x = thomas(rhs);
+    let mut corner = vec![0.0; n];
+    (corner[0], corner[n - 1]) = (gamma, alpha);
+    let z = thomas(&corner);
+    let factor = (x[0] + beta * x[n - 1] / gamma) / (1.0 + z[0] + beta * z[n - 1] / gamma);
+    x.iter_mut().zip(&z).for_each(|(x, z)| *x -= factor * z);
+    x.iter().all(|v| v.is_finite()).then_some(x)
 }
 
 /// Rows of a cam table in CSV: master, slave and optionally the slope of the slave over the master, comma separated. A
@@ -498,6 +528,50 @@ mod tests {
         assert!(with.advance.abs() < 1e-12 && (with.period - std::f64::consts::TAU).abs() < 1e-12);
         assert_eq!(parse_table("0, 1\n1, x\n"), Err(2));
         assert_eq!(Cam::from_table(&[(0.0, 0.0, None), (1.0, 1.0, Some(1.0)), (2.0, 2.0, None)]).unwrap_err(), 0);
+    }
+
+    /// The O(n) periodic-spline solve gives what the dense Gaussian elimination gives (1e-12 relative), for tables with
+    /// uneven spacing and a net rise, and for the smallest (three points, two unknowns); 9000 rows build at once.
+    #[test]
+    fn the_periodic_spline_solve_matches_the_dense_one_and_is_linear() {
+        for n in [3usize, 4, 7, 50, 301] {
+            let rows: Vec<(f64, f64, Option<f64>)> = (0..n)
+                .scan(0.0, |m, i| {
+                    *m += 0.3 + 0.7 * ((i * i) % 5) as f64;
+                    Some((*m, (i as f64 * 0.9).sin() + 0.05 * i as f64 * (i % 3) as f64, None))
+                })
+                .collect();
+            let p = n - 1;
+            let h: Vec<f64> = (0..p).map(|i| rows[i + 1].0 - rows[i].0).collect();
+            let d: Vec<f64> = (0..p).map(|i| (rows[i + 1].1 - rows[i].1) / h[i]).collect();
+            let mut a = vec![0.0; p * p];
+            let mut b = vec![0.0; p];
+            for i in 0..p {
+                let before = (i + p - 1) % p;
+                a[i * p + before] += 1.0 / h[before];
+                a[i * p + i] += 2.0 * (1.0 / h[before] + 1.0 / h[i]);
+                a[i * p + (i + 1) % p] += 1.0 / h[i];
+                b[i] = 3.0 * (d[before] / h[before] + d[i] / h[i]);
+            }
+            let dense = crate::chain::solve(&a, &b).unwrap();
+            let lower: Vec<f64> = (0..p).map(|i| 1.0 / h[(i + p - 1) % p]).collect();
+            let upper: Vec<f64> = (0..p).map(|i| 1.0 / h[i]).collect();
+            let diagonal: Vec<f64> = (0..p).map(|i| 2.0 * (lower[i] + upper[i])).collect();
+            let fast = solve_cyclic_tridiagonal(&lower, &diagonal, &upper, &b).unwrap();
+            for (f, g) in fast.iter().zip(&dense) {
+                assert!((f - g).abs() <= 1e-12 * (1.0 + g.abs()), "n = {n}: {f} against {g}");
+            }
+            // The cam through the same table has those slopes at its points.
+            let cam = Cam::from_table(&rows).unwrap();
+            for (i, g) in dense.iter().enumerate() {
+                let at = cam.at(rows[i].0 - rows[0].0)[1];
+                assert!((at - g).abs() <= 1e-9 * (1.0 + g.abs()), "n = {n}, row {i}: {at} against {g}");
+            }
+        }
+        let long: Vec<(f64, f64, Option<f64>)> = (0..9000).map(|i| (i as f64, (i as f64 * 0.01).sin(), None)).collect();
+        let start = std::time::Instant::now();
+        Cam::from_table(&long).unwrap();
+        assert!(start.elapsed().as_secs_f64() < 0.5, "{:?}", start.elapsed());
     }
 
     /// A new master speed while the cam runs, from 2 to 4 m/s over a ramp of 0.5 s: the speed (V0 + V1) / 2 = 3 m/s at

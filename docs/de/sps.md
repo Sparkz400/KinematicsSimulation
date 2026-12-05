@@ -65,7 +65,7 @@ Die Ausnahme in `deny.toml` bleibt, bis eine async-opcua-Version `rsa` 0.10 verw
 | Datei | Was sie ist |
 | --- | --- |
 | `own/cert.der` | Das Zertifikat: selbst signiert, RSA 2048 Bit, 365 Tage gültig. Anwendungs-URI `urn:kinematics-simulation:server`; die alternativen Namen enthalten diesen URI, `localhost`, den Rechnernamen und seine IP-Adressen |
-| `private/private.pem` | Sein privater Schlüssel. Er bleibt auf diesem Rechner |
+| `private/private.pem` | Sein privater Schlüssel. Er bleibt auf diesem Rechner (unter Linux und macOS hat der Ordner `private` den Modus 0700 und der Schlüssel 0600) |
 | `trusted/` | Client-Zertifikate, die der Server annimmt |
 | `rejected/` | Client-Zertifikate, die der Server abgewiesen hat |
 
@@ -113,7 +113,7 @@ Was die SPS-Clients brauchen:
 - **Beckhoff TF6100** (`UA_Connect`, `UA_GetNamespaceIndex`, `UA_NodeGetHandle`, `UA_Read`, `UA_Write`): Der Wert geht als Zeiger und Größe, also bestimmt der Typ der SPS-Variablen, was gesendet wird. LREAL für jedes Double: Ein REAL schreibt ein Float, das die Kopplung annimmt, aber ein Double passt beim Lesen nicht in ein REAL. Standardmäßig `STRING(255)`; eine längere Bahn braucht einen längeren STRING.
 - **CODESYS-OPC-UA-Client** (PLCopen-Bausteine `UA_Connect`, `UA_NamespaceGetIndex`, `UA_NodeGetHandle`, `UA_Read`, `UA_Write`): Der Wert ist ein IN_OUT vom Typ ANY, also ist sein deklarierter Typ der auf der Leitung.
 
-Die Kopplung nimmt beim Schreiben einer Zahl Double, Float, SByte, Byte, Int16, UInt16, Int32, UInt32, Int64 oder UInt64 an (IEC LREAL, REAL, SINT, USINT, INT, UINT, DINT, UDINT, LINT, ULINT), beim Schreiben eines Merkers Boolean; alles andere wird mit `BadTypeMismatch` abgewiesen, ebenso eine 64-Bit-Ganzzahl über 2^53, die ein Double nicht genau fasst.
+Die Kopplung nimmt beim Schreiben einer Zahl Double, Float, SByte, Byte, Int16, UInt16, Int32, UInt32, Int64 oder UInt64 an (IEC LREAL, REAL, SINT, USINT, INT, UINT, DINT, UDINT, LINT, ULINT), beim Schreiben eines Merkers Boolean (`false` auf einem Auslöser wie `command.move`, `command.disable`, `command.enable` oder `command.run_path` wird angenommen und bewirkt nichts); alles andere wird mit `BadTypeMismatch` abgewiesen, ebenso eine 64-Bit-Ganzzahl über 2^53, die ein Double nicht genau fasst.
 
 ## PLCopen-Achsen
 
@@ -167,7 +167,7 @@ Jede Achse der Maschine hat einen Ordner `axis.<Achsen-ID>` mit einem Satz Hands
 | 6 | Der Regler hat einen gestreamten Sollwert abgelehnt (Achsfehler) |
 | 7 | Die Antriebe wurden ausgeschaltet, während die Achse eingeschaltet war: `command.disable` oder eine Zwischenkreis-Abschaltung (Achsfehler) |
 | 8 | Die Antriebe gingen aus, weil die Maschine gegen ein Hindernis fuhr (`effects.crash`, Achsfehler) |
-| 9 | GearIn oder CamIn: keine Achse dieser `Master`-ID, die Folgeachse selbst, eine Leitachse, die selbst Folgeachse ist, oder ein leerer `Master` ohne eigene Kurvenscheibe der Maschine; gekoppelt: die Leitachse ging in ErrorStop oder Disabled |
+| 9 | GearIn oder CamIn: keine Achse dieser `Master`-ID, die Folgeachse selbst, eine Leitachse, die selbst Folgeachse ist, eine Folgeachse, die selbst Leitachse ist, oder ein leerer `Master` ohne eigene Kurvenscheibe der Maschine; gekoppelt: die Leitachse ging in ErrorStop oder Disabled |
 | 10 | CamIn: die Kurventabelle des Clients ist nicht lesbar, oder die Maschine hat keine eigene Kurvenscheibe (CamTableID 1) |
 
 So verhalten sich die Bausteine:
