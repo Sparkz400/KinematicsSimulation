@@ -1264,7 +1264,14 @@ impl Model {
                     )
                 })
                 .and_then(|entry| {
-                    Self::with_config(entry, self.lang, entry.config(), entry.default_config.to_string())
+                    // Save writes over a TOML file's own text, comments and all: the entry's text is the file's with a
+                    // float key written whole as a float (`Config::floats_as_in`) and without comments then.
+                    let text = if json {
+                        entry.default_config.to_string()
+                    } else {
+                        std::fs::read_to_string(path).map_err(|e| ("ui-file-unreadable", format!("{path}: {e}")))?
+                    };
+                    Self::with_config(entry, self.lang, entry.config(), text)
                         .map_err(|e| (e.key(), e.detail().to_string()))
                 });
             return match opened {
@@ -3776,13 +3783,38 @@ mod tests {
     /// until the value changes, and then writes the new value in place.
     #[test]
     fn saving_keeps_a_whole_number_the_user_typed() {
-        let entry = sim_machines::find("single-axis").unwrap();
+        // The machine file, not the crate: the app names no machine (tests/architecture.rs).
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../machines/single-axis.toml");
+        let entry = sim_machines::load_file(std::path::Path::new(file)).unwrap();
         let text = entry.default_config.replacen("carriage_kg = 4.0", "carriage_kg = 4", 1);
         assert_ne!(text, entry.default_config);
         let mut config = sim_components::load_config(entry, &text).unwrap();
         assert_eq!(saved_text(&config, &text).unwrap(), text);
         config.set_text("mass.carriage_kg = 5.5").unwrap();
         assert_eq!(saved_text(&config, &text).unwrap(), text.replacen("carriage_kg = 4", "carriage_kg = 5.5", 1));
+    }
+
+    /// A TOML machine file with a float written whole is saved over itself as the user wrote it, comments and all
+    /// (the entry's own config text has the float as 4.0 and no comments), and a changed value is written in place.
+    #[test]
+    fn saving_a_machine_file_keeps_its_text() {
+        let shipped = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../machines/single-axis.toml"));
+        let text = shipped.unwrap().replacen("carriage_kg = 4.0", "carriage_kg = 4", 1);
+        let file = std::env::temp_dir().join(format!("model-machine-file-{}.toml", std::process::id()));
+        std::fs::write(&file, &text).unwrap();
+        let path = file.display().to_string();
+        let mut model = Model::new(sim_machines::MACHINES[0], "en");
+        model.open_config(&path);
+        assert_eq!(model.file, path, "{:?}", model.messages);
+        assert!(model.config.get("mass.carriage_kg").unwrap().is_float());
+        model.save_config(&path);
+        let saved = std::fs::read_to_string(&file).unwrap();
+        model.config.set_text("mass.carriage_kg = 4.5").unwrap();
+        model.save_config(&path);
+        let changed = std::fs::read_to_string(&file).unwrap();
+        std::fs::remove_file(&file).ok();
+        assert!(saved == text, "the machine file lost its text on Save");
+        assert_eq!(changed, text.replacen("carriage_kg = 4", "carriage_kg = 4.5", 1));
     }
 
     /// A background job whose thread ended without an answer (it panicked) left no message: the analysis
