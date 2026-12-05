@@ -1142,6 +1142,62 @@ fn a_bound_on_the_moved_mass_gives_the_hand_calculated_band_and_fails_the_verdic
     assert_eq!(bounds(&typo).unwrap_err().detail(), "mass.cariage_kg");
 }
 
+/// A float key written without a point (`carriage_kg = 4`) is the float 4.0 of the built-in config, not a count: the
+/// config is the same, its bounds may be fractions, `--set` takes 4.5, and a bounded value is not rounded. A real count
+/// (`sim.substeps`) stays an integer, and the file's own text is not what changed (the app's save compares by number).
+#[test]
+fn a_float_key_written_whole_is_not_a_count() {
+    use sim_components::analysis::{bounds, set_bounded};
+    use sim_components::{load_config, set_config_text};
+    let whole = ENTRY.default_config.replace("carriage_kg = 4.0", "carriage_kg = 4");
+    assert_ne!(whole, ENTRY.default_config);
+    let mut cfg = load_config(&ENTRY, &whole).unwrap();
+    assert_eq!(cfg, ENTRY.config());
+    let raw = Config::parse(&whole).unwrap();
+    assert!(cfg.same_as(&raw) && raw != cfg);
+    assert!(cfg.get("sim.substeps").unwrap().is_integer());
+    set_config_text(&ENTRY, &mut cfg, "mass.carriage_kg=4.5").unwrap();
+    assert_eq!(cfg.f64("mass.carriage_kg").unwrap(), 4.5);
+    // Hand calculation: the band [3.5, 5] around 4 is a fraction, which a count would refuse; set_bounded keeps 3.5.
+    let banded = whole.replace("[bounds]\n", "[bounds]\nmass.carriage_kg = [3.5, 5]\n");
+    let mut cfg = load_config(&ENTRY, &banded).unwrap();
+    assert!(bounds(&cfg).unwrap().contains(&("mass.carriage_kg".to_string(), 3.5, 5.0)));
+    set_bounded(&mut cfg, "mass.carriage_kg", 3.5).unwrap();
+    assert_eq!(cfg.f64("mass.carriage_kg").unwrap(), 3.5);
+}
+
+/// A table set as a whole is checked key by key, as a file's keys are: a misspelt one is refused with the nearest key.
+#[test]
+fn a_table_set_as_a_whole_has_its_keys_checked() {
+    use sim_components::{config_hint, set_config_text};
+    let mut cfg = ENTRY.config();
+    let err = set_config_text(&ENTRY, &mut cfg, "start={pose=[0.1], typo_key=5}").unwrap_err();
+    assert_eq!((err.key(), err.detail()), ("error-config-unknown", "start.typo_key"));
+    let err = set_config_text(&ENTRY, &mut cfg, "start={pos=[0.1]}").unwrap_err();
+    assert!(matches!(config_hint(&ENTRY, &cfg, &err), Some(sim_core::ConfigHint::Nearest(p)) if p == "start.pose"));
+    assert_eq!(cfg, ENTRY.config());
+    set_config_text(&ENTRY, &mut cfg, "start={pose=[0.2]}").unwrap();
+    assert_eq!(cfg.f64s("start.pose").unwrap(), [0.2]);
+}
+
+/// A speed or torque setpoint that is NaN or infinite is refused (it would latch in the drive's filters), and the
+/// drive stays as it was, finite.
+#[test]
+fn a_non_finite_setpoint_is_refused() {
+    use sim_components::DriveMode;
+    let mut sim = Sim::new(&ENTRY, &ENTRY.config()).unwrap();
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        for mode in [DriveMode::Torque(bad), DriveMode::Velocity(bad)] {
+            assert_eq!(sim.set_drive_mode(0, mode).unwrap_err().key, "error-setpoint-not-finite");
+        }
+    }
+    for _ in 0..50 {
+        sim.step();
+    }
+    assert!(sim.state.iter().all(|x| x.is_finite()) && sim.control.drives[0].mode() == DriveMode::Position);
+    sim.set_drive_mode(0, DriveMode::Torque(0.1)).unwrap();
+}
+
 /// The optimiser finds a shorter cycle that still passes every verdict, and refuses a cycle that fails
 /// one to begin with.
 #[test]

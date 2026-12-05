@@ -168,31 +168,81 @@ impl Config {
         self.get(path)?.as_array().ok_or_else(|| ConfigError::Type(path.into()))
     }
 
-    /// Overwrites an existing value. New keys and type changes are rejected, so a typo cannot pass silently.
+    /// Overwrites an existing value. New keys and type changes are rejected, so a typo cannot pass silently; nor can a
+    /// key inside a table that is set as a whole (`Unknown`, as `check_keys` refuses a file's).
     pub fn set(&mut self, path: &str, value: Value) -> Result<()> {
+        self.put(path, value, &Config(Table::new()), &[])
+    }
+
+    fn put(&mut self, path: &str, value: Value, schema: &Config, optional: &[&str]) -> Result<()> {
         // A version `parse` would refuse is refused here too: a config set to it could be written but not read again
         // (found by the property test of `set_text`, 15 November 2026).
         if path == "format_version" && value.as_integer() != Some(FORMAT_VERSION) {
             return Err(ConfigError::Version(format!("{:?}", value.as_integer())));
         }
-        let value = of_type(self.get(path)?, value, path)?;
+        let value = match self.get(path) {
+            Ok(old) => of_type(old, value, path)?,
+            Err(_) => match schema.get(path) {
+                Ok(Value::Table(_)) => return Err(ConfigError::Type(path.into())),
+                Ok(old) => of_type(old, value, path)?,
+                Err(_) if optional.contains(&path) && !value.is_table() => value,
+                Err(e) => return Err(e),
+            },
+        };
+        self.check_table(path, &value, schema, optional)?;
         self.insert(path, value)
+    }
+
+    /// The keys of a table that is set as a whole must be ones the config, the schema or `optional` has (`[bounds]` has
+    /// its own check), as `check_keys` takes a file's.
+    fn check_table(&self, path: &str, value: &Value, schema: &Config, optional: &[&str]) -> Result<()> {
+        let Value::Table(table) = value else { return Ok(()) };
+        for (key, inner) in table {
+            let at = format!("{path}.{key}");
+            if at == "bounds" || at.starts_with("bounds.") {
+                continue;
+            }
+            if self.get(&at).is_err() && schema.get(&at).is_err() && !optional.contains(&at.as_str()) {
+                return Err(ConfigError::Unknown(at));
+            }
+            self.check_table(&at, inner, schema, optional)?;
+        }
+        Ok(())
+    }
+
+    /// Writes every integer as a float where `schema` (the machine's built-in config) has a float at that path: a float
+    /// key is not a count because its value was typed without a point (`carriage_kg = 4`). Counts (pole pairs, teeth,
+    /// substeps) are integers in the schema and stay so; a key the schema does not have is left as written.
+    pub fn floats_as_in(&mut self, schema: &Config) {
+        fn walk(prefix: &str, table: &mut Table, schema: &Config) {
+            for (key, value) in table.iter_mut() {
+                let path = if prefix.is_empty() { key.clone() } else { format!("{prefix}.{key}") };
+                match value {
+                    Value::Table(t) => walk(&path, t, schema),
+                    Value::Integer(i) => {
+                        let n = *i as f64;
+                        if matches!(schema.get(&path), Ok(Value::Float(_))) {
+                            *value = Value::Float(n);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        walk("", &mut self.0, schema);
+    }
+
+    /// Whether the two configs hold the same numbers, an integer and a float of the same value counting as one: what a
+    /// config is to the file it was read from after `floats_as_in` (`carriage_kg = 4` in the file, 4.0 in the config).
+    pub fn same_as(&self, other: &Config) -> bool {
+        same_numbers(&Value::Table(self.0.clone()), &Value::Table(other.0.clone()))
     }
 
     /// `set`, and where the config has not got `path`, adds it where a file may have it (`check_keys` with the same
     /// `schema` and `optional` takes it): in the type `schema` has there, or as given for a key of `optional`. A path of
     /// neither is refused as by `set` (`Missing`), so a misspelt key still cannot pass silently.
     pub fn set_within(&mut self, path: &str, value: Value, schema: &Config, optional: &[&str]) -> Result<()> {
-        if path == "format_version" || self.get(path).is_ok() {
-            return self.set(path, value);
-        }
-        let value = match schema.get(path) {
-            Ok(Value::Table(_)) => return Err(ConfigError::Type(path.into())),
-            Ok(old) => of_type(old, value, path)?,
-            Err(_) if optional.contains(&path) && !value.is_table() => value,
-            Err(e) => return Err(e),
-        };
-        self.insert(path, value)
+        self.put(path, value, schema, optional)
     }
 
     /// `value` at `path`, with the tables on the way made where they are missing.
@@ -315,6 +365,17 @@ fn of_type(old: &Value, new: Value, path: &str) -> Result<Value> {
         (Value::Float(_), Value::Integer(i)) => Ok(Value::Float(i as f64)),
         (old, new) if old.same_type(&new) => Ok(new),
         _ => Err(ConfigError::Type(path.into())),
+    }
+}
+
+/// `a` and `b` as `Config::same_as` takes them.
+pub fn same_numbers(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Table(a), Value::Table(b)) => {
+            a.len() == b.len() && a.iter().all(|(k, v)| b.get(k).is_some_and(|w| same_numbers(v, w)))
+        }
+        (Value::Integer(i), Value::Float(f)) | (Value::Float(f), Value::Integer(i)) => *i as f64 == *f,
+        (a, b) => a == b,
     }
 }
 
