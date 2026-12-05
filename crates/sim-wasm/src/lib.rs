@@ -1069,7 +1069,8 @@ mod tests {
     /// held, so no more than `SCOPE_ROWS` rows ever are, the first row at the first millisecond and the next 2 ms on.
     #[test]
     fn a_long_path_holds_no_more_than_the_scope_rows() {
-        let entry = find("single-axis").unwrap();
+        // The shipped machine file, so that no machine is named outside its crate.
+        let entry = machine("file:single-axis.toml", "en").unwrap();
         let mut cfg = entry.config();
         for e in ["sim.dt_s = 2.5e-4", "drive.current_cycle_s = 2.5e-4", "drive.velocity_cycle_s = 2.5e-4"] {
             cfg.set_text(e).unwrap();
