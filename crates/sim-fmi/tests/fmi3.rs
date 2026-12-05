@@ -145,6 +145,28 @@ fn a_move_through_the_fmi3_functions_matches_a_plain_simulation_bit_for_bit() {
 
 /// As for FMI 2.0: the state taken after a few steps brings back the same signals, on the instance and serialized
 /// on another one. The drives are switched off and on in between, and the setpoint moves.
+/// As for FMI 2.0: a string that is not UTF-8 is refused, and Booleans and strings are read from initialisation on.
+#[test]
+fn a_string_that_is_not_utf8_is_refused_and_reads_wait_for_initialisation() {
+    let entry = MACHINES[0];
+    let (model, resources) = unpack(entry, "strings");
+    let c = instantiate(&model.guid, &resources);
+    let (config_file, enable) = (vr(&model, &Kind::ConfigFile), vr(&model, &Kind::Enable));
+    let (mut on, mut text) = (false, null());
+    unsafe {
+        assert_eq!(fmi3GetBoolean(c, &enable, 1, &mut on, 1), fmi3Error);
+        assert_eq!(fmi3GetString(c, &config_file, 1, &mut text, 1), fmi3Error);
+        let bad = [0xffu8, 0xfe, 0];
+        let bad = bad.as_ptr() as *const c_char;
+        assert_eq!(fmi3SetString(c, &config_file, 1, &bad, 1), fmi3Error);
+        assert_eq!(fmi3EnterInitializationMode(c, false, 0.0, 0.0, false, 0.0), fmi3OK);
+        assert_eq!(fmi3GetBoolean(c, &enable, 1, &mut on, 1), fmi3OK);
+        assert_eq!(fmi3GetString(c, &config_file, 1, &mut text, 1), fmi3OK);
+        assert_eq!(CStr::from_ptr(text).to_bytes(), b"");
+        fmi3FreeInstance(c);
+    }
+}
+
 #[test]
 fn a_saved_fmi3_state_restores_the_simulation_bit_for_bit() {
     let entry = MACHINES[0];
