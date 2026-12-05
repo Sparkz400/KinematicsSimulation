@@ -4004,6 +4004,24 @@ fn a_machine_file_opens_with_its_machine() {
     assert!(detail.ends_with(&format!(":{line}: machine.guide[guide_y].fricton")), "{detail}");
 }
 
+/// Save does not write a config that is no copy of a machine file over one: the file stays as it was, with a message
+/// in both languages. The machine file that was opened is still written back (the test above).
+#[test]
+fn saving_over_a_machine_file_is_refused() {
+    let shipped = concat!(env!("CARGO_MANIFEST_DIR"), "/../../machines/h-bot.toml");
+    let file = temp_file(MACHINES[0], "machine-file-target.toml");
+    std::fs::copy(shipped, &file).unwrap();
+    let before = std::fs::read(&file).unwrap();
+    let mut model = Model::new(MACHINES[0], "en");
+    model.save_config(&file);
+    assert_eq!(model.messages.last().map(|m| m.0), Some("ui-config-machine-file"), "{:?}", model.messages);
+    assert_eq!(std::fs::read(&file).unwrap(), before, "the machine file was overwritten");
+    for lang in LANGUAGES {
+        model.set_language(lang);
+        assert!(model.tr.has("ui-config-machine-file"));
+    }
+}
+
 /// A vendor-style trace (semicolons, decimal commas, encoder counts, 1/min) through a mapping file in
 /// "Replay and fit": the same replay as the simulator's own columns, and a table of what the trace says by
 /// itself per motor, the values `Identified` gives on the imported trace.

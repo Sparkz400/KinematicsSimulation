@@ -991,6 +991,8 @@ fn without_parts(config: &Config) -> Config {
 /// The config as a file: `text`, the file it was read from, with every value the config has changed written
 /// in place, so that its comments and layout stay. Where that does not give the config back (an array was
 /// changed), the config is written plainly, without comments.
+/// `sim-wasm` has a copy of this (`edited`): the layers below the front ends may not use `toml_edit`
+/// (crates/sim-machines/tests/architecture.rs), and a front end cannot use another; keep the two alike.
 fn saved_text(config: &Config, text: &str) -> Result<String, Message> {
     let plain = config.to_text().map_err(|e| (e.key(), e.detail().to_string()))?;
     let (Ok(doc), Ok(old)) = (toml_edit::Document::parse(text), Config::parse(text)) else { return Ok(plain) };
@@ -1020,7 +1022,7 @@ fn saved_text(config: &Config, text: &str) -> Result<String, Message> {
     edits.sort_by_key(|(span, _)| std::cmp::Reverse(span.start));
     let mut kept = text.to_string();
     for (span, new) in edits {
-        kept.replace_range(span, &new);
+        kept.replace_range(span, new.trim());
     }
     Ok(if Config::parse(&kept).as_ref() == Ok(config) { kept } else { plain })
 }
@@ -1301,8 +1303,14 @@ impl Model {
 
     /// Writes the config as edited to a file: over the text it was read from, so that the comments and layout
     /// of that file stay, wherever only values have changed.
-    /// A file that holds a config of another machine is not overwritten.
+    /// A file that holds a config of another machine, or a machine file (a `[machine]` table), is not overwritten.
     pub fn save_config(&mut self, path: &str) {
+        // A machine file is written back by the config that was opened from it (its own `[machine]` table), by no other.
+        let machine_of = |text: &str| Config::parse(text).ok().and_then(|c| c.get("machine").ok().cloned());
+        let target = std::fs::read_to_string(path).ok().and_then(|old| machine_of(&old)).filter(|m| m.is_table());
+        if target.is_some() && target != machine_of(&self.config_text) {
+            return self.say(("ui-config-machine-file", path.into()));
+        }
         let other_machine = std::fs::read_to_string(path)
             .ok()
             .filter(|old| sim_components::load_config(self.entry, old).is_err())
@@ -1314,7 +1322,8 @@ impl Model {
             return self.say(("ui-config-other-machine", format!("{path}: {name}")));
         }
         let written = saved_text(&self.config, &self.config_text).and_then(|text| {
-            std::fs::write(path, &text).map_err(|e| ("ui-config-save-failed", format!("{path}: {e}")))?;
+            crate::files::write_atomic(std::path::Path::new(path), &text)
+                .map_err(|e| ("ui-config-save-failed", format!("{path}: {e}")))?;
             Ok(text)
         });
         match written {
@@ -1741,13 +1750,15 @@ impl Model {
         self.write_in_background(move || {
             use std::io::Write;
             let write = || -> std::io::Result<()> {
-                let mut file = std::io::BufWriter::new(std::fs::File::create(&path)?);
-                writeln!(file, "{}", header.join(","))?;
-                for row in rows.chunks(width) {
-                    let cells: Vec<String> = row.iter().map(|v| format!("{v:.9e}")).collect();
-                    writeln!(file, "{}", cells.join(","))?;
-                }
-                file.flush()
+                crate::files::write_atomic_with(&path, |file| {
+                    let mut file = std::io::BufWriter::new(file);
+                    writeln!(file, "{}", header.join(","))?;
+                    for row in rows.chunks(width) {
+                        let cells: Vec<String> = row.iter().map(|v| format!("{v:.9e}")).collect();
+                        writeln!(file, "{}", cells.join(","))?;
+                    }
+                    file.flush()
+                })
             };
             match write() {
                 Ok(()) => Ok(("ui-exported", path.display().to_string())),
@@ -2007,7 +2018,8 @@ impl Model {
                     .map_err(|e| (e.key(), e.detail().to_string()))?;
                 let bytes =
                     if path.to_lowercase().ends_with(".pdf") { report.pdf() } else { report.html(lang).into_bytes() };
-                std::fs::write(&path, bytes).map_err(|e| ("ui-report-failed", format!("{path}: {e}")))?;
+                crate::files::write_atomic(std::path::Path::new(&path), bytes)
+                    .map_err(|e| ("ui-report-failed", format!("{path}: {e}")))?;
                 Ok(("ui-report-written", path.clone()))
             };
             write()
@@ -2757,7 +2769,7 @@ impl Model {
         let Some(fit) = &self.trace_fit else { return };
         let ids: Vec<&str> = self.session.motors.iter().map(|m| m.id).collect();
         let (text, path) = (overlay_csv(&ids, &fit.measured, &fit.simulated), path.to_path_buf());
-        self.write_in_background(move || match std::fs::write(&path, text) {
+        self.write_in_background(move || match crate::files::write_atomic(&path, text) {
             Ok(()) => Ok(("ui-overlay-exported", path.display().to_string())),
             Err(e) => Err(("ui-export-failed", format!("{}: {e}", path.display()))),
         });
