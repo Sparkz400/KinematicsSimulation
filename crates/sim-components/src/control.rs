@@ -1770,6 +1770,31 @@ impl Controller {
         self.gripping.is_some()
     }
 
+    /// Whether `other` (from a snapshot) has the per-axis and per-motor vectors of this controller, so that taking it
+    /// over cannot index outside them.
+    pub fn same_shape(&self, other: &Controller) -> bool {
+        let lens = |c: &Controller| {
+            [
+                c.motor_params.len(),
+                c.dc_link_rooms.len(),
+                c.friction_signals.len(),
+                c.valves.len(),
+                c.drives.len(),
+                c.set_pos.len(),
+                c.set_vel.len(),
+                c.set_acc.len(),
+                c.tool_error.len(),
+                c.setpoint_offset.len(),
+                c.motor_pos.len(),
+                c.motor_vel.len(),
+                c.raw_pos.len(),
+                c.raw_vel.len(),
+                c.raw_acc.len(),
+            ]
+        };
+        lens(self) == lens(other)
+    }
+
     /// The setpoint as planned, before input shaping: during a dwell, the target.
     pub fn planned_pos(&self) -> &[f64] {
         &self.raw_pos

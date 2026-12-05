@@ -16,6 +16,7 @@ fmi-error-time = The communication point is not where the simulation stands: { $
 fmi-refused = Command refused: { $arg }
 fmi-error-fmu-state = This FMU state does not belong to this FMU, or it is damaged: { $arg }
 fmi-error-count = The number of values is not the number of value references: { $arg }
+fmi-error-string = A string value is not valid UTF-8, for the variable with this value reference: { $arg }
 fmi-error-null = A pointer to values is null, for this number of values: { $arg }
 fmi-cycle = Cycle running (true starts the configured cycle, false stops it at the end of its segment)
 fmi-target = Target of a move
