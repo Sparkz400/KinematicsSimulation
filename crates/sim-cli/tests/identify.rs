@@ -262,3 +262,54 @@ fn the_checker_finds_personal_data_and_stray_files() {
         assert!(stdout.contains(expected), "{expected} not in {stdout}");
     }
 }
+
+/// A trace of a header alone has no first or last sample: `identify` (which took `t[len - 1]` for `--step-to`),
+/// `replay` and `fit` refuse it with the error, exit code 2, where they panicked or ran on nothing.
+#[test]
+fn a_trace_without_a_sample_is_refused() {
+    let header = "time[s],payload[],setpoint_age[s],axis.x.position[m],axis.x.velocity[m/s],axis.x.position_setpoint[m],\
+                  axis.x.velocity_setpoint[m/s],axis.x.acceleration_setpoint[m/s²],axis.x.following_error[m],\
+                  motor.m.angle[rad],motor.m.speed[rad/s],motor.m.torque[N m],motor.m.torque_command[N m],motor.m.current[A]";
+    let trace = tmp("header-only-trace.csv");
+    std::fs::write(&trace, format!("{header}\n")).unwrap();
+    let file = trace.to_str().unwrap();
+    for args in [
+        &["identify", "single-axis", "--trace", file, "--step-from", "0.1"][..],
+        &["replay", "single-axis", "--trace", file],
+        &["fit", "single-axis", "--trace", file],
+    ] {
+        let out = cli(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {}", text(&out.stderr));
+        assert!(text(&out.stderr).contains("No sample"), "{args:?}: {}", text(&out.stderr));
+    }
+}
+
+/// `--out` is written beside the file and moved over it at the end: a command that fails before it has its result
+/// leaves a file that was there as it was (it was emptied by the create), and a finished one leaves no temporary file.
+#[test]
+fn an_output_file_is_replaced_whole_or_not_at_all() {
+    let out_file = tmp("atomic-out.csv");
+    std::fs::write(&out_file, "keep me\n").unwrap();
+    let failed = cli(&["identify", "single-axis", "--trace", "no-such-trace.csv", "--out", out_file.to_str().unwrap()]);
+    assert_eq!(failed.status.code(), Some(2), "{}", text(&failed.stderr));
+    assert_eq!(std::fs::read_to_string(&out_file).unwrap(), "keep me\n");
+
+    let dir = datasets().join("example-synthetic-belt-axis");
+    let done = cli(&[
+        "identify",
+        "--trace",
+        dir.join("trace.csv").to_str().unwrap(),
+        "--map",
+        dir.join("map.toml").to_str().unwrap(),
+        "--out",
+        out_file.to_str().unwrap(),
+    ]);
+    assert!(done.status.success(), "{}", text(&done.stderr));
+    assert!(std::fs::read_to_string(&out_file).unwrap().starts_with("quantity,of,value"));
+    let left: Vec<_> = std::fs::read_dir(out_file.parent().unwrap())
+        .unwrap()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| n.starts_with("atomic-out.csv.") && n.ends_with(".tmp"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}

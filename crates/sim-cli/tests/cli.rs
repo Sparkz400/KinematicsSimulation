@@ -2636,3 +2636,71 @@ fn parameters_lists_the_drive_parameters_and_refuses_a_machine_without_a_catalog
     assert_eq!(cli(&["parameters", machine, "--family", "g120"]).status.code(), Some(2));
     assert!(text(&cli(&["help", "parameters"]).stdout).contains("--family"));
 }
+
+/// A count is a whole number in its range, and a range of values needs a start above 0 and an end it can reach: each
+/// of these was cut to fit (`as usize` of -3 is 0, of 2.5 is 2, a count of 0 gave no rows) or run on nothing. All
+/// are refused with exit code 2 before anything runs, the error naming the option; `workspace --z` outside the third
+/// axis's range is refused, not moved to its end.
+#[test]
+fn counts_and_ranges_that_make_no_sense_are_refused() {
+    let id = "t-gantry";
+    let refused: &[&[&str]] = &[
+        &["sweep", id, "--count", "0"],
+        &["sweep", id, "--count", "-3"],
+        &["sweep", id, "--count", "2.5"],
+        &["sweep", id, "--count", "1", "--to", "100"],
+        &["sweep", id, "--from", "10", "--to", "10"],
+        &["sweep", id, "--motor", "-1"],
+        &["bode", id, "--count", "0"],
+        &["bode", id, "--from", "0"],
+        &["optimise", id, "--runs", "0"],
+        &["optimise", id, "--runs", "-1"],
+        &["optimise", id, "--runs", "2.5"],
+        &["modes", id, "--points", "1"],
+        &["transmission", id, "--count", "2.5"],
+        &["transmission", id, "--from", "5", "--to", "2", "--count", "3"],
+    ];
+    for args in refused {
+        let out = cli(args);
+        let err = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {err}");
+        assert!(err.contains("--"), "{args:?} names no option: {err}");
+    }
+    // One value at the start is a range of one; a descending sweep stays allowed.
+    assert!(cli(&["bode", id, "--from", "5", "--to", "5", "--count", "1"]).status.success());
+    assert!(cli(&["sweep", id, "--from", "100", "--to", "10", "--count", "2"]).status.success());
+
+    let third = MACHINES
+        .iter()
+        .copied()
+        .find(|e| {
+            let sim = sim_components::Sim::new(e, &e.config()).unwrap();
+            sim.machine.axes().len() >= 3 && sim.machine.condition(&e.config().f64s("start.pose").unwrap()).is_some()
+        })
+        .unwrap();
+    let sim = sim_components::Sim::new(third, &third.config()).unwrap();
+    let top = sim.machine.axes()[2].max;
+    let (inside, outside) = (top.to_string(), (top + 1.0).to_string());
+    assert!(cli(&["workspace", third.id, "--points", "3", "--z", &inside]).status.success());
+    let out = cli(&["workspace", third.id, "--points", "3", "--z", &outside]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("--z"), "{}", text(&out.stderr));
+}
+
+/// `fmu` refuses a config that names a file the FMU would not find (it reads it from where its importer runs):
+/// `arm.urdf_file` of a file on disk, where the machine's own config names "builtin:six-axis".
+#[test]
+fn an_fmu_refuses_a_file_it_cannot_carry() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let out = cli(&[
+        "fmu",
+        "urdf-arm",
+        "--set",
+        "arm.urdf_file=\"my-arm.urdf\"",
+        "--out",
+        dir.join("never.fmu").to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("arm.urdf_file"), "{}", text(&out.stderr));
+    assert!(!dir.join("never.fmu").exists());
+}

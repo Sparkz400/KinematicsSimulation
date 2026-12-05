@@ -81,6 +81,17 @@ const FLAGS: [&str; 10] = [
     "--no-notch",
     "--help",
 ];
+/// The largest count any option takes: far more than a run could use, and exact as an f64.
+const MOST: usize = 1_000_000_000;
+/// The parts of `[parts]` and the option that names each.
+const PART_OPTIONS: [(&str, &str); 6] = [
+    ("motor", "--motor"),
+    ("motor_supply", "--supply"),
+    ("gearbox", "--gearbox"),
+    ("drive", "--drive"),
+    ("belt", "--belt"),
+    ("axis", "--axis"),
+];
 /// The ways to say what the machine should do: one at most.
 const MOTIONS: [&str; 4] = ["--cycle", "--move", "--trajectory", "--path"];
 
@@ -128,6 +139,20 @@ impl Args {
         self.option(name)
             .map(|v| finite(v).ok_or_else(|| Failure("cli-error-bad-argument", format!("{name} {v}"))))
             .transpose()
+    }
+    /// `name` as a whole number from `least` to `most`, or `None` without the option. A fraction, a negative
+    /// number and one out of range are refused rather than cut to fit.
+    fn whole_opt(&self, name: &str, least: usize, most: usize) -> Result<Option<usize>, Failure> {
+        match self.number(name)? {
+            Some(v) if v.fract() != 0.0 || v < least as f64 || v > most as f64 => {
+                Err(Failure("cli-error-bad-argument", format!("{name} {v}")))
+            }
+            // The check above leaves a whole number inside the range of usize.
+            found => Ok(found.map(|v| v as usize)),
+        }
+    }
+    fn whole(&self, name: &str, default: usize, least: usize, most: usize) -> Result<usize, Failure> {
+        Ok(self.whole_opt(name, least, most)?.unwrap_or(default))
     }
     /// The n-th word that is neither an option nor an option's value.
     fn positional(&self, n: usize) -> Option<&str> {
@@ -425,15 +450,8 @@ fn named_config(args: &Args) -> Result<(&'static MachineEntry, Config), Failure>
     };
     // `sweep --motor N` picks a motor of the machine by number; an article number is never a plain number.
     let motor = args.option("--motor").filter(|m| m.parse::<usize>().is_err());
-    let named = [
-        ("motor", motor),
-        ("motor_supply", args.option("--supply")),
-        ("gearbox", args.option("--gearbox")),
-        ("drive", args.option("--drive")),
-        ("belt", args.option("--belt")),
-        ("axis", args.option("--axis")),
-    ];
-    for (key, name) in named {
+    for (key, option) in PART_OPTIONS {
+        let name = if option == "--motor" { motor } else { args.option(option) };
         if let Some(name) = name {
             cfg.set_text(&format!("parts.{key} = {name:?}"))?;
         }
@@ -827,7 +845,7 @@ fn fit_rows(
     }
     if let Some(path) = args.option("--sweep") {
         let measured = parse_sweep(&read(path)?)?;
-        let motor = number(args, "--sweep-motor", 0.0)? as usize;
+        let motor = args.whole("--sweep-motor", 0, 0, machine.motors().len().saturating_sub(1))?;
         match fit_sweep(
             entry,
             &cfg,
@@ -901,7 +919,7 @@ fn write_fit(args: &Args, tr: &Translations, rows: &[FitRow], path: &str, sigmas
     // What is written has to load again, with its bounds read.
     let loaded = sim_components::load_config(entry, &text)?;
     sim_components::analysis::bounds(&loaded)?;
-    std::fs::write(path, text).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))?;
+    write_file(path, text.as_bytes())?;
     eprintln!("{}", tr.tr_arg("cli-fit-write-done", path));
     Ok(())
 }
@@ -956,7 +974,7 @@ fn fitted_band(
 fn load_trace(args: &Args, motors: &[sim_core::MotorInfo], tr: &Translations) -> Result<Imported, Failure> {
     let path = args.option("--trace").ok_or(Failure("cli-usage", String::new()))?;
     let text = decode(&std::fs::read(path).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))?);
-    Ok(match args.option("--map") {
+    let imported = match args.option("--map") {
         Some(map) => {
             let imported = import(&text, &Mapping::parse(&read(map)?)?)?;
             if !motors.is_empty() && imported.trace.motors.len() != motors.len() {
@@ -977,7 +995,12 @@ fn load_trace(args: &Args, motors: &[sim_core::MotorInfo], tr: &Translations) ->
                 trace,
             }
         }
-    })
+    };
+    // A trace of a header alone has no first or last time to take: every command here reads one.
+    if imported.trace.time.is_empty() {
+        return Err(Failure("cli-error-empty-trace", path.into()));
+    }
+    Ok(imported)
 }
 
 /// One line of the `identify` table: quantity, motor, value, standard error and the 95 % interval.
@@ -1032,7 +1055,7 @@ fn identify(args: &Args, tr: &Translations) -> Result<(), Failure> {
             }
         };
         let imported = load_trace(args, &motors, tr)?;
-        let k = number(args, "--motor", 0.0)? as usize;
+        let k = args.whole("--motor", 0, 0, MOST)?;
         let (Some(m), Some(id)) = (imported.trace.motors.get(k), imported.ids.get(k)) else {
             return Err(Failure("cli-error-bad-argument", format!("--motor {k}")));
         };
@@ -1087,7 +1110,7 @@ fn identify(args: &Args, tr: &Translations) -> Result<(), Failure> {
             }
         }
         if let Some(from) = args.number("--step-from")? {
-            match ringing(t, &m.speed, from, number(args, "--step-to", t[t.len() - 1])?) {
+            match ringing(t, &m.speed, from, number(args, "--step-to", t.last().copied().unwrap_or_default())?) {
                 Some(r) => {
                     estimate_row(&mut *out, "ringing_frequency_hz", id, r.frequency)?;
                     estimate_row(&mut *out, "ringing_damping_ratio", id, r.damping_ratio)?;
@@ -1112,7 +1135,7 @@ fn identify(args: &Args, tr: &Translations) -> Result<(), Failure> {
     }
     out.flush().map_err(io)?;
     if let Some(path) = args.option("--overlay") {
-        let mut file = std::io::BufWriter::new(std::fs::File::create(path).map_err(io)?);
+        let mut file = Atomic::create(path)?;
         let names: Vec<&str> = overlay.iter().map(|(n, _)| n.as_str()).collect();
         writeln!(file, "time,{}", names.join(",")).map_err(io)?;
         for (row, t) in time.iter().enumerate() {
@@ -1191,12 +1214,66 @@ fn io(e: std::io::Error) -> Failure {
     Failure("cli-error-io", e.to_string())
 }
 
+/// A file written beside its target and moved over it by `flush`, which every command calls once it has all it
+/// writes: a command that fails before that, or is killed, leaves the target as it was, not emptied or cut short.
+/// Writing after the `flush` is an error.
+struct Atomic {
+    writer: Option<std::io::BufWriter<std::fs::File>>,
+    temp: std::path::PathBuf,
+    target: std::path::PathBuf,
+}
+
+impl Atomic {
+    fn create(path: &str) -> Result<Box<dyn Write>, Failure> {
+        let target = std::path::PathBuf::from(path);
+        // A device or a pipe (`/dev/null`) is written to directly: there is nothing to replace.
+        if std::fs::metadata(&target).is_ok_and(|m| !m.is_file()) {
+            return Ok(Box::new(std::io::BufWriter::new(std::fs::File::create(&target).map_err(io)?)));
+        }
+        let mut name = target.file_name().unwrap_or_default().to_os_string();
+        name.push(format!(".{}.tmp", std::process::id()));
+        let temp = target.with_file_name(name);
+        let file = std::fs::File::create(&temp).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))?;
+        Ok(Box::new(Atomic { writer: Some(std::io::BufWriter::new(file)), temp, target }))
+    }
+}
+
+impl Write for Atomic {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match &mut self.writer {
+            Some(writer) => writer.write(buf),
+            None => Err(std::io::Error::other("written after it was closed")),
+        }
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        if let Some(writer) = self.writer.take() {
+            writer.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+            std::fs::rename(&self.temp, &self.target)?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Atomic {
+    fn drop(&mut self) {
+        if self.writer.take().is_some() {
+            let _ = std::fs::remove_file(&self.temp);
+        }
+    }
+}
+
+/// `bytes` as the whole file `path`, replacing it only when all of it is written.
+fn write_file(path: &str, bytes: &[u8]) -> Result<(), Failure> {
+    let mut file = Atomic::create(path)?;
+    file.write_all(bytes).and_then(|()| file.flush()).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))
+}
+
 /// Where the CSV goes: the file named by `option`, or standard output.
 fn output(args: &Args, option: &str) -> Result<Box<dyn Write>, Failure> {
-    Ok(match args.option(option) {
-        Some(path) => Box::new(std::io::BufWriter::new(std::fs::File::create(path).map_err(io)?)),
-        None => Box::new(std::io::stdout().lock()),
-    })
+    match args.option(option) {
+        Some(path) => Atomic::create(path),
+        None => Ok(Box::new(std::io::stdout().lock())),
+    }
 }
 
 /// `optimise <machine>`: a shorter cycle that still passes every verdict, found by trying corner blending
@@ -1211,7 +1288,7 @@ fn output(args: &Args, option: &str) -> Result<Box<dyn Write>, Failure> {
 fn optimise(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
     let cfg = path_instead(args, entry, cfg)?;
-    let runs = args.number("--runs")?.unwrap_or(40.0) as usize;
+    let runs = args.whole("--runs", 40, 1, MOST)?;
     let options = sim_components::analysis::OptimiseOptions {
         max_runs: runs,
         robust: !args.flag("--nominal"),
@@ -1246,7 +1323,7 @@ fn optimise(args: &Args, tr: &Translations) -> Result<(), Failure> {
         eprintln!("{}", tr.tr_arg(key, &format!("{} + {}", found.runs, robust.runs)));
     }
     if let Some(path) = args.option("--pareto") {
-        let mut front = std::io::BufWriter::new(std::fs::File::create(path).map_err(io)?);
+        let mut front = Atomic::create(path)?;
         writeln!(front, "cycle_s,energy_j,peak_utilisation,velocity_factor,acceleration_factor,jerk_factor,corner_blending,input_shaping").map_err(io)?;
         for p in &found.front {
             let [v, a, j] = p.factors;
@@ -1369,15 +1446,7 @@ fn duties(args: &Args, entry: &'static MachineEntry) -> Result<Vec<(Config, f64)
     let mut out = Vec::new();
     for (file, weight) in files.into_iter().zip(weights) {
         let mut cfg = sim_components::load_config(entry, &read(file)?)?;
-        let named = [
-            ("motor", "--motor"),
-            ("motor_supply", "--supply"),
-            ("gearbox", "--gearbox"),
-            ("drive", "--drive"),
-            ("belt", "--belt"),
-            ("axis", "--axis"),
-        ];
-        for (key, option) in named {
+        for (key, option) in PART_OPTIONS {
             if let Some(name) = args.option(option) {
                 cfg.set_text(&format!("parts.{key} = {name:?}"))?;
             }
@@ -1581,11 +1650,8 @@ fn transmission(args: &Args, tr: &Translations) -> Result<(), Failure> {
     }
     let own = cfg.positive(key)?;
     let (from, to) = (args.number("--from")?.unwrap_or(own / 2.0), args.number("--to")?.unwrap_or(own * 2.0));
-    let count = match args.number("--count")? {
-        Some(n) if n >= 2.0 && n.fract() == 0.0 => n as usize,
-        Some(n) => return Err(Failure("cli-error-bad-argument", format!("--count {n}"))),
-        None => 9,
-    };
+    let count = args.whole("--count", 9, 2, MOST)?;
+    check_range(from, to, count, true)?;
     let snap = args
         .option("--gearboxes")
         .filter(|_| !motor.is_empty())
@@ -1771,23 +1837,19 @@ fn verdicts(args: &Args, tr: &Translations) -> Result<(), Failure> {
         return out.flush().map_err(io);
     }
     // Whole numbers: at least one sample, and any seed from 0 on.
-    let whole = |name: &str, least: f64| -> Result<Option<f64>, Failure> {
-        let value = args.number(name)?;
-        let bad = |v: &f64| v.fract() != 0.0 || *v < least || *v > 1e9 || !args.flag("--bands");
-        if let Some(v) = value.filter(bad) {
-            Err(Failure("cli-error-bad-argument", format!("{name} {v}")))
-        } else {
-            Ok(value)
+    let whole = |name: &str, least: usize| -> Result<Option<usize>, Failure> {
+        let value = args.whole_opt(name, least, MOST)?;
+        match (value, args.flag("--bands")) {
+            (Some(v), false) => Err(Failure("cli-error-bad-argument", format!("{name} {v}"))),
+            _ => Ok(value),
         }
     };
-    let (samples, seed) = (whole("--samples", 1.0)?, whole("--seed", 0.0)?);
+    let (samples, seed) = (whole("--samples", 1)?, whole("--seed", 0)?);
     if seed.is_some() && samples.is_none() {
         return Err(Failure("cli-error-missing-value", "--samples".into()));
     }
     let bands = match samples {
-        Some(samples) => {
-            verdict_bands_sampled(entry, &cfg, &bounds(&cfg)?, samples as usize, seed.unwrap_or(1.0) as u64)?
-        }
+        Some(samples) => verdict_bands_sampled(entry, &cfg, &bounds(&cfg)?, samples, seed.unwrap_or(1) as u64)?,
         None => verdict_bands(entry, &cfg, &if args.flag("--bands") { bounds(&cfg)? } else { Vec::new() })?,
     };
     let row = |check: &str| bands.iter().find(|b| b.verdict.check == check).map(|b| b.verdict.value);
@@ -1917,22 +1979,16 @@ fn global_sensitivity(
     groups: &[&str],
 ) -> Result<(), Failure> {
     use sim_components::sensitivity::{morris, sobol};
-    let whole = |name: &str, default: f64, least: f64| -> Result<usize, Failure> {
-        let v = args.number(name)?.unwrap_or(default);
-        if v.fract() != 0.0 || v < least || v > 1e9 {
-            return Err(Failure("cli-error-bad-argument", format!("{name} {v}")));
-        }
-        Ok(v as usize)
-    };
+    let whole = |name: &str, default: usize, least: usize| args.whole(name, default, least, MOST);
     let mut bounded = sim_components::analysis::bounds(cfg)?;
     if !groups.is_empty() {
         bounded.retain(|(path, ..)| groups.contains(&path.split('.').next().unwrap_or("")));
     }
-    let (k, seed, wanted) = (bounded.len(), whole("--seed", 1.0, 0.0)? as u64, args.options("--result"));
+    let (k, seed, wanted) = (bounded.len(), whole("--seed", 1, 0)? as u64, args.options("--result"));
     // Per result its rows as CSV fields after the rank, and the parameters in their order.
     let (header, runs, rankings): (&str, usize, Vec<(String, Vec<(String, String)>)>) = match method {
         "morris" => {
-            let r = whole("--samples", 10.0, 1.0)?;
+            let r = whole("--samples", 10, 1)?;
             let rankings = morris(entry, cfg, &bounded, r, seed)?;
             let rows = rankings.into_iter().map(|ranking| {
                 let rows = ranking.rows.into_iter().map(|row| {
@@ -1945,7 +2001,7 @@ fn global_sensitivity(
             ("result,rank,parameter,mu_star,mu,sigma", r * (k + 1), rows.collect())
         }
         "sobol" => {
-            let n = whole("--samples", 64.0, 2.0)?;
+            let n = whole("--samples", 64, 2)?;
             let rankings = sobol(entry, cfg, &bounded, n, seed)?;
             let rows = rankings.into_iter().map(|ranking| {
                 let rows = ranking.rows.into_iter().map(|row| {
@@ -2118,12 +2174,11 @@ fn analyze(args: &Args, tr: &Translations) -> Result<(), Failure> {
 fn sweep(args: &Args) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
     let number = |name: &str, default: f64| args.number(name).map(|v| v.unwrap_or(default));
-    let frequencies =
-        log_spaced(number("--from", 5.0)?, number("--to", 500.0)?, number("--count", SWEEP_POINTS as f64)? as usize);
+    let frequencies = frequencies(args, 5.0, 500.0, SWEEP_POINTS)?;
     let points = frequency_sweep(
         entry,
         &cfg,
-        number("--motor", 0.0)? as usize,
+        args.whole("--motor", 0, 0, MOST)?,
         &frequencies,
         number("--amplitude", default_sweep_amplitude(entry, &cfg)?)?,
     )?;
@@ -2137,6 +2192,26 @@ fn sweep(args: &Args) -> Result<(), Failure> {
 
 fn number(args: &Args, name: &str, default: f64) -> Result<f64, Failure> {
     args.number(name).map(|v| v.unwrap_or(default))
+}
+
+/// The range `from` to `to` in `count` values, spaced on a logarithmic axis (`log_spaced`, the transmission sweep):
+/// both ends above zero and, with one value, the end the start. With more the end differs from the start, and
+/// where the command needs it (`ascending`) lies above it.
+fn check_range(from: f64, to: f64, count: usize, ascending: bool) -> Result<(), Failure> {
+    let order = if ascending { to > from } else { to != from };
+    if from > 0.0 && to > 0.0 && (if count == 1 { to == from } else { order }) {
+        Ok(())
+    } else {
+        Err(Failure("cli-error-range", format!("--from {from} --to {to} --count {count}")))
+    }
+}
+
+/// `--from`, `--to` and `--count` of `sweep` and `bode`: the frequencies, evenly on a logarithmic axis.
+fn frequencies(args: &Args, from: f64, to: f64, count: usize) -> Result<Vec<f64>, Failure> {
+    let (from, to) = (number(args, "--from", from)?, number(args, "--to", to)?);
+    let count = args.whole("--count", count, 1, MOST)?;
+    check_range(from, to, count, false)?;
+    Ok(log_spaced(from, to, count))
 }
 
 /// `--axis-index N` of `step` and `bode`: a whole number naming one of the machine's axes, from 0. A float read
@@ -2171,8 +2246,7 @@ fn step(args: &Args) -> Result<(), Failure> {
 /// `bode <machine>`: closed-loop frequency response of the position loop of one axis.
 fn bode(args: &Args) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
-    let frequencies =
-        log_spaced(number(args, "--from", 1.0)?, number(args, "--to", 200.0)?, number(args, "--count", 40.0)? as usize);
+    let frequencies = frequencies(args, 1.0, 200.0, 40)?;
     let points = closed_loop_response(
         entry,
         &cfg,
@@ -2348,15 +2422,12 @@ fn modes(args: &Args) -> Result<(), Failure> {
     if args.flag("--shapes") {
         return mode_shapes(args, entry, &cfg);
     }
-    let (axis, points) = (axis_index(args, entry, &cfg)?, number(args, "--points", 21.0)?);
-    if points < 2.0 || points.fract() != 0.0 {
-        return Err(Failure("cli-error-bad-argument", format!("--points {points}")));
-    }
+    let (axis, points) = (axis_index(args, entry, &cfg)?, args.whole("--points", 21, 2, MOST)?);
     let sim = Sim::new(entry, &cfg)?;
     // At the configured start pose, where the tool stands, not the plan at rest (the motors' pose by the rigid
     // kinematics, off it by the belt's stretch).
     let pose = cfg.f64s("start.pose")?;
-    let rows = sim_components::analysis::modes_along(sim.machine.as_ref(), &pose, axis, points as usize);
+    let rows = sim_components::analysis::modes_along(sim.machine.as_ref(), &pose, axis, points);
     let small = sim_components::analysis::small_amplitude_along(sim.machine.as_ref(), &pose, axis, &rows);
     let count = rows.iter().map(|(_, modes)| modes.len()).max().unwrap_or(0);
     let mut out = output(args, "--out")?;
@@ -2405,18 +2476,17 @@ fn mode_shapes(args: &Args, entry: &'static MachineEntry, cfg: &Config) -> Resul
 /// m/s^2, with each motor's peak torque.
 fn workspace(args: &Args) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
-    let points = number(args, "--points", 61.0)?;
-    if points < 2.0 || points.fract() != 0.0 {
-        return Err(Failure("cli-error-bad-argument", format!("--points {points}")));
-    }
+    let points = args.whole("--points", 61, 2, MOST)?;
     let sim = Sim::new(entry, &cfg)?;
     let axes = sim.machine.axes();
     let none = || Failure("cli-error-no-workspace", entry.id.to_string());
     let third = axes.get(2).ok_or_else(none)?;
-    let z = number(args, "--z", (third.min + third.max) / 2.0)?.clamp(third.min, third.max);
+    let z = number(args, "--z", (third.min + third.max) / 2.0)?;
+    if !(third.min..=third.max).contains(&z) {
+        return Err(Failure("cli-error-workspace-z", format!("--z {z}, {} to {}", third.min, third.max)));
+    }
     let peak: Vec<f64> = (0..sim.machine.motors().len()).map(|k| sim.control.drive_params_of(k).peak_torque).collect();
-    let slice =
-        sim_components::shapes::workspace_slice(sim.machine.as_ref(), z, points as usize, &peak).ok_or_else(none)?;
+    let slice = sim_components::shapes::workspace_slice(sim.machine.as_ref(), z, points, &peak).ok_or_else(none)?;
     let mut out = output(args, "--out")?;
     writeln!(out, "x,y,condition,goes,acceleration_m_s2").map_err(io)?;
     let at = |(low, high): (f64, f64), i: usize| low + (high - low) * i as f64 / (slice.n - 1) as f64;
@@ -2482,13 +2552,7 @@ fn stop(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
     let cfg = path_instead(args, entry, cfg)?;
     let category = stop_category(args, "--category")?;
-    let points = match args.number("--points")? {
-        Some(n) if n.fract() != 0.0 || !(0.0..=10_000.0).contains(&n) => {
-            return Err(Failure("cli-error-bad-argument", format!("--points {n}")));
-        }
-        Some(n) => n as usize,
-        None => 20,
-    };
+    let points = args.whole("--points", 20, 0, 10_000)?;
     let study = sim_components::stop::study(entry, &cfg, category, points)?;
     let axes = (entry.build)(&cfg)?.axes().to_vec();
     let mut out = output(args, "--out")?;
@@ -2546,21 +2610,15 @@ fn stop(args: &Args, tr: &Translations) -> Result<(), Failure> {
 fn accuracy(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
     let defaults = sim_components::accuracy::Settings::default();
-    let count = |option: &str, default: usize, least: f64| match args.number(option)? {
-        Some(n) if n.fract() != 0.0 || !(least..=1000.0).contains(&n) => {
-            Err(Failure("cli-error-bad-argument", format!("{option} {n}")))
-        }
-        Some(n) => Ok(n as usize),
-        None => Ok(default),
-    };
+    let count = |option: &str, default: usize, least: usize| args.whole(option, default, least, 1000);
     let dwell_s = match args.number("--dwell")? {
         Some(d) if !(d > 0.0 && d <= 60.0) => return Err(Failure("cli-error-bad-argument", format!("--dwell {d}"))),
         Some(d) => d,
         None => defaults.dwell_s,
     };
     let settings = sim_components::accuracy::Settings {
-        points: count("--points", defaults.points, 2.0)?,
-        repeats: count("--repeats", defaults.repeats, 1.0)?,
+        points: count("--points", defaults.points, 2)?,
+        repeats: count("--repeats", defaults.repeats, 1)?,
         dwell_s,
     };
     let study = sim_components::accuracy::study(entry, &cfg, settings)?;
@@ -2607,6 +2665,7 @@ fn accuracy(args: &Args, tr: &Translations) -> Result<(), Failure> {
 /// `--binary` names (it may repeat: for FMI 2.0 a .dll goes to win64, a .so to linux64, a .dylib to darwin64; for
 /// FMI 3.0 to `<architecture>-<system>`, the architecture read from the binary), or else the sim-fmi library built
 /// next to this program. A machine file (`--machine-file`) goes into the FMU's resources, which builds its machine from it.
+/// A config that names a file (`arm.urdf_file`, `cam.table_file`) other than a built-in one is refused: the FMU could not find it.
 fn fmu(args: &Args) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
     let path = args.option("--out").ok_or(Failure("cli-error-missing-value", "--out".into()))?;
@@ -2615,6 +2674,14 @@ fn fmu(args: &Args) -> Result<(), Failure> {
         Some("3") => 3,
         Some(other) => return Err(Failure("cli-error-bad-argument", format!("--fmi {other}"))),
     };
+    // The FMU reads such a file from where its importer runs, not from its resources, so it would not find the one
+    // named here: only an empty name or a built-in one (`builtin:...`) goes with it.
+    if let Some((key, name)) = cfg.leaves().into_iter().find_map(|(key, value)| {
+        let name = value.as_str()?.to_string();
+        (key.ends_with("_file") && !name.is_empty() && !name.starts_with("builtin:")).then_some((key, name))
+    }) {
+        return Err(Failure("cli-error-fmu-file", format!("{key} = {name:?}")));
+    }
     let model = sim_fmi::Model::with_fmi(entry, &cfg.to_text()?, args.option("--lang").unwrap_or("en"), fmi)?;
     let mut binaries: Vec<std::path::PathBuf> = args.options("--binary").into_iter().map(Into::into).collect();
     if binaries.is_empty() {
@@ -2642,7 +2709,7 @@ fn fmu(args: &Args) -> Result<(), Failure> {
         platforms.push((inside.clone(), binary));
         files.push((inside, bytes));
     }
-    std::fs::write(path, sim_fmi::zip(&files)).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))
+    write_file(path, &sim_fmi::zip(&files))
 }
 
 /// `report <machine> --out FILE`: the sizing report a customer signs (`sim_components::report`): the machine, plots of
@@ -2661,7 +2728,7 @@ fn report(args: &Args, tr: &Translations) -> Result<(), Failure> {
     } else {
         report.html(args.option("--lang").unwrap_or("en")).into_bytes()
     };
-    std::fs::write(path, bytes).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))?;
+    write_file(path, &bytes)?;
     eprintln!("{}", tr.tr_arg(if judged(report.passed) == "ok" { "cli-report-pass" } else { "cli-report-fail" }, path));
     Ok(())
 }
