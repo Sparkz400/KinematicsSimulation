@@ -35,8 +35,7 @@ if (Get-Command wix -ErrorAction SilentlyContinue) {
     $msi = Join-Path $root "dist/$name.msi"
     # An MSI version is numbers only: 1.0.0-rc.1 installs as 1.0.0.
     $msiVersion = ($version -split '-')[0]
-    # -sice ICE61: the upgrade removes the same version too (MajorUpgrade AllowSameVersionUpgrades), which ICE61 warns of.
-    wix build tools/installer.wxs -arch x64 -sice ICE61 -d "Version=$msiVersion" -d "Stage=$stage" -o $msi
+    wix build tools/installer.wxs -arch x64 -d "Version=$msiVersion" -d "Stage=$stage" -o $msi
     if ($LASTEXITCODE -ne 0) { throw "wix build failed" }
     Remove-Item (Join-Path $root "dist/$name.wixpdb") -ErrorAction SilentlyContinue
     Write-Output $msi
