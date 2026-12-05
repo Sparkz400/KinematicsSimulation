@@ -44,6 +44,8 @@ Die Variablen sind in beiden Versionen dieselben; nur die Typnamen unterscheiden
 
 Eine FMU einer Maschinendatei (`sim-cli fmu --machine-file DATEI`) trägt die Datei als `resources/machine.toml` mit und baut ihre Maschine beim Instanziieren daraus, in beiden Versionen; ihr Parameter `machine` ist die Maschinen-id der Datei.
 
+Eine FMU liest eine Datei, die eine Konfiguration nennt (`arm.urdf_file`, `cam.table_file`), dort, wo ihr Importeur läuft, nicht aus ihren Ressourcen; `sim-cli fmu` weist daher eine Konfiguration ab, die eine andere als eine eingebaute (`builtin:...`) oder keine nennt.
+
 Die Ausgänge sind alle Signale der Simulation (`Sim::signal_infos`), erzeugt, nie je Maschine aufgezählt: Ein Signal, das der Simulator hinzubekommt (das Überlastabbild der Antriebe oder die Gehäusetemperatur eines Motors, sobald sie Signale sind), ist ein Ausgang jeder danach exportierten FMU, ohne Änderung hier.
 
 ### Zyklus, Fahrten und Bahnen
