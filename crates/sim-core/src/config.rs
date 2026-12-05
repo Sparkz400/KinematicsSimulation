@@ -371,11 +371,28 @@ fn assignment_of(assignment: &str) -> Result<(&str, Value)> {
     Ok((path.trim(), parsed.remove("v").ok_or_else(bad)?))
 }
 
-/// `new` in the type of `old`: an integer where a float was is the float, any other change of type is refused.
+/// `new` in the type of `old`: an integer where a float was is the float, any other change of type is refused. A table
+/// set as a whole has its integers made floats where `old` has floats (`mass={carriage_kg=4}`), as `floats_as_in` does.
 fn of_type(old: &Value, new: Value, path: &str) -> Result<Value> {
+    fn floats_like(old: &Value, new: &mut Value) {
+        match (old, new) {
+            (Value::Float(_), new @ Value::Integer(_)) => *new = Value::Float(new.as_integer().unwrap_or(0) as f64),
+            (Value::Table(old), Value::Table(new)) => {
+                for (key, inner) in new.iter_mut() {
+                    if let Some(old) = old.get(key) {
+                        floats_like(old, inner);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
     match (old, new) {
         (Value::Float(_), Value::Integer(i)) => Ok(Value::Float(i as f64)),
-        (old, new) if old.same_type(&new) => Ok(new),
+        (old, mut new) if old.same_type(&new) => {
+            floats_like(old, &mut new);
+            Ok(new)
+        }
         _ => Err(ConfigError::Type(path.into())),
     }
 }
@@ -469,6 +486,18 @@ mod tests {
         assert!(c.set_text("a.typo = 1").is_err());
         assert!(c.set_text("a.on = 1").is_err());
         assert_eq!(c.leaves().len(), 3);
+    }
+
+    /// A table set as a whole keeps the types of the table it replaces: `mass_kg = 4` in it is the float 4.0, as
+    /// `a.mass_kg = 4` alone is, so it is no count; an integer of a key that was an integer stays one.
+    #[test]
+    fn a_table_set_as_a_whole_keeps_float_keys_floats() {
+        let mut c = Config::parse("format_version = 1\n[a]\nmass_kg = 2.0\nteeth = 20\n").unwrap();
+        c.set_text("a = {mass_kg = 4, teeth = 30}").unwrap();
+        assert_eq!(c.get("a.mass_kg"), Ok(&Value::Float(4.0)));
+        assert_eq!(c.get("a.teeth"), Ok(&Value::Integer(30)));
+        c.set_text("a.mass_kg = 4.5").unwrap();
+        assert_eq!(c.f64("a.mass_kg"), Ok(4.5));
     }
 
     /// A key the config has not got is added where the schema has it (in the schema's type: an integer for a float is the
