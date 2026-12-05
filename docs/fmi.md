@@ -44,6 +44,8 @@ The variables are the same in both versions; only the type names differ. The val
 
 An FMU of a machine file (`sim-cli fmu --machine-file FILE`) carries the file as `resources/machine.toml` and builds its machine from it when it is instantiated, in both versions; its `machine` parameter is the file's machine id.
 
+An FMU reads a file a config names (`arm.urdf_file`, `cam.table_file`) from where its importer runs, not from its resources, so `sim-cli fmu` refuses a config that names one other than a built-in (`builtin:...`) or none.
+
 Every Real / Float64 variable declares its unit, and the model description lists them as unit definitions. An output carries its signal's unit; `command.setpoint.<axis id>` and `command.target.<axis id>` the axis's (m or rad); `command.torque.<motor id>` and `command.velocity.<motor id>` those of the motor's own `motor.<id>.torque` and `motor.<id>.speed` signals: N m and rad/s on a rotary motor, N and m/s on a linear motor (the linear-motor axis, the mover track), where the motor's torque and speed signals are in N and m/s as well.
 
 The outputs are every signal of the simulation (`Sim::signal_infos`), generated, never listed per machine: a signal the simulator gains (the drives' overload image or a motor's housing temperature, once they are signals) is an output of every FMU exported after that, with no change here.

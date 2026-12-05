@@ -45,7 +45,7 @@ pub(super) fn run(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let machine = (entry.build)(&cfg)?;
     let motors = machine.motors().to_vec();
     std::fs::create_dir_all(out).map_err(io)?;
-    let write = |name: &str, text: &str| std::fs::write(out.join(name), text).map_err(io);
+    let write = |name: &str, text: &str| crate::write_file(&out.join(name).to_string_lossy(), text.as_bytes());
 
     let measured_or_not = if data.synthetic { "synthetic (made by a simulator)" } else { "measured" };
     let mut md = format!(
