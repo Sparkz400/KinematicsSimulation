@@ -98,3 +98,26 @@ def test_the_example_pd_follows_the_move_and_is_judged_like_the_built_in_drive()
     assert np.isfinite(found["inertia"]) and found["inertia"] > 0
     # The PD needs about the torque the cascade needs for the same move (both move the same inertia).
     assert found["own_rms"] == pytest.approx(found["built_in_rms"], rel=0.2)
+
+
+def test_the_recorded_operating_points_stay_within_max_points_and_change_no_result():
+    # Shows: 0.4 s is 400 millisecond samples per motor; `max_points=32` keeps at most 32 of them, thinned evenly from the
+    # first. By hand: rows are kept at stride 1, and each time the list passes 32 every second goes and the stride
+    # doubles: after the 33rd row stride 2 (16 kept), after the 65th stride 4, ... stride 16 from the 257th on: 400
+    # rows pushed leave rows 0, 16, 32, ... 384 = 25 rows. Every column and verdict is that of the unthinned run.
+    kept, whole = ks.Sim(ideal(), max_points=32), ks.Sim(ideal())
+    for sim in (kept, whole):
+        for _ in range(4):
+            sim.step(torque=[0.3], time=0.1)
+    a, b = kept.analyze(points=True), whole.analyze(points=True)
+    assert len(b["points"][0]) == 400 and len(a["points"][0]) == 25
+    assert np.array_equal(a["points"][0], b["points"][0][::16])
+    assert a.keys() == b.keys()
+    for key, column in a.items():
+        if key != "points" and isinstance(column, np.ndarray) and column.dtype.kind == "f":
+            assert np.array_equal(column, b[key], equal_nan=True), key
+    va, vb = kept.verdicts(), whole.verdicts()
+    assert all(np.array_equal(va[k], vb[k], equal_nan=True) for k in ("value", "limit", "ok"))
+    kept.reset()
+    kept.step(torque=[0.3], time=0.4)
+    assert len(kept.analyze(points=True)["points"][0]) == 25  # the limit survives a reset

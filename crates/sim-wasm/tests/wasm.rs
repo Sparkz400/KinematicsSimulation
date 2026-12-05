@@ -243,6 +243,15 @@ fn scopes_of_a_path_run_to_its_end() {
     assert!(answer["motors"][0]["data"][1].as_array().unwrap().iter().any(|v| v.as_f64().is_some_and(|v| v != 0.0)));
 }
 
+/// A path's scopes choose the stride from its duration before recording: none up to 30 s (30 000 ms rows), then the
+/// least that keeps 30 000 rows at most (31 s: 31 000 ms rows, every 2nd; 90 s every 3rd).
+#[test]
+fn a_long_path_is_thinned_before_it_is_recorded() {
+    use sim_wasm::scope_stride;
+    assert_eq!([0.0, 0.3, 30.0].map(scope_stride), [1, 1, 1]);
+    assert_eq!([30.001, 31.0, 60.0, 60.001, 90.0].map(scope_stride), [2, 2, 2, 3, 3]);
+}
+
 /// A fit without a trace or a sweep says so.
 #[test]
 fn fit_wants_a_trace_or_a_sweep() {

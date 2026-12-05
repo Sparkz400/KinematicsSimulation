@@ -70,8 +70,10 @@ class Config:
 class Sim:
     """A simulation stepped from Python, for a controller of your own (docs/python.md, "Test your own controller")."""
 
-    def __new__(cls, config: Config) -> Sim:
-        """At rest at the start pose, drives enabled, every motor in position mode."""
+    def __new__(cls, config: Config, *, max_points: int = 100_000) -> Sim:
+        """At rest at the start pose, drives enabled, every motor in position mode. `analyze(points=True)` keeps at
+        most `max_points` operating points per motor (at least 2), thinned evenly over the run, so a long run needs
+        bounded memory; every verdict and column is counted from every sample."""
     def step(
         self,
         *,
