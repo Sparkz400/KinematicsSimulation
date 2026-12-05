@@ -1420,11 +1420,7 @@ pub fn analyse_cycle_with(sim: &mut Sim, views: bool) -> Result<CycleLoad, Comma
             return Err(CommandError { key: "error-cycle-timeout" });
         }
         // A conveyor cycle ends where no part can be picked any more; a drive's trip (the fault reaction) also drops the motion.
-        if sim.control.conveyor().is_some()
-            && sim.control.fault.is_none()
-            && !sim.control.busy()
-            && sim.control.enabled()
-        {
+        if sim.control.fault.is_none() && !sim.control.busy() && sim.control.enabled() {
             return Err(CommandError { key: "error-conveyor-unreachable" });
         }
         tally.step(sim);
@@ -5712,6 +5708,17 @@ line_module_efficiency = 0.9
         assert_eq!(utilisation(&pushed), f64::INFINITY);
         assert_eq!(utilisation(&Verdict { value: 0.0, ..pushed.clone() }), f64::INFINITY);
         assert_eq!(utilisation(&Verdict { value: 2.0, ok: true, ..pushed }), 0.25);
+    }
+
+    /// A verdict whose value is NaN is the worst a search can find, from above and from below: its badness is infinite,
+    /// beyond any honest failure (as NaN it would compare as neither worse nor better).
+    #[test]
+    fn a_nan_verdict_is_the_worst_badness() {
+        let over = at_most("motor-peak", Some(0), 3.0, 1.0);
+        for v in [at_most("motor-peak", Some(0), f64::NAN, 1.0), at_least("guide-life", None, f64::NAN, 20000.0)] {
+            assert_eq!(badness(&v), f64::INFINITY, "{}", v.check);
+            assert!(badness(&v) > badness(&over));
+        }
     }
 
     /// a_ISO of ISO 281:2007 by hand from the standard's formulae (worked out separately in Python). Rated viscosity
