@@ -400,7 +400,7 @@ fn a_racks_pinion_and_a_rotarys_motor_spin_in_the_frame_momentum() {
 }
 
 /// A single belt axis whose pulley stands level with the carriage's clamp, with two spans (a run from the clamp to the
-/// pulley and one back) that move with the carriage.
+/// pulley and one back) that move with the carriage. Its stroke is 0.5 m, so the run back (0.6 - x) stays a belt over it.
 fn runs_axis(belt_mass: bool) -> Config {
     let base = text("single-axis.toml");
     let base = &base[..base.find("\n[machine]\n").unwrap() + 1];
@@ -408,7 +408,7 @@ fn runs_axis(belt_mass: bool) -> Config {
 [machine]
 version = 1
 id = "runs-axis"
-axis = [{ id = "x", stroke_m = "geometry.stroke_m" }]
+axis = [{ id = "x", stroke_m = 0.5 }]
 motor = [{ id = "m" }]
 gearbox = [{ id = "gearbox", motor = "m" }]
 pulley = [{ id = "pulley", gearbox = "gearbox", radius_m = "geometry.pulley_radius_m", inertia_kgm2 = "pulley.inertia_kgm2", at_m = [-0.2, -0.03, 0.06] }]
