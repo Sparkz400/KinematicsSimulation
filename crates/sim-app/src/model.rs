@@ -1307,8 +1307,14 @@ impl Model {
     pub fn save_config(&mut self, path: &str) {
         // A machine file is written back by the config that was opened from it (its own `[machine]` table), by no other.
         let machine_of = |text: &str| Config::parse(text).ok().and_then(|c| c.get("machine").ok().cloned());
-        let target = std::fs::read_to_string(path).ok().and_then(|old| machine_of(&old)).filter(|m| m.is_table());
-        if target.is_some() && target != machine_of(&self.config_text) {
+        // A JSON machine file is read as the TOML it stands for; Save writes TOML, which is no JSON file.
+        let json = path.to_ascii_lowercase().ends_with(".json");
+        let target = std::fs::read_to_string(path)
+            .ok()
+            .map(|old| if json { sim_machines::json_to_toml(&old).unwrap_or_default() } else { old })
+            .and_then(|old| machine_of(&old))
+            .filter(|m| m.is_table());
+        if target.is_some() && (json || target != machine_of(&self.config_text)) {
             return self.say(("ui-config-machine-file", path.into()));
         }
         let other_machine = std::fs::read_to_string(path)
@@ -1322,7 +1328,7 @@ impl Model {
             return self.say(("ui-config-other-machine", format!("{path}: {name}")));
         }
         let written = saved_text(&self.config, &self.config_text).and_then(|text| {
-            crate::files::write_atomic(std::path::Path::new(path), &text)
+            sim_core::files::write_atomic(std::path::Path::new(path), &text)
                 .map_err(|e| ("ui-config-save-failed", format!("{path}: {e}")))?;
             Ok(text)
         });
@@ -1750,7 +1756,7 @@ impl Model {
         self.write_in_background(move || {
             use std::io::Write;
             let write = || -> std::io::Result<()> {
-                crate::files::write_atomic_with(&path, |file| {
+                sim_core::files::write_atomic_with(&path, |file| {
                     let mut file = std::io::BufWriter::new(file);
                     writeln!(file, "{}", header.join(","))?;
                     for row in rows.chunks(width) {
@@ -2018,7 +2024,7 @@ impl Model {
                     .map_err(|e| (e.key(), e.detail().to_string()))?;
                 let bytes =
                     if path.to_lowercase().ends_with(".pdf") { report.pdf() } else { report.html(lang).into_bytes() };
-                crate::files::write_atomic(std::path::Path::new(&path), bytes)
+                sim_core::files::write_atomic(std::path::Path::new(&path), bytes)
                     .map_err(|e| ("ui-report-failed", format!("{path}: {e}")))?;
                 Ok(("ui-report-written", path.clone()))
             };
@@ -2769,7 +2775,7 @@ impl Model {
         let Some(fit) = &self.trace_fit else { return };
         let ids: Vec<&str> = self.session.motors.iter().map(|m| m.id).collect();
         let (text, path) = (overlay_csv(&ids, &fit.measured, &fit.simulated), path.to_path_buf());
-        self.write_in_background(move || match crate::files::write_atomic(&path, text) {
+        self.write_in_background(move || match sim_core::files::write_atomic(&path, text) {
             Ok(()) => Ok(("ui-overlay-exported", path.display().to_string())),
             Err(e) => Err(("ui-export-failed", format!("{}: {e}", path.display()))),
         });

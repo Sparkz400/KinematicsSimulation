@@ -4020,6 +4020,38 @@ fn saving_over_a_machine_file_is_refused() {
         model.set_language(lang);
         assert!(model.tr.has("ui-config-machine-file"));
     }
+    // A JSON machine file, which a TOML parse does not see as one, is not written over either.
+    let json = temp_file(MACHINES[0], "machine-file-target.json");
+    let text = "{\"format_version\": 1, \"machine\": {\"version\": 1}}";
+    std::fs::write(&json, text).unwrap();
+    model.save_config(&json);
+    assert_eq!(model.messages.last().map(|m| m.0), Some("ui-config-machine-file"), "{:?}", model.messages);
+    assert_eq!(std::fs::read_to_string(&json).unwrap(), text);
+}
+
+/// A machine file opened and changed where its text cannot keep the change in place (an array: the config is written
+/// plainly) is saved with its `[machine]` table, opens again as the same machine, and saves once more.
+#[test]
+fn a_machine_file_written_plainly_keeps_its_machine() {
+    let shipped = concat!(env!("CARGO_MANIFEST_DIR"), "/../../machines/h-bot.toml");
+    let file = temp_file(MACHINES[0], "machine-file-plain.toml");
+    std::fs::copy(shipped, &file).unwrap();
+    let mut model = Model::new(MACHINES[0], "en");
+    model.open_config(&file);
+    assert_eq!(model.messages.last().map(|m| m.0), Some("ui-machine-file-opened"), "{:?}", model.messages);
+    model.config.set_text("start.pose = [0.12, 0.3]").unwrap();
+    model.save_config(&file);
+    assert_eq!(model.messages.last().map(|m| m.0), Some("ui-config-saved"), "{:?}", model.messages);
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert!(!saved.contains("# "), "written plainly, without the file's comments");
+    let machine = |text: &str| Config::parse(text).unwrap().get("machine").unwrap().clone();
+    assert_eq!(machine(&saved), machine(&std::fs::read_to_string(shipped).unwrap()));
+    let mut again = Model::new(MACHINES[1], "en");
+    again.open_config(&file);
+    assert_eq!(again.messages.last().map(|m| m.0), Some("ui-machine-file-opened"), "{:?}", again.messages);
+    assert_eq!(again.config.f64s("start.pose").unwrap(), vec![0.12, 0.3]);
+    model.save_config(&file);
+    assert_eq!(model.messages.last().map(|m| m.0), Some("ui-config-saved"), "{:?}", model.messages);
 }
 
 /// A vendor-style trace (semicolons, decimal commas, encoder counts, 1/min) through a mapping file in

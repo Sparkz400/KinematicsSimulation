@@ -2091,7 +2091,7 @@ Writes every signal as CSV, one column per signal with its unit in the header (`
 | `--trajectory FILE`, `--path FILE [--time-optimal]` | See [Run a path](#run-a-path-and-read-path-error) |
 | none of these | The machine stands at its start pose |
 | `--time SECONDS` | Simulated time. Default 2 |
-| `--every STEPS` | Write every N-th base step. Default 16, which is one row per millisecond |
+| `--every STEPS` | Write every N-th base step (a whole number from 1). Default 16, which is one row per millisecond |
 | `--disable-at SECONDS` | Switch the drives off at that time |
 | `--stop-at SECONDS [--stop-category 0\|1\|2]` | Stop the machine at that time in that stop category (0 without it; see [emergency stop](#how-far-does-it-travel-after-an-emergency-stop)) |
 

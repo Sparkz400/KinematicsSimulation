@@ -1726,14 +1726,17 @@ fn fit_write_puts_the_fitted_stiffness_and_its_band_in_a_config_file() {
         .unwrap();
     assert!(low > 0.0 && low < 0.01 * value && high > value, "{low} {high}");
 
-    // A fit that failed writes nothing; a fit with nothing writable (no stiffness) says so and writes nothing; `--sigmas`
-    // belongs to `--write`.
+    // A fit that failed writes nothing; a fit with nothing writable (no stiffness) says so and writes nothing; a file
+    // that was there stays as it was; `--sigmas` belongs to `--write`.
     let nothing = scratch(entry, "write-nothing.toml");
     let _ = std::fs::remove_file(&nothing);
     let failed = fit(&["--stiffness-key", "belt.no_such_key", "--write", &nothing]);
     assert!(failed.status.code() == Some(2) && !std::path::Path::new(&nothing).exists());
     let rigid = cli(&[&["fit", entry.id, "--trace", &cycle, "--write", &nothing][..], &flags[..]].concat());
     assert!(rigid.status.code() == Some(2) && !std::path::Path::new(&nothing).exists(), "{}", text(&rigid.stderr));
+    std::fs::write(&nothing, "keep me\n").unwrap();
+    assert_eq!(fit(&["--stiffness-key", "belt.no_such_key", "--write", &nothing]).status.code(), Some(2));
+    assert_eq!(std::fs::read_to_string(&nothing).unwrap(), "keep me\n");
     assert!(text(&rigid.stderr).contains("Not written: moved_mass_kg"), "{}", text(&rigid.stderr));
     assert_eq!(fit(&["--sigmas", "3"]).status.code(), Some(2));
 }
@@ -2626,6 +2629,12 @@ fn parameters_lists_the_drive_parameters_and_refuses_a_machine_without_a_catalog
     assert!(text(&out.stderr).contains("commissioning") && text(&out.stderr).contains("firmware"));
     let german = text(&cli(&[&["parameters", machine, "--lang", "de"][..], &s210].concat()).stderr);
     assert!(german.contains("Inbetriebnahme"), "{german}");
+    // `--out` holds what standard output shows (the file is moved into place by the command's last flush).
+    let file = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("parameters.csv");
+    let _ = std::fs::remove_file(&file);
+    let written = cli(&[&["parameters", machine, "--out", file.to_str().unwrap()][..], &s210].concat());
+    assert_eq!(written.status.code(), Some(0), "{}", text(&written.stderr));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), stdout);
 
     let none = cli(&["parameters", machine]);
     assert_eq!((none.status.code(), none.stdout.is_empty()), (Some(2), true));
@@ -2643,7 +2652,7 @@ fn parameters_lists_the_drive_parameters_and_refuses_a_machine_without_a_catalog
 /// axis's range is refused, not moved to its end.
 #[test]
 fn counts_and_ranges_that_make_no_sense_are_refused() {
-    let id = "t-gantry";
+    let id = MACHINES[0].id;
     let refused: &[&[&str]] = &[
         &["sweep", id, "--count", "0"],
         &["sweep", id, "--count", "-3"],
@@ -2651,14 +2660,16 @@ fn counts_and_ranges_that_make_no_sense_are_refused() {
         &["sweep", id, "--count", "1", "--to", "100"],
         &["sweep", id, "--from", "10", "--to", "10"],
         &["sweep", id, "--motor", "-1"],
+        // A frequency at or below 0 is refused naming the frequency: frequencies_that_are_not_above_zero_are_refused.
         &["bode", id, "--count", "0"],
-        &["bode", id, "--from", "0"],
         &["optimise", id, "--runs", "0"],
         &["optimise", id, "--runs", "-1"],
         &["optimise", id, "--runs", "2.5"],
         &["modes", id, "--points", "1"],
         &["transmission", id, "--count", "2.5"],
         &["transmission", id, "--from", "5", "--to", "2", "--count", "3"],
+        &["run", id, "--time", "0.01", "--every", "0"],
+        &["run", id, "--time", "0.01", "--every", "2.5"],
     ];
     for args in refused {
         let out = cli(args);
@@ -2688,18 +2699,22 @@ fn counts_and_ranges_that_make_no_sense_are_refused() {
 }
 
 /// `fmu` refuses a config that names a file the FMU would not find (it reads it from where its importer runs):
-/// `arm.urdf_file` of a file on disk, where the machine's own config names "builtin:six-axis".
+/// `arm.urdf_file` of a file on disk (the built-in arm's URDF, which the command line reads), where the machine's own
+/// config names "builtin:six-axis".
 #[test]
 fn an_fmu_refuses_a_file_it_cannot_carry() {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
-    let out = cli(&[
-        "fmu",
-        "urdf-arm",
-        "--set",
-        "arm.urdf_file=\"my-arm.urdf\"",
-        "--out",
-        dir.join("never.fmu").to_str().unwrap(),
-    ]);
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let shipped = std::fs::read_dir(crates)
+        .unwrap()
+        .map(|c| c.unwrap().path().join("urdf").join("six-axis.urdf"))
+        .find(|p| p.exists())
+        .unwrap();
+    let urdf = dir.join("my-arm.urdf");
+    std::fs::copy(shipped, &urdf).unwrap();
+    let set = format!("arm.urdf_file={:?}", urdf.to_str().unwrap().replace('\\', "/"));
+    let _ = std::fs::remove_file(dir.join("never.fmu"));
+    let out = cli(&["fmu", "urdf-arm", "--set", &set, "--out", dir.join("never.fmu").to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
     assert!(text(&out.stderr).contains("arm.urdf_file"), "{}", text(&out.stderr));
     assert!(!dir.join("never.fmu").exists());
