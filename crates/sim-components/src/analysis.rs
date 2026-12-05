@@ -600,6 +600,9 @@ pub struct Tally {
     cartesian: [Option<usize>; 3],
     last_speed: Option<[f64; 3]>,
     held: Vec<[f64; 2]>,
+    /// With `limit_plots`: the payload's mass, g and the cup's friction coefficient the gripper verdict judges `held` by
+    /// (`gripper::demand`), and the most a held sample has asked so far; `held` then keeps that sample alone.
+    worst_hold: Option<([f64; 3], f64)>,
     /// The most operating points per motor and path-error rows kept (`limit_plots`); `usize::MAX` keeps every sample.
     plot_limit: usize,
     /// The thinning of each motor's operating points, then of the path-error rows.
@@ -818,6 +821,7 @@ impl Tally {
             cartesian: ["x", "y", "z"].map(|id| sim.machine.axes().iter().position(|a| a.id == id && a.unit == "m")),
             last_speed: None,
             held: Vec::new(),
+            worst_hold: None,
             plot_limit: usize::MAX,
             thinning: vec![Thinning { stride: 1, seen: 0 }; motors + 1],
         }
@@ -827,14 +831,29 @@ impl Tally {
         if self.base_only { sim.sample_base(&mut self.sample) } else { sim.sample(&mut self.sample) }
     }
 
-    /// Adds the step the simulation has just made.
     /// Keeps at most `limit` operating points per motor and path-error rows (at least 2), thinned evenly over the run,
-    /// first row kept: they are only plotted, so a run of any length stays in bounded memory. Every verdict and total
-    /// is counted from every sample all the same. Call before the first step.
-    pub fn limit_plots(&mut self, limit: usize) {
+    /// first row kept: they are only plotted, so a run of any length stays in bounded memory. Of the gripper's held
+    /// samples it keeps the one that asks most of the cup in `cfg` (the verdict "gripper-hold" judges no other), none
+    /// without a vacuum cup. Every verdict and total is the same as without the limit. Call before the first step.
+    ///
+    /// The drive's overload samples (effects.drive_overload) are all kept: `repeating_peak` weighs each by how far the
+    /// pass's end lies from its start, which is known only at `finish`, so any of them can be the peak.
+    pub fn limit_plots(&mut self, limit: usize, cfg: &Config) {
+        use crate::gripper::{Gripper, gravity, payload_mass};
         self.plot_limit = limit.max(2);
+        self.worst_hold = match Gripper::from_config(cfg) {
+            Ok(Some(Gripper { hold: Some((_, mu)), .. })) => match (payload_mass(cfg), gravity(cfg)) {
+                (Ok(mass), Ok(g)) => Some(([mass, g, mu], f64::NEG_INFINITY)),
+                _ => None,
+            },
+            // No cup: the verdict reads no held sample, so none is kept (nothing asks more than infinity).
+            Ok(_) => Some(([0.0; 3], f64::INFINITY)),
+            // The verdict refuses the config as it is: every sample is kept as without the limit.
+            Err(_) => None,
+        };
     }
 
+    /// Adds the step the simulation has just made.
     pub fn step(&mut self, sim: &Sim) {
         sim.machine.motor_state(&sim.state, &mut self.pos, &mut self.speed);
         if let Some((conveyor, Some(pass))) = sim.control.conveyor()
@@ -918,7 +937,19 @@ impl Tally {
                 let held = sim.control.payload_attached && !sim.control.gripper_acting();
                 if let (true, Some(last)) = (held, self.last_speed) {
                     let a: [f64; 3] = std::array::from_fn(|k| (speed[k] - last[k]) / (self.every as f64 * sim.dt));
-                    self.held.push([a[2], a[0].hypot(a[1])]);
+                    let sample = [a[2], a[0].hypot(a[1])];
+                    match &mut self.worst_hold {
+                        None => self.held.push(sample),
+                        // As the verdict asks it, so the sample kept is the one whose demand it takes.
+                        Some(([mass, g, mu], worst)) => {
+                            let asked = crate::gripper::demand(*mass, [sample[1], 0.0, sample[0]], *g, *mu);
+                            if asked > *worst {
+                                *worst = asked;
+                                self.held.clear();
+                                self.held.push(sample);
+                            }
+                        }
+                    }
                 }
                 self.last_speed = Some(speed);
             }

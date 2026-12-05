@@ -1060,3 +1060,29 @@ fn quote(text: &str) -> String {
     out.push('"');
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A path of more than 30 s is thinned while it is recorded: of its 31-odd thousand milliseconds every second is
+    /// held, so no more than `SCOPE_ROWS` rows ever are, the first row at the first millisecond and the next 2 ms on.
+    #[test]
+    fn a_long_path_holds_no_more_than_the_scope_rows() {
+        let entry = find("single-axis").unwrap();
+        let mut cfg = entry.config();
+        for e in ["sim.dt_s = 2.5e-4", "drive.current_cycle_s = 2.5e-4", "drive.velocity_cycle_s = 2.5e-4"] {
+            cfg.set_text(e).unwrap();
+        }
+        let mut sim = Sim::new(entry, &cfg).unwrap();
+        let pieces = sim_components::path::parse(&"line,0.9\nline,0.1\n".repeat(16)).unwrap();
+        let points = sim.plan_path(&pieces, false).unwrap();
+        let end = points.last().unwrap().0 + 0.3;
+        assert!((30.5..60.0).contains(&end), "{end} s");
+        let (rows, thin) = record_path(&mut sim, points).unwrap();
+        assert_eq!(thin, 2);
+        let ms = (end / 1e-3).round();
+        assert!(rows.len() <= SCOPE_ROWS && (rows.len() as f64 - ms / 2.0).abs() <= 2.0, "{} rows", rows.len());
+        assert!((rows[0][0] - 1e-3).abs() < 1e-9 && (rows[1][0] - 3e-3).abs() < 1e-9, "{} {}", rows[0][0], rows[1][0]);
+    }
+}

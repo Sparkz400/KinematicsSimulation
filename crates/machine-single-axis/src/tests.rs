@@ -2625,6 +2625,39 @@ fn the_gripper_hold_judges_the_held_part_against_the_cup_and_the_optimiser_keeps
     assert!(found.after.duration > unbound.after.duration + 1e-3, "{:?} against {:?}", found.changes, unbound.changes);
 }
 
+/// A run stepped from outside with its plots limited (`Tally::limit_plots`, as `kinematics_sim.Sim` does) keeps of the
+/// gripper's held samples only the one that asks most of the cup, and 8 operating points per motor, and judges every
+/// check as the run that keeps them all, bit for bit; with jaws (no cup to judge) it keeps no held sample.
+#[test]
+fn a_limited_tally_keeps_the_worst_held_sample_and_judges_as_the_whole_run() {
+    use sim_components::analysis::{Tally, verdicts};
+    let cup = "kind = \"vacuum\"\ncup_volume_m3 = 2.0e-5\ngenerator_flow_m3_s = 1.6666666666666666e-4\n\
+               vacuum_pa = 80000.0\nholding_pressure_pa = 60000.0\nvent_flow_m3_s = 6.666666666666667e-4\n\
+               release_pressure_pa = 10000.0\ncup_area_m2 = 1.0e-3\nfriction_coefficient = 0.5\n";
+    for (gripper, kept_held) in [(cup, 1), (JAWS, 0)] {
+        let mut cfg = with_gripper(gripper, &["effects.belt_stretch = false"]);
+        cfg = Config::parse(&cfg.to_text().unwrap().replace("[ratings]\n", "[ratings]\ngripper_safety_factor = 1.0\n"))
+            .unwrap();
+        let mut sim = Sim::new(&ENTRY, &cfg).unwrap();
+        let (mut whole, mut kept) = (Tally::new(&sim, false), Tally::new(&sim, false));
+        kept.limit_plots(8, &cfg);
+        sim.command(sim_components::Command::StartCycle).unwrap();
+        let end = sim.time() + 1.5;
+        while sim.time() < end {
+            sim.step();
+            whole.step(&sim);
+            kept.step(&sim);
+        }
+        let (whole, kept) = (whole.finish(&sim, sim.time()), kept.finish(&sim, sim.time()));
+        assert!(whole.held_accelerations.len() > 100, "{} held samples", whole.held_accelerations.len());
+        assert_eq!(kept.held_accelerations.len(), kept_held);
+        assert!(whole.motors[0].points.len() > 1000 && kept.motors[0].points.len() <= 8);
+        let (a, b) = (verdicts(&cfg, &whole).unwrap(), verdicts(&cfg, &kept).unwrap());
+        assert_eq!(a.iter().any(|v| v.check == "gripper-hold"), kept_held == 1);
+        assert_eq!(format!("{a:?}"), format!("{b:?}"));
+    }
+}
+
 /// Drive modes from outside (`DriveMode`): torque and speed setpoints of an outside controller on the rigid axis.
 mod outside_control {
     use super::*;
