@@ -354,6 +354,34 @@ def test_a_file_over_the_size_limit_is_refused(tmp_path, monkeypatch):
     _refusals(("set_config_values", {"session": "c", "values": {"cam.table_file": str(tmp_path / "big.csv")}}))
 
 
+def test_a_refused_file_is_never_assigned(tmp_path, monkeypatch):
+    # Shows: assigning a *_file value reads the file in the core, so every one (also inside a table) is checked
+    # before the first assignment: a stand-in config records each assignment and must see none.
+    monkeypatch.setenv("KINEMATICS_SIM_MCP_IN_DIR", str(tmp_path / "in"))
+    machine = _machine_with("cam.table_file")
+    call("create_session", name="c", machine=machine)
+    real = server._sessions["c"]
+    assigned = []
+
+    class Spy:
+        machine = real.machine
+
+        def copy(self):
+            return self
+
+        def __setitem__(self, key, value):
+            assigned.append(key)
+
+        def leaves(self):
+            return real.leaves()
+
+    monkeypatch.setitem(server._sessions, "c", Spy())
+    outside = str(tmp_path / "secret.csv")
+    for values in ({"mass.payload_kg": 1.0, "cam.table_file": outside}, {"cam": {"table_file": outside}}):
+        _refusals(("set_config_values", {"session": "c", "values": values}))
+    assert assigned == []
+
+
 def test_loop_margins_keeps_the_worst_rows_when_it_caps(monkeypatch):
     # Shows: the rows are sorted (failing first, then the smallest phase margin, an unmeasurable one after the
     # measured ones) before the cap, so the worst row survives `top`, and rows_left_out counts the rest.

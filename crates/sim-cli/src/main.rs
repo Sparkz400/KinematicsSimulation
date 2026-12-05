@@ -753,6 +753,18 @@ impl FitTable<'_> {
         writeln!(self.out, "{line},{judgement}").map_err(io)
     }
 
+    /// A row of `identify`'s tables as the six columns: a config value that is judged in scientific notation, one that is
+    /// not (a change's zero) as written, none as empty.
+    fn fit_row(&mut self, r: &sim_components::identify::FitRow) -> Result<(), Failure> {
+        let config = match r.config {
+            Some(c) if r.judged => format!("{c:.6e}"),
+            Some(c) => c.to_string(),
+            None => String::new(),
+        };
+        let line = format!("{},{},{config},{:.6e},{:.3e},{}", r.quantity, r.of, r.fitted, r.error, r.units);
+        self.row(line, r.quantity, &r.of, r.judged.then(|| [r.config.unwrap_or(f64::NAN), r.fitted, r.error]))
+    }
+
     fn note(&mut self, quantity: &str, of: &str, values: Option<[f64; 3]>) {
         if let Some([config, fitted, error]) = values {
             self.rows.push(FitRow { quantity: quantity.into(), of: of.into(), config, fitted, error });
@@ -780,15 +792,8 @@ fn fit_rows(
         let measured = load_trace(args, machine.motors(), tr)?.trace;
         match fit_joints(entry, &cfg, &measured)? {
             Some(fit) => {
-                for v in &fit.values {
-                    let line = format!("{},{},{:.6e},{:.6e},{:.3e},", v.quantity, v.of, v.config, v.fitted, v.error);
-                    table.row(line, v.quantity, &v.of, Some([v.config, v.fitted, v.error]))?;
-                }
-                // One step's row is of `payload`, several are numbered as their factors after them are.
-                for (j, (time, error)) in fit.payload_steps.iter().enumerate() {
-                    let of =
-                        if fit.payload_steps.len() == 1 { "payload".to_string() } else { format!("payload {}", j + 1) };
-                    table.row(format!("payload_step_s,{of},,{time:.6e},{error:.3e},s"), "payload_step_s", &of, None)?;
+                for row in fit.rows() {
+                    table.fit_row(&row)?;
                 }
                 advice.extend(fit.advice().iter().map(|(key, detail)| tr.tr_arg(key, detail)));
             }
@@ -801,27 +806,8 @@ fn fit_rows(
                 advice.push(tr.tr_arg("fit-axis-skipped", axis.id));
                 continue;
             };
-            for (q, name) in
-                ["moved_mass_kg", "viscous_friction_n_s_m", "coulomb_friction_n", "constant_force_n"].iter().enumerate()
-            {
-                let line = format!(
-                    "{name},{},{:.6e},{:.6e},{:.3e},{}",
-                    axis.id, fit.config[q], fit.fitted[q], fit.error[q], fit.units[q]
-                );
-                table.row(line, name, axis.id, Some([fit.config[q], fit.fitted[q], fit.error[q]]))?;
-            }
-            // The friction beyond its sliding level, where the trace shows it (`identify::friction_details`).
-            for d in &fit.details {
-                let line = format!("{},{},{:.6e},{:.6e},{:.3e},", d.quantity, axis.id, d.config, d.fitted, d.error);
-                table.row(line, d.quantity, axis.id, Some([d.config, d.fitted, d.error]))?;
-            }
-            // A payload picked or dropped: its time, then the change of the payload's factor there (a change, not a
-            // value of the config: not judged).
-            for (time, time_error, change, error) in &fit.payload_steps {
-                let line = format!("payload_step_s,{},,{time:.6e},{time_error:.3e},s", axis.id);
-                table.row(line, "payload_step_s", axis.id, None)?;
-                let line = format!("payload_factor_change,{},0,{change:.6e},{error:.3e},", axis.id);
-                table.row(line, "payload_factor_change", axis.id, None)?;
+            for row in fit.rows(axis.id) {
+                table.fit_row(&row)?;
             }
             advice.extend(fit.advice(axis.id).iter().map(|(key, detail)| tr.tr_arg(key, detail)));
         }
