@@ -1127,15 +1127,18 @@ pub fn s1_curve_of(cfg: &Config) -> Result<Vec<[f64; 2]>> {
 /// The S1 torque at `speed` (either direction) from a printed curve: linear between its points, the first torque below
 /// the first speed and the last one beyond the last (the curve ends where the maker's graph does).
 pub fn s1_interpolated(curve: &[[f64; 2]], speed: f64) -> f64 {
-    let w = speed.abs();
-    match curve.iter().position(|p| p[0] >= w) {
-        Some(0) => curve[0][1],
-        Some(k) => {
-            let (a, b) = (curve[k - 1], curve[k]);
-            a[1] + (b[1] - a[1]) * (w - a[0]) / (b[0] - a[0])
-        }
-        None => curve[curve.len() - 1][1],
+    interpolate_clamped(curve, speed.abs()).unwrap_or(f64::NAN)
+}
+
+/// Linear interpolation through `points` ([x, y], sorted by x), the first y at or below the first x and the last y beyond
+/// the last; `None` for no points.
+pub fn interpolate_clamped(points: &[[f64; 2]], x: f64) -> Option<f64> {
+    let Some(k) = points.iter().position(|p| p[0] >= x) else { return points.last().map(|p| p[1]) };
+    if k == 0 {
+        return Some(points[0][1]);
     }
+    let (a, b) = (points[k - 1], points[k]);
+    Some(a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]))
 }
 
 /// The S1 line: from the static torque at standstill straight to the rated torque at the rated speed, and on along that
