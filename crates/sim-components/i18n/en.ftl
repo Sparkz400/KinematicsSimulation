@@ -598,6 +598,7 @@ check-gearbox-input-speed = Gearbox input speed, peak [rpm]
 check-gearbox-radial-load = Radial load on a pulley shaft, peak [N]
 check-guide-load = Highest guide load [N]
 check-dc-link-overvoltage = Highest DC link voltage [V]
+check-drive-trip = Drive tripped on monitoring (effects.drive_monitoring): the run ended at the trip
 check-gearbox-thermal = Gearbox temperature rise, settled [K]
 check-guide-thermal = Guide temperature rise, settled [K]
 check-line-module-continuous = Line module, mean power either way [W]

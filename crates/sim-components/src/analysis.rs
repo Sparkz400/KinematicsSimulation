@@ -907,9 +907,6 @@ impl Tally {
             }
             // Path error: how far the tool is from the path the setpoint has drawn, wherever along it.
             // Tracking error: how far it is from where the setpoint is right now.
-            let axes = sim.machine.axes().len();
-            let (mut tool, mut rate) = (vec![0.0; axes], vec![0.0; axes]);
-            sim.machine.tool_state(&sim.state, &mut tool, &mut rate);
             for (axis, sum) in self.guide_axes.iter().zip(&mut self.guide_speeds) {
                 *sum += axis.map_or(0.0, |a| rate[a].abs());
             }
@@ -1118,19 +1115,15 @@ impl Tally {
             }
             load.thermal_current = (load.thermal_current / steps).sqrt();
             load.iron_loss /= steps;
-            load.cubic_mean_torque =
-                if self.cubic[k].1 > 0.0 { (self.cubic[k].0 / self.cubic[k].1).cbrt() } else { 0.0 };
-            load.gearbox_torque = self.gear[k].map(|(_, peak, cubed)| {
-                (peak, if self.cubic[k].1 > 0.0 { (cubed / self.cubic[k].1).cbrt() } else { 0.0 })
-            });
+            load.cubic_mean_torque = equivalent_load(self.cubic[k].0, self.cubic[k].1);
+            load.gearbox_torque = self.gear[k].map(|(_, peak, cubed)| (peak, equivalent_load(cubed, self.cubic[k].1)));
             load.mean_speed = self.cubic[k].1 / steps;
             load.gearbox_life_torque = self.gear[k]
                 .map(|_| if self.cubic[k].1 > 0.0 { (self.gear_life[k] / self.cubic[k].1).powf(0.3) } else { 0.0 });
             load.gearbox_torque_by_speed = std::mem::take(&mut self.gear_bands[k]);
             load.gearbox_torque_spectrum = self.gear_spectrum[k].iter().map(|speed| speed / steps).collect();
             let (cubed, weight) = self.radial_sums[k];
-            load.radial_load_equivalent =
-                self.pulley_radial[k].map(|_| if weight > 0.0 { (cubed / weight).cbrt() } else { 0.0 });
+            load.radial_load_equivalent = self.pulley_radial[k].map(|_| equivalent_load(cubed, weight));
             load.radial_load_peak = self.pulley_radial[k].map(|_| self.radial_peaks[k]);
             let p = sim.control.drive_params_of(k);
             load.winding_rise = p.settled_rise(load.thermal_current, load.iron_loss);
@@ -1395,8 +1388,12 @@ pub fn analyse_cycle_with(sim: &mut Sim, views: bool) -> Result<CycleLoad, Comma
         if sim.time() > 600.0 {
             return Err(CommandError { key: "error-cycle-timeout" });
         }
-        // A conveyor cycle ends where no part can be picked any more.
-        if !sim.control.busy() && sim.control.enabled() {
+        // A conveyor cycle ends where no part can be picked any more; a drive's trip (the fault reaction) also drops the motion.
+        if sim.control.conveyor().is_some()
+            && sim.control.fault.is_none()
+            && !sim.control.busy()
+            && sim.control.enabled()
+        {
             return Err(CommandError { key: "error-conveyor-unreachable" });
         }
         tally.step(sim);
@@ -1505,9 +1502,13 @@ pub struct Verdict {
 }
 
 /// Whether a value or a limit of these verdicts is NaN or infinite: what an unstable, diverging loop leaves behind
-/// (a result that is not a number is not a pass either). Front ends say so (`verdict-not-finite`).
+/// (a result that is not a number is not a pass either). Front ends say so (`verdict-not-finite`). A life of infinity
+/// is no such result: a part that takes no load or no turn does not wear out, and passes (its row is kept).
 pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bool {
-    verdicts.into_iter().any(|v| !v.value.is_finite() || !v.limit.is_finite())
+    verdicts.into_iter().any(|v| {
+        let endless = v.check.ends_with("-life") && v.value == f64::INFINITY && v.limit.is_finite();
+        !endless && (!v.value.is_finite() || !v.limit.is_finite())
+    })
 }
 
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
@@ -1988,11 +1989,16 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
         out.push(at_most("pick-tracking", None, c.tracking_peak, cfg.positive("conveyor.tracking_tolerance_m")?));
         out.push(at_most("parts-missed", None, c.missed_per_minute, 0.0));
     }
+    // A drive's monitoring tripped (effects.drive_monitoring) and no other row says it failed: the run ends at the trip, so
+    // its figures are no judgement of the cycle. An overvoltage trip fails "dc-link-overvoltage" and needs no row of its own.
+    if load.tripped && !out.iter().any(|v| v.check == "dc-link-overvoltage" && !v.ok) {
+        out.push(at_most("drive-trip", None, 1.0, 0.0));
+    }
     Ok(out)
 }
 
-/// The equivalent load of a guide: the cubic mean cbrt(sum F^3 w / sum w) with the weight w (|speed|: over distance);
-/// 0 where nothing moved.
+/// The cubic mean cbrt(sum x^3 w / sum w) with the weight w: a guide's equivalent load (w the |speed|: over distance), a
+/// torque's or a pulley's radial load's over the speed; 0 where nothing moved.
 fn equivalent_load(cubed_sum: f64, weight_sum: f64) -> f64 {
     if weight_sum > 0.0 { (cubed_sum / weight_sum).cbrt() } else { 0.0 }
 }
@@ -2385,16 +2391,8 @@ pub fn belt_tooth_utilisation(cfg: &Config, m: &MotorLoad) -> Result<Option<f64>
     if m.gearbox_torque.is_none() || (m.radial_load_equivalent.is_none() && m.belt_wrap.is_none()) {
         return Ok(None);
     }
-    let allowed = |n: f64| -> f64 {
-        let i = rpm.partition_point(|&r| r <= n);
-        if i == 0 {
-            load[0]
-        } else if i == rpm.len() {
-            load[i - 1]
-        } else {
-            load[i - 1] + (load[i] - load[i - 1]) * (n - rpm[i - 1]) / (rpm[i] - rpm[i - 1])
-        }
-    };
+    let table: Vec<[f64; 2]> = rpm.iter().zip(&load).map(|(&r, &l)| [r, l]).collect();
+    let allowed = |n: f64| crate::drive::interpolate_clamped(&table, n).unwrap_or(load[0]);
     let ratio = own_ratio(cfg, m);
     let teeth = match m.belt_wrap {
         Some(wrap) => wrap * radius / cfg.positive("belt.tooth_pitch_m")?,
@@ -2835,12 +2833,14 @@ pub const WORST_PASSES: usize = 3;
 /// the link fills up to its room at every corner that brakes hard (the margin is 0 at all of them). It is ranked by the
 /// energy in the capacitors, any failing run above any passing one.
 fn badness(v: &Verdict) -> f64 {
-    match v.check {
+    let bad = match v.check {
         // J: no braking stores a gigajoule.
         "dc-link-energy" => v.value + if v.ok { 0.0 } else { 1e9 },
         _ if AT_LEAST.contains(&v.check) => v.limit - v.value,
         _ => v.value - v.limit,
-    }
+    };
+    // A result that is no number is the worst there is, not the best a comparison can make of it.
+    if bad.is_nan() { f64::INFINITY } else { bad }
 }
 
 /// A search for the worst combination of the uncertain parameters, per verdict. With n parameters the bounds have
@@ -5383,6 +5383,13 @@ mod tests {
         assert!(any_not_finite(&[row(1.0, 2.0), row(f64::INFINITY, 2.0)]));
         assert!(any_not_finite(&[row(f64::NAN, 2.0)]));
         assert!(any_not_finite(&[row(1.0, f64::NAN)]));
+        // A life of infinity passes, in every life check; a NaN life, or an infinite value of another check, does not.
+        let life = |check, value: f64| Verdict { check, motor: None, value, limit: 20000.0, ok: value >= 20000.0 };
+        for check in AT_LEAST.iter().filter(|c| c.ends_with("-life")) {
+            assert!(!any_not_finite(&[life(check, f64::INFINITY)]), "{check}");
+            assert!(any_not_finite(&[life(check, f64::NAN)]), "{check}");
+        }
+        assert!(any_not_finite(&[Verdict { limit: f64::INFINITY, ..life("guide-life", f64::INFINITY) }]));
     }
 
     /// By hand: a winding that settles at 102 K on every odd pass and 92 K on every even one (a pick alternating between

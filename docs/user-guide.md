@@ -174,6 +174,7 @@ thermal-warm-start,,0.00001066,0.1000,ok
 | `braking-resistor-continuous` | mean power of the resistor | `ratings.braking_resistor_continuous_w` | W |
 | `braking-resistor-peak` | peak power of the resistor | `ratings.braking_resistor_peak_w` | W |
 | `dc-link-overvoltage` | highest DC link voltage (only with `effects.dc_link`) | `ratings.dc_link_overvoltage_v` | V |
+| `drive-trip` | a drive tripped on its monitoring (only with `effects.drive_monitoring`): the run ends at the trip; the row appears only after such a trip and fails it | none | |
 | `settling` | `dwell_error_peak_m` | `ratings.settling_tolerance_m` | m |
 | `settling-angle` | `dwell_angle_error_peak_rad` | `ratings.settling_tolerance_rad` | rad |
 | `tracking` | `tracking_error_peak_m` | `ratings.tracking_tolerance_m` (no shipped config sets it) | m |
