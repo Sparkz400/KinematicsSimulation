@@ -10,7 +10,7 @@
 
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
 
-use crate::api::{Instance, Logger, Value, get_strings, instantiate, slice, slice_mut, text, with};
+use crate::api::{Instance, Logger, Value, get_strings, instantiate, slice, slice_mut, string_value, text, with};
 use std::ffi::{c_char, c_void};
 use std::path::Path;
 
@@ -254,7 +254,7 @@ pub unsafe extern "C" fn fmi3GetBoolean(
         with(c, |i| {
             counts(nvr, nValues)?;
             for (r, v) in slice(vr, nvr)?.iter().zip(slice_mut(values, nValues)?) {
-                *v = i.bool_value(i.variable(*r, "Boolean")?);
+                *v = i.get_bool(*r)?;
             }
             Ok(fmi3OK)
         })
@@ -314,7 +314,7 @@ pub unsafe extern "C" fn fmi3SetString(
         with(c, |i| {
             counts(nvr, nValues)?;
             for (r, v) in slice(vr, nvr)?.iter().zip(slice(values, nValues)?) {
-                i.set_value(*r, Value::Text(text(*v).into()))?;
+                i.set_value(*r, string_value(*v, *r)?)?;
             }
             Ok(fmi3OK)
         })
