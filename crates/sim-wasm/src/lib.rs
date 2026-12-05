@@ -908,7 +908,7 @@ fn apply(r: &Request) -> Result<String, String> {
 
 /// `text` with every value that `cfg` has changed written in place, so that its comments and layout stay; where that
 /// does not give `cfg` back (an array was changed, a value is not where the text has it), `cfg` written plainly.
-/// The app saves a config over its file the same way (`sim-app` `saved_text`).
+/// The app saves a config over its file the same way (`sim-app` `saved_text`, a copy of this: see there).
 fn edited(text: &str, cfg: &Config) -> Result<String, sim_core::ConfigError> {
     use toml::Value;
     let plain = cfg.to_text()?;

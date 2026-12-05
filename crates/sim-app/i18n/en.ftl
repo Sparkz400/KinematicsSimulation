@@ -243,6 +243,7 @@ ui-config-opened = Config read from { $arg }
 ui-config-saved = Config written to { $arg }
 ui-config-save-failed = The config could not be written: { $arg }
 ui-config-other-machine = Not saved: the file holds the config of another machine, which this would overwrite: { $arg }
+ui-config-machine-file = Not saved: the file is a machine file (it has a [machine] table), which this would overwrite with a plain config: { $arg }
 ui-parts-motor = Motor article
 ui-parts-apply = Use parts
 ui-parts-drive = Drive article

@@ -94,7 +94,7 @@ beim Instanziieren daraus, für FMI 2.0 wie 3.0; das Werkzeug, das sie einliest,
 
 App: **Öffnen** in der Zeile der Konfigurationsdatei (oder **Öffnen…** für den Dateidialog) öffnet eine Maschinendatei wie eine Konfiguration, und die
 Maschine wechselt mit. **Speichern** schreibt die geänderten Werte in die Datei zurück und behält ihre Kommentare; über
-eine JSON-Datei wird nicht geschrieben. Die App kann auch gleich mit einer starten:
+eine JSON-Datei wird nicht geschrieben. Eine Maschinendatei schreibt nur die Konfiguration, die aus ihr geöffnet wurde; „Speichern“ einer anderen Konfiguration auf diesen Pfad wird mit einer Meldung abgelehnt. Die App kann auch gleich mit einer starten:
 `sim-app --machine-file machines/h-bot.toml`.
 
 SPS-Anbindung: `sim-opcua --machine-file machines/h-bot.toml [--port N] [--lang en|de]`, an Stelle der Kennung einer
