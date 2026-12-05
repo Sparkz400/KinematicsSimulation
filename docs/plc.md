@@ -65,7 +65,7 @@ The ignore in `deny.toml` stays until an async-opcua release uses `rsa` 0.10.
 | File | What it is |
 | --- | --- |
 | `own/cert.der` | The certificate: self-signed, RSA 2048 bits, valid for 365 days. Application URI `urn:kinematics-simulation:server`; the alternative names hold that URI, `localhost`, the computer's name and its IP addresses |
-| `private/private.pem` | Its private key. Keep it to this computer |
+| `private/private.pem` | Its private key. Keep it to this computer (on Linux and macOS the folder `private` has mode 0700 and the key 0600) |
 | `trusted/` | Client certificates the server accepts |
 | `rejected/` | Client certificates the server refused |
 
@@ -114,7 +114,7 @@ What the PLC clients need:
 - **Beckhoff TF6100** (`UA_Connect`, `UA_GetNamespaceIndex`, `UA_NodeGetHandle`, `UA_Read`, `UA_Write`): the value goes as a pointer and a size, so the PLC variable's type decides what is sent. LREAL for every Double: a REAL writes a Float, which the link accepts, but a Double read into a REAL does not fit. `STRING(255)` by default; a longer path needs a longer STRING.
 - **CODESYS OPC UA client** (PLCopen blocks `UA_Connect`, `UA_NamespaceGetIndex`, `UA_NodeGetHandle`, `UA_Read`, `UA_Write`): the value is an IN_OUT of type ANY, so its declared type is the one on the wire.
 
-The link takes on a write of a number a Double, Float, SByte, Byte, Int16, UInt16, Int32, UInt32, Int64 or UInt64 (IEC LREAL, REAL, SINT, USINT, INT, UINT, DINT, UDINT, LINT, ULINT), and on a write of a flag a Boolean; anything else is refused with `BadTypeMismatch`, and so is a 64-bit integer beyond 2^53, which a Double cannot hold exactly.
+The link takes on a write of a number a Double, Float, SByte, Byte, Int16, UInt16, Int32, UInt32, Int64 or UInt64 (IEC LREAL, REAL, SINT, USINT, INT, UINT, DINT, UDINT, LINT, ULINT), and on a write of a flag a Boolean (`false` on a trigger such as `command.move`, `command.disable`, `command.enable` or `command.run_path` is accepted and does nothing); anything else is refused with `BadTypeMismatch`, and so is a 64-bit integer beyond 2^53, which a Double cannot hold exactly.
 
 ## PLCopen axes
 
@@ -168,7 +168,7 @@ Every axis of the machine has a folder `axis.<axis id>` with one set of handshak
 | 6 | The controller refused a streamed setpoint (axis error) |
 | 7 | The drives were switched off while the axis was powered: `command.disable` or a DC-link trip (axis error) |
 | 8 | The drives went off because the machine ran into an obstacle (`effects.crash`, axis error) |
-| 9 | GearIn or CamIn: no axis of that `Master` id, the slave itself, a master that is itself a slave, or an empty `Master` without the machine's own cam; while coupled: the master went into ErrorStop or Disabled |
+| 9 | GearIn or CamIn: no axis of that `Master` id, the slave itself, a master that is itself a slave, a slave that is itself a master, or an empty `Master` without the machine's own cam; while coupled: the master went into ErrorStop or Disabled |
 | 10 | CamIn: the client's table cannot be read, or the machine has no cam of its own (CamTableID 1) |
 
 How the blocks behave:
