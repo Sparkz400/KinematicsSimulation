@@ -1723,7 +1723,7 @@ impl PySim {
         let sim = Sim::new(entry, &cfg).map_err(|e| config_error(entry, e))?;
         let cycle = cfg.positive("profile.setpoint_interval_s").map_err(|e| config_error(entry, e))?;
         let mut tally = sim_components::analysis::Tally::new(&sim, false);
-        tally.limit_plots(max_points);
+        tally.limit_plots(max_points, &cfg);
         let ids = sim.signal_infos().into_iter().map(|s| s.id).collect();
         Ok(Self { entry, cfg, sim, tally, cycle, ids, sample: Vec::new(), max_points })
     }
@@ -1830,7 +1830,7 @@ impl PySim {
     fn reset(&mut self) -> PyResult<()> {
         self.sim = Sim::new(self.entry, &self.cfg).map_err(|e| config_error(self.entry, e))?;
         self.tally = sim_components::analysis::Tally::new(&self.sim, false);
-        self.tally.limit_plots(self.max_points);
+        self.tally.limit_plots(self.max_points, &self.cfg);
         Ok(())
     }
 
