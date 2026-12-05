@@ -598,6 +598,7 @@ check-gearbox-input-speed = Getriebe-Antriebsdrehzahl, Spitze [1/min]
 check-gearbox-radial-load = Radialkraft auf eine Scheibenwelle, Spitze [N]
 check-guide-load = Größte Führungsbelastung [N]
 check-dc-link-overvoltage = Höchste Zwischenkreisspannung [V]
+check-drive-trip = Antrieb durch die Überwachung ausgelöst (effects.drive_monitoring): der Lauf endete am Auslösen
 check-gearbox-thermal = Übertemperatur des Getriebes, eingeschwungen [K]
 check-guide-thermal = Übertemperatur der Führung, eingeschwungen [K]
 check-line-module-continuous = Line Module, mittlere Leistung in beide Richtungen [W]
