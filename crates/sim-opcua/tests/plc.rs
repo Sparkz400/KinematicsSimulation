@@ -376,6 +376,26 @@ async fn false_on_a_trigger_is_good_and_does_nothing() {
     assert!(plc.busy().await, "a false write stopped the cycle");
 }
 
+/// The text inputs (the masters' ids, the cam table) are published after a client writes one, not every tick: what
+/// was written reads back, and still does after a write to another text of the axis and further ticks.
+#[tokio::test(flavor = "multi_thread")]
+async fn written_texts_read_back_and_stay() {
+    let entry = MACHINES[0];
+    let plc = connect(entry, "texts-read-back").await;
+    let id = Sim::new(entry, &entry.config()).unwrap().machine.axes()[0].id;
+    assert_eq!(plc.axis_read(id, "CamIn.Table").await, Variant::from(""));
+    let table = "0, 0\n0.5, 0.01\n1, 0\n";
+    plc.axis_write(id, &[("CamIn.Table", table.into()), ("GearIn.Master", "nowhere".into())]).await;
+    plc.carried_out(0.05).await;
+    assert_eq!(plc.axis_read(id, "CamIn.Table").await, Variant::from(table));
+    assert_eq!(plc.axis_read(id, "GearIn.Master").await, Variant::from("nowhere"));
+    plc.axis_write(id, &[("CamIn.Master", "elsewhere".into())]).await;
+    plc.carried_out(0.05).await;
+    assert_eq!(plc.axis_read(id, "CamIn.Master").await, Variant::from("elsewhere"));
+    assert_eq!(plc.axis_read(id, "CamIn.Table").await, Variant::from(table));
+    assert_eq!(plc.axis_read(id, "GearIn.Master").await, Variant::from("nowhere"));
+}
+
 /// Polls until a move that was started is over.
 async fn move_done(plc: &Plc) {
     let (mut was_busy, from, wall) = (false, plc.now().await, std::time::Instant::now());

@@ -443,9 +443,9 @@ fn the_directional_derivative_is_the_finite_difference_zero() {
     }
 }
 
-/// Where the serialized state's start time and its sample (the length in front of it) are: the layout of
-/// `FmuState::to_bytes` up to there, with `sim_fmi::crc32` over everything before the last four bytes.
-fn state_offsets(bytes: &[u8]) -> (usize, usize) {
+/// Where the serialized state's start time, each set value (its tag) and its sample (the length in front of it) are:
+/// the layout of `FmuState::to_bytes` up to there, with `sim_fmi::crc32` over everything before the last four bytes.
+fn state_offsets(bytes: &[u8]) -> (usize, Vec<usize>, usize) {
     let u64_at = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) as usize;
     let mut at = 16;
     for _ in 0..2 {
@@ -455,7 +455,9 @@ fn state_offsets(bytes: &[u8]) -> (usize, usize) {
     at = start_time + 8 + 3;
     let count = u64_at(at);
     at += 8;
+    let mut values = Vec::new();
     for _ in 0..count {
+        values.push(at);
         at += match bytes[at] {
             0 => 1,
             1 => 9,
@@ -464,7 +466,7 @@ fn state_offsets(bytes: &[u8]) -> (usize, usize) {
         };
     }
     assert_eq!(bytes[at], 1, "a snapshot follows");
-    (start_time, at + 1)
+    (start_time, values, at + 1)
 }
 
 fn sealed(mut body: Vec<u8>) -> Vec<u8> {
@@ -473,7 +475,8 @@ fn sealed(mut body: Vec<u8>) -> Vec<u8> {
     body
 }
 
-/// A serialized state with a flipped byte, a truncated sample or a start time that is not a number is refused as the
+/// A serialized state with a flipped byte, a truncated sample, a start time that is not a number or a set value of
+/// another type than its variable's is refused as the
 /// state is deserialized, with `fmi2Error` and a log message; the instance, which went back to the state before, goes
 /// on as it did.
 #[test]
@@ -497,7 +500,7 @@ fn a_damaged_serialized_state_is_refused_and_the_instance_goes_on() {
         assert_eq!(fmi2SerializeFMUstate(c, state, bytes.as_mut_ptr() as *mut c_char, n), fmi2OK);
     }
     let after: Vec<_> = (3..6).map(step).collect();
-    let (start_time, sample) = state_offsets(&bytes);
+    let (start_time, values, sample) = state_offsets(&bytes);
     let body = &bytes[..bytes.len() - 4];
     let signals = u64::from_le_bytes(body[sample..sample + 8].try_into().unwrap()) as usize;
     assert!(signals > 1);
@@ -513,9 +516,19 @@ fn a_damaged_serialized_state_is_refused_and_the_instance_goes_on() {
     // The sample's time not finite.
     let mut late = body.to_vec();
     late[sample + 8..sample + 16].copy_from_slice(&f64::INFINITY.to_le_bytes());
-    for (what, damaged) in
-        [("flipped", flipped), ("start time", sealed(not_a_number)), ("short", sealed(short)), ("time", sealed(late))]
-    {
+    // A Boolean set for the time output, a Real (outputs are never set: its tag is 0, none).
+    let at = values[time as usize];
+    assert_eq!(body[at], 0);
+    let mut boolean = body[..at].to_vec();
+    boolean.extend([2, 1]);
+    boolean.extend(&body[at + 1..]);
+    for (what, damaged) in [
+        ("flipped", flipped),
+        ("start time", sealed(not_a_number)),
+        ("short", sealed(short)),
+        ("time", sealed(late)),
+        ("type", sealed(boolean)),
+    ] {
         let mut slot = std::ptr::null_mut();
         let status = unsafe { fmi2DeSerializeFMUstate(c, damaged.as_ptr() as *const c_char, damaged.len(), &mut slot) };
         assert_eq!((what, status), (what, fmi2Error));
@@ -553,6 +566,23 @@ fn a_string_that_is_not_utf8_is_refused_and_reads_wait_for_initialisation() {
         assert_eq!(fmi2SetString(c, &config_file, 1, &bad), fmi2Error);
         assert_eq!(fmi2GetString(c, &config_file, 1, &mut text), fmi2OK);
         assert_eq!(std::ffi::CStr::from_ptr(text).to_bytes(), b"");
+        fmi2FreeInstance(c);
+    }
+}
+
+/// `program.orientation_speed_rad_s` is read with the simulation, for every path `command.run_path` plans: a config
+/// whose speed is not above 0 is refused on leaving initialisation (it was refused at each run_path before).
+#[test]
+fn an_orientation_speed_not_above_zero_is_refused_when_the_simulation_is_built() {
+    let entry = MACHINES[0];
+    let (model, resources) = unpack(entry, "orientation");
+    let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("fmi-orientation-{}.toml", entry.id));
+    std::fs::write(&file, format!("{}\n[program]\norientation_speed_rad_s = 0.0\n", model.config_text)).unwrap();
+    let c = instantiate(&model.guid, &resources, fmi2CoSimulation);
+    set_text(c, vr(&model, &Kind::ConfigFile), file.to_str().unwrap());
+    unsafe {
+        assert_eq!(fmi2EnterInitializationMode(c), fmi2OK);
+        assert_eq!(fmi2ExitInitializationMode(c), fmi2Error);
         fmi2FreeInstance(c);
     }
 }

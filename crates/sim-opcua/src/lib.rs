@@ -335,24 +335,31 @@ pub fn certificate_days_left(pki_dir: &Path) -> Option<f64> {
     Some((end - now) / 86_400.0)
 }
 
-/// The private key's folder `<pki>/private` with mode 0700 (made so, or an existing one tightened) and the key in it
+/// The private key's folder `<pki>/private` with mode 0700 (made, or an existing one tightened) and the key in it
 /// with 0600: async-opcua writes the key with the process's umask, which leaves it readable to other users. Called
-/// before the server is built, where the folder is made, and after it, when the key exists.
-#[cfg(unix)]
+/// before the server is built, so that the folder is closed before the key is written into it, and after it, when the
+/// key exists. A key not there yet is no error.
 fn protect_private_key(pki_dir: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     let private = pki_dir.join("private");
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&private)?;
-    std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o700))?;
-    match std::fs::set_permissions(private.join("private.pem"), std::fs::Permissions::from_mode(0o600)) {
+    std::fs::create_dir_all(&private)?;
+    set_mode(&private, 0o700)?;
+    match set_mode(&private.join("private.pem"), 0o600) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     }
 }
 
+/// The unix permission bits of `path`.
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: u32) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+}
+
+/// No unix modes elsewhere (Windows keeps the folder's access list): only whether `path` is there.
 #[cfg(not(unix))]
-fn protect_private_key(_pki_dir: &Path) -> std::io::Result<()> {
-    Ok(())
+fn set_mode(path: &Path, _mode: u32) -> std::io::Result<()> {
+    std::fs::metadata(path).map(drop)
 }
 
 /// Sets the server's certificate and private key in `pki_dir` aside (`.old` beside them, replacing an older one), so
@@ -1069,6 +1076,29 @@ mod tests {
         assert!((intervals.mean_s() - 0.015).abs() < 1e-12, "{}", intervals.mean_s());
         assert!((intervals.max_s - 0.030).abs() < 1e-12, "{}", intervals.max_s);
         assert!((intervals.std_s() - 75f64.sqrt() * 1e-3).abs() < 1e-9, "{}", intervals.std_s());
+    }
+
+    /// Before the server is built the key's folder is made with no key in it (no error); once the key is there, a
+    /// second call closes it. On unix the folder ends up 0700 and the key 0600 from the umask's 0755 and 0644.
+    #[test]
+    fn the_private_key_and_its_folder_are_closed_to_others() {
+        let pki = std::env::temp_dir().join(format!("sim-opcua-key-modes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&pki);
+        super::protect_private_key(&pki).unwrap();
+        let (private, key) = (pki.join("private"), pki.join("private").join("private.pem"));
+        assert!(private.is_dir());
+        std::fs::write(&key, "key").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
+            super::protect_private_key(&pki).unwrap();
+            assert_eq!((mode(&private), mode(&key)), (0o700, 0o600));
+        }
+        super::protect_private_key(&pki).unwrap();
+        std::fs::remove_dir_all(&pki).unwrap();
     }
 
     /// Every key the link shows has a German and an English entry.
