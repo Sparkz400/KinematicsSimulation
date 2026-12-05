@@ -3,6 +3,7 @@ the physics and cross-document checks of `checks.py`."""
 
 import csv
 import json
+import math
 from pathlib import Path
 
 import jsonschema
@@ -26,10 +27,13 @@ def typed(row, properties):
             continue
         if properties.get(column, {}).get("type") == "number":
             try:
-                out[column] = float(text)
-                continue
+                number = float(text)
             except ValueError:
-                pass
+                number = math.nan
+            # "nan" and "inf" parse as floats and are no catalogue value: they stay text, so the schema reports them.
+            if math.isfinite(number):
+                out[column] = number
+                continue
         out[column] = text
     return out
 

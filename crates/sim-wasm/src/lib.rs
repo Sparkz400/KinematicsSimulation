@@ -905,7 +905,7 @@ fn edited(text: &str, cfg: &Config) -> Result<String, sim_core::ConfigError> {
     let (Ok(doc), Ok(old)) = (toml_edit::Document::parse(text), Config::parse(text)) else { return Ok(plain) };
     let mut edits = Vec::new();
     for (path, value) in cfg.leaves() {
-        if old.get(&path).ok() == Some(&value) {
+        if old.get(&path).is_ok_and(|v| sim_core::config::same_numbers(v, &value)) {
             continue;
         }
         let new = match value {
@@ -929,7 +929,7 @@ fn edited(text: &str, cfg: &Config) -> Result<String, sim_core::ConfigError> {
     for (span, new) in edits {
         kept.replace_range(span, new.trim());
     }
-    Ok(if Config::parse(&kept).as_ref() == Ok(cfg) { kept } else { plain })
+    Ok(if Config::parse(&kept).is_ok_and(|parsed| parsed.same_as(cfg)) { kept } else { plain })
 }
 
 /// The signals of the scopes (kind 10), per motor, by the end of their id `motor.<id>.<signal>`.

@@ -2432,7 +2432,8 @@ pub fn bounds(cfg: &Config) -> Result<Vec<(String, f64, f64)>, ConfigError> {
             });
         }
         cfg.f64(path)?;
-        // A value written as an integer is a count (pole pairs, teeth): its bounds are whole numbers too.
+        // A value that is an integer is a count (teeth, substeps): its bounds are whole numbers too. A config from
+        // `load_config` has a float key as a float however it was written (`Config::floats_as_in`).
         let whole = |v: f64| !cfg.get(path).is_ok_and(toml::Value::is_integer) || v.fract() == 0.0;
         match cfg.f64s(&format!("bounds.{path}"))?[..] {
             [low, high] if low <= high && whole(low) && whole(high) => out.push((path.into(), low, high)),

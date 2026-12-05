@@ -384,6 +384,34 @@ fn a_json_machine_file_is_the_same_machine() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+/// JSON has one kind of number, so a float key comes as `4` and a band as `[0.5, 10]`: the key is the float 4.0 the
+/// registered machines have, its fractional band loads, and `--set` takes 4.5. A real count stays an integer.
+#[test]
+fn a_json_machine_file_with_whole_floats_loads() {
+    let mut table: toml::Table = file("single-axis.toml").default_config.parse().unwrap();
+    let set = |table: &mut toml::Table, path: &[&str], value: toml::Value| {
+        let (leaf, parents) = path.split_last().unwrap();
+        let at = parents.iter().fold(&mut *table, |t, k| {
+            t.entry(k.to_string()).or_insert_with(|| toml::Table::new().into()).as_table_mut().unwrap()
+        });
+        at.insert(leaf.to_string(), value);
+    };
+    set(&mut table, &["mass", "carriage_kg"], toml::Value::Integer(4));
+    set(&mut table, &["bounds", "mass", "carriage_kg"], toml::Value::Array(vec![0.5.into(), 10.into()]));
+    let dir = std::env::temp_dir().join(format!("machine-files-whole-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("whole.json");
+    std::fs::write(&path, serde_json::to_string_pretty(&table).unwrap()).unwrap();
+    assert!(std::fs::read_to_string(&path).unwrap().contains("\"carriage_kg\": 4,"));
+    let entry = load_file(&path).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::remove_dir_all(dir).ok();
+    let mut cfg = sim_components::load_config(entry, entry.default_config).unwrap();
+    assert!(cfg.get("mass.carriage_kg").unwrap().is_float() && cfg.get("sim.substeps").unwrap().is_integer());
+    assert!(sim_components::analysis::bounds(&cfg).unwrap().contains(&("mass.carriage_kg".to_string(), 0.5, 10.0)));
+    sim_components::set_config_text(entry, &mut cfg, "mass.carriage_kg=4.5").unwrap();
+    assert_eq!(cfg.f64("mass.carriage_kg").unwrap(), 4.5);
+}
+
 /// The JSON Schema in schema/ is the one the code writes: regenerate it with MACHINE_SCHEMA_WRITE=1.
 #[test]
 fn the_json_schema_file_is_current() {

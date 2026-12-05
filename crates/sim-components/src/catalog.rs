@@ -280,7 +280,8 @@ pub(crate) fn rows(text: &'static str) -> Vec<Row> {
 }
 
 fn number(row: &Row, column: &str) -> Option<f64> {
-    row.get(column)?.parse().ok()
+    // "nan" and "inf" parse as numbers, and a catalogue cell of either is no value: the part has none there.
+    row.get(column)?.parse().ok().filter(|v: &f64| v.is_finite())
 }
 
 /// `what` is "motor", "gearbox", "drive", "belt" or "axis": the kind of part, which the message names in the user's language.
@@ -3010,6 +3011,14 @@ pub fn with_motor_part(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// "nan" and "inf" parse as f64 and are no catalogue value: `number` gives none for them, and the number for "2.5".
+    #[test]
+    fn a_catalogue_number_is_finite() {
+        let row: Row =
+            Box::leak(Box::new(HashMap::from([("a", "2.5"), ("b", "nan"), ("c", "inf"), ("d", "-Infinity")])));
+        assert_eq!(["a", "b", "c", "d", "e"].map(|c| number(&row, c)), [Some(2.5), None, None, None, None]);
+    }
 
     #[test]
     fn the_compiled_in_tables_pass_the_check_of_a_catalogue_directory() {
