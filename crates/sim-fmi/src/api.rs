@@ -172,8 +172,12 @@ fn log(logger: Logger, environment: *mut c_void, name: &CStr, status: fmi2Status
 fn resource_dir(uri: &str) -> PathBuf {
     let Some(rest) = uri.strip_prefix("file:") else { return PathBuf::from(uri) };
     // After `//` comes the host up to the next slash: none or `localhost` is this machine, another is a network share.
+    // A drive there (`file://C:/dir`, which some importers write) is no host but the start of the path.
     let (host, path) = match rest.strip_prefix("//") {
-        Some(after) => after.split_at(after.find('/').unwrap_or(after.len())),
+        Some(after) => match after.split_at(after.find('/').unwrap_or(after.len())) {
+            (host, _) if host.ends_with(':') => ("", after),
+            split => split,
+        },
         None => ("", rest),
     };
     let share = !host.is_empty() && !host.eq_ignore_ascii_case("localhost");
@@ -1490,6 +1494,7 @@ mod tests {
         if cfg!(windows) {
             same("file:///C:/dir/res", "C:/dir/res");
             same("file:///C:/dir/a%20b", "C:/dir/a b");
+            same("file://C:/dir/res", "C:/dir/res");
             same("file://server/share/dir", r"\\server\share\dir");
         }
     }
