@@ -600,6 +600,35 @@ pub struct Tally {
     cartesian: [Option<usize>; 3],
     last_speed: Option<[f64; 3]>,
     held: Vec<[f64; 2]>,
+    /// The most operating points per motor and path-error rows kept (`limit_plots`); `usize::MAX` keeps every sample.
+    plot_limit: usize,
+    /// The thinning of each motor's operating points, then of the path-error rows.
+    thinning: Vec<Thinning>,
+}
+
+/// How a list that is only plotted is kept to a limit: it holds every `stride`th row of those pushed so far, and when
+/// it passes the limit every second row goes and the stride doubles.
+#[derive(Clone, Copy)]
+struct Thinning {
+    stride: u64,
+    seen: u64,
+}
+
+impl Thinning {
+    fn push<T>(&mut self, rows: &mut Vec<T>, limit: usize, row: T) {
+        if self.seen.is_multiple_of(self.stride) {
+            rows.push(row);
+            if rows.len() > limit {
+                let mut keep = false;
+                rows.retain(|_| {
+                    keep = !keep;
+                    keep
+                });
+                self.stride *= 2;
+            }
+        }
+        self.seen += 1;
+    }
 }
 
 /// Distance from `p` to the piece of line between `a` and `b`, in the axes `axes` alone.
@@ -789,6 +818,8 @@ impl Tally {
             cartesian: ["x", "y", "z"].map(|id| sim.machine.axes().iter().position(|a| a.id == id && a.unit == "m")),
             last_speed: None,
             held: Vec::new(),
+            plot_limit: usize::MAX,
+            thinning: vec![Thinning { stride: 1, seen: 0 }; motors + 1],
         }
     }
 
@@ -797,6 +828,13 @@ impl Tally {
     }
 
     /// Adds the step the simulation has just made.
+    /// Keeps at most `limit` operating points per motor and path-error rows (at least 2), thinned evenly over the run,
+    /// first row kept: they are only plotted, so a run of any length stays in bounded memory. Every verdict and total
+    /// is counted from every sample all the same. Call before the first step.
+    pub fn limit_plots(&mut self, limit: usize) {
+        self.plot_limit = limit.max(2);
+    }
+
     pub fn step(&mut self, sim: &Sim) {
         sim.machine.motor_state(&sim.state, &mut self.pos, &mut self.speed);
         if let Some((conveyor, Some(pass))) = sim.control.conveyor()
@@ -924,7 +962,8 @@ impl Tally {
                     self.dwell_error[g] = self.dwell_error[g].max(distance_to_piece(&tool, target, target, group));
                 }
             }
-            self.path_series.push(series);
+            let last = self.thinning.len() - 1;
+            self.thinning[last].push(&mut self.path_series, self.plot_limit, series);
         }
         if self.views && (self.parts.iter().any(Option::is_some) || !self.losses.is_empty()) {
             self.machine_signals.clear();
@@ -1053,7 +1092,7 @@ impl Tally {
             let available = if demand >= 0.0 { high } else { -low };
             load.utilisation = load.utilisation.max(demand.abs() / available.max(1e-9));
             if sampled {
-                load.points.push((self.speed[k], torque));
+                self.thinning[k].push(&mut load.points, self.plot_limit, (self.speed[k], torque));
                 if sim.control.drive_params_of(k).overload.is_some() {
                     self.overload[k].1.push(((self.steps + 1) as f64 * sim.dt, drive.overload_nodes()));
                 }
