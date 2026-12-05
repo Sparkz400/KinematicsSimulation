@@ -3093,8 +3093,11 @@ fn a_drive_that_tripped_on_monitoring_fails_the_verdicts() {
     let cycle = analyse_cycle(&mut Sim::new(&ENTRY, &cfg).unwrap()).unwrap();
     let (tripped, failed) = judged(&cycle);
     assert!(tripped && failed.contains(&"drive-trip"), "{failed:?}");
-    let path = vec![(0.0, vec![0.0]), (0.4, vec![0.3]), (0.8, vec![0.0])];
-    let run = analyse_trajectory(&mut Sim::new(&ENTRY, &cfg).unwrap(), path).unwrap();
+    let mut sim = Sim::new(&ENTRY, &cfg).unwrap();
+    let (mut tool, mut speed) = (vec![0.0], vec![0.0]);
+    sim.machine.tool_state(&sim.state, &mut tool, &mut speed);
+    let path = vec![(0.0, tool.clone()), (0.4, vec![tool[0] + 0.3]), (0.8, tool)];
+    let run = analyse_trajectory(&mut sim, path).unwrap();
     let (tripped, failed) = judged(&run);
     assert!(tripped && failed.contains(&"drive-trip"), "{failed:?}");
     let candidate = sim_components::catalog::Candidate {
@@ -3102,4 +3105,31 @@ fn a_drive_that_tripped_on_monitoring_fails_the_verdicts() {
         ..Default::default()
     };
     assert!(!candidate.passes() && candidate.tightest() == Some(("drive-trip", f64::INFINITY)));
+}
+
+/// A motor, pulley and guide that take no load and make no turn (what a still axis leaves, the cubic means 0 where
+/// nothing moved) have lives of infinity: they pass, and the verdicts are not "not finite".
+#[test]
+fn a_still_axis_has_infinite_lives_that_pass() {
+    use sim_components::analysis::{analyse_trajectory, any_not_finite, verdicts};
+    let cfg = ideal_rigid();
+    let mut sim = Sim::new(&ENTRY, &cfg).unwrap();
+    let (mut tool, mut speed) = (vec![0.0], vec![0.0]);
+    sim.machine.tool_state(&sim.state, &mut tool, &mut speed);
+    let mut run = analyse_trajectory(&mut sim, vec![(0.0, tool.clone()), (0.8, tool)]).unwrap();
+    let m = &mut run.motors[0];
+    m.mean_speed = 0.0;
+    m.gearbox_life_torque = m.gearbox_life_torque.map(|_| 0.0);
+    m.radial_load_equivalent = m.radial_load_equivalent.map(|_| 0.0);
+    for g in &mut run.guides {
+        g.equivalent = 0.0;
+        g.speed = g.speed.map(|_| 0.0);
+    }
+    run.guide_load = run.guide_load.map(|(p, _)| (p, 0.0));
+    run.guide_speed = run.guide_speed.map(|_| 0.0);
+    let all = verdicts(&cfg, &run).unwrap();
+    let lives: Vec<_> = all.iter().filter(|v| v.check.ends_with("-life")).map(|v| (v.check, v.value, v.ok)).collect();
+    let infinite = |check| (check, f64::INFINITY, true);
+    assert_eq!(lives, [infinite("pulley-bearing-life"), infinite("gearbox-life"), infinite("guide-life")]);
+    assert!(!any_not_finite(&all));
 }

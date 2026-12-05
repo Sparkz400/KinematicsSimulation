@@ -3036,6 +3036,51 @@ mod tests {
         assert!(check_table(name, &renamed, text).is_err());
     }
 
+    /// A candidate whose verdict is NaN ranks after an honest failure (2 times over), not by NaN's sign bit before it.
+    #[test]
+    fn a_nan_verdict_ranks_after_an_honest_failure() {
+        let failing = |article, value| Candidate {
+            article,
+            result: Some((
+                CycleLoad::default(),
+                vec![Verdict { check: "motor-peak", motor: None, value, limit: 1.0, ok: false }],
+            )),
+            ..Candidate::default()
+        };
+        for nan in [f64::NAN, -f64::NAN] {
+            let mut found = vec![failing("nan", nan), failing("honest", 2.0)];
+            rank(&mut found);
+            assert_eq!(found.iter().map(|c| c.article).collect::<Vec<_>>(), ["honest", "nan"]);
+            assert_eq!(found[1].tightest(), Some(("motor-peak", f64::INFINITY)));
+        }
+    }
+
+    /// `total_order` sorts as `f64::total_cmp` does: negative NaN, -inf, negatives, -0, +0, positives, +inf, NaN.
+    #[test]
+    fn total_order_sorts_as_total_cmp() {
+        let mut by_cmp = [
+            f64::NAN,
+            1.0,
+            -0.0,
+            f64::INFINITY,
+            -2.5,
+            0.0,
+            -f64::NAN,
+            f64::NEG_INFINITY,
+            -1e-300,
+            1e-300,
+            f64::MIN_POSITIVE / 2.0,
+            -f64::MAX,
+        ];
+        let mut by_key = by_cmp;
+        by_cmp.sort_by(f64::total_cmp);
+        by_key.sort_by_key(|x| total_order(*x));
+        assert_eq!(by_cmp.map(f64::to_bits), by_key.map(f64::to_bits));
+        for w in by_cmp.windows(2) {
+            assert!(total_order(w[0]) < total_order(w[1]), "{} {}", w[0], w[1]);
+        }
+    }
+
     #[test]
     fn the_s120_drives_include_the_double_motor_modules_with_their_per_axis_currents() {
         // Catalogue D 21.4 N prints the 2 x 9 A Double Motor Module 6SL3120-2TE21-0AD0 with 9 A rated and 27 A maximum
