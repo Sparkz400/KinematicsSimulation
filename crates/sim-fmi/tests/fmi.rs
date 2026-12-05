@@ -888,3 +888,26 @@ fn torque_and_velocity_modes_through_the_fmu_match_a_plain_simulation_bit_for_bi
         }
     }
 }
+
+/// A torque or speed input that is NaN or infinite is taken by `fmi2SetReal` and refused at the step with
+/// `fmi2Warning` (`error-setpoint-not-finite`): the drive stays in position mode and every output stays finite.
+#[test]
+fn a_non_finite_torque_or_speed_input_gives_a_warning() {
+    let entry = MACHINES[0];
+    let (model, resources) = unpack(entry, "nan-torque");
+    let interval = load_config(entry, &model.config_text).unwrap().positive("profile.setpoint_interval_s").unwrap();
+    let signals = signal_refs(&model);
+    let c = instantiate(&model.guid, &resources, fmi2CoSimulation);
+    start(c);
+    let mut k = 0;
+    for (name, kind) in [("torque", Kind::Torque(0)), ("velocity", Kind::Velocity(0))] {
+        for bad in [f64::NAN, f64::INFINITY] {
+            set_text(c, vr(&model, &Kind::DriveMode(0)), name);
+            unsafe { assert_eq!(fmi2SetReal(c, &vr(&model, &kind), 1, &bad), fmi2OK) };
+            unsafe { assert_eq!(fmi2DoStep(c, k as f64 * interval, interval, 1), fmi2Warning, "{name} {bad}") };
+            assert!(get_reals(c, &signals).iter().all(|x| x.is_finite()), "{name} {bad}");
+            k += 1;
+        }
+    }
+    unsafe { fmi2FreeInstance(c) };
+}

@@ -294,9 +294,21 @@ impl Config {
         };
         match error {
             ConfigError::Missing(path) | ConfigError::Unknown(path) => {
+                // Every value's path, arrays too (`start.pose`), which `leaves` leaves out.
+                fn walk(prefix: &str, table: &Table, out: &mut Vec<String>) {
+                    for (key, value) in table {
+                        let path = if prefix.is_empty() { key.clone() } else { format!("{prefix}.{key}") };
+                        match value {
+                            Value::Table(t) => walk(&path, t, out),
+                            _ => out.push(path),
+                        }
+                    }
+                }
                 let near = path.chars().count().div_ceil(3).max(2);
-                let paths = self.leaves().into_iter().chain(schema.leaves()).map(|(p, _)| p);
-                let paths = paths.chain(optional.iter().map(|p| p.to_string()));
+                let mut paths = Vec::new();
+                walk("", &self.0, &mut paths);
+                walk("", &schema.0, &mut paths);
+                let paths = paths.into_iter().chain(optional.iter().map(|p| p.to_string()));
                 let (distance, nearest) = paths.map(|p| (edit_distance(path, &p), p)).min_by_key(|(d, _)| *d)?;
                 (distance > 0 && distance <= near).then_some(ConfigHint::Nearest(nearest))
             }
@@ -401,6 +413,8 @@ mod tests {
         let near = |p: &str| c.hint(&ConfigError::Missing(p.into()));
         assert_eq!(near("a.mas_kg"), Some(ConfigHint::Nearest("a.mass_kg".into())));
         assert_eq!(c.hint(&ConfigError::Unknown("a.onn".into())), Some(ConfigHint::Nearest("a.on".into())));
+        // An array is a value a typo may be meant for too (`--set "start={pos=[0.1]}"` for `start.pose`).
+        assert_eq!(c.hint(&ConfigError::Unknown("a.b.lst".into())), Some(ConfigHint::Nearest("a.b.list".into())));
         assert_eq!(near("something.entirely_else"), None);
         assert_eq!(near("a.mass_kg"), None);
         assert_eq!(c.hint(&ConfigError::Invalid("a.mass_kg".into())), Some(ConfigHint::Value("2.0".into())));
