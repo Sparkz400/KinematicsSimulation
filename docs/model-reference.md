@@ -2591,6 +2591,7 @@ Per motor:
 | `braking-resistor-continuous` | See below | `ratings.braking_resistor_continuous_w` |
 | `braking-resistor-peak` | See below | `ratings.braking_resistor_peak_w` |
 | `dc-link-overvoltage` | Peak DC link voltage; only with `effects.dc_link` | `ratings.dc_link_overvoltage_v` |
+| `drive-trip` | A drive tripped on its monitoring (`effects.drive_monitoring`); the row exists only after a trip other than the DC link's overvoltage, and fails | none |
 | `line-module-continuous` | Line module energy / cycle time: its mean power either way; only with `effects.regenerative_supply` | `ratings.line_module_rated_power_w` |
 | `line-module-peak` | Line module peak power either way; only with `effects.regenerative_supply` | `ratings.line_module_max_power_w` |
 | `pulley-bearing-life` | Rating life of the pulley shaft bearing, h. Passes at or **above** the limit | `ratings.required_life_h` |

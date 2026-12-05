@@ -2986,3 +2986,31 @@ fn the_fit_s_errors_cover_its_noise() {
         eprintln!("no noise, value {q}: {d:+.3e} ± {e:.3e} ({:+.2} σ)", d / e);
     }
 }
+
+/// A drive that tripped on its monitoring (effects.drive_monitoring, a following error window of 1e-6 rad that the first
+/// acceleration exceeds) ends the run at the trip: on a cycle run (no conveyor, so no "error-conveyor-unreachable") and on
+/// a path run its verdicts fail "drive-trip", so the candidate does not pass and is ranked by it.
+#[test]
+fn a_drive_that_tripped_on_monitoring_fails_the_verdicts() {
+    use sim_components::analysis::{analyse_trajectory, verdicts};
+    let mut cfg = ideal_rigid();
+    for e in ["effects.drive_monitoring = true", "drive.following_error_window_rad = 1e-6"] {
+        cfg.set_text(e).unwrap();
+    }
+    let judged = |load: &sim_components::analysis::CycleLoad| {
+        let all = verdicts(&cfg, load).unwrap();
+        (load.tripped, all.iter().filter(|v| !v.ok).map(|v| v.check).collect::<Vec<_>>())
+    };
+    let cycle = analyse_cycle(&mut Sim::new(&ENTRY, &cfg).unwrap()).unwrap();
+    let (tripped, failed) = judged(&cycle);
+    assert!(tripped && failed.contains(&"drive-trip"), "{failed:?}");
+    let path = vec![(0.0, vec![0.0]), (0.4, vec![0.3]), (0.8, vec![0.0])];
+    let run = analyse_trajectory(&mut Sim::new(&ENTRY, &cfg).unwrap(), path).unwrap();
+    let (tripped, failed) = judged(&run);
+    assert!(tripped && failed.contains(&"drive-trip"), "{failed:?}");
+    let candidate = sim_components::catalog::Candidate {
+        result: Some((run.clone(), verdicts(&cfg, &run).unwrap())),
+        ..Default::default()
+    };
+    assert!(!candidate.passes() && candidate.tightest() == Some(("drive-trip", f64::INFINITY)));
+}
