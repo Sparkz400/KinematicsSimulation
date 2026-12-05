@@ -77,6 +77,85 @@ impl AxisFit {
     }
 }
 
+/// One row of the table `fit` gives for a trace (`sim-cli fit`, `kinematics_sim.fit`, the browser's fit): what it is
+/// of, and the config's value, the fitted one and the standard error. `config` is `None` where the row has no value of
+/// the config (a time); `judged` where the fitted value is compared with the config's (not a change or a time).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FitRow {
+    pub quantity: &'static str,
+    pub of: String,
+    pub config: Option<f64>,
+    pub fitted: f64,
+    pub error: f64,
+    pub units: &'static str,
+    pub judged: bool,
+}
+
+/// The rigid values of an axis, in the order of `AxisFit::config`.
+pub const RIGID_QUANTITIES: [&str; 4] =
+    ["moved_mass_kg", "viscous_friction_n_s_m", "coulomb_friction_n", "constant_force_n"];
+
+impl AxisFit {
+    /// Every row of the fit's table for `axis`, in the order the command line writes them: the four rigid values, the
+    /// friction beyond its sliding level, then per payload step its time and the change of the payload's factor (a
+    /// change, not a value of the config: not judged).
+    pub fn rows(&self, axis: &str) -> Vec<FitRow> {
+        let row = |quantity, config, fitted, error, units, judged| FitRow {
+            quantity,
+            of: axis.to_string(),
+            config,
+            fitted,
+            error,
+            units,
+            judged,
+        };
+        let mut rows: Vec<FitRow> = RIGID_QUANTITIES
+            .iter()
+            .enumerate()
+            .map(|(q, name)| row(*name, Some(self.config[q]), self.fitted[q], self.error[q], self.units[q], true))
+            .collect();
+        rows.extend(self.details.iter().map(|d| row(d.quantity, Some(d.config), d.fitted, d.error, "", true)));
+        for (time, time_error, change, error) in &self.payload_steps {
+            rows.push(row("payload_step_s", None, *time, *time_error, "s", false));
+            rows.push(row("payload_factor_change", Some(0.0), *change, *error, "", false));
+        }
+        rows
+    }
+}
+
+impl JointFit {
+    /// Every row of the fit's table, in the order the command line writes them: the values, then per payload step its
+    /// time (`payload` for one step, `payload 1`, `payload 2`, ... for several).
+    pub fn rows(&self) -> Vec<FitRow> {
+        let mut rows: Vec<FitRow> = self
+            .values
+            .iter()
+            .map(|v| FitRow {
+                quantity: v.quantity,
+                of: v.of.clone(),
+                config: Some(v.config),
+                fitted: v.fitted,
+                error: v.error,
+                units: "",
+                judged: true,
+            })
+            .collect();
+        for (j, (time, error)) in self.payload_steps.iter().enumerate() {
+            let of = if self.payload_steps.len() == 1 { "payload".to_string() } else { format!("payload {}", j + 1) };
+            rows.push(FitRow {
+                quantity: "payload_step_s",
+                of,
+                config: None,
+                fitted: *time,
+                error: *error,
+                units: "s",
+                judged: false,
+            });
+        }
+        rows
+    }
+}
+
 /// Per axis: the force the motors put on it and its speed, both from the trace's motor values through
 /// the machine's transformation. Motor angle per axis travel turns motor torques into axis forces
 /// (the same power on both sides), so the fit works per axis even where every motor moves every axis.
@@ -1610,6 +1689,56 @@ pub fn fit_move_stiffness(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The table's rows for a payload pick: the four rigid values, a friction detail, then the step's time (no config
+    /// value, in s) and its factor change (config 0, not judged); a joints fit gives its values and then the step's time
+    /// as `payload`, or `payload 1`, `payload 2` for several. The command line, `kinematics_sim.fit` and the browser
+    /// all take their rows from these.
+    #[test]
+    fn fit_rows_carry_the_payload_step_rows() {
+        let fit = AxisFit {
+            config: [1.0, 2.0, 3.0, 4.0],
+            fitted: [1.5, 2.5, 3.5, 4.5],
+            error: [0.1, 0.2, 0.3, 0.4],
+            mass_spread: 0.0,
+            payload_steps: vec![(0.8, 0.01, 1.0, 0.05)],
+            details: vec![FrictionDetail { quantity: "held_force_n", config: 5.0, fitted: 6.0, error: 0.5 }],
+            units: ["kg", "N s/m", "N", "N"],
+        };
+        let rows = fit.rows("x");
+        let names: Vec<_> = rows.iter().map(|r| r.quantity).collect();
+        assert_eq!(
+            names,
+            [RIGID_QUANTITIES.as_slice(), &["held_force_n", "payload_step_s", "payload_factor_change"]].concat()
+        );
+        let (time, change) = (&rows[5], &rows[6]);
+        assert_eq!((time.config, time.fitted, time.error, time.units, time.judged), (None, 0.8, 0.01, "s", false));
+        assert_eq!((change.config, change.fitted, change.error, change.judged), (Some(0.0), 1.0, 0.05, false));
+        assert!(rows[..5].iter().all(|r| r.judged && r.of == "x"));
+
+        let joints = JointFit {
+            values: vec![JointValue {
+                quantity: "added_inertia_kg_m2",
+                of: "a".into(),
+                config: 0.0,
+                fitted: 1.0,
+                error: 0.1,
+                combines: Vec::new(),
+            }],
+            alike: Vec::new(),
+            folded: Vec::new(),
+            payload_steps: vec![(0.5, 0.02), (1.5, 0.03)],
+        };
+        let of: Vec<_> = joints.rows().iter().map(|r| (r.quantity, r.of.clone(), r.fitted)).collect();
+        assert_eq!(
+            of,
+            [
+                ("added_inertia_kg_m2", "a".to_string(), 1.0),
+                ("payload_step_s", "payload 1".to_string(), 0.5),
+                ("payload_step_s", "payload 2".to_string(), 1.5)
+            ]
+        );
+    }
 
     /// The dip of a response with a known resonance: gain * f = |fa^2 - f^2 + 2 j d fa f| has its lowest
     /// point at fa and twice that power where f^2 = fa^2 (1 -+ 2 d).

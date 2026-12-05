@@ -115,7 +115,7 @@ a check passes exactly where it is not below 0, and the page marks one below 10 
 One plot a signal, every motor in its colour. Drag across a scope to zoom into that span, Ctrl + wheel (or a trackpad pinch)
 zooms about the pointer, the plain wheel scrolls the page, a double-click or "Reset zoom" shows the whole pass; the pointer's time and every motor's value at it stand in
 the corner of each scope. Each pixel column draws the lowest and highest value of its rows, as the time plots do.
-With a path instead of the cycle they record the path's run from the start pose, from its start to 0.3 s after its end (as the sizing check runs it).
+With a path instead of the cycle they record the path's run from the start pose, from its start to 0.3 s after its end (as the sizing check runs it); a path that runs longer than 30 s is recorded at every n-th millisecond from the start, n chosen from its duration, so the page never holds every millisecond of it.
 
 The form is request 8 over the config in the editor. A field changed goes to request 9, which writes the value over its
 own text in the config (the app's way of saving a config over its file), and the 3D view restarts with it; the sizing
