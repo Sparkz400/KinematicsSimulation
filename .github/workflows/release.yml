@@ -104,7 +104,8 @@ jobs:
           name: fmu
           path: fmu/*
 
-  # Runs the FMUs with fmpy, from PyPI and so without write permission (it keeps nothing; `release` waits for it).
+  # Runs the FMUs with fmpy, without write permission (it keeps nothing; `release` waits for it). fmpy and all it pulls
+  # in are pinned by hash: code run here could still upload an artifact that `release` copies and attests.
   fmu-check:
     needs: fmu
     runs-on: ubuntu-latest
@@ -120,7 +121,7 @@ jobs:
           python-version: "3.12"
       - name: Check the FMUs with fmpy
         run: |
-          pip install fmpy==0.3.32 numpy
+          pip install --require-hashes --only-binary :all: -r tools/ci-requirements-fmpy.txt
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
           cli=artifacts/package-Linux/target/release/sim-cli
           chmod +x $cli
