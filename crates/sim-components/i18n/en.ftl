@@ -197,6 +197,7 @@ error-disabled = The drives are disabled.
 error-fault = The drives have tripped and are stopping; enable them to acknowledge.
 error-outside-mode = A drive is in velocity or torque mode; put it back in position mode first.
 error-open-loop = A stepper's step generator and a V/f converter run open loop and take no torque setpoint.
+error-setpoint-not-finite = A speed or torque setpoint has to be a finite number (not NaN or infinity).
 monitor-following-error = following error beyond its window
 monitor-standstill = following error at standstill beyond its window
 monitor-blocked = motor blocked at its torque limit
