@@ -47,7 +47,7 @@ out = ["# Third-party licences", "",
        "in each crate's source package.",
        "- `BSL-1.0`, `Zlib`, `ISC`, `BSD-*`, `MIT-0`, `CC0-1.0`, `Unlicense`: permissive; BSL-1.0 needs no notice in binaries.", "",
        "## Summary", "", "| licence | crates |", "| --- | --- |"]
-out += [f"| {l} | {len(v)} |" for l, v in sorted(by_licence.items(), key=lambda kv: -len(kv[1]))]
+out += [f"| {l} | {len(v)} |" for l, v in sorted(by_licence.items(), key=lambda kv: (-len(kv[1]), kv[0]))]
 out += ["", "## Crates", "", "| crate | version | licence | source |", "| --- | --- | --- | --- |"]
 out += [f"| {n} | {v} | {crates[(n, v)][0]} | {crates[(n, v)][1]} |" for n, v in sorted(crates)]
 out += ["", "The full licence texts are in each crate's source package on crates.io (`cargo vendor` collects them).", ""]

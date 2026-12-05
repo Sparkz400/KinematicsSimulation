@@ -25,31 +25,31 @@ Crates under the Mozilla Public License 2.0 (`async-opcua` and its parts, used b
 | Apache-2.0 | 21 |
 | MPL-2.0 | 9 |
 | Zlib | 6 |
-| Unlicense OR MIT | 5 |
 | Apache-2.0/MIT | 5 |
-| MIT OR Apache-2.0 OR Zlib | 4 |
+| Unlicense OR MIT | 5 |
 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | 4 |
-| Zlib OR Apache-2.0 OR MIT | 3 |
-| MIT-0 | 3 |
-| ISC | 3 |
+| MIT OR Apache-2.0 OR Zlib | 4 |
 | BSD-3-Clause | 3 |
+| ISC | 3 |
+| MIT-0 | 3 |
+| Zlib OR Apache-2.0 OR MIT | 3 |
+| BSD-2-Clause | 2 |
+| BSD-2-Clause OR Apache-2.0 OR MIT | 2 |
+| BSD-3-Clause OR Apache-2.0 | 2 |
 | BSL-1.0 | 2 |
 | MIT OR Zlib OR Apache-2.0 | 2 |
-| BSD-3-Clause OR Apache-2.0 | 2 |
-| BSD-2-Clause | 2 |
 | Unlicense/MIT | 2 |
-| BSD-2-Clause OR Apache-2.0 OR MIT | 2 |
-| 0BSD OR MIT OR Apache-2.0 | 1 |
-| Zlib AND (MIT OR Apache-2.0) | 1 |
-| CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception | 1 |
-| CC0-1.0 OR MIT-0 OR Apache-2.0 | 1 |
-| Apache-2.0 AND MIT | 1 |
 | (MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0 | 1 |
+| (MIT OR Apache-2.0) AND Unicode-3.0 | 1 |
+| 0BSD OR MIT OR Apache-2.0 | 1 |
 | Apache-2.0 / MIT | 1 |
+| Apache-2.0 AND MIT | 1 |
 | Apache-2.0 OR BSL-1.0 | 1 |
 | Apache-2.0 OR GPL-2.0-only | 1 |
 | Apache-2.0 WITH LLVM-exception | 1 |
-| (MIT OR Apache-2.0) AND Unicode-3.0 | 1 |
+| CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception | 1 |
+| CC0-1.0 OR MIT-0 OR Apache-2.0 | 1 |
+| Zlib AND (MIT OR Apache-2.0) | 1 |
 
 ## Crates
 
@@ -283,7 +283,7 @@ Crates under the Mozilla Public License 2.0 (`async-opcua` and its parts, used b
 | foldhash | 0.2.0 | Zlib | https://github.com/orlp/foldhash |
 | font-types | 0.12.7 | MIT OR Apache-2.0 | https://github.com/googlefonts/fontations |
 | fontique | 0.11.1 | Apache-2.0 OR MIT | https://github.com/linebender/parley |
-| form_urlencoded | 1.2.2 | MIT OR Apache-2.0 | https://github.com/servo/rust-url |
+| form_urlencoded | 1.2.3 | MIT OR Apache-2.0 | https://github.com/servo/rust-url |
 | funty | 2.0.0 | MIT | https://github.com/myrrlyn/funty |
 | futures | 0.3.34 | MIT OR Apache-2.0 | https://github.com/rust-lang/futures-rs |
 | futures-channel | 0.3.34 | MIT OR Apache-2.0 | https://github.com/rust-lang/futures-rs |
@@ -565,7 +565,7 @@ Crates under the Mozilla Public License 2.0 (`async-opcua` and its parts, used b
 | unicode-xid | 0.2.6 | MIT OR Apache-2.0 | https://github.com/unicode-rs/unicode-xid |
 | unsafe-libyaml | 0.2.11 | MIT | https://github.com/dtolnay/unsafe-libyaml |
 | unsynn | 0.3.0 | MIT OR Apache-2.0 | https://seed.pipapo.org/nodes/seed.pipapo.org/rad:z39WbeupErKS8TwbDS5yU8eZSa3C |
-| url | 2.5.8 | MIT OR Apache-2.0 | https://github.com/servo/rust-url |
+| url | 2.5.9 | MIT OR Apache-2.0 | https://github.com/servo/rust-url |
 | utf8_iter | 1.0.4 | Apache-2.0 OR MIT | https://github.com/hsivonen/utf8_iter |
 | utf8parse | 0.2.2 | Apache-2.0 OR MIT | https://github.com/alacritty/vte |
 | uuid | 1.29.2 | Apache-2.0 OR MIT | https://github.com/uuid-rs/uuid |
