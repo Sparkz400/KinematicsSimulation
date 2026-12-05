@@ -257,7 +257,7 @@ Motorsignale und von `--motor N`.
 | `pulley` | `gearbox` | Pflicht | das Getriebe, dessen Abtrieb sie dreht; eine Scheibe, Spindel, Zahnstange oder ein Rundtisch je Getriebe |
 | | `radius_m` | Pflicht | Wirkradius, m |
 | | `inertia_kgm2` | Pflicht | Trägheit ohne Riemen, kg m² |
-| `section` | `length_m` | Pflicht | geometrische Länge bei allen Achsen auf 0, m |
+| `section` | `length_m` | Pflicht | geometrische Länge bei allen Achsen auf 0, m; sie muss über den ganzen Hub jeder Achse über 0 bleiben (sonst abgelehnt, mit dem Schlüssel in der Meldung) |
 | | `axes` | Pflicht | je Achsen-id: wie viel länger der Abschnitt je Meter dieser Achse wird |
 | | `pulleys` | Pflicht | je Scheiben-id: `+1`, wo ihr Vorwärtsdrehen Riemen einspeist, `-1`, wo es Riemen herausnimmt |
 | | `key` | | Übersetzungsschlüssel seines Namens; Vorgabe `belt-section-<id>`; Signale `belt.<id>.*` |

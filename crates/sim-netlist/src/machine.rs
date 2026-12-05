@@ -1211,13 +1211,7 @@ impl ConfigMachine {
         });
         // Rotary axes have no weight along or across them: what rides on them weighs through its place (`body_point`).
         let straight = |i: usize, v: f64| if i < n && !net.axes[i].rotary { v } else { 0.0 };
-        let dirs: Vec<[f64; 3]> = (0..d)
-            .map(|i| {
-                let (up, across) = incline.get(i).map_or((0.0, 0.0), |a| a.sin_cos());
-                let (up, across) = (straight(i, up), straight(i, across));
-                if i == 0 { [across, 0.0, up] } else { [0.0, across, up] }
-            })
-            .collect();
+        let dirs = crate::netlist::axis_dirs(&net.axes, d);
         if let Some(b) = beam.as_mut() {
             b.belt = belt_on_beam(&spans, &dirs, b, if runs { belt.mass_per_m } else { 0.0 })?;
         }
@@ -3298,11 +3292,8 @@ impl ConfigMachine {
     /// depth]: x-z seen from the front, or x-y seen from above where the belt lies flat, a section's length changing with
     /// axes along x and along y and none along z (an H-bot's, a CoreXY's).
     fn belt_plane(&self) -> [usize; 3] {
-        let flat = self.sections.iter().any(|s| {
-            let along = |k: usize| (0..self.n()).any(|i| s.c[i] != 0.0 && self.dirs[i][k].abs() > 1e-9);
-            along(0) && along(1) && !along(2)
-        });
-        if flat { [0, 1, 2] } else { [0, 2, 1] }
+        let cs: Vec<&[f64]> = self.sections.iter().map(|s| &s.c[..]).collect();
+        crate::netlist::default_plane(&cs, &self.dirs)
     }
     /// The plane section `s`'s belt runs in: its `plane`, else the default (`belt_plane`).
     fn plane(&self, s: usize) -> [usize; 3] {
