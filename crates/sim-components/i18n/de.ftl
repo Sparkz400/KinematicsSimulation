@@ -197,6 +197,7 @@ error-disabled = Die Antriebe sind gesperrt.
 error-fault = Die Antriebe haben abgeschaltet und halten an; Freigeben quittiert die Störung.
 error-outside-mode = Ein Antrieb ist in Drehzahl- oder Momentenregelung; zuerst wieder auf Lageregelung schalten.
 error-open-loop = Der Schrittgenerator eines Schrittmotors und ein U/f-Umrichter laufen ohne Rückführung und nehmen keinen Momentensollwert.
+error-setpoint-not-finite = Ein Drehzahl- oder Momentensollwert muss eine endliche Zahl sein (nicht NaN oder unendlich).
 monitor-following-error = Schleppfehler außerhalb seines Fensters
 monitor-standstill = Schleppfehler im Stillstand außerhalb seines Fensters
 monitor-blocked = Motor an der Momentengrenze blockiert

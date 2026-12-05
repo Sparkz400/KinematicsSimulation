@@ -345,8 +345,11 @@ fn timing(cfg: &Config) -> Result<(f64, u32), ConfigError> {
 /// it does not have is refused by name, so that a misspelt key cannot pass silently. `[bounds]` has its own
 /// check (`analysis::bounds`), and a rating that the default config leaves out may be there.
 pub fn load_config(entry: &MachineEntry, text: &str) -> Result<Config, ConfigError> {
-    let cfg = Config::parse(text)?;
-    cfg.check_keys(&schema(entry, &cfg)?, &crate::analysis::RATINGS_BEYOND_DEFAULT)?;
+    let mut cfg = Config::parse(text)?;
+    let schema = schema(entry, &cfg)?;
+    cfg.check_keys(&schema, &crate::analysis::RATINGS_BEYOND_DEFAULT)?;
+    // Whether a key is a count comes from its type in the machine's own config, not from how the file wrote the number.
+    cfg.floats_as_in(&schema);
     Ok(cfg)
 }
 
@@ -355,7 +358,8 @@ pub fn load_config(entry: &MachineEntry, text: &str) -> Result<Config, ConfigErr
 /// `analysis::RATINGS_BEYOND_DEFAULT`. A misspelt key is refused as by `set_text`.
 pub fn set_config_text(entry: &MachineEntry, cfg: &mut Config, assignment: &str) -> Result<(), ConfigError> {
     match cfg.set_text(assignment) {
-        Err(ConfigError::Missing(_)) => {
+        // `Unknown`: a key inside a table that is set as a whole, which the schema may still have.
+        Err(ConfigError::Missing(_) | ConfigError::Unknown(_)) => {
             cfg.set_text_within(assignment, &schema(entry, cfg)?, &crate::analysis::RATINGS_BEYOND_DEFAULT)
         }
         done => done,
@@ -365,7 +369,7 @@ pub fn set_config_text(entry: &MachineEntry, cfg: &mut Config, assignment: &str)
 /// `set_config_text` for `Config::set`.
 pub fn set_config(entry: &MachineEntry, cfg: &mut Config, path: &str, value: toml::Value) -> Result<(), ConfigError> {
     match cfg.set(path, value.clone()) {
-        Err(ConfigError::Missing(_)) => {
+        Err(ConfigError::Missing(_) | ConfigError::Unknown(_)) => {
             cfg.set_within(path, value, &schema(entry, cfg)?, &crate::analysis::RATINGS_BEYOND_DEFAULT)
         }
         done => done,

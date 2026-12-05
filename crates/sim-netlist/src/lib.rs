@@ -105,9 +105,15 @@ pub fn from_text(
         let line = if lines { line_of(toml_text, e.detail()) } else { None };
         (e, line)
     };
-    let cfg = Config::parse(toml_text).map_err(|e| (e, None))?;
+    let mut cfg = Config::parse(toml_text).map_err(|e| (e, None))?;
     let net = Netlist::parse(&cfg).map_err(located)?;
-    cfg.check_keys(&schema(&cfg, &net, known), &sim_components::analysis::RATINGS_BEYOND_DEFAULT).map_err(located)?;
+    let schema = schema(&cfg, &net, known);
+    cfg.check_keys(&schema, &sim_components::analysis::RATINGS_BEYOND_DEFAULT).map_err(located)?;
+    // A key the registered machines have as a float is one in the file, however its number is written (a JSON file's 4
+    // for 4.0); the entry's config is then the file with those numbers as floats, so that a later `--set` takes 4.5.
+    let parsed = cfg.clone();
+    cfg.floats_as_in(&schema);
+    let default_config = if cfg == parsed { toml_text.to_string() } else { cfg.to_text().map_err(|e| (e, None))? };
     let text_of = |key: &str| cfg.get(key).ok().and_then(Value::as_str).map(str::to_string);
     let id = text_of("machine.id").unwrap_or_else(|| fallback_id.to_string());
     let name = text_of("machine.name").unwrap_or_else(|| id.clone());
@@ -121,7 +127,7 @@ pub fn from_text(
         Box::leak(Box::new(MachineEntry {
             id: intern(&id),
             key: intern(&name),
-            default_config: Box::leak(toml_text.to_string().into_boxed_str()),
+            default_config: Box::leak(default_config.into_boxed_str()),
             ..probe
         }))
     });

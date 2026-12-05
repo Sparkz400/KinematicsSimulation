@@ -43,6 +43,8 @@ class Catalogue(unittest.TestCase):
 
         broken(replace("siemens/gearbox_nrk.meta.toml", 'default_source = "gearboxes"\n', ""), "no source")
         broken(replace("siemens/gearbox_nrk.csv", ",0.98,", ",ninety-eight,"), "is not of type 'number'")
+        broken(replace("siemens/gearbox_nrk.csv", ",0.98,", ",nan,"), "is not of type 'number'")
+        broken(replace("siemens/gearbox_nrk.csv", ",0.98,", ",inf,"), "is not of type 'number'")
         broken(replace("siemens/gearbox_nrk.csv", ",0.98,", ",-0.98,"), "less than the minimum")
         broken(replace("siemens/converters_s210.csv", "part_number,", "article,"), "Additional properties")
         broken(replace("siemens/converters_s210.csv", "6SL3210-5HB10-8UF0", "6SL3210-5HB10-1UF0"), "is also on line")

@@ -1328,6 +1328,12 @@ impl Controller {
         if self.reacting.is_some() {
             return Err(CommandError { key: "error-fault" });
         }
+        // NaN would latch in the drive's filters and keep the torque limit's full torque on.
+        if let DriveMode::Velocity(v) | DriveMode::Torque(v) = mode
+            && !v.is_finite()
+        {
+            return Err(CommandError { key: "error-setpoint-not-finite" });
+        }
         // A stepper's step generator and a V/f converter take no torque setpoint.
         if matches!(mode, DriveMode::Torque(_)) && self.motor_params[k].motor.open_loop() {
             return Err(CommandError { key: "error-open-loop" });

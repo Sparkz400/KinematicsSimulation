@@ -1001,7 +1001,8 @@ fn saved_text(config: &Config, text: &str) -> Result<String, Message> {
     // has apart (`ratings.a`, `thermal.b`, `ratings.c` in `[bounds]`), and so change its order.
     let mut edits = Vec::new();
     for (path, value) in config.leaves() {
-        if old.get(&path).ok() == Some(&value) {
+        // A float the file wrote as `4` is 4.0 in the config (`Config::floats_as_in`): the file's text stays.
+        if old.get(&path).is_ok_and(|v| sim_core::config::same_numbers(v, &value)) {
             continue;
         }
         let new = match value {
@@ -1025,7 +1026,7 @@ fn saved_text(config: &Config, text: &str) -> Result<String, Message> {
     for (span, new) in edits {
         kept.replace_range(span, new.trim());
     }
-    Ok(if Config::parse(&kept).as_ref() == Ok(config) { kept } else { plain })
+    Ok(if Config::parse(&kept).is_ok_and(|parsed| parsed.same_as(config)) { kept } else { plain })
 }
 
 fn texts(lang: &str, entry: &MachineEntry) -> Translations {
@@ -3769,6 +3770,19 @@ mod tests {
         assert_eq!(display_scale(0.05, "%"), (1.0, ""));
         assert_eq!(display_scale(0.05, "1/h"), (1.0, ""));
         assert_eq!(display_scale(0.05, "m"), (1e3, "m"));
+    }
+
+    /// A float the user wrote as `4` is 4.0 in the loaded config; saving leaves that text as it is, comments and all,
+    /// until the value changes, and then writes the new value in place.
+    #[test]
+    fn saving_keeps_a_whole_number_the_user_typed() {
+        let entry = sim_machines::find("single-axis").unwrap();
+        let text = entry.default_config.replacen("carriage_kg = 4.0", "carriage_kg = 4", 1);
+        assert_ne!(text, entry.default_config);
+        let mut config = sim_components::load_config(entry, &text).unwrap();
+        assert_eq!(saved_text(&config, &text).unwrap(), text);
+        config.set_text("mass.carriage_kg = 5.5").unwrap();
+        assert_eq!(saved_text(&config, &text).unwrap(), text.replacen("carriage_kg = 4", "carriage_kg = 5.5", 1));
     }
 
     /// A background job whose thread ended without an answer (it panicked) left no message: the analysis
