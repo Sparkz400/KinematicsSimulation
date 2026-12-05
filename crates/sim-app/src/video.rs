@@ -196,7 +196,10 @@ pub fn picture_saver(
                 RenderAssetUsages::default(),
             );
             let picture = picture.try_into_dynamic().map_err(|e| e.to_string())?;
-            picture.to_rgb8().save(&path).map_err(|e| e.to_string())
+            crate::files::write_atomic_via(&path, |temp| {
+                picture.to_rgb8().save(temp).map_err(|e| std::io::Error::other(e.to_string()))
+            })
+            .map_err(|e| e.to_string())
         })();
         let message = match saved {
             Ok(()) => ("ui-plot-saved", path.display().to_string()),
