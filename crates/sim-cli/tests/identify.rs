@@ -264,23 +264,38 @@ fn the_checker_finds_personal_data_and_stray_files() {
 }
 
 /// A trace of a header alone has no first or last sample: `identify` (which took `t[len - 1]` for `--step-to`),
-/// `replay` and `fit` refuse it with the error, exit code 2, where they panicked or ran on nothing.
+/// `replay` and `fit` refuse it with the error, exit code 2, where they panicked or ran on nothing. A drive's trace read
+/// through a mapping (`--map`), and `fit --dataset` on a dataset whose recording is a header alone, are refused by the
+/// mapping's reader (no header line followed by numbers) before that, also with exit code 2.
 #[test]
 fn a_trace_without_a_sample_is_refused() {
-    let header = "time[s],payload[],setpoint_age[s],axis.x.position[m],axis.x.velocity[m/s],axis.x.position_setpoint[m],\
-                  axis.x.velocity_setpoint[m/s],axis.x.acceleration_setpoint[m/s²],axis.x.following_error[m],\
-                  motor.m.angle[rad],motor.m.speed[rad/s],motor.m.torque[N m],motor.m.torque_command[N m],motor.m.current[A]";
+    let id = sim_machines::MACHINES[0].id;
+    let run = cli(&["run", id, "--time", "0.001"]);
+    let header = text(&run.stdout).lines().next().unwrap().to_string();
     let trace = tmp("header-only-trace.csv");
     std::fs::write(&trace, format!("{header}\n")).unwrap();
     let file = trace.to_str().unwrap();
+    let example = datasets().join("example-synthetic-belt-axis");
+    let dataset = tmp("header-only-dataset");
+    let _ = std::fs::remove_dir_all(&dataset);
+    std::fs::create_dir_all(&dataset).unwrap();
+    for name in ["dataset.toml", "map.toml", "README.md"] {
+        std::fs::copy(example.join(name), dataset.join(name)).unwrap();
+    }
+    let drive_header = std::fs::read_to_string(example.join("trace.csv")).unwrap().lines().next().unwrap().to_string();
+    std::fs::write(dataset.join("trace.csv"), format!("{drive_header}\n")).unwrap();
+    let (drive_trace, map, report) = (dataset.join("trace.csv"), dataset.join("map.toml"), tmp("header-only-report"));
     for args in [
-        &["identify", "single-axis", "--trace", file, "--step-from", "0.1"][..],
-        &["replay", "single-axis", "--trace", file],
-        &["fit", "single-axis", "--trace", file],
+        &["identify", id, "--trace", file, "--step-from", "0.1"][..],
+        &["replay", id, "--trace", file],
+        &["fit", id, "--trace", file],
+        &["identify", "--trace", drive_trace.to_str().unwrap(), "--map", map.to_str().unwrap()],
+        &["fit", "--dataset", dataset.to_str().unwrap(), "--report", report.to_str().unwrap()],
     ] {
         let out = cli(args);
         assert_eq!(out.status.code(), Some(2), "{args:?}: {}", text(&out.stderr));
-        assert!(text(&out.stderr).contains("No sample"), "{args:?}: {}", text(&out.stderr));
+        let expected = if args.contains(&id) { "No sample" } else { "no header line followed by numbers" };
+        assert!(text(&out.stderr).contains(expected), "{args:?}: {}", text(&out.stderr));
     }
 }
 
@@ -290,26 +305,43 @@ fn a_trace_without_a_sample_is_refused() {
 fn an_output_file_is_replaced_whole_or_not_at_all() {
     let out_file = tmp("atomic-out.csv");
     std::fs::write(&out_file, "keep me\n").unwrap();
-    let failed = cli(&["identify", "single-axis", "--trace", "no-such-trace.csv", "--out", out_file.to_str().unwrap()]);
+    let failed = cli(&[
+        "identify",
+        sim_machines::MACHINES[0].id,
+        "--trace",
+        "no-such-trace.csv",
+        "--out",
+        out_file.to_str().unwrap(),
+    ]);
     assert_eq!(failed.status.code(), Some(2), "{}", text(&failed.stderr));
     assert_eq!(std::fs::read_to_string(&out_file).unwrap(), "keep me\n");
 
     let dir = datasets().join("example-synthetic-belt-axis");
-    let done = cli(&[
-        "identify",
-        "--trace",
-        dir.join("trace.csv").to_str().unwrap(),
-        "--map",
-        dir.join("map.toml").to_str().unwrap(),
-        "--out",
-        out_file.to_str().unwrap(),
-    ]);
+    let (trace, map) = (dir.join("trace.csv"), dir.join("map.toml"));
+    let identify_to = |out: &str| {
+        cli(&["identify", "--trace", trace.to_str().unwrap(), "--map", map.to_str().unwrap(), "--out", out])
+    };
+    let temps = || -> Vec<String> {
+        std::fs::read_dir(out_file.parent().unwrap())
+            .unwrap()
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|n| n.starts_with('.') && n.ends_with("-atomic-out.csv"))
+            .collect()
+    };
+    let done = identify_to(out_file.to_str().unwrap());
     assert!(done.status.success(), "{}", text(&done.stderr));
     assert!(std::fs::read_to_string(&out_file).unwrap().starts_with("quantity,of,value"));
-    let left: Vec<_> = std::fs::read_dir(out_file.parent().unwrap())
-        .unwrap()
-        .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|n| n.starts_with("atomic-out.csv.") && n.ends_with(".tmp"))
-        .collect();
-    assert!(left.is_empty(), "{left:?}");
+    assert!(temps().is_empty(), "{:?}", temps());
+    // A file that cannot be replaced (read-only, which Windows does not rename over) leaves no temporary file either.
+    let mut permissions = std::fs::metadata(&out_file).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&out_file, permissions.clone()).unwrap();
+    let _ = identify_to(out_file.to_str().unwrap());
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    std::fs::set_permissions(&out_file, permissions).unwrap();
+    assert!(temps().is_empty(), "{:?}", temps());
+    // The null device is written to directly: there is no file to replace, and no folder to put one beside it in.
+    let discarded = identify_to(if cfg!(windows) { "NUL" } else { "/dev/null" });
+    assert!(discarded.status.success(), "{}", text(&discarded.stderr));
 }

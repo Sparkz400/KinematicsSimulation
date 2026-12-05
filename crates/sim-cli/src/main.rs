@@ -448,8 +448,9 @@ fn named_config(args: &Args) -> Result<(&'static MachineEntry, Config), Failure>
         Some(path) => sim_components::load_config(entry, &read(path)?)?,
         None => entry.config(),
     };
-    // `sweep --motor N` picks a motor of the machine by number; an article number is never a plain number.
-    let motor = args.option("--motor").filter(|m| m.parse::<usize>().is_err());
+    // `sweep --motor N` picks a motor of the machine by number; an article number is never a plain number. Any number
+    // (-1, 1.5) is left to that command, which refuses one that names no motor.
+    let motor = args.option("--motor").filter(|m| m.parse::<f64>().is_err());
     for (key, option) in PART_OPTIONS {
         let name = if option == "--motor" { motor } else { args.option(option) };
         if let Some(name) = name {
@@ -1192,6 +1193,7 @@ fn parameters(args: &Args, tr: &Translations) -> Result<(), Failure> {
         )
         .map_err(io)?;
     }
+    out.flush().map_err(io)?;
     eprintln!("{}", tr.tr("cli-parameters-note"));
     Ok(())
 }
@@ -1212,14 +1214,17 @@ struct Atomic {
 impl Atomic {
     fn create(path: &str) -> Result<Box<dyn Write>, Failure> {
         let target = std::path::PathBuf::from(path);
-        // A device or a pipe (`/dev/null`) is written to directly: there is nothing to replace.
-        if std::fs::metadata(&target).is_ok_and(|m| !m.is_file()) {
+        // Only a file, or a name where nothing is, is replaced. A device or a pipe (`/dev/null`, and Windows' `NUL`,
+        // whose metadata is an error) is written to directly: there is nothing to replace.
+        let replaced = match std::fs::metadata(&target) {
+            Ok(m) => m.is_file(),
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        };
+        if !replaced {
             return Ok(Box::new(std::io::BufWriter::new(std::fs::File::create(&target).map_err(io)?)));
         }
-        let mut name = target.file_name().unwrap_or_default().to_os_string();
-        name.push(format!(".{}.tmp", std::process::id()));
-        let temp = target.with_file_name(name);
-        let file = std::fs::File::create(&temp).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))?;
+        let (temp, file) =
+            sim_core::files::create_beside(&target).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))?;
         Ok(Box::new(Atomic { writer: Some(std::io::BufWriter::new(file)), temp, target }))
     }
 }
@@ -1232,11 +1237,17 @@ impl Write for Atomic {
         }
     }
     fn flush(&mut self) -> std::io::Result<()> {
-        if let Some(writer) = self.writer.take() {
-            writer.into_inner().map_err(|e| e.into_error())?.sync_all()?;
-            std::fs::rename(&self.temp, &self.target)?;
+        let Some(writer) = self.writer.take() else { return Ok(()) };
+        let done = writer
+            .into_inner()
+            .map_err(|e| e.into_error())
+            .and_then(|file| file.sync_all())
+            .and_then(|()| std::fs::rename(&self.temp, &self.target));
+        // The temporary file is not left behind when it could not be moved into place.
+        if done.is_err() {
+            let _ = std::fs::remove_file(&self.temp);
         }
-        Ok(())
+        done
     }
 }
 
@@ -2196,7 +2207,10 @@ fn check_range(from: f64, to: f64, count: usize, ascending: bool) -> Result<(), 
 fn frequencies(args: &Args, from: f64, to: f64, count: usize) -> Result<Vec<f64>, Failure> {
     let (from, to) = (number(args, "--from", from)?, number(args, "--to", to)?);
     let count = args.whole("--count", count, 1, MOST)?;
-    check_range(from, to, count, false)?;
+    // A frequency at or below 0 is refused by the sweep itself, with the frequency named.
+    if from > 0.0 && to > 0.0 {
+        check_range(from, to, count, false)?;
+    }
     Ok(log_spaced(from, to, count))
 }
 
@@ -2492,7 +2506,7 @@ fn workspace(args: &Args) -> Result<(), Failure> {
 fn run(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let mut sim = start(args, tr)?;
     let seconds = args.number("--time")?.unwrap_or(2.0);
-    let every = args.number("--every")?.unwrap_or(16.0).max(1.0) as u64;
+    let every = args.whole("--every", 16, 1, MOST)? as u64;
     let disable_at = args.number("--disable-at")?.map(|seconds| (seconds / sim.dt).round() as u64);
     let stop_at = args.number("--stop-at")?.map(|seconds| (seconds / sim.dt).round() as u64);
     let category = stop_category(args, "--stop-category")?;
