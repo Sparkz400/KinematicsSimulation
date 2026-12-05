@@ -2085,7 +2085,7 @@ Schreibt jedes Signal als CSV, eine Spalte je Signal mit der Einheit in der Kopf
 | `--trajectory FILE`, `--path FILE [--time-optimal]` | Siehe [Eine Bahn fahren](#eine-bahn-fahren-und-den-bahnfehler-ablesen) |
 | keine davon | Die Maschine steht in ihrer Startpose |
 | `--time SECONDS` | Simulierte Zeit. Standard 2 |
-| `--every STEPS` | Jeden N-ten Basisschritt schreiben. Standard 16, das ist eine Zeile je Millisekunde |
+| `--every STEPS` | Jeden N-ten Basisschritt schreiben (eine ganze Zahl ab 1). Standard 16, das ist eine Zeile je Millisekunde |
 | `--disable-at SECONDS` | Die Antriebe zu diesem Zeitpunkt sperren |
 | `--stop-at SECONDS [--stop-category 0\|1\|2]` | Die Maschine zu diesem Zeitpunkt in dieser Stoppkategorie anhalten (ohne Angabe 0; siehe [Not-Halt](#wie-weit-fährt-sie-nach-einem-not-halt)) |
 
