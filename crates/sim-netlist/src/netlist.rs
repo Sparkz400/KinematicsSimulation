@@ -2079,13 +2079,18 @@ mod tests {
     fn a_scissor_file_refuses_a_gantry_and_a_tcp() {
         let extra = |node: &str| shipped("scissor-lift.toml", |t| format!("{t}\n{node}\n"));
         assert!(extra("").is_ok());
-        let tcp = extra("[[machine.tcp]]\nid = \"t\"\naxes = [\"z\", \"z\", \"z\"]");
-        assert!(tcp.is_err_and(|e| format!("{e:?}").contains("machine.tcp[t]")));
-        let gantry = extra(
+        // Refused by the scissor's own rule, not by some other check that names the node.
+        let refused = |node: &str, at: &str| {
+            let Err(err) = extra(node) else { panic!("{at} is accepted") };
+            let err = format!("{err:?}");
+            assert!(err.contains(at) && err.contains("a file with a scissor lift has"), "{err}");
+        };
+        refused("[[machine.tcp]]\nid = \"t\"\naxes = [\"z\", \"z\", \"z\"]\ntool_m = [0, 0, 0]", "machine.tcp[t]");
+        refused(
             "[[machine.gantry]]\nid = \"g\"\naxis = \"z\"\nacross = \"z\"\nwidth_m = 1.0\ninertia_kgm2 = 1.0\n\
              stiffness_nm_rad = 1.0\ndamping_nm_s_rad = 1.0\ndrives = {}",
+            "machine.gantry[g]",
         );
-        assert!(gantry.is_err_and(|e| format!("{e:?}").contains("machine.gantry[g]")));
     }
 
     /// An axis listed twice in a body's `axes`, a body twice in a guide's `carries`, is refused with the key.
