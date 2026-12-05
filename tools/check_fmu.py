@@ -27,6 +27,20 @@ from fmpy.validation import validate_fmu
 
 REL_TOL = 1e-8  # the CLI's 9 printed digits; the hand check found 5e-10
 
+
+def rel_err(f, c):
+    """The largest deviation of f from c over the peak of c; infinite if either holds a NaN or infinity (a NaN is
+    neither above nor below a tolerance, and max() and np.max() with one go on silently)."""
+    f, c = np.asarray(f, dtype=float), np.asarray(c, dtype=float)
+    if not (np.all(np.isfinite(f)) and np.all(np.isfinite(c))):
+        return float("inf")
+    return float(np.max(np.abs(f - c)) / max(np.max(np.abs(c)), 1e-12))
+
+
+def within(rel):
+    """Written so that a NaN is out of tolerance: `rel > REL_TOL` is False for it."""
+    return bool(rel <= REL_TOL)
+
 ap = argparse.ArgumentParser()
 ap.add_argument("cli"); ap.add_argument("fmu"); ap.add_argument("machine")
 ap.add_argument("--config"); ap.add_argument("--stop", type=float, default=1.0)
@@ -66,10 +80,9 @@ for name in outputs:
     if name not in cols:
         print(f"output {name} not in sim-cli run"); failed = True; continue
     f, c = fmu[name].astype(float), cli[cols[name]][rows]
-    scale = max(np.max(np.abs(c)), 1e-12)
-    rel = np.max(np.abs(f - c)) / scale
+    rel = rel_err(f, c)
     worst = max(worst, (rel, name))
-    if rel > REL_TOL:
+    if not within(rel):
         print(f"{name}: FMU differs from sim-cli by {rel:.2e} of its peak"); failed = True
 
 # 3. FMU state and derivatives, called the way an importing tool calls them.
@@ -197,11 +210,11 @@ else:
     move_worst = 0.0
     for i, name in enumerate(outputs):
         f, c = np.array([r[i] for r in rows]), moved[mcols[name]][mrows]
-        move_worst = max(move_worst, np.max(np.abs(f - c)) / max(np.max(np.abs(c)), 1e-12))
+        move_worst = max(move_worst, rel_err(f, c))
     print(f"move input: worst {move_worst:.1e} against sim-cli run --move; log categories: "
           f"{'one logEvents message' if one_event else f'UNEXPECTED {messages}'}, "
           f"{'none with logging off' if quiet else 'MESSAGES WITH LOGGING OFF'}")
-    failed |= move_worst > REL_TOL or not one_event or not quiet
+    failed |= not within(move_worst) or not one_event or not quiet
 
 # 5. The same target as a path file through command.path_file and command.run_path, with the parameter time_optimal:
 #    the outputs of `sim-cli run --path FILE --time-optimal`.
@@ -233,10 +246,9 @@ if moved is not None:
         s.terminate(); s.freeInstance()
     pcols = {n.split("[")[0]: n for n in planned.dtype.names}
     prows = np.searchsorted(planned[pcols["time"]], times - 1e-9)
-    path_worst = max(np.max(np.abs(np.array([r[i] for r in rows]) - planned[pcols[name]][prows]))
-                     / max(np.max(np.abs(planned[pcols[name]][prows])), 1e-12) for i, name in enumerate(outputs))
+    path_worst = max(rel_err([r[i] for r in rows], planned[pcols[name]][prows]) for i, name in enumerate(outputs))
     print(f"time-optimal path input: worst {path_worst:.1e} against sim-cli run --path --time-optimal")
-    failed |= path_worst > REL_TOL
+    failed |= not within(path_worst)
 shutil.rmtree(unzipped, ignore_errors=True)
 
 print(f"{a.machine} {a.config or ''} (FMI {md.fmiVersion}): {len(problems)} validator problems, {len(outputs)} outputs, "
