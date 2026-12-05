@@ -252,7 +252,7 @@ the file. The order of the motors in the file is the order of the motor signals 
 | `pulley` | `gearbox` | required | the gearbox whose output turns it; one pulley, screw, rack or rotary per gearbox |
 | | `radius_m` | required | pitch radius, m |
 | | `inertia_kgm2` | required | inertia without the belt, kg m² |
-| `section` | `length_m` | required | geometric length with every axis at 0, m |
+| `section` | `length_m` | required | geometric length with every axis at 0, m; it has to stay above 0 over every axis's whole stroke (refused otherwise, naming the key) |
 | | `axes` | required | per axis id: how much longer the section gets per metre of that axis |
 | | `pulleys` | required | per pulley id: `+1` where its forward turn feeds belt in, `-1` where it takes belt out |
 | | `key` | | translation key of its name; default `belt-section-<id>`; signals `belt.<id>.*` |

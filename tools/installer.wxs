@@ -4,7 +4,10 @@
   <!-- The UpgradeCode never changes: a newer version replaces an older one. -->
   <Package Name="Kinematics Simulation" Manufacturer="Kinematics Simulation" Version="$(Version)"
            UpgradeCode="6B0F2D7E-3C51-4F7A-9E0B-8D4A2C1F5E63" Scope="perMachine">
-    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <!-- AllowSameVersionUpgrades: a release candidate (1.0.0-rc.2) and the final release (1.0.0) have the same MSI
+         version, which the installer must treat as an upgrade, not install beside it. -->
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed."
+                  AllowSameVersionUpgrades="yes" />
     <MediaTemplate EmbedCab="yes" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
