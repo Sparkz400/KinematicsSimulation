@@ -280,7 +280,8 @@ pub(crate) fn rows(text: &'static str) -> Vec<Row> {
 }
 
 fn number(row: &Row, column: &str) -> Option<f64> {
-    row.get(column)?.parse().ok()
+    // "nan" and "inf" parse as numbers, and a catalogue cell of either is no value: the part has none there.
+    row.get(column)?.parse().ok().filter(|v: &f64| v.is_finite())
 }
 
 /// `what` is "motor", "gearbox", "drive", "belt" or "axis": the kind of part, which the message names in the user's language.
@@ -1136,18 +1137,10 @@ pub fn condition_without_drive(cfg: &Config) -> Option<&'static str> {
 }
 
 /// Linear interpolation through `points` (x, y), the value of the first or last point beyond them; 1 for no points.
-fn interpolate(mut points: Vec<(f64, f64)>, x: f64) -> f64 {
-    points.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let (Some(first), Some(last)) = (points.first().copied(), points.last().copied()) else { return 1.0 };
-    if x <= first.0 {
-        return first.1;
-    }
-    for pair in points.windows(2) {
-        if x <= pair[1].0 {
-            return pair[0].1 + (pair[1].1 - pair[0].1) * (x - pair[0].0) / (pair[1].0 - pair[0].0);
-        }
-    }
-    last.1
+fn interpolate(points: Vec<(f64, f64)>, x: f64) -> f64 {
+    let mut points: Vec<[f64; 2]> = points.into_iter().map(|(x, y)| [x, y]).collect();
+    points.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    crate::drive::interpolate_clamped(&points, x).unwrap_or(1.0)
 }
 
 /// The y of the first of `points` (x, y) whose x is at least `x`, the last point's beyond them; 1 for no points.
@@ -2059,7 +2052,8 @@ impl Candidate {
     pub fn tightest(&self) -> Option<(&'static str, f64)> {
         let (load, verdicts) = self.result.as_ref()?;
         if load.tripped {
-            return Some(("dc-link-overvoltage", f64::INFINITY));
+            let monitored = verdicts.iter().any(|v| v.check == "drive-trip");
+            return Some((if monitored { "drive-trip" } else { "dc-link-overvoltage" }, f64::INFINITY));
         }
         // A resistor of the axis, or one for all (an S120 line-up's Braking Module, judged once without a motor).
         let resistor = |v: &Verdict| {
@@ -2082,7 +2076,9 @@ impl Candidate {
                 self.motor.is_empty()
                     || v.motor.map_or(!v.ok, |k| load.motors.get(k).is_some_and(|m| m.id == self.motor))
             })
-            .map(|v| (v.check, crate::analysis::utilisation(v)))
+            // A utilisation that is no number is infinitely far over, as `Criterion::of` takes it: NaN would otherwise rank
+            // by its sign bit, as the nearest to passing or the furthest beyond.
+            .map(|v| (v.check, Some(crate::analysis::utilisation(v)).filter(|u| !u.is_nan()).unwrap_or(f64::INFINITY)))
             .max_by(|a, b| a.1.total_cmp(&b.1))
     }
 }
@@ -2602,19 +2598,18 @@ fn run_jobs(
 /// The order of a search: passing first, by cost, then mass, then motor and gearbox (so that equal weights come
 /// out the same every run); the rest by how far beyond their tightest check they are.
 pub fn rank(found: &mut [Candidate]) {
-    let key = |c: &Candidate| {
-        (!c.passes(), if c.passes() { c.cost } else { c.tightest().map_or(f64::INFINITY, |t| t.1) }, c.mass)
-    };
-    found.sort_by(|a, b| {
-        let (ka, kb) = (key(a), key(b));
-        ka.0.cmp(&kb.0)
-            .then(ka.1.total_cmp(&kb.1))
-            .then(ka.2.total_cmp(&kb.2))
-            .then(a.axis.cmp(&b.axis))
-            .then(a.article.cmp(b.article))
-            .then(a.gearbox.cmp(&b.gearbox))
-            .then(a.drive.cmp(b.drive))
+    // The keys are worked out once per candidate: `passes` and `tightest` go over the verdicts.
+    found.sort_by_cached_key(|c| {
+        let passes = c.passes();
+        let by = if passes { c.cost } else { c.tightest().map_or(f64::INFINITY, |t| t.1) };
+        (!passes, total_order(by), total_order(c.mass), c.axis.clone(), c.article, c.gearbox.clone(), c.drive)
     });
+}
+
+/// `f64::total_cmp`'s order as an integer, for a sort key (`sort_by_cached_key`) that has to be `Ord`.
+pub(crate) fn total_order(x: f64) -> i64 {
+    let bits = x.to_bits() as i64;
+    bits ^ (((bits >> 63) as u64) >> 1) as i64
 }
 
 /// The user's prices by part number (`--prices`): a CSV `part_number,price` with the header, `#` notes and blank lines
@@ -3017,6 +3012,14 @@ pub fn with_motor_part(
 mod tests {
     use super::*;
 
+    /// "nan" and "inf" parse as f64 and are no catalogue value: `number` gives none for them, and the number for "2.5".
+    #[test]
+    fn a_catalogue_number_is_finite() {
+        let row: Row =
+            Box::leak(Box::new(HashMap::from([("a", "2.5"), ("b", "nan"), ("c", "inf"), ("d", "-Infinity")])));
+        assert_eq!(["a", "b", "c", "d", "e"].map(|c| number(&row, c)), [Some(2.5), None, None, None, None]);
+    }
+
     #[test]
     fn the_compiled_in_tables_pass_the_check_of_a_catalogue_directory() {
         // Shows the check accepts what the code was written against, and finds a short row and a missing column.
@@ -3031,6 +3034,51 @@ mod tests {
         assert!(check_table(name, &blank, text).is_ok());
         let renamed = text.replacen("part_number", "part_no", 1);
         assert!(check_table(name, &renamed, text).is_err());
+    }
+
+    /// A candidate whose verdict is NaN ranks after an honest failure (2 times over), not by NaN's sign bit before it.
+    #[test]
+    fn a_nan_verdict_ranks_after_an_honest_failure() {
+        let failing = |article, value| Candidate {
+            article,
+            result: Some((
+                CycleLoad::default(),
+                vec![Verdict { check: "motor-peak", motor: None, value, limit: 1.0, ok: false }],
+            )),
+            ..Candidate::default()
+        };
+        for nan in [f64::NAN, -f64::NAN] {
+            let mut found = vec![failing("nan", nan), failing("honest", 2.0)];
+            rank(&mut found);
+            assert_eq!(found.iter().map(|c| c.article).collect::<Vec<_>>(), ["honest", "nan"]);
+            assert_eq!(found[1].tightest(), Some(("motor-peak", f64::INFINITY)));
+        }
+    }
+
+    /// `total_order` sorts as `f64::total_cmp` does: negative NaN, -inf, negatives, -0, +0, positives, +inf, NaN.
+    #[test]
+    fn total_order_sorts_as_total_cmp() {
+        let mut by_cmp = [
+            f64::NAN,
+            1.0,
+            -0.0,
+            f64::INFINITY,
+            -2.5,
+            0.0,
+            -f64::NAN,
+            f64::NEG_INFINITY,
+            -1e-300,
+            1e-300,
+            f64::MIN_POSITIVE / 2.0,
+            -f64::MAX,
+        ];
+        let mut by_key = by_cmp;
+        by_cmp.sort_by(f64::total_cmp);
+        by_key.sort_by_key(|x| total_order(*x));
+        assert_eq!(by_cmp.map(f64::to_bits), by_key.map(f64::to_bits));
+        for w in by_cmp.windows(2) {
+            assert!(total_order(w[0]) < total_order(w[1]), "{} {}", w[0], w[1]);
+        }
     }
 
     #[test]

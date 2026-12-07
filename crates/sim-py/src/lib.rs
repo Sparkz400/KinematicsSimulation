@@ -880,6 +880,15 @@ struct Rows<const N: usize> {
     units: Vec<String>,
 }
 
+impl Rows<3> {
+    /// The rows of a fit's table (`identify`'s `rows`): NaN as the config where a row has none.
+    fn push_fit(&mut self, fit: Vec<sim_components::identify::FitRow>) {
+        for r in fit {
+            self.push_unit(r.quantity, &r.of, [r.config.unwrap_or(f64::NAN), r.fitted, r.error], r.units);
+        }
+    }
+}
+
 impl<const N: usize> Rows<N> {
     fn new() -> Self {
         Self { quantity: Vec::new(), of: Vec::new(), numbers: Vec::new(), units: Vec::new() }
@@ -951,17 +960,7 @@ fn fit(
                 if !per_axis_fit(machine.as_ref()) {
                     match fit_joints(entry, &cfg, measured).map_err(traced)? {
                         Some(fit) => {
-                            for v in &fit.values {
-                                rows.push(v.quantity, &v.of, [v.config, v.fitted, v.error]);
-                            }
-                            for (j, (time, error)) in fit.payload_steps.iter().enumerate() {
-                                let of = if fit.payload_steps.len() == 1 {
-                                    "payload".to_string()
-                                } else {
-                                    format!("payload {}", j + 1)
-                                };
-                                rows.push("payload_step_s", &of, [f64::NAN, *time, *error]);
-                            }
+                            rows.push_fit(fit.rows());
                             advice.extend(fit.advice().iter().map(|(key, detail)| tr.tr_arg(key, detail).to_string()));
                         }
                         None => advice.push(tr.tr("fit-joints-skipped").to_string()),
@@ -972,15 +971,7 @@ fn fit(
                             advice.push(tr.tr_arg("fit-axis-skipped", axis.id).to_string());
                             continue;
                         };
-                        let names =
-                            ["moved_mass_kg", "viscous_friction_n_s_m", "coulomb_friction_n", "constant_force_n"];
-                        for (q, name) in names.iter().enumerate() {
-                            rows.push_unit(name, axis.id, [fit.config[q], fit.fitted[q], fit.error[q]], fit.units[q]);
-                        }
-                        // The friction beyond its sliding level, where the trace tells it, as the command line.
-                        for d in &fit.details {
-                            rows.push(d.quantity, axis.id, [d.config, d.fitted, d.error]);
-                        }
+                        rows.push_fit(fit.rows(axis.id));
                         advice
                             .extend(fit.advice(axis.id).iter().map(|(key, detail)| tr.tr_arg(key, detail).to_string()));
                     }
@@ -1688,6 +1679,7 @@ struct PySim {
     cycle: f64,
     ids: Vec<String>,
     sample: Vec<f64>,
+    max_points: usize,
 }
 
 impl PySim {
@@ -1720,15 +1712,20 @@ impl PySim {
 
 #[pymethods]
 impl PySim {
-    /// The machine of `config` at rest at its start pose, drives enabled, every motor in position mode.
+    /// The machine of `config` at rest at its start pose, drives enabled, every motor in position mode. The operating
+    /// points `analyze(points=True)` gives (and the path-error rows) are kept to at most `max_points` per motor,
+    /// thinned evenly over the run (at least 2), so a run of any length needs bounded memory; every verdict and column
+    /// is counted from every sample all the same.
     #[new]
-    fn new(config: &PyConfig) -> PyResult<Self> {
+    #[pyo3(signature = (config, *, max_points=100_000))]
+    fn new(config: &PyConfig, max_points: usize) -> PyResult<Self> {
         let (entry, cfg) = (config.entry, config.cfg.clone());
         let sim = Sim::new(entry, &cfg).map_err(|e| config_error(entry, e))?;
         let cycle = cfg.positive("profile.setpoint_interval_s").map_err(|e| config_error(entry, e))?;
-        let tally = sim_components::analysis::Tally::new(&sim, false);
+        let mut tally = sim_components::analysis::Tally::new(&sim, false);
+        tally.limit_plots(max_points, &cfg);
         let ids = sim.signal_infos().into_iter().map(|s| s.id).collect();
-        Ok(Self { entry, cfg, sim, tally, cycle, ids, sample: Vec::new() })
+        Ok(Self { entry, cfg, sim, tally, cycle, ids, sample: Vec::new(), max_points })
     }
 
     /// Runs one controller cycle, or `time` seconds (whole base steps), and returns every signal at its end as
@@ -1833,6 +1830,7 @@ impl PySim {
     fn reset(&mut self) -> PyResult<()> {
         self.sim = Sim::new(self.entry, &self.cfg).map_err(|e| config_error(self.entry, e))?;
         self.tally = sim_components::analysis::Tally::new(&self.sim, false);
+        self.tally.limit_plots(self.max_points, &self.cfg);
         Ok(())
     }
 

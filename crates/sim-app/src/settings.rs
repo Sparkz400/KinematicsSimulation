@@ -111,7 +111,7 @@ pub fn save(path: &Path, settings: &Settings) -> Result<(), Message> {
         .parent()
         .filter(|folder| !folder.as_os_str().is_empty())
         .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(path, settings.to_text()));
+        .and_then(|()| sim_core::files::write_atomic(path, settings.to_text()));
     written.map_err(|e| ("ui-settings-unsaved", format!("{}: {e}", path.display())))
 }
 

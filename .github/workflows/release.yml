@@ -36,6 +36,8 @@ jobs:
     continue-on-error: ${{ matrix.optional || false }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       # Third-party actions pinned to a commit: their output ends up in the release.
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master as of 2026-11-13
         with:
@@ -70,26 +72,21 @@ jobs:
             target/release/${{ matrix.fmi }}
             target/release/sim-cli
 
+  # Builds the FMUs from the packaged binaries. Nothing from PyPI here and no write permission; the FMUs are attested
+  # in the `release` job.
   fmu:
     needs: package
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      # The attestations: an OIDC token for the Sigstore certificate, and the right to store them.
-      id-token: write
-      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: artifacts
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: "3.12"
 
-      - name: FMUs with both binaries, checked with fmpy
+      - name: FMUs with both binaries
         run: |
-          pip install fmpy==0.3.32 numpy
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
           cli=artifacts/package-Linux/target/release/sim-cli
           chmod +x $cli
@@ -101,20 +98,65 @@ jobs:
           $cli fmu t-gantry $both --out fmu/t-gantry-$version.fmu
           $cli fmu single-axis $both --out fmu/single-axis-$version.fmu
           $cli fmu t-gantry --config crates/machine-t-gantry/exct-30.toml $both --out fmu/exct-30-$version.fmu
-          python tools/check_fmu.py $cli fmu/t-gantry-$version.fmu t-gantry
-          python tools/check_fmu.py $cli fmu/single-axis-$version.fmu single-axis
-          python tools/check_fmu.py $cli fmu/exct-30-$version.fmu t-gantry --config crates/machine-t-gantry/exct-30.toml
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: fmu
           path: fmu/*
 
+  # Runs the FMUs with fmpy, without write permission (it keeps nothing; `release` waits for it). fmpy and all it pulls
+  # in are pinned by hash: code run here could still upload an artifact that `release` copies and attests.
+  fmu-check:
+    needs: fmu
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: artifacts
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - name: Check the FMUs with fmpy
+        run: |
+          pip install --require-hashes --only-binary :all: -r tools/ci-requirements-fmpy.txt
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          cli=artifacts/package-Linux/target/release/sim-cli
+          chmod +x $cli
+          python tools/check_fmu.py $cli artifacts/fmu/t-gantry-$version.fmu t-gantry
+          python tools/check_fmu.py $cli artifacts/fmu/single-axis-$version.fmu single-axis
+          python tools/check_fmu.py $cli artifacts/fmu/exct-30-$version.fmu t-gantry --config crates/machine-t-gantry/exct-30.toml
+
+  # Hashes, attests and drafts what the jobs above built and checked; nothing from PyPI runs here.
+  release:
+    needs: [package, fmu, fmu-check]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # The attestations: an OIDC token for the Sigstore certificate, and the right to store them.
+      id-token: write
+      attestations: write
+    steps:
+      # The release is of the version in Cargo.toml: a tag that names another is a mistake, not a release.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Tag matches the version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          test "${GITHUB_REF_NAME}" = "v${version}" || { echo "tag ${GITHUB_REF_NAME} but Cargo.toml has ${version}"; exit 1; }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: artifacts
+
       # Every file of the release in one folder, with its checksums (`sha256sum -c SHA256SUMS` checks a download).
       - name: SHA256SUMS
         run: |
           mkdir release
-          cp artifacts/package-*/dist/* fmu/* release/
+          cp artifacts/package-*/dist/* artifacts/fmu/* release/
           (cd release && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
 
       # One provenance attestation per file named in SHA256SUMS: the zip, MSI, tarballs, .deb and FMUs.

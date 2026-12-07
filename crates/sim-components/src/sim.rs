@@ -3,7 +3,7 @@
 use crate::control::{Command, CommandError, Controller, LimitViolation, check_limits, in_range};
 use sim_core::{
     Config, ConfigError, LOSS_PREFIX, Machine, MachineEntry, Obstacle, Rk4, Scene, SignalInfo, TEMPERATURE_PREFIX,
-    ThermalPart, advance,
+    ThermalPart, advance_refined,
 };
 
 /// A part of the machine that warms with its loss power (`Machine::thermal_parts`, effects.part_heating): one thermal
@@ -280,6 +280,13 @@ pub struct PathRun {
     pub orientation_speed: f64,
 }
 
+/// Why `Sim::plan_run` refused a path: its text does not read, or the controller cannot plan it.
+#[derive(Debug)]
+pub enum PathRunError {
+    Read(crate::program::ProgramError),
+    Plan(CommandError),
+}
+
 /// The config with `[path]` set: the analysis of the cycle runs this path (file name and text, as `--path FILE` reads
 /// it) instead, timed within the axis limits or with `time_optimal` as fast as the motors allow. An optional table
 /// (`analysis::RATINGS_BEYOND_DEFAULT`): a config without it runs its cycle.
@@ -338,8 +345,11 @@ fn timing(cfg: &Config) -> Result<(f64, u32), ConfigError> {
 /// it does not have is refused by name, so that a misspelt key cannot pass silently. `[bounds]` has its own
 /// check (`analysis::bounds`), and a rating that the default config leaves out may be there.
 pub fn load_config(entry: &MachineEntry, text: &str) -> Result<Config, ConfigError> {
-    let cfg = Config::parse(text)?;
-    cfg.check_keys(&schema(entry, &cfg)?, &crate::analysis::RATINGS_BEYOND_DEFAULT)?;
+    let mut cfg = Config::parse(text)?;
+    let schema = schema(entry, &cfg)?;
+    cfg.check_keys(&schema, &crate::analysis::RATINGS_BEYOND_DEFAULT)?;
+    // Whether a key is a count comes from its type in the machine's own config, not from how the file wrote the number.
+    cfg.floats_as_in(&schema);
     Ok(cfg)
 }
 
@@ -348,7 +358,8 @@ pub fn load_config(entry: &MachineEntry, text: &str) -> Result<Config, ConfigErr
 /// `analysis::RATINGS_BEYOND_DEFAULT`. A misspelt key is refused as by `set_text`.
 pub fn set_config_text(entry: &MachineEntry, cfg: &mut Config, assignment: &str) -> Result<(), ConfigError> {
     match cfg.set_text(assignment) {
-        Err(ConfigError::Missing(_)) => {
+        // `Unknown`: a key inside a table that is set as a whole, which the schema may still have.
+        Err(ConfigError::Missing(_) | ConfigError::Unknown(_)) => {
             cfg.set_text_within(assignment, &schema(entry, cfg)?, &crate::analysis::RATINGS_BEYOND_DEFAULT)
         }
         done => done,
@@ -358,7 +369,7 @@ pub fn set_config_text(entry: &MachineEntry, cfg: &mut Config, assignment: &str)
 /// `set_config_text` for `Config::set`.
 pub fn set_config(entry: &MachineEntry, cfg: &mut Config, path: &str, value: toml::Value) -> Result<(), ConfigError> {
     match cfg.set(path, value.clone()) {
-        Err(ConfigError::Missing(_)) => {
+        Err(ConfigError::Missing(_) | ConfigError::Unknown(_)) => {
             cfg.set_within(path, value, &schema(entry, cfg)?, &crate::analysis::RATINGS_BEYOND_DEFAULT)
         }
         done => done,
@@ -589,7 +600,7 @@ impl Sim {
         if s.state.len() != self.state.len()
             || s.memory.len() != self.machine.memory().len()
             || s.torque.len() != self.torque.len()
-            || s.control.drives.len() != self.control.drives.len()
+            || !self.control.same_shape(&s.control)
             || s.heated.len() != self.heated.len()
             || s.obstacles.len() != self.obstacles.len()
         {
@@ -634,18 +645,24 @@ impl Sim {
     /// The config's `[path]` (`with_path`) planned from where the machine stands, as `sim-cli run --path` plans a file:
     /// one run at the axes' limits as a path, a program with feeds run by run (`plan_program`). `None` without one.
     pub fn plan_configured_path(&self) -> Option<Result<Vec<(f64, Vec<f64>)>, CommandError>> {
-        let run = self.path.as_ref()?;
+        Some(self.plan_run(self.path.as_ref()?).map_err(|e| match e {
+            PathRunError::Read(e) => CommandError { key: e.key },
+            PathRunError::Plan(e) => e,
+        }))
+    }
+
+    /// `run` planned from where the machine stands (see `plan_configured_path`); a text that does not read is refused
+    /// with the reader's error, which has the line.
+    pub fn plan_run(&self, run: &PathRun) -> Result<Vec<(f64, Vec<f64>)>, PathRunError> {
         let start = self.control.planned_pos();
         let runs =
-            match crate::program::read_with(&run.file, &run.program, self.machine.axes(), start, run.orientation_speed)
-            {
-                Ok(runs) => runs,
-                Err(e) => return Some(Err(CommandError { key: e.key })),
-            };
-        Some(match crate::program::as_path(&runs) {
+            crate::program::read_with(&run.file, &run.program, self.machine.axes(), start, run.orientation_speed)
+                .map_err(PathRunError::Read)?;
+        match crate::program::as_path(&runs) {
             Some(pieces) => self.plan_path(pieces, run.time_optimal),
             None => self.plan_program(&runs, run.time_optimal),
-        })
+        }
+        .map_err(PathRunError::Plan)
     }
 
     /// The timing for a path from where the machine stands, to run with `Command::Trajectory`.
@@ -760,9 +777,12 @@ impl Sim {
             vel.iter().map(|v| v * v).sum::<f64>().sqrt()
         });
         self.pushes();
-        self.cuts = (self.machine.substeps_wanted(&self.state, &self.torque, self.dt, self.substeps))
-            .clamp(1, sim_core::MOST_CUTS);
-        self.refined_steps += u64::from(self.cuts > 1);
+        // The plain advance of a disabled machine cuts its own steps (`advance_refined`); the others need the cuts first.
+        let plain = !self.control.enabled() && self.pushes.is_empty();
+        if !plain {
+            self.cuts = (self.machine.substeps_wanted(&self.state, &self.torque, self.dt, self.substeps))
+                .clamp(1, sim_core::MOST_CUTS);
+        }
         if self.control.enabled() {
             self.advance_with_windings();
         } else {
@@ -773,9 +793,15 @@ impl Sim {
                 self.machine.motor_state(&self.state, angle, speed);
                 angle.clone()
             });
-            if self.pushes.is_empty() {
-                let substeps = self.substeps * self.cuts;
-                advance(self.machine.as_ref(), &mut self.rk, &mut self.state, &self.torque, self.dt, substeps);
+            if plain {
+                self.cuts = advance_refined(
+                    self.machine.as_ref(),
+                    &mut self.rk,
+                    &mut self.state,
+                    &self.torque,
+                    self.dt,
+                    self.substeps,
+                );
             } else {
                 self.advance_pushed();
             }
@@ -790,6 +816,7 @@ impl Sim {
                 }
             }
         }
+        self.refined_steps += u64::from(self.cuts > 1);
         self.machine.after_step(&mut self.state, self.dt);
         let taken = self.pushed();
         if !self.obstacles.is_empty() {

@@ -630,7 +630,7 @@ const SENSITIVITY_KEYS: [&str; 6] = [
 ];
 const OPTIMISED_KEYS: [&str; 3] = ["ui-analysis-setting", "ui-analysis-before", "ui-analysis-after"];
 /// Every check a cycle can be judged by (`verdicts`); each has a label "check-<name>".
-const CHECKS: [&str; 56] = [
+const CHECKS: [&str; 57] = [
     "motor-peak",
     "motor-thermal",
     "stepper-synchronism",
@@ -652,6 +652,7 @@ const CHECKS: [&str; 56] = [
     "gearbox-radial-load",
     "guide-load",
     "dc-link-overvoltage",
+    "drive-trip",
     "gearbox-thermal",
     "guide-thermal",
     "line-module-continuous",
@@ -991,6 +992,8 @@ fn without_parts(config: &Config) -> Config {
 /// The config as a file: `text`, the file it was read from, with every value the config has changed written
 /// in place, so that its comments and layout stay. Where that does not give the config back (an array was
 /// changed), the config is written plainly, without comments.
+/// `sim-wasm` has a copy of this (`edited`): the layers below the front ends may not use `toml_edit`
+/// (crates/sim-machines/tests/architecture.rs), and a front end cannot use another; keep the two alike.
 fn saved_text(config: &Config, text: &str) -> Result<String, Message> {
     let plain = config.to_text().map_err(|e| (e.key(), e.detail().to_string()))?;
     let (Ok(doc), Ok(old)) = (toml_edit::Document::parse(text), Config::parse(text)) else { return Ok(plain) };
@@ -998,7 +1001,8 @@ fn saved_text(config: &Config, text: &str) -> Result<String, Message> {
     // has apart (`ratings.a`, `thermal.b`, `ratings.c` in `[bounds]`), and so change its order.
     let mut edits = Vec::new();
     for (path, value) in config.leaves() {
-        if old.get(&path).ok() == Some(&value) {
+        // A float the file wrote as `4` is 4.0 in the config (`Config::floats_as_in`): the file's text stays.
+        if old.get(&path).is_ok_and(|v| sim_core::config::same_numbers(v, &value)) {
             continue;
         }
         let new = match value {
@@ -1020,9 +1024,9 @@ fn saved_text(config: &Config, text: &str) -> Result<String, Message> {
     edits.sort_by_key(|(span, _)| std::cmp::Reverse(span.start));
     let mut kept = text.to_string();
     for (span, new) in edits {
-        kept.replace_range(span, &new);
+        kept.replace_range(span, new.trim());
     }
-    Ok(if Config::parse(&kept).as_ref() == Ok(config) { kept } else { plain })
+    Ok(if Config::parse(&kept).is_ok_and(|parsed| parsed.same_as(config)) { kept } else { plain })
 }
 
 fn texts(lang: &str, entry: &MachineEntry) -> Translations {
@@ -1260,7 +1264,14 @@ impl Model {
                     )
                 })
                 .and_then(|entry| {
-                    Self::with_config(entry, self.lang, entry.config(), entry.default_config.to_string())
+                    // Save writes over a TOML file's own text, comments and all: the entry's text is the file's with a
+                    // float key written whole as a float (`Config::floats_as_in`) and without comments then.
+                    let text = if json {
+                        entry.default_config.to_string()
+                    } else {
+                        std::fs::read_to_string(path).map_err(|e| ("ui-file-unreadable", format!("{path}: {e}")))?
+                    };
+                    Self::with_config(entry, self.lang, entry.config(), text)
                         .map_err(|e| (e.key(), e.detail().to_string()))
                 });
             return match opened {
@@ -1301,8 +1312,20 @@ impl Model {
 
     /// Writes the config as edited to a file: over the text it was read from, so that the comments and layout
     /// of that file stay, wherever only values have changed.
-    /// A file that holds a config of another machine is not overwritten.
+    /// A file that holds a config of another machine, or a machine file (a `[machine]` table), is not overwritten.
     pub fn save_config(&mut self, path: &str) {
+        // A machine file is written back by the config that was opened from it (its own `[machine]` table), by no other.
+        let machine_of = |text: &str| Config::parse(text).ok().and_then(|c| c.get("machine").ok().cloned());
+        // A JSON machine file is read as the TOML it stands for; Save writes TOML, which is no JSON file.
+        let json = path.to_ascii_lowercase().ends_with(".json");
+        let target = std::fs::read_to_string(path)
+            .ok()
+            .map(|old| if json { sim_machines::json_to_toml(&old).unwrap_or_default() } else { old })
+            .and_then(|old| machine_of(&old))
+            .filter(|m| m.is_table());
+        if target.is_some() && (json || target != machine_of(&self.config_text)) {
+            return self.say(("ui-config-machine-file", path.into()));
+        }
         let other_machine = std::fs::read_to_string(path)
             .ok()
             .filter(|old| sim_components::load_config(self.entry, old).is_err())
@@ -1314,7 +1337,8 @@ impl Model {
             return self.say(("ui-config-other-machine", format!("{path}: {name}")));
         }
         let written = saved_text(&self.config, &self.config_text).and_then(|text| {
-            std::fs::write(path, &text).map_err(|e| ("ui-config-save-failed", format!("{path}: {e}")))?;
+            sim_core::files::write_atomic(std::path::Path::new(path), &text)
+                .map_err(|e| ("ui-config-save-failed", format!("{path}: {e}")))?;
             Ok(text)
         });
         match written {
@@ -1741,13 +1765,15 @@ impl Model {
         self.write_in_background(move || {
             use std::io::Write;
             let write = || -> std::io::Result<()> {
-                let mut file = std::io::BufWriter::new(std::fs::File::create(&path)?);
-                writeln!(file, "{}", header.join(","))?;
-                for row in rows.chunks(width) {
-                    let cells: Vec<String> = row.iter().map(|v| format!("{v:.9e}")).collect();
-                    writeln!(file, "{}", cells.join(","))?;
-                }
-                file.flush()
+                sim_core::files::write_atomic_with(&path, |file| {
+                    let mut file = std::io::BufWriter::new(file);
+                    writeln!(file, "{}", header.join(","))?;
+                    for row in rows.chunks(width) {
+                        let cells: Vec<String> = row.iter().map(|v| format!("{v:.9e}")).collect();
+                        writeln!(file, "{}", cells.join(","))?;
+                    }
+                    file.flush()
+                })
             };
             match write() {
                 Ok(()) => Ok(("ui-exported", path.display().to_string())),
@@ -2007,7 +2033,8 @@ impl Model {
                     .map_err(|e| (e.key(), e.detail().to_string()))?;
                 let bytes =
                     if path.to_lowercase().ends_with(".pdf") { report.pdf() } else { report.html(lang).into_bytes() };
-                std::fs::write(&path, bytes).map_err(|e| ("ui-report-failed", format!("{path}: {e}")))?;
+                sim_core::files::write_atomic(std::path::Path::new(&path), bytes)
+                    .map_err(|e| ("ui-report-failed", format!("{path}: {e}")))?;
                 Ok(("ui-report-written", path.clone()))
             };
             write()
@@ -2757,7 +2784,7 @@ impl Model {
         let Some(fit) = &self.trace_fit else { return };
         let ids: Vec<&str> = self.session.motors.iter().map(|m| m.id).collect();
         let (text, path) = (overlay_csv(&ids, &fit.measured, &fit.simulated), path.to_path_buf());
-        self.write_in_background(move || match std::fs::write(&path, text) {
+        self.write_in_background(move || match sim_core::files::write_atomic(&path, text) {
             Ok(()) => Ok(("ui-overlay-exported", path.display().to_string())),
             Err(e) => Err(("ui-export-failed", format!("{}: {e}", path.display()))),
         });
@@ -3756,6 +3783,44 @@ mod tests {
         assert_eq!(display_scale(0.05, "%"), (1.0, ""));
         assert_eq!(display_scale(0.05, "1/h"), (1.0, ""));
         assert_eq!(display_scale(0.05, "m"), (1e3, "m"));
+    }
+
+    /// A float the user wrote as `4` is 4.0 in the loaded config; saving leaves that text as it is, comments and all,
+    /// until the value changes, and then writes the new value in place.
+    #[test]
+    fn saving_keeps_a_whole_number_the_user_typed() {
+        // The machine file, not the crate: the app names no machine (tests/architecture.rs).
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../machines/single-axis.toml");
+        let entry = sim_machines::load_file(std::path::Path::new(file)).unwrap();
+        let text = entry.default_config.replacen("carriage_kg = 4.0", "carriage_kg = 4", 1);
+        assert_ne!(text, entry.default_config);
+        let mut config = sim_components::load_config(entry, &text).unwrap();
+        assert_eq!(saved_text(&config, &text).unwrap(), text);
+        config.set_text("mass.carriage_kg = 5.5").unwrap();
+        assert_eq!(saved_text(&config, &text).unwrap(), text.replacen("carriage_kg = 4", "carriage_kg = 5.5", 1));
+    }
+
+    /// A TOML machine file with a float written whole is saved over itself as the user wrote it, comments and all
+    /// (the entry's own config text has the float as 4.0 and no comments), and a changed value is written in place.
+    #[test]
+    fn saving_a_machine_file_keeps_its_text() {
+        let shipped = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../machines/single-axis.toml"));
+        let text = shipped.unwrap().replacen("carriage_kg = 4.0", "carriage_kg = 4", 1);
+        let file = std::env::temp_dir().join(format!("model-machine-file-{}.toml", std::process::id()));
+        std::fs::write(&file, &text).unwrap();
+        let path = file.display().to_string();
+        let mut model = Model::new(sim_machines::MACHINES[0], "en");
+        model.open_config(&path);
+        assert_eq!(model.file, path, "{:?}", model.messages);
+        assert!(model.config.get("mass.carriage_kg").unwrap().is_float());
+        model.save_config(&path);
+        let saved = std::fs::read_to_string(&file).unwrap();
+        model.config.set_text("mass.carriage_kg = 4.5").unwrap();
+        model.save_config(&path);
+        let changed = std::fs::read_to_string(&file).unwrap();
+        std::fs::remove_file(&file).ok();
+        assert!(saved == text, "the machine file lost its text on Save");
+        assert_eq!(changed, text.replacen("carriage_kg = 4", "carriage_kg = 4.5", 1));
     }
 
     /// A background job whose thread ended without an answer (it panicked) left no message: the analysis

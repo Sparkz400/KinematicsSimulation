@@ -76,7 +76,7 @@ pub const ERR_REFUSED: u16 = 6;
 pub const ERR_DRIVES_OFF: u16 = 7;
 /// The drives went off because the machine ran into an obstacle (effects.crash).
 pub const ERR_CRASH: u16 = 8;
-/// MC_GearIn, MC_CamIn: no axis of that id, the slave itself, a master that is a slave itself, or no virtual master
+/// MC_GearIn, MC_CamIn: no axis of that id, the slave itself, a master that is a slave itself, a slave that is a master itself, or no virtual master
 /// (the machine has no cam); or the master went into ErrorStop or Disabled while coupled.
 pub const ERR_MASTER: u16 = 9;
 /// MC_CamIn: the client's cam table cannot be read, or the machine has no cam of its own (CamTableID 1).
@@ -252,6 +252,12 @@ impl Axis {
     /// The axis's variables as (name, value, writable), always in the same order. `drives_on` says whether the
     /// controller's drives are on, `actual` is the simulated axis's position and velocity.
     pub fn variables(&self, drives_on: bool, actual: (f64, f64)) -> Vec<(String, Variant, bool)> {
+        self.variables_with(drives_on, actual, true)
+    }
+
+    /// `variables`; without `texts` the text inputs (the master's id, the cam table) are `Variant::Empty`, so that a
+    /// large table is not copied each tick.
+    pub fn variables_with(&self, drives_on: bool, actual: (f64, f64), texts: bool) -> Vec<(String, Variant, bool)> {
         let status = self.enable && drives_on;
         // Also with Enable off: the axis stays in ErrorStop until MC_Reset (PLCopen state diagram), and MC_Power says so.
         let error = self.error_id != 0;
@@ -268,7 +274,7 @@ impl Axis {
                 out.push((format!("{name}.{param}"), value.into(), true));
             }
             for ((_, text), value) in TEXTS.iter().zip(&self.texts).filter(|((fb, _), _)| *fb == k) {
-                out.push((format!("{name}.{text}"), value.as_str().into(), true));
+                out.push((format!("{name}.{text}"), if texts { value.as_str().into() } else { Variant::Empty }, true));
             }
             let done = match k {
                 GEAR_IN => "InGear",
@@ -631,7 +637,7 @@ impl Axis {
 }
 
 /// `Execute` of block `k` of axis `i` written (`Axis::execute`), with MC_GearIn's and MC_CamIn's master found among
-/// `axes` by its id: not the slave itself, and no slave of an axis itself (`ERR_MASTER` else); an empty id is the
+/// `axes` by its id: not the slave itself, and no slave of an axis itself, and the slave no master of an axis (`ERR_MASTER` else); an empty id is the
 /// machine's virtual cam master (MC_CamIn only).
 pub fn execute_in(axes: &mut [Axis], i: usize, k: usize, on: bool, setpoint: f64, busy: bool) {
     let name = match k {
@@ -647,7 +653,10 @@ pub fn execute_in(axes: &mut [Axis], i: usize, k: usize, on: bool, setpoint: f64
                 Err(ERR_MASTER)
             }
         }
-        Some(j) if j != i && axes[j].master().is_none() => Ok(Some((j, axes[j].pos))),
+        // The slave of a slave would follow its master one interval late, and a chain can close into a ring.
+        Some(j) if j != i && axes[j].master().is_none() && !axes.iter().any(|a| a.master() == Some(i)) => {
+            Ok(Some((j, axes[j].pos)))
+        }
         _ => Err(ERR_MASTER),
     };
     axes[i].execute_with(k, on, setpoint, busy, master);
@@ -928,6 +937,23 @@ mod tests {
         execute_in(axes, 0, MOVE_ABSOLUTE, true, 1.0, false);
         advance_all(axes, 0.01, &[1.0, 2.0]);
         assert_eq!(axes[0].vel, speed);
+    }
+
+    /// y follows x; x, now a master, may not follow z: its slave would lag z by an interval, and z following y would
+    /// close a ring. Refused with ERR_MASTER, y stays coupled.
+    #[test]
+    fn an_axis_that_is_a_master_cannot_be_coupled_as_a_slave() {
+        let info =
+            |id| AxisInfo { id, key: "", unit: "m", min: 0.0, max: 10.0, max_vel: 1.0, max_acc: 100.0, max_jerk: 1e4 };
+        let mut axes = vec![Axis::new(&info("x"), 1.0), Axis::new(&info("y"), 2.0), Axis::new(&info("z"), 3.0)];
+        axes.iter_mut().for_each(|a| a.power(true));
+        axes[1].set_text("GearIn.Master", "x".into());
+        execute_in(&mut axes, 1, GEAR_IN, true, 2.0, false);
+        assert_eq!(axes[1].master(), Some(0));
+        axes[0].set_text("GearIn.Master", "z".into());
+        execute_in(&mut axes, 0, GEAR_IN, true, 1.0, false);
+        assert_eq!((axes[0].fbs[GEAR_IN].error, axes[0].fbs[GEAR_IN].error_id), (true, ERR_MASTER));
+        assert_eq!((axes[0].master(), axes[1].master()), (None, Some(0)));
     }
 
     /// MC_GearIn at ratio 2 (RatioNumerator 2, RatioDenominator 1) to a master running at 0.1 m/s, Acceleration 1 m/s2:

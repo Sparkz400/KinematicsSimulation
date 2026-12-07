@@ -16,6 +16,7 @@ fmi-error-time = Der Kommunikationszeitpunkt ist nicht dort, wo die Simulation s
 fmi-refused = Befehl abgelehnt: { $arg }
 fmi-error-fmu-state = Dieser FMU-Zustand gehört nicht zu dieser FMU oder ist beschädigt: { $arg }
 fmi-error-count = Die Zahl der Werte ist nicht die Zahl der Wertreferenzen: { $arg }
+fmi-error-string = Ein Zeichenketten-Wert ist kein gültiges UTF-8, bei der Variablen mit dieser Wertreferenz: { $arg }
 fmi-error-null = Ein Zeiger auf Werte ist null, bei dieser Zahl von Werten: { $arg }
 fmi-cycle = Zyklus läuft (true startet den konfigurierten Zyklus, false hält ihn am Ende seines Segments an)
 fmi-target = Ziel einer Fahrt
