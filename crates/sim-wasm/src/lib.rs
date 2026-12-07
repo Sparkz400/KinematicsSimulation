@@ -764,29 +764,19 @@ fn fit(r: &Request) -> Result<String, String> {
                     advice.push(tr.tr_arg("fit-axis-skipped", axis.id));
                     continue;
                 };
-                let names = ["moved_mass_kg", "viscous_friction_n_s_m", "coulomb_friction_n", "constant_force_n"];
-                for (q, name) in names.iter().enumerate() {
-                    rows.push(row(name, axis.id, fit.config[q], fit.fitted[q], fit.error[q]));
-                    units.push(quote(fit.units[q]));
-                }
-                // As `sim-cli fit` writes them: the friction beyond its sliding level, a payload picked or dropped.
-                for d in &fit.details {
-                    rows.push(row(d.quantity, axis.id, d.config, d.fitted, d.error));
-                    units.push(quote(""));
-                }
-                for (time, time_error, change, error) in &fit.payload_steps {
-                    rows.push(row("payload_step_s", axis.id, f64::NAN, *time, *time_error));
-                    units.push(quote("s"));
-                    rows.push(row("payload_factor_change", axis.id, 0.0, *change, *error));
-                    units.push(quote(""));
+                for r in fit.rows(axis.id) {
+                    rows.push(row(r.quantity, &r.of, r.config.unwrap_or(f64::NAN), r.fitted, r.error));
+                    units.push(quote(r.units));
                 }
                 advice.extend(fit.advice(axis.id).iter().map(|(key, detail)| tr.tr_arg(key, detail)));
             }
         } else {
             match fit_joints(entry, &cfg, trace).map_err(refused)? {
                 Some(fit) => {
-                    rows.extend(fit.values.iter().map(|v| row(v.quantity, &v.of, v.config, v.fitted, v.error)));
-                    units.extend(fit.values.iter().map(|_| quote("")));
+                    for r in fit.rows() {
+                        rows.push(row(r.quantity, &r.of, r.config.unwrap_or(f64::NAN), r.fitted, r.error));
+                        units.push(quote(r.units));
+                    }
                     advice.extend(fit.advice().iter().map(|(key, detail)| tr.tr_arg(key, detail)));
                 }
                 None => advice.push(tr.tr("fit-joints-skipped").to_string()),
@@ -908,14 +898,14 @@ fn apply(r: &Request) -> Result<String, String> {
 
 /// `text` with every value that `cfg` has changed written in place, so that its comments and layout stay; where that
 /// does not give `cfg` back (an array was changed, a value is not where the text has it), `cfg` written plainly.
-/// The app saves a config over its file the same way (`sim-app` `saved_text`).
+/// The app saves a config over its file the same way (`sim-app` `saved_text`, a copy of this: see there).
 fn edited(text: &str, cfg: &Config) -> Result<String, sim_core::ConfigError> {
     use toml::Value;
     let plain = cfg.to_text()?;
     let (Ok(doc), Ok(old)) = (toml_edit::Document::parse(text), Config::parse(text)) else { return Ok(plain) };
     let mut edits = Vec::new();
     for (path, value) in cfg.leaves() {
-        if old.get(&path).ok() == Some(&value) {
+        if old.get(&path).is_ok_and(|v| sim_core::config::same_numbers(v, &value)) {
             continue;
         }
         let new = match value {
@@ -939,7 +929,7 @@ fn edited(text: &str, cfg: &Config) -> Result<String, sim_core::ConfigError> {
     for (span, new) in edits {
         kept.replace_range(span, new.trim());
     }
-    Ok(if Config::parse(&kept).as_ref() == Ok(cfg) { kept } else { plain })
+    Ok(if Config::parse(&kept).is_ok_and(|parsed| parsed.same_as(cfg)) { kept } else { plain })
 }
 
 /// The signals of the scopes (kind 10), per motor, by the end of their id `motor.<id>.<signal>`.
@@ -947,24 +937,38 @@ pub const SCOPE_SIGNALS: [&str; 6] = ["angle", "speed", "torque", "current", "fo
 /// The most rows a scope answer has: one a millisecond up to a pass of 30 s.
 pub const SCOPE_ROWS: usize = 30_000;
 
+/// Every how many milliseconds a run of `seconds` is kept for the scopes so that `SCOPE_ROWS` are not passed.
+pub fn scope_stride(seconds: f64) -> usize {
+    ((seconds / 1e-3).round() as usize).div_ceil(SCOPE_ROWS).max(1)
+}
+
 /// A path's run (`Command::Trajectory`, from rest) with 0.3 s of rest after its end as the sizing check gives it, every
-/// signal once a millisecond, the time counted from the start: the rows `record_cycle` gives for the cycle.
-fn record_path(sim: &mut Sim, points: Vec<(f64, Vec<f64>)>) -> Result<Vec<Vec<f64>>, sim_components::CommandError> {
+/// signal once a millisecond, the time counted from the start: the rows `record_cycle` gives for the cycle. A path that
+/// runs for more than `SCOPE_ROWS` ms keeps only every n-th of them (n is the second of the answer), n chosen from the
+/// path's duration before the run, so that not every millisecond of a long path is held.
+fn record_path(
+    sim: &mut Sim,
+    points: Vec<(f64, Vec<f64>)>,
+) -> Result<(Vec<Vec<f64>>, usize), sim_components::CommandError> {
     let end = points.last().map_or(0.0, |p| p.0) + 0.3;
     sim.command(Command::Trajectory(points))?;
     let every = ((1e-3 / sim.dt).round() as u64).max(1);
+    let thin = scope_stride(end);
     let (first, start) = (sim.step, sim.time());
-    let (mut rows, mut sample) = (Vec::new(), Vec::new());
+    let (mut rows, mut sample, mut ms) = (Vec::new(), Vec::new(), 0usize);
     // A tripped drive never finishes the path.
     while sim.time() - start < end && sim.control.enabled() {
         sim.step();
         if (sim.step - first).is_multiple_of(every) {
-            sim.sample(&mut sample);
-            sample[0] = (sim.step - first) as f64 * sim.dt;
-            rows.push(sample.clone());
+            if ms.is_multiple_of(thin) {
+                sim.sample(&mut sample);
+                sample[0] = (sim.step - first) as f64 * sim.dt;
+                rows.push(sample.clone());
+            }
+            ms += 1;
         }
     }
-    Ok(rows)
+    Ok((rows, thin))
 }
 
 /// One pass of the configured cycle, once a millisecond, as `sim-cli compare` records it (`record_cycle`: the second
@@ -977,12 +981,14 @@ fn scopes(r: &Request) -> Result<String, String> {
     let mut sim = Sim::new(entry, &cfg).map_err(refused)?;
     let signals = sim.signal_infos();
     let motors = sim.machine.motors().to_vec();
-    let rows = match planned_path(r, &sim, &tr)? {
+    let (rows, thinned) = match planned_path(r, &sim, &tr)? {
         Some((points, _)) => record_path(&mut sim, points).map_err(|e| tr.tr(e.key).to_string())?,
-        None => sim_components::analysis::record_cycle(entry, &cfg).map_err(refused)?,
+        None => (sim_components::analysis::record_cycle(entry, &cfg).map_err(refused)?, 1),
     };
-    let every = rows.len().div_ceil(SCOPE_ROWS).max(1);
-    let rows: Vec<&Vec<f64>> = rows.iter().step_by(every).collect();
+    // A row more or less than the duration says (a path that ran a step over) is still thinned to SCOPE_ROWS.
+    let more = rows.len().div_ceil(SCOPE_ROWS).max(1);
+    let every = thinned * more;
+    let rows: Vec<&Vec<f64>> = rows.iter().step_by(more).collect();
     let column = |id: String| signals.iter().position(|s| s.id == id);
     let series = |c: Option<usize>| -> String {
         let values: Vec<String> = rows.iter().map(|row| c.map_or("null".into(), |c| short(row[c]))).collect();
@@ -1053,4 +1059,31 @@ fn quote(text: &str) -> String {
     }
     out.push('"');
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A path of more than 30 s is thinned while it is recorded: of its 31-odd thousand milliseconds every second is
+    /// held, so no more than `SCOPE_ROWS` rows ever are, the first row at the first millisecond and the next 2 ms on.
+    #[test]
+    fn a_long_path_holds_no_more_than_the_scope_rows() {
+        // The shipped machine file, so that no machine is named outside its crate.
+        let entry = machine("file:single-axis.toml", "en").unwrap();
+        let mut cfg = entry.config();
+        for e in ["sim.dt_s = 2.5e-4", "drive.current_cycle_s = 2.5e-4", "drive.velocity_cycle_s = 2.5e-4"] {
+            cfg.set_text(e).unwrap();
+        }
+        let mut sim = Sim::new(entry, &cfg).unwrap();
+        let pieces = sim_components::path::parse(&"line,0.9\nline,0.1\n".repeat(16)).unwrap();
+        let points = sim.plan_path(&pieces, false).unwrap();
+        let end = points.last().unwrap().0 + 0.3;
+        assert!((30.5..60.0).contains(&end), "{end} s");
+        let (rows, thin) = record_path(&mut sim, points).unwrap();
+        assert_eq!(thin, 2);
+        let ms = (end / 1e-3).round();
+        assert!(rows.len() <= SCOPE_ROWS && (rows.len() as f64 - ms / 2.0).abs() <= 2.0, "{} rows", rows.len());
+        assert!((rows[0][0] - 1e-3).abs() < 1e-9 && (rows[1][0] - 3e-3).abs() < 1e-9, "{} {}", rows[0][0], rows[1][0]);
+    }
 }

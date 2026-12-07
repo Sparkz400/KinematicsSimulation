@@ -370,7 +370,7 @@ fn a_saved_fmu_state_restores_the_simulation_bit_for_bit() {
         bytes.resize(size, 0);
         assert_eq!(fmi2SerializeFMUstate(c, state, bytes.as_mut_ptr() as *mut c_char, size), fmi2OK);
         assert_eq!(fmi2SerializeFMUstate(c, state, bytes.as_mut_ptr() as *mut c_char, size - 1), fmi2Error);
-        assert!(bytes.starts_with(b"sim-fmi state 4\0"));
+        assert!(bytes.starts_with(b"sim-fmi state 5\0"));
         assert_eq!(fmi2FreeFMUstate(c, &mut state), fmi2OK);
         assert!(state.is_null());
         fmi2FreeInstance(c);
@@ -439,6 +439,150 @@ fn the_directional_derivative_is_the_finite_difference_zero() {
             fmi2GetDirectionalDerivative(c, &outputs[0], 1, &outputs[1], 1, &1.0, derivative.as_mut_ptr()),
             fmi2Error
         );
+        fmi2FreeInstance(c);
+    }
+}
+
+/// Where the serialized state's start time, each set value (its tag) and its sample (the length in front of it) are:
+/// the layout of `FmuState::to_bytes` up to there, with `sim_fmi::crc32` over everything before the last four bytes.
+fn state_offsets(bytes: &[u8]) -> (usize, Vec<usize>, usize) {
+    let u64_at = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) as usize;
+    let mut at = 16;
+    for _ in 0..2 {
+        at += 8 + u64_at(at);
+    }
+    let start_time = at + 1;
+    at = start_time + 8 + 3;
+    let count = u64_at(at);
+    at += 8;
+    let mut values = Vec::new();
+    for _ in 0..count {
+        values.push(at);
+        at += match bytes[at] {
+            0 => 1,
+            1 => 9,
+            2 => 2,
+            _ => 9 + u64_at(at + 1),
+        };
+    }
+    assert_eq!(bytes[at], 1, "a snapshot follows");
+    (start_time, values, at + 1)
+}
+
+fn sealed(mut body: Vec<u8>) -> Vec<u8> {
+    let crc = sim_fmi::crc32(&body);
+    body.extend(crc.to_le_bytes());
+    body
+}
+
+/// A serialized state with a flipped byte, a truncated sample, a start time that is not a number or a set value of
+/// another type than its variable's is refused as the
+/// state is deserialized, with `fmi2Error` and a log message; the instance, which went back to the state before, goes
+/// on as it did.
+#[test]
+fn a_damaged_serialized_state_is_refused_and_the_instance_goes_on() {
+    let entry = MACHINES[0];
+    let (model, resources) = unpack(entry, "damaged");
+    let dt = model.config_text.lines().find_map(|l| l.trim().strip_prefix("dt_s = ")).unwrap().parse::<f64>().unwrap();
+    let (time, size) = (vr(&model, &Kind::Signal(0)), 16.0 * dt);
+    let c = instantiate_started(&model, &resources);
+    let step = |k: usize| {
+        unsafe { assert_eq!(fmi2DoStep(c, k as f64 * size, size, 1), fmi2OK) };
+        get_reals(c, &[time])
+    };
+    (0..3).for_each(|k| drop(step(k)));
+    let mut state = std::ptr::null_mut();
+    let (mut n, mut bytes) = (0, Vec::new());
+    unsafe {
+        assert_eq!(fmi2GetFMUstate(c, &mut state), fmi2OK);
+        assert_eq!(fmi2SerializedFMUstateSize(c, state, &mut n), fmi2OK);
+        bytes.resize(n, 0);
+        assert_eq!(fmi2SerializeFMUstate(c, state, bytes.as_mut_ptr() as *mut c_char, n), fmi2OK);
+    }
+    let after: Vec<_> = (3..6).map(step).collect();
+    let (start_time, values, sample) = state_offsets(&bytes);
+    let body = &bytes[..bytes.len() - 4];
+    let signals = u64::from_le_bytes(body[sample..sample + 8].try_into().unwrap()) as usize;
+    assert!(signals > 1);
+    let mut flipped = bytes.clone();
+    flipped[sample + 8 + 3] ^= 4;
+    let mut not_a_number = body.to_vec();
+    not_a_number[start_time..start_time + 8].copy_from_slice(&f64::NAN.to_le_bytes());
+    // The sample one number short, its length in front corrected, the checksum right.
+    let mut short = body[..sample].to_vec();
+    short.extend((signals as u64 - 1).to_le_bytes());
+    short.extend(&body[sample + 8..sample + 8 + 8 * (signals - 1)]);
+    short.extend(&body[sample + 8 + 8 * signals..]);
+    // The sample's time not finite.
+    let mut late = body.to_vec();
+    late[sample + 8..sample + 16].copy_from_slice(&f64::INFINITY.to_le_bytes());
+    // A Boolean set for the time output, a Real (outputs are never set: its tag is 0, none).
+    let at = values[time as usize];
+    assert_eq!(body[at], 0);
+    let mut boolean = body[..at].to_vec();
+    boolean.extend([2, 1]);
+    boolean.extend(&body[at + 1..]);
+    for (what, damaged) in [
+        ("flipped", flipped),
+        ("start time", sealed(not_a_number)),
+        ("short", sealed(short)),
+        ("time", sealed(late)),
+        ("type", sealed(boolean)),
+    ] {
+        let mut slot = std::ptr::null_mut();
+        let status = unsafe { fmi2DeSerializeFMUstate(c, damaged.as_ptr() as *const c_char, damaged.len(), &mut slot) };
+        assert_eq!((what, status), (what, fmi2Error));
+        assert!(slot.is_null());
+    }
+    // Set back to the state, the instance gives the steps it gave.
+    unsafe { assert_eq!(fmi2SetFMUstate(c, state), fmi2OK) };
+    assert_eq!((3..6).map(step).collect::<Vec<_>>(), after);
+    unsafe {
+        assert_eq!(fmi2FreeFMUstate(c, &mut state), fmi2OK);
+        fmi2FreeInstance(c);
+    }
+}
+
+/// A string that is not UTF-8 was read as the empty string (a `config_file` of it ran the embedded config); it is
+/// refused and the value stays. Booleans and strings are read from initialisation mode on, as Reals are.
+#[test]
+fn a_string_that_is_not_utf8_is_refused_and_reads_wait_for_initialisation() {
+    let entry = MACHINES[0];
+    let (model, resources) = unpack(entry, "strings");
+    let c = instantiate(&model.guid, &resources, fmi2CoSimulation);
+    let (config_file, enable) = (vr(&model, &Kind::ConfigFile), vr(&model, &Kind::Enable));
+    let (mut on, mut text) = (0, null());
+    unsafe {
+        assert_eq!(fmi2GetBoolean(c, &enable, 1, &mut on), fmi2Error);
+        assert_eq!(fmi2GetString(c, &config_file, 1, &mut text), fmi2Error);
+        let bad = [0xffu8, 0xfe, 0];
+        let bad = bad.as_ptr() as *const c_char;
+        assert_eq!(fmi2SetString(c, &config_file, 1, &bad), fmi2Error);
+        assert_eq!(fmi2SetupExperiment(c, 0, 0.0, 0.0, 0, 0.0), fmi2OK);
+        assert_eq!(fmi2EnterInitializationMode(c), fmi2OK);
+        assert_eq!(fmi2GetBoolean(c, &enable, 1, &mut on), fmi2OK);
+        assert_eq!(fmi2GetString(c, &config_file, 1, &mut text), fmi2OK);
+        assert_eq!(std::ffi::CStr::from_ptr(text).to_bytes(), b"");
+        assert_eq!(fmi2SetString(c, &config_file, 1, &bad), fmi2Error);
+        assert_eq!(fmi2GetString(c, &config_file, 1, &mut text), fmi2OK);
+        assert_eq!(std::ffi::CStr::from_ptr(text).to_bytes(), b"");
+        fmi2FreeInstance(c);
+    }
+}
+
+/// `program.orientation_speed_rad_s` is read with the simulation, for every path `command.run_path` plans: a config
+/// whose speed is not above 0 is refused on leaving initialisation (it was refused at each run_path before).
+#[test]
+fn an_orientation_speed_not_above_zero_is_refused_when_the_simulation_is_built() {
+    let entry = MACHINES[0];
+    let (model, resources) = unpack(entry, "orientation");
+    let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("fmi-orientation-{}.toml", entry.id));
+    std::fs::write(&file, format!("{}\n[program]\norientation_speed_rad_s = 0.0\n", model.config_text)).unwrap();
+    let c = instantiate(&model.guid, &resources, fmi2CoSimulation);
+    set_text(c, vr(&model, &Kind::ConfigFile), file.to_str().unwrap());
+    unsafe {
+        assert_eq!(fmi2EnterInitializationMode(c), fmi2OK);
+        assert_eq!(fmi2ExitInitializationMode(c), fmi2Error);
         fmi2FreeInstance(c);
     }
 }
@@ -773,4 +917,27 @@ fn torque_and_velocity_modes_through_the_fmu_match_a_plain_simulation_bit_for_bi
             fmi2FreeInstance(c);
         }
     }
+}
+
+/// A torque or speed input that is NaN or infinite is taken by `fmi2SetReal` and refused at the step with
+/// `fmi2Warning` (`error-setpoint-not-finite`): the drive stays in position mode and every output stays finite.
+#[test]
+fn a_non_finite_torque_or_speed_input_gives_a_warning() {
+    let entry = MACHINES[0];
+    let (model, resources) = unpack(entry, "nan-torque");
+    let interval = load_config(entry, &model.config_text).unwrap().positive("profile.setpoint_interval_s").unwrap();
+    let signals = signal_refs(&model);
+    let c = instantiate(&model.guid, &resources, fmi2CoSimulation);
+    start(c);
+    let mut k = 0;
+    for (name, kind) in [("torque", Kind::Torque(0)), ("velocity", Kind::Velocity(0))] {
+        for bad in [f64::NAN, f64::INFINITY] {
+            set_text(c, vr(&model, &Kind::DriveMode(0)), name);
+            unsafe { assert_eq!(fmi2SetReal(c, &vr(&model, &kind), 1, &bad), fmi2OK) };
+            unsafe { assert_eq!(fmi2DoStep(c, k as f64 * interval, interval, 1), fmi2Warning, "{name} {bad}") };
+            assert!(get_reals(c, &signals).iter().all(|x| x.is_finite()), "{name} {bad}");
+            k += 1;
+        }
+    }
+    unsafe { fmi2FreeInstance(c) };
 }

@@ -9,6 +9,10 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Added
 
+- `kinematics_sim.Sim(cfg, max_points=100_000)`: the operating points kept for plots are thinned evenly to that limit,
+  and of the gripper's held samples only the one that asks most of the cup is kept, so a long co-simulation stays in
+  bounded memory with the same columns and verdicts. The drive-overload samples (`effects.drive_overload`) still grow
+  with the run: the repeating-cycle peak needs every one.
 - The app's 3D view: switches Axes (a triad in the corner), Grid (a floor grid with its cell size), Travel (each axis's
   ends from its limits) and Orthographic (a camera without perspective; Front, Side and Top then give true elevations).
 - `[scene] meshes_dir` names a folder of CAD meshes (`<part id>.glb`) relative to the config or machine file; a part
@@ -52,12 +56,57 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
   linear motor axis read the rounding (mover track now 13.2 to 17.3 dB gain margin, linear motor axis 23.90 dB with the
   payload at its new gain).
 - The planner's orientation rates on a turning slerp are exact (closed form), not difference quotients.
-- The FMU's saved state is format 4; a state saved by an earlier version is refused by name.
+- The FMU's saved state is format 5 and ends in a CRC-32; a state of format 4 or earlier is refused by name. A state is
+  checked whole (start and sample times finite, one output per signal, value types, every controller vector against
+  the machine) before anything is replaced.
+- The cam table's periodic spline is solved in O(n) (cyclic tridiagonal), so a 9000-row table from the PLC builds in
+  about a millisecond instead of stalling the simulation for a minute.
+- App and `sim-cli` write every output, config, setting and export beside the target and move it into place; a failed
+  write no longer truncates an existing file, and the temporary file is created only where no file is, so a file or
+  link planted at its name is never written through.
+- The search ranks with its sort keys computed once per candidate. One helper each for clamped table interpolation and
+  for the equivalent load; `Sim::step` uses `advance_refined`.
+- CI: the PyPI installs of the release and Python publish jobs are pinned by hash (fmpy for the FMU check, numpy and
+  maturin), the FMU check runs without write permission, checkouts keep no credentials, a release tag is checked
+  against `Cargo.toml`, the fuzz workflow's `seconds` input is validated, and `THIRD-PARTY-LICENSES.md` is checked to be
+  current (it was regenerated). The MSI upgrades an installed build of the same version.
 - A gear with mesh friction no longer cuts the step for the efficiency switch it does not use: holds against an
   obstacle on the arms and the palletiser run 2 to 4 times faster, with the same results.
 
 ### Fixed
 
+- A drive that tripped on its monitoring (`effects.drive_monitoring`) fails the new check `drive-trip`, so a catalogue
+  search no longer ranks it as passing; a cycle run ends at the trip instead of with `error-conveyor-unreachable`.
+- A speed or torque setpoint that is NaN or infinite is refused (`error-setpoint-not-finite`) in every front end; the
+  FMU reports a warning at the next step instead of latching full torque.
+- A float key written as a whole number (`carriage_kg = 4`, also inside a table set as a whole and in a JSON machine
+  file) is a float, not a count: its bands are no longer rounded, `--set key=4.5` works, and Save keeps the typed `4`.
+- A table set as a whole (`--set "start={...}"`, `cfg["start"] = {...}`) has its keys checked; a misspelt one is refused
+  with the nearest key named, also for a key that names a list.
+- The MCP server checks every `*_file` value, also inside tables, before it assigns any, so a refused path is never
+  opened.
+- A belt section whose length reaches zero within the axes' strokes is refused; a scissor-lift file refuses gantry and
+  tcp nodes; an axis or body listed twice in `axes` or `carries` is refused; `plane` written on one section only is
+  compared with the default plane.
+- OPC UA: writing false to `command.move`, `command.disable`, `command.enable` or `command.run_path` returns Good, as
+  documented; MC_GearIn and MC_CamIn on an axis that is already a master are refused (ErrorID 9); node ids are built
+  once and the cam table is published only when it changes; on Linux and macOS the pki `private` folder is 0700 and
+  the key 0600.
+- FMU: `SetString` refuses text that is not UTF-8; `GetBoolean` and `GetString` refuse reads before initialisation;
+  `file://server/share/...` resources keep their network form and `file://localhost/...` and `file://C:/...` work;
+  `command.run_path` plans through `Sim::plan_run` and reads the config only when the simulation is built, so an
+  orientation speed not above 0 is refused on leaving initialisation.
+- The app's Save refuses to overwrite a machine file (TOML or JSON) with a config not opened from it, and a machine file
+  saved over itself keeps its comments. The tripped-run note names a monitoring trip too.
+- `sim-cli`: a trace with no samples is refused instead of panicking; counts and indexes (`--runs`, `--count`, `--points`,
+  `--motor`, `--sweep-motor`, `--samples`, `--seed`, `--every`) must be whole numbers in range, and ranges that make
+  no sense are refused; `workspace --z` out of range is refused instead of clamped; `fmu` refuses a config naming a
+  file it could not carry; `parameters --out` writes its file; `--out NUL` works.
+- An infinite life (a part that does not wear out) passes without `verdict-not-finite`; a NaN utilisation ranks as the
+  worst, not the nearest to passing.
+- `kinematics_sim.fit` and the browser's fit give the payload-step rows `sim-cli fit` gives (one shared row builder);
+  browser scopes of a long path are thinned while recording.
+- The catalogue validator and loader refuse `nan` and `inf`; `tools/check_fmu.py` fails on NaN.
 - The planar delta's inverse kinematics is exact where its half-angle equation's leading term vanishes (it returned
   NaN there).
 - Margins: the phase margin is read at each crossover whichever way the loop crosses, and stability from the net

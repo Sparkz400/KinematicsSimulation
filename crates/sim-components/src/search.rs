@@ -399,9 +399,11 @@ pub fn rank_by(found: &mut [Candidate], by: &[(Criterion, f64)]) {
             if low > 0.0 && low.is_finite() { low } else { 1.0 }
         })
         .collect();
-    let score =
-        |c: &Candidate| by.iter().zip(&best).map(|((criterion, w), best)| w * criterion.of(c) / best).sum::<f64>();
-    found[..passing].sort_by(|a, b| score(a).total_cmp(&score(b)));
+    let score = |c: &Candidate| {
+        let sum = by.iter().zip(&best).map(|((criterion, w), best)| w * criterion.of(c) / best).sum::<f64>();
+        catalog::total_order(sum)
+    };
+    found[..passing].sort_by_cached_key(score);
 }
 
 /// The criteria the search's front is drawn over: cost, the drive's size, margin, energy and following error.

@@ -36,6 +36,8 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           maturin-version: "1.16.0"
@@ -50,7 +52,9 @@ jobs:
       - name: Smoke test
         shell: bash
         run: |
-          pip install crates/sim-py/dist/*.whl
+          # numpy by hash, then the wheel without a lookup: this job's token can attest, so no unpinned download.
+          pip install --require-hashes --only-binary :all: -r tools/ci-requirements-smoke.txt
+          pip install --no-deps crates/sim-py/dist/*.whl
           python -c "import kinematics_sim as ks; print(ks.analyze(ks.Config('single-axis')))"
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -68,6 +72,8 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       # The package version is the workspace's: a tag that names another version is a mistake, not a release.
       - name: Tag matches the version
         if: startsWith(github.ref, 'refs/tags/')
@@ -93,8 +99,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
+      # The build backend by hash (not pip's own unpinned download of it): this job's token can attest.
       - name: The sdist builds
-        run: pip wheel --no-deps -w sdist-check crates/sim-py/dist/*.tar.gz
+        run: |
+          pip install --require-hashes --only-binary :all: -r tools/ci-requirements-maturin.txt
+          pip wheel --no-deps --no-build-isolation -w sdist-check crates/sim-py/dist/*.tar.gz
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: crates/sim-py/dist/*.tar.gz

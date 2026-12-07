@@ -956,6 +956,31 @@ impl Node<'_> {
     }
 }
 
+/// The direction of each of `d` coordinates in the 3D view: the first axis along x, the others along y, each up by its
+/// incline; a rotary axis (or a coordinate beyond the axes) has none.
+pub(crate) fn axis_dirs(axes: &[AxisNode], d: usize) -> Vec<[f64; 3]> {
+    (0..d)
+        .map(|i| match axes.get(i) {
+            Some(a) if !a.rotary => {
+                let (up, across) = a.incline_deg.to_radians().sin_cos();
+                if i == 0 { [across, 0.0, up] } else { [0.0, across, up] }
+            }
+            _ => [0.0; 3],
+        })
+        .collect()
+}
+
+/// The plane of the belts without `plane`, as the scene's coordinates [along, up, depth]: x-z seen from the front, or
+/// x-y seen from above where a belt lies flat, a section's length changing with axes (`cs`: their coefficients per
+/// section) along x and along y and none along z (an H-bot's, a CoreXY's).
+pub(crate) fn default_plane(cs: &[&[f64]], dirs: &[[f64; 3]]) -> [usize; 3] {
+    let flat = cs.iter().any(|c| {
+        let along = |k: usize| c.iter().zip(dirs).any(|(c, d)| *c != 0.0 && d[k].abs() > 1e-9);
+        along(0) && along(1) && !along(2)
+    });
+    if flat { [0, 1, 2] } else { [0, 2, 1] }
+}
+
 /// A number field: a number, or the path of one. NaN and infinity are refused, as everywhere in a config.
 pub(crate) fn number(cfg: &Config, value: &Value, at: &str, refs: &mut Vec<String>) -> Result<f64> {
     match value {
@@ -1083,7 +1108,7 @@ impl Netlist {
         if !scissors.is_empty() {
             let others = [
                 &pulleys, &sections, &bodies, &guides, &idlers, &frames, &spans, &screws, &racks, &linears, &rotaries,
-                &leans, &worms, &linkages,
+                &leans, &worms, &linkages, &gantries, &tcps,
             ];
             return crate::scissor::read(cfg, &axes, &motors, &gearboxes, &scissors, &others.map(|n| &n[..]));
         }
@@ -1332,6 +1357,14 @@ impl Netlist {
                     }
                 }
             }
+            // Every axis runs from 0 to its stroke: the section is shortest where each one takes its end that lessens it.
+            let shortest = length + axis_nodes.iter().zip(&along).map(|(a, c)| (c * a.stroke).min(0.0)).sum::<f64>();
+            if shortest <= 0.0 {
+                return Err(ConfigError::Invalid(format!(
+                    "{} (the section gets {shortest} m long where its axes shorten it most)",
+                    node.at("length_m")
+                )));
+            }
             let key = node.text("key")?.map_or_else(|| format!("belt-section-{id}"), str::to_string);
             let mut route = Vec::new();
             for target in node.id_list("route")? {
@@ -1350,14 +1383,20 @@ impl Netlist {
                 Some("y-z") => Some([1, 2, 0]),
                 Some(_) => return Err(ConfigError::Invalid(node.at("plane"))),
             };
-            // A wheel turns in one plane: the sections that share it lie in it.
-            let wheels = |pulleys: &[f64], route: &[Waypoint]| -> Vec<Waypoint> {
-                let fed = (0..pulleys.len()).filter(|&kk| pulleys[kk] != 0.0).map(Waypoint::Pulley);
-                fed.chain(route.iter().copied().filter(|w| !matches!(w, Waypoint::Body(_)))).collect()
-            };
-            let mine = wheels(&fed, &route);
-            if let Some(other) = section_nodes.iter().find(|o: &&SectionNode| {
-                o.plane != plane && wheels(&o.pulleys, &o.route).iter().any(|w| mine.contains(w))
+            section_nodes.push(SectionNode { id, key, length, axes: along, pulleys: fed, route, plane });
+        }
+        // A wheel turns in one plane: the sections that share it lie in it (as drawn, so a default compares as what it is).
+        let cs: Vec<&[f64]> = section_nodes.iter().map(|s| &s.axes[..]).collect();
+        let default = default_plane(&cs, &axis_dirs(&axis_nodes, axis_nodes.len()));
+        let wheels = |s: &SectionNode| -> Vec<Waypoint> {
+            let fed = (0..s.pulleys.len()).filter(|&kk| s.pulleys[kk] != 0.0).map(Waypoint::Pulley);
+            fed.chain(s.route.iter().copied().filter(|w| !matches!(w, Waypoint::Body(_)))).collect()
+        };
+        for (i, (node, mine)) in sections.iter().zip(&section_nodes).enumerate() {
+            let mine_wheels = wheels(mine);
+            if let Some(other) = section_nodes[..i].iter().find(|o| {
+                o.plane.unwrap_or(default) != mine.plane.unwrap_or(default)
+                    && wheels(o).iter().any(|w| mine_wheels.contains(w))
             }) {
                 return Err(ConfigError::Invalid(format!(
                     "{} (a wheel it shares with section {} turns in one plane)",
@@ -1365,7 +1404,6 @@ impl Netlist {
                     other.id
                 )));
             }
-            section_nodes.push(SectionNode { id, key, length, axes: along, pulleys: fed, route, plane });
         }
         // Per axis, the coefficients of a node's table field (`speed = { x = 2 }`).
         let coefficients = |node: &Node, name: &str, refs: &mut Vec<String>| -> Result<Vec<f64>> {
@@ -1395,6 +1433,9 @@ impl Netlist {
             let mut rotaries = Vec::new();
             for id in node.id_list("axes")? {
                 let i = find(&axes, node, "axes", id)?;
+                if moves[i] {
+                    return Err(ConfigError::Invalid(format!("{} = \"{id}\" (listed twice)", node.at("axes"))));
+                }
                 // A rotary axis carries the body round on a circle about its axis.
                 if axis_nodes[i].rotary {
                     rotaries.push(i);
@@ -1427,6 +1468,10 @@ impl Netlist {
                 .into_iter()
                 .map(|id| find(&bodies, node, "carries", id))
                 .collect::<Result<Vec<_>>>()?;
+            if let Some(twice) = carries.iter().enumerate().find(|(k, b)| carries[..*k].contains(b)) {
+                let id = id_of(&bodies[*twice.1]);
+                return Err(ConfigError::Invalid(format!("{} = \"{id}\" (listed twice)", node.at("carries"))));
+            }
             let overhang = match node.text("overhang")? {
                 None => {
                     if let Some(extra) = ["overhang_axis", "lever_m", "lever_axis", "spacing_m", "side_load"]
@@ -1983,4 +2028,81 @@ pub fn json_schema() -> Value {
         ),
         ("additionalProperties", obj([("type", Value::Array(vec![text("object"), text("array")]))])),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shipped(name: &str, edit: impl Fn(String) -> String) -> Result<Netlist> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines").join(name);
+        let text = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
+        Netlist::parse(&Config::parse(&edit(text)).unwrap())
+    }
+
+    fn with(text: String, from: &str, to: &str) -> String {
+        assert!(text.contains(from), "{from} is not in the file");
+        text.replacen(from, to, 1)
+    }
+
+    /// machines/single-axis.toml: stroke 1.0 m, section 2 is 2.45 m long with axes = { x = -1 }, so it is shortest at
+    /// x = 1.0: 2.45 - 1.0 = 1.45 m (accepted). With length 0.5 it is 0.5 - 1.0 = -0.5 m there, though 0.5 m at x = 0
+    /// (refused, naming the key); with length 1.0 it is exactly 0 (refused), with 1.01 it is 0.01 m (accepted).
+    #[test]
+    fn a_section_that_gets_no_longer_within_the_stroke_is_refused() {
+        let length = |l: &str| shipped("single-axis.toml", |t| with(t, "length_m = 2.45", &format!("length_m = {l}")));
+        assert!(length("2.45").is_ok());
+        assert!(length("1.01").is_ok());
+        for l in ["1.0", "0.5"] {
+            let Err(err) = length(l) else { panic!("length {l} is accepted") };
+            assert!(format!("{err:?}").contains("machine.section[2].length_m"), "{err:?}");
+        }
+    }
+
+    /// Both sections of machines/single-axis.toml share the pulley, so they lie in one plane. The default of this
+    /// machine is x-z (no section changes with axes along y), so `plane = "x-z"` on one section only is the same plane
+    /// (accepted), `x-y` on one only is another (refused).
+    #[test]
+    fn a_plane_written_on_one_section_is_compared_with_the_default() {
+        let plane = |p: &str| {
+            shipped("single-axis.toml", |t| {
+                with(t, "id = \"1\"\nlength_m = 0.15", &format!("id = \"1\"\nplane = \"{p}\"\nlength_m = 0.15"))
+            })
+        };
+        assert!(plane("x-z").is_ok());
+        let Err(err) = plane("x-y") else { panic!("x-y against the default x-z is accepted") };
+        assert!(format!("{err:?}").contains("turns in one plane"), "{err:?}");
+    }
+
+    /// A scissor lift file refuses a gantry or a tcp as it refuses every other node (as a linkage file does).
+    #[test]
+    fn a_scissor_file_refuses_a_gantry_and_a_tcp() {
+        let extra = |node: &str| shipped("scissor-lift.toml", |t| format!("{t}\n{node}\n"));
+        assert!(extra("").is_ok());
+        // Refused by the scissor's own rule, not by some other check that names the node.
+        let refused = |node: &str, at: &str| {
+            let Err(err) = extra(node) else { panic!("{at} is accepted") };
+            let err = format!("{err:?}");
+            assert!(err.contains(at) && err.contains("a file with a scissor lift has"), "{err}");
+        };
+        refused("[[machine.tcp]]\nid = \"t\"\naxes = [\"z\", \"z\", \"z\"]\ntool_m = [0, 0, 0]", "machine.tcp[t]");
+        refused(
+            "[[machine.gantry]]\nid = \"g\"\naxis = \"z\"\nacross = \"z\"\nwidth_m = 1.0\ninertia_kgm2 = 1.0\n\
+             stiffness_nm_rad = 1.0\ndamping_nm_s_rad = 1.0\ndrives = {}",
+            "machine.gantry[g]",
+        );
+    }
+
+    /// An axis listed twice in a body's `axes`, a body twice in a guide's `carries`, is refused with the key.
+    #[test]
+    fn an_id_listed_twice_in_axes_or_carries_is_refused() {
+        let body = shipped("single-axis.toml", |t| {
+            with(t, "axes = [\"x\"]\npos = [600, 100]", "axes = [\"x\", \"x\"]\npos = [600, 100]")
+        });
+        assert!(body.is_err_and(|e| format!("{e:?}").contains("machine.body[carriage].axes")));
+        let guide = shipped("single-axis.toml", |t| {
+            with(t, "carries = [\"carriage\"]", "carries = [\"carriage\", \"carriage\"]")
+        });
+        assert!(guide.is_err_and(|e| format!("{e:?}").contains("machine.guide[guide_x].carries")));
+    }
 }

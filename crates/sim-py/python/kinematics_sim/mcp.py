@@ -281,6 +281,22 @@ def _file_settings(leaves: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in leaves.items() if k.rsplit(".", 1)[-1].endswith("_file")}
 
 
+def _value_file_settings(values: dict[str, Any], prefix: str = "") -> dict[str, Any]:
+    """The file settings among `values` (dotted key: value), found through nested tables before anything assigns them."""
+    out: dict[str, Any] = {}
+    for k, v in values.items():
+        key = f"{prefix}{k}"
+        if isinstance(v, dict):
+            out.update(_value_file_settings(v, key + "."))
+        elif isinstance(v, list):  # an array of tables: the tables' keys are under the array's key
+            for item in v:
+                if isinstance(item, dict):
+                    out.update(_value_file_settings(item, key + "."))
+        elif key.rsplit(".", 1)[-1].endswith("_file"):
+            out[key] = v
+    return out
+
+
 def _toml_file_settings(text: str) -> dict[str, Any]:
     """The file settings of TOML text, found before the core would open them while it reads the text."""
     try:
@@ -463,6 +479,7 @@ def set_config_values(session: str, values: dict[str, Any]) -> dict[str, Any]:
     if session not in _sessions:
         raise ToolError(f"no session {session!r}: create_session first (sessions: {', '.join(_sessions) or 'none'})")
     trial = _sessions[session].copy()
+    _check_files(_value_file_settings(values), trial.machine)  # assigning a *_file value reads the file
     errors = []
     for k, v in values.items():
         try:

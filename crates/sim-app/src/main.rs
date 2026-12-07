@@ -1951,7 +1951,7 @@ fn panels(
                     let saver = video::picture_saver(area, path, state.notes.clone());
                     commands.spawn(Screenshot::primary_window()).observe(saver);
                 } else {
-                    let message = match std::fs::write(&path, plot.svg()) {
+                    let message = match sim_core::files::write_atomic(&path, plot.svg()) {
                         Ok(()) => ("ui-plot-saved", path.display().to_string()),
                         Err(e) => ("ui-export-failed", format!("{}: {e}", path.display())),
                     };

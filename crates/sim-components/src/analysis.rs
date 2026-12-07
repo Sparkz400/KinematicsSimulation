@@ -600,6 +600,38 @@ pub struct Tally {
     cartesian: [Option<usize>; 3],
     last_speed: Option<[f64; 3]>,
     held: Vec<[f64; 2]>,
+    /// With `limit_plots`: the payload's mass, g and the cup's friction coefficient the gripper verdict judges `held` by
+    /// (`gripper::demand`), and the most a held sample has asked so far; `held` then keeps that sample alone.
+    worst_hold: Option<([f64; 3], f64)>,
+    /// The most operating points per motor and path-error rows kept (`limit_plots`); `usize::MAX` keeps every sample.
+    plot_limit: usize,
+    /// The thinning of each motor's operating points, then of the path-error rows.
+    thinning: Vec<Thinning>,
+}
+
+/// How a list that is only plotted is kept to a limit: it holds every `stride`th row of those pushed so far, and when
+/// it passes the limit every second row goes and the stride doubles.
+#[derive(Clone, Copy)]
+struct Thinning {
+    stride: u64,
+    seen: u64,
+}
+
+impl Thinning {
+    fn push<T>(&mut self, rows: &mut Vec<T>, limit: usize, row: T) {
+        if self.seen.is_multiple_of(self.stride) {
+            rows.push(row);
+            if rows.len() > limit {
+                let mut keep = false;
+                rows.retain(|_| {
+                    keep = !keep;
+                    keep
+                });
+                self.stride *= 2;
+            }
+        }
+        self.seen += 1;
+    }
 }
 
 /// Distance from `p` to the piece of line between `a` and `b`, in the axes `axes` alone.
@@ -789,11 +821,36 @@ impl Tally {
             cartesian: ["x", "y", "z"].map(|id| sim.machine.axes().iter().position(|a| a.id == id && a.unit == "m")),
             last_speed: None,
             held: Vec::new(),
+            worst_hold: None,
+            plot_limit: usize::MAX,
+            thinning: vec![Thinning { stride: 1, seen: 0 }; motors + 1],
         }
     }
 
     fn sample_now(&mut self, sim: &Sim) {
         if self.base_only { sim.sample_base(&mut self.sample) } else { sim.sample(&mut self.sample) }
+    }
+
+    /// Keeps at most `limit` operating points per motor and path-error rows (at least 2), thinned evenly over the run,
+    /// first row kept: they are only plotted, so a run of any length stays in bounded memory. Of the gripper's held
+    /// samples it keeps the one that asks most of the cup in `cfg` (the verdict "gripper-hold" judges no other), none
+    /// without a vacuum cup. Every verdict and total is the same as without the limit. Call before the first step.
+    ///
+    /// The drive's overload samples (effects.drive_overload) are all kept: `repeating_peak` weighs each by how far the
+    /// pass's end lies from its start, which is known only at `finish`, so any of them can be the peak.
+    pub fn limit_plots(&mut self, limit: usize, cfg: &Config) {
+        use crate::gripper::{Gripper, gravity, payload_mass};
+        self.plot_limit = limit.max(2);
+        self.worst_hold = match Gripper::from_config(cfg) {
+            Ok(Some(Gripper { hold: Some((_, mu)), .. })) => match (payload_mass(cfg), gravity(cfg)) {
+                (Ok(mass), Ok(g)) => Some(([mass, g, mu], f64::NEG_INFINITY)),
+                _ => None,
+            },
+            // No cup: the verdict reads no held sample, so none is kept (nothing asks more than infinity).
+            Ok(_) => Some(([0.0; 3], f64::INFINITY)),
+            // The verdict refuses the config as it is: every sample is kept as without the limit.
+            Err(_) => None,
+        };
     }
 
     /// Adds the step the simulation has just made.
@@ -869,9 +926,6 @@ impl Tally {
             }
             // Path error: how far the tool is from the path the setpoint has drawn, wherever along it.
             // Tracking error: how far it is from where the setpoint is right now.
-            let axes = sim.machine.axes().len();
-            let (mut tool, mut rate) = (vec![0.0; axes], vec![0.0; axes]);
-            sim.machine.tool_state(&sim.state, &mut tool, &mut rate);
             for (axis, sum) in self.guide_axes.iter().zip(&mut self.guide_speeds) {
                 *sum += axis.map_or(0.0, |a| rate[a].abs());
             }
@@ -880,7 +934,19 @@ impl Tally {
                 let held = sim.control.payload_attached && !sim.control.gripper_acting();
                 if let (true, Some(last)) = (held, self.last_speed) {
                     let a: [f64; 3] = std::array::from_fn(|k| (speed[k] - last[k]) / (self.every as f64 * sim.dt));
-                    self.held.push([a[2], a[0].hypot(a[1])]);
+                    let sample = [a[2], a[0].hypot(a[1])];
+                    match &mut self.worst_hold {
+                        None => self.held.push(sample),
+                        // As the verdict asks it, so the sample kept is the one whose demand it takes.
+                        Some(([mass, g, mu], worst)) => {
+                            let asked = crate::gripper::demand(*mass, [sample[1], 0.0, sample[0]], *g, *mu);
+                            if asked > *worst {
+                                *worst = asked;
+                                self.held.clear();
+                                self.held.push(sample);
+                            }
+                        }
+                    }
                 }
                 self.last_speed = Some(speed);
             }
@@ -924,7 +990,8 @@ impl Tally {
                     self.dwell_error[g] = self.dwell_error[g].max(distance_to_piece(&tool, target, target, group));
                 }
             }
-            self.path_series.push(series);
+            let last = self.thinning.len() - 1;
+            self.thinning[last].push(&mut self.path_series, self.plot_limit, series);
         }
         if self.views && (self.parts.iter().any(Option::is_some) || !self.losses.is_empty()) {
             self.machine_signals.clear();
@@ -1053,7 +1120,7 @@ impl Tally {
             let available = if demand >= 0.0 { high } else { -low };
             load.utilisation = load.utilisation.max(demand.abs() / available.max(1e-9));
             if sampled {
-                load.points.push((self.speed[k], torque));
+                self.thinning[k].push(&mut load.points, self.plot_limit, (self.speed[k], torque));
                 if sim.control.drive_params_of(k).overload.is_some() {
                     self.overload[k].1.push(((self.steps + 1) as f64 * sim.dt, drive.overload_nodes()));
                 }
@@ -1079,19 +1146,15 @@ impl Tally {
             }
             load.thermal_current = (load.thermal_current / steps).sqrt();
             load.iron_loss /= steps;
-            load.cubic_mean_torque =
-                if self.cubic[k].1 > 0.0 { (self.cubic[k].0 / self.cubic[k].1).cbrt() } else { 0.0 };
-            load.gearbox_torque = self.gear[k].map(|(_, peak, cubed)| {
-                (peak, if self.cubic[k].1 > 0.0 { (cubed / self.cubic[k].1).cbrt() } else { 0.0 })
-            });
+            load.cubic_mean_torque = equivalent_load(self.cubic[k].0, self.cubic[k].1);
+            load.gearbox_torque = self.gear[k].map(|(_, peak, cubed)| (peak, equivalent_load(cubed, self.cubic[k].1)));
             load.mean_speed = self.cubic[k].1 / steps;
             load.gearbox_life_torque = self.gear[k]
                 .map(|_| if self.cubic[k].1 > 0.0 { (self.gear_life[k] / self.cubic[k].1).powf(0.3) } else { 0.0 });
             load.gearbox_torque_by_speed = std::mem::take(&mut self.gear_bands[k]);
             load.gearbox_torque_spectrum = self.gear_spectrum[k].iter().map(|speed| speed / steps).collect();
             let (cubed, weight) = self.radial_sums[k];
-            load.radial_load_equivalent =
-                self.pulley_radial[k].map(|_| if weight > 0.0 { (cubed / weight).cbrt() } else { 0.0 });
+            load.radial_load_equivalent = self.pulley_radial[k].map(|_| equivalent_load(cubed, weight));
             load.radial_load_peak = self.pulley_radial[k].map(|_| self.radial_peaks[k]);
             let p = sim.control.drive_params_of(k);
             load.winding_rise = p.settled_rise(load.thermal_current, load.iron_loss);
@@ -1356,8 +1419,8 @@ pub fn analyse_cycle_with(sim: &mut Sim, views: bool) -> Result<CycleLoad, Comma
         if sim.time() > 600.0 {
             return Err(CommandError { key: "error-cycle-timeout" });
         }
-        // A conveyor cycle ends where no part can be picked any more.
-        if !sim.control.busy() && sim.control.enabled() {
+        // A conveyor cycle ends where no part can be picked any more; a drive's trip (the fault reaction) also drops the motion.
+        if sim.control.fault.is_none() && !sim.control.busy() && sim.control.enabled() {
             return Err(CommandError { key: "error-conveyor-unreachable" });
         }
         tally.step(sim);
@@ -1466,9 +1529,13 @@ pub struct Verdict {
 }
 
 /// Whether a value or a limit of these verdicts is NaN or infinite: what an unstable, diverging loop leaves behind
-/// (a result that is not a number is not a pass either). Front ends say so (`verdict-not-finite`).
+/// (a result that is not a number is not a pass either). Front ends say so (`verdict-not-finite`). A life of infinity
+/// is no such result: a part that takes no load or no turn does not wear out, and passes (its row is kept).
 pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bool {
-    verdicts.into_iter().any(|v| !v.value.is_finite() || !v.limit.is_finite())
+    verdicts.into_iter().any(|v| {
+        let endless = v.check.ends_with("-life") && v.value == f64::INFINITY && v.limit.is_finite();
+        !endless && (!v.value.is_finite() || !v.limit.is_finite())
+    })
 }
 
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
@@ -1949,11 +2016,16 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
         out.push(at_most("pick-tracking", None, c.tracking_peak, cfg.positive("conveyor.tracking_tolerance_m")?));
         out.push(at_most("parts-missed", None, c.missed_per_minute, 0.0));
     }
+    // A drive's monitoring tripped (effects.drive_monitoring) and no other row says it failed: the run ends at the trip, so
+    // its figures are no judgement of the cycle. An overvoltage trip fails "dc-link-overvoltage" and needs no row of its own.
+    if load.tripped && !out.iter().any(|v| v.check == "dc-link-overvoltage" && !v.ok) {
+        out.push(at_most("drive-trip", None, 1.0, 0.0));
+    }
     Ok(out)
 }
 
-/// The equivalent load of a guide: the cubic mean cbrt(sum F^3 w / sum w) with the weight w (|speed|: over distance);
-/// 0 where nothing moved.
+/// The cubic mean cbrt(sum x^3 w / sum w) with the weight w: a guide's equivalent load (w the |speed|: over distance), a
+/// torque's or a pulley's radial load's over the speed; 0 where nothing moved.
 fn equivalent_load(cubed_sum: f64, weight_sum: f64) -> f64 {
     if weight_sum > 0.0 { (cubed_sum / weight_sum).cbrt() } else { 0.0 }
 }
@@ -2346,16 +2418,8 @@ pub fn belt_tooth_utilisation(cfg: &Config, m: &MotorLoad) -> Result<Option<f64>
     if m.gearbox_torque.is_none() || (m.radial_load_equivalent.is_none() && m.belt_wrap.is_none()) {
         return Ok(None);
     }
-    let allowed = |n: f64| -> f64 {
-        let i = rpm.partition_point(|&r| r <= n);
-        if i == 0 {
-            load[0]
-        } else if i == rpm.len() {
-            load[i - 1]
-        } else {
-            load[i - 1] + (load[i] - load[i - 1]) * (n - rpm[i - 1]) / (rpm[i] - rpm[i - 1])
-        }
-    };
+    let table: Vec<[f64; 2]> = rpm.iter().zip(&load).map(|(&r, &l)| [r, l]).collect();
+    let allowed = |n: f64| crate::drive::interpolate_clamped(&table, n).unwrap_or(load[0]);
     let ratio = own_ratio(cfg, m);
     let teeth = match m.belt_wrap {
         Some(wrap) => wrap * radius / cfg.positive("belt.tooth_pitch_m")?,
@@ -2395,7 +2459,8 @@ pub fn bounds(cfg: &Config) -> Result<Vec<(String, f64, f64)>, ConfigError> {
             });
         }
         cfg.f64(path)?;
-        // A value written as an integer is a count (pole pairs, teeth): its bounds are whole numbers too.
+        // A value that is an integer is a count (teeth, substeps): its bounds are whole numbers too. A config from
+        // `load_config` has a float key as a float however it was written (`Config::floats_as_in`).
         let whole = |v: f64| !cfg.get(path).is_ok_and(toml::Value::is_integer) || v.fract() == 0.0;
         match cfg.f64s(&format!("bounds.{path}"))?[..] {
             [low, high] if low <= high && whole(low) && whole(high) => out.push((path.into(), low, high)),
@@ -2796,12 +2861,14 @@ pub const WORST_PASSES: usize = 3;
 /// the link fills up to its room at every corner that brakes hard (the margin is 0 at all of them). It is ranked by the
 /// energy in the capacitors, any failing run above any passing one.
 fn badness(v: &Verdict) -> f64 {
-    match v.check {
+    let bad = match v.check {
         // J: no braking stores a gigajoule.
         "dc-link-energy" => v.value + if v.ok { 0.0 } else { 1e9 },
         _ if AT_LEAST.contains(&v.check) => v.limit - v.value,
         _ => v.value - v.limit,
-    }
+    };
+    // A result that is no number is the worst there is, not the best a comparison can make of it.
+    if bad.is_nan() { f64::INFINITY } else { bad }
 }
 
 /// A search for the worst combination of the uncertain parameters, per verdict. With n parameters the bounds have
@@ -5344,6 +5411,13 @@ mod tests {
         assert!(any_not_finite(&[row(1.0, 2.0), row(f64::INFINITY, 2.0)]));
         assert!(any_not_finite(&[row(f64::NAN, 2.0)]));
         assert!(any_not_finite(&[row(1.0, f64::NAN)]));
+        // A life of infinity passes, in every life check; a NaN life, or an infinite value of another check, does not.
+        let life = |check, value: f64| Verdict { check, motor: None, value, limit: 20000.0, ok: value >= 20000.0 };
+        for check in AT_LEAST.iter().filter(|c| c.ends_with("-life")) {
+            assert!(!any_not_finite(&[life(check, f64::INFINITY)]), "{check}");
+            assert!(any_not_finite(&[life(check, f64::NAN)]), "{check}");
+        }
+        assert!(any_not_finite(&[Verdict { limit: f64::INFINITY, ..life("guide-life", f64::INFINITY) }]));
     }
 
     /// By hand: a winding that settles at 102 K on every odd pass and 92 K on every even one (a pick alternating between
@@ -5634,6 +5708,17 @@ line_module_efficiency = 0.9
         assert_eq!(utilisation(&pushed), f64::INFINITY);
         assert_eq!(utilisation(&Verdict { value: 0.0, ..pushed.clone() }), f64::INFINITY);
         assert_eq!(utilisation(&Verdict { value: 2.0, ok: true, ..pushed }), 0.25);
+    }
+
+    /// A verdict whose value is NaN is the worst a search can find, from above and from below: its badness is infinite,
+    /// beyond any honest failure (as NaN it would compare as neither worse nor better).
+    #[test]
+    fn a_nan_verdict_is_the_worst_badness() {
+        let over = at_most("motor-peak", Some(0), 3.0, 1.0);
+        for v in [at_most("motor-peak", Some(0), f64::NAN, 1.0), at_least("guide-life", None, f64::NAN, 20000.0)] {
+            assert_eq!(badness(&v), f64::INFINITY, "{}", v.check);
+            assert!(badness(&v) > badness(&over));
+        }
     }
 
     /// a_ISO of ISO 281:2007 by hand from the standard's formulae (worked out separately in Python). Rated viscosity

@@ -1328,6 +1328,12 @@ impl Controller {
         if self.reacting.is_some() {
             return Err(CommandError { key: "error-fault" });
         }
+        // NaN would latch in the drive's filters and keep the torque limit's full torque on.
+        if let DriveMode::Velocity(v) | DriveMode::Torque(v) = mode
+            && !v.is_finite()
+        {
+            return Err(CommandError { key: "error-setpoint-not-finite" });
+        }
         // A stepper's step generator and a V/f converter take no torque setpoint.
         if matches!(mode, DriveMode::Torque(_)) && self.motor_params[k].motor.open_loop() {
             return Err(CommandError { key: "error-open-loop" });
@@ -1768,6 +1774,31 @@ impl Controller {
     /// Whether the gripper is closing or opening (effects.gripper_time).
     pub fn gripper_acting(&self) -> bool {
         self.gripping.is_some()
+    }
+
+    /// Whether `other` (from a snapshot) has the per-axis and per-motor vectors of this controller, so that taking it
+    /// over cannot index outside them.
+    pub fn same_shape(&self, other: &Controller) -> bool {
+        let lens = |c: &Controller| {
+            [
+                c.motor_params.len(),
+                c.dc_link_rooms.len(),
+                c.friction_signals.len(),
+                c.valves.len(),
+                c.drives.len(),
+                c.set_pos.len(),
+                c.set_vel.len(),
+                c.set_acc.len(),
+                c.tool_error.len(),
+                c.setpoint_offset.len(),
+                c.motor_pos.len(),
+                c.motor_vel.len(),
+                c.raw_pos.len(),
+                c.raw_vel.len(),
+                c.raw_acc.len(),
+            ]
+        };
+        lens(self) == lens(other)
     }
 
     /// The setpoint as planned, before input shaping: during a dwell, the target.

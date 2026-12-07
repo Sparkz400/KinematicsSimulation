@@ -1142,6 +1142,62 @@ fn a_bound_on_the_moved_mass_gives_the_hand_calculated_band_and_fails_the_verdic
     assert_eq!(bounds(&typo).unwrap_err().detail(), "mass.cariage_kg");
 }
 
+/// A float key written without a point (`carriage_kg = 4`) is the float 4.0 of the built-in config, not a count: the
+/// config is the same, its bounds may be fractions, `--set` takes 4.5, and a bounded value is not rounded. A real count
+/// (`sim.substeps`) stays an integer, and the file's own text is not what changed (the app's save compares by number).
+#[test]
+fn a_float_key_written_whole_is_not_a_count() {
+    use sim_components::analysis::{bounds, set_bounded};
+    use sim_components::{load_config, set_config_text};
+    let whole = ENTRY.default_config.replace("carriage_kg = 4.0", "carriage_kg = 4");
+    assert_ne!(whole, ENTRY.default_config);
+    let mut cfg = load_config(&ENTRY, &whole).unwrap();
+    assert_eq!(cfg, ENTRY.config());
+    let raw = Config::parse(&whole).unwrap();
+    assert!(cfg.same_as(&raw) && raw != cfg);
+    assert!(cfg.get("sim.substeps").unwrap().is_integer());
+    set_config_text(&ENTRY, &mut cfg, "mass.carriage_kg=4.5").unwrap();
+    assert_eq!(cfg.f64("mass.carriage_kg").unwrap(), 4.5);
+    // Hand calculation: the band [3.5, 5] around 4 is a fraction, which a count would refuse; set_bounded keeps 3.5.
+    let banded = whole.replace("[bounds]\n", "[bounds]\nmass.carriage_kg = [3.5, 5]\n");
+    let mut cfg = load_config(&ENTRY, &banded).unwrap();
+    assert!(bounds(&cfg).unwrap().contains(&("mass.carriage_kg".to_string(), 3.5, 5.0)));
+    set_bounded(&mut cfg, "mass.carriage_kg", 3.5).unwrap();
+    assert_eq!(cfg.f64("mass.carriage_kg").unwrap(), 3.5);
+}
+
+/// A table set as a whole is checked key by key, as a file's keys are: a misspelt one is refused with the nearest key.
+#[test]
+fn a_table_set_as_a_whole_has_its_keys_checked() {
+    use sim_components::{config_hint, set_config_text};
+    let mut cfg = ENTRY.config();
+    let err = set_config_text(&ENTRY, &mut cfg, "start={pose=[0.1], typo_key=5}").unwrap_err();
+    assert_eq!((err.key(), err.detail()), ("error-config-unknown", "start.typo_key"));
+    let err = set_config_text(&ENTRY, &mut cfg, "start={pos=[0.1]}").unwrap_err();
+    assert!(matches!(config_hint(&ENTRY, &cfg, &err), Some(sim_core::ConfigHint::Nearest(p)) if p == "start.pose"));
+    assert_eq!(cfg, ENTRY.config());
+    set_config_text(&ENTRY, &mut cfg, "start={pose=[0.2]}").unwrap();
+    assert_eq!(cfg.f64s("start.pose").unwrap(), [0.2]);
+}
+
+/// A speed or torque setpoint that is NaN or infinite is refused (it would latch in the drive's filters), and the
+/// drive stays as it was, finite.
+#[test]
+fn a_non_finite_setpoint_is_refused() {
+    use sim_components::DriveMode;
+    let mut sim = Sim::new(&ENTRY, &ENTRY.config()).unwrap();
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        for mode in [DriveMode::Torque(bad), DriveMode::Velocity(bad)] {
+            assert_eq!(sim.set_drive_mode(0, mode).unwrap_err().key, "error-setpoint-not-finite");
+        }
+    }
+    for _ in 0..50 {
+        sim.step();
+    }
+    assert!(sim.state.iter().all(|x| x.is_finite()) && sim.control.drives[0].mode() == DriveMode::Position);
+    sim.set_drive_mode(0, DriveMode::Torque(0.1)).unwrap();
+}
+
 /// The optimiser finds a shorter cycle that still passes every verdict, and refuses a cycle that fails
 /// one to begin with.
 #[test]
@@ -2625,6 +2681,39 @@ fn the_gripper_hold_judges_the_held_part_against_the_cup_and_the_optimiser_keeps
     assert!(found.after.duration > unbound.after.duration + 1e-3, "{:?} against {:?}", found.changes, unbound.changes);
 }
 
+/// A run stepped from outside with its plots limited (`Tally::limit_plots`, as `kinematics_sim.Sim` does) keeps of the
+/// gripper's held samples only the one that asks most of the cup, and 8 operating points per motor, and judges every
+/// check as the run that keeps them all, bit for bit; with jaws (no cup to judge) it keeps no held sample.
+#[test]
+fn a_limited_tally_keeps_the_worst_held_sample_and_judges_as_the_whole_run() {
+    use sim_components::analysis::{Tally, verdicts};
+    let cup = "kind = \"vacuum\"\ncup_volume_m3 = 2.0e-5\ngenerator_flow_m3_s = 1.6666666666666666e-4\n\
+               vacuum_pa = 80000.0\nholding_pressure_pa = 60000.0\nvent_flow_m3_s = 6.666666666666667e-4\n\
+               release_pressure_pa = 10000.0\ncup_area_m2 = 1.0e-3\nfriction_coefficient = 0.5\n";
+    for (gripper, kept_held) in [(cup, 1), (JAWS, 0)] {
+        let mut cfg = with_gripper(gripper, &["effects.belt_stretch = false"]);
+        cfg = Config::parse(&cfg.to_text().unwrap().replace("[ratings]\n", "[ratings]\ngripper_safety_factor = 1.0\n"))
+            .unwrap();
+        let mut sim = Sim::new(&ENTRY, &cfg).unwrap();
+        let (mut whole, mut kept) = (Tally::new(&sim, false), Tally::new(&sim, false));
+        kept.limit_plots(8, &cfg);
+        sim.command(sim_components::Command::StartCycle).unwrap();
+        let end = sim.time() + 1.5;
+        while sim.time() < end {
+            sim.step();
+            whole.step(&sim);
+            kept.step(&sim);
+        }
+        let (whole, kept) = (whole.finish(&sim, sim.time()), kept.finish(&sim, sim.time()));
+        assert!(whole.held_accelerations.len() > 100, "{} held samples", whole.held_accelerations.len());
+        assert_eq!(kept.held_accelerations.len(), kept_held);
+        assert!(whole.motors[0].points.len() > 1000 && kept.motors[0].points.len() <= 8);
+        let (a, b) = (verdicts(&cfg, &whole).unwrap(), verdicts(&cfg, &kept).unwrap());
+        assert_eq!(a.iter().any(|v| v.check == "gripper-hold"), kept_held == 1);
+        assert_eq!(format!("{a:?}"), format!("{b:?}"));
+    }
+}
+
 /// Drive modes from outside (`DriveMode`): torque and speed setpoints of an outside controller on the rigid axis.
 mod outside_control {
     use super::*;
@@ -2985,4 +3074,62 @@ fn the_fit_s_errors_cover_its_noise() {
     for (q, (d, e)) in z(&fit).into_iter().enumerate() {
         eprintln!("no noise, value {q}: {d:+.3e} ± {e:.3e} ({:+.2} σ)", d / e);
     }
+}
+
+/// A drive that tripped on its monitoring (effects.drive_monitoring, a following error window of 1e-6 rad that the first
+/// acceleration exceeds) ends the run at the trip: on a cycle run (no conveyor, so no "error-conveyor-unreachable") and on
+/// a path run its verdicts fail "drive-trip", so the candidate does not pass and is ranked by it.
+#[test]
+fn a_drive_that_tripped_on_monitoring_fails_the_verdicts() {
+    use sim_components::analysis::{analyse_trajectory, verdicts};
+    let mut cfg = ideal_rigid();
+    for e in ["effects.drive_monitoring = true", "drive.following_error_window_rad = 1e-6"] {
+        cfg.set_text(e).unwrap();
+    }
+    let judged = |load: &sim_components::analysis::CycleLoad| {
+        let all = verdicts(&cfg, load).unwrap();
+        (load.tripped, all.iter().filter(|v| !v.ok).map(|v| v.check).collect::<Vec<_>>())
+    };
+    let cycle = analyse_cycle(&mut Sim::new(&ENTRY, &cfg).unwrap()).unwrap();
+    let (tripped, failed) = judged(&cycle);
+    assert!(tripped && failed.contains(&"drive-trip"), "{failed:?}");
+    let mut sim = Sim::new(&ENTRY, &cfg).unwrap();
+    let (mut tool, mut speed) = (vec![0.0], vec![0.0]);
+    sim.machine.tool_state(&sim.state, &mut tool, &mut speed);
+    let path = vec![(0.0, tool.clone()), (0.4, vec![tool[0] + 0.3]), (0.8, tool)];
+    let run = analyse_trajectory(&mut sim, path).unwrap();
+    let (tripped, failed) = judged(&run);
+    assert!(tripped && failed.contains(&"drive-trip"), "{failed:?}");
+    let candidate = sim_components::catalog::Candidate {
+        result: Some((run.clone(), verdicts(&cfg, &run).unwrap())),
+        ..Default::default()
+    };
+    assert!(!candidate.passes() && candidate.tightest() == Some(("drive-trip", f64::INFINITY)));
+}
+
+/// A motor, pulley and guide that take no load and make no turn (what a still axis leaves, the cubic means 0 where
+/// nothing moved) have lives of infinity: they pass, and the verdicts are not "not finite".
+#[test]
+fn a_still_axis_has_infinite_lives_that_pass() {
+    use sim_components::analysis::{analyse_trajectory, any_not_finite, verdicts};
+    let cfg = ideal_rigid();
+    let mut sim = Sim::new(&ENTRY, &cfg).unwrap();
+    let (mut tool, mut speed) = (vec![0.0], vec![0.0]);
+    sim.machine.tool_state(&sim.state, &mut tool, &mut speed);
+    let mut run = analyse_trajectory(&mut sim, vec![(0.0, tool.clone()), (0.8, tool)]).unwrap();
+    let m = &mut run.motors[0];
+    m.mean_speed = 0.0;
+    m.gearbox_life_torque = m.gearbox_life_torque.map(|_| 0.0);
+    m.radial_load_equivalent = m.radial_load_equivalent.map(|_| 0.0);
+    for g in &mut run.guides {
+        g.equivalent = 0.0;
+        g.speed = g.speed.map(|_| 0.0);
+    }
+    run.guide_load = run.guide_load.map(|(p, _)| (p, 0.0));
+    run.guide_speed = run.guide_speed.map(|_| 0.0);
+    let all = verdicts(&cfg, &run).unwrap();
+    let lives: Vec<_> = all.iter().filter(|v| v.check.ends_with("-life")).map(|v| (v.check, v.value, v.ok)).collect();
+    let infinite = |check| (check, f64::INFINITY, true);
+    assert_eq!(lives, [infinite("pulley-bearing-life"), infinite("gearbox-life"), infinite("guide-life")]);
+    assert!(!any_not_finite(&all));
 }

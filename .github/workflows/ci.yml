@@ -48,6 +48,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       # The toolchain the project is built and tested with locally; clippy's lints change between releases.
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master as of 2026-11-13
@@ -66,6 +68,14 @@ jobs:
           cargo metadata --no-deps --format-version 1 | python3 -c "import json, sys;
           p = [x['name'] for x in json.load(sys.stdin)['packages'] if x['publish'] != []];
           sys.exit(f'publish = false missing in: {p}' if p else 0)"
+
+      # The licence list is generated (for both release platforms whatever the runner is) and has to be current; a
+      # new dependency with a licence that needs a decision fails the script itself.
+      - name: Third-party licences current
+        if: runner.os == 'Linux'
+        run: |
+          python3 tools/third_party_licenses.py
+          git diff --exit-code THIRD-PARTY-LICENSES.md
 
       # Bevy (window, input, audio) and the native file dialog need these on Linux.
       - name: Linux system libraries
@@ -94,6 +104,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master as of 2026-11-13
         with:
           toolchain: "1.98.1"
@@ -139,6 +151,8 @@ jobs:
     timeout-minutes: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 300 || 12 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       # nextest starts every binary of the archive to list its tests: the app's needs Bevy's libraries on Linux.
       - name: Linux system libraries
         if: runner.os == 'Linux'
@@ -186,6 +200,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Linux system libraries
         if: runner.os == 'Linux'
         run: |
@@ -255,6 +271,8 @@ jobs:
     timeout-minutes: 355
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Linux system libraries
         if: runner.os == 'Linux'
         run: |
@@ -282,6 +300,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master as of 2026-11-13
         with:
           toolchain: "1.98.1"
@@ -307,6 +327,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master as of 2026-11-13
         with:
           toolchain: "1.98.1"
@@ -334,6 +356,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
           command: check
@@ -343,6 +367,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master as of 2026-11-13
         with:
           toolchain: "1.98.1"
@@ -372,6 +398,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master as of 2026-11-13
         with:
           toolchain: "1.98.1"
@@ -398,6 +426,9 @@ jobs:
         run: |
           if [ "$FULL" = "true" ]; then marks=(); else marks=(-m "not slow"); fi
           pytest crates/sim-py/tests -q -n auto --durations=15 "${marks[@]}"
+      - name: FMU check helpers
+        if: ${{ !cancelled() }}
+        run: python -m unittest tools/test_check_fmu.py -v
       # STEP reading needs OpenCascade (cadquery-ocp); the FreeCAD macro's test skips without FreeCAD. The tests find
       # the sim-cli built above in target/release.
       - name: CAD mass tests

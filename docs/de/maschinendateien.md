@@ -94,7 +94,7 @@ beim Instanziieren daraus, für FMI 2.0 wie 3.0; das Werkzeug, das sie einliest,
 
 App: **Öffnen** in der Zeile der Konfigurationsdatei (oder **Öffnen…** für den Dateidialog) öffnet eine Maschinendatei wie eine Konfiguration, und die
 Maschine wechselt mit. **Speichern** schreibt die geänderten Werte in die Datei zurück und behält ihre Kommentare; über
-eine JSON-Datei wird nicht geschrieben. Die App kann auch gleich mit einer starten:
+eine JSON-Datei wird nicht geschrieben. Eine Maschinendatei schreibt nur die Konfiguration, die aus ihr geöffnet wurde; „Speichern“ einer anderen Konfiguration auf diesen Pfad wird mit einer Meldung abgelehnt. Die App kann auch gleich mit einer starten:
 `sim-app --machine-file machines/h-bot.toml`.
 
 SPS-Anbindung: `sim-opcua --machine-file machines/h-bot.toml [--port N] [--lang en|de]`, an Stelle der Kennung einer
@@ -257,7 +257,7 @@ Motorsignale und von `--motor N`.
 | `pulley` | `gearbox` | Pflicht | das Getriebe, dessen Abtrieb sie dreht; eine Scheibe, Spindel, Zahnstange oder ein Rundtisch je Getriebe |
 | | `radius_m` | Pflicht | Wirkradius, m |
 | | `inertia_kgm2` | Pflicht | Trägheit ohne Riemen, kg m² |
-| `section` | `length_m` | Pflicht | geometrische Länge bei allen Achsen auf 0, m |
+| `section` | `length_m` | Pflicht | geometrische Länge bei allen Achsen auf 0, m; sie muss über den ganzen Hub jeder Achse über 0 bleiben (sonst abgelehnt, mit dem Schlüssel in der Meldung) |
 | | `axes` | Pflicht | je Achsen-id: wie viel länger der Abschnitt je Meter dieser Achse wird |
 | | `pulleys` | Pflicht | je Scheiben-id: `+1`, wo ihr Vorwärtsdrehen Riemen einspeist, `-1`, wo es Riemen herausnimmt |
 | | `key` | | Übersetzungsschlüssel seines Namens; Vorgabe `belt-section-<id>`; Signale `belt.<id>.*` |

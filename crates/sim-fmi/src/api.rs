@@ -26,6 +26,7 @@
 
 use crate::api3::fmi3LogMessageCallback;
 use crate::{Kind, LOG_CATEGORIES, Model, texts};
+use sim_components::sim::{PathRun, PathRunError};
 use sim_components::{Command, DriveMode, Sim, Snapshot, StopCategory, load_config};
 use sim_core::Translations;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
@@ -134,6 +135,8 @@ pub struct Instance {
     start_time: f64,
     /// Built from the parameters when initialisation needs it, and dropped when a parameter changes before that.
     sim: Option<Sim>,
+    /// The config's `program.orientation_speed_rad_s`, read with the simulation (`build_sim`) for the paths it plans.
+    orientation_speed: f64,
     sample: Vec<f64>,
     /// What `fmi2GetString` handed out, valid until its next call.
     strings: Vec<CString>,
@@ -164,10 +167,21 @@ fn log(logger: Logger, environment: *mut c_void, name: &CStr, status: fmi2Status
     }
 }
 
-/// The resources folder from its URI (`file:///C:/dir/resources`, `file:/dir`, or a plain path).
+/// The resources folder from its URI (`file:///C:/dir/resources`, `file://localhost/dir`, `file:/dir`,
+/// `file://server/share/dir` as the network path `//server/share/dir`, or a plain path), per cent codes decoded.
 fn resource_dir(uri: &str) -> PathBuf {
-    let path = uri.strip_prefix("file://").or_else(|| uri.strip_prefix("file:")).unwrap_or(uri);
-    let path = path.strip_prefix("localhost").unwrap_or(path);
+    let Some(rest) = uri.strip_prefix("file:") else { return PathBuf::from(uri) };
+    // After `//` comes the host up to the next slash: none or `localhost` is this machine, another is a network share.
+    // A drive there (`file://C:/dir`, which some importers write) is no host but the start of the path.
+    let (host, path) = match rest.strip_prefix("//") {
+        Some(after) => match after.split_at(after.find('/').unwrap_or(after.len())) {
+            (host, _) if host.ends_with(':') => ("", after),
+            split => split,
+        },
+        None => ("", rest),
+    };
+    let share = !host.is_empty() && !host.eq_ignore_ascii_case("localhost");
+    let path = &format!("{}{path}", if share { format!("//{host}") } else { String::new() });
     let mut bytes = Vec::new();
     let raw = path.as_bytes();
     let mut i = 0;
@@ -186,7 +200,7 @@ fn resource_dir(uri: &str) -> PathBuf {
     }
     let path = String::from_utf8_lossy(&bytes).into_owned();
     // `/C:/dir` is a Windows path with the slash of the URI in front.
-    let windows = cfg!(windows) && path.starts_with('/') && path.as_bytes().get(2) == Some(&b':');
+    let windows = cfg!(windows) && !share && path.starts_with('/') && path.as_bytes().get(2) == Some(&b':');
     PathBuf::from(if windows { &path[1..] } else { &path })
 }
 
@@ -194,6 +208,21 @@ fn resource_dir(uri: &str) -> PathBuf {
 /// The pointer is null or points to a NUL-terminated string.
 pub(crate) unsafe fn text<'a>(p: *const c_char) -> &'a str {
     if p.is_null() { "" } else { unsafe { CStr::from_ptr(p) }.to_str().unwrap_or("") }
+}
+
+/// The string `p` points to as a value of variable `vr`; refused when it is not UTF-8, which `text` would read as empty
+/// (a `config_file` that is not valid would then run the embedded config without a word).
+///
+/// # Safety
+/// As `text`.
+pub(crate) unsafe fn string_value(p: *const c_char, vr: u32) -> Result<Value, Fail> {
+    if p.is_null() {
+        return Ok(Value::Text(String::new()));
+    }
+    match unsafe { CStr::from_ptr(p) }.to_str() {
+        Ok(t) => Ok(Value::Text(t.into())),
+        Err(_) => Err(("fmi-error-string", vr.to_string())),
+    }
 }
 
 /// `n` values at `p`; refused when `p` is null and `n` is not 0.
@@ -361,15 +390,17 @@ impl Instance {
     /// The simulation for the parameters as set, built when it is not there yet.
     fn ensure_sim(&mut self) -> Result<(), Fail> {
         if self.sim.is_none() {
-            self.sim = Some(self.build_sim(&self.set)?);
+            let (sim, speed) = self.build_sim(&self.set)?;
+            (self.sim, self.orientation_speed) = (Some(sim), speed);
             self.take_sample();
         }
         Ok(())
     }
 
     /// The simulation for the parameters in `set`: the config of the FMU or of `config_file`, with the effect switches
-    /// that were set on top. Refused when it would give other variables than the model description has.
-    fn build_sim(&self, set: &[Option<Value>]) -> Result<Sim, Fail> {
+    /// that were set on top, with the config's orientation speed. Refused when it would give other variables than the
+    /// model description has.
+    fn build_sim(&self, set: &[Option<Value>]) -> Result<(Sim, f64), Fail> {
         let find = |kind: Kind| self.find(&kind);
         let machine = self.text_in(set, find(Kind::Machine));
         // The FMU's own machine, which may come from a machine file; another one by its id among the registered.
@@ -391,6 +422,7 @@ impl Instance {
                 cfg.set_text(&format!("effects.{name} = {on}")).map_err(refused)?;
             }
         }
+        let speed = sim_components::program::orientation_speed_of(&cfg).map_err(refused)?;
         let sim = Sim::new(entry, &cfg).map_err(refused)?;
         let signals = sim.signal_infos();
         let expected: Vec<(&str, &str)> = self
@@ -407,7 +439,7 @@ impl Instance {
                 expected.iter().zip(&found).find(|(a, b)| a != b).map_or(String::new(), |(a, _)| a.0.into());
             return Err(("fmi-error-variables", differing));
         }
-        Ok(sim)
+        Ok((sim, speed))
     }
 
     fn take_sample(&mut self) {
@@ -416,9 +448,18 @@ impl Instance {
         }
     }
 
+    /// FMI allows getting values from initialisation mode on: before it the start time is not yet set up.
+    fn readable(&self) -> Result<(), Fail> {
+        self.in_mode(&[Mode::Initialising, Mode::Stepping, Mode::Terminated], "Get")
+    }
+
+    pub(crate) fn get_bool(&self, vr: u32) -> Result<bool, Fail> {
+        self.readable()?;
+        Ok(self.bool_value(self.variable(vr, "Boolean")?))
+    }
+
     pub(crate) fn get_real(&mut self, vr: u32) -> Result<f64, Fail> {
-        // FMI allows getting values from initialisation mode on: before it the start time is not yet set up.
-        self.in_mode(&[Mode::Initialising, Mode::Stepping, Mode::Terminated], "Get")?;
+        self.readable()?;
         let index = self.variable(vr, "Real")?;
         match self.model.variables[index].kind {
             Kind::Signal(i) => {
@@ -602,27 +643,14 @@ impl Instance {
         let file = self.text_value(self.find(&Kind::PathFile));
         let text = if file.is_empty() { self.text_value(self.find(&Kind::PathText)) } else { read(&file)? };
         let time_optimal = self.bool_value(self.find(&Kind::TimeOptimal));
-        // The config's own `program.orientation_speed_rad_s`, as the simulator's path run reads it.
-        let machine = self.text_value(self.find(&Kind::Machine));
-        let entry = if machine == self.model.entry.id {
-            self.model.entry
-        } else {
-            sim_machines::find(&machine).ok_or(("fmi-error-config", machine.clone()))?
-        };
-        let config_file = self.text_value(self.find(&Kind::ConfigFile));
-        let config_text = if config_file.is_empty() { self.model.config_text.clone() } else { read(&config_file)? };
-        let refused = |e: sim_core::ConfigError| ("fmi-error-config", self.tr.tr_arg(e.key(), e.detail()));
-        let cfg = load_config(entry, &config_text).map_err(refused)?;
-        let speed = sim_components::program::orientation_speed_of(&cfg).map_err(refused)?;
-        let runs =
-            sim_components::program::read_with(&file, &text, sim.machine.axes(), sim.control.planned_pos(), speed)
-                .map_err(|e| ("fmi-error-path", format!("{file}:{}: {}", e.line, self.tr.tr_arg(e.key, &e.detail))))?;
-        // A program with feeds is planned run by run; one run at the axes' limits as a path file is.
-        match sim_components::program::as_path(&runs) {
-            Some(pieces) => sim.plan_path(pieces, time_optimal),
-            None => sim.plan_program(&runs, time_optimal),
-        }
-        .map_err(|e| ("fmi-error-path", self.tr.tr(e.key).to_string()))
+        let run =
+            PathRun { file: file.clone(), program: text, time_optimal, orientation_speed: self.orientation_speed };
+        sim.plan_run(&run).map_err(|e| match e {
+            PathRunError::Read(e) => {
+                ("fmi-error-path", format!("{file}:{}: {}", e.line, self.tr.tr_arg(e.key, &e.detail)))
+            }
+            PathRunError::Plan(e) => ("fmi-error-path", self.tr.tr(e.key).to_string()),
+        })
     }
 
     pub(crate) fn get_state(&self) -> FmuState {
@@ -637,22 +665,52 @@ impl Instance {
         }
     }
 
+    /// Whether `state` fits this FMU: its GUID, a finite start time, a value of the variable's type for each value
+    /// set, and in step mode a sample with one number per signal and a finite time. Nothing of the instance is read
+    /// out of a state before this passes.
+    pub(crate) fn check_state(&self, state: &FmuState) -> Result<(), Fail> {
+        let refused = |what: &str| ("fmi-error-fmu-state", format!("{}: {what}", state.guid));
+        if state.guid != self.model.guid || state.set.len() != self.model.variables.len() {
+            return Err(("fmi-error-fmu-state", state.guid.clone()));
+        }
+        if !state.start_time.is_finite() {
+            return Err(refused("start time"));
+        }
+        for (value, v) in state.set.iter().zip(&self.model.variables) {
+            let name = match value {
+                None => continue,
+                Some(Value::Real(_)) => "Real",
+                Some(Value::Bool(_)) => "Boolean",
+                Some(Value::Text(_)) => "String",
+            };
+            if name != v.type_name() {
+                return Err(refused(&v.name));
+            }
+        }
+        if let Some((_, sample)) = &state.snapshot {
+            let signals = self.model.variables.iter().filter(|v| matches!(v.kind, Kind::Signal(_))).count();
+            if sample.len() != signals || !sample.first().is_some_and(|t| t.is_finite()) {
+                return Err(refused("outputs"));
+            }
+        }
+        Ok(())
+    }
+
     /// Sets a state: in step mode the simulation is built from the state's parameters and its snapshot restored into
     /// it. Everything is built before anything is changed, so a state that cannot be set leaves the instance as it was.
     pub(crate) fn set_state(&mut self, state: &FmuState) -> Result<fmi2Status, Fail> {
+        self.check_state(state)?;
         let refused = || ("fmi-error-fmu-state", state.guid.clone());
-        if state.guid != self.model.guid || state.set.len() != self.set.len() {
-            return Err(refused());
-        }
-        let (sim, sample) = if matches!(state.mode, Mode::Stepping | Mode::Terminated) {
+        let (sim, sample, speed) = if matches!(state.mode, Mode::Stepping | Mode::Terminated) {
             let (snapshot, sample) = state.snapshot.as_ref().ok_or_else(refused)?;
-            let mut sim = self.build_sim(&state.set)?;
+            let (mut sim, speed) = self.build_sim(&state.set)?;
             sim.restore(snapshot).map_err(|_| refused())?;
-            (Some(sim), sample.clone())
+            (Some(sim), sample.clone(), speed)
         } else {
-            (None, Vec::new())
+            (None, Vec::new(), self.orientation_speed)
         };
         (self.mode, self.start_time, self.set, self.sim) = (state.mode, state.start_time, state.set.clone(), sim);
+        self.orientation_speed = speed;
         (self.sample, self.latched) = (sample, state.latched);
         self.note(EVENTS, fmi2OK, &self.tr.tr_arg("fmi-log-state", &format!("{:?} {:?}", self.mode, self.now())));
         Ok(fmi2OK)
@@ -678,12 +736,13 @@ impl Instance {
 }
 
 /// The serialized state's format; a state of another one (format 2 replayed its steps, format 3 had the snapshot layout
-/// of before 25 November) is refused by name.
-const STATE_MAGIC: &[u8] = b"sim-fmi state 4\0";
+/// of before 25 November, format 4 had no checksum) is refused by name.
+const STATE_MAGIC: &[u8] = b"sim-fmi state 5\0";
 
 impl FmuState {
     /// The state as bytes: the format, the FMU's version, then little-endian numbers, lengths as u64, texts as UTF-8,
-    /// and the snapshot as `postcard` writes it (its layout is the version's, hence the version in front).
+    /// and the snapshot as `postcard` writes it (its layout is the version's, hence the version in front), and the CRC-32
+    /// of all that as four bytes.
     pub(crate) fn to_bytes(&self) -> Vec<u8> {
         let mut out = STATE_MAGIC.to_vec();
         let text = |out: &mut Vec<u8>, t: &str| {
@@ -722,6 +781,8 @@ impl FmuState {
                 out.extend(bytes);
             }
         }
+        // The checksum of everything before it: a flipped byte is damage, not a state that reads back as another one.
+        out.extend(crate::crc32(&out).to_le_bytes());
         out
     }
 
@@ -741,6 +802,11 @@ impl FmuState {
         if version != env!("CARGO_PKG_VERSION") {
             return Err(("fmi-error-fmu-state-version", version));
         }
+        let (body, crc) = bytes.split_at(bytes.len().checked_sub(4).ok_or_else(damaged)?);
+        if crate::crc32(body).to_le_bytes() != crc {
+            return Err(damaged());
+        }
+        read.0 = &read.0[..read.0.len().checked_sub(4).ok_or_else(damaged)?];
         Self::read(&mut read).filter(|_| read.0.is_empty()).ok_or_else(damaged)
     }
 
@@ -875,6 +941,7 @@ pub(crate) fn instantiate(
             mode: Mode::Instantiated,
             start_time: 0.0,
             sim: None,
+            orientation_speed: sim_components::program::ORIENTATION_SPEED,
             sample: Vec::new(),
             strings: Vec::new(),
             latched: [false; 3],
@@ -898,6 +965,7 @@ pub(crate) fn instantiate(
 pub(crate) unsafe fn get_strings(c: *mut c_void, vr: *const u32, n: usize, value: *mut *const c_char) -> fmi2Status {
     unsafe {
         with(c, |i| {
+            i.readable()?;
             i.strings.clear();
             for r in slice(vr, n)? {
                 let index = i.variable(*r, "String")?;
@@ -996,9 +1064,7 @@ pub(crate) unsafe fn state_deserialize(
     unsafe {
         with(c, |i| {
             let state = FmuState::from_bytes(slice(bytes, size)?)?;
-            if state.guid != i.model.guid || state.set.len() != i.model.variables.len() {
-                return Err(("fmi-error-fmu-state", state.guid));
-            }
+            i.check_state(&state)?;
             let slot = slot.as_mut().ok_or(("fmi-error-fmu-state", "null".to_string()))?;
             match (*slot as *mut FmuState).as_mut() {
                 Some(old) => *old = state,
@@ -1228,7 +1294,7 @@ pub unsafe extern "C" fn fmi2GetBoolean(
     unsafe {
         with(c, |i| {
             for (r, v) in slice(vr, nvr)?.iter().zip(slice_mut(value, nvr)?) {
-                *v = i.bool_value(i.variable(*r, "Boolean")?) as fmi2Boolean;
+                *v = i.get_bool(*r)? as fmi2Boolean;
             }
             Ok(fmi2OK)
         })
@@ -1280,7 +1346,7 @@ pub unsafe extern "C" fn fmi2SetString(
     unsafe {
         with(c, |i| {
             for (r, v) in slice(vr, nvr)?.iter().zip(slice(value, nvr)?) {
-                i.set_value(*r, Value::Text(text(*v).into()))?;
+                i.set_value(*r, string_value(*v, *r)?)?;
             }
             Ok(fmi2OK)
         })
@@ -1411,11 +1477,33 @@ unsupported! {
 mod tests {
     use super::*;
 
+    /// The URI forms an importer gives for the resources folder. `file://server/share/dir` was read as the relative
+    /// path `server/share/dir`.
+    #[test]
+    fn the_resources_folder_from_its_uri() {
+        let same = |uri: &str, path: &str| assert_eq!(resource_dir(uri), PathBuf::from(path), "{uri}");
+        same("file:///data/res", "/data/res");
+        same("file:/data/res", "/data/res");
+        same("file://localhost/data/res", "/data/res");
+        same("file://LOCALHOST/data/res", "/data/res");
+        same("file:///data/a%20b%C3%A4/res", "/data/a b\u{e4}/res");
+        same("file://server/share/dir", "//server/share/dir");
+        same("file://server/share/a%20b", "//server/share/a b");
+        same("/plain/path", "/plain/path");
+        same("//server/plain", "//server/plain");
+        if cfg!(windows) {
+            same("file:///C:/dir/res", "C:/dir/res");
+            same("file:///C:/dir/a%20b", "C:/dir/a b");
+            same("file://C:/dir/res", "C:/dir/res");
+            same("file://server/share/dir", r"\\server\share\dir");
+        }
+    }
+
     /// A state of format 2 (which replayed its steps) or of another version of the FMU is refused as such, by its
     /// format or version, not as damaged; a whole state of this version reads back, and one byte more is damage.
     #[test]
     fn a_state_of_another_format_or_version_is_refused_by_name() {
-        for format in [2, 3] {
+        for format in [2, 3, 4] {
             let old = [format!("sim-fmi state {format}\0").as_bytes(), &[0; 40]].concat();
             let named = Some(("fmi-error-fmu-state-version", format!("sim-fmi state {format}")));
             assert_eq!(FmuState::from_bytes(&old).err(), named);
@@ -1443,5 +1531,11 @@ mod tests {
         assert!(back.snapshot.is_none());
         let longer = [bytes.as_slice(), &[0]].concat();
         assert_eq!(FmuState::from_bytes(&longer).err().map(|e| e.0), Some("fmi-error-fmu-state"));
+        // A flipped byte anywhere after the version is damage, found by the checksum.
+        for at in [bytes.len() - 5, bytes.len() - 1, STATE_MAGIC.len() + 8 + env!("CARGO_PKG_VERSION").len() + 12] {
+            let mut flipped = bytes.clone();
+            flipped[at] ^= 1;
+            assert_eq!(FmuState::from_bytes(&flipped).err().map(|e| e.0), Some("fmi-error-fmu-state"), "byte {at}");
+        }
     }
 }
