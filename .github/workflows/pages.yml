@@ -80,7 +80,7 @@ jobs:
       # The validation dashboard under /validation/: the tests docs/validation.md names, run with their values written to
       # a file (KS_VALIDATION_OUT), and a page made from the tables, the run's JUnit file and the values. A failed test
       # shows as failed on the page; CI's own jobs are the gate, so the page is published either way.
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-nextest
       - name: Run the validation tests and build the dashboard
