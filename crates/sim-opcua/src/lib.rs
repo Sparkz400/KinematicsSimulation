@@ -247,20 +247,24 @@ type Open = Weak<dyn std::any::Any + Send + Sync>;
 
 impl ClientTiming {
     fn record(&mut self, context: &RequestContext, at: Instant, write: bool) {
+        let before = self.sessions.len();
         self.sessions.retain(|_, (open, ..)| open.strong_count() > 0);
+        if self.sessions.len() < before {
+            let busiest = |of: fn(&(Open, Intervals, Intervals)) -> &Intervals| {
+                self.sessions.values().map(of).max_by_key(|i| i.count).cloned().unwrap_or_default()
+            };
+            (self.reads, self.writes) = (busiest(|s| &s.1), busiest(|s| &s.2));
+        }
         let session = Arc::downgrade(&context.session);
         let open: Open = session;
         let mine =
             self.sessions.entry(context.session_id).or_insert_with(|| (open, Default::default(), Default::default()));
-        if write {
-            mine.2.record(at)
-        } else {
-            mine.1.record(at)
+        // Only a session that passes the one published takes its place: two clients on one cycle do not take turns.
+        let (mine, published) = if write { (&mut mine.2, &mut self.writes) } else { (&mut mine.1, &mut self.reads) };
+        mine.record(at);
+        if mine.count > published.count {
+            *published = mine.clone();
         }
-        let busiest = |of: fn(&(Open, Intervals, Intervals)) -> &Intervals| {
-            self.sessions.values().map(of).max_by_key(|i| i.count).cloned().unwrap_or_default()
-        };
-        (self.reads, self.writes) = (busiest(|s| &s.1), busiest(|s| &s.2));
     }
 }
 

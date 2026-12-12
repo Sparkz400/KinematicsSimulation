@@ -4907,12 +4907,13 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
   start. Config list entries, `--fault` and the `[maintenance]` slider layer again as on main (two friction faults multiply). The
   mark is a key of the entry, so it survives a saved config and the FMU state's fault text. Tests
   `faults_of_one_part_and_kind_in_a_config_layer_whatever_their_order` (by hand: 2.8 on the slider, 1.8 / 5.04 for the list,
-  6.6 / 2.2 for the bursts; failed without the fix), `a_later_injected_fault_of_the_same_part_and_kind_supersedes_the_earlier_from_its_start`,
+  6.6 / 2.2 for the bursts, 2.6 / 11.96 for `guide:friction`; failed without the fix), `a_later_injected_fault_of_the_same_part_and_kind_supersedes_the_earlier_from_its_start`,
   `a_saved_fmu_state_carries_the_faults_injected_before_it` (a 0 injected after a restored state clears it; fails without the
   mark), `a_fault_injected_again_replaces_the_earlier_one_of_its_part_and_kind` unchanged and passing. The MCP `inject_fault` adds
   to the session's config list, not through `Sim::inject`: its faults layer.
 - X2, a closed OPC UA session's timing stayed published: fixed. `ClientTiming` holds each session weakly, drops the ones the
-  server dropped (closed or expired) and publishes the busiest open session. `a_closed_session_is_no_longer_timed` (failed
+  server dropped (closed or expired); the published series is replaced only by a session that passes it (as before, so two
+  clients on one cycle do not take turns), and from the open ones when a session went. `a_closed_session_is_no_longer_timed` (failed
   without the fix: 29 published, A's).
 - X3, the FMU's START_S on the internal clock: fixed, the start time of the experiment is taken off (FMI 2 and 3 share the step).
   `a_fault_start_is_on_the_importers_clock` (failed without the fix).
