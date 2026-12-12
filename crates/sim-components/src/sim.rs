@@ -923,6 +923,7 @@ impl Sim {
         self.mirror_model();
         let planner = self.model.as_deref().unwrap_or(self.machine.as_ref());
         self.control.update(self.step, planner, &self.state, &mut self.torque);
+        self.unmirror_model();
         if self.control.payload_attached != self.payload_attached {
             // A pick the machine cannot make where the tool really is (a hook block that hangs inside the payload) is
             // refused as the cycle's segment is at load (`Machine::refuses_pick`): the payload stays off.
@@ -1334,6 +1335,7 @@ impl Sim {
                 }
                 (None, _) => {
                     self.machine.set_fault(&fault.part, &fault.kind, severity);
+                    self.machine.fault_event(&mut self.state, &fault.part, &fault.kind, severity);
                 }
             }
             let jump = std::mem::take(&mut self.control.fault_jump);
@@ -1390,11 +1392,25 @@ impl Sim {
         self.model.as_deref().unwrap_or(self.machine.as_ref())
     }
 
+    /// The memory the planning model has (`Machine::memory`), `None` where the controller plans with the machine itself.
+    pub fn planning_memory(&self) -> Option<Vec<f64>> {
+        self.model.as_ref().map(|m| m.memory())
+    }
+
     /// Gives the planning model what the machine keeps between steps outside its state, as the machine has it
     /// (`Machine::memory`), so that with no fault in force it is the machine, bit for bit.
     fn mirror_model(&mut self) {
         if let Some(model) = &mut self.model {
             model.set_memory(&self.machine.memory());
+        }
+    }
+
+    /// Gives the machine back what the planning model's calls left in its memory. A machine whose inverse kinematics walks from
+    /// the last solution (the arms: `Machine::memory`) keeps that solution in whichever copy was asked last; with one machine the
+    /// controller's calls and the plant's walk on from each other, and this keeps it so with two.
+    fn unmirror_model(&mut self) {
+        if let Some(model) = &self.model {
+            self.machine.set_memory(&model.memory());
         }
     }
 

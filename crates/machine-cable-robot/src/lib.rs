@@ -569,6 +569,9 @@ pub struct CableRobot {
     g: f64,
     elastic: bool,
     winches: Vec<RotaryJoint>,
+    /// Per cable: snapped (`cable.<n>`/`snap`, from severity 0.5), so that it pulls and weighs nothing and holds no energy; the winch
+    /// goes on spooling it.
+    cut: Vec<bool>,
     /// Per winch the mass at its cable: the drum's J / r^2, with effects.cable_inertia and the cable's mass the cable
     /// running at the drum's speed too, rho (capacity + run).
     drum_mass: Vec<f64>,
@@ -808,6 +811,7 @@ impl CableRobot {
             g: if cfg.bool("effects.gravity")? { G } else { 0.0 },
             elastic: cfg.bool("effects.cable_stretch")?,
             winches: vec![winch; m],
+            cut: vec![false; m],
             drum_mass: runs.iter().map(|r| drum_mass + cable_moving + rope * r).collect(),
             drum_radius,
             thermal: ThermalFeedback::from_config(cfg)?,
@@ -1050,7 +1054,7 @@ impl CableRobot {
         let mut potential = 0.0;
         if self.rope > 0.0 {
             let half = 0.5 * self.rope * self.g;
-            for (k, s) in spans.iter().enumerate() {
+            for (k, s) in spans.iter().enumerate().filter(|(k, _)| !self.cut[*k]) {
                 // The cable paid out has come up from the drum to the pulley, `drop` higher: rho g h l.
                 let (dz, lift) = (s.dz, self.rope * self.g * self.drop(k));
                 let f = match free {
@@ -1489,7 +1493,7 @@ impl CableRobot {
     fn tensions(&self, spans: &[Span], rates: &[f64], free: &[f64], free_rates: &[f64]) -> Tensions {
         let m = self.m();
         let mut out = Tensions { platform: PerCable::zeros(m), drum: PerCable::zeros(m), damper: PerCable::zeros(m) };
-        for k in 0..m {
+        for k in (0..m).filter(|k| !self.cut[*k]) {
             let e = spans[k].length - free[k];
             let (t0, c) = (self.ea * e / free[k], self.sag(&spans[k]));
             // A sagging cable pulls slack too; the damping is the stretch's, taut.
@@ -1814,7 +1818,9 @@ impl CableRobot {
             if self.elastic {
                 kinetic += 0.5 * self.drum_mass[k] * free_rates[k].powi(2) + 0.5 * j.rotor_inertia * speed[k].powi(2);
                 elastic += j.gearbox.energy(rotor[k], free[k]);
-                elastic += self.spring_energy(&spans[k], free[k]);
+                if !self.cut[k] {
+                    elastic += self.spring_energy(&spans[k], free[k]);
+                }
             } else {
                 kinetic += 0.5 * (self.drum_mass[k] + j.reflected_inertia()) * free_rates[k].powi(2);
             }
@@ -1863,6 +1869,29 @@ impl CableRobot {
 }
 
 impl Machine for CableRobot {
+    /// The cables, which can snap (`cable.<winch id>`): a snapped one is gone from the platform's forces, the drum's and the energy, so
+    /// it needs the elastic cables.
+    fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
+        (0..self.m())
+            .map(|k| sim_core::FaultPart {
+                id: format!("cable.{}", MOTOR_IDS[k]),
+                kinds: vec!["snap"],
+                needs: Some("cable_stretch"),
+            })
+            .collect()
+    }
+    /// A cable snaps from severity 0.5 up and is whole below it: a snap has no half.
+    fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
+        let Some(k) = part.strip_prefix("cable.").and_then(|id| MOTOR_IDS[..self.m()].iter().position(|m| *m == id))
+        else {
+            return false;
+        };
+        if kind != "snap" {
+            return false;
+        }
+        self.cut[k] = severity >= 0.5;
+        true
+    }
     /// The platform (payload at its centre p) at its twist (v, w): m v, p x m v + R I R^T w. And each winch's spin on
     /// the frame, about its axis `h` (`frame.winch_spin_axes`; by default horizontal and square to the cable's direction
     /// at the winch): the drum, which pays the cable out at the speed l' with the radius r, turns at l' / r about h

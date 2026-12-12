@@ -120,6 +120,9 @@ pub struct SingleAxis {
     /// With effects.belt_tooth_jump (elastic model only): the law, and the energy the last step's jump took, J/s.
     jump: Option<ToothJump>,
     jump_loss: f64,
+    /// A tooth skip asked for (`belt`/`tooth_skip`, from severity 0.5) and whether it has been made: one skip per onset. The flag of
+    /// having made it is in the memory, so that a restore does not skip a second time.
+    skip: (bool, bool),
     /// With effects.belt_span_vibration: the belt's mass per metre, for the spans' string frequencies.
     span_mass: Option<f64>,
     /// effects.belt_wrap: the teeth in mesh at the motor pulley from the belt's wrap there (`belt_wraps`).
@@ -196,6 +199,7 @@ impl SingleAxis {
             },
             jump: None,
             jump_loss: 0.0,
+            skip: (false, false),
             span_mass: if cfg.bool("effects.belt_span_vibration")? {
                 Some(cfg.positive("belt.mass_kg_m")?)
             } else {
@@ -731,10 +735,36 @@ impl Machine for SingleAxis {
     }
 
     fn memory(&self) -> Vec<f64> {
-        self.gearbox.anchor.to_vec()
+        let mut memory = Gearbox::anchors([&self.gearbox]);
+        memory.push(f64::from(u8::from(self.skip.1)));
+        memory
     }
     fn set_memory(&mut self, memory: &[f64]) {
-        Gearbox::set_anchors([&mut self.gearbox], memory)
+        Gearbox::set_anchors([&mut self.gearbox], memory);
+        self.skip.1 = memory.get(Gearbox::anchors([&self.gearbox]).len()) == Some(&1.0);
+    }
+
+    /// The belt's teeth can be made to skip a pitch (`belt`/`tooth_skip`): once as the severity passes 0.5, as often as it is taken
+    /// away and given again.
+    fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
+        vec![sim_core::FaultPart { id: "belt".into(), kinds: vec!["tooth_skip"], needs: Some("belt_tooth_jump") }]
+    }
+    fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
+        if part != "belt" || kind != "tooth_skip" {
+            return false;
+        }
+        self.skip.0 = severity >= 0.5;
+        self.skip.1 &= self.skip.0;
+        true
+    }
+    fn fault_event(&mut self, s: &mut [f64], part: &str, kind: &str, severity: f64) {
+        if part != "belt" || kind != "tooth_skip" || severity < 0.5 || self.skip.1 {
+            return;
+        }
+        let Some(jump) = &self.jump else { return };
+        let sec = self.sections(s);
+        // The teeth jump as the pull says; the energy that takes is booked by the engine, as the fault's.
+        self.skip.1 = jump.skip(&mut s[JUMP..JUMP + JUMP_STATES], sec[0].tension, sec[1].tension);
     }
 
     /// Belt tooth jump at the motor pulley (`ToothJump`); section 1 is the one a positive slip feeds.

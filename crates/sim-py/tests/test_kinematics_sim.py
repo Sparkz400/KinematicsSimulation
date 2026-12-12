@@ -621,6 +621,9 @@ def test_faults_are_listed_injected_and_reported():
     assert ks.fault_run(cfg, time=0.05)["severity"][0] == pytest.approx(0.5)
     with pytest.raises(ValueError):
         ks.fault_run(cfg, time=-1.0)
+    # The run is capped in base steps, whatever the machine's step: refused before it starts, not run for hours.
+    with pytest.raises(ValueError, match="base steps"):
+        ks.fault_run(cfg, time=1e9)
 
 
 def test_a_fault_is_injected_into_a_running_sim_and_a_refused_one_says_why():

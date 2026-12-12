@@ -47,7 +47,7 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Belt hardening (cold, age) | stiffness up, damping down | stiffness and damping scale | ringing | built: `belt/hardening` |
 | Belt softening (heat, oil, ozone) | stiffness down, damping up | same | slower settling | built: `belt/softening` |
 | Tooth shear (several teeth stripped) | belt skips and cannot carry torque at that spot, once per revolution | `belt_tooth_jump` (exists), NEW: a bad spot | position steps, bursts | built: `belt/tooth_shear` (teeth stripped); not built: the once-per-revolution bad spot |
-| Single tooth jump (random) | belt moves one pitch against the pulley | `belt_tooth_jump` (exists) | position error of one pitch | not built (Phase 3: forced tooth jump) |
+| Single tooth jump (random) | belt moves one pitch against the pulley | `belt_tooth_jump` (exists) | position error of one pitch | built: `belt/tooth_skip` (single axis with `belt_tooth_jump`: one pitch at once, from severity 0.5) |
 | Belt wears the flanges / side wander | belt rubs on the pulley flange, friction up, dust | `belt_run_offset` (exists), friction | extra drag, heat | not built |
 | Belt crowned wrongly, rides off the pulley | tracking away until it climbs the flange | NEW | sudden friction, jam | not built |
 | Belt contaminated (oil, dust, ice) | friction on idlers changes; tooth meshing noise | idler friction scale | torque up | built: `friction/lubrication_loss` (idler friction); not built: the tooth-meshing noise |
@@ -272,7 +272,7 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Hexapod cylinder: screw faults per cylinder | see section 3 | | | built: `screw/*` wear (all cylinders alike, not one) |
 | Hexapod crank: link and crank pins worn | | NEW play | | not built (Phase 4: play element) |
 | Tripod / delta-linear belts: per-axis belt faults | section 1 per belt | | | built: `belt/*` wear (all belts alike); not built (Phase 3): one belt cut on delta-linear |
-| Cable robot: **cable snapped** | one tension goes to zero, the platform loses control | `cable_stretch` stiffness to 0 | platform swings, other cables overloaded | built: `cable/snap` (all cables together) |
+| Cable robot: **cable snapped** | one tension goes to zero, the platform loses control | `cable_stretch` stiffness to 0 | platform swings, other cables overloaded | built: `cable/snap` (all cables together), `cable.<n>/snap` (one cable, needs `cable_stretch`) |
 | Cable robot: cable slack (winch pays out too much) | tension 0 transiently | `cable_*` | | not built |
 | Cable robot: cable stretched / creep | length offset, stiffness down | `cable_stretch` scale | | not built |
 | Cable robot: cable frayed | strength down | NEW capacity | | not built |

@@ -127,6 +127,14 @@ pub fn drive_parts(machine: &dyn Machine) -> Vec<FaultPart> {
     parts
 }
 
+/// The config's faults as an assignment (`fault = [...]`) that `set_config_text` takes back, empty where there are none.
+pub fn faults_assignment(cfg: &Config) -> String {
+    cfg.array("fault")
+        .ok()
+        .filter(|faults| !faults.is_empty())
+        .map_or(String::new(), |faults| format!("fault = {}", toml::Value::Array(faults.clone())))
+}
+
 /// The kinds a drive takes and the law each reads (`faults.toml`), if it has one.
 const DRIVE_KINDS: [(&str, Option<&str>); 8] = [
     ("magnet_loss", Some("magnet_loss_at_full")),

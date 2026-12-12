@@ -561,3 +561,103 @@ fn a_worn_piston_seal_leaks_by_the_law() {
     sim_components::set_config_text(single, &mut cfg, &fault("cylinder", "seal_leak", 1.0)).unwrap();
     assert!(matches!(Sim::new(single, &cfg), Err(ConfigError::Part(..))));
 }
+
+/// A forced tooth skip (`belt`/`tooth_skip`) on the single axis at rest: the first step after the fault begins counts one jump and the
+/// belt has slipped one pitch (5 mm) over the pulley; the strain that puts into the belt is the fault's, not the machine's: by hand the
+/// two sections of 0.25 m and 2.35 m at x = 0.1 m (span 0.15 m, stroke 1 m) with EA = 5e5 N take 1/2 EA p^2 (1/0.25 + 1/2.35) = 27.7 J
+/// (a few per cent less: the slip feeds the belt by the pulley's rest length over its radius). The healthy axis never jumps.
+#[test]
+fn a_forced_tooth_skip_slips_the_belt_one_pitch_and_books_the_strain_it_puts_in() {
+    let entry = find("single-axis").unwrap();
+    let texts = |extra: &str| {
+        let mut texts: Vec<String> =
+            ["effects.belt_tooth_jump = true", "effects.tooth_meshing = false", "effects.torque_ripple = false"]
+                .iter()
+                .map(|t| t.to_string())
+                .collect();
+        texts.push(extra.to_string());
+        texts
+    };
+    let mut healthy = Sim::new(entry, &with(entry, &entry.config(), &texts("fault = []"))).unwrap();
+    healthy.run(0.2, |_| {});
+    assert_eq!(signal(&healthy, "pulley.m.tooth_jumps"), 0.0);
+    let skip = r#"fault = [{ part = "belt", kind = "tooth_skip", severity = 1.0, start_s = 0.01 }]"#;
+    let mut sim = Sim::new(entry, &with(entry, &entry.config(), &texts(skip))).unwrap();
+    sim.run(0.0099, |_| {});
+    assert_eq!((signal(&sim, "pulley.m.tooth_jumps"), sim.fault_energy), (0.0, 0.0));
+    while signal(&sim, "pulley.m.tooth_jumps") == 0.0 {
+        sim.step();
+    }
+    assert_eq!(signal(&sim, "pulley.m.tooth_jumps"), 1.0);
+    assert_eq!(signal(&sim, "pulley.m.tooth_slip").abs(), 0.005);
+    let by_hand = 0.5 * 5e5 * 0.005f64.powi(2) * (1.0 / 0.25 + 1.0 / 2.35);
+    assert!(
+        sim.fault_energy > 0.93 * by_hand && sim.fault_energy < 1.01 * by_hand,
+        "{} J, by hand {by_hand} J",
+        sim.fault_energy
+    );
+    // Once: the energy it put in stays that, whatever the belt does after it.
+    let booked = sim.fault_energy;
+    sim.run(0.1, |_| {});
+    assert_eq!(sim.fault_energy, booked);
+}
+
+/// The skip comes once as the severity passes 0.5, also for a fault that ramps, and a snapshot taken after it restores to a run that does
+/// not skip a second time (the memory carries that it has): the restored run goes on bit for bit as the first did.
+#[test]
+fn a_restored_simulation_does_not_skip_a_second_time() {
+    let entry = find("single-axis").unwrap();
+    let texts = [
+        "effects.belt_tooth_jump = true".to_string(),
+        "effects.tooth_meshing = false".to_string(),
+        "effects.torque_ripple = false".to_string(),
+        r#"fault = [{ part = "belt", kind = "tooth_skip", severity = 1.0, start_s = 0.01, ramp_s = 0.05 }]"#
+            .to_string(),
+    ];
+    let cfg = with(entry, &entry.config(), &texts);
+    let mut sim = Sim::new(entry, &cfg).unwrap();
+    // Past the middle of the ramp (0.035 s): the skip is made; the ramp goes on to 0.06 s.
+    sim.run(0.04, |_| {});
+    let snapshot = sim.snapshot();
+    let mut other = Sim::new(entry, &cfg).unwrap();
+    other.restore(&snapshot).unwrap();
+    sim.run(0.05, |_| {});
+    other.run(0.05, |_| {});
+    let bits = |s: &Sim| s.state.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    assert_eq!(bits(&sim), bits(&other));
+    assert_eq!(sim.fault_energy, other.fault_energy);
+}
+
+/// A cable that snaps (`cable.1`/`snap`, the planar cable robot with its stretch on and massless cables) holds no tension from then on and
+/// takes its strain energy out of the machine: by hand 1/2 T^2 l / EA for the tension T it held and its length l, EA = 1e5 N; the platform,
+/// no longer held by it, leaves its place.
+#[test]
+fn a_snapped_cable_holds_nothing_and_its_strain_is_the_fault_row() {
+    let entry = find("cable-planar").unwrap();
+    let texts = [
+        "effects.cable_stretch = true".to_string(),
+        "cable.mass_per_m_kg = 0.0".to_string(),
+        r#"fault = [{ part = "cable.1", kind = "snap", severity = 1.0, start_s = 0.05 }]"#.to_string(),
+    ];
+    let mut sim = Sim::new(entry, &with(entry, &entry.config(), &texts)).unwrap();
+    let before = |sim: &Sim| (signal(sim, "cable.1.tension"), signal(sim, "cable.1.length"));
+    sim.run(0.0499, |_| {});
+    let (tension, length) = before(&sim);
+    assert!(tension > 10.0 && sim.fault_energy == 0.0, "{tension} N, {} J", sim.fault_energy);
+    sim.run(0.0003, |_| {});
+    assert_eq!(signal(&sim, "cable.1.tension"), 0.0);
+    let by_hand = 0.5 * tension * tension * length / 1e5;
+    assert!(
+        (sim.fault_energy + by_hand).abs() < 0.02 * by_hand,
+        "{} J booked, by hand {by_hand} J (T {tension} N, l {length} m)",
+        sim.fault_energy
+    );
+    let healthy = {
+        let mut sim = Sim::new(entry, &with(entry, &entry.config(), &texts[..2])).unwrap();
+        sim.run(0.3, |_| {});
+        sim.state.clone()
+    };
+    sim.run(0.3, |_| {});
+    let away = sim.state.iter().zip(&healthy).take(2).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+    assert!(away > 0.01, "the platform moved {away} m from where the whole machine holds it");
+}

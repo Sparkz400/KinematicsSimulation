@@ -14,6 +14,7 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
   node `command.fault` and the FMU string input `command.fault` (`PART:KIND[:SEVERITY]`); `sim-cli faults MACHINE`
   lists what a machine takes. New wear rules `belt/tooth_wear`, `belt/tooth_shear`, `motor/commutation_error`,
   `motor/cogging_up`, `motor/brake_wear` and `cylinder/seal_leak` (a piston seal leak between a cylinder's chambers).
+- Faults: a forced tooth skip (`belt/tooth_skip`) and a snap of one cable (`cable.<n>/snap`); the FMU state (format 7) now carries the faults injected before it; the planning copy of the controller begins every step with the machine's memory (the palletiser's inverse-kinematics start), so a fault at severity 0 is bit for bit the healthy run; a fault run in Python is capped by its base steps.
 - `optimise` finds a way round obstacles for a move the straight line of which does not keep `profile.min_clearance_m`
   (`sim-components::route`, RRT-connect, several candidates ranked by planned time, verified against the verdicts);
   the way is listed as `cycle.segment[n].via_m`. The app's Parameters tab has an Obstacles editor (add, remove, name,

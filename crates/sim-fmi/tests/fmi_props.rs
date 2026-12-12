@@ -34,7 +34,15 @@ fn unpacked(fmi: u8) -> &'static Unpacked {
         for (path, bytes) in model.files() {
             let file = dir.join(path);
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-            std::fs::write(file, bytes).unwrap();
+            std::fs::write(&file, bytes).unwrap();
+            // On Windows a file just written may be locked for a moment (a scanner): the first `Instantiate` then found it unreadable
+            // and returned null, about one run in four. Wait until it reads back.
+            let mut tries = 0;
+            while std::fs::read(&file).is_err() {
+                tries += 1;
+                assert!(tries < 200, "{} stays unreadable", file.display());
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
         }
         let resources = dir.join("resources");
         let uri = format!("file:///{}", resources.display().to_string().replace('\\', "/").trim_start_matches('/'));

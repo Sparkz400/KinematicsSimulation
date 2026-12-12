@@ -1197,10 +1197,10 @@ checked on functions whose indices are known in closed form; on the machines onl
 **Faults and wear.**
 
 - The laws of `faults.toml` and `wear.toml` (how much friction a worn guide has, how much flux a motor loses, the share of the brake torque left) are estimates from the literature or judgement, not measurements of a machine; the tests above check that a law is applied as written, not that it is true.
-- The service life of 20 000 h rests on ball-screw L10 lives alone; none is published for belts or gearboxes, and a real life falls with the cube of the load.
+- The service life of 20 000 h rests on ball-screw L10 lives and on planetary gearbox catalogues (more than 20 000 h under stated load, bearings' L10 above 5 000 h at a service factor of 1); belt makers publish service factors, not hours, so the belt's share of it is an assumption, and a real life falls with the cube of the load.
 - No fault has been compared with a real failure. The drive monitors' time to detection is that of the model's monitors, which are not a vendor's.
-- The planning copy of the controller differs from the machine by about 2e-8 of a 6e-14 state on the palletiser with a fault listed at severity 0 (the matrix tolerance is 1e-9 relative); the cause was not found.
-- The T-gantry's energy budget with a torn belt is 0.9 % short of the supply; it is not an integration error and the cause is not found.
+- A forced tooth skip is one pitch of the belt at the step the fault begins (by hand: 1/2 EA p^2 (1/L1 + 1/L2), 27.7 J on the shipped single axis, tested to -7 % / +1 %), and the stiff belt then jumps on by itself (4 jumps in all in the measured run); the budget closes to 0.12 % of that energy. A snapped cable is cut from the platform's forces, the drum's and the energy at once; the planar robot's fault row is checked against 1/2 T^2 l / EA to 2 %. A magnet loss per segment of the mover track, a snap of one cable of the rigid model, and a vertical brake failure beyond `brake/stuck_open` are not built.
+- The T-gantry's energy budget with a torn belt is 0.9 % short of the supply; it is not an integration error and the cause is not found. Measured over time it is small (0.01 J at 0.25 s) while the Z carriage hangs, grows to 2.8 J (9.8 %) at 1 s as it falls past its stroke, and with hard stops it jumps by about 0.4 J (+2.4 %, then -1.5 %) at the impacts: so it is tied to the fall and the impact, not to the tear alone. Without a tear it is at most 0.05 %.
 - A broken delta rod or arm is not modelled and is refused (`error-fault-not-modelled`); the delta's sheared drive train is.
 
 **Parameters.** These are estimates in every config, and nothing checks them:
