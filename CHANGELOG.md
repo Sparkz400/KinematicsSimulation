@@ -9,6 +9,13 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Added
 
+- `optimise` finds a way round obstacles for a move the straight line of which does not keep `profile.min_clearance_m`
+  (`sim-components::route`, RRT-connect, several candidates ranked by planned time, verified against the verdicts);
+  the way is listed as `cycle.segment[n].via_m`. The app's Parameters tab has an Obstacles editor (add, remove, name,
+  centre, size). With the switch Click in the view to add a target, a click in the 3D view adds a segment to the cycle at
+  the pose that puts the tool where the pointer looks (`sim-components::pick`). Targets can be inserted after any
+  target and dragged by their sphere; "Find a way round" draws the ways in the view before "Use this way" takes them.
+  The router makes the fastest way of each blocked move quicker by moving its via points (`route::polish`).
 - `kinematics_sim.Sim(cfg, max_points=100_000)`: the operating points kept for plots are thinned evenly to that limit,
   and of the gripper's held samples only the one that asks most of the cup is kept, so a long co-simulation stays in
   bounded memory with the same columns and verdicts. The drive-overload samples (`effects.drive_overload`) still grow

@@ -306,6 +306,16 @@ pub(crate) fn answer<T>(job: &Job<T>) -> Option<Result<T, Message>> {
     }
 }
 
+/// The ways round the obstacles that `Model::find_route` found: the cycle's segments with them written in
+/// (`Model::apply_route` makes them the config's), which moves they are for, and the lines through their via points as
+/// the scene draws them, to show before they are taken.
+#[derive(Debug, Clone)]
+pub struct RoutePreview {
+    pub segments: Vec<Value>,
+    pub moved: Vec<usize>,
+    pub lines: Vec<Vec<[f64; 3]>>,
+}
+
 /// A table for the window to draw as it is, the header first. Every cell is text in the chosen language.
 pub type Table = Vec<Vec<String>>;
 
@@ -843,6 +853,13 @@ pub const BAND_BUCKETS: usize = 600;
 /// Rows of the sensitivity ranking that are shown: the parameters that matter most.
 const TOP_ROWS: usize = 8;
 
+/// Steps along each straight piece of a way round that the preview draws.
+const ROUTE_STEPS: usize = 24;
+
+/// The least size of an obstacle's edge, m (the config refuses 0), and the edge of a new one.
+pub const MIN_OBSTACLE_M: f64 = 1e-3;
+const NEW_OBSTACLE_M: f64 = 0.1;
+
 /// How many edits of the config `Model::undo` goes back.
 const UNDO_STEPS: usize = 50;
 
@@ -951,6 +968,9 @@ pub struct Model {
     /// The cycle as configured and the varied parameters, strongest first.
     pub sensitivity: Option<(CycleLoad, Vec<Sensitivity>)>,
     pub optimised: Option<Optimised>,
+    /// The way round the obstacles `find_route` found, for the config as it was then; gone with the next edit.
+    pub route: Option<RoutePreview>,
+    route_job: Option<Job<Option<RoutePreview>>>,
     /// The motors of the search as ranked, and the supply they were searched for.
     pub candidates: Option<(Vec<Candidate>, String)>,
     pub path_run: Option<PathRun>,
@@ -1174,6 +1194,8 @@ impl Model {
             worst: None,
             sensitivity: None,
             optimised: None,
+            route: None,
+            route_job: None,
             candidates: None,
             path_run: None,
             trail: None,
@@ -1403,6 +1425,8 @@ impl Model {
 
     /// Sends the config as edited to the running simulation. Its answer comes with `poll`.
     fn reconfigure(&mut self) {
+        // A way found was for the cycle as it was.
+        self.route = None;
         self.sent.push_back(self.config.clone());
         self.session.send(Request::Reconfigure(self.config.clone()));
     }
@@ -1417,6 +1441,214 @@ impl Model {
             }
             Err(e) => self.say((e.key(), e.detail().into())),
         }
+    }
+
+    /// The obstacles of the config as the editor lists them: none where it has none or the list does not read.
+    pub fn obstacle_list(&self) -> Vec<sim_core::Obstacle> {
+        sim_components::collision::obstacles(&self.config).unwrap_or_default()
+    }
+
+    /// Writes `list` as the config's `obstacles`: the edits of a field close together (a drag) are one step to undo.
+    pub fn set_obstacles(&mut self, list: &[sim_core::Obstacle]) {
+        self.write_obstacles(list, true);
+    }
+
+    /// Takes the obstacle `i` out of the config, a step of its own.
+    pub fn remove_obstacle(&mut self, i: usize) {
+        let mut list = self.obstacle_list();
+        if i < list.len() {
+            list.remove(i);
+            self.write_obstacles(&list, false);
+        }
+    }
+
+    /// `list` as the config's `obstacles`, one edit: undo takes it back whole, and with `merge` the edits close
+    /// together are one step. A size is kept above `MIN_OBSTACLE_M` (the config refuses 0), and the contact stiffness and
+    /// damping are written only where they are not the defaults, so that the list stays what a person would write.
+    fn write_obstacles(&mut self, list: &[sim_core::Obstacle], merge: bool) {
+        use sim_components::collision::{CONTACT_DAMPING, CONTACT_STIFFNESS};
+        let triple = |v: [f64; 3]| Value::Array(v.iter().map(|x| Value::Float(*x)).collect());
+        let entries = list.iter().map(|o| {
+            let mut table = toml::Table::new();
+            table.insert("name".into(), Value::String(o.name.clone()));
+            table.insert("centre_m".into(), triple(o.aabb.centre));
+            table.insert("size_m".into(), triple(o.aabb.size.map(|s| s.max(MIN_OBSTACLE_M))));
+            if o.stiffness != CONTACT_STIFFNESS {
+                table.insert("stiffness_n_m".into(), Value::Float(o.stiffness));
+            }
+            if o.damping != CONTACT_DAMPING {
+                table.insert("damping_n_s_m".into(), Value::Float(o.damping));
+            }
+            Value::Table(table)
+        });
+        let before = self.config.clone();
+        match sim_components::set_config(self.entry, &mut self.config, "obstacles", Value::Array(entries.collect())) {
+            Ok(()) => {
+                self.record_edit(before, merge.then_some("obstacles"));
+                self.reconfigure();
+            }
+            Err(e) => self.say((e.key(), e.detail().into())),
+        }
+    }
+
+    /// The targets of the cycle's segments, in order (none where the config has no `cycle.segment`).
+    pub fn waypoints(&self) -> Vec<Vec<f64>> {
+        let Ok(segments) = self.config.array("cycle.segment") else { return Vec::new() };
+        let target = |s: &Value| s.get("target")?.as_array()?.iter().map(Value::as_float).collect::<Option<Vec<f64>>>();
+        segments.iter().filter_map(target).collect()
+    }
+
+    /// Where the scene draws the tool at `pose` (`Machine::scene_point`).
+    pub fn scene_place(&self, pose: &[f64]) -> Option<[f64; 3]> {
+        self.with_machine(|m| m.scene_point(pose)).flatten()
+    }
+
+    /// Where the scene draws the cycle's targets (`Machine::scene_point`): the places the clicks made, for the view.
+    pub fn waypoint_places(&self) -> Vec<[f64; 3]> {
+        let targets = self.waypoints();
+        self.with_machine(|m| targets.iter().filter_map(|t| m.scene_point(t)).collect()).unwrap_or_default()
+    }
+
+    /// Whether a click in the 3D view can mean a pose: the machine maps its axes into the scene and the config has a
+    /// cycle of segments to add to.
+    pub fn can_place(&self) -> bool {
+        !self.waypoints().is_empty() && self.scene_place(&self.target).is_some()
+    }
+
+    /// A click in the view, as the ray it looked along (scene coordinates): the pose that puts the tool on it, found
+    /// from the last target (`sim_components::pick`), is added to the cycle as a segment. A ray that no pose within
+    /// the axes' limits meets is said in Messages, and nothing is added.
+    pub fn place_waypoint(&mut self, origin: [f64; 3], direction: [f64; 3], after: Option<usize>) {
+        let waypoints = self.waypoints();
+        let Some(seed) = after.and_then(|i| waypoints.get(i)).or(waypoints.last()).cloned() else { return };
+        let found = self.with_machine(|m| sim_components::pick::pose_on_ray(m, origin, direction, &seed));
+        match found {
+            Some(Ok(pose)) => self.add_waypoint(pose, after),
+            Some(Err(refusal)) => self.say((refusal.key(), String::new())),
+            None => self.say((sim_components::pick::Refusal::NoMapping.key(), String::new())),
+        }
+    }
+
+    pub fn route_running(&self) -> bool {
+        self.route_job.is_some()
+    }
+
+    /// Looks for a way round the obstacles for each move of the cycle that comes nearer to one than the clearance
+    /// (`sim_components::route`), in the background: the fastest set of ways is kept as `route`, drawn in the view, and
+    /// taken into the cycle by `apply_route`. Nothing changes in the config.
+    pub fn find_route(&mut self) {
+        self.route = None;
+        let (entry, config) = (self.entry, self.config.clone());
+        self.route_job = Some(Job::spawn(move |_| {
+            let refused = |e: ConfigError| (e.key(), e.detail().to_string());
+            let Some((found, routes)) = sim_components::route::reroute_cycle(entry, &config).map_err(refused)? else {
+                return Ok(None);
+            };
+            let resolved = sim_components::catalog::resolve(entry, &found).map_err(refused)?;
+            let machine = (entry.build)(&resolved).map_err(refused)?;
+            let segments = found.array("cycle.segment").map_err(refused)?.clone();
+            let targets: Vec<Vec<f64>> = segments
+                .iter()
+                .filter_map(|s| s.get("target")?.as_array()?.iter().map(Value::as_float).collect())
+                .collect();
+            // The lines through the via points, each piece of them in steps along the axes, as the scene draws the tool.
+            let lines = routes
+                .iter()
+                .map(|r| {
+                    let from = targets[(r.segment + targets.len() - 1) % targets.len()].clone();
+                    let corners: Vec<&Vec<f64>> =
+                        std::iter::once(&from).chain(&r.via).chain(std::iter::once(&targets[r.segment])).collect();
+                    corners
+                        .windows(2)
+                        .flat_map(|w| {
+                            (0..=ROUTE_STEPS).map(|k| {
+                                let t = k as f64 / ROUTE_STEPS as f64;
+                                let pose: Vec<f64> = w[0].iter().zip(w[1]).map(|(a, b)| a + (b - a) * t).collect();
+                                machine.scene_point(&pose)
+                            })
+                        })
+                        .collect::<Option<Vec<_>>>()
+                        .ok_or(("error-pick-no-mapping", String::new()))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Some(RoutePreview { segments, moved: routes.iter().map(|r| r.segment).collect(), lines }))
+        }));
+    }
+
+    /// Makes the way round found by `find_route` the cycle's: one undo step.
+    pub fn apply_route(&mut self) {
+        if let Some(route) = self.route.take() {
+            self.write_segments(route.segments, None);
+        }
+    }
+
+    /// Adds a segment to the cycle that goes to `pose`, no dwell, with the payload of the segment it follows: after
+    /// segment `after`, or at the end (the way round from the last to the first is the one the cycle takes already).
+    /// One undo step.
+    pub fn add_waypoint(&mut self, pose: Vec<f64>, after: Option<usize>) {
+        let Ok(mut segments) = self.config.array("cycle.segment").cloned() else { return };
+        let at = after.map_or(segments.len(), |i| (i + 1).min(segments.len()));
+        let payload = at
+            .checked_sub(1)
+            .and_then(|i| segments.get(i))
+            .and_then(|s| s.get("payload"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let mut table = toml::Table::new();
+        table.insert("target".into(), Value::Array(pose.into_iter().map(Value::Float).collect()));
+        table.insert("dwell_s".into(), Value::Float(0.0));
+        table.insert("payload".into(), Value::Boolean(payload));
+        segments.insert(at, Value::Table(table));
+        self.write_segments(segments, None);
+    }
+
+    /// Moves target `i` of the cycle to the pose that puts the tool on the ray of the pointer, as a drag in the view
+    /// goes on: the drag's edits are one undo step, and a ray no pose meets leaves the target where it was, without a
+    /// message every frame.
+    pub fn move_waypoint(&mut self, i: usize, origin: [f64; 3], direction: [f64; 3]) {
+        let Ok(mut segments) = self.config.array("cycle.segment").cloned() else { return };
+        let Some(seed) = self.waypoints().get(i).cloned() else { return };
+        let found = self.with_machine(|m| sim_components::pick::pose_on_ray(m, origin, direction, &seed));
+        if let (Some(Ok(pose)), Some(Value::Table(segment))) = (found, segments.get_mut(i)) {
+            segment.insert("target".into(), Value::Array(pose.into_iter().map(Value::Float).collect()));
+            self.write_segments(segments, Some(&format!("cycle.segment.{i}.target")));
+        }
+    }
+
+    /// Takes segment `i` out of the cycle, one undo step.
+    pub fn remove_waypoint(&mut self, i: usize) {
+        let Ok(mut segments) = self.config.array("cycle.segment").cloned() else { return };
+        if i < segments.len() {
+            segments.remove(i);
+            self.write_segments(segments, None);
+        }
+    }
+
+    fn write_segments(&mut self, segments: Vec<Value>, same: Option<&str>) {
+        let before = self.config.clone();
+        match sim_components::set_config(self.entry, &mut self.config, "cycle.segment", Value::Array(segments)) {
+            Ok(()) => {
+                self.record_edit(before, same);
+                self.reconfigure();
+            }
+            Err(e) => self.say((e.key(), e.detail().into())),
+        }
+    }
+
+    /// A new obstacle, a cube of `NEW_OBSTACLE_M` beside where the tool is now (0.3 m along the view's x), named after
+    /// the ones there.
+    pub fn add_obstacle(&mut self) {
+        let mut list = self.obstacle_list();
+        let name = (list.len() + 1..).map(|n| format!("obstacle-{n}")).find(|n| list.iter().all(|o| &o.name != n));
+        let tool = self.scene.tool.unwrap_or([0.0; 3]);
+        list.push(sim_core::Obstacle {
+            name: name.unwrap_or_default(),
+            aabb: sim_core::Aabb { centre: [tool[0] + 0.3, tool[1], tool[2]], size: [NEW_OBSTACLE_M; 3] },
+            contact: false,
+            stiffness: sim_components::collision::CONTACT_STIFFNESS,
+            damping: sim_components::collision::CONTACT_DAMPING,
+        });
+        self.write_obstacles(&list, false);
     }
 
     /// Notes `before` as the state an edit leaves, for `undo`; `same` names the value the edit changed, where
@@ -1568,6 +1800,14 @@ impl Model {
         if self.session.ended() && !self.ended {
             self.ended = true;
             self.say(("ui-simulation-ended", String::new()));
+        }
+        if let Some(result) = self.route_job.as_ref().and_then(answer) {
+            self.route_job = None;
+            match result {
+                Ok(Some(found)) => self.route = Some(found),
+                Ok(None) => self.say(("ui-route-none-needed", String::new())),
+                Err(message) => self.say(message),
+            }
         }
         if let Some(result) = self.report_job.as_ref().and_then(answer) {
             self.report_job = None;
@@ -3343,6 +3583,19 @@ impl Model {
         // The new cycle itself is applied whole; its lifts say what changed in it (segments counted from 1).
         for (path, before, after) in found.changes.iter().filter(|c| c.0 != "cycle.segment") {
             table.push(vec![self.param_label(path), before.clone(), after.clone()]);
+        }
+        // A move given a way round the obstacles: its via points, the lines through them rounded within the corner tolerance.
+        for route in &found.routes {
+            table.push(vec![
+                self.tr.tr_arg("optimised-route", &(route.segment + 1).to_string()),
+                String::new(),
+                route
+                    .via
+                    .iter()
+                    .map(|point| point.iter().map(|x| short(*x)).collect::<Vec<_>>().join(", "))
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            ]);
         }
         for lift in &found.lifts {
             let segments = lift.segments.map(|i| (i + 1).to_string()).join(", ");
