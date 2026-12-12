@@ -31,6 +31,7 @@ opcua-error-password = --user { $arg } braucht das Passwort in der Umgebungsvari
 opcua-pki = Zertifikate in { $arg }: own/cert.der ist das des Servers, trusted/ enthält die Client-Zertifikate, die er annimmt, rejected/ die abgewiesenen
 opcua-trust-all = --trust-all: jedes Client-Zertifikat wird angenommen und in trusted/ abgelegt (nur zur Inbetriebnahme)
 opcua-user = Clients müssen sich als { $arg } anmelden
+opcua-open-network = Warnung: { $arg } ist nicht nur dieser Computer, und weder --user noch --user-cert ist angegeben: jeder Client, der es erreicht, darf die Maschine ohne Sicherheit lesen und schreiben. --user angeben oder auf 127.0.0.1 lauschen
 opcua-client-writes = Gemessene Abstände der Client-Schreibzugriffe
 opcua-client-write-mean = Mittlerer Abstand der Client-Schreibzugriffe [s]
 opcua-client-write-std = Standardabweichung der Abstände der Client-Schreibzugriffe [s]
