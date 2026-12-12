@@ -53,9 +53,9 @@ def validate_table(root, name, meta_schema):
         class_schema = schema(root, meta["class"])
     except OSError as e:
         return [f"no schema for class {meta['class']}: {e}"]
-    row_schema = class_schema["$defs"][meta["table"]] if "table" in meta else class_schema
     if "table" in meta and meta["table"] not in class_schema.get("$defs", {}):
         return [f"class {meta['class']} has no table {meta['table']}"]
+    row_schema = class_schema["$defs"][meta["table"]] if "table" in meta else class_schema
     validator = jsonschema.Draft202012Validator(row_schema)
 
     with open(path, encoding="utf-8", newline="") as f:

@@ -4,6 +4,7 @@ table = "mounting"
 key = ["mounting"]
 default_source = "hiwin-ballscrew"
 notes = '''
+Read by: the check hiwin_screws_and_guides_agree_with_their_own_geometry (checks_mech.py); the factors are the simulator's own mounting factors, compared in crates/sim-machines/tests/catalog_mech.rs.
 Source: HIWIN Technologies, "Ballscrew Technical Information", FORM S99TE22-2009, chapter 4.5, page 32. Extracted by
 catalog/tools/extract_hiwin_screws.py.
 HIWIN prints its own form of the formulas, with dr the root diameter and Lt the distance between the support bearings

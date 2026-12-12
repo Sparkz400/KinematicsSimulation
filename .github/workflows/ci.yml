@@ -24,6 +24,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 'full' || 'fast' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# The jobs read the repository and nothing else (artifacts and the cache use the runner's own token); "plan" asks
+# for pull-requests: read on top, for its file list.
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   # Every test (profile ci-full, pytest with its slow tests) nightly, by hand and on a pull request labelled
@@ -483,12 +488,33 @@ jobs:
           name: wheel-${{ matrix.os }}
           path: target/wheels/*.whl
 
+  # The data catalogue in catalog/: schema, provenance, physics and cross-document checks, and the tools' own tests.
+  # It runs on every run (a minute), so that ci-ok, the one required check, covers bad catalogue data too.
+  catalogue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: catalog
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - run: pip install jsonschema==4.26.0
+      - name: Validate
+        run: python tools/catalog.py validate
+      - name: Tool tests
+        run: python -m unittest discover -s tools/tests -v
+
   # The one check main's branch protection requires: green when every job above is green or was left out on purpose
   # (a pull request without Windows runs no Windows job, whose check would otherwise never report). Not "skipped":
   # always() keeps it running when a job it needs failed.
   ci-ok:
     if: ${{ always() }}
-    needs: [plan, lint, build, test, plc, doctests, fmu, deny, wasm, python]
+    needs: [plan, lint, build, test, plc, doctests, fmu, deny, wasm, python, catalogue]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed or was left out

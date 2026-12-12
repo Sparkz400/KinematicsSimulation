@@ -14,15 +14,15 @@ ARCMIN = PI / 10800   # rad per arcmin
 
 
 def num(text):
-    """The number in `text`, None for ""."""
-    return None if text == "" else float(text)
+    """The number in `text`, None for "" (and for the None csv.DictReader gives a short row)."""
+    return None if text in ("", None) else float(text)
 
 
 def need(row, column):
     try:
         return float(row[column])
-    except (KeyError, ValueError):
-        raise ValueError(f"{column} '{row.get(column, '')}' is not a number") from None
+    except (KeyError, ValueError, TypeError):
+        raise ValueError(f"{column} '{row.get(column) or ''}' is not a number") from None
 
 
 def close(a, b, tolerance):
