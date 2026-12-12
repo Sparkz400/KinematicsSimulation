@@ -3132,6 +3132,9 @@ pub struct Optimised {
     pub after: CycleLoad,
     pub changes: Vec<(String, String, String)>,
     pub lifts: Vec<LiftChange>,
+    /// The moves given a way round the obstacles before the search (`route::reroute_cycle`); `before` is the cycle
+    /// with them, and `changes` has the whole new cycle from the one as configured.
+    pub routes: Vec<crate::route::Rerouted>,
     pub runs: usize,
     /// With `OptimiseOptions::robust`: how the result stands in the error bands.
     pub robust: Option<Robust>,
@@ -3641,7 +3644,8 @@ fn lift_path(
 /// quarter and an eighth of the width above the lift height; then moved by an eighth and a thirty-second of the width
 /// along each axis, or the rounding dropped. A via point whose planned path comes nearer to pick and place than the
 /// clearance between them is not run. Where the config has obstacles, a setting whose run comes nearer to one than the
-/// clearance fails the verdict "collision" and is not taken; the cycle as configured is refused if it does.
+/// clearance fails the verdict "collision" and is not taken; the cycle as configured is refused if it does, unless a move
+/// of it is blocked by the obstacles: then `route::reroute_candidates` gives ways round them, tried in turn.
 ///
 /// A search by trial, not a proof of the optimum: it stops at the first setting from which no single step
 /// is an improvement. Judged on the verdicts as configured, at most `max_runs` cycles: `optimise_cycle_with` for the
@@ -3700,7 +3704,34 @@ pub fn optimise_cycle_with(
     cfg: &Config,
     options: &OptimiseOptions,
 ) -> Result<Optimised, ConfigError> {
+    // A move that runs into an obstacle gets a way round it first (`route::reroute_candidates`, the fastest ways first):
+    // the search goes on from the first cycle with ways that passes every verdict as configured.
+    let sets = crate::route::reroute_candidates(entry, cfg)?;
+    let mut refused = None;
+    for set in &sets {
+        match optimise_from(entry, cfg, options, Some(set)) {
+            Err(e @ ConfigError::Part("error-cycle-fails-already", _)) => refused = Some(e),
+            done => return done,
+        }
+    }
+    match refused {
+        Some(e) => Err(e),
+        None => optimise_from(entry, cfg, options, None),
+    }
+}
+
+/// `optimise_cycle_with` from `cfg`, or from the cycle of `routed` (a config with the ways round the obstacles and
+/// which they are), the changes then told against `cfg`.
+fn optimise_from(
+    entry: &MachineEntry,
+    cfg: &Config,
+    options: &OptimiseOptions,
+    routed: Option<&(Config, Vec<crate::route::Rerouted>)>,
+) -> Result<Optimised, ConfigError> {
     let max_runs = options.max_runs;
+    let as_configured = routed.map(|_| cfg.get("cycle.segment").cloned()).transpose()?;
+    let routes = routed.map_or_else(Vec::new, |(_, routes)| routes.clone());
+    let cfg = routed.map_or(cfg, |(config, _)| config);
     let mut probe = Sim::new(entry, cfg)?;
     let clearance = cfg.non_negative("profile.min_clearance_m")?;
     // A conveyor's cycle picks from the belt (`[conveyor]`), and a path runs in place of the cycle (`[path]`):
@@ -4172,7 +4203,8 @@ pub fn optimise_cycle_with(
         .filter(|((_, after), (_, before))| after != before)
         .map(|((path, after), (_, before))| (path, before.to_string(), after.to_string()))
         .collect();
-    let (old_cycle, new_cycle) = (from.get("cycle.segment")?, to.get("cycle.segment")?);
+    let (old_cycle, new_cycle) =
+        (as_configured.as_ref().unwrap_or(from.get("cycle.segment")?), to.get("cycle.segment")?);
     if old_cycle != new_cycle {
         changes.push(("cycle.segment".into(), old_cycle.to_string(), new_cycle.to_string()));
     }
@@ -4188,7 +4220,7 @@ pub fn optimise_cycle_with(
             corners: best.corners[k],
         })
         .collect();
-    Ok(Optimised { before, after: best_load, changes, lifts, runs: runs.get(), robust, front })
+    Ok(Optimised { before, after: best_load, changes, lifts, routes, runs: runs.get(), robust, front })
 }
 
 /// Keys of `[ratings]` that are a choice of how to judge, not uncertain data of the machine, with a range of their own

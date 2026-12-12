@@ -96,6 +96,12 @@ fn arguments(args: &[String]) -> Result<Arguments, (&'static str, String)> {
     Ok(Arguments { entry, cfg, trajectory, lang, port, cycle_ms, host, pki, trust_all, user, user_certs, renew })
 }
 
+/// Whether the server is reachable from other computers and lets clients in without a login (the endpoint without
+/// security, anonymous writes): what `docs/plc.md#security` warns of, said once at the start.
+fn open_to_network(host: IpAddr, security: &sim_opcua::Security) -> bool {
+    !host.is_loopback() && !security.logins()
+}
+
 /// An option's value naming a file: there, and not the next option.
 fn file(value: Option<&str>) -> Option<&str> {
     value.filter(|path| !path.starts_with("--"))
@@ -163,6 +169,9 @@ async fn main() {
             if let Some((user, _)) = &security.user {
                 println!("{}", tr.tr_arg("opcua-user", user));
             }
+            if open_to_network(host, &security) {
+                eprintln!("{}", tr.tr_arg("opcua-open-network", &host.to_string()));
+            }
             for cert in &security.user_certs {
                 println!("{}", tr.tr_arg("opcua-user-cert", &cert.display().to_string()));
             }
@@ -170,7 +179,7 @@ async fn main() {
                 _ = link.handle.token().cancelled() => {}
                 _ = tokio::signal::ctrl_c() => {}
             }
-            let p = link.pacing.lock().unwrap().clone();
+            let p = sim_opcua::locked(&link.pacing).clone();
             let ms = |s: f64| format!("{:.3}", s * 1e3);
             let line = format!(
                 "{} · {} · {} · {} · {:.4}",
@@ -181,7 +190,7 @@ async fn main() {
                 p.realtime_factor()
             );
             println!("{}", tr.tr_arg("opcua-pacing", &line));
-            let clients = link.clients.lock().unwrap().clone();
+            let clients = sim_opcua::locked(&link.clients).clone();
             let intervals = |i: &sim_opcua::Intervals| {
                 format!("{} · {} · {} · {}", i.count, ms(i.mean_s()), ms(i.std_s()), ms(i.max_s))
             };
@@ -213,6 +222,17 @@ mod tests {
         assert_eq!(host(&[]), Ok("127.0.0.1".into()));
         assert_eq!(host(&["--host", "192.168.0.10"]), Ok("192.168.0.10".into()));
         assert_eq!(host(&["--host", "plc"]), Err(("opcua-error-argument", "--host plc".into())));
+    }
+
+    /// A warning at the start only where another computer can reach the server and no login is asked for.
+    #[test]
+    fn an_open_server_on_the_network_is_warned_of() {
+        let login = sim_opcua::Security { user: Some(("plc".into(), "secret".into())), ..Default::default() };
+        let open = sim_opcua::Security::default();
+        let (local, lan): (IpAddr, IpAddr) = ("127.0.0.1".parse().unwrap(), "192.168.0.10".parse().unwrap());
+        assert!(!open_to_network(local, &open) && !open_to_network("::1".parse().unwrap(), &open));
+        assert!(open_to_network(lan, &open));
+        assert!(!open_to_network(lan, &login) && !open_to_network(local, &login));
     }
 
     /// Security: certificates in `pki` unless `--pki` names another folder, client certificates trusted only from that
