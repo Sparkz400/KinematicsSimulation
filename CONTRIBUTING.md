@@ -68,7 +68,11 @@ is built and tested with maturin (see the CI workflow).
 ### CI
 
 `.github/workflows/ci.yml` runs on every pull request and every push to main, each check a job of its own, so that a
-red one hides none of the others; Windows and Linux each:
+red one hides none of the others; Windows and Linux each. A pull request runs Linux only, unless it changes
+`Cargo.toml`/`Cargo.lock`, `deny.toml`, `.gitattributes`, `.github/`, `tools/` or the crates `sim-py`, `sim-app`,
+`sim-cli`, `sim-fmi`, `sim-opcua`, or carries the label `windows` (job `plan`); a push to main, the nightly run and a run
+by hand run both. The one check main requires is `ci-ok`, green when every job passed or was left out on purpose.
+The tests run on Windows before the pull request: `pwsh tools/prepr.ps1` (see above).
 
 - `lint`: `cargo fmt --check` and clippy, without waiting for any test; red in the first minutes.
 - `build`: every test binary, built once and packed with `cargo nextest archive`.
