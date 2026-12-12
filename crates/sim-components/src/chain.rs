@@ -126,9 +126,9 @@ pub fn condition_number(j: &[f64], rows: usize, cols: usize) -> f64 {
     if !(least > 1e-24 * most) { f64::INFINITY } else { (most / least).sqrt() }
 }
 
-/// A list of at most `N` entries on the stack (the per-step vectors of a model, which would each cost a heap allocation: the
-/// cable robot's per cable and per degree of freedom, at most 8 and 6, checked in its `new`; the gantry's per
-/// coordinate), read as a slice.
+/// A list of at most `N` entries on the stack (the per-step vectors of a model, which would each cost a heap allocation,
+/// such as one entry per cable, per degree of freedom or per coordinate; the model checks its counts against `N`), read
+/// as a slice.
 #[derive(Debug, Clone, Copy)]
 pub struct Short<T, const N: usize> {
     items: [T; N],
