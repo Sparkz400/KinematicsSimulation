@@ -4823,3 +4823,17 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
 - S1 fixed: the stale `motor.stall_current_a` entry of `PATH_EFFECTS` is gone; test `analysis::tests::a_stall_current_bound_is_used_without_iron_loss`.
 - S4 fixed: one rule, `drive::s1_at`, for the verdict (`analysis::s1_torque`) and `DriveParams::s1_torque`. Without a stall current and a printed curve the verdict still has no S1 line and the chart (only there) draws the rated torque flat; making the chart draw nothing would change charts.rs (not this group's).
 - S5 fixed: a run whose DC link account was kept for another room gives "dc-link-energy" as NaN and failed; test `a_load_from_another_dc_link_room_does_not_pass`.
+
+## Audit round 2 (12 December 2026), group E: shared maths and the machine crates
+
+- 11 fixed: the indexing table's `residual` and `settling_time` have the critically damped and overdamped free decay (the
+  oscillator's own exact step with cosh/sinh, then the largest twist and the last time beyond the tolerance, read off the
+  decay); zeta 0.03 unchanged. Tests `a_table_damped_critically_or_over_settles_by_its_own_decay_not_nan`,
+  `the_geneva_s_ring_at_critical_damping_is_its_exit_step_and_finite_over_it` (the second failed without the fix: NaN).
+- 17 merged: one Jacobi solver, `chain::eigen` (values and vectors), with `eigenvalues` (sorted) and `condition_number` on it;
+  the copies in cable robot, joint kit, wafer handler, delta-h4, sim-netlist (spatial and machine), T-gantry and the inline
+  one of `matrix_modes_at` call it; delta-linear's closed-form 3 x 3 condition number and delta-h4's call `condition_number`.
+- S9 fixed: a Jacobian with a NaN or infinite entry has the condition number infinity. Test
+  `the_condition_number_of_a_nan_jacobian_is_infinite_and_of_a_plain_one_the_ratio_of_its_singular_values` (failed without).
+- 18 merged: `rigid::log`, `exp`, `transpose` are called, not copied, in hexapod and cable robot.
+- S28 merged: `chain::Short` replaces the cable robot's `Short` and the T-gantry's `Stack`.

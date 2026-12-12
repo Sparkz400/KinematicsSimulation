@@ -322,8 +322,7 @@ fn the_vertical_mode_under_constant_torques_is_unstable_high_up() {
         };
         let rows: Vec<Vec<f64>> = (0..4).map(|i| (0..4).map(|j| second(i, j)).collect()).collect();
         let vertical = rows.iter().flatten().sum::<f64>() / 4.0;
-        let (mut eigen, _) = symmetric_eigen(rows);
-        eigen.sort_by(f64::total_cmp);
+        let eigen = sim_components::chain::eigenvalues(rows.concat(), 4);
         (vertical, eigen)
     };
     let ((high, high_modes), (low, low_modes)) = (hessian(-0.975), hessian(-1.175));
