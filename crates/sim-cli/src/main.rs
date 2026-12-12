@@ -111,18 +111,14 @@ fn expand_faults(words: Vec<String>) -> (Vec<String>, Option<String>) {
             rest.push(word);
             continue;
         };
-        let parts: Vec<&str> = value.split(':').collect();
-        let name = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
-        let number = |s: Option<&&str>, default: f64| {
-            s.map_or(Some(default), |s| s.parse().ok().filter(|v: &f64| v.is_finite()))
-        };
-        match (parts.as_slice(), number(parts.get(2), 1.0), number(parts.get(3), 0.0)) {
-            ([part, kind, ..], Some(severity), Some(start)) if parts.len() <= 4 && name(part) && name(kind) => {
+        match sim_components::inject::Spec::parse(&value) {
+            Some(sim_components::inject::Spec { part, kind, severity, start_s }) => {
+                let start = start_s.unwrap_or(0.0);
                 faults.push(format!(
                     "{{ part = \"{part}\", kind = \"{kind}\", severity = {severity:?}, start_s = {start:?} }}"
                 ));
             }
-            _ => {
+            None => {
                 bad.get_or_insert(format!("--fault {value}"));
             }
         }

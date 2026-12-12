@@ -584,8 +584,66 @@ fn run(fmi3: bool, calls: &[Call]) -> Result<(), TestCaseError> {
     Ok(())
 }
 
+/// A serialized state of the FMI 2 FMU after a few steps, taken once.
+fn valid_state() -> &'static [u8] {
+    static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
+    BYTES.get_or_init(|| {
+        let u = unpacked(2);
+        let c = instantiate(false, Some(&u.model.guid), Some(&u.uri), true);
+        assert!(!c.is_null());
+        unsafe {
+            assert_eq!(fmi2SetupExperiment(c, 0, 0.0, 0.0, 0, 0.0), 0);
+            assert_eq!(fmi2EnterInitializationMode(c), 0);
+            assert_eq!(fmi2ExitInitializationMode(c), 0);
+            for k in 0..3 {
+                assert_eq!(fmi2DoStep(c, k as f64 * 1e-3, 1e-3, 0), 0);
+            }
+            let mut state = null_mut();
+            assert_eq!(fmi2GetFMUstate(c, &mut state), 0);
+            let bytes = serialized(c, state, false).unwrap();
+            fmi2FreeFMUstate(c, &mut state);
+            fmi2FreeInstance(c);
+            bytes
+        }
+    })
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(128))]
+
+    /// A state damaged and given a checksum that fits (the CRC alone rejects every flipped byte): bytes of its body changed, or
+    /// cut off, or extended. It reads back as another state or is refused with an error status; whatever it is, nothing panics
+    /// (a panic caught inside the API is `Fatal`, 4) and nothing is read beyond the bytes.
+    #[test]
+    fn a_state_with_a_valid_checksum_and_a_damaged_body_is_a_state_or_an_error_never_a_crash(
+        edits in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 1..6),
+        cut in prop::option::of(any::<prop::sample::Index>()),
+        extra in prop::collection::vec(any::<u8>(), 0..8),
+    ) {
+        let good = valid_state();
+        let mut body = good[..good.len() - 4].to_vec();
+        for (at, byte) in &edits {
+            let n = body.len();
+            body[at.index(n)] = *byte;
+        }
+        if let Some(at) = cut {
+            body.truncate(at.index(body.len()));
+        }
+        body.extend(&extra);
+        let bytes = [body.as_slice(), &sim_fmi::crc32(&body).to_le_bytes()].concat();
+        let u = unpacked(2);
+        let c = instantiate(false, Some(&u.model.guid), Some(&u.uri), true);
+        prop_assert!(!c.is_null());
+        let mut state = null_mut();
+        let status = unsafe { fmi2DeSerializeFMUstate(c, bytes.as_ptr() as *const c_char, bytes.len(), &mut state) };
+        prop_assert!(status == 0 || status == 3, "deserialize: status {status}");
+        if status == 0 {
+            let set = unsafe { fmi2SetFMUstate(c, state) };
+            prop_assert!(set == 0 || set == 3, "set: status {set}");
+            unsafe { fmi2FreeFMUstate(c, &mut state) };
+        }
+        unsafe { fmi2FreeInstance(c) };
+    }
 
     #[test]
     fn fmi2_calls_in_any_order_give_a_status_never_a_crash(calls in prop::collection::vec(call(), 1..40)) {

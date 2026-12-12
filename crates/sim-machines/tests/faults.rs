@@ -503,4 +503,7 @@ fn a_fault_injected_into_a_running_simulation_begins_now_and_a_refused_one_chang
     }
     assert_eq!(cfg.array("fault").unwrap().len(), 2);
     assert_eq!(sim.fault_report().len(), 2);
+    // The fourth word is the start, as `--fault` takes it: of the simulation's clock, not the time now.
+    sim.inject(entry, &mut cfg, &format!("{}:{}:0.5:0.2", part.part, part.kind)).unwrap();
+    assert_eq!(sim.fault_report()[2].start_s, 0.2);
 }

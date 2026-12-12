@@ -10,7 +10,7 @@ use opcua::types::{
 use sim_components::Sim;
 use sim_core::MachineEntry;
 use sim_machines::{MACHINES, translations};
-use sim_opcua::{Link, NAMESPACE, serve};
+use sim_opcua::{Link, NAMESPACE, Security, serve_secured};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -37,7 +37,8 @@ async fn connect_with(entry: &'static MachineEntry, cfg: &sim_core::Config, name
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("opc.tcp://{}/", listener.local_addr().unwrap());
     let labels = translations("en", entry);
-    let link = serve(entry, cfg, &labels, listener, &scratch(&format!("{name}-server")), Duration::from_millis(10))
+    let pki = scratch(&format!("{name}-server"));
+    let link = serve_secured(entry, cfg, &labels, listener, &pki, Duration::from_millis(10), &Security::default())
         .await
         .unwrap();
 
@@ -1502,13 +1503,14 @@ async fn pacing_is_measured_and_can_be_reset() {
 async fn a_long_cycle_keeps_real_time() {
     let entry = MACHINES[0];
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let link = serve(
+    let link = serve_secured(
         entry,
         &entry.config(),
         &translations("en", entry),
         listener,
         &scratch("long-cycle-server"),
         Duration::from_millis(250),
+        &Security::default(),
     )
     .await
     .unwrap();
@@ -1546,4 +1548,32 @@ async fn a_fault_written_by_the_plc_is_injected_and_a_refused_one_is_shown() {
     assert!(plc.write(text(format!("{}:{}:0.5", taken.part, taken.kind))).await[0].is_good());
     plc.carried_out(0.1).await;
     assert_eq!(refused().await, Variant::from(""), "the fault the machine takes settles the refusal");
+}
+
+/// The same fault written again is the fault once: after five writes of one text, one fault is in force (not five). A later text
+/// with severity 0 clears it, and a refused fault is not settled by an accepted `command.cycle` of `false` (a stop), which is
+/// another kind of command.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fault_written_again_is_one_fault_a_zero_clears_it_and_a_refusal_is_its_own_kind() {
+    let entry = MACHINES[0];
+    let plc = connect(entry, "fault-again").await;
+    let table = sim_components::inject::fault_table(entry, &entry.config()).unwrap();
+    let taken = table.iter().find(|r| r.refused.is_none()).unwrap();
+    let text = |spec: String| vec![("command.fault".to_string(), Variant::from(spec))];
+    let active = || async { plc.numbers(&["signal.fault.active_count".to_string()]).await[0] };
+    for _ in 0..5 {
+        assert!(plc.write(text(format!("{}:{}:1", taken.part, taken.kind))).await[0].is_good());
+        plc.carried_out(0.05).await;
+    }
+    assert_eq!(active().await, 1.0, "one fault, not one per write");
+    assert!(plc.write(text(format!("{}:{}:0", taken.part, taken.kind))).await[0].is_good());
+    plc.carried_out(0.05).await;
+    assert_eq!(active().await, 0.0, "severity 0 clears it");
+    let refused = || async { plc.read(&["status.refused".to_string()]).await.remove(0) };
+    assert!(plc.write(text("nothing:here".into())).await[0].is_good());
+    plc.carried_out(0.05).await;
+    assert_ne!(refused().await, Variant::from(""));
+    assert!(plc.write(vec![("command.cycle".to_string(), Variant::from(false))]).await[0].is_good());
+    plc.carried_out(0.05).await;
+    assert_ne!(refused().await, Variant::from(""), "a stop is not a fault: it does not settle the refusal");
 }
