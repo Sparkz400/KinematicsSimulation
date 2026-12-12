@@ -2533,6 +2533,30 @@ fn the_mode_shapes_and_the_workspace_map_are_written_as_csv() {
     assert_eq!(cli(&["workspace", flat.id]).status.code(), Some(2));
 }
 
+/// The workspace map of every registered machine as `workspace` makes it (the middle of the third axis, each motor's
+/// peak torque): machines with more than three axes (delta-h4, palletiser, hexapod, hexapod-rotary, cable-spatial)
+/// panicked when the map was probed with a pose of three. Out of reach the acceleration is NaN and only there.
+#[test]
+fn every_machine_with_a_workspace_map_draws_it_whatever_its_number_of_axes() {
+    let mut drawn = Vec::new();
+    for entry in MACHINES {
+        let sim = sim_components::Sim::new(entry, &entry.config()).unwrap();
+        let axes = sim.machine.axes();
+        let Some(third) = axes.get(2) else { continue };
+        let peak: Vec<f64> =
+            (0..sim.machine.motors().len()).map(|k| sim.control.drive_params_of(k).peak_torque).collect();
+        let z = (third.min + third.max) / 2.0;
+        let Some(slice) = sim_components::shapes::workspace_slice(sim.machine.as_ref(), z, 3, &peak) else { continue };
+        for (condition, acceleration) in slice.condition.iter().zip(&slice.acceleration) {
+            assert!(!condition.is_nan() && condition.is_finite() != acceleration.is_nan(), "{}", entry.id);
+        }
+        drawn.push(entry.id);
+    }
+    for id in ["delta-h4", "palletiser", "hexapod", "hexapod-rotary", "cable-spatial"] {
+        assert!(drawn.contains(&id), "{id}: {drawn:?}");
+    }
+}
+
 /// `--help`, `-h` and `help` print the overview on the output stream and succeed: one command to a line, none of the
 /// lines wider than 100 columns (the usage was one line of 4.3 kB). `help COMMAND` and `COMMAND --help` print the part
 /// of that command alone; a usage error names that help in a line or two instead of printing everything.
