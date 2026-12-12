@@ -134,6 +134,8 @@ pub fn from_text(
     Ok(entry)
 }
 
+// shortcut: every distinct machine-file text stays for the life of the process (an entry is `&'static`, so none can be
+// freed): about the file's size per edit-and-reopen in the app. Upgrade when a session of hundreds of edits shows it.
 type Cache = HashMap<(String, bool, String), &'static MachineEntry>;
 
 /// The entries `from_text` has kept, by what decides them: a file loaded again (a sweep, an FMU made in a loop) is the
