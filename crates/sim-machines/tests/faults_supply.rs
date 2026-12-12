@@ -197,3 +197,30 @@ fn a_brake_stuck_closed_makes_the_drive_push_against_it_at_every_speed() {
     let held = cruise(&[fault("brake", "stuck_closed", 1.0, 0.0)]);
     assert!((held - 1.0).abs() < 0.02, "{held} N m, by hand 1");
 }
+
+/// The same on an arm, the palletiser's Z joint with its brake open and the drives disabled: it falls, by less than free fall
+/// (the rotor's inertia through the gearbox is in the way, a bound of 1/2 g t^2 = 0.44 m in 0.3 s) and by more than a centimetre,
+/// where the working brake holds the tool within a tenth of a millimetre.
+#[test]
+fn an_arm_with_its_brakes_stuck_open_falls_and_the_working_brake_holds_it() {
+    let entry = find("palletiser").unwrap();
+    let fall = |faults: &str| {
+        let mut cfg = entry.config();
+        sim_components::set_config_text(entry, &mut cfg, "effects.holding_brake = true").unwrap();
+        sim_components::set_config_text(entry, &mut cfg, &format!("fault = [{faults}]")).unwrap();
+        let mut sim = Sim::new(entry, &cfg).unwrap();
+        sim.run(0.1, |_| {});
+        sim.command(Command::Disable).unwrap();
+        let height = |sim: &Sim| {
+            let (mut pos, mut vel) = (vec![0.0; 4], vec![0.0; 4]);
+            sim.machine.tool_state(&sim.state, &mut pos, &mut vel);
+            pos[2]
+        };
+        let before = height(&sim);
+        sim.run(0.3, |_| {});
+        before - height(&sim)
+    };
+    assert!(fall("").abs() < 1e-4, "{} m", fall(""));
+    let fell = fall(&fault("brake", "stuck_open", 1.0, 0.0));
+    assert!(fell > 0.01 && fell < 0.5 * 9.80665 * 0.3 * 0.3, "fell {fell} m");
+}

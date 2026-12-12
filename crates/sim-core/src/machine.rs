@@ -397,6 +397,12 @@ pub trait Machine: Send {
     fn substeps_wanted(&self, _s: &[f64], _torque: &[f64], _dt: f64, _substeps: u32) -> u32 {
         1
     }
+    /// Per motor the share of its force constant that the machine's own fault takes at the state `s`, where the loss
+    /// depends on where the motor is (a track's dead coil segment): the drive makes `1 - loss` of the force for its
+    /// current. Empty by default, and while there is none.
+    fn motor_flux_loss(&self, _s: &[f64]) -> Vec<f64> {
+        Vec::new()
+    }
     /// Actuators that a valve moves and no drive (pneumatic cylinders): each one's id and the valve command it starts
     /// with (+1 extend, -1 retract, 0 the closed centre of a 5/3 valve), for a cycle segment's `valves` and `wait`. None
     /// by default.

@@ -920,6 +920,10 @@ impl Sim {
     /// together (with the drives disabled, the mechanics alone without torque).
     pub fn step(&mut self) {
         self.apply_faults(true);
+        let place_loss = self.machine.motor_flux_loss(&self.state);
+        for (k, drive) in self.control.drives.iter_mut().enumerate() {
+            drive.faults.segment_loss = place_loss.get(k).copied().unwrap_or(0.0);
+        }
         self.mirror_model();
         let planner = self.model.as_deref().unwrap_or(self.machine.as_ref());
         self.control.update(self.step, planner, &self.state, &mut self.torque);

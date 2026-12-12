@@ -857,6 +857,17 @@ const TOP_ROWS: usize = 8;
 /// Steps along each straight piece of a way round that the preview draws.
 const ROUTE_STEPS: usize = 24;
 
+/// One fault of the config as the panel shows it (`Model::fault_list`): the part and kind, the severity (0 to 1), when it begins and
+/// how long it takes to get there (s).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FaultEntry {
+    pub part: String,
+    pub kind: String,
+    pub severity: f64,
+    pub start_s: f64,
+    pub ramp_s: f64,
+}
+
 /// The least size of an obstacle's edge, m (the config refuses 0), and the edge of a new one.
 pub const MIN_OBSTACLE_M: f64 = 1e-3;
 const NEW_OBSTACLE_M: f64 = 0.1;
@@ -1486,6 +1497,87 @@ impl Model {
         match sim_components::set_config(self.entry, &mut self.config, "obstacles", Value::Array(entries.collect())) {
             Ok(()) => {
                 self.record_edit(before, merge.then_some("obstacles"));
+                self.reconfigure();
+            }
+            Err(e) => self.say((e.key(), e.detail().into())),
+        }
+    }
+
+    /// The faults of the config as the panel lists them: part, kind, severity and the times (none where it has none or the list does not read).
+    pub fn fault_list(&self) -> Vec<FaultEntry> {
+        let Ok(faults) = self.config.array("fault") else { return Vec::new() };
+        let text = |f: &Value, key: &str| f.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+        let number = |f: &Value, key: &str| f.get(key).and_then(Value::as_float).unwrap_or(0.0);
+        faults
+            .iter()
+            .map(|f| FaultEntry {
+                part: text(f, "part"),
+                kind: text(f, "kind"),
+                severity: number(f, "severity"),
+                start_s: number(f, "start_s"),
+                ramp_s: number(f, "ramp_s"),
+            })
+            .collect()
+    }
+
+    /// What the machine can be given as a fault: each part and its kinds, its own and the drive side's (what `sim-cli faults` lists
+    /// before it tries them on the config; one the config refuses is said so when it is added).
+    pub fn fault_choices(&self) -> Vec<(String, Vec<&'static str>)> {
+        self.with_machine(|m| {
+            let mut parts = m.fault_parts();
+            parts.extend(sim_components::inject::drive_parts(m));
+            parts.into_iter().map(|p| (p.id, p.kinds)).collect()
+        })
+        .unwrap_or_default()
+    }
+
+    /// Writes `list` over the config's `fault`: an entry that is there keeps what the panel does not show (its pattern), the edits
+    /// of one field close together are one step to undo, and a refusal of the config (`error-fault-*`) is said and leaves it as it was.
+    pub fn set_faults(&mut self, list: &[FaultEntry]) {
+        self.write_faults(list, true);
+    }
+
+    /// A new fault of `part` and `kind` at severity 1, from the start, a step of its own.
+    pub fn add_fault(&mut self, part: &str, kind: &str) {
+        let mut list = self.fault_list();
+        list.push(FaultEntry { part: part.into(), kind: kind.into(), severity: 1.0, start_s: 0.0, ramp_s: 0.0 });
+        self.write_faults(&list, false);
+    }
+
+    /// Takes fault `i` out of the config, a step of its own.
+    pub fn remove_fault(&mut self, i: usize) {
+        let mut list = self.fault_list();
+        if i < list.len() {
+            list.remove(i);
+            self.write_faults(&list, false);
+        }
+    }
+
+    fn write_faults(&mut self, list: &[FaultEntry], merge: bool) {
+        let old = self.config.array("fault").map(|a| a.to_vec()).unwrap_or_default();
+        let entries = list.iter().enumerate().map(|(i, f)| {
+            let mut table = old.get(i).and_then(|v| v.as_table().cloned()).unwrap_or_default();
+            table.insert("part".into(), Value::String(f.part.clone()));
+            table.insert("kind".into(), Value::String(f.kind.clone()));
+            table.insert("severity".into(), Value::Float(f.severity));
+            for (key, value) in [("start_s", f.start_s), ("ramp_s", f.ramp_s)] {
+                if value != 0.0 {
+                    table.insert(key.into(), Value::Float(value));
+                } else {
+                    table.remove(key);
+                }
+            }
+            Value::Table(table)
+        });
+        // The machine's own refusals (`error-fault-*`) come when the simulation is built, so it is built on a copy first.
+        let mut next = self.config.clone();
+        let taken = sim_components::set_config(self.entry, &mut next, "fault", Value::Array(entries.collect()))
+            .and_then(|()| sim_components::catalog::resolve(self.entry, &next))
+            .and_then(|cfg| sim_components::Sim::new(self.entry, &cfg).map(drop));
+        match taken {
+            Ok(()) => {
+                let before = std::mem::replace(&mut self.config, next);
+                self.record_edit(before, merge.then_some("fault"));
                 self.reconfigure();
             }
             Err(e) => self.say((e.key(), e.detail().into())),

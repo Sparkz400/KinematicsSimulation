@@ -735,6 +735,8 @@ pub struct MoverTrack {
     fill: f64,
     /// The motor forces of the last `derivatives`: those of the step (`after_step` warms the segments with them).
     last_force: Mutex<Vec<f64>>,
+    /// Per segment the share of the force constant its coils have lost (`segment.<n>`/`force_loss`), 0 whole and 1 dead.
+    segment_loss: Vec<f64>,
 }
 
 impl MoverTrack {
@@ -862,6 +864,7 @@ impl MoverTrack {
             current_limit: rating("ratings.segment_max_current_a"),
             rise_limit: rating("ratings.segment_max_rise_k"),
             rises: vec![0.0; segments],
+            segment_loss: vec![0.0; segments],
             settled: vec![0.0; segments],
             energy: vec![0.0; segments * BINS],
             cursor: 0,
@@ -1117,10 +1120,36 @@ impl Machine for MoverTrack {
         self.inner.set_part_temperatures(rises)
     }
     fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
-        self.inner.fault_parts()
+        let mut parts = self.inner.fault_parts();
+        parts.extend((1..=self.segment_loss.len()).map(|n| sim_core::FaultPart {
+            id: format!("segment.{n}"),
+            kinds: vec!["force_loss"],
+            needs: None,
+        }));
+        parts
     }
+    /// A segment's `force_loss` is the share of the force constant its coils have lost, the severity itself (1 is a dead
+    /// segment): a mover over it gets `1 - loss` of the force for its current, by the share of its plate over the segment.
     fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
-        self.inner.set_fault(part, kind, severity)
+        let segment = part.strip_prefix("segment.").and_then(|n| n.parse::<usize>().ok());
+        match segment.filter(|n| (1..=self.segment_loss.len()).contains(n)) {
+            Some(n) if kind == "force_loss" => {
+                self.segment_loss[n - 1] = severity;
+                true
+            }
+            Some(_) => false,
+            None => self.inner.set_fault(part, kind, severity),
+        }
+    }
+    fn motor_flux_loss(&self, s: &[f64]) -> Vec<f64> {
+        if self.segment_loss.iter().all(|l| *l == 0.0) {
+            return Vec::new();
+        }
+        let (track, plate) = (&self.movers().track, self.movers().plate);
+        self.positions(s)
+            .iter()
+            .map(|q| self.segment_loss.iter().enumerate().map(|(j, l)| l * track.share(*q, plate, j)).sum())
+            .collect()
     }
     fn resonance_hz(&self, tool_pose: &[f64]) -> Option<f64> {
         self.modes(tool_pose).first().map(|m| m.hz)

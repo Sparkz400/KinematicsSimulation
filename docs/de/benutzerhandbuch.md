@@ -2088,6 +2088,8 @@ motor.m	current_limit	ok
 cooling	fouling	error-fault-needs-effect: effects.part_heating
 ```
 
+In der App hat der Reiter Parameter einen Abschnitt Fehler: jeder Fehler der Konfiguration mit Schwere, Start und Anstieg, Entfernen und eine Auswahl von Teil und Art zum Hinzufügen; einen Fehler, den die Maschine nicht aufnehmen kann, lehnt sie mit dem Grund ab, und die Konfiguration bleibt, wie sie war.
+
 `faults MASCHINE` listet jedes Teil und jede Art, die die Maschine annimmt (mit `--set` oder `--config` des Laufs); `ok`, wo diese Konfiguration sie annimmt, sonst den Grund: ein Effekt, der eingeschaltet werden muss, ein Konfigurationswert, den die Maschine nicht hat, oder ein Ausfall, für den es kein Modell gibt (`error-fault-not-modelled`: eine gebrochene Delta-Stange oder ein gebrochener Arm; der Antriebsstrang wird stattdessen als abgeschert modelliert).
 
 ```text

@@ -694,6 +694,9 @@ impl Machine for Based {
     fn substeps_wanted(&self, state: &[f64], torque: &[f64], dt: f64, substeps: u32) -> u32 {
         self.inner.substeps_wanted(&state[..self.n()], torque, dt, substeps)
     }
+    fn motor_flux_loss(&self, state: &[f64]) -> Vec<f64> {
+        self.inner.motor_flux_loss(&state[..self.n()])
+    }
     fn after_step(&mut self, state: &mut [f64], dt: f64) {
         let n = self.n();
         self.inner.after_step(&mut state[..n], dt)
