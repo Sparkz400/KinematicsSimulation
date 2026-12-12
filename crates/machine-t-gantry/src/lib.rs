@@ -131,6 +131,10 @@ pub struct TGantry {
     mat0: [f64; 3],
     friction_x: Lugre,
     friction_z: Lugre,
+    /// The guides as built, which a fault scales (`set_fault`), the factors now on them and the factor at severity 1.
+    friction_healthy: [Lugre; 2],
+    wear: [f64; 2],
+    wear_at_full: f64,
     shaft: [ShaftFriction; 2],
     ripple: Ripple,
     mesh: ToothMesh,
@@ -143,6 +147,8 @@ pub struct TGantry {
     /// With effects.belt_tooth_jump (elastic model only): the law, and the energy the last step's jumps took, J/s.
     jump: Option<ToothJump>,
     jump_loss: f64,
+    /// A fault (`set_fault`): the belt sections that have torn, which pull on nothing and hold no energy. Elastic model.
+    cut: [bool; 3],
     /// With effects.belt_span_vibration: the belt's mass per metre, for the spans' string frequencies.
     span_mass: Option<f64>,
     /// With effects.belt_wrap: the carriage idlers' radius, for the belt's wrap at the motor pulleys (`belt_wraps`).
@@ -500,6 +506,9 @@ impl TGantry {
             mat0: [0.0; 3],
             friction_x: Lugre::from_config(cfg, "friction_x")?,
             friction_z: Lugre::from_config(cfg, "friction_z")?,
+            friction_healthy: [Lugre::from_config(cfg, "friction_x")?, Lugre::from_config(cfg, "friction_z")?],
+            wear: [1.0; 2],
+            wear_at_full: sim_components::inject::law(cfg, "guide_friction_at_full")?,
             m_idlers: [12.0 * idler_mass, 4.0 * idler_mass],
             idler_spin: on("idlers", cfg.non_negative("idler.inertia_kgm2")? / idler_radius)?,
             idler_drag: on("idlers", cfg.non_negative("idler.friction_nm")? / idler_radius)?,
@@ -527,6 +536,7 @@ impl TGantry {
                 None => None,
             },
             jump: None,
+            cut: [false; 3],
             jump_loss: 0.0,
             span_mass: if cfg.bool("effects.belt_span_vibration")? {
                 Some(cfg.positive("belt.mass_kg_m")?)
@@ -1228,7 +1238,15 @@ impl TGantry {
             geo_rate[i] += longer_rate[i];
         }
         let mat_rate = [r * va, r * (vb - va), -r * vb];
-        std::array::from_fn(|i| self.belt.section(geo[i], mat[i], geo_rate[i], mat_rate[i]))
+        // A torn section pulls on nothing: its tension and the force on its material are 0 (shortcut: the belt's mass in a
+        // torn section still moves with the pulleys and the carriage as before, `belt_speed_terms`).
+        std::array::from_fn(|i| {
+            if self.cut[i] {
+                SectionForce::default()
+            } else {
+                self.belt.section(geo[i], mat[i], geo_rate[i], mat_rate[i])
+            }
+        })
     }
 
     /// Loads on the X and the Z guide at an X acceleration of the Z axis.
@@ -1483,7 +1501,7 @@ impl TGantry {
         }
         let ([a, b], _) = self.fed_angles(s);
         let (geo, mat, longer) = (self.geo(s[X], s[Z]), self.mat(a, b), self.lean_lengths(s).0);
-        let belt: f64 = (0..3).map(|i| self.belt.energy(geo[i] + longer[i], mat[i])).sum();
+        let belt: f64 = (0..3).filter(|&i| !self.cut[i]).map(|i| self.belt.energy(geo[i] + longer[i], mat[i])).sum();
         let gears: f64 = (0..2).map(|k| self.gears[k].energy(s[PA + k], s[A + k])).sum();
         let slip = self
             .jump
@@ -1548,7 +1566,10 @@ impl TGantry {
                 geo[i] += longer[i];
                 geo_rate[i] += longer_rate[i];
             }
-            let belt: f64 = (0..3).map(|i| self.belt.loss_power(geo[i], mat[i], geo_rate[i], mat_rate[i])).sum();
+            let belt: f64 = (0..3)
+                .filter(|&i| !self.cut[i])
+                .map(|i| self.belt.loss_power(geo[i], mat[i], geo_rate[i], mat_rate[i]))
+                .sum();
             let frame = self.frame.as_ref().map_or(0.0, |f| f.damping * s[V + Q].powi(2));
             let flex = self.flex.as_ref().map_or(0.0, |f| f.damping * s[V + U].powi(2));
             // The tool's velocity (`tool_state`): along X with the sway and the lean, along Z with the beam's deflection
@@ -2233,6 +2254,49 @@ impl Machine for TGantry {
         }
     }
 
+    /// The belt's three sections, which can tear (`belt.1` from the left clamp round the pulleys to `belt.3`); the torn
+    /// section is gone from the belt's forces and energy, so it needs the elastic belt.
+    fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
+        let belts = (1..=3).map(|i| sim_core::FaultPart {
+            id: format!("belt.{i}"),
+            kinds: vec!["cut"],
+            needs: Some("belt_stretch"),
+        });
+        let guides = ["guide.x", "guide.z"].map(|id| sim_core::FaultPart {
+            id: id.into(),
+            kinds: vec!["friction"],
+            needs: None,
+        });
+        belts.chain(guides).collect()
+    }
+
+    /// A belt section is torn from severity 0.5 up and whole below it: a tear has no half, and a severity that ramps
+    /// tears the belt where it passes the middle.
+    fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
+        if let Some(k) = ["guide.x", "guide.z"].iter().position(|&id| id == part) {
+            // The guide's Coulomb, stiction and viscous friction times 1 + severity (at_full - 1), from the guide as built.
+            if kind != "friction" {
+                return false;
+            }
+            self.wear[k] = 1.0 + severity * (self.wear_at_full - 1.0);
+            let (healthy, now) =
+                (&self.friction_healthy[k], if k == 0 { &mut self.friction_x } else { &mut self.friction_z });
+            now.coulomb = healthy.coulomb * self.wear[k];
+            now.stiction = healthy.stiction * self.wear[k];
+            now.viscous = healthy.viscous * self.wear[k];
+            return true;
+        }
+        let Some(i) = part.strip_prefix("belt.").and_then(|n| n.parse::<usize>().ok()).filter(|i| (1..=3).contains(i))
+        else {
+            return false;
+        };
+        if kind != "cut" {
+            return false;
+        }
+        self.cut[i - 1] = severity >= 0.5;
+        true
+    }
+
     /// The gearboxes (where there are some) and the X and Z guides, in the order of `thermal_parts`.
     fn set_part_temperatures(&mut self, rises: &[f64]) {
         let Some((law, viscous)) = &self.thermal else { return };
@@ -2242,8 +2306,8 @@ impl Machine for TGantry {
             self.gears[k].efficiency = law.gearbox_efficiency(rises[k]);
             self.shaft[k].set_oil(law.viscosity_factor(rises[k]));
         }
-        self.friction_x.viscous = viscous[0] * law.viscosity_factor(rises[gearboxes]);
-        self.friction_z.viscous = viscous[1] * law.viscosity_factor(rises[gearboxes + 1]);
+        self.friction_x.viscous = viscous[0] * self.wear[0] * law.viscosity_factor(rises[gearboxes]);
+        self.friction_z.viscous = viscous[1] * self.wear[1] * law.viscosity_factor(rises[gearboxes + 1]);
     }
 
     fn signal_infos(&self) -> Vec<SignalInfo> {

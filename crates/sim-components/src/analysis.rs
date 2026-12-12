@@ -225,6 +225,8 @@ pub struct CycleLoad {
     /// A drive tripped on DC link overvoltage, or a drive's monitoring tripped (effects.drive_monitoring), and took all
     /// drives off: the run ended there, and the figures are those up to the trip and the stop.
     pub tripped: bool,
+    /// The injected faults and what the drives' monitoring made of them (`Sim::fault_report`); empty without faults.
+    pub faults: Vec<crate::inject::FaultLine>,
     pub motors: Vec<MotorLoad>,
     /// Where the energy drawn from the supply went, for a machine that reports its losses. `None` also where the
     /// effect views were not asked for (`analyse_cycle_with`).
@@ -559,6 +561,8 @@ pub struct Tally {
     end: (f64, f64, f64),
     /// `Sim::crash_energy` when the measurement began and after the last step counted.
     crash: (f64, f64),
+    /// `Sim::fault_energy` when the measurement began and after the last step counted.
+    fault: (f64, f64),
     supply: f64,
     copper: Vec<f64>,
     /// What each servo winding took beyond copper, shaft and stored energy where its back-EMF constant is not its torque
@@ -729,6 +733,7 @@ impl Tally {
             start: (energies.iter().map(|&i| machine_signals[i]).collect(), windings, capacitors, sim.payload_energy),
             end: (windings, capacitors, sim.payload_energy),
             crash: (sim.crash_energy, sim.crash_energy),
+            fault: (sim.fault_energy, sim.fault_energy),
             losses,
             energies,
             supply: 0.0,
@@ -1038,6 +1043,7 @@ impl Tally {
                 let (windings, capacitors) = stored_electrically(sim);
                 self.end = (windings, capacitors, sim.payload_energy);
                 self.crash.1 = sim.crash_energy;
+                self.fault.1 = sim.fault_energy;
             }
         }
         for (k, (i, peak, cubed)) in self.gear.iter_mut().enumerate().filter_map(|(k, gear)| Some((k, gear.as_mut()?)))
@@ -1222,6 +1228,7 @@ impl Tally {
                 self.path_series.iter().map(|&[t, place, turn]| [t - start, place, turn]).collect()
             },
             tripped: sim.control.drives.iter().any(|d| d.tripped) || sim.control.fault.is_some(),
+            faults: sim.fault_report(),
             motors: self.loads,
             budget,
             part_rises,
@@ -1318,6 +1325,10 @@ impl Tally {
         // What the stops at obstacles took out of the machine (effects.crash).
         if sim.crash {
             rows.push(row("crash", "group-energy", "budget-crash", self.crash.1 - self.crash.0));
+        }
+        // What setting a fault took out of the machine's stored energy (a belt torn with its elastic energy), or put in.
+        if !sim.injection.is_empty() {
+            rows.push(row("fault", "group-energy", "budget-fault", self.fault.0 - self.fault.1));
         }
         // With the DC link simulated the supply is what the rectifier drew, counted on its own: that the capacitors,
         // the resistor, the line module and the drives account for it is the check of `electrical_unaccounted`.
@@ -1541,7 +1552,7 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
-pub const RATINGS_BEYOND_DEFAULT: [&str; 92] = [
+pub const RATINGS_BEYOND_DEFAULT: [&str; 132] = [
     // A guide's moment ratings (Mx, My, Mz), which its equivalent load takes where a machine gives the moments.
     "ratings.guide_moment_x_nm",
     "ratings.guide_moment_y_nm",
@@ -1650,6 +1661,49 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 92] = [
     "ratings.drive_ambient_c",
     "ratings.drive_altitude_m",
     "ratings.drive_pulse_frequency_hz",
+    // Fault injection (`inject`): the `[[fault]]` entries and how the controller treats them.
+    "fault",
+    "fault_options",
+    "fault_options.controller_knows",
+    // The laws of the fault kinds, which a config may set in place of the shipped ones (`inject::law`).
+    "fault_law",
+    "fault_law.guide_friction_at_full",
+    "fault_law.magnet_loss_at_full",
+    "fault_law.current_limit_at_full",
+    "fault_law.encoder_offset_at_full_rad",
+    "fault_law.dead_band_at_full",
+    "fault_law.payload_mass_at_full",
+    "fault_law.cog_shift_at_full",
+    "fault_law.ambient_rise_at_full_k",
+    "fault_law.process_force_at_full",
+    "fault_law.encoder_noise_at_full_rad",
+    "fault_law.encoder_eccentricity_at_full_rad",
+    "fault_law.load_encoder_offset_at_full",
+    "fault_law.frame_loss_at_full",
+    "fault_law.latency_cycles_at_full",
+    "fault_law.friction_at_full",
+    "fault_law.cooling_resistance_at_full",
+    "fault_law.service_life_h",
+    "fault_law.wear_exponent",
+    "fault_law.belt_pretension_left_at_full",
+    "fault_law.belt_stiffness_left_at_full",
+    "fault_law.gearbox_backlash_at_full",
+    "fault_law.gearbox_stiffness_left_at_full",
+    "fault_law.gearbox_efficiency_left_at_full",
+    "fault_law.screw_preload_left_at_full",
+    "fault_law.screw_stiffness_left_at_full",
+    "fault_law.screw_friction_at_full",
+    "fault_law.structure_stiffness_left_at_full",
+    "fault_law.cable_chain_drag_at_full",
+    // The maintenance slider: every kind of wear at one severity.
+    "maintenance.level",
+    "maintenance.hours",
+    "maintenance.life_hours",
+    "maintenance.wear_exponent",
+    "maintenance.start_s",
+    "maintenance.ramp_s",
+    "fault_law.mains_sag_at_full",
+    "fault_law.capacitance_left_at_full",
 ];
 
 fn at_most(check: &'static str, motor: Option<usize>, value: f64, limit: f64) -> Verdict {
@@ -5645,6 +5699,7 @@ line_module_efficiency = 0.9
             dwell_angle_error_peak: 0.0,
             path_error_series: Vec::new(),
             tripped: false,
+            faults: Vec::new(),
             motors: vec![m.clone()],
             budget: None,
             part_rises: Vec::new(),

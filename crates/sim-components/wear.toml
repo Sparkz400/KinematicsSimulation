@@ -1,0 +1,112 @@
+# The wear a part of any machine can have, as a rule per kind: which config values it scales and by how much at severity 1
+# (the law, a factor, in `faults.toml`). A key is a dotted path with `*` (any run of characters) and `?` (one character); a
+# rule applies to the values a machine's config has, and a machine with none of them refuses the fault. The plant is rebuilt
+# from the scaled config (`Sim::sync_plant`), so everything a machine derives from a value follows it; the controller keeps
+# the values it was built with. `needs_any` names the effect switches of which one at least must be on for the value to count
+# (else the fault would change nothing the model reads).
+
+[[wear]]
+part = "friction"
+kind = "lubrication_loss"
+law = "friction_at_full"
+needs_any = ["guide_friction", "motor_friction", "joint_friction", "cylinder_friction", "dancer_friction", "telescope_friction"]
+keys = [
+    "friction_?.coulomb_n", "friction_?.stiction_n", "friction_?.viscous_n_s_m",
+    "friction.coulomb_n", "friction.stiction_n", "friction.viscous_n_s_m",
+    "motor.friction_coulomb_nm", "motor.friction_breakaway_nm", "motor.friction_viscous_nm_s_rad",
+    "joint.friction_coulomb_nm", "joint.friction_viscous_nm_s_rad",
+    "slide.friction_coulomb_n", "slide.friction_breakaway_n", "slide.friction_viscous_n_s_m",
+    "leg.friction_coulomb_n", "leg.friction_viscous_n_s_m",
+    "tool.friction_coulomb_nm", "tool.friction_viscous_nm_s_rad",
+    "tool_turn.friction_coulomb_nm", "tool_turn.friction_viscous_nm_s_rad",
+    "cylinder_?.friction_coulomb_n", "cylinder_?.friction_viscous_n_s_m",
+    "dancer.friction_coulomb_n", "dancer.friction_viscous_n_s_m",
+    "dancer.roller_friction_coulomb_nm", "dancer.roller_friction_viscous_nm_s_rad",
+    "idler.friction_nm",
+]
+
+[[wear]]
+part = "belt"
+kind = "pretension_loss"
+law = "belt_pretension_left_at_full"
+needs_any = ["belt_stretch", "belt_slack", "band_elasticity", "belt_damping"]
+keys = ["belt.pretension_n", "wrist_band.pretension_n", "elbow_band.pretension_n"]
+
+[[wear]]
+part = "belt"
+kind = "softening"
+law = "belt_stiffness_left_at_full"
+needs_any = ["belt_stretch", "belt_slack", "band_elasticity"]
+keys = ["belt.stiffness_ea_n", "wrist_band.span_stiffness_n_m", "elbow_band.span_stiffness_n_m"]
+
+[[wear]]
+part = "gearbox"
+kind = "backlash_growth"
+law = "gearbox_backlash_at_full"
+needs_any = ["gearbox_backlash"]
+keys = ["gearbox.backlash_rad", "gearbox.*.backlash_rad", "gearbox.hysteresis_rad", "plate.amplifier_backlash_rad"]
+
+[[wear]]
+part = "gearbox"
+kind = "stiffness_loss"
+law = "gearbox_stiffness_left_at_full"
+needs_any = ["gearbox_backlash", "gearbox_stiffness_curve", "joint_elasticity", "gearbox_lost_motion", "shaft_torsion"]
+keys = [
+    "gearbox.stiffness_nm_rad", "gearbox.stiffness_k2_nm_rad", "gearbox.stiffness_k3_nm_rad", "gearbox.*.stiffness_nm_rad",
+]
+
+[[wear]]
+part = "gearbox"
+kind = "efficiency_loss"
+law = "gearbox_efficiency_left_at_full"
+needs_any = ["gearbox_efficiency"]
+keys = ["gearbox.efficiency", "gearbox.*.efficiency"]
+
+[[wear]]
+part = "screw"
+kind = "preload_loss"
+law = "screw_preload_left_at_full"
+keys = ["screw.preload_n", "screw_?.preload_n"]
+
+[[wear]]
+part = "screw"
+kind = "nut_wear"
+law = "screw_stiffness_left_at_full"
+needs_any = ["screw_stiffness_with_position"]
+keys = ["screw.nut_stiffness_n_m", "screw_?.nut_stiffness_n_m", "screw.bearing_stiffness_n_m", "screw_?.bearing_stiffness_n_m"]
+
+[[wear]]
+part = "screw"
+kind = "drag_up"
+law = "screw_friction_at_full"
+needs_any = ["screw_lead_efficiency"]
+keys = ["screw.friction_coefficient", "screw_?.friction_coefficient"]
+
+[[wear]]
+part = "rack"
+kind = "backlash_growth"
+law = "gearbox_backlash_at_full"
+keys = ["rack_?.backlash_m"]
+
+[[wear]]
+part = "rack"
+kind = "stiffness_loss"
+law = "gearbox_stiffness_left_at_full"
+keys = ["rack_?.stiffness_n_m"]
+
+[[wear]]
+part = "structure"
+kind = "loosening"
+law = "structure_stiffness_left_at_full"
+needs_any = ["base_compliance", "frame_compliance", "tool_flex", "link_bending", "arm_bending", "joint_elasticity"]
+keys = [
+    "base.stiffness_?_n_m", "base.tilt_stiffness_?_nm_rad", "frame.stiffness_n_m", "gantry.stiffness_nm_rad",
+    "upper_arm.*stiffness*", "tool_flex.*stiffness*",
+]
+
+[[wear]]
+part = "cable_chain"
+kind = "stiffening"
+law = "cable_chain_drag_at_full"
+needs_any = ["cable_chain"]
+keys = ["cable_chain.drag_n"]

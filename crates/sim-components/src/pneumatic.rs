@@ -957,6 +957,12 @@ impl Machine for Pneumatic {
     fn set_part_temperatures(&mut self, rises: &[f64]) {
         self.inner.set_part_temperatures(rises)
     }
+    fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
+        self.inner.fault_parts()
+    }
+    fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
+        self.inner.set_fault(part, kind, severity)
+    }
     fn resonance_hz(&self, tool_pose: &[f64]) -> Option<f64> {
         self.inner.resonance_hz(tool_pose)
     }

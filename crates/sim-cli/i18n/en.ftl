@@ -46,6 +46,10 @@ cli-run-contact = Run: first contact with an obstacle (name: time, speed of the 
 cli-run-impact = Run: largest contact force, contact force now and impact energy { $arg }
 cli-run-fault = Run: the drives tripped (monitor: motor, time; fault reaction per motor) { $arg }
 cli-run-stopping = Run: stopping distance per axis from the trip (the machine stood at) { $arg }
+cli-fault-line = Fault: injected (part kind, severity now from start) { $arg }
+cli-fault-not-begun = Fault: the run ended before it began
+cli-fault-undetected = Fault: no drive monitor tripped on it
+cli-fault-detected = Fault: caught by (monitor: motor, time after its start; stopping distance per axis, the machine stood at) { $arg }
 cli-thermal-start-cold = Thermal start: cold (the parts and windings at the temperatures the run began with)
 cli-thermal-start-warm = Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass { $arg } K
 cli-thermal-start-unsettled = Thermal start: warm, but NOT converged within the warm passes, nor over a period of up to 3 passes; largest change of a rise over the measured pass { $arg } K
@@ -295,6 +299,7 @@ cli-help-options-11 = --axis NAME  A catalogue axis in place of the config's.
 cli-help-options-12 = --out FILE  Writes the CSV to a file instead of standard output.
 cli-help-options-13 = --lang en|de  The language of the messages.
 cli-help-options-14 = --help, -h  This help.   --version, -V  The version.
+cli-help-options-15 = --fault PART:KIND[:SEVERITY[:START_S]]  Injects a fault (severity 0 to 1, default 1; start in s, default 0), as `--set fault=[...]`; may repeat.
 
 cli-help-paths-1 = A path file has one piece per line, from where the machine stands:
 cli-help-paths-2 = line,a,b  straight to the point a,b

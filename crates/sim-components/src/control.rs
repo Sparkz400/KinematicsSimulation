@@ -224,8 +224,30 @@ enum Motion {
     },
 }
 
+/// What the injected faults have done to the load-side scale and the fieldbus (`Controller::set_bus_fault`).
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
+struct BusFaults {
+    load_offset: f64,
+    frame_loss: f64,
+    extra_cycles: usize,
+}
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Controller {
+    /// The supply faults in force, and the values of `params` and then of each of `motor_params` as they were built (empty
+    /// until a fault sets them: `set_supply_fault`).
+    #[serde(default)]
+    supply_faults: crate::drive::SupplyFaults,
+    #[serde(default)]
+    bus_faults: BusFaults,
+    /// The numbers (`fieldbus_pushed` when sent) of the frames the injected loss took: they arrive as the frame before.
+    #[serde(default)]
+    fieldbus_lost: Vec<u64>,
+    /// The winding energy a fault took out of the drives since `Sim` last read it (an interrupted current's).
+    #[serde(skip)]
+    pub fault_jump: f64,
+    #[serde(default)]
+    supply_built: Vec<[f64; 4]>,
     params: DriveParams,
     /// Each motor's drive: `params` with that motor's own values (`catalog::motor_config`).
     motor_params: Vec<DriveParams>,
@@ -485,6 +507,11 @@ impl Controller {
         let (axes, motors) = (machine.axes().len(), machine.motors().len());
         let mut c = Self {
             params: DriveParams::from_config(cfg, 1.0, 1.0)?,
+            supply_faults: Default::default(),
+            bus_faults: Default::default(),
+            fieldbus_lost: Vec::new(),
+            fault_jump: 0.0,
+            supply_built: Vec::new(),
             motor_params: Vec::new(),
             n_velocity: 1,
             n_position: 1,
@@ -603,8 +630,17 @@ impl Controller {
             .collect();
         // A stepper's electrical grid stays where it was across an enable (`Stepper::re_enabled`).
         let origins: Vec<f64> = self.drives.iter().map(|d| d.phases.origin).collect();
+        // The injected faults (`inject`) are of the motor and the drive, which an enable does not replace.
+        let faults: Vec<_> = self.drives.iter().map(|d| d.faults).collect();
         self.drives =
             (0..motors).map(|k| Drive::at_rest(&self.motor_params[k], self.motor_pos[k], hold[k], ff[k])).collect();
+        for (k, (drive, faults)) in self.drives.iter_mut().zip(faults).enumerate() {
+            // (The state at rest is in the stator's frame, the frame angle 0: only the open phase's current is to go.)
+            let open = faults.phase_open;
+            drive.faults = faults;
+            drive.faults.phase_open = false;
+            drive.set_phase_open(&self.motor_params[k], open);
+        }
         for (k, origin) in origins.into_iter().enumerate().take(motors) {
             if let Motor::Stepper(s) = &self.motor_params[k].motor {
                 s.re_enabled(&mut self.drives[k], &self.motor_params[k], self.motor_pos[k], origin);
@@ -1058,6 +1094,9 @@ impl Controller {
         (self.profile_cycle, self.setpoint_ticks, self.params, self.segments) =
             (profile_cycle, setpoint_ticks, params, segments);
         self.motor_params = motor_params;
+        // A rebuilt supply is the healthy one: the faults in force are put on it again.
+        self.supply_built.clear();
+        self.refresh_supply();
         (self.fault_settings, self.monitoring) = (fault_settings, monitoring);
         (self.brake_delays, self.ss1_time) = (brake_delays, ss1_time);
         self.watch.resize(self.motor_params.len(), Watch::default());
@@ -1149,6 +1188,7 @@ impl Controller {
         // arrive when they would have; the configured delay in the new cycles holds for the frames sent from now on.
         if !self.fieldbus.is_empty() {
             self.fieldbus = resample_fieldbus(&self.fieldbus, ratio);
+            self.fieldbus_lost.clear();
             self.fieldbus_held = u64::MAX;
         }
     }
@@ -1354,6 +1394,7 @@ impl Controller {
             self.history.clear();
             self.plans.clear();
             self.fieldbus.clear();
+            self.fieldbus_lost.clear();
             for (drive, pos) in self.drives.iter_mut().zip(&self.motor_pos) {
                 if drive.mode() == DriveMode::Position {
                     (drive.pos_set, drive.position_setpoint, drive.vel_set, drive.acc_set) = (*pos, *pos, 0.0, 0.0);
@@ -1852,6 +1893,69 @@ impl Controller {
     }
 
     /// Each motor's own drive and motor data (`drive_params_of`), in the order of `Machine::motors`.
+    /// Sets drive `k`'s fault `kind` to `severity` (0 to 1) of its `full` effect (`inject::drive_parts`): the share of the
+    /// flux lost, the share of the torque limit that is left, the encoder's error in rad; `false` for a kind it does not
+    /// have. The drive's parameters stay as built, so that the controller does not know.
+    pub fn set_drive_fault(&mut self, k: usize, kind: &str, severity: f64, full: f64) -> bool {
+        let Some(drive) = self.drives.get_mut(k) else { return false };
+        match kind {
+            "magnet_loss" => drive.faults.flux_loss = severity * full,
+            "current_limit" => drive.faults.limit_scale = 1.0 - severity * (1.0 - full),
+            "encoder_offset" => drive.faults.encoder_offset = severity * full,
+            "amplifier_dead_band" => drive.faults.dead_band = severity * full,
+            "encoder_freeze" => drive.faults.frozen = severity >= 0.5,
+            "phase_open" => self.fault_jump += drive.set_phase_open(&self.motor_params[k], severity >= 0.5),
+            "encoder_noise" => drive.faults.noise = severity * full,
+            "encoder_eccentricity" => drive.faults.eccentricity = severity * full,
+            _ => return false,
+        }
+        true
+    }
+
+    /// Sets a fault of the supply the drives share (`inject::SUPPLY_PARTS`) to `severity`, of its `full` effect where it has a
+    /// law: `mains_sag` leaves `1 - severity (1 - full)` of the voltage, `capacitor_ageing` that share of the capacitance,
+    /// `resistor_open` opens the braking resistor from severity 0.5 (a break has no half). `false` for another kind. A power
+    /// outage (`outage`) is the simulation's: it disables the drives (`Sim::apply_faults`).
+    pub fn set_supply_fault(&mut self, kind: &str, severity: f64, full: f64) -> bool {
+        match kind {
+            "mains_sag" => self.supply_faults.sag = 1.0 - severity * (1.0 - full),
+            "capacitor_ageing" => self.supply_faults.capacitance = 1.0 - severity * (1.0 - full),
+            "resistor_open" => self.supply_faults.resistor_open = severity >= 0.5,
+            "outage" => {}
+            _ => return false,
+        }
+        self.refresh_supply();
+        true
+    }
+
+    /// Sets a fault of the load-side scale (`load_encoder`, `offset`: severity × `full`, in tool units added to every axis it
+    /// reads) or of the fieldbus (`frame_loss`: each frame is lost with the probability severity × `full`, and the drives
+    /// keep the frame before; `latency`: severity × `full` cycles more in every frame). `false` for another kind.
+    pub fn set_bus_fault(&mut self, kind: &str, severity: f64, full: f64) -> bool {
+        match kind {
+            "offset" => self.bus_faults.load_offset = severity * full,
+            "frame_loss" => self.bus_faults.frame_loss = severity * full,
+            "latency" => self.bus_faults.extra_cycles = (severity * full).round() as usize,
+            _ => return false,
+        }
+        true
+    }
+
+    /// Puts the supply faults in force on the parameters, from the values they were built with.
+    fn refresh_supply(&mut self) {
+        if self.supply_faults == Default::default() && self.supply_built.is_empty() {
+            return;
+        }
+        if self.supply_built.is_empty() {
+            self.supply_built =
+                std::iter::once(&self.params).chain(&self.motor_params).map(DriveParams::supply_values).collect();
+        }
+        let faults = self.supply_faults;
+        for (p, built) in std::iter::once(&mut self.params).chain(&mut self.motor_params).zip(&self.supply_built) {
+            p.set_supply_values(faults.apply(*built));
+        }
+    }
+
     pub fn motor_drives(&self, machine: &dyn Machine) -> Vec<&DriveParams> {
         (0..machine.motors().len()).map(|k| self.drive_params_of(k)).collect()
     }
@@ -1917,7 +2021,7 @@ impl Controller {
                 let axes = self.set_pos.len();
                 let (mut tool, mut rate, mut motors) = (vec![0.0; axes], vec![0.0; axes], vec![0.0; self.drives.len()]);
                 machine.scale_state(state, &mut tool, &mut rate);
-                tool.iter_mut().for_each(|x| *x = quantise(*x, scale));
+                tool.iter_mut().for_each(|x| *x = quantise(*x + self.bus_faults.load_offset, scale));
                 machine.inverse(&tool, &mut motors);
                 motors
             });
@@ -2291,8 +2395,16 @@ impl Controller {
         } else {
             0
         };
-        self.fieldbus.push_back((self.fieldbus_delay + late, setpoints));
+        let lost = self.bus_faults.frame_loss > 0.0
+            && !self.fieldbus.is_empty()
+            && self.jitter.uniform() < self.bus_faults.frame_loss;
+        // A lost frame is the one before again, so that it changes nothing when it arrives (`fieldbus_lost`).
+        let setpoints = if lost { self.fieldbus.back().map_or(setpoints, |f| f.1.clone()) } else { setpoints };
+        self.fieldbus.push_back((self.fieldbus_delay + self.bus_faults.extra_cycles + late, setpoints));
         self.fieldbus_pushed += 1;
+        if lost {
+            self.fieldbus_lost.push(self.fieldbus_pushed - 1);
+        }
         // (The longest stamp in the queue, not the configured delay: after a cycle change the queue drains by itself.)
         let longest =
             self.fieldbus.iter().map(|f| f.0).max().unwrap_or(0).max(self.fieldbus_delay + self.fieldbus_jitter);
@@ -2302,8 +2414,9 @@ impl Controller {
         let newest = self.fieldbus.len() - 1;
         let arrived = (0..=newest).find(|&age| self.fieldbus[newest - age].0 <= age).map_or(0, |age| newest - age);
         let number = self.fieldbus_pushed - (self.fieldbus.len() - arrived) as u64;
-        let fresh = number != self.fieldbus_held;
+        let fresh = number != self.fieldbus_held && !self.fieldbus_lost.contains(&number);
         self.fieldbus_held = number;
+        self.fieldbus_lost.retain(|&n| n >= number);
         for (drive, &[pos, vel, acc, ff, friction]) in self.drives.iter_mut().zip(&self.fieldbus[arrived].1) {
             (drive.pos_set, drive.vel_set, drive.acc_set, drive.torque_ff) = (pos, vel, acc, ff);
             drive.friction_ff = friction;

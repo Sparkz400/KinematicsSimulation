@@ -322,6 +322,27 @@ impl Config {
         }
     }
 
+    /// The dotted path of every number and every list of numbers (not the lists of tables): what a rule that scales values by
+    /// name looks over (`sim_components::wear`).
+    pub fn number_keys(&self) -> Vec<String> {
+        fn walk(prefix: &str, table: &Table, out: &mut Vec<String>) {
+            for (key, value) in table {
+                let path = if prefix.is_empty() { key.clone() } else { format!("{prefix}.{key}") };
+                match value {
+                    Value::Table(t) => walk(&path, t, out),
+                    Value::Array(a) if a.iter().all(|v| matches!(v, Value::Float(_) | Value::Integer(_))) => {
+                        out.push(path)
+                    }
+                    Value::Float(_) | Value::Integer(_) => out.push(path),
+                    _ => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk("", &self.0, &mut out);
+        out
+    }
+
     /// Every scalar value with its dotted path, for the parameter panel and the translation check.
     pub fn leaves(&self) -> Vec<(String, Value)> {
         fn walk(prefix: &str, table: &Table, out: &mut Vec<(String, Value)>) {

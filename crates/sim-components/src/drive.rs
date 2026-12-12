@@ -217,6 +217,9 @@ pub struct Phases {
     /// flux (field-oriented) or its estimate of the torque (V/f, for the slip compensation).
     pub frame_speed: f64,
     pub estimate: f64,
+    /// Induction: the angle of that frame against the stator's (phase a), rad: the frame a phase loss is told in.
+    #[serde(default)]
+    pub frame_angle: f64,
 }
 
 /// What the drive does with the setpoints between and beside the gains, as a SINAMICS S120/S210 in DSC is set up.
@@ -1170,8 +1173,101 @@ pub enum DriveMode {
 }
 
 /// The loops and filters of one drive.
+/// What the injected faults (`inject`) have done to one drive and its motor: set by `Controller::set_drive_fault`, read where
+/// the plant acts. The controller's own parameters (`DriveParams`) stay as built, so the drive does not know.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DriveFaults {
+    /// The share of the magnets' flux that is gone (a demagnetised rotor), 0 to below 1: the motor makes `1 - flux_loss`
+    /// of the torque for its current and puts out as much less back-EMF.
+    pub flux_loss: f64,
+    /// The factor on the torque limits (a drive that derates, a supply that gives less current), above 0 and at most 1.
+    pub limit_scale: f64,
+    /// The encoder's constant error, rad at the motor (a slipped coupling or a loose scale).
+    pub encoder_offset: f64,
+    /// The inverter's dead zone (dead time, a worn output stage), as a share of the peak torque: the torque the drive gives
+    /// is its command less this towards zero, so that a command inside the band gives nothing.
+    #[serde(default)]
+    pub dead_band: f64,
+    /// The encoder is stuck: it keeps the last reading (a broken cable, a hung interface). Intermittent, a dropout.
+    #[serde(default)]
+    pub frozen: bool,
+    /// The standard deviation of the noise on the reading, rad (a dirty scale, a loose connector).
+    #[serde(default)]
+    pub noise: f64,
+    /// The amplitude of the error once per revolution, rad (the disc mounted off-centre).
+    #[serde(default)]
+    pub eccentricity: f64,
+    /// A phase is open. Stepper: phase A's current setpoint is 0 (the chopper takes the current down at once), and the motor
+    /// has the torque of phase B alone, which is nothing where the drive's vector points along A. Induction: phase a carries
+    /// no current and the fluxes are kept in the stator's frame (`induction::Induction::reframe`).
+    #[serde(default)]
+    pub phase_open: bool,
+}
+
+impl Default for DriveFaults {
+    fn default() -> Self {
+        Self {
+            flux_loss: 0.0,
+            limit_scale: 1.0,
+            encoder_offset: 0.0,
+            dead_band: 0.0,
+            frozen: false,
+            noise: 0.0,
+            eccentricity: 0.0,
+            phase_open: false,
+        }
+    }
+}
+
+/// What the injected faults have done to the supply the drives share (`Controller::set_supply_fault`): factors on the values
+/// the parameters were built with, which the controller then keeps in its `DriveParams` (the plant's and its own: a drive
+/// does see its bus voltage).
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SupplyFaults {
+    /// The factor on the mains and with it the bus voltage the rectifier holds and the winding's voltage limit.
+    pub sag: f64,
+    /// The braking resistor is open: the chopper switches it in and it takes nothing.
+    pub resistor_open: bool,
+    /// The factor on the DC link's capacitance (electrolytic capacitors that dry out).
+    pub capacitance: f64,
+}
+
+impl Default for SupplyFaults {
+    fn default() -> Self {
+        Self { sag: 1.0, resistor_open: false, capacitance: 1.0 }
+    }
+}
+
+impl DriveParams {
+    /// The supply's values of these parameters, as `SupplyFaults::apply` changes them: bus voltage, winding voltage limit,
+    /// braking resistor's peak power, DC link capacitance.
+    pub(crate) fn supply_values(&self) -> [f64; 4] {
+        [self.bus_voltage, self.max_voltage, self.resistor_peak, self.dc_capacitance]
+    }
+
+    pub(crate) fn set_supply_values(&mut self, v: [f64; 4]) {
+        [self.bus_voltage, self.max_voltage, self.resistor_peak, self.dc_capacitance] = v;
+    }
+}
+
+impl SupplyFaults {
+    /// The values `built` (`DriveParams::supply_values`) with the faults in force.
+    pub(crate) fn apply(&self, built: [f64; 4]) -> [f64; 4] {
+        // (An infinite voltage limit, the effect off, stays infinite.)
+        [
+            built[0] * self.sag,
+            built[1] * self.sag,
+            if self.resistor_open { 0.0 } else { built[2] },
+            built[3] * self.capacitance,
+        ]
+    }
+}
+
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Drive {
+    /// The faults in force on this drive and motor.
+    #[serde(default)]
+    pub faults: DriveFaults,
     pub pos_set: f64,
     /// Speed setpoint at the last profile cycle, and its rate until the next one.
     pub vel_set: f64,
@@ -1348,6 +1444,19 @@ impl Drive {
         }
     }
 
+    /// Opens or closes a phase (`DriveFaults::phase_open`); returns the change of the winding's magnetic energy that the
+    /// change of the circuit made (the interrupted current's, which goes into the arc), 0 for a motor that has none.
+    pub fn set_phase_open(&mut self, p: &DriveParams, open: bool) -> f64 {
+        if self.faults.phase_open == open {
+            return 0.0;
+        }
+        self.faults.phase_open = open;
+        match &p.motor {
+            Motor::Induction(m) => m.reframe(self, open),
+            _ => 0.0,
+        }
+    }
+
     /// The magnetic energy in the winding: L i^2 / 2 for the servo and the stepper (both phases), the induction motor's
     /// own (`induction::Induction::stored_energy`).
     pub fn winding_energy(&self, p: &DriveParams) -> f64 {
@@ -1448,6 +1557,10 @@ impl Drive {
     /// heating (the motor then stands at its rated rise throughout).
     /// shortcut: the rotor has no temperature of its own; give it a node if magnet heating by eddy currents matters.
     pub fn flux(&self, p: &DriveParams) -> f64 {
+        (1.0 - self.faults.flux_loss) * self.magnet_flux(p)
+    }
+
+    fn magnet_flux(&self, p: &DriveParams) -> f64 {
         if p.magnet_coefficient == 0.0 || !p.heating {
             return 1.0;
         }
@@ -1475,8 +1588,14 @@ impl Drive {
     /// Reads the motor encoder: the position as it reports it, with its noise, in whole counts. Once per base step in
     /// which a loop is due, so that the position and the velocity loop see the same sample (`encoder`).
     pub fn read_encoder(&mut self, p: &DriveParams, pos: f64) {
+        if self.faults.frozen {
+            return;
+        }
         let noise = if p.encoder_noise > 0.0 { p.encoder_noise * self.noise.next() } else { 0.0 };
-        self.encoder = quantise(pos + noise, p.encoder_step);
+        let faulty = self.faults.noise * if self.faults.noise > 0.0 { self.noise.next() } else { 0.0 }
+            + self.faults.eccentricity * pos.sin()
+            + self.faults.encoder_offset;
+        self.encoder = quantise(pos + noise + faulty, p.encoder_step);
     }
 
     /// Position loop, every `cycle`: following error times Kv against the position setpoint (`position_setpoint`),
@@ -1558,6 +1677,7 @@ impl Drive {
         }
         // The torque-speed curve at the DC link's voltage of the moment: a sagging DC link limits the torque at speed.
         let (mut low, mut high) = p.torque_range_at(self.speed, self.max_voltage(p));
+        (low, high) = (low * self.faults.limit_scale, high * self.faults.limit_scale);
         // An overloaded drive gives its base load current at most.
         // (The induction motor's converter holds it in its current setpoints, `Induction::control`.)
         if let (true, Some(o), false) = (self.overloaded, &p.overload, matches!(p.motor, Motor::Induction(_))) {
@@ -1566,8 +1686,9 @@ impl Drive {
         }
         self.torque_demand = out;
         self.at_limit = out + self.torque_injection > high || out + self.torque_injection < low;
-        self.torque_command =
-            delayed(&mut self.torque_queue, (out + self.torque_injection).clamp(low, high), p.velocity_delay);
+        let command = (out + self.torque_injection).clamp(low, high);
+        let band = (self.faults.dead_band * p.torque_of(p.max_current)).min(command.abs());
+        self.torque_command = delayed(&mut self.torque_queue, command - band.copysign(command), p.velocity_delay);
         // Anti-windup: the integrator stops while it would push further into the limit; in torque mode it is held.
         if outside_torque.is_none() && (out <= high || error < 0.0) && (out >= low || error > 0.0) {
             self.integral += p.ki * error * p.velocity_cycle;

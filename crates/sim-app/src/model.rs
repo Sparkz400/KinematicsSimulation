@@ -701,7 +701,7 @@ const BREAKDOWN_KEYS: [&str; 5] = [
 const FRICTION_KEYS: [&str; 3] =
     ["quantity-friction-coulomb", "quantity-friction-viscous", "quantity-friction-stiction"];
 /// The labels of the effect view's tables and of the rows of an energy budget that the machine does not name.
-const EFFECT_KEYS: [&str; 22] = [
+const EFFECT_KEYS: [&str; 23] = [
     "ui-effects-part",
     "ui-effects-peak",
     "ui-effects-rms",
@@ -723,6 +723,7 @@ const EFFECT_KEYS: [&str; 22] = [
     "budget-line-module",
     "budget-payload",
     "budget-crash",
+    "budget-fault",
     "budget-discharge",
 ];
 

@@ -46,6 +46,10 @@ cli-run-contact = Lauf: erste Berührung eines Hindernisses (Name: Zeit, Geschwi
 cli-run-impact = Lauf: größte Kontaktkraft, Kontaktkraft jetzt und Aufprallenergie { $arg }
 cli-run-fault = Lauf: die Antriebe haben abgeschaltet (Überwachung: Motor, Zeit; Störreaktion je Motor) { $arg }
 cli-run-stopping = Lauf: Anhalteweg je Achse ab der Abschaltung (die Maschine stand um) { $arg }
+cli-fault-line = Fehler: eingeprägt (Teil Art, Schwere jetzt ab Start) { $arg }
+cli-fault-not-begun = Fehler: der Lauf endete, bevor er begann
+cli-fault-undetected = Fehler: keine Antriebsüberwachung hat ausgelöst
+cli-fault-detected = Fehler: erkannt durch (Überwachung: Motor, Zeit nach seinem Start; Anhalteweg je Achse, die Maschine stand um) { $arg }
 cli-thermal-start-cold = Thermischer Start: kalt (Teile und Wicklungen bei den Temperaturen, mit denen der Lauf begann)
 cli-thermal-start-warm = Thermischer Start: warm, bei den Übertemperaturen, auf die der Zyklus einschwingt; größte Änderung einer Übertemperatur im gemessenen Durchlauf { $arg } K
 cli-thermal-start-unsettled = Thermischer Start: warm, aber in den Warmdurchläufen NICHT konvergiert, auch nicht über eine Periode von bis zu 3 Durchläufen; größte Änderung einer Übertemperatur im gemessenen Durchlauf { $arg } K
@@ -295,6 +299,7 @@ cli-help-options-11 = --axis NAME  Eine Katalog-Achse statt der Achse der Konfig
 cli-help-options-12 = --out DATEI  Schreibt das CSV in eine Datei statt auf die Standardausgabe.
 cli-help-options-13 = --lang en|de  Die Sprache der Meldungen.
 cli-help-options-14 = --help, -h  Diese Hilfe.   --version, -V  Die Version.
+cli-help-options-15 = --fault TEIL:ART[:SCHWERE[:START_S]]  Löst einen Fehler aus (Schwere 0 bis 1, Vorgabe 1; Start in s, Vorgabe 0), wie `--set fault=[...]`; darf wiederholt werden.
 
 cli-help-paths-1 = Eine Pfaddatei hat ein Stück je Zeile, von dort, wo die Maschine steht:
 cli-help-paths-2 = line,a,b  gerade zum Punkt a,b
