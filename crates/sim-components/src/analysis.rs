@@ -1516,15 +1516,12 @@ pub fn analyse_trajectory_with(
 /// linearly between its points (`drive::s1_interpolated`), with the bend the voltage limit gives above the rated speed.
 pub fn s1_torque(cfg: &Config, speed: f64) -> Result<Option<f64>, ConfigError> {
     let curve = crate::drive::s1_curve_of(cfg)?;
-    if !curve.is_empty() {
-        return Ok(Some(crate::drive::s1_interpolated(&curve, speed)));
-    }
-    if cfg.get("motor.stall_current_a").is_err() {
-        return Ok(None);
-    }
-    let still = cfg.positive("motor.torque_constant_nm_a")? * cfg.positive("motor.stall_current_a")?;
+    let still = match cfg.get("motor.stall_current_a") {
+        Ok(_) => cfg.positive("motor.torque_constant_nm_a")? * cfg.positive("motor.stall_current_a")?,
+        Err(_) => 0.0,
+    };
     let (rated, rated_speed) = (cfg.positive("drive.rated_torque_nm")?, cfg.positive("drive.rated_speed_rad_s")?);
-    Ok(Some(crate::drive::s1_line(still, rated, rated_speed, speed)))
+    Ok(crate::drive::s1_at(&curve, still, rated, rated_speed, speed))
 }
 
 /// One judgement of a cycle: a value the cycle reached against what a part allows.
@@ -1919,7 +1916,9 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
                 // The run's own account where it kept one for this room, else the stretches of a load built by hand.
                 let (excess, fill) = match &m.dc_link_account {
                     Some(account) if account.room == room => account.finish(),
-                    _ => resistor_excess(&m.regeneration_events, room),
+                    // The run was kept for another link than this config's: no figure, not an empty one.
+                    Some(_) => (f64::NAN, f64::NAN),
+                    None => resistor_excess(&m.regeneration_events, room),
                 };
                 regenerated_excess += excess;
                 (fill, fill > room, excess / load.duration, m.peak_regenerated_power)
@@ -1930,7 +1929,7 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
                 motor: Some(k),
                 value: stored,
                 limit: room,
-                ok: !resistor || continuous.is_some(),
+                ok: !stored.is_nan() && (!resistor || continuous.is_some()),
             });
             line_up_brakes |= resistor;
             if resistor && !line_up {
@@ -2591,7 +2590,7 @@ pub fn set_bounded(cfg: &mut Config, path: &str, value: f64) -> Result<(), Confi
 /// Values (by the start of their path) that only some effects use, and those effects: they change nothing while all
 /// of them are off. None: a value no cycle uses, the discharge of a disabled drive's DC link. The parts warm with
 /// effects.thermal_feedback too (`sim::heats`).
-const PATH_EFFECTS: [(&str, &[&str]); 38] = [
+const PATH_EFFECTS: [(&str, &[&str]); 37] = [
     ("follower.roller_width_m", &["follower_lift_off"]),
     ("follower.contact_", &["follower_lift_off"]),
     ("follower.guide_friction_n", &["follower_lift_off"]),
@@ -2605,7 +2604,6 @@ const PATH_EFFECTS: [(&str, &[&str]); 38] = [
     ("ratings.drive_max_current_time_s", &["drive_overload"]),
     ("ratings.drive_chip_", &["drive_overload"]),
     ("motor.magnet_temperature_coefficient_1_k", &["magnet_temperature"]),
-    ("motor.stall_current_a", &["iron_loss"]),
     ("ratings.braking_resistor_time_constant_s", &["braking_resistor_heating"]),
     ("ratings.braking_resistor_rated_rise_k", &["braking_resistor_heating"]),
     ("thermal_feedback.", &["thermal_feedback"]),
@@ -4392,6 +4390,7 @@ pub fn frequency_sweep(
     };
     at_rest()?;
     check_frequencies(frequencies)?;
+    check_sweep_steps(frequencies, dt)?;
     on_all_cores(frequencies.len(), |i| {
         let (frequency, (machine, start, hold)) = (frequencies[i], at_rest()?);
         let motors = hold.len();
@@ -4430,6 +4429,15 @@ pub(crate) fn check_frequencies(frequencies: &[f64]) -> Result<(), ConfigError> 
     } else {
         Err(ConfigError::Invalid("frequency".into()))
     }
+}
+
+/// The most steps one sweep may simulate: its frequencies, each over at least 8 periods, at the config's step.
+const SWEEP_STEPS_MOST: f64 = 5e7;
+
+/// Refuses a sweep that would take more than `SWEEP_STEPS_MOST` steps (a frequency of 1 uHz asks for 8e6 s).
+pub(crate) fn check_sweep_steps(frequencies: &[f64], dt: f64) -> Result<(), ConfigError> {
+    let steps: f64 = frequencies.iter().map(|f| 8.0 / (f * dt)).sum();
+    if steps <= SWEEP_STEPS_MOST { Ok(()) } else { Err(ConfigError::Part("error-sweep-long", "frequency".into())) }
 }
 
 /// The modes the machine reports (`Machine::modes`) at `points` places spread evenly over the range of axis `axis`, both
@@ -4542,6 +4550,7 @@ pub fn closed_loop_response(
     amplitude: f64,
 ) -> Result<Vec<SweepPoint>, ConfigError> {
     check_frequencies(frequencies)?;
+    check_sweep_steps(frequencies, crate::catalog::resolve(entry, cfg)?.positive("sim.dt_s")?)?;
     on_all_cores(frequencies.len(), |i| {
         let frequency = frequencies[i];
         let (mut sim, start) = settled(entry, cfg, axis)?;
@@ -4612,6 +4621,7 @@ pub fn velocity_loop_response(
     amplitude: f64,
 ) -> Result<Vec<LoopPoint>, ConfigError> {
     check_frequencies(frequencies)?;
+    check_sweep_steps(frequencies, crate::catalog::resolve(entry, cfg)?.positive("sim.dt_s")?)?;
     let cfg = &lossless(cfg)?;
     frequencies.iter().map(|&frequency| loop_point(settled(entry, cfg, 0)?.0, motor, frequency, amplitude)).collect()
 }
@@ -5391,6 +5401,21 @@ pub fn compare_effect(entry: &MachineEntry, cfg: &Config, effect: &str) -> Resul
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+    /// The stall current is the motor-s1 verdict's (k_t I_0) whether or not effects.iron_loss is on, so a bound on it
+    /// is not dropped as "used by an effect that is off".
+    #[test]
+    fn a_stall_current_bound_is_used_without_iron_loss() {
+        let cfg = Config::parse("format_version = 1\n[effects]\niron_loss = false\n").unwrap();
+        assert!(!effect_off(&cfg, "motor.stall_current_a"));
+    }
+
+    /// A sweep at 1 uHz would run 8 periods of 1e6 s: refused before any step, whatever the sample time.
+    #[test]
+    fn a_sweep_of_endless_length_is_refused() {
+        assert!(check_sweep_steps(&[1e-6], 62.5e-6).is_err());
+        assert!(check_sweep_steps(&[0.1, 1.0, 10.0, 1000.0], 62.5e-6).is_ok());
+    }
 
     fn job() -> std::sync::Arc<Progress> {
         std::sync::Arc::new(Progress::default())

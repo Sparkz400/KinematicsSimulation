@@ -246,6 +246,7 @@ error-path = The path cannot be laid out: every point needs one position per axi
 error-path-singular = The path passes a pose where the motors would have to turn without bound for the tool to move (a singularity), or it would take longer than 1000 s at the speed the motors allow.
 error-path-first-arc = The path starts with an arc that ends less than 1 mm from where the machine stands. There a full turn cannot be told from a short arc. State the start first with a `line` to it; the arc is then judged against that point.
 error-path-long = The path would take more than ten million poses, one per profile cycle (2.8 hours at 1 ms): a feed this slow is a mistake in the program, or the path is too long for one plan.
+error-sweep-long = The sweep would simulate more than fifty million steps (a frequency this low needs whole periods of hours): use higher frequencies, or fewer of them.
 error-path-range = The path leaves the travel range. An arc or a spline can do so even with all its given points inside: a spline swings past its via points.
 error-path-torque = The motors or their gearboxes cannot hold or move the load somewhere on the path within the torque reserve.
 error-path-guide = A guide carries more than its load rating (ratings.guide_max_load_n) somewhere on the path while it only holds the load there.
