@@ -139,9 +139,11 @@ impl Stepper {
             _ => d.phases.command + d.speed_command * dt,
         };
         let (r, supply) = (d.winding_resistance(p), d.max_voltage(p) / WINDING_PER_DC_LINK);
+        // The drive's amplitude less what an injected fault leaves of its current; an open phase takes none.
+        let (amplitude, open) = (self.current * d.faults.limit_scale, d.faults.phase_open);
         let ph = &mut d.phases;
         ph.electrical = self.teeth * quantise(ph.command - ph.origin, self.microstep);
-        let set = [self.current * ph.electrical.cos(), self.current * ph.electrical.sin()];
+        let set = [if open { 0.0 } else { amplitude * ph.electrical.cos() }, amplitude * ph.electrical.sin()];
         // The voltage that takes i to its setpoint over the step, i(dt) = i_inf + (i - i_inf) a, a = exp(-R dt / L),
         // with i_inf = (u - emf) / R and the back-EMF of the step's start.
         let e = self.teeth * (ph.angle - ph.origin);
@@ -271,8 +273,22 @@ mod tests {
         set: impl Fn(f64) -> [f64; 3],
         seconds: f64,
     ) -> Vec<[f64; 5]> {
+        run_with(p, j, b, load, set, seconds, crate::drive::DriveFaults::default())
+    }
+
+    /// `run` with the faults of the drive set.
+    fn run_with(
+        p: &DriveParams,
+        j: f64,
+        b: f64,
+        load: impl Fn(f64) -> f64,
+        set: impl Fn(f64) -> [f64; 3],
+        seconds: f64,
+        faults: crate::drive::DriveFaults,
+    ) -> Vec<[f64; 5]> {
         let s = stepper(p);
         let mut d = Drive::at_rest(p, 0.0, 0.0, 0.0);
+        d.faults = faults;
         let dt = p.current_cycle;
         let mut rk = Rk4::new(2 + WINDING_STATES);
         let (mut angle, mut speed) = (0.0, 0.0);
@@ -393,6 +409,50 @@ mod tests {
         assert!(full_steps >= 3.9, "{full_steps} full steps");
         assert!((full_steps / 4.0 - (full_steps / 4.0).round()).abs() < 0.01, "{full_steps} full steps");
         assert!((load_angle / TAU - (load_angle / TAU).round()).abs() < 0.01 && load_angle > 1.0, "{load_angle}");
+    }
+
+    /// An open phase A, by hand: the current setpoint's A part is 0, so the motor has the torque of phase B alone,
+    /// kt I sin(e_cmd) cos(e). With the drive's vector along A (command 0) there is no torque at all: a load of 0.2 N m on a
+    /// rotor with a viscous friction of 5 mN m s runs it away to the speed 0.2 / 0.005 = 40 rad/s, where the healthy drive holds
+    /// it. With the vector along B (command at 90 degrees electrical, pi / 100 rad) phase B has the whole current and the
+    /// holding torque is the healthy one: 0.6 N m deflects the rotor by asin 0.6 / 50 = 0.01287 rad, in either case.
+    #[test]
+    fn an_open_phase_holds_nothing_along_its_axis_and_everything_along_the_other() {
+        let p = params();
+        let open = crate::drive::DriveFaults { phase_open: true, ..Default::default() };
+        let along_a = |faults| *run_with(&p, 1e-4, 5e-3, |_| 0.2, |_| [0.0; 3], 0.5, faults).last().unwrap();
+        let [_, angle, speed, ..] = along_a(Default::default());
+        assert!(speed.abs() < 1e-2 && angle.abs() < 0.01, "healthy: {angle} rad, {speed} rad/s");
+        let [_, _, speed, ..] = along_a(open);
+        assert!((speed + 40.0).abs() < 0.5, "{speed} rad/s, by hand -40");
+        let at_b = std::f64::consts::FRAC_PI_2 / 50.0;
+        let along_b = |faults| *run_with(&p, 1e-4, 5e-3, |_| 0.6, |_| [at_b, 0.0, 0.0], 0.5, faults).last().unwrap();
+        let by_hand = at_b - (0.6f64).asin() / 50.0;
+        for faults in [Default::default(), open] {
+            let [_, angle, speed, ..] = along_b(faults);
+            assert!(speed.abs() < 1e-2 && (angle - by_hand).abs() < 2e-4, "{angle} rad, by hand {by_hand}");
+        }
+    }
+
+    /// Steps missed from a drive that gives half its current (`current_limit`): the holding torque is 0.5 N m, so a load of 0.4 N m
+    /// is held at the load angle asin(0.4 / 0.5) / 50 = 0.01856 rad and one of 0.6 N m pulls the rotor out of step and it
+    /// runs on, losing whole electrical turns (the speed it settles at is not the load over the friction: the drive's current
+    /// loop damps it too). (The load comes up over 0.2 s: a step of 80 % of the holding torque swings
+    /// the lightly damped rotor past its pull-out angle.)
+    #[test]
+    fn a_stepper_on_half_its_current_holds_half_the_load_and_misses_steps_beyond() {
+        let p = params();
+        let half = crate::drive::DriveFaults { limit_scale: 0.5, ..Default::default() };
+        let at = |load| {
+            *run_with(&p, 1e-4, 5e-3, move |t| load * (t / 0.2).min(1.0), |_| [0.0, 0.0, 0.0], 0.8, half)
+                .last()
+                .unwrap()
+        };
+        // (At command 0 the vector is along A, the current's whole amplitude: the torque is the amplitude's alone.)
+        let [_, angle, speed, ..] = at(0.4);
+        assert!(speed.abs() < 1e-2 && (angle + (0.8f64).asin() / 50.0).abs() < 3e-4, "{angle} rad");
+        let [_, angle, ..] = at(0.6);
+        assert!(angle < -5.0 * TAU / 50.0, "{angle} rad: fewer than 5 electrical turns, 20 full steps, lost");
     }
 
     /// Acceleration ramps, jerk-limited (the acceleration rises over 0.2 s, two periods of the rotor on its spring), on

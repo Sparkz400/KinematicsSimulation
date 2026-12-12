@@ -2581,3 +2581,74 @@ fn a_sideways_process_force_moves_the_modes() {
     assert_eq!(free.len(), loaded.len());
     assert!(free.iter().zip(&loaded).any(|(a, b)| (a - b).abs() > 1e-9 * a), "{free:?} {loaded:?}");
 }
+
+/// A torn belt, by hand. The carriage on its X guide, with every loss off and the belt's mass off, has nothing left to
+/// push it once all three sections are torn: it coasts at the speed it had, x = x0 + v0 t, to within the integration's
+/// error, over the 0.1 s before the Z axis (which falls at 9.8 m/s2) can reach its stop 0.25 m below; the intact belt
+/// decelerates it by its spring, its speed after the same time off by well over a millimetre per second.
+#[test]
+fn a_carriage_whose_belt_is_torn_coasts_at_the_speed_it_had() {
+    let edit = ["effects.belt_mass = false", "effects.idlers = false", "effects.cable_chain = false"];
+    let (x0, v0) = (0.3, 0.5);
+    let coast = |torn: bool| {
+        let mut m = machine(lossless_config(), &edit);
+        let (mut state, mut hold) = (Vec::new(), [0.0; 2]);
+        m.equilibrium(&[x0, 0.25], &mut state, &mut hold);
+        state[V + X] = v0;
+        if torn {
+            for i in 1..=3 {
+                assert!(m.set_fault(&format!("belt.{i}"), "cut", 1.0));
+            }
+        }
+        let mut rk = Rk4::new(N_ELASTIC);
+        for _ in 0..(0.1 / DT) as usize {
+            advance(&m, &mut rk, &mut state, &hold, DT, 4);
+        }
+        (state[X], state[V + X])
+    };
+    let (x, v) = coast(true);
+    assert!((v - v0).abs() < 1e-9, "{v}");
+    assert!((x - (x0 + v0 * 0.1)).abs() < 1e-9, "{x}");
+    let (_, intact) = coast(false);
+    assert!((intact - v0).abs() > 1e-3, "{intact}");
+}
+
+/// What a torn belt takes out of the machine's stored energy, by hand: each section holds the strain energy of a bar,
+/// T^2 L / (2 EA), at its tension T and length L (the belt's own function reads the same off the strain and the unstretched
+/// length), and the machine's energy falls by that sum for the sections torn: all three here, the weights' potential and
+/// the rest unchanged. A severity below one half tears nothing.
+#[test]
+fn tearing_the_belt_takes_its_strain_energy_out_of_the_machine() {
+    let mut m = machine(lossless_config(), &["effects.belt_mass = false"]);
+    let (mut state, mut hold) = (Vec::new(), [0.0; 2]);
+    m.equilibrium(&[0.5, 0.25], &mut state, &mut hold);
+    let before = m.energy(&state);
+    assert!(m.set_fault("belt.2", "cut", 0.4));
+    assert_eq!(m.energy(&state), before, "a severity below one half tears nothing");
+    let ea = m.belt.ea;
+    let (tension, geo) = (m.sections(&state).map(|f| f.tension), m.geo(state[X], state[Z]));
+    let stored: f64 = (0..3).map(|i| 0.5 * tension[i] * tension[i] * geo[i] / ea).sum();
+    for i in 1..=3 {
+        assert!(m.set_fault(&format!("belt.{i}"), "cut", 1.0));
+    }
+    let lost = before - m.energy(&state);
+    assert!(stored > 0.0 && (lost - stored).abs() < 0.01 * stored, "{lost} J lost, by hand {stored} J");
+    // And a part the machine does not have is not taken.
+    assert!(!m.set_fault("belt.4", "cut", 1.0) && !m.set_fault("belt.1", "friction", 1.0));
+}
+
+/// A worn guide, by hand: with the shipped law (5 times the friction at severity 1) severity 0.5 is 1 + 0.5 (5 - 1) = 3
+/// times the Coulomb, stiction and viscous friction of the guide as built, on that guide only; severity 0 gives it back.
+#[test]
+fn a_worn_guide_has_the_friction_of_the_law_on_its_own_axis_only() {
+    let mut m = machine(ENTRY.config(), &[]);
+    let (x, z) = (m.friction_x.clone(), m.friction_z.clone());
+    assert!(m.set_fault("guide.x", "friction", 0.5));
+    let now = &m.friction_x;
+    assert_eq!([now.coulomb, now.stiction, now.viscous], [3.0 * x.coulomb, 3.0 * x.stiction, 3.0 * x.viscous]);
+    assert_eq!([m.friction_z.coulomb, m.friction_z.viscous], [z.coulomb, z.viscous], "the other guide is as built");
+    assert!(m.set_fault("guide.x", "friction", 0.0));
+    assert_eq!([m.friction_x.coulomb, m.friction_x.viscous], [x.coulomb, x.viscous]);
+    assert!(m.set_fault("guide.z", "friction", 1.0));
+    assert_eq!(m.friction_z.coulomb, 5.0 * z.coulomb);
+}

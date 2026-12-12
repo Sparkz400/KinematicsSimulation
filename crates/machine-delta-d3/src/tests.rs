@@ -1332,3 +1332,33 @@ fn the_tube_rings_out_of_the_plane_at_the_hand_calculated_frequency() {
     assert_eq!(modes.len(), 6);
     close(modes[3].hz, by_hand, 1e-5, "out of the plane with the tube");
 }
+
+/// A sheared drive train, by hand. Held at a pose, the elastic model is at rest. With arm 1's drive train sheared its
+/// gearbox passes no torque, so the rotor, which the gearbox held against the torque `T` at the pose, turns freely under
+/// it: its acceleration is T / J with J the rotor's own inertia 1.7e-4 + 7e-5 = 2.4e-4 kg m2 (every loss off, so no
+/// ripple, motor friction or brake); and the arm, which the gearbox held up against gravity, is let go and falls (its
+/// angle falls with the platform's weight), while the arms of the other two drive trains keep their holds.
+/// The stored energy of arm 1's gearbox spring leaves the machine at the break (`Machine::energy`).
+#[test]
+fn a_sheared_drive_train_lets_the_rotor_run_free_and_the_arm_fall() {
+    let mut d = Delta::new(&lossless_config()).unwrap();
+    let (mut state, mut hold) = (Vec::new(), [0.0; 3]);
+    d.equilibrium(&[0.0, 0.0, -0.9], &mut state, &mut hold);
+    let mut at_rest = vec![0.0; state.len()];
+    d.derivatives(&state, &hold, &mut at_rest);
+    assert!(at_rest.iter().all(|v| v.abs() < 1e-6), "{at_rest:?}");
+    let before = d.energy(&state);
+    assert!(d.set_fault("drive.1", "shear", 1.0), "{:?}", d.fault_parts());
+    let mut free = vec![0.0; state.len()];
+    d.derivatives(&state, &hold, &mut free);
+    let (inertia, held) = (1.7e-4 + 7.0e-5, hold[0]);
+    close(free[9], held / inertia, 1e-9, "rotor acceleration of a free rotor, rad/s2");
+    // The arm goes the way the holding torque kept it from going: gravity's torque on it is 10.4 N m against the gearbox's.
+    assert!(
+        free[3] * held < 0.0 && free[3].abs() > 1.0,
+        "arm 1 accelerates at {} rad/s2, held with {held} N m",
+        free[3]
+    );
+    assert!(d.energy(&state) < before, "the gearbox spring's energy stays in the machine");
+    assert!(!d.set_fault("drive.9", "shear", 1.0) && !d.set_fault("drive.1", "friction", 1.0));
+}

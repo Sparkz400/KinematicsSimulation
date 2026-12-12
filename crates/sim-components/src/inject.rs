@@ -1,0 +1,454 @@
+//! Fault injection: what a config's `[[fault]]` entries ask for, and when each is in force.
+//!
+//! A fault names a part the machine lists (`Machine::fault_parts`), a kind of failure, a severity from 0 (healthy) to 1,
+//! when it begins, how long it takes to grow, and whether it holds or comes and goes. `Injection` works out the
+//! severity of each at a time; `Sim::step` hands a changed severity to the machine (`Machine::set_fault`), which works
+//! the faulted values out from those it was built with. The controller does not know of a fault (it plans with a
+//! machine built without them) unless `fault_options.controller_knows` says so.
+
+use sim_core::{Config, ConfigError, FaultPart, Machine};
+use toml::Value;
+
+/// The laws that turn a severity into a change of a part (`faults.toml`), each an [estimate].
+const LAWS: &str = include_str!("../faults.toml");
+
+/// The value of the law `name`: the config's `fault_law.<name>` where it has one, else the shipped one (`faults.toml`).
+/// A factor at severity 1, so positive.
+pub fn law(cfg: &Config, name: &str) -> Result<f64, ConfigError> {
+    let path = format!("fault_law.{name}");
+    if cfg.get(&path).is_ok() {
+        return cfg.positive(&path);
+    }
+    static SHIPPED: std::sync::OnceLock<Config> = std::sync::OnceLock::new();
+    let shipped = SHIPPED.get_or_init(|| {
+        Config::parse(&format!("format_version = {}\n{LAWS}", sim_core::config::FORMAT_VERSION))
+            .expect("faults.toml reads")
+    });
+    shipped.positive(name).map_err(|_| ConfigError::Missing(path))
+}
+
+/// The maintenance slider (`[maintenance] level`, 0 well kept to 1 neglected, from `start_s` over `ramp_s`): every kind of wear
+/// the config has values for, at that one severity, each through its own law. Kinds whose effect is off are left out (the slider
+/// is for every machine, so a switch off is no error), and so are the ones with no value in the config.
+fn maintenance(cfg: &Config) -> Result<Vec<Fault>, ConfigError> {
+    let number = |key: &str, default: f64| match cfg.get(&format!("maintenance.{key}")) {
+        Err(_) => Ok(default),
+        Ok(v) => v
+            .as_float()
+            .or_else(|| v.as_integer().map(|n| n as f64))
+            .filter(|x| x.is_finite())
+            .ok_or_else(|| ConfigError::Type(format!("maintenance.{key}"))),
+    };
+    let mut level = number("level", 0.0)?;
+    // The age of the machine instead of a level: the share of its service life, to the power of the wear's shape. The life and the
+    // shape are laws (`faults.toml`, [estimate]) that a config replaces by `maintenance.life_hours` and `.wear_exponent`.
+    if cfg.get("maintenance.hours").is_ok() {
+        if cfg.get("maintenance.level").is_ok() {
+            return Err(ConfigError::Invalid("maintenance.hours".into()));
+        }
+        let hours = number("hours", 0.0)?;
+        let life = if cfg.get("maintenance.life_hours").is_ok() {
+            number("life_hours", 0.0)?
+        } else {
+            law(cfg, "service_life_h")?
+        };
+        let shape = if cfg.get("maintenance.wear_exponent").is_ok() {
+            number("wear_exponent", 1.0)?
+        } else {
+            law(cfg, "wear_exponent")?
+        };
+        if !(hours >= 0.0) {
+            return Err(ConfigError::Invalid("maintenance.hours".into()));
+        }
+        if !(life > 0.0) {
+            return Err(ConfigError::Invalid("maintenance.life_hours".into()));
+        }
+        if !(shape > 0.0) {
+            return Err(ConfigError::Invalid("maintenance.wear_exponent".into()));
+        }
+        level = (hours / life).powf(shape).min(1.0);
+    }
+    if !(0.0..=1.0).contains(&level) {
+        return Err(ConfigError::Invalid("maintenance.level".into()));
+    }
+    let (start_s, ramp_s) = (number("start_s", 0.0)?, number("ramp_s", 0.0)?);
+    if !(start_s >= 0.0 && ramp_s >= 0.0) {
+        return Err(ConfigError::Invalid("maintenance.start_s".into()));
+    }
+    if level == 0.0 {
+        return Ok(Vec::new());
+    }
+    let wear = crate::wear::rules()
+        .iter()
+        .filter(|r| r.effect_on(cfg) && !r.keys_in(cfg).is_empty())
+        .map(|r| (r.part.as_str(), r.kind.as_str(), r.law.as_str()));
+    // The cooling's fouling is the simulation's (the parts' thermal resistance), where the machine has parts that warm.
+    let cooling =
+        (cfg.bool("effects.part_heating") == Ok(true)).then_some(("cooling", "fouling", "cooling_resistance_at_full"));
+    wear.chain(cooling)
+        .map(|(part, kind, law_name)| {
+            let full = law(cfg, law_name)?;
+            Ok(Fault {
+                part: part.into(),
+                kind: kind.into(),
+                severity: level,
+                start_s,
+                ramp_s,
+                pattern: Pattern::Steady,
+                full,
+            })
+        })
+        .collect()
+}
+
+/// The faults every machine's drives can have, from its motors: part `motor.<id>`, with the kinds of `Drive::faults`. They are
+/// the controller's, not the machine's (`Controller::set_drive_fault`): `magnet_loss`, `current_limit`, `encoder_offset`.
+///
+/// And the supply the drives share, in two parts: `supply` (`mains_sag`, `outage`) and `dc_link` (`capacitor_ageing`,
+/// `resistor_open`, which need the DC link simulated, `effects.dc_link`).
+pub fn drive_parts(machine: &dyn Machine) -> Vec<FaultPart> {
+    let names = |kinds: &[(&'static str, Option<&str>)]| kinds.iter().map(|(kind, _)| *kind).collect();
+    let mut parts: Vec<FaultPart> = machine
+        .motors()
+        .iter()
+        .map(|m| FaultPart { id: format!("motor.{}", m.id), kinds: names(&DRIVE_KINDS), needs: None })
+        .collect();
+    parts.push(FaultPart { id: "supply".into(), kinds: names(&SUPPLY_KINDS), needs: None });
+    parts.push(FaultPart { id: "dc_link".into(), kinds: names(&LINK_KINDS), needs: Some("dc_link") });
+    parts.push(FaultPart { id: "brake".into(), kinds: names(&BRAKE_KINDS), needs: Some("holding_brake") });
+    parts.push(FaultPart { id: "load_encoder".into(), kinds: names(&SCALE_KINDS), needs: Some("load_encoder") });
+    parts.push(FaultPart { id: "fieldbus".into(), kinds: names(&BUS_KINDS), needs: None });
+    parts.push(FaultPart { id: "payload".into(), kinds: names(&PAYLOAD_KINDS), needs: Some("payload") });
+    parts.push(FaultPart { id: "ambient".into(), kinds: names(&AMBIENT_KINDS), needs: Some("thermal_feedback") });
+    parts.push(FaultPart { id: "process".into(), kinds: names(&PROCESS_KINDS), needs: Some("process_force") });
+    parts.push(FaultPart { id: "cooling".into(), kinds: names(&COOLING_KINDS), needs: Some("part_heating") });
+    // The wear of the parts whose values a rule finds in the config (`wear.toml`); a machine with none refuses it.
+    parts.extend(crate::wear::parts().into_iter().map(|(id, kinds)| FaultPart { id: id.into(), kinds, needs: None }));
+    parts
+}
+
+/// The kinds a drive takes and the law each reads (`faults.toml`), if it has one.
+const DRIVE_KINDS: [(&str, Option<&str>); 8] = [
+    ("magnet_loss", Some("magnet_loss_at_full")),
+    ("current_limit", Some("current_limit_at_full")),
+    ("encoder_offset", Some("encoder_offset_at_full_rad")),
+    ("amplifier_dead_band", Some("dead_band_at_full")),
+    // A dropout is a freeze with an intermittent `pattern`.
+    ("encoder_freeze", None),
+    ("encoder_noise", Some("encoder_noise_at_full_rad")),
+    ("encoder_eccentricity", Some("encoder_eccentricity_at_full_rad")),
+    // A phase of a stepper's winding (what steps it then misses is what torque it has left, `Stepper::control`) or of an
+    // induction motor's (single-phasing, `Induction::reframe`).
+    ("phase_open", None),
+];
+/// The payload the plant carries is not the one the controller believes it does: heavier (or lighter), or gone.
+const PAYLOAD_KINDS: [(&str, Option<&str>); 3] =
+    [("mass_error", Some("payload_mass_at_full")), ("drop", None), ("cog_shift", Some("cog_shift_at_full"))];
+/// The air round the machine is warmer than the config says (a cabinet whose fan failed, a hot summer).
+const AMBIENT_KINDS: [(&str, Option<&str>); 1] = [("rise", Some("ambient_rise_at_full_k"))];
+/// The force the process puts on the tool (pressing, cutting, a jam) is more than the controller's feedforward counts on.
+const PROCESS_KINDS: [(&str, Option<&str>); 1] = [("force_spike", Some("process_force_at_full"))];
+/// Fouled cooling paths (dust on the fins, a fan that turns slower): the thermal resistance of every part that warms is higher.
+const COOLING_KINDS: [(&str, Option<&str>); 1] = [("fouling", Some("cooling_resistance_at_full"))];
+const SCALE_KINDS: [(&str, Option<&str>); 1] = [("offset", Some("load_encoder_offset_at_full"))];
+const BUS_KINDS: [(&str, Option<&str>); 2] =
+    [("frame_loss", Some("frame_loss_at_full")), ("latency", Some("latency_cycles_at_full"))];
+const SUPPLY_KINDS: [(&str, Option<&str>); 2] = [("mains_sag", Some("mains_sag_at_full")), ("outage", None)];
+/// A brake that stays open never holds; one that stays shut drags on the shaft with the drives on.
+const BRAKE_KINDS: [(&str, Option<&str>); 2] = [("stuck_open", None), ("stuck_closed", None)];
+const LINK_KINDS: [(&str, Option<&str>); 2] =
+    [("capacitor_ageing", Some("capacitance_left_at_full")), ("resistor_open", None)];
+
+/// Whether `part` is one of the controller's (`drive_parts`), not the machine's.
+pub fn is_controller_part(machine: &dyn Machine, part: &str) -> bool {
+    matches!(
+        part,
+        "supply" | "dc_link" | "brake" | "load_encoder" | "fieldbus" | "payload" | "ambient" | "process" | "cooling"
+    ) || drive_of(machine, part).is_some()
+}
+
+/// The drive of a part `motor.<id>` of `machine`, as the index of its motor.
+pub fn drive_of(machine: &dyn Machine, part: &str) -> Option<usize> {
+    let id = part.strip_prefix("motor.")?;
+    machine.motors().iter().position(|m| m.id == id)
+}
+
+/// How a fault's severity runs over time once it has begun.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Pattern {
+    /// Holds its severity.
+    Steady,
+    /// On for `duty` of each `period_s` (from the fault's start), off for the rest: a loose connector, a belt that
+    /// skips now and then.
+    Intermittent { period_s: f64, duty: f64 },
+}
+
+/// One `[[fault]]` entry.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fault {
+    pub part: String,
+    pub kind: String,
+    /// The severity it reaches, 0 to 1.
+    pub severity: f64,
+    /// When it begins, s: of the simulation's clock (the cycle analyses do not restart it).
+    pub start_s: f64,
+    /// How long the severity takes to grow from 0 to its value, s; 0 is a step.
+    pub ramp_s: f64,
+    pub pattern: Pattern,
+    /// The part's law at severity 1 where the controller's drives take the fault (`drive_parts`: share of flux lost, share
+    /// of the limit left, rad); 0 where the machine does.
+    pub full: f64,
+}
+
+impl Fault {
+    /// The severity at time `t` (s).
+    pub fn severity_at(&self, t: f64) -> f64 {
+        let age = t - self.start_s;
+        if age < 0.0 {
+            return 0.0;
+        }
+        let grown = if self.ramp_s > 0.0 { (age / self.ramp_s).min(1.0) } else { 1.0 };
+        let on = match self.pattern {
+            Pattern::Steady => true,
+            Pattern::Intermittent { period_s, duty } => age % period_s < duty * period_s,
+        };
+        if on { self.severity * grown } else { 0.0 }
+    }
+}
+
+/// One line of the fault report (`Sim::fault_report`): an injected fault, what it is doing now and whether a drive's
+/// monitoring has caught it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FaultLine {
+    pub part: String,
+    pub kind: String,
+    /// The severity the machine has now (0 before the fault begins, and between the bursts of an intermittent one).
+    pub severity: f64,
+    pub start_s: f64,
+    /// The run got to `start_s`.
+    pub begun: bool,
+    /// The first trip of a drive's monitoring (effects.drive_monitoring), if it came after the fault began, and how long
+    /// after (s). With several faults begun before it, every one of them carries it: the monitor cannot say which it saw.
+    pub detected: Option<(crate::fault::Fault, f64)>,
+}
+
+/// The faults of a config, and which severity each has been given the machine.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Injection {
+    pub faults: Vec<Fault>,
+    /// `fault_options.controller_knows`: the controller plans with the faulted machine, as a controller that has been
+    /// told. Off (the default), it plans with a healthy one.
+    pub controller_knows: bool,
+    /// The severity each fault has at the machine now (what `set_fault` was last given).
+    pub applied: Vec<f64>,
+}
+
+impl Injection {
+    /// The faults of `cfg`: none where it has no `fault` key. Each is checked against `machine`: its part, its kind
+    /// for that part, and the effect switch the model of that failure needs (`cfg`'s `effects.<name>`).
+    pub fn from_config(cfg: &Config, machine: &dyn Machine) -> Result<Self, ConfigError> {
+        let controller_knows = match cfg.get("fault_options.controller_knows") {
+            Ok(v) => v.as_bool().ok_or_else(|| ConfigError::Type("fault_options.controller_knows".into()))?,
+            Err(_) => false,
+        };
+        let no_entries = Vec::new();
+        let entries = match cfg.array("fault") {
+            Ok(entries) => entries,
+            Err(_) if cfg.get("fault").is_ok() => return Err(ConfigError::Type("fault".into())),
+            Err(_) => &no_entries,
+        };
+        let mut parts = machine.fault_parts();
+        parts.extend(drive_parts(machine));
+        let mut faults = Vec::with_capacity(entries.len());
+        for (i, entry) in entries.iter().enumerate() {
+            let at = |key: &str| format!("fault[{i}].{key}");
+            let text = |key: &str| -> Result<String, ConfigError> {
+                entry
+                    .get(key)
+                    .ok_or_else(|| ConfigError::Missing(at(key)))?
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| ConfigError::Type(at(key)))
+            };
+            let number = |key: &str, default: Option<f64>| -> Result<f64, ConfigError> {
+                match entry.get(key) {
+                    None => default.ok_or_else(|| ConfigError::Missing(at(key))),
+                    Some(Value::Float(f)) => Ok(*f),
+                    Some(Value::Integer(n)) => Ok(*n as f64),
+                    Some(_) => Err(ConfigError::Type(at(key))),
+                }
+            };
+            let (part, kind) = (text("part")?, text("kind")?);
+            let severity = number("severity", Some(1.0))?;
+            let (start_s, ramp_s) = (number("start_s", Some(0.0))?, number("ramp_s", Some(0.0))?);
+            if !(0.0..=1.0).contains(&severity) {
+                return Err(ConfigError::Invalid(at("severity")));
+            }
+            if !(start_s.is_finite() && start_s >= 0.0) {
+                return Err(ConfigError::Invalid(at("start_s")));
+            }
+            if !(ramp_s.is_finite() && ramp_s >= 0.0) {
+                return Err(ConfigError::Invalid(at("ramp_s")));
+            }
+            let pattern = match entry.get("pattern").map(|v| v.as_str()) {
+                None | Some(Some("steady")) => Pattern::Steady,
+                Some(Some("intermittent")) => {
+                    let (period_s, duty) = (number("period_s", None)?, number("duty", Some(0.5))?);
+                    if !(period_s.is_finite() && period_s > 0.0) {
+                        return Err(ConfigError::Invalid(at("period_s")));
+                    }
+                    if !(duty > 0.0 && duty <= 1.0) {
+                        return Err(ConfigError::Invalid(at("duty")));
+                    }
+                    Pattern::Intermittent { period_s, duty }
+                }
+                Some(_) => return Err(ConfigError::Invalid(at("pattern"))),
+            };
+            let Some(listed) = parts.iter().find(|p| p.id == part) else {
+                return Err(ConfigError::Part("error-fault-unknown-part", part));
+            };
+            if !listed.kinds.contains(&kind.as_str()) {
+                return Err(ConfigError::Part("error-fault-unknown-kind", format!("{part}: {kind}")));
+            }
+            if let Some(needs) = listed.needs
+                && cfg.bool(&format!("effects.{needs}")) != Ok(true)
+            {
+                return Err(ConfigError::Part("error-fault-needs-effect", format!("effects.{needs}")));
+            }
+            // A stepper's and an induction motor's models have no magnet flux to lose: refused, not silently without effect.
+            let motor_kind = cfg.get("motor.kind").ok().and_then(|v| v.as_str().map(str::to_owned));
+            if kind == "magnet_loss"
+                && drive_of(machine, &part).is_some()
+                && motor_kind.as_deref().is_some_and(|k| k != "servo")
+            {
+                return Err(ConfigError::Part("error-fault-not-this-motor", format!("{part}: {kind}")));
+            }
+            // A servo's winding is one lumped current (no phases to open); a stepper's two phases and an induction motor's three
+            // each have their model of it (`Stepper::control`, `Induction::reframe`).
+            if kind == "phase_open"
+                && drive_of(machine, &part).is_some()
+                && !matches!(motor_kind.as_deref(), Some("stepper" | "induction"))
+            {
+                return Err(ConfigError::Part("error-fault-not-this-motor", format!("{part}: {kind}")));
+            }
+            // The centre of gravity is a value few machines have (`mass.payload_offset_m`): refused where there is none.
+            if kind == "cog_shift" && cfg.f64s("mass.payload_offset_m").is_err() {
+                return Err(ConfigError::Part("error-fault-needs-value", "mass.payload_offset_m".into()));
+            }
+            // Wear of a part of the machine (`wear.toml`): refused where the config has no value for it, or where the effect
+            // that makes the model read it is off.
+            if let Some(rule) = crate::wear::find(&part, &kind) {
+                if !rule.effect_on(cfg) {
+                    return Err(ConfigError::Part(
+                        "error-fault-needs-effect",
+                        format!("effects.{}", rule.needs_any.join(" / effects.")),
+                    ));
+                }
+                if rule.keys_in(cfg).is_empty() {
+                    return Err(ConfigError::Part("error-fault-needs-value", rule.keys.join(", ")));
+                }
+                faults.push(Fault { part, kind, severity, start_s, ramp_s, pattern, full: law(cfg, &rule.law)? });
+                continue;
+            }
+            let named = [
+                &DRIVE_KINDS[..],
+                &SUPPLY_KINDS[..],
+                &LINK_KINDS[..],
+                &BRAKE_KINDS[..],
+                &SCALE_KINDS[..],
+                &BUS_KINDS[..],
+                &PAYLOAD_KINDS[..],
+                &AMBIENT_KINDS[..],
+                &PROCESS_KINDS[..],
+                &COOLING_KINDS[..],
+            ]
+            .concat()
+            .into_iter()
+            .find(|(k, _)| *k == kind)
+            .and_then(|(_, name)| name)
+            .filter(|_| is_controller_part(machine, &part));
+            let full = match named {
+                Some(name) => law(cfg, name)?,
+                None => 0.0,
+            };
+            faults.push(Fault { part, kind, severity, start_s, ramp_s, pattern, full });
+        }
+        faults.extend(maintenance(cfg)?);
+        let applied = vec![0.0; faults.len()];
+        Ok(Self { faults, controller_knows, applied })
+    }
+
+    /// The factor the cooling's fouling puts on the thermal resistance of the parts that warm, from the severities now (1 healthy).
+    pub fn cooling_factor(&self) -> f64 {
+        self.faults
+            .iter()
+            .zip(&self.applied)
+            .filter(|(f, _)| f.part == "cooling" && f.kind == "fouling")
+            .map(|(f, &s)| 1.0 + s * (f.full - 1.0))
+            .product()
+    }
+
+    /// A power outage is in force (`supply`, `outage`, from severity 0.5): the drives stay disabled while it lasts.
+    pub fn outage(&self) -> bool {
+        self.faults.iter().zip(&self.applied).any(|(f, &s)| f.part == "supply" && f.kind == "outage" && s >= 0.5)
+    }
+
+    /// What a brake fault makes of the brake's engagement (`brake`, from severity 0.5), whatever the controller commands.
+    pub fn brake_override(&self) -> Option<bool> {
+        self.faults.iter().zip(&self.applied).filter(|(f, s)| f.part == "brake" && **s >= 0.5).find_map(
+            |(f, _)| match f.kind.as_str() {
+                "stuck_open" => Some(false),
+                "stuck_closed" => Some(true),
+                _ => None,
+            },
+        )
+    }
+
+    /// The payload is gone from the plant (`payload`, `drop`, from severity 0.5), whatever the controller thinks.
+    pub fn dropped(&self) -> bool {
+        self.faults.iter().zip(&self.applied).any(|(f, &s)| f.part == "payload" && f.kind == "drop" && s >= 0.5)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.faults.is_empty()
+    }
+
+    /// How many faults are in force now, and the greatest severity among them.
+    pub fn active(&self) -> (usize, f64) {
+        let count = self.applied.iter().filter(|&&s| s > 0.0).count();
+        (count, self.applied.iter().fold(0.0, |m, &s| f64::max(m, s)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fault(start_s: f64, ramp_s: f64, pattern: Pattern) -> Fault {
+        Fault { part: "p".into(), kind: "k".into(), severity: 0.8, start_s, ramp_s, pattern, full: 0.0 }
+    }
+
+    /// By hand: severity 0.8 starting at 2 s, growing over 4 s: 0 before 2 s, 0.8 * (1 / 4) = 0.2 at 3 s, 0.8 * (2 / 4)
+    /// = 0.4 at 4 s, 0.8 from 6 s on.
+    #[test]
+    fn a_ramp_grows_linearly_from_its_start_to_its_severity() {
+        let f = fault(2.0, 4.0, Pattern::Steady);
+        let at = |t: f64| f.severity_at(t);
+        assert_eq!(at(1.999), 0.0);
+        assert!((at(3.0) - 0.2).abs() < 1e-12);
+        assert!((at(4.0) - 0.4).abs() < 1e-12);
+        assert!((at(6.0) - 0.8).abs() < 1e-12);
+        assert!((at(100.0) - 0.8).abs() < 1e-12);
+    }
+
+    /// By hand: period 1 s, duty 0.25, starting at 1 s: on for 1.0 to 1.25 s, off to 2.0 s, on again 2.0 to 2.25 s.
+    #[test]
+    fn an_intermittent_fault_is_on_for_its_duty_of_each_period() {
+        let f = fault(1.0, 0.0, Pattern::Intermittent { period_s: 1.0, duty: 0.25 });
+        assert_eq!(f.severity_at(0.5), 0.0);
+        assert_eq!(f.severity_at(1.1), 0.8);
+        assert_eq!(f.severity_at(1.3), 0.0);
+        assert_eq!(f.severity_at(2.1), 0.8);
+        assert_eq!(f.severity_at(2.5), 0.0);
+    }
+}

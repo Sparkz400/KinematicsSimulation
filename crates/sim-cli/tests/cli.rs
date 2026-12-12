@@ -2719,3 +2719,41 @@ fn an_fmu_refuses_a_file_it_cannot_carry() {
     assert!(text(&out.stderr).contains("arm.urdf_file"), "{}", text(&out.stderr));
     assert!(!dir.join("never.fmu").exists());
 }
+
+/// `--fault PART:KIND[:SEVERITY[:START_S]]` is `--set fault=[...]` in short: the first fault a machine lists (one that
+/// needs no effect) at 0.3 s shows in the signals (one fault, severity 1 from 0.3 s on), and a word that does not read, or
+/// a part the machine does not have, is refused with exit code 2.
+#[test]
+fn a_fault_on_the_command_line_is_injected_and_a_bad_one_is_refused() {
+    let (entry, part) = MACHINES
+        .iter()
+        .find_map(|entry| {
+            let sim = sim_components::Sim::new(entry, &entry.config()).unwrap();
+            let part = sim.machine.fault_parts().into_iter().find(|p| p.needs.is_none())?;
+            Some((*entry, part))
+        })
+        .expect("a machine lists a fault");
+    let word = format!("{}:{}:1:0.3", part.id, part.kinds[0]);
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("fault.csv");
+    let _ = std::fs::remove_file(&path);
+    let out = cli(&["run", entry.id, "--cycle", "--time", "0.6", "--fault", &word, "--out", path.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    // The fault report on the error stream: the fault, and (monitoring is off in the shipped configs) that nothing caught it.
+    let (report, again) = (text(&out.stderr), cli(&["run", entry.id, "--cycle", "--time", "0.1", "--fault", &word]));
+    assert!(report.contains("Fault: injected") && report.contains("no drive monitor tripped"), "{report}");
+    assert!(text(&again.stderr).contains("the run ended before it began"), "{}", text(&again.stderr));
+    let csv = std::fs::read_to_string(&path).unwrap();
+    let mut lines = csv.lines();
+    let header: Vec<&str> = lines.next().unwrap().split(',').collect();
+    let column = |name: &str| header.iter().position(|h| h.starts_with(name)).unwrap();
+    let rows: Vec<Vec<f64>> = lines.map(|l| l.split(',').map(|v| v.parse().unwrap()).collect()).collect();
+    let (count, severity) = (column("fault.active_count"), column("fault.severity_max"));
+    assert_eq!((rows[200][count], rows[200][severity]), (0.0, 0.0), "{word}: before its start");
+    let last = rows.last().unwrap();
+    assert!(last[count] == 1.0 && last[severity] == 1.0, "{word}: {last:?}");
+    for bad in [part.id.clone(), format!("{}:{}:x", part.id, part.kinds[0]), format!("{word}:9"), "no.such:part".into()]
+    {
+        let out = cli(&["run", entry.id, "--cycle", "--time", "0.1", "--fault", &bad]);
+        assert_eq!(out.status.code(), Some(2), "{bad}: {}", text(&out.stderr));
+    }
+}

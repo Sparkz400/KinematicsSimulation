@@ -57,7 +57,7 @@
 use crate::linkage::{Arms, LinkageNode, Numbers};
 use crate::netlist::Netlist;
 use sim_components::joint::RotaryJoint;
-use sim_components::mech::{ShaftFriction, ThermalFeedback};
+use sim_components::mech::{GearTorque, ShaftFriction, ThermalFeedback};
 use sim_core::{
     AxisInfo, Config, ConfigError, ENERGY_PARTS, LOSS_PREFIX, Label, Machine, Mode, MotorInfo, Part, Scene, Shape,
     SignalInfo, TORQUE_PARTS, ThermalPart,
@@ -496,6 +496,8 @@ pub struct Delta {
     gearbox_ids: [&'static str; 3],
     /// `Machine::setpoint_slack`, worked out once (`rest_sag`).
     rest_slack: f64,
+    /// A fault (`set_fault`): the drive trains that have sheared, whose gearbox passes no torque either way. Elastic model.
+    sheared: [bool; 3],
 }
 
 // Elastic state: [theta 1..3, omega 1..3, rotor angle 1..3, rotor speed 1..3, brake 1..3].
@@ -661,6 +663,7 @@ impl Delta {
             motors: arms.motors,
             gearbox_ids: arms.gearboxes,
             rest_slack: 0.0,
+            sheared: [false; 3],
         };
         delta.rest_slack = delta.rest_sag();
         Ok(delta)
@@ -1145,10 +1148,18 @@ impl Delta {
         }
     }
 
+    /// What joint k's gearbox passes between rotor and arm (elastic model): nothing once its drive train has sheared.
+    fn gear_torque(&self, k: usize, s: &[f64]) -> GearTorque {
+        if self.sheared[k] {
+            return GearTorque { output: 0.0, rotor: 0.0 };
+        }
+        self.joints[k].gearbox.torque(s[6 + k], s[9 + k], s[k], s[3 + k])
+    }
+
     /// The torque each gearbox passes to its arm.
     fn gear_output(&self, s: &[f64], torque: &[f64]) -> V3 {
         if self.elastic {
-            std::array::from_fn(|k| self.joints[k].gearbox.torque(s[6 + k], s[9 + k], s[k], s[3 + k]).output)
+            std::array::from_fn(|k| self.gear_torque(k, s).output)
         } else {
             self.rigid_solve(s, torque).2
         }
@@ -1182,7 +1193,9 @@ impl Delta {
         if self.elastic {
             for k in 0..3 {
                 kinetic += 0.5 * self.joints[k].rotor_inertia * s[9 + k] * s[9 + k];
-                elastic += self.joints[k].gearbox.energy(s[6 + k], s[k]);
+                if !self.sheared[k] {
+                    elastic += self.joints[k].gearbox.energy(s[6 + k], s[k]);
+                }
             }
         } else {
             kinetic += 0.5 * (0..3).map(|k| self.joints[k].reflected_inertia() * w[k] * w[k]).sum::<f64>();
@@ -1208,9 +1221,9 @@ impl Delta {
                     (into[k] - out[k]) * w[k]
                 }
                 None => {
-                    let g = joint.gearbox.torque(s[6 + k], s[9 + k], s[k], s[3 + k]);
+                    let g = self.gear_torque(k, s);
                     gear_at_rotor[k] = g.rotor - g.output / joint.ratio();
-                    joint.gearbox.loss_power(s[6 + k], s[9 + k], s[k], s[3 + k])
+                    if self.sheared[k] { 0.0 } else { joint.gearbox.loss_power(s[6 + k], s[9 + k], s[k], s[3 + k]) }
                 }
             };
             powers[3 * k..3 * k + 3].copy_from_slice(&[friction, shaft, gear + drag]);
@@ -1461,8 +1474,9 @@ impl Machine for Delta {
         let mut rhs = [0.0; 3];
         for k in 0..3 {
             let joint = &self.joints[k];
-            let (gear, rotor_acc, brake_rate) =
-                joint.rotor(torque[k], s[6 + k], s[9 + k], t[k], w[k], s[12 + k], self.brake_engaged);
+            let gear = self.gear_torque(k, s);
+            let (rotor_acc, brake_rate) =
+                joint.rotor_under(torque[k], s[6 + k], s[9 + k], gear, s[12 + k], self.brake_engaged);
             rhs[k] = gear.output + gravity[k] - velocity[k] + joint.output_torque(t[k], w[k]);
             out[6 + k] = s[9 + k];
             out[9 + k] = rotor_acc;
@@ -1607,6 +1621,30 @@ impl Machine for Delta {
     }
     fn set_memory(&mut self, memory: &[f64]) {
         sim_components::mech::Gearbox::set_anchors(self.joints.iter_mut().map(|j| &mut j.gearbox), memory)
+    }
+
+    fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
+        self.motors
+            .iter()
+            .map(|m| sim_core::FaultPart {
+                id: format!("drive.{}", m.id),
+                kinds: vec!["shear"],
+                needs: Some("joint_elasticity"),
+            })
+            .collect()
+    }
+
+    /// A drive train shears from severity 0.5 up (a break has no half): its gearbox passes no torque either way, the arm
+    /// is free (gravity, its joint's friction and stops) and the motor turns on its own, held by its brake if it is on.
+    fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
+        let Some(k) = self.motors.iter().position(|m| part.strip_prefix("drive.") == Some(m.id)) else {
+            return false;
+        };
+        if kind != "shear" {
+            return false;
+        }
+        self.sheared[k] = severity >= 0.5;
+        true
     }
 
     fn set_part_temperatures(&mut self, rises: &[f64]) {

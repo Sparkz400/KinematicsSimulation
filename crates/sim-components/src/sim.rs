@@ -161,6 +161,17 @@ pub struct Sim {
     /// The work the obstacles' pushes took out of the machine since the start (effects.crash, `pushes`): what the
     /// contacts' damping lost and their springs hold. For the energy budget.
     pub crash_energy: f64,
+    /// The faults of the config (`[[fault]]`, `inject`) and what each has been set to at the machine.
+    pub injection: crate::inject::Injection,
+    /// What setting a fault has added to the machine's energy since the start (a stored belt energy gone with the belt,
+    /// the elastic energy of a part that now has less stiffness): like `payload_energy`, a row of the energy budget.
+    pub fault_energy: f64,
+    /// With a mass fault: what the plant is rebuilt from (`Sim::sync_plant`).
+    rebuild: Option<Rebuild>,
+    /// With faults and a controller that does not know of them: the machine built without them, which the controller
+    /// plans with (feedforward, friction it expects, the torque it watches). Never stepped: it is given what the machine
+    /// keeps between steps (`mirror_model`).
+    model: Option<Box<dyn Machine>>,
     /// Why the last pick was refused at the moment of the grip (`Machine::refuses_pick` at the tool's real pose).
     pub pick_refused: Option<&'static str>,
     /// Axis limits that exceed what the drives allow, found when the config was applied.
@@ -253,6 +264,11 @@ pub struct Snapshot {
     payload_attached: bool,
     payload_energy: f64,
     crash_energy: f64,
+    /// The severity each fault had at the machine, and the energy setting them took.
+    #[serde(default)]
+    applied: Vec<f64>,
+    #[serde(default)]
+    fault_energy: f64,
     heated: Vec<HeatedPart>,
     obstacles: Vec<Obstacle>,
     clearance: f64,
@@ -438,12 +454,99 @@ pub(crate) fn start_pose(cfg: &Config, machine: &dyn Machine) -> Result<Vec<f64>
 /// spacing.
 pub const OWN_PARTS_EVERY_S: f64 = 1e-3;
 
+/// The faults of `cfg` for a machine built from it, and the machine without them that the controller plans with (a second
+/// build of the config; none where there is no fault or the controller is told of them: `fault_options.controller_knows`).
+/// What a fault of a config value rebuilds the plant from (the payload's mass, the air's temperature): the builder, the config as
+/// the controller has it, and the values the plant has it at now (`plant_edits`).
+struct Rebuild {
+    build: fn(&Config) -> Result<Box<dyn Machine>, ConfigError>,
+    cfg: Config,
+    last: Vec<(String, Vec<f64>)>,
+    /// The severities of the faults in steps of 0.05 (`steps`) the edits were last worked out for: the edits are looked for only
+    /// when one of them moves, not at every step (a slider has some forty values to look through).
+    steps_of: Vec<i64>,
+}
+
+/// The severities in steps of 0.05, as `plant_edits` takes them.
+fn steps(injection: &crate::inject::Injection) -> Vec<i64> {
+    injection.applied.iter().map(|s| (s * 20.0).round() as i64).collect()
+}
+
+fn rebuild_of(entry: &MachineEntry, cfg: &Config, injection: &crate::inject::Injection) -> Option<Rebuild> {
+    let edits = plant_edits(injection, cfg);
+    (!edits.is_empty()).then(|| Rebuild {
+        build: entry.build,
+        cfg: cfg.clone(),
+        last: edits,
+        steps_of: steps(injection),
+    })
+}
+
+/// The config values the plant has with the faults as they are set (`Injection::applied`, in steps of 0.05 so that a ramp
+/// rebuilds the machine at most 20 times): the payload's mass times 1 + severity × the law's share, the ambient temperature
+/// plus severity × the law's rise. Where the config has no such value, the fault has none to change.
+fn plant_edits(injection: &crate::inject::Injection, cfg: &Config) -> Vec<(String, Vec<f64>)> {
+    let mut edits: Vec<(String, Vec<f64>)> = Vec::new();
+    for (fault, &severity) in injection.faults.iter().zip(&injection.applied) {
+        let stepped = (severity * 20.0).round() / 20.0;
+        let share = fault.full * stepped;
+        // (the keys it changes, the factor on each and what is added to it)
+        let (keys, factor, rise): (Vec<String>, f64, f64) = match (fault.part.as_str(), fault.kind.as_str()) {
+            ("payload", "mass_error") => {
+                let table =
+                    ["mass", "arm", "platform"].into_iter().find(|t| cfg.f64(&format!("{t}.payload_kg")).is_ok());
+                (table.map(|t| format!("{t}.payload_kg")).into_iter().collect(), 1.0 + share, 0.0)
+            }
+            ("ambient", "rise") => (vec!["thermal_feedback.ambient_c".to_string()], 1.0, share),
+            // The payload's centre of gravity further from the platform's centre, as far as the machine has a value for it.
+            ("payload", "cog_shift") => (vec!["mass.payload_offset_m".to_string()], 1.0 + share, 0.0),
+            // Every force the process gives, whichever axes the machine names them by.
+            ("process", "force_spike") => {
+                let forces = cfg.leaves().into_iter().map(|l| l.0).filter(|k| k.starts_with("process.force"));
+                (forces.collect(), 1.0 + share, 0.0)
+            }
+            // Wear (`wear.toml`): the law's factor at severity 1, from 1 at severity 0.
+            (part, kind) => match crate::wear::find(part, kind) {
+                Some(rule) => (rule.keys_in(cfg), 1.0 + stepped * (fault.full - 1.0), 0.0),
+                None => continue,
+            },
+        };
+        for key in keys {
+            let at = edits.iter().position(|e| e.0 == key);
+            let Some(base) = at.map(|i| edits[i].1.clone()).or_else(|| numbers(cfg, &key)) else { continue };
+            let value = base.iter().map(|v| v * factor + rise).collect();
+            match at {
+                Some(i) => edits[i].1 = value,
+                None => edits.push((key, value)),
+            }
+        }
+    }
+    edits
+}
+
+/// A config value that is a number or a list of them.
+fn numbers(cfg: &Config, key: &str) -> Option<Vec<f64>> {
+    cfg.f64(key).map(|v| vec![v]).or_else(|_| cfg.f64s(key)).ok()
+}
+
+fn injection_of(
+    entry: &MachineEntry,
+    cfg: &Config,
+    machine: &dyn Machine,
+) -> Result<(crate::inject::Injection, Option<Box<dyn Machine>>), ConfigError> {
+    let injection = crate::inject::Injection::from_config(cfg, machine)?;
+    let model = if injection.is_empty() || injection.controller_knows { None } else { Some((entry.build)(cfg)?) };
+    Ok((injection, model))
+}
+
 impl Sim {
     /// The machine at rest at its configured start pose.
     pub fn new(entry: &MachineEntry, cfg: &Config) -> Result<Self, ConfigError> {
         // Parts the config names bring their catalogue values; the caller's config keeps the names.
         let cfg = &crate::catalog::resolve(entry, cfg)?;
         let machine = (entry.build)(cfg)?;
+        let (injection, model) = injection_of(entry, cfg, machine.as_ref())?;
+        let rebuild = rebuild_of(entry, cfg, &injection);
         let (dt, substeps) = timing(cfg)?;
         let start = start_pose(cfg, machine.as_ref())?;
         let min_clearance = cfg.non_negative("profile.min_clearance_m")?;
@@ -472,6 +575,10 @@ impl Sim {
             payload_attached: true,
             payload_energy: 0.0,
             crash_energy: 0.0,
+            injection,
+            fault_energy: 0.0,
+            rebuild,
+            model,
             pick_refused: None,
             limit_violations,
             heated,
@@ -505,6 +612,7 @@ impl Sim {
     pub fn reconfigure(&mut self, entry: &MachineEntry, cfg: &Config) -> Result<(), ConfigError> {
         let cfg = &crate::catalog::resolve(entry, cfg)?;
         let mut machine = (entry.build)(cfg)?;
+        let (injection, model) = injection_of(entry, cfg, machine.as_ref())?;
         let (dt, substeps) = timing(cfg)?;
         if dt != self.dt {
             // The step counter is the clock; a new base step would make time jump.
@@ -536,6 +644,10 @@ impl Sim {
         self.own_parts = own_parts;
         machine.set_payload_attached(self.payload_attached);
         let motors = machine.motors().len();
+        let mut model = model;
+        if let Some(model) = &mut model {
+            model.set_payload_attached(self.payload_attached);
+        }
         let (mut before, mut after, mut speed) = (vec![0.0; motors], vec![0.0; motors], vec![0.0; motors]);
         self.machine.motor_state(&self.state, &mut before, &mut speed);
         self.state = machine.adopt_state(self.machine.as_ref(), &self.state);
@@ -557,6 +669,10 @@ impl Sim {
         (self.warm_start, self.path) = (warm_start, path);
         (self.obstacles, self.crash, self.min_clearance) = (obstacles, crash, min_clearance);
         self.machine = machine;
+        // The faults of the new config, each at the severity it has now (what the rebuilt machine is not yet at).
+        (self.injection, self.model) = (injection, model);
+        self.rebuild = rebuild_of(entry, cfg, &self.injection);
+        self.apply_faults(false);
         self.feed_temperatures_back();
         self.substeps = substeps;
         Ok(())
@@ -577,6 +693,8 @@ impl Sim {
             payload_attached: self.payload_attached,
             payload_energy: self.payload_energy,
             crash_energy: self.crash_energy,
+            applied: self.injection.applied.clone(),
+            fault_energy: self.fault_energy,
             heated: self.heated.clone(),
             obstacles: self.obstacles.clone(),
             clearance: self.clearance,
@@ -603,6 +721,7 @@ impl Sim {
             || !self.control.same_shape(&s.control)
             || s.heated.len() != self.heated.len()
             || s.obstacles.len() != self.obstacles.len()
+            || s.applied.len() != self.injection.applied.len()
         {
             return Err(ConfigError::Invalid("snapshot".into()));
         }
@@ -610,6 +729,19 @@ impl Sim {
         self.state.clone_from(&s.state);
         self.torque.clone_from(&s.torque);
         (self.step, self.payload_energy, self.crash_energy) = (s.step, s.payload_energy, s.crash_energy);
+        self.fault_energy = s.fault_energy;
+        // Each fault at the severity the snapshot had it.
+        for (fault, (now, was)) in self.injection.faults.iter().zip(self.injection.applied.iter_mut().zip(&s.applied)) {
+            if now != was {
+                // (A drive's faults came back with the controller.)
+                if !crate::inject::is_controller_part(self.machine.as_ref(), &fault.part) {
+                    self.machine.set_fault(&fault.part, &fault.kind, *was);
+                }
+                *now = *was;
+            }
+        }
+        // The plant as the snapshot's faults made it (its payload's mass, its air), before the next step would.
+        self.sync_plant(false);
         // Each part as this machine has it, warmed as the snapshot's (a deserialized one carries no part).
         for (mine, theirs) in self.heated.iter_mut().zip(&s.heated) {
             *mine = HeatedPart { part: std::mem::take(&mut mine.part), ..theirs.clone() };
@@ -626,20 +758,28 @@ impl Sim {
         // What the machine keeps between steps, as `step` sets it.
         self.payload_attached = s.payload_attached;
         self.machine.set_memory(&s.memory);
-        self.machine.set_payload_attached(s.payload_attached);
+        self.machine.set_payload_attached(s.payload_attached && !self.injection.dropped());
         self.machine.set_dwelling(self.control.dwell_progress().is_some());
-        self.machine.set_brake_engaged(self.control.brake_engaged());
+        self.machine.set_brake_engaged(self.plant_brake());
         self.feed_temperatures_back();
+        if let Some(model) = &mut self.model {
+            model.set_memory(&s.memory);
+            model.set_payload_attached(s.payload_attached);
+            model.set_dwelling(self.control.dwell_progress().is_some());
+            model.set_brake_engaged(self.control.brake_engaged());
+        }
         Ok(())
     }
 
     pub fn command(&mut self, command: Command) -> Result<(), CommandError> {
-        self.control.command(command, self.machine.as_ref())
+        let planner = self.model.as_deref().unwrap_or(self.machine.as_ref());
+        self.control.command(command, planner)
     }
 
     /// Puts motor `k`'s drive in `mode`: torque or speed setpoints from an outside controller (`Controller::set_drive_mode`).
     pub fn set_drive_mode(&mut self, k: usize, mode: crate::DriveMode) -> Result<(), CommandError> {
-        self.control.set_drive_mode(k, mode, self.machine.as_ref(), &self.state)
+        let planner = self.model.as_deref().unwrap_or(self.machine.as_ref());
+        self.control.set_drive_mode(k, mode, planner, &self.state)
     }
 
     /// The config's `[path]` (`with_path`) planned from where the machine stands, as `sim-cli run --path` plans a file:
@@ -674,7 +814,7 @@ impl Sim {
         pieces: &[crate::path::Piece],
         time_optimal: bool,
     ) -> Result<Vec<(f64, Vec<f64>)>, CommandError> {
-        let points = self.control.plan_path(self.machine.as_ref(), pieces, time_optimal)?;
+        let points = self.control.plan_path(self.planner(), pieces, time_optimal)?;
         self.refuse_near(&points, time_optimal)?;
         Ok(points)
     }
@@ -686,7 +826,7 @@ impl Sim {
         runs: &[crate::program::Run],
         time_optimal: bool,
     ) -> Result<Vec<(f64, Vec<f64>)>, CommandError> {
-        let points = self.control.plan_program(self.machine.as_ref(), runs, time_optimal)?;
+        let points = self.control.plan_program(self.planner(), runs, time_optimal)?;
         self.refuse_near(&points, time_optimal)?;
         Ok(points)
     }
@@ -723,7 +863,7 @@ impl Sim {
 
     /// How far that planned path is from the pieces as given, at most.
     pub fn path_deviation(&self, pieces: &[crate::path::Piece], time_optimal: bool) -> Result<f64, CommandError> {
-        self.control.path_deviation(self.machine.as_ref(), pieces, time_optimal)
+        self.control.path_deviation(self.planner(), pieces, time_optimal)
     }
 
     /// `path_deviation` per run of a program (`Controller::program_deviations`).
@@ -732,13 +872,16 @@ impl Sim {
         runs: &[crate::program::Run],
         time_optimal: bool,
     ) -> Result<Vec<f64>, CommandError> {
-        self.control.program_deviations(self.machine.as_ref(), runs, time_optimal)
+        self.control.program_deviations(self.planner(), runs, time_optimal)
     }
 
     /// One base step: the controller sets the windings' voltages, then windings and mechanics go through the step
     /// together (with the drives disabled, the mechanics alone without torque).
     pub fn step(&mut self) {
-        self.control.update(self.step, self.machine.as_ref(), &self.state, &mut self.torque);
+        self.apply_faults(true);
+        self.mirror_model();
+        let planner = self.model.as_deref().unwrap_or(self.machine.as_ref());
+        self.control.update(self.step, planner, &self.state, &mut self.torque);
         if self.control.payload_attached != self.payload_attached {
             // A pick the machine cannot make where the tool really is (a hook block that hangs inside the payload) is
             // refused as the cycle's segment is at load (`Machine::refuses_pick`): the payload stays off.
@@ -756,14 +899,24 @@ impl Sim {
         if self.control.payload_attached != self.payload_attached {
             self.payload_attached = self.control.payload_attached;
             let before = self.machine.energy(&self.state);
-            self.machine.set_payload_attached(self.payload_attached);
+            self.machine.set_payload_attached(self.payload_attached && !self.injection.dropped());
             self.payload_energy += self.machine.energy(&self.state) - before;
+            if let Some(model) = &mut self.model {
+                model.set_payload_attached(self.payload_attached);
+            }
         }
         self.machine.set_dwelling(self.control.dwell_progress().is_some());
         self.control.step_brake(self.dt);
-        self.machine.set_brake_engaged(self.control.brake_engaged());
+        self.machine.set_brake_engaged(self.plant_brake());
         for (k, &command) in self.control.valves.iter().enumerate() {
             self.machine.set_valve(k, command);
+        }
+        if let Some(model) = &mut self.model {
+            model.set_dwelling(self.control.dwell_progress().is_some());
+            model.set_brake_engaged(self.control.brake_engaged());
+            for (k, &command) in self.control.valves.iter().enumerate() {
+                model.set_valve(k, command);
+            }
         }
         // The temperatures the last step ended with; fed back here and not after the parts warm, so that the losses
         // the parts warmed with are those the machine reports after the step.
@@ -1053,11 +1206,165 @@ impl Sim {
         state.copy_from_slice(&joint[..n]);
     }
 
+    /// Hands the machine the severity each fault has at this time (`Injection`) where it has changed since, and books
+    /// what that took out of or put into the machine's energy (`fault_energy`), where `book` says so: the machine's
+    /// stored energy changes when a part is made softer or is gone, with no work done.
+    /// Whether the machine's brake is engaged: as the controller commands it, unless a brake fault holds it (`inject`).
+    /// The pristine model gets the command.
+    fn plant_brake(&self) -> bool {
+        self.injection.brake_override().unwrap_or_else(|| self.control.brake_engaged())
+    }
+
+    /// With a fault of a config value, the plant as the faults give it now (`plant_edits`): rebuilt from the config with them,
+    /// the state carried over (`adopt_state`), and the machine
+    /// told again what it was told since the start (payload, brake, dwell, its memory, its faults). The elastic energy a heavier
+    /// payload puts into the belt's stretch is not there at the instant: it comes as the belt gives, with the work of gravity.
+    fn sync_plant(&mut self, book: bool) {
+        let Some(r) = &mut self.rebuild else { return };
+        let moved = steps(&self.injection);
+        if moved == r.steps_of {
+            return;
+        }
+        let edits = plant_edits(&self.injection, &r.cfg);
+        if edits == r.last {
+            r.steps_of = moved;
+            return;
+        }
+        let mut cfg = r.cfg.clone();
+        let put = |cfg: &mut Config, key: &str, values: &[f64]| {
+            let float = |v: &f64| toml::Value::Float(*v);
+            let list = cfg.get(key).is_ok_and(toml::Value::is_array);
+            cfg.set(key, if list { toml::Value::Array(values.iter().map(float).collect()) } else { float(&values[0]) })
+        };
+        if edits.iter().any(|(key, values)| put(&mut cfg, key, values).is_err()) {
+            return;
+        }
+        let Ok(mut machine) = (r.build)(&cfg) else { return };
+        if machine.state_len() != self.machine.state_len() {
+            return;
+        }
+        (r.last, r.steps_of) = (edits, moved);
+        let before = self.machine.energy(&self.state);
+        self.state = machine.adopt_state(self.machine.as_ref(), &self.state);
+        machine.set_memory(&self.machine.memory());
+        machine.set_payload_attached(self.payload_attached && !self.injection.dropped());
+        machine.set_dwelling(self.control.dwell_progress().is_some());
+        machine.set_brake_engaged(self.plant_brake());
+        for (fault, &severity) in self.injection.faults.iter().zip(&self.injection.applied) {
+            if severity != 0.0 && !crate::inject::is_controller_part(machine.as_ref(), &fault.part) {
+                machine.set_fault(&fault.part, &fault.kind, severity);
+            }
+        }
+        self.machine = machine;
+        self.feed_temperatures_back();
+        if book {
+            self.fault_energy += self.machine.energy(&self.state) - before;
+        }
+    }
+
+    fn apply_faults(&mut self, book: bool) {
+        if self.injection.is_empty() {
+            return;
+        }
+        let t = self.time();
+        let mut payload_touched = false;
+        let cooling_before = self.injection.cooling_factor();
+        for (fault, applied) in self.injection.faults.iter().zip(&mut self.injection.applied) {
+            let severity = fault.severity_at(t);
+            if severity == *applied {
+                continue;
+            }
+            let before = self.machine.energy(&self.state);
+            // The drives' faults are the controller's (`inject::drive_parts`), the rest the machine's.
+            match (crate::inject::drive_of(self.machine.as_ref(), &fault.part), fault.part.as_str()) {
+                (Some(k), _) => {
+                    self.control.set_drive_fault(k, &fault.kind, severity, fault.full);
+                }
+                (None, "supply" | "dc_link") => {
+                    self.control.set_supply_fault(&fault.kind, severity, fault.full);
+                }
+                (None, "load_encoder" | "fieldbus") => {
+                    self.control.set_bus_fault(&fault.kind, severity, fault.full);
+                }
+                // The brake's faults are read where the brake is set (`plant_brake`), the cooling's below.
+                (None, "brake" | "cooling") => {}
+                (None, "payload") => {
+                    payload_touched |= fault.kind == "drop";
+                }
+                (None, _) => {
+                    self.machine.set_fault(&fault.part, &fault.kind, severity);
+                }
+            }
+            let jump = std::mem::take(&mut self.control.fault_jump);
+            if book {
+                self.fault_energy += self.machine.energy(&self.state) - before + jump;
+            }
+            *applied = severity;
+        }
+        // Fouled cooling: the parts' thermal resistance, and their time constant with it (the heat capacity stays), by the change.
+        let cooling = self.injection.cooling_factor() / cooling_before;
+        if cooling != 1.0 {
+            for part in &mut self.heated {
+                part.resistance *= cooling;
+                part.time_constant *= cooling;
+            }
+        }
+        if payload_touched {
+            let before = self.machine.energy(&self.state);
+            self.machine.set_payload_attached(self.payload_attached && !self.injection.dropped());
+            if book {
+                self.fault_energy += self.machine.energy(&self.state) - before;
+            }
+        }
+        self.sync_plant(book);
+        // Without power the drives cannot be enabled: a command to enable while it lasts is undone at the next step.
+        if self.injection.outage() && self.control.enabled() {
+            let _ = self.command(Command::Disable);
+        }
+    }
+
+    /// What the injected faults did, one line each: the severity now, whether the run got to its start, and whether the
+    /// drives' monitoring tripped after it began (the first trip, with the time from the fault's start to it, which is the
+    /// time to detection; its stopping distance is in the trip). Empty without faults.
+    pub fn fault_report(&self) -> Vec<crate::inject::FaultLine> {
+        let (now, trip) = (self.time(), self.control.fault.as_ref());
+        self.injection
+            .faults
+            .iter()
+            .zip(&self.injection.applied)
+            .map(|(f, &severity)| crate::inject::FaultLine {
+                part: f.part.clone(),
+                kind: f.kind.clone(),
+                severity,
+                start_s: f.start_s,
+                begun: now >= f.start_s,
+                detected: trip.filter(|t| t.time >= f.start_s).map(|t| (t.clone(), t.time - f.start_s)),
+            })
+            .collect()
+    }
+
+    /// The machine the controller plans with: the one built without the faults where there are faults it is not told of,
+    /// else the machine itself (its feedforward, its limits, its plans, the kinematics it commands by).
+    fn planner(&self) -> &dyn Machine {
+        self.model.as_deref().unwrap_or(self.machine.as_ref())
+    }
+
+    /// Gives the planning model what the machine keeps between steps outside its state, as the machine has it
+    /// (`Machine::memory`), so that with no fault in force it is the machine, bit for bit.
+    fn mirror_model(&mut self) {
+        if let Some(model) = &mut self.model {
+            model.set_memory(&self.machine.memory());
+        }
+    }
+
     /// With effects.thermal_feedback, tells the machine its parts' rises (`Machine::set_part_temperatures`).
     pub fn feed_temperatures_back(&mut self) {
         if self.thermal_feedback {
             let rises: Vec<f64> = self.heated.iter().map(|h| h.rise).collect();
             self.machine.set_part_temperatures(&rises);
+            if let Some(model) = &mut self.model {
+                model.set_part_temperatures(&rises);
+            }
         }
     }
 
@@ -1230,6 +1537,13 @@ impl Sim {
                 "K",
             )
         }));
+        // Always there, 0 without faults: a signal list that changed with a config would not do for an FMU.
+        out.extend([
+            SignalInfo::new("fault.active_count", "group-fault", "quantity-fault-count", ""),
+            SignalInfo::new("fault.severity_max", "group-fault", "quantity-fault-severity", ""),
+            SignalInfo::new("fault.tripped", "group-fault", "quantity-fault-tripped", ""),
+            SignalInfo::new("fault.energy", "group-fault", "quantity-fault-energy", "J"),
+        ]);
         out
     }
 
@@ -1238,6 +1552,8 @@ impl Sim {
         self.sample_base(out);
         self.machine.effect_signals(&self.state, &self.machine_torque(), out);
         out.extend(self.heated.iter().map(|h| h.rise));
+        let (count, greatest) = self.injection.active();
+        out.extend([count as f64, greatest, f64::from(u8::from(self.control.fault.is_some())), self.fault_energy]);
     }
 
     /// The signals of `sample` up to the end of the machine's `base_signals`, in the same places: without those of the
