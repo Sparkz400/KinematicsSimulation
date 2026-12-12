@@ -878,8 +878,10 @@ mod tests {
             })
         };
         let (a, b) = ([1.0, 2.0, 3.0], [1.0, 2.0, 4.0]);
-        assert_eq!((get(&a), get(&a), made.get()), (6.0, 6.0, 1), "one transform for two frames");
-        assert_eq!((get(&b), made.get()), (7.0, 2), "other samples of the same size: made anew");
+        // One transform for two frames.
+        assert_eq!((get(&a), get(&a), made.get()), (6.0, 6.0, 1));
+        // Other samples of the same size: made anew.
+        assert_eq!((get(&b), made.get()), (7.0, 2));
     }
 
     /// A replay sampled at 0, 1 and 3 s with the values 0, 10 and 30 (a line of slope 10): read at 0.5 s it is 5, at 2 s
