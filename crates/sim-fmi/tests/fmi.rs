@@ -453,6 +453,8 @@ fn state_offsets(bytes: &[u8]) -> (usize, Vec<usize>, usize) {
     }
     let start_time = at + 1;
     at = start_time + 8 + 3;
+    // The fault text taken up (`fault_applied`).
+    at += 8 + u64_at(at);
     let count = u64_at(at);
     at += 8;
     let mut values = Vec::new();
