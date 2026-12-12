@@ -306,6 +306,16 @@ pub(crate) fn answer<T>(job: &Job<T>) -> Option<Result<T, Message>> {
     }
 }
 
+/// The ways round the obstacles that `Model::find_route` found: the cycle's segments with them written in
+/// (`Model::apply_route` makes them the config's), which moves they are for, and the lines through their via points as
+/// the scene draws them, to show before they are taken.
+#[derive(Debug, Clone)]
+pub struct RoutePreview {
+    pub segments: Vec<Value>,
+    pub moved: Vec<usize>,
+    pub lines: Vec<Vec<[f64; 3]>>,
+}
+
 /// A table for the window to draw as it is, the header first. Every cell is text in the chosen language.
 pub type Table = Vec<Vec<String>>;
 
@@ -843,6 +853,9 @@ pub const BAND_BUCKETS: usize = 600;
 /// Rows of the sensitivity ranking that are shown: the parameters that matter most.
 const TOP_ROWS: usize = 8;
 
+/// Steps along each straight piece of a way round that the preview draws.
+const ROUTE_STEPS: usize = 24;
+
 /// The least size of an obstacle's edge, m (the config refuses 0), and the edge of a new one.
 pub const MIN_OBSTACLE_M: f64 = 1e-3;
 const NEW_OBSTACLE_M: f64 = 0.1;
@@ -955,6 +968,9 @@ pub struct Model {
     /// The cycle as configured and the varied parameters, strongest first.
     pub sensitivity: Option<(CycleLoad, Vec<Sensitivity>)>,
     pub optimised: Option<Optimised>,
+    /// The way round the obstacles `find_route` found, for the config as it was then; gone with the next edit.
+    pub route: Option<RoutePreview>,
+    route_job: Option<Job<Option<RoutePreview>>>,
     /// The motors of the search as ranked, and the supply they were searched for.
     pub candidates: Option<(Vec<Candidate>, String)>,
     pub path_run: Option<PathRun>,
@@ -1178,6 +1194,8 @@ impl Model {
             worst: None,
             sensitivity: None,
             optimised: None,
+            route: None,
+            route_job: None,
             candidates: None,
             path_run: None,
             trail: None,
@@ -1407,6 +1425,8 @@ impl Model {
 
     /// Sends the config as edited to the running simulation. Its answer comes with `poll`.
     fn reconfigure(&mut self) {
+        // A way found was for the cycle as it was.
+        self.route = None;
         self.sent.push_back(self.config.clone());
         self.session.send(Request::Reconfigure(self.config.clone()));
     }
@@ -1498,27 +1518,101 @@ impl Model {
     /// A click in the view, as the ray it looked along (scene coordinates): the pose that puts the tool on it, found
     /// from the last target (`sim_components::pick`), is added to the cycle as a segment. A ray that no pose within
     /// the axes' limits meets is said in Messages, and nothing is added.
-    pub fn place_waypoint(&mut self, origin: [f64; 3], direction: [f64; 3]) {
-        let Some(seed) = self.waypoints().pop() else { return };
+    pub fn place_waypoint(&mut self, origin: [f64; 3], direction: [f64; 3], after: Option<usize>) {
+        let waypoints = self.waypoints();
+        let Some(seed) = after.and_then(|i| waypoints.get(i)).or(waypoints.last()).cloned() else { return };
         let found = self.with_machine(|m| sim_components::pick::pose_on_ray(m, origin, direction, &seed));
         match found {
-            Some(Ok(pose)) => self.add_waypoint(pose),
+            Some(Ok(pose)) => self.add_waypoint(pose, after),
             Some(Err(refusal)) => self.say((refusal.key(), String::new())),
             None => self.say((sim_components::pick::Refusal::NoMapping.key(), String::new())),
         }
     }
 
-    /// Appends a segment to the cycle that goes to `pose`, no dwell, with the payload the last segment has: the way
-    /// round from it to the first segment is the one the cycle takes already. One undo step.
-    pub fn add_waypoint(&mut self, pose: Vec<f64>) {
+    pub fn route_running(&self) -> bool {
+        self.route_job.is_some()
+    }
+
+    /// Looks for a way round the obstacles for each move of the cycle that comes nearer to one than the clearance
+    /// (`sim_components::route`), in the background: the fastest set of ways is kept as `route`, drawn in the view, and
+    /// taken into the cycle by `apply_route`. Nothing changes in the config.
+    pub fn find_route(&mut self) {
+        self.route = None;
+        let (entry, config) = (self.entry, self.config.clone());
+        self.route_job = Some(Job::spawn(move |_| {
+            let refused = |e: ConfigError| (e.key(), e.detail().to_string());
+            let Some((found, routes)) = sim_components::route::reroute_cycle(entry, &config).map_err(refused)? else {
+                return Ok(None);
+            };
+            let resolved = sim_components::catalog::resolve(entry, &found).map_err(refused)?;
+            let machine = (entry.build)(&resolved).map_err(refused)?;
+            let segments = found.array("cycle.segment").map_err(refused)?.clone();
+            let targets: Vec<Vec<f64>> = segments
+                .iter()
+                .filter_map(|s| s.get("target")?.as_array()?.iter().map(Value::as_float).collect())
+                .collect();
+            // The lines through the via points, each piece of them in steps along the axes, as the scene draws the tool.
+            let lines = routes
+                .iter()
+                .map(|r| {
+                    let from = targets[(r.segment + targets.len() - 1) % targets.len()].clone();
+                    let corners: Vec<&Vec<f64>> =
+                        std::iter::once(&from).chain(&r.via).chain(std::iter::once(&targets[r.segment])).collect();
+                    corners
+                        .windows(2)
+                        .flat_map(|w| {
+                            (0..=ROUTE_STEPS).map(|k| {
+                                let t = k as f64 / ROUTE_STEPS as f64;
+                                let pose: Vec<f64> = w[0].iter().zip(w[1]).map(|(a, b)| a + (b - a) * t).collect();
+                                machine.scene_point(&pose)
+                            })
+                        })
+                        .collect::<Option<Vec<_>>>()
+                        .ok_or(("error-pick-no-mapping", String::new()))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Some(RoutePreview { segments, moved: routes.iter().map(|r| r.segment).collect(), lines }))
+        }));
+    }
+
+    /// Makes the way round found by `find_route` the cycle's: one undo step.
+    pub fn apply_route(&mut self) {
+        if let Some(route) = self.route.take() {
+            self.write_segments(route.segments, None);
+        }
+    }
+
+    /// Adds a segment to the cycle that goes to `pose`, no dwell, with the payload of the segment it follows: after
+    /// segment `after`, or at the end (the way round from the last to the first is the one the cycle takes already).
+    /// One undo step.
+    pub fn add_waypoint(&mut self, pose: Vec<f64>, after: Option<usize>) {
         let Ok(mut segments) = self.config.array("cycle.segment").cloned() else { return };
-        let payload = segments.last().and_then(|s| s.get("payload")).and_then(Value::as_bool).unwrap_or(false);
+        let at = after.map_or(segments.len(), |i| (i + 1).min(segments.len()));
+        let payload = at
+            .checked_sub(1)
+            .and_then(|i| segments.get(i))
+            .and_then(|s| s.get("payload"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let mut table = toml::Table::new();
         table.insert("target".into(), Value::Array(pose.into_iter().map(Value::Float).collect()));
         table.insert("dwell_s".into(), Value::Float(0.0));
         table.insert("payload".into(), Value::Boolean(payload));
-        segments.push(Value::Table(table));
-        self.write_segments(segments);
+        segments.insert(at, Value::Table(table));
+        self.write_segments(segments, None);
+    }
+
+    /// Moves target `i` of the cycle to the pose that puts the tool on the ray of the pointer, as a drag in the view
+    /// goes on: the drag's edits are one undo step, and a ray no pose meets leaves the target where it was, without a
+    /// message every frame.
+    pub fn move_waypoint(&mut self, i: usize, origin: [f64; 3], direction: [f64; 3]) {
+        let Ok(mut segments) = self.config.array("cycle.segment").cloned() else { return };
+        let Some(seed) = self.waypoints().get(i).cloned() else { return };
+        let found = self.with_machine(|m| sim_components::pick::pose_on_ray(m, origin, direction, &seed));
+        if let (Some(Ok(pose)), Some(Value::Table(segment))) = (found, segments.get_mut(i)) {
+            segment.insert("target".into(), Value::Array(pose.into_iter().map(Value::Float).collect()));
+            self.write_segments(segments, Some(&format!("cycle.segment.{i}.target")));
+        }
     }
 
     /// Takes segment `i` out of the cycle, one undo step.
@@ -1526,15 +1620,15 @@ impl Model {
         let Ok(mut segments) = self.config.array("cycle.segment").cloned() else { return };
         if i < segments.len() {
             segments.remove(i);
-            self.write_segments(segments);
+            self.write_segments(segments, None);
         }
     }
 
-    fn write_segments(&mut self, segments: Vec<Value>) {
+    fn write_segments(&mut self, segments: Vec<Value>, same: Option<&str>) {
         let before = self.config.clone();
         match sim_components::set_config(self.entry, &mut self.config, "cycle.segment", Value::Array(segments)) {
             Ok(()) => {
-                self.record_edit(before, None);
+                self.record_edit(before, same);
                 self.reconfigure();
             }
             Err(e) => self.say((e.key(), e.detail().into())),
@@ -1706,6 +1800,14 @@ impl Model {
         if self.session.ended() && !self.ended {
             self.ended = true;
             self.say(("ui-simulation-ended", String::new()));
+        }
+        if let Some(result) = self.route_job.as_ref().and_then(answer) {
+            self.route_job = None;
+            match result {
+                Ok(Some(found)) => self.route = Some(found),
+                Ok(None) => self.say(("ui-route-none-needed", String::new())),
+                Err(message) => self.say(message),
+            }
         }
         if let Some(result) = self.report_job.as_ref().and_then(answer) {
             self.report_job = None;

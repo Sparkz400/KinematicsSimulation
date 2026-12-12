@@ -303,11 +303,73 @@ pub fn route(
 }
 
 /// A move of the cycle that was given a way round the obstacles: the segment's place in `[[cycle.segment]]` (counted
-/// from 0) and the via points of its way.
+/// from 0), the via points of its way and the time the planner takes along it, s, summed over the legs that enter the
+/// segment (two for the first segment).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rerouted {
     pub segment: usize,
     pub via: Vec<Vec<f64>>,
+    pub time: f64,
+}
+
+/// Evaluations of `along` that `polish` may spend on one way.
+const POLISH_TRIALS: usize = 36;
+/// The steps `polish` tries, as shares of an axis's range, the coarse ones first.
+const POLISH_STEPS: [f64; 2] = [0.08, 0.02];
+
+/// Moves the via points of a way, one coordinate at a time, to where the planner's time along it is shorter, as long
+/// as `judge` (the least clearance of the legs and their time) keeps the clearance: coordinate descent over
+/// `POLISH_STEPS`, at most `POLISH_TRIALS` evaluations, within the axes' ranges. The route search gives a way that is
+/// free, not a quick one; this is what makes it quicker. It cannot leave the homotopy class the search found: it moves
+/// points a little, it does not hop over an obstacle.
+fn polish(
+    mut via: Vec<Vec<f64>>,
+    mut time: f64,
+    ranges: &[(f64, f64)],
+    clearance: f64,
+    mut judge: impl FnMut(&[Vec<f64>]) -> Option<(f64, f64)>,
+) -> (Vec<Vec<f64>>, f64) {
+    let mut trials = 0;
+    for share in POLISH_STEPS {
+        let mut improved = true;
+        while improved && trials < POLISH_TRIALS {
+            improved = false;
+            for j in 0..via.len() {
+                for a in 0..via[j].len() {
+                    for sign in [1.0, -1.0] {
+                        let (low, high) = ranges[a];
+                        let moved = (via[j][a] + sign * share * (high - low)).clamp(low, high);
+                        if trials >= POLISH_TRIALS || moved == via[j][a] {
+                            continue;
+                        }
+                        trials += 1;
+                        let mut tried = via.clone();
+                        tried[j][a] = moved;
+                        if let Some((gap, t)) = judge(&tried)
+                            && gap >= clearance - 1e-9
+                            && t < time - 1e-6
+                        {
+                            (via, time, improved) = (tried, t, true);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (via, time)
+}
+
+/// The legs of a segment without repeats, each with how many times it occurs: the first segment's two legs are the
+/// same where the start is the last target, and judging one twice costs a planning and a check for nothing.
+fn unique(legs: &[Leg]) -> Vec<(&Leg, usize)> {
+    let mut out: Vec<(&Leg, usize)> = Vec::new();
+    for leg in legs {
+        match out.iter_mut().find(|(l, _)| l.from == leg.from && l.payload == leg.payload) {
+            Some((_, times)) => *times += 1,
+            None => out.push((leg, 1)),
+        }
+    }
+    out
 }
 
 /// Where a segment's move starts, and whether the payload is on during it (`collision::check_cycle`: leg k ends at
@@ -378,7 +440,8 @@ pub fn reroute_candidates(entry: &MachineEntry, cfg: &Config) -> Result<Vec<(Con
         check_path(&*machine, &obstacles, &poses, &mut check);
         Some((check.clearance, time))
     };
-    let mut found: Vec<(usize, Vec<Vec<Vec<f64>>>)> = Vec::new();
+    let ranges: Vec<(f64, f64)> = machine.axes().iter().map(|a| (a.min, a.max)).collect();
+    let mut found: Vec<(usize, Vec<(f64, Vec<Vec<f64>>)>)> = Vec::new();
     for i in (0..n).filter(|&i| !moves[i].2) {
         let target = &moves[i].0;
         let mut blocked = Vec::new();
@@ -401,8 +464,12 @@ pub fn reroute_candidates(entry: &MachineEntry, cfg: &Config) -> Result<Vec<(Con
             for seed in 1..=CANDIDATES {
                 match route(machine.as_ref(), &obstacles, &leg.from, target, (clearance, corner), seed) {
                     Ok(via) => {
-                        let judged: Option<Vec<(f64, f64)>> =
-                            legs[i].iter().map(|l| along(machine.as_mut(), l, target, &via, corner)).collect();
+                        let judged: Option<Vec<(f64, f64)>> = unique(&legs[i])
+                            .into_iter()
+                            .map(|(l, times)| {
+                                along(machine.as_mut(), l, target, &via, corner).map(|(gap, t)| (gap, t * times as f64))
+                            })
+                            .collect();
                         let Some(judged) = judged.filter(|j| j.iter().all(|(gap, _)| *gap >= clearance - 1e-9)) else {
                             continue;
                         };
@@ -423,7 +490,20 @@ pub fn reroute_candidates(entry: &MachineEntry, cfg: &Config) -> Result<Vec<(Con
             return Err(ConfigError::Part(key, segment));
         }
         ways.sort_by(|a, b| a.0.total_cmp(&b.0));
-        found.push((i, ways.into_iter().map(|(_, via)| via).collect()));
+        // The fastest way, made faster: tried first, the others as they were.
+        let (time, via) = ways[0].clone();
+        let judge = |via: &[Vec<f64>]| -> Option<(f64, f64)> {
+            let judged: Vec<(f64, f64)> = unique(&legs[i])
+                .into_iter()
+                .map(|(l, times)| along(machine.as_mut(), l, target, via, corner).map(|(g, t)| (g, t * times as f64)))
+                .collect::<Option<_>>()?;
+            Some((judged.iter().map(|j| j.0).fold(f64::INFINITY, f64::min), judged.iter().map(|j| j.1).sum()))
+        };
+        let (quicker, quicker_time) = polish(via.clone(), time, &ranges, clearance, judge);
+        if quicker != via {
+            ways.insert(0, (quicker_time, quicker));
+        }
+        found.push((i, ways));
     }
     if found.is_empty() {
         return Ok(Vec::new());
@@ -435,7 +515,10 @@ pub fn reroute_candidates(entry: &MachineEntry, cfg: &Config) -> Result<Vec<(Con
     for r in 0..found.iter().map(|(_, ways)| ways.len()).max().unwrap_or(0) {
         let set: Vec<Rerouted> = found
             .iter()
-            .map(|(segment, ways)| Rerouted { segment: *segment, via: ways[r.min(ways.len() - 1)].clone() })
+            .map(|(segment, ways)| {
+                let (time, via) = &ways[r.min(ways.len() - 1)];
+                Rerouted { segment: *segment, via: via.clone(), time: *time }
+            })
             .collect();
         if sets.iter().any(|(_, s)| *s == set) {
             continue;

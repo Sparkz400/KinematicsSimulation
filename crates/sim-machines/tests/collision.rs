@@ -1130,6 +1130,20 @@ fn a_box_across_a_straight_traverse_gets_a_way_over_it_that_keeps_the_clearance_
     }
     let planned = check_cycle(entry, &routed).unwrap().unwrap();
     assert!(planned.contact.is_none() && planned.clearance >= 0.04 - 1e-9, "{planned:?}");
+    // Quicker than the way by hand once it is free (`route::polish`): the planner's time along the hand route's arch
+    // (z = 0.30, straight rises at both ends, 0.01 m corners) for the two legs of the first segment, from (0.1, 0.05)
+    // to (0.9, 0.05) both, is 5.47 s; the router's takes about 4.1 s. Without the polish it is 5.46 s.
+    {
+        use sim_components::path::{ARC_SLACK, Tolerance, plan};
+        let resolved = sim_components::catalog::resolve(entry, &straight).unwrap();
+        let machine = (entry.build)(&resolved).unwrap();
+        let pieces = sim_components::control::lines_through(&[vec![0.1, 0.30], vec![0.9, 0.30]], &[0.9, 0.05]);
+        let tolerance = Tolerance { path: resolved.non_negative("profile.path_tolerance_m").unwrap(), corner: 0.01 };
+        let cycle_s = resolved.positive("profile.cycle_s").unwrap();
+        let leg = plan(machine.axes(), &[0.1, 0.05], &pieces, cycle_s, tolerance, ARC_SLACK).unwrap().last().unwrap().0;
+        let first = routes.iter().find(|r| r.segment == 0).unwrap();
+        assert!(first.time < 0.85 * 2.0 * leg, "the router's {} s against {} s by hand", first.time, 2.0 * leg);
+    }
     // Seeded: the same config gives the same ways.
     assert_eq!(reroute_cycle(entry, &straight).unwrap().unwrap().1, routes);
     // A cycle that keeps the clearance as written is left as it is.
