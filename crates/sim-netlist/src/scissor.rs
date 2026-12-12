@@ -100,7 +100,8 @@ pub(crate) fn read(
     for f in fields.iter().filter(|f| f.kind == Kind::Number) {
         let v = node.get(f.name).map(|v| number(cfg, v, &node.at(f.name), &mut refs)).transpose()?;
         let v = v.unwrap_or(if f.name == "screw_efficiency" { 1.0 } else { 0.0 });
-        let positive = !["payload_kg", "screw_inertia_kgm2", "arms_kg"].contains(&f.name);
+        let positive = !["payload_kg", "screw_inertia_kgm2", "arms_kg", "stop_stiffness_n_m", "stop_damping_n_s_m"]
+            .contains(&f.name);
         if if positive { !(v > 0.0) } else { !(v >= 0.0) } {
             return Err(ConfigError::Invalid(node.at(f.name)));
         }
@@ -262,7 +263,15 @@ impl ScissorMachine {
         let own = motor_config(cfg, &net.motors[0].id)?;
         let theta_max = (span_low - (arm * arm - (max_height / stages).powi(2)).sqrt()) / lever;
         let free = ShaftFriction::NONE;
-        let mut joint = RotaryJoint::with(&own, free, HardStop { stiffness: 0.0, damping: 0.0 }, (0.0, theta_max))?;
+        // The stops are those of the platform's height, carried to the screw's angle through h' at the lowest height:
+        // k_theta = k h'^2 (and the damper alike), the spring's energy and force being the same in either coordinate.
+        let lowest = Stages { stages, arm, lever, span_low }.height(0.0)[1].powi(2);
+        let stops = if cfg.bool("effects.hard_stops")? {
+            HardStop { stiffness: v("stop_stiffness_n_m") * lowest, damping: v("stop_damping_n_s_m") * lowest }
+        } else {
+            HardStop { stiffness: 0.0, damping: 0.0 }
+        };
+        let mut joint = RotaryJoint::with(&own, free, stops, (0.0, theta_max))?;
         let counts = cfg.bool("effects.gearbox_efficiency")?;
         let screw_efficiency = if counts { v("screw_efficiency") } else { 1.0 };
         joint.gearbox.efficiency *= screw_efficiency;
@@ -378,7 +387,7 @@ impl ScissorMachine {
         let (theta, w) = (s[0], s[1]);
         let (rotor, rotor_speed) = self.rotor(s);
         let j = &self.joint;
-        let [_, _, shaft, drag] = j.losses(theta, w, rotor_speed, self.brake(s), self.brake_engaged);
+        let [_, stop, shaft, drag] = j.losses(theta, w, rotor_speed, self.brake(s), self.brake_engaged);
         let (gear, at_rotor) = if self.elastic {
             let g = j.gearbox.torque(s[2], s[3], theta, w);
             (j.gearbox.loss_power(s[2], s[3], theta, w), g.rotor - g.output / j.ratio())
@@ -386,7 +395,7 @@ impl ScissorMachine {
             let (_, into, out) = self.rigid_solve(s, torque);
             ((into - out) * w, (into - out) / j.ratio())
         };
-        ([shaft, gear + drag, (torque - j.ripple.apply(torque, rotor)) * rotor_speed], at_rotor)
+        ([shaft, gear + drag, (torque - j.ripple.apply(torque, rotor)) * rotor_speed + stop], at_rotor)
     }
 
     fn energy_parts(&self, s: &[f64]) -> [f64; 3] {
@@ -394,7 +403,7 @@ impl ScissorMachine {
         let (mass, ..) = self.load(theta, w);
         let mut kinetic = 0.5 * mass * w * w;
         let potential = self.g * self.m_g() * self.height(theta)[0];
-        let mut elastic = 0.0;
+        let mut elastic = self.joint.stop_energy(theta);
         if self.elastic {
             kinetic += 0.5 * self.joint.rotor_inertia * s[3] * s[3];
             elastic += self.joint.gearbox.energy(s[2], s[0]);
@@ -551,7 +560,7 @@ impl Machine for ScissorMachine {
         self.brake_engaged = engaged;
     }
     /// The gear's efficiency switch near zero power at the step's start (`mech::Gearbox::fade_damping`) on the screw's
-    /// inertia M(theta) there.
+    /// inertia M(theta) there; and a stop met within the step (`RotaryJoint::stop_substeps`).
     fn substeps_wanted(&self, s: &[f64], torque: &[f64], dt: f64, substeps: u32) -> u32 {
         let h = dt / f64::from(substeps);
         let gear = &self.joint.gearbox;
@@ -561,10 +570,9 @@ impl Machine for ScissorMachine {
             self.rigid_solve(s, torque[0]).2
         };
         let damping = gear.fade_damping(output, s[1]);
-        if damping == 0.0 {
-            return 1;
-        }
-        sim_components::mech::fade_substeps(damping, h, self.load(s[0], s[1]).0)
+        let fade =
+            if damping == 0.0 { 1 } else { sim_components::mech::fade_substeps(damping, h, self.load(s[0], s[1]).0) };
+        fade.max(self.joint.stop_substeps(s[0], s[1], dt))
     }
     /// The gearboxes' hysteresis states move on to where the step ended (`Gearbox::commit`).
     fn after_step(&mut self, s: &mut [f64], _dt: f64) {

@@ -379,9 +379,11 @@ fn fft(re: &mut [f64], im: &mut [f64]) {
     let mut len = 2;
     while len <= n {
         let angle = -std::f64::consts::TAU / len as f64;
+        // The level's twiddle factors, once, not at every butterfly.
+        let twiddle: Vec<(f64, f64)> =
+            (0..len / 2).map(|k| ((angle * k as f64).cos(), (angle * k as f64).sin())).collect();
         for start in (0..n).step_by(len) {
-            for k in 0..len / 2 {
-                let (wr, wi) = ((angle * k as f64).cos(), (angle * k as f64).sin());
+            for (k, &(wr, wi)) in twiddle.iter().enumerate() {
                 let (a, b) = (start + k, start + k + len / 2);
                 let (tr, ti) = (re[b] * wr - im[b] * wi, re[b] * wi + im[b] * wr);
                 (re[b], im[b]) = (re[a] - tr, im[a] - ti);
@@ -401,6 +403,24 @@ pub fn winding_voltage(dc_voltage: f64) -> f64 {
 mod tests {
     use super::*;
     use crate::drive::FieldWeakening;
+
+    /// The transform is the sum it is defined by: X_k = sum x_j e^(-2 pi i j k / n), at 1e-12 of the largest term, for a
+    /// length of 64 (the twiddle factors are made once per level, not per butterfly).
+    #[test]
+    fn the_fft_is_the_discrete_fourier_transform() {
+        let n = 64;
+        let x: Vec<f64> = (0..n).map(|j| ((j * j) as f64 * 0.37).sin() + 0.1 * j as f64).collect();
+        let (mut re, mut im) = (x.clone(), vec![0.0; n]);
+        fft(&mut re, &mut im);
+        for k in 0..n {
+            let (mut sr, mut si) = (0.0, 0.0);
+            for (j, v) in x.iter().enumerate() {
+                let a = -std::f64::consts::TAU * (j * k) as f64 / n as f64;
+                (sr, si) = (sr + v * a.cos(), si + v * a.sin());
+            }
+            assert!((re[k] - sr).abs() < 1e-12 * 100.0 && (im[k] - si).abs() < 1e-12 * 100.0, "bin {k}");
+        }
+    }
 
     /// A drive without field weakening: kt = kE = 1 N m/A, R = 2 Ohm, 10 A at most, peak 10 N m, rated 4 N m at
     /// 100 rad/s, no-load 200 rad/s, on a DC link of 300 V.

@@ -529,6 +529,18 @@ pub const NODES: &[(&str, &str, &[Field])] = &[
                 "The screw's efficiency, with effects.gearbox_efficiency; above 0, at most 1. Default 1.",
             ),
             field("screw_inertia_kgm2", Kind::Number, false, "The screw's inertia about its axis, kg m^2. Default 0."),
+            field(
+                "stop_stiffness_n_m",
+                Kind::Number,
+                false,
+                "The end stops' spring at min_height_m and max_height_m, N/m of the platform's height, with effects.hard_stops. Default 0: no stops.",
+            ),
+            field(
+                "stop_damping_n_s_m",
+                Kind::Number,
+                false,
+                "The end stops' damper, N s/m of the platform's height, with effects.hard_stops. Default 0.",
+            ),
             POS,
         ],
     ),

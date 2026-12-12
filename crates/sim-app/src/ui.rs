@@ -547,9 +547,9 @@ pub fn top_bar(ui: &mut Ui, model: &Model, panels: PanelState, recording: bool, 
                 actions.push(Action::Record(false));
             }
         }
-        if let Some(name) = std::path::Path::new(&model.inputs.config_file).file_name() {
+        if let Some(name) = std::path::Path::new(&model.file).file_name() {
             ui.separator();
-            ui.label(RichText::new(name.to_string_lossy()).color(dim())).on_hover_text(&model.inputs.config_file);
+            ui.label(RichText::new(name.to_string_lossy()).color(dim())).on_hover_text(&model.file);
         }
         ui.separator();
 

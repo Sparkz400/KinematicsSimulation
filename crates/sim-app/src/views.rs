@@ -520,6 +520,31 @@ fn utilisation(ui: &mut Ui, model: &Model, run: &Run, names: &[String], actions:
     }
 }
 
+/// `make()` for these `values`, kept in the context's memory under `id` while the values (and `dt`) stay the same, so that
+/// a frame does not redo a transform of a whole run. The values are compared by a hash of them: a run replaced by another
+/// of the same size must not show the first's.
+fn cached<T: Clone + Send + Sync + 'static>(
+    ctx: &egui::Context,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    values: &[f64],
+    dt: f64,
+    make: impl FnOnce() -> T,
+) -> T {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (values.len(), dt.to_bits()).hash(&mut hasher);
+    values.iter().for_each(|v| v.to_bits().hash(&mut hasher));
+    let (id, key) = (egui::Id::new(id), hasher.finish());
+    if let Some((kept, value)) = ctx.data(|d| d.get_temp::<(u64, T)>(id))
+        && kept == key
+    {
+        return value;
+    }
+    let value = make();
+    ctx.data_mut(|d| d.insert_temp(id, (key, value.clone())));
+    value
+}
+
 /// The spectra of each motor's following error and torque over the run (`charts::spectrum`, amplitudes on a log
 /// scale) with the machine's resonances (`Run::modes`) as amber lines, and per motor the following error's spectrogram.
 fn spectrum(ui: &mut Ui, model: &Model, run: &Run, names: &[String], actions: &mut Vec<Action>) {
@@ -530,14 +555,16 @@ fn spectrum(ui: &mut Ui, model: &Model, run: &Run, names: &[String], actions: &m
         key_row(ui, &[(tr("charts-modes"), PLAN, true)]);
     }
     for (signal, key) in [("following_error", "quantity-following-error"), ("torque", "quantity-torque")] {
-        let lines: Vec<(String, Vec<[f64; 2]>)> = run
+        let lines: Vec<(String, std::sync::Arc<Vec<[f64; 2]>>)> = run
             .motors
             .iter()
             .enumerate()
             .filter_map(|(k, m)| {
                 let values = run.column(&format!("motor.{m}.{signal}"))?;
-                let s = charts::spectrum(values, dt);
-                let points = s.iter().skip(1).map(|[f, a]| [*f, a.max(1e-12).log10()]).collect();
+                let points = cached(ui.ctx(), ("views-fft-points", signal, k), values, dt, || {
+                    let s = charts::spectrum(values, dt);
+                    std::sync::Arc::new(s.iter().skip(1).map(|[f, a]| [*f, a.max(1e-12).log10()]).collect::<Vec<_>>())
+                });
                 Some((names.get(k).cloned().unwrap_or_default(), points))
             })
             .collect();
@@ -552,7 +579,7 @@ fn spectrum(ui: &mut Ui, model: &Model, run: &Run, names: &[String], actions: &m
             .y_axis_label(tr("charts-log-amplitude"))
             .show(ui, |plot| {
                 for (k, (name, points)) in lines.iter().enumerate() {
-                    plot.line(Line::new(name, points.clone()).color(PALETTE[k % PALETTE.len()]).width(1.4));
+                    plot.line(Line::new(name, points.to_vec()).color(PALETTE[k % PALETTE.len()]).width(1.4));
                 }
                 for hz in &run.modes {
                     plot.vline(VLine::new(tr("charts-modes"), *hz).color(PLAN).style(LineStyle::dashed_dense()));
@@ -563,7 +590,7 @@ fn spectrum(ui: &mut Ui, model: &Model, run: &Run, names: &[String], actions: &m
             model,
             &title,
             &tr("charts-frequency"),
-            || lines.iter().map(|(n, p)| (n.clone(), p.clone(), false)).collect(),
+            || lines.iter().map(|(n, p)| (n.clone(), p.to_vec(), false)).collect(),
             actions,
         );
     }
@@ -572,7 +599,9 @@ fn spectrum(ui: &mut Ui, model: &Model, run: &Run, names: &[String], actions: &m
     const ROWS: usize = 128;
     for (k, m) in run.motors.iter().enumerate() {
         let Some(values) = run.column(&format!("motor.{m}.following_error")) else { continue };
-        let g = charts::spectrogram(values, dt, 0.0, 256);
+        let g = cached(ui.ctx(), ("views-spectrogram-frames", k), values, dt, || {
+            std::sync::Arc::new(charts::spectrogram(values, dt, 0.0, 256))
+        });
         let frames = &g.frames[g.frames.len().saturating_sub(COLUMNS)..];
         let times = &g.times[g.times.len().saturating_sub(COLUMNS)..];
         if frames.len() < 2 {
@@ -834,7 +863,24 @@ pub fn band_plots(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
 
 #[cfg(test)]
 mod tests {
-    use super::value_at;
+    use super::{cached, value_at};
+
+    /// A transform kept for a run is not made again for the same samples, and is made again for other samples of the
+    /// same size (a run replaced by another).
+    #[test]
+    fn a_runs_spectrum_is_made_once_per_run() {
+        let ctx = bevy_egui::egui::Context::default();
+        let made = std::cell::Cell::new(0);
+        let get = |values: &[f64]| {
+            cached(&ctx, "spectrum", values, 1e-3, || {
+                made.set(made.get() + 1);
+                values.iter().sum::<f64>()
+            })
+        };
+        let (a, b) = ([1.0, 2.0, 3.0], [1.0, 2.0, 4.0]);
+        assert_eq!((get(&a), get(&a), made.get()), (6.0, 6.0, 1), "one transform for two frames");
+        assert_eq!((get(&b), made.get()), (7.0, 2), "other samples of the same size: made anew");
+    }
 
     /// A replay sampled at 0, 1 and 3 s with the values 0, 10 and 30 (a line of slope 10): read at 0.5 s it is 5, at 2 s
     /// (between the second and third sample) 20, and past its ends it holds its end values.
