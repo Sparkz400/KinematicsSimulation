@@ -4899,3 +4899,25 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
   `Model::latest`, one `belt_ids` for the three collections: no new tests, existing ones pass.
 - S29, `mode_shape` per 8 ms tick: not confirmed. Measured over all registered machines at their default configs: at most
   0.0127 ms (t-gantry), below the 0.1 ms bar; code unchanged.
+
+## Audit round 2 (2026-12-12), fix round after the review, group X (faults)
+
+- X1, the supersede rule too wide: changed design, fixed. A fault entry carries `injected` (true where `Sim::inject` wrote it:
+  OPC UA, FMU, Python's `Sim.inject_fault`); only an injected fault replaces the earlier injected one of its part and kind from its
+  start. Config list entries, `--fault` and the `[maintenance]` slider layer again as on main (two friction faults multiply). The
+  mark is a key of the entry, so it survives a saved config and the FMU state's fault text. Tests
+  `faults_of_one_part_and_kind_in_a_config_layer_whatever_their_order` (by hand: 2.8 on the slider, 1.8 / 5.04 for the list,
+  6.6 / 2.2 for the bursts; failed without the fix), `a_later_injected_fault_of_the_same_part_and_kind_supersedes_the_earlier_from_its_start`,
+  `a_saved_fmu_state_carries_the_faults_injected_before_it` (a 0 injected after a restored state clears it; fails without the
+  mark), `a_fault_injected_again_replaces_the_earlier_one_of_its_part_and_kind` unchanged and passing. The MCP `inject_fault` adds
+  to the session's config list, not through `Sim::inject`: its faults layer.
+- X2, a closed OPC UA session's timing stayed published: fixed. `ClientTiming` holds each session weakly, drops the ones the
+  server dropped (closed or expired) and publishes the busiest open session. `a_closed_session_is_no_longer_timed` (failed
+  without the fix: 29 published, A's).
+- X3, the FMU's START_S on the internal clock: fixed, the start time of the experiment is taken off (FMI 2 and 3 share the step).
+  `a_fault_start_is_on_the_importers_clock` (failed without the fix).
+- X4, the OPC UA repeat skip untested: `Link::injections` counts the texts given to `Sim::inject`;
+  `a_fault_written_again_is_one_fault_a_zero_clears_it_and_a_refusal_is_its_own_kind` asserts 1 after five equal writes (failed
+  with the skip removed).
+- X5, doc nits: sentence breaks in the guides' OPC UA and FMU rows and the `opcua-fault` / `fmi-fault` texts, the FMU rows and
+  sim-fmi doc comments say `PART:KIND[:SEVERITY[:START_S]]`; the state-format refusal test covers formats 6 and 7.

@@ -637,12 +637,19 @@ impl Instance {
             self.note(EVENTS, fmi2OK, &self.tr.tr_arg("fmi-log-command", &format!("{now:?}: {what}")));
         }
         self.latched = on;
-        // A new text in `command.fault` (`PART:KIND[:SEVERITY]`, as `sim-cli --fault`) injects that fault from now on.
+        // A new text in `command.fault` (`PART:KIND[:SEVERITY[:START_S]]`, as `sim-cli --fault`) injects that fault, from now on
+        // or from START_S of the importer's clock (the simulation's starts at 0 where the experiment starts).
         let spec = self.text_value(self.find(&Kind::Fault));
         if !spec.is_empty() && spec != self.fault_applied {
             self.fault_applied = spec.clone();
+            let own = match sim_components::inject::Spec::parse(&spec) {
+                Some(s) if s.start_s.is_some() => {
+                    format!("{}:{}:{:?}:{:?}", s.part, s.kind, s.severity, s.start_s.unwrap_or(0.0) - self.start_time)
+                }
+                _ => spec.clone(),
+            };
             if let (Some(sim), Some(cfg)) = (self.sim.as_mut(), self.cfg.as_mut())
-                && let Err(e) = sim.inject(self.model.entry, cfg, &spec)
+                && let Err(e) = sim.inject(self.model.entry, cfg, &own)
             {
                 warnings.push(
                     self.tr.tr_arg("fmi-error-fault", &format!("{spec}: {}", self.tr.tr_arg(e.key(), e.detail()))),
@@ -1544,7 +1551,7 @@ mod tests {
     /// format or version, not as damaged; a whole state of this version reads back, and one byte more is damage.
     #[test]
     fn a_state_of_another_format_or_version_is_refused_by_name() {
-        for format in [2, 3, 4, 5] {
+        for format in [2, 3, 4, 5, 6, 7] {
             let old = [format!("sim-fmi state {format}\0").as_bytes(), &[0; 40]].concat();
             let named = Some(("fmi-error-fmu-state-version", format!("sim-fmi state {format}")));
             assert_eq!(FmuState::from_bytes(&old).err(), named);

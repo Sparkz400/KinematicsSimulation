@@ -15,7 +15,7 @@
 //! | `command.enable`                              | Boolean | write  | true switches the drives on again         |
 //! | `command.stop_category`                       | Int32   | write  | 0, 1 or 2 stops the machine in that stop category (`Command::Halt`) |
 //! | `command.path`                                | String  | write  | a path, in the text of a path file        |
-//! | `command.fault`                               | String  | write  | `PART:KIND[:SEVERITY[:START_S]]`: a fault, injected from now on (`sim-cli faults` lists them); the same text again is not a second fault, and a later fault of a part and kind replaces the earlier one (severity 0 clears it); a refusal shows in `status.refused` |
+//! | `command.fault`                               | String  | write  | `PART:KIND[:SEVERITY[:START_S]]`: a fault, injected from now on (`sim-cli faults` lists them); the same text again is not a second fault, and a later injected fault of a part and kind replaces the earlier injected one (severity 0 clears it), the config's own faults stay; a refusal shows in `status.refused` |
 //! | `command.path_time_optimal`                   | Boolean | write  | plan the path as fast as the motors allow |
 //! | `command.run_path`                            | Boolean | write  | true plans `command.path` and runs it     |
 //! | `status.busy`                                 | Boolean | read   | a move, path or the cycle is under way    |
@@ -102,8 +102,9 @@ use sim_components::cam::Cam;
 use sim_components::{Command, Sim};
 use sim_core::{Config, MachineEntry, Translations};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 
@@ -233,29 +234,33 @@ impl Intervals {
 /// other attributes than the value (browsing) and subscriptions do not count.
 #[derive(Debug, Clone, Default)]
 pub struct ClientTiming {
-    /// The intervals of the session with the most reads, and of the one with the most writes: each client's own cycle, not the
-    /// requests of two clients mixed into one series.
+    /// The intervals of the open session with the most reads, and of the one with the most writes: each client's own cycle, not
+    /// the requests of two clients mixed into one series, nor those of a client that has gone.
     pub reads: Intervals,
     pub writes: Intervals,
-    /// Per session id: its reads and its writes.
-    sessions: std::collections::HashMap<u32, (Intervals, Intervals)>,
+    /// Per session id: the session (gone once the server dropped it, closed or expired), its reads and its writes.
+    sessions: std::collections::HashMap<u32, (Open, Intervals, Intervals)>,
 }
 
-impl ClientTiming {
-    fn read(&mut self, session: u32, at: Instant) {
-        let mine = &mut self.sessions.entry(session).or_default().0;
-        mine.record(at);
-        if mine.count > self.reads.count {
-            self.reads = mine.clone();
-        }
-    }
+/// A session as the server holds it, not kept alive by being timed.
+type Open = Weak<dyn std::any::Any + Send + Sync>;
 
-    fn write(&mut self, session: u32, at: Instant) {
-        let mine = &mut self.sessions.entry(session).or_default().1;
-        mine.record(at);
-        if mine.count > self.writes.count {
-            self.writes = mine.clone();
+impl ClientTiming {
+    fn record(&mut self, context: &RequestContext, at: Instant, write: bool) {
+        self.sessions.retain(|_, (open, ..)| open.strong_count() > 0);
+        let session = Arc::downgrade(&context.session);
+        let open: Open = session;
+        let mine =
+            self.sessions.entry(context.session_id).or_insert_with(|| (open, Default::default(), Default::default()));
+        if write {
+            mine.2.record(at)
+        } else {
+            mine.1.record(at)
         }
+        let busiest = |of: fn(&(Open, Intervals, Intervals)) -> &Intervals| {
+            self.sessions.values().map(of).max_by_key(|i| i.count).cloned().unwrap_or_default()
+        };
+        (self.reads, self.writes) = (busiest(|s| &s.1), busiest(|s| &s.2));
     }
 }
 
@@ -290,7 +295,7 @@ impl InMemoryNodeManagerImpl for Timed {
         let arrived = Instant::now();
         let values = self.simple.read_values(context, address_space, nodes, max_age, timestamps_to_return).await;
         // Counted once answered: a read of the measurement is not in its own answer.
-        locked(&self.clients).read(context.session_id, arrived);
+        locked(&self.clients).record(context, arrived, false);
         values
     }
 
@@ -301,7 +306,7 @@ impl InMemoryNodeManagerImpl for Timed {
         nodes_to_write: &mut [&mut WriteNode],
     ) -> Result<(), StatusCode> {
         // Before the write is carried out: `command.reset_pacing` clears what it is counted in.
-        locked(&self.clients).write(context.session_id, Instant::now());
+        locked(&self.clients).record(context, Instant::now(), true);
         self.simple.write(context, address_space, nodes_to_write).await
     }
 
@@ -456,6 +461,8 @@ pub struct Link {
     pub namespace: u16,
     pub pacing: Arc<Mutex<Pacing>>,
     pub clients: Arc<Mutex<ClientTiming>>,
+    /// How many `command.fault` texts the simulation was given to inject (`Sim::inject`, taken or refused): a repeat is not one.
+    pub injections: Arc<AtomicUsize>,
     inputs: Sender<Input>,
 }
 
@@ -788,6 +795,7 @@ pub async fn serve_secured(
     }
 
     let pacing = Arc::new(Mutex::new(Pacing { cycle_s: cycle.as_secs_f64(), ..Default::default() }));
+    let injections = Arc::new(AtomicUsize::new(0));
     tokio::spawn(server.run_with(listener));
     tokio::spawn(simulate(SimLoop {
         sim,
@@ -803,8 +811,9 @@ pub async fn serve_secured(
         cycle,
         pacing: pacing.clone(),
         clients: clients.clone(),
+        injections: injections.clone(),
     }));
-    Ok(Link { handle, namespace, pacing, clients, inputs })
+    Ok(Link { handle, namespace, pacing, clients, injections, inputs })
 }
 
 struct SimLoop {
@@ -823,6 +832,7 @@ struct SimLoop {
     cycle: Duration,
     pacing: Arc<Mutex<Pacing>>,
     clients: Arc<Mutex<ClientTiming>>,
+    injections: Arc<AtomicUsize>,
 }
 
 impl SimLoop {
@@ -949,6 +959,7 @@ async fn simulate(mut s: SimLoop) {
                 Input::Fault(spec) if spec.is_empty() || spec == last_fault => {}
                 Input::Fault(spec) => {
                     // Refused (not a fault of this machine, an effect off, a value missing): shown in `status.refused`, nothing changed.
+                    s.injections.fetch_add(1, Ordering::Relaxed);
                     match s.sim.inject(s.entry, &mut s.cfg, &spec) {
                         Ok(()) if refused.is_some_and(|(k, _)| k == Refusal::Fault) => refused = None,
                         Ok(()) => {}

@@ -20,7 +20,7 @@
 //! | `command.setpoint.<axis>`   | Real    | input       | position setpoint, interpolated as from a PLC         |
 //! | `command.enable`            | Boolean | input       | false switches the drives off (brakes on)             |
 //! | `command.stop_category`     | String  | input       | how false stops them: "0" (off), "1" or "2"           |
-//! | `command.fault`             | String  | input       | a fault to inject from now on: `PART:KIND[:SEVERITY]` |
+//! | `command.fault`             | String  | input       | a fault to inject: `PART:KIND[:SEVERITY[:START_S]]`, START_S on the importer's clock |
 //! | `command.cycle`             | Boolean | input       | true starts the configured cycle, false stops it      |
 //! | `command.target.<axis>`     | Real    | input       | the target of a move                                  |
 //! | `command.move`              | Boolean | input       | turning true moves to the targets                     |
@@ -108,7 +108,8 @@ pub enum Kind {
     /// The stop category ("0", "1" or "2", `sim_components::StopCategory`) by which `Enable` turning false stops the
     /// drives; "0" switches them off at once, as before.
     StopCategory,
-    /// A fault to inject from now on, `PART:KIND[:SEVERITY]`; a new text is a new fault (`Sim::inject`).
+    /// A fault to inject, `PART:KIND[:SEVERITY[:START_S]]` (from now on where START_S, of the importer's clock, is left out); a
+    /// new text is a new fault (`Sim::inject`).
     Fault,
 }
 

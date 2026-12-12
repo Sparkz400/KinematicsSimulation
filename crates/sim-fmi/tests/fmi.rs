@@ -985,6 +985,31 @@ fn a_fault_text_input_injects_the_fault_as_a_plain_simulation_does() {
     unsafe { fmi2FreeInstance(c) };
 }
 
+/// The fourth word of `command.fault`, the start, is on the importer's clock: with the experiment starting at 100 s, a fault set to
+/// start at 100.02 s has not begun at 100.01 s and has at 100.03 s (on the simulation's own clock 100.02 s would never come).
+#[test]
+fn a_fault_start_is_on_the_importers_clock() {
+    let entry = MACHINES[0];
+    let (model, resources) = unpack(entry, "fault-start");
+    let cfg = load_config(entry, &model.config_text).unwrap();
+    let table = sim_components::inject::fault_table(entry, &cfg).unwrap();
+    let taken = table.iter().find(|r| r.refused.is_none()).unwrap();
+    let c = instantiate(&model.guid, &resources, fmi2CoSimulation);
+    unsafe {
+        assert_eq!(fmi2SetupExperiment(c, 0, 0.0, 100.0, 0, 0.0), fmi2OK);
+        assert_eq!(fmi2EnterInitializationMode(c), fmi2OK);
+        assert_eq!(fmi2ExitInitializationMode(c), fmi2OK);
+    }
+    let active = model.variables.iter().position(|v| v.name == "fault.active_count").unwrap() as u32;
+    set_text(c, vr(&model, &Kind::Fault), &format!("{}:{}:1:100.02", taken.part, taken.kind));
+    let size = 160.0 * 6.25e-5;
+    for (k, want) in [(0, 0.0), (1, 0.0), (2, 1.0)] {
+        assert_eq!(unsafe { fmi2DoStep(c, 100.0 + k as f64 * size, size, 1) }, fmi2OK, "step {k}");
+        assert_eq!(get_reals(c, &[active]), [want], "at {} s", 100.0 + (k + 1) as f64 * size);
+    }
+    unsafe { fmi2FreeInstance(c) };
+}
+
 /// A state taken after `command.fault` injected a fault carries the fault: set on a second instance that never saw it (also serialized
 /// and read back), the run goes on as the first one did, bit for bit, with the fault in force; without it in the state the second
 /// instance would be healthy and differ.
@@ -1032,6 +1057,12 @@ fn a_saved_fmu_state_carries_the_faults_injected_before_it() {
         assert_eq!(fmi2SetFMUstate(other, restored), fmi2OK);
     }
     assert_eq!((3..8).map(|k| step(other, k)).collect::<Vec<_>>(), after);
+    // The restored fault is still an injected one: severity 0 injected after it clears it.
+    let active = model.variables.iter().position(|v| v.name == "fault.active_count").unwrap() as u32;
+    assert_eq!(get_reals(other, &[active]), [1.0]);
+    set_text(other, fault, &format!("{}:{}:0", row.part, row.kind));
+    step(other, 8);
+    assert_eq!(get_reals(other, &[active]), [0.0], "the restored fault was not taken as injected");
     unsafe {
         fmi2FreeFMUstate(c, &mut state);
         fmi2FreeFMUstate(other, &mut restored);

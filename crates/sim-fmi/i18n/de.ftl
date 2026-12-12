@@ -41,5 +41,5 @@ fmi-velocity = Drehzahlsollwert in Drehzahlregelung, am Motor
 fmi-error-drive-mode = Keine solche Betriebsart (position, velocity, torque): { $arg }
 fmi-stop-category = Stoppkategorie: wie command.enable auf false die Antriebe anhält, "0" sofort momentfrei, "1" an der Schnellhalterampe, dann aus, "2" die Bahn abbremsen und mit Moment halten
 fmi-error-stop-category = Unbekannte Stoppkategorie (0, 1 oder 2): { $arg }
-fmi-fault = Ab jetzt einzuspeisender Fehler als TEIL:ART oder TEIL:ART:SCHWERE (Teile und Arten wie in sim-cli faults); ein neuer Text ist ein neuer Fehler Ein späterer Fehler desselben Teils und derselben Art ersetzt den früheren (Schwere 0 hebt ihn auf); ein viertes Wort :START_S legt den Beginn in s fest.
+fmi-fault = Ab jetzt einzuspeisender Fehler als TEIL:ART[:SCHWERE[:START_S]] (Teile und Arten wie in sim-cli faults); ein neuer Text ist ein neuer Fehler. Ein später eingespeister Fehler desselben Teils und derselben Art ersetzt den früher eingespeisten (Schwere 0 hebt ihn auf); die eigenen Fehler der Konfiguration bleiben. START_S ist der Beginn in s auf der Uhr des Importeurs.
 fmi-error-fault = Ein Fehler, den die Maschine nicht annehmen kann, nichts geändert: { $arg }
