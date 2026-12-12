@@ -338,7 +338,9 @@ fn poses(
     let run =
         PathRun { file: path_file.unwrap_or("path").into(), program: text.into(), time_optimal, orientation_speed };
     sim.plan_run(&run).map(Some).map_err(|e| match e {
-        PathRunError::Read(e) => format!("path: line {}: {}: {}", e.line, tr.tr(e.key), e.detail),
+        // Line 0: the error is of the whole path file, not of one line.
+        PathRunError::Read(e) if e.line == 0 => format!("path: {}", tr.tr_arg(e.key, &e.detail)),
+        PathRunError::Read(e) => format!("path: line {}: {}", e.line, tr.tr_arg(e.key, &e.detail)),
         PathRunError::Plan(e) => tr.tr(e.key).to_string(),
     })
 }

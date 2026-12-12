@@ -122,6 +122,18 @@ def test_run_motion_arguments():
         ks.run(cfg, cycle=True, move_to=[0.1, 0.1])
     with pytest.raises(ValueError):
         ks.run(cfg, path="this is not a path")
+    # A path file's error is said as the CLI says it: the translated message with the word in it, the line where the
+    # error has one (a path file's has none).
+    with pytest.raises(ValueError) as refused:
+        ks.run(cfg, path="line,0.1,0.2\nbogus 1 2\n")
+    assert str(refused.value) == (
+        "path: This word or line of the program is not read (see docs/user-guide.md for what is): bogus 1 2"
+    )
+    with pytest.raises(ValueError) as refused:
+        ks.run(cfg, path="G1 Q5\n", path_file="p.nc")
+    assert str(refused.value) == (
+        "path: line 1: This word or line of the program is not read (see docs/user-guide.md for what is): Q5"
+    )
     data = ks.run(cfg, disable_at=0.1, time=0.2)
     assert len(data["time"]) > 1
     # Refusals are ValueError, as the CLI refuses them.

@@ -1642,23 +1642,41 @@ fn a_json_machine_file_is_remembered_between_starts() {
     assert!(!again.dirty());
 }
 
-/// A settings file the app could not read (a typo) is the user's: it is not overwritten with defaults a moment after
-/// the start; and a remembered config file that is only missing is not forgotten by the next save.
+/// A settings file the app could not read (a typo) or of another version is the user's: it is not overwritten with
+/// defaults a moment after the start (as `main` wires it); and a remembered config file that is only missing is not
+/// forgotten by the next save, until another machine is picked.
 #[test]
 fn an_unreadable_settings_file_is_left_alone_and_a_missing_config_file_stays_remembered() {
     let dir = std::env::temp_dir().join(format!("window-settings-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let typo = dir.join("typo.toml");
-    std::fs::write(&typo, "version = 1\nlanguage = \"de\n").unwrap();
-    let mut d = Driver::new();
-    d.app.insert_resource(SettingsFile { path: typo.clone(), keep: true, missing: None });
-    d.frames(30);
-    assert_eq!(std::fs::read_to_string(&typo).unwrap(), "version = 1\nlanguage = \"de\n");
+    for (name, text) in
+        [("typo.toml", "version = 1\nlanguage = \"de\n"), ("other.toml", "version = 99\nlang = \"de\"\n")]
+    {
+        let path = dir.join(name);
+        std::fs::write(&path, text).unwrap();
+        let (stored, note) = settings::load(&path);
+        let mut d = Driver::new();
+        d.app.insert_resource(settings_file_of(path.clone(), &stored, note.as_ref()));
+        d.frames(30);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{name}");
+    }
     let readable = dir.join("ok.toml");
-    d.app.insert_resource(SettingsFile { path: readable.clone(), keep: false, missing: Some("//share/m.toml".into()) });
+    let gone = Settings { config_file: Some("//share/m.toml".into()), ..Settings::default() };
+    let mut d = Driver::new();
+    d.app.insert_resource(settings_file_of(readable.clone(), &gone, None));
     d.frames(30);
     let saved = settings::load(&readable).0;
     assert_eq!(saved.config_file.as_deref(), Some("//share/m.toml"));
+    // Another machine picked: it is what the next start shows, the missing file is forgotten, also when the default
+    // machine is picked again.
+    let other = MACHINES[MACHINES.len() - 1];
+    d.state_mut().model.set_machine(other);
+    d.frames(30);
+    let saved = settings::load(&readable).0;
+    assert_eq!((saved.config_file.as_deref(), saved.machine.as_deref()), (None, Some(other.id)));
+    d.state_mut().model.set_machine(MACHINES[0]);
+    d.frames(30);
+    assert_eq!(settings::load(&readable).0.config_file.as_deref(), None);
 }
 
 /// `--set` at the start keeps the file the config was opened from (`--machine-file`, or the one of the last start), so
