@@ -627,3 +627,57 @@ async fn an_unreadable_user_certificate_stops_the_start() {
     let Err(sim_opcua::LinkError(key, detail)) = started else { panic!("started") };
     assert_eq!((key, detail.as_str()), ("opcua-error-user-cert", "no-such-user.der"));
 }
+
+/// Two clients, each writing every 10 ms, the second 5 ms after the first: the server's intervals are those of one client's
+/// requests (about 10 ms), not of the two mixed (5 ms, a "PLC cycle" no PLC has).
+#[tokio::test(flavor = "multi_thread")]
+async fn two_clients_are_timed_each_on_its_own_requests() {
+    let pki = scratch("two-clients");
+    let (link, url) = start(&pki, Security::default()).await;
+    let ns = link.namespace;
+    let none = (SecurityPolicy::None, MessageSecurityMode::None);
+    let a = connect(&url, &pki.join("a"), none.0, none.1, IdentityToken::Anonymous).await.unwrap();
+    let b = connect(&url, &pki.join("b"), none.0, none.1, IdentityToken::Anonymous).await.unwrap();
+    assert!(write(&a, ns, "command.reset_pacing", true.into()).await);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let mut at = Instant::now();
+    for _ in 0..30 {
+        spin_until(at);
+        assert!(write(&a, ns, "command.path_time_optimal", false.into()).await);
+        spin_until(at + Duration::from_millis(5));
+        assert!(write(&b, ns, "command.path_time_optimal", false.into()).await);
+        at += Duration::from_millis(10);
+    }
+    let writes = link.clients.lock().unwrap().writes.clone();
+    assert_eq!(writes.count, 29, "the busiest client's 30 writes");
+    assert!(writes.mean_s() > 0.007, "{} s: the two clients' requests were timed as one series", writes.mean_s());
+}
+
+/// A server on the IPv6 loopback: its endpoints carry the address in brackets (`opc.tcp://[::1]:port/`), so that a client that
+/// connects there finds the endpoint it asks for. Skipped on a machine without an IPv6 loopback.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_on_an_ipv6_address_has_an_endpoint_a_client_can_use() {
+    let Ok(listener) = tokio::net::TcpListener::bind("[::1]:0").await else {
+        eprintln!("skipped: this machine has no IPv6 loopback");
+        return;
+    };
+    let url = format!("opc.tcp://{}/", listener.local_addr().unwrap());
+    assert!(url.contains("[::1]"), "{url}");
+    let pki = scratch("ipv6");
+    let entry = MACHINES[0];
+    let link = serve_secured(
+        entry,
+        &entry.config(),
+        &translations("en", entry),
+        listener,
+        &pki,
+        Duration::from_millis(10),
+        &Security::default(),
+    )
+    .await
+    .unwrap();
+    let none = (SecurityPolicy::None, MessageSecurityMode::None);
+    let session = connect(&url, &pki.join("client"), none.0, none.1, IdentityToken::Anonymous).await;
+    let session = session.expect("no endpoint matched the IPv6 address");
+    assert!(matches!(read(&session, link.namespace, "status.busy").await, Variant::Boolean(_)));
+}
