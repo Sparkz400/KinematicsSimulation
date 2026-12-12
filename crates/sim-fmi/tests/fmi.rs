@@ -941,3 +941,44 @@ fn a_non_finite_torque_or_speed_input_gives_a_warning() {
     }
     unsafe { fmi2FreeInstance(c) };
 }
+
+/// `command.fault` as `PART:KIND:SEVERITY` injects a fault at the next communication point: the signals are those of a plain
+/// simulation that is given the same fault (`Sim::inject`) at that point, bit for bit; the same text again injects nothing more;
+/// a fault the machine cannot take is a warning and nothing changes.
+#[test]
+fn a_fault_text_input_injects_the_fault_as_a_plain_simulation_does() {
+    let entry = MACHINES[0];
+    let (model, resources) = unpack(entry, "fault-input");
+    let mut cfg = load_config(entry, &model.config_text).unwrap();
+    let table = sim_components::inject::fault_table(entry, &cfg).unwrap();
+    let taken = table.iter().find(|r| r.refused.is_none()).unwrap();
+    let refused = table.iter().find(|r| r.refused.is_some()).unwrap();
+    let spec = format!("{}:{}:0.5", taken.part, taken.kind);
+    let (c, fault) = (instantiate(&model.guid, &resources, fmi2CoSimulation), vr(&model, &Kind::Fault));
+    start(c);
+    let mut sim = Sim::new(entry, &cfg).unwrap();
+    let signals = signal_refs(&model);
+    let size = 16.0 * sim.dt;
+    let mut expected = Vec::new();
+    for k in 0..6 {
+        if k == 2 {
+            set_text(c, fault, &spec);
+            sim.inject(entry, &mut cfg, &spec).unwrap();
+        }
+        if k == 4 {
+            // The same text is not a second fault; another one the machine refuses is a warning.
+            set_text(c, fault, &spec);
+        }
+        let status = unsafe { fmi2DoStep(c, k as f64 * size, size, 1) };
+        assert_eq!(status, fmi2OK, "step {k}");
+        for _ in 0..16 {
+            sim.step();
+        }
+        sim.sample(&mut expected);
+        assert_eq!(get_reals(c, &signals), expected, "step {k}");
+    }
+    assert_eq!(sim.fault_report().len(), 1);
+    set_text(c, fault, &format!("{}:{}", refused.part, refused.kind));
+    assert_eq!(unsafe { fmi2DoStep(c, 6.0 * size, size, 1) }, fmi2Warning);
+    unsafe { fmi2FreeInstance(c) };
+}

@@ -621,6 +621,33 @@ impl Sim {
         })
     }
 
+    /// Injects a fault into the running simulation from now on: `spec` is `PART:KIND[:SEVERITY]` as `--fault` takes it (severity 1
+    /// where left out), added to the faults `cfg` has with its start at the time now, and the config applied (`reconfigure`). `cfg` is
+    /// the config the simulation runs on and keeps the fault; a fault the machine refuses leaves both as they were.
+    pub fn inject(&mut self, entry: &MachineEntry, cfg: &mut Config, spec: &str) -> Result<(), ConfigError> {
+        let bad = || ConfigError::Invalid(format!("fault {spec}: PART:KIND[:SEVERITY]"));
+        let words: Vec<&str> = spec.split(':').collect();
+        let severity = match words.get(2) {
+            None => 1.0,
+            Some(s) => s.parse::<f64>().ok().filter(|v| v.is_finite()).ok_or_else(bad)?,
+        };
+        if !(2..=3).contains(&words.len()) || words[0].is_empty() || words[1].is_empty() {
+            return Err(bad());
+        }
+        let mut faults = cfg.array("fault").cloned().unwrap_or_default();
+        let mut one = toml::Table::new();
+        one.insert("part".into(), words[0].into());
+        one.insert("kind".into(), words[1].into());
+        one.insert("severity".into(), severity.into());
+        one.insert("start_s".into(), self.time().into());
+        faults.push(toml::Value::Table(one));
+        let mut next = cfg.clone();
+        crate::set_config_text(entry, &mut next, &format!("fault = {}", toml::Value::Array(faults)))?;
+        self.reconfigure(entry, &next)?;
+        *cfg = next;
+        Ok(())
+    }
+
     /// Applies a changed config to the running simulation: parameters and effect switches take
     /// effect from the next step, without a restart.
     pub fn reconfigure(&mut self, entry: &MachineEntry, cfg: &Config) -> Result<(), ConfigError> {

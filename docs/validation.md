@@ -52,6 +52,7 @@ Test files, abbreviated in the tables:
 - [Hand calculations: toggle press](#hand-calculations-toggle-press)
 - [Hand calculations: winder with dancer](#hand-calculations-winder-with-dancer)
 - [Hand calculations: overhead crane](#hand-calculations-overhead-crane)
+- [Hand calculations: fault injection](#hand-calculations-fault-injection)
 - [Friction feedforward in the shipped configs](#friction-feedforward-in-the-shipped-configs)
 - [Vendor formulas and vendor documents](#vendor-formulas-and-vendor-documents)
 - [Self-consistency](#self-consistency)
@@ -785,6 +786,28 @@ hoist 40:1 on an 80 mm drum (500 rad/m).
 | Input shaping against the sway | A travel on 2 m of rope: the ZVD leaves under a tenth of the unshaped sway (0.072 m unshaped, 3e-5 m shaped). Hoisting from 4 to 2 m while travelling 7 m: following the rope's length 0.012 m, under a third of a ZVD set for either end's length (0.047, 0.041 m), under a tenth of unshaped (0.43 m) | as stated | `the_shaper_cancels_the_sway_and_following_the_rope_length_beats_a_fixed_period` |
 | The default cycle | Shaped, every verdict passes, the rope within 7 % of the load's weight and never slack; unshaped, `residual-sway` fails | as stated | `the_default_cycle_passes_with_the_shaper_and_leaves_the_load_swinging_without` |
 
+## Hand calculations: fault injection
+
+The faults of `[[fault]]` ([model reference](model-reference.md#fault-injection)): tests in `sim-machines/tests/faults*.rs` (single axis unless said), the leak in `sim_components::pneumatic`. Each test is seen to fail with its change taken out (CONTRIBUTING rule 2). What the shipped laws say is an estimate (see [what is not validated](#what-is-not-validated)); these tests check that a law is applied as written.
+
+| What is compared | Against | Tolerance | Test |
+| --- | --- | --- | --- |
+| Guide friction at severity 0.5 with the law 5 | 1 + 0.5 (5 − 1) = 3 times the Coulomb, stiction and viscous friction; with a ramp of 0.1 s from 0.01 s, 2 times at 0.06 s | in the test | `a_guide_friction_fault_scales_the_friction_by_the_law`, `the_severity_follows_the_start_and_the_ramp` |
+| A fault at severity 0, with the controller's own planning model | the healthy run, bit for bit | 0 (matrix of every machine and machine file: 1e-9 relative) | `a_fault_at_severity_zero_leaves_the_run_bit_for_bit_as_it_was`, `faults_matrix.rs` |
+| A motor that lost 0.2 of its flux, holding a vertical axis | the same torque at 1 / 0.8 = 1.25 times the current | in the test | `a_motor_that_lost_flux_holds_the_same_torque_at_more_current` |
+| An encoder 0.2 rad off | the carriage rests 0.2 · 0.02 / 5 = 0.8 mm short | 2 % | `an_encoder_with_an_offset_leaves_the_carriage_short_by_the_offset_over_the_ratio` |
+| A payload of 0.5 more than believed | torque 7 / 6 of the healthy one | in the test | `a_payload_heavier_than_believed_takes_that_much_more_torque_to_hold` |
+| A dropped payload of 2 kg at 0.1 m | the weight is 4 kg not 6, and 2 · 9.81 · 0.1 = 1.96 J is the budget's row `fault` | in the test | `a_dropped_payload_makes_the_drive_hold_less_and_the_energy_goes_to_the_fault_row` |
+| A mains at 0.7, capacitors at 0.6 | free speed 0.7 of the healthy one; the link peak 229.7 V from E = C (U² − 155.13²) / 2 | in the test | `a_sagging_mains_lowers_the_speed_the_voltage_reaches_in_proportion`, `aged_capacitors_reach_the_chopper_and_the_braking_resistor_burns_the_rest` |
+| A brake worn to 0.05 of its torque | the slide of the config with that brake torque, to 1e-3 | 1e-3 | `a_worn_brake_holds_by_the_torque_the_law_leaves_it` |
+| A belt of 0.7 of its pretension at severity 0.5 | 210 N of 300 N; a belt torn mid-move: the section's T² L / (2 EA) at the tear is the row `fault` (0.171 to 0.213 J) | in the test; budget 0.2 % of the supply | `a_belt_that_lost_pretension_is_tense_by_what_is_left_of_it`, `a_belt_torn_mid_move_drops_the_z_axis_and_its_energy_is_booked` |
+| Worn teeth on the upright axis | they let go at W = c P / (1 + c L2 / (L1 + L2)): 25.889 kg worn, 9.786 kg sheared; 2 % under nothing jumps, 2 % over one pitch | 2 % | `worn_teeth_jump_at_the_pull_the_law_leaves_them` |
+| Every wear rule, severity 1, on every machine and machine file it applies to | the machine of the config with the values scaled by hand | 0 (bit for bit); and not the healthy one somewhere | `every_wear_rule_makes_the_plant_of_the_config_with_its_values_scaled` |
+| Fouled cooling at 0.5, law 1.5 | thermal resistance 1.25 times (1.5 → 1.875 K/W), the time constant with it; the first step's rise (1 − exp(−dt/τ)) R P | in the test | `fouled_cooling_raises_the_thermal_resistance_and_slows_the_warming_by_the_same_factor` |
+| A leak between two chambers | the laminar rate and the enthalpy of what passes (without the enthalpy term the test fails); the chambers equalise keeping air and energy | 1e-6 | `a_leak_passes_air_between_the_chambers_by_the_hand_calculated_rate_and_loses_no_energy`, `a_leak_equalises_the_chambers_and_keeps_their_air_and_energy` |
+| The service life as an age | severity = (hours / life)^shape: 10 000 h of 20 000 h is 0.5, with the shape 2 it is 0.25 | in the test | `the_slider_takes_operating_hours_for_a_level` |
+| A fault into a running simulation, through OPC UA, an FMU, Python or MCP | the same signals as a plain `Sim::inject` at that time; a refused one changes nothing | bit for bit | `a_fault_injected_into_a_running_simulation_begins_now_and_a_refused_one_changes_nothing`, plc `a_fault_written_by_the_plc_is_injected_and_a_refused_one_is_shown`, fmi `a_fault_text_input_injects_the_fault_as_a_plain_simulation_does` |
+
 ## Friction feedforward in the shipped configs
 
 `sim-cli analyze` of every shipped config with `effects.friction_feedforward = false` and with it on and `drive.friction_feedforward_model = "machine"` (15 November 2026, re-run 17 November after the stage of modelled effects, and on 21 November 2026 after the screw and rack damping, the screw stiffness that follows the nut, the T-gantry's belt runs' weight and the XYZ portal's Z belt loop, and on 26 November 2026 after the stops cut finer, the retuned gains and the margins measured without the encoders' rounding (the linear motor axis, the six-axis arm with its tool-space config and the palletiser again on 28 November, after the retuned gains and the gear cuts without mesh friction): `sim-cli analyze ID [--config FILE | --machine-file FILE] --set effects.friction_feedforward=false`, and `=true --set 'drive.friction_feedforward_model="machine"'`): the following error while moving (`tracking_error_peak`, the tool's distance from the setpoint; `_angle_` for the axes in rad) and the settling at pick and place (`dwell_error_peak`, the second half of the dwells). Place in um, turn in mrad; "–" where the machine has none (no dwell in a conveyor or cam cycle). **On** marks where it is switched on as shipped. The velocity loop's margins do not change with a feedforward (`sim-cli margins` gives the same figures with it on and off), so every config keeps the margins it was tuned to: `sim-cli margins MACHINE --bands` of every config switched on gives (26 November) the rotary knife 42.6° and 10.03 dB, the T-gantry 49.6° and 9.09 dB, the D4 45.9° and 8.92 dB (45.6° and 10.98 dB, 46.2° and 8.38 dB, 45.9° and 8.92 dB on 17 November; 35.8° and 8.0 dB, 48.9° and 8.63 dB, 40.4° and 8.92 dB on 15 November; the other configs not re-run).
@@ -1170,6 +1193,15 @@ checked on functions whose indices are known in closed form; on the machines onl
 - Trace import, replay and fit have seen one real machine's recordings, converted to CSV by a script; a drive's own export (Startdrive, TwinCAT, CODESYS) with its column names, units and sampling is still untested.
 - The following error is compared on that one bench only, whose loops ran on a dSPACE board; drive vendors do not document their internal filters.
 - The screw's efficiency from its lead angle (`effects.screw_lead_efficiency`): μ = 0.003 is THK's general value, not measured on any screw; the bench's fit prefers it to 0.9 through the moved mass and friction, which does not measure the efficiency by itself. Driven back the screw loses by its own efficiency, THK's back-drive formula (1 − μ / tan β) / (1 + μ tan β) with the same μ (0.98963 at the bench's lead against 0.98972 driving). The screw shaft's inertia is a solid cylinder at the nominal diameter over `screw.length_m`, journals and threads not told apart; the bench's fit leaves 57 kg of it unexplained.
+
+**Faults and wear.**
+
+- The laws of `faults.toml` and `wear.toml` (how much friction a worn guide has, how much flux a motor loses, the share of the brake torque left) are estimates from the literature or judgement, not measurements of a machine; the tests above check that a law is applied as written, not that it is true.
+- The service life of 20 000 h rests on ball-screw L10 lives alone; none is published for belts or gearboxes, and a real life falls with the cube of the load.
+- No fault has been compared with a real failure. The drive monitors' time to detection is that of the model's monitors, which are not a vendor's.
+- The planning copy of the controller differs from the machine by about 2e-8 of a 6e-14 state on the palletiser with a fault listed at severity 0 (the matrix tolerance is 1e-9 relative); the cause was not found.
+- The T-gantry's energy budget with a torn belt is 0.9 % short of the supply; it is not an integration error and the cause is not found.
+- A broken delta rod or arm is not modelled and is refused (`error-fault-not-modelled`); the delta's sheared drive train is.
 
 **Parameters.** These are estimates in every config, and nothing checks them:
 

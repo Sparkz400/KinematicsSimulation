@@ -331,3 +331,10 @@ law = "seal_leak_added"
 mode = "add"
 slider = false
 keys = ["cylinder_?.seal_leak_c_dm3_s_bar"]
+
+[[wear]]
+part = "motor"
+kind = "brake_wear"
+law = "brake_torque_left_at_full"
+needs_any = ["holding_brake"]
+keys = ["motor.brake_torque_nm"]

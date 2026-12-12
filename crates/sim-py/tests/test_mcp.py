@@ -57,7 +57,8 @@ def test_the_tools_are_listed_with_descriptions():
     assert set(tools) == {
         "list_machines", "describe_machine", "create_session", "list_sessions", "get_config", "set_config_values",
         "config_diff", "check_sizing", "analyze_cycle", "run_path", "find_motor", "optimise_cycle", "loop_margins",
-        "positioning_accuracy", "sensitivity", "write_report", "export_fmu",
+        "positioning_accuracy", "sensitivity", "write_report", "export_fmu", "list_faults", "inject_fault", "clear_faults",
+        "run_with_faults",
     }
     assert all(len(d) > 40 for d in tools.values())
 
@@ -144,6 +145,26 @@ def test_describe_check_analyze_margins_accuracy(machine):
     acc = call("positioning_accuracy", session=machine, points=3, repeats=2)
     assert [s["axis"] for s in acc["summary"]] == [x["id"] for x in about["axes"]]
     assert acc["tool_accuracy"] > 0
+
+
+def test_a_fault_is_listed_injected_run_and_cleared_and_a_refusal_is_in_words():
+    listed = call("list_faults", session=AXIS)
+    rows = {(r["part"], r["kind"]): r for r in listed["rows"]}
+    cooling = rows[("cooling", "fouling")]
+    assert cooling["ok"] is False and "part_heating" in cooling["reason"]
+    call("create_session", name="f", machine=AXIS)
+    (error, text), = calls(("inject_fault", {"session": "f", "part": "cooling", "kind": "fouling"}))
+    assert error and "nothing was changed" in text
+    assert "fault" not in server._sessions["f"].leaves() or not server._sessions["f"]["fault"]  # the refusal changed nothing
+    ok = next(r for r in listed["rows"] if r["ok"] and r["part"].startswith("motor."))
+    out = call("inject_fault", session="f", part=ok["part"], kind=ok["kind"], severity=0.5, start_s=0.1)
+    assert out["faults"][-1]["part"] == ok["part"] and out["faults"][-1]["severity"] == 0.5
+    ran = call("run_with_faults", session="f", seconds=0.3)
+    line = ran["faults"][0]
+    assert ran["run_s"] == 0.3 and line["part"] == ok["part"] and line["begun"] is True
+    assert line["severity"] == pytest.approx(0.5)
+    assert call("clear_faults", session="f")["faults"] == []
+    assert ks.fault_run(ks.Config(AXIS), time=0.1)["part"] == []
 
 
 def test_run_path_gives_the_path_error_and_a_refusal_in_words():
@@ -258,7 +279,7 @@ def test_over_stdio_as_a_client_starts_it():
             return tools, r
 
     tools, r = anyio.run(go)
-    assert len(tools.tools) == 17
+    assert len(tools.tools) == 21
     assert [m["id"] for m in r.structured_content["machines"]] == [m["id"] for m in ks.machines()]
     json.dumps(r.structured_content)
 
