@@ -251,18 +251,29 @@ fn configured(r: &Request) -> Result<(&'static MachineEntry, Translations, Confi
 
 /// The poses at times of the request's path (option `path`), planned from where `sim` stands, with what the planned
 /// path is off the given one, mm, as `sim-cli` warns of it; `None` without the option.
-fn planned_path(r: &Request, sim: &Sim, tr: &Translations) -> Result<Option<(Vec<(f64, Vec<f64>)>, f64)>, String> {
+fn planned_path(
+    r: &Request,
+    cfg: &Config,
+    sim: &Sim,
+    tr: &Translations,
+) -> Result<Option<(Vec<(f64, Vec<f64>)>, f64)>, String> {
     if !r.flag("path") {
         return Ok(None);
     }
-    let pieces = sim_components::path::parse(r.extra).map_err(|line| tr.tr_arg("web-path-unreadable", &line))?;
-    if pieces.is_empty() {
+    // Read as `sim-cli --path` reads a file of no known extension: a path, or robot moves as CSV.
+    let speed = sim_components::program::orientation_speed_of(cfg).map_err(|e| tr.tr_arg(e.key(), e.detail()))?;
+    let runs = sim_components::program::read_with("", r.extra, sim.machine.axes(), sim.control.planned_pos(), speed)
+        .map_err(|e| tr.tr_arg("web-path-unreadable", &e.detail))?;
+    if runs.iter().all(|run| run.pieces.is_empty()) {
         return Err(tr.tr("web-path-empty").to_string());
     }
     let optimal = r.flag("time-optimal");
     let refused = |e: sim_components::CommandError| tr.tr(e.key).to_string();
-    let deviation = sim.path_deviation(&pieces, optimal).map_err(refused)?;
-    Ok(Some((sim.plan_path(&pieces, optimal).map_err(refused)?, deviation * 1e3)))
+    let Some(pieces) = sim_components::program::as_path(&runs) else {
+        return Ok(Some((sim.plan_program(&runs, optimal).map_err(refused)?, 0.0)));
+    };
+    let deviation = sim.path_deviation(pieces, optimal).map_err(refused)?;
+    Ok(Some((sim.plan_path(pieces, optimal).map_err(refused)?, deviation * 1e3)))
 }
 
 /// The machine of the 3D view: its simulation, the frame it hands the page, and the cycle passes it has seen.
@@ -300,7 +311,7 @@ pub fn sample_len(motors: usize) -> usize {
 fn play(r: &Request) -> Result<String, String> {
     let (entry, tr, cfg) = configured(r)?;
     let mut sim = Sim::new(entry, &cfg).map_err(|e| tr.tr_arg(e.key(), e.detail()))?;
-    let command = match planned_path(r, &sim, &tr)? {
+    let command = match planned_path(r, &cfg, &sim, &tr)? {
         Some((points, _)) => Command::Trajectory(points),
         None => Command::StartCycle,
     };
@@ -559,7 +570,7 @@ fn size(r: &Request) -> Result<String, String> {
         .iter()
         .map(|v| tr.tr_arg(v.key, &format!("{}: {:.4} > {:.4}", tr.tr(motors[v.motor].key), v.needed, v.allowed)))
         .collect();
-    let path = planned_path(r, &sim, &tr)?;
+    let path = planned_path(r, &cfg, &sim, &tr)?;
     let load = match path {
         Some((points, deviation)) => {
             // As `sim-cli`: not below what the figure can show.
@@ -981,7 +992,7 @@ fn scopes(r: &Request) -> Result<String, String> {
     let mut sim = Sim::new(entry, &cfg).map_err(refused)?;
     let signals = sim.signal_infos();
     let motors = sim.machine.motors().to_vec();
-    let (rows, thinned) = match planned_path(r, &sim, &tr)? {
+    let (rows, thinned) = match planned_path(r, &cfg, &sim, &tr)? {
         Some((points, _)) => record_path(&mut sim, points).map_err(|e| tr.tr(e.key).to_string())?,
         None => (sim_components::analysis::record_cycle(entry, &cfg).map_err(refused)?, 1),
     };

@@ -50,6 +50,10 @@ pub fn advance(machine: &dyn Machine, rk: &mut Rk4, state: &mut [f64], torque: &
 /// step can cost.
 pub const MOST_CUTS: u32 = 256;
 
+/// The longest run a front end takes, in base steps: 1e8 (some 10^4 s simulated at the usual 0.1 ms, minutes to hours of
+/// computing). Beyond, it would seem to hang.
+pub const MOST_RUN_STEPS: f64 = 1e8;
+
 /// `advance` with each sub-step cut as the machine asks from the step's start (`Machine::substeps_wanted`, at most
 /// `MOST_CUTS`); the cuts it took.
 pub fn advance_refined(

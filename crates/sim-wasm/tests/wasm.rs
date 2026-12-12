@@ -725,3 +725,12 @@ fn the_wasm_build_agrees_with_the_native_numbers() {
         }
     }
 }
+
+/// A path text is read as `sim-cli --path` and the Python module read it: robot moves as CSV are a path as well, and
+/// give the figures of the same moves written as lines.
+#[test]
+fn a_path_of_robot_moves_is_read_like_a_path_file() {
+    let entry = sim_machines::MACHINES[1];
+    let request = |path: &str| handle(2, &format!("{}\nen path\n\n---\n{path}", entry.id));
+    assert_eq!(request("movel,0.5\nmovel,0.2\n").unwrap(), request("line,0.5\nline,0.2\n").unwrap());
+}
