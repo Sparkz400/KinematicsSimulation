@@ -463,6 +463,11 @@ struct Cache {
     path: Option<((crate::insight::PathQuantity, usize, usize), Option<Arc<crate::insight::PathColours>>)>,
 }
 
+/// The ids of a machine's belt sections.
+fn belt_ids_of(machine: &dyn Machine) -> Vec<&'static str> {
+    machine.belt_sections().iter().map(|b| b.id).collect()
+}
+
 /// The overlay of a replayed trace (`Overlay`).
 fn overlay_of(fit: &TraceFit) -> Overlay {
     let time = &fit.measured.time;
@@ -3210,11 +3215,6 @@ impl Model {
         !self.session.motor_linear.is_empty() && self.session.motor_linear.iter().all(|l| *l)
     }
 
-    /// The factor of the motor speeds in the unit chosen: rpm applies to rotary motors only.
-    pub fn speed_scale(&self) -> f64 {
-        if self.motors_linear() { 1.0 } else { self.units.scale("rad/s").0 }
-    }
-
     /// The factor of motor `k`'s speeds: 1 for a linear motor (m/s), else the unit chosen.
     pub fn motor_speed_scale(&self, k: usize) -> f64 {
         if self.motor_is_linear(k) { 1.0 } else { self.units.scale("rad/s").0 }
@@ -3406,11 +3406,8 @@ impl Model {
 
     fn friction_of(&self, machine: &dyn Machine, motor_speed: &[f64]) -> Vec<FrictionView> {
         let tr = |key: &str| self.tr.tr(key).to_string();
-        let value = |id: String| -> Option<f64> {
-            Some(self.history.back()?[self.session.signals.iter().position(|s| s.id == id)?])
-        };
         let views = machine.friction_contacts().into_iter().enumerate().map(|(i, contact)| {
-            let get = |part: &str| value(format!("{}.friction_{part}", contact.id));
+            let get = |part: &str| self.latest(&format!("{}.friction_{part}", contact.id));
             let scale = get("load_scale").unwrap_or(1.0);
             // The machine's own limit where it has one (a joint: its motor's top speed over the gearbox), else the
             // contact's axis, else the fastest axis (a carriage on no axis of its own).
@@ -3465,6 +3462,11 @@ impl Model {
         }
         let machine = cache.machine.as_ref().and_then(|(_, m)| m.as_deref())?;
         Some(f(machine))
+    }
+
+    /// The ids of the machine's belt sections, for the path's quantities.
+    fn belt_ids(&self) -> Vec<&'static str> {
+        self.with_machine(belt_ids_of).unwrap_or_default()
     }
 
     /// The newest sample of a signal, by its id.
@@ -3879,8 +3881,7 @@ impl Model {
     pub fn path_quantities(&self) -> Vec<crate::insight::PathQuantity> {
         use crate::insight::PathQuantity::*;
         let Some(run) = self.path_run.as_ref().map(|p| &p.run) else { return Vec::new() };
-        let belts =
-            self.with_machine(|m| m.belt_sections().iter().map(|b| b.id).collect::<Vec<_>>()).unwrap_or_default();
+        let belts = self.belt_ids();
         let all = [PathError, TrackingError, Speed].into_iter().chain((0..run.motors.len()).map(Utilisation));
         all.chain([BeltTension]).filter(|q| q.values(run, &belts).is_some()).collect()
     }
@@ -3916,7 +3917,7 @@ impl Model {
         }
         let colours = self
             .with_machine(|machine| {
-                let belts: Vec<&str> = machine.belt_sections().iter().map(|b| b.id).collect();
+                let belts = belt_ids_of(machine);
                 let values = quantity.values(run, &belts)?;
                 let axes = machine.axes();
                 let columns: Vec<&[f64]> =
@@ -3946,8 +3947,7 @@ impl Model {
     /// value and unit.
     pub fn path_values_at(&self, i: usize) -> Table {
         let Some(run) = self.path_run.as_ref().map(|p| &p.run) else { return Vec::new() };
-        let belts =
-            self.with_machine(|m| m.belt_sections().iter().map(|b| b.id).collect::<Vec<_>>()).unwrap_or_default();
+        let belts = self.belt_ids();
         let mut table = vec![vec![
             self.tr.tr("ui-time").to_string(),
             run.time().get(i).map_or(String::new(), |t| short(*t)),

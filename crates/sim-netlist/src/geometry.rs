@@ -66,8 +66,13 @@ pub fn wrap(from: Wheel, at: Wheel, to: Wheel) -> f64 {
 pub fn flex_at(lean: &LeanNode, q: &[f64]) -> (f64, f64, f64) {
     let z = lean.lever_axis.map_or(0.0, |a| q[a]);
     let (h, h_tool) = (lean.com_drop - z, lean.tool_drop - z);
-    let k = 1.0 / (1.0 / lean.lateral + h * h / lean.tilt);
+    let k = stiffness(lean, h);
     (k, 2.0 * k * k * h / lean.tilt, k * (1.0 / lean.lateral + h * h_tool / lean.tilt))
+}
+
+/// The stiffness at the centre of mass `h` below the carriage: 1 / (1 / lateral + h^2 / tilt).
+fn stiffness(lean: &LeanNode, h: f64) -> f64 {
+    1.0 / (1.0 / lean.lateral + h * h / lean.tilt)
 }
 
 /// How far a point at distance `d` below the carriage rises as the leaning body is held out by a sideways force F at its
@@ -87,7 +92,7 @@ pub fn lean_rise(lean: &LeanNode, d: f64, h: f64) -> f64 {
 pub fn lean_weight(lean: &LeanNode, q: &[f64], mass: f64, g: f64) -> (f64, f64) {
     let at = |step: f64| {
         let z = lean.lever_axis.map_or(0.0, |a| q[a]) + step;
-        let (k, h) = (1.0 / (1.0 / lean.lateral + (lean.com_drop - z).powi(2) / lean.tilt), lean.com_drop - z);
+        let (k, h) = (stiffness(lean, lean.com_drop - z), lean.com_drop - z);
         2.0 * k * k * mass * g * lean_rise(lean, h, h)
     };
     let step = 1e-6;
@@ -110,7 +115,7 @@ pub fn rise_coefficients(lean: &LeanNode, q: &[f64]) -> [f64; 3] {
     let Some(axis) = lean.lever_axis else { return [0.0; 3] };
     let a = |z: f64| {
         let (h, h_tool) = (lean.com_drop - z, lean.tool_drop - z);
-        let k = 1.0 / (1.0 / lean.lateral + h * h / lean.tilt);
+        let k = stiffness(lean, h);
         k * k * lean_rise(lean, h_tool, h)
     };
     let (z, step) = (q[axis], 1e-4);
