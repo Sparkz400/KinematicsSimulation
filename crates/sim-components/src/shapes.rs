@@ -372,11 +372,12 @@ pub struct Slice {
 pub fn workspace_slice(machine: &dyn Machine, z: f64, n: usize, peak: &[f64]) -> Option<Slice> {
     let axes = machine.axes();
     axes.get(2)?;
-    machine.condition(&[0.0, 0.0, z])?;
+    let mut pose = vec![0.0; axes.len()];
+    pose[2] = z;
+    machine.condition(&pose)?;
     let span = |a: &sim_core::AxisInfo| (a.min - (a.max - a.min) / 2.0, a.max + (a.max - a.min) / 2.0);
     let (x, y) = (span(&axes[0]), span(&axes[1]));
     let at = |(low, high): (f64, f64), i: usize| low + (high - low) * i as f64 / (n - 1) as f64;
-    let mut pose = vec![0.0; axes.len()];
     let mut slice = Slice { x, y, n, condition: Vec::new(), goes: Vec::new(), acceleration: Vec::new() };
     for j in 0..n {
         for i in 0..n {

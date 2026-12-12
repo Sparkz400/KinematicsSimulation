@@ -4899,3 +4899,15 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
   `Model::latest`, one `belt_ids` for the three collections: no new tests, existing ones pass.
 - S29, `mode_shape` per 8 ms tick: not confirmed. Measured over all registered machines at their default configs: at most
   0.0127 ms (t-gantry), below the 0.1 ms bar; code unchanged.
+
+## Audit round 2 (2026-12-12), fix round W: workspace map crashes
+
+- W1, `sim-cli workspace delta-h4` panicked: fixed. Cause: `shapes::workspace_slice` (and the app's
+  `Model::workspace_of`) asked `Machine::condition` with the pose `[0, 0, z]`, three long, before building the grid; a
+  machine with a fourth axis reads `tool[3]`. The probe is now a pose of all the machine's axes, the others at 0.
+  `every_machine_with_a_workspace_map_draws_it_whatever_its_number_of_axes` (sim-cli) and
+  `the_workspace_map_of_a_machine_with_four_axes_or_more_is_drawn` (sim-app); both failed without the fix.
+- W2, `sim-cli workspace cable-spatial` panicked: fixed, the same cause and tests.
+- W3, every registered machine and `machines/*.toml`: palletiser, hexapod and hexapod-rotary panicked the same way, now
+  fixed too; the machine files have no map (exit 2, the message). No other panic; NaN acceleration only where the
+  condition is infinite (out of reach, as `Slice` documents).
