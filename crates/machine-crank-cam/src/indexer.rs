@@ -283,19 +283,21 @@ impl Indexer {
         [torque, self.lever(theta).map_or(0.0, |r| torque / r / self.pressure_angle(theta).cos())]
     }
 
-    /// The table's twist ring left at the end of an index run at the driver's speed `speed` throughout, rad: its
-    /// amplitude sqrt(x^2 + ((x' + zeta w_n x) / w_d)^2) from rest at the index's start. Over 2000 steps, each with the
-    /// base acceleration at its middle held and the oscillator's own solution (exact for that held force).
-    pub fn residual(&self, speed: f64) -> f64 {
+    /// The table's twist and its rate at the end of an index run at the driver's speed `speed` throughout, from rest
+    /// at the index's start: 2000 steps, each with the base acceleration at its middle held and the oscillator's own
+    /// solution (exact for that held force). `None` below 1e-9 rad/s.
+    fn ring(&self, speed: f64) -> Option<(f64, f64)> {
         let (w, zeta) = self.mode;
         if speed.abs() < 1e-9 {
-            return 0.0;
+            return None;
         }
         const STEPS: usize = 2000;
-        let (sigma, wd) = (zeta * w, w * (1.0 - zeta * zeta).sqrt());
+        let (sigma, q) = (zeta * w, w * (zeta * zeta - 1.0).abs().sqrt());
         let dt = 2.0 * self.half / speed.abs() / STEPS as f64;
-        let (c, s, e) = ((wd * dt).cos(), (wd * dt).sin(), (-sigma * dt).exp());
-        let phi = [[e * (c + sigma / wd * s), e * s / wd], [-e * w * w / wd * s, e * (c - sigma / wd * s)]];
+        // exp(-sigma dt) times the cos/sin (zeta < 1) or cosh/sinh (zeta >= 1) of q dt, and sinh(q dt) / q (dt at q = 0).
+        let (e, sh) = ((-sigma * dt).exp(), if q < 1e-9 * w { dt } else { (q * dt).sinh() / q });
+        let (c, s) = if zeta < 1.0 { ((q * dt).cos(), (q * dt).sin() / q) } else { ((q * dt).cosh(), sh) };
+        let phi = [[e * (c + sigma * s), e * s], [-e * w * w * s, e * (c - sigma * s)]];
         let (mut x, mut v) = (0.0, 0.0);
         for i in 0..STEPS {
             let theta = -self.half + (i as f64 + 0.5) * 2.0 * self.half / STEPS as f64;
@@ -303,11 +305,57 @@ impl Indexer {
             let y = x - rest;
             (x, v) = (rest + phi[0][0] * y + phi[0][1] * v, phi[1][0] * y + phi[1][1] * v);
         }
-        x.hypot((v + sigma * x) / wd)
+        Some((x, v))
     }
 
-    /// How long the table rings beyond the tolerance after an index at the driver's speed, s.
+    /// The largest twist and the time after which it stays within the tolerance, of the free decay from the twist `x`
+    /// and rate `v` of a table that is critically damped or over (no ring): x(t) = e^(-sigma t) (x cosh qt + (v +
+    /// sigma x) sinh(qt) / q), q = w sqrt(zeta^2 - 1), sinh(qt) / q = t at zeta = 1. Read off 4000 points up to where
+    /// the envelope (the same with |x|, |v + sigma x|) is under the tolerance.
+    pub(crate) fn decay(&self, x: f64, v: f64) -> (f64, f64) {
+        let (w, zeta) = self.mode;
+        let (sigma, q) = (zeta * w, w * (zeta * zeta - 1.0).sqrt());
+        let b = v + sigma * x;
+        // The two exponentials apart: cosh and sinh of a large qt alone would overflow.
+        let at = |t: f64, (x, b): (f64, f64)| {
+            let (e1, e2) = ((-(sigma - q) * t).exp(), (-(sigma + q) * t).exp());
+            0.5 * x * (e1 + e2) + b * if q < 1e-9 * w { t * (-sigma * t).exp() } else { 0.5 * (e1 - e2) / q }
+        };
+        let mut hi = 1.0 / w;
+        while at(hi, (x.abs(), b.abs())) > self.tolerance && hi < 1e6 / w {
+            hi *= 2.0;
+        }
+        const POINTS: usize = 4000;
+        let (mut peak, mut last) = (x.abs(), 0);
+        for i in 1..=POINTS {
+            let a = at(hi * i as f64 / POINTS as f64, (x, b)).abs();
+            peak = peak.max(a);
+            if a > self.tolerance {
+                last = i;
+            }
+        }
+        (peak, if last == 0 && x.abs() <= self.tolerance { 0.0 } else { hi * (last + 1) as f64 / POINTS as f64 })
+    }
+
+    /// The table's twist ring left at the end of an index run at the driver's speed `speed` throughout, rad: its
+    /// amplitude sqrt(x^2 + ((x' + zeta w_n x) / w_d)^2) from rest at the index's start; where the table is critically
+    /// damped or over (no ring) the largest twist the table has after the index's end.
+    pub fn residual(&self, speed: f64) -> f64 {
+        let Some((x, v)) = self.ring(speed) else { return 0.0 };
+        let (w, zeta) = self.mode;
+        if zeta >= 1.0 {
+            return self.decay(x, v).0;
+        }
+        x.hypot((v + zeta * w * x) / (w * (1.0 - zeta * zeta).sqrt()))
+    }
+
+    /// How long the table rings beyond the tolerance after an index at the driver's speed, s: ln(a / tolerance) over
+    /// the decay rate zeta w_n of the ring's envelope; critically damped or over, the last time the twist is beyond it.
     pub fn settling_time(&self, speed: f64) -> f64 {
+        let Some((x, v)) = self.ring(speed) else { return 0.0 };
+        if self.mode.1 >= 1.0 {
+            return self.decay(x, v).1;
+        }
         let a = self.residual(speed);
         if a <= self.tolerance { 0.0 } else { (a / self.tolerance).ln() / (self.mode.0 * self.mode.1) }
     }
