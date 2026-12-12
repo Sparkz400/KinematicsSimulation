@@ -26,6 +26,7 @@ pub mod gripper;
 pub mod identify;
 pub mod import;
 pub mod induction;
+pub mod inject;
 pub mod joint;
 pub mod mech;
 pub mod motor_fit;
@@ -48,6 +49,7 @@ pub mod stop;
 pub mod trace;
 pub mod transmission;
 pub mod tune;
+pub mod wear;
 
 pub use control::{Command, CommandError, Controller, LimitViolation, StopCategory, check_limits};
 pub use drive::DriveMode;

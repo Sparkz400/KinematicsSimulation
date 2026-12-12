@@ -319,6 +319,10 @@ pub enum Action {
     Obstacles(Vec<sim_core::Obstacle>),
     AddObstacle,
     RemoveObstacle(usize),
+    /// The faults of the config, as the panel now has them; a new one of a part and kind; one taken out.
+    Faults(Vec<sim_app::model::FaultEntry>),
+    AddFault(String, String),
+    RemoveFault(usize),
     RemoveWaypoint(usize),
     /// Look for a way round the obstacles (`Model::find_route`), take it (`apply_route`) or drop what was found.
     FindRoute,
@@ -999,6 +1003,7 @@ pub fn setup(ui: &mut Ui, model: &Model, panels: PanelState, actions: &mut Vec<A
             }
             ui.separator();
             obstacles(ui, model, actions);
+            faults(ui, model, actions);
             path_targets(ui, model, panels, actions);
             // In a scope of its own, empty or not: its first row comes with the first change of a drag, and drawn straight
             // into `ui` it changed the ids of the fields below, which ended the drag after one step.
@@ -1094,6 +1099,71 @@ fn obstacles(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
             }
         },
     );
+}
+
+/// The faults of the config (`[[fault]]`): each one's part, kind, severity, start and ramp, Remove, and a choice of part and kind to
+/// add (what the machine takes, `Model::fault_choices`). The edits of a number go as one `Action::Faults`, a new or removed
+/// one as its own, so that each is one step to undo; the config refuses what the machine cannot take and says why.
+fn faults(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
+    let tr = |key: &str| model.tr.tr(key).to_string();
+    let list = model.fault_list();
+    egui::CollapsingHeader::new(format!("{} ({})", tr("ui-faults"), list.len())).id_salt("faults").show(ui, |ui| {
+        ui.label(RichText::new(tr("ui-faults-hint")).small().color(dim()));
+        let mut edited = list.clone();
+        let mut removed = None;
+        for (i, fault) in edited.iter_mut().enumerate() {
+            ui.push_id(i, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(format!("{} / {}", fault.part, fault.kind));
+                    if ui.small_button(tr("ui-fault-remove")).clicked() {
+                        removed = Some(i);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    let severity = DragValue::new(&mut fault.severity).speed(0.01).range(0.0..=1.0).max_decimals(3);
+                    ui.add(severity.prefix(format!("{} ", tr("ui-fault-severity"))));
+                    let start = DragValue::new(&mut fault.start_s).speed(0.01).range(0.0..=1e6).max_decimals(3);
+                    ui.add(start.prefix(format!("{} ", tr("ui-fault-start")))).on_hover_text(tr("ui-fault-start-hint"));
+                    let ramp = DragValue::new(&mut fault.ramp_s).speed(0.01).range(0.0..=1e6).max_decimals(3);
+                    ui.add(ramp.prefix(format!("{} ", tr("ui-fault-ramp")))).on_hover_text(tr("ui-fault-ramp-hint"));
+                });
+            });
+        }
+        if let Some(i) = removed {
+            actions.push(Action::RemoveFault(i));
+        } else if edited != list {
+            actions.push(Action::Faults(edited));
+        }
+        let choices = model.fault_choices();
+        if choices.is_empty() {
+            return;
+        }
+        let id = ui.id().with("fault-choice");
+        let (mut part, mut kind): (usize, usize) = ui.data(|d| d.get_temp(id)).unwrap_or((0, 0));
+        part = part.min(choices.len() - 1);
+        kind = kind.min(choices[part].1.len().saturating_sub(1));
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("fault-part").selected_text(choices[part].0.as_str()).show_ui(ui, |ui| {
+                for (k, (name, _)) in choices.iter().enumerate() {
+                    if ui.selectable_value(&mut part, k, name.as_str()).changed() {
+                        kind = 0;
+                    }
+                }
+            });
+            let shown = choices[part].1.get(kind).copied().unwrap_or_default();
+            egui::ComboBox::from_id_salt("fault-kind").selected_text(shown).show_ui(ui, |ui| {
+                for (k, name) in choices[part].1.iter().enumerate() {
+                    ui.selectable_value(&mut kind, k, *name);
+                }
+            });
+            if ui.button(tr("ui-fault-add")).clicked()
+                && let Some(name) = choices[part].1.get(kind)
+            {
+                actions.push(Action::AddFault(choices[part].0.clone(), name.to_string()));
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(id, (part, kind)));
+    });
 }
 
 /// The cycle's targets, in order, each with Remove, and the switch that has a click in the 3D view add one: the tool's

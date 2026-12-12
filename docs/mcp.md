@@ -85,6 +85,10 @@ environment) and no `args` does the same.
 | `loop_margins` | Per motor the velocity loop's crossover, phase and gain margin, peak sensitivity at each pose the cycle stops at; failing rows first, then the smallest phase margin; `top` caps the rows |
 | `positioning_accuracy` | ISO 230-2 per axis and ISO 9283 at the tool (simulated) |
 | `sensitivity` | Which uncertain values move the results most (one at a time, or Morris / Sobol' over all bounds): what to measure first |
+| `list_faults` | Every fault the machine takes (part and kind), whether this config takes it, and if not why: the effect to switch on, the config values it lacks, or that the failure is not modelled |
+| `inject_fault` | Adds a fault (part, kind, severity, start, ramp) to a session; refused in words, with nothing changed, where the machine cannot take it |
+| `clear_faults` | Takes every fault out of a session |
+| `run_with_faults` | Runs the cycle (or a path) and says what each fault did: its severity now, whether the run reached its start, and whether a drive's monitoring tripped after it (which monitor, which motor, how long after) |
 | `write_report` | The sizing report as HTML or PDF, into the output folder under a file name ending in `.html` or `.pdf` |
 | `export_fmu` | An FMI 2.0 or 3.0 FMU, into the output folder under a file name ending in `.fmu`, carrying the sim-fmi library the operator set up |
 

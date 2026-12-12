@@ -370,7 +370,7 @@ fn a_saved_fmu_state_restores_the_simulation_bit_for_bit() {
         bytes.resize(size, 0);
         assert_eq!(fmi2SerializeFMUstate(c, state, bytes.as_mut_ptr() as *mut c_char, size), fmi2OK);
         assert_eq!(fmi2SerializeFMUstate(c, state, bytes.as_mut_ptr() as *mut c_char, size - 1), fmi2Error);
-        assert!(bytes.starts_with(b"sim-fmi state 5\0"));
+        assert!(bytes.starts_with(b"sim-fmi state 7\0"));
         assert_eq!(fmi2FreeFMUstate(c, &mut state), fmi2OK);
         assert!(state.is_null());
         fmi2FreeInstance(c);
@@ -940,4 +940,100 @@ fn a_non_finite_torque_or_speed_input_gives_a_warning() {
         }
     }
     unsafe { fmi2FreeInstance(c) };
+}
+
+/// `command.fault` as `PART:KIND:SEVERITY` injects a fault at the next communication point: the signals are those of a plain
+/// simulation that is given the same fault (`Sim::inject`) at that point, bit for bit; the same text again injects nothing more;
+/// a fault the machine cannot take is a warning and nothing changes.
+#[test]
+fn a_fault_text_input_injects_the_fault_as_a_plain_simulation_does() {
+    let entry = MACHINES[0];
+    let (model, resources) = unpack(entry, "fault-input");
+    let mut cfg = load_config(entry, &model.config_text).unwrap();
+    let table = sim_components::inject::fault_table(entry, &cfg).unwrap();
+    let taken = table.iter().find(|r| r.refused.is_none()).unwrap();
+    let refused = table.iter().find(|r| r.refused.is_some()).unwrap();
+    let spec = format!("{}:{}:0.5", taken.part, taken.kind);
+    let (c, fault) = (instantiate(&model.guid, &resources, fmi2CoSimulation), vr(&model, &Kind::Fault));
+    start(c);
+    let mut sim = Sim::new(entry, &cfg).unwrap();
+    let signals = signal_refs(&model);
+    let size = 16.0 * sim.dt;
+    let mut expected = Vec::new();
+    for k in 0..6 {
+        if k == 2 {
+            set_text(c, fault, &spec);
+            sim.inject(entry, &mut cfg, &spec).unwrap();
+        }
+        if k == 4 {
+            // The same text is not a second fault; another one the machine refuses is a warning.
+            set_text(c, fault, &spec);
+        }
+        let status = unsafe { fmi2DoStep(c, k as f64 * size, size, 1) };
+        assert_eq!(status, fmi2OK, "step {k}");
+        for _ in 0..16 {
+            sim.step();
+        }
+        sim.sample(&mut expected);
+        assert_eq!(get_reals(c, &signals), expected, "step {k}");
+    }
+    assert_eq!(sim.fault_report().len(), 1);
+    set_text(c, fault, &format!("{}:{}", refused.part, refused.kind));
+    assert_eq!(unsafe { fmi2DoStep(c, 6.0 * size, size, 1) }, fmi2Warning);
+    unsafe { fmi2FreeInstance(c) };
+}
+
+/// A state taken after `command.fault` injected a fault carries the fault: set on a second instance that never saw it (also serialized
+/// and read back), the run goes on as the first one did, bit for bit, with the fault in force; without it in the state the second
+/// instance would be healthy and differ.
+#[test]
+fn a_saved_fmu_state_carries_the_faults_injected_before_it() {
+    let entry = MACHINES[0];
+    let (model, resources) = unpack(entry, "state-faults");
+    let cfg = load_config(entry, &model.config_text).unwrap();
+    let table = sim_components::inject::fault_table(entry, &cfg).unwrap();
+    // A guide's friction: the fault the machine takes at once and that it feels at every speed.
+    let row = table.iter().find(|r| r.refused.is_none() && r.kind == "friction").unwrap();
+    let (fault, signals) = (vr(&model, &Kind::Fault), signal_refs(&model));
+    // The axis moves (a setpoint 1 mm on at every step): friction is felt only by a carriage that moves.
+    let setpoint = vr(&model, &Kind::Setpoint(0));
+    let first: f64 = model.variables[setpoint as usize].start.as_ref().unwrap().parse().unwrap();
+    let step = |c: fmi2Component, k: usize| {
+        let (size, target) = (16.0 * 6.25e-5, first + 0.001 * (k + 1) as f64);
+        unsafe { assert_eq!(fmi2SetReal(c, &setpoint, 1, &target), fmi2OK) };
+        assert_eq!(unsafe { fmi2DoStep(c, k as f64 * size, size, 1) }, fmi2OK, "step {k}");
+        get_reals(c, &signals)
+    };
+    let c = instantiate_started(&model, &resources);
+    set_text(c, fault, &format!("{}:{}:1", row.part, row.kind));
+    for k in 0..3 {
+        step(c, k);
+    }
+    let mut state = std::ptr::null_mut();
+    let (mut size, mut bytes) = (0, Vec::new());
+    unsafe {
+        assert_eq!(fmi2GetFMUstate(c, &mut state), fmi2OK);
+        assert_eq!(fmi2SerializedFMUstateSize(c, state, &mut size), fmi2OK);
+        bytes.resize(size, 0);
+        assert_eq!(fmi2SerializeFMUstate(c, state, bytes.as_mut_ptr() as *mut c_char, size), fmi2OK);
+    }
+    let after: Vec<Vec<f64>> = (3..8).map(|k| step(c, k)).collect();
+    // The fault is in force in the first instance: a healthy one that is given the same setpoints goes another way.
+    let healthy = instantiate_started(&model, &resources);
+    let healthy_run: Vec<Vec<f64>> = (0..8).map(|k| step(healthy, k)).collect();
+    assert_ne!(healthy_run[3..], after[..], "the fault changes nothing the test can see");
+    unsafe { fmi2FreeInstance(healthy) };
+    let other = instantiate_started(&model, &resources);
+    let mut restored = std::ptr::null_mut();
+    unsafe {
+        assert_eq!(fmi2DeSerializeFMUstate(other, bytes.as_ptr() as *const c_char, size, &mut restored), fmi2OK);
+        assert_eq!(fmi2SetFMUstate(other, restored), fmi2OK);
+    }
+    assert_eq!((3..8).map(|k| step(other, k)).collect::<Vec<_>>(), after);
+    unsafe {
+        fmi2FreeFMUstate(c, &mut state);
+        fmi2FreeFMUstate(other, &mut restored);
+        fmi2FreeInstance(c);
+        fmi2FreeInstance(other);
+    }
 }

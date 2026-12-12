@@ -90,6 +90,15 @@ pub struct ThermalPart {
     pub scene_index: usize,
 }
 
+/// A part of a machine that can fail (`Machine::fault_parts`): the id a fault names it by, the kinds of failure the
+/// machine models for it, and the effect switch (`effects.<needs>`) the model of that failure needs, where it has one.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FaultPart {
+    pub id: String,
+    pub kinds: Vec<&'static str>,
+    pub needs: Option<&'static str>,
+}
+
 /// A rating of one of the machine's own parts that the cycle is judged against (`Machine::rating_checks`), beside the
 /// checks every machine gets from its motors, drives, gearbox, guides and belts. The analysis follows the signal `signal`
 /// (one of `signal_infos`, among the base signals) over the measured pass.
@@ -388,6 +397,12 @@ pub trait Machine: Send {
     fn substeps_wanted(&self, _s: &[f64], _torque: &[f64], _dt: f64, _substeps: u32) -> u32 {
         1
     }
+    /// Per motor the share of its force constant that the machine's own fault takes at the state `s`, where the loss
+    /// depends on where the motor is (a track's dead coil segment): the drive makes `1 - loss` of the force for its
+    /// current. Empty by default, and while there is none.
+    fn motor_flux_loss(&self, _s: &[f64]) -> Vec<f64> {
+        Vec::new()
+    }
     /// Actuators that a valve moves and no drive (pneumatic cylinders): each one's id and the valve command it starts
     /// with (+1 extend, -1 retract, 0 the closed centre of a 5/3 valve), for a cycle segment's `valves` and `wait`. None
     /// by default.
@@ -415,6 +430,24 @@ pub trait Machine: Send {
     /// With effects.thermal_feedback: the temperature rise (K) of each part of `thermal_parts`, in that order, for
     /// the friction and losses that change with it.
     fn set_part_temperatures(&mut self, _rises: &[f64]) {}
+
+    /// The parts of the machine that can fail (fault injection, `[[fault]]` of a config): each with the id a fault
+    /// names it by, the kinds of failure the machine models for it, and the effect switch it needs. None by default.
+    fn fault_parts(&self) -> Vec<FaultPart> {
+        Vec::new()
+    }
+    /// Sets how far `part` has failed in the way `kind` names, `severity` from 0 (healthy) to 1 (as bad as the kind
+    /// goes), held until changed. Called when the severity changes, with 0 to take the fault away again. A machine keeps
+    /// the values it was built with and works the faulted ones out from them, so that the same severity always gives
+    /// the same machine, whatever came before. Returns whether the machine took it; by default `false`.
+    fn set_fault(&mut self, _part: &str, _kind: &str, _severity: f64) -> bool {
+        false
+    }
+    /// What a fault does to the state at the moment its severity changes, called right after `set_fault` with the severity it
+    /// was given (a belt that skips a tooth): the energy it puts into or takes out of the machine is the budget's row `fault`.
+    /// Not called when a snapshot is restored or the machine rebuilt, where the state is already as the fault left it. Nothing by
+    /// default.
+    fn fault_event(&mut self, _state: &mut [f64], _part: &str, _kind: &str, _severity: f64) {}
 
     /// Per motor at a tool pose its elastic drive train (`Train`), for the time-optimal plan to keep back the speed the
     /// train's twist adds to the motor's: `None`, or no entry, where the train is rigid (no allowance).

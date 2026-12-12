@@ -2719,3 +2719,77 @@ fn an_fmu_refuses_a_file_it_cannot_carry() {
     assert!(text(&out.stderr).contains("arm.urdf_file"), "{}", text(&out.stderr));
     assert!(!dir.join("never.fmu").exists());
 }
+
+/// `--fault PART:KIND[:SEVERITY[:START_S]]` is `--set fault=[...]` in short: the first fault a machine lists (one that
+/// needs no effect) at 0.3 s shows in the signals (one fault, severity 1 from 0.3 s on), and a word that does not read, or
+/// a part the machine does not have, is refused with exit code 2.
+#[test]
+fn a_fault_on_the_command_line_is_injected_and_a_bad_one_is_refused() {
+    let (entry, part) = MACHINES
+        .iter()
+        .find_map(|entry| {
+            let sim = sim_components::Sim::new(entry, &entry.config()).unwrap();
+            let mut parts = sim.machine.fault_parts();
+            parts.extend(sim_components::inject::drive_parts(sim.machine.as_ref()));
+            let part = parts.into_iter().find(|p| p.needs.is_none())?;
+            Some((*entry, part))
+        })
+        .expect("a machine lists a fault");
+    let word = format!("{}:{}:1:0.3", part.id, part.kinds[0]);
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("fault.csv");
+    let _ = std::fs::remove_file(&path);
+    let out = cli(&["run", entry.id, "--cycle", "--time", "0.6", "--fault", &word, "--out", path.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    // The fault report on the error stream: the fault, and (monitoring is off in the shipped configs) that nothing caught it.
+    let (report, again) = (text(&out.stderr), cli(&["run", entry.id, "--cycle", "--time", "0.1", "--fault", &word]));
+    assert!(report.contains("Fault: injected") && report.contains("no drive monitor tripped"), "{report}");
+    assert!(text(&again.stderr).contains("the run ended before it began"), "{}", text(&again.stderr));
+    let csv = std::fs::read_to_string(&path).unwrap();
+    let mut lines = csv.lines();
+    let header: Vec<&str> = lines.next().unwrap().split(',').collect();
+    let column = |name: &str| header.iter().position(|h| h.starts_with(name)).unwrap();
+    let rows: Vec<Vec<f64>> = lines.map(|l| l.split(',').map(|v| v.parse().unwrap()).collect()).collect();
+    let (count, severity) = (column("fault.active_count"), column("fault.severity_max"));
+    assert_eq!((rows[200][count], rows[200][severity]), (0.0, 0.0), "{word}: before its start");
+    let last = rows.last().unwrap();
+    assert!(last[count] == 1.0 && last[severity] == 1.0, "{word}: {last:?}");
+    for bad in [part.id.clone(), format!("{}:{}:x", part.id, part.kinds[0]), format!("{word}:9"), "no.such:part".into()]
+    {
+        let out = cli(&["run", entry.id, "--cycle", "--time", "0.1", "--fault", &bad]);
+        assert_eq!(out.status.code(), Some(2), "{bad}: {}", text(&out.stderr));
+    }
+}
+
+/// `faults MACHINE` lists every part and kind with what `--fault` does with it on the config: a drive's magnet loss is taken, a cooling
+/// fouling is refused with the switch named where no part warms and taken once it is on.
+#[test]
+fn the_faults_command_lists_what_a_machine_takes_and_why_not() {
+    let (entry, motor) = MACHINES
+        .iter()
+        .find_map(|entry| {
+            let cfg = entry.config();
+            let sim = sim_components::Sim::new(entry, &cfg).ok()?;
+            (cfg.bool("effects.part_heating") == Ok(false)
+                && cfg.get("motor.kind").map_or(true, |k| k.as_str() == Some("servo")))
+            .then(|| (*entry, sim.machine.motors()[0].id.to_string()))
+        })
+        .expect("a machine with a servo and the part heating off");
+    let out = cli(&["faults", entry.id]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let table = text(&out.stdout);
+    let result = |table: &str, part: &str, kind: &str| {
+        table
+            .lines()
+            .find_map(|l| {
+                let c: Vec<&str> = l.split('\t').collect();
+                (c.len() == 3 && c[0] == part && c[1] == kind).then(|| c[2].to_string())
+            })
+            .unwrap_or_else(|| panic!("{part}/{kind} not listed in {table}"))
+    };
+    assert_eq!(result(&table, &format!("motor.{motor}"), "magnet_loss"), "ok");
+    let cooling = result(&table, "cooling", "fouling");
+    assert!(cooling.starts_with("error-fault-needs-effect"), "{cooling}");
+    assert!(table.lines().next().unwrap().starts_with("part\tkind\tresult"));
+    let on = text(&cli(&["faults", entry.id, "--set", "effects.part_heating=true"]).stdout);
+    assert_eq!(result(&on, "cooling", "fouling"), "ok");
+}

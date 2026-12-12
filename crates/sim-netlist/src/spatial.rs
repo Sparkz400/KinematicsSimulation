@@ -57,7 +57,7 @@
 use crate::linkage::{Arms, LinkageNode, Numbers};
 use crate::netlist::Netlist;
 use sim_components::joint::RotaryJoint;
-use sim_components::mech::{ShaftFriction, ThermalFeedback};
+use sim_components::mech::{GearTorque, ShaftFriction, ThermalFeedback};
 use sim_core::{
     AxisInfo, Config, ConfigError, ENERGY_PARTS, LOSS_PREFIX, Label, Machine, Mode, MotorInfo, Part, Scene, Shape,
     SignalInfo, TORQUE_PARTS, ThermalPart,
@@ -312,6 +312,10 @@ impl Legs {
     }
 }
 
+/// The spring that stands for no spring where a sheared drive train leaves an arm free, N m/rad (against the gearboxes' 1e3 to 1e5): its
+/// mode is the arm's rigid-body motion (w^2 about 1e-3, 5e-3 Hz).
+const FREE_ARM_STIFFNESS: f64 = 1e-3;
+
 /// The arms' modes with the motors held (by their position loops): per arm the gearbox's spring k_g from the motor to
 /// the arm's root (inertia `root`, joined to its elbow by the tube's `coupling` B; `k_gear` one per arm, each arm's own
 /// gearbox), the bending spring k_b from the root to the elbow, and the rest of the machine as
@@ -496,6 +500,8 @@ pub struct Delta {
     gearbox_ids: [&'static str; 3],
     /// `Machine::setpoint_slack`, worked out once (`rest_sag`).
     rest_slack: f64,
+    /// A fault (`set_fault`): the drive trains that have sheared, whose gearbox passes no torque either way. Elastic model.
+    sheared: [bool; 3],
 }
 
 // Elastic state: [theta 1..3, omega 1..3, rotor angle 1..3, rotor speed 1..3, brake 1..3].
@@ -661,6 +667,7 @@ impl Delta {
             motors: arms.motors,
             gearbox_ids: arms.gearboxes,
             rest_slack: 0.0,
+            sheared: [false; 3],
         };
         delta.rest_slack = delta.rest_sag();
         Ok(delta)
@@ -1062,10 +1069,16 @@ impl Delta {
         // Each arm's own gearbox (`arm_modes` takes one spring per arm).
         // K1, the stiffness of the moves that excite the mode; with hysteresis a small vibration (`small`) sees K1 + sigma
         // (2 K1 as shipped, about 41 % higher, docs/model-reference.md, Resonance).
+        // A sheared drive train (`set_fault`) holds its arm by nothing: a spring of `FREE_ARM_STIFFNESS`, whose mode is the arm's
+        // rigid-body motion at a hundredth of a hertz, and is left out below.
         let k_gear = self.elastic.then(|| {
             std::array::from_fn(|i| {
                 let g = &self.joints[i].gearbox;
-                g.stiffness + if small && g.hysteresis > 0.0 { g.dahl_stiffness } else { 0.0 }
+                if self.sheared[i] {
+                    FREE_ARM_STIFFNESS
+                } else {
+                    g.stiffness + if small && g.hysteresis > 0.0 { g.dahl_stiffness } else { 0.0 }
+                }
             })
         });
         let elbows = if tool.len() == 3 { self.legs.inverse([tool[0], tool[1], tool[2]]) } else { None };
@@ -1076,12 +1089,18 @@ impl Delta {
             }
             None => self.load_at(elbows, [0.0; 3], self.m_nt(), false).0.map(Vec::from).into(),
         };
-        let c_gear: V3 = std::array::from_fn(|i| if self.elastic { self.joints[i].gearbox.damping } else { 0.0 });
+        let c_gear: V3 =
+            std::array::from_fn(
+                |i| if self.elastic && !self.sheared[i] { self.joints[i].gearbox.damping } else { 0.0 },
+            );
         let b = self.bending;
         let modes =
             arm_modes((self.root_inertia, self.tube_coupling), &distal, k_gear, b.map(|b| b.k), b.map(|b| b.k_lateral));
+        let any_sheared = self.sheared.contains(&true);
         modes
             .into_iter()
+            // (The free arm's own turn is not a vibration.)
+            .filter(|(w2, _)| !any_sheared || w2.sqrt() / std::f64::consts::TAU > 0.05)
             .map(|(w2, v)| {
                 let n = v.len() - 3;
                 let distal_kinetic: f64 =
@@ -1145,10 +1164,18 @@ impl Delta {
         }
     }
 
+    /// What joint k's gearbox passes between rotor and arm (elastic model): nothing once its drive train has sheared.
+    fn gear_torque(&self, k: usize, s: &[f64]) -> GearTorque {
+        if self.sheared[k] {
+            return GearTorque { output: 0.0, rotor: 0.0 };
+        }
+        self.joints[k].gearbox.torque(s[6 + k], s[9 + k], s[k], s[3 + k])
+    }
+
     /// The torque each gearbox passes to its arm.
     fn gear_output(&self, s: &[f64], torque: &[f64]) -> V3 {
         if self.elastic {
-            std::array::from_fn(|k| self.joints[k].gearbox.torque(s[6 + k], s[9 + k], s[k], s[3 + k]).output)
+            std::array::from_fn(|k| self.gear_torque(k, s).output)
         } else {
             self.rigid_solve(s, torque).2
         }
@@ -1182,7 +1209,9 @@ impl Delta {
         if self.elastic {
             for k in 0..3 {
                 kinetic += 0.5 * self.joints[k].rotor_inertia * s[9 + k] * s[9 + k];
-                elastic += self.joints[k].gearbox.energy(s[6 + k], s[k]);
+                if !self.sheared[k] {
+                    elastic += self.joints[k].gearbox.energy(s[6 + k], s[k]);
+                }
             }
         } else {
             kinetic += 0.5 * (0..3).map(|k| self.joints[k].reflected_inertia() * w[k] * w[k]).sum::<f64>();
@@ -1208,9 +1237,9 @@ impl Delta {
                     (into[k] - out[k]) * w[k]
                 }
                 None => {
-                    let g = joint.gearbox.torque(s[6 + k], s[9 + k], s[k], s[3 + k]);
+                    let g = self.gear_torque(k, s);
                     gear_at_rotor[k] = g.rotor - g.output / joint.ratio();
-                    joint.gearbox.loss_power(s[6 + k], s[9 + k], s[k], s[3 + k])
+                    if self.sheared[k] { 0.0 } else { joint.gearbox.loss_power(s[6 + k], s[9 + k], s[k], s[3 + k]) }
                 }
             };
             powers[3 * k..3 * k + 3].copy_from_slice(&[friction, shaft, gear + drag]);
@@ -1461,8 +1490,9 @@ impl Machine for Delta {
         let mut rhs = [0.0; 3];
         for k in 0..3 {
             let joint = &self.joints[k];
-            let (gear, rotor_acc, brake_rate) =
-                joint.rotor(torque[k], s[6 + k], s[9 + k], t[k], w[k], s[12 + k], self.brake_engaged);
+            let gear = self.gear_torque(k, s);
+            let (rotor_acc, brake_rate) =
+                joint.rotor_under(torque[k], s[6 + k], s[9 + k], gear, s[12 + k], self.brake_engaged);
             rhs[k] = gear.output + gravity[k] - velocity[k] + joint.output_torque(t[k], w[k]);
             out[6 + k] = s[9 + k];
             out[9 + k] = rotor_acc;
@@ -1607,6 +1637,30 @@ impl Machine for Delta {
     }
     fn set_memory(&mut self, memory: &[f64]) {
         sim_components::mech::Gearbox::set_anchors(self.joints.iter_mut().map(|j| &mut j.gearbox), memory)
+    }
+
+    fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
+        self.motors
+            .iter()
+            .map(|m| sim_core::FaultPart {
+                id: format!("drive.{}", m.id),
+                kinds: vec!["shear"],
+                needs: Some("joint_elasticity"),
+            })
+            .collect()
+    }
+
+    /// A drive train shears from severity 0.5 up (a break has no half): its gearbox passes no torque either way, the arm
+    /// is free (gravity, its joint's friction and stops) and the motor turns on its own, held by its brake if it is on.
+    fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
+        let Some(k) = self.motors.iter().position(|m| part.strip_prefix("drive.") == Some(m.id)) else {
+            return false;
+        };
+        if kind != "shear" {
+            return false;
+        }
+        self.sheared[k] = severity >= 0.5;
+        true
     }
 
     fn set_part_temperatures(&mut self, rises: &[f64]) {
@@ -1893,6 +1947,19 @@ mod tests {
             assert!((found - by_hand).abs() < 1e-6 * by_hand, "{w2:?}");
         }
     }
+    /// A sheared drive train leaves its arm on a spring of 1e-3 N m/rad: that arm's own turn is a mode at w^2 = k / (I + D) = 1e-3 / 1.5, a
+    /// hundredth of a hertz, and the two others are as they were with their own gearbox: 600 and 1000.
+    #[test]
+    fn a_free_arm_leaves_the_other_arms_modes_as_they_were_and_turns_at_almost_no_frequency() {
+        let distal: Vec<Vec<f64>> = (0..3).map(|r| (0..3).map(|c| if r == c { 1.0 } else { 0.0 }).collect()).collect();
+        let modes = arm_modes((0.5, 0.0), &distal, Some([900.0, 1500.0, super::FREE_ARM_STIFFNESS]), None, None);
+        let w2: Vec<f64> = modes.iter().map(|m| m.0).collect();
+        assert_eq!(w2.len(), 3, "{w2:?}");
+        for (found, by_hand) in w2.iter().zip([super::FREE_ARM_STIFFNESS / 1.5, 600.0, 1000.0]) {
+            assert!((found - by_hand).abs() < 1e-6 * by_hand, "{w2:?}");
+        }
+    }
+
     /// The tube's coupling B of root and elbow (effects.arm_tube_inertia) in the modes: per arm the root J_r = 0.002 and
     /// the elbow's share D = 0.05 kg m^2 joined by B = 0.005, the gearbox k_g = 1000 and the bend k_b = 3000 N m/rad:
     /// K = [[k_g + k_b, -k_b], [-k_b, k_b]] against M = [[J_r, B], [B, D]], so

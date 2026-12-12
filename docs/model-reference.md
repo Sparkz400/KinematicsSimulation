@@ -2651,6 +2651,159 @@ Source: [`collision.rs`](../crates/sim-components/src/collision.rs), `Sim::check
 
 Hand calculations in [`sim-machines/tests/collision.rs`](../crates/sim-machines/tests/collision.rs), [`sim-core/src/scene.rs`](../crates/sim-core/src/scene.rs), [`fault.rs`](../crates/sim-components/src/fault.rs) and [`machine-delta-d3/src/tests.rs`](../crates/machine-delta-d3/src/tests.rs): a box beside a straight move of the single axis keeps 0.13 m, planned and run; a move into a box at 1 m/s is blocked at its face at x = 0.47 with an impact speed of 1 m/s and trips on the following error 4 to 6 ms after the contact; unmonitored, it pushes the box with 950 N at its current limit; the xyz portal's X axis stops on OFF3 and OFF1 within v² / (2a) while its Z axis is blocked on a slab; a capsule slanted at 45 degrees keeps (0.2 − 0.1) / √2 − 0.006 = 64.711 mm from a cube; a D3 rod is no wider than its 6 mm radius plus 0.1 mm; a point inside a cube is as deep as its way out; each monitor trips at the step counted by hand; a box under the T-gantry's traverse keeps 0.048 m, which fails at the default 0.3 m and passes at 0.04 m.
 
+## Fault injection
+
+Source: [`inject.rs`](../crates/sim-components/src/inject.rs) (the schedule), `Sim::apply_faults` and `Sim::mirror_model` in
+[`sim.rs`](../crates/sim-components/src/sim.rs), `Machine::fault_parts` and `Machine::set_fault` in
+[`machine.rs`](../crates/sim-core/src/machine.rs); plan and list of faults in
+[development/fault-implementation-plan.md](development/fault-implementation-plan.md) and
+[fault-catalogue.md](development/fault-catalogue.md). Config keys: [`[[fault]]`](config-reference.md#fault-fault_options-and-fault_law).
+
+- **Severity over time.** A fault's severity at time t is 0 before `start_s`, then `severity * min((t - start_s) / ramp_s, 1)`
+  (a step where `ramp_s` is 0), and with `pattern = "intermittent"` that value for `duty` of each `period_s` from the start,
+  0 for the rest. `Sim::step` works it out for every fault at the start of the step and hands the machine the severity only
+  where it changed (`Machine::set_fault`; exact comparison, the schedule is a pure function of time).
+- **The machine works from what it was built with.** `set_fault(part, kind, severity)` is a setting, not an increment: a
+  machine keeps its built values and gives the faulted ones as a function of the severity, so the same severity is the same
+  machine whatever came before. After `Sim::restore` and `Sim::reconfigure` the simulation sets every fault again (a rebuilt
+  machine is healthy); the snapshot carries the severities, and the FMU's serialized state is format 7 (it carries the faults themselves, so a state set on another instance has the injected ones).
+- **The controller does not know.** With faults in the config and `fault_options.controller_knows` off, the simulation keeps
+  a second machine built without them (`model`) and the controller reads that one (`Controller::update`: feedforward, the
+  friction it expects, the torque the monitor compares). It is never stepped; before each step it is given what the machine
+  keeps outside its state (`Machine::memory`, payload, dwelling, brake, valves, part temperatures), so that with no fault in
+  force it is the machine bit for bit (test `a_fault_at_severity_zero_leaves_the_run_bit_for_bit_as_it_was`). The controller's
+  plans read it too (`Sim::planner`: `command`, `set_drive_mode`, `plan_path`, `plan_program`, `path_deviation`,
+  `program_deviations`); the obstacle and own-parts checks, the energy budget, the signals and the scene read the faulted
+  machine, which is the one that moves.
+- **Energy.** What `set_fault` changes in the machine's energy at the state (a stored belt energy that goes with the belt, a
+  softer part) is booked in `Sim::fault_energy` at every change, like the payload's, and is the budget's row `fault`
+  (`budget-fault`) where the config has faults: lost energy positive, as in the crash row.
+- **Refusals.** A part or kind the machine does not list, a severity outside 0 to 1, a negative start or ramp, an
+  intermittent fault without a positive period, and a kind whose model needs an effect that is off are refused when the
+  simulation is built or reconfigured, before anything changes.
+- **The fault report.** `Sim::fault_report` gives one `FaultLine` per fault: part, kind, the severity the machine has now, the
+  start, whether the run got to it (`begun`), and the drives' first trip if it came at or after the start, with the time from
+  the start to it (the time to detection) and the trip's own record (monitor, drive, stopping distance, when it stood,
+  `fault::Fault`). The cycle analyses carry it as `CycleLoad::faults`; the CLI prints it (`run`, `analyze`, `verdicts`). A
+  trip is attributed to every fault begun before it. A worn guide on the single axis trips the torque band 62.5 us (one base
+  step) after it begins, where the controller expects the healthy friction; a sheared D3 drive train trips nothing, since the
+  drives track their motors. Test `the_fault_report_says_what_the_monitoring_made_of_each_fault`. Not in the Python and MCP
+  results yet.
+- **Signals.** `fault.active_count`, `fault.severity_max`, `fault.tripped` (a drive has tripped), `fault.energy` (J), at the
+  end of the signal list, 0 without faults: a signal list that depends on the config would not do for an FMU.
+- **The guide's friction fault** (single axis `guide`, T-gantry `guide.x` and `guide.z`, `friction`): Coulomb, stiction and viscous friction of the guide times
+  1 + severity (A - 1), A the law `guide_friction_at_full` (`faults.toml`, [estimate] 5, a guide that has lost its
+  lubrication or runs in dirt carries three to ten times its friction). By hand: severity 0.5 and A = 5 give 3; a ramp of
+  0.1 s from 0.01 s reaches 0.25 of the severity 0.5 at 0.06 s, so 1 + 0.25 * 4 = 2 times the friction (test
+  `the_severity_follows_the_start_and_the_ramp`).
+- **The payload's, the process's and the air's faults** (every machine): the values of the config that the plant, and only
+  the plant, has differently (`Sim::plant_edits`: `mass.payload_kg` or its table's, `process.force*`, `thermal_feedback.ambient_c`)
+  are worked out from the faults' severities, in steps of 0.05 so that a ramp rebuilds the machine at most 20 times; when they
+  change, `Sim::sync_plant` builds the plant again from the config with them, carries the state over (`adopt_state`), tells the
+  machine again what it was told (payload, dwelling, brake, memory, temperatures, its own faults) and books the change of its
+  energy in the row `fault`. The pristine model keeps the configured values, so the controller's feedforward and friction
+  expectation are the old ones. A `drop` needs no rebuild: the plant's payload flag is the controller's and not dropped
+  (`Sim::step`, `apply_faults`). By hand, tests in `faults_payload.rs`: 7 / 6 of the hold torque for a payload 0.5 heavier on a
+  6 kg load, 2 / 3 after a drop of 2 of 6 kg with 1.962 J in the fault row, 0.08 against 0.24 N m of dwell torque at 20 against
+  60 N, and the guide oil's viscosity at 45 degC (0.3422 of the reference) in the drive's torque at speed. The centre of
+  gravity (`cog_shift`) scales `mass.payload_offset_m`, a list; the tripod's hold torques change in proportion to the shift
+  (twice as much at severity 1 as at 0.5). A restore applies the snapshot's faults to the plant at once (`restore` calls
+  `sync_plant`). Measured on every machine with a payload, `quick` profile: a rebuild costs 0.1 to 9 ms (the machine's build
+  and `adopt_state`; 23 ms on the delta-h4), a 0.2 s ramp of 20 of them 0.05 s on most machines and 0.46 s on the delta-h4.
+- **A stepper's phase** (`motor.<id>`, `phase_open`): in `Stepper::control` the A part of the current setpoint is 0, the chopper
+  takes the winding's current to it as it takes any setpoint (so the energy stays booked), and `current_limit` scales the
+  amplitude. By hand (unit tests in `stepper.rs`): at command 0 the drive's vector is along A and an open A gives no torque at
+  all (a 0.2 N m load runs the rotor away), at 90 degrees electrical all the current is in B and the holding torque is the whole
+  1 N m (0.6 N m deflects it by asin 0.6 / 50 either way); at half the current 0.4 N m is held at asin 0.8 / 50 and 0.6 N m is
+  not.
+- **Wear and the maintenance slider** (`crates/sim-components/src/wear.rs`, `wear.toml`; every machine): a kind of wear is a
+  rule, the config values it scales by key and the law that gives their factor at severity 1; the plant is rebuilt from the
+  scaled config (`Sim::sync_plant`, as for the payload's mass), so every field a machine derives from a value follows it (the
+  gearbox's stiffness curve, a belt's section stiffness), where scaling one field would leave the others stale. By hand: the
+  friction curve of the single axis at severity 0.5 is 1 + 0.5 (3 - 1) = 2 times the healthy one, and a belt that lost pretension
+  is tense by 0.7 of its 300 N at rest. For every machine of the crates and of `machines/`, and every rule it applies to, the
+  plant the fault makes has the derivatives and the energy of the plant built from the config with the values scaled by hand, to
+  1e-9, and every rule changes some machine's (a rack's backlash is a dead band the test's state sits inside, so only its
+  equality is checked). At severity 1 on every machine a neglected plant builds and runs a quarter second with a finite state.
+  The edits are looked for only when a severity moves by a step of 0.05 (looked for at every step, the neglected-everywhere test
+  took 61 s instead of 7.6 s).
+- **Rule modes, failures with no half, and selectors** (`wear.toml`): a rule's law is a factor (`scale`, the default) or an amount
+  added (`mode = "add"`: a backlash that starts from 0 cannot be scaled); `also` groups give a fault more than one law (a belt that
+  hardens gets stiffer and less damped); `discrete` gives the whole change from severity 0.5 up; `slider = false` keeps a rule out of
+  the maintenance slider where it would count a value twice or contradict another. A fault part `guide.x` names the rule `guide` and
+  the selector `x`, which picks the values whose first dotted segment ends in `_x` or that have a segment `x`; a part the machine lists
+  itself (a belt section `belt.1`) is taken first. A fault whose rule has no value the scale could change (all zero) is refused as one
+  with no value. The equivalence test now also compares the machine's signals and a shake wide enough to leave a dead band.
+- **Fouled cooling and wear over hours** (`cooling`/`fouling`, `maintenance.hours`): the thermal resistances belong to the
+  simulation's heated parts (`Sim::heated`), not to the plant, so the fault multiplies each part's `resistance` and
+  `time_constant` by the change of `1 + severity × (law - 1)` when a severity moves (the heat capacity R tau stays, so tau
+  follows R); a snapshot carries them. By hand: on the single axis's gearbox 1.5 K/W and 1200 s at severity 0.5 and law 1.5 become
+  1.875 K/W and 1500 s, and the first step's rise is (1 - exp(-dt / 1500 s)) × 1.875 K/W × the step's loss. Wear over hours is
+  the slider's level `(hours / life)^shape` and nothing more: the life and the shape are assumptions (see the config reference),
+  which is why the level is the only thing a measured curve would have to replace.
+- **An induction motor's phase** (`motor.<id>`, `phase_open`, phase a of the star winding, no neutral): i_a = 0 and so
+  i_b = -i_c, which in the stator's frame (alpha on phase a, beta across b and c) is i_s,alpha = 0. No new state is needed: while
+  the phase is open the fluxes are kept in the stator's frame (`Induction::reframe`; w_k = 0 in `rates`) with
+  psi_s,alpha = (L_m / L_r) psi_r,alpha, and the model's torque, power and energy stand. The converter goes on in its own frame
+  (`Phases::frame_angle`): the voltage it sets is turned out of it, only its beta part reaching the winding (at the step's middle
+  angle, within U_dc / sqrt 3, u_alpha floats and does no work), and the currents it sees are the stator's turned into it. Opening
+  takes the energy of the interrupted current out of the winding (the fluxes' alpha stator part falls to the minimum; booked in
+  the budget's row `fault`; closing it again only turns the fluxes back); an enable with the fault active puts it on the new
+  drive. By hand (unit tests in `induction.rs`, V/f, rotor held): at rest the torque is 0 at every instant and the current the
+  locked rotor's 22.385 A pulsating; running, the mean torque is the double revolving field's, 3/2 p R_r L_m^2 (I / 2)^2
+  (s'_f / (R_r^2 + s'_f^2 L_r^2) - s'_b / (R_r^2 + s'_b^2 L_r^2)) at I = 2 U / |Z(s'_f) + Z(s'_b)|, s'_f = w - w_r and
+  s'_b = w + w_r, to 0.5 % at slips of 4, 20 and 60 %. The field-oriented drive is not hand-checkable beyond its frames (voltage
+  and current turned by the angle, by hand; the opening energy, 1.0494 J for a given state): it has no phase-loss monitoring,
+  its loops regulate currents they cannot make and the torque swings (observed at 100 rad/s, 5 N m demanded: -8.8 to +5.3 N m
+  around a mean of -1.9 N m, the flux 0.63 against 0.995 Wb). On the induction lift, with the phase opened at 0.4 s into a 0.3 m
+  move, the carriage stops 0.13 m short (healthy: within 1 mm) and the budget closes to 2e-5 J of 186 J with 0.144 J in the row
+  `fault`. Not modelled: the drive's own phase-loss trip, the motor's heating by the unbalance beyond its copper loss, the
+  zero-sequence (a star winding without a neutral has none).
+- **The sensors' and the fieldbus's faults** (every machine): the encoder's three kinds are in `DriveFaults` and act in
+  `Drive::read_encoder` (freeze: the sample is not taken; noise: severity × law × the drive's own Gaussian stream; eccentricity:
+  amplitude × sin of the motor angle, added to the reading before quantisation), so they reach the position loop, and the
+  velocity loop where it takes its speed from the positions (`speed_from_positions`). The load scale's offset is added to the
+  tool axes before the scale's quantisation (`Controller::bus_faults`). A lost frame (`frame_loss`, drawn from the fieldbus
+  jitter's stream) is pushed as a copy of the frame before and marked in `fieldbus_lost`, so that when it arrives it changes
+  nothing and does not restart the drive's clock since the last setpoint; `latency` adds cycles to each frame's stamp. By
+  hand, tests in `faults_sensor.rs`: a frozen reading does not move while the motor does, 1 mrad of noise gives a standard
+  deviation of 1 mrad within 6 %, the eccentric reading is off by the amplitude, a slipped scale of 0.5 mm leaves the carriage
+  0.5 mm short, half the frames lost halve the setpoint's changes (within 25 of 300), 4 cycles of latency put the setpoint
+  4 ms behind, 1 rad at 250 rad/s.
+- **The supply's faults** (every machine; parts `supply`, `dc_link`, `brake`): `mains_sag` and `capacitor_ageing` and
+  `resistor_open` change the values the controller's `DriveParams` were built with (bus voltage, winding voltage limit,
+  braking resistor's peak power, DC-link capacitance; `Controller::set_supply_fault`, kept as `SupplyFaults` and put on the
+  values as built again after every `apply_config`), for the plant's drives and the controller's own. `outage` disables
+  the drives in `Sim::apply_faults`, and again whenever an enable lands while it lasts. The brake faults override the
+  engagement the machine is given (`Sim::plant_brake`); the pristine model gets the command. By hand, tests in
+  `faults_supply.rs`: aged capacitors (0.6 of 470 uF) lift the link by the same braking energy to 229.7 V, the chopper
+  holds 224.65 V and burns the rest; with the resistor open the peak is the 229.7 V; a sag to 0.7 lowers the speed the
+  voltage reaches by 0.7 (the iron loss and saturation bring it to 0.685, within 2 %); a stuck-closed brake needs the
+  brake torque of 1 N m at constant speed, a stuck-open one lets a disabled vertical axis fall 3 to 5 cm in 0.1 s.
+- **The drives' faults** (every machine, part `motor.<id>`, kinds `magnet_loss`, `current_limit`, `encoder_offset`,
+  `amplifier_dead_band`, the last in the velocity loop's output after the limits): the
+  controller's, set by `Controller::set_drive_fault` into `Drive::faults` (which a snapshot carries with the controller),
+  not by the machine. The drive's parameters are as built, so the controller plans, converts torque to current and watches
+  the band with the healthy motor. `magnet_loss` multiplies the flux the plant has (`Drive::flux`, in the torque and in the
+  back-EMF) by `1 - share`; by hand a vertical axis holds the same torque at 1 / 0.8 = 1.25 times the current with a share of
+  0.2 (test `a_motor_that_lost_flux_holds_the_same_torque_at_more_current`, 1.2504). `current_limit` scales the torque limits
+  of the velocity loop (`a_drive_that_derates_never_commands_more_than_what_is_left_of_its_limit`). `encoder_offset` is
+  added to the position the encoder reads: the axis rests 0.2 rad / 5 x 0.02 m = 0.8 mm short (to 2 %, test
+  `an_encoder_with_an_offset_leaves_the_carriage_short_by_the_offset_over_the_ratio`). The energy budget closes with a
+  motor that lost flux.
+- **A torn belt** (T-gantry `belt.1` to `belt.3`, `cut`): from severity 0.5 the section's tension and the force on its
+  material are 0 and its strain energy and damping loss are left out (never `ea = 0`, which divides by it); the belt's mass
+  still moves as before. With a stretch of T^2 L / (2 EA) the energy it held is the row `fault` (a section at 300 N, 1.9 m,
+  EA 5e5 N: 0.171 J). Section 2 carries the Z axis, which falls to its stop when it tears. With the slack law off the other
+  two sections would hold it up by compression, so a tear needs the slack law, as shipped. Tests
+  `a_carriage_whose_belt_is_torn_coasts_at_the_speed_it_had`, `tearing_the_belt_takes_its_strain_energy_out_of_the_machine`.
+- **A sheared drive train** (spatial delta `drive.<motor id>`, `shear`; elastic model): from severity 0.5 the gearbox passes
+  no torque, neither to the arm nor back to the rotor: the arm is free under gravity, its joint's friction and its stops, and
+  the rotor accelerates at T / J under the motor's torque (J its own inertia plus the gearbox's at the input; 1.7e-4 + 7e-5
+  kg m2 on the D3). The gearbox spring's stored energy leaves the machine at the break. The motor's brake still holds the rotor.
+  Test `a_sheared_drive_train_lets_the_rotor_run_free_and_the_arm_fall`. The modal analysis (`arm_modes`) of a faulted machine
+  still counts the sheared gearbox's spring.
+
 ## Picking from a conveyor
 
 Source: [`conveyor.rs`](../crates/sim-components/src/conveyor.rs), the conveyor cycle in [`control.rs`](../crates/sim-components/src/control.rs). With a [`[conveyor]`](config-reference.md#conveyor) table the cycle picks parts from a moving belt, one pass per part, on any machine whose tool axes are Cartesian positions; it knows the machine through its tool pose, axis limits and range alone.
@@ -2928,7 +3081,7 @@ T_in is the port's temperature for air flowing in, the chamber's for air flowing
 adiabatic with heat transfer to the wall, `heat_transfer_w_k` = α A per chamber. 0 is the adiabatic limit (a closed
 chamber's air spring has the exponent κ); a heat transfer quick against the process (α A ≫ m c_v / t) is the
 isothermal limit (exponent 1). Both limits are tested on the natural frequency. The wall and the supply are at
-`ambient_temperature_k`.
+`ambient_temperature_k`. Past the piston seal air passes from the chamber of higher pressure to the other, ṁ = ρ0 C (p1 − p2) (`seal_leak_c_dm3_s_bar`, 0 for a tight seal), carrying c_p T of the chamber it leaves: the two chambers' mass and enthalpy change by equal and opposite amounts, so the gas's energy is the same before and after.
 
 **Flow elements (ISO 6358).** Every flow path is a sonic conductance C (m³/(s Pa), ANR; the config gives l/(s bar))
 and a critical pressure ratio b:

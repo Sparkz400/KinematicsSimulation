@@ -1939,6 +1939,56 @@ fn an_obstacle_added_in_the_parameter_panel_reaches_the_config_and_the_scene_and
     d.wait("the box gone", |d| d.state().model.obstacle_list().is_empty());
 }
 
+/// The fault panel under Parameters: a fault added there is in the config's `fault`, its severity and start edited as one step, an
+/// entry the machine refuses is said and leaves the config as it was, Remove takes it out, and each undo takes one step back.
+#[test]
+fn a_fault_added_in_the_parameter_panel_reaches_the_config_and_undo_brings_it_back() {
+    let mut d = Driver::new();
+    d.tab("ui-parameters");
+    assert!(d.state().model.fault_list().is_empty());
+    let choices = d.state().model.fault_choices();
+    let (part, kinds) =
+        choices.iter().find(|(p, _)| p == "guide").expect("the default machine's guide takes faults").clone();
+    let header = format!("{} (0)", d.tr("ui-faults"));
+    d.click(Role::Button, &header);
+    d.settle();
+    d.state_mut().model.add_fault(&part, kinds[0]);
+    d.wait("the fault in the config", |d| d.state().model.fault_list().len() == 1);
+    let mut edited = d.state().model.fault_list();
+    assert_eq!((edited[0].part.as_str(), edited[0].severity, edited[0].start_s), (part.as_str(), 1.0, 0.0));
+    edited[0].severity = 0.4;
+    edited[0].start_s = 0.25;
+    d.state_mut().model.set_faults(&edited);
+    d.wait("the edit", |d| {
+        d.state().model.fault_list().first().is_some_and(|f| f.severity == 0.4 && f.start_s == 0.25)
+    });
+    // A part the machine does not have is refused and the list stays.
+    d.state_mut().model.add_fault("no-such-part", "wear");
+    d.settle();
+    assert_eq!(d.state().model.fault_list().len(), 1);
+    d.button_of("ui-fault-remove");
+    d.wait("the fault removed", |d| d.state().model.fault_list().is_empty());
+    d.state_mut().model.undo();
+    d.wait("the fault back", |d| d.state().model.fault_list().len() == 1);
+    d.state_mut().model.undo();
+    d.wait("the edit taken back", |d| {
+        d.state().model.fault_list().first().is_some_and(|f| f.severity == 1.0 && f.start_s == 0.0)
+    });
+    d.state_mut().model.undo();
+    d.wait("the fault gone", |d| d.state().model.fault_list().is_empty());
+    // What the panel does not show goes with its entry: with the first of two removed, the second keeps its own (no) pattern.
+    d.state_mut().model.add_fault(&part, kinds[0]);
+    d.state_mut().model.add_fault(&part, kinds[0]);
+    let mut two = d.state_mut().model.fault_list();
+    two[0].rest.insert("pattern".into(), toml::Value::String("intermittent".into()));
+    two[0].rest.insert("period_s".into(), toml::Value::Float(0.5));
+    two[0].rest.insert("duty".into(), toml::Value::Float(0.5));
+    d.state_mut().model.set_faults(&two);
+    d.state_mut().model.remove_fault(0);
+    d.wait("one left", |d| d.state().model.fault_list().len() == 1);
+    assert!(d.state().model.fault_list()[0].rest.is_empty(), "{:?}", d.state().model.fault_list());
+}
+
 /// With the path switch on, a click in the view adds one target to the cycle, at the pose the click looked at; a drag
 /// only turns the camera; undo takes the target back; and with the switch off a click picks as before. The click goes
 /// where the machine's own mapping puts a pose (0.5, 0.2) of the default machine, so the pose is known: it comes back.

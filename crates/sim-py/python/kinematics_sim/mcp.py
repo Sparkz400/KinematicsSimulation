@@ -516,6 +516,77 @@ def config_diff(session: str, against: str | None = None) -> dict[str, Any]:
     return {"session": session, "against": against or "default", "differences": d}
 
 
+# --- tools: faults ---------------------------------------------------------------------------------------------------
+
+
+@mcp.tool()
+def list_faults(session: str, top: int = 500) -> dict[str, Any]:
+    """Every fault the machine takes: part and kind, whether this config takes it (`ok`), and if not why (an effect to
+    switch on, config values it lacks, or a failure that is not modelled). Inject one with inject_fault."""
+    t = ks.faults(_config(session))
+    rows = [
+        {"part": p, "kind": k, "ok": ok, "reason": r} for p, k, ok, r in zip(t["part"], t["kind"], t["ok"], t["reason"])
+    ]
+    return _capped(rows, top)
+
+
+def _faults_of(cfg: ks.Config) -> list[dict[str, Any]]:
+    try:
+        return [dict(f) for f in cfg["fault"]]
+    except KeyError:
+        return []
+
+
+@mcp.tool()
+def inject_fault(
+    session: str, part: str, kind: str, severity: float = 1.0, start_s: float = 0.0, ramp_s: float = 0.0
+) -> dict[str, Any]:
+    """Add a fault to a session: `part` and `kind` as list_faults gives them, `severity` 0 to 1, from `start_s` seconds
+    into the run, reaching its severity over `ramp_s`. It is refused in words if the machine cannot take it (nothing is
+    changed). run_with_faults shows what it did."""
+    if session not in _sessions:
+        raise ToolError(f"no session {session!r}: create_session first (sessions: {', '.join(_sessions) or 'none'})")
+    trial = _sessions[session].copy()
+    fault: dict[str, Any] = {"part": part, "kind": kind, "severity": severity, "start_s": start_s}
+    if ramp_s:
+        fault["ramp_s"] = ramp_s
+    try:
+        trial["fault"] = [*_faults_of(trial), fault]
+        ks.Sim(trial)  # builds the machine: a fault it cannot take is refused here
+    except (KeyError, ValueError, OverflowError, TypeError) as e:
+        raise ToolError(f"nothing was changed. {e}") from e
+    _store(session, trial)
+    return {"session": session, "faults": _plain(_faults_of(trial))}
+
+
+@mcp.tool()
+def clear_faults(session: str) -> dict[str, Any]:
+    """Take every fault out of a session, leaving the rest of its config as it is."""
+    if session not in _sessions:
+        raise ToolError(f"no session {session!r}: create_session first (sessions: {', '.join(_sessions) or 'none'})")
+    trial = _sessions[session].copy()
+    try:
+        trial["fault"] = []
+    except (KeyError, ValueError) as e:
+        raise ToolError(f"nothing was changed. {e}") from e
+    _store(session, trial)
+    return {"session": session, "faults": []}
+
+
+@mcp.tool()
+async def run_with_faults(
+    session: str, seconds: float = 2.0, path: str | None = None, ctx: Context | None = None
+) -> dict[str, Any]:
+    """Run the session's cycle (or a `path`) for `seconds` and say what its faults did: the severity each has now, whether
+    the run reached its start, and whether a drive's monitoring (effects.drive_monitoring, which set_config_values can
+    switch on) tripped after it began: which monitor, which motor, how long after."""
+    if not 0 < seconds <= 60:
+        raise ToolError("seconds: more than 0 and at most 60")
+    cfg = _config(session)
+    r = await _call(ctx, "faults", ks.fault_run, cfg, cycle=path is None, path=path, time=seconds)
+    return {"faults": _rows(r), "run_s": seconds}
+
+
 # --- tools: results --------------------------------------------------------------------------------------------------
 
 

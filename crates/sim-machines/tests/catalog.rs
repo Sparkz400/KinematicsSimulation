@@ -745,6 +745,7 @@ fn the_tightest_check_leaves_out_a_dc_link_that_a_resistor_backs() {
         dwell_angle_error_peak: 0.0,
         path_error_series: Vec::new(),
         tripped: false,
+        faults: Vec::new(),
         motors: Vec::new(),
         budget: None,
         part_rises: Vec::new(),
@@ -866,6 +867,7 @@ fn the_tightest_check_of_a_one_motor_search_is_that_motors() {
         dwell_angle_error_peak: 0.0,
         path_error_series: Vec::new(),
         tripped: false,
+        faults: Vec::new(),
         motors: vec![
             MotorLoad { id: "mx".into(), ..MotorLoad::default() },
             MotorLoad { id: "mz".into(), ..MotorLoad::default() },

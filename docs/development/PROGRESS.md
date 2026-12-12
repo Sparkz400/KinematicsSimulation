@@ -4608,3 +4608,201 @@ rope's limit, the SciPy reference of a trapezoidal trolley move, shaping, the de
 Registered in `sim-machines` (and in the shared tests' lists: the model switch, the bounds sweep, the time-optimal test,
 which runs it at `profile.time_optimal_margin` 0.7: planned at the motors' full speed the swing ran the bridge past its
 no-load speed).
+
+## Fault injection, Phase 0 (12 December 2026)
+
+Plan and list: `docs/development/fault-implementation-plan.md`, `fault-catalogue.md`. Built: `sim_components::inject`
+(`[[fault]]` entries with part, kind, severity, start, ramp, steady or intermittent; `fault_options.controller_knows`;
+`fault_law.*` read from `faults.toml` or the config), `Machine::fault_parts` and `Machine::set_fault` (no-op defaults,
+forwarded by `Based`, `Pneumatic` and `MoverTrack`), `Sim::apply_faults` at the start of each step (a changed severity is
+handed to the machine, its energy change booked in `Sim::fault_energy`, the budget's row `fault`), a planning model built
+without the faults that the controller reads unless it is told (`Sim::planner`, `mirror_model`), the severities in the
+snapshot (the FMU's state format 6), the signals `fault.*`, the config keys in `RATINGS_BEYOND_DEFAULT`, the translation keys.
+First fault: the single axis's guide friction. Tests in `sim-machines/tests/faults.rs`, each seen failing with its part of
+the change taken out (no application of the faults; the controller reading the faulted machine; no re-application after
+`reconfigure`; no mirroring of the payload or of the part temperatures into the planning model).
+
+Spike 2 (torn belt, T-gantry): done. `TGantry::cut` masks a section's tension, material force, strain energy and loss in
+`sections`, `energy` and `loss_power` (never `ea = 0`); `belt.1` to `belt.3`, kind `cut`, torn from severity 0.5. Tests
+by hand: a torn belt coasts at its speed, the strain energy lost is T^2 L / (2 EA), a tear mid-move drops the Z axis with
+the energy in the row `fault` (0.19 J against 0.17 to 0.21 J by hand); each seen failing with its mask taken out. Two
+findings: (1) with `belt_slack` off the other two sections stay in compression and hold the Z axis up, which is the
+slack-free model's own limit, so a tear needs the slack law on (shipped); (2) the budget of that run is open by 0.9 % of the
+supply with the hard stops on and 0.2 % with them off, where an intact run closes to 0.001 %: the hard stop's bookkeeping at
+a 2.6 m/s impact, not the tear (not chased). Spike 5 (timing): `start_s` counts from the `Sim`'s clock; the cycle analysis
+runs warm-up passes and does not restart it (documented). The callers of the plan on the faulted machine are settled for
+`command`, `set_drive_mode`, `plan_path`, `plan_program`, `path_deviation`, `program_deviations` (they read `Sim::planner`);
+`equilibrium`, `modal`, `rigid_tensions` and `inverse` in analyses are still to be tabled with Phase 0b. Spikes 3 (lost delta
+arm) and 4 (broken arm link) are not started: they gate only Phase 5.
+
+Left open: the planning model's `memory` mirror is not yet seen to matter (the single axis has no memory a plan reads): the
+first test on a machine whose planner uses it (a gearbox's hysteresis anchor, a tool-space inverse) comes with that
+machine's faults. Spikes 3 and 4 (one lost delta arm, broken arm link) are not done.
+
+## Fault injection, Phase 0b (12 December 2026)
+
+The three headline examples run end to end. Friction through lack of maintenance: the single axis's `guide`, the T-gantry's
+`guide.x` and `guide.z` (`friction`, 1 + severity (A - 1) times Coulomb, stiction and viscous, A = 5 shipped as an estimate,
+`fault_law.guide_friction_at_full` in the config replaces it). Torn belt: T-gantry `belt.1` to `belt.3` (`cut`, Phase 0
+spike 2). A lost drive: `Delta::sheared` in `sim_netlist::spatial` (every spatial delta, the D3 first): `drive.<motor id>`,
+`shear`, the gearbox passes nothing either way, the arm is free, the rotor runs at T / J, the spring's energy is the row
+`fault`. The command line takes `--fault PART:KIND[:SEVERITY[:START_S]]` (rewritten to the one `--set fault=[...]` before
+the command reads its words; help in both languages). Tests: a hand calculation each (the guide's factor 3, the rotor's
+T / J on a free shaft, a whole D3 cycle whose budget closes to 1.7e-5 with the break at 0.2 s and whose tool misses its
+setpoint by 0.15 m), the CLI test with its refusals; the shear test seen failing with the break taken out.
+
+The **fault report** (same day): `Sim::fault_report` and `CycleLoad::faults` (`inject::FaultLine`: part, kind, severity now,
+start, begun, and the drives' first trip with the time from the fault's start to it, its monitor, drive and stopping
+distance); printed on the error stream by `run`, `analyze` and `verdicts` (the last from one extra run), in both languages.
+The torque band catches the worn guide 62.5 us after it begins; nothing catches a sheared drive train (each drive tracks its
+own rotor), which the report says. Not done: the Python and MCP results (`analyze_cycle` is a table of columns per motor; a
+`faults` entry there and a stub need a pass of their own, planned with the MCP tools of Phase 6). The modal analysis of a sheared machine still counts the gearbox spring. A D3 with `joint_elasticity` off refuses `shear` (rigid model, no free rotor).
+
+## Fault injection, Phase 1, first slice: the drives' faults (12 December 2026)
+
+Generic on every machine, so all ids at once: part `motor.<id>`, kinds `magnet_loss` (a share of the flux gone, in
+`Drive::flux`, so in the torque and the back-EMF), `current_limit` (the torque limits scaled in the velocity loop) and
+`encoder_offset` (added in `Drive::read_encoder`). They live in `Drive::faults` (`DriveFaults`, serialized with the
+controller, so a snapshot has them), set by `Controller::set_drive_fault` from `Sim::apply_faults`; `inject::drive_parts`
+lists them for every machine's motors, and a fault's `full` value is the law's (`faults.toml`, three new [estimate]s, registered
+in `RATINGS_BEYOND_DEFAULT`). The drive's parameters stay as built: the controller does not know. Tests
+(`sim-machines/tests/faults_drive.rs`) by hand: the current of a vertical hold 1.25 times at a flux loss of 0.2, the limit
+left of a derating drive, the encoder's 0.8 mm; each seen failing with its line taken out; restore and the energy budget.
+
+## Fault injection, Phase 1, second slice: drive and supply (12 December 2026)
+
+Parts `supply` (`mains_sag`, `outage`), `dc_link` (`capacitor_ageing`, `resistor_open`, needs `dc_link`), `brake`
+(`stuck_open`, `stuck_closed`, needs `holding_brake`) and the drive kind `amplifier_dead_band`, on every machine. The
+supply values live in `Controller::supply_faults` and are put on the built `DriveParams` again after every config change
+(`supply_built`); the outage disables in `Sim::apply_faults`; the brake override is `Sim::plant_brake`. Also fixed: an enable
+rebuilds each `Drive` and dropped its faults (test `a_motor_that_lost_flux_has_not_regained_it_after_an_enable`). Tests
+(`faults_supply.rs`, `faults_drive.rs`) by hand, each seen failing with its line taken out: the aged link's 229.7 V peak and
+burned energy, the open resistor, the sag, the outage and the stuck brakes, the dead zone's wound-up integrator. STO is not a
+separate kind: a safe torque off is a disabled drive, which the outage's disable models (the brake engages as it does there).
+Not done: the open-resistor trip on overvoltage (needs a heavier braking cycle than the single axis's), DC-link ageing on a shared
+link of several drives, a not-holding brake (a torque factor in each machine's `HoldingBrake`).
+
+## Fault injection, Phase 1, third slice: sensors and fieldbus (12 December 2026)
+
+Drive kinds `encoder_freeze` (a dropout is the same with an intermittent pattern), `encoder_noise`, `encoder_eccentricity`
+(all in `Drive::read_encoder`, `DriveFaults`), part `load_encoder` (`offset`, needs `effects.load_encoder`) and part `fieldbus`
+(`frame_loss`, `latency`), set by `Controller::set_bus_fault`. A lost frame is a copy of the frame before, listed in
+`fieldbus_lost` so that it neither restarts the drive's setpoint clock nor moves the setpoint. Five new [estimate] laws in
+`faults.toml`. Tests (`faults_sensor.rs`) by hand, each seen failing with its line taken out, the lost-frame guard included
+(through the drive's clock since the last setpoint). Findings: a frozen encoder makes a drive run away and trip on the
+overshoot within 0.2 s, so a dropout's recovery is seen only before the trip.
+Not done: a load-scale freeze or noise, a fault on one fieldbus node (frames are lost for all drives alike), the controller
+knowing (`controller_knows`) for a drive that sees its own noise.
+
+## Fault injection, Phase 1, fourth slice: payload, process, ambient (12 December 2026)
+
+Parts `payload` (`mass_error`, `drop`), `process` (`force_spike`) and `ambient` (`rise`). A drop is the plant's payload flag
+(`Sim::plant_payload` through `apply_faults`) with the energy in the row `fault`. The other three are values of the config
+that only the plant has: `Sim::plant_edits` gives them at the faults' severities (steps of 0.05), `Sim::sync_plant` rebuilds
+the plant from the config with them and carries the state over; this is the first use of the plan's path C (a rebuilt plant
+with `adopt_state`), for parametric values. Tests (`faults_payload.rs`) by hand, each seen failing with its line removed.
+Not done: the payload's centre of gravity (only one machine has a key for it; the rest have no such value to move), a
+rebuilt plant for a restore that finds the snapshot at another severity than the sim (the next step applies it), the
+rebuild's cost (about the build of the machine, per 0.05 of severity).
+
+## Fault injection, Phase 1, last slice (12 December 2026)
+
+`payload` `cog_shift` (the tripod's `mass.payload_offset_m`, through the plant edits, which now carry lists), the stepper's
+`phase_open` and `current_limit` (amplitude of the current vector; missed steps are what a load beyond the weakened holding
+torque does), the restore applying the snapshot's faults to the plant at once, the rebuild's cost measured on all machines with
+a payload (0.1 to 9 ms, 23 ms on the delta-h4). Phase 1 is done but for the STO (the outage models it).
+
+## Fault injection, leftovers round (12 December 2026)
+
+Built on top of Phase 2, uncommitted on `worktree-faults-phase0`, all tests green (2248 run, workspace, quick profile):
+
+- **Tooth wear and shear** (`belt/tooth_wear`, `belt/tooth_shear`): the pull at which a belt's teeth climb out falls (by hand on the upright single axis: 28.5765 kg held healthy, 25.889 kg worn, 9.786 kg sheared; `worn_teeth_jump_at_the_pull_the_law_leaves_them`).
+- **Servo commutation and cogging** (`motor/commutation_error`, `motor/cogging_up`): add to `motor.ripple_fraction`, scale `motor.cogging_nm`; the torque-level stand-in for a phase fault (not a true three-phase model).
+- **Piston seal leak** (`cylinder/seal_leak`): a new laminar path between a cylinder's chambers, `seal_leak_c_dm3_s_bar` (0 default, so healthy runs are the same bit for bit: `x - 0.0`). Hand-calculated rate and enthalpy, and closed chambers equalise with air and energy kept (`a_leak_*` in `pneumatic.rs`; both fail with the enthalpy left out).
+- **Parts that break off** (`rod_break`, `arm_break`, `link_break`, `arm_fall`) are refused with their own message `error-fault-not-modelled`, the delta fallback the user accepted: no degraded model was built (spikes 3 and 4 not done), and a lost drive train (`shear`) is what the machines have.
+- **`sim-cli faults MACHINE`** lists every part and kind with `ok` or the refusal; **`fault-catalogue.md`** has a Status column (117 rows built, 2 refused, 138 not built; the labels were written by a sub-agent from the code and spot-checked, 26 rows partly covered, a few judged generously: loose connector, encoder rows).
+- **Matrix test** `faults_matrix.rs`: every machine, every part and kind, severity 0 equal to healthy to rounding, severity 1 refused with an `error-fault-*` key or finite. Found: with a fault listed the controller plans with a second copy of the machine, and the palletiser with `effects.load_encoder` differs from the healthy run by 2e-8 of a 6e-14 state after 19 steps (cause not found; a planner/plant rounding difference, tolerance 1e-9 in the test). Machines 07 and 27 take 23 s and 25 s and are in the slow list by hand (`.config/nextest.toml`), so `tools/slow_tests.py` should be rerun after the next full run.
+
+Not done, and why: per-cable snap, bent screw and lead error, once-per-revolution disturbances, slip and play elements (Phase 4: new model elements); degraded models of a broken rod or arm (Phase 5); Python/MCP exposure (no pytest or maturin on this machine to run the tests, and sim-py was only `cargo check`ed), the OPC UA/FMU inputs and the app panel (Phase 6); the German chapter and validation page (Phase 7); the T-gantry tear budget gap (0.9 %, cause not found).
+
+## Fault injection, last slice (12 December 2026)
+
+Uncommitted on top of `40494cf8`. Built: `motor.<id>/eccentric_load` (generic in `Sim`: a torque `A sin(angle)` on every rotary motor, A = share of the peak torque; the integration vector has a second work slot before the pushes' so that `pushed()` is unchanged, and the work goes to `fault_energy`; `plain` is false while one is active, healthy runs are bit-identical), `gearbox/tooth_skip` on the single axis (`gear_offset` in its memory; the gearbox sees rotor angle less the offset), the panel's pattern fix (`FaultEntry::rest`), the cable robot's cut-cable spring energy in its equilibrium. Tests with hand calculations and mutation checks: `a_once_per_revolution_load_is_held_against_and_its_work_is_the_fault_row`, `a_gear_tooth_skip_moves_the_carriage_by_the_tooth_over_the_ratio_and_books_no_energy`.
+- Not built, with the reason: the slip element (a torque-limited slip needs its own loss signal, which changes a machine's signal list and the golden catalogue), the play element (needs a lash state in each host machine), the rigid-model cable snap (the rigid model has no state for a winch that has let go), the broken delta rod or arm (the D3 has three arm angles with rigid forearm pairs and no platform orientation: a new model).
+- Not checked: Linux CI (no WSL or Docker here).
+
+## Fault injection, second open-items round (12 December 2026)
+
+Uncommitted on top of `8ccbe340`. `segment.<n>/force_loss` on the mover track (`Machine::motor_flux_loss`, `DriveFaults::segment_loss`, set by `Sim::step` from the plate's share over each segment; two hand-calculation tests, mutation checked); the app's Faults section under Parameters (`Model::fault_list/fault_choices/set_faults/add_fault/remove_fault`, validated on a copy before it is taken, one window test); an arm's brake stuck open falls (palletiser); the validation table's tolerances are the tests' own (a few were wrong: belt budget 0.3 %, leak 1e-3, severity 0 now bit for bit); the T-gantry gap is the budget's end-of-step sampling of the stop damper's jump at the contact. Run: sim-py clippy and the whole pytest suite (44 passed, 29 skipped), the FMU check (fmpy 0.3.x, Windows: t-gantry, single-axis, h-bot FMI 3) all clean. Not built, with the reason in `validation.md`: slip and play elements, once-per-revolution disturbances, strain-wave tooth skip (a shaft disturbance torque is work from outside the electrical side and needs its own budget row, and the slip and play need states the shipped machines do not have), a rigid-model cable snap (refused by design), the degraded delta rod and arm.
+
+## Fault injection, open items worked off (12 December 2026)
+
+- The 2e-8 planner/plant difference on the palletiser was the inverse-kinematics warm start (`Pose.last`) living in two machine copies, 2.3e-10 absolute: `Sim::mirror_model` now copies the plant's memory before each step and `unmirror_model` hands it back; severity 0 is bit for bit (`faults_matrix`), two new tests in `faults.rs` bite (fail without the mirror or the unmirror).
+- A saved FMU state carries the injected faults (format 7); the flaky `fmi2` test was a Windows read lock on a just-written file, fixed in the test.
+- New kinds: `belt/tooth_skip` (a `Machine::fault_event` hook at the step a fault passes severity 0.5) and `cable.<n>/snap`; tests in `faults_wear.rs` with hand calculations and mutation checks.
+- Service life: gearbox catalogues give more than 20 000 h, belts only service factors; documented in the limits.
+- Not built: magnet loss per segment, vertical brake failure beyond `stuck_open`, the Phase 4 elements, a degraded delta model, the app's fault panel; the T-gantry gap is explained: it is the budget's end-of-step sampling of the stop damper's jump at the contact (sign changes and vanishes with the step), not the model.
+
+## Fault injection, interfaces and brake wear (12 December 2026)
+
+On top of the leftovers round (committed as `ea707442`), uncommitted:
+
+- **`Sim::inject(entry, cfg, "PART:KIND[:SEVERITY]")`** adds a fault to a running simulation: it begins at the time it is injected, goes through `reconfigure`, and a refused one changes nothing (the config too). **`inject::fault_table`** is the table `sim-cli faults` prints. Test `a_fault_injected_into_a_running_simulation_begins_now_and_a_refused_one_changes_nothing`.
+- **Python and MCP:** `faults(config)`, `fault_run(config, ...)`, `Sim.fault_report()`, `Sim.inject_fault(part, kind, severity)`; MCP tools `list_faults`, `inject_fault`, `clear_faults`, `run_with_faults`. Built with maturin, tested with pytest in a venv (this machine had neither before): 17 MCP tests passed, the two fault tests of `test_kinematics_sim.py` pass.
+- **OPC UA `command.fault`** (String, write) and **FMU `command.fault`** (String input, last variable, so the other value references stay): `PART:KIND[:SEVERITY]`. A refusal is in `status.refused` (OPC UA) or a warning (FMU). Tests `a_fault_written_by_the_plc_is_injected_and_a_refused_one_is_shown` and `a_fault_text_input_injects_the_fault_as_a_plain_simulation_does` (bit for bit against a plain `Sim::inject` at the same step). An FMU state does not carry injected faults (the snapshot is the simulation's state, not its config): documented in `fmi.md`.
+- **`motor/brake_wear`**: `motor.brake_torque_nm` times `brake_torque_left_at_full` (0.4). Test `a_worn_brake_holds_by_the_torque_the_law_leaves_it`.
+- **Docs:** user guide chapter "Inject faults and wear" (English and German), `validation.md` section "Hand calculations: fault injection" with the limits under "What is not validated".
+
+Still not done: per-cable snap (the cable robot has one `cable.ea_n`), a forced tooth jump (needs a state change), magnet loss per segment (mover track), vertical brake failure; Phase 4 elements (slip and play, once-per-revolution disturbances, strain-wave tooth skip); a degraded model of a broken delta rod or arm (Phase 5); the app's fault panel; the planner/plant difference of 2e-8 on the palletiser (investigated: plant and planning model agree in every signal, scale state, inverse and feedforward each step, and `controller_knows = true` gives a bit-identical run; the cause is not found); the T-gantry's 0.9 % budget gap; a service life for belts and gearboxes.
+
+## Fault injection, Phase 2 completed and the open items (12 December 2026)
+
+The rule table of the first slice grew the kinds the plan listed as left: `mode = "add"` (a backlash that starts from 0: `gearbox` and
+`rack` `backlash_onset`, `indexer` `play_growth`), `also` groups (a belt that hardens is stiffer and less damped), `discrete` failures
+that come whole at severity 0.5 (a belt, band, rope, cable or web parted; guide, gearbox, joint, idler, nut, dancer seized; a
+coupling sheared), `slider = false` for the rules that would count twice or contradict another, selectors (`guide.x`, one axis by the
+first segment of its keys) and the check that a scale of values that are all 0 is refused as having no value. The old machine-specific
+`guide` faults of the single axis and T-gantry are gone: `guide`/`friction` is one rule (the T-gantry's unit test moved to
+`faults_wear.rs`). Equivalence of the plant with the config scaled by hand now also compares the signals and a shake wide enough to leave
+a dead band. The service life of the slider is grounded in the ball screw makers' 10 000 to 20 000 h (L10, MISUMI, THK); none exists for
+belts or gearboxes. Open items: the modal analysis of a sheared D3 left the free arm out (a spring of 1e-3 N m/rad, its mode dropped
+below 0.05 Hz; by hand 600 and 1000 for the others); the planning model's memory mirror is not read by any planner (the guard test
+exists, it does not bite); the T-gantry's tear budget gap (0.9 % with the stops, 0.2 % without) does not fall with `sim.substeps` 4, 8,
+16, so it is not the integration, and it is absent without the tear; not found; the callers table of plant against pristine is in
+the implementation plan. Not built yet: per-cable snap (the cable robot has one `cable.ea_n`), the seal leak of a cylinder (a new
+flow path with its enthalpy), tooth shear and a forced tooth jump, the position-dependent disturbances and the play and slip elements
+(Phase 4), Phase 5 and the front ends of Phase 6.
+
+## Fault injection, Phase 2, second slice: fouled cooling and wear over hours (12 December 2026)
+
+`cooling`/`fouling` scales the thermal resistance (and the time constant with it) of every heated part in `Sim`, where the first
+slice could not reach (they are the simulation's, not the plant's). `maintenance.hours` gives the slider's level as
+`(hours / life)^shape` with a 20 000 h life and a linear shape, both [estimate]s a config can replace: the slider's age is a
+parameter now, not a measured curve. Left in Phase 2: wear that is not a config value (a bent screw, a seized idler, backlash
+that starts from 0), the machines whose wear is their own (cam and linkage machines), belt hardening, and the per-axis guide
+parts still beside the generic friction.
+
+## Fault injection, Phase 2, first slice: wear by rule and the maintenance slider (12 December 2026)
+
+Instead of a `set_fault` on every machine (the plan's way, 11 crates), wear is a table: `wear.toml` names per kind the config
+values it scales by key, `faults.toml` the law, and the plant is rebuilt from the scaled config as the payload's mass is
+(path C), which also gets what the plan warned of, the stale derived fields (the gearbox's stiffness curve follows its keys).
+Twelve kinds on friction, belts, gearboxes, screws, racks, structure and cable chains (the list in `docs/config-reference.md`),
+refused with the keys or the switch named where nothing would change, and `[maintenance] level` fans out to all of them. Found
+on the way: the edits were looked for at every step (a slider has ~40 values), 60 s for the neglected-everywhere test, now 7 s
+(a step of 0.05 in some severity triggers it). Left in Phase 2: the cooling's fouling (the thermal resistances are the
+simulation's), wear over hours, the per-axis parts of the guide on machines that have their own (`guide`, `guide.x`), the
+parts the config has no value for (a bent screw, a seized idler, backlash that starts from 0), and the machines whose faults
+are not config values (the cam and linkage machines' own wear).
+
+## Fault injection, Phase 1, the induction phase loss (12 December 2026)
+
+First thought to need the negative sequence, a second set of flux states; it needs none: with phase a open i_s,alpha = 0 in the
+stator's frame, which the model takes as one constraint (psi_s,alpha = (L_m / L_r) psi_r,alpha, `Induction::reframe`, `rates`
+at w_k = 0) and the converter's frame angle (`Phases::frame_angle`, new, serde default) to turn voltage and currents between
+its frame and the stator's. The interrupted current's energy is booked in `fault` (`Controller::fault_jump`, read by
+`Sim::apply_faults`). Hand tests: no starting torque, the locked-rotor current, the double revolving field's mean torque at
+three slips (0.5 %), the opening energy, the frame turns; sim level: the induction lift's budget with the fault inside the
+window closes to 2e-5 J (0.144 J booked; unbooked it would show), an enable and a restore keep the phase open. Left: no
+phase-loss trip of the drive is simulated, and the field-oriented drive's response to it is observed, not hand-checked. Magnet loss is refused on
+a stepper or an induction motor (`error-fault-not-this-motor`): their own models (`Phases`) have no use of `flux`.

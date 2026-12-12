@@ -20,6 +20,7 @@
 //! | `command.setpoint.<axis>`   | Real    | input       | position setpoint, interpolated as from a PLC         |
 //! | `command.enable`            | Boolean | input       | false switches the drives off (brakes on)             |
 //! | `command.stop_category`     | String  | input       | how false stops them: "0" (off), "1" or "2"           |
+//! | `command.fault`             | String  | input       | a fault to inject from now on: `PART:KIND[:SEVERITY]` |
 //! | `command.cycle`             | Boolean | input       | true starts the configured cycle, false stops it      |
 //! | `command.target.<axis>`     | Real    | input       | the target of a move                                  |
 //! | `command.move`              | Boolean | input       | turning true moves to the targets                     |
@@ -107,6 +108,8 @@ pub enum Kind {
     /// The stop category ("0", "1" or "2", `sim_components::StopCategory`) by which `Enable` turning false stops the
     /// drives; "0" switches them off at once, as before.
     StopCategory,
+    /// A fault to inject from now on, `PART:KIND[:SEVERITY]`; a new text is a new fault (`Sim::inject`).
+    Fault,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -136,7 +139,8 @@ impl Variable {
             | Kind::DriveMode(_)
             | Kind::Torque(_)
             | Kind::Velocity(_)
-            | Kind::StopCategory => "input",
+            | Kind::StopCategory
+            | Kind::Fault => "input",
             Kind::Machine | Kind::ConfigFile | Kind::TimeOptimal | Kind::Effect(_) => "parameter",
         }
     }
@@ -150,7 +154,8 @@ impl Variable {
             | Kind::PathFile
             | Kind::TrajectoryFile
             | Kind::DriveMode(_)
-            | Kind::StopCategory => "String",
+            | Kind::StopCategory
+            | Kind::Fault => "String",
         }
     }
 }
@@ -310,6 +315,7 @@ fn variables(machine: &str, sim: &Sim, cfg: &Config, tr: &Translations) -> Vec<V
     }
     // Last, so that the value references of the variables before it stay as they were.
     out.push(text("command.stop_category", Kind::StopCategory, "fmi-stop-category", "0"));
+    out.push(text("command.fault", Kind::Fault, "fmi-fault", ""));
     out
 }
 

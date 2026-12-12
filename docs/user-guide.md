@@ -22,6 +22,7 @@ Deutsche Fassung: [Benutzerhandbuch](de/benutzerhandbuch.md).
 - [Tune gains and use input shaping](#tune-gains-and-use-input-shaping)
 - [Replay a drive trace and fit parameters](#replay-a-drive-trace-and-fit-parameters)
 - [See where torque and energy go](#see-where-torque-and-energy-go)
+- [Inject faults and wear](#inject-faults-and-wear)
 - [Record raw signals, switch the drives off](#record-raw-signals-switch-the-drives-off)
 - [Connect a PLC over OPC UA](#connect-a-plc-over-opc-ua)
 - [Use the model in Simulink / Modelica via FMI](#use-the-model-in-simulink--modelica-via-fmi)
@@ -2081,6 +2082,37 @@ motor.b.torque,N m,9.671330e-2,4.672720e-2
 
 Without `--signal` every signal is written. In the app, the part "Effect on and off" of the effect views picks the effect and one quantity of the scopes (torque, speed, following error, ...), runs the comparison in the background on the config as it is, and overlays both runs: on solid, off dashed in the same colour, one colour per axis or motor, with a table of the difference. An effect that changes the cycle's timing (corner blending, input shaping) is compared only over the time both passes have.
 
+## Inject faults and wear
+
+A part can fail, wear or drift while the simulation runs: a guide that loses its lubrication, a belt that parts, a motor that loses magnet flux, an encoder that sticks, a mains that sags, a payload that is heavier than the controller thinks. The controller is not told (unless `fault_options.controller_knows`), so the run shows what the machine does and what the drives' monitoring makes of it.
+
+```text
+$ sim-cli faults single-axis
+part	kind	result
+motor.m	magnet_loss	ok
+motor.m	current_limit	ok
+...
+cooling	fouling	error-fault-needs-effect: effects.part_heating
+```
+
+In the app the Parameters tab has a Faults section: each fault of the config with its severity, start and ramp, Remove, and a choice of part and kind to add; a fault the machine cannot take is refused with the reason and the config stays as it was.
+
+`faults MACHINE` lists every part and kind the machine takes (with the `--set` or `--config` of the run); `ok` where this config takes it, else the reason: an effect to switch on, a config value the machine lacks, or a failure the machine has no model for (`error-fault-not-modelled`: a broken delta rod or arm, whose drive train it models as sheared instead).
+
+```text
+$ sim-cli run single-axis --cycle --time 1.5 --set effects.drive_monitoring=true --fault guide:friction:1:0.5 --out trace.csv
+Fault: injected (part kind, severity now from start) guide friction, 1.00 from 0.5000 s
+Fault: no drive monitor tripped on it
+```
+
+`--fault PART:KIND[:SEVERITY[:START_S]]` (severity 1 and start 0 where left out; it may repeat) injects the fault. The report names, per fault, the monitor that caught it and how long after the start, or says none did. A fault the machine cannot take stops the run with the reason and changes nothing. The severity is 0 (healthy) to 1 (as bad as the kind goes) and the law that turns it into a change of the part is in [`faults.toml`](../crates/sim-components/faults.toml) and `wear.toml`, replaced per config by `[fault_law.NAME]`; the shipped laws are estimates, see [what is not validated](validation.md#what-is-not-validated).
+
+**Wear of the whole machine.** `maintenance.level` (0 well kept, 1 neglected) or `maintenance.hours` (the age; 20 000 h is a life) puts every kind of wear the machine has values for at that severity at once. A neglected machine draws more energy for the same cycle and ends up further from its setpoints.
+
+**Into a running simulation.** From Python `sim.inject_fault(part, kind, severity)` (the fault begins now; a refused one raises with the reason and changes nothing), `ks.faults(config)` lists the table and `ks.fault_run(config, ...)` returns the report; the MCP server has `list_faults`, `inject_fault`, `clear_faults` and `run_with_faults`. A PLC writes `PART:KIND[:SEVERITY]` to the OPC UA node `command.fault` (a refusal is in `status.refused`); an FMU has the string input `command.fault`.
+
+All keys: [`[[fault]]`, `[fault_options]` and `[fault_law]`](config-reference.md#fault-fault_options-and-fault_law); the models and their checks: [Fault injection](model-reference.md#fault-injection).
+
 ## Record raw signals, switch the drives off
 
 ```text
@@ -2162,6 +2194,7 @@ This prints `OPC UA server listening at opc.tcp://127.0.0.1:4840/` and the folde
 | `command.enable` | Boolean | write | `true` switches the drives on again |
 | `command.stop_category` | Int32 | write | 0, 1 or 2 stops the machine in that stop category (see [emergency stop](#how-far-does-it-travel-after-an-emergency-stop)); reads −1 until written |
 | `command.path` | String | write | A path in the text of a path file (see [Run a path](#run-a-path-and-read-path-error)), one piece per line. Reads back what was written |
+| `command.fault` | String | write | A fault to inject from now on as `PART:KIND` or `PART:KIND:SEVERITY` (the parts and kinds are those of `sim-cli faults`). One the machine cannot take (an effect off, a value missing, a failure that is not modelled) is shown in `status.refused` and changes nothing |
 | `command.path_time_optimal` | Boolean | write | `true` plans the path as fast as the motors allow (as `--time-optimal`), `false` within the axis limits (the default) |
 | `command.run_path` | Boolean | write | `true` plans `command.path` from where the machine stands and runs it |
 | `status.busy` | Boolean | read | A move, a path or the cycle is under way |
@@ -2218,13 +2251,14 @@ By default `fmu` takes the binary built next to `sim-cli` (`target/release/sim_f
 | `command.target.<axis id>`, `command.move` | Real, Boolean | input | `command.move` turning `true` moves to the targets (start value: the start pose) |
 | `command.path`, `command.path_file`, `command.trajectory_file`, `command.run_path` | String, String, String, Boolean | input | `command.run_path` turning `true` plans the path (the text of a path file, or the file named) from where the machine stands and runs it; with `command.trajectory_file` set, it runs that file of poses at times (as `sim-cli run --trajectory` reads it) instead |
 | `command.stop_category` | String | input | How `command.enable` turning `false` stops the drives: "0" (start value) takes the torque off at once, "1" brakes on the quick-stop ramp, "2" brakes and holds with the torque on (see [emergency stop](#how-far-does-it-travel-after-an-emergency-stop)) |
+| `command.fault` | String | input | A fault to inject from now on at the next communication point, `PART:KIND[:SEVERITY]` as `sim-cli faults` lists them; a new text is a new fault. One the machine cannot take is a warning and changes nothing (see [fmi.md](fmi.md)) |
 | `command.mode.<motor id>`, `command.torque.<motor id>`, `command.velocity.<motor id>` | String, Real, Real | input | The drive's mode, "position" (start value), "velocity" or "torque", and its speed or torque setpoint from your own controller ([below](#test-your-own-controller)) |
 | `time_optimal` | Boolean | parameter | `true` times paths as fast as the motors allow (as `--time-optimal`), `false` (start value) within the axis limits |
 | `machine` | String | parameter | The machine id |
 | `config_file` | String | parameter | A config file to use instead of the one in the FMU; empty (the start value) for the one in the FMU |
 | `effects.<name>` | Boolean | parameter | Each effect switch, start value as in the config; a value set here wins over the config file's |
 
-The names are the signal ids as in the CSV columns (naming convention "flat"). The value reference of a variable is its place in the list, `time` counted as 0 (`command.stop_category` comes last, after the effects, so that the others keep theirs).
+The names are the signal ids as in the CSV columns (naming convention "flat"). The value reference of a variable is its place in the list, `time` counted as 0 (`command.stop_category` and `command.fault` come last, after the effects, so that the others keep theirs).
 
 How a step works:
 

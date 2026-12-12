@@ -204,6 +204,17 @@ impl ToothJump {
         0.5 * self.mass * slip[1] * (2.0 * surface_speed + slip[1]) + ridge
     }
 
+    /// A jump forced one pitch on in the direction of the pull `a - b` (+u where they are level), the teeth in mesh: the belt
+    /// that rides over a tooth for a shock or a foreign body, where `update` would let one end. `false` with the teeth already out.
+    pub fn skip(&self, slip: &mut [f64], a: f64, b: f64) -> bool {
+        if slip[2] != 0.0 {
+            return false;
+        }
+        slip[0] += if a < b { -self.pitch } else { self.pitch };
+        slip[4] += 1.0;
+        true
+    }
+
     /// After a step: starts a jump where the teeth climb out at the tensions `a`, `b` (the section that +u feeds
     /// and the other one), or ends one where the belt has crossed the next groove (a jump) or the one it left: belt
     /// and pulley then share their momentum, `surface_speed` the pulley's and `rest_mass` its inertia without the belt

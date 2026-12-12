@@ -1671,6 +1671,86 @@ fn fmu(config: &PyConfig, path: PathBuf, binaries: Vec<PathBuf>, fmi: u8, lang: 
     std::fs::write(&path, sim_fmi::zip(&files)).map_err(|e| PyValueError::new_err(format!("{}: {e}", path.display())))
 }
 
+/// The columns of `Sim.fault_report` for `sim`.
+fn report_columns<'py>(py: Python<'py>, entry: &MachineEntry, sim: &Sim) -> PyResult<Bound<'py, PyDict>> {
+    let lines = sim.fault_report();
+    let tr = texts(entry);
+    let motors: Vec<&'static str> = sim.machine.motors().iter().map(|m| m.id).collect();
+    let out = PyDict::new(py);
+    out.set_item("part", lines.iter().map(|l| l.part.clone()).collect::<Vec<_>>())?;
+    out.set_item("kind", lines.iter().map(|l| l.kind.clone()).collect::<Vec<_>>())?;
+    out.set_item("severity", lines.iter().map(|l| l.severity).collect::<Vec<_>>())?;
+    out.set_item("start_s", lines.iter().map(|l| l.start_s).collect::<Vec<_>>())?;
+    out.set_item("begun", lines.iter().map(|l| l.begun).collect::<Vec<_>>())?;
+    let detected = |l: &sim_components::inject::FaultLine| {
+        l.detected.as_ref().map(|(t, s)| (tr.tr(t.monitor.key()), motors[t.drive], *s))
+    };
+    out.set_item("detected_by", lines.iter().map(|l| detected(l).map(|d| d.0)).collect::<Vec<_>>())?;
+    out.set_item("detected_motor", lines.iter().map(|l| detected(l).map(|d| d.1)).collect::<Vec<_>>())?;
+    out.set_item("detected_after_s", lines.iter().map(|l| detected(l).map(|d| d.2)).collect::<Vec<_>>())?;
+    Ok(out)
+}
+
+/// Simulates `time` seconds as `run` does (the cycle, a move, a path or a trajectory) and returns what the injected faults did, as
+/// the columns of `Sim.fault_report`: part, kind, severity, start_s, begun, detected_by, detected_motor, detected_after_s. Switch
+/// on `effects.drive_monitoring` for the drives to trip.
+#[pyfunction]
+#[pyo3(signature = (config, *, cycle=false, move_to=None, path=None, trajectory=None, time_optimal=false, time=2.0))]
+fn fault_run<'py>(
+    py: Python<'py>,
+    config: &PyConfig,
+    cycle: bool,
+    move_to: Option<Vec<f64>>,
+    path: Option<String>,
+    trajectory: Option<String>,
+    time_optimal: bool,
+    time: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    if !(time.is_finite() && time >= 0.0) {
+        return Err(PyValueError::new_err("time must be finite and not negative"));
+    }
+    let (entry, cfg) = (config.entry, config.cfg.clone());
+    let sim = py
+        .detach(|| -> Result<Sim, String> {
+            let tr = texts(entry);
+            let mut sim = Sim::new(entry, &cfg).map_err(|e| tr.tr_arg(e.key(), e.detail()))?;
+            if let Some(command) =
+                motion(entry, &sim, cycle, move_to, path.as_deref(), trajectory.as_deref(), time_optimal)?
+            {
+                sim.command(command).map_err(|e| tr.tr(e.key).to_string())?;
+            }
+            // The cap is on the steps of this machine's base step, as `run` and `Sim.step` have it.
+            let steps = (time / sim.dt).round();
+            if steps > MAX_RUN_STEPS {
+                return Err(format!("time = {time} s: at most {MAX_RUN_STEPS:.0e} base steps of {} s", sim.dt));
+            }
+            for _ in 0..steps as u64 {
+                sim.step();
+            }
+            Ok(sim)
+        })
+        .map_err(PyValueError::new_err)?;
+    report_columns(py, entry, &sim)
+}
+
+/// Every part and kind of fault the machine takes (`sim-cli faults`), as columns: "part", "kind", "ok" (the config takes it) and
+/// "reason" (why not, in words: the effect to switch on, the config values it lacks, or that the failure is not modelled; "" where
+/// it is taken). Inject one with `config["fault"] = [{"part": ..., "kind": ..., "severity": 1.0, "start_s": 0.5}]`.
+#[pyfunction]
+fn faults<'py>(py: Python<'py>, config: &PyConfig) -> PyResult<Bound<'py, PyDict>> {
+    let entry = config.entry;
+    let rows = sim_components::inject::fault_table(entry, &config.cfg).map_err(|e| config_error(entry, e))?;
+    let tr = texts(entry);
+    let out = PyDict::new(py);
+    out.set_item("part", rows.iter().map(|r| r.part.clone()).collect::<Vec<_>>())?;
+    out.set_item("kind", rows.iter().map(|r| r.kind.clone()).collect::<Vec<_>>())?;
+    out.set_item("ok", rows.iter().map(|r| r.refused.is_none()).collect::<Vec<_>>())?;
+    let reason =
+        |r: &sim_components::inject::FaultRow| r.refused.as_ref().map_or(String::new(), |(key, d)| tr.tr_arg(key, d));
+    out.set_item("reason", rows.iter().map(reason).collect::<Vec<_>>())?;
+    Ok(out)
+}
+
 /// A simulation stepped from Python, for a controller of the user's own: each `step` runs one controller cycle
 /// (`profile.setpoint_interval_s`, or `time` seconds) with the given torques, speeds or position setpoints held over it
 /// (`sim_components::DriveMode`), and returns every signal at its end. What it ran is recorded as `analyze` measures a
@@ -1801,6 +1881,24 @@ impl PySim {
     /// Every signal now, as `{signal id: float}`.
     fn signals<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         self.signal_dict(py)
+    }
+
+    /// Injects a fault into the running simulation from now on (`part` and `kind` as `faults` lists them, `severity` 0 to 1). A fault
+    /// the machine cannot take is refused with `ValueError`, naming what is missing, and nothing changes. `reset` keeps it.
+    #[pyo3(signature = (part, kind, severity=1.0))]
+    fn inject_fault(&mut self, part: &str, kind: &str, severity: f64) -> PyResult<()> {
+        if part.contains(':') || kind.contains(':') {
+            return Err(PyValueError::new_err("part and kind may not contain ':'"));
+        }
+        self.sim
+            .inject(self.entry, &mut self.cfg, &format!("{part}:{kind}:{severity:?}"))
+            .map_err(|e| config_error(self.entry, e))
+    }
+
+    /// What the injected faults did so far, as columns: "part", "kind", "severity" (now), "start_s", "begun", and where the drives'
+    /// monitoring tripped after the fault began "detected_by" (the monitor, else None), "detected_motor", "detected_after_s".
+    fn fault_report<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        report_columns(py, self.entry, &self.sim)
     }
 
     /// The simulated time, s.
@@ -1970,6 +2068,8 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(check_dataset, m)?)?;
     m.add_function(wrap_pyfunction!(fmu, m)?)?;
     m.add_function(wrap_pyfunction!(accuracy, m)?)?;
+    m.add_function(wrap_pyfunction!(faults, m)?)?;
+    m.add_function(wrap_pyfunction!(fault_run, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())
 }

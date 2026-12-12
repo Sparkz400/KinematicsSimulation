@@ -1,0 +1,208 @@
+# The laws that turn a fault's severity (0 healthy, 1 as bad as the kind goes) into a change of a part. Every value is
+# an [estimate], what a part of this kind has been seen to get to at the end of its life, not one maker's figure; a
+# machine's config overrides one under [fault_law] with the same name.
+
+# The factor on a guide's Coulomb, stiction and viscous friction at severity 1: a guide that has lost its lubrication
+# or runs in dirt carries three to ten times its friction. [estimate], bounds 2 to 10.
+guide_friction_at_full = 5.0
+
+# The share of a motor's magnet flux that is gone at severity 1 (a rotor that has been heated or hit by a reverse field
+# beyond its limit): neodymium magnets lose a few per cent in a lifetime and tens of per cent when demagnetised. [estimate],
+# bounds 0.1 to 0.6.
+magnet_loss_at_full = 0.4
+
+# The share of the torque limits that is left at severity 1 (a drive that derates for heat or a supply that cannot give its
+# current): half of the rated current is a drive on its way to a trip. [estimate], bounds 0.2 to 0.8.
+current_limit_at_full = 0.5
+
+# The encoder's error at severity 1, rad at the motor: a coupling that slipped by a sixth of a turn. [estimate], bounds
+# 0.05 to 1.0.
+encoder_offset_at_full_rad = 0.2
+
+# The standard deviation of the noise on the motor encoder at severity 1, rad: a dirty scale or a loose connector shows as
+# jitter of a few hundred counts of a 20-bit encoder (6e-6 rad a count). [estimate], bounds 1e-4 to 1e-2.
+encoder_noise_at_full_rad = 0.001
+
+# The amplitude of the once-per-revolution error at severity 1, rad: a disc mounted 0.05 mm off-centre on a 20 mm radius
+# track reads 2.5 mrad wrong; a bad one 10 mrad. [estimate], bounds 1e-3 to 3e-2.
+encoder_eccentricity_at_full_rad = 0.01
+
+# The amplitude of the once-per-revolution load torque at severity 1, as a share of the motor's peak torque: an eccentric
+# pulley or rotor, a bent screw or a worn shaft seat, 25 % of the peak at its worst. [estimate], bounds 0.05 to 0.5.
+eccentric_load_at_full = 0.25
+
+# The load-side scale's constant error at severity 1, in the tool axes' units (m or rad): a scale that slipped on its mount.
+# [estimate], bounds 1e-4 to 2e-3.
+load_encoder_offset_at_full = 0.0005
+
+# The share of the fieldbus frames that are lost at severity 1: a cable or a switch port that drops frames, as the
+# worst of the 1 % to 10 % that make a cell stop on a PROFINET IRT line. [estimate], bounds 0.05 to 0.5.
+frame_loss_at_full = 0.3
+
+# The profile cycles a frame takes more at severity 1: a switch that queues or a ring that reconfigures. [estimate], bounds
+# 2 to 20.
+latency_cycles_at_full = 8.0
+
+# The share the payload weighs more than the controller thinks at severity 1 (a wrong recipe, a part that soaked up
+# water, a second part picked up with the first). [estimate], bounds 0.2 to 1.0.
+payload_mass_at_full = 0.5
+
+# The rise of the air round the machine at severity 1, K: a cabinet or a hall without its cooling, 20 to 45 degC.
+# [estimate], bounds 10 to 40.
+ambient_rise_at_full_k = 25.0
+
+# How much further the payload's centre of gravity is from the platform's centre at severity 1, as a share of the offset the
+# config gives it (a part picked up off-centre, a hanging tool): 3 times the offset. Only for a machine with such an offset
+# (`mass.payload_offset_m`). [estimate], bounds 0.5 to 4.
+cog_shift_at_full = 2.0
+
+# The share the process force is greater by at severity 1 (a jam, a part pressed in crooked, a blunt tool): 3 times the
+# configured force. Held for the duration of the fault, so a spike takes an intermittent `pattern` with a short duty.
+# [estimate], bounds 0.5 to 4.
+process_force_at_full = 2.0
+
+# The inverter's dead zone at severity 1, as a share of the drive's peak torque: the dead time of an output stage
+# costs 1 to 3 % of the bus voltage, and a worn one (slow gate drivers, aged switches) several times that.
+# [estimate], bounds 0.02 to 0.1.
+dead_band_at_full = 0.05
+
+# The share of the mains voltage that is left at severity 1 (a weak feeder or a transformer under load): the supply
+# standards allow -10 % and brown-outs of -30 % are common on weak lines. [estimate], bounds 0.5 to 0.9.
+mains_sag_at_full = 0.7
+
+# The share of the DC link's capacitance that is left at severity 1: electrolytic capacitors are at the end of their life at
+# -20 % and fail well before -40 %. [estimate], bounds 0.4 to 0.8.
+capacitance_left_at_full = 0.6
+
+# The factor on the thermal resistance of the parts that warm at severity 1 (dust on the fins, a fan that turns slower): 1.5, and
+# their time constant by the same factor (the heat capacity is the same). [estimate], bounds 1.2 to 3.
+cooling_resistance_at_full = 1.5
+
+# The service life, in operating hours, at which the maintenance slider's `hours` has worn every part to severity 1. The one published
+# basis is the ball screw's: makers give design lives of 10 000 h (industrial machinery) to 20 000 h (machine tools) at L10, the load at
+# which 90 % of screws last that long (MISUMI's ball screw selection; THK's service life, Lh = L10 / (60 N)); this takes the upper
+# figure. No maker publishes one for belts or planetary gearboxes, and a real life scales with the cube of the load. [estimate],
+# bounds 10 000 to 20 000 for a ball screw, wider for the rest.
+service_life_h = 20000.0
+
+# The shape of the wear over the life: severity = (hours / life)^shape. 1 is linear; above 1 a machine stays good a long time and then
+# wears out fast, as a bearing does. [estimate], bounds 1 to 3.
+wear_exponent = 1.0
+
+# The factor on the friction of a part that has lost its grease or runs in dust, at severity 1 (a bearing, a guide, a joint, a
+# slide): three times its friction, the lower end of what a dry or dirty one carries. [estimate], bounds 2 to 10.
+friction_at_full = 3.0
+
+# The share of a belt's pretension that is left at severity 1 (creep, a tensioner that gave up): 0.4. [estimate], bounds 0.2 to 0.8.
+belt_pretension_left_at_full = 0.4
+
+# The share of a belt's (or band's) stiffness that is left at severity 1 (frayed cords, heat, oil): 0.7. [estimate], bounds 0.5 to 0.9.
+belt_stiffness_left_at_full = 0.7
+
+# The factor on a gearbox's or rack's backlash (and a gearbox's hysteresis) at severity 1, from tooth wear: a worn gearbox has
+# two to five times its new lost motion. A backlash of 0 stays 0. [estimate], bounds 2 to 5.
+gearbox_backlash_at_full = 3.0
+
+# The share of a gearbox's (or rack's) stiffness that is left at severity 1, from worn teeth and bearings: 0.6. [estimate],
+# bounds 0.4 to 0.9.
+gearbox_stiffness_left_at_full = 0.6
+
+# The factor on a gearbox's efficiency at severity 1: a worn one with old grease loses about a tenth more of what it passes
+# (0.95 becomes 0.855). [estimate], bounds 0.8 to 0.97.
+gearbox_efficiency_left_at_full = 0.9
+
+# The share of a screw's preload that is left at severity 1 (worn balls): 0.3. [estimate], bounds 0.1 to 0.6.
+screw_preload_left_at_full = 0.3
+
+# The share of a screw's nut and support stiffness that is left at severity 1: 0.5. [estimate], bounds 0.3 to 0.8.
+screw_stiffness_left_at_full = 0.5
+
+# The factor on a screw's friction coefficient at severity 1 (lubricant gone, chips in the thread): 3. [estimate], bounds 2 to 6.
+screw_friction_at_full = 3.0
+
+# The share of a frame's, base's and arm's stiffness that is left at severity 1 (loose bolts, cracked welds, worn joints): 0.7.
+# [estimate], bounds 0.4 to 0.9.
+structure_stiffness_left_at_full = 0.7
+
+# The factor on a cable chain's drag at severity 1 (stiff, dirty, ageing cables): 3. [estimate], bounds 2 to 5.
+cable_chain_drag_at_full = 3.0
+
+# The factor on a belt's stiffness at severity 1 when it hardens (cold, age, ozone): 1.3. [estimate], bounds 1.1 to 2.
+belt_stiffness_up_at_full = 1.3
+
+# The factor on a belt's damping at severity 1 when it hardens: 0.6. [estimate], bounds 0.3 to 0.9.
+belt_damping_left_at_full = 0.6
+
+# The factor on a belt's pretension at severity 1 when it is over-tightened: 1.5. [estimate], bounds 1.2 to 2.
+belt_pretension_up_at_full = 1.5
+
+# The backlash a gearbox gains at severity 1 where it had none, rad: 2 arcmin, 6e-4 rad (a planetary gearbox's new backlash is
+# 3 to 10 arcmin; worn, it doubles). [estimate], bounds 2e-4 to 3e-3.
+gearbox_backlash_onset_rad = 0.0006
+
+# The backlash a rack and pinion gains at severity 1, m: 0.2 mm (a new rack pair has 0.02 to 0.1 mm). [estimate], bounds 1e-4 to 1e-3.
+rack_backlash_onset_m = 0.0002
+
+# The play a cam indexer's or Geneva drive's locking gains at severity 1 as the follower and the locking surfaces wear, rad: 0.002
+# (0.11 degrees). [estimate], bounds 5e-4 to 1e-2.
+locking_play_onset_rad = 0.002
+
+# The factor on the force of a return or preload spring at severity 1 (fatigue, a broken coil, an air spring that leaks): 0.6.
+# [estimate], bounds 0.3 to 0.9.
+spring_left_at_full = 0.6
+
+# What is left of a belt's stiffness and damping at severity 1 when it has parted: 1e-4 (the model needs a positive stiffness), and of
+# its pretension: 1e-6. [estimate]
+belt_cut_stiffness_left = 1e-4
+belt_cut_pretension_left = 1e-6
+
+# The factor on the friction of a part that has seized (a bearing, a joint, a nut, an idler, a guide carriage) at severity 1: 1000,
+# which no drive here can turn against. [estimate], bounds 100 to 1e5.
+seized_friction_at_full = 1000.0
+
+# The factor on a screw's friction coefficient at severity 1 when its nut seizes: 30 (the screw then does not back-drive and turns only
+# against what the drive can give). [estimate], bounds 10 to 100.
+screw_seized_friction_at_full = 30.0
+
+# What is left of a coupling's or a shaft's torsional stiffness and damping at severity 1 when it has sheared: 1e-3. [estimate], bounds 1e-4 to 1e-2.
+coupling_shear_stiffness_left = 1e-3
+
+# What is left of a band's stiffness at severity 1 when it has parted, and of its pretension. [estimate]
+band_cut_stiffness_left = 1e-4
+band_cut_pretension_left = 1e-6
+
+# The factor on a worm's friction coefficient at severity 1 when its self-locking is lost (a polished or lubricated worm back-drives): 0.2.
+# [estimate], bounds 0.1 to 0.5.
+worm_friction_left_at_full = 0.2
+
+# What is left of a rope's or a cable's stiffness and damping at severity 1 when it has parted: 1e-4 (the model needs a positive stiffness).
+# [estimate]
+rope_cut_stiffness_left = 1e-4
+
+# What is left of a web's modulus at severity 1 when it has broken: 1e-4. [estimate]
+web_break_modulus_left = 1e-4
+
+# The factor on the effective pull at which a belt's teeth climb out of a pulley (`belt.tooth_jump_factor`) at severity 1 when the teeth
+# are worn: 0.6, and on the teeth's stiffness in series with the belt: 0.5. [estimate], bounds 0.3 to 0.9.
+tooth_jump_factor_left_at_full = 0.6
+tooth_mesh_stiffness_left_at_full = 0.5
+
+# The same when several teeth are stripped (a tooth shear): the pull at which the belt jumps falls to 0.15 of its value and the teeth in
+# mesh to 0.5. [estimate]
+tooth_shear_jump_factor_left = 0.15
+tooth_shear_teeth_in_mesh_left = 0.5
+
+# The ripple fraction of the torque a servo gains at severity 1 when its commutation is off or a phase is weak (a torque-level stand-in
+# for the true three-phase fault, at the electrical order the motor's `ripple_order` names): 0.15 added. [estimate], bounds 0.05 to 0.3.
+commutation_ripple_added = 0.15
+
+# The factor on a motor's cogging torque at severity 1 when its magnets are damaged or its rotor eccentric: 3. [estimate], bounds 2 to 6.
+cogging_up_at_full = 3.0
+
+# The conductance a worn piston seal leaks between the chambers at severity 1 (added to `seal_leak_c_dm3_s_bar`), l/(s bar): 0.02,
+# 0.12 l/s at 6 bar across, about 7 NL/min, a few percent of a small cylinder's air use. [estimate], bounds 0.005 to 0.1.
+seal_leak_added = 0.02
+
+# The factor on a holding brake's torque at severity 1 when its lining is worn or oiled: 0.4. Maker's service intervals call a brake
+# worn out at the loss of its rated torque by some tenth, an oiled one holds far less. [estimate], bounds 0.2 to 0.8.
+brake_torque_left_at_full = 0.4
