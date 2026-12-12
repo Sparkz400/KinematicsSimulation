@@ -196,37 +196,7 @@ pub fn generalised_eigenvalues(m: &Mat, k: &Mat, n: usize) -> Option<Vec<f64>> {
         let row = lower_solve(x[r]);
         a[r][..n].copy_from_slice(&row[..n]);
     }
-    for _ in 0..100 {
-        let off: f64 = (0..n)
-            .flat_map(|i| (0..n).filter(move |&j| j != i).map(move |j| (i, j)))
-            .map(|(i, j)| a[i][j] * a[i][j])
-            .sum();
-        if off < 1e-24 * (0..n).map(|i| a[i][i] * a[i][i]).sum::<f64>().max(1e-300) {
-            break;
-        }
-        for p in 0..n {
-            for q in p + 1..n {
-                if a[p][q].abs() < 1e-300 {
-                    continue;
-                }
-                let theta = 0.5 * (2.0 * a[p][q]).atan2(a[q][q] - a[p][p]);
-                let (s, c) = theta.sin_cos();
-                for k in 0..n {
-                    let (kp, kq) = (a[k][p], a[k][q]);
-                    a[k][p] = c * kp - s * kq;
-                    a[k][q] = s * kp + c * kq;
-                }
-                for k in 0..n {
-                    let (pk, qk) = (a[p][k], a[q][k]);
-                    a[p][k] = c * pk - s * qk;
-                    a[q][k] = s * pk + c * qk;
-                }
-            }
-        }
-    }
-    let mut out: Vec<f64> = (0..n).map(|i| a[i][i]).collect();
-    out.sort_by(f64::total_cmp);
-    Some(out)
+    Some(sim_components::chain::eigenvalues(a[..n].iter().flat_map(|row| row[..n].iter().copied()).collect(), n))
 }
 
 /// The damping ratio of the mode of K v = lambda M v at `lambda` under the damping matrix C, over the leading `n`

@@ -48,7 +48,7 @@ use sim_components::chain::{
 };
 use sim_components::joint::RotaryJoint;
 use sim_components::mech::{HardStop, ShaftFriction, ThermalFeedback};
-use sim_components::rigid::{M3, V3, about, add, cross, dot, matmul, mul};
+use sim_components::rigid::{M3, V3, add, cross, dot, exp, log, matmul, mul, transpose};
 use sim_components::transmission::BallScrew;
 use sim_core::{
     AxisInfo, Config, ConfigError, Label, Machine, MachineEntry, MotorInfo, Part, RatingCheck, Scene, Shape, SignalInfo,
@@ -115,36 +115,6 @@ fn sub(a: V3, b: V3) -> V3 {
 
 fn norm(a: V3) -> f64 {
     dot(a, a).sqrt()
-}
-
-fn transpose(m: &M3) -> M3 {
-    std::array::from_fn(|i| std::array::from_fn(|j| m[j][i]))
-}
-
-/// The rotation of a rotation vector.
-pub fn exp(r: V3) -> M3 {
-    let angle = norm(r);
-    if angle == 0.0 { about([0.0, 0.0, 1.0], 0.0) } else { about(r.map(|v| v / angle), angle) }
-}
-
-/// The rotation vector (axis times angle, angle up to pi) of a rotation matrix.
-pub fn log(r: &M3) -> V3 {
-    let vee = [r[2][1] - r[1][2], r[0][2] - r[2][0], r[1][0] - r[0][1]];
-    let cos = ((r[0][0] + r[1][1] + r[2][2] - 1.0) / 2.0).clamp(-1.0, 1.0);
-    let sin = 0.5 * norm(vee);
-    let angle = sin.atan2(cos);
-    if angle < 1e-6 {
-        // sin a / a = 1 - a^2/6: below 1e-6 rad the correction is under 1e-12 of the angle.
-        return vee.map(|v| 0.5 * v * (1.0 + angle * angle / 6.0));
-    }
-    if angle < PI - 1e-6 {
-        return vee.map(|v| v * angle / (2.0 * sin));
-    }
-    let i = (0..3).max_by(|&a, &b| r[a][a].total_cmp(&r[b][b])).unwrap_or(0);
-    let col: V3 = std::array::from_fn(|k| r[k][i] + if k == i { 1.0 } else { 0.0 });
-    let n = norm(col);
-    let sign = if dot(col, vee) < 0.0 { -1.0 } else { 1.0 };
-    col.map(|v| sign * v / n * angle)
 }
 
 /// The inverse of J (rows), column by column; `None` where it is singular.

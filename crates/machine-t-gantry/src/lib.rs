@@ -25,6 +25,7 @@
 //! lower carriage idlers at 2 vx + vz (left) and 2 vx - vz (right), and the Z-bottom idler, which rises
 //! with z, at 2 vx.
 
+use sim_components::chain::{Short, eigen};
 use sim_components::mech::{
     Belt, CableChain, Gearbox, HardStop, HoldingBrake, JUMP_STATES, Lugre, Ripple, SectionForce, ShaftFriction,
     ThermalFeedback, ToothJump, ToothMesh, drive_excitations, span_detuning, span_frequency, wrap_angle,
@@ -170,7 +171,7 @@ pub struct TGantry {
     dwelling: bool,
     /// An obstacle's push on the contact coordinates (`Machine::set_tool_force`): the tool's [X, Z], or with the lean the
     /// elastic model's `coordinates`. Held until changed.
-    push: Stack<f64, MAX_COORDINATES>,
+    push: Short<f64, MAX_COORDINATES>,
     stops: HardStop,
     /// Holding brake of one motor shaft.
     brake: HoldingBrake,
@@ -302,49 +303,6 @@ const N_RIGID: usize = 8;
 /// The most coordinates that carry mass in the elastic model: x, z, the sway q, the lean u and the beam's deflection w.
 const MAX_COORDINATES: usize = 5;
 
-/// A short list on the stack (the elastic model's per-step vectors are at most `MAX_COORDINATES` squared long), which
-/// reads as a slice of what has been pushed.
-#[derive(Clone, Copy)]
-struct Stack<T, const N: usize> {
-    items: [T; N],
-    len: usize,
-}
-
-impl<T: Copy + Default, const N: usize> Stack<T, N> {
-    fn new() -> Self {
-        Self { items: [T::default(); N], len: 0 }
-    }
-
-    /// `len` default entries (zeros for numbers).
-    fn of_len(len: usize) -> Self {
-        Self { items: [T::default(); N], len }
-    }
-
-    fn push(&mut self, item: T) {
-        self.items[self.len] = item;
-        self.len += 1;
-    }
-}
-
-impl<T: std::fmt::Debug, const N: usize> std::fmt::Debug for Stack<T, N> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        (**self).fmt(f)
-    }
-}
-
-impl<T, const N: usize> std::ops::Deref for Stack<T, N> {
-    type Target = [T];
-    fn deref(&self) -> &[T] {
-        &self.items[..self.len]
-    }
-}
-
-impl<T, const N: usize> std::ops::DerefMut for Stack<T, N> {
-    fn deref_mut(&mut self) -> &mut [T] {
-        &mut self.items[..self.len]
-    }
-}
-
 /// The eigenpairs of K x = w2 M x for the symmetric n x n matrices `m` (positive definite) and `k`, row by row, lowest
 /// w2 first, each x scaled to x'Mx = 1: the eigenvalues of L^-1 K L^-T (M = L L') by Jacobi rotations, x = L^-T y. Empty
 /// where M is not positive definite.
@@ -371,45 +329,15 @@ fn generalised_eigen(m: &[f64], k: &[f64], n: usize) -> Vec<(f64, Vec<f64>)> {
             w[i * n + j] = sum / l[i * n + i];
         }
     }
-    let mut a: Vec<f64> = (0..n * n)
+    let a: Vec<f64> = (0..n * n)
         .map(|rc| {
             let (r, c) = (rc / n, rc % n);
             (0..n).map(|p| (0..n).map(|q| w[r * n + p] * k[p * n + q] * w[c * n + q]).sum::<f64>()).sum()
         })
         .collect();
-    let mut v: Vec<f64> = (0..n * n).map(|rc| f64::from(u8::from(rc / n == rc % n))).collect();
-    for _ in 0..100 {
-        let off: f64 = (0..n * n).filter(|rc| rc / n != rc % n).map(|rc| a[rc] * a[rc]).sum();
-        let diag: f64 = (0..n).map(|i| a[i * n + i] * a[i * n + i]).sum();
-        if !(off > 1e-30 * diag) {
-            break;
-        }
-        for p in 0..n {
-            for q in p + 1..n {
-                if a[p * n + q] == 0.0 {
-                    continue;
-                }
-                let theta = (a[q * n + q] - a[p * n + p]) / (2.0 * a[p * n + q]);
-                let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
-                let (cs, sn) = (1.0 / (t * t + 1.0).sqrt(), t / (t * t + 1.0).sqrt());
-                for r in 0..n {
-                    let (rp, rq) = (a[r * n + p], a[r * n + q]);
-                    (a[r * n + p], a[r * n + q]) = (cs * rp - sn * rq, sn * rp + cs * rq);
-                }
-                for r in 0..n {
-                    let (pr, qr) = (a[p * n + r], a[q * n + r]);
-                    (a[p * n + r], a[q * n + r]) = (cs * pr - sn * qr, sn * pr + cs * qr);
-                }
-                for r in 0..n {
-                    let (rp, rq) = (v[r * n + p], v[r * n + q]);
-                    (v[r * n + p], v[r * n + q]) = (cs * rp - sn * rq, sn * rp + cs * rq);
-                }
-            }
-        }
-    }
-    let mut pairs: Vec<(f64, Vec<f64>)> = (0..n)
-        .map(|i| (a[i * n + i], (0..n).map(|r| (0..n).map(|p| w[p * n + r] * v[p * n + i]).sum()).collect()))
-        .collect();
+    let (eig, v) = eigen(a, n);
+    let mut pairs: Vec<(f64, Vec<f64>)> =
+        (0..n).map(|i| (eig[i], (0..n).map(|r| (0..n).map(|p| w[p * n + r] * v[p * n + i]).sum()).collect())).collect();
     pairs.sort_by(|x, y| x.0.total_cmp(&y.0));
     pairs
 }
@@ -512,7 +440,7 @@ impl TGantry {
                 on("process_force", cfg.f64("process.force_z_n")?)?,
             ],
             dwelling: false,
-            push: Stack::of_len(2),
+            push: Short::zeros(2),
             stops: HardStop::from_config(cfg)?,
             brake,
             brake_engaged: false,
@@ -658,8 +586,8 @@ impl TGantry {
 
     /// The elastic model's coordinates that carry mass, in the order of `elastic_mass`: x (the carriage on the frame), z,
     /// with effects.frame_compliance the frame's sway q, with a flexible Z axis its lean u.
-    fn coordinates(&self) -> Stack<usize, MAX_COORDINATES> {
-        let mut at = Stack::new();
+    fn coordinates(&self) -> Short<usize, MAX_COORDINATES> {
+        let mut at = Short::default();
         at.push(X);
         at.push(Z);
         if self.frame.is_some() {
@@ -682,11 +610,11 @@ impl TGantry {
     /// comment), the difference of two speeds over ground in which the frame's sway q' cancels, so the idlers ride on x'.
     ///   and the belt's 1/2 xx x'^2 + xz x' z' + cross q' x' + 1/2 sway q'^2   (`belt_mass`, `belt_sway`)
     /// (without the lean mz rides on w). The derivatives, the energy, the modes and the frame's momentum all take this.
-    fn elastic_mass(&self, x: f64, z: f64) -> Stack<f64, { MAX_COORDINATES * MAX_COORDINATES }> {
+    fn elastic_mass(&self, x: f64, z: f64) -> Short<f64, { MAX_COORDINATES * MAX_COORDINATES }> {
         let at = self.coordinates();
         let n = at.len();
         let index = |coordinate: usize| at.iter().position(|&c| c == coordinate);
-        let mut mass = Stack::of_len(n * n);
+        let mut mass = Short::zeros(n * n);
         // v v' times `weight`, v given by the (coordinate, factor) of its non-zero entries; and a cross term.
         let add = |mass: &mut [f64], v: &[(usize, f64)], weight: f64| {
             for &(i, a) in v {
@@ -699,7 +627,7 @@ impl TGantry {
             mass[i * n + j] += value;
             mass[j * n + i] += value;
         };
-        let mut carriage: Stack<(usize, f64), 3> = Stack::new();
+        let mut carriage: Short<(usize, f64), 3> = Short::default();
         carriage.push((0, 1.0));
         if let Some(q) = index(Q) {
             carriage.push((q, 1.0));
@@ -1333,7 +1261,7 @@ impl TGantry {
         } else {
             0.0
         };
-        let mut force: Stack<f64, MAX_COORDINATES> = Stack::new();
+        let mut force: Short<f64, MAX_COORDINATES> = Short::default();
         force.push(fx + process_x + chain_growth * w * (0.5 * w - vx) + belt_x + beam_x);
         force.push(
             fz_belt - on_z - ffz - 0.5 * s[U] * s[U] * (dk_dz + self.lean_weight_rise_with_z(s[Z])) - idler_z
@@ -1506,7 +1434,7 @@ impl TGantry {
                 .sum::<f64>();
         let frame = self.frame.as_ref().map_or(0.0, |f| 0.5 * f.stiffness * s[Q].powi(2));
         let at = self.coordinates();
-        let mut speeds: Stack<f64, MAX_COORDINATES> = Stack::new();
+        let mut speeds: Short<f64, MAX_COORDINATES> = Short::default();
         at.iter().for_each(|&c| speeds.push(s[V + c]));
         let mass = self.elastic_mass(s[X], s[Z]);
         let n = speeds.len();
@@ -2168,7 +2096,7 @@ impl Machine for TGantry {
     /// The push acts on the contact point (`contact_state`) in either model; its power is the budget's crash row, not
     /// the process's.
     fn set_tool_force(&mut self, force: &[f64]) -> bool {
-        self.push = Stack::new();
+        self.push = Short::default();
         force.iter().for_each(|f| self.push.push(*f));
         true
     }

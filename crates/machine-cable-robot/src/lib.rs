@@ -67,10 +67,10 @@
 //! feedforward ask the same pretension of the cables. `forward` finds the pose by Gauss-Newton on the cable lengths
 //! (rigid), or where the platform hangs at rest on cables of the motors' free lengths (elastic).
 
-use sim_components::chain::{solve, solve_in_place};
+use sim_components::chain::{Short, eigenvalues, solve, solve_in_place};
 use sim_components::joint::RotaryJoint;
 use sim_components::mech::{HardStop, ShaftFriction, ThermalFeedback};
-use sim_components::rigid::{M3, V3, about, add, cross, dot, matmul, mul};
+use sim_components::rigid::{M3, V3, add, cross, dot, exp, log, matmul, mul, transpose};
 use sim_components::transmission::Converter;
 use sim_core::{
     AxisInfo, Config, ConfigError, ENERGY_PARTS, FRICTION_SIGNALS, FrictionContact, LOSS_PREFIX, Label, Machine,
@@ -207,35 +207,6 @@ fn pull_work(t0: f64, c: f64) -> f64 {
     0.5 * t * t - c / t
 }
 
-fn transpose(m: &M3) -> M3 {
-    std::array::from_fn(|i| std::array::from_fn(|j| m[j][i]))
-}
-
-/// The rotation of a rotation vector.
-fn exp(r: V3) -> M3 {
-    let angle = norm(r);
-    if angle == 0.0 { about([0.0, 0.0, 1.0], 0.0) } else { about(scale(r, 1.0 / angle), angle) }
-}
-
-/// The rotation vector (axis times angle, angle up to pi) of a rotation matrix.
-fn log(r: &M3) -> V3 {
-    let vee = [r[2][1] - r[1][2], r[0][2] - r[2][0], r[1][0] - r[0][1]];
-    let cos = ((r[0][0] + r[1][1] + r[2][2] - 1.0) / 2.0).clamp(-1.0, 1.0);
-    let sin = 0.5 * norm(vee);
-    let angle = sin.atan2(cos);
-    if angle < 1e-6 {
-        return vee.map(|v| 0.5 * v * (1.0 + angle * angle / 6.0));
-    }
-    if angle < PI - 1e-6 {
-        return vee.map(|v| v * angle / (2.0 * sin));
-    }
-    let i = (0..3).max_by(|&a, &b| r[a][a].total_cmp(&r[b][b])).unwrap_or(0);
-    let col: V3 = std::array::from_fn(|k| r[k][i] + if k == i { 1.0 } else { 0.0 });
-    let n = norm(col);
-    let sign = if dot(col, vee) < 0.0 { -1.0 } else { 1.0 };
-    col.map(|v| sign * v / n * angle)
-}
-
 /// The skew matrix [r]x and its square, and the angle.
 fn skew(r: V3) -> (M3, M3, f64) {
     let k = [[0.0, -r[2], r[1]], [r[2], 0.0, -r[0]], [-r[1], r[0], 0.0]];
@@ -258,40 +229,6 @@ fn left_jacobian_inverse(r: V3) -> M3 {
     let (k, k2, a) = skew(r);
     let c2 = if a < 1e-4 { 1.0 / 12.0 + a * a / 720.0 } else { 1.0 / (a * a) - (1.0 + a.cos()) / (2.0 * a * a.sin()) };
     std::array::from_fn(|i| std::array::from_fn(|j| if i == j { 1.0 } else { 0.0 } - 0.5 * k[i][j] + c2 * k2[i][j]))
-}
-
-/// The eigenvalues of the symmetric n x n matrix `a` (row by row), by Jacobi rotations.
-fn eigenvalues(mut a: Vec<f64>, n: usize) -> Vec<f64> {
-    for _ in 0..100 {
-        let off: f64 = (0..n * n).filter(|k| k / n != k % n).map(|k| a[k].powi(2)).sum();
-        let diag: f64 = (0..n).map(|k| a[k * n + k].powi(2)).sum();
-        if !(off > 1e-30 * diag) {
-            break;
-        }
-        for p in 0..n {
-            for q in p + 1..n {
-                if a[p * n + q] == 0.0 {
-                    continue;
-                }
-                let theta = 0.5 * (a[q * n + q] - a[p * n + p]) / a[p * n + q];
-                let t = if theta == 0.0 { 1.0 } else { theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt()) };
-                let (c, s) = (1.0 / (t * t + 1.0).sqrt(), t / (t * t + 1.0).sqrt());
-                for k in 0..n {
-                    let (akp, akq) = (a[k * n + p], a[k * n + q]);
-                    a[k * n + p] = c * akp - s * akq;
-                    a[k * n + q] = s * akp + c * akq;
-                }
-                for k in 0..n {
-                    let (apk, aqk) = (a[p * n + k], a[q * n + k]);
-                    a[p * n + k] = c * apk - s * aqk;
-                    a[q * n + k] = s * apk + c * aqk;
-                }
-            }
-        }
-    }
-    let mut eig: Vec<f64> = (0..n).map(|k| a[k * n + k]).collect();
-    eig.sort_by(f64::total_cmp);
-    eig
 }
 
 /// min 1/2 t^T H t - c^T t over l <= t <= u (H symmetric positive definite, m x m, row by row): the primal
@@ -424,75 +361,6 @@ struct Cable {
     ref_y: V3,
     /// On the platform, in its frame.
     anchor: V3,
-}
-
-/// A list of at most `N` entries on the stack (the per-cable and per-degree-of-freedom vectors of one derivative, which
-/// would each cost a heap allocation; the cable count is at most 8 and the degrees of freedom 6, checked in `new`),
-/// read as a slice.
-#[derive(Debug, Clone, Copy)]
-pub struct Short<T, const N: usize> {
-    items: [T; N],
-    len: usize,
-}
-
-impl<T: Copy + Default, const N: usize> Short<T, N> {
-    fn filled(len: usize, value: T) -> Self {
-        assert!(len <= N, "a list of {len} entries on the stack of {N}");
-        Self { items: [value; N], len }
-    }
-}
-
-impl<const N: usize> Short<f64, N> {
-    fn zeros(len: usize) -> Self {
-        Self::filled(len, 0.0)
-    }
-}
-
-impl<T: Copy + Default, const N: usize> Default for Short<T, N> {
-    fn default() -> Self {
-        Self::filled(0, T::default())
-    }
-}
-
-impl<T: Copy + Default, const N: usize> FromIterator<T> for Short<T, N> {
-    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
-        let mut out = Self::default();
-        for v in iter {
-            assert!(out.len < N, "a list of more than {N} entries on the stack");
-            out.items[out.len] = v;
-            out.len += 1;
-        }
-        out
-    }
-}
-
-impl<T, const N: usize> IntoIterator for Short<T, N> {
-    type Item = T;
-    type IntoIter = std::iter::Take<std::array::IntoIter<T, N>>;
-    fn into_iter(self) -> Self::IntoIter {
-        self.items.into_iter().take(self.len)
-    }
-}
-
-impl<'a, T, const N: usize> IntoIterator for &'a Short<T, N> {
-    type Item = &'a T;
-    type IntoIter = std::slice::Iter<'a, T>;
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter()
-    }
-}
-
-impl<T, const N: usize> std::ops::Deref for Short<T, N> {
-    type Target = [T];
-    fn deref(&self) -> &[T] {
-        &self.items[..self.len]
-    }
-}
-
-impl<T, const N: usize> std::ops::DerefMut for Short<T, N> {
-    fn deref_mut(&mut self) -> &mut [T] {
-        &mut self.items[..self.len]
-    }
 }
 
 /// One value per cable (at most 8), per degree of freedom (at most 6), the structure matrix (n x m) and the mass matrix
