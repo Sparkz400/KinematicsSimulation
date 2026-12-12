@@ -4837,3 +4837,16 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
   `the_condition_number_of_a_nan_jacobian_is_infinite_and_of_a_plain_one_the_ratio_of_its_singular_values` (failed without).
 - 18 merged: `rigid::log`, `exp`, `transpose` are called, not copied, in hexapod and cable robot.
 - S28 merged: `chain::Short` replaces the cable robot's `Short` and the T-gantry's `Stack`.
+
+## Audit round 2 (2026-12-12), group C: faults and the PLC/FMU links
+
+- **3, a fault written again** (fixed): `Injection::severity_at` lets a later fault of the same part and kind replace the earlier from its start (severity 0 clears, a new severity replaces, nothing compounds), in `sim-components` so Python, the FMU and OPC UA agree; sim-opcua also skips a `command.fault` text equal to the last one taken up. Tests `a_fault_injected_again_replaces_the_earlier_one_of_its_part_and_kind` (hand figures 0.2746 / 0.3335 / 0.2354 N m), `a_later_fault_of_the_same_part_and_kind_supersedes_the_earlier_from_its_start`, `a_fault_written_again_is_one_fault_a_zero_clears_it_and_a_refusal_is_its_own_kind`. The rule applies to config-defined faults too (a later entry of one part and kind replaces the earlier once it has begun): the design docs do not give two overlapping entries of one part and kind a meaning of their own. The skip of repeated texts alone is not visible from a client (the replacement already makes a repeat harmless); it saves the rebuild.
+- **4, FMU rollback** (fixed): `FmuState` carries `fault_applied`, state format 8. Test `a_state_taken_before_a_set_fault_is_applied_applies_it_when_set` (FMI 3 shares the code).
+- **9, IPv6 host** (fixed): the host is bracketed. Test `a_server_on_an_ipv6_address_has_an_endpoint_a_client_can_use`.
+- **14, refusal kind** (fixed): `Refusal::Fault` of its own. Test in `a_fault_written_again_...` (a refused command.stop is not possible, so only one direction is testable).
+- **S13, client timing per session** (fixed): `two_clients_are_timed_each_on_its_own_requests`.
+- **S14, `--port 0`** (fixed): main.rs prints the bound address. No test (binary output).
+- **S18, one fault grammar** (fixed): `inject::Spec::parse` is used by `Sim::inject` and the CLI's `expand_faults`; `Sim::inject` takes the fourth word `START_S` too. Test `a_fault_spec_reads_part_kind_severity_and_start`.
+- **S19** (fixed): `sim_opcua::serve` deleted.
+- **S20, FMU fault entry** (not confirmed): no registered machine pair gives the same signal list, so the `machine` parameter cannot name a machine the variables check accepts; code unchanged.
+- **S23** (test added): `a_state_with_a_valid_checksum_and_a_damaged_body_is_a_state_or_an_error_never_a_crash` (FMI 2); no defect found.
