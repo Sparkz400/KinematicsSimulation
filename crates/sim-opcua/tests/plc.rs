@@ -1566,9 +1566,12 @@ async fn a_fault_written_again_is_one_fault_a_zero_clears_it_and_a_refusal_is_it
         plc.carried_out(0.05).await;
     }
     assert_eq!(active().await, 1.0, "one fault, not one per write");
+    let injections = || plc._link.injections.load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(injections(), 1, "the same text again is not injected again");
     assert!(plc.write(text(format!("{}:{}:0", taken.part, taken.kind))).await[0].is_good());
     plc.carried_out(0.05).await;
     assert_eq!(active().await, 0.0, "severity 0 clears it");
+    assert_eq!(injections(), 2);
     let refused = || async { plc.read(&["status.refused".to_string()]).await.remove(0) };
     assert!(plc.write(text("nothing:here".into())).await[0].is_good());
     plc.carried_out(0.05).await;

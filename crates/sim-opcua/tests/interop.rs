@@ -653,6 +653,35 @@ async fn two_clients_are_timed_each_on_its_own_requests() {
     assert!(writes.mean_s() > 0.007, "{} s: the two clients' requests were timed as one series", writes.mean_s());
 }
 
+/// A client that wrote 30 times every 10 ms and closed its session, then another writing 20 times every 3 ms: the server
+/// publishes the second (19 intervals of about 3 ms), not the closed session's figures, though it wrote more.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_session_is_no_longer_timed() {
+    let pki = scratch("closed-session");
+    let (link, url) = start(&pki, Security::default()).await;
+    let ns = link.namespace;
+    let none = (SecurityPolicy::None, MessageSecurityMode::None);
+    let a = connect(&url, &pki.join("a"), none.0, none.1, IdentityToken::Anonymous).await.unwrap();
+    assert!(write(&a, ns, "command.reset_pacing", true.into()).await);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let series = |session: Arc<Session>, count: usize, every: Duration| async move {
+        let mut at = Instant::now();
+        for _ in 0..count {
+            spin_until(at);
+            assert!(write(&session, ns, "command.path_time_optimal", false.into()).await);
+            at += every;
+        }
+    };
+    series(a.clone(), 30, Duration::from_millis(10)).await;
+    assert_eq!(link.clients.lock().unwrap().writes.count, 29);
+    tokio::time::timeout(Duration::from_secs(10), a.disconnect()).await.unwrap().unwrap();
+    let b = connect(&url, &pki.join("b"), none.0, none.1, IdentityToken::Anonymous).await.unwrap();
+    series(b, 20, Duration::from_millis(3)).await;
+    let writes = link.clients.lock().unwrap().writes.clone();
+    assert_eq!(writes.count, 19, "the open session's 20 writes");
+    assert!(writes.mean_s() < 0.006, "{} s: the closed session's figures", writes.mean_s());
+}
+
 /// A server on the IPv6 loopback: its endpoints carry the address in brackets (`opc.tcp://[::1]:port/`), so that a client that
 /// connects there finds the endpoint it asks for. Skipped on a machine without an IPv6 loopback.
 #[tokio::test(flavor = "multi_thread")]
