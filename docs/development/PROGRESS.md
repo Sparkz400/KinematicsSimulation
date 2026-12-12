@@ -4806,3 +4806,21 @@ three slips (0.5 %), the opening energy, the frame turns; sim level: the inducti
 window closes to 2e-5 J (0.144 J booked; unbooked it would show), an enable and a restore keep the phase open. Left: no
 phase-loss trip of the drive is simulated, and the field-oriented drive's response to it is observed, not hand-checked. Magnet loss is refused on
 a stepper or an induction motor (`error-fault-not-this-motor`): their own models (`Phases`) have no use of `flux`.
+
+## Audit round 2 (2026-12-12), group A (catalogue, search, path)
+
+- 1 fixed: a Harmonic Drive gearbox by name sets `strain_wave.rated_torque_nm` and `rated_life_h` (new catalogue column
+  `rated_life_h`, CSF 7000 h, CSG and SHG 10000 h; the PDFs could not be fetched, the values are from Harmonic Drive's
+  catalogue text as found by search and are not checked against the page). `a_strain_wave_gear_by_name_sets_the_life_checks_rated_torque_and_life`.
+- 2 fixed: a gearbox by name sets `ratings.gearbox_max_input_speed_rpm` and `ratings.shaft_max_radial_load_n` from
+  `max_input_speed_rad_s` and `max_radial_force_n` where the row has them. `gearbox_reference_speed_rpm` stays: it is
+  Siemens' planet-bearing reference speed at 20000 h, not an input speed. `a_gearbox_by_name_sets_the_input_speed_and_radial_load_ratings`.
+- 12 fixed: `path::timed` and `timed_by_motors` walk the pieces once (8000 pieces: 5.1 s to 0.2 s); the points differ from
+  the old ones by rounding of the piece start time only. `a_path_of_8000_pieces_is_timed_in_linear_time`.
+- S2 fixed: `search::share` is the one rule for `figures` and `Candidate::tightest`.
+  `a_passing_check_with_a_limit_of_zero_has_no_utilisation_in_the_figures`.
+- S3 fixed: `a_task_with_no_rate_is_refused_not_given_an_infinite_cycle`.
+- S6 not confirmed: `figures` runs the same `mix_verdicts` first and refuses the candidate as "config", so the later
+  `.ok()?` is never reached with an error; left as is.
+- S7 fixed: `golden_minimum` evaluates once a step (38 evaluations for 72). `the_golden_section_search_evaluates_once_a_step`.
+

@@ -32,7 +32,9 @@ COLUMNS = ["series", "size", "motor_frame", "clamping_hub_diameter_m", "stages",
            "max_output_torque_nm", "emergency_stop_output_torque_nm", "rated_input_speed_rad_s",
            "max_input_speed_rad_s", "inertia_at_input_kgm2", "mass_kg", "torsional_stiffness_nm_rad",
            "stiffness_t1_nm", "stiffness_t2_nm", "stiffness_k1_nm_rad", "stiffness_k2_nm_rad", "stiffness_k3_nm_rad",
-           "hysteresis_rad", "efficiency_full_load"]
+           "hysteresis_rad", "efficiency_full_load", "rated_life_h"]
+# Ln of the life formula, in h, per series (see the tables' notes; one value for the whole series)
+LIFE_H = {"CSF": "7000", "CSG": "10000", "SHG": "10000"}
 NUMBER = re.compile(r"^\d+(\.\d+)?$")
 DASH = "—"
 
@@ -203,6 +205,7 @@ def extract(series, folder):
             "hysteresis_rad": scaled(need(hyst_by[cls], h_size, where), -4),
             # read off the efficiency graphs by tools/extract_harmonicdrive_efficiency.py (empty where no graph covers the row)
             "efficiency_full_load": efficiency_for(series, f"{series}{size}", ratio),
+            "rated_life_h": LIFE_H[series],
         })
     keys = [(o["size"], o["ratio"]) for o in out]
     if len(set(keys)) != len(keys):
