@@ -90,6 +90,11 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Fixed
 
+- A gearbox put in by name now also sets what the checks judge it by: a Harmonic Drive strain wave gear its rated torque
+  and life (`strain_wave.rated_torque_nm`, `rated_life_h`, the latter a new catalogue column), and a gearbox of Apex,
+  Neugart or WITTENSTEIN its highest input speed and radial force. Before, the life check of a strain wave gear used the
+  config's old rating (the CSG17-8-100 on the arm on a track was judged at 137 N m instead of 31 N m, a life 86 times
+  too long). A task file with `rate_per_min = 0` is refused; a path of thousands of pieces is timed in linear time.
 - A drive that tripped on its monitoring (`effects.drive_monitoring`) fails the new check `drive-trip`, so a catalogue
   search no longer ranks it as passing; a cycle run ends at the trip instead of with `error-conveyor-unreachable`.
 - A speed or torque setpoint that is NaN or infinite is refused (`error-setpoint-not-finite`) in every front end; the
