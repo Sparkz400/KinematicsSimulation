@@ -1235,3 +1235,41 @@ fn a_move_into_an_obstacle_or_behind_a_wall_is_refused_with_its_own_message() {
     let error = reroute_cycle(entry, &cfg).unwrap_err();
     assert_eq!(error.key(), "error-route-none", "{error:?}");
 }
+
+/// A cycle that keeps the machine's own parts nearer than `profile.min_clearance_m` as it is configured gets its ways
+/// round the obstacles all the same: they are not what brought the parts that near (`route::brings_own_too_close`
+/// blames them only for what they add), and the optimiser refuses the cycle as it refuses any that fails as configured.
+/// The delta-h4's cycle keeps its own parts 0.03363 m apart at the nearest; asked for 0.0345 m with a pin 4 cm under
+/// the middle of the traverse between segments 1 and 2, the straight line is blocked and the cycle fails the own-part
+/// check before any way is given.
+#[test]
+fn ways_are_given_for_a_cycle_whose_own_parts_were_too_close_as_it_was() {
+    use sim_components::route::reroute_candidates;
+    let entry = find("delta-h4").unwrap();
+    let resolved = sim_components::catalog::resolve(entry, &entry.config()).unwrap();
+    let machine = (entry.build)(&resolved).unwrap();
+    let segments = resolved.array("cycle.segment").unwrap();
+    let target = |i: usize| -> Vec<f64> {
+        segments[i].get("target").unwrap().as_array().unwrap().iter().map(|v| v.as_float().unwrap()).collect()
+    };
+    let (a, b) = (target(1), target(2));
+    let middle: Vec<f64> = a.iter().zip(&b).map(|(x, y)| 0.5 * (x + y)).collect();
+    let at = machine.scene_point(&middle).unwrap();
+    let pin = format!(
+        r#"obstacles = [{{ name = "pin", centre_m = [{}, {}, {}], size_m = [0.03, 0.03, 0.03] }}]"#,
+        at[0],
+        at[1],
+        at[2] - 0.04
+    );
+    let cfg = with(entry, &["profile.min_clearance_m = 0.0345", &pin]);
+    let planned = check_cycle(entry, &cfg).unwrap().unwrap();
+    assert!(planned.clearance < 0.0345, "the pin blocks the straight line: {planned:?}");
+    assert!(planned.own_fails(0.0345), "as configured the cycle keeps its own parts too near: {planned:?}");
+    let (routed, routes) = reroute_candidates(entry, &cfg).unwrap().into_iter().next().expect("a way is given");
+    assert!(!routes.is_empty());
+    let after = check_cycle(entry, &routed).unwrap().unwrap();
+    assert!(after.contact.is_none() && after.clearance >= 0.0345 - 1e-9, "{after:?}");
+    // No nearer than before: the ways did not add to it.
+    let (before, after) = (planned.own.unwrap().clearance, after.own.unwrap().clearance);
+    assert!(after >= before - 1e-6, "{after} against {before}");
+}

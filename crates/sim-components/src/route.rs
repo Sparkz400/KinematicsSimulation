@@ -359,6 +359,14 @@ fn polish(
     (via, time)
 }
 
+/// Whether the ways bring the machine's own parts too close: the cycle with them keeps them nearer than `limit` (or
+/// touching) and nearer than the cycle as configured did (`before`; `None` where it checked nothing). A cycle that
+/// kept them too near as it was is not the ways' fault: it is refused later by the optimiser, as any cycle that fails
+/// as configured (`error-cycle-fails-already`), and the ways are given.
+fn brings_own_too_close(before: Option<f64>, after: Option<f64>, limit: f64) -> bool {
+    after.is_some_and(|a| (a < limit || a <= 0.0) && before.is_none_or(|b| a < b - 1e-6))
+}
+
 /// The legs of a segment without repeats, each with how many times it occurs: the first segment's two legs are the
 /// same where the start is the last target, and judging one twice costs a planning and a check for nothing.
 fn unique(legs: &[Leg]) -> Vec<(&Leg, usize)> {
@@ -461,8 +469,25 @@ pub fn reroute_candidates(entry: &MachineEntry, cfg: &Config) -> Result<Vec<(Con
         let (mut ways, mut failure) = (Vec::<(f64, Vec<Vec<f64>>)>::new(), Failure::NoWay);
         for leg in &blocked {
             machine.set_payload_attached(leg.payload);
-            for seed in 1..=CANDIDATES {
-                match route(machine.as_ref(), &obstacles, &leg.from, target, (clearance, corner), seed) {
+            // The seeds search alone of each other: one thread each, on a machine of its own (a machine is `Send`, not
+            // `Sync`), and their ways are taken in the order of their seeds, so that the result does not depend on which
+            // finished first.
+            let searched: Vec<Result<Vec<Vec<f64>>, Failure>> = std::thread::scope(|scope| {
+                let searches: Vec<_> = (1..=CANDIDATES)
+                    .map(|seed| {
+                        let (obstacles, resolved) = (&obstacles, &resolved);
+                        scope.spawn(move || {
+                            let mut own = (entry.build)(resolved).ok();
+                            let machine = own.as_mut()?;
+                            machine.set_payload_attached(leg.payload);
+                            Some(route(machine.as_ref(), obstacles, &leg.from, target, (clearance, corner), seed))
+                        })
+                    })
+                    .collect();
+                searches.into_iter().filter_map(|s| s.join().ok().flatten()).collect()
+            });
+            for found_way in searched {
+                match found_way {
                     Ok(via) => {
                         let judged: Option<Vec<(f64, f64)>> = unique(&legs[i])
                             .into_iter()
@@ -509,6 +534,8 @@ pub fn reroute_candidates(entry: &MachineEntry, cfg: &Config) -> Result<Vec<(Con
         return Ok(Vec::new());
     }
     let list = |p: &[f64]| toml::Value::Array(p.iter().map(|x| toml::Value::Float(*x)).collect());
+    // What the cycle as configured keeps between the machine's own parts: ways are blamed only for what they add.
+    let own_before = check_cycle(entry, cfg)?.and_then(|c| c.own).map(|o| o.clearance);
     let mut refused = "error-route-none";
     let mut sets: Vec<(Config, Vec<Rerouted>)> = Vec::new();
     // Set r takes the r-th fastest way of each move (the last it has where it has fewer), the first set the fastest.
@@ -536,7 +563,7 @@ pub fn reroute_candidates(entry: &MachineEntry, cfg: &Config) -> Result<Vec<(Con
             routed.set("cycle.segment", toml::Value::Array(segments.clone()))?;
             match check_cycle(entry, &routed)? {
                 Some(c) if c.contact.is_none() && c.clearance >= clearance - 1e-9 => {
-                    if c.own_fails(clearance) {
+                    if brings_own_too_close(own_before, c.own.as_ref().map(|o| o.clearance), clearance) {
                         refused = "error-route-own";
                     } else {
                         sets.push((routed, set));
@@ -552,4 +579,24 @@ pub fn reroute_candidates(entry: &MachineEntry, cfg: &Config) -> Result<Vec<(Con
         return Err(ConfigError::Part(refused, format!("cycle.segment[{at}]")));
     }
     Ok(sets)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::brings_own_too_close;
+
+    #[test]
+    fn ways_are_blamed_for_own_parts_only_where_they_made_it_worse() {
+        // Nearer than the limit and nearer than before: the ways' fault.
+        assert!(brings_own_too_close(Some(0.06), Some(0.04), 0.05));
+        // Nearer than the limit but no nearer than the cycle was: not theirs.
+        assert!(!brings_own_too_close(Some(0.04), Some(0.04), 0.05));
+        assert!(!brings_own_too_close(Some(0.04), Some(0.041), 0.05));
+        // Beyond the limit: fine, whatever it was.
+        assert!(!brings_own_too_close(Some(0.06), Some(0.055), 0.05));
+        // Touching is too close whatever the limit; nothing checked before blames the ways, nothing after cannot.
+        assert!(brings_own_too_close(Some(0.02), Some(-0.001), 0.0));
+        assert!(brings_own_too_close(None, Some(0.01), 0.05));
+        assert!(!brings_own_too_close(Some(0.06), None, 0.05));
+    }
 }
