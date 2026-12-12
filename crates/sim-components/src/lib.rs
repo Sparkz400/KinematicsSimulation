@@ -31,6 +31,7 @@ pub mod mech;
 pub mod motor_fit;
 pub mod parameters;
 pub mod path;
+pub mod pick;
 pub mod pneumatic;
 pub mod profile;
 pub mod program;

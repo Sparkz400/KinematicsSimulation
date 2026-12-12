@@ -1938,3 +1938,45 @@ fn an_obstacle_added_in_the_parameter_panel_reaches_the_config_and_the_scene_and
     d.state_mut().model.undo();
     d.wait("the box gone", |d| d.state().model.obstacle_list().is_empty());
 }
+
+/// With the path switch on, a click in the view adds one target to the cycle, at the pose the click looked at; a drag
+/// only turns the camera; undo takes the target back; and with the switch off a click picks as before. The click goes
+/// where the machine's own mapping puts a pose (0.5, 0.2) of the default machine, so the pose is known: it comes back.
+#[test]
+fn a_click_in_the_view_adds_a_target_where_it_looked_and_a_drag_adds_none() {
+    let mut d = Driver::new();
+    d.tab("ui-parameters");
+    let before = d.state().model.waypoints();
+    assert!(before.len() > 1 && d.state().model.can_place());
+    let header = format!("{} ({})", d.tr("ui-path"), before.len());
+    d.click(Role::Button, &header);
+    d.settle();
+    let label = d.tr("ui-path-place");
+    d.click(Role::CheckBox, &label);
+    d.wait("the switch on", |d| d.state().panels.place);
+    let aim = [0.5, 0.2];
+    let place = d.state().model.scene_place(&aim).expect("a scene point");
+    let at = {
+        let world = d.app.world_mut();
+        let (camera, transform) =
+            world.query_filtered::<(&Camera, &GlobalTransform), With<WorldCamera>>().single(world).unwrap();
+        camera.world_to_viewport(transform, to_bevy(place)).expect("on screen")
+    };
+    // A drag from there turns the camera and adds nothing.
+    d.drag(MouseButton::Left, at, Vec2::new(30.0, 0.0), 4);
+    d.frames(3);
+    assert_eq!(d.state().model.waypoints().len(), before.len());
+    let at = {
+        let world = d.app.world_mut();
+        let (camera, transform) =
+            world.query_filtered::<(&Camera, &GlobalTransform), With<WorldCamera>>().single(world).unwrap();
+        camera.world_to_viewport(transform, to_bevy(place)).expect("on screen")
+    };
+    d.click_at(at);
+    d.wait("a target added", |d| d.state().model.waypoints().len() == before.len() + 1);
+    let added = d.state().model.waypoints().pop().unwrap();
+    assert!((added[0] - aim[0]).abs() < 1e-3 && (added[1] - aim[1]).abs() < 1e-3, "{added:?}");
+    assert_eq!(d.state().panels.part, None, "no part picked");
+    d.state_mut().model.undo();
+    d.wait("the target gone", |d| d.state().model.waypoints().len() == before.len());
+}
