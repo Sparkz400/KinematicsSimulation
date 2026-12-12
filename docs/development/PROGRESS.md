@@ -4806,3 +4806,17 @@ three slips (0.5 %), the opening energy, the frame turns; sim level: the inducti
 window closes to 2e-5 J (0.144 J booked; unbooked it would show), an enable and a restore keep the phase open. Left: no
 phase-loss trip of the drive is simulated, and the field-oriented drive's response to it is observed, not hand-checked. Magnet loss is refused on
 a stepper or an induction motor (`error-fault-not-this-motor`): their own models (`Phases`) have no use of `flux`.
+
+## Audit round 2 (12 December 2026), group E: shared maths and the machine crates
+
+- 11 fixed: the indexing table's `residual` and `settling_time` have the critically damped and overdamped free decay (the
+  oscillator's own exact step with cosh/sinh, then the largest twist and the last time beyond the tolerance, read off the
+  decay); zeta 0.03 unchanged. Tests `a_table_damped_critically_or_over_settles_by_its_own_decay_not_nan`,
+  `the_geneva_s_ring_at_critical_damping_is_its_exit_step_and_finite_over_it` (the second failed without the fix: NaN).
+- 17 merged: one Jacobi solver, `chain::eigen` (values and vectors), with `eigenvalues` (sorted) and `condition_number` on it;
+  the copies in cable robot, joint kit, wafer handler, delta-h4, sim-netlist (spatial and machine), T-gantry and the inline
+  one of `matrix_modes_at` call it; delta-linear's closed-form 3 x 3 condition number and delta-h4's call `condition_number`.
+- S9 fixed: a Jacobian with a NaN or infinite entry has the condition number infinity. Test
+  `the_condition_number_of_a_nan_jacobian_is_infinite_and_of_a_plain_one_the_ratio_of_its_singular_values` (failed without).
+- 18 merged: `rigid::log`, `exp`, `transpose` are called, not copied, in hexapod and cable robot.
+- S28 merged: `chain::Short` replaces the cable robot's `Short` and the T-gantry's `Stack`.

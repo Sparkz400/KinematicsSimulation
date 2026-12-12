@@ -325,3 +325,33 @@ fn the_frame_momentum_is_the_hand_calculated_one() {
     // suite's runs without it).
     sim_core::testkit::frame_momentum_moves_its_first_moment((GENEVA_DRIVE.build)(&cfg).ok().unwrap().as_ref());
 }
+
+/// A table damped to zeta 1 or over has no ring, and its settling time was NaN (w_d = 0 or imaginary). The free decay
+/// from a twist of 1 (rate 0) with the tolerance at 0.01, w_n = 620.17 rad/s: x(t) = e^(-sigma t) (cosh qt + sigma / q
+/// sinh qt), q = w_n sqrt(zeta^2 - 1). zeta = 1: (1 + w t) e^(-w t) = 0.01 at w t = 6.6386 (7.6386 * 0.0013091 = 0.0100),
+/// t = 10.704 ms. zeta = 2: sigma = 1240.34, q = 1074.2, slow exponent sigma - q = 166.1 /s with the slow mode's weight
+/// (1 + sigma / q) / 2 = 1.077: 1.077 e^(-166.1 t) = 0.01 at t = 28.2 ms (28.161 ms with the fast mode's tail). Neither
+/// swings past its start, so the largest twist is the start's.
+#[test]
+fn a_table_damped_critically_or_over_settles_by_its_own_decay_not_nan() {
+    for (zeta, ms) in [(1.0, 10.704), (2.0, 28.161)] {
+        let mut ix = geneva(6);
+        ix.mode = (620.17, zeta);
+        ix.tolerance = 0.01;
+        let (peak, t) = ix.decay(1.0, 0.0);
+        assert!((peak - 1.0).abs() < 1e-12 && (t * 1e3 / ms - 1.0).abs() < 2e-3, "zeta {zeta}: {peak} {t}");
+    }
+}
+
+/// The Geneva's ring above at zeta 1: 5.927e-5 rad at the exit's acceleration step with no rate, so the largest twist
+/// is that; it is beyond the 5e-5 rad tolerance until (1 + u) e^-u = 5 / 5.927 = 0.8436, u = 0.70, 1.13 ms.
+#[test]
+fn the_geneva_s_ring_at_critical_damping_is_its_exit_step_and_finite_over_it() {
+    let mut ix = Indexer::from_config(&GENEVA_DRIVE.config(), false).unwrap();
+    ix.mode.1 = 1.0;
+    let (a, t) = (ix.residual(TAU), ix.settling_time(TAU));
+    assert!((a / 5.927e-5 - 1.0).abs() < 0.06, "{a}");
+    assert!((t * 1e3 / 1.13 - 1.0).abs() < 0.2, "{t}");
+    ix.mode.1 = 2.0;
+    assert!(ix.residual(TAU).is_finite() && ix.settling_time(TAU).is_finite());
+}

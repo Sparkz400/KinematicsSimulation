@@ -69,8 +69,10 @@ pub fn invert(m: &[f64], n: usize) -> Option<Vec<f64>> {
     Some(inv)
 }
 
-/// The eigenvalues of the symmetric n x n matrix `a` (row by row), by Jacobi rotations.
-pub fn eigenvalues(mut a: Vec<f64>, n: usize) -> Vec<f64> {
+/// The eigenvalues (in no order) and the eigenvectors (the columns of the second, row by row) of the symmetric n x n
+/// matrix `a` (row by row), by cyclic Jacobi rotations until the off-diagonal part is under 1e-30 of the diagonal's.
+pub fn eigen(mut a: Vec<f64>, n: usize) -> (Vec<f64>, Vec<f64>) {
+    let mut v: Vec<f64> = (0..n * n).map(|rc| f64::from(u8::from(rc / n == rc % n))).collect();
     for _ in 0..100 {
         let off: f64 = (0..n * n).filter(|k| k / n != k % n).map(|k| a[k].powi(2)).sum();
         let diag: f64 = (0..n).map(|k| a[k * n + k].powi(2)).sum();
@@ -89,6 +91,9 @@ pub fn eigenvalues(mut a: Vec<f64>, n: usize) -> Vec<f64> {
                     let (akp, akq) = (a[k * n + p], a[k * n + q]);
                     a[k * n + p] = c * akp - s * akq;
                     a[k * n + q] = s * akp + c * akq;
+                    let (vkp, vkq) = (v[k * n + p], v[k * n + q]);
+                    v[k * n + p] = c * vkp - s * vkq;
+                    v[k * n + q] = s * vkp + c * vkq;
                 }
                 for k in 0..n {
                     let (apk, aqk) = (a[p * n + k], a[q * n + k]);
@@ -98,17 +103,104 @@ pub fn eigenvalues(mut a: Vec<f64>, n: usize) -> Vec<f64> {
             }
         }
     }
-    (0..n).map(|k| a[k * n + k]).collect()
+    ((0..n).map(|k| a[k * n + k]).collect(), v)
+}
+
+/// The eigenvalues of the symmetric n x n matrix `a` (row by row), lowest first.
+pub fn eigenvalues(a: Vec<f64>, n: usize) -> Vec<f64> {
+    let mut eig = eigen(a, n).0;
+    eig.sort_by(f64::total_cmp);
+    eig
 }
 
 /// The 2-norm condition number of a rows x cols matrix (row by row): sqrt of the largest over the smallest eigenvalue
-/// of J^T J; infinite where it is singular.
+/// of J^T J; infinite where it is singular or has a NaN or infinite entry.
 pub fn condition_number(j: &[f64], rows: usize, cols: usize) -> f64 {
+    if !j.iter().all(|x| x.is_finite()) {
+        return f64::INFINITY;
+    }
     let jtj: Vec<f64> =
         (0..cols * cols).map(|rc| (0..rows).map(|k| j[k * cols + rc / cols] * j[k * cols + rc % cols]).sum()).collect();
     let eig = eigenvalues(jtj, cols);
-    let (most, least) = (eig.iter().copied().fold(0.0, f64::max), eig.iter().copied().fold(f64::INFINITY, f64::min));
+    let (Some(&least), Some(&most)) = (eig.first(), eig.last()) else { return f64::INFINITY };
     if !(least > 1e-24 * most) { f64::INFINITY } else { (most / least).sqrt() }
+}
+
+/// A list of at most `N` entries on the stack (the per-step vectors of a model, which would each cost a heap allocation: the
+/// cable robot's per cable and per degree of freedom, at most 8 and 6, checked in its `new`; the gantry's per
+/// coordinate), read as a slice.
+#[derive(Debug, Clone, Copy)]
+pub struct Short<T, const N: usize> {
+    items: [T; N],
+    len: usize,
+}
+
+impl<T: Copy + Default, const N: usize> Short<T, N> {
+    pub fn filled(len: usize, value: T) -> Self {
+        assert!(len <= N, "a list of {len} entries on the stack of {N}");
+        Self { items: [value; N], len }
+    }
+}
+
+impl<T: Copy, const N: usize> Short<T, N> {
+    /// One entry more (a panic past `N`, as indexing is).
+    pub fn push(&mut self, item: T) {
+        self.items[self.len] = item;
+        self.len += 1;
+    }
+}
+
+impl<const N: usize> Short<f64, N> {
+    pub fn zeros(len: usize) -> Self {
+        Self::filled(len, 0.0)
+    }
+}
+
+impl<T: Copy + Default, const N: usize> Default for Short<T, N> {
+    fn default() -> Self {
+        Self::filled(0, T::default())
+    }
+}
+
+impl<T: Copy + Default, const N: usize> FromIterator<T> for Short<T, N> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        let mut out = Self::default();
+        for v in iter {
+            assert!(out.len < N, "a list of more than {N} entries on the stack");
+            out.items[out.len] = v;
+            out.len += 1;
+        }
+        out
+    }
+}
+
+impl<T, const N: usize> IntoIterator for Short<T, N> {
+    type Item = T;
+    type IntoIter = std::iter::Take<std::array::IntoIter<T, N>>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.items.into_iter().take(self.len)
+    }
+}
+
+impl<'a, T, const N: usize> IntoIterator for &'a Short<T, N> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<T, const N: usize> std::ops::Deref for Short<T, N> {
+    type Target = [T];
+    fn deref(&self) -> &[T] {
+        &self.items[..self.len]
+    }
+}
+
+impl<T, const N: usize> std::ops::DerefMut for Short<T, N> {
+    fn deref_mut(&mut self) -> &mut [T] {
+        &mut self.items[..self.len]
+    }
 }
 
 /// `matrix_modes_at` with K and C diagonal: K's diagonal given, C's entry of coordinate r at the mode's w (a gear's
@@ -151,40 +243,11 @@ fn matrix_modes_at(m: &[f64], k: &[f64], c: impl Fn(usize, usize, f64) -> f64, n
     }
     // W K, then (W K) W^T.
     let wk: Vec<f64> = (0..n * n).map(|rc| (0..n).map(|p| w[rc / n * n + p] * k[p * n + rc % n]).sum()).collect();
-    let mut a: Vec<f64> = (0..n * n).map(|rc| (0..n).map(|p| wk[rc / n * n + p] * w[rc % n * n + p]).sum()).collect();
-    let mut v: Vec<f64> = (0..n * n).map(|rc| f64::from(u8::from(rc / n == rc % n))).collect();
-    for _ in 0..100 {
-        let off: f64 = (0..n * n).filter(|rc| rc / n != rc % n).map(|rc| a[rc] * a[rc]).sum();
-        let diag: f64 = (0..n).map(|i| a[i * n + i] * a[i * n + i]).sum();
-        if !(off > 1e-30 * diag) {
-            break;
-        }
-        for p in 0..n {
-            for q in p + 1..n {
-                if a[p * n + q] == 0.0 {
-                    continue;
-                }
-                let theta = (a[q * n + q] - a[p * n + p]) / (2.0 * a[p * n + q]);
-                let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
-                let (cs, sn) = (1.0 / (t * t + 1.0).sqrt(), t / (t * t + 1.0).sqrt());
-                for r in 0..n {
-                    let (rp, rq) = (a[r * n + p], a[r * n + q]);
-                    (a[r * n + p], a[r * n + q]) = (cs * rp - sn * rq, sn * rp + cs * rq);
-                }
-                for r in 0..n {
-                    let (pr, qr) = (a[p * n + r], a[q * n + r]);
-                    (a[p * n + r], a[q * n + r]) = (cs * pr - sn * qr, sn * pr + cs * qr);
-                }
-                for r in 0..n {
-                    let (rp, rq) = (v[r * n + p], v[r * n + q]);
-                    (v[r * n + p], v[r * n + q]) = (cs * rp - sn * rq, sn * rp + cs * rq);
-                }
-            }
-        }
-    }
+    let a: Vec<f64> = (0..n * n).map(|rc| (0..n).map(|p| wk[rc / n * n + p] * w[rc % n * n + p]).sum()).collect();
+    let (eig, v) = eigen(a, n);
     let undamped: Vec<(f64, f64)> = (0..n)
         .filter_map(|i| {
-            let omega = a[i * n + i].sqrt();
+            let omega = eig[i].sqrt();
             // x = L^-T y, y the eigenvector.
             let x: Vec<f64> = (0..n).map(|r| (0..n).map(|p| w[p * n + r] * v[p * n + i]).sum::<f64>()).collect();
             let damping =
@@ -2285,6 +2348,28 @@ impl JointSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The stack lists the derivative's vectors are made of read, iterate and compare as the `Vec`s they replace did: the
+    /// entries in their order, to the bit, and only up to their length.
+    #[test]
+    fn a_short_list_holds_what_was_collected_in_order() {
+        let values = [0.1, -0.0, f64::MIN_POSITIVE, 3.0e-310, 1.0 / 3.0];
+        let list: Short<f64, 8> = values.iter().copied().collect();
+        assert_eq!(list.len(), values.len());
+        assert!(list.iter().zip(values).all(|(a, b)| a.to_bits() == b.to_bits()));
+        assert_eq!(list.into_iter().map(f64::to_bits).collect::<Vec<_>>(), values.map(f64::to_bits));
+        assert!(Short::<f64, 8>::default().is_empty());
+    }
+
+    /// A Jacobian with a NaN is not "perfectly conditioned" (0): infinite, as a singular one is; and diag(2, 1) has
+    /// the singular values 2 and 1, condition 2; [[1, 2], [2, 4]] is singular.
+    #[test]
+    fn the_condition_number_of_a_nan_jacobian_is_infinite_and_of_a_plain_one_the_ratio_of_its_singular_values() {
+        assert_eq!(condition_number(&[1.0, f64::NAN, 0.0, 1.0], 2, 2), f64::INFINITY);
+        assert_eq!(condition_number(&[f64::NAN; 4], 2, 2), f64::INFINITY);
+        assert!((condition_number(&[2.0, 0.0, 0.0, 1.0], 2, 2) - 2.0).abs() < 1e-12);
+        assert_eq!(condition_number(&[1.0, 2.0, 2.0, 4.0], 2, 2), f64::INFINITY);
+    }
 
     /// Two joints on springs of 100 and 50 N m/rad with the mass matrix [[2, 0.5], [0.5, 1]] kg m^2: det(K - l M) =
     /// (100 - 2 l)(50 - l) - (0.5 l)^2 = 1.75 l^2 - 200 l + 5000 = 0, l = (200 -+ sqrt(5000)) / 3.5 = 36.939805 and

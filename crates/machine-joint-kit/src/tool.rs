@@ -15,6 +15,7 @@
 //!
 //! The planners move along a line with its orientation by slerp (`path`): turned about one fixed axis at a steady rate.
 
+pub use sim_components::chain::condition_number;
 use sim_components::chain::solve;
 use sim_components::rigid::{Chain, M3, V3, dot, log, matmul, transpose};
 use std::f64::consts::PI;
@@ -89,48 +90,6 @@ fn determinant(a: &[f64], n: usize) -> f64 {
         }
     }
     det
-}
-
-/// Rows x cols matrix (row by row) J: the 2-norm condition number, sqrt of the largest over the smallest eigenvalue of
-/// J^T J by Jacobi rotations; infinite where it is singular.
-pub fn condition_number(j: &[f64], rows: usize, cols: usize) -> f64 {
-    let mut a: Vec<f64> =
-        (0..cols * cols).map(|rc| (0..rows).map(|k| j[k * cols + rc / cols] * j[k * cols + rc % cols]).sum()).collect();
-    let n = cols;
-    for _ in 0..100 {
-        let off: f64 = (0..n)
-            .flat_map(|r| (0..n).filter(move |c| *c != r).map(move |c| (r, c)))
-            .map(|(r, c)| a[r * n + c].powi(2))
-            .sum();
-        let diag: f64 = (0..n).map(|k| a[k * n + k].powi(2)).sum();
-        if off <= 1e-30 * diag {
-            break;
-        }
-        for p in 0..n {
-            for q in p + 1..n {
-                if a[p * n + q] == 0.0 {
-                    continue;
-                }
-                let theta = 0.5 * (a[q * n + q] - a[p * n + p]) / a[p * n + q];
-                let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
-                let t = if theta == 0.0 { 1.0 } else { t };
-                let (c, s) = (1.0 / (t * t + 1.0).sqrt(), t / (t * t + 1.0).sqrt());
-                for k in 0..n {
-                    let (akp, akq) = (a[k * n + p], a[k * n + q]);
-                    a[k * n + p] = c * akp - s * akq;
-                    a[k * n + q] = s * akp + c * akq;
-                }
-                for k in 0..n {
-                    let (apk, aqk) = (a[p * n + k], a[q * n + k]);
-                    a[p * n + k] = c * apk - s * aqk;
-                    a[q * n + k] = s * apk + c * aqk;
-                }
-            }
-        }
-    }
-    let eig: Vec<f64> = (0..n).map(|k| a[k * n + k]).collect();
-    let (most, least) = (eig.iter().copied().fold(0.0, f64::max), eig.iter().copied().fold(f64::INFINITY, f64::min));
-    if least <= 1e-24 * most || most.is_nan() { f64::INFINITY } else { (most / least).sqrt() }
 }
 
 /// Angle in (-pi, pi].
