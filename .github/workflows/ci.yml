@@ -64,7 +64,7 @@ jobs:
             windows=false
             case " $LABELS " in *" windows "* | *" full-tests "*) windows=true ;; esac
             files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate -q '.[].filename')
-            if printf '%s\n' "$files" | grep -Eq '^(Cargo\.(toml|lock)|deny\.toml|\.gitattributes|\.github/|tools/|crates/(sim-py|sim-app|sim-cli|sim-fmi|sim-opcua)/)'; then
+            if printf '%s\n' "$files" | grep -Eq '^(Cargo\.(toml|lock)|deny\.toml|\.gitattributes|\.github/|tools/|crates/(sim-py|sim-app|sim-cli|sim-fmi|sim-opcua)/|crates/sim-core/src/files\.rs)'; then
               windows=true
             fi
           fi

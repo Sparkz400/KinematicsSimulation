@@ -31,6 +31,7 @@ opcua-error-password = --user { $arg } needs the password in the environment var
 opcua-pki = Certificates in { $arg }: own/cert.der is the server's, trusted/ holds the client certificates it accepts, rejected/ those it refused
 opcua-trust-all = --trust-all: every client certificate is accepted and stored in trusted/ (for commissioning only)
 opcua-user = Clients must log in as { $arg }
+opcua-open-network = Warning: { $arg } is not this computer only, and no --user or --user-cert is given: any client that can reach it may read and write the machine, with no security. Add --user, or listen on 127.0.0.1
 opcua-client-writes = Client write intervals measured
 opcua-client-write-mean = Mean interval between client writes [s]
 opcua-client-write-std = Standard deviation of the client write intervals [s]
