@@ -311,6 +311,10 @@ pub enum Action {
     Target(usize, f64),
     Command(Command),
     Param(String, Value),
+    /// The obstacles of the config, as the editor now has them; a new one beside the tool.
+    Obstacles(Vec<sim_core::Obstacle>),
+    AddObstacle,
+    RemoveObstacle(usize),
     Scope(usize, bool),
     /// Seconds of history the scopes show.
     Window(f64),
@@ -985,6 +989,7 @@ pub fn setup(ui: &mut Ui, model: &Model, panels: PanelState, actions: &mut Vec<A
                 actions.push(Action::Inputs(inputs));
             }
             ui.separator();
+            obstacles(ui, model, actions);
             // In a scope of its own, empty or not: its first row comes with the first change of a drag, and drawn straight
             // into `ui` it changed the ids of the fields below, which ended the drag after one step.
             ui.push_id("changed-params", |ui| changed_params(ui, model));
@@ -1033,6 +1038,52 @@ pub fn setup(ui: &mut Ui, model: &Model, panels: PanelState, actions: &mut Vec<A
             }
         }
     });
+}
+
+/// The obstacles of the config: each one's name, centre and size in the 3D view's coordinates (the machine's bodies are
+/// drawn there, which is not always the pose of its axes), and buttons to add one and to remove one. Every change goes
+/// as one `Action::Obstacles`, so that it is one step to undo.
+fn obstacles(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
+    let tr = |key: &str| model.tr.tr(key).to_string();
+    let list = model.obstacle_list();
+    egui::CollapsingHeader::new(format!("{} ({})", tr("ui-obstacles"), list.len())).id_salt("obstacles").show(
+        ui,
+        |ui| {
+            ui.label(RichText::new(tr("ui-obstacles-hint")).small().color(dim()));
+            let mut edited = list.clone();
+            let mut removed = None;
+            for (i, obstacle) in edited.iter_mut().enumerate() {
+                ui.push_id(i, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add(TextEdit::singleline(&mut obstacle.name).desired_width(140.0));
+                        if ui.small_button(tr("ui-obstacle-remove")).clicked() {
+                            removed = Some(i);
+                        }
+                    });
+                    for (label, values, least) in [
+                        ("ui-obstacle-centre", &mut obstacle.aabb.centre, -100.0),
+                        ("ui-obstacle-size", &mut obstacle.aabb.size, sim_app::model::MIN_OBSTACLE_M),
+                    ] {
+                        ui.horizontal(|ui| {
+                            for (axis, value) in ["x", "y", "z"].iter().zip(values.iter_mut()) {
+                                let drag = DragValue::new(value).speed(0.005).range(least..=100.0).max_decimals(4);
+                                ui.add(drag.prefix(format!("{axis} "))).on_hover_text(tr(label));
+                            }
+                            ui.label(RichText::new(tr(label)).small().color(dim()));
+                        });
+                    }
+                });
+            }
+            if let Some(i) = removed {
+                actions.push(Action::RemoveObstacle(i));
+            } else if edited != list {
+                actions.push(Action::Obstacles(edited));
+            }
+            if ui.button(tr("ui-obstacle-add")).clicked() {
+                actions.push(Action::AddObstacle);
+            }
+        },
+    );
 }
 
 /// The check picked in the top bar: per motor its value, limit and how much of the limit it uses.

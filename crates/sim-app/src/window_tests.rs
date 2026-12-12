@@ -1896,3 +1896,45 @@ fn the_window_idles_while_paused_and_untouched_and_runs_at_full_rate_otherwise()
     d.frames(AWAKE_FRAMES as usize + 5);
     assert_eq!(mode(&d), UpdateMode::Continuous, "running and untouched");
 }
+
+/// The obstacle editor under Parameters: a box added there is in the config and, once the simulation has taken the
+/// config, in the scene with its clearance; an edge edited to 0 is kept at the least the config takes (`MIN_OBSTACLE_M`,
+/// it refuses 0); Remove takes the box out and undo brings it back, and once more takes the first edit back.
+#[test]
+fn an_obstacle_added_in_the_parameter_panel_reaches_the_config_and_the_scene_and_undo_brings_it_back() {
+    let mut d = Driver::new();
+    d.tab("ui-parameters");
+    assert!(d.state().model.obstacle_list().is_empty());
+    let header = format!("{} (0)", d.tr("ui-obstacles"));
+    d.click(Role::Button, &header);
+    d.settle();
+    d.button_of("ui-obstacle-add");
+    d.wait("the box in the config", |d| d.state().model.obstacle_list().len() == 1);
+    d.wait("the box in the scene", |d| {
+        d.state().model.scene.obstacles.len() == 1 && d.state().model.scene.clearance.is_some()
+    });
+    let added = d.state().model.obstacle_list();
+    assert_eq!(added[0].name, "obstacle-1");
+    assert_eq!(added[0].aabb.size, [0.1; 3]);
+    // An edge of 0: kept at the least size, the other two as they were.
+    let mut flat = added.clone();
+    flat[0].aabb.size[0] = 0.0;
+    d.state_mut().model.set_obstacles(&flat);
+    d.wait("the edge kept above 0", |d| {
+        d.state()
+            .model
+            .obstacle_list()
+            .first()
+            .is_some_and(|o| o.aabb.size == [sim_app::model::MIN_OBSTACLE_M, 0.1, 0.1])
+    });
+    d.settle();
+    d.button_of("ui-obstacle-remove");
+    d.wait("the box removed", |d| d.state().model.obstacle_list().is_empty());
+    // Each undo takes one step back: the removal, the edge, the box.
+    d.state_mut().model.undo();
+    d.wait("the box back", |d| d.state().model.obstacle_list().len() == 1);
+    d.state_mut().model.undo();
+    d.wait("the edge back", |d| d.state().model.obstacle_list().first().is_some_and(|o| o.aabb.size == [0.1; 3]));
+    d.state_mut().model.undo();
+    d.wait("the box gone", |d| d.state().model.obstacle_list().is_empty());
+}

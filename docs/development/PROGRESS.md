@@ -1046,6 +1046,17 @@ Left open:
 - The S120 trip level 820 V is typed from the manual into `catalog.rs`, not extracted into a catalogue file.
 - The delta with the catalogue gearbox fails `settling`; no low-backlash gearbox is in the catalogue to put in its place.
 
+## Router round obstacles and the obstacle editor (12 December)
+
+| Item | What was built | Test |
+| --- | --- | --- |
+| Router | `sim-components::route`: RRT-connect in the unit cube of the axis ranges (seeded xorshift64*, no rand crate), edges and via points checked every 3 mm with `collision::check_path`'s bodies, shortcut, `tidy` (via points pulled toward the chord, axis by axis) and `square_ends` (arrive and leave along the last axis: an oblique landing fails `settling`) | the four tests of `crates/sim-machines/tests/collision.rs` named in the user guide |
+| Candidates | `reroute_candidates`: up to 6 ways per blocked leg, ranked by `path::plan` duration, written as `via` + `corners_m`, verified by `check_cycle` (contact, clearance, own parts: `error-route-own`); both legs into segment 0 considered | same |
+| Optimiser | `optimise_cycle_with` tries the sets in order until one passes the verdicts as configured; `Optimised::routes`; CLI, sim-py and the app's table list `cycle.segment[n].via_m` | `the_optimiser_goes_on_from_the_way_the_router_gave_a_box_across_the_traverse` |
+| Editor | App, Parameters, Obstacles: name, centre, size, add, remove through `Model::set_obstacles` (the whole list through `set_param`, one undo step per edit, a drag merged) | `an_obstacle_added_in_the_parameter_panel_reaches_the_config_and_the_scene_and_undo_brings_it_back` |
+
+Left open: stage 2 (a path clicked in the 3D view needs a scene-to-pose inverse, exact for Cartesian machines), moving obstacles and belts, non-box shapes, a time-optimal search (the time is only the ranking), `error-route-own` has no test of its own (no shipped machine with open own-part pairs had a pick or place the router would reach before `error-route-end`; the gate is in the final `check_cycle`), and the optimiser's simulated cycle on a portal costs about 20 s each.
+
 ## Obstacles and crash detection (13 November)
 
 | Item | What was built | Test |
