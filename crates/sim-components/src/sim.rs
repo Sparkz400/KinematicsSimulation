@@ -638,8 +638,9 @@ impl Sim {
     }
 
     /// Injects a fault into the running simulation: `spec` is `PART:KIND[:SEVERITY[:START_S]]` as `--fault` takes it (severity 1
-    /// where left out, the start at the time now), added to the faults `cfg` has, and the config applied (`reconfigure`). A fault
-    /// replaces the earlier ones of its part and kind from its start (`Injection::severity_at`). `cfg` is the config the
+    /// where left out, the start at the time now), added to the faults `cfg` has marked `injected = true`, and the config applied
+    /// (`reconfigure`). It replaces the earlier injected faults of its part and kind from its start (`Injection::severity_at`); the
+    /// config's own faults and the slider's stay and layer with it. `cfg` is the config the
     /// simulation runs on and keeps the fault; a fault the machine refuses leaves both as they were.
     pub fn inject(&mut self, entry: &MachineEntry, cfg: &mut Config, spec: &str) -> Result<(), ConfigError> {
         let spec = crate::inject::Spec::parse(spec)
@@ -650,6 +651,7 @@ impl Sim {
         one.insert("kind".into(), spec.kind.into());
         one.insert("severity".into(), spec.severity.into());
         one.insert("start_s".into(), spec.start_s.unwrap_or_else(|| self.time()).into());
+        one.insert("injected".into(), true.into());
         faults.push(toml::Value::Table(one));
         let mut next = cfg.clone();
         crate::set_config_text(entry, &mut next, &format!("fault = {}", toml::Value::Array(faults)))?;
