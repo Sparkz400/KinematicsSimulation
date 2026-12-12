@@ -1,7 +1,9 @@
 name: CI
 
 # A push to a branch other than main runs nothing: its pull request does (otherwise each push of a pull request's
-# branch ran the workflow twice). A pull request and a push to main run the fast checks, within 15 minutes; every test
+# branch ran the workflow twice). A pull request runs Linux, and Windows too when it
+# touches what differs between platforms or carries the label windows (job plan); main, the nightly run and a run by hand
+# run both. The one required check is ci-ok. A pull request and a push to main run the fast checks, within 15 minutes; every test
 # runs nightly on main (and by hand, or on a pull request labelled full-tests), the long sweeps on Sunday's night.
 on:
   push:
@@ -37,13 +39,47 @@ env:
 # (`!cancelled()`); where their own platform's archive is missing, they fail at its download. No job skips the steps
 # after a failed one: each check is a job of its own, so one red check hides none of the others.
 jobs:
+  # Which platforms this run builds for. The Windows runners cost most of a pull request's 15 minutes (their build is
+  # the longest job), and the code is developed on Windows, where tools/prepr.ps1 has run the tests before the pull
+  # request. So a pull request runs Linux, and Windows too when it touches what differs between the platforms
+  # (dependencies, the workflows and tools, the crates that meet the operating system) or carries the label windows
+  # (or full-tests). A push to main, the nightly run and a run by hand always run both.
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      oses: ${{ steps.p.outputs.oses }}
+    steps:
+      - id: p
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          windows=true
+          if [ "$EVENT" = pull_request ]; then
+            windows=false
+            case " $LABELS " in *" windows "* | *" full-tests "*) windows=true ;; esac
+            files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate -q '.[].filename')
+            if printf '%s\n' "$files" | grep -Eq '^(Cargo\.(toml|lock)|deny\.toml|\.gitattributes|\.github/|tools/|crates/(sim-py|sim-app|sim-cli|sim-fmi|sim-opcua)/)'; then
+              windows=true
+            fi
+          fi
+          if [ "$windows" = true ]; then oses='["ubuntu-latest","windows-latest"]'; else oses='["ubuntu-latest"]'; fi
+          echo "oses=$oses" >> "$GITHUB_OUTPUT"
+          echo "platforms: $oses"
+
   # Formatting and clippy, without waiting for any test. Every warning fails; the lints allowed on purpose are in the
   # root Cargo.toml ([workspace.lints.clippy]).
   lint:
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: ${{ fromJSON(needs.plan.outputs.oses) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -96,10 +132,11 @@ jobs:
   # Builds every test binary once per platform and packs them with nextest (`cargo nextest archive`); the jobs "test",
   # "plc" and "sweeps" run them from the archive without building again.
   build:
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: ${{ fromJSON(needs.plan.outputs.oses) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -136,12 +173,12 @@ jobs:
   # The PLC tests run against the wall clock: on a runner busy with the simulation tests they miss their times, so they
   # run in the job "plc".
   test:
-    needs: build
+    needs: [plan, build]
     if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: ${{ fromJSON(needs.plan.outputs.oses) }}
         partition: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && '[1, 2, 3, 4, 5, 6]' || '[1, 2, 3, 4]') }}
     name: test (${{ matrix.os }}, ${{ matrix.partition }})
     runs-on: ${{ matrix.os }}
@@ -190,12 +227,12 @@ jobs:
 
   # The OPC UA server against a client, one test at a time, so that the runner is not too busy for their times.
   plc:
-    needs: build
+    needs: [plan, build]
     if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: ${{ fromJSON(needs.plan.outputs.oses) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -227,12 +264,12 @@ jobs:
   # left the push to main, which they held up for hours, and a group may take GitHub's 6 hours. The last group takes
   # every sweep the others do not name, so that a new one is run, not left out.
   sweeps:
-    needs: build
+    needs: [plan, build]
     if: ${{ !cancelled() && (github.event.schedule == '0 1 * * 0' || github.event_name == 'workflow_dispatch') }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: ${{ fromJSON(needs.plan.outputs.oses) }}
         group:
           - name: delta-d4
             filter: test(/^across_the_bounds::delta_d4::/)
@@ -292,10 +329,11 @@ jobs:
 
   # nextest does not run doctests. They build the workspace's libraries apart from the job "build", in parallel to it.
   doctests:
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: ${{ fromJSON(needs.plan.outputs.oses) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -319,10 +357,11 @@ jobs:
 
   # Independent FMU check with fmpy: the validator, and every output against sim-cli. On Linux this is the linux64 binary.
   fmu:
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: ${{ fromJSON(needs.plan.outputs.oses) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -390,10 +429,11 @@ jobs:
   # The Python module: an abi3 wheel per platform, its clippy, its pytest suite (against sim-cli) and the example
   # notebook; and the CAD mass tools' tests (tools/cad) against the same sim-cli.
   python:
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: ${{ fromJSON(needs.plan.outputs.oses) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -442,3 +482,18 @@ jobs:
         with:
           name: wheel-${{ matrix.os }}
           path: target/wheels/*.whl
+
+  # The one check main's branch protection requires: green when every job above is green or was left out on purpose
+  # (a pull request without Windows runs no Windows job, whose check would otherwise never report). Not "skipped":
+  # always() keeps it running when a job it needs failed.
+  ci-ok:
+    if: ${{ always() }}
+    needs: [plan, lint, build, test, plc, doctests, fmu, deny, wasm, python]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job passed or was left out
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          case " $RESULTS " in *" failure "* | *" cancelled "*) exit 1 ;; esac
