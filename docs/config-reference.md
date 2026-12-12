@@ -548,7 +548,7 @@ against `ratings.required_life_h`, signal `strain_wave.<id>.damage_rate`. Read b
 | --- | --- | --- | --- |
 | `rated_torque_nm` | N m | Tr, the rated output torque at the rated input speed | six-axis arm (`arm.toml`, `arm-tool.toml`, `arm5-tool.toml`, `arm7-tool.toml`, the arm on a track) and table 137 (size 32; bounds 120 to 150), the arm's `[strain_wave.4]` to `[strain_wave.6]` 40; SCARA 67 (bounds 60 to 75), its `[strain_wave.4]` 7.8; palletiser 600 (bounds 500 to 700), its `[strain_wave.4]` 67 |
 | `rated_input_speed_rpm` | r/min | nr, 2000 in the catalogues | 2000 |
-| `rated_life_h` | h | Ln: 7000 h for CSF, 10000 h for CSG | 10000 |
+| `rated_life_h` | h | Ln: 7000 h for CSF, 10000 h for CSG and SHG; a Harmonic Drive gearbox by name sets it, and `rated_torque_nm`, from the catalogue | 10000 |
 
 ### `[worm]`
 
@@ -736,8 +736,8 @@ What the parts allow. `sim-cli verdicts` judges a cycle against these. **A ratin
 | `pulley_max_torque_nm` | E | N m | Allowable torque at the pulley. Also caps the peak torque of a motor by name, and the time-optimal plan keeps `profile.torque_reserve` of it at the gearbox output | `pulley-torque` | datasheet (Festo: 12.5 N m) |
 | `gearbox_rated_torque_nm` | T S | N m | Gearbox rated (continuous) torque at the output. A gearbox by name sets it | `gearbox-continuous` | datasheet (as Siemens NRB060, ratio 5) |
 | `gearbox_max_torque_nm` | T S | N m | Gearbox maximum torque at the output. A gearbox by name sets it. The time-optimal plan keeps `profile.torque_reserve` of it at the output (where the machine reports `gearbox.<motor>.output_torque`) | `gearbox-peak` | datasheet (as Siemens NRB060, ratio 5) |
-| `gearbox_max_input_speed_rpm` | T S | r/min | Highest speed at the gearbox input. Not in the catalogue's gearbox files | `gearbox-input-speed` | placeholder |
-| `shaft_max_radial_load_n` | T E S | N | Radial load the belt may put on a pulley shaft; in a machine file and on the arm on a track also what a rack's pinion may put on the gearbox's output shaft (`rack.<motor>.radial_load`; the track's 2500 N, estimate). Not in the gearbox files; not published by Festo | `gearbox-radial-load` | placeholder (T S), estimate (E) |
+| `gearbox_max_input_speed_rpm` | T S | r/min | Highest speed at the gearbox input. Set by a gearbox by name from the Apex, Harmonic Drive, Neugart and WITTENSTEIN files; not in the Siemens files | `gearbox-input-speed` | placeholder |
+| `shaft_max_radial_load_n` | T E S | N | Radial load the belt may put on a pulley shaft; in a machine file and on the arm on a track also what a rack's pinion may put on the gearbox's output shaft (`rack.<motor>.radial_load`; the track's 2500 N, estimate). Set by a gearbox by name from the Apex, Neugart and WITTENSTEIN files (`max_radial_force_n`); not in the Siemens or Harmonic Drive files; not published by Festo | `gearbox-radial-load` | placeholder (T S), estimate (E) |
 | `guide_max_load_n` | T E S | N | Highest load on a guide (on the arm on a track: its four blocks' set, C0 over 2 of four HGH20CA, 73360 N, catalogue). The time-optimal plan keeps the guides' loads in the rigid model within it where the machine gives them (T-gantry, single axis) | `guide-load` | placeholder (T S), estimate (E) |
 | `guide_carriages` | | – | Optional: the carriages of the guide set, a whole number of at least 1, which the catalogue's guide search (`search --axes`) sizes the set with. Absent = 4 (two rails with two carriages each); a value that is not a whole number of at least 1 is refused when the config is loaded | – (the search) | absent |
 | `guide_rail_length_m` | | m | Optional: the rails' length, which the catalogue's guide search takes the installed weight from. Absent = the stroke plus two carriage lengths | – (the search's cost) | absent |
