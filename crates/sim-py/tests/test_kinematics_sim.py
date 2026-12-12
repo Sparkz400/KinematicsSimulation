@@ -645,3 +645,33 @@ def test_a_fault_is_injected_into_a_running_sim_and_a_refused_one_says_why():
     assert len(sim.fault_report()["part"]) == 1
     with pytest.raises(ValueError):
         sim.inject_fault("a:b", "c")
+
+
+def test_identify_with_step_from_on_a_trace_of_a_header_only_is_refused_not_a_panic(tmp_path):
+    header_only = tmp_path / "header-only.csv"
+    signals = ks.signals(ks.Config(FIRST))
+    header_only.write_text(",".join(f"{i}[{u}]" for i, u in zip(signals["id"], signals["unit"])) + "\n")
+    try:
+        ks.identify(trace_file=header_only, config=ks.Config(FIRST), step_from=0.1)
+    except ValueError:
+        pass  # a refusal is right; a PanicException (a BaseException) is not
+
+
+def test_run_takes_a_g_code_path_as_verdicts_do():
+    program = (ROOT / "examples" / "pocket.nc").read_text()
+    cfg = ks.Config(FIRST)
+    ks.verdicts(cfg, path=program, path_file="pocket.nc")
+    data = ks.run(cfg, path=program, path_file="pocket.nc", time=0.1)
+    assert len(data["time"]) > 1
+    assert len(ks.analyze(cfg, path=program, path_file="pocket.nc")["motor"]) > 0
+
+
+def test_a_value_that_never_ends_is_refused_not_a_crash():
+    import itertools
+
+    cfg = ks.Config(FIRST)
+    loop = []
+    loop.append(loop)
+    for endless in (loop, itertools.count()):
+        with pytest.raises(ValueError):
+            cfg["sim.dt_s"] = endless

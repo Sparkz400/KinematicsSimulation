@@ -1304,16 +1304,8 @@ impl Write for Atomic {
     }
     fn flush(&mut self) -> std::io::Result<()> {
         let Some(writer) = self.writer.take() else { return Ok(()) };
-        let done = writer
-            .into_inner()
-            .map_err(|e| e.into_error())
-            .and_then(|file| file.sync_all())
-            .and_then(|()| std::fs::rename(&self.temp, &self.target));
-        // The temporary file is not left behind when it could not be moved into place.
-        if done.is_err() {
-            let _ = std::fs::remove_file(&self.temp);
-        }
-        done
+        let done = writer.into_inner().map_err(|e| e.into_error()).and_then(|file| file.sync_all());
+        sim_core::files::finish(&self.temp, &self.target, done)
     }
 }
 
@@ -2600,10 +2592,20 @@ fn faults(args: &Args) -> Result<(), Failure> {
 /// and first contact of the run after it.
 fn run(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let mut sim = start(args, tr)?;
-    let seconds = args.number("--time")?.unwrap_or(2.0);
+    let not_negative = |name: &str| -> Result<Option<f64>, Failure> {
+        let value = args.number(name)?;
+        match value {
+            Some(v) if v < 0.0 => Err(Failure("cli-error-bad-argument", format!("{name} {v}"))),
+            _ => Ok(value),
+        }
+    };
+    let seconds = not_negative("--time")?.unwrap_or(2.0);
+    if (seconds / sim.dt).round() > sim_core::MOST_RUN_STEPS {
+        return Err(Failure("cli-error-bad-argument", format!("--time {seconds}")));
+    }
     let every = args.whole("--every", 16, 1, MOST)? as u64;
-    let disable_at = args.number("--disable-at")?.map(|seconds| (seconds / sim.dt).round() as u64);
-    let stop_at = args.number("--stop-at")?.map(|seconds| (seconds / sim.dt).round() as u64);
+    let disable_at = not_negative("--disable-at")?.map(|seconds| (seconds / sim.dt).round() as u64);
+    let stop_at = not_negative("--stop-at")?.map(|seconds| (seconds / sim.dt).round() as u64);
     let category = stop_category(args, "--stop-category")?;
     let mut out = output(args, "--out")?;
     let header: Vec<String> = sim.signal_infos().iter().map(|s| format!("{}[{}]", s.id, s.unit)).collect();

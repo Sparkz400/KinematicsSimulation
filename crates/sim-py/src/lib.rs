@@ -18,6 +18,7 @@ use sim_components::import::{Imported, Mapping, decode, import};
 use sim_components::motor_fit::{
     Estimate, Identified, TwoMass, frequency_response, ringing, two_mass, two_mass_from_ringing,
 };
+use sim_components::sim::{PathRun, PathRunError};
 use sim_components::trace::{Trace, TraceError, per_axis_fit};
 use sim_components::{Command, DriveMode, Sim, load_config};
 use sim_core::{Config, ConfigError, MachineEntry, MotorInfo, Translations};
@@ -190,8 +191,18 @@ impl PyConfig {
     }
 }
 
+/// Deepest nesting `to_toml` follows: a list that holds itself would otherwise overflow the stack.
+const MOST_DEPTH: usize = 64;
+
 fn to_toml(value: &Bound<'_, PyAny>) -> PyResult<toml::Value> {
+    to_toml_at(value, 0)
+}
+
+fn to_toml_at(value: &Bound<'_, PyAny>, depth: usize) -> PyResult<toml::Value> {
     use toml::Value;
+    if depth > MOST_DEPTH {
+        return Err(PyValueError::new_err("value nested too deeply (does it contain itself?)"));
+    }
     // bool before int: a Python bool is an int. The extractions take NumPy's scalars too (numpy.bool_, and integers
     // through `__index__`); a NumPy array takes none of them and becomes an array below. An integer beyond TOML's
     // 64 bits is an OverflowError, not a float that has lost its last digits.
@@ -212,11 +223,13 @@ fn to_toml(value: &Bound<'_, PyAny>) -> PyResult<toml::Value> {
     } else if let Ok(d) = value.cast::<PyDict>() {
         let mut table = toml::Table::new();
         for (k, v) in d.iter() {
-            table.insert(k.extract()?, to_toml(&v)?);
+            table.insert(k.extract()?, to_toml_at(&v, depth + 1)?);
         }
         Value::Table(table)
     } else {
-        Value::Array(value.try_iter()?.map(|item| to_toml(&item?)).collect::<PyResult<_>>()?)
+        // Like Python's json, only what has a length: an endless iterator would never end.
+        value.len().map_err(|_| PyValueError::new_err(format!("cannot make {value} a config value")))?;
+        Value::Array(value.try_iter()?.map(|item| to_toml_at(&item?, depth + 1)).collect::<PyResult<_>>()?)
     })
 }
 
@@ -285,9 +298,11 @@ fn signals(py: Python<'_>, config: &PyConfig) -> PyResult<Py<PyDict>> {
 fn motion(
     entry: &MachineEntry,
     sim: &Sim,
+    cfg: &Config,
     cycle: bool,
     move_to: Option<Vec<f64>>,
     path: Option<&str>,
+    path_file: Option<&str>,
     trajectory: Option<&str>,
     time_optimal: bool,
 ) -> Result<Option<Command>, String> {
@@ -300,14 +315,16 @@ fn motion(
     } else if let Some(target) = move_to {
         Some(Command::MoveTo(target))
     } else {
-        poses(entry, sim, path, trajectory, time_optimal)?.map(Command::Trajectory)
+        poses(entry, sim, cfg, path, path_file, trajectory, time_optimal)?.map(Command::Trajectory)
     })
 }
 
 fn poses(
     entry: &MachineEntry,
     sim: &Sim,
+    cfg: &Config,
     path: Option<&str>,
+    path_file: Option<&str>,
     trajectory: Option<&str>,
     time_optimal: bool,
 ) -> Result<Option<Vec<(f64, Vec<f64>)>>, String> {
@@ -315,19 +332,26 @@ fn poses(
         return sim_components::path::parse_trajectory(text).map(Some).map_err(|line| format!("trajectory: {line}"));
     }
     let Some(text) = path else { return Ok(None) };
-    let pieces = sim_components::path::parse(text).map_err(|line| format!("path: {line}"))?;
-    sim.plan_path(&pieces, time_optimal).map(Some).map_err(|e| texts(entry).tr(e.key).to_string())
+    let tr = texts(entry);
+    let orientation_speed =
+        sim_components::program::orientation_speed_of(cfg).map_err(|e| tr.tr_arg(e.key(), e.detail()))?;
+    let run =
+        PathRun { file: path_file.unwrap_or("path").into(), program: text.into(), time_optimal, orientation_speed };
+    sim.plan_run(&run).map(Some).map_err(|e| match e {
+        PathRunError::Read(e) => format!("path: line {}: {}: {}", e.line, tr.tr(e.key), e.detail),
+        PathRunError::Plan(e) => tr.tr(e.key).to_string(),
+    })
 }
 
-/// The longest run `run` takes: 1e8 base steps (some 10^4 s simulated at the usual 0.1 ms, minutes to hours of
-/// computing), and 2.5e8 values sampled (2 GB of arrays). Beyond, it would seem to hang or exhaust the memory.
-const MAX_RUN_STEPS: f64 = 1e8;
+/// The longest run `run` takes: `MOST_RUN_STEPS` base steps, and 2.5e8 values sampled (2 GB of arrays). Beyond, it
+/// would seem to hang or exhaust the memory.
+const MAX_RUN_STEPS: f64 = sim_core::MOST_RUN_STEPS;
 const MAX_RUN_VALUES: f64 = 2.5e8;
 
 /// Simulates `time` seconds and returns every signal, sampled every `every` base steps, as
 /// `{signal id: numpy array}` (the first is "time"). `disable_at` switches the drives off at that time.
 #[pyfunction]
-#[pyo3(signature = (config, *, cycle=false, move_to=None, path=None, trajectory=None, time_optimal=false, time=2.0, every=16, disable_at=None))]
+#[pyo3(signature = (config, *, cycle=false, move_to=None, path=None, path_file=None, trajectory=None, time_optimal=false, time=2.0, every=16, disable_at=None))]
 #[allow(clippy::too_many_arguments)]
 fn run(
     py: Python<'_>,
@@ -335,6 +359,7 @@ fn run(
     cycle: bool,
     move_to: Option<Vec<f64>>,
     path: Option<String>,
+    path_file: Option<String>,
     trajectory: Option<String>,
     time_optimal: bool,
     time: f64,
@@ -352,7 +377,17 @@ fn run(
             let tr = texts(entry);
             let mut sim = Sim::new(entry, &cfg).map_err(|e| tr.tr_arg(e.key(), e.detail()))?;
             if let Some(command) =
-                motion(entry, &sim, cycle, move_to, path.as_deref(), trajectory.as_deref(), time_optimal)?
+                motion(
+                entry,
+                &sim,
+                &cfg,
+                cycle,
+                move_to,
+                path.as_deref(),
+                path_file.as_deref(),
+                trajectory.as_deref(),
+                time_optimal,
+            )?
             {
                 sim.command(command).map_err(|e| tr.tr(e.key).to_string())?;
             }
@@ -394,11 +429,12 @@ fn run(
 /// (N m) at its operating points. The column names are fixed: on a linear motor "*_torque_nm" holds a force in N and
 /// "peak_speed_rad_s" a speed in m/s; the columns "torque_unit" and "speed_unit" give each motor's units.
 #[pyfunction]
-#[pyo3(signature = (config, *, path=None, trajectory=None, time_optimal=false, points=false))]
+#[pyo3(signature = (config, *, path=None, path_file=None, trajectory=None, time_optimal=false, points=false))]
 fn analyze(
     py: Python<'_>,
     config: &PyConfig,
     path: Option<String>,
+    path_file: Option<String>,
     trajectory: Option<String>,
     time_optimal: bool,
     points: bool,
@@ -409,7 +445,15 @@ fn analyze(
             let tr = texts(entry);
             let mut sim = Sim::new(entry, &cfg).map_err(|e| tr.tr_arg(e.key(), e.detail()))?;
             let motors = motor_kinds(&sim);
-            let load = match poses(entry, &sim, path.as_deref(), trajectory.as_deref(), time_optimal)? {
+            let load = match poses(
+                entry,
+                &sim,
+                &cfg,
+                path.as_deref(),
+                path_file.as_deref(),
+                trajectory.as_deref(),
+                time_optimal,
+            )? {
                 Some(points) => analyse_trajectory_with(&mut sim, points, false),
                 None => analyse_cycle_with(&mut sim, false),
             }
@@ -595,9 +639,9 @@ fn verdicts(
 /// series to try as well (on a direct drive around the classic optimum ratio), and `axes=True` tries every axis of the
 /// catalogue too. `motor_id` sizes one motor of a machine with several (a machine file's): each candidate becomes that
 /// motor's own `[parts.ID]`, and the cost, the tightest check, the peak torque and the winding rise are that motor's
-/// alone; not with `axes`. The candidates of several supplies are ranked together; `vendor` and `supply` say whose each
-/// is.
-/// together; `vendor` and `supply` say whose each is. `drives` is "paired", "neighbours" (the paired drive and the next
+/// alone; not with `axes`. The candidates of several supplies are ranked together; the columns `vendor` and
+/// `supply` say whose each is.
+/// `drives` is "paired", "neighbours" (the paired drive and the next
 /// size down and up) or "all"; `rank_by` orders the passing ones as `--rank-by` does ("cost", "margin", "energy",
 /// "error", "thermal", "inertia" or a weighted mix "cost=1,energy=0.5"); `duties` a duty mix, a list of (config,
 /// weight), the first the config searched on. The columns are those of `sim-cli search`: beside the parts "rank",
@@ -1144,7 +1188,7 @@ fn identify(
                     }
                 }
                 if let Some(from) = step_from {
-                    match ringing(t, &m.speed, from, step_to.unwrap_or(t[t.len() - 1])) {
+                    match ringing(t, &m.speed, from, step_to.unwrap_or(t.last().copied().unwrap_or_default())) {
                         Some(r) => {
                             estimate(&mut rows, "ringing_frequency_hz", id, r.frequency);
                             estimate(&mut rows, "ringing_damping_ratio", id, r.damping_ratio);
@@ -1695,13 +1739,14 @@ fn report_columns<'py>(py: Python<'py>, entry: &MachineEntry, sim: &Sim) -> PyRe
 /// the columns of `Sim.fault_report`: part, kind, severity, start_s, begun, detected_by, detected_motor, detected_after_s. Switch
 /// on `effects.drive_monitoring` for the drives to trip.
 #[pyfunction]
-#[pyo3(signature = (config, *, cycle=false, move_to=None, path=None, trajectory=None, time_optimal=false, time=2.0))]
+#[pyo3(signature = (config, *, cycle=false, move_to=None, path=None, path_file=None, trajectory=None, time_optimal=false, time=2.0))]
 fn fault_run<'py>(
     py: Python<'py>,
     config: &PyConfig,
     cycle: bool,
     move_to: Option<Vec<f64>>,
     path: Option<String>,
+    path_file: Option<String>,
     trajectory: Option<String>,
     time_optimal: bool,
     time: f64,
@@ -1714,9 +1759,17 @@ fn fault_run<'py>(
         .detach(|| -> Result<Sim, String> {
             let tr = texts(entry);
             let mut sim = Sim::new(entry, &cfg).map_err(|e| tr.tr_arg(e.key(), e.detail()))?;
-            if let Some(command) =
-                motion(entry, &sim, cycle, move_to, path.as_deref(), trajectory.as_deref(), time_optimal)?
-            {
+            if let Some(command) = motion(
+                entry,
+                &sim,
+                &cfg,
+                cycle,
+                move_to,
+                path.as_deref(),
+                path_file.as_deref(),
+                trajectory.as_deref(),
+                time_optimal,
+            )? {
                 sim.command(command).map_err(|e| tr.tr(e.key).to_string())?;
             }
             // The cap is on the steps of this machine's base step, as `run` and `Sim.step` have it.
