@@ -973,11 +973,8 @@ impl DriveParams {
     /// `s1_line` from the static torque k_t I_0 (`motor.stall_current_a`, read with effects.iron_loss off too); flat at the
     /// rated torque where the config has no stall current.
     pub fn s1_torque(&self, speed: f64) -> f64 {
-        if !self.s1_curve.is_empty() {
-            return s1_interpolated(&self.s1_curve, speed);
-        }
-        let still = if self.static_torque > 0.0 { self.static_torque } else { self.rated_torque };
-        s1_line(still, self.rated_torque, self.rated_speed, speed)
+        s1_at(&self.s1_curve, self.static_torque, self.rated_torque, self.rated_speed, speed)
+            .unwrap_or(self.rated_torque)
     }
 
     /// A loss in the rise it would settle at alone, K: rated rise per `rated_loss`.
@@ -1142,6 +1139,16 @@ pub fn interpolate_clamped(points: &[[f64; 2]], x: f64) -> Option<f64> {
     }
     let (a, b) = (points[k - 1], points[k]);
     Some(a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]))
+}
+
+/// The S1 torque at a speed, the one rule of the motor-s1 verdict and the torque-speed chart: the printed curve where
+/// there is one, else the line from `static_torque` (k_t I_0; 0 where the config has no stall current). `None` without
+/// either: there is no S1 line to judge by.
+pub fn s1_at(curve: &[[f64; 2]], static_torque: f64, rated_torque: f64, rated_speed: f64, speed: f64) -> Option<f64> {
+    if !curve.is_empty() {
+        return Some(s1_interpolated(curve, speed));
+    }
+    (static_torque > 0.0).then(|| s1_line(static_torque, rated_torque, rated_speed, speed))
 }
 
 /// The S1 line: from the static torque at standstill straight to the rated torque at the rated speed, and on along that

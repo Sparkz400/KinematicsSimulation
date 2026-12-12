@@ -4816,3 +4816,10 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
 - S10 not changed: no safe form (a skipped or no-op run of the same SHA reports a second, green `ci-ok` while the real run is still going, and cancels it in the same concurrency group).
 - S11 fixed: prepr.ps1 stops when `git fetch` fails; clippy runs with `--locked`.
 - S12 fixed: top-level `permissions: contents: read` in ci.yml (`plan` keeps its own).
+
+## Audit round 2 (2026-12-12), group B (analysis.rs, drive.rs)
+
+- 10 fixed: a sweep (`frequency_sweep`, `closed_loop_response`, `velocity_loop_response`, so every front end) is refused with `error-sweep-long` when its frequencies need more than 5e7 steps (each over at least 8 periods at `sim.dt_s`); tests `analysis::tests::a_sweep_of_endless_length_is_refused`, `a_sweep_of_endless_length_is_refused_at_once` (machine-single-axis).
+- S1 fixed: the stale `motor.stall_current_a` entry of `PATH_EFFECTS` is gone; test `analysis::tests::a_stall_current_bound_is_used_without_iron_loss`.
+- S4 fixed: one rule, `drive::s1_at`, for the verdict (`analysis::s1_torque`) and `DriveParams::s1_torque`. Without a stall current and a printed curve the verdict still has no S1 line and the chart (only there) draws the rated torque flat; making the chart draw nothing would change charts.rs (not this group's).
+- S5 fixed: a run whose DC link account was kept for another room gives "dc-link-energy" as NaN and failed; test `a_load_from_another_dc_link_room_does_not_pass`.
