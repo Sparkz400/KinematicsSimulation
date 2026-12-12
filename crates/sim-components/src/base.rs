@@ -698,6 +698,10 @@ impl Machine for Based {
         let n = self.n();
         self.inner.after_step(&mut state[..n], dt)
     }
+    fn fault_event(&mut self, state: &mut [f64], part: &str, kind: &str, severity: f64) {
+        let n = self.n();
+        self.inner.fault_event(&mut state[..n], part, kind, severity)
+    }
     fn memory(&self) -> Vec<f64> {
         self.inner.memory()
     }

@@ -1706,8 +1706,8 @@ fn fault_run<'py>(
     time_optimal: bool,
     time: f64,
 ) -> PyResult<Bound<'py, PyDict>> {
-    if !(time.is_finite() && time >= 0.0 && time * 1e4 <= MAX_RUN_STEPS) {
-        return Err(PyValueError::new_err("time must be finite, not negative and at most 1e4 s"));
+    if !(time.is_finite() && time >= 0.0) {
+        return Err(PyValueError::new_err("time must be finite and not negative"));
     }
     let (entry, cfg) = (config.entry, config.cfg.clone());
     let sim = py
@@ -1719,7 +1719,12 @@ fn fault_run<'py>(
             {
                 sim.command(command).map_err(|e| tr.tr(e.key).to_string())?;
             }
-            for _ in 0..(time / sim.dt).round() as u64 {
+            // The cap is on the steps of this machine's base step, as `run` and `Sim.step` have it.
+            let steps = (time / sim.dt).round();
+            if steps > MAX_RUN_STEPS {
+                return Err(format!("time = {time} s: at most {MAX_RUN_STEPS:.0e} base steps of {} s", sim.dt));
+            }
+            for _ in 0..steps as u64 {
                 sim.step();
             }
             Ok(sim)

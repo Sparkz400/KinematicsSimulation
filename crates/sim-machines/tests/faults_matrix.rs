@@ -1,5 +1,5 @@
 //! The matrix of faults (docs/development/fault-implementation-plan.md, Phase 7): every machine, every part and kind it lists
-//! (`Machine::fault_parts` and the drive-side `inject::drive_parts`). At severity 0 the run is the healthy one to rounding; at
+//! (`Machine::fault_parts` and the drive-side `inject::drive_parts`). At severity 0 the run is the healthy one bit for bit; at
 //! severity 1 the machine either refuses with a message of its own (never an unknown key) or builds and runs on with a finite state.
 //! One test per machine, by its place in `MACHINES`; the slow ones are left out of the default profile (CONTRIBUTING).
 
@@ -46,13 +46,10 @@ fn every_fault_of(entry: &'static MachineEntry) {
             let spec = |severity: f64| {
                 format!(r#"fault = [{{ part = "{}", kind = "{kind}", severity = {severity:?} }}]"#, part.id)
             };
-            // Severity 0 changes nothing (a refusal may still say that a value is lacking). With a fault listed the controller plans
-            // with a second copy of the machine; on the palletiser with its load-side scale that copy reads the state differently in
-            // the last digits (2e-8 of a state of 6e-14 after 19 steps, noted in PROGRESS.md), so the bound is rounding, not a fault.
+            // Severity 0 changes nothing, bit for bit (a refusal may still say that a value is lacking). With a fault listed the
+            // controller plans with a second copy of the machine, whose memory (an arm's last inverse solution) is the plant's.
             if let Ok(zero) = run(entry, &with(entry, &base, &spec(0.0))) {
-                let worst =
-                    zero.iter().zip(&healthy).map(|(a, b)| (a - b).abs() / b.abs().max(1.0)).fold(0.0, f64::max);
-                assert!(worst < 1e-9, "{name}: severity 0 differs by {worst}");
+                assert!(zero == healthy, "{name}: severity 0 is not the healthy run");
             }
             match run(entry, &with(entry, &base, &spec(1.0))) {
                 Ok(state) => assert!(state.iter().all(|x| x.is_finite()), "{name}: not finite"),

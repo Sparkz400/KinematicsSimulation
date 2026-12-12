@@ -437,6 +437,11 @@ pub trait Machine: Send {
     fn set_fault(&mut self, _part: &str, _kind: &str, _severity: f64) -> bool {
         false
     }
+    /// What a fault does to the state at the moment its severity changes, called right after `set_fault` with the severity it
+    /// was given (a belt that skips a tooth): the energy it puts into or takes out of the machine is the budget's row `fault`.
+    /// Not called when a snapshot is restored or the machine rebuilt, where the state is already as the fault left it. Nothing by
+    /// default.
+    fn fault_event(&mut self, _state: &mut [f64], _part: &str, _kind: &str, _severity: f64) {}
 
     /// Per motor at a tool pose its elastic drive train (`Train`), for the time-optimal plan to keep back the speed the
     /// train's twist adds to the motor's: `None`, or no entry, where the train is rigid (no allowance).

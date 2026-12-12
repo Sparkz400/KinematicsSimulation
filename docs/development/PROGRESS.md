@@ -4725,6 +4725,14 @@ Built on top of Phase 2, uncommitted on `worktree-faults-phase0`, all tests gree
 
 Not done, and why: per-cable snap, bent screw and lead error, once-per-revolution disturbances, slip and play elements (Phase 4: new model elements); degraded models of a broken rod or arm (Phase 5); Python/MCP exposure (no pytest or maturin on this machine to run the tests, and sim-py was only `cargo check`ed), the OPC UA/FMU inputs and the app panel (Phase 6); the German chapter and validation page (Phase 7); the T-gantry tear budget gap (0.9 %, cause not found).
 
+## Fault injection, open items worked off (12 December 2026)
+
+- The 2e-8 planner/plant difference on the palletiser was the inverse-kinematics warm start (`Pose.last`) living in two machine copies, 2.3e-10 absolute: `Sim::mirror_model` now copies the plant's memory before each step and `unmirror_model` hands it back; severity 0 is bit for bit (`faults_matrix`), two new tests in `faults.rs` bite (fail without the mirror or the unmirror).
+- A saved FMU state carries the injected faults (format 7); the flaky `fmi2` test was a Windows read lock on a just-written file, fixed in the test.
+- New kinds: `belt/tooth_skip` (a `Machine::fault_event` hook at the step a fault passes severity 0.5) and `cable.<n>/snap`; tests in `faults_wear.rs` with hand calculations and mutation checks.
+- Service life: gearbox catalogues give more than 20 000 h, belts only service factors; documented in the limits.
+- Not built: magnet loss per segment, vertical brake failure beyond `stuck_open`, the Phase 4 elements, a degraded delta model, the app's fault panel; the T-gantry gap is only characterised.
+
 ## Fault injection, interfaces and brake wear (12 December 2026)
 
 On top of the leftovers round (committed as `ea707442`), uncommitted:

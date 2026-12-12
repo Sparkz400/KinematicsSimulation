@@ -2666,7 +2666,7 @@ Source: [`inject.rs`](../crates/sim-components/src/inject.rs) (the schedule), `S
 - **The machine works from what it was built with.** `set_fault(part, kind, severity)` is a setting, not an increment: a
   machine keeps its built values and gives the faulted ones as a function of the severity, so the same severity is the same
   machine whatever came before. After `Sim::restore` and `Sim::reconfigure` the simulation sets every fault again (a rebuilt
-  machine is healthy); the snapshot carries the severities, and the FMU's serialized state is format 6.
+  machine is healthy); the snapshot carries the severities, and the FMU's serialized state is format 7 (it carries the faults themselves, so a state set on another instance has the injected ones).
 - **The controller does not know.** With faults in the config and `fault_options.controller_knows` off, the simulation keeps
   a second machine built without them (`model`) and the controller reads that one (`Controller::update`: feedforward, the
   friction it expects, the torque the monitor compares). It is never stepped; before each step it is given what the machine

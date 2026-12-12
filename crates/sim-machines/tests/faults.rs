@@ -375,9 +375,8 @@ fn the_modes_of_a_sheared_d3_leave_out_the_free_arm() {
 }
 
 /// A D3 with the backlash on (its gearboxes keep a play position as memory) and a fault at severity 0, which is planned with a model of
-/// its own, runs a move bit for bit as the D3 with no fault does, and ends with the same memory. This is a guard, not a proof that the
-/// mirror of the memory into the model matters: taking `Sim::mirror_model` out leaves it green, because no planner here reads the
-/// gearboxes' play (the feedforward is the rigid model's); a machine whose plan does would make it bite.
+/// its own, runs a move bit for bit as the D3 with no fault does, and ends with the same memory. A guard: no planner here reads the
+/// gearboxes' play (the feedforward is the rigid model's), so the run alone would not notice the mirror; the next test does.
 #[test]
 fn the_planning_model_follows_the_machines_memory_bit_for_bit() {
     let entry = find("delta-d3").unwrap();
@@ -401,6 +400,55 @@ fn the_planning_model_follows_the_machines_memory_bit_for_bit() {
     let (memory_with, state_with) = run(r#"fault = [{ part = "drive.1", kind = "shear", severity = 0.0 }]"#);
     assert_eq!(memory_with, memory);
     assert_eq!(state_with, state);
+}
+
+/// The planning model begins every step with the memory the machine has: its gearboxes' play moves in the plant alone, and after a step
+/// the model's is what the plant's was when the step began. Without `Sim::mirror_model` the model keeps the play it was built with.
+#[test]
+fn the_planning_model_begins_each_step_with_the_machines_memory() {
+    let entry = find("delta-d3").unwrap();
+    let mut cfg = entry.config();
+    cfg.set_text("effects.joint_elasticity = true").unwrap();
+    cfg.set_text("effects.gearbox_backlash = true").unwrap();
+    sim_components::set_config_text(
+        entry,
+        &mut cfg,
+        r#"fault = [{ part = "drive.1", kind = "shear", severity = 0.0 }]"#,
+    )
+    .unwrap();
+    let mut sim = Sim::new(entry, &cfg).unwrap();
+    let start = sim.control.set_pos.clone();
+    let there = vec![start[0] + 0.08, start[1] - 0.05, start[2]];
+    let points = sim.plan_path(&[sim_components::path::Piece::Line(there)], false).unwrap();
+    sim.command(sim_components::Command::Trajectory(points)).unwrap();
+    let mut moved = false;
+    for _ in 0..4000 {
+        let before = sim.machine.memory();
+        sim.step();
+        // Bits: a play not yet touched is NaN, which is not equal to itself.
+        let bits = |m: &[f64]| m.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        assert_eq!(bits(&sim.planning_memory().unwrap()), bits(&before));
+        moved |= before.iter().any(|m| *m != 0.0 && !m.is_nan());
+    }
+    assert!(moved, "the play never moved: the test would not notice a missing mirror");
+}
+
+/// An arm whose inverse kinematics walks from the last solution (the palletiser) with a fault at severity 0 is the healthy run bit
+/// for bit: the controller's copy and the plant's go on from each other's last solution as one machine's calls do. Without
+/// `Sim::unmirror_model` the two copies walk from different solutions and end 2.3e-10 apart, the solver's tolerance.
+#[test]
+fn an_arm_with_a_fault_at_severity_zero_walks_its_inverse_from_the_plants_last_solution() {
+    let entry = find("palletiser").unwrap();
+    let run = |fault: &str| {
+        let mut cfg = entry.config();
+        cfg.set_text("effects.load_encoder = true").unwrap();
+        sim_components::set_config_text(entry, &mut cfg, fault).unwrap();
+        let mut sim = Sim::new(entry, &cfg).unwrap();
+        sim.run(0.02, |_| {});
+        sim.state.iter().map(|x| x.to_bits()).collect::<Vec<_>>()
+    };
+    let healthy = run("fault = []");
+    assert_eq!(run(r#"fault = [{ part = "fieldbus", kind = "latency", severity = 0.0 }]"#), healthy);
 }
 
 /// A broken delta arm or rod is asked for by name and refused with its own message (not an unknown kind), saying that a lost drive
