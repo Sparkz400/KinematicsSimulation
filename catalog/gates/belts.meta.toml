@@ -3,6 +3,7 @@ class = "belt"
 key = ["profile", "width_m"]
 default_source = "gates-tpu"
 notes = '''
+Read by: the check gates_belts_are_plausible (checks_mech.py) only; no shipped machine file copies it.
 Source: Gates, "Thermoplastic Polyurethane Belt Program, Product and Technical Information", catalog no. 20166,
 edition 2025 (supersedes 20166 (2014)), part "Synchro-Power LINEAR", one page per profile (T5 p. 11, T10 p. 13,
 AT5 p. 16, AT10 p. 18, HTD5 p. 22, HTD8 p. 23). Extracted by catalog/tools/extract_gates.py; the numbers are Gates',
