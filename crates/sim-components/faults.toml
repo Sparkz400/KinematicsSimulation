@@ -74,9 +74,11 @@ capacitance_left_at_full = 0.6
 # their time constant by the same factor (the heat capacity is the same). [estimate], bounds 1.2 to 3.
 cooling_resistance_at_full = 1.5
 
-# The service life, in operating hours, at which the maintenance slider's `hours` has worn every part to severity 1: the order of the
-# L10 life of a rolling bearing or a belt drive at rated load, 20 000 h. No maker publishes wear curves of a whole machine. [estimate],
-# bounds 5 000 to 50 000.
+# The service life, in operating hours, at which the maintenance slider's `hours` has worn every part to severity 1. The one published
+# basis is the ball screw's: makers give design lives of 10 000 h (industrial machinery) to 20 000 h (machine tools) at L10, the load at
+# which 90 % of screws last that long (MISUMI's ball screw selection; THK's service life, Lh = L10 / (60 N)); this takes the upper
+# figure. No maker publishes one for belts or planetary gearboxes, and a real life scales with the cube of the load. [estimate],
+# bounds 10 000 to 20 000 for a ball screw, wider for the rest.
 service_life_h = 20000.0
 
 # The shape of the wear over the life: severity = (hours / life)^shape. 1 is linear; above 1 a machine stays good a long time and then
@@ -120,3 +122,79 @@ structure_stiffness_left_at_full = 0.7
 
 # The factor on a cable chain's drag at severity 1 (stiff, dirty, ageing cables): 3. [estimate], bounds 2 to 5.
 cable_chain_drag_at_full = 3.0
+
+# The factor on a belt's stiffness at severity 1 when it hardens (cold, age, ozone): 1.3. [estimate], bounds 1.1 to 2.
+belt_stiffness_up_at_full = 1.3
+
+# The factor on a belt's damping at severity 1 when it hardens: 0.6. [estimate], bounds 0.3 to 0.9.
+belt_damping_left_at_full = 0.6
+
+# The factor on a belt's pretension at severity 1 when it is over-tightened: 1.5. [estimate], bounds 1.2 to 2.
+belt_pretension_up_at_full = 1.5
+
+# The backlash a gearbox gains at severity 1 where it had none, rad: 2 arcmin, 6e-4 rad (a planetary gearbox's new backlash is
+# 3 to 10 arcmin; worn, it doubles). [estimate], bounds 2e-4 to 3e-3.
+gearbox_backlash_onset_rad = 0.0006
+
+# The backlash a rack and pinion gains at severity 1, m: 0.2 mm (a new rack pair has 0.02 to 0.1 mm). [estimate], bounds 1e-4 to 1e-3.
+rack_backlash_onset_m = 0.0002
+
+# The play a cam indexer's or Geneva drive's locking gains at severity 1 as the follower and the locking surfaces wear, rad: 0.002
+# (0.11 degrees). [estimate], bounds 5e-4 to 1e-2.
+locking_play_onset_rad = 0.002
+
+# The factor on the force of a return or preload spring at severity 1 (fatigue, a broken coil, an air spring that leaks): 0.6.
+# [estimate], bounds 0.3 to 0.9.
+spring_left_at_full = 0.6
+
+# What is left of a belt's stiffness and damping at severity 1 when it has parted: 1e-4 (the model needs a positive stiffness), and of
+# its pretension: 1e-6. [estimate]
+belt_cut_stiffness_left = 1e-4
+belt_cut_pretension_left = 1e-6
+
+# The factor on the friction of a part that has seized (a bearing, a joint, a nut, an idler, a guide carriage) at severity 1: 1000,
+# which no drive here can turn against. [estimate], bounds 100 to 1e5.
+seized_friction_at_full = 1000.0
+
+# The factor on a screw's friction coefficient at severity 1 when its nut seizes: 30 (the screw then does not back-drive and turns only
+# against what the drive can give). [estimate], bounds 10 to 100.
+screw_seized_friction_at_full = 30.0
+
+# What is left of a coupling's or a shaft's torsional stiffness and damping at severity 1 when it has sheared: 1e-3. [estimate], bounds 1e-4 to 1e-2.
+coupling_shear_stiffness_left = 1e-3
+
+# What is left of a band's stiffness at severity 1 when it has parted, and of its pretension. [estimate]
+band_cut_stiffness_left = 1e-4
+band_cut_pretension_left = 1e-6
+
+# The factor on a worm's friction coefficient at severity 1 when its self-locking is lost (a polished or lubricated worm back-drives): 0.2.
+# [estimate], bounds 0.1 to 0.5.
+worm_friction_left_at_full = 0.2
+
+# What is left of a rope's or a cable's stiffness and damping at severity 1 when it has parted: 1e-4 (the model needs a positive stiffness).
+# [estimate]
+rope_cut_stiffness_left = 1e-4
+
+# What is left of a web's modulus at severity 1 when it has broken: 1e-4. [estimate]
+web_break_modulus_left = 1e-4
+
+# The factor on the effective pull at which a belt's teeth climb out of a pulley (`belt.tooth_jump_factor`) at severity 1 when the teeth
+# are worn: 0.6, and on the teeth's stiffness in series with the belt: 0.5. [estimate], bounds 0.3 to 0.9.
+tooth_jump_factor_left_at_full = 0.6
+tooth_mesh_stiffness_left_at_full = 0.5
+
+# The same when several teeth are stripped (a tooth shear): the pull at which the belt jumps falls to 0.15 of its value and the teeth in
+# mesh to 0.5. [estimate]
+tooth_shear_jump_factor_left = 0.15
+tooth_shear_teeth_in_mesh_left = 0.5
+
+# The ripple fraction of the torque a servo gains at severity 1 when its commutation is off or a phase is weak (a torque-level stand-in
+# for the true three-phase fault, at the electrical order the motor's `ripple_order` names): 0.15 added. [estimate], bounds 0.05 to 0.3.
+commutation_ripple_added = 0.15
+
+# The factor on a motor's cogging torque at severity 1 when its magnets are damaged or its rotor eccentric: 3. [estimate], bounds 2 to 6.
+cogging_up_at_full = 3.0
+
+# The conductance a worn piston seal leaks between the chambers at severity 1 (added to `seal_leak_c_dm3_s_bar`), l/(s bar): 0.02,
+# 0.12 l/s at 6 bar across, about 7 NL/min, a few percent of a small cylinder's air use. [estimate], bounds 0.005 to 0.1.
+seal_leak_added = 0.02

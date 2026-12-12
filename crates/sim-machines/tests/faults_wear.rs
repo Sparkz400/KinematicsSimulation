@@ -83,16 +83,21 @@ fn every_wear_rule_makes_the_plant_of_the_config_with_its_values_scaled() {
                 }
             }
             let keys = rule.keys_in(&base);
-            if keys.is_empty() || !rule.effect_on(&base) {
+            if keys.is_empty() || !rule.active(&base, None) {
                 continue;
             }
-            let factor = sim_components::inject::law(&base, &rule.law).unwrap();
             let mut by_hand = base.clone();
-            for key in &keys {
-                let scaled: Vec<f64> = base.f64s(key).or_else(|_| base.f64(key).map(|v| vec![v])).unwrap();
-                let list = base.get(key).unwrap().is_array();
-                let values: Vec<toml::Value> = scaled.iter().map(|v| toml::Value::Float(v * factor)).collect();
-                by_hand.set(key, if list { toml::Value::Array(values) } else { values[0].clone() }).unwrap();
+            for group in rule.groups() {
+                let law = sim_components::inject::law(&base, &group.law).unwrap();
+                for key in group.keys_in(&base, None) {
+                    let was: Vec<f64> = base.f64s(&key).or_else(|_| base.f64(&key).map(|v| vec![v])).unwrap();
+                    let list = base.get(&key).unwrap().is_array();
+                    let now: Vec<toml::Value> = was
+                        .iter()
+                        .map(|v| toml::Value::Float(if group.mode == wear::Mode::Add { v + law } else { v * law }))
+                        .collect();
+                    by_hand.set(&key, if list { toml::Value::Array(now) } else { now[0].clone() }).unwrap();
+                }
             }
             let Ok(mut expected) = Sim::new(entry, &by_hand) else { continue };
             let cfg = with(entry, &base, &[fault(&rule.part, &rule.kind, 1.0)]);
@@ -102,35 +107,41 @@ fn every_wear_rule_makes_the_plant_of_the_config_with_its_values_scaled() {
             sim.step();
             // (What a machine keeps between steps outside its state, which the rebuilt plant is given, is the same.)
             expected.machine.set_memory(&sim.machine.memory());
-            let state: Vec<f64> =
-                sim.state.iter().enumerate().map(|(i, x)| x + 1e-3 * ((i % 5) as f64 + 1.0)).collect();
             let torque: Vec<f64> = (0..sim.torque.len()).map(|i| 0.1 * (i as f64 + 1.0)).collect();
-            let fingerprint = |m: &dyn Machine| {
-                let mut out = vec![0.0; m.state_len()];
-                m.derivatives(&state, &torque, &mut out);
-                out.push(m.energy(&state));
-                out
-            };
-            let (got, want) = (fingerprint(sim.machine.as_ref()), fingerprint(expected.machine.as_ref()));
-            assert_eq!(got.len(), want.len(), "{}: {}/{}", entry.id, rule.part, rule.kind);
-            for (i, (g, w)) in got.iter().zip(&want).enumerate() {
-                assert!(
-                    (g - w).abs() <= 1e-9 * w.abs().max(1.0),
-                    "{}: {}/{} [{i}] {g} against {w}",
-                    entry.id,
-                    rule.part,
-                    rule.kind
-                );
-            }
-            let healthy = fingerprint(Sim::new(entry, &base).unwrap().machine.as_ref());
-            if healthy.iter().zip(&want).any(|(h, w)| (h - w).abs() > 1e-9 * w.abs().max(1.0)) {
-                changed.insert((rule.part.clone(), rule.kind.clone()));
+            let healthy = Sim::new(entry, &base).unwrap();
+            // A small shake and a large one: a dead band (the play of a rack or of a locking) shows only when the shake is wider
+            // than the band.
+            for amplitude in [1e-3, 0.05] {
+                let state: Vec<f64> =
+                    sim.state.iter().enumerate().map(|(i, x)| x + amplitude * ((i % 5) as f64 + 1.0)).collect();
+                let fingerprint = |m: &dyn Machine| {
+                    let mut out = vec![0.0; m.state_len()];
+                    m.derivatives(&state, &torque, &mut out);
+                    out.push(m.energy(&state));
+                    m.signals(&state, &torque, &mut out);
+                    out
+                };
+                let (got, want) = (fingerprint(sim.machine.as_ref()), fingerprint(expected.machine.as_ref()));
+                assert_eq!(got.len(), want.len(), "{}: {}/{}", entry.id, rule.part, rule.kind);
+                for (i, (g, w)) in got.iter().zip(&want).enumerate() {
+                    assert!(
+                        (g - w).abs() <= 1e-9 * w.abs().max(1.0),
+                        "{}: {}/{} [{i}] {g} against {w}",
+                        entry.id,
+                        rule.part,
+                        rule.kind
+                    );
+                }
+                let was = fingerprint(healthy.machine.as_ref());
+                if was.iter().zip(&want).any(|(h, w)| (h - w).abs() > 1e-9 * w.abs().max(1.0)) {
+                    changed.insert((rule.part.clone(), rule.kind.clone()));
+                }
             }
         }
     }
     for rule in wear::rules() {
-        // A rack's backlash is a dead band the shaken state sits inside: its derivatives do not see its width.
-        if (rule.part.as_str(), rule.kind.as_str()) == ("rack", "backlash_growth") {
+        // The teeth's threshold is read where a jump is looked for after a step, not in the derivatives: `worn_teeth_jump_...`.
+        if [("belt", "tooth_wear"), ("belt", "tooth_shear")].contains(&(rule.part.as_str(), rule.kind.as_str())) {
             continue;
         }
         assert!(
@@ -326,4 +337,227 @@ fn a_restored_simulation_keeps_the_fouling_it_was_taken_with() {
     b.step();
     let got: Vec<f64> = b.heated.iter().map(|h| h.resistance).collect();
     assert_eq!(got, want);
+}
+
+/// A worn guide, by hand: with the shipped law (5 times the friction at severity 1) severity 0.5 is 1 + 0.5 (5 - 1) = 3 times the
+/// Coulomb, stiction and viscous friction of the guide as built, on the axis the part names (`guide.x`) only; `guide.z` at severity 1
+/// is 5 times on the other; and a part the machine has no values for (`guide.q`) is refused.
+#[test]
+fn a_worn_guide_has_the_friction_of_the_law_on_its_own_axis_only() {
+    let entry = find("t-gantry").unwrap();
+    let base = entry.config();
+    let healthy = Sim::new(entry, &base).unwrap();
+    let curve = |sim: &Sim, axis: usize| sim.machine.friction_curve(axis, 0.3, 1.0);
+    let part = |name: &str, severity: f64| {
+        let text = format!(r#"fault = [{{ part = "{name}", kind = "friction", severity = {severity:?} }}]"#);
+        let mut sim = Sim::new(entry, &with(entry, &base, &[text])).unwrap();
+        sim.step();
+        sim
+    };
+    let x = part("guide.x", 0.5);
+    for k in 0..3 {
+        assert!((curve(&x, 0)[k] - 3.0 * curve(&healthy, 0)[k]).abs() < 1e-12 * curve(&healthy, 0)[k].abs().max(1.0));
+        assert_eq!(curve(&x, 1), curve(&healthy, 1), "the other guide is as built");
+    }
+    let z = part("guide.z", 1.0);
+    for k in 0..3 {
+        assert!((curve(&z, 1)[k] - 5.0 * curve(&healthy, 1)[k]).abs() < 1e-12 * curve(&healthy, 1)[k].abs().max(1.0));
+    }
+    assert_eq!(curve(&z, 0), curve(&healthy, 0));
+    let q = r#"fault = [{ part = "guide.q", kind = "friction", severity = 1.0 }]"#.to_string();
+    assert!(
+        matches!(Sim::new(entry, &with(entry, &base, &[q])), Err(ConfigError::Part(key, _)) if key == "error-fault-needs-value")
+    );
+}
+
+/// A move of the single axis (0.3 m, from where it stands) with the faults in `fault`: the sim after it, the load it measured and
+/// the start pose.
+fn move_with(fault: &str, extra: &[&str]) -> (Sim, sim_components::analysis::CycleLoad, f64) {
+    let entry = find("single-axis").unwrap();
+    let mut texts: Vec<String> = extra.iter().map(|s| s.to_string()).collect();
+    texts.push(format!("fault = [{fault}]"));
+    let mut sim = Sim::new(entry, &with(entry, &entry.config(), &texts)).unwrap();
+    let start = sim.control.set_pos[0];
+    let points = sim.plan_path(&[sim_components::path::Piece::Line(vec![start + 0.3])], false).unwrap();
+    let load = sim_components::analysis::analyse_trajectory(&mut sim, points).unwrap();
+    (sim, load, start)
+}
+
+fn carriage(sim: &Sim) -> f64 {
+    let (mut pos, mut vel) = (vec![0.0; 1], vec![0.0; 1]);
+    sim.machine.tool_state(&sim.state, &mut pos, &mut vel);
+    pos[0]
+}
+
+/// A belt that parted mid-move (`belt`/`cut`: stiffness and damping 1e-4 of theirs, pretension 1e-6): it carries no tension, the
+/// carriage is not driven and stays far behind its setpoint while the motor runs on as planned, and the energy the belt held is the
+/// row `fault`.
+#[test]
+fn a_parted_belt_carries_no_tension_and_the_carriage_stays_behind() {
+    let (healthy, ..) = move_with("", &[]);
+    let (sim, load, start) = move_with(r#"{ part = "belt", kind = "cut", severity = 1.0, start_s = 0.15 }"#, &[]);
+    let (done, behind) = (carriage(&healthy) - start, carriage(&sim) - start);
+    assert!(done > 0.29 && behind < 0.6 * done, "{behind} m of {done} m");
+    // It coasted to a stop on its friction, carried by what speed it had at the tear: it is at rest now.
+    let (mut pos, mut vel) = (vec![0.0; 1], vec![0.0; 1]);
+    sim.machine.tool_state(&sim.state, &mut pos, &mut vel);
+    assert!(vel[0].abs() < 0.01, "{} m/s", vel[0]);
+    let tension = signal(&sim, "belt.1.tension").abs().max(signal(&sim, "belt.2.tension").abs());
+    // (What stiffness is left, 1e-4, still carries the stretch the motor winds on: some newtons against the 300 N it was tensioned to.)
+    assert!(tension < 0.02 * 300.0, "{tension} N");
+    let row = load.budget.unwrap().rows.iter().find(|r| r.id == "fault").map(|r| r.energy).unwrap();
+    assert!(row > 0.0, "{row} J");
+}
+
+/// A seized guide (`guide`/`seized`, the Coulomb and stiction friction 1000 times): a drive that gives 15 N more than the guide's 15 N
+/// Coulomb friction cannot move a carriage held by 15 kN: it travels a hundredth of its way, the drives trip on the following error.
+#[test]
+fn a_seized_guide_holds_the_carriage_and_the_drive_trips() {
+    let (sim, _, start) = move_with(
+        r#"{ part = "guide", kind = "seized", severity = 1.0, start_s = 0.0 }"#,
+        &["effects.drive_monitoring = true"],
+    );
+    assert!(carriage(&sim) - start < 0.03, "{} m of 0.3", carriage(&sim) - start);
+    assert!(sim.control.fault.is_some(), "the following error trips the drive");
+}
+
+/// Over-tightened by half at severity 1 (law 1.5), a belt at severity 0.5 is 1 + 0.5 (1.5 - 1) = 1.25 times as tense: 375 N of the
+/// 300 N on the level axis at rest.
+#[test]
+fn an_over_tightened_belt_is_tense_by_the_law() {
+    let entry = find("single-axis").unwrap();
+    let base = with(entry, &entry.config(), &["geometry.incline_deg = 0.0".into()]);
+    let mut sim = Sim::new(entry, &with(entry, &base, &[fault("belt", "over_tension", 0.5)])).unwrap();
+    sim.run(0.5, |_| {});
+    assert!((signal(&sim, "belt.1.tension") - 375.0).abs() < 1.0, "{} N", signal(&sim, "belt.1.tension"));
+}
+
+/// Every failure with no half (a parted belt, a seized joint, a sheared coupling) at severity 1 from the start, on every machine and
+/// machine file whose config has the values and the effect it needs: the machine builds and runs 0.05 s on with a finite state,
+/// not with a NaN from a stiffness made nearly zero.
+#[test]
+fn every_failure_builds_and_runs_where_the_machine_has_the_values() {
+    let files = std::fs::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines")).unwrap();
+    let files: Vec<&'static MachineEntry> = files
+        .map(|f| f.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "toml"))
+        .map(|p| sim_machines::load_file(&p).unwrap())
+        .collect();
+    let mut ran = std::collections::BTreeSet::new();
+    for entry in MACHINES.iter().copied().chain(files) {
+        for rule in wear::rules().iter().filter(|r| r.discrete) {
+            let mut base = entry.config();
+            for effect in &rule.needs_any {
+                if base.bool(&format!("effects.{effect}")).is_ok() {
+                    base.set_text(&format!("effects.{effect} = true")).unwrap();
+                }
+            }
+            if !rule.active(&base, None) {
+                continue;
+            }
+            let cfg = with(entry, &base, &[fault(&rule.part, &rule.kind, 1.0)]);
+            let mut sim =
+                Sim::new(entry, &cfg).unwrap_or_else(|e| panic!("{}: {}/{}: {e:?}", entry.id, rule.part, rule.kind));
+            sim.run(0.05, |_| {});
+            assert!(sim.state.iter().all(|x| x.is_finite()), "{}: {}/{}", entry.id, rule.part, rule.kind);
+            ran.insert((rule.part.clone(), rule.kind.clone()));
+        }
+    }
+    for rule in wear::rules().iter().filter(|r| r.discrete) {
+        assert!(ran.contains(&(rule.part.clone(), rule.kind.clone())), "{}/{} ran on no machine", rule.part, rule.kind);
+    }
+}
+
+/// A failure has no half: seized at severity 0.4 leaves the guide as it was, at 0.5 it has the law's whole 1000 times the Coulomb and
+/// stiction friction (1 + 1 (1000 - 1)), and a ramp from 0 to 1 over a second passes the middle at 0.5 s.
+#[test]
+fn a_failure_with_no_half_comes_whole_at_half_severity() {
+    let entry = find("single-axis").unwrap();
+    let healthy = Sim::new(entry, &entry.config()).unwrap();
+    let curve = |severity: f64| {
+        let mut sim = Sim::new(entry, &with(entry, &entry.config(), &[fault("guide", "seized", severity)])).unwrap();
+        sim.step();
+        sim.machine.friction_curve(0, 0.5, 1.0)
+    };
+    let h = healthy.machine.friction_curve(0, 0.5, 1.0);
+    assert_eq!(curve(0.4), h);
+    let whole = curve(0.5);
+    assert!((whole[0] / h[0] - 1000.0).abs() < 1e-9 * 1000.0, "{whole:?} {h:?}");
+    assert_eq!(whole[2], h[2], "the viscous friction is not what seizes");
+    let ramp =
+        r#"fault = [{ part = "guide", kind = "seized", severity = 1.0, start_s = 0.0, ramp_s = 1.0 }]"#.to_string();
+    let mut sim = Sim::new(entry, &with(entry, &entry.config(), &[ramp])).unwrap();
+    sim.run(0.45, |_| {});
+    assert_eq!(sim.machine.friction_curve(0, 0.5, 1.0), h);
+    sim.run(0.1, |_| {});
+    assert!(sim.machine.friction_curve(0, 0.5, 1.0)[0] > 500.0 * h[0]);
+}
+
+/// The slider leaves out what would count a value twice or say the opposite: the guide's own friction law beside the lubrication loss,
+/// a belt that hardens beside one that softens, one over-tightened beside one that lost pretension, and the failures with no half.
+#[test]
+fn the_slider_leaves_out_the_rules_that_contradict_or_double_another() {
+    let entry = find("single-axis").unwrap();
+    let sim = Sim::new(entry, &with(entry, &entry.config(), &["maintenance.level = 1.0".into()])).unwrap();
+    let kinds: Vec<(&str, &str)> = sim.injection.faults.iter().map(|f| (f.part.as_str(), f.kind.as_str())).collect();
+    for left_out in
+        [("guide", "friction"), ("belt", "hardening"), ("belt", "over_tension"), ("belt", "cut"), ("guide", "seized")]
+    {
+        assert!(!kinds.contains(&left_out), "{left_out:?} in {kinds:?}");
+    }
+    assert!(kinds.contains(&("friction", "lubrication_loss")) && kinds.contains(&("belt", "softening")));
+}
+
+/// The single axis standing upright holding at 0.1 m (`belt_and_heat.rs`): the teeth climb out at W = c P / (1 + c L2 / (L1 + L2)) with
+/// c = jump factor x teeth in mesh x pitch / radius = 6 for the shipped factor 2.4, P = 300 N, L2 / (L1 + L2) = 2.35 / 2.6. Worn teeth
+/// (law 0.6 at severity 1): c = 3.6, W = 253.88 N, 25.889 kg; sheared (factor 0.15, teeth in mesh 0.5): c = 0.45, W = 95.97 N,
+/// 9.786 kg. 2 % under, nothing jumps in a second of holding; 2 % over, the first jump ends one pitch on, -5 mm.
+#[test]
+fn worn_teeth_jump_at_the_pull_the_law_leaves_them() {
+    let entry = find("single-axis").unwrap();
+    let hold = |kind: &str, mass: f64, share: f64| {
+        let texts = [
+            "effects.belt_tooth_jump = true".to_string(),
+            "effects.tooth_meshing = false".to_string(),
+            "effects.torque_ripple = false".to_string(),
+            "geometry.incline_deg = 90.0".to_string(),
+            format!("mass.payload_kg = {}", share * mass - 4.0),
+            fault("belt", kind, 1.0),
+        ];
+        let mut sim = Sim::new(entry, &with(entry, &entry.config(), &texts)).unwrap();
+        let mut first = None;
+        for _ in 0..16000 {
+            sim.step();
+            if first.is_none() && signal(&sim, "pulley.m.tooth_jumps") >= 1.0 {
+                first = Some(signal(&sim, "pulley.m.tooth_slip"));
+            }
+        }
+        first
+    };
+    // (The healthy teeth hold the 25.889 kg that worn ones let go: `belt_and_heat.rs`, 28.5765 kg.)
+    assert_eq!(hold("tooth_wear", 25.889, 0.98), None);
+    assert_eq!(hold("tooth_wear", 25.889, 1.02), Some(-0.005));
+    assert_eq!(hold("tooth_shear", 9.786, 0.98), None);
+    assert_eq!(hold("tooth_shear", 9.786, 1.02), Some(-0.005));
+}
+
+/// A worn piston seal adds the law's 0.02 l/(s bar) to the cylinder's leak (add mode): the run with the fault is, bit for bit, the run of
+/// the config with `cylinder_z.seal_leak_c_dm3_s_bar = 0.02`, and not the tight cylinder's; a machine with no cylinder refuses it.
+#[test]
+fn a_worn_piston_seal_leaks_by_the_law() {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines/pneumatic-axis.toml");
+    let entry = sim_machines::load_file(&file).unwrap();
+    let run = |texts: &[String]| {
+        let mut sim = Sim::new(entry, &with(entry, &entry.config(), texts)).unwrap();
+        sim.run(0.3, |_| {});
+        sim.state.clone()
+    };
+    let (tight, by_hand) = (run(&[]), run(&["cylinder_z.seal_leak_c_dm3_s_bar = 0.02".to_string()]));
+    let worn = run(&[fault("cylinder", "seal_leak", 1.0)]);
+    assert!(tight != by_hand);
+    assert_eq!(worn, by_hand);
+    let single = find("single-axis").unwrap();
+    let mut cfg = single.config();
+    sim_components::set_config_text(single, &mut cfg, &fault("cylinder", "seal_leak", 1.0)).unwrap();
+    assert!(matches!(Sim::new(single, &cfg), Err(ConfigError::Part(..))));
 }

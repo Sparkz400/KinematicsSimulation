@@ -357,6 +357,7 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         Some("tune") => &["--phase-margin", "--gain-margin", "--no-notch"],
         Some("modes") => &["--axis-index", "--points", "--shapes"],
         Some("workspace") => &["--z", "--points"],
+        Some("faults") => &[],
         Some("replay") => &["--trace", "--map", "--tolerance"],
         Some("fit") => &[
             "--trace",
@@ -424,6 +425,7 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some("tune") => tune(args, tr),
         Some("modes") => modes(args),
         Some("workspace") => workspace(args),
+        Some("faults") => faults(args),
         Some("replay") => replay(args, tr),
         Some("fit") => fit(args, tr),
         Some("identify") => identify(args, tr),
@@ -2578,6 +2580,32 @@ fn workspace(args: &Args) -> Result<(), Failure> {
         let (x, y) = (at(slice.x, k % slice.n), at(slice.y, k / slice.n));
         let (condition, acceleration) = (slice.condition[k], slice.acceleration[k]);
         writeln!(out, "{x:.6},{y:.6},{condition:.6},{},{acceleration:.4}", u8::from(slice.goes[k])).map_err(io)?;
+    }
+    out.flush().map_err(io)
+}
+
+/// `faults <machine>`: every fault the machine takes as `part`, `kind` and what `--fault` does with that pair on this config: `ok`,
+/// or the key of the refusal (`error-fault-needs-effect` with the switch, `error-fault-needs-value` with the keys), tab-separated.
+fn faults(args: &Args) -> Result<(), Failure> {
+    let (entry, cfg) = machine_and_config(args)?;
+    let sim = Sim::new(entry, &cfg)?;
+    let mut parts = sim.machine.fault_parts();
+    parts.extend(sim_components::inject::drive_parts(sim.machine.as_ref()));
+    let mut out = output(args, "--out")?;
+    writeln!(out, "part\tkind\tresult").map_err(io)?;
+    for part in &parts {
+        for kind in &part.kinds {
+            let mut with = cfg.clone();
+            let text = format!(r#"fault = [{{ part = "{}", kind = "{kind}", severity = 1.0 }}]"#, part.id);
+            let result = match sim_components::set_config_text(entry, &mut with, &text)
+                .and_then(|()| Sim::new(entry, &with).map(drop))
+            {
+                Ok(()) => "ok".to_string(),
+                Err(sim_core::ConfigError::Part(key, detail)) => format!("{key}: {detail}"),
+                Err(e) => e.key().to_string(),
+            };
+            writeln!(out, "{}\t{kind}\t{result}", part.id).map_err(io)?;
+        }
     }
     out.flush().map_err(io)
 }

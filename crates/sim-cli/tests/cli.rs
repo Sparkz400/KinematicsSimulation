@@ -2729,7 +2729,9 @@ fn a_fault_on_the_command_line_is_injected_and_a_bad_one_is_refused() {
         .iter()
         .find_map(|entry| {
             let sim = sim_components::Sim::new(entry, &entry.config()).unwrap();
-            let part = sim.machine.fault_parts().into_iter().find(|p| p.needs.is_none())?;
+            let mut parts = sim.machine.fault_parts();
+            parts.extend(sim_components::inject::drive_parts(sim.machine.as_ref()));
+            let part = parts.into_iter().find(|p| p.needs.is_none())?;
             Some((*entry, part))
         })
         .expect("a machine lists a fault");
@@ -2756,4 +2758,38 @@ fn a_fault_on_the_command_line_is_injected_and_a_bad_one_is_refused() {
         let out = cli(&["run", entry.id, "--cycle", "--time", "0.1", "--fault", &bad]);
         assert_eq!(out.status.code(), Some(2), "{bad}: {}", text(&out.stderr));
     }
+}
+
+/// `faults MACHINE` lists every part and kind with what `--fault` does with it on the config: a drive's magnet loss is taken, a cooling
+/// fouling is refused with the switch named where no part warms and taken once it is on.
+#[test]
+fn the_faults_command_lists_what_a_machine_takes_and_why_not() {
+    let (entry, motor) = MACHINES
+        .iter()
+        .find_map(|entry| {
+            let cfg = entry.config();
+            let sim = sim_components::Sim::new(entry, &cfg).ok()?;
+            (cfg.bool("effects.part_heating") == Ok(false)
+                && cfg.get("motor.kind").map_or(true, |k| k.as_str() == Some("servo")))
+            .then(|| (*entry, sim.machine.motors()[0].id.to_string()))
+        })
+        .expect("a machine with a servo and the part heating off");
+    let out = cli(&["faults", entry.id]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let table = text(&out.stdout);
+    let result = |table: &str, part: &str, kind: &str| {
+        table
+            .lines()
+            .find_map(|l| {
+                let c: Vec<&str> = l.split('\t').collect();
+                (c.len() == 3 && c[0] == part && c[1] == kind).then(|| c[2].to_string())
+            })
+            .unwrap_or_else(|| panic!("{part}/{kind} not listed in {table}"))
+    };
+    assert_eq!(result(&table, &format!("motor.{motor}"), "magnet_loss"), "ok");
+    let cooling = result(&table, "cooling", "fouling");
+    assert!(cooling.starts_with("error-fault-needs-effect"), "{cooling}");
+    assert!(table.lines().next().unwrap().starts_with("part\tkind\tresult"));
+    let on = text(&cli(&["faults", entry.id, "--set", "effects.part_heating=true"]).stdout);
+    assert_eq!(result(&on, "cooling", "fouling"), "ok");
 }

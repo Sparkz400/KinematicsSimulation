@@ -80,7 +80,7 @@ fn maintenance(cfg: &Config) -> Result<Vec<Fault>, ConfigError> {
     }
     let wear = crate::wear::rules()
         .iter()
-        .filter(|r| r.effect_on(cfg) && !r.keys_in(cfg).is_empty())
+        .filter(|r| r.slider && !r.discrete && r.active(cfg, None))
         .map(|r| (r.part.as_str(), r.kind.as_str(), r.law.as_str()));
     // The cooling's fouling is the simulation's (the parts' thermal resistance), where the machine has parts that warm.
     let cooling =
@@ -148,6 +148,11 @@ const PAYLOAD_KINDS: [(&str, Option<&str>); 3] =
 const AMBIENT_KINDS: [(&str, Option<&str>); 1] = [("rise", Some("ambient_rise_at_full_k"))];
 /// The force the process puts on the tool (pressing, cutting, a jam) is more than the controller's feedforward counts on.
 const PROCESS_KINDS: [(&str, Option<&str>); 1] = [("force_spike", Some("process_force_at_full"))];
+/// Kinds of failure that are asked for by name and refused with their own message (`error-fault-not-modelled`): a part that breaks off
+/// (a delta's forearm rod or arm, a joint arm's link) leaves the machine with a constraint fewer and a body free, which the machines'
+/// reduced coordinates cannot hold (spikes 3 and 4 of `docs/development/fault-implementation-plan.md`).
+const NOT_MODELLED: [&str; 4] = ["rod_break", "arm_break", "link_break", "arm_fall"];
+
 /// Fouled cooling paths (dust on the fins, a fan that turns slower): the thermal resistance of every part that warms is higher.
 const COOLING_KINDS: [(&str, Option<&str>); 1] = [("fouling", Some("cooling_resistance_at_full"))];
 const SCALE_KINDS: [(&str, Option<&str>); 1] = [("offset", Some("load_encoder_offset_at_full"))];
@@ -257,7 +262,8 @@ impl Injection {
             Err(_) if cfg.get("fault").is_ok() => return Err(ConfigError::Type("fault".into())),
             Err(_) => &no_entries,
         };
-        let mut parts = machine.fault_parts();
+        let machine_parts = machine.fault_parts();
+        let mut parts = machine_parts.clone();
         parts.extend(drive_parts(machine));
         let mut faults = Vec::with_capacity(entries.len());
         for (i, entry) in entries.iter().enumerate() {
@@ -304,9 +310,32 @@ impl Injection {
                 }
                 Some(_) => return Err(ConfigError::Invalid(at("pattern"))),
             };
+            // Wear and failures of the parts whose values a rule finds in the config (`wear.toml`), unless the machine has a part
+            // of that name and kind itself (a belt section `belt.1`): refused where the config has no value for it, or where
+            // the effect that makes the model read it is off.
+            let machine_owns = machine_parts.iter().any(|p| p.id == part && p.kinds.contains(&kind.as_str()));
+            if !machine_owns && let Some((rule, selector)) = crate::wear::resolve(&part, &kind) {
+                if !rule.effect_on(cfg) {
+                    return Err(ConfigError::Part(
+                        "error-fault-needs-effect",
+                        format!("effects.{}", rule.needs_any.join(" / effects.")),
+                    ));
+                }
+                if !rule.active(cfg, selector) {
+                    let keys: Vec<String> = rule.groups().iter().flat_map(|g| g.keys.clone()).collect();
+                    return Err(ConfigError::Part("error-fault-needs-value", keys.join(", ")));
+                }
+                faults.push(Fault { part, kind, severity, start_s, ramp_s, pattern, full: law(cfg, &rule.law)? });
+                continue;
+            }
             let Some(listed) = parts.iter().find(|p| p.id == part) else {
                 return Err(ConfigError::Part("error-fault-unknown-part", part));
             };
+            // A part that breaks off needs a model with the part's own states, which the reduced-coordinate machines do not have: said
+            // so where it is asked for, not an unknown kind.
+            if NOT_MODELLED.contains(&kind.as_str()) {
+                return Err(ConfigError::Part("error-fault-not-modelled", format!("{part}: {kind}")));
+            }
             if !listed.kinds.contains(&kind.as_str()) {
                 return Err(ConfigError::Part("error-fault-unknown-kind", format!("{part}: {kind}")));
             }
@@ -334,21 +363,6 @@ impl Injection {
             // The centre of gravity is a value few machines have (`mass.payload_offset_m`): refused where there is none.
             if kind == "cog_shift" && cfg.f64s("mass.payload_offset_m").is_err() {
                 return Err(ConfigError::Part("error-fault-needs-value", "mass.payload_offset_m".into()));
-            }
-            // Wear of a part of the machine (`wear.toml`): refused where the config has no value for it, or where the effect
-            // that makes the model read it is off.
-            if let Some(rule) = crate::wear::find(&part, &kind) {
-                if !rule.effect_on(cfg) {
-                    return Err(ConfigError::Part(
-                        "error-fault-needs-effect",
-                        format!("effects.{}", rule.needs_any.join(" / effects.")),
-                    ));
-                }
-                if rule.keys_in(cfg).is_empty() {
-                    return Err(ConfigError::Part("error-fault-needs-value", rule.keys.join(", ")));
-                }
-                faults.push(Fault { part, kind, severity, start_s, ramp_s, pattern, full: law(cfg, &rule.law)? });
-                continue;
             }
             let named = [
                 &DRIVE_KINDS[..],

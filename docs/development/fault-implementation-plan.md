@@ -251,6 +251,24 @@ differs or is refused with a message. **CI budget**: pull-request CI already run
 is split into one test per machine (`<check>::machine_06`, as the slow-test rules ask), runs in the `full` profile, a
 small fast subset (one machine per kind) stays in the default, and `tools/slow_tests.py` is run again after each phase.
 
+### Spike 5 result: which caller sees the plant, which the pristine model (12 December 2026)
+
+`Sim` holds the plant (`machine`, with the faults) and, where a fault is in force that the controller is not told of, the pristine
+model (`model`, `Sim::planner`). By caller:
+
+| Caller | Sees | Why |
+| --- | --- | --- |
+| `Sim::step` physics, signals, `tool_state`, `motor_state`, energy and the budget | plant | the truth |
+| `Controller::update` (feedforward, limits, kinematics it commands by), `Sim::command`, `set_drive_mode`, `plan_path`, `plan_program`, `path_deviation`, `program_deviations` | pristine | the controller does not know |
+| collision: `check_path`, `Bodies::of`, `look_at_own_parts`, the obstacle push (`crash`), pick refusal (`refuses_pick`) | plant | a broken part collides as it is |
+| `start_pose`, `equilibrium` at `Sim::new` | the machine as built, before any fault is in force | the same one |
+| the cycle analysis's probe (`analyse_cycle`: `over_obstacles`, `smoothed_profile`, `resonance_hz`, `second_shaper_frequency`) | plant | a tuning analysis measures the machine it is given; with a fault in force the shaper is tuned to the worn plant's resonance (the controller is told what a tuning run finds, not what the fault is) |
+| `identify` (fit_joints and friends) | the machine it is given | a fit of a trace is of the machine that made it |
+
+Left open here: a tuning analysis that should run on the pristine model when the controller is not to know (a worn guide's
+shaper retune is a choice the user makes by running it). The memory the planning model mirrors (`Sim::mirror_model`) is not read by
+any planner today: `the_planning_model_follows_the_machines_memory_bit_for_bit` is a guard, it stays green without the mirror.
+
 ## Decisions taken
 
 - 2026-12-12, user: the delta's broken rod or arm is attempted in Phase 5 after spike 3. If neither the penalty nor the

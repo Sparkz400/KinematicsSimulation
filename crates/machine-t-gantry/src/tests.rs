@@ -2636,19 +2636,3 @@ fn tearing_the_belt_takes_its_strain_energy_out_of_the_machine() {
     // And a part the machine does not have is not taken.
     assert!(!m.set_fault("belt.4", "cut", 1.0) && !m.set_fault("belt.1", "friction", 1.0));
 }
-
-/// A worn guide, by hand: with the shipped law (5 times the friction at severity 1) severity 0.5 is 1 + 0.5 (5 - 1) = 3
-/// times the Coulomb, stiction and viscous friction of the guide as built, on that guide only; severity 0 gives it back.
-#[test]
-fn a_worn_guide_has_the_friction_of_the_law_on_its_own_axis_only() {
-    let mut m = machine(ENTRY.config(), &[]);
-    let (x, z) = (m.friction_x.clone(), m.friction_z.clone());
-    assert!(m.set_fault("guide.x", "friction", 0.5));
-    let now = &m.friction_x;
-    assert_eq!([now.coulomb, now.stiction, now.viscous], [3.0 * x.coulomb, 3.0 * x.stiction, 3.0 * x.viscous]);
-    assert_eq!([m.friction_z.coulomb, m.friction_z.viscous], [z.coulomb, z.viscous], "the other guide is as built");
-    assert!(m.set_fault("guide.x", "friction", 0.0));
-    assert_eq!([m.friction_x.coulomb, m.friction_x.viscous], [x.coulomb, x.viscous]);
-    assert!(m.set_fault("guide.z", "friction", 1.0));
-    assert_eq!(m.friction_z.coulomb, 5.0 * z.coulomb);
-}

@@ -505,23 +505,37 @@ fn plant_edits(injection: &crate::inject::Injection, cfg: &Config) -> Vec<(Strin
                 let forces = cfg.leaves().into_iter().map(|l| l.0).filter(|k| k.starts_with("process.force"));
                 (forces.collect(), 1.0 + share, 0.0)
             }
-            // Wear (`wear.toml`): the law's factor at severity 1, from 1 at severity 0.
-            (part, kind) => match crate::wear::find(part, kind) {
-                Some(rule) => (rule.keys_in(cfg), 1.0 + stepped * (fault.full - 1.0), 0.0),
+            // Wear and failures (`wear.toml`): each group of values by the law's factor at severity 1 (from 1 at severity 0), or
+            // with the amount added; a failure with no half (`discrete`) has all of it from severity 0.5.
+            (part, kind) => match crate::wear::resolve(part, kind) {
+                Some((rule, selector)) => {
+                    let level = if rule.discrete { f64::from(severity >= 0.5) } else { stepped };
+                    for (i, group) in rule.groups().iter().enumerate() {
+                        let law = if i == 0 { fault.full } else { crate::inject::law(cfg, &group.law).unwrap_or(1.0) };
+                        let (factor, rise) = group.change(law, level);
+                        change(&mut edits, cfg, group.keys_in(cfg, selector), factor, rise);
+                    }
+                    continue;
+                }
                 None => continue,
             },
         };
-        for key in keys {
-            let at = edits.iter().position(|e| e.0 == key);
-            let Some(base) = at.map(|i| edits[i].1.clone()).or_else(|| numbers(cfg, &key)) else { continue };
-            let value = base.iter().map(|v| v * factor + rise).collect();
-            match at {
-                Some(i) => edits[i].1 = value,
-                None => edits.push((key, value)),
-            }
-        }
+        change(&mut edits, cfg, keys, factor, rise);
     }
     edits
+}
+
+/// `keys` of the config, each value times `factor` plus `rise`, on top of what `edits` already has for it.
+fn change(edits: &mut Vec<(String, Vec<f64>)>, cfg: &Config, keys: Vec<String>, factor: f64, rise: f64) {
+    for key in keys {
+        let at = edits.iter().position(|e| e.0 == key);
+        let Some(base) = at.map(|i| edits[i].1.clone()).or_else(|| numbers(cfg, &key)) else { continue };
+        let value = base.iter().map(|v| v * factor + rise).collect();
+        match at {
+            Some(i) => edits[i].1 = value,
+            None => edits.push((key, value)),
+        }
+    }
 }
 
 /// A config value that is a number or a list of them.

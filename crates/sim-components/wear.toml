@@ -9,7 +9,7 @@
 part = "friction"
 kind = "lubrication_loss"
 law = "friction_at_full"
-needs_any = ["guide_friction", "motor_friction", "joint_friction", "cylinder_friction", "dancer_friction", "telescope_friction"]
+needs_any = ["guide_friction", "motor_friction", "joint_friction", "cylinder_friction", "dancer_friction", "telescope_friction", "idlers"]
 keys = [
     "friction_?.coulomb_n", "friction_?.stiction_n", "friction_?.viscous_n_s_m",
     "friction.coulomb_n", "friction.stiction_n", "friction.viscous_n_s_m",
@@ -22,7 +22,7 @@ keys = [
     "cylinder_?.friction_coulomb_n", "cylinder_?.friction_viscous_n_s_m",
     "dancer.friction_coulomb_n", "dancer.friction_viscous_n_s_m",
     "dancer.roller_friction_coulomb_nm", "dancer.roller_friction_viscous_nm_s_rad",
-    "idler.friction_nm",
+    "idler.friction_nm", "follower.guide_friction_n",
 ]
 
 [[wear]]
@@ -84,15 +84,9 @@ keys = ["screw.friction_coefficient", "screw_?.friction_coefficient"]
 
 [[wear]]
 part = "rack"
-kind = "backlash_growth"
-law = "gearbox_backlash_at_full"
-keys = ["rack_?.backlash_m"]
-
-[[wear]]
-part = "rack"
 kind = "stiffness_loss"
 law = "gearbox_stiffness_left_at_full"
-keys = ["rack_?.stiffness_n_m"]
+keys = ["rack.stiffness_n_m", "rack_?.stiffness_n_m"]
 
 [[wear]]
 part = "structure"
@@ -110,3 +104,230 @@ kind = "stiffening"
 law = "cable_chain_drag_at_full"
 needs_any = ["cable_chain"]
 keys = ["cable_chain.drag_n"]
+
+# ---- Wear that scales, adds or hardens beyond the first set ----
+
+[[wear]]
+part = "belt"
+kind = "hardening"
+slider = false
+law = "belt_stiffness_up_at_full"
+needs_any = ["belt_stretch", "belt_slack", "band_elasticity"]
+keys = ["belt.stiffness_ea_n", "wrist_band.span_stiffness_n_m", "elbow_band.span_stiffness_n_m"]
+[[wear.also]]
+law = "belt_damping_left_at_full"
+keys = ["belt.damping_n_s_m", "wrist_band.span_damping_n_s_m", "elbow_band.span_damping_n_s_m"]
+
+[[wear]]
+part = "belt"
+kind = "over_tension"
+slider = false
+law = "belt_pretension_up_at_full"
+needs_any = ["belt_stretch", "belt_slack", "band_elasticity", "belt_damping"]
+keys = ["belt.pretension_n", "wrist_band.pretension_n", "elbow_band.pretension_n"]
+
+[[wear]]
+part = "gearbox"
+kind = "backlash_onset"
+slider = false
+law = "gearbox_backlash_onset_rad"
+mode = "add"
+needs_any = ["gearbox_backlash"]
+keys = ["gearbox.backlash_rad", "gearbox.*.backlash_rad"]
+
+[[wear]]
+part = "rack"
+kind = "backlash_onset"
+law = "rack_backlash_onset_m"
+mode = "add"
+needs_any = ["gearbox_backlash"]
+keys = ["rack.backlash_m", "rack_?.backlash_m"]
+
+[[wear]]
+part = "indexer"
+kind = "play_growth"
+law = "locking_play_onset_rad"
+mode = "add"
+keys = ["indexer.locking_play_rad"]
+
+[[wear]]
+part = "spring"
+kind = "fatigue"
+law = "spring_left_at_full"
+keys = ["follower.spring_n_m", "follower.spring_preload_n", "dancer.air_spring_n_m"]
+
+[[wear]]
+part = "guide"
+kind = "friction"
+slider = false
+law = "guide_friction_at_full"
+needs_any = ["guide_friction"]
+keys = [
+    "friction_?.coulomb_n", "friction_?.stiction_n", "friction_?.viscous_n_s_m",
+    "friction.coulomb_n", "friction.stiction_n", "friction.viscous_n_s_m",
+]
+
+# ---- Failures with no half: a part gone or stuck from severity 0.5 ----
+
+[[wear]]
+part = "belt"
+kind = "cut"
+law = "belt_cut_stiffness_left"
+discrete = true
+needs_any = ["belt_stretch", "belt_slack", "band_elasticity"]
+keys = ["belt.stiffness_ea_n", "belt.damping_n_s_m"]
+[[wear.also]]
+law = "belt_cut_pretension_left"
+keys = ["belt.pretension_n"]
+
+[[wear]]
+part = "band"
+kind = "cut"
+law = "band_cut_stiffness_left"
+discrete = true
+needs_any = ["band_elasticity"]
+keys = ["wrist_band.span_stiffness_n_m", "elbow_band.span_stiffness_n_m", "wrist_band.span_damping_n_s_m", "elbow_band.span_damping_n_s_m"]
+[[wear.also]]
+law = "band_cut_pretension_left"
+keys = ["wrist_band.pretension_n", "elbow_band.pretension_n"]
+
+[[wear]]
+part = "guide"
+kind = "seized"
+law = "seized_friction_at_full"
+discrete = true
+needs_any = ["guide_friction", "motor_friction", "cylinder_friction"]
+keys = [
+    "friction_?.coulomb_n", "friction_?.stiction_n", "friction.coulomb_n", "friction.stiction_n",
+    "slide.friction_coulomb_n", "slide.friction_breakaway_n", "leg.friction_coulomb_n", "cylinder_?.friction_coulomb_n",
+    "follower.guide_friction_n", "linear_motor.guide_friction_coefficient",
+]
+
+[[wear]]
+part = "gearbox"
+kind = "seized"
+law = "seized_friction_at_full"
+discrete = true
+needs_any = ["motor_friction"]
+keys = ["motor.friction_coulomb_nm", "motor.friction_breakaway_nm", "motor.*.friction_coulomb_nm", "motor.*.friction_breakaway_nm"]
+
+[[wear]]
+part = "joint"
+kind = "seized"
+law = "seized_friction_at_full"
+discrete = true
+needs_any = ["joint_friction"]
+keys = ["joint.friction_coulomb_nm", "joint.*.friction_coulomb_nm", "tool.friction_coulomb_nm", "tool_turn.friction_coulomb_nm"]
+
+[[wear]]
+part = "idler"
+kind = "seized"
+law = "seized_friction_at_full"
+discrete = true
+needs_any = ["idlers"]
+keys = ["idler.friction_nm"]
+
+[[wear]]
+part = "screw"
+kind = "seized"
+law = "screw_seized_friction_at_full"
+discrete = true
+needs_any = ["screw_lead_efficiency"]
+keys = ["screw.friction_coefficient", "screw_?.friction_coefficient"]
+
+[[wear]]
+part = "dancer"
+kind = "stuck"
+law = "seized_friction_at_full"
+discrete = true
+needs_any = ["dancer_friction"]
+keys = ["dancer.friction_coulomb_n", "dancer.roller_friction_coulomb_nm"]
+
+[[wear]]
+part = "coupling"
+kind = "shear"
+law = "coupling_shear_stiffness_left"
+discrete = true
+needs_any = ["gearbox_backlash", "gearbox_stiffness_curve", "joint_elasticity", "gearbox_lost_motion", "shaft_torsion"]
+keys = [
+    "gearbox.stiffness_nm_rad", "gearbox.stiffness_k2_nm_rad", "gearbox.stiffness_k3_nm_rad", "gearbox.*.stiffness_nm_rad",
+    "gearbox.damping_nm_s_rad", "gearbox.*.damping_nm_s_rad", "shaft.torsional_stiffness_nm_rad", "shaft.torsional_damping_nm_s_rad",
+]
+
+[[wear]]
+part = "worm"
+kind = "self_locking_lost"
+slider = false
+law = "worm_friction_left_at_full"
+keys = ["worm.friction_coefficient"]
+
+[[wear]]
+part = "rope"
+kind = "parted"
+law = "rope_cut_stiffness_left"
+discrete = true
+needs_any = ["rope_stretch"]
+keys = ["rope.ea_n", "rope.specific_damping_n_s"]
+
+[[wear]]
+part = "cable"
+kind = "snap"
+law = "rope_cut_stiffness_left"
+discrete = true
+needs_any = ["cable_stretch"]
+keys = ["cable.ea_n", "cable.specific_damping_n_s"]
+
+[[wear]]
+part = "web"
+kind = "break"
+law = "web_break_modulus_left"
+discrete = true
+needs_any = ["web_stretch"]
+keys = ["web.modulus_pa"]
+
+[[wear]]
+part = "belt"
+kind = "tooth_wear"
+law = "tooth_jump_factor_left_at_full"
+needs_any = ["belt_tooth_jump"]
+keys = ["belt.tooth_jump_factor"]
+[[wear.also]]
+law = "tooth_mesh_stiffness_left_at_full"
+keys = ["belt.tooth_mesh_stiffness_n_m"]
+
+[[wear]]
+part = "belt"
+kind = "tooth_shear"
+law = "tooth_shear_jump_factor_left"
+discrete = true
+slider = false
+needs_any = ["belt_tooth_jump"]
+keys = ["belt.tooth_jump_factor"]
+[[wear.also]]
+law = "tooth_shear_teeth_in_mesh_left"
+keys = ["ratings.belt_teeth_in_mesh"]
+
+[[wear]]
+part = "motor"
+kind = "commutation_error"
+law = "commutation_ripple_added"
+mode = "add"
+slider = false
+needs_any = ["torque_ripple"]
+keys = ["motor.ripple_fraction"]
+
+[[wear]]
+part = "motor"
+kind = "cogging_up"
+law = "cogging_up_at_full"
+slider = false
+needs_any = ["torque_ripple"]
+keys = ["motor.cogging_nm", "motor.*.cogging_nm"]
+
+[[wear]]
+part = "cylinder"
+kind = "seal_leak"
+law = "seal_leak_added"
+mode = "add"
+slider = false
+keys = ["cylinder_?.seal_leak_c_dm3_s_bar"]

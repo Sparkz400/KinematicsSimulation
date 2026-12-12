@@ -4712,6 +4712,37 @@ rebuild's cost (about the build of the machine, per 0.05 of severity).
 torque does), the restore applying the snapshot's faults to the plant at once, the rebuild's cost measured on all machines with
 a payload (0.1 to 9 ms, 23 ms on the delta-h4). Phase 1 is done but for the STO (the outage models it).
 
+## Fault injection, leftovers round (12 December 2026)
+
+Built on top of Phase 2, uncommitted on `worktree-faults-phase0`, all tests green (2248 run, workspace, quick profile):
+
+- **Tooth wear and shear** (`belt/tooth_wear`, `belt/tooth_shear`): the pull at which a belt's teeth climb out falls (by hand on the upright single axis: 28.5765 kg held healthy, 25.889 kg worn, 9.786 kg sheared; `worn_teeth_jump_at_the_pull_the_law_leaves_them`).
+- **Servo commutation and cogging** (`motor/commutation_error`, `motor/cogging_up`): add to `motor.ripple_fraction`, scale `motor.cogging_nm`; the torque-level stand-in for a phase fault (not a true three-phase model).
+- **Piston seal leak** (`cylinder/seal_leak`): a new laminar path between a cylinder's chambers, `seal_leak_c_dm3_s_bar` (0 default, so healthy runs are the same bit for bit: `x - 0.0`). Hand-calculated rate and enthalpy, and closed chambers equalise with air and energy kept (`a_leak_*` in `pneumatic.rs`; both fail with the enthalpy left out).
+- **Parts that break off** (`rod_break`, `arm_break`, `link_break`, `arm_fall`) are refused with their own message `error-fault-not-modelled`, the delta fallback the user accepted: no degraded model was built (spikes 3 and 4 not done), and a lost drive train (`shear`) is what the machines have.
+- **`sim-cli faults MACHINE`** lists every part and kind with `ok` or the refusal; **`fault-catalogue.md`** has a Status column (117 rows built, 2 refused, 138 not built; the labels were written by a sub-agent from the code and spot-checked, 26 rows partly covered, a few judged generously: loose connector, encoder rows).
+- **Matrix test** `faults_matrix.rs`: every machine, every part and kind, severity 0 equal to healthy to rounding, severity 1 refused with an `error-fault-*` key or finite. Found: with a fault listed the controller plans with a second copy of the machine, and the palletiser with `effects.load_encoder` differs from the healthy run by 2e-8 of a 6e-14 state after 19 steps (cause not found; a planner/plant rounding difference, tolerance 1e-9 in the test). Machines 07 and 27 take 23 s and 25 s and are in the slow list by hand (`.config/nextest.toml`), so `tools/slow_tests.py` should be rerun after the next full run.
+
+Not done, and why: per-cable snap, bent screw and lead error, once-per-revolution disturbances, slip and play elements (Phase 4: new model elements); degraded models of a broken rod or arm (Phase 5); Python/MCP exposure (no pytest or maturin on this machine to run the tests, and sim-py was only `cargo check`ed), the OPC UA/FMU inputs and the app panel (Phase 6); the German chapter and validation page (Phase 7); the T-gantry tear budget gap (0.9 %, cause not found).
+
+## Fault injection, Phase 2 completed and the open items (12 December 2026)
+
+The rule table of the first slice grew the kinds the plan listed as left: `mode = "add"` (a backlash that starts from 0: `gearbox` and
+`rack` `backlash_onset`, `indexer` `play_growth`), `also` groups (a belt that hardens is stiffer and less damped), `discrete` failures
+that come whole at severity 0.5 (a belt, band, rope, cable or web parted; guide, gearbox, joint, idler, nut, dancer seized; a
+coupling sheared), `slider = false` for the rules that would count twice or contradict another, selectors (`guide.x`, one axis by the
+first segment of its keys) and the check that a scale of values that are all 0 is refused as having no value. The old machine-specific
+`guide` faults of the single axis and T-gantry are gone: `guide`/`friction` is one rule (the T-gantry's unit test moved to
+`faults_wear.rs`). Equivalence of the plant with the config scaled by hand now also compares the signals and a shake wide enough to leave
+a dead band. The service life of the slider is grounded in the ball screw makers' 10 000 to 20 000 h (L10, MISUMI, THK); none exists for
+belts or gearboxes. Open items: the modal analysis of a sheared D3 left the free arm out (a spring of 1e-3 N m/rad, its mode dropped
+below 0.05 Hz; by hand 600 and 1000 for the others); the planning model's memory mirror is not read by any planner (the guard test
+exists, it does not bite); the T-gantry's tear budget gap (0.9 % with the stops, 0.2 % without) does not fall with `sim.substeps` 4, 8,
+16, so it is not the integration, and it is absent without the tear; not found; the callers table of plant against pristine is in
+the implementation plan. Not built yet: per-cable snap (the cable robot has one `cable.ea_n`), the seal leak of a cylinder (a new
+flow path with its enthalpy), tooth shear and a forced tooth jump, the position-dependent disturbances and the play and slip elements
+(Phase 4), Phase 5 and the front ends of Phase 6.
+
 ## Fault injection, Phase 2, second slice: fouled cooling and wear over hours (12 December 2026)
 
 `cooling`/`fouling` scales the thermal resistance (and the time constant with it) of every heated part in `Sim`, where the first

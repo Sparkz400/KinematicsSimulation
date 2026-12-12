@@ -354,3 +354,75 @@ fn the_fault_report_says_what_the_monitoring_made_of_each_fault() {
     assert!(report[0].begun && report[0].severity == 1.0 && report[0].detected.is_none(), "{report:?}");
     assert!(!report[1].begun && report[1].severity == 0.0 && report[1].detected.is_none(), "{report:?}");
 }
+
+/// The modes of a D3 whose drive train has sheared: the free arm is no vibration (its turn is left out) and the machine has two
+/// modes where it had three, each of the remaining arms still on its own gearbox; before the shear, three.
+#[test]
+fn the_modes_of_a_sheared_d3_leave_out_the_free_arm() {
+    let entry = find("delta-d3").unwrap();
+    let modes = |fault: &str| {
+        let mut cfg = entry.config();
+        cfg.set_text("effects.joint_elasticity = true").unwrap();
+        sim_components::set_config_text(entry, &mut cfg, fault).unwrap();
+        let mut sim = Sim::new(entry, &cfg).unwrap();
+        sim.step();
+        sim.machine.modes(&sim.control.set_pos)
+    };
+    let healthy = modes("fault = []");
+    let sheared = modes(r#"fault = [{ part = "drive.1", kind = "shear", severity = 1.0 }]"#);
+    assert_eq!((healthy.len(), sheared.len()), (3, 2));
+    assert!(sheared.iter().all(|m| m.hz > 1.0), "{:?}", sheared.iter().map(|m| m.hz).collect::<Vec<_>>());
+}
+
+/// A D3 with the backlash on (its gearboxes keep a play position as memory) and a fault at severity 0, which is planned with a model of
+/// its own, runs a move bit for bit as the D3 with no fault does, and ends with the same memory. This is a guard, not a proof that the
+/// mirror of the memory into the model matters: taking `Sim::mirror_model` out leaves it green, because no planner here reads the
+/// gearboxes' play (the feedforward is the rigid model's); a machine whose plan does would make it bite.
+#[test]
+fn the_planning_model_follows_the_machines_memory_bit_for_bit() {
+    let entry = find("delta-d3").unwrap();
+    let run = |fault: &str| {
+        let mut cfg = entry.config();
+        cfg.set_text("effects.joint_elasticity = true").unwrap();
+        cfg.set_text("effects.gearbox_backlash = true").unwrap();
+        sim_components::set_config_text(entry, &mut cfg, fault).unwrap();
+        let mut sim = Sim::new(entry, &cfg).unwrap();
+        let start = sim.control.set_pos.clone();
+        let there = vec![start[0] + 0.08, start[1] - 0.05, start[2]];
+        let back = start.clone();
+        let points = sim
+            .plan_path(&[sim_components::path::Piece::Line(there), sim_components::path::Piece::Line(back)], false)
+            .unwrap();
+        sim_components::analysis::analyse_trajectory(&mut sim, points).unwrap();
+        (sim.machine.memory(), sim.state.iter().map(|x| x.to_bits()).collect::<Vec<_>>())
+    };
+    let (memory, state) = run("fault = []");
+    assert!(memory.iter().any(|m| *m != 0.0), "the move leaves the gearboxes' play somewhere: {memory:?}");
+    let (memory_with, state_with) = run(r#"fault = [{ part = "drive.1", kind = "shear", severity = 0.0 }]"#);
+    assert_eq!(memory_with, memory);
+    assert_eq!(state_with, state);
+}
+
+/// A broken delta arm or rod is asked for by name and refused with its own message (not an unknown kind), saying that a lost drive
+/// train is what the machine has; the refusal is the same for the other kinds of a part that breaks off.
+#[test]
+fn a_part_that_breaks_off_is_refused_as_not_modelled() {
+    let entry = find("delta-d3").unwrap();
+    for kind in ["rod_break", "arm_break", "link_break", "arm_fall"] {
+        let mut cfg = entry.config();
+        let text = format!(r#"fault = [{{ part = "drive.1", kind = "{kind}", severity = 1.0 }}]"#);
+        sim_components::set_config_text(entry, &mut cfg, &text).unwrap();
+        assert!(
+            matches!(Sim::new(entry, &cfg), Err(ConfigError::Part(key, _)) if key == "error-fault-not-modelled"),
+            "{kind}"
+        );
+    }
+    let mut cfg = entry.config();
+    sim_components::set_config_text(
+        entry,
+        &mut cfg,
+        r#"fault = [{ part = "drive.1", kind = "bogus", severity = 1.0 }]"#,
+    )
+    .unwrap();
+    assert!(matches!(Sim::new(entry, &cfg), Err(ConfigError::Part(key, _)) if key == "error-fault-unknown-kind"));
+}
