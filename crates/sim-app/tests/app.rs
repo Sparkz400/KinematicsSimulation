@@ -3645,6 +3645,15 @@ fn the_workspace_map_ends_at_the_hand_calculated_reach_of_the_delta() {
     assert_eq!(model.workspace_slice(5).unwrap().z, -0.675);
 }
 
+/// A machine with more than three axes has its map too: the app probed it with a pose of three and panicked.
+#[test]
+fn the_workspace_map_of_a_machine_with_four_axes_or_more_is_drawn() {
+    for id in ["delta-h4", "cable-spatial"] {
+        let entry = MACHINES.iter().copied().find(|e| e.id == id).unwrap();
+        assert!(Model::new(entry, "en").workspace_slice(3).is_some(), "{id}");
+    }
+}
+
 /// How many rows of a table have a label that ends with `quantity`.
 fn rows_named(table: &[Vec<String>], quantity: &str) -> usize {
     table.iter().filter(|row| row[0].ends_with(quantity)).count()
