@@ -4899,3 +4899,17 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
   `Model::latest`, one `belt_ids` for the three collections: no new tests, existing ones pass.
 - S29, `mode_shape` per 8 ms tick: not confirmed. Measured over all registered machines at their default configs: at most
   0.0127 ms (t-gantry), below the 0.1 ms bar; code unchanged.
+
+## Audit round 2 (2026-12-12), fix round Z: app, Python, tools
+
+- Z1, the Python path error: fixed, `test_run_motion_arguments` (pytest): the message is translated with its word
+  (`tr_arg`), and "line N" is said only where the error has a line (a path file's has none, line 0).
+- Z2, a missing config file remembered for ever: fixed, `an_unreadable_settings_file_is_left_alone_and_a_missing_config_file_stays_remembered`
+  (window test): another machine or file picked forgets the missing file for good.
+- Z3, settings of another version kept without a word: fixed by the messages (`ui-settings-ignored`, `ui-settings-outdated`
+  say the file is kept and nothing is saved until it is fixed or deleted) and both guides; there is one settings
+  version, so nothing to migrate. The window test now goes through `settings_file_of`, which `main` uses, for an
+  unreadable file and one of another version.
+- Z4, tools/package.ps1: fixed, the stage folder goes in a `finally`, and a missing wix throws only with `CI` "true" or "1"
+  (checked by running the script's MSI part with CI=false and CI=true and no wix: the old one throws on both and leaves
+  the stage, the new one warns on false, throws on true, and removes the stage in both).
