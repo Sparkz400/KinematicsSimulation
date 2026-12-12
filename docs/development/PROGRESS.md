@@ -4806,3 +4806,13 @@ three slips (0.5 %), the opening energy, the frame turns; sim level: the inducti
 window closes to 2e-5 J (0.144 J booked; unbooked it would show), an enable and a restore keep the phase open. Left: no
 phase-loss trip of the drive is simulated, and the field-oriented drive's response to it is observed, not hand-checked. Magnet loss is refused on
 a stepper or an induction motor (`error-fault-not-this-motor`): their own models (`Phases`) have no use of `flux`.
+
+## Audit round 2 (2026-12-12), group G: CI, tools, catalogue Python
+
+- 7 fixed: job `catalogue` in ci.yml (always runs, about a minute), in `ci-ok.needs`; catalogue.yml deleted (it duplicated it). pip pin only: the repo hash-checks no pip install.
+- 8 fixed: `tools/package.ps1` throws without wix when `$env:CI` is set.
+- 16 fixed: `test_bad_data_is_reported_not_a_traceback` (a missing table of the class schema; a short CSV row), failed without the fix.
+- S8 done: each of the six metas names what reads it. `siemens/motor_bearings_1fk2.csv` is read by no check and copied into no config (a config's `ratings.motor_bearing_load_rating_n` is where it would go); data kept.
+- S10 not changed: no safe form (a skipped or no-op run of the same SHA reports a second, green `ci-ok` while the real run is still going, and cancels it in the same concurrency group).
+- S11 fixed: prepr.ps1 stops when `git fetch` fails; clippy runs with `--locked`.
+- S12 fixed: top-level `permissions: contents: read` in ci.yml (`plan` keeps its own).

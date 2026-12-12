@@ -4,6 +4,7 @@ table = "tooth_load"
 key = ["profile", "speed_rad_s"]
 default_source = "gates-tpu"
 notes = '''
+Read by: the check gates_belts_are_plausible (checks_mech.py) only; no shipped machine file copies it.
 Source: Gates, "Thermoplastic Polyurethane Belt Program, Product and Technical Information", catalog no. 20166,
 edition 2025, part "Synchro-Power LINEAR" (pages 11 to 23) and "Technical design" (page 113, tables 2 and 3).
 Extracted by catalog/tools/extract_gates.py.

@@ -107,6 +107,31 @@ class Catalogue(unittest.TestCase):
         self.assertTrue(any("needs 3.5 A" in e for e in found(rated_current_a="3.5", stall_current_a="", torque_constant_nm_a="")))
         self.assertTrue(any("L / R" in e for e in found(line_inductance_h="2")))
 
+    def test_bad_data_is_reported_not_a_traceback(self):
+        # run_checks=True: a table that names no table of its class schema, and a CSV row with fewer fields than the
+        # header (csv.DictReader fills the missing ones with None) are errors in the list, not exceptions.
+        def copy(edit):
+            scratch = tempfile.TemporaryDirectory()
+            self.addCleanup(scratch.cleanup)
+            root = Path(scratch.name) / "catalog"
+            shutil.copytree(ROOT, root, ignore=shutil.ignore_patterns("__pycache__"))
+            edit(root)
+            return errors(root)
+
+        def table(root):
+            f = root / "gates/belt_tooth_load.meta.toml"
+            f.write_text(f.read_text(encoding="utf-8").replace('table = "tooth_load"', 'table = "nonexistent"'), encoding="utf-8")
+
+        self.assertTrue(any("has no table nonexistent" in e for e in copy(table)))
+
+        def short(root):
+            f = root / "festo/belt_axes.csv"
+            lines = f.read_text(encoding="utf-8").splitlines()
+            lines[1] = ",".join(lines[1].split(",")[:6])
+            f.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+        self.assertTrue(any("fields, the header has" in e for e in copy(short)))
+
     def test_a_column_without_a_map_is_refused(self):
         with self.assertRaises(SystemExit):
             legacy.convert_rows([{"article": "1FK2", "colour": "blue"}], [("article", "part_number", "same")], "test")

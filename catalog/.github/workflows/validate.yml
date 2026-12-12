@@ -1,7 +1,7 @@
 name: Validate
 
 # This file only runs once catalog/ is a repository of its own (see README.md, "Its own repository"). In the
-# simulator's repository the same job is .github/workflows/catalogue.yml.
+# simulator's repository the same job is the job "catalogue" of .github/workflows/ci.yml.
 on: [push, pull_request]
 
 jobs:
