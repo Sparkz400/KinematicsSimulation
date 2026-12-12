@@ -102,7 +102,7 @@ use sim_components::{Command, Sim};
 use sim_core::{Config, MachineEntry, Translations};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 
@@ -252,7 +252,7 @@ impl InMemoryNodeManagerImpl for Timed {
         let arrived = Instant::now();
         let values = self.simple.read_values(context, address_space, nodes, max_age, timestamps_to_return).await;
         // Counted once answered: a read of the measurement is not in its own answer.
-        self.clients.lock().unwrap().reads.record(arrived);
+        locked(&self.clients).reads.record(arrived);
         values
     }
 
@@ -263,7 +263,7 @@ impl InMemoryNodeManagerImpl for Timed {
         nodes_to_write: &mut [&mut WriteNode],
     ) -> Result<(), StatusCode> {
         // Before the write is carried out: `command.reset_pacing` clears what it is counted in.
-        self.clients.lock().unwrap().writes.record(Instant::now());
+        locked(&self.clients).writes.record(Instant::now());
         self.simple.write(context, address_space, nodes_to_write).await
     }
 
@@ -287,6 +287,12 @@ impl InMemoryNodeManagerImpl for Timed {
     async fn delete_monitored_items(&self, context: &RequestContext, items: &[&MonitoredItemRef]) {
         self.simple.delete_monitored_items(context, items).await
     }
+}
+
+/// The guard of `mutex`, also after a thread panicked holding it: the values behind these locks are measurements, so
+/// one panic must not make every later client request panic as well.
+pub fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The secured endpoints, each offered with `Sign` and with `SignAndEncrypt`: every policy async-opcua has that OPC UA
@@ -718,7 +724,7 @@ pub async fn serve_secured(
         match flag(&value) {
             Some(on) => {
                 if on {
-                    *timing.lock().unwrap() = ClientTiming::default();
+                    *locked(&timing) = ClientTiming::default();
                     return reset.send(Input::ResetPacing).map_or(StatusCode::BadShutdown, |_| StatusCode::Good);
                 }
                 StatusCode::Good
@@ -915,7 +921,7 @@ async fn simulate(mut s: SimLoop) {
                     texts_changed[i] = true;
                 }
                 Input::ResetPacing => {
-                    let mut pacing = s.pacing.lock().unwrap();
+                    let mut pacing = locked(&s.pacing);
                     *pacing = Pacing { cycle_s: pacing.cycle_s, ..Default::default() };
                 }
                 Input::Trajectory(points) => commands.push(Some(Command::Trajectory(points))),
@@ -981,7 +987,7 @@ async fn simulate(mut s: SimLoop) {
             s.sim.step();
             owed -= s.sim.dt;
         }
-        s.pacing.lock().unwrap().record(period, (s.sim.step - steps_before) as f64 * s.sim.dt, lost);
+        locked(&s.pacing).record(period, (s.sim.step - steps_before) as f64 * s.sim.dt, lost);
         // Drives switched off by `command.disable`, a trip or a crash: an error for every powered axis.
         if !s.sim.control.enabled() {
             for axis in s.plc.iter_mut().filter(|a| a.enable && a.error_id == 0) {
@@ -1009,7 +1015,7 @@ async fn simulate(mut s: SimLoop) {
         values.push((time_optimal_node.clone(), DataValue::new_now(time_optimal)));
         values.push((busy_node.clone(), DataValue::new_now(s.sim.control.busy())));
         values.push((refused_node.clone(), DataValue::new_now(refused.map_or("", |(_, key)| key))));
-        let pacing = s.pacing.lock().unwrap().clone();
+        let pacing = locked(&s.pacing).clone();
         for (name, value) in pacing_nodes.iter().zip([
             Variant::from(pacing.period_s()),
             pacing.jitter_max_s.into(),
@@ -1021,7 +1027,7 @@ async fn simulate(mut s: SimLoop) {
         ]) {
             values.push((name.clone(), DataValue::new_now(value)));
         }
-        let clients = s.clients.lock().unwrap().clone();
+        let clients = locked(&s.clients).clone();
         for (name, value) in client_nodes.iter().zip([
             Variant::from(clients.writes.count),
             clients.writes.mean_s().into(),
