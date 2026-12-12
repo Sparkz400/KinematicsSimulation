@@ -131,10 +131,6 @@ pub struct TGantry {
     mat0: [f64; 3],
     friction_x: Lugre,
     friction_z: Lugre,
-    /// The guides as built, which a fault scales (`set_fault`), the factors now on them and the factor at severity 1.
-    friction_healthy: [Lugre; 2],
-    wear: [f64; 2],
-    wear_at_full: f64,
     shaft: [ShaftFriction; 2],
     ripple: Ripple,
     mesh: ToothMesh,
@@ -506,9 +502,6 @@ impl TGantry {
             mat0: [0.0; 3],
             friction_x: Lugre::from_config(cfg, "friction_x")?,
             friction_z: Lugre::from_config(cfg, "friction_z")?,
-            friction_healthy: [Lugre::from_config(cfg, "friction_x")?, Lugre::from_config(cfg, "friction_z")?],
-            wear: [1.0; 2],
-            wear_at_full: sim_components::inject::law(cfg, "guide_friction_at_full")?,
             m_idlers: [12.0 * idler_mass, 4.0 * idler_mass],
             idler_spin: on("idlers", cfg.non_negative("idler.inertia_kgm2")? / idler_radius)?,
             idler_drag: on("idlers", cfg.non_negative("idler.friction_nm")? / idler_radius)?,
@@ -2257,35 +2250,14 @@ impl Machine for TGantry {
     /// The belt's three sections, which can tear (`belt.1` from the left clamp round the pulleys to `belt.3`); the torn
     /// section is gone from the belt's forces and energy, so it needs the elastic belt.
     fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
-        let belts = (1..=3).map(|i| sim_core::FaultPart {
-            id: format!("belt.{i}"),
-            kinds: vec!["cut"],
-            needs: Some("belt_stretch"),
-        });
-        let guides = ["guide.x", "guide.z"].map(|id| sim_core::FaultPart {
-            id: id.into(),
-            kinds: vec!["friction"],
-            needs: None,
-        });
-        belts.chain(guides).collect()
+        (1..=3)
+            .map(|i| sim_core::FaultPart { id: format!("belt.{i}"), kinds: vec!["cut"], needs: Some("belt_stretch") })
+            .collect()
     }
 
     /// A belt section is torn from severity 0.5 up and whole below it: a tear has no half, and a severity that ramps
     /// tears the belt where it passes the middle.
     fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
-        if let Some(k) = ["guide.x", "guide.z"].iter().position(|&id| id == part) {
-            // The guide's Coulomb, stiction and viscous friction times 1 + severity (at_full - 1), from the guide as built.
-            if kind != "friction" {
-                return false;
-            }
-            self.wear[k] = 1.0 + severity * (self.wear_at_full - 1.0);
-            let (healthy, now) =
-                (&self.friction_healthy[k], if k == 0 { &mut self.friction_x } else { &mut self.friction_z });
-            now.coulomb = healthy.coulomb * self.wear[k];
-            now.stiction = healthy.stiction * self.wear[k];
-            now.viscous = healthy.viscous * self.wear[k];
-            return true;
-        }
         let Some(i) = part.strip_prefix("belt.").and_then(|n| n.parse::<usize>().ok()).filter(|i| (1..=3).contains(i))
         else {
             return false;
@@ -2306,8 +2278,8 @@ impl Machine for TGantry {
             self.gears[k].efficiency = law.gearbox_efficiency(rises[k]);
             self.shaft[k].set_oil(law.viscosity_factor(rises[k]));
         }
-        self.friction_x.viscous = viscous[0] * self.wear[0] * law.viscosity_factor(rises[gearboxes]);
-        self.friction_z.viscous = viscous[1] * self.wear[1] * law.viscosity_factor(rises[gearboxes + 1]);
+        self.friction_x.viscous = viscous[0] * law.viscosity_factor(rises[gearboxes]);
+        self.friction_z.viscous = viscous[1] * law.viscosity_factor(rises[gearboxes + 1]);
     }
 
     fn signal_infos(&self) -> Vec<SignalInfo> {

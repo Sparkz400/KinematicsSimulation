@@ -2727,6 +2727,13 @@ Source: [`inject.rs`](../crates/sim-components/src/inject.rs) (the schedule), `S
   equality is checked). At severity 1 on every machine a neglected plant builds and runs a quarter second with a finite state.
   The edits are looked for only when a severity moves by a step of 0.05 (looked for at every step, the neglected-everywhere test
   took 61 s instead of 7.6 s).
+- **Rule modes, failures with no half, and selectors** (`wear.toml`): a rule's law is a factor (`scale`, the default) or an amount
+  added (`mode = "add"`: a backlash that starts from 0 cannot be scaled); `also` groups give a fault more than one law (a belt that
+  hardens gets stiffer and less damped); `discrete` gives the whole change from severity 0.5 up; `slider = false` keeps a rule out of
+  the maintenance slider where it would count a value twice or contradict another. A fault part `guide.x` names the rule `guide` and
+  the selector `x`, which picks the values whose first dotted segment ends in `_x` or that have a segment `x`; a part the machine lists
+  itself (a belt section `belt.1`) is taken first. A fault whose rule has no value the scale could change (all zero) is refused as one
+  with no value. The equivalence test now also compares the machine's signals and a shake wide enough to leave a dead band.
 - **Fouled cooling and wear over hours** (`cooling`/`fouling`, `maintenance.hours`): the thermal resistances belong to the
   simulation's heated parts (`Sim::heated`), not to the plant, so the fault multiplies each part's `resistance` and
   `time_constant` by the change of `1 + severity × (law - 1)` when a severity moves (the heat capacity R tau stays, so tau
@@ -3074,7 +3081,7 @@ T_in is the port's temperature for air flowing in, the chamber's for air flowing
 adiabatic with heat transfer to the wall, `heat_transfer_w_k` = α A per chamber. 0 is the adiabatic limit (a closed
 chamber's air spring has the exponent κ); a heat transfer quick against the process (α A ≫ m c_v / t) is the
 isothermal limit (exponent 1). Both limits are tested on the natural frequency. The wall and the supply are at
-`ambient_temperature_k`.
+`ambient_temperature_k`. Past the piston seal air passes from the chamber of higher pressure to the other, ṁ = ρ0 C (p1 − p2) (`seal_leak_c_dm3_s_bar`, 0 for a tight seal), carrying c_p T of the chamber it leaves: the two chambers' mass and enthalpy change by equal and opposite amounts, so the gas's energy is the same before and after.
 
 **Flow elements (ISO 6358).** Every flow path is a sonic conductance C (m³/(s Pa), ANR; the config gives l/(s bar))
 and a critical pressure ratio b:

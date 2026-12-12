@@ -4,18 +4,54 @@
 use sim_core::Config;
 use std::sync::OnceLock;
 
-/// One kind of wear.
+/// What a law gives: the factor the values are multiplied by at severity 1, or an amount added to them (backlash that starts from
+/// zero has nothing to scale).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    #[default]
+    Scale,
+    Add,
+}
+
+/// Values of the config that a law changes together.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct Group {
+    /// Dotted config paths, `*` for any run of characters and `?` for one.
+    pub keys: Vec<String>,
+    pub law: String,
+    #[serde(default)]
+    pub mode: Mode,
+}
+
+/// One kind of wear or failure.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct Rule {
     pub part: String,
     pub kind: String,
-    /// The law (`faults.toml`) that gives the factor on the values at severity 1.
+    /// The law (`faults.toml`) that gives the factor on the values at severity 1 (or the amount added, with `mode = "add"`).
     pub law: String,
+    #[serde(default)]
+    pub mode: Mode,
     /// Dotted config paths, `*` for any run of characters and `?` for one.
     pub keys: Vec<String>,
     /// Effect switches of which one at least has to be on for the values to count; none: always.
     #[serde(default)]
     pub needs_any: Vec<String>,
+    /// A failure that has no half: the law's full change from severity 0.5 up, none below (a seized joint, a parted belt).
+    #[serde(default)]
+    pub discrete: bool,
+    /// Whether the maintenance slider sets it: not where it would count a value twice (the guide's own friction law beside the
+    /// general lubrication loss) or say the opposite of another (a belt that hardens beside one that softens).
+    #[serde(default = "yes")]
+    pub slider: bool,
+    /// Further values with laws of their own that the same fault changes (a belt that hardens gets stiffer and less damped).
+    #[serde(default)]
+    pub also: Vec<Group>,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(serde::Deserialize)]
@@ -34,6 +70,23 @@ pub fn find(part: &str, kind: &str) -> Option<&'static Rule> {
     rules().iter().find(|r| r.part == part && r.kind == kind)
 }
 
+/// The rule a fault's part and kind name, and the selector where the part is one of a kind (`guide.x`: the rule `guide`, the values of
+/// the x axis): a key is selected when one of its dotted segments is the selector or its first segment ends in `_<selector>`.
+pub fn resolve<'a>(part: &'a str, kind: &str) -> Option<(&'static Rule, Option<&'a str>)> {
+    if let Some(rule) = find(part, kind) {
+        return Some((rule, None));
+    }
+    let (base, selector) = part.split_once('.')?;
+    find(base, kind).map(|rule| (rule, Some(selector)))
+}
+
+/// Whether a key belongs to what `selector` names.
+fn selected(key: &str, selector: &str) -> bool {
+    let mut segments = key.split('.');
+    let first = segments.next().unwrap_or("");
+    first.ends_with(&format!("_{selector}")) || key.split('.').any(|s| s == selector)
+}
+
 /// The parts the rules name, each with its kinds in file order.
 pub fn parts() -> Vec<(&'static str, Vec<&'static str>)> {
     let mut out: Vec<(&str, Vec<&str>)> = Vec::new();
@@ -46,17 +99,61 @@ pub fn parts() -> Vec<(&'static str, Vec<&'static str>)> {
     out
 }
 
-impl Rule {
-    /// The config values of `cfg` the rule scales, in the config's order. A config that is a machine's own: the sections
-    /// `bounds.*` (limits the parameter panel keeps) are not values.
-    pub fn keys_in(&self, cfg: &Config) -> Vec<String> {
+impl Group {
+    /// The config values of `cfg` the group changes, sorted; with a selector, those it selects. The sections `bounds.*` (limits the
+    /// parameter panel keeps) are not values.
+    pub fn keys_in(&self, cfg: &Config, selector: Option<&str>) -> Vec<String> {
         let mut keys: Vec<String> = cfg
             .number_keys()
             .into_iter()
             .filter(|k| !k.starts_with("bounds.") && self.keys.iter().any(|pattern| matches(pattern, k)))
+            .filter(|k| selector.is_none_or(|s| selected(k, s)))
             .collect();
         keys.sort();
         keys
+    }
+
+    /// The factor and the amount added to a value at the severity `stepped` (0 to 1), for the law's value `law`.
+    pub fn change(&self, law: f64, stepped: f64) -> (f64, f64) {
+        match self.mode {
+            Mode::Scale => (1.0 + stepped * (law - 1.0), 0.0),
+            Mode::Add => (1.0, stepped * law),
+        }
+    }
+}
+
+impl Rule {
+    /// The rule's own group first, then the `also` ones.
+    pub fn groups(&self) -> Vec<Group> {
+        let own = Group { keys: self.keys.clone(), law: self.law.clone(), mode: self.mode };
+        std::iter::once(own).chain(self.also.iter().cloned()).collect()
+    }
+
+    /// The config values of `cfg` the rule changes, in the config's order.
+    pub fn keys_in(&self, cfg: &Config) -> Vec<String> {
+        self.keys_for(cfg, None)
+    }
+
+    /// As `keys_in`, with the selector of a part (`guide.x`).
+    pub fn keys_for(&self, cfg: &Config, selector: Option<&str>) -> Vec<String> {
+        let mut keys: Vec<String> = self.groups().iter().flat_map(|g| g.keys_in(cfg, selector)).collect();
+        keys.sort();
+        keys.dedup();
+        keys
+    }
+
+    /// Whether the rule would change something in `cfg`: the effect is on, and some value is there that a scale does not leave at zero.
+    pub fn active(&self, cfg: &Config, selector: Option<&str>) -> bool {
+        self.effect_on(cfg)
+            && self.groups().iter().any(|g| {
+                g.keys_in(cfg, selector).iter().any(|k| {
+                    g.mode == Mode::Add
+                        || cfg
+                            .f64(k)
+                            .map(|v| v != 0.0)
+                            .unwrap_or_else(|_| cfg.f64s(k).is_ok_and(|vs| vs.iter().any(|v| *v != 0.0)))
+                })
+            })
     }
 
     /// Whether the config has an effect on for the values to count (always, where the rule names none).

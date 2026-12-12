@@ -584,6 +584,7 @@ from its nominal flow), the rest [estimate] with `[bounds]`.
 | `supply_pressure_bar` | bar | Supply, gauge | 6 |
 | `ambient_pressure_pa`, `ambient_temperature_k` | Pa, K | The atmosphere; the supply and the walls are at this temperature | 101325, 293.15 |
 | `heat_transfer_w_k` | W/K | α A between each chamber's air and its wall; 0 adiabatic, large isothermal | 0.3 |
+| `seal_leak_c_dm3_s_bar` | l/(s bar) | Leak past the piston seal from the chamber of higher pressure to the other, laminar, ṁ = ρ0 C (p1 − p2); 0 a tight seal | 0 |
 | `valve` | – | `"5/2"` or `"5/3"` (closed centre) | "5/2" |
 | `valve_c_dm3_s_bar`, `valve_b` | l/(s bar), – | The valve's ISO 6358 sonic conductance and critical pressure ratio (b below 0.95) | 0.87, 0.3 |
 | `valve_switch_time_s` | s | From a command to the spool's switch | 0.007 |
@@ -1718,7 +1719,7 @@ refused (`error-fault-unknown-part`, `error-fault-unknown-kind`), and so is one 
 
 The signals `fault.active_count`, `fault.severity_max`, `fault.tripped` and `fault.energy` are always there (0 without faults).
 What setting a fault takes out of the machine's stored energy (a part that is softer or gone) is the budget's row `fault`.
-On the command line `--fault PART:KIND[:SEVERITY[:START_S]]` (severity 1 and start 0 where left out; may repeat) is the same as `--set 'fault=[{part=..., kind=..., ...}]'`.
+On the command line `--fault PART:KIND[:SEVERITY[:START_S]]` (severity 1 and start 0 where left out; may repeat) is the same as `--set 'fault=[{part=..., kind=..., ...}]'`. `sim-cli faults MACHINE` (with the `--set` or `--config` of the run) lists every part and kind the machine takes, each with `ok` where this config takes it, else the refusal key (`error-fault-needs-effect` with the switch to turn on, `error-fault-needs-value` with the config keys it lacks), tab-separated.
 
 The **fault report** says, per injected fault, what it did: on the error stream of `run`, `analyze` and `verdicts` (for `verdicts` from one extra run of the config as it is, not of the bands), one line for the fault (part, kind, severity now, start) and one for what the drives made of it: caught by which monitor on which motor and how long after the fault began (the time to detection) with the stopping distance per axis and when the machine stood, or "no drive monitor tripped on it", or "the run ended before it began". Only a drive's monitoring (`effects.drive_monitoring`, off in the shipped configs) can catch a fault; the trip is shown against every fault already begun, as the monitor cannot say which it saw. A fault the drives cannot feel (a sheared drive train, a torn belt: each drive still tracks its own motor) stays uncaught, which is what the report is for.
 
@@ -1767,12 +1768,38 @@ Built so far. **Every machine's drives** take faults on the part `motor.<id>` (t
 | `screw` | `preload_loss` | `screw.preload_n` | `screw_preload_left_at_full` (0.3) | – |
 | `screw` | `nut_wear` | nut and support stiffness | `screw_stiffness_left_at_full` (0.5) | `screw_stiffness_with_position` |
 | `screw` | `drag_up` | `screw.friction_coefficient` | `screw_friction_at_full` (3) | `screw_lead_efficiency` |
-| `rack` | `backlash_growth`, `stiffness_loss` | `rack_?.backlash_m`, `rack_?.stiffness_n_m` | the gearbox laws | – |
+| `rack` | `stiffness_loss` | `rack.stiffness_n_m`, `rack_?.stiffness_n_m` | `gearbox_stiffness_left_at_full` | – |
+| `rack` | `backlash_onset` | adds to `rack.backlash_m`, `rack_?.backlash_m` (a backlash that starts from 0 has nothing to scale) | `rack_backlash_onset_m` (0.2 mm added) | `gearbox_backlash` |
+| `gearbox` | `backlash_onset` | adds to `gearbox.backlash_rad` (and per gearbox) | `gearbox_backlash_onset_rad` (6e-4 rad, 2 arcmin, added) | `gearbox_backlash` |
+| `belt` | `hardening` | stiffness up (`belt_stiffness_up_at_full`, 1.3) and damping down (`belt_damping_left_at_full`, 0.6) | two laws | `belt_stretch`, `belt_slack`, `band_elasticity` |
+| `belt` | `over_tension` | the pretension up | `belt_pretension_up_at_full` (1.5) | `belt_stretch`, `belt_slack`, `band_elasticity`, `belt_damping` |
+| `guide` | `friction` | a guide's Coulomb, stiction and viscous friction; `guide.x` names the axis (a key is the axis's when its first segment ends in `_x` or a segment is `x`) | `guide_friction_at_full` (5) | `guide_friction` |
+| `spring` | `fatigue` | the force of a follower's spring and its preload, a dancer's air spring | `spring_left_at_full` (0.6) | – |
+| `indexer` | `play_growth` | adds to `indexer.locking_play_rad` | `locking_play_onset_rad` (0.002 rad added) | – |
+| `belt` | `tooth_wear` | the pull at which the teeth climb out (`belt.tooth_jump_factor`) and the teeth's stiffness in series with the belt (`belt.tooth_mesh_stiffness_n_m`); by hand on the upright single axis the worn teeth let go of 25.889 kg where the healthy ones hold 28.5765 kg | `tooth_jump_factor_left_at_full` (0.6), `tooth_mesh_stiffness_left_at_full` (0.5) | `belt_tooth_jump` |
+| `motor` | `commutation_error` | adds to `motor.ripple_fraction`: a torque-level ripple at the motor's `ripple_order` (a servo has one current, not phases; the stepper's and the induction motor's phases are `phase_open`) | `commutation_ripple_added` (0.15 added) | `torque_ripple` |
+| `motor` | `cogging_up` | `motor.cogging_nm` (damaged magnets, an eccentric rotor) | `cogging_up_at_full` (3) | `torque_ripple` |
+| `cylinder` | `seal_leak` | adds to `cylinder_?.seal_leak_c_dm3_s_bar` (a new key, 0 for a tight seal): air passes from the chamber of higher pressure to the other, ṁ = ρ0 C Δp | `seal_leak_added` (0.02 l/(s bar)) | – |
+| `worm` | `self_locking_lost` | `worm.friction_coefficient` times the law (a worm that back-drives) | `worm_friction_left_at_full` (0.2) | – |
 | `structure` | `loosening` | the base's, frame's, gantry's, arm's and tool flex's stiffness | `structure_stiffness_left_at_full` (0.7) | `base_compliance`, `frame_compliance`, `tool_flex`, `link_bending`, `arm_bending`, `joint_elasticity` |
 | `cable_chain` | `stiffening` | `cable_chain.drag_n` | `cable_chain_drag_at_full` (3) | `cable_chain` |
 | `cooling` | `fouling` | not a config value: every part that warms (`effects.part_heating`) gets its thermal resistance, and its time constant with it (the heat capacity stays), `1 + severity × (law - 1)` times as large | `cooling_resistance_at_full` (1.5) | `part_heating` |
 
-**The maintenance slider**: `maintenance.level` (0 well kept, 1 neglected), `maintenance.start_s` and `maintenance.ramp_s` (as a fault's) put every kind of wear above that has values and its effect on in the machine at that one severity, each through its own law. It is a list of faults like any other, in the fault report. Instead of `level`, `maintenance.hours` gives the age of the machine: the level is `(hours / life)^shape` (at most 1), with the life `service_life_h` (shipped 20 000 h, the order of a bearing's or belt drive's L10 life at rated load) and the shape `wear_exponent` (1, linear; above 1 the machine stays good and then wears out fast), both [estimate]s that `maintenance.life_hours` and `maintenance.wear_exponent` replace for one config. `hours` together with `level` is refused. The cooling's fouling is part of the slider where `effects.part_heating` is on. No maker publishes the wear of a whole machine, so the laws are an assumption to replace with a measured service life.
+**Failures with no half** (the same rule table, `discrete = true`): the whole change from severity 0.5 up, none below, so a ramp passes the middle and the part is gone. A part that stays in the model with a stiffness of 1e-4 (the model needs a positive one) is parted; a friction of 1000 times is seized (no drive here can turn against it). They are not in the slider and each acts on every value of its machine that its keys find (a machine with two belts has both parted; `guide.x` or `joint.1` pick one by name where the config has a value per axis).
+
+| Part | Kind | Values | Law |
+| --- | --- | --- | --- |
+| `belt` | `cut` | the belt's stiffness and damping to 1e-4, its pretension to 1e-6, the belt's energy is the row `fault` | `belt_cut_stiffness_left`, `belt_cut_pretension_left` |
+| `band` | `cut` | the wrist and elbow bands, the same | `band_cut_stiffness_left`, `band_cut_pretension_left` |
+| `rope` | `parted` | the crane's rope stiffness and damping to 1e-4 | `rope_cut_stiffness_left` |
+| `cable` | `snap` | the cable robot's cables, all together (one cable by itself needs a per-cable stiffness the models do not have) | `rope_cut_stiffness_left` |
+| `web` | `break` | the web's modulus to 1e-4 | `web_break_modulus_left` |
+| `guide`, `gearbox`, `joint`, `idler`, `dancer` | `seized` or `stuck` | the Coulomb (and stiction, breakaway) friction of the guide, of the motor's bearing (the gearbox's input), of the joint, of the idler, of the dancer, times `seized_friction_at_full` (1000) | `seized_friction_at_full` |
+| `screw` | `seized` | the nut's friction coefficient times 30 | `screw_seized_friction_at_full` |
+| `belt` | `tooth_shear` | several teeth stripped: the pull at which the belt jumps to 0.15 of its value and the teeth in mesh to 0.5 (the upright single axis's threshold falls from 28.5765 kg to 9.786 kg); not in the slider | `tooth_shear_jump_factor_left`, `tooth_shear_teeth_in_mesh_left` |
+| `coupling` | `shear` | the gearbox's and the shaft's torsional stiffness and damping to 1e-3 | `coupling_shear_stiffness_left` |
+
+**The maintenance slider**: `maintenance.level` (0 well kept, 1 neglected), `maintenance.start_s` and `maintenance.ramp_s` (as a fault's) put every kind of wear above that has values and its effect on in the machine at that one severity, each through its own law. It is a list of faults like any other, in the fault report. Instead of `level`, `maintenance.hours` gives the age of the machine: the level is `(hours / life)^shape` (at most 1), with the life `service_life_h` (shipped 20 000 h: ball screw makers' design lives are 10 000 h for industrial machinery to 20 000 h for machine tools at L10, [MISUMI's selection](https://th.c.misumi-ec.com/book/THA_EconomySeries_e-catalog2025/files/basic-html/page1678.html), [THK](https://www.thk.com/eu/en/products/ball_screw/selection/0010/); none is published for belts or gearboxes, and the real life falls with the cube of the load) and the shape `wear_exponent` (1, linear; above 1 the machine stays good and then wears out fast), both [estimate]s that `maintenance.life_hours` and `maintenance.wear_exponent` replace for one config. `hours` together with `level` is refused. The cooling's fouling is part of the slider where `effects.part_heating` is on. No maker publishes the wear of a whole machine, so the laws are an assumption to replace with a measured service life.
 
 **The supply the drives share** (every machine):
 

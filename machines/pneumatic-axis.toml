@@ -207,6 +207,9 @@ ambient_temperature_k = 293.15
 # [estimate] heat transfer from each chamber's air to its wall, alpha A: about 30 W/(m2 K) over the 0.01 m2 of a
 # 32 mm cylinder of 100 mm stroke. 0: adiabatic. [bounds] 0.1 ... 1.0 W/K
 heat_transfer_w_k = 0.3
+# The leak past the piston seal between the chambers, as a laminar conductance at ANR density: 0 for a tight seal, which a new
+# one is (a worn one is the fault `cylinder`/`seal_leak`, `fault_law.seal_leak_added`).
+seal_leak_c_dm3_s_bar = 0.0
 # The directional valve: "5/2", or "5/3" with a closed centre (the cycle's "centre" stops the cylinder where it is).
 # A Festo VUVG-L10 5/2 double solenoid, M5: [catalogue] changeover time 7 ms (catalogue "Solenoid valves VUVG",
 # 2010/02, p. 14). Festo prints no ISO 6358 values for it; [estimate] C from its standard nominal flow, 220 l/min

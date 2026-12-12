@@ -83,6 +83,7 @@ supply_pressure_bar = 6.0
 ambient_pressure_pa = 101325.0
 ambient_temperature_k = 293.15
 heat_transfer_w_k = 0.05
+seal_leak_c_dm3_s_bar = 0.0
 valve = "5/2"
 valve_c_dm3_s_bar = 1.0
 valve_b = 0.3
@@ -285,6 +286,9 @@ pub struct Cylinder {
     pub ambient: f64,
     pub temperature: f64,
     pub heat_transfer: f64,
+    /// The piston seal's leak from the chamber of higher pressure to the other, kg/(s Pa): a laminar path, `seal_leak_c_dm3_s_bar`
+    /// as a conductance at ANR density. 0 for a tight seal.
+    leak: f64,
     pub closed_centre: bool,
     pub switch_time: f64,
     /// Into a chamber: valve and tube. Out of chamber 1 and 2: valve, tube and that chamber's throttle; and within
@@ -411,6 +415,7 @@ impl Cylinder {
             ambient,
             temperature,
             heat_transfer: nonneg("heat_transfer_w_k")?,
+            leak: nonneg("seal_leak_c_dm3_s_bar")? * DM3_S_BAR * RHO0,
             closed_centre,
             switch_time: nonneg("valve_switch_time_s")?,
             inflow: Flow::series(&[valve, tube]),
@@ -475,6 +480,7 @@ impl Cylinder {
             ),
             ("end stop", (self.stops.stiffness / m).sqrt().max(self.stops.damping / m)),
             ("heat transfer", self.heat_transfer * (KAPPA - 1.0) * self.temperature / (self.ambient * small)),
+            ("seal leak", KAPPA * R * self.temperature * self.leak / small),
         ];
         if let Some(s) = self.seal {
             let level = (s.coulomb + s.per_pa * (self.supply - self.ambient)) * s.stiction_ratio;
@@ -557,10 +563,13 @@ impl Cylinder {
         let stop = self.stops.force(x, v, self.stroke);
         out[X] = v;
         out[V] = (self.pressure_force(p) - seal + stop) / self.moved();
-        out[M1] = f.into[0];
-        out[U1] = enthalpy[0] + heat[0] - p[0] * dv[0];
-        out[M2] = f.into[1];
-        out[U2] = enthalpy[1] + heat[1] - p[1] * dv[1];
+        // Past the piston seal: air from the chamber of higher pressure to the other, at the temperature it leaves with.
+        let past = self.leak * (p[0] - p[1]);
+        let carried = CP * past * if past > 0.0 { t[0] } else { t[1] };
+        out[M1] = f.into[0] - past;
+        out[U1] = enthalpy[0] - carried + heat[0] - p[0] * dv[0];
+        out[M2] = f.into[1] + past;
+        out[U2] = enthalpy[1] + carried + heat[1] - p[1] * dv[1];
         out[AIR] = f.supply;
         out[H_IN] = f.supply_enthalpy;
         out[H_OUT] = f.exhaust_enthalpy;
@@ -1140,6 +1149,48 @@ mod tests {
 
     fn near(a: f64, b: f64, tol: f64, what: &str) {
         assert!((a - b).abs() <= tol * b.abs(), "{what}: {a} against {b} (tolerance {tol})");
+    }
+
+    /// A leak past the piston seal, by hand: with chamber 1 at the supply (7.01325 bar) and chamber 2 at the atmosphere (1.01325
+    /// bar), both at 293.15 K, a closed valve and a piston at rest, C = 0.1 dm3/(s bar) = 1e-9 m3/(s Pa) passes
+    /// m = C rho0 (p1 - p2) = 1e-9 * 1.185 * 6e5 = 7.11e-4 kg/s from 1 to 2 and carries c_p T m = 1004.7 * 293.15 * m = 209.4 W
+    /// of enthalpy with it. Without the leak nothing moves; with it the chambers' mass and energy change by equal and opposite
+    /// amounts (no heat, no work, no flow in).
+    #[test]
+    fn a_leak_passes_air_between_the_chambers_by_the_hand_calculated_rate_and_loses_no_energy() {
+        let rates = |leak: f64| {
+            let c = cylinder(&[&format!("c.seal_leak_c_dm3_s_bar = {leak}"), "c.heat_transfer_w_k = 0.0"], 1e-5);
+            let s = rest(&c, 1.0);
+            let mut out = vec![0.0; STATES];
+            c.derivatives_with(&s, 0.0, &mut out);
+            out
+        };
+        let none = rates(0.0);
+        assert!(none[M1] == 0.0 && none[M2] == 0.0 && none[U1] == 0.0 && none[U2] == 0.0, "{none:?}");
+        let out = rates(0.1);
+        let m = 1.0e-9 * RHO0 * 6.0e5;
+        near(-out[M1], m, 1e-9, "mass out of chamber 1");
+        near(out[M2], m, 1e-9, "mass into chamber 2");
+        near(-out[U1], CP * T0 * m, 1e-9, "enthalpy out of chamber 1");
+        assert!((out[U1] + out[U2]).abs() < 1e-9 * out[U2].abs() && (out[M1] + out[M2]).abs() < 1e-12 * out[M2].abs());
+    }
+
+    /// The same leak left to itself in closed chambers (no heat transfer, a piston of 1e12 kg that stays where it is: no work): the pressures meet, and the air
+    /// and the energy in the two chambers together are what they were.
+    #[test]
+    fn a_leak_equalises_the_chambers_and_keeps_their_air_and_energy() {
+        let c =
+            cylinder(&["c.seal_leak_c_dm3_s_bar = 2.0", "c.heat_transfer_w_k = 0.0", "c.moved_mass_kg = 1e12"], 1e-4);
+        let mut s = rest(&c, 1.0);
+        let (mass, energy, gap) = (s[M1] + s[M2], s[U1] + s[U2], c.gas(&s)[0][0] - c.gas(&s)[0][1]);
+        let mut rk = Rk4::new(STATES);
+        for _ in 0..300_000 {
+            rk.step(|y, dy| c.derivatives_with(y, 0.0, dy), &mut s, 1e-4);
+        }
+        let p = c.gas(&s)[0];
+        assert!((p[0] - p[1]).abs() < 1e-3 * gap, "{p:?}");
+        near(s[M1] + s[M2], mass, 1e-10, "air");
+        near(s[U1] + s[U2], energy, 1e-6, "energy");
     }
 
     /// The theoretical force p A at 6 bar gauge: extending 6e5 Pa * pi 0.016^2 = 482.5 N, retracting 6e5 Pa *

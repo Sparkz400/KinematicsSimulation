@@ -101,10 +101,6 @@ pub struct SingleAxis {
     /// Unstretched belt per section at x = 0 with the pulley at angle 0.
     mat0: [f64; 2],
     friction: Lugre,
-    /// The guide as it was built, which a fault scales (`set_fault`), and the factor now (`wear`) and at severity 1.
-    friction_healthy: Lugre,
-    wear: f64,
-    wear_at_full: f64,
     shaft: ShaftFriction,
     ripple: Ripple,
     mesh: ToothMesh,
@@ -182,9 +178,6 @@ impl SingleAxis {
             belt,
             mat0: [0.0; 2],
             friction: Lugre::from_config(cfg, "friction_x")?,
-            friction_healthy: Lugre::from_config(cfg, "friction_x")?,
-            wear: 1.0,
-            wear_at_full: sim_components::inject::law(cfg, "guide_friction_at_full")?,
             shaft: ShaftFriction::from_config(cfg)?,
             ripple: Ripple::from_config(cfg)?,
             mesh: ToothMesh::from_config(cfg)?,
@@ -771,24 +764,7 @@ impl Machine for SingleAxis {
             self.gearbox.efficiency = law.gearbox_efficiency(rise);
             self.shaft.set_oil(law.viscosity_factor(rise));
         }
-        self.friction.viscous = viscous * self.wear * law.viscosity_factor(guide);
-    }
-
-    fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
-        vec![sim_core::FaultPart { id: "guide".into(), kinds: vec!["friction"], needs: None }]
-    }
-
-    /// The guide's friction (Coulomb, stiction and viscous) times 1 + severity (at_full - 1), from the guide as built.
-    fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
-        if (part, kind) != ("guide", "friction") {
-            return false;
-        }
-        self.wear = 1.0 + severity * (self.wear_at_full - 1.0);
-        let healthy = &self.friction_healthy;
-        self.friction.coulomb = healthy.coulomb * self.wear;
-        self.friction.stiction = healthy.stiction * self.wear;
-        self.friction.viscous = healthy.viscous * self.wear;
-        true
+        self.friction.viscous = viscous * law.viscosity_factor(guide);
     }
 
     fn signal_infos(&self) -> Vec<SignalInfo> {

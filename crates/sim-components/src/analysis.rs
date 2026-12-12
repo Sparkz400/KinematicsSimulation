@@ -1552,7 +1552,7 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
-pub const RATINGS_BEYOND_DEFAULT: [&str; 132] = [
+pub const RATINGS_BEYOND_DEFAULT: [&str; 156] = [
     // A guide's moment ratings (Mx, My, Mz), which its equivalent load takes where a machine gives the moments.
     "ratings.guide_moment_x_nm",
     "ratings.guide_moment_y_nm",
@@ -1668,6 +1668,30 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 132] = [
     // The laws of the fault kinds, which a config may set in place of the shipped ones (`inject::law`).
     "fault_law",
     "fault_law.guide_friction_at_full",
+    "fault_law.seal_leak_added",
+    "fault_law.tooth_jump_factor_left_at_full",
+    "fault_law.tooth_mesh_stiffness_left_at_full",
+    "fault_law.tooth_shear_jump_factor_left",
+    "fault_law.tooth_shear_teeth_in_mesh_left",
+    "fault_law.commutation_ripple_added",
+    "fault_law.cogging_up_at_full",
+    "fault_law.rope_cut_stiffness_left",
+    "fault_law.web_break_modulus_left",
+    "fault_law.belt_stiffness_up_at_full",
+    "fault_law.belt_damping_left_at_full",
+    "fault_law.belt_pretension_up_at_full",
+    "fault_law.gearbox_backlash_onset_rad",
+    "fault_law.rack_backlash_onset_m",
+    "fault_law.locking_play_onset_rad",
+    "fault_law.spring_left_at_full",
+    "fault_law.belt_cut_stiffness_left",
+    "fault_law.belt_cut_pretension_left",
+    "fault_law.seized_friction_at_full",
+    "fault_law.screw_seized_friction_at_full",
+    "fault_law.coupling_shear_stiffness_left",
+    "fault_law.band_cut_stiffness_left",
+    "fault_law.band_cut_pretension_left",
+    "fault_law.worm_friction_left_at_full",
     "fault_law.magnet_loss_at_full",
     "fault_law.current_limit_at_full",
     "fault_law.encoder_offset_at_full_rad",
