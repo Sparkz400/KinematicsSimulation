@@ -1976,6 +1976,17 @@ fn a_fault_added_in_the_parameter_panel_reaches_the_config_and_undo_brings_it_ba
     });
     d.state_mut().model.undo();
     d.wait("the fault gone", |d| d.state().model.fault_list().is_empty());
+    // What the panel does not show goes with its entry: with the first of two removed, the second keeps its own (no) pattern.
+    d.state_mut().model.add_fault(&part, kinds[0]);
+    d.state_mut().model.add_fault(&part, kinds[0]);
+    let mut two = d.state_mut().model.fault_list();
+    two[0].rest.insert("pattern".into(), toml::Value::String("intermittent".into()));
+    two[0].rest.insert("period_s".into(), toml::Value::Float(0.5));
+    two[0].rest.insert("duty".into(), toml::Value::Float(0.5));
+    d.state_mut().model.set_faults(&two);
+    d.state_mut().model.remove_fault(0);
+    d.wait("one left", |d| d.state().model.fault_list().len() == 1);
+    assert!(d.state().model.fault_list()[0].rest.is_empty(), "{:?}", d.state().model.fault_list());
 }
 
 /// With the path switch on, a click in the view adds one target to the cycle, at the pose the click looked at; a drag

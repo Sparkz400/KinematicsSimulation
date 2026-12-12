@@ -1907,6 +1907,7 @@ impl Controller {
             "phase_open" => self.fault_jump += drive.set_phase_open(&self.motor_params[k], severity >= 0.5),
             "encoder_noise" => drive.faults.noise = severity * full,
             "encoder_eccentricity" => drive.faults.eccentricity = severity * full,
+            "eccentric_load" => drive.faults.eccentric_load = severity * full,
             _ => return false,
         }
         true

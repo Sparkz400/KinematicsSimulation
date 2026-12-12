@@ -44,6 +44,7 @@ param-cogging_nm = Rastmoment [N m]
 param-cogging_order = Rastperioden pro Umdrehung
 param-efficiency = Wirkungsgrad
 param-backlash_rad = Spiel am Abtrieb [rad]
+param-tooth_skip_rad = Sprung des Eingangs bei einem Zahnsprung im Getriebe [rad]
 param-inertia_at_input_kgm2 = Getriebeträgheit am Antrieb [kg m²]
 param-stiffness_nm_rad = Torsionssteifigkeit [N m/rad]
 param-damping_nm_s_rad = Torsionsdämpfung [N m s/rad]

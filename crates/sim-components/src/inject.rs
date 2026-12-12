@@ -111,7 +111,12 @@ pub fn drive_parts(machine: &dyn Machine) -> Vec<FaultPart> {
     let mut parts: Vec<FaultPart> = machine
         .motors()
         .iter()
-        .map(|m| FaultPart { id: format!("motor.{}", m.id), kinds: names(&DRIVE_KINDS), needs: None })
+        .enumerate()
+        .map(|(k, m)| {
+            let mut kinds: Vec<&'static str> = names(&DRIVE_KINDS);
+            kinds.retain(|kind| !(*kind == "eccentric_load" && machine.motor_linear(k)));
+            FaultPart { id: format!("motor.{}", m.id), kinds, needs: None }
+        })
         .collect();
     parts.push(FaultPart { id: "supply".into(), kinds: names(&SUPPLY_KINDS), needs: None });
     parts.push(FaultPart { id: "dc_link".into(), kinds: names(&LINK_KINDS), needs: Some("dc_link") });
@@ -136,7 +141,7 @@ pub fn faults_assignment(cfg: &Config) -> String {
 }
 
 /// The kinds a drive takes and the law each reads (`faults.toml`), if it has one.
-const DRIVE_KINDS: [(&str, Option<&str>); 8] = [
+const DRIVE_KINDS: [(&str, Option<&str>); 9] = [
     ("magnet_loss", Some("magnet_loss_at_full")),
     ("current_limit", Some("current_limit_at_full")),
     ("encoder_offset", Some("encoder_offset_at_full_rad")),
@@ -145,6 +150,8 @@ const DRIVE_KINDS: [(&str, Option<&str>); 8] = [
     ("encoder_freeze", None),
     ("encoder_noise", Some("encoder_noise_at_full_rad")),
     ("encoder_eccentricity", Some("encoder_eccentricity_at_full_rad")),
+    // A torque once per revolution of the motor shaft on the load (`Sim::disturbance`); a rotary motor's only.
+    ("eccentric_load", Some("eccentric_load_at_full")),
     // A phase of a stepper's winding (what steps it then misses is what torque it has left, `Stepper::control`) or of an
     // induction motor's (single-phasing, `Induction::reframe`).
     ("phase_open", None),

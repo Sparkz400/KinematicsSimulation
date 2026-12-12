@@ -866,6 +866,8 @@ pub struct FaultEntry {
     pub severity: f64,
     pub start_s: f64,
     pub ramp_s: f64,
+    /// What the panel does not show (the pattern), kept with the entry as it is written back.
+    pub rest: toml::Table,
 }
 
 /// The least size of an obstacle's edge, m (the config refuses 0), and the edge of a new one.
@@ -1516,6 +1518,16 @@ impl Model {
                 severity: number(f, "severity"),
                 start_s: number(f, "start_s"),
                 ramp_s: number(f, "ramp_s"),
+                rest: f
+                    .as_table()
+                    .map(|t| {
+                        let shown = ["part", "kind", "severity", "start_s", "ramp_s"];
+                        t.iter()
+                            .filter(|(k, _)| !shown.contains(&k.as_str()))
+                            .map(|(k, v)| (k.clone(), v.clone()))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
             })
             .collect()
     }
@@ -1540,7 +1552,14 @@ impl Model {
     /// A new fault of `part` and `kind` at severity 1, from the start, a step of its own.
     pub fn add_fault(&mut self, part: &str, kind: &str) {
         let mut list = self.fault_list();
-        list.push(FaultEntry { part: part.into(), kind: kind.into(), severity: 1.0, start_s: 0.0, ramp_s: 0.0 });
+        list.push(FaultEntry {
+            part: part.into(),
+            kind: kind.into(),
+            severity: 1.0,
+            start_s: 0.0,
+            ramp_s: 0.0,
+            rest: Default::default(),
+        });
         self.write_faults(&list, false);
     }
 
@@ -1554,9 +1573,8 @@ impl Model {
     }
 
     fn write_faults(&mut self, list: &[FaultEntry], merge: bool) {
-        let old = self.config.array("fault").map(|a| a.to_vec()).unwrap_or_default();
-        let entries = list.iter().enumerate().map(|(i, f)| {
-            let mut table = old.get(i).and_then(|v| v.as_table().cloned()).unwrap_or_default();
+        let entries = list.iter().map(|f| {
+            let mut table = f.rest.clone();
             table.insert("part".into(), Value::String(f.part.clone()));
             table.insert("kind".into(), Value::String(f.kind.clone()));
             table.insert("severity".into(), Value::Float(f.severity));
