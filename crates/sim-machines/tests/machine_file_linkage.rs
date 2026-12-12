@@ -553,6 +553,41 @@ fn the_scissor_lift_holds_its_platform_with_the_hand_calculated_force_at_two_hei
     assert!((3.179_797 / 1.020_204f64 - 3.116_825).abs() < 1e-5);
 }
 
+/// The scissor lift with its brake and every loss off, let go at 0.65 m with no torque, falls onto its end stop at
+/// 0.6 m and comes to rest on the stop's spring (it fell on without end before: 0.6 m below the lowest height).
+/// By hand, rigid: the weight W = (60 + 200 + 20) 9.80665 = 2745.862 N on the stop spring k = 1e6 N/m
+/// (`lift.stop_stiffness_n_m`, at the platform): the spring is pressed W / k = 2.745862 mm, so the platform rests at
+/// 0.6 - 0.002745862 = 0.597254 m. (On the screw's angle the spring is k h'(0)^2 and the weight -g m_g h'; their
+/// balance gives the same compression, to the 0.5 % by which h' changes over the 0.27 rad the screw turns.)
+#[test]
+fn the_scissor_lift_let_fall_comes_to_rest_on_its_end_stop() {
+    use sim_core::{Rk4, advance_refined, testkit::DT};
+    let mut cfg = scissor_file().config();
+    for off in [
+        "joint_elasticity",
+        "gearbox_efficiency",
+        "torque_ripple",
+        "motor_friction",
+        "holding_brake",
+        "gearbox_backlash",
+    ] {
+        cfg.set_text(&format!("effects.{off} = false")).unwrap();
+    }
+    let machine = (scissor_file().build)(&cfg).unwrap();
+    let (mut state, mut hold) = (Vec::new(), [0.0]);
+    machine.equilibrium(&[0.65], &mut state, &mut hold);
+    let mut rk = Rk4::new(state.len());
+    let (mut lowest, mut pos, mut vel) = (f64::MAX, [0.0], [0.0]);
+    for _ in 0..(3.0 / DT) as usize {
+        advance_refined(machine.as_ref(), &mut rk, &mut state, &[0.0], DT, 4);
+        machine.tool_state(&state, &mut pos, &mut vel);
+        lowest = lowest.min(pos[0]);
+    }
+    let by_hand = 0.6 - 280.0 * 9.80665 / cfg.f64("lift.stop_stiffness_n_m").unwrap();
+    assert!((pos[0] - by_hand).abs() < 5e-5, "rests at {} m, by hand {by_hand} m", pos[0]);
+    assert!(lowest > 0.6 - 0.03, "the fall went down to {lowest} m");
+}
+
 /// The gearbox's output torque on the scissor lift carries the screw's loss: rigid, at h = 0.6 m moving at +-0.05 m/s,
 /// the motor's 1.60763 N m lifting and 1.20009 N m lowering pass the gearbox (ratio 20, 0.96) and the screw (0.9) as
 /// 27.780 N m after both (1.60763 * 20 * 0.96 * 0.9 and 1.20009 * 20 / (0.96 * 0.9)); the gearbox's own shaft

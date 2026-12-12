@@ -4880,3 +4880,22 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
   `.ok()?` is never reached with an error; left as is.
 - S7 fixed: `golden_minimum` evaluates once a step (38 evaluations for 72). `the_golden_section_search_evaluates_once_a_step`.
 
+## Audit round 2 (12 December 2026), Group F: sim-app, scissor lift, charts
+
+- 5, a settings file the app cannot read: fixed, `an_unreadable_settings_file_is_left_alone_and_a_missing_config_file_stays_remembered`
+  (the file is kept as it is and the note says so; a remembered config file that is only missing stays in the settings).
+- 6, the scissor lift's end stop: fixed, `the_scissor_lift_let_fall_comes_to_rest_on_its_end_stop` (rests W / k = 2.746 mm
+  below 0.6 m by hand); `lift.stop_stiffness_n_m` and `stop_damping_n_s_m` are [estimate] with [bounds], on the screw's angle by
+  h'(0)^2; the stops test now meets one on the scissor lift too. Left: both ends use the lowest height's h', so the upper
+  stop is stiffer in height than the lower by (h'(0) / h'(top))^2; `Stages::height`'s division as the arms fold flat is
+  not reachable any more with the stop on, and untouched with it off.
+- 13, the FFTs every frame: fixed, `a_runs_spectrum_is_made_once_per_run` (cache by a hash of the samples in egui's memory), and
+  the twiddle factors once per level (`the_fft_is_the_discrete_fourier_transform`, bit-identical by construction, it passes
+  before the change too).
+- 20, typing in the config-file field: fixed, `typing_a_config_file_name_leaves_the_mesh_source_alone`.
+- S24, `path_colours` cache key: not confirmed. After Clear, the run list and a new run of the same size
+  (`a_cleared_and_rerun_path_is_coloured_anew`, tried, not kept) the old key did not collide; code unchanged.
+- S25, `speed_scale`: deleted. S26, the lean stiffness: one `stiffness` in geometry.rs. S27, `friction_of` uses
+  `Model::latest`, one `belt_ids` for the three collections: no new tests, existing ones pass.
+- S29, `mode_shape` per 8 ms tick: not confirmed. Measured over all registered machines at their default configs: at most
+  0.0127 ms (t-gantry), below the 0.1 ms bar; code unchanged.
