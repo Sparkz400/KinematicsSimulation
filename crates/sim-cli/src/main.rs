@@ -2588,24 +2588,11 @@ fn workspace(args: &Args) -> Result<(), Failure> {
 /// or the key of the refusal (`error-fault-needs-effect` with the switch, `error-fault-needs-value` with the keys), tab-separated.
 fn faults(args: &Args) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
-    let sim = Sim::new(entry, &cfg)?;
-    let mut parts = sim.machine.fault_parts();
-    parts.extend(sim_components::inject::drive_parts(sim.machine.as_ref()));
     let mut out = output(args, "--out")?;
     writeln!(out, "part\tkind\tresult").map_err(io)?;
-    for part in &parts {
-        for kind in &part.kinds {
-            let mut with = cfg.clone();
-            let text = format!(r#"fault = [{{ part = "{}", kind = "{kind}", severity = 1.0 }}]"#, part.id);
-            let result = match sim_components::set_config_text(entry, &mut with, &text)
-                .and_then(|()| Sim::new(entry, &with).map(drop))
-            {
-                Ok(()) => "ok".to_string(),
-                Err(sim_core::ConfigError::Part(key, detail)) => format!("{key}: {detail}"),
-                Err(e) => e.key().to_string(),
-            };
-            writeln!(out, "{}\t{kind}\t{result}", part.id).map_err(io)?;
-        }
+    for row in sim_components::inject::fault_table(entry, &cfg)? {
+        let result = row.refused.map_or("ok".to_string(), |(key, detail)| format!("{key}: {detail}"));
+        writeln!(out, "{}\t{}\t{result}", row.part, row.kind).map_err(io)?;
     }
     out.flush().map_err(io)
 }

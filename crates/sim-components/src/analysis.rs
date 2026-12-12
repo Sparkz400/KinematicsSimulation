@@ -1552,7 +1552,7 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
-pub const RATINGS_BEYOND_DEFAULT: [&str; 156] = [
+pub const RATINGS_BEYOND_DEFAULT: [&str; 157] = [
     // A guide's moment ratings (Mx, My, Mz), which its equivalent load takes where a machine gives the moments.
     "ratings.guide_moment_x_nm",
     "ratings.guide_moment_y_nm",
@@ -1669,6 +1669,7 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 156] = [
     "fault_law",
     "fault_law.guide_friction_at_full",
     "fault_law.seal_leak_added",
+    "fault_law.brake_torque_left_at_full",
     "fault_law.tooth_jump_factor_left_at_full",
     "fault_law.tooth_mesh_stiffness_left_at_full",
     "fault_law.tooth_shear_jump_factor_left",

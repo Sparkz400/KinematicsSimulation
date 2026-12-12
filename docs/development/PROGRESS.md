@@ -4725,6 +4725,18 @@ Built on top of Phase 2, uncommitted on `worktree-faults-phase0`, all tests gree
 
 Not done, and why: per-cable snap, bent screw and lead error, once-per-revolution disturbances, slip and play elements (Phase 4: new model elements); degraded models of a broken rod or arm (Phase 5); Python/MCP exposure (no pytest or maturin on this machine to run the tests, and sim-py was only `cargo check`ed), the OPC UA/FMU inputs and the app panel (Phase 6); the German chapter and validation page (Phase 7); the T-gantry tear budget gap (0.9 %, cause not found).
 
+## Fault injection, interfaces and brake wear (12 December 2026)
+
+On top of the leftovers round (committed as `ea707442`), uncommitted:
+
+- **`Sim::inject(entry, cfg, "PART:KIND[:SEVERITY]")`** adds a fault to a running simulation: it begins at the time it is injected, goes through `reconfigure`, and a refused one changes nothing (the config too). **`inject::fault_table`** is the table `sim-cli faults` prints. Test `a_fault_injected_into_a_running_simulation_begins_now_and_a_refused_one_changes_nothing`.
+- **Python and MCP:** `faults(config)`, `fault_run(config, ...)`, `Sim.fault_report()`, `Sim.inject_fault(part, kind, severity)`; MCP tools `list_faults`, `inject_fault`, `clear_faults`, `run_with_faults`. Built with maturin, tested with pytest in a venv (this machine had neither before): 17 MCP tests passed, the two fault tests of `test_kinematics_sim.py` pass.
+- **OPC UA `command.fault`** (String, write) and **FMU `command.fault`** (String input, last variable, so the other value references stay): `PART:KIND[:SEVERITY]`. A refusal is in `status.refused` (OPC UA) or a warning (FMU). Tests `a_fault_written_by_the_plc_is_injected_and_a_refused_one_is_shown` and `a_fault_text_input_injects_the_fault_as_a_plain_simulation_does` (bit for bit against a plain `Sim::inject` at the same step). An FMU state does not carry injected faults (the snapshot is the simulation's state, not its config): documented in `fmi.md`.
+- **`motor/brake_wear`**: `motor.brake_torque_nm` times `brake_torque_left_at_full` (0.4). Test `a_worn_brake_holds_by_the_torque_the_law_leaves_it`.
+- **Docs:** user guide chapter "Inject faults and wear" (English and German), `validation.md` section "Hand calculations: fault injection" with the limits under "What is not validated".
+
+Still not done: per-cable snap (the cable robot has one `cable.ea_n`), a forced tooth jump (needs a state change), magnet loss per segment (mover track), vertical brake failure; Phase 4 elements (slip and play, once-per-revolution disturbances, strain-wave tooth skip); a degraded model of a broken delta rod or arm (Phase 5); the app's fault panel; the planner/plant difference of 2e-8 on the palletiser (investigated: plant and planning model agree in every signal, scale state, inverse and feedforward each step, and `controller_knows = true` gives a bit-identical run; the cause is not found); the T-gantry's 0.9 % budget gap; a service life for belts and gearboxes.
+
 ## Fault injection, Phase 2 completed and the open items (12 December 2026)
 
 The rule table of the first slice grew the kinds the plan listed as left: `mode = "add"` (a backlash that starts from 0: `gearbox` and

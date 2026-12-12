@@ -9,6 +9,11 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Added
 
+- Fault injection into a running simulation: `Sim::inject`, the Python `faults`, `fault_run`, `Sim.inject_fault` and
+  `Sim.fault_report`, the MCP tools `list_faults`, `inject_fault`, `clear_faults` and `run_with_faults`, the OPC UA
+  node `command.fault` and the FMU string input `command.fault` (`PART:KIND[:SEVERITY]`); `sim-cli faults MACHINE`
+  lists what a machine takes. New wear rules `belt/tooth_wear`, `belt/tooth_shear`, `motor/commutation_error`,
+  `motor/cogging_up`, `motor/brake_wear` and `cylinder/seal_leak` (a piston seal leak between a cylinder's chambers).
 - `optimise` finds a way round obstacles for a move the straight line of which does not keep `profile.min_clearance_m`
   (`sim-components::route`, RRT-connect, several candidates ranked by planned time, verified against the verdicts);
   the way is listed as `cycle.segment[n].via_m`. The app's Parameters tab has an Obstacles editor (add, remove, name,

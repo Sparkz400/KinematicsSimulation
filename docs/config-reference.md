@@ -1778,6 +1778,7 @@ Built so far. **Every machine's drives** take faults on the part `motor.<id>` (t
 | `indexer` | `play_growth` | adds to `indexer.locking_play_rad` | `locking_play_onset_rad` (0.002 rad added) | – |
 | `belt` | `tooth_wear` | the pull at which the teeth climb out (`belt.tooth_jump_factor`) and the teeth's stiffness in series with the belt (`belt.tooth_mesh_stiffness_n_m`); by hand on the upright single axis the worn teeth let go of 25.889 kg where the healthy ones hold 28.5765 kg | `tooth_jump_factor_left_at_full` (0.6), `tooth_mesh_stiffness_left_at_full` (0.5) | `belt_tooth_jump` |
 | `motor` | `commutation_error` | adds to `motor.ripple_fraction`: a torque-level ripple at the motor's `ripple_order` (a servo has one current, not phases; the stepper's and the induction motor's phases are `phase_open`) | `commutation_ripple_added` (0.15 added) | `torque_ripple` |
+| `motor` | `brake_wear` | `motor.brake_torque_nm` times the law (a worn or oiled lining holds less: the disabled vertical axis slides) | `brake_torque_left_at_full` (0.4) | `holding_brake` |
 | `motor` | `cogging_up` | `motor.cogging_nm` (damaged magnets, an eccentric rotor) | `cogging_up_at_full` (3) | `torque_ripple` |
 | `cylinder` | `seal_leak` | adds to `cylinder_?.seal_leak_c_dm3_s_bar` (a new key, 0 for a tight seal): air passes from the chamber of higher pressure to the other, ṁ = ρ0 C Δp | `seal_leak_added` (0.02 l/(s bar)) | – |
 | `worm` | `self_locking_lost` | `worm.friction_coefficient` times the law (a worm that back-drives) | `worm_friction_left_at_full` (0.2) | – |

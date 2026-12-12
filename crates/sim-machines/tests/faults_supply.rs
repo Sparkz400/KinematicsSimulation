@@ -149,6 +149,31 @@ fn a_brake_stuck_open_lets_the_disabled_axis_fall() {
     assert!(fell > 0.030 && fell < 0.050, "fell {fell} m");
 }
 
+/// A worn brake lining (`motor`/`brake_wear`, here with the law set to 0.05 of the torque at severity 1: the shipped 0.4 still holds this axis) is the brake with 0.05 of its torque: the slide
+/// is that of the config with `motor.brake_torque_nm` times 0.05, and the disabled vertical axis that the healthy
+/// brake holds within a millimetre now slides some 38 mm in 0.3 s (to 1e-3: the controller keeps the brake torque it was built with, the config's controller has the new one).
+#[test]
+fn a_worn_brake_holds_by_the_torque_the_law_leaves_it() {
+    let fall = |edits: &[&str], faults: &[&str]| {
+        let mut all = vec!["geometry.incline_deg = 90.0", "effects.holding_brake = true"];
+        all.extend_from_slice(edits);
+        let mut sim = sim(&all, faults);
+        sim.run(0.1, |_| {});
+        sim.command(Command::Disable).unwrap();
+        let before = position(&sim);
+        sim.run(0.3, |_| {});
+        (before - position(&sim), sim.state.clone())
+    };
+    let torque = machine_single_axis::lossless_config().f64("motor.brake_torque_nm").unwrap();
+    let (healthy, _) = fall(&[], &[]);
+    let by_hand_text = format!("motor.brake_torque_nm = {:?}", 0.05 * torque);
+    let (by_hand, _) = fall(&[by_hand_text.as_str()], &[]);
+    let worn = fault("motor", "brake_wear", 1.0, 0.0);
+    let (slid, _) = fall(&["fault_law.brake_torque_left_at_full = 0.05"], &[worn.as_str()]);
+    assert!(healthy < 1e-3, "{healthy} m");
+    assert!(slid > 0.03 && (slid / by_hand - 1.0).abs() < 1e-3, "{slid} m, by hand {by_hand} m");
+}
+
 /// A brake that stays shut with the drives on drags at every speed: the move's peak speed is where the profile has no
 /// acceleration, and there a healthy lossless drive gives no torque while this one gives what the brake holds, by hand the
 /// `motor.brake_torque_nm` of the config, 1 N m.

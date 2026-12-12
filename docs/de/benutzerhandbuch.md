@@ -23,6 +23,7 @@ Die Referenzdokumente, auf die dieses Handbuch verweist, gibt es nur auf Englisc
 - [Regler einstellen und Input Shaping nutzen](#regler-einstellen-und-input-shaping-nutzen)
 - [Eine Antriebsaufzeichnung nachfahren und Parameter anpassen](#eine-antriebsaufzeichnung-nachfahren-und-parameter-anpassen)
 - [Sehen, wohin Moment und Energie gehen](#sehen-wohin-moment-und-energie-gehen)
+- [Fehler und Verschleiß einspeisen](#fehler-und-verschleiß-einspeisen)
 - [Signale aufzeichnen, Antriebe sperren](#signale-aufzeichnen-antriebe-sperren)
 - [Eine SPS über OPC UA anbinden](#eine-sps-über-opc-ua-anbinden)
 - [Das Modell in Simulink / Modelica über FMI nutzen](#das-modell-in-simulink--modelica-über-fmi-nutzen)
@@ -2074,6 +2075,35 @@ motor.b.torque,N m,9.671330e-2,4.672720e-2
 
 Ohne `--signal` wird jedes Signal geschrieben. In der App wählt der Teil „Effekt ein und aus“ der Effekt-Ansichten den Effekt und eine Größe der Oszilloskope (Moment, Drehzahl, Schleppfehler, ...), lässt den Vergleich im Hintergrund mit der Konfiguration laufen, wie sie ist, und legt beide Läufe übereinander: ein durchgezogen, aus gestrichelt in derselben Farbe, eine Farbe je Achse oder Motor, mit einer Tabelle der Differenz. Ein Effekt, der den Zeitablauf des Zyklus ändert (Eckenverschleifen, Input Shaping), wird nur über die Zeit verglichen, die beide Durchläufe haben.
 
+## Fehler und Verschleiß einspeisen
+
+Ein Teil kann ausfallen, verschleißen oder driften, während die Simulation läuft: eine Führung, die ihre Schmierung verliert, ein Riemen, der reißt, ein Motor, der Magnetfluss verliert, ein Geber, der hängt, ein Netz, das einbricht, eine Nutzlast, die schwerer ist, als die Steuerung denkt. Die Steuerung erfährt es nicht (außer mit `fault_options.controller_knows`), der Lauf zeigt also, was die Maschine tut und was die Antriebsüberwachung daraus macht.
+
+```text
+$ sim-cli faults single-axis
+part	kind	result
+motor.m	magnet_loss	ok
+motor.m	current_limit	ok
+...
+cooling	fouling	error-fault-needs-effect: effects.part_heating
+```
+
+`faults MASCHINE` listet jedes Teil und jede Art, die die Maschine annimmt (mit `--set` oder `--config` des Laufs); `ok`, wo diese Konfiguration sie annimmt, sonst den Grund: ein Effekt, der eingeschaltet werden muss, ein Konfigurationswert, den die Maschine nicht hat, oder ein Ausfall, für den es kein Modell gibt (`error-fault-not-modelled`: eine gebrochene Delta-Stange oder ein gebrochener Arm; der Antriebsstrang wird stattdessen als abgeschert modelliert).
+
+```text
+$ sim-cli run single-axis --cycle --time 1.5 --set effects.drive_monitoring=true --fault guide:friction:1:0.5 --out trace.csv
+Fehler: eingeprägt (Teil Art, Schwere jetzt ab Start) guide friction, 1.00 from 0.5000 s
+Fehler: keine Antriebsüberwachung hat ausgelöst
+```
+
+`--fault TEIL:ART[:SCHWERE[:START_S]]` (Schwere 1 und Start 0, wo sie fehlen; mehrfach möglich) speist den Fehler ein. Der Bericht nennt je Fehler die Überwachung, die ihn fand, und wie lange nach dem Start, oder sagt, dass keine ausgelöst hat. Einen Fehler, den die Maschine nicht annehmen kann, bricht den Lauf mit dem Grund ab und ändert nichts. Die Schwere reicht von 0 (gesund) bis 1 (so schlimm, wie die Art geht); das Gesetz, das sie in eine Änderung des Teils übersetzt, steht in `faults.toml` und `wear.toml` und wird je Konfiguration durch `[fault_law.NAME]` ersetzt; die mitgelieferten Gesetze sind Schätzwerte, siehe [Was nicht validiert ist](validation.md#what-is-not-validated).
+
+**Verschleiß der ganzen Maschine.** `maintenance.level` (0 gut gewartet, 1 vernachlässigt) oder `maintenance.hours` (das Alter; 20 000 h sind eine Lebensdauer) setzt jede Verschleißart, für die die Maschine Werte hat, auf einmal auf diese Schwere. Eine vernachlässigte Maschine braucht für denselben Zyklus mehr Energie und liegt weiter von ihren Sollwerten.
+
+**In eine laufende Simulation.** Aus Python `sim.inject_fault(part, kind, severity)` (der Fehler beginnt jetzt; ein abgelehnter löst eine Ausnahme mit dem Grund aus und ändert nichts), `ks.faults(config)` liefert die Tabelle und `ks.fault_run(config, ...)` den Bericht; der MCP-Server hat `list_faults`, `inject_fault`, `clear_faults` und `run_with_faults`. Eine SPS schreibt `TEIL:ART[:SCHWERE]` auf den OPC-UA-Knoten `command.fault` (eine Ablehnung steht in `status.refused`); eine FMU hat den String-Eingang `command.fault`.
+
+Alle Schlüssel: [`[[fault]]`, `[fault_options]` und `[fault_law]`](../config-reference.md#fault-fault_options-and-fault_law); die Modelle und ihre Prüfungen: [Fault injection](../model-reference.md#fault-injection).
+
 ## Signale aufzeichnen, Antriebe sperren
 
 ```text
@@ -2155,6 +2185,7 @@ Das gibt `OPC-UA-Server erreichbar unter opc.tcp://127.0.0.1:4840/` und den Ordn
 | `command.enable` | Boolean | schreiben | `true` gibt die Antriebe wieder frei |
 | `command.stop_category` | Int32 | schreiben | 0, 1 oder 2 hält die Maschine in dieser Stoppkategorie an (siehe [Not-Halt](#wie-weit-fährt-sie-nach-einem-not-halt)); zeigt −1, bis es geschrieben wird |
 | `command.path` | String | schreiben | Eine Bahn im Text einer Bahndatei (siehe [Eine Bahn fahren](#eine-bahn-fahren-und-den-bahnfehler-ablesen)), ein Stück je Zeile. Zeigt, was geschrieben wurde |
+| `command.fault` | String | schreiben | Ein Fehler, der ab jetzt eingespeist wird, als `TEIL:ART` oder `TEIL:ART:SCHWERE` (Teile und Arten wie in `sim-cli faults`). Einen, den die Maschine nicht annehmen kann (ein Effekt aus, ein Wert fehlt, ein nicht modellierter Ausfall), zeigt `status.refused`, und nichts ändert sich |
 | `command.path_time_optimal` | Boolean | schreiben | `true` legt die Bahn so schnell aus, wie die Motoren erlauben (wie `--time-optimal`), `false` innerhalb der Achsgrenzen (Standard) |
 | `command.run_path` | Boolean | schreiben | `true` legt `command.path` von dort aus, wo die Maschine steht, und fährt sie |
 | `status.busy` | Boolean | lesen | Eine Bewegung, eine Bahn oder der Zyklus läuft („In Bewegung“) |
@@ -2211,13 +2242,14 @@ Ohne weitere Angabe nimmt `fmu` die neben `sim-cli` gebaute Binärdatei (`target
 | `command.target.<Achs-ID>`, `command.move` | Real, Boolean | input | `command.move` fährt beim Wechsel auf `true` zu den Zielen (Startwert: die Startpose) |
 | `command.path`, `command.path_file`, `command.trajectory_file`, `command.run_path` | String, String, String, Boolean | input | `command.run_path` plant beim Wechsel auf `true` die Bahn (Text einer Bahndatei oder die genannte Datei) ab der Stelle, an der die Maschine steht, und fährt sie; ist `command.trajectory_file` gesetzt, fährt es stattdessen diese Datei von Posen zu Zeitpunkten (gelesen wie von `sim-cli run --trajectory`) |
 | `command.stop_category` | String | input | Wie `command.enable` beim Wechsel auf `false` die Antriebe anhält: "0" (Startwert) nimmt das Moment sofort weg, "1" bremst an der Schnellhalterampe, "2" bremst und hält mit Moment (siehe [Not-Halt](#wie-weit-fährt-sie-nach-einem-not-halt)) |
+| `command.fault` | String | input | Ein Fehler, der ab dem nächsten Kommunikationspunkt eingespeist wird, `TEIL:ART[:SCHWERE]` wie in `sim-cli faults`; ein neuer Text ist ein neuer Fehler. Einen, den die Maschine nicht annehmen kann, meldet das Log als Warnung, und nichts ändert sich (siehe [fmi.md](fmi.md)) |
 | `command.mode.<Motor-ID>`, `command.torque.<Motor-ID>`, `command.velocity.<Motor-ID>` | String, Real, Real | input | Die Betriebsart des Antriebs, "position" (Startwert), "velocity" oder "torque", und sein Drehzahl- oder Momentensollwert vom eigenen Regler ([unten](#eigenen-regler-prüfen)) |
 | `time_optimal` | Boolean | parameter | `true` legt Bahnen so schnell aus, wie die Motoren erlauben (wie `--time-optimal`), `false` (Startwert) innerhalb der Achsgrenzwerte |
 | `machine` | String | parameter | Die Maschinenkennung |
 | `config_file` | String | parameter | Eine Konfigurationsdatei statt der in der FMU; leer (der Startwert) für die in der FMU |
 | `effects.<Name>` | Boolean | parameter | Jeder Effektschalter, Startwert wie in der Konfiguration; ein hier gesetzter Wert gilt vor dem der Konfigurationsdatei |
 
-Die Namen sind die Signalkennungen wie in den CSV-Spalten (Namenskonvention „flat“). Die Wertreferenz einer Variablen ist ihr Platz in der Liste, `time` als 0 gezählt (`command.stop_category` steht zuletzt, nach den Effekten, damit die übrigen ihre behalten).
+Die Namen sind die Signalkennungen wie in den CSV-Spalten (Namenskonvention „flat“). Die Wertreferenz einer Variablen ist ihr Platz in der Liste, `time` als 0 gezählt (`command.stop_category` und `command.fault` stehen zuletzt, nach den Effekten, damit die übrigen ihre behalten).
 
 Wie ein Schritt abläuft:
 

@@ -426,3 +426,31 @@ fn a_part_that_breaks_off_is_refused_as_not_modelled() {
     .unwrap();
     assert!(matches!(Sim::new(entry, &cfg), Err(ConfigError::Part(key, _)) if key == "error-fault-unknown-kind"));
 }
+
+/// A fault injected into the running simulation (`Sim::inject`, what the FMU, OPC UA and the app use) begins at the time it is
+/// injected, takes the severity it is given, is kept in the config for the next injection, and a refused one changes nothing.
+#[test]
+fn a_fault_injected_into_a_running_simulation_begins_now_and_a_refused_one_changes_nothing() {
+    let entry = &sim_machines::MACHINES[0];
+    let mut cfg = entry.config();
+    let mut sim = Sim::new(entry, &cfg).unwrap();
+    sim.run(0.05, |_| {});
+    assert!(sim.fault_report().is_empty());
+    let part =
+        sim_components::inject::fault_table(entry, &cfg).unwrap().into_iter().find(|r| r.refused.is_none()).unwrap();
+    sim.inject(entry, &mut cfg, &format!("{}:{}:0.5", part.part, part.kind)).unwrap();
+    sim.run(0.01, |_| {});
+    let report = sim.fault_report();
+    assert_eq!(report.len(), 1);
+    assert!(report[0].begun && (report[0].severity - 0.5).abs() < 1e-12, "{report:?}");
+    assert!((report[0].start_s - 0.05).abs() < 2e-4, "{} s", report[0].start_s);
+    assert_eq!(cfg.array("fault").unwrap().len(), 1);
+    // A second one is added to the first; a part the machine has not, a malformed one and a severity that is not a number are refused.
+    sim.inject(entry, &mut cfg, &format!("{}:{}", part.part, part.kind)).unwrap();
+    assert_eq!(cfg.array("fault").unwrap().len(), 2);
+    for bad in ["nothing:here", "x", "a:b:c:d", "a:b:nan", ":b"] {
+        assert!(sim.inject(entry, &mut cfg, bad).is_err(), "{bad}");
+    }
+    assert_eq!(cfg.array("fault").unwrap().len(), 2);
+    assert_eq!(sim.fault_report().len(), 2);
+}

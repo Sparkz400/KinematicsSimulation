@@ -15,6 +15,7 @@
 //! | `command.enable`                              | Boolean | write  | true switches the drives on again         |
 //! | `command.stop_category`                       | Int32   | write  | 0, 1 or 2 stops the machine in that stop category (`Command::Halt`) |
 //! | `command.path`                                | String  | write  | a path, in the text of a path file        |
+//! | `command.fault`                               | String  | write  | `PART:KIND[:SEVERITY]`: a fault, injected from now on (`sim-cli faults` lists them); a refusal shows in `status.refused` |
 //! | `command.path_time_optimal`                   | Boolean | write  | plan the path as fast as the motors allow |
 //! | `command.run_path`                            | Boolean | write  | true plans `command.path` and runs it     |
 //! | `status.busy`                                 | Boolean | read   | a move, path or the cycle is under way    |
@@ -125,6 +126,8 @@ enum Input {
     Enable,
     Halt(sim_components::StopCategory),
     Path(String),
+    /// `PART:KIND[:SEVERITY]`: a fault to inject from now on (`Sim::inject`).
+    Fault(String),
     PathTimeOptimal(bool),
     RunPath,
     /// A PLCopen input of an axis: `Power.Enable`, `<FB>.Execute`, or a number such as `MoveAbsolute.Position`.
@@ -656,6 +659,7 @@ pub async fn serve_secured(
             ("command.enable", "opcua-enable", DataTypeId::Boolean, Variant::from(false), true),
             ("command.stop_category", "opcua-stop-category", DataTypeId::Int32, Variant::from(-1i32), true),
             ("command.path", "opcua-path", DataTypeId::String, Variant::from(""), true),
+            ("command.fault", "opcua-fault", DataTypeId::String, Variant::from(""), true),
             ("command.path_time_optimal", "opcua-path-time-optimal", DataTypeId::Boolean, Variant::from(false), true),
             ("command.run_path", "opcua-run-path", DataTypeId::Boolean, Variant::from(false), true),
             ("status.busy", "opcua-busy", DataTypeId::Boolean, Variant::from(false), false),
@@ -716,6 +720,7 @@ pub async fn serve_secured(
         inputs.clone(),
     );
     on_write("command.path".into(), |v, _| Some(Input::Path(text(v)?)), 0, inputs.clone());
+    on_write("command.fault".into(), |v, _| Some(Input::Fault(text(v)?)), 0, inputs.clone());
     on_write("command.path_time_optimal".into(), |v, _| Some(Input::PathTimeOptimal(flag(v)?)), 0, inputs.clone());
     on_trigger("command.run_path", || Input::RunPath);
     // The client timing starts anew at once, in this write: the loop would count the writes that come before its tick.
@@ -759,6 +764,8 @@ pub async fn serve_secured(
     tokio::spawn(server.run_with(listener));
     tokio::spawn(simulate(SimLoop {
         sim,
+        entry,
+        cfg: cfg.clone(),
         inbox,
         handle: handle.clone(),
         namespace,
@@ -775,6 +782,9 @@ pub async fn serve_secured(
 
 struct SimLoop {
     sim: Sim,
+    /// What the faults are injected into: the machine and the config the simulation runs on.
+    entry: &'static MachineEntry,
+    cfg: Config,
     inbox: Receiver<Input>,
     handle: ServerHandle,
     namespace: u16,
@@ -906,6 +916,16 @@ async fn simulate(mut s: SimLoop) {
                 Input::Enable => commands.push(Some(Command::Enable)),
                 Input::Halt(category) => commands.push(Some(Command::Halt(category))),
                 Input::Path(text) => path = text,
+                Input::Fault(spec) if spec.is_empty() => {}
+                Input::Fault(spec) => {
+                    // Refused (not a fault of this machine, an effect off, a value missing): shown in `status.refused`, nothing changed.
+                    let kind = std::mem::discriminant(&Command::Stop);
+                    match s.sim.inject(s.entry, &mut s.cfg, &spec) {
+                        Ok(()) if refused.is_some_and(|(k, _)| k == kind) => refused = None,
+                        Ok(()) => {}
+                        Err(e) => refused = Some((kind, e.key())),
+                    }
+                }
                 Input::PathTimeOptimal(on) => time_optimal = on,
                 Input::RunPath => commands.push(None),
                 Input::AxisFlag(i, name, on) if name == "Power.Enable" => s.plc[i].power(on),

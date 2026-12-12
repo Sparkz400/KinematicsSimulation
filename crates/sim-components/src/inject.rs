@@ -148,6 +148,37 @@ const PAYLOAD_KINDS: [(&str, Option<&str>); 3] =
 const AMBIENT_KINDS: [(&str, Option<&str>); 1] = [("rise", Some("ambient_rise_at_full_k"))];
 /// The force the process puts on the tool (pressing, cutting, a jam) is more than the controller's feedforward counts on.
 const PROCESS_KINDS: [(&str, Option<&str>); 1] = [("force_spike", Some("process_force_at_full"))];
+/// One row of `fault_table`: a part and kind, and whether a fault of it at severity 1 is taken on the config or refused (with
+/// `error-fault-needs-effect` naming the switch, `error-fault-needs-value` naming the keys, `error-fault-not-modelled`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FaultRow {
+    pub part: String,
+    pub kind: String,
+    /// `None`: the config takes it. Else the refusal's message key and its detail.
+    pub refused: Option<(&'static str, String)>,
+}
+
+/// Every part and kind the machine takes (its own `fault_parts` and the drive side's), each tried on `cfg` at severity 1: what
+/// `sim-cli faults` writes and the Python and MCP front ends list. An error of the config itself comes back as it is.
+pub fn fault_table(entry: &sim_core::MachineEntry, cfg: &Config) -> Result<Vec<FaultRow>, ConfigError> {
+    let sim = crate::Sim::new(entry, cfg)?;
+    let mut parts = sim.machine.fault_parts();
+    parts.extend(drive_parts(sim.machine.as_ref()));
+    let mut rows = Vec::new();
+    for part in &parts {
+        for kind in &part.kinds {
+            let mut with = cfg.clone();
+            let text = format!(r#"fault = [{{ part = "{}", kind = "{kind}", severity = 1.0 }}]"#, part.id);
+            let refused = crate::set_config_text(entry, &mut with, &text)
+                .and_then(|()| crate::Sim::new(entry, &with).map(drop))
+                .err()
+                .map(|e| (e.key(), e.detail().to_string()));
+            rows.push(FaultRow { part: part.id.clone(), kind: kind.to_string(), refused });
+        }
+    }
+    Ok(rows)
+}
+
 /// Kinds of failure that are asked for by name and refused with their own message (`error-fault-not-modelled`): a part that breaks off
 /// (a delta's forearm rod or arm, a joint arm's link) leaves the machine with a constraint fewer and a body free, which the machines'
 /// reduced coordinates cannot hold (spikes 3 and 4 of `docs/development/fault-implementation-plan.md`).

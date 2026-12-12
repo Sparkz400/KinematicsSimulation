@@ -31,6 +31,7 @@ The variables are the same in both versions; only the type names differ. The val
 | `command.setpoint.<axis id>` | Real | Float64 | input | continuous |
 | `command.enable` | Boolean | Boolean | input | discrete |
 | `command.stop_category` | String | String | input | discrete |
+| `command.fault` | String | String | input | discrete |
 | `command.cycle` | Boolean | Boolean | input | discrete |
 | `command.target.<axis id>` | Real | Float64 | input | continuous |
 | `command.move` | Boolean | Boolean | input | discrete |
@@ -74,6 +75,7 @@ An importer's own controller closes the loop through a drive's operating modes, 
 - Outside position mode the drive's position setpoint tracks the measured position (following error 0, as a drive's tracking mode). While any drive is out of position mode, the cycle, move, path and setpoint commands are refused (`error-outside-mode`); out of position mode is refused while a move, cycle or path runs (`error-busy`). A torque or speed input that is NaN or infinite is taken by `fmi2SetReal` / `fmi3SetFloat64` and refused at the next step with `fmi2Warning` / `fmi3Warning` (`error-setpoint-not-finite`): the drive stays in the mode and at the setpoint it had. A drive coming back to position mode takes the plan with it: the plan stands, at rest, where the motors stand, and at speed the position loop brings the motor back there.
 - `command.enable` set to false and back to true puts every drive in position mode; the mode inputs take them out again at the next step.
 - `command.stop_category` says how `command.enable` turning false stops the drives: `"0"` (the start value) takes the torque off at once, as before; `"1"` brakes every drive on its quick-stop ramp and then takes it off; `"2"` brakes the planned motion and holds with the torque on (see [Stops](model-reference.md#stops)). It is the last variable, so the value references of the others are as they were.
+- `command.fault` injects a fault from now on at the next communication point: `PART:KIND` or `PART:KIND:SEVERITY` (severity 1 where left out), the parts and kinds of `sim-cli faults`; a new text is a new fault, the same text again is not. A fault the machine cannot take is a warning in the log and changes nothing. A saved FMU state (`fmi2GetFMUstate`) carries the simulation's state, not its faults: a state set on an instance restores the simulation without the faults injected before it was taken. It is the last variable, the value references of the others stay as they were.
 - A run in torque and velocity mode gives bit for bit the signals of a plain simulation put in the same modes with the same setpoints (`crates/sim-fmi/tests/fmi.rs`, every machine). Position mode is unchanged: the bit-for-bit tests of setpoints, moves and paths pass as before.
 
 The model description of FMI 3.0 has `instantiationToken` where FMI 2.0 has `guid`; both are a hash of the model description, so the FMI 2.0 and the FMI 3.0 FMU of one machine and config have different tokens and refuse each other's instantiation and FMU states.
