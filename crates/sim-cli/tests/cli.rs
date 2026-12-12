@@ -2793,3 +2793,16 @@ fn the_faults_command_lists_what_a_machine_takes_and_why_not() {
     let on = text(&cli(&["faults", entry.id, "--set", "effects.part_heating=true"]).stdout);
     assert_eq!(result(&on, "cooling", "fouling"), "ok");
 }
+
+/// `run` refuses a negative time, a negative moment to switch off or stop at, and a time of more base steps than a run
+/// may take (`sim_core::MOST_RUN_STEPS`: the python module's cap), rather than writing one row, running from step 0
+/// or never returning.
+#[test]
+fn run_refuses_times_out_of_range() {
+    let id = MACHINES[0].id;
+    for bad in [["--time", "-1"], ["--disable-at", "-5"], ["--stop-at", "-0.5"], ["--time", "1e12"]] {
+        let out = cli_returns(&["run", id, "--cycle", bad[0], bad[1], "--out", "NUL"]);
+        assert_eq!(out.status.code(), Some(2), "{bad:?}: {}", text(&out.stderr));
+        assert!(text(&out.stderr).contains(bad[0]), "{bad:?}: {}", text(&out.stderr));
+    }
+}
