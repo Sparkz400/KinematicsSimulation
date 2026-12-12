@@ -1180,6 +1180,10 @@ pub struct DriveFaults {
     /// The share of the magnets' flux that is gone (a demagnetised rotor), 0 to below 1: the motor makes `1 - flux_loss`
     /// of the torque for its current and puts out as much less back-EMF.
     pub flux_loss: f64,
+    /// The share of the force constant that the motor's place takes (`Machine::motor_flux_loss`: a dead coil segment under a
+    /// mover), set every step; the flux is what both leave.
+    #[serde(default)]
+    pub segment_loss: f64,
     /// The factor on the torque limits (a drive that derates, a supply that gives less current), above 0 and at most 1.
     pub limit_scale: f64,
     /// The encoder's constant error, rad at the motor (a slipped coupling or a loose scale).
@@ -1208,6 +1212,7 @@ impl Default for DriveFaults {
     fn default() -> Self {
         Self {
             flux_loss: 0.0,
+            segment_loss: 0.0,
             limit_scale: 1.0,
             encoder_offset: 0.0,
             dead_band: 0.0,
@@ -1557,7 +1562,7 @@ impl Drive {
     /// heating (the motor then stands at its rated rise throughout).
     /// shortcut: the rotor has no temperature of its own; give it a node if magnet heating by eddy currents matters.
     pub fn flux(&self, p: &DriveParams) -> f64 {
-        (1.0 - self.faults.flux_loss) * self.magnet_flux(p)
+        (1.0 - self.faults.flux_loss) * (1.0 - self.faults.segment_loss) * self.magnet_flux(p)
     }
 
     fn magnet_flux(&self, p: &DriveParams) -> f64 {

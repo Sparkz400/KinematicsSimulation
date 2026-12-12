@@ -137,7 +137,7 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Guide: seal dragging (new seal) | extra drag | `seal_drag_n` scale (exists) | torque up | not built |
 | Guide: sag of a long unsupported rail | `beam_sag` (exists) scale | | | not built |
 | Linear motor: magnet track contaminated by iron chips | attraction force noise, dragging | `linear_motor` attraction scale | | not built |
-| Linear motor: magnet loss (demagnetised or cracked) | force constant down locally | force constant scale, positional | force dips | built: `motor.<id>/magnet_loss` (the motors the track lists); not built (Phase 3): per segment |
+| Linear motor: magnet loss (demagnetised or cracked) | force constant down locally | force constant scale, positional | force dips | built: `motor.<id>/magnet_loss` (the motors the track lists); `segment.<n>/force_loss` (per coil segment, by the share of the magnet plate over it) |
 | Linear motor: air gap changes | attraction force and force constant | NEW gap | | not built |
 | Linear motor: cable and cable chain stiff / fatigue | `cable_chain` force up, then broken conductor | `cable_chain` scale, S | force, then loss of encoder or power | built: `cable_chain/stiffening`; not built: the broken conductor |
 
@@ -304,8 +304,8 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Wafer handler: band (steel belt) broken | forearm loses coupling | `band_elasticity` NEW cut | | built: `band/cut` |
 | Wafer handler: band slack | `elbow-band-slack`, `wrist-band-slack` verdicts exist | band pretension scale | | built: `belt/pretension_loss` (the bands' pretension) |
 | Wafer handler: wafer slips on the effector | `wafer-slip` exists; friction down | NEW friction scale | | not built (Phase 4: slip element) |
-| Mover track: one mover loses its magnets | | linear-motor faults | | built: `motor.<id>/magnet_loss` (the motors the mover track lists); not built (Phase 3): per segment |
-| Mover track: a track segment dead | | NEW | | not built (Phase 3: per segment) |
+| Mover track: one mover loses its magnets | | linear-motor faults | | built: `motor.<id>/magnet_loss` (the motors the mover track lists); `segment.<n>/force_loss` (per coil segment, by the share of the magnet plate over it) |
+| Mover track: a track segment dead | | NEW | | built: `segment.<n>/force_loss` at severity 1 |
 | Pneumatic cylinder: seal leak | force down, drifts | `cylinder_friction`, NEW leak | | built: `cylinder/seal_leak` |
 | Pneumatic: supply pressure low | force down | pressure scale | | not built |
 | Pneumatic: valve stuck open or closed | | NEW | | not built |

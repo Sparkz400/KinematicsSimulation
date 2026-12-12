@@ -2095,6 +2095,8 @@ motor.m	current_limit	ok
 cooling	fouling	error-fault-needs-effect: effects.part_heating
 ```
 
+In the app the Parameters tab has a Faults section: each fault of the config with its severity, start and ramp, Remove, and a choice of part and kind to add; a fault the machine cannot take is refused with the reason and the config stays as it was.
+
 `faults MACHINE` lists every part and kind the machine takes (with the `--set` or `--config` of the run); `ok` where this config takes it, else the reason: an effect to switch on, a config value the machine lacks, or a failure the machine has no model for (`error-fault-not-modelled`: a broken delta rod or arm, whose drive train it models as sheared instead).
 
 ```text

@@ -228,9 +228,11 @@ fn the_fault_signals_are_always_there() {
 /// leaves the machine at the tear, in the budget's row `fault`: a bar's T^2 L / (2 EA) with the pretension 300 N (35 N
 /// more with half the Z axis's weight) as T, L = 4 * 0.15 + 1.0 + 2 * 0.5 - 2 z = 1.9 m at z = 0.35 m, EA = 5e5 N:
 /// 0.171 to 0.213 J. The slack law is on, as shipped: a belt that cannot go slack would hold the Z axis up by the
-/// other two sections' compression. The budget closes to 0.2 % of the supply without the hard stops and to 1.5 % with
-/// them (the impact at 2.6 m/s, which the stop's own bookkeeping misses by that much with no fault in the run either:
-/// not understood, left open in `PROGRESS.md`).
+/// other two sections' compression. The budget closes to 0.3 % of the supply without the hard stops and to 1.5 % with
+/// them: the stop's damper (5000 N s/m, 2.6 m/s) switches on at the contact, a jump of 34 kW in the loss power, and the
+/// budget takes the losses at the end of each base step (`BUDGET_TOLERANCE`), so the jump's error is up to its size times
+/// the step, of either sign by where the contact falls in a step: -0.43 J at 62.5 us, +0.17 J at 31 us, 0.0008 J at 15.6 us,
+/// and 0.013 J when the same fall is integrated with the loss at every 2 us. It is the budget's sampling, not the model.
 #[test]
 fn a_belt_torn_mid_move_drops_the_z_axis_and_its_energy_is_booked() {
     let entry = find("t-gantry").unwrap();
