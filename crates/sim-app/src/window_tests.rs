@@ -1642,6 +1642,25 @@ fn a_json_machine_file_is_remembered_between_starts() {
     assert!(!again.dirty());
 }
 
+/// A settings file the app could not read (a typo) is the user's: it is not overwritten with defaults a moment after
+/// the start; and a remembered config file that is only missing is not forgotten by the next save.
+#[test]
+fn an_unreadable_settings_file_is_left_alone_and_a_missing_config_file_stays_remembered() {
+    let dir = std::env::temp_dir().join(format!("window-settings-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let typo = dir.join("typo.toml");
+    std::fs::write(&typo, "version = 1\nlanguage = \"de\n").unwrap();
+    let mut d = Driver::new();
+    d.app.insert_resource(SettingsFile { path: typo.clone(), keep: true, missing: None });
+    d.frames(30);
+    assert_eq!(std::fs::read_to_string(&typo).unwrap(), "version = 1\nlanguage = \"de\n");
+    let readable = dir.join("ok.toml");
+    d.app.insert_resource(SettingsFile { path: readable.clone(), keep: false, missing: Some("//share/m.toml".into()) });
+    d.frames(30);
+    let saved = settings::load(&readable).0;
+    assert_eq!(saved.config_file.as_deref(), Some("//share/m.toml"));
+}
+
 /// `--set` at the start keeps the file the config was opened from (`--machine-file`, or the one of the last start), so
 /// that the next start opens it again.
 #[test]
@@ -1839,11 +1858,7 @@ fn a_configs_mesh_directory_is_relative_to_its_file_and_a_missing_mesh_leaves_th
     std::fs::create_dir_all(&elsewhere).unwrap();
     std::fs::write(cad.join("motor.glb"), b"glTF").unwrap();
     let file = root.join("machine.toml").to_string_lossy().into_owned();
-    let source = |file: &str, dir: Option<&str>| MeshSource {
-        config_file: String::new(),
-        file: file.to_string(),
-        dir: dir.map(str::to_string),
-    };
+    let source = |file: &str, dir: Option<&str>| MeshSource { file: file.to_string(), dir: dir.map(str::to_string) };
     // Relative: found beside the file, by the part's id.
     assert_eq!(source(&file, Some("cad")).mesh("motor"), Some(CadFile::File(cad.join("motor.glb"))));
     // No such file for another part, no such directory, no key: no mesh, so a primitive.
@@ -1860,6 +1875,15 @@ fn a_configs_mesh_directory_is_relative_to_its_file_and_a_missing_mesh_leaves_th
     model.set_value("scene.meshes_dir = \"cad\"");
     assert_eq!(MeshSource::of(&model).dir.as_deref(), Some("cad"), "{:?}", model.messages);
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// Typing in the config-file field does not change where the parts look for meshes (it would draw them all anew).
+#[test]
+fn typing_a_config_file_name_leaves_the_mesh_source_alone() {
+    let mut model = Model::new(MACHINES[0], "en");
+    let before = MeshSource::of(&model);
+    model.inputs.config_file = "typed-but-not-opened.toml".into();
+    assert_eq!(MeshSource::of(&model), before);
 }
 
 /// A window that is paused and untouched idles (reactive updates), and runs every frame while the simulation runs,

@@ -559,6 +559,8 @@ platform_kg = 60.0
 payload_kg = 200.0
 screw_efficiency = 0.9     # mit effects.gearbox_efficiency; Vorgabe 1
 screw_inertia_kgm2 = 6.47e-4
+stop_stiffness_n_m = 1.0e6 # Endanschlag bei min_height_m und max_height_m, mit effects.hard_stops; Vorgabe 0: keiner
+stop_damping_n_s_m = 2.0e4
 ```
 
 Mit u dem Abstand der Füße steht eine Stufe s = sqrt(L² - u²) hoch und die Plattform h = n s; die um theta gedrehte
@@ -572,6 +574,13 @@ und die halben Arme. Das Gelenk ist ein `RotaryJoint` auf der Konfiguration des 
 `gearbox.<Motor>.output_torque`, `scissor.<id>.actuator_force` (die Kraft am Fuß), die Momentaufteilung,
 Verlustleistungen und Energien. Eine Datei mit Scherenhubtisch hat eine Achse, einen Motor, sein Getriebe und die
 Schere; alles andere daneben wird abgelehnt, ebenso ein eingeschalteter Riemeneffekt.
+
+Mit `effects.hard_stops` steht die Plattform auf einem Endanschlag bei `min_height_m` (und einem bei `max_height_m`),
+einer Feder `stop_stiffness_n_m` und einem Dämpfer `stop_damping_n_s_m` in der Höhe der Plattform, die nur außerhalb
+des Bereichs drücken. Sie wirken auf den Spindelwinkel als k_theta = k h'(0)² und c_theta = c h'(0)² (h' der Hub der
+Plattform je Radiant in der tiefsten Höhe, den beide Enden benutzen); die Plattform mit gelöster Bremse kommt um ihr
+Gewicht eingefedert zur Ruhe: W / k = 2745,9 N / 1e6 N/m = 2,75 mm unter der tiefsten Höhe. Ein fehlender Schlüssel ist 0:
+kein Anschlag, wie bisher (die Plattform fällt dann über `min_height_m` hinaus, bis die Arme flach liegen).
 
 Von einem festen Moment gehalten ist der Tisch in jeder Höhe instabil: je höher er steht, desto weniger Moment braucht
 er (die Steifigkeit der Schwerkraft -g m_g h'' ist negativ), also hebt ihn ein wenig zu viel Moment immer schneller;
