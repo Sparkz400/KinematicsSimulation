@@ -1471,6 +1471,76 @@ impl Model {
         }
     }
 
+    /// The targets of the cycle's segments, in order (none where the config has no `cycle.segment`).
+    pub fn waypoints(&self) -> Vec<Vec<f64>> {
+        let Ok(segments) = self.config.array("cycle.segment") else { return Vec::new() };
+        let target = |s: &Value| s.get("target")?.as_array()?.iter().map(Value::as_float).collect::<Option<Vec<f64>>>();
+        segments.iter().filter_map(target).collect()
+    }
+
+    /// Where the scene draws the tool at `pose` (`Machine::scene_point`).
+    pub fn scene_place(&self, pose: &[f64]) -> Option<[f64; 3]> {
+        self.with_machine(|m| m.scene_point(pose)).flatten()
+    }
+
+    /// Where the scene draws the cycle's targets (`Machine::scene_point`): the places the clicks made, for the view.
+    pub fn waypoint_places(&self) -> Vec<[f64; 3]> {
+        let targets = self.waypoints();
+        self.with_machine(|m| targets.iter().filter_map(|t| m.scene_point(t)).collect()).unwrap_or_default()
+    }
+
+    /// Whether a click in the 3D view can mean a pose: the machine maps its axes into the scene and the config has a
+    /// cycle of segments to add to.
+    pub fn can_place(&self) -> bool {
+        !self.waypoints().is_empty() && self.scene_place(&self.target).is_some()
+    }
+
+    /// A click in the view, as the ray it looked along (scene coordinates): the pose that puts the tool on it, found
+    /// from the last target (`sim_components::pick`), is added to the cycle as a segment. A ray that no pose within
+    /// the axes' limits meets is said in Messages, and nothing is added.
+    pub fn place_waypoint(&mut self, origin: [f64; 3], direction: [f64; 3]) {
+        let Some(seed) = self.waypoints().pop() else { return };
+        let found = self.with_machine(|m| sim_components::pick::pose_on_ray(m, origin, direction, &seed));
+        match found {
+            Some(Ok(pose)) => self.add_waypoint(pose),
+            Some(Err(refusal)) => self.say((refusal.key(), String::new())),
+            None => self.say((sim_components::pick::Refusal::NoMapping.key(), String::new())),
+        }
+    }
+
+    /// Appends a segment to the cycle that goes to `pose`, no dwell, with the payload the last segment has: the way
+    /// round from it to the first segment is the one the cycle takes already. One undo step.
+    pub fn add_waypoint(&mut self, pose: Vec<f64>) {
+        let Ok(mut segments) = self.config.array("cycle.segment").cloned() else { return };
+        let payload = segments.last().and_then(|s| s.get("payload")).and_then(Value::as_bool).unwrap_or(false);
+        let mut table = toml::Table::new();
+        table.insert("target".into(), Value::Array(pose.into_iter().map(Value::Float).collect()));
+        table.insert("dwell_s".into(), Value::Float(0.0));
+        table.insert("payload".into(), Value::Boolean(payload));
+        segments.push(Value::Table(table));
+        self.write_segments(segments);
+    }
+
+    /// Takes segment `i` out of the cycle, one undo step.
+    pub fn remove_waypoint(&mut self, i: usize) {
+        let Ok(mut segments) = self.config.array("cycle.segment").cloned() else { return };
+        if i < segments.len() {
+            segments.remove(i);
+            self.write_segments(segments);
+        }
+    }
+
+    fn write_segments(&mut self, segments: Vec<Value>) {
+        let before = self.config.clone();
+        match sim_components::set_config(self.entry, &mut self.config, "cycle.segment", Value::Array(segments)) {
+            Ok(()) => {
+                self.record_edit(before, None);
+                self.reconfigure();
+            }
+            Err(e) => self.say((e.key(), e.detail().into())),
+        }
+    }
+
     /// A new obstacle, a cube of `NEW_OBSTACLE_M` beside where the tool is now (0.3 m along the view's x), named after
     /// the ones there.
     pub fn add_obstacle(&mut self) {

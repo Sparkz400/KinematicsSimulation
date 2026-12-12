@@ -283,6 +283,8 @@ pub struct PanelState {
     pub part: Option<(&'static str, usize)>,
     /// The bottom panel shows the kept runs (`Model::run_plots`) in place of the live scopes.
     pub runs_view: bool,
+    /// A click in the 3D view adds a target to the cycle (`Model::place_waypoint`) in place of picking a part.
+    pub place: bool,
     /// The light theme in place of the dark one.
     pub light: bool,
 }
@@ -315,6 +317,7 @@ pub enum Action {
     Obstacles(Vec<sim_core::Obstacle>),
     AddObstacle,
     RemoveObstacle(usize),
+    RemoveWaypoint(usize),
     Scope(usize, bool),
     /// Seconds of history the scopes show.
     Window(f64),
@@ -990,6 +993,7 @@ pub fn setup(ui: &mut Ui, model: &Model, panels: PanelState, actions: &mut Vec<A
             }
             ui.separator();
             obstacles(ui, model, actions);
+            path_targets(ui, model, panels, actions);
             // In a scope of its own, empty or not: its first row comes with the first change of a drag, and drawn straight
             // into `ui` it changed the ids of the fields below, which ended the drag after one step.
             ui.push_id("changed-params", |ui| changed_params(ui, model));
@@ -1081,6 +1085,39 @@ fn obstacles(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
             }
             if ui.button(tr("ui-obstacle-add")).clicked() {
                 actions.push(Action::AddObstacle);
+            }
+        },
+    );
+}
+
+/// The cycle's targets, in order, each with Remove, and the switch that has a click in the 3D view add one: the tool's
+/// pose that puts it on the line the click looked along. The optimiser then finds the way round the obstacles between
+/// them (`route`).
+fn path_targets(ui: &mut Ui, model: &Model, panels: PanelState, actions: &mut Vec<Action>) {
+    let tr = |key: &str| model.tr.tr(key).to_string();
+    let targets = model.waypoints();
+    if targets.is_empty() {
+        return;
+    }
+    egui::CollapsingHeader::new(format!("{} ({})", tr("ui-path"), targets.len())).id_salt("path-targets").show(
+        ui,
+        |ui| {
+            ui.label(RichText::new(tr("ui-path-hint")).small().color(dim()));
+            let mut place = panels.place;
+            let can = model.can_place();
+            let switch = ui.add_enabled(can, Checkbox::new(&mut place, tr("ui-path-place")));
+            switch.on_disabled_hover_text(tr("ui-path-no-mapping"));
+            if place != panels.place {
+                actions.push(Action::Panels(PanelState { place, ..panels }));
+            }
+            for (i, target) in targets.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    let values: Vec<String> = target.iter().map(|v| format!("{v:.3}")).collect();
+                    ui.label(format!("{} {}", i + 1, values.join("  ")));
+                    if ui.small_button(tr("ui-path-remove")).clicked() {
+                        actions.push(Action::RemoveWaypoint(i));
+                    }
+                });
             }
         },
     );

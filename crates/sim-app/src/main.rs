@@ -858,6 +858,14 @@ fn draw_paths(state: Res<State>, mut gizmos: Gizmos, mut wide: Gizmos<PathGizmos
         let colour = palette(if obstacle.contact { ui::LIMIT } else { ui::dim() });
         gizmos.cube(Transform::from_translation(centre).with_scale(size), colour.with_alpha(0.6));
     }
+    // The cycle's targets while clicks add them: numbered by their order along the line, which closes on the first.
+    if state.panels.place {
+        let places: Vec<Vec3> = state.model.waypoint_places().into_iter().map(to_bevy).collect();
+        gizmos.linestrip(places.iter().copied().chain(places.first().copied()), palette(ui::PLAN));
+        for (i, place) in places.iter().enumerate() {
+            gizmos.sphere(Isometry3d::from_translation(*place), if i == 0 { 0.016 } else { 0.011 }, palette(ui::PLAN));
+        }
+    }
     if let Some((from, to, _)) = scene.clearance {
         gizmos.line(to_bevy(from), to_bevy(to), palette(ui::LIMIT));
     }
@@ -1374,6 +1382,15 @@ fn orbit_camera(
         && let (Some(from), Some(at)) = (pressed_at.take(), window.cursor_position())
         && from.distance(at) < 4.0
     {
+        // With the path switch on, a click adds a target to the cycle where the pointer looks, and picks nothing.
+        if state.panels.place {
+            if let Ok(ray) = lens.viewport_to_world(seen_from, at) {
+                // Bevy's (x, y, z) is the scene's (x, z, -y): back again.
+                let scene = |v: Vec3| [v.x as f64, -v.z as f64, v.y as f64];
+                state.model.place_waypoint(scene(ray.origin), scene(*ray.direction));
+            }
+            return;
+        }
         // On the coloured path (within 8 pixels of one of its points): that point is read out, nothing is picked.
         let on_path = state.model.path_colours().and_then(|colours| {
             let seen = |p: &[f64; 3]| lens.world_to_viewport(seen_from, to_bevy(*p)).ok().map(|s| s.distance(at));
@@ -1928,6 +1945,7 @@ fn panels(
             Action::Obstacles(list) => model.set_obstacles(&list),
             Action::AddObstacle => model.add_obstacle(),
             Action::RemoveObstacle(i) => model.remove_obstacle(i),
+            Action::RemoveWaypoint(i) => model.remove_waypoint(i),
             Action::Scope(scope, visible) => model.scopes[scope].visible = visible,
             Action::Window(seconds) => model.window_s = seconds,
             Action::Freeze(frozen) => model.set_frozen(frozen),
