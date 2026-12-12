@@ -98,6 +98,21 @@ functions return what the others found, and list each fit that found nothing in 
 the table). Check it: an empty list means every fit asked for is there. What keeps every fit from starting (a refused
 config, an unreadable trace or sweep file) still raises `ValueError`.
 
+## Faults
+
+`ks.faults(config)` lists every fault the machine takes as columns `part`, `kind`, `ok` and `reason` (why a config does not take it: an
+effect to switch on, config values it lacks, or a failure that is not modelled). Inject one through the config, as `--fault` does on the
+command line:
+
+```python
+cfg["fault"] = [{"part": "motor.m", "kind": "magnet_loss", "severity": 0.5, "start_s": 0.2, "ramp_s": 0.1}]
+```
+
+`ks.fault_run(cfg, cycle=True, time=2.0)` runs it and `Sim.fault_report()` reports a stepped run: per fault the `severity` now, `begun`,
+and where the drives' monitoring (`effects.drive_monitoring = true`) tripped after it began `detected_by`, `detected_motor` and
+`detected_after_s`. The MCP server has the same as `list_faults`, `inject_fault`, `clear_faults` and `run_with_faults`
+([mcp.md](mcp.md)).
+
 ## Test your own controller
 
 `ks.Sim(cfg)` is a simulation you step yourself, so that a controller written in Python closes the loop on the

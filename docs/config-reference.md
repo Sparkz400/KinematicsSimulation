@@ -296,6 +296,7 @@ Between motor shaft and pulley. Stiffness, damping and backlash are given at the
 | `efficiency` | T E S | fraction | Efficiency at full load | datasheet | `gearbox_efficiency` |
 | `backlash_rad` | T E S | rad | Backlash at the output. 8.7e-4 rad is 3 arcmin | datasheet | `gearbox_backlash` |
 | `stiffness_nm_rad` | T E S | N m/rad | Torsional stiffness | datasheet (estimate in E) | `belt_stretch` |
+| `tooth_skip_rad` | S | rad | Optional: the rotor angle by which the input jumps ahead of the flanks when the fault `gearbox`/`tooth_skip` strikes, one tooth of the input pinion (2π / 20 teeth); bounded 0.1 to 0.6 | estimate | `belt_stretch` |
 | `damping_nm_s_rad` | T E S | N m s/rad | Torsional damping | estimate | `belt_stretch` |
 | `inertia_at_input_kgm2` | T E S | kg m² | The gearbox's own inertia at its input. It turns with the rotor and is added to `motor.rotor_inertia_kgm2` in the model. 0 in all three configs; a gearbox by name sets the catalogue value | datasheet | always |
 | `efficiency_torque_nm` | T E S D | N m | The output torque at which `efficiency` holds: the rated torque, where makers give "efficiency at full load" (T S: 40, the NRB060's; D2 D3: 259, the SP+ 100's T2N; the joint kit's strain wave gears their rated torque). With the drag, the teeth's efficiency is what is left of `efficiency` there | datasheet | `gearbox_drag` |
@@ -584,6 +585,7 @@ from its nominal flow), the rest [estimate] with `[bounds]`.
 | `supply_pressure_bar` | bar | Supply, gauge | 6 |
 | `ambient_pressure_pa`, `ambient_temperature_k` | Pa, K | The atmosphere; the supply and the walls are at this temperature | 101325, 293.15 |
 | `heat_transfer_w_k` | W/K | α A between each chamber's air and its wall; 0 adiabatic, large isothermal | 0.3 |
+| `seal_leak_c_dm3_s_bar` | l/(s bar) | Leak past the piston seal from the chamber of higher pressure to the other, laminar, ṁ = ρ0 C (p1 − p2); 0 a tight seal | 0 |
 | `valve` | – | `"5/2"` or `"5/3"` (closed centre) | "5/2" |
 | `valve_c_dm3_s_bar`, `valve_b` | l/(s bar), – | The valve's ISO 6358 sonic conductance and critical pressure ratio (b below 0.95) | 0.87, 0.3 |
 | `valve_switch_time_s` | s | From a command to the spool's switch | 0.007 |
@@ -1694,6 +1696,137 @@ Optional and in no shipped file; read with `[path]`. On a machine whose tool spa
 | Key | Unit | Meaning |
 | --- | --- | --- |
 | `orientation_speed_rad_s` | rad/s | How fast a robot program turns the tool. Left out: 500 degrees per second (8.7266 rad/s), the default of ABB RAPID's `v_ori` |
+
+## `[[fault]]`, `[fault_options]` and `[fault_law]`
+
+Fault injection (draft, see [the plan](development/fault-implementation-plan.md)): a part of the machine fails, wears or
+drifts while the simulation runs. In no shipped config; a file or `--set 'fault=[{...}]'` may add them. A machine lists the
+parts that can fail and the kinds of failure it models for each (`Machine::fault_parts`); a fault naming another is
+refused (`error-fault-unknown-part`, `error-fault-unknown-kind`), and so is one whose model needs an effect that is off
+(`error-fault-needs-effect`, naming the switch).
+
+| Key | Unit | Meaning |
+| --- | --- | --- |
+| `fault` (array of tables) | – | One entry per fault, below |
+| `fault[].part` | – | The part's id, as the machine lists it. Required |
+| `fault[].kind` | – | The kind of failure, as the machine lists it for that part. Required |
+| `fault[].severity` | – | 0 (healthy) to 1 (as bad as the kind goes). Default 1 |
+| `fault[].start_s` | s | When it begins: simulated time since the `Sim` was made. The cycle analyses run warm-up passes first and keep counting, so a fault that is to be in the measured pass begins at 0 or at the end of the warm-up. Default 0 |
+| `fault[].ramp_s` | s | How long the severity takes to grow from 0 to its value. Default 0, a step |
+| `fault[].pattern` | – | `"steady"` (default), or `"intermittent"`: on for `duty` of each `period_s` from the start |
+| `fault[].period_s`, `fault[].duty` | s, – | Of an intermittent fault; the duty above 0 and at most 1, default 0.5 |
+| `fault_options.controller_knows` | true/false | Off (default): the controller plans (feedforward, the friction it expects, the torque it watches) with a machine built without the faults, as a controller that has not been told. On: with the faulted machine |
+| `fault_law.<name>` | – | The law that turns a severity into a change of a part, in place of the shipped one (`crates/sim-components/faults.toml`, each an [estimate]): `guide_friction_at_full`, the factor on a guide's friction at severity 1 (shipped 5); `magnet_loss_at_full`, the share of a motor's flux gone (0.4); `current_limit_at_full`, the share of the torque limits left (0.5); `encoder_offset_at_full_rad`, the encoder's error in rad at the motor (0.2); and the other laws of the tables below, each by its name |
+
+The signals `fault.active_count`, `fault.severity_max`, `fault.tripped` and `fault.energy` are always there (0 without faults).
+What setting a fault takes out of the machine's stored energy (a part that is softer or gone) is the budget's row `fault`.
+On the command line `--fault PART:KIND[:SEVERITY[:START_S]]` (severity 1 and start 0 where left out; may repeat) is the same as `--set 'fault=[{part=..., kind=..., ...}]'`. `sim-cli faults MACHINE` (with the `--set` or `--config` of the run) lists every part and kind the machine takes, each with `ok` where this config takes it, else the refusal key (`error-fault-needs-effect` with the switch to turn on, `error-fault-needs-value` with the config keys it lacks), tab-separated.
+
+The **fault report** says, per injected fault, what it did: on the error stream of `run`, `analyze` and `verdicts` (for `verdicts` from one extra run of the config as it is, not of the bands), one line for the fault (part, kind, severity now, start) and one for what the drives made of it: caught by which monitor on which motor and how long after the fault began (the time to detection) with the stopping distance per axis and when the machine stood, or "no drive monitor tripped on it", or "the run ended before it began". Only a drive's monitoring (`effects.drive_monitoring`, off in the shipped configs) can catch a fault; the trip is shown against every fault already begun, as the monitor cannot say which it saw. A fault the drives cannot feel (a sheared drive train, a torn belt: each drive still tracks its own motor) stays uncaught, which is what the report is for.
+
+Built so far. **Every machine's drives** take faults on the part `motor.<id>` (the motor ids of the machine's signals), which belong to the controller's drive and motor, not to the machine: they need no effect switch, and the controller keeps its own parameters, so it does not know of them (it still counts on the catalogue's torque constant and limits).
+
+| Part | Kind | Model |
+| --- | --- | --- |
+| `motor.<id>` | `magnet_loss` | a share of the magnet flux is gone, severity × `magnet_loss_at_full`: the motor makes `1 - share` of the torque for its current and puts out as much less back-EMF, so the drive needs more current for the same torque; refused on a stepper or induction motor (`motor.kind`), whose models have no magnet flux |
+| `motor.<id>` | `current_limit` | the torque limits are scaled by `1 - severity (1 - current_limit_at_full)`: a drive that derates, a supply that cannot give its current |
+| `motor.<id>` | `encoder_offset` | the motor encoder reads severity × `encoder_offset_at_full_rad` too much, so the position loop holds the motor that angle short of the setpoint (at the tool, over the ratio) |
+| `motor.<id>` | `amplifier_dead_band` | the inverter's dead zone: the torque the drive gives is its demand less severity × `dead_band_at_full` of the peak torque towards zero, so a vertical axis holds with the integrator wound up by that much |
+
+| `motor.<id>` | `encoder_freeze` | from severity 0.5 the motor encoder keeps its last reading; with `pattern = "intermittent"` it is a dropout, stuck for the duty of each period. The loop, reading a motor that stands still, drives it away, and the drive usually trips on the overshoot |
+| `motor.<id>` | `phase_open` | a stepper's phase A is open from severity 0.5: its current setpoint is 0, so the motor has the torque of phase B alone, none where the drive's vector points along A and the whole holding torque where it points along B: it holds in some positions and misses steps through the others. An induction motor loses phase a (single-phasing): the converter goes on putting out its voltage, of which only the part across b and c reaches the winding, the current is the one of a single-phase machine, the torque has no starting mean (a rotor at rest does not start) and under load a mean of forward minus backward field with a ripple at twice the frequency; no phase-loss monitoring is simulated, so a field-oriented drive swings around a mean far from its demand (see `docs/model-reference.md`). Refused on a servo, whose winding is one lumped current. `current_limit` scales the amplitude of its current vector: half the current, half the holding torque, and the steps a load beyond it makes it miss |
+| `motor.<id>` | `encoder_noise` | noise on the reading with the standard deviation severity × `encoder_noise_at_full_rad` |
+| `motor.<id>` | `encoder_eccentricity` | an error once per revolution of the motor, severity × `encoder_eccentricity_at_full_rad` × sin(angle) |
+| `motor.<id>` | `eccentric_load` | rotary motors: a torque on the shaft once per revolution, severity × `eccentric_load_at_full` (0.25) of the motor's peak torque × sin(angle) (an eccentric pulley or rotor, a bent screw, a worn seat); the drive has to work against it, and its work on the machine is the energy budget's row `fault` |
+
+**The load-side scale and the fieldbus** (every machine):
+
+| Part | Kind | Model | Needs |
+| --- | --- | --- | --- |
+| `load_encoder` | `offset` | the scale reads severity × `load_encoder_offset_at_full` (in the tool axes' units, m or rad) too much on every axis, so the position loop holds the tool that far short of the setpoint | `load_encoder` |
+| `fieldbus` | `frame_loss` | each frame of setpoints is lost with the probability severity × `frame_loss_at_full`: the drives keep the frame before, and the clock since the last fresh setpoint runs on (they extrapolate from it) | – |
+| `fieldbus` | `latency` | every frame takes round(severity × `latency_cycles_at_full`) profile cycles more, on top of `fieldbus_delay_cycles` and the jitter | – |
+
+**The payload, the process and the air** (every machine; they rebuild the machine's config values, see the model reference):
+
+| Part | Kind | Model | Needs |
+| --- | --- | --- | --- |
+| `payload` | `mass_error` | the plant's payload weighs `1 + severity × payload_mass_at_full` times the configured mass; the controller still believes the configured one | `payload` |
+| `payload` | `cog_shift` | the payload's centre of gravity is `1 + severity × cog_shift_at_full` times as far from the platform's centre as the config says (`mass.payload_offset_m`); refused on a machine that has no such value (today the tripod alone) | `payload` |
+| `payload` | `drop` | from severity 0.5 the payload is gone from the plant while the controller goes on thinking it holds it; its energy is booked in the row `fault` | `payload` |
+| `process` | `force_spike` | every `process.force*` value is `1 + severity × process_force_at_full` times what the config says; for a spike use an intermittent `pattern` with a short duty | `process_force` |
+| `ambient` | `rise` | `thermal_feedback.ambient_c` is severity × `ambient_rise_at_full_k` higher on the plant (the controller expects the configured air) | `thermal_feedback` |
+
+**Wear** (every machine, `crates/sim-components/wear.toml`): a rule per kind scales the config values it finds by key (`*` any run of characters, `?` one) by `1 + severity × (law - 1)`, in steps of 0.05, and the machine is rebuilt from the scaled config, so what a machine derives from a value follows it; the controller keeps the values it was built with (it is not told, unless `fault_options.controller_knows`). A machine with none of the values refuses the fault (`error-fault-needs-value`, naming the keys), and so does one where none of the effects that make the model read them is on (`error-fault-needs-effect`).
+
+| Part | Kind | Values scaled | Law (shipped factor at severity 1) | Needs one of |
+| --- | --- | --- | --- | --- |
+| `friction` | `lubrication_loss` | Coulomb, stiction, breakaway and viscous friction of guides, motors, joints, slides, legs, tools, cylinders, dancers, idlers | `friction_at_full` (3) | `guide_friction`, `motor_friction`, `joint_friction`, `cylinder_friction`, `dancer_friction`, `telescope_friction` |
+| `belt` | `pretension_loss` | `belt.pretension_n`, the bands' | `belt_pretension_left_at_full` (0.4) | `belt_stretch`, `belt_slack`, `band_elasticity`, `belt_damping` |
+| `belt` | `softening` | `belt.stiffness_ea_n`, the bands' span stiffness | `belt_stiffness_left_at_full` (0.7) | `belt_stretch`, `belt_slack`, `band_elasticity` |
+| `gearbox` | `backlash_growth` | `gearbox.backlash_rad` (and per gearbox), `gearbox.hysteresis_rad` | `gearbox_backlash_at_full` (3); a backlash of 0 stays 0 | `gearbox_backlash` |
+| `gearbox` | `stiffness_loss` | `gearbox.stiffness_nm_rad`, `_k2_`, `_k3_` (and per gearbox) | `gearbox_stiffness_left_at_full` (0.6) | `gearbox_backlash`, `gearbox_stiffness_curve`, `joint_elasticity`, `gearbox_lost_motion`, `shaft_torsion` |
+| `gearbox` | `efficiency_loss` | `gearbox.efficiency` (and per gearbox) | `gearbox_efficiency_left_at_full` (0.9) | `gearbox_efficiency` |
+| `screw` | `preload_loss` | `screw.preload_n` | `screw_preload_left_at_full` (0.3) | – |
+| `screw` | `nut_wear` | nut and support stiffness | `screw_stiffness_left_at_full` (0.5) | `screw_stiffness_with_position` |
+| `screw` | `drag_up` | `screw.friction_coefficient` | `screw_friction_at_full` (3) | `screw_lead_efficiency` |
+| `rack` | `stiffness_loss` | `rack.stiffness_n_m`, `rack_?.stiffness_n_m` | `gearbox_stiffness_left_at_full` | – |
+| `rack` | `backlash_onset` | adds to `rack.backlash_m`, `rack_?.backlash_m` (a backlash that starts from 0 has nothing to scale) | `rack_backlash_onset_m` (0.2 mm added) | `gearbox_backlash` |
+| `gearbox` | `backlash_onset` | adds to `gearbox.backlash_rad` (and per gearbox) | `gearbox_backlash_onset_rad` (6e-4 rad, 2 arcmin, added) | `gearbox_backlash` |
+| `belt` | `hardening` | stiffness up (`belt_stiffness_up_at_full`, 1.3) and damping down (`belt_damping_left_at_full`, 0.6) | two laws | `belt_stretch`, `belt_slack`, `band_elasticity` |
+| `belt` | `over_tension` | the pretension up | `belt_pretension_up_at_full` (1.5) | `belt_stretch`, `belt_slack`, `band_elasticity`, `belt_damping` |
+| `guide` | `friction` | a guide's Coulomb, stiction and viscous friction; `guide.x` names the axis (a key is the axis's when its first segment ends in `_x` or a segment is `x`) | `guide_friction_at_full` (5) | `guide_friction` |
+| `spring` | `fatigue` | the force of a follower's spring and its preload, a dancer's air spring | `spring_left_at_full` (0.6) | – |
+| `indexer` | `play_growth` | adds to `indexer.locking_play_rad` | `locking_play_onset_rad` (0.002 rad added) | – |
+| `belt` | `tooth_wear` | the pull at which the teeth climb out (`belt.tooth_jump_factor`) and the teeth's stiffness in series with the belt (`belt.tooth_mesh_stiffness_n_m`); by hand on the upright single axis the worn teeth let go of 25.889 kg where the healthy ones hold 28.5765 kg | `tooth_jump_factor_left_at_full` (0.6), `tooth_mesh_stiffness_left_at_full` (0.5) | `belt_tooth_jump` |
+| `motor` | `commutation_error` | adds to `motor.ripple_fraction`: a torque-level ripple at the motor's `ripple_order` (a servo has one current, not phases; the stepper's and the induction motor's phases are `phase_open`) | `commutation_ripple_added` (0.15 added) | `torque_ripple` |
+| `motor` | `brake_wear` | `motor.brake_torque_nm` times the law (a worn or oiled lining holds less: the disabled vertical axis slides) | `brake_torque_left_at_full` (0.4) | `holding_brake` |
+| `motor` | `cogging_up` | `motor.cogging_nm` (damaged magnets, an eccentric rotor) | `cogging_up_at_full` (3) | `torque_ripple` |
+| `cylinder` | `seal_leak` | adds to `cylinder_?.seal_leak_c_dm3_s_bar` (a new key, 0 for a tight seal): air passes from the chamber of higher pressure to the other, ṁ = ρ0 C Δp | `seal_leak_added` (0.02 l/(s bar)) | – |
+| `worm` | `self_locking_lost` | `worm.friction_coefficient` times the law (a worm that back-drives) | `worm_friction_left_at_full` (0.2) | – |
+| `structure` | `loosening` | the base's, frame's, gantry's, arm's and tool flex's stiffness | `structure_stiffness_left_at_full` (0.7) | `base_compliance`, `frame_compliance`, `tool_flex`, `link_bending`, `arm_bending`, `joint_elasticity` |
+| `cable_chain` | `stiffening` | `cable_chain.drag_n` | `cable_chain_drag_at_full` (3) | `cable_chain` |
+| `cooling` | `fouling` | not a config value: every part that warms (`effects.part_heating`) gets its thermal resistance, and its time constant with it (the heat capacity stays), `1 + severity × (law - 1)` times as large | `cooling_resistance_at_full` (1.5) | `part_heating` |
+
+**Failures with no half** (the same rule table, `discrete = true`): the whole change from severity 0.5 up, none below, so a ramp passes the middle and the part is gone. A part that stays in the model with a stiffness of 1e-4 (the model needs a positive one) is parted; a friction of 1000 times is seized (no drive here can turn against it). They are not in the slider and each acts on every value of its machine that its keys find (a machine with two belts has both parted; `guide.x` or `joint.1` pick one by name where the config has a value per axis).
+
+| Part | Kind | Values | Law |
+| --- | --- | --- | --- |
+| `belt` | `cut` | the belt's stiffness and damping to 1e-4, its pretension to 1e-6, the belt's energy is the row `fault` | `belt_cut_stiffness_left`, `belt_cut_pretension_left` |
+| `band` | `cut` | the wrist and elbow bands, the same | `band_cut_stiffness_left`, `band_cut_pretension_left` |
+| `rope` | `parted` | the crane's rope stiffness and damping to 1e-4 | `rope_cut_stiffness_left` |
+| `cable` | `snap` | the cable robot's cables, all together (one cable by itself needs a per-cable stiffness the models do not have) | `rope_cut_stiffness_left` |
+| `web` | `break` | the web's modulus to 1e-4 | `web_break_modulus_left` |
+| `guide`, `gearbox`, `joint`, `idler`, `dancer` | `seized` or `stuck` | the Coulomb (and stiction, breakaway) friction of the guide, of the motor's bearing (the gearbox's input), of the joint, of the idler, of the dancer, times `seized_friction_at_full` (1000) | `seized_friction_at_full` |
+| `screw` | `seized` | the nut's friction coefficient times 30 | `screw_seized_friction_at_full` |
+| `belt` | `tooth_shear` | several teeth stripped: the pull at which the belt jumps to 0.15 of its value and the teeth in mesh to 0.5 (the upright single axis's threshold falls from 28.5765 kg to 9.786 kg); not in the slider | `tooth_shear_jump_factor_left`, `tooth_shear_teeth_in_mesh_left` |
+| `coupling` | `shear` | the gearbox's and the shaft's torsional stiffness and damping to 1e-3 | `coupling_shear_stiffness_left` |
+
+**The maintenance slider**: `maintenance.level` (0 well kept, 1 neglected), `maintenance.start_s` and `maintenance.ramp_s` (as a fault's) put every kind of wear above that has values and its effect on in the machine at that one severity, each through its own law. It is a list of faults like any other, in the fault report. Instead of `level`, `maintenance.hours` gives the age of the machine: the level is `(hours / life)^shape` (at most 1), with the life `service_life_h` (shipped 20 000 h: ball screw makers' design lives are 10 000 h for industrial machinery to 20 000 h for machine tools at L10, [MISUMI's selection](https://th.c.misumi-ec.com/book/THA_EconomySeries_e-catalog2025/files/basic-html/page1678.html), [THK](https://www.thk.com/eu/en/products/ball_screw/selection/0010/); planetary gearbox catalogues rate their service life at more than 20 000 h, e.g. [GAM](https://www.slideshare.net/slideshow/gam-inline-gearreducerscatalog/39777410), under stated load and speed, the bearings' L10 designed above 5 000 h at a service factor of 1 ([Design News](https://www.designnews.com/automation-motion-control/bearing-life-prediction-gearboxes-applied-overhung-loads)); belt makers give service factors and no life in hours; and the real life falls with the cube of the load) and the shape `wear_exponent` (1, linear; above 1 the machine stays good and then wears out fast), both [estimate]s that `maintenance.life_hours` and `maintenance.wear_exponent` replace for one config. `hours` together with `level` is refused. The cooling's fouling is part of the slider where `effects.part_heating` is on. No maker publishes the wear of a whole machine, so the laws are an assumption to replace with a measured service life.
+
+**The supply the drives share** (every machine):
+
+| Part | Kind | Model | Needs |
+| --- | --- | --- | --- |
+| `supply` | `mains_sag` | the mains, and with it the bus voltage the rectifier holds and the winding's voltage limit, at `1 - severity (1 - mains_sag_at_full)` (the controller sees its own bus voltage too: it is the drive's measurement) | – |
+| `supply` | `outage` | from severity 0.5 the drives are disabled and every enable is undone while it lasts; the brake, where there is one, engages | – |
+| `dc_link` | `capacitor_ageing` | the capacitance is `1 - severity (1 - capacitance_left_at_full)` of the rating: the same braking energy lifts the link higher, to the chopper's threshold sooner | `dc_link` |
+| `dc_link` | `resistor_open` | from severity 0.5 the braking resistor takes nothing (its peak power is 0): past the threshold the voltage rises on to the overvoltage trip | `dc_link` |
+| `belt` | `tooth_skip` | single axis with `effects.belt_tooth_jump`: from severity 0.5 the belt slips one tooth pitch over the pulley, once (a restored run does not skip again); the strain it puts into the belt is booked as the `fault` row of the energy budget, and the belt may jump on by itself afterwards | `belt_tooth_jump` |
+| `gearbox` | `tooth_skip` | a config with `gearbox.tooth_skip_rad` and `effects.belt_stretch` (the single axis): from severity 0.5 the input of the gear jumps once by that angle ahead of the flanks, the way the torque drives it; the springs see the twist they had, so no energy is booked, the carriage ends off by the angle over the ratio and the drive sees a step in the following error; the offset is in the run's memory (a restored run does not skip again) | `belt_stretch` |
+| `segment.<n>` | `force_loss` | mover track: the severity itself is the share of the force constant the coils of segment n have lost (1 is dead); a mover gets `1 - loss` of the force for its current, the loss weighted by the share of its magnet plate over each segment, and the closed loop takes more current for it | – |
+| `cable.<n>` | `snap` | cable robot with `effects.cable_stretch`: from severity 0.5 cable n pulls and weighs nothing and holds no energy; the others carry the platform or lose it | `cable_stretch` |
+| `brake` | `stuck_open` | from severity 0.5 the holding brake never engages: a disabled vertical axis falls | `holding_brake` |
+| `brake` | `stuck_closed` | from severity 0.5 the holding brake stays engaged with the drives on: it drags at every speed, and the drive pushes against it with the brake torque | `holding_brake` |
+
+On the machines:
+
+| Machine | Part | Kind | Model | Needs |
+| --- | --- | --- | --- | --- |
+| single axis | `guide` | `friction` | Coulomb, stiction and viscous friction of the guide times 1 + severity (`guide_friction_at_full` - 1) | – |
+| T-gantry | `guide.x`, `guide.z` | `friction` | the same, on that guide only | – |
+| T-gantry | `belt.1`, `belt.2`, `belt.3` | `cut` | the belt section tears at severity 0.5 and over (no half): it pulls on nothing and holds no energy; the energy it held is booked in the row `fault`. Section 2 carries the Z axis; the slack law (`belt_slack`) must stay on, else the two other sections hold the Z axis up in compression | `belt_stretch` |
+| D3 and every spatial delta of a machine file | `drive.<motor id>`, e.g. `drive.1` | `shear` | the drive train shears at severity 0.5 and over: its gearbox passes no torque either way, the arm is free (gravity, its joint's friction and stops), the motor turns on its own, held only by its brake; the spring's energy is booked in the row `fault` | `joint_elasticity` |
 
 ## `[conveyor]`
 

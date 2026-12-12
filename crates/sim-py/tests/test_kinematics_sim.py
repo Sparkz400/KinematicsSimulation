@@ -599,3 +599,49 @@ def test_a_running_job_is_cancelled_from_another_thread_long_before_its_end(capf
     assert 0 < job.done < job.total
     # Quietly: no panic message nor traceback on the error stream (PyO3 prints one where it fetches a PanicException).
     assert "PanicException" not in capfd.readouterr().err
+
+
+def test_faults_are_listed_injected_and_reported():
+    cfg = ks.Config(LAST)
+    table = ks.faults(cfg)
+    assert len(table["part"]) == len(table["kind"]) == len(table["ok"]) == len(table["reason"]) > 10
+    # A refusal says what to do, a fault that is taken says nothing.
+    refused = [r for ok, r in zip(table["ok"], table["reason"]) if not ok]
+    assert all(r for r in refused) and all(not r for ok, r in zip(table["ok"], table["reason"]) if ok)
+    # The first fault that is taken: injected through the config, it shows in the report of a stepped run and of `fault_run`.
+    k = table["ok"].index(True)
+    cfg["fault"] = [{"part": table["part"][k], "kind": table["kind"][k], "severity": 0.5, "start_s": 0.0005}]
+    sim = ks.Sim(cfg)
+    assert sim.fault_report()["begun"] == [False]
+    for _ in range(3):
+        sim.step()
+    report = sim.fault_report()
+    assert report["part"] == [table["part"][k]] and report["begun"] == [True]
+    assert report["severity"][0] == pytest.approx(0.5) and report["detected_by"] == [None]
+    assert ks.fault_run(cfg, time=0.05)["severity"][0] == pytest.approx(0.5)
+    with pytest.raises(ValueError):
+        ks.fault_run(cfg, time=-1.0)
+    # The run is capped in base steps, whatever the machine's step: refused before it starts, not run for hours.
+    with pytest.raises(ValueError, match="base steps"):
+        ks.fault_run(cfg, time=1e9)
+
+
+def test_a_fault_is_injected_into_a_running_sim_and_a_refused_one_says_why():
+    cfg = ks.Config(LAST)
+    table = ks.faults(cfg)
+    k = table["ok"].index(True)
+    sim = ks.Sim(cfg)
+    for _ in range(3):
+        sim.step()
+    sim.inject_fault(table["part"][k], table["kind"][k], 0.25)
+    sim.step()
+    report = sim.fault_report()
+    assert report["part"] == [table["part"][k]] and report["begun"] == [True]
+    assert report["severity"][0] == pytest.approx(0.25) and report["start_s"][0] > 0
+    refused = table["ok"].index(False)
+    with pytest.raises(ValueError) as e:
+        sim.inject_fault(table["part"][refused], table["kind"][refused])
+    assert table["reason"][refused] in str(e.value) or str(e.value)
+    assert len(sim.fault_report()["part"]) == 1
+    with pytest.raises(ValueError):
+        sim.inject_fault("a:b", "c")

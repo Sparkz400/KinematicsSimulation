@@ -28,6 +28,7 @@ use crate::api3::fmi3LogMessageCallback;
 use crate::{Kind, LOG_CATEGORIES, Model, texts};
 use sim_components::sim::{PathRun, PathRunError};
 use sim_components::{Command, DriveMode, Sim, Snapshot, StopCategory, load_config};
+use sim_core::Config;
 use sim_core::Translations;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -121,6 +122,10 @@ pub struct FmuState {
     set: Vec<Option<Value>>,
     latched: [bool; 3],
     snapshot: Option<(Snapshot, Vec<f64>)>,
+    /// The faults the simulation runs with (`fault = [...]` as TOML, the config's and those `command.fault` injected, with
+    /// their start times), empty where none: the snapshot holds their severities, and the simulation must be built with the
+    /// same faults to take it.
+    faults: String,
 }
 
 pub struct Instance {
@@ -142,6 +147,10 @@ pub struct Instance {
     strings: Vec<CString>,
     /// The triggers `command.cycle`, `command.move`, `command.run_path` as the last communication step saw them.
     latched: [bool; 3],
+    /// The config the simulation runs on (it keeps the faults `command.fault` injected), and the last text of `command.fault` that
+    /// was applied: a new text is a new fault, the same one again is not.
+    cfg: Option<Config>,
+    fault_applied: String,
     /// Per log category (`EVENTS`, `WARNINGS`, `ERRORS`): whether its messages go to the logger.
     logging: [bool; 3],
 }
@@ -390,8 +399,8 @@ impl Instance {
     /// The simulation for the parameters as set, built when it is not there yet.
     fn ensure_sim(&mut self) -> Result<(), Fail> {
         if self.sim.is_none() {
-            let (sim, speed) = self.build_sim(&self.set)?;
-            (self.sim, self.orientation_speed) = (Some(sim), speed);
+            let (sim, speed, cfg) = self.build_sim(&self.set, "")?;
+            (self.sim, self.orientation_speed, self.cfg) = (Some(sim), speed, Some(cfg));
             self.take_sample();
         }
         Ok(())
@@ -400,7 +409,7 @@ impl Instance {
     /// The simulation for the parameters in `set`: the config of the FMU or of `config_file`, with the effect switches
     /// that were set on top, with the config's orientation speed. Refused when it would give other variables than the
     /// model description has.
-    fn build_sim(&self, set: &[Option<Value>]) -> Result<(Sim, f64), Fail> {
+    fn build_sim(&self, set: &[Option<Value>], faults: &str) -> Result<(Sim, f64, Config), Fail> {
         let find = |kind: Kind| self.find(&kind);
         let machine = self.text_in(set, find(Kind::Machine));
         // The FMU's own machine, which may come from a machine file; another one by its id among the registered.
@@ -422,6 +431,10 @@ impl Instance {
                 cfg.set_text(&format!("effects.{name} = {on}")).map_err(refused)?;
             }
         }
+        // The faults of a saved state, in place of the config's: the ones it was taken with.
+        if !faults.is_empty() {
+            sim_components::set_config_text(entry, &mut cfg, faults).map_err(refused)?;
+        }
         let speed = sim_components::program::orientation_speed_of(&cfg).map_err(refused)?;
         let sim = Sim::new(entry, &cfg).map_err(refused)?;
         let signals = sim.signal_infos();
@@ -439,7 +452,7 @@ impl Instance {
                 expected.iter().zip(&found).find(|(a, b)| a != b).map_or(String::new(), |(a, _)| a.0.into());
             return Err(("fmi-error-variables", differing));
         }
-        Ok((sim, speed))
+        Ok((sim, speed, cfg))
     }
 
     fn take_sample(&mut self) {
@@ -540,6 +553,7 @@ impl Instance {
         (self.mode, self.start_time, self.sim) = (Mode::Instantiated, 0.0, None);
         self.set.iter_mut().for_each(|v| *v = None);
         self.latched = [false; 3];
+        (self.cfg, self.fault_applied) = (None, String::new());
         Ok(fmi2OK)
     }
 
@@ -621,6 +635,18 @@ impl Instance {
             self.note(EVENTS, fmi2OK, &self.tr.tr_arg("fmi-log-command", &format!("{now:?}: {what}")));
         }
         self.latched = on;
+        // A new text in `command.fault` (`PART:KIND[:SEVERITY]`, as `sim-cli --fault`) injects that fault from now on.
+        let spec = self.text_value(self.find(&Kind::Fault));
+        if !spec.is_empty() && spec != self.fault_applied {
+            self.fault_applied = spec.clone();
+            if let (Some(sim), Some(cfg)) = (self.sim.as_mut(), self.cfg.as_mut())
+                && let Err(e) = sim.inject(self.model.entry, cfg, &spec)
+            {
+                warnings.push(
+                    self.tr.tr_arg("fmi-error-fault", &format!("{spec}: {}", self.tr.tr_arg(e.key(), e.detail()))),
+                );
+            }
+        }
         let refused = apply(self.sim.as_mut().expect("checked above"), &applied);
         warnings.extend(refused.iter().map(|key| self.tr.tr_arg("fmi-refused", self.tr.tr(key))));
         for warning in &warnings {
@@ -662,6 +688,11 @@ impl Instance {
             set: self.set.clone(),
             latched: self.latched,
             snapshot: self.sim.as_ref().filter(|_| stepping).map(|sim| (sim.snapshot(), self.sample.clone())),
+            faults: self
+                .cfg
+                .as_ref()
+                .filter(|_| stepping)
+                .map_or(String::new(), sim_components::inject::faults_assignment),
         }
     }
 
@@ -701,17 +732,19 @@ impl Instance {
     pub(crate) fn set_state(&mut self, state: &FmuState) -> Result<fmi2Status, Fail> {
         self.check_state(state)?;
         let refused = || ("fmi-error-fmu-state", state.guid.clone());
-        let (sim, sample, speed) = if matches!(state.mode, Mode::Stepping | Mode::Terminated) {
+        let (sim, sample, speed, cfg) = if matches!(state.mode, Mode::Stepping | Mode::Terminated) {
             let (snapshot, sample) = state.snapshot.as_ref().ok_or_else(refused)?;
-            let (mut sim, speed) = self.build_sim(&state.set)?;
+            let (mut sim, speed, cfg) = self.build_sim(&state.set, &state.faults)?;
             sim.restore(snapshot).map_err(|_| refused())?;
-            (Some(sim), sample.clone(), speed)
+            (Some(sim), sample.clone(), speed, Some(cfg))
         } else {
-            (None, Vec::new(), self.orientation_speed)
+            (None, Vec::new(), self.orientation_speed, None)
         };
         (self.mode, self.start_time, self.set, self.sim) = (state.mode, state.start_time, state.set.clone(), sim);
+        // The text of `command.fault` that was set is taken as applied: a fault in the state is already in the simulation.
         self.orientation_speed = speed;
-        (self.sample, self.latched) = (sample, state.latched);
+        self.fault_applied = self.text_in(&state.set, self.find(&Kind::Fault));
+        (self.sample, self.latched, self.cfg) = (sample, state.latched, cfg);
         self.note(EVENTS, fmi2OK, &self.tr.tr_arg("fmi-log-state", &format!("{:?} {:?}", self.mode, self.now())));
         Ok(fmi2OK)
     }
@@ -736,8 +769,8 @@ impl Instance {
 }
 
 /// The serialized state's format; a state of another one (format 2 replayed its steps, format 3 had the snapshot layout
-/// of before 25 November, format 4 had no checksum) is refused by name.
-const STATE_MAGIC: &[u8] = b"sim-fmi state 5\0";
+/// of before 25 November, format 4 had no checksum, format 5 had no fault state, format 6 not the faults themselves) is refused by name.
+const STATE_MAGIC: &[u8] = b"sim-fmi state 7\0";
 
 impl FmuState {
     /// The state as bytes: the format, the FMU's version, then little-endian numbers, lengths as u64, texts as UTF-8,
@@ -781,6 +814,7 @@ impl FmuState {
                 out.extend(bytes);
             }
         }
+        text(&mut out, &self.faults);
         // The checksum of everything before it: a flipped byte is damage, not a state that reads back as another one.
         out.extend(crate::crc32(&out).to_le_bytes());
         out
@@ -840,7 +874,8 @@ impl FmuState {
             }
             _ => return None,
         };
-        Some(Self { guid, mode, start_time, set, latched, snapshot })
+        let faults = read.text()?;
+        Some(Self { guid, mode, start_time, set, latched, snapshot, faults })
     }
 }
 
@@ -945,6 +980,8 @@ pub(crate) fn instantiate(
             sample: Vec::new(),
             strings: Vec::new(),
             latched: [false; 3],
+            cfg: None,
+            fault_applied: String::new(),
             logging: [logging_on, true, true],
         })
     }));
@@ -1503,7 +1540,7 @@ mod tests {
     /// format or version, not as damaged; a whole state of this version reads back, and one byte more is damage.
     #[test]
     fn a_state_of_another_format_or_version_is_refused_by_name() {
-        for format in [2, 3, 4] {
+        for format in [2, 3, 4, 5] {
             let old = [format!("sim-fmi state {format}\0").as_bytes(), &[0; 40]].concat();
             let named = Some(("fmi-error-fmu-state-version", format!("sim-fmi state {format}")));
             assert_eq!(FmuState::from_bytes(&old).err(), named);
@@ -1521,6 +1558,7 @@ mod tests {
             set: set.clone(),
             latched: [true, false, true],
             snapshot: None,
+            faults: "fault = [{ part = \"guide\" }]".into(),
         };
         let bytes = state.to_bytes();
         let back = FmuState::from_bytes(&bytes).unwrap();
@@ -1529,6 +1567,7 @@ mod tests {
             ("{guid}", Mode::Initialising, 0.25, set, [true, false, true])
         );
         assert!(back.snapshot.is_none());
+        assert_eq!(back.faults, "fault = [{ part = \"guide\" }]");
         let longer = [bytes.as_slice(), &[0]].concat();
         assert_eq!(FmuState::from_bytes(&longer).err().map(|e| e.0), Some("fmi-error-fmu-state"));
         // A flipped byte anywhere after the version is damage, found by the checksum.

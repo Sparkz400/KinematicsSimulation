@@ -105,6 +105,12 @@ class Sim:
         """The columns of `analyze` over the run since the start or the last `reset`."""
     def verdicts(self) -> dict[str, Any]:
         """"check", "motor", "value", "limit", "ok" on the run since the start or the last `reset`."""
+    def inject_fault(self, part: str, kind: str, severity: float = 1.0) -> None:
+        """Inject a fault from now on (`faults(config)` lists the parts and kinds); refused with ValueError, nothing changed, where
+        the machine cannot take it. `reset` keeps it."""
+    def fault_report(self) -> dict[str, list[Any]]:
+        """What the injected faults did: part, kind, severity (now), start_s, begun, and where the drives' monitoring tripped
+        after the fault began detected_by (the monitor or None), detected_motor, detected_after_s."""
 
 def machines(lang: Literal["en", "de"] = "en") -> list[MachineRow]: ...
 def signals(config: Config) -> dict[str, list[str]]:
@@ -246,6 +252,22 @@ def margins(config: Config, *, bands: bool = False) -> dict[str, Any]:
     """Per run and motor the velocity loop's margins: run, motor, crossover_hz, phase_margin_deg, gain_margin_db,
     peak_sensitivity, peak_frequency_hz, ok. crossover_hz and phase_margin_deg are NaN without a gain crossover in the
     band (not measurable; ok then judges the gain margin alone)."""
+
+def faults(config: Config) -> dict[str, list[Any]]:
+    """Every part and kind of fault the machine takes: part, kind, ok (the config takes it) and reason (why not, else "").
+    Inject one with `config["fault"] = [{"part": ..., "kind": ..., "severity": 1.0, "start_s": 0.5}]`."""
+
+def fault_run(
+    config: Config,
+    *,
+    cycle: bool = False,
+    move_to: Sequence[float] | None = None,
+    path: str | None = None,
+    trajectory: str | None = None,
+    time_optimal: bool = False,
+    time: float = 2.0,
+) -> dict[str, list[Any]]:
+    """Run `time` s as `run` does and give what the injected faults did, the columns of `Sim.fault_report`."""
 
 def accuracy(config: Config, *, points: int = 5, repeats: int = 5, dwell: float = 0.3) -> dict[str, Any]:
     """Static positioning accuracy along ISO 230-2 and ISO 9283: per axis and target axis, target, mean_up, mean_down,

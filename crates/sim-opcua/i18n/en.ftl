@@ -13,6 +13,7 @@ opcua-disable = Disable the drives
 opcua-stop-category = Stop category: writing 0, 1 or 2 stops the machine (0 torque off, 1 quick-stop ramp then off, 2 brake and hold)
 opcua-enable = Enable the drives
 opcua-path = Path, as in a path file
+opcua-fault = Fault to inject from now on, as PART:KIND or PART:KIND:SEVERITY (see sim-cli faults); a refusal shows in status.refused
 opcua-path-time-optimal = Plan the path as fast as the motors allow
 opcua-run-path = Run the path
 opcua-error-path-line = The path has a line that cannot be read: each line is `line`, `arc` or `spline` with its numbers.

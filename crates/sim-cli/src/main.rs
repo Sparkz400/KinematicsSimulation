@@ -54,7 +54,7 @@ fn texts(lang: &str, entry: &MachineEntry) -> Translations {
 struct Args(Vec<String>);
 
 /// Options every command takes, each with a value.
-const COMMON: [&str; 12] = [
+const COMMON: [&str; 13] = [
     "--machine-file",
     "--config",
     "--catalog",
@@ -65,6 +65,7 @@ const COMMON: [&str; 12] = [
     "--belt",
     "--axis",
     "--set",
+    "--fault",
     "--out",
     "--lang",
 ];
@@ -94,6 +95,43 @@ const PART_OPTIONS: [(&str, &str); 6] = [
 ];
 /// The ways to say what the machine should do: one at most.
 const MOTIONS: [&str; 4] = ["--cycle", "--move", "--trajectory", "--path"];
+
+/// `--fault PART:KIND[:SEVERITY[:START_S]]` (severity 1 and start 0 where left out), as the one `--set fault=[...]` that
+/// says the same (`[[fault]]` of the config): the words with the `--fault` pairs taken out and that `--set` last, and the
+/// first `--fault` word that does not read, if any.
+fn expand_faults(words: Vec<String>) -> (Vec<String>, Option<String>) {
+    let (mut rest, mut faults, mut bad) = (Vec::new(), Vec::new(), None);
+    let mut words = words.into_iter();
+    while let Some(word) = words.next() {
+        if word != "--fault" {
+            rest.push(word);
+            continue;
+        }
+        let Some(value) = words.next() else {
+            rest.push(word);
+            continue;
+        };
+        let parts: Vec<&str> = value.split(':').collect();
+        let name = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+        let number = |s: Option<&&str>, default: f64| {
+            s.map_or(Some(default), |s| s.parse().ok().filter(|v: &f64| v.is_finite()))
+        };
+        match (parts.as_slice(), number(parts.get(2), 1.0), number(parts.get(3), 0.0)) {
+            ([part, kind, ..], Some(severity), Some(start)) if parts.len() <= 4 && name(part) && name(kind) => {
+                faults.push(format!(
+                    "{{ part = \"{part}\", kind = \"{kind}\", severity = {severity:?}, start_s = {start:?} }}"
+                ));
+            }
+            _ => {
+                bad.get_or_insert(format!("--fault {value}"));
+            }
+        }
+    }
+    if !faults.is_empty() {
+        rest.extend(["--set".to_string(), format!("fault=[{}]", faults.join(", "))]);
+    }
+    (rest, bad)
+}
 
 impl Args {
     /// Refuses what would otherwise be ignored without a word: an option the command does not know (a
@@ -171,7 +209,8 @@ impl Args {
 }
 
 fn main() {
-    let args = Args(std::env::args().skip(1).collect());
+    let (words, bad_fault) = expand_faults(std::env::args().skip(1).collect());
+    let args = Args(words);
     if args.flag("--version") || args.flag("-V") {
         println!("sim-cli {}", env!("CARGO_PKG_VERSION"));
         return;
@@ -193,6 +232,10 @@ fn main() {
     }
     let entry = machine(&args).unwrap_or(MACHINES[0]);
     let tr = texts(lang, entry);
+    if let Some(arg) = bad_fault {
+        eprintln!("{}", tr.tr_arg("cli-error-bad-argument", &arg));
+        std::process::exit(2);
+    }
     if let Err(Failure(key, arg)) = dispatch(&args, &tr) {
         if key == "cli-usage" {
             // Not everything: the help of the command that was meant, or with no command the overview.
@@ -314,6 +357,7 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         Some("tune") => &["--phase-margin", "--gain-margin", "--no-notch"],
         Some("modes") => &["--axis-index", "--points", "--shapes"],
         Some("workspace") => &["--z", "--points"],
+        Some("faults") => &[],
         Some("replay") => &["--trace", "--map", "--tolerance"],
         Some("fit") => &[
             "--trace",
@@ -381,6 +425,7 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some("tune") => tune(args, tr),
         Some("modes") => modes(args),
         Some("workspace") => workspace(args),
+        Some("faults") => faults(args),
         Some("replay") => replay(args, tr),
         Some("fit") => fit(args, tr),
         Some("identify") => identify(args, tr),
@@ -535,6 +580,30 @@ fn poses(args: &Args, sim: &Sim, cfg: &Config, tr: &Translations) -> Result<Opti
     sim.plan_path(pieces, args.flag("--time-optimal")).map(Some).map_err(refused)
 }
 
+/// On the error stream: the injected faults (`--fault`, `[[fault]]`), one line each (`FaultLine`): what, how bad now, from
+/// when, and whether a drive's monitoring caught it (which monitor on which motor, how long after the fault began, the
+/// stopping distance per axis and when the machine stood).
+fn tell_faults(tr: &Translations, faults: &[sim_components::inject::FaultLine], motors: &[sim_core::MotorInfo]) {
+    for f in faults {
+        let what = format!("{} {}, {:.2} from {:.4} s", f.part, f.kind, f.severity, f.start_s);
+        eprintln!("{}", tr.tr_arg("cli-fault-line", &what));
+        match &f.detected {
+            _ if !f.begun => eprintln!("{}", tr.tr("cli-fault-not-begun")),
+            None => eprintln!("{}", tr.tr("cli-fault-undetected")),
+            Some((trip, after)) => {
+                let stopped = trip.stopped.map_or_else(|| "-".to_string(), |t| format!("{t:.4} s"));
+                let detail = format!(
+                    "{}: {}, {after:.4} s; {} ({stopped})",
+                    tr.tr(trip.monitor.key()),
+                    motors[trip.drive].id,
+                    pose_text(&trip.stopping)
+                );
+                eprintln!("{}", tr.tr_arg("cli-fault-detected", &detail));
+            }
+        }
+    }
+}
+
 fn pose_text(pose: &[f64]) -> String {
     pose.iter().map(|x| format!("{x:.4}")).collect::<Vec<_>>().join(" ")
 }
@@ -599,6 +668,7 @@ fn tell_run(tr: &Translations, sim: &Sim) {
             eprintln!("{}", tr.tr_arg("cli-run-impact", &detail));
         }
     }
+    tell_faults(tr, &sim.fault_report(), sim.machine.motors());
     if let Some(f) = &sim.control.fault {
         let motors = sim.machine.motors();
         let reactions: Vec<String> =
@@ -1858,6 +1928,12 @@ fn verdicts(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some(samples) => verdict_bands_sampled(entry, &cfg, &bounds(&cfg)?, samples, seed.unwrap_or(1) as u64)?,
         None => verdict_bands(entry, &cfg, &if args.flag("--bands") { bounds(&cfg)? } else { Vec::new() })?,
     };
+    // The bands are many runs; the report is of the one run of the config as it is (nothing without faults).
+    let mut sim = Sim::new(entry, &cfg)?;
+    if !sim.injection.is_empty() {
+        let load = analyse_cycle_with(&mut sim, false).map_err(|e| Failure(e.key, String::new()))?;
+        tell_faults(tr, &load.faults, &motors);
+    }
     let row = |check: &str| bands.iter().find(|b| b.verdict.check == check).map(|b| b.verdict.value);
     tell_start(tr, row("thermal-warm-start"), row("thermal-cycle-repeat"));
     let result = judged;
@@ -2053,6 +2129,7 @@ fn analyze(args: &Args, tr: &Translations) -> Result<(), Failure> {
         None => analyse_cycle_with(&mut sim, views),
     }
     .map_err(|e| Failure(e.key, String::new()))?;
+    tell_faults(tr, &load.faults, sim.machine.motors());
     tell_start(tr, load.warm_start.map(|w| w.change), load.warm_start.and_then(|w| w.repeat));
     if let Some(w) = load.warm_start.filter(|w| w.period > 1) {
         eprintln!("{}", tr.tr_arg("cli-thermal-start-period", &w.period.to_string()));
@@ -2503,6 +2580,19 @@ fn workspace(args: &Args) -> Result<(), Failure> {
         let (x, y) = (at(slice.x, k % slice.n), at(slice.y, k / slice.n));
         let (condition, acceleration) = (slice.condition[k], slice.acceleration[k]);
         writeln!(out, "{x:.6},{y:.6},{condition:.6},{},{acceleration:.4}", u8::from(slice.goes[k])).map_err(io)?;
+    }
+    out.flush().map_err(io)
+}
+
+/// `faults <machine>`: every fault the machine takes as `part`, `kind` and what `--fault` does with that pair on this config: `ok`,
+/// or the key of the refusal (`error-fault-needs-effect` with the switch, `error-fault-needs-value` with the keys), tab-separated.
+fn faults(args: &Args) -> Result<(), Failure> {
+    let (entry, cfg) = machine_and_config(args)?;
+    let mut out = output(args, "--out")?;
+    writeln!(out, "part\tkind\tresult").map_err(io)?;
+    for row in sim_components::inject::fault_table(entry, &cfg)? {
+        let result = row.refused.map_or("ok".to_string(), |(key, detail)| format!("{key}: {detail}"));
+        writeln!(out, "{}\t{}\t{result}", row.part, row.kind).map_err(io)?;
     }
     out.flush().map_err(io)
 }

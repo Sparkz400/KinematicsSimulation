@@ -694,9 +694,16 @@ impl Machine for Based {
     fn substeps_wanted(&self, state: &[f64], torque: &[f64], dt: f64, substeps: u32) -> u32 {
         self.inner.substeps_wanted(&state[..self.n()], torque, dt, substeps)
     }
+    fn motor_flux_loss(&self, state: &[f64]) -> Vec<f64> {
+        self.inner.motor_flux_loss(&state[..self.n()])
+    }
     fn after_step(&mut self, state: &mut [f64], dt: f64) {
         let n = self.n();
         self.inner.after_step(&mut state[..n], dt)
+    }
+    fn fault_event(&mut self, state: &mut [f64], part: &str, kind: &str, severity: f64) {
+        let n = self.n();
+        self.inner.fault_event(&mut state[..n], part, kind, severity)
     }
     fn memory(&self) -> Vec<f64> {
         self.inner.memory()
@@ -706,6 +713,12 @@ impl Machine for Based {
     }
     fn set_part_temperatures(&mut self, rises: &[f64]) {
         self.inner.set_part_temperatures(rises)
+    }
+    fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
+        self.inner.fault_parts()
+    }
+    fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
+        self.inner.set_fault(part, kind, severity)
     }
     /// The lower of the machine's resonance and the base's lowest mode that moves the tool along its first axis.
     fn resonance_hz(&self, tool_pose: &[f64]) -> Option<f64> {

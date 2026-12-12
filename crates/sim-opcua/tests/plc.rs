@@ -1522,3 +1522,28 @@ async fn a_long_cycle_keeps_real_time() {
     pacing_adds_up(&pacing, dt);
     assert!(pacing.lost_s <= 0.25 * pacing.wall_s, "lost {} s of {} s: {pacing:?}", pacing.lost_s, pacing.wall_s);
 }
+
+/// A fault written to `command.fault` as PART:KIND:SEVERITY is injected from that moment (the machine's fault report has it, which
+/// the PLC sees as a change of the signals); one the machine refuses and a spec that does not read are shown in `status.refused` and
+/// change nothing; the empty text a client may write first does nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fault_written_by_the_plc_is_injected_and_a_refused_one_is_shown() {
+    let entry = MACHINES[0];
+    let plc = connect(entry, "fault-input").await;
+    let table = sim_components::inject::fault_table(entry, &entry.config()).unwrap();
+    let taken = table.iter().find(|r| r.refused.is_none()).unwrap();
+    let refused_row = table.iter().find(|r| r.refused.is_some()).unwrap();
+    let text = |spec: String| vec![("command.fault".to_string(), Variant::from(spec))];
+    let refused = || async { plc.read(&["status.refused".to_string()]).await.remove(0) };
+    assert!(plc.write(text(String::new())).await[0].is_good());
+    plc.carried_out(0.1).await;
+    assert_eq!(refused().await, Variant::from(""));
+    for bad in ["nothing", "a:b:c:d", &format!("{}:{}", refused_row.part, refused_row.kind)] {
+        assert!(plc.write(text(bad.to_string())).await[0].is_good());
+        plc.carried_out(0.1).await;
+        assert_ne!(refused().await, Variant::from(""), "{bad}");
+    }
+    assert!(plc.write(text(format!("{}:{}:0.5", taken.part, taken.kind))).await[0].is_good());
+    plc.carried_out(0.1).await;
+    assert_eq!(refused().await, Variant::from(""), "the fault the machine takes settles the refusal");
+}

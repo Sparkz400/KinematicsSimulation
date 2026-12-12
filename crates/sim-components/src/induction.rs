@@ -23,6 +23,13 @@
 //! circles (`flux_setpoint`); asked for the curve's torque the control sets that flux too, so that `torque_curve` is
 //! the torque the control delivers; the q current is held within what the flux leaves of the voltage circle
 //! (`voltage_iq`); torque = 3/2 p (L_m / L_r) psi i_sq.
+//! An open phase (`DriveFaults::phase_open`, phase a of the star winding with no neutral): i_a = 0 and so i_b = -i_c, which
+//! in the stator's frame (alpha on phase a, beta across b and c) is i_s,alpha = 0. The converter sets only u_beta (the
+//! line voltage b-c over sqrt 3, at most U_dc / sqrt 3 as before); u_alpha is whatever the open winding then has, and does
+//! no work. The fluxes are kept in the stator's own frame (w_k = 0, `reframe`) with psi_s,alpha = (L_m / L_r) psi_r,alpha,
+//! which is i_s,alpha = 0: no new state, the rotor's alpha flux alone carries that axis, and the model's torque, power
+//! and energy stay as they are. The converter goes on in its own frame (`Phases::frame_angle`): it sees the currents
+//! turned into it and its voltage is turned out of it, and keeps no check for the loss of the phase.
 //! PI current controllers on i_sd and i_sq with the decoupling the model gives: sigma L_s di/dt = u - R_sigma i + ...,
 //! sigma = 1 - L_m^2 / (L_s L_r), R_sigma = R_s + (L_m / L_r)^2 R_r; tuned with Kp = sigma L_s / T and
 //! Tn = sigma L_s / R_sigma the current follows its setpoint with T. The speed and position loops above are the servo's.
@@ -55,6 +62,12 @@ pub struct Induction {
     pub slip_filter: f64,
     /// The rotor flux at the rated voltage and frequency, unloaded: the field-oriented drive's setpoint.
     pub rated_flux: f64,
+}
+
+/// The pair `v` = [d, q] turned by `angle`.
+fn rotate(v: [f64; 2], angle: f64) -> [f64; 2] {
+    let (s, c) = angle.sin_cos();
+    [c * v[0] - s * v[1], s * v[0] + c * v[1]]
 }
 
 /// Phase amplitude per line-to-line RMS voltage: sqrt 2 / sqrt 3.
@@ -107,6 +120,22 @@ impl Induction {
         let is = [(lr * x[0] - lm * x[2]) / det, (lr * x[1] - lm * x[3]) / det];
         let ir = [(ls * x[2] - lm * x[0]) / det, (ls * x[3] - lm * x[1]) / det];
         (is, ir)
+    }
+
+    /// Phase a opens (`open`) or closes: the fluxes go from the converter's frame to the stator's, turned by its frame angle,
+    /// and the alpha stator flux is set to what i_s,alpha = 0 needs, (L_m / L_r) psi_r,alpha: the rotor's flux is continuous,
+    /// the current in the stator is not (it goes into the arc). On the way back there is no current in phase a to meet, and the
+    /// fluxes only turn. Returns the change of the stored energy (<= 0 on opening, the minimum over psi_s,alpha being i_s,alpha = 0).
+    pub(crate) fn reframe(&self, d: &mut Drive, open: bool) -> f64 {
+        let before = self.stored_energy(&d.phases.x);
+        let turn = if open { d.phases.frame_angle } else { -d.phases.frame_angle };
+        let x = d.phases.x;
+        let (s, r) = (rotate([x[0], x[1]], turn), rotate([x[2], x[3]], turn));
+        d.phases.x = [s[0], s[1], r[0], r[1]];
+        if open {
+            d.phases.x[0] = self.magnetizing / self.rotor * r[0];
+        }
+        self.stored_energy(&d.phases.x) - before
     }
 
     /// The torque of the fluxes: 3/2 p (psi_s x i_s).
@@ -412,12 +441,19 @@ impl Induction {
     pub(crate) fn rates(&self, p: &DriveParams, d: &Drive, w: &[f64], speed: f64, out: &mut [f64]) -> f64 {
         let x = [w[0], w[4], w[5], w[6]];
         let (is, ir) = self.currents(&x);
-        let (u, w_k, rs, rr) = (d.phases.u, d.phases.frame_speed, d.winding_resistance(p), self.rotor_resistance);
+        let open = d.faults.phase_open;
+        // Open: the stator's frame (w_k = 0), `u` is what the converter puts across b and c.
+        let w_k = if open { 0.0 } else { d.phases.frame_speed };
+        let (u, rs, rr) = (d.phases.u, d.winding_resistance(p), self.rotor_resistance);
         let slip = w_k - self.pole_pairs * speed;
         out[0] = u[0] - rs * is[0] + w_k * x[1];
         out[4] = u[1] - rs * is[1] - w_k * x[0];
         out[5] = -rr * ir[0] + slip * x[3];
         out[6] = -rr * ir[1] - slip * x[2];
+        if open {
+            // i_s,alpha = 0 holds: psi_s,alpha follows psi_r,alpha (u_alpha is what it takes).
+            out[0] = self.magnetizing / self.rotor * out[5];
+        }
         let torque = 1.5 * self.pole_pairs * (x[0] * is[1] - x[1] * is[0]);
         out[1] = 1.5 * (u[0] * is[0] + u[1] * is[1]);
         out[2] = 1.5 * (rs * (is[0] * is[0] + is[1] * is[1]) + rr * (ir[0] * ir[0] + ir[1] * ir[1]));
@@ -432,6 +468,8 @@ impl Induction {
         let rs = d.winding_resistance(p);
         let imax = p.overload.as_ref().filter(|_| d.overloaded).map_or(f64::INFINITY, |o| o.base_current);
         let (is, _) = self.currents(&d.phases.x);
+        // The converter works in its own frame; with a phase open the fluxes are in the stator's.
+        let is = if d.faults.phase_open { rotate(is, -d.phases.frame_angle) } else { is };
         d.iron_loss = 0.0;
         if !self.field_oriented {
             // Slip compensation from the torque the converter estimates from its own power: the air gap's, (3/2 u . i
@@ -442,9 +480,9 @@ impl Induction {
                 if self.slip_compensation { self.rated_slip * ph.estimate / p.rated_torque } else { 0.0 };
             let w_k = synchronous + compensation.copysign(synchronous);
             let u = self.vf_voltage(w_k).min(supply);
-            ph.u = [0.0, u];
             ph.frame_speed = w_k;
             d.voltage = u;
+            Self::output(d, [0.0, u], supply, dt);
             return;
         }
         let ph = &mut d.phases;
@@ -480,8 +518,22 @@ impl Induction {
                 ph.integral[n] += p.current_ki * error[n] * dt;
             }
         }
-        ph.u = [ud, uq];
         d.voltage = ud.hypot(uq);
+        Self::output(d, [ud, uq], supply, dt);
+    }
+
+    /// Puts the voltage `u` the converter set in its frame on the winding for the step and turns its frame on. With a phase
+    /// open the winding has the stator's frame (`reframe`): the beta part of the voltage at the step's middle angle, within
+    /// what the two legs give, and none across the open phase.
+    fn output(d: &mut Drive, u: [f64; 2], supply: f64, dt: f64) {
+        let open = d.faults.phase_open;
+        let ph = &mut d.phases;
+        ph.u = if open {
+            [0.0, rotate(u, ph.frame_angle + 0.5 * ph.frame_speed * dt)[1].clamp(-supply, supply)]
+        } else {
+            u
+        };
+        ph.frame_angle = (ph.frame_angle + ph.frame_speed * dt).rem_euclid(TAU);
     }
 
     /// The step done: the RMS phase current and the torque. V/f: the torque is what the drive gave, and its estimate for
@@ -695,6 +747,153 @@ mod tests {
         assert!((plain / 2.947 - 1.0).abs() < 0.06, "{plain} rad/s");
         let compensated = drop(true);
         assert!(compensated.abs() < 0.4, "{compensated} rad/s");
+    }
+
+    /// V/f, 50 Hz at the rated voltage, rotor held at `speed`, phase a open from the start: (the mean torque over the last
+    /// 0.2 s, ten periods of the mains and twenty of the torque's ripple, after 1.8 s which is 13 rotor time constants; the
+    /// largest phase current's amplitude in them).
+    fn open_phase_run(speed: f64) -> (f64, f64) {
+        let p = params(false, 4.5);
+        let mut d = Drive::at_rest(&p, 0.0, 0.0, 0.0);
+        d.set_phase_open(&p, true);
+        let peak = std::cell::Cell::new(0.0f64);
+        let command = |t: f64, d: &mut Drive| {
+            d.speed_command = 50.0 * TAU / 2.0;
+            if t > 1.8 {
+                peak.set(peak.get().max(d.current * SQRT_2));
+            }
+        };
+        let trace = run(&p, &mut d, f64::INFINITY, speed, |_| 0.0, command, 2.0);
+        let late: Vec<_> = trace.iter().filter(|r| r[0] > 1.8).collect();
+        (late.iter().map(|r| r[2]).sum::<f64>() / late.len() as f64, peak.get())
+    }
+
+    /// A motor with a phase open has no starting torque, and by hand: the converter keeps its voltage across b and c, 326.60 V
+    /// at beta, and i_a = 0 makes the stator's alpha flux follow the rotor's, which stays at 0 at rest, so the torque
+    /// 3/2 p psi_s,alpha i_s,beta is 0, at every instant. The current is the locked rotor's Z = (7.7071 + j 12.388) Ohm
+    /// (|Z| = 14.590 Ohm), 326.60 / 14.590 = 22.385 A as before, pulsating at 50 Hz instead of turning. The healthy motor on the
+    /// same terms, rotor current |i_r| = w L_m |i_s| / |R_r + j w L_r| = 141.37 * 22.385 / 147.69 = 21.43 A, starts with
+    /// T = 3/2 p R_r |i_r|^2 / w = 3 * 3.5 * 459.2 / 314.16 = 15.35 N m.
+    #[test]
+    fn a_motor_with_an_open_phase_has_no_starting_torque_and_the_locked_rotor_current() {
+        let (mean, peak) = open_phase_run(0.0);
+        assert!(mean.abs() < 1e-9, "{mean} N m");
+        assert!((peak / 22.385 - 1.0).abs() < 3e-3, "{peak} A against 22.385");
+        // The healthy motor, as the equivalent circuit has it (`steady`): the starting torque.
+        let p = params(false, 4.5);
+        let m = motor(&p);
+        let start = m.torque(&m.steady(4.5, [0.0, m.rated_voltage], m.rated_frequency, 0.0));
+        assert!((start / 15.35 - 1.0).abs() < 3e-3, "{start} N m");
+    }
+
+    /// The double revolving field, by hand, at a rotor 4 % under the field's speed. U = 326.60 V (beta, amplitude), w = 314.16,
+    /// slips s' = 12.566 and 2 w - s' = 615.75 rad/s (the backward field's); Z(s') = R_s + j w L_s + w s' L_m^2 / (R_r + j s' L_r)
+    /// at the two slips: Z_f = 4.5 + j 147.65 + 314.16 * 12.566 * 0.2025 / (3.5 + j 5.9061) = 4.5 + j 147.65 + 799.4 / (3.5 + j 5.9061)
+    /// = 4.5 + j 147.65 + (47.43 - j 80.04) = (51.93 + j 67.61) Ohm; Z_b = 4.5 + j 147.65 + 314.16 * 615.75 * 0.2025 /
+    /// (3.5 + j 289.4) = 4.5 + j 147.65 + (0.1654 - j 13.69)... the model's numbers in `double_field`, which does the same
+    /// arithmetic. The series current I = 2 U / |Z_f + Z_b| and the mean torque 3/2 p R_r L_m^2 (I / 2)^2 (s'f / (R_r^2 +
+    /// s'f^2 L_r^2) - s'b / (R_r^2 + s'b^2 L_r^2)): forward minus backward. The cross terms only pulsate (at 100 Hz).
+    #[test]
+    fn a_running_motor_with_an_open_phase_has_the_double_revolving_fields_mean_torque() {
+        let p = params(false, 4.5);
+        let m = motor(&p);
+        let (w, rs, rr, lm, ls, lr) = (m.rated_frequency, 4.5, 3.5, 0.45, 0.47, 0.47);
+        let u = m.rated_voltage;
+        for slip in [0.04, 0.2, 0.6] {
+            let w_r = (1.0 - slip) * w;
+            let (sf, sb) = (w - w_r, w + w_r);
+            // Z(s') as a complex number (re, im).
+            let z = |s: f64| {
+                let (den_re, den_im) = (rr, s * lr);
+                let n = den_re * den_re + den_im * den_im;
+                let k = w * s * lm * lm;
+                (rs + k * den_re / n, w * ls - k * den_im / n)
+            };
+            let (zf, zb) = (z(sf), z(sb));
+            let current = 2.0 * u / (zf.0 + zb.0).hypot(zf.1 + zb.1);
+            let ripple = |s: f64| s / (rr * rr + s * s * lr * lr);
+            let by_hand = 1.5 * 2.0 * rr * lm * lm * (current / 2.0).powi(2) * (ripple(sf) - ripple(sb));
+            let (mean, peak) = open_phase_run(w_r / 2.0);
+            assert!((mean / by_hand - 1.0).abs() < 5e-3, "at slip {slip}: {mean} N m against {by_hand}");
+            assert!((peak / current - 1.0).abs() < 5e-3, "at slip {slip}: {peak} A against {current}");
+        }
+    }
+
+    /// The converter sets its voltage in its own frame and the stator takes the beta part, by hand: V/f at 50 Hz, the frame at
+    /// 0.3 rad, one base step of 62.5 us turns it by w dt = 314.16 * 62.5e-6 = 0.019635 rad, so the voltage is held at the
+    /// step's middle, 0.3 + 0.0098175 = 0.3098175 rad: u_beta = 326.60 cos 0.3098175 = 326.60 * 0.95239 = 311.05 V, u_alpha = 0 (it is what the open
+    /// winding makes of itself and does no work), and the frame stands at 0.319635 rad for the next step.
+    #[test]
+    fn with_a_phase_open_the_converters_voltage_is_its_beta_part_at_the_steps_middle_angle() {
+        let p = params(false, 4.5);
+        let m = motor(&p);
+        let mut d = Drive::at_rest(&p, 0.0, 0.0, 0.0);
+        d.set_phase_open(&p, true);
+        (d.speed_command, d.phases.frame_angle) = (50.0 * TAU / 2.0, 0.3);
+        m.control(&mut d, &p, 0.0);
+        assert_eq!(d.phases.u[0], 0.0);
+        assert!((d.phases.u[1] - 311.05).abs() < 0.02, "{} V", d.phases.u[1]);
+        assert!((d.phases.frame_angle - 0.319_635).abs() < 1e-6, "{}", d.phases.frame_angle);
+        assert!((d.voltage - 326.60).abs() < 0.01, "the converter's own voltage, {} V", d.voltage);
+    }
+
+    /// The converter measures the currents in its frame: the stator's beta current at a frame angle of 90 degrees is its d
+    /// current (d at 90 degrees is beta). By hand, psi_s = [0, 0.5], psi_r = [0, 0.3] Wb: i_s,beta = (0.47 * 0.5 - 0.45 * 0.3) /
+    /// 0.0184 = 5.4348 A, i_s,alpha = 0; the rotor-flux model of the field-oriented drive, held at its steady value L_m i_d =
+    /// 0.45 * 5.4348 = 2.4457 Wb A... stays there where the d current it sees is that one (without the turn it sees 0 and the
+    /// estimate falls by 1.1 mWb in the step).
+    #[test]
+    fn with_a_phase_open_the_converter_sees_the_stator_current_in_its_own_frame() {
+        let p = params(true, 4.5);
+        let m = motor(&p);
+        let mut d = Drive::at_rest(&p, 0.0, 0.0, 0.0);
+        d.set_phase_open(&p, true);
+        d.phases.x = [0.0, 0.5, 0.0, 0.3];
+        d.phases.frame_angle = std::f64::consts::FRAC_PI_2;
+        let target = 0.45 * (0.47 * 0.5 - 0.45 * 0.3) / 0.0184;
+        d.phases.estimate = target;
+        m.control(&mut d, &p, 0.0);
+        assert!((d.phases.estimate - target).abs() < 1e-9, "{} against {target}", d.phases.estimate);
+    }
+
+    /// Field-oriented with a phase open and no phase-loss monitoring, as the drive has it: the loops go on regulating the
+    /// currents they see in their frame, and what they get is a torque that pulsates, with a mean nowhere near the demand.
+    /// Observed with the rotor held at 100 rad/s and 5 N m asked: the healthy drive gives 5.000 N m flat; with the phase open
+    /// the torque swings from -8.8 to 5.3 N m around a mean of -1.9 (the loop is stable, the flux sags from 0.995 to 0.63 Wb).
+    /// Ranges, not hand values: the converter's response to a currents it cannot make is the control law's, not the motor's.
+    #[test]
+    fn a_field_oriented_drive_with_a_phase_open_swings_around_a_mean_far_from_the_demand() {
+        let p = params(true, 4.5);
+        let mut d = Drive::at_rest(&p, 0.0, 0.0, 0.0);
+        d.set_phase_open(&p, true);
+        let trace = run(&p, &mut d, f64::INFINITY, 100.0, |_| 0.0, |_, d| d.torque_command = 5.0, 2.0);
+        let late: Vec<_> = trace.iter().filter(|r| r[0] > 1.5).map(|r| r[2]).collect();
+        let mean = late.iter().sum::<f64>() / late.len() as f64;
+        let (low, high) = late.iter().fold((f64::MAX, f64::MIN), |(l, h), &t| (l.min(t), h.max(t)));
+        assert!(mean < 2.5 && high - low > 8.0, "mean {mean}, from {low} to {high} N m");
+    }
+
+    /// The interrupted current's energy, by hand. Fluxes [1.0, 0.3, 0.8, 0.2] Wb with the converter's frame at the stator's
+    /// (angle 0): det = 0.47^2 - 0.45^2 = 0.0184 H^2, i_s,alpha = (0.47 * 1.0 - 0.45 * 0.8) / det = 5.978 A. After the phase
+    /// opens psi_s,alpha = 0.45 / 0.47 * 0.8 = 0.76596 Wb and i_s,alpha = 0; the energy is quadratic in psi_s,alpha with the
+    /// curvature 3/2 L_r / det = 38.315 J / Wb^2, so it falls by 38.315 / 2 * (1.0 - 0.76596)^2 = 1.0494 J. The beta axis is
+    /// untouched; closing the phase again only turns the fluxes back (here by 90 degrees) and costs nothing.
+    #[test]
+    fn opening_a_phase_takes_the_energy_of_its_current_and_closing_it_takes_none() {
+        let p = params(false, 4.5);
+        let m = motor(&p);
+        let mut d = Drive::at_rest(&p, 0.0, 0.0, 0.0);
+        d.phases.x = [1.0, 0.3, 0.8, 0.2];
+        let fall = d.set_phase_open(&p, true);
+        assert!((fall + 1.0494).abs() < 1e-3, "{fall} J");
+        let (is, _) = m.currents(&d.phases.x);
+        assert!(is[0].abs() < 1e-12 && (d.phases.x[1] - 0.3).abs() < 1e-15, "{is:?}");
+        d.phases.frame_angle = std::f64::consts::FRAC_PI_2;
+        let before = m.stored_energy(&d.phases.x);
+        assert!(d.set_phase_open(&p, false).abs() < 1e-12);
+        // Turned by -90 degrees: (alpha, beta) -> (beta, -alpha), the energy as it was.
+        assert!((d.phases.x[0] - 0.3).abs() < 1e-12 && (d.phases.x[1] + 0.765_957).abs() < 1e-5, "{:?}", d.phases.x);
+        assert!((m.stored_energy(&d.phases.x) - before).abs() < 1e-12);
     }
 
     /// The field-oriented curve on a 540 V link (phase amplitude 540 / sqrt 3 = 311.77 V, the 400 V plate needs 326.6 V)

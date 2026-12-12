@@ -41,3 +41,5 @@ fmi-velocity = Drehzahlsollwert in Drehzahlregelung, am Motor
 fmi-error-drive-mode = Keine solche Betriebsart (position, velocity, torque): { $arg }
 fmi-stop-category = Stoppkategorie: wie command.enable auf false die Antriebe anhält, "0" sofort momentfrei, "1" an der Schnellhalterampe, dann aus, "2" die Bahn abbremsen und mit Moment halten
 fmi-error-stop-category = Unbekannte Stoppkategorie (0, 1 oder 2): { $arg }
+fmi-fault = Ab jetzt einzuspeisender Fehler als TEIL:ART oder TEIL:ART:SCHWERE (Teile und Arten wie in sim-cli faults); ein neuer Text ist ein neuer Fehler
+fmi-error-fault = Ein Fehler, den die Maschine nicht annehmen kann, nichts geändert: { $arg }
