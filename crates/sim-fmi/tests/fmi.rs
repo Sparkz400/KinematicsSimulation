@@ -370,7 +370,7 @@ fn a_saved_fmu_state_restores_the_simulation_bit_for_bit() {
         bytes.resize(size, 0);
         assert_eq!(fmi2SerializeFMUstate(c, state, bytes.as_mut_ptr() as *mut c_char, size), fmi2OK);
         assert_eq!(fmi2SerializeFMUstate(c, state, bytes.as_mut_ptr() as *mut c_char, size - 1), fmi2Error);
-        assert!(bytes.starts_with(b"sim-fmi state 7\0"));
+        assert!(bytes.starts_with(b"sim-fmi state 8\0"));
         assert_eq!(fmi2FreeFMUstate(c, &mut state), fmi2OK);
         assert!(state.is_null());
         fmi2FreeInstance(c);
@@ -1035,5 +1035,42 @@ fn a_saved_fmu_state_carries_the_faults_injected_before_it() {
         fmi2FreeFMUstate(other, &mut restored);
         fmi2FreeInstance(c);
         fmi2FreeInstance(other);
+    }
+}
+
+/// `command.fault` set but not yet applied (no step since) when a state is taken: setting the state and stepping again injects
+/// the fault, as the first step did, bit for bit. Before, the state did not say the text had not been applied and the retried
+/// step ran healthy.
+#[test]
+fn a_state_taken_before_a_set_fault_is_applied_applies_it_when_set() {
+    let entry = MACHINES[0];
+    let (model, resources) = unpack(entry, "state-pending-fault");
+    let cfg = load_config(entry, &model.config_text).unwrap();
+    let table = sim_components::inject::fault_table(entry, &cfg).unwrap();
+    let row = table.iter().find(|r| r.refused.is_none() && r.kind == "friction").unwrap();
+    let (fault, signals, setpoint) = (vr(&model, &Kind::Fault), signal_refs(&model), vr(&model, &Kind::Setpoint(0)));
+    let first: f64 = model.variables[setpoint as usize].start.as_ref().unwrap().parse().unwrap();
+    // The axis moves (a setpoint 1 mm on at every step): friction is felt only by a carriage that moves.
+    let step = |c: fmi2Component, k: usize| {
+        let (size, target) = (16.0 * 6.25e-5, first + 0.001 * (k + 1) as f64);
+        unsafe { assert_eq!(fmi2SetReal(c, &setpoint, 1, &target), fmi2OK) };
+        assert_eq!(unsafe { fmi2DoStep(c, k as f64 * size, size, 1) }, fmi2OK, "step {k}");
+        get_reals(c, &signals)
+    };
+    let healthy = instantiate_started(&model, &resources);
+    let healthy_run: Vec<Vec<f64>> = (0..6).map(|k| step(healthy, k)).collect();
+    let c = instantiate_started(&model, &resources);
+    set_text(c, fault, &format!("{}:{}:1", row.part, row.kind));
+    let mut state = std::ptr::null_mut();
+    unsafe { assert_eq!(fmi2GetFMUstate(c, &mut state), fmi2OK) };
+    let run: Vec<Vec<f64>> = (0..6).map(|k| step(c, k)).collect();
+    assert_ne!(run, healthy_run, "the fault changes nothing the test can see");
+    unsafe { assert_eq!(fmi2SetFMUstate(c, state), fmi2OK) };
+    let retried: Vec<Vec<f64>> = (0..6).map(|k| step(c, k)).collect();
+    assert_eq!(retried, run);
+    unsafe {
+        fmi2FreeFMUstate(c, &mut state);
+        fmi2FreeInstance(c);
+        fmi2FreeInstance(healthy);
     }
 }
