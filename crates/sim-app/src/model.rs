@@ -3371,7 +3371,9 @@ impl Model {
         let axes = machine.axes();
         let heights = (axes.get(2)?.min, axes[2].max);
         let z = self.inputs.workspace_z.unwrap_or((heights.0 + heights.1) / 2.0).clamp(heights.0, heights.1);
-        machine.condition(&[0.0, 0.0, z])?;
+        let mut probe = vec![0.0; axes.len()];
+        probe[2] = z;
+        machine.condition(&probe)?;
         // Each motor's peak torque, from its own drive (`Run::rated` takes it so too).
         let sim = Sim::new(self.entry, &self.config).ok()?;
         let peak: Vec<f64> = (0..machine.motors().len()).map(|k| sim.control.drive_params_of(k).peak_torque).collect();
