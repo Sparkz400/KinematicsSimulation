@@ -73,6 +73,12 @@ fn faults_of_one_part_and_kind_in_a_config_layer_whatever_their_order() {
         let got = ratio(&[list.into()], t, healthy);
         assert!((got - want).abs() < 1e-9, "list at {t} s: {got}, by hand {want}");
     }
+    // The guide's own friction fault (law 5 at severity 1, 1 + 4 s): 2.6 at 0.2 s, 2.6 x 4.6 = 11.96 at 0.4 s.
+    let guide = list.replace(r#"part = "friction", kind = "lubrication_loss""#, r#"part = "guide", kind = "friction""#);
+    for (t, want) in [(0.2, 2.6), (0.4, 11.96)] {
+        let got = ratio(std::slice::from_ref(&guide), t, healthy);
+        assert!((got - want).abs() < 1e-9, "guide at {t} s: {got}, by hand {want}");
+    }
     let bursts = r#"fault = [{ part = "friction", kind = "lubrication_loss", severity = 0.6 },
         { part = "friction", kind = "lubrication_loss", severity = 1.0, start_s = 0.2, pattern = "intermittent",
           period_s = 0.1, duty = 0.5 }]"#;
