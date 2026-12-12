@@ -285,6 +285,8 @@ pub struct PanelState {
     pub runs_view: bool,
     /// A click in the 3D view adds a target to the cycle (`Model::place_waypoint`) in place of picking a part.
     pub place: bool,
+    /// With `place`: the target the next click's is added after; `None`: at the end.
+    pub place_after: Option<usize>,
     /// The light theme in place of the dark one.
     pub light: bool,
 }
@@ -318,6 +320,10 @@ pub enum Action {
     AddObstacle,
     RemoveObstacle(usize),
     RemoveWaypoint(usize),
+    /// Look for a way round the obstacles (`Model::find_route`), take it (`apply_route`) or drop what was found.
+    FindRoute,
+    ApplyRoute,
+    DiscardRoute,
     Scope(usize, bool),
     /// Seconds of history the scopes show.
     Window(f64),
@@ -1108,12 +1114,32 @@ fn path_targets(ui: &mut Ui, model: &Model, panels: PanelState, actions: &mut Ve
             let switch = ui.add_enabled(can, Checkbox::new(&mut place, tr("ui-path-place")));
             switch.on_disabled_hover_text(tr("ui-path-no-mapping"));
             if place != panels.place {
-                actions.push(Action::Panels(PanelState { place, ..panels }));
+                actions.push(Action::Panels(PanelState { place, place_after: None, ..panels }));
             }
+            if let Some(i) = panels.place_after.filter(|_| panels.place) {
+                ui.label(RichText::new(model.tr.tr_arg("ui-path-after", &(i + 1).to_string())).small().color(dim()));
+            }
+            ui.horizontal_wrapped(|ui| {
+                let find = ui.add_enabled(!model.route_running(), egui::Button::new(tr("ui-route-find")));
+                if find.on_hover_text(tr("ui-route-find-hint")).clicked() {
+                    actions.push(Action::FindRoute);
+                }
+                if model.route.is_some() {
+                    if ui.button(tr("ui-route-apply")).clicked() {
+                        actions.push(Action::ApplyRoute);
+                    }
+                    if ui.button(tr("ui-route-discard")).clicked() {
+                        actions.push(Action::DiscardRoute);
+                    }
+                }
+            });
             for (i, target) in targets.iter().enumerate() {
                 ui.horizontal(|ui| {
                     let values: Vec<String> = target.iter().map(|v| format!("{v:.3}")).collect();
                     ui.label(format!("{} {}", i + 1, values.join("  ")));
+                    if ui.small_button(tr("ui-path-after-here")).clicked() {
+                        actions.push(Action::Panels(PanelState { place: true, place_after: Some(i), ..panels }));
+                    }
                     if ui.small_button(tr("ui-path-remove")).clicked() {
                         actions.push(Action::RemoveWaypoint(i));
                     }

@@ -1980,3 +1980,86 @@ fn a_click_in_the_view_adds_a_target_where_it_looked_and_a_drag_adds_none() {
     d.state_mut().model.undo();
     d.wait("the target gone", |d| d.state().model.waypoints().len() == before.len());
 }
+
+/// "Find a way round" looks for the ways in the background and only draws them; the config keeps its cycle until "Use
+/// this way", which writes them in as one undo step that takes them out again; any other edit drops what was found. A
+/// box across the straight traverse of the default gantry (the cycle of the router's own test) needs both moves routed.
+#[test]
+fn a_way_round_a_box_is_drawn_first_and_only_then_taken_and_undo_takes_it_out() {
+    let mut d = Driver::new();
+    d.tab("ui-parameters");
+    for setting in [
+        "profile.min_clearance_m = 0.04",
+        "start.pose = [0.1, 0.05]",
+        r#"obstacles = [{ name = "box", centre_m = [0.65, -0.05, -0.65], size_m = [0.1, 0.2, 0.2] }]"#,
+        "cycle.segment = [{ target = [0.9, 0.05], dwell_s = 0.1, payload = true }, \
+         { target = [0.1, 0.05], dwell_s = 0.1, payload = false }]",
+    ] {
+        d.state_mut().model.set_value(setting);
+    }
+    d.wait("the cycle set", |d| d.state().model.waypoints().len() == 2);
+    let header = format!("{} (2)", d.tr("ui-path"));
+    d.click(Role::Button, &header);
+    d.settle();
+    d.button_of("ui-route-find");
+    d.wait("a way found", |d| d.state().model.route.is_some());
+    let moved = d.state().model.route.as_ref().unwrap().moved.clone();
+    assert_eq!(moved, [0, 1]);
+    assert!(d.state().model.route.as_ref().unwrap().lines.iter().all(|l| l.len() > 24));
+    let has_via =
+        |d: &Driver| d.state().model.config.array("cycle.segment").unwrap().iter().any(|s| s.get("via").is_some());
+    assert!(!has_via(&d), "nothing taken yet");
+    d.settle();
+    d.button_of("ui-route-apply");
+    d.wait("the way taken", |d| has_via(d));
+    assert!(d.state().model.route.is_none());
+    d.state_mut().model.undo();
+    d.wait("the way out again", |d| !has_via(d));
+    // Found again, then any edit drops it.
+    d.settle();
+    d.button_of("ui-route-find");
+    d.wait("a way found again", |d| d.state().model.route.is_some());
+    d.state_mut().model.set_value("profile.min_clearance_m = 0.03");
+    d.wait("the way dropped", |d| d.state().model.route.is_none());
+}
+
+/// A target of the cycle is taken by its sphere in the view and dragged: it follows the pointer, the camera does not
+/// turn, and the whole drag is one undo step. "After" on a target makes the next click add after that one, not at the
+/// end.
+#[test]
+fn a_target_is_dragged_by_its_sphere_and_a_click_adds_after_the_one_asked_for() {
+    let mut d = Driver::new();
+    d.tab("ui-parameters");
+    let before = d.state().model.waypoints();
+    let header = format!("{} ({})", d.tr("ui-path"), before.len());
+    d.click(Role::Button, &header);
+    d.settle();
+    let label = d.tr("ui-path-place");
+    d.click(Role::CheckBox, &label);
+    d.wait("the switch on", |d| d.state().panels.place);
+    let screen = |d: &mut Driver, pose: &[f64]| {
+        let place = d.state().model.scene_place(pose).expect("a scene point");
+        let world = d.app.world_mut();
+        let (camera, transform) =
+            world.query_filtered::<(&Camera, &GlobalTransform), With<WorldCamera>>().single(world).unwrap();
+        camera.world_to_viewport(transform, to_bevy(place)).expect("on screen")
+    };
+    let at = screen(&mut d, &before[0]);
+    let yaw = d.state().orbit.yaw;
+    d.drag(MouseButton::Left, at, Vec2::new(40.0, 0.0), 6);
+    d.wait("the target moved", |d| d.state().model.waypoints()[0] != before[0]);
+    assert_eq!(d.state().orbit.yaw, yaw, "the camera stayed");
+    assert_eq!(d.state().model.waypoints().len(), before.len());
+    d.state_mut().model.undo();
+    d.wait("the drag undone in one step", |d| d.state().model.waypoints() == before);
+    // After the first target: the next click lands at index 1.
+    d.state_mut().panels.place_after = Some(0);
+    let aim = [0.5, 0.2];
+    let at = screen(&mut d, &aim);
+    d.click_at(at);
+    d.wait("a target inserted", |d| d.state().model.waypoints().len() == before.len() + 1);
+    let now = d.state().model.waypoints();
+    assert!((now[1][0] - aim[0]).abs() < 1e-3 && (now[1][1] - aim[1]).abs() < 1e-3, "{now:?}");
+    assert_eq!(now[0], before[0]);
+    assert_eq!(now[2], before[1]);
+}

@@ -858,6 +858,12 @@ fn draw_paths(state: Res<State>, mut gizmos: Gizmos, mut wide: Gizmos<PathGizmos
         let colour = palette(if obstacle.contact { ui::LIMIT } else { ui::dim() });
         gizmos.cube(Transform::from_translation(centre).with_scale(size), colour.with_alpha(0.6));
     }
+    // The way round the obstacles that was found, before it is taken: the lines through its via points.
+    if let Some(route) = &state.model.route {
+        for line in &route.lines {
+            gizmos.linestrip(line.iter().map(|p| to_bevy(*p)), palette(ui::ACTUAL));
+        }
+    }
     // The cycle's targets while clicks add them: numbered by their order along the line, which closes on the first.
     if state.panels.place {
         let places: Vec<Vec3> = state.model.waypoint_places().into_iter().map(to_bevy).collect();
@@ -1358,6 +1364,7 @@ fn orbit_camera(
     ghosts: Query<(), Or<(With<GhostPart>, With<ObstacleFace>)>>,
     mut pressed_at: Local<Option<Vec2>>,
     mut panning: Local<bool>,
+    mut grabbed: Local<Option<usize>>,
     mut last_aspect: Local<f32>,
 ) {
     let (mut camera, lens, seen_from) = camera.into_inner();
@@ -1377,6 +1384,28 @@ fn orbit_camera(
     if buttons.just_pressed(MouseButton::Left) {
         *pressed_at = window.cursor_position().filter(|_| over_view);
     }
+    // With the path switch on, a target in the view can be taken by its sphere (within 12 pixels) and dragged: the
+    // pose follows where the pointer looks, and the camera does not turn.
+    if buttons.just_pressed(MouseButton::Left)
+        && state.panels.place
+        && let Some(at) = pressed_at.as_ref().copied()
+    {
+        let seen = |p: [f64; 3]| lens.world_to_viewport(seen_from, to_bevy(p)).ok().map(|s| s.distance(at));
+        let nearest = state.model.waypoint_places().into_iter().enumerate().filter_map(|(i, p)| Some((i, seen(p)?)));
+        *grabbed = nearest.min_by(|a, b| a.1.total_cmp(&b.1)).filter(|(_, d)| *d < 12.0).map(|(i, _)| i);
+        if grabbed.is_some() {
+            *pressed_at = None;
+        }
+    }
+    if !buttons.pressed(MouseButton::Left) {
+        *grabbed = None;
+    }
+    if let (Some(i), Some(at)) = (*grabbed, window.cursor_position())
+        && let Ok(ray) = lens.viewport_to_world(seen_from, at)
+    {
+        let scene = |v: Vec3| [v.x as f64, -v.z as f64, v.y as f64];
+        state.model.move_waypoint(i, scene(ray.origin), scene(*ray.direction));
+    }
     // A click, not the end of a turn of the camera: let go within a few pixels of where it was pressed.
     if buttons.just_released(MouseButton::Left)
         && let (Some(from), Some(at)) = (pressed_at.take(), window.cursor_position())
@@ -1387,7 +1416,8 @@ fn orbit_camera(
             if let Ok(ray) = lens.viewport_to_world(seen_from, at) {
                 // Bevy's (x, y, z) is the scene's (x, z, -y): back again.
                 let scene = |v: Vec3| [v.x as f64, -v.z as f64, v.y as f64];
-                state.model.place_waypoint(scene(ray.origin), scene(*ray.direction));
+                let after = state.panels.place_after;
+                state.model.place_waypoint(scene(ray.origin), scene(*ray.direction), after);
             }
             return;
         }
@@ -1946,6 +1976,9 @@ fn panels(
             Action::AddObstacle => model.add_obstacle(),
             Action::RemoveObstacle(i) => model.remove_obstacle(i),
             Action::RemoveWaypoint(i) => model.remove_waypoint(i),
+            Action::FindRoute => model.find_route(),
+            Action::ApplyRoute => model.apply_route(),
+            Action::DiscardRoute => model.route = None,
             Action::Scope(scope, visible) => model.scopes[scope].visible = visible,
             Action::Window(seconds) => model.window_s = seconds,
             Action::Freeze(frozen) => model.set_frozen(frozen),
