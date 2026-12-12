@@ -792,6 +792,12 @@ fn optimise(
     // The new cycle itself is TOML; its lifts say what changed in it, as the command line writes them.
     let mut rows: Vec<(String, String, String)> =
         found.changes.iter().filter(|c| c.0 != "cycle.segment").cloned().collect();
+    // A move given a way round the obstacles (`route::reroute_candidates`): its via points, as the command line writes them.
+    for route in &found.routes {
+        let points: Vec<String> =
+            route.via.iter().map(|p| p.iter().map(|x| format!("{x:.4}")).collect::<Vec<_>>().join(" ")).collect();
+        rows.push((format!("cycle.segment[{}].via_m", route.segment), String::new(), points.join("; ")));
+    }
     for lift in &found.lifts {
         let [a, b, c] = lift.segments;
         rows.push((

@@ -283,6 +283,10 @@ pub struct PanelState {
     pub part: Option<(&'static str, usize)>,
     /// The bottom panel shows the kept runs (`Model::run_plots`) in place of the live scopes.
     pub runs_view: bool,
+    /// A click in the 3D view adds a target to the cycle (`Model::place_waypoint`) in place of picking a part.
+    pub place: bool,
+    /// With `place`: the target the next click's is added after; `None`: at the end.
+    pub place_after: Option<usize>,
     /// The light theme in place of the dark one.
     pub light: bool,
 }
@@ -311,6 +315,15 @@ pub enum Action {
     Target(usize, f64),
     Command(Command),
     Param(String, Value),
+    /// The obstacles of the config, as the editor now has them; a new one beside the tool.
+    Obstacles(Vec<sim_core::Obstacle>),
+    AddObstacle,
+    RemoveObstacle(usize),
+    RemoveWaypoint(usize),
+    /// Look for a way round the obstacles (`Model::find_route`), take it (`apply_route`) or drop what was found.
+    FindRoute,
+    ApplyRoute,
+    DiscardRoute,
     Scope(usize, bool),
     /// Seconds of history the scopes show.
     Window(f64),
@@ -985,6 +998,8 @@ pub fn setup(ui: &mut Ui, model: &Model, panels: PanelState, actions: &mut Vec<A
                 actions.push(Action::Inputs(inputs));
             }
             ui.separator();
+            obstacles(ui, model, actions);
+            path_targets(ui, model, panels, actions);
             // In a scope of its own, empty or not: its first row comes with the first change of a drag, and drawn straight
             // into `ui` it changed the ids of the fields below, which ended the drag after one step.
             ui.push_id("changed-params", |ui| changed_params(ui, model));
@@ -1033,6 +1048,105 @@ pub fn setup(ui: &mut Ui, model: &Model, panels: PanelState, actions: &mut Vec<A
             }
         }
     });
+}
+
+/// The obstacles of the config: each one's name, centre and size in the 3D view's coordinates (the machine's bodies are
+/// drawn there, which is not always the pose of its axes), and buttons to add one and to remove one. Every change goes
+/// as one `Action::Obstacles`, so that it is one step to undo.
+fn obstacles(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
+    let tr = |key: &str| model.tr.tr(key).to_string();
+    let list = model.obstacle_list();
+    egui::CollapsingHeader::new(format!("{} ({})", tr("ui-obstacles"), list.len())).id_salt("obstacles").show(
+        ui,
+        |ui| {
+            ui.label(RichText::new(tr("ui-obstacles-hint")).small().color(dim()));
+            let mut edited = list.clone();
+            let mut removed = None;
+            for (i, obstacle) in edited.iter_mut().enumerate() {
+                ui.push_id(i, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add(TextEdit::singleline(&mut obstacle.name).desired_width(140.0));
+                        if ui.small_button(tr("ui-obstacle-remove")).clicked() {
+                            removed = Some(i);
+                        }
+                    });
+                    for (label, values, least) in [
+                        ("ui-obstacle-centre", &mut obstacle.aabb.centre, -100.0),
+                        ("ui-obstacle-size", &mut obstacle.aabb.size, sim_app::model::MIN_OBSTACLE_M),
+                    ] {
+                        ui.horizontal(|ui| {
+                            for (axis, value) in ["x", "y", "z"].iter().zip(values.iter_mut()) {
+                                let drag = DragValue::new(value).speed(0.005).range(least..=100.0).max_decimals(4);
+                                ui.add(drag.prefix(format!("{axis} "))).on_hover_text(tr(label));
+                            }
+                            ui.label(RichText::new(tr(label)).small().color(dim()));
+                        });
+                    }
+                });
+            }
+            if let Some(i) = removed {
+                actions.push(Action::RemoveObstacle(i));
+            } else if edited != list {
+                actions.push(Action::Obstacles(edited));
+            }
+            if ui.button(tr("ui-obstacle-add")).clicked() {
+                actions.push(Action::AddObstacle);
+            }
+        },
+    );
+}
+
+/// The cycle's targets, in order, each with Remove, and the switch that has a click in the 3D view add one: the tool's
+/// pose that puts it on the line the click looked along. The optimiser then finds the way round the obstacles between
+/// them (`route`).
+fn path_targets(ui: &mut Ui, model: &Model, panels: PanelState, actions: &mut Vec<Action>) {
+    let tr = |key: &str| model.tr.tr(key).to_string();
+    let targets = model.waypoints();
+    if targets.is_empty() {
+        return;
+    }
+    egui::CollapsingHeader::new(format!("{} ({})", tr("ui-path"), targets.len())).id_salt("path-targets").show(
+        ui,
+        |ui| {
+            ui.label(RichText::new(tr("ui-path-hint")).small().color(dim()));
+            let mut place = panels.place;
+            let can = model.can_place();
+            let switch = ui.add_enabled(can, Checkbox::new(&mut place, tr("ui-path-place")));
+            switch.on_disabled_hover_text(tr("ui-path-no-mapping"));
+            if place != panels.place {
+                actions.push(Action::Panels(PanelState { place, place_after: None, ..panels }));
+            }
+            if let Some(i) = panels.place_after.filter(|_| panels.place) {
+                ui.label(RichText::new(model.tr.tr_arg("ui-path-after", &(i + 1).to_string())).small().color(dim()));
+            }
+            ui.horizontal_wrapped(|ui| {
+                let find = ui.add_enabled(!model.route_running(), egui::Button::new(tr("ui-route-find")));
+                if find.on_hover_text(tr("ui-route-find-hint")).clicked() {
+                    actions.push(Action::FindRoute);
+                }
+                if model.route.is_some() {
+                    if ui.button(tr("ui-route-apply")).clicked() {
+                        actions.push(Action::ApplyRoute);
+                    }
+                    if ui.button(tr("ui-route-discard")).clicked() {
+                        actions.push(Action::DiscardRoute);
+                    }
+                }
+            });
+            for (i, target) in targets.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    let values: Vec<String> = target.iter().map(|v| format!("{v:.3}")).collect();
+                    ui.label(format!("{} {}", i + 1, values.join("  ")));
+                    if ui.small_button(tr("ui-path-after-here")).clicked() {
+                        actions.push(Action::Panels(PanelState { place: true, place_after: Some(i), ..panels }));
+                    }
+                    if ui.small_button(tr("ui-path-remove")).clicked() {
+                        actions.push(Action::RemoveWaypoint(i));
+                    }
+                });
+            }
+        },
+    );
 }
 
 /// The check picked in the top bar: per motor its value, limit and how much of the limit it uses.

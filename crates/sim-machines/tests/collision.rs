@@ -1079,3 +1079,197 @@ fn a_leaning_z_axis_is_pushed_on_its_coordinates_at_whichever_part_touches() {
     }
     assert!((speeds[0] - speeds[1]).abs() > 1e-3, "the Z axis's foot and the payload move alike: {speeds:?}");
 }
+
+/// Moves the lift-and-lower optimiser cannot help with, and the way round them `route::reroute_cycle` finds.
+/// `analysis::lifts` only moves the lift of a lift, traverse and lower triple; a cycle that moves straight from pick to
+/// place through a box was refused as configured, although a way round it exists. The router gives such a move via
+/// points (`corners_m`: lines through them, not the spline that swings past its via points) before the search, and the
+/// cycle with them is judged by the collision check and every verdict. Beside it a way is written by hand, the clearance
+/// of which is worked out below, as the measure of a good way.
+///
+/// T-gantry, pick at x = 0.1 and place at x = 0.9, both at z = 0.05, moving straight along x. A box 0.1 m wide at
+/// x = 0.65 in the view (axis 0.5, the view is 0.15 m to the right), top at -0.65 + 0.1 = -0.55. At z = 0.05 the
+/// payload, 0.802 m to 0.702 m below the tool, hangs at -0.752 to -0.652: inside the box's -0.75 to -0.55 in z, so the
+/// straight move touches the box. Over it at z = 0.30 the payload's bottom is at 0.30 - 0.802 = -0.502, and the clearance
+/// is -0.502 + 0.55 = 0.048 m, as in `a_box_under_the_traverse_is_judged_by_the_collision_check`; the via points at the
+/// start and end columns (x = 0.1 and 0.9) are 0.3 m and more beside the box. A way over the box that keeps 0.04 m has
+/// its tool at z >= 0.04 - 0.55 + 0.802 = 0.292 m over it, so a via point at or above that height.
+const STRAIGHT_GANTRY_CYCLE: &str = "cycle.segment = [{ target = [0.9, 0.05], dwell_s = 0.1, payload = true }, \
+     { target = [0.1, 0.05], dwell_s = 0.1, payload = false }]";
+const ROUTED_GANTRY_CYCLE: &str = "cycle.segment = [\
+     { target = [0.9, 0.05], dwell_s = 0.1, payload = true, corners_m = 0.01, via = [[0.1, 0.30], [0.9, 0.30]] }, \
+     { target = [0.1, 0.05], dwell_s = 0.1, payload = false, corners_m = 0.01, via = [[0.9, 0.30], [0.1, 0.30]] }]";
+const GANTRY_SETTINGS: [&str; 3] = [
+    "profile.min_clearance_m = 0.04",
+    "start.pose = [0.1, 0.05]",
+    r#"obstacles = [{ name = "box", centre_m = [0.65, -0.05, -0.65], size_m = [0.1, 0.2, 0.2] }]"#,
+];
+
+fn gantry_with(cycle: &str) -> (&'static sim_core::MachineEntry, Config) {
+    let entry = find("t-gantry").unwrap();
+    (entry, with(entry, &[GANTRY_SETTINGS[0], GANTRY_SETTINGS[1], GANTRY_SETTINGS[2], cycle]))
+}
+
+#[test]
+fn a_box_across_a_straight_traverse_gets_a_way_over_it_that_keeps_the_clearance_by_hand() {
+    use sim_components::route::reroute_cycle;
+    let (entry, straight) = gantry_with(STRAIGHT_GANTRY_CYCLE);
+    let planned = check_cycle(entry, &straight).unwrap().unwrap();
+    assert!(planned.clearance < 0.0 && planned.contact.is_some(), "{planned:?}");
+    // The way over the box at z = 0.30 by hand: 0.048 m, no contact.
+    let (_, by_hand) = gantry_with(ROUTED_GANTRY_CYCLE);
+    let planned = check_cycle(entry, &by_hand).unwrap().unwrap();
+    assert!((planned.clearance - 0.048).abs() < 1e-9 && planned.contact.is_none(), "{planned:?}");
+    // The router's: both moves, each with via points, the highest at 0.292 m or more (the hand bound), the cycle with
+    // them keeping the 0.04 m the config asks for.
+    let (routed, routes) = reroute_cycle(entry, &straight).unwrap().unwrap();
+    assert_eq!(routes.iter().map(|r| r.segment).collect::<Vec<_>>(), [0, 1], "{routes:?}");
+    for route in &routes {
+        let top = route.via.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max);
+        assert!(top >= 0.292 - 1e-9, "{route:?}");
+    }
+    let planned = check_cycle(entry, &routed).unwrap().unwrap();
+    assert!(planned.contact.is_none() && planned.clearance >= 0.04 - 1e-9, "{planned:?}");
+    // Quicker than the way by hand once it is free (`route::polish`): the planner's time along the hand route's arch
+    // (z = 0.30, straight rises at both ends, 0.01 m corners) for the two legs of the first segment, from (0.1, 0.05)
+    // to (0.9, 0.05) both, is 5.47 s; the router's takes about 4.1 s. Without the polish it is 5.46 s.
+    {
+        use sim_components::path::{ARC_SLACK, Tolerance, plan};
+        let resolved = sim_components::catalog::resolve(entry, &straight).unwrap();
+        let machine = (entry.build)(&resolved).unwrap();
+        let pieces = sim_components::control::lines_through(&[vec![0.1, 0.30], vec![0.9, 0.30]], &[0.9, 0.05]);
+        let tolerance = Tolerance { path: resolved.non_negative("profile.path_tolerance_m").unwrap(), corner: 0.01 };
+        let cycle_s = resolved.positive("profile.cycle_s").unwrap();
+        let leg = plan(machine.axes(), &[0.1, 0.05], &pieces, cycle_s, tolerance, ARC_SLACK).unwrap().last().unwrap().0;
+        let first = routes.iter().find(|r| r.segment == 0).unwrap();
+        assert!(first.time < 0.85 * 2.0 * leg, "the router's {} s against {} s by hand", first.time, 2.0 * leg);
+    }
+    // Seeded: the same config gives the same ways.
+    assert_eq!(reroute_cycle(entry, &straight).unwrap().unwrap().1, routes);
+    // A cycle that keeps the clearance as written is left as it is.
+    assert!(reroute_cycle(entry, &by_hand).unwrap().is_none());
+}
+
+/// The optimiser gives the moves their way first and goes on from that cycle: the result has the way in its
+/// `cycle.segment` change, runs without a touch, and passes every verdict.
+#[test]
+fn the_optimiser_goes_on_from_the_way_the_router_gave_a_box_across_the_traverse() {
+    use sim_components::analysis::optimise_cycle;
+    let (entry, straight) = gantry_with(STRAIGHT_GANTRY_CYCLE);
+    let found = optimise_cycle(entry, &straight, 1).unwrap();
+    assert_eq!(found.routes.iter().map(|r| r.segment).collect::<Vec<_>>(), [0, 1], "{:?}", found.routes);
+    let mut applied = straight.clone();
+    let cycle = found.changes.iter().find(|c| c.0 == "cycle.segment").unwrap();
+    applied.set_text(&format!("cycle.segment = {}", cycle.2)).unwrap();
+    let planned = check_cycle(entry, &applied).unwrap().unwrap();
+    assert!(planned.contact.is_none() && planned.clearance >= 0.04 - 1e-9, "{planned:?}");
+    let load = analyse_cycle(&mut Sim::new(entry, &applied).unwrap()).unwrap();
+    assert!(load.contact.is_none());
+    let judged = verdicts(&applied, &load).unwrap();
+    assert!(judged.iter().all(|v| v.ok), "{:?}", judged.iter().filter(|v| !v.ok).map(|v| v.check).collect::<Vec<_>>());
+}
+
+/// The same on the three-axis portal (`machines/xyz-portal.toml`), where no lift helps: a post 0.1 x 0.2 m across the
+/// diagonal of its cycle (x 0.45 to 0.55, y 0.15 to 0.35) and 1.5 m high, more than the 0.3 m the Z axis lifts. The
+/// portal's tool is a point, drawn at the pose plus the machine file's origin (0, -0.03, 0.06) (`scene_origin`), so
+/// the tool is at z = 0.31 inside the post's z range and the gap is the one in the plane. The diagonal from (0.1, 0.1)
+/// to (0.9, 0.4) reaches the post's face x = 0.45 at y = 0.1 + 0.3 (0.45 - 0.1) / 0.8 - 0.03 = 0.20125, inside the face
+/// (0.15 to 0.35): a contact there. The way round by one via point at (0.5, 0.02) and the same height: two lines, the
+/// first (0.1, 0.1) to (0.5, 0.02) with slope -0.2 passes 0.15 m under the post's nearer corner (0.45, 0.15) (at
+/// x = 0.45 it is at y = 0.03 - 0.03 = 0), the second (0.5, 0.02) to (0.9, 0.4) with slope 0.95 passes under the corner
+/// (0.55, 0.15): the line is there at y = 0.02 + 0.95 * 0.05 - 0.03 = 0.0375, 0.1125 m under the corner, and the
+/// distance from a point to a line is that over sqrt(1 + 0.95^2) = 0.08156 m (the foot of the perpendicular at 0.2655
+/// of the line, inside the segment, at x = 0.606). The least clearance of the cycle, the way back the same.
+const PORTAL_POST: &str = r#"obstacles = [{ name = "post", centre_m = [0.5, 0.25, 0.25], size_m = [0.1, 0.2, 1.5] }]"#;
+
+fn portal_with(settings: &[&str]) -> (&'static sim_core::MachineEntry, Config) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines/xyz-portal.toml");
+    let entry = load_file(&path).unwrap();
+    (entry, with(entry, settings))
+}
+
+#[test]
+fn a_post_across_the_portals_diagonal_gets_a_way_round_it_as_good_as_the_one_by_hand() {
+    use sim_components::route::reroute_cycle;
+    let limit = "profile.min_clearance_m = 0.02";
+    let (entry, straight) = portal_with(&[limit, PORTAL_POST]);
+    let planned = check_cycle(entry, &straight).unwrap().unwrap();
+    assert!(planned.clearance < 0.0, "{planned:?}");
+    // The first contact is on the post's near face, within the 1 mm the path is looked at in.
+    assert!(planned.contact.as_ref().is_some_and(|p| (p[0] - 0.45).abs() < 3e-3), "{planned:?}");
+    // The two diagonals, segments 2 and 5, each with via points. Pick and place are at one height, so the way keeps it:
+    // the Z of every via point is the 0.25 m of the move, not a wander the search left.
+    let (found, routes) = reroute_cycle(entry, &straight).unwrap().unwrap();
+    assert_eq!(routes.iter().map(|r| r.segment).collect::<Vec<_>>(), [2, 5], "{routes:?}");
+    assert!(routes.iter().all(|r| !r.via.is_empty() && r.via.iter().all(|p| (p[2] - 0.25).abs() < 1e-9)), "{routes:?}");
+    let planned = check_cycle(entry, &found).unwrap().unwrap();
+    assert!(planned.contact.is_none() && planned.clearance >= 0.02 - 1e-9, "{planned:?}");
+    assert_eq!(reroute_cycle(entry, &straight).unwrap().unwrap().1, routes);
+    // The way by hand, one via point each way: its clearance by the hand calculation above.
+    let routed_cycle = "cycle.segment = [\
+         { target = [0.1, 0.1, 0.05], dwell_s = 0.1, payload = true }, \
+         { target = [0.1, 0.1, 0.25], dwell_s = 0.0, payload = true }, \
+         { target = [0.9, 0.4, 0.25], dwell_s = 0.0, payload = true, corners_m = 0.005, via = [[0.5, 0.02, 0.25]] }, \
+         { target = [0.9, 0.4, 0.05], dwell_s = 0.1, payload = false }, \
+         { target = [0.9, 0.4, 0.25], dwell_s = 0.0, payload = false }, \
+         { target = [0.1, 0.1, 0.25], dwell_s = 0.0, payload = false, corners_m = 0.005, via = [[0.5, 0.02, 0.25]] }]";
+    let (_, by_hand) = portal_with(&[limit, PORTAL_POST, routed_cycle]);
+    let planned = check_cycle(entry, &by_hand).unwrap().unwrap();
+    let hand = 0.1125 / (1.0f64 + 0.95 * 0.95).sqrt();
+    assert!(planned.contact.is_none() && (planned.clearance - hand).abs() < 1e-3, "{planned:?}, by hand {hand}");
+}
+
+/// What no way can help is said so, with the segment: a move that ends inside an obstacle (the place at (0.9, 0.4, 0.25)
+/// is the scene's (0.9, 0.37, 0.31): a box 0.1 m round it), and a wall across the whole of the axes' range, which has no
+/// way round.
+#[test]
+fn a_move_into_an_obstacle_or_behind_a_wall_is_refused_with_its_own_message() {
+    use sim_components::route::reroute_cycle;
+    let limit = "profile.min_clearance_m = 0.02";
+    let at_the_place = r#"obstacles = [{ name = "fixture", centre_m = [0.9, 0.37, 0.31], size_m = [0.1, 0.1, 0.1] }]"#;
+    let (entry, cfg) = portal_with(&[limit, at_the_place]);
+    let error = reroute_cycle(entry, &cfg).unwrap_err();
+    assert_eq!(error.key(), "error-route-end", "{error:?}");
+    let wall = r#"obstacles = [{ name = "wall", centre_m = [0.5, 0.25, 0.25], size_m = [0.1, 3.0, 3.0] }]"#;
+    let (entry, cfg) = portal_with(&[limit, wall]);
+    let error = reroute_cycle(entry, &cfg).unwrap_err();
+    assert_eq!(error.key(), "error-route-none", "{error:?}");
+}
+
+/// A cycle that keeps the machine's own parts nearer than `profile.min_clearance_m` as it is configured gets its ways
+/// round the obstacles all the same: they are not what brought the parts that near (`route::brings_own_too_close`
+/// blames them only for what they add), and the optimiser refuses the cycle as it refuses any that fails as configured.
+/// The delta-h4's cycle keeps its own parts 0.03363 m apart at the nearest; asked for 0.0345 m with a pin 4 cm under
+/// the middle of the traverse between segments 1 and 2, the straight line is blocked and the cycle fails the own-part
+/// check before any way is given.
+#[test]
+fn ways_are_given_for_a_cycle_whose_own_parts_were_too_close_as_it_was() {
+    use sim_components::route::reroute_candidates;
+    let entry = find("delta-h4").unwrap();
+    let resolved = sim_components::catalog::resolve(entry, &entry.config()).unwrap();
+    let machine = (entry.build)(&resolved).unwrap();
+    let segments = resolved.array("cycle.segment").unwrap();
+    let target = |i: usize| -> Vec<f64> {
+        segments[i].get("target").unwrap().as_array().unwrap().iter().map(|v| v.as_float().unwrap()).collect()
+    };
+    let (a, b) = (target(1), target(2));
+    let middle: Vec<f64> = a.iter().zip(&b).map(|(x, y)| 0.5 * (x + y)).collect();
+    let at = machine.scene_point(&middle).unwrap();
+    let pin = format!(
+        r#"obstacles = [{{ name = "pin", centre_m = [{}, {}, {}], size_m = [0.03, 0.03, 0.03] }}]"#,
+        at[0],
+        at[1],
+        at[2] - 0.04
+    );
+    let cfg = with(entry, &["profile.min_clearance_m = 0.0345", &pin]);
+    let planned = check_cycle(entry, &cfg).unwrap().unwrap();
+    assert!(planned.clearance < 0.0345, "the pin blocks the straight line: {planned:?}");
+    assert!(planned.own_fails(0.0345), "as configured the cycle keeps its own parts too near: {planned:?}");
+    let (routed, routes) = reroute_candidates(entry, &cfg).unwrap().into_iter().next().expect("a way is given");
+    assert!(!routes.is_empty());
+    let after = check_cycle(entry, &routed).unwrap().unwrap();
+    assert!(after.contact.is_none() && after.clearance >= 0.0345 - 1e-9, "{after:?}");
+    // No nearer than before: the ways did not add to it.
+    let (before, after) = (planned.own.unwrap().clearance, after.own.unwrap().clearance);
+    assert!(after >= before - 1e-6, "{after} against {before}");
+}

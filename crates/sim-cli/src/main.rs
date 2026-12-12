@@ -1405,6 +1405,15 @@ fn optimise(args: &Args, tr: &Translations) -> Result<(), Failure> {
     for (path, before, after) in found.changes.iter().filter(|c| c.0 != "cycle.segment") {
         writeln!(out, "{path},{before},{after}").map_err(io)?;
     }
+    // A move given a way round the obstacles: its via points (the lines through them are rounded within corners_m).
+    for route in &found.routes {
+        let point: Vec<String> = route
+            .via
+            .iter()
+            .map(|point| point.iter().map(|x| format!("{x:.4}")).collect::<Vec<_>>().join(" "))
+            .collect();
+        writeln!(out, "cycle.segment[{}].via_m,,{}", route.segment, point.join("; ")).map_err(io)?;
+    }
     for lift in &found.lifts {
         let [a, b, c] = lift.segments;
         writeln!(out, "cycle.segment[{a}-{b}-{c}].lift_m,{:.4},{:.4}", lift.before, lift.after).map_err(io)?;
