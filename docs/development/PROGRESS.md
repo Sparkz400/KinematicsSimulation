@@ -4806,3 +4806,15 @@ three slips (0.5 %), the opening energy, the frame turns; sim level: the inducti
 window closes to 2e-5 J (0.144 J booked; unbooked it would show), an enable and a restore keep the phase open. Left: no
 phase-loss trip of the drive is simulated, and the field-oriented drive's response to it is observed, not hand-checked. Magnet loss is refused on
 a stepper or an induction motor (`error-fault-not-this-motor`): their own models (`Phases`) have no use of `flux`.
+
+## Audit round 2 (12 December 2026), group D (sim-py, sim-wasm, sim-cli, sim-core files)
+
+| Finding | Result | Test |
+|---|---|---|
+| 15 `identify` with `step_from` on a header-only trace panicked | fixed (the CLI's `unwrap_or_default`) | `test_identify_with_step_from_on_a_trace_of_a_header_only_is_refused_not_a_panic` (pytest) |
+| 19 three readers of a path text | fixed: sim-py `run`, `analyze`, `fault_run` take `path_file` and plan with `Sim::plan_run`; sim-wasm reads with `program::read_with` as the CLI does (robot CSV accepted), keeping its deviation warning; sim-cli already did | `test_run_takes_a_g_code_path_as_verdicts_do` (pytest), `a_path_of_robot_moves_is_read_like_a_path_file` |
+| S15 `run --time/--disable-at/--stop-at` unchecked | fixed: negative refused, `--time` capped at `sim_core::MOST_RUN_STEPS` (1e8 steps, the Python module's cap, moved to sim-core) | `run_refuses_times_out_of_range` |
+| S16 atomic write replaced a link and dropped the permissions | fixed in `sim_core::files` (target resolved, permissions copied) | `a_write_through_a_link_keeps_the_link`; `a_write_keeps_the_permissions` (unix only, not run on Windows) |
+| S17 `Atomic::flush` repeated `files::finish` | fixed (`finish` is public); `write_file` already goes through `Atomic`, left | existing CLI write tests |
+| S21 `to_toml` unbounded | fixed (depth 64, sized values only, ValueError) | `test_a_value_that_never_ends_is_refused_not_a_crash` (pytest) |
+| S22 `sizing` docstring | fixed | none (text) |
