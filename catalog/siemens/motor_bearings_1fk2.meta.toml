@@ -4,6 +4,7 @@ table = "bearing_radial_force"
 key = ["frame"]
 default_source = "s210-oi"
 notes = '''
+Read by: no tool and no check; copied by hand into a config's ratings.motor_bearing_load_rating_n (no shipped config has it yet).
 The radial force the bearings of a 1FK2 allow at the shaft end for a rating life L10h of 25000 h, and a dynamic load
 rating C worked out from it. Siemens publishes no load rating for these bearings (deep-groove ball bearings, lubricated
 for life, about 25000 h at medium load: section 11.1.1 of the operating instructions), only the allowable radial force

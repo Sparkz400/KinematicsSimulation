@@ -40,6 +40,8 @@ if (Get-Command wix -ErrorAction SilentlyContinue) {
     Remove-Item (Join-Path $root "dist/$name.wixpdb") -ErrorAction SilentlyContinue
     Write-Output $msi
 } else {
+    # A release must not ship without its MSI: on CI (GitHub sets CI=true) a missing wix is an error, locally a warning.
+    if ($env:CI) { throw "wix not found: the release needs the MSI (dotnet tool install --global wix --version 5.0.2)" }
     Write-Warning "wix not found: no MSI (dotnet tool install --global wix --version 5.0.2)"
 }
 Remove-Item -Recurse -Force $stage
