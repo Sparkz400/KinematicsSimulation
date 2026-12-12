@@ -44,6 +44,7 @@ param-cogging_nm = Cogging torque [N m]
 param-cogging_order = Cogging periods per revolution
 param-efficiency = Efficiency
 param-backlash_rad = Backlash at the output [rad]
+param-tooth_skip_rad = Jump of the input in a gear tooth skip [rad]
 param-inertia_at_input_kgm2 = Gearbox inertia at the input [kg m²]
 param-stiffness_nm_rad = Torsional stiffness [N m/rad]
 param-damping_nm_s_rad = Torsional damping [N m s/rad]

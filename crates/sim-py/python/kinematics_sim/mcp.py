@@ -520,14 +520,14 @@ def config_diff(session: str, against: str | None = None) -> dict[str, Any]:
 
 
 @mcp.tool()
-def list_faults(session: str) -> dict[str, Any]:
+def list_faults(session: str, top: int = 500) -> dict[str, Any]:
     """Every fault the machine takes: part and kind, whether this config takes it (`ok`), and if not why (an effect to
     switch on, config values it lacks, or a failure that is not modelled). Inject one with inject_fault."""
     t = ks.faults(_config(session))
     rows = [
         {"part": p, "kind": k, "ok": ok, "reason": r} for p, k, ok, r in zip(t["part"], t["kind"], t["ok"], t["reason"])
     ]
-    return _capped(rows)
+    return _capped(rows, top)
 
 
 def _faults_of(cfg: ks.Config) -> list[dict[str, Any]]:

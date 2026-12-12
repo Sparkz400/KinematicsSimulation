@@ -27,6 +27,10 @@ encoder_noise_at_full_rad = 0.001
 # track reads 2.5 mrad wrong; a bad one 10 mrad. [estimate], bounds 1e-3 to 3e-2.
 encoder_eccentricity_at_full_rad = 0.01
 
+# The amplitude of the once-per-revolution load torque at severity 1, as a share of the motor's peak torque: an eccentric
+# pulley or rotor, a bent screw or a worn shaft seat, 25 % of the peak at its worst. [estimate], bounds 0.05 to 0.5.
+eccentric_load_at_full = 0.25
+
 # The load-side scale's constant error at severity 1, in the tool axes' units (m or rad): a scale that slipped on its mount.
 # [estimate], bounds 1e-4 to 2e-3.
 load_encoder_offset_at_full = 0.0005

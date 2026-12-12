@@ -97,6 +97,18 @@ fn push_torques(pushes: &[Push], from: &[f64], angle: &[f64], speed: &[f64], out
     total
 }
 
+/// The once-per-revolution load torques of the faults (`amplitude` N m per motor) added to `out`: each one's sin of the motor's angle
+/// times its amplitude. Returns the work they take out of the machine, W (what the drives' motors turn against).
+fn eccentric_loads(amplitude: &[f64], angle: &[f64], speed: &[f64], out: &mut [f64]) -> f64 {
+    let mut taken = 0.0;
+    for (k, a) in amplitude.iter().enumerate().filter(|(_, a)| **a != 0.0) {
+        let torque = a * angle[k].sin();
+        out[k] += torque;
+        taken -= torque * speed[k];
+    }
+    taken
+}
+
 /// The pushes' force on the contact coordinates (`Machine::contact_state`, the tool's by default) at `state`, one per
 /// coordinate (the generalised force: each push's force times its clearance's slope along it), the coordinates they
 /// were worked out at, and the sum of the forces, N.
@@ -151,6 +163,9 @@ pub struct Sim {
     rk_joint: Rk4,
     joint: Vec<f64>,
     motor_buffers: [Vec<f64>; 4],
+    /// Per motor the amplitude of the once-per-revolution load torque a fault puts on its shaft (`motor.<id>`/`eccentric_load`), N m,
+    /// set at the start of every step; its work is the budget's row `fault`.
+    disturbance: Vec<f64>,
     /// The tool's pose, speed and push force at a stage of the integration (`tool_push_stage`), as long as the axes.
     tool_buffers: [Vec<f64>; 3],
     payload_attached: bool,
@@ -575,9 +590,10 @@ impl Sim {
         let motors = torque.len();
         Ok(Self {
             rk: Rk4::new(state.len()),
-            rk_joint: Rk4::new(state.len() + WINDING_STATES * motors + 1),
+            rk_joint: Rk4::new(state.len() + WINDING_STATES * motors + 2),
             joint: Vec::new(),
             motor_buffers: std::array::from_fn(|_| vec![0.0; motors]),
+            disturbance: vec![0.0; motors],
             tool_buffers: Default::default(),
             machine,
             control,
@@ -698,8 +714,9 @@ impl Sim {
         }
         self.control.motors_shifted(&after);
         self.rk = Rk4::new(self.state.len());
-        self.rk_joint = Rk4::new(self.state.len() + WINDING_STATES * motors + 1);
+        self.rk_joint = Rk4::new(self.state.len() + WINDING_STATES * motors + 2);
         self.motor_buffers = std::array::from_fn(|_| vec![0.0; motors]);
+        self.disturbance = vec![0.0; motors];
         self.limit_violations = check_limits(machine.as_ref(), &self.control.motor_drives(machine.as_ref()));
         // A part that is still there keeps its warmth.
         for part in &mut heated {
@@ -924,6 +941,7 @@ impl Sim {
         for (k, drive) in self.control.drives.iter_mut().enumerate() {
             drive.faults.segment_loss = place_loss.get(k).copied().unwrap_or(0.0);
         }
+        self.set_disturbance();
         self.mirror_model();
         let planner = self.model.as_deref().unwrap_or(self.machine.as_ref());
         self.control.update(self.step, planner, &self.state, &mut self.torque);
@@ -977,7 +995,8 @@ impl Sim {
         });
         self.pushes();
         // The plain advance of a disabled machine cuts its own steps (`advance_refined`); the others need the cuts first.
-        let plain = !self.control.enabled() && self.pushes.is_empty();
+        let disturbed = self.disturbance.iter().any(|a| *a != 0.0);
+        let plain = !self.control.enabled() && self.pushes.is_empty() && !disturbed;
         if !plain {
             self.cuts = (self.machine.substeps_wanted(&self.state, &self.torque, self.dt, self.substeps))
                 .clamp(1, sim_core::MOST_CUTS);
@@ -1017,6 +1036,11 @@ impl Sim {
         }
         self.refined_steps += u64::from(self.cuts > 1);
         self.machine.after_step(&mut self.state, self.dt);
+        if disturbed {
+            // The slot before the pushes' (`advance_with_windings`): the work the load torque took out of the machine.
+            let at = self.joint.len() - 2;
+            self.fault_energy -= self.joint[at];
+        }
         let taken = self.pushed();
         if !self.obstacles.is_empty() {
             self.check_obstacles(approach.unwrap_or(0.0));
@@ -1188,6 +1212,11 @@ impl Sim {
     pub fn machine_torque(&self) -> Vec<f64> {
         let mut out = self.torque.clone();
         // (Pushes at the tool are the machine's own force, not torques at its motors.)
+        if self.disturbance.iter().any(|a| *a != 0.0) {
+            let (mut angle, mut speed) = (vec![0.0; out.len()], vec![0.0; out.len()]);
+            self.machine.motor_state(&self.state, &mut angle, &mut speed);
+            out.iter_mut().zip(self.disturbance.iter().zip(&angle)).for_each(|(t, (a, th))| *t += a * th.sin());
+        }
         if !self.pushes.is_empty() && !self.tool_push {
             let motors = out.len();
             let (mut angle, mut speed) = (vec![0.0; motors], vec![0.0; motors]);
@@ -1195,6 +1224,15 @@ impl Sim {
             push_torques(&self.pushes, &self.push_from, &angle, &speed, &mut out);
         }
         out
+    }
+
+    /// The amplitudes of the faults' once-per-revolution load torques (`Drive::faults`, the share of the motor's peak torque).
+    fn set_disturbance(&mut self) {
+        for k in 0..self.disturbance.len() {
+            let share = self.control.drives[k].faults.eccentric_load;
+            let p = self.control.drive_params_of(k);
+            self.disturbance[k] = if share == 0.0 { 0.0 } else { share * p.torque_of(p.max_current) };
+        }
     }
 
     /// A step with the drives disabled and the obstacles pushing: the mechanics alone, the pushes' torques worked out at
@@ -1213,6 +1251,7 @@ impl Sim {
             cuts,
             tool_buffers,
             motor_buffers: [angle, speed, stage, push],
+            disturbance,
             dt,
             substeps,
             ..
@@ -1221,7 +1260,7 @@ impl Sim {
         let n = state.len();
         joint.clear();
         joint.extend_from_slice(state);
-        joint.resize(n + WINDING_STATES * torque.len() + 1, 0.0);
+        joint.resize(n + WINDING_STATES * torque.len() + 2, 0.0);
         let finer = if *tool_push { PUSH_SUBSTEPS * machine.push_substeps().max(1) } else { 1 };
         let substeps = *substeps * finer.max(*cuts);
         let h = *dt / substeps as f64;
@@ -1233,11 +1272,13 @@ impl Sim {
                     machine.motor_state(mech, angle, speed);
                     push.fill(0.0);
                     push_torques(motor_pushes, push_from, angle, speed, push);
+                    rest.fill(0.0);
+                    let last = rest.len() - 1;
+                    rest[last - 1] = eccentric_loads(disturbance, angle, speed, push);
                     for k in 0..stage.len() {
                         stage[k] = torque[k] + push[k];
                     }
-                    rest.fill(0.0);
-                    rest[rest.len() - 1] = -push.iter().zip(speed.iter()).map(|(t, w)| t * w).sum::<f64>();
+                    rest[last] = -push.iter().zip(speed.iter()).map(|(t, w)| t * w).sum::<f64>() - rest[last - 1];
                     if on_tool {
                         let buffers = [&mut *pos, &mut *vel, &mut *force];
                         let last = rest.len() - 1;
@@ -1448,6 +1489,7 @@ impl Sim {
             tool_push,
             cuts,
             tool_buffers: [pos, vel, force],
+            disturbance,
             ..
         } = self;
         let (on_tool, motor_pushes): (bool, &[Push]) = if *tool_push { (true, &[]) } else { (false, pushes) };
@@ -1457,8 +1499,8 @@ impl Sim {
         for (k, d) in drives.iter().enumerate() {
             joint.extend(d.winding_states(control.drive_params_of(k)));
         }
-        // The work the obstacles' pushes take out of the machine over the step (`pushed`).
-        joint.push(0.0);
+        // The work the load torque of a fault takes out of the machine over the step, and the obstacles' pushes (`pushed`).
+        joint.extend([0.0, 0.0]);
         let finer = if *tool_push { PUSH_SUBSTEPS * machine.push_substeps().max(1) } else { 1 };
         let substeps = *substeps * finer.max(*cuts);
         let h = *dt / substeps as f64;
@@ -1494,11 +1536,13 @@ impl Sim {
                     }
                     push.fill(0.0);
                     push_torques(motor_pushes, push_from, angle, speed, push);
+                    let work = dwindings.len() - 1;
+                    dwindings[work - 1] = eccentric_loads(disturbance, angle, speed, push);
                     for (stage, push) in stage_torque.iter_mut().zip(push.iter()) {
                         *stage += push;
                     }
-                    let work = dwindings.len() - 1;
-                    dwindings[work] = -push.iter().zip(speed.iter()).map(|(t, w)| t * w).sum::<f64>();
+                    dwindings[work] =
+                        -push.iter().zip(speed.iter()).map(|(t, w)| t * w).sum::<f64>() - dwindings[work - 1];
                     if on_tool {
                         let buffers = [&mut *pos, &mut *vel, &mut *force];
                         dwindings[work] += tool_push_stage(machine.as_mut(), pushes, push_from, mech, buffers);

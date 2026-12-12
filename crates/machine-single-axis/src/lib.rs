@@ -123,6 +123,12 @@ pub struct SingleAxis {
     /// A tooth skip asked for (`belt`/`tooth_skip`, from severity 0.5) and whether it has been made: one skip per onset. The flag of
     /// having made it is in the memory, so that a restore does not skip a second time.
     skip: (bool, bool),
+    /// The rotor angle a gear skips by (`gearbox.tooth_skip_rad`, one tooth of the input pinion), where the config has it, and the same
+    /// asked for and made (`gearbox`/`tooth_skip`), as `skip`. The rotor has turned on by `gear_offset` against the gear's flanks
+    /// since: what the gearbox's springs see is the rotor angle less it (`rotor`), and it is in the memory.
+    gear_skip: Option<f64>,
+    gear_skip_state: (bool, bool),
+    gear_offset: f64,
     /// With effects.belt_span_vibration: the belt's mass per metre, for the spans' string frequencies.
     span_mass: Option<f64>,
     /// effects.belt_wrap: the teeth in mesh at the motor pulley from the belt's wrap there (`belt_wraps`).
@@ -200,6 +206,13 @@ impl SingleAxis {
             jump: None,
             jump_loss: 0.0,
             skip: (false, false),
+            gear_skip: if cfg.get("gearbox.tooth_skip_rad").is_ok() {
+                Some(cfg.positive("gearbox.tooth_skip_rad")?)
+            } else {
+                None
+            },
+            gear_skip_state: (false, false),
+            gear_offset: 0.0,
             span_mass: if cfg.bool("effects.belt_span_vibration")? {
                 Some(cfg.positive("belt.mass_kg_m")?)
             } else {
@@ -286,11 +299,16 @@ impl SingleAxis {
         process - self.chain.drag(v, self.friction.stribeck_v) - 0.5 * self.chain.mass(x).1 * v * v
     }
 
+    /// The rotor angle the gearbox's flanks see: the rotor's less what it has skipped (`gear_offset`).
+    fn rotor(&self, s: &[f64]) -> f64 {
+        s[2] - self.gear_offset
+    }
+
     fn elastic_derivatives(&self, s: &[f64], torque: &[f64], out: &mut [f64]) {
         let r = self.r;
         let sec = self.sections(s);
         let (ff, ds) = self.friction.eval(s[3], s[6], self.load_scale());
-        let gear = self.gearbox.torque(s[2], s[5], s[1], s[4]);
+        let gear = self.gearbox.torque(self.rotor(s), s[5], s[1], s[4]);
         out[..3].copy_from_slice(&s[3..6]);
         // The chain's moving run has inertia and, on an incline, weight like the carriage; it does not load the guide.
         let m = self.m() + self.chain.mass(s[0]).0;
@@ -364,7 +382,7 @@ impl SingleAxis {
             stops
                 + self.belt.energy(geo[0], mat[0])
                 + self.belt.energy(geo[1], mat[1])
-                + self.gearbox.energy(s[2], s[1]),
+                + self.gearbox.energy(self.rotor(s), s[1]),
         ]
     }
 
@@ -380,13 +398,13 @@ impl SingleAxis {
         let (angle, speed) = (angle[0], speed[0]);
         // Gearbox loss at the rotor and as power, brake, power of the tooth meshing put in, belt damping.
         let (gear_loss, gear_power, brake, mesh_in, belt) = if self.elastic {
-            let gear = self.gearbox.torque(s[2], s[5], s[1], s[4]);
+            let gear = self.gearbox.torque(self.rotor(s), s[5], s[1], s[4]);
             let (geo, mat, fed) = (self.geo(x), self.mat(s), self.r_mat * (s[4] + self.slip(s).1 / r));
             let belt = self.belt.loss_power(geo[0], mat[0], v, fed) + self.belt.loss_power(geo[1], mat[1], -v, -fed);
             let brake = self.brake.torque(self.brake_engaged, s[5], s[8]).0;
             (
                 gear.rotor - gear.output / ratio,
-                self.gearbox.loss_power(s[2], s[5], s[1], s[4]),
+                self.gearbox.loss_power(self.rotor(s), s[5], s[1], s[4]),
                 brake,
                 r * self.mesh.force(r * s[1]) * s[4],
                 belt,
@@ -598,7 +616,7 @@ impl Machine for SingleAxis {
         let a = (mat[0] - self.mat0[0]) / self.r_mat;
         let m: [f64; 2] = std::array::from_fn(|i| self.belt.section(geo[i], mat[i], 0.0, 0.0).material);
         let gear = -self.r_mat * (m[0] - m[1]) - r * self.mesh.force(r * a);
-        let p = ratio * (a + self.gearbox.static_twist(gear));
+        let p = ratio * (a + self.gearbox.static_twist(gear)) + self.gear_offset;
         *state = vec![x, a, p, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
         state.resize(self.state_len(), 0.0);
         torque[0] = self.ripple.invert(gear / ratio, p);
@@ -737,27 +755,58 @@ impl Machine for SingleAxis {
     fn memory(&self) -> Vec<f64> {
         let mut memory = Gearbox::anchors([&self.gearbox]);
         memory.push(f64::from(u8::from(self.skip.1)));
+        memory.push(f64::from(u8::from(self.gear_skip_state.1)));
+        memory.push(self.gear_offset);
         memory
     }
     fn set_memory(&mut self, memory: &[f64]) {
         Gearbox::set_anchors([&mut self.gearbox], memory);
-        self.skip.1 = memory.get(Gearbox::anchors([&self.gearbox]).len()) == Some(&1.0);
+        let at = Gearbox::anchors([&self.gearbox]).len();
+        self.skip.1 = memory.get(at) == Some(&1.0);
+        self.gear_skip_state.1 = memory.get(at + 1) == Some(&1.0);
+        self.gear_offset = memory.get(at + 2).copied().unwrap_or(0.0);
     }
 
     /// The belt's teeth can be made to skip a pitch (`belt`/`tooth_skip`): once as the severity passes 0.5, as often as it is taken
     /// away and given again.
     fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
-        vec![sim_core::FaultPart { id: "belt".into(), kinds: vec!["tooth_skip"], needs: Some("belt_tooth_jump") }]
+        let mut parts =
+            vec![sim_core::FaultPart { id: "belt".into(), kinds: vec!["tooth_skip"], needs: Some("belt_tooth_jump") }];
+        if self.gear_skip.is_some() {
+            parts.push(sim_core::FaultPart {
+                id: "gearbox".into(),
+                kinds: vec!["tooth_skip"],
+                needs: Some("belt_stretch"),
+            });
+        }
+        parts
     }
     fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
-        if part != "belt" || kind != "tooth_skip" {
-            return false;
+        match (part, kind) {
+            ("belt", "tooth_skip") => {
+                self.skip.0 = severity >= 0.5;
+                self.skip.1 &= self.skip.0;
+            }
+            ("gearbox", "tooth_skip") if self.gear_skip.is_some() => {
+                self.gear_skip_state.0 = severity >= 0.5;
+                self.gear_skip_state.1 &= self.gear_skip_state.0;
+            }
+            _ => return false,
         }
-        self.skip.0 = severity >= 0.5;
-        self.skip.1 &= self.skip.0;
         true
     }
     fn fault_event(&mut self, s: &mut [f64], part: &str, kind: &str, severity: f64) {
+        if (part, kind) == ("gearbox", "tooth_skip") && severity >= 0.5 && !self.gear_skip_state.1 && self.elastic {
+            // The input pinion jumps a tooth ahead of the flanks, the way the torque drives it: the rotor has turned on by that angle
+            // and the springs see no more twist than before (the energy is the same; the carriage ends that much off in the end).
+            let Some(tooth) = self.gear_skip else { return };
+            let drives = self.gearbox.torque(self.rotor(s), s[5], s[1], s[4]).output;
+            let by = tooth.copysign(if drives == 0.0 { 1.0 } else { drives });
+            s[2] += by;
+            self.gear_offset += by;
+            self.gear_skip_state.1 = true;
+            return;
+        }
         if part != "belt" || kind != "tooth_skip" || severity < 0.5 || self.skip.1 {
             return;
         }
@@ -772,7 +821,7 @@ impl Machine for SingleAxis {
         self.jump_loss = 0.0;
         // The gearbox's hysteresis state moves on to where the step ended (`Gearbox::commit`).
         if self.elastic {
-            self.gearbox.commit(s[2], s[1]);
+            self.gearbox.commit(self.rotor(s), s[1]);
         }
         let Some(mut jump) = self.jump.clone() else { return };
         if let Some(&wrap) = self.belt_wraps(&s[..1]).first() {
@@ -887,7 +936,7 @@ impl Machine for SingleAxis {
         }
         out.push(self.m() * self.g_normal);
         out.push(if self.elastic {
-            self.gearbox.torque(s[2], s[5], s[1], s[4]).output
+            self.gearbox.torque(self.rotor(s), s[5], s[1], s[4]).output
         } else {
             self.rigid_solve(s, torque).3
         });

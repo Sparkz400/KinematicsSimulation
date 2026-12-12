@@ -1206,6 +1206,9 @@ pub struct DriveFaults {
     /// no current and the fluxes are kept in the stator's frame (`induction::Induction::reframe`).
     #[serde(default)]
     pub phase_open: bool,
+    /// The amplitude of a torque on the load once per revolution of the shaft, as a share of the peak torque (`Sim::disturbance`).
+    #[serde(default)]
+    pub eccentric_load: f64,
 }
 
 impl Default for DriveFaults {
@@ -1220,6 +1223,7 @@ impl Default for DriveFaults {
             noise: 0.0,
             eccentricity: 0.0,
             phase_open: false,
+            eccentric_load: 0.0,
         }
     }
 }

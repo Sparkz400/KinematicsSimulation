@@ -1274,7 +1274,12 @@ impl CableRobot {
         let energy = |pose: &[f64]| -> Option<f64> {
             let (p, rot) = self.place(pose);
             let spans = self.spans_at(p, &rot)?;
-            let springs = spans.iter().zip(&free).map(|(s, l)| self.spring_energy(s, *l));
+            let springs = spans
+                .iter()
+                .zip(&free)
+                .enumerate()
+                .filter(|(k, _)| !self.cut[*k])
+                .map(|(_, (s, l))| self.spring_energy(s, *l));
             Some(springs.sum::<f64>() + self.moving() * self.g * p[2] + self.cable_weight(&spans, Some(&free)).1)
         };
         let size = |v: &[f64]| v.iter().map(|x| x * x).sum::<f64>().sqrt();

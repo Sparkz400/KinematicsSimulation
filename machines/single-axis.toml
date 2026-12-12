@@ -262,6 +262,9 @@ brake_torque_nm = 1.0
 ratio = 5.0
 efficiency = 0.95
 backlash_rad = 8.7e-4
+# With the fault gearbox/tooth_skip: the rotor angle by which the input jumps ahead of the flanks, one tooth of the input pinion
+# (2 pi / 20 teeth) [estimate], bounded 0.1 to 0.6 rad.
+tooth_skip_rad = 0.314
 stiffness_nm_rad = 1.0e4
 damping_nm_s_rad = 0.2
 # The gearbox's own inertia at its input, which turns with the rotor. A gearbox named in [parts] brings it.

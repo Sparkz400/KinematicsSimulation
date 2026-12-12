@@ -57,7 +57,7 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Pulley bore wear (fretting) | lost motion at reversals | NEW backlash in the hub | reversal error | not built (Phase 4: play element) |
 | Idler seized | one idler stops turning, belt drags over it | `idlers` friction to a stuck value | heat, torque up, then belt wear | built: `idler/seized` |
 | Idler bearing worn / rough | friction up, once-per-revolution ripple | `idlers` friction + ripple | torque ripple | built: `friction/lubrication_loss` (idler friction); not built: the once-per-revolution ripple |
-| Idler shaft bent / eccentric | belt length oscillates once per revolution | NEW | periodic position error | not built (Phase 4: once per revolution) |
+| Idler shaft bent / eccentric | belt length oscillates once per revolution | NEW | periodic position error | built as a torque once per revolution of the motor: `motor.<id>/eccentric_load`; not built: the belt length |
 | Tensioner spring fatigue or lost preload | tension falls | pretension scale | as slack belt | built: `belt/pretension_loss` |
 | Tensioner stuck (cannot follow thermal growth) | tension swings with temperature | `thermal_growth` + pretension | drift | not built |
 | Belt clamp (carriage fixing) loosened | belt slips against the carriage, lost motion | NEW stick-slip clamp | position error, bangs at reversal | not built (Phase 4: slip element) |
@@ -92,7 +92,7 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Circular spline wear | hysteresis and lost motion up, once-per-rev ripple | `gearbox_lost_motion` | ripple | built: `gearbox/backlash_growth` (hysteresis); not built: the once-per-revolution ripple |
 | Wave generator bearing worn | friction ripple up | NEW | noise, torque ripple | built: `friction/lubrication_loss` (friction); not built: the ripple |
 | Strain wave: input speed above rating | heating, life down | existing life check | `strain-wave-life` | not built (a verdict, not a fault: `strain-wave-life` exists) |
-| Strain wave: ratcheting (tooth skip) under overload | output skips a tooth pitch relative to input | NEW | position offset after overload (like belt jump) | not built (Phase 4: tooth skip) |
+| Strain wave: ratcheting (tooth skip) under overload | output skips a tooth pitch relative to input | NEW | position offset after overload (like belt jump) | built as the event: `gearbox/tooth_skip` on the single axis (one input tooth, 0.314 rad, forced at severity 0.5; it does not ratchet by itself under overload); not built: the overload trigger and a strain-wave-specific flexspline |
 | Worm: self-locking lost with wear | back-driving becomes possible | `screws_and_worms_driven_back` efficiency | load drops when stopped | built: `worm/self_locking_lost` |
 | Worm: wheel wear (bronze) | backlash up, efficiency down | both | | built: `worm/self_locking_lost`, `gearbox/backlash_growth`, `gearbox/efficiency_loss` |
 | Gearbox mounting loosened | the case rotates a little, the base compliance goes up | `base_compliance` scale | extra lost motion | built: `structure/loosening` (base stiffness) |
@@ -114,7 +114,7 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Ball return tube jam / ball recirculation fault | friction spike once per ball pass, or jam | NEW pulse, or S jam | stick, trip | not built |
 | Ball nut seized | the nut locks on the screw | S: hard stop | blocked, trip | built: `screw/seized` |
 | Screw pitting (spalling) | drag ripple at ball pass frequency, rising | NEW ripple | torque ripple, life check | not built (Phase 4: ball-pass frequency) |
-| Screw bent | once-per-revolution lateral and axial error, critical speed down | NEW, critical speed scale | speed limit hit, vibration | not built (Phase 4: once per revolution) |
+| Screw bent | once-per-revolution lateral and axial error, critical speed down | NEW, critical speed scale | speed limit hit, vibration | built: `motor.<id>/eccentric_load` (the torque once per revolution); not built: the critical speed |
 | Screw support bearing worn | stiffness down, friction ripple, axial play | `screw_stiffness_with_position` scale, friction | | built: `screw/nut_wear` (bearing stiffness); not built: friction ripple |
 | Fixed bearing loosened (axial play) | axial lost motion | NEW axial backlash | reversal error | not built (Phase 4: axial play) |
 | Screw shaft contaminated (chips) | drag spikes, wear | friction noise | | built: `screw/drag_up` |
@@ -155,7 +155,7 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Ambient too high | thermal margin falls | `temperature` ambient | | built: `ambient/rise` |
 | Motor bearings worn | friction ripple, noise, heat | `motor_friction` + ripple | | built: `friction/lubrication_loss` (motor friction); not built: the ripple |
 | Motor bearings seized | motor locks | S | blocked | built: `gearbox/seized` (the motor's bearing friction) |
-| Rotor out of balance | once-per-revolution force | NEW | vibration | not built (Phase 4: eccentric rotor) |
+| Rotor out of balance | once-per-revolution force | NEW | vibration | built: `motor.<id>/eccentric_load` (as a torque once per revolution) |
 | Rotor magnets loose | cogging changes, torque ripple | `detent_torque`, `torque_ripple` scale | ripple | built: `motor/cogging_up`, `motor/commutation_error` |
 | Cogging torque up (damaged rotor) | `detent_torque` scale | | | built: `motor/cogging_up` |
 | Brake not releasing (holding brake stuck on) | brake drag against motor | `holding_brake` NEW state | motor blocked, heat | built: `brake/stuck_closed` |
@@ -255,7 +255,7 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 
 | Fault | Physics | Enters via | Seen as | Status |
 | --- | --- | --- | --- | --- |
-| Rod broken (a delta forearm, hexapod leg) | platform loses a constraint, collapses to a mechanism | NEW: remove a kinematic link | platform sags, tilts, goes unstable | refused: `error-fault-not-modelled` (`rod_break`, `arm_break`); built: `drive.<id>/shear` (the arm's drive train) |
+| Rod broken (a delta forearm, hexapod leg) | platform loses a constraint, collapses to a mechanism | NEW: remove a kinematic link | platform sags, tilts, goes unstable | refused: `error-fault-not-modelled` (`rod_break`, `arm_break`): the D3's states are the three arm angles with rigid forearm pairs and no platform orientation, so a broken rod needs new platform states and a new constraint set (a different model, not a switch); built: `drive.<id>/shear` (the arm's drive train) |
 | Rod bent | rod length and stiffness change | `link_bending`, `bar_elasticity`, length error | platform pose error and parasitic motion | not built (Phase 5) |
 | Ball joint worn / loose | play, rattle, then loss | NEW play per joint | | not built (Phase 4: play element) |
 | Ball joint seized (stiff) | extra friction, binding, over-constrained | NEW | | not built |

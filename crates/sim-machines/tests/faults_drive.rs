@@ -249,3 +249,65 @@ fn an_inverter_with_a_dead_zone_commands_the_hold_torque_plus_the_band() {
     let by_hand = healthy.0 + 0.05 * healthy.2;
     assert!((worn.0 / by_hand - 1.0).abs() < 0.02, "demands {} N m, by hand {by_hand} N m", worn.0);
 }
+
+fn motor_angle(sim: &Sim) -> f64 {
+    let (mut angle, mut speed) = (vec![0.0], vec![0.0]);
+    sim.machine.motor_state(&sim.state, &mut angle, &mut speed);
+    angle[0]
+}
+
+/// A once-per-revolution load on the shaft (`eccentric_load`), by hand: the shipped law puts 0.25 of the motor's peak torque on it as
+/// A sin(theta), so a drive holding the axis at rest takes the opposite, -A sin(theta), at the angle it rests at (to 2 % of A), and
+/// the machine loses nothing it did not have: over a move from theta0 to theta1 the load does A (cos theta0 - cos theta1) of work,
+/// which is the budget's row `fault` (a source, so negative), and the budget closes.
+#[test]
+fn a_once_per_revolution_load_is_held_against_and_its_work_is_the_fault_row() {
+    let law = |sim: &Sim| {
+        let p = sim.control.drive_params_of(0);
+        0.25 * p.torque_of(p.max_current)
+    };
+    let mut held = sim(&[], Some(&fault("eccentric_load", 1.0)));
+    let amplitude = law(&held);
+    held.run(1.0, |_| {});
+    let theta = motor_angle(&held);
+    assert!(theta.sin().abs() > 0.1, "rests at {theta} rad, where the load is small");
+    let drive = held.control.drives[0].torque;
+    assert!(
+        (drive + amplitude * theta.sin()).abs() < 0.02 * amplitude,
+        "{drive} N m, by hand {}",
+        -amplitude * theta.sin()
+    );
+    let mut healthy = sim(&[], None);
+    healthy.run(1.0, |_| {});
+    assert!(healthy.control.drives[0].torque.abs() < 0.02 * amplitude);
+
+    let mut sim = sim(&[], Some(&fault("eccentric_load", 1.0)));
+    let theta0 = motor_angle(&sim);
+    let target = vec![sim.control.set_pos[0] + 0.05];
+    let points = sim.plan_path(&[sim_components::path::Piece::Line(target)], false).unwrap();
+    let budget = sim_components::analysis::analyse_trajectory(&mut sim, points).unwrap().budget.unwrap();
+    sim.run(1.0, |_| {});
+    let theta1 = motor_angle(&sim);
+    let by_hand = amplitude * (theta0.cos() - theta1.cos());
+    assert!(
+        (sim.fault_energy - by_hand).abs() < 0.02 * amplitude,
+        "{} J booked, by hand {by_hand} J",
+        sim.fault_energy
+    );
+    assert!(budget.unaccounted().abs() < 0.003 * budget.supply, "{} of {}", budget.unaccounted(), budget.supply);
+}
+
+/// A gear's tooth skip (`gearbox`/`tooth_skip`), by hand: at rest the input jumps by one tooth, 0.314 rad, ahead of the flanks. The springs
+/// see the twist they had, so nothing moves at the jump and no energy is booked; the drive meets 0.314 rad of error in the motor
+/// angle and takes it out, so the carriage ends 0.314 rad over the ratio (5), times the pulley radius (0.02 m), 1.256 mm, away (to 3 %).
+#[test]
+fn a_gear_tooth_skip_moves_the_carriage_by_the_tooth_over_the_ratio_and_books_no_energy() {
+    let fault = r#"{ part = "gearbox", kind = "tooth_skip", severity = 1.0 }"#;
+    let mut sim = sim(&[], Some(fault));
+    let start = position(&sim);
+    sim.run(4.0, |_| {});
+    let moved = (position(&sim) - start).abs();
+    let by_hand = 0.314 * 0.02 / 5.0;
+    assert!((moved - by_hand).abs() < 0.03 * by_hand, "{moved} m, by hand {by_hand} m");
+    assert!(sim.fault_energy.abs() < 1e-9, "{} J booked", sim.fault_energy);
+}
