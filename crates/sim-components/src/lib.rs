@@ -36,6 +36,7 @@ pub mod profile;
 pub mod program;
 pub mod report;
 pub mod rigid;
+pub mod route;
 pub mod search;
 pub mod sensitivity;
 pub mod shaper;

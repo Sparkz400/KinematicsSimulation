@@ -9,6 +9,10 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Added
 
+- `optimise` finds a way round obstacles for a move the straight line of which does not keep `profile.min_clearance_m`
+  (`sim-components::route`, RRT-connect, several candidates ranked by planned time, verified against the verdicts);
+  the way is listed as `cycle.segment[n].via_m`. The app's Parameters tab has an Obstacles editor (add, remove, name,
+  centre, size).
 - `kinematics_sim.Sim(cfg, max_points=100_000)`: the operating points kept for plots are thinned evenly to that limit,
   and of the gripper's held samples only the one that asks most of the cup is kept, so a long co-simulation stays in
   bounded memory with the same columns and verdicts. The drive-overload samples (`effects.drive_overload`) still grow
