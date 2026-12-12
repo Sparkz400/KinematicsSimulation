@@ -1350,7 +1350,7 @@ pub fn estimated_gearbox_data(name: &str) -> Vec<&'static str> {
 /// Puts a gearbox of the catalogue into a config. The name is size, motor frame (for the gearboxes fitted through an
 /// adapter plate the clamping hub's bore in mm) and ratio, e.g. "NRK070-04-5" or "SP+100MF-19-20", with "-r" after it
 /// for the maker's reduced backlash ("SP100-05-20-r"). Sets ratio, efficiency, torsional stiffness, backlash and the
-/// gearbox's own inertia, and sets the torque ratings where the config has them. Where the row has them and the config
+/// gearbox's own inertia, and sets the torque, input speed and radial load ratings where the config has them (and a strain wave gear's rated torque and life). Where the row has them and the config
 /// the keys: the torque the efficiency holds at (the rated torque: makers give the efficiency at full load), the
 /// no-load running torque and its speed, and the stiffness curve (a strain wave gear's K1 to K3 with its knees T1 and
 /// T2 and its hysteresis; a gearbox without one is linear, both knees at its rated torque and K2 = K3 = its stiffness,
@@ -1391,8 +1391,24 @@ pub fn apply_gearbox(cfg: &mut Config, name: &str) -> Result<(), ConfigError> {
             set(cfg, &format!("ratings.{rating}"), need(column)?)?;
         }
     }
+    // The speed and the radial force are empty for a maker that does not print them: the config's value stays then.
+    for (rating, column, factor) in [
+        ("gearbox_max_input_speed_rpm", "max_input_speed_rad_s", 30.0 / PI),
+        ("shaft_max_radial_load_n", "max_radial_force_n", 1.0),
+    ] {
+        if let Some(value) = get(column) {
+            set_if_present(cfg, &format!("ratings.{rating}"), in_unit(value, factor))?;
+        }
+    }
     let rated = need("rated_output_torque_nm")?;
     set_if_present(cfg, "gearbox.efficiency_torque_nm", rated)?;
+    // The life check of a strain wave gear (Harmonic Drive's formula) rates it at this torque and life.
+    if strain_wave(&gearbox.row) {
+        set_if_present(cfg, "strain_wave.rated_torque_nm", rated)?;
+        if let Some(life) = get("rated_life_h") {
+            set_if_present(cfg, "strain_wave.rated_life_h", life)?;
+        }
+    }
     if let (Some(torque), Some(speed)) = (get("no_load_torque_nm"), get("no_load_torque_speed_rad_s")) {
         set_if_present(cfg, "gearbox.no_load_torque_nm", torque)?;
         set_if_present(cfg, "gearbox.no_load_speed_rpm", in_unit(speed, 30.0 / PI))?;
@@ -2066,7 +2082,7 @@ impl Candidate {
         // A limit of 0 gives no share while it passes ("collision" at `profile.min_clearance_m` 0); one that fails counts.
         verdicts
             .iter()
-            .filter(|v| (v.limit > 0.0 || !v.ok) && !by_design(v))
+            .filter(|v| crate::search::share(v).is_some() && !by_design(v))
             // Slack while it passes and the warm start's convergence while it passes say nothing of a limit; failing, they count.
             .filter(|v| {
                 !v.ok || !["belt-least-tension", "thermal-warm-start", "thermal-cycle-repeat"].contains(&v.check)
@@ -3231,6 +3247,36 @@ guide_carriages = {bad}
              [ratings]\npulley_max_torque_nm = {pulley_max}\n"
         ))
         .unwrap()
+    }
+
+    /// CSG17-8-100 prints 31 N m rated torque and a rated life of 10000 h (CSG, `rated_life_h`); the config's 137 N m and
+    /// 7000 h are those of another gearbox. Life at the rated torque is Ln, so the damage rate at 31 N m and the rated
+    /// input speed is 1 / 10000 per hour, where the old rating (137 N m) gave (31/137)^3 = 1 / 86 of it.
+    #[test]
+    fn a_strain_wave_gear_by_name_sets_the_life_checks_rated_torque_and_life() {
+        let text = pulley_config(1.0).to_text().unwrap();
+        let mut cfg = Config::parse(&format!(
+            "{text}\n[strain_wave]\nrated_torque_nm = 137.0\nrated_input_speed_rpm = 2000.0\nrated_life_h = 7000.0\n"
+        ))
+        .unwrap();
+        apply_gearbox(&mut cfg, "CSG17-8-100").unwrap();
+        assert_eq!(cfg.f64("strain_wave.rated_torque_nm").unwrap(), 31.0);
+        assert_eq!(cfg.f64("strain_wave.rated_life_h").unwrap(), 10000.0);
+    }
+
+    /// WITTENSTEIN SP+210MF-55-4 prints 3000 r/min (314.159 rad/s) as its highest input speed and 21000 N as its highest
+    /// radial force; the config's 6500 r/min and 500 N belong to another gearbox.
+    #[test]
+    fn a_gearbox_by_name_sets_the_input_speed_and_radial_load_ratings() {
+        let text = pulley_config(1.0).to_text().unwrap();
+        let text = text.replace(
+            "[ratings]\n",
+            "[ratings]\ngearbox_max_input_speed_rpm = 6500.0\nshaft_max_radial_load_n = 500.0\n",
+        );
+        let mut cfg = Config::parse(&text).unwrap();
+        apply_gearbox(&mut cfg, "SP+210MF-55-4").unwrap();
+        assert!((cfg.f64("ratings.gearbox_max_input_speed_rpm").unwrap() - 3000.0).abs() < 1e-6);
+        assert_eq!(cfg.f64("ratings.shaft_max_radial_load_n").unwrap(), 21000.0);
     }
 
     fn kollmorgen_motor() -> &'static str {

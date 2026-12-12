@@ -2132,19 +2132,21 @@ fn timed(
         ]);
     }
 
-    let duration = |i: usize| phases[i].iter().map(|p| p.0).sum::<f64>();
-    let total: f64 = (0..n).map(duration).sum();
+    let durations: Vec<f64> = phases.iter().map(|p| p.iter().map(|p| p.0).sum::<f64>()).collect();
+    let total: f64 = durations.iter().sum();
     if !(total / cycle <= PLAN_POINTS_MOST) {
         return Err(CommandError { key: "error-path-long" });
     }
     let mut points = Vec::new();
+    // The samples rise, so the piece and its start only move on.
+    let (mut i, mut start) = (0, 0.0);
     for k in 0..=(total / cycle - 1e-9).ceil() as usize {
         // The piece this moment falls into, and the time since its start.
-        let (mut i, mut t) = (0, k as f64 * cycle);
-        while i + 1 < n && t >= duration(i) {
-            t -= duration(i);
+        while i + 1 < n && k as f64 * cycle - start >= durations[i] {
+            start += durations[i];
             i += 1;
         }
+        let mut t = k as f64 * cycle - start;
         let (mut s, mut v, mut a) = (0.0, speed[i], 0.0);
         for (time, jerk) in phases[i] {
             let h = t.min(time);
@@ -3752,8 +3754,8 @@ fn timed_by_motors(
         knots.push(piece_knots(&limits[i], geo[i].length(), [speed[i], speed[i + 1]], cycle, true)?);
     }
 
-    let duration = |i: usize| knots[i][knots[i].len() - 1][0];
-    let total: f64 = (0..n).map(duration).sum();
+    let durations: Vec<f64> = knots.iter().map(|k| k[k.len() - 1][0]).collect();
+    let total: f64 = durations.iter().sum();
     // A crawl near a singularity, or where the motors' limits slow the path to one, would ask for a pose per cycle
     // without bound and fill the memory: refused beyond `PLAN_LONGEST`, and beyond `PLAN_POINTS_MOST` poses where a
     // cycle below 0.1 ms makes that the tighter bound.
@@ -3761,12 +3763,13 @@ fn timed_by_motors(
         return Err(CommandError { key: "error-path-singular" });
     }
     let mut points = Vec::new();
+    let (mut i, mut start) = (0, 0.0);
     for k in 0..=(total / cycle - 1e-9).ceil() as usize {
-        let (mut i, mut t) = (0, k as f64 * cycle);
-        while i + 1 < n && t >= duration(i) {
-            t -= duration(i);
+        while i + 1 < n && k as f64 * cycle - start >= durations[i] {
+            start += durations[i];
             i += 1;
         }
+        let t = k as f64 * cycle - start;
         let piece = &knots[i];
         let next = piece.partition_point(|knot| knot[0] <= t);
         let s = if next >= piece.len() {
@@ -3821,6 +3824,20 @@ mod tests {
     /// In the x-y plane, seen from +z, from +x to +y is counter-clockwise too. An arc whose start, end and centre lie on
     /// one line (a half turn) leaves its plane open and is laid in the x-y, else x-z, else y-z plane; where none holds
     /// it, it is refused. A centre with the machine's other axes too (a program's, four axes) works as one with three.
+    /// A path of 8000 short lines is timed in time linear in its pieces: finding the piece of each sample by walking from
+    /// the first took 5.6 s for 8000 pieces (0.01 s for 250). Each line is 1 mm; the last pose is the path's end and the
+    /// samples are one cycle apart.
+    #[test]
+    fn a_path_of_8000_pieces_is_timed_in_linear_time() {
+        let text: String = (1..=8000).map(|k| format!("line,{},0.35\n", 0.1 + 0.001 * (k % 2) as f64)).collect();
+        let start = std::time::Instant::now();
+        let points = plan(&axes(), &[0.1, 0.35], &parse(&text).unwrap(), 1e-3, 0.0, ARC_SLACK).unwrap();
+        let taken = start.elapsed().as_secs_f64();
+        assert!(taken < 2.0, "{taken} s");
+        assert!(points.windows(2).all(|w| (w[1].0 - w[0].0 - 1e-3).abs() < 1e-9));
+        assert!((points.last().unwrap().1[0] - 0.1).abs() < 1e-9);
+    }
+
     #[test]
     fn arcs_on_three_axes_lie_in_the_plane_of_their_points() {
         let pieces = parse(
