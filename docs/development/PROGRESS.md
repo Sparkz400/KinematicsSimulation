@@ -5342,7 +5342,12 @@ below is written and needs its first run (and the see-it-fail check where it say
   reference (constant σ1) now sets the switch off in its stage files (`# set` line, as a rerun of the script writes it;
   seen failing without: stage 3 following error 16 % of its peak against 2e-4). The T-gantry's `scipy_trace.csv`
   must be written again (`reference_move_matches_scipy` fails: z 0.250864 against 0.250808 m at 58 ms). The
-  verdict and analyze examples of the docs take the moved values; the `--bands` examples were run again.
+  examples of `verdicts` and `analyze` (T-gantry, EXCT-30, linear delta, h-bot; README, overview, user guide, machine
+  files, mcp) and the EXCT-30's `--bands`, `--samples 200` and `--worst` take the moved values (fields equal to the run
+  before), with the figures in the prose beside them; no band's worst case flips. Not run again, so still with the values
+  before: the other examples on these 20 configs (search, optimise, sensitivity, tuning, margins, step, bode, sweep,
+  modes, stop, accuracy, breakdown, budget, compare, fit, replay, the quick start's single axis, the stepper,
+  induction and pneumatic axes, the inclined linear delta, the rest of mcp.md).
 - **Gearbox thermal speed** (`analysis.rs`, `catalog.rs`). New verdict `gearbox-thermal-speed`: the time mean of the
   motor's |speed| over the pass, dwells included (WITTENSTEIN "incl. pause time", Harmonic Drive, Siemens; Apex leaves
   pauses out, so it reads low for Apex; Neugart gives no formula), against `ratings.gearbox_rated_input_speed_rpm` (n1N).
