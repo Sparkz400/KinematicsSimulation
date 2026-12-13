@@ -347,7 +347,7 @@ fn assert_figures(id: &str, got: &[f64], want: &[f64], tol: f64) {
 /// The default sweep (`sim-cli sweep hexapod-rotary`: 120 frequencies from 5 to 500 Hz, the default amplitude) was
 /// refused whole because at some frequencies the platform, held by constant torques alone, drifts to a singular pose
 /// (main before gave a gain of NaN at 13 or 14 of them between 5 and 8.9 Hz). Those are left out and named; every other
-/// point has its gain. Each motor alike.
+/// point has its gain (motor 0 here: 14 left out; motor 1 leaves out 15).
 #[test]
 fn the_default_sweep_gives_its_good_points_and_names_the_left_out_ones() {
     use sim_components::analysis::{SWEEP_POINTS, default_sweep_amplitude, frequency_sweep, left_out, log_spaced};

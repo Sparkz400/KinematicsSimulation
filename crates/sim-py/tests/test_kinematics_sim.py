@@ -253,6 +253,7 @@ def test_sweep_matches_the_cli():
     rows = cli("sweep", FIRST, "--from", "10", "--to", "200", "--count", "6")
     for column in ("frequency_hz", "gain_rad_s_per_nm", "phase_deg"):
         np.testing.assert_allclose(result[column], [float(r[column]) for r in rows], rtol=1e-3, atol=1e-3, err_msg=column)
+    assert len(result["left_out_hz"]) == 0
     with pytest.raises(ValueError):
         ks.sweep(cfg, from_hz=0.0)
 
