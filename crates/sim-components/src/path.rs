@@ -2138,15 +2138,9 @@ fn timed(
         return Err(CommandError { key: "error-path-long" });
     }
     let mut points = Vec::new();
-    // The samples rise, so the piece and its start only move on.
     let (mut i, mut start) = (0, 0.0);
     for k in 0..=(total / cycle - 1e-9).ceil() as usize {
-        // The piece this moment falls into, and the time since its start.
-        while i + 1 < n && k as f64 * cycle - start >= durations[i] {
-            start += durations[i];
-            i += 1;
-        }
-        let mut t = k as f64 * cycle - start;
+        let mut t = piece_at(&durations, k as f64 * cycle, &mut i, &mut start);
         let (mut s, mut v, mut a) = (0.0, speed[i], 0.0);
         for (time, jerk) in phases[i] {
             let h = t.min(time);
@@ -2158,6 +2152,19 @@ fn timed(
         points.push((k as f64 * cycle, within(axes, geo[i].at(s.min(geo[i].length()))[0].clone())));
     }
     Ok(points)
+}
+
+/// The piece the moment `at` falls into (`i`, the moments rising, so it and its `start` only move on) and the time since
+/// its start. Never below 0: just past a piece's end `at - start` can be an ulp under it (0.11 - (0.042 + 0.068) =
+/// -1.4e-17), which put `timed_by_motors` before a piece's first knot.
+fn piece_at(durations: &[f64], at: f64, i: &mut usize, start: &mut f64) -> f64 {
+    while *i + 1 < durations.len() && at - *start >= durations[*i] {
+        *start += durations[*i];
+        *i += 1;
+        #[cfg(test)]
+        tests::WALKED.with(|w| w.set(w.get() + 1));
+    }
+    (at - *start).max(0.0)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3765,11 +3772,7 @@ fn timed_by_motors(
     let mut points = Vec::new();
     let (mut i, mut start) = (0, 0.0);
     for k in 0..=(total / cycle - 1e-9).ceil() as usize {
-        while i + 1 < n && k as f64 * cycle - start >= durations[i] {
-            start += durations[i];
-            i += 1;
-        }
-        let t = k as f64 * cycle - start;
+        let t = piece_at(&durations, k as f64 * cycle, &mut i, &mut start);
         let piece = &knots[i];
         let next = piece.partition_point(|knot| knot[0] <= t);
         let s = if next >= piece.len() {
@@ -3817,6 +3820,63 @@ mod tests {
         [axis(-0.6, 0.6), axis(-0.6, 0.6), axis(-1.1, -0.6)]
     }
 
+    thread_local! {
+        /// The steps `piece_at` has moved on from one piece to the next, on this thread.
+        pub(super) static WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// The pieces `piece_at` walks over while `f` runs.
+    fn walked<T>(f: impl FnOnce() -> T) -> (T, usize) {
+        let before = WALKED.with(|w| w.get());
+        let out = f();
+        (out, WALKED.with(|w| w.get()) - before)
+    }
+
+    /// A path of 8000 short lines is timed in time linear in its pieces: finding the piece of each sample by walking from
+    /// the first took 5.6 s for 8000 pieces (0.01 s for 250). Each line is 1 mm; the last pose is the path's end and the
+    /// samples are one cycle apart.
+    /// Counted in work, not in wall time: the samples move from piece to piece at most once per piece, 7999 times for
+    /// 8000 lines (walking from the first piece for each sample would take about samples * pieces / 2).
+    #[test]
+    fn a_path_of_8000_pieces_is_timed_in_linear_time() {
+        let text: String = (1..=8000).map(|k| format!("line,{},0.35\n", 0.1 + 0.001 * (k % 2) as f64)).collect();
+        let (points, steps) = walked(|| plan(&axes(), &[0.1, 0.35], &parse(&text).unwrap(), 1e-3, 0.0, ARC_SLACK));
+        let points = points.unwrap();
+        assert!(steps < 8000, "{steps} steps from piece to piece");
+        assert!(points.windows(2).all(|w| (w[1].0 - w[0].0 - 1e-3).abs() < 1e-9));
+        assert!((points.last().unwrap().1[0] - 0.1).abs() < 1e-9);
+    }
+
+    /// The same for the time-optimal plan (`timed_by_motors`), 500 short lines on the `Table`: under 500 steps.
+    #[test]
+    fn a_time_optimal_path_of_many_pieces_is_timed_in_linear_time() {
+        let axis =
+            |id| AxisInfo { id, key: "", unit: "m", min: -1.0, max: 1.0, max_vel: 10.0, max_acc: 1e4, max_jerk: 1e12 };
+        let motor = |id| sim_core::MotorInfo { id, key: "" };
+        let table = Table { axes: [axis("x"), axis("y")], motors: [motor("a"), motor("b")], train_hz: [0.0, 0.0] };
+        let drive = crate::drive::tests::params();
+        let text: String = (1..=500).map(|k| format!("line,{},0.35\n", 0.1 + 0.001 * (k % 2) as f64)).collect();
+        let limits = PlanLimits::new(1.0, [0.0; 3]);
+        let pieces = parse(&text).unwrap();
+        let (points, steps) = walked(|| {
+            plan_time_optimal(&table, &[&drive, &drive], &limits, &[0.1, 0.35], &pieces, 1e-3, 0.0, ARC_SLACK)
+        });
+        let points = points.unwrap();
+        assert!(steps < 500, "{steps} steps from piece to piece");
+        assert!((points.last().unwrap().1[0] - 0.1).abs() < 1e-9);
+    }
+
+    /// Just past a piece's end the time since its start was an ulp under 0: pieces of 0.042 s and 0.068 s on a cycle of
+    /// 1 ms reach the third piece at the 110th sample, 0.11 - (0.042 + 0.068) = -1.4e-17 s, before its first knot at 0,
+    /// where `timed_by_motors` read the knot before it (index -1, a panic) and `timed` ran its phases backwards.
+    #[test]
+    fn a_sample_just_past_a_piece_s_end_is_not_before_the_next_piece_s_start() {
+        let durations = [0.042, 0.068, 1.0];
+        let (mut i, mut start) = (0, 0.0);
+        let t = piece_at(&durations, 110.0 * 1e-3, &mut i, &mut start);
+        assert!(i == 2 && t == 0.0, "piece {i}, {t} s into it");
+    }
+
     /// On three axes: a line and a spline point have three positions, an arc its end and its centre with three each.
     /// A quarter circle of 0.1 m in the x-z plane, from +x to +z around its centre, is counter-clockwise seen from the
     /// viewer (-y, x to the right and z up, as on a two-axis machine with x and z): 0.1 pi / 2 long, through
@@ -3824,20 +3884,6 @@ mod tests {
     /// In the x-y plane, seen from +z, from +x to +y is counter-clockwise too. An arc whose start, end and centre lie on
     /// one line (a half turn) leaves its plane open and is laid in the x-y, else x-z, else y-z plane; where none holds
     /// it, it is refused. A centre with the machine's other axes too (a program's, four axes) works as one with three.
-    /// A path of 8000 short lines is timed in time linear in its pieces: finding the piece of each sample by walking from
-    /// the first took 5.6 s for 8000 pieces (0.01 s for 250). Each line is 1 mm; the last pose is the path's end and the
-    /// samples are one cycle apart.
-    #[test]
-    fn a_path_of_8000_pieces_is_timed_in_linear_time() {
-        let text: String = (1..=8000).map(|k| format!("line,{},0.35\n", 0.1 + 0.001 * (k % 2) as f64)).collect();
-        let start = std::time::Instant::now();
-        let points = plan(&axes(), &[0.1, 0.35], &parse(&text).unwrap(), 1e-3, 0.0, ARC_SLACK).unwrap();
-        let taken = start.elapsed().as_secs_f64();
-        assert!(taken < 2.0, "{taken} s");
-        assert!(points.windows(2).all(|w| (w[1].0 - w[0].0 - 1e-3).abs() < 1e-9));
-        assert!((points.last().unwrap().1[0] - 0.1).abs() < 1e-9);
-    }
-
     #[test]
     fn arcs_on_three_axes_lie_in_the_plane_of_their_points() {
         let pieces = parse(

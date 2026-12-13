@@ -16,7 +16,7 @@ pub struct TorqueSpeed {
     /// What motor and drive give at most (`DriveParams::torque_curve`): the peak torque, faded or field-weakened.
     pub peak: [Vec<[f64; 2]>; 2],
     /// The continuous (S1) rating as the motor-s1 verdict has it (`analysis::s1_torque`): from k_t I_0 at standstill to the
-    /// rated torque at the rated speed, and on along that line.
+    /// rated torque at the rated speed, and on along that line. Empty where the verdict has none (no stall current).
     pub s1: [Vec<[f64; 2]>; 2],
     /// What the winding's voltage leaves at the DC link `dc_voltage` (`DriveParams::voltage_limited_torque`).
     pub voltage: [Vec<[f64; 2]>; 2],
@@ -39,16 +39,19 @@ pub fn torque_speed(drive: &DriveParams, dc_voltage: f64) -> TorqueSpeed {
     // The verdict's line, from the same source (`DriveParams::s1_torque`, `analysis::s1_torque`).
     // Straight but for its kink at standstill and, where it falls to nothing before `top` (a static torque well above the
     // rated one), at that speed; a printed curve kinks at each of its points.
+    // No line where the verdict has none (no stall current, no printed curve).
     let (still, rated) = (drive.s1_torque(0.0), drive.s1_torque(drive.rated_speed));
-    let zero = drive.rated_speed * still / (still - rated);
     let mut speeds = vec![0.0, top];
     if !drive.s1_curve.is_empty() {
         speeds.splice(1..1, drive.s1_curve.iter().map(|p| p[0]).filter(|w| *w > 0.0 && *w < top));
-    } else if still > rated && zero < top {
-        speeds.insert(1, zero);
+    } else if let (Some(still), Some(rated)) = (still, rated) {
+        let zero = drive.rated_speed * still / (still - rated);
+        if still > rated && zero < top {
+            speeds.insert(1, zero);
+        }
     }
     let speeds: Vec<f64> = speeds.iter().rev().map(|w| -w).chain(speeds[1..].iter().copied()).collect();
-    let s1 = |sign: f64| speeds.iter().map(|&w| [w, sign * drive.s1_torque(w)]).collect::<Vec<_>>();
+    let s1 = |sign: f64| speeds.iter().filter_map(|&w| Some([w, sign * drive.s1_torque(w)?])).collect::<Vec<_>>();
     TorqueSpeed {
         peak: line(&|w| drive.torque_curve(w)),
         s1: [s1(1.0), s1(-1.0)],
@@ -600,7 +603,7 @@ mod tests {
         assert!((drawn(&c.s1[0], 0.0) - 1.8).abs() < 1e-12 && (drawn(&c.s1[1], 0.0) + 1.8).abs() < 1e-12);
         assert!((drawn(&c.s1[0], 150.0) - 0.9).abs() < 1e-9 && (drawn(&c.s1[0], -150.0) - 0.9).abs() < 1e-9);
         for w in [250.0, 300.0, 0.5 * (300.0 + top), top].into_iter().filter(|w| *w <= top) {
-            assert!((drawn(&c.s1[0], w) - p.s1_torque(w)).abs() < 1e-9, "{w}: {:?}", c.s1[0]);
+            assert!((drawn(&c.s1[0], w) - p.s1_torque(w).unwrap()).abs() < 1e-9, "{w}: {:?}", c.s1[0]);
         }
     }
 
@@ -637,8 +640,8 @@ mod tests {
 
     /// With effects.iron_loss off the drive's stall current is the rated one (2 A, `stall_current`), but the config's
     /// `motor.stall_current_a` (4 A) still sets the verdict's static torque 0.45 * 4 = 1.8 N m: the chart draws that, 1.8 N m
-    /// at standstill and 1.2 N m at the rated speed, not a flat 1.2 N m. Without a stall current it is flat at the rated
-    /// torque.
+    /// at standstill and 1.2 N m at the rated speed, not a flat 1.2 N m. Without a stall current (and no printed curve) the
+    /// verdict has no S1 torque (`analysis::s1_torque` is `None`), and the chart draws no S1 line: it drew a flat 1.2 N m.
     #[test]
     fn the_s1_line_takes_the_static_torque_from_the_stall_current_key_without_iron_loss() {
         let p = DriveParams {
@@ -649,11 +652,13 @@ mod tests {
             rated_speed: 100.0,
             ..drive()
         };
-        assert!((p.s1_torque(0.0) - 1.8).abs() < 1e-12 && (p.s1_torque(-100.0) - 1.2).abs() < 1e-12);
+        assert!(p.s1_torque(0.0) == Some(1.8) && (p.s1_torque(-100.0).unwrap() - 1.2).abs() < 1e-12);
         let c = torque_speed(&p, 300.0);
         assert!((drawn(&c.s1[0], 0.0) - 1.8).abs() < 1e-12);
-        let flat = DriveParams { static_torque: 0.0, ..p };
-        assert!((flat.s1_torque(0.0) - 1.2).abs() < 1e-12 && (flat.s1_torque(150.0) - 1.2).abs() < 1e-12);
+        let none = DriveParams { static_torque: 0.0, ..p };
+        assert!(none.s1_torque(0.0).is_none() && none.s1_torque(150.0).is_none());
+        let c = torque_speed(&none, 300.0);
+        assert!(c.s1[0].is_empty() && c.s1[1].is_empty(), "{:?}", c.s1);
     }
 
     /// 300 samples (not a power of two) of a sine of 0.3 on a bin of the padded 512: the whole run is used, so the

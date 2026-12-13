@@ -4949,3 +4949,36 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
   with the skip removed).
 - X5, doc nits: sentence breaks in the guides' OPC UA and FMU rows and the `opcua-fault` / `fmi-fault` texts, the FMU rows and
   sim-fmi doc comments say `PART:KIND[:SEVERITY[:START_S]]`; the state-format refusal test covers formats 6 and 7.
+
+## Audit round 2 (12 December 2026), fix round after the review, Group Y: numerics
+
+- Y1, the sweep cap undercounted: fixed. One helper per response gives its (settle, measure) steps, used by its loop and
+  by `check_sweep_steps`, which adds `settled`'s 0.05 s per frequency of the closed loops; the cap is 1e7 steps
+  (`SWEEP_STEPS_MOST`, was 5e7 of a count of 8 periods). 20000 frequencies from 100 to 1000 Hz are refused at once for
+  all three responses; a single 0.1 Hz (1.6e6 steps) passes. `the_sweep_cap_counts_the_steps_the_sweep_runs`,
+  `a_sweep_of_endless_length_is_refused`.
+- Y2, `sim-cli sweep hexapod --from 1 --to 1 --count 1` gave NaN: the brief's cause (one frequency, a spacing or count - 1)
+  is not it: 1 to 2 Hz with two points gave NaN too, 5 Hz and 0.01 N m at 1 Hz did not. Held by constant torques alone
+  the 1.5 N m sine tips the platform at 1 Hz to a singular pose after 1.99 s (legs within their stroke, platform turned 45
+  degrees, a leg 91.6 degrees off its normal) where the dynamics are NaN. Fixed: `frequency_sweep` refuses with
+  `error-sweep-left` naming the frequency. `a_sweep_that_tips_the_platform_over_is_refused_not_nan` (machine-hexapod).
+- Y3, the indexer's ring at zeta -> 1: fixed. `decay` covers zeta < 1 (cos, sin; a bound that holds near zeta 1, at least
+  64 points a period); below zeta 1 `ring_figures` weights the envelope's figures and the free decay's own by what a half
+  period keeps, exp(-pi zeta w_n / w_d): continuous through zeta 1 (Geneva at 60 a minute: 6.14e-5 rad, 1.237 ms at 0.9,
+  0.999, 0.9999999, 1, 1.001; the residual was 1.35e-3 rad at 0.999, the settling 12.7 ms at 0.9999999). At the shipped zeta 0.03
+  the ring stays 5.94e-5 rad and its settling moves 9.26 -> 8.94 ms (9.6 -> 9.3 ms in the run, 59.7 -> 59.4 ms on the
+  servo cycle; 81.46 -> 81.44 ms at twice the speed). `the_ring_s_figures_run_on_through_critical_damping` (RK4 reference),
+  `the_geneva_leaves_the_table_ringing_by_its_acceleration_step_and_the_cam_indexer_does_not` (8.94 ms by hand).
+- Y4, a sample an ulp before its piece's start: fixed in `piece_at`, the one walk of `timed` and `timed_by_motors`, which
+  never gives a time below 0. `a_sample_just_past_a_piece_s_end_is_not_before_the_next_piece_s_start`; the 8000-piece test
+  counts steps from piece to piece instead of wall time (7999 at most; 2.2e9 walking from the first),
+  `a_time_optimal_path_of_many_pieces_is_timed_in_linear_time` (500 pieces on the time-optimal plan). In `timed` the -1e-17
+  s only ran its phases an ulp backwards (no panic): seen only through the shared walk.
+- Y5, the S1 line without a stall current: fixed. `DriveParams::s1_torque` is `None` where the verdict has none, and the
+  chart draws no S1 line then. `the_s1_line_takes_the_static_torque_from_the_stall_current_key_without_iron_loss`.
+- Y6, the scissor lift's top stop: fixed. Each end has its own k_theta = k h'(theta_end)^2 (and c), so both are k in the
+  platform's height; the lift keeps its stops itself (the joint has none). 0.4 N m into the top stop: 0.2535 -> 2.459 mm
+  past (by hand 2.459 mm). The toml's damper: 0.6 of critical for the 280 kg alone, about 0.3 at the bottom and 0.1 at the
+  top with the rotor. `the_scissor_lift_s_top_stop_is_as_stiff_in_height_as_its_bottom_stop`.
+- Y7, the Harmonic Drive rated lives: cited (Harmonic Drive SE, "Harmonic Drive Getriebe", p. 328, Table 3.3) in the three
+  metas and docs/catalogue.md; values unchanged (CSF 7000 h, CSG and SHG 10000 h).

@@ -1981,7 +1981,11 @@ only with the key; without it α = 0). In the dwell the locking disc (dwell ridg
 
 The table rings on its shaft (`table.stiffness_nm_rad` k, `table.damping_ratio` ζ). By default that ring is worked out
 beside the dynamics, x'' + 2ζω_n x' + ω_n² x = −φ'' θ̇², ω_n² = k / J_s, its amplitude A at the index's end settling as
-exp(−ζ ω_n t) to `ratings.index_settling_tolerance_m` at the station radius, without acting back. With
+exp(−ζ ω_n t) to `ratings.index_settling_tolerance_m` at the station radius, without acting back. Towards ζ = 1 that
+envelope's A grows without bound (ω_d → 0) while the twist itself does not: below ζ = 1 the amplitude and the settling
+time are the envelope's and the free decay's own (its largest twist, its last time beyond the tolerance) weighted by
+what a half period keeps of the ring, k = exp(−π ζ ω_n / ω_d), k A + (1 − k) peak (k = 0.91 at ζ = 0.03); at and over
+ζ = 1 the free decay's alone, so both run on continuously through ζ = 1. With
 `effects.table_twist` (off as shipped) the twist x is a passive joint (J_s = J_table + m r_s²):
 
 ```text
