@@ -244,9 +244,9 @@ delta-d3	Delta picker (3 arms)
 
 $ sim-cli verdicts t-gantry
 check,motor,value,limit,result,unit,source,note
-motor-peak,a,0.1478,1.000,ok,1,not-stated,
-motor-thermal,a,1.282,100.0,ok,K,not-stated,
-motor-s1,a,0.1690,1.270,ok,N m,not-stated,
+motor-peak,a,0.1469,1.000,ok,1,not-stated,
+motor-thermal,a,1.272,100.0,ok,K,not-stated,
+motor-s1,a,0.1684,1.270,ok,N m,not-stated,
 ...                                      (40 rows)
 
 $ sim-cli verdicts t-gantry --set mass.payload_kg=40 | grep FAIL
@@ -257,8 +257,8 @@ belt-least-tension,,0,0,FAIL,N,not-stated,
 $ sim-cli verdicts t-gantry --bands
 check,motor,value,limit,result,low,high,worst_case,limit_low,limit_high,unit,source,note
 (rows below without their last five columns)
-motor-peak,a,0.1478,1.000,ok,0.1436,0.1552,ok
-motor-thermal,a,1.282,100.0,ok,1.207,1.456,ok
+motor-peak,a,0.1469,1.000,ok,0.1431,0.1542,ok
+motor-thermal,a,1.272,100.0,ok,1.198,1.446,ok
 ...
 
 $ sim-cli analyze t-gantry --set mass.payload_kg=3.5 --out load.csv

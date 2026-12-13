@@ -16,6 +16,7 @@
 # set effects.belt_wrap = false
 # set effects.brake_delay = false
 # set effects.braking_resistor_heating = false
+# set effects.bristle_damping_fade = false
 # set effects.cable_chain = false
 # set effects.corner_blending = false
 # set effects.crash = false

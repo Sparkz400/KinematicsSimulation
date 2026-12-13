@@ -81,8 +81,8 @@ Der Zyklus ist die Liste der `[[cycle.segment]]` in der Konfiguration: Zielpose,
 $ sim-cli analyze t-gantry
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,thermal_utilisation,belt_tension_min_n,belt_tension_max_n,rms_current_a,winding_rise_k,energy_in_j,energy_regenerated_j,peak_regenerated_power_w,largest_regeneration_j,path_error_peak_m,path_error_rms_m,tracking_error_peak_m,dwell_error_peak_m,path_angle_error_peak_rad,path_angle_error_rms_rad,tracking_angle_error_peak_rad,dwell_angle_error_peak_rad,cubic_mean_torque_nm,braking_resistor_energy_j,braking_resistor_mean_power_w,dc_link_peak_voltage_v,belt_slack_time_s,radial_load_peak_n,guide_load_peak_n,guide_life_km,mains_energy_j,guide_life_h,pulley_bearing_life_h,gearbox_life_h,belt_tooth_utilisation,gearbox_gearing_life_h,motor_bearing_life_h,housing_rise_k,drive_overload,torque_unit,speed_unit
-a,6.080000,0.559815,0.168995,200.4655,0.1478,0.1331,203.94,334.05,0.3757,1.28,86.325,11.097,28.85,6.261,1.065e-4,3.560e-5,1.812e-4,4.296e-5,0.000e0,0.000e0,0.000e0,0.000e0,0.201808,0.060,0.010,224.65,0.0000e0,6.4501e2,1.7711e2,3.6271e6,0.000,3.8234e6,4.7197e5,6.0841e9,1.9371e-1,,,0.00,0.0000,N m,rad/s
-b,6.080000,0.466646,0.156888,200.4541,0.1229,0.1235,203.94,334.05,0.3488,1.10,76.318,16.854,35.76,8.361,1.065e-4,3.560e-5,1.812e-4,4.296e-5,0.000e0,0.000e0,0.000e0,0.000e0,0.179829,6.607,1.087,224.65,0.0000e0,6.4501e2,1.7711e2,3.6271e6,0.000,3.8234e6,4.7070e5,9.1482e9,1.5539e-1,,,0.00,0.0000,N m,rad/s
+a,6.080000,0.556556,0.168366,200.4634,0.1469,0.1326,204.61,333.87,0.3743,1.27,86.041,11.011,28.83,6.210,1.063e-4,3.541e-5,1.777e-4,4.298e-5,0.000e0,0.000e0,0.000e0,0.000e0,0.200910,0.008,0.001,224.65,0.0000e0,6.4470e2,1.7683e2,3.6279e6,0.000,3.8241e6,4.7205e5,6.0841e9,1.9245e-1,,,0.00,0.0000,N m,rad/s
+b,6.080000,0.464400,0.156663,200.4648,0.1223,0.1234,204.61,333.87,0.3483,1.10,76.174,16.598,35.67,8.097,1.063e-4,3.541e-5,1.777e-4,4.298e-5,0.000e0,0.000e0,0.000e0,0.000e0,0.179421,6.403,1.053,224.65,0.0000e0,6.4470e2,1.7683e2,3.6279e6,0.000,3.8241e6,4.7087e5,9.1482e9,1.5525e-1,,,0.00,0.0000,N m,rad/s
 ```
 
 Der Simulator startet den Zyklus, lässt den ersten Durchlauf verstreichen und misst den zweiten. Je Motor entsteht eine Zeile. Spalten, die die ganze Maschine beschreiben und nicht einen Motor, wiederholen sich in jeder Zeile.
@@ -135,30 +135,30 @@ Danach beurteilen Sie den Zyklus:
 $ sim-cli verdicts t-gantry
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 check,motor,value,limit,result,unit,source,note
-motor-peak,a,0.1478,1.000,ok,1,not-stated,
-motor-thermal,a,1.282,100.0,ok,K,not-stated,
-motor-s1,a,0.1690,1.270,ok,N m,not-stated,
+motor-peak,a,0.1469,1.000,ok,1,not-stated,
+motor-thermal,a,1.272,100.0,ok,K,not-stated,
+motor-s1,a,0.1684,1.270,ok,N m,not-stated,
 motor-speed,a,200.5,420.0,ok,rad/s,estimate,
-drive-current,a,0.3757,3.000,ok,A,placeholder,
-drive-peak-current,a,1.250,10.90,ok,A,placeholder,
-gearbox-radial-load,a,637.2,1500,ok,N,placeholder,
-gearbox-continuous,a,0.8206,40.00,ok,N m,not-stated,
+drive-current,a,0.3743,3.000,ok,A,placeholder,
+drive-peak-current,a,1.242,10.90,ok,A,placeholder,
+gearbox-radial-load,a,637.1,1500,ok,N,placeholder,
+gearbox-continuous,a,0.8162,40.00,ok,N m,not-stated,
 gearbox-input-speed,a,1914,13000,ok,rpm,placeholder,
-gearbox-peak,a,2.207,64.00,ok,N m,not-stated,
-pulley-bearing-life,a,471971,20000,ok,h,placeholder,
+gearbox-peak,a,2.193,64.00,ok,N m,not-stated,
+pulley-bearing-life,a,472048,20000,ok,h,placeholder,
 gearbox-life,a,6084053913,20000,ok,h,not-stated,life-above-1e6-h
-belt-tooth-load,a,0.1937,1.000,ok,1,placeholder,
+belt-tooth-load,a,0.1925,1.000,ok,1,placeholder,
 dc-link-energy,a,6.205,6.205,ok,J,placeholder,link-full
-braking-resistor-continuous,a,0.009861,20.00,ok,W,placeholder,
-braking-resistor-peak,a,4.671,500.0,ok,W,placeholder,
+braking-resistor-continuous,a,0.001240,20.00,ok,W,placeholder,
+braking-resistor-peak,a,1.209,500.0,ok,W,placeholder,
 dc-link-overvoltage,a,224.7,257.6,ok,V,not-stated,
 ...
-settling,,0.00004296,0.0001000,ok,m,not-stated,
-belt-tension,,334.0,1500,ok,N,placeholder,
-belt-least-tension,,203.9,0,ok,N,not-stated,
-guide-load,,177.1,2000,ok,N,placeholder,
-guide-life,,3823437,20000,ok,h,placeholder,life-above-1e6-h
-thermal-warm-start,,0.00001066,0.1000,ok,K,fixed,
+settling,,0.00004298,0.0001000,ok,m,not-stated,
+belt-tension,,333.9,1500,ok,N,placeholder,
+belt-least-tension,,204.6,0,ok,N,not-stated,
+guide-load,,176.8,2000,ok,N,placeholder,
+guide-life,,3824094,20000,ok,h,placeholder,life-above-1e6-h
+thermal-warm-start,,0.00002194,0.1000,ok,K,fixed,
 self-collision: not judged: the machine has no two parts not joined at its start pose
 These checks rest on a limit that is an estimate or a placeholder: motor-speed, drive-current, ... guide-life. Run with --bands to see whether they hold with the uncertain values at their bounds.
 ```
@@ -280,8 +280,8 @@ Eine Konfiguration kann eine reale Maschine mit Werten aus dem Katalog beschreib
 $ sim-cli analyze t-gantry --config crates/machine-t-gantry/exct-30.toml
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,thermal_utilisation,belt_tension_min_n,belt_tension_max_n,rms_current_a,winding_rise_k,...
-a,2.048000,3.690330,1.480367,156.9733,0.2981,0.3218,255.84,556.02,1.1672,9.05,...
-b,2.048000,3.064170,1.413208,156.9640,0.2478,0.3072,255.84,556.02,1.1127,8.62,...
+a,2.048000,3.685593,1.479820,156.9737,0.2976,0.3217,255.68,555.90,1.1668,9.04,...
+b,2.048000,3.052515,1.413073,156.9620,0.2469,0.3072,255.68,555.90,1.1126,8.62,...
 ```
 
 Fünf Werte dieser Konfiguration hat der Konstrukteur so gewählt, dass die Prüfungen auch im ungünstigsten Fall der Fehlerbänder besteht ([unten](#einfluss-unsicherer-parameter-erkennen-und-mit-fehlerbändern-beurteilen)): eine Vorspannung des Riemens von 450 N, einen Ruckgrenzwert in X von 150 m/s³, Input Shaping mit festen 25 Hz und einem zweiten Shaper bei 17,5 Hz und das Überschleifen. Die Gründe stehen in den Kommentaren der Datei.
@@ -290,8 +290,8 @@ Wie die Standardkonfigurationen hat auch diese `effects.dc_link = true`. Die Zei
 
 ```text
 dc-link-energy,a,9.943,9.943,ok
-braking-resistor-continuous,a,8.273,100.0,ok
-braking-resistor-peak,a,204.4,5700,ok
+braking-resistor-continuous,a,8.264,100.0,ok
+braking-resistor-peak,a,204.5,5700,ok
 dc-link-overvoltage,a,770.0,820.0,ok
 ```
 
@@ -635,27 +635,27 @@ $ sim-cli verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml --band
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 check,motor,value,limit,result,low,high,worst_case,limit_low,limit_high,unit,source,note
 (Zeilen unten ohne ihre letzten fünf Spalten)
-motor-peak,a,0.2981,1.000,ok,0.2876,0.3199,ok
-motor-thermal,a,9.045,100.0,ok,8.882,9.498,ok
-motor-s1,a,1.480,5.836,ok,1.455,1.548,ok
+motor-peak,a,0.2976,1.000,ok,0.2879,0.3193,ok
+motor-thermal,a,9.042,100.0,ok,8.878,9.494,ok
+motor-s1,a,1.480,5.836,ok,1.455,1.547,ok
 motor-speed,a,157.0,628.3,ok,157.0,157.0,ok
-drive-current,a,1.167,5.000,ok,1.147,1.222,ok
-drive-peak-current,a,2.926,19.00,ok,2.822,3.141,ok
-pulley-torque,a,3.158,12.50,ok,3.027,3.426,ok
-gearbox-radial-load,a,983.9,2000,ok,783.9,1184,ok
-pulley-bearing-life,a,325701,20000,ok,73146,1194182,ok
-belt-tooth-load,a,0.3566,1.000,ok,0.2972,0.5095,ok
-dc-link-energy,a,9.943,9.943,ok,4.971,23.79,ok
-braking-resistor-continuous,a,8.273,100.0,ok,4.472,13.13,ok
-braking-resistor-peak,a,204.4,5700,ok,147.5,221.8,ok
-dc-link-overvoltage,a,770.0,820.0,ok,712.6,790.0,ok
+drive-current,a,1.167,5.000,ok,1.146,1.222,ok
+drive-peak-current,a,2.921,19.00,ok,2.826,3.136,ok
+pulley-torque,a,3.151,12.50,ok,3.021,3.418,ok
+gearbox-radial-load,a,983.8,2000,ok,783.8,1184,ok
+pulley-bearing-life,a,325714,20000,ok,73149,1194249,ok
+belt-tooth-load,a,0.3560,1.000,ok,0.2966,0.5085,ok
+dc-link-energy,a,9.943,9.943,ok,4.971,23.84,ok
+braking-resistor-continuous,a,8.264,100.0,ok,4.463,13.12,ok
+braking-resistor-peak,a,204.5,5700,ok,151.3,221.6,ok
+dc-link-overvoltage,a,770.0,820.0,ok,713.0,790.0,ok
 ...
-settling,,0.00003544,0.0001000,ok,0.00003128,0.00003989,ok
-belt-tension,,556.0,2140,ok,456.0,656.0,ok
-belt-least-tension,,255.8,0,ok,155.8,355.8,ok
-guide-load,,184.5,2000,ok,176.6,284.9,ok
-guide-life,,3767969,20000,ok,470996,30143755,ok
-thermal-warm-start,,0.00002810,0.1000,ok,0.000005736,0.00008921,ok
+settling,,0.00003532,0.0001000,ok,0.00003117,0.00003990,ok
+belt-tension,,555.9,2140,ok,455.9,655.9,ok
+belt-least-tension,,255.7,0,ok,155.7,355.7,ok
+guide-load,,184.7,2000,ok,176.7,284.7,ok
+guide-life,,3767778,20000,ok,470972,30142221,ok
+thermal-warm-start,,0.00003900,0.1000,ok,0.00001676,0.0001147,ok
 ```
 
 `low` und `high` sind der kleinste und der größte Wert, den die Prüfung über alle Läufe angenommen hat: die Konfiguration, wie sie ist, und jeder Parameter mit Grenzen an seiner unteren und an seiner oberen Grenze. `worst_case` ist nur dann `ok`, wenn die Prüfung in jedem Lauf bestanden wurde. Hier besteht jede Prüfung in jedem Lauf: Mit der Vorspannung an ihrer unteren Grenze von 350 N behält das schlaffste Trum 156 N Riemenkraft, das Werkzeug steht beim Verweilen höchstens 0,040 mm neben seinem Ziel, und der Riemen zieht mit höchstens 1202 N an einer Scheibenwelle. Die Lager der Scheibenwellen halten 324100 h wie geschrieben und mindestens 72800 h, bei 20000 h gefordert (die von Motor B, die kürzeren). Ihre Tragzahl und die Schmierwerte hinter a_ISO sind Schätzungen (Festo veröffentlicht keine; siehe die Kommentare in der Konfiguration). Dieser Lauf hat 139 Zyklen simuliert (69 Werte mit Grenzen, 2 · 69 + 1, wie die Fehlerbänder des Optimierers unten sie zählen), auf allen Prozessorkernen.
@@ -678,27 +678,27 @@ $ sim-cli verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml --band
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 check,motor,value,limit,result,low,high,worst_case,pass_share,limit_low,limit_high,unit,source,note
 (Zeilen unten ohne ihre letzten fünf Spalten)
-motor-peak,a,0.2981,1.000,ok,0.2853,0.3460,ok,1.000
-motor-thermal,a,9.045,100.0,ok,8.775,9.927,ok,1.000
-motor-s1,a,1.480,5.836,ok,1.439,1.616,ok,1.000
+motor-peak,a,0.2976,1.000,ok,0.2837,0.3455,ok,1.000
+motor-thermal,a,9.042,100.0,ok,8.770,9.923,ok,1.000
+motor-s1,a,1.480,5.836,ok,1.438,1.615,ok,1.000
 motor-speed,a,157.0,628.3,ok,157.0,157.0,ok,1.000
-drive-current,a,1.167,5.000,ok,1.133,1.272,ok,1.000
-drive-peak-current,a,2.926,19.00,ok,2.800,3.399,ok,1.000
-pulley-torque,a,3.158,12.50,ok,2.984,3.735,ok,1.000
-gearbox-radial-load,a,983.9,2000,ok,780.2,1192,ok,1.000
-pulley-bearing-life,a,325701,20000,ok,55655,5820634,ok,1.000
-belt-tooth-load,a,0.3566,1.000,ok,0.2914,0.5578,ok,1.000
-dc-link-energy,a,9.943,9.943,ok,4.968,31.73,ok,1.000
-braking-resistor-continuous,a,8.273,100.0,ok,0.1095,14.77,ok,1.000
-braking-resistor-peak,a,204.4,5700,ok,14.88,234.0,ok,1.000
+drive-current,a,1.167,5.000,ok,1.132,1.272,ok,1.000
+drive-peak-current,a,2.921,19.00,ok,2.784,3.394,ok,1.000
+pulley-torque,a,3.151,12.50,ok,2.973,3.726,ok,1.000
+gearbox-radial-load,a,983.8,2000,ok,780.2,1192,ok,1.000
+pulley-bearing-life,a,325714,20000,ok,55657,5821420,ok,1.000
+belt-tooth-load,a,0.3560,1.000,ok,0.2910,0.5594,ok,1.000
+dc-link-energy,a,9.943,9.943,ok,4.968,31.72,ok,1.000
+braking-resistor-continuous,a,8.264,100.0,ok,0.1323,14.76,ok,1.000
+braking-resistor-peak,a,204.5,5700,ok,16.58,233.9,ok,1.000
 dc-link-overvoltage,a,770.0,820.0,ok,680.9,789.7,ok,1.000
 ...
-settling,,0.00003544,0.0001000,ok,0.00002410,0.00004288,ok,1.000
-belt-tension,,556.0,2140,ok,447.9,666.0,ok,1.000
-belt-least-tension,,255.8,0,ok,138.6,356.4,ok,1.000
-guide-load,,184.5,2000,ok,172.4,329.6,ok,1.000
-guide-life,,3767969,20000,ok,186127,29594219,ok,1.000
-thermal-warm-start,,0.00002810,0.1000,ok,0.0000003445,0.001168,ok,1.000
+settling,,0.00003532,0.0001000,ok,0.00002321,0.00004284,ok,1.000
+belt-tension,,555.9,2140,ok,447.9,665.9,ok,1.000
+belt-least-tension,,255.7,0,ok,138.8,356.7,ok,1.000
+guide-load,,184.7,2000,ok,172.2,328.4,ok,1.000
+guide-life,,3767778,20000,ok,186157,29592906,ok,1.000
+thermal-warm-start,,0.00003900,0.1000,ok,0.000009778,0.001027,ok,1.000
 ```
 
 Die Werte werden als lateinischer Hyperwürfel gezogen: Der Bereich jedes Werts wird in N gleiche Teile geschnitten, jeder Teil kommt in genau einem Lauf vor, und die Reihenfolge der Teile ist je Wert zufällig. Die Zufallszahlen stammen aus `--seed S` (Standard 1); derselbe Aufruf ergibt also dieselbe Tabelle. `low`, `high` und `worst_case` sind die Hüllkurve dieser Läufe und der Konfiguration, wie sie ist. `pass_share` ist der Anteil der Läufe, die Konfiguration, wie sie ist, eingeschlossen, in denen die Prüfung bestanden wurde. Hier sind die Bänder breiter als mit einem Wert allein (139 N statt 156 N im schlaffsten Trum, 0,043 mm statt 0,040 mm neben dem Ziel beim Verweilen, 1210 N an einer Scheibenwelle), und jede Prüfung besteht in allen 201 Läufen. Die Lager der Scheibenwellen halten mindestens 55400 h.
@@ -900,31 +900,31 @@ Das Werkzeug ist die Mitte der Platte, x, y und z in Metern, z nach oben ab dem 
 $ sim-cli analyze delta-linear
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.016 K
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,thermal_utilisation,belt_tension_min_n,belt_tension_max_n,rms_current_a,winding_rise_k,...
-1,0.720000,4.912547,2.036777,106.1231,0.4562,0.6789,149.52,536.27,1.6547,27.26,...
-2,0.720000,3.944539,1.368100,58.6634,0.3670,0.4560,149.52,536.27,1.1071,11.63,...
-3,0.720000,3.944840,1.368100,58.6631,0.3670,0.4560,149.52,536.27,1.1071,11.63,...
+1,0.720000,4.892559,2.031691,106.1283,0.4546,0.6772,149.57,535.79,1.6505,27.12,...
+2,0.720000,3.954007,1.361235,58.6626,0.3678,0.4537,149.57,535.79,1.1015,11.51,...
+3,0.720000,3.954103,1.361235,58.6626,0.3678,0.4537,149.57,535.79,1.1015,11.51,...
 ```
 
 Der Zyklus liegt entlang x, auf Säule 1 zu und von ihr weg, also arbeitet Säule 1 am meisten. Seine 0,720 s sind die des D3: derselbe Zyklus, dieselben Achsgrenzen. Festo gibt für den EXPT-95 bis zu 150 solcher Zyklen je Minute bei leichter Last an (je 0,4 s), mit verrundeten Ecken und bis zu 7 m/s und 110 m/s²; `sim-cli optimise delta-linear` verrundet die Ecken und hebt die Grenzen, so weit alle Prüfungen es zulassen.
 
 ```text
 $ sim-cli verdicts delta-linear
-motor-peak,1,0.4562,1.000,ok
-motor-thermal,1,27.26,100.0,ok
-drive-current,1,1.655,3.000,ok
-pulley-torque,1,4.135,5.000,ok
-gearbox-radial-load,1,789.8,1500,ok
+motor-peak,1,0.4546,1.000,ok
+motor-thermal,1,27.12,100.0,ok
+drive-current,1,1.651,3.000,ok
+pulley-torque,1,4.108,5.000,ok
+gearbox-radial-load,1,789.4,1500,ok
 pulley-bearing-life,1,23462,20000,ok
-belt-tooth-load,1,0.8254,1.000,ok
+belt-tooth-load,1,0.8201,1.000,ok
 ...
-settling,,0.00007352,0.0005000,ok
-belt-tension,,536.3,1000,ok
-belt-least-tension,,149.5,0,ok
-guide-load,1,116.9,3050,ok
-guide-life,1,466602127,20000,ok
+settling,,0.00006332,0.0005000,ok
+belt-tension,,535.8,1000,ok
+belt-least-tension,,149.6,0,ok
+guide-load,1,115.4,3050,ok
+guide-life,1,466151284,20000,ok
 ...
 singularity,,3.278,5.000,ok
-thermal-warm-start,,0.01605,0.1000,ok
+thermal-warm-start,,0.01563,0.1000,ok
 ```
 
 Jede Prüfung besteht. Mit `--bands` fallen zwei an einer Grenze einer Schätzung durch: die Lebensdauer des Lagers der Riemenscheibe (5068 h an Säule 1 mit C an seiner unteren Grenze von 3000 N; Festo nennt kein Lager für die Antriebswelle der EGC) und die Riemenzähne (1,16 mit einem Betriebsfaktor von 1,4 auf Festos 350 N). Was man daraus liest:

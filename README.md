@@ -66,11 +66,11 @@ cargo run --release -p sim-cli -- verdicts t-gantry   # command line
 
 ```text
 check,motor,value,limit,result
-motor-peak,a,0.1478,1.000,ok
-motor-thermal,a,1.282,100.0,ok
-gearbox-life,a,5497935227046,20000,ok
-settling,,0.00004296,0.0001000,ok
-belt-tension,,334.0,1500,ok
+motor-peak,a,0.1469,1.000,ok
+motor-thermal,a,1.272,100.0,ok
+gearbox-life,a,5596596881544,20000,ok
+settling,,0.00004298,0.0001000,ok
+belt-tension,,333.9,1500,ok
 ...
 ```
 

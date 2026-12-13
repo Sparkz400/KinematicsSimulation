@@ -61,9 +61,10 @@ belt_mass = true
 belt_tooth_stiffness = false
 belt_material_damping = false
 guide_friction = true
-# The guides' bristle damping (bristle_damping_n_s_m) fades with the speed, sigma1 exp(-(v / (stribeck / 10))^2)
-# (Olsson 1996): it keeps the friction passive where the constant one breaks the bound b Fc / (Fs - Fc). Off: constant.
-bristle_damping_fade = false
+# On, for a passive friction: the guides' bristle damping (bristle_damping_n_s_m) fades with the speed, sigma1
+# exp(-(v / (stribeck / 10))^2) (Olsson 1996, Eq. (3.8)). A constant sigma1 is passive only up to b Fc / (Fs - Fc)
+# (Barabanov and Ortega 2000; Koopman et al., CDC 2008, Eq. (21)), which 1500 N s/m exceeds. Off: constant.
+bristle_damping_fade = true
 load_dependent_friction = true
 motor_friction = true
 gearbox_backlash = true
