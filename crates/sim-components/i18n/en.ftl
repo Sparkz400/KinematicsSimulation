@@ -246,6 +246,7 @@ error-path = The path cannot be laid out: every point needs one position per axi
 error-path-singular = The path passes a pose where the motors would have to turn without bound for the tool to move (a singularity), or it would take longer than 1000 s at the speed the motors allow.
 error-path-first-arc = The path starts with an arc that ends less than 1 mm from where the machine stands. There a full turn cannot be told from a short arc. State the start first with a `line` to it; the arc is then judged against that point.
 error-path-long = The path would take more than ten million poses, one per profile cycle (2.8 hours at 1 ms): a feed this slow is a mistake in the program, or the path is too long for one plan.
+error-fmu-file = The FMU cannot carry this file: it reads it from where its importer runs, not from its resources. Name a built-in one (builtin:...) or none: { $arg }
 error-sweep-long = The sweep would simulate more than ten million steps (a frequency this low needs whole periods of hours): use higher frequencies, or fewer of them.
 error-sweep-left = At every frequency asked for the machine, held by constant torques alone, drifted where its model has no answer (a singular pose) or never settled to a steady response: use a smaller amplitude or higher frequencies.
 sweep-left-out = Left out of the response, as there the machine, held by constant torques alone, drifted where its model has no answer (a singular pose) or never settled to a steady response (a smaller amplitude may keep it): { $arg }

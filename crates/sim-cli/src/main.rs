@@ -2779,15 +2779,7 @@ fn fmu(args: &Args) -> Result<(), Failure> {
         Some("3") => 3,
         Some(other) => return Err(Failure("cli-error-bad-argument", format!("--fmi {other}"))),
     };
-    // The FMU reads such a file from where its importer runs, not from its resources, so it would not find the one
-    // named here: only an empty name or a built-in one (`builtin:...`) goes with it.
-    if let Some((key, name)) = cfg.leaves().into_iter().find_map(|(key, value)| {
-        let name = value.as_str()?.to_string();
-        (key.ends_with("_file") && !name.is_empty() && !name.starts_with("builtin:")).then_some((key, name))
-    }) {
-        return Err(Failure("cli-error-fmu-file", format!("{key} = {name:?}")));
-    }
-    let model = sim_fmi::Model::with_fmi(entry, &cfg.to_text()?, args.option("--lang").unwrap_or("en"), fmi)?;
+    let model = sim_fmi::Model::for_export(entry, &cfg.to_text()?, args.option("--lang").unwrap_or("en"), fmi)?;
     let mut binaries: Vec<std::path::PathBuf> = args.options("--binary").into_iter().map(Into::into).collect();
     if binaries.is_empty() {
         let name =

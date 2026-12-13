@@ -1131,3 +1131,17 @@ fn a_state_taken_before_a_set_fault_is_applied_applies_it_when_set() {
         fmi2FreeInstance(healthy);
     }
 }
+
+/// An FMU is not written for a config that names a file outside the FMU (`cam.table_file = "my_cam.csv"`: the importer
+/// would not find it), by the function the CLI and Python export through; a built-in name or none goes.
+#[test]
+fn an_export_refuses_a_config_that_names_a_file() {
+    let entry = MACHINES.iter().copied().find(|m| m.config().get("cam.table_file").is_ok()).unwrap();
+    let with = |name: &str| {
+        let mut cfg = entry.config();
+        cfg.set_text(&format!("cam.table_file = {name:?}")).unwrap();
+        Model::for_export(entry, &cfg.to_text().unwrap(), "en", 2)
+    };
+    assert!(matches!(with("my_cam.csv"), Err(sim_core::ConfigError::Part("error-fmu-file", _))));
+    assert!(with("").is_ok());
+}

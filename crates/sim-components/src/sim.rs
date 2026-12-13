@@ -647,11 +647,25 @@ impl Sim {
             .ok_or_else(|| ConfigError::Invalid(format!("fault {spec}: PART:KIND[:SEVERITY[:START_S]]")))?;
         let mut faults = cfg.array("fault").cloned().unwrap_or_default();
         let mut one = toml::Table::new();
-        one.insert("part".into(), spec.part.into());
-        one.insert("kind".into(), spec.kind.into());
+        one.insert("part".into(), spec.part.clone().into());
+        one.insert("kind".into(), spec.kind.clone().into());
         one.insert("severity".into(), spec.severity.into());
-        one.insert("start_s".into(), spec.start_s.unwrap_or_else(|| self.time()).into());
+        let start = spec.start_s.unwrap_or_else(|| self.time());
+        one.insert("start_s".into(), start.into());
         one.insert("injected".into(), true.into());
+        // From now on the new one replaces the injected ones of its part and kind that started no later (`severity_at`): drop
+        // them so a PLC ramping a fault every step does not grow the list (`fault_report` then lists the newest only).
+        if start <= self.time() {
+            let same = |f: &toml::Value| {
+                let text = |k| f.get(k).and_then(toml::Value::as_str);
+                let at = f.get("start_s").and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64)));
+                f.get("injected").and_then(toml::Value::as_bool) == Some(true)
+                    && text("part") == Some(spec.part.as_str())
+                    && text("kind") == Some(spec.kind.as_str())
+                    && at.is_some_and(|at| at <= start)
+            };
+            faults.retain(|f| !same(f));
+        }
         faults.push(toml::Value::Table(one));
         let mut next = cfg.clone();
         crate::set_config_text(entry, &mut next, &format!("fault = {}", toml::Value::Array(faults)))?;
