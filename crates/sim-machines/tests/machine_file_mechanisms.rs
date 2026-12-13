@@ -327,7 +327,7 @@ fn the_joint_kits_screw_axis_as_a_machine_file_is_its_crate() {
             m.rating_checks()
                 .into_iter()
                 .filter(|c| c.check != "gearbox-radial-load")
-                .map(|c| (c.check, c.signal, c.motor, c.limit, c.life))
+                .map(|c| (c.check, c.signal, c.motor, c.limit, c.life, c.pair))
                 .collect::<Vec<_>>()
         };
         assert_eq!(checks(kit.as_ref()), checks(from_file.as_ref()), "{what}");
