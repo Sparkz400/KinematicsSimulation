@@ -438,9 +438,9 @@ fn kinematics(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec
         ui.add(TextEdit::singleline(&mut s.machines).desired_width(160.0));
         view_button(ui, model, ViewJob::Kinematics, actions);
     });
-    let Some((config, rows)) = &model.views.kinematics else { return };
+    let Some((config, rows, linear)) = &model.views.kinematics else { return };
     outdated_mark(ui, model, config);
-    table(ui, "kinematics", &sim_app::search_views::kinematics_table(&model.tr, rows), None);
+    table(ui, "kinematics", &sim_app::search_views::kinematics_table(&model.tr, rows, linear), None);
 }
 
 /// The button that starts one of these views' computations, or a spinner while it runs.
