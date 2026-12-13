@@ -5122,3 +5122,19 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
   it would no longer replay). `test_one_key_assigned_again_and_again_ends_at_the_last_value` (sim-py, pytest).
 - S-FMI3, `fmi3SetBoolean` read the importer's bytes as `bool`: read as `u8`, non-zero is true.
   `a_boolean_byte_other_than_0_and_1_is_true` (sim-fmi).
+
+## Audit round 3, group D (2026-12-13)
+
+- 4, Save wrote over a file it could not read: it now reads bytes and decodes as `config_of` does (a UTF-16 config of
+  another machine is recognised), and refuses (`ui-file-unreadable`) a file that exists and cannot be read, or a `.json`
+  that does not parse. `open_config` shares `is_machine_file` and the decoded text with `config_of`.
+  `saving_does_not_overwrite_a_file_it_could_not_read` (sim-app).
+- 5, a route search answered after an edit: `reconfigure` drops `route_job` too (its Drop cancels).
+  `an_edit_cancels_the_route_search_in_progress`.
+- 10, `restart` keeps `report_job`, `export_jobs` and the messages said (those of the config left, `limit-*`, dropped).
+  `a_restart_keeps_the_messages_said_before`.
+- 12, `cycle_run` and the cycle analysis share `judged_cycle`; the recorded run has `off_path`.
+  `a_recorded_cycle_run_has_its_off_path_series`.
+- 20, the sizing report names `Model::file` (the file opened or saved). `the_sizing_report_names_the_opened_file`.
+- S-trace, `Report::Trace` carries the trace file name from the start of the fit; no test (the label needs a typed
+  change during a running fit; the window test of the trace's answer covers the normal path).
