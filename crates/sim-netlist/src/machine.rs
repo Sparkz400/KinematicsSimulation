@@ -587,49 +587,14 @@ fn lowest_mode(m: &[Vec<f64>], k: &[Vec<f64>]) -> Option<(f64, Vec<f64>)> {
 }
 
 /// Every mode of K x = w^2 M x whose w^2 is above zero (1e-9 of the largest), lowest first: (w^2, x), x normalised to
-/// x^T M x = 1. Through the Cholesky factor M = L L^T: L^-1 K L^-T y = w^2 y, x = L^-T y. Empty where M is not
-/// positive definite.
+/// x^T M x = 1. Empty where M is not positive definite.
 fn every_mode(m: &[Vec<f64>], k: &[Vec<f64>]) -> Vec<(f64, Vec<f64>)> {
     let d = m.len();
-    let mut l = vec![vec![0.0; d]; d];
-    for i in 0..d {
-        for j in 0..=i {
-            let sum = m[i][j] - (0..j).map(|p| l[i][p] * l[j][p]).sum::<f64>();
-            if i == j {
-                l[i][i] = if sum > 0.0 { sum.sqrt() } else { return Vec::new() };
-            } else {
-                l[i][j] = sum / l[j][j];
-            }
-        }
-    }
-    let lower = |b: &[f64]| {
-        let mut x = vec![0.0; d];
-        for i in 0..d {
-            x[i] = (b[i] - (0..i).map(|p| l[i][p] * x[p]).sum::<f64>()) / l[i][i];
-        }
-        x
-    };
-    // X = L^-1 K, column by column; A = L^-1 X^T.
-    let x: Vec<Vec<f64>> = (0..d).map(|c| lower(&(0..d).map(|r| k[r][c]).collect::<Vec<_>>())).collect();
-    // Column c of L^-1 X^T is L^-1 times row c of X (x[r][c] over r), not its column c.
-    let a: Vec<Vec<f64>> = (0..d).map(|c| lower(&(0..d).map(|r| x[r][c]).collect::<Vec<_>>())).collect();
-    let a: Vec<Vec<f64>> = (0..d).map(|i| (0..d).map(|j| 0.5 * (a[i][j] + a[j][i])).collect()).collect();
-    let (values, vectors) = sim_components::chain::eigen(a.concat(), d);
-    let largest = values.iter().fold(0.0f64, |m, v| m.max(*v));
-    let mut found: Vec<(usize, f64)> =
-        values.iter().copied().enumerate().filter(|(_, v)| *v > 1e-9 * largest).collect();
-    found.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let Some(pairs) = sim_components::chain::generalized_eigen(&m.concat(), &k.concat(), d) else { return Vec::new() };
+    let largest = pairs.iter().fold(0.0f64, |a, p| a.max(p.0));
+    let mut found: Vec<_> = pairs.into_iter().filter(|p| p.0 > 1e-9 * largest).collect();
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
     found
-        .into_iter()
-        .map(|(index, w2)| {
-            // x = L^-T y.
-            let mut out = vec![0.0; d];
-            for i in (0..d).rev() {
-                out[i] = (vectors[i * d + index] - (i + 1..d).map(|p| l[p][i] * out[p]).sum::<f64>()) / l[i][i];
-            }
-            (w2, out)
-        })
-        .collect()
 }
 
 /// Generalised velocity of a rigid solve: accelerations, guide forces and states' rates, per motor the torque at the

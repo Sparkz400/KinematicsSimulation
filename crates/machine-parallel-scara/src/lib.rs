@@ -4,8 +4,7 @@
 //! on a ball screw (`[z_axis]`, motor 3) and an optional turn of the tool about z (`[tool_turn]`, motor 4). The tool
 //! pose is (x, y[, z][, c]).
 //!
-//! The five-bar follows the D2's (the planar delta picker), laid flat: the same equations, copied, as a machine crate
-//! may not use another's. Leg i points along s_i x (s_1 = +1, s_2 = -1); e = base radius - platform radius (the
+//! The five-bar is the D2's (the planar delta picker), laid flat: `sim_netlist::linkage`, shared (its z is the y here). Leg i points along s_i x (s_1 = +1, s_2 = -1); e = base radius - platform radius (the
 //! plate's offset folded into the base, as it never turns), the arm angle theta_i (0 along x, positive towards -y),
 //! upper arm L_a, forearm L_b:
 //!
@@ -13,7 +12,8 @@
 //! elbow     c_i = (s_i (e + L_a cos theta), -L_a sin theta)
 //! constraint |p - c_i|^2 = L_b^2
 //! inverse   A cos theta + B sin theta + C = 0, A = -2 L_a (x' - e), B = 2 L_a y, C = (x' - e)^2 + y^2 + L_a^2 - L_b^2
-//!           theta = 2 atan((-B - sqrt(A^2 + B^2 - C^2)) / (C - A))     (elbow out; x' = s_i x)
+//!           theta = 2 atan((-B - sqrt(A^2 + B^2 - C^2)) / (C - A)) = 2 atan2(A + C, sqrt(A^2 + B^2 - C^2) - B), the form
+//!           used for B <= 0 as it stays finite where C = A     (elbow out; x' = s_i x)
 //! forward   p = the one of the two points at L_b from both elbows further from the shoulders (two circles)
 //! Jacobian  J_x p' = J_q theta', J_x rows u_i = p - c_i, J_q = diag(u_i . dc_i/dtheta_i); p' = J theta', J = J_x^-1 J_q
 //!           J_x p'' = J_q theta'' + w, w_i = theta_i'^2 (u_i . c_i'') - |p' - c_i' theta_i'|^2
@@ -44,6 +44,7 @@ use sim_core::{
     AxisInfo, Config, ConfigError, ENERGY_PARTS, LOSS_PREFIX, Label, Machine, MachineEntry, MotorInfo, Part,
     RatingCheck, Scene, Shape, SignalInfo, TORQUE_PARTS, ThermalPart,
 };
+use sim_netlist::linkage::{Legs, M2, SIDE, V2, condition_number, dot, inverse, mul, norm, sub, transpose};
 
 const I18N: &[(&str, &str)] = &[("en", include_str!("../i18n/en.ftl")), ("de", include_str!("../i18n/de.ftl"))];
 
@@ -101,51 +102,6 @@ fn suite_configs() -> Vec<Config> {
     out
 }
 
-/// A vector in the plane, (x, y).
-type V2 = [f64; 2];
-type M2 = [[f64; 2]; 2];
-
-fn dot(a: V2, b: V2) -> f64 {
-    a[0] * b[0] + a[1] * b[1]
-}
-
-fn sub(a: V2, b: V2) -> V2 {
-    [a[0] - b[0], a[1] - b[1]]
-}
-
-fn norm(a: V2) -> f64 {
-    dot(a, a).sqrt()
-}
-
-fn mul(m: &M2, v: V2) -> V2 {
-    [dot(m[0], v), dot(m[1], v)]
-}
-
-fn transpose(m: &M2) -> M2 {
-    [[m[0][0], m[1][0]], [m[0][1], m[1][1]]]
-}
-
-/// The inverse of a 2 x 2 matrix; `None` where it is singular.
-fn inverse(m: &M2) -> Option<M2> {
-    let det = m[0][0] * m[1][1] - m[0][1] * m[1][0];
-    if !(det.abs() > 1e-300) || !det.is_finite() {
-        return None;
-    }
-    Some([[m[1][1] / det, -m[0][1] / det], [-m[1][0] / det, m[0][0] / det]])
-}
-
-/// The 2-norm condition number of a 2 x 2 matrix: the square root of the larger over the smaller eigenvalue of
-/// J^T J, m +- sqrt(((a - c) / 2)^2 + b^2) with m = (a + c) / 2 for J^T J = [[a, b], [b, c]].
-pub fn condition_number(j: &M2) -> f64 {
-    let (a, b, c) = (
-        j[0][0] * j[0][0] + j[1][0] * j[1][0],
-        j[0][0] * j[0][1] + j[1][0] * j[1][1],
-        j[0][1] * j[0][1] + j[1][1] * j[1][1],
-    );
-    let (mean, half) = ((a + c) / 2.0, ((a - c) / 2.0).hypot(b));
-    if mean - half <= 0.0 { f64::INFINITY } else { ((mean + half) / (mean - half)).sqrt() }
-}
-
 /// A gearbox's stiffness for a mode: K1, the stiffness of the moves that excite it; for a small vibration (`small`)
 /// with hysteresis K1 + sigma, which a reversal shows.
 fn spring(g: &sim_components::mech::Gearbox, small: bool) -> f64 {
@@ -158,95 +114,6 @@ fn mode_vector(k: V2, m: &M2, lambda: f64) -> V2 {
     let rows = [[k[0] - lambda * m[0][0], -lambda * m[0][1]], [-lambda * m[1][0], k[1] - lambda * m[1][1]]];
     let row = if norm(rows[0]) >= norm(rows[1]) { rows[0] } else { rows[1] };
     if norm(row) > 0.0 { [-row[1], row[0]] } else { [1.0, 0.0] }
-}
-
-/// The leg geometry and the kinematics, apart from masses and drives.
-#[derive(Debug, Clone)]
-pub struct Legs {
-    /// Base radius less platform radius, upper arm, forearm.
-    pub e: f64,
-    pub la: f64,
-    pub lb: f64,
-}
-
-/// The side each leg points to along x.
-pub const SIDE: [f64; 2] = [1.0, -1.0];
-
-impl Legs {
-    pub fn new(e: f64, la: f64, lb: f64) -> Self {
-        Self { e, la, lb }
-    }
-
-    /// The elbow of leg i at arm angle t, and its first and second derivative by t, as (x, y).
-    pub fn elbow(&self, i: usize, t: f64) -> [V2; 3] {
-        let (s, c) = t.sin_cos();
-        let (la, side) = (self.la, SIDE[i]);
-        [[side * (self.e + la * c), -la * s], [-side * la * s, -la * c], [-side * la * c, la * s]]
-    }
-
-    /// Arm angles for a plate position (x, y), elbows out; `None` out of reach.
-    pub fn inverse(&self, p: V2) -> Option<V2> {
-        let mut out = [0.0; 2];
-        for (i, t) in out.iter_mut().enumerate() {
-            let (x, y) = (SIDE[i] * p[0], p[1]);
-            let (a, b, c) = (
-                -2.0 * self.la * (x - self.e),
-                2.0 * self.la * y,
-                (x - self.e).powi(2) + y * y + self.la * self.la - self.lb * self.lb,
-            );
-            let d = a * a + b * b - c * c;
-            if !(d >= 0.0) {
-                return None;
-            }
-            *t = 2.0 * ((-b - d.sqrt()) / (c - a)).atan();
-        }
-        Some(out)
-    }
-
-    /// The plate position for arm angles: the point at a forearm's length from both elbows further from the shoulders.
-    /// `None` where the legs cannot be assembled.
-    pub fn forward(&self, t: V2) -> Option<V2> {
-        let (c0, c1) = (self.elbow(0, t[0])[0], self.elbow(1, t[1])[0]);
-        let along = sub(c1, c0);
-        let d = norm(along);
-        let h2 = self.lb * self.lb - d * d / 4.0;
-        if !(d > 1e-12 && h2 >= 0.0) {
-            return None;
-        }
-        // Midway between the elbows, then h along the normal to the line joining them.
-        let (mid, h) = ([0.5 * (c0[0] + c1[0]), 0.5 * (c0[1] + c1[1])], h2.sqrt());
-        let normal = [-along[1] / d, along[0] / d];
-        let (one, other) =
-            ([mid[0] + h * normal[0], mid[1] + h * normal[1]], [mid[0] - h * normal[0], mid[1] - h * normal[1]]);
-        Some(if one[1] < other[1] { one } else { other })
-    }
-
-    /// J_x (rows: the forearm vectors u_i = p - c_i) and the diagonal of J_q (u_i . dc_i/dt).
-    fn constraint(&self, t: V2, p: V2) -> (M2, V2) {
-        let rows = [self.elbow(0, t[0]), self.elbow(1, t[1])];
-        let jx = rows.map(|e| sub(p, e[0]));
-        (jx, [dot(jx[0], rows[0][1]), dot(jx[1], rows[1][1])])
-    }
-
-    /// The Jacobian J[i][j] = dp_i / dtheta_j (rows x and y) at arm angles t and plate position p; `None` at a direct
-    /// singularity.
-    pub fn jacobian(&self, t: V2, p: V2) -> Option<M2> {
-        let (jx, jq) = self.constraint(t, p);
-        let inv = inverse(&jx)?;
-        Some(std::array::from_fn(|i| std::array::from_fn(|j| inv[i][j] * jq[j])))
-    }
-
-    /// J' theta' = J_x^-1 w: the plate's acceleration at arm speeds `wt` and no arm acceleration.
-    pub fn velocity_term(&self, t: V2, p: V2, wt: V2, pv: V2) -> Option<V2> {
-        let (jx, _) = self.constraint(t, p);
-        let inv = inverse(&jx)?;
-        let w: V2 = std::array::from_fn(|i| {
-            let [_, d1, d2] = self.elbow(i, t[i]);
-            let rel = sub(pv, d1.map(|v| v * wt[i]));
-            wt[i] * wt[i] * dot(jx[i], d2) - dot(rel, rel)
-        });
-        Some(mul(&inv, w))
-    }
 }
 
 /// An axis at the plate beside the plane's two: the Z stroke on its ball screw (in N and m), or the

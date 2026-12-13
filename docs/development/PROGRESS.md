@@ -5062,3 +5062,8 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
 - T5, the fault line's "from" was English in German output: fixed (`cli-fault-from`, en "from", de "ab").
   `a_fault_on_the_command_line_is_injected_and_a_bad_one_is_refused` (sim-cli, now also in German; failed without the
   fix).
+
+## Audit round 3, group B (2026-12-13)
+
+- 3 and 17: the parallel SCARA drops its copy of `Legs` and the 2 x 2 helpers (about 140 lines) and uses `sim_netlist::linkage` (a `BUILT_ON` entry in architecture.rs; mechanisms.md in both languages and the module doc reworded), which has the finite inverse where c = a. Test `the_inverse_is_finite_where_the_half_angle_equations_leading_coefficient_vanishes`.
+- 18: one `sim_components::chain::generalized_eigen` (Cholesky check, symmetrised L^-1 K L^-T, Jacobi, shapes scaled to x^T M x = 1) replaces the copies in `matrix_modes_at`, the T-gantry, `sim-netlist` `every_mode`, the wafer handler and the cable robot (which gave NaN for a mass matrix that is not positive definite: now `None`). One `chain::lower_of_three_spheres` (with `clamp` for the H4's Newton start) replaces the copies in `spatial.rs`, delta-linear and delta-h4, and one `chain::inverse3` the 3 x 3 inverse of spatial and delta-linear. Test `the_generalised_eigenpairs_are_the_hand_solved_ones_and_a_negative_mass_gives_none`. `spatial::condition_number` (closed form) is kept: it runs every output step as a signal, the generic Jacobi version would be slower.

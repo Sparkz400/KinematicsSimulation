@@ -41,6 +41,7 @@
 //! and the column (`Lift`), whose mode with the rotor held is sqrt(K / m) / 2 pi.
 
 use sim_components::catalog::motor_config;
+use sim_components::chain::generalized_eigen;
 use sim_components::joint::RotaryJoint;
 use sim_components::mech::{GearTorque, ThermalFeedback};
 use sim_components::transmission::BallScrew;
@@ -156,47 +157,6 @@ pub fn solve(m: &Mat, b: &Q, n: usize) -> Option<Q> {
         out[c] = (x[c] - rest) / a[c][c];
     }
     out.iter().all(|v| v.is_finite()).then_some(out)
-}
-
-/// The eigenvalues of the symmetric generalised problem K v = lambda M v over the leading `n` coordinates, lowest
-/// first: M = L L^T (Cholesky), then the symmetric L^-1 K L^-T by Jacobi rotations.
-pub fn generalised_eigenvalues(m: &Mat, k: &Mat, n: usize) -> Option<Vec<f64>> {
-    let mut l = [[0.0; 4]; 4];
-    for i in 0..n {
-        for j in 0..=i {
-            let s: f64 = (0..j).map(|p| l[i][p] * l[j][p]).sum();
-            if i == j {
-                let d = m[i][i] - s;
-                if !(d > 0.0) {
-                    return None;
-                }
-                l[i][i] = d.sqrt();
-            } else {
-                l[i][j] = (m[i][j] - s) / l[j][j];
-            }
-        }
-    }
-    // X = L^-1 K, then A = X L^-T, row by row with forward substitution.
-    let lower_solve = |b: [f64; 4]| {
-        let mut y = [0.0; 4];
-        for i in 0..n {
-            y[i] = (b[i] - (0..i).map(|p| l[i][p] * y[p]).sum::<f64>()) / l[i][i];
-        }
-        y
-    };
-    let columns: Vec<[f64; 4]> = (0..n).map(|c| lower_solve(std::array::from_fn(|r| k[r][c]))).collect();
-    let mut x = [[0.0; 4]; 4];
-    for c in 0..n {
-        for r in 0..n {
-            x[r][c] = columns[c][r];
-        }
-    }
-    let mut a = [[0.0; 4]; 4];
-    for r in 0..n {
-        let row = lower_solve(x[r]);
-        a[r][..n].copy_from_slice(&row[..n]);
-    }
-    Some(sim_components::chain::eigenvalues(a[..n].iter().flat_map(|row| row[..n].iter().copied()).collect(), n))
 }
 
 /// The damping ratio of the mode of K v = lambda M v at `lambda` under the damping matrix C, over the leading `n`
@@ -1513,7 +1473,11 @@ impl Machine for WaferHandler {
             }
         }
         let n = free.len();
-        let mut modes: Vec<Mode> = generalised_eigenvalues(&m, &kk, n).map_or(Vec::new(), |values| {
+        // The eigenvalues of K v = lambda M v over the leading n coordinates, lowest first.
+        let leading = |a: &Mat| a[..n].iter().flat_map(|row| row[..n].iter().copied()).collect::<Vec<_>>();
+        let mut modes: Vec<Mode> = generalized_eigen(&leading(&m), &leading(&kk), n).map_or(Vec::new(), |pairs| {
+            let mut values: Vec<f64> = pairs.into_iter().map(|(lambda, _)| lambda).collect();
+            values.sort_by(f64::total_cmp);
             values
                 .into_iter()
                 .filter(|v| *v > 0.0)

@@ -102,6 +102,8 @@ fn suite_configs() -> Vec<Config> {
     out
 }
 
+use sim_components::chain::inverse3 as inverse;
+
 type V3 = [f64; 3];
 type M3 = [[f64; 3]; 3];
 
@@ -127,16 +129,6 @@ fn mul(m: &M3, v: V3) -> V3 {
 
 fn transpose(m: &M3) -> M3 {
     std::array::from_fn(|i| std::array::from_fn(|j| m[j][i]))
-}
-
-/// The inverse of a 3 x 3 matrix by its adjugate; `None` where it is singular.
-fn inverse(m: &M3) -> Option<M3> {
-    let det = dot(m[0], cross(m[1], m[2]));
-    if !(det.abs() > 1e-300) || !det.is_finite() {
-        return None;
-    }
-    let (c0, c1, c2) = (cross(m[1], m[2]), cross(m[2], m[0]), cross(m[0], m[1]));
-    Some(std::array::from_fn(|i| [c0[i] / det, c1[i] / det, c2[i] / det]))
 }
 
 /// The 2-norm condition number of a 3 x 3 matrix: the square root of the largest over the smallest eigenvalue of J^T J.
@@ -207,32 +199,7 @@ impl Legs {
     /// The plate position for the carriages' travel: the lower point at a rod's length from all three joints. `None`
     /// where the legs cannot be assembled.
     pub fn forward(&self, h: V3) -> Option<V3> {
-        let c = [0, 1, 2].map(|i| self.joint(i, h[i]));
-        let ex = sub(c[1], c[0]);
-        let d = norm(ex);
-        let ex = ex.map(|v| v / d);
-        let to3 = sub(c[2], c[0]);
-        let i = dot(ex, to3);
-        let ey = sub(to3, ex.map(|v| v * i));
-        let ey_len = norm(ey);
-        if !(d > 1e-12 && ey_len > 1e-12) {
-            return None;
-        }
-        let ey = ey.map(|v| v / ey_len);
-        let ez = cross(ex, ey);
-        let j = dot(ey, to3);
-        let x = d / 2.0;
-        let y = (i * i + j * j - 2.0 * i * x) / (2.0 * j);
-        let z2 = self.l * self.l - x * x - y * y;
-        if !(z2 >= 0.0) {
-            return None;
-        }
-        let base: V3 = std::array::from_fn(|k| c[0][k] + x * ex[k] + y * ey[k]);
-        let (up, down): (V3, V3) = (
-            std::array::from_fn(|k| base[k] + z2.sqrt() * ez[k]),
-            std::array::from_fn(|k| base[k] - z2.sqrt() * ez[k]),
-        );
-        Some(if up[2] < down[2] { up } else { down })
+        sim_components::chain::lower_of_three_spheres([0, 1, 2].map(|i| self.joint(i, h[i])), self.l, false)
     }
 
     /// J_x (rows: the rod vectors u_i = p - c_i) and the diagonal of J_q (u_i . d_i).
