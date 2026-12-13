@@ -67,6 +67,9 @@ belt_mass = true
 belt_tooth_stiffness = false
 belt_material_damping = false
 guide_friction = true
+# The guides' bristle damping (bristle_damping_n_s_m) fades with the speed, sigma1 exp(-(v / (stribeck / 10))^2)
+# (Olsson 1996): it keeps the friction passive where the constant one breaks the bound b Fc / (Fs - Fc). Off: constant.
+bristle_damping_fade = false
 load_dependent_friction = true
 motor_friction = true
 # Direct drive: the "gearbox" is the coupling, with ratio 1, no backlash and no loss.

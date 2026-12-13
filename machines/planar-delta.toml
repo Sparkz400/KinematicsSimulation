@@ -418,6 +418,9 @@ gearbox_rated_torque_nm = 347.0
 gearbox_max_torque_nm = 278.0
 # [catalogue] WITTENSTEIN SP+ 100 MF, two stages: maximum input speed 6500 r/min.
 gearbox_max_input_speed_rpm = 6500.0
+# [catalogue] WITTENSTEIN SP+ 100 MF, two stages, ratio 20: n1N, the permitted average input speed at T2N and 20 degC,
+# 3100 r/min (judged against the cycle's mean input speed, pauses included: gearbox-thermal-speed).
+gearbox_rated_input_speed_rpm = 3100.0
 # The DC link of the S210 converter. [estimate] as for the EXCT-30: 66 uF for 1.5 kW, the chopper at 770 V.
 dc_link_capacitance_uf = 66.0
 braking_threshold_v = 770.0
