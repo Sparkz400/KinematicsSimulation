@@ -664,8 +664,12 @@ thermal_feedback.gearbox_viscous_loss_share = [0.25, 0.75]
 thermal_feedback.belt_stiffness_coefficient_1_k = [0.0, 1.0e-3]
 thermal.guide_resistance_k_w = [0.25, 1.0]
 thermal.guide_time_constant_s = [1200.0, 4800.0]
+# Fails within its bounds, shipped as it is: at C = 3000 N the drive pulley's bearing lasts some 5100 h, and at
+# belt.pretension_n's 400 N some 10400 h, of the 20000 h required (`sim-cli verdicts delta-linear --bands`). The
+# bearing is inside Festo's EGC-80, which publishes neither it nor a radial load for the shaft: no part to swap here.
 ratings.pulley_bearing_load_rating_n = [3000.0, 10000.0]
-ratings.belt_service_factor = [1.0, 1.4]
+# No bound on ratings.belt_service_factor (1.0 to 1.4 before 13 December 2026): the tooth table above is Festo's own
+# 350 N of feed force at a factor of 1, so a factor above 1 counted Festo's margin twice.
 
 # Where the cycle ends, above its place position, as on every machine (the cycle runs on from there), 10 mm below the
 # working range's top face: on the face, the pose the motors stand at (the belts stretch and the couplings twist a few

@@ -141,12 +141,12 @@ motor-s1,a,0.1690,1.270,ok
 motor-speed,a,200.5,420.0,ok
 drive-current,a,0.3757,3.000,ok
 drive-peak-current,a,1.250,10.90,ok
-gearbox-radial-load,a,637.2,1500,ok
-gearbox-continuous,a,0.8206,40.00,ok
-gearbox-input-speed,a,1914,13000,ok
-gearbox-peak,a,2.207,64.00,ok
+gearbox-radial-load,a,637.2,3800,ok
+gearbox-continuous,a,0.8206,195.0,ok
+gearbox-input-speed,a,1914,6500,ok
+gearbox-peak,a,2.207,312.0,ok
 pulley-bearing-life,a,471971,20000,ok
-gearbox-life,a,6084053913,20000,ok
+gearbox-life,a,5497935227046,20000,ok
 belt-tooth-load,a,0.1937,1.000,ok
 dc-link-energy,a,6.205,6.205,ok
 braking-resistor-continuous,a,0.009861,20.00,ok
@@ -806,9 +806,9 @@ $ sim-cli verdicts delta-d3
 motor-peak,1,0.4706,1.000,ok
 motor-thermal,1,20.97,100.0,ok
 drive-current,1,2.372,5.000,ok
-gearbox-continuous,1,62.70,347.0,ok
-gearbox-peak,1,126.6,278.0,ok
-gearbox-life,1,16938396,20000,ok
+gearbox-continuous,1,62.70,259.0,ok
+gearbox-peak,1,126.6,347.0,ok
+gearbox-life,1,6389103,20000,ok
 ...
 settling,,0.0001793,0.0005000,ok
 singularity,,2.072,5.000,ok
@@ -817,7 +817,7 @@ thermal-warm-start,,0.007320,0.1000,ok
 
 Jede Prüfung besteht, auch mit `--bands` an beiden Grenzen jedes Schätzwerts (Getriebespitzenmoment 118 bis 136 N m, Einschwingen 0,13 bis 0,22 mm); die Suche nach der ungünstigsten Ecke aller Schätzungen zugleich (`--bands --worst`, 1245 Zyklen) besteht ebenfalls, Einschwingen 0,37 mm von 0,5 mm (21. November 2026; zuvor 0,54 mm, gescheitert). Was sie sagen:
 
-- **Getriebe.** Das Getriebe des Arms, das Präzisions-Planetengetriebe SP100 von Siemens (das SP+ 100 von WITTENSTEIN alpha), trägt bis zu 127 N m seiner 278 N m; das kubische Mittel, 63 N m, ist das, wofür sein Nennmoment von 347 N m gilt, und darunter nimmt die Verzahnung keinen Schaden. Seine Planetenlager halten 16,9 Millionen h. Sein Leerlaufmoment (0,93 N m am Motor bei 3000 1/min und 20 °C), das Losbrechmoment des Motors und die Lose der Zahnflanken mit einer Hysterese von einer halben Winkelminute sind an (`effects.gearbox_drag`, `motor_stiction`, `gearbox_lost_motion`, siehe [Modellreferenz](../model-reference.md#gearbox)); die Wärme des Leerlaufmoments erwärmt das Getriebe. Bis zum 14. November 2026 hatte die Konfiguration das Economy-Getriebe NRB080 (192 N m Maximal-, 120 N m Nennmoment): Seine Spitzen über 120 N m nutzten die Verzahnung auf etwa 11600 h der geforderten 20000 h ab.
+- **Getriebe.** Das Getriebe des Arms, das Präzisions-Planetengetriebe SP100 von Siemens (das SP+ 100 von WITTENSTEIN alpha), trägt bis zu 127 N m seines maximalen Beschleunigungsmoments T2B von 347 N m; das kubische Mittel, 63 N m, ist das, wofür sein Nennmoment T2N von 259 N m gilt, und darunter nimmt die Verzahnung keinen Schaden. Seine Planetenlager halten 6,4 Millionen h. (Bis zum 13. Dezember 2026 prüfte die Konfiguration gegen Siemens' Angaben zum selben Getriebe, 347 N m als Nennmoment und die 278 N m des Getriebemotors als Maximum.) Sein Leerlaufmoment (0,93 N m am Motor bei 3000 1/min und 20 °C), das Losbrechmoment des Motors und die Lose der Zahnflanken mit einer Hysterese von einer halben Winkelminute sind an (`effects.gearbox_drag`, `motor_stiction`, `gearbox_lost_motion`, siehe [Modellreferenz](../model-reference.md#gearbox)); die Wärme des Leerlaufmoments erwärmt das Getriebe. Bis zum 14. November 2026 hatte die Konfiguration das Economy-Getriebe NRB080 (192 N m Maximal-, 120 N m Nennmoment): Seine Spitzen über 120 N m nutzten die Verzahnung auf etwa 11600 h der geforderten 20000 h ab.
 - **Einschwingen: ein Befund der Auslegung, mit dem Getriebe gelöst.** Es wird gegen 0,5 mm geprüft, eine Schätzung der Positioniergenauigkeit der Klasse (Festo EXPT: ±0,5 mm), nicht gegen die 0,1 mm Wiederholgenauigkeit der Hersteller. Verdrehung und Spiel der Getriebe unter dem Gewicht der Plattform lassen das Werkzeug neben der Stelle, an die die Geber der Motoren es setzen, in jedem Durchlauf gleich, was die Wiederholgenauigkeit nicht sieht. Mit den 9 Winkelminuten des Economy-Getriebes NRB080 scheiterte der Zyklus: 0,64 mm in Ruhe beim Aufnehmen und Ablegen, 0,68 mm beim Verweilen, bis zu 2,09 mm am unteren Rand des Arbeitsraums; jedes Economy-Getriebe dieser Größe und Übersetzung (NRB, NRK, NLC) hat 7 bis 9 Winkelminuten. Deshalb nimmt die Konfiguration das Präzisionsgetriebe SP100 mit reduziertem Verdrehspiel: höchstens 3 Winkelminuten (typisch 2,25 angesetzt, Grenzen 1,5 bis 3) und dreimal so steif (31 N m/Winkelminute). Siemens baut es nur an 1FT2-Motoren, also ist der Motor der 1FT2105-4AF, dessen Moment, Strom und Trägheit in D 32 die des 1FK2105-4AF sind, den Autonox nennt. 0,18 mm beim Verweilen, bis zu 0,66 mm am unteren Rand in Ruhe.
 - **Singularität**: die höchste Konditionszahl der Jacobi-Matrix im Zyklus gegen `ratings.max_condition_number` (5). Nahe einer Singularität bewegt ein kleiner Motorwinkel die Plattform weit, und die Motormomente für eine Kraft wachsen unbegrenzt; im Arbeitsraum sind es bis zu 3,6, im Zyklus 2,07.
 - **Keine Prüfungen für Riemen, Riemenscheibe oder Führung**: Der Delta hat keine.
@@ -835,8 +835,8 @@ Was der Delta nicht hat: elastische Stäbe und Kugelgelenke, die Biegung der Arm
 ```text
 $ sim-cli verdicts delta-d2
 motor-peak,1,0.5599,1.000,ok
-gearbox-continuous,1,67.45,347.0,ok
-gearbox-peak,1,150.1,278.0,ok
+gearbox-continuous,1,67.45,259.0,ok
+gearbox-peak,1,150.1,347.0,ok
 ...
 settling,,0.0002105,0.0005000,ok
 singularity,,1.135,5.000,ok
@@ -918,7 +918,7 @@ dass sich auf jedem Querweg jede Achse bewegt: 0,906 s.
 
     $ sim-cli verdicts parallel-scara
     motor-peak,1,0.4959,1.000,ok
-    gearbox-peak,1,137.4,278.0,ok
+    gearbox-peak,1,137.4,347.0,ok
     ...
     settling,,0.0003347,0.0005000,ok
     screw-speed,3,1513,5160,ok
@@ -926,7 +926,7 @@ dass sich auf jedem Querweg jede Achse bewegt: 0,906 s.
 Alle Prüfungen bestehen, auch mit `--bands`. Die Platte trägt 12,8 kg (beide Einheiten, Schlitten und Nutzlast) statt
 6,4 kg beim D2, deshalb beschleunigen die Achsen mit 30 m/s² statt 50. Ihre Getriebe sind inzwischen die SP100 des D2,
 und bei 50 (`--set axis.x.max_acceleration_m_s2=50 --set axis.y.max_acceleration_m_s2=50`) besteht weiter jede Prüfung:
-die Armgetriebe bei 225 N m ihrer 278 N m, Motor 1 bei 0,83 seiner Spitze. Eine Achse schaltet `--set z_axis.enabled=false` oder `--set tool_turn.enabled=false` ab; dann brauchen
+die Armgetriebe bei 225 N m ihres T2B von 347 N m, Motor 1 bei 0,83 seiner Spitze. Eine Achse schaltet `--set z_axis.enabled=false` oder `--set tool_turn.enabled=false` ab; dann brauchen
 die Ziele des Zyklus und `start.pose` entsprechend weniger Werte.
 
 ### Der Wafer-Handler
@@ -1134,7 +1134,7 @@ rollt, nickt und giert sie, jeweils aus der Lage davor, und bringt sie waagrecht
 $ sim-cli verdicts hexapod-rotary
 settling,,0.0004185,0.001000,ok
 singularity,,3.589,15.00,ok
-gearbox-peak,3,144.6,278.0,ok
+gearbox-peak,3,144.6,347.0,ok
 crank-dead-centre,1,0.4372,1.222,ok
 rod-buckling,4,767.1,3530,ok
 platform-ball-joint,1,0.5734,0.6981,ok
@@ -1149,7 +1149,7 @@ Kugelgelenke. Ein Ziel wird abgelehnt, wo eine Stange nicht hinreicht, eine Kurb
 `workspace.min_dead_centre_margin_deg`, ein Kugelgelenk seinen Winkel verließe, zwei Stangen sich näher kämen als
 `workspace.min_rod_clearance_m` oder nahe einer Singularität. `crank.branch` wählt die Lage der Kurbeln (`"out"` oder
 `"in"`) einmal für alle Beine.
-Im Zyklus nutzen die Motoren höchstens 37 % ihrer Momentenkennlinie, die Getriebe sehen höchstens 145 ihrer 278 N m,
+Im Zyklus nutzen die Motoren höchstens 37 % ihrer Momentenkennlinie, die Getriebe sehen höchstens 145 ihrer 347 N m (T2B; Nennmoment T2N 277 N m),
 die Kurbeln bleiben mindestens 65° von ihren Totpunkten, die Stangen tragen höchstens 767 N gegen die 3530 N, die ihr
 Knicken erlaubt, und die Plattform beruhigt sich auf 0,42 mm: vieles davon ist die Verdrehung und das Spiel der Getriebe
 unter dem Gewicht des Sitzes, die die Geber der Motoren nicht sehen. Die Drehzahlregler haben

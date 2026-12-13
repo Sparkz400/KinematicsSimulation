@@ -877,7 +877,8 @@ gearbox.efficiency = [0.65, 0.85]
 gearbox.stiffness_nm_rad = [50000.0, 80000.0]
 gearbox.damping_nm_s_rad = [15.0, 60.0]
 gearbox.inertia_at_input_kgm2 = [1.0e-4, 1.8e-4]
-gearbox.backlash_rad = [0.0, 2.909e-4]
+# No bound on gearbox.backlash_rad (0 to 1 arcmin before 13 December 2026): a strain wave gear has no backlash, its
+# flexspline's teeth are in mesh preloaded; its 1 arcmin is the hysteresis loss, gearbox.hysteresis_rad.
 motor.friction_coulomb_nm = [0.025, 0.1]
 motor.friction_viscous_nm_s_rad = [1.0e-4, 4.0e-4]
 motor.ripple_fraction = [0.01, 0.04]
