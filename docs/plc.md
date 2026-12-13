@@ -234,7 +234,7 @@ Next to its own loop, the link measures how regularly the clients reach it: the 
 
 - One request counts once, however many variables it reads or writes. A PLC that reads two variables with two `UA_Read` blocks in the same cycle sends two requests and shows intervals of half a cycle: read with one request per cycle (`OPC_UA_ReadList`, or one block) while measuring. The Structured Text example `sim_cycle.st` has a switch for that.
 - Only reads of variable values count; browsing (the other attributes) and subscriptions do not. A subscription does not carry the client's cycle: the server samples and publishes on its own publishing interval, and the client's Publish requests only fetch what is queued, so their timing would show the server's interval and the network, not the PLC task. A read is counted after it is answered, so a read of these variables does not appear in its own answer.
-- All clients count together: while measuring, connect only the PLC (close UaExpert).
+- Each client's session is timed on its own; the figures are those of the open session with the most reads (and with the most writes). A session that is closed, or makes no request for 10 of its own cycles (at least 1 s, as when the PLC crashed or lost the network), no longer counts, and the busiest remaining one is shown.
 - `command.reset_pacing` starts these figures anew together with the loop's, in the write itself.
 - The link prints them when it stops (see [Start the link](#start-the-link)).
 

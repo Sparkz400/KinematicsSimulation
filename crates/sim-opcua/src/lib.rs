@@ -15,7 +15,7 @@
 //! | `command.enable`                              | Boolean | write  | true switches the drives on again         |
 //! | `command.stop_category`                       | Int32   | write  | 0, 1 or 2 stops the machine in that stop category (`Command::Halt`) |
 //! | `command.path`                                | String  | write  | a path, in the text of a path file        |
-//! | `command.fault`                               | String  | write  | `PART:KIND[:SEVERITY[:START_S]]`: a fault, injected from now on (`sim-cli faults` lists them); the same text again is not a second fault, and a later injected fault of a part and kind replaces the earlier injected one (severity 0 clears it), the config's own faults stay; a refusal shows in `status.refused` |
+//! | `command.fault`                               | String  | write  | `PART:KIND[:SEVERITY[:START_S]]`: a fault, injected from now on (`sim-cli faults` lists them); the same text again is not a second fault, and an injected fault replaces the injected one of its part and kind that started before it (severity 0 clears it), the config's own faults stay; a refusal shows in `status.refused` |
 //! | `command.path_time_optimal`                   | Boolean | write  | plan the path as fast as the motors allow |
 //! | `command.run_path`                            | Boolean | write  | true plans `command.path` and runs it     |
 //! | `status.busy`                                 | Boolean | read   | a move, path or the cycle is under way    |
@@ -235,7 +235,8 @@ impl Intervals {
 #[derive(Debug, Clone, Default)]
 pub struct ClientTiming {
     /// The intervals of the open session with the most reads, and of the one with the most writes: each client's own cycle, not
-    /// the requests of two clients mixed into one series, nor those of a client that has gone.
+    /// the requests of two clients mixed into one series, nor those of a client that has gone (closed, expired, or silent
+    /// for 10 of its cycles, at least 1 s).
     pub reads: Intervals,
     pub writes: Intervals,
     /// Per session id: the session (gone once the server dropped it, closed or expired), its reads and its writes.
@@ -248,7 +249,16 @@ type Open = Weak<dyn std::any::Any + Send + Sync>;
 impl ClientTiming {
     fn record(&mut self, context: &RequestContext, at: Instant, write: bool) {
         let before = self.sessions.len();
-        self.sessions.retain(|_, (open, ..)| open.strong_count() > 0);
+        // A client that crashed or lost its network leaves its session on the server until the session times out: one
+        // silent for 10 of its own cycles (at least 1 s) has gone as well. Not the one asking now: its pause is an interval.
+        let silent = |(_, reads, writes): &(Open, Intervals, Intervals)| {
+            let last = reads.last.max(writes.last);
+            let cycles = [reads, writes].into_iter().filter(|i| i.count > 0).map(Intervals::mean_s);
+            let limit = (10.0 * cycles.fold(f64::INFINITY, f64::min)).max(1.0);
+            last.is_some_and(|last| at.saturating_duration_since(last).as_secs_f64() > limit)
+        };
+        let asking = context.session_id;
+        self.sessions.retain(|id, s| s.0.strong_count() > 0 && (*id == asking || !silent(s)));
         if self.sessions.len() < before {
             let busiest = |of: fn(&(Open, Intervals, Intervals)) -> &Intervals| {
                 self.sessions.values().map(of).max_by_key(|i| i.count).cloned().unwrap_or_default()

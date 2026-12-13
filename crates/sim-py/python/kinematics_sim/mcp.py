@@ -541,9 +541,10 @@ def _faults_of(cfg: ks.Config) -> list[dict[str, Any]]:
 def inject_fault(
     session: str, part: str, kind: str, severity: float = 1.0, start_s: float = 0.0, ramp_s: float = 0.0
 ) -> dict[str, Any]:
-    """Add a fault to a session: `part` and `kind` as list_faults gives them, `severity` 0 to 1, from `start_s` seconds
-    into the run, reaching its severity over `ramp_s`. It is refused in words if the machine cannot take it (nothing is
-    changed). run_with_faults shows what it did."""
+    """Add a fault to a session's config list: `part` and `kind` as list_faults gives them, `severity` 0 to 1, from
+    `start_s` seconds into the run, reaching its severity over `ramp_s`. Faults in the list layer: the same fault again
+    compounds and severity 0 does not clear one (clear_faults does), unlike Sim.inject_fault, which replaces. It is
+    refused in words if the machine cannot take it (nothing is changed). run_with_faults shows what it did."""
     if session not in _sessions:
         raise ToolError(f"no session {session!r}: create_session first (sessions: {', '.join(_sessions) or 'none'})")
     trial = _sessions[session].copy()

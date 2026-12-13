@@ -4982,3 +4982,19 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
   top with the rotor. `the_scissor_lift_s_top_stop_is_as_stiff_in_height_as_its_bottom_stop`.
 - Y7, the Harmonic Drive rated lives: cited (Harmonic Drive SE, "Harmonic Drive Getriebe", p. 328, Table 3.3) in the three
   metas and docs/catalogue.md; values unchanged (CSF 7000 h, CSG and SHG 10000 h).
+
+### Audit round 2 (2026-12-12), second fix round, group Q
+
+- Q1, an OPC UA session dropped without CloseSession stayed published: fixed. `ClientTiming::record` also drops a session
+  silent for 10 of its own mean cycles (at least 1 s), never the one making the request (a stalled PLC keeps its series and its long interval), and publishes the busiest one left. `a_crashed_client_is_no_longer_timed`
+  (sim-opcua interop: A pauses 1.2 s and writes again: 30 intervals, the longest over 1.1 s; then its event loop aborted, 1.2 s later B writes 20x at 3 ms: 19 intervals, not A's).
+- Q2, an FMU fault START_S before the experiment's start: fixed, clamped to 0 of the simulation's clock (it has come).
+  `a_fault_start_before_the_experiment_begins_at_once` (sim-fmi fmi and fmi3: start 100 / START_S 50, start 0.1 + 0.2 /
+  START_S 0.3).
+- Q3, a scheduled injected fault cancelled by a later injection with an earlier start: fixed. Of the injected faults of one
+  part and kind the one with the latest start up to t is in force (the later in the list at a tie).
+  `the_injected_fault_with_the_latest_start_is_in_force_whatever_the_order` (inject.rs, both orders); `faults_of_one_part_and_kind_in_a_config_layer_whatever_their_order` (faults_wear) pinned the old rule in exactly this case (0.9 from 0.3 s listed before 0.4 from 0 s: 1.8 at 0.4 s) and now gives 1.8 at 0.2 s and 2.8 at 0.4 s. A clamped FMU START_S (Q2) counts as start 0, so it does not replace an injected fault with a later start.
+- Q4, docs and labels: docs/mcp.md, mcp.py's `inject_fault` and python.md say MCP faults layer (a repeat compounds, severity
+  0 does not clear); docs/de/python.md has the fault section; the fault report says "Fault: configured" or "Fault: injected
+  at run time" (`FaultLine::injected`; `a_fault_on_the_command_line_is_injected_and_a_bad_one_is_refused`); the app's fault
+  panel marks an injected entry (`a_fault_added_in_the_parameter_panel_reaches_the_config_and_undo_brings_it_back`).

@@ -117,6 +117,8 @@ ui-faults = Fehler
 ui-faults-hint = Ausfälle und Verschleiß, die in den Lauf eingespielt werden: ein Teil und eine Art aus dem, was diese Maschine aufnimmt, wie viel der vollen Wirkung (Schwere 0 bis 1), wann sie beginnt und wie lange sie braucht, dorthin zu kommen. Die Regelung kennt sie nicht, solange fault_options.controller_knows aus ist. Einen Fehler, den die Maschine nicht aufnehmen kann, lehnt die Konfiguration mit dem Grund ab.
 ui-fault-add = Fehler hinzufügen
 ui-fault-remove = Entfernen
+ui-fault-injected = zur Laufzeit eingespeist
+ui-fault-injected-hint = Einer laufenden Simulation eingespeist (injected = true): Er ersetzt den eingespeisten Fehler desselben Teils und derselben Art, der vor ihm begann, statt mit ihm zusammenzuwirken wie die Fehler der Konfiguration.
 ui-fault-severity = Schwere
 ui-fault-start = Start s
 ui-fault-start-hint = Wann der Fehler beginnt, in Sekunden simulierter Zeit.
