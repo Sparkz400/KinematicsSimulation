@@ -4988,8 +4988,8 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
 - P1, the default sweep of a machine that drifts at some frequencies was refused whole: fixed. `frequency_sweep` leaves a
   drifted frequency out of the response and `analysis::left_out` names it; the sweep is refused (`error-sweep-left`,
   naming the frequencies) only where every frequency drifted. `sim-cli sweep` names them on stderr (`sweep-left-out`,
-  en/de), the app below its table (`Model::sweep_notes`), the web page beside its status (kind 5's `note`); sim-py
-  returns the good points only (its docs are another group's this round). The rotary hexapod's default sweep: 106 of
+  en/de), the app below its table (`Model::sweep_notes`), the web page beside its status (kind 5's `note`), sim-py
+  as `left_out_hz`. The rotary hexapod's default sweep: 106 of
   120 points (motors 0 and 5; motor 1 105), 5.00 to 8.93 Hz left out, against a refusal before.
   `the_default_sweep_gives_its_good_points_and_names_the_left_out_ones` (machine-hexapod-rotary),
   `a_sweep_that_tips_the_platform_over_is_refused_not_nan` (machine-hexapod: one frequency drifted, refused; with 20 Hz
