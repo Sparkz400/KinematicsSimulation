@@ -2661,8 +2661,8 @@ Hand calculations in [`sim-machines/tests/collision.rs`](../crates/sim-machines/
 Source: [`inject.rs`](../crates/sim-components/src/inject.rs) (the schedule), `Sim::apply_faults` and `Sim::mirror_model` in
 [`sim.rs`](../crates/sim-components/src/sim.rs), `Machine::fault_parts` and `Machine::set_fault` in
 [`machine.rs`](../crates/sim-core/src/machine.rs); plan and list of faults in
-[development/fault-implementation-plan.md](development/fault-implementation-plan.md) and
-[fault-catalogue.md](development/fault-catalogue.md). Config keys: [`[[fault]]`](config-reference.md#fault-fault_options-and-fault_law).
+[development/fault-implementation-plan.md](https://github.com/Sparkz400/KinematicsSimulation/blob/main/docs/development/fault-implementation-plan.md) and
+[fault-catalogue.md](https://github.com/Sparkz400/KinematicsSimulation/blob/main/docs/development/fault-catalogue.md). Config keys: [`[[fault]]`](config-reference.md#fault-fault_options-and-fault_law).
 
 - **Severity over time.** A fault's severity at time t is 0 before `start_s`, then `severity * min((t - start_s) / ramp_s, 1)`
   (a step where `ramp_s` is 0), and with `pattern = "intermittent"` that value for `duty` of each `period_s` from the start,
