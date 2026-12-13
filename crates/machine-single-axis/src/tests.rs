@@ -3161,3 +3161,22 @@ fn a_still_axis_has_infinite_lives_that_pass() {
     assert_eq!(lives, [infinite("pulley-bearing-life"), infinite("gearbox-life"), infinite("guide-life")]);
     assert!(!any_not_finite(&all));
 }
+
+/// The gearbox's thermal input speed n1N against the cycle's mean input speed, the time mean of |n1| with the dwells.
+/// The ideal cycle moves 0.8 m out and 0.8 m back, each in 1 s (0.2 s ramps to 1 m/s, 0.6 s at it), and dwells 0.1 s
+/// after each: 1.6 m in 2.2 s, at the motor 1.6 / 2.2 * 5 / 0.02 = 181.82 rad/s = 1736.2 r/min (the peak: 2387 r/min).
+/// A rating of 1800 r/min passes, 1700 r/min fails; a config without the rating is not judged.
+#[test]
+fn the_mean_input_speed_is_judged_against_the_gearbox_s_thermal_speed() {
+    use sim_components::analysis::verdicts;
+    let mut cfg = ideal_rigid();
+    cfg.set_text("effects.dc_link = false").unwrap();
+    let load = analyse_cycle(&mut Sim::new(&ENTRY, &cfg).unwrap()).unwrap();
+    assert!(verdicts(&cfg, &load).unwrap().iter().all(|v| v.check != "gearbox-thermal-speed"));
+    for (rating, ok) in [(1800.0, true), (1700.0, false)] {
+        cfg.set_text(&format!("ratings.gearbox_rated_input_speed_rpm = {rating:?}")).unwrap();
+        let all = verdicts(&cfg, &load).unwrap();
+        let v = all.iter().find(|v| v.check == "gearbox-thermal-speed").unwrap();
+        assert!((v.value - 1736.2).abs() < 0.01 * 1736.2 && v.limit == rating && v.ok == ok, "{v:?}");
+    }
+}

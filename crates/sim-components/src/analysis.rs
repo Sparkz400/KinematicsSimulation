@@ -1882,6 +1882,11 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
         if let Some(limit) = rating("gearbox_max_input_speed_rpm") {
             out.push(at_most("gearbox-input-speed", Some(k), m.peak_speed * 30.0 / std::f64::consts::PI, limit));
         }
+        // The cycle's mean input speed, the time mean of |n1| over the pass with its dwells, against the gearbox's thermal
+        // rating n1N (the makers' mean input speed at the rated torque, docs/catalogue.md).
+        if let Some(limit) = rating("gearbox_rated_input_speed_rpm") {
+            out.push(at_most("gearbox-thermal-speed", Some(k), m.mean_speed * 30.0 / std::f64::consts::PI, limit));
+        }
         if let (Some((peak, _)), Some(limit)) = (m.gearbox_torque, rating("gearbox_max_torque_nm")) {
             out.push(at_most("gearbox-peak", Some(k), peak, limit));
         }
