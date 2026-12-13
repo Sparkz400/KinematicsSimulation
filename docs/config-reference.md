@@ -1699,7 +1699,7 @@ Optional and in no shipped file; read with `[path]`. On a machine whose tool spa
 
 ## `[[fault]]`, `[fault_options]` and `[fault_law]`
 
-Fault injection (draft, see [the plan](development/fault-implementation-plan.md)): a part of the machine fails, wears or
+Fault injection (draft, see [the plan](https://github.com/Sparkz400/KinematicsSimulation/blob/main/docs/development/fault-implementation-plan.md)): a part of the machine fails, wears or
 drifts while the simulation runs. In no shipped config; a file or `--set 'fault=[{...}]'` may add them. A machine lists the
 parts that can fail and the kinds of failure it models for each (`Machine::fault_parts`); a fault naming another is
 refused (`error-fault-unknown-part`, `error-fault-unknown-kind`), and so is one whose model needs an effect that is off
