@@ -136,7 +136,9 @@ line,0.5,-0.4</textarea>
      check, the sweep and the fit. Each has its own module and so its own machine files. -->
 <script type="text/plain" id="worker-src">
 "use strict";
-let wasm;
+let wasm, current;
+// The module calls env.progress with the seconds simulated so far in a request; the page hears it while the request runs.
+const imports = { env: { progress: (seconds) => postMessage({ id: current, progress: seconds }) } };
 const answer = () => new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.out_ptr(), wasm.out_len()));
 function request(kind, text) {
   const bytes = new TextEncoder().encode(text);
@@ -146,7 +148,7 @@ function request(kind, text) {
 }
 onmessage = async ({ data }) => {
   if (data.url) {
-    try { wasm = (await WebAssembly.instantiateStreaming(fetch(data.url), {})).instance.exports; postMessage({ id: data.id, json: "true" }); }
+    try { wasm = (await WebAssembly.instantiateStreaming(fetch(data.url), imports)).instance.exports; postMessage({ id: data.id, json: "true" }); }
     catch (e) { postMessage({ id: data.id, error: "Could not load sim_wasm.wasm: " + e.message }); }
     return;
   }
@@ -158,6 +160,7 @@ onmessage = async ({ data }) => {
     postMessage({ id: data.id, frame }, [frame.buffer]);
     return;
   }
+  current = data.id;
   const [code, json] = request(data.kind, data.text);
   postMessage(code === 0 ? { id: data.id, json } : { id: data.id, error: JSON.parse(json).error });
 };
@@ -175,17 +178,19 @@ function worker() {
   const waiting = new Map();
   let next = 0;
   w.onmessage = ({ data }) => {
+    if (data.progress !== undefined) { waiting.get(data.id)?.[2]?.(data.progress); return; }
     const [resolve, reject] = waiting.get(data.id);
     waiting.delete(data.id);
     if (data.error !== undefined) reject(new Error(data.error));
     else resolve(data.frame ?? JSON.parse(data.json));
   };
-  const send = (message, transfer) => new Promise((resolve, reject) => {
+  const send = (message, transfer, progress) => new Promise((resolve, reject) => {
     const id = next++;
-    waiting.set(id, [resolve, reject]);
+    waiting.set(id, [resolve, reject, progress]);
     w.postMessage({ ...message, id }, transfer ?? []);
   });
-  return { call: (kind, text) => send({ kind, text }), frame: (seconds) => send({ frame: seconds }), load: (url) => send({ url }) };
+  // progress(seconds): the seconds simulated so far, while the request runs.
+  return { call: (kind, text, progress) => send({ kind, text }, [], progress), frame: (seconds) => send({ frame: seconds }), load: (url) => send({ url }) };
 }
 const viewer = worker(), analyst = worker();
 
@@ -214,7 +219,7 @@ async function loadMachines(select) {
   const current = select ?? $("machine").value;
   const list = await analyst.call(0, lang());
   const group = (file, label) => `<optgroup label="${esc(label)}">` + list.filter((m) => m.file === file)
-    .map((m) => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join("") + "</optgroup>";
+    .map((m) => `<option value="${esc(m.id)}">${esc(m.of ? tr("web-file-form", m.name) : m.name)}</option>`).join("") + "</optgroup>";
   $("machine").innerHTML = group(false, tr("web-group-machines")) + group(true, tr("web-group-files"));
   if (current) $("machine").value = current;
 }
@@ -698,11 +703,12 @@ async function run() {
   $("run").disabled = true;
   const started = performance.now();
   try {
-    lastSizing = await analyst.call(2, body());
+    const told = (key) => (seconds) => { $("runstatus").textContent = tr(key, seconds.toFixed(1)); };
+    lastSizing = await analyst.call(2, body(), told("web-progress-sizing"));
     showSizing();
     scope.data = null; showScopes();
     // The scopes record the cycle, or the path's run (lib.rs `scopes`).
-    scope.data = await analyst.call(10, body()); scope.t0 = 0; scope.t1 = scope.data.time.at(-1) || 1; showScopes();
+    scope.data = await analyst.call(10, body(), told("web-progress-scopes")); scope.t0 = 0; scope.t1 = scope.data.time.at(-1) || 1; showScopes();
     $("runstatus").textContent = tr("web-done", ((performance.now() - started) / 1000).toFixed(1));
   } catch (e) {
     $("error").textContent = e.message;
@@ -746,7 +752,8 @@ async function sweep() {
   const started = performance.now();
   try {
     // 40 frequencies instead of the command line's 120: each is a run of its own.
-    const r = await analyst.call(5, `${$("machine").value}\n${lang()} motor=${$("sweepmotor").value || 0} count=40\n${$("config").value}`);
+    const r = await analyst.call(5, `${$("machine").value}\n${lang()} motor=${$("sweepmotor").value || 0} count=40\n${$("config").value}`,
+      (seconds) => { $("sweepstatus").textContent = tr("web-progress", seconds.toFixed(1)); });
     const f = r.points.map((p) => p[0]), x = [Math.min(...f), Math.max(...f)];
     for (const id of ["plot-gain", "plot-phase"]) $(id).hidden = false;
     plot($("plot-gain"), { x, log: "xy", xlabel: tr("web-frequency"), ylabel: tr("web-gain"), series: [{ colour: COLOURS[0], pts: r.points.map((p) => [p[0], p[1]]) }] });
@@ -771,7 +778,8 @@ async function fitTrace(kind, file) {
   $("fitstatus").textContent = tr("web-simulating");
   try {
     const options = ($("fitstiffness").checked && fitFiles.trace ? " stiffness" : "") + ($("sweepmotor").value ? ` motor=${$("sweepmotor").value}` : "");
-    const r = await analyst.call(6, `${$("machine").value}\n${lang()}${options}\n${$("config").value}\n---\n${fitFiles.trace}\n%%%\n${fitFiles.map}\n%%%\n${fitFiles.sweep}`);
+    const r = await analyst.call(6, `${$("machine").value}\n${lang()}${options}\n${$("config").value}\n---\n${fitFiles.trace}\n%%%\n${fitFiles.map}\n%%%\n${fitFiles.sweep}`,
+      (seconds) => { $("fitstatus").textContent = tr("web-progress", seconds.toFixed(1)); });
     let html = `<table><thead><tr>${["web-quantity", "web-of", "web-config-value", "web-fitted", "web-standard-error"].map((k) => `<th>${esc(tr(k))}</th>`).join("")}</tr></thead><tbody>`;
     for (const [q, of, config, fitted, error] of r.rows) html += `<tr><td>${esc(q)}</td><td>${esc(of)}</td><td class=n>${fmt(config)}</td><td class=n>${fmt(fitted)}</td><td class=n>${fmt(error)}</td></tr>`;
     $("fitresult").innerHTML = html + `</tbody></table><ul>${r.advice.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>`;

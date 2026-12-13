@@ -1101,6 +1101,7 @@ impl Sim {
             }
         }
         self.step += 1;
+        crate::analysis::stepped(self.dt);
     }
 
     /// The machine's own parts after a base step (`own_parts`), where `OWN_PARTS_EVERY_S` has passed since the last look

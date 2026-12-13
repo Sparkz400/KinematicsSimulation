@@ -119,12 +119,47 @@ pub extern "C" fn out_len() -> usize {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn call(kind: u32, ptr: *mut u8, len: usize) -> u32 {
     let request = unsafe { Vec::from_raw_parts(ptr, len, len.max(1)) };
-    let (answer, code) = match handle(kind, &String::from_utf8_lossy(&request)) {
+    SIMULATED.set((0.0, 0.0));
+    sim_components::analysis::on_step(Some(stepped));
+    let answer = handle(kind, &String::from_utf8_lossy(&request));
+    // Only a request tells the page; the 3D view's `frame` steps without.
+    sim_components::analysis::on_step(None);
+    let (answer, code) = match answer {
         Ok(json) => (json, 0),
         Err(message) => (format!("{{\"error\":{}}}", quote(&message)), 1),
     };
     OUT.with(|o| *o.borrow_mut() = answer.into_bytes());
     code
+}
+
+thread_local! {
+    /// Seconds simulated in the current request (`call`), and how many of them the page was told.
+    static SIMULATED: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((0.0, 0.0)) };
+}
+
+/// How often the page hears how far a request has got, in simulated seconds.
+const PROGRESS_EVERY_S: f64 = 0.5;
+
+#[cfg(target_arch = "wasm32")]
+#[link(wasm_import_module = "env")]
+unsafe extern "C" {
+    /// The page's (its worker's `env.progress`): seconds simulated so far in the current request.
+    fn progress(simulated_s: f64);
+}
+
+/// After every base step of a request: tells the page every `PROGRESS_EVERY_S` simulated.
+fn stepped(dt: f64) {
+    let (done, told) = SIMULATED.get();
+    let done = done + dt;
+    if done - told < PROGRESS_EVERY_S {
+        SIMULATED.set((done, told));
+        return;
+    }
+    SIMULATED.set((done, done));
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        progress(done)
+    };
 }
 
 /// The answer to a request as `call` gets it, or the message of why there is none.
@@ -533,8 +568,13 @@ fn list(lang: &str) -> String {
         let ids: Vec<String> = files.iter().map(|(id, _)| id.clone()).filter(|id| id.starts_with("upload:")).collect();
         ids.into_iter().map(|id| (id.clone(), id["upload:".len()..].to_string())).collect::<Vec<_>>()
     });
-    for (id, name) in shipped.chain(uploaded) {
-        rows.push(format!("{{\"id\":{},\"name\":{},\"file\":true}}", quote(&id), quote(&name)));
+    for (id, file) in shipped.chain(uploaded) {
+        // The file's own [machine] name, translated where it is a translation key; the file name where it does not
+        // read. `of`: the registered machine whose name it takes, i.e. the file form of that machine.
+        let entry = machine(&id, lang).ok();
+        let name = entry.map_or(file.clone(), |e| translations(lang, e).tr(e.key).to_string());
+        let of = entry.and_then(|e| MACHINES.iter().find(|m| m.key == e.key)).map_or("null".into(), |m| quote(m.id));
+        rows.push(format!("{{\"id\":{},\"name\":{},\"file\":true,\"of\":{of}}}", quote(&id), quote(&name)));
     }
     format!("[{}]", rows.join(","))
 }
@@ -571,6 +611,7 @@ fn size(r: &Request) -> Result<String, String> {
         .map(|v| tr.tr_arg(v.key, &format!("{}: {:.4} > {:.4}", tr.tr(motors[v.motor].key), v.needed, v.allowed)))
         .collect();
     let path = planned_path(r, &cfg, &sim, &tr)?;
+    let on_path = path.is_some();
     let load = match path {
         Some((points, deviation)) => {
             // As `sim-cli`: not below what the figure can show.
@@ -591,8 +632,9 @@ fn size(r: &Request) -> Result<String, String> {
         ("belt_tension_max_n", belt.map(|b| b.1)),
         ("path_error_peak_m", Some(load.path_error_peak)),
         ("path_error_rms_m", Some(load.path_error_rms)),
-        ("tracking_error_peak_m", Some(load.tracking_error_peak)),
-        ("dwell_error_peak_m", Some(load.dwell_error_peak)),
+        // As the app's table: tracking along a path, the settling at a dwell of the cycle; the other is no figure there.
+        ("tracking_error_peak_m", on_path.then_some(load.tracking_error_peak)),
+        ("dwell_error_peak_m", (!on_path).then_some(load.dwell_error_peak)),
         ("belt_slack_time_s", load.belt_slack_time),
         ("radial_load_peak_n", load.radial_load_peak),
         ("guide_load_peak_n", load.guide_load.map(|g| g.0)),
@@ -612,6 +654,9 @@ fn size(r: &Request) -> Result<String, String> {
         machine_wide.join(",")
     );
     for (k, (motor, m)) in motors.iter().zip(&load.motors).enumerate() {
+        // A figure whose effect is off is null (the page's "–"), not the 0 the analysis leaves in it.
+        let p = sim.control.drive_params_of(k);
+        let with = |on: bool, v: f64| on.then_some(v);
         let columns = [
             ("peak_torque_nm", Some(m.peak_torque)),
             ("rms_torque_nm", Some(m.rms_torque)),
@@ -621,17 +666,18 @@ fn size(r: &Request) -> Result<String, String> {
             ("rms_current_a", Some(m.rms_current)),
             ("peak_current_a", Some(m.peak_current)),
             ("winding_rise_k", Some(m.winding_rise)),
-            ("housing_rise_k", Some(m.housing_rise)),
-            ("drive_overload", Some(m.drive_overload)),
+            ("housing_rise_k", with(p.heating && p.thermal_nodes.is_some(), m.housing_rise)),
+            ("drive_overload", with(p.overload.is_some(), m.drive_overload)),
             ("energy_in_j", Some(m.energy_in)),
             ("energy_regenerated_j", Some(m.energy_regenerated)),
             ("peak_regenerated_power_w", Some(m.peak_regenerated_power)),
             ("largest_regeneration_j", Some(m.largest_regeneration)),
             ("cubic_mean_torque_nm", Some(m.cubic_mean_torque)),
-            ("braking_resistor_energy_j", Some(m.resistor_energy)),
-            ("braking_resistor_mean_power_w", Some(m.resistor_energy / load.duration)),
-            ("dc_link_peak_voltage_v", Some(m.peak_dc_link_voltage)),
-            ("mains_energy_j", Some(m.mains_energy)),
+            // Measured on the simulated DC link only; without it the verdicts judge the braking from the energies.
+            ("braking_resistor_energy_j", with(p.dc_link, m.resistor_energy)),
+            ("braking_resistor_mean_power_w", with(p.dc_link, m.resistor_energy / load.duration)),
+            ("dc_link_peak_voltage_v", with(p.dc_link, m.peak_dc_link_voltage)),
+            ("mains_energy_j", with(p.dc_link && p.regenerative, m.mains_energy)),
             ("pulley_bearing_life_h", sim_components::analysis::pulley_bearing_life_h(&cfg, m)),
             ("gearbox_life_h", sim_components::analysis::gearbox_life_h(&cfg, m)),
             ("belt_tooth_utilisation", sim_components::analysis::belt_tooth_utilisation(&cfg, m).map_err(refused)?),

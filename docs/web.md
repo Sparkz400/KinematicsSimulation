@@ -43,7 +43,12 @@ build tool. The module is 2,887,035 bytes (14 November 2026, with the machine fi
 
 The module runs in two Web Workers, so that the page stays responsive: one steps the 3D view, the other runs the sizing
 check, the sweep and the fit, which before blocked the page for seconds. Each worker has its own copy of the module and
-so its own machine files; the page hands an opened file to both. The view's worker answers one request at a time with
+so its own machine files; the page hands an opened file to both. While a request runs, the module calls the one
+function it imports, `env.progress(seconds)`, every 0.5 s of machine time simulated in it (`sim_components::analysis::on_step`
+counts the base steps); the worker posts that to the page, which shows "Sizing check: 12.0 s of machine time simulated
+so far" and then the same for the scopes. It is time simulated, not a share: the warm start runs passes until the
+rises settle, so the total is not known beforehand. On the T-gantry the page's two requests took 11.8 s in Chrome (13
+December 2026), while a 50 ms timer on the page kept firing (240 of 240). The view's worker answers one request at a time with
 all the simulated time owed since the last one (at most 0.25 s, so a machine too slow for real time falls behind
 instead of piling up work), and hands the frame back as a transferred copy.
 
@@ -66,7 +71,7 @@ handed in (`upload:<file name>`).
 
 | kind | request | answer (JSON) |
 | --- | --- | --- |
-| 0 | language | every machine: `[{"id", "name", "file"}]`, the registered ones, then the machine files |
+| 0 | language | every machine: `[{"id", "name", "file", "of"}]`, the registered ones, then the machine files by their own `[machine]` name (translated where the name is a translation key, else as the file writes it); `of` is the registered machine whose name a file takes (the page marks it "file form of the built-in machine"), null for the others |
 | 1 | machine | `{"config"}`: the default config (of a machine file: the file) |
 | 2 | machine, language and options, config | the sizing check: `machine`, `cycle_s`, `tripped`, `warnings`, the machine-wide columns of `sim-cli analyze`, `motors` (every per-motor column of `sim-cli analyze` under its name, `points` the operating points, `curve` the peak torque-speed outline, `s1` the continuous rating), `verdicts` (check, label, motor, value, limit, margin, ok) |
 | 3 | machine, language and options, config | starts the 3D view: `{"dt_s", "centre", "radius", "motors", "sample"}` |
@@ -92,6 +97,12 @@ and the `[ratings]` of the config, with every column `sim-cli analyze` writes (h
 current, the energies, DC link, lives, belt tension, path and tracking errors, the warm start's change). What the page
 does not give: `analyze`'s `--breakdown` and `--budget` (the effect views; the page runs without them, as `verdicts`
 does), the error bands and samples of `verdicts --bands`, and the catalogue search.
+
+A figure whose effect is off shows "–" (null in the answer), not the 0 the analysis leaves in it: the housing rise
+without `effects.motor_thermal_nodes`, the drive overload without `effects.drive_overload`, the braking resistor's energy
+and mean power and the DC link's peak voltage without `effects.dc_link`, what is fed back into the mains without
+`effects.regenerative_supply`, the tracking error on a cycle and the dwell error on a path (as in the app's table). A 0
+that stays is measured: a braking resistor that never switched in, a belt that never went slack.
 
 The numbers agree with the command line's to four or five significant digits, not bit for bit: WebAssembly computes
 `sin`, `exp` and the like with Rust's libm, the native build with the platform's maths library, and the simulation
