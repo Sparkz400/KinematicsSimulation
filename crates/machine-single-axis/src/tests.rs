@@ -553,12 +553,12 @@ fn verdicts_match_the_hand_calculation_and_fail_where_a_part_is_too_small() {
     let m = &load.motors[0];
     assert!(all.iter().all(|v| v.ok), "{all:?}");
     // The gearbox output turns the pulley and moves the carriage, (m + J_pulley / r^2) r a = 4.25 kg * 0.02 m *
-    // 10 m/s^2 = 0.85 N m, against 40 N m rated and 64 N m maximum. The rotor's own 25 J_rotor / r^2 = 1.875 kg
-    // never pass through it: the motor torque times the ratio of 5 is 1.225 N m.
+    // 10 m/s^2 = 0.85 N m, against the NRB120's 195 N m rated and 312 N m maximum. The rotor's own 25 J_rotor / r^2 =
+    // 1.875 kg never pass through it: the motor torque times the ratio of 5 is 1.225 N m.
     let peak = find(&all, "gearbox-peak").unwrap();
     assert!(
         (peak.value - 0.85).abs() < 0.02 * 0.85
-            && peak.limit == 64.0
+            && peak.limit == 312.0
             && (5.0 * m.peak_torque - 1.225).abs() < 0.02 * 1.225,
         "{} N m",
         peak.value
@@ -572,7 +572,7 @@ fn verdicts_match_the_hand_calculation_and_fail_where_a_part_is_too_small() {
     let continuous = find(&all, "gearbox-continuous").unwrap();
     let by_hand = 4.25 * 0.02 * (100.0f64 / 1.6).cbrt();
     assert!(
-        (continuous.value - by_hand).abs() < 0.02 * by_hand && continuous.limit == 40.0,
+        (continuous.value - by_hand).abs() < 0.02 * by_hand && continuous.limit == 195.0,
         "{} N m, by hand {by_hand} N m",
         continuous.value
     );
@@ -581,13 +581,14 @@ fn verdicts_match_the_hand_calculation_and_fail_where_a_part_is_too_small() {
             && (5.0 * m.cubic_mean_torque - by_hand * 6.125 / 4.25).abs() < 0.02 * by_hand
             && m.cubic_mean_torque > 1.1 * m.rms_torque
     );
-    // The gearbox input turns at v i / r = 1 * 5 / 0.02 = 250 rad/s = 2387 r/min at most, against 13000 r/min.
+    // The gearbox input turns at v i / r = 1 * 5 / 0.02 = 250 rad/s = 2387 r/min at most, against the NRB120's 6500 r/min.
     let speed = find(&all, "gearbox-input-speed").unwrap();
-    assert!((speed.value - 2387.3).abs() < 0.01 * 2387.3 && speed.limit == 13000.0, "{} r/min", speed.value);
-    // The rigid model's belt does not stretch: both sections pull the pulley shaft with the pretension, 2 * 300 N.
+    assert!((speed.value - 2387.3).abs() < 0.01 * 2387.3 && speed.limit == 6500.0, "{} r/min", speed.value);
+    // The rigid model's belt does not stretch: both sections pull the pulley shaft with the pretension, 2 * 300 N, against
+    // the NRB120's 3800 N.
     assert_eq!(
         find(&all, "gearbox-radial-load").unwrap(),
-        Verdict { check: "gearbox-radial-load", motor: Some(0), value: 600.0, limit: 1500.0, ok: true }
+        Verdict { check: "gearbox-radial-load", motor: Some(0), value: 600.0, limit: 3800.0, ok: true }
     );
     // The guide carries the carriage of 4 kg (this config has no payload): 39.23 N, against 2000 N.
     let guide = find(&all, "guide-load").unwrap();

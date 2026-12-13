@@ -350,19 +350,70 @@ fn parts_named_in_a_config_behave_like_their_numbers() {
     }
 }
 
-/// Every bound in a config names a value of that config and has it between its low and its high.
+/// Every bound in a shipped config names a value of that config and has it between its low and its high: the
+/// registered machines' defaults, every other config file of a machine crate (`crates/*/*.toml`,
+/// `crates/*/config/*.toml`) and every machine file in machines/. All that are out are named at once.
 #[test]
 fn the_bounds_of_every_config_bracket_their_values() {
-    let mut configs: Vec<sim_core::Config> = sim_machines::MACHINES.iter().map(|entry| entry.config()).collect();
-    configs.push(sim_core::Config::parse(machine_t_gantry::EXCT_30_CONFIG).unwrap());
-    for cfg in configs {
-        let bounds = sim_components::analysis::bounds(&cfg).unwrap();
-        assert!(bounds.len() >= 14, "{} bounds", bounds.len());
-        for (path, low, high) in bounds {
-            let value = cfg.f64(&path).unwrap();
-            assert!(low < high && low <= value && value <= high, "{path}: {value} is not within {low} to {high}");
+    let root = catalog().join("..");
+    let mut configs: Vec<(String, sim_core::Config)> =
+        sim_machines::MACHINES.iter().map(|entry| (entry.id.to_string(), entry.config())).collect();
+    for entry in &configs {
+        let bounds = sim_components::analysis::bounds(&entry.1).unwrap();
+        assert!(bounds.len() >= 14, "{}: {} bounds", entry.0, bounds.len());
+    }
+    let mut files: Vec<PathBuf> = Vec::new();
+    for dir in fs::read_dir(root.join("crates")).unwrap().flatten().map(|d| d.path()) {
+        for sub in [dir.clone(), dir.join("config")] {
+            let Ok(list) = fs::read_dir(&sub) else { continue };
+            files.extend(
+                list.flatten()
+                    .map(|f| f.path())
+                    .filter(|p| p.extension().is_some_and(|e| e == "toml") && !p.ends_with("Cargo.toml")),
+            );
         }
     }
+    // A file without format_version is a fragment (common.toml and the machine's part), checked as the registered
+    // default it is joined into, or no config at all (faults.toml, pyproject.toml).
+    let texts: Vec<_> = files
+        .into_iter()
+        .map(|p| (p.display().to_string(), fs::read_to_string(&p).unwrap()))
+        .filter(|(_, text)| text.lines().any(|l| l.starts_with("format_version")))
+        .collect();
+    assert!(texts.len() > 30, "{} configs", texts.len());
+    for (name, text) in texts {
+        let cfg = sim_core::Config::parse(&text).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        configs.push((name, cfg));
+    }
+    for path in fs::read_dir(root.join("machines")).unwrap().flatten().map(|f| f.path()) {
+        if path.extension().is_some_and(|e| e == "toml") {
+            let entry = sim_machines::load_file(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            configs.push((path.display().to_string(), entry.config()));
+        }
+    }
+    // Every entry of [bounds], also those `analysis::bounds` leaves out because their effect is off.
+    fn walk(path: &str, value: &toml::Value, out: &mut Vec<String>) {
+        match value.as_table() {
+            Some(table) => table.iter().for_each(|(k, v)| walk(&format!("{path}{k}."), v, out)),
+            None => out.push(path.trim_end_matches('.').to_string()),
+        }
+    }
+    let mut out = Vec::new();
+    for (name, cfg) in &configs {
+        sim_components::analysis::bounds(cfg).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let mut paths = Vec::new();
+        if let Ok(table) = cfg.get("bounds") {
+            walk("", table, &mut paths);
+        }
+        for path in paths {
+            let [low, high] = cfg.f64s(&format!("bounds.{path}")).unwrap()[..] else { panic!("{name}: {path}") };
+            let value = cfg.f64(&path).unwrap();
+            if !(low < high && low <= value && value <= high) {
+                out.push(format!("{name}: {path} = {value} is not within {low} to {high}"));
+            }
+        }
+    }
+    assert!(out.is_empty(), "{} configs, out of their bounds:\n{}", configs.len(), out.join("\n"));
 }
 
 /// Retuning: the 1FK2204-6AF has a third of the rotor inertia of the EXCT-30 config's motor. With the gain scaled

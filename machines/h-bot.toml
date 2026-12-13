@@ -276,6 +276,9 @@ torque_constant_at_max_current_nm_a = 0.40
 brake_torque_nm = 1.0
 
 [gearbox]
+# The gearbox as simulated. Its ratings in [ratings] are the Siemens NRB120's, but stiffness, backlash, damping and
+# the inertia here are not: [estimate] values of a smaller gearbox (the NRB120-03-5 has 72190 N m/rad, 7 arcmin and
+# 1.63 kg cm2 at the input, more than five times a rotor of 0.3 kg cm2).
 ratio = 5.0
 efficiency = 0.95
 backlash_rad = 8.7e-4
@@ -284,7 +287,7 @@ damping_nm_s_rad = 0.2
 # The gearbox's own inertia at its input, which turns with the rotor. A gearbox named in [parts] brings it.
 inertia_at_input_kgm2 = 0.0
 # The torque at which `efficiency` holds: [catalogue] the rated torque, where the makers give "efficiency at full load".
-efficiency_torque_nm = 40.0
+efficiency_torque_nm = 195.0
 # With effects.gearbox_drag: the no-load running torque at the input at no_load_speed_rpm and 20 degC (thermal_feedback
 # .reference_c). [catalogue] Neugart PLE060, one stage (the NRB060): 0.10 to 0.15 N m, the middle.
 no_load_torque_nm = 0.125
@@ -296,8 +299,8 @@ lost_motion_band_rad = 1.454e-4
 hysteresis_rad = 1.454e-4
 # With effects.gearbox_stiffness_curve: knees T1, T2 and stiffnesses K2, K3 of a strain wave gear. A planetary gearbox
 # has one stiffness: the knees at the rated torque and K2 = K3 = stiffness_nm_rad, a straight line.
-stiffness_t1_nm = 40.0
-stiffness_t2_nm = 40.0
+stiffness_t1_nm = 195.0
+stiffness_t2_nm = 195.0
 stiffness_k2_nm_rad = 10000.0
 stiffness_k3_nm_rad = 10000.0
 
@@ -482,9 +485,12 @@ belt_max_tension_n = 1500.0
 belt_min_tension_n = 0.0
 # How far the tool may be from its target in the second half of a dwell, when the gripper acts.
 settling_tolerance_m = 0.0001
-# As the Siemens NRB060 with ratio 5 in catalog/siemens/gearbox_nrb.csv.
-gearbox_rated_torque_nm = 40.0
-gearbox_max_torque_nm = 64.0
+# [catalogue] Every rating of the gearbox below is one article's: the Siemens NRB120 with ratio 5, one stage, for motor
+# frames 03 to 06 (catalog/siemens/gearbox_nrb.csv), here its rated torque M2N and its maximum torque M2max. The NRB060
+# and NRB080 with ratio 5 carry the torques as well, but not the belt's pull on their output bearings (see
+# pulley_bearing_load_rating_n). The [gearbox] model values are not this gearbox's: see there.
+gearbox_rated_torque_nm = 195.0
+gearbox_max_torque_nm = 312.0
 # Placeholders for a drive of this size: the DC link capacitors take braking energy until the voltage
 # reaches the threshold, beyond that the braking resistor has to. The threshold has to lie above
 # drive.bus_voltage_v; between the two the capacitors here hold 6.2 J.
@@ -510,10 +516,13 @@ dc_link_discharge_time_constant_s = 130.0
 line_module_rated_power_w = 16000.0
 line_module_max_power_w = 35000.0
 line_module_efficiency = 0.98
-# Placeholders: neither is in the catalogue's gearbox files. Highest speed at the gearbox input, and the
-# radial load its output shaft takes from the belt.
-gearbox_max_input_speed_rpm = 13000.0
-shaft_max_radial_load_n = 1500.0
+# [catalogue] The NRB120's maximum input speed n1max,G for motor frames 03 to 06, 6500 r/min (section 7.1 of
+# the configuration manual "Planetary gearboxes for S-1FK2 and S-1FT2 servomotors", 01/2023, A5E51318133B AC; its largest average input speed n1av,G there is 3500 r/min),
+# and the maximum permissible radial force FR,max on its output shaft, 3800 N (Table 7-14), against which the highest
+# radial load of the pass is judged. The average radial force is judged through the bearing's life below. Neither is in
+# the catalogue's gearbox files.
+gearbox_max_input_speed_rpm = 6500.0
+shaft_max_radial_load_n = 3800.0
 # Placeholders for a ball guide of this size: the highest load, and the dynamic load rating C of the
 # life estimate L10 = (C / P)^3 * 50 km.
 guide_max_load_n = 2000.0
@@ -525,12 +534,11 @@ required_life_h = 20000.0
 # L10, which 90 % of bearings reach, into the life this share reaches (0.64 at 95 %, 0.25 at 99 %). 90 to 99.95.
 bearing_reliability_percent = 90.0
 # Dynamic load rating C of the bearing that takes the belt's pull on a pulley shaft (here the gearbox output),
-# for its rating life (C / P)^3 * 10^6 / (60 n) h. Placeholder: the output bearing of a Siemens NRB120, whose
-# 1500 N of average radial force for 30000 h at 100 r/min in the middle of the shaft (Table 7-14 of the
-# configuration manual "Planetary gearboxes for S-1FK2 and S-1FT2 servomotors", 01/2023) give
-# C = 1500 N * (30000 * 60 * 100 / 10^6)^(1/3) = 8469 N. The NRB060 whose torques are taken above allows 340 N
-# there (C = 1920 N), the NRB080 650 N (C = 3670 N): less than the 600 N the belt's pretension alone puts on
-# the shaft; on this cycle they would last about 2500 h and 17000 h.
+# for its rating life (C / P)^3 * 10^6 / (60 n) h. [catalogue] The output bearing of the NRB120 above, whose 1500 N of
+# average radial force FR,eq for 30000 h at 100 r/min in the middle of the shaft (Table 7-14 of the configuration manual)
+# give C = 1500 N * (30000 * 60 * 100 / 10^6)^(1/3) = 8469 N. The NRB060 allows 340 N there (C = 1920 N), the NRB080
+# 650 N (C = 3670 N): on the T-gantry's cycle, with the fatigue limit below taken in the same way from their C, they
+# would last about 1440 h and 16300 h, short of required_life_h.
 pulley_bearing_load_rating_n = 8469.0
 # The life modification factor a_ISO of ISO 281:2007 on that bearing's life, L_nm = a1 * a_ISO * L10, from the viscosity
 # ratio kappa = nu / nu1 (nu1 from the mean diameter and the pulley's mean speed by the standard's formula), the
@@ -545,9 +553,9 @@ bearing_contamination_factor = 0.7
 pulley_bearing_fatigue_limit_n = 193.0
 pulley_bearing_mean_diameter_mm = 31.0
 # The output speed at which the planet bearings last 20000 h at the rated torque, for the gearbox life
-# 20000 h * (n2B / n2) * (M2N / M2eq)^(10/3): 175 r/min for the NRB060 with ratio 5 (Table 7-15 of the manual).
-# A gearbox named in [parts] does not set it.
-gearbox_reference_speed_rpm = 175.0
+# 20000 h * (n2B / n2) * (M2N / M2eq)^(10/3): [catalogue] 805 r/min for the NRB120 with ratio 5 (Table 7-15 of the
+# configuration manual). A gearbox named in [parts] does not set it.
+gearbox_reference_speed_rpm = 805.0
 # The fatigue of the gearbox's gearing above its rated torque, by Palmgren and Miner's damage sum over the cycle's
 # output torque (Siemens' own method is in its gearbox manual, which is not in this repository), on a Woehler line
 # through Siemens' two figures: gearbox_max_torque_nm (M2max) for at most 30000 output revolutions (equipment manual
