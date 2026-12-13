@@ -1345,6 +1345,7 @@ pub fn estimated_gearbox_data(cfg: &Config, name: &str) -> Vec<&'static str> {
         // `apply_gearbox` sets these from the column named, where the row prints it; the last two from none.
         let kept = [
             (Some("max_input_speed_rad_s"), "gearbox_max_input_speed_rpm"),
+            (Some("rated_input_speed_rad_s"), "gearbox_rated_input_speed_rpm"),
             (Some("max_radial_force_n"), "shaft_max_radial_load_n"),
             (None, "pulley_bearing_load_rating_n"),
             (None, "gearbox_reference_speed_rpm"),
@@ -1413,6 +1414,11 @@ pub fn apply_gearbox(cfg: &mut Config, name: &str) -> Result<(), ConfigError> {
         if let Some(value) = get(column) {
             set_if_present(cfg, &format!("ratings.{rating}"), in_unit(value, factor))?;
         }
+    }
+    // The thermal input speed n1N (the mean input speed the maker allows at the rated torque) comes with the article
+    // whether or not the config had the key: no shipped config rates its own gearbox's (`gearbox-thermal-speed`).
+    if let Some(speed) = get("rated_input_speed_rad_s") {
+        set(cfg, "ratings.gearbox_rated_input_speed_rpm", in_unit(speed, 30.0 / PI))?;
     }
     let rated = need("rated_output_torque_nm")?;
     set_if_present(cfg, "gearbox.efficiency_torque_nm", rated)?;

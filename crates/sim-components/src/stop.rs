@@ -30,6 +30,9 @@ pub struct Stop {
     pub axis_distance: Vec<f64>,
     /// From the trigger until every axis stays below a hundredth of its speed limit, s.
     pub time: f64,
+    /// The machine stood within the stop's horizon (`horizon`). A stop that did not has its distance and time cut
+    /// short by the horizon: they are what it had come to by then, not where it ends.
+    pub ended: bool,
     /// The tool's largest deceleration over 1 ms, m/s^2 (over the axes as `tool_distance`).
     pub peak_deceleration: f64,
     /// An axis went beyond its stroke (into its hard stop).
@@ -43,7 +46,8 @@ pub struct Stop {
 
 /// The stops of `study`, in the order of their moments, the index of the one with the longest tool distance, and the
 /// verdicts on it: `stopping-distance` against `ratings.max_stopping_distance_m` (where the config has it) and, with the
-/// DC link simulated, `stop-dc-link`, its peak voltage against the trip level, failed when a stop tripped a drive.
+/// DC link simulated, `stop-dc-link`, its peak voltage against the trip level, failed when a stop tripped a drive. Both
+/// fail when a stop did not end within its horizon (`Stop::ended`): its figures are cut short.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Study {
     pub stops: Vec<Stop>,
@@ -51,8 +55,11 @@ pub struct Study {
     pub verdicts: Vec<Verdict>,
 }
 
-/// The longest a stop is followed, s.
-const LONGEST_STOP_S: f64 = 3.0;
+/// A stop is followed at least this long, s, and at most `HORIZON_FACTOR` times the time its drives' ramps and its axes'
+/// deceleration limits take from the speeds at the trigger, plus the brakes' engagement delay (`horizon`).
+const SHORTEST_HORIZON_S: f64 = 3.0;
+/// A ramp at its current limit, friction or a load can make a stop longer than its ramp: three times it.
+const HORIZON_FACTOR: f64 = 3.0;
 /// How long every axis has to stay slow for the machine to count as stopped, s.
 const STANDING_S: f64 = 0.1;
 /// The longest pass of a cycle, s.
@@ -135,19 +142,23 @@ pub fn study(entry: &MachineEntry, cfg: &Config, category: StopCategory, grid: u
     if let (Ok(limit), Some(w)) = (cfg.f64(key), stops.get(worst)) {
         let value = w.tool_distance;
         // A stop that ran into an end stop has its distance cut short by it, so any such stop fails, not only the worst.
-        let ok = value <= limit && !stops.iter().any(|s| s.hard_stop);
+        // A stop that did not end within its horizon is cut short by it too.
+        let ok = value <= limit && stops.iter().all(|s| !s.hard_stop && s.ended);
         verdicts.push(Verdict { check: "stopping-distance", motor: None, value, limit, ok });
     }
     let p = sim.control.drive_params();
     if p.dc_link {
         let value = stops.iter().map(|s| s.peak_dc_voltage).fold(0.0, f64::max);
-        let ok = !stops.iter().any(|s| s.tripped);
+        let ok = stops.iter().all(|s| !s.tripped && s.ended);
         verdicts.push(Verdict { check: "stop-dc-link", motor: None, value, limit: p.overvoltage, ok });
     }
     Ok(Study { stops, worst, verdicts })
 }
 
-/// One stop of `category` from `at`, followed until the machine stands (or `LONGEST_STOP_S`).
+/// One stop of `category` from `at`, followed until the machine stands, at most for its horizon: `HORIZON_FACTOR` times
+/// the longest of the drives' OFF3 ramps from their speeds plus the brakes' delay (`Control::stop_ramp_time`) and each
+/// tool axis's speed over its acceleration limit (a category 2 stop's), at least `SHORTEST_HORIZON_S`, plus the time
+/// it has to stand. A stop still moving then is not `ended`.
 fn stop(sim: &mut Sim, at: &Snapshot, moment: Moment, category: StopCategory) -> Stop {
     sim.restore(at).expect("a snapshot of this simulation");
     let axes = sim.machine.axes().to_vec();
@@ -163,12 +174,16 @@ fn stop(sim: &mut Sim, at: &Snapshot, moment: Moment, category: StopCategory) ->
     let _ = sim.command(Command::Halt(category));
     let (mut pose, mut rate) = (vec![0.0; axes.len()], vec![0.0; axes.len()]);
     sim.machine.tool_state(&sim.state, &mut pose, &mut rate);
+    let braking = rate.iter().zip(&axes).filter(|(_, a)| a.max_acc > 0.0).map(|(v, a)| v.abs() / a.max_acc);
+    let braking = braking.fold(0.0, f64::max);
+    let horizon = (HORIZON_FACTOR * sim.control.stop_ramp_time().max(braking)).max(SHORTEST_HORIZON_S) + STANDING_S;
     let mut result = Stop {
         at: start,
         moment,
         tool_distance: 0.0,
         axis_distance: vec![0.0; axes.len()],
         time: 0.0,
+        ended: false,
         peak_deceleration: 0.0,
         hard_stop: false,
         peak_dc_voltage: 0.0,
@@ -179,7 +194,7 @@ fn stop(sim: &mut Sim, at: &Snapshot, moment: Moment, category: StopCategory) ->
     let every = (1e-3 / sim.dt).round().max(1.0) as u64;
     let (from, mut last) = (pose.clone(), rate.clone());
     let (mut steps, mut still) = (0u64, 0.0);
-    while still < STANDING_S && (steps as f64) * sim.dt < LONGEST_STOP_S {
+    while still < STANDING_S && (steps as f64) * sim.dt < horizon {
         sim.step();
         steps += 1;
         sim.machine.tool_state(&sim.state, &mut pose, &mut rate);
@@ -211,5 +226,6 @@ fn stop(sim: &mut Sim, at: &Snapshot, moment: Moment, category: StopCategory) ->
         result.resistor_energy += burned * sim.dt;
         result.tripped |= drives.iter().any(|d| d.tripped);
     }
+    result.ended = still >= STANDING_S;
     result
 }

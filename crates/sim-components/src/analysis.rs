@@ -1563,7 +1563,7 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
-pub const RATINGS_BEYOND_DEFAULT: [&str; 158] = [
+pub const RATINGS_BEYOND_DEFAULT: [&str; 160] = [
     // A guide's moment ratings (Mx, My, Mz), which its equivalent load takes where a machine gives the moments.
     "ratings.guide_moment_x_nm",
     "ratings.guide_moment_y_nm",
@@ -1591,6 +1591,10 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 158] = [
     // What `stop::study` judges the worst stop against.
     "ratings.max_stopping_distance_m",
     "ratings.max_stopping_angle_rad",
+    // A gearbox's thermal input speed n1N (`gearbox-thermal-speed`), which a catalogue gearbox brings.
+    "ratings.gearbox_rated_input_speed_rpm",
+    // The guides' bristle damping fading with the speed (`mech::Lugre::damping`), off where a config has no switch.
+    "effects.bristle_damping_fade",
     // The gripper's time and hold (`gripper::Gripper`), and the hold's safety factor.
     "effects.gripper_time",
     "gripper",
@@ -1885,6 +1889,11 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
         }
         if let Some(limit) = rating("gearbox_max_input_speed_rpm") {
             out.push(at_most("gearbox-input-speed", Some(k), m.peak_speed * 30.0 / std::f64::consts::PI, limit));
+        }
+        // The cycle's mean input speed, the time mean of |n1| over the pass with its dwells, against the gearbox's thermal
+        // rating n1N (the makers' mean input speed at the rated torque, docs/catalogue.md).
+        if let Some(limit) = rating("gearbox_rated_input_speed_rpm") {
+            out.push(at_most("gearbox-thermal-speed", Some(k), m.mean_speed * 30.0 / std::f64::consts::PI, limit));
         }
         if let (Some((peak, _)), Some(limit)) = (m.gearbox_torque, rating("gearbox_max_torque_nm")) {
             out.push(at_most("gearbox-peak", Some(k), peak, limit));
