@@ -126,25 +126,96 @@ turn; the extra speed is probably our simulated motor overshooting its setpoint,
   inputs, m a r + F r + J_pulley a / r (3.9 kg · 10 · 0.019894 + 50.27 · 0.019894 + 1e-4 · 10 / 0.019894 = 1.826 N m;
   2.37 · 10 · 0.012415 + 14.50 · 0.012415 + 1e-4 · 10 / 0.012415 = 0.555 N m), lies 9 % below and 4 % below Festo's.
   The belt is not the reason: with the belt rigid our peak drops by only 1 to 4 %. The peak comes at the start of a move,
-  where the simulated carriage accelerates at 14.6 m/s² (ELGA) and 13.5 m/s² (EGC) while the setpoint asks 10 m/s²:
-  the feedforward covers part of the torque and the position controller's feedback makes up the rest with an
-  overshoot (these accelerations were read from the run before the fix, with the friction set by hand, by a method not
-  recorded; the runs above, differentiating the carriage speed over 5 ms around the torque peak, give 17.2 and
-  13.8 m/s², belt rigid 15.9 and 13.4 m/s²). The same hand formula at 14.6 and 13.5 m/s² gives 2.21 N m and 0.685 N m,
-  within 7 % of the rigid run (2.361 and 0.725 N m); at the rigid run's 15.9 and 13.4 m/s² it gives 2.31 and 0.68 N m.
-  So Festo's figure is close to a rigid model on the setpoint's acceleration, and ours is higher by the controller's
-  overshoot, which a tool that sizes from the setpoint does not have. Whether the config's controller gains are
-  realistic for these axes was not checked.
+  where the simulated carriage accelerates faster than the setpoint's 10 m/s² for some 20 ms: the guide's friction is
+  not fed forward and the velocity loop makes it up with an overshoot (traced in the next section). In the middle of the
+  acceleration phase, where that has died away, our pulley torque is Festo's: 1.860 N m (ELGA, 7.5 % below) and 0.588 N m
+  (EGC, 1 % above), the mean of `gearbox.m.output_torque` from 2.07 to 2.10 s of the rigid runs.
 - **Festo's "required force" is m a**: 2.37 kg · 10 = 23.7 N on the EGC (0.37 kg moved mass + 2 kg); on the ELGA 35.3 N,
   i.e. 1.53 kg moved mass + 2 kg, not the catalogue row's 1.90 kg. Not explained; the owner may check which ELGA
   variant Festo's tool assumes. The ELGA named here brings 1.90 kg.
 - **Motor torque and RMS are not comparable**: Festo's EMMT motors and EMGA gearboxes are not in our catalogue (the case
   runs the config's made-up 0.3 kg cm² motor).
 
+### The acceleration overshoot at the start of a move
+
+Traced on the branch `fix/accel-overshoot` (13 December 2026) with the like-for-like inputs above (catalogue friction
+alone, breakaway at the sliding level, no backlash, jerk 1000 m/s³), `sim-cli run single-axis --cycle --time 4.05
+--every 1`, the forward move of the second pass (setpoint acceleration from t = 2.025 s). "Peak acceleration" is the
+largest central difference of `axis.x.velocity` over 5 ms (±2.5 ms) in the acceleration phase; the motor side
+(`motor.m.speed` · r / 5) reads the same with the belt rigid. The figures quoted before this section (15.9 and 13.4,
+elastic 17.2 and 13.8 m/s²) were differences over one step of 62.5 µs, not 5 ms (for the ELGA checked: 15.9 and
+17.3 m/s² over one step).
+
+| Variant (belt rigid unless said) | ELGA peak acc. m/s² | ELGA peak torque N m | EGC peak acc. m/s² | EGC peak torque N m |
+| --- | --- | --- | --- | --- |
+| As in the like-for-like row (friction not fed forward, Kp as retuned for the axis 0.0216 and 0.0153 N m s/rad, Kv 50/s) | 15.3 | 2.361 | 12.6 | 0.725 |
+| The same, belt elastic (carriage; motor side) | 16.3; 16.1 | 2.455 | 13.2; 12.6 | 0.730 |
+| The first move of the run, from rest with no friction held from the move before | 13.2 | 2.175 | 12.3 | 0.711 |
+| Guide and motor friction off (`effects.guide_friction=false`, `motor_friction=false`) | 11.2 | 1.024 | 11.2 | 0.487 |
+| Friction off, profile and position cycle 125 µs (`profile.cycle_s`, `drive.position_cycle_s`; 1 ms in the config) | not run | | 10.8 | 0.462 |
+| Friction off, and the drive's delays, filters, ripple, tooth meshing and encoder steps off | 10.6 | 0.946 | 10.6 | 0.441 |
+| The same with the cycles at 125 µs | not run | | 10.2 | 0.419 |
+| Friction off, jerk 100 m/s³ (the config's) | 10.2 | 0.925 | 10.1 | 0.433 |
+| Friction on, jerk 100 m/s³ (the config's) | 10.2 | 1.936 | 10.1 | 0.616 |
+| Friction fed forward (`effects.friction_feedforward=true`, `drive.friction_feedforward_model="machine"`) | 12.7 | 2.133 | 12.4 | 0.720 |
+| Kp from `sim-cli tune` (0.0302, 0.0352: phase margin 35°, gain margin 9.0 and 8.0 dB) | 14.2 | 2.334 | 11.4 | 0.696 |
+| Friction fed forward and Kp from `tune` | 11.9 | 2.120 | 11.1 | 0.674 |
+| The same with Kv 100/s | 12.3 | 2.169 | 11.0 | 0.669 |
+| Friction fed forward and Kp from `tune`, belt elastic | 12.8 | 2.179 | 12.5 | 0.769 |
+
+The mean acceleration over the acceleration phase is the setpoint's in every run (9.19 against 9.17 m/s², the mean of
+the trapezoid): the axis lags first and makes it up later. What the table shows:
+
+- **Not a measurement artefact and not the belt**: with the belt rigid the carriage and the motor read the same 15.3 m/s²
+  over 5 ms; the elastic belt adds about 1 m/s² at the carriage.
+- **The inertia feedforward is right**: with the friction off the controller's share in the middle of the acceleration
+  phase is 0.009 N m against 0.251 N m of feedforward (ELGA), 0.004 against 0.202 N m (EGC), and the pulley torque
+  there is the hand calculation's. Taking the gearbox's efficiency out (`effects.gearbox_efficiency=false`) changes
+  nothing (11.3 and 11.2 m/s²).
+- **At the config's own jerk, 100 m/s³, the axis follows**: 10.2 and 10.1 m/s² with the friction on, peak torques
+  1.936 and 0.616 N m. The overshoot comes with Festo's 1000 m/s³ (the acceleration rises in 10 ms), with three causes
+  whose shares differ between the two axes. Split as the peak torque's excess over the middle of the phase (1.860 and
+  0.588 N m): ELGA 0.501 N m, of it 0.145 with the friction off; EGC 0.137 N m, of it 0.079 with the friction off.
+- **The friction is the ELGA's main cause** (its 50.27 N against 39 N of m a): it is not fed forward
+  (`effects.friction_feedforward` is off in the config), so the PI velocity loop (Tn 10 ms) builds it up from the
+  following error, and the axis catches up with an overshoot. The second pass is worse than the first because the
+  guide's bristles still hold the friction of the move before: at rest the ELGA's friction reads -43.8 N, held by the
+  controller's -0.172 N m, and it has to swing to +50.3 N, 94 N, within the first 15 ms; the following error peaks at
+  0.47 mm. A real servo without friction compensation behaves alike; that is not a modelling error.
+- **Without friction some 12 % remain at the jerk's corners, in two equal parts**: both axes peak at 11.2 m/s². (1) The
+  drive's delays and filters (10.6 without them): the torque reaches the shaft a few tenths of a millisecond after the
+  speed setpoint, which a real drive balances by delaying the speed setpoint (SINAMICS p1428/p1429, symmetrisation); the
+  model has the balance for the position setpoint only (`drive.precontrol_balance_s`). (2) The 1 ms profile cycle (10.8
+  at 125 µs; 10.2 with both): the drive holds the cycle's acceleration setpoint, so its torque feedforward and its
+  interpolated speed setpoint follow the profile's rising acceleration as a staircase, half a cycle (0.5 m/s² at
+  1000 m/s³) behind, and the PI's integral fills that in and carries it past the corner. A drive that computes its
+  acceleration precontrol from the interpolated speed setpoint does the same; one that had the jerk too could
+  interpolate the acceleration. Neither changed: some 4 % each at ten times the config's jerk, and a change to the
+  drive would move every machine's results.
+- **The gains, the EGC's main lever**: a named axis's velocity gain is retuned by `catalog::retuned` (the square root
+  of the inertia ratio, bounded by the rotor's: 0.025 to 0.0216 and 0.0153), on every path that resolves a config
+  (`catalog::resolve` and `with_named`: `Sim::new`, so `run` and `analyze`, and `search`'s candidates). `sim-cli tune`
+  allows 0.0302 and 0.0352 (35° phase margin at the worst bound). On the EGC, whose rotor seen through the gearbox
+  (4.9 kg) outweighs the load, the gain matters more than the friction: friction feedforward alone 12.6 to 12.4 m/s²,
+  the tuned gain alone to 11.4. On the ELGA the tuned gain alone gives 14.2. With the belt elastic the tuned EGC peaks
+  higher (0.769 N m against 0.730): the higher gain excites the belt. No set tried tracks within a few percent with
+  the friction on at 1000 m/s³; friction feedforward and the tuned gain together come closest (11.9 and 11.1 m/s²).
+  The retune rule errs low on the EGC; nothing was retuned in the configs.
+- **Open**: with `effects.friction_feedforward` and the model `"characteristic"`, a named axis keeps the config's
+  characteristic (`drive.friction_feedforward_torque_nm`, worked out for 15 N); `apply_axis` does not rescale it. The
+  model `"machine"` takes the axis's own friction.
+
+Against Festo's 2.01 and 0.58 N m: as compared above (belt rigid) +17 % and +25 %; with the friction fed forward and the
+tuned gain +5.5 % and +16 % (belt elastic +8.4 % and +33 %); the middle of the acceleration phase -7.5 % and +1 %.
+
 Conclusion for the record: on the motion profile the two tools agree. On the load at the pulley, a single axis by name
 now takes the moved mass and the no-load friction from the catalogue; with the friction at that
 level alone our peak is 22 % (ELGA) and 26 % (EGC) above Festo's (belt rigid 17 % and 25 %), the controller's overshoot of the
-acceleration at the start of a move (gains not changed). As shipped, the config's own viscous and load-dependent
+acceleration at the start of a move at Festo's jerk of 1000 m/s³ (at the config's 100 m/s³ the axis follows within 2 %):
+the guide's friction is not fed forward in the config (the ELGA's main cause), the velocity gain the named axis is
+retuned to is low (the EGC's), and the drive's delays and 1 ms profile cycle lag at the jerk's corners (some 12 % with
+no friction). Traced above; no modelling error found, gains not changed. In the middle of the acceleration phase our
+pulley torque is within -7.5 % and +1 % of Festo's. As shipped, the config's own viscous and load-dependent
 friction and its gearbox backlash add to that: +33 % (ELGA) and +108 % (EGC, a backlash impact; +58 % without it).
 
 ## Tools not run
