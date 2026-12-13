@@ -2161,3 +2161,66 @@ fn a_target_is_dragged_by_its_sphere_and_a_click_adds_after_the_one_asked_for() 
     assert_eq!(now[0], before[0]);
     assert_eq!(now[2], before[1]);
 }
+
+/// The text field beside the words `label` (on its row, or the row under it), once the window shows both.
+fn beside(d: &mut Driver, label: &str) -> egui::Rect {
+    d.eventually(&format!("the field beside {label}"), |d| {
+        // The dialog's, in the middle of the window: the setup panel has the same words for the config's parts.
+        let setup = d.regions()[SETUP];
+        let widgets: Vec<Widget> = d.widgets().into_iter().filter(|w| !setup.intersects(w.rect)).collect();
+        let words = |w: &&Widget| (w.label == label || w.value == label) && w.role != Role::TextInput;
+        let name = widgets.iter().find(words).ok_or("no words")?;
+        let below = |w: &&Widget| w.rect.bottom() > name.rect.top() && w.rect.top() < name.rect.bottom() + 30.0;
+        let distance = |w: &&Widget| (w.rect.center() - name.rect.center()).length();
+        let fields = widgets.iter().filter(|w| w.role == Role::TextInput).filter(below);
+        fields.min_by(|a, b| distance(a).total_cmp(&distance(b))).map(|w| w.rect).ok_or_else(|| "no field".to_string())
+    })
+}
+
+/// The "New machine" dialog filled as a user would: the stroke and payload typed, a motor named, Create; the machine
+/// opens with those values and runs its cycle.
+#[test]
+fn the_new_machine_dialog_makes_a_machine_that_runs_its_cycle() {
+    let mut d = Driver::new();
+    d.tab("ui-config");
+    d.button_of("ui-new-machine");
+    let field = |d: &mut Driver, path: &str| {
+        let family = &sim_app::model::FAMILIES[0];
+        let label = d.state().model.new_machine_label(family.fields.iter().find(|f| f.path == path).unwrap());
+        beside(d, &label)
+    };
+    let stroke = field(&mut d, "geometry.stroke_m");
+    d.type_into(stroke, "1.5");
+    let payload = field(&mut d, "mass.payload_kg");
+    d.type_into(payload, "3");
+    // Out of its range the value is refused: Create stays off until it is right.
+    let carriage = field(&mut d, "mass.carriage_kg");
+    d.type_into(carriage, "-1");
+    d.wait("the bad value seen", |d| d.state().model.inputs.new_machine.as_ref().is_some_and(|f| f.numbers().is_err()));
+    d.type_into(carriage, "5");
+    // An S210 motor with 400 V data (`motor_articles_for("400v")` also lists the 230 V-only ones, which are refused).
+    let motor = "1FK2205-4AF";
+    let label = d.tr("ui-parts-motor");
+    let motor_field = beside(&mut d, &label);
+    d.type_into(motor_field, motor);
+    d.eventually("the dialog filled", |d| {
+        let form = d.state().model.inputs.new_machine.clone();
+        form.as_ref().filter(|f| f.numbers().is_ok() && f.parts[0] == motor).map(|_| ()).ok_or(format!("{form:?}"))
+    });
+    d.button_of("ui-new-create");
+    d.eventually("the new machine", |d| {
+        let m = &d.state().model;
+        (m.entry.id == "new-axis").then_some(()).ok_or_else(|| format!("{:?}", m.messages))
+    });
+    assert!(d.state().model.inputs.new_machine.is_none(), "the dialog closes");
+    let config = &d.state().model.config;
+    assert_eq!(config.f64("geometry.stroke_m").unwrap(), 1.5);
+    assert_eq!(config.f64("mass.payload_kg").unwrap(), 3.0);
+    assert_eq!(config.get("parts.motor").unwrap().as_str(), Some(motor));
+    d.tab("ui-motion");
+    let tool = |d: &Driver| d.state().model.scene.tool.expect("a tool");
+    let still = tool(&d);
+    d.button_of("ui-start-cycle");
+    // The cycle's far target is 0.9 of the stroke: 1.35 m on the stroke of 1.5 m, beyond the template's 1 m.
+    d.wait("the cycle reaches past the template's stroke", |d| (tool(d)[0] - still[0]).abs() > 1.0);
+}
