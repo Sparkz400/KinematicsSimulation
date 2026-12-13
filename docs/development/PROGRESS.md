@@ -5099,12 +5099,12 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
 - 5: `stopping-distance` fails when any stop ran into a hard stop (its distance is cut short by the end stop, whichever
   stop is the worst). No shipped config has `max_stopping_distance_m` or `max_stopping_angle_rad`, so no shipped
   machine changes; no regression test (no shipped machine's stop reaches an end stop).
-- Review (R1, by experiment): each fix's test fails with the fix taken out. 1 flagged the reference speed and the pulley
+- Review (R1, by experiment): the tests of 1, 2, 3 (the new one) and 5 fail with the fix taken out; 4 has none. 1 flagged the reference speed and the pulley
   bearing rating only where the row lacked a column, though `apply_gearbox` never sets them: now flagged whenever the
   config has them (the test's new case fails without it); `sim-cli search single-axis --series 1FK2104 --gearboxes NRB`
   flags all 105 rows, the NRB060 still passing (flag only). 3's test only called `housing_at`, green without the fix:
   `a_warm_start_with_iron_loss_starts_the_housing_where_it_settles` (sim-machines belt_and_heat) runs the warm start
-  (iron loss, two nodes): the housing ends at the settled 41.71 K, without the fix 5.1 K lower. 5 has its test now,
+  (iron loss, two nodes): the housing ends at the settled 41.71 K, without the fix at 36.62 K. 5 has its test now,
   `a_stop_into_an_end_stop_fails_the_stopping_distance` (single axis, category 1 on a 4 s OFF3 ramp). Seen: `motor_config`
   applied to its own result changes `[bounds]` of a motor with `[parts.<id>]` (the life figures read no bounds).
 
@@ -5140,8 +5140,10 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
   supply's, the fieldbus's, the load encoder's) injected again at severity 0, or left out of a reconfigured config, stayed
   in force, as the controller outlives the reconfigure and the new bookkeeping starts at 0: `reconfigure` now sets the old
   ones back to none before the new ones go in. `a_controller_fault_injected_again_at_0_is_gone` (sim-machines faults).
-  7 and S-FMI3 stay green without their fixes (pins: the message is the same, and the byte read as `bool` is undefined
-  behaviour that the build does not show); 9 fails without its checks.
+  7, 16 and S-FMI3 stay green without their fixes (pins: the message is the same; the Python test checks values, which
+  the replay of every assignment gives too; the byte read as `bool` is undefined behaviour that the build does not show);
+  9 and 11 fail without theirs. A reconfigure with the config unchanged moves the state of the palletiser (each time) and
+  of the two cable robots (the first time): open (the same with the injection change taken out).
 
 ## Audit round 3, group D (2026-12-13)
 
