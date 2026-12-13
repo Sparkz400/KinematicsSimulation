@@ -1353,16 +1353,16 @@ inertia grows with r⁴. So beside the motors' own checks the winder judges both
 
 ```text
 $ sim-cli verdicts winder
-check,motor,value,limit,result
+check,motor,value,limit,result,unit,source,note
 ...
-web-tension,,102.6,250.0,ok
-web-slack,,0.3106,1.000,ok
-dancer-travel,,0.000007135,0.04000,ok
-inertia-ratio,unwind,10.40,15.00,ok
-torque-at-full-roll,unwind,4.088,18.00,ok
-torque-at-core,unwind,1.205,18.00,ok
-speed-at-core,unwind,311.1,508.8,ok
-tension-torque-at-full-roll,unwind,2.204,5.400,ok
+web-tension,,102.6,250.0,ok,N,estimate,
+web-slack,,0.3106,1.000,ok,1,estimate,
+dancer-travel,,0.000007135,0.04000,ok,m,estimate,
+inertia-ratio,unwind,10.40,15.00,ok,1,estimate,
+torque-at-full-roll,unwind,4.088,18.00,ok,N m,not-stated,
+torque-at-core,unwind,1.205,18.00,ok,N m,not-stated,
+speed-at-core,unwind,311.1,508.8,ok,rad/s,not-stated,
+tension-torque-at-full-roll,unwind,2.204,5.400,ok,N m,not-stated,
 ...
 ```
 

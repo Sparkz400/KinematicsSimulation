@@ -156,7 +156,7 @@ and `check_sizing {"session": "heavier", "bands": true, "top": 3}`:
 
 ```json
 {"passed": true, "failed": [], "worst_case_failed": [], "not_judged": [{"check": "self-collision", "motor": "", "reason": "..."}],
- "on_estimates": ["belt-tension", "dc-link-energy", "..."],
+ "on_estimates": ["belt-tension", "belt-tooth-load", "...", "dc-link-energy", "..."],
  "rows": [{"check": "dc-link-energy", "motor": "a", "meaning": "Largest braking into the DC link [J]",
            "value": 6.205, "limit": 6.205, "ok": true, "low": 6.205, "high": 6.205, "worst_ok": true,
            "unit": "J", "source": "placeholder", "note": "link-full", "margin_share": 0.0},
@@ -169,8 +169,10 @@ and `check_sizing {"session": "heavier", "bands": true, "top": 3}`:
 
 > **Model:** Yes. With 3.5 kg every one of the 40 checks passes, also with each estimated value alone at its bounds
 > (one at a time, not the worst corner of all of them at once; `sim-cli verdicts --bands --worst` searches that).
-> One check, `self-collision`, was not judged, and the DC link's limits are placeholders. The motors are lightly loaded (motor A at 17 % of its torque-speed curve and 15 % thermally); the rows
-> closest to their limits are the DC link's (braking energy at its limit, voltage 13 % below it), not the motors.
+> One check, `self-collision`, was not judged, and the braking energy's limit is a placeholder. The motors are
+> lightly loaded (motor A at 17 % of its torque-speed curve and 15 % thermally); the rows closest to their limits are
+> the DC link's (the braking fills the link and the resistor takes the rest; voltage 13 % below its limit), not the
+> motors.
 > These numbers rest on estimated friction, damping and stiffness (this default config is a placeholder machine, not
 > a product), so treat them as a comparison with the 2 kg case rather than as a guarantee.
 
