@@ -468,3 +468,18 @@ fn the_rotors_turning_with_their_legs_push_the_platform_as_their_momentum_turns(
     lossless.set_text("effects.rotor_gyroscopic = true").unwrap();
     sim_core::testkit::energy_conservation((ENTRY.build)(&lossless).unwrap().as_ref());
 }
+
+/// `sim-cli sweep hexapod --from 1 --to 1 --count 1` printed a gain of NaN. Held by constant torques alone, the 1.5 N m
+/// sine on the first leg at 1 Hz tips the platform: after 1.99 s its legs stand at -1.6, 99.7, 68.8, 103.6,
+/// 143.5 and 9.0 mm (all within the 200 mm stroke), the platform turned 45 degrees and a leg 91.6 degrees off the
+/// platform's normal, where J is singular and the dynamics have no answer. The sweep says so, naming the frequency; at 20 Hz the
+/// same sine stays measurable.
+#[test]
+fn a_sweep_that_tips_the_platform_over_is_refused_not_nan() {
+    use sim_components::analysis::frequency_sweep;
+    let cfg = ENTRY.config();
+    let refused = frequency_sweep(&ENTRY, &cfg, 0, &[1.0], 1.5);
+    assert!(matches!(&refused, Err(ConfigError::Part("error-sweep-left", f)) if f == "1 Hz"), "{refused:?}");
+    let higher = frequency_sweep(&ENTRY, &cfg, 0, &[20.0], 1.5).unwrap()[0];
+    assert!(higher.gain.is_finite() && higher.gain > 0.0, "{higher:?}");
+}

@@ -28,7 +28,8 @@
 //!
 //! to M and to the speed term (about 16 % of the vertical motion's share at mid height).
 //!
-//! The joint is a `RotaryJoint` on the motor's own config (motor, gearbox, brake), without joint friction or stops: the
+//! The joint is a `RotaryJoint` on the motor's own config (motor, gearbox, brake), without joint friction or stops of its
+//! own (the lift's stops are k in the platform's height at either end, k h'^2 on the screw's angle there): the
 //! screw's efficiency counts with the gearbox's (effects.gearbox_efficiency); elastic or rigid with
 //! effects.joint_elasticity, as the linkage.
 
@@ -244,6 +245,8 @@ pub struct ScissorMachine {
     /// The screw's efficiency (1 with effects.gearbox_efficiency off), which the gearbox's carries.
     screw_efficiency: f64,
     joint: RotaryJoint,
+    /// The stops on the screw's angle at the lowest and the highest height (`from_node`).
+    stops: [HardStop; 2],
     thermal: Option<ThermalFeedback>,
     elastic: bool,
     g: f64,
@@ -263,15 +266,17 @@ impl ScissorMachine {
         let own = motor_config(cfg, &net.motors[0].id)?;
         let theta_max = (span_low - (arm * arm - (max_height / stages).powi(2)).sqrt()) / lever;
         let free = ShaftFriction::NONE;
-        // The stops are those of the platform's height, carried to the screw's angle through h' at the lowest height:
-        // k_theta = k h'^2 (and the damper alike), the spring's energy and force being the same in either coordinate.
-        let lowest = Stages { stages, arm, lever, span_low }.height(0.0)[1].powi(2);
-        let stops = if cfg.bool("effects.hard_stops")? {
-            HardStop { stiffness: v("stop_stiffness_n_m") * lowest, damping: v("stop_damping_n_s_m") * lowest }
-        } else {
-            HardStop { stiffness: 0.0, damping: 0.0 }
+        // The stops are those of the platform's height, carried to the screw's angle through h' at each end: k_theta =
+        // k h'^2 (and the damper alike), the spring's energy and force being the same in either coordinate. h' differs
+        // between the ends (3.1 times on the shipped lift), so each end has its own; the joint has none.
+        let on = cfg.bool("effects.hard_stops")?;
+        let stop = |theta: f64| {
+            let squared = if on { Stages { stages, arm, lever, span_low }.height(theta)[1].powi(2) } else { 0.0 };
+            HardStop { stiffness: v("stop_stiffness_n_m") * squared, damping: v("stop_damping_n_s_m") * squared }
         };
-        let mut joint = RotaryJoint::with(&own, free, stops, (0.0, theta_max))?;
+        let stops = [stop(0.0), stop(theta_max)];
+        let none = HardStop { stiffness: 0.0, damping: 0.0 };
+        let mut joint = RotaryJoint::with(&own, free, none, (0.0, theta_max))?;
         let counts = cfg.bool("effects.gearbox_efficiency")?;
         let screw_efficiency = if counts { v("screw_efficiency") } else { 1.0 };
         joint.gearbox.efficiency *= screw_efficiency;
@@ -291,6 +296,7 @@ impl ScissorMachine {
             tool_push: 0.0,
             screw_efficiency,
             joint,
+            stops,
             thermal: ThermalFeedback::from_config(cfg)?,
             elastic: cfg.bool("effects.joint_elasticity")?,
             g: if cfg.bool("effects.gravity")? { G } else { 0.0 },
@@ -345,6 +351,16 @@ impl ScissorMachine {
         self.tool_push * self.height(theta)[1]
     }
 
+    /// The stop of the end the screw's angle `theta` is nearer to (0 at the lowest height, the joint's top at the highest).
+    fn stop(&self, theta: f64) -> &HardStop {
+        &self.stops[usize::from(theta > 0.5 * self.joint.range.1)]
+    }
+
+    /// The torque of the joint (no friction of its own) and of the stops on the screw at `theta` turning at `w`.
+    fn joint_torque(&self, theta: f64, w: f64) -> f64 {
+        self.joint.output_torque(theta, w) + self.stop(theta).force(theta, w, self.joint.range.1)
+    }
+
     fn rotor(&self, s: &[f64]) -> (f64, f64) {
         if self.elastic { (s[2], s[3]) } else { (self.joint.ratio() * s[0], self.joint.ratio() * s[1]) }
     }
@@ -359,7 +375,7 @@ impl ScissorMachine {
         let (mass, velocity, gravity) = self.load(theta, w);
         let j = &self.joint;
         let drive = j.rigid_drive(torque, rotor, rotor_speed, self.brake(s), self.brake_engaged).0;
-        let rest = gravity + self.push(theta) - velocity + j.output_torque(theta, w);
+        let rest = gravity + self.push(theta) - velocity + self.joint_torque(theta, w);
         let first = (drive + rest) / (mass + j.reflected_inertia());
         let loss = j.gearbox.loss_factor(drive - j.reflected_inertia() * first, w);
         let acc = (loss * drive + rest) / (mass + loss * j.reflected_inertia());
@@ -388,6 +404,7 @@ impl ScissorMachine {
         let (rotor, rotor_speed) = self.rotor(s);
         let j = &self.joint;
         let [_, stop, shaft, drag] = j.losses(theta, w, rotor_speed, self.brake(s), self.brake_engaged);
+        let stop = stop + self.stop(theta).loss_power(theta, w, j.range.1);
         let (gear, at_rotor) = if self.elastic {
             let g = j.gearbox.torque(s[2], s[3], theta, w);
             (j.gearbox.loss_power(s[2], s[3], theta, w), g.rotor - g.output / j.ratio())
@@ -403,7 +420,7 @@ impl ScissorMachine {
         let (mass, ..) = self.load(theta, w);
         let mut kinetic = 0.5 * mass * w * w;
         let potential = self.g * self.m_g() * self.height(theta)[0];
-        let mut elastic = self.joint.stop_energy(theta);
+        let mut elastic = self.joint.stop_energy(theta) + self.stop(theta).energy(theta, self.joint.range.1);
         if self.elastic {
             kinetic += 0.5 * self.joint.rotor_inertia * s[3] * s[3];
             elastic += self.joint.gearbox.energy(s[2], s[0]);
@@ -454,7 +471,7 @@ impl Machine for ScissorMachine {
         let theta = self.angle(tool[0]);
         let (_, _, gravity) = self.load(theta, 0.0);
         let j = &self.joint;
-        let out = -gravity - j.output_torque(theta, 0.0);
+        let out = -gravity - self.joint_torque(theta, 0.0);
         let rotor = j.ratio() * (theta + if self.elastic { j.gearbox.static_twist(out) } else { 0.0 });
         state.clear();
         state.extend([theta, 0.0]);
@@ -476,7 +493,7 @@ impl Machine for ScissorMachine {
         let (theta, w) = (s[0], s[1]);
         let (mass, velocity, gravity) = self.load(theta, w);
         let (gear, rotor_acc, brake_rate) = j.rotor(torque[0], s[2], s[3], theta, w, s[4], self.brake_engaged);
-        let acc = (gear.output + gravity + self.push(theta) - velocity + j.output_torque(theta, w)) / mass;
+        let acc = (gear.output + gravity + self.push(theta) - velocity + self.joint_torque(theta, w)) / mass;
         out[..5].copy_from_slice(&[w, acc, s[3], rotor_acc, brake_rate]);
     }
 
@@ -560,7 +577,7 @@ impl Machine for ScissorMachine {
         self.brake_engaged = engaged;
     }
     /// The gear's efficiency switch near zero power at the step's start (`mech::Gearbox::fade_damping`) on the screw's
-    /// inertia M(theta) there; and a stop met within the step (`RotaryJoint::stop_substeps`).
+    /// inertia M(theta) there; and a stop met within the step (`HardStop::substeps`).
     fn substeps_wanted(&self, s: &[f64], torque: &[f64], dt: f64, substeps: u32) -> u32 {
         let h = dt / f64::from(substeps);
         let gear = &self.joint.gearbox;
@@ -572,7 +589,7 @@ impl Machine for ScissorMachine {
         let damping = gear.fade_damping(output, s[1]);
         let fade =
             if damping == 0.0 { 1 } else { sim_components::mech::fade_substeps(damping, h, self.load(s[0], s[1]).0) };
-        fade.max(self.joint.stop_substeps(s[0], s[1], dt))
+        fade.max(self.stop(s[0]).substeps(s[0], s[1], self.joint.range.1, dt))
     }
     /// The gearboxes' hysteresis states move on to where the step ended (`Gearbox::commit`).
     fn after_step(&mut self, s: &mut [f64], _dt: f64) {

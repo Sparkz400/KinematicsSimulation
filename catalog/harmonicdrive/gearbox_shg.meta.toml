@@ -43,8 +43,11 @@ efficiency_full_load: efficiency at the rated torque, 2000 r/min input speed, 25
   estimated reading error 1 point (the larger anchor residual, rounded). Not in the model: the efficiency compensation
   coefficient Ke for a load below the rated torque (Graph 046-1 / 090-1), other speeds and temperatures, oil lubrication.
 rated_life_h: the life Ln of the catalogue's life formula L10 = Ln (Tr / Tav)^3 (nr / nav), which the rated torque and the rated
-  input speed hold at: 10000 h for the SHG (one value for the whole series; the CSF's is 7000 h, the CSG's and SHG's 10000 h). Not
-  checked against the printed page: the PDF could not be fetched when this column was added.
+  input speed hold at: 10000 h for the SHG (one value for the whole series; the CSF's is 7000 h, the CSG's and SHG's 10000 h).
+  Checked against Harmonic Drive SE's catalogue "Harmonic Drive Getriebe"
+  (harmonicdrive.de, Harmonic_Drive_Getriebe_DE_1053521.pdf), page 328, Table 3.3 "Nominelle Lebensdauer und
+  Nenndrehzahlen": CSG and SHG Ln 10000 h (nN 2000 r/min); HFUC/HFUS (the CSF component sets), CSF Mini, CSF-2UP and
+  CSF-ULW 7000 h.
 Source: Harmonic Drive LLC, Component Sets SHG/SHF, Engineering Data (TI-26121 REV 1, 08/2026), rating table 082-1.
   Extracted by catalog/tools/extract_harmonicdrive.py; the numbers are Harmonic Drive's, the layout is ours. SHG sizes
   14 to 65, all ratios printed (44 rows).
