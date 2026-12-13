@@ -4367,7 +4367,8 @@ pub fn default_sweep_amplitude(entry: &MachineEntry, cfg: &Config) -> Result<f64
 /// Mechanical frequency response without control: a sine torque on one motor on top of the holding
 /// torques, measured at that motor's speed once the response has settled. Belt resonances show as
 /// peaks, the load swinging against the held motor as a dip. Each frequency starts from the same rest, on a machine
-/// of its own, so they share the processors.
+/// of its own, so they share the processors. A frequency at which the machine drifts to where its model has no answer
+/// is left out of the response (`left_out` names them); where every one does, the sweep is refused.
 pub fn frequency_sweep(
     entry: &MachineEntry,
     cfg: &Config,
@@ -4391,7 +4392,7 @@ pub fn frequency_sweep(
     at_rest()?;
     check_frequencies(frequencies)?;
     check_sweep_steps(frequencies, dt, sweep_steps, 0.0)?;
-    on_all_cores(frequencies.len(), |i| {
+    let points = on_all_cores(frequencies.len(), |i| {
         let (frequency, (machine, start, hold)) = (frequencies[i], at_rest()?);
         let motors = hold.len();
         let mut rk = Rk4::new(start.len());
@@ -4405,9 +4406,9 @@ pub fn frequency_sweep(
             torque[motor] = hold[motor] + amplitude * (omega * t).sin();
             advance(machine.as_ref(), &mut rk, &mut state, &torque, dt, substeps);
             // Held by constant torques alone, the machine may drift to where its model has no answer (a platform tipped
-            // to a singular pose): no response there, refused with the frequency rather than a gain of NaN.
+            // to a singular pose): no response at this frequency, left out rather than a gain of NaN.
             if state.iter().any(|x| !x.is_finite()) {
-                return Err(ConfigError::Part("error-sweep-left", format!("{frequency} Hz")));
+                return Ok(None);
             }
             if step >= settle_steps {
                 machine.motor_state(&state, &mut pos, &mut speed);
@@ -4417,10 +4418,23 @@ pub fn frequency_sweep(
             }
         }
         let (a, b) = (2.0 * in_phase / measure_steps as f64, 2.0 * quadrature / measure_steps as f64);
-        Ok(SweepPoint { frequency, gain: a.hypot(b) / amplitude, phase_deg: b.atan2(a).to_degrees() })
+        Ok(Some(SweepPoint { frequency, gain: a.hypot(b) / amplitude, phase_deg: b.atan2(a).to_degrees() }))
     })
     .into_iter()
-    .collect()
+    .collect::<Result<Vec<_>, ConfigError>>()?;
+    let points: Vec<SweepPoint> = points.into_iter().flatten().collect();
+    if points.is_empty() && !frequencies.is_empty() {
+        return Err(ConfigError::Part("error-sweep-left", left_out(frequencies, &points).unwrap_or_default()));
+    }
+    Ok(points)
+}
+
+/// The frequencies of `frequencies` that `points` (`frequency_sweep`'s answer to them) left out, as the front ends name
+/// them ("5.20, 5.41 Hz"); `None` where none was.
+pub fn left_out(frequencies: &[f64], points: &[SweepPoint]) -> Option<String> {
+    let missing: Vec<String> =
+        frequencies.iter().filter(|f| !points.iter().any(|p| p.frequency == **f)).map(|f| format!("{f:.2}")).collect();
+    (!missing.is_empty()).then(|| format!("{} Hz", missing.join(", ")))
 }
 
 /// A response is measured over whole periods: at 0 Hz that never ends, and below it means nothing.

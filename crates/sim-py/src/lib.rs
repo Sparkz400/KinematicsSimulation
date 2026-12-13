@@ -769,7 +769,8 @@ fn sizing(
 /// The mechanical frequency response from motor `motor`'s torque to its speed, as `sim-cli sweep` gives it: columns
 /// "frequency_hz", "gain_rad_s_per_nm", "phase_deg" at `count` frequencies spaced logarithmically from `from_hz` to
 /// `to_hz`, with a torque amplitude of `amplitude` N m (the default as the command line's). On a linear motor the
-/// amplitude is a force in N and "gain_rad_s_per_nm" is in (m/s)/N.
+/// amplitude is a force in N and "gain_rad_s_per_nm" is in (m/s)/N. "left_out_hz": the frequencies left out, where the
+/// machine drifted to where its model has no answer (empty where none was).
 #[pyfunction]
 #[pyo3(signature = (config, *, motor=0, from_hz=5.0, to_hz=500.0, count=SWEEP_POINTS, amplitude=None))]
 fn sweep(
@@ -785,19 +786,22 @@ fn sweep(
         return Err(PyValueError::new_err("from_hz must be above 0 and below to_hz, count at least 2"));
     }
     let (entry, cfg) = (config.entry, config.cfg.clone());
+    let frequencies = log_spaced(from_hz, to_hz, count);
     let points = py
         .detach(|| -> Result<_, ConfigError> {
             let amplitude = match amplitude {
                 Some(a) => a,
                 None => default_sweep_amplitude(entry, &cfg)?,
             };
-            frequency_sweep(entry, &cfg, motor, &log_spaced(from_hz, to_hz, count), amplitude)
+            frequency_sweep(entry, &cfg, motor, &frequencies, amplitude)
         })
         .map_err(|e| config_error(entry, e))?;
+    let left_out: Vec<f64> = frequencies.into_iter().filter(|f| !points.iter().any(|p| p.frequency == *f)).collect();
     let out = PyDict::new(py);
     out.set_item("frequency_hz", PyArray1::from_vec(py, points.iter().map(|p| p.frequency).collect()))?;
     out.set_item("gain_rad_s_per_nm", PyArray1::from_vec(py, points.iter().map(|p| p.gain).collect()))?;
     out.set_item("phase_deg", PyArray1::from_vec(py, points.iter().map(|p| p.phase_deg).collect()))?;
+    out.set_item("left_out_hz", PyArray1::from_vec(py, left_out))?;
     Ok(out.unbind())
 }
 

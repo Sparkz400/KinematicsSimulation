@@ -311,7 +311,8 @@ impl Indexer {
     /// The largest twist and the time after which it stays within the tolerance, of the free decay from the twist `x`
     /// and rate `v`: x(t) = e^(-sigma t) (x cosh qt + (v + sigma x) sinh(qt) / q), q = w sqrt(zeta^2 - 1), damped
     /// critically or over; below zeta 1 cos and sin of q = w_d = w sqrt(1 - zeta^2); sinh(qt) / q = t at zeta = 1. Read
-    /// off at least 4000 points (64 a period of w_d, 2e5 at most) up to where a bound on |x(t)| is under the tolerance.
+    /// off at least 4000 points (64 a period of w_d, 2e5 at most) up to where a bound on |x(t)| is under the tolerance
+    /// and under the largest twist.
     pub(crate) fn decay(&self, x: f64, v: f64) -> (f64, f64) {
         let (w, zeta) = self.mode;
         let (sigma, q) = (zeta * w, w * (zeta * zeta - 1.0).abs().sqrt());
@@ -336,8 +337,14 @@ impl Indexer {
                 at(t, (x.abs(), b.abs()))
             }
         };
+        // On until the bound is under the tolerance and under the largest twist too, which is at least the start's and,
+        // below zeta 1, the envelope's half a period on (|x| reaches it within each half period).
+        let mut least = x.abs();
+        if zeta < 1.0 && q >= 1e-9 * w {
+            least = least.max(x.hypot(b / q) * (-sigma * PI / q).exp());
+        }
         let mut hi = 1.0 / w;
-        while bound(hi) > self.tolerance && hi < 1e6 / w {
+        while bound(hi) > self.tolerance.min(least) && hi < 1e6 / w {
             hi *= 2.0;
         }
         let points = if zeta < 1.0 { (hi * q / TAU * 64.0).clamp(4000.0, 2e5) as usize } else { 4000 };
@@ -353,24 +360,10 @@ impl Indexer {
     }
 
     /// The ring left at the end of an index run at the driver's speed `speed` throughout, from rest at the index's
-    /// start: (its amplitude, rad, and how long it stays beyond the tolerance, s). A light ring's are its envelope's: the
-    /// amplitude a = sqrt(x^2 + ((x' + zeta w_n x) / w_d)^2) and ln(a / tolerance) / (zeta w_n). These grow without
-    /// bound as w_d falls to 0 at zeta 1, where the twist's own largest value and last time beyond the tolerance
-    /// (`decay`) are the figures. Below zeta 1 the two are weighted by what a half period keeps of the ring, k = e^(-pi
-    /// zeta w_n / w_d): k a + (1 - k) peak; k = 0.91 at zeta 0.03, under 1e-30 at 0.999, so both figures run on into
-    /// `decay`'s at zeta 1.
+    /// start: the twist's own largest value after it, rad, and its last time beyond the tolerance, s (`decay`). The
+    /// settling time steps where one more peak of a light ring crosses the tolerance band.
     fn ring_figures(&self, speed: f64) -> (f64, f64) {
-        let Some((x, v)) = self.ring(speed) else { return (0.0, 0.0) };
-        let (w, zeta) = self.mode;
-        let (peak, last) = self.decay(x, v);
-        if zeta >= 1.0 {
-            return (peak, last);
-        }
-        let wd = w * (1.0 - zeta * zeta).sqrt();
-        let a = x.hypot((v + zeta * w * x) / wd);
-        let envelope = if a <= self.tolerance { 0.0 } else { (a / self.tolerance).ln() / (w * zeta) };
-        let kept = (-PI * zeta * w / wd).exp();
-        (kept * a + (1.0 - kept) * peak, kept * envelope + (1.0 - kept) * last)
+        self.ring(speed).map_or((0.0, 0.0), |(x, v)| self.decay(x, v))
     }
 
     /// The table's twist ring left at the end of an index run at the driver's speed `speed` throughout, rad
