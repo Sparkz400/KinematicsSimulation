@@ -1442,6 +1442,14 @@ impl Controller {
         matches!(self.motion, Motion::Halting { .. })
     }
 
+    /// How long the drives take to stand from the motors' speeds now on their OFF3 ramps (`drive.off3_ramp_s` from the
+    /// rated speed, a category 1 stop's), the slowest, plus the holding brakes' engagement delay, s: what a stop's horizon
+    /// is reckoned from (`stop::study`). A drive without a ramp (at its current limit) counts 0.
+    pub fn stop_ramp_time(&self) -> f64 {
+        let ramp = self.motor_vel.iter().zip(&self.fault_settings).map(|(w, s)| w.abs() / s.off3_deceleration);
+        ramp.fold(0.0, f64::max) + self.brake_delays[0]
+    }
+
     /// Each drive's fault reaction (effects.drive_monitoring).
     pub fn fault_reaction(&self, k: usize) -> fault::Reaction {
         self.fault_settings[k].reaction

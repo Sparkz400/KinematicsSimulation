@@ -103,7 +103,7 @@ aus `[slide]` (`RotaryJoint::linear_from_config`).
 | d n | Nenndurchmesser (mm) mal Drehzahl (1/min), gegen `max_dn` (0 prüft nicht). |
 | Axialsteifigkeit | Welle A E / x (fest-fest: A E L / (x (L - x))), Mutter und Festlager in Reihe; mit `effects.screw_stiffness_with_position` (in den mitgelieferten Konfigurationen an, außer in der des gemessenen Kugelgewindetriebs) an der Stelle der Mutter, sonst an der weichsten Stellung der Mutter genommen. |
 | Reibmoment der Vorspannung | T = K F_pr l / (2 pi), K = 0,05 / sqrt(tan beta) (THK); als T 2 pi / l zur Reibung der Führungen addiert. |
-| Lebensdauer | L10 = (Ca / (fw F_m))^3 10^6 Umdrehungen. Eine vorgespannte Mutter trägt F_pr (1 + F / (2,83 F_pr))^(3/2), bis die Kraft die Vorspannung abhebt (Hiwin). |
+| Lebensdauer | ISO 3408-5:2006, 7.1.3 und 7.2: jede Mutterhälfte L_i = (Ca / (fw F_mi))^3 10^6 Umdrehungen, F_mi ihr kubisches Mittel über den Zyklus. Unter einer Kraft F trägt die belastete Hälfte f_op F_pr (1 + F / (2^(3/2) f_op F_pr))^(3/2), die andere das weniger F, mit der Betriebsvorspannung f_op = 0,6 der gefertigten (Bezugswert der Norm: die Vorspannung sinkt über die Lebensdauer), bis F die Vorspannung abhebt; ohne Vorspannung sind die Hälften die beiden Richtungen. Die Schädigungen der Hälften werden addiert, 1 / L = 1 / L_1 + 1 / L_2: Die Norm kombiniert (L_1^(-10/9) + L_2^(-10/9))^(-9/10), bis zu 7 % länger (2^(1/10), wo beide gleich tragen), da das Urteil ein Mittel beurteilt. |
 
 Die Signale der Spindel: `screw.1.speed` (1/min), `screw.1.dn`, `screw.1.damage_rate` (der Anteil ihrer Lebensdauer, der
 je Stunde verbraucht wird, 60 |n| (fw F_eq / Ca)^3 / 10^6). Die Lebensdauer, die eine Prüfung meldet, ist eins durch den

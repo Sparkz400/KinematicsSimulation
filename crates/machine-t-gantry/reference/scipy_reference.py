@@ -89,7 +89,9 @@ def section(length, rest, length_rate, rest_rate):
 def lugre(p, v, s, scale):
     level = scale * (p["coulomb_n"] + (p["stiction_n"] - p["coulomb_n"]) * math.exp(-((v / p["stribeck_m_s"]) ** 2)))
     s_dot = v - p["bristle_stiffness_n_m"] * abs(v) * s / level
-    return p["bristle_stiffness_n_m"] * s + p["bristle_damping_n_s_m"] * s_dot + p["viscous_n_s_m"] * v, s_dot
+    # The bristles' damping fades with the speed (Olsson 1996, Eq. (3.8)): v_d a tenth of the Stribeck speed.
+    damping = p["bristle_damping_n_s_m"] * math.exp(-((v / (0.1 * p["stribeck_m_s"])) ** 2))
+    return p["bristle_stiffness_n_m"] * s + damping * s_dot + p["viscous_n_s_m"] * v, s_dot
 
 
 def guide_friction(x, z, vx, vz, s_x, s_z, torque):

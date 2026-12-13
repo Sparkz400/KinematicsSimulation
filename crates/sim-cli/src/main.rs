@@ -2666,7 +2666,7 @@ fn stop(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let unit = if axes.iter().any(|a| a.unit == "m") { "m" } else { "rad" };
     writeln!(
         out,
-        "moment,trigger[s],tool_distance[{unit}],stop_time[s],peak_deceleration[{unit}/s2],hard_stop,peak_dc_link[V],\
+        "moment,trigger[s],tool_distance[{unit}],stop_time[s],stood,peak_deceleration[{unit}/s2],hard_stop,peak_dc_link[V],\
          braking_resistor_energy[J],tripped,{}",
         distances.join(",")
     )
@@ -2674,10 +2674,11 @@ fn stop(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let row = |s: &Stop, moment: String| {
         let axes: Vec<String> = s.axis_distance.iter().map(|d| format!("{d:.6}")).collect();
         format!(
-            "{moment},{:.4},{:.6},{:.4},{:.3},{},{:.2},{:.4},{},{}",
+            "{moment},{:.4},{:.6},{:.4},{},{:.3},{},{:.2},{:.4},{},{}",
             s.at,
             s.tool_distance,
             s.time,
+            s.ended,
             s.peak_deceleration,
             s.hard_stop,
             s.peak_dc_voltage,
