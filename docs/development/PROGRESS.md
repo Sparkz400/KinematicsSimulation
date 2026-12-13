@@ -5203,3 +5203,65 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
   `the_app_searches_motors_with_a_gearbox_series_and_names_both` checks the NRK070 rows name the kept gearbox ratings.
 - Docs: the fault plan and catalogue (not in the book) link to GitHub, the German guide's validation link goes up a
   folder: the three links lychee failed the Pages run on.
+
+## Honesty round, H1: shipped configs, machine files, README (2026-12-13)
+
+Each figure below from `sim-cli verdicts` (quick profile, one run at a time) on this branch.
+
+- **T-gantry gearbox from one article.** `default.toml`, `conveyor.toml`, the single axis's `default.toml` and the 12
+  machine files that copied their ratings (corexy, dual-gantry, five-axis, five-axis-table, h-bot, pneumatic-axis,
+  portal-c, rack-gantry, screw-portal, single-axis, t-gantry, xyz-portal) judged NRB060 torques against an NRB120
+  bearing. Every rating is now the Siemens NRB120 ratio 5's (configuration manual 01/2023, A5E51318133B AC): M2N 195,
+  M2max 312 N m (`gearbox_nrb.csv`), n1max,G 6500 r/min (section 7.1), FR,max 3800 N and C = 8469 N from FR,eq 1500 N
+  for 30000 h at 100 r/min (Table 7-14), n2B 805 r/min (Table 7-15); `efficiency_torque_nm` and the stiffness knees
+  195. `gearbox-radial-load` judges the pass's peak, so FR,max belongs there, not the 30000 h average (with FR,max the
+  NRB060's 800 N would have passed the radial check; its bearing does not). The NRB060 and NRB080 fail
+  `pulley-bearing-life` on the T-gantry's cycle: about 1440 h and 16300 h with the fatigue limit scaled to their C
+  (`--set ratings.pulley_bearing_load_rating_n=1920 --set ratings.pulley_bearing_fatigue_limit_n=43.6`; 3670 / 83.4);
+  the NRB120 passes, with `--bands` too. Left: the `[gearbox]` model values (stiffness, backlash, inertia) are a smaller
+  gearbox's; the comment says so. With `parts.gearbox = "NRB120-03-5"` the T-gantry still passes, motor peak 0.23
+  instead of 0.15, settling 55 instead of 43 um. The stepper axis (a rigid coupling) lost its gearbox torque ratings;
+  the induction lift's ratings (100/160 N m, 4000 N, 30000 N at ratio 10) were labelled NRB060 and are now called
+  placeholders (an NRB120 ratio 10 would last 4659 h there).
+- **T2N/T2B.** D2, D3 (default, conveyor, `machines/delta-d3.toml`, whose comment named the NRB080), parallel SCARA,
+  `machines/planar-delta.toml`: rated 259 N m (WITTENSTEIN SP+ 100 MF, i = 20, T2N), maximum 347 (T2B); the hexapod
+  on cranks (i = 50) 277 and 347. Gearbox life falls by (259/347)^(10/3) = 0.377 (D3 motor 1 now 6389103 h).
+  Other machines: no other pair has rated >= max. `catalog/siemens/gearbox_sp.csv` keeps Siemens' printing (347/278),
+  so naming SP100-05-20 in `[parts]` brings the mix back: catalogue data, not changed here.
+- **Bounds that bracket their value.** `the_bounds_of_every_config_bracket_their_values` (sim-machines, catalog) now
+  reads every `[bounds]` entry raw (also those `analysis::bounds` drops for an effect that is off) of the registered
+  defaults, every crate config file with a format_version and every machine file. Before the fix it named the 12
+  entries of induction-lift, stepper-axis and scissor-lift (seen to fail, 2026-12-13). New bounds: the single axis's
+  relative widths around each file's own value; the stepper's coupling efficiency 0.98 to 1; the scissor lift's base
+  450 to 900 kg (300 kg of it are platform, payload and arms). The induction lift's `friction_breakaway_nm` 0.03 was
+  below its own Coulomb level (0.05): 0.075, bounds 0.05 to 0.1, as the comment's 1.5 times.
+- **Within their own bounds** (one bound at a time, `--set` each low and high):
+  - toggle press, settling-angle 0.309 mrad at `gearbox.backlash_rad` 5.8e-4: a precision gearbox's 1 arcmin is a
+    maximum; bound 0 to 2.9e-4 (also `toggle-press-cam.toml`).
+  - Geneva drive, index-settling 0.188 s at `table.damping_ratio` 0.01 (0.130 at stiffness 1e5): a stiffer table shaft,
+    8e5 N m/rad (about 57 mm instead of 40 mm), bounds 4e5 to 1.6e6; at 4e5 and damping 0.01, 0.065 s (both configs).
+  - screw axis, screw-life 12024 h at `screw.preload_n` 900: a nut of light preload, 390 N (3 % of C), bounds +-30 %
+    270 to 510 (60110 h at 510), nut stiffness 3.5e8 (cube root of the preload).
+  - delta-linear, belt-tooth-load 1.156 at `ratings.belt_service_factor` 1.4: the tooth table is Festo's 350 N feed
+    force at factor 1, so the bound is gone. pulley-bearing-life 5068 h at C = 3000 N and 10403 h at pretension 400 N:
+    shipped as a failure within the bounds, said in the config (the bearing is inside Festo's EGC-80).
+  - arm on track, settling-angle 3.82 / 3.08 / 3.05 mrad at gearbox stiffness 5e4, efficiency 0.85, backlash 2.9e-4:
+    the backlash bound is gone (a strain wave gear has none; 1 arcmin is its hysteresis). Not fixed: with
+    `effects.gearbox_stiffness_curve` (the catalogue K1/K2/K3 already in the config) the arm settles to 1.86 mrad, 2.05
+    at stiffness 5e4, 2.02 at efficiency 0.85; the switch is in the joint kit's `common.toml`, shared by every arm.
+  - delta-H4 self-collision: a cliff at `geometry.plate_radius_m` 0.0700: up to it 27.25 mm, from 0.0705 -13.5 mm (the
+    payload box against a forearm rod of leg 3, pick pose turned 90 degrees). Most likely that pair overlaps at the start
+    pose and is skipped as joined below the cliff, so the check may not see it at the shipped value: needs the crate.
+    Not changed; settling 0.510 mm not traced to its bound (the sweep was stopped).
+- **Mover track.** `ratings.mover_guide_max_load_n` bounds 500 to 800 N (were 300 to 800, below the 300.3 N the rollers
+  carry): the rollers carry the magnet's attraction, up to 450 N in its bounds, at all times.
+- **README and overviews.** MuJoCo: asserted to 1e-9, 2e-14 the largest seen. Lagrangian references for the D3, D2 and
+  linear delta only (none for D4, H4). ISW: 4.6 % on the fit recording, 2.1 and 6.1 % on the checks, worst sample 72 %,
+  13.1 % on the sine without its end (no test asserts it); `the_ball_screw_report_gives_the_documented_figures` pins the
+  N m figures. The German overview had older figures (5.3, 13.3 %, 584 kg). Sample output from a run on this branch.
+- **Tests and golden files not run here** (the PC was in use): `the_bounds_of_every_config_bracket_their_values` (seen
+  to fail before the bound fixes, pass after, before the run ban), the single axis's verdict test (limits 312, 195,
+  6500, 3800), every test of the crates whose configs changed (t-gantry, single-axis, delta-d2, -d3, -linear, -h4,
+  parallel-scara, hexapod-rotary, crank-cam, joint-kit, mover-track) and sim-machines' machine-file tests.
+  `catalog_golden.txt` (`UPDATE_GOLDEN=1`) and `catalog_snapshot.txt` (`UPDATE_CATALOG_SNAPSHOT=1`) diff parts against
+  the T-gantry and single-axis configs and likely change.

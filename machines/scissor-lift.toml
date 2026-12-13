@@ -477,7 +477,9 @@ lift.stop_damping_n_s_m = [5.0e3, 5.0e4]
 base.damping_ratio_x = [0.01, 0.05]
 base.damping_ratio_y = [0.01, 0.05]
 base.damping_ratio_z = [0.01, 0.05]
-base.mass_kg = [90.0, 240.0]
+# 300 kg of it are the platform, payload and arms; the frame and the floor that sway with them, the other 300 kg, are a
+# guess between half and twice that (90 to 240 kg before 13 December 2026, below the moving parts alone).
+base.mass_kg = [450.0, 900.0]
 base.stiffness_x_n_m = [9.6e5, 6.0e6]
 base.stiffness_y_n_m = [9.6e5, 6.0e6]
 base.stiffness_z_n_m = [6.0e6, 3.75e7]
