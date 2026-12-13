@@ -176,7 +176,8 @@ pub struct TGantry {
     /// Holding brake of one motor shaft.
     brake: HoldingBrake,
     brake_engaged: bool,
-    payload_attached: bool,
+    /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
+    payload_share: f64,
     axes: [AxisInfo; 2],
     motors: [MotorInfo; 2],
 }
@@ -430,7 +431,7 @@ impl TGantry {
             frame,
             flex,
             beam,
-            payload_attached: true,
+            payload_share: 1.0,
             axes: [
                 axis("x", "axis-x", cfg.positive("geometry.stroke_x_m")?)?,
                 axis("z", "axis-z", cfg.positive("geometry.stroke_z_m")?)?,
@@ -456,7 +457,7 @@ impl TGantry {
     }
 
     fn payload(&self) -> f64 {
-        if self.payload_attached { self.m_payload } else { 0.0 }
+        self.payload_share * self.m_payload
     }
     /// Everything that moves in Z: the vertical axis and what it carries.
     fn m_z(&self) -> f64 {
@@ -2051,7 +2052,10 @@ impl Machine for TGantry {
     }
 
     fn set_payload_attached(&mut self, attached: bool) {
-        self.payload_attached = attached;
+        self.payload_share = if attached { 1.0 } else { 0.0 };
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
     }
     fn set_dwelling(&mut self, dwelling: bool) {
         self.dwelling = dwelling;

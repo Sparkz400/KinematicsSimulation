@@ -5337,7 +5337,7 @@ below is written and needs its first run (and the see-it-fail check where it say
   3500 r/min (planar delta: 447 r/min mean, passes). **Siemens publishes n1av,G** ("largest average input speed",
   Equipment Manual A5E54515894B AA, Table 5-1 p. 65, values p. 81), not in `gearbox_nrb/nrk/nlc.csv`: the NRB configs are
   not judged on it until it is extracted (H2's not-judged list).
-- **Base step** (finding 4), cause found, not fixed. The scissor lift's gearbox peak (35.94 / 36.96 / 37.17 N m at 62.5 /
+- **Base step** (finding 4), fixed: see below. The scissor lift's gearbox peak (35.94 / 36.96 / 37.17 N m at 62.5 /
   31.25 / 15.6 µs) is the payload pick at 33.4039 s: the gearbox output torque jumps from 31.2 to 37.1 N m within one
   15.6 µs step and falls back to 33 N m within 0.2 ms. The analysis takes the peak once per base step, so it catches the
   spike where the first sample after the jump falls (35.8 to 37.1 N m over the four phases of the fine trace). With the
@@ -5345,6 +5345,17 @@ below is written and needs its first run (and the see-it-fail check where it say
   backlash off (35.96 / 36.96) change nothing. The instant payload (its weight a step) is the model's: a real gripper
   takes the load over tens of ms (whether `effects.gripper_time` applies to the scissor lift was not checked). Left for a decision: model the pick's time, or take the peak
   inside the substeps. The stepper axis's spread was not looked at.
+- **Payload take-over over the gripper's time** (finding 4's fix, the owner's choice). With `effects.gripper_time` the
+  payload's mass was still a step, only at the end of the close time (with a 0.5 s table 36.44 / 36.78 N m at 62.5 / 31.25 µs). Now the
+  controller gives the share of the payload carried (`Controller::payload_share`: linear over the close time from 0 to
+  1, over the open time back to 0, per base step) and every machine whose payload is a mass carries that share
+  (`Machine::set_payload_share`, `Mechanism::set_payload_share`; plant and feedforward model, the energy booked every
+  step); the crane's sling and the joint arm's swing stay a step when the gripper is done (the trait's default). No
+  default time without `[gripper]` (no source for one: a step as before). The scissor lift ships with it on, 0.3 s each
+  way (`[estimate]`, a hoist setting down at its fine speed, bounds 0.1 to 1 s): its gearbox peak 33.28 / 33.29 / 33.29
+  N m at 62.5 / 31.25 / 15.625 µs (was 35.94 / 36.96 / 36.97), 33.28 with 8 substeps, the same at both bounds; motor-thermal 7.366 to
+  7.338 K, drive-current 0.7231 to 0.7176 A. Test: `the_scissor_lift_takes_its_load_over_linearly_over_the_gripper_time`
+  (seen failing with the step: 5602.79 N against 4602.20 N).
 - Tests written and not yet run: `the_mean_input_speed_is_judged_against_the_gearbox_s_thermal_speed`
   (machine-single-axis), `a_catalogue_gearbox_brings_its_thermal_input_speed` (sim-machines catalog), the LuGre test with
   the switch (rewritten after its first run), the stop tests after the advisor's changes (unchanged logic).

@@ -37,7 +37,8 @@ pub struct SliderCrank {
     /// The slider and the rod's slider end, the die on it (payload) apart.
     pub m_slider: f64,
     pub payload: f64,
-    pub attached: bool,
+    /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
+    pub payload_share: f64,
     /// The rod's crank end, at the crank pin.
     pub m_pin: f64,
     pub g: f64,
@@ -80,7 +81,7 @@ impl SliderCrank {
             j_crank: cfg.positive("crank.inertia_kgm2")?,
             m_slider: cfg.positive("slider.mass_kg")? + (1.0 - share) * rod,
             payload: payload(cfg)?,
-            attached: true,
+            payload_share: 1.0,
             m_pin: share * rod,
             g: gravity(cfg)?,
             beta: incline.to_radians(),
@@ -130,7 +131,7 @@ impl SliderCrank {
     }
 
     fn m_x(&self) -> f64 {
-        self.m_slider + if self.attached { self.payload } else { 0.0 }
+        self.m_slider + self.payload_share * self.payload
     }
 
     /// J(theta): what the crank feels of crank, pin and slider.
@@ -200,7 +201,10 @@ impl Mechanism for SliderCrank {
         self.g * (self.m_x() * self.slider(q[0])[0] * self.beta.sin() + self.m_pin * self.r * (q[0] + self.beta).sin())
     }
     fn set_payload_attached(&mut self, attached: bool) {
-        self.attached = attached;
+        self.payload_share = if attached { 1.0 } else { 0.0 };
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
     }
     /// The speed term of J(theta) needs the feedforward's speed terms.
     fn tool_is_joints(&self) -> bool {
@@ -304,7 +308,7 @@ impl Mechanism for SliderCrank {
         );
         out.parts.push(Part::new("rod", Shape::Segment { to: at(x, 0.0), width: 0.03 }, pin, [0.75, 0.75, 0.78]));
         out.parts.push(Part::new("slider", Shape::Box { size: [0.12, 0.1, 0.12] }, at(x, 0.0), [0.2, 0.22, 0.26]));
-        if self.attached && self.payload > 0.0 {
+        if self.payload_share > 0.0 && self.payload > 0.0 {
             out.parts.push(Part::new(
                 "payload",
                 Shape::Box { size: [0.06, 0.08, 0.1] },

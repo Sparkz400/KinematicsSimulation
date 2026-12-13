@@ -615,7 +615,8 @@ pub struct H4 {
     j_payload: f64,
     /// effects.amplifier_compliance.
     amplifier: Option<Amplifier>,
-    payload_attached: bool,
+    /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
+    payload_share: f64,
     brake_engaged: bool,
     /// An obstacle's push on the tool (`Machine::set_tool_force`), held until changed.
     push: V4,
@@ -789,7 +790,7 @@ impl H4 {
             j_tool: cfg.positive("tool.inertia_kgm2")?,
             j_payload: if cfg.bool("effects.payload")? { cfg.non_negative("tool.payload_inertia_kgm2")? } else { 0.0 },
             amplifier: cfg.bool("effects.amplifier_compliance")?.then_some(amplifier),
-            payload_attached: true,
+            payload_share: 1.0,
             brake_engaged: false,
             push: [0.0; 4],
             joints: [joint.clone(), joint.clone(), joint.clone(), joint],
@@ -840,7 +841,7 @@ impl H4 {
 
     /// The mass at the tool's point: carriage and, while held, the payload.
     pub fn carried(&self) -> f64 {
-        self.m_carriage + if self.payload_attached { self.m_payload } else { 0.0 }
+        self.m_carriage + self.payload_share * self.m_payload
     }
 
     /// Each plate part with its forearms' share.
@@ -850,7 +851,7 @@ impl H4 {
 
     /// What the tool's turn moves: tool and, while held, the payload.
     pub fn tool_inertia(&self) -> f64 {
-        self.j_tool + if self.payload_attached { self.j_payload } else { 0.0 }
+        self.j_tool + self.payload_share * self.j_payload
     }
 
     /// The arm's inertia about its joint and its m_LG (the gravity torque is g m_LG cos theta), rotor not included.
@@ -1572,7 +1573,7 @@ impl H4 {
     /// The carriage at the tool's point and the payload under it, as `scene` draws them.
     fn on_carriage(&self, p: V3) -> Vec<Part> {
         let mut parts = vec![Part::new("carriage", Shape::Box { size: [0.08, 0.08, 0.05] }, p, [0.55, 0.55, 0.6])];
-        if self.payload_attached && self.m_payload > 0.0 {
+        if self.payload_share > 0.0 && self.m_payload > 0.0 {
             parts.push(Part::new(
                 "payload",
                 Shape::Box { size: [0.12, 0.12, 0.08] },
@@ -2039,7 +2040,10 @@ impl Machine for H4 {
     }
 
     fn set_payload_attached(&mut self, attached: bool) {
-        self.payload_attached = attached;
+        self.payload_share = if attached { 1.0 } else { 0.0 };
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
     }
     fn set_brake_engaged(&mut self, engaged: bool) {
         self.brake_engaged = engaged;

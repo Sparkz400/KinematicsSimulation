@@ -114,7 +114,8 @@ pub struct SingleAxis {
     push: f64,
     brake: HoldingBrake,
     brake_engaged: bool,
-    payload_attached: bool,
+    /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
+    payload_share: f64,
     /// With effects.thermal_feedback: the law, and the guide's viscous coefficient at the reference temperature.
     thermal: Option<(ThermalFeedback, f64)>,
     /// With effects.belt_tooth_jump (elastic model only): the law, and the energy the last step's jump took, J/s.
@@ -159,7 +160,7 @@ impl SingleAxis {
             ),
             part("clamp", Shape::Box { size: [0.06, 0.035, 0.03] }, [cx, -0.05, self.r + 0.017], [0.85, 0.3, 0.2]),
         ];
-        if self.payload_attached && self.m_payload > 0.0 {
+        if self.payload_share > 0.0 && self.m_payload > 0.0 {
             parts.push(part("payload", Shape::Box { size: [0.1, 0.1, 0.1] }, [cx, -0.03, 0.125], [0.2, 0.7, 0.3]));
         }
         parts
@@ -198,7 +199,7 @@ impl SingleAxis {
             push: 0.0,
             brake: HoldingBrake::from_config(cfg, j_rotor)?,
             brake_engaged: false,
-            payload_attached: true,
+            payload_share: 1.0,
             thermal: match ThermalFeedback::from_config(cfg)? {
                 Some(law) => Some((law, cfg.non_negative("friction_x.viscous_n_s_m")?)),
                 None => None,
@@ -243,7 +244,7 @@ impl SingleAxis {
     }
 
     fn m(&self) -> f64 {
-        self.m_carriage + if self.payload_attached { self.m_payload } else { 0.0 }
+        self.m_carriage + self.payload_share * self.m_payload
     }
     /// Inertia at the pulley: pulley plus rotor seen through the gearbox.
     fn j(&self) -> f64 {
@@ -690,7 +691,10 @@ impl Machine for SingleAxis {
     }
 
     fn set_payload_attached(&mut self, attached: bool) {
-        self.payload_attached = attached;
+        self.payload_share = if attached { 1.0 } else { 0.0 };
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
     }
     fn set_dwelling(&mut self, dwelling: bool) {
         self.dwelling = dwelling;

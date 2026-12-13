@@ -25,7 +25,8 @@ use std::f64::consts::TAU;
 pub struct FlyingSaw {
     pub mass: f64,
     pub payload: f64,
-    pub attached: bool,
+    /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
+    pub payload_share: f64,
     pub home: f64,
     /// The carriage's travel from home to the start of the window, v^2 / (2 a).
     pub sync_distance: f64,
@@ -85,7 +86,7 @@ pub fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
     let saw = FlyingSaw {
         mass: carriage,
         payload: payload(cfg)?,
-        attached: true,
+        payload_share: 1.0,
         home,
         sync_distance: speed * speed / (2.0 * acc),
         window,
@@ -107,7 +108,7 @@ pub fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
 
 impl FlyingSaw {
     fn moving(&self) -> f64 {
-        self.mass + if self.attached { self.payload } else { 0.0 }
+        self.mass + self.payload_share * self.payload
     }
     /// The cut's force on the carriage at its travel and speed, N, along the material.
     pub fn cut_force(&self, x: f64, speed: f64) -> f64 {
@@ -139,7 +140,10 @@ impl Mechanism for FlyingSaw {
         0.0
     }
     fn set_payload_attached(&mut self, attached: bool) {
-        self.attached = attached;
+        self.payload_share = if attached { 1.0 } else { 0.0 };
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
     }
     fn has_process(&self) -> bool {
         self.cut.is_some()
@@ -217,7 +221,7 @@ impl Mechanism for FlyingSaw {
             [q[0], 0.0, 0.35],
             [0.2, 0.22, 0.26],
         ));
-        if self.attached && self.payload > 0.0 {
+        if self.payload_share > 0.0 && self.payload > 0.0 {
             out.parts.push(Part::new(
                 "payload",
                 Shape::Cylinder { radius: 0.12, length: 0.01 },

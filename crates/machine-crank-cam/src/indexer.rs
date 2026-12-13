@@ -111,7 +111,8 @@ pub struct Indexer {
     pub j_wheel_table: f64,
     pub payload: f64,
     pub station_radius: f64,
-    pub attached: bool,
+    /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
+    pub payload_share: f64,
     pub play: f64,
     /// The table's mode on its shaft against the locked wheel: w_n (rad/s) and zeta.
     pub mode: (f64, f64),
@@ -187,7 +188,7 @@ impl Indexer {
             j_wheel_table,
             payload,
             station_radius,
-            attached: true,
+            payload_share: 1.0,
             play: cfg.non_negative("indexer.locking_play_rad")?,
             mode: (w_n, zeta),
             j_wheel,
@@ -206,7 +207,7 @@ impl Indexer {
     /// The table's inertia with the parts as they are.
     pub fn j_table(&self) -> f64 {
         let r = self.station_radius;
-        self.j_wheel_table + if self.attached { self.payload * r * r } else { 0.0 }
+        self.j_wheel_table + self.payload_share * self.payload * r * r
     }
 
     /// The table side's inertia (table and parts, the wheel apart), kg m^2.
@@ -392,7 +393,7 @@ impl Mechanism for Indexer {
         let mut f = sim_core::FrameMomentum::default();
         add_spin(&mut f, [0.0, 1.0, 0.0], self.j_wheel, wheel);
         add_spin(&mut f, [0.0, 1.0, 0.0], self.j_wheel_table - self.j_wheel, table);
-        let (parts, r) = (if self.attached { self.payload } else { 0.0 }, self.station_radius);
+        let (parts, r) = (self.payload_share * self.payload, self.station_radius);
         for i in 0..self.stations {
             // The scene's angle from +x towards +z: the table turns it back by phi.
             let a = self.step() * i as f64 - phi - x;
@@ -437,7 +438,10 @@ impl Mechanism for Indexer {
         0.0
     }
     fn set_payload_attached(&mut self, attached: bool) {
-        self.attached = attached;
+        self.payload_share = if attached { 1.0 } else { 0.0 };
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
     }
     /// The speed term of J(theta) needs the feedforward's speed terms.
     fn tool_is_joints(&self) -> bool {
@@ -535,7 +539,7 @@ impl Mechanism for Indexer {
             let at = |y: f64| [0.85 * r * a.cos(), y, 0.85 * r * a.sin()];
             let fixture = Part::new("station", Shape::Box { size: [0.05, 0.01, 0.05] }, at(-0.02), [0.6, 0.62, 0.66]);
             out.parts.push(fixture.turned(a));
-            if self.attached && self.payload > 0.0 {
+            if self.payload_share > 0.0 && self.payload > 0.0 {
                 let part = Part::new("payload", Shape::Box { size: [0.04, 0.03, 0.04] }, at(-0.04), [0.2, 0.7, 0.3]);
                 out.parts.push(part.turned(a));
             }

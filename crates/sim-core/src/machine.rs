@@ -340,6 +340,10 @@ pub trait Machine: Send {
     /// Kinetic plus potential energy, for the conservation check.
     fn energy(&self, state: &[f64]) -> f64;
     fn set_payload_attached(&mut self, attached: bool);
+    /// The share of the payload's mass the machine carries, 0 to 1, while a gripper takes it over or gives it back
+    /// (effects.gripper_time), told after every `set_payload_attached`. A machine whose payload is a mass carries that
+    /// share of it; one that ignores it (the default) takes the payload as a step, when the gripper is done.
+    fn set_payload_share(&mut self, _share: f64) {}
     /// The rigid bodies whose inertial parameters a trace can be fitted for (`identify::fit_joints`), by name: the links
     /// of a URDF chain. None by default.
     fn links(&self) -> Vec<String> {

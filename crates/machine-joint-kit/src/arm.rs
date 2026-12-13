@@ -68,6 +68,9 @@ pub struct Arm {
     /// `effects.payload_swing`: the swing's spring and damper per axis.
     swing: Option<(f64, f64)>,
     attached: bool,
+    /// The share of the payload carried while a gripper takes it over or gives it back (`Machine::set_payload_share`);
+    /// the swing comes and goes with `attached`, as a step.
+    payload_share: f64,
     /// The URDF's joints from the motors' (`arm.joint_coupling`), rows by URDF joint; `None` one to one.
     coupling: Option<Vec<Vec<f64>>>,
     /// Per motor joint: motor radians per joint unit.
@@ -984,6 +987,7 @@ pub fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
         swing,
         g: gravity(cfg)?,
         attached: true,
+        payload_share: 1.0,
         coupling,
         ratios: joints.iter().map(|(j, ..)| j.ratio()).collect(),
         spinning: joints
@@ -1136,9 +1140,15 @@ impl Arm {
         self.chain.tip(&self.full(q))
     }
 
-    /// The payload fixed to the last body; on the swing it is the swing's body instead.
+    /// The payload fixed to the last body, the share of it carried; on the swing it is the swing's body instead.
     fn extra(&self) -> Option<Inertial> {
-        (self.attached && self.payload.mass > 0.0 && self.swing.is_none()).then_some(self.payload)
+        let Inertial { mass, com, inertia } = self.payload;
+        let share = self.payload_share;
+        (share > 0.0 && mass > 0.0 && self.swing.is_none()).then(|| Inertial {
+            mass: share * mass,
+            com,
+            inertia: inertia.map(|row| row.map(|v| share * v)),
+        })
     }
 
     /// The moving chain's joints at all of the mechanism's joints (the motors', the rocking's, then the swing's).
@@ -1800,6 +1810,10 @@ impl Mechanism for Arm {
     }
     fn set_payload_attached(&mut self, attached: bool) {
         self.attached = attached;
+        self.payload_share = if attached { 1.0 } else { 0.0 };
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
     }
     fn links(&self) -> Vec<String> {
         self.chain.bodies.iter().map(|b| b.name.clone()).collect()
