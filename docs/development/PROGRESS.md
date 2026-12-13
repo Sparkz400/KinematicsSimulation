@@ -5203,3 +5203,31 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
   `the_app_searches_motors_with_a_gearbox_series_and_names_both` checks the NRK070 rows name the kept gearbox ratings.
 - Docs: the fault plan and catalogue (not in the book) link to GitHub, the German guide's validation link goes up a
   folder: the three links lychee failed the Pages run on.
+
+## Honesty round, H5: browser page, quick start, vendor cross-check (2026-12-13)
+
+- Browser dropdown: the shipped machine files are listed by their own `[machine]` name under "Machine files"; a file
+  that takes a registered machine's name (`single-axis.toml`, `t-gantry.toml`) says "file form of the built-in machine"
+  (`web-file-form`, en and de). Not detected: `planar-delta.toml`, which is the planar delta's file form too but names
+  itself in plain text; and the plain-text names ("CoreXY (machine file)") stay English in German, as the files write
+  them. Rule 5 keeps machine names out of sim-wasm, so neither is patched there.
+- Progress: `sim_components::analysis::on_step` (a hook called from `Sim::step`); the module imports `env.progress` and
+  calls it every 0.5 s of machine time in a request; the page shows the seconds simulated for the sizing check, the
+  scopes, the sweep and the fit. No share: the warm start does not know its total. T-gantry in Chrome: 11.8 s, the page's
+  50 ms timer fired 240 of 240 times.
+- Load table: "Fed back into the mains [J]" / "Ins Netz zurückgespeist [J]" as in the app (the German label said the
+  opposite, "Energie aus dem Netz"). Null ("–") where the effect is off: housing rise (motor_thermal_nodes), drive
+  overload (drive_overload), braking resistor energy and mean power and DC link peak voltage (dc_link), mains energy
+  (regenerative_supply), tracking error on a cycle and dwell error on a path. Found by running every machine's sizing
+  check in the built module and listing the columns that were exactly 0 (all 40 machines and files).
+- Tests: `machine_files_are_listed_handed_in_and_run`, `sizing_has_the_columns_of_analyze` (rewritten: each effect on
+  gives the native value, off gives null), `the_wasm_build_agrees_with_the_native_numbers` (now also checks the progress
+  the module told), `page_texts_in_both_languages`. Each of the first three fails with its fix taken out (checked).
+- Docs: `docs/quick-start.md` and `docs/de/schnellstart.md` (first in SUMMARY and linked first from the overviews), with
+  real `sim-cli` output; `docs/development/vendor-tool-crosscheck.md` with five cases; Festo Electric Motion Sizing run
+  for the ELGA-TB-KF-80 and EGC-TB-KF-70 cases (no login), a row in `docs/validation.md`. Siemens TIA Selection Tool
+  (drive dimensioning offline only, an installer with a licence) and Bahr (no public tool) left to the owner.
+- Found, not fixed: the machine files run 5 to 20 times slower than their built-in twins in the module (t-gantry 4.2 s,
+  `file:t-gantry.toml` 59 s for the sizing check); a single axis named by `parts.axis` keeps the config's carriage mass
+  and guide friction, which made the EGC case's pulley torque 2.4 times Festo's; `cargo clippy -p sim-wasm --target
+  wasm32-unknown-unknown` fails in `sim-core/src/files.rs` (`drop` of a `File`, no `Drop` on wasm).
