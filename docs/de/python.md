@@ -100,6 +100,29 @@ Ergebnis in `ergebnis["errors"]` auf (ihre Zeilen fehlen in der Tabelle). Prüfe
 verlangte Anpassung ist da. Was jede Anpassung am Start hindert (eine abgelehnte Konfiguration, eine unlesbare Trace-
 oder Frequenzgangdatei), löst weiter `ValueError` aus.
 
+## Fehler
+
+`ks.faults(config)` listet jeden Fehler, den die Maschine annimmt, mit den Spalten `part`, `kind`, `ok` und `reason`
+(warum eine Konfiguration ihn nicht annimmt: ein einzuschaltender Effekt, fehlende Konfigurationswerte oder ein nicht
+modellierter Ausfall). Eingespeist wird einer über die Konfiguration, wie `--fault` auf der Kommandozeile:
+
+```python
+cfg["fault"] = [{"part": "motor.m", "kind": "magnet_loss", "severity": 0.5, "start_s": 0.2, "ramp_s": 0.1}]
+```
+
+`ks.fault_run(cfg, cycle=True, time=2.0)` rechnet ihn, und `Sim.fault_report()` berichtet über einen schrittweisen Lauf:
+je Fehler die Schwere jetzt (`severity`), `begun` und, wo die Antriebsüberwachung (`effects.drive_monitoring = true`)
+nach seinem Beginn auslöste, `detected_by`, `detected_motor` und `detected_after_s`. Der MCP-Server hat dasselbe als
+`list_faults`, `inject_fault`, `clear_faults` und `run_with_faults` ([MCP-Server](../mcp.md), englisch).
+
+Fehler eines Teils und einer Art in der Liste (und die von `[maintenance]`) wirken zusammen, gleich in welcher
+Reihenfolge. `Sim.inject_fault(part, kind, severity)` speist einen ab jetzt in einen schrittweisen Lauf ein; er ersetzt
+den früher so eingespeisten Fehler seines Teils und seiner Art, derselbe Aufruf noch einmal addiert sich also nicht, und
+Schwere 0 hebt ihn auf; die eigenen Fehler der Konfiguration bleiben, wie sie sind (`fault[].injected` in der
+[Konfigurationsreferenz](../config-reference.md#fault-fault_options-and-fault_law), englisch). Das MCP-`inject_fault`
+fügt dagegen der Liste der Sitzung hinzu, wie `--fault`: Seine Fehler wirken zusammen, eine Wiederholung verstärkt also,
+und Schwere 0 hebt nichts auf (`clear_faults` schon).
+
 ## Eigenen Regler prüfen
 
 `ks.Sim(cfg)` ist eine Simulation, die man selbst weiterschaltet, sodass ein in Python geschriebener Regler den Kreis

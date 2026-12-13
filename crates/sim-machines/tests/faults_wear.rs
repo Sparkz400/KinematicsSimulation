@@ -86,11 +86,14 @@ fn faults_of_one_part_and_kind_in_a_config_layer_whatever_their_order() {
         let got = ratio(&[bursts.into()], t, healthy);
         assert!((got - want).abs() < 1e-9, "bursts at {t} s: {got}, by hand {want}");
     }
-    // Two injected (`Sim::inject` marks them so) do not layer: the later replaces the earlier from its start, 1.8 at 0.4 s.
+    // Two injected (`Sim::inject` marks them so) do not layer: the one with the latest start up to t is in force, whatever
+    // the list's order: the 0.4 from 0 s alone at 0.2 s (1.8), the 0.9 from 0.3 s alone at 0.4 s (2.8, as on the slider).
     let injected =
         list.replace("start_s = 0.3", "start_s = 0.3, injected = true").replace("0.4 }", "0.4, injected = true }");
-    let got = ratio(std::slice::from_ref(&injected), 0.4, healthy);
-    assert!((got - 1.8).abs() < 1e-9, "injected at 0.4 s: {got}, by hand 1.8");
+    for (t, want) in [(0.2, 1.8), (0.4, 2.8)] {
+        let got = ratio(std::slice::from_ref(&injected), t, healthy);
+        assert!((got - want).abs() < 1e-9, "injected at {t} s: {got}, by hand {want}");
+    }
     let bad = with(entry, &base, &[injected.replace("injected = true }", "injected = 1 }")]);
     assert!(matches!(Sim::new(entry, &bad), Err(ConfigError::Type(key)) if key == "fault[0].injected"));
 }

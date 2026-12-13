@@ -116,7 +116,8 @@ and where the drives' monitoring (`effects.drive_monitoring = true`) tripped aft
 Faults of one part and kind in the list (and those of `[maintenance]`) act together, whatever their order. `Sim.inject_fault(part,
 kind, severity)` injects one into a stepped run from now on; it replaces the earlier fault injected so of its part and kind, so the
 same call again does not compound and severity 0 clears it, and leaves the config's own faults as they are (`fault[].injected` in
-the [config reference](config-reference.md#fault-fault_options-and-fault_law)). The MCP `inject_fault` adds to the session's list.
+the [config reference](config-reference.md#fault-fault_options-and-fault_law)). The MCP `inject_fault` adds to the session's list instead,
+as `--fault`: its faults layer, so a repeat compounds and severity 0 does not clear (`clear_faults` does).
 
 ## Test your own controller
 

@@ -638,13 +638,20 @@ impl Instance {
         }
         self.latched = on;
         // A new text in `command.fault` (`PART:KIND[:SEVERITY[:START_S]]`, as `sim-cli --fault`) injects that fault, from now on
-        // or from START_S of the importer's clock (the simulation's starts at 0 where the experiment starts).
+        // or from START_S of the importer's clock (the simulation's starts at 0 where the experiment starts; a START_S before
+        // that has already come).
         let spec = self.text_value(self.find(&Kind::Fault));
         if !spec.is_empty() && spec != self.fault_applied {
             self.fault_applied = spec.clone();
             let own = match sim_components::inject::Spec::parse(&spec) {
                 Some(s) if s.start_s.is_some() => {
-                    format!("{}:{}:{:?}:{:?}", s.part, s.kind, s.severity, s.start_s.unwrap_or(0.0) - self.start_time)
+                    format!(
+                        "{}:{}:{:?}:{:?}",
+                        s.part,
+                        s.kind,
+                        s.severity,
+                        (s.start_s.unwrap_or(0.0) - self.start_time).max(0.0)
+                    )
                 }
                 _ => spec.clone(),
             };

@@ -233,7 +233,7 @@ Neben ihrer eigenen Schleife misst die Kopplung, wie regelmäßig die Clients si
 
 - Eine Anforderung zählt einmal, wie viele Variablen sie auch liest oder schreibt. Eine SPS, die zwei Variablen mit zwei `UA_Read`-Bausteinen im selben Takt liest, sendet zwei Anforderungen und zeigt Abstände eines halben Takts: Beim Messen mit einer Anforderung je Takt lesen (`OPC_UA_ReadList` oder ein Baustein). Das Beispiel `sim_cycle.st` hat dafür einen Schalter.
 - Nur das Lesen von Variablenwerten zählt; Durchsuchen (die übrigen Attribute) und Abonnements nicht. Ein Abonnement trägt den Takt des Clients nicht: Der Server tastet ab und veröffentlicht in seinem eigenen Veröffentlichungsintervall, und die Publish-Anfragen des Clients holen nur ab, was ansteht; ihr Zeitverhalten zeigte das Intervall des Servers und das Netz, nicht die SPS-Task. Ein Lesen wird gezählt, nachdem es beantwortet ist, also erscheint ein Lesen dieser Variablen nicht in seiner eigenen Antwort.
-- Alle Clients zählen zusammen: Beim Messen nur die SPS verbinden (UaExpert schließen).
+- Jede Sitzung eines Clients wird für sich gemessen; die Werte sind die der offenen Sitzung mit den meisten Lese- (und mit den meisten Schreib-)Anforderungen. Eine Sitzung, die geschlossen ist oder 10 ihrer eigenen Takte lang (mindestens 1 s, etwa wenn die SPS abstürzte oder das Netz verlor) keine Anforderung stellt, zählt nicht mehr, und die nächst-aktivste wird gezeigt.
 - `command.reset_pacing` beginnt diese Werte zusammen mit denen der Schleife neu, im Schreibzugriff selbst.
 - Die Kopplung gibt sie beim Beenden aus (siehe [Kopplung starten](#kopplung-starten)).
 
