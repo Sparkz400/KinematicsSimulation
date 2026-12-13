@@ -14,11 +14,12 @@ function Step($name, [scriptblock]$cmd) {
 
 Step "on top of origin/main" {
     git fetch origin main --quiet
+    if ($LASTEXITCODE -ne 0) { throw "git fetch origin main failed: origin/main may be stale, so this check would prove nothing (offline?)" }
     git merge-base --is-ancestor origin/main HEAD
     if ($LASTEXITCODE -ne 0) { Write-Host "origin/main has commits this branch lacks: merge or rebase it first, then run again" }
 }
 Step "fmt"      { cargo fmt --all --check }
-Step "clippy"   { cargo clippy --workspace --release --all-targets --exclude sim-py -- -D warnings }
+Step "clippy"   { cargo clippy --workspace --release --all-targets --locked --exclude sim-py -- -D warnings }
 Step "licences" { python tools/third_party_licenses.py; if ($LASTEXITCODE -eq 0) { git diff --exit-code THIRD-PARTY-LICENSES.md } }
 Step "deny"     { cargo deny check }
 Step "wasm"     { cargo check -p sim-wasm --profile wasm --locked --target wasm32-unknown-unknown }

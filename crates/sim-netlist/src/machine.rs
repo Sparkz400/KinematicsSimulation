@@ -581,46 +581,6 @@ fn cross(u: [f64; 3], v: [f64; 3]) -> [f64; 3] {
     [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
 }
 
-/// The eigenvalues and eigenvectors (columns) of a symmetric matrix, by cyclic Jacobi rotations.
-fn symmetric_eigen(mut a: Vec<Vec<f64>>) -> (Vec<f64>, Vec<Vec<f64>>) {
-    let d = a.len();
-    let mut v: Vec<Vec<f64>> = (0..d).map(|i| (0..d).map(|j| if i == j { 1.0 } else { 0.0 }).collect()).collect();
-    let scale: f64 = a.iter().flatten().map(|x| x * x).sum();
-    for _ in 0..100 {
-        let off: f64 = (0..d)
-            .flat_map(|i| (0..d).filter(move |&j| j != i).map(move |j| (i, j)))
-            .map(|(i, j)| a[i][j] * a[i][j])
-            .sum();
-        if off <= 1e-30 * scale {
-            break;
-        }
-        for p in 0..d {
-            for q in p + 1..d {
-                if a[p][q] == 0.0 {
-                    continue;
-                }
-                let theta = (a[q][q] - a[p][p]) / (2.0 * a[p][q]);
-                let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
-                let c = 1.0 / (t * t + 1.0).sqrt();
-                let s = t * c;
-                for k in 0..d {
-                    let (kp, kq) = (a[k][p], a[k][q]);
-                    (a[k][p], a[k][q]) = (c * kp - s * kq, s * kp + c * kq);
-                }
-                for k in 0..d {
-                    let (pk, qk) = (a[p][k], a[q][k]);
-                    (a[p][k], a[q][k]) = (c * pk - s * qk, s * pk + c * qk);
-                }
-                for row in v.iter_mut() {
-                    let (kp, kq) = (row[p], row[q]);
-                    (row[p], row[q]) = (c * kp - s * kq, s * kp + c * kq);
-                }
-            }
-        }
-    }
-    ((0..d).map(|i| a[i][i]).collect(), v)
-}
-
 /// The lowest mode of K x = w^2 M x (M symmetric positive definite, K symmetric) whose w^2 is above zero: (w^2, x).
 fn lowest_mode(m: &[Vec<f64>], k: &[Vec<f64>]) -> Option<(f64, Vec<f64>)> {
     every_mode(m, k).into_iter().next()
@@ -654,7 +614,7 @@ fn every_mode(m: &[Vec<f64>], k: &[Vec<f64>]) -> Vec<(f64, Vec<f64>)> {
     // Column c of L^-1 X^T is L^-1 times row c of X (x[r][c] over r), not its column c.
     let a: Vec<Vec<f64>> = (0..d).map(|c| lower(&(0..d).map(|r| x[r][c]).collect::<Vec<_>>())).collect();
     let a: Vec<Vec<f64>> = (0..d).map(|i| (0..d).map(|j| 0.5 * (a[i][j] + a[j][i])).collect()).collect();
-    let (values, vectors) = symmetric_eigen(a);
+    let (values, vectors) = sim_components::chain::eigen(a.concat(), d);
     let largest = values.iter().fold(0.0f64, |m, v| m.max(*v));
     let mut found: Vec<(usize, f64)> =
         values.iter().copied().enumerate().filter(|(_, v)| *v > 1e-9 * largest).collect();
@@ -665,7 +625,7 @@ fn every_mode(m: &[Vec<f64>], k: &[Vec<f64>]) -> Vec<(f64, Vec<f64>)> {
             // x = L^-T y.
             let mut out = vec![0.0; d];
             for i in (0..d).rev() {
-                out[i] = (vectors[i][index] - (i + 1..d).map(|p| l[p][i] * out[p]).sum::<f64>()) / l[i][i];
+                out[i] = (vectors[i * d + index] - (i + 1..d).map(|p| l[p][i] * out[p]).sum::<f64>()) / l[i][i];
             }
             (w2, out)
         })

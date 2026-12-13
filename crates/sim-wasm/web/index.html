@@ -751,7 +751,7 @@ async function sweep() {
     for (const id of ["plot-gain", "plot-phase"]) $(id).hidden = false;
     plot($("plot-gain"), { x, log: "xy", xlabel: tr("web-frequency"), ylabel: tr("web-gain"), series: [{ colour: COLOURS[0], pts: r.points.map((p) => [p[0], p[1]]) }] });
     plot($("plot-phase"), { x, log: "x", xlabel: tr("web-frequency"), ylabel: tr("web-phase"), series: [{ colour: COLOURS[1], pts: r.points.map((p) => [p[0], p[2]]) }] });
-    $("sweepstatus").textContent = tr("web-done", ((performance.now() - started) / 1000).toFixed(1));
+    $("sweepstatus").textContent = tr("web-done", ((performance.now() - started) / 1000).toFixed(1)) + (r.note ? ` ${r.note}` : "");
   } catch (e) { $("error").textContent = e.message; $("sweepstatus").textContent = ""; }
   $("sweep").disabled = false;
 }

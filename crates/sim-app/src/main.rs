@@ -206,6 +206,7 @@ fn main() {
         settings::system_language(env).as_deref(),
     );
     let mut model = Model::new(MACHINES[0], lang);
+    let settings_file = settings_file.map(|path| settings_file_of(path, &stored, note.as_ref()));
     model.messages.extend(note);
     let args: Vec<String> = std::env::args().collect();
     model.units = Units { rpm: stored.rpm.unwrap_or(false), mm: stored.mm.unwrap_or(false) };
@@ -251,7 +252,7 @@ fn main() {
     );
     add_app(&mut app, model);
     if let Some(file) = settings_file {
-        app.insert_resource(SettingsFile(file));
+        app.insert_resource(file);
     }
     app.world_mut().resource_mut::<State>().panels.light = stored.light.unwrap_or(false);
     app.run();
@@ -259,7 +260,21 @@ fn main() {
 
 /// Where the settings are kept: only the real app has it, so that a test or a hook never writes the user's file.
 #[derive(Resource)]
-struct SettingsFile(std::path::PathBuf);
+struct SettingsFile {
+    path: std::path::PathBuf,
+    /// The file could not be read at the start: it is the user's, so it is not written over.
+    keep: bool,
+    /// The config file the settings name that was not there at the start, until the user picks another machine or file.
+    missing: Option<String>,
+}
+
+/// The settings file at `path` as `main` keeps it, with what `settings::load` read from it: a file that could not be
+/// read, or is of another version (`note`), stays as it is, and a remembered config file that is only missing now (an
+/// offline share) stays remembered.
+fn settings_file_of(path: std::path::PathBuf, stored: &Settings, note: Option<&Message>) -> SettingsFile {
+    let missing = stored.config_file.clone().filter(|f| !std::path::Path::new(f).is_file());
+    SettingsFile { path, keep: note.is_some(), missing }
+}
 
 /// The file or machine the last run ended with, as the settings have it; a file that is gone is said, and the default
 /// machine stays.
@@ -297,14 +312,22 @@ fn settings_of(state: &State) -> Settings {
 /// Writes the settings once they have stood still for a moment (a slider drag changes them every frame), and at the
 /// app's exit. A file that cannot be written is said once, and tried again at the next change.
 fn save_settings(
-    file: Option<Res<SettingsFile>>,
+    file: Option<ResMut<SettingsFile>>,
     mut state: ResMut<State>,
     mut exits: MessageReader<AppExit>,
     mut seen: Local<(Option<Settings>, Option<Settings>, u32)>,
 ) {
     let exiting = exits.read().count() > 0;
-    let Some(file) = file else { return };
-    let now = settings_of(&state);
+    let Some(mut file) = file.filter(|f| !f.keep) else { return };
+    let mut now = settings_of(&state);
+    // With the file missing, `restore` showed the default machine and no file; another machine or file is the user's
+    // choice, and the missing file is forgotten for good.
+    if now.config_file.as_deref() != Some("") || now.machine.as_deref() != Some(MACHINES[0].id) {
+        file.missing = None;
+    }
+    if now.config_file.as_deref() == Some("") {
+        now.config_file = file.missing.clone().or(now.config_file);
+    }
     let (written, last, still) = &mut *seen;
     if last.as_ref() != Some(&now) {
         (*last, *still) = (Some(now.clone()), 0);
@@ -314,7 +337,7 @@ fn save_settings(
         return;
     }
     *written = Some(now.clone());
-    if let Err(message) = settings::save(&file.0, &now) {
+    if let Err(message) = settings::save(&file.path, &now) {
         state.model.messages.push(message);
     }
 }
@@ -563,12 +586,11 @@ fn cad_mesh(config_file: &str, part_id: &str) -> Option<String> {
     FileAssetReader::get_base_path().join("assets").join(&file).is_file().then_some(file)
 }
 
-/// Where the parts of the machine on screen look for their CAD meshes: the config file (`cad_mesh`), the file the
-/// config was opened from or saved to, and the directory the config's `scene.meshes_dir` names. Drawn parts are made
-/// anew when any of them changes.
+/// Where the parts of the machine on screen look for their CAD meshes: the file the config was opened from or saved to
+/// (`cad_mesh` by its name; not the field's, which a typed name changes at every key) and the directory the config's
+/// `scene.meshes_dir` names. Drawn parts are made anew when either changes.
 #[derive(Clone, Default, PartialEq, Debug)]
 struct MeshSource {
-    config_file: String,
     file: String,
     dir: Option<String>,
 }
@@ -576,7 +598,7 @@ struct MeshSource {
 impl MeshSource {
     fn of(model: &Model) -> Self {
         let dir = model.config.get("scene.meshes_dir").ok().and_then(|v| v.as_str()).map(str::to_string);
-        Self { config_file: model.inputs.config_file.clone(), file: model.file.clone(), dir }
+        Self { file: model.file.clone(), dir }
     }
 
     /// The CAD mesh of the part with this id, if one is to be had: `<id>.glb` in `scene.meshes_dir`, which is
@@ -589,7 +611,7 @@ impl MeshSource {
         });
         match own.filter(|path| path.is_file()) {
             Some(path) => Some(CadFile::File(path)),
-            None => cad_mesh(&self.config_file, part_id).map(CadFile::Assets),
+            None => cad_mesh(&self.file, part_id).map(CadFile::Assets),
         }
     }
 }

@@ -122,6 +122,18 @@ def test_run_motion_arguments():
         ks.run(cfg, cycle=True, move_to=[0.1, 0.1])
     with pytest.raises(ValueError):
         ks.run(cfg, path="this is not a path")
+    # A path file's error is said as the CLI says it: the translated message with the word in it, the line where the
+    # error has one (a path file's has none).
+    with pytest.raises(ValueError) as refused:
+        ks.run(cfg, path="line,0.1,0.2\nbogus 1 2\n")
+    assert str(refused.value) == (
+        "path: This word or line of the program is not read (see docs/user-guide.md for what is): bogus 1 2"
+    )
+    with pytest.raises(ValueError) as refused:
+        ks.run(cfg, path="G1 Q5\n", path_file="p.nc")
+    assert str(refused.value) == (
+        "path: line 1: This word or line of the program is not read (see docs/user-guide.md for what is): Q5"
+    )
     data = ks.run(cfg, disable_at=0.1, time=0.2)
     assert len(data["time"]) > 1
     # Refusals are ValueError, as the CLI refuses them.
@@ -241,6 +253,7 @@ def test_sweep_matches_the_cli():
     rows = cli("sweep", FIRST, "--from", "10", "--to", "200", "--count", "6")
     for column in ("frequency_hz", "gain_rad_s_per_nm", "phase_deg"):
         np.testing.assert_allclose(result[column], [float(r[column]) for r in rows], rtol=1e-3, atol=1e-3, err_msg=column)
+    assert len(result["left_out_hz"]) == 0
     with pytest.raises(ValueError):
         ks.sweep(cfg, from_hz=0.0)
 
@@ -645,3 +658,33 @@ def test_a_fault_is_injected_into_a_running_sim_and_a_refused_one_says_why():
     assert len(sim.fault_report()["part"]) == 1
     with pytest.raises(ValueError):
         sim.inject_fault("a:b", "c")
+
+
+def test_identify_with_step_from_on_a_trace_of_a_header_only_is_refused_not_a_panic(tmp_path):
+    header_only = tmp_path / "header-only.csv"
+    signals = ks.signals(ks.Config(FIRST))
+    header_only.write_text(",".join(f"{i}[{u}]" for i, u in zip(signals["id"], signals["unit"])) + "\n")
+    try:
+        ks.identify(trace_file=header_only, config=ks.Config(FIRST), step_from=0.1)
+    except ValueError:
+        pass  # a refusal is right; a PanicException (a BaseException) is not
+
+
+def test_run_takes_a_g_code_path_as_verdicts_do():
+    program = (ROOT / "examples" / "pocket.nc").read_text()
+    cfg = ks.Config(FIRST)
+    ks.verdicts(cfg, path=program, path_file="pocket.nc")
+    data = ks.run(cfg, path=program, path_file="pocket.nc", time=0.1)
+    assert len(data["time"]) > 1
+    assert len(ks.analyze(cfg, path=program, path_file="pocket.nc")["motor"]) > 0
+
+
+def test_a_value_that_never_ends_is_refused_not_a_crash():
+    import itertools
+
+    cfg = ks.Config(FIRST)
+    loop = []
+    loop.append(loop)
+    for endless in (loop, itertools.count()):
+        with pytest.raises(ValueError):
+            cfg["sim.dt_s"] = endless

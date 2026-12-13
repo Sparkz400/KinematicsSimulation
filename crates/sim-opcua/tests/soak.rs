@@ -12,7 +12,7 @@ use opcua::types::{
 };
 use sim_components::Sim;
 use sim_machines::{MACHINES, translations};
-use sim_opcua::{NAMESPACE, serve};
+use sim_opcua::{NAMESPACE, Security, serve_secured};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -35,13 +35,14 @@ async fn the_link_runs_move_cycles_for_a_long_time_without_errors_or_drift() {
     let scratch = |name: &str| PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("opc.tcp://{}/", listener.local_addr().unwrap());
-    let link = serve(
+    let link = serve_secured(
         entry,
         &entry.config(),
         &translations("en", entry),
         listener,
         &scratch("soak-server"),
         Duration::from_millis(10),
+        &Security::default(),
     )
     .await
     .unwrap();

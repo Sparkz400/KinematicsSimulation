@@ -366,6 +366,17 @@ fn frequency_sweep_of_the_rigid_machine_is_a_pure_inertia() {
     }
 }
 
+/// A sweep at 1 uHz would need 8 periods of 1e6 s: refused at once, by all three sweeps, not run for days.
+#[test]
+fn a_sweep_of_endless_length_is_refused_at_once() {
+    let cfg = ideal_rigid();
+    let refused =
+        |e: Result<_, ConfigError>| matches!(e.map(|_: Vec<()>| ()), Err(ConfigError::Part("error-sweep-long", _)));
+    assert!(refused(frequency_sweep(&ENTRY, &cfg, 0, &[1e-6], 0.05).map(|_| vec![])));
+    assert!(refused(closed_loop_response(&ENTRY, &cfg, 0, &[1e-6], 0.05).map(|_| vec![])));
+    assert!(refused(sim_components::analysis::velocity_loop_response(&ENTRY, &cfg, 0, &[1e-6], 0.05).map(|_| vec![])));
+}
+
 /// Frequency sweep: with a stretching belt the load swings against the motor. Where the load
 /// resonates on the belt with the motor held, the motor hardly moves (a dip in the response).
 #[test]
@@ -506,6 +517,23 @@ fn too_much_gain_shows_as_overshoot_in_the_step_response() {
 }
 
 /// Verdicts of the reference cycle against a hand calculation, and what happens when a part is too small.
+/// A load whose DC link account was kept for another room than the config's is not judged by that account, nor passed
+/// as a link that never filled: the judgement fails (no number).
+#[test]
+fn a_load_from_another_dc_link_room_does_not_pass() {
+    let mut cfg = ideal_rigid();
+    cfg.set_text("effects.dc_link = false").unwrap();
+    let load = analyse_cycle(&mut Sim::new(&ENTRY, &cfg).unwrap()).unwrap();
+    let judge = |cfg: &Config| {
+        let all = sim_components::analysis::verdicts(cfg, &load).unwrap();
+        all.into_iter().find(|v| v.check == "dc-link-energy").unwrap()
+    };
+    assert!(judge(&cfg).ok);
+    cfg.set_text("ratings.dc_link_capacitance_uf = 47.0").unwrap();
+    let v = judge(&cfg);
+    assert!(!v.ok && v.value.is_nan(), "{v:?}");
+}
+
 #[test]
 fn verdicts_match_the_hand_calculation_and_fail_where_a_part_is_too_small() {
     use sim_components::analysis::{Verdict, verdicts};

@@ -59,11 +59,11 @@ pd.DataFrame(ks.sizing(cfg, series="1FK2"))             # jeder Katalogmotor auf
 | `cfg[pfad] = wert`, `cfg.set("pfad = wert")` | ein Wert obendrauf. Ein unter `[parts]` genanntes Teil (`cfg["parts.motor"] = "1FK2104-5AK"`) wirkt wie `--motor` und die anderen Teil-Optionen: alle genannten Teile kommen zusammen aus dem Katalog, und jeder andere gesetzte Wert bleibt über ihren, gleich in welcher Reihenfolge beide gesetzt wurden | `--set`, `--motor` und die anderen Teil-Optionen |
 | `signals(cfg)` | `{"id": [...], "unit": [...]}`, die Signale in der Reihenfolge von `run` | der Kopf von `sim-cli run` |
 | `label(cfg, key, lang="en")` | der Text eines Meldungsschlüssels für die Maschine, z. B. `"check-motor-thermal"` (was ein Urteil prüft, mit Einheit); ein Schlüssel ohne Text kommt unverändert zurück | die Texte von `sim-app` und dem Bericht |
-| `run(cfg, cycle=, move_to=, path=, trajectory=, time_optimal=, time=2.0, every=16, disable_at=)` | `{Signal-ID: Array}` über `time` Sekunden, alle `every` Grundschritte abgetastet | `sim-cli run` |
-| `analyze(cfg, path=, trajectory=, time_optimal=, points=False)` | die Last je Motor über einen Durchlauf des Zyklus oder über eine Bahn; `points=True` fügt je Motor die Arbeitspunkte als (n, 2)-Array aus Drehzahl (rad/s) und Moment (N m) hinzu | `sim-cli analyze` |
+| `run(cfg, cycle=, move_to=, path=, path_file=, trajectory=, time_optimal=, time=2.0, every=16, disable_at=)` | `{Signal-ID: Array}` über `time` Sekunden, alle `every` Grundschritte abgetastet | `sim-cli run` |
+| `analyze(cfg, path=, path_file=, trajectory=, time_optimal=, points=False)` | die Last je Motor über einen Durchlauf des Zyklus oder über eine Bahn; `points=True` fügt je Motor die Arbeitspunkte als (n, 2)-Array aus Drehzahl (rad/s) und Moment (N m) hinzu | `sim-cli analyze` |
 | `verdicts(cfg, bands=False, samples=None, seed=1, worst=False, path=None, path_file=None, time_optimal=False)` | die Prüfungen; mit `bands` ihr kleinster und größter Wert über die `[bounds]` und ob der ungünstigste Fall besteht; mit `samples` N Läufe zwischen den Grenzen und der Anteil, der bestand; mit `bands=True, worst=True` die ungünstigste Ecke je Prüfung: `worst`, `limit`, `worst_ok`, `at_high_bound` und `at_low_bound` (Listen von Parametern) und `runs`; mit `path` (der Text einer Bahndatei oder Roboter-CSV, oder mit `path_file` ein Programm nach der Endung dieses Namens) wird statt des Zyklus der Lauf der Bahn beurteilt | `sim-cli verdicts [--bands] [--samples N --seed S] [--worst] [--path DATEI [--time-optimal]]` |
 | `sizing(cfg, supply=None, vendor=None, series="", gearboxes=None, axes=False, motor_id=None, drives="paired", rank_by="cost", duties=None, path=None, path_file=None, time_optimal=False)` | jeder Katalogmotor auf dem Zyklus der Konfiguration, bestandene und billigste zuerst; `supply` eine Netzspannung des Katalogs (ohne Angabe `"400v"`), `vendor` die eines Herstellers oder `"all"` aller, mit den Spalten `vendor` und `supply`; `drives` `"paired"`, `"neighbours"` oder `"all"`, `rank_by` wie `--rank-by` (`"energy"`, `"cost=1,energy=0.5"`, ...), `duties` ein Lastmix als Liste von `(Config, Gewicht)`, die erste die Konfiguration, auf der gesucht wird. Die Spalten der breiten Tabelle: `rank`, `front`, `cycle_s`, `energy_j`, `thermal_utilisation`, `drive_current_utilisation`, `following_error_m`, `settling_error_m`, `inertia_ratio`, `failing` und `estimated` (Listen), `u_<prüfung>` je Prüfung (NaN, wo ein Kandidat sie nicht hat); mit `path` fährt jeder Kandidat statt des Zyklus die Bahn | `sim-cli search [--drives] [--rank-by] [--config --config --weights] [--path DATEI [--time-optimal]]` |
-| `sweep(cfg, motor=0, from_hz=5.0, to_hz=500.0, count=120, amplitude=None)` | der Frequenzgang vom Moment eines Motors zu seiner Drehzahl: `frequency_hz`, `gain_rad_s_per_nm`, `phase_deg` | `sim-cli sweep` |
+| `sweep(cfg, motor=0, from_hz=5.0, to_hz=500.0, count=120, amplitude=None)` | der Frequenzgang vom Moment eines Motors zu seiner Drehzahl: `frequency_hz`, `gain_rad_s_per_nm`, `phase_deg` und `left_out_hz`, die ausgelassenen Frequenzen, wo die Maschine dorthin gedriftet ist, wo ihr Modell keine Antwort hat, oder nie eingeschwungen ist | `sim-cli sweep` |
 | `optimise(cfg, runs=40, nominal=False, worst=False, pareto=False, path=None, path_file=None, time_optimal=False)` | ein kürzerer Zyklus, der jedes Prüfurteil besteht: `cycle_s`, `dwell_error_peak_m` und `dwell_angle_error_peak_rad` als (vorher, nachher), `runs`, `changes` (Spalten `setting`, `before`, `after`), `robust` (was die Bänder kosten, oder None), mit `pareto` die Front als Spalten; mit `path` wird statt der Zykluszeit die Zeit der Bahn verkürzt | `sim-cli optimise [--path DATEI [--time-optimal]]` |
 | `fit(cfg, trace_file=, map_file=, stiffness=False, stiffness_key=, sweep_file=, sweep_motor=0, amplitude=)` | was ein gemessener Trace oder Frequenzgang über die Konfiguration sagt: `quantity`, `of`, `config`, `fitted`, `standard_error` (NaN, wo die Kommandozeile die Zelle leer lässt), `advice`, was zu ändern ist, und `errors` (siehe unten); wo die Spur die Nutzlast aufnimmt oder ablegt, auch die Zeilen `payload_step_s` und `payload_factor_change` (bei einer Gelenk-Anpassung `payload_step_s`), wie die Kommandozeile sie schreibt | `sim-cli fit` |
 | `identify(trace_file=, map_file=, config=, motor=0, from_hz=, to_hz=, step_from=, step_to=, motor_inertia=, sweep_file=)` | der Antriebsstrang eines Motors aus seinem eigenen Trace: `quantity`, `of`, `value`, `standard_error`, `ci95_low`, `ci95_high`, `notes` (was der Trace nicht sagen konnte), `overlay` (gemessene und modellierte Signale mit `time`) und `errors` | `sim-cli identify [--overlay]` |
@@ -99,6 +99,29 @@ fanden, und scheitert dann; diese beiden Funktionen geben zurück, was die ander
 Ergebnis in `ergebnis["errors"]` auf (ihre Zeilen fehlen in der Tabelle). Prüfen Sie die Liste: leer heißt, jede
 verlangte Anpassung ist da. Was jede Anpassung am Start hindert (eine abgelehnte Konfiguration, eine unlesbare Trace-
 oder Frequenzgangdatei), löst weiter `ValueError` aus.
+
+## Fehler
+
+`ks.faults(config)` listet jeden Fehler, den die Maschine annimmt, mit den Spalten `part`, `kind`, `ok` und `reason`
+(warum eine Konfiguration ihn nicht annimmt: ein einzuschaltender Effekt, fehlende Konfigurationswerte oder ein nicht
+modellierter Ausfall). Eingespeist wird einer über die Konfiguration, wie `--fault` auf der Kommandozeile:
+
+```python
+cfg["fault"] = [{"part": "motor.m", "kind": "magnet_loss", "severity": 0.5, "start_s": 0.2, "ramp_s": 0.1}]
+```
+
+`ks.fault_run(cfg, cycle=True, time=2.0)` rechnet ihn, und `Sim.fault_report()` berichtet über einen schrittweisen Lauf:
+je Fehler die Schwere jetzt (`severity`), `begun` und, wo die Antriebsüberwachung (`effects.drive_monitoring = true`)
+nach seinem Beginn auslöste, `detected_by`, `detected_motor` und `detected_after_s`. Der MCP-Server hat dasselbe als
+`list_faults`, `inject_fault`, `clear_faults` und `run_with_faults` ([MCP-Server](../mcp.md), englisch).
+
+Fehler eines Teils und einer Art in der Liste (und die von `[maintenance]`) wirken zusammen, gleich in welcher
+Reihenfolge. `Sim.inject_fault(part, kind, severity)` speist einen ab jetzt in einen schrittweisen Lauf ein; er ersetzt
+den früher so eingespeisten Fehler seines Teils und seiner Art, derselbe Aufruf noch einmal addiert sich also nicht, und
+Schwere 0 hebt ihn auf; die eigenen Fehler der Konfiguration bleiben, wie sie sind (`fault[].injected` in der
+[Konfigurationsreferenz](../config-reference.md#fault-fault_options-and-fault_law), englisch). Das MCP-`inject_fault`
+fügt dagegen der Liste der Sitzung hinzu, wie `--fault`: Seine Fehler wirken zusammen, eine Wiederholung verstärkt also,
+und Schwere 0 hebt nichts auf (`clear_faults` schon).
 
 ## Eigenen Regler prüfen
 

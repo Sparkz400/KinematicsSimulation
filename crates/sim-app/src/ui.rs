@@ -547,9 +547,9 @@ pub fn top_bar(ui: &mut Ui, model: &Model, panels: PanelState, recording: bool, 
                 actions.push(Action::Record(false));
             }
         }
-        if let Some(name) = std::path::Path::new(&model.inputs.config_file).file_name() {
+        if let Some(name) = std::path::Path::new(&model.file).file_name() {
             ui.separator();
-            ui.label(RichText::new(name.to_string_lossy()).color(dim())).on_hover_text(&model.inputs.config_file);
+            ui.label(RichText::new(name.to_string_lossy()).color(dim())).on_hover_text(&model.file);
         }
         ui.separator();
 
@@ -1115,6 +1115,11 @@ fn faults(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
             ui.push_id(i, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(format!("{} / {}", fault.part, fault.kind));
+                    // Else it looks like a configured fault of the same part and kind, but replaces rather than layers.
+                    if fault.rest.get("injected").and_then(|v| v.as_bool()) == Some(true) {
+                        let mark = RichText::new(tr("ui-fault-injected")).small().color(dim());
+                        ui.label(mark).on_hover_text(tr("ui-fault-injected-hint"));
+                    }
                     if ui.small_button(tr("ui-fault-remove")).clicked() {
                         removed = Some(i);
                     }
@@ -2744,6 +2749,9 @@ fn sweep(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Acti
         });
         heading(ui, model, "ui-sweep-found", Analysis::Sweep);
         table(ui, "ui-sweep-found", rows, None);
+        for line in model.sweep_notes() {
+            ui.label(line);
+        }
     }
     ui.separator();
     ui.horizontal_wrapped(|ui| {

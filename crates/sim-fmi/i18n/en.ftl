@@ -41,5 +41,5 @@ fmi-velocity = Speed setpoint in velocity mode, at the motor
 fmi-error-drive-mode = No such drive mode (position, velocity, torque): { $arg }
 fmi-stop-category = Stop category: how command.enable turning false stops the drives, "0" torque off at once, "1" on the quick-stop ramp then off, "2" braking the plan and holding with torque on
 fmi-error-stop-category = Unknown stop category (0, 1 or 2): { $arg }
-fmi-fault = Fault to inject from now on, as PART:KIND or PART:KIND:SEVERITY (the parts and kinds of sim-cli faults); a new text is a new fault
+fmi-fault = Fault to inject from now on, as PART:KIND[:SEVERITY[:START_S]] (the parts and kinds of sim-cli faults); a new text is a new fault. An injected fault replaces the injected fault of the same part and kind that started before it (severity 0 clears it); the config's own faults stay. START_S is the start in s of the importer's clock; one before the experiment's start counts as that start.
 fmi-error-fault = A fault the machine cannot take, nothing changed: { $arg }

@@ -121,6 +121,8 @@ pub struct FmuState {
     start_time: f64,
     set: Vec<Option<Value>>,
     latched: [bool; 3],
+    /// The text of `command.fault` the simulation was last given: a text set after it is a fault still to inject.
+    fault_applied: String,
     snapshot: Option<(Snapshot, Vec<f64>)>,
     /// The faults the simulation runs with (`fault = [...]` as TOML, the config's and those `command.fault` injected, with
     /// their start times), empty where none: the snapshot holds their severities, and the simulation must be built with the
@@ -635,12 +637,26 @@ impl Instance {
             self.note(EVENTS, fmi2OK, &self.tr.tr_arg("fmi-log-command", &format!("{now:?}: {what}")));
         }
         self.latched = on;
-        // A new text in `command.fault` (`PART:KIND[:SEVERITY]`, as `sim-cli --fault`) injects that fault from now on.
+        // A new text in `command.fault` (`PART:KIND[:SEVERITY[:START_S]]`, as `sim-cli --fault`) injects that fault, from now on
+        // or from START_S of the importer's clock (the simulation's starts at 0 where the experiment starts; a START_S before
+        // that has already come).
         let spec = self.text_value(self.find(&Kind::Fault));
         if !spec.is_empty() && spec != self.fault_applied {
             self.fault_applied = spec.clone();
+            let own = match sim_components::inject::Spec::parse(&spec) {
+                Some(s) if s.start_s.is_some() => {
+                    format!(
+                        "{}:{}:{:?}:{:?}",
+                        s.part,
+                        s.kind,
+                        s.severity,
+                        (s.start_s.unwrap_or(0.0) - self.start_time).max(0.0)
+                    )
+                }
+                _ => spec.clone(),
+            };
             if let (Some(sim), Some(cfg)) = (self.sim.as_mut(), self.cfg.as_mut())
-                && let Err(e) = sim.inject(self.model.entry, cfg, &spec)
+                && let Err(e) = sim.inject(self.model.entry, cfg, &own)
             {
                 warnings.push(
                     self.tr.tr_arg("fmi-error-fault", &format!("{spec}: {}", self.tr.tr_arg(e.key(), e.detail()))),
@@ -687,6 +703,7 @@ impl Instance {
             start_time: self.start_time,
             set: self.set.clone(),
             latched: self.latched,
+            fault_applied: self.fault_applied.clone(),
             snapshot: self.sim.as_ref().filter(|_| stepping).map(|sim| (sim.snapshot(), self.sample.clone())),
             faults: self
                 .cfg
@@ -741,9 +758,8 @@ impl Instance {
             (None, Vec::new(), self.orientation_speed, None)
         };
         (self.mode, self.start_time, self.set, self.sim) = (state.mode, state.start_time, state.set.clone(), sim);
-        // The text of `command.fault` that was set is taken as applied: a fault in the state is already in the simulation.
         self.orientation_speed = speed;
-        self.fault_applied = self.text_in(&state.set, self.find(&Kind::Fault));
+        self.fault_applied.clone_from(&state.fault_applied);
         (self.sample, self.latched, self.cfg) = (sample, state.latched, cfg);
         self.note(EVENTS, fmi2OK, &self.tr.tr_arg("fmi-log-state", &format!("{:?} {:?}", self.mode, self.now())));
         Ok(fmi2OK)
@@ -769,8 +785,8 @@ impl Instance {
 }
 
 /// The serialized state's format; a state of another one (format 2 replayed its steps, format 3 had the snapshot layout
-/// of before 25 November, format 4 had no checksum, format 5 had no fault state, format 6 not the faults themselves) is refused by name.
-const STATE_MAGIC: &[u8] = b"sim-fmi state 7\0";
+/// of before 25 November, format 4 had no checksum, format 5 had no fault state, format 6 not the faults themselves, format 7 not whether the set fault text had been injected) is refused by name.
+const STATE_MAGIC: &[u8] = b"sim-fmi state 8\0";
 
 impl FmuState {
     /// The state as bytes: the format, the FMU's version, then little-endian numbers, lengths as u64, texts as UTF-8,
@@ -787,6 +803,7 @@ impl FmuState {
         out.push(self.mode as u8);
         out.extend(self.start_time.to_le_bytes());
         out.extend(self.latched.map(u8::from));
+        text(&mut out, &self.fault_applied);
         out.extend((self.set.len() as u64).to_le_bytes());
         for value in &self.set {
             match value {
@@ -855,6 +872,7 @@ impl FmuState {
         };
         let start_time = read.f64()?;
         let latched = [read.u8()? != 0, read.u8()? != 0, read.u8()? != 0];
+        let fault_applied = read.text()?;
         let mut set = Vec::new();
         for _ in 0..read.u64()? {
             set.push(match read.u8()? {
@@ -875,7 +893,7 @@ impl FmuState {
             _ => return None,
         };
         let faults = read.text()?;
-        Some(Self { guid, mode, start_time, set, latched, snapshot, faults })
+        Some(Self { guid, mode, start_time, set, latched, fault_applied, snapshot, faults })
     }
 }
 
@@ -1540,7 +1558,7 @@ mod tests {
     /// format or version, not as damaged; a whole state of this version reads back, and one byte more is damage.
     #[test]
     fn a_state_of_another_format_or_version_is_refused_by_name() {
-        for format in [2, 3, 4, 5] {
+        for format in [2, 3, 4, 5, 6, 7] {
             let old = [format!("sim-fmi state {format}\0").as_bytes(), &[0; 40]].concat();
             let named = Some(("fmi-error-fmu-state-version", format!("sim-fmi state {format}")));
             assert_eq!(FmuState::from_bytes(&old).err(), named);
@@ -1557,6 +1575,7 @@ mod tests {
             start_time: 0.25,
             set: set.clone(),
             latched: [true, false, true],
+            fault_applied: "guide:friction:1".into(),
             snapshot: None,
             faults: "fault = [{ part = \"guide\" }]".into(),
         };
@@ -1568,6 +1587,7 @@ mod tests {
         );
         assert!(back.snapshot.is_none());
         assert_eq!(back.faults, "fault = [{ part = \"guide\" }]");
+        assert_eq!(back.fault_applied, "guide:friction:1");
         let longer = [bytes.as_slice(), &[0]].concat();
         assert_eq!(FmuState::from_bytes(&longer).err().map(|e| e.0), Some("fmi-error-fmu-state"));
         // A flipped byte anywhere after the version is damage, found by the checksum.

@@ -10,7 +10,7 @@ use sim_components::analysis::{
 };
 use sim_components::analysis::{
     SWEEP_POINTS, StepResponse, SweepPoint, bandwidth, closed_loop_response, default_sweep_amplitude, frequency_sweep,
-    log_spaced, modes_along, step_response,
+    left_out, log_spaced, modes_along, step_response,
 };
 use sim_components::analysis::{
     Worst, analyse_cycle, analyse_trajectory, belt_tooth_utilisation, bounds, gearbox_gearing_life_h, gearbox_life_h,
@@ -27,7 +27,8 @@ use sim_components::motor_fit::{Identified, QUANTITIES};
 use sim_components::trace::{Trace, TraceError, differences, overlay_csv, per_axis_fit, replay};
 use sim_components::{Command, CommandError, Sim, path};
 use sim_core::{
-    Config, ConfigError, Machine, MachineEntry, Mode, Scene, SignalInfo, TEMPERATURE_PREFIX, TORQUE_PARTS, Translations,
+    Config, ConfigError, Machine, MachineEntry, Mode, MotorInfo, Scene, SignalInfo, TEMPERATURE_PREFIX, TORQUE_PARTS,
+    Translations,
 };
 use sim_machines::{MACHINES, translations};
 use std::collections::VecDeque;
@@ -239,7 +240,8 @@ enum Report {
     /// With the path as a run for the run store.
     Path(PathRun, Run),
     Trace(TraceFit),
-    Sweep(Vec<Vec<SweepPoint>>),
+    /// Per motor its response and the frequencies left out of it (`analysis::left_out`).
+    Sweep(Vec<Vec<SweepPoint>>, Vec<Option<String>>),
     /// With the motor the sweep was taken on.
     SweepFit(usize, SweepFit),
     /// With the effect that was switched.
@@ -461,6 +463,38 @@ struct Cache {
     workspace: Option<((Config, Option<u64>, usize), Option<Arc<WorkspaceSlice>>)>,
     /// The coloured path, for the quantity and the path run (the address and length of its time column).
     path: Option<((crate::insight::PathQuantity, usize, usize), Option<Arc<crate::insight::PathColours>>)>,
+}
+
+/// The ids of a machine's belt sections.
+/// The report of a sweep of every motor from each motor's response. A motor at which every frequency was left out (the
+/// machine drifted, or never settled) has an empty response with all of them named left out; the sweep is refused only
+/// where every motor's was, each motor named with its frequencies.
+fn sweep_report(
+    responses: Vec<Result<Vec<SweepPoint>, ConfigError>>,
+    frequencies: &[f64],
+    motors: &[MotorInfo],
+    tr: &Translations,
+) -> Result<Report, Message> {
+    let every_left_out = |r| match r {
+        Err(ConfigError::Part("error-sweep-left", _)) => Ok(Vec::new()),
+        r => r,
+    };
+    let sweeps: Vec<_> = responses
+        .into_iter()
+        .map(every_left_out)
+        .collect::<Result<_, _>>()
+        .map_err(|e: ConfigError| (e.key(), e.detail().to_string()))?;
+    let left_out: Vec<_> = sweeps.iter().map(|points| left_out(frequencies, points)).collect();
+    if !frequencies.is_empty() && sweeps.iter().all(Vec::is_empty) {
+        let named =
+            motors.iter().zip(&left_out).map(|(m, hz)| format!("{}: {}", tr.tr(m.key), hz.as_deref().unwrap_or("")));
+        return Err(("error-sweep-left", named.collect::<Vec<_>>().join("; ")));
+    }
+    Ok(Report::Sweep(sweeps, left_out))
+}
+
+fn belt_ids_of(machine: &dyn Machine) -> Vec<&'static str> {
+    machine.belt_sections().iter().map(|b| b.id).collect()
 }
 
 /// The overlay of a replayed trace (`Overlay`).
@@ -995,6 +1029,8 @@ pub struct Model {
     pub trace_fit: Option<TraceFit>,
     /// Per motor the frequency response, at the frequencies `inputs` gave when it was asked for.
     pub sweeps: Option<Vec<Vec<SweepPoint>>>,
+    /// Per motor the frequencies its response left out, where the machine drifted (`analysis::left_out`).
+    pub sweep_left_out: Vec<Option<String>>,
     /// The measured response's fit, and the motor it was taken on.
     pub sweep_fit: Option<(usize, SweepFit)>,
     /// The effect comparison, with the effect that was switched.
@@ -1215,6 +1251,7 @@ impl Model {
             trail: None,
             trace_fit: None,
             sweeps: None,
+            sweep_left_out: Vec::new(),
             sweep_fit: None,
             comparison: None,
             computed_for: Default::default(),
@@ -2019,8 +2056,8 @@ impl Model {
                     self.trace_fit = Some(fit);
                     None
                 }
-                Report::Sweep(sweeps) => {
-                    self.sweeps = Some(sweeps);
+                Report::Sweep(sweeps, left_out) => {
+                    (self.sweeps, self.sweep_left_out) = (Some(sweeps), left_out);
                     None
                 }
                 Report::SweepFit(motor, fit) => {
@@ -2685,7 +2722,7 @@ impl Model {
                         let frequencies = log_spaced(inputs.sweep_from, inputs.sweep_to, inputs.sweep_count);
                         let sweep =
                             |motor: usize| frequency_sweep(entry, &config, motor, &frequencies, inputs.sweep_amplitude);
-                        Report::Sweep((0..motors.len()).map(sweep).collect::<Result<_, _>>().map_err(refused)?)
+                        sweep_report((0..motors.len()).map(sweep).collect(), &frequencies, &motors, &tr)?
                     }
                     Analysis::SweepFit => {
                         let measured = parse_sweep(&read(&inputs.sweep_file)?).map_err(|e| (e.key, e.detail))?;
@@ -2713,7 +2750,7 @@ impl Model {
             Analysis::Search => self.candidates = None,
             Analysis::Path => (self.path_run, self.trail) = (None, None),
             Analysis::Trace => (self.trace_fit, self.overlay) = (None, Vec::new()),
-            Analysis::Sweep => self.sweeps = None,
+            Analysis::Sweep => (self.sweeps, self.sweep_left_out) = (None, Vec::new()),
             Analysis::SweepFit => self.sweep_fit = None,
             Analysis::Compare => self.comparison = None,
         }
@@ -3210,11 +3247,6 @@ impl Model {
         !self.session.motor_linear.is_empty() && self.session.motor_linear.iter().all(|l| *l)
     }
 
-    /// The factor of the motor speeds in the unit chosen: rpm applies to rotary motors only.
-    pub fn speed_scale(&self) -> f64 {
-        if self.motors_linear() { 1.0 } else { self.units.scale("rad/s").0 }
-    }
-
     /// The factor of motor `k`'s speeds: 1 for a linear motor (m/s), else the unit chosen.
     pub fn motor_speed_scale(&self, k: usize) -> f64 {
         if self.motor_is_linear(k) { 1.0 } else { self.units.scale("rad/s").0 }
@@ -3371,7 +3403,7 @@ impl Model {
         let axes = machine.axes();
         let heights = (axes.get(2)?.min, axes[2].max);
         let z = self.inputs.workspace_z.unwrap_or((heights.0 + heights.1) / 2.0).clamp(heights.0, heights.1);
-        machine.condition(&[0.0, 0.0, z])?;
+        crate::insight::slice_pose(machine, z)?;
         // Each motor's peak torque, from its own drive (`Run::rated` takes it so too).
         let sim = Sim::new(self.entry, &self.config).ok()?;
         let peak: Vec<f64> = (0..machine.motors().len()).map(|k| sim.control.drive_params_of(k).peak_torque).collect();
@@ -3406,11 +3438,8 @@ impl Model {
 
     fn friction_of(&self, machine: &dyn Machine, motor_speed: &[f64]) -> Vec<FrictionView> {
         let tr = |key: &str| self.tr.tr(key).to_string();
-        let value = |id: String| -> Option<f64> {
-            Some(self.history.back()?[self.session.signals.iter().position(|s| s.id == id)?])
-        };
         let views = machine.friction_contacts().into_iter().enumerate().map(|(i, contact)| {
-            let get = |part: &str| value(format!("{}.friction_{part}", contact.id));
+            let get = |part: &str| self.latest(&format!("{}.friction_{part}", contact.id));
             let scale = get("load_scale").unwrap_or(1.0);
             // The machine's own limit where it has one (a joint: its motor's top speed over the gearbox), else the
             // contact's axis, else the fastest axis (a carriage on no axis of its own).
@@ -3465,6 +3494,11 @@ impl Model {
         }
         let machine = cache.machine.as_ref().and_then(|(_, m)| m.as_deref())?;
         Some(f(machine))
+    }
+
+    /// The ids of the machine's belt sections, for the path's quantities.
+    fn belt_ids(&self) -> Vec<&'static str> {
+        self.with_machine(belt_ids_of).unwrap_or_default()
     }
 
     /// The newest sample of a signal, by its id.
@@ -3603,6 +3637,17 @@ impl Model {
             lines,
             table,
         })
+    }
+
+    /// Per motor whose response left frequencies out, a line naming them (`sweep-left-out`).
+    pub fn sweep_notes(&self) -> Vec<String> {
+        let motors = self.session.motors.iter();
+        motors
+            .zip(&self.sweep_left_out)
+            .filter_map(|(motor, hz)| {
+                hz.as_ref().map(|hz| self.tr.tr_arg("sweep-left-out", &format!("{}: {hz}", self.tr.tr(motor.key))))
+            })
+            .collect()
     }
 
     /// One row per figure, one column per motor: the resonance of the load on the belt in each frequency
@@ -3879,8 +3924,7 @@ impl Model {
     pub fn path_quantities(&self) -> Vec<crate::insight::PathQuantity> {
         use crate::insight::PathQuantity::*;
         let Some(run) = self.path_run.as_ref().map(|p| &p.run) else { return Vec::new() };
-        let belts =
-            self.with_machine(|m| m.belt_sections().iter().map(|b| b.id).collect::<Vec<_>>()).unwrap_or_default();
+        let belts = self.belt_ids();
         let all = [PathError, TrackingError, Speed].into_iter().chain((0..run.motors.len()).map(Utilisation));
         all.chain([BeltTension]).filter(|q| q.values(run, &belts).is_some()).collect()
     }
@@ -3916,7 +3960,7 @@ impl Model {
         }
         let colours = self
             .with_machine(|machine| {
-                let belts: Vec<&str> = machine.belt_sections().iter().map(|b| b.id).collect();
+                let belts = belt_ids_of(machine);
                 let values = quantity.values(run, &belts)?;
                 let axes = machine.axes();
                 let columns: Vec<&[f64]> =
@@ -3946,8 +3990,7 @@ impl Model {
     /// value and unit.
     pub fn path_values_at(&self, i: usize) -> Table {
         let Some(run) = self.path_run.as_ref().map(|p| &p.run) else { return Vec::new() };
-        let belts =
-            self.with_machine(|m| m.belt_sections().iter().map(|b| b.id).collect::<Vec<_>>()).unwrap_or_default();
+        let belts = self.belt_ids();
         let mut table = vec![vec![
             self.tr.tr("ui-time").to_string(),
             run.time().get(i).map_or(String::new(), |t| short(*t)),
@@ -4135,6 +4178,32 @@ impl Model {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    /// A sweep at which every frequency of one motor is left out (the machine drifted, or never settled) and another
+    /// motor has its points: the others are shown, the first one's response empty with its frequencies named left out
+    /// (it refused the whole sweep, naming no motor). Only where every motor's is left out is the sweep refused, each
+    /// motor named with its frequencies.
+    #[test]
+    fn a_motor_with_every_frequency_left_out_does_not_refuse_the_others() {
+        let tr = texts("en", MACHINES[0]);
+        let motor = |key| MotorInfo { id: "m", key };
+        let motors = [motor("motor-a"), motor("motor-b")];
+        let frequencies = [7.955192, 8.269084];
+        let drifted = || Err(ConfigError::Part("error-sweep-left", "7.96, 8.27 Hz".into()));
+        let point = SweepPoint { frequency: frequencies[1], gain: 2.0, phase_deg: -90.0 };
+        let Ok(Report::Sweep(sweeps, left)) =
+            sweep_report(vec![drifted(), Ok(vec![point])], &frequencies, &motors, &tr)
+        else {
+            panic!("refused")
+        };
+        assert!(sweeps[0].is_empty() && sweeps[1].len() == 1, "{sweeps:?}");
+        assert_eq!(left, [Some("7.96, 8.27 Hz".to_string()), Some("7.96 Hz".to_string())]);
+        let Err((key, detail)) = sweep_report(vec![drifted(), drifted()], &frequencies, &motors, &tr) else {
+            panic!("not refused")
+        };
+        let (a, b) = (tr.tr("motor-a"), tr.tr("motor-b"));
+        assert_eq!((key, detail), ("error-sweep-left", format!("{a}: 7.96, 8.27 Hz; {b}: 7.96, 8.27 Hz")));
+    }
 
     /// 9.9996 rounds up to 10.00 (four digits), not 10.000; a failing 1.0004 against 1.000 shows the difference
     /// (1.0004e0 against 1.0000e0), a passing one does not; only plain SI units take a prefix.

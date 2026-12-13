@@ -1613,6 +1613,32 @@
                     "type": "string"
                   }
                 ]
+              },
+              "stop_damping_n_s_m": {
+                "description": "The end stops' damper, N s/m of the platform's height, with effects.hard_stops. Default 0.",
+                "oneOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "description": "Dotted path of a number in the file.",
+                    "pattern": "^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+$",
+                    "type": "string"
+                  }
+                ]
+              },
+              "stop_stiffness_n_m": {
+                "description": "The end stops' spring at min_height_m and max_height_m, N/m of the platform's height, with effects.hard_stops. Default 0: no stops.",
+                "oneOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "description": "Dotted path of a number in the file.",
+                    "pattern": "^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+$",
+                    "type": "string"
+                  }
+                ]
               }
             },
             "required": [

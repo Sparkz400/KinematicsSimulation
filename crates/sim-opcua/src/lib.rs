@@ -15,7 +15,7 @@
 //! | `command.enable`                              | Boolean | write  | true switches the drives on again         |
 //! | `command.stop_category`                       | Int32   | write  | 0, 1 or 2 stops the machine in that stop category (`Command::Halt`) |
 //! | `command.path`                                | String  | write  | a path, in the text of a path file        |
-//! | `command.fault`                               | String  | write  | `PART:KIND[:SEVERITY]`: a fault, injected from now on (`sim-cli faults` lists them); a refusal shows in `status.refused` |
+//! | `command.fault`                               | String  | write  | `PART:KIND[:SEVERITY[:START_S]]`: a fault, injected from now on (`sim-cli faults` lists them); the same text again is not a second fault, and an injected fault replaces the injected one of its part and kind that started before it (severity 0 clears it), the config's own faults stay; a refusal shows in `status.refused` |
 //! | `command.path_time_optimal`                   | Boolean | write  | plan the path as fast as the motors allow |
 //! | `command.run_path`                            | Boolean | write  | true plans `command.path` and runs it     |
 //! | `status.busy`                                 | Boolean | read   | a move, path or the cycle is under way    |
@@ -102,8 +102,9 @@ use sim_components::cam::Cam;
 use sim_components::{Command, Sim};
 use sim_core::{Config, MachineEntry, Translations};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 
@@ -116,6 +117,19 @@ pub static I18N: &[(&str, &str)] = &[("en", include_str!("../i18n/en.ftl")), ("d
 #[derive(Debug)]
 pub struct LinkError(pub &'static str, pub String);
 
+/// What a refusal was of: a kind of command, or a fault (which is no command, and settled only by an accepted fault).
+#[derive(Clone, Copy, PartialEq)]
+enum Refusal {
+    Command(std::mem::Discriminant<Command>),
+    Fault,
+}
+
+impl Refusal {
+    fn of(command: &Command) -> Self {
+        Self::Command(std::mem::discriminant(command))
+    }
+}
+
 /// What a client wrote.
 enum Input {
     Target(usize, f64),
@@ -126,7 +140,7 @@ enum Input {
     Enable,
     Halt(sim_components::StopCategory),
     Path(String),
-    /// `PART:KIND[:SEVERITY]`: a fault to inject from now on (`Sim::inject`).
+    /// `PART:KIND[:SEVERITY[:START_S]]`: a fault to inject from now on (`Sim::inject`).
     Fault(String),
     PathTimeOptimal(bool),
     RunPath,
@@ -220,8 +234,56 @@ impl Intervals {
 /// other attributes than the value (browsing) and subscriptions do not count.
 #[derive(Debug, Clone, Default)]
 pub struct ClientTiming {
+    /// The intervals of the open session with the most reads, and of the one with the most writes: each client's own cycle, not
+    /// the requests of two clients mixed into one series, nor those of a client that has gone (closed, expired) or is
+    /// silent (for 10 of its cycles, at least 1 s; its series goes on when it asks again).
     pub reads: Intervals,
     pub writes: Intervals,
+    /// Per session id: the session (gone once the server dropped it, closed or expired), its reads and its writes.
+    sessions: std::collections::HashMap<u32, (Open, Intervals, Intervals)>,
+    /// The sessions left out of the published figures as silent, sorted: the figures are chosen again when it changes.
+    quiet: Vec<u32>,
+}
+
+/// A session as the server holds it, not kept alive by being timed.
+type Open = Weak<dyn std::any::Any + Send + Sync>;
+
+impl ClientTiming {
+    fn record(&mut self, context: &RequestContext, at: Instant, write: bool) {
+        let before = self.sessions.len();
+        // A client that crashed or lost its network leaves its session on the server until the session times out: one
+        // silent for 10 of its own cycles (at least 1 s) is not published. Not the one asking now: its pause is an interval.
+        let silent = |(_, reads, writes): &(Open, Intervals, Intervals)| {
+            let last = reads.last.max(writes.last);
+            let cycles = [reads, writes].into_iter().filter(|i| i.count > 0).map(Intervals::mean_s);
+            let limit = (10.0 * cycles.fold(f64::INFINITY, f64::min)).max(1.0);
+            last.is_some_and(|last| at.saturating_duration_since(last).as_secs_f64() > limit)
+        };
+        let asking = context.session_id;
+        // A silent session keeps its series (a stalled PLC goes on with it); only the server dropping it deletes it.
+        self.sessions.retain(|_, s| s.0.strong_count() > 0);
+        let mut quiet: Vec<u32> =
+            self.sessions.iter().filter(|(id, s)| **id != asking && silent(s)).map(|(id, _)| *id).collect();
+        quiet.sort_unstable();
+        if self.sessions.len() < before || quiet != self.quiet {
+            let busiest = |of: fn(&(Open, Intervals, Intervals)) -> &Intervals| {
+                let open = self.sessions.iter().filter(|(id, _)| !quiet.contains(id));
+                open.map(|(_, s)| of(s)).max_by_key(|i| i.count).cloned().unwrap_or_default()
+            };
+            (self.reads, self.writes) = (busiest(|s| &s.1), busiest(|s| &s.2));
+            self.quiet = quiet;
+        }
+        let session = Arc::downgrade(&context.session);
+        let open: Open = session;
+        let mine =
+            self.sessions.entry(context.session_id).or_insert_with(|| (open, Default::default(), Default::default()));
+        // Only a session that passes the one published takes its place: two clients on one cycle do not take turns.
+        let (mine, published) = if write { (&mut mine.2, &mut self.writes) } else { (&mut mine.1, &mut self.reads) };
+        mine.record(at);
+        if mine.count > published.count {
+            *published = mine.clone();
+        }
+    }
 }
 
 /// The simple in-memory node manager, with the arrival of every Read and Write request timed.
@@ -255,7 +317,7 @@ impl InMemoryNodeManagerImpl for Timed {
         let arrived = Instant::now();
         let values = self.simple.read_values(context, address_space, nodes, max_age, timestamps_to_return).await;
         // Counted once answered: a read of the measurement is not in its own answer.
-        locked(&self.clients).reads.record(arrived);
+        locked(&self.clients).record(context, arrived, false);
         values
     }
 
@@ -266,7 +328,7 @@ impl InMemoryNodeManagerImpl for Timed {
         nodes_to_write: &mut [&mut WriteNode],
     ) -> Result<(), StatusCode> {
         // Before the write is carried out: `command.reset_pacing` clears what it is counted in.
-        locked(&self.clients).writes.record(Instant::now());
+        locked(&self.clients).record(context, Instant::now(), true);
         self.simple.write(context, address_space, nodes_to_write).await
     }
 
@@ -421,6 +483,8 @@ pub struct Link {
     pub namespace: u16,
     pub pacing: Arc<Mutex<Pacing>>,
     pub clients: Arc<Mutex<ClientTiming>>,
+    /// How many `command.fault` texts the simulation was given to inject (`Sim::inject`, taken or refused): a repeat is not one.
+    pub injections: Arc<AtomicUsize>,
     inputs: Sender<Input>,
 }
 
@@ -466,20 +530,8 @@ fn flag(value: &DataValue) -> Option<bool> {
 }
 
 /// Starts the server on `listener` and the simulation behind it, in real time, in ticks of `cycle`.
-/// `labels` names the variables for people browsing the server; `pki_dir` holds the server's keys.
-/// Anonymous clients, and only client certificates already trusted: `Security::default()`.
-pub async fn serve(
-    entry: &'static MachineEntry,
-    cfg: &Config,
-    labels: &Translations,
-    listener: TcpListener,
-    pki_dir: &Path,
-    cycle: Duration,
-) -> Result<Link, LinkError> {
-    serve_secured(entry, cfg, labels, listener, pki_dir, cycle, &Security::default()).await
-}
-
-/// `serve`, letting clients in as `security` says.
+/// `labels` names the variables for people browsing the server; `pki_dir` holds the server's keys. Clients
+/// are let in as `security` says (`Security::default()`: anonymous, and only client certificates already trusted).
 pub async fn serve_secured(
     entry: &'static MachineEntry,
     cfg: &Config,
@@ -568,7 +620,11 @@ pub async fn serve_secured(
         .create_sample_keypair(true)
         .pki_dir(pki_dir)
         .trust_client_certs(security.trust_all)
-        .host(address.ip().to_string())
+        // An IPv6 address in brackets, as it is in a URL: the endpoints are built from it as `opc.tcp://{host}:{port}`.
+        .host(match address.ip() {
+            std::net::IpAddr::V6(ip) => format!("[{ip}]"),
+            ip => ip.to_string(),
+        })
         .port(address.port())
         .discovery_urls(vec![format!("opc.tcp://{address}/")])
         .default_endpoint(if security.logins() { "basic256sha256_sign_encrypt" } else { "none" })
@@ -761,6 +817,7 @@ pub async fn serve_secured(
     }
 
     let pacing = Arc::new(Mutex::new(Pacing { cycle_s: cycle.as_secs_f64(), ..Default::default() }));
+    let injections = Arc::new(AtomicUsize::new(0));
     tokio::spawn(server.run_with(listener));
     tokio::spawn(simulate(SimLoop {
         sim,
@@ -776,8 +833,9 @@ pub async fn serve_secured(
         cycle,
         pacing: pacing.clone(),
         clients: clients.clone(),
+        injections: injections.clone(),
     }));
-    Ok(Link { handle, namespace, pacing, clients, inputs })
+    Ok(Link { handle, namespace, pacing, clients, injections, inputs })
 }
 
 struct SimLoop {
@@ -796,6 +854,7 @@ struct SimLoop {
     cycle: Duration,
     pacing: Arc<Mutex<Pacing>>,
     clients: Arc<Mutex<ClientTiming>>,
+    injections: Arc<AtomicUsize>,
 }
 
 impl SimLoop {
@@ -828,7 +887,10 @@ async fn simulate(mut s: SimLoop) {
     // Targets the PLC has written for the move to come.
     let mut target_written = vec![false; target.len()];
     // The last refusal: the kind of command and why.
-    let mut refused: Option<(std::mem::Discriminant<Command>, &'static str)> = None;
+    let mut refused: Option<(Refusal, &'static str)> = None;
+    // The last `command.fault` text taken up, refused or not: the same text again is not a second fault (a PLC writes all its
+    // variables every cycle).
+    let mut last_fault = String::new();
     // The path the PLC has written, and whether to plan it as fast as the motors allow.
     let (mut path, mut time_optimal) = (String::new(), false);
     let mut sample = Vec::new();
@@ -916,15 +978,16 @@ async fn simulate(mut s: SimLoop) {
                 Input::Enable => commands.push(Some(Command::Enable)),
                 Input::Halt(category) => commands.push(Some(Command::Halt(category))),
                 Input::Path(text) => path = text,
-                Input::Fault(spec) if spec.is_empty() => {}
+                Input::Fault(spec) if spec.is_empty() || spec == last_fault => {}
                 Input::Fault(spec) => {
                     // Refused (not a fault of this machine, an effect off, a value missing): shown in `status.refused`, nothing changed.
-                    let kind = std::mem::discriminant(&Command::Stop);
+                    s.injections.fetch_add(1, Ordering::Relaxed);
                     match s.sim.inject(s.entry, &mut s.cfg, &spec) {
-                        Ok(()) if refused.is_some_and(|(k, _)| k == kind) => refused = None,
+                        Ok(()) if refused.is_some_and(|(k, _)| k == Refusal::Fault) => refused = None,
                         Ok(()) => {}
-                        Err(e) => refused = Some((kind, e.key())),
+                        Err(e) => refused = Some((Refusal::Fault, e.key())),
                     }
+                    last_fault = spec;
                 }
                 Input::PathTimeOptimal(on) => time_optimal = on,
                 Input::RunPath => commands.push(None),
@@ -960,7 +1023,7 @@ async fn simulate(mut s: SimLoop) {
         if new_setpoint {
             commands.push(Some(Command::Setpoint(setpoint.clone())));
         }
-        let trajectory = std::mem::discriminant(&Command::Trajectory(Vec::new()));
+        let trajectory = Refusal::of(&Command::Trajectory(Vec::new()));
         for command in commands {
             // The path written last, also later in the same write, planned from where the commands before
             // left the machine; refused like the trajectory it would become.
@@ -980,7 +1043,7 @@ async fn simulate(mut s: SimLoop) {
                     },
                 },
             };
-            let kind = std::mem::discriminant(&command);
+            let kind = Refusal::of(&command);
             match s.sim.command(command) {
                 Err(e) => refused = Some((kind, e.key)),
                 // Only a command of the same kind settles a refusal: a refused move stays to be read while
@@ -1002,7 +1065,7 @@ async fn simulate(mut s: SimLoop) {
             if s.sim.step.is_multiple_of(s.stream_steps)
                 && let Some(key) = s.stream()
             {
-                refused = Some((std::mem::discriminant(&Command::Setpoint(Vec::new())), key));
+                refused = Some((Refusal::of(&Command::Setpoint(Vec::new())), key));
             }
             s.sim.step();
             owed -= s.sim.dt;

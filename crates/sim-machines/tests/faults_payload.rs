@@ -193,3 +193,32 @@ fn a_centre_of_gravity_fault_on_a_machine_without_one_is_refused() {
     let error = Sim::new(entry, &cfg).err().expect("refused");
     assert!(matches!(error, sim_core::ConfigError::Part("error-fault-needs-value", _)), "{error:?}");
 }
+
+/// The single axis standing vertical, with the faults `specs` injected one after the other at the start (`Sim::inject`, as the
+/// FMU, OPC UA and Python do), held for 4 s: the torque that holds the carriage, N m.
+fn injected_hold(specs: &[&str]) -> f64 {
+    let entry = find("single-axis").unwrap();
+    let mut cfg = machine_single_axis::lossless_config();
+    sim_components::set_config_text(entry, &mut cfg, "geometry.incline_deg = 90.0").unwrap();
+    let mut sim = Sim::new(entry, &cfg).unwrap();
+    for spec in specs {
+        sim.inject(entry, &mut cfg, spec).unwrap();
+    }
+    hold(&mut sim).0
+}
+
+/// The same fault injected twice is the fault once, not a payload that is 0.5 heavier twice over: by hand the weight goes 6 to
+/// 7 kg, 7 / 6 of 0.2354 N m = 0.2746 N m (compounded, 2 kg x 1.5 x 1.5 = 4.5 kg, 8.5 / 6 = 0.3335 N m). A later one of the same
+/// part and kind replaces the earlier from its start, so that severity 0 clears the fault and 0.5 replaces severity 1.
+#[test]
+fn a_fault_injected_again_replaces_the_earlier_one_of_its_part_and_kind() {
+    let once = injected_hold(&["payload:mass_error:1"]);
+    assert!((once - 0.2354 * 7.0 / 6.0).abs() < 0.004, "{once} N m, by hand 0.2746");
+    let twice = injected_hold(&["payload:mass_error:1", "payload:mass_error:1"]);
+    assert!((twice - once).abs() < 1e-9, "{twice} N m twice, {once} N m once");
+    let cleared = injected_hold(&["payload:mass_error:1", "payload:mass_error:0"]);
+    assert!((cleared - 0.2354).abs() < 0.002, "{cleared} N m, by hand 0.2354 (healthy)");
+    // Weight 4 + 2 x 1.25 = 6.5 kg: 6.5 / 6 of 0.2354 N m = 0.2550 N m.
+    let half = injected_hold(&["payload:mass_error:1", "payload:mass_error:0.5"]);
+    assert!((half - 0.2354 * 6.5 / 6.0).abs() < 0.004, "{half} N m, by hand 0.2550");
+}

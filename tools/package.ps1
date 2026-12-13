@@ -31,15 +31,21 @@ Compress-Archive -Path $stage -DestinationPath $zip
 Write-Output $zip
 
 # The MSI from the same folder (tools/installer.wxs), when WiX 5 is installed: dotnet tool install --global wix --version 5.0.2
-if (Get-Command wix -ErrorAction SilentlyContinue) {
-    $msi = Join-Path $root "dist/$name.msi"
-    # An MSI version is numbers only: 1.0.0-rc.1 installs as 1.0.0.
-    $msiVersion = ($version -split '-')[0]
-    wix build tools/installer.wxs -arch x64 -d "Version=$msiVersion" -d "Stage=$stage" -o $msi
-    if ($LASTEXITCODE -ne 0) { throw "wix build failed" }
-    Remove-Item (Join-Path $root "dist/$name.wixpdb") -ErrorAction SilentlyContinue
-    Write-Output $msi
-} else {
-    Write-Warning "wix not found: no MSI (dotnet tool install --global wix --version 5.0.2)"
+# The stage folder goes in any case, also when the MSI step throws.
+try {
+    if (Get-Command wix -ErrorAction SilentlyContinue) {
+        $msi = Join-Path $root "dist/$name.msi"
+        # An MSI version is numbers only: 1.0.0-rc.1 installs as 1.0.0.
+        $msiVersion = ($version -split '-')[0]
+        wix build tools/installer.wxs -arch x64 -d "Version=$msiVersion" -d "Stage=$stage" -o $msi
+        if ($LASTEXITCODE -ne 0) { throw "wix build failed" }
+        Remove-Item (Join-Path $root "dist/$name.wixpdb") -ErrorAction SilentlyContinue
+        Write-Output $msi
+    } else {
+        # A release must not ship without its MSI: on CI (GitHub sets CI=true) a missing wix is an error, locally a warning.
+        if ($env:CI -in "true", "1") { throw "wix not found: the release needs the MSI (dotnet tool install --global wix --version 5.0.2)" }
+        Write-Warning "wix not found: no MSI (dotnet tool install --global wix --version 5.0.2)"
+    }
+} finally {
+    Remove-Item -Recurse -Force $stage
 }
-Remove-Item -Recurse -Force $stage

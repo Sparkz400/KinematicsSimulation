@@ -283,19 +283,21 @@ impl Indexer {
         [torque, self.lever(theta).map_or(0.0, |r| torque / r / self.pressure_angle(theta).cos())]
     }
 
-    /// The table's twist ring left at the end of an index run at the driver's speed `speed` throughout, rad: its
-    /// amplitude sqrt(x^2 + ((x' + zeta w_n x) / w_d)^2) from rest at the index's start. Over 2000 steps, each with the
-    /// base acceleration at its middle held and the oscillator's own solution (exact for that held force).
-    pub fn residual(&self, speed: f64) -> f64 {
+    /// The table's twist and its rate at the end of an index run at the driver's speed `speed` throughout, from rest
+    /// at the index's start: 2000 steps, each with the base acceleration at its middle held and the oscillator's own
+    /// solution (exact for that held force). `None` below 1e-9 rad/s.
+    pub(crate) fn ring(&self, speed: f64) -> Option<(f64, f64)> {
         let (w, zeta) = self.mode;
         if speed.abs() < 1e-9 {
-            return 0.0;
+            return None;
         }
         const STEPS: usize = 2000;
-        let (sigma, wd) = (zeta * w, w * (1.0 - zeta * zeta).sqrt());
+        let (sigma, q) = (zeta * w, w * (zeta * zeta - 1.0).abs().sqrt());
         let dt = 2.0 * self.half / speed.abs() / STEPS as f64;
-        let (c, s, e) = ((wd * dt).cos(), (wd * dt).sin(), (-sigma * dt).exp());
-        let phi = [[e * (c + sigma / wd * s), e * s / wd], [-e * w * w / wd * s, e * (c - sigma / wd * s)]];
+        // exp(-sigma dt) times the cos/sin (zeta < 1) or cosh/sinh (zeta >= 1) of q dt, and sinh(q dt) / q (dt at q = 0).
+        let (e, sh) = ((-sigma * dt).exp(), if q < 1e-9 * w { dt } else { (q * dt).sinh() / q });
+        let (c, s) = if zeta < 1.0 { ((q * dt).cos(), (q * dt).sin() / q) } else { ((q * dt).cosh(), sh) };
+        let phi = [[e * (c + sigma * s), e * s], [-e * w * w * s, e * (c - sigma * s)]];
         let (mut x, mut v) = (0.0, 0.0);
         for i in 0..STEPS {
             let theta = -self.half + (i as f64 + 0.5) * 2.0 * self.half / STEPS as f64;
@@ -303,13 +305,76 @@ impl Indexer {
             let y = x - rest;
             (x, v) = (rest + phi[0][0] * y + phi[0][1] * v, phi[1][0] * y + phi[1][1] * v);
         }
-        x.hypot((v + sigma * x) / wd)
+        Some((x, v))
     }
 
-    /// How long the table rings beyond the tolerance after an index at the driver's speed, s.
+    /// The largest twist and the time after which it stays within the tolerance, of the free decay from the twist `x`
+    /// and rate `v`: x(t) = e^(-sigma t) (x cosh qt + (v + sigma x) sinh(qt) / q), q = w sqrt(zeta^2 - 1), damped
+    /// critically or over; below zeta 1 cos and sin of q = w_d = w sqrt(1 - zeta^2); sinh(qt) / q = t at zeta = 1. Read
+    /// off at least 4000 points (64 a period of w_d, 2e5 at most) up to where a bound on |x(t)| is under the tolerance
+    /// and under the largest twist.
+    pub(crate) fn decay(&self, x: f64, v: f64) -> (f64, f64) {
+        let (w, zeta) = self.mode;
+        let (sigma, q) = (zeta * w, w * (zeta * zeta - 1.0).abs().sqrt());
+        let b = v + sigma * x;
+        // The two exponentials apart: cosh and sinh of a large qt alone would overflow. Below zeta 1 cos and sin.
+        let at = |t: f64, (x, b): (f64, f64)| {
+            if q < 1e-9 * w {
+                return (x + b * t) * (-sigma * t).exp();
+            }
+            if zeta < 1.0 {
+                return (-sigma * t).exp() * (x * (q * t).cos() + b * (q * t).sin() / q);
+            }
+            let (e1, e2) = ((-(sigma - q) * t).exp(), (-(sigma + q) * t).exp());
+            0.5 * x * (e1 + e2) + b * 0.5 * (e1 - e2) / q
+        };
+        // A bound on |x(t)|: with |x|, |b| over zeta 1; below it the envelope sqrt(x^2 + (b / q)^2) e^(-sigma t), or
+        // (|x| + |b| t) e^(-sigma t) where that is less (|sin qt| / q <= t), as near zeta 1.
+        let bound = |t: f64| {
+            if zeta < 1.0 && q >= 1e-9 * w {
+                (-sigma * t).exp() * x.hypot(b / q).min(x.abs() + b.abs() * t)
+            } else {
+                at(t, (x.abs(), b.abs()))
+            }
+        };
+        // On until the bound is under the tolerance and under the largest twist too, which is at least the start's and,
+        // below zeta 1, the envelope's half a period on (|x| reaches it within each half period).
+        let mut least = x.abs();
+        if zeta < 1.0 && q >= 1e-9 * w {
+            least = least.max(x.hypot(b / q) * (-sigma * PI / q).exp());
+        }
+        let mut hi = 1.0 / w;
+        while bound(hi) > self.tolerance.min(least) && hi < 1e6 / w {
+            hi *= 2.0;
+        }
+        let points = if zeta < 1.0 { (hi * q / TAU * 64.0).clamp(4000.0, 2e5) as usize } else { 4000 };
+        let (mut peak, mut last) = (x.abs(), 0);
+        for i in 1..=points {
+            let a = at(hi * i as f64 / points as f64, (x, b)).abs();
+            peak = peak.max(a);
+            if a > self.tolerance {
+                last = i;
+            }
+        }
+        (peak, if last == 0 && x.abs() <= self.tolerance { 0.0 } else { hi * (last + 1) as f64 / points as f64 })
+    }
+
+    /// The ring left at the end of an index run at the driver's speed `speed` throughout, from rest at the index's
+    /// start: the twist's own largest value after it, rad, and its last time beyond the tolerance, s (`decay`). The
+    /// settling time steps where one more peak of a light ring crosses the tolerance band.
+    fn ring_figures(&self, speed: f64) -> (f64, f64) {
+        self.ring(speed).map_or((0.0, 0.0), |(x, v)| self.decay(x, v))
+    }
+
+    /// The table's twist ring left at the end of an index run at the driver's speed `speed` throughout, rad
+    /// (`ring_figures`).
+    pub fn residual(&self, speed: f64) -> f64 {
+        self.ring_figures(speed).0
+    }
+
+    /// How long the table rings beyond the tolerance after an index at the driver's speed, s (`ring_figures`).
     pub fn settling_time(&self, speed: f64) -> f64 {
-        let a = self.residual(speed);
-        if a <= self.tolerance { 0.0 } else { (a / self.tolerance).ln() / (self.mode.0 * self.mode.1) }
+        self.ring_figures(speed).1
     }
 }
 
