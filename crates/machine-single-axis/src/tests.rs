@@ -2963,7 +2963,10 @@ fn a_category_0_stop_coasts_the_hand_calculated_distance_with_the_brake_delay() 
 /// A hanging axis during the brake's engagement delay, by hand: the axis upright, held at rest at 0.5 m, its torque
 /// taken off (category 0). Its 4 kg weigh 39.227 N, of which the guide holds 10 N; the rest accelerates the 6.125 kg
 /// at 4.7717 m/s^2, so in the 0.03 s before the brake engages it falls 4.7717 * 0.03^2 / 2 = 2.1473 mm. The brake's
-/// 1 N m (250 N at the carriage) then stops it. Without the delay it does not fall before the brake holds.
+/// 1 N m (250 N at the carriage) then stops it. Without the delay it does not fall before the brake holds. The hand
+/// calculation takes the guide's 10 N from the first instant: with effects.bristle_damping_fade the LuGre bristles build
+/// it up over their presliding, 10 N / 5e5 N/m = 20 um, unhelped by their damping, and the axis falls 2.25 mm (5 %
+/// more); the constant damping takes up the force at once, so the test runs with it.
 #[test]
 fn a_hanging_axis_sags_by_hand_while_its_brake_engages() {
     use sim_components::{Command, StopCategory};
@@ -2974,6 +2977,7 @@ fn a_hanging_axis_sags_by_hand_while_its_brake_engages() {
             "friction_x.coulomb_n = 10.0",
             "friction_x.stiction_n = 10.0",
             "friction_x.viscous_n_s_m = 0.0",
+            "effects.bristle_damping_fade = false",
             "effects.holding_brake = true",
             "motor.brake_torque_nm = 1.0",
             "geometry.incline_deg = 90.0",
