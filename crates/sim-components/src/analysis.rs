@@ -4404,7 +4404,7 @@ pub fn frequency_sweep(
             let t = (step as f64 + 0.5) * dt;
             torque[motor] = hold[motor] + amplitude * (omega * t).sin();
             advance(machine.as_ref(), &mut rk, &mut state, &torque, dt, substeps);
-            // Held by constant torques alone, the machine may drift to where its model has no answer (a hexapod tipped
+            // Held by constant torques alone, the machine may drift to where its model has no answer (a platform tipped
             // to a singular pose): no response there, refused with the frequency rather than a gain of NaN.
             if state.iter().any(|x| !x.is_finite()) {
                 return Err(ConfigError::Part("error-sweep-left", format!("{frequency} Hz")));
@@ -4432,7 +4432,7 @@ pub(crate) fn check_frequencies(frequencies: &[f64]) -> Result<(), ConfigError> 
     }
 }
 
-/// The most steps one sweep may simulate, all its frequencies with their settling: some 80 s on the delta-d2. A single
+/// The most steps one sweep may simulate, all its frequencies with their settling: some 80 s on a planar delta robot. A single
 /// frequency of 0.1 Hz (100 s of `frequency_sweep`, 1.6e6 steps at 62.5 us) still passes.
 const SWEEP_STEPS_MOST: f64 = 1e7;
 
@@ -5450,7 +5450,7 @@ mod tests {
         }
     }
 
-    /// The cap counts the steps the sweeps run. `sim-cli sweep delta-d2 --from 100 --to 1000 --count 20000` (62.5 us):
+    /// The cap counts the steps the sweeps run. a sweep from 100 to 1000 Hz with 20000 points (62.5 us):
     /// each frequency settles 0.3 s and measures 0.2 s in whole periods (5 at least, under 0.05 s at 100 Hz and up),
     /// 0.5 s = 8000 steps, 1.6e8 in all, 16 times the cap (the count of 8 periods a frequency had it at 1.0e7 and let it
     /// run, 103 s native). The closed loop: 0.6 s + 0.05 s = 10400 steps a frequency, the velocity loop 0.2 s + 0.05 s
