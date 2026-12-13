@@ -1819,7 +1819,8 @@ impl Controller {
 
     /// Segment `i` has arrived at `tick`: the dwell starts. Where the gripper changes its state, with
     /// effects.gripper_time it closes or opens for its time (`Segment::grip_ticks`), the dwell lasts at least that long
-    /// and the payload comes or goes when the gripper is done; without, at once.
+    /// and the payload counts as held or let go when the gripper is done, its mass taken over meanwhile
+    /// (`payload_share`); without, at once.
     fn arrive(&mut self, i: usize, tick: u64) -> Motion {
         let s = &self.segments[i];
         let grip = if s.payload != self.payload_attached { s.grip_ticks } else { 0 };
