@@ -2534,7 +2534,7 @@ fn the_mode_shapes_and_the_workspace_map_are_written_as_csv() {
 }
 
 /// The workspace map of every registered machine as `workspace` makes it (the middle of the third axis, each motor's
-/// peak torque): machines with more than three axes (delta-h4, palletiser, hexapod, hexapod-rotary, cable-spatial)
+/// peak torque): machines with more than three axes
 /// panicked when the map was probed with a pose of three. Out of reach the acceleration is NaN and only there.
 #[test]
 fn every_machine_with_a_workspace_map_draws_it_whatever_its_number_of_axes() {
@@ -2550,11 +2550,11 @@ fn every_machine_with_a_workspace_map_draws_it_whatever_its_number_of_axes() {
         for (condition, acceleration) in slice.condition.iter().zip(&slice.acceleration) {
             assert!(!condition.is_nan() && condition.is_finite() != acceleration.is_nan(), "{}", entry.id);
         }
-        drawn.push(entry.id);
+        drawn.push((entry.id, axes.len()));
     }
-    for id in ["delta-h4", "palletiser", "hexapod", "hexapod-rotary", "cable-spatial"] {
-        assert!(drawn.contains(&id), "{id}: {drawn:?}");
-    }
+    // The probe was a pose of three values, which a machine of four axes or more read past (a panic): five of the ten
+    // machines with a map have four axes or more.
+    assert!(drawn.len() >= 10 && drawn.iter().filter(|(_, n)| *n >= 4).count() >= 5, "{drawn:?}");
 }
 
 /// `--help`, `-h` and `help` print the overview on the output stream and succeed: one command to a line, none of the
