@@ -366,41 +366,6 @@ jobs:
       - name: Doctests
         run: cargo test --doc --workspace --release --locked --exclude sim-py
 
-  # Independent FMU check with fmpy: the validator, and every output against sim-cli. On Linux this is the linux64 binary.
-  fmu:
-    needs: plan
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(needs.plan.outputs.oses) }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master as of 2026-11-13
-        with:
-          toolchain: "1.98.1"
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: "3.12"
-      - name: Build sim-cli and the FMU binary
-        run: cargo build -p sim-cli -p sim-fmi --release --locked
-      - name: FMU check
-        shell: bash
-        run: |
-          pip install fmpy==0.3.32 numpy
-          cli=target/release/sim-cli
-          $cli fmu t-gantry --out t-gantry.fmu
-          $cli fmu single-axis --out single-axis.fmu
-          $cli fmu t-gantry --config crates/machine-t-gantry/exct-30.toml --out exct-30.fmu
-          python tools/check_fmu.py $cli t-gantry.fmu t-gantry
-          python tools/check_fmu.py $cli single-axis.fmu single-axis
-          python tools/check_fmu.py $cli exct-30.fmu t-gantry --config crates/machine-t-gantry/exct-30.toml
-          $cli fmu --machine-file machines/h-bot.toml --fmi 3 --out h-bot.fmu && python tools/check_fmu.py $cli h-bot.fmu machines/h-bot.toml
-
   # Advisories, licences, duplicate versions and sources of the dependency tree, against deny.toml.
   deny:
     runs-on: ubuntu-latest
@@ -477,6 +442,19 @@ jobs:
         run: |
           if [ "$FULL" = "true" ]; then marks=(); else marks=(-m "not slow"); fi
           pytest crates/sim-py/tests -q -n auto --durations=15 "${marks[@]}"
+      # Independent FMU check with fmpy (installed above): the validator, and every output against sim-cli.
+      - name: FMU check
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          cli=target/release/sim-cli
+          $cli fmu t-gantry --out t-gantry.fmu
+          $cli fmu single-axis --out single-axis.fmu
+          $cli fmu t-gantry --config crates/machine-t-gantry/exct-30.toml --out exct-30.fmu
+          python tools/check_fmu.py $cli t-gantry.fmu t-gantry
+          python tools/check_fmu.py $cli single-axis.fmu single-axis
+          python tools/check_fmu.py $cli exct-30.fmu t-gantry --config crates/machine-t-gantry/exct-30.toml
+          $cli fmu --machine-file machines/h-bot.toml --fmi 3 --out h-bot.fmu && python tools/check_fmu.py $cli h-bot.fmu machines/h-bot.toml
       - name: FMU check helpers
         if: ${{ !cancelled() }}
         run: python -m unittest tools/test_check_fmu.py -v
@@ -520,7 +498,7 @@ jobs:
   # always() keeps it running when a job it needs failed.
   ci-ok:
     if: ${{ always() }}
-    needs: [plan, lint, build, test, plc, doctests, fmu, deny, wasm, python, catalogue]
+    needs: [plan, lint, build, test, plc, doctests, deny, wasm, python, catalogue]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed or was left out

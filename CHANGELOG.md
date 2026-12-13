@@ -90,6 +90,7 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Fixed
 
+- The .deb requires `libc6 (>= <glibc of the build host>)`, so it no longer installs on a distro too old to run it; THIRD-PARTY-LICENSES.md also covers the macOS builds.
 - A gearbox put in by name now also sets what the checks judge it by: a Harmonic Drive strain wave gear its rated torque
   and life (`strain_wave.rated_torque_nm`, `rated_life_h`, the latter a new catalogue column), and a gearbox of Apex,
   Neugart or WITTENSTEIN its highest input speed and radial force. Before, the life check of a strain wave gear used the

@@ -25,5 +25,6 @@ Step "deny"     { cargo deny check }
 Step "wasm"     { cargo check -p sim-wasm --profile wasm --locked --target wasm32-unknown-unknown }
 Step "tests"    { cargo nextest run --workspace --cargo-profile quick --exclude sim-py }
 Step "doctests" { cargo test --doc --workspace --release --exclude sim-py }
+Step "catalogue" { Push-Location catalog; try { python tools/catalog.py validate; if ($LASTEXITCODE -eq 0) { python -m unittest discover -s tools/tests } } finally { Pop-Location } }
 Write-Host "== all green: open the pull request" -ForegroundColor Green
 Write-Host "Not run here (CI does): the sim-py clippy and pytest, the FMU check, Linux. Change one of those: build it by hand."
