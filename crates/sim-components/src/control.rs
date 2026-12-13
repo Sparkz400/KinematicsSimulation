@@ -957,12 +957,7 @@ impl Controller {
             .motors()
             .iter()
             .map(|m| -> Result<Option<f64>> {
-                let own = crate::catalog::motor_config(cfg, m.id)?;
-                let rating = |key: &str| own.f64(&format!("ratings.{key}")).ok();
-                let bus = own.f64("drive.bus_voltage_v")?;
-                Ok(rating("dc_link_capacitance_uf")
-                    .zip(rating("braking_threshold_v"))
-                    .map(|(capacitance, threshold)| 0.5 * capacitance * 1e-6 * (threshold * threshold - bus * bus)))
+                crate::analysis::dc_link_room(&crate::catalog::motor_config(cfg, m.id)?)
             })
             .collect::<Result<Vec<_>>>()?;
         // The share of each speed rating the plan keeps back for the velocity loops (`path::speed_kept_of`): the most over
