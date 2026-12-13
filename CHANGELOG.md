@@ -93,6 +93,7 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - The .deb requires `libc6 (>= <glibc of the build host>)`, so it no longer installs on a distro too old to run it; THIRD-PARTY-LICENSES.md also covers the macOS builds.
 - Sizing verdicts: life figures shown use each motor's own ratings; the stop study fails a stop that ran into an end stop; the search flags gearboxes judged on the old gearbox's ratings (`gearbox-ratings-kept`); the warm start sets the housing with the iron loss.
 - The parallel SCARA's arm angle was NaN at the plate positions where the half-angle equation's leading coefficient vanishes (a circle across the shipped working range); it now shares the linkage code of the planar delta. `the_inverse_is_finite_where_the_half_angle_equations_leading_coefficient_vanishes` (machine-parallel-scara).
+- Audit round 3, group C: a G-code program's total poses are bounded (`error-path-long`); injected faults of one part and kind replace each other in the config instead of piling up; Python's `fmu()` refuses `*_file` keys as the CLI does; the dataset check no longer reads a path before refusing it; FMI 3.0 Booleans accept any non-zero byte.
 - A gearbox put in by name now also sets what the checks judge it by: a Harmonic Drive strain wave gear its rated torque
   and life (`strain_wave.rated_torque_nm`, `rated_life_h`, the latter a new catalogue column), and a gearbox of Apex,
   Neugart or WITTENSTEIN its highest input speed and radial force. Before, the life check of a strain wave gear used the

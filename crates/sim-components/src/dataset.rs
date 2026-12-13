@@ -236,13 +236,14 @@ pub fn check(dir: &Path) -> Vec<String> {
     let config = get("machine", "config");
     if !config.is_empty() {
         listed.push(config.to_string());
-        match read(config).map(|text| text.parse::<Table>()) {
-            _ if config.contains(['/', '\\', ':']) || config.starts_with('.') => {
-                problems.push("machine.config has to be the plain name of a file in the folder".into())
+        if config.contains(['/', '\\', ':']) || config.starts_with('.') {
+            problems.push("machine.config has to be the plain name of a file in the folder".into());
+        } else {
+            match read(config).map(|text| text.parse::<Table>()) {
+                Ok(Ok(_)) => {}
+                Ok(Err(e)) => problems.push(format!("machine.config: {e}")),
+                Err(_) => problems.push(format!("machine.config: {config} is missing")),
             }
-            Ok(Ok(_)) => {}
-            Ok(Err(e)) => problems.push(format!("machine.config: {e}")),
-            Err(_) => problems.push(format!("machine.config: {config} is missing")),
         }
     }
     for (i, r) in recordings.iter().enumerate() {
@@ -368,5 +369,20 @@ map = \"map.toml\"
         assert!(contents(&dir).is_err_and(|e| e.contains("escape.csv")));
         std::fs::write(dir.join("dataset.toml"), toml("cycle.csv")).unwrap();
         assert_eq!(contents(&dir).unwrap().recordings[0].file, "cycle.csv");
+    }
+
+    /// A `machine.config` that is a path is refused by name, whether or not the file is there: the folder's own
+    /// `dataset.toml` names an absolute path to a file that exists outside it (and is no TOML).
+    #[test]
+    fn check_refuses_a_machine_config_path() {
+        let dir = std::env::temp_dir().join("dataset-config-path");
+        std::fs::create_dir_all(&dir).unwrap();
+        let outside = std::env::temp_dir().join("dataset-config-path-outside.toml");
+        std::fs::write(&outside, "not toml =").unwrap();
+        let text = format!("[machine]\nconfig = {:?}\n", outside.to_str().unwrap());
+        std::fs::write(dir.join("dataset.toml"), text).unwrap();
+        let problems = check(&dir);
+        assert!(problems.iter().any(|p| p.contains("plain name")), "{problems:?}");
+        assert!(!problems.iter().any(|p| p.starts_with("machine.config:")), "{problems:?}");
     }
 }

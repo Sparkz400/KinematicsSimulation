@@ -5,7 +5,6 @@ cli-error-unknown-option = Diese Option kennt der Befehl nicht: { $arg }
 cli-error-missing-value = Dieser Option fehlt ihr Wert: { $arg }
 cli-error-conflict = Von diesen Optionen kann nur eine zugleich angegeben werden: { $arg }
 cli-error-io = Dateifehler: { $arg }
-cli-error-fmu-file = Die FMU kann diese Datei nicht mitführen: Sie liest sie dort, wo ihr Importeur läuft, nicht aus ihren Ressourcen. Nenne eine eingebaute (builtin:...) oder keine: { $arg }
 cli-error-empty-trace = Kein Messwert in dieser Aufzeichnung, nur eine Kopfzeile oder nichts: { $arg }
 cli-error-range = Diese Werte ergeben keinen Bereich: beide Enden über 0, mindestens ein Wert, bei einem Wert das Ende gleich dem Anfang, bei mehreren ein Ende, das sich vom Anfang unterscheidet (bei transmission darüber): { $arg }
 cli-error-workspace-z = --z liegt außerhalb des Bereichs der dritten Achse (der Wert, dann der Bereich): { $arg }

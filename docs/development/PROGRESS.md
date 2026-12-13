@@ -5104,3 +5104,21 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
 
 - 3 and 17: the parallel SCARA drops its copy of `Legs` and the 2 x 2 helpers (about 140 lines) and uses `sim_netlist::linkage` (a `BUILT_ON` entry in architecture.rs; mechanisms.md in both languages and the module doc reworded), which has the finite inverse where c = a. Test `the_inverse_is_finite_where_the_half_angle_equations_leading_coefficient_vanishes`.
 - 18: one `sim_components::chain::generalized_eigen` (Cholesky check, symmetrised L^-1 K L^-T, Jacobi, shapes scaled to x^T M x = 1) replaces the copies in `matrix_modes_at`, the T-gantry, `sim-netlist` `every_mode`, the wafer handler and the cable robot (which gave NaN for a mass matrix that is not positive definite: now `None`). One `chain::lower_of_three_spheres` (with `clamp` for the H4's Newton start) replaces the copies in `spatial.rs`, delta-linear and delta-h4, and one `chain::inverse3` the 3 x 3 inverse of spatial and delta-linear. Test `the_generalised_eigenpairs_are_the_hand_solved_ones_and_a_negative_mass_gives_none`. `spatial::condition_number` (closed form) is kept: it runs every output step as a signal, the generic Jacobi version would be slower.
+
+## Audit round 3, group C (2026-12-13)
+
+- 7, the dataset check read `machine.config` before checking its name (an SMB path or `/dev/zero` was opened): the name is
+  checked first, only a plain name is read. `check_refuses_a_machine_config_path` (sim-components; the message is the same
+  as before, so the test cannot tell a read from none, it pins the refusal).
+- 8, injected faults piled up: `Sim::inject` drops the injected entries of the same part and kind that started no later
+  than the new one (when it starts now or earlier); `fault_report` then lists the newest only.
+  `injecting_one_fault_again_and_again_keeps_one_entry` (sim-machines).
+- 9, a G-code program's total poses were unbounded: `plan_program` counts the dwells first and refuses beyond
+  `PLAN_POINTS_MOST` (`error-path-long`), and checks the sum before each extend. `a_program_of_long_dwells_is_refused_as_a_whole`
+  (sim-machines).
+- 11, the FMU export refuses `*_file` keys in the shared `Model::for_export` (CLI and Python, `error-fmu-file`, moved from
+  `cli-error-fmu-file`); instantiation still uses `with_fmi`. `an_export_refuses_a_config_that_names_a_file` (sim-fmi).
+- 16, `PyConfig.sets` kept every assignment: an assignment replaces the earlier one of its path (kept if the list without
+  it would no longer replay). `test_one_key_assigned_again_and_again_ends_at_the_last_value` (sim-py, pytest).
+- S-FMI3, `fmi3SetBoolean` read the importer's bytes as `bool`: read as `u8`, non-zero is true.
+  `a_boolean_byte_other_than_0_and_1_is_true` (sim-fmi).
