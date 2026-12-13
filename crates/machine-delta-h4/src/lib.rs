@@ -195,6 +195,7 @@ fn cross(a: V3, b: V3) -> V3 {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
+#[cfg(test)]
 fn norm(a: V3) -> f64 {
     dot(a, a).sqrt()
 }
@@ -418,27 +419,8 @@ impl Legs {
     pub fn forward_moved(&self, t: V4, moves: V4) -> Option<V4> {
         let moved = self.elbows_moved(t, moves);
         let c: [V3; 3] = std::array::from_fn(|i| moved[i]);
-        let ex = sub(c[1], c[0]);
-        let d = norm(ex);
-        let ex = ex.map(|v| v / d);
-        let to3 = sub(c[2], c[0]);
-        let i = dot(ex, to3);
-        let ey = sub(to3, ex.map(|v| v * i));
-        let ey_len = norm(ey);
-        if !(d > 1e-12 && ey_len > 1e-12) {
-            return None;
-        }
-        let ey = ey.map(|v| v / ey_len);
-        let ez = cross(ex, ey);
-        let j = dot(ey, to3);
-        let x = d / 2.0;
-        let y = (i * i + j * j - 2.0 * i * x) / (2.0 * j);
         // Short of reach at h = 0 the start is the three elbows' plane; Newton goes on from there.
-        let z = (self.lb * self.lb - x * x - y * y).max(0.0).sqrt();
-        let base: V3 = std::array::from_fn(|k| c[0][k] + x * ex[k] + y * ey[k]);
-        let (up, down): (V3, V3) =
-            (std::array::from_fn(|k| base[k] + z * ez[k]), std::array::from_fn(|k| base[k] - z * ez[k]));
-        let start = if up[2] < down[2] { up } else { down };
+        let start = sim_components::chain::lower_of_three_spheres(c, self.lb, true)?;
         self.forward_from_moved(t, moves, [start[0], start[1], start[2], 0.0])
     }
 

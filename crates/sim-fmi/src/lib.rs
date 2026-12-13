@@ -187,6 +187,26 @@ impl Model {
         Self::with_fmi(entry, config_text, lang, 2)
     }
 
+    /// As `with_fmi`, for an FMU to be written: a config that names a file (`arm.urdf_file`, `cam.table_file`) other than a
+    /// built-in one is refused (`error-fmu-file`): the FMU reads such a file from where its importer runs, not from its
+    /// resources, so it would not find the one named here. Only an empty name or `builtin:...` goes with it. (The
+    /// instantiated FMU is not checked again: its own config was checked here.)
+    pub fn for_export(
+        entry: &'static MachineEntry,
+        config_text: &str,
+        lang: &str,
+        fmi: u8,
+    ) -> Result<Self, ConfigError> {
+        let cfg = load_config(entry, config_text)?;
+        if let Some((key, name)) = cfg.leaves().into_iter().find_map(|(key, value)| {
+            let name = value.as_str()?.to_string();
+            (key.ends_with("_file") && !name.is_empty() && !name.starts_with("builtin:")).then_some((key, name))
+        }) {
+            return Err(ConfigError::Part("error-fmu-file", format!("{key} = {name:?}")));
+        }
+        Self::with_fmi(entry, config_text, lang, fmi)
+    }
+
     /// As `new`, for FMI 3.0 if `fmi` is 3 and FMI 2.0 otherwise. In 3.0 the GUID is the instantiation token.
     pub fn with_fmi(entry: &'static MachineEntry, config_text: &str, lang: &str, fmi: u8) -> Result<Self, ConfigError> {
         let fmi = if fmi == 3 { 3 } else { 2 };

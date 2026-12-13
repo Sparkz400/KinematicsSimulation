@@ -239,7 +239,8 @@ enum Report {
     Search(crate::search_views::Found, String),
     /// With the path as a run for the run store.
     Path(PathRun, Run),
-    Trace(TraceFit),
+    /// The fit and the trace file it was made from, as typed when it started.
+    Trace(TraceFit, String),
     /// Per motor its response and the frequencies left out of it (`analysis::left_out`).
     Sweep(Vec<Vec<SweepPoint>>, Vec<Option<String>>),
     /// With the motor the sweep was taken on.
@@ -381,7 +382,7 @@ const WORST_KEYS: [&str; 7] = [
     "ui-analysis-worst-high",
     "ui-analysis-worst-low",
 ];
-const SEARCH_KEYS: [&str; 8] = [
+const SEARCH_KEYS: [&str; 9] = [
     "ui-analysis-motor",
     "ui-search-gearbox",
     "ui-search-axis",
@@ -390,6 +391,7 @@ const SEARCH_KEYS: [&str; 8] = [
     "ui-analysis-result",
     "ui-search-tightest",
     "ui-search-share",
+    "ui-search-estimated",
 ];
 const TRACE_KEYS: [&str; 4] =
     ["ui-trace-torque-rms", "ui-trace-torque-peak", "ui-trace-error-rms", "ui-trace-error-peak"];
@@ -463,6 +465,8 @@ struct Cache {
     workspace: Option<((Config, Option<u64>, usize), Option<Arc<WorkspaceSlice>>)>,
     /// The coloured path, for the quantity and the path run (the address and length of its time column).
     path: Option<((crate::insight::PathQuantity, usize, usize), Option<Arc<crate::insight::PathColours>>)>,
+    /// The run comparison's plots (`Model::run_plots`), for the runs' version, the units and the language.
+    run_plots: Option<((u64, Units, &'static str), Arc<Vec<RunPlot>>)>,
 }
 
 /// The ids of a machine's belt sections.
@@ -562,10 +566,14 @@ fn judged_run(
     Run { verdicts: Some(verdicts.to_vec()), ..run.rated(sim) }
 }
 
-/// The configured cycle of `config` as a judged run: its samples as the analysis measures it and its checks, the two
-/// runs side by side.
-fn cycle_run(entry: &'static MachineEntry, config: &Config, tr: &Translations) -> Result<Run, Message> {
-    let refused = |e: ConfigError| (e.key(), e.detail().to_string());
+/// The configured cycle of `config`: its load, its checks and the two as a judged run (its samples as the analysis
+/// measures it, with the path error the analysis found). `refused` words a config the cycle refuses.
+fn judged_cycle(
+    entry: &'static MachineEntry,
+    config: &Config,
+    tr: &Translations,
+    refused: &dyn Fn(ConfigError) -> Message,
+) -> Result<(CycleLoad, Vec<Verdict>, Run), Message> {
     let mut sim = Sim::new(entry, config).map_err(refused)?;
     let (load, rows) = std::thread::scope(|scope| {
         let rows = scope.spawn(|| record_cycle(entry, config));
@@ -573,7 +581,20 @@ fn cycle_run(entry: &'static MachineEntry, config: &Config, tr: &Translations) -
     });
     let (load, rows) = (load.map_err(|e| (e.key, String::new()))?, rows.map_err(refused)?);
     let verdicts = verdicts(config, &load).map_err(refused)?;
-    Ok(judged_run(RunKind::Cycle, &config_label(entry, config, tr), &mut sim, entry, &rows, &verdicts, tr))
+    let run = judged_run(RunKind::Cycle, &config_label(entry, config, tr), &mut sim, entry, &rows, &verdicts, tr);
+    let run = Run { off_path: load.path_error_series.clone(), ..run };
+    Ok((load, verdicts, run))
+}
+
+/// The configured cycle of `config` as a judged run, the two runs side by side.
+fn cycle_run(entry: &'static MachineEntry, config: &Config, tr: &Translations) -> Result<Run, Message> {
+    judged_cycle(entry, config, tr, &|e| (e.key(), e.detail().to_string())).map(|(_, _, run)| run)
+}
+
+/// Whether a file is a machine file: any `.json`, or a TOML text with a `[machine]` table (see docs/machine-files.md).
+fn is_machine_file(path: &str, text: Option<&str>) -> bool {
+    path.to_ascii_lowercase().ends_with(".json")
+        || text.and_then(|t| Config::parse(t).ok()).is_some_and(|c| c.get("machine").is_ok_and(|m| m.is_table()))
 }
 
 /// A simulation of `config` whose planned setpoint stands at `pose` (a running machine's setpoint), and the config it
@@ -1285,9 +1306,16 @@ impl Model {
             (self.paused, self.speed, self.exaggeration, self.window_s, self.inputs.clone());
         let old_amplitude = default_sweep_amplitude(self.entry, &self.config).ok();
         // The runs kept are compared across machines and configs: they stay, as do the units.
+        // So are the jobs that report on them and what was said (a refusal at start-up).
         let (runs, units, run_jobs) = (std::mem::take(&mut self.runs), self.units, std::mem::take(&mut self.run_jobs));
+        let (report_job, export_jobs, mut messages) =
+            (self.report_job.take(), std::mem::take(&mut self.export_jobs), std::mem::take(&mut self.messages));
         *self = fresh;
         (self.runs, self.units, self.run_jobs) = (runs, units, run_jobs);
+        // The limits said are those of the config left.
+        messages.retain(|(key, _)| !key.starts_with("limit-"));
+        self.messages.splice(0..0, messages);
+        (self.report_job, self.export_jobs) = (report_job, export_jobs);
         let parts = std::mem::take(&mut self.inputs.parts);
         let sweep_motor = inputs.sweep_motor.min(self.session.motors.len().saturating_sub(1));
         let sweep_amplitude = if old_amplitude == Some(inputs.sweep_amplitude) {
@@ -1323,12 +1351,8 @@ impl Model {
     /// machine and replaces the machine shown too.
     pub fn open_config(&mut self, path: &str) {
         let json = path.to_ascii_lowercase().ends_with(".json");
-        let machine_file = json
-            || std::fs::read_to_string(path)
-                .ok()
-                .and_then(|text| Config::parse(&text).ok())
-                .is_some_and(|c| c.get("machine").is_ok_and(|m| m.is_table()));
-        if machine_file {
+        let text = std::fs::read(path).map(|b| decode(&b)).map_err(|e| ("ui-file-unreadable", format!("{path}: {e}")));
+        if is_machine_file(path, text.as_deref().ok()) {
             let opened = sim_machines::load_file(std::path::Path::new(path))
                 .map_err(|e| {
                     (
@@ -1339,11 +1363,7 @@ impl Model {
                 .and_then(|entry| {
                     // Save writes over a TOML file's own text, comments and all: the entry's text is the file's with a
                     // float key written whole as a float (`Config::floats_as_in`) and without comments then.
-                    let text = if json {
-                        entry.default_config.to_string()
-                    } else {
-                        std::fs::read_to_string(path).map_err(|e| ("ui-file-unreadable", format!("{path}: {e}")))?
-                    };
+                    let text = if json { entry.default_config.to_string() } else { text? };
                     Self::with_config(entry, self.lang, entry.config(), text)
                         .map_err(|e| (e.key(), e.detail().to_string()))
                 });
@@ -1358,20 +1378,17 @@ impl Model {
                 Err(message) => self.say(message),
             };
         }
-        let opened = std::fs::read_to_string(path)
-            .map_err(|e| ("ui-file-unreadable", format!("{path}: {e}")))
-            .and_then(|text| {
-                let entry = match sim_components::load_config(self.entry, &text) {
-                    Ok(_) => self.entry,
-                    Err(e) => *MACHINES
-                        .iter()
-                        .find(|m| sim_components::load_config(m, &text).is_ok())
-                        .ok_or_else(|| (e.key(), e.detail().to_string()))?,
-                };
-                let config =
-                    sim_components::load_config(entry, &text).map_err(|e| (e.key(), e.detail().to_string()))?;
-                Self::with_config(entry, self.lang, config, text).map_err(|e| (e.key(), e.detail().to_string()))
-            });
+        let opened = text.and_then(|text| {
+            let entry = match sim_components::load_config(self.entry, &text) {
+                Ok(_) => self.entry,
+                Err(e) => *MACHINES
+                    .iter()
+                    .find(|m| sim_components::load_config(m, &text).is_ok())
+                    .ok_or_else(|| (e.key(), e.detail().to_string()))?,
+            };
+            let config = sim_components::load_config(entry, &text).map_err(|e| (e.key(), e.detail().to_string()))?;
+            Self::with_config(entry, self.lang, config, text).map_err(|e| (e.key(), e.detail().to_string()))
+        });
         match opened {
             Ok(fresh) => {
                 self.restart(fresh);
@@ -1391,20 +1408,26 @@ impl Model {
         let machine_of = |text: &str| Config::parse(text).ok().and_then(|c| c.get("machine").ok().cloned());
         // A JSON machine file is read as the TOML it stands for; Save writes TOML, which is no JSON file.
         let json = path.to_ascii_lowercase().ends_with(".json");
-        let target = std::fs::read_to_string(path)
-            .ok()
-            .map(|old| if json { sim_machines::json_to_toml(&old).unwrap_or_default() } else { old })
-            .and_then(|old| machine_of(&old))
-            .filter(|m| m.is_table());
+        // A file that is there and cannot be read (or, for .json, parsed) is not written over.
+        let old = match std::fs::read(path) {
+            Ok(bytes) => Some(decode(&bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return self.say(("ui-file-unreadable", format!("{path}: {e}"))),
+        };
+        let toml = match &old {
+            Some(old) if json => match sim_machines::json_to_toml(old) {
+                Ok(toml) => Some(toml),
+                Err(e) => return self.say(("ui-file-unreadable", format!("{path}: {}", e.detail()))),
+            },
+            old => old.clone(),
+        };
+        let target = toml.as_deref().and_then(machine_of).filter(|m| m.is_table());
         if target.is_some() && (json || target != machine_of(&self.config_text)) {
             return self.say(("ui-config-machine-file", path.into()));
         }
-        let other_machine = std::fs::read_to_string(path)
-            .ok()
-            .filter(|old| sim_components::load_config(self.entry, old).is_err())
-            .and_then(|old| {
-                MACHINES.iter().find(|m| m.id != self.entry.id && sim_components::load_config(m, &old).is_ok())
-            });
+        let other_machine = old.filter(|old| sim_components::load_config(self.entry, old).is_err()).and_then(|old| {
+            MACHINES.iter().find(|m| m.id != self.entry.id && sim_components::load_config(m, &old).is_ok())
+        });
         if let Some(other) = other_machine {
             let name = self.tr.tr(other.key).to_string();
             return self.say(("ui-config-other-machine", format!("{path}: {name}")));
@@ -1477,7 +1500,7 @@ impl Model {
     /// Sends the config as edited to the running simulation. Its answer comes with `poll`.
     fn reconfigure(&mut self) {
         // A way found was for the cycle as it was.
-        self.route = None;
+        (self.route, self.route_job) = (None, None);
         self.sent.push_back(self.config.clone());
         self.session.send(Request::Reconfigure(self.config.clone()));
     }
@@ -2045,10 +2068,9 @@ impl Model {
                     self.path_run = Some(run);
                     note
                 }
-                Report::Trace(fit) => {
+                Report::Trace(fit, file) => {
                     self.overlay = overlay_of(&fit);
-                    let file = std::path::Path::new(&self.inputs.trace_file).file_name().map(|f| f.to_string_lossy());
-                    let file = file.unwrap_or_default();
+                    let file = std::path::Path::new(&file).file_name().map(|f| f.to_string_lossy()).unwrap_or_default();
                     for (trace, key) in [(&fit.measured, "ui-run-measured"), (&fit.simulated, "ui-run-replayed")] {
                         let label = format!("{file} · {}", self.tr.tr(key));
                         self.runs.add(Run::from_trace(label, self.entry.id, &self.session.motors, trace));
@@ -2241,9 +2263,7 @@ impl Model {
     fn config_of(&self, path: &str) -> Result<(&'static MachineEntry, Config), Message> {
         let text =
             std::fs::read(path).map(|b| decode(&b)).map_err(|e| ("ui-file-unreadable", format!("{path}: {e}")))?;
-        let machine_file = path.to_ascii_lowercase().ends_with(".json")
-            || Config::parse(&text).ok().is_some_and(|c| c.get("machine").is_ok_and(|m| m.is_table()));
-        if machine_file {
+        if is_machine_file(path, Some(&text)) {
             let entry = sim_machines::load_file(std::path::Path::new(path))
                 .map_err(|e| (e.error.key(), format!("{path}: {}", e.error.detail())))?;
             return Ok((entry, entry.config()));
@@ -2257,7 +2277,20 @@ impl Model {
     }
 
     /// The shown runs per quantity of `Quantity::ALL` that one of them has (see `RunPlot`), in the chosen units.
-    pub fn run_plots(&self) -> Vec<RunPlot> {
+    pub fn run_plots(&self) -> Arc<Vec<RunPlot>> {
+        let key = (self.runs.version(), self.units, self.lang);
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((kept, plots)) = &cache.run_plots
+            && *kept == key
+        {
+            return plots.clone();
+        }
+        let plots = Arc::new(self.worked_out_run_plots());
+        cache.run_plots = Some((key, plots.clone()));
+        plots
+    }
+
+    fn worked_out_run_plots(&self) -> Vec<RunPlot> {
         let reference = self.runs.reference();
         let mut plots = Vec::new();
         for quantity in Quantity::ALL {
@@ -2409,11 +2442,7 @@ impl Model {
     pub fn export_report(&mut self, path: &str) {
         let (entry, config, text, lang, tr) =
             (self.entry, self.config.clone(), self.config_text.clone(), self.lang, self.tr.clone());
-        let source = if self.inputs.config_file.is_empty() {
-            tr.tr("report-default-config").to_string()
-        } else {
-            self.inputs.config_file.clone()
-        };
+        let source = if self.file.is_empty() { tr.tr("report-default-config").to_string() } else { self.file.clone() };
         let (bands, path) = (self.inputs.bands, path.to_string());
         self.report_job = Some(Job::spawn(move |_| {
             let write = || -> Result<Message, Message> {
@@ -2548,14 +2577,7 @@ impl Model {
             let run = || -> Result<Report, Message> {
                 Ok(match kind {
                     Analysis::Cycle => {
-                        let mut sim = Sim::new(entry, &config).map_err(refused)?;
-                        // The cycle's samples for the run store, beside the analysis: its pass is the one analysed.
-                        let (load, rows) = std::thread::scope(|scope| {
-                            let rows = scope.spawn(|| record_cycle(entry, &config));
-                            (analyse_cycle(&mut sim), rows.join().unwrap_or_else(|_| Ok(Vec::new())))
-                        });
-                        let (load, rows) = (load.map_err(command)?, rows.map_err(refused)?);
-                        let verdicts = verdicts(&config, &load).map_err(refused)?;
+                        let (load, verdicts, run) = judged_cycle(entry, &config, &tr, &refused)?;
                         // Two more cycles per bounded value, or one per sample (always with the same seed, so
                         // that asking again gives the same bands).
                         let banded = |bounds: Vec<(String, f64, f64)>| match inputs.samples {
@@ -2584,8 +2606,6 @@ impl Model {
                                 None,
                             )
                         };
-                        let run = judged_run(RunKind::Cycle, &label, &mut sim, entry, &rows, &verdicts, &tr);
-                        let run = Run { off_path: load.path_error_series.clone(), ..run };
                         Report::Cycle(load, verdicts, bands, inputs.samples, run.torque_speed(), worst, run)
                     }
                     Analysis::Sensitivity => {
@@ -2708,7 +2728,7 @@ impl Model {
                             .zip(&setpoints)
                             .map(|(m, s)| Identified::of(&measured.time, m, s.as_deref()))
                             .collect();
-                        Report::Trace(TraceFit {
+                        let fit = TraceFit {
                             differences: differences(&measured, &simulated),
                             fits,
                             joints,
@@ -2716,7 +2736,8 @@ impl Model {
                             identified,
                             measured,
                             simulated,
-                        })
+                        };
+                        Report::Trace(fit, inputs.trace_file.clone())
                     }
                     Analysis::Sweep => {
                         let frequencies = log_spaced(inputs.sweep_from, inputs.sweep_to, inputs.sweep_count);
@@ -3035,6 +3056,13 @@ impl Model {
                 self.result(c.passes()),
                 check,
                 share,
+                // What the row's figures rest on that the catalogue does not print (`Figures::estimated`).
+                c.figures
+                    .iter()
+                    .flat_map(|f| &f.estimated)
+                    .map(|e| tr(&format!("ui-estimate-{e}")))
+                    .collect::<Vec<_>>()
+                    .join(", "),
             ]);
         }
         Some(table)
@@ -4058,15 +4086,17 @@ impl Model {
     }
 
     /// Per motor the operating points of the bounds runs (speed in the unit chosen, torque), for the cloud on the
-    /// torque-speed view; empty before the bounds were run.
-    pub fn band_points(&self) -> Vec<Vec<[f64; 2]>> {
+    /// torque-speed view, at most about `most` per motor (every n-th, thinned before they are scaled); empty before the
+    /// bounds were run.
+    pub fn band_points(&self, most: usize) -> Vec<Vec<[f64; 2]>> {
         let Some((_, runs)) = &self.insight.band_runs else { return Vec::new() };
         runs.points
             .iter()
             .enumerate()
             .map(|(k, points)| {
                 let rpm = self.motor_speed_scale(k);
-                points.iter().map(|[w, t]| [w * rpm, *t]).collect()
+                let every = points.len().div_ceil(most).max(1);
+                points.iter().step_by(every).map(|[w, t]| [w * rpm, *t]).collect()
             })
             .collect()
     }

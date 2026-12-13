@@ -216,6 +216,21 @@ fn g4_holds_the_pose_for_its_time() {
     assert!((with[j].0 - with[i].0 - 0.5).abs() < 1e-9, "{} s to {} s", with[i].0, with[j].0);
 }
 
+/// The poses of a program are bounded in total, not only per move: 3 dwells of G4 P3600 are 3 x 3.6 million poses at the
+/// profile cycle of 1 ms, 10.8 million, over the 10 million most (`PLAN_POINTS_MOST`); refused before any is allocated.
+/// (Two, 7.2 million, would be planned; not run here, as it allocates them.)
+#[test]
+fn a_program_of_long_dwells_is_refused_as_a_whole() {
+    let entry = file("xyz-portal.toml");
+    let sim = Sim::new(entry, &entry.config()).unwrap();
+    let plan = |dwells: usize| {
+        let text = format!("G91 F6000\nG1 X10\n{}", "G4 P3600\n".repeat(dwells));
+        let runs = program::read("p.nc", &text, sim.machine.axes(), sim.control.planned_pos()).unwrap();
+        sim.plan_program(&runs, false).map(|p| p.len())
+    };
+    assert_eq!(plan(3).unwrap_err().key, "error-path-long");
+}
+
 /// `profile.feed_override` scales the feed of G1 moves, never the machine's limits, and G0 not at all. G91 F3000 G1
 /// X400 (0.4 m at 0.05 m/s): the cruise at 0.05 m/s lasts (0.4 - 0.05 t) / 0.05 = 7.96 s (t = 2 sqrt(0.05 / 100) = 45 ms,
 /// the ramp up and down to a speed at the jerk 100 m/s^3), at override 0.5 and 0.025 m/s (0.4 - 0.025 t) / 0.025 =

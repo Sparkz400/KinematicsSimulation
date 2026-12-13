@@ -957,12 +957,7 @@ impl Controller {
             .motors()
             .iter()
             .map(|m| -> Result<Option<f64>> {
-                let own = crate::catalog::motor_config(cfg, m.id)?;
-                let rating = |key: &str| own.f64(&format!("ratings.{key}")).ok();
-                let bus = own.f64("drive.bus_voltage_v")?;
-                Ok(rating("dc_link_capacitance_uf")
-                    .zip(rating("braking_threshold_v"))
-                    .map(|(capacitance, threshold)| 0.5 * capacitance * 1e-6 * (threshold * threshold - bus * bus)))
+                crate::analysis::dc_link_room(&crate::catalog::motor_config(cfg, m.id)?)
             })
             .collect::<Result<Vec<_>>>()?;
         // The share of each speed rating the plan keeps back for the velocity loops (`path::speed_kept_of`): the most over
@@ -1588,12 +1583,21 @@ impl Controller {
         runs: &[crate::program::Run],
         time_optimal: bool,
     ) -> std::result::Result<Vec<(f64, Vec<f64>)>, CommandError> {
+        // The dwells alone are counted first, so that a program of dwells is refused before any of them is allocated.
+        let dwelt: f64 = runs.iter().map(|r| (r.dwell_s / self.profile_cycle).round()).sum();
+        if dwelt > crate::path::PLAN_POINTS_MOST {
+            return Err(CommandError { key: "error-path-long" });
+        }
         let mut points = vec![(0.0, self.raw_pos.clone())];
         let mut moves = false;
         for run in runs {
             let (t0, start) = points[points.len() - 1].clone();
             if run.pieces.is_empty() {
                 let ticks = (run.dwell_s / self.profile_cycle).round() as usize;
+                // The sum over the runs is bounded too, before the allocation.
+                if (points.len() + ticks) as f64 > crate::path::PLAN_POINTS_MOST {
+                    return Err(CommandError { key: "error-path-long" });
+                }
                 points.extend((1..=ticks).map(|k| (t0 + k as f64 * self.profile_cycle, start.clone())));
                 continue;
             }
@@ -1606,6 +1610,9 @@ impl Controller {
                 self.run_caps(run).as_deref(),
                 self.run_tolerance(run),
             )?;
+            if (points.len() + planned.len()) as f64 > crate::path::PLAN_POINTS_MOST {
+                return Err(CommandError { key: "error-path-long" });
+            }
             // Each plan starts at its start at 0 s, which the one before has as its end.
             points.extend(planned.into_iter().skip(1).map(|(t, pose)| (t0 + t, pose)));
         }

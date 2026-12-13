@@ -2811,7 +2811,7 @@ const LEVELS: usize = 32;
 const RUN_STEPS: usize = 1 << 18;
 /// The most points a plan may have: ten million, 2.8 hours at a planning cycle of 1 ms (160 MB of
 /// six-axis poses).
-const PLAN_POINTS_MOST: f64 = 1e7;
+pub(crate) const PLAN_POINTS_MOST: f64 = 1e7;
 
 /// What bounds the speed v and the acceleration a along the path at one place of a piece (p', p'', p''': the pose's
 /// derivatives by the distance along the path).

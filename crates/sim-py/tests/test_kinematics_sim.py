@@ -57,6 +57,20 @@ def test_config_get_set_and_refusals():
     assert again.leaves() == cfg.leaves()
 
 
+def test_one_key_assigned_again_and_again_ends_at_the_last_value():
+    # Each assignment replaces the earlier one of its key (the config keeps no list that grows with every one): after
+    # 300 the value is the last, and another key set in between is kept.
+    cfg = ks.Config(FIRST)
+    dt = cfg["sim.dt_s"]
+    effect = next(k for k, v in cfg.leaves().items() if k.startswith("effects.") and isinstance(v, bool))
+    cfg[effect] = not cfg[effect]
+    for k in range(300):
+        cfg["sim.dt_s"] = dt * (1 + (k % 2))
+    cfg["sim.dt_s"] = dt
+    assert cfg["sim.dt_s"] == dt
+    assert cfg[effect] != ks.Config(FIRST)[effect]
+
+
 def test_parts_set_one_after_the_other_come_in_as_with_the_cli():
     sets = ['parts.motor = "1FK2104-5AK"', 'parts.motor_supply = "230v"']
     rows = cli("analyze", FIRST, *[a for s in sets for a in ("--set", s)])

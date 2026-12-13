@@ -508,7 +508,7 @@ Mechanismen sind in `cam.rs` und den Tests von `machine-crank-cam` von Hand nach
 Der Parallel-SCARA `parallel-scara` (eigenes Crate, keine Gelenkmaschine) ist ein liegendes Fünfgelenk: zwei Arme
 drehen um senkrechte Achsen bei x = ±R, jeder trägt ein Unterarmpaar (ein Parallelogramm, die Platte behält ihre
 Ausrichtung) zur Platte, wie bei Mitsubishis RP-Baureihe. Kinematik und Dynamik sind die des planaren Deltas D2, flach
-gelegt (in das Crate kopiert: eine Maschine darf das Crate einer anderen nicht benutzen); die Koordinaten der Platte
+gelegt (derselbe Code, die ebene Gelenkkette von `sim-netlist`, auf der dieses Crate aufbaut); die Koordinaten der Platte
 sind x und y. Die Schwerkraft wirkt entlang -z, aus der Ebene heraus, auf die Gelenklager: die Motoren der Arme tragen
 kein Gewicht, sie beschleunigen nur die Platte und was sie trägt, und halten im Stillstand nichts. An der Platte lassen
 sich zwei Achsen zuschalten: ein Z-Hub (`[z_axis]`, Motor 3), eine Pinole auf einem Kugelgewindetrieb hinter einer

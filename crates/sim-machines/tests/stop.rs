@@ -58,3 +58,19 @@ max_stopping_angle_rad = 10.0
         assert!(worst > 1e-9 && worst < 10.0, "{id}: {worst}");
     }
 }
+
+/// A stop that runs into an end stop fails `stopping-distance` whatever its distance: the end stop cut it short. The
+/// single axis (stroke 0 to 1 m, its cycle from 0.1 m to 0.9 m at up to 1 m/s) stopped by category 1 on an OFF3 ramp of
+/// 4 s, forty times the shipped one (SS1's timer moved out of its way), runs on into an end of its stroke. The limit, 10 m, is far beyond any distance the stroke allows, so only the end stop fails it.
+#[test]
+fn a_stop_into_an_end_stop_fails_the_stopping_distance() {
+    let entry = sim_machines::find("single-axis").unwrap();
+    let mut cfg = entry.config();
+    cfg.set_text("drive.off3_ramp_s = 4.0").unwrap();
+    cfg.set_text("drive.ss1_time_s = 10.0").unwrap();
+    sim_components::set_config_text(entry, &mut cfg, "ratings.max_stopping_distance_m = 10.0").unwrap();
+    let found = study(entry, &cfg, StopCategory::One, 0).unwrap();
+    assert!(found.stops.iter().any(|s| s.hard_stop), "{:?}", found.stops);
+    let judged = found.verdicts.iter().find(|v| v.check == "stopping-distance").unwrap();
+    assert!(judged.value < judged.limit && !judged.ok, "{judged:?}");
+}

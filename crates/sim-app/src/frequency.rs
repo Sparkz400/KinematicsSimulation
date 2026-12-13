@@ -4,14 +4,12 @@
 //! phases, the phase crossover). It runs in a thread of its own, with progress and a cancel switch, as the app's other
 //! long runs do. No text for the user is written here.
 
-use crate::model::Message;
+use crate::model::{Job, Message, answer};
 use sim_components::analysis::{
-    CANCELLED, LoopMargins, LoopPoint, Progress, backlash_hammering, loop_margins, velocity_loop_responses,
+    LoopMargins, LoopPoint, Progress, backlash_hammering, loop_margins, velocity_loop_responses,
 };
 use sim_core::{Config, ConfigError, MachineEntry};
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use std::sync::{Arc, Mutex};
 
 /// What the measurement gives the tab.
 #[derive(Debug, Clone)]
@@ -25,34 +23,28 @@ pub struct Response {
     pub markers: Vec<(&'static str, f64)>,
 }
 
-type Answer = Result<(Config, Response), Message>;
-
 /// The tab's state: the last result with the config it was measured for, the motor shown, and the job under way.
+/// Dropping or replacing the job cancels it: a machine switched or a window closed stops the measurement.
 #[derive(Default)]
 pub struct LoopResponse {
     pub result: Option<(Config, Response)>,
     pub motor: usize,
-    job: Option<(Arc<Progress>, Mutex<Receiver<Answer>>)>,
+    job: Option<Job<(Config, Response)>>,
 }
 
 impl LoopResponse {
     /// Starts the measurement with `config` as it is now; one under way is cancelled.
     pub fn start(&mut self, entry: &'static MachineEntry, config: &Config) {
-        self.cancel();
-        let (progress, config, (send, receive)) = (Arc::new(Progress::default()), config.clone(), channel());
-        let watch = progress.clone();
-        std::thread::spawn(move || {
-            let answer = measure(entry, &config, &watch).map_err(|e| (e.key(), e.detail().to_string()));
-            let _ = send.send(answer.map(|response| (config, response)));
-        });
-        self.job = Some((progress, Mutex::new(receive)));
+        let config = config.clone();
+        self.job = Some(Job::spawn(move |progress| {
+            let response = measure(entry, &config, progress).map_err(|e| (e.key(), e.detail().to_string()))?;
+            Ok((config, response))
+        }));
     }
 
     /// Stops the measurement under way: its thread ends after the points it is measuring, and nothing of it arrives.
     pub fn cancel(&mut self) {
-        if let Some((progress, _)) = self.job.take() {
-            progress.cancel.store(true, Relaxed);
-        }
+        self.job = None;
     }
 
     pub fn running(&self) -> bool {
@@ -61,17 +53,12 @@ impl LoopResponse {
 
     /// Measurements done and planned so far (the refinement adds to them).
     pub fn progress(&self) -> Option<(usize, usize)> {
-        self.job.as_ref().map(|(p, _)| (p.done.load(Relaxed), p.total.load(Relaxed)))
+        self.job.as_ref().map(|job| (job.progress.done.load(Relaxed), job.progress.total.load(Relaxed)))
     }
 
-    /// Takes in the answer, if there is one; the message of a measurement that failed. A thread gone without an
-    /// answer (it panicked) answers with a message.
+    /// Takes in the answer, if there is one; the message of a measurement that failed.
     pub fn poll(&mut self) -> Option<Message> {
-        let answer = match self.job.as_ref()?.1.lock().map(|job| job.try_recv()) {
-            Ok(Err(TryRecvError::Empty)) => return None,
-            Ok(Ok(answer)) => answer,
-            _ => Err(("ui-job-ended", String::new())),
-        };
+        let answer = answer(self.job.as_ref()?)?;
         self.job = None;
         match answer {
             Ok(result) => {
@@ -81,13 +68,6 @@ impl LoopResponse {
             }
             Err(message) => Some(message),
         }
-    }
-}
-
-impl Drop for LoopResponse {
-    /// A machine switched or a window closed stops the measurement rather than leave it running for nothing.
-    fn drop(&mut self) {
-        self.cancel();
     }
 }
 
@@ -104,11 +84,6 @@ pub fn measure(entry: &MachineEntry, config: &Config, progress: &Progress) -> Re
         .map(|(motor, c)| Ok(LoopMargins { hammering: backlash_hammering(entry, cfg, motor)?, ..loop_margins(c) }))
         .collect::<Result<_, ConfigError>>()?;
     Ok(Response { margins, curves, modes, markers: markers(cfg) })
-}
-
-/// Whether an error is the answer of a cancelled measurement.
-pub fn cancelled(e: &ConfigError) -> bool {
-    matches!(e, ConfigError::Invalid(key) if key == CANCELLED)
 }
 
 /// The frequencies the config filters or shapes at: the input shaper's (the first, the second and each of
@@ -284,6 +259,7 @@ mod tests {
         assert!((plant[1].atan2(plant[0]).to_degrees() + 90.0).abs() < 5.0, "{plant:?}");
         let cancelled_one = Progress::default();
         cancelled_one.cancel.store(true, Relaxed);
-        assert!(super::cancelled(&measure(entry, &entry.config(), &cancelled_one).unwrap_err()));
+        let cancelled = measure(entry, &entry.config(), &cancelled_one).unwrap_err();
+        assert!(matches!(cancelled, sim_core::ConfigError::Invalid(key) if key == sim_components::analysis::CANCELLED));
     }
 }
