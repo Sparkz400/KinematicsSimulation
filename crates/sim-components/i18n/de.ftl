@@ -284,6 +284,7 @@ effect-sensor_noise = Messrauschen (Geber und Strom)
 effect-shaper_follows_pose = Input Shaper folgt der Pose
 param-dc_link_overvoltage_v = Zwischenkreisspannung, bei der der Antrieb abschaltet [V]
 param-gearbox_max_input_speed_rpm = Maximale Getriebe-Antriebsdrehzahl [1/min]
+param-gearbox_rated_input_speed_rpm = Thermische Getriebe-Antriebsdrehzahl n1N (Mittel bei Nennmoment) [1/min]
 param-shaft_max_radial_load_n = Zulässige Radialkraft auf die Scheibenwelle [N]
 param-guide_max_load_n = Zulässige Führungsbelastung [N]
 param-guide_moment_x_nm = Zulässiges Führungsmoment Mx (um die Fahrtrichtung) [N m]

@@ -28,7 +28,7 @@ pub struct Family {
     pub belt: bool,
 }
 
-/// The families the dialog offers. shortcut: no screw-driven single axis, as machines/ has no such file to start from;
+/// The families the dialog offers. shortcut: no screw-driven axis of its own, as machines/ has no such file to start from;
 /// add one there and a line here.
 pub const FAMILIES: [Family; 3] = [
     Family {

@@ -963,7 +963,7 @@ fn the_cycle_is_analysed_and_judged_in_the_app(entry: &'static MachineEntry) {
     }
     // One row per figure and one column per motor: peak, RMS and cubic-mean torque, winding rise, energy
     // drawn and fed back, the braking resistor's energy and mean power, the highest DC link voltage, the energy
-    // fed back into the mains (zero without the regenerative supply), and since the motor and drive model of
+    // fed back into the mains ("–" without the regenerative supply), and since the motor and drive model of
     // 14 November the housing's rise and the drive's overload image (zero with their switches off, as shipped):
     // 1 + 12 rows.
     assert_eq!(motors[0][0], "Figure");
@@ -987,7 +987,8 @@ fn the_cycle_is_analysed_and_judged_in_the_app(entry: &'static MachineEntry) {
         figures.iter().filter(|l| l.is_some()).count()
     };
     assert_eq!(motors.len(), if belted && rated { 16 } else { 13 + lives }, "{}", entry.id);
-    assert!(row(motors, "Fed back into the mains [J]").iter().all(|cell| shows(cell, 0.0)), "{motors:?}");
+    // No shipped machine has the regenerative supply on: its row reads "–", the switch it needs on hover (`off_cell`).
+    assert!(row(motors, "Fed back into the mains [J]").iter().all(|cell| cell.starts_with('\u{2013}')), "{motors:?}");
     for (k, m) in load.motors.iter().enumerate() {
         let figures = [
             ("Peak torque [N m]", m.peak_torque),
@@ -1245,8 +1246,9 @@ fn the_app_optimises_the_cycle_and_applies_the_settings(entry: &'static MachineE
     }
     // At least 5 % shorter; 2 % where the cycle as configured leaves less than a tenth of the settling tolerance, which
     // a faster move uses up (the screw's 46 of 50 um: 2.9 % shorter by acceleration and jerk alone).
-    let settling = judged.iter().find(|v| v.check == "settling").unwrap();
-    let shorter = if settling.value > 0.9 * settling.limit { 0.98 } else { 0.95 };
+    // A machine without an axis in m has "settling-angle" in its place (`analysis::verdicts`).
+    let settling = judged.iter().find(|v| v.check == "settling" || v.check == "settling-angle");
+    let shorter = if settling.is_some_and(|s| s.value > 0.9 * s.limit) { 0.98 } else { 0.95 };
     // And no more than a motor's heating allows: it goes as the torque squared, the torque that accelerates as 1 / T^2,
     // so a cycle T shorter by the factor f heats by 1 / f^4 (the torque against gravity does not grow, which leaves a
     // little more). The four-arm delta's motor 1, whose arm lies along the traverse, is at 90.2 % of its thermal limit

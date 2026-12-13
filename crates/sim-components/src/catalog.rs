@@ -1418,7 +1418,13 @@ pub fn apply_gearbox(cfg: &mut Config, name: &str) -> Result<(), ConfigError> {
     // The thermal input speed n1N (the mean input speed the maker allows at the rated torque) comes with the article
     // whether or not the config had the key: no shipped config rates its own gearbox's (`gearbox-thermal-speed`).
     if let Some(speed) = get("rated_input_speed_rad_s") {
-        set(cfg, "ratings.gearbox_rated_input_speed_rpm", in_unit(speed, 30.0 / PI))?;
+        let path = "ratings.gearbox_rated_input_speed_rpm";
+        let rpm = in_unit(speed, 30.0 / PI);
+        if cfg.get(path).is_ok() {
+            set(cfg, path, rpm)?;
+        } else {
+            cfg.set_text_within(&format!("{path} = {rpm:?}"), &cfg.clone(), &[path])?;
+        }
     }
     let rated = need("rated_output_torque_nm")?;
     set_if_present(cfg, "gearbox.efficiency_torque_nm", rated)?;

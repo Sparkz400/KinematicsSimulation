@@ -203,6 +203,7 @@ pub const LIMIT_KEYS: &[(&str, &[&str])] = &[
     ("gearbox-radial-load", &["ratings.shaft_max_radial_load_n"]),
     ("gearbox-continuous", &["ratings.gearbox_rated_torque_nm"]),
     ("gearbox-input-speed", &["ratings.gearbox_max_input_speed_rpm"]),
+    ("gearbox-thermal-speed", &["ratings.gearbox_rated_input_speed_rpm"]),
     ("gearbox-peak", &["ratings.gearbox_max_torque_nm"]),
     ("pulley-bearing-life", &["ratings.required_life_h", "ratings.pulley_bearing_load_rating_n"]),
     (
@@ -282,6 +283,7 @@ pub const UNITS: &[(&str, &str)] = &[
     ("gearbox-radial-load", "N"),
     ("gearbox-continuous", "N m"),
     ("gearbox-input-speed", "rpm"),
+    ("gearbox-thermal-speed", "rpm"),
     ("gearbox-peak", "N m"),
     ("pulley-bearing-life", "h"),
     ("gearbox-life", "h"),
@@ -458,7 +460,7 @@ const NEEDS: &[(&str, bool, &[&str], &[&str])] = &[
 
 /// The checks `cfg` (resolved) asks for that `rows` (check and motor of each verdict of the config as it is) have no
 /// row of:
-/// - a check whose ratings are there in part (`NEEDS`: the winder's gearbox life without a reference speed);
+/// - a check whose ratings are there in part (`NEEDS`: a web unwind machine's gearbox life without a reference speed);
 /// - "settling" and "tracking" (and their "-angle" twins) on a machine with no axis in m (in rad): nothing to judge, so
 ///   `analysis::verdicts` makes no row;
 /// - "self-collision" where the machine has no two parts not joined at its start pose;
@@ -618,7 +620,7 @@ mod tests {
         Band::of(Verdict { check, motor: Some(0), value, limit, ok })
     }
 
-    /// The winder's gearbox life read 6084053913 h (700,000 years) with a margin of +100 %; a full DC link read as a
+    /// A web unwind machine's gearbox life read 6084053913 h (700,000 years) with a margin of +100 %; a full DC link read as a
     /// check at its limit. Each now carries a note, and a life above 1e6 h is shown as such (the number stays).
     #[test]
     fn a_life_beyond_the_cap_and_a_full_link_carry_a_note() {

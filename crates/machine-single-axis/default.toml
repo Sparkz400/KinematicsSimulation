@@ -520,7 +520,7 @@ bearing_reliability_percent = 90.0
 # for its rating life (C / P)^3 * 10^6 / (60 n) h. [catalogue] The output bearing of the NRB120 above, whose 1500 N of
 # average radial force FR,eq for 30000 h at 100 r/min in the middle of the shaft (Table 7-14 of the configuration manual)
 # give C = 1500 N * (30000 * 60 * 100 / 10^6)^(1/3) = 8469 N. The NRB060 allows 340 N there (C = 1920 N), the NRB080
-# 650 N (C = 3670 N): on the T-gantry's cycle, with the fatigue limit below taken in the same way from their C, they
+# 650 N (C = 3670 N): on the two-axis belt gantry's cycle, with the fatigue limit below taken in the same way from their C, they
 # would last about 1440 h and 16300 h, short of required_life_h.
 pulley_bearing_load_rating_n = 8469.0
 # The life modification factor a_ISO of ISO 281:2007 on that bearing's life, L_nm = a1 * a_ISO * L10, from the viscosity

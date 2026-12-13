@@ -5598,10 +5598,10 @@ pub fn compare_effect(entry: &MachineEntry, cfg: &Config, effect: &str) -> Resul
 
 #[cfg(test)]
 mod tests {
-    /// The bands table showed a check that only a run at a bound brought up (the overhead crane's
+    /// The bands table showed a check that only a run at a bound brought up (a crane's
     /// "thermal-cycle-repeat", where one bound's warm start did not converge) with that run's value, limit and FAIL in
-    /// the columns of the config as it is, and only the nominal limit of a limit with bounds of its own (the mover
-    /// track's guide load). Run 0 is the config as it is.
+    /// the columns of the config as it is, and only the nominal limit of a limit with bounds of its own (a track of
+    /// movers' guide load). Run 0 is the config as it is.
     #[test]
     fn a_band_says_whether_the_nominal_run_had_it_and_how_far_its_limit_moved() {
         use super::{Verdict, bands_of};
