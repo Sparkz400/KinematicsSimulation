@@ -5099,11 +5099,22 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
 - 5: `stopping-distance` fails when any stop ran into a hard stop (its distance is cut short by the end stop, whichever
   stop is the worst). No shipped config has `max_stopping_distance_m` or `max_stopping_angle_rad`, so no shipped
   machine changes; no regression test (no shipped machine's stop reaches an end stop).
+- Review (R1, by experiment): each fix's test fails with the fix taken out. 1 flagged the reference speed and the pulley
+  bearing rating only where the row lacked a column, though `apply_gearbox` never sets them: now flagged whenever the
+  config has them (the test's new case fails without it); `sim-cli search single-axis --series 1FK2104 --gearboxes NRB`
+  flags all 105 rows, the NRB060 still passing (flag only). 3's test only called `housing_at`, green without the fix:
+  `a_warm_start_with_iron_loss_starts_the_housing_where_it_settles` (sim-machines belt_and_heat) runs the warm start
+  (iron loss, two nodes): the housing ends at the settled 41.71 K, without the fix 5.1 K lower. 5 has its test now,
+  `a_stop_into_an_end_stop_fails_the_stopping_distance` (single axis, category 1 on a 4 s OFF3 ramp). Seen: `motor_config`
+  applied to its own result changes `[bounds]` of a motor with `[parts.<id>]` (the life figures read no bounds).
 
 ## Audit round 3, group B (2026-12-13)
 
 - 3 and 17: the parallel SCARA drops its copy of `Legs` and the 2 x 2 helpers (about 140 lines) and uses `sim_netlist::linkage` (a `BUILT_ON` entry in architecture.rs; mechanisms.md in both languages and the module doc reworded), which has the finite inverse where c = a. Test `the_inverse_is_finite_where_the_half_angle_equations_leading_coefficient_vanishes`.
 - 18: one `sim_components::chain::generalized_eigen` (Cholesky check, symmetrised L^-1 K L^-T, Jacobi, shapes scaled to x^T M x = 1) replaces the copies in `matrix_modes_at`, the T-gantry, `sim-netlist` `every_mode`, the wafer handler and the cable robot (which gave NaN for a mass matrix that is not positive definite: now `None`). One `chain::lower_of_three_spheres` (with `clamp` for the H4's Newton start) replaces the copies in `spatial.rs`, delta-linear and delta-h4, and one `chain::inverse3` the 3 x 3 inverse of spatial and delta-linear. Test `the_generalised_eigenpairs_are_the_hand_solved_ones_and_a_negative_mass_gives_none`. `spatial::condition_number` (closed form) is kept: it runs every output step as a signal, the generic Jacobi version would be slower.
+- Review (R1, by experiment): `generalized_eigen`'s test had the two hand-solved shapes swapped (l = 1 has x = (1, 1) /
+  sqrt 6, l = 3 has (1, -1) / sqrt 2); corrected, and its comment no longer names a machine (architecture rule 5). Without
+  the Cholesky check it fails; the SCARA test fails with the old half-angle formula put back into `linkage.rs`.
 
 ## Audit round 3, group C (2026-12-13)
 
@@ -5122,6 +5133,15 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
   it would no longer replay). `test_one_key_assigned_again_and_again_ends_at_the_last_value` (sim-py, pytest).
 - S-FMI3, `fmi3SetBoolean` read the importer's bytes as `bool`: read as `u8`, non-zero is true.
   `a_boolean_byte_other_than_0_and_1_is_true` (sim-fmi).
+- Review (R1, by experiment): `a_fault_injected_into_a_running_simulation_begins_now_and_a_refused_one_changes_nothing`
+  expected the old pile-up; now a second injection of the same part and kind replaces the first, one starting later is
+  added. Dropping the entries is bit for bit the old pile-up (state and fault energy of 1528 part:kind on every machine,
+  injected at 0.8, 0.3, 0, 0.6). Found doing so, older than this round: a fault the controller holds (a drive's, the
+  supply's, the fieldbus's, the load encoder's) injected again at severity 0, or left out of a reconfigured config, stayed
+  in force, as the controller outlives the reconfigure and the new bookkeeping starts at 0: `reconfigure` now sets the old
+  ones back to none before the new ones go in. `a_controller_fault_injected_again_at_0_is_gone` (sim-machines faults).
+  7 and S-FMI3 stay green without their fixes (pins: the message is the same, and the byte read as `bool` is undefined
+  behaviour that the build does not show); 9 fails without its checks.
 
 ## Audit round 3, group D (2026-12-13)
 

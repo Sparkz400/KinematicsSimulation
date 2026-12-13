@@ -1332,24 +1332,26 @@ fn strain_wave(row: &Row) -> bool {
 }
 
 /// What a gearbox of the catalogue leaves to estimates, by name (see `estimated_data`): "gearbox-efficiency" (a strain wave
-/// gear: `STRAIN_WAVE_EFFICIENCY`), "gearbox-ratings-kept" (the row prints no input speed or radial force: the config's ratings, the old gearbox's, still judge it) and "gearbox-mass" (no mass printed; the search ranks by the motor's alone).
+/// gear: `STRAIN_WAVE_EFFICIENCY`), "gearbox-ratings-kept" (the config has a rating `apply_gearbox` leaves as the old
+/// gearbox's, which still judges the new one: the input speed or radial force where the row prints none, the reference
+/// speed and the pulley bearing's rating always) and "gearbox-mass" (no mass printed; the search ranks by the motor's
+/// alone).
 pub fn estimated_gearbox_data(cfg: &Config, name: &str) -> Vec<&'static str> {
     let mut out = Vec::new();
     if let Some((g, _)) = mechanics::find_gearbox(name) {
         if printed_efficiency(&g.row).is_none() && strain_wave(&g.row) {
             out.push("gearbox-efficiency");
         }
-        // `apply_gearbox` leaves a rating the row does not print as the old gearbox's, and the verdicts judge against it.
+        // `apply_gearbox` sets these from the column named, where the row prints it; the last two from none.
         let kept = [
-            ("max_input_speed_rad_s", "gearbox_max_input_speed_rpm"),
-            ("max_radial_force_n", "shaft_max_radial_load_n"),
-            ("max_radial_force_n", "pulley_bearing_load_rating_n"),
-            ("max_input_speed_rad_s", "gearbox_reference_speed_rpm"),
+            (Some("max_input_speed_rad_s"), "gearbox_max_input_speed_rpm"),
+            (Some("max_radial_force_n"), "shaft_max_radial_load_n"),
+            (None, "pulley_bearing_load_rating_n"),
+            (None, "gearbox_reference_speed_rpm"),
         ];
-        if kept
-            .iter()
-            .any(|(column, rating)| number(&g.row, column).is_none() && cfg.f64(&format!("ratings.{rating}")).is_ok())
-        {
+        if kept.iter().any(|(column, rating)| {
+            column.is_none_or(|c| number(&g.row, c).is_none()) && cfg.f64(&format!("ratings.{rating}")).is_ok()
+        }) {
             out.push("gearbox-ratings-kept");
         }
     }
@@ -3260,6 +3262,17 @@ guide_carriages = {bad}
         assert!(estimated_gearbox_data(&with, &name).contains(&"gearbox-ratings-kept"));
         let without = Config::parse("format_version = 1\n").unwrap();
         assert!(!estimated_gearbox_data(&without, &name).contains(&"gearbox-ratings-kept"));
+        // `apply_gearbox` never sets the pulley bearing's rating: kept, and flagged, even for a row that prints both columns.
+        let printed = mechanics::all_gearboxes()
+            .into_iter()
+            .find(|g| {
+                number(&g.row, "max_radial_force_n").is_some() && number(&g.row, "max_input_speed_rad_s").is_some()
+            })
+            .unwrap();
+        let printed = mechanics::gearbox_name(&printed.row);
+        assert!(!estimated_gearbox_data(&with, &printed).contains(&"gearbox-ratings-kept"));
+        let bearing = Config::parse("format_version = 1\n[ratings]\npulley_bearing_load_rating_n = 8469.0\n").unwrap();
+        assert!(estimated_gearbox_data(&bearing, &printed).contains(&"gearbox-ratings-kept"));
     }
 
     /// A config with what `apply_motor` and `apply_gearbox` read and a pulley rating, and the first Kollmorgen motor with
