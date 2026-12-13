@@ -1,5 +1,7 @@
 # Overview and tour
 
+New here? Start with [First sizing in 10 minutes](quick-start.md).
+
 What the simulator can tell you, what it cannot, and a five-minute tour of the command line with real output. Start with the [README](../README.md) for installation.
 
 ## What it can and cannot tell you

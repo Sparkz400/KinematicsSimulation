@@ -4,6 +4,7 @@
 
 # English
 
+- [First sizing in 10 minutes](quick-start.md)
 - [Overview and tour](overview.md)
 - [Installing a release](install.md)
 - [User guide](user-guide.md)
@@ -26,6 +27,7 @@
 # Deutsch
 
 - [Kinematics Simulation (Einstieg)](de/README.md)
+- [Erste Auslegung in 10 Minuten](de/schnellstart.md)
 - [Überblick und Grenzen](de/ueberblick.md)
 - [Benutzerhandbuch](de/benutzerhandbuch.md)
 - [Maschinendateien](de/maschinendateien.md)
