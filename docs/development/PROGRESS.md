@@ -5348,6 +5348,10 @@ below is written and needs its first run (and the see-it-fail check where it say
   before: the other examples on these 20 configs (search, optimise, sensitivity, tuning, margins, step, bode, sweep,
   modes, stop, accuracy, breakdown, budget, compare, fit, replay, the quick start's single axis, the stepper,
   induction and pneumatic axes, the inclined linear delta, the rest of mcp.md).
+  The velocity loops' least phase margin with friction on falls by 2.5 to 3.7° (`margins --bands`: single axis
+  50.3 → 47.0°, T-gantry 49.6 → 45.9°, EXCT-30 48.8 → 46.3°; gain margins within 0.04 dB; all pass, far above the 35°
+  the gains were tuned to; friction off unchanged): the constant σ1 had damped the loop. `sim-app`'s frequency test
+  takes the single axis's new margins (59.92° / 11.56 dB → 56.59° / 11.54 dB, as `sim-cli margins` prints them).
 - **Gearbox thermal speed** (`analysis.rs`, `catalog.rs`). New verdict `gearbox-thermal-speed`: the time mean of the
   motor's |speed| over the pass, dwells included (WITTENSTEIN "incl. pause time", Harmonic Drive, Siemens; Apex leaves
   pauses out, so it reads low for Apex; Neugart gives no formula), against `ratings.gearbox_rated_input_speed_rpm` (n1N).
