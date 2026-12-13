@@ -2755,6 +2755,25 @@ pub fn with_progress<T>(progress: &std::sync::Arc<Progress>, job: impl FnOnce() 
     }
 }
 
+thread_local! {
+    /// What `on_step` installed on this thread.
+    static ON_STEP: std::cell::Cell<Option<fn(f64)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Calls `hook` with the base step's length after every base step any simulation on this thread takes (`None`: no
+/// call): how a front end without threads (the browser module) tells how far a long analysis has got. It sees time
+/// simulated, not a share of a total, which a warm start does not know beforehand.
+pub fn on_step(hook: Option<fn(f64)>) {
+    ON_STEP.set(hook);
+}
+
+/// After a base step of `dt` (`Sim::step`).
+pub(crate) fn stepped(dt: f64) {
+    if let Some(hook) = ON_STEP.get() {
+        hook(dt);
+    }
+}
+
 /// Ends the current job at once (an unwind to `with_progress`) where it was cancelled; does nothing outside a job. For
 /// the long loops that do not go through `on_all_cores`.
 pub fn check_cancelled() {
