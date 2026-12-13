@@ -420,7 +420,7 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some("margins") => margins(args, tr),
         Some("tune") => tune(args, tr),
         Some("modes") => modes(args),
-        Some("workspace") => workspace(args),
+        Some("workspace") => workspace(args, tr),
         Some("faults") => faults(args),
         Some("replay") => replay(args, tr),
         Some("fit") => fit(args, tr),
@@ -581,7 +581,7 @@ fn poses(args: &Args, sim: &Sim, cfg: &Config, tr: &Translations) -> Result<Opti
 /// which motor, how long after the fault began, the stopping distance per axis and when the machine stood).
 fn tell_faults(tr: &Translations, faults: &[sim_components::inject::FaultLine], motors: &[sim_core::MotorInfo]) {
     for f in faults {
-        let what = format!("{} {}, {:.2} from {:.4} s", f.part, f.kind, f.severity, f.start_s);
+        let what = format!("{} {}, {:.2} {} {:.4} s", f.part, f.kind, f.severity, tr.tr("cli-fault-from"), f.start_s);
         let line = if f.injected { "cli-fault-line-injected" } else { "cli-fault-line" };
         eprintln!("{}", tr.tr_arg(line, &what));
         match &f.detected {
@@ -2553,7 +2553,7 @@ fn mode_shapes(args: &Args, entry: &'static MachineEntry, cfg: &Config) -> Resul
 /// middle of the third axis's range by default) with `--points` nodes a side (61): per node x, y, the condition number
 /// (inf out of reach), whether the machine goes there (1) and the largest tool acceleration in the worst direction in
 /// m/s^2, with each motor's peak torque.
-fn workspace(args: &Args) -> Result<(), Failure> {
+fn workspace(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
     let points = args.whole("--points", 61, 2, MOST)?;
     let sim = Sim::new(entry, &cfg)?;
@@ -2566,8 +2566,11 @@ fn workspace(args: &Args) -> Result<(), Failure> {
     }
     let peak: Vec<f64> = (0..sim.machine.motors().len()).map(|k| sim.control.drive_params_of(k).peak_torque).collect();
     let slice = sim_components::shapes::workspace_slice(sim.machine.as_ref(), z, points, &peak).ok_or_else(none)?;
+    eprintln!("{}", tr.tr_arg("cli-workspace-slice", &format!("{} = {z:.4} {}", third.id, third.unit)));
+    // The machine's own axes, a unit other than m named: a map in x and y keeps its header "x,y".
+    let column = |a: &sim_core::AxisInfo| if a.unit == "m" { a.id.to_string() } else { format!("{}_{}", a.id, a.unit) };
     let mut out = output(args, "--out")?;
-    writeln!(out, "x,y,condition,goes,acceleration_m_s2").map_err(io)?;
+    writeln!(out, "{},{},condition,goes,acceleration_m_s2", column(&axes[0]), column(&axes[1])).map_err(io)?;
     let at = |(low, high): (f64, f64), i: usize| low + (high - low) * i as f64 / (slice.n - 1) as f64;
     for k in 0..slice.n * slice.n {
         let (x, y) = (at(slice.x, k % slice.n), at(slice.y, k / slice.n));

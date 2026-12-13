@@ -27,7 +27,8 @@ use sim_components::motor_fit::{Identified, QUANTITIES};
 use sim_components::trace::{Trace, TraceError, differences, overlay_csv, per_axis_fit, replay};
 use sim_components::{Command, CommandError, Sim, path};
 use sim_core::{
-    Config, ConfigError, Machine, MachineEntry, Mode, Scene, SignalInfo, TEMPERATURE_PREFIX, TORQUE_PARTS, Translations,
+    Config, ConfigError, Machine, MachineEntry, Mode, MotorInfo, Scene, SignalInfo, TEMPERATURE_PREFIX, TORQUE_PARTS,
+    Translations,
 };
 use sim_machines::{MACHINES, translations};
 use std::collections::VecDeque;
@@ -465,6 +466,33 @@ struct Cache {
 }
 
 /// The ids of a machine's belt sections.
+/// The report of a sweep of every motor from each motor's response. A motor at which every frequency was left out (the
+/// machine drifted, or never settled) has an empty response with all of them named left out; the sweep is refused only
+/// where every motor's was, each motor named with its frequencies.
+fn sweep_report(
+    responses: Vec<Result<Vec<SweepPoint>, ConfigError>>,
+    frequencies: &[f64],
+    motors: &[MotorInfo],
+    tr: &Translations,
+) -> Result<Report, Message> {
+    let every_left_out = |r| match r {
+        Err(ConfigError::Part("error-sweep-left", _)) => Ok(Vec::new()),
+        r => r,
+    };
+    let sweeps: Vec<_> = responses
+        .into_iter()
+        .map(every_left_out)
+        .collect::<Result<_, _>>()
+        .map_err(|e: ConfigError| (e.key(), e.detail().to_string()))?;
+    let left_out: Vec<_> = sweeps.iter().map(|points| left_out(frequencies, points)).collect();
+    if !frequencies.is_empty() && sweeps.iter().all(Vec::is_empty) {
+        let named =
+            motors.iter().zip(&left_out).map(|(m, hz)| format!("{}: {}", tr.tr(m.key), hz.as_deref().unwrap_or("")));
+        return Err(("error-sweep-left", named.collect::<Vec<_>>().join("; ")));
+    }
+    Ok(Report::Sweep(sweeps, left_out))
+}
+
 fn belt_ids_of(machine: &dyn Machine) -> Vec<&'static str> {
     machine.belt_sections().iter().map(|b| b.id).collect()
 }
@@ -2694,9 +2722,7 @@ impl Model {
                         let frequencies = log_spaced(inputs.sweep_from, inputs.sweep_to, inputs.sweep_count);
                         let sweep =
                             |motor: usize| frequency_sweep(entry, &config, motor, &frequencies, inputs.sweep_amplitude);
-                        let sweeps: Vec<_> = (0..motors.len()).map(sweep).collect::<Result<_, _>>().map_err(refused)?;
-                        let left_out = sweeps.iter().map(|points| left_out(&frequencies, points)).collect();
-                        Report::Sweep(sweeps, left_out)
+                        sweep_report((0..motors.len()).map(sweep).collect(), &frequencies, &motors, &tr)?
                     }
                     Analysis::SweepFit => {
                         let measured = parse_sweep(&read(&inputs.sweep_file)?).map_err(|e| (e.key, e.detail))?;
@@ -4152,6 +4178,32 @@ impl Model {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    /// A sweep at which every frequency of one motor is left out (the machine drifted, or never settled) and another
+    /// motor has its points: the others are shown, the first one's response empty with its frequencies named left out
+    /// (it refused the whole sweep, naming no motor). Only where every motor's is left out is the sweep refused, each
+    /// motor named with its frequencies.
+    #[test]
+    fn a_motor_with_every_frequency_left_out_does_not_refuse_the_others() {
+        let tr = texts("en", MACHINES[0]);
+        let motor = |key| MotorInfo { id: "m", key };
+        let motors = [motor("motor-a"), motor("motor-b")];
+        let frequencies = [7.955192, 8.269084];
+        let drifted = || Err(ConfigError::Part("error-sweep-left", "7.96, 8.27 Hz".into()));
+        let point = SweepPoint { frequency: frequencies[1], gain: 2.0, phase_deg: -90.0 };
+        let Ok(Report::Sweep(sweeps, left)) =
+            sweep_report(vec![drifted(), Ok(vec![point])], &frequencies, &motors, &tr)
+        else {
+            panic!("refused")
+        };
+        assert!(sweeps[0].is_empty() && sweeps[1].len() == 1, "{sweeps:?}");
+        assert_eq!(left, [Some("7.96, 8.27 Hz".to_string()), Some("7.96 Hz".to_string())]);
+        let Err((key, detail)) = sweep_report(vec![drifted(), drifted()], &frequencies, &motors, &tr) else {
+            panic!("not refused")
+        };
+        let (a, b) = (tr.tr("motor-a"), tr.tr("motor-b"));
+        assert_eq!((key, detail), ("error-sweep-left", format!("{a}: 7.96, 8.27 Hz; {b}: 7.96, 8.27 Hz")));
+    }
 
     /// 9.9996 rounds up to 10.00 (four digits), not 10.000; a failing 1.0004 against 1.000 shows the difference
     /// (1.0004e0 against 1.0000e0), a passing one does not; only plain SI units take a prefix.

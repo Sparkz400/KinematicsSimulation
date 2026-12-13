@@ -730,6 +730,35 @@ async fn a_crashed_client_is_no_longer_timed() {
     assert!(writes.mean_s() < 0.006, "{} s: the crashed session's figures", writes.mean_s());
 }
 
+/// A PLC that writes 30 times every 10 ms, stalls 1.5 s while a second client reads every 100 ms, and writes again: its
+/// series goes on (30 intervals, the longest the 1.5 s stall), it does not start empty because the reader's requests
+/// came while it was silent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plc_that_stalls_while_another_client_reads_keeps_its_series() {
+    let pki = scratch("stalled-plc");
+    let (link, url) = start(&pki, Security::default()).await;
+    let ns = link.namespace;
+    let none = (SecurityPolicy::None, MessageSecurityMode::None);
+    let a = connect(&url, &pki.join("a"), none.0, none.1, IdentityToken::Anonymous).await.unwrap();
+    let b = connect(&url, &pki.join("b"), none.0, none.1, IdentityToken::Anonymous).await.unwrap();
+    assert!(write(&a, ns, "command.reset_pacing", true.into()).await);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let mut at = Instant::now();
+    for _ in 0..30 {
+        spin_until(at);
+        assert!(write(&a, ns, "command.path_time_optimal", false.into()).await);
+        at += Duration::from_millis(10);
+    }
+    assert_eq!(link.clients.lock().unwrap().writes.count, 29);
+    for _ in 0..15 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        read(&b, ns, "status.busy").await;
+    }
+    assert!(write(&a, ns, "command.path_time_optimal", false.into()).await);
+    let writes = link.clients.lock().unwrap().writes.clone();
+    assert!(writes.count == 30 && writes.max_s > 1.4, "{} intervals, the longest {} s", writes.count, writes.max_s);
+}
+
 /// A server on the IPv6 loopback: its endpoints carry the address in brackets (`opc.tcp://[::1]:port/`), so that a client that
 /// connects there finds the endpoint it asks for. Skipped on a machine without an IPv6 loopback.
 #[tokio::test(flavor = "multi_thread")]
