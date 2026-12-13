@@ -128,14 +128,20 @@ jobs:
       id-token: write
       checks: read
     steps:
-      # CI never runs on a tag, but the tagged commit was pushed to main, so its push run left a `ci-ok` check run on
-      # this very SHA: no green gate on the commit, no upload to PyPI.
+      # CI never runs on a tag, but the tagged commit was pushed to main, so its push run leaves a `ci-ok` check run on
+      # this very SHA: no green gate on the commit, no upload to PyPI. Pushed together with the tag, that run may still
+      # be going: wait for it (CI ends within 15 minutes; up to an hour here for a queue).
       - name: CI passed on this commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          n=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=ci-ok" -q '[.check_runs[]|select(.conclusion=="success")]|length')
-          test "$n" -gt 0 || { echo "no successful ci-ok check run on $GITHUB_SHA"; exit 1; }
+          for _ in $(seq 60); do
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=ci-ok" -q '.check_runs')
+            test "$(jq '[.[]|select(.conclusion=="success")]|length' <<<"$runs")" -gt 0 && exit 0
+            test "$(jq '[.[]|select(.status!="completed")]|length' <<<"$runs")" -gt 0 || break
+            sleep 60
+          done
+          echo "no successful ci-ok check run on $GITHUB_SHA"; exit 1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: dist
