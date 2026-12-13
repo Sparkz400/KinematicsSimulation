@@ -32,7 +32,10 @@ jobs:
         with:
           toolchain: "1.98.1"
           targets: wasm32-unknown-unknown
+      # A key of its own: ci.yml has a job "build" as well, and the two shared one cache (see the note there).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: pages
       # The same build as the job "wasm" in ci.yml.
       - name: Build for wasm32
         run: |

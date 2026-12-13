@@ -159,7 +159,13 @@ jobs:
             pkg-config libasound2-dev libudev-dev \
             libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxkbcommon-dev libxkbcommon-x11-0 \
             libwayland-dev libvulkan-dev
+      # A key of its own. The cache's key is made of the job's id, not of the workflow's name, and pages.yml has a
+      # job "build" on Linux too: whichever of the two finished first saved the cache both then read, and a cache
+      # that is found is not saved again. With the one the Pages job saved (137 MB) this job compiled 534 crates in
+      # 13 minutes, with its own (731 MB) 27 crates in 4 (16 November 2026, runs 43889549479 and 43897026506).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: tests
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-nextest
