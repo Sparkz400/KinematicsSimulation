@@ -2676,6 +2676,20 @@ fn verdicts_name_the_source_unit_and_notes_and_what_was_not_judged() {
     assert_judged(&arm);
     assert!(!text(&arm.stdout).contains("\nsettling,"), "{}", text(&arm.stdout));
     assert!(text(&arm.stderr).contains("settling: not judged: the machine has no axis in m"), "{}", text(&arm.stderr));
+
+    // A config that rates the stop asks for checks only `sim-cli stop` judges: named as such, no row, exit code kept.
+    let entry = MACHINES.iter().find(|e| e.id == "t-gantry").unwrap();
+    let file = std::env::temp_dir().join(format!("sim-cli-stop-rated-{}.toml", std::process::id()));
+    let rated = entry.default_config.replacen("[ratings]\n", "[ratings]\nmax_stopping_distance_m = 0.01\n", 1);
+    std::fs::write(&file, rated).unwrap();
+    let stop = cli(&["verdicts", entry.id, "--config", file.to_str().unwrap()]);
+    std::fs::remove_file(&file).unwrap();
+    assert_judged(&stop);
+    let (out, err) = (text(&stop.stdout), text(&stop.stderr));
+    assert!(!out.contains("stopping-distance,") && !out.contains("stop-dc-link,"), "{out}");
+    for check in ["stopping-distance", "stop-dc-link"] {
+        assert!(err.contains(&format!("{check}: not judged here: only sim-cli stop judges it")), "{err}");
+    }
 }
 
 /// `verdicts` says where the machine's own parts are not checked: the screw axis (its payload sits on its carriage, the
