@@ -133,32 +133,59 @@ Then judge the cycle:
 ```text
 $ sim-cli verdicts t-gantry
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
-check,motor,value,limit,result
-motor-peak,a,0.1478,1.000,ok
-motor-thermal,a,1.282,100.0,ok
-motor-s1,a,0.1690,1.270,ok
-motor-speed,a,200.5,420.0,ok
-drive-current,a,0.3757,3.000,ok
-drive-peak-current,a,1.250,10.90,ok
-gearbox-radial-load,a,637.2,1500,ok
-gearbox-continuous,a,0.8206,40.00,ok
-gearbox-input-speed,a,1914,13000,ok
-gearbox-peak,a,2.207,64.00,ok
-pulley-bearing-life,a,471971,20000,ok
-gearbox-life,a,6084053913,20000,ok
-belt-tooth-load,a,0.1937,1.000,ok
-dc-link-energy,a,6.205,6.205,ok
-braking-resistor-continuous,a,0.009861,20.00,ok
-braking-resistor-peak,a,4.671,500.0,ok
-dc-link-overvoltage,a,224.7,257.6,ok
+check,motor,value,limit,result,unit,source,note
+motor-peak,a,0.1478,1.000,ok,1,not-stated,
+motor-thermal,a,1.282,100.0,ok,K,not-stated,
+motor-s1,a,0.1690,1.270,ok,N m,not-stated,
+motor-speed,a,200.5,420.0,ok,rad/s,estimate,
+drive-current,a,0.3757,3.000,ok,A,placeholder,
+drive-peak-current,a,1.250,10.90,ok,A,placeholder,
+gearbox-radial-load,a,637.2,1500,ok,N,placeholder,
+gearbox-continuous,a,0.8206,40.00,ok,N m,not-stated,
+gearbox-input-speed,a,1914,13000,ok,rpm,placeholder,
+gearbox-peak,a,2.207,64.00,ok,N m,not-stated,
+pulley-bearing-life,a,471971,20000,ok,h,placeholder,
+gearbox-life,a,6084053913,20000,ok,h,not-stated,life-above-1e6-h
+belt-tooth-load,a,0.1937,1.000,ok,1,placeholder,
+dc-link-energy,a,6.205,6.205,ok,J,placeholder,link-full
+braking-resistor-continuous,a,0.009861,20.00,ok,W,placeholder,
+braking-resistor-peak,a,4.671,500.0,ok,W,placeholder,
+dc-link-overvoltage,a,224.7,257.6,ok,V,not-stated,
 ...
-settling,,0.00004296,0.0001000,ok
-belt-tension,,334.0,1500,ok
-belt-least-tension,,203.9,0,ok
-guide-load,,177.1,2000,ok
-guide-life,,3823437,20000,ok
-thermal-warm-start,,0.00001066,0.1000,ok
+settling,,0.00004296,0.0001000,ok,m,not-stated,
+belt-tension,,334.0,1500,ok,N,placeholder,
+belt-least-tension,,203.9,0,ok,N,not-stated,
+guide-load,,177.1,2000,ok,N,placeholder,
+guide-life,,3823437,20000,ok,h,placeholder,life-above-1e6-h
+thermal-warm-start,,0.00001066,0.1000,ok,K,fixed,
+self-collision: not judged: the machine has no two parts not joined at its start pose
+These checks rest on a limit that is an estimate or a placeholder: motor-speed, drive-current, ... guide-life. Run with --bands to see whether they hold with the uncertain values at their bounds.
 ```
+
+The last three columns (added 13 December 2026, after the five a script may already read) say what a row rests on:
+
+- `unit`: of value and limit (the table below; `1` is a share or a count). A machine's own check takes its signal's unit.
+- `source`: where the limit comes from, the weakest of the values behind it (for a life also the load rating the life
+  is worked out from), as the config's comments tag them: `catalogue` (a maker's document, or brought by a part named in
+  `[parts]`), `cad`, `fixed` (by what the check is: the curve's share 1, no tooth jump), `set` (`--set`), `not-stated`
+  (no tag), `estimate` (also a comment naming both catalogue and estimate) or `placeholder` (a comment calls it one). A
+  gearbox rating that a catalogue gearbox named in `[parts]` does not bring is kept from the file and judges the new
+  gearbox: `estimate`. A pass with `estimate` or `placeholder` there is no pass on catalogue data.
+- `note`: ids joined by `;`. `life-above-1e6-h`: a life above 10^6 h (114 years). The number is kept in the CSV, but it
+  only says the part does not wear out on this cycle: the rating formulas were not fitted that far out, so the report,
+  the app and the browser show "> 1e6" and no margin. `link-full`: `dc-link-energy` at its limit with a braking
+  resistor to take the rest, which is no figure "at its limit". `fails-within-bounds` and `only-at-bounds`: see the
+  error bands below. `check-note-<check>`: the machine's own words, e.g. the crane's `rope-min-tension`, whose value is
+  the shortfall below the least rope tension in N, not the tension.
+
+On the error stream come the checks the config asks for that were not judged, each with why: a rating missing beside
+others of the same check (the winder has `required_life_h` and a gearbox's rated torque but no
+`gearbox_reference_speed_rpm`: `gearbox-life (unwind): not judged: needs ratings.gearbox_reference_speed_rpm`), no axis
+of the kind (`settling` on the six-axis arm, which has no axis in m), no two own parts to check (`self-collision`), or
+judged only by `sim-cli stop` (`stopping-distance` and, with the DC link simulated, `stop-dc-link`, where the config
+rates the stop). A check none of whose ratings the config has is not asked for and not listed. A check not judged is
+no failure: the exit code stays 0 for it. Then, without `--bands`, the checks whose limit is an estimate or a
+placeholder, which a run with `--bands` tests at their bounds.
 
 | Check | Value | Limit | Unit |
 | --- | --- | --- | --- |
@@ -581,7 +608,8 @@ The masses in the example have no bounds in the config, so they were varied by 2
 ```text
 $ sim-cli verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml --bands
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
-check,motor,value,limit,result,low,high,worst_case
+check,motor,value,limit,result,low,high,worst_case,limit_low,limit_high,unit,source,note
+(rows below without their last five columns)
 motor-peak,a,0.2981,1.000,ok,0.2876,0.3199,ok
 motor-thermal,a,9.045,100.0,ok,8.882,9.498,ok
 motor-s1,a,1.480,5.836,ok,1.455,1.548,ok
@@ -607,6 +635,13 @@ thermal-warm-start,,0.00002810,0.1000,ok,0.000005736,0.00008921,ok
 
 `low` and `high` are the lowest and highest value the check took over all runs: the config as it is, and each bounded parameter at its low and at its high bound. `worst_case` is `ok` only if the check passed in every run. Here every check passes in every run: with the belt set to its low bound of 350 N the slackest section keeps 156 N, the tool is at most 0.040 mm off its target in the dwell, and the belt pulls a pulley shaft with at most 1202 N. The pulley shaft bearings last 324100 h as written and at least 72800 h, against 20000 h required (motor B's, the lower). Their load rating and the lubrication values behind a_ISO are estimates (Festo publishes none; see the config's comments). This run simulated 139 cycles (69 bounded values, 2 · 69 + 1, as the optimiser's error bands below count them) on all processor cores.
 
+`limit_low` and `limit_high` are the lowest and highest limit over the runs: a limit with bounds of its own (the DC
+link's room, a rating with `[bounds]`) moves too, and a worst case may fail on the limit alone (the mover track's
+`mover-guide-load`). A row that passes as written but fails at a bound has the note `fails-within-bounds` (the report
+and the app say "ok, fails within bounds", and the app's summary turns amber). A row that only a run at a bound brought
+up (the crane's `thermal-cycle-repeat`, where one bound's warm start did not converge; a braking resistor that only a
+bound needs) has empty `value`, `limit` and `result`, which are the config's as it is, and the note `only-at-bounds`.
+
 An earlier state of this config failed here: with 300 N of pretension a belt set to 200 N went slack, and with the frame at the soft end of its bounds the tool was 0.16 mm off in the dwell, against a tolerance of 0.1 mm (the tool position counts the frame's sway). The pretension was raised to 450 N, the X jerk limit lowered from 500 to 150 m/s³, and input shaping and corner blending were switched on; later a second shaper at 17.5 Hz was added for the worst corner (below). The cycle takes 2.048 s now, against 2.136 s before.
 
 **All bounded values at once.** With `--samples N` the cycle is run N times, each time with all bounded values between their bounds:
@@ -614,7 +649,8 @@ An earlier state of this config failed here: with 300 N of pretension a belt set
 ```text
 $ sim-cli verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml --bands --samples 200
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
-check,motor,value,limit,result,low,high,worst_case,pass_share
+check,motor,value,limit,result,low,high,worst_case,pass_share,limit_low,limit_high,unit,source,note
+(rows below without their last five columns)
 motor-peak,a,0.2981,1.000,ok,0.2853,0.3460,ok,1.000
 motor-thermal,a,9.045,100.0,ok,8.775,9.927,ok,1.000
 motor-s1,a,1.480,5.836,ok,1.439,1.616,ok,1.000
@@ -647,7 +683,7 @@ The values are drawn as a Latin hypercube: each value's range is cut into N equa
 ```text
 $ sim-cli verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml --bands --worst
 Cycles simulated in the search for the worst corners: 3101
-check,motor,worst,limit,worst_case,at_high_bound,at_low_bound
+check,motor,worst,limit,worst_case,at_high_bound,at_low_bound,unit,source,note
 motor-peak,a,0.4138,1.000,ok,...
 ...
 pulley-bearing-life,a,10043,20000,FAIL,...

@@ -1039,15 +1039,33 @@ fn the_cycle_is_analysed_and_judged_in_the_app(entry: &'static MachineEntry) {
     }
     // One row per check: label, motor, value, limit, result, as the library judges it (every shipped config passes
     // since 14 November 2026; the D3 failed `settling` with its economy gearbox before).
-    assert_eq!(checks.len(), 1 + verdicts.len());
-    assert_eq!(checks[0], ["Check", "Motor", "Value", "Limit", "Result"]);
+    // Then a row per check the config asks for that was not judged (`marks::not_judged`), with its reason as result.
+    let unjudged =
+        sim_components::marks::not_judged(entry, &entry.config(), verdicts.iter().map(|v| (v.check, v.motor))).unwrap();
+    assert_eq!(checks.len(), 1 + verdicts.len() + unjudged.len());
+    assert_eq!(checks[0], ["Check", "Motor", "Value", "Limit", "Result", "Limit from", "Note"]);
+    for (row, n) in checks[1 + verdicts.len()..].iter().zip(&unjudged) {
+        assert!(row[2].is_empty() && row[4].starts_with("not judged"), "{row:?}");
+        assert_eq!(row[0], model.tr.tr(&model.check_key(n.check, n.motor)));
+    }
+    // The top bar's summary counts them: never "All N checks pass" with a check not judged (it said so before 13
+    // December 2026).
+    let counts = model.cycle_marks.as_ref().unwrap().counts;
+    assert_eq!(counts.not_judged, unjudged.len(), "{}", entry.id);
+    assert_eq!(counts.text(&model.tr).starts_with("All "), unjudged.is_empty() && counts.fail == 0, "{}", entry.id);
     for (row, v) in checks[1..].iter().zip(&verdicts) {
         assert_eq!(row[0], model.tr.tr(&model.check_key(v.check, v.motor)));
         assert!(model.tr.has(&format!("check-{}", v.check)), "no label for {}", v.check);
         assert_eq!(row[1].is_empty(), v.motor.is_none());
         // To the digits the tables give (an arm's wrist motor uses 0.011 of its curve, shown with three decimals).
-        assert!(shows(&row[2], v.value) && shows(&row[3], v.limit), "{row:?} against {v:?}");
+        // A life above 1e6 h is shown as such (`marks::LIFE_CAP_H`), not as a figure.
+        let capped = sim_components::marks::life_above_cap(v);
+        assert!(
+            (if capped { row[2] == "> 1e6" } else { shows(&row[2], v.value) }) && shows(&row[3], v.limit),
+            "{row:?} against {v:?}"
+        );
         assert_eq!(row[4], if v.ok { "ok" } else { "FAIL" });
+        assert!(!row[5].is_empty(), "every limit has a source: {row:?}");
     }
     assert!(
         checks.iter().any(|row| row[0] == "Winding rise, settled [K]")
@@ -1725,8 +1743,8 @@ fn banded_in_the_app(entry: &'static MachineEntry, library: bool) {
     // A fourth table beside the three of the cycle: per check and motor the band and the worst-case result.
     let tables = model.cycle_tables();
     let [_, _, checks, banded] = &tables[..] else { panic!("{} tables", tables.len()) };
-    assert_eq!(checks[0].len(), 5);
-    assert_eq!(banded[0], ["Check", "Motor", "Lowest", "Highest", "Worst case", "Runs passed [%]"]);
+    assert_eq!(checks[0].len(), 7);
+    assert_eq!(banded[0], ["Check", "Motor", "Lowest", "Highest", "Worst case", "Runs passed [%]", "Limit"]);
     assert_eq!(banded.len(), 1 + bands.len(), "{}", entry.id);
     for (row, band) in banded[1..].iter().zip(&bands) {
         assert_eq!(row[0], model.tr.tr(&model.check_key(band.verdict.check, band.verdict.motor)));
@@ -1751,7 +1769,7 @@ fn banded_in_the_app(entry: &'static MachineEntry, library: bool) {
     model.set_language("de");
     assert_eq!(
         model.cycle_tables()[3][0][2..],
-        ["Kleinster Wert", "Größter Wert", "Ungünstigster Fall", "Bestandene Läufe [%]"]
+        ["Kleinster Wert", "Größter Wert", "Ungünstigster Fall", "Bestandene Läufe [%]", "Grenze"]
     );
     model.set_language("en");
     assert_eq!(model.band_samples, 0);

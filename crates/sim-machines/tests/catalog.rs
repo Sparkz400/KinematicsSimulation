@@ -726,6 +726,7 @@ fn the_tightest_check_leaves_out_a_dc_link_that_a_resistor_backs() {
         |check: &'static str, value: f64, limit: f64, ok: bool| Verdict { check, motor: Some(0), value, limit, ok };
     let load = CycleLoad {
         duration: 1.0,
+        unmeasured: [false; 2],
         belt_tension: None,
         belt_slack_time: None,
         belt_tooth_jumps: None,
@@ -848,6 +849,7 @@ fn the_tightest_check_of_a_one_motor_search_is_that_motors() {
     use sim_components::catalog::Candidate;
     let load = CycleLoad {
         duration: 1.0,
+        unmeasured: [false; 2],
         belt_tension: None,
         belt_slack_time: None,
         belt_tooth_jumps: None,

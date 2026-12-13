@@ -77,7 +77,7 @@ environment) and no `args` does the same.
 | `get_config` | Values by dotted path, every value under a prefix (`motor.`), or the whole config as TOML |
 | `set_config_values` | Values by dotted path, all or nothing; a misspelt key is refused with the keys it may have meant |
 | `config_diff` | What differs from the machine's default, or from another session |
-| `check_sizing` | Pass or fail per check and motor: value, limit, `margin_share` (share of the limit left, negative where exceeded) and a one-line meaning with the unit; tightest first. `bands=true` adds the range over the estimates' bounds and `worst_ok` |
+| `check_sizing` | Pass or fail per check and motor: value, limit, `margin_share` (share of the limit left, negative where exceeded) and a one-line meaning, the `unit`, the limit's `source` (catalogue, estimate, placeholder, not-stated, ...) and `note`; tightest first. `not_judged` lists the checks asked for but not judged, with why; `on_estimates` the checks whose limit is an estimate or a placeholder. `bands=true` adds the range with each estimate alone at its bounds and `worst_ok` |
 | `analyze_cycle` | Per motor peak and RMS torque, peak speed, utilisation of the torque-speed curve, thermal utilisation, winding rise, RMS current, energy in and regenerated; more columns on request |
 | `run_path` | A path given inline (lines, arcs, splines; the format of a [path file](user-guide.md#run-a-path-and-read-path-error)): duration, path error, tracking error, load per motor |
 | `find_motor` | The catalogue search: the top N motors with drive and gearbox, passing and cheapest first, with what each fails and which of its values are estimates |
@@ -155,18 +155,21 @@ It retries with `mass.payload_kg`, then calls `analyze_cycle {"session": "heavie
 and `check_sizing {"session": "heavier", "bands": true, "top": 3}`:
 
 ```json
-{"passed": true, "failed": [], "worst_case_failed": [],
+{"passed": true, "failed": [], "worst_case_failed": [], "not_judged": [{"check": "self-collision", "motor": "", "reason": "..."}],
+ "on_estimates": ["belt-tension", "dc-link-energy", "..."],
  "rows": [{"check": "dc-link-energy", "motor": "a", "meaning": "Largest braking into the DC link [J]",
            "value": 6.205, "limit": 6.205, "ok": true, "low": 6.205, "high": 6.205, "worst_ok": true,
-           "margin_share": 0.0},
+           "unit": "J", "source": "placeholder", "note": "link-full", "margin_share": 0.0},
           {"check": "dc-link-overvoltage", "motor": "a", "meaning": "Highest DC link voltage [V]",
-           "value": 224.7, "limit": 257.6, "ok": true, "worst_ok": true, "margin_share": 0.1277, "...": "..."}],
+           "value": 224.7, "limit": 257.6, "ok": true, "worst_ok": true, "unit": "V", "source": "not-stated",
+           "margin_share": 0.1277, "...": "..."}],
  "row_count": 40, "rows_left_out": 37,
- "notes": "margin_share: share of the limit left (negative: exceeded by). ... worst_ok judges the worst case within the bounds. ..."}
+ "notes": "margin_share: share of the limit left (negative: exceeded by). ... worst_ok judges each estimate alone at its bounds, one at a time (not the worst corner of all at once). ..."}
 ```
 
-> **Model:** Yes. With 3.5 kg every one of the 40 checks passes, also at the worst corner of the estimated values'
-> bounds. The motors are lightly loaded (motor A at 17 % of its torque-speed curve and 15 % thermally); the rows
+> **Model:** Yes. With 3.5 kg every one of the 40 checks passes, also with each estimated value alone at its bounds
+> (one at a time, not the worst corner of all of them at once; `sim-cli verdicts --bands --worst` searches that).
+> One check, `self-collision`, was not judged, and the DC link's limits are placeholders. The motors are lightly loaded (motor A at 17 % of its torque-speed curve and 15 % thermally); the rows
 > closest to their limits are the DC link's (braking energy at its limit, voltage 13 % below it), not the motors.
 > These numbers rest on estimated friction, damping and stiffness (this default config is a placeholder machine, not
 > a product), so treat them as a comparison with the 2 kg case rather than as a guarantee.
@@ -238,20 +241,20 @@ delta-d3	Delta picker (3 arms)
 ...
 
 $ sim-cli verdicts t-gantry
-check,motor,value,limit,result
-motor-peak,a,0.1478,1.000,ok
-motor-thermal,a,1.282,100.0,ok
-motor-s1,a,0.1690,1.270,ok
+check,motor,value,limit,result,unit,source,note
+motor-peak,a,0.1478,1.000,ok,1,not-stated,
+motor-thermal,a,1.282,100.0,ok,K,not-stated,
+motor-s1,a,0.1690,1.270,ok,N m,not-stated,
 ...                                      (40 rows)
 
-$ sim-cli verdicts t-gantry --set mass.payload_kg=40 | grep -v ',ok$'
-check,motor,value,limit,result
-braking-resistor-continuous,b,27.06,20.00,FAIL
-settling,,0.0003377,0.0001000,FAIL
-belt-least-tension,,0,0,FAIL
+$ sim-cli verdicts t-gantry --set mass.payload_kg=40 | grep FAIL
+braking-resistor-continuous,b,27.06,20.00,FAIL,W,placeholder,
+settling,,0.0003377,0.0001000,FAIL,m,not-stated,
+belt-least-tension,,0,0,FAIL,N,not-stated,
 
 $ sim-cli verdicts t-gantry --bands
-check,motor,value,limit,result,low,high,worst_case
+check,motor,value,limit,result,low,high,worst_case,limit_low,limit_high,unit,source,note
+(rows below without their last five columns)
 motor-peak,a,0.1478,1.000,ok,0.1436,0.1552,ok
 motor-thermal,a,1.282,100.0,ok,1.207,1.456,ok
 ...

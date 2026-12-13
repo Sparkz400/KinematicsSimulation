@@ -1961,8 +1961,11 @@ fn verdicts(args: &Args, tr: &Translations) -> Result<(), Failure> {
             String::new()
         };
         let share = if samples.is_some() { format!(",{:.3}", band.share_shown(3)) } else { String::new() };
-        let limits =
-            if banded { format!(",{},{}", significant(band.limit_low), significant(band.limit_high)) } else { String::new() };
+        let limits = if banded {
+            format!(",{},{}", significant(band.limit_low), significant(band.limit_high))
+        } else {
+            String::new()
+        };
         // A row only a run at a bound brought up has no value, limit or result of the config as it is.
         let nominal = if band.nominal {
             format!("{},{},{}", significant(v.value), significant(v.limit), result(v.ok))

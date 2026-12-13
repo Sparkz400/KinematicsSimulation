@@ -96,7 +96,8 @@ const KEPT_GEARBOX_RATINGS: [&str; 4] = [
 
 impl Origins {
     pub fn new(entry: &MachineEntry, text: &str, named: &Config, resolved: &Config) -> Result<Self, ConfigError> {
-        let gearbox = |cfg: &Config, path: &str| cfg.get(path).ok().and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty());
+        let gearbox =
+            |cfg: &Config, path: &str| cfg.get(path).ok().and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty());
         let motor_gearbox = named.get("parts").ok().and_then(|p| p.as_table()).is_some_and(|parts| {
             parts.iter().any(|(id, own)| own.is_table() && gearbox(named, &format!("parts.{id}.gearbox")))
         });
@@ -174,7 +175,8 @@ impl Origins {
         cfg.leaves()
             .into_iter()
             .filter(|(path, value)| {
-                path.starts_with("ratings.") && value.as_float().or(value.as_integer().map(|i| i as f64)) == Some(v.limit)
+                path.starts_with("ratings.")
+                    && value.as_float().or(value.as_integer().map(|i| i as f64)) == Some(v.limit)
             })
             .filter_map(|(path, _)| self.source_for(&path, motor))
             .max()
@@ -239,7 +241,12 @@ pub const LIMIT_KEYS: &[(&str, &[&str])] = &[
     ("tracking-angle", &["ratings.tracking_tolerance_rad"]),
     (
         "gripper-hold",
-        &["ratings.gripper_safety_factor", "gripper.holding_pressure_pa", "gripper.cup_area_m2", "gripper.friction_coefficient"],
+        &[
+            "ratings.gripper_safety_factor",
+            "gripper.holding_pressure_pa",
+            "gripper.cup_area_m2",
+            "gripper.friction_coefficient",
+        ],
     ),
     ("belt-tension", &["ratings.belt_max_tension_n"]),
     ("belt-least-tension", &["ratings.belt_min_tension_n"]),
@@ -326,9 +333,11 @@ pub fn unit(machine: &dyn sim_core::Machine, v: &Verdict) -> String {
         return "h".into();
     }
     // A signal without a unit is a share or a ratio.
-    machine.signal_infos().into_iter().find(|s| s.id == own.signal).map_or(String::new(), |s| {
-        if s.unit.is_empty() { "1".into() } else { s.unit }
-    })
+    machine
+        .signal_infos()
+        .into_iter()
+        .find(|s| s.id == own.signal)
+        .map_or(String::new(), |s| if s.unit.is_empty() { "1".into() } else { s.unit })
 }
 
 /// Above this a life is shown as "> 1e6 h": 114 years, beyond any machine's service, and far beyond the load ratios the
@@ -500,13 +509,29 @@ pub fn not_judged<'a>(
         }
     }
     if !has_row("self-collision", None) {
-        out.push(NotJudged { check: "self-collision", motor: None, reason: "not-judged-no-own-parts", detail: String::new() });
+        out.push(NotJudged {
+            check: "self-collision",
+            motor: None,
+            reason: "not-judged-no-own-parts",
+            detail: String::new(),
+        });
     }
-    let stop_rated = ["ratings.max_stopping_distance_m", "ratings.max_stopping_angle_rad"].iter().any(|k| cfg.get(k).is_ok());
+    let stop_rated =
+        ["ratings.max_stopping_distance_m", "ratings.max_stopping_angle_rad"].iter().any(|k| cfg.get(k).is_ok());
     if stop_rated {
-        out.push(NotJudged { check: "stopping-distance", motor: None, reason: "not-judged-stop-only", detail: String::new() });
+        out.push(NotJudged {
+            check: "stopping-distance",
+            motor: None,
+            reason: "not-judged-stop-only",
+            detail: String::new(),
+        });
         if cfg.bool("effects.dc_link")? {
-            out.push(NotJudged { check: "stop-dc-link", motor: None, reason: "not-judged-stop-only", detail: String::new() });
+            out.push(NotJudged {
+                check: "stop-dc-link",
+                motor: None,
+                reason: "not-judged-stop-only",
+                detail: String::new(),
+            });
         }
     }
     Ok(out)
@@ -567,7 +592,11 @@ impl Counts {
 
 /// The checks of a run whose limit rests on an estimate, a placeholder or a value no tag names, each once: what plain
 /// `verdicts` says a run of the bands (`--bands`) would test.
-pub fn on_estimates<'a>(origins: &Origins, motors: &[&str], verdicts: impl IntoIterator<Item = &'a Verdict>) -> Vec<&'static str> {
+pub fn on_estimates<'a>(
+    origins: &Origins,
+    motors: &[&str],
+    verdicts: impl IntoIterator<Item = &'a Verdict>,
+) -> Vec<&'static str> {
     let mut out = Vec::new();
     for v in verdicts {
         if matches!(origins.verdict(v, motors), Source::Estimate | Source::Placeholder) && !out.contains(&v.check) {
@@ -576,7 +605,6 @@ pub fn on_estimates<'a>(origins: &Origins, motors: &[&str], verdicts: impl IntoI
     }
     out
 }
-
 
 #[cfg(test)]
 mod tests {
