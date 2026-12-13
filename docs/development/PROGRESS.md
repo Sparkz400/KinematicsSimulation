@@ -5082,6 +5082,16 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
   uses, so ci.yml jobs cannot write the cache pages restores. No change.
 - S6: package.sh writes `Depends: libc6 (>= <upstream glibc version of the build host>)`.
 - S7: `catalog/tools/migrate_v1.py` deleted (last at 0e39a73e); README and a legacy.py comment point there.
+- Review (R2): YAML parses; licences script exit 0, no diff; CITATION check passes on 1.1.0; slow_tests.py on two
+  sample junit files through an unexpanded `junit-*/junit.xml` reads both (the old script: OSError), missing markers
+  exit 1 with the message (old: AttributeError); package.sh `sh -n` and the libc6 parse (2.39-0ubuntu8.6 -> 2.39).
+  maturin-action v1.51.0 has the input `container` ('' = its default, unused off Linux) and `auto` = manylinux2014_x86_64;
+  the digest is the current `latest` (also tagged 2026.12.11-1). Found and fixed: (6) the gate failed at once while
+  `ci-ok`'s check run did not exist yet (it is made only when every other job is done: 41 min after the push on
+  13 December), shown with gh/jq mocked; it now waits for that too (a tag on a commit without CI fails after 60 min).
+  (S5) not fixed by 1ad52c14: a ci.yml job running unhashed PyPI code can save a cache under any key, and pages
+  restores by prefix on a miss; pages.yml has no rust-cache now (its job runs for hours anyway). (14) prepr's catalogue
+  step moved up beside fmt (seconds; it needs jsonschema, which ran only after the tests before).
 
 ## Audit round 3, group A (2026-12-13)
 
@@ -5160,6 +5170,12 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
 - 20, the sizing report names `Model::file` (the file opened or saved). `the_sizing_report_names_the_opened_file`.
 - S-trace, `Report::Trace` carries the trace file name from the start of the fit; no test (the label needs a typed
   change during a running fit; the window test of the trace's answer covers the normal path).
+- Review (R2): with D's source changes taken out all five tests fail at their asserts (the .json half of 4 and the
+  start-up case of 10 separately too), with them back they pass. Added: `a_trace_file_with_a_byte_order_mark_is_read`
+  now types another file while the fit runs and checks the run labels (S-trace; fails without), and
+  `a_restart_keeps_the_report_under_way_and_the_refusal_at_start_up` (10: the report job survives; `open_config` of a
+  missing file then `set_at_start` keeps the refusal; both fail without). `judged_cycle` checked equal to the old
+  code (same error mapping, label, join). No defect found.
 
 ## Audit round 3, group E (2026-12-13)
 
@@ -5174,3 +5190,8 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
   scales (`the_band_over_a_trace_is_the_lowest_and_highest_of_the_bounds_runs`).
 - Lean: the ranking parse is one helper (`ranking`); `shared_channels` and `Aligned::difference_peak_rms` were used by
   tests only, deleted, the test uses `align`.
+- Review (R2): the copy loop put back fails `a_stalled_window_writes_two_frames`; `held()` of frames_to_mp4.py on
+  000007/000009 gives 7, 7, 9 and on a 0..1799 stall 1800 frames (Blender is the only encoder). `band_points` without
+  thinning fails its test. Each `RunStore` version bump taken out fails the new
+  `every_change_of_the_run_store_changes_its_version` (add, remove, clear, set_shown, set_reference); the set_shown
+  one fails the overlay test too. The loop window tests (incl. the slow three-machine one) pass on `Job`. No defect.
