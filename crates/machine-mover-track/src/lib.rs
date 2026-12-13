@@ -466,7 +466,8 @@ pub struct Movers {
     /// The mass centre's distance outside the centre line, m.
     pub centre_offset: f64,
     pub plate_mass: f64,
-    attached: bool,
+    /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
+    payload_share: f64,
     pub attraction: f64,
     pub g: f64,
     pub wheelbase: f64,
@@ -486,7 +487,7 @@ impl Movers {
     }
     /// What a mover's body moves along the track: body and payload (the plate is the joint's rotor).
     pub fn moving(&self) -> f64 {
-        self.body + if self.attached { self.payload } else { 0.0 }
+        self.body + self.payload_share * self.payload
     }
     /// What the rollers hold across the track: the whole mover.
     pub fn total(&self) -> f64 {
@@ -598,7 +599,10 @@ impl Mechanism for Movers {
         Some(f)
     }
     fn set_payload_attached(&mut self, attached: bool) {
-        self.attached = attached;
+        self.payload_share = if attached { 1.0 } else { 0.0 };
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
     }
 
     fn cam(&self) -> Option<CamMaster> {
@@ -696,7 +700,7 @@ impl Mechanism for Movers {
                 p,
                 colours[k % colours.len()],
             ));
-            if self.attached && self.payload > 0.0 {
+            if self.payload_share > 0.0 && self.payload > 0.0 {
                 out.parts.push(Part::new(
                     "payload",
                     Shape::Box { size: [0.04, 0.04, 0.04] },
@@ -776,7 +780,7 @@ impl MoverTrack {
             payload: if cfg.bool("effects.payload")? { cfg.non_negative("mass.payload_kg")? } else { 0.0 },
             centre_offset: cfg.f64("mass.centre_offset_m")?,
             plate_mass: joint.rotor_inertia,
-            attached: true,
+            payload_share: 1.0,
             attraction: motor.attraction.max(1e-9),
             g: if cfg.bool("effects.gravity")? { G } else { 0.0 },
             wheelbase: cfg.non_negative("mover.wheelbase_m")?,
@@ -1019,6 +1023,9 @@ impl Machine for MoverTrack {
     }
     fn set_payload_attached(&mut self, attached: bool) {
         self.inner.set_payload_attached(attached)
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.inner.set_payload_share(share)
     }
     fn links(&self) -> Vec<String> {
         self.inner.links()

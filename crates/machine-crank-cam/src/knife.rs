@@ -24,7 +24,8 @@ pub struct RotaryKnife {
     pub inertia: f64,
     /// Knife bars at the radius (the payload), kg.
     pub bars: f64,
-    pub attached: bool,
+    /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
+    pub payload_share: f64,
     pub(crate) cut: Option<Table>,
     pub cam: Cam,
     pub master: Option<CamMaster>,
@@ -59,7 +60,7 @@ pub fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
         knives,
         inertia: cfg.positive("knife.inertia_kgm2")?,
         bars: payload(cfg)?,
-        attached: true,
+        payload_share: 1.0,
         cut: if cfg.bool("effects.process_force")? {
             Some(Table::from_config(cfg, "cut.angle_deg", "cut.force_n")?)
         } else {
@@ -81,7 +82,7 @@ impl RotaryKnife {
         table.at(from_cut.to_degrees()) * forwards(speed, 0.05)
     }
     fn j(&self) -> f64 {
-        self.inertia + if self.attached { self.bars * self.radius * self.radius } else { 0.0 }
+        self.inertia + self.payload_share * self.bars * self.radius * self.radius
     }
 }
 
@@ -103,7 +104,10 @@ impl Mechanism for RotaryKnife {
         0.0
     }
     fn set_payload_attached(&mut self, attached: bool) {
-        self.attached = attached;
+        self.payload_share = if attached { 1.0 } else { 0.0 };
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
     }
     fn has_process(&self) -> bool {
         self.cut.is_some()

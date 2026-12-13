@@ -65,7 +65,8 @@ pub struct DiscCam {
     /// The follower's own mass, the tool on it (payload) apart.
     pub m_follower: f64,
     pub payload: f64,
-    pub attached: bool,
+    /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
+    pub payload_share: f64,
     pub spring: f64,
     pub preload: f64,
     pub g: f64,
@@ -141,7 +142,7 @@ impl DiscCam {
             j_disc: cfg.positive("disc.inertia_kgm2")?,
             m_follower: cfg.positive("follower.mass_kg")?,
             payload: payload(cfg)?,
-            attached: true,
+            payload_share: 1.0,
             spring: cfg.non_negative("follower.spring_n_m")?,
             preload: cfg.non_negative("follower.spring_preload_n")?,
             g: gravity(cfg)?,
@@ -164,7 +165,7 @@ impl DiscCam {
     }
 
     fn m(&self) -> f64 {
-        self.m_follower + if self.attached { self.payload } else { 0.0 }
+        self.m_follower + self.payload_share * self.payload
     }
 
     /// The roller centre's height above the disc's centre on the base circle, s0 = sqrt((r_b + r_r)^2 - e^2).
@@ -285,7 +286,10 @@ impl Mechanism for DiscCam {
         tool[0] = q[0];
     }
     fn set_payload_attached(&mut self, attached: bool) {
-        self.attached = attached;
+        self.payload_share = if attached { 1.0 } else { 0.0 };
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
     }
     /// The speed term of J(theta) needs the feedforward's speed terms.
     fn tool_is_joints(&self) -> bool {
@@ -385,7 +389,7 @@ impl Mechanism for DiscCam {
             [e, 0.0, roller[2] + 0.075],
             [0.75, 0.75, 0.78],
         ));
-        if self.attached && self.payload > 0.0 {
+        if self.payload_share > 0.0 && self.payload > 0.0 {
             out.parts.push(Part::new("payload", Shape::Box { size: [0.06, 0.06, 0.04] }, top, [0.2, 0.7, 0.3]));
         }
         out.parts.push(Part::new(

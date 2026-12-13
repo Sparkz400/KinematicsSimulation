@@ -485,7 +485,8 @@ pub struct ConfigMachine {
     /// lumped on each belt pulley (at its radius).
     run_mass: f64,
     lump: f64,
-    payload_attached: bool,
+    /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
+    payload_share: f64,
     brake_engaged: bool,
     /// Per motor: the axis it drives without a belt, `None` for a belt motor.
     direct: Vec<Option<Direct>>,
@@ -1229,7 +1230,7 @@ impl ConfigMachine {
             idlers,
             bearing,
             axes,
-            payload_attached: true,
+            payload_share: 1.0,
             brake_engaged: false,
             direct,
             coupled,
@@ -1512,12 +1513,12 @@ impl ConfigMachine {
     }
 
     fn body_mass(&self, b: &Body) -> f64 {
-        b.mass + if self.payload_attached { b.payload } else { 0.0 }
+        b.mass + self.payload_share * b.payload
     }
     /// The bodies' mass on each axis; on a rotary axis its rotary's inertia (with the payload's while attached), on a
     /// gantry's yaw the bridge's own. Bodies whose place is not a sum of the axes' travels are not in it (`general_mass`).
     fn mass(&self) -> Vec<f64> {
-        let turned = |i: usize| self.turned[i].0 + if self.payload_attached { self.turned[i].1 } else { 0.0 };
+        let turned = |i: usize| self.turned[i].0 + self.payload_share * self.turned[i].1;
         (0..self.n())
             .map(|i| {
                 self.bodies.iter().filter(|b| b.axes[i] && !b.general).map(|b| self.body_mass(b)).sum::<f64>()
@@ -3520,7 +3521,7 @@ impl Machine for ConfigMachine {
             self.turned_by(outer.unwrap_or(&[]), q, self.turn[i])
         };
         for i in (0..n).filter(|&i| self.axes[i].unit == "rad") {
-            let turned = self.turned[i].0 + if self.payload_attached { self.turned[i].1 } else { 0.0 };
+            let turned = self.turned[i].0 + self.payload_share * self.turned[i].1;
             let axis = rotary_axis(i);
             (0..3).for_each(|k| f.angular[k] += turned * v[i] * axis[k]);
         }
@@ -4006,7 +4007,10 @@ impl Machine for ConfigMachine {
     }
 
     fn set_payload_attached(&mut self, attached: bool) {
-        self.payload_attached = attached;
+        self.payload_share = if attached { 1.0 } else { 0.0 };
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
     }
     fn set_dwelling(&mut self, dwelling: bool) {
         self.dwelling = dwelling;

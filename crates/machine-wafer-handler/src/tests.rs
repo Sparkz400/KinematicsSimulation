@@ -123,7 +123,7 @@ fn the_r_motor_feels_the_hand_calculated_inertia_retracted_and_extended() {
             + 0.01024
             + (0.4 + 0.1276) * 4.0 * l * l * phi.sin().powi(2);
         close(m, m_by_hand, 1e-6, "M_phiphi by hand");
-        let (mass, _) = d.arm.dynamics(&[0.0, phi, 0.0, 0.0], &[0.0; 4], true);
+        let (mass, _) = d.arm.dynamics(&[0.0, phi, 0.0, 0.0], &[0.0; 4], 1.0);
         close(mass[1][1], m, 1e-12, "M_phiphi");
         close(mass[0][1], 0.13312, 1e-9, "M_thetaphi");
         let dr = d.arm.reach(phi)[1];
