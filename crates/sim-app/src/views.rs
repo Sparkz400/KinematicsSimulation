@@ -138,9 +138,7 @@ pub fn torque_speed_grid(
                         }
                         // Under the runs' own points: the bounds runs' operating points (`Model::band_points`).
                         if let Some(points) = cloud.get(k).filter(|p| !p.is_empty()) {
-                            let every = points.len().div_ceil(MOST_POINTS).max(1);
-                            let points: Vec<[f64; 2]> = points.iter().step_by(every).copied().collect();
-                            plot.points(Points::new(tr("ui-bands-cloud"), points).color(BOUNDS).radius(2.5));
+                            plot.points(Points::new(tr("ui-bands-cloud"), points.clone()).color(BOUNDS).radius(2.5));
                         }
                         for run in runs {
                             let shape = MARKERS[run.run % MARKERS.len()];
@@ -233,7 +231,7 @@ pub fn analysis_torque_speed(
             }]
         })
         .collect();
-    let cloud = if kind == sim_app::model::Analysis::Cycle { model.band_points() } else { Vec::new() };
+    let cloud = if kind == sim_app::model::Analysis::Cycle { model.band_points(MOST_POINTS) } else { Vec::new() };
     torque_speed_grid(ui, model, id, &names, &curves, &operating, &cloud, actions);
 }
 

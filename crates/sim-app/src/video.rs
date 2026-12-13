@@ -121,8 +121,8 @@ impl Recording {
     }
 
     /// The frame numbers due by now, at `FPS` of real time. Empty where the window draws faster than that: the
-    /// frame is skipped. More than one where it draws slower: the one picture is repeated under each, so the video
-    /// keeps real time.
+    /// frame is skipped. More than one where it draws slower: the picture stands for each, so the video keeps real
+    /// time.
     pub fn due(&mut self) -> Range<u64> {
         let until = (self.seconds() * FPS) as u64 + 1;
         let due = self.next..until.max(self.next);
@@ -248,18 +248,18 @@ fn cut(
     out
 }
 
-/// Saves one picture as each of the frames `numbers` in `folder`: encoded once by `write`, then copied, since a
-/// repeated frame is the same file and a copy is far quicker than encoding it again.
+/// Saves one picture as the frame `numbers.start` in `folder` and, when the range is longer, as its last number too:
+/// the numbers between are held by the frame before when the script encodes (`frames_to_mp4.py`), so the video keeps
+/// its length however long the window stalled.
 fn save_numbered(
     folder: &Path,
     numbers: Range<u64>,
-    write: impl FnOnce(&Path) -> Result<(), String>,
+    write: impl Fn(&Path) -> Result<(), String>,
 ) -> Result<(), String> {
     let file = |n: u64| folder.join(format!("{n:06}.png"));
-    let first = file(numbers.start);
-    write(&first)?;
-    for n in numbers.skip(1) {
-        std::fs::copy(&first, file(n)).map_err(|e| e.to_string())?;
+    write(&file(numbers.start))?;
+    if numbers.end - numbers.start > 1 {
+        write(&file(numbers.end - 1))?;
     }
     Ok(())
 }
@@ -422,21 +422,14 @@ mod tests {
         std::fs::remove_dir_all(&installs).unwrap();
     }
 
-    /// A frame repeated (the window drew slower than the video's frame rate) is encoded once and copied.
+    /// A stall of 3 frame numbers (7, 8, 9) writes the first and the last only: 2 files, not 3 (a 60 s stall is 2,
+    /// not 1800); the script holds 7 over 8.
     #[test]
-    fn a_repeated_frame_is_a_copy() {
+    fn a_stalled_window_writes_two_frames() {
         let folder = scratch("repeat");
-        let mut writes = 0;
-        save_numbered(&folder, 7..10, |file| {
-            writes += 1;
-            std::fs::write(file, b"picture").map_err(|e| e.to_string())
-        })
-        .unwrap();
-        assert_eq!(writes, 1);
-        for n in 7..10 {
-            assert_eq!(std::fs::read(folder.join(format!("{n:06}.png"))).unwrap(), b"picture");
-        }
-        assert!(!folder.join("000010.png").exists());
+        save_numbered(&folder, 7..10, |file| std::fs::write(file, b"picture").map_err(|e| e.to_string())).unwrap();
+        assert!(folder.join("000007.png").exists() && folder.join("000009.png").exists());
+        assert!(!folder.join("000008.png").exists() && !folder.join("000010.png").exists());
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }

@@ -463,6 +463,8 @@ struct Cache {
     workspace: Option<((Config, Option<u64>, usize), Option<Arc<WorkspaceSlice>>)>,
     /// The coloured path, for the quantity and the path run (the address and length of its time column).
     path: Option<((crate::insight::PathQuantity, usize, usize), Option<Arc<crate::insight::PathColours>>)>,
+    /// The run comparison's plots (`Model::run_plots`), for the runs' version, the units and the language.
+    run_plots: Option<((u64, Units, &'static str), Arc<Vec<RunPlot>>)>,
 }
 
 /// The ids of a machine's belt sections.
@@ -2257,7 +2259,20 @@ impl Model {
     }
 
     /// The shown runs per quantity of `Quantity::ALL` that one of them has (see `RunPlot`), in the chosen units.
-    pub fn run_plots(&self) -> Vec<RunPlot> {
+    pub fn run_plots(&self) -> Arc<Vec<RunPlot>> {
+        let key = (self.runs.version(), self.units, self.lang);
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((kept, plots)) = &cache.run_plots
+            && *kept == key
+        {
+            return plots.clone();
+        }
+        let plots = Arc::new(self.worked_out_run_plots());
+        cache.run_plots = Some((key, plots.clone()));
+        plots
+    }
+
+    fn worked_out_run_plots(&self) -> Vec<RunPlot> {
         let reference = self.runs.reference();
         let mut plots = Vec::new();
         for quantity in Quantity::ALL {
@@ -4058,15 +4073,17 @@ impl Model {
     }
 
     /// Per motor the operating points of the bounds runs (speed in the unit chosen, torque), for the cloud on the
-    /// torque-speed view; empty before the bounds were run.
-    pub fn band_points(&self) -> Vec<Vec<[f64; 2]>> {
+    /// torque-speed view, at most about `most` per motor (every n-th, thinned before they are scaled); empty before the
+    /// bounds were run.
+    pub fn band_points(&self, most: usize) -> Vec<Vec<[f64; 2]>> {
         let Some((_, runs)) = &self.insight.band_runs else { return Vec::new() };
         runs.points
             .iter()
             .enumerate()
             .map(|(k, points)| {
                 let rpm = self.motor_speed_scale(k);
-                points.iter().map(|[w, t]| [w * rpm, *t]).collect()
+                let every = points.len().div_ceil(most).max(1);
+                points.iter().step_by(every).map(|[w, t]| [w * rpm, *t]).collect()
             })
             .collect()
     }
