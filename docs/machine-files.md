@@ -555,8 +555,8 @@ and the scissor; anything else beside it is refused, as is a belt effect switche
 
 With `effects.hard_stops` the platform stands on an end stop at `min_height_m` (and one at `max_height_m`), a spring
 `stop_stiffness_n_m` and damper `stop_damping_n_s_m` in the platform's height that push only beyond the range. They act
-on the screw's angle as k_theta = k h'(0)² and c_theta = c h'(0)² (h' the platform's rise per radian at the lowest
-height, which both ends use), so the platform released with its brake off comes to rest k-compressed by its weight:
+on the screw's angle as k_theta = k h'² and c_theta = c h'² (h' the platform's rise per radian at that end's height, 3.1
+times less at the top than at the bottom of the shipped lift, so that either end is k in the platform's height), so the platform released with its brake off comes to rest k-compressed by its weight:
 W / k = 2745.9 N / 1e6 N/m = 2.75 mm below the lowest height. A key left out is 0: no stop, as before (the platform then
 falls on past `min_height_m`, the arms folding flat).
 

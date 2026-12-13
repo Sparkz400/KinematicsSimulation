@@ -116,7 +116,11 @@ fn the_cam_indexer_s_peaks_are_the_modified_sine_s_over_its_index_angle() {
 /// the wheel the cam holds, w_n = sqrt(2e5 / 0.52) = 620.17 rad/s, zeta 0.03. The Geneva's step of -tan(pi / 6)
 /// theta'^2 = -22.794 rad/s^2 at the exit leaves the table's twist ringing by 22.794 / 620.17^2 = 5.927e-5 rad (the
 /// entry's step has died by exp(-0.03 * 620 / 3) = 0.002 by then): 11.9 um at 0.2 m, beyond the 10 um tolerance (5e-5
-/// rad) for ln(5.927 / 5) / (0.03 * 620.17) = 9.1 ms. The modified sine ends without a step in acceleration, with its
+/// rad) for ln(5.94 / 5) / (0.03 * 620.17) = 9.26 ms by the envelope (5.94e-5 rad as the ring works it out, the
+/// entry's step on top). On the twist itself the last peak beyond 5e-5 is the one half a period (pi / w_d = 5.07 ms) on,
+/// 5.94e-5 * exp(-0.03 pi) = 5.40e-5, and it falls under 5e-5 0.6 ms after it: 5.68 ms. The two weighted by what the
+/// half period keeps, k = exp(-pi 0.03 / sqrt(1 - 0.03^2)) = 0.910: 0.910 * 9.26 + 0.090 * 5.68 = 8.94 ms (`ring_figures`;
+/// 9.26 ms by the envelope alone before). The modified sine ends without a step in acceleration, with its
 /// jerk s''' = 16 pi^3 / (4 + pi) = 69.466: phi''' theta'^3 = 69.466 * 1.047198 / 2.094395^3 * 248.050 = 1964.1 rad/s^3
 /// leaves j / w_n^3 = 1964.1 / 2.3853e8 = 8.23e-6 rad, 1.6 um: within the tolerance when the index ends.
 #[test]
@@ -125,7 +129,7 @@ fn the_geneva_leaves_the_table_ringing_by_its_acceleration_step_and_the_cam_inde
     let a = wheel.residual(TAU);
     assert!((a / 5.927e-5 - 1.0).abs() < 0.03, "{a}");
     let t = wheel.settling_time(TAU);
-    assert!((t - 0.0091).abs() < 0.002, "{t}");
+    assert!((t - 0.00894).abs() < 0.0003, "{t}");
     // Twice as fast: four times the step, ln(4 * 5.927 / 5) / 18.605 = 83.7 ms.
     assert!((wheel.settling_time(2.0 * TAU) - 0.0837).abs() < 0.003, "{}", wheel.settling_time(2.0 * TAU));
     let cam = Indexer::from_config(&CAM_INDEXER.config(), true).unwrap();
@@ -354,4 +358,43 @@ fn the_geneva_s_ring_at_critical_damping_is_its_exit_step_and_finite_over_it() {
     assert!((t * 1e3 / 1.13 - 1.0).abs() < 0.2, "{t}");
     ix.mode.1 = 2.0;
     assert!(ix.residual(TAU).is_finite() && ix.settling_time(TAU).is_finite());
+}
+
+/// The ring's figures run on through zeta = 1. They took the envelope sqrt(x^2 + ((x' + zeta w x) / w_d)^2) below it,
+/// which grows without bound as w_d -> 0: at the Geneva's 60 turns a minute 1.38e-4 rad at zeta 0.9, 1.35e-3 at 0.999,
+/// 0.135 at 0.9999999 against 6.14e-5 at 1, settling 12.7 ms against 1.24 ms. By hand at zeta 1: the ring leaves x =
+/// 6.140e-5 rad and x' = -6.673e-4 rad/s, b = x' + w x = 0.03741 rad/s, x(t) = (x + b t) e^(-w t) falls from its start
+/// (b < w x), so the largest twist is x, under the 5e-5 rad tolerance where (6.140e-5 + 6.032e-5 u) e^-u = 5e-5, u = w t
+/// = 0.767: 1.237 ms. Around it a reference of its own: RK4 on x'' + 2 zeta w x' + w^2 x = 0 from the ring's x and x'
+/// in steps of 1e-7 s, its largest |x| and its last time beyond the tolerance.
+#[test]
+fn the_ring_s_figures_run_on_through_critical_damping() {
+    let mut ix = Indexer::from_config(&GENEVA_DRIVE.config(), false).unwrap();
+    let (w, tolerance) = (ix.mode.0, ix.tolerance);
+    for zeta in [0.9, 0.999, 0.9999999, 1.0, 1.001] {
+        ix.mode.1 = zeta;
+        let (x0, v0) = ix.ring(TAU).unwrap();
+        let acc = |x: f64, v: f64| -2.0 * zeta * w * v - w * w * x;
+        let (mut x, mut v, h, mut t) = (x0, v0, 1e-7, 0.0);
+        let (mut peak, mut last) = (x0.abs(), 0.0);
+        while t < 0.01 {
+            let (k1x, k1v) = (v, acc(x, v));
+            let (k2x, k2v) = (v + h / 2.0 * k1v, acc(x + h / 2.0 * k1x, v + h / 2.0 * k1v));
+            let (k3x, k3v) = (v + h / 2.0 * k2v, acc(x + h / 2.0 * k2x, v + h / 2.0 * k2v));
+            let (k4x, k4v) = (v + h * k3v, acc(x + h * k3x, v + h * k3v));
+            x += h / 6.0 * (k1x + 2.0 * k2x + 2.0 * k3x + k4x);
+            v += h / 6.0 * (k1v + 2.0 * k2v + 2.0 * k3v + k4v);
+            t += h;
+            peak = peak.max(x.abs());
+            if x.abs() > tolerance {
+                last = t;
+            }
+        }
+        let (a, s) = (ix.residual(TAU), ix.settling_time(TAU));
+        assert!(
+            (a / peak - 1.0).abs() < 0.01 && (s / last - 1.0).abs() < 0.01,
+            "zeta {zeta}: {a} {s} against {peak} {last}"
+        );
+        assert!((a / 6.14e-5 - 1.0).abs() < 0.01 && (s / 1.237e-3 - 1.0).abs() < 0.05, "zeta {zeta}: {a} {s}");
+    }
 }

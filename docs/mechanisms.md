@@ -520,7 +520,7 @@ wheel, held by the cam or the pin, is not in the mode), and the ring left at the
 signal `table.settling_time` is the time the table rings beyond `ratings.index_settling_tolerance_m` (at the station
 radius) after an index run at the driver's present speed, solved over 2000 steps by the oscillator's exact solution for a
 held force; `index-settling` judges it against `ratings.index_max_settling_s`. On the shipped table (w_n = 620 rad/s,
-zeta 0.03) the Geneva's step leaves 59 µrad, 11.9 µm, settling to 10 µm in 9.1 ms at 60 indexes a minute (9.6 ms in the
+zeta 0.03) the Geneva's step leaves 59 µrad, 11.9 µm, settling to 10 µm in 8.9 ms at 60 indexes a minute (9.3 ms in the
 run) and 60 ms on the servo cycle that runs the index at up to 10 rad/s; the cam indexer's modified sine leaves 8 µrad
 (its jerk over w_n³) and is settled when the index ends. The ring is worked out beside the dynamics, not in them: the drive does not see
 it. With `effects.table_twist` the twist is a passive joint x of its own: (J_d + J_t φ'²) θ'' + J_s φ' x'' + J_t φ' φ'' θ'²

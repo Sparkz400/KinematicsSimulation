@@ -588,6 +588,40 @@ fn the_scissor_lift_let_fall_comes_to_rest_on_its_end_stop() {
     assert!(lowest > 0.6 - 0.03, "the fall went down to {lowest} m");
 }
 
+/// The top stop is k = 1e6 N/m in the platform's height (`lift.stop_stiffness_n_m`), as the bottom one: it took the
+/// bottom's lever, k h'(0)^2 on the screw's angle, 9.71 times too stiff at the top (h'(0) / h'(top) = 3.117). By hand,
+/// rigid, without gravity and every loss: the motor's 0.4 N m behind ratio 20 push the screw with 8 N m into the stop. At
+/// the top (h = 1.4 m, s = 0.7, u = 0.714143, c = 0.01 / 2 pi = 1.591549e-3 m/rad) h' = n c u / s = 3.247410e-3 m/rad,
+/// k_theta = 1e6 h'^2 = 10.54567 N m/rad, the screw 8 / 10.54567 = 0.758605 rad beyond, the foot c 0.758605 = 1.207 mm
+/// on: u = 0.712935, s = sqrt(1 - u^2) = 0.701230, h = 2 s = 1.402459 m, 2.459 mm above the top (F / k = 8 / h' / k =
+/// 2.464 mm, less the lever's fall over the turn). The run rested 0.2535 mm above it before.
+#[test]
+fn the_scissor_lift_s_top_stop_is_as_stiff_in_height_as_its_bottom_stop() {
+    use sim_core::{Rk4, advance_refined, testkit::DT};
+    let mut cfg = scissor_file().config();
+    for off in [
+        "joint_elasticity",
+        "gearbox_efficiency",
+        "torque_ripple",
+        "motor_friction",
+        "holding_brake",
+        "gearbox_backlash",
+        "gravity",
+    ] {
+        cfg.set_text(&format!("effects.{off} = false")).unwrap();
+    }
+    let machine = (scissor_file().build)(&cfg).unwrap();
+    let (mut state, mut hold) = (Vec::new(), [0.0]);
+    machine.equilibrium(&[1.399], &mut state, &mut hold);
+    let mut rk = Rk4::new(state.len());
+    let (mut pos, mut vel) = ([0.0], [0.0]);
+    for _ in 0..(10.0 / DT) as usize {
+        advance_refined(machine.as_ref(), &mut rk, &mut state, &[0.4], DT, 4);
+    }
+    machine.tool_state(&state, &mut pos, &mut vel);
+    assert!((pos[0] - 1.402459).abs() < 5e-6, "rests at {} m, by hand 1.402459 m", pos[0]);
+}
+
 /// The gearbox's output torque on the scissor lift carries the screw's loss: rigid, at h = 0.6 m moving at +-0.05 m/s,
 /// the motor's 1.60763 N m lifting and 1.20009 N m lowering pass the gearbox (ratio 20, 0.96) and the screw (0.9) as
 /// 27.780 N m after both (1.60763 * 20 * 0.96 * 0.9 and 1.20009 * 20 / (0.96 * 0.9)); the gearbox's own shaft
