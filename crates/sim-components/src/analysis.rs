@@ -346,17 +346,27 @@ fn settled_rises(sim: &Sim, load: &CycleLoad) -> Vec<f64> {
     windings.iter().map(|m| m.winding_rise).chain(parts.iter().map(|(_, rise)| *rise)).collect()
 }
 
-/// Puts the windings and parts at `rises` (in the order of `fed_back_rises`).
-fn set_rises(sim: &mut Sim, rises: &[f64]) {
+/// The housing's rise where the winding stands at `rise` and the iron loss is that of `settled`'s cycle: `settled`'s housing
+/// rise moved by (1 - s) times the winding's difference to `settled`'s winding rise (s the winding's share): the housing
+/// settles at (1 - s) * rise + s * (1 - s) * h (h the iron heating), the second term the same for both.
+fn housing_at(settled: &MotorLoad, share: f64, rise: f64) -> f64 {
+    settled.housing_rise + (1.0 - share) * (rise - settled.winding_rise)
+}
+
+/// Puts the windings and parts at `rises` (in the order of `fed_back_rises`). With effects.motor_thermal_nodes the
+/// housing goes where the winding rise settles it for the iron loss of `load` (the settled span): `load`'s housing
+/// rise moved by (1 - s) times the winding's difference to `load`'s winding rise (s the winding's share). 0 without.
+fn set_rises(sim: &mut Sim, rises: &[f64], load: &CycleLoad) {
     let mut rises = rises.iter();
     if sim.control.drive_params().heating {
         let shares: Vec<f64> = (0..sim.control.drives.len())
             .map(|k| sim.control.drive_params_of(k).thermal_nodes.map_or(1.0, |n| n.winding_share))
             .collect();
-        for ((drive, rise), share) in sim.control.drives.iter_mut().zip(&mut rises).zip(shares) {
+        for (((drive, rise), share), settled) in
+            sim.control.drives.iter_mut().zip(&mut rises).zip(shares).zip(&load.motors)
+        {
             drive.temperature_rise = *rise;
-            // With effects.motor_thermal_nodes the housing where that rise settles it (0 without).
-            drive.housing_rise = rise * (1.0 - share);
+            drive.housing_rise = housing_at(settled, share, *rise);
         }
     }
     if sim.thermal_feedback {
@@ -419,14 +429,14 @@ fn warm_pass(
             let Some(r) = repeat else { return Some(done) };
             // No period: one more span from the same rises tells whether the passes repeat at all.
             *r = Some((settled, done));
-            set_rises(sim, started_at);
+            set_rises(sim, started_at, load);
             return None;
         };
         // The next span covers the period, from the mean of its passes' settled rises.
         let last = &history[history.len() - p..];
         let mean: Vec<f64> = (0..settled.len()).map(|i| last.iter().map(|s| s[i]).sum::<f64>() / p as f64).collect();
         (*period, *before) = (p, None);
-        set_rises(sim, &mean);
+        set_rises(sim, &mean, load);
         return None;
     }
     let next: Vec<f64> = (0..settled.len())
@@ -440,7 +450,7 @@ fn warm_pass(
         })
         .collect();
     *before = Some((started_at.to_vec(), settled));
-    set_rises(sim, &next);
+    set_rises(sim, &next, load);
     None
 }
 
@@ -1504,7 +1514,7 @@ pub fn analyse_trajectory_with(
         }
         let rises = fed_back_rises(sim);
         sim.restore(&start_state).expect("a snapshot of this very simulation");
-        set_rises(sim, &rises);
+        set_rises(sim, &rises, &load);
     }
     unreachable!()
 }
@@ -1899,13 +1909,11 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
         }
         // Braking: what the DC link capacitors take between the bus voltage and the threshold. If one
         // braking gives back more, the braking resistor has to take the mean and the peak power.
-        if let (Some(capacitance), Some(threshold)) = (rating("dc_link_capacitance_uf"), rating("braking_threshold_v"))
-        {
+        if let (Some(capacitance), Some(room)) = (rating("dc_link_capacitance_uf"), dc_link_room(cfg)?) {
             // A threshold at or below the bus is a rating for another bus, not a DC link without room.
-            if threshold <= bus {
+            if room <= 0.0 {
                 return Err(ConfigError::Invalid("ratings.braking_threshold_v".into()));
             }
-            let room = 0.5 * capacitance * 1e-6 * (threshold * threshold - bus * bus);
             let (continuous, peak) = (rating("braking_resistor_continuous_w"), rating("braking_resistor_peak_w"));
             // (energy in the capacitors above the bus level, whether the resistor is needed, its mean and peak power)
             let (stored, resistor, mean_power, peak_power) = if simulated {
@@ -2276,17 +2284,21 @@ pub fn reliability_factor(cfg: &Config) -> Option<f64> {
     (90.0..=99.95).contains(&r).then(|| 0.95 * ((100.0 / r).ln() / (100.0_f64 / 90.0).ln()).powf(2.0 / 3.0) + 0.05)
 }
 
-/// This motor's own `gearbox.ratio` (`catalog::motor_config`: a `[gearbox.<id>]` table over the shared one), so a machine
-/// whose motors have different ratios gets each gearbox's own speed. Applying it to a config that is already the
-/// motor's own changes nothing.
-fn own_ratio(cfg: &Config, m: &MotorLoad) -> f64 {
-    let own = crate::catalog::motor_config(cfg, &m.id);
-    own.as_ref().ok().unwrap_or(cfg).f64("gearbox.ratio").unwrap_or(1.0)
+/// The config this motor sees (`catalog::motor_config`: its `[<table>.<id>]` over the shared ones, its parts applied), so
+/// that a life figure shown reads the ratings and the ratio the verdict judges against, whichever config the caller
+/// has. Applying it to a config that is already the motor's own changes nothing.
+fn own_config(cfg: &Config, m: &MotorLoad) -> Config {
+    crate::catalog::motor_config(cfg, &m.id).unwrap_or_else(|_| cfg.clone())
+}
+
+/// This motor's own `gearbox.ratio`, so a machine whose motors have different ratios gets each gearbox's own speed.
+fn own_ratio(cfg: &Config) -> f64 {
+    cfg.f64("gearbox.ratio").unwrap_or(1.0)
 }
 
 /// The mean speed of the gearbox output (the pulley) in r/min: the motor's over its own `gearbox.ratio`.
 fn output_rpm(cfg: &Config, m: &MotorLoad) -> f64 {
-    m.mean_speed * 30.0 / std::f64::consts::PI / own_ratio(cfg, m)
+    m.mean_speed * 30.0 / std::f64::consts::PI / own_ratio(cfg)
 }
 
 /// The rating life of the bearing that takes the belt's pull on this motor's pulley shaft, in hours, where the machine
@@ -2296,6 +2308,7 @@ fn output_rpm(cfg: &Config, m: &MotorLoad) -> f64 {
 /// the life modification factor a_ISO (`life_modification_factor`): L_nm = a1 · a_ISO · L10. One bearing, all of the
 /// pull on it, no axial load.
 pub fn pulley_bearing_life_h(cfg: &Config, m: &MotorLoad) -> Option<f64> {
+    let cfg = &own_config(cfg, m);
     let c = cfg.f64("ratings.pulley_bearing_load_rating_n").ok()?;
     let (p, rpm) = (m.radial_load_equivalent?, output_rpm(cfg, m));
     Some(reliability_factor(cfg)? * pulley_bearing_a_iso(cfg, p, rpm)? * rating_life_h(c, p, rpm))
@@ -2390,6 +2403,7 @@ pub fn life_modification_factor(kappa: f64, load_ratio: f64) -> f64 {
 /// exponent 10/3 weighted with the speed (`MotorLoad::gearbox_life_torque`). Where the machine reports the output torque
 /// and the config has both ratings. Times the life factor a1 (`reliability_factor`): Siemens' figure is an L10 too.
 pub fn gearbox_life_h(cfg: &Config, m: &MotorLoad) -> Option<f64> {
+    let cfg = &own_config(cfg, m);
     let (rated, reference) =
         (cfg.f64("ratings.gearbox_rated_torque_nm").ok()?, cfg.f64("ratings.gearbox_reference_speed_rpm").ok()?);
     Some(
@@ -2435,6 +2449,7 @@ pub fn gearing_life_h(spectrum: impl IntoIterator<Item = (f64, f64)>, rated: f64
 /// estimated exponent (the configs' comments say how). Torque at or below M2N does no damage: a cycle that never exceeds
 /// it has no figure (`None`), as a rating left out is not judged; the life would be infinite.
 pub fn gearbox_gearing_life_h(cfg: &Config, m: &MotorLoad) -> Option<f64> {
+    let cfg = &own_config(cfg, m);
     let rating = |key: &str| cfg.f64(&format!("ratings.{key}")).ok();
     let (rated, max, exponent) = (
         rating("gearbox_rated_torque_nm")?,
@@ -2442,7 +2457,7 @@ pub fn gearbox_gearing_life_h(cfg: &Config, m: &MotorLoad) -> Option<f64> {
         rating("gearbox_gearing_wohler_exponent")?,
     );
     m.gearbox_torque?;
-    let per_hour = 3600.0 / (2.0 * std::f64::consts::PI) / own_ratio(cfg, m);
+    let per_hour = 3600.0 / (2.0 * std::f64::consts::PI) / own_ratio(cfg);
     let life = gearing_life_h(
         m.gearbox_torque_spectrum.iter().enumerate().map(|(i, speed)| (torque_band_floor(i + 1), speed * per_hour)),
         rated,
@@ -2460,8 +2475,9 @@ pub fn gearbox_gearing_life_h(cfg: &Config, m: &MotorLoad) -> Option<f64> {
 /// L10h = 25000 h at a mean speed; C is worked out from that by the same formula (`catalog/siemens/motor_bearings_1fk2.csv`).
 /// No a_ISO: Siemens' 25000 h are for its own grease and seals.
 pub fn motor_bearing_life_h(cfg: &Config, m: &MotorLoad) -> Option<f64> {
+    let cfg = &own_config(cfg, m);
     let c = cfg.f64("ratings.motor_bearing_load_rating_n").ok()?;
-    if own_ratio(cfg, m) != 1.0 {
+    if own_ratio(cfg) != 1.0 {
         return None;
     }
     Some(reliability_factor(cfg)? * rating_life_h(c, m.radial_load_equivalent?, output_rpm(cfg, m)))
@@ -2480,6 +2496,7 @@ pub fn motor_bearing_life_h(cfg: &Config, m: &MotorLoad) -> Option<f64> {
 /// machine file whose other motors drive belts). A rating, not a life: no belt maker publishes a life in hours or load
 /// cycles for these belts.
 pub fn belt_tooth_utilisation(cfg: &Config, m: &MotorLoad) -> Result<Option<f64>, ConfigError> {
+    let cfg = &own_config(cfg, m);
     let Ok(rpm) = cfg.f64s("ratings.belt_tooth_load_rpm") else { return Ok(None) };
     let get = |key: &str| cfg.f64(key).ok();
     let (Some(width), Some(teeth), Some(factor), Some(radius)) = (
@@ -2499,7 +2516,7 @@ pub fn belt_tooth_utilisation(cfg: &Config, m: &MotorLoad) -> Result<Option<f64>
     }
     let table: Vec<[f64; 2]> = rpm.iter().zip(&load).map(|(&r, &l)| [r, l]).collect();
     let allowed = |n: f64| crate::drive::interpolate_clamped(&table, n).unwrap_or(load[0]);
-    let ratio = own_ratio(cfg, m);
+    let ratio = own_ratio(cfg);
     let teeth = match m.belt_wrap {
         Some(wrap) => wrap * radius / cfg.positive("belt.tooth_pitch_m")?,
         None => teeth,
@@ -3240,6 +3257,18 @@ pub fn supply_energy(cfg: &Config, load: &CycleLoad) -> f64 {
         })
         .sum();
     net + burned + bled + line
+}
+
+/// A motor's DC link room above the bus, J: 1/2 C (U_threshold^2 - U_bus^2) from its own `ratings.dc_link_capacitance_uf`
+/// and `ratings.braking_threshold_v` and `drive.bus_voltage_v`; `None` without the capacitance or the threshold. The
+/// verdict "dc-link-energy" and the run's tally (`LinkAccount`) both take it from here.
+pub fn dc_link_room(cfg: &Config) -> Result<Option<f64>, ConfigError> {
+    let rating = |key: &str| cfg.f64(&format!("ratings.{key}")).ok();
+    let (Some(capacitance), Some(threshold)) = (rating("dc_link_capacitance_uf"), rating("braking_threshold_v")) else {
+        return Ok(None);
+    };
+    let bus = cfg.f64("drive.bus_voltage_v")?;
+    Ok(Some(0.5 * capacitance * 1e-6 * (threshold * threshold - bus * bus)))
 }
 
 /// The points that no other one beats: none other is as good in all three figures and better in one. Fastest first;
@@ -5726,6 +5755,15 @@ mod tests {
         assert!(any_not_finite(&[Verdict { limit: f64::INFINITY, ..life("guide-life", f64::INFINITY) }]));
     }
 
+    /// s = 0.5 and an iron heating h = 30 K: a winding settled at 60 K has its housing at (1 - s) * 60 + s * (1 - s) * 30 =
+    /// 37.5 K (not the 30 K of rise * (1 - s) the warm start used to set); at 40 K it is 20 + 7.5 = 27.5 K.
+    #[test]
+    fn the_warm_start_sets_the_housing_with_the_iron_loss() {
+        let settled = MotorLoad { winding_rise: 60.0, housing_rise: 37.5, ..MotorLoad::default() };
+        assert!((housing_at(&settled, 0.5, 60.0) - 37.5).abs() < 1e-12);
+        assert!((housing_at(&settled, 0.5, 40.0) - 27.5).abs() < 1e-12);
+    }
+
     /// By hand: a winding that settles at 102 K on every odd pass and 92 K on every even one (a pick alternating between
     /// two places) repeats every 2 passes; one at 100, 90, 80, 100, 90, 80 every 3; one that closes in on 95 K by halves
     /// (100, 97.5, 96.25, ...) and one that swings about it by halves (100, 92.5, 96.25, 94.375) have no period.
@@ -6161,11 +6199,32 @@ line_module_efficiency = 0.9
             radial_load_equivalent: Some(600.0),
             ..MotorLoad::default()
         };
-        assert!((output_rpm(&cfg, &motor("a")) - 100.0).abs() < 1e-9);
-        assert!((output_rpm(&cfg, &motor("b")) - 50.0).abs() < 1e-9);
+        assert!((output_rpm(&own_config(&cfg, &motor("a")), &motor("a")) - 100.0).abs() < 1e-9);
+        assert!((output_rpm(&own_config(&cfg, &motor("b")), &motor("b")) - 50.0).abs() < 1e-9);
         let (a, b) =
             (pulley_bearing_life_h(&cfg, &motor("a")).unwrap(), pulley_bearing_life_h(&cfg, &motor("b")).unwrap());
         assert!((a / 468696.16 - 1.0).abs() < 1e-5 && (b / a - 2.0).abs() < 1e-9, "{a} and {b}");
+    }
+
+    /// Motor "b" has ratings of its own (C 1000 N, ratio 10) over the shared ones (C 8469 N, ratio 5): the life figure
+    /// read from the shared config is the one of the motor's own config, L10 = (1000/600)^3 * 1e6 / (60 * 50) h =
+    /// 1543.21 h, not the shared ratings' 468696 h * 2.
+    #[test]
+    fn a_life_figure_reads_the_motors_own_ratings_from_the_shared_config() {
+        let cfg = Config::parse(
+            "format_version = 1\n[gearbox]\nratio = 5.0\n[gearbox.b]\nratio = 10.0\n[ratings]\npulley_bearing_load_rating_n = 8469.0\nbearing_reliability_percent = 90.0\n[ratings.b]\npulley_bearing_load_rating_n = 1000.0\n",
+        )
+        .unwrap();
+        let m = MotorLoad {
+            id: "b".into(),
+            mean_speed: 500.0 * std::f64::consts::PI / 30.0,
+            radial_load_equivalent: Some(600.0),
+            ..MotorLoad::default()
+        };
+        let life = pulley_bearing_life_h(&cfg, &m).unwrap();
+        assert!((life / 1543.2099 - 1.0).abs() < 1e-5, "{life} against 1543.21 h by hand");
+        let own = crate::catalog::motor_config(&cfg, "b").unwrap();
+        assert_eq!(pulley_bearing_life_h(&own, &m), Some(life));
     }
 
     /// A guide at 100 N for 1 s at 1 m/s and at 200 N for 1 s at 3 m/s: the speed-weighted cubic mean is
