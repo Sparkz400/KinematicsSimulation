@@ -499,15 +499,6 @@ pub struct Aligned {
     pub difference: Vec<f64>,
 }
 
-impl Aligned {
-    /// Peak and RMS of the difference.
-    pub fn difference_peak_rms(&self) -> (f64, f64) {
-        let d = &self.difference;
-        let peak = d.iter().fold(0f64, |p, x| p.max(x.abs()));
-        (peak, if d.is_empty() { 0.0 } else { (d.iter().map(|x| x * x).sum::<f64>() / d.len() as f64).sqrt() })
-    }
-}
-
 /// `a` and `b` on `a`'s time, both counted from their start (see `Aligned`); `None` where either lacks the channel.
 pub fn align(a: &Run, b: &Run, channel: Channel) -> Option<Aligned> {
     let (va, vb) = (a.channel(channel)?, b.channel(channel)?);
@@ -531,12 +522,6 @@ pub fn align(a: &Run, b: &Run, channel: Channel) -> Option<Aligned> {
     Some(out)
 }
 
-/// The channels two runs share: the alignment of `Channel`.
-pub fn shared_channels(a: &Run, b: &Run) -> Vec<Channel> {
-    let theirs = b.channels();
-    a.channels().into_iter().filter(|c| theirs.contains(c)).collect()
-}
-
 /// How many runs the store keeps; the oldest goes for a newer one.
 pub const MAX_RUNS: usize = 8;
 
@@ -545,12 +530,15 @@ pub const MAX_RUNS: usize = 8;
 pub struct RunStore {
     runs: Vec<(Run, bool)>,
     reference: usize,
+    /// Counts every change, for a cache of what is worked out from the store.
+    version: u64,
 }
 
 impl RunStore {
     /// Keeps a run, shown; past `MAX_RUNS` the oldest goes (the reference stays the same run where it can). A run of
     /// the same kind, machine and label (the same config run again) takes the place of the one before.
     pub fn add(&mut self, run: Run) {
+        self.version += 1;
         let same = |kept: &Run| kept.label == run.label && kept.kind == run.kind && kept.machine == run.machine;
         if let Some(kept) = self.runs.iter_mut().find(|(kept, _)| same(kept)) {
             kept.0 = run;
@@ -564,6 +552,7 @@ impl RunStore {
 
     pub fn remove(&mut self, i: usize) {
         if i < self.runs.len() {
+            self.version += 1;
             self.runs.remove(i);
             if self.reference > i || self.reference >= self.runs.len() {
                 self.reference = self.reference.saturating_sub(1);
@@ -572,7 +561,12 @@ impl RunStore {
     }
 
     pub fn clear(&mut self) {
-        *self = Self::default();
+        *self = Self { version: self.version + 1, ..Self::default() };
+    }
+
+    /// Changes with every change of the store.
+    pub fn version(&self) -> u64 {
+        self.version
     }
 
     pub fn len(&self) -> usize {
@@ -598,6 +592,7 @@ impl RunStore {
 
     pub fn set_shown(&mut self, i: usize, shown: bool) {
         if let Some(run) = self.runs.get_mut(i) {
+            self.version += 1;
             run.1 = shown;
         }
     }
@@ -608,6 +603,7 @@ impl RunStore {
 
     pub fn set_reference(&mut self, i: usize) {
         if i < self.runs.len() {
+            self.version += 1;
             self.reference = i;
         }
     }

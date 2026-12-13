@@ -5138,3 +5138,17 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
 - 20, the sizing report names `Model::file` (the file opened or saved). `the_sizing_report_names_the_opened_file`.
 - S-trace, `Report::Trace` carries the trace file name from the start of the fit; no test (the label needs a typed
   change during a running fit; the window test of the trace's answer covers the normal path).
+
+## Audit round 3, group E (2026-12-13)
+
+- 13, a stalled window wrote one PNG copy per missed frame: `save_numbered` now writes the first and the last number of
+  the range only; `frames_to_mp4.py` (Blender's path too) holds the frame before over the missing numbers, so the video
+  keeps its length. `a_stalled_window_writes_two_frames` (sim-app, replaces `a_repeated_frame_is_a_copy`).
+- 19, `LoopResponse` held its own copy of `Job`: now holds `Option<Job<..>>` and polls with `answer`; the unused
+  `frequency::cancelled` is gone (its one test line inlined).
+- S-frame: (a) the kinematics table's `linear` flags are worked out once when the job answers (`Views::poll`); (b)
+  `Model::run_plots` is cached on the run store's version, the units and the language
+  (`two_runs_overlay_with_aligned_time_and_a_correct_difference`); (c) `Model::band_points(most)` thins before it
+  scales (`the_band_over_a_trace_is_the_lowest_and_highest_of_the_bounds_runs`).
+- Lean: the ranking parse is one helper (`ranking`); `shared_channels` and `Aligned::difference_peak_rms` were used by
+  tests only, deleted, the test uses `align`.

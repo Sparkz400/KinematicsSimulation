@@ -4306,7 +4306,7 @@ fn a_peak_one_sample_wide_survives_the_thinning_of_a_plotted_line() {
 /// samples). Peak 50 · 0.008 = 0.4; RMS 50 · 0.001 · sqrt((0 + 1 + 4 + ... + 64) / 9) = 0.05 · sqrt(204 / 9) = 0.23805.
 #[test]
 fn two_runs_overlay_with_aligned_time_and_a_correct_difference() {
-    use sim_app::runs::{Channel, Quantity, Run, RunKind, RunStore, align, shared_channels};
+    use sim_app::runs::{Channel, Quantity, Run, RunKind, RunStore, align};
     use sim_core::{MotorInfo, SignalInfo};
     let run = |machine: &'static str, motors: &[MotorInfo], start: f64, step: f64, n: usize, slope: f64| {
         let mut signals = vec![SignalInfo::new("time", "group-sim", "quantity-time", "s")];
@@ -4329,9 +4329,7 @@ fn two_runs_overlay_with_aligned_time_and_a_correct_difference() {
     let (a, b) = (run("a", &two, 10.0, 1e-3, 11, 100.0), run("b", &three, 3.0, 2e-3, 5, 50.0));
     assert!(a.time()[0] == 0.0 && (a.time()[10] - 0.01).abs() < 1e-12, "the time is not from the run's start");
     // Aligned by quantity and motor place: the third motor of B has no partner.
-    let shared = shared_channels(&a, &b);
-    assert_eq!(shared.len(), 2 * 3);
-    assert!(!shared.iter().any(|c| c.motor == 2));
+    assert!(align(&a, &b, Channel { quantity: Quantity::Torque, motor: 2 }).is_none());
     let torque = Channel { quantity: Quantity::Torque, motor: 0 };
     let aligned = align(&a, &b, torque).unwrap();
     assert_eq!(aligned.time.len(), 9);
@@ -4339,7 +4337,8 @@ fn two_runs_overlay_with_aligned_time_and_a_correct_difference() {
     for (t, d) in aligned.time.iter().zip(&aligned.difference) {
         assert!((d - 50.0 * t).abs() < 1e-12, "{d} at {t}");
     }
-    let (peak, rms) = aligned.difference_peak_rms();
+    let peak = aligned.difference.iter().fold(0.0f64, |peak, d| peak.max(d.abs()));
+    let rms = (aligned.difference.iter().map(|d| d * d).sum::<f64>() / aligned.difference.len() as f64).sqrt();
     assert!((peak - 0.4).abs() < 1e-12 && (rms - 0.05 * (204.0f64 / 9.0).sqrt()).abs() < 1e-12, "{peak} {rms}");
     // The store compares each run with the reference, the first by default; the reference with nothing.
     let mut store = RunStore::default();
@@ -4391,9 +4390,16 @@ fn two_runs_overlay_with_aligned_time_and_a_correct_difference() {
     let plots = model.run_plots();
     let torque = plots.iter().find(|p| p.quantity == Quantity::Torque).unwrap();
     assert_eq!((torque.lines.len(), torque.differences.len()), (4, 2));
+    // Worked out once while the runs, units and language stay; hiding a run makes them anew, without its lines.
+    assert!(std::sync::Arc::ptr_eq(&plots, &model.run_plots()), "worked out again for nothing");
+    model.runs.set_shown(1, false);
+    let hidden = model.run_plots();
+    assert!(!std::sync::Arc::ptr_eq(&plots, &hidden));
+    assert_eq!(hidden.iter().find(|p| p.quantity == Quantity::Torque).unwrap().lines.len(), 2);
+    model.runs.set_shown(1, true);
     let (first, second) = (model.runs.get(0).unwrap(), model.runs.get(1).unwrap());
     let by_hand = align(second, first, Channel { quantity: Quantity::Torque, motor: 0 }).unwrap();
-    assert!(by_hand.difference_peak_rms().0 > 1e-3, "switching guide friction off changed no torque");
+    assert!(by_hand.difference.iter().any(|d| d.abs() > 1e-3), "switching guide friction off changed no torque");
 }
 
 /// The views built from the machine (workspace map, friction, thermal parts, belt) build it once per config, and the
@@ -5018,7 +5024,11 @@ fn the_band_over_a_trace_is_the_lowest_and_highest_of_the_bounds_runs() {
     assert_eq!(plots.len(), runs.traces.len());
     let (_, _, stretches) = plots.iter().find(|(title, ..)| title.contains("Torque")).unwrap();
     assert!(stretches.len() <= sim_app::model::BAND_BUCKETS && stretches.iter().all(|s| s[2] <= s[3]));
-    assert!(model.band_points()[0].len() > 100);
+    // Thinned before scaling: every n-th point of the whole cloud, n = ceil(len / 100).
+    let (all, thin) = (model.band_points(usize::MAX), model.band_points(100));
+    assert!(all[0].len() > 100 && thin[0].len() <= 100);
+    let every = all[0].len().div_ceil(100);
+    assert!(thin[0].iter().enumerate().all(|(i, p)| *p == all[0][i * every]));
 }
 
 /// A kept run without setpoint signals has only the drives' following error as its tool error: the comparison table
