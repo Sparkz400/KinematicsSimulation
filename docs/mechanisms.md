@@ -519,10 +519,12 @@ twist follows x'' + 2 zeta w_n x' + w_n² x = -phi'' theta'², w_n² = k / J_s w
 wheel, held by the cam or the pin, is not in the mode), and the ring left at the index's end dies as exp(-zeta w_n t). The
 signal `table.settling_time` is the time the table rings beyond `ratings.index_settling_tolerance_m` (at the station
 radius) after an index run at the driver's present speed, solved over 2000 steps by the oscillator's exact solution for a
-held force; `index-settling` judges it against `ratings.index_max_settling_s`. On the shipped table (w_n = 620 rad/s,
-zeta 0.03) the Geneva's step leaves 59 µrad, 11.9 µm, settling to 10 µm in 8.9 ms at 60 indexes a minute (9.3 ms in the
-run) and 60 ms on the servo cycle that runs the index at up to 10 rad/s; the cam indexer's modified sine leaves 8 µrad
-(its jerk over w_n³) and is settled when the index ends. The ring is worked out beside the dynamics, not in them: the drive does not see
+held force: the twist's own last time beyond the band in its free decay after the index. It steps by up to half a period
+of the ring (5 ms) where the driver's speed lets one more peak cross the band. `index-settling` judges it against
+`ratings.index_max_settling_s`. On the shipped table (w_n = 620 rad/s, zeta 0.03) the Geneva's step leaves 59 µrad,
+11.9 µm, settling to 10 µm in 5.7 ms at 60 indexes a minute (5.7 ms in the run; 8.9 and 9.3 ms before 13 December
+2026, which took the ring's envelope in) and 56 ms on the servo cycle that runs the index at up to 10 rad/s (59 ms
+before); the cam indexer's modified sine leaves 8 µrad (its jerk over w_n³) and is settled when the index ends. The ring is worked out beside the dynamics, not in them: the drive does not see
 it. With `effects.table_twist` the twist is a passive joint x of its own: (J_d + J_t φ'²) θ'' + J_s φ' x'' + J_t φ' φ'' θ'²
 = torque and J_s (φ' θ'' + x'' + φ'' θ'²) = −k x − c x', J_s the table with its parts, J_t with the wheel, c = 2 ζ √(k J_s); the
 ring then acts back on the driver (signal `table.twist`, the damper's loss `power.table_twist`), and the cam's torque on

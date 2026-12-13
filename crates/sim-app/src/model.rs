@@ -10,7 +10,7 @@ use sim_components::analysis::{
 };
 use sim_components::analysis::{
     SWEEP_POINTS, StepResponse, SweepPoint, bandwidth, closed_loop_response, default_sweep_amplitude, frequency_sweep,
-    log_spaced, modes_along, step_response,
+    left_out, log_spaced, modes_along, step_response,
 };
 use sim_components::analysis::{
     Worst, analyse_cycle, analyse_trajectory, belt_tooth_utilisation, bounds, gearbox_gearing_life_h, gearbox_life_h,
@@ -239,7 +239,8 @@ enum Report {
     /// With the path as a run for the run store.
     Path(PathRun, Run),
     Trace(TraceFit),
-    Sweep(Vec<Vec<SweepPoint>>),
+    /// Per motor its response and the frequencies left out of it (`analysis::left_out`).
+    Sweep(Vec<Vec<SweepPoint>>, Vec<Option<String>>),
     /// With the motor the sweep was taken on.
     SweepFit(usize, SweepFit),
     /// With the effect that was switched.
@@ -1000,6 +1001,8 @@ pub struct Model {
     pub trace_fit: Option<TraceFit>,
     /// Per motor the frequency response, at the frequencies `inputs` gave when it was asked for.
     pub sweeps: Option<Vec<Vec<SweepPoint>>>,
+    /// Per motor the frequencies its response left out, where the machine drifted (`analysis::left_out`).
+    pub sweep_left_out: Vec<Option<String>>,
     /// The measured response's fit, and the motor it was taken on.
     pub sweep_fit: Option<(usize, SweepFit)>,
     /// The effect comparison, with the effect that was switched.
@@ -1220,6 +1223,7 @@ impl Model {
             trail: None,
             trace_fit: None,
             sweeps: None,
+            sweep_left_out: Vec::new(),
             sweep_fit: None,
             comparison: None,
             computed_for: Default::default(),
@@ -2024,8 +2028,8 @@ impl Model {
                     self.trace_fit = Some(fit);
                     None
                 }
-                Report::Sweep(sweeps) => {
-                    self.sweeps = Some(sweeps);
+                Report::Sweep(sweeps, left_out) => {
+                    (self.sweeps, self.sweep_left_out) = (Some(sweeps), left_out);
                     None
                 }
                 Report::SweepFit(motor, fit) => {
@@ -2690,7 +2694,9 @@ impl Model {
                         let frequencies = log_spaced(inputs.sweep_from, inputs.sweep_to, inputs.sweep_count);
                         let sweep =
                             |motor: usize| frequency_sweep(entry, &config, motor, &frequencies, inputs.sweep_amplitude);
-                        Report::Sweep((0..motors.len()).map(sweep).collect::<Result<_, _>>().map_err(refused)?)
+                        let sweeps: Vec<_> = (0..motors.len()).map(sweep).collect::<Result<_, _>>().map_err(refused)?;
+                        let left_out = sweeps.iter().map(|points| left_out(&frequencies, points)).collect();
+                        Report::Sweep(sweeps, left_out)
                     }
                     Analysis::SweepFit => {
                         let measured = parse_sweep(&read(&inputs.sweep_file)?).map_err(|e| (e.key, e.detail))?;
@@ -2718,7 +2724,7 @@ impl Model {
             Analysis::Search => self.candidates = None,
             Analysis::Path => (self.path_run, self.trail) = (None, None),
             Analysis::Trace => (self.trace_fit, self.overlay) = (None, Vec::new()),
-            Analysis::Sweep => self.sweeps = None,
+            Analysis::Sweep => (self.sweeps, self.sweep_left_out) = (None, Vec::new()),
             Analysis::SweepFit => self.sweep_fit = None,
             Analysis::Compare => self.comparison = None,
         }
@@ -3371,9 +3377,7 @@ impl Model {
         let axes = machine.axes();
         let heights = (axes.get(2)?.min, axes[2].max);
         let z = self.inputs.workspace_z.unwrap_or((heights.0 + heights.1) / 2.0).clamp(heights.0, heights.1);
-        let mut probe = vec![0.0; axes.len()];
-        probe[2] = z;
-        machine.condition(&probe)?;
+        crate::insight::slice_pose(machine, z)?;
         // Each motor's peak torque, from its own drive (`Run::rated` takes it so too).
         let sim = Sim::new(self.entry, &self.config).ok()?;
         let peak: Vec<f64> = (0..machine.motors().len()).map(|k| sim.control.drive_params_of(k).peak_torque).collect();
@@ -3607,6 +3611,17 @@ impl Model {
             lines,
             table,
         })
+    }
+
+    /// Per motor whose response left frequencies out, a line naming them (`sweep-left-out`).
+    pub fn sweep_notes(&self) -> Vec<String> {
+        let motors = self.session.motors.iter();
+        motors
+            .zip(&self.sweep_left_out)
+            .filter_map(|(motor, hz)| {
+                hz.as_ref().map(|hz| self.tr.tr_arg("sweep-left-out", &format!("{}: {hz}", self.tr.tr(motor.key))))
+            })
+            .collect()
     }
 
     /// One row per figure, one column per motor: the resonance of the load on the belt in each frequency

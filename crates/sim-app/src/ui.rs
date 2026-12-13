@@ -2744,6 +2744,9 @@ fn sweep(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Acti
         });
         heading(ui, model, "ui-sweep-found", Analysis::Sweep);
         table(ui, "ui-sweep-found", rows, None);
+        for line in model.sweep_notes() {
+            ui.label(line);
+        }
     }
     ui.separator();
     ui.horizontal_wrapped(|ui| {

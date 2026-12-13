@@ -4982,3 +4982,26 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
   top with the rotor. `the_scissor_lift_s_top_stop_is_as_stiff_in_height_as_its_bottom_stop`.
 - Y7, the Harmonic Drive rated lives: cited (Harmonic Drive SE, "Harmonic Drive Getriebe", p. 328, Table 3.3) in the three
   metas and docs/catalogue.md; values unchanged (CSF 7000 h, CSG and SHG 10000 h).
+
+## Audit round 2 (2026-12-12), second fix round, group P
+
+- P1, the default sweep of a machine that drifts at some frequencies was refused whole: fixed. `frequency_sweep` leaves a
+  drifted frequency out of the response and `analysis::left_out` names it; the sweep is refused (`error-sweep-left`,
+  naming the frequencies) only where every frequency drifted. `sim-cli sweep` names them on stderr (`sweep-left-out`,
+  en/de), the app below its table (`Model::sweep_notes`), the web page beside its status (kind 5's `note`); sim-py
+  returns the good points only (its docs are another group's this round). The rotary hexapod's default sweep: 106 of
+  120 points (motors 0 and 5; motor 1 105), 5.00 to 8.93 Hz left out, against a refusal before.
+  `the_default_sweep_gives_its_good_points_and_names_the_left_out_ones` (machine-hexapod-rotary),
+  `a_sweep_that_tips_the_platform_over_is_refused_not_nan` (machine-hexapod: one frequency drifted, refused; with 20 Hz
+  beside it, 1 Hz left out).
+- P2, the indexer's settling blend: fixed. `ring_figures` is the free decay's own (`decay`) at every zeta: the twist's
+  largest value after the index and its last time beyond the tolerance. `decay` looked only 1 / w_n on where the ring
+  stays within the band, less than a quarter period: the cam indexer's residual was 6.46e-6 against RK4's 7.75e-6 rad;
+  it now looks until the bound is under the largest twist too. Geneva at 60 a minute, zeta 0.03: settling 8.94 -> 5.68
+  ms (by hand; the run's `index-settling` 9.286 -> 5.702 ms on geneva-drive-cam.toml, the servo cycle's 59.42 -> 56.32
+  ms), 81.44 -> 81.20 ms at twice the speed, residual 5.94e-5 rad. `the_settling_time_is_the_twist_s_own_last_time_beyond_the_tolerance`
+  (RK4 from rest through the index, zeta 0.01 to 0.7, and the cam indexer).
+- P3, the workspace probe at 0: fixed. `shapes::slice_pose` puts every axis at the middle of its range and the third at
+  z; `workspace_slice` (the command line's) and the app's probe both use it, the grid's axes beyond the third too. No
+  registered machine's or machines/*.toml's map changed (`sim-cli workspace --points 21`, byte for byte), none panics.
+  `the_workspace_slice_starts_from_the_middle_of_every_axis_s_range` (sim-components, a machine of the test's own).
