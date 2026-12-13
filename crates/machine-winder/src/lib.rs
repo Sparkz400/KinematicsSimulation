@@ -1204,7 +1204,15 @@ impl Machine for Winder {
         let grey = [0.62, 0.64, 0.68];
         let (mut angle, mut speed) = ([0.0; 2], [0.0; 2]);
         self.motor_state(s, &mut angle, &mut speed);
-        out.parts.push(Part::new("frame", Shape::Box { size: [1.2, 0.04, 0.06] }, [0.0, 0.3, 0.25], grey));
+        // The frame wall the rolls hang on, behind the drives: dark, so that rolls, web and dancer stand out against it,
+        // from above the full rolls down past the dancer's cylinder at the end of its travel.
+        let (top, bottom) = (self.roll.full + 0.05, -depth - e.y.abs() - 0.45);
+        out.parts.push(Part::new(
+            "frame",
+            Shape::Box { size: [2.0 * (x + self.roll.full) + 0.1, 0.02, top - bottom] },
+            [0.0, 0.5 * width + 0.36, 0.5 * (top + bottom)],
+            [0.22, 0.24, 0.28],
+        ));
         for (k, centre) in [-x, x].into_iter().enumerate() {
             let turn = -phi[k];
             out.parts.extend([
@@ -1220,6 +1228,14 @@ impl Machine for Winder {
                     [centre, 0.0, 0.0],
                     [0.55, 0.4, 0.25],
                 ),
+                // A stripe across the roll's front face, turning with it: the roll's size and its turn at a glance.
+                Part::new(
+                    "roll-mark",
+                    Shape::Box { size: [1.9 * e.r[k], 0.004, 0.012] },
+                    [centre, -0.5 * width - 0.003, 0.0],
+                    [0.45, 0.35, 0.2],
+                )
+                .turned(turn),
                 Part::new(
                     "roll-spoke",
                     Shape::Box { size: [1.8 * self.roll.core, 0.004, 0.2 * self.roll.core] },
@@ -1270,8 +1286,9 @@ impl Machine for Winder {
         }
         out.labels.extend([
             Label { pos: [0.15, 0.0, -depth], owner_key: "group-dancer", value: e.y, unit_key: "unit-m", decimals: 4 },
+            // On the unwind's span, halfway down: clear of the motors' labels over the rolls and the dancer's.
             Label {
-                pos: [0.0, 0.0, 0.25],
+                pos: [-0.5 * x, 0.0, -0.5 * depth],
                 owner_key: "group-web",
                 value: e.t[0].max(e.t[1]),
                 unit_key: "unit-n",

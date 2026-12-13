@@ -13,7 +13,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 
 mod mechanics;
 pub use mechanics::{
-    GUIDE_CARRIAGES, GUIDE_STATIC_SAFETY, guide_carriages, is_linear_motor, linear_motor_articles_for,
+    GUIDE_CARRIAGES, GUIDE_STATIC_SAFETY, gearbox_series, guide_carriages, is_linear_motor, linear_motor_articles_for,
     magnet_track_weight, mech_axes, motor_shaft_diameter,
 };
 
