@@ -102,7 +102,8 @@ fn a_stop_on_a_five_second_ramp_is_followed_until_it_stands() {
 
 /// A stop that does not end within its horizon is flagged and fails `stopping-distance`, never passes on the distance
 /// it had come to. The single axis without friction and without its holding brake, its torque off at once (category 0),
-/// coasts on at its speed over a stroke of 1 km: the horizon (3 s here: its ramps are short) ends it still moving.
+/// coasts on at its speed over a stroke of 1 km: the horizon (3 s here: its ramps are short) ends it still moving. Its
+/// DC link, which no coasting stop charges, fails `stop-dc-link` for the same reason: no trip, but no end either.
 #[test]
 fn a_stop_that_does_not_end_is_flagged_and_fails_the_stopping_distance() {
     let entry = sim_machines::find("single-axis").unwrap();
@@ -116,4 +117,6 @@ fn a_stop_that_does_not_end_is_flagged_and_fails_the_stopping_distance() {
     assert!(found.stops.iter().any(|s| !s.ended), "{:?}", found.stops);
     let judged = found.verdicts.iter().find(|v| v.check == "stopping-distance").unwrap();
     assert!(judged.value < judged.limit && !judged.ok, "{judged:?}");
+    let link = found.verdicts.iter().find(|v| v.check == "stop-dc-link").unwrap();
+    assert!(found.stops.iter().all(|s| !s.tripped) && link.value < link.limit && !link.ok, "{link:?}");
 }

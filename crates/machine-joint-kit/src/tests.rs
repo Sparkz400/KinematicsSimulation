@@ -384,6 +384,44 @@ fn the_life_checks_take_the_reliability() {
     near(value(&at_99, "screw-life"), a1 * value(&at_90, "screw-life"), 1e-12, "screw life");
 }
 
+/// The verdict "screw-life" over the default cycle against its two nut halves' signals: the mean of
+/// `screw.1.damage_rate_pos` and of `screw.1.damage_rate_neg` over the measured pass (the third, from the step the
+/// controller counts the second pass at, as the analysis takes it), sampled here every step, combined by ISO 3408-5,
+/// 7.2.3, Eq. (39.1): L = (D_pos^(10/9) + D_neg^(10/9))^(-9/10) h, some 377 360 h. The analysis samples every 1 ms,
+/// hence the 1e-4. One half's life alone (1 / D_pos), or the halves' damages added, misses it by far more.
+#[test]
+fn the_screw_life_verdict_combines_the_nut_halves_means_over_the_measured_pass() {
+    let cfg = SCREW.config();
+    let (_, v) = judged(&SCREW, &cfg);
+    let mut sim = Sim::new(&SCREW, &cfg).unwrap();
+    let (pos, neg) =
+        (sim.signal_index("screw.1.damage_rate_pos").unwrap(), sim.signal_index("screw.1.damage_rate_neg").unwrap());
+    sim.command(Command::StartCycle).unwrap();
+    let (mut sample, mut sums, mut samples, mut passes, mut last) =
+        (Vec::new(), [0.0; 2], 0.0, 0, sim.control.cycle_passes());
+    loop {
+        sim.step();
+        if sim.control.cycle_passes() != last {
+            passes += 1;
+            last = sim.control.cycle_passes();
+        }
+        match passes {
+            3 => break,
+            2 => {
+                sample.clear();
+                sim.sample(&mut sample);
+                (sums[0], sums[1], samples) = (sums[0] + sample[pos], sums[1] + sample[neg], samples + 1.0);
+            }
+            _ => {}
+        }
+    }
+    let [d_pos, d_neg] = sums.map(|s| s / samples);
+    let by_hand = (d_pos.powf(10.0 / 9.0) + d_neg.powf(10.0 / 9.0)).powf(-0.9);
+    println!("D_pos {d_pos:e} /h, D_neg {d_neg:e} /h: {by_hand} h, alone {} h", 1.0 / d_pos);
+    near(value(&v, "screw-life"), by_hand, 1e-4, "screw life");
+    assert!((by_hand * d_pos - 1.0).abs() > 0.1 && (by_hand * (d_pos + d_neg) - 1.0).abs() > 0.01);
+}
+
 /// With the rack's 97 %, the gearbox output and the teeth carry more than the force the load gets while the pinion
 /// drives: the peak gearbox torque is the peak force at the load times the pinion radius over 0.97, the peak feed force
 /// that force over 0.97 (the peak comes while accelerating, where the pinion drives).
