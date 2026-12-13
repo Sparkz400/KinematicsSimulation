@@ -91,22 +91,25 @@ Our runs for the same profile (`--set axis.x.max_jerk_m_s3=1000`, cycle 2.024 s)
 | | ELGA ours | ELGA Festo | EGC ours | EGC Festo |
 | --- | --- | --- | --- | --- |
 | Cycle | 2.024 s | 2.02 s | 2.024 s | 2.02 s |
-| Peak motor speed | 252.7 rad/s | 251.3 rad/s | 403.8 rad/s | 402.7 rad/s |
+| Peak motor speed | 252.6 rad/s | 251.3 rad/s | 403.2 rad/s | 402.7 rad/s |
 | Pulley torque max before the fix (config's 4 kg carriage and 15 N friction, backlash on) | 2.059 N m | 2.01 N m | 1.413 N m | 0.58 N m |
 | Pulley torque max, axis named as shipped now (catalogue moved mass and no-load friction; config's viscous part, load-dependent friction, backlash) | 2.668 N m | 2.01 N m | 1.205 N m | 0.58 N m |
 | The same, backlash off (`effects.gearbox_backlash=false`) | 2.651 N m | 2.01 N m | 0.919 N m | 0.58 N m |
 | The same, also no viscous part and no load-dependent friction (`friction_x.viscous_n_s_m=0`, `effects.load_dependent_friction=false`) | 2.480 N m | 2.01 N m | 0.750 N m | 0.58 N m |
 | The same, belt rigid (`effects.belt_stretch=false`) | 2.384 N m | 2.01 N m | 0.737 N m | 0.58 N m |
+| The same with the breakaway level at the sliding level (`friction_x.stiction_n=15`, so the axis sets it to its no-load force), belt elastic; rigid | 2.455; 2.361 N m | 2.01 N m | 0.730; 0.725 N m | 0.58 N m |
 | By hand, rigid, with the same inputs at 10 m/s² (below) | 1.826 N m | 2.01 N m | 0.555 N m | 0.58 N m |
 
 Against Festo: as shipped +33 % (ELGA) and +108 % (EGC; the EGC's peak is an impact of the gearbox backlash, at
-t = 3.04 s), backlash off +32 % and +58 %, and with the friction reduced to the catalogue's no-load level alone and the
-belt rigid +19 % and +27 %. The fix took the EGC from 2.4 times Festo's figure to 2.1 (1.6 without backlash) and the ELGA
+t = 3.04 s), backlash off +32 % and +58 %; with no viscous part and no load-dependent friction +23 % and +29 % (belt
+elastic, the like-for-like row to the +19 % and +30 % before the fix), and with the breakaway at the sliding level too, so
+that the guide's drag is the catalogue's no-load force alone, +22 % and +26 % (belt rigid +17 % and +25 %). The fix took the EGC from 2.4 times Festo's figure to 2.1 (1.6 without backlash) and the ELGA
 from +2.4 % to +33 %: the ELGA's 4 kg and 15 N had landed near Festo's figure by chance, its own 1.90 kg and 50.27 N do
 not. Peak motor speed 252.6 and 403.2 rad/s as before. Before the fix the row "catalogue inputs" was set by hand
-(`--set mass.carriage_kg=...` and the friction) and read 2.386 and 0.751 N m (rigid 2.323 and 0.728); the EGC agrees
-with the run above within 0.2 %, the ELGA's was 4 % lower. That difference was not traced (a guess: the velocity gain is
-now retuned with the catalogue's carriage, before with the config's 4 kg).
+(`--set mass.carriage_kg=...` and the friction) and read 2.386 and 0.751 N m (rigid 2.323 and 0.728). With the
+breakaway at the sliding level the runs above give 2.455 and 0.730 N m: the ELGA 2.9 % above the hand-set run, the EGC
+2.8 % below. The rest of that difference was not traced; the hand-set run's breakaway level and its velocity gain
+(retuned now with the catalogue's carriage, then with the config's 4 kg) are not recorded.
 
 What agrees: the profile (cycle within 0.2 %, peak speed within 0.6 %; the pulleys are the same, 125 and 78 mm a
 turn; the extra speed is probably our simulated motor overshooting its setpoint, not checked). What does not, and why:
@@ -117,16 +120,18 @@ turn; the extra speed is probably our simulated motor overshooting its setpoint,
   20 N on top of the EGC's 14.50 N) and load-dependent friction stay, and the config's gearbox backlash, whose impacts
   make the EGC's peak (up to 1.21 N m). Festo's no-load torque is a maximum at 0.2 m/s, which already holds the drag at
   that speed; how it grows with speed no row says.
-- **With the friction at the catalogue's no-load level alone** (no viscous part, no load-dependent friction,
-  `effects.gearbox_backlash=false`), our peak is 23 % (ELGA, 2.480 N m) and 29 % (EGC, 0.750 N m) above Festo's; with
-  the belt rigid 19 % and 27 %. A rigid hand calculation with the same
+- **With the friction at the catalogue's no-load level alone** (no viscous part, no load-dependent friction, breakaway
+  at the sliding level, `effects.gearbox_backlash=false`), our peak is 22 % (ELGA, 2.455 N m) and 26 % (EGC, 0.730 N m)
+  above Festo's; with the belt rigid 17 % and 25 %. A rigid hand calculation with the same
   inputs, m a r + F r + J_pulley a / r (3.9 kg · 10 · 0.019894 + 50.27 · 0.019894 + 1e-4 · 10 / 0.019894 = 1.826 N m;
   2.37 · 10 · 0.012415 + 14.50 · 0.012415 + 1e-4 · 10 / 0.012415 = 0.555 N m), lies 9 % below and 4 % below Festo's.
-  The belt is not the reason: with the belt rigid our peak drops by only 2 to 4 %. The peak comes at the start of a move,
+  The belt is not the reason: with the belt rigid our peak drops by only 1 to 4 %. The peak comes at the start of a move,
   where the simulated carriage accelerates at 14.6 m/s² (ELGA) and 13.5 m/s² (EGC) while the setpoint asks 10 m/s²:
   the feedforward covers part of the torque and the position controller's feedback makes up the rest with an
-  overshoot (these accelerations were read from the run before the fix, with the friction set by hand; not measured
-  again). The same hand formula at those accelerations gives 2.21 N m and 0.685 N m, within 7 % of the rigid run above (2.384 and 0.737 N m).
+  overshoot (these accelerations were read from the run before the fix, with the friction set by hand, by a method not
+  recorded; the runs above, differentiating the carriage speed over 5 ms around the torque peak, give 17.2 and
+  13.8 m/s², belt rigid 15.9 and 13.4 m/s²). The same hand formula at 14.6 and 13.5 m/s² gives 2.21 N m and 0.685 N m,
+  within 7 % of the rigid run (2.361 and 0.725 N m); at the rigid run's 15.9 and 13.4 m/s² it gives 2.31 and 0.68 N m.
   So Festo's figure is close to a rigid model on the setpoint's acceleration, and ours is higher by the controller's
   overshoot, which a tool that sizes from the setpoint does not have. Whether the config's controller gains are
   realistic for these axes was not checked.
@@ -138,7 +143,7 @@ turn; the extra speed is probably our simulated motor overshooting its setpoint,
 
 Conclusion for the record: on the motion profile the two tools agree. On the load at the pulley, a single axis by name
 now takes the moved mass and the no-load friction from the catalogue; with the friction at that
-level alone and the belt rigid our peak is 19 % (ELGA) and 27 % (EGC) above Festo's, the controller's overshoot of the
+level alone our peak is 22 % (ELGA) and 26 % (EGC) above Festo's (belt rigid 17 % and 25 %), the controller's overshoot of the
 acceleration at the start of a move (gains not changed). As shipped, the config's own viscous and load-dependent
 friction and its gearbox backlash add to that: +33 % (ELGA) and +108 % (EGC, a backlash impact; +58 % without it).
 
