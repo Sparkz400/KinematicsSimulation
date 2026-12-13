@@ -152,9 +152,11 @@ elastic 17.2 and 13.8 m/s²) were differences over one step of 62.5 µs, not 5 m
 | The same, belt elastic (carriage; motor side) | 16.3; 16.1 | 2.455 | 13.2; 12.6 | 0.730 |
 | The first move of the run, from rest with no friction held from the move before | 13.2 | 2.175 | 12.3 | 0.711 |
 | Guide and motor friction off (`effects.guide_friction=false`, `motor_friction=false`) | 11.2 | 1.024 | 11.2 | 0.487 |
-| Friction off, and the drive's delays, filters, ripple, tooth meshing and encoder steps off | not run | | 10.6 | 0.441 |
-| Friction off, jerk 100 m/s³ (the config's) | 10.2 | 0.925 | not run | |
-| Friction on, jerk 100 m/s³ | 10.2 | 1.936 | not run | |
+| Friction off, profile and position cycle 125 µs (`profile.cycle_s`, `drive.position_cycle_s`; 1 ms in the config) | not run | | 10.8 | 0.462 |
+| Friction off, and the drive's delays, filters, ripple, tooth meshing and encoder steps off | 10.6 | 0.946 | 10.6 | 0.441 |
+| The same with the cycles at 125 µs | not run | | 10.2 | 0.419 |
+| Friction off, jerk 100 m/s³ (the config's) | 10.2 | 0.925 | 10.1 | 0.433 |
+| Friction on, jerk 100 m/s³ (the config's) | 10.2 | 1.936 | 10.1 | 0.616 |
 | Friction fed forward (`effects.friction_feedforward=true`, `drive.friction_feedforward_model="machine"`) | 12.7 | 2.133 | 12.4 | 0.720 |
 | Kp from `sim-cli tune` (0.0302, 0.0352: phase margin 35°, gain margin 9.0 and 8.0 dB) | 14.2 | 2.334 | 11.4 | 0.696 |
 | Friction fed forward and Kp from `tune` | 11.9 | 2.120 | 11.1 | 0.674 |
@@ -170,24 +172,35 @@ the trapezoid): the axis lags first and makes it up later. What the table shows:
   phase is 0.009 N m against 0.251 N m of feedforward (ELGA), 0.004 against 0.202 N m (EGC), and the pulley torque
   there is the hand calculation's. Taking the gearbox's efficiency out (`effects.gearbox_efficiency=false`) changes
   nothing (11.3 and 11.2 m/s²).
-- **The friction is the main cause** (ELGA most, its 50.27 N against 39 N of m a): it is not fed forward
+- **At the config's own jerk, 100 m/s³, the axis follows**: 10.2 and 10.1 m/s² with the friction on, peak torques
+  1.936 and 0.616 N m. The overshoot comes with Festo's 1000 m/s³ (the acceleration rises in 10 ms), with three causes
+  whose shares differ between the two axes. Split as the peak torque's excess over the middle of the phase (1.860 and
+  0.588 N m): ELGA 0.501 N m, of it 0.145 with the friction off; EGC 0.137 N m, of it 0.079 with the friction off.
+- **The friction is the ELGA's main cause** (its 50.27 N against 39 N of m a): it is not fed forward
   (`effects.friction_feedforward` is off in the config), so the PI velocity loop (Tn 10 ms) builds it up from the
   following error, and the axis catches up with an overshoot. The second pass is worse than the first because the
   guide's bristles still hold the friction of the move before: at rest the ELGA's friction reads -43.8 N, held by the
   controller's -0.172 N m, and it has to swing to +50.3 N, 94 N, within the first 15 ms; the following error peaks at
   0.47 mm. A real servo without friction compensation behaves alike; that is not a modelling error.
-- **The rest, some 10 %, is the drive at the jerk's corners**: with the friction off both axes peak at 11.2 m/s² at
-  jerk 1000 m/s³ (the acceleration rises in 10 ms), the ELGA at 10.2 with the config's 100 m/s³; the EGC with the
-  drive's delays and filters off too at 10.6 (the last 6 % not traced). The torque reaches the shaft a few tenths of a
-  millisecond after the speed setpoint, which a real drive balances by delaying the speed setpoint (SINAMICS
-  p1428/p1429, symmetrisation); the model has the balance for the position setpoint only
-  (`drive.precontrol_balance_s`). Not changed: a commissioning choice worth a few percent.
-- **The gains**: a named axis's velocity gain is retuned by `catalog::retuned` (the square root of the inertia ratio,
-  bounded by the rotor's: 0.025 to 0.0216 and 0.0153), the same path for `analyze`, `search` and `compare`
-  (`catalog::with_named`). `sim-cli tune` raises it to 0.0302 and 0.0352 (35° phase margin at the worst bound); that
-  alone takes the EGC to 11.4 m/s² but leaves the ELGA at 14.2, and with the belt elastic the tuned EGC peaks higher
-  (0.769 N m). No gain set tried tracks within a few percent with the friction on and jerk 1000 m/s³; friction
-  feedforward and the tuned gain together come closest (11.9 and 11.1 m/s²). Nothing was retuned in the configs.
+- **Without friction some 12 % remain at the jerk's corners, in two equal parts**: both axes peak at 11.2 m/s². (1) The
+  drive's delays and filters (10.6 without them): the torque reaches the shaft a few tenths of a millisecond after the
+  speed setpoint, which a real drive balances by delaying the speed setpoint (SINAMICS p1428/p1429, symmetrisation); the
+  model has the balance for the position setpoint only (`drive.precontrol_balance_s`). (2) The 1 ms profile cycle (10.8
+  at 125 µs; 10.2 with both): the drive holds the cycle's acceleration setpoint, so its torque feedforward and its
+  interpolated speed setpoint follow the profile's rising acceleration as a staircase, half a cycle (0.5 m/s² at
+  1000 m/s³) behind, and the PI's integral fills that in and carries it past the corner. A drive that computes its
+  acceleration precontrol from the interpolated speed setpoint does the same; one that had the jerk too could
+  interpolate the acceleration. Neither changed: some 4 % each at ten times the config's jerk, and a change to the
+  drive would move every machine's results.
+- **The gains, the EGC's main lever**: a named axis's velocity gain is retuned by `catalog::retuned` (the square root
+  of the inertia ratio, bounded by the rotor's: 0.025 to 0.0216 and 0.0153), on every path that resolves a config
+  (`catalog::resolve` and `with_named`: `Sim::new`, so `run` and `analyze`, and `search`'s candidates). `sim-cli tune`
+  allows 0.0302 and 0.0352 (35° phase margin at the worst bound). On the EGC, whose rotor seen through the gearbox
+  (4.9 kg) outweighs the load, the gain matters more than the friction: friction feedforward alone 12.6 to 12.4 m/s²,
+  the tuned gain alone to 11.4. On the ELGA the tuned gain alone gives 14.2. With the belt elastic the tuned EGC peaks
+  higher (0.769 N m against 0.730): the higher gain excites the belt. No set tried tracks within a few percent with
+  the friction on at 1000 m/s³; friction feedforward and the tuned gain together come closest (11.9 and 11.1 m/s²).
+  The retune rule errs low on the EGC; nothing was retuned in the configs.
 - **Open**: with `effects.friction_feedforward` and the model `"characteristic"`, a named axis keeps the config's
   characteristic (`drive.friction_feedforward_torque_nm`, worked out for 15 N); `apply_axis` does not rescale it. The
   model `"machine"` takes the axis's own friction.
