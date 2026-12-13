@@ -627,14 +627,21 @@ fn size(r: &Request) -> Result<String, String> {
     let judged = verdicts(&cfg, &load).map_err(refused)?;
     let or_null = |v: Option<f64>| v.map_or("null".to_string(), number);
     let belt = load.belt_tension;
+    // The tool's place (axes in m) and turn (axes in rad) each by itself: a group without an axis has no error, not 0.
+    let has = |unit: &str| sim.machine.axes().iter().any(|a| a.unit == unit);
+    let (place, turn) = (has("m"), has("rad"));
     let machine_wide = [
         ("belt_tension_min_n", belt.map(|b| b.0)),
         ("belt_tension_max_n", belt.map(|b| b.1)),
-        ("path_error_peak_m", Some(load.path_error_peak)),
-        ("path_error_rms_m", Some(load.path_error_rms)),
+        ("path_error_peak_m", place.then_some(load.path_error_peak)),
+        ("path_error_rms_m", place.then_some(load.path_error_rms)),
         // As the app's table: tracking along a path, the settling at a dwell of the cycle; the other is no figure there.
-        ("tracking_error_peak_m", on_path.then_some(load.tracking_error_peak)),
-        ("dwell_error_peak_m", (!on_path).then_some(load.dwell_error_peak)),
+        ("tracking_error_peak_m", (place && on_path).then_some(load.tracking_error_peak)),
+        ("dwell_error_peak_m", (place && !on_path).then_some(load.dwell_error_peak)),
+        ("path_angle_error_peak_rad", turn.then_some(load.path_angle_error_peak)),
+        ("path_angle_error_rms_rad", turn.then_some(load.path_angle_error_rms)),
+        ("tracking_angle_error_peak_rad", (turn && on_path).then_some(load.tracking_angle_error_peak)),
+        ("dwell_angle_error_peak_rad", (turn && !on_path).then_some(load.dwell_angle_error_peak)),
         ("belt_slack_time_s", load.belt_slack_time),
         ("radial_load_peak_n", load.radial_load_peak),
         ("guide_load_peak_n", load.guide_load.map(|g| g.0)),

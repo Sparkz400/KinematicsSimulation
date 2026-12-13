@@ -27,7 +27,7 @@ The single axis is a belt axis: a carriage of 4 kg carries 2 kg over 0.8 m and b
 
 ## 3. Change payload and cycle
 
-In the browser, change the payload in "Parameters" (the field `mass.payload_kg`) and the speed limit
+In the browser, change the payload in "Parameters" (the field whose key, shown when you point at it, is `mass.payload_kg`) and the speed limit
 (`axis.x.max_velocity_m_s`). On the command line, each change is a `--set`:
 
 ```text
@@ -110,8 +110,10 @@ motor-thermal,m,16.24,100.0,ok
 ...
 ```
 
-A name is a TOML string, so it keeps its double quotes inside the single ones. In the browser, type the motor's article
-number into the motor field of "Parameters".
+A name is a TOML string, so it keeps its double quotes inside the single ones (as typed in bash and PowerShell 7; Windows
+PowerShell 5.1 drops them, write `'parts.motor=\"1FK2203-2AK\"'` there). In the browser, type the motor's article
+number into the field "Motor (catalogue)" under
+"Parameters".
 
 ## 7. Save the report
 

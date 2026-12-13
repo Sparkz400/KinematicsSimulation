@@ -101,8 +101,9 @@ does), the error bands and samples of `verdicts --bands`, and the catalogue sear
 A figure whose effect is off shows "–" (null in the answer), not the 0 the analysis leaves in it: the housing rise
 without `effects.motor_thermal_nodes`, the drive overload without `effects.drive_overload`, the braking resistor's energy
 and mean power and the DC link's peak voltage without `effects.dc_link`, what is fed back into the mains without
-`effects.regenerative_supply`, the tracking error on a cycle and the dwell error on a path (as in the app's table). A 0
-that stays is measured: a braking resistor that never switched in, a belt that never went slack.
+`effects.regenerative_supply`, the tracking error on a cycle and the dwell error on a path (as in the app's table). The
+tool's place errors (in m) are "–" on a machine without an axis in m, its turn errors (in rad) on one without an axis
+in rad. A 0 that stays is measured: a braking resistor that never switched in, a belt that never went slack.
 
 The numbers agree with the command line's to four or five significant digits, not bit for bit: WebAssembly computes
 `sin`, `exp` and the like with Rust's libm, the native build with the platform's maths library, and the simulation
