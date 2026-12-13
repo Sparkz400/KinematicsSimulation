@@ -1332,14 +1332,26 @@ fn strain_wave(row: &Row) -> bool {
 }
 
 /// What a gearbox of the catalogue leaves to estimates, by name (see `estimated_data`): "gearbox-efficiency" (a strain wave
-/// gear: `STRAIN_WAVE_EFFICIENCY`) and "gearbox-mass" (no mass printed; the search ranks by the motor's alone).
-pub fn estimated_gearbox_data(name: &str) -> Vec<&'static str> {
+/// gear: `STRAIN_WAVE_EFFICIENCY`), "gearbox-ratings-kept" (the row prints no input speed or radial force: the config's ratings, the old gearbox's, still judge it) and "gearbox-mass" (no mass printed; the search ranks by the motor's alone).
+pub fn estimated_gearbox_data(cfg: &Config, name: &str) -> Vec<&'static str> {
     let mut out = Vec::new();
-    if let Some((g, _)) = mechanics::find_gearbox(name)
-        && printed_efficiency(&g.row).is_none()
-        && strain_wave(&g.row)
-    {
-        out.push("gearbox-efficiency");
+    if let Some((g, _)) = mechanics::find_gearbox(name) {
+        if printed_efficiency(&g.row).is_none() && strain_wave(&g.row) {
+            out.push("gearbox-efficiency");
+        }
+        // `apply_gearbox` leaves a rating the row does not print as the old gearbox's, and the verdicts judge against it.
+        let kept = [
+            ("max_input_speed_rad_s", "gearbox_max_input_speed_rpm"),
+            ("max_radial_force_n", "shaft_max_radial_load_n"),
+            ("max_radial_force_n", "pulley_bearing_load_rating_n"),
+            ("max_input_speed_rad_s", "gearbox_reference_speed_rpm"),
+        ];
+        if kept
+            .iter()
+            .any(|(column, rating)| number(&g.row, column).is_none() && cfg.f64(&format!("ratings.{rating}")).is_ok())
+        {
+            out.push("gearbox-ratings-kept");
+        }
     }
     if gearbox_mass(name).is_none() {
         out.push("gearbox-mass");
@@ -2808,7 +2820,7 @@ fn try_job(entry: &MachineEntry, cfg: &Config, duties: &[(Config, f64)], supply:
         estimated.push("drive-derating");
     }
     if !gearbox.is_empty() {
-        estimated.extend(estimated_gearbox_data(gearbox));
+        estimated.extend(estimated_gearbox_data(&with_parts, gearbox));
     }
     if !job.axis.is_empty() && axis_stroke_is_module_length(&job.axis) {
         estimated.push("axis-stroke");
@@ -3218,9 +3230,14 @@ guide_carriages = {bad}
                 .map(|g| mechanics::gearbox_name(&g.row))
         };
         // The Apex PE II prints no mass; a Harmonic Drive CSF is an estimate unless its row has an `efficiency`.
-        assert_eq!(estimated_gearbox_data(&name("PEII").unwrap()), ["gearbox-mass"]);
+        assert_eq!(
+            estimated_gearbox_data(&Config::parse("format_version = 1\n").unwrap(), &name("PEII").unwrap()),
+            ["gearbox-mass"]
+        );
         let csf = mechanics::all_gearboxes().into_iter().find(|g| g.row["series"] == "CSF").unwrap();
-        let flagged = estimated_gearbox_data(&mechanics::gearbox_name(&csf.row)).contains(&"gearbox-efficiency");
+        let flagged =
+            estimated_gearbox_data(&Config::parse("format_version = 1\n").unwrap(), &mechanics::gearbox_name(&csf.row))
+                .contains(&"gearbox-efficiency");
         assert_eq!(flagged, printed_efficiency(&csf.row).is_none());
     }
 
@@ -3231,6 +3248,18 @@ guide_carriages = {bad}
         let without: Row = Box::leak(Box::new(HashMap::from([("series", "CSF")])));
         assert_eq!(printed_efficiency(&with), Some(0.83));
         assert!(printed_efficiency(&without).is_none() && strain_wave(&without));
+    }
+
+    /// The Siemens NRB tables print no radial force: a search over NRB keeps the config's (the old gearbox's) radial
+    /// rating, and the row says so. Without that rating in the config there is nothing kept.
+    #[test]
+    fn a_gearbox_that_leaves_the_old_gearboxs_rating_standing_is_flagged() {
+        let nrb = mechanics::all_gearboxes().into_iter().find(|g| g.row["series"] == "NRB").unwrap();
+        let name = mechanics::gearbox_name(&nrb.row);
+        let with = Config::parse("format_version = 1\n[ratings]\nshaft_max_radial_load_n = 1500.0\n").unwrap();
+        assert!(estimated_gearbox_data(&with, &name).contains(&"gearbox-ratings-kept"));
+        let without = Config::parse("format_version = 1\n").unwrap();
+        assert!(!estimated_gearbox_data(&without, &name).contains(&"gearbox-ratings-kept"));
     }
 
     /// A config with what `apply_motor` and `apply_gearbox` read and a pulley rating, and the first Kollmorgen motor with

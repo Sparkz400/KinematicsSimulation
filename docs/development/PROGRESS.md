@@ -5062,3 +5062,20 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
 - T5, the fault line's "from" was English in German output: fixed (`cli-fault-from`, en "from", de "ab").
   `a_fault_on_the_command_line_is_injected_and_a_bad_one_is_refused` (sim-cli, now also in German; failed without the
   fix).
+
+## Audit round 3, group A (2026-12-13)
+
+- 1: the search flags a gearbox whose row prints no input speed or radial force while the config has those ratings
+  (`gearbox-ratings-kept`, `estimated_gearbox_data(cfg, name)`; docs/catalogue.md). The verdict itself still judges
+  against the old gearbox's ratings, now said in the `estimated` column. `a_gearbox_that_leaves_the_old_gearboxs_rating_standing_is_flagged` (sim-components).
+- 2: `pulley_bearing_life_h`, `gearbox_life_h`, `gearbox_gearing_life_h`, `motor_bearing_life_h` and
+  `belt_tooth_utilisation` apply `catalog::motor_config` themselves (`own_config`), so the figures shown equal the
+  verdicts' whichever config the front end passes. `a_life_figure_reads_the_motors_own_ratings_from_the_shared_config`
+  (sim-components).
+- 3: the warm start sets the housing from the settled load (`housing_at`, 37.5 K for s = 0.5, h = 30 K at a 60 K
+  winding), not rise * (1 - s). `the_warm_start_sets_the_housing_with_the_iron_loss` (sim-components).
+- 4: one `analysis::dc_link_room` for the verdict and the run's tally; the identity check `account.room == room` stays
+  (the account may have been kept for another config).
+- 5: `stopping-distance` fails when any stop ran into a hard stop (its distance is cut short by the end stop, whichever
+  stop is the worst). No shipped config has `max_stopping_distance_m` or `max_stopping_angle_rad`, so no shipped
+  machine changes; no regression test (no shipped machine's stop reaches an end stop).

@@ -90,6 +90,7 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Fixed
 
+- Sizing verdicts: life figures shown use each motor's own ratings; the stop study fails a stop that ran into an end stop; the search flags gearboxes judged on the old gearbox's ratings (`gearbox-ratings-kept`); the warm start sets the housing with the iron loss.
 - A gearbox put in by name now also sets what the checks judge it by: a Harmonic Drive strain wave gear its rated torque
   and life (`strain_wave.rated_torque_nm`, `rated_life_h`, the latter a new catalogue column), and a gearbox of Apex,
   Neugart or WITTENSTEIN its highest input speed and radial force. Before, the life check of a strain wave gear used the

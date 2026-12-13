@@ -134,7 +134,9 @@ pub fn study(entry: &MachineEntry, cfg: &Config, category: StopCategory, grid: u
     };
     if let (Ok(limit), Some(w)) = (cfg.f64(key), stops.get(worst)) {
         let value = w.tool_distance;
-        verdicts.push(Verdict { check: "stopping-distance", motor: None, value, limit, ok: value <= limit });
+        // A stop that ran into an end stop has its distance cut short by it, so any such stop fails, not only the worst.
+        let ok = value <= limit && !stops.iter().any(|s| s.hard_stop);
+        verdicts.push(Verdict { check: "stopping-distance", motor: None, value, limit, ok });
     }
     let p = sim.control.drive_params();
     if p.dc_link {
