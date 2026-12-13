@@ -110,7 +110,7 @@ slide config of the kit (screw, rack, linear motor, the SCARA's quill):
 | d n | nominal diameter (mm) times speed (r/min), against `max_dn` (0 judges none). |
 | Axial stiffness | shaft A E / x (fixed-fixed: A E L / (x (L - x))), nut and fixed bearing in series; at the nut's place with `effects.screw_stiffness_with_position` (on in the shipped configs but the measured ball screw's), else at the softest nut position. |
 | Preload drag | T = K F_pr l / (2 pi), K = 0.05 / sqrt(tan beta) (THK); added to the guides' friction as T 2 pi / l. |
-| Life | L10 = (Ca / (fw F_m))^3 10^6 turns. A preloaded nut carries F_pr (1 + F / (2.83 F_pr))^(3/2) until the force lifts the preload (Hiwin). |
+| Life | ISO 3408-5:2006, 7.1.3 and 7.2: each nut half's life L_i = (Ca / (fw F_mi))^3 10^6 turns, F_mi its cubic mean over the cycle. Under a force F the loaded half carries f_op F_pr (1 + F / (2^(3/2) f_op F_pr))^(3/2) and the other that less F, with the operating preload f_op = 0.6 of the preload made (the standard's reference value: the preload falls over the life), until F lifts the preload off; without preload the halves are the two directions. The halves' damages are added, 1 / L = 1 / L_1 + 1 / L_2: the standard combines (L_1^(-10/9) + L_2^(-10/9))^(-9/10), up to 7 % longer (2^(1/10) where both carry the same), as the verdict judges one mean. |
 
 The screw's signals: `screw.1.speed` (r/min), `screw.1.dn`, `screw.1.damage_rate` (the share of its life used per hour,
 60 |n| (fw F_eq / Ca)^3 / 10^6). The life a check reports is one over the damage rate's mean over the measured pass

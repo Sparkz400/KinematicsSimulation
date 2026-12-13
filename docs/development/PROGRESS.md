@@ -5290,3 +5290,61 @@ Each figure below from `sim-cli verdicts` (quick profile, one run at a time) on 
 - Tests (not run after the coordinator's no-tests rule; see the H2 final message for the list): marks.rs unit tests,
   two analysis tests, `verdicts_name_the_source_unit_and_notes_and_what_was_not_judged` (sim-cli), changed header and
   column asserts in sim-cli, sim-app and review3, `test_mcp.py`.
+
+## Honesty round, H3 physics (2026-12-13)
+
+Branch `claude/h3-physics-a1ec1b`, cut from audit-fixes-3. The PC was in use: no test was run in this session; every test
+below is written and needs its first run (and the see-it-fail check where it says so) by the coordinator. The ones marked
+"seen failing" were run before that rule came in.
+
+- **Two-node motor thermal calibration** (`drive.rs`). With `motor_thermal_nodes` and `iron_loss` the iron heats the
+  housing, which the winding sees through (1 − s) R: P_Fe,N = R(ϑ_rated)(I_0² − I_N²) / (1 − s), so Siemens' rated point
+  settles at the rated rise in both models. Before: 88.66 K at s = 0.3 (seen failing:
+  `the_rated_point_settles_at_the_rated_rise_with_one_and_two_thermal_nodes`, sim-machines catalog), 81.1 K at s = 0.5.
+  `two_thermal_nodes_with_the_iron_loss_settle_the_rated_point_at_the_rated_rise` (drive) integrates it: 100 K, housing
+  79.167 K (passed). With `magnet_temperature` the flux at the rated point is then 1.1 % below the stall point's
+  (housing 9.17 K warmer, documented); neither switch is on as shipped.
+- **Stop horizon** (`stop.rs`, `Control::stop_ramp_time`). A stop is followed until it stands, at most three times the
+  longest OFF3 ramp from the motors' speeds plus the brake delay, or the axes' speed over their acceleration limit, at
+  least 3 s. A stop that has not stood by then is `ended = false` (CSV column `stood`) and fails `stopping-distance`
+  and `stop-dc-link`. Single axis on a 5 s ramp from 1 m/s: 1.996 m in 3.93 s (by hand 1.990 m, 3.98 s), 1.872 m at
+  the old 3 s cut (seen failing and passing: `a_stop_on_a_five_second_ramp_is_followed_until_it_stands`,
+  `a_stop_that_does_not_end_is_flagged_and_fails_the_stopping_distance`, sim-machines stop). The winder's stop
+  now ends at 4.97 s (was cut at 3.0 s); it also leaves the web's range (hard stop). The user guide's T-gantry stop
+  example is regenerated (it moved with main since it was written: stop times 0.57 → 0.63 s).
+- **Ball screw life, ISO 3408-5:2006** (`transmission.rs`, read from the standard's text: 7.1.3 Eqs. (28) to (34),
+  7.2.2 Eq. (38.1), 7.2.3 Eq. (39.1)). Both nut halves: the loaded one f_op Fpr (1 + F / (2^1.5 f_op Fpr))^1.5, the
+  other that less F, f_op = 0.6 (the standard's operating preload); the halves' damages added. The code's comment cited
+  ISO 3408-5 for HIWIN's loaded half alone at the whole preload. **The life gets longer, not shorter**: at rest on the
+  preload 260 417 h before, 602 816 h now (Fpr 500 N, Ca 15 kN, fw 1.2), the 0.6 outweighing the second half.
+  shortcut: the standard combines the halves' lives as (L1^(-10/9) + L2^(-10/9))^(-9/10) after averaging each over the
+  cycle; a rating check judges one signal's mean (`RatingCheck::life`, `analysis.rs`), so the damages are added: 0.933
+  to 1.0 of the standard's life (safe side). The exact combination needs a life check over two signals' means. The 0.6
+  and the equations come from a text extraction of the standard (fraction bars lost); its Eq. (28) puts the lift-off
+  without f_op, which is taken at 2^1.5 f_op Fpr, where the halves meet. Seen failing:
+  `the_screw_life_takes_both_nut_halves_as_iso_3408_5` (3.84e-6 against 1.65888e-6 per hour).
+- **LuGre passivity** (`mech.rs`). The condition is σ1 ≤ b Fc / (Fs − Fc) (Barabanov and Ortega 2000 as Koopman et al.
+  restate it, CDC 2008, Eq. (21)), not 4 b Fc / (Fs − Fc): the 4 is Olsson's sufficient bound σ1(v)|v| ≤ 4 g(v). Every
+  shipped guide breaks it (1500 N s/m against 10 to 120). Experiment (the contact alone at a given speed): no energy given
+  back in a reversal at 1 to 100 m/s², nor a breakaway at 100 m/s²; 5.8 mJ at 1e4 m/s². New switch
+  `effects.bristle_damping_fade` (Olsson's σ1 exp(−(v/v_d)²), v_d = v_s / 10), off as shipped and where absent, in the 20
+  configs with LuGre guides, en+de labels, the SciPy reference follows it. On, it moved the single axis's and T-gantry's
+  verdicts by 0.1 to 1 % (settling 20.76 → 19.18 µm). Seen failing: `the_bristle_damping_fades_so_that_a_breakaway_gives_no_energy_back`.
+- **Gearbox thermal speed** (`analysis.rs`, `catalog.rs`). New verdict `gearbox-thermal-speed`: the time mean of the
+  motor's |speed| over the pass, dwells included (WITTENSTEIN "incl. pause time", Harmonic Drive, Siemens; Apex leaves
+  pauses out, so it reads low for Apex; Neugart gives no formula), against `ratings.gearbox_rated_input_speed_rpm` (n1N).
+  A catalogue gearbox brings it; the deltas D2/D3, the planar delta and the rotary hexapod (SP+ 100 MF) carry 3100 /
+  3500 r/min (planar delta: 447 r/min mean, passes). **Siemens publishes n1av,G** ("largest average input speed",
+  Equipment Manual A5E54515894B AA, Table 5-1 p. 65, values p. 81), not in `gearbox_nrb/nrk/nlc.csv`: the NRB configs are
+  not judged on it until it is extracted (H2's not-judged list).
+- **Base step** (finding 4), cause found, not fixed. The scissor lift's gearbox peak (35.94 / 36.96 / 37.17 N m at 62.5 /
+  31.25 / 15.6 µs) is the payload pick at 33.4039 s: the gearbox output torque jumps from 31.2 to 37.1 N m within one
+  15.6 µs step and falls back to 33 N m within 0.2 ms. The analysis takes the peak once per base step, so it catches the
+  spike where the first sample after the jump falls (35.8 to 37.1 N m over the four phases of the fine trace). With the
+  payload off the peak converges (9.378 / 9.380 N m); the current-loop delay held in seconds (37.11 N m) and the
+  backlash off (35.96 / 36.96) change nothing. The instant payload (its weight a step) is the model's: a real gripper
+  takes the load over tens of ms (whether `effects.gripper_time` applies to the scissor lift was not checked). Left for a decision: model the pick's time, or take the peak
+  inside the substeps. The stepper axis's spread was not looked at.
+- Tests written and not yet run: `the_mean_input_speed_is_judged_against_the_gearbox_s_thermal_speed`
+  (machine-single-axis), `a_catalogue_gearbox_brings_its_thermal_input_speed` (sim-machines catalog), the LuGre test with
+  the switch (rewritten after its first run), the stop tests after the advisor's changes (unchanged logic).

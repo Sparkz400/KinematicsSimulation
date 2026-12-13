@@ -1311,3 +1311,41 @@ fn a_motor_search_counts_into_its_job_and_stops_when_cancelled() {
     assert_eq!(with_progress(&cancelled, search).err(), Some(Cancelled));
     assert_eq!(cancelled.done.load(Relaxed), 0);
 }
+
+/// effects.iron_loss with effects.motor_thermal_nodes: Siemens' rated point (I_N at n_N) brings the winding to the rated
+/// rise in the two-node model too. The 1FK2103-4AH at 400 V: I_0 = 1.87 A, I_N = 1.56 A. With two nodes the iron heats
+/// the housing, whose rise the winding sees, (1 - s) R of R: the copper alone at I_0 and the copper at I_N plus that share
+/// of the iron loss give the same rise, so P_fe = R_warm (I_0^2 - I_N^2) / (1 - s). Calibrated as for one node
+/// (R_warm (I_0^2 - I_N^2)) the rated point settled at 88.7 K (s = 0.3) and 81.1 K (s = 0.5) of the 100 K.
+#[test]
+fn the_rated_point_settles_at_the_rated_rise_with_one_and_two_thermal_nodes() {
+    use sim_components::drive::DriveParams;
+    for nodes in [None, Some(0.3), Some(0.5)] {
+        let mut cfg = machine_single_axis::ENTRY.config();
+        sim_components::catalog::apply_motor(&mut cfg, "1FK2103-4AH", "400v").unwrap();
+        cfg.set("effects.iron_loss", toml::Value::Boolean(true)).unwrap();
+        cfg.set("effects.motor_thermal_nodes", toml::Value::Boolean(nodes.is_some())).unwrap();
+        if let Some(s) = nodes {
+            cfg.set("motor.winding_resistance_share", toml::Value::Float(s)).unwrap();
+        }
+        let p = DriveParams::from_config(&cfg, 62.5e-6, 125e-6).unwrap();
+        let (i0, i_n) = (1.87, 1.56);
+        assert!((p.stall_current - i0).abs() < 1e-9 && (p.rated_current - i_n).abs() < 1e-9);
+        let rated = p.settled_rise(i_n, p.iron_loss_at(p.rated_speed));
+        assert!((rated - p.rated_rise).abs() < 1e-6, "{nodes:?}: {rated} K against {} K", p.rated_rise);
+        let by_hand = p.resistance_at(p.rated_rise) * (i0 * i0 - i_n * i_n) / (1.0 - nodes.unwrap_or(0.0));
+        assert!((p.iron_loss_rated - by_hand).abs() < 1e-9 * by_hand, "{} W against {by_hand} W", p.iron_loss_rated);
+        assert!((p.settled_rise(i0, 0.0) - p.rated_rise).abs() < 1e-6);
+    }
+}
+
+/// A gearbox by name brings its thermal input speed n1N as `ratings.gearbox_rated_input_speed_rpm`, though the config
+/// had none: the Neugart PLE040 3:1 prints 5000 r/min (523.599 rad/s in the file).
+#[test]
+fn a_catalogue_gearbox_brings_its_thermal_input_speed() {
+    let mut cfg = machine_single_axis::ENTRY.config();
+    assert!(cfg.f64("ratings.gearbox_rated_input_speed_rpm").is_err());
+    sim_components::catalog::apply_gearbox(&mut cfg, "PLE040-9-3").unwrap();
+    let rated = cfg.f64("ratings.gearbox_rated_input_speed_rpm").unwrap();
+    assert!((rated - 5000.0).abs() < 1e-6, "{rated} r/min");
+}

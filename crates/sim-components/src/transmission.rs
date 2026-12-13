@@ -208,6 +208,10 @@ impl BackDriven {
     }
 }
 
+/// ISO 3408-5:2006's operating preload, a share of the preload the nut is made with: "reference data" 0.6, as the
+/// preload falls over the service life (7.1.3, Eq. (29) and its note).
+const OPERATING_PRELOAD: f64 = 0.6;
+
 /// A ball screw: shaft, nut and the bearings that hold the shaft. The nut moves the load by `lead` per turn.
 ///
 /// Config `[screw]`: `lead_m`, `nominal_diameter_m`, `root_diameter_m`, `length_m` (between the bearings, or from the
@@ -402,18 +406,32 @@ impl BallScrew {
         0.05 / tan_beta.sqrt() * self.preload * self.lead / (2.0 * PI)
     }
 
-    /// The load each ball track of a preloaded double nut carries under an axial force: Fpr (1 + Fa / (2.83 Fpr))^(3/2)
-    /// until the force lifts the preload off the other nut (at 2.83 Fpr), the force itself beyond (Hiwin's catalogue).
-    pub fn equivalent_load(&self, force: f64) -> f64 {
-        let f = force.abs();
-        let lift = 2.83 * self.preload;
-        if self.preload <= 0.0 || f >= lift { f } else { self.preload * (1.0 + f / lift).powf(1.5) }
+    /// The axial loads on the two halves of the nut (two nuts, or the two ball tracks of a preloaded single nut) under an
+    /// axial force, ISO 3408-5:2006, 7.1.3: [the half a positive force loads, the other]. With the operating preload
+    /// f_op Fpr (`OPERATING_PRELOAD`), the loaded half carries f_op Fpr (1 + F / (2^(3/2) f_op Fpr))^(3/2) and the other
+    /// that less F (Eqs. (29), (30)), until the force lifts the preload off the other half; beyond, the loaded half
+    /// carries F and the other none (Eqs. (31), (32)). The standard's Eq. (28) puts the lift-off at 2^(3/2) Fpr without
+    /// f_op; at 2^(3/2) f_op Fpr, where the two meet, the other half's load reaches 0, so the lift-off is taken there.
+    /// Without preload the halves are the two directions of a screw with backlash.
+    pub fn nut_loads(&self, force: f64) -> [f64; 2] {
+        let (f, preload) = (force.abs(), OPERATING_PRELOAD * self.preload);
+        let lift = 2f64.powf(1.5) * preload;
+        let loaded = if f >= lift { f } else { preload * (1.0 + f / lift).powf(1.5) };
+        if force >= 0.0 { [loaded, loaded - f] } else { [loaded - f, loaded] }
     }
 
-    /// The share of the nominal life (L10 = (Ca / (fw Fm))^3 10^6 turns, ISO 3408-5) used per hour at an axial force
-    /// and a screw speed (r/min): 60 |n| (fw F_eq / Ca)^3 / 10^6. Its mean over a cycle is one over the life in hours.
+    /// The share of the nominal life used per hour at an axial force and a screw speed (r/min), both nut halves'
+    /// (`nut_loads`) added: 60 |n| ((fw F_1 / Ca)^3 + (fw F_2 / Ca)^3) / 10^6, Ca a half's rating. Its mean over a cycle
+    /// is one over the life in hours: 1 / (1 / L_1 + 1 / L_2), L_i = (Ca / (fw F_mi))^3 10^6 turns (Eq. (38.1)), with
+    /// F_mi each half's cubic mean over the cycle weighted by the turns (Eq. (33)).
+    /// shortcut: ISO 3408-5 combines the halves' lives as (L_1^(-10/9) + L_2^(-10/9))^(-9/10) (7.2.3, Eq. (39.1)), which
+    /// needs both means apart, and a rating check judges one signal's mean (`RatingCheck::life`); the sum of the damages
+    /// gives 2^(-1/10) = 0.933 of the standard's life where both halves carry the same, all of it where one carries
+    /// everything: on the safe side by at most 6.7 %. Judge the two means apart once a check can combine two signals.
     pub fn damage_rate(&self, force: f64, rpm: f64) -> f64 {
-        60.0 * rpm.abs() * (self.load_factor * self.equivalent_load(force) / self.dynamic_rating).powi(3) / 1e6
+        let damage = |load: f64| (self.load_factor * load / self.dynamic_rating).powi(3);
+        let [first, second] = self.nut_loads(force);
+        60.0 * rpm.abs() * (damage(first) + damage(second)) / 1e6
     }
 
     /// d n, the nominal diameter in mm times the speed in r/min, against `max_dn`.
@@ -880,15 +898,24 @@ mod tests {
         close(screw(true).efficiency, 0.989717, "from the config");
     }
 
-    /// Preload 500 N lifts off at 1415 N. At 1000 N: 500 (1 + 1000 / 1415)^1.5 = 500 1.70671^1.5 = 1114.8 N; beyond, the
-    /// force itself. At 1000 r/min and 2000 N: 60 1000 (1.2 2000 / 15000)^3 / 1e6 = 2.4576e-4 per hour, 4069 h.
+    /// ISO 3408-5:2006, 7.1.3, by hand. Preload 500 N, operating preload 0.6 * 500 = 300 N, lifted off at
+    /// 2^1.5 * 300 = 848.53 N. At 500 N: 300 (1 + 500 / 848.53)^1.5 = 601.05 N on the loaded half, 101.05 N on the other;
+    /// beyond the lift-off the force on one half alone. At 1000 r/min and 2000 N: 60 1000 (1.2 2000 / 15000)^3 / 1e6 =
+    /// 2.4576e-4 per hour, 4069 h. At rest on the preload (0 N), both halves at 300 N: 2 * 60 1000 (1.2 300 / 15000)^3
+    /// / 1e6 = 1.65888e-6 per hour, 602 816 h; the standard's 10/9 combination gives 1 / 8.2944e-7 * 2^(-0.9) = 646 083 h
+    /// (0.933 of it, `damage_rate`). The loaded half alone at the whole preload (Hiwin's Fpr (1 + F / 2.83 Fpr)^1.5, as
+    /// before) gave 60 1000 (1.2 500 / 15000)^3 / 1e6 = 3.84e-6 per hour, 260 417 h.
     #[test]
-    fn the_screw_life_takes_preload_and_load_factor() {
+    fn the_screw_life_takes_both_nut_halves_as_iso_3408_5() {
         let s = screw();
-        close(s.equivalent_load(1000.0), 1114.8, "preloaded");
-        close(s.equivalent_load(-2000.0), 2000.0, "lifted");
+        let [loaded, other] = s.nut_loads(500.0);
+        close(loaded, 601.05, "loaded half");
+        close(other, 101.05, "other half");
+        assert_eq!(s.nut_loads(-500.0), [other, loaded]);
+        assert_eq!(s.nut_loads(-2000.0), [0.0, 2000.0]);
         close(s.damage_rate(2000.0, -1000.0), 2.4576e-4, "damage");
-        assert_eq!(BallScrew { preload: 0.0, ..s }.equivalent_load(300.0), 300.0);
+        close(s.damage_rate(0.0, 1000.0), 1.65888e-6, "both halves on the preload");
+        assert_eq!(BallScrew { preload: 0.0, ..s }.nut_loads(-300.0), [0.0, 300.0]);
     }
 
     /// Module 2 mm, 30 teeth, 19.5283 degrees helix: r = 0.002 30 / (2 cos 19.5283) = 31.831 mm (100 mm travel per turn).
