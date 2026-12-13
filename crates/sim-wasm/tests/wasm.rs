@@ -526,6 +526,19 @@ fn sizing_has_the_columns_of_analyze() {
     assert!(
         on_path.contains(&"dwell_error_peak_m".to_string()) && !on_path.contains(&"tracking_error_peak_m".to_string())
     );
+    // A tool without an axis in m has no place error (null, not 0); one without an axis in rad no turn error.
+    let units = |e: &'static sim_core::MachineEntry| {
+        let sim = sim_components::Sim::new(e, &e.config()).unwrap();
+        sim.machine.axes().iter().map(|a| a.unit).collect::<Vec<_>>()
+    };
+    assert!(!units(entry).contains(&"rad"));
+    assert!(default.contains(&"path_angle_error_peak_rad".to_string()), "{default:?}");
+    let turning = sim_machines::MACHINES.iter().find(|e| units(e).iter().all(|&u| u == "rad")).unwrap();
+    let turning = nulls(&handle(2, &format!("{}\nen\n", turning.id)).unwrap());
+    for (key, null) in [("path_error_peak_m", true), ("dwell_error_peak_m", true), ("path_angle_error_peak_rad", false)]
+    {
+        assert_eq!(turning.contains(&key.to_string()), null, "{key} in {turning:?}");
+    }
 }
 
 /// By hand from the first machine's motor 0 drive: the curve starts and ends at the no-load speed backwards, passes 0 rad/s

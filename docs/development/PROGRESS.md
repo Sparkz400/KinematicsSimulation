@@ -5219,14 +5219,21 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
   opposite, "Energie aus dem Netz"). Null ("–") where the effect is off: housing rise (motor_thermal_nodes), drive
   overload (drive_overload), braking resistor energy and mean power and DC link peak voltage (dc_link), mains energy
   (regenerative_supply), tracking error on a cycle and dwell error on a path. Found by running every machine's sizing
-  check in the built module and listing the columns that were exactly 0 (all 40 machines and files).
+  check in the built module and listing the columns that were exactly 0 (all 40 machines and files). The tool's place
+  errors (m) are null on a machine without an axis in m (the rotary table, the arm, the crank and cam machines showed 0
+  there); its turn errors (rad) are now in the table too, null without an axis in rad, as the app shows them.
 - Tests: `machine_files_are_listed_handed_in_and_run`, `sizing_has_the_columns_of_analyze` (rewritten: each effect on
   gives the native value, off gives null), `the_wasm_build_agrees_with_the_native_numbers` (now also checks the progress
   the module told), `page_texts_in_both_languages`. Each of the first three fails with its fix taken out (checked).
+  The place and turn error part of `sizing_has_the_columns_of_analyze` was added after the coordinator stopped test
+  runs: not run yet.
 - Docs: `docs/quick-start.md` and `docs/de/schnellstart.md` (first in SUMMARY and linked first from the overviews), with
   real `sim-cli` output; `docs/development/vendor-tool-crosscheck.md` with five cases; Festo Electric Motion Sizing run
-  for the ELGA-TB-KF-80 and EGC-TB-KF-70 cases (no login), a row in `docs/validation.md`. Siemens TIA Selection Tool
-  (drive dimensioning offline only, an installer with a licence) and Bahr (no public tool) left to the owner.
+  for the ELGA-TB-KF-80 and EGC-TB-KF-70 cases (no login), a row in `docs/validation.md`. Our pulley torque with the
+  catalogue's inputs is above Festo's by the position controller's overshoot of the acceleration at a move's start
+  (14.6 m/s² for 10 m/s²); the belt's stretch adds 3 % (rigid rerun). Siemens TIA Selection Tool: the cloud version
+  says drive design is not available there, the desktop installer with its licence is left to the owner. IMI Bahr's
+  Linear Axis Configurator (guide loads, no motor sizing) gave no result without moments, which case E does not define.
 - Found, not fixed: the machine files run 5 to 20 times slower than their built-in twins in the module (t-gantry 4.2 s,
   `file:t-gantry.toml` 59 s for the sizing check); a single axis named by `parts.axis` keeps the config's carriage mass
   and guide friction, which made the EGC case's pulley torque 2.4 times Festo's; `cargo clippy -p sim-wasm --target

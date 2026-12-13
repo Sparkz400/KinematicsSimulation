@@ -27,7 +27,7 @@ Die Einzelachse ist eine Riemenachse: ein Schlitten von 4 kg trägt 2 kg über 0
 
 ## 3. Nutzlast und Zyklus ändern
 
-Im Browser unter „Parameter“ die Nutzlast ändern (das Feld `mass.payload_kg`) und die Grenzgeschwindigkeit
+Im Browser unter „Parameter“ die Nutzlast ändern (das Feld, dessen Schlüssel beim Zeigen darauf `mass.payload_kg` lautet) und die Grenzgeschwindigkeit
 (`axis.x.max_velocity_m_s`). Auf der Kommandozeile ist jede Änderung ein `--set`:
 
 ```text
@@ -110,8 +110,10 @@ motor-thermal,m,16.24,100.0,ok
 ...
 ```
 
-Ein Name ist ein TOML-Text und behält darum seine doppelten Anführungszeichen in den einfachen. Im Browser die
-Bestellnummer des Motors in das Motorfeld unter „Parameter“ schreiben.
+Ein Name ist ein TOML-Text und behält darum seine doppelten Anführungszeichen in den einfachen (so in bash und PowerShell 7;
+Windows PowerShell 5.1 lässt sie fallen, dort `'parts.motor=\"1FK2203-2AK\"'` schreiben). Im Browser die
+Bestellnummer des Motors in das Feld „Motor (Katalog)“ unter
+„Parameter“ schreiben.
 
 ## 7. Bericht speichern
 

@@ -94,8 +94,9 @@ Eine Größe, deren Effekt aus ist, zeigt „–“ (null in der Antwort), nicht
 Erwärmung des Gehäuses ohne `effects.motor_thermal_nodes`, die Überlast des Antriebs ohne `effects.drive_overload`,
 Energie und mittlere Leistung des Bremswiderstands und die Spitzenspannung im Zwischenkreis ohne `effects.dc_link`, das
 ins Netz Zurückgespeiste ohne `effects.regenerative_supply`, der Bahnfehler beim Verfolgen im Zyklus und der Fehler im
-Verweilen auf einer Bahn (wie in der Tabelle der App). Eine 0, die bleibt, ist gemessen: ein Bremswiderstand, der nie
-zuschaltete, ein Riemen, der nie durchhing.
+Verweilen auf einer Bahn (wie in der Tabelle der App). Die Fehler des Werkzeugorts (in m) sind „–“ an einer Maschine
+ohne Achse in m, die Fehler seiner Drehung (in rad) an einer ohne Achse in rad. Eine 0, die bleibt, ist gemessen: ein
+Bremswiderstand, der nie zuschaltete, ein Riemen, der nie durchhing.
 
 Die Zahlen stimmen mit denen der Kommandozeile auf vier bis fünf gültige Stellen überein, nicht bitgenau: WebAssembly
 rechnet `sin`, `exp` und Ähnliches mit Rusts libm, der native Build mit der Mathematikbibliothek der Plattform. Ein
