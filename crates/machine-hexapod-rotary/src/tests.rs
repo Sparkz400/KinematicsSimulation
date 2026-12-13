@@ -343,3 +343,22 @@ fn assert_figures(id: &str, got: &[f64], want: &[f64], tol: f64) {
         assert!((g - w).abs() <= tol * w.abs().max(1e-12), "{id}: figure {k} is {g:e}, was {w:e}; all: {got:?}");
     }
 }
+
+/// The default sweep (`sim-cli sweep hexapod-rotary`: 120 frequencies from 5 to 500 Hz, the default amplitude) was
+/// refused whole because at some frequencies the platform, held by constant torques alone, drifts to a singular pose
+/// (main before gave a gain of NaN at 13 or 14 of them between 5 and 8.9 Hz). Those are left out and named; every other
+/// point has its gain (motor 0 here: 14 left out; motor 1 leaves out 15).
+#[test]
+fn the_default_sweep_gives_its_good_points_and_names_the_left_out_ones() {
+    use sim_components::analysis::{SWEEP_POINTS, default_sweep_amplitude, frequency_sweep, left_out, log_spaced};
+    let cfg = ENTRY.config();
+    let frequencies = log_spaced(5.0, 500.0, SWEEP_POINTS);
+    let amplitude = default_sweep_amplitude(&ENTRY, &cfg).unwrap();
+    let points = frequency_sweep(&ENTRY, &cfg, 0, &frequencies, amplitude).unwrap();
+    assert!(points.iter().all(|p| p.gain.is_finite() && p.gain > 0.0 && p.phase_deg.is_finite()), "{points:?}");
+    let missing: Vec<f64> = frequencies.iter().copied().filter(|f| !points.iter().any(|p| p.frequency == *f)).collect();
+    assert!(!missing.is_empty() && missing.len() < 20 && missing.iter().all(|f| (5.0..9.0).contains(f)), "{missing:?}");
+    assert_eq!(points.len() + missing.len(), SWEEP_POINTS);
+    let named = left_out(&frequencies, &points).unwrap();
+    assert!(named.starts_with(&format!("{:.2}", missing[0])) && named.ends_with(" Hz"), "{named}");
+}

@@ -722,7 +722,14 @@ fn sweep(r: &Request) -> Result<String, String> {
         .iter()
         .map(|p| format!("[{},{},{}]", number(p.frequency), number(p.gain), number(p.phase_deg)))
         .collect();
-    Ok(format!("{{\"motor\":{motor},\"amplitude_nm\":{},\"points\":[{}]}}", number(amplitude), rows.join(",")))
+    let note = sim_components::analysis::left_out(&frequencies, &points)
+        .map_or(String::new(), |hz| tr.tr_arg("sweep-left-out", &hz));
+    Ok(format!(
+        "{{\"motor\":{motor},\"amplitude_nm\":{},\"points\":[{}],\"note\":{}}}",
+        number(amplitude),
+        rows.join(","),
+        quote(&note)
+    ))
 }
 
 /// What the fit (kind 6) is given after the request's `---`: the trace, then a mapping file for a vendor export, then a
