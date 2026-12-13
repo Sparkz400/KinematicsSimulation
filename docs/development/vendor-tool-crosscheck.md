@@ -211,9 +211,11 @@ tuned gain +5.5 % and +16 % (belt elastic +8.4 % and +33 %); the middle of the a
 Conclusion for the record: on the motion profile the two tools agree. On the load at the pulley, a single axis by name
 now takes the moved mass and the no-load friction from the catalogue; with the friction at that
 level alone our peak is 22 % (ELGA) and 26 % (EGC) above Festo's (belt rigid 17 % and 25 %), the controller's overshoot of the
-acceleration at the start of a move: the guide's friction is not fed forward in the config, and the drive lags a little
-at the jerk's corners (traced above; no modelling error found, gains not changed). In the middle of the acceleration
-phase our pulley torque is within -7.5 % and +1 % of Festo's. As shipped, the config's own viscous and load-dependent
+acceleration at the start of a move at Festo's jerk of 1000 m/s³ (at the config's 100 m/s³ the axis follows within 2 %):
+the guide's friction is not fed forward in the config (the ELGA's main cause), the velocity gain the named axis is
+retuned to is low (the EGC's), and the drive's delays and 1 ms profile cycle lag at the jerk's corners (some 12 % with
+no friction). Traced above; no modelling error found, gains not changed. In the middle of the acceleration phase our
+pulley torque is within -7.5 % and +1 % of Festo's. As shipped, the config's own viscous and load-dependent
 friction and its gearbox backlash add to that: +33 % (ELGA) and +108 % (EGC, a backlash impact; +58 % without it).
 
 ## Tools not run
