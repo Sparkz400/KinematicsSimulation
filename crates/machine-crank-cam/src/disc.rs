@@ -352,6 +352,7 @@ impl Mechanism for DiscCam {
                 motor: None,
                 limit,
                 life: false,
+                pair: None,
             })
             .collect()
     }

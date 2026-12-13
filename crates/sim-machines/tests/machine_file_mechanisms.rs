@@ -307,7 +307,8 @@ fn the_joint_kits_screw_axis_as_a_machine_file_is_its_crate() {
                 "gearbox.1.output_torque",
                 "screw.1.speed",
                 "screw.1.dn",
-                "screw.1.damage_rate",
+                "screw.1.damage_rate_pos",
+                "screw.1.damage_rate_neg",
                 "motor.1.torque_inertia",
                 "motor.1.torque_gravity",
                 "motor.1.torque_friction",
@@ -327,7 +328,7 @@ fn the_joint_kits_screw_axis_as_a_machine_file_is_its_crate() {
             m.rating_checks()
                 .into_iter()
                 .filter(|c| c.check != "gearbox-radial-load")
-                .map(|c| (c.check, c.signal, c.motor, c.limit, c.life))
+                .map(|c| (c.check, c.signal, c.motor, c.limit, c.life, c.pair))
                 .collect::<Vec<_>>()
         };
         assert_eq!(checks(kit.as_ref()), checks(from_file.as_ref()), "{what}");

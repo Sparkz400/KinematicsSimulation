@@ -420,18 +420,14 @@ impl BallScrew {
         if force >= 0.0 { [loaded, loaded - f] } else { [loaded - f, loaded] }
     }
 
-    /// The share of the nominal life used per hour at an axial force and a screw speed (r/min), both nut halves'
-    /// (`nut_loads`) added: 60 |n| ((fw F_1 / Ca)^3 + (fw F_2 / Ca)^3) / 10^6, Ca a half's rating. Its mean over a cycle
-    /// is one over the life in hours: 1 / (1 / L_1 + 1 / L_2), L_i = (Ca / (fw F_mi))^3 10^6 turns (Eq. (38.1)), with
-    /// F_mi each half's cubic mean over the cycle weighted by the turns (Eq. (33)).
-    /// shortcut: ISO 3408-5 combines the halves' lives as (L_1^(-10/9) + L_2^(-10/9))^(-9/10) (7.2.3, Eq. (39.1)), which
-    /// needs both means apart, and a rating check judges one signal's mean (`RatingCheck::life`); the sum of the damages
-    /// gives 2^(-1/10) = 0.933 of the standard's life where both halves carry the same, all of it where one carries
-    /// everything: on the safe side by at most 6.7 %. Judge the two means apart once a check can combine two signals.
-    pub fn damage_rate(&self, force: f64, rpm: f64) -> f64 {
-        let damage = |load: f64| (self.load_factor * load / self.dynamic_rating).powi(3);
-        let [first, second] = self.nut_loads(force);
-        60.0 * rpm.abs() * (damage(first) + damage(second)) / 1e6
+    /// The share of each nut half's nominal life used per hour at an axial force and a screw speed (r/min), in the order
+    /// of `nut_loads`: 60 |n| (fw F_i / Ca)^3 / 10^6, Ca a half's rating. Its mean over a cycle is one over the half's
+    /// life in hours, L_i = (Ca / (fw F_mi))^3 10^6 turns (Eq. (38.1)) with F_mi the half's cubic mean over the cycle
+    /// weighted by the turns (Eq. (33)); the check "screw-life" keeps the two means apart and combines the halves' lives
+    /// as (L_1^(-10/9) + L_2^(-10/9))^(-9/10) (7.2.3, Eq. (39.1); `analysis::paired_life`).
+    pub fn damage_rates(&self, force: f64, rpm: f64) -> [f64; 2] {
+        let damage = |load: f64| 60.0 * rpm.abs() * (self.load_factor * load / self.dynamic_rating).powi(3) / 1e6;
+        self.nut_loads(force).map(damage)
     }
 
     /// d n, the nominal diameter in mm times the speed in r/min, against `max_dn`.
@@ -649,23 +645,26 @@ impl StrainWave {
 }
 
 /// The signals and rating checks of a ball screw on joint `id` (one of `chain::MOTOR_IDS`, its motor `motor`): screw
-/// speed (r/min), d n, and the share of its life used per hour, from the joint's speed and force (signal
+/// speed (r/min), d n, and the share of each nut half's life used per hour (`damage_rates`: the half a positive force
+/// loads, `.damage_rate_pos`, and the other, `.damage_rate_neg`), from the joint's speed and force (signal
 /// `joint.<id>.force`). Checks: "screw-speed" (against `allowed_speed_rpm`), "screw-dn" (where `max_dn` is set),
 /// "screw-buckling" (|force| against `allowed_buckling_force`; pulling too, on the safe side), "screw-static" (against
-/// `allowed_static_force`) and "screw-life" (against `required_life_h`, where set).
+/// `allowed_static_force`) and "screw-life" (the halves' lives combined, against `required_life_h`, where set).
 impl BallScrew {
     pub fn signal_infos(&self, id: &str, key: &'static str) -> Vec<SignalInfo> {
         vec![
             SignalInfo::new(format!("screw.{id}.speed"), key, "quantity-screw-speed", "rpm"),
             SignalInfo::new(format!("screw.{id}.dn"), key, "quantity-screw-dn", "mm rpm"),
-            SignalInfo::new(format!("screw.{id}.damage_rate"), key, "quantity-damage-rate", "1/h"),
+            SignalInfo::new(format!("screw.{id}.damage_rate_pos"), key, "quantity-damage-rate-nut-pos", "1/h"),
+            SignalInfo::new(format!("screw.{id}.damage_rate_neg"), key, "quantity-damage-rate-nut-neg", "1/h"),
         ]
     }
 
     /// Joint speed (m/s) and force (N) to the values of `signal_infos`.
     pub fn signals(&self, speed: f64, force: f64, out: &mut Vec<f64>) {
         let rpm = speed * self.ratio() * 60.0 / (2.0 * PI);
-        out.extend([rpm, self.dn(rpm), self.damage_rate(force, rpm)]);
+        out.extend([rpm, self.dn(rpm)]);
+        out.extend(self.damage_rates(force, rpm));
     }
 
     pub fn rating_checks(&self, id: &str, motor: usize, required_life_h: Option<f64>) -> Vec<RatingCheck> {
@@ -675,6 +674,7 @@ impl BallScrew {
             motor: Some(motor),
             limit,
             life,
+            pair: life.then(|| format!("screw.{id}.damage_rate_neg")),
         };
         let force = format!("joint.{id}.force");
         let mut out = vec![
@@ -686,7 +686,7 @@ impl BallScrew {
             out.push(check("screw-dn", &format!("screw.{id}.dn"), self.max_dn, false));
         }
         if let Some(life) = required_life_h {
-            out.push(check("screw-life", &format!("screw.{id}.damage_rate"), life, true));
+            out.push(check("screw-life", &format!("screw.{id}.damage_rate_pos"), life, true));
         }
         out
     }
@@ -721,6 +721,7 @@ impl RackPinion {
             motor: Some(motor),
             limit: self.allowed_force(),
             life: false,
+            pair: None,
         }]
     }
 }
@@ -743,6 +744,7 @@ impl StrainWave {
             motor: Some(motor),
             limit: required_life_h,
             life: true,
+            pair: None,
         }
     }
 }
@@ -901,10 +903,11 @@ mod tests {
     /// ISO 3408-5:2006, 7.1.3, by hand. Preload 500 N, operating preload 0.6 * 500 = 300 N, lifted off at
     /// 2^1.5 * 300 = 848.53 N. At 500 N: 300 (1 + 500 / 848.53)^1.5 = 601.05 N on the loaded half, 101.05 N on the other;
     /// beyond the lift-off the force on one half alone. At 1000 r/min and 2000 N: 60 1000 (1.2 2000 / 15000)^3 / 1e6 =
-    /// 2.4576e-4 per hour, 4069 h. At rest on the preload (0 N), both halves at 300 N: 2 * 60 1000 (1.2 300 / 15000)^3
-    /// / 1e6 = 1.65888e-6 per hour, 602 816 h; the standard's 10/9 combination gives 1 / 8.2944e-7 * 2^(-0.9) = 646 083 h
-    /// (0.933 of it, `damage_rate`). The loaded half alone at the whole preload (Hiwin's Fpr (1 + F / 2.83 Fpr)^1.5, as
-    /// before) gave 60 1000 (1.2 500 / 15000)^3 / 1e6 = 3.84e-6 per hour, 260 417 h.
+    /// 2.4576e-4 per hour on that half, none on the other. At rest on the preload (0 N), both halves at 300 N:
+    /// 60 1000 (1.2 300 / 15000)^3 / 1e6 = 8.2944e-7 per hour each, L_i = 1 205 633 h; the standard's 10/9 combination
+    /// (Eq. (39.1)) gives 1 205 633 * 2^(-0.9) = 646 083 h. Adding the halves' damages, as the screw did before, gave
+    /// 1 / 1.65888e-6 = 602 816 h, 2^(-0.1) = 0.933 of it. The loaded half alone at the whole preload (Hiwin's
+    /// Fpr (1 + F / 2.83 Fpr)^1.5, as before that) gave 60 1000 (1.2 500 / 15000)^3 / 1e6 = 3.84e-6 per hour, 260 417 h.
     #[test]
     fn the_screw_life_takes_both_nut_halves_as_iso_3408_5() {
         let s = screw();
@@ -913,9 +916,47 @@ mod tests {
         close(other, 101.05, "other half");
         assert_eq!(s.nut_loads(-500.0), [other, loaded]);
         assert_eq!(s.nut_loads(-2000.0), [0.0, 2000.0]);
-        close(s.damage_rate(2000.0, -1000.0), 2.4576e-4, "damage");
-        close(s.damage_rate(0.0, 1000.0), 1.65888e-6, "both halves on the preload");
+        let [loaded, other] = s.damage_rates(2000.0, -1000.0);
+        close(loaded, 2.4576e-4, "damage");
+        assert_eq!(other, 0.0);
+        let rest = s.damage_rates(0.0, 1000.0);
+        close(rest[0], 8.2944e-7, "both halves on the preload");
+        assert_eq!(rest[0], rest[1]);
+        close(crate::analysis::paired_life(rest), 646_082.6, "life on the preload, Eq. (39.1)");
         assert_eq!(BallScrew { preload: 0.0, ..s }.nut_loads(-300.0), [0.0, 300.0]);
+    }
+
+    /// The check "screw-life" keeps the two nut halves' means apart over a cycle and combines their lives by ISO 3408-5,
+    /// Eq. (39.1), as the analysis does it (`analysis::Tally`: the sum of each signal over the samples, then
+    /// `paired_life`). By hand, at 1000 r/min (0.1667 m/s on the 10 mm lead), d(F) = 60 1000 (1.2 F / 15000)^3 / 1e6, one
+    /// sample each:
+    /// +2000 N lifts the preload off (beyond 848.53 N): the positive half 2.4576e-4 per hour, the other none;
+    /// -1000 N lifts it off the other way: the positive half none, the negative 1000 N, 3.072e-5;
+    /// +500 N within the preload: 601.05 N on the positive half, 6.6705e-6, and 101.05 N on the other, 3.1700e-8.
+    /// Means: D_pos = (2.4576e-4 + 6.6705e-6) / 3 = 8.41435e-5 per hour (L_1 = 11 884.5 h), D_neg = (3.072e-5 +
+    /// 3.1700e-8) / 3 = 1.025057e-5 (L_2 = 97 555.6 h); (L_1^(-10/9) + L_2^(-10/9))^(-9/10) = 10 939.6 h. The halves'
+    /// damages added, 1 / (D_pos + D_neg), gave 10 593.9 h, 0.968 of it. Both halves at rest on the preload over the
+    /// cycle: 646 083 h, where the added damages gave 602 816 h (2^(-0.1) = 0.933 of it).
+    #[test]
+    fn the_screw_life_combines_the_nut_halves_lives_over_the_cycle_as_iso_3408_5() {
+        let s = screw();
+        let infos = s.signal_infos("3", "joint-3");
+        let check = s.rating_checks("3", 2, Some(20000.0)).into_iter().find(|c| c.check == "screw-life").unwrap();
+        let place = |id: &str| infos.iter().position(|i| i.id == id).unwrap();
+        let (first, second) = (place(&check.signal), place(check.pair.as_deref().unwrap()));
+        let life = |forces: &[f64]| {
+            let mut sums = [0.0; 2];
+            for &force in forces {
+                let mut out = Vec::new();
+                s.signals(1000.0 / 60.0 * 0.01, force, &mut out);
+                sums[0] += out[first];
+                sums[1] += out[second];
+            }
+            let samples = forces.len() as f64;
+            crate::analysis::paired_life(sums.map(|sum| sum / samples))
+        };
+        close(life(&[2000.0, -1000.0, 500.0]), 10_939.6, "unequal halves");
+        close(life(&[0.0, 0.0]), 646_082.6, "equal halves");
     }
 
     /// Module 2 mm, 30 teeth, 19.5283 degrees helix: r = 0.002 30 / (2 cos 19.5283) = 31.831 mm (100 mm travel per turn).
@@ -960,7 +1001,8 @@ mod tests {
         close(LinearMotor { attraction: 0.0, pole_pitch: 0.024 }.cogging_order(), 261.799, "order");
     }
     /// At 0.5 m/s and 2000 N on the 10 mm lead: 3000 r/min, d n 25 * 3000 = 75000, 60 * 3000 * (1.2 * 2000 / 15000)^3 /
-    /// 1e6 = 7.3728e-4 per hour. The checks' limits are those of the hand-calculated test above; life only where
+    /// 1e6 = 7.3728e-4 per hour on the half a positive force loads, none on the other (the preload lifted off). The
+    /// life check follows both halves' signals. The checks' limits are those of the hand-calculated test above; life only where
     /// required, d n only where limited.
     #[test]
     fn the_screw_reports_and_checks_by_hand() {
@@ -970,14 +1012,18 @@ mod tests {
         close(out[0], 3000.0, "rpm");
         close(out[1], 75000.0, "dn");
         close(out[2], 7.3728e-4, "damage");
+        assert_eq!(out[3], 0.0);
         assert_eq!(
             s.signal_infos("3", "joint-3").iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
-            ["screw.3.speed", "screw.3.dn", "screw.3.damage_rate"]
+            ["screw.3.speed", "screw.3.dn", "screw.3.damage_rate_pos", "screw.3.damage_rate_neg"]
         );
         let checks = s.rating_checks("3", 2, Some(20000.0));
         let limit =
             |id: &str| checks.iter().find(|c| c.check == id).map(|c| (c.limit, c.signal.clone(), c.life, c.motor));
-        assert_eq!(limit("screw-life"), Some((20000.0, "screw.3.damage_rate".into(), true, Some(2))));
+        assert_eq!(limit("screw-life"), Some((20000.0, "screw.3.damage_rate_pos".into(), true, Some(2))));
+        let life = checks.iter().find(|c| c.check == "screw-life").unwrap();
+        assert_eq!(life.pair.as_deref(), Some("screw.3.damage_rate_neg"));
+        assert!(checks.iter().all(|c| c.pair.is_none() || c.check == "screw-life"));
         close(limit("screw-speed").unwrap().0, 0.8 * 3959.7, "speed limit");
         close(limit("screw-buckling").unwrap().0, 19855.5, "buckling limit");
         assert_eq!(limit("screw-static").unwrap().1, "joint.3.force");

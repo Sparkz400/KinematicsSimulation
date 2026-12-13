@@ -533,7 +533,8 @@ impl Movers {
     }
 
     fn all_checks(&self) -> Vec<RatingCheck> {
-        let check = |check, signal: String, motor, limit| RatingCheck { check, signal, motor, limit, life: false };
+        let check =
+            |check, signal: String, motor, limit| RatingCheck { check, signal, motor, limit, life: false, pair: None };
         let mut out = Vec::new();
         let index = self.cycle.as_ref().is_some_and(|c| c.kind == Kind::Index);
         for k in 0..self.n() {
@@ -909,8 +910,14 @@ impl MoverTrack {
     /// The segments judged by the highest of them (`track.max_segment_current`, `track.max_settled_rise`): one verdict
     /// each, as a check without a motor is one row of the verdicts.
     fn own_checks(&self) -> Vec<RatingCheck> {
-        let check =
-            |check, signal: &str, limit| RatingCheck { check, signal: signal.into(), motor: None, limit, life: false };
+        let check = |check, signal: &str, limit| RatingCheck {
+            check,
+            signal: signal.into(),
+            motor: None,
+            limit,
+            life: false,
+            pair: None,
+        };
         [
             check("segment-current", "track.max_segment_current", self.current_limit),
             check("segment-temperature", "track.max_settled_rise", self.rise_limit),

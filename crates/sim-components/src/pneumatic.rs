@@ -835,6 +835,7 @@ impl Machine for Pneumatic {
                 motor: None,
                 limit,
                 life: false,
+                pair: None,
             };
             checks.push(check("cushion-energy", "impact_energy", c.rated_cushion_energy));
             checks.push(check("load-factor", "load_factor", c.load_factor_limit));
