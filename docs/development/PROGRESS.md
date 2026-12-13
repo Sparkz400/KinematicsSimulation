@@ -5195,3 +5195,11 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
   thinning fails its test. Each `RunStore` version bump taken out fails the new
   `every_change_of_the_run_store_changes_its_version` (add, remove, clear, set_shown, set_reference); the set_shown
   one fails the overlay test too. The loop window tests (incl. the slow three-machine one) pass on `Job`. No defect.
+
+## Audit round 3, coordinator (2026-12-13)
+
+- Finding 1 reached only sim-cli and sim-py: the app's search table showed no estimate flag at all. It now has a
+  column "Estimated" (`ui-search-estimated`, each flag as `ui-estimate-<flag>` in en and de);
+  `the_app_searches_motors_with_a_gearbox_series_and_names_both` checks the NRK070 rows name the kept gearbox ratings.
+- Docs: the fault plan and catalogue (not in the book) link to GitHub, the German guide's validation link goes up a
+  folder: the three links lychee failed the Pages run on.

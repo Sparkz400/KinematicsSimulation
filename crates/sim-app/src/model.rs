@@ -382,7 +382,7 @@ const WORST_KEYS: [&str; 7] = [
     "ui-analysis-worst-high",
     "ui-analysis-worst-low",
 ];
-const SEARCH_KEYS: [&str; 8] = [
+const SEARCH_KEYS: [&str; 9] = [
     "ui-analysis-motor",
     "ui-search-gearbox",
     "ui-search-axis",
@@ -391,6 +391,7 @@ const SEARCH_KEYS: [&str; 8] = [
     "ui-analysis-result",
     "ui-search-tightest",
     "ui-search-share",
+    "ui-search-estimated",
 ];
 const TRACE_KEYS: [&str; 4] =
     ["ui-trace-torque-rms", "ui-trace-torque-peak", "ui-trace-error-rms", "ui-trace-error-peak"];
@@ -3055,6 +3056,13 @@ impl Model {
                 self.result(c.passes()),
                 check,
                 share,
+                // What the row's figures rest on that the catalogue does not print (`Figures::estimated`).
+                c.figures
+                    .iter()
+                    .flat_map(|f| &f.estimated)
+                    .map(|e| tr(&format!("ui-estimate-{e}")))
+                    .collect::<Vec<_>>()
+                    .join(", "),
             ]);
         }
         Some(table)

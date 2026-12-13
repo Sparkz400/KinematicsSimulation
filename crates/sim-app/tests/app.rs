@@ -1838,7 +1838,8 @@ fn the_app_searches_motors_and_names_one_in_the_config(entry: &'static MachineEn
             "Installed mass [kg]",
             "Result",
             "Tightest check",
-            "Value / limit"
+            "Value / limit",
+            "Estimated"
         ]
     );
     assert!(found.len() >= 3 && table.len() == 1 + found.len(), "{}: {table:?}", entry.id);
@@ -1930,6 +1931,10 @@ fn the_app_searches_motors_with_a_gearbox_series_and_names_both() {
     assert!(found.len() >= 3 && table.len() == 1 + found.len(), "{table:?}");
     for (row, c) in table[1..].iter().zip(&found) {
         assert!(row[1] == c.gearbox && row[1].starts_with("NRK070-04-"), "{row:?}");
+        // The NRK table prints no input speed or radial force, and no gearbox sets the bearing rating or the reference
+        // speed: each row is judged on the config's ratings, and says so (`catalog::estimated_gearbox_data`).
+        assert!(c.figures.as_ref().is_some_and(|f| f.estimated.contains(&"gearbox-ratings-kept")), "{c:?}");
+        assert!(row[8].contains("Getriebegrenzwerte der Konfiguration"), "{row:?}");
     }
     model.use_candidate(0);
     settle(&mut model);
