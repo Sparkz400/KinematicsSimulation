@@ -4484,9 +4484,8 @@ fn whole_periods(frequency: f64, dt: f64, seconds: f64, periods: f64) -> u64 {
 }
 
 /// How many measuring windows `frequency_sweep` tries at one frequency before it leaves it out as not steady: with the
-/// settling at least 2.3 s, 4.6 times a steady frequency's one window. 5 windows left out points of the planar cable
-/// robot and the planar delta that settle later. The cap on a sweep's steps (`check_sweep_steps`) counts one window, what
-/// a steady frequency takes.
+/// settling at least 2.3 s, 4.6 times a steady frequency's one window. The cap on a sweep's steps (`check_sweep_steps`)
+/// counts one window, what a steady frequency takes.
 const SWEEP_WINDOWS: u64 = 10;
 
 /// How far two responses may differ, as a part of the speed's swing (`swing`, its amplitude as a sine), to count as the
@@ -4496,10 +4495,10 @@ const SWEEP_WINDOWS: u64 = 10;
 /// rounding of the periods. Where the speed is a sine at the frequency its swing is the response's own amplitude: the
 /// window's response, the mean of its halves', then lies within 5 % of each. Measured against the swing, not against the
 /// response itself: at a dip the response is near nothing while a mode excited at the start still rings at its own
-/// frequency (forever on a loss-free axis), and against the response a dip never counted as steady. Every point of the
-/// default sweeps of the machines of one motor and one axis is steady in its first window, as before. Beyond it the
-/// response has not settled (the knuckle-joint press at 139 Hz read 0.31 in its first window and 2.36 settled) or never
-/// settles: a machine held by constant torques alone may wander from pose to pose (the platform on six cranks between
+/// frequency (forever on a loss-free axis), and against the response a dip never counted as steady. The default sweeps
+/// of the linear axes keep every gain they had. Beyond it the response has not settled (the Geneva drive at 6.8 Hz read
+/// 43 in its first window and 15 settled) or never settles: a machine held by constant torques alone may wander from
+/// pose to pose (the platform on six cranks between
 /// 7.6 and 14.2 Hz, where a change of the frequency by 1e-6 of itself changed the gain from 83 to 69, and once in a
 /// while a window came out steady by chance).
 const STEADY_TOLERANCE: f64 = 0.1;
