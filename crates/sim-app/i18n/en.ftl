@@ -117,6 +117,8 @@ ui-faults = Faults
 ui-faults-hint = Failures and wear injected into the run: a part and kind of what this machine takes, how much of the full effect (severity 0 to 1), when it begins and how long it takes to get there. The controller does not know of them unless fault_options.controller_knows is on. A fault the machine cannot take is refused with the reason.
 ui-fault-add = Add fault
 ui-fault-remove = Remove
+ui-fault-injected = injected at run time
+ui-fault-injected-hint = Given to a running simulation (injected = true): it replaces the injected fault of the same part and kind that started before it, rather than acting together with it as the config's faults do.
 ui-fault-severity = Severity
 ui-fault-start = Start s
 ui-fault-start-hint = When the fault begins, seconds of simulated time.

@@ -2766,8 +2766,12 @@ fn a_fault_on_the_command_line_is_injected_and_a_bad_one_is_refused() {
     assert!(out.status.success(), "{}", text(&out.stderr));
     // The fault report on the error stream: the fault, and (monitoring is off in the shipped configs) that nothing caught it.
     let (report, again) = (text(&out.stderr), cli(&["run", entry.id, "--cycle", "--time", "0.1", "--fault", &word]));
-    assert!(report.contains("Fault: injected") && report.contains("no drive monitor tripped"), "{report}");
+    assert!(report.contains("Fault: configured") && report.contains("no drive monitor tripped"), "{report}");
     assert!(text(&again.stderr).contains("the run ended before it began"), "{}", text(&again.stderr));
+    // One a running simulation was given (a saved config keeps `injected = true`) is told apart from the config's own.
+    let injected = format!("fault=[{{ part = \"{}\", kind = \"{}\", injected = true }}]", part.id, part.kinds[0]);
+    let given = cli(&["run", entry.id, "--cycle", "--time", "0.1", "--set", &injected]);
+    assert!(text(&given.stderr).contains("Fault: injected at run time"), "{}", text(&given.stderr));
     let csv = std::fs::read_to_string(&path).unwrap();
     let mut lines = csv.lines();
     let header: Vec<&str> = lines.next().unwrap().split(',').collect();

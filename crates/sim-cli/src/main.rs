@@ -576,13 +576,14 @@ fn poses(args: &Args, sim: &Sim, cfg: &Config, tr: &Translations) -> Result<Opti
     sim.plan_path(pieces, args.flag("--time-optimal")).map(Some).map_err(refused)
 }
 
-/// On the error stream: the injected faults (`--fault`, `[[fault]]`), one line each (`FaultLine`): what, how bad now, from
-/// when, and whether a drive's monitoring caught it (which monitor on which motor, how long after the fault began, the
-/// stopping distance per axis and when the machine stood).
+/// On the error stream: the faults (`--fault`, `[[fault]]`, and those a running simulation was given, `injected = true`),
+/// one line each (`FaultLine`): what, how bad now, from when, and whether a drive's monitoring caught it (which monitor on
+/// which motor, how long after the fault began, the stopping distance per axis and when the machine stood).
 fn tell_faults(tr: &Translations, faults: &[sim_components::inject::FaultLine], motors: &[sim_core::MotorInfo]) {
     for f in faults {
         let what = format!("{} {}, {:.2} from {:.4} s", f.part, f.kind, f.severity, f.start_s);
-        eprintln!("{}", tr.tr_arg("cli-fault-line", &what));
+        let line = if f.injected { "cli-fault-line-injected" } else { "cli-fault-line" };
+        eprintln!("{}", tr.tr_arg(line, &what));
         match &f.detected {
             _ if !f.begun => eprintln!("{}", tr.tr("cli-fault-not-begun")),
             None => eprintln!("{}", tr.tr("cli-fault-undetected")),

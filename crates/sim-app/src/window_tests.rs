@@ -2029,6 +2029,12 @@ fn a_fault_added_in_the_parameter_panel_reaches_the_config_and_undo_brings_it_ba
     d.state_mut().model.remove_fault(0);
     d.wait("one left", |d| d.state().model.fault_list().len() == 1);
     assert!(d.state().model.fault_list()[0].rest.is_empty(), "{:?}", d.state().model.fault_list());
+    // One a running simulation was given looks otherwise like a configured one of its part and kind: it is marked.
+    let mut one = d.state().model.fault_list();
+    one[0].rest.insert("injected".into(), toml::Value::Boolean(true));
+    d.state_mut().model.set_faults(&one);
+    let shown = d.tr("ui-fault-injected");
+    d.find_where(&format!("{shown} shown"), |w| w.role == Role::Label && w.value == shown);
 }
 
 /// With the path switch on, a click in the view adds one target to the cycle, at the pose the click looked at; a drag
