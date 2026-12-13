@@ -664,11 +664,13 @@ fn size(r: &Request) -> Result<String, String> {
         );
     }
     // What each verdict rests on and what was not judged (`marks`), as `sim-cli verdicts` gives it.
-    let named = if r.config.trim().is_empty() { entry.config() } else { load_config(entry, r.config).map_err(refused)? };
+    let named =
+        if r.config.trim().is_empty() { entry.config() } else { load_config(entry, r.config).map_err(refused)? };
     let text = if r.config.trim().is_empty() { entry.default_config } else { r.config };
     let origins = sim_components::marks::Origins::new(entry, text, &named, &cfg).map_err(refused)?;
     let ids: Vec<&str> = motors.iter().map(|m| m.id).collect();
-    let unjudged = sim_components::marks::not_judged(entry, &cfg, judged.iter().map(|v| (v.check, v.motor))).map_err(refused)?;
+    let unjudged =
+        sim_components::marks::not_judged(entry, &cfg, judged.iter().map(|v| (v.check, v.motor))).map_err(refused)?;
     let bands: Vec<_> = judged.iter().cloned().map(sim_components::analysis::Band::of).collect();
     let counts = sim_components::marks::Counts::of(&bands, false, unjudged.len());
     let label = |check: &str, motor: Option<usize>| {

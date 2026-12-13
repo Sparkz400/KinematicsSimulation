@@ -377,9 +377,9 @@ const BAND_KEYS: [&str; 7] = [
     "ui-analysis-motor",
     "ui-analysis-band-low",
     "ui-analysis-band-high",
-    "ui-analysis-band-limit",
     "ui-analysis-band-worst",
     "ui-analysis-band-share",
+    "ui-analysis-band-limit",
 ];
 const WORST_KEYS: [&str; 7] = [
     "ui-analysis-check",
@@ -3021,7 +3021,7 @@ impl Model {
         checks.extend(verdicts.iter().enumerate().map(|(i, v)| {
             let (mut value, limit) = short_pair(v.value, v.limit, v.ok);
             if sim_components::marks::life_above_cap(v) {
-                value = format!("> {}", short(sim_components::marks::LIFE_CAP_H));
+                value = format!("> {:e}", sim_components::marks::LIFE_CAP_H);
             }
             let notes = marks.and_then(|m| m.notes.get(i)).map_or(&[][..], Vec::as_slice);
             let within = notes.contains(&sim_components::marks::Note::FailsWithinBounds);
@@ -3033,7 +3033,10 @@ impl Model {
         // The checks the config asks for that were not judged: no value, no limit, and why.
         for n in marks.map_or(&[][..], |m| m.not_judged.as_slice()) {
             let row = [tr(&self.check_key(n.check, n.motor)), n.motor.map_or(String::new(), motor)];
-            checks.push([row.to_vec(), vec![String::new(), String::new(), n.text(&self.tr), String::new(), String::new()]].concat());
+            checks.push(
+                [row.to_vec(), vec![String::new(), String::new(), n.text(&self.tr), String::new(), String::new()]]
+                    .concat(),
+            );
         }
         let mut tables = vec![summary, motors, checks];
         if let Some(bands) = bands {
@@ -3047,7 +3050,7 @@ impl Model {
                 };
                 [
                     named(&b.verdict),
-                    vec![short(b.low), short(b.high), limit, self.result(b.ok), short(100.0 * b.share_shown(4))],
+                    vec![short(b.low), short(b.high), self.result(b.ok), short(100.0 * b.share_shown(4)), limit],
                 ]
                 .concat()
             }));

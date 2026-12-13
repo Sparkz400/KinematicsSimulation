@@ -102,7 +102,8 @@ pub fn sources(text: &str) -> BTreeMap<String, String> {
             let key = key.trim().trim_matches('"');
             let path = if table.is_empty() { key.to_string() } else { format!("{table}.{key}") };
             let switch = matches!(value.trim(), "true" | "false");
-            if let (false, Some(t)) = (switch, tags(comment).or_else(|| current.clone()).or_else(|| table_tag.clone())) {
+            if let (false, Some(t)) = (switch, tags(comment).or_else(|| current.clone()).or_else(|| table_tag.clone()))
+            {
                 out.insert(path, t);
             }
             if current.as_deref() == Some("[cad]") {
@@ -331,7 +332,7 @@ pub fn make(
             vec![
                 check(b),
                 motor_name(v.motor),
-                if capped { format!("> {}", number(crate::marks::LIFE_CAP_H)) } else { number(v.value) },
+                if capped { format!("> {:e}", crate::marks::LIFE_CAP_H) } else { number(v.value) },
                 number(v.limit),
                 if capped { "–".into() } else { margin(1.0 - utilisation(v)) },
                 if within { t("report-ok-fails-within-bounds") } else { result(v.ok) },
@@ -348,10 +349,8 @@ pub fn make(
             let linear = n.motor.is_some_and(|k| sim.machine.motor_linear(k));
             (vec![tr.tr(&check_key(n.check, linear)).to_string(), motor_name(n.motor), n.text(tr)], false)
         });
-        blocks.push(Block::Table(
-            ["report-check", "report-motor", "report-not-judged"].map(t).to_vec(),
-            rows.collect(),
-        ));
+        blocks
+            .push(Block::Table(["report-check", "report-motor", "report-not-judged"].map(t).to_vec(), rows.collect()));
     }
     if !bands {
         let resting = crate::marks::on_estimates(&origins, &ids, &nominal);
@@ -402,10 +401,7 @@ pub fn make(
 
 /// Where each value the run used comes from: set on top of the file, brought by a part named in `[parts]`, or the
 /// file's own comment tag (see `sources`), as `marks::Origins` tells it.
-fn provenance<'a>(
-    origins: &'a crate::marks::Origins,
-    tr: &'a Translations,
-) -> impl Fn(&str) -> String + 'a {
+fn provenance<'a>(origins: &'a crate::marks::Origins, tr: &'a Translations) -> impl Fn(&str) -> String + 'a {
     use crate::marks::Origin;
     move |path: &str| match origins.of(path) {
         Origin::Set => tr.tr("report-source-set").to_string(),

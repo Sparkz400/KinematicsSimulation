@@ -710,9 +710,12 @@ fn not_judged(py: Python<'_>, config: &PyConfig, judged: &Bound<'_, PyDict>, lan
     };
     let machine = (entry.build)(&config.cfg).map_err(|e| config_error(entry, e))?;
     let ids: Vec<&str> = machine.motors().iter().map(|m| m.id).collect();
-    let rows = checks.iter().zip(&motors).zip(&nominal).filter(|(_, n)| **n).map(|((c, m), _)| {
-        (c.as_str(), m.as_deref().and_then(|m| ids.iter().position(|id| *id == m)))
-    });
+    let rows = checks
+        .iter()
+        .zip(&motors)
+        .zip(&nominal)
+        .filter(|(_, n)| **n)
+        .map(|((c, m), _)| (c.as_str(), m.as_deref().and_then(|m| ids.iter().position(|id| *id == m))));
     let found = sim_components::marks::not_judged(entry, &config.cfg, rows).map_err(|e| config_error(entry, e))?;
     let tr = translations(lang, entry);
     let out = PyDict::new(py);

@@ -134,32 +134,65 @@ Danach beurteilen Sie den Zyklus:
 ```text
 $ sim-cli verdicts t-gantry
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
-check,motor,value,limit,result
-motor-peak,a,0.1478,1.000,ok
-motor-thermal,a,1.282,100.0,ok
-motor-s1,a,0.1690,1.270,ok
-motor-speed,a,200.5,420.0,ok
-drive-current,a,0.3757,3.000,ok
-drive-peak-current,a,1.250,10.90,ok
-gearbox-radial-load,a,637.2,1500,ok
-gearbox-continuous,a,0.8206,40.00,ok
-gearbox-input-speed,a,1914,13000,ok
-gearbox-peak,a,2.207,64.00,ok
-pulley-bearing-life,a,471971,20000,ok
-gearbox-life,a,6084053913,20000,ok
-belt-tooth-load,a,0.1937,1.000,ok
-dc-link-energy,a,6.205,6.205,ok
-braking-resistor-continuous,a,0.009861,20.00,ok
-braking-resistor-peak,a,4.671,500.0,ok
-dc-link-overvoltage,a,224.7,257.6,ok
+check,motor,value,limit,result,unit,source,note
+motor-peak,a,0.1478,1.000,ok,1,not-stated,
+motor-thermal,a,1.282,100.0,ok,K,not-stated,
+motor-s1,a,0.1690,1.270,ok,N m,not-stated,
+motor-speed,a,200.5,420.0,ok,rad/s,estimate,
+drive-current,a,0.3757,3.000,ok,A,placeholder,
+drive-peak-current,a,1.250,10.90,ok,A,placeholder,
+gearbox-radial-load,a,637.2,1500,ok,N,placeholder,
+gearbox-continuous,a,0.8206,40.00,ok,N m,not-stated,
+gearbox-input-speed,a,1914,13000,ok,rpm,placeholder,
+gearbox-peak,a,2.207,64.00,ok,N m,not-stated,
+pulley-bearing-life,a,471971,20000,ok,h,placeholder,
+gearbox-life,a,6084053913,20000,ok,h,not-stated,life-above-1e6-h
+belt-tooth-load,a,0.1937,1.000,ok,1,placeholder,
+dc-link-energy,a,6.205,6.205,ok,J,placeholder,link-full
+braking-resistor-continuous,a,0.009861,20.00,ok,W,placeholder,
+braking-resistor-peak,a,4.671,500.0,ok,W,placeholder,
+dc-link-overvoltage,a,224.7,257.6,ok,V,not-stated,
 ...
-settling,,0.00004296,0.0001000,ok
-belt-tension,,334.0,1500,ok
-belt-least-tension,,203.9,0,ok
-guide-load,,177.1,2000,ok
-guide-life,,3823437,20000,ok
-thermal-warm-start,,0.00001066,0.1000,ok
+settling,,0.00004296,0.0001000,ok,m,not-stated,
+belt-tension,,334.0,1500,ok,N,placeholder,
+belt-least-tension,,203.9,0,ok,N,not-stated,
+guide-load,,177.1,2000,ok,N,placeholder,
+guide-life,,3823437,20000,ok,h,placeholder,life-above-1e6-h
+thermal-warm-start,,0.00001066,0.1000,ok,K,fixed,
+self-collision: not judged: the machine has no two parts not joined at its start pose
+These checks rest on a limit that is an estimate or a placeholder: motor-speed, drive-current, ... guide-life. Run with --bands to see whether they hold with the uncertain values at their bounds.
 ```
+
+Die letzten drei Spalten (seit dem 13. Dezember 2026, hinter den fünf, die ein Skript vielleicht schon liest) sagen, worauf
+eine Zeile beruht:
+
+- `unit`: Einheit von Wert und Grenze (Tabelle unten; `1` ist ein Anteil oder eine Anzahl). Eine eigene Prüfung der
+  Maschine hat die Einheit ihres Signals.
+- `source`: woher die Grenze stammt, die schwächste der Angaben dahinter (bei einer Lebensdauer auch die Tragzahl, aus
+  der sie berechnet wird), so wie die Kommentare der Konfiguration sie kennzeichnen: `catalogue` (ein Herstellerdokument
+  oder von einem in `[parts]` genannten Teil mitgebracht), `cad`, `fixed` (durch die Prüfung selbst festgelegt: der
+  Anteil 1 der Kennlinie, kein Zahnsprung), `set` (`--set`), `not-stated` (ohne Kennzeichen), `estimate` (auch ein
+  Kommentar, der Katalog und Schätzung nennt) oder `placeholder` (ein Kommentar nennt sie Platzhalter). Eine
+  Getriebe-Nenngröße, die ein in `[parts]` genanntes Katalog-Getriebe nicht mitbringt, wird aus der Datei behalten und
+  beurteilt das neue Getriebe: `estimate`. Ein Bestehen mit `estimate` oder `placeholder` ist kein Bestehen auf
+  Katalogdaten.
+- `note`: Kennungen, mit `;` getrennt. `life-above-1e6-h`: eine Lebensdauer über 10^6 h (114 Jahre). Die Zahl bleibt
+  in der CSV, sagt aber nur, dass das Teil auf diesem Zyklus nicht verschleißt: Die Formeln der Tragzahlen sind so weit
+  draußen nicht angepasst, darum zeigen Bericht, App und Browser "> 1e6" und keine Reserve. `link-full`:
+  `dc-link-energy` an seiner Grenze, mit einem Bremswiderstand, der den Rest nimmt; das ist kein Wert "an der Grenze".
+  `fails-within-bounds` und `only-at-bounds`: siehe die Fehlerbänder unten. `check-note-<check>`: die eigenen Worte der
+  Maschine, z. B. beim Kran `rope-min-tension`, dessen Wert der Fehlbetrag unter der kleinsten Seilkraft in N ist, nicht
+  die Seilkraft.
+
+Auf dem Fehlerkanal stehen die Prüfungen, nach denen die Konfiguration fragt, die aber nicht bewertet wurden, jeweils
+mit Grund: eine Nenngröße fehlt neben anderen derselben Prüfung (der Wickler hat `required_life_h` und das Nennmoment
+eines Getriebes, aber kein `gearbox_reference_speed_rpm`: `gearbox-life (unwind): not judged: needs
+ratings.gearbox_reference_speed_rpm`), keine Achse dieser Art (`settling` beim sechsachsigen Arm, der keine Achse in m
+hat), keine zwei eigenen Teile zum Prüfen (`self-collision`), oder nur von `sim-cli stop` bewertet
+(`stopping-distance` und, mit simuliertem Zwischenkreis, `stop-dc-link`, wo die Konfiguration den Halt bewertet). Eine
+Prüfung, von deren Nenngrößen die Konfiguration keine hat, wird nicht gefragt und nicht genannt. Eine nicht bewertete
+Prüfung ist kein Fehlschlag: Der Exit-Code bleibt dafür 0. Danach, ohne `--bands`, die Prüfungen, deren Grenze eine
+Schätzung oder ein Platzhalter ist; ein Lauf mit `--bands` prüft sie an ihren Grenzen.
 
 Die Namen der Prüfungen sind Bezeichner. In der App heißt jede Prüfung so, wie in der zweiten Spalte angegeben.
 
@@ -599,7 +632,8 @@ Die Massen im Beispiel haben in der Konfiguration keine Grenzen und wurden desha
 ```text
 $ sim-cli verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml --bands
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
-check,motor,value,limit,result,low,high,worst_case
+check,motor,value,limit,result,low,high,worst_case,limit_low,limit_high,unit,source,note
+(Zeilen unten ohne ihre letzten fünf Spalten)
 motor-peak,a,0.2981,1.000,ok,0.2876,0.3199,ok
 motor-thermal,a,9.045,100.0,ok,8.882,9.498,ok
 motor-s1,a,1.480,5.836,ok,1.455,1.548,ok
@@ -625,6 +659,15 @@ thermal-warm-start,,0.00002810,0.1000,ok,0.000005736,0.00008921,ok
 
 `low` und `high` sind der kleinste und der größte Wert, den die Prüfung über alle Läufe angenommen hat: die Konfiguration, wie sie ist, und jeder Parameter mit Grenzen an seiner unteren und an seiner oberen Grenze. `worst_case` ist nur dann `ok`, wenn die Prüfung in jedem Lauf bestanden wurde. Hier besteht jede Prüfung in jedem Lauf: Mit der Vorspannung an ihrer unteren Grenze von 350 N behält das schlaffste Trum 156 N Riemenkraft, das Werkzeug steht beim Verweilen höchstens 0,040 mm neben seinem Ziel, und der Riemen zieht mit höchstens 1202 N an einer Scheibenwelle. Die Lager der Scheibenwellen halten 324100 h wie geschrieben und mindestens 72800 h, bei 20000 h gefordert (die von Motor B, die kürzeren). Ihre Tragzahl und die Schmierwerte hinter a_ISO sind Schätzungen (Festo veröffentlicht keine; siehe die Kommentare in der Konfiguration). Dieser Lauf hat 139 Zyklen simuliert (69 Werte mit Grenzen, 2 · 69 + 1, wie die Fehlerbänder des Optimierers unten sie zählen), auf allen Prozessorkernen.
 
+`limit_low` und `limit_high` sind die kleinste und die größte Grenze über die Läufe: Eine Grenze mit eigenen Grenzen
+(der Platz im Zwischenkreis, eine Nenngröße mit `[bounds]`) wandert mit, und ein ungünstigster Fall kann allein an der
+Grenze scheitern (`mover-guide-load` der Mover-Strecke). Eine Zeile, die wie geschrieben besteht, an einer Grenze aber
+scheitert, hat die Notiz `fails-within-bounds` (Bericht und App sagen "ok, fällt innerhalb der Grenzen durch", und die
+Zusammenfassung der App wird gelb). Eine Zeile, die erst ein Lauf an einer Grenze hervorgebracht hat (beim Kran
+`thermal-cycle-repeat`, wo der Warmstart einer Grenze nicht konvergierte; ein Bremswiderstand, den erst eine Grenze
+braucht), hat leere Spalten `value`, `limit` und `result`, die die der Konfiguration, wie sie ist, sind, und die Notiz
+`only-at-bounds`.
+
 Ein früherer Stand dieser Konfiguration fiel hier durch: Mit 300 N Vorspannung wurde ein auf 200 N eingestellter Riemen schlaff, und am weichen Ende der Grenzen für das Gestell stand das Werkzeug beim Verweilen 0,16 mm neben seinem Ziel, bei einer Toleranz von 0,1 mm (die Werkzeugposition enthält das Schwanken des Gestells). Die Vorspannung wurde auf 450 N erhöht, der Ruckgrenzwert in X von 500 auf 150 m/s³ gesenkt, und Input Shaping und das Überschleifen wurden eingeschaltet; später kam für die ungünstigste Ecke (unten) ein zweiter Shaper bei 17,5 Hz hinzu. Der Zyklus dauert jetzt 2,048 s, vorher 2,136 s.
 
 **Alle Werte mit Grenzen zugleich.** Mit `--samples N` (Stichproben) wird der Zyklus N-mal gefahren, jedes Mal mit allen Werten mit Grenzen zwischen ihren Grenzen:
@@ -632,7 +675,8 @@ Ein früherer Stand dieser Konfiguration fiel hier durch: Mit 300 N Vorspannung 
 ```text
 $ sim-cli verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml --bands --samples 200
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
-check,motor,value,limit,result,low,high,worst_case,pass_share
+check,motor,value,limit,result,low,high,worst_case,pass_share,limit_low,limit_high,unit,source,note
+(Zeilen unten ohne ihre letzten fünf Spalten)
 motor-peak,a,0.2981,1.000,ok,0.2853,0.3460,ok,1.000
 motor-thermal,a,9.045,100.0,ok,8.775,9.927,ok,1.000
 motor-s1,a,1.480,5.836,ok,1.439,1.616,ok,1.000
@@ -665,7 +709,7 @@ Die Werte werden als lateinischer Hyperwürfel gezogen: Der Bereich jedes Werts 
 ```text
 $ sim-cli verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml --bands --worst
 Cycles simulated in the search for the worst corners: 3101
-check,motor,worst,limit,worst_case,at_high_bound,at_low_bound
+check,motor,worst,limit,worst_case,at_high_bound,at_low_bound,unit,source,note
 motor-peak,a,0.4138,1.000,ok,...
 ...
 pulley-bearing-life,a,10043,20000,FAIL,...
