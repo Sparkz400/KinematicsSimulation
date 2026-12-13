@@ -5062,3 +5062,21 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
 - T5, the fault line's "from" was English in German output: fixed (`cli-fault-from`, en "from", de "ab").
   `a_fault_on_the_command_line_is_injected_and_a_bad_one_is_refused` (sim-cli, now also in German; failed without the
   fix).
+
+## Audit round 3, group C (2026-12-13)
+
+- 7, the dataset check read `machine.config` before checking its name (an SMB path or `/dev/zero` was opened): the name is
+  checked first, only a plain name is read. `check_refuses_a_machine_config_path` (sim-components; the message is the same
+  as before, so the test cannot tell a read from none, it pins the refusal).
+- 8, injected faults piled up: `Sim::inject` drops the injected entries of the same part and kind that started no later
+  than the new one (when it starts now or earlier); `fault_report` then lists the newest only.
+  `injecting_one_fault_again_and_again_keeps_one_entry` (sim-machines).
+- 9, a G-code program's total poses were unbounded: `plan_program` counts the dwells first and refuses beyond
+  `PLAN_POINTS_MOST` (`error-path-long`), and checks the sum before each extend. `a_program_of_long_dwells_is_refused_as_a_whole`
+  (sim-machines).
+- 11, the FMU export refuses `*_file` keys in the shared `Model::for_export` (CLI and Python, `error-fmu-file`, moved from
+  `cli-error-fmu-file`); instantiation still uses `with_fmi`. `an_export_refuses_a_config_that_names_a_file` (sim-fmi).
+- 16, `PyConfig.sets` kept every assignment: an assignment replaces the earlier one of its path (kept if the list without
+  it would no longer replay). `test_one_key_assigned_again_and_again_ends_at_the_last_value` (sim-py, pytest).
+- S-FMI3, `fmi3SetBoolean` read the importer's bytes as `bool`: read as `u8`, non-zero is true.
+  `a_boolean_byte_other_than_0_and_1_is_true` (sim-fmi).

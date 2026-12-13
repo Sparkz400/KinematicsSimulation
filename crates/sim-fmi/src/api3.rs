@@ -274,8 +274,9 @@ pub unsafe extern "C" fn fmi3SetBoolean(
     unsafe {
         with(c, |i| {
             counts(nvr, nValues)?;
-            for (r, v) in slice(vr, nvr)?.iter().zip(slice(values, nValues)?) {
-                i.set_value(*r, Value::Bool(*v))?;
+            // Read as bytes: an importer's byte other than 0 or 1 is no valid `bool` (undefined behaviour to read as one).
+            for (r, v) in slice(vr, nvr)?.iter().zip(slice(values.cast::<u8>(), nValues)?) {
+                i.set_value(*r, Value::Bool(*v != 0))?;
             }
             Ok(fmi3OK)
         })
