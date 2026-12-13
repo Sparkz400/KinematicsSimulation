@@ -5265,3 +5265,28 @@ Each figure below from `sim-cli verdicts` (quick profile, one run at a time) on 
   parallel-scara, hexapod-rotary, crank-cam, joint-kit, mover-track) and sim-machines' machine-file tests.
   `catalog_golden.txt` (`UPDATE_GOLDEN=1`) and `catalog_snapshot.txt` (`UPDATE_CATALOG_SNAPSHOT=1`) diff parts against
   the T-gantry and single-axis configs and likely change.
+
+## Honesty round, H2: verdicts say what they rest on (2026-12-13)
+
+- Source marks (`sim-components::marks`): each verdict names where its limit comes from (catalogue, cad, fixed, set,
+  not-stated, estimate, placeholder), the weakest of the keys behind it (`LIMIT_KEYS`), from the config's comment tags
+  and the parts. Shown in the CLI CSV (`source`), the report, the app's checks table, the browser table and CSV, Python
+  (`verdicts` column `source`) and MCP `check_sizing` (`source`, `on_estimates`). Machine checks are matched to their
+  rating by value (`shortcut:` comment in `marks::verdict`).
+- Checks that judge nothing: `settling`/`tracking` (and the `-angle` twins) are made only where the machine has an
+  axis of that kind (`CycleLoad::unmeasured`); the arm no longer passes a settling of nothing. `marks::not_judged`
+  lists a check the config asks for but could not judge, with why (a rating missing beside others, e.g. the winder's
+  `gearbox-life`; no axis; no own parts; `stopping-distance`/`stop-dc-link` judged by `sim-cli stop` only): stderr in
+  the CLI, a table in the report, rows in the app's grid and the browser, `ks.not_judged` in Python, `not_judged` in
+  MCP. `marks::Counts` never says "All N pass" with a check not judged; the exit code stays 0 for one (documented).
+- Bands: plain verdicts name the checks on estimates and suggest `--bands`. A row that passes nominally but fails at a
+  bound reads "ok, fails within bounds" (`note` `fails-within-bounds`) and turns the app banner amber. A row only a
+  bound brought up has empty nominal cells (`Band::nominal`, note `only-at-bounds`); the limit's own range is in
+  `limit_low`/`limit_high` (CLI, Python, app column).
+- Lives above 1e6 h show as "> 1e6" (report, app, browser) and the note `life-above-1e6-h`; the CSV keeps the number.
+- CSV columns `unit,source,note` appended (after the old ones, so scripts reading the first five still work);
+  `sim-cli help units` covers them. `dc-link-energy` at its limit gets `link-full`; the crane's `rope-min-tension`
+  gets `check-note-rope-min-tension` (the value is the shortfall below the least tension).
+- Tests (not run after the coordinator's no-tests rule; see the H2 final message for the list): marks.rs unit tests,
+  two analysis tests, `verdicts_name_the_source_unit_and_notes_and_what_was_not_judged` (sim-cli), changed header and
+  column asserts in sim-cli, sim-app and review3, `test_mcp.py`.

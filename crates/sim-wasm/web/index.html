@@ -714,15 +714,20 @@ function showSizing() {
   const r = lastSizing;
   if (!r) return;
   const failed = r.verdicts.filter((v) => !v.ok).length;
-  let html = `<p><b class="${failed ? "fail" : "ok"}">${failed ? esc(tr("web-checks-fail", failed)) : esc(tr("web-all-pass"))}</b> · ${esc(tr("web-cycle"))} ${fmt(r.cycle_s)} s${r.tripped ? ` · <b class=fail>${esc(tr("web-tripped"))}</b>` : ""}</p>`;
+  // Never "every check passes" where one was not judged: the summary says so (`marks::Counts`).
+  const summary = failed ? tr("web-checks-fail", failed) : r.all_pass ? tr("web-all-pass") : r.summary;
+  let html = `<p><b class="${failed ? "fail" : "ok"}">${esc(summary)}</b> · ${esc(tr("web-cycle"))} ${fmt(r.cycle_s)} s${r.tripped ? ` · <b class=fail>${esc(tr("web-tripped"))}</b>` : ""}</p>`;
   if (r.warnings.length) html += `<ul>${r.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`;
   html += `<div class="row"><h2>${esc(tr("web-verdicts"))}</h2> <button id="verdictcsv">${esc(tr("web-verdicts-csv"))}</button></div>`;
-  html += `<table><thead><tr>${["web-check", "web-motor", "web-value", "web-limit", "web-margin", "web-result"].map((k) => `<th>${esc(tr(k))}</th>`).join("")}</tr></thead><tbody>`;
-  for (const v of r.verdicts) html += `<tr><td>${esc(v.label)}</td><td>${esc(v.motor ?? "")}</td><td class=n>${significant(v.value)}</td><td class=n>${significant(v.limit)}</td>` +
-    `<td class="n${v.margin !== null && v.margin < 0.1 ? " margin-low" : ""}">${margin(v.margin)}</td><td class="${v.ok ? "ok" : "fail"}">${esc(tr(v.ok ? "web-ok" : "web-fail"))}</td></tr>`;
+  html += `<table><thead><tr>${["web-check", "web-motor", "web-value", "web-limit", "web-margin", "web-result", "web-source", "web-note"].map((k) => `<th>${esc(tr(k))}</th>`).join("")}</tr></thead><tbody>`;
+  // A life above 1e6 h is shown as such, not as a figure (`marks::LIFE_CAP_H`); the CSV keeps the number.
+  for (const v of r.verdicts) html += `<tr><td>${esc(v.label)}</td><td>${esc(v.motor ?? "")}</td><td class=n>${v.capped ? "&gt; 1e6" : significant(v.value)}</td><td class=n>${significant(v.limit)}</td>` +
+    `<td class="n${v.margin !== null && v.margin < 0.1 ? " margin-low" : ""}">${v.capped ? "–" : margin(v.margin)}</td><td class="${v.ok ? "ok" : "fail"}">${esc(tr(v.ok ? "web-ok" : "web-fail"))}</td>` +
+    `<td>${esc(v.source_label)}</td><td>${esc(v.notes.join("; "))}</td></tr>`;
+  for (const n of r.not_judged) html += `<tr><td>${esc(n.label)}</td><td>${esc(n.motor ?? "")}</td><td></td><td></td><td></td><td class="muted">${esc(n.reason)}</td><td></td><td></td></tr>`;
   $("verdicts").innerHTML = html + "</tbody></table>";
-  $("verdictcsv").addEventListener("click", () => save(`${r.machine}-verdicts.csv`, "check,motor,value,limit,result\n" +
-    r.verdicts.map((v) => `${v.check},${v.motor ?? ""},${significant(v.value)},${significant(v.limit)},${v.ok ? "ok" : "FAIL"}\n`).join("")));
+  $("verdictcsv").addEventListener("click", () => save(`${r.machine}-verdicts.csv`, "check,motor,value,limit,result,unit,source,note\n" +
+    r.verdicts.map((v) => `${v.check},${v.motor ?? ""},${significant(v.value)},${significant(v.limit)},${v.ok ? "ok" : "FAIL"},${v.unit},${v.source},${v.note_ids}\n`).join("")));
   html = `<h2>${esc(tr("web-load"))}</h2><table><thead><tr><th></th>${r.motors.map((m) => `<th>${esc(m.name)}</th>`).join("")}</tr></thead><tbody>`;
   for (const c of MOTOR_COLUMNS) html += `<tr><td>${esc(tr("web-col-" + c))}</td>${r.motors.map((m) => `<td class=n>${fmt(m[c])}</td>`).join("")}</tr>`;
   html += `</tbody></table><h2>${esc(tr("web-machine-wide"))}</h2><table><tbody>`;

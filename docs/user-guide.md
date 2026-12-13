@@ -133,32 +133,59 @@ Then judge the cycle:
 ```text
 $ sim-cli verdicts t-gantry
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
-check,motor,value,limit,result
-motor-peak,a,0.1478,1.000,ok
-motor-thermal,a,1.282,100.0,ok
-motor-s1,a,0.1690,1.270,ok
-motor-speed,a,200.5,420.0,ok
-drive-current,a,0.3757,3.000,ok
-drive-peak-current,a,1.250,10.90,ok
-gearbox-radial-load,a,637.2,3800,ok
-gearbox-continuous,a,0.8206,195.0,ok
-gearbox-input-speed,a,1914,6500,ok
-gearbox-peak,a,2.207,312.0,ok
-pulley-bearing-life,a,471971,20000,ok
-gearbox-life,a,5497935227046,20000,ok
-belt-tooth-load,a,0.1937,1.000,ok
-dc-link-energy,a,6.205,6.205,ok
-braking-resistor-continuous,a,0.009861,20.00,ok
-braking-resistor-peak,a,4.671,500.0,ok
-dc-link-overvoltage,a,224.7,257.6,ok
+check,motor,value,limit,result,unit,source,note
+motor-peak,a,0.1478,1.000,ok,1,not-stated,
+motor-thermal,a,1.282,100.0,ok,K,not-stated,
+motor-s1,a,0.1690,1.270,ok,N m,not-stated,
+motor-speed,a,200.5,420.0,ok,rad/s,estimate,
+drive-current,a,0.3757,3.000,ok,A,placeholder,
+drive-peak-current,a,1.250,10.90,ok,A,placeholder,
+gearbox-radial-load,a,637.2,1500,ok,N,placeholder,
+gearbox-continuous,a,0.8206,40.00,ok,N m,not-stated,
+gearbox-input-speed,a,1914,13000,ok,rpm,placeholder,
+gearbox-peak,a,2.207,64.00,ok,N m,not-stated,
+pulley-bearing-life,a,471971,20000,ok,h,placeholder,
+gearbox-life,a,6084053913,20000,ok,h,not-stated,life-above-1e6-h
+belt-tooth-load,a,0.1937,1.000,ok,1,placeholder,
+dc-link-energy,a,6.205,6.205,ok,J,placeholder,link-full
+braking-resistor-continuous,a,0.009861,20.00,ok,W,placeholder,
+braking-resistor-peak,a,4.671,500.0,ok,W,placeholder,
+dc-link-overvoltage,a,224.7,257.6,ok,V,not-stated,
 ...
-settling,,0.00004296,0.0001000,ok
-belt-tension,,334.0,1500,ok
-belt-least-tension,,203.9,0,ok
-guide-load,,177.1,2000,ok
-guide-life,,3823437,20000,ok
-thermal-warm-start,,0.00001066,0.1000,ok
+settling,,0.00004296,0.0001000,ok,m,not-stated,
+belt-tension,,334.0,1500,ok,N,placeholder,
+belt-least-tension,,203.9,0,ok,N,not-stated,
+guide-load,,177.1,2000,ok,N,placeholder,
+guide-life,,3823437,20000,ok,h,placeholder,life-above-1e6-h
+thermal-warm-start,,0.00001066,0.1000,ok,K,fixed,
+self-collision: not judged: the machine has no two parts not joined at its start pose
+These checks rest on a limit that is an estimate or a placeholder: motor-speed, drive-current, ... guide-life. Run with --bands to see whether they hold with the uncertain values at their bounds.
 ```
+
+The last three columns (added 13 December 2026, after the five a script may already read) say what a row rests on:
+
+- `unit`: of value and limit (the table below; `1` is a share or a count). A machine's own check takes its signal's unit.
+- `source`: where the limit comes from, the weakest of the values behind it (for a life also the load rating the life
+  is worked out from), as the config's comments tag them: `catalogue` (a maker's document, or brought by a part named in
+  `[parts]`), `cad`, `fixed` (by what the check is: the curve's share 1, no tooth jump), `set` (`--set`), `not-stated`
+  (no tag), `estimate` (also a comment naming both catalogue and estimate) or `placeholder` (a comment calls it one). A
+  gearbox rating that a catalogue gearbox named in `[parts]` does not bring is kept from the file and judges the new
+  gearbox: `estimate`. A pass with `estimate` or `placeholder` there is no pass on catalogue data.
+- `note`: ids joined by `;`. `life-above-1e6-h`: a life above 10^6 h (114 years). The number is kept in the CSV, but it
+  only says the part does not wear out on this cycle: the rating formulas were not fitted that far out, so the report,
+  the app and the browser show "> 1e6" and no margin. `link-full`: `dc-link-energy` at its limit with a braking
+  resistor to take the rest, which is no figure "at its limit". `fails-within-bounds` and `only-at-bounds`: see the
+  error bands below. `check-note-<check>`: the machine's own words, e.g. the crane's `rope-min-tension`, whose value is
+  the shortfall below the least rope tension in N, not the tension.
+
+On the error stream come the checks the config asks for that were not judged, each with why: a rating missing beside
+others of the same check (the winder has `required_life_h` and a gearbox's rated torque but no
+`gearbox_reference_speed_rpm`: `gearbox-life (unwind): not judged: needs ratings.gearbox_reference_speed_rpm`), no axis
+of the kind (`settling` on the six-axis arm, which has no axis in m), no two own parts to check (`self-collision`), or
+judged only by `sim-cli stop` (`stopping-distance` and, with the DC link simulated, `stop-dc-link`, where the config
+rates the stop). A check none of whose ratings the config has is not asked for and not listed. A check not judged is
+no failure: the exit code stays 0 for it. Then, without `--bands`, the checks whose limit is an estimate or a
+placeholder, which a run with `--bands` tests at their bounds.
 
 | Check | Value | Limit | Unit |
 | --- | --- | --- | --- |
@@ -581,7 +608,8 @@ The masses in the example have no bounds in the config, so they were varied by 2
 ```text
 $ sim-cli verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml --bands
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
-check,motor,value,limit,result,low,high,worst_case
+check,motor,value,limit,result,low,high,worst_case,limit_low,limit_high,unit,source,note
+(rows below without their last five columns)
 motor-peak,a,0.2981,1.000,ok,0.2876,0.3199,ok
 motor-thermal,a,9.045,100.0,ok,8.882,9.498,ok
 motor-s1,a,1.480,5.836,ok,1.455,1.548,ok
@@ -607,6 +635,13 @@ thermal-warm-start,,0.00002810,0.1000,ok,0.000005736,0.00008921,ok
 
 `low` and `high` are the lowest and highest value the check took over all runs: the config as it is, and each bounded parameter at its low and at its high bound. `worst_case` is `ok` only if the check passed in every run. Here every check passes in every run: with the belt set to its low bound of 350 N the slackest section keeps 156 N, the tool is at most 0.040 mm off its target in the dwell, and the belt pulls a pulley shaft with at most 1202 N. The pulley shaft bearings last 324100 h as written and at least 72800 h, against 20000 h required (motor B's, the lower). Their load rating and the lubrication values behind a_ISO are estimates (Festo publishes none; see the config's comments). This run simulated 139 cycles (69 bounded values, 2 · 69 + 1, as the optimiser's error bands below count them) on all processor cores.
 
+`limit_low` and `limit_high` are the lowest and highest limit over the runs: a limit with bounds of its own (the DC
+link's room, a rating with `[bounds]`) moves too, and a worst case may fail on the limit alone (the mover track's
+`mover-guide-load`). A row that passes as written but fails at a bound has the note `fails-within-bounds` (the report
+and the app say "ok, fails within bounds", and the app's summary turns amber). A row that only a run at a bound brought
+up (the crane's `thermal-cycle-repeat`, where one bound's warm start did not converge; a braking resistor that only a
+bound needs) has empty `value`, `limit` and `result`, which are the config's as it is, and the note `only-at-bounds`.
+
 An earlier state of this config failed here: with 300 N of pretension a belt set to 200 N went slack, and with the frame at the soft end of its bounds the tool was 0.16 mm off in the dwell, against a tolerance of 0.1 mm (the tool position counts the frame's sway). The pretension was raised to 450 N, the X jerk limit lowered from 500 to 150 m/s³, and input shaping and corner blending were switched on; later a second shaper at 17.5 Hz was added for the worst corner (below). The cycle takes 2.048 s now, against 2.136 s before.
 
 **All bounded values at once.** With `--samples N` the cycle is run N times, each time with all bounded values between their bounds:
@@ -614,7 +649,8 @@ An earlier state of this config failed here: with 300 N of pretension a belt set
 ```text
 $ sim-cli verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml --bands --samples 200
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
-check,motor,value,limit,result,low,high,worst_case,pass_share
+check,motor,value,limit,result,low,high,worst_case,pass_share,limit_low,limit_high,unit,source,note
+(rows below without their last five columns)
 motor-peak,a,0.2981,1.000,ok,0.2853,0.3460,ok,1.000
 motor-thermal,a,9.045,100.0,ok,8.775,9.927,ok,1.000
 motor-s1,a,1.480,5.836,ok,1.439,1.616,ok,1.000
@@ -647,7 +683,7 @@ The values are drawn as a Latin hypercube: each value's range is cut into N equa
 ```text
 $ sim-cli verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml --bands --worst
 Cycles simulated in the search for the worst corners: 3101
-check,motor,worst,limit,worst_case,at_high_bound,at_low_bound
+check,motor,worst,limit,worst_case,at_high_bound,at_low_bound,unit,source,note
 motor-peak,a,0.4138,1.000,ok,...
 ...
 pulley-bearing-life,a,10043,20000,FAIL,...
@@ -833,9 +869,9 @@ $ sim-cli verdicts delta-d3
 motor-peak,1,0.4706,1.000,ok
 motor-thermal,1,20.97,100.0,ok
 drive-current,1,2.372,5.000,ok
-gearbox-continuous,1,62.70,259.0,ok
-gearbox-peak,1,126.6,347.0,ok
-gearbox-life,1,6389103,20000,ok
+gearbox-continuous,1,62.70,347.0,ok
+gearbox-peak,1,126.6,278.0,ok
+gearbox-life,1,16938396,20000,ok
 ...
 settling,,0.0001793,0.0005000,ok
 singularity,,2.072,5.000,ok
@@ -844,7 +880,7 @@ thermal-warm-start,,0.007320,0.1000,ok
 
 Every check passes, with `--bands` too, at both bounds of every estimate (peak gearbox torque 118 to 136 N m, settling 0.13 to 0.22 mm); the search for the worst corner of all the estimates at once (`--bands --worst`, 1245 cycles) passes too, settling 0.37 mm of 0.5 mm (21 November 2026; 0.54 mm, failing, before). What to read from them:
 
-- **Gearbox.** The arm's gearbox, Siemens' SP100 precision planetary (the SP+ 100 of WITTENSTEIN alpha), carries up to 127 N m of its maximum acceleration torque T2B of 347 N m; the cubic mean, 63 N m, is what its rated torque T2N of 259 N m is for, and below that the gearing takes no damage. Its planet bearings last 6.4 million h. (Until 13 December 2026 the config judged against Siemens' printing of the same gearbox, 347 N m as the rated torque and the geared motor's 278 N m as the maximum.) Its no-load torque (0.93 N m at the motor at 3000 r/min and 20 °C), the motor's breakaway and the flanks' lost motion with a hysteresis of half an arcmin are on (`effects.gearbox_drag`, `motor_stiction`, `gearbox_lost_motion`, see the [model reference](model-reference.md#gearbox)); the drag's heat warms the gearbox. Until 14 November 2026 the config had the economy NRB080 (192 N m maximum, 120 N m rated): its peaks above 120 N m wore its gearing to about 11600 h of the 20000 h required.
+- **Gearbox.** The arm's gearbox, Siemens' SP100 precision planetary (the SP+ 100 of WITTENSTEIN alpha), carries up to 127 N m of its 278 N m; the cubic mean, 63 N m, is what its 347 N m rating is for, and below it the gearing takes no damage. Its planet bearings last 16.9 million h. Its no-load torque (0.93 N m at the motor at 3000 r/min and 20 °C), the motor's breakaway and the flanks' lost motion with a hysteresis of half an arcmin are on (`effects.gearbox_drag`, `motor_stiction`, `gearbox_lost_motion`, see the [model reference](model-reference.md#gearbox)); the drag's heat warms the gearbox. Until 14 November 2026 the config had the economy NRB080 (192 N m maximum, 120 N m rated): its peaks above 120 N m wore its gearing to about 11600 h of the 20000 h required.
 - **Settling: a sizing finding, settled by the gearbox.** It is judged against 0.5 mm, an estimate of the positioning accuracy of the class (Festo EXPT: ±0.5 mm), not the 0.1 mm repeatability the makers state. The gearboxes' twist and backlash under the platform's weight leave the tool off where the motors' encoders put it, the same every pass, which repeatability does not see. With the economy NRB080's 9 arcmin the cycle failed: 0.64 mm at pick and place at rest, 0.68 mm in the dwell, up to 2.09 mm at the rim's lower edge; every economy gearbox of this size and ratio (NRB, NRK, NLC) has 7 to 9 arcmin. So the config takes the precision SP100 with the reduced-backlash option: at most 3 arcmin (a typical 2.25 taken, bounds 1.5 to 3) and three times as stiff (31 N m/arcmin). Siemens fits it to 1FT2 motors only, so the motor is the 1FT2105-4AF, whose torque, current and inertia in D 32 are the 1FK2105-4AF's Autonox names. 0.18 mm in the dwell, up to 0.66 mm at the rim's lower edge at rest.
 - **Singularity**: the highest condition number of the Jacobian in the cycle, against `ratings.max_condition_number` (5). Near a singularity a little motor angle moves the platform a lot and the motor torques for a force grow without bound; the working range has up to 3.6, the cycle 2.07.
 - **No belt, pulley or guide checks**: the delta has none.
@@ -862,8 +898,8 @@ What the delta does not have: elastic rods and ball joints, the arms' bending ou
 ```text
 $ sim-cli verdicts delta-d2
 motor-peak,1,0.5599,1.000,ok
-gearbox-continuous,1,67.45,259.0,ok
-gearbox-peak,1,150.1,347.0,ok
+gearbox-continuous,1,67.45,347.0,ok
+gearbox-peak,1,150.1,278.0,ok
 ...
 settling,,0.0002105,0.0005000,ok
 singularity,,1.135,5.000,ok
@@ -944,7 +980,7 @@ so every axis moves on each traverse: 0.906 s.
 
     $ sim-cli verdicts parallel-scara
     motor-peak,1,0.4959,1.000,ok
-    gearbox-peak,1,137.4,347.0,ok
+    gearbox-peak,1,137.4,278.0,ok
     motor-peak,3,0.4585,1.000,ok
     ...
     settling,,0.0003347,0.0005000,ok
@@ -954,7 +990,7 @@ so every axis moves on each traverse: 0.906 s.
 Every check passes, with `--bands` too. The plate carries 12.8 kg (the two units, the carriage and the payload) against
 the D2's 6.4 kg, so the axes accelerate at 30 m/s² instead of 50. Their gearboxes are the D2's SP100 now, and at 50
 (`--set axis.x.max_acceleration_m_s2=50 --set axis.y.max_acceleration_m_s2=50`) every check still passes: the arms'
-gearboxes at 225 N m of their T2B of 347 N m, motor 1 at 0.83 of its peak. Switch an axis off with `--set z_axis.enabled=false` or `--set tool_turn.enabled=false`, and give the cycle
+gearboxes at 225 N m of their 278 N m, motor 1 at 0.83 of its peak. Switch an axis off with `--set z_axis.enabled=false` or `--set tool_turn.enabled=false`, and give the cycle
 targets and `start.pose` with as many values, e.g.
 
     $ sim-cli verdicts parallel-scara --set tool_turn.enabled=false --set 'start.pose=[0.1525,-0.5,0.075]' \
@@ -1154,7 +1190,7 @@ and brings it back level.
 $ sim-cli verdicts hexapod-rotary
 settling,,0.0004185,0.001000,ok
 singularity,,3.589,15.00,ok
-gearbox-peak,3,144.6,347.0,ok
+gearbox-peak,3,144.6,278.0,ok
 crank-dead-centre,1,0.4372,1.222,ok
 rod-buckling,4,767.1,3530,ok
 platform-ball-joint,1,0.5734,0.6981,ok
@@ -1169,7 +1205,7 @@ angles. A target is refused where a rod cannot reach, a crank comes nearer its d
 `workspace.min_dead_centre_margin_deg`, a ball joint would leave its angle, two rods would come nearer than
 `workspace.min_rod_clearance_m`, or near a singularity. `crank.branch` picks the cranks' configuration (`"out"` or
 `"in"`) once for all legs.
-On its cycle the motors use at most 37 % of their torque curve, the gearboxes see at most 145 of their 347 N m (T2B; rated T2N 277 N m), the
+On its cycle the motors use at most 37 % of their torque curve, the gearboxes see at most 145 of their 278 N m, the
 cranks keep at least 65° from their dead centres, the rods carry at most 767 N against the 3530 N their buckling allows,
 and the platform settles within 0.42 mm: much of it the gearboxes' twist and backlash under the seat's weight, which the
 motors' encoders do not see. The velocity loops' gain is 0.10 N m s/rad (46.8° and 11.1 dB at the
@@ -1317,16 +1353,16 @@ inertia grows with r⁴. So beside the motors' own checks the winder judges both
 
 ```text
 $ sim-cli verdicts winder
-check,motor,value,limit,result
+check,motor,value,limit,result,unit,source,note
 ...
-web-tension,,102.6,250.0,ok
-web-slack,,0.3106,1.000,ok
-dancer-travel,,0.000007135,0.04000,ok
-inertia-ratio,unwind,10.40,15.00,ok
-torque-at-full-roll,unwind,4.088,18.00,ok
-torque-at-core,unwind,1.205,18.00,ok
-speed-at-core,unwind,311.1,508.8,ok
-tension-torque-at-full-roll,unwind,2.204,5.400,ok
+web-tension,,102.6,250.0,ok,N,estimate,
+web-slack,,0.3106,1.000,ok,1,estimate,
+dancer-travel,,0.000007135,0.04000,ok,m,estimate,
+inertia-ratio,unwind,10.40,15.00,ok,1,estimate,
+torque-at-full-roll,unwind,4.088,18.00,ok,N m,not-stated,
+torque-at-core,unwind,1.205,18.00,ok,N m,not-stated,
+speed-at-core,unwind,311.1,508.8,ok,rad/s,not-stated,
+tension-torque-at-full-roll,unwind,2.204,5.400,ok,N m,not-stated,
 ...
 ```
 
