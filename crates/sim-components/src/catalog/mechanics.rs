@@ -25,6 +25,18 @@ fn gearbox_tables() -> impl Iterator<Item = (&'static str, &'static str, &'stati
     })
 }
 
+/// The gearbox series a search can be limited to (`fitting`): each maker, then each of its tables as "maker-series".
+pub fn gearbox_series() -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (maker, series, _) in gearbox_tables() {
+        if !out.iter().any(|m| m == maker) {
+            out.push(maker.to_string());
+        }
+        out.push(format!("{maker}-{series}"));
+    }
+    out
+}
+
 /// Every gearbox of the catalogue.
 pub(super) fn all_gearboxes() -> Vec<Gearbox> {
     gearbox_tables()

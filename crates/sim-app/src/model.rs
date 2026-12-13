@@ -43,6 +43,9 @@ pub const HISTORY: usize = 60_000;
 /// A message for the user, as a translation key and its argument.
 pub type Message = (&'static str, String);
 
+mod new_machine;
+pub use new_machine::{FAMILIES, NewMachine};
+
 /// One group of the parameter panel: a config table and its scalar values.
 pub struct ParamGroup {
     pub key: String,
@@ -154,6 +157,8 @@ pub struct Inputs {
     pub config_file: String,
     /// Part names as typed, in the order of `PARTS`: motor article, supply, gearbox, drive, belt and axis; "" for none.
     pub parts: [String; 6],
+    /// The "New machine" dialog while it is open (`new_machine::NewMachine`).
+    pub new_machine: Option<NewMachine>,
     /// Frequency response: lowest and highest frequency in Hz, number of frequencies and torque amplitude in
     /// N m, as `sim-cli sweep` takes them. The amplitude is also the one a measured sweep was taken with.
     pub sweep_from: f64,
@@ -944,6 +949,11 @@ const UNDO_STEPS: usize = 50;
 /// Edits of one value this close together are one step: a drag changes it every frame.
 const SAME_EDIT: std::time::Duration = std::time::Duration::from_millis(600);
 
+/// A cell for a figure that is not worked out: "–", and after a tab why, which the table shows on hover (`ui::table`).
+pub fn off_cell(reason: &str) -> String {
+    format!("\u{2013}\t{reason}")
+}
+
 /// A number at a readable length, whatever its size: four digits and at most three decimals, so 12.5 reads
 /// as 12.50 and 1912.141 as 1912, and 0.0000312 as 3.12e-5; at least three digits, as the exponent has, so 0.0146
 /// reads as 0.0146 and not 0.015. Narrow, so that the tables fit the panel.
@@ -1290,6 +1300,7 @@ impl Model {
                 trace_stiffness: false,
                 config_file: String::new(),
                 parts: Default::default(),
+                new_machine: None,
                 sweep_from: 5.0,
                 sweep_to: 500.0,
                 sweep_count: SWEEP_POINTS,
@@ -2994,9 +3005,34 @@ impl Model {
                 m.drive_overload,
             ]
         };
+        // A figure whose effect is off reads 0 without being worked out: "–", the switch it needs on hover (`OFF_CELL`).
+        let cfg = self.computed_for[kind as usize].as_ref().unwrap_or(&self.config);
+        let on = |effect: &str| cfg.bool(&format!("effects.{effect}")).unwrap_or(false);
+        let needs = |effects: &[&str]| {
+            effects
+                .iter()
+                .find(|e| !on(e))
+                .map(|e| off_cell(&self.tr.tr_arg("ui-analysis-effect-off", tr(&format!("effect-{e}")).as_str())))
+        };
+        // In the order of `MOTOR_KEYS`: the switches each figure needs.
+        let switches: [&[&str]; 12] = [
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &["dc_link"],
+            &["dc_link"],
+            &["dc_link"],
+            &["dc_link", "regenerative_supply"],
+            &["motor_thermal_nodes"],
+            &["drive_overload"],
+        ];
         let mut motors = vec![self.per_motor()];
         for (i, key) in MOTOR_KEYS.iter().enumerate() {
-            motors.push([vec![tr(key)], load.motors.iter().map(|m| short(values(m)[i])).collect()].concat());
+            let cell = |m: &MotorLoad| needs(switches[i]).unwrap_or_else(|| short(values(m)[i]));
+            motors.push([vec![tr(key)], load.motors.iter().map(cell).collect()].concat());
         }
         // In the order of `LIFE_KEYS`; a row only where some motor has the figure.
         let lives = |m: &MotorLoad| -> [Option<f64>; 5] {
@@ -3012,8 +3048,8 @@ impl Model {
         for (i, key) in LIFE_KEYS.iter().enumerate() {
             let row: Vec<Option<f64>> = load.motors.iter().map(|m| lives(m)[i]).collect();
             if row.iter().any(Option::is_some) {
-                motors
-                    .push([vec![tr(key)], row.into_iter().map(|v| v.map_or(String::new(), short)).collect()].concat());
+                let missing = || off_cell(&tr("ui-analysis-no-rating"));
+                motors.push([vec![tr(key)], row.into_iter().map(|v| v.map_or_else(missing, short)).collect()].concat());
             }
         }
         let motor = |k: usize| tr(self.session.motors[k].key);
@@ -4400,5 +4436,22 @@ mod tests {
         model.set_param("no.such_value", Value::Float(1.0));
         model.poll();
         assert_eq!(reports(&model), 1, "{:?}", model.messages);
+    }
+
+    #[test]
+    fn a_figure_whose_effect_is_off_reads_a_dash_with_the_reason() {
+        let mut model = Model::new(MACHINES[0], "en");
+        let motors = model.session.motors.iter().map(|m| MotorLoad { id: m.id.into(), ..MotorLoad::default() });
+        let load = CycleLoad { duration: 1.0, motors: motors.collect(), ..CycleLoad::default() };
+        model.cycle_report = Some((load, Vec::new(), Vec::new()));
+        let housing = |model: &Model| {
+            let label = model.tr.tr("ui-analysis-housing-rise").to_string();
+            model.cycle_tables()[1].iter().find(|row| row[0] == label).expect("housing row")[1].clone()
+        };
+        model.config.set_text("effects.motor_thermal_nodes = false").unwrap();
+        let off = housing(&model);
+        assert!(off.starts_with("\u{2013}\t") && off.contains(model.tr.tr("effect-motor_thermal_nodes")), "{off}");
+        model.config.set_text("effects.motor_thermal_nodes = true").unwrap();
+        assert_eq!(housing(&model), "0.000");
     }
 }

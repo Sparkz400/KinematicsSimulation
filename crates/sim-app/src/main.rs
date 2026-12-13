@@ -111,6 +111,8 @@ enum Ask {
     Machine(&'static sim_core::MachineEntry),
     /// A config or machine file to open, named when the question is asked: the file field changes with a save.
     Open(String),
+    /// The machine of the "New machine" dialog, made when the question is answered.
+    New,
     Close,
 }
 
@@ -1790,7 +1792,13 @@ fn panels(
 
     // Live values next to the parts they belong to, e.g. each motor's speed.
     let painter = ctx.layer_painter(egui::LayerId::background());
-    let values = scene.labels.iter().map(|label| (to_bevy(label.pos), ui::label_text(&state.model, label)));
+    // Which labels keep their place when they crowd: a motor's first (`HIDDEN_LABEL_RADIUS` reaches the rest), then
+    // the machine's other values, then the forces and the travel limits.
+    let motor = |key: &str| state.model.session.motors.iter().any(|m| m.key == key);
+    let values = scene
+        .labels
+        .iter()
+        .map(|label| (u8::from(!motor(label.owner_key)), to_bevy(label.pos), ui::label_text(&state.model, label)));
     // What the compared run has switched, under its tool.
     let ghost = state.ghost.as_ref().and_then(|g| {
         let effect = state
@@ -1799,26 +1807,26 @@ fn panels(
             .tr(&format!("effect-{}", g.effect.strip_prefix("effects.").unwrap_or(&g.effect)))
             .to_string();
         let text = state.model.tr.tr_arg(if g.on { "ui-compare-ghost-on" } else { "ui-compare-ghost-off" }, &effect);
-        Some((to_bevy(g.scene.tool?) - Vec3::Y * 0.12, text))
+        Some((0, to_bevy(g.scene.tool?) - Vec3::Y * 0.12, text))
     });
     // Each force's value just past the tip of its arrow.
     let forces = scene.arrows.iter().filter(|_| state.overlays.forces).filter_map(|arrow| {
         let force = to_bevy(arrow.force);
         let size = force.length();
         let text = format!("{}  {:.0} {}", state.model.tr.tr(arrow.owner_key), size, "N");
-        (size > 0.5).then(|| (to_bevy(arrow.pos) + force / size * (arrow_length(size) + 0.03), text))
+        (size > 0.5).then(|| (2, to_bevy(arrow.pos) + force / size * (arrow_length(size) + 0.03), text))
     });
     // The clearance to the nearest obstacle in mm, at the middle of its line (`draw_paths`).
     let clearance = scene.clearance.map(|(from, to, gap)| {
         let middle = (to_bevy(from) + to_bevy(to)) / 2.0;
-        (middle, state.model.tr.tr_arg("ui-clearance", &format!("{:.1}", gap * 1e3)))
+        (0, middle, state.model.tr.tr_arg("ui-clearance", &format!("{:.1}", gap * 1e3)))
     });
     // Each axis's limits at the ends of its travel (`draw_paths`), with the axis's name and unit.
     let travel = state.model.session.travel.iter().filter(|_| state.overlays.travel).flat_map(|(i, line)| {
         let axis = &state.model.session.axes[*i];
         let name = state.model.tr.tr(axis.key);
         [(line[0], axis.min), (line[line.len() - 1], axis.max)]
-            .map(|(end, limit)| (to_bevy(end), format!("{name} {limit:.3} {}", axis.unit)))
+            .map(|(end, limit)| (2, to_bevy(end), format!("{name} {limit:.3} {}", axis.unit)))
     });
     // Each label where its point is seen, if that is in the view.
     let view = egui::Rect::from_min_max(egui::pos2(view_left, view_top), egui::pos2(view_right, view_bottom));
@@ -1827,15 +1835,17 @@ fn panels(
         .chain(ghost)
         .chain(clearance)
         .chain(travel)
-        .filter_map(|(pos, text)| {
+        .filter_map(|(rank, pos, text)| {
             let at = camera.world_to_viewport(camera_transform, pos).ok()?;
             let at = egui::pos2(at.x, at.y);
-            view.contains(at)
-                .then(|| (at, painter.layout_no_wrap(text, egui::FontId::proportional(14.0), egui::Color32::WHITE)))
+            view.contains(at).then(|| {
+                (rank, at, painter.layout_no_wrap(text, egui::FontId::proportional(14.0), egui::Color32::WHITE))
+            })
         })
         .collect();
-    // Top to bottom, each label where it is free of those placed before, of the view's controls and of the timeline.
-    labels.sort_by(|a, b| a.0.y.total_cmp(&b.0.y));
+    // By rank, then top to bottom, each label where it is free of those placed before, of the view's controls and of
+    // the timeline.
+    labels.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.y.total_cmp(&b.1.y)));
     state.covered = [controls, timeline, tool_picture].into_iter().flatten().collect();
     let mut taken: Vec<egui::Rect> = state.covered.iter().map(|r| r.expand(4.0)).collect();
     // The view's aids in its bottom left corner, over the timeline: the axes' triad, and by it the grid's cell size.
@@ -1879,16 +1889,26 @@ fn panels(
         painter.galley(frame.min + egui::vec2(5.0, 3.0), galley, egui::Color32::WHITE);
         taken.push(frame.expand(4.0));
     }
-    for (at, galley) in labels {
+    let pointer = ctx.input(|i| i.pointer.hover_pos()).filter(|p| view.contains(*p));
+    let mut hidden = None;
+    for (_, at, galley) in labels {
         let size = galley.size() + egui::vec2(10.0, 6.0);
         let room = view.shrink(4.0);
         // Within the view across; then down or up by a label's height at a time, nearest first.
         let x = at.x.clamp(room.left() + size.x / 2.0, (room.right() - size.x / 2.0).max(room.left() + size.x / 2.0));
-        let free = (0..24)
+        // Three label heights away at most: further, a stack of labels with long leaders reads worse than a dot.
+        let free = (0..7)
             .map(|i| (if i % 2 == 0 { 1.0 } else { -1.0 }) * ((i + 1) / 2) as f32 * (size.y + 2.0))
             .map(|dy| egui::Rect::from_center_size(egui::pos2(x, at.y + dy), size))
             .find(|frame| room.contains_rect(*frame) && !taken.iter().any(|t| t.intersects(*frame)));
-        let Some(frame) = free else { continue };
+        let Some(frame) = free else {
+            // No room: a dot where it belongs, and the label over everything while the pointer is on the dot.
+            painter.circle_stroke(at, 3.5, egui::Stroke::new(1.5, egui::Color32::WHITE));
+            if pointer.is_some_and(|p| p.distance(at) < HIDDEN_LABEL_RADIUS) {
+                hidden = Some((at, galley, size));
+            }
+            continue;
+        };
         taken.push(frame);
         if !frame.contains(at) {
             // A label moved off its point is tied to it by a thin line.
@@ -1897,6 +1917,12 @@ fn panels(
         }
         painter.rect_filled(frame, 3.0, egui::Color32::from_rgba_unmultiplied(36, 40, 45, 200));
         painter.galley(frame.min + egui::vec2(5.0, 3.0), galley, egui::Color32::WHITE);
+    }
+    if let Some((at, galley, size)) = hidden {
+        let front = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("hidden-label")));
+        let frame = egui::Rect::from_min_size(at + egui::vec2(8.0, -size.y - 4.0), size);
+        front.rect_filled(frame, 3.0, egui::Color32::from_rgba_unmultiplied(36, 40, 45, 235));
+        front.galley(frame.min + egui::vec2(5.0, 3.0), galley, egui::Color32::WHITE);
     }
 
     // Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, where no field takes the keys (a field has its own undo).
@@ -1914,10 +1940,12 @@ fn panels(
     if let Some(ask) = &state.ask {
         let key = match ask {
             Ask::Machine(_) => "ui-unsaved-machine",
-            Ask::Open(_) => "ui-unsaved-open",
+            Ask::Open(_) | Ask::New => "ui-unsaved-open",
             Ask::Close => "ui-unsaved-close",
         };
         ui::unsaved(ctx, &state.model, key, &mut actions);
+    } else {
+        ui::new_machine(ctx, &state.model, &mut actions);
     }
 
     for action in actions {
@@ -1925,6 +1953,8 @@ fn panels(
         match action {
             Action::Machine(entry) if model.dirty() => state.ask = Some(Ask::Machine(entry)),
             Action::Machine(entry) => switch_machine(state, entry),
+            Action::NewMachine if model.dirty() => state.ask = Some(Ask::New),
+            Action::NewMachine => new_machine(state),
             Action::Undo => model.undo(),
             Action::Redo => model.redo(),
             Action::Answer(answer) => {
@@ -1942,6 +1972,7 @@ fn panels(
                     match ask {
                         Ask::Machine(entry) => switch_machine(state, entry),
                         Ask::Open(path) => open_file(state, &path),
+                        Ask::New => new_machine(state),
                         Ask::Close => {
                             exit.write(AppExit::Success);
                         }
@@ -2125,6 +2156,20 @@ fn open_file(state: &mut State, path: &str) {
     state.recorded.clear();
 }
 
+/// Makes and opens the machine of the "New machine" dialog, which closes where it opened; the camera frames it as
+/// `open_file` does.
+fn new_machine(state: &mut State) {
+    let Some(form) = state.model.inputs.new_machine.clone() else { return };
+    if state.model.new_machine(&form) {
+        state.model.inputs.new_machine = None;
+        state.part_ids.clear();
+        state.panels.part = None;
+        forget_run(state);
+        go_live(state);
+        state.recorded.clear();
+    }
+}
+
 /// The config goes to the file the field names, or to one the dialog is asked for where the field is empty, before
 /// what would drop it goes on. With `opening` the field holds the file about to be opened, so the config goes to the
 /// file it was last opened from or saved to instead (the dialog where there is none, or a JSON file). Whether it
@@ -2300,6 +2345,9 @@ fn config_path(model: &Model, dialog: bool, save: bool, start: &str) -> Option<S
     let picked = if save { files.save_file() } else { files.pick_file() };
     picked.map(|path| path.display().to_string())
 }
+
+/// How near the pointer has to come to the dot of a label the 3D view had no room for to show it, pixels.
+const HIDDEN_LABEL_RADIUS: f32 = 10.0;
 
 /// For checking the window without a person in front of it: with SIM_APP_SCREENSHOT=path set, the app
 /// starts the cycle, measures the tuning of the first axis, runs the three analyses (the cycle with its
