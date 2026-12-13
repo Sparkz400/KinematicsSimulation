@@ -5330,6 +5330,28 @@ below is written and needs its first run (and the see-it-fail check where it say
   `effects.bristle_damping_fade` (Olsson's σ1 exp(−(v/v_d)²), v_d = v_s / 10), off as shipped and where absent, in the 20
   configs with LuGre guides, en+de labels, the SciPy reference follows it. On, it moved the single axis's and T-gantry's
   verdicts by 0.1 to 1 % (settling 20.76 → 19.18 µm). Seen failing: `the_bristle_damping_fades_so_that_a_breakaway_gives_no_energy_back`.
+- **Bristle damping fade on as shipped** (13 December 2026, owner's decision). `effects.bristle_damping_fade = true` in
+  the 20 configs with LuGre guides (the machines' `default.toml`, the T-gantry's `conveyor.toml` and `exct-30.toml`, the
+  linear delta's `conveyor.toml`, `machines/*.toml`, which are also the New machine dialog's templates), as the passive
+  model. A config without the key keeps the constant σ1 (`Lugre::from_config`, unchanged): every user file is keyless,
+  since no release carried the switch, and the house rule for a switch added later is that its absence keeps the
+  results (`thermal_warm_start`, `iron_loss`, `braking_resistor_heating`, `gearbox_mesh_friction`). Verdicts of every
+  built-in machine and machine file before and after: the 32 without LuGre guides byte-identical; the 20 moved by up to
+  2.5 % in torques, currents and temperatures, more in the ringing (stepper axis settling 10.86 → 3.88 µm, motor-peak
+  +8.6 %, stepper-synchronism +10.6 %; linear delta settling −13.9 %); no pass/fail flip. The single axis's drive
+  reference (constant σ1) now sets the switch off in its stage files (`# set` line, as a rerun of the script writes it;
+  seen failing without: stage 3 following error 16 % of its peak against 2e-4). The T-gantry's `scipy_trace.csv`
+  must be written again (`reference_move_matches_scipy` fails: z 0.250864 against 0.250808 m at 58 ms). The
+  examples of `verdicts` and `analyze` (T-gantry, EXCT-30, linear delta, h-bot; README, overview, user guide, machine
+  files, mcp) and the EXCT-30's `--bands`, `--samples 200` and `--worst` take the moved values (fields equal to the run
+  before), with the figures in the prose beside them; no band's worst case flips. Not run again, so still with the values
+  before: the other examples on these 20 configs (search, optimise, sensitivity, tuning, margins, step, bode, sweep,
+  modes, stop, accuracy, breakdown, budget, compare, fit, replay, the quick start's single axis, the stepper,
+  induction and pneumatic axes, the inclined linear delta, the rest of mcp.md).
+  The velocity loops' least phase margin with friction on falls by 2.5 to 3.7° (`margins --bands`: single axis
+  50.3 → 47.0°, T-gantry 49.6 → 45.9°, EXCT-30 48.8 → 46.3°; gain margins within 0.04 dB; all pass, far above the 35°
+  the gains were tuned to; friction off unchanged): the constant σ1 had damped the loop. `sim-app`'s frequency test
+  takes the single axis's new margins (59.92° / 11.56 dB → 56.59° / 11.54 dB, as `sim-cli margins` prints them).
 - **Gearbox thermal speed** (`analysis.rs`, `catalog.rs`). New verdict `gearbox-thermal-speed`: the time mean of the
   motor's |speed| over the pass, dwells included (WITTENSTEIN "incl. pause time", Harmonic Drive, Siemens; Apex leaves
   pauses out, so it reads low for Apex; Neugart gives no formula), against `ratings.gearbox_rated_input_speed_rpm` (n1N).
