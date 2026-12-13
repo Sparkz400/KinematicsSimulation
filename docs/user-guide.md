@@ -170,6 +170,7 @@ thermal-warm-start,,0.00001066,0.1000,ok
 | `pulley-torque` | peak of the torque at the gearbox output (signal `gearbox.<motor id>.output_torque`) | `ratings.pulley_max_torque_nm` | N m |
 | `gearbox-continuous` | cubic mean of the torque at the gearbox output, weighted with speed | `ratings.gearbox_rated_torque_nm` | N m |
 | `gearbox-input-speed` | peak motor speed | `ratings.gearbox_max_input_speed_rpm` | r/min |
+| `gearbox-thermal-speed` | the cycle's mean motor speed, the time mean of its magnitude with the dwells | `ratings.gearbox_rated_input_speed_rpm` (n1N) | r/min |
 | `gearbox-peak` | peak of the torque at the gearbox output, looked at every simulation step | `ratings.gearbox_max_torque_nm` | N m |
 | `dc-link-energy` | energy into the DC link capacitors | room between the DC link voltage (`drive.bus_voltage_v`) and the braking threshold | J |
 | `braking-resistor-continuous` | mean power of the resistor | `ratings.braking_resistor_continuous_w` | W |

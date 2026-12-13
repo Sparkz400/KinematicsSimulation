@@ -56,6 +56,7 @@ effect-belt_slack = Belt slack (no negative tension)
 effect-belt_mass = Belt mass
 effect-guide_friction = Guide friction
 effect-load_dependent_friction = Load-dependent friction
+effect-bristle_damping_fade = Guide bristle damping fading with speed (passive LuGre)
 effect-motor_friction = Motor and bearing friction
 effect-gearbox_backlash = Gearbox backlash
 effect-gearbox_efficiency = Gearbox efficiency

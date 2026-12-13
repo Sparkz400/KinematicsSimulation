@@ -89,8 +89,10 @@ def section(length, rest, length_rate, rest_rate):
 def lugre(p, v, s, scale):
     level = scale * (p["coulomb_n"] + (p["stiction_n"] - p["coulomb_n"]) * math.exp(-((v / p["stribeck_m_s"]) ** 2)))
     s_dot = v - p["bristle_stiffness_n_m"] * abs(v) * s / level
-    # The bristles' damping fades with the speed (Olsson 1996, Eq. (3.8)): v_d a tenth of the Stribeck speed.
-    damping = p["bristle_damping_n_s_m"] * math.exp(-((v / (0.1 * p["stribeck_m_s"])) ** 2))
+    # With effects.bristle_damping_fade the bristles' damping fades with the speed (Olsson 1996, Eq. (3.8)): v_d a
+    # tenth of the Stribeck speed.
+    fade = math.exp(-((v / (0.1 * p["stribeck_m_s"])) ** 2)) if effects.get("bristle_damping_fade", False) else 1.0
+    damping = p["bristle_damping_n_s_m"] * fade
     return p["bristle_stiffness_n_m"] * s + damping * s_dot + p["viscous_n_s_m"] * v, s_dot
 
 

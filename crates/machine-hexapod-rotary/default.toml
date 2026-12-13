@@ -440,6 +440,9 @@ gearbox_rated_torque_nm = 347.0
 gearbox_max_torque_nm = 278.0
 # [catalogue] WITTENSTEIN SP+ 100 MF, two stages: maximum input speed 6500 r/min.
 gearbox_max_input_speed_rpm = 6500.0
+# [catalogue] WITTENSTEIN SP+ 100 MF, two stages, ratio 50: n1N, the permitted average input speed at T2N and 20 degC,
+# 3500 r/min (judged against the cycle's mean input speed, pauses included: gearbox-thermal-speed).
+gearbox_rated_input_speed_rpm = 3500.0
 # The least angle a crank may come to its dead centre in the cycle (the rod's angle from the crank's tangent at most
 # 90 degrees less this): the motor's torque arm falls with its cosine and the rod's force grows. [estimate] a design
 # rule, 20 degrees: the arm at least sin 20 = 34 % of the crank.

@@ -56,6 +56,7 @@ effect-belt_slack = Schlaffes Trum (keine Druckkraft im Riemen)
 effect-belt_mass = Riemenmasse
 effect-guide_friction = Führungsreibung
 effect-load_dependent_friction = Lastabhängige Reibung
+effect-bristle_damping_fade = Borstendämpfung der Führungen mit der Geschwindigkeit abklingend (passives LuGre)
 effect-motor_friction = Motor- und Lagerreibung
 effect-gearbox_backlash = Getriebespiel
 effect-gearbox_efficiency = Getriebewirkungsgrad
