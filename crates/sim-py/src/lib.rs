@@ -83,6 +83,16 @@ impl PyConfig {
             sim_components::set_config(self.entry, &mut next.base, path, value)
                 .map_err(|e| config_error(self.entry, e))?;
         } else {
+            // An earlier set of the same path is replaced by this one on replay: drop it, so the list (and each rebuild)
+            // does not grow with every assignment. Where a later set only fits the earlier value (a key it added), the list
+            // without it does not replay: then the earlier one stays.
+            let mut shorter = next.clone();
+            shorter.sets.retain(|(p, _)| p != path);
+            shorter.sets.push((path.to_string(), value.clone()));
+            if shorter.rebuild().is_ok() {
+                *self = shorter;
+                return Ok(());
+            }
             next.sets.push((path.to_string(), value));
         }
         next.rebuild()?;
@@ -1704,7 +1714,7 @@ fn fmu(config: &PyConfig, path: PathBuf, binaries: Vec<PathBuf>, fmi: u8, lang: 
     }
     let entry = config.entry;
     let text = config.cfg.to_text().map_err(|e| config_error(entry, e))?;
-    let model = sim_fmi::Model::with_fmi(entry, &text, lang, fmi).map_err(|e| config_error(entry, e))?;
+    let model = sim_fmi::Model::for_export(entry, &text, lang, fmi).map_err(|e| config_error(entry, e))?;
     let mut files = model.files();
     for binary in &binaries {
         let name = binary.file_name().and_then(|n| n.to_str()).unwrap_or("");

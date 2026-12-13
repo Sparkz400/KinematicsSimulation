@@ -5,7 +5,6 @@ cli-error-unknown-option = This command has no such option: { $arg }
 cli-error-missing-value = This option needs a value: { $arg }
 cli-error-conflict = Only one of these options can be given at a time: { $arg }
 cli-error-io = File error: { $arg }
-cli-error-fmu-file = The FMU cannot carry this file: it reads it from where its importer runs, not from its resources. Name a built-in one (builtin:...) or none: { $arg }
 cli-error-empty-trace = No sample in this trace, only a header or nothing: { $arg }
 cli-error-range = These values do not make a range: both ends above 0, at least one value, with one value the end equal to the start, with more an end that differs from the start (above it for transmission): { $arg }
 cli-error-workspace-z = --z lies outside the range of the third axis (the value, then the range): { $arg }

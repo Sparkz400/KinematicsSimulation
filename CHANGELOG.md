@@ -90,6 +90,7 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Fixed
 
+- Audit round 3, group C: a G-code program's total poses are bounded (`error-path-long`); injected faults of one part and kind replace each other in the config instead of piling up; Python's `fmu()` refuses `*_file` keys as the CLI does; the dataset check no longer reads a path before refusing it; FMI 3.0 Booleans accept any non-zero byte.
 - A gearbox put in by name now also sets what the checks judge it by: a Harmonic Drive strain wave gear its rated torque
   and life (`strain_wave.rated_torque_nm`, `rated_life_h`, the latter a new catalogue column), and a gearbox of Apex,
   Neugart or WITTENSTEIN its highest input speed and radial force. Before, the life check of a strain wave gear used the

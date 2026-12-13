@@ -507,3 +507,19 @@ fn a_fault_injected_into_a_running_simulation_begins_now_and_a_refused_one_chang
     sim.inject(entry, &mut cfg, &format!("{}:{}:0.5:0.2", part.part, part.kind)).unwrap();
     assert_eq!(sim.fault_report()[2].start_s, 0.2);
 }
+
+/// Injecting the same part and kind 100 times (a PLC ramping a fault each step) leaves one injected entry, not 100, and the
+/// severity in force is the last one injected: by hand 0.01 * 100 = 1.0 for the last, as `severity_at` gives it from before.
+#[test]
+fn injecting_one_fault_again_and_again_keeps_one_entry() {
+    let entry = find("single-axis").unwrap();
+    let mut cfg = entry.config();
+    let mut sim = Sim::new(entry, &cfg).unwrap();
+    for k in 1..=100 {
+        sim.inject(entry, &mut cfg, &format!("guide:friction:{}", 0.01 * k as f64)).unwrap();
+    }
+    assert_eq!(cfg.array("fault").unwrap().len(), 1);
+    assert_eq!(sim.injection.faults.len(), 1);
+    sim.step();
+    assert!((sim.injection.applied[0] - 1.0).abs() < 1e-12, "{}", sim.injection.applied[0]);
+}
