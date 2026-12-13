@@ -541,6 +541,14 @@ fn shifted(diag: V3, m: f64, c: V3) -> M3 {
 }
 
 impl Body {
+    /// Its mass, first moment and inertia times `k`: a share of the body, all three linear in its mass.
+    fn scaled(&self, k: f64) -> Body {
+        Body {
+            mass: k * self.mass,
+            moment: self.moment.map(|v| k * v),
+            inertia: self.inertia.map(|row| row.map(|v| k * v)),
+        }
+    }
     fn plus(&self, other: &Body) -> Body {
         Body {
             mass: self.mass + other.mass,
@@ -556,7 +564,8 @@ pub struct RotaryPlatform {
     pub geo: Geometry,
     platform: Body,
     payload: Body,
-    attached: bool,
+    /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
+    payload_share: f64,
     /// The rods' shares the dynamics counts with the platform: a third of each rod's mass at its platform joint for the
     /// inertia (the m/3 H^T H of its upper end and middle), a half for the weight (m/6 and m/3).
     rods_inertia: Body,
@@ -698,7 +707,7 @@ impl RotaryPlatform {
             geo,
             platform,
             payload,
-            attached: true,
+            payload_share: 1.0,
             rods_inertia,
             rods_weight,
             crank_mass: cfg.non_negative("crank.mass_kg")?,
@@ -751,7 +760,7 @@ impl RotaryPlatform {
 
     /// The platform with the payload as it is attached.
     fn body(&self) -> Body {
-        if self.attached { self.platform.plus(&self.payload) } else { self.platform }
+        self.platform.plus(&self.payload.scaled(self.payload_share))
     }
 
     /// The Euler buckling load of a rod over its safety factor, N.
@@ -982,7 +991,10 @@ impl Mechanism for RotaryPlatform {
         self.g * (body.mass * tool[2] + mul(&r, body.moment)[2] + rods + cranks)
     }
     fn set_payload_attached(&mut self, attached: bool) {
-        self.attached = attached;
+        self.payload_share = if attached { 1.0 } else { 0.0 };
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
     }
 
     fn forward(&self, q: &[f64], tool: &mut [f64]) {
@@ -1157,7 +1169,7 @@ impl Mechanism for RotaryPlatform {
             add(p, mul(&r, [0.0, 0.0, 0.015])),
             [0.2, 0.22, 0.26],
         ));
-        if self.attached && self.payload.mass > 0.0 {
+        if self.payload_share > 0.0 && self.payload.mass > 0.0 {
             let at = scale(self.payload.moment, 1.0 / self.payload.mass);
             out.parts.push(Part::new(
                 "payload",

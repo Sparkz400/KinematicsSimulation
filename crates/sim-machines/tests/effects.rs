@@ -895,3 +895,63 @@ fn the_modes_are_damped_as_the_linearised_machine_at_the_nut() {
         }
     }
 }
+
+/// Every machine whose payload is a mass carries the share of it a gripper has taken over (`Machine::set_payload_share`,
+/// effects.gripper_time). Its rigid feedforward torque M(q) a + g(q) is affine in the payload's mass, so with half the
+/// payload taken over it is the mean of the torques without and with it, to 1e-9 of their difference. The overhead
+/// crane, whose sling is no fixed mass, takes the payload as a step when the gripper is done: half way it has none. On
+/// every registered machine and every machine file, at its start pose (or its axes' middles) and 0.3 of every axis's
+/// acceleration limit; the machines whose payload does not change the torque there are counted apart.
+#[test]
+fn every_machine_with_a_payload_mass_carries_the_share_taken_over() {
+    const STEP: [&str; 1] = ["overhead-crane"];
+    let files = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines");
+    let mut entries: Vec<&MachineEntry> = MACHINES.to_vec();
+    let mut paths: Vec<_> = std::fs::read_dir(files).unwrap().map(|f| f.unwrap().path()).collect();
+    paths.sort();
+    entries.extend(
+        paths
+            .iter()
+            .filter(|p| p.extension().is_some_and(|e| e == "toml"))
+            .map(|p| sim_machines::load_file(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))),
+    );
+    let (mut carried, mut untouched) = (Vec::new(), Vec::new());
+    for entry in entries {
+        let cfg = entry.config();
+        let mut machine = (entry.build)(&cfg).unwrap();
+        let axes = machine.axes().to_vec();
+        let pose = cfg
+            .f64s("start.pose")
+            .ok()
+            .filter(|p| p.len() == axes.len())
+            .unwrap_or_else(|| axes.iter().map(|a| 0.5 * (a.min + a.max)).collect());
+        let acc: Vec<f64> = axes.iter().map(|a| 0.3 * a.max_acc).collect();
+        let mut torque = |attached: bool, share: f64| {
+            machine.set_payload_attached(attached);
+            machine.set_payload_share(share);
+            let mut out = vec![0.0; machine.motors().len()];
+            machine.feedforward_torque(&pose, &acc, &mut out);
+            out
+        };
+        let (empty, full, half) = (torque(false, 0.0), torque(true, 1.0), torque(false, 0.5));
+        let spread = empty.iter().zip(&full).map(|(e, f)| (f - e).abs()).fold(0.0, f64::max);
+        if !(spread > 1e-9) {
+            untouched.push(entry.id);
+            continue;
+        }
+        for k in 0..empty.len() {
+            let expected = if STEP.contains(&entry.id) { empty[k] } else { 0.5 * (empty[k] + full[k]) };
+            assert!(
+                (half[k] - expected).abs() <= 1e-9 * spread,
+                "{}: motor {k} {} N m half way, {expected} expected ({} without, {} with)",
+                entry.id,
+                half[k],
+                empty[k],
+                full[k]
+            );
+        }
+        carried.push(entry.id);
+    }
+    println!("carry the share: {carried:?}\nno payload torque at the pose: {untouched:?}");
+    assert!(carried.len() > 30, "{carried:?}");
+}

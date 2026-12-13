@@ -141,13 +141,13 @@ struct Extra {
 }
 
 impl Extra {
-    fn mass(&self, attached: bool) -> f64 {
-        self.load + if attached { self.payload } else { 0.0 }
+    fn mass(&self, share: f64) -> f64 {
+        self.load + share * self.payload
     }
 
     /// The weight along the joint (negative: down).
-    fn weight(&self, attached: bool) -> f64 {
-        -self.g * self.mass(attached)
+    fn weight(&self, share: f64) -> f64 {
+        -self.g * self.mass(share)
     }
 
     fn ratio(&self) -> f64 {
@@ -176,17 +176,16 @@ impl Extra {
     /// The acceleration, and the force (torque) into the gearbox after the rotor's own acceleration and out of it. Rigid,
     /// as the arms' `rigid_solve`: (m + eta i^2 J_rotor) q'' = eta drive + weight + stops and friction. Elastic: the
     /// gearbox's spring between the rotor and the carriage, m q'' = F_gear + weight + stops and friction.
-    fn solve(&self, x: &[f64], torque: f64, engaged: bool, attached: bool) -> (f64, f64, f64) {
+    fn solve(&self, x: &[f64], torque: f64, engaged: bool, share: f64) -> (f64, f64, f64) {
         let (j, i) = (&self.joint, self.ratio());
         if self.elastic {
             let gear = self.gear(x);
-            let acc =
-                (gear.output + j.output_torque(x[0], x[1]) + self.weight(attached) + self.push) / self.mass(attached);
+            let acc = (gear.output + j.output_torque(x[0], x[1]) + self.weight(share) + self.push) / self.mass(share);
             return (acc, gear.rotor * i, gear.output);
         }
         let drive = j.rigid_drive(torque, x[0] * i, x[1] * i, x[2], engaged).0;
-        let rest = self.weight(attached) + j.output_torque(x[0], x[1]) + self.push;
-        let (m, r) = (self.mass(attached), j.reflected_inertia());
+        let rest = self.weight(share) + j.output_torque(x[0], x[1]) + self.push;
+        let (m, r) = (self.mass(share), j.reflected_inertia());
         // The loss factor of the torque going in, at its fixed point (`mech::settled_loss`).
         let solve = |loss: f64| (loss * drive + rest) / (m + loss * r);
         let [loss] =
@@ -197,19 +196,19 @@ impl Extra {
     }
 
     /// Kinetic, potential and elastic (stops) energy.
-    fn energy(&self, x: &[f64], attached: bool) -> [f64; 3] {
+    fn energy(&self, x: &[f64], share: f64) -> [f64; 3] {
         if self.elastic {
-            let kinetic = 0.5 * self.mass(attached) * x[1] * x[1] + 0.5 * self.joint.rotor_inertia * x[4] * x[4];
+            let kinetic = 0.5 * self.mass(share) * x[1] * x[1] + 0.5 * self.joint.rotor_inertia * x[4] * x[4];
             let spring = self.joint.stop_energy(x[0]) + self.joint.gearbox.energy_with(x[3], x[0], self.arm(x));
-            return [kinetic, -self.weight(attached) * x[0], spring];
+            return [kinetic, -self.weight(share) * x[0], spring];
         }
-        let kinetic = 0.5 * (self.mass(attached) + self.joint.reflected_inertia()) * x[1] * x[1];
-        [kinetic, -self.weight(attached) * x[0], self.joint.stop_energy(x[0])]
+        let kinetic = 0.5 * (self.mass(share) + self.joint.reflected_inertia()) * x[1] * x[1];
+        [kinetic, -self.weight(share) * x[0], self.joint.stop_energy(x[0])]
     }
 
     /// Powers lost in its friction, its motor's friction with the brake, its gearbox (coupling and screw), its stops
     /// and what the ripple gives off; and the gearbox's loss as a torque at the rotor.
-    fn losses(&self, x: &[f64], torque: f64, engaged: bool, attached: bool) -> ([f64; 5], f64) {
+    fn losses(&self, x: &[f64], torque: f64, engaged: bool, share: f64) -> ([f64; 5], f64) {
         let i = self.ratio();
         let (rotor, speed) = self.rotor(x);
         let [friction, stop, shaft, drag] = self.joint.losses(x[0], x[1], speed, x[2], engaged);
@@ -219,27 +218,27 @@ impl Extra {
             let loss = self.joint.gearbox.loss_power_with(rotor, speed, x[0], x[1], self.arm(x));
             return ([friction, shaft, loss + drag, stop, other], g.rotor - g.output / i);
         }
-        let (_, into, out) = self.solve(x, torque, engaged, attached);
+        let (_, into, out) = self.solve(x, torque, engaged, share);
         ([friction, shaft, (into - out) * x[1] + drag, stop, other], (into - out) / i)
     }
 
     /// The motor torque's parts (`TORQUE_PARTS`), as the arms'.
-    fn torque_parts(&self, x: &[f64], torque: f64, engaged: bool, attached: bool) -> [f64; 4] {
+    fn torque_parts(&self, x: &[f64], torque: f64, engaged: bool, share: f64) -> [f64; 4] {
         let (j, i) = (&self.joint, self.ratio());
-        let (acc, ..) = self.solve(x, torque, engaged, attached);
-        let (_, gear_at_rotor) = self.losses(x, torque, engaged, attached);
+        let (acc, ..) = self.solve(x, torque, engaged, share);
+        let (_, gear_at_rotor) = self.losses(x, torque, engaged, share);
         let speed = self.rotor(x).1;
         let held = j.brake.torque(engaged, speed, x[2]).0;
         // Elastic, the rotor accelerates on its own: m q'' / i + J_rotor w'.
         let inertia = if self.elastic {
             let rotor_acc = j.rotor_under(torque, x[3], x[4], self.gear(x), x[2], engaged).0;
-            self.mass(attached) * acc / i + j.rotor_inertia * rotor_acc
+            self.mass(share) * acc / i + j.rotor_inertia * rotor_acc
         } else {
-            (self.mass(attached) + j.reflected_inertia()) * acc / i
+            (self.mass(share) + j.reflected_inertia()) * acc / i
         };
         let parts = [
             inertia,
-            -self.weight(attached) / i,
+            -self.weight(share) / i,
             j.shaft.torque(speed) + held + gear_at_rotor + j.friction.torque(x[1]) / i,
         ];
         [parts[0], parts[1], parts[2], torque - parts.iter().sum::<f64>()]
@@ -247,9 +246,8 @@ impl Extra {
 
     /// Rigid, loss-free: (m q'' - weight) / i + J_rotor i q'' (also for the elastic joint, as the arms': the spring's
     /// twist is not known to the feed-forward).
-    fn feedforward(&self, acc: f64, attached: bool) -> f64 {
-        (self.mass(attached) * acc - self.weight(attached)) / self.ratio()
-            + self.joint.rotor_inertia * self.ratio() * acc
+    fn feedforward(&self, acc: f64, share: f64) -> f64 {
+        (self.mass(share) * acc - self.weight(share)) / self.ratio() + self.joint.rotor_inertia * self.ratio() * acc
     }
 }
 
@@ -277,7 +275,8 @@ pub struct ParallelScara {
     m_forearms: f64,
     forearm_share: f64,
     m_payload: f64,
-    payload_attached: bool,
+    /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
+    payload_share: f64,
     brake_engaged: bool,
     /// An obstacle's push on the tool in the plane (`Machine::set_tool_force`), held until changed; the extra axes'
     /// parts are theirs.
@@ -325,7 +324,7 @@ impl ParallelScara {
                 Part::new("quill", Shape::Box { size: [0.025, 0.025, -flange] }, [p[0], p[1], 0.5 * flange], [0.7; 3]),
                 Part::new("tool", Shape::Box { size: [0.06, 0.06, 0.02] }, [p[0], p[1], flange - 0.01], [0.3; 3]),
             ];
-            if self.payload_attached && self.m_payload > 0.0 {
+            if self.payload_share > 0.0 && self.m_payload > 0.0 {
                 parts.push(Part::new(
                     "payload",
                     Shape::Box { size: [0.12, 0.12, 0.1] },
@@ -514,7 +513,7 @@ impl ParallelScara {
             m_forearms: m_fb,
             forearm_share: share,
             m_payload,
-            payload_attached: true,
+            payload_share: 1.0,
             brake_engaged: false,
             push: [0.0; 2],
             joints: [joint.clone(), joint],
@@ -544,7 +543,7 @@ impl ParallelScara {
         }
         let twist = |x: &Extra| {
             let gear = x.joint.gearbox.softest(x.joint.range);
-            gear.static_twist(-x.weight(true)).abs().max(gear.half_backlash)
+            gear.static_twist(-x.weight(1.0)).abs().max(gear.half_backlash)
         };
         let mut most = self.extras.iter().map(twist).fold(0f64, f64::max);
         for column in 0..=40 {
@@ -600,7 +599,7 @@ impl ParallelScara {
         let mut modes = self.plane_modes(tool, small);
         if self.elastic {
             modes.extend(self.extras.iter().enumerate().map(|(e, x)| {
-                let (k, m) = (spring(&x.joint.gearbox.at(tool[2 + e]), small), x.mass(self.payload_attached));
+                let (k, m) = (spring(&x.joint.gearbox.at(tool[2 + e]), small), x.mass(self.payload_share));
                 sim_core::Mode {
                     hz: (k / m).sqrt() / std::f64::consts::TAU,
                     damping: x.joint.gearbox.at(tool[2 + e]).damping_at((k / m).sqrt()) / (2.0 * (k * m).sqrt()),
@@ -622,7 +621,7 @@ impl ParallelScara {
 
     /// The point mass at the plate.
     pub fn m_nt(&self) -> f64 {
-        self.m_platform + if self.payload_attached { self.m_payload } else { 0.0 }
+        self.m_platform + self.payload_share * self.m_payload
     }
 
     /// The arm's inertia about its joint, elbow share of the forearms included, rotor not.
@@ -749,7 +748,7 @@ impl ParallelScara {
         }
         let mut parts = [kinetic, potential, elastic];
         for (e, x) in self.extras.iter().enumerate() {
-            let own = x.energy(self.extra_state(s, e), self.payload_attached);
+            let own = x.energy(self.extra_state(s, e), self.payload_share);
             (0..3).for_each(|i| parts[i] += own[i]);
         }
         parts
@@ -784,7 +783,7 @@ impl ParallelScara {
         // The extra axes' own losses are their signals; their stops and ripple join the arms'.
         for (e, x) in self.extras.iter().enumerate() {
             let ([.., stop, ripple], _) =
-                x.losses(self.extra_state(s, e), torque[2 + e], self.brake_engaged, self.payload_attached);
+                x.losses(self.extra_state(s, e), torque[2 + e], self.brake_engaged, self.payload_share);
             stops += stop;
             other += ripple;
         }
@@ -833,7 +832,7 @@ impl ParallelScara {
         out.extend(losses.powers);
         out.extend(self.energy_parts(s));
         for (e, x) in self.extras.iter().enumerate() {
-            let (state, at) = (self.extra_state(s, e), (torque[2 + e], self.brake_engaged, self.payload_attached));
+            let (state, at) = (self.extra_state(s, e), (torque[2 + e], self.brake_engaged, self.payload_share));
             out.extend(x.torque_parts(state, at.0, at.1, at.2));
             out.extend(&x.losses(state, at.0, at.1, at.2).0[..3]);
         }
@@ -846,7 +845,7 @@ impl ParallelScara {
     fn extra_losses(&self, s: &[f64], torque: &[f64], out: &mut Vec<f64>) {
         for (e, x) in self.extras.iter().enumerate() {
             let state = self.extra_state(s, e);
-            out.extend(&x.losses(state, torque[2 + e], self.brake_engaged, self.payload_attached).0[..3]);
+            out.extend(&x.losses(state, torque[2 + e], self.brake_engaged, self.payload_share).0[..3]);
         }
     }
 
@@ -917,11 +916,11 @@ impl Machine for ParallelScara {
             let (q, v, spin) = (state[0], state[1], x.rotor(state).1);
             let rotor = x.joint.rotor_inertia;
             if x.screw.is_some() {
-                let moved = x.mass(self.payload_attached);
+                let moved = x.mass(self.payload_share);
                 plate -= moved;
                 add_point(&mut f, moved, [p[0], p[1], q], [pv[0], pv[1], v]);
             } else {
-                add_spin(&mut f, [0.0, 0.0, 1.0], x.mass(self.payload_attached), v);
+                add_spin(&mut f, [0.0, 0.0, 1.0], x.mass(self.payload_share), v);
             }
             add_spin(&mut f, [0.0, 0.0, 1.0], rotor, spin);
         }
@@ -995,7 +994,7 @@ impl Machine for ParallelScara {
         for (e, x) in self.extras.iter().enumerate() {
             // The stroke holds the carriage's weight; the turn holds nothing.
             let (q, i) = (tool[2 + e], x.ratio());
-            let out = -x.weight(self.payload_attached) - x.joint.output_torque(q, 0.0);
+            let out = -x.weight(self.payload_share) - x.joint.output_torque(q, 0.0);
             // Elastic, the spring holds it: the rotor is ahead by the static twist (`Gearbox::static_twist`).
             let rotor = i * (q + if self.elastic { x.joint.gearbox.static_twist_at(q, out) } else { 0.0 });
             let held = if self.elastic { x.joint.gearbox.held_at(q, out) } else { out };
@@ -1051,7 +1050,7 @@ impl Machine for ParallelScara {
         for (e, x) in self.extras.iter().enumerate() {
             let (state, at) = (self.extra_state(s, e), self.planar_len() + self.extra_len() * e);
             out[at] = state[1];
-            out[at + 1] = x.solve(state, torque[2 + e], self.brake_engaged, self.payload_attached).0;
+            out[at + 1] = x.solve(state, torque[2 + e], self.brake_engaged, self.payload_share).0;
             out[at + 2] = x.joint.brake.torque(self.brake_engaged, x.rotor(state).1, state[2]).1;
             if self.elastic {
                 let (j, engaged) = (&x.joint, self.brake_engaged);
@@ -1139,7 +1138,7 @@ impl Machine for ParallelScara {
             out[k] = at_arm[k] / joint.ratio() + joint.rotor_inertia * joint.ratio() * arm_acc[k];
         }
         for (e, x) in self.extras.iter().enumerate() {
-            out[2 + e] = x.feedforward(acc[2 + e], self.payload_attached);
+            out[2 + e] = x.feedforward(acc[2 + e], self.payload_share);
         }
     }
 
@@ -1162,7 +1161,7 @@ impl Machine for ParallelScara {
         }
         // The stroke and the turn are linear: nothing for the speed.
         for (e, x) in self.extras.iter().enumerate() {
-            out[2 + e] = x.feedforward(acc[2 + e], self.payload_attached);
+            out[2 + e] = x.feedforward(acc[2 + e], self.payload_share);
         }
     }
 
@@ -1186,7 +1185,10 @@ impl Machine for ParallelScara {
     }
 
     fn set_payload_attached(&mut self, attached: bool) {
-        self.payload_attached = attached;
+        self.payload_share = if attached { 1.0 } else { 0.0 };
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
     }
     fn set_brake_engaged(&mut self, engaged: bool) {
         self.brake_engaged = engaged;
@@ -1354,7 +1356,7 @@ impl Machine for ParallelScara {
         out.push(condition_number(&j));
         for (e, x) in self.extras.iter().enumerate() {
             let state = self.extra_state(s, e);
-            let (.., force) = x.solve(state, torque[2 + e], self.brake_engaged, self.payload_attached);
+            let (.., force) = x.solve(state, torque[2 + e], self.brake_engaged, self.payload_share);
             out.push(force);
             if let Some(screw) = &x.screw {
                 screw.signals(state[1], force, out);

@@ -251,7 +251,8 @@ pub struct Winder {
     pub spans: [f64; 2],
     pub dancer_mass: f64,
     pub payload: f64,
-    pub attached: bool,
+    /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
+    pub payload_share: f64,
     pub roller_radius: f64,
     pub roller_inertia: f64,
     pub air_spring: f64,
@@ -343,7 +344,7 @@ impl Winder {
             spans: [cfg.positive("span.unwind_m")?, cfg.positive("span.rewind_m")?],
             dancer_mass: cfg.positive("mass.dancer_kg")?,
             payload: if on("payload")? { cfg.non_negative("mass.payload_kg")? } else { 0.0 },
-            attached: true,
+            payload_share: 1.0,
             roller_radius: cfg.positive("dancer.roller_radius_m")?,
             roller_inertia: cfg.positive("dancer.roller_inertia_kgm2")?,
             air_spring: cfg.non_negative("dancer.air_spring_n_m")?,
@@ -414,7 +415,7 @@ impl Winder {
 
     /// The dancer with what it carries.
     pub fn dancer_total_mass(&self) -> f64 {
-        self.dancer_mass + if self.attached { self.payload } else { 0.0 }
+        self.dancer_mass + self.payload_share * self.payload
     }
 
     /// Radii at the line position `l`: the unwind with the capacity less `l` on its core, the rewind with `l`.
@@ -738,7 +739,7 @@ impl Winder {
         let (width, rd) = (self.width, self.roller_radius);
         let depth = 0.5 * (self.spans[0] + self.spans[1]) + y;
         let mut parts = Vec::with_capacity(4);
-        if self.attached && self.payload > 0.0 {
+        if self.payload_share > 0.0 && self.payload > 0.0 {
             parts.push(Part::new(
                 "payload",
                 Shape::Box { size: [0.08, 0.05, 0.05] },
@@ -967,7 +968,10 @@ impl Machine for Winder {
     }
 
     fn set_payload_attached(&mut self, attached: bool) {
-        self.attached = attached;
+        self.payload_share = if attached { 1.0 } else { 0.0 };
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
     }
     fn set_brake_engaged(&mut self, engaged: bool) {
         self.drives_off = engaged;

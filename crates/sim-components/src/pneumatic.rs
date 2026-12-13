@@ -276,7 +276,7 @@ pub struct Cylinder {
     pub stroke: f64,
     pub mass: f64,
     pub payload: f64,
-    payload_on: bool,
+    payload_share: f64,
     /// Gravity's component against +x per kg, m/s^2 (g sin incline, 0 with effects.gravity off).
     pub gravity: f64,
     incline: f64,
@@ -407,7 +407,7 @@ impl Cylinder {
             stroke,
             mass: pos("moved_mass_kg")?,
             payload,
-            payload_on: true,
+            payload_share: 1.0,
             gravity,
             incline,
             dead: [pos("dead_volume_cap_m3")?, pos("dead_volume_rod_m3")?],
@@ -460,7 +460,7 @@ impl Cylinder {
     }
 
     fn moved(&self) -> f64 {
-        self.mass + if self.payload_on { self.payload } else { 0.0 }
+        self.mass + self.payload_share * self.payload
     }
 
     /// The stiffest rates of the model at its worst (smallest chamber, highest pressure), 1/s: the flow into the
@@ -658,7 +658,7 @@ impl Cylinder {
             return;
         }
         let to_end = if extending { self.stroke - x } else { x };
-        let moved = self.mass + if self.payload_on { self.payload } else { 0.0 };
+        let moved = self.mass + self.payload_share * self.payload;
         if t.cushioned == 0.0 && self.cushion > 0.0 && to_end <= self.cushion {
             t.cushioned = 1.0;
             // The kinetic energy alone, the vendor's rule for the cylinder's own cushioning (Festo DSBC data sheet: v = sqrt(2 E /
@@ -915,7 +915,11 @@ impl Machine for Pneumatic {
     }
     fn set_payload_attached(&mut self, attached: bool) {
         self.inner.set_payload_attached(attached);
-        self.cylinders.iter_mut().for_each(|c| c.payload_on = attached);
+        self.cylinders.iter_mut().for_each(|c| c.payload_share = if attached { 1.0 } else { 0.0 });
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.inner.set_payload_share(share);
+        self.cylinders.iter_mut().for_each(|c| c.payload_share = share);
     }
     fn set_dwelling(&mut self, dwelling: bool) {
         self.inner.set_dwelling(dwelling)

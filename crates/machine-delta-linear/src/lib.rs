@@ -259,7 +259,8 @@ pub struct LinearDelta {
     m_c: f64,
     m_plate: f64,
     m_payload: f64,
-    payload_attached: bool,
+    /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
+    payload_share: f64,
     brake_engaged: bool,
     /// An obstacle's push on the tool (`Machine::set_tool_force`), held until changed.
     push: V3,
@@ -394,7 +395,7 @@ impl LinearDelta {
             m_c: cfg.positive("mass.carriage_kg")? + share * m_rod,
             m_plate: cfg.positive("mass.plate_kg")? + 3.0 * (1.0 - share) * m_rod,
             m_payload: if cfg.bool("effects.payload")? { cfg.non_negative("mass.payload_kg")? } else { 0.0 },
-            payload_attached: true,
+            payload_share: 1.0,
             brake_engaged: false,
             push: [0.0; 3],
             r,
@@ -479,7 +480,7 @@ impl LinearDelta {
         let mut most = 0f64;
         let (bottom, top) = (self.axes[2].min, self.top);
         for attached in [true, false] {
-            self.payload_attached = attached;
+            self.payload_share = if attached { 1.0 } else { 0.0 };
             for ring in 0..=4 {
                 let rho = self.radius * ring as f64 / 4.0;
                 for turn in 0..12 {
@@ -499,7 +500,7 @@ impl LinearDelta {
                 }
             }
         }
-        self.payload_attached = true;
+        self.payload_share = 1.0;
         (1.1 * most).max(1e-4)
     }
 
@@ -509,7 +510,7 @@ impl LinearDelta {
 
     /// The point mass at the plate.
     pub fn m_nt(&self) -> f64 {
-        self.m_plate + if self.payload_attached { self.m_payload } else { 0.0 }
+        self.m_plate + self.payload_share * self.m_payload
     }
 
     /// A carriage with its share of the rods.
@@ -1026,7 +1027,7 @@ impl LinearDelta {
     fn on_plate(&self, p: V3) -> Vec<Part> {
         let size = 2.4 * self.plate_radius.max(0.03);
         let mut parts = vec![Part::new("plate", Shape::Box { size: [size, size, 0.03] }, p, [0.55, 0.55, 0.6])];
-        if self.payload_attached && self.m_payload > 0.0 {
+        if self.payload_share > 0.0 && self.m_payload > 0.0 {
             parts.push(Part::new(
                 "payload",
                 Shape::Box { size: [0.1, 0.1, 0.08] },
@@ -1280,7 +1281,10 @@ impl Machine for LinearDelta {
     }
 
     fn set_payload_attached(&mut self, attached: bool) {
-        self.payload_attached = attached;
+        self.payload_share = if attached { 1.0 } else { 0.0 };
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
     }
     /// The gearboxes' hysteresis states move on to where the step ended (`Gearbox::commit`).
     fn after_step(&mut self, s: &mut [f64], _dt: f64) {
