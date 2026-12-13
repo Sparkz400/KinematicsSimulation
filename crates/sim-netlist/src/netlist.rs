@@ -873,6 +873,9 @@ pub struct GantryNode {
     /// Per section, its length per rad of yaw.
     pub sections: Vec<f64>,
     pub tolerance: Option<f64>,
+    /// Where `tolerance` comes from: the config value it names, or its own place in `[machine]` for a number written
+    /// there.
+    pub tolerance_key: String,
 }
 
 /// The tool centre point (`machine.tcp`).
@@ -1830,6 +1833,7 @@ fn gantry_node(
     let section_ids: Vec<&str> = sections.iter().map(|s| s.id.as_str()).collect();
     let lengths = per("sections", &section_ids, refs)?.into_iter().map(|l| l.unwrap_or(0.0)).collect();
     let tolerance = node.get("tolerance_m").map(|v| number(cfg, v, &node.at("tolerance_m"), refs)).transpose()?;
+    let tolerance_key = node.get("tolerance_m").and_then(Value::as_str).map_or(node.at("tolerance_m"), str::to_string);
     if tolerance.is_some_and(|t| t <= 0.0) {
         return Err(ConfigError::Invalid(node.at("tolerance_m")));
     }
@@ -1845,6 +1849,7 @@ fn gantry_node(
         drives,
         sections: lengths,
         tolerance,
+        tolerance_key,
     }))
 }
 

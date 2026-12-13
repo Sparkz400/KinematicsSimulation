@@ -606,7 +606,8 @@ async def check_sizing(
     """Pass or fail of the configured cycle (or a `path`, text of a path file) against every rating: per check and
     motor the value, the limit, the margin, a one-line meaning, the unit, where the limit comes from (source) and notes;
     tightest first. not_judged lists the checks asked for that were not judged, and why. `bands` adds each check's
-    range with each estimate alone at its bounds and whether that worst case passes (slower)."""
+    range with each estimate alone at its bounds and whether that worst case passes (slower). passed: no check failed,
+    none was left unjudged, and with `bands` none failed in its worst case either."""
     cfg = _config(session)
     r = await _call(ctx, "verdicts", ks.verdicts, cfg, bands=bands, path=path)
     rows = []
@@ -624,15 +625,20 @@ async def check_sizing(
         {"check": c, "motor": m, "reason": why}
         for c, m, why in zip(unjudged["check"], unjudged["motor"], unjudged["reason"])
     ]
+    worst_case_failed = [x["check"] for x in rows if x.get("worst_ok") is False]
     out = {
-        "passed": not failed,
+        "passed": not failed and not not_judged and not (bands and worst_case_failed),
         "failed": failed,
         "not_judged": not_judged,
-        "on_estimates": sorted({x["check"] for x in nominal if x["source"] in ("estimate", "placeholder")}),
+        # As `sim-cli verdicts` names them: a value no tag names is no better than an estimate.
+        "on_estimates": sorted(
+            {x["check"] for x in nominal if x["source"] in ("not-stated", "estimate", "placeholder")}
+        ),
         **_capped(rows, top),
         "notes": "margin_share: share of the limit left (negative: exceeded by). value and limit are in unit. source: "
-        "where the limit comes from; a pass on an estimate or a placeholder (on_estimates) is no pass on catalogue data. "
-        "A check in not_judged is no pass. A life above 1e6 h (note life-above-1e6-h) only says the part does not wear "
+        "where the limit comes from; a pass on an estimate, a placeholder or a value no tag names (on_estimates) is no "
+        "pass on catalogue data. passed is false while a check fails, is not judged (not_judged) or, with bands, fails in "
+        "its worst case (worst_case_failed). A life above 1e6 h (note life-above-1e6-h) only says the part does not wear "
         "out on this cycle. "
         + (
             "worst_ok judges each estimate alone at its bounds, one at a time (not the worst corner of all at once). "
@@ -642,7 +648,7 @@ async def check_sizing(
         + ESTIMATES,
     }
     if bands:
-        out["worst_case_failed"] = [x["check"] for x in rows if x.get("worst_ok") is False]
+        out["worst_case_failed"] = worst_case_failed
     return out
 
 

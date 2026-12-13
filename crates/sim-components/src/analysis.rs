@@ -266,7 +266,7 @@ pub struct CycleLoad {
 /// With an electronic cam (`Machine::cam`): per slave axis what its cam asks at the master's steady speed against the
 /// axis limits, as rating checks "cam-speed", "cam-acceleration" and "cam-jerk" (signal: the axis's id); the motor is
 /// the axis's, where there are as many motors as axes. A cam that asks more than its slave may do fails them.
-fn cam_checks(machine: &dyn sim_core::Machine) -> Vec<(RatingCheck, f64)> {
+pub(crate) fn cam_checks(machine: &dyn sim_core::Machine) -> Vec<(RatingCheck, f64)> {
     let (axes, motors) = (machine.axes(), machine.motors().len());
     let checks = ["cam-speed", "cam-acceleration", "cam-jerk"];
     crate::control::cam_peaks(machine)
@@ -275,6 +275,12 @@ fn cam_checks(machine: &dyn sim_core::Machine) -> Vec<(RatingCheck, f64)> {
         .enumerate()
         .flat_map(|(i, (peak, axis))| {
             let limits = [axis.max_vel, axis.max_acc, axis.max_jerk];
+            let unit = if axis.unit == "rad" { "rad" } else { "m" };
+            let keys = [
+                format!("axis.{}.max_velocity_{unit}_s", axis.id),
+                format!("axis.{}.max_acceleration_{unit}_s2", axis.id),
+                format!("axis.{}.max_jerk_{unit}_s3", axis.id),
+            ];
             (0..3).map(move |k| {
                 let motor = (axes.len() == motors).then_some(i);
                 (
@@ -285,6 +291,7 @@ fn cam_checks(machine: &dyn sim_core::Machine) -> Vec<(RatingCheck, f64)> {
                         limit: limits[k],
                         life: false,
                         pair: None,
+                        limit_keys: vec![keys[k].clone()],
                     },
                     peak[k],
                 )

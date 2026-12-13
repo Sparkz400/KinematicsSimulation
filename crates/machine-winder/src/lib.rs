@@ -279,6 +279,8 @@ pub struct Winder {
     /// Limits of the own verdicts: web's highest and lowest tension, dancer travel, inertia ratio, the motor's peak
     /// torque, its rated torque and its highest speed.
     limits: [f64; 7],
+    /// The config value each of `limits` is.
+    limit_keys: [&'static str; 7],
     axes: [AxisInfo; 1],
     motors: [MotorInfo; 2],
 }
@@ -324,6 +326,11 @@ impl Winder {
         }
         let get = |what: &str, rate: &str| cfg.positive(&format!("axis.web.max_{what}_m_{rate}"));
         let rating = |key: &str| cfg.f64(key).unwrap_or(f64::INFINITY);
+        let speed_key = if cfg.get("drive.max_speed_rad_s").is_ok() {
+            "drive.max_speed_rad_s"
+        } else {
+            "drive.no_load_speed_rad_s"
+        };
         Ok(Self {
             roll,
             ratio: cfg.positive("gearbox.ratio")?,
@@ -393,11 +400,16 @@ impl Winder {
                 rating("ratings.max_inertia_ratio"),
                 cfg.positive("drive.peak_torque_nm")?,
                 cfg.positive("drive.rated_torque_nm")?,
-                if cfg.get("drive.max_speed_rad_s").is_ok() {
-                    cfg.positive("drive.max_speed_rad_s")?
-                } else {
-                    cfg.positive("drive.no_load_speed_rad_s")?
-                },
+                cfg.positive(speed_key)?,
+            ],
+            limit_keys: [
+                "ratings.web_max_tension_n",
+                "ratings.web_min_tension_n",
+                "ratings.dancer_max_travel_m",
+                "ratings.max_inertia_ratio",
+                "drive.peak_torque_nm",
+                "drive.rated_torque_nm",
+                speed_key,
             ],
             axes: [AxisInfo {
                 id: "web",
@@ -707,27 +719,37 @@ impl Winder {
     /// ratio at the full roll, its torque at the full roll and at the core against its peak torque, its speed at the core
     /// against its highest speed, and the tension's torque at the full roll against its rated torque.
     fn all_checks(&self) -> Vec<RatingCheck> {
-        let check = |check: &'static str, signal: String, motor: Option<usize>, limit: f64| RatingCheck {
+        let check = |check: &'static str, signal: String, motor: Option<usize>, limit: f64, key: &str| RatingCheck {
             check,
             signal,
             motor,
             limit,
             life: false,
             pair: None,
+            limit_keys: RatingCheck::keys(&[key]),
         };
         let [tension, minimum, travel, ratio, peak, rated, speed] = self.limits;
+        let [tension_key, minimum_key, travel_key, ratio_key, peak_key, rated_key, speed_key] = self.limit_keys;
+        // The slack ratio is the least tension's rating over the lowest tension: a share of 1 of it.
+        let slack = if minimum.is_finite() { 1.0 } else { minimum };
         let mut out = vec![
-            check("web-tension", "web.tension_peak".into(), None, tension),
-            check("web-slack", "web.slack_ratio".into(), None, if minimum.is_finite() { 1.0 } else { minimum }),
-            check("dancer-travel", "dancer.position".into(), None, travel),
+            check("web-tension", "web.tension_peak".into(), None, tension, tension_key),
+            check("web-slack", "web.slack_ratio".into(), None, slack, minimum_key),
+            check("dancer-travel", "dancer.position".into(), None, travel, travel_key),
         ];
         for (k, roll) in ROLLS.iter().enumerate() {
             out.extend([
-                check("inertia-ratio", format!("{roll}.inertia_ratio_at_full"), Some(k), ratio),
-                check("torque-at-full-roll", format!("{roll}.torque_at_full"), Some(k), peak),
-                check("torque-at-core", format!("{roll}.torque_at_core"), Some(k), peak),
-                check("speed-at-core", format!("{roll}.speed_at_core"), Some(k), speed),
-                check("tension-torque-at-full-roll", format!("{roll}.tension_torque_at_full"), Some(k), rated),
+                check("inertia-ratio", format!("{roll}.inertia_ratio_at_full"), Some(k), ratio, ratio_key),
+                check("torque-at-full-roll", format!("{roll}.torque_at_full"), Some(k), peak, peak_key),
+                check("torque-at-core", format!("{roll}.torque_at_core"), Some(k), peak, peak_key),
+                check("speed-at-core", format!("{roll}.speed_at_core"), Some(k), speed, speed_key),
+                check(
+                    "tension-torque-at-full-roll",
+                    format!("{roll}.tension_torque_at_full"),
+                    Some(k),
+                    rated,
+                    rated_key,
+                ),
             ]);
         }
         out

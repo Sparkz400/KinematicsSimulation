@@ -84,11 +84,16 @@ pub struct Origins {
     /// A catalogue gearbox is named (for the machine or a motor): a gearbox rating it does not bring is kept from the
     /// file, and judges the new gearbox (`catalog::estimated_gearbox_data`).
     gearbox_named: bool,
+    /// The machine's own checks (`Machine::rating_checks`, and a cam's, `analysis::cam_checks`): check, motor and the
+    /// config values its limit comes from (`RatingCheck::limit_keys`).
+    own_checks: Vec<(&'static str, Option<usize>, Vec<String>)>,
 }
 
-/// The ratings `catalog::apply_gearbox` leaves as they are where the gearbox's row prints none (the last two always).
-const KEPT_GEARBOX_RATINGS: [&str; 4] = [
+/// The ratings `catalog::apply_gearbox` leaves as they are where the gearbox's row prints none (the last two always),
+/// as `catalog::estimated_gearbox_data` lists them.
+const KEPT_GEARBOX_RATINGS: [&str; 5] = [
     "ratings.gearbox_max_input_speed_rpm",
+    "ratings.gearbox_rated_input_speed_rpm",
     "ratings.shaft_max_radial_load_n",
     "ratings.pulley_bearing_load_rating_n",
     "ratings.gearbox_reference_speed_rpm",
@@ -101,7 +106,15 @@ impl Origins {
         let motor_gearbox = named.get("parts").ok().and_then(|p| p.as_table()).is_some_and(|parts| {
             parts.iter().any(|(id, own)| own.is_table() && gearbox(named, &format!("parts.{id}.gearbox")))
         });
+        let machine = (entry.build)(resolved)?;
+        let own_checks = machine
+            .rating_checks()
+            .into_iter()
+            .chain(crate::analysis::cam_checks(machine.as_ref()).into_iter().map(|(c, _)| c))
+            .map(|c| (c.check, c.motor, c.limit_keys))
+            .collect();
         Ok(Self {
+            own_checks,
             tags: crate::report::sources(text),
             file: Config::parse(text).ok(),
             from_parts: crate::catalog::resolve(entry, named)?,
@@ -157,30 +170,21 @@ impl Origins {
         self.resolved.get(path).is_ok().then(|| self.source(path))
     }
 
-    /// Where the limit of `v` comes from: the weakest of the values behind it (`LIMIT_KEYS`). A check not in that list
-    /// (a machine's own, `Machine::rating_checks`) by the `ratings` its limit equals; "not stated" where none does.
-    /// `motors` are the machine's motor ids.
+    /// Where the limit of `v` comes from: the weakest of the values behind it, the machine's own check's
+    /// (`RatingCheck::limit_keys`) or `LIMIT_KEYS`; "fixed" where the list is empty, "not stated" where the config has
+    /// none of them. `motors` are the machine's motor ids.
     pub fn verdict(&self, v: &Verdict, motors: &[&str]) -> Source {
         let motor = v.motor.and_then(|k| motors.get(k).copied());
-        if let Some((_, keys)) = LIMIT_KEYS.iter().find(|(check, _)| *check == v.check) {
-            if keys.is_empty() {
-                return Source::Fixed;
-            }
-            return keys.iter().filter_map(|k| self.source_for(k, motor)).max().unwrap_or(Source::NotStated);
+        let own = self.own_checks.iter().find(|(check, m, _)| *check == v.check && *m == v.motor);
+        let keys: Vec<&str> = match (own, LIMIT_KEYS.iter().find(|(check, _)| *check == v.check)) {
+            (Some((_, _, keys)), _) => keys.iter().map(String::as_str).collect(),
+            (None, Some((_, keys))) => keys.to_vec(),
+            (None, None) => return Source::NotStated,
+        };
+        if keys.is_empty() {
+            return Source::Fixed;
         }
-        // shortcut: a machine's check is matched to its rating by value (`RatingCheck` names no key); two ratings of
-        // the same value give the weaker source. Upgrade when `RatingCheck` carries its key.
-        let seen = motor.and_then(|id| crate::catalog::motor_config(&self.resolved, id).ok());
-        let cfg = seen.as_ref().unwrap_or(&self.resolved);
-        cfg.leaves()
-            .into_iter()
-            .filter(|(path, value)| {
-                path.starts_with("ratings.")
-                    && value.as_float().or(value.as_integer().map(|i| i as f64)) == Some(v.limit)
-            })
-            .filter_map(|(path, _)| self.source_for(&path, motor))
-            .max()
-            .unwrap_or(if v.limit == 0.0 { Source::Fixed } else { Source::NotStated })
+        keys.iter().filter_map(|k| self.source_for(k, motor)).max().unwrap_or(Source::NotStated)
     }
 }
 
@@ -592,8 +596,9 @@ impl Counts {
     }
 }
 
-/// The checks of a run whose limit rests on an estimate, a placeholder or a value no tag names, each once: what plain
-/// `verdicts` says a run of the bands (`--bands`) would test.
+/// The checks of a run whose limit rests on an estimate, a placeholder or a value no tag names (an untagged value is no
+/// better than an estimate), each once: what plain `verdicts` says a run of the bands (`--bands`) would test, as far as
+/// the config gives the values bounds.
 pub fn on_estimates<'a>(
     origins: &Origins,
     motors: &[&str],
@@ -601,7 +606,9 @@ pub fn on_estimates<'a>(
 ) -> Vec<&'static str> {
     let mut out = Vec::new();
     for v in verdicts {
-        if matches!(origins.verdict(v, motors), Source::Estimate | Source::Placeholder) && !out.contains(&v.check) {
+        if matches!(origins.verdict(v, motors), Source::NotStated | Source::Estimate | Source::Placeholder)
+            && !out.contains(&v.check)
+        {
             out.push(v.check);
         }
     }

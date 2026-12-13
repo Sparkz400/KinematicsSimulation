@@ -260,20 +260,21 @@ impl Mechanism for SliderCrank {
     }
     fn rating_checks(&self) -> Vec<RatingCheck> {
         [
-            ("rod-force", "rod.force"),
-            ("slider-guide-load", "slider.guide_load"),
-            ("crank-bearing-load", "crank.bearing_load"),
+            ("rod-force", "rod.force", "ratings.rod_max_force_n"),
+            ("slider-guide-load", "slider.guide_load", "ratings.slider_guide_max_load_n"),
+            ("crank-bearing-load", "crank.bearing_load", "ratings.crank_bearing_max_load_n"),
         ]
         .into_iter()
         .zip(self.limits)
         .filter(|(_, limit)| limit.is_finite())
-        .map(|((check, signal), limit)| RatingCheck {
+        .map(|((check, signal, key), limit)| RatingCheck {
             check,
             signal: signal.into(),
             motor: None,
             limit,
             life: false,
             pair: None,
+            limit_keys: RatingCheck::keys(&[key]),
         })
         .collect()
     }
