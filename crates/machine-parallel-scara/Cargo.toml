@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 sim-core.workspace = true
 sim-components.workspace = true
+sim-netlist.workspace = true
 
 [lints]
 workspace = true
