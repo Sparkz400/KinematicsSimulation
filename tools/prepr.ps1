@@ -19,12 +19,13 @@ Step "on top of origin/main" {
     if ($LASTEXITCODE -ne 0) { Write-Host "origin/main has commits this branch lacks: merge or rebase it first, then run again" }
 }
 Step "fmt"      { cargo fmt --all --check }
+# Seconds, so early; needs jsonschema as CI installs it (pip install jsonschema==4.26.0).
+Step "catalogue" { Push-Location catalog; try { python tools/catalog.py validate; if ($LASTEXITCODE -eq 0) { python -m unittest discover -s tools/tests } } finally { Pop-Location } }
 Step "clippy"   { cargo clippy --workspace --release --all-targets --locked --exclude sim-py -- -D warnings }
 Step "licences" { python tools/third_party_licenses.py; if ($LASTEXITCODE -eq 0) { git diff --exit-code THIRD-PARTY-LICENSES.md } }
 Step "deny"     { cargo deny check }
 Step "wasm"     { cargo check -p sim-wasm --profile wasm --locked --target wasm32-unknown-unknown }
 Step "tests"    { cargo nextest run --workspace --cargo-profile quick --exclude sim-py }
 Step "doctests" { cargo test --doc --workspace --release --exclude sim-py }
-Step "catalogue" { Push-Location catalog; try { python tools/catalog.py validate; if ($LASTEXITCODE -eq 0) { python -m unittest discover -s tools/tests } } finally { Pop-Location } }
 Write-Host "== all green: open the pull request" -ForegroundColor Green
 Write-Host "Not run here (CI does): the sim-py clippy and pytest, the FMU check, Linux. Change one of those: build it by hand."

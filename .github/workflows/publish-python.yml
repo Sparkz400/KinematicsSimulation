@@ -25,7 +25,8 @@ jobs:
           - os: ubuntu-latest
             manylinux: auto
             # What maturin-action's `auto` pulls on x86_64 (src/index.ts of the pinned v1.51.0), by digest of the tag
-            # `latest` on 2026-12-13: the build image cannot change under a release. Move it by hand on purpose.
+            # `latest` on 2026-12-13: the build image cannot change under a release. Move it by hand on purpose. The
+            # same digest is tagged 2026.12.11-1 on quay.io.
             container: quay.io/pypa/manylinux2014_x86_64@sha256:87d00d62fe5a878c2ac82a1b6dd025b930ff665db6204298eff11f5d13cd0c35
           # Not built anywhere else yet: a failure here leaves macOS out of the release instead of holding it up.
           - os: macos-latest
@@ -130,7 +131,8 @@ jobs:
     steps:
       # CI never runs on a tag, but the tagged commit was pushed to main, so its push run leaves a `ci-ok` check run on
       # this very SHA: no green gate on the commit, no upload to PyPI. Pushed together with the tag, that run may still
-      # be going: wait for it (CI ends within 15 minutes; up to an hour here for a queue).
+      # be going: wait for it (a push run, Windows and Linux, took 41 minutes on 13 December 2026; up to an hour here
+      # after the wheels).
       - name: CI passed on this commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -138,7 +140,8 @@ jobs:
           for _ in $(seq 60); do
             runs=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=ci-ok" -q '.check_runs')
             test "$(jq '[.[]|select(.conclusion=="success")]|length' <<<"$runs")" -gt 0 && exit 0
-            test "$(jq '[.[]|select(.status!="completed")]|length' <<<"$runs")" -gt 0 || break
+            # ci-ok waits for every other job: its check run is made only then, so none yet means wait too.
+            test "$(jq 'length == 0 or any(.[]; .status != "completed")' <<<"$runs")" = true || break
             sleep 60
           done
           echo "no successful ci-ok check run on $GITHUB_SHA"; exit 1

@@ -4455,10 +4455,13 @@ fn a_trace_file_with_a_byte_order_mark_is_read() {
     let mut model = Model::new(entry, "en");
     model.inputs.trace_file = file;
     model.run_analysis(Analysis::Trace);
+    // Typed while the fit runs: the runs are still named after the file fitted.
+    model.inputs.trace_file = "typed-while-fitting.csv".into();
     wait_for_analysis(&mut model);
     assert!(model.trace_fit.is_some());
     // The measured trace and its replay are kept as runs, with the motors' torque in them.
     assert_eq!(model.runs.len(), 2);
+    assert!(model.runs.iter().all(|run| run.label.contains("bom-trace.csv")), "{:?}", model.runs.get(0));
     let torque = sim_app::runs::Channel { quantity: sim_app::runs::Quantity::Torque, motor: 1 };
     assert!(model.runs.iter().all(|run| run.channel(torque).is_some_and(|t| t.len() == measured.time.len())));
 }
@@ -5261,4 +5264,58 @@ fn the_sizing_report_names_the_opened_file() {
     }
     let html = std::fs::read_to_string(&path).unwrap();
     assert!(html.contains("report-opened-file.toml") && !html.contains("typed-but-not-opened"));
+}
+
+/// What runs on through a restart: a sizing report under way is still written, and a refusal at start-up
+/// (`sim-app --machine-file missing.toml --set ...`, which restarts with the values set) is still said.
+#[test]
+fn a_restart_keeps_the_report_under_way_and_the_refusal_at_start_up() {
+    let entry = MACHINES[0];
+    let mut model = Model::new(entry, "en");
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("app-report-through-restart.html");
+    let _ = std::fs::remove_file(&path);
+    model.export_report(path.to_str().unwrap());
+    let file = temp_file(entry, "report-through-restart.toml");
+    std::fs::write(&file, entry.default_config).unwrap();
+    model.open_config(&file);
+    assert!(model.report_running());
+    let start = Instant::now();
+    while model.report_running() && start.elapsed() < PATIENCE {
+        model.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(path.exists(), "the report was dropped with the restart: {:?}", model.messages);
+
+    let mut model = Model::new(entry, "en");
+    model.open_config(&temp_file(entry, "no-such-machine-file.toml"));
+    let refusal = model.messages.last().cloned().unwrap();
+    model.set_at_start(&["effects.guide_friction=false".to_string()]).unwrap();
+    assert!(model.messages.contains(&refusal), "{:?}", model.messages);
+}
+
+/// Every change of the run store changes its version, which keys the cache of the run plots (`Model::run_plots`).
+#[test]
+fn every_change_of_the_run_store_changes_its_version() {
+    use sim_app::runs::{Run, RunKind, RunStore};
+    let run = |label: &str| Run::from_rows(label.into(), RunKind::Cycle, "m", Vec::new(), &[], std::iter::empty());
+    let mut store = RunStore::default();
+    let mut seen = vec![store.version()];
+    let mut changed = |store: &RunStore, what: &str| {
+        assert!(!seen.contains(&store.version()), "{what} kept the version");
+        seen.push(store.version());
+    };
+    store.add(run("a"));
+    changed(&store, "add");
+    store.add(run("b"));
+    changed(&store, "add");
+    store.add(run("a"));
+    changed(&store, "add in place");
+    store.set_shown(0, false);
+    changed(&store, "set_shown");
+    store.set_reference(1);
+    changed(&store, "set_reference");
+    store.remove(0);
+    changed(&store, "remove");
+    store.clear();
+    changed(&store, "clear");
 }
