@@ -218,7 +218,7 @@ fn g4_holds_the_pose_for_its_time() {
 
 /// The poses of a program are bounded in total, not only per move: 3 dwells of G4 P3600 are 3 x 3.6 million poses at the
 /// profile cycle of 1 ms, 10.8 million, over the 10 million most (`PLAN_POINTS_MOST`); refused before any is allocated.
-/// Two (7.2 million) are planned.
+/// (Two, 7.2 million, would be planned; not run here, as it allocates them.)
 #[test]
 fn a_program_of_long_dwells_is_refused_as_a_whole() {
     let entry = file("xyz-portal.toml");

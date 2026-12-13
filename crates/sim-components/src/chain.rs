@@ -2504,9 +2504,10 @@ mod tests {
         assert!((real_sum - 2.0).abs() < 1e-9, "{real_sum}");
     }
 
-    /// K x = w^2 M x by hand for M = [[2, 1], [1, 2]], K = [[3, 0], [0, 3]]: det(K - w^2 M) = (3 - 2 l)^2 - l^2 = 0 at
-    /// l = 1 (x = (1, -1) / sqrt 2: x^T M x = 1) and l = 3 (x = (1, 1) / sqrt 6). A mass matrix that is not positive
-    /// definite (the cable robot's used to give NaN) gives `None`.
+    /// K x = w^2 M x by hand for M = [[2, 1], [1, 2]], K = [[3, 0], [0, 3]]: det(K - l M) = (3 - 2 l)^2 - l^2 = 0 at
+    /// l = 1 (K - M = [[1, -1], [-1, 1]], x = (1, 1) / sqrt 6: x^T M x = 6 / 6 = 1) and l = 3 (K - 3 M = -3 [[1, 1],
+    /// [1, 1]], x = (1, -1) / sqrt 2: x^T M x = 2 / 2 = 1). A mass matrix that is not positive definite (a machine's
+    /// used to give NaN) gives `None`.
     #[test]
     fn the_generalised_eigenpairs_are_the_hand_solved_ones_and_a_negative_mass_gives_none() {
         let mut pairs = generalized_eigen(&[2.0, 1.0, 1.0, 2.0], &[3.0, 0.0, 0.0, 3.0], 2).unwrap();
@@ -2514,11 +2515,11 @@ mod tests {
         let (low, high) = (&pairs[0], &pairs[1]);
         assert!((low.0 - 1.0).abs() < 1e-12 && (high.0 - 3.0).abs() < 1e-12, "{pairs:?}");
         assert!(
-            ((low.1[0] * 2f64.sqrt()).abs() - 1.0).abs() < 1e-12 && (low.1[0] + low.1[1]).abs() < 1e-12,
+            ((low.1[0] * 6f64.sqrt()).abs() - 1.0).abs() < 1e-12 && (low.1[0] - low.1[1]).abs() < 1e-12,
             "{pairs:?}"
         );
         assert!(
-            ((high.1[0] * 6f64.sqrt()).abs() - 1.0).abs() < 1e-12 && (high.1[0] - high.1[1]).abs() < 1e-12,
+            ((high.1[0] * 2f64.sqrt()).abs() - 1.0).abs() < 1e-12 && (high.1[0] + high.1[1]).abs() < 1e-12,
             "{pairs:?}"
         );
         assert!(generalized_eigen(&[1.0, 2.0, 2.0, 1.0], &[1.0, 0.0, 0.0, 1.0], 2).is_none());

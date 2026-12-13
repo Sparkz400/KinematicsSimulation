@@ -478,7 +478,8 @@ fn a_part_that_breaks_off_is_refused_as_not_modelled() {
 }
 
 /// A fault injected into the running simulation (`Sim::inject`, what the FMU, OPC UA and the app use) begins at the time it is
-/// injected, takes the severity it is given, is kept in the config for the next injection, and a refused one changes nothing.
+/// injected, takes the severity it is given, is kept in the config for the next injection (one of the same part and kind
+/// injected later replaces it there), and a refused one changes nothing.
 #[test]
 fn a_fault_injected_into_a_running_simulation_begins_now_and_a_refused_one_changes_nothing() {
     let entry = &sim_machines::MACHINES[0];
@@ -495,17 +496,21 @@ fn a_fault_injected_into_a_running_simulation_begins_now_and_a_refused_one_chang
     assert!(report[0].begun && (report[0].severity - 0.5).abs() < 1e-12, "{report:?}");
     assert!((report[0].start_s - 0.05).abs() < 2e-4, "{} s", report[0].start_s);
     assert_eq!(cfg.array("fault").unwrap().len(), 1);
-    // A second one is added to the first; a part the machine has not, a malformed one and a severity that is not a number are refused.
+    // A second one of the same part and kind replaces the first (`Sim::inject`); a part the machine has not, a malformed one and
+    // a severity that is not a number are refused.
     sim.inject(entry, &mut cfg, &format!("{}:{}", part.part, part.kind)).unwrap();
-    assert_eq!(cfg.array("fault").unwrap().len(), 2);
+    assert_eq!(cfg.array("fault").unwrap().len(), 1);
+    assert!((sim.fault_report()[0].severity - 1.0).abs() < 1e-12, "{:?}", sim.fault_report());
     for bad in ["nothing:here", "x", "a:b:c:d", "a:b:nan", ":b"] {
         assert!(sim.inject(entry, &mut cfg, bad).is_err(), "{bad}");
     }
-    assert_eq!(cfg.array("fault").unwrap().len(), 2);
-    assert_eq!(sim.fault_report().len(), 2);
-    // The fourth word is the start, as `--fault` takes it: of the simulation's clock, not the time now.
+    assert_eq!(cfg.array("fault").unwrap().len(), 1);
+    assert_eq!(sim.fault_report().len(), 1);
+    // The fourth word is the start, as `--fault` takes it: of the simulation's clock, not the time now. One that starts later
+    // is added: the one before stays in force until then.
     sim.inject(entry, &mut cfg, &format!("{}:{}:0.5:0.2", part.part, part.kind)).unwrap();
-    assert_eq!(sim.fault_report()[2].start_s, 0.2);
+    assert_eq!(sim.fault_report().len(), 2);
+    assert_eq!(sim.fault_report()[1].start_s, 0.2);
 }
 
 /// Injecting the same part and kind 100 times (a PLC ramping a fault each step) leaves one injected entry, not 100, and the
@@ -522,4 +527,27 @@ fn injecting_one_fault_again_and_again_keeps_one_entry() {
     assert_eq!(sim.injection.faults.len(), 1);
     sim.step();
     assert!((sim.injection.applied[0] - 1.0).abs() < 1e-12, "{}", sim.injection.applied[0]);
+}
+
+/// A fault the controller holds (a drive's encoder offset, the fieldbus's frame loss) injected at 0.8 and then at 0 is
+/// gone: the run goes on bit for bit as one that was only given the 0. (The controller outlives the reconfigure of each
+/// injection; it kept the 0.8, as the new config's faults start from none.)
+#[test]
+fn a_controller_fault_injected_again_at_0_is_gone() {
+    let entry = find("single-axis").unwrap();
+    for fault in ["motor.m:encoder_offset", "fieldbus:frame_loss"] {
+        let run = |first: bool| {
+            let mut cfg = entry.config();
+            let mut sim = Sim::new(entry, &cfg).unwrap();
+            sim.command(Command::StartCycle).unwrap();
+            sim.run(0.005, |_| {});
+            if first {
+                sim.inject(entry, &mut cfg, &format!("{fault}:0.8")).unwrap();
+            }
+            sim.inject(entry, &mut cfg, &format!("{fault}:0")).unwrap();
+            sim.run(0.05, |_| {});
+            sim.state.iter().map(|x| x.to_bits()).collect::<Vec<_>>()
+        };
+        assert!(run(true) == run(false), "{fault}");
+    }
 }

@@ -558,6 +558,23 @@ fn numbers(cfg: &Config, key: &str) -> Option<Vec<f64>> {
     cfg.f64(key).map(|v| vec![v]).or_else(|_| cfg.f64s(key)).ok()
 }
 
+/// Sets a fault the controller holds (a drive's, the supply's, the DC link's, the load encoder's, the fieldbus's) to
+/// `severity`; false for a part the controller does not hold.
+fn set_controller_fault(
+    control: &mut Controller,
+    machine: &dyn Machine,
+    fault: &crate::inject::Fault,
+    severity: f64,
+) -> bool {
+    match (crate::inject::drive_of(machine, &fault.part), fault.part.as_str()) {
+        (Some(k), _) => control.set_drive_fault(k, &fault.kind, severity, fault.full),
+        (None, "supply" | "dc_link") => control.set_supply_fault(&fault.kind, severity, fault.full),
+        (None, "load_encoder" | "fieldbus") => control.set_bus_fault(&fault.kind, severity, fault.full),
+        _ => return false,
+    };
+    true
+}
+
 fn injection_of(
     entry: &MachineEntry,
     cfg: &Config,
@@ -707,6 +724,14 @@ impl Sim {
         let mut own_parts = crate::collision::PlanCheck::at_start(min_clearance, spare.as_ref(), &at, &start, build)?;
         // The last fallible step; it changes the controller only once it has checked all it reads.
         self.control.apply_config(cfg, machine.as_ref())?;
+        // The controller outlives the reconfigure, the machine and the faults' bookkeeping do not: the faults it holds go
+        // back to none, so that one the new config drops or sets to 0 is gone from it too (`apply_faults` puts the rest back).
+        for (fault, &was) in self.injection.faults.iter().zip(&self.injection.applied) {
+            if was != 0.0 {
+                set_controller_fault(&mut self.control, self.machine.as_ref(), fault, 0.0);
+            }
+        }
+        self.control.fault_jump = 0.0;
         own_parts.own = self.own_parts.own.take();
         self.own_parts = own_parts;
         machine.set_payload_attached(self.payload_attached);
@@ -1374,22 +1399,14 @@ impl Sim {
             }
             let before = self.machine.energy(&self.state);
             // The drives' faults are the controller's (`inject::drive_parts`), the rest the machine's.
-            match (crate::inject::drive_of(self.machine.as_ref(), &fault.part), fault.part.as_str()) {
-                (Some(k), _) => {
-                    self.control.set_drive_fault(k, &fault.kind, severity, fault.full);
-                }
-                (None, "supply" | "dc_link") => {
-                    self.control.set_supply_fault(&fault.kind, severity, fault.full);
-                }
-                (None, "load_encoder" | "fieldbus") => {
-                    self.control.set_bus_fault(&fault.kind, severity, fault.full);
-                }
+            match fault.part.as_str() {
+                _ if set_controller_fault(&mut self.control, self.machine.as_ref(), fault, severity) => {}
                 // The brake's faults are read where the brake is set (`plant_brake`), the cooling's below.
-                (None, "brake" | "cooling") => {}
-                (None, "payload") => {
+                "brake" | "cooling" => {}
+                "payload" => {
                     payload_touched |= fault.kind == "drop";
                 }
-                (None, _) => {
+                _ => {
                     self.machine.set_fault(&fault.part, &fault.kind, severity);
                     self.machine.fault_event(&mut self.state, &fault.part, &fault.kind, severity);
                 }
