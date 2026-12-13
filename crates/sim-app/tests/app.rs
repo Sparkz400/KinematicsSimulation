@@ -5173,3 +5173,82 @@ fn the_search_tab_refuses_a_ranking_by_price_it_has_no_list_for() {
     inputs.search.rank_by = "cost".into();
     assert!(run_search(entry, &model.config, &inputs).is_ok());
 }
+
+/// Save does not write over a file it could not read: a UTF-16 config of another machine (read as no file by a UTF-8
+/// read) and a `.json` machine file with a syntax error (read as an empty one) both stay as they were, with a message.
+#[test]
+fn saving_does_not_overwrite_a_file_it_could_not_read() {
+    let (first, second) = (MACHINES[0], MACHINES[1]);
+    let mut model = Model::new(first, "en");
+    let utf16 = temp_file(first, "utf16-of-other-machine.toml");
+    let bytes: Vec<u8> =
+        [0xff, 0xfe].into_iter().chain(second.default_config.encode_utf16().flat_map(u16::to_le_bytes)).collect();
+    std::fs::write(&utf16, &bytes).unwrap();
+    model.save_config(&utf16);
+    assert_eq!(model.messages.last().map(|m| m.0), Some("ui-config-other-machine"), "{:?}", model.messages);
+    assert_eq!(std::fs::read(&utf16).unwrap(), bytes, "the UTF-16 file was overwritten");
+    let json = temp_file(first, "broken-machine.json");
+    std::fs::write(&json, "{\"machine\": ").unwrap();
+    model.save_config(&json);
+    assert_eq!(model.messages.last().map(|m| m.0), Some("ui-file-unreadable"), "{:?}", model.messages);
+    assert_eq!(std::fs::read_to_string(&json).unwrap(), "{\"machine\": ");
+}
+
+/// A way found for the cycle as it was is not shown after an edit: the search that has not answered is cancelled with
+/// the edit (it kept running and its answer replaced the cycle's way after the edit).
+#[test]
+fn an_edit_cancels_the_route_search_in_progress() {
+    let mut model = Model::new(MACHINES[0], "en");
+    model.find_route();
+    assert!(model.route_running());
+    model.set_param("effects.guide_friction", toml::Value::Boolean(false));
+    assert!(!model.route_running());
+}
+
+/// A message said before the model restarts (a file that could not be opened, then another opened) is still there.
+#[test]
+fn a_restart_keeps_the_messages_said_before() {
+    let entry = MACHINES[0];
+    let mut model = Model::new(entry, "en");
+    model.open_config(&temp_file(entry, "no-such-config.toml"));
+    let said = model.messages.clone();
+    assert_eq!(said.len(), 1, "{said:?}");
+    let file = temp_file(entry, "restart-keeps-messages.toml");
+    std::fs::write(&file, entry.default_config).unwrap();
+    model.open_config(&file);
+    assert!(model.messages.contains(&said[0]), "{:?}", model.messages);
+}
+
+/// The run recorded of the cycle carries the path error the analysis found (`off_path`), as the cycle analysis's run does.
+#[test]
+fn a_recorded_cycle_run_has_its_off_path_series() {
+    let mut model = Model::new(MACHINES[0], "en");
+    model.record_run("", "");
+    let start = Instant::now();
+    while model.recording_runs() && start.elapsed() < PATIENCE {
+        model.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let run = model.runs.get(0).unwrap_or_else(|| panic!("{:?}", model.messages));
+    assert!(!run.off_path.is_empty());
+}
+
+/// The sizing report names the file that was opened, not what was typed into the field since.
+#[test]
+fn the_sizing_report_names_the_opened_file() {
+    let entry = MACHINES[0];
+    let mut model = Model::new(entry, "en");
+    let file = temp_file(entry, "report-opened-file.toml");
+    std::fs::write(&file, entry.default_config).unwrap();
+    model.open_config(&file);
+    model.inputs.config_file = "typed-but-not-opened.toml".into();
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("app-report-source.html");
+    model.export_report(path.to_str().unwrap());
+    let start = Instant::now();
+    while model.report_running() && start.elapsed() < PATIENCE {
+        model.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let html = std::fs::read_to_string(&path).unwrap();
+    assert!(html.contains("report-opened-file.toml") && !html.contains("typed-but-not-opened"));
+}
