@@ -1010,6 +1010,30 @@ fn a_fault_start_is_on_the_importers_clock() {
     unsafe { fmi2FreeInstance(c) };
 }
 
+/// A start before the experiment's (50 s with the experiment at 100 s; 0.3 s, a rounding before an experiment at 0.1 + 0.2
+/// = 0.30000000000000004 s) has already come: the fault begins at once, without a warning.
+#[test]
+fn a_fault_start_before_the_experiment_begins_at_once() {
+    let entry = MACHINES[0];
+    let (model, resources) = unpack(entry, "fault-past");
+    let cfg = load_config(entry, &model.config_text).unwrap();
+    let table = sim_components::inject::fault_table(entry, &cfg).unwrap();
+    let taken = table.iter().find(|r| r.refused.is_none()).unwrap();
+    let active = model.variables.iter().position(|v| v.name == "fault.active_count").unwrap() as u32;
+    for (start, at) in [(100.0, "50"), (0.1 + 0.2, "0.3")] {
+        let c = instantiate(&model.guid, &resources, fmi2CoSimulation);
+        unsafe {
+            assert_eq!(fmi2SetupExperiment(c, 0, 0.0, start, 0, 0.0), fmi2OK);
+            assert_eq!(fmi2EnterInitializationMode(c), fmi2OK);
+            assert_eq!(fmi2ExitInitializationMode(c), fmi2OK);
+        }
+        set_text(c, vr(&model, &Kind::Fault), &format!("{}:{}:1:{at}", taken.part, taken.kind));
+        assert_eq!(unsafe { fmi2DoStep(c, start, 0.01, 1) }, fmi2OK, "start {start}");
+        assert_eq!(get_reals(c, &[active]), [1.0], "start {start}");
+        unsafe { fmi2FreeInstance(c) };
+    }
+}
+
 /// A state taken after `command.fault` injected a fault carries the fault: set on a second instance that never saw it (also serialized
 /// and read back), the run goes on as the first one did, bit for bit, with the fault in force; without it in the state the second
 /// instance would be healthy and differ.

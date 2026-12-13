@@ -48,6 +48,18 @@ async fn connect(
     mode: MessageSecurityMode,
     identity: IdentityToken,
 ) -> Option<Arc<Session>> {
+    connect_with_loop(url, pki, policy, mode, identity).await.map(|(session, _)| session)
+}
+
+/// As `connect`, with the client's event loop: aborting it drops the connection without closing the session, as a
+/// crashed client does.
+async fn connect_with_loop(
+    url: &str,
+    pki: &Path,
+    policy: SecurityPolicy,
+    mode: MessageSecurityMode,
+    identity: IdentityToken,
+) -> Option<(Arc<Session>, tokio::task::JoinHandle<opcua::types::StatusCode>)> {
     let mut client = ClientBuilder::new()
         .application_name("test-plc")
         .application_uri("urn:test-plc")
@@ -59,9 +71,9 @@ async fn connect(
         .unwrap();
     let (session, event_loop) =
         client.connect_to_matching_endpoint((url, policy.to_str(), mode), identity).await.ok()?;
-    event_loop.spawn();
+    let handle = event_loop.spawn();
     match tokio::time::timeout(Duration::from_secs(10), session.wait_for_connection()).await {
-        Ok(true) => Some(session),
+        Ok(true) => Some((session, handle)),
         _ => None,
     }
 }
@@ -680,6 +692,42 @@ async fn a_closed_session_is_no_longer_timed() {
     let writes = link.clients.lock().unwrap().writes.clone();
     assert_eq!(writes.count, 19, "the open session's 20 writes");
     assert!(writes.mean_s() < 0.006, "{} s: the closed session's figures", writes.mean_s());
+}
+
+/// As above, but the first client crashes (its connection drops without CloseSession, so the server keeps its session
+/// until it times out): once it has been silent for over 1 s (10 of its cycles, at least 1 s), the second is published.
+/// Its own pause of 1.2 s before, ended by a request of its own, stays an interval of its series.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crashed_client_is_no_longer_timed() {
+    let pki = scratch("crashed-session");
+    let (link, url) = start(&pki, Security::default()).await;
+    let ns = link.namespace;
+    let none = (SecurityPolicy::None, MessageSecurityMode::None);
+    let (a, a_loop) = connect_with_loop(&url, &pki.join("a"), none.0, none.1, IdentityToken::Anonymous).await.unwrap();
+    assert!(write(&a, ns, "command.reset_pacing", true.into()).await);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let series = |session: Arc<Session>, count: usize, every: Duration| async move {
+        let mut at = Instant::now();
+        for _ in 0..count {
+            spin_until(at);
+            assert!(write(&session, ns, "command.path_time_optimal", false.into()).await);
+            at += every;
+        }
+    };
+    series(a.clone(), 30, Duration::from_millis(10)).await;
+    assert_eq!(link.clients.lock().unwrap().writes.count, 29);
+    // A pause of its own (a stalled PLC task) is an interval of the series, not the end of the session.
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert!(write(&a, ns, "command.path_time_optimal", false.into()).await);
+    let paused = link.clients.lock().unwrap().writes.clone();
+    assert!(paused.count == 30 && paused.max_s > 1.1, "{} intervals, the longest {} s", paused.count, paused.max_s);
+    a_loop.abort();
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let b = connect(&url, &pki.join("b"), none.0, none.1, IdentityToken::Anonymous).await.unwrap();
+    series(b, 20, Duration::from_millis(3)).await;
+    let writes = link.clients.lock().unwrap().writes.clone();
+    assert_eq!(writes.count, 19, "the live session's 20 writes");
+    assert!(writes.mean_s() < 0.006, "{} s: the crashed session's figures", writes.mean_s());
 }
 
 /// A server on the IPv6 loopback: its endpoints carry the address in brackets (`opc.tcp://[::1]:port/`), so that a client that

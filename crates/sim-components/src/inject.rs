@@ -250,8 +250,9 @@ pub struct Fault {
     /// The part's law at severity 1 where the controller's drives take the fault (`drive_parts`: share of flux lost, share
     /// of the limit left, rad); 0 where the machine does.
     pub full: f64,
-    /// Injected into a running simulation (`Sim::inject`, the entry's `injected = true`): replaces the earlier injected fault of
-    /// its part and kind from its start (`Injection::severity_at`). Faults of the config and the slider layer instead.
+    /// Injected into a running simulation (`Sim::inject`, the entry's `injected = true`): replaces the injected fault of its
+    /// part and kind that started before it, from its start (`Injection::severity_at`). Faults of the config and the slider
+    /// layer instead.
     pub injected: bool,
 }
 
@@ -271,12 +272,14 @@ impl Fault {
     }
 }
 
-/// One line of the fault report (`Sim::fault_report`): an injected fault, what it is doing now and whether a drive's
-/// monitoring has caught it.
+/// One line of the fault report (`Sim::fault_report`): a fault of the config or injected at run time, what it is doing now
+/// and whether a drive's monitoring has caught it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FaultLine {
     pub part: String,
     pub kind: String,
+    /// Injected into the running simulation (`Fault::injected`), not one of the config's own.
+    pub injected: bool,
     /// The severity the machine has now (0 before the fault begins, and between the bursts of an intermittent one).
     pub severity: f64,
     pub start_s: f64,
@@ -325,15 +328,16 @@ impl Spec {
 }
 
 impl Injection {
-    /// The severity of fault `i` at time `t`: its own (`Fault::severity_at`), unless it was injected and a later injected fault of
-    /// the same part and kind has begun, which replaces it from its start (so that an injected severity 0 clears an injected fault,
-    /// and a new one does not add to the old). Faults of the config and the slider are left to layer.
+    /// The severity of fault `i` at time `t`: its own (`Fault::severity_at`), unless it was injected and another injected fault
+    /// of the same part and kind with a later start (at the same start: later in the list) has begun, which replaces it from
+    /// its start (so that an injected severity 0 clears an injected fault, and a new one does not add to the old; one injected
+    /// to start earlier does not cancel one still to come). Faults of the config and the slider are left to layer.
     pub fn severity_at(&self, i: usize, t: f64) -> f64 {
         let f = &self.faults[i];
         let replaced = f.injected
-            && self.faults[i + 1..]
-                .iter()
-                .any(|l| l.injected && l.part == f.part && l.kind == f.kind && t >= l.start_s);
+            && self.faults.iter().enumerate().any(|(j, l)| {
+                l.injected && l.part == f.part && l.kind == f.kind && t >= l.start_s && (l.start_s, j) > (f.start_s, i)
+            });
         if replaced { 0.0 } else { f.severity_at(t) }
     }
 
@@ -600,5 +604,20 @@ mod tests {
             (injection.faults[0].injected, injection.faults[1].injected) = (earlier, later);
             assert_eq!(injection.severity_at(0, 3.0), 0.8, "{earlier} {later}");
         }
+    }
+
+    /// Of the injected faults of one part and kind, the one in force at t is the one with the latest start up to t (the later
+    /// in the list at a tie), in whichever order they were injected: 0.4 from 0.1 s and 0.9 from 0.4 s give 0.4 at 0.2 s and
+    /// 0.9 at 0.5 s.
+    #[test]
+    fn the_injected_fault_with_the_latest_start_is_in_force_whatever_the_order() {
+        let at = |start_s: f64, severity: f64| Fault { severity, ..fault(start_s, 0.0, Pattern::Steady) };
+        for faults in [vec![at(0.4, 0.9), at(0.1, 0.4)], vec![at(0.1, 0.4), at(0.4, 0.9)]] {
+            let injection = Injection { faults, ..Default::default() };
+            let total = |t: f64| (0..2).map(|i| injection.severity_at(i, t)).sum::<f64>();
+            assert_eq!((total(0.05), total(0.2), total(0.5)), (0.0, 0.4, 0.9), "{:?}", injection.faults);
+        }
+        let tie = Injection { faults: vec![at(0.1, 0.4), at(0.1, 0.9)], ..Default::default() };
+        assert_eq!((tie.severity_at(0, 0.2), tie.severity_at(1, 0.2)), (0.0, 0.9));
     }
 }

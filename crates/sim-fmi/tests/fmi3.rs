@@ -143,6 +143,30 @@ fn a_move_through_the_fmi3_functions_matches_a_plain_simulation_bit_for_bit() {
     }
 }
 
+/// As for FMI 2.0: a fault start before the experiment's (50 s with it at 100 s; 0.3 s, a rounding before an
+/// experiment at 0.1 + 0.2 s) has already come, and the fault begins at once without a warning.
+#[test]
+fn a_fault_start_before_the_experiment_begins_at_once() {
+    let entry = MACHINES[0];
+    let (model, resources) = unpack(entry, "fault-past");
+    let cfg = load_config(entry, &model.config_text).unwrap();
+    let table = sim_components::inject::fault_table(entry, &cfg).unwrap();
+    let taken = table.iter().find(|r| r.refused.is_none()).unwrap();
+    let active = model.variables.iter().position(|v| v.name == "fault.active_count").unwrap() as u32;
+    for (start, at) in [(100.0, "50"), (0.1 + 0.2, "0.3")] {
+        let c = instantiate(&model.guid, &resources);
+        let text = CString::new(format!("{}:{}:1:{at}", taken.part, taken.kind)).unwrap();
+        unsafe {
+            assert_eq!(fmi3EnterInitializationMode(c, false, 0.0, start, false, 0.0), fmi3OK);
+            assert_eq!(fmi3ExitInitializationMode(c), fmi3OK);
+            assert_eq!(fmi3SetString(c, &vr(&model, &Kind::Fault), 1, &text.as_ptr(), 1), fmi3OK);
+        }
+        assert_eq!(do_step(c, start, 0.01), fmi3OK, "start {start}");
+        assert_eq!(get(c, &[active]), [1.0], "start {start}");
+        unsafe { fmi3FreeInstance(c) };
+    }
+}
+
 /// As for FMI 2.0: the state taken after a few steps brings back the same signals, on the instance and serialized
 /// on another one. The drives are switched off and on in between, and the setpoint moves.
 /// As for FMI 2.0: a string that is not UTF-8 is refused, and Booleans and strings are read from initialisation on.
