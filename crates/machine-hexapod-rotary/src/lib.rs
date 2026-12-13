@@ -1080,6 +1080,7 @@ impl Mechanism for RotaryPlatform {
                     motor: Some(i),
                     limit,
                     life: false,
+                    pair: None,
                 })
             })
             .collect()

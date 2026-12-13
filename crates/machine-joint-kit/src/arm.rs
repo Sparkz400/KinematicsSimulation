@@ -1941,6 +1941,7 @@ impl Mechanism for Arm {
                     motor: Some(k),
                     limit,
                     life: false,
+                    pair: None,
                 }));
                 continue;
             }
@@ -1962,6 +1963,7 @@ impl Mechanism for Arm {
                 motor: None,
                 limit,
                 life: false,
+                pair: None,
             };
             out.extend([
                 check("tool-angular-speed", "plan.tool.angular_speed", speed),

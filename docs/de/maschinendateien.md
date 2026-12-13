@@ -424,11 +424,11 @@ Beschleunigung a zu heben (J Läufer, Kupplung und Spindel), und der Motor einer
   `effects.guide_friction` an ist, am Läufer genommen als c / i + v w_Läufer / i² (in der Wellenreibung des Motors und
   ihrem Verlust); keine ausgelieferte Datei setzt es.
 - Signale und Prüfungen heißen nach dem Motor, wie die des Gelenkbaukastens nach seinem Gelenk: `joint.<Motor>.force`
-  (was Spindel, Zahnstange, Linearmotor oder Rundtisch an die Achse gibt), `screw.<Motor>.speed`, `.dn` und
-  `.damage_rate`, `rack.<Motor>.feed_force`, `strain_wave.<Motor>.damage_rate`; `gearbox.<Motor>.output_torque` ist das
-  Moment vor Spindel oder Zahnstange. Die Prüfungen sind die des Baukastens: `screw-speed`, `screw-dn`,
-  `screw-buckling`, `screw-static`, `screw-life`, `rack-feed-force`, `strain-wave-life` (die Lebensdauern, wo
-  `ratings.required_life_h` gesetzt ist). Ein Motor, der keine Scheibe dreht, meldet kein
+  (was Spindel, Zahnstange, Linearmotor oder Rundtisch an die Achse gibt), `screw.<Motor>.speed`, `.dn`,
+  `.damage_rate_pos` und `.damage_rate_neg`, `rack.<Motor>.feed_force`, `strain_wave.<Motor>.damage_rate`;
+  `gearbox.<Motor>.output_torque` ist das Moment vor Spindel oder Zahnstange. Die Prüfungen sind die des Baukastens:
+  `screw-speed`, `screw-dn`, `screw-buckling`, `screw-static`, `screw-life`, `rack-feed-force`, `strain-wave-life` (die
+  Lebensdauern, wo `ratings.required_life_h` gesetzt ist). Ein Motor, der keine Scheibe dreht, meldet kein
   `pulley.<Motor>.radial_load`, also übergehen ihn die Prüfungen der Riemenzähne und Scheibenlager.
 - Das Ritzel einer Zahnstange belastet die Abtriebswelle des Getriebes quer: mit der Zahnkraft F, tangential, und der
   Kraft, die Ritzel und Zahnstange auseinanderdrückt, F tan(alpha_n) / cos(beta) (alpha_n = 20 Grad, beta der
