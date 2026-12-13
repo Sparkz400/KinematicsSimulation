@@ -5203,3 +5203,56 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
   `the_app_searches_motors_with_a_gearbox_series_and_names_both` checks the NRK070 rows name the kept gearbox ratings.
 - Docs: the fault plan and catalogue (not in the book) link to GitHub, the German guide's validation link goes up a
   folder: the three links lychee failed the Pages run on.
+
+## Honesty round H4: the app (2026-12-13)
+
+From the evaluation of 2026-12-13 (figures shown as computed that are not, 3D views beyond the gantry, no guided
+entry of one's own machine, search fields without hints). Tests written but not yet run (the PC was busy: the
+coordinator runs them): see the list at the end.
+
+- Cycle analysis, motor table: the braking resistor's energy and mean power and the highest DC link voltage (need
+  `effects.dc_link`), the energy fed back into the mains (`dc_link` and `regenerative_supply`), the stator and housing
+  rise (`motor_thermal_nodes`) and the drive's thermal image (`drive_overload`) read "–" while their effect is off,
+  the switch on hover (`model::off_cell`: "–", a tab, the reason; `ui::table` shows the reason on hover). A life or the
+  belt's tooth load the machine or config has no rating or load for reads "–" too (was an empty cell). The winding
+  rise is worked out whatever the switches (`analysis.rs`, `settled_rise`), the energy budget already leaves out rows
+  of 0, the other cycle figures are `None` where absent. `a_figure_whose_effect_is_off_reads_a_dash_with_the_reason`
+  passed, and failed with the housing row's switch taken out (run before the stop on tests).
+- 3D labels (every machine): ranked, motors' first, then the machine's other values, then forces and travel limits;
+  each moves at most three label heights from its point (was twelve, which stacked the delta's and hexapod's motor
+  labels in a column with long leaders); one with no room is a white ring at its point that shows the label while the
+  pointer is within 10 px (`HIDDEN_LABEL_RADIUS`). Before: `delta-h4`, `delta-d3` showed four and three motor labels
+  stacked over the plate with leaders.
+- Winder scene: a dark frame wall behind the drives (was a floating beam above them), a stripe on each roll's face that
+  turns with the roll and spans its diameter (the rolls read as discs before), the web's label moved onto the unwind's
+  span (it sat at the motors' labels' height between them). The dancer's drawn depth (the spans' length, 1 m) is left:
+  `collision_bodies` and the base's mass point use the same geometry, so drawing it shorter would change physics; the
+  machine stays tall and narrow in the view.
+- New machine dialog (Config file, "New machine…"; `model/new_machine.rs`, `ui::new_machine`): three families from
+  `machines/single-axis.toml`, `t-gantry.toml`, `delta-d3.toml`; typed values checked against a range (unit and range
+  in the label, red and Create off when out); parts from the config row's catalogue lists (`ui::parts_fields`, shared);
+  the text written with `toml_edit` keeping the template's comments, cycle and start pose scaled with the strokes, a
+  header listing what was typed; opened through `sim_machines::load_text` and `Model::with_config` as a machine file is,
+  not in a file (Save as… writes it). Asks before dropping unsaved edits (`Ask::New`). Left out: a screw-driven single
+  axis (no template in `machines/`), `[bounds]` for the typed values (the template's stay).
+- Motor search: hints on "Article number starts with" and the duty mix; "Gearbox series" (search and ratio sweep) keeps
+  its field (size prefixes) with a menu of the catalogue's makers and tables (`catalog::gearbox_series`, new); "Rank
+  by" a list of the criteria beside the field for a weighted mix.
+- Found, not fixed (sim-components): `catalog::motor_articles_for("400v")` lists every S210 motor, also the 230 V-only
+  ones (1FK2102-0AG), which `apply_motor` then refuses; the config row's motor list and the dialog offer them.
+
+Machines' 3D views (pictures at frame 500, 1280x720, before the label change; the rest still to be looked at):
+
+| machine | seen | changed |
+| ------- | ---- | ------- |
+| single-axis, delta-d2, delta-linear, parallel-scara | readable | labels ranked (all machines) |
+| delta-d3, delta-d4, delta-h4 | motor labels stacked over the base with leaders; machine small in the view | labels ranked, at most 3 heights off |
+| screw-axis | readable; the screw itself is not drawn, only the rails | none |
+| winder | (evaluation) rolls as blobs, labels overlapping, machine small and high | frame wall, roll stripes, web label moved |
+| hexapod | (evaluation) leg and motor labels pile up | labels ranked: motors first, legs as rings with hover |
+| every other id of `sim-cli list` and every `machines/*.toml` | not yet looked at | — |
+
+Still to run (coordinator): `cargo nextest run --cargo-profile quick -p sim-app -E 'test(/new_machine|a_figure_whose|every_label_changes/)'`
+(the window test `the_new_machine_dialog_makes_a_machine_that_runs_its_cycle` passed once; its failure without the
+stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_name_outside_its_crate` and
+`every_machine_describes_a_scene`, and the winder's tests.
