@@ -134,32 +134,65 @@ Danach beurteilen Sie den Zyklus:
 ```text
 $ sim-cli verdicts t-gantry
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
-check,motor,value,limit,result
-motor-peak,a,0.1478,1.000,ok
-motor-thermal,a,1.282,100.0,ok
-motor-s1,a,0.1690,1.270,ok
-motor-speed,a,200.5,420.0,ok
-drive-current,a,0.3757,3.000,ok
-drive-peak-current,a,1.250,10.90,ok
-gearbox-radial-load,a,637.2,3800,ok
-gearbox-continuous,a,0.8206,195.0,ok
-gearbox-input-speed,a,1914,6500,ok
-gearbox-peak,a,2.207,312.0,ok
-pulley-bearing-life,a,471971,20000,ok
-gearbox-life,a,5497935227046,20000,ok
-belt-tooth-load,a,0.1937,1.000,ok
-dc-link-energy,a,6.205,6.205,ok
-braking-resistor-continuous,a,0.009861,20.00,ok
-braking-resistor-peak,a,4.671,500.0,ok
-dc-link-overvoltage,a,224.7,257.6,ok
+check,motor,value,limit,result,unit,source,note
+motor-peak,a,0.1478,1.000,ok,1,not-stated,
+motor-thermal,a,1.282,100.0,ok,K,not-stated,
+motor-s1,a,0.1690,1.270,ok,N m,not-stated,
+motor-speed,a,200.5,420.0,ok,rad/s,estimate,
+drive-current,a,0.3757,3.000,ok,A,placeholder,
+drive-peak-current,a,1.250,10.90,ok,A,placeholder,
+gearbox-radial-load,a,637.2,1500,ok,N,placeholder,
+gearbox-continuous,a,0.8206,40.00,ok,N m,not-stated,
+gearbox-input-speed,a,1914,13000,ok,rpm,placeholder,
+gearbox-peak,a,2.207,64.00,ok,N m,not-stated,
+pulley-bearing-life,a,471971,20000,ok,h,placeholder,
+gearbox-life,a,6084053913,20000,ok,h,not-stated,life-above-1e6-h
+belt-tooth-load,a,0.1937,1.000,ok,1,placeholder,
+dc-link-energy,a,6.205,6.205,ok,J,placeholder,link-full
+braking-resistor-continuous,a,0.009861,20.00,ok,W,placeholder,
+braking-resistor-peak,a,4.671,500.0,ok,W,placeholder,
+dc-link-overvoltage,a,224.7,257.6,ok,V,not-stated,
 ...
-settling,,0.00004296,0.0001000,ok
-belt-tension,,334.0,1500,ok
-belt-least-tension,,203.9,0,ok
-guide-load,,177.1,2000,ok
-guide-life,,3823437,20000,ok
-thermal-warm-start,,0.00001066,0.1000,ok
+settling,,0.00004296,0.0001000,ok,m,not-stated,
+belt-tension,,334.0,1500,ok,N,placeholder,
+belt-least-tension,,203.9,0,ok,N,not-stated,
+guide-load,,177.1,2000,ok,N,placeholder,
+guide-life,,3823437,20000,ok,h,placeholder,life-above-1e6-h
+thermal-warm-start,,0.00001066,0.1000,ok,K,fixed,
+self-collision: not judged: the machine has no two parts not joined at its start pose
+These checks rest on a limit that is an estimate or a placeholder: motor-speed, drive-current, ... guide-life. Run with --bands to see whether they hold with the uncertain values at their bounds.
 ```
+
+Die letzten drei Spalten (seit dem 13. Dezember 2026, hinter den fünf, die ein Skript vielleicht schon liest) sagen, worauf
+eine Zeile beruht:
+
+- `unit`: Einheit von Wert und Grenze (Tabelle unten; `1` ist ein Anteil oder eine Anzahl). Eine eigene Prüfung der
+  Maschine hat die Einheit ihres Signals.
+- `source`: woher die Grenze stammt, die schwächste der Angaben dahinter (bei einer Lebensdauer auch die Tragzahl, aus
+  der sie berechnet wird), so wie die Kommentare der Konfiguration sie kennzeichnen: `catalogue` (ein Herstellerdokument
+  oder von einem in `[parts]` genannten Teil mitgebracht), `cad`, `fixed` (durch die Prüfung selbst festgelegt: der
+  Anteil 1 der Kennlinie, kein Zahnsprung), `set` (`--set`), `not-stated` (ohne Kennzeichen), `estimate` (auch ein
+  Kommentar, der Katalog und Schätzung nennt) oder `placeholder` (ein Kommentar nennt sie Platzhalter). Eine
+  Getriebe-Nenngröße, die ein in `[parts]` genanntes Katalog-Getriebe nicht mitbringt, wird aus der Datei behalten und
+  beurteilt das neue Getriebe: `estimate`. Ein Bestehen mit `estimate` oder `placeholder` ist kein Bestehen auf
+  Katalogdaten.
+- `note`: Kennungen, mit `;` getrennt. `life-above-1e6-h`: eine Lebensdauer über 10^6 h (114 Jahre). Die Zahl bleibt
+  in der CSV, sagt aber nur, dass das Teil auf diesem Zyklus nicht verschleißt: Die Formeln der Tragzahlen sind so weit
+  draußen nicht angepasst, darum zeigen Bericht, App und Browser "> 1e6" und keine Reserve. `link-full`:
+  `dc-link-energy` an seiner Grenze, mit einem Bremswiderstand, der den Rest nimmt; das ist kein Wert "an der Grenze".
+  `fails-within-bounds` und `only-at-bounds`: siehe die Fehlerbänder unten. `check-note-<check>`: die eigenen Worte der
+  Maschine, z. B. beim Kran `rope-min-tension`, dessen Wert der Fehlbetrag unter der kleinsten Seilkraft in N ist, nicht
+  die Seilkraft.
+
+Auf dem Fehlerkanal stehen die Prüfungen, nach denen die Konfiguration fragt, die aber nicht bewertet wurden, jeweils
+mit Grund: eine Nenngröße fehlt neben anderen derselben Prüfung (der Wickler hat `required_life_h` und das Nennmoment
+eines Getriebes, aber kein `gearbox_reference_speed_rpm`: `gearbox-life (unwind): not judged: needs
+ratings.gearbox_reference_speed_rpm`), keine Achse dieser Art (`settling` beim sechsachsigen Arm, der keine Achse in m
+hat), keine zwei eigenen Teile zum Prüfen (`self-collision`), oder nur von `sim-cli stop` bewertet
+(`stopping-distance` und, mit simuliertem Zwischenkreis, `stop-dc-link`, wo die Konfiguration den Halt bewertet). Eine
+Prüfung, von deren Nenngrößen die Konfiguration keine hat, wird nicht gefragt und nicht genannt. Eine nicht bewertete
+Prüfung ist kein Fehlschlag: Der Exit-Code bleibt dafür 0. Danach, ohne `--bands`, die Prüfungen, deren Grenze eine
+Schätzung oder ein Platzhalter ist; ein Lauf mit `--bands` prüft sie an ihren Grenzen.
 
 Die Namen der Prüfungen sind Bezeichner. In der App heißt jede Prüfung so, wie in der zweiten Spalte angegeben.
 
@@ -599,7 +632,8 @@ Die Massen im Beispiel haben in der Konfiguration keine Grenzen und wurden desha
 ```text
 $ sim-cli verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml --bands
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
-check,motor,value,limit,result,low,high,worst_case
+check,motor,value,limit,result,low,high,worst_case,limit_low,limit_high,unit,source,note
+(Zeilen unten ohne ihre letzten fünf Spalten)
 motor-peak,a,0.2981,1.000,ok,0.2876,0.3199,ok
 motor-thermal,a,9.045,100.0,ok,8.882,9.498,ok
 motor-s1,a,1.480,5.836,ok,1.455,1.548,ok
@@ -625,6 +659,15 @@ thermal-warm-start,,0.00002810,0.1000,ok,0.000005736,0.00008921,ok
 
 `low` und `high` sind der kleinste und der größte Wert, den die Prüfung über alle Läufe angenommen hat: die Konfiguration, wie sie ist, und jeder Parameter mit Grenzen an seiner unteren und an seiner oberen Grenze. `worst_case` ist nur dann `ok`, wenn die Prüfung in jedem Lauf bestanden wurde. Hier besteht jede Prüfung in jedem Lauf: Mit der Vorspannung an ihrer unteren Grenze von 350 N behält das schlaffste Trum 156 N Riemenkraft, das Werkzeug steht beim Verweilen höchstens 0,040 mm neben seinem Ziel, und der Riemen zieht mit höchstens 1202 N an einer Scheibenwelle. Die Lager der Scheibenwellen halten 324100 h wie geschrieben und mindestens 72800 h, bei 20000 h gefordert (die von Motor B, die kürzeren). Ihre Tragzahl und die Schmierwerte hinter a_ISO sind Schätzungen (Festo veröffentlicht keine; siehe die Kommentare in der Konfiguration). Dieser Lauf hat 139 Zyklen simuliert (69 Werte mit Grenzen, 2 · 69 + 1, wie die Fehlerbänder des Optimierers unten sie zählen), auf allen Prozessorkernen.
 
+`limit_low` und `limit_high` sind die kleinste und die größte Grenze über die Läufe: Eine Grenze mit eigenen Grenzen
+(der Platz im Zwischenkreis, eine Nenngröße mit `[bounds]`) wandert mit, und ein ungünstigster Fall kann allein an der
+Grenze scheitern (`mover-guide-load` der Mover-Strecke). Eine Zeile, die wie geschrieben besteht, an einer Grenze aber
+scheitert, hat die Notiz `fails-within-bounds` (Bericht und App sagen "ok, fällt innerhalb der Grenzen durch", und die
+Zusammenfassung der App wird gelb). Eine Zeile, die erst ein Lauf an einer Grenze hervorgebracht hat (beim Kran
+`thermal-cycle-repeat`, wo der Warmstart einer Grenze nicht konvergierte; ein Bremswiderstand, den erst eine Grenze
+braucht), hat leere Spalten `value`, `limit` und `result`, die die der Konfiguration, wie sie ist, sind, und die Notiz
+`only-at-bounds`.
+
 Ein früherer Stand dieser Konfiguration fiel hier durch: Mit 300 N Vorspannung wurde ein auf 200 N eingestellter Riemen schlaff, und am weichen Ende der Grenzen für das Gestell stand das Werkzeug beim Verweilen 0,16 mm neben seinem Ziel, bei einer Toleranz von 0,1 mm (die Werkzeugposition enthält das Schwanken des Gestells). Die Vorspannung wurde auf 450 N erhöht, der Ruckgrenzwert in X von 500 auf 150 m/s³ gesenkt, und Input Shaping und das Überschleifen wurden eingeschaltet; später kam für die ungünstigste Ecke (unten) ein zweiter Shaper bei 17,5 Hz hinzu. Der Zyklus dauert jetzt 2,048 s, vorher 2,136 s.
 
 **Alle Werte mit Grenzen zugleich.** Mit `--samples N` (Stichproben) wird der Zyklus N-mal gefahren, jedes Mal mit allen Werten mit Grenzen zwischen ihren Grenzen:
@@ -632,7 +675,8 @@ Ein früherer Stand dieser Konfiguration fiel hier durch: Mit 300 N Vorspannung 
 ```text
 $ sim-cli verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml --bands --samples 200
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
-check,motor,value,limit,result,low,high,worst_case,pass_share
+check,motor,value,limit,result,low,high,worst_case,pass_share,limit_low,limit_high,unit,source,note
+(Zeilen unten ohne ihre letzten fünf Spalten)
 motor-peak,a,0.2981,1.000,ok,0.2853,0.3460,ok,1.000
 motor-thermal,a,9.045,100.0,ok,8.775,9.927,ok,1.000
 motor-s1,a,1.480,5.836,ok,1.439,1.616,ok,1.000
@@ -665,7 +709,7 @@ Die Werte werden als lateinischer Hyperwürfel gezogen: Der Bereich jedes Werts 
 ```text
 $ sim-cli verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml --bands --worst
 Cycles simulated in the search for the worst corners: 3101
-check,motor,worst,limit,worst_case,at_high_bound,at_low_bound
+check,motor,worst,limit,worst_case,at_high_bound,at_low_bound,unit,source,note
 motor-peak,a,0.4138,1.000,ok,...
 ...
 pulley-bearing-life,a,10043,20000,FAIL,...
@@ -806,9 +850,9 @@ $ sim-cli verdicts delta-d3
 motor-peak,1,0.4706,1.000,ok
 motor-thermal,1,20.97,100.0,ok
 drive-current,1,2.372,5.000,ok
-gearbox-continuous,1,62.70,259.0,ok
-gearbox-peak,1,126.6,347.0,ok
-gearbox-life,1,6389103,20000,ok
+gearbox-continuous,1,62.70,347.0,ok
+gearbox-peak,1,126.6,278.0,ok
+gearbox-life,1,16938396,20000,ok
 ...
 settling,,0.0001793,0.0005000,ok
 singularity,,2.072,5.000,ok
@@ -817,7 +861,7 @@ thermal-warm-start,,0.007320,0.1000,ok
 
 Jede Prüfung besteht, auch mit `--bands` an beiden Grenzen jedes Schätzwerts (Getriebespitzenmoment 118 bis 136 N m, Einschwingen 0,13 bis 0,22 mm); die Suche nach der ungünstigsten Ecke aller Schätzungen zugleich (`--bands --worst`, 1245 Zyklen) besteht ebenfalls, Einschwingen 0,37 mm von 0,5 mm (21. November 2026; zuvor 0,54 mm, gescheitert). Was sie sagen:
 
-- **Getriebe.** Das Getriebe des Arms, das Präzisions-Planetengetriebe SP100 von Siemens (das SP+ 100 von WITTENSTEIN alpha), trägt bis zu 127 N m seines maximalen Beschleunigungsmoments T2B von 347 N m; das kubische Mittel, 63 N m, ist das, wofür sein Nennmoment T2N von 259 N m gilt, und darunter nimmt die Verzahnung keinen Schaden. Seine Planetenlager halten 6,4 Millionen h. (Bis zum 13. Dezember 2026 prüfte die Konfiguration gegen Siemens' Angaben zum selben Getriebe, 347 N m als Nennmoment und die 278 N m des Getriebemotors als Maximum.) Sein Leerlaufmoment (0,93 N m am Motor bei 3000 1/min und 20 °C), das Losbrechmoment des Motors und die Lose der Zahnflanken mit einer Hysterese von einer halben Winkelminute sind an (`effects.gearbox_drag`, `motor_stiction`, `gearbox_lost_motion`, siehe [Modellreferenz](../model-reference.md#gearbox)); die Wärme des Leerlaufmoments erwärmt das Getriebe. Bis zum 14. November 2026 hatte die Konfiguration das Economy-Getriebe NRB080 (192 N m Maximal-, 120 N m Nennmoment): Seine Spitzen über 120 N m nutzten die Verzahnung auf etwa 11600 h der geforderten 20000 h ab.
+- **Getriebe.** Das Getriebe des Arms, das Präzisions-Planetengetriebe SP100 von Siemens (das SP+ 100 von WITTENSTEIN alpha), trägt bis zu 127 N m seiner 278 N m; das kubische Mittel, 63 N m, ist das, wofür sein Nennmoment von 347 N m gilt, und darunter nimmt die Verzahnung keinen Schaden. Seine Planetenlager halten 16,9 Millionen h. Sein Leerlaufmoment (0,93 N m am Motor bei 3000 1/min und 20 °C), das Losbrechmoment des Motors und die Lose der Zahnflanken mit einer Hysterese von einer halben Winkelminute sind an (`effects.gearbox_drag`, `motor_stiction`, `gearbox_lost_motion`, siehe [Modellreferenz](../model-reference.md#gearbox)); die Wärme des Leerlaufmoments erwärmt das Getriebe. Bis zum 14. November 2026 hatte die Konfiguration das Economy-Getriebe NRB080 (192 N m Maximal-, 120 N m Nennmoment): Seine Spitzen über 120 N m nutzten die Verzahnung auf etwa 11600 h der geforderten 20000 h ab.
 - **Einschwingen: ein Befund der Auslegung, mit dem Getriebe gelöst.** Es wird gegen 0,5 mm geprüft, eine Schätzung der Positioniergenauigkeit der Klasse (Festo EXPT: ±0,5 mm), nicht gegen die 0,1 mm Wiederholgenauigkeit der Hersteller. Verdrehung und Spiel der Getriebe unter dem Gewicht der Plattform lassen das Werkzeug neben der Stelle, an die die Geber der Motoren es setzen, in jedem Durchlauf gleich, was die Wiederholgenauigkeit nicht sieht. Mit den 9 Winkelminuten des Economy-Getriebes NRB080 scheiterte der Zyklus: 0,64 mm in Ruhe beim Aufnehmen und Ablegen, 0,68 mm beim Verweilen, bis zu 2,09 mm am unteren Rand des Arbeitsraums; jedes Economy-Getriebe dieser Größe und Übersetzung (NRB, NRK, NLC) hat 7 bis 9 Winkelminuten. Deshalb nimmt die Konfiguration das Präzisionsgetriebe SP100 mit reduziertem Verdrehspiel: höchstens 3 Winkelminuten (typisch 2,25 angesetzt, Grenzen 1,5 bis 3) und dreimal so steif (31 N m/Winkelminute). Siemens baut es nur an 1FT2-Motoren, also ist der Motor der 1FT2105-4AF, dessen Moment, Strom und Trägheit in D 32 die des 1FK2105-4AF sind, den Autonox nennt. 0,18 mm beim Verweilen, bis zu 0,66 mm am unteren Rand in Ruhe.
 - **Singularität**: die höchste Konditionszahl der Jacobi-Matrix im Zyklus gegen `ratings.max_condition_number` (5). Nahe einer Singularität bewegt ein kleiner Motorwinkel die Plattform weit, und die Motormomente für eine Kraft wachsen unbegrenzt; im Arbeitsraum sind es bis zu 3,6, im Zyklus 2,07.
 - **Keine Prüfungen für Riemen, Riemenscheibe oder Führung**: Der Delta hat keine.
@@ -835,8 +879,8 @@ Was der Delta nicht hat: elastische Stäbe und Kugelgelenke, die Biegung der Arm
 ```text
 $ sim-cli verdicts delta-d2
 motor-peak,1,0.5599,1.000,ok
-gearbox-continuous,1,67.45,259.0,ok
-gearbox-peak,1,150.1,347.0,ok
+gearbox-continuous,1,67.45,347.0,ok
+gearbox-peak,1,150.1,278.0,ok
 ...
 settling,,0.0002105,0.0005000,ok
 singularity,,1.135,5.000,ok
@@ -918,7 +962,7 @@ dass sich auf jedem Querweg jede Achse bewegt: 0,906 s.
 
     $ sim-cli verdicts parallel-scara
     motor-peak,1,0.4959,1.000,ok
-    gearbox-peak,1,137.4,347.0,ok
+    gearbox-peak,1,137.4,278.0,ok
     ...
     settling,,0.0003347,0.0005000,ok
     screw-speed,3,1513,5160,ok
@@ -926,7 +970,7 @@ dass sich auf jedem Querweg jede Achse bewegt: 0,906 s.
 Alle Prüfungen bestehen, auch mit `--bands`. Die Platte trägt 12,8 kg (beide Einheiten, Schlitten und Nutzlast) statt
 6,4 kg beim D2, deshalb beschleunigen die Achsen mit 30 m/s² statt 50. Ihre Getriebe sind inzwischen die SP100 des D2,
 und bei 50 (`--set axis.x.max_acceleration_m_s2=50 --set axis.y.max_acceleration_m_s2=50`) besteht weiter jede Prüfung:
-die Armgetriebe bei 225 N m ihres T2B von 347 N m, Motor 1 bei 0,83 seiner Spitze. Eine Achse schaltet `--set z_axis.enabled=false` oder `--set tool_turn.enabled=false` ab; dann brauchen
+die Armgetriebe bei 225 N m ihrer 278 N m, Motor 1 bei 0,83 seiner Spitze. Eine Achse schaltet `--set z_axis.enabled=false` oder `--set tool_turn.enabled=false` ab; dann brauchen
 die Ziele des Zyklus und `start.pose` entsprechend weniger Werte.
 
 ### Der Wafer-Handler
@@ -1134,7 +1178,7 @@ rollt, nickt und giert sie, jeweils aus der Lage davor, und bringt sie waagrecht
 $ sim-cli verdicts hexapod-rotary
 settling,,0.0004185,0.001000,ok
 singularity,,3.589,15.00,ok
-gearbox-peak,3,144.6,347.0,ok
+gearbox-peak,3,144.6,278.0,ok
 crank-dead-centre,1,0.4372,1.222,ok
 rod-buckling,4,767.1,3530,ok
 platform-ball-joint,1,0.5734,0.6981,ok
@@ -1149,7 +1193,7 @@ Kugelgelenke. Ein Ziel wird abgelehnt, wo eine Stange nicht hinreicht, eine Kurb
 `workspace.min_dead_centre_margin_deg`, ein Kugelgelenk seinen Winkel verließe, zwei Stangen sich näher kämen als
 `workspace.min_rod_clearance_m` oder nahe einer Singularität. `crank.branch` wählt die Lage der Kurbeln (`"out"` oder
 `"in"`) einmal für alle Beine.
-Im Zyklus nutzen die Motoren höchstens 37 % ihrer Momentenkennlinie, die Getriebe sehen höchstens 145 ihrer 347 N m (T2B; Nennmoment T2N 277 N m),
+Im Zyklus nutzen die Motoren höchstens 37 % ihrer Momentenkennlinie, die Getriebe sehen höchstens 145 ihrer 278 N m,
 die Kurbeln bleiben mindestens 65° von ihren Totpunkten, die Stangen tragen höchstens 767 N gegen die 3530 N, die ihr
 Knicken erlaubt, und die Plattform beruhigt sich auf 0,42 mm: vieles davon ist die Verdrehung und das Spiel der Getriebe
 unter dem Gewicht des Sitzes, die die Geber der Motoren nicht sehen. Die Drehzahlregler haben
@@ -1309,16 +1353,16 @@ Prüfungen der Motoren beide Enden des Wickels:
 
 ```text
 $ sim-cli verdicts winder
-check,motor,value,limit,result
+check,motor,value,limit,result,unit,source,note
 ...
-web-tension,,102.6,250.0,ok
-web-slack,,0.3106,1.000,ok
-dancer-travel,,0.000007135,0.04000,ok
-inertia-ratio,unwind,10.40,15.00,ok
-torque-at-full-roll,unwind,4.088,18.00,ok
-torque-at-core,unwind,1.205,18.00,ok
-speed-at-core,unwind,311.1,508.8,ok
-tension-torque-at-full-roll,unwind,2.204,5.400,ok
+web-tension,,102.6,250.0,ok,N,estimate,
+web-slack,,0.3106,1.000,ok,1,estimate,
+dancer-travel,,0.000007135,0.04000,ok,m,estimate,
+inertia-ratio,unwind,10.40,15.00,ok,1,estimate,
+torque-at-full-roll,unwind,4.088,18.00,ok,N m,not-stated,
+torque-at-core,unwind,1.205,18.00,ok,N m,not-stated,
+speed-at-core,unwind,311.1,508.8,ok,rad/s,not-stated,
+tension-torque-at-full-roll,unwind,2.204,5.400,ok,N m,not-stated,
 ...
 ```
 

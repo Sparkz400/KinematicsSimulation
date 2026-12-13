@@ -104,7 +104,9 @@ The operating points are those of the analysis (motor speed and torque, sampled 
 field-weakened curve bends) and the S1 box (rated torque up to the rated speed), as in the app.
 
 The verdict table prints value and limit as `sim-cli verdicts` does (four significant digits, no exponent) and
-"Save as CSV" writes its lines `check,motor,value,limit,result`. The margin is the sizing report's: what is left of the
+"Save as CSV" writes its lines `check,motor,value,limit,result,unit,source,note` (the last three as in
+[`sim-cli verdicts`](user-guide.md)). The table names each limit's source, shows a life above 10^6 h as "> 1e6" with no
+margin, and lists the checks that were not judged, with why; the summary counts them and never says all pass then. The margin is the sizing report's: what is left of the
 limit, 1 − value / limit, or 1 − limit / value for a check that must stay above its limit (`analysis::utilisation`);
 a check passes exactly where it is not below 0, and the page marks one below 10 % in red.
 

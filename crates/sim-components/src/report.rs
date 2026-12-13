@@ -65,13 +65,16 @@ pub struct Report {
 /// comment; a `[cad]` line, which the CAD tools write per key, marks only the key right below it. A tag in a comment
 /// at the end of a key's line marks that key. One right above or after a table header marks every key of the table
 /// that has none of its own. A comment naming two tags gives both, "[catalogue] / [estimate]": which value is which
-/// is in its words.
+/// is in its words. A comment that calls its values a placeholder ("Placeholder:", "Placeholders for a drive of this
+/// size", or the tag "[placeholder]") gives "[placeholder]". A switch (true or false, `effects.*`) is a choice, not a
+/// datum: it gets no source, though a comment above it may name a tag of the values it switches on.
 pub fn sources(text: &str) -> BTreeMap<String, String> {
     let tags = |comment: &str| {
         let lower = comment.to_lowercase();
         let mut found: Vec<(usize, &str)> = ["catalogue", "estimate", "cad"]
             .into_iter()
             .filter_map(|t| lower.find(&format!("[{t}]")).map(|at| (at, t)))
+            .chain(lower.find("placeholder").map(|at| (at, "placeholder")))
             .collect();
         found.sort();
         (!found.is_empty()).then(|| found.iter().map(|(_, t)| format!("[{t}]")).collect::<Vec<_>>().join(" / "))
@@ -92,13 +95,15 @@ pub fn sources(text: &str) -> BTreeMap<String, String> {
         } else if let Some(name) = code.strip_prefix('[').and_then(|l| l.split(']').next()) {
             (table, table_tag, block, current) =
                 (Some(name.trim().to_string()), tags(comment).or(block.flatten()), None, None);
-        } else if let (Some(table), Some((key, _))) = (&table, code.split_once('=')) {
+        } else if let (Some(table), Some((key, value))) = (&table, code.split_once('=')) {
             if let Some(found) = block.take() {
                 current = found;
             }
             let key = key.trim().trim_matches('"');
             let path = if table.is_empty() { key.to_string() } else { format!("{table}.{key}") };
-            if let Some(t) = tags(comment).or_else(|| current.clone()).or_else(|| table_tag.clone()) {
+            let switch = matches!(value.trim(), "true" | "false");
+            if let (false, Some(t)) = (switch, tags(comment).or_else(|| current.clone()).or_else(|| table_tag.clone()))
+            {
                 out.insert(path, t);
             }
             if current.as_deref() == Some("[cad]") {
@@ -131,15 +136,14 @@ pub fn make(
     let t = |key: &str| tr.tr(key).to_string();
     let motor_name =
         |k: Option<usize>| k.map_or(String::new(), |k| format!("{} ({})", motors[k].id, tr.tr(motors[k].key)));
-    let failed = judged.iter().filter(|b| !(if bands { b.ok } else { b.verdict.ok })).count();
-    let passed = failed == 0;
+    let nominal: Vec<_> = judged.iter().filter(|b| b.nominal).map(|b| b.verdict.clone()).collect();
+    let unjudged = crate::marks::not_judged(entry, &resolved, nominal.iter().map(|v| (v.check, v.motor)))?;
+    let counts = crate::marks::Counts::of(&judged, bands, unjudged.len());
+    // A check not judged is no failure: the report says so and which (exit code and sign-off as before).
+    let passed = counts.fail == 0 && counts.fail_within_bounds == 0;
 
     let mut blocks = vec![Block::Heading(t("report-machine"))];
-    let summary = if passed {
-        tr.tr_arg("report-pass", &judged.len().to_string())
-    } else {
-        tr.tr_arg("report-fail", &format!("{failed} / {}", judged.len()))
-    };
+    let summary = counts.text(tr);
     // The last row is stamped at the start of its sample: the cycle lasts one sample step longer.
     let duration =
         rows.last().map_or(0.0, |r| r[0] + if rows.len() > 1 { r[0] - rows[rows.len() - 2][0] } else { 0.0 });
@@ -155,7 +159,9 @@ pub fn make(
         vec![t("report-item"), t("report-value")],
         facts.into_iter().map(|(k, v)| (vec![t(k), v], false)).collect(),
     ));
-    let source_of = provenance(entry, text, named, &resolved, tr)?;
+    let origins = crate::marks::Origins::new(entry, text, named, &resolved)?;
+    let source_of = provenance(&origins, tr);
+    let ids: Vec<&str> = motors.iter().map(|m| m.id).collect();
     // Resolving empties `[parts]`: its names come from `named`.
     let parts =
         named.leaves().into_iter().filter(|(path, value)| path.starts_with("parts.") && value.as_str() != Some(""));
@@ -300,29 +306,59 @@ pub fn make(
 
     blocks.push(Block::Heading(t("report-verdicts")));
     blocks.push(Block::Text(t("report-verdicts-text")));
-    let head = ["report-check", "report-motor", "report-value", "report-limit", "report-margin", "report-result"]
-        .map(t)
-        .to_vec();
+    let head = [
+        "report-check",
+        "report-motor",
+        "report-value",
+        "report-limit",
+        "report-margin",
+        "report-result",
+        "report-limit-source",
+        "report-note",
+    ]
+    .map(t)
+    .to_vec();
     let result = |ok: bool| t(if ok { "report-ok" } else { "report-not-ok" });
     let check = |b: &Band| {
         let linear = b.verdict.motor.is_some_and(|k| sim.machine.motor_linear(k));
         tr.tr(&check_key(b.verdict.check, linear)).to_string()
     };
-    let verdict_rows = judged.iter().map(|b| {
+    let verdict_rows = judged.iter().filter(|b| b.nominal).map(|b| {
         let v = &b.verdict;
+        let within = bands && v.ok && !b.ok;
+        let capped = crate::marks::life_above_cap(v);
+        let notes = crate::marks::notes(b, bands, tr).iter().map(|n| n.text(tr)).collect::<Vec<_>>().join("; ");
         (
             vec![
                 check(b),
                 motor_name(v.motor),
-                number(v.value),
+                if capped { format!("> {:e}", crate::marks::LIFE_CAP_H) } else { number(v.value) },
                 number(v.limit),
-                margin(1.0 - utilisation(v)),
-                result(v.ok),
+                if capped { "–".into() } else { margin(1.0 - utilisation(v)) },
+                if within { t("report-ok-fails-within-bounds") } else { result(v.ok) },
+                tr.tr(&origins.verdict(v, &ids).key()).to_string(),
+                notes,
             ],
-            !v.ok,
+            !v.ok || within,
         )
     });
     blocks.push(Block::Table(head, verdict_rows.collect()));
+    if !unjudged.is_empty() {
+        blocks.push(Block::Text(t("report-not-judged-text")));
+        let rows = unjudged.iter().map(|n| {
+            let linear = n.motor.is_some_and(|k| sim.machine.motor_linear(k));
+            (vec![tr.tr(&check_key(n.check, linear)).to_string(), motor_name(n.motor), n.text(tr)], false)
+        });
+        blocks
+            .push(Block::Table(["report-check", "report-motor", "report-not-judged"].map(t).to_vec(), rows.collect()));
+    }
+    if !bands {
+        let resting = crate::marks::on_estimates(&origins, &ids, &nominal);
+        if !resting.is_empty() {
+            let named = resting.iter().map(|c| tr.tr(&check_key(c, false)).to_string()).collect::<Vec<_>>();
+            blocks.push(Block::Text(tr.tr_arg("report-on-estimates", &named.join("; "))));
+        }
+    }
     if bands {
         blocks.push(Block::Heading(t("report-bands")));
         blocks.push(Block::Text(tr.tr_arg("report-bands-text", &bounds(&resolved)?.len().to_string())));
@@ -330,17 +366,13 @@ pub fn make(
             .map(t)
             .to_vec();
         let band_rows = judged.iter().map(|b| {
-            (
-                vec![
-                    check(b),
-                    motor_name(b.verdict.motor),
-                    number(b.low),
-                    number(b.high),
-                    number(b.verdict.limit),
-                    result(b.ok),
-                ],
-                !b.ok,
-            )
+            // A limit with bounds of its own: its range, as the worst case may fail on it.
+            let limit = if b.limit_low == b.limit_high {
+                number(b.limit_low)
+            } else {
+                format!("{} … {}", number(b.limit_low), number(b.limit_high))
+            };
+            (vec![check(b), motor_name(b.verdict.motor), number(b.low), number(b.high), limit, result(b.ok)], !b.ok)
         });
         blocks.push(Block::Table(head, band_rows.collect()));
     }
@@ -368,32 +400,15 @@ pub fn make(
 }
 
 /// Where each value the run used comes from: set on top of the file, brought by a part named in `[parts]`, or the
-/// file's own comment tag (see `sources`).
-fn provenance<'a>(
-    entry: &MachineEntry,
-    text: &str,
-    named: &'a Config,
-    resolved: &'a Config,
-    tr: &'a Translations,
-) -> Result<impl Fn(&str) -> String + 'a, ConfigError> {
-    let (tags, file, from_parts) = (sources(text), Config::parse(text).ok(), catalog::resolve(entry, named)?);
-    Ok(move |path: &str| {
-        let (in_file, before, brought, used) = (
-            file.as_ref().and_then(|f| f.get(path).ok()),
-            named.get(path).ok(),
-            from_parts.get(path).ok(),
-            resolved.get(path).ok(),
-        );
-        // `[parts]` itself is emptied by resolving: its names are judged before.
-        let parts = path.starts_with("parts.");
-        if (!parts && used != brought) || (brought == before && before != in_file) || (parts && before != in_file) {
-            tr.tr("report-source-set").to_string()
-        } else if !parts && brought != before {
-            tr.tr("report-source-parts").to_string()
-        } else {
-            tags.get(path).cloned().unwrap_or_else(|| tr.tr("report-source-none").to_string())
-        }
-    })
+/// file's own comment tag (see `sources`), as `marks::Origins` tells it.
+fn provenance<'a>(origins: &'a crate::marks::Origins, tr: &'a Translations) -> impl Fn(&str) -> String + 'a {
+    use crate::marks::Origin;
+    move |path: &str| match origins.of(path) {
+        Origin::Set => tr.tr("report-source-set").to_string(),
+        Origin::Parts => tr.tr("report-source-parts").to_string(),
+        Origin::Tag(tag) => tag,
+        Origin::None => tr.tr("report-source-none").to_string(),
+    }
 }
 
 /// A config path with its parameter label where the translations have one (`param-<leaf>`).
@@ -1000,6 +1015,12 @@ g = 0.9
 f = 1
 [thermal] # [estimate]
 h = 2
+[effects]
+# Off in the shipped configs: the stiffnesses are [estimate]s.
+base_compliance = false
+[ratings]
+# Placeholders for a drive of this size: the capacitors take the braking.
+dc_link_capacitance_uf = 110.0
 [[cycle.segment]]
 # [cad]
 g = 1
@@ -1020,7 +1041,9 @@ g = 1
         assert_eq!(get("mass.g"), Some("[catalogue] / [estimate]"));
         assert_eq!(get("belt.f"), None);
         assert_eq!(get("thermal.h"), Some("[estimate]"), "a tag after the header");
-        assert_eq!(s.len(), 9, "nothing from the cycle's segments: {s:?}");
+        assert_eq!(get("effects.base_compliance"), None, "a switch is no datum");
+        assert_eq!(get("ratings.dc_link_capacitance_uf"), Some("[placeholder]"), "a comment calling it a placeholder");
+        assert_eq!(s.len(), 10, "nothing from the cycle's segments: {s:?}");
     }
 
     #[test]

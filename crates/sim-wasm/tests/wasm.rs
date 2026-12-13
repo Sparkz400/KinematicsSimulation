@@ -29,6 +29,10 @@ fn sizing_matches_the_command_line_verdicts() {
     assert!(json.contains(&format!("\"cycle_s\":{:?}", load.duration)), "{json}");
     // Labels come from the translations, not the check ids.
     assert!(json.contains("Winding rise"), "{json}");
+    // Each row says its unit, its limit's source and its notes; the summary and the checks not judged come along.
+    for key in ["\"unit\":", "\"source\":", "\"note_ids\":", "\"capped\":", "\"summary\":", "\"not_judged\":["] {
+        assert!(json.contains(key), "{key} missing in {json}");
+    }
 }
 
 /// A config the page sends is read as a config file: a changed value counts, a misspelt key is refused by name.
