@@ -199,9 +199,26 @@ fn machine_files_are_listed_handed_in_and_run() {
         "t-gantry.toml",
         "xyz-portal.toml",
     ];
+    // Listed by their own [machine] name, not the file name; one that takes a registered machine's name (its key) is
+    // marked as that machine's file form.
+    let rows: Vec<serde_json::Value> = serde_json::from_str(&list).unwrap();
     for name in names {
-        assert!(list.contains(&format!("\"id\":\"file:{name}\",\"name\":\"{name}\",\"file\":true")), "{list}");
+        let row = rows.iter().find(|r| r["id"] == format!("file:{name}")).unwrap_or_else(|| panic!("{name}: {list}"));
+        assert_eq!(row["file"], true);
+        assert!(!row["name"].as_str().unwrap().ends_with(".toml"), "{row}");
     }
+    let of = |file: &str| rows.iter().find(|r| r["id"] == format!("file:{file}")).unwrap()["of"].clone();
+    assert_eq!(of("corexy.toml"), serde_json::Value::Null);
+    for lang in ["en", "de"] {
+        let rows: Vec<serde_json::Value> = serde_json::from_str(&handle(0, lang).unwrap()).unwrap();
+        let file = rows.iter().find(|r| r["id"] == "file:single-axis.toml").unwrap();
+        let builtin = rows.iter().find(|r| r["id"] == file["of"]).unwrap_or_else(|| panic!("{file}"));
+        assert_eq!((file["name"].clone(), builtin["file"].clone()), (builtin["name"].clone(), false.into()), "{lang}");
+    }
+    let names_de: Vec<serde_json::Value> = serde_json::from_str(&handle(0, "de").unwrap()).unwrap();
+    let single =
+        |rows: &[serde_json::Value]| rows.iter().find(|r| r["id"] == "file:single-axis.toml").unwrap()["name"].clone();
+    assert_ne!(single(&rows), single(&names_de), "translated");
     let text = include_str!("../../../machines/single-axis.toml");
     assert!(handle(1, "file:single-axis.toml").unwrap().contains("[machine]"));
     let shipped = handle(2, "file:single-axis.toml\nen\n").unwrap();
@@ -450,21 +467,39 @@ fn obstacles_are_drawn() {
 }
 
 /// The sizing check has every column of `sim-cli analyze`: housing rise, drive overload, current and energy among
-/// them, the values of the native analysis; and per motor the operating points and the torque-speed curve.
+/// them, the values of the native analysis; and per motor the operating points and the torque-speed curve. A figure
+/// whose effect is off is null (the page's "–"), not a 0 that reads as measured: the housing rise without
+/// effects.motor_thermal_nodes, the drive overload without effects.drive_overload, the braking resistor and DC link
+/// figures without effects.dc_link, the energy fed back into the mains without effects.regenerative_supply, and the
+/// dwell error on a path.
 #[test]
 fn sizing_has_the_columns_of_analyze() {
     let entry = sim_machines::MACHINES[0];
-    let json = handle(2, &format!("{}\nen\n", entry.id)).unwrap();
-    let mut sim = sim_components::Sim::new(entry, &entry.config()).unwrap();
+    let on = |cfg: &str| {
+        let mut text = entry.default_config.to_string();
+        for effect in ["motor_thermal_nodes", "drive_overload", "regenerative_supply"] {
+            text = text.replacen(&format!("\n{effect} = false\n"), &format!("\n{effect} = true\n"), 1);
+        }
+        if cfg == "dc_link off" {
+            text = text.replacen("\ndc_link = true\n", "\ndc_link = false\n", 1);
+        }
+        text
+    };
+    let text = on("");
+    let json = handle(2, &format!("{}\nen\n{text}", entry.id)).unwrap();
+    let mut sim = sim_components::Sim::new(entry, &sim_core::Config::parse(&text).unwrap()).unwrap();
     let load = sim_components::analysis::analyse_cycle_with(&mut sim, false).unwrap();
     let m = &load.motors[0];
+    assert!(m.housing_rise > 0.0 && m.drive_overload > 0.0 && m.mains_energy > 0.0, "{m:?}");
     for (key, value) in [
         ("rms_current_a", m.rms_current),
         ("housing_rise_k", m.housing_rise),
         ("drive_overload", m.drive_overload),
         ("energy_in_j", m.energy_in),
         ("mains_energy_j", m.mains_energy),
+        ("dc_link_peak_voltage_v", m.peak_dc_link_voltage),
         ("path_error_peak_m", load.path_error_peak),
+        ("dwell_error_peak_m", load.dwell_error_peak),
     ] {
         assert!(json.contains(&format!("\"{key}\":{value:?}")), "{key} {value:?} missing in {json}");
     }
@@ -472,6 +507,41 @@ fn sizing_has_the_columns_of_analyze() {
         ["belt_tension_min_n", "guide_life_h", "motor_bearing_life_h", "\"points\":[[", "\"curve\":[[", "\"s1\":[["]
     {
         assert!(json.contains(key), "{key}");
+    }
+    let nulls = |json: &str| -> Vec<String> {
+        let v: serde_json::Value = serde_json::from_str(json).unwrap();
+        let motor = v["motors"][0].as_object().unwrap().iter().filter(|(_, x)| x.is_null()).map(|(k, _)| k.clone());
+        let wide = v.as_object().unwrap().iter().filter(|(_, x)| x.is_null()).map(|(k, _)| k.clone());
+        motor.chain(wide).collect()
+    };
+    let default = nulls(&handle(2, &format!("{}\nen\n", entry.id)).unwrap());
+    for key in ["housing_rise_k", "drive_overload", "mains_energy_j", "tracking_error_peak_m"] {
+        assert!(default.contains(&key.to_string()), "{key} not null in {default:?}");
+    }
+    assert!(!default.contains(&"dc_link_peak_voltage_v".to_string()), "{default:?}");
+    let without_link = nulls(&handle(2, &format!("{}\nen\n{}", entry.id, on("dc_link off"))).unwrap());
+    for key in
+        ["braking_resistor_energy_j", "braking_resistor_mean_power_w", "dc_link_peak_voltage_v", "mains_energy_j"]
+    {
+        assert!(without_link.contains(&key.to_string()), "{key} not null in {without_link:?}");
+    }
+    let single = sim_machines::MACHINES[1].id;
+    let on_path = nulls(&handle(2, &format!("{single}\nen path\n\n---\nline,0.5\n")).unwrap());
+    assert!(
+        on_path.contains(&"dwell_error_peak_m".to_string()) && !on_path.contains(&"tracking_error_peak_m".to_string())
+    );
+    // A tool without an axis in m has no place error (null, not 0); one without an axis in rad no turn error.
+    let units = |e: &'static sim_core::MachineEntry| {
+        let sim = sim_components::Sim::new(e, &e.config()).unwrap();
+        sim.machine.axes().iter().map(|a| a.unit).collect::<Vec<_>>()
+    };
+    assert!(!units(entry).contains(&"rad"));
+    assert!(default.contains(&"path_angle_error_peak_rad".to_string()), "{default:?}");
+    let turning = sim_machines::MACHINES.iter().find(|e| units(e).iter().all(|&u| u == "rad")).unwrap();
+    let turning = nulls(&handle(2, &format!("{}\nen\n", turning.id)).unwrap());
+    for (key, null) in [("path_error_peak_m", true), ("dwell_error_peak_m", true), ("path_angle_error_peak_rad", false)]
+    {
+        assert_eq!(turning.contains(&key.to_string()), null, "{key} in {turning:?}");
     }
 }
 
@@ -530,6 +600,7 @@ fn page_texts_in_both_languages() {
     assert!(de.contains("\"quantity-torque\":\"Drehmoment\""), "{de}");
     let en = handle(7, "en").unwrap();
     assert!(en.contains("\"web-col-housing_rise_k\":\"Housing rise [K]\""), "{en}");
+    assert!(en.contains("\"web-col-mains_energy_j\":\"Fed back into the mains [J]\""), "{en}");
     let keys = |ftl: &str| -> Vec<String> {
         let lines = ftl.lines().filter(|l| !l.starts_with('#'));
         lines.filter_map(|l| l.split_once(" = ").map(|(k, _)| k.to_string())).collect()
@@ -673,19 +744,25 @@ fn the_wasm_build_agrees_with_the_native_numbers() {
     }
     let script = [
         "const [file, kind, text] = process.argv.slice(1);",
-        "WebAssembly.instantiate(require('fs').readFileSync(file), {}).then(({ instance: { exports: w } }) => {",
+        // The page's import: the last seconds simulated it was told go to stderr.
+        "let told = 0; const env = { progress: (s) => { told = s; } };",
+        "WebAssembly.instantiate(require('fs').readFileSync(file), { env }).then(({ instance: { exports: w } }) => {",
         "const bytes = new TextEncoder().encode(text), ptr = w.alloc(bytes.length);",
         "new Uint8Array(w.memory.buffer, ptr, bytes.length).set(bytes);",
         "const code = w.call(+kind, ptr, bytes.length);",
         "process.stdout.write(new TextDecoder().decode(new Uint8Array(w.memory.buffer, w.out_ptr(), w.out_len())));",
-        "process.exitCode = code; });",
+        "process.stderr.write(String(told)); process.exitCode = code; });",
     ]
     .join("\n");
+    let told = std::cell::Cell::new(0.0);
     let in_wasm = |kind: u32, request: &str| -> Option<serde_json::Value> {
         let run =
             std::process::Command::new("node").args(["-e", &script, &module, &kind.to_string(), request]).output();
         match run {
-            Ok(out) if out.status.success() => Some(json(&String::from_utf8_lossy(&out.stdout))),
+            Ok(out) if out.status.success() => {
+                told.set(String::from_utf8_lossy(&out.stderr).trim().parse().unwrap_or(f64::NAN));
+                Some(json(&String::from_utf8_lossy(&out.stdout)))
+            }
             Ok(out) => panic!("node: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)),
             Err(e) => {
                 eprintln!("skipped: no node ({e})");
@@ -702,6 +779,10 @@ fn the_wasm_build_agrees_with_the_native_numbers() {
         let Some(wasm) = in_wasm(2, &request) else { return };
         let native = json(&handle(2, &request).unwrap());
         close(wasm["cycle_s"].as_f64().unwrap(), native["cycle_s"].as_f64().unwrap(), 0.0, 4, "cycle_s");
+        // The page heard how far it got: at least the measured cycle, less the 0.5 s between two reports. (How many
+        // passes run before it depends on the machine's warm start, so no more is asked.)
+        let cycle = native["cycle_s"].as_f64().unwrap();
+        assert!(told.get() >= cycle - 0.5, "{id}: told {} s for a cycle of {cycle} s", told.get());
         let (wv, nv) = (wasm["verdicts"].as_array().unwrap(), native["verdicts"].as_array().unwrap());
         assert_eq!(wv.len(), nv.len());
         for (w, n) in wv.iter().zip(nv) {
