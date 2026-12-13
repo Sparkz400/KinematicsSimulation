@@ -5330,6 +5330,19 @@ below is written and needs its first run (and the see-it-fail check where it say
   `effects.bristle_damping_fade` (Olsson's σ1 exp(−(v/v_d)²), v_d = v_s / 10), off as shipped and where absent, in the 20
   configs with LuGre guides, en+de labels, the SciPy reference follows it. On, it moved the single axis's and T-gantry's
   verdicts by 0.1 to 1 % (settling 20.76 → 19.18 µm). Seen failing: `the_bristle_damping_fades_so_that_a_breakaway_gives_no_energy_back`.
+- **Bristle damping fade on as shipped** (13 December 2026, owner's decision). `effects.bristle_damping_fade = true` in
+  the 20 configs with LuGre guides (the machines' `default.toml`, the T-gantry's `conveyor.toml` and `exct-30.toml`, the
+  linear delta's `conveyor.toml`, `machines/*.toml`, which are also the New machine dialog's templates), as the passive
+  model. A config without the key keeps the constant σ1 (`Lugre::from_config`, unchanged): every user file is keyless,
+  since no release carried the switch, and the house rule for a switch added later is that its absence keeps the
+  results (`thermal_warm_start`, `iron_loss`, `braking_resistor_heating`, `gearbox_mesh_friction`). Verdicts of every
+  built-in machine and machine file before and after: the 32 without LuGre guides byte-identical; the 20 moved by up to
+  2.5 % in torques, currents and temperatures, more in the ringing (stepper axis settling 10.86 → 3.88 µm, motor-peak
+  +8.6 %, stepper-synchronism +10.6 %; linear delta settling −13.9 %); no pass/fail flip. The single axis's drive
+  reference (constant σ1) now sets the switch off in its stage files (`# set` line, as a rerun of the script writes it;
+  seen failing without: stage 3 following error 16 % of its peak against 2e-4). The T-gantry's `scipy_trace.csv`
+  must be written again (`reference_move_matches_scipy` fails: z 0.250864 against 0.250808 m at 58 ms). The
+  verdict and analyze examples of the docs take the moved values; the `--bands` examples were run again.
 - **Gearbox thermal speed** (`analysis.rs`, `catalog.rs`). New verdict `gearbox-thermal-speed`: the time mean of the
   motor's |speed| over the pass, dwells included (WITTENSTEIN "incl. pause time", Harmonic Drive, Siemens; Apex leaves
   pauses out, so it reads low for Apex; Neugart gives no formula), against `ratings.gearbox_rated_input_speed_rpm` (n1N).
