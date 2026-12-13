@@ -81,7 +81,8 @@ pub struct TogglePress {
     /// The ram and the lower link's rest, the die (payload) apart.
     pub m_ram: f64,
     pub payload: f64,
-    pub attached: bool,
+    /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
+    pub payload_share: f64,
     pub g: f64,
     pub(crate) process: Option<Table>,
     /// The process force fades out over this ram speed upwards, m/s.
@@ -169,7 +170,7 @@ impl TogglePress {
             m_knee: (1.0 - rod_share) * rod + knee_share * lower,
             m_ram: cfg.positive("ram.mass_kg")? + (1.0 - knee_share) * lower,
             payload: payload(cfg)?,
-            attached: true,
+            payload_share: 1.0,
             g: gravity(cfg)?,
             process: if cfg.bool("effects.process_force")? {
                 Some(Table::from_config(cfg, "process.distance_m", "process.force_n")?)
@@ -243,7 +244,7 @@ impl TogglePress {
     }
 
     fn m_x(&self) -> f64 {
-        self.m_ram + if self.attached { self.payload } else { 0.0 }
+        self.m_ram + self.payload_share * self.payload
     }
 
     /// What the knee and the upper link put in J: m_up a^2 / 3 + m_knee a^2.
@@ -373,7 +374,10 @@ impl Mechanism for TogglePress {
                 - self.m_x() * p.x[0])
     }
     fn set_payload_attached(&mut self, attached: bool) {
-        self.attached = attached;
+        self.payload_share = if attached { 1.0 } else { 0.0 };
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
     }
     /// The speed term of J(q) needs the feedforward's speed terms.
     fn tool_is_joints(&self) -> bool {
@@ -539,7 +543,7 @@ impl Mechanism for TogglePress {
             [0.0, 0.0, ram - 0.03],
             [0.2, 0.22, 0.26],
         ));
-        if self.attached && self.payload > 0.0 {
+        if self.payload_share > 0.0 && self.payload > 0.0 {
             out.parts.push(Part::new(
                 "payload",
                 Shape::Box { size: [0.08, 0.08, 0.04] },

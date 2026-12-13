@@ -238,7 +238,8 @@ pub struct ScissorMachine {
     arms: f64,
     m_weight: f64,
     m_payload: f64,
-    payload_attached: bool,
+    /// The share of the payload on the platform (`Machine::set_payload_share`), 0 to 1.
+    payload_share: f64,
     brake_engaged: bool,
     /// An obstacle's push on the platform along z (`Machine::set_tool_force`), N; held until changed.
     tool_push: f64,
@@ -291,7 +292,7 @@ impl ScissorMachine {
             arms,
             m_weight: v("platform_kg") + 0.5 * arms,
             m_payload: if cfg.bool("effects.payload")? { v("payload_kg") } else { 0.0 },
-            payload_attached: true,
+            payload_share: 1.0,
             brake_engaged: false,
             tool_push: 0.0,
             screw_efficiency,
@@ -328,10 +329,10 @@ impl ScissorMachine {
     }
 
     fn m_nt(&self) -> f64 {
-        self.m_moving + if self.payload_attached { self.m_payload } else { 0.0 }
+        self.m_moving + self.payload_share * self.m_payload
     }
     fn m_g(&self) -> f64 {
-        self.m_weight + if self.payload_attached { self.m_payload } else { 0.0 }
+        self.m_weight + self.payload_share * self.m_payload
     }
 
     /// M, the velocity term m h' h'' w^2 and Q_g at theta and its speed w.
@@ -553,7 +554,7 @@ impl Machine for ScissorMachine {
         let [h, d1, _] = self.height(theta);
         let (u, du) = (span_low - lever * theta, -lever * w);
         let (stage, rise) = (h / stages, d1 * w / stages);
-        let platform = self.m_weight - 0.5 * self.arms + if self.payload_attached { self.m_payload } else { 0.0 };
+        let platform = self.m_weight - 0.5 * self.arms + self.payload_share * self.m_payload;
         add_point(&mut f, platform, [0.0, 0.0, h], [0.0, 0.0, d1 * w]);
         let pair = self.arms / stages;
         for k in 0..stages as usize {
@@ -565,7 +566,10 @@ impl Machine for ScissorMachine {
         Some(f)
     }
     fn set_payload_attached(&mut self, attached: bool) {
-        self.payload_attached = attached;
+        self.payload_share = if attached { 1.0 } else { 0.0 };
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
     }
     /// The push acts on the platform, the tool (`push`): h' F on the arms' angle, whose power is F times the platform's
     /// speed.
@@ -754,7 +758,7 @@ impl Machine for ScissorMachine {
             [0.0, 0.0, h + 0.015],
             [0.55, 0.55, 0.6],
         ));
-        if self.payload_attached && self.m_payload > 0.0 {
+        if self.payload_share > 0.0 && self.m_payload > 0.0 {
             out.parts.push(Part::new(
                 "payload",
                 Shape::Box { size: [0.2, 0.2, 0.15] },

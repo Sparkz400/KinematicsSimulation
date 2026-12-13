@@ -647,6 +647,58 @@ fn the_scissor_lifts_gearbox_carries_the_screws_loss_both_ways() {
     }
 }
 
+/// The scissor lift takes its load over and gives it back over the `[gripper]`'s times (effects.gripper_time), linearly,
+/// not in one step. Its cycle gives the 200 kg back at the top (h = 1.4 m) and takes it over at the bottom (0.6 m), at
+/// rest, each over 0.3 s. With the share s of the payload on, the weight is W = (60 + 20 + 200 s) 9.80665 N and the foot
+/// carries F = W 2 cot(alpha) (see above), 2 cot = 2.040408 at the top and 6.359594 at the bottom:
+/// - at the top, s = 3/4, 1/2, 1/4 a quarter, half and three quarters into the time: 4602.20, 3601.72, 2601.24 N;
+/// - at the bottom, s = 1/4, 1/2, 3/4: 8107.62, 11225.94, 14344.25 N.
+///
+/// Within 1 % of the payload's share of the force (4001.91 and 12473.26 N): the drive holds the platform to some
+/// micrometres on its end stops. As a step the force stayed at s = 1 (s = 0) until the time was over.
+#[test]
+fn the_scissor_lift_takes_its_load_over_linearly_over_the_gripper_time() {
+    let cfg = scissor_file().config();
+    assert!(cfg.bool("effects.gripper_time").unwrap() && cfg.f64("gripper.close_s").unwrap() == 0.3);
+    assert_eq!(cfg.f64("gripper.open_s").unwrap(), 0.3);
+    let mut sim = Sim::new(scissor_file(), &cfg).unwrap();
+    let force = sim.signal_index("scissor.scissor.actuator_force").unwrap();
+    sim.command(Command::StartCycle).unwrap();
+    // Each gripper action: when it started, and the force at the quarters of its time.
+    let mut actions: Vec<(f64, Vec<f64>)> = Vec::new();
+    let mut values = Vec::new();
+    sim.run(36.0, |s| {
+        if !s.control.gripper_acting() {
+            return;
+        }
+        if actions.last().is_none_or(|(start, _)| s.time() > start + 0.3) {
+            actions.push((s.time(), Vec::new()));
+        }
+        let (start, seen) = actions.last_mut().unwrap();
+        if s.time() >= *start + 0.075 * (seen.len() + 1) as f64 && seen.len() < 3 {
+            s.sample(&mut values);
+            seen.push(values[force]);
+        }
+    });
+    let by_hand = [([4602.20, 3601.72, 2601.24], 4001.91), ([8107.62, 11225.94, 14344.25], 12473.26)];
+    assert_eq!(actions.len(), 2, "{actions:?}");
+    for ((_, seen), (expected, payload)) in actions.iter().zip(by_hand) {
+        for (seen, expected) in seen.iter().zip(expected) {
+            assert!((seen - expected).abs() < 0.01 * payload, "{seen} N against {expected} N: {actions:?}");
+        }
+    }
+}
+
+/// The energy the scissor lift's load brings and takes while it is taken over and given back (effects.gripper_time)
+/// is booked every step, in the budget's payload row: the cycle's budget closes to 0.1 % of the supply (6e-8 measured;
+/// 54 % unaccounted with the share's energy booked only when the gripper is done).
+#[test]
+fn the_scissor_lifts_budget_closes_while_the_load_is_taken_over() {
+    let budget =
+        analyse_cycle(&mut Sim::new(scissor_file(), &scissor_file().config()).unwrap()).unwrap().budget.unwrap();
+    assert!(budget.unaccounted().abs() < 1e-3 * budget.supply, "{} J of {} J", budget.unaccounted(), budget.supply);
+}
+
 /// The scissor lift passes the standard suite (round trip, static hold, determinism, energy without losses, the loss
 /// budget with them), rigid and elastic, with and without the payload. The loss-free configs leave gravity out: held
 /// by a constant torque the lift is unstable at every height, as it needs less torque the higher it stands (the

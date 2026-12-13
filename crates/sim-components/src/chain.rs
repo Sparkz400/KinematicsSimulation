@@ -506,6 +506,9 @@ pub trait Mechanism: Send {
         0.0
     }
     fn set_payload_attached(&mut self, attached: bool);
+    /// As `Machine::set_payload_share`: the share of the payload carried, told after every `set_payload_attached`.
+    /// Ignored by default: the payload comes and goes as a step.
+    fn set_payload_share(&mut self, _share: f64) {}
     /// Whether the motors are linear motors (their signals in m, m/s, N): `Machine::motor_linear`. False by default.
     fn linear_motor(&self) -> bool {
         false
@@ -1909,6 +1912,9 @@ impl<M: Mechanism> Machine for JointMachine<M> {
         }
         self.payload_attached = attached;
         self.mechanism.set_payload_attached(attached);
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.mechanism.set_payload_share(share);
     }
     fn links(&self) -> Vec<String> {
         self.mechanism.links()

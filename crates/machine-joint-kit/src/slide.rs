@@ -33,7 +33,8 @@ pub struct Slide {
     drive: Drive,
     mass: f64,
     payload: f64,
-    attached: bool,
+    /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
+    payload_share: f64,
     g: f64,
     incline: f64,
     stroke: f64,
@@ -97,7 +98,7 @@ pub fn build(cfg: &Config, kind: Kind) -> Result<Box<dyn Machine>, ConfigError> 
         drive,
         mass: carriage,
         payload: payload(cfg, "mass.payload_kg")?,
-        attached: true,
+        payload_share: 1.0,
         g: gravity(cfg)?,
         incline: incline.to_radians(),
         stroke: joint.range.1,
@@ -110,7 +111,7 @@ pub fn build(cfg: &Config, kind: Kind) -> Result<Box<dyn Machine>, ConfigError> 
 
 impl Slide {
     fn moving(&self) -> f64 {
-        self.mass + if self.attached { self.payload } else { 0.0 }
+        self.mass + self.payload_share * self.payload
     }
 }
 
@@ -143,7 +144,10 @@ impl Mechanism for Slide {
         self.moving() * self.g * self.incline.sin() * q[0]
     }
     fn set_payload_attached(&mut self, attached: bool) {
-        self.attached = attached;
+        self.payload_share = if attached { 1.0 } else { 0.0 };
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
     }
 
     fn signal_infos(&self) -> Vec<SignalInfo> {
@@ -207,7 +211,7 @@ impl Mechanism for Slide {
             at(q[0], 0.03),
             [0.2, 0.22, 0.26],
         ));
-        if self.attached && self.payload > 0.0 {
+        if self.payload_share > 0.0 && self.payload > 0.0 {
             out.parts.push(Part::new("payload", Shape::Box { size: [0.1, 0.1, 0.08] }, at(q[0], 0.1), [0.2, 0.7, 0.3]));
         }
         let speed = rotor_speeds[0];

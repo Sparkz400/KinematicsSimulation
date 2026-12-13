@@ -430,7 +430,8 @@ pub struct CableRobot {
     t_ref: f64,
     mass: f64,
     payload: f64,
-    attached: bool,
+    /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
+    payload_share: f64,
     inertia: M3,
     /// The anchors' largest distance from the centre: the length that weighs turns against travels.
     size: f64,
@@ -674,7 +675,7 @@ impl CableRobot {
             t_ref,
             mass,
             payload,
-            attached: true,
+            payload_share: 1.0,
             inertia,
             g: if cfg.bool("effects.gravity")? { G } else { 0.0 },
             elastic: cfg.bool("effects.cable_stretch")?,
@@ -711,7 +712,7 @@ impl CableRobot {
         let (n, m) = (self.n(), self.m());
         let mut most = 0f64;
         for attached in [true, false] {
-            self.attached = attached;
+            self.payload_share = if attached { 1.0 } else { 0.0 };
             for k in 0..3usize.pow(n as u32) {
                 let pose: Vec<f64> = (0..n)
                     .map(|i| {
@@ -730,7 +731,7 @@ impl CableRobot {
                 most = (0..n).map(|i| (tool[i] - pose[i]).abs()).fold(most, f64::max);
             }
         }
-        self.attached = true;
+        self.payload_share = 1.0;
         (1.1 * most).max(1e-4)
     }
 
@@ -741,7 +742,7 @@ impl CableRobot {
         self.cables.len()
     }
     fn moving(&self) -> f64 {
-        self.mass + if self.attached { self.payload } else { 0.0 }
+        self.mass + self.payload_share * self.payload
     }
 
     /// Position and rotation of a pose.
@@ -2060,7 +2061,10 @@ impl Machine for CableRobot {
     }
 
     fn set_payload_attached(&mut self, attached: bool) {
-        self.attached = attached;
+        self.payload_share = if attached { 1.0 } else { 0.0 };
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
     }
     /// Elastic: the winches' gearboxes commit where the step ended (their mesh friction's and hysteresis's anchors).
     fn after_step(&mut self, s: &mut [f64], _dt: f64) {
@@ -2424,7 +2428,7 @@ impl Machine for CableRobot {
         }
         let size = if self.spatial { 0.08 } else { 0.1 };
         out.parts.push(Part::new("tool", Shape::Box { size: [size, size, size] }, p, [0.2, 0.22, 0.26]));
-        if self.attached && self.payload > 0.0 {
+        if self.payload_share > 0.0 && self.payload > 0.0 {
             out.parts.push(Part::new(
                 "payload",
                 Shape::Box { size: [0.08, 0.08, 0.06] },

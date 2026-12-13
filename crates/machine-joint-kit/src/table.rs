@@ -21,7 +21,8 @@ use std::f64::consts::TAU;
 pub struct Table {
     inertia: f64,
     payload: f64,
-    attached: bool,
+    /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
+    payload_share: f64,
     radius: f64,
     strain_wave: Option<(StrainWave, f64)>,
     ratio: f64,
@@ -73,7 +74,7 @@ pub fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
     let table = Table {
         inertia: cfg.positive("table.inertia_kgm2")?,
         payload: payload(cfg, "table.payload_inertia_kgm2")?,
-        attached: true,
+        payload_share: 1.0,
         radius: cfg.positive("table.radius_m")?,
         strain_wave,
         ratio: joint.ratio(),
@@ -86,20 +87,23 @@ pub fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
 impl Mechanism for Table {
     /// The table, fixture and workpiece turning about z, and the motor's rotor about its own axis (`rotor_axis`).
     fn frame_momentum(&self, _q: &[f64], qd: &[f64], rotor_spin: &[f64]) -> Option<sim_core::FrameMomentum> {
-        let turning = self.inertia + if self.attached { self.payload } else { 0.0 };
+        let turning = self.inertia + self.payload_share * self.payload;
         let mut angular = self.rotor_axis.map(|a| a * rotor_spin[0]);
         angular[2] += turning * qd[0];
         Some(sim_core::FrameMomentum { angular, ..Default::default() })
     }
     fn dynamics(&self, _q: &[f64], _qd: &[f64], mass: &mut [f64], bias: &mut [f64]) {
-        mass[0] = self.inertia + if self.attached { self.payload } else { 0.0 };
+        mass[0] = self.inertia + self.payload_share * self.payload;
         bias[0] = 0.0;
     }
     fn potential(&self, _q: &[f64]) -> f64 {
         0.0
     }
     fn set_payload_attached(&mut self, attached: bool) {
-        self.attached = attached;
+        self.payload_share = if attached { 1.0 } else { 0.0 };
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
     }
 
     fn signal_infos(&self) -> Vec<SignalInfo> {
@@ -148,7 +152,7 @@ impl Mechanism for Table {
             [0.0, 0.0, 0.32],
             [0.45, 0.45, 0.5],
         ));
-        if self.attached && self.payload > 0.0 {
+        if self.payload_share > 0.0 && self.payload > 0.0 {
             out.parts.push(Part::new(
                 "payload",
                 Shape::Box { size: [0.4 * r, 0.06, 0.4 * r] },
