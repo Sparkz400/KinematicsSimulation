@@ -655,9 +655,7 @@ fn the_scissor_lifts_gearbox_carries_the_screws_loss_both_ways() {
 /// - at the bottom, s = 1/4, 1/2, 3/4: 8107.62, 11225.94, 14344.25 N.
 ///
 /// Within 1 % of the payload's share of the force (4001.91 and 12473.26 N): the drive holds the platform to some
-/// micrometres on its end stops. As a step the force stayed at s = 1 (s = 0) until the time was over. The energy the
-/// share brings and takes is booked every step: the pass's budget closes to 0.1 % (6e-8 measured; 54 % unaccounted
-/// with the share's energy booked only when the gripper is done).
+/// micrometres on its end stops. As a step the force stayed at s = 1 (s = 0) until the time was over.
 #[test]
 fn the_scissor_lift_takes_its_load_over_linearly_over_the_gripper_time() {
     let cfg = scissor_file().config();
@@ -689,8 +687,15 @@ fn the_scissor_lift_takes_its_load_over_linearly_over_the_gripper_time() {
             assert!((seen - expected).abs() < 0.01 * payload, "{seen} N against {expected} N: {actions:?}");
         }
     }
-    // What the share brings and takes is booked every step (the budget's payload row): the pass's budget closes to 0.1 %.
-    let budget = analyse_cycle(&mut Sim::new(scissor_file(), &cfg).unwrap()).unwrap().budget.unwrap();
+}
+
+/// The energy the scissor lift's load brings and takes while it is taken over and given back (effects.gripper_time)
+/// is booked every step, in the budget's payload row: the cycle's budget closes to 0.1 % of the supply (6e-8 measured;
+/// 54 % unaccounted with the share's energy booked only when the gripper is done).
+#[test]
+fn the_scissor_lifts_budget_closes_while_the_load_is_taken_over() {
+    let budget =
+        analyse_cycle(&mut Sim::new(scissor_file(), &scissor_file().config()).unwrap()).unwrap().budget.unwrap();
     assert!(budget.unaccounted().abs() < 1e-3 * budget.supply, "{} J of {} J", budget.unaccounted(), budget.supply);
 }
 

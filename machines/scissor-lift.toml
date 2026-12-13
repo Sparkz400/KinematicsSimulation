@@ -439,21 +439,21 @@ shaper_type = "zvd"
 trajectory_spline = "c2"
 up_acceleration_ratio = 1.0
 vertical_axis = ""
-# effects.brake_delay: how long the holding brakes take to engage once asked to hold, and to release once asked to let
-# go. [estimate] the Siemens motor data in catalog/ gives no brake times; a servo motor's spring-applied brake closes in
-# some 10 to 60 ms and opens in some 30 to 150 ms.
 # The load's take-over at the bottom and its hand-back at the top, with effects.gripper_time: a load set down on a lift
 # table by a hoist, as a "mechanical" gripper whose close_s and open_s are the times over which the platform takes the
 # weight over and gives it back. [estimate] no maker gives such a time. A two-speed hoist sets down at its fine speed,
 # commonly a quarter of its main speed, some 1 to 2 m/min (17 to 33 mm/s); the hoist's chain or rope and the platform
-# give a few millimetres under 2 kN, so the weight passes over in some 0.1 to 0.5 s. Shorter than the dwells of 1 s, it
-# leaves the cycle's time as it was.
+# give a few millimetres under 2 kN, so the weight passes over in some 0.1 to 0.5 s; a crane driver setting down slowly
+# by hand may take longer. Not longer than the dwells of 1 s, it leaves the cycle's time as it was.
 # [bounds] 0.1 ... 1.0 s
 [gripper]
 kind = "mechanical"
 close_s = 0.3
 open_s = 0.3
 
+# effects.brake_delay: how long the holding brakes take to engage once asked to hold, and to release once asked to let
+# go. [estimate] the Siemens motor data in catalog/ gives no brake times; a servo motor's spring-applied brake closes in
+# some 10 to 60 ms and opens in some 30 to 150 ms.
 [brake]
 engage_delay_s = 0.03
 release_delay_s = 0.06
