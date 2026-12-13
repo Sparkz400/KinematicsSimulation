@@ -407,7 +407,7 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         }
         Some("run") => run(args, tr),
         Some("analyze") => analyze(args, tr),
-        Some("sweep") => sweep(args),
+        Some("sweep") => sweep(args, tr),
         Some("sensitivity") => sensitivity(args, tr),
         Some("verdicts") => verdicts(args, tr),
         Some("search") => search(args, tr),
@@ -2241,8 +2241,9 @@ fn analyze(args: &Args, tr: &Translations) -> Result<(), Failure> {
     Ok(())
 }
 
-/// `sweep <machine>`: mechanical frequency response from one motor's torque to its speed.
-fn sweep(args: &Args) -> Result<(), Failure> {
+/// `sweep <machine>`: mechanical frequency response from one motor's torque to its speed. The frequencies the sweep
+/// left out (the machine drifted to where its model has no answer) are named on the error stream.
+fn sweep(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
     let number = |name: &str, default: f64| args.number(name).map(|v| v.unwrap_or(default));
     let frequencies = frequencies(args, 5.0, 500.0, SWEEP_POINTS)?;
@@ -2255,8 +2256,11 @@ fn sweep(args: &Args) -> Result<(), Failure> {
     )?;
     let mut out = output(args, "--out")?;
     writeln!(out, "frequency_hz,gain_rad_s_per_nm,phase_deg").map_err(io)?;
-    for p in points {
+    for p in &points {
         writeln!(out, "{:.4},{:.6e},{:.3}", p.frequency, p.gain, p.phase_deg).map_err(io)?;
+    }
+    if let Some(hz) = sim_components::analysis::left_out(&frequencies, &points) {
+        eprintln!("{}", tr.tr_arg("sweep-left-out", &hz));
     }
     out.flush().map_err(io)
 }
