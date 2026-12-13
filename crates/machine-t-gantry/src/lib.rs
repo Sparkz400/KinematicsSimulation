@@ -25,7 +25,7 @@
 //! lower carriage idlers at 2 vx + vz (left) and 2 vx - vz (right), and the Z-bottom idler, which rises
 //! with z, at 2 vx.
 
-use sim_components::chain::{Short, eigen};
+use sim_components::chain::{Short, generalized_eigen};
 use sim_components::mech::{
     Belt, CableChain, Gearbox, HardStop, HoldingBrake, JUMP_STATES, Lugre, Ripple, SectionForce, ShaftFriction,
     ThermalFeedback, ToothJump, ToothMesh, drive_excitations, span_detuning, span_frequency, wrap_angle,
@@ -302,45 +302,6 @@ const RIGID_BRAKE: usize = 6;
 const N_RIGID: usize = 8;
 /// The most coordinates that carry mass in the elastic model: x, z, the sway q, the lean u and the beam's deflection w.
 const MAX_COORDINATES: usize = 5;
-
-/// The eigenpairs of K x = w2 M x for the symmetric n x n matrices `m` (positive definite) and `k`, row by row, lowest
-/// w2 first, each x scaled to x'Mx = 1: the eigenvalues of L^-1 K L^-T (M = L L') by Jacobi rotations, x = L^-T y. Empty
-/// where M is not positive definite.
-fn generalised_eigen(m: &[f64], k: &[f64], n: usize) -> Vec<(f64, Vec<f64>)> {
-    let mut l = vec![0.0; n * n];
-    for i in 0..n {
-        for j in 0..=i {
-            let sum = m[i * n + j] - (0..j).map(|p| l[i * n + p] * l[j * n + p]).sum::<f64>();
-            if i == j {
-                if !(sum > 0.0) {
-                    return Vec::new();
-                }
-                l[i * n + i] = sum.sqrt();
-            } else {
-                l[i * n + j] = sum / l[j * n + j];
-            }
-        }
-    }
-    // w = L^-1, by forward substitution column by column.
-    let mut w = vec![0.0; n * n];
-    for j in 0..n {
-        for i in 0..n {
-            let sum = f64::from(u8::from(i == j)) - (0..i).map(|p| l[i * n + p] * w[p * n + j]).sum::<f64>();
-            w[i * n + j] = sum / l[i * n + i];
-        }
-    }
-    let a: Vec<f64> = (0..n * n)
-        .map(|rc| {
-            let (r, c) = (rc / n, rc % n);
-            (0..n).map(|p| (0..n).map(|q| w[r * n + p] * k[p * n + q] * w[c * n + q]).sum::<f64>()).sum()
-        })
-        .collect();
-    let (eig, v) = eigen(a, n);
-    let mut pairs: Vec<(f64, Vec<f64>)> =
-        (0..n).map(|i| (eig[i], (0..n).map(|r| (0..n).map(|p| w[p * n + r] * v[p * n + i]).sum()).collect())).collect();
-    pairs.sort_by(|x, y| x.0.total_cmp(&y.0));
-    pairs
-}
 
 impl TGantry {
     pub fn new(cfg: &Config) -> Result<Self, ConfigError> {
@@ -756,7 +717,9 @@ impl TGantry {
             let largest = v.iter().fold(0.0, |a: f64, b| a.max(b.abs()));
             (get(X) + get(Q) + tip * get(U)).hypot(get(Z) - get(W)) > 1e-9 * largest
         };
-        generalised_eigen(&mass, &stiffness, n)
+        let mut pairs = generalized_eigen(&mass, &stiffness, n).unwrap_or_default();
+        pairs.sort_by(|x, y| x.0.total_cmp(&y.0));
+        pairs
             .into_iter()
             .filter(|(w2, v)| *w2 > 0.0 && w2.is_finite() && moves_tool(v))
             .map(|(w2, v)| {

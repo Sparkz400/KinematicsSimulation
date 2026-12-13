@@ -628,3 +628,14 @@ fn the_mode_shape_is_the_linearised_machines_eigenvector() {
         close(mul(&j, [shape[0], shape[1]])[0], 1.0, 1e-12, "the plate along x per unit of the shape");
     }
 }
+
+/// Where the half-angle equation's leading coefficient vanishes the arm angle was NaN (0 / 0). Legs of binary-exact
+/// lengths e = 0.25, L_a = 0.5, L_b = 1.25 at the plate (0.5, -1.0): x - e + L_a = 0.75 and 0.75^2 + 1^2 = 1.25^2, so
+/// a = c = -0.25, b = -1, d = 1 and tan(t / 2) = (a + c) / (sqrt d - b) = -1/4 (shared with the D2's
+/// `the_inverse_is_exact_where_the_half_angle_equations_leading_coefficient_vanishes`). The shipped circle
+/// (x + 0.3)^2 + y^2 = 0.49 crosses the working range.
+#[test]
+fn the_inverse_is_finite_where_the_half_angle_equations_leading_coefficient_vanishes() {
+    let t = Legs::new(0.25, 0.5, 1.25).inverse([0.5, -1.0]).unwrap();
+    assert!((t[0] - 2.0 * (-0.25f64).atan()).abs() < 1e-15, "{t:?}");
+}

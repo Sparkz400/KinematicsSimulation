@@ -90,6 +90,7 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Fixed
 
+- The parallel SCARA's arm angle was NaN at the plate positions where the half-angle equation's leading coefficient vanishes (a circle across the shipped working range); it now shares the linkage code of the planar delta. `the_inverse_is_finite_where_the_half_angle_equations_leading_coefficient_vanishes` (machine-parallel-scara).
 - A gearbox put in by name now also sets what the checks judge it by: a Harmonic Drive strain wave gear its rated torque
   and life (`strain_wave.rated_torque_nm`, `rated_life_h`, the latter a new catalogue column), and a gearbox of Apex,
   Neugart or WITTENSTEIN its highest input speed and radial force. Before, the life check of a strain wave gear used the

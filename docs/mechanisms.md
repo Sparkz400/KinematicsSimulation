@@ -543,8 +543,8 @@ sim-cli verdicts cam-indexer --set cam.run=true --set indexer.turns_per_min=90
 
 The parallel SCARA `parallel-scara` (its own crate, not a joint machine) is a five-bar lying flat: two arms turn about
 vertical axes at x = ±R, each carries a pair of forearms (a parallelogram, so the plate keeps its orientation) to the
-plate, as on Mitsubishi's RP series. Its kinematics and dynamics are the planar delta D2's, laid flat (copied into the
-crate: a machine may not use another machine's crate); the plate's coordinates are x and y. Gravity acts along -z, out
+plate, as on Mitsubishi's RP series. Its kinematics and dynamics are the planar delta D2's, laid flat (the same code,
+`sim-netlist`'s planar linkage, which this crate is built on); the plate's coordinates are x and y. Gravity acts along -z, out
 of the plane, on the joints' bearings, so the arms' motors carry no weight at all: they accelerate the plate and what it
 carries, and hold nothing at rest. At the plate two axes can be switched on: a Z stroke (`[z_axis]`, motor 3), a quill
 on a ball screw behind a coupling, which holds the carriage and the payload against gravity (m g lead / 2 pi, 0.187 N m

@@ -67,7 +67,7 @@
 //! feedforward ask the same pretension of the cables. `forward` finds the pose by Gauss-Newton on the cable lengths
 //! (rigid), or where the platform hangs at rest on cables of the motors' free lengths (elastic).
 
-use sim_components::chain::{Short, eigenvalues, solve, solve_in_place};
+use sim_components::chain::{Short, eigenvalues, generalized_eigen, solve, solve_in_place};
 use sim_components::joint::RotaryJoint;
 use sim_components::mech::{HardStop, ShaftFriction, ThermalFeedback};
 use sim_components::rigid::{M3, V3, add, cross, dot, exp, log, matmul, mul, transpose};
@@ -1551,41 +1551,12 @@ impl CableRobot {
     }
 
     /// The platform's natural frequencies on its cables at a pose, Hz, lowest first: the eigenvalues of
-    /// L^-1 K L^-T with M = L L^T (Cholesky), the drums held.
+    /// L^-1 K L^-T with M = L L^T (Cholesky), the drums held. `None` where the mass matrix is not positive definite.
     pub fn natural_frequencies(&self, pose: &[f64]) -> Option<Vec<f64>> {
         let n = self.n();
         let k = self.stiffness(pose)?;
-        let mm = self.platform_mass(pose);
-        let mut l = vec![0.0; n * n];
-        for i in 0..n {
-            for j in 0..=i {
-                let s: f64 = mm[i * n + j] - (0..j).map(|c| l[i * n + c] * l[j * n + c]).sum::<f64>();
-                l[i * n + j] = if i == j { s.sqrt() } else { s / l[j * n + j] };
-            }
-        }
-        // C = L^-1 K L^-T, column by column through forward substitution.
-        let lower = |b: &[f64]| -> Vec<f64> {
-            let mut x = vec![0.0; n];
-            for i in 0..n {
-                x[i] = (b[i] - (0..i).map(|c| l[i * n + c] * x[c]).sum::<f64>()) / l[i * n + i];
-            }
-            x
-        };
-        let mut y = vec![0.0; n * n];
-        for c in 0..n {
-            let col = lower(&(0..n).map(|r| k[r * n + c]).collect::<Vec<_>>());
-            for r in 0..n {
-                y[r * n + c] = col[r];
-            }
-        }
-        let mut cmat = vec![0.0; n * n];
-        for r in 0..n {
-            let row = lower(&y[r * n..r * n + n]);
-            for c in 0..n {
-                cmat[c * n + r] = row[c];
-            }
-        }
-        let eig = eigenvalues(cmat, n);
+        let mut eig: Vec<f64> = generalized_eigen(&self.platform_mass(pose), &k, n)?.into_iter().map(|p| p.0).collect();
+        eig.sort_by(f64::total_cmp);
         Some(eig.iter().map(|e| e.max(0.0).sqrt() / TAU).collect())
     }
 
