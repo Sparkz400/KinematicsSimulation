@@ -113,6 +113,58 @@ pub fn eigenvalues(a: Vec<f64>, n: usize) -> Vec<f64> {
     eig
 }
 
+/// The inverse of a 3 x 3 matrix by its adjugate; `None` where it is singular.
+pub fn inverse3(m: &[[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
+    let det = dot3(m[0], cross3(m[1], m[2]));
+    if !(det.abs() > 1e-300) || !det.is_finite() {
+        return None;
+    }
+    // The columns of the inverse are the cross products of the rows over the determinant.
+    let (c0, c1, c2) = (cross3(m[1], m[2]), cross3(m[2], m[0]), cross3(m[0], m[1]));
+    Some(std::array::from_fn(|i| [c0[i] / det, c1[i] / det, c2[i] / det]))
+}
+
+/// The lower of the two points at distance `l` from all three centres `c` (a parallel delta's plate from its three
+/// elbows). `None` where two centres coincide or all three lie on a line, and where the spheres do not meet; with
+/// `clamp` they instead give the point in the centres' plane that is nearest (the start of a Newton iteration).
+pub fn lower_of_three_spheres(c: [[f64; 3]; 3], l: f64, clamp: bool) -> Option<[f64; 3]> {
+    let (ex, to3) = (sub3(c[1], c[0]), sub3(c[2], c[0]));
+    let d = dot3(ex, ex).sqrt();
+    let ex = ex.map(|v| v / d);
+    let i = dot3(ex, to3);
+    let ey = sub3(to3, ex.map(|v| v * i));
+    let ey_len = dot3(ey, ey).sqrt();
+    if !(d > 1e-12 && ey_len > 1e-12) {
+        return None;
+    }
+    let ey = ey.map(|v| v / ey_len);
+    let ez = cross3(ex, ey);
+    let j = dot3(ey, to3);
+    let x = d / 2.0;
+    let y = (i * i + j * j - 2.0 * i * x) / (2.0 * j);
+    let z2 = l * l - x * x - y * y;
+    if !clamp && !(z2 >= 0.0) {
+        return None;
+    }
+    let z = z2.max(0.0).sqrt();
+    let base: [f64; 3] = std::array::from_fn(|k| c[0][k] + x * ex[k] + y * ey[k]);
+    let (up, down): ([f64; 3], [f64; 3]) =
+        (std::array::from_fn(|k| base[k] + z * ez[k]), std::array::from_fn(|k| base[k] - z * ez[k]));
+    Some(if up[2] < down[2] { up } else { down })
+}
+
+fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn sub3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
 /// The 2-norm condition number of a rows x cols matrix (row by row): sqrt of the largest over the smallest eigenvalue
 /// of J^T J; infinite where it is singular or has a NaN or infinite entry.
 pub fn condition_number(j: &[f64], rows: usize, cols: usize) -> f64 {
@@ -215,20 +267,17 @@ pub fn matrix_modes(m: &[f64], k: &[f64], c: &[f64], n: usize) -> Vec<sim_core::
     matrix_modes_at(m, k, |r, col, _| c[r * n + col], n)
 }
 
-/// The modes of M x'' + C x' + K x = 0 (`n` coordinates, M, K and C symmetric, row by row): w^2 of K x = w^2 M x, the
-/// eigenvalues of L^-1 K L^-T (M = L L^T) by Jacobi rotations, C's entry (r, col) at a frequency given by `c`. `hz` is
-/// that undamped w (what a shaper following the mode takes). The damping ratio is the damped problem's (`damped_ratio`):
-/// -Re lambda / |lambda| of the eigenvalue of M lambda^2 + C lambda + K that belongs to the mode, C at |lambda|; where
-/// that is not found (an overdamped mode, or two modes' eigenvalues not told apart) the estimate on the undamped shape,
-/// x^T C(w) x / (2 w) with x^T M x = 1, which differs where C couples modes that lie close (C not proportional to M
-/// and K). Empty where M is not positive definite.
-fn matrix_modes_at(m: &[f64], k: &[f64], c: impl Fn(usize, usize, f64) -> f64, n: usize) -> Vec<sim_core::Mode> {
+/// The eigenpairs (w^2, x) of K x = w^2 M x for the symmetric n x n matrices `m` and `k` (row by row), in no order, each x
+/// scaled to x^T M x = 1: the eigenvalues of L^-1 K L^-T (M = L L^T, Cholesky) by Jacobi rotations on that matrix made
+/// exactly symmetric, x = L^-T y. `None` where M is not positive definite (a negative w^2 of K is the caller's to read:
+/// the sqrt of it is NaN).
+pub fn generalized_eigen(m: &[f64], k: &[f64], n: usize) -> Option<Vec<(f64, Vec<f64>)>> {
     let mut l = vec![0.0; n * n];
     for i in 0..n {
         for j in 0..=i {
             let s = m[i * n + j] - (0..j).map(|p| l[i * n + p] * l[j * n + p]).sum::<f64>();
             if i == j && !(s > 0.0) {
-                return Vec::new();
+                return None;
             }
             l[i * n + j] = if i == j { s.sqrt() } else { s / l[j * n + j] };
         }
@@ -241,23 +290,43 @@ fn matrix_modes_at(m: &[f64], k: &[f64], c: impl Fn(usize, usize, f64) -> f64, n
             w[i * n + j] = s / l[i * n + i];
         }
     }
-    // W K, then (W K) W^T.
+    // W K, then (W K) W^T, symmetrised against K's rounding and the caller's own asymmetry.
     let wk: Vec<f64> = (0..n * n).map(|rc| (0..n).map(|p| w[rc / n * n + p] * k[p * n + rc % n]).sum()).collect();
-    let a: Vec<f64> = (0..n * n).map(|rc| (0..n).map(|p| wk[rc / n * n + p] * w[rc % n * n + p]).sum()).collect();
+    let a: Vec<f64> = (0..n * n)
+        .map(|rc| {
+            let at = |r: usize, c: usize| (0..n).map(|p| wk[r * n + p] * w[c * n + p]).sum::<f64>();
+            0.5 * (at(rc / n, rc % n) + at(rc % n, rc / n))
+        })
+        .collect();
     let (eig, v) = eigen(a, n);
-    let undamped: Vec<(f64, f64)> = (0..n)
-        .filter_map(|i| {
-            let omega = eig[i].sqrt();
-            // x = L^-T y, y the eigenvector.
-            let x: Vec<f64> = (0..n).map(|r| (0..n).map(|p| w[p * n + r] * v[p * n + i]).sum::<f64>()).collect();
+    Some(
+        (0..n)
+            .map(|i| (eig[i], (0..n).map(|r| (0..n).map(|p| w[p * n + r] * v[p * n + i]).sum::<f64>()).collect()))
+            .collect(),
+    )
+}
+
+/// The modes of M x'' + C x' + K x = 0 (`n` coordinates, M, K and C symmetric, row by row): w^2 of K x = w^2 M x, the
+/// eigenvalues of L^-1 K L^-T (M = L L^T) by Jacobi rotations, C's entry (r, col) at a frequency given by `c`. `hz` is
+/// that undamped w (what a shaper following the mode takes). The damping ratio is the damped problem's (`damped_ratio`):
+/// -Re lambda / |lambda| of the eigenvalue of M lambda^2 + C lambda + K that belongs to the mode, C at |lambda|; where
+/// that is not found (an overdamped mode, or two modes' eigenvalues not told apart) the estimate on the undamped shape,
+/// x^T C(w) x / (2 w) with x^T M x = 1, which differs where C couples modes that lie close (C not proportional to M
+/// and K). Empty where M is not positive definite.
+fn matrix_modes_at(m: &[f64], k: &[f64], c: impl Fn(usize, usize, f64) -> f64, n: usize) -> Vec<sim_core::Mode> {
+    let Some(pairs) = generalized_eigen(m, k, n) else { return Vec::new() };
+    let undamped: Vec<(f64, f64)> = pairs
+        .iter()
+        .filter_map(|(eig, x)| {
+            let omega = eig.sqrt();
             let damping =
                 (0..n * n).map(|rc| x[rc / n] * c(rc / n, rc % n, omega) * x[rc % n]).sum::<f64>() / (2.0 * omega);
             (omega > 0.0 && omega.is_finite()).then_some((omega, damping))
         })
         .collect();
     let seeds: Vec<[f64; 2]> = undamped.iter().map(|&(w, z)| seed(w, z)).collect();
-    // M^-1 = W^T W.
-    let m_inv: Vec<f64> = (0..n * n).map(|rc| (0..n).map(|p| w[p * n + rc / n] * w[p * n + rc % n]).sum()).collect();
+    // X^T M X = 1 for the shapes in the columns of X, so M^-1 = X X^T.
+    let m_inv: Vec<f64> = (0..n * n).map(|rc| pairs.iter().map(|(_, x)| x[rc / n] * x[rc % n]).sum()).collect();
     undamped
         .iter()
         .map(|&(omega, estimate)| {
@@ -2433,6 +2502,26 @@ mod tests {
             real_sum -= l.0;
         }
         assert!((real_sum - 2.0).abs() < 1e-9, "{real_sum}");
+    }
+
+    /// K x = w^2 M x by hand for M = [[2, 1], [1, 2]], K = [[3, 0], [0, 3]]: det(K - w^2 M) = (3 - 2 l)^2 - l^2 = 0 at
+    /// l = 1 (x = (1, -1) / sqrt 2: x^T M x = 1) and l = 3 (x = (1, 1) / sqrt 6). A mass matrix that is not positive
+    /// definite (the cable robot's used to give NaN) gives `None`.
+    #[test]
+    fn the_generalised_eigenpairs_are_the_hand_solved_ones_and_a_negative_mass_gives_none() {
+        let mut pairs = generalized_eigen(&[2.0, 1.0, 1.0, 2.0], &[3.0, 0.0, 0.0, 3.0], 2).unwrap();
+        pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (low, high) = (&pairs[0], &pairs[1]);
+        assert!((low.0 - 1.0).abs() < 1e-12 && (high.0 - 3.0).abs() < 1e-12, "{pairs:?}");
+        assert!(
+            ((low.1[0] * 2f64.sqrt()).abs() - 1.0).abs() < 1e-12 && (low.1[0] + low.1[1]).abs() < 1e-12,
+            "{pairs:?}"
+        );
+        assert!(
+            ((high.1[0] * 6f64.sqrt()).abs() - 1.0).abs() < 1e-12 && (high.1[0] - high.1[1]).abs() < 1e-12,
+            "{pairs:?}"
+        );
+        assert!(generalized_eigen(&[1.0, 2.0, 2.0, 1.0], &[1.0, 0.0, 0.0, 1.0], 2).is_none());
     }
 
     #[test]
