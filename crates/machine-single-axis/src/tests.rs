@@ -3175,7 +3175,8 @@ fn the_mean_input_speed_is_judged_against_the_gearbox_s_thermal_speed() {
     let load = analyse_cycle(&mut Sim::new(&ENTRY, &cfg).unwrap()).unwrap();
     assert!(verdicts(&cfg, &load).unwrap().iter().all(|v| v.check != "gearbox-thermal-speed"));
     for (rating, ok) in [(1800.0, true), (1700.0, false)] {
-        cfg.set_text(&format!("ratings.gearbox_rated_input_speed_rpm = {rating:?}")).unwrap();
+        let key = "ratings.gearbox_rated_input_speed_rpm";
+        cfg.set_text_within(&format!("{key} = {rating:?}"), &cfg.clone(), &[key]).unwrap();
         let all = verdicts(&cfg, &load).unwrap();
         let v = all.iter().find(|v| v.check == "gearbox-thermal-speed").unwrap();
         assert!((v.value - 1736.2).abs() < 0.01 * 1736.2 && v.limit == rating && v.ok == ok, "{v:?}");

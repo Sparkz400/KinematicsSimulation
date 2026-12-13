@@ -211,7 +211,10 @@ fn a_part_that_is_no_name_and_a_key_the_machine_does_not_know_are_refused() {
         assert_eq!(sim_components::catalog::resolve(entry, &cfg).err(), Some(ConfigError::Type("parts.motor".into())));
 
         assert!(load_config(entry, entry.default_config).is_ok());
-        let misspelt = entry.default_config.replacen("\n[gearbox]\nratio = ", "\n[gearbox]\nratoi = ", 1);
+        // The first `ratio` of [gearbox], comments between them or not.
+        let at = entry.default_config.find("\n[gearbox]\n").unwrap();
+        let (head, gearbox) = entry.default_config.split_at(at);
+        let misspelt = format!("{head}{}", gearbox.replacen("\nratio = ", "\nratoi = ", 1));
         assert_eq!(
             load_config(entry, &misspelt).err(),
             Some(ConfigError::Unknown("gearbox.ratoi".into())),

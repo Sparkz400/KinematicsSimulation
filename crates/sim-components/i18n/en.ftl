@@ -284,6 +284,7 @@ effect-sensor_noise = Sensor noise (encoder and current)
 effect-shaper_follows_pose = Input shaper follows the pose
 param-dc_link_overvoltage_v = DC link voltage at which the drive trips [V]
 param-gearbox_max_input_speed_rpm = Gearbox maximum input speed [rpm]
+param-gearbox_rated_input_speed_rpm = Gearbox thermal input speed n1N (mean at rated torque) [rpm]
 param-shaft_max_radial_load_n = Allowable radial load on the pulley shaft [N]
 param-guide_max_load_n = Allowable guide load [N]
 param-guide_moment_x_nm = Allowable guide moment Mx (about the travel) [N m]

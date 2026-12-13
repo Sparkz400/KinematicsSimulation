@@ -2647,7 +2647,7 @@ fn tune_exits_1_where_its_targets_are_not_met() {
     }
 }
 
-/// The winder judged as shipped: each row ends with its unit, where its limit comes from and its notes; the gearbox life
+/// The web unwind machine (MACHINES[26]) judged as shipped: each row ends with its unit, where its limit comes from and its notes; the gearbox life
 /// it cannot judge (a rated torque and a required life, no reference speed) is named on the error stream, not left out
 /// in silence, with the checks whose limits are estimates; the exit code stays 0. The full DC link reads "link-full",
 /// not a figure at its limit. Before 13 December 2026 the table had five columns and the error stream said nothing of
@@ -2655,7 +2655,7 @@ fn tune_exits_1_where_its_targets_are_not_met() {
 /// but names it as not judged.
 #[test]
 fn verdicts_name_the_source_unit_and_notes_and_what_was_not_judged() {
-    let run = cli(&["verdicts", "winder"]);
+    let run = cli(&["verdicts", MACHINES[26].id]);
     assert_eq!(run.status.code(), Some(0), "{}", text(&run.stderr));
     let (out, err) = (text(&run.stdout), text(&run.stderr));
     let row = |check: &str| -> Vec<String> {
@@ -2678,7 +2678,7 @@ fn verdicts_name_the_source_unit_and_notes_and_what_was_not_judged() {
     assert!(text(&arm.stderr).contains("settling: not judged: the machine has no axis in m"), "{}", text(&arm.stderr));
 
     // A config that rates the stop asks for checks only `sim-cli stop` judges: named as such, no row, exit code kept.
-    let entry = MACHINES.iter().find(|e| e.id == "t-gantry").unwrap();
+    let entry = MACHINES[0];
     let file = std::env::temp_dir().join(format!("sim-cli-stop-rated-{}.toml", std::process::id()));
     let rated = entry.default_config.replacen("[ratings]\n", "[ratings]\nmax_stopping_distance_m = 0.01\n", 1);
     std::fs::write(&file, rated).unwrap();

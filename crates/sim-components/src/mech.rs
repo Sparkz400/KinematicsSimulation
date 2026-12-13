@@ -603,8 +603,8 @@ impl Lugre {
     /// "Control Systems with Friction", Lund 1996, Eq. (3.8), v_d as in his section 3.6). It damps the bristles where
     /// they hold (presliding) and fades out where they slide: a constant sigma1 makes the contact give energy back when
     /// it breaks away with its bristles bent to the stiction level, whenever sigma1 > b F_c / (F_s - F_c) (Barabanov and
-    /// Ortega 2000, as Koopman, Jeltsema and Verhaegen restate it, CDC 2008, Eq. (21)): 60 N s/m on the single axis
-    /// against its 1500.
+    /// Ortega 2000, as Koopman, Jeltsema and Verhaegen restate it, CDC 2008, Eq. (21)): 60 N s/m on the belt axis of one
+    /// motor against its 1500.
     pub fn damping(&self, v: f64) -> f64 {
         if !self.damping_fade {
             return self.sigma1;
@@ -1862,7 +1862,7 @@ mod tests {
     /// sliding takes the level plus the viscous part as before: 12 N + 20 N s/m * 2.5 m/s = 62 N.
     #[test]
     fn lugre_with_stiff_bristles_at_speed_stays_stable_and_slides_at_its_level() {
-        let l = Lugre { sigma0: 1e6, coulomb: 12.0, stiction: 20.0, ..lugre() };
+        let l = Lugre { sigma0: 1e6, coulomb: 12.0, stiction: 20.0, damping_fade: false, ..lugre() };
         let (v, h, mut s) = (2.5, 15.625e-6, 0.0);
         for _ in 0..2000 {
             let rate = |s: f64| l.eval(v, s, 1.0).1;
