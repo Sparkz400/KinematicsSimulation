@@ -4390,24 +4390,25 @@ pub fn frequency_sweep(
     };
     at_rest()?;
     check_frequencies(frequencies)?;
-    check_sweep_steps(frequencies, dt)?;
+    check_sweep_steps(frequencies, dt, sweep_steps, 0.0)?;
     on_all_cores(frequencies.len(), |i| {
         let (frequency, (machine, start, hold)) = (frequencies[i], at_rest()?);
         let motors = hold.len();
         let mut rk = Rk4::new(start.len());
         let (mut pos, mut speed) = (vec![0.0; motors], vec![0.0; motors]);
         let omega = std::f64::consts::TAU * frequency;
-        // Whole periods: at least 0.3 s to settle, then at least 0.2 s to measure.
-        let period = 1.0 / frequency;
-        let settle = (0.3 / period).ceil().max(5.0) * period;
-        let measure = (0.2 / period).ceil().max(5.0) * period;
-        let (settle_steps, measure_steps) = ((settle / dt).round() as u64, (measure / dt).round() as u64);
+        let (settle_steps, measure_steps) = sweep_steps(frequency, dt);
         let (mut state, mut torque) = (start.clone(), hold.clone());
         let (mut in_phase, mut quadrature) = (0.0, 0.0);
         for step in 0..settle_steps + measure_steps {
             let t = (step as f64 + 0.5) * dt;
             torque[motor] = hold[motor] + amplitude * (omega * t).sin();
             advance(machine.as_ref(), &mut rk, &mut state, &torque, dt, substeps);
+            // Held by constant torques alone, the machine may drift to where its model has no answer (a hexapod tipped
+            // to a singular pose): no response there, refused with the frequency rather than a gain of NaN.
+            if state.iter().any(|x| !x.is_finite()) {
+                return Err(ConfigError::Part("error-sweep-left", format!("{frequency} Hz")));
+            }
             if step >= settle_steps {
                 machine.motor_state(&state, &mut pos, &mut speed);
                 let t = (step + 1) as f64 * dt;
@@ -4431,13 +4432,45 @@ pub(crate) fn check_frequencies(frequencies: &[f64]) -> Result<(), ConfigError> 
     }
 }
 
-/// The most steps one sweep may simulate: its frequencies, each over at least 8 periods, at the config's step.
-const SWEEP_STEPS_MOST: f64 = 5e7;
+/// The most steps one sweep may simulate, all its frequencies with their settling: some 80 s on the delta-d2. A single
+/// frequency of 0.1 Hz (100 s of `frequency_sweep`, 1.6e6 steps at 62.5 us) still passes.
+const SWEEP_STEPS_MOST: f64 = 1e7;
 
-/// Refuses a sweep that would take more than `SWEEP_STEPS_MOST` steps (a frequency of 1 uHz asks for 8e6 s).
-pub(crate) fn check_sweep_steps(frequencies: &[f64], dt: f64) -> Result<(), ConfigError> {
-    let steps: f64 = frequencies.iter().map(|f| 8.0 / (f * dt)).sum();
-    if steps <= SWEEP_STEPS_MOST { Ok(()) } else { Err(ConfigError::Part("error-sweep-long", "frequency".into())) }
+/// The steps of `seconds` (at least) in whole periods of `frequency` (at least `periods` of them) at the step `dt`.
+fn whole_periods(frequency: f64, dt: f64, seconds: f64, periods: f64) -> u64 {
+    let period = 1.0 / frequency;
+    ((seconds / period).ceil().max(periods) * period / dt).round() as u64
+}
+
+/// (settle, measure) steps of one frequency of `frequency_sweep`: at least 0.3 s and 5 periods, then 0.2 s and 5.
+fn sweep_steps(frequency: f64, dt: f64) -> (u64, u64) {
+    (whole_periods(frequency, dt, 0.3, 5.0), whole_periods(frequency, dt, 0.2, 5.0))
+}
+
+/// (settle, measure) steps of one frequency of `closed_loop_response`: at least 0.3 s and 4 periods each.
+fn closed_loop_steps(frequency: f64, dt: f64) -> (u64, u64) {
+    (whole_periods(frequency, dt, 0.3, 4.0), whole_periods(frequency, dt, 0.3, 4.0))
+}
+
+/// (settle, measure) steps of one frequency of `velocity_loop_response` (`loop_point`): at least 0.1 s and 5 periods each.
+fn loop_steps(frequency: f64, dt: f64) -> (u64, u64) {
+    (whole_periods(frequency, dt, 0.1, 5.0), whole_periods(frequency, dt, 0.1, 5.0))
+}
+
+/// The seconds `settled` runs a machine before each frequency of a sweep of the closed loop.
+const SETTLE_S: f64 = 0.05;
+
+/// Refuses a sweep that would take more than `SWEEP_STEPS_MOST` steps: per frequency the response's own (`steps`,
+/// as its loop runs them) and `before` seconds of settling (a frequency of 1 uHz asks for 1e7 s).
+pub(crate) fn check_sweep_steps(
+    frequencies: &[f64],
+    dt: f64,
+    steps: fn(f64, f64) -> (u64, u64),
+    before: f64,
+) -> Result<(), ConfigError> {
+    // In floating point: a frequency near 0 saturates the u64 counts, whose sum would overflow.
+    let total: f64 = frequencies.iter().map(|&f| steps(f, dt)).map(|(a, b)| a as f64 + b as f64 + before / dt).sum();
+    if total <= SWEEP_STEPS_MOST { Ok(()) } else { Err(ConfigError::Part("error-sweep-long", "frequency".into())) }
 }
 
 /// The modes the machine reports (`Machine::modes`) at `points` places spread evenly over the range of axis `axis`, both
@@ -4503,7 +4536,7 @@ fn settled(entry: &MachineEntry, cfg: &Config, axis: usize) -> Result<(Sim, f64)
     if axis >= sim.machine.axes().len() {
         return Err(ConfigError::Invalid("axis".into()));
     }
-    sim.run(0.05, |_| {});
+    sim.run(SETTLE_S, |_| {});
     let position = tool_position(&sim, axis);
     Ok((sim, position))
 }
@@ -4550,15 +4583,13 @@ pub fn closed_loop_response(
     amplitude: f64,
 ) -> Result<Vec<SweepPoint>, ConfigError> {
     check_frequencies(frequencies)?;
-    check_sweep_steps(frequencies, crate::catalog::resolve(entry, cfg)?.positive("sim.dt_s")?)?;
+    let dt = crate::catalog::resolve(entry, cfg)?.positive("sim.dt_s")?;
+    check_sweep_steps(frequencies, dt, closed_loop_steps, SETTLE_S)?;
     on_all_cores(frequencies.len(), |i| {
         let frequency = frequencies[i];
         let (mut sim, start) = settled(entry, cfg, axis)?;
-        let (omega, t0, dt) = (std::f64::consts::TAU * frequency, sim.time(), sim.dt);
-        // Whole periods: at least 0.3 s to settle, then at least 0.3 s to measure.
-        let period = 1.0 / frequency;
-        let whole = |seconds: f64| ((seconds / period).ceil().max(4.0) * period / dt).round() as u64;
-        let (settle_steps, measure_steps) = (whole(0.3), whole(0.3));
+        let (omega, t0) = (std::f64::consts::TAU * frequency, sim.time());
+        let (settle_steps, measure_steps) = closed_loop_steps(frequency, sim.dt);
         let (mut in_phase, mut quadrature) = (0.0, 0.0);
         for step in 0..settle_steps + measure_steps {
             sim.control.setpoint_offset[axis] = amplitude * (omega * (sim.time() - t0)).sin();
@@ -4621,7 +4652,7 @@ pub fn velocity_loop_response(
     amplitude: f64,
 ) -> Result<Vec<LoopPoint>, ConfigError> {
     check_frequencies(frequencies)?;
-    check_sweep_steps(frequencies, crate::catalog::resolve(entry, cfg)?.positive("sim.dt_s")?)?;
+    check_sweep_steps(frequencies, crate::catalog::resolve(entry, cfg)?.positive("sim.dt_s")?, loop_steps, SETTLE_S)?;
     let cfg = &lossless(cfg)?;
     frequencies.iter().map(|&frequency| loop_point(settled(entry, cfg, 0)?.0, motor, frequency, amplitude)).collect()
 }
@@ -4643,9 +4674,9 @@ fn loop_point(mut sim: Sim, motor: usize, frequency: f64, amplitude: f64) -> Res
     // The settling below starts from the rounded encoder's state and runs out its count's step.
     sim.control.unrounded_encoders();
     let every = (sim.control.drive_params().velocity_cycle / sim.dt).round() as u64;
-    let (omega, t0, period) = (std::f64::consts::TAU * frequency, sim.time(), 1.0 / frequency);
-    let whole = |seconds: f64| ((seconds / period).ceil().max(5.0) * period / sim.dt).round() as u64;
-    let (settle_steps, total) = (whole(0.1), whole(0.1) + whole(0.1));
+    let (omega, t0) = (std::f64::consts::TAU * frequency, sim.time());
+    let (settle_steps, measure_steps) = loop_steps(frequency, sim.dt);
+    let total = settle_steps + measure_steps;
     let (mut u_ab, mut e_ab, mut samples) = ([0.0; 2], [0.0; 2], 0.0);
     let (mut torque_ab, mut speed_ab) = ([0.0; 2], [0.0; 2]);
     let (mut seen, mut limited, mut pos, mut speed) =
@@ -5410,11 +5441,36 @@ mod tests {
         assert!(!effect_off(&cfg, "motor.stall_current_a"));
     }
 
-    /// A sweep at 1 uHz would run 8 periods of 1e6 s: refused before any step, whatever the sample time.
+    /// A sweep at 1 uHz would run 10 periods of 1e6 s: refused before any step, whatever the sample time.
     #[test]
     fn a_sweep_of_endless_length_is_refused() {
-        assert!(check_sweep_steps(&[1e-6], 62.5e-6).is_err());
-        assert!(check_sweep_steps(&[0.1, 1.0, 10.0, 1000.0], 62.5e-6).is_ok());
+        for steps in [sweep_steps, closed_loop_steps, loop_steps] {
+            assert!(check_sweep_steps(&[1e-6], 62.5e-6, steps, SETTLE_S).is_err());
+            assert!(check_sweep_steps(&[0.1, 1.0, 10.0, 1000.0], 62.5e-6, steps, SETTLE_S).is_ok());
+        }
+    }
+
+    /// The cap counts the steps the sweeps run. `sim-cli sweep delta-d2 --from 100 --to 1000 --count 20000` (62.5 us):
+    /// each frequency settles 0.3 s and measures 0.2 s in whole periods (5 at least, under 0.05 s at 100 Hz and up),
+    /// 0.5 s = 8000 steps, 1.6e8 in all, 16 times the cap (the count of 8 periods a frequency had it at 1.0e7 and let it
+    /// run, 103 s native). The closed loop: 0.6 s + 0.05 s = 10400 steps a frequency, the velocity loop 0.2 s + 0.05 s
+    /// = 4000. A single 0.1 Hz: 5 + 5 periods of 10 s = 1.6e6 steps (closed loop 4 + 4 periods, 80.05 s, 1.2808e6;
+    /// velocity loop 5 + 5, 1.6008e6): accepted.
+    #[test]
+    fn the_sweep_cap_counts_the_steps_the_sweep_runs() {
+        let dt = 62.5e-6;
+        let many = log_spaced(100.0, 1000.0, 20000);
+        assert_eq!(sweep_steps(100.0, dt), (4800, 3200));
+        assert_eq!(closed_loop_steps(100.0, dt), (4800, 4800));
+        assert_eq!(loop_steps(100.0, dt), (1600, 1600));
+        assert!(check_sweep_steps(&many, dt, sweep_steps, 0.0).is_err());
+        assert!(check_sweep_steps(&many, dt, closed_loop_steps, SETTLE_S).is_err());
+        assert!(check_sweep_steps(&many, dt, loop_steps, SETTLE_S).is_err());
+        assert_eq!(sweep_steps(0.1, dt), (800_000, 800_000));
+        assert_eq!(closed_loop_steps(0.1, dt), (640_000, 640_000));
+        assert!(check_sweep_steps(&[0.1], dt, sweep_steps, 0.0).is_ok());
+        assert!(check_sweep_steps(&[0.1], dt, closed_loop_steps, SETTLE_S).is_ok());
+        assert!(check_sweep_steps(&[0.1], dt, loop_steps, SETTLE_S).is_ok());
     }
 
     fn job() -> std::sync::Arc<Progress> {

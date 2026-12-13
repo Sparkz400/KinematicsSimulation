@@ -245,8 +245,9 @@ arms_kg = 40.0
 platform_kg = 60.0
 payload_kg = 200.0
 # The end stops at the lowest and the highest height, with effects.hard_stops, as a spring and a damper on the platform's
-# height (carried to the screw's angle by the lowest height's lever). [estimate] a rubber buffer under the arms, the
-# platform's weight (2.7 kN) pressing it 2.7 mm; the damper at about a third of critical for the 280 kg it stops.
+# height (carried to the screw's angle by each end's own lever, h'^2). [estimate] a rubber buffer under the arms, the
+# platform's weight (2.7 kN) pressing it 2.7 mm; the damper 0.6 of critical for the 280 kg alone, about 0.3 with the
+# rotor felt at the platform at the lowest height (820 kg more) and 0.1 at the highest (8000 kg: the lever 3.1 times less).
 # [bounds] stiffness 2e5 ... 5e6 N/m, damping 5e3 ... 5e4 N s/m
 stop_stiffness_n_m = 1.0e6
 stop_damping_n_s_m = 2.0e4

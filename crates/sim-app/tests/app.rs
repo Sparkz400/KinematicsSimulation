@@ -3182,23 +3182,31 @@ fn the_operating_points_are_shown_over_the_torque_speed_curve(entry: &'static Ma
         let standstill = drive.torque_curve(0.0).1;
         assert!(standstill <= peak && standstill > 0.999 * peak, "{}: {standstill} against {peak}", entry.id);
         assert_eq!(chart.peak[0][middle], [0.0, standstill]);
-        // The S1 line, symmetric through standstill, is the motor-s1 verdict's (`analysis::s1_torque`, flat at the rated
-        // torque without a stall current) wherever it is read, up to the rated speed both ways.
+        // The S1 line, symmetric through standstill, is the motor-s1 verdict's (`analysis::s1_torque`; none without a
+        // stall current, as the verdict has none then) wherever it is read, up to the rated speed both ways.
         let cfg = sim_components::catalog::motor_config(&entry.config(), &load.motors[k].id).unwrap();
-        // Symmetric through standstill, straight between its corners (standstill, and where it falls to nothing: the
-        // small Z and turn motors of the four-axis parallel arms, whose config gives them the arms' stall current).
-        let line = &chart.s1[0];
-        let n = line.len();
-        assert!(n % 2 == 1 && line[n / 2][0] == 0.0, "{}: {line:?}", entry.id);
-        assert!(line.iter().zip(line.iter().rev()).all(|(a, b)| a[0] == -b[0] && a[1] == b[1]), "{}", entry.id);
-        assert!(chart.s1[1].iter().zip(line).all(|(low, high)| low == &[high[0], -high[1]]), "{}", entry.id);
-        let w = drive.rated_speed;
-        for speed in [0.0, 0.5 * w, w, -0.5 * w, -w] {
-            let i = line.windows(2).position(|p| p[0][0] <= speed && speed <= p[1][0]).unwrap();
-            let ([a, ta], [b, tb]) = (line[i], line[i + 1]);
-            let drawn = ta + (tb - ta) * (speed - a) / (b - a);
-            let s1 = sim_components::analysis::s1_torque(&cfg, speed).unwrap().unwrap_or(drive.rated_torque);
-            assert!((drawn - s1).abs() < 1e-9 * s1, "{}: motor {k} at {speed} rad/s: {drawn} against {s1}", entry.id);
+        if sim_components::analysis::s1_torque(&cfg, 0.0).unwrap().is_none() {
+            assert!(chart.s1.iter().all(|line| line.is_empty()), "{}: {:?}", entry.id, chart.s1);
+        } else {
+            // Symmetric through standstill, straight between its corners (standstill, and where it falls to nothing: the
+            // small Z and turn motors of the four-axis parallel arms, whose config gives them the arms' stall current).
+            let line = &chart.s1[0];
+            let n = line.len();
+            assert!(n % 2 == 1 && line[n / 2][0] == 0.0, "{}: {line:?}", entry.id);
+            assert!(line.iter().zip(line.iter().rev()).all(|(a, b)| a[0] == -b[0] && a[1] == b[1]), "{}", entry.id);
+            assert!(chart.s1[1].iter().zip(line).all(|(low, high)| low == &[high[0], -high[1]]), "{}", entry.id);
+            let w = drive.rated_speed;
+            for speed in [0.0, 0.5 * w, w, -0.5 * w, -w] {
+                let i = line.windows(2).position(|p| p[0][0] <= speed && speed <= p[1][0]).unwrap();
+                let ([a, ta], [b, tb]) = (line[i], line[i + 1]);
+                let drawn = ta + (tb - ta) * (speed - a) / (b - a);
+                let s1 = sim_components::analysis::s1_torque(&cfg, speed).unwrap().unwrap();
+                assert!(
+                    (drawn - s1).abs() < 1e-9 * s1,
+                    "{}: motor {k} at {speed} rad/s: {drawn} against {s1}",
+                    entry.id
+                );
+            }
         }
         // The cycle runs inside the motor's curve.
         for (speed, torque) in &load.motors[k].points {
