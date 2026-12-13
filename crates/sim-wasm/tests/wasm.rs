@@ -775,9 +775,10 @@ fn the_wasm_build_agrees_with_the_native_numbers() {
         let Some(wasm) = in_wasm(2, &request) else { return };
         let native = json(&handle(2, &request).unwrap());
         close(wasm["cycle_s"].as_f64().unwrap(), native["cycle_s"].as_f64().unwrap(), 0.0, 4, "cycle_s");
-        // The page heard how far it got: at least the two passes before the measured one, in steps of 0.5 s.
+        // The page heard how far it got: at least the measured cycle, less the 0.5 s between two reports. (How many
+        // passes run before it depends on the machine's warm start, so no more is asked.)
         let cycle = native["cycle_s"].as_f64().unwrap();
-        assert!(told.get() >= 2.0 * cycle - 0.5, "{id}: told {} s for a cycle of {cycle} s", told.get());
+        assert!(told.get() >= cycle - 0.5, "{id}: told {} s for a cycle of {cycle} s", told.get());
         let (wv, nv) = (wasm["verdicts"].as_array().unwrap(), native["verdicts"].as_array().unwrap());
         assert_eq!(wv.len(), nv.len());
         for (w, n) in wv.iter().zip(nv) {
