@@ -1599,6 +1599,7 @@ impl Machine for WaferHandler {
             motor: None,
             limit,
             life: false,
+            pair: None,
         };
         out.push(own("wafer-slip", "wafer.acceleration", self.slip_limit));
         out.push(own("effector-direction", "effector.direction_error_at_station", self.direction_limit));

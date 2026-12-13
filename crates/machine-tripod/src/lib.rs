@@ -924,6 +924,7 @@ impl Mechanism for Tripod {
                 motor: Some(i),
                 limit,
                 life: false,
+                pair: None,
             };
             out.push(check("tripod-leg-force", format!("joint.{id}.force"), self.max_force));
             out.push(check("tripod-leg-stroke", format!("leg.{id}.from_middle"), 0.5 * self.geo.stroke));
@@ -937,6 +938,7 @@ impl Mechanism for Tripod {
                 motor: None,
                 limit,
                 life: false,
+                pair: None,
             });
         }
         out
