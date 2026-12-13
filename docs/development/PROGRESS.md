@@ -5434,7 +5434,7 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
   Linear Axis Configurator (guide loads, no motor sizing) gave no result without moments, which case E does not define.
 - Found, not fixed: the machine files run 5 to 20 times slower than their built-in twins in the module (t-gantry 4.2 s,
   `file:t-gantry.toml` 59 s for the sizing check); a single axis named by `parts.axis` keeps the config's carriage mass
-  and guide friction, which made the EGC case's pulley torque 2.4 times Festo's; `cargo clippy -p sim-wasm --target
+  and guide friction, which made the EGC case's pulley torque 2.4 times Festo's (fixed on `fix/catalogue-axis`, below); `cargo clippy -p sim-wasm --target
   wasm32-unknown-unknown` fails in `sim-core/src/files.rs` (`drop` of a `File`, no `Drop` on wasm).
 
 ### A single belt axis by name brings its moved mass and friction (fix/catalogue-axis, 13 December 2026)
@@ -5451,7 +5451,9 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
   search candidate; failed before the fix, 4 kg against 0.37); `the_axis_search_rules_out_by_catalogue_numbers_and_adds_the_axis_weight`
   now checks the two flags (fails with them taken out).
 - Festo comparison redone (`docs/development/vendor-tool-crosscheck.md`): pulley torque as shipped +33 % (ELGA) and
-  +108 % (EGC, a backlash impact; +58 % without backlash) above Festo's; with the friction at the catalogue's no-load
-  level alone and the belt rigid +19 % and +27 %, the position loop's overshoot of the acceleration. Gains not changed.
+  +108 % (EGC, a backlash impact; +58 % without backlash) above Festo's; with the guide's drag at the catalogue's
+  no-load force alone +22 % and +26 % (belt rigid +17 % and +25 %), the position loop's overshoot of the acceleration.
+  Gains not changed.
 - Goldens to write anew: `crates/sim-machines/tests/catalog_golden.txt` (every "axis ... single" line gains the carriage
-  and the friction levels).
+  and the friction levels with their rescaled bounds). It was red before this change already, on `honesty-round`
+  (gearbox lines: `error-config-missing ratings.gearbox_rated_input_speed_rpm`).
