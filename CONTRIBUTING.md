@@ -84,7 +84,7 @@ The tests run on Windows before the pull request: `pwsh tools/prepr.ps1` (see ab
 - `plc`: the OPC UA tests that run against the wall clock, one at a time.
 - `sweeps` (Sunday's nightly run and by hand): the long sweeps in fifteen groups (the slowest machines each alone), the
   last taking every sweep the others do not name; a group may take up to GitHub's 6 hours.
-- `doctests`, `fmu` (the FMU check with fmpy), `python` (wheel, clippy of sim-py, pytest with one worker per core,
+- `doctests`, `python` (wheel, clippy of sim-py, pytest with one worker per core, the FMU check with fmpy,
   CAD mass tests; the tests marked slow only in the full run), `deny`, `wasm`.
 
 The jobs that run the archive wait for `build`, but run even when the other platform's build failed.

@@ -12,6 +12,7 @@ request's run stays within 15 minutes.
     python tools/slow_tests.py [target/nextest/full/junit.xml ...]
     python tools/slow_tests.py --ci junit-*/junit.xml
 """
+import glob
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -53,10 +54,14 @@ def write(text: str, begin: str, end: str, block: str) -> str:
 def main() -> None:
     ci = "--ci" in sys.argv[1:]
     args = [a for a in sys.argv[1:] if a != "--ci"]
-    junits = [Path(a) for a in args] or [Path("target/nextest/full/junit.xml")]
+    # PowerShell does not expand wildcards: do it here (a name that matches nothing stays, and fails by its name).
+    junits = [Path(m) for a in args for m in glob.glob(a) or [a]] or [Path("target/nextest/full/junit.xml")]
     text = CONFIG.read_text(encoding="utf-8")
     if ci:
-        default = re.search(re.escape(BEGIN) + r"(.*?)" + re.escape(END), text, flags=re.S).group(1)
+        found = re.search(re.escape(BEGIN) + r"(.*?)" + re.escape(END), text, flags=re.S)
+        if not found:
+            sys.exit(f"{CONFIG}: no block between the markers {BEGIN!r} and {END!r}")
+        default = found.group(1)
         tests = sorted(slow_tests(junits, CI_THRESHOLD) | set(NAMED.findall(default)))
         block = f'{CI_BEGIN}\ndefault-filter = """\nnot ({SWEEPS})\n& not (\n{filterset(tests)}\n)\n"""\n{CI_END}'
         text = write(text, CI_BEGIN, CI_END, block)

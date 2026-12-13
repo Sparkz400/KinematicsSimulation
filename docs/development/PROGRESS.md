@@ -5062,3 +5062,23 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
 - T5, the fault line's "from" was English in German output: fixed (`cli-fault-from`, en "from", de "ab").
   `a_fault_on_the_command_line_is_injected_and_a_bad_one_is_refused` (sim-cli, now also in German; failed without the
   fix).
+
+## Audit round 3, group F (2026-12-13)
+
+- 6: `publish-python.yml` job `publish` first checks that a `ci-ok` check run succeeded on `$GITHUB_SHA` (`checks: read`,
+  `GH_TOKEN`); the tag commit was pushed to main, so its push run left one. `release.yml` only drafts a release (no
+  publish), so it has no gate.
+- 14: `tools/prepr.ps1` has a step `catalogue` (`catalog/tools/catalog.py validate` and the tool tests, as CI's job).
+- 15: `tools/third_party_licenses.py` also resolves `aarch64-apple-darwin` and `x86_64-apple-darwin`;
+  THIRD-PARTY-LICENSES.md regenerated (625 crates, exit 0).
+- S1: `release.yml` and `publish-python.yml` "Tag matches the version" also check `version:` of CITATION.cff.
+- S2: `tools/slow_tests.py` expands each argument with `glob.glob` (PowerShell does not) and exits with a message when
+  the default block's markers are missing.
+- S3: the CI job `fmu` is gone; its checks (with the h-bot FMI 3 one) run in `python` after the build; `ci-ok`'s needs and
+  CONTRIBUTING.md follow.
+- S4: the manylinux build in `publish-python.yml` uses `container: quay.io/pypa/manylinux2014_x86_64@sha256:87d00d62...`
+  (the image maturin-action v1.51.0 picks for `auto` on x86_64, digest of `latest` of 2026-12-13).
+- S5: already fixed by 1ad52c14: pages.yml's rust-cache has `key: pages` (and job id `build`), a key no ci.yml job
+  uses, so ci.yml jobs cannot write the cache pages restores. No change.
+- S6: package.sh writes `Depends: libc6 (>= <upstream glibc version of the build host>)`.
+- S7: `catalog/tools/migrate_v1.py` deleted (last at 0e39a73e); README and a legacy.py comment point there.
