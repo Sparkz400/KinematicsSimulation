@@ -414,7 +414,6 @@ fn analyze_and_sweep_write_csv_for_every_machine() {
         let out = cli(&["sweep", entry.id, "--from", "10", "--to", "100", "--count", "4"]);
         assert!(out.status.success(), "{}", text(&out.stderr));
         let table = text(&out.stdout);
-        assert_eq!(table.lines().count(), 5);
         assert!(table.lines().skip(1).all(|l| l.split(',').all(|v| v.parse::<f64>().is_ok_and(f64::is_finite))));
         // The numbers of `frequency_sweep` at the shared default amplitude, which the app shows too.
         let swept = sim_components::analysis::frequency_sweep(
@@ -427,7 +426,9 @@ fn analyze_and_sweep_write_csv_for_every_machine() {
         .unwrap();
         let rows: Vec<String> =
             swept.iter().map(|p| format!("{:.4},{:.6e},{:.3}", p.frequency, p.gain, p.phase_deg)).collect();
+        // A frequency the machine does not settle at is left out of both (named on the error stream).
         assert_eq!(table.lines().skip(1).collect::<Vec<_>>(), rows, "{}", entry.id);
+        assert!(rows.len() >= 3, "{}: {rows:?}", entry.id);
     });
 }
 
@@ -2533,6 +2534,37 @@ fn the_mode_shapes_and_the_workspace_map_are_written_as_csv() {
     assert_eq!(cli(&["workspace", flat.id]).status.code(), Some(2));
 }
 
+/// The workspace map's columns are named after the machine's first two axes (with the unit where it is not m), and the
+/// error stream names the third axis the slice is at with its value and unit: on a machine whose third axis is a tilt
+/// the columns read "x" and "y" over its height and a tilt, and `--z` read as a height.
+#[test]
+fn the_workspace_map_names_the_machines_own_axes() {
+    let (entry, axes) = MACHINES
+        .iter()
+        .copied()
+        .find_map(|e| {
+            let sim = sim_components::Sim::new(e, &e.config()).ok()?;
+            let axes = sim.machine.axes().to_vec();
+            let third = axes.get(2)?;
+            let middle = (third.min + third.max) / 2.0;
+            (third.id != "z" && sim_components::shapes::slice_pose(sim.machine.as_ref(), middle).is_some())
+                .then_some((e, axes))
+        })
+        .expect("a machine with a workspace map whose third axis is not z");
+    let out = cli(&["workspace", entry.id, "--points", "2"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    let header: Vec<&str> = stdout.lines().next().unwrap().split(',').collect();
+    for (column, axis) in header.iter().zip(&axes[..2]) {
+        let named = if axis.unit == "m" { axis.id.to_string() } else { format!("{}_{}", axis.id, axis.unit) };
+        assert_eq!(*column, named, "{header:?}");
+    }
+    assert_ne!(header[..2], ["x", "y"]);
+    let third = &axes[2];
+    let slice = format!("{} = {:.4} {}", third.id, (third.min + third.max) / 2.0, third.unit);
+    assert!(text(&out.stderr).contains(&slice), "{slice}: {}", text(&out.stderr));
+}
+
 /// The workspace map of every registered machine as `workspace` makes it (the middle of the third axis, each motor's
 /// peak torque): machines with more than three axes
 /// panicked when the map was probed with a pose of three. Out of reach the acceleration is NaN and only there.
@@ -2768,6 +2800,9 @@ fn a_fault_on_the_command_line_is_injected_and_a_bad_one_is_refused() {
     let (report, again) = (text(&out.stderr), cli(&["run", entry.id, "--cycle", "--time", "0.1", "--fault", &word]));
     assert!(report.contains("Fault: configured") && report.contains("no drive monitor tripped"), "{report}");
     assert!(text(&again.stderr).contains("the run ended before it began"), "{}", text(&again.stderr));
+    // In German all of the line is German: "ab 0.3000 s", not "from".
+    let german = text(&cli(&["run", entry.id, "--cycle", "--time", "0.1", "--fault", &word, "--lang", "de"]).stderr);
+    assert!(german.contains(" ab 0.3000 s") && !german.contains(" from "), "{german}");
     // One a running simulation was given (a saved config keeps `injected = true`) is told apart from the config's own.
     let injected = format!("fault=[{{ part = \"{}\", kind = \"{}\", injected = true }}]", part.id, part.kinds[0]);
     let given = cli(&["run", entry.id, "--cycle", "--time", "0.1", "--set", &injected]);

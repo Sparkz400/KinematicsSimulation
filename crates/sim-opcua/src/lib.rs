@@ -235,12 +235,14 @@ impl Intervals {
 #[derive(Debug, Clone, Default)]
 pub struct ClientTiming {
     /// The intervals of the open session with the most reads, and of the one with the most writes: each client's own cycle, not
-    /// the requests of two clients mixed into one series, nor those of a client that has gone (closed, expired, or silent
-    /// for 10 of its cycles, at least 1 s).
+    /// the requests of two clients mixed into one series, nor those of a client that has gone (closed, expired) or is
+    /// silent (for 10 of its cycles, at least 1 s; its series goes on when it asks again).
     pub reads: Intervals,
     pub writes: Intervals,
     /// Per session id: the session (gone once the server dropped it, closed or expired), its reads and its writes.
     sessions: std::collections::HashMap<u32, (Open, Intervals, Intervals)>,
+    /// The sessions left out of the published figures as silent, sorted: the figures are chosen again when it changes.
+    quiet: Vec<u32>,
 }
 
 /// A session as the server holds it, not kept alive by being timed.
@@ -250,7 +252,7 @@ impl ClientTiming {
     fn record(&mut self, context: &RequestContext, at: Instant, write: bool) {
         let before = self.sessions.len();
         // A client that crashed or lost its network leaves its session on the server until the session times out: one
-        // silent for 10 of its own cycles (at least 1 s) has gone as well. Not the one asking now: its pause is an interval.
+        // silent for 10 of its own cycles (at least 1 s) is not published. Not the one asking now: its pause is an interval.
         let silent = |(_, reads, writes): &(Open, Intervals, Intervals)| {
             let last = reads.last.max(writes.last);
             let cycles = [reads, writes].into_iter().filter(|i| i.count > 0).map(Intervals::mean_s);
@@ -258,12 +260,18 @@ impl ClientTiming {
             last.is_some_and(|last| at.saturating_duration_since(last).as_secs_f64() > limit)
         };
         let asking = context.session_id;
-        self.sessions.retain(|id, s| s.0.strong_count() > 0 && (*id == asking || !silent(s)));
-        if self.sessions.len() < before {
+        // A silent session keeps its series (a stalled PLC goes on with it); only the server dropping it deletes it.
+        self.sessions.retain(|_, s| s.0.strong_count() > 0);
+        let mut quiet: Vec<u32> =
+            self.sessions.iter().filter(|(id, s)| **id != asking && silent(s)).map(|(id, _)| *id).collect();
+        quiet.sort_unstable();
+        if self.sessions.len() < before || quiet != self.quiet {
             let busiest = |of: fn(&(Open, Intervals, Intervals)) -> &Intervals| {
-                self.sessions.values().map(of).max_by_key(|i| i.count).cloned().unwrap_or_default()
+                let open = self.sessions.iter().filter(|(id, _)| !quiet.contains(id));
+                open.map(|(_, s)| of(s)).max_by_key(|i| i.count).cloned().unwrap_or_default()
             };
             (self.reads, self.writes) = (busiest(|s| &s.1), busiest(|s| &s.2));
+            self.quiet = quiet;
         }
         let session = Arc::downgrade(&context.session);
         let open: Open = session;

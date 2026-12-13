@@ -770,7 +770,7 @@ fn sizing(
 /// "frequency_hz", "gain_rad_s_per_nm", "phase_deg" at `count` frequencies spaced logarithmically from `from_hz` to
 /// `to_hz`, with a torque amplitude of `amplitude` N m (the default as the command line's). On a linear motor the
 /// amplitude is a force in N and "gain_rad_s_per_nm" is in (m/s)/N. "left_out_hz": the frequencies left out, where the
-/// machine drifted to where its model has no answer (empty where none was).
+/// machine drifted to where its model has no answer or never settled (empty where none was).
 #[pyfunction]
 #[pyo3(signature = (config, *, motor=0, from_hz=5.0, to_hz=500.0, count=SWEEP_POINTS, amplitude=None))]
 fn sweep(
