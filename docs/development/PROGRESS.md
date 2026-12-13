@@ -5021,3 +5021,40 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
   z; `workspace_slice` (the command line's) and the app's probe both use it, the grid's axes beyond the third too. No
   registered machine's or machines/*.toml's map changed (`sim-cli workspace --points 21`, byte for byte), none panics.
   `the_workspace_slice_starts_from_the_middle_of_every_axis_s_range` (sim-components, a machine of the test's own).
+
+## Audit round 2 (2026-12-12), third fix round
+
+- T1, a PLC that stalled while another client was connected lost its timing series: fixed. A session silent for 10 of
+  its cycles (at least 1 s) is left out of the published figures only; its entry stays until the server drops the
+  session, and a request after the pause goes on with its series and records the pause as an interval. Before: 30
+  writes every 10 ms, 1.5 s pause while a second client read every 100 ms, a write: 0 intervals published; now 30, the
+  longest 1.5 s. `a_plc_that_stalls_while_another_client_reads_keeps_its_series` (sim-opcua interop; failed without the
+  fix).
+- T2, the sweep showed gains of frequencies that never settled: fixed, by design a little beyond the brief. Each window
+  of measuring is split in two halves of whole periods; it is steady when their responses agree within 10 % of the
+  speed's swing (`STEADY_TOLERANCE`, `swing`: √2 times its standard deviation, the response's amplitude for a sine; so
+  the window's figure lies within 5 % of each half's). One that is not counts as settling, and the next window is
+  measured until two steady windows in a row agree (`SWEEP_WINDOWS`, 10); a frequency that does not get there is left
+  out with the drifted ones (`sweep-left-out`, `error-sweep-left` reworded en/de). Against the response itself (the
+  first try) the loss-free axis lost its dip (`frequency_sweep_shows_the_belt_resonance`, 19 of 41 points): a mode
+  rings on there while the response at the dip is near nothing. Many first windows had not settled: the toggle press
+  read 0.31 at 139 Hz (2.36 settled), the Geneva drive 43 at 6.8 Hz (14); those are re-measured, not left out. Default
+  sweeps that lost rows: hexapod-rotary 106 -> 93, cable-planar 120 -> 105, hexapod 120 -> 116, tripod 120 -> 119; the
+  other 28 keep 120; 15 machines have gains changed by over 1 % at some frequencies. `sim-cli fit hexapod-rotary
+  --sweep <its own default sweep>`: × 1.000 ± 0.043 (was × 0.696 ± 0.115). Known limit: 30 kept rows of 8 machines (25 before)
+  (planar and Quattro-type deltas, parallel SCARA, tripod, ...) still change by over 1 % with the frequency moved by 1e-6
+  of itself (up to 2.3 times, parallel SCARA at 163 Hz): a wandering response can look steady over a window.
+  `the_default_sweep_gives_its_steady_points_and_its_fit_recovers_the_stiffness` (machine-hexapod-rotary; failed without
+  the fix), `a_window_is_steady_when_its_halves_agree` (sim-components, synthetic signal by hand).
+- T3, the app refused the whole sweep when one motor's frequencies were all left out: fixed. Such a motor gets an empty
+  response with every frequency named below the table; the sweep is refused only where every motor's is, each motor
+  named with its frequencies. `model::tests::a_motor_with_every_frequency_left_out_does_not_refuse_the_others` (sim-app;
+  failed without the fix).
+- T4, the workspace map's columns were "x" and "y" whatever the axes: fixed. The CSV header names the first two axes by
+  id, with the unit where it is not m (`z,rx_rad` on the tripod; `x,y` unchanged where the axes are x, y, z), the error
+  stream names the slice (`cli-workspace-slice`, en/de), and the help says `--z` is the third axis in its unit. The app
+  already labelled its map with the axes. `the_workspace_map_names_the_machines_own_axes` (sim-cli; failed without the
+  fix).
+- T5, the fault line's "from" was English in German output: fixed (`cli-fault-from`, en "from", de "ab").
+  `a_fault_on_the_command_line_is_injected_and_a_bad_one_is_refused` (sim-cli, now also in German; failed without the
+  fix).

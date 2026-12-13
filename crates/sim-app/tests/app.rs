@@ -3285,8 +3285,10 @@ fn the_frequency_response_is_measured_in_the_app(entry: &'static MachineEntry) {
         if k == 0 {
             first = expected.clone();
         }
+        // A frequency the machine never settles at (a wandering response) is left out and named below the table.
+        let named = model.sweep_left_out[k].as_deref().map_or(0, |hz| hz.split(", ").count());
         assert!(
-            points.len() == 30
+            points.len() + named == 30
                 && points
                     .iter()
                     .zip(&expected)

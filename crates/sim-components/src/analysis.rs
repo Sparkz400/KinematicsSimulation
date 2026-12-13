@@ -4367,8 +4367,11 @@ pub fn default_sweep_amplitude(entry: &MachineEntry, cfg: &Config) -> Result<f64
 /// Mechanical frequency response without control: a sine torque on one motor on top of the holding
 /// torques, measured at that motor's speed once the response has settled. Belt resonances show as
 /// peaks, the load swinging against the held motor as a dip. Each frequency starts from the same rest, on a machine
-/// of its own, so they share the processors. A frequency at which the machine drifts to where its model has no answer
-/// is left out of the response (`left_out` names them); where every one does, the sweep is refused.
+/// of its own, so they share the processors. Each window of measuring is steady when its two halves give the same
+/// response (`STEADY_TOLERANCE`); one that is not counts as settling, and the next is measured, until two steady
+/// windows in a row agree. A frequency at which the machine drifts to where its model has no answer, or that is not
+/// steady in `SWEEP_WINDOWS` windows, is left out of the response (`left_out` names them); where every one is, the sweep
+/// is refused.
 pub fn frequency_sweep(
     entry: &MachineEntry,
     cfg: &Config,
@@ -4399,9 +4402,14 @@ pub fn frequency_sweep(
         let (mut pos, mut speed) = (vec![0.0; motors], vec![0.0; motors]);
         let omega = std::f64::consts::TAU * frequency;
         let (settle_steps, measure_steps) = sweep_steps(frequency, dt);
+        // The window in two parts of whole periods (it holds at least 5), the first of an even number, and so the second
+        // where the window's is even: a response that repeats every two periods (a subharmonic, as nonlinear joints
+        // give) is the same in both. Halved at 7 of 14 periods, a delta's and a platform's points at 65 Hz never settled.
+        let periods = (measure_steps as f64 * dt * frequency).round();
+        let half = (2.0 * (periods / 4.0).floor() / frequency / dt).round() as u64;
         let (mut state, mut torque) = (start.clone(), hold.clone());
-        let (mut in_phase, mut quadrature) = (0.0, 0.0);
-        for step in 0..settle_steps + measure_steps {
+        let (mut halves, mut motion, mut last) = ([(0.0, 0.0); 2], (0.0, 0.0), None);
+        for step in 0..settle_steps + SWEEP_WINDOWS * measure_steps {
             let t = (step as f64 + 0.5) * dt;
             torque[motor] = hold[motor] + amplitude * (omega * t).sin();
             advance(machine.as_ref(), &mut rk, &mut state, &torque, dt, substeps);
@@ -4410,15 +4418,34 @@ pub fn frequency_sweep(
             if state.iter().any(|x| !x.is_finite()) {
                 return Ok(None);
             }
-            if step >= settle_steps {
-                machine.motor_state(&state, &mut pos, &mut speed);
-                let t = (step + 1) as f64 * dt;
-                in_phase += speed[motor] * (omega * t).sin();
-                quadrature += speed[motor] * (omega * t).cos();
+            let Some(k) = step.checked_sub(settle_steps).map(|k| k % measure_steps) else { continue };
+            if k == 0 {
+                (halves, motion) = ([(0.0, 0.0); 2], (0.0, 0.0));
+            }
+            machine.motor_state(&state, &mut pos, &mut speed);
+            let t = (step + 1) as f64 * dt;
+            let part = &mut halves[usize::from(k >= half)];
+            (part.0, part.1) = (part.0 + speed[motor] * (omega * t).sin(), part.1 + speed[motor] * (omega * t).cos());
+            motion = (motion.0 + speed[motor], motion.1 + speed[motor] * speed[motor]);
+            if k + 1 == measure_steps {
+                // A window that is not steady counts as settling, and the next one is measured. After one, it takes two
+                // steady windows in a row that agree: a machine wandering from pose to pose may give one by chance.
+                let window = window_response(halves, motion, half, measure_steps);
+                let first = step + 1 == settle_steps + measure_steps;
+                let again = |(w, swing): &((f64, f64), f64)| {
+                    last.is_some_and(|(l, was): ((f64, f64), f64)| agree(l, *w, swing.max(was)))
+                };
+                if let Some(((a, b), _)) = window.filter(|w| first || again(w)) {
+                    return Ok(Some(SweepPoint {
+                        frequency,
+                        gain: a.hypot(b) / amplitude,
+                        phase_deg: b.atan2(a).to_degrees(),
+                    }));
+                }
+                last = window;
             }
         }
-        let (a, b) = (2.0 * in_phase / measure_steps as f64, 2.0 * quadrature / measure_steps as f64);
-        Ok(Some(SweepPoint { frequency, gain: a.hypot(b) / amplitude, phase_deg: b.atan2(a).to_degrees() }))
+        Ok(None)
     })
     .into_iter()
     .collect::<Result<Vec<_>, ConfigError>>()?;
@@ -4454,6 +4481,49 @@ const SWEEP_STEPS_MOST: f64 = 1e7;
 fn whole_periods(frequency: f64, dt: f64, seconds: f64, periods: f64) -> u64 {
     let period = 1.0 / frequency;
     ((seconds / period).ceil().max(periods) * period / dt).round() as u64
+}
+
+/// How many measuring windows `frequency_sweep` tries at one frequency before it leaves it out as not steady: with the
+/// settling at least 2.3 s, 4.6 times a steady frequency's one window. 5 windows left out points of the planar cable
+/// robot and the planar delta that settle later. The cap on a sweep's steps (`check_sweep_steps`) counts one window, what
+/// a steady frequency takes.
+const SWEEP_WINDOWS: u64 = 10;
+
+/// How far two responses may differ, as a part of the speed's swing (`swing`, its amplitude as a sine), to count as the
+/// same (`agree`): a window's two halves for the window to be steady, and two windows in a row after one that was not.
+/// A steady response, linear or not (the harmonics of friction fall out over whole periods), has the same complex gain in
+/// every whole number of periods; the halves differ by the transient left over from the start and by the step's
+/// rounding of the periods. Where the speed is a sine at the frequency its swing is the response's own amplitude: the
+/// window's response, the mean of its halves', then lies within 5 % of each. Measured against the swing, not against the
+/// response itself: at a dip the response is near nothing while a mode excited at the start still rings at its own
+/// frequency (forever on a loss-free axis), and against the response a dip never counted as steady. Every point of the
+/// default sweeps of the machines of one motor and one axis is steady in its first window, as before. Beyond it the
+/// response has not settled (the knuckle-joint press at 139 Hz read 0.31 in its first window and 2.36 settled) or never
+/// settles: a machine held by constant torques alone may wander from pose to pose (the platform on six cranks between
+/// 7.6 and 14.2 Hz, where a change of the frequency by 1e-6 of itself changed the gain from 83 to 69, and once in a
+/// while a window came out steady by chance).
+const STEADY_TOLERANCE: f64 = 0.1;
+
+/// The response (in phase, quadrature: twice the mean of speed times sine and times cosine) of one measuring window from
+/// its two halves' sums (`half` steps, then `steps - half`) and the window's sums of speed and speed squared, with the
+/// speed's swing (`swing`), if the window is steady: its halves' responses `agree`.
+fn window_response(halves: [(f64, f64); 2], motion: (f64, f64), half: u64, steps: u64) -> Option<((f64, f64), f64)> {
+    let of = |(s, c): (f64, f64), n: u64| (2.0 * s / n as f64, 2.0 * c / n as f64);
+    let swing = swing(motion, steps);
+    agree(of(halves[0], half), of(halves[1], steps - half), swing)
+        .then(|| (of((halves[0].0 + halves[1].0, halves[0].1 + halves[1].1), steps), swing))
+}
+
+/// The amplitude a sine of the speed's spread about its mean would have, from the sums of speed and speed squared over
+/// `steps`: √2 times the standard deviation, the response's own amplitude where the speed is a sine at the frequency.
+fn swing((sum, squares): (f64, f64), steps: u64) -> f64 {
+    let n = steps as f64;
+    (2.0 * (squares / n - (sum / n).powi(2))).max(0.0).sqrt()
+}
+
+/// Two responses (in phase, quadrature) differ by no more than `STEADY_TOLERANCE` of the speed's `swing`.
+fn agree(a: (f64, f64), b: (f64, f64), swing: f64) -> bool {
+    (a.0 - b.0).hypot(a.1 - b.1) <= STEADY_TOLERANCE * swing
 }
 
 /// (settle, measure) steps of one frequency of `frequency_sweep`: at least 0.3 s and 5 periods, then 0.2 s and 5.
@@ -5453,6 +5523,36 @@ mod tests {
     fn a_stall_current_bound_is_used_without_iron_loss() {
         let cfg = Config::parse("format_version = 1\n[effects]\niron_loss = false\n").unwrap();
         assert!(!effect_off(&cfg, "motor.stall_current_a"));
+    }
+
+    /// A window of 5 periods at 10 Hz, 100 steps a period (`half` = 2 periods): the halves' sums of speed times sine and
+    /// cosine give each half's response as twice their means. A steady 3 sin + 1 cos, with a third harmonic of 0.5 (as
+    /// friction gives) that whole periods cancel, gives (3, 1) in both halves: steady, (3, 1). Speed amplitude 1 in the
+    /// first half and 1.05 in the second: the swing is √(2 (2 x 1/2 + 3 x 1.05²/2) / 5) = 1.030, the halves differ by
+    /// 0.05 / 1.030 = 4.9 % of it, steady, and the window's response is their mean weighted by length,
+    /// (2 x 1 + 3 x 1.05) / 5 = 1.03. 1 and 1.2: swing √(2 (1 + 3 x 0.72) / 5) = 1.124, 0.2 / 1.124 = 17.8 %, not steady.
+    #[test]
+    fn a_window_is_steady_when_its_halves_agree() {
+        let (f, n, half, steps) = (10.0, 100.0, 200, 500);
+        let omega = std::f64::consts::TAU * f;
+        let window = |speed: &dyn Fn(f64, u64) -> f64| {
+            let (mut halves, mut motion) = ([(0.0, 0.0); 2], (0.0, 0.0));
+            for k in 0..steps {
+                let t = (k + 1) as f64 / (f * n);
+                let part = &mut halves[usize::from(k >= half)];
+                (part.0, part.1) = (part.0 + speed(t, k) * (omega * t).sin(), part.1 + speed(t, k) * (omega * t).cos());
+                motion = (motion.0 + speed(t, k), motion.1 + speed(t, k).powi(2));
+            }
+            window_response(halves, motion, half, steps).map(|(response, _)| response)
+        };
+        let near = |got: Option<(f64, f64)>, want: (f64, f64)| {
+            got.is_some_and(|(a, b)| (a - want.0).abs() < 1e-9 && (b - want.1).abs() < 1e-9)
+        };
+        let steady = |t: f64, _| 3.0 * (omega * t).sin() + (omega * t).cos() + 0.5 * (3.0 * omega * t).sin();
+        assert!(near(window(&steady), (3.0, 1.0)), "{:?}", window(&steady));
+        let grown = |second: f64| move |t: f64, k: u64| if k < half { 1.0 } else { second } * (omega * t).sin();
+        assert!(near(window(&grown(1.05)), (1.03, 0.0)), "{:?}", window(&grown(1.05)));
+        assert!(window(&grown(1.2)).is_none());
     }
 
     /// A sweep at 1 uHz would run 10 periods of 1e6 s: refused before any step, whatever the sample time.
