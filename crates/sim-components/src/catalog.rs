@@ -1586,10 +1586,14 @@ struct AxisData {
     slide_load_n: Option<f64>,
     max_speed: f64,
     max_acceleration: Option<f64>,
-    /// Bahr gantries: moved masses in X and Z. Festo: per Z stroke the torque formula's constant and motor factor
+    /// Moved masses in X and Z: Bahr's gantries, and a single axis's own (Z 0) where its row prints one (Festo EGC and
+    /// ELGA, Rexroth CKR; not Bahr). Festo EXCT: per Z stroke the torque formula's constant and motor factor
     /// (for the carriage) and its gravity mass (the Z axis).
     moved: Option<(f64, f64)>,
     festo_formula: Vec<(f64, f64, f64, f64)>,
+    /// A single axis's no-load torque at the pulley over its radius, N: the guide's sliding level it brings. `None` for
+    /// a gantry, whose printed no-load torque ("2 x 0.4" for two motors) is not split between its axes.
+    no_load_force: Option<f64>,
     /// Weight at zero stroke and per metre of X and of Z stroke, kg.
     weight: (f64, f64, f64),
 }
@@ -1649,6 +1653,18 @@ fn axis_stroke_is_module_length(name: &str) -> bool {
     })
 }
 
+/// What a belt axis by name leaves the config's own, for the search's `estimated` column: "axis-mass" where its row
+/// prints no moved mass (Bahr's single axes: the config's carriage stays), "axis-friction" where it brings no guide
+/// friction (the gantries: the config's friction levels stay).
+fn axis_values_kept(name: &str) -> Vec<&'static str> {
+    let Some(axis) = axis_data(name) else { return Vec::new() };
+    let mass = axis.kind == Kind::Single && axis.moved.is_none();
+    [(mass, "axis-mass"), (axis.no_load_force.is_none(), "axis-friction")]
+        .into_iter()
+        .filter_map(|(kept, id)| kept.then_some(id))
+        .collect()
+}
+
 fn axis_data(name: &str) -> Option<AxisData> {
     let festo = rows(table("festo/belt_axes.csv"));
     if let Some(f) = festo.iter().find(|r| format!("{}-{}", r["series"], r["size"]) == name) {
@@ -1684,6 +1700,7 @@ fn axis_data(name: &str) -> Option<AxisData> {
             max_acceleration: get("max_acceleration_m_s2"),
             moved: None,
             festo_formula,
+            no_load_force: None,
             weight: (get("mass_at_zero_stroke_kg")?, get("mass_per_stroke_kg_m")?, get("mass_per_stroke_z_kg_m")?),
         });
     }
@@ -1708,7 +1725,7 @@ fn axis_data(name: &str) -> Option<AxisData> {
     };
     let moved = match kind {
         Kind::XzGantry => Some((number(r, "moved_mass_x_kg")?, number(r, "moved_mass_z_kg")?)),
-        Kind::Single => None,
+        Kind::Single => number(r, "moved_mass_x_kg").map(|x| (x, 0.0)),
     };
     Some(AxisData {
         kind,
@@ -1737,6 +1754,10 @@ fn axis_data(name: &str) -> Option<AxisData> {
         max_acceleration: if bahr { None } else { number(r, "max_acceleration_m_s2") },
         moved,
         festo_formula: Vec::new(),
+        no_load_force: (kind == Kind::Single)
+            .then(|| number(r, "max_no_load_torque_nm").or(number(r, "no_load_torque_nm")))
+            .flatten()
+            .map(|torque| torque / radius),
         weight: (
             number(r, "mass_at_zero_stroke_kg")?,
             number(r, "mass_per_stroke_kg_m")?,
@@ -1807,12 +1828,18 @@ fn axis_weight(cfg: &Config, axis: &AxisData) -> f64 {
 /// Puts an axis of the catalogue into a config (`axis_names`): pulley radius, the belt (as `apply_belt` for the
 /// Megadyne belt of its profile and width; EA from the maker's own stretch where it states one, Festo), the teeth in
 /// mesh (half the pulley's), the torque the pulley allows (Festo's maximum torque; Bahr's peak feed force times the
-/// radius) where the config rates it, and the moved masses. The config's strokes stay, except that an EXCT gets
+/// radius) where the config rates it, the moved masses, and for a single axis its guide friction. The config's strokes stay, except that an EXCT gets
 /// the shortest Z stroke Festo offers that holds the config's. A stroke the axis does not have is refused, and so
 /// is an axis for another kind of machine (an X/Z gantry axis on a config without a Z stroke).
 ///
-/// Moved masses: Bahr's gantry sheets state them per axis (Z axis: the Z mass; carriage: the X mass less it). Bahr's
-/// single axes state none, and the config's carriage stays. Festo states the mass its torque formula holds against
+/// Moved masses: Bahr's gantry sheets state them per axis (Z axis: the Z mass; carriage: the X mass less it). A single
+/// axis's row gives the carriage its moving mass (Festo EGC and ELGA, Rexroth CKR); Bahr's single axes state none, and
+/// the config's carriage stays (the search flags it "axis-mass").
+///
+/// Friction: a single axis's no-load torque (Festo's maximum at 0.2 m/s, Bahr's "Leerlaufdrehmoment", Rexroth's
+/// friction torque) over the pulley radius becomes the guide's sliding level (`mechanics::GUIDE_FRICTION`, the first
+/// table the config has), and the breakaway level moves by as much; viscous part, preload and Stribeck curve stay the
+/// config's. A gantry keeps the config's friction ("axis-friction"): its printed no-load torque is for both motors. Festo states the mass its torque formula holds against
 /// gravity (the Z axis) and the formula's constant, in which carriage, Z axis, pulleys and belt are lumped. With a
 /// machine at hand (`entry`) the carriage is set so that the machine's own torque at 45 degrees (ax = az, a = 1 m/s²,
 /// no payload, the gearbox taken out) is Festo's, as the hand-written `exct-30.toml` was; without one (a config only
@@ -1845,6 +1872,18 @@ pub fn apply_axis(cfg: &mut Config, name: &str, entry: Option<&MachineEntry>) ->
     if let Some((x, z)) = axis.moved {
         set(cfg, "mass.carriage_kg", x - z)?;
         set_if_present(cfg, "mass.z_axis_kg", z)?;
+    }
+    if let Some((force, (table, [sliding, breakaway]))) = axis
+        .no_load_force
+        .zip(mechanics::GUIDE_FRICTION.iter().find(|(t, l)| cfg.get(&format!("{t}.{}", l[0])).is_ok()))
+    {
+        let (sliding, breakaway) = (format!("{table}.{sliding}"), format!("{table}.{breakaway}"));
+        let old = cfg.f64(&sliding)?;
+        set(cfg, &sliding, force)?;
+        // The breakaway keeps its margin over the sliding level, as `apply_guides` moves both levels.
+        if let Ok(level) = cfg.f64(&breakaway) {
+            set(cfg, &breakaway, level - old + force)?;
+        }
     }
     if axis.kind == Kind::XzGantry {
         let z = z_stroke(&axis, cfg.f64("geometry.stroke_z_m")?)
@@ -2838,6 +2877,9 @@ fn try_job(entry: &MachineEntry, cfg: &Config, duties: &[(Config, f64)], supply:
     }
     if !job.axis.is_empty() && axis_stroke_is_module_length(&job.axis) {
         estimated.push("axis-stroke");
+    }
+    if !job.axis.is_empty() {
+        estimated.extend(axis_values_kept(&job.axis));
     }
     let Ok(figures) = crate::search::figures(entry, &with_parts, &job.motor, &runs, estimated) else {
         candidate.refused = "config";
