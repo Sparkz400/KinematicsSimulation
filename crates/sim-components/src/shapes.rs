@@ -367,16 +367,26 @@ pub struct Slice {
     pub acceleration: Vec<f64>,
 }
 
-/// The slice at `z` with `n` nodes a side (see `Slice`); the other axes beyond the third at 0. `None` for a machine with
-/// fewer than three axes or no condition to tell (one whose motors move the tool as its axes).
-pub fn workspace_slice(machine: &dyn Machine, z: f64, n: usize, peak: &[f64]) -> Option<Slice> {
+/// The pose a workspace slice at `z` starts from: every axis at the middle of its range, the third at `z`. `None` for a
+/// machine with fewer than three axes or no condition to tell (one whose motors move the tool as its axes). The command
+/// line's and the app's map both ask here.
+pub fn slice_pose(machine: &dyn Machine, z: f64) -> Option<Vec<f64>> {
     let axes = machine.axes();
     axes.get(2)?;
-    machine.condition(&[0.0, 0.0, z])?;
+    let mut pose: Vec<f64> = axes.iter().map(|a| (a.min + a.max) / 2.0).collect();
+    pose[2] = z;
+    machine.condition(&pose)?;
+    Some(pose)
+}
+
+/// The slice at `z` with `n` nodes a side (see `Slice`); the axes beyond the third at the middle of their ranges
+/// (`slice_pose`, which also says when there is none).
+pub fn workspace_slice(machine: &dyn Machine, z: f64, n: usize, peak: &[f64]) -> Option<Slice> {
+    let mut pose = slice_pose(machine, z)?;
+    let axes = machine.axes();
     let span = |a: &sim_core::AxisInfo| (a.min - (a.max - a.min) / 2.0, a.max + (a.max - a.min) / 2.0);
     let (x, y) = (span(&axes[0]), span(&axes[1]));
     let at = |(low, high): (f64, f64), i: usize| low + (high - low) * i as f64 / (n - 1) as f64;
-    let mut pose = vec![0.0; axes.len()];
     let mut slice = Slice { x, y, n, condition: Vec::new(), goes: Vec::new(), acceleration: Vec::new() };
     for j in 0..n {
         for i in 0..n {
@@ -414,6 +424,67 @@ pub fn envelope<'a>(traces: impl IntoIterator<Item = &'a [f64]>) -> (Vec<f64>, V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Four axes, the first from 1 to 1.8 (0 lies outside it), the fourth from 1 to 2; the condition tells where the first
+    /// and the fourth are: 1 + x0 + x3, `None` (no map) unless x0 lies in its range.
+    struct Probe(Vec<sim_core::AxisInfo>, Vec<sim_core::MotorInfo>);
+
+    impl Machine for Probe {
+        fn axes(&self) -> &[sim_core::AxisInfo] {
+            &self.0
+        }
+        fn motors(&self) -> &[sim_core::MotorInfo] {
+            &self.1
+        }
+        fn inverse(&self, _: &[f64], _: &mut [f64]) {}
+        fn forward(&self, _: &[f64], _: &mut [f64]) {}
+        fn state_len(&self) -> usize {
+            0
+        }
+        fn equilibrium(&self, _: &[f64], _: &mut Vec<f64>, _: &mut [f64]) {}
+        fn derivatives(&self, _: &[f64], _: &[f64], _: &mut [f64]) {}
+        fn tool_state(&self, _: &[f64], _: &mut [f64], _: &mut [f64]) {}
+        fn set_tool_velocity(&self, _: &mut [f64], _: &[f64]) {}
+        fn motor_state(&self, _: &[f64], _: &mut [f64], _: &mut [f64]) {}
+        fn feedforward_torque(&self, _: &[f64], _: &[f64], _: &mut [f64]) {}
+        fn energy(&self, _: &[f64]) -> f64 {
+            0.0
+        }
+        fn set_payload_attached(&mut self, _: bool) {}
+        fn signal_infos(&self) -> Vec<sim_core::SignalInfo> {
+            Vec::new()
+        }
+        fn base_signals(&self, _: &[f64], _: &[f64], _: &mut Vec<f64>) {}
+        fn scene(&self, _: &[f64], _: &mut sim_core::Scene) {}
+        fn condition(&self, pose: &[f64]) -> Option<f64> {
+            (1.0 - 1e-9..=1.8 + 1e-9).contains(&pose[0]).then(|| 1.0 + pose[0] + pose[3])
+        }
+    }
+
+    /// The map's probe and its other axes are at the middle of each axis's range, the third at the slice's z: the
+    /// probe at x0 = 1.4 finds the map (at 0 it found none), and every node in x0's range has its fourth axis at 1.5.
+    #[test]
+    fn the_workspace_slice_starts_from_the_middle_of_every_axis_s_range() {
+        let axis = |min, max| sim_core::AxisInfo {
+            id: "",
+            key: "",
+            unit: "m",
+            min,
+            max,
+            max_vel: 1.0,
+            max_acc: 1.0,
+            max_jerk: 1.0,
+        };
+        let machine = Probe(vec![axis(1.0, 1.8), axis(-1.0, 1.0), axis(0.0, 1.0), axis(1.0, 2.0)], Vec::new());
+        assert_eq!(slice_pose(&machine, 0.25), Some(vec![1.4, 0.0, 0.25, 1.5]));
+        let slice = workspace_slice(&machine, 0.25, 5, &[]).unwrap();
+        // Nodes at x0 = 0.6, 1.0, 1.4, 1.8, 2.2: the middle three in its range.
+        for (k, c) in slice.condition.iter().enumerate() {
+            let x0 = 0.6 + 0.4 * (k % 5) as f64;
+            let inside = (1..=3).contains(&(k % 5));
+            assert!(if inside { (c - (2.5 + x0)).abs() < 1e-12 } else { c.is_infinite() }, "node {k}: {c}");
+        }
+    }
 
     /// Two runs by hand: [1, 3, 2] and [2, 1, 2, 5] span [1, 1, 2, 5] to [2, 3, 2, 5].
     #[test]

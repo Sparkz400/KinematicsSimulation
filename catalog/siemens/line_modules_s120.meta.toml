@@ -4,6 +4,7 @@ table = "line_module"
 key = ["part_number"]
 default_source = "nc82"
 notes = '''
+Read by: the checks siemens_s120_line_modules_are_plausible, siemens_s120_braking_resistors_fit_their_modules and the DC link trip check (checks.py); typed by hand into machines/corexy.toml (line module 6SL3130-7TE21-6AA4).
 Source: Siemens, Catalog NC 82, SINUMERIK MC, SINAMICS S120 and SIMOTICS, February 2020, chapter 4, Line Modules, "Technical specifications".
 Extracted by catalog/tools/extract_siemens_nc82.py; the numbers are the catalogue's, the layout is ours.
 One row per SINAMICS S120 Line Module in booksize format with internal air cooling, for a line voltage of 380 ... 480 V 3 AC.

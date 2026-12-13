@@ -3182,23 +3182,31 @@ fn the_operating_points_are_shown_over_the_torque_speed_curve(entry: &'static Ma
         let standstill = drive.torque_curve(0.0).1;
         assert!(standstill <= peak && standstill > 0.999 * peak, "{}: {standstill} against {peak}", entry.id);
         assert_eq!(chart.peak[0][middle], [0.0, standstill]);
-        // The S1 line, symmetric through standstill, is the motor-s1 verdict's (`analysis::s1_torque`, flat at the rated
-        // torque without a stall current) wherever it is read, up to the rated speed both ways.
+        // The S1 line, symmetric through standstill, is the motor-s1 verdict's (`analysis::s1_torque`; none without a
+        // stall current, as the verdict has none then) wherever it is read, up to the rated speed both ways.
         let cfg = sim_components::catalog::motor_config(&entry.config(), &load.motors[k].id).unwrap();
-        // Symmetric through standstill, straight between its corners (standstill, and where it falls to nothing: the
-        // small Z and turn motors of the four-axis parallel arms, whose config gives them the arms' stall current).
-        let line = &chart.s1[0];
-        let n = line.len();
-        assert!(n % 2 == 1 && line[n / 2][0] == 0.0, "{}: {line:?}", entry.id);
-        assert!(line.iter().zip(line.iter().rev()).all(|(a, b)| a[0] == -b[0] && a[1] == b[1]), "{}", entry.id);
-        assert!(chart.s1[1].iter().zip(line).all(|(low, high)| low == &[high[0], -high[1]]), "{}", entry.id);
-        let w = drive.rated_speed;
-        for speed in [0.0, 0.5 * w, w, -0.5 * w, -w] {
-            let i = line.windows(2).position(|p| p[0][0] <= speed && speed <= p[1][0]).unwrap();
-            let ([a, ta], [b, tb]) = (line[i], line[i + 1]);
-            let drawn = ta + (tb - ta) * (speed - a) / (b - a);
-            let s1 = sim_components::analysis::s1_torque(&cfg, speed).unwrap().unwrap_or(drive.rated_torque);
-            assert!((drawn - s1).abs() < 1e-9 * s1, "{}: motor {k} at {speed} rad/s: {drawn} against {s1}", entry.id);
+        if sim_components::analysis::s1_torque(&cfg, 0.0).unwrap().is_none() {
+            assert!(chart.s1.iter().all(|line| line.is_empty()), "{}: {:?}", entry.id, chart.s1);
+        } else {
+            // Symmetric through standstill, straight between its corners (standstill, and where it falls to nothing: the
+            // small Z and turn motors of the four-axis parallel arms, whose config gives them the arms' stall current).
+            let line = &chart.s1[0];
+            let n = line.len();
+            assert!(n % 2 == 1 && line[n / 2][0] == 0.0, "{}: {line:?}", entry.id);
+            assert!(line.iter().zip(line.iter().rev()).all(|(a, b)| a[0] == -b[0] && a[1] == b[1]), "{}", entry.id);
+            assert!(chart.s1[1].iter().zip(line).all(|(low, high)| low == &[high[0], -high[1]]), "{}", entry.id);
+            let w = drive.rated_speed;
+            for speed in [0.0, 0.5 * w, w, -0.5 * w, -w] {
+                let i = line.windows(2).position(|p| p[0][0] <= speed && speed <= p[1][0]).unwrap();
+                let ([a, ta], [b, tb]) = (line[i], line[i + 1]);
+                let drawn = ta + (tb - ta) * (speed - a) / (b - a);
+                let s1 = sim_components::analysis::s1_torque(&cfg, speed).unwrap().unwrap();
+                assert!(
+                    (drawn - s1).abs() < 1e-9 * s1,
+                    "{}: motor {k} at {speed} rad/s: {drawn} against {s1}",
+                    entry.id
+                );
+            }
         }
         // The cycle runs inside the motor's curve.
         for (speed, torque) in &load.motors[k].points {
@@ -3277,8 +3285,10 @@ fn the_frequency_response_is_measured_in_the_app(entry: &'static MachineEntry) {
         if k == 0 {
             first = expected.clone();
         }
+        // A frequency the machine never settles at (a wandering response) is left out and named below the table.
+        let named = model.sweep_left_out[k].as_deref().map_or(0, |hz| hz.split(", ").count());
         assert!(
-            points.len() == 30
+            points.len() + named == 30
                 && points
                     .iter()
                     .zip(&expected)
@@ -3643,6 +3653,15 @@ fn the_workspace_map_ends_at_the_hand_calculated_reach_of_the_delta() {
     // A height beyond the z range is taken at its end.
     model.inputs.workspace_z = Some(0.0);
     assert_eq!(model.workspace_slice(5).unwrap().z, -0.675);
+}
+
+/// A machine with more than three axes has its map too: the app probed it with a pose of three and panicked.
+#[test]
+fn the_workspace_map_of_a_machine_with_four_axes_or_more_is_drawn() {
+    // The probe was a pose of three values, which a machine of four axes or more read past (a panic); ten machines draw
+    // a map, five of them with four axes or more.
+    let drawn = MACHINES.iter().filter(|e| Model::new(e, "en").workspace_slice(3).is_some()).count();
+    assert!(drawn >= 10, "{drawn} maps");
 }
 
 /// How many rows of a table have a label that ends with `quantity`.

@@ -111,18 +111,14 @@ fn expand_faults(words: Vec<String>) -> (Vec<String>, Option<String>) {
             rest.push(word);
             continue;
         };
-        let parts: Vec<&str> = value.split(':').collect();
-        let name = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
-        let number = |s: Option<&&str>, default: f64| {
-            s.map_or(Some(default), |s| s.parse().ok().filter(|v: &f64| v.is_finite()))
-        };
-        match (parts.as_slice(), number(parts.get(2), 1.0), number(parts.get(3), 0.0)) {
-            ([part, kind, ..], Some(severity), Some(start)) if parts.len() <= 4 && name(part) && name(kind) => {
+        match sim_components::inject::Spec::parse(&value) {
+            Some(sim_components::inject::Spec { part, kind, severity, start_s }) => {
+                let start = start_s.unwrap_or(0.0);
                 faults.push(format!(
                     "{{ part = \"{part}\", kind = \"{kind}\", severity = {severity:?}, start_s = {start:?} }}"
                 ));
             }
-            _ => {
+            None => {
                 bad.get_or_insert(format!("--fault {value}"));
             }
         }
@@ -411,7 +407,7 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         }
         Some("run") => run(args, tr),
         Some("analyze") => analyze(args, tr),
-        Some("sweep") => sweep(args),
+        Some("sweep") => sweep(args, tr),
         Some("sensitivity") => sensitivity(args, tr),
         Some("verdicts") => verdicts(args, tr),
         Some("search") => search(args, tr),
@@ -424,7 +420,7 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some("margins") => margins(args, tr),
         Some("tune") => tune(args, tr),
         Some("modes") => modes(args),
-        Some("workspace") => workspace(args),
+        Some("workspace") => workspace(args, tr),
         Some("faults") => faults(args),
         Some("replay") => replay(args, tr),
         Some("fit") => fit(args, tr),
@@ -580,13 +576,14 @@ fn poses(args: &Args, sim: &Sim, cfg: &Config, tr: &Translations) -> Result<Opti
     sim.plan_path(pieces, args.flag("--time-optimal")).map(Some).map_err(refused)
 }
 
-/// On the error stream: the injected faults (`--fault`, `[[fault]]`), one line each (`FaultLine`): what, how bad now, from
-/// when, and whether a drive's monitoring caught it (which monitor on which motor, how long after the fault began, the
-/// stopping distance per axis and when the machine stood).
+/// On the error stream: the faults (`--fault`, `[[fault]]`, and those a running simulation was given, `injected = true`),
+/// one line each (`FaultLine`): what, how bad now, from when, and whether a drive's monitoring caught it (which monitor on
+/// which motor, how long after the fault began, the stopping distance per axis and when the machine stood).
 fn tell_faults(tr: &Translations, faults: &[sim_components::inject::FaultLine], motors: &[sim_core::MotorInfo]) {
     for f in faults {
-        let what = format!("{} {}, {:.2} from {:.4} s", f.part, f.kind, f.severity, f.start_s);
-        eprintln!("{}", tr.tr_arg("cli-fault-line", &what));
+        let what = format!("{} {}, {:.2} {} {:.4} s", f.part, f.kind, f.severity, tr.tr("cli-fault-from"), f.start_s);
+        let line = if f.injected { "cli-fault-line-injected" } else { "cli-fault-line" };
+        eprintln!("{}", tr.tr_arg(line, &what));
         match &f.detected {
             _ if !f.begun => eprintln!("{}", tr.tr("cli-fault-not-begun")),
             None => eprintln!("{}", tr.tr("cli-fault-undetected")),
@@ -1308,16 +1305,8 @@ impl Write for Atomic {
     }
     fn flush(&mut self) -> std::io::Result<()> {
         let Some(writer) = self.writer.take() else { return Ok(()) };
-        let done = writer
-            .into_inner()
-            .map_err(|e| e.into_error())
-            .and_then(|file| file.sync_all())
-            .and_then(|()| std::fs::rename(&self.temp, &self.target));
-        // The temporary file is not left behind when it could not be moved into place.
-        if done.is_err() {
-            let _ = std::fs::remove_file(&self.temp);
-        }
-        done
+        let done = writer.into_inner().map_err(|e| e.into_error()).and_then(|file| file.sync_all());
+        sim_core::files::finish(&self.temp, &self.target, done)
     }
 }
 
@@ -2253,8 +2242,9 @@ fn analyze(args: &Args, tr: &Translations) -> Result<(), Failure> {
     Ok(())
 }
 
-/// `sweep <machine>`: mechanical frequency response from one motor's torque to its speed.
-fn sweep(args: &Args) -> Result<(), Failure> {
+/// `sweep <machine>`: mechanical frequency response from one motor's torque to its speed. The frequencies the sweep
+/// left out (the machine drifted to where its model has no answer) are named on the error stream.
+fn sweep(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
     let number = |name: &str, default: f64| args.number(name).map(|v| v.unwrap_or(default));
     let frequencies = frequencies(args, 5.0, 500.0, SWEEP_POINTS)?;
@@ -2267,8 +2257,11 @@ fn sweep(args: &Args) -> Result<(), Failure> {
     )?;
     let mut out = output(args, "--out")?;
     writeln!(out, "frequency_hz,gain_rad_s_per_nm,phase_deg").map_err(io)?;
-    for p in points {
+    for p in &points {
         writeln!(out, "{:.4},{:.6e},{:.3}", p.frequency, p.gain, p.phase_deg).map_err(io)?;
+    }
+    if let Some(hz) = sim_components::analysis::left_out(&frequencies, &points) {
+        eprintln!("{}", tr.tr_arg("sweep-left-out", &hz));
     }
     out.flush().map_err(io)
 }
@@ -2560,7 +2553,7 @@ fn mode_shapes(args: &Args, entry: &'static MachineEntry, cfg: &Config) -> Resul
 /// middle of the third axis's range by default) with `--points` nodes a side (61): per node x, y, the condition number
 /// (inf out of reach), whether the machine goes there (1) and the largest tool acceleration in the worst direction in
 /// m/s^2, with each motor's peak torque.
-fn workspace(args: &Args) -> Result<(), Failure> {
+fn workspace(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
     let points = args.whole("--points", 61, 2, MOST)?;
     let sim = Sim::new(entry, &cfg)?;
@@ -2573,8 +2566,11 @@ fn workspace(args: &Args) -> Result<(), Failure> {
     }
     let peak: Vec<f64> = (0..sim.machine.motors().len()).map(|k| sim.control.drive_params_of(k).peak_torque).collect();
     let slice = sim_components::shapes::workspace_slice(sim.machine.as_ref(), z, points, &peak).ok_or_else(none)?;
+    eprintln!("{}", tr.tr_arg("cli-workspace-slice", &format!("{} = {z:.4} {}", third.id, third.unit)));
+    // The machine's own axes, a unit other than m named: a map in x and y keeps its header "x,y".
+    let column = |a: &sim_core::AxisInfo| if a.unit == "m" { a.id.to_string() } else { format!("{}_{}", a.id, a.unit) };
     let mut out = output(args, "--out")?;
-    writeln!(out, "x,y,condition,goes,acceleration_m_s2").map_err(io)?;
+    writeln!(out, "{},{},condition,goes,acceleration_m_s2", column(&axes[0]), column(&axes[1])).map_err(io)?;
     let at = |(low, high): (f64, f64), i: usize| low + (high - low) * i as f64 / (slice.n - 1) as f64;
     for k in 0..slice.n * slice.n {
         let (x, y) = (at(slice.x, k % slice.n), at(slice.y, k / slice.n));
@@ -2604,10 +2600,20 @@ fn faults(args: &Args) -> Result<(), Failure> {
 /// and first contact of the run after it.
 fn run(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let mut sim = start(args, tr)?;
-    let seconds = args.number("--time")?.unwrap_or(2.0);
+    let not_negative = |name: &str| -> Result<Option<f64>, Failure> {
+        let value = args.number(name)?;
+        match value {
+            Some(v) if v < 0.0 => Err(Failure("cli-error-bad-argument", format!("{name} {v}"))),
+            _ => Ok(value),
+        }
+    };
+    let seconds = not_negative("--time")?.unwrap_or(2.0);
+    if (seconds / sim.dt).round() > sim_core::MOST_RUN_STEPS {
+        return Err(Failure("cli-error-bad-argument", format!("--time {seconds}")));
+    }
     let every = args.whole("--every", 16, 1, MOST)? as u64;
-    let disable_at = args.number("--disable-at")?.map(|seconds| (seconds / sim.dt).round() as u64);
-    let stop_at = args.number("--stop-at")?.map(|seconds| (seconds / sim.dt).round() as u64);
+    let disable_at = not_negative("--disable-at")?.map(|seconds| (seconds / sim.dt).round() as u64);
+    let stop_at = not_negative("--stop-at")?.map(|seconds| (seconds / sim.dt).round() as u64);
     let category = stop_category(args, "--stop-category")?;
     let mut out = output(args, "--out")?;
     let header: Vec<String> = sim.signal_infos().iter().map(|s| format!("{}[{}]", s.id, s.unit)).collect();

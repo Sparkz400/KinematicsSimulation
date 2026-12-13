@@ -538,6 +538,8 @@ platform_kg = 60.0
 payload_kg = 200.0
 screw_efficiency = 0.9     # with effects.gearbox_efficiency; default 1
 screw_inertia_kgm2 = 6.47e-4
+stop_stiffness_n_m = 1.0e6 # end stop at min_height_m and max_height_m, with effects.hard_stops; default 0: none
+stop_damping_n_s_m = 2.0e4
 ```
 
 With u the span between the feet a stage stands s = sqrt(L² - u²) high and the platform h = n s; the screw turned by
@@ -550,6 +552,13 @@ arms. The joint is a `RotaryJoint` on the motor's config, elastic or rigid (`eff
 efficiency on the gearbox's. Signals: `gearbox.<motor>.output_torque`, `scissor.<id>.actuator_force` (the force on the
 foot), the torque breakdown, loss powers and energies. A file with a scissor lift has one axis, one motor, its gearbox
 and the scissor; anything else beside it is refused, as is a belt effect switched on.
+
+With `effects.hard_stops` the platform stands on an end stop at `min_height_m` (and one at `max_height_m`), a spring
+`stop_stiffness_n_m` and damper `stop_damping_n_s_m` in the platform's height that push only beyond the range. They act
+on the screw's angle as k_theta = k h'² and c_theta = c h'² (h' the platform's rise per radian at that end's height, 3.1
+times less at the top than at the bottom of the shipped lift, so that either end is k in the platform's height), so the platform released with its brake off comes to rest k-compressed by its weight:
+W / k = 2745.9 N / 1e6 N/m = 2.75 mm below the lowest height. A key left out is 0: no stop, as before (the platform then
+falls on past `min_height_m`, the arms folding flat).
 
 Held by a constant torque the lift is unstable at every height: it needs less torque the higher it stands (gravity's
 stiffness -g m_g h'' is negative), so a little too much torque lifts it ever faster; the drive's position loop holds

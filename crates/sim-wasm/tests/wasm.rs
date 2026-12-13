@@ -490,7 +490,8 @@ fn torque_speed_curve_by_hand() {
     assert_eq!(s1.first(), s1.last());
     let line = sim_components::charts::torque_speed(drive, drive.bus_voltage).s1;
     assert_eq!(s1.len(), 2 * line[0].len() + 1);
-    assert!(s1.contains(&(0.0, drive.s1_torque(0.0))) && s1.contains(&(0.0, -drive.s1_torque(0.0))), "{s1:?}");
+    let still = drive.s1_torque(0.0).unwrap();
+    assert!(s1.contains(&(0.0, still)) && s1.contains(&(0.0, -still)), "{s1:?}");
 }
 
 /// The page's sweep is `frequency_sweep` at the same frequencies: 3 from 10 Hz to 1000 Hz are 10, 100 and 1000 Hz.
@@ -724,4 +725,13 @@ fn the_wasm_build_agrees_with_the_native_numbers() {
             }
         }
     }
+}
+
+/// A path text is read as `sim-cli --path` and the Python module read it: robot moves as CSV are a path as well, and
+/// give the figures of the same moves written as lines.
+#[test]
+fn a_path_of_robot_moves_is_read_like_a_path_file() {
+    let entry = sim_machines::MACHINES[1];
+    let request = |path: &str| handle(2, &format!("{}\nen path\n\n---\n{path}", entry.id));
+    assert_eq!(request("movel,0.5\nmovel,0.2\n").unwrap(), request("line,0.5\nline,0.2\n").unwrap());
 }

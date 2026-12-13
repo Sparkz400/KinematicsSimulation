@@ -139,23 +139,9 @@ fn inverse(m: &M3) -> Option<M3> {
     Some(std::array::from_fn(|i| [c0[i] / det, c1[i] / det, c2[i] / det]))
 }
 
-/// The 2-norm condition number of a 3 x 3 matrix, as the spatial delta picker's (copied so that
-/// the machine crates stay apart): the square root of the largest over the smallest eigenvalue of J^T J.
+/// The 2-norm condition number of a 3 x 3 matrix: the square root of the largest over the smallest eigenvalue of J^T J.
 pub fn condition_number(j: &M3) -> f64 {
-    let jt = transpose(j);
-    let a: M3 = std::array::from_fn(|r| std::array::from_fn(|c| dot(jt[r], jt[c])));
-    let q = (a[0][0] + a[1][1] + a[2][2]) / 3.0;
-    let p1 = a[0][1] * a[0][1] + a[0][2] * a[0][2] + a[1][2] * a[1][2];
-    let p2 = (0..3).map(|i| (a[i][i] - q).powi(2)).sum::<f64>() + 2.0 * p1;
-    let p = (p2 / 6.0).sqrt();
-    if p < 1e-15 * q.abs() {
-        return 1.0;
-    }
-    let b: M3 = std::array::from_fn(|r| std::array::from_fn(|c| (a[r][c] - if r == c { q } else { 0.0 }) / p));
-    let half_det = (dot(b[0], cross(b[1], b[2])) / 2.0).clamp(-1.0, 1.0);
-    let phi = half_det.acos() / 3.0;
-    let (largest, smallest) = (q + 2.0 * p * phi.cos(), q + 2.0 * p * (phi + 2.0 * std::f64::consts::PI / 3.0).cos());
-    if smallest <= 0.0 { f64::INFINITY } else { (largest / smallest).sqrt() }
+    sim_components::chain::condition_number(j.as_flattened(), 3, 3)
 }
 
 /// The leg geometry and the kinematics, apart from masses and drives.

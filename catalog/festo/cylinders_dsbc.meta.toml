@@ -3,6 +3,7 @@ class = "pneumatic_cylinder"
 key = ["series", "size", "cushioning"]
 default_source = "dsbc_2026"
 notes = '''
+Read by: the check pneumatic_cylinder_forces_are_p_times_a (checks_mech.py); typed by hand into machines/pneumatic-axis.toml.
 Festo standards-based cylinders DSBC to ISO 15552, double-acting, with adjustable pneumatic end-position cushioning
 at both ends (PPV, order code PPVA-N3): one row per piston diameter. Source: Festo catalogue "Standards-based
 cylinders DSBC, to ISO 15552", edition 2026/09. Typed in from the catalogue's text; the layout is ours.

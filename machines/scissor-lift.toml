@@ -244,6 +244,13 @@ max_height_m = 1.4
 arms_kg = 40.0
 platform_kg = 60.0
 payload_kg = 200.0
+# The end stops at the lowest and the highest height, with effects.hard_stops, as a spring and a damper on the platform's
+# height (carried to the screw's angle by each end's own lever, h'^2). [estimate] a rubber buffer under the arms, the
+# platform's weight (2.7 kN) pressing it 2.7 mm; the damper 0.6 of critical for the 280 kg alone, about 0.3 with the
+# rotor felt at the platform at the lowest height (820 kg more) and 0.1 at the highest (8000 kg: the lever 3.1 times less).
+# [bounds] stiffness 2e5 ... 5e6 N/m, damping 5e3 ... 5e4 N s/m
+stop_stiffness_n_m = 1.0e6
+stop_damping_n_s_m = 2.0e4
 
 # The platform's limits. [estimate] slow, as lift tables go: at the top (dh/dtheta = 3.25 mm/rad) 0.05 m/s turns the
 # motor at 20 * 0.05 / 0.00325 = 308 rad/s, about its rated 3000 r/min.
@@ -462,6 +469,8 @@ thermal_feedback.gearbox_viscous_loss_share = [0.25, 0.75]
 lift.arms_kg = [30.0, 50.0]
 lift.platform_kg = [50.0, 70.0]
 lift.screw_efficiency = [0.85, 0.95]
+lift.stop_stiffness_n_m = [2.0e5, 5.0e6]
+lift.stop_damping_n_s_m = [5.0e3, 5.0e4]
 
 
 # At the bottom, loaded.
@@ -533,6 +542,8 @@ max_height_m = "lift.max_height_m"
 arms_kg = "lift.arms_kg"
 platform_kg = "lift.platform_kg"
 payload_kg = "lift.payload_kg"
+stop_stiffness_n_m = "lift.stop_stiffness_n_m"
+stop_damping_n_s_m = "lift.stop_damping_n_s_m"
 pos = [350, 0]
 
 [base]

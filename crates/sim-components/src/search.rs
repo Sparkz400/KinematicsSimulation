@@ -36,6 +36,12 @@ pub struct Figures {
     pub estimated: Vec<&'static str>,
 }
 
+/// A verdict's utilisation, or `None` while it passes against a limit of 0 ("collision" at `profile.min_clearance_m` 0):
+/// that gives no share, only NaN.
+pub fn share(v: &Verdict) -> Option<f64> {
+    (v.limit > 0.0 || !v.ok).then(|| utilisation(v))
+}
+
 /// Whether a verdict concerns the motor `motor` of a load (by id), or the machine; every one for `motor` "".
 fn concerns(load: &CycleLoad, motor: &str, v: &Verdict) -> bool {
     motor.is_empty() || v.motor.is_none_or(|k| load.motors.get(k).is_some_and(|m| m.id == motor))
@@ -290,13 +296,13 @@ pub fn figures(
     let verdicts = if runs.len() == 1 { runs[0].2.clone() } else { mix_verdicts(cfg, runs)? };
     let mut out = Figures { estimated, ..Figures::default() };
     for v in verdicts.iter().filter(|v| concerns(first, motor, v)) {
-        let u = utilisation(v);
+        if !v.ok && !out.failing.contains(&v.check) {
+            out.failing.push(v.check);
+        }
+        let Some(u) = share(v) else { continue };
         match out.checks.iter_mut().find(|(check, _)| *check == v.check) {
             Some((_, most)) => *most = most.max(u),
             None => out.checks.push((v.check, u)),
-        }
-        if !v.ok && !out.failing.contains(&v.check) {
-            out.failing.push(v.check);
         }
     }
     let ours = |k: &usize| motor.is_empty() || first.motors[*k].id == motor;
@@ -508,6 +514,29 @@ fn pulley_scaled(cfg: &Config, path: &str, value: f64) -> Result<Config, ConfigE
     Ok(out)
 }
 
+/// The minimum of a unimodal `f` on `[low, high]` by golden section, to an interval of 1e-7; one evaluation a step.
+fn golden_minimum(
+    (mut low, mut high): (f64, f64),
+    mut f: impl FnMut(f64) -> Result<f64, ConfigError>,
+) -> Result<f64, ConfigError> {
+    let golden = (5f64.sqrt() - 1.0) / 2.0;
+    let (mut a, mut b) = (high - golden * (high - low), low + golden * (high - low));
+    let (mut fa, mut fb) = (f(a)?, f(b)?);
+    while high - low > 1e-7 {
+        // The point kept is where the golden ratio puts one of the next step's two.
+        if fa <= fb {
+            (high, b, fb) = (b, a, fa);
+            a = high - golden * (high - low);
+            fa = f(a)?;
+        } else {
+            (low, a, fa) = (a, b, fb);
+            b = low + golden * (high - low);
+            fb = f(b)?;
+        }
+    }
+    Ok((low + high) / 2.0)
+}
+
 /// Sweeps `path` (`gearbox.ratio` or `geometry.pulley_radius_m`) of a config over `count` values spaced logarithmically
 /// from `from` to `to`, each with the velocity gain retuned for it (`catalog::with_value`) and run on the cycle; finds the
 /// classic optimum by a golden-section search of the torque the motors need per unit acceleration over the same range
@@ -532,13 +561,7 @@ pub fn transmission_sweep(
         torque_need(entry, &changed)
     };
     // Golden section on the logarithm of the value, to a millionth of the range's ratio.
-    let (mut low, mut high) = (from.ln(), to.ln());
-    let golden = (5f64.sqrt() - 1.0) / 2.0;
-    while high - low > 1e-7 {
-        let (a, b) = (high - golden * (high - low), low + golden * (high - low));
-        if need(a.exp())? <= need(b.exp())? { high = b } else { low = a }
-    }
-    let classic = ((low + high) / 2.0).exp();
+    let classic = golden_minimum((from.ln(), to.ln()), |x| need(x.exp()))?.exp();
     let mut values = crate::analysis::log_spaced(from, to, count);
     values.push(classic);
     values.sort_by(f64::total_cmp);
@@ -698,6 +721,7 @@ impl Task {
         }
         let cycle_time_s = match (scalar("cycle_time_s")?, scalar("rate_per_min")?) {
             (Some(_), Some(_)) => return Err("cycle_time_s, rate_per_min: one of them".into()),
+            (_, Some(0.0)) => return Err("rate_per_min: above 0".into()),
             (time, rate) => time.or(rate.map(|r| 60.0 / r)),
         };
         Ok(Task {
@@ -1104,6 +1128,57 @@ mod tests {
         rank_by(&mut found, &parse_ranking("cost=1,energy=1").unwrap());
         assert_eq!(costs(&found), [20.0, 10.0, 30.0]);
         assert_eq!(front(&found), [true, true, false]);
+    }
+
+    /// A check that passes against a limit of 0 has no share of it (0 / 0 is NaN): `figures` leaves it out of the table,
+    /// as `Candidate::tightest` does, and a check that fails against 0 stays in, as infinitely far over.
+    #[test]
+    fn a_passing_check_with_a_limit_of_zero_has_no_utilisation_in_the_figures() {
+        let entry = MachineEntry {
+            id: "none",
+            key: "none",
+            default_config: "",
+            i18n: &[],
+            build: |_| Err(ConfigError::Invalid("no machine".into())),
+            suite_configs: Vec::new,
+        };
+        let cfg = Config::parse("format_version = 1").unwrap();
+        let verdicts = vec![
+            Verdict { check: "motor-peak", motor: None, value: 0.0, limit: 0.0, ok: true },
+            Verdict { check: "drive-current", motor: None, value: 1.0, limit: 0.0, ok: false },
+            Verdict { check: "motor-thermal", motor: None, value: 15.0, limit: 30.0, ok: true },
+        ];
+        let figures = figures(
+            &entry,
+            &cfg,
+            "",
+            &[(1.0, CycleLoad { duration: 1.0, ..CycleLoad::default() }, verdicts)],
+            Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(figures.checks, [("drive-current", f64::INFINITY), ("motor-thermal", 0.5)]);
+        assert_eq!(figures.failing, ["drive-current"]);
+    }
+
+    #[test]
+    fn a_task_with_no_rate_is_refused_not_given_an_infinite_cycle() {
+        let task = "pick = [0, 0, 0]\nplace = [1, 0, 0]\n";
+        assert_eq!(Task::parse(&format!("{task}rate_per_min = 0")), Err("rate_per_min: above 0".into()));
+        assert_eq!(Task::parse(&format!("{task}rate_per_min = 30")).unwrap().cycle_time_s, Some(2.0));
+    }
+
+    /// (x - 0.3)^2 on [-2, 2] has its minimum at 0.3; the interval of 4 shrinks by 0.618 a step to 1e-7, 36 steps, and a
+    /// step evaluates once (the two first points, then one a step): 38 evaluations, where two a step took 72.
+    #[test]
+    fn the_golden_section_search_evaluates_once_a_step() {
+        let mut count = 0;
+        let x = golden_minimum((-2.0, 2.0), |x| {
+            count += 1;
+            Ok((x - 0.3) * (x - 0.3))
+        })
+        .unwrap();
+        assert!((x - 0.3).abs() < 1e-6, "{x}");
+        assert!(count <= 40, "{count} evaluations");
     }
 
     fn test_load() -> CycleLoad {

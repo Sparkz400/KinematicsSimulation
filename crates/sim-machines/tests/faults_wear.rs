@@ -44,6 +44,60 @@ fn lost_lubrication_doubles_the_friction_at_half_severity() {
     }
 }
 
+/// Faults of one part and kind from a config list and the slider layer, whatever their order: each scales the friction by its own
+/// law 1 + 2 s (law 3 at severity 1), and two in force multiply. By hand at 0.5 m/s, against the healthy guide (or the slider alone):
+/// 0.9 on top of the slider's 0.3 is 2.8 times the slider alone; a list `[0.9 from 0.3 s, 0.4 from 0]` is 1.8 times healthy at
+/// 0.2 s and 2.8 x 1.8 = 5.04 at 0.4 s; a steady 0.6 with an intermittent 1.0 from 0.2 s (period 0.1 s, duty 0.5) is 2.2 x 3 = 6.6
+/// in a burst (0.22 s) and the steady 2.2 between bursts (0.27 s), not healthy.
+#[test]
+fn faults_of_one_part_and_kind_in_a_config_layer_whatever_their_order() {
+    let entry = find("single-axis").unwrap();
+    let base = entry.config();
+    let healthy = Sim::new(entry, &base).unwrap().machine.friction_curve(0, 0.5, 1.0)[0];
+    let ratio = |texts: &[String], t: f64, reference: f64| {
+        let mut sim = Sim::new(entry, &with(entry, &base, texts)).unwrap();
+        sim.run(t, |_| {});
+        sim.machine.friction_curve(0, 0.5, 1.0)[0] / reference
+    };
+    let slider = "maintenance.level = 0.3".to_string();
+    let slider_alone = {
+        let mut sim = Sim::new(entry, &with(entry, &base, std::slice::from_ref(&slider))).unwrap();
+        sim.step();
+        sim.machine.friction_curve(0, 0.5, 1.0)[0]
+    };
+    let on_slider = ratio(&[fault("friction", "lubrication_loss", 0.9), slider], 0.01, slider_alone);
+    assert!((on_slider - 2.8).abs() < 1e-9, "{on_slider}, by hand 2.8");
+    let list = r#"fault = [{ part = "friction", kind = "lubrication_loss", severity = 0.9, start_s = 0.3 },
+        { part = "friction", kind = "lubrication_loss", severity = 0.4 }]"#;
+    for (t, want) in [(0.2, 1.8), (0.4, 5.04)] {
+        let got = ratio(&[list.into()], t, healthy);
+        assert!((got - want).abs() < 1e-9, "list at {t} s: {got}, by hand {want}");
+    }
+    // The guide's own friction fault (law 5 at severity 1, 1 + 4 s): 2.6 at 0.2 s, 2.6 x 4.6 = 11.96 at 0.4 s.
+    let guide = list.replace(r#"part = "friction", kind = "lubrication_loss""#, r#"part = "guide", kind = "friction""#);
+    for (t, want) in [(0.2, 2.6), (0.4, 11.96)] {
+        let got = ratio(std::slice::from_ref(&guide), t, healthy);
+        assert!((got - want).abs() < 1e-9, "guide at {t} s: {got}, by hand {want}");
+    }
+    let bursts = r#"fault = [{ part = "friction", kind = "lubrication_loss", severity = 0.6 },
+        { part = "friction", kind = "lubrication_loss", severity = 1.0, start_s = 0.2, pattern = "intermittent",
+          period_s = 0.1, duty = 0.5 }]"#;
+    for (t, want) in [(0.22, 6.6), (0.27, 2.2)] {
+        let got = ratio(&[bursts.into()], t, healthy);
+        assert!((got - want).abs() < 1e-9, "bursts at {t} s: {got}, by hand {want}");
+    }
+    // Two injected (`Sim::inject` marks them so) do not layer: the one with the latest start up to t is in force, whatever
+    // the list's order: the 0.4 from 0 s alone at 0.2 s (1.8), the 0.9 from 0.3 s alone at 0.4 s (2.8, as on the slider).
+    let injected =
+        list.replace("start_s = 0.3", "start_s = 0.3, injected = true").replace("0.4 }", "0.4, injected = true }");
+    for (t, want) in [(0.2, 1.8), (0.4, 2.8)] {
+        let got = ratio(std::slice::from_ref(&injected), t, healthy);
+        assert!((got - want).abs() < 1e-9, "injected at {t} s: {got}, by hand {want}");
+    }
+    let bad = with(entry, &base, &[injected.replace("injected = true }", "injected = 1 }")]);
+    assert!(matches!(Sim::new(entry, &bad), Err(ConfigError::Type(key)) if key == "fault[0].injected"));
+}
+
 /// A belt that lost 60 % of its pretension at severity 1 has 1 + 0.5 (0.4 - 1) = 0.7 of it at severity 0.5: the section's
 /// tension at rest on the level axis is its pretension, 300 N, and 210 N worn. (The tension a heavier load adds is not in this.)
 #[test]

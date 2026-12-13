@@ -414,7 +414,6 @@ fn analyze_and_sweep_write_csv_for_every_machine() {
         let out = cli(&["sweep", entry.id, "--from", "10", "--to", "100", "--count", "4"]);
         assert!(out.status.success(), "{}", text(&out.stderr));
         let table = text(&out.stdout);
-        assert_eq!(table.lines().count(), 5);
         assert!(table.lines().skip(1).all(|l| l.split(',').all(|v| v.parse::<f64>().is_ok_and(f64::is_finite))));
         // The numbers of `frequency_sweep` at the shared default amplitude, which the app shows too.
         let swept = sim_components::analysis::frequency_sweep(
@@ -427,7 +426,9 @@ fn analyze_and_sweep_write_csv_for_every_machine() {
         .unwrap();
         let rows: Vec<String> =
             swept.iter().map(|p| format!("{:.4},{:.6e},{:.3}", p.frequency, p.gain, p.phase_deg)).collect();
+        // A frequency the machine does not settle at is left out of both (named on the error stream).
         assert_eq!(table.lines().skip(1).collect::<Vec<_>>(), rows, "{}", entry.id);
+        assert!(rows.len() >= 3, "{}: {rows:?}", entry.id);
     });
 }
 
@@ -2533,6 +2534,61 @@ fn the_mode_shapes_and_the_workspace_map_are_written_as_csv() {
     assert_eq!(cli(&["workspace", flat.id]).status.code(), Some(2));
 }
 
+/// The workspace map's columns are named after the machine's first two axes (with the unit where it is not m), and the
+/// error stream names the third axis the slice is at with its value and unit: on a machine whose third axis is a tilt
+/// the columns read "x" and "y" over its height and a tilt, and `--z` read as a height.
+#[test]
+fn the_workspace_map_names_the_machines_own_axes() {
+    let (entry, axes) = MACHINES
+        .iter()
+        .copied()
+        .find_map(|e| {
+            let sim = sim_components::Sim::new(e, &e.config()).ok()?;
+            let axes = sim.machine.axes().to_vec();
+            let third = axes.get(2)?;
+            let middle = (third.min + third.max) / 2.0;
+            (third.id != "z" && sim_components::shapes::slice_pose(sim.machine.as_ref(), middle).is_some())
+                .then_some((e, axes))
+        })
+        .expect("a machine with a workspace map whose third axis is not z");
+    let out = cli(&["workspace", entry.id, "--points", "2"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    let header: Vec<&str> = stdout.lines().next().unwrap().split(',').collect();
+    for (column, axis) in header.iter().zip(&axes[..2]) {
+        let named = if axis.unit == "m" { axis.id.to_string() } else { format!("{}_{}", axis.id, axis.unit) };
+        assert_eq!(*column, named, "{header:?}");
+    }
+    assert_ne!(header[..2], ["x", "y"]);
+    let third = &axes[2];
+    let slice = format!("{} = {:.4} {}", third.id, (third.min + third.max) / 2.0, third.unit);
+    assert!(text(&out.stderr).contains(&slice), "{slice}: {}", text(&out.stderr));
+}
+
+/// The workspace map of every registered machine as `workspace` makes it (the middle of the third axis, each motor's
+/// peak torque): machines with more than three axes
+/// panicked when the map was probed with a pose of three. Out of reach the acceleration is NaN and only there.
+#[test]
+fn every_machine_with_a_workspace_map_draws_it_whatever_its_number_of_axes() {
+    let mut drawn = Vec::new();
+    for entry in MACHINES {
+        let sim = sim_components::Sim::new(entry, &entry.config()).unwrap();
+        let axes = sim.machine.axes();
+        let Some(third) = axes.get(2) else { continue };
+        let peak: Vec<f64> =
+            (0..sim.machine.motors().len()).map(|k| sim.control.drive_params_of(k).peak_torque).collect();
+        let z = (third.min + third.max) / 2.0;
+        let Some(slice) = sim_components::shapes::workspace_slice(sim.machine.as_ref(), z, 3, &peak) else { continue };
+        for (condition, acceleration) in slice.condition.iter().zip(&slice.acceleration) {
+            assert!(!condition.is_nan() && condition.is_finite() != acceleration.is_nan(), "{}", entry.id);
+        }
+        drawn.push((entry.id, axes.len()));
+    }
+    // The probe was a pose of three values, which a machine of four axes or more read past (a panic): five of the ten
+    // machines with a map have four axes or more.
+    assert!(drawn.len() >= 10 && drawn.iter().filter(|(_, n)| *n >= 4).count() >= 5, "{drawn:?}");
+}
+
 /// `--help`, `-h` and `help` print the overview on the output stream and succeed: one command to a line, none of the
 /// lines wider than 100 columns (the usage was one line of 4.3 kB). `help COMMAND` and `COMMAND --help` print the part
 /// of that command alone; a usage error names that help in a line or two instead of printing everything.
@@ -2742,8 +2798,15 @@ fn a_fault_on_the_command_line_is_injected_and_a_bad_one_is_refused() {
     assert!(out.status.success(), "{}", text(&out.stderr));
     // The fault report on the error stream: the fault, and (monitoring is off in the shipped configs) that nothing caught it.
     let (report, again) = (text(&out.stderr), cli(&["run", entry.id, "--cycle", "--time", "0.1", "--fault", &word]));
-    assert!(report.contains("Fault: injected") && report.contains("no drive monitor tripped"), "{report}");
+    assert!(report.contains("Fault: configured") && report.contains("no drive monitor tripped"), "{report}");
     assert!(text(&again.stderr).contains("the run ended before it began"), "{}", text(&again.stderr));
+    // In German all of the line is German: "ab 0.3000 s", not "from".
+    let german = text(&cli(&["run", entry.id, "--cycle", "--time", "0.1", "--fault", &word, "--lang", "de"]).stderr);
+    assert!(german.contains(" ab 0.3000 s") && !german.contains(" from "), "{german}");
+    // One a running simulation was given (a saved config keeps `injected = true`) is told apart from the config's own.
+    let injected = format!("fault=[{{ part = \"{}\", kind = \"{}\", injected = true }}]", part.id, part.kinds[0]);
+    let given = cli(&["run", entry.id, "--cycle", "--time", "0.1", "--set", &injected]);
+    assert!(text(&given.stderr).contains("Fault: injected at run time"), "{}", text(&given.stderr));
     let csv = std::fs::read_to_string(&path).unwrap();
     let mut lines = csv.lines();
     let header: Vec<&str> = lines.next().unwrap().split(',').collect();
@@ -2792,4 +2855,17 @@ fn the_faults_command_lists_what_a_machine_takes_and_why_not() {
     assert!(table.lines().next().unwrap().starts_with("part\tkind\tresult"));
     let on = text(&cli(&["faults", entry.id, "--set", "effects.part_heating=true"]).stdout);
     assert_eq!(result(&on, "cooling", "fouling"), "ok");
+}
+
+/// `run` refuses a negative time, a negative moment to switch off or stop at, and a time of more base steps than a run
+/// may take (`sim_core::MOST_RUN_STEPS`: the python module's cap), rather than writing one row, running from step 0
+/// or never returning.
+#[test]
+fn run_refuses_times_out_of_range() {
+    let id = MACHINES[0].id;
+    for bad in [["--time", "-1"], ["--disable-at", "-5"], ["--stop-at", "-0.5"], ["--time", "1e12"]] {
+        let out = cli_returns(&["run", id, "--cycle", bad[0], bad[1], "--out", "NUL"]);
+        assert_eq!(out.status.code(), Some(2), "{bad:?}: {}", text(&out.stderr));
+        assert!(text(&out.stderr).contains(bad[0]), "{bad:?}: {}", text(&out.stderr));
+    }
 }

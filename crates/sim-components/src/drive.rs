@@ -970,14 +970,10 @@ impl DriveParams {
     }
 
     /// The S1 torque at a speed, as the motor-s1 verdict has it (`analysis::s1_torque`) and the torque-speed chart draws it:
-    /// `s1_line` from the static torque k_t I_0 (`motor.stall_current_a`, read with effects.iron_loss off too); flat at the
-    /// rated torque where the config has no stall current.
-    pub fn s1_torque(&self, speed: f64) -> f64 {
-        if !self.s1_curve.is_empty() {
-            return s1_interpolated(&self.s1_curve, speed);
-        }
-        let still = if self.static_torque > 0.0 { self.static_torque } else { self.rated_torque };
-        s1_line(still, self.rated_torque, self.rated_speed, speed)
+    /// `s1_line` from the static torque k_t I_0 (`motor.stall_current_a`, read with effects.iron_loss off too); `None`
+    /// where the config has neither a stall current nor a printed curve, as the verdict has none then.
+    pub fn s1_torque(&self, speed: f64) -> Option<f64> {
+        s1_at(&self.s1_curve, self.static_torque, self.rated_torque, self.rated_speed, speed)
     }
 
     /// A loss in the rise it would settle at alone, K: rated rise per `rated_loss`.
@@ -1142,6 +1138,16 @@ pub fn interpolate_clamped(points: &[[f64; 2]], x: f64) -> Option<f64> {
     }
     let (a, b) = (points[k - 1], points[k]);
     Some(a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]))
+}
+
+/// The S1 torque at a speed, the one rule of the motor-s1 verdict and the torque-speed chart: the printed curve where
+/// there is one, else the line from `static_torque` (k_t I_0; 0 where the config has no stall current). `None` without
+/// either: there is no S1 line to judge by.
+pub fn s1_at(curve: &[[f64; 2]], static_torque: f64, rated_torque: f64, rated_speed: f64, speed: f64) -> Option<f64> {
+    if !curve.is_empty() {
+        return Some(s1_interpolated(curve, speed));
+    }
+    (static_torque > 0.0).then(|| s1_line(static_torque, rated_torque, rated_speed, speed))
 }
 
 /// The S1 line: from the static torque at standstill straight to the rated torque at the rated speed, and on along that
@@ -3289,7 +3295,7 @@ pub(crate) mod tests {
         };
         let curve = read("[0.0, 100.0, 300.0]", "[2.0, 1.5, 0.5]").unwrap();
         let p = DriveParams { s1_curve: curve, static_torque: 1.8, ..params() };
-        assert!((p.s1_torque(-200.0) - 1.0).abs() < 1e-12 && p.s1_torque(0.0) == 2.0);
+        assert!((p.s1_torque(-200.0).unwrap() - 1.0).abs() < 1e-12 && p.s1_torque(0.0) == Some(2.0));
         assert!(read("[]", "[]").unwrap().is_empty());
         assert!(s1_curve_of(&Config::parse("format_version = 1\n").unwrap()).unwrap().is_empty());
         for (speeds, torques) in
@@ -3300,13 +3306,13 @@ pub(crate) mod tests {
     }
 
     /// The S1 line from the static torque (the stall current's, 1.8 N m here) to the rated torque at the rated speed:
-    /// at the rated speed 314 rad/s the rated 1.27 N m, halfway 1.535 N m, and flat at the rated torque without a static one.
+    /// at the rated speed 314 rad/s the rated 1.27 N m, halfway 1.535 N m, and none without a static one (as the verdict).
     #[test]
     fn the_s1_torque_runs_from_the_static_torque_to_the_rated_one() {
         let p = DriveParams { static_torque: 1.8, ..params() };
-        assert!((p.s1_torque(0.0) - 1.8).abs() < 1e-12 && (p.s1_torque(-314.0) - 1.27).abs() < 1e-12);
-        assert!((p.s1_torque(157.0) - 1.535).abs() < 1e-12);
-        assert_eq!(params().s1_torque(0.0), 1.27);
+        assert!((p.s1_torque(0.0).unwrap() - 1.8).abs() < 1e-12 && (p.s1_torque(-314.0).unwrap() - 1.27).abs() < 1e-12);
+        assert!((p.s1_torque(157.0).unwrap() - 1.535).abs() < 1e-12);
+        assert_eq!(params().s1_torque(0.0), None);
     }
 
     /// effects.iron_loss as a drag on the shaft. k_t 0.45 N m/A at the rated current 2.5 A gives 1.125 N m in the air gap;

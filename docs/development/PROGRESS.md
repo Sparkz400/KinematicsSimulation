@@ -4806,3 +4806,259 @@ three slips (0.5 %), the opening energy, the frame turns; sim level: the inducti
 window closes to 2e-5 J (0.144 J booked; unbooked it would show), an enable and a restore keep the phase open. Left: no
 phase-loss trip of the drive is simulated, and the field-oriented drive's response to it is observed, not hand-checked. Magnet loss is refused on
 a stepper or an induction motor (`error-fault-not-this-motor`): their own models (`Phases`) have no use of `flux`.
+
+## Audit round 2 (2026-12-12), group G: CI, tools, catalogue Python
+
+- 7 fixed: job `catalogue` in ci.yml (always runs, about a minute), in `ci-ok.needs`; catalogue.yml deleted (it duplicated it). pip pin only: the repo hash-checks no pip install.
+- 8 fixed: `tools/package.ps1` throws without wix when `$env:CI` is set.
+- 16 fixed: `test_bad_data_is_reported_not_a_traceback` (a missing table of the class schema; a short CSV row), failed without the fix.
+- S8 done: each of the six metas names what reads it. `siemens/motor_bearings_1fk2.csv` is read by no check and copied into no config (a config's `ratings.motor_bearing_load_rating_n` is where it would go); data kept.
+- S10 not changed: no safe form (a skipped or no-op run of the same SHA reports a second, green `ci-ok` while the real run is still going, and cancels it in the same concurrency group).
+- S11 fixed: prepr.ps1 stops when `git fetch` fails; clippy runs with `--locked`.
+- S12 fixed: top-level `permissions: contents: read` in ci.yml (`plan` keeps its own).
+
+## Audit round 2 (2026-12-12), group B (analysis.rs, drive.rs)
+
+- 10 fixed: a sweep (`frequency_sweep`, `closed_loop_response`, `velocity_loop_response`, so every front end) is refused with `error-sweep-long` when its frequencies need more than 5e7 steps (each over at least 8 periods at `sim.dt_s`); tests `analysis::tests::a_sweep_of_endless_length_is_refused`, `a_sweep_of_endless_length_is_refused_at_once` (machine-single-axis).
+- S1 fixed: the stale `motor.stall_current_a` entry of `PATH_EFFECTS` is gone; test `analysis::tests::a_stall_current_bound_is_used_without_iron_loss`.
+- S4 fixed: one rule, `drive::s1_at`, for the verdict (`analysis::s1_torque`) and `DriveParams::s1_torque`. Without a stall current and a printed curve the verdict still has no S1 line and the chart (only there) draws the rated torque flat; making the chart draw nothing would change charts.rs (not this group's).
+- S5 fixed: a run whose DC link account was kept for another room gives "dc-link-energy" as NaN and failed; test `a_load_from_another_dc_link_room_does_not_pass`.
+
+## Audit round 2 (12 December 2026), group E: shared maths and the machine crates
+
+- 11 fixed: the indexing table's `residual` and `settling_time` have the critically damped and overdamped free decay (the
+  oscillator's own exact step with cosh/sinh, then the largest twist and the last time beyond the tolerance, read off the
+  decay); zeta 0.03 unchanged. Tests `a_table_damped_critically_or_over_settles_by_its_own_decay_not_nan`,
+  `the_geneva_s_ring_at_critical_damping_is_its_exit_step_and_finite_over_it` (the second failed without the fix: NaN).
+- 17 merged: one Jacobi solver, `chain::eigen` (values and vectors), with `eigenvalues` (sorted) and `condition_number` on it;
+  the copies in cable robot, joint kit, wafer handler, delta-h4, sim-netlist (spatial and machine), T-gantry and the inline
+  one of `matrix_modes_at` call it; delta-linear's closed-form 3 x 3 condition number and delta-h4's call `condition_number`.
+- S9 fixed: a Jacobian with a NaN or infinite entry has the condition number infinity. Test
+  `the_condition_number_of_a_nan_jacobian_is_infinite_and_of_a_plain_one_the_ratio_of_its_singular_values` (failed without).
+- 18 merged: `rigid::log`, `exp`, `transpose` are called, not copied, in hexapod and cable robot.
+- S28 merged: `chain::Short` replaces the cable robot's `Short` and the T-gantry's `Stack`.
+
+## Audit round 2 (2026-12-12), group C: faults and the PLC/FMU links
+
+- **3, a fault written again** (fixed): `Injection::severity_at` lets a later fault of the same part and kind replace the earlier from its start (severity 0 clears, a new severity replaces, nothing compounds), in `sim-components` so Python, the FMU and OPC UA agree; sim-opcua also skips a `command.fault` text equal to the last one taken up. Tests `a_fault_injected_again_replaces_the_earlier_one_of_its_part_and_kind` (hand figures 0.2746 / 0.3335 / 0.2354 N m), `a_later_fault_of_the_same_part_and_kind_supersedes_the_earlier_from_its_start`, `a_fault_written_again_is_one_fault_a_zero_clears_it_and_a_refusal_is_its_own_kind`. The rule applies to config-defined faults too (a later entry of one part and kind replaces the earlier once it has begun): the design docs do not give two overlapping entries of one part and kind a meaning of their own. The skip of repeated texts alone is not visible from a client (the replacement already makes a repeat harmless); it saves the rebuild.
+- **4, FMU rollback** (fixed): `FmuState` carries `fault_applied`, state format 8. Test `a_state_taken_before_a_set_fault_is_applied_applies_it_when_set` (FMI 3 shares the code).
+- **9, IPv6 host** (fixed): the host is bracketed. Test `a_server_on_an_ipv6_address_has_an_endpoint_a_client_can_use`.
+- **14, refusal kind** (fixed): `Refusal::Fault` of its own. Test in `a_fault_written_again_...` (a refused command.stop is not possible, so only one direction is testable).
+- **S13, client timing per session** (fixed): `two_clients_are_timed_each_on_its_own_requests`.
+- **S14, `--port 0`** (fixed): main.rs prints the bound address. No test (binary output).
+- **S18, one fault grammar** (fixed): `inject::Spec::parse` is used by `Sim::inject` and the CLI's `expand_faults`; `Sim::inject` takes the fourth word `START_S` too. Test `a_fault_spec_reads_part_kind_severity_and_start`.
+- **S19** (fixed): `sim_opcua::serve` deleted.
+- **S20, FMU fault entry** (not confirmed): no registered machine pair gives the same signal list, so the `machine` parameter cannot name a machine the variables check accepts; code unchanged.
+- **S23** (test added): `a_state_with_a_valid_checksum_and_a_damaged_body_is_a_state_or_an_error_never_a_crash` (FMI 2); no defect found.
+
+## Audit round 2 (12 December 2026), group D (sim-py, sim-wasm, sim-cli, sim-core files)
+
+| Finding | Result | Test |
+|---|---|---|
+| 15 `identify` with `step_from` on a header-only trace panicked | fixed (the CLI's `unwrap_or_default`) | `test_identify_with_step_from_on_a_trace_of_a_header_only_is_refused_not_a_panic` (pytest) |
+| 19 three readers of a path text | fixed: sim-py `run`, `analyze`, `fault_run` take `path_file` and plan with `Sim::plan_run`; sim-wasm reads with `program::read_with` as the CLI does (robot CSV accepted), keeping its deviation warning; sim-cli already did | `test_run_takes_a_g_code_path_as_verdicts_do` (pytest), `a_path_of_robot_moves_is_read_like_a_path_file` |
+| S15 `run --time/--disable-at/--stop-at` unchecked | fixed: negative refused, `--time` capped at `sim_core::MOST_RUN_STEPS` (1e8 steps, the Python module's cap, moved to sim-core) | `run_refuses_times_out_of_range` |
+| S16 atomic write replaced a link and dropped the permissions | fixed in `sim_core::files` (target resolved, permissions copied) | `a_write_through_a_link_keeps_the_link`; `a_write_keeps_the_permissions` (unix only, not run on Windows) |
+| S17 `Atomic::flush` repeated `files::finish` | fixed (`finish` is public); `write_file` already goes through `Atomic`, left | existing CLI write tests |
+| S21 `to_toml` unbounded | fixed (depth 64, sized values only, ValueError) | `test_a_value_that_never_ends_is_refused_not_a_crash` (pytest) |
+| S22 `sizing` docstring | fixed | none (text) |
+
+## Audit round 2 (2026-12-12), group A (catalogue, search, path)
+
+- 1 fixed: a Harmonic Drive gearbox by name sets `strain_wave.rated_torque_nm` and `rated_life_h` (new catalogue column
+  `rated_life_h`, CSF 7000 h, CSG and SHG 10000 h; the PDFs could not be fetched, the values are from Harmonic Drive's
+  catalogue text as found by search and are not checked against the page). `a_strain_wave_gear_by_name_sets_the_life_checks_rated_torque_and_life`.
+- 2 fixed: a gearbox by name sets `ratings.gearbox_max_input_speed_rpm` and `ratings.shaft_max_radial_load_n` from
+  `max_input_speed_rad_s` and `max_radial_force_n` where the row has them. `gearbox_reference_speed_rpm` stays: it is
+  Siemens' planet-bearing reference speed at 20000 h, not an input speed. `a_gearbox_by_name_sets_the_input_speed_and_radial_load_ratings`.
+- 12 fixed: `path::timed` and `timed_by_motors` walk the pieces once (8000 pieces: 5.1 s to 0.2 s); the points differ from
+  the old ones by rounding of the piece start time only. `a_path_of_8000_pieces_is_timed_in_linear_time`.
+- S2 fixed: `search::share` is the one rule for `figures` and `Candidate::tightest`.
+  `a_passing_check_with_a_limit_of_zero_has_no_utilisation_in_the_figures`.
+- S3 fixed: `a_task_with_no_rate_is_refused_not_given_an_infinite_cycle`.
+- S6 not confirmed: `figures` runs the same `mix_verdicts` first and refuses the candidate as "config", so the later
+  `.ok()?` is never reached with an error; left as is.
+- S7 fixed: `golden_minimum` evaluates once a step (38 evaluations for 72). `the_golden_section_search_evaluates_once_a_step`.
+
+## Audit round 2 (12 December 2026), Group F: sim-app, scissor lift, charts
+
+- 5, a settings file the app cannot read: fixed, `an_unreadable_settings_file_is_left_alone_and_a_missing_config_file_stays_remembered`
+  (the file is kept as it is and the note says so; a remembered config file that is only missing stays in the settings).
+- 6, the scissor lift's end stop: fixed, `the_scissor_lift_let_fall_comes_to_rest_on_its_end_stop` (rests W / k = 2.746 mm
+  below 0.6 m by hand); `lift.stop_stiffness_n_m` and `stop_damping_n_s_m` are [estimate] with [bounds], on the screw's angle by
+  h'(0)^2; the stops test now meets one on the scissor lift too. Left: both ends use the lowest height's h', so the upper
+  stop is stiffer in height than the lower by (h'(0) / h'(top))^2; `Stages::height`'s division as the arms fold flat is
+  not reachable any more with the stop on, and untouched with it off.
+- 13, the FFTs every frame: fixed, `a_runs_spectrum_is_made_once_per_run` (cache by a hash of the samples in egui's memory), and
+  the twiddle factors once per level (`the_fft_is_the_discrete_fourier_transform`, bit-identical by construction, it passes
+  before the change too).
+- 20, typing in the config-file field: fixed, `typing_a_config_file_name_leaves_the_mesh_source_alone`.
+- S24, `path_colours` cache key: not confirmed. After Clear, the run list and a new run of the same size
+  (`a_cleared_and_rerun_path_is_coloured_anew`, tried, not kept) the old key did not collide; code unchanged.
+- S25, `speed_scale`: deleted. S26, the lean stiffness: one `stiffness` in geometry.rs. S27, `friction_of` uses
+  `Model::latest`, one `belt_ids` for the three collections: no new tests, existing ones pass.
+- S29, `mode_shape` per 8 ms tick: not confirmed. Measured over all registered machines at their default configs: at most
+  0.0127 ms (t-gantry), below the 0.1 ms bar; code unchanged.
+
+## Audit round 2 (2026-12-12), fix round W: workspace map crashes
+
+- W1, `sim-cli workspace delta-h4` panicked: fixed. Cause: `shapes::workspace_slice` (and the app's
+  `Model::workspace_of`) asked `Machine::condition` with the pose `[0, 0, z]`, three long, before building the grid; a
+  machine with a fourth axis reads `tool[3]`. The probe is now a pose of all the machine's axes, the others at 0.
+  `every_machine_with_a_workspace_map_draws_it_whatever_its_number_of_axes` (sim-cli) and
+  `the_workspace_map_of_a_machine_with_four_axes_or_more_is_drawn` (sim-app); both failed without the fix.
+- W2, `sim-cli workspace cable-spatial` panicked: fixed, the same cause and tests.
+- W3, every registered machine and `machines/*.toml`: palletiser, hexapod and hexapod-rotary panicked the same way, now
+  fixed too; the machine files have no map (exit 2, the message). No other panic; NaN acceleration only where the
+  condition is infinite (out of reach, as `Slice` documents).
+
+## Audit round 2 (2026-12-12), fix round Z: app, Python, tools
+
+- Z1, the Python path error: fixed, `test_run_motion_arguments` (pytest): the message is translated with its word
+  (`tr_arg`), and "line N" is said only where the error has a line (a path file's has none, line 0).
+- Z2, a missing config file remembered for ever: fixed, `an_unreadable_settings_file_is_left_alone_and_a_missing_config_file_stays_remembered`
+  (window test): another machine or file picked forgets the missing file for good. Left: the default machine picked
+  again while it is shown is not seen as a choice (the saved state does not change), so the missing file stays remembered.
+- Z3, settings of another version kept without a word: fixed by the messages (`ui-settings-ignored`, `ui-settings-outdated`
+  say the file is kept and nothing is saved until it is fixed or deleted) and both guides; there is one settings
+  version, so nothing to migrate. The window test now goes through `settings_file_of`, which `main` uses, for an
+  unreadable file and one of another version.
+- Z4, tools/package.ps1: fixed, the stage folder goes in a `finally`, and a missing wix throws only with `CI` "true" or "1"
+  (checked by running the script's MSI part with CI=false and CI=true and no wix: the old one throws on both and leaves
+  the stage, the new one warns on false, throws on true, and removes the stage in both).
+
+## Audit round 2 (2026-12-12), fix round after the review, group X (faults)
+
+- X1, the supersede rule too wide: changed design, fixed. A fault entry carries `injected` (true where `Sim::inject` wrote it:
+  OPC UA, FMU, Python's `Sim.inject_fault`); only an injected fault replaces the earlier injected one of its part and kind from its
+  start. Config list entries, `--fault` and the `[maintenance]` slider layer again as on main (two friction faults multiply). The
+  mark is a key of the entry, so it survives a saved config and the FMU state's fault text. Tests
+  `faults_of_one_part_and_kind_in_a_config_layer_whatever_their_order` (by hand: 2.8 on the slider, 1.8 / 5.04 for the list,
+  6.6 / 2.2 for the bursts, 2.6 / 11.96 for `guide:friction`; failed without the fix), `a_later_injected_fault_of_the_same_part_and_kind_supersedes_the_earlier_from_its_start`,
+  `a_saved_fmu_state_carries_the_faults_injected_before_it` (a 0 injected after a restored state clears it; fails without the
+  mark), `a_fault_injected_again_replaces_the_earlier_one_of_its_part_and_kind` unchanged and passing. The MCP `inject_fault` adds
+  to the session's config list, not through `Sim::inject`: its faults layer.
+- X2, a closed OPC UA session's timing stayed published: fixed. `ClientTiming` holds each session weakly, drops the ones the
+  server dropped (closed or expired); the published series is replaced only by a session that passes it (as before, so two
+  clients on one cycle do not take turns), and from the open ones when a session went. `a_closed_session_is_no_longer_timed` (failed
+  without the fix: 29 published, A's).
+- X3, the FMU's START_S on the internal clock: fixed, the start time of the experiment is taken off (FMI 2 and 3 share the step).
+  `a_fault_start_is_on_the_importers_clock` (failed without the fix).
+- X4, the OPC UA repeat skip untested: `Link::injections` counts the texts given to `Sim::inject`;
+  `a_fault_written_again_is_one_fault_a_zero_clears_it_and_a_refusal_is_its_own_kind` asserts 1 after five equal writes (failed
+  with the skip removed).
+- X5, doc nits: sentence breaks in the guides' OPC UA and FMU rows and the `opcua-fault` / `fmi-fault` texts, the FMU rows and
+  sim-fmi doc comments say `PART:KIND[:SEVERITY[:START_S]]`; the state-format refusal test covers formats 6 and 7.
+
+## Audit round 2 (12 December 2026), fix round after the review, Group Y: numerics
+
+- Y1, the sweep cap undercounted: fixed. One helper per response gives its (settle, measure) steps, used by its loop and
+  by `check_sweep_steps`, which adds `settled`'s 0.05 s per frequency of the closed loops; the cap is 1e7 steps
+  (`SWEEP_STEPS_MOST`, was 5e7 of a count of 8 periods). 20000 frequencies from 100 to 1000 Hz are refused at once for
+  all three responses; a single 0.1 Hz (1.6e6 steps) passes. `the_sweep_cap_counts_the_steps_the_sweep_runs`,
+  `a_sweep_of_endless_length_is_refused`.
+- Y2, `sim-cli sweep hexapod --from 1 --to 1 --count 1` gave NaN: the brief's cause (one frequency, a spacing or count - 1)
+  is not it: 1 to 2 Hz with two points gave NaN too, 5 Hz and 0.01 N m at 1 Hz did not. Held by constant torques alone
+  the 1.5 N m sine tips the platform at 1 Hz to a singular pose after 1.99 s (legs within their stroke, platform turned 45
+  degrees, a leg 91.6 degrees off its normal) where the dynamics are NaN. Fixed: `frequency_sweep` refuses with
+  `error-sweep-left` naming the frequency. `a_sweep_that_tips_the_platform_over_is_refused_not_nan` (machine-hexapod).
+- Y3, the indexer's ring at zeta -> 1: fixed. `decay` covers zeta < 1 (cos, sin; a bound that holds near zeta 1, at least
+  64 points a period); below zeta 1 `ring_figures` weights the envelope's figures and the free decay's own by what a half
+  period keeps, exp(-pi zeta w_n / w_d): continuous through zeta 1 (Geneva at 60 a minute: 6.14e-5 rad, 1.237 ms at 0.9,
+  0.999, 0.9999999, 1, 1.001; the residual was 1.35e-3 rad at 0.999, the settling 12.7 ms at 0.9999999). At the shipped zeta 0.03
+  the ring stays 5.94e-5 rad and its settling moves 9.26 -> 8.94 ms (9.6 -> 9.3 ms in the run, 59.7 -> 59.4 ms on the
+  servo cycle; 81.46 -> 81.44 ms at twice the speed). `the_ring_s_figures_run_on_through_critical_damping` (RK4 reference),
+  `the_geneva_leaves_the_table_ringing_by_its_acceleration_step_and_the_cam_indexer_does_not` (8.94 ms by hand).
+- Y4, a sample an ulp before its piece's start: fixed in `piece_at`, the one walk of `timed` and `timed_by_motors`, which
+  never gives a time below 0. `a_sample_just_past_a_piece_s_end_is_not_before_the_next_piece_s_start`; the 8000-piece test
+  counts steps from piece to piece instead of wall time (7999 at most; 2.2e9 walking from the first),
+  `a_time_optimal_path_of_many_pieces_is_timed_in_linear_time` (500 pieces on the time-optimal plan). In `timed` the -1e-17
+  s only ran its phases an ulp backwards (no panic): seen only through the shared walk.
+- Y5, the S1 line without a stall current: fixed. `DriveParams::s1_torque` is `None` where the verdict has none, and the
+  chart draws no S1 line then. `the_s1_line_takes_the_static_torque_from_the_stall_current_key_without_iron_loss`.
+- Y6, the scissor lift's top stop: fixed. Each end has its own k_theta = k h'(theta_end)^2 (and c), so both are k in the
+  platform's height; the lift keeps its stops itself (the joint has none). 0.4 N m into the top stop: 0.2535 -> 2.459 mm
+  past (by hand 2.459 mm). The toml's damper: 0.6 of critical for the 280 kg alone, about 0.3 at the bottom and 0.1 at the
+  top with the rotor. `the_scissor_lift_s_top_stop_is_as_stiff_in_height_as_its_bottom_stop`.
+- Y7, the Harmonic Drive rated lives: cited (Harmonic Drive SE, "Harmonic Drive Getriebe", p. 328, Table 3.3) in the three
+  metas and docs/catalogue.md; values unchanged (CSF 7000 h, CSG and SHG 10000 h).
+
+### Audit round 2 (2026-12-12), second fix round, group Q
+
+- Q1, an OPC UA session dropped without CloseSession stayed published: fixed. `ClientTiming::record` also drops a session
+  silent for 10 of its own mean cycles (at least 1 s), never the one making the request (a stalled PLC keeps its series and its long interval), and publishes the busiest one left. `a_crashed_client_is_no_longer_timed`
+  (sim-opcua interop: A pauses 1.2 s and writes again: 30 intervals, the longest over 1.1 s; then its event loop aborted, 1.2 s later B writes 20x at 3 ms: 19 intervals, not A's).
+- Q2, an FMU fault START_S before the experiment's start: fixed, clamped to 0 of the simulation's clock (it has come).
+  `a_fault_start_before_the_experiment_begins_at_once` (sim-fmi fmi and fmi3: start 100 / START_S 50, start 0.1 + 0.2 /
+  START_S 0.3).
+- Q3, a scheduled injected fault cancelled by a later injection with an earlier start: fixed. Of the injected faults of one
+  part and kind the one with the latest start up to t is in force (the later in the list at a tie).
+  `the_injected_fault_with_the_latest_start_is_in_force_whatever_the_order` (inject.rs, both orders); `faults_of_one_part_and_kind_in_a_config_layer_whatever_their_order` (faults_wear) pinned the old rule in exactly this case (0.9 from 0.3 s listed before 0.4 from 0 s: 1.8 at 0.4 s) and now gives 1.8 at 0.2 s and 2.8 at 0.4 s. A clamped FMU START_S (Q2) counts as start 0, so it does not replace an injected fault with a later start.
+- Q4, docs and labels: docs/mcp.md, mcp.py's `inject_fault` and python.md say MCP faults layer (a repeat compounds, severity
+  0 does not clear); docs/de/python.md has the fault section; the fault report says "Fault: configured" or "Fault: injected
+  at run time" (`FaultLine::injected`; `a_fault_on_the_command_line_is_injected_and_a_bad_one_is_refused`); the app's fault
+  panel marks an injected entry (`a_fault_added_in_the_parameter_panel_reaches_the_config_and_undo_brings_it_back`).
+
+## Audit round 2 (2026-12-12), second fix round, group P
+
+- P1, the default sweep of a machine that drifts at some frequencies was refused whole: fixed. `frequency_sweep` leaves a
+  drifted frequency out of the response and `analysis::left_out` names it; the sweep is refused (`error-sweep-left`,
+  naming the frequencies) only where every frequency drifted. `sim-cli sweep` names them on stderr (`sweep-left-out`,
+  en/de), the app below its table (`Model::sweep_notes`), the web page beside its status (kind 5's `note`), sim-py
+  as `left_out_hz`. The rotary hexapod's default sweep: 106 of
+  120 points (motors 0 and 5; motor 1 105), 5.00 to 8.93 Hz left out, against a refusal before.
+  `the_default_sweep_gives_its_good_points_and_names_the_left_out_ones` (machine-hexapod-rotary),
+  `a_sweep_that_tips_the_platform_over_is_refused_not_nan` (machine-hexapod: one frequency drifted, refused; with 20 Hz
+  beside it, 1 Hz left out).
+- P2, the indexer's settling blend: fixed. `ring_figures` is the free decay's own (`decay`) at every zeta: the twist's
+  largest value after the index and its last time beyond the tolerance. `decay` looked only 1 / w_n on where the ring
+  stays within the band, less than a quarter period: the cam indexer's residual was 6.46e-6 against RK4's 7.75e-6 rad;
+  it now looks until the bound is under the largest twist too. Geneva at 60 a minute, zeta 0.03: settling 8.94 -> 5.68
+  ms (by hand; the run's `index-settling` 9.286 -> 5.702 ms on geneva-drive-cam.toml, the servo cycle's 59.42 -> 56.32
+  ms), 81.44 -> 81.20 ms at twice the speed, residual 5.94e-5 rad. `the_settling_time_is_the_twist_s_own_last_time_beyond_the_tolerance`
+  (RK4 from rest through the index, zeta 0.01 to 0.7, and the cam indexer).
+- P3, the workspace probe at 0: fixed. `shapes::slice_pose` puts every axis at the middle of its range and the third at
+  z; `workspace_slice` (the command line's) and the app's probe both use it, the grid's axes beyond the third too. No
+  registered machine's or machines/*.toml's map changed (`sim-cli workspace --points 21`, byte for byte), none panics.
+  `the_workspace_slice_starts_from_the_middle_of_every_axis_s_range` (sim-components, a machine of the test's own).
+
+## Audit round 2 (2026-12-12), third fix round
+
+- T1, a PLC that stalled while another client was connected lost its timing series: fixed. A session silent for 10 of
+  its cycles (at least 1 s) is left out of the published figures only; its entry stays until the server drops the
+  session, and a request after the pause goes on with its series and records the pause as an interval. Before: 30
+  writes every 10 ms, 1.5 s pause while a second client read every 100 ms, a write: 0 intervals published; now 30, the
+  longest 1.5 s. `a_plc_that_stalls_while_another_client_reads_keeps_its_series` (sim-opcua interop; failed without the
+  fix).
+- T2, the sweep showed gains of frequencies that never settled: partly fixed, by design beyond the brief. Each window
+  of measuring is split in two parts of whole periods (the first of an even number: a response repeating every two
+  periods is steady; halved at 7 of 14 periods a delta's and a platform's 65 Hz points never settled); it is steady
+  when their responses agree within 10 % of the speed's swing (`STEADY_TOLERANCE`, `swing`: √2 times its standard
+  deviation, the response's amplitude for a sine; so the window's figure lies within 5 % of each part's). One that is
+  not counts as settling, and the next window is measured until two steady windows in a row agree (`SWEEP_WINDOWS`,
+  10); a frequency that does not get there is left out with the drifted ones (`sweep-left-out`, `error-sweep-left`
+  reworded en/de). Against the response itself (the first try) the loss-free axis lost its dip
+  (`frequency_sweep_shows_the_belt_resonance`, 19 of 41 points). Default sweeps (motor 0) that lost rows:
+  hexapod-rotary 106 -> 93, cable-planar 120 -> 105, hexapod 120 -> 116, tripod 120 -> 119; the other 28 keep 120;
+  14 machines have gains changed by over 1 % at some frequencies, 16 keep every gain. `sim-cli fit hexapod-rotary
+  --sweep <its own default sweep>`: × 1.000 ± 0.043 (was × 0.696 ± 0.115). Known limits: 30 kept rows of 8 machines
+  (25 before) still change by over 1 % with the frequency moved by 1e-6 of itself (up to 2.3 times, parallel SCARA at
+  163 Hz), and 7 rows are kept in one of the two runs and left out in the other; the toggle press at 139 Hz still
+  reads 0.31 (2.36 over four times the time): a large start-up motion makes the swing large. The step cap counts one
+  window; a sweep of unsteady frequencies takes up to 4.6 times as long. Tests loosened to allow left-out rows:
+  `analyze_and_sweep_write_csv_for_every_machine` (sim-cli: the rows equal `frequency_sweep`'s, at least 3 of 4) and
+  `the_frequency_response_is_measured_in_the_app` (points plus named left-out = 30).
+  `the_default_sweep_gives_its_steady_points_and_its_fit_recovers_the_stiffness` (machine-hexapod-rotary; failed without
+  the fix), `a_window_is_steady_when_its_halves_agree` (sim-components, synthetic signal by hand).
+- T3, the app refused the whole sweep when one motor's frequencies were all left out: fixed. Such a motor gets an empty
+  response with every frequency named below the table; the sweep is refused only where every motor's is, each motor
+  named with its frequencies. `model::tests::a_motor_with_every_frequency_left_out_does_not_refuse_the_others` (sim-app;
+  failed without the fix).
+- T4, the workspace map's columns were "x" and "y" whatever the axes: fixed. The CSV header names the first two axes by
+  id, with the unit where it is not m (`z,rx_rad` on the tripod; `x,y` unchanged where the axes are x, y, z), the error
+  stream names the slice (`cli-workspace-slice`, en/de), and the help says `--z` is the third axis in its unit. The app
+  already labelled its map with the axes. `the_workspace_map_names_the_machines_own_axes` (sim-cli; failed without the
+  fix).
+- T5, the fault line's "from" was English in German output: fixed (`cli-fault-from`, en "from", de "ab").
+  `a_fault_on_the_command_line_is_injected_and_a_bad_one_is_refused` (sim-cli, now also in German; failed without the
+  fix).

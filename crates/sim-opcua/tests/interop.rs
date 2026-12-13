@@ -48,6 +48,18 @@ async fn connect(
     mode: MessageSecurityMode,
     identity: IdentityToken,
 ) -> Option<Arc<Session>> {
+    connect_with_loop(url, pki, policy, mode, identity).await.map(|(session, _)| session)
+}
+
+/// As `connect`, with the client's event loop: aborting it drops the connection without closing the session, as a
+/// crashed client does.
+async fn connect_with_loop(
+    url: &str,
+    pki: &Path,
+    policy: SecurityPolicy,
+    mode: MessageSecurityMode,
+    identity: IdentityToken,
+) -> Option<(Arc<Session>, tokio::task::JoinHandle<opcua::types::StatusCode>)> {
     let mut client = ClientBuilder::new()
         .application_name("test-plc")
         .application_uri("urn:test-plc")
@@ -59,9 +71,9 @@ async fn connect(
         .unwrap();
     let (session, event_loop) =
         client.connect_to_matching_endpoint((url, policy.to_str(), mode), identity).await.ok()?;
-    event_loop.spawn();
+    let handle = event_loop.spawn();
     match tokio::time::timeout(Duration::from_secs(10), session.wait_for_connection()).await {
-        Ok(true) => Some(session),
+        Ok(true) => Some((session, handle)),
         _ => None,
     }
 }
@@ -626,4 +638,152 @@ async fn an_unreadable_user_certificate_stops_the_start() {
         serve_secured(entry, &entry.config(), &labels, listener, &pki, Duration::from_millis(10), &security).await;
     let Err(sim_opcua::LinkError(key, detail)) = started else { panic!("started") };
     assert_eq!((key, detail.as_str()), ("opcua-error-user-cert", "no-such-user.der"));
+}
+
+/// Two clients, each writing every 10 ms, the second 5 ms after the first: the server's intervals are those of one client's
+/// requests (about 10 ms), not of the two mixed (5 ms, a "PLC cycle" no PLC has).
+#[tokio::test(flavor = "multi_thread")]
+async fn two_clients_are_timed_each_on_its_own_requests() {
+    let pki = scratch("two-clients");
+    let (link, url) = start(&pki, Security::default()).await;
+    let ns = link.namespace;
+    let none = (SecurityPolicy::None, MessageSecurityMode::None);
+    let a = connect(&url, &pki.join("a"), none.0, none.1, IdentityToken::Anonymous).await.unwrap();
+    let b = connect(&url, &pki.join("b"), none.0, none.1, IdentityToken::Anonymous).await.unwrap();
+    assert!(write(&a, ns, "command.reset_pacing", true.into()).await);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let mut at = Instant::now();
+    for _ in 0..30 {
+        spin_until(at);
+        assert!(write(&a, ns, "command.path_time_optimal", false.into()).await);
+        spin_until(at + Duration::from_millis(5));
+        assert!(write(&b, ns, "command.path_time_optimal", false.into()).await);
+        at += Duration::from_millis(10);
+    }
+    let writes = link.clients.lock().unwrap().writes.clone();
+    assert_eq!(writes.count, 29, "the busiest client's 30 writes");
+    assert!(writes.mean_s() > 0.007, "{} s: the two clients' requests were timed as one series", writes.mean_s());
+}
+
+/// A client that wrote 30 times every 10 ms and closed its session, then another writing 20 times every 3 ms: the server
+/// publishes the second (19 intervals of about 3 ms), not the closed session's figures, though it wrote more.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_session_is_no_longer_timed() {
+    let pki = scratch("closed-session");
+    let (link, url) = start(&pki, Security::default()).await;
+    let ns = link.namespace;
+    let none = (SecurityPolicy::None, MessageSecurityMode::None);
+    let a = connect(&url, &pki.join("a"), none.0, none.1, IdentityToken::Anonymous).await.unwrap();
+    assert!(write(&a, ns, "command.reset_pacing", true.into()).await);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let series = |session: Arc<Session>, count: usize, every: Duration| async move {
+        let mut at = Instant::now();
+        for _ in 0..count {
+            spin_until(at);
+            assert!(write(&session, ns, "command.path_time_optimal", false.into()).await);
+            at += every;
+        }
+    };
+    series(a.clone(), 30, Duration::from_millis(10)).await;
+    assert_eq!(link.clients.lock().unwrap().writes.count, 29);
+    tokio::time::timeout(Duration::from_secs(10), a.disconnect()).await.unwrap().unwrap();
+    let b = connect(&url, &pki.join("b"), none.0, none.1, IdentityToken::Anonymous).await.unwrap();
+    series(b, 20, Duration::from_millis(3)).await;
+    let writes = link.clients.lock().unwrap().writes.clone();
+    assert_eq!(writes.count, 19, "the open session's 20 writes");
+    assert!(writes.mean_s() < 0.006, "{} s: the closed session's figures", writes.mean_s());
+}
+
+/// As above, but the first client crashes (its connection drops without CloseSession, so the server keeps its session
+/// until it times out): once it has been silent for over 1 s (10 of its cycles, at least 1 s), the second is published.
+/// Its own pause of 1.2 s before, ended by a request of its own, stays an interval of its series.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crashed_client_is_no_longer_timed() {
+    let pki = scratch("crashed-session");
+    let (link, url) = start(&pki, Security::default()).await;
+    let ns = link.namespace;
+    let none = (SecurityPolicy::None, MessageSecurityMode::None);
+    let (a, a_loop) = connect_with_loop(&url, &pki.join("a"), none.0, none.1, IdentityToken::Anonymous).await.unwrap();
+    assert!(write(&a, ns, "command.reset_pacing", true.into()).await);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let series = |session: Arc<Session>, count: usize, every: Duration| async move {
+        let mut at = Instant::now();
+        for _ in 0..count {
+            spin_until(at);
+            assert!(write(&session, ns, "command.path_time_optimal", false.into()).await);
+            at += every;
+        }
+    };
+    series(a.clone(), 30, Duration::from_millis(10)).await;
+    assert_eq!(link.clients.lock().unwrap().writes.count, 29);
+    // A pause of its own (a stalled PLC task) is an interval of the series, not the end of the session.
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert!(write(&a, ns, "command.path_time_optimal", false.into()).await);
+    let paused = link.clients.lock().unwrap().writes.clone();
+    assert!(paused.count == 30 && paused.max_s > 1.1, "{} intervals, the longest {} s", paused.count, paused.max_s);
+    a_loop.abort();
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let b = connect(&url, &pki.join("b"), none.0, none.1, IdentityToken::Anonymous).await.unwrap();
+    series(b, 20, Duration::from_millis(3)).await;
+    let writes = link.clients.lock().unwrap().writes.clone();
+    assert_eq!(writes.count, 19, "the live session's 20 writes");
+    assert!(writes.mean_s() < 0.006, "{} s: the crashed session's figures", writes.mean_s());
+}
+
+/// A PLC that writes 30 times every 10 ms, stalls 1.5 s while a second client reads every 100 ms, and writes again: its
+/// series goes on (30 intervals, the longest the 1.5 s stall), it does not start empty because the reader's requests
+/// came while it was silent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plc_that_stalls_while_another_client_reads_keeps_its_series() {
+    let pki = scratch("stalled-plc");
+    let (link, url) = start(&pki, Security::default()).await;
+    let ns = link.namespace;
+    let none = (SecurityPolicy::None, MessageSecurityMode::None);
+    let a = connect(&url, &pki.join("a"), none.0, none.1, IdentityToken::Anonymous).await.unwrap();
+    let b = connect(&url, &pki.join("b"), none.0, none.1, IdentityToken::Anonymous).await.unwrap();
+    assert!(write(&a, ns, "command.reset_pacing", true.into()).await);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let mut at = Instant::now();
+    for _ in 0..30 {
+        spin_until(at);
+        assert!(write(&a, ns, "command.path_time_optimal", false.into()).await);
+        at += Duration::from_millis(10);
+    }
+    assert_eq!(link.clients.lock().unwrap().writes.count, 29);
+    for _ in 0..15 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        read(&b, ns, "status.busy").await;
+    }
+    assert!(write(&a, ns, "command.path_time_optimal", false.into()).await);
+    let writes = link.clients.lock().unwrap().writes.clone();
+    assert!(writes.count == 30 && writes.max_s > 1.4, "{} intervals, the longest {} s", writes.count, writes.max_s);
+}
+
+/// A server on the IPv6 loopback: its endpoints carry the address in brackets (`opc.tcp://[::1]:port/`), so that a client that
+/// connects there finds the endpoint it asks for. Skipped on a machine without an IPv6 loopback.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_on_an_ipv6_address_has_an_endpoint_a_client_can_use() {
+    let Ok(listener) = tokio::net::TcpListener::bind("[::1]:0").await else {
+        eprintln!("skipped: this machine has no IPv6 loopback");
+        return;
+    };
+    let url = format!("opc.tcp://{}/", listener.local_addr().unwrap());
+    assert!(url.contains("[::1]"), "{url}");
+    let pki = scratch("ipv6");
+    let entry = MACHINES[0];
+    let link = serve_secured(
+        entry,
+        &entry.config(),
+        &translations("en", entry),
+        listener,
+        &pki,
+        Duration::from_millis(10),
+        &Security::default(),
+    )
+    .await
+    .unwrap();
+    let none = (SecurityPolicy::None, MessageSecurityMode::None);
+    let session = connect(&url, &pki.join("client"), none.0, none.1, IdentityToken::Anonymous).await;
+    let session = session.expect("no endpoint matched the IPv6 address");
+    assert!(matches!(read(&session, link.namespace, "status.busy").await, Variant::Boolean(_)));
 }

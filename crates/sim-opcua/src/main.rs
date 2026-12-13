@@ -142,8 +142,11 @@ async fn main() {
     if renew && let Err(e) = sim_opcua::renew_certificate(&pki) {
         fail("opcua-error-renew", &e.to_string());
     }
+    // The address it listens on: with `--port 0` the one the system gave.
+    let mut bound = std::net::SocketAddr::new(host, port);
     let started = match tokio::net::TcpListener::bind((host, port)).await {
         Ok(listener) => {
+            bound = listener.local_addr().unwrap_or(bound);
             sim_opcua::serve_secured(entry, &cfg, &tr, listener, &pki, Duration::from_millis(cycle_ms), &security).await
         }
         Err(e) => Err(sim_opcua::LinkError("opcua-error-start", e.to_string())),
@@ -157,10 +160,7 @@ async fn main() {
             if let Some(days) = sim_opcua::certificate_days_left(&pki).filter(|days| *days < RENEW_DAYS) {
                 eprintln!("{}", tr.tr_arg("opcua-certificate-expires", &format!("{days:.0}")));
             }
-            println!(
-                "{}",
-                tr.tr_arg("opcua-listening", &format!("opc.tcp://{}/", std::net::SocketAddr::new(host, port)))
-            );
+            println!("{}", tr.tr_arg("opcua-listening", &format!("opc.tcp://{bound}/")));
             let folder = std::path::absolute(&pki).unwrap_or(pki);
             println!("{}", tr.tr_arg("opcua-pki", &folder.display().to_string()));
             if security.trust_all {

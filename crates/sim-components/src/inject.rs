@@ -96,6 +96,7 @@ fn maintenance(cfg: &Config) -> Result<Vec<Fault>, ConfigError> {
                 ramp_s,
                 pattern: Pattern::Steady,
                 full,
+                injected: false,
             })
         })
         .collect()
@@ -249,6 +250,10 @@ pub struct Fault {
     /// The part's law at severity 1 where the controller's drives take the fault (`drive_parts`: share of flux lost, share
     /// of the limit left, rad); 0 where the machine does.
     pub full: f64,
+    /// Injected into a running simulation (`Sim::inject`, the entry's `injected = true`): replaces the injected fault of its
+    /// part and kind that started before it, from its start (`Injection::severity_at`). Faults of the config and the slider
+    /// layer instead.
+    pub injected: bool,
 }
 
 impl Fault {
@@ -267,12 +272,14 @@ impl Fault {
     }
 }
 
-/// One line of the fault report (`Sim::fault_report`): an injected fault, what it is doing now and whether a drive's
-/// monitoring has caught it.
+/// One line of the fault report (`Sim::fault_report`): a fault of the config or injected at run time, what it is doing now
+/// and whether a drive's monitoring has caught it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FaultLine {
     pub part: String,
     pub kind: String,
+    /// Injected into the running simulation (`Fault::injected`), not one of the config's own.
+    pub injected: bool,
     /// The severity the machine has now (0 before the fault begins, and between the bursts of an intermittent one).
     pub severity: f64,
     pub start_s: f64,
@@ -294,7 +301,46 @@ pub struct Injection {
     pub applied: Vec<f64>,
 }
 
+/// A fault as it is written on a command line, in a PLC variable or a Python call: `PART:KIND[:SEVERITY[:START_S]]`, severity 1
+/// and the start (the time now, for a running simulation; 0 in a config) where left out. The one grammar of every front end.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spec {
+    pub part: String,
+    pub kind: String,
+    pub severity: f64,
+    pub start_s: Option<f64>,
+}
+
+impl Spec {
+    /// The spec in `text`, or `None` where it is not one: names of letters, digits and `._-`, finite numbers, at most four words.
+    pub fn parse(text: &str) -> Option<Self> {
+        let words: Vec<&str> = text.split(':').collect();
+        let name = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+        let number = |s: &str| s.parse::<f64>().ok().filter(|v| v.is_finite());
+        let (part, kind) = (words.first().copied()?, words.get(1).copied()?);
+        if words.len() > 4 || !name(part) || !name(kind) {
+            return None;
+        }
+        let severity = words.get(2).map_or(Some(1.0), |s| number(s))?;
+        let start_s = words.get(3).map(|s| number(s)).map_or(Some(None), |v| v.map(Some))?;
+        Some(Self { part: part.into(), kind: kind.into(), severity, start_s })
+    }
+}
+
 impl Injection {
+    /// The severity of fault `i` at time `t`: its own (`Fault::severity_at`), unless it was injected and another injected fault
+    /// of the same part and kind with a later start (at the same start: later in the list) has begun, which replaces it from
+    /// its start (so that an injected severity 0 clears an injected fault, and a new one does not add to the old; one injected
+    /// to start earlier does not cancel one still to come). Faults of the config and the slider are left to layer.
+    pub fn severity_at(&self, i: usize, t: f64) -> f64 {
+        let f = &self.faults[i];
+        let replaced = f.injected
+            && self.faults.iter().enumerate().any(|(j, l)| {
+                l.injected && l.part == f.part && l.kind == f.kind && t >= l.start_s && (l.start_s, j) > (f.start_s, i)
+            });
+        if replaced { 0.0 } else { f.severity_at(t) }
+    }
+
     /// The faults of `cfg`: none where it has no `fault` key. Each is checked against `machine`: its part, its kind
     /// for that part, and the effect switch the model of that failure needs (`cfg`'s `effects.<name>`).
     pub fn from_config(cfg: &Config, machine: &dyn Machine) -> Result<Self, ConfigError> {
@@ -333,6 +379,10 @@ impl Injection {
             let (part, kind) = (text("part")?, text("kind")?);
             let severity = number("severity", Some(1.0))?;
             let (start_s, ramp_s) = (number("start_s", Some(0.0))?, number("ramp_s", Some(0.0))?);
+            let injected = match entry.get("injected") {
+                None => false,
+                Some(v) => v.as_bool().ok_or_else(|| ConfigError::Type(at("injected")))?,
+            };
             if !(0.0..=1.0).contains(&severity) {
                 return Err(ConfigError::Invalid(at("severity")));
             }
@@ -371,7 +421,16 @@ impl Injection {
                     let keys: Vec<String> = rule.groups().iter().flat_map(|g| g.keys.clone()).collect();
                     return Err(ConfigError::Part("error-fault-needs-value", keys.join(", ")));
                 }
-                faults.push(Fault { part, kind, severity, start_s, ramp_s, pattern, full: law(cfg, &rule.law)? });
+                faults.push(Fault {
+                    part,
+                    kind,
+                    severity,
+                    start_s,
+                    ramp_s,
+                    pattern,
+                    full: law(cfg, &rule.law)?,
+                    injected,
+                });
                 continue;
             }
             let Some(listed) = parts.iter().find(|p| p.id == part) else {
@@ -431,7 +490,7 @@ impl Injection {
                 Some(name) => law(cfg, name)?,
                 None => 0.0,
             };
-            faults.push(Fault { part, kind, severity, start_s, ramp_s, pattern, full });
+            faults.push(Fault { part, kind, severity, start_s, ramp_s, pattern, full, injected });
         }
         faults.extend(maintenance(cfg)?);
         let applied = vec![0.0; faults.len()];
@@ -485,7 +544,7 @@ mod tests {
     use super::*;
 
     fn fault(start_s: f64, ramp_s: f64, pattern: Pattern) -> Fault {
-        Fault { part: "p".into(), kind: "k".into(), severity: 0.8, start_s, ramp_s, pattern, full: 0.0 }
+        Fault { part: "p".into(), kind: "k".into(), severity: 0.8, start_s, ramp_s, pattern, full: 0.0, injected: true }
     }
 
     /// By hand: severity 0.8 starting at 2 s, growing over 4 s: 0 before 2 s, 0.8 * (1 / 4) = 0.2 at 3 s, 0.8 * (2 / 4)
@@ -510,5 +569,55 @@ mod tests {
         assert_eq!(f.severity_at(1.3), 0.0);
         assert_eq!(f.severity_at(2.1), 0.8);
         assert_eq!(f.severity_at(2.5), 0.0);
+    }
+    /// The one grammar of `--fault`, `command.fault` and the Python and app injections: severity 1 and no start where left out.
+    #[test]
+    fn a_fault_spec_reads_part_kind_severity_and_start() {
+        let spec = |text: &str| Spec::parse(text);
+        let want = |part: &str, kind: &str, severity: f64, start_s: Option<f64>| {
+            Some(Spec { part: part.into(), kind: kind.into(), severity, start_s })
+        };
+        assert_eq!(spec("belt.2:cut"), want("belt.2", "cut", 1.0, None));
+        assert_eq!(spec("guide:friction:0.5"), want("guide", "friction", 0.5, None));
+        assert_eq!(spec("a_b-c:d:0:2.5"), want("a_b-c", "d", 0.0, Some(2.5)));
+        for bad in ["", "x", "a:b:c", "a:b:nan", "a:b:1:inf", ":b", "a:", "a:b:1:2:3", "a b:c", "a\"b:c"] {
+            assert_eq!(spec(bad), None, "{bad}");
+        }
+    }
+
+    /// A later injected fault of the same part and kind replaces the earlier injected one from its start, whatever its severity;
+    /// another kind is left alone, and faults of the config (not injected) layer.
+    #[test]
+    fn a_later_injected_fault_of_the_same_part_and_kind_supersedes_the_earlier_from_its_start() {
+        let mut injection = Injection {
+            faults: vec![fault(0.0, 0.0, Pattern::Steady), fault(2.0, 0.0, Pattern::Steady)],
+            ..Default::default()
+        };
+        injection.faults[1].severity = 0.0;
+        assert_eq!(injection.severity_at(0, 1.0), 0.8);
+        assert_eq!(injection.severity_at(0, 2.0), 0.0);
+        assert_eq!(injection.severity_at(1, 3.0), 0.0);
+        injection.faults[1].kind = "other".into();
+        assert_eq!(injection.severity_at(0, 3.0), 0.8);
+        injection.faults[1].kind = "k".into();
+        for (earlier, later) in [(false, false), (false, true), (true, false)] {
+            (injection.faults[0].injected, injection.faults[1].injected) = (earlier, later);
+            assert_eq!(injection.severity_at(0, 3.0), 0.8, "{earlier} {later}");
+        }
+    }
+
+    /// Of the injected faults of one part and kind, the one in force at t is the one with the latest start up to t (the later
+    /// in the list at a tie), in whichever order they were injected: 0.4 from 0.1 s and 0.9 from 0.4 s give 0.4 at 0.2 s and
+    /// 0.9 at 0.5 s.
+    #[test]
+    fn the_injected_fault_with_the_latest_start_is_in_force_whatever_the_order() {
+        let at = |start_s: f64, severity: f64| Fault { severity, ..fault(start_s, 0.0, Pattern::Steady) };
+        for faults in [vec![at(0.4, 0.9), at(0.1, 0.4)], vec![at(0.1, 0.4), at(0.4, 0.9)]] {
+            let injection = Injection { faults, ..Default::default() };
+            let total = |t: f64| (0..2).map(|i| injection.severity_at(i, t)).sum::<f64>();
+            assert_eq!((total(0.05), total(0.2), total(0.5)), (0.0, 0.4, 0.9), "{:?}", injection.faults);
+        }
+        let tie = Injection { faults: vec![at(0.1, 0.4), at(0.1, 0.9)], ..Default::default() };
+        assert_eq!((tie.severity_at(0, 0.2), tie.severity_at(1, 0.2)), (0.0, 0.9));
     }
 }

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 /// `path`'s, so that its extension is `path`'s. The name is not secret: it is created only where nothing is, so that a
 /// file or link already at it (one planted to make the write go elsewhere) is never opened, and the next name is tried.
 pub fn create_beside(path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+    let path = &target_of(path);
     let name = path.file_name().ok_or_else(|| std::io::Error::other("no file name"))?;
     for n in 0..100 {
         let mut temp_name = std::ffi::OsString::from(format!(".{}-{n}-", std::process::id()));
@@ -22,9 +23,22 @@ pub fn create_beside(path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
     Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "no free temporary name beside the file"))
 }
 
-/// The temporary file renamed over `path` when `done` is Ok, removed when anything failed.
-fn finish(temp: &Path, path: &Path, done: std::io::Result<()>) -> std::io::Result<()> {
-    let done = done.and_then(|()| std::fs::rename(temp, path));
+/// The file `path` stands for: where a link points, so that a write replaces the file and not the link; `path` itself
+/// where nothing is yet.
+fn target_of(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// The temporary file renamed over `path` when `done` is Ok (with the permissions of the file it replaces), removed when
+/// anything failed.
+pub fn finish(temp: &Path, path: &Path, done: std::io::Result<()>) -> std::io::Result<()> {
+    let path = &target_of(path);
+    let done = done.and_then(|()| {
+        if let Ok(old) = std::fs::metadata(path) {
+            std::fs::set_permissions(temp, old.permissions())?;
+        }
+        std::fs::rename(temp, path)
+    });
     if done.is_err() {
         let _ = std::fs::remove_file(temp);
     }
@@ -112,6 +126,43 @@ mod tests {
         let (temp, _) = create_beside(&file).unwrap();
         assert_ne!(temp, planted);
         assert!(temp.to_string_lossy().ends_with("a.toml"), "{}", temp.display());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A write through a symbolic link updates the file it points to and leaves the link a link (skipped where the
+    /// system lets only a privileged user make one, as Windows does).
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn a_write_through_a_link_keeps_the_link() {
+        let dir = folder("link");
+        let target = dir.join("real.toml");
+        let link = dir.join("link.toml");
+        std::fs::write(&target, "old").unwrap();
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(&target, &link);
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_file(&target, &link);
+        if made.is_err() {
+            eprintln!("no symbolic links here: skipped");
+            return;
+        }
+        write_atomic(&link, "new").unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link was replaced");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The new file has the permissions of the one it replaces.
+    #[cfg(unix)]
+    #[test]
+    fn a_write_keeps_the_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = folder("mode");
+        let file = dir.join("a.toml");
+        std::fs::write(&file, "old").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+        write_atomic(&file, "new").unwrap();
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o640);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

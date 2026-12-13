@@ -110,6 +110,12 @@
       "unit": "N",
       "description": "Highest radial force on the output shaft, at the maker's reference point (in the notes)."
     },
+    "rated_life_h": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "unit": "h",
+      "description": "Strain-wave gears: the life Ln of the maker's life formula L10 = Ln (Tr / Tav)^3 (nr / nav), at the rated torque and rated input speed."
+    },
     "max_axial_force_n": {
       "type": "number",
       "minimum": 0,

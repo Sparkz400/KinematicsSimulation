@@ -302,57 +302,21 @@ fn arm_modes(
     };
     let lt: Vec<Vec<f64>> = (0..n).map(|r| (0..n).map(|c| l[c][r]).collect()).collect();
     let fl_ = times(&f, &l);
-    let (mu, z) = symmetric_eigen(times(&lt, &fl_));
+    let (mu, z) = sim_components::chain::eigen(times(&lt, &fl_).concat(), n);
     let largest = mu.iter().fold(0f64, |a, b| a.max(*b));
     let mut out: Vec<(f64, Vec<f64>)> = (0..n)
         .filter(|&k| mu[k] > 1e-9 * largest)
-        .map(|k| (1.0 / mu[k], (0..n).map(|r| (0..n).map(|c| fl_[r][c] * z[c][k]).sum::<f64>() / mu[k]).collect()))
+        .map(|k| (1.0 / mu[k], (0..n).map(|r| (0..n).map(|c| fl_[r][c] * z[c * n + k]).sum::<f64>() / mu[k]).collect()))
         .collect();
     out.sort_by(|a, b| a.0.total_cmp(&b.0));
     out
-}
-
-/// The eigenvalues and eigenvectors (columns) of a symmetric matrix, by cyclic Jacobi rotations.
-fn symmetric_eigen(mut a: Vec<Vec<f64>>) -> (Vec<f64>, Vec<Vec<f64>>) {
-    let n = a.len();
-    let mut v: Vec<Vec<f64>> = (0..n).map(|i| (0..n).map(|j| if i == j { 1.0 } else { 0.0 }).collect()).collect();
-    for _ in 0..50 {
-        let off: f64 = (0..n).flat_map(|p| (p + 1..n).map(move |q| (p, q))).map(|(p, q)| a[p][q] * a[p][q]).sum();
-        let diagonal: f64 = (0..n).map(|i| a[i][i] * a[i][i]).sum();
-        if !(off > 1e-30 * diagonal) {
-            break;
-        }
-        for p in 0..n {
-            for q in p + 1..n {
-                if a[p][q] == 0.0 {
-                    continue;
-                }
-                let theta = (a[q][q] - a[p][p]) / (2.0 * a[p][q]);
-                let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
-                let c = 1.0 / (t * t + 1.0).sqrt();
-                let s = t * c;
-                for k in 0..n {
-                    (a[k][p], a[k][q]) = (c * a[k][p] - s * a[k][q], s * a[k][p] + c * a[k][q]);
-                }
-                for k in 0..n {
-                    (a[p][k], a[q][k]) = (c * a[p][k] - s * a[q][k], s * a[p][k] + c * a[q][k]);
-                    (v[k][p], v[k][q]) = (c * v[k][p] - s * v[k][q], s * v[k][p] + c * v[k][q]);
-                }
-            }
-        }
-    }
-    ((0..n).map(|i| a[i][i]).collect(), v)
 }
 
 /// The 2-norm condition number of the 4 x 4 Jacobian in (x, y, z, h): the square root of the largest over the smallest
 /// eigenvalue of J^T J. In h, the half slide, a part moves as far as the plate does in x, y or z: the tool's turn c,
 /// in rad, would weigh by the amplifier's ratio instead.
 pub fn condition_number(j: &M4) -> f64 {
-    let jtj: Vec<Vec<f64>> =
-        (0..4).map(|r| (0..4).map(|c| (0..4).map(|k| j[k][r] * j[k][c]).sum()).collect()).collect();
-    let (eigen, _) = symmetric_eigen(jtj);
-    let (smallest, largest) = eigen.iter().fold((f64::INFINITY, 0f64), |(lo, hi), e| (lo.min(*e), hi.max(*e)));
-    if smallest <= 0.0 || !smallest.is_finite() { f64::INFINITY } else { (largest / smallest).sqrt() }
+    sim_components::chain::condition_number(j.as_flattened(), 4, 4)
 }
 
 /// Which side of the slide each leg's plate part is on: -1 for part A (arms 1 and 2), +1 for part B (arms 3 and 4).
@@ -1538,14 +1502,14 @@ impl H4 {
         let spin = if self.amplifier.is_some() { 0.0 } else { self.tool_inertia() };
         let Some(b) = self.bending else {
             let (mass, ..) = self.load_at(t, [0.0; 4], self.carried(), spin);
-            let (mu, v) = symmetric_eigen(mass.iter().map(|row| row.to_vec()).collect());
+            let (mu, v) = sim_components::chain::eigen(mass.as_flattened().to_vec(), 4);
             let g = &self.joints[0].gearbox;
             let (k, c) = (g.stiffness + if small && g.hysteresis > 0.0 { g.dahl_stiffness } else { 0.0 }, g.damping);
             let mut out: Vec<(f64, f64, Vec<f64>)> = (0..4)
                 .filter(|&i| mu[i] > 0.0)
                 .map(|i| {
                     let w = (k / mu[i]).sqrt();
-                    (w / std::f64::consts::TAU, c / (2.0 * w * mu[i]), (0..4).map(|r| v[r][i]).collect())
+                    (w / std::f64::consts::TAU, c / (2.0 * w * mu[i]), (0..4).map(|r| v[r * 4 + i]).collect())
                 })
                 .collect();
             out.sort_by(|a, b| a.0.total_cmp(&b.0));

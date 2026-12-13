@@ -637,25 +637,21 @@ impl Sim {
         })
     }
 
-    /// Injects a fault into the running simulation from now on: `spec` is `PART:KIND[:SEVERITY]` as `--fault` takes it (severity 1
-    /// where left out), added to the faults `cfg` has with its start at the time now, and the config applied (`reconfigure`). `cfg` is
-    /// the config the simulation runs on and keeps the fault; a fault the machine refuses leaves both as they were.
+    /// Injects a fault into the running simulation: `spec` is `PART:KIND[:SEVERITY[:START_S]]` as `--fault` takes it (severity 1
+    /// where left out, the start at the time now), added to the faults `cfg` has marked `injected = true`, and the config applied
+    /// (`reconfigure`). It replaces the injected faults of its part and kind that started before it, from its start (`Injection::severity_at`); the
+    /// config's own faults and the slider's stay and layer with it. `cfg` is the config the
+    /// simulation runs on and keeps the fault; a fault the machine refuses leaves both as they were.
     pub fn inject(&mut self, entry: &MachineEntry, cfg: &mut Config, spec: &str) -> Result<(), ConfigError> {
-        let bad = || ConfigError::Invalid(format!("fault {spec}: PART:KIND[:SEVERITY]"));
-        let words: Vec<&str> = spec.split(':').collect();
-        let severity = match words.get(2) {
-            None => 1.0,
-            Some(s) => s.parse::<f64>().ok().filter(|v| v.is_finite()).ok_or_else(bad)?,
-        };
-        if !(2..=3).contains(&words.len()) || words[0].is_empty() || words[1].is_empty() {
-            return Err(bad());
-        }
+        let spec = crate::inject::Spec::parse(spec)
+            .ok_or_else(|| ConfigError::Invalid(format!("fault {spec}: PART:KIND[:SEVERITY[:START_S]]")))?;
         let mut faults = cfg.array("fault").cloned().unwrap_or_default();
         let mut one = toml::Table::new();
-        one.insert("part".into(), words[0].into());
-        one.insert("kind".into(), words[1].into());
-        one.insert("severity".into(), severity.into());
-        one.insert("start_s".into(), self.time().into());
+        one.insert("part".into(), spec.part.into());
+        one.insert("kind".into(), spec.kind.into());
+        one.insert("severity".into(), spec.severity.into());
+        one.insert("start_s".into(), spec.start_s.unwrap_or_else(|| self.time()).into());
+        one.insert("injected".into(), true.into());
         faults.push(toml::Value::Table(one));
         let mut next = cfg.clone();
         crate::set_config_text(entry, &mut next, &format!("fault = {}", toml::Value::Array(faults)))?;
@@ -1356,8 +1352,9 @@ impl Sim {
         let t = self.time();
         let mut payload_touched = false;
         let cooling_before = self.injection.cooling_factor();
-        for (fault, applied) in self.injection.faults.iter().zip(&mut self.injection.applied) {
-            let severity = fault.severity_at(t);
+        for i in 0..self.injection.faults.len() {
+            let (fault, severity) = (&self.injection.faults[i], self.injection.severity_at(i, t));
+            let applied = &mut self.injection.applied[i];
             if severity == *applied {
                 continue;
             }
@@ -1411,7 +1408,7 @@ impl Sim {
         }
     }
 
-    /// What the injected faults did, one line each: the severity now, whether the run got to its start, and whether the
+    /// What the faults (the config's and those injected) did, one line each: the severity now, whether the run got to its start, and whether the
     /// drives' monitoring tripped after it began (the first trip, with the time from the fault's start to it, which is the
     /// time to detection; its stopping distance is in the trip). Empty without faults.
     pub fn fault_report(&self) -> Vec<crate::inject::FaultLine> {
@@ -1423,6 +1420,7 @@ impl Sim {
             .map(|(f, &severity)| crate::inject::FaultLine {
                 part: f.part.clone(),
                 kind: f.kind.clone(),
+                injected: f.injected,
                 severity,
                 start_s: f.start_s,
                 begun: now >= f.start_s,
