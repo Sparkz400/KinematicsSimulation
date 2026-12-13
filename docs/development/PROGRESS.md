@@ -5062,3 +5062,144 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
 - T5, the fault line's "from" was English in German output: fixed (`cli-fault-from`, en "from", de "ab").
   `a_fault_on_the_command_line_is_injected_and_a_bad_one_is_refused` (sim-cli, now also in German; failed without the
   fix).
+
+## Audit round 3, group F (2026-12-13)
+
+- 6: `publish-python.yml` job `publish` first checks that a `ci-ok` check run succeeded on `$GITHUB_SHA` (`checks: read`,
+  `GH_TOKEN`); the tag commit was pushed to main, so its push run left one. `release.yml` only drafts a release (no
+  publish), so it has no gate.
+- 14: `tools/prepr.ps1` has a step `catalogue` (`catalog/tools/catalog.py validate` and the tool tests, as CI's job).
+- 15: `tools/third_party_licenses.py` also resolves `aarch64-apple-darwin` and `x86_64-apple-darwin`;
+  THIRD-PARTY-LICENSES.md regenerated (625 crates, exit 0).
+- S1: `release.yml` and `publish-python.yml` "Tag matches the version" also check `version:` of CITATION.cff.
+- S2: `tools/slow_tests.py` expands each argument with `glob.glob` (PowerShell does not) and exits with a message when
+  the default block's markers are missing.
+- S3: the CI job `fmu` is gone; its checks (with the h-bot FMI 3 one) run in `python` after the build; `ci-ok`'s needs and
+  CONTRIBUTING.md follow.
+- S4: the manylinux build in `publish-python.yml` uses `container: quay.io/pypa/manylinux2014_x86_64@sha256:87d00d62...`
+  (the image maturin-action v1.51.0 picks for `auto` on x86_64, digest of `latest` of 2026-12-13).
+- S5: already fixed by 1ad52c14: pages.yml's rust-cache has `key: pages` (and job id `build`), a key no ci.yml job
+  uses, so ci.yml jobs cannot write the cache pages restores. No change.
+- S6: package.sh writes `Depends: libc6 (>= <upstream glibc version of the build host>)`.
+- S7: `catalog/tools/migrate_v1.py` deleted (last at 0e39a73e); README and a legacy.py comment point there.
+- Review (R2): YAML parses; licences script exit 0, no diff; CITATION check passes on 1.1.0; slow_tests.py on two
+  sample junit files through an unexpanded `junit-*/junit.xml` reads both (the old script: OSError), missing markers
+  exit 1 with the message (old: AttributeError); package.sh `sh -n` and the libc6 parse (2.39-0ubuntu8.6 -> 2.39).
+  maturin-action v1.51.0 has the input `container` ('' = its default, unused off Linux) and `auto` = manylinux2014_x86_64;
+  the digest is the current `latest` (also tagged 2026.12.11-1). Found and fixed: (6) the gate failed at once while
+  `ci-ok`'s check run did not exist yet (it is made only when every other job is done: 41 min after the push on
+  13 December), shown with gh/jq mocked; it now waits for that too (a tag on a commit without CI fails after 60 min).
+  (S5) not fixed by 1ad52c14: a ci.yml job running unhashed PyPI code can save a cache under any key, and pages
+  restores by prefix on a miss; pages.yml has no rust-cache now (its job runs for hours anyway). (14) prepr's catalogue
+  step moved up beside fmt (seconds; it needs jsonschema, which ran only after the tests before).
+
+## Audit round 3, group A (2026-12-13)
+
+- 1: the search flags a gearbox whose row prints no input speed or radial force while the config has those ratings
+  (`gearbox-ratings-kept`, `estimated_gearbox_data(cfg, name)`; docs/catalogue.md). The verdict itself still judges
+  against the old gearbox's ratings, now said in the `estimated` column. `a_gearbox_that_leaves_the_old_gearboxs_rating_standing_is_flagged` (sim-components).
+- 2: `pulley_bearing_life_h`, `gearbox_life_h`, `gearbox_gearing_life_h`, `motor_bearing_life_h` and
+  `belt_tooth_utilisation` apply `catalog::motor_config` themselves (`own_config`), so the figures shown equal the
+  verdicts' whichever config the front end passes. `a_life_figure_reads_the_motors_own_ratings_from_the_shared_config`
+  (sim-components).
+- 3: the warm start sets the housing from the settled load (`housing_at`, 37.5 K for s = 0.5, h = 30 K at a 60 K
+  winding), not rise * (1 - s). `the_warm_start_sets_the_housing_with_the_iron_loss` (sim-components).
+- 4: one `analysis::dc_link_room` for the verdict and the run's tally; the identity check `account.room == room` stays
+  (the account may have been kept for another config).
+- 5: `stopping-distance` fails when any stop ran into a hard stop (its distance is cut short by the end stop, whichever
+  stop is the worst). No shipped config has `max_stopping_distance_m` or `max_stopping_angle_rad`, so no shipped
+  machine changes; no regression test (no shipped machine's stop reaches an end stop).
+- Review (R1, by experiment): the tests of 1, 2, 3 (the new one) and 5 fail with the fix taken out; 4 has none. 1 flagged the reference speed and the pulley
+  bearing rating only where the row lacked a column, though `apply_gearbox` never sets them: now flagged whenever the
+  config has them (the test's new case fails without it); `sim-cli search single-axis --series 1FK2104 --gearboxes NRB`
+  flags all 105 rows, the NRB060 still passing (flag only). 3's test only called `housing_at`, green without the fix:
+  `a_warm_start_with_iron_loss_starts_the_housing_where_it_settles` (sim-machines belt_and_heat) runs the warm start
+  (iron loss, two nodes): the housing ends at the settled 41.71 K, without the fix at 36.62 K. 5 has its test now,
+  `a_stop_into_an_end_stop_fails_the_stopping_distance` (single axis, category 1 on a 4 s OFF3 ramp). Seen: `motor_config`
+  applied to its own result changes `[bounds]` of a motor with `[parts.<id>]` (the life figures read no bounds).
+
+## Audit round 3, group B (2026-12-13)
+
+- 3 and 17: the parallel SCARA drops its copy of `Legs` and the 2 x 2 helpers (about 140 lines) and uses `sim_netlist::linkage` (a `BUILT_ON` entry in architecture.rs; mechanisms.md in both languages and the module doc reworded), which has the finite inverse where c = a. Test `the_inverse_is_finite_where_the_half_angle_equations_leading_coefficient_vanishes`.
+- 18: one `sim_components::chain::generalized_eigen` (Cholesky check, symmetrised L^-1 K L^-T, Jacobi, shapes scaled to x^T M x = 1) replaces the copies in `matrix_modes_at`, the T-gantry, `sim-netlist` `every_mode`, the wafer handler and the cable robot (which gave NaN for a mass matrix that is not positive definite: now `None`). One `chain::lower_of_three_spheres` (with `clamp` for the H4's Newton start) replaces the copies in `spatial.rs`, delta-linear and delta-h4, and one `chain::inverse3` the 3 x 3 inverse of spatial and delta-linear. Test `the_generalised_eigenpairs_are_the_hand_solved_ones_and_a_negative_mass_gives_none`. `spatial::condition_number` (closed form) is kept: it runs every output step as a signal, the generic Jacobi version would be slower.
+- Review (R1, by experiment): `generalized_eigen`'s test had the two hand-solved shapes swapped (l = 1 has x = (1, 1) /
+  sqrt 6, l = 3 has (1, -1) / sqrt 2); corrected, and its comment no longer names a machine (architecture rule 5). Without
+  the Cholesky check it fails; the SCARA test fails with the old half-angle formula put back into `linkage.rs`.
+
+## Audit round 3, group C (2026-12-13)
+
+- 7, the dataset check read `machine.config` before checking its name (an SMB path or `/dev/zero` was opened): the name is
+  checked first, only a plain name is read. `check_refuses_a_machine_config_path` (sim-components; the message is the same
+  as before, so the test cannot tell a read from none, it pins the refusal).
+- 8, injected faults piled up: `Sim::inject` drops the injected entries of the same part and kind that started no later
+  than the new one (when it starts now or earlier); `fault_report` then lists the newest only.
+  `injecting_one_fault_again_and_again_keeps_one_entry` (sim-machines).
+- 9, a G-code program's total poses were unbounded: `plan_program` counts the dwells first and refuses beyond
+  `PLAN_POINTS_MOST` (`error-path-long`), and checks the sum before each extend. `a_program_of_long_dwells_is_refused_as_a_whole`
+  (sim-machines).
+- 11, the FMU export refuses `*_file` keys in the shared `Model::for_export` (CLI and Python, `error-fmu-file`, moved from
+  `cli-error-fmu-file`); instantiation still uses `with_fmi`. `an_export_refuses_a_config_that_names_a_file` (sim-fmi).
+- 16, `PyConfig.sets` kept every assignment: an assignment replaces the earlier one of its path (kept if the list without
+  it would no longer replay). `test_one_key_assigned_again_and_again_ends_at_the_last_value` (sim-py, pytest).
+- S-FMI3, `fmi3SetBoolean` read the importer's bytes as `bool`: read as `u8`, non-zero is true.
+  `a_boolean_byte_other_than_0_and_1_is_true` (sim-fmi).
+- Review (R1, by experiment): `a_fault_injected_into_a_running_simulation_begins_now_and_a_refused_one_changes_nothing`
+  expected the old pile-up; now a second injection of the same part and kind replaces the first, one starting later is
+  added. Dropping the entries is bit for bit the old pile-up (state and fault energy of 1528 part:kind on every machine,
+  injected at 0.8, 0.3, 0, 0.6). Found doing so, older than this round: a fault the controller holds (a drive's, the
+  supply's, the fieldbus's, the load encoder's) injected again at severity 0, or left out of a reconfigured config, stayed
+  in force, as the controller outlives the reconfigure and the new bookkeeping starts at 0: `reconfigure` now sets the old
+  ones back to none before the new ones go in. `a_controller_fault_injected_again_at_0_is_gone` (sim-machines faults).
+  7, 16 and S-FMI3 stay green without their fixes (pins: the message is the same; the Python test checks values, which
+  the replay of every assignment gives too; the byte read as `bool` is undefined behaviour that the build does not show);
+  9 and 11 fail without theirs. A reconfigure with the config unchanged moves the state of the palletiser (each time) and
+  of the two cable robots (the first time): open (the same with the injection change taken out).
+
+## Audit round 3, group D (2026-12-13)
+
+- 4, Save wrote over a file it could not read: it now reads bytes and decodes as `config_of` does (a UTF-16 config of
+  another machine is recognised), and refuses (`ui-file-unreadable`) a file that exists and cannot be read, or a `.json`
+  that does not parse. `open_config` shares `is_machine_file` and the decoded text with `config_of`.
+  `saving_does_not_overwrite_a_file_it_could_not_read` (sim-app).
+- 5, a route search answered after an edit: `reconfigure` drops `route_job` too (its Drop cancels).
+  `an_edit_cancels_the_route_search_in_progress`.
+- 10, `restart` keeps `report_job`, `export_jobs` and the messages said (those of the config left, `limit-*`, dropped).
+  `a_restart_keeps_the_messages_said_before`.
+- 12, `cycle_run` and the cycle analysis share `judged_cycle`; the recorded run has `off_path`.
+  `a_recorded_cycle_run_has_its_off_path_series`.
+- 20, the sizing report names `Model::file` (the file opened or saved). `the_sizing_report_names_the_opened_file`.
+- S-trace, `Report::Trace` carries the trace file name from the start of the fit; no test (the label needs a typed
+  change during a running fit; the window test of the trace's answer covers the normal path).
+- Review (R2): with D's source changes taken out all five tests fail at their asserts (the .json half of 4 and the
+  start-up case of 10 separately too), with them back they pass. Added: `a_trace_file_with_a_byte_order_mark_is_read`
+  now types another file while the fit runs and checks the run labels (S-trace; fails without), and
+  `a_restart_keeps_the_report_under_way_and_the_refusal_at_start_up` (10: the report job survives; `open_config` of a
+  missing file then `set_at_start` keeps the refusal; both fail without). `judged_cycle` checked equal to the old
+  code (same error mapping, label, join). No defect found.
+
+## Audit round 3, group E (2026-12-13)
+
+- 13, a stalled window wrote one PNG copy per missed frame: `save_numbered` now writes the first and the last number of
+  the range only; `frames_to_mp4.py` (Blender's path too) holds the frame before over the missing numbers, so the video
+  keeps its length. `a_stalled_window_writes_two_frames` (sim-app, replaces `a_repeated_frame_is_a_copy`).
+- 19, `LoopResponse` held its own copy of `Job`: now holds `Option<Job<..>>` and polls with `answer`; the unused
+  `frequency::cancelled` is gone (its one test line inlined).
+- S-frame: (a) the kinematics table's `linear` flags are worked out once when the job answers (`Views::poll`); (b)
+  `Model::run_plots` is cached on the run store's version, the units and the language
+  (`two_runs_overlay_with_aligned_time_and_a_correct_difference`); (c) `Model::band_points(most)` thins before it
+  scales (`the_band_over_a_trace_is_the_lowest_and_highest_of_the_bounds_runs`).
+- Lean: the ranking parse is one helper (`ranking`); `shared_channels` and `Aligned::difference_peak_rms` were used by
+  tests only, deleted, the test uses `align`.
+- Review (R2): the copy loop put back fails `a_stalled_window_writes_two_frames`; `held()` of frames_to_mp4.py on
+  000007/000009 gives 7, 7, 9 and on a 0..1799 stall 1800 frames (Blender is the only encoder). `band_points` without
+  thinning fails its test. Each `RunStore` version bump taken out fails the new
+  `every_change_of_the_run_store_changes_its_version` (add, remove, clear, set_shown, set_reference); the set_shown
+  one fails the overlay test too. The loop window tests (incl. the slow three-machine one) pass on `Job`. No defect.
+
+## Audit round 3, coordinator (2026-12-13)
+
+- Finding 1 reached only sim-cli and sim-py: the app's search table showed no estimate flag at all. It now has a
+  column "Estimated" (`ui-search-estimated`, each flag as `ui-estimate-<flag>` in en and de);
+  `the_app_searches_motors_with_a_gearbox_series_and_names_both` checks the NRK070 rows name the kept gearbox ratings.
+- Docs: the fault plan and catalogue (not in the book) link to GitHub, the German guide's validation link goes up a
+  folder: the three links lychee failed the Pages run on.

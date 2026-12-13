@@ -472,3 +472,31 @@ fn the_gearbox_drag_warms_the_gearbox_to_its_resistance_times_the_drag_power() {
     assert!((gearbox.loss_power - 26.8355).abs() < 0.01 * 26.8355, "{} W", gearbox.loss_power);
     assert!((gearbox.rise - 53.671).abs() < 0.01 * 53.671, "{} K", gearbox.rise);
 }
+
+/// effects.thermal_warm_start with effects.motor_thermal_nodes and effects.iron_loss (single axis, winding share s = 0.3):
+/// each pass starts the housing where the winding's rise settles it, (1 - s) * rise + s * (1 - s) * h with h the iron
+/// heating (`analysis::housing_at`), not at (1 - s) * rise. So the measured pass ends with the housing at the rise the
+/// pass settles it at, within what it drifts in 2 s of its 37 min time constant, where the old start left it
+/// s * (1 - s) * h too low.
+#[test]
+fn a_warm_start_with_iron_loss_starts_the_housing_where_it_settles() {
+    let entry = &machine_single_axis::ENTRY;
+    let cfg = edited(
+        entry,
+        &[
+            "effects.motor_thermal_nodes = true",
+            "effects.thermal_warm_start = true",
+            "motor.rated_current_a = 0.5",
+            "motor.stall_current_a = 0.7",
+        ],
+    );
+    let mut sim = Sim::new(entry, &cfg).unwrap();
+    let load = analyse_cycle(&mut sim).unwrap();
+    assert!(load.warm_start.is_some_and(|s| s.converged()), "{:?}", load.warm_start);
+    let (m, p) = (&load.motors[0], sim.control.drive_params_of(0));
+    let (s, h) = (p.thermal_nodes.as_ref().unwrap().winding_share, p.iron_heating(m.iron_loss));
+    let gap = s * (1.0 - s) * h;
+    let now = sim.control.drives[0].housing_rise;
+    println!("housing {now} K, settled {} K, winding {} K, s(1-s)h {gap} K", m.housing_rise, m.winding_rise);
+    assert!((now - m.housing_rise).abs() < 0.1 * gap, "{now} K against {} K (gap {gap} K)", m.housing_rise);
+}

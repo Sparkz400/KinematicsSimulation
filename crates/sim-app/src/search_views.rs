@@ -151,10 +151,7 @@ pub fn run_search(entry: &MachineEntry, config: &Config, inputs: &Inputs) -> Res
     if at.is_empty() {
         return Err(("ui-search-bad-supply", format!("{} {}", s.vendor, inputs.supply).trim().to_string()));
     }
-    // No price list here: `price` would rank every candidate as unpriced, in the weight order without a word.
-    let by = search::parse_ranking(&s.rank_by)
-        .filter(|by| by.iter().all(|(c, _)| *c != search::Criterion::Price))
-        .ok_or_else(|| ("ui-search-bad-rank", s.rank_by.clone()))?;
+    let by = ranking(s)?;
     let motor = Some(s.motor.trim()).filter(|m| !m.is_empty());
     if motor.is_some() && inputs.axes {
         return Err(("ui-search-motor-axes", String::new()));
@@ -292,6 +289,14 @@ pub fn ratio_sweep(entry: &MachineEntry, config: &Config, s: &SearchInputs) -> R
     search::transmission_sweep(entry, config, key, (from, to, s.sweep_count), snap).map_err(refused)
 }
 
+/// The ranking of the search tab. No price list here: `price` would rank every candidate as unpriced, in the weight
+/// order without a word.
+fn ranking(s: &SearchInputs) -> Result<Vec<(search::Criterion, f64)>, Message> {
+    search::parse_ranking(&s.rank_by)
+        .filter(|by| by.iter().all(|(c, _)| *c != search::Criterion::Price))
+        .ok_or_else(|| ("ui-search-bad-rank", s.rank_by.clone()))
+}
+
 /// The kinematics comparison of the search tab, as `sim-cli compare-kinematics` runs it: the task file mapped onto each
 /// machine of `SearchInputs::machines` (the one shown with `config`, the others with their default config), the search
 /// at the supplies of `supplies` with the series, gearbox series, drives and ranking of the search tab.
@@ -317,10 +322,7 @@ pub fn compare(entry: &'static MachineEntry, config: &Config, inputs: &Inputs) -
     if at.is_empty() {
         return Err(("ui-search-bad-supply", inputs.supply.clone()));
     }
-    // No price list here: `price` would rank every candidate as unpriced, in the weight order without a word.
-    let by = search::parse_ranking(&s.rank_by)
-        .filter(|by| by.iter().all(|(c, _)| *c != search::Criterion::Price))
-        .ok_or_else(|| ("ui-search-bad-rank", s.rank_by.clone()))?;
+    let by = ranking(s)?;
     let series = inputs.series.trim();
     let gearboxes = Some(inputs.gearboxes.trim()).filter(|g| !g.is_empty());
     let options = Options { gearboxes, drives: s.drives, ..Options::default() };
@@ -336,7 +338,7 @@ pub fn compare(entry: &'static MachineEntry, config: &Config, inputs: &Inputs) -
 }
 
 /// The kinematics comparison side by side: a column per machine, a row per figure of its best candidate.
-pub fn kinematics_table(tr: &Translations, rows: &[KinematicsRow]) -> Table {
+pub fn kinematics_table(tr: &Translations, rows: &[KinematicsRow], linear: &[bool]) -> Table {
     let keys = [
         "ui-kinematics-machine",
         "ui-analysis-result",
@@ -356,14 +358,9 @@ pub fn kinematics_table(tr: &Translations, rows: &[KinematicsRow]) -> Table {
         "ui-kinematics-passing",
     ];
     let mut columns: Vec<Vec<String>> = vec![keys.iter().map(|k| tr.tr(k).to_string()).collect()];
-    for row in rows {
+    for (row, &linear) in rows.iter().zip(linear) {
         let machine =
             MACHINES.iter().find(|m| m.id == row.machine).map_or(row.machine.clone(), |m| tr.tr(m.key).into());
-        // The unit of "motor-speed" is the machine's motor kind (the default config builds, the kind does not vary).
-        let linear = MACHINES
-            .iter()
-            .find(|m| m.id == row.machine)
-            .is_some_and(|m| (m.build)(&m.config()).is_ok_and(|b| b.motor_linear(0)));
         let target = row.target_s.map_or(String::new(), short);
         let mut column = vec![machine];
         match (&row.refused, &row.best) {
@@ -559,7 +556,8 @@ enum Done {
 pub struct Views {
     pub curves: Vec<Option<Curves>>,
     pub sweep: Option<(Config, TransmissionSweep)>,
-    pub kinematics: Option<(Config, Vec<KinematicsRow>)>,
+    /// With, per row, whether its machine's motors are linear (the unit of "motor-speed"), found once.
+    pub kinematics: Option<(Config, Vec<KinematicsRow>, Vec<bool>)>,
     pub map: Option<(Config, MoveMap)>,
     jobs: Vec<(ViewJob, Config, Job<Done>)>,
 }
@@ -603,7 +601,17 @@ impl Views {
         for (config, answer) in done {
             match answer {
                 Ok(Done::Sweep(s)) => self.sweep = Some((config, s)),
-                Ok(Done::Kinematics(rows)) => self.kinematics = Some((config, rows)),
+                Ok(Done::Kinematics(rows)) => {
+                    // The machine's motor kind (the default config builds, the kind does not vary).
+                    let linear = rows.iter().map(|row| {
+                        MACHINES
+                            .iter()
+                            .find(|m| m.id == row.machine)
+                            .is_some_and(|m| (m.build)(&m.config()).is_ok_and(|b| b.motor_linear(0)))
+                    });
+                    let linear = linear.collect();
+                    self.kinematics = Some((config, rows, linear));
+                }
                 Ok(Done::Map(map)) => self.map = Some((config, map)),
                 Err(message) => said.push(message),
             }

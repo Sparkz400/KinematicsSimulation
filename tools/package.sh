@@ -65,13 +65,15 @@ Comment=Physics simulator of belt-driven gantries
 Exec=/opt/kinematics-simulation/bin/sim-app
 Categories=Science;Engineering;
 EOF
+  # The binaries link the glibc of this build host: on an older distro an unversioned libc6 installs, then fails to start.
+  glibc=$(dpkg-query -W -f='${Version}' libc6); glibc=${glibc%%-*}
   # Debian sorts "~" before the release: 1.0.0-rc.1 becomes 1.0.0~rc.1.
   cat > "$deb/DEBIAN/control" <<EOF
 Package: kinematics-simulation
 Version: $(echo "$version" | tr '-' '~')
 Architecture: amd64
 Maintainer: Kinematics Simulation
-Depends: libc6, libasound2t64 | libasound2, libudev1, libx11-6, libxkbcommon-x11-0, libvulkan1
+Depends: libc6 (>= $glibc), libasound2t64 | libasound2, libudev1, libx11-6, libxkbcommon-x11-0, libvulkan1
 Description: Physics simulator of belt-driven gantries
  Desktop app, command-line tool, OPC UA server and FMI 2.0 library.
 EOF

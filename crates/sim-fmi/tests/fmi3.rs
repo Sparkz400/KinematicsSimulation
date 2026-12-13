@@ -10,6 +10,25 @@ use std::ffi::{CStr, CString, c_char};
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 
+/// A Boolean set through a buffer that holds the byte 2 (an importer may use any non-zero value for true) reads back true;
+/// 0 reads back false.
+#[test]
+fn a_boolean_byte_other_than_0_and_1_is_true() {
+    let entry = MACHINES[0];
+    let (model, resources) = unpack(entry, "bool-byte");
+    let c = started(&model, &resources);
+    let enable = vr(&model, &Kind::Enable);
+    let mut on = true;
+    unsafe {
+        for (byte, expected) in [(0u8, false), (2u8, true)] {
+            assert_eq!(fmi3SetBoolean(c, &enable, 1, (&byte as *const u8).cast(), 1), fmi3OK);
+            assert_eq!(fmi3GetBoolean(c, &enable, 1, &mut on, 1), fmi3OK);
+            assert_eq!(on, expected, "byte {byte}");
+        }
+        fmi3FreeInstance(c);
+    }
+}
+
 /// The FMU's model files unpacked into a folder of their own; FMI 3.0 passes the resources as a plain path.
 fn unpack(entry: &'static MachineEntry, name: &str) -> (Model, CString) {
     let text = entry.config().to_text().unwrap();

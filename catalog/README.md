@@ -80,7 +80,7 @@ The directory must have `catalog.toml` with the `schema_version` the simulator r
 
 ## Versioning
 
-`schema_version` in `catalog.toml` and in every metadata file is the schema's major version, and `schema/v<n>/` holds its files. Adding a table, a row, a source, or an optional column to a class is not a new version. Renaming or removing a column, changing a unit, or changing what a column means is: it gets `schema/v2/`, a migration script in `tools/` (as `tools/migrate_v1.py` did from the old layout) and a simulator that reads it. The simulator refuses a catalogue of another version.
+`schema_version` in `catalog.toml` and in every metadata file is the schema's major version, and `schema/v<n>/` holds its files. Adding a table, a row, a source, or an optional column to a class is not a new version. Renaming or removing a column, changing a unit, or changing what a column means is: it gets `schema/v2/`, a migration script in `tools/` (as `tools/migrate_v1.py` did from the old layout; it is in git history, last at commit 0e39a73e) and a simulator that reads it. The simulator refuses a catalogue of another version.
 
 Data changes go by git history: a table's diff shows what changed, and its sources say from which edition.
 

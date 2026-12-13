@@ -250,7 +250,7 @@ TABLES = {
     ]),
 }
 
-# The Festo EXCT file had no extraction script; `migrate_v1.py` flattens its TOML into rows with these keys.
+# The Festo EXCT file had no extraction script; `migrate_v1.py` (since deleted, see git history at 0e39a73e) flattened its TOML into rows with these keys.
 FESTO = {
     "belt_axes": [
         ("series", "series", "same"),

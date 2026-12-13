@@ -1838,7 +1838,8 @@ fn the_app_searches_motors_and_names_one_in_the_config(entry: &'static MachineEn
             "Installed mass [kg]",
             "Result",
             "Tightest check",
-            "Value / limit"
+            "Value / limit",
+            "Estimated"
         ]
     );
     assert!(found.len() >= 3 && table.len() == 1 + found.len(), "{}: {table:?}", entry.id);
@@ -1930,6 +1931,10 @@ fn the_app_searches_motors_with_a_gearbox_series_and_names_both() {
     assert!(found.len() >= 3 && table.len() == 1 + found.len(), "{table:?}");
     for (row, c) in table[1..].iter().zip(&found) {
         assert!(row[1] == c.gearbox && row[1].starts_with("NRK070-04-"), "{row:?}");
+        // The NRK table prints no input speed or radial force, and no gearbox sets the bearing rating or the reference
+        // speed: each row is judged on the config's ratings, and says so (`catalog::estimated_gearbox_data`).
+        assert!(c.figures.as_ref().is_some_and(|f| f.estimated.contains(&"gearbox-ratings-kept")), "{c:?}");
+        assert!(row[8].contains("Getriebegrenzwerte der Konfiguration"), "{row:?}");
     }
     model.use_candidate(0);
     settle(&mut model);
@@ -4306,7 +4311,7 @@ fn a_peak_one_sample_wide_survives_the_thinning_of_a_plotted_line() {
 /// samples). Peak 50 · 0.008 = 0.4; RMS 50 · 0.001 · sqrt((0 + 1 + 4 + ... + 64) / 9) = 0.05 · sqrt(204 / 9) = 0.23805.
 #[test]
 fn two_runs_overlay_with_aligned_time_and_a_correct_difference() {
-    use sim_app::runs::{Channel, Quantity, Run, RunKind, RunStore, align, shared_channels};
+    use sim_app::runs::{Channel, Quantity, Run, RunKind, RunStore, align};
     use sim_core::{MotorInfo, SignalInfo};
     let run = |machine: &'static str, motors: &[MotorInfo], start: f64, step: f64, n: usize, slope: f64| {
         let mut signals = vec![SignalInfo::new("time", "group-sim", "quantity-time", "s")];
@@ -4329,9 +4334,7 @@ fn two_runs_overlay_with_aligned_time_and_a_correct_difference() {
     let (a, b) = (run("a", &two, 10.0, 1e-3, 11, 100.0), run("b", &three, 3.0, 2e-3, 5, 50.0));
     assert!(a.time()[0] == 0.0 && (a.time()[10] - 0.01).abs() < 1e-12, "the time is not from the run's start");
     // Aligned by quantity and motor place: the third motor of B has no partner.
-    let shared = shared_channels(&a, &b);
-    assert_eq!(shared.len(), 2 * 3);
-    assert!(!shared.iter().any(|c| c.motor == 2));
+    assert!(align(&a, &b, Channel { quantity: Quantity::Torque, motor: 2 }).is_none());
     let torque = Channel { quantity: Quantity::Torque, motor: 0 };
     let aligned = align(&a, &b, torque).unwrap();
     assert_eq!(aligned.time.len(), 9);
@@ -4339,7 +4342,8 @@ fn two_runs_overlay_with_aligned_time_and_a_correct_difference() {
     for (t, d) in aligned.time.iter().zip(&aligned.difference) {
         assert!((d - 50.0 * t).abs() < 1e-12, "{d} at {t}");
     }
-    let (peak, rms) = aligned.difference_peak_rms();
+    let peak = aligned.difference.iter().fold(0.0f64, |peak, d| peak.max(d.abs()));
+    let rms = (aligned.difference.iter().map(|d| d * d).sum::<f64>() / aligned.difference.len() as f64).sqrt();
     assert!((peak - 0.4).abs() < 1e-12 && (rms - 0.05 * (204.0f64 / 9.0).sqrt()).abs() < 1e-12, "{peak} {rms}");
     // The store compares each run with the reference, the first by default; the reference with nothing.
     let mut store = RunStore::default();
@@ -4391,9 +4395,16 @@ fn two_runs_overlay_with_aligned_time_and_a_correct_difference() {
     let plots = model.run_plots();
     let torque = plots.iter().find(|p| p.quantity == Quantity::Torque).unwrap();
     assert_eq!((torque.lines.len(), torque.differences.len()), (4, 2));
+    // Worked out once while the runs, units and language stay; hiding a run makes them anew, without its lines.
+    assert!(std::sync::Arc::ptr_eq(&plots, &model.run_plots()), "worked out again for nothing");
+    model.runs.set_shown(1, false);
+    let hidden = model.run_plots();
+    assert!(!std::sync::Arc::ptr_eq(&plots, &hidden));
+    assert_eq!(hidden.iter().find(|p| p.quantity == Quantity::Torque).unwrap().lines.len(), 2);
+    model.runs.set_shown(1, true);
     let (first, second) = (model.runs.get(0).unwrap(), model.runs.get(1).unwrap());
     let by_hand = align(second, first, Channel { quantity: Quantity::Torque, motor: 0 }).unwrap();
-    assert!(by_hand.difference_peak_rms().0 > 1e-3, "switching guide friction off changed no torque");
+    assert!(by_hand.difference.iter().any(|d| d.abs() > 1e-3), "switching guide friction off changed no torque");
 }
 
 /// The views built from the machine (workspace map, friction, thermal parts, belt) build it once per config, and the
@@ -4449,10 +4460,13 @@ fn a_trace_file_with_a_byte_order_mark_is_read() {
     let mut model = Model::new(entry, "en");
     model.inputs.trace_file = file;
     model.run_analysis(Analysis::Trace);
+    // Typed while the fit runs: the runs are still named after the file fitted.
+    model.inputs.trace_file = "typed-while-fitting.csv".into();
     wait_for_analysis(&mut model);
     assert!(model.trace_fit.is_some());
     // The measured trace and its replay are kept as runs, with the motors' torque in them.
     assert_eq!(model.runs.len(), 2);
+    assert!(model.runs.iter().all(|run| run.label.contains("bom-trace.csv")), "{:?}", model.runs.get(0));
     let torque = sim_app::runs::Channel { quantity: sim_app::runs::Quantity::Torque, motor: 1 };
     assert!(model.runs.iter().all(|run| run.channel(torque).is_some_and(|t| t.len() == measured.time.len())));
 }
@@ -5018,7 +5032,11 @@ fn the_band_over_a_trace_is_the_lowest_and_highest_of_the_bounds_runs() {
     assert_eq!(plots.len(), runs.traces.len());
     let (_, _, stretches) = plots.iter().find(|(title, ..)| title.contains("Torque")).unwrap();
     assert!(stretches.len() <= sim_app::model::BAND_BUCKETS && stretches.iter().all(|s| s[2] <= s[3]));
-    assert!(model.band_points()[0].len() > 100);
+    // Thinned before scaling: every n-th point of the whole cloud, n = ceil(len / 100).
+    let (all, thin) = (model.band_points(usize::MAX), model.band_points(100));
+    assert!(all[0].len() > 100 && thin[0].len() <= 100);
+    let every = all[0].len().div_ceil(100);
+    assert!(thin[0].iter().enumerate().all(|(i, p)| *p == all[0][i * every]));
 }
 
 /// A kept run without setpoint signals has only the drives' following error as its tool error: the comparison table
@@ -5172,4 +5190,137 @@ fn the_search_tab_refuses_a_ranking_by_price_it_has_no_list_for() {
     }
     inputs.search.rank_by = "cost".into();
     assert!(run_search(entry, &model.config, &inputs).is_ok());
+}
+
+/// Save does not write over a file it could not read: a UTF-16 config of another machine (read as no file by a UTF-8
+/// read) and a `.json` machine file with a syntax error (read as an empty one) both stay as they were, with a message.
+#[test]
+fn saving_does_not_overwrite_a_file_it_could_not_read() {
+    let (first, second) = (MACHINES[0], MACHINES[1]);
+    let mut model = Model::new(first, "en");
+    let utf16 = temp_file(first, "utf16-of-other-machine.toml");
+    let bytes: Vec<u8> =
+        [0xff, 0xfe].into_iter().chain(second.default_config.encode_utf16().flat_map(u16::to_le_bytes)).collect();
+    std::fs::write(&utf16, &bytes).unwrap();
+    model.save_config(&utf16);
+    assert_eq!(model.messages.last().map(|m| m.0), Some("ui-config-other-machine"), "{:?}", model.messages);
+    assert_eq!(std::fs::read(&utf16).unwrap(), bytes, "the UTF-16 file was overwritten");
+    let json = temp_file(first, "broken-machine.json");
+    std::fs::write(&json, "{\"machine\": ").unwrap();
+    model.save_config(&json);
+    assert_eq!(model.messages.last().map(|m| m.0), Some("ui-file-unreadable"), "{:?}", model.messages);
+    assert_eq!(std::fs::read_to_string(&json).unwrap(), "{\"machine\": ");
+}
+
+/// A way found for the cycle as it was is not shown after an edit: the search that has not answered is cancelled with
+/// the edit (it kept running and its answer replaced the cycle's way after the edit).
+#[test]
+fn an_edit_cancels_the_route_search_in_progress() {
+    let mut model = Model::new(MACHINES[0], "en");
+    model.find_route();
+    assert!(model.route_running());
+    model.set_param("effects.guide_friction", toml::Value::Boolean(false));
+    assert!(!model.route_running());
+}
+
+/// A message said before the model restarts (a file that could not be opened, then another opened) is still there.
+#[test]
+fn a_restart_keeps_the_messages_said_before() {
+    let entry = MACHINES[0];
+    let mut model = Model::new(entry, "en");
+    model.open_config(&temp_file(entry, "no-such-config.toml"));
+    let said = model.messages.clone();
+    assert_eq!(said.len(), 1, "{said:?}");
+    let file = temp_file(entry, "restart-keeps-messages.toml");
+    std::fs::write(&file, entry.default_config).unwrap();
+    model.open_config(&file);
+    assert!(model.messages.contains(&said[0]), "{:?}", model.messages);
+}
+
+/// The run recorded of the cycle carries the path error the analysis found (`off_path`), as the cycle analysis's run does.
+#[test]
+fn a_recorded_cycle_run_has_its_off_path_series() {
+    let mut model = Model::new(MACHINES[0], "en");
+    model.record_run("", "");
+    let start = Instant::now();
+    while model.recording_runs() && start.elapsed() < PATIENCE {
+        model.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let run = model.runs.get(0).unwrap_or_else(|| panic!("{:?}", model.messages));
+    assert!(!run.off_path.is_empty());
+}
+
+/// The sizing report names the file that was opened, not what was typed into the field since.
+#[test]
+fn the_sizing_report_names_the_opened_file() {
+    let entry = MACHINES[0];
+    let mut model = Model::new(entry, "en");
+    let file = temp_file(entry, "report-opened-file.toml");
+    std::fs::write(&file, entry.default_config).unwrap();
+    model.open_config(&file);
+    model.inputs.config_file = "typed-but-not-opened.toml".into();
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("app-report-source.html");
+    model.export_report(path.to_str().unwrap());
+    let start = Instant::now();
+    while model.report_running() && start.elapsed() < PATIENCE {
+        model.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let html = std::fs::read_to_string(&path).unwrap();
+    assert!(html.contains("report-opened-file.toml") && !html.contains("typed-but-not-opened"));
+}
+
+/// What runs on through a restart: a sizing report under way is still written, and a refusal at start-up
+/// (`sim-app --machine-file missing.toml --set ...`, which restarts with the values set) is still said.
+#[test]
+fn a_restart_keeps_the_report_under_way_and_the_refusal_at_start_up() {
+    let entry = MACHINES[0];
+    let mut model = Model::new(entry, "en");
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("app-report-through-restart.html");
+    let _ = std::fs::remove_file(&path);
+    model.export_report(path.to_str().unwrap());
+    let file = temp_file(entry, "report-through-restart.toml");
+    std::fs::write(&file, entry.default_config).unwrap();
+    model.open_config(&file);
+    assert!(model.report_running());
+    let start = Instant::now();
+    while model.report_running() && start.elapsed() < PATIENCE {
+        model.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(path.exists(), "the report was dropped with the restart: {:?}", model.messages);
+
+    let mut model = Model::new(entry, "en");
+    model.open_config(&temp_file(entry, "no-such-machine-file.toml"));
+    let refusal = model.messages.last().cloned().unwrap();
+    model.set_at_start(&["effects.guide_friction=false".to_string()]).unwrap();
+    assert!(model.messages.contains(&refusal), "{:?}", model.messages);
+}
+
+/// Every change of the run store changes its version, which keys the cache of the run plots (`Model::run_plots`).
+#[test]
+fn every_change_of_the_run_store_changes_its_version() {
+    use sim_app::runs::{Run, RunKind, RunStore};
+    let run = |label: &str| Run::from_rows(label.into(), RunKind::Cycle, "m", Vec::new(), &[], std::iter::empty());
+    let mut store = RunStore::default();
+    let mut seen = vec![store.version()];
+    let mut changed = |store: &RunStore, what: &str| {
+        assert!(!seen.contains(&store.version()), "{what} kept the version");
+        seen.push(store.version());
+    };
+    store.add(run("a"));
+    changed(&store, "add");
+    store.add(run("b"));
+    changed(&store, "add");
+    store.add(run("a"));
+    changed(&store, "add in place");
+    store.set_shown(0, false);
+    changed(&store, "set_shown");
+    store.set_reference(1);
+    changed(&store, "set_reference");
+    store.remove(0);
+    changed(&store, "remove");
+    store.clear();
+    changed(&store, "clear");
 }
