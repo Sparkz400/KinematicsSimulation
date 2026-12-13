@@ -16,7 +16,9 @@ substeps = 4
 # size-frame-ratio, e.g. "NRK070-04-5". A drive (S210 converter or S120 Motor Module) by its article number
 # sets ratings.drive_rated_current_a and drive_max_current_a; a belt as profile-width, e.g. "AT5-25" (Megadyne
 # MEGALINEAR, steel cords); an axis by name, e.g. "EXCT-30" or "ELZI-40" (Festo, Bahr), sets pulley, belt,
-# moved masses and the pulley rating, and keeps the strokes. The catalogue values of a named part replace the
+# moved masses (a single axis: its moving mass, where the row prints one), the guide's sliding and breakaway friction (a
+# single axis: its no-load torque over the pulley radius; viscous friction and preload stay) and the pulley rating, and
+# keeps the strokes. The catalogue values of a named part replace the
 # numbers this file has for it when the config is loaded. "" names none.
 [parts]
 motor = ""

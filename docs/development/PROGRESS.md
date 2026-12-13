@@ -5436,3 +5436,22 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
   `file:t-gantry.toml` 59 s for the sizing check); a single axis named by `parts.axis` keeps the config's carriage mass
   and guide friction, which made the EGC case's pulley torque 2.4 times Festo's; `cargo clippy -p sim-wasm --target
   wasm32-unknown-unknown` fails in `sim-core/src/files.rs` (`drop` of a `File`, no `Drop` on wasm).
+
+### A single belt axis by name brings its moved mass and friction (fix/catalogue-axis, 13 December 2026)
+
+- `catalog::apply_axis`: a single axis (Festo EGC and ELGA, Rexroth CKR, Bahr's) now sets `mass.carriage_kg` to its
+  row's moving mass and the guide's sliding level (`mechanics::GUIDE_FRICTION`, the first table the config has) to its
+  no-load torque over the pulley radius, the breakaway level moved by as much; viscous part, preload and
+  load-dependent friction stay the config's. Bahr's single axes print no moved mass and keep the config's carriage; the
+  gantries keep the config's friction (their no-load torque is printed for both motors). The search's `estimated`
+  column names both (`axis-mass`, `axis-friction`). Every front end goes through `apply_axis` (`resolve`,
+  `with_named`, the search's `job_config`), so all see the same values.
+- Tests: `a_single_belt_axis_by_name_brings_its_moved_mass_and_no_load_friction` (EGC-TB-KF-70 0.37 kg and 14.50 N,
+  ELGA-TB-KF-80 1.90 kg and 50.27 N, CKR-070 0.12 kg and 20.07 N, ELZ-60 4 kg and 29.00 N; through `resolve` and a
+  search candidate; failed before the fix, 4 kg against 0.37); `the_axis_search_rules_out_by_catalogue_numbers_and_adds_the_axis_weight`
+  now checks the two flags (fails with them taken out).
+- Festo comparison redone (`docs/development/vendor-tool-crosscheck.md`): pulley torque as shipped +33 % (ELGA) and
+  +108 % (EGC, a backlash impact; +58 % without backlash) above Festo's; with the friction at the catalogue's no-load
+  level alone and the belt rigid +19 % and +27 %, the position loop's overshoot of the acceleration. Gains not changed.
+- Goldens to write anew: `crates/sim-machines/tests/catalog_golden.txt` (every "axis ... single" line gains the carriage
+  and the friction levels).
