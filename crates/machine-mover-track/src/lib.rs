@@ -66,6 +66,11 @@ pub static ENTRY: MachineEntry = MachineEntry {
 pub const FLYING_CONFIG: &str = include_str!("../flying.toml");
 
 const G: f64 = 9.80665;
+/// The ratings of the movers' own checks.
+const GUIDE: &str = "ratings.mover_guide_max_load_n";
+const LIFTOFF: &str = "ratings.mover_max_liftoff_ratio";
+const GAP: &str = "ratings.min_gap_m";
+const STATION: &str = "ratings.station_tolerance_m";
 /// Steps of the curve's table of points (drawing only).
 const CURVE_POINTS: usize = 2000;
 /// Strips a curve segment is drawn with.
@@ -534,20 +539,31 @@ impl Movers {
     }
 
     fn all_checks(&self) -> Vec<RatingCheck> {
-        let check =
-            |check, signal: String, motor, limit| RatingCheck { check, signal, motor, limit, life: false, pair: None };
+        let check = |check, signal: String, motor, limit, key: &str| RatingCheck {
+            check,
+            signal,
+            motor,
+            limit,
+            life: false,
+            pair: None,
+            limit_keys: RatingCheck::keys(&[key]),
+        };
         let mut out = Vec::new();
         let index = self.cycle.as_ref().is_some_and(|c| c.kind == Kind::Index);
         for k in 0..self.n() {
             let id = k + 1;
-            out.push(check("mover-guide-load", format!("mover.{id}.guide_load"), Some(k), self.limits.guide));
-            out.push(check("curve-holding", format!("mover.{id}.liftoff_ratio"), Some(k), self.limits.liftoff));
+            let guide = self.limits.guide;
+            out.push(check("mover-guide-load", format!("mover.{id}.guide_load"), Some(k), guide, GUIDE));
+            let liftoff = self.limits.liftoff;
+            out.push(check("curve-holding", format!("mover.{id}.liftoff_ratio"), Some(k), liftoff, LIFTOFF));
             if index {
-                out.push(check("station-settling", format!("mover.{id}.station_error"), Some(k), self.limits.station));
+                let station = self.limits.station;
+                out.push(check("station-settling", format!("mover.{id}.station_error"), Some(k), station, STATION));
             }
         }
+        // The gap's ratio is the least gap over the rating: a share of 1 of it.
         let gap = if self.limits.gap.is_finite() { 1.0 } else { f64::INFINITY };
-        out.push(check("mover-gap", "track.gap_ratio".into(), None, gap));
+        out.push(check("mover-gap", "track.gap_ratio".into(), None, gap, GAP));
         out
     }
 }
@@ -791,10 +807,10 @@ impl MoverTrack {
             cycle: if cfg.bool("cam.run")? { Some(cycle) } else { None },
             master: AtomicU64::new(0f64.to_bits()),
             limits: Limits {
-                guide: rating("ratings.mover_guide_max_load_n"),
-                liftoff: rating("ratings.mover_max_liftoff_ratio"),
-                gap: rating("ratings.min_gap_m"),
-                station: rating("ratings.station_tolerance_m"),
+                guide: rating(GUIDE),
+                liftoff: rating(LIFTOFF),
+                gap: rating(GAP),
+                station: rating(STATION),
             },
             track,
         };
@@ -914,17 +930,18 @@ impl MoverTrack {
     /// The segments judged by the highest of them (`track.max_segment_current`, `track.max_settled_rise`): one verdict
     /// each, as a check without a motor is one row of the verdicts.
     fn own_checks(&self) -> Vec<RatingCheck> {
-        let check = |check, signal: &str, limit| RatingCheck {
+        let check = |check, signal: &str, limit, key: &str| RatingCheck {
             check,
             signal: signal.into(),
             motor: None,
             limit,
             life: false,
             pair: None,
+            limit_keys: RatingCheck::keys(&[key]),
         };
         [
-            check("segment-current", "track.max_segment_current", self.current_limit),
-            check("segment-temperature", "track.max_settled_rise", self.rise_limit),
+            check("segment-current", "track.max_segment_current", self.current_limit, "ratings.segment_max_current_a"),
+            check("segment-temperature", "track.max_settled_rise", self.rise_limit, "ratings.segment_max_rise_k"),
         ]
         .into_iter()
         .filter(|c| c.limit.is_finite())

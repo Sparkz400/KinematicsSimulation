@@ -306,6 +306,8 @@ pub struct Cylinder {
     start_extended: bool,
     rated_cushion_energy: f64,
     load_factor_limit: f64,
+    /// Its config table (for the keys behind its checks' limits).
+    path: String,
     compressor_j_per_kg: f64,
     track: Track,
 }
@@ -431,6 +433,7 @@ impl Cylinder {
             start_extended,
             rated_cushion_energy: pos("rated_cushion_energy_j")?,
             load_factor_limit: pos("load_factor_limit")?,
+            path: path.to_string(),
             compressor_j_per_kg: nonneg("compressor_energy_kwh_m3")? * 3.6e6 / RHO0,
             track: Track::default(),
         };
@@ -829,16 +832,17 @@ impl Machine for Pneumatic {
     fn rating_checks(&self) -> Vec<RatingCheck> {
         let mut checks = self.inner.rating_checks();
         for c in &self.cylinders {
-            let check = |check, signal: &str, limit| RatingCheck {
+            let check = |check, signal: &str, limit, key: &str| RatingCheck {
                 check,
                 signal: format!("cylinder.{}.{signal}", c.id),
                 motor: None,
                 limit,
                 life: false,
                 pair: None,
+                limit_keys: vec![format!("{}.{key}", c.path)],
             };
-            checks.push(check("cushion-energy", "impact_energy", c.rated_cushion_energy));
-            checks.push(check("load-factor", "load_factor", c.load_factor_limit));
+            checks.push(check("cushion-energy", "impact_energy", c.rated_cushion_energy, "rated_cushion_energy_j"));
+            checks.push(check("load-factor", "load_factor", c.load_factor_limit, "load_factor_limit"));
         }
         checks
     }

@@ -1789,6 +1789,7 @@ impl Machine for CableRobot {
                         limit: self.t_max,
                         life: false,
                         pair: None,
+                        limit_keys: RatingCheck::keys(&["cable.breaking_load_n", "cable.safety_factor"]),
                     },
                     RatingCheck {
                         check: "cable-min-tension",
@@ -1797,6 +1798,7 @@ impl Machine for CableRobot {
                         limit: 0.0,
                         life: false,
                         pair: None,
+                        limit_keys: Vec::new(),
                     },
                 ]
             })

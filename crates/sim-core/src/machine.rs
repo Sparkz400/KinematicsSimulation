@@ -118,6 +118,18 @@ pub struct RatingCheck {
     /// rate, `signal` the first's. The life is then the halves' lives L_i (1 / each mean) combined as
     /// (L_1^(-10/9) + L_2^(-10/9))^(-9/10) (ISO 3408-5:2006, 7.2.3, Eq. (39.1)). `None` for every other check.
     pub pair: Option<String>,
+    /// The config values `limit` is worked out from, as dotted paths (`ratings.web_max_tension_n`, `screw.length_m`): the
+    /// verdict's source is the weakest of theirs (`marks::Origins::verdict`). Empty: the limit is fixed by what the check
+    /// is (a share of 1, no slack at all). A life lists the load ratings it rests on, not the required life, which is a
+    /// requirement and no datum.
+    pub limit_keys: Vec<String>,
+}
+
+impl RatingCheck {
+    /// `limit_keys` from string slices.
+    pub fn keys(paths: &[&str]) -> Vec<String> {
+        paths.iter().map(|p| p.to_string()).collect()
+    }
 }
 
 /// A motor's elastic drive train as the time-optimal plan allows for it (`Machine::trains`), reduced to two masses on a

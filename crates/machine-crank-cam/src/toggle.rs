@@ -466,22 +466,24 @@ impl Mechanism for TogglePress {
     }
     fn rating_checks(&self) -> Vec<RatingCheck> {
         let [link, rod, frame] = self.limits;
+        // The press's capacity over the crank angle rests on its rated force: a share of 1 of it.
         [
-            ("press-capacity", "press.capacity_use", 1.0),
-            ("upper-link-force", "toggle.upper_link_force", link),
-            ("lower-link-force", "toggle.lower_link_force", link),
-            ("rod-force", "rod.force", rod),
-            ("frame-deflection", "frame.deflection", frame),
+            ("press-capacity", "press.capacity_use", 1.0, Some("ratings.rated_press_force_n")),
+            ("upper-link-force", "toggle.upper_link_force", link, Some("ratings.link_max_force_n")),
+            ("lower-link-force", "toggle.lower_link_force", link, Some("ratings.link_max_force_n")),
+            ("rod-force", "rod.force", rod, Some("ratings.rod_max_force_n")),
+            ("frame-deflection", "frame.deflection", frame, Some("ratings.frame_max_deflection_m")),
         ]
         .into_iter()
-        .filter(|(_, _, limit)| limit.is_finite())
-        .map(|(check, signal, limit)| RatingCheck {
+        .filter(|(_, _, limit, _)| limit.is_finite())
+        .map(|(check, signal, limit, key)| RatingCheck {
             check,
             signal: signal.into(),
             motor: None,
             limit,
             life: false,
             pair: None,
+            limit_keys: key.into_iter().map(String::from).collect(),
         })
         .collect()
     }

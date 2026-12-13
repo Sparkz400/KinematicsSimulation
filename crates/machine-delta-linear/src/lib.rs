@@ -1432,11 +1432,29 @@ impl Machine for LinearDelta {
         for (k, motor) in self.motors.iter().enumerate() {
             if let Some(limit) = self.guide_max_load {
                 let signal = format!("carriage.{}.guide_load", motor.id);
-                out.push(RatingCheck { check: "guide-load", signal, motor: Some(k), limit, life: false, pair: None });
+                let limit_keys = RatingCheck::keys(&["ratings.guide_max_load_n"]);
+                out.push(RatingCheck {
+                    check: "guide-load",
+                    signal,
+                    motor: Some(k),
+                    limit,
+                    life: false,
+                    pair: None,
+                    limit_keys,
+                });
             }
             if let (Some(_), Some(limit)) = (self.guide_rating, self.required_life) {
                 let signal = format!("carriage.{}.guide_damage_rate", motor.id);
-                out.push(RatingCheck { check: "guide-life", signal, motor: Some(k), limit, life: true, pair: None });
+                let limit_keys = RatingCheck::keys(&["ratings.guide_dynamic_load_rating_n"]);
+                out.push(RatingCheck {
+                    check: "guide-life",
+                    signal,
+                    motor: Some(k),
+                    limit,
+                    life: true,
+                    pair: None,
+                    limit_keys,
+                });
             }
         }
         out
