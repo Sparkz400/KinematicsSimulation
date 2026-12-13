@@ -263,7 +263,7 @@ fn targets_outside_the_working_range_are_refused() {
 
 /// The default cycle, the Adept cycle laid flat with the stroke and the turn, passes every verdict, the ball screw's
 /// among them (`sim-cli verdicts parallel-scara`: settling 0.30 mm of 0.5, the arms' gearboxes at most 137 N m of
-/// 278, the screw at 1536 r/min of the 5160 allowed, the tool turn's motor at 0.39 of its peak torque).
+/// their T2B 347, the screw at 1536 r/min of the 5160 allowed, the tool turn's motor at 0.39 of its peak torque).
 #[test]
 fn the_default_cycle_passes_its_verdicts() {
     let cfg = ENTRY.config();

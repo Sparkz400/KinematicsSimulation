@@ -459,11 +459,12 @@ braking_module = false
 # [estimate] the positioning accuracy of a delta of this class, +-0.5 mm (Festo EXPT, catalogue 2024/12); the
 # 0.1 mm the makers state is the repeatability, which a constant sag does not spoil.
 settling_tolerance_m = 0.0005
-# [catalogue] SP100-05-20 (catalog/siemens/gearbox_sp.csv): 347 N m rated (Table 6-61), 278 N m maximum (chapter
-# 6.5.2). As printed the rated torque is above the maximum: the maximum is the geared motor's, 15 N m at ratio 20 and
-# 94 %; WITTENSTEIN's own sheet has T2N 259 N m and T2B 347 N m.
-gearbox_rated_torque_nm = 347.0
-gearbox_max_torque_nm = 278.0
+# [catalogue] WITTENSTEIN SP+ 100 MF, two stages, ratio 20 (catalog/wittenstein/gearbox_sp.csv): T2N 259 N m, the rated
+# torque, and T2B 347 N m, the maximum acceleration torque. Siemens' sheet of the same gearbox (SP100-05-20 in
+# catalog/siemens/gearbox_sp.csv) prints 347 N m as the rated torque and, as the maximum, 278 N m: the geared motor's
+# (15 N m at ratio 20 and 94 %), which motor-peak judges against the motor's own limit.
+gearbox_rated_torque_nm = 259.0
+gearbox_max_torque_nm = 347.0
 # [catalogue] WITTENSTEIN SP+ 100 MF, two stages: maximum input speed 6500 r/min.
 gearbox_max_input_speed_rpm = 6500.0
 # The DC link of the S210 converter. [estimate] as for the EXCT-30: 66 uF for 1.5 kW, the chopper at 770 V.

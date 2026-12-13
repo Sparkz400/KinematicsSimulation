@@ -592,7 +592,10 @@ ratings.drive_max_current_time_s = [0.1, 1.0]
 gearbox.stiffness_nm_rad = [25000.0, 45000.0]
 gearbox.damping_nm_s_rad = [2.0, 10.0]
 gearbox.inertia_at_input_kgm2 = [3.0e-5, 5.0e-5]
-gearbox.backlash_rad = [0.0, 5.8e-4]
+# A precision planetary gearbox's backlash is printed as a maximum ("<= 1 arcmin"): a gearbox of that class lies
+# between none and the value. Until 13 December 2026 the bound went to 2 arcmin, a gearbox outside its own
+# specification, where the settling angle failed (0.31 of 0.3 mrad).
+gearbox.backlash_rad = [0.0, 2.9e-4]
 motor.friction_coulomb_nm = [0.025, 0.1]
 motor.friction_viscous_nm_s_rad = [1.0e-4, 4.0e-4]
 motor.ripple_fraction = [0.01, 0.04]

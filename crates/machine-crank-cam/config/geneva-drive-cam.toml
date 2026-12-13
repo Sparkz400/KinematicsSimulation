@@ -260,7 +260,10 @@ turns_per_min = 60.0
 [table]
 inertia_kgm2 = 0.4
 station_radius_m = 0.2
-stiffness_nm_rad = 200000.0
+# A table shaft stiff enough to stop ringing within the 0.1 s after an index across its bounds: some 57 mm of steel
+# instead of 40 mm (k = G pi d^4 / (32 L) over 0.1 m: 8e5 against 2e5 N m/rad). With 2e5 the table rang 0.19 s at the
+# damping ratio's low bound (index-settling failed with --bands until 13 December 2026); with 4e5, 0.065 s.
+stiffness_nm_rad = 800000.0
 damping_ratio = 0.03
 
 # The parts on the table, at its station radius (effects.payload). [estimate] six parts of 0.5 kg.
@@ -560,6 +563,6 @@ indexer.driver_inertia_kgm2 = [0.008, 0.012]
 indexer.wheel_inertia_kgm2 = [0.025, 0.035]
 indexer.locking_play_rad = [1.0e-4, 3.0e-4]
 table.inertia_kgm2 = [0.3, 0.5]
-table.stiffness_nm_rad = [100000.0, 400000.0]
+table.stiffness_nm_rad = [400000.0, 1600000.0]
 table.damping_ratio = [0.01, 0.06]
 mass.payload_kg = [2.0, 4.0]

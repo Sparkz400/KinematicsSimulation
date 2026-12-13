@@ -435,9 +435,11 @@ torque_band = 0.0
 # 0.42 mm and 0.19 mrad.
 settling_tolerance_m = 0.001
 settling_tolerance_rad = 0.002
-# [catalogue] SP100-04-50 (catalog/siemens/gearbox_sp.csv): 347 N m rated, 278 N m maximum (the geared motor's).
-gearbox_rated_torque_nm = 347.0
-gearbox_max_torque_nm = 278.0
+# [catalogue] WITTENSTEIN SP+ 100 MF, two stages, ratio 50 (catalog/wittenstein/gearbox_sp.csv): T2N 277 N m, the rated
+# torque, and T2B 347 N m, the maximum acceleration torque. Siemens' sheet of the same gearbox (SP100-04-50 in
+# catalog/siemens/gearbox_sp.csv) prints 347 N m as the rated torque and 278 N m, the geared motor's, as the maximum.
+gearbox_rated_torque_nm = 277.0
+gearbox_max_torque_nm = 347.0
 # [catalogue] WITTENSTEIN SP+ 100 MF, two stages: maximum input speed 6500 r/min.
 gearbox_max_input_speed_rpm = 6500.0
 # The least angle a crank may come to its dead centre in the cycle (the rod's angle from the crank's tangent at most
