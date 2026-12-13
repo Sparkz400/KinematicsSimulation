@@ -238,7 +238,8 @@ pub struct CycleLoad {
     /// the cycle repeats for long: its thermal resistance times its mean loss over the measured pass. Empty without.
     pub part_rises: Vec<(ThermalPart, f64)>,
     /// The machine's own rating checks (`Machine::rating_checks`) and what the pass reached in each: the highest
-    /// |signal|, or for a life check the life in hours, 1 / the mean damage rate (infinite where nothing wore).
+    /// |signal|, or for a life check the life in hours, 1 / the mean damage rate (infinite where nothing wore), of a
+    /// check with a `pair` the two halves' lives combined (`paired_life`).
     pub checks: Vec<(RatingCheck, f64)>,
     /// Where the config has obstacles: the least clearance to them over the whole run, the way to the cycle and its
     /// first pass included (`Sim::least_clearance`), m; and the run's first contact with one.
@@ -277,7 +278,14 @@ fn cam_checks(machine: &dyn sim_core::Machine) -> Vec<(RatingCheck, f64)> {
             (0..3).map(move |k| {
                 let motor = (axes.len() == motors).then_some(i);
                 (
-                    RatingCheck { check: checks[k], signal: axis.id.to_string(), motor, limit: limits[k], life: false },
+                    RatingCheck {
+                        check: checks[k],
+                        signal: axis.id.to_string(),
+                        motor,
+                        limit: limits[k],
+                        life: false,
+                        pair: None,
+                    },
                     peak[k],
                 )
             })
@@ -519,9 +527,9 @@ pub struct Tally {
     condition: Option<usize>,
     condition_peak: f64,
     lowest_detuning: f64,
-    /// The machine's rating checks, the places of their signals, and per check the highest |signal| and the sum of the
-    /// signal, one per sample.
-    checks: Vec<(RatingCheck, usize, f64, f64)>,
+    /// The machine's rating checks, the places of their signal and `pair`, and per check the highest |signal| and the
+    /// sums of the signal and its pair, one per sample.
+    checks: Vec<(RatingCheck, usize, Option<usize>, f64, [f64; 2])>,
     /// The checks on `plan.<signal>` (a limit the plan keeps: an arm's flange spin), their places among
     /// `Machine::rating_checks` (and so in `Machine::rigid_checks`), and the highest |value| on the setpoint's rigid
     /// motion, once per sample.
@@ -712,14 +720,23 @@ impl Tally {
         let mut base = Vec::new();
         sim.sample_base(&mut base);
         let condition = infos.iter().position(|s| s.id == "kinematics.condition");
-        let checks: Vec<(RatingCheck, usize, f64, f64)> = sim
+        let place = |id: &str| infos.iter().position(|s| s.id == id);
+        let checks: Vec<(RatingCheck, usize, Option<usize>, f64, [f64; 2])> = sim
             .machine
             .rating_checks()
             .into_iter()
-            .filter_map(|c| Some((infos.iter().position(|s| s.id == c.signal)?, c)))
-            .map(|(i, c)| (c, i, 0.0, 0.0))
+            .filter_map(|c| {
+                let (i, pair) = (
+                    place(&c.signal)?,
+                    match &c.pair {
+                        Some(id) => Some(place(id)?),
+                        None => None,
+                    },
+                );
+                Some((c, i, pair, 0.0, [0.0; 2]))
+            })
             .collect();
-        let check_places: Vec<usize> = checks.iter().map(|c| c.1).collect();
+        let check_places: Vec<usize> = checks.iter().flat_map(|c| std::iter::once(c.1).chain(c.2)).collect();
         let plan_checks = sim
             .machine
             .rating_checks()
@@ -909,8 +926,11 @@ impl Tally {
             {
                 load.belt_wrap = Some(load.belt_wrap.map_or(wrap, |least| least.min(wrap)));
             }
-            for (_, i, peak, sum) in &mut self.checks {
-                (*peak, *sum) = (peak.max(self.sample[*i].abs()), *sum + self.sample[*i]);
+            for (_, i, pair, peak, sums) in &mut self.checks {
+                (*peak, sums[0]) = (peak.max(self.sample[*i].abs()), sums[0] + self.sample[*i]);
+                if let Some(j) = pair {
+                    sums[1] += self.sample[*j];
+                }
             }
             // A limit of the plan on the setpoint as the rigid model moves along it: the simulated machine's own
             // signal counts what the plan cannot hold (the gears' ringing, the servo's steps).
@@ -1248,8 +1268,12 @@ impl Tally {
             part_rises,
             checks: std::mem::take(&mut self.checks)
                 .into_iter()
-                .map(|(c, _, peak, sum)| {
-                    let value = if c.life { samples / sum } else { peak };
+                .map(|(c, _, _, peak, [sum, pair])| {
+                    let value = match (c.life, &c.pair) {
+                        (false, _) => peak,
+                        (true, None) => samples / sum,
+                        (true, Some(_)) => paired_life([sum / samples, pair / samples]),
+                    };
                     (c, value)
                 })
                 .chain(std::mem::take(&mut self.plan_checks).into_iter().map(|(c, _, peak)| (c, peak)))
@@ -2378,6 +2402,14 @@ pub fn lubrication(cfg: &Config) -> Result<Option<Lubrication>, ConfigError> {
         cfg.positive(LUBRICATION_KEYS[3])?,
     );
     Ok(Some(Lubrication { viscosity, contamination, fatigue_limit, mean_diameter_mm }))
+}
+
+/// The life in hours of a part with two halves that wear apart (a check with a `pair`: a ball screw's nut halves), from
+/// each half's mean damage rate D_i over the pass (per hour; its life L_i = 1 / D_i):
+/// (L_1^(-10/9) + L_2^(-10/9))^(-9/10) = (D_1^(10/9) + D_2^(10/9))^(-9/10), ISO 3408-5:2006, 7.2.3, Eq. (39.1). In
+/// turns or in hours alike: the formula scales with the lives. One half unworn leaves the other's life, both infinite.
+pub fn paired_life(damage: [f64; 2]) -> f64 {
+    (damage[0].powf(10.0 / 9.0) + damage[1].powf(10.0 / 9.0)).powf(-0.9)
 }
 
 /// The rated viscosity ν1 of ISO 281:2007 (section 6.3.3.2), mm²/s: what the lubricant needs at operating temperature

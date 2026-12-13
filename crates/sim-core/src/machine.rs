@@ -111,8 +111,13 @@ pub struct RatingCheck {
     pub limit: f64,
     /// `false`: the highest |signal| over the pass has to stay at or below `limit`. `true`: the signal is a damage
     /// rate, the share of the part's life used per hour, and the life in hours, 1 / its mean over the pass (Palmgren
-    /// and Miner), has to reach `limit`; such a check's id ends in "-life" and is one of `analysis::AT_LEAST`.
+    /// and Miner), or with a `pair` the two halves' lives combined, has to reach `limit`; such a check's id ends in
+    /// "-life" and is one of `analysis::AT_LEAST`.
     pub life: bool,
+    /// For a life check of a part whose two halves wear apart (a ball screw's two nut halves): the second half's damage
+    /// rate, `signal` the first's. The life is then the halves' lives L_i (1 / each mean) combined as
+    /// (L_1^(-10/9) + L_2^(-10/9))^(-9/10) (ISO 3408-5:2006, 7.2.3, Eq. (39.1)). `None` for every other check.
+    pub pair: Option<String>,
 }
 
 /// A motor's elastic drive train as the time-optimal plan allows for it (`Machine::trains`), reduced to two masses on a

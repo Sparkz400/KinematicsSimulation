@@ -472,7 +472,8 @@ hexapod's and the tripod's legs, the parallel SCARA's quill, the wafer handler's
 (`datasets/isw-ball-screw-axis/machine.toml`) and as `[screw_z]` the machine files `screw-portal`, `portal-c`,
 `five-axis` and `five-axis-table`. `parts.axis` with a ball screw by name (`catalog/hiwin/ball_screws.csv`) sets lead,
 both diameters and both load ratings, and where the row has them the nut's stiffness, preload, efficiency and `max_dn`;
-length and mounting stay the config's. Its signals are `screw.<id>.speed`, `.dn` and `.damage_rate`.
+length and mounting stay the config's. Its signals are `screw.<id>.speed`, `.dn`, `.damage_rate_pos` and
+`.damage_rate_neg` (each nut half's).
 
 Values in the order screw axis / SCARA and parallel SCARA (16 x 20) / hexapod (25 x 10) / tripod (Hiwin
 20-10K3-FDC) / wafer handler (16 x 10) / `[screw_z]` of the machine files (16 x 10) / measured ball screw (40 x 40).
@@ -493,7 +494,7 @@ and d n ([catalogue]) and the measured screw's nominal diameter and length (its 
 | `fixed_bearing_at_m` | m | With `effects.screw_stiffness_with_position` (read only then): the joint's travel at which the fixed bearing stands; the nut is \|q − it\| from the bearing. [estimate] at the motor, half the run-out (`length_m` less the stroke) before the stroke's start | −0.1 / −0.05 (SCARA, quill travelling down), 0.25 (parallel SCARA, motor on the plate above) / −0.075 / −0.075 / −0.05 / 0.375 (motor above the Z stroke) / −0.54 |
 | `axial_damping_ratio` | – | Optional, 0 where absent, below 1: the damping ratio ζ of the mass behind the nut on the screw's axial spring k (nut, bearings, guides), a damper c = 2ζ √(k m) across the screw's spring alone, k at the softest place (with `effects.screw_stiffness_with_position` the ratio holds wherever the nut is: c follows √k, and the gear's damper in series is laid out anew there), m the mass the screw moves without the payload; the gearbox's damper bridges its own spring, the two in series (`transmission::Converter`) | 0.04 in all; bounds 0.02 to 0.06 (where the stiffnesses have bounds). [estimate] Hosseinkhani, PhD thesis, University of Waterloo 2013, Table 3.5: the axial mode of a ball screw drive at 865 rad/s, ζ 0.04 |
 | `preload_n` | N | The nut's preload, at least 0: its drag torque K F l / (2π), K = 0.05 / sqrt(tan β) (THK), with `effects.guide_friction` or `joint_friction`, and the equivalent load of the life (Hiwin) | 600 / 200 / 600 / 400 / 200 / 150 / 1953; bounds 300 to 900 (screw axis, hexapod), 100 to 300 (SCARA, parallel SCARA, wafer handler), 200 to 600 (tripod), 75 to 225 (machine files), 1000 to 4000 (measured) |
-| `dynamic_load_rating_n` | N | Ca, for the life L10 = (Ca / (fw F))³ 10⁶ turns (ISO 3408-5); `screw-life` against `ratings.required_life_h` | 13000 / 7000 / 13000 / 11081.5145 / 7000 / 9000 / 40000; bounds 11000 to 15000 (screw axis, hexapod), 7500 to 10500 (machine files), 30000 to 60000 (measured) |
+| `dynamic_load_rating_n` | N | Ca, for each nut half's life L10 = (Ca / (fw F))³ 10⁶ turns, the halves combined by ISO 3408-5's Eq. (39.1); `screw-life` against `ratings.required_life_h` | 13000 / 7000 / 13000 / 11081.5145 / 7000 / 9000 / 40000; bounds 11000 to 15000 (screw axis, hexapod), 7500 to 10500 (machine files), 30000 to 60000 (measured) |
 | `static_load_rating_n` | N | C0a: `screw-static` holds the axial force within C0a over `static_safety_factor` | 26000 / 12000 / 26000 / 26085.689 / 12000 / 14000 / 80000 |
 | `load_factor` | – | fw on the load in the life: smooth running without shocks, 1.0 to 1.2 in the makers' tables | 1.2 in all |
 | `static_safety_factor` | – | See `static_load_rating_n` | 2 in all |

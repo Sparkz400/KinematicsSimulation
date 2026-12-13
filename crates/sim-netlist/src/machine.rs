@@ -4208,6 +4208,7 @@ impl Machine for ConfigMachine {
                 motor: None,
                 limit,
                 life: false,
+                pair: None,
             }));
         }
         for (kk, d) in self.direct.iter().enumerate() {
@@ -4223,6 +4224,7 @@ impl Machine for ConfigMachine {
                         motor: Some(kk),
                         limit,
                         life: false,
+                        pair: None,
                     }));
                 }
                 DirectKind::Rotary(Some(gear)) => {

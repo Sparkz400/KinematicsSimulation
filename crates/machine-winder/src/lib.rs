@@ -712,6 +712,7 @@ impl Winder {
             motor,
             limit,
             life: false,
+            pair: None,
         };
         let [tension, minimum, travel, ratio, peak, rated, speed] = self.limits;
         let mut out = vec![

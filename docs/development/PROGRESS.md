@@ -5436,3 +5436,18 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
   `file:t-gantry.toml` 59 s for the sizing check); a single axis named by `parts.axis` keeps the config's carriage mass
   and guide friction, which made the EGC case's pulley torque 2.4 times Festo's; `cargo clippy -p sim-wasm --target
   wasm32-unknown-unknown` fails in `sim-core/src/files.rs` (`drop` of a `File`, no `Drop` on wasm).
+
+## Honesty round: ball screw life by ISO 3408-5 Eq. (39.1) (2026-12-13)
+
+- `BallScrew::damage_rates` gives each nut half's damage rate (`nut_loads`' order), two signals
+  `screw.<id>.damage_rate_pos` and `.damage_rate_neg` in place of the summed `.damage_rate`. `RatingCheck` has a
+  `pair` (the second half's signal); the analysis sums both signals apart over the measured pass and judges
+  `analysis::paired_life`, (D_1^(10/9) + D_2^(10/9))^(-9/10) = (L_1^(-10/9) + L_2^(-10/9))^(-9/10). The added damages
+  (the shortcut before) gave up to 2^(-1/10) = 0.933 of it.
+- `sim-cli verdicts`, `screw-life` after over before: hexapod 1.065 to 1.068, screw axis and the ISW dataset 1.0718
+  (both halves alike), SCARA 1.059, parallel SCARA 1.062, screw portal 1.060, portal C 1.048, five-axis 1.016,
+  five-axis table 1.063, tripod 1.012 to 1.038, wafer handler 1.022. No other row moved; every verdict still passes.
+- Tests: `the_screw_life_combines_the_nut_halves_lives_over_the_cycle_as_iso_3408_5` (a cycle of +2000, -1000 and
+  +500 N by hand: 10 939.6 h, the added damages 10 593.9 h; both halves on the preload: 646 083 h against 602 816 h)
+  and `the_screw_life_takes_both_nut_halves_as_iso_3408_5` (corrected to the per-half rates and Eq. (39.1)); both fail
+  with `paired_life` taken back to 1 / (D_1 + D_2) (checked).

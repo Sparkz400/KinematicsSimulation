@@ -1787,6 +1787,7 @@ impl Machine for CableRobot {
                         motor: Some(k),
                         limit: self.t_max,
                         life: false,
+                        pair: None,
                     },
                     RatingCheck {
                         check: "cable-min-tension",
@@ -1794,6 +1795,7 @@ impl Machine for CableRobot {
                         motor: Some(k),
                         limit: 0.0,
                         life: false,
+                        pair: None,
                     },
                 ]
             })

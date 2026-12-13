@@ -471,7 +471,14 @@ impl Mechanism for TogglePress {
         ]
         .into_iter()
         .filter(|(_, _, limit)| limit.is_finite())
-        .map(|(check, signal, limit)| RatingCheck { check, signal: signal.into(), motor: None, limit, life: false })
+        .map(|(check, signal, limit)| RatingCheck {
+            check,
+            signal: signal.into(),
+            motor: None,
+            limit,
+            life: false,
+            pair: None,
+        })
         .collect()
     }
 

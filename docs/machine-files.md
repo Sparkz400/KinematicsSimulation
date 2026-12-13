@@ -410,12 +410,13 @@ and shaft), and a rack's motor turns i x / r.
   Its bearing drags with the rotary's `friction_coulomb_nm` + `friction_viscous_nm_s_rad` w at the axis while
   `effects.guide_friction` is on, taken at the rotor as c / i + v w_rotor / i² (in the motor's shaft friction and its
   loss); no shipped file sets it.
-- Signals and checks are named by the motor, as the joint kit's are by its joint: `joint.<motor>.force` (what the
-  screw, rack, linear motor or rotary passes to its axis), `screw.<motor>.speed`, `.dn` and `.damage_rate`,
-  `rack.<motor>.feed_force`, `strain_wave.<motor>.damage_rate`; `gearbox.<motor>.output_torque` is the torque ahead of
-  the screw or rack. The checks are the kit's: `screw-speed`, `screw-dn`, `screw-buckling`, `screw-static`,
-  `screw-life`, `rack-feed-force`, `strain-wave-life` (the lives where `ratings.required_life_h` is set). A motor that
-  turns no pulley reports no `pulley.<motor>.radial_load`, so the belt-tooth and pulley-bearing checks pass it over.
+- Signals and checks are named by the motor, as the joint kit's are by its joint: `joint.<motor>.force` (what the screw,
+  rack, linear motor or rotary passes to its axis), `screw.<motor>.speed`, `.dn`, `.damage_rate_pos` and
+  `.damage_rate_neg`, `rack.<motor>.feed_force`, `strain_wave.<motor>.damage_rate`; `gearbox.<motor>.output_torque` is
+  the torque ahead of the screw or rack. The checks are the kit's: `screw-speed`, `screw-dn`, `screw-buckling`,
+  `screw-static`, `screw-life`, `rack-feed-force`, `strain-wave-life` (the lives where `ratings.required_life_h` is
+  set). A motor that turns no pulley reports no `pulley.<motor>.radial_load`, so the belt-tooth and pulley-bearing
+  checks pass it over.
 - A rack's pinion loads the gearbox's output shaft sideways: the tooth force F, tangential, and the force that pushes
   pinion and rack apart, F tan(alpha_n) / cos(beta) (alpha_n = 20 degrees, beta the helix angle), at right angles to it,
   |F| sqrt(1 + (tan(alpha_n) / cos(beta))²) together: `rack.<motor>.radial_load`, judged as `gearbox-radial-load`
