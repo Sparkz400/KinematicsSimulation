@@ -191,7 +191,8 @@ fn a_pass_share_below_one_never_shows_as_one() {
     use sim_components::analysis::{Band, Verdict};
     let shown = |passed: f64, runs: f64, decimals: i32| {
         let verdict = Verdict { check: "settling", motor: None, value: 0.0, limit: 1.0, ok: true };
-        Band { verdict, low: 0.0, high: 0.0, ok: false, share: passed / runs }.share_shown(decimals)
+        Band { verdict, low: 0.0, high: 0.0, nominal: true, limit_low: 1.0, limit_high: 1.0, ok: false, share: passed / runs }
+            .share_shown(decimals)
     };
     // As the command line prints it, and as the app does in percent.
     assert_eq!(format!("{:.3}", shown(2000.0, 2001.0, 3)), "0.999");

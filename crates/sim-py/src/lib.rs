@@ -567,6 +567,13 @@ fn path_instead(
 /// of the bounds instead, as `sim-cli verdicts --bands --worst`: columns "check", "motor", "worst", "limit", "worst_ok",
 /// "at_high_bound" and "at_low_bound" (per row the parameters at that bound there), and "runs", the cycles simulated.
 /// With `path` (and `path_file`, `time_optimal`, see `path_instead`) the path's run is judged in place of the cycle.
+///
+/// Every table also has "unit" (of value and limit), "source" (where the limit comes from: "catalogue", "cad",
+/// "fixed", "set", "not-stated", "estimate", "placeholder"; `marks::Source`) and "note" (ids joined by ";": a life
+/// above 1e6 h, a full DC link, a pass that fails within the bounds, ...; `marks::Note`). With `bands=True` also
+/// "nominal" (False: only a run at a bound brought the check up; its "value" and "limit" are NaN and its "ok" says
+/// nothing) and "limit_low", "limit_high" (a limit with bounds of its own). `not_judged` lists the checks asked for
+/// and not judged.
 #[pyfunction]
 #[pyo3(signature = (config, *, bands=false, samples=None, seed=1, worst=false, path=None, path_file=None, time_optimal=false))]
 #[allow(clippy::too_many_arguments)]
@@ -593,12 +600,16 @@ fn verdicts(
     let entry = config.entry;
     let cfg = path_instead(entry, config.cfg.clone(), path, path_file, time_optimal)?;
     if worst {
-        let (motors, bounded, (found, runs)) = py
+        let (motors, bounded, (found, runs), marks) = py
             .detach(|| -> Result<_, ConfigError> {
-                let motors: Vec<&'static str> = (entry.build)(&cfg)?.motors().iter().map(|m| m.id).collect();
+                let machine = (entry.build)(&cfg)?;
+                let motors: Vec<&'static str> = machine.motors().iter().map(|m| m.id).collect();
                 let bounded = bounds(&cfg)?;
                 let found = sim_components::analysis::verdict_worst(entry, &cfg, &bounded)?;
-                Ok((motors, bounded, found))
+                let as_bands: Vec<_> =
+                    found.0.iter().map(|w| sim_components::analysis::Band::of(w.verdict.clone())).collect();
+                let marks = verdict_marks(config, &cfg, &*machine, &as_bands, false)?;
+                Ok((motors, bounded, found, marks))
             })
             .map_err(|e| config_error(entry, e))?;
         let at = |w: &sim_components::analysis::Worst, high: bool| -> Vec<String> {
@@ -613,33 +624,101 @@ fn verdicts(
         out.set_item("at_high_bound", found.iter().map(|w| at(w, true)).collect::<Vec<_>>())?;
         out.set_item("at_low_bound", found.iter().map(|w| at(w, false)).collect::<Vec<_>>())?;
         out.set_item("runs", runs)?;
+        set_marks(&out, marks)?;
         return Ok(out.unbind());
     }
-    let (motors, found) = py
+    let (motors, found, marks) = py
         .detach(|| -> Result<_, ConfigError> {
-            let motors: Vec<&'static str> = (entry.build)(&cfg)?.motors().iter().map(|m| m.id).collect();
+            let machine = (entry.build)(&cfg)?;
+            let motors: Vec<&'static str> = machine.motors().iter().map(|m| m.id).collect();
             let bounded = if bands { bounds(&cfg)? } else { Vec::new() };
             let found = match samples {
                 Some(n) => verdict_bands_sampled(entry, &cfg, &bounded, n, seed)?,
                 None => verdict_bands(entry, &cfg, &bounded)?,
             };
-            Ok((motors, found))
+            let marks = verdict_marks(config, &cfg, &*machine, &found, bands)?;
+            Ok((motors, found, marks))
         })
         .map_err(|e| config_error(entry, e))?;
     let out = PyDict::new(py);
+    // A row only a bound brought up has no value or limit of the config as it is.
+    let nominal = |b: &sim_components::analysis::Band, x: f64| if b.nominal { x } else { f64::NAN };
     out.set_item("check", found.iter().map(|b| b.verdict.check).collect::<Vec<_>>())?;
     out.set_item("motor", found.iter().map(|b| b.verdict.motor.map(|k| motors[k])).collect::<Vec<_>>())?;
-    out.set_item("value", PyArray1::from_vec(py, found.iter().map(|b| b.verdict.value).collect()))?;
-    out.set_item("limit", PyArray1::from_vec(py, found.iter().map(|b| b.verdict.limit).collect()))?;
+    out.set_item("value", PyArray1::from_vec(py, found.iter().map(|b| nominal(b, b.verdict.value)).collect()))?;
+    out.set_item("limit", PyArray1::from_vec(py, found.iter().map(|b| nominal(b, b.verdict.limit)).collect()))?;
     out.set_item("ok", PyArray1::from_vec(py, found.iter().map(|b| b.verdict.ok).collect()))?;
     if bands {
         out.set_item("low", PyArray1::from_vec(py, found.iter().map(|b| b.low).collect()))?;
         out.set_item("high", PyArray1::from_vec(py, found.iter().map(|b| b.high).collect()))?;
         out.set_item("worst_ok", PyArray1::from_vec(py, found.iter().map(|b| b.ok).collect()))?;
+        out.set_item("nominal", PyArray1::from_vec(py, found.iter().map(|b| b.nominal).collect()))?;
+        out.set_item("limit_low", PyArray1::from_vec(py, found.iter().map(|b| b.limit_low).collect()))?;
+        out.set_item("limit_high", PyArray1::from_vec(py, found.iter().map(|b| b.limit_high).collect()))?;
     }
     if samples.is_some() {
         out.set_item("pass_share", PyArray1::from_vec(py, found.iter().map(|b| b.share).collect()))?;
     }
+    set_marks(&out, marks)?;
+    Ok(out.unbind())
+}
+
+/// Per band its unit, the source of its limit and its notes' ids (`marks`), as `sim-cli verdicts` writes them.
+type Marks = (Vec<String>, Vec<&'static str>, Vec<String>);
+
+fn verdict_marks(
+    config: &PyConfig,
+    cfg: &Config,
+    machine: &dyn sim_core::Machine,
+    found: &[sim_components::analysis::Band],
+    banded: bool,
+) -> Result<Marks, ConfigError> {
+    let origins = sim_components::marks::Origins::new(config.entry, &config.text, &config.base, cfg)?;
+    let ids: Vec<&str> = machine.motors().iter().map(|m| m.id).collect();
+    let tr = texts(config.entry);
+    Ok((
+        found.iter().map(|b| sim_components::marks::unit(machine, &b.verdict)).collect(),
+        found.iter().map(|b| origins.verdict(&b.verdict, &ids).id()).collect(),
+        found
+            .iter()
+            .map(|b| sim_components::marks::notes(b, banded, &tr).iter().map(|n| n.id()).collect::<Vec<_>>().join(";"))
+            .collect(),
+    ))
+}
+
+fn set_marks(out: &Bound<'_, PyDict>, (units, sources, notes): Marks) -> PyResult<()> {
+    out.set_item("unit", units)?;
+    out.set_item("source", sources)?;
+    out.set_item("note", notes)
+}
+
+/// The checks the config asks for that `judged` (a dict of `verdicts`, of the same config) has no row of, and why
+/// (`marks::not_judged`): a rating missing, no axis of the kind, no own parts to check, or judged by `stop` alone.
+/// A dict of columns "check", "motor", "reason" (in `lang`). Such a check is no pass and no failure.
+#[pyfunction]
+#[pyo3(signature = (config, judged, *, lang="en"))]
+fn not_judged(py: Python<'_>, config: &PyConfig, judged: &Bound<'_, PyDict>, lang: &str) -> PyResult<Py<PyDict>> {
+    let entry = config.entry;
+    let item = |key: &str| -> PyResult<Bound<'_, PyAny>> {
+        judged.get_item(key)?.ok_or_else(|| PyKeyError::new_err(format!("judged has no column {key}")))
+    };
+    let checks: Vec<String> = item("check")?.extract()?;
+    let motors: Vec<Option<String>> = item("motor")?.extract()?;
+    let nominal: Vec<bool> = match judged.get_item("nominal")? {
+        Some(column) => column.extract()?,
+        None => vec![true; checks.len()],
+    };
+    let machine = (entry.build)(&config.cfg).map_err(|e| config_error(entry, e))?;
+    let ids: Vec<&str> = machine.motors().iter().map(|m| m.id).collect();
+    let rows = checks.iter().zip(&motors).zip(&nominal).filter(|(_, n)| **n).map(|((c, m), _)| {
+        (c.as_str(), m.as_deref().and_then(|m| ids.iter().position(|id| *id == m)))
+    });
+    let found = sim_components::marks::not_judged(entry, &config.cfg, rows).map_err(|e| config_error(entry, e))?;
+    let tr = translations(lang, entry);
+    let out = PyDict::new(py);
+    out.set_item("check", found.iter().map(|n| n.check).collect::<Vec<_>>())?;
+    out.set_item("motor", found.iter().map(|n| n.motor.map(|k| ids[k])).collect::<Vec<_>>())?;
+    out.set_item("reason", found.iter().map(|n| n.text(&tr)).collect::<Vec<_>>())?;
     Ok(out.unbind())
 }
 
@@ -2119,6 +2198,7 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(run, m)?)?;
     m.add_function(wrap_pyfunction!(analyze, m)?)?;
     m.add_function(wrap_pyfunction!(verdicts, m)?)?;
+    m.add_function(wrap_pyfunction!(not_judged, m)?)?;
     m.add_function(wrap_pyfunction!(sizing, m)?)?;
     m.add_function(wrap_pyfunction!(sweep, m)?)?;
     m.add_function(wrap_pyfunction!(optimise, m)?)?;

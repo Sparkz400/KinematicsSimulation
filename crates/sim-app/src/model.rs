@@ -363,13 +363,21 @@ const LIFE_KEYS: [&str; 5] = [
     "ui-analysis-motor-bearing-life",
     "ui-analysis-belt-tooth",
 ];
-const VERDICT_KEYS: [&str; 5] =
-    ["ui-analysis-check", "ui-analysis-motor", "ui-analysis-value", "ui-analysis-limit", "ui-analysis-result"];
-const BAND_KEYS: [&str; 6] = [
+const VERDICT_KEYS: [&str; 7] = [
+    "ui-analysis-check",
+    "ui-analysis-motor",
+    "ui-analysis-value",
+    "ui-analysis-limit",
+    "ui-analysis-result",
+    "ui-analysis-source",
+    "ui-analysis-note",
+];
+const BAND_KEYS: [&str; 7] = [
     "ui-analysis-check",
     "ui-analysis-motor",
     "ui-analysis-band-low",
     "ui-analysis-band-high",
+    "ui-analysis-band-limit",
     "ui-analysis-band-worst",
     "ui-analysis-band-share",
 ];
@@ -964,6 +972,43 @@ pub fn short_pair(value: f64, limit: f64, ok: bool) -> (String, String) {
     (format!("{value:.*e}", digits - 1), format!("{limit:.*e}", digits - 1))
 }
 
+/// What the cycle's verdicts rest on (`sim_components::marks`), worked out once when the result comes in: per verdict
+/// of `Model::cycle_report`, in its order, where its limit comes from and its notes; the checks the config asks for
+/// that were not judged; and the counts the top bar's summary gives.
+pub struct CycleMarks {
+    pub sources: Vec<sim_components::marks::Source>,
+    pub notes: Vec<Vec<sim_components::marks::Note>>,
+    pub not_judged: Vec<sim_components::marks::NotJudged>,
+    pub counts: sim_components::marks::Counts,
+}
+
+impl CycleMarks {
+    /// `None` where the config cannot be resolved or built: the verdicts are then shown without marks.
+    fn new(model: &Model, config: &Config, verdicts: &[Verdict], bands: Option<&[Band]>) -> Option<Self> {
+        use sim_components::marks::{Counts, Origins, not_judged, notes};
+        let resolved = sim_components::catalog::resolve(model.entry, config).ok()?;
+        let origins = Origins::new(model.entry, &model.config_text, config, &resolved).ok()?;
+        let ids: Vec<&str> = model.session.motors.iter().map(|m| m.id).collect();
+        let band = |v: &Verdict| {
+            bands
+                .and_then(|b| b.iter().find(|b| b.verdict.check == v.check && b.verdict.motor == v.motor))
+                .cloned()
+                .unwrap_or_else(|| Band::of(v.clone()))
+        };
+        let not_judged = not_judged(model.entry, &resolved, verdicts.iter().map(|v| (v.check, v.motor))).ok()?;
+        let all: Vec<Band> = match bands {
+            Some(b) => b.to_vec(),
+            None => verdicts.iter().cloned().map(Band::of).collect(),
+        };
+        Some(CycleMarks {
+            sources: verdicts.iter().map(|v| origins.verdict(v, &ids)).collect(),
+            notes: verdicts.iter().map(|v| notes(&band(v), bands.is_some(), &model.tr)).collect(),
+            counts: Counts::of(&all, bands.is_some(), not_judged.len()),
+            not_judged,
+        })
+    }
+}
+
 pub struct Model {
     pub entry: &'static MachineEntry,
     pub lang: &'static str,
@@ -1030,6 +1075,8 @@ pub struct Model {
     pub cycle_report: Option<(CycleLoad, Vec<Verdict>, Curves)>,
     /// The checks of the cycle with their error bands, where the cycle was analysed with them.
     pub bands: Option<Vec<Band>>,
+    /// What the cycle's verdicts rest on and what was not judged (`CycleMarks`), with `cycle_report`.
+    pub cycle_marks: Option<CycleMarks>,
     /// How many samples those bands are of; 0: each bounded value alone at its low and at its high bound.
     pub band_samples: usize,
     /// Per check the worst corner of the bounds found, and the paths of the bounds in the order its `high` has them.
@@ -1260,6 +1307,7 @@ impl Model {
                 run_file: String::new(),
             },
             cycle_report: None,
+            cycle_marks: None,
             bands: None,
             band_samples: 0,
             worst: None,
@@ -2039,6 +2087,7 @@ impl Model {
                         self.say(("verdict-not-finite", String::new()));
                     }
                     let note = tripped(&load);
+                    self.cycle_marks = CycleMarks::new(self, &config, &verdicts, bands.as_deref());
                     (self.cycle_report, self.bands, self.band_samples, self.worst) =
                         (Some((load, verdicts, curve)), bands, samples, worst);
                     note
@@ -2765,7 +2814,9 @@ impl Model {
     /// Forgets the result of one kind of analysis.
     pub fn clear(&mut self, kind: Analysis) {
         match kind {
-            Analysis::Cycle => (self.cycle_report, self.bands, self.worst) = (None, None, None),
+            Analysis::Cycle => {
+                (self.cycle_report, self.bands, self.worst, self.cycle_marks) = (None, None, None, None);
+            }
             Analysis::Sensitivity => self.sensitivity = None,
             Analysis::Optimise => self.optimised = None,
             Analysis::Search => self.candidates = None,
@@ -2892,6 +2943,7 @@ impl Model {
         load: &CycleLoad,
         verdicts: &[Verdict],
         bands: Option<&[Band]>,
+        marks: Option<&CycleMarks>,
         deviation: Option<f64>,
     ) -> Vec<Table> {
         let tr = |key: &str| self.tr.tr(key).to_string();
@@ -2966,17 +3018,36 @@ impl Model {
         let motor = |k: usize| tr(self.session.motors[k].key);
         let named = |v: &Verdict| vec![tr(&self.check_key(v.check, v.motor)), v.motor.map_or(String::new(), motor)];
         let mut checks = vec![self.header(&VERDICT_KEYS)];
-        checks.extend(verdicts.iter().map(|v| {
-            let (value, limit) = short_pair(v.value, v.limit, v.ok);
-            [named(v), vec![value, limit, self.result(v.ok)]].concat()
+        checks.extend(verdicts.iter().enumerate().map(|(i, v)| {
+            let (mut value, limit) = short_pair(v.value, v.limit, v.ok);
+            if sim_components::marks::life_above_cap(v) {
+                value = format!("> {}", short(sim_components::marks::LIFE_CAP_H));
+            }
+            let notes = marks.and_then(|m| m.notes.get(i)).map_or(&[][..], Vec::as_slice);
+            let within = notes.contains(&sim_components::marks::Note::FailsWithinBounds);
+            let result = if within { tr("ui-analysis-ok-fails-within-bounds") } else { self.result(v.ok) };
+            let source = marks.and_then(|m| m.sources.get(i)).map_or(String::new(), |s| tr(&s.key()));
+            let notes = notes.iter().map(|n| n.text(&self.tr)).collect::<Vec<_>>().join("; ");
+            [named(v), vec![value, limit, result, source, notes]].concat()
         }));
+        // The checks the config asks for that were not judged: no value, no limit, and why.
+        for n in marks.map_or(&[][..], |m| m.not_judged.as_slice()) {
+            let row = [tr(&self.check_key(n.check, n.motor)), n.motor.map_or(String::new(), motor)];
+            checks.push([row.to_vec(), vec![String::new(), String::new(), n.text(&self.tr), String::new(), String::new()]].concat());
+        }
         let mut tables = vec![summary, motors, checks];
         if let Some(bands) = bands {
             let mut banded = vec![self.header(&BAND_KEYS)];
             banded.extend(bands.iter().map(|b| {
+                // A limit with bounds of its own shows its range: the worst case may fail on it.
+                let limit = if b.limit_low == b.limit_high {
+                    short(b.limit_low)
+                } else {
+                    format!("{} … {}", short(b.limit_low), short(b.limit_high))
+                };
                 [
                     named(&b.verdict),
-                    vec![short(b.low), short(b.high), self.result(b.ok), short(100.0 * b.share_shown(4))],
+                    vec![short(b.low), short(b.high), limit, self.result(b.ok), short(100.0 * b.share_shown(4))],
                 ]
                 .concat()
             }));
@@ -2988,7 +3059,7 @@ impl Model {
     /// The analysed cycle as the tables of `load_tables`. Empty until a cycle was analysed.
     pub fn cycle_tables(&self) -> Vec<Table> {
         let Some((load, verdicts, _)) = &self.cycle_report else { return Vec::new() };
-        self.load_tables(Analysis::Cycle, load, verdicts, self.bands.as_deref(), None)
+        self.load_tables(Analysis::Cycle, load, verdicts, self.bands.as_deref(), self.cycle_marks.as_ref(), None)
     }
 
     /// The worst corners of the bounds, where the cycle was analysed with that search: per check and motor the worst
@@ -3071,7 +3142,7 @@ impl Model {
     /// The path that was run as the three tables of `load_tables`. Empty until a path was run.
     pub fn path_tables(&self) -> Vec<Table> {
         let Some(run) = &self.path_run else { return Vec::new() };
-        self.load_tables(Analysis::Path, &run.load, &run.verdicts, None, Some(run.deviation))
+        self.load_tables(Analysis::Path, &run.load, &run.verdicts, None, None, Some(run.deviation))
     }
 
     /// The planned path for a plot, with the labels of its two directions: the second axis over the first,

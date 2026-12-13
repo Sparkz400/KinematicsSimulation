@@ -663,13 +663,57 @@ fn size(r: &Request) -> Result<String, String> {
             s1.join(",")
         );
     }
-    json.push_str("],\"verdicts\":[");
+    // What each verdict rests on and what was not judged (`marks`), as `sim-cli verdicts` gives it.
+    let named = if r.config.trim().is_empty() { entry.config() } else { load_config(entry, r.config).map_err(refused)? };
+    let text = if r.config.trim().is_empty() { entry.default_config } else { r.config };
+    let origins = sim_components::marks::Origins::new(entry, text, &named, &cfg).map_err(refused)?;
+    let ids: Vec<&str> = motors.iter().map(|m| m.id).collect();
+    let unjudged = sim_components::marks::not_judged(entry, &cfg, judged.iter().map(|v| (v.check, v.motor))).map_err(refused)?;
+    let bands: Vec<_> = judged.iter().cloned().map(sim_components::analysis::Band::of).collect();
+    let counts = sim_components::marks::Counts::of(&bands, false, unjudged.len());
+    let label = |check: &str, motor: Option<usize>| {
+        tr.tr(&sim_components::report::check_key(check, motor.is_some_and(|k| sim.machine.motor_linear(k)))).to_string()
+    };
+    let not_judged: Vec<String> = unjudged
+        .iter()
+        .map(|n| {
+            format!(
+                "{{\"check\":{},\"label\":{},\"motor\":{},\"reason\":{}}}",
+                quote(n.check),
+                quote(&label(n.check, n.motor)),
+                n.motor.map_or("null".into(), |k| quote(motors[k].id)),
+                quote(&n.text(&tr))
+            )
+        })
+        .collect();
+    let _ = write!(
+        json,
+        "],\"summary\":{},\"all_pass\":{},\"not_judged\":[{}]",
+        quote(&counts.text(&tr)),
+        counts.clean(),
+        not_judged.join(",")
+    );
+    json.push_str(",\"verdicts\":[");
     for (i, v) in judged.iter().enumerate() {
+        let source = origins.verdict(v, &ids);
+        let notes = sim_components::marks::notes(&bands[i], false, &tr);
+        let note_ids = notes.iter().map(|n| n.id()).collect::<Vec<_>>().join(";");
+        let notes: Vec<String> = notes.iter().map(|n| quote(&n.text(&tr))).collect();
+        let _ = write!(
+            json,
+            "{}{{\"unit\":{},\"source\":{},\"source_label\":{},\"notes\":[{}],\"note_ids\":{},\"capped\":{},",
+            if i == 0 { "" } else { "," },
+            quote(&sim_components::marks::unit(&*sim.machine, v)),
+            quote(source.id()),
+            quote(tr.tr(&source.key())),
+            notes.join(","),
+            quote(&note_ids),
+            sim_components::marks::life_above_cap(v)
+        );
         let _ =
             write!(
                 json,
-                "{}{{\"check\":{},\"label\":{},\"motor\":{},\"value\":{},\"limit\":{},\"margin\":{},\"ok\":{}}}",
-                if i == 0 { "" } else { "," },
+                "\"check\":{},\"label\":{},\"motor\":{},\"value\":{},\"limit\":{},\"margin\":{},\"ok\":{}}}",
                 quote(v.check),
                 quote(tr.tr(&sim_components::report::check_key(
                     v.check,

@@ -217,6 +217,9 @@ pub struct CycleLoad {
     pub path_angle_error_rms: f64,
     pub tracking_angle_error_peak: f64,
     pub dwell_angle_error_peak: f64,
+    /// The machine has no axis in m (`[0]`), in rad (`[1]`): the four errors of that kind were not measured, and
+    /// "settling" and "tracking" (or their "-angle" twins) are not judged (`marks::not_judged` lists them).
+    pub unmeasured: [bool; 2],
     /// The tool's distance to the path every millisecond of the measured pass, of which `path_error_peak` is the most:
     /// [time from the pass's start in s, place in m, turn in rad], for the error views (`charts::tool_error`).
     pub path_error_series: Vec<[f64; 3]>,
@@ -1228,6 +1231,7 @@ impl Tally {
             path_error_rms: (self.path_error[0].1 / self.path_error[0].2.max(1) as f64).sqrt(),
             tracking_error_peak: self.tracking_error[0],
             dwell_error_peak: self.dwell_error[0],
+            unmeasured: self.groups.each_ref().map(Vec::is_empty),
             // + 0.0: a machine without turning axes keeps the peaks' start of -0.0, which printed as "-0.000e0".
             path_angle_error_peak: self.path_error[1].0 + 0.0,
             path_angle_error_rms: (self.path_error[1].1 / self.path_error[1].2.max(1) as f64).sqrt(),
@@ -1979,19 +1983,20 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
             out.push(at_most("braking-resistor-peak", None, load.braking_power_peak, limit));
         }
     }
-    if let Some(limit) = rating("settling_tolerance_m") {
+    // Not where the machine has no axis of the kind: a row would pass on an error nobody measured.
+    if let (Some(limit), false) = (rating("settling_tolerance_m"), load.unmeasured[0]) {
         out.push(at_most("settling", None, load.dwell_error_peak, limit));
     }
     // The turn's (an arm's orientation, a turning tool or table), on its own: no metres and radians added.
-    if let Some(limit) = rating("settling_tolerance_rad") {
+    if let (Some(limit), false) = (rating("settling_tolerance_rad"), load.unmeasured[1]) {
         out.push(at_most("settling-angle", None, load.dwell_angle_error_peak, limit));
     }
     // The tool's error while it moves, from where its setpoint was at the same moment, where the config asks a limit
     // for it: the drives' following error window (p2546) trips a drive at its motor, this judges the tool.
-    if let Some(limit) = rating("tracking_tolerance_m") {
+    if let (Some(limit), false) = (rating("tracking_tolerance_m"), load.unmeasured[0]) {
         out.push(at_most("tracking", None, load.tracking_error_peak, limit));
     }
-    if let Some(limit) = rating("tracking_tolerance_rad") {
+    if let (Some(limit), false) = (rating("tracking_tolerance_rad"), load.unmeasured[1]) {
         out.push(at_most("tracking-angle", None, load.tracking_angle_error_peak, limit));
     }
     // A vacuum gripper (effects.gripper_time): the most the held part asked of the cup against its hold over the
@@ -2659,12 +2664,19 @@ fn effect_off(cfg: &Config, path: &str) -> bool {
 
 /// A verdict with what the uncertain parameters do to it: the lowest and the highest value it took, and
 /// whether it passed every time. `verdict` is the one of the config as it is; for a check that only a
-/// bound brings up (the braking resistor, once the DC link is full) it is the first one seen.
+/// bound brings up (the braking resistor, once the DC link is full) it is the first one seen, and `nominal` is false:
+/// a front end shows no value, limit or result of the config as it is for it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Band {
     pub verdict: Verdict,
     pub low: f64,
     pub high: f64,
+    /// The config as it is has this row (run 0).
+    pub nominal: bool,
+    /// The lowest and the highest limit over the runs: a limit with `[bounds]` of its own (a guide's rating, the DC
+    /// link's room) moves too, and a worst case can fail on the limit alone.
+    pub limit_low: f64,
+    pub limit_high: f64,
     /// The worst case passes. Only then does the verdict pass with margin.
     pub ok: bool,
     /// The share of the runs in which the check passed, the config as it is among them. A run in which the
@@ -2673,6 +2685,12 @@ pub struct Band {
 }
 
 impl Band {
+    /// The band of one run's verdict: no bounds, the config as it is.
+    pub fn of(verdict: Verdict) -> Self {
+        let (value, limit, ok) = (verdict.value, verdict.limit, verdict.ok);
+        Band { low: value, high: value, nominal: true, limit_low: limit, limit_high: limit, ok, share: 1.0, verdict }
+    }
+
     /// `share` for showing with this many decimals: cut off, not rounded, so that a share below 1 never
     /// reads as 1 (one failed run in 2001 is 0.999, not 1.000).
     pub fn share_shown(&self, decimals: i32) -> f64 {
@@ -2845,17 +2863,27 @@ fn envelope(
 fn bands_of(runs: Vec<Result<Vec<Verdict>, ConfigError>>) -> Result<Vec<Band>, ConfigError> {
     // The failed runs are counted and divided once: subtracting 1 / total per failure left -5e-16 where all failed.
     let (total, mut bands, mut failed) = (runs.len(), Vec::<Band>::new(), Vec::<usize>::new());
-    for run in runs {
-        for v in run? {
+    for (run, verdicts) in runs.into_iter().enumerate() {
+        for v in verdicts? {
             let fails = usize::from(!v.ok);
             match bands.iter().position(|b| b.verdict.check == v.check && b.verdict.motor == v.motor) {
                 Some(k) => {
                     let b = &mut bands[k];
                     (b.low, b.high, b.ok) = (b.low.min(v.value), b.high.max(v.value), b.ok && v.ok);
+                    (b.limit_low, b.limit_high) = (b.limit_low.min(v.limit), b.limit_high.max(v.limit));
                     failed[k] += fails;
                 }
                 None => {
-                    bands.push(Band { low: v.value, high: v.value, ok: v.ok, share: 1.0, verdict: v });
+                    bands.push(Band {
+                        low: v.value,
+                        high: v.value,
+                        nominal: run == 0,
+                        limit_low: v.limit,
+                        limit_high: v.limit,
+                        ok: v.ok,
+                        share: 1.0,
+                        verdict: v,
+                    });
                     failed.push(fails);
                 }
             }
@@ -5542,6 +5570,50 @@ pub fn compare_effect(entry: &MachineEntry, cfg: &Config, effect: &str) -> Resul
 
 #[cfg(test)]
 mod tests {
+    /// The bands table showed a check that only a run at a bound brought up (the overhead crane's
+    /// "thermal-cycle-repeat", where one bound's warm start did not converge) with that run's value, limit and FAIL in
+    /// the columns of the config as it is, and only the nominal limit of a limit with bounds of its own (the mover
+    /// track's guide load). Run 0 is the config as it is.
+    #[test]
+    fn a_band_says_whether_the_nominal_run_had_it_and_how_far_its_limit_moved() {
+        use super::{Verdict, bands_of};
+        let v = |check, value, limit, ok| Verdict { check, motor: None, value, limit, ok };
+        let runs = vec![
+            Ok(vec![v("guide-load", 900.0, 1000.0, true)]),
+            Ok(vec![v("guide-load", 950.0, 800.0, false), v("thermal-cycle-repeat", 0.5885, 0.1, false)]),
+            Ok(vec![v("guide-load", 850.0, 1200.0, true)]),
+        ];
+        let bands = bands_of(runs).unwrap();
+        let (guide, repeat) = (&bands[0], &bands[1]);
+        assert!(guide.nominal && !repeat.nominal);
+        assert_eq!((guide.limit_low, guide.limit_high), (800.0, 1200.0));
+        assert_eq!((guide.verdict.limit, guide.low, guide.high, guide.ok), (1000.0, 850.0, 950.0, false));
+        assert_eq!((repeat.low, repeat.high, repeat.ok), (0.5885, 0.5885, false));
+    }
+
+    /// The six-axis arm has no axis in m: its "settling" row read 0 against 5 mm, ok, on an error nobody measured.
+    #[test]
+    fn settling_and_tracking_are_not_judged_without_an_axis_of_their_kind() {
+        use super::{CycleLoad, verdicts};
+        let cfg = sim_core::Config::parse(
+            "format_version = 1\n[effects]\ndc_link = false\npart_heating = false\nthermal_feedback = false\n\
+             [ratings]\nsettling_tolerance_m = 1e-3\nsettling_tolerance_rad = 1e-3\ntracking_tolerance_m = 1e-3\n\
+             tracking_tolerance_rad = 1e-3\n",
+        )
+        .unwrap();
+        let judged = |unmeasured: [bool; 2]| -> Vec<&'static str> {
+            let load = CycleLoad { unmeasured, ..CycleLoad::default() };
+            let rows = verdicts(&cfg, &load).unwrap();
+            ["settling", "settling-angle", "tracking", "tracking-angle"]
+                .into_iter()
+                .filter(|c| rows.iter().any(|v| v.check == *c))
+                .collect()
+        };
+        assert_eq!(judged([false, false]), ["settling", "settling-angle", "tracking", "tracking-angle"]);
+        assert_eq!(judged([true, false]), ["settling-angle", "tracking-angle"]);
+        assert_eq!(judged([false, true]), ["settling", "tracking"]);
+    }
+
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
@@ -5987,6 +6059,7 @@ line_module_efficiency = 0.9
             path_angle_error_rms: 0.0,
             tracking_angle_error_peak: 0.0,
             dwell_angle_error_peak: 0.0,
+            unmeasured: [false; 2],
             path_error_series: Vec::new(),
             tripped: false,
             faults: Vec::new(),

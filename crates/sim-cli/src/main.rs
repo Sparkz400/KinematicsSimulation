@@ -1856,14 +1856,27 @@ fn significant(value: f64) -> String {
 /// "collision" judges the run.
 fn verdicts(args: &Args, tr: &Translations) -> Result<(), Failure> {
     use sim_components::analysis::{bounds, verdict_bands, verdict_bands_sampled, verdict_worst};
-    let (entry, cfg) = machine_and_config(args)?;
-    let motors = (entry.build)(&cfg)?.motors().to_vec();
+    let ((_, named), (entry, cfg)) = (named_config(args)?, machine_and_config(args)?);
+    let machine = (entry.build)(&cfg)?;
+    let motors = machine.motors().to_vec();
+    let ids: Vec<&str> = motors.iter().map(|m| m.id).collect();
+    let text = match args.option("--config") {
+        Some(file) => read(file)?,
+        None => entry.default_config.to_string(),
+    };
     // A path's clearance is in its run's verdict "collision"; the configured cycle's is told here.
     if args.option("--path").is_none() {
         let limit = cfg.non_negative("profile.min_clearance_m")?;
         tell_plan(tr, sim_components::collision::check_cycle(entry, &cfg)?, limit);
     }
     let cfg = path_instead(args, entry, cfg)?;
+    let origins = sim_components::marks::Origins::new(entry, &text, &named, &cfg)?;
+    // The columns every table ends with: unit, where the limit comes from, notes (ids, `marks::Note::id`).
+    let marks = |band: &sim_components::analysis::Band, banded: bool| {
+        let notes = sim_components::marks::notes(band, banded, tr).iter().map(|n| n.id()).collect::<Vec<_>>();
+        let v = &band.verdict;
+        format!(",{},{},{}", sim_components::marks::unit(&*machine, v), origins.verdict(v, &ids).id(), notes.join(";"))
+    };
     if args.flag("--worst") {
         if !args.flag("--bands") || args.option("--samples").is_some() || args.option("--seed").is_some() {
             return Err(Failure("cli-error-worst", String::new()));
@@ -1872,7 +1885,7 @@ fn verdicts(args: &Args, tr: &Translations) -> Result<(), Failure> {
         let (worst, runs) = verdict_worst(entry, &cfg, &bounded)?;
         eprintln!("{}", tr.tr_arg("cli-worst-runs", &runs.to_string()));
         let mut out = output(args, "--out")?;
-        writeln!(out, "check,motor,worst,limit,worst_case,at_high_bound,at_low_bound").map_err(io)?;
+        writeln!(out, "check,motor,worst,limit,worst_case,at_high_bound,at_low_bound,unit,source,note").map_err(io)?;
         for w in &worst {
             let v = &w.verdict;
             let at = |high: bool| {
@@ -1885,20 +1898,23 @@ fn verdicts(args: &Args, tr: &Translations) -> Result<(), Failure> {
                     .join(";")
             };
             let result = judged(v.ok);
+            let band = sim_components::analysis::Band::of(v.clone());
             writeln!(
                 out,
-                "{},{},{},{},{result},{},{}",
+                "{},{},{},{},{result},{},{}{}",
                 v.check,
                 v.motor.map_or("", |k| motors[k].id),
                 significant(v.value),
                 significant(v.limit),
                 at(true),
-                at(false)
+                at(false),
+                marks(&band, false)
             )
             .map_err(io)?;
         }
         tell_not_finite(tr, worst.iter().map(|w| &w.verdict));
-        tell_own_unchecked(tr, worst.iter().map(|w| &w.verdict));
+        let nominal = sim_components::analysis::verdict_bands(entry, &cfg, &[])?;
+        tell_not_judged(tr, entry, &cfg, &nominal, &motors)?;
         return out.flush().map_err(io);
     }
     // Whole numbers: at least one sample, and any seed from 0 on.
@@ -1927,46 +1943,62 @@ fn verdicts(args: &Args, tr: &Translations) -> Result<(), Failure> {
     tell_start(tr, row("thermal-warm-start"), row("thermal-cycle-repeat"));
     let result = judged;
     let mut out = output(args, "--out")?;
+    let banded = args.flag("--bands");
     let share = if samples.is_some() { ",pass_share" } else { "" };
     writeln!(
         out,
-        "check,motor,value,limit,result{}{share}",
-        if args.flag("--bands") { ",low,high,worst_case" } else { "" }
+        "check,motor,value,limit,result{}{share}{},unit,source,note",
+        if banded { ",low,high,worst_case" } else { "" },
+        if banded { ",limit_low,limit_high" } else { "" }
     )
     .map_err(io)?;
     for band in &bands {
         let v = &band.verdict;
         let motor = v.motor.map_or("", |k| motors[k].id);
-        let worst = if args.flag("--bands") {
+        let worst = if banded {
             format!(",{},{},{}", significant(band.low), significant(band.high), result(band.ok))
         } else {
             String::new()
         };
         let share = if samples.is_some() { format!(",{:.3}", band.share_shown(3)) } else { String::new() };
-        writeln!(
-            out,
-            "{},{motor},{},{},{}{worst}{share}",
-            v.check,
-            significant(v.value),
-            significant(v.limit),
-            result(v.ok)
-        )
-        .map_err(io)?;
+        let limits =
+            if banded { format!(",{},{}", significant(band.limit_low), significant(band.limit_high)) } else { String::new() };
+        // A row only a run at a bound brought up has no value, limit or result of the config as it is.
+        let nominal = if band.nominal {
+            format!("{},{},{}", significant(v.value), significant(v.limit), result(v.ok))
+        } else {
+            ",,".into()
+        };
+        writeln!(out, "{},{motor},{nominal}{worst}{share}{limits}{}", v.check, marks(band, banded)).map_err(io)?;
     }
     tell_not_finite(tr, bands.iter().map(|b| &b.verdict));
-    tell_own_unchecked(tr, bands.iter().map(|b| &b.verdict));
+    tell_not_judged(tr, entry, &cfg, &bands, &motors)?;
+    if !banded {
+        let nominal: Vec<_> = bands.iter().map(|b| &b.verdict).collect();
+        let resting = sim_components::marks::on_estimates(&origins, &ids, nominal);
+        if !resting.is_empty() {
+            eprintln!("{}", tr.tr_arg("cli-verdicts-on-estimates", &resting.join(", ")));
+        }
+    }
     out.flush().map_err(io)
 }
 
-/// On the error stream, where the verdicts have no row "self-collision": the machine's own parts were not checked (it
-/// has no two parts not joined at its start pose), which is not "clear", as "collision" is left out without obstacles.
-fn tell_own_unchecked<'a>(
+/// On the error stream, after a table of verdicts: each check the config asks for that was not judged, and why
+/// (`marks::not_judged`: a rating missing, no axis of its kind, no own parts to check, judged by `stop` alone). Such a
+/// check is no failure: the exit code stays 0 for it.
+fn tell_not_judged(
     tr: &Translations,
-    mut verdicts: impl Iterator<Item = &'a sim_components::analysis::Verdict>,
-) {
-    if !verdicts.any(|v| v.check == "self-collision") {
-        eprintln!("{}", tr.tr("cli-planned-own-none"));
+    entry: &MachineEntry,
+    cfg: &Config,
+    bands: &[sim_components::analysis::Band],
+    motors: &[sim_core::MotorInfo],
+) -> Result<(), Failure> {
+    let nominal = bands.iter().filter(|b| b.nominal).map(|b| (b.verdict.check, b.verdict.motor));
+    for n in sim_components::marks::not_judged(entry, cfg, nominal)? {
+        let motor = n.motor.map_or(String::new(), |k| format!(" ({})", motors[k].id));
+        eprintln!("{}{motor}: {}", n.check, n.text(tr));
     }
+    Ok(())
 }
 
 /// `sensitivity <machine>`: the cycle with each parameter at its low and at its high bound of the config,

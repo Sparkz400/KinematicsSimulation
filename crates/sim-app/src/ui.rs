@@ -568,10 +568,14 @@ pub fn top_bar(ui: &mut Ui, model: &Model, panels: PanelState, recording: bool, 
         let count = |key: &str, n: usize| {
             if n == 1 { model.tr.tr(&format!("{key}-one")).to_string() } else { model.tr.tr_arg(key, &n.to_string()) }
         };
-        let (summary, color) = if failed == 0 {
-            (count("ui-verdicts-pass", checks.len()), PASS)
-        } else {
-            (count("ui-verdicts-fail", failed), LIMIT)
+        // Never "all pass" where a check was not judged or fails within the bounds (`marks::Counts`): those are said,
+        // the second in amber.
+        let (summary, color) = match model.cycle_marks.as_ref().map(|m| m.counts) {
+            Some(c) if !c.clean() => {
+                (c.text(&model.tr), if c.fail > 0 { LIMIT } else if c.fail_within_bounds > 0 { NOTE } else { PASS })
+            }
+            _ if failed == 0 => (count("ui-verdicts-pass", checks.len()), PASS),
+            _ => (count("ui-verdicts-fail", failed), LIMIT),
         };
         let all = ui
             .add(egui::Button::new(RichText::new(summary).color(color).strong()).frame(false))
@@ -1265,7 +1269,10 @@ fn picked_check(ui: &mut Ui, model: &Model, check: &'static str, panels: PanelSt
 
 /// A verdict's value, limit and share of the limit as cells of a grid row, and the row's end.
 fn verdict_cells(ui: &mut Ui, model: &Model, v: &Verdict) {
-    let (value, limit) = sim_app::model::short_pair(v.value, v.limit, v.ok);
+    let (mut value, limit) = sim_app::model::short_pair(v.value, v.limit, v.ok);
+    if sim_components::marks::life_above_cap(v) {
+        value = format!("> {}", sim_app::model::short(sim_components::marks::LIFE_CAP_H));
+    }
     ui.label(value);
     ui.label(limit);
     match usage(v) {

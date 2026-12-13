@@ -604,8 +604,9 @@ async def check_sizing(
     session: str, bands: bool = False, path: str | None = None, top: int = MAX_ROWS, ctx: Context | None = None
 ) -> dict[str, Any]:
     """Pass or fail of the configured cycle (or a `path`, text of a path file) against every rating: per check and
-    motor the value, the limit, the margin and a one-line meaning; tightest first. `bands` adds each check's range over
-    the estimates' bounds and whether the worst case passes (slower)."""
+    motor the value, the limit, the margin, a one-line meaning, the unit, where the limit comes from (source) and notes;
+    tightest first. not_judged lists the checks asked for that were not judged, and why. `bands` adds each check's
+    range with each estimate alone at its bounds and whether that worst case passes (slower)."""
     cfg = _config(session)
     r = await _call(ctx, "verdicts", ks.verdicts, cfg, bands=bands, path=path)
     rows = []
@@ -615,15 +616,29 @@ async def check_sizing(
         row["margin_share"] = _margin(r["value"][i], r["limit"][i], r["ok"][i])
         rows.append(row)
     rows.sort(key=lambda x: (x["ok"], x.get("worst_ok", True), x["margin_share"] if x["margin_share"] is not None else 9))
-    failed = [f"{x['check']}" + (f" ({x['motor']})" if x["motor"] else "") for x in rows if not x["ok"]]
+    # A row only a bound brought up (nominal false) is no result of the config as it is.
+    nominal = [x for x in rows if x.get("nominal", True)]
+    failed = [f"{x['check']}" + (f" ({x['motor']})" if x["motor"] else "") for x in nominal if not x["ok"]]
+    unjudged = ks.not_judged(cfg, r)
+    not_judged = [
+        {"check": c, "motor": m, "reason": why}
+        for c, m, why in zip(unjudged["check"], unjudged["motor"], unjudged["reason"])
+    ]
     out = {
         "passed": not failed,
         "failed": failed,
+        "not_judged": not_judged,
+        "on_estimates": sorted({x["check"] for x in nominal if x["source"] in ("estimate", "placeholder")}),
         **_capped(rows, top),
-        "notes": "margin_share: share of the limit left (negative: exceeded by). value and limit are in the unit in "
-        "brackets at the end of meaning. "
-        + ("worst_ok judges the worst case within the bounds. " if bands else "Without bands: at the nominal values only. ")
-        + "Settling, stops' verdicts and the time-optimal plan's whole-cycle limits are not all covered here. "
+        "notes": "margin_share: share of the limit left (negative: exceeded by). value and limit are in unit. source: "
+        "where the limit comes from; a pass on an estimate or a placeholder (on_estimates) is no pass on catalogue data. "
+        "A check in not_judged is no pass. A life above 1e6 h (note life-above-1e6-h) only says the part does not wear "
+        "out on this cycle. "
+        + (
+            "worst_ok judges each estimate alone at its bounds, one at a time (not the worst corner of all at once). "
+            if bands
+            else "Without bands: at the nominal values only; run with bands to test the checks in on_estimates. "
+        )
         + ESTIMATES,
     }
     if bands:

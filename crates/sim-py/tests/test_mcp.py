@@ -119,6 +119,10 @@ def test_describe_check_analyze_margins_accuracy(machine):
     assert all(r["meaning"] and not r["meaning"].startswith("check-") for r in rows)
     margins = [r["margin_share"] for r in rows if r["ok"] and r["margin_share"] is not None]
     assert margins == sorted(margins)
+    # Each row says where its limit comes from; what was not judged is listed, not counted as a pass.
+    assert all(r["source"] in ("catalogue", "cad", "fixed", "set", "not-stated", "estimate", "placeholder") for r in rows)
+    unjudged = ks.not_judged(cfg, v)
+    assert [n["check"] for n in sizing["not_judged"]] == list(unjudged["check"])
     for r in rows:
         if r["margin_share"] is not None and r["limit"]:
             # The share of the limit left: |limit - value| / |limit|, to the 4 digits given.

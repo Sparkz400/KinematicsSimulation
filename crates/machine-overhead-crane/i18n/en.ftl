@@ -27,6 +27,7 @@ quantity-floor-force = Floor force on the load
 quantity-brake-load = Rope torque at the hoist motor
 check-rope-max-tension = Rope tension, highest, against the breaking load over the safety factor [N]
 check-rope-min-tension = Rope tension, the most it fell below the least tension (slack rope) [N]
+check-note-rope-min-tension = the value is the shortfall below the least rope tension, not the tension: 0 means the rope never went below it
 check-residual-sway = Load sway left at a dwell (pick and place), amplitude [m]
 check-hoist-brake = Rope torque at the hoist motor against its brake over the brake safety factor [N m]
 effect-rope_damping = Damping in the rope

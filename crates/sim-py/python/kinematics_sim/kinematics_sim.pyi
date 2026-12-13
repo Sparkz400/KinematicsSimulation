@@ -157,8 +157,14 @@ def verdicts(
     path_file: str | None = None,
     time_optimal: bool = False,
 ) -> dict[str, Any]:
-    """The checks of the cycle, one row per check and motor; with bands their low, high and worst case; with
-    bands and worst the worst corner of the bounds per check (worst, worst_ok, at_high_bound, at_low_bound, runs)."""
+    """The checks of the cycle, one row per check and motor; with bands their low, high and worst case (and nominal,
+    limit_low, limit_high); with bands and worst the worst corner of the bounds per check (worst, worst_ok,
+    at_high_bound, at_low_bound, runs). Every table has unit, source (where the limit comes from: catalogue, cad,
+    fixed, set, not-stated, estimate, placeholder) and note (ids joined by ";")."""
+
+def not_judged(config: Config, judged: dict[str, Any], *, lang: Literal["en", "de"] = "en") -> dict[str, list[Any]]:
+    """The checks the config asks for that `judged` (a `verdicts` result of the same config) has no row of: check,
+    motor and reason. No pass and no failure."""
 
 def sizing(
     config: Config,
