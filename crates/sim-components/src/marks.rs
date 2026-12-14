@@ -86,12 +86,14 @@ pub struct Origins {
     gearbox_named: bool,
 }
 
-/// The ratings `catalog::apply_gearbox` leaves as they are where the gearbox's row prints none (the last two always).
-const KEPT_GEARBOX_RATINGS: [&str; 4] = [
+/// The ratings `catalog::apply_gearbox` leaves as they are where the gearbox's row prints none (the pulley bearing's
+/// always; n2B with the torque it is stated at).
+const KEPT_GEARBOX_RATINGS: [&str; 5] = [
     "ratings.gearbox_max_input_speed_rpm",
     "ratings.shaft_max_radial_load_n",
     "ratings.pulley_bearing_load_rating_n",
     "ratings.gearbox_reference_speed_rpm",
+    "ratings.gearbox_life_reference_torque_nm",
 ];
 
 impl Origins {
@@ -208,7 +210,12 @@ pub const LIMIT_KEYS: &[(&str, &[&str])] = &[
     ("pulley-bearing-life", &["ratings.required_life_h", "ratings.pulley_bearing_load_rating_n"]),
     (
         "gearbox-life",
-        &["ratings.required_life_h", "ratings.gearbox_rated_torque_nm", "ratings.gearbox_reference_speed_rpm"],
+        &[
+            "ratings.required_life_h",
+            "ratings.gearbox_rated_torque_nm",
+            "ratings.gearbox_reference_speed_rpm",
+            "ratings.gearbox_life_reference_torque_nm",
+        ],
     ),
     (
         "gearbox-gearing-life",

@@ -37,6 +37,7 @@ param-plate_radius_m = Plate part radius (part centre to forearm pair)
 param-upper_arm_m = Upper arm length
 param-forearm_m = Forearm length
 param-forearm_spacing_m = Distance of the two rods of a forearm pair (view only)
+param-carriage_drop_m = Carriage centre under the plane of the rods' plate ends (view and own-part check)
 param-radius_m = Radius
 param-top_z_m = Top, height below the shoulder plane
 param-height_edge_m = Height at the edge

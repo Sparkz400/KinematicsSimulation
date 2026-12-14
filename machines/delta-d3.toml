@@ -487,14 +487,14 @@ line_module_efficiency = 0.98
 required_life_h = 20000.0
 # Reliability of the bearing lives, %: the life factor a1 of ISO 281 (see docs/config-reference.md). 90 to 99.95.
 bearing_reliability_percent = 90.0
-# The output speed n2B at which the planet bearings last 20000 h at the rated torque, for the gearbox life
-# 20000 h * (n2B / n2) * (M2N / M2eq)^(10/3), whose M2N is gearbox_rated_torque_nm. [catalogue] Siemens prints
-# n2B = 59 r/min for the SP100, two stages, ratio 20, frame 05 (equipment manual 04/2025, Table 6-74, standard
-# lubricant) at its own rated torque, 347 N m (Table 6-61); with WITTENSTEIN's T2N 259 N m above as M2N the same life
-# needs n2B = 59 * (347 / 259)^(10/3) = 156.4 r/min, derived so that the formula takes Siemens' pair. (59 r/min with
-# 259 N m, until 14 December 2026, gave 0.377 of that life.) A gearbox named in [parts] does not set it: naming
-# SP100-05-20 brings Siemens' 347 N m as M2N, and with it 59 r/min is the figure.
-gearbox_reference_speed_rpm = 156.4
+# The planet bearings' life 20000 h * (n2B / n2) * (M2N / M2eq)^(10/3) takes the output speed n2B and the torque M2N
+# it is stated at from one sheet. [catalogue] Siemens prints n2B = 59 r/min for the SP100, two stages, ratio 20, frame
+# 05 (equipment manual 04/2025, Table 6-74, standard lubricant) at its own rated torque, M2N = 347 N m (Table 6-61), not
+# at WITTENSTEIN's T2N (gearbox_rated_torque_nm above, which the other checks take). Until 14 December 2026 the life
+# took 59 r/min with 259 N m: 0.377 of it. A gearbox named in [parts] brings both where its row prints n2B (Siemens'
+# SP100 rows do) and keeps these two where it does not.
+gearbox_reference_speed_rpm = 59.0
+gearbox_life_reference_torque_nm = 347.0
 # The fatigue of the gearbox's gearing above its rated torque, by Palmgren and Miner's damage sum over the cycle's
 # output torque (Siemens' own method is in its gearbox manual, which is not in this repository), on a Woehler line
 # through gearbox_max_torque_nm (M2max, here WITTENSTEIN's T2B; see its rate of cycles above) for at most 30000 output

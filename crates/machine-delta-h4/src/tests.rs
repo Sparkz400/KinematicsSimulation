@@ -578,8 +578,8 @@ fn the_rods_spin_is_in_the_frame_momentum_by_a_finite_difference() {
 
 /// The slanted pieces are capsules along their own direction and the tool's bar is one: the two plate parts, eight
 /// forearm rods, four upper arms and the bar make 15, the bar of radius 7.5 mm from p - 0.06 (cos c, sin c, 0) to
-/// p + 0.06 (cos c, sin c, 0), 40 mm under the carriage's point (c = 0.5 rad here); the carriage and the payload stay
-/// boxes.
+/// p + 0.06 (cos c, sin c, 0), 40 mm under the carriage's centre, which hangs 60 mm under the tool's point
+/// (`geometry.carriage_drop_m`; c = 0.5 rad here); the carriage and the payload stay boxes.
 #[test]
 fn the_slanted_pieces_and_the_tool_bar_are_capsules() {
     let m = h4(&[]);
@@ -590,8 +590,8 @@ fn the_slanted_pieces_and_the_tool_bar_are_capsules() {
     let (c, p) = (m.turn(&state).0, [0.1, 0.05, -0.9]);
     close(c, 0.5, 1e-12, "the tool's turn");
     let ends = [
-        [p[0] - 0.06 * c.cos(), p[1] - 0.06 * c.sin(), p[2] - 0.04],
-        [p[0] + 0.06 * c.cos(), p[1] + 0.06 * c.sin(), p[2] - 0.04],
+        [p[0] - 0.06 * c.cos(), p[1] - 0.06 * c.sin(), p[2] - 0.1],
+        [p[0] + 0.06 * c.cos(), p[1] + 0.06 * c.sin(), p[2] - 0.1],
     ];
     let near = |a: V3, b: V3| norm(sub(a, b)) < 1e-9;
     assert!(
@@ -800,14 +800,14 @@ fn the_bending_adds_its_states_and_its_loss_signal_and_nothing_with_the_switch_o
 /// The tube's own share (effects.arm_tube_inertia) by hand, at the centre 850 mm down with rigid gearboxes (the roots
 /// held), the forearms lumped (m_elbow + 2/3 m_fb = 0.816690 kg at each elbow). Out of the planes the forearms lie in
 /// the arms' planes, so each elbow's move is a mode of its own on k_l = 448781.4 N/m: the elbow, 33/140 of the tube
-/// (0.33 kg, the static shape's int psi^2) and the elbow's twist, J = 2.9e-4 + 2/3 0.7 (0.1 / 2)^2 = 1.456723e-3 kg m^2
-/// times (1.5 / 0.5)^2 = 9: m = 0.816690 + 0.33 + 0.013111 = 1.159801 kg, 99.00 Hz (without the share 0.816690 kg,
+/// (0.33 kg, the static shape's int psi^2) and the elbow's twist, J = 2.9e-4 + 2/3 0.7 (0.06 / 2)^2 = 7.10021e-4 kg m^2
+/// times (1.5 / 0.5)^2 = 9: m = 0.816690 + 0.33 + 0.006390 = 1.153080 kg, 99.29 Hz (without the share 0.816690 kg,
 /// 117.98 Hz). In the planes the four elbows together (as `the_bend_mode_of_the_four_elbows_together_is_the_hand_calculated_one`)
 /// carry 33/140 of the tube's inertia about the shoulder more, 33/140 1.4 0.25 = 0.0825 kg m^2: k_b / (0.76009 + 0.0825),
 /// 58.08 Hz.
 #[test]
 fn the_tubes_share_moves_the_bend_modes_by_hand() {
-    let lateral = |tube: bool| 448781.4 / (0.816690 + if tube { 0.33 + 1.456723e-3 * 9.0 } else { 0.0 });
+    let lateral = |tube: bool| 448781.4 / (0.816690 + if tube { 0.33 + 7.100210e-4 * 9.0 } else { 0.0 });
     let z = -0.85;
     let t = angle_by_hand(0.0, 0.0, z);
     let (e, la) = (0.18, 0.5);
@@ -816,7 +816,7 @@ fn the_tubes_share_moves_the_bend_modes_by_hand() {
     let i_tip = la * la * (0.35 + 0.6667 * 0.7);
     let together = |tube: bool| K_BEND / (i_tip + if tube { 0.0825 } else { 0.0 } + 4.0 * m * jz * jz);
     let hz = |w2: f64| w2.sqrt() / std::f64::consts::TAU;
-    close(hz(lateral(true)), 99.00, 2e-4, "out of the planes, by hand");
+    close(hz(lateral(true)), 99.29, 2e-4, "out of the planes, by hand");
     close(hz(lateral(false)), 117.98, 2e-4, "without the share");
     close(hz(together(true)), 58.08, 2e-4, "in the planes, by hand");
     for tube in [false, true] {
@@ -837,8 +837,8 @@ fn the_tubes_share_moves_the_bend_modes_by_hand() {
 
 /// The tube's single mode against the exact Euler-Bernoulli cantilever (`beam::cantilever_first_frequency`), the root
 /// clamped: tube 1.4 kg over 0.5 m, at its tip the elbow block and the rods' sixth (0.35 + 0.7 / 6 = 0.466667 kg), out
-/// of the plane also the twist inertia J = 2.9e-4 + 0.7 / 6 (0.1 / 2)^2 = 5.816667e-4 kg m^2 on the tip's slope. The
-/// static shape with 3 E I / L^3 (Rayleigh) reads both modes from above, by +0.25 % in the plane and +0.23 % out of it;
+/// of the plane also the twist inertia J = 2.9e-4 + 0.7 / 6 (0.06 / 2)^2 = 3.95e-4 kg m^2 on the tip's slope. The
+/// static shape with 3 E I / L^3 (Rayleigh) reads both modes from above, by +0.25 % in the plane, +0.235 % out of it;
 /// the arm's sag under its own weight and the elbow's, g (3/8 m + M) L^3 / (3 E I), is the exact g L^3 (m / 8 + M / 3)
 /// / (E I). Before 22 November the first exact mode's shape with the static stiffness read the modes 0.98 % and 0.95 %
 /// low and the sag 2.3 % high (0.3915 m in place of 3/8 m).
@@ -848,7 +848,7 @@ fn the_tubes_mode_and_sag_are_the_exact_cantilevers() {
     let d = h4(&["effects.arm_bending = true", "effects.arm_tube_inertia = true", "effects.forearm_inertia = true"]);
     let (b, la, m, tip) = (d.bending.unwrap(), 0.5, d.tube_mass, d.m_elbow);
     close(tip, 0.35 + 0.7 / 6.0, 1e-12, "the elbow");
-    close(d.twist_inertia, 2.9e-4 + 0.7 / 6.0 * 0.0025, 1e-9, "the twist inertia");
+    close(d.twist_inertia, 2.9e-4 + 0.7 / 6.0 * 0.0009, 1e-9, "the twist inertia");
     let (ei_plane, ei_across) = (b.k * la / 3.0, b.k_lateral * la.powi(3) / 3.0);
     // In the plane in the elbow's turn: the inertia about the shoulder of what moves with it.
     let in_plane = (b.k / d.tip_inertia).sqrt() / cantilever_first_frequency(ei_plane, m, tip, 0.0, la) - 1.0;
@@ -908,19 +908,42 @@ fn the_tubes_kinetic_energy_is_the_cantilever_modes() {
     close(light.tube_mass, 0.96, 1e-12, "the tube mass");
 }
 
-/// The carriage is checked against the forearm rods' plate ends: it sits on the slide between the plate's two parts,
-/// which the tool's turn moves under it, so the two are not joined. At the cycle's quarter turn (pose -0.1525, 0,
-/// -0.851, turn pi/2) the slide has moved each plate part (pi/2) / 30 rad/m = 52.36 mm along its diagonal, 37.02 mm
-/// along x and y: the plate end of a rod of arm 1, 70 mm out along x and 50 mm (half the rods' spacing) across at rest,
-/// lies 70 - 37.02 = 32.98 mm from the carriage's centre along x and 50 - 37.02 = 12.98 mm across, inside its 80 mm
-/// square: 40 - 32.98 = 7.02 mm from its nearest face, and the rod's 7 mm radius beyond, -14.02 mm. Until 14 December
-/// 2026 the check joined every pair nearer than profile.min_clearance_m (25 mm) at the start pose, where these two lie
-/// sqrt(30^2 + 10^2) - 7 = 24.6 mm apart at the shipped plate radius of 70 mm and 25.1 mm at 70.5 mm (the rod's end
-/// 30 and 10 mm off the carriage's corner): the overlap was reported at the second and not at the first.
+/// The carriage (pinion, gear stage, flange) hangs `geometry.carriage_drop_m` = 60 mm under the plane of the rods'
+/// plate-end joints, so the rods' ends, which the slide moves past the carriage's centre (at +-180 degrees each plate
+/// part 104.7 mm along its diagonal, 74 mm along x and y, beyond the plate radius), pass over it. Over the whole turn,
+/// at the plate radius's bounds and across the working range the nearest two parts not joined are then the carriage's
+/// top face and a rod's end: 60 - 25 (half the carriage's 50 mm) - 7 (the rod's radius) = 28 mm, above
+/// `profile.min_clearance_m` (25 mm). At rest and the plate radius's low bound, 60 mm, the rods of two arms on
+/// different plate parts are next: at the plate's corner their ends (R, -s/2) and (s/2, -R) lie sqrt(2) (R - s/2)
+/// apart, with the rods' spacing s = 60 mm sqrt(2) 30 - 14 = 28.43 mm, and the slide moves them along (1, -1), across
+/// that, only apart. In the plate parts' plane, the design until 14 December 2026, a rod's end passes through the
+/// carriage: an end of arm 1's pair, (70, -30) mm from the plate part's centre at rest, moved 50 mm along x and y by
+/// the slide (a turn of 0.05 sqrt(2) 30 = 2.12 rad), lies at (20, 20) mm, 20 mm inside two faces of the 80 mm square:
+/// -(20 + 7) = -27 mm.
 #[test]
-fn the_carriage_is_checked_against_the_rods_ends_which_the_tool_s_turn_moves_under_it() {
-    use sim_components::collision::{Body, check_cycle};
-    let own = check_cycle(&ENTRY, &ENTRY.config()).unwrap().unwrap().own.unwrap();
-    assert_eq!(own.bodies, [Body::Box(0), Body::Capsule(2)], "{own:?}");
-    close(own.clearance, -0.01402, 0.01, "the carriage over a rod's plate end, m");
+fn the_carriage_hangs_under_the_rods_ends_which_the_tool_s_turn_moves_over_it() {
+    use sim_components::collision::{Body, PlanCheck, SelfClearance, check_path};
+    use std::f64::consts::PI;
+    let own = |edits: &[&str], xyz: [f64; 3], turns: &[f64]| -> SelfClearance {
+        let m = h4(edits);
+        let poses: Vec<Vec<f64>> = turns.iter().map(|&c| vec![xyz[0], xyz[1], xyz[2], c]).collect();
+        let mut check = PlanCheck::keeping(0.0);
+        check_path(&m, &[], &poses, &mut check);
+        check.own.unwrap()
+    };
+    let limit = ENTRY.config().f64("profile.min_clearance_m").unwrap();
+    let range = [[0.1525, 0.0, -0.85], [-0.1525, 0.0, -0.875], [0.0, 0.0, -1.1], [0.6, 0.0, -0.8], [0.0, -0.6, -0.8]];
+    for radius in ["0.06", "0.07", "0.08"] {
+        let radius = format!("geometry.plate_radius_m = {radius}");
+        for xyz in range.iter().copied().chain([[0.42, 0.42, -0.8]]) {
+            let near = own(&[&radius], xyz, &[-PI, 0.0, PI]);
+            assert!(near.clearance > limit && matches!(near.bodies[0], Body::Box(0)), "{radius} {xyz:?}: {near:?}");
+            close(near.clearance, 0.028, 1e-9, "the carriage's top under a rod's end, m");
+        }
+    }
+    let corner = own(&["geometry.plate_radius_m = 0.06"], [0.0, 0.0, -0.9], &[0.0]);
+    assert!(matches!(corner.bodies, [Body::Capsule(_), Body::Capsule(_)]), "{corner:?}");
+    close(corner.clearance, 2f64.sqrt() * 0.03 - 0.014, 1e-9, "two arms' rods at the plate's corner, m");
+    let flat = own(&["geometry.carriage_drop_m = 0.0"], range[0], &[0.0, PI]);
+    close(flat.clearance, -0.027, 1e-3, "a rod's end through the carriage in the plate's plane, m");
 }

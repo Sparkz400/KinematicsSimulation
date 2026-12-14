@@ -305,6 +305,7 @@ param-pulley_bearing_fatigue_limit_n = Pulley shaft bearing fatigue load limit C
 param-pulley_bearing_mean_diameter_mm = Pulley shaft bearing mean diameter [mm]
 param-gearbox_gearing_wohler_exponent = Gearbox gearing, exponent of the S-N line
 param-gearbox_reference_speed_rpm = Gearbox reference output speed for 20000 h at rated torque [rpm]
+param-gearbox_life_reference_torque_nm = Gearbox torque the reference output speed n2B is stated at (same sheet) [N m]
 param-belt_width_mm = Belt width [mm]
 param-belt_service_factor = Belt service factor on the tooth load
 param-belt_teeth_in_mesh = Belt teeth in mesh on a driven pulley
