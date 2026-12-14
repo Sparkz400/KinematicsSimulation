@@ -261,15 +261,15 @@ Grenzen bei dieser Aufgabe:
 ```text
 $ sim-cli verdicts t-gantry --set effects.shared_dc_link=true
 ...
-dc-link-energy,a,6.205,6.205,ok
-braking-resistor-continuous,a,0.06270,20.00,ok
-braking-resistor-peak,a,21.80,500.0,ok
-dc-link-overvoltage,a,224.7,257.6,ok
+dc-link-energy,a,6.205,6.205,ok,J,placeholder,link-full
+braking-resistor-continuous,a,0.06448,20.00,ok,W,placeholder,
+braking-resistor-peak,a,21.79,500.0,ok,W,placeholder,
+dc-link-overvoltage,a,224.7,257.6,ok,V,not-stated,
 ...
-dc-link-energy,b,6.205,6.205,ok
-braking-resistor-continuous,b,0.06270,20.00,ok
-braking-resistor-peak,b,21.80,500.0,ok
-dc-link-overvoltage,b,224.7,257.6,ok
+dc-link-energy,b,6.205,6.205,ok,J,placeholder,link-full
+braking-resistor-continuous,b,0.06448,20.00,ok,W,placeholder,
+braking-resistor-peak,b,21.79,500.0,ok,W,placeholder,
+dc-link-overvoltage,b,224.7,257.6,ok,V,not-stated,
 ...
 ```
 
@@ -326,11 +326,11 @@ Was ein Bauteil nach Namen **nicht** setzt und was daraus folgt:
 
 ```text
 $ sim-cli verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml --motor 1FK2204-6AF
-motor-peak,a,0.3563,1.000,ok
-motor-thermal,a,12.40,100.0,ok
+motor-peak,a,0.3559,1.000,ok,1,catalogue,
+motor-thermal,a,12.33,100.0,ok,K,catalogue,
 ...
-settling,,0.00002974,0.0001000,ok
-belt-least-tension,,251.6,0,ok
+settling,,0.00002910,0.0001000,ok,m,not-stated,
+belt-least-tension,,251.1,0,ok,N,not-stated,
 ```
 
 Der Rotor des 1FK2204-6AF hat ein Drittel der Trägheit des 1FK2205-4AF aus der Konfiguration; die Verstärkung geht von 0,45 auf 0,14 N m s/rad. (Für diesen Motor ist zufällig auch 0,45 ruhig.) Der 1FK2104-5AF hat ein Neuntel der Trägheit: Bleibt die Verstärkung bei 0,45, schwingt er, und seine Wicklung kommt nie zur Ruhe. Auf 0,049 angepasst und mit Kv bei 50 (`--set drive.kv_1_s=50`) liegt er an der Stabilitätsgrenze des Lageregelkreises: Er kommt in den Verweilzeiten nicht zur Ruhe (22,8 mm neben dem Ziel), und die Übertemperatur seiner Wicklung schwingt nicht ein (Kv 49,9 gibt 3,8 mm und einen Zyklus, der sich nicht wiederholt, 50,1 gibt 22 mm). Die Anpassung senkt Kv mit der Verstärkung, auf 24, und dann fährt er den Zyklus ruhig mit 1,22 N m Effektivmoment und verfehlt `settling` (0,15 mm gegen 0,1 mm): Seine Verstärkung, am Rotor begrenzt, ist zu klein, um in der Verweilzeit zur Ruhe zu kommen.
@@ -640,27 +640,27 @@ $ sim-cli verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml --band
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 check,motor,value,limit,result,low,high,worst_case,limit_low,limit_high,unit,source,note
 (Zeilen unten ohne ihre letzten fünf Spalten)
-motor-peak,a,0.2976,1.000,ok,0.2879,0.3193,ok
-motor-thermal,a,9.042,100.0,ok,8.878,9.494,ok
-motor-s1,a,1.480,5.836,ok,1.455,1.547,ok
-motor-speed,a,157.0,628.3,ok,157.0,157.0,ok
-drive-current,a,1.167,5.000,ok,1.146,1.222,ok
-drive-peak-current,a,2.921,19.00,ok,2.826,3.136,ok
-pulley-torque,a,3.151,12.50,ok,3.021,3.418,ok
-gearbox-radial-load,a,983.8,2000,ok,783.8,1184,ok
-pulley-bearing-life,a,325714,20000,ok,73149,1194249,ok
-belt-tooth-load,a,0.3560,1.000,ok,0.2966,0.5085,ok
-dc-link-energy,a,9.943,9.943,ok,4.971,23.84,ok
-braking-resistor-continuous,a,8.264,100.0,ok,4.463,13.12,ok
-braking-resistor-peak,a,204.5,5700,ok,151.3,221.6,ok
-dc-link-overvoltage,a,770.0,820.0,ok,713.0,790.0,ok
+motor-peak,a,0.2976,1.000,ok,0.2879,0.3193,ok,1.000,1.000,1,catalogue,
+motor-thermal,a,9.042,100.0,ok,8.878,9.494,ok,100.0,100.0,K,catalogue,
+motor-s1,a,1.480,5.836,ok,1.455,1.547,ok,5.836,5.836,N m,catalogue,
+motor-speed,a,157.0,628.3,ok,157.0,157.0,ok,628.3,628.3,rad/s,catalogue,
+drive-current,a,1.167,5.000,ok,1.146,1.222,ok,5.000,5.000,A,catalogue,
+drive-peak-current,a,2.921,19.00,ok,2.826,3.136,ok,19.00,19.00,A,catalogue,
+pulley-torque,a,3.151,12.50,ok,3.021,3.418,ok,12.50,12.50,N m,catalogue,
+gearbox-radial-load,a,983.8,2000,ok,783.8,1184,ok,1500,3000,N,estimate,
+pulley-bearing-life,a,325714,20000,ok,73149,1194249,ok,20000,20000,h,estimate,
+belt-tooth-load,a,0.3560,1.000,ok,0.2966,0.5085,ok,1.000,1.000,1,catalogue,
+dc-link-energy,a,9.943,9.943,ok,4.971,23.84,ok,4.971,33.14,J,estimate,link-full
+braking-resistor-continuous,a,8.264,100.0,ok,4.463,13.12,ok,100.0,100.0,W,catalogue,
+braking-resistor-peak,a,204.5,5700,ok,151.3,221.6,ok,5700,5700,W,catalogue,
+dc-link-overvoltage,a,770.0,820.0,ok,713.0,790.0,ok,820.0,820.0,V,catalogue,
 ...
-settling,,0.00003532,0.0001000,ok,0.00003117,0.00003990,ok
-belt-tension,,555.9,2140,ok,455.9,655.9,ok
-belt-least-tension,,255.7,0,ok,155.7,355.7,ok
-guide-load,,184.7,2000,ok,176.7,284.7,ok
-guide-life,,3767778,20000,ok,470972,30142221,ok
-thermal-warm-start,,0.00003900,0.1000,ok,0.00001676,0.0001147,ok
+settling,,0.00003532,0.0001000,ok,0.00003117,0.00003990,ok,0.0001000,0.0001000,m,not-stated,
+belt-tension,,555.9,2140,ok,455.9,655.9,ok,2140,2140,N,estimate,
+belt-least-tension,,255.7,0,ok,155.7,355.7,ok,0,0,N,not-stated,
+guide-load,,184.7,2000,ok,176.7,284.7,ok,1000,4000,N,estimate,
+guide-life,,3767778,20000,ok,470972,30142221,ok,20000,20000,h,estimate,life-above-1e6-h
+thermal-warm-start,,0.00003900,0.1000,ok,0.00001676,0.0001147,ok,0.1000,0.1000,K,fixed,
 ```
 
 `low` und `high` sind der kleinste und der größte Wert, den die Prüfung über alle Läufe angenommen hat: die Konfiguration, wie sie ist, und jeder Parameter mit Grenzen an seiner unteren und an seiner oberen Grenze. `worst_case` ist nur dann `ok`, wenn die Prüfung in jedem Lauf bestanden wurde. Hier besteht jede Prüfung in jedem Lauf: Mit der Vorspannung an ihrer unteren Grenze von 350 N behält das schlaffste Trum 156 N Riemenkraft, das Werkzeug steht beim Verweilen höchstens 0,040 mm neben seinem Ziel, und der Riemen zieht mit höchstens 1202 N an einer Scheibenwelle. Die Lager der Scheibenwellen halten 324100 h wie geschrieben und mindestens 72800 h, bei 20000 h gefordert (die von Motor B, die kürzeren). Ihre Tragzahl und die Schmierwerte hinter a_ISO sind Schätzungen (Festo veröffentlicht keine; siehe die Kommentare in der Konfiguration). Dieser Lauf hat 139 Zyklen simuliert (69 Werte mit Grenzen, 2 · 69 + 1, wie die Fehlerbänder des Optimierers unten sie zählen), auf allen Prozessorkernen.
@@ -683,27 +683,27 @@ $ sim-cli verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml --band
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 check,motor,value,limit,result,low,high,worst_case,pass_share,limit_low,limit_high,unit,source,note
 (Zeilen unten ohne ihre letzten fünf Spalten)
-motor-peak,a,0.2976,1.000,ok,0.2837,0.3455,ok,1.000
-motor-thermal,a,9.042,100.0,ok,8.770,9.923,ok,1.000
-motor-s1,a,1.480,5.836,ok,1.438,1.615,ok,1.000
-motor-speed,a,157.0,628.3,ok,157.0,157.0,ok,1.000
-drive-current,a,1.167,5.000,ok,1.132,1.272,ok,1.000
-drive-peak-current,a,2.921,19.00,ok,2.784,3.394,ok,1.000
-pulley-torque,a,3.151,12.50,ok,2.973,3.726,ok,1.000
-gearbox-radial-load,a,983.8,2000,ok,780.2,1192,ok,1.000
-pulley-bearing-life,a,325714,20000,ok,55657,5821420,ok,1.000
-belt-tooth-load,a,0.3560,1.000,ok,0.2910,0.5594,ok,1.000
-dc-link-energy,a,9.943,9.943,ok,4.968,31.72,ok,1.000
-braking-resistor-continuous,a,8.264,100.0,ok,0.1323,14.76,ok,1.000
-braking-resistor-peak,a,204.5,5700,ok,16.58,233.9,ok,1.000
-dc-link-overvoltage,a,770.0,820.0,ok,680.9,789.7,ok,1.000
+motor-peak,a,0.2976,1.000,ok,0.2837,0.3455,ok,1.000,1.000,1.000,1,catalogue,
+motor-thermal,a,9.042,100.0,ok,8.770,9.923,ok,1.000,100.0,100.0,K,catalogue,
+motor-s1,a,1.480,5.836,ok,1.438,1.615,ok,1.000,5.836,5.836,N m,catalogue,
+motor-speed,a,157.0,628.3,ok,157.0,157.0,ok,1.000,628.3,628.3,rad/s,catalogue,
+drive-current,a,1.167,5.000,ok,1.132,1.272,ok,1.000,5.000,5.000,A,catalogue,
+drive-peak-current,a,2.921,19.00,ok,2.784,3.394,ok,1.000,19.00,19.00,A,catalogue,
+pulley-torque,a,3.151,12.50,ok,2.973,3.726,ok,1.000,12.50,12.50,N m,catalogue,
+gearbox-radial-load,a,983.8,2000,ok,780.2,1192,ok,1.000,1500,3000,N,estimate,
+pulley-bearing-life,a,325714,20000,ok,55657,5821420,ok,1.000,20000,20000,h,estimate,
+belt-tooth-load,a,0.3560,1.000,ok,0.2910,0.5594,ok,1.000,1.000,1.000,1,catalogue,
+dc-link-energy,a,9.943,9.943,ok,4.968,31.72,ok,1.000,4.968,34.85,J,estimate,link-full
+braking-resistor-continuous,a,8.264,100.0,ok,0.1323,14.76,ok,1.000,100.0,100.0,W,catalogue,
+braking-resistor-peak,a,204.5,5700,ok,16.58,233.9,ok,1.000,5700,5700,W,catalogue,
+dc-link-overvoltage,a,770.0,820.0,ok,680.9,789.7,ok,1.000,820.0,820.0,V,catalogue,
 ...
-settling,,0.00003532,0.0001000,ok,0.00002321,0.00004284,ok,1.000
-belt-tension,,555.9,2140,ok,447.9,665.9,ok,1.000
-belt-least-tension,,255.7,0,ok,138.8,356.7,ok,1.000
-guide-load,,184.7,2000,ok,172.2,328.4,ok,1.000
-guide-life,,3767778,20000,ok,186157,29592906,ok,1.000
-thermal-warm-start,,0.00003900,0.1000,ok,0.000009778,0.001027,ok,1.000
+settling,,0.00003532,0.0001000,ok,0.00002321,0.00004284,ok,1.000,0.0001000,0.0001000,m,not-stated,
+belt-tension,,555.9,2140,ok,447.9,665.9,ok,1.000,2140,2140,N,estimate,
+belt-least-tension,,255.7,0,ok,138.8,356.7,ok,1.000,0,0,N,not-stated,
+guide-load,,184.7,2000,ok,172.2,328.4,ok,1.000,1004,3985,N,estimate,
+guide-life,,3767778,20000,ok,186157,29592906,ok,1.000,20000,20000,h,estimate,life-above-1e6-h
+thermal-warm-start,,0.00003900,0.1000,ok,0.000009778,0.001027,ok,1.000,0.1000,0.1000,K,fixed,
 ```
 
 Die Werte werden als lateinischer Hyperwürfel gezogen: Der Bereich jedes Werts wird in N gleiche Teile geschnitten, jeder Teil kommt in genau einem Lauf vor, und die Reihenfolge der Teile ist je Wert zufällig. Die Zufallszahlen stammen aus `--seed S` (Standard 1); derselbe Aufruf ergibt also dieselbe Tabelle. `low`, `high` und `worst_case` sind die Hüllkurve dieser Läufe und der Konfiguration, wie sie ist. `pass_share` ist der Anteil der Läufe, die Konfiguration, wie sie ist, eingeschlossen, in denen die Prüfung bestanden wurde. Hier sind die Bänder breiter als mit einem Wert allein (139 N statt 156 N im schlaffsten Trum, 0,043 mm statt 0,040 mm neben dem Ziel beim Verweilen, 1210 N an einer Scheibenwelle), und jede Prüfung besteht in allen 201 Läufen. Die Lager der Scheibenwellen halten mindestens 55400 h.
@@ -716,18 +716,18 @@ Die Werte werden als lateinischer Hyperwürfel gezogen: Der Bereich jedes Werts 
 $ sim-cli verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml --bands --worst
 Cycles simulated in the search for the worst corners: 3101
 check,motor,worst,limit,worst_case,at_high_bound,at_low_bound,unit,source,note
-motor-peak,a,0.4112,1.000,ok,...
+motor-peak,a,0.4112,1.000,ok,belt.damping_time_s;belt.mass_kg_m;belt.pretension_n;belt.tooth_force_n;belt.tooth_mesh_stiffness_n_m;cable_chain.drag_n;cable_chain.length_at_zero_m;cable_chain.mass_kg_m;drive.current_noise_a;drive.encoder_noise_counts;friction_x.bristle_damping_n_s_m;friction_x.coulomb_n;friction_x.stiction_n;friction_x.viscous_n_s_m;friction_z.bristle_damping_n_s_m;friction_z.bristle_stiffness_n_m;friction_z.coulomb_n;friction_z.stiction_n;friction_z.stribeck_m_s;gearbox.damping_nm_s_rad;geometry.span_min_m;geometry.z_com_drop_m;geometry.z_tool_drop_m;hard_stop.damping_n_s_m;hard_stop.stiffness_n_m;idler.friction_nm;idler.inertia_kgm2;idler.radius_m;motor.brake_torque_nm;motor.cogging_nm;motor.d_inductance_h;motor.friction_coulomb_nm;motor.friction_smoothing_rad_s;motor.friction_viscous_nm_s_rad;motor.pole_pairs;motor.resistance_ohm;motor.ripple_fraction;process.force_x_n;process.force_z_n;pulley.inertia_kgm2;ratings.bearing_contamination_factor;ratings.bearing_lubricant_viscosity_mm2_s;ratings.belt_teeth_in_mesh;ratings.braking_resistor_rated_rise_k;ratings.braking_resistor_time_constant_s;ratings.braking_threshold_v;ratings.dc_link_capacitance_uf;ratings.guide_dynamic_load_rating_n;ratings.guide_max_load_n;ratings.line_module_efficiency;ratings.pulley_bearing_fatigue_limit_n;ratings.pulley_bearing_load_rating_n;ratings.pulley_bearing_mean_diameter_mm;ratings.shaft_max_radial_load_n;tool_flex.lateral_stiffness_n_m;tool_flex.tilt_stiffness_nm_rad,belt.damping_n_s_m;frame.damping_n_s_m;frame.mass_kg;frame.stiffness_n_m;friction_x.bristle_stiffness_n_m;friction_x.preload_n;friction_x.stribeck_m_s;friction_z.preload_n;friction_z.viscous_n_s_m;gearbox.stiffness_nm_rad;geometry.guide_spacing_m;motor.inductance_h;tool_flex.damping_n_s_m,1,catalogue,
 ...
-pulley-bearing-life,a,10041,20000,FAIL,...
+pulley-bearing-life,a,10041,20000,FAIL,belt.damping_n_s_m;belt.damping_time_s;belt.pretension_n;belt.tooth_mesh_stiffness_n_m;cable_chain.drag_n;cable_chain.length_at_zero_m;cable_chain.mass_kg_m;drive.current_noise_a;drive.encoder_noise_counts;frame.damping_n_s_m;frame.mass_kg;friction_x.bristle_damping_n_s_m;friction_x.coulomb_n;friction_x.preload_n;friction_x.stiction_n;friction_x.stribeck_m_s;friction_x.viscous_n_s_m;friction_z.coulomb_n;friction_z.stiction_n;friction_z.stribeck_m_s;gearbox.damping_nm_s_rad;geometry.span_min_m;geometry.z_tool_drop_m;hard_stop.damping_n_s_m;hard_stop.stiffness_n_m;idler.friction_nm;idler.inertia_kgm2;idler.radius_m;motor.brake_torque_nm;motor.cogging_nm;motor.d_inductance_h;motor.friction_coulomb_nm;motor.friction_smoothing_rad_s;motor.friction_viscous_nm_s_rad;motor.pole_pairs;process.force_x_n;process.force_z_n;ratings.belt_teeth_in_mesh;ratings.braking_resistor_rated_rise_k;ratings.braking_resistor_time_constant_s;ratings.braking_threshold_v;ratings.dc_link_capacitance_uf;ratings.guide_dynamic_load_rating_n;ratings.guide_max_load_n;ratings.line_module_efficiency;ratings.shaft_max_radial_load_n,belt.mass_kg_m;belt.tooth_force_n;frame.stiffness_n_m;friction_x.bristle_stiffness_n_m;friction_z.bristle_damping_n_s_m;friction_z.bristle_stiffness_n_m;friction_z.preload_n;friction_z.viscous_n_s_m;gearbox.stiffness_nm_rad;geometry.guide_spacing_m;geometry.z_com_drop_m;motor.inductance_h;motor.resistance_ohm;motor.ripple_fraction;pulley.inertia_kgm2;ratings.bearing_contamination_factor;ratings.bearing_lubricant_viscosity_mm2_s;ratings.pulley_bearing_fatigue_limit_n;ratings.pulley_bearing_load_rating_n;ratings.pulley_bearing_mean_diameter_mm;tool_flex.damping_n_s_m;tool_flex.lateral_stiffness_n_m;tool_flex.tilt_stiffness_nm_rad,h,estimate,
 ...
-dc-link-energy,a,34.36,36.57,ok,...
+dc-link-energy,a,34.36,36.57,ok,belt.damping_n_s_m;belt.damping_time_s;belt.mass_kg_m;belt.tooth_force_n;belt.tooth_mesh_stiffness_n_m;cable_chain.drag_n;cable_chain.length_at_zero_m;cable_chain.mass_kg_m;drive.current_noise_a;drive.encoder_noise_counts;frame.mass_kg;friction_x.bristle_damping_n_s_m;friction_x.bristle_stiffness_n_m;friction_x.stiction_n;friction_z.coulomb_n;gearbox.damping_nm_s_rad;geometry.span_min_m;geometry.z_com_drop_m;geometry.z_tool_drop_m;hard_stop.damping_n_s_m;hard_stop.stiffness_n_m;idler.friction_nm;idler.inertia_kgm2;idler.radius_m;motor.brake_torque_nm;motor.d_inductance_h;motor.friction_coulomb_nm;motor.friction_smoothing_rad_s;motor.pole_pairs;motor.resistance_ohm;process.force_x_n;process.force_z_n;pulley.inertia_kgm2;ratings.bearing_contamination_factor;ratings.bearing_lubricant_viscosity_mm2_s;ratings.belt_teeth_in_mesh;ratings.braking_resistor_rated_rise_k;ratings.braking_resistor_time_constant_s;ratings.braking_threshold_v;ratings.dc_link_capacitance_uf;ratings.guide_dynamic_load_rating_n;ratings.guide_max_load_n;ratings.line_module_efficiency;ratings.pulley_bearing_fatigue_limit_n;ratings.pulley_bearing_load_rating_n;ratings.pulley_bearing_mean_diameter_mm;ratings.shaft_max_radial_load_n;tool_flex.damping_n_s_m,belt.pretension_n;frame.damping_n_s_m;frame.stiffness_n_m;friction_x.coulomb_n;friction_x.preload_n;friction_x.stribeck_m_s;friction_x.viscous_n_s_m;friction_z.bristle_damping_n_s_m;friction_z.bristle_stiffness_n_m;friction_z.preload_n;friction_z.stiction_n;friction_z.stribeck_m_s;friction_z.viscous_n_s_m;gearbox.stiffness_nm_rad;geometry.guide_spacing_m;motor.cogging_nm;motor.friction_viscous_nm_s_rad;motor.inductance_h;motor.ripple_fraction;tool_flex.lateral_stiffness_n_m;tool_flex.tilt_stiffness_nm_rad,J,estimate,
 ...
-settling,,0.00008088,0.0001000,ok,...
-belt-tension,,684.9,2140,ok,...
-belt-least-tension,,92.22,0,ok,...
-guide-load,,388.6,1000,ok,...
-guide-life,,103865,20000,ok,...
-thermal-warm-start,,0.009816,0.1000,ok,...
+settling,,0.00008088,0.0001000,ok,belt.damping_time_s;belt.mass_kg_m;belt.tooth_force_n;belt.tooth_mesh_stiffness_n_m;cable_chain.drag_n;cable_chain.length_at_zero_m;cable_chain.mass_kg_m;drive.current_noise_a;drive.encoder_noise_counts;friction_x.bristle_stiffness_n_m;friction_x.coulomb_n;friction_x.stiction_n;friction_x.stribeck_m_s;friction_x.viscous_n_s_m;friction_z.bristle_stiffness_n_m;friction_z.preload_n;friction_z.viscous_n_s_m;geometry.span_min_m;geometry.z_com_drop_m;geometry.z_tool_drop_m;hard_stop.damping_n_s_m;hard_stop.stiffness_n_m;idler.friction_nm;idler.inertia_kgm2;idler.radius_m;motor.brake_torque_nm;motor.d_inductance_h;motor.inductance_h;motor.pole_pairs;motor.resistance_ohm;process.force_x_n;process.force_z_n;ratings.bearing_contamination_factor;ratings.bearing_lubricant_viscosity_mm2_s;ratings.belt_teeth_in_mesh;ratings.braking_resistor_rated_rise_k;ratings.braking_resistor_time_constant_s;ratings.braking_threshold_v;ratings.dc_link_capacitance_uf;ratings.guide_dynamic_load_rating_n;ratings.guide_max_load_n;ratings.line_module_efficiency;ratings.pulley_bearing_fatigue_limit_n;ratings.pulley_bearing_load_rating_n;ratings.pulley_bearing_mean_diameter_mm;ratings.shaft_max_radial_load_n,belt.damping_n_s_m;belt.pretension_n;frame.damping_n_s_m;frame.mass_kg;frame.stiffness_n_m;friction_x.bristle_damping_n_s_m;friction_x.preload_n;friction_z.bristle_damping_n_s_m;friction_z.coulomb_n;friction_z.stiction_n;friction_z.stribeck_m_s;gearbox.damping_nm_s_rad;gearbox.stiffness_nm_rad;geometry.guide_spacing_m;motor.cogging_nm;motor.friction_coulomb_nm;motor.friction_smoothing_rad_s;motor.friction_viscous_nm_s_rad;motor.ripple_fraction;pulley.inertia_kgm2;tool_flex.damping_n_s_m;tool_flex.lateral_stiffness_n_m;tool_flex.tilt_stiffness_nm_rad,m,not-stated,
+belt-tension,,684.9,2140,ok,belt.damping_time_s;belt.mass_kg_m;belt.pretension_n;belt.tooth_force_n;belt.tooth_mesh_stiffness_n_m;cable_chain.drag_n;cable_chain.length_at_zero_m;cable_chain.mass_kg_m;drive.current_noise_a;drive.encoder_noise_counts;frame.mass_kg;friction_x.coulomb_n;friction_x.stiction_n;friction_x.viscous_n_s_m;friction_z.bristle_stiffness_n_m;friction_z.preload_n;gearbox.stiffness_nm_rad;geometry.span_min_m;geometry.z_com_drop_m;geometry.z_tool_drop_m;hard_stop.damping_n_s_m;hard_stop.stiffness_n_m;idler.friction_nm;idler.inertia_kgm2;idler.radius_m;motor.brake_torque_nm;motor.cogging_nm;motor.d_inductance_h;motor.friction_coulomb_nm;motor.friction_smoothing_rad_s;motor.friction_viscous_nm_s_rad;motor.inductance_h;motor.pole_pairs;motor.ripple_fraction;process.force_x_n;process.force_z_n;ratings.bearing_contamination_factor;ratings.bearing_lubricant_viscosity_mm2_s;ratings.belt_teeth_in_mesh;ratings.braking_resistor_rated_rise_k;ratings.braking_resistor_time_constant_s;ratings.braking_threshold_v;ratings.dc_link_capacitance_uf;ratings.guide_dynamic_load_rating_n;ratings.guide_max_load_n;ratings.line_module_efficiency;ratings.pulley_bearing_fatigue_limit_n;ratings.pulley_bearing_load_rating_n;ratings.pulley_bearing_mean_diameter_mm;ratings.shaft_max_radial_load_n,belt.damping_n_s_m;frame.damping_n_s_m;frame.stiffness_n_m;friction_x.bristle_damping_n_s_m;friction_x.bristle_stiffness_n_m;friction_x.preload_n;friction_x.stribeck_m_s;friction_z.bristle_damping_n_s_m;friction_z.coulomb_n;friction_z.stiction_n;friction_z.stribeck_m_s;friction_z.viscous_n_s_m;gearbox.damping_nm_s_rad;geometry.guide_spacing_m;motor.resistance_ohm;pulley.inertia_kgm2;tool_flex.damping_n_s_m;tool_flex.lateral_stiffness_n_m;tool_flex.tilt_stiffness_nm_rad,N,estimate,
+belt-least-tension,,92.22,0,ok,belt.damping_time_s;belt.mass_kg_m;belt.tooth_force_n;belt.tooth_mesh_stiffness_n_m;cable_chain.drag_n;cable_chain.length_at_zero_m;cable_chain.mass_kg_m;drive.current_noise_a;drive.encoder_noise_counts;frame.damping_n_s_m;frame.mass_kg;friction_x.coulomb_n;friction_x.viscous_n_s_m;friction_z.bristle_damping_n_s_m;friction_z.bristle_stiffness_n_m;friction_z.coulomb_n;friction_z.viscous_n_s_m;gearbox.damping_nm_s_rad;gearbox.stiffness_nm_rad;geometry.z_com_drop_m;geometry.z_tool_drop_m;hard_stop.damping_n_s_m;hard_stop.stiffness_n_m;idler.friction_nm;idler.inertia_kgm2;idler.radius_m;motor.brake_torque_nm;motor.cogging_nm;motor.d_inductance_h;motor.friction_coulomb_nm;motor.friction_smoothing_rad_s;motor.friction_viscous_nm_s_rad;motor.inductance_h;motor.pole_pairs;motor.ripple_fraction;process.force_x_n;process.force_z_n;ratings.bearing_contamination_factor;ratings.bearing_lubricant_viscosity_mm2_s;ratings.belt_teeth_in_mesh;ratings.braking_resistor_rated_rise_k;ratings.braking_resistor_time_constant_s;ratings.braking_threshold_v;ratings.dc_link_capacitance_uf;ratings.guide_dynamic_load_rating_n;ratings.guide_max_load_n;ratings.line_module_efficiency;ratings.pulley_bearing_fatigue_limit_n;ratings.pulley_bearing_load_rating_n;ratings.pulley_bearing_mean_diameter_mm;ratings.shaft_max_radial_load_n;tool_flex.damping_n_s_m,belt.damping_n_s_m;belt.pretension_n;frame.stiffness_n_m;friction_x.bristle_damping_n_s_m;friction_x.bristle_stiffness_n_m;friction_x.preload_n;friction_x.stiction_n;friction_x.stribeck_m_s;friction_z.preload_n;friction_z.stiction_n;friction_z.stribeck_m_s;geometry.guide_spacing_m;geometry.span_min_m;motor.resistance_ohm;pulley.inertia_kgm2;tool_flex.lateral_stiffness_n_m;tool_flex.tilt_stiffness_nm_rad,N,not-stated,
+guide-load,,388.6,1000,ok,belt.damping_time_s;belt.tooth_force_n;belt.tooth_mesh_stiffness_n_m;cable_chain.drag_n;cable_chain.length_at_zero_m;cable_chain.mass_kg_m;drive.current_noise_a;drive.encoder_noise_counts;frame.damping_n_s_m;frame.mass_kg;frame.stiffness_n_m;friction_x.bristle_damping_n_s_m;friction_x.coulomb_n;friction_x.viscous_n_s_m;friction_z.bristle_stiffness_n_m;friction_z.coulomb_n;friction_z.stribeck_m_s;friction_z.viscous_n_s_m;gearbox.damping_nm_s_rad;gearbox.stiffness_nm_rad;geometry.z_com_drop_m;geometry.z_tool_drop_m;hard_stop.damping_n_s_m;hard_stop.stiffness_n_m;idler.friction_nm;idler.inertia_kgm2;idler.radius_m;motor.brake_torque_nm;motor.cogging_nm;motor.d_inductance_h;motor.friction_coulomb_nm;motor.friction_smoothing_rad_s;motor.friction_viscous_nm_s_rad;motor.inductance_h;motor.pole_pairs;motor.ripple_fraction;process.force_x_n;process.force_z_n;ratings.bearing_contamination_factor;ratings.bearing_lubricant_viscosity_mm2_s;ratings.belt_teeth_in_mesh;ratings.braking_resistor_rated_rise_k;ratings.braking_resistor_time_constant_s;ratings.braking_threshold_v;ratings.dc_link_capacitance_uf;ratings.guide_dynamic_load_rating_n;ratings.line_module_efficiency;ratings.pulley_bearing_fatigue_limit_n;ratings.pulley_bearing_load_rating_n;ratings.pulley_bearing_mean_diameter_mm;ratings.shaft_max_radial_load_n;tool_flex.tilt_stiffness_nm_rad,belt.damping_n_s_m;belt.mass_kg_m;belt.pretension_n;friction_x.bristle_stiffness_n_m;friction_x.preload_n;friction_x.stiction_n;friction_x.stribeck_m_s;friction_z.bristle_damping_n_s_m;friction_z.preload_n;friction_z.stiction_n;geometry.guide_spacing_m;geometry.span_min_m;motor.resistance_ohm;pulley.inertia_kgm2;ratings.guide_max_load_n;tool_flex.damping_n_s_m;tool_flex.lateral_stiffness_n_m,N,estimate,
+guide-life,,103865,20000,ok,belt.damping_n_s_m;belt.damping_time_s;belt.tooth_mesh_stiffness_n_m;cable_chain.drag_n;cable_chain.length_at_zero_m;cable_chain.mass_kg_m;drive.current_noise_a;drive.encoder_noise_counts;friction_x.bristle_damping_n_s_m;friction_x.bristle_stiffness_n_m;friction_x.coulomb_n;friction_x.stiction_n;friction_x.stribeck_m_s;friction_x.viscous_n_s_m;friction_z.coulomb_n;friction_z.stiction_n;friction_z.stribeck_m_s;friction_z.viscous_n_s_m;geometry.z_com_drop_m;geometry.z_tool_drop_m;hard_stop.damping_n_s_m;hard_stop.stiffness_n_m;idler.friction_nm;idler.inertia_kgm2;idler.radius_m;motor.brake_torque_nm;motor.d_inductance_h;motor.friction_coulomb_nm;motor.friction_smoothing_rad_s;motor.friction_viscous_nm_s_rad;motor.pole_pairs;motor.ripple_fraction;process.force_x_n;process.force_z_n;ratings.bearing_contamination_factor;ratings.bearing_lubricant_viscosity_mm2_s;ratings.belt_teeth_in_mesh;ratings.braking_resistor_rated_rise_k;ratings.braking_resistor_time_constant_s;ratings.braking_threshold_v;ratings.dc_link_capacitance_uf;ratings.guide_max_load_n;ratings.line_module_efficiency;ratings.pulley_bearing_fatigue_limit_n;ratings.pulley_bearing_load_rating_n;ratings.pulley_bearing_mean_diameter_mm;ratings.shaft_max_radial_load_n,belt.mass_kg_m;belt.pretension_n;belt.tooth_force_n;frame.damping_n_s_m;frame.mass_kg;frame.stiffness_n_m;friction_x.preload_n;friction_z.bristle_damping_n_s_m;friction_z.bristle_stiffness_n_m;friction_z.preload_n;gearbox.damping_nm_s_rad;gearbox.stiffness_nm_rad;geometry.guide_spacing_m;geometry.span_min_m;motor.cogging_nm;motor.inductance_h;motor.resistance_ohm;pulley.inertia_kgm2;ratings.guide_dynamic_load_rating_n;tool_flex.damping_n_s_m;tool_flex.lateral_stiffness_n_m;tool_flex.tilt_stiffness_nm_rad,h,estimate,
+thermal-warm-start,,0.009816,0.1000,ok,belt.damping_n_s_m;belt.damping_time_s;belt.mass_kg_m;belt.tooth_force_n;belt.tooth_mesh_stiffness_n_m;cable_chain.drag_n;cable_chain.length_at_zero_m;cable_chain.mass_kg_m;drive.current_noise_a;drive.encoder_noise_counts;frame.mass_kg;friction_x.bristle_damping_n_s_m;friction_x.bristle_stiffness_n_m;friction_x.stiction_n;friction_z.bristle_stiffness_n_m;friction_z.coulomb_n;gearbox.damping_nm_s_rad;geometry.span_min_m;geometry.z_com_drop_m;geometry.z_tool_drop_m;hard_stop.damping_n_s_m;hard_stop.stiffness_n_m;idler.friction_nm;idler.inertia_kgm2;idler.radius_m;motor.brake_torque_nm;motor.d_inductance_h;motor.friction_smoothing_rad_s;motor.pole_pairs;motor.resistance_ohm;process.force_x_n;process.force_z_n;pulley.inertia_kgm2;ratings.bearing_contamination_factor;ratings.bearing_lubricant_viscosity_mm2_s;ratings.belt_teeth_in_mesh;ratings.braking_resistor_rated_rise_k;ratings.braking_resistor_time_constant_s;ratings.braking_threshold_v;ratings.dc_link_capacitance_uf;ratings.guide_dynamic_load_rating_n;ratings.guide_max_load_n;ratings.line_module_efficiency;ratings.pulley_bearing_fatigue_limit_n;ratings.pulley_bearing_load_rating_n;ratings.pulley_bearing_mean_diameter_mm;ratings.shaft_max_radial_load_n;tool_flex.damping_n_s_m,belt.pretension_n;frame.damping_n_s_m;frame.stiffness_n_m;friction_x.coulomb_n;friction_x.preload_n;friction_x.stribeck_m_s;friction_x.viscous_n_s_m;friction_z.bristle_damping_n_s_m;friction_z.preload_n;friction_z.stiction_n;friction_z.stribeck_m_s;friction_z.viscous_n_s_m;gearbox.stiffness_nm_rad;geometry.guide_spacing_m;motor.cogging_nm;motor.friction_coulomb_nm;motor.friction_viscous_nm_s_rad;motor.inductance_h;motor.ripple_fraction;tool_flex.lateral_stiffness_n_m;tool_flex.tilt_stiffness_nm_rad,K,fixed,
 ```
 
 Sie beginnt mit den Läufen mit einem Wert allein: Jede Prüfung bekommt die Ecke, an der jeder Wert mit Grenzen an der Grenze steht, die diese Prüfung allein ungünstiger machte. Dann wird bis zu dreimal jeder Wert, der die Prüfung bewegt hat, einzeln an seine andere Grenze gesetzt, und was sie ungünstiger macht, bleibt (alle solchen Wechsel zusammen oder der beste allein, je nachdem, was ungünstiger ist). Die letzten zwei Spalten nennen die Werte an ihrer oberen und an ihrer unteren Grenze, getrennt durch `;`. „Ungünstiger“ wird nach dem Abstand zur Grenze beurteilt, weil manche Grenzwerte selbst Grenzen haben: in dieser Konfiguration Kapazität und Schaltschwelle des Zwischenkreises; die Spalte `limit` zeigt daher den Grenzwert an dieser Ecke. `dc-link-energy` wird stattdessen nach der Energie beurteilt: Die Prüfung fällt nur durch, wo der Bremswiderstand gebraucht wird und keinen Grenzwert hat, und mit Widerstand füllt sich der Zwischenkreis an jeder Ecke mit kräftigem Bremsen bis zu seinem Platz, sodass ihr Abstand nichts aussagt (hier die ganzen 36,57 J Platz an Motor A, die Kapazität an ihrer oberen Grenze; 9,94 J, wie konfiguriert). Die Läufe mit einem Wert allein und die Konfiguration, wie sie ist, zählen ebenfalls, sodass das Ungünstigste nie günstiger ist als die Bänder; ist einer von ihnen der ungünstigste, stehen die Werte, die er lässt, wie sie konfiguriert sind, in keiner der beiden Spalten. Die Suche brauchte hier 3101 Zyklen.
@@ -853,16 +853,16 @@ Der Zyklus liegt entlang x, also arbeitet Arm 1 (in +x) am meisten, Arm 2 und 3 
 
 ```text
 $ sim-cli verdicts delta-d3
-motor-peak,1,0.4706,1.000,ok
-motor-thermal,1,20.97,100.0,ok
-drive-current,1,2.372,5.000,ok
-gearbox-continuous,1,62.70,259.0,ok
-gearbox-peak,1,126.6,347.0,ok
-gearbox-life,1,16938396,20000,ok
+motor-peak,1,0.4706,1.000,ok,1,not-stated,
+motor-thermal,1,20.97,100.0,ok,K,catalogue,
+drive-current,1,2.372,5.000,ok,A,catalogue,
+gearbox-continuous,1,62.70,259.0,ok,N m,catalogue,
+gearbox-peak,1,126.6,347.0,ok,N m,catalogue,
+gearbox-life,1,16938396,20000,ok,h,catalogue,life-above-1e6-h
 ...
-settling,,0.0001793,0.0005000,ok
-singularity,,2.072,5.000,ok
-thermal-warm-start,,0.007320,0.1000,ok
+settling,,0.0001793,0.0005000,ok,m,estimate,
+singularity,,2.072,5.000,ok,1,estimate,
+thermal-warm-start,,0.007320,0.1000,ok,K,fixed,
 ```
 
 Jede Prüfung besteht, auch mit `--bands` an beiden Grenzen jedes Schätzwerts (Getriebespitzenmoment 118 bis 136 N m, Einschwingen 0,13 bis 0,22 mm); die Suche nach der ungünstigsten Ecke aller Schätzungen zugleich (`--bands --worst`, 1245 Zyklen) besteht ebenfalls, Einschwingen 0,37 mm von 0,5 mm (21. November 2026; zuvor 0,54 mm, gescheitert). Was sie sagen:
@@ -884,13 +884,13 @@ Was der Delta nicht hat: elastische Stäbe und Kugelgelenke, die Biegung der Arm
 
 ```text
 $ sim-cli verdicts delta-d2
-motor-peak,1,0.5599,1.000,ok
-gearbox-continuous,1,67.45,259.0,ok
-gearbox-peak,1,150.1,347.0,ok
+motor-peak,1,0.5599,1.000,ok,1,not-stated,
+gearbox-continuous,1,67.45,259.0,ok,N m,catalogue,
+gearbox-peak,1,150.1,347.0,ok,N m,catalogue,
 ...
-settling,,0.0002105,0.0005000,ok
-singularity,,1.135,5.000,ok
-thermal-warm-start,,0.02321,0.1000,ok
+settling,,0.0002105,0.0005000,ok,m,estimate,
+singularity,,1.135,5.000,ok,1,estimate,
+thermal-warm-start,,0.02321,0.1000,ok,K,fixed,
 ```
 
 Jede Prüfung besteht, auch mit `--bands` (Einschwingen 0,16 bis 0,26 mm, Getriebespitze bis 157 N m); die Suche nach der ungünstigsten Ecke aller Schätzungen zugleich (`--bands --worst`, 1117 Zyklen) besteht knapp, Einschwingen 0,496 mm von 0,5 mm (21. November 2026; zuvor 0,74 mm, gescheitert). Zwei Arme tragen 5 kg, wo beim D3 drei Arme 3 kg tragen, also arbeitet das Getriebe näher an seiner Grenze: Die innerhalb der Achsgrenzen geplanten Geraden bringen es auf 233 N m der 278 N m des SP100 (das NRB080, das die Konfiguration bis zum 14. November 2026 hatte, auf 247 N m seiner 192 N m). Sein Spiel, das typische 2,25 Winkelminuten des spielreduzierten SP100, war vorher eine Schätzung von 1 Winkelminute: Mit den 9 Winkelminuten des NRB080 scheiterte das Einschwingen mit 0,85 mm, aus demselben Grund wie beim D3: Beide Arme halten die Platte immer oben und liegen an einer Seite ihres Spiels an. Das Modell hält die Platte waagerecht, wie es die Parallelogramme der echten Maschine tun.
@@ -914,22 +914,22 @@ Der Zyklus liegt entlang x, auf Säule 1 zu und von ihr weg, also arbeitet Säul
 
 ```text
 $ sim-cli verdicts delta-linear
-motor-peak,1,0.4546,1.000,ok
-motor-thermal,1,27.12,100.0,ok
-drive-current,1,1.651,3.000,ok
-pulley-torque,1,4.108,5.000,ok
-gearbox-radial-load,1,789.4,1500,ok
-pulley-bearing-life,1,23462,20000,ok
-belt-tooth-load,1,0.8201,1.000,ok
+motor-peak,1,0.4546,1.000,ok,1,not-stated,
+motor-thermal,1,27.12,100.0,ok,K,catalogue,
+drive-current,1,1.651,3.000,ok,A,catalogue,
+pulley-torque,1,4.108,5.000,ok,N m,estimate,
+gearbox-radial-load,1,789.4,1500,ok,N,estimate,
+pulley-bearing-life,1,23462,20000,ok,h,estimate,
+belt-tooth-load,1,0.8201,1.000,ok,1,estimate,
 ...
-settling,,0.00006332,0.0005000,ok
-belt-tension,,535.8,1000,ok
-belt-least-tension,,149.6,0,ok
-guide-load,1,115.4,3050,ok
-guide-life,1,466151284,20000,ok
+settling,,0.00006332,0.0005000,ok,m,catalogue,
+belt-tension,,535.8,1000,ok,N,estimate,
+belt-least-tension,,149.6,0,ok,N,estimate,
+guide-load,1,115.4,3050,ok,N,catalogue,
+guide-life,1,466151284,20000,ok,h,not-stated,life-above-1e6-h
 ...
-singularity,,3.278,5.000,ok
-thermal-warm-start,,0.01563,0.1000,ok
+singularity,,3.278,5.000,ok,1,estimate,
+thermal-warm-start,,0.01563,0.1000,ok,K,fixed,
 ```
 
 Jede Prüfung besteht. Mit `--bands` fallen zwei an einer Grenze einer Schätzung durch: die Lebensdauer des Lagers der Riemenscheibe (5068 h an Säule 1 mit C an seiner unteren Grenze von 3000 N; Festo nennt kein Lager für die Antriebswelle der EGC) und die Riemenzähne (1,16 mit einem Betriebsfaktor von 1,4 auf Festos 350 N). Was man daraus liest:
@@ -943,11 +943,11 @@ Jede Prüfung besteht. Mit `--bands` fallen zwei an einer Grenze einer Schätzun
 
 ```text
 $ sim-cli verdicts delta-linear --set geometry.column_incline_deg=-20
-pulley-torque,1,4.653,5.000,ok
-belt-tooth-load,1,0.9289,1.000,ok
-settling,,0.0001084,0.0005000,ok
-guide-load,1,31.87,3050,ok
-singularity,,3.716,5.000,ok
+pulley-torque,1,4.613,5.000,ok,N m,estimate,
+belt-tooth-load,1,0.9209,1.000,ok,1,estimate,
+settling,,0.00009738,0.0005000,ok,m,catalogue,
+guide-load,1,31.67,3050,ok,N,catalogue,
+singularity,,3.716,5.000,ok,1,estimate,
 ...
 ```
 
@@ -1021,16 +1021,16 @@ ihnen bei etwa 20 Hz, der Effektor dreht sich aus seiner radialen Linie (`effect
 
 ```text
 $ sim-cli verdicts delta-d4
-motor-peak,1,0.5534,1.000,ok
-gearbox-peak,1,146.8,192.0,ok
+motor-peak,1,0.5534,1.000,ok,1,not-stated,
+gearbox-peak,1,146.8,192.0,ok,N m,catalogue,
 ...
-motor-peak,4,0.1086,1.000,ok
-gearbox-peak,4,2.223,29.00,ok
+motor-peak,4,0.1086,1.000,ok,1,catalogue,
+gearbox-peak,4,2.223,29.00,ok,N m,estimate,
 ...
-settling,,0.0003088,0.0005000,ok
-settling-angle,,0.0001866,0.005000,ok
-singularity,,2.072,5.000,ok
-thermal-warm-start,,0.01540,0.1000,ok
+settling,,0.0003088,0.0005000,ok,m,estimate,
+settling-angle,,0.0001866,0.005000,ok,rad,estimate,
+singularity,,2.072,5.000,ok,1,estimate,
+thermal-warm-start,,0.01540,0.1000,ok,K,fixed,
 ```
 
 Jede Prüfung besteht. Motor 1 trägt mehr als beim D3 (Spitze 0,553 gegen 0,471 seiner Grenze): die 0,7 kg der Welle an der Plattform und die Reibung des Teleskops, und der D4 behält das Getriebe NRB080, das der D3 bis zum 14. November 2026 hatte. Der vierte Motor hat eigenen Motor, eigenes Getriebe, eigenen Antrieb und eigene Grenzwerte (`[motor.4]`, `[gearbox.4]`, `[drive.4]`, `[ratings.4]` über den gemeinsamen Tabellen): ein 1FK2104-4AF bei 11 % seiner Spitze, sein Getriebe von den gemeinsamen `gearbox-*`-Prüfungen gegen seine eigenen 18 und 29 N m geprüft. Der noch kleinere 1FK2103-2AH hat das Moment und besteht den Zyklus, doch sein Rotor ist zu leicht für den Drehzahlregler hinter der weichen Welle: Auf das Einschwingen des Werkzeugs eingestellt, hielt sein Regelkreis an der oberen Grenze der Trägheit der Nutzlast nur 24° Phasenreserve. `sim-cli search delta-d4 --motor-id 4` legt ihn allein aus. Das Getriebespiel ist eine Schätzung von 3 Winkelminuten an den Armen und 1 Winkelminute am Werkzeug (spielreduzierte Präzisions-Planetengetriebe, wie beim D2): Mit den 9 und 10 Winkelminuten des Katalogs (`--set gearbox.backlash_rad=2.618e-3 --set gearbox.4.backlash_rad=2.909e-3`) scheitert das Einschwingen mit 0,69 mm, das Absacken der Arme in ihrem Spiel; das Werkzeug ruht 1,09 mrad daneben in seinem eigenen, was `settling-angle` getrennt prüft, gegen 5 mrad. Mit `--bands` besteht ebenfalls jede Prüfung (Einschwingen höchstens 0,37 mm). Eine Bahn mit Drehung schreibt man `line,x,y,z,c`; Kreisbögen und Splines nehmen drei Achsen und werden beim D4 abgelehnt. `sim-cli modes delta-d4` nennt die Torsion des Werkzeugs (41 Hz mit Nutzlast: die Teleskopwelle verdreht sich) neben den Moden der Arme.
@@ -1052,13 +1052,13 @@ sich das Werkzeug auf jeder Querfahrt um 90° dreht, 100 mm unter der Oberkante 
 
 ```text
 $ sim-cli verdicts delta-h4
-motor-peak,1,0.5721,1.000,ok
-motor-thermal,1,33.48,100.0,ok
-gearbox-peak,1,244.8,416.0,ok
+motor-peak,1,0.5721,1.000,ok,1,not-stated,
+motor-thermal,1,33.48,100.0,ok,K,catalogue,
+gearbox-peak,1,244.8,416.0,ok,N m,catalogue,
 ...
-settling,,0.0004359,0.0005000,ok
-singularity,,2.028,5.000,ok
-thermal-warm-start,,0.009744,0.1000,ok
+settling,,0.0004359,0.0005000,ok,m,estimate,
+singularity,,2.028,5.000,ok,1,estimate,
+thermal-warm-start,,0.009744,0.1000,ok,K,fixed,
 ```
 
 Jede Prüfung besteht, das Einschwingen knapp, ein Befund der Bauart: Die Drehung des Werkzeugs ist das 30-Fache der
@@ -1163,8 +1163,8 @@ motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,...
 1,1.294000,1.012178,0.300390,109.8636,0.0675,...
 3,1.294000,1.125365,0.472308,160.9470,0.0753,...
 $ sim-cli verdicts hexapod
-settling,,0.000001259,0.00005000,ok
-screw-buckling,3,388.1,168353,ok
+settling,,0.000001259,0.00005000,ok,m,not-stated,
+screw-buckling,3,388.1,168353,ok,N,estimate,
 ...
 ```
 
@@ -1182,12 +1182,12 @@ rollt, nickt und giert sie, jeweils aus der Lage davor, und bringt sie waagrecht
 
 ```text
 $ sim-cli verdicts hexapod-rotary
-settling,,0.0004185,0.001000,ok
-singularity,,3.589,15.00,ok
-gearbox-peak,3,144.6,347.0,ok
-crank-dead-centre,1,0.4372,1.222,ok
-rod-buckling,4,767.1,3530,ok
-platform-ball-joint,1,0.5734,0.6981,ok
+settling,,0.0004185,0.001000,ok,m,estimate,
+singularity,,3.589,15.00,ok,1,estimate,
+gearbox-peak,3,144.6,347.0,ok,N m,catalogue,
+crank-dead-centre,1,0.4372,1.222,ok,rad,estimate,
+rod-buckling,4,767.1,3530,ok,N,estimate,
+platform-ball-joint,1,0.5734,0.6981,ok,rad,estimate,
 ...
 ```
 
@@ -1214,9 +1214,9 @@ Bruchlast durch die Sicherheit tragen:
 
 ```text
 $ sim-cli verdicts cable-planar
-settling,,0.0001485,0.0003000,ok
-cable-max-tension,2,186.7,400.0,ok
-cable-min-tension,2,0,0,ok
+settling,,0.0001485,0.0003000,ok,m,estimate,
+cable-max-tension,2,186.7,400.0,ok,N,estimate,
+cable-min-tension,2,0,0,ok,N,fixed,
 ...
 $ sim-cli modes cable-planar
 position,mode1_hz,mode1_damping,mode2_hz,mode2_damping
@@ -1246,13 +1246,13 @@ angehoben und um beide abgesenkt und fährt ohne es zurück waagrecht:
 
 ```text
 $ sim-cli verdicts tripod
-motor-peak,1,0.1971,1.000,ok
+motor-peak,1,0.1971,1.000,ok,1,not-stated,
 ...
-tripod-leg-force,1,382.0,1500,ok
-tripod-leg-stroke,2,0.05162,0.1000,ok
-tripod-revolute-angle,2,0.2100,0.5236,ok
-tripod-cone-angle,2,0.3762,0.6109,ok
-tripod-parasitic,,0.002874,0.005000,ok
+tripod-leg-force,1,382.0,1500,ok,N,estimate,
+tripod-leg-stroke,2,0.05162,0.1000,ok,m,estimate,
+tripod-revolute-angle,2,0.2100,0.5236,ok,rad,estimate,
+tripod-cone-angle,2,0.3762,0.6109,ok,rad,estimate,
+tripod-parasitic,,0.002874,0.005000,ok,m,estimate,
 ```
 
 Alle Prüfungen bestehen; die Motoren sind zu einem Fünftel ihres Spitzenmoments genutzt und werden 8 K warm, ausgelegt
@@ -1365,10 +1365,10 @@ web-tension,,102.6,250.0,ok,N,estimate,
 web-slack,,0.3106,1.000,ok,1,estimate,
 dancer-travel,,0.000007135,0.04000,ok,m,estimate,
 inertia-ratio,unwind,10.40,15.00,ok,1,estimate,
-torque-at-full-roll,unwind,4.088,18.00,ok,N m,not-stated,
-torque-at-core,unwind,1.205,18.00,ok,N m,not-stated,
+torque-at-full-roll,unwind,4.088,18.00,ok,N m,catalogue,
+torque-at-core,unwind,1.205,18.00,ok,N m,catalogue,
 speed-at-core,unwind,311.1,508.8,ok,rad/s,not-stated,
-tension-torque-at-full-roll,unwind,2.204,5.400,ok,N m,not-stated,
+tension-torque-at-full-roll,unwind,2.204,5.400,ok,N m,catalogue,
 ...
 ```
 
@@ -1634,8 +1634,8 @@ $ sim-cli analyze delta-d3 --config crates/machine-delta-d3/conveyor.toml --lang
 Förderband: Griffe, Folgefehler beim Greifen längs des Bands, verpasste Teile 60.00 / min, 0.098 mm, 0.00 / min
 $ sim-cli verdicts delta-d3 --config crates/machine-delta-d3/conveyor.toml
 ...
-pick-tracking,,0.00009770,0.001000,ok
-parts-missed,,0,0,ok
+pick-tracking,,0.00009770,0.001000,ok,m,not-stated,
+parts-missed,,0,0,ok,1/min,fixed,
 ```
 
 - Der eigene Durchlauf des Delta dauert 0,94 s; bei einem Teil je Sekunde wartet er, bis jedes Teil das Fenster erreicht, und greift 60 in der Minute, alle, die das Band bringt. Bei einem Teil alle 0,5 s (`--set conveyor.pitch_s=0.5`) kommt er nicht nach: Teile, die das Fenster ungegriffen verlassen, sind verpasst, und `parts-missed` ist nicht bestanden.
@@ -1770,7 +1770,7 @@ frequency_hz,gain_rad_s_per_nm,phase_deg
 131.5866,9.881837e1,-60.793
 ```
 
-Ein sinusförmiges Moment an einem Motor, zusätzlich zu den Haltemomenten, gemessen an der Drehzahl dieses Motors. Riemenresonanzen zeigen sich als Spitzen; die Last, die gegen den gehaltenen Motor schwingt, zeigt sich als Einbruch. Optionen: `--motor N` (Index, 0 ist der erste), `--from` (5), `--to` (500), `--count` (120), `--amplitude NM` (1,5 N m oder 40 % des Spitzenmoments des Antriebs, wo das weniger ist). Frequenzen müssen über null liegen: `--from 0` wird abgelehnt (`Konfigurationswert liegt außerhalb des gültigen Bereichs: frequency`). Bei eingeschalteter Reibung misst eine kleine Amplitude vor allem die Haftreibung: Bei 0,05 N m zeigt keine der Standardmaschinen einen Einbruch. Die voreingestellte Amplitude findet ihn an jedem Motor beider Standardkonfigurationen und von `exct-30.toml` (21,6 Hz am T-Portal, 20,7 Hz an der EXCT-30, 84,3 Hz an der Einzelachse). Eine größere ist nicht besser: Bei 2 N m zeigt die Einzelachse einen zweiten, falschen Einbruch bei 61 Hz, den `fit --sweep` dann als den tiefsten nimmt. Die Zeilen dürfen in beliebiger Reihenfolge der Frequenz stehen, und `--from` darf über `--to` liegen. Jede Frequenz wird gemessen, wenn die Antwort eingeschwungen ist: Ein Fenster aus ganzen Perioden (mindestens 0,2 s und 5 Perioden) ist eingeschwungen, wenn seine beiden Teile (der erste aus einer geraden Zahl von Perioden, damit eine Antwort, die sich alle zwei Perioden wiederholt, wie es nichtlineare Gelenke geben, als eingeschwungen zählt) Verstärkung und Phase innerhalb von 10 % des Hubs der Drehzahl (ihrer Amplitude als Sinus) gleich ergeben: Eine eingeschwungene Antwort, linear oder nicht (die Oberschwingungen der Reibung fallen über ganze Perioden heraus), hat in jeder ganzen Zahl von Perioden dieselbe komplexe Verstärkung, und der Wert des Fensters liegt dann innerhalb von 5 % von dem jeder Hälfte. Gegen den Hub und nicht gegen die Antwort selbst, weil die Antwort an einem Einbruch fast null ist, während eine beim Start angeregte Mode noch mit ihrer eigenen Frequenz schwingt. Die voreingestellten Frequenzgänge von 16 Maschinen, darunter die Linearachsen, behalten jede Verstärkung, die sie hatten. Ein Fenster, das nicht eingeschwungen ist, zählt zum Einschwingen, und das nächste wird gemessen, bis zwei eingeschwungene Fenster nacheinander übereinstimmen (bis zu 10 Fenster). Vor dem 13. Dezember 2026 wurde das erste Fenster genommen, wie es war: Das Malteserkreuzgetriebe las bei 6,8 Hz 43 rad/s je N m, wo es bei 15 einschwingt. Die Prüfung fängt nicht alles: Die Kniehebelpresse liest bei 139 Hz in ihrem ersten Fenster noch 0,31, wo sie über die vierfache Zeit bei 2,36 einschwingt, da ihre große Anlaufbewegung die Hälften innerhalb von 10 % des Hubs übereinstimmen lässt. Nur von konstanten Momenten gehalten, kann eine Maschine bei manchen Frequenzen dorthin driften, wo ihr Modell keine Antwort hat (eine Parallelplattform, in eine singuläre Stellung gekippt: der voreingestellte Frequenzgang des Hexapods mit Drehantrieben zwischen 5 und 8,9 Hz), oder von Stellung zu Stellung wandern und nie einschwingen (derselbe Frequenzgang bis 14,2 Hz, wo eine Änderung der Frequenz um ein Millionstel ihrer selbst die Verstärkung von 83 auf 69 änderte: sein eigener Frequenzgang, gegen seine Konfiguration angepasst, las × 0,696 ± 0,115 statt × 1, jetzt × 1,000 ± 0,043). Diese Frequenzen fehlen in den Zeilen und werden auf dem Fehlerkanal genannt („Im Frequenzgang ausgelassen, ...: 5.00, 5.20 Hz“); fehlt jede Frequenz, wird der Frequenzgang abgelehnt. Die voreingestellten Frequenzgänge, die dadurch Zeilen verloren: der Hexapod mit Drehantrieben 106 auf 93, der ebene Seilroboter 120 auf 105, der Hexapod 120 auf 116, der Tripod 120 auf 119; die übrigen behalten alle 120. Die App nennt sie unter ihrer Tabelle, die Webseite neben ihrem Status; in der App hat ein Motor, bei dem jede Frequenz fehlt, keine Linie und wird dort genannt, und der Frequenzgang wird nur abgelehnt, wo das bei jedem Motor so ist, jeder Motor genannt.
+Ein sinusförmiges Moment an einem Motor, zusätzlich zu den Haltemomenten, gemessen an der Drehzahl dieses Motors. Riemenresonanzen zeigen sich als Spitzen; die Last, die gegen den gehaltenen Motor schwingt, zeigt sich als Einbruch. Optionen: `--motor N` (Index, 0 ist der erste), `--from` (5), `--to` (500), `--count` (120), `--amplitude NM` (1,5 N m oder 40 % des Spitzenmoments des Antriebs, wo das weniger ist). Frequenzen müssen über null liegen: `--from 0` wird abgelehnt (`Konfigurationswert liegt außerhalb des gültigen Bereichs: frequency`). Bei eingeschalteter Reibung misst eine kleine Amplitude vor allem die Haftreibung: Bei 0,05 N m zeigt keine der Standardmaschinen einen Einbruch. Die voreingestellte Amplitude findet ihn an jedem Motor beider Standardkonfigurationen und von `exct-30.toml` (21,6 Hz am T-Portal, 20,7 Hz an der EXCT-30, 89,2 Hz an der Einzelachse; 84,3 Hz, bevor die Borstendämpfung der Führungen mit der Geschwindigkeit abklang, 13. Dezember 2026). Eine größere ist nicht besser: Bei 2 N m zeigt die Einzelachse einen zweiten, falschen Einbruch bei 61 Hz, den `fit --sweep` dann als den tiefsten nimmt. Die Zeilen dürfen in beliebiger Reihenfolge der Frequenz stehen, und `--from` darf über `--to` liegen. Jede Frequenz wird gemessen, wenn die Antwort eingeschwungen ist: Ein Fenster aus ganzen Perioden (mindestens 0,2 s und 5 Perioden) ist eingeschwungen, wenn seine beiden Teile (der erste aus einer geraden Zahl von Perioden, damit eine Antwort, die sich alle zwei Perioden wiederholt, wie es nichtlineare Gelenke geben, als eingeschwungen zählt) Verstärkung und Phase innerhalb von 10 % des Hubs der Drehzahl (ihrer Amplitude als Sinus) gleich ergeben: Eine eingeschwungene Antwort, linear oder nicht (die Oberschwingungen der Reibung fallen über ganze Perioden heraus), hat in jeder ganzen Zahl von Perioden dieselbe komplexe Verstärkung, und der Wert des Fensters liegt dann innerhalb von 5 % von dem jeder Hälfte. Gegen den Hub und nicht gegen die Antwort selbst, weil die Antwort an einem Einbruch fast null ist, während eine beim Start angeregte Mode noch mit ihrer eigenen Frequenz schwingt. Die voreingestellten Frequenzgänge von 16 Maschinen, darunter die Linearachsen, behalten jede Verstärkung, die sie hatten. Ein Fenster, das nicht eingeschwungen ist, zählt zum Einschwingen, und das nächste wird gemessen, bis zwei eingeschwungene Fenster nacheinander übereinstimmen (bis zu 10 Fenster). Vor dem 13. Dezember 2026 wurde das erste Fenster genommen, wie es war: Das Malteserkreuzgetriebe las bei 6,8 Hz 43 rad/s je N m, wo es bei 15 einschwingt. Die Prüfung fängt nicht alles: Die Kniehebelpresse liest bei 139 Hz in ihrem ersten Fenster noch 0,31, wo sie über die vierfache Zeit bei 2,36 einschwingt, da ihre große Anlaufbewegung die Hälften innerhalb von 10 % des Hubs übereinstimmen lässt. Nur von konstanten Momenten gehalten, kann eine Maschine bei manchen Frequenzen dorthin driften, wo ihr Modell keine Antwort hat (eine Parallelplattform, in eine singuläre Stellung gekippt: der voreingestellte Frequenzgang des Hexapods mit Drehantrieben zwischen 5 und 8,9 Hz), oder von Stellung zu Stellung wandern und nie einschwingen (derselbe Frequenzgang bis 14,2 Hz, wo eine Änderung der Frequenz um ein Millionstel ihrer selbst die Verstärkung von 83 auf 69 änderte: sein eigener Frequenzgang, gegen seine Konfiguration angepasst, las × 0,696 ± 0,115 statt × 1, jetzt × 1,000 ± 0,043). Diese Frequenzen fehlen in den Zeilen und werden auf dem Fehlerkanal genannt („Im Frequenzgang ausgelassen, ...: 5.00, 5.20 Hz“); fehlt jede Frequenz, wird der Frequenzgang abgelehnt. Die voreingestellten Frequenzgänge, die dadurch Zeilen verloren: der Hexapod mit Drehantrieben 106 auf 93, der ebene Seilroboter 120 auf 105, der Hexapod 120 auf 116, der Tripod 120 auf 119; die übrigen behalten alle 120. Die App nennt sie unter ihrer Tabelle, die Webseite neben ihrem Status; in der App hat ein Motor, bei dem jede Frequenz fehlt, keine Linie und wird dort genannt, und der Frequenzgang wird nur abgelehnt, wo das bei jedem Motor so ist, jeder Motor genannt.
 
 **Die Bandsperre:** `--set effects.notch_filter=true`, mit `drive.notch_frequency_hz` und `drive.notch_bandwidth_hz`. Sie wirkt auf den Momentensollwert.
 

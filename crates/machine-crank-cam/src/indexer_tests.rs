@@ -215,13 +215,16 @@ fn the_table_twist_is_a_joint_of_its_own_with_the_matrix_of_the_two_inertias() {
 /// its spring's energy elastic), its signal is `table.twist`. The mode by hand: in the dwell (phi' = 0) the joint is
 /// free of the driver, J_s x'' = -k x - c x', w_n = sqrt(2e5 / 0.52) = 620.17 rad/s, zeta 0.03: a twist of 1e-4 rad
 /// rings at w_d = 619.89 rad/s (period 10.136 ms) and its peaks fall by exp(-2 pi 0.03 / sqrt(1 - 0.03^2)) = 0.82814
-/// a period.
+/// a period. Both on a shaft of 2e5 N m/rad: the Geneva drive's config has 8e5 since 13 December 2026, whose mode
+/// (1240 rad/s) the standard budgets, stepped at the base step without the config's four substeps, lose 0.29 % of
+/// over 10 s to RK4's own damping (it goes as (w h)^6: 64 times that of 2e5); the simulation steps four times finer.
 #[test]
 fn the_table_twist_rings_at_its_mode_by_hand_and_its_budgets_close_rigid_and_elastic() {
     for (entry, cam) in [(&GENEVA_DRIVE, false), (&CAM_INDEXER, true)] {
         for elastic in [false, true] {
             let mut cfg = lossless_config(entry);
             cfg.set_text(&format!("effects.joint_elasticity = {elastic}")).unwrap();
+            cfg.set_text("table.stiffness_nm_rad = 200000.0").unwrap();
             cfg.set_text("effects.table_twist = true").unwrap();
             let m = (entry.build)(&cfg).ok().unwrap();
             let ids: Vec<String> = m.signal_infos().iter().map(|s| s.id.to_string()).collect();

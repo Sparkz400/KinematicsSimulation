@@ -21,8 +21,9 @@ toml_edit.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
-# Reads the page's answers in the tests.
-serde_json.workspace = true
+# Reads the page's answers in the tests; to the last bit, as the page writes them (its default parse can be an ulp
+# off: 61.91730646745973 read as 61.917306467459724).
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 
 [lints]
 workspace = true

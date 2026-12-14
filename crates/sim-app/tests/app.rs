@@ -958,8 +958,16 @@ fn the_cycle_is_analysed_and_judged_in_the_app(entry: &'static MachineEntry) {
         expected.into_iter().chain(turned).filter(|(_, value)| value.is_some()).collect();
     assert!(expected.len() >= 3);
     assert_eq!(summary.len(), 1 + expected.len(), "{}: {summary:?}", entry.id);
+    // A guide life above `marks::LIFE_CAP_H` hours is shown as such, not as a figure.
+    let cap = sim_components::marks::LIFE_CAP_H;
     for (label, value) in expected {
-        assert!(shows(&row(summary, label)[0], value.unwrap()), "{}: {label} {value:?} in {summary:?}", entry.id);
+        let (cell, value) = (&row(summary, label)[0], value.unwrap());
+        let capped = label == "Guide life at the cycle's mean speed [h]" && value > cap;
+        assert!(
+            if capped { *cell == format!("> {cap:e}") } else { shows(cell, value) },
+            "{}: {label} {value:?} in {summary:?}",
+            entry.id
+        );
     }
     // One row per figure and one column per motor: peak, RMS and cubic-mean torque, winding rise, energy
     // drawn and fed back, the braking resistor's energy and mean power, the highest DC link voltage, the energy
@@ -3442,10 +3450,13 @@ fn the_belt_stiffness_is_fitted_to_a_measured_response_in_the_app(entry: &'stati
         wait_for_jobs(model);
         model.messages.last().unwrap().0
     };
-    // The same response below its dip has no upper flank to it. (The points from 90 Hz on, taken here before, hold the
-    // T-shaped belt gantry's second dip near 103 Hz, which the config's sweep, run beyond the file's range, shows with both flanks.)
+    // The same response below its lowest dip has no upper flank to it. (The points from 90 Hz on, taken here before, hold
+    // the T-shaped belt gantry's second dip near 103 Hz, which the config's sweep, run beyond the file's range, shows with
+    // both flanks; and since the guides' bristle damping fades with the speed, 13 December 2026, the fit sets that dip,
+    // 104 Hz, against the config's, with the one at 64 Hz below it.)
     let other = temp_file(entry, "sweep-without-dip.csv");
-    let below: Vec<_> = measured.iter().copied().filter(|p| p.frequency < fit.fitted.frequency).collect();
+    let lowest = sim_components::identify::resonance(&measured).unwrap().frequency;
+    let below: Vec<_> = measured.iter().copied().filter(|p| p.frequency < lowest).collect();
     std::fs::write(&other, sweep_csv(&below)).unwrap();
     assert_eq!(refused(&mut model, other.clone()), "fit-no-resonance");
     assert_eq!(refused(&mut model, temp_file(entry, "no-such-sweep.csv")), "ui-file-unreadable");

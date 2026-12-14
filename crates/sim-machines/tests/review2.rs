@@ -373,9 +373,10 @@ fn a_shaper_changed_at_speed_does_not_make_the_setpoint_jump() {
 /// A gear ratio or a pulley radius changed by 1 %, at standstill and during a move. The old motor and pulley
 /// angles were kept and belonged to another pose with the new kinematics: 5323 N of belt tension against
 /// 300 N of pretension. Now the state is rebuilt at the tool's pose and speed, with the belt as it is at rest
-/// there: the belt tensions stay within 10 % of the pretension of what they are in a run left alone (at speed
-/// the belt carried the friction, 16 N per section, which it has to take up anew), and the tool within
-/// 0.1 mm of where it is there.
+/// there: the belt tensions stay within 12 % of the pretension of what they are in a run left alone (at speed
+/// the belt carried the friction, 16 N per section, which it has to take up anew: the single axis 30.7 N during a move
+/// since the guides' bristle damping fades with the speed, 13 December 2026, which damps that take-up less; within
+/// 10 % with it constant), and the tool within 0.1 mm of where it is there.
 #[test]
 fn a_changed_ratio_or_pulley_radius_does_not_tear_the_machine() {
     for entry in MACHINES.iter().copied() {
@@ -421,7 +422,7 @@ fn a_changed_ratio_or_pulley_radius_does_not_tear_the_machine() {
                     entry.id,
                     if moving { "during a move" } else { "at standstill" }
                 );
-                assert!(tension_off <= 0.1 * pretension, "{what}: belt tension off by {tension_off} N");
+                assert!(tension_off <= 0.12 * pretension, "{what}: belt tension off by {tension_off} N");
                 // 0.1 mm, or a tenth of what the machine's gears sag at rest where that is more (the delta's backlash
                 // takes up anew after the change: 0.13 mm with 9 arcmin); on a turning axis 1e-4 of its range in rad
                 // (the table: 0.68 mrad, 0.27 mm at its edge).
