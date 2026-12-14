@@ -140,6 +140,7 @@ struct Gantry {
     stiffness: f64,
     damping: f64,
     tolerance: Option<f64>,
+    tolerance_key: String,
 }
 
 struct Guide {
@@ -1134,6 +1135,7 @@ impl ConfigMachine {
             stiffness: g.stiffness,
             damping: g.damping,
             tolerance: g.tolerance,
+            tolerance_key: g.tolerance_key.clone(),
         });
         // Rotary axes have no weight along or across them: what rides on them weighs through its place (`body_point`).
         let straight = |i: usize, v: f64| if i < n && !net.axes[i].rotary { v } else { 0.0 };
@@ -4213,6 +4215,7 @@ impl Machine for ConfigMachine {
                 limit,
                 life: false,
                 pair: None,
+                limit_keys: vec![g.tolerance_key.clone()],
             }));
         }
         for (kk, d) in self.direct.iter().enumerate() {
@@ -4229,6 +4232,7 @@ impl Machine for ConfigMachine {
                         limit,
                         life: false,
                         pair: None,
+                        limit_keys: RatingCheck::keys(&["ratings.shaft_max_radial_load_n"]),
                     }));
                 }
                 DirectKind::Rotary(Some(gear)) => {

@@ -88,6 +88,14 @@ pub const LOSSY_EFFECTS: [&str; 7] = [
 const AXIS_IDS: [&str; 6] = ["x", "y", "z", "rx", "ry", "rz"];
 const AXIS_KEYS: [&str; 6] = ["axis-x", "axis-y", "axis-z", "axis-rx", "axis-ry", "axis-rz"];
 const Z: V3 = [0.0, 0.0, 1.0];
+/// What a rod's buckling limit (Euler's load of its tube over the safety factor) is worked out from.
+const BUCKLING_KEYS: [&str; 5] = [
+    "rod.outer_diameter_m",
+    "rod.wall_m",
+    "rod.youngs_modulus_pa",
+    "rod.length_m",
+    "ratings.rod_buckling_safety_factor",
+];
 
 /// The default config with every loss switched off.
 pub fn lossless_config() -> Config {
@@ -1081,18 +1089,34 @@ impl Mechanism for RotaryPlatform {
             .flat_map(|i| {
                 let id = MOTOR_IDS[i];
                 [
-                    ("crank-dead-centre", format!("crank.{id}.dead_centre_angle"), self.dead_centre_limit),
-                    ("rod-buckling", format!("rod.{id}.compression"), self.buckling_limit),
-                    ("crank-ball-joint", format!("crank.{id}.ball_joint_angle"), self.geo.max_crank_joint),
-                    ("platform-ball-joint", format!("platform.{id}.ball_joint_angle"), self.geo.max_platform_joint),
+                    (
+                        "crank-dead-centre",
+                        format!("crank.{id}.dead_centre_angle"),
+                        self.dead_centre_limit,
+                        &["ratings.crank_dead_centre_margin_deg"][..],
+                    ),
+                    ("rod-buckling", format!("rod.{id}.compression"), self.buckling_limit, &BUCKLING_KEYS[..]),
+                    (
+                        "crank-ball-joint",
+                        format!("crank.{id}.ball_joint_angle"),
+                        self.geo.max_crank_joint,
+                        &["workspace.crank_joint_max_angle_deg"][..],
+                    ),
+                    (
+                        "platform-ball-joint",
+                        format!("platform.{id}.ball_joint_angle"),
+                        self.geo.max_platform_joint,
+                        &["workspace.platform_joint_max_angle_deg"][..],
+                    ),
                 ]
-                .map(|(check, signal, limit)| RatingCheck {
+                .map(|(check, signal, limit, keys)| RatingCheck {
                     check,
                     signal,
                     motor: Some(i),
                     limit,
                     life: false,
                     pair: None,
+                    limit_keys: RatingCheck::keys(keys),
                 })
             })
             .collect()

@@ -114,14 +114,16 @@ def test_describe_check_analyze_margins_accuracy(machine):
     # The verdicts as ks.verdicts gives them, tightest first, with a meaning and a margin.
     sizing = call("check_sizing", session=machine, top=500)
     v = ks.verdicts(cfg)
-    assert sizing["row_count"] == len(v["check"]) and sizing["passed"] == bool(np.all(v["ok"]))
+    # A check not judged is no pass: "passed" said true with checks unjudged before 14 December 2026.
+    unjudged = ks.not_judged(cfg, v)
+    assert sizing["row_count"] == len(v["check"])
+    assert sizing["passed"] == (bool(np.all(v["ok"])) and len(unjudged["check"]) == 0)
     rows = sizing["rows"]
     assert all(r["meaning"] and not r["meaning"].startswith("check-") for r in rows)
     margins = [r["margin_share"] for r in rows if r["ok"] and r["margin_share"] is not None]
     assert margins == sorted(margins)
     # Each row says where its limit comes from; what was not judged is listed, not counted as a pass.
     assert all(r["source"] in ("catalogue", "cad", "fixed", "set", "not-stated", "estimate", "placeholder") for r in rows)
-    unjudged = ks.not_judged(cfg, v)
     assert [n["check"] for n in sizing["not_judged"]] == list(unjudged["check"])
     for r in rows:
         if r["margin_share"] is not None and r["limit"]:
@@ -208,6 +210,7 @@ def test_report_and_fmu_only_inside_the_output_folder(tmp_path, monkeypatch):
     monkeypatch.delenv("KINEMATICS_SIM_MCP_OVERWRITE", raising=False)
     out = call("write_report", session=AXIS, file_name="axis.html")
     assert Path(out["written"]) == (out_dir / "axis.html").resolve() and Path(out["written"]).stat().st_size > 1000
+    assert "every_check_passed" not in out and isinstance(out["no_check_failed"], bool)
     assert call("write_report", session=AXIS, file_name="variants/axis.html")["written"].endswith("axis.html")
     refused = calls(
         ("write_report", {"session": AXIS, "file_name": "../escape.html"}),

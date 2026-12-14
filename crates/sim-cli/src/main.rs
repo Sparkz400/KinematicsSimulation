@@ -2167,11 +2167,16 @@ fn analyze(args: &Args, tr: &Translations) -> Result<(), Failure> {
         );
         eprintln!("{}", tr.tr_arg("cli-conveyor", &detail));
     }
+    // Guides the model puts no load across: their columns stay empty, and why.
+    if !load.guides.is_empty() && load.guide_load.is_none() {
+        eprintln!("guide_load_peak_n, guide_life_km, guide_life_h: {}", tr.tr("not-judged-no-guide-load"));
+    }
     let mut out = output(args, "--out")?;
     writeln!(out, "motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,thermal_utilisation,belt_tension_min_n,belt_tension_max_n,rms_current_a,winding_rise_k,energy_in_j,energy_regenerated_j,peak_regenerated_power_w,largest_regeneration_j,path_error_peak_m,path_error_rms_m,tracking_error_peak_m,dwell_error_peak_m,path_angle_error_peak_rad,path_angle_error_rms_rad,tracking_angle_error_peak_rad,dwell_angle_error_peak_rad,cubic_mean_torque_nm,braking_resistor_energy_j,braking_resistor_mean_power_w,dc_link_peak_voltage_v,belt_slack_time_s,radial_load_peak_n,guide_load_peak_n,guide_life_km,mains_energy_j,guide_life_h,pulley_bearing_life_h,gearbox_life_h,belt_tooth_utilisation,gearbox_gearing_life_h,motor_bearing_life_h,housing_rise_k,drive_overload,torque_unit,speed_unit").map_err(io)?;
     // The units of the motor's torque and speed columns (also of the points and the breakdown): N m and rad/s, N and m/s on a linear motor.
     let units = |k: usize| if sim.machine.motor_linear(k) { ("N", "m/s") } else { ("N m", "rad/s") };
-    // Empty where the machine does not report the signal or the config has no load rating for the guide.
+    // Empty where the machine does not report the signal, the config has no load rating for the guide, or the model puts
+    // no load across any guide.
     let or_empty = |value: Option<f64>| value.map_or(String::new(), |v| format!("{v:.4e}"));
     let machine_wide = format!(
         "{},{},{},{}",
@@ -2847,7 +2852,8 @@ fn fmu(args: &Args) -> Result<(), Failure> {
 
 /// `report <machine> --out FILE`: the sizing report a customer signs (`sim_components::report`): the machine, plots of
 /// the cycle, every verdict with value, limit and margin, where each input comes from, and a sign-off block. PDF for a
-/// file ending in .pdf, HTML otherwise; `--bands` adds the error bands. The result goes to the error stream.
+/// file ending in .pdf, HTML otherwise; `--bands` adds the error bands. The result goes to the error stream: every check
+/// passes, some fail (exit code 1), or none fails and some were not judged (exit code 0; the report lists them).
 fn report(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let path = args.option("--out").ok_or(Failure("cli-error-missing-value", "--out".into()))?;
     let ((entry, named), (_, cfg)) = (named_config(args)?, machine_and_config(args)?);
@@ -2862,7 +2868,15 @@ fn report(args: &Args, tr: &Translations) -> Result<(), Failure> {
         report.html(args.option("--lang").unwrap_or("en")).into_bytes()
     };
     write_file(path, &bytes)?;
-    eprintln!("{}", tr.tr_arg(if judged(report.passed) == "ok" { "cli-report-pass" } else { "cli-report-fail" }, path));
+    let said = match (judged(report.passed), report.not_judged) {
+        ("ok", 0) => tr.tr_arg("cli-report-pass", path),
+        ("ok", n) => tr.tr_arg(
+            "cli-report-not-judged",
+            &format!("{}: {path}", tr.tr_arg("verdicts-count-not-judged", &n.to_string())),
+        ),
+        _ => tr.tr_arg("cli-report-fail", path),
+    };
+    eprintln!("{said}");
     Ok(())
 }
 

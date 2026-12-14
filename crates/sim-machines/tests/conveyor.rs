@@ -218,3 +218,24 @@ fn every_conveyor_example_picks_a_part_each_pitch() {
         assert!(verdict(&cfg, &load, "pick-tracking").ok && verdict(&cfg, &load, "parts-missed").ok, "{id}");
     }
 }
+
+/// The conveyor examples dwell nowhere the analysis looks: the grip follows the belt, which no dwell of the cycle stands
+/// for. Their "settling" row read 0 against the tolerance, ok, on an error nobody measured; it is left out and named as
+/// not judged.
+#[test]
+fn a_conveyor_cycle_that_never_dwells_has_no_settling_row() {
+    for (id, krate) in [("delta-d3", "machine-delta-d3"), ("delta-linear", "machine-delta-linear")] {
+        let entry = find(id).unwrap();
+        let file = format!("{}/../{krate}/conveyor.toml", env!("CARGO_MANIFEST_DIR"));
+        let cfg = load_config(entry, &std::fs::read_to_string(file).unwrap()).unwrap();
+        assert!(cfg.f64("ratings.settling_tolerance_m").is_ok(), "{id}");
+        let load = analyse_cycle(&mut Sim::new(entry, &cfg).unwrap()).unwrap();
+        let rows = verdicts(&cfg, &load).unwrap();
+        assert!(!rows.iter().any(|v| v.check == "settling"), "{id}: {:?}", rows.iter().find(|v| v.check == "settling"));
+        let unjudged = sim_components::marks::not_judged(entry, &cfg, rows.iter().map(|v| (v.check, v.motor))).unwrap();
+        assert!(
+            unjudged.iter().any(|n| n.check == "settling" && n.reason == "not-judged-no-dwell"),
+            "{id}: {unjudged:?}"
+        );
+    }
+}

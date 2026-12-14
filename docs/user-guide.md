@@ -111,7 +111,7 @@ The simulator starts the cycle, lets the first pass go by, and measures the seco
 | `dc_link_peak_voltage_v` | V | Highest DC link voltage. Stays at `drive.bus_voltage_v` without `effects.dc_link` |
 | `belt_slack_time_s` | s | Time any belt section spent without tension. Machine-wide |
 | `radial_load_peak_n` | N | Highest pull of the belt on a pulley shaft. Machine-wide |
-| `guide_load_peak_n` | N | Highest load on the guide with the highest equivalent load. Machine-wide |
+| `guide_load_peak_n` | N | Highest load on the guide with the highest equivalent load. Machine-wide. Empty, with the three guide columns, where the model puts no load across any guide (a vertical axis without an overhang, as the induction lift: it read 0 and both lives `inf` until 14 December 2026); the error stream says so, and `guide-load` and `guide-life` are not judged |
 | `guide_life_km` | km | L10 = (C / P)³ · 50 km for that guide. Empty without `ratings.guide_dynamic_load_rating_n` |
 | `mains_energy_j` | J | With `effects.regenerative_supply`: energy the line module fed back into the mains over the pass (after its efficiency). 0 without |
 | `guide_life_h` | h | `guide_life_km` over the mean speed of that guide's axis. Machine-wide |
@@ -136,16 +136,16 @@ Thermal start: warm, at the rises the cycle settles at; largest change of a rise
 check,motor,value,limit,result,unit,source,note
 motor-peak,a,0.1469,1.000,ok,1,not-stated,
 motor-thermal,a,1.272,100.0,ok,K,not-stated,
-motor-s1,a,0.1684,1.270,ok,N m,not-stated,
+motor-s1,a,0.1684,1.270,ok,N m,estimate,
 motor-speed,a,200.5,420.0,ok,rad/s,estimate,
 drive-current,a,0.3743,3.000,ok,A,placeholder,
 drive-peak-current,a,1.242,10.90,ok,A,placeholder,
-gearbox-radial-load,a,637.1,1500,ok,N,placeholder,
-gearbox-continuous,a,0.8162,40.00,ok,N m,not-stated,
-gearbox-input-speed,a,1914,13000,ok,rpm,placeholder,
-gearbox-peak,a,2.193,64.00,ok,N m,not-stated,
-pulley-bearing-life,a,472048,20000,ok,h,placeholder,
-gearbox-life,a,6084053913,20000,ok,h,not-stated,life-above-1e6-h
+gearbox-radial-load,a,637.1,3800,ok,N,catalogue,
+gearbox-continuous,a,0.8162,195.0,ok,N m,catalogue,
+gearbox-input-speed,a,1914,6500,ok,rpm,catalogue,
+gearbox-peak,a,2.193,312.0,ok,N m,catalogue,
+pulley-bearing-life,a,472048,20000,ok,h,catalogue,
+gearbox-life,a,5596596881544,20000,ok,h,catalogue,life-above-1e6-h
 belt-tooth-load,a,0.1925,1.000,ok,1,placeholder,
 dc-link-energy,a,6.205,6.205,ok,J,placeholder,link-full
 braking-resistor-continuous,a,0.001240,20.00,ok,W,placeholder,
@@ -159,15 +159,16 @@ guide-load,,176.8,2000,ok,N,placeholder,
 guide-life,,3824094,20000,ok,h,placeholder,life-above-1e6-h
 thermal-warm-start,,0.00002194,0.1000,ok,K,fixed,
 self-collision: not judged: the machine has no two parts not joined at its start pose
-These checks rest on a limit that is an estimate or a placeholder: motor-speed, drive-current, ... guide-life. Run with --bands to see whether they hold with the uncertain values at their bounds.
+These checks rest on a limit that is an estimate, a placeholder or a value no tag names: motor-peak, motor-thermal, motor-s1, ... guide-life. Run with --bands to see whether they hold with the uncertain values at their bounds; a value without bounds in [bounds] is tested at its own value only.
 ```
 
 The last three columns (added 13 December 2026, after the five a script may already read) say what a row rests on:
 
 - `unit`: of value and limit (the table below; `1` is a share or a count). A machine's own check takes its signal's unit.
-- `source`: where the limit comes from, the weakest of the values behind it (for a life also the load rating the life
-  is worked out from), as the config's comments tag them: `catalogue` (a maker's document, or brought by a part named in
-  `[parts]`), `cad`, `fixed` (by what the check is: the curve's share 1, no tooth jump), `set` (`--set`), `not-stated`
+- `source`: where the limit comes from, the weakest of the values behind it (for a life the load rating the life is
+  worked out from; the required life itself is a requirement), as the config's comments tag them: `catalogue` (a
+  maker's document, or brought by a part named in `[parts]`), `cad`, `fixed` (by what the check is: the curve's share 1,
+  no tooth jump; or a requirement, `[requirement]`: the required life), `set` (`--set`), `not-stated`
   (no tag), `estimate` (also a comment naming both catalogue and estimate) or `placeholder` (a comment calls it one). A
   gearbox rating that a catalogue gearbox named in `[parts]` does not bring is kept from the file and judges the new
   gearbox: `estimate`. A pass with `estimate` or `placeholder` there is no pass on catalogue data.
@@ -181,11 +182,15 @@ The last three columns (added 13 December 2026, after the five a script may alre
 On the error stream come the checks the config asks for that were not judged, each with why: a rating missing beside
 others of the same check (the winder has `required_life_h` and a gearbox's rated torque but no
 `gearbox_reference_speed_rpm`: `gearbox-life (unwind): not judged: needs ratings.gearbox_reference_speed_rpm`), no axis
-of the kind (`settling` on the six-axis arm, which has no axis in m), no two own parts to check (`self-collision`), or
-judged only by `sim-cli stop` (`stopping-distance` and, with the DC link simulated, `stop-dc-link`, where the config
-rates the stop). A check none of whose ratings the config has is not asked for and not listed. A check not judged is
-no failure: the exit code stays 0 for it. Then, without `--bands`, the checks whose limit is an estimate or a
-placeholder, which a run with `--bands` tests at their bounds.
+of the kind (`settling` on the six-axis arm, which has no axis in m), no dwell in the pass (`settling` on a conveyor
+config, whose grip follows the belt: until 14 December 2026 it read 0 against the tolerance, ok), no motion of the
+setpoint (`tracking`), no two own parts to check (`self-collision`), or judged only by `sim-cli stop`
+(`stopping-distance` and, with the DC link simulated, `stop-dc-link`, where the config rates the stop). A check none of
+whose ratings the config has is not asked for and not listed; nor is `gearbox-life` for a strain wave gear, which
+`strain-wave-life` judges. A check not judged is no failure: the exit code stays 0 for it, and `report` says "no check
+fails, N not judged" in place of "every check passes". Then, without `--bands`, the checks whose limit is an estimate, a
+placeholder or a value no tag names, which a run with `--bands` tests at their bounds (a value without bounds in
+`[bounds]` at its own value only).
 
 | Check | Value | Limit | Unit |
 | --- | --- | --- | --- |
@@ -197,7 +202,7 @@ placeholder, which a run with `--bands` tests at their bounds.
 | `pulley-torque` | peak of the torque at the gearbox output (signal `gearbox.<motor id>.output_torque`) | `ratings.pulley_max_torque_nm` | N m |
 | `gearbox-continuous` | cubic mean of the torque at the gearbox output, weighted with speed | `ratings.gearbox_rated_torque_nm` | N m |
 | `gearbox-input-speed` | peak motor speed | `ratings.gearbox_max_input_speed_rpm` | r/min |
-| `gearbox-thermal-speed` | the cycle's mean motor speed, the time mean of its magnitude with the dwells | `ratings.gearbox_rated_input_speed_rpm` (n1N) | r/min |
+| `gearbox-thermal-speed` | the cycle's heat-equivalent motor speed, (mean of \|n1\|^(5/3) with the dwells)^(3/5): the steady speed at which the gear's drag (∝ n^(2/3), Palmgren) makes the same heat; at least the time mean the makers average. n1N holds at T2N and 20 °C ambient, for the duty its maker rates (cyclic S5 for WITTENSTEIN, S1 for Neugart; see the catalogue guide); a warmer place is not charged | `ratings.gearbox_rated_input_speed_rpm` (n1N) | r/min |
 | `gearbox-peak` | peak of the torque at the gearbox output, looked at every simulation step | `ratings.gearbox_max_torque_nm` | N m |
 | `dc-link-energy` | energy into the DC link capacitors | room between the DC link voltage (`drive.bus_voltage_v`) and the braking threshold | J |
 | `braking-resistor-continuous` | mean power of the resistor | `ratings.braking_resistor_continuous_w` | W |

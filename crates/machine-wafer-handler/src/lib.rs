@@ -370,6 +370,15 @@ impl Hold {
         })
     }
 
+    /// The config values `at_rest` is worked out from (the wafer's mass besides).
+    pub fn keys(&self) -> &'static [&'static str] {
+        match self {
+            Self::Pads { .. } => &["wafer.friction_coefficient"],
+            Self::Vacuum { .. } => &["wafer.friction_coefficient", "wafer.vacuum_area_m2", "wafer.vacuum_pa"],
+            Self::Edge { .. } => &["wafer.edge_grip_acceleration_m_s2"],
+        }
+    }
+
     /// The highest in-plane acceleration it holds at rest under gravity `g`, m/s^2: mu g, mu (g + F / m), or the grip's.
     pub fn at_rest(&self, g: f64) -> f64 {
         match *self {
@@ -1596,18 +1605,22 @@ impl Machine for WaferHandler {
     /// `ratings.band_max_pretension_share` of its pretension ("elbow-band-slack", "wrist-band-slack").
     fn rating_checks(&self) -> Vec<RatingCheck> {
         let mut out = self.lift.screw.rating_checks("z", 2, self.required_life);
-        let own = |check: &'static str, signal: &str, limit: f64| RatingCheck {
+        let own = |check: &'static str, signal: &str, limit: f64, keys: &[&str]| RatingCheck {
             check,
             signal: signal.into(),
             motor: None,
             limit,
             life: false,
             pair: None,
+            limit_keys: RatingCheck::keys(keys),
         };
-        out.push(own("wafer-slip", "wafer.acceleration", self.slip_limit));
-        out.push(own("effector-direction", "effector.direction_error_at_station", self.direction_limit));
-        out.push(own("elbow-band-slack", "band.elbow.pretension_share", self.band_limit));
-        out.push(own("wrist-band-slack", "band.wrist.pretension_share", self.band_limit));
+        let slip = [self.hold.keys(), &["ratings.wafer_slip_safety_factor"]].concat();
+        out.push(own("wafer-slip", "wafer.acceleration", self.slip_limit, &slip));
+        let direction = ["ratings.direction_tolerance_rad"];
+        out.push(own("effector-direction", "effector.direction_error_at_station", self.direction_limit, &direction));
+        let band = ["ratings.band_max_pretension_share"];
+        out.push(own("elbow-band-slack", "band.elbow.pretension_share", self.band_limit, &band));
+        out.push(own("wrist-band-slack", "band.wrist.pretension_share", self.band_limit, &band));
         out
     }
 

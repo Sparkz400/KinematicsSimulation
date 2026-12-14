@@ -5505,3 +5505,32 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
 - Goldens to write anew: `crates/sim-machines/tests/catalog_golden.txt` (every "axis ... single" line gains the carriage
   and the friction levels with their rescaled bounds). It was red before this change already, on `honesty-round`
   (gearbox lines: `error-config-missing ratings.gearbox_rated_input_speed_rpm`).
+
+### Review findings on the verdicts (fix/r-verdicts, 14 December 2026)
+
+- A machine's own check names the config keys its limit comes from (`RatingCheck::limit_keys`; empty: fixed by the
+  check); `marks::verdict` takes the weakest of them. The match of a limit to a key by its value (the `shortcut:` of
+  H2 above) is gone. `on_estimates` also lists limits no tag names (not stated), as its doc said;
+  `KEPT_GEARBOX_RATINGS` has `gearbox_rated_input_speed_rpm`.
+- `settling` and `tracking` make no row where the pass never dwelt (a conveyor's grip follows the belt: 0 against the
+  tolerance, ok, before) or the setpoint never moved; `not_judged` lists them (`not-judged-no-dwell`,
+  `not-judged-no-motion`). Not for a strain wave gear: `gearbox-life` (`strain-wave-life` judges it).
+- `report` says "no check fails, N not judged" where checks were not judged (`Report::not_judged`); Python `report()`
+  and MCP `write_report` (`no_check_failed`, was `every_check_passed`) say their boolean means no failure; MCP
+  `check_sizing`'s `passed` needs nothing unjudged and, with bands, no worst-case failure.
+- Tags: `[requirement]` (source `fixed`, "by definition or requirement") on every shipped config's required life and
+  reliability; the lives no longer count the required life among their data. The 820 V trip level has its own
+  `[catalogue]` (the induction lift's placeholder drive: `[placeholder]`), the screw nuts' preload and ratings their own
+  `[estimate]`, and the rated current standing in for a named motor's stall current reads `[estimate]` (it read
+  `[catalogue]`). These new estimates have no `[bounds]`.
+- `gearbox-thermal-speed` judges the heat-equivalent input speed (mean |n1|^(5/3))^(3/5) (`MotorLoad::heat_speed`),
+  never below the makers' time mean; its note says n1N holds at T2N and 20 °C ambient. Single axis reference cycle:
+  1919.6 r/min (the time mean 1736.2).
+- A guide whose load stays 0 over the pass (the vertical induction lift: weight along the axis, no overhang) has no
+  load or life worked out: `analyze` leaves the columns empty and says why, the app shows "–" with the reason, the
+  verdicts list `guide-load` and `guide-life` as not judged (`not-judged-no-guide-load`). It printed 0 and "inf" and
+  passed both. The app shows a guide life above 1e6 h as "> 1e6".
+- Tests: `crates/sim-machines/tests/verdict_marks.rs` (new), `a_conveyor_cycle_that_never_dwells_has_no_settling_row`,
+  `settling_and_tracking_are_not_judged_without_a_dwell_or_a_move`, `report_says_no_check_fails_and_how_many_were_not_judged`,
+  `analyze_leaves_a_guide_with_no_load_across_it_empty_and_says_why`, and the thermal speed's hand value; each failed
+  before its fix.

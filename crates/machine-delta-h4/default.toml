@@ -509,14 +509,16 @@ braking_threshold_v = 770.0
 # 09/2022): 100 W, 6 kW, 820 V.
 braking_resistor_continuous_w = 100.0
 braking_resistor_peak_w = 6000.0
-dc_link_overvoltage_v = 820.0
+dc_link_overvoltage_v = 820.0  # [catalogue] the trip level of the S210 (400 V) and the S120
 dc_link_discharge_time_constant_s = 130.0
 # [catalogue] S120 Active Line Module 6SL3130-7TE21-6AA4, for effects.regenerative_supply; its efficiency [estimate].
 line_module_rated_power_w = 16000.0
 line_module_max_power_w = 35000.0
 line_module_efficiency = 0.98
+# [requirement] The life the parts are to last: a choice, no datum.
 required_life_h = 20000.0
-# Reliability of the bearing lives, %: the life factor a1 of ISO 281 (see docs/config-reference.md). 90 to 99.95.
+# [requirement] Reliability of the bearing lives, %: the life factor a1 of ISO 281 (see docs/config-reference.md).
+# 90 to 99.95.
 bearing_reliability_percent = 90.0
 # The output speed at which the planet bearings last 20000 h at the rated torque, for the gearbox life.
 # [estimate] as the D3's, not printed for the NRB120-05-20.
