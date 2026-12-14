@@ -440,6 +440,9 @@ fn an_elastic_self_locking_worm_sticks_and_slides_as_the_rigid_one() {
             &[
                 &format!("effects.belt_stretch = {elastic}"),
                 "effects.gearbox_backlash = false",
+                // The gear spring K1 alone (67000 N m/rad, as `at` below twists it): the table rings to some 450 N m, past the
+                // knees of the stiffness curve the kit's configs switch on.
+                "effects.gearbox_stiffness_curve = false",
                 "effects.motor_friction = false",
                 "effects.torque_ripple = false",
                 "effects.process_force = true",
