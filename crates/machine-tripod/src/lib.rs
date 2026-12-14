@@ -474,6 +474,10 @@ impl Body {
         });
         Self { mass: m, moment: scale(c, m), inertia }
     }
+    /// Its mass, first moment and inertia times `k`: a share of the body, all three linear in its mass.
+    fn scaled(self, k: f64) -> Self {
+        Self { mass: k * self.mass, moment: scale(self.moment, k), inertia: self.inertia.map(|row| row.map(|v| k * v)) }
+    }
     fn plus(self, o: Self) -> Self {
         Self {
             mass: self.mass + o.mass,
@@ -517,10 +521,12 @@ pub struct Tripod {
     screw: BallScrew,
     /// The platform, and with the payload too.
     empty: Body,
-    loaded: Body,
+    /// The payload alone, about the same origin.
+    payload: Body,
     /// The two bodies of each leg: the part on the base joint, the part on the platform joint.
     parts: [LegPart; 2],
-    attached: bool,
+    /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
+    payload_share: f64,
     g: f64,
     required_life: Option<f64>,
     max_force: f64,
@@ -570,7 +576,7 @@ impl Tripod {
         }
         let payload = if cfg.bool("effects.payload")? { cfg.non_negative("mass.payload_kg")? } else { 0.0 };
         let own = if payload > 0.0 { diagonal(cfg, "mass.payload_inertia_kgm2")? } else { [[0.0; 3]; 3] };
-        let loaded = empty.plus(Body::at(payload, [offset[0], offset[1], offset[2]], own));
+        let payload = Body::at(payload, [offset[0], offset[1], offset[2]], own);
         let screw = BallScrew::from_config(cfg)?;
         if screw.length < geo.stroke {
             return Err(ConfigError::Invalid("screw.length_m".into()));
@@ -606,9 +612,9 @@ impl Tripod {
             geo,
             screw,
             empty,
-            loaded,
+            payload,
             parts,
-            attached: true,
+            payload_share: 1.0,
             g: if cfg.bool("effects.gravity")? { G } else { 0.0 },
             required_life: cfg.f64("ratings.required_life_h").ok(),
             max_force: cfg.positive("leg.max_force_n")?,
@@ -653,7 +659,7 @@ impl Tripod {
     }
 
     fn body(&self) -> Body {
-        if self.attached { self.loaded } else { self.empty }
+        self.empty.plus(self.payload.scaled(self.payload_share))
     }
 
     /// The pose for leg extensions, its place and legs; `None` where the forward kinematics fails.
@@ -850,7 +856,10 @@ impl Mechanism for Tripod {
         })
     }
     fn set_payload_attached(&mut self, attached: bool) {
-        self.attached = attached;
+        self.payload_share = if attached { 1.0 } else { 0.0 };
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
     }
 
     fn forward(&self, q: &[f64], tool: &mut [f64]) {
@@ -918,17 +927,35 @@ impl Mechanism for Tripod {
             (0..3).flat_map(|i| self.screw.rating_checks(MOTOR_IDS[i], i, self.required_life)).collect();
         for i in 0..3 {
             let id = MOTOR_IDS[i];
-            let check = |check: &'static str, signal: String, limit: f64| RatingCheck {
+            let check = |check: &'static str, signal: String, limit: f64, key: &str| RatingCheck {
                 check,
                 signal,
                 motor: Some(i),
                 limit,
                 life: false,
+                pair: None,
+                limit_keys: RatingCheck::keys(&[key]),
             };
-            out.push(check("tripod-leg-force", format!("joint.{id}.force"), self.max_force));
-            out.push(check("tripod-leg-stroke", format!("leg.{id}.from_middle"), 0.5 * self.geo.stroke));
-            out.push(check("tripod-revolute-angle", format!("leg.{id}.swing"), self.geo.max_revolute));
-            out.push(check("tripod-cone-angle", format!("leg.{id}.cone"), self.geo.max_cone));
+            out.push(check("tripod-leg-force", format!("joint.{id}.force"), self.max_force, "leg.max_force_n"));
+            out.push(check(
+                "tripod-leg-stroke",
+                format!("leg.{id}.from_middle"),
+                0.5 * self.geo.stroke,
+                "leg.stroke_m",
+            ));
+            let revolute = self.geo.max_revolute;
+            out.push(check(
+                "tripod-revolute-angle",
+                format!("leg.{id}.swing"),
+                revolute,
+                "workspace.max_revolute_angle_deg",
+            ));
+            out.push(check(
+                "tripod-cone-angle",
+                format!("leg.{id}.cone"),
+                self.geo.max_cone,
+                "workspace.max_cone_angle_deg",
+            ));
         }
         if let Some(limit) = self.parasitic_tolerance {
             out.push(RatingCheck {
@@ -937,6 +964,8 @@ impl Mechanism for Tripod {
                 motor: None,
                 limit,
                 life: false,
+                pair: None,
+                limit_keys: RatingCheck::keys(&["ratings.parasitic_tolerance_m"]),
             });
         }
         out
@@ -1012,7 +1041,7 @@ impl Mechanism for Tripod {
             [0.2, 0.22, 0.26],
         ));
         let b = self.body();
-        if self.attached && (b.mass - self.empty.mass) > 0.0 {
+        if self.payload_share > 0.0 && (b.mass - self.empty.mass) > 0.0 {
             let own = sub(b.moment, self.empty.moment);
             let centre = add(p, mul(&place.r, scale(own, 1.0 / (b.mass - self.empty.mass))));
             out.parts.push(Part::new("payload", Shape::Box { size: [0.2, 0.2, 0.12] }, centre, [0.2, 0.7, 0.3]));

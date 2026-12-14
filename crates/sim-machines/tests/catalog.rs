@@ -237,6 +237,51 @@ fn shipped_motor_blocks_have_their_catalogue_motors_values() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// The planet bearings' life takes n2B and the torque it is stated at from one sheet: the D3 rates its WITTENSTEIN
+/// gearbox's life with Siemens' pair for the SP100-05-20 (59 r/min at 347 N m, Tables 6-74 and 6-61), so naming that
+/// gearbox, which brings the pair and Siemens' 347 N m as the rated torque, leaves the life as it was; so does naming
+/// WITTENSTEIN's SP+100MF-19-20, whose sheet has no n2B (the config's pair stays). Until 14 December 2026 the config
+/// rescaled n2B to WITTENSTEIN's 259 N m (156.4 r/min) and naming the SP100 put 347 N m beside it: 2.65 times the life.
+/// A gearbox without n2B keeps the config's pair, and a motor's own n2B its own torque, whatever is named.
+#[test]
+fn a_named_gearbox_keeps_the_gearbox_life_of_the_pair_it_is_rated_with() {
+    use sim_components::analysis::{MotorLoad, gearbox_life_h};
+    let cfg = machine_delta_d3::ENTRY.config();
+    let load = MotorLoad { mean_speed: 100.0, gearbox_life_torque: Some(80.0), ..MotorLoad::default() };
+    let life = gearbox_life_h(&cfg, &load).unwrap();
+    for name in ["SP100-05-20", "SP+100MF-19-20"] {
+        let mut named = cfg.clone();
+        sim_components::catalog::apply_gearbox(&mut named, name).unwrap();
+        assert_eq!(named.f64("gearbox.ratio").unwrap(), 20.0);
+        let own = gearbox_life_h(&named, &load).unwrap();
+        assert!(close(own, life, 1e-12), "{name}: {own} h against the config's {life} h");
+    }
+    // A row without n2B on a config that states n2B at its rated torque (the T-gantry's NRB120, 805 r/min at 260 N m):
+    // the pair stays, its torque made explicit before the NRK070's replaces the rated torque.
+    let mut gantry = machine_t_gantry::ENTRY.config();
+    let rated = gantry.f64("ratings.gearbox_rated_torque_nm").unwrap();
+    assert!(gantry.get("ratings.gearbox_life_reference_torque_nm").is_err());
+    sim_components::catalog::apply_gearbox(&mut gantry, "NRK070-04-10").unwrap();
+    assert_eq!(gantry.f64("ratings.gearbox_life_reference_torque_nm").unwrap(), rated);
+    assert_ne!(gantry.f64("ratings.gearbox_rated_torque_nm").unwrap(), rated);
+    // A motor's own n2B (the tool motor's NRB060-03-8: 110 r/min at its own 18 N m) keeps its own torque, not the
+    // shared table's 347 N m (parallel SCARA) or none (D4), when a gearbox is named for that motor alone: the
+    // NRB060-03-5 brings 40 N m rated and no n2B.
+    for entry in [&machine_parallel_scara::ENTRY, &machine_delta_d4::ENTRY] {
+        let text = format!("{}\n[parts.4]\ngearbox = \"NRB060-03-5\"\n", entry.default_config);
+        let own = sim_components::catalog::motor_config(&sim_core::Config::parse(&text).unwrap(), "4").unwrap();
+        assert_eq!(own.f64("ratings.gearbox_rated_torque_nm").unwrap(), 40.0, "{}", entry.id);
+        assert_eq!(own.f64("ratings.gearbox_reference_speed_rpm").unwrap(), 110.0, "{}", entry.id);
+        assert_eq!(own.f64("ratings.gearbox_life_reference_torque_nm").unwrap(), 18.0, "{}", entry.id);
+    }
+    // By hand: 20000 h * 59 / (100 rad/s * 30 / pi / 20 = 47.746 r/min) * (347 / 80)^(10/3) * a1 (1 at 90 %).
+    assert!(close(
+        life,
+        20000.0 * 59.0 / (3000.0 / std::f64::consts::PI / 20.0) * (347.0f64 / 80.0).powf(10.0 / 3.0),
+        1e-9
+    ));
+}
+
 /// A gearbox named by size, motor frame and ratio sets the gearbox of the config from the catalogue row.
 #[test]
 fn a_gearbox_by_name_sets_ratio_stiffness_backlash_and_ratings() {
@@ -350,19 +395,70 @@ fn parts_named_in_a_config_behave_like_their_numbers() {
     }
 }
 
-/// Every bound in a config names a value of that config and has it between its low and its high.
+/// Every bound in a shipped config names a value of that config and has it between its low and its high: the
+/// registered machines' defaults, every other config file of a machine crate (`crates/*/*.toml`,
+/// `crates/*/config/*.toml`) and every machine file in machines/. All that are out are named at once.
 #[test]
 fn the_bounds_of_every_config_bracket_their_values() {
-    let mut configs: Vec<sim_core::Config> = sim_machines::MACHINES.iter().map(|entry| entry.config()).collect();
-    configs.push(sim_core::Config::parse(machine_t_gantry::EXCT_30_CONFIG).unwrap());
-    for cfg in configs {
-        let bounds = sim_components::analysis::bounds(&cfg).unwrap();
-        assert!(bounds.len() >= 14, "{} bounds", bounds.len());
-        for (path, low, high) in bounds {
-            let value = cfg.f64(&path).unwrap();
-            assert!(low < high && low <= value && value <= high, "{path}: {value} is not within {low} to {high}");
+    let root = catalog().join("..");
+    let mut configs: Vec<(String, sim_core::Config)> =
+        sim_machines::MACHINES.iter().map(|entry| (entry.id.to_string(), entry.config())).collect();
+    for entry in &configs {
+        let bounds = sim_components::analysis::bounds(&entry.1).unwrap();
+        assert!(bounds.len() >= 14, "{}: {} bounds", entry.0, bounds.len());
+    }
+    let mut files: Vec<PathBuf> = Vec::new();
+    for dir in fs::read_dir(root.join("crates")).unwrap().flatten().map(|d| d.path()) {
+        for sub in [dir.clone(), dir.join("config")] {
+            let Ok(list) = fs::read_dir(&sub) else { continue };
+            files.extend(
+                list.flatten()
+                    .map(|f| f.path())
+                    .filter(|p| p.extension().is_some_and(|e| e == "toml") && !p.ends_with("Cargo.toml")),
+            );
         }
     }
+    // A file without format_version is a fragment (common.toml and the machine's part), checked as the registered
+    // default it is joined into, or no config at all (faults.toml, pyproject.toml).
+    let texts: Vec<_> = files
+        .into_iter()
+        .map(|p| (p.display().to_string(), fs::read_to_string(&p).unwrap()))
+        .filter(|(_, text)| text.lines().any(|l| l.starts_with("format_version")))
+        .collect();
+    assert!(texts.len() > 30, "{} configs", texts.len());
+    for (name, text) in texts {
+        let cfg = sim_core::Config::parse(&text).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        configs.push((name, cfg));
+    }
+    for path in fs::read_dir(root.join("machines")).unwrap().flatten().map(|f| f.path()) {
+        if path.extension().is_some_and(|e| e == "toml") {
+            let entry = sim_machines::load_file(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            configs.push((path.display().to_string(), entry.config()));
+        }
+    }
+    // Every entry of [bounds], also those `analysis::bounds` leaves out because their effect is off.
+    fn walk(path: &str, value: &toml::Value, out: &mut Vec<String>) {
+        match value.as_table() {
+            Some(table) => table.iter().for_each(|(k, v)| walk(&format!("{path}{k}."), v, out)),
+            None => out.push(path.trim_end_matches('.').to_string()),
+        }
+    }
+    let mut out = Vec::new();
+    for (name, cfg) in &configs {
+        sim_components::analysis::bounds(cfg).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let mut paths = Vec::new();
+        if let Ok(table) = cfg.get("bounds") {
+            walk("", table, &mut paths);
+        }
+        for path in paths {
+            let [low, high] = cfg.f64s(&format!("bounds.{path}")).unwrap()[..] else { panic!("{name}: {path}") };
+            let value = cfg.f64(&path).unwrap();
+            if !(low < high && low <= value && value <= high) {
+                out.push(format!("{name}: {path} = {value} is not within {low} to {high}"));
+            }
+        }
+    }
+    assert!(out.is_empty(), "{} configs, out of their bounds:\n{}", configs.len(), out.join("\n"));
 }
 
 /// Retuning: the 1FK2204-6AF has a third of the rotor inertia of the EXCT-30 config's motor. With the gain scaled
@@ -726,6 +822,9 @@ fn the_tightest_check_leaves_out_a_dc_link_that_a_resistor_backs() {
         |check: &'static str, value: f64, limit: f64, ok: bool| Verdict { check, motor: Some(0), value, limit, ok };
     let load = CycleLoad {
         duration: 1.0,
+        unmeasured: [false; 2],
+        undwelt: false,
+        unmoved: false,
         belt_tension: None,
         belt_slack_time: None,
         belt_tooth_jumps: None,
@@ -848,6 +947,9 @@ fn the_tightest_check_of_a_one_motor_search_is_that_motors() {
     use sim_components::catalog::Candidate;
     let load = CycleLoad {
         duration: 1.0,
+        unmeasured: [false; 2],
+        undwelt: false,
+        unmoved: false,
         belt_tension: None,
         belt_slack_time: None,
         belt_tooth_jumps: None,
@@ -1257,4 +1359,61 @@ fn a_motor_search_counts_into_its_job_and_stops_when_cancelled() {
     cancelled.cancel.store(true, Relaxed);
     assert_eq!(with_progress(&cancelled, search).err(), Some(Cancelled));
     assert_eq!(cancelled.done.load(Relaxed), 0);
+}
+
+/// effects.iron_loss with effects.motor_thermal_nodes: Siemens' rated point (I_N at n_N) brings the winding to the rated
+/// rise in the two-node model too. The 1FK2103-4AH at 400 V: I_0 = 1.87 A, I_N = 1.56 A. With two nodes the iron heats
+/// the housing, whose rise the winding sees, (1 - s) R of R: the copper alone at I_0 and the copper at I_N plus that share
+/// of the iron loss give the same rise, so P_fe = R_warm (I_0^2 - I_N^2) / (1 - s). Calibrated as for one node
+/// (R_warm (I_0^2 - I_N^2)) the rated point settled at 88.7 K (s = 0.3) and 81.1 K (s = 0.5) of the 100 K.
+#[test]
+fn the_rated_point_settles_at_the_rated_rise_with_one_and_two_thermal_nodes() {
+    use sim_components::drive::DriveParams;
+    for nodes in [None, Some(0.3), Some(0.5)] {
+        let mut cfg = machine_single_axis::ENTRY.config();
+        sim_components::catalog::apply_motor(&mut cfg, "1FK2103-4AH", "400v").unwrap();
+        cfg.set("effects.iron_loss", toml::Value::Boolean(true)).unwrap();
+        cfg.set("effects.motor_thermal_nodes", toml::Value::Boolean(nodes.is_some())).unwrap();
+        if let Some(s) = nodes {
+            cfg.set("motor.winding_resistance_share", toml::Value::Float(s)).unwrap();
+        }
+        let p = DriveParams::from_config(&cfg, 62.5e-6, 125e-6).unwrap();
+        let (i0, i_n) = (1.87, 1.56);
+        assert!((p.stall_current - i0).abs() < 1e-9 && (p.rated_current - i_n).abs() < 1e-9);
+        let rated = p.settled_rise(i_n, p.iron_loss_at(p.rated_speed));
+        assert!((rated - p.rated_rise).abs() < 1e-6, "{nodes:?}: {rated} K against {} K", p.rated_rise);
+        let by_hand = p.resistance_at(p.rated_rise) * (i0 * i0 - i_n * i_n) / (1.0 - nodes.unwrap_or(0.0));
+        assert!((p.iron_loss_rated - by_hand).abs() < 1e-9 * by_hand, "{} W against {by_hand} W", p.iron_loss_rated);
+        assert!((p.settled_rise(i0, 0.0) - p.rated_rise).abs() < 1e-6);
+    }
+}
+
+/// An axis by name moves the guide's share of the drive's friction characteristic (`drive.friction_feedforward_*`,
+/// "characteristic") to its own friction and pulley. The single axis's was worked out for 15 N + 20 N s/m through
+/// r / i = 0.02 / 5 m and the gearbox's 0.95: (F_c + c_v w r / i) r / (i eta) = 0.064 N m at 2.5 rad/s and 0.147368 N m
+/// at 250 rad/s of its 0.084 and 0.192. The Festo EGC-TB-KF-70 feeds 78 mm a turn (r = 0.078 / 2 pi = 12.4141 mm) with
+/// 0.18 N m no-load torque, F_c = 0.18 / 0.0124141 = 14.4997 N through r / i = 0.00248282 m: 0.038219 and 0.070339 N m,
+/// so the characteristic is 0.084 - 0.064 + 0.038219 = 0.058219 and 0.192 - 0.147368 + 0.070339 = 0.114970 N m. With the
+/// machine's own friction in the feedforward it is left alone.
+#[test]
+fn a_catalogue_axis_moves_the_guide_share_of_the_friction_characteristic() {
+    let mut cfg = machine_single_axis::ENTRY.config();
+    sim_components::catalog::apply_axis(&mut cfg, "EGC-TB-KF-70", Some(&machine_single_axis::ENTRY)).unwrap();
+    let torques = cfg.f64s("drive.friction_feedforward_torque_nm").unwrap();
+    assert!((torques[0] - 0.058_219_2).abs() < 1e-6 && (torques[1] - 0.114_970_4).abs() < 1e-6, "{torques:?} N m");
+    let mut machine = machine_single_axis::ENTRY.config();
+    machine.set_text("drive.friction_feedforward_model = \"machine\"").unwrap();
+    sim_components::catalog::apply_axis(&mut machine, "EGC-TB-KF-70", Some(&machine_single_axis::ENTRY)).unwrap();
+    assert_eq!(machine.f64s("drive.friction_feedforward_torque_nm").unwrap(), [0.084, 0.192]);
+}
+
+/// A gearbox by name brings its thermal input speed n1N as `ratings.gearbox_rated_input_speed_rpm`, though the config
+/// had none: the Neugart PLE040 3:1 prints 5000 r/min (523.599 rad/s in the file).
+#[test]
+fn a_catalogue_gearbox_brings_its_thermal_input_speed() {
+    let mut cfg = machine_single_axis::ENTRY.config();
+    assert!(cfg.f64("ratings.gearbox_rated_input_speed_rpm").is_err());
+    sim_components::catalog::apply_gearbox(&mut cfg, "PLE040-9-3").unwrap();
+    let rated = cfg.f64("ratings.gearbox_rated_input_speed_rpm").unwrap();
+    assert!((rated - 5000.0).abs() < 1e-6, "{rated} r/min");
 }

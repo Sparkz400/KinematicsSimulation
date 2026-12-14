@@ -759,7 +759,7 @@ fn the_belts_runs_keep_the_energy_and_give_the_moved_mass_by_hand() {
 /// the frame momentum has them; with the sections shared out, 0.1 m down, 0.4 m of the belt's 0.1 kg/m rose with the
 /// slide and it held 3.54 kg, 0.0694311 N m). X and Y lie flat and hold nothing. The Z motor's own
 /// drive ([drive.mz]: rated torque 0.635 N m, the shared one 1.27) is the controller's, and its verdicts are judged
-/// against its own ratings ([ratings.mz]: drive current 1.5 A, gearbox 18 N m; the shared 3 A and 40 N m).
+/// against its own ratings ([ratings.mz]: drive current 1.5 A, gearbox 18 N m; the shared 3 A and the NRB120's 195 N m).
 #[test]
 fn the_portal_moves_and_holds_as_worked_out_by_hand() {
     let entry = file("xyz-portal.toml");
@@ -791,7 +791,7 @@ fn the_portal_moves_and_holds_as_worked_out_by_hand() {
     let limit =
         |check: &str, motor: usize| all.iter().find(|v| v.check == check && v.motor == Some(motor)).map(|v| v.limit);
     assert_eq!((limit("drive-current", 0), limit("drive-current", 2)), (Some(3.0), Some(1.5)));
-    assert_eq!((limit("gearbox-continuous", 0), limit("gearbox-continuous", 2)), (Some(40.0), Some(18.0)));
+    assert_eq!((limit("gearbox-continuous", 0), limit("gearbox-continuous", 2)), (Some(195.0), Some(18.0)));
     assert!(all.iter().all(|v| v.ok), "{all:?}");
 }
 

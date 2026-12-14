@@ -14,6 +14,11 @@ torsional_stiffness and backlash are referred to the output; inertia is referred
 An empty field: the manual gives no value there.
 Not extracted: mass, radial and axial forces, reference speeds, bending moments, input speed limits,
   the angled versions (NRBW, NRKW, NLCW) and the precision gearboxes SP+ and TP+.
+  Typed into the configs by hand instead, from another document (Siemens, configuration manual "Planetary gearboxes
+  for S-1FK2 and S-1FT2 servomotors", 01/2023, A5E51318133B AC), not from this one: the NRB120's maximum input speed
+  n1max,G 6500 r/min (motor frames 03 to 06, section 7.1), maximum radial force FR,max 3800 N and average radial force
+  FR,eq 1500 N for 30000 h at 100 r/min (Table 7-14), and reference speed n2B 805 r/min at ratio 5 (Table 7-15);
+  docs/catalogue.md lists them. This file has no columns for them, so a gearbox by name does not bring them.
 '''
 
 [[sources]]

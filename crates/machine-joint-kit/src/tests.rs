@@ -384,6 +384,44 @@ fn the_life_checks_take_the_reliability() {
     near(value(&at_99, "screw-life"), a1 * value(&at_90, "screw-life"), 1e-12, "screw life");
 }
 
+/// The verdict "screw-life" over the default cycle against its two nut halves' signals: the mean of
+/// `screw.1.damage_rate_pos` and of `screw.1.damage_rate_neg` over the measured pass (the third, from the step the
+/// controller counts the second pass at, as the analysis takes it), sampled here every step, combined by ISO 3408-5,
+/// 7.2.3, Eq. (39.1): L = (D_pos^(10/9) + D_neg^(10/9))^(-9/10) h, some 377 360 h. The analysis samples every 1 ms,
+/// hence the 1e-4. One half's life alone (1 / D_pos), or the halves' damages added, misses it by far more.
+#[test]
+fn the_screw_life_verdict_combines_the_nut_halves_means_over_the_measured_pass() {
+    let cfg = SCREW.config();
+    let (_, v) = judged(&SCREW, &cfg);
+    let mut sim = Sim::new(&SCREW, &cfg).unwrap();
+    let (pos, neg) =
+        (sim.signal_index("screw.1.damage_rate_pos").unwrap(), sim.signal_index("screw.1.damage_rate_neg").unwrap());
+    sim.command(Command::StartCycle).unwrap();
+    let (mut sample, mut sums, mut samples, mut passes, mut last) =
+        (Vec::new(), [0.0; 2], 0.0, 0, sim.control.cycle_passes());
+    loop {
+        sim.step();
+        if sim.control.cycle_passes() != last {
+            passes += 1;
+            last = sim.control.cycle_passes();
+        }
+        match passes {
+            3 => break,
+            2 => {
+                sample.clear();
+                sim.sample(&mut sample);
+                (sums[0], sums[1], samples) = (sums[0] + sample[pos], sums[1] + sample[neg], samples + 1.0);
+            }
+            _ => {}
+        }
+    }
+    let [d_pos, d_neg] = sums.map(|s| s / samples);
+    let by_hand = (d_pos.powf(10.0 / 9.0) + d_neg.powf(10.0 / 9.0)).powf(-0.9);
+    println!("D_pos {d_pos:e} /h, D_neg {d_neg:e} /h: {by_hand} h, alone {} h", 1.0 / d_pos);
+    near(value(&v, "screw-life"), by_hand, 1e-4, "screw life");
+    assert!((by_hand * d_pos - 1.0).abs() > 0.1 && (by_hand * (d_pos + d_neg) - 1.0).abs() > 0.01);
+}
+
 /// With the rack's 97 %, the gearbox output and the teeth carry more than the force the load gets while the pinion
 /// drives: the peak gearbox torque is the peak force at the load times the pinion radius over 0.97, the peak feed force
 /// that force over 0.97 (the peak comes while accelerating, where the pinion drives).
@@ -1842,10 +1880,10 @@ fn a_machine_built_at_rest_stays_there() {
 
 /// Friction feedforward from the machine's own model, by hand, on the screw axis in its cruise at 0.8 m/s (the move
 /// 0.1 -> 0.7 m). The guides slide at 30 N plus the nut's preload, 0.05 / sqrt(tan b) Fpr l / 2 pi with tan b =
-/// 0.02 / (pi 0.025) = 0.254648: 0.099083 x 600 x 0.02 / 2 pi = 0.189235 N m at the screw, times 2 pi / 0.02 = 314.159:
-/// 59.4499 N; plus 40 N s/m x 0.8 m/s: 121.4499 N (tanh(0.8 / 0.002) = 1). Through the screw's ratio 314.159 rad/m and
-/// its efficiency 0.9 (the coupling's 1): 121.4499 / (314.159 x 0.9) = 0.429541 N m. The motor shaft at 251.327 rad/s:
-/// 0.05 tanh(502.65) + 2e-4 x 251.327 = 0.100265 N m. So 0.529807 N m. With it the velocity loop's integrator carries
+/// 0.02 / (pi 0.025) = 0.254648: 0.099083 x 390 x 0.02 / 2 pi = 0.123003 N m at the screw, times 2 pi / 0.02 = 314.159:
+/// 38.6424 N; plus 40 N s/m x 0.8 m/s: 100.6424 N (tanh(0.8 / 0.002) = 1). Through the screw's ratio 314.159 rad/m and
+/// its efficiency 0.9 (the coupling's 1): 100.6424 / (314.159 x 0.9) = 0.355950 N m. The motor shaft at 251.327 rad/s:
+/// 0.05 tanh(502.65) + 2e-4 x 251.327 = 0.100265 N m. So 0.456215 N m. With it the velocity loop's integrator carries
 /// nothing in the cruise (under 1 % of it); without it, it carries the whole friction.
 #[test]
 fn the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_carries_nothing() {
@@ -1866,10 +1904,10 @@ fn the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_ca
         assert!(n > 1000, "{n} samples in the cruise");
         (ff, integrator / n as f64)
     };
-    let preload = 0.05 / (0.02 / (std::f64::consts::PI * 0.025)).sqrt() * 600.0 * 0.02 / std::f64::consts::TAU;
+    let preload = 0.05 / (0.02 / (std::f64::consts::PI * 0.025)).sqrt() * 390.0 * 0.02 / std::f64::consts::TAU;
     let ratio = std::f64::consts::TAU / 0.02;
     let expected = 0.05 + 2e-4 * 0.8 * ratio + (30.0 + preload * ratio + 40.0 * 0.8) / (ratio * 0.9);
-    assert!((expected - 0.529807).abs() < 1e-6, "by hand {expected}");
+    assert!((expected - 0.456215).abs() < 1e-6, "by hand {expected}");
     let (ff, integrator) = cruise(true);
     assert!((ff - expected).abs() < 1e-4 * expected, "feedforward {ff} N m, by hand {expected}");
     assert!(integrator.abs() < 0.01 * expected, "the integrator carries {integrator} N m");

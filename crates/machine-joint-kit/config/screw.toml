@@ -46,14 +46,24 @@ efficiency = 0.9
 # With effects.screw_lead_efficiency: the balls' rolling friction coefficient. [estimate] THK's general value for
 # ball screws, not this screw's.
 friction_coefficient = 0.003
-nut_stiffness_n_m = 4.0e8
+# The nut's stiffness rises with the cube root of its preload: 4e8 N/m at 600 N gives 3.5e8 at the 390 N below.
+nut_stiffness_n_m = 3.5e8
 bearing_stiffness_n_m = 7.5e8
 # [estimate] The damping ratio of the mass behind the nut on the screw's axial spring (nut, bearings, guides; the
 # damper across the screw's spring alone, c = 2 zeta sqrt(k m)): 0.04, the axial mode of a ball screw drive
 # identified by Hosseinkhani (Control Methods for Improving Tracking Accuracy and Disturbance Rejection in Ball
 # Screw Feed Drives, PhD thesis, University of Waterloo, 2013, Table 3.5: 865 rad/s, zeta 0.04).
 axial_damping_ratio = 0.04
-preload_n = 600.0
+# A nut of light preload, 3 % of dynamic_load_rating_n. Until 13 December 2026 600 N with bounds 300 to 900 N, light to
+# medium unchosen; it went light because at 900 N the screw lasted 12000 of the 20000 h required, at 780 N 18100 h.
+# With the life of ISO 3408-5 that the screw now takes (rerun 14 December 2026, the stiffness held at 3.5e8 N/m):
+# 35167 h at 900 N, 53324 h at 780 N, 179692 h at 510 N and 377364 h at 390 N: the life no longer chooses the class. Nor
+# does a maker's figure in catalog/: HIWIN's preloaded nuts (catalog/hiwin/ball_screws.meta.toml) state their stiffness
+# at a preload of 5 % of C for the high-lead single nut FSH and 10 % for the double nuts FDC and FDW, 650 and 1300 N on
+# this screw, above these bounds, and no light class. [estimate] the preload of a given nut within +-30 % (the drag
+# torque's tolerance); the light class stays an assumption.
+preload_n = 390.0
+# [estimate] Ca and C0a: no maker's nut ([bounds]).
 dynamic_load_rating_n = 13000.0
 static_load_rating_n = 26000.0
 # fw: smooth running without shocks, 1.0 to 1.2 in the makers' tables.
@@ -232,12 +242,13 @@ braking_resistor_peak_w = 5700.0
 # [bounds] time constant 20 ... 300 s, rise 100 ... 300 K
 braking_resistor_time_constant_s = 60.0
 braking_resistor_rated_rise_k = 200.0
-dc_link_overvoltage_v = 820.0
+dc_link_overvoltage_v = 820.0  # [catalogue] the trip level of the S210 (400 V) and the S120
 dc_link_discharge_time_constant_s = 130.0
 # [catalogue] S120 Active Line Module 6SL3130-7TE21-6AA4, for effects.regenerative_supply; its efficiency [estimate].
 line_module_rated_power_w = 16000.0
 line_module_max_power_w = 35000.0
 line_module_efficiency = 0.98
+# [requirement] The life the parts are to last and the share of them to reach it: a choice, no datum.
 required_life_h = 20000.0
 bearing_reliability_percent = 90.0
 # [catalogue] S210 converter 6SL3210-5HE11-5UF0: 5 A rated, 19 A maximum
@@ -329,7 +340,7 @@ screw.efficiency = [0.85, 0.95]
 screw.nut_stiffness_n_m = [2.5e8, 6.0e8]
 screw.axial_damping_ratio = [0.02, 0.06]
 screw.bearing_stiffness_n_m = [5.0e8, 1.0e9]
-screw.preload_n = [300.0, 900.0]
+screw.preload_n = [270.0, 510.0]
 screw.dynamic_load_rating_n = [11000.0, 15000.0]
 gearbox.stiffness_nm_rad = [6000.0, 12000.0]
 gearbox.damping_nm_s_rad = [0.2, 1.0]

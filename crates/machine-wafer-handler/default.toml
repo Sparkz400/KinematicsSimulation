@@ -365,6 +365,7 @@ bearing_stiffness_n_m = 4.0e8
 # identified by Hosseinkhani (Control Methods for Improving Tracking Accuracy and Disturbance Rejection in Ball
 # Screw Feed Drives, PhD thesis, University of Waterloo, 2013, Table 3.5: 865 rad/s, zeta 0.04).
 axial_damping_ratio = 0.04
+# [estimate] The nut's preload and its load ratings Ca and C0a: no maker's nut.
 preload_n = 200.0
 dynamic_load_rating_n = 7000.0
 static_load_rating_n = 12000.0
@@ -466,12 +467,13 @@ braking_threshold_v = 770.0
 # its internal braking resistor 50 W, 1.2 kW (braking_s210.csv); trip at 820 V.
 braking_resistor_continuous_w = 50.0
 braking_resistor_peak_w = 1200.0
-dc_link_overvoltage_v = 820.0
+dc_link_overvoltage_v = 820.0  # [catalogue] the trip level of the S210 (400 V) and the S120
 dc_link_discharge_time_constant_s = 130.0
 # [catalogue] S120 Active Line Module 6SL3130-7TE21-6AA4, for effects.regenerative_supply; its efficiency [estimate].
 line_module_rated_power_w = 16000.0
 line_module_max_power_w = 35000.0
 line_module_efficiency = 0.98
+# [requirement] The life the parts are to last and the share of them to reach it: a choice, no datum.
 required_life_h = 20000.0
 bearing_reliability_percent = 90.0
 # The output speed at which the gearbox's bearings last 20000 h at the rated torque. [estimate] 2000 r/min / 50.

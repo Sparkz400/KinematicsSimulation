@@ -501,6 +501,12 @@ gearbox_max_torque_nm = 76.0
 # How far the tool may be off its target in the second half of a dwell: its place (m) and its turn (rad) apart. Here in
 # joints: settling_tolerance_m judges the track, settling_tolerance_rad the arm's joints (config/arm.toml's 3 mrad: the
 # gears' twist under the arm's weight). [estimate] the track to 0.5 mm, its encoder on the motor.
+# Fails within its bounds, shipped as it is: the arm settles to 2.82 mrad, and 3.82 mrad at gearbox.stiffness_nm_rad's
+# low bound (5e4 N m/rad), 3.08 at gearbox.efficiency's high bound (0.85) (sim-cli verdicts arm-on-track --bands, and
+# each alone, 14 December 2026). The strain wave gears' catalogue stiffness curve ([gearbox], Harmonic Drive's Table 43,
+# K2 and K3 above K1) would hold it: with effects.gearbox_stiffness_curve on, 2.05 mrad at 5e4 (2.02 at 0.85, PROGRESS).
+# That switch is in the joint kit's common.toml, shared with every machine of the kit, and stays off here until it is
+# turned on for all of them.
 settling_tolerance_m = 0.0005
 settling_tolerance_rad = 0.003
 # The track's guide blocks (axis.j1.guide_load, the most loaded block's load times four). [catalogue] four HIWIN
@@ -526,12 +532,13 @@ braking_resistor_peak_w = 5700.0
 # [bounds] time constant 20 ... 300 s, rise 100 ... 300 K
 braking_resistor_time_constant_s = 60.0
 braking_resistor_rated_rise_k = 200.0
-dc_link_overvoltage_v = 820.0
+dc_link_overvoltage_v = 820.0  # [catalogue] the trip level of the S210 (400 V) and the S120
 dc_link_discharge_time_constant_s = 130.0
 # [catalogue] S120 Active Line Module 6SL3130-7TE21-6AA4, for effects.regenerative_supply; its efficiency [estimate].
 line_module_rated_power_w = 16000.0
 line_module_max_power_w = 35000.0
 line_module_efficiency = 0.98
+# [requirement] The life the parts are to last and the share of them to reach it: a choice, no datum.
 required_life_h = 20000.0
 bearing_reliability_percent = 90.0
 # [catalogue] S210 converter 6SL3210-5HE11-5UF0: 5 A rated, 19 A maximum
@@ -644,7 +651,8 @@ gearbox.efficiency = [0.65, 0.85]
 gearbox.stiffness_nm_rad = [50000.0, 80000.0]
 gearbox.damping_nm_s_rad = [15.0, 60.0]
 gearbox.inertia_at_input_kgm2 = [1.0e-4, 1.8e-4]
-gearbox.backlash_rad = [0.0, 2.909e-4]
+# No bound on gearbox.backlash_rad (0 to 1 arcmin before 13 December 2026): a strain wave gear has no backlash, its
+# flexspline's teeth are in mesh preloaded; its 1 arcmin is the hysteresis loss, gearbox.hysteresis_rad.
 motor.friction_coulomb_nm = [0.025, 0.1]
 motor.friction_viscous_nm_s_rad = [1.0e-4, 4.0e-4]
 motor.ripple_fraction = [0.01, 0.04]

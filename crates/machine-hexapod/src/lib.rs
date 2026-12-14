@@ -333,7 +333,8 @@ pub struct Hexapod {
     mass: f64,
     payload: f64,
     payload_inertia: M3,
-    attached: bool,
+    /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
+    payload_share: f64,
     inertia: M3,
     /// The two bodies of each leg: the part on the base joint, the part on the platform joint.
     parts: [LegPart; 2],
@@ -433,7 +434,7 @@ impl Hexapod {
             mass: cfg.positive("mass.platform_kg")?,
             payload: if cfg.bool("effects.payload")? { cfg.non_negative("mass.payload_kg")? } else { 0.0 },
             payload_inertia,
-            attached: true,
+            payload_share: 1.0,
             inertia,
             parts,
             g: if cfg.bool("effects.gravity")? { G } else { 0.0 },
@@ -484,7 +485,7 @@ impl Hexapod {
     }
 
     fn moving(&self) -> f64 {
-        self.mass + if self.attached { self.payload } else { 0.0 }
+        self.mass + self.payload_share * self.payload
     }
 
     /// The pose for leg extensions, its legs and rotation; `None` where the forward kinematics fails.
@@ -528,7 +529,7 @@ impl Hexapod {
 
     /// The platform's inertia about its centre in the platform frame, with the payload's as it is attached.
     fn platform_inertia(&self) -> M3 {
-        let extra = if self.attached { self.payload_inertia } else { [[0.0; 3]; 3] };
+        let extra = self.payload_inertia.map(|row| row.map(|v| self.payload_share * v));
         std::array::from_fn(|i| std::array::from_fn(|j| self.inertia[i][j] + extra[i][j]))
     }
 
@@ -717,7 +718,10 @@ impl Mechanism for Hexapod {
         })
     }
     fn set_payload_attached(&mut self, attached: bool) {
-        self.attached = attached;
+        self.payload_share = if attached { 1.0 } else { 0.0 };
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
     }
 
     fn forward(&self, q: &[f64], tool: &mut [f64]) {
@@ -828,7 +832,7 @@ impl Mechanism for Hexapod {
             add(p, [0.0, 0.0, 0.015]),
             [0.2, 0.22, 0.26],
         ));
-        if self.attached && self.payload > 0.0 {
+        if self.payload_share > 0.0 && self.payload > 0.0 {
             out.parts.push(Part::new(
                 "payload",
                 Shape::Box { size: [0.12, 0.12, 0.08] },

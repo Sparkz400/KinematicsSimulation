@@ -413,6 +413,23 @@ pub fn travel_lines(machine: &dyn sim_core::Machine, pose: &[f64]) -> Vec<(usize
     lines
 }
 
+/// The machine's parts at rest (`Machine::equilibrium`) with each axis in turn at five places from its `min` to its
+/// `max` (a turning axis's quarters) and the others at `pose`: where the parts can go.
+pub fn reach_parts(machine: &dyn sim_core::Machine, pose: &[f64]) -> Vec<sim_core::Part> {
+    let (mut parts, mut state, mut torque) = (Vec::new(), Vec::new(), vec![0.0; machine.motors().len()]);
+    for (i, axis) in machine.axes().iter().enumerate().filter(|(i, a)| *i < pose.len() && (a.max - a.min).is_finite()) {
+        for k in 0..=4 {
+            let mut at = pose.to_vec();
+            at[i] = axis.min + (axis.max - axis.min) * k as f64 / 4.0;
+            machine.equilibrium(&at, &mut state, &mut torque);
+            let mut scene = Scene::default();
+            machine.scene(&state, &mut scene);
+            parts.append(&mut scene.parts);
+        }
+    }
+    parts
+}
+
 pub struct Session {
     requests: Sender<Request>,
     events: Arc<Mutex<Outbox>>,
@@ -426,6 +443,8 @@ pub struct Session {
     pub motors: Vec<MotorInfo>,
     /// Per motor: linear (m, m/s, N), `Machine::motor_linear`.
     pub motor_linear: Vec<bool>,
+    /// The parts wherever the axes take them (`reach_parts`): for the 3D view to frame.
+    pub reach: Vec<sim_core::Part>,
 }
 
 impl Session {
@@ -435,6 +454,7 @@ impl Session {
         let (axes, motors) = (runner.sim.machine.axes().to_vec(), runner.sim.machine.motors().to_vec());
         let motor_linear = (0..motors.len()).map(|k| runner.sim.machine.motor_linear(k)).collect();
         let travel = travel_lines(runner.sim.machine.as_ref(), runner.sim.control.planned_pos());
+        let reach = reach_parts(runner.sim.machine.as_ref(), runner.sim.control.planned_pos());
         let (requests, inbox) = channel();
         let events = Arc::new(Mutex::new(Outbox::default()));
         let outbox = events.clone();
@@ -509,7 +529,7 @@ impl Session {
                 std::thread::sleep(Duration::from_millis(if paused && mode.is_none() { 20 } else { 1 }));
             }
         });
-        Ok(Self { requests, events, thread, news: window_news, signals, axes, travel, motors, motor_linear })
+        Ok(Self { requests, events, thread, news: window_news, signals, axes, travel, motors, motor_linear, reach })
     }
 
     /// The travelled path's points with their speed and plan since the last call, whether the path started anew

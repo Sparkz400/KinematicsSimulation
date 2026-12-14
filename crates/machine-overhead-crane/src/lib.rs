@@ -996,13 +996,33 @@ impl Machine for Crane {
     /// The rope's highest tension against its rating, how far it fell below the least (none: no slack), the sway left
     /// at a dwell, and the rope's pull on the hoist's brake.
     fn rating_checks(&self) -> Vec<RatingCheck> {
-        let check =
-            |check, signal: &str, motor, limit| RatingCheck { check, signal: signal.into(), motor, limit, life: false };
+        let check = |check, signal: &str, motor, limit, keys: &[&str]| RatingCheck {
+            check,
+            signal: signal.into(),
+            motor,
+            limit,
+            life: false,
+            pair: None,
+            limit_keys: RatingCheck::keys(keys),
+        };
         vec![
-            check("rope-max-tension", "rope.tension", Some(2), self.t_max),
-            check("rope-min-tension", "rope.shortfall", Some(2), 0.0),
-            check("residual-sway", "load.residual_sway", None, self.sway_limit),
-            check("hoist-brake", "hoist.brake_load", Some(2), self.brake_limit),
+            check(
+                "rope-max-tension",
+                "rope.tension",
+                Some(2),
+                self.t_max,
+                &["rope.breaking_load_n", "rope.safety_factor"],
+            ),
+            // No slack at all.
+            check("rope-min-tension", "rope.shortfall", Some(2), 0.0, &[]),
+            check("residual-sway", "load.residual_sway", None, self.sway_limit, &["crane.residual_sway_max_m"]),
+            check(
+                "hoist-brake",
+                "hoist.brake_load",
+                Some(2),
+                self.brake_limit,
+                &["motor.brake_torque_nm", "hoist.brake_safety_factor"],
+            ),
         ]
     }
 

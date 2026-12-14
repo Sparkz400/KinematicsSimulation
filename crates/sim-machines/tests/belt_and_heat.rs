@@ -203,9 +203,11 @@ fn a_guide_settles_where_its_loss_and_heat_flow_balance() {
 /// effects.thermal_warm_start with a winding whose resistance rises with its temperature (effects.winding_heating,
 /// copper 0.39 %/K). Single axis, its shipped cycle, the motor's rated current set to 0.5 A so that the winding warms
 /// well, and its stall current with it (the shipped motor has the two equal: no iron loss, effects.iron_loss, and the
-/// copper loss referred to the rated current): the cycle's RMS current 0.4463 A settles it at q / (1 - 0.0039 q),
-/// q = 100 K / (1 + 0.0039 * 100) * (0.4463 / 0.5)^2 = 57.32 K: at 73.82 K. Started warm, the measured pass's copper loss is R (1 + 0.0039 * 73.82) I^2 =
-/// 4 ohm * 1.28790 * 0.4463^2 A^2 = 1.0261 W; from cold 4 * 0.4463^2 = 0.7967 W, as if the winding stayed at ambient.
+/// copper loss referred to the rated current): the cycle's RMS current 0.4458 A (with the guides' bristle damping
+/// faded, effects.bristle_damping_fade; 0.4463 A unfaded) settles it at q / (1 - 0.0039 q),
+/// q = 100 K / (1 + 0.0039 * 100) * (0.4458 / 0.5)^2 = 57.19 K: at 73.61 K. Started warm, the measured pass's copper loss
+/// is R (1 + 0.0039 * 73.61) I^2 = 4 ohm * 1.28707 * 0.4458^2 A^2 = 1.0231 W; from cold 4 * 0.4458^2 = 0.7949 W, as if
+/// the winding stayed at ambient.
 #[test]
 fn a_winding_started_warm_loses_the_hand_calculated_copper_power_at_its_settled_rise() {
     let entry = &machine_single_axis::ENTRY;
@@ -228,7 +230,7 @@ fn a_winding_started_warm_loses_the_hand_calculated_copper_power_at_its_settled_
     let (c, w) = (&cold.motors[0], &warm.motors[0]);
     assert!(cold.warm_start.is_none() && warm.warm_start.is_some_and(|s| s.converged()), "{:?}", warm.warm_start);
     assert!(
-        (w.rms_current - 0.4463).abs() < 5e-4 && (w.winding_rise - 73.82).abs() < 0.1,
+        (w.rms_current - 0.4458).abs() < 5e-4 && (w.winding_rise - 73.61).abs() < 0.1,
         "{} A, {} K",
         w.rms_current,
         w.winding_rise
@@ -238,7 +240,7 @@ fn a_winding_started_warm_loses_the_hand_calculated_copper_power_at_its_settled_
         "{warm_loss} W, by hand {} W",
         by_hand(w.rms_current, w.winding_rise)
     );
-    assert!((warm_loss - 1.0261).abs() < 5e-3 * 1.0261, "{warm_loss} W");
+    assert!((warm_loss - 1.0231).abs() < 5e-3 * 1.0231, "{warm_loss} W");
     // From cold the winding warms by a fifth of a kelvin over the two passes (time constant 30 min).
     assert!(
         (cold_loss - by_hand(c.rms_current, 0.0)).abs() < 2e-3 * cold_loss,

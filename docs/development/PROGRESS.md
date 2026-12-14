@@ -5203,3 +5203,378 @@ a stepper or an induction motor (`error-fault-not-this-motor`): their own models
   `the_app_searches_motors_with_a_gearbox_series_and_names_both` checks the NRK070 rows name the kept gearbox ratings.
 - Docs: the fault plan and catalogue (not in the book) link to GitHub, the German guide's validation link goes up a
   folder: the three links lychee failed the Pages run on.
+
+## Honesty round, H1: shipped configs, machine files, README (2026-12-13)
+
+Each figure below from `sim-cli verdicts` (quick profile, one run at a time) on this branch.
+
+- **T-gantry gearbox from one article.** `default.toml`, `conveyor.toml`, the single axis's `default.toml` and the 12
+  machine files that copied their ratings (corexy, dual-gantry, five-axis, five-axis-table, h-bot, pneumatic-axis,
+  portal-c, rack-gantry, screw-portal, single-axis, t-gantry, xyz-portal) judged NRB060 torques against an NRB120
+  bearing. Every rating is now the Siemens NRB120 ratio 5's (configuration manual 01/2023, A5E51318133B AC): M2N 195,
+  M2max 312 N m (`gearbox_nrb.csv`), n1max,G 6500 r/min (section 7.1), FR,max 3800 N and C = 8469 N from FR,eq 1500 N
+  for 30000 h at 100 r/min (Table 7-14), n2B 805 r/min (Table 7-15); `efficiency_torque_nm` and the stiffness knees
+  195. `gearbox-radial-load` judges the pass's peak, so FR,max belongs there, not the 30000 h average (with FR,max the
+  NRB060's 800 N would have passed the radial check; its bearing does not). The NRB060 and NRB080 fail
+  `pulley-bearing-life` on the T-gantry's cycle: about 1440 h and 16300 h with the fatigue limit scaled to their C
+  (`--set ratings.pulley_bearing_load_rating_n=1920 --set ratings.pulley_bearing_fatigue_limit_n=43.6`; 3670 / 83.4);
+  the NRB120 passes, with `--bands` too. Left: the `[gearbox]` model values (stiffness, backlash, inertia) are a smaller
+  gearbox's; the comment says so. With `parts.gearbox = "NRB120-03-5"` the T-gantry still passes, motor peak 0.23
+  instead of 0.15, settling 55 instead of 43 um. The stepper axis (a rigid coupling) lost its gearbox torque ratings;
+  the induction lift's ratings (100/160 N m, 4000 N, 30000 N at ratio 10) were labelled NRB060 and are now called
+  placeholders (an NRB120 ratio 10 would last 4659 h there).
+- **T2N/T2B.** D2, D3 (default, conveyor, `machines/delta-d3.toml`, whose comment named the NRB080), parallel SCARA,
+  `machines/planar-delta.toml`: rated 259 N m (WITTENSTEIN SP+ 100 MF, i = 20, T2N), maximum 347 (T2B); the hexapod
+  on cranks (i = 50) 277 and 347. Gearbox life falls by (259/347)^(10/3) = 0.377 (D3 motor 1 now 6389103 h).
+  Other machines: no other pair has rated >= max. `catalog/siemens/gearbox_sp.csv` keeps Siemens' printing (347/278),
+  so naming SP100-05-20 in `[parts]` brings the mix back: catalogue data, not changed here.
+- **Bounds that bracket their value.** `the_bounds_of_every_config_bracket_their_values` (sim-machines, catalog) now
+  reads every `[bounds]` entry raw (also those `analysis::bounds` drops for an effect that is off) of the registered
+  defaults, every crate config file with a format_version and every machine file. Before the fix it named the 12
+  entries of induction-lift, stepper-axis and scissor-lift (seen to fail, 2026-12-13). New bounds: the single axis's
+  relative widths around each file's own value; the stepper's coupling efficiency 0.98 to 1; the scissor lift's base
+  450 to 900 kg (300 kg of it are platform, payload and arms). The induction lift's `friction_breakaway_nm` 0.03 was
+  below its own Coulomb level (0.05): 0.075, bounds 0.05 to 0.1, as the comment's 1.5 times.
+- **Within their own bounds** (one bound at a time, `--set` each low and high):
+  - toggle press, settling-angle 0.309 mrad at `gearbox.backlash_rad` 5.8e-4: a precision gearbox's 1 arcmin is a
+    maximum; bound 0 to 2.9e-4 (also `toggle-press-cam.toml`).
+  - Geneva drive, index-settling 0.188 s at `table.damping_ratio` 0.01 (0.130 at stiffness 1e5): a stiffer table shaft,
+    8e5 N m/rad (about 57 mm instead of 40 mm), bounds 4e5 to 1.6e6; at 4e5 and damping 0.01, 0.065 s (both configs).
+  - screw axis, screw-life 12024 h at `screw.preload_n` 900: a nut of light preload, 390 N (3 % of C), bounds +-30 %
+    270 to 510 (60110 h at 510), nut stiffness 3.5e8 (cube root of the preload).
+  - delta-linear, belt-tooth-load 1.156 at `ratings.belt_service_factor` 1.4: the tooth table is Festo's 350 N feed
+    force at factor 1, so the bound is gone. pulley-bearing-life 5068 h at C = 3000 N and 10403 h at pretension 400 N:
+    shipped as a failure within the bounds, said in the config (the bearing is inside Festo's EGC-80).
+  - arm on track, settling-angle 3.82 / 3.08 / 3.05 mrad at gearbox stiffness 5e4, efficiency 0.85, backlash 2.9e-4:
+    the backlash bound is gone (a strain wave gear has none; 1 arcmin is its hysteresis). Not fixed: with
+    `effects.gearbox_stiffness_curve` (the catalogue K1/K2/K3 already in the config) the arm settles to 1.86 mrad, 2.05
+    at stiffness 5e4, 2.02 at efficiency 0.85; the switch is in the joint kit's `common.toml`, shared by every arm.
+  - delta-H4 self-collision: a cliff at `geometry.plate_radius_m` 0.0700: up to it 27.25 mm, from 0.0705 -13.5 mm (the
+    payload box against a forearm rod of leg 3, pick pose turned 90 degrees). Most likely that pair overlaps at the start
+    pose and is skipped as joined below the cliff, so the check may not see it at the shipped value: needs the crate.
+    Not changed; settling 0.510 mm not traced to its bound (the sweep was stopped).
+- **Mover track.** `ratings.mover_guide_max_load_n` bounds 500 to 800 N (were 300 to 800, below the 300.3 N the rollers
+  carry): the rollers carry the magnet's attraction, up to 450 N in its bounds, at all times.
+- **README and overviews.** MuJoCo: asserted to 1e-9, 2e-14 the largest seen. Lagrangian references for the D3, D2 and
+  linear delta only (none for D4, H4). ISW: 4.6 % on the fit recording, 2.1 and 6.1 % on the checks, worst sample 72 %,
+  13.1 % on the sine without its end (no test asserts it); `the_ball_screw_report_gives_the_documented_figures` pins the
+  N m figures. The German overview had older figures (5.3, 13.3 %, 584 kg). Sample output from a run on this branch.
+- **Tests and golden files not run here** (the PC was in use): `the_bounds_of_every_config_bracket_their_values` (seen
+  to fail before the bound fixes, pass after, before the run ban), the single axis's verdict test (limits 312, 195,
+  6500, 3800), every test of the crates whose configs changed (t-gantry, single-axis, delta-d2, -d3, -linear, -h4,
+  parallel-scara, hexapod-rotary, crank-cam, joint-kit, mover-track) and sim-machines' machine-file tests.
+  `catalog_golden.txt` (`UPDATE_GOLDEN=1`) and `catalog_snapshot.txt` (`UPDATE_CATALOG_SNAPSHOT=1`) diff parts against
+  the T-gantry and single-axis configs and likely change.
+
+## Honesty round, H2: verdicts say what they rest on (2026-12-13)
+
+- Source marks (`sim-components::marks`): each verdict names where its limit comes from (catalogue, cad, fixed, set,
+  not-stated, estimate, placeholder), the weakest of the keys behind it (`LIMIT_KEYS`), from the config's comment tags
+  and the parts. Shown in the CLI CSV (`source`), the report, the app's checks table, the browser table and CSV, Python
+  (`verdicts` column `source`) and MCP `check_sizing` (`source`, `on_estimates`). Machine checks are matched to their
+  rating by value (`shortcut:` comment in `marks::verdict`).
+- Checks that judge nothing: `settling`/`tracking` (and the `-angle` twins) are made only where the machine has an
+  axis of that kind (`CycleLoad::unmeasured`); the arm no longer passes a settling of nothing. `marks::not_judged`
+  lists a check the config asks for but could not judge, with why (a rating missing beside others, e.g. the winder's
+  `gearbox-life`; no axis; no own parts; `stopping-distance`/`stop-dc-link` judged by `sim-cli stop` only): stderr in
+  the CLI, a table in the report, rows in the app's grid and the browser, `ks.not_judged` in Python, `not_judged` in
+  MCP. `marks::Counts` never says "All N pass" with a check not judged; the exit code stays 0 for one (documented).
+- Bands: plain verdicts name the checks on estimates and suggest `--bands`. A row that passes nominally but fails at a
+  bound reads "ok, fails within bounds" (`note` `fails-within-bounds`) and turns the app banner amber. A row only a
+  bound brought up has empty nominal cells (`Band::nominal`, note `only-at-bounds`); the limit's own range is in
+  `limit_low`/`limit_high` (CLI, Python, app column).
+- Lives above 1e6 h show as "> 1e6" (report, app, browser) and the note `life-above-1e6-h`; the CSV keeps the number.
+- CSV columns `unit,source,note` appended (after the old ones, so scripts reading the first five still work);
+  `sim-cli help units` covers them. `dc-link-energy` at its limit gets `link-full`; the crane's `rope-min-tension`
+  gets `check-note-rope-min-tension` (the value is the shortfall below the least tension).
+- Tests (not run after the coordinator's no-tests rule; see the H2 final message for the list): marks.rs unit tests,
+  two analysis tests, `verdicts_name_the_source_unit_and_notes_and_what_was_not_judged` (sim-cli), changed header and
+  column asserts in sim-cli, sim-app and review3, `test_mcp.py`.
+
+## Honesty round, H3 physics (2026-12-13)
+
+Branch `claude/h3-physics-a1ec1b`, cut from audit-fixes-3. The PC was in use: no test was run in this session; every test
+below is written and needs its first run (and the see-it-fail check where it says so) by the coordinator. The ones marked
+"seen failing" were run before that rule came in.
+
+- **Two-node motor thermal calibration** (`drive.rs`). With `motor_thermal_nodes` and `iron_loss` the iron heats the
+  housing, which the winding sees through (1 − s) R: P_Fe,N = R(ϑ_rated)(I_0² − I_N²) / (1 − s), so Siemens' rated point
+  settles at the rated rise in both models. Before: 88.66 K at s = 0.3 (seen failing:
+  `the_rated_point_settles_at_the_rated_rise_with_one_and_two_thermal_nodes`, sim-machines catalog), 81.1 K at s = 0.5.
+  `two_thermal_nodes_with_the_iron_loss_settle_the_rated_point_at_the_rated_rise` (drive) integrates it: 100 K, housing
+  79.167 K (passed). With `magnet_temperature` the flux at the rated point is then 1.1 % below the stall point's
+  (housing 9.17 K warmer, documented); neither switch is on as shipped.
+- **Stop horizon** (`stop.rs`, `Control::stop_ramp_time`). A stop is followed until it stands, at most three times the
+  longest OFF3 ramp from the motors' speeds plus the brake delay, or the axes' speed over their acceleration limit, at
+  least 3 s. A stop that has not stood by then is `ended = false` (CSV column `stood`) and fails `stopping-distance`
+  and `stop-dc-link`. Single axis on a 5 s ramp from 1 m/s: 1.996 m in 3.93 s (by hand 1.990 m, 3.98 s), 1.872 m at
+  the old 3 s cut (seen failing and passing: `a_stop_on_a_five_second_ramp_is_followed_until_it_stands`,
+  `a_stop_that_does_not_end_is_flagged_and_fails_the_stopping_distance`, sim-machines stop). The winder's stop
+  now ends at 4.97 s (was cut at 3.0 s); it also leaves the web's range (hard stop). The user guide's T-gantry stop
+  example is regenerated (it moved with main since it was written: stop times 0.57 → 0.63 s).
+- **Ball screw life, ISO 3408-5:2006** (`transmission.rs`, read from the standard's text: 7.1.3 Eqs. (28) to (34),
+  7.2.2 Eq. (38.1), 7.2.3 Eq. (39.1)). Both nut halves: the loaded one f_op Fpr (1 + F / (2^1.5 f_op Fpr))^1.5, the
+  other that less F, f_op = 0.6 (the standard's operating preload); the halves' damages added. The code's comment cited
+  ISO 3408-5 for HIWIN's loaded half alone at the whole preload. **The life gets longer, not shorter**: at rest on the
+  preload 260 417 h before, 602 816 h now (Fpr 500 N, Ca 15 kN, fw 1.2), the 0.6 outweighing the second half.
+  shortcut: the standard combines the halves' lives as (L1^(-10/9) + L2^(-10/9))^(-9/10) after averaging each over the
+  cycle; a rating check judges one signal's mean (`RatingCheck::life`, `analysis.rs`), so the damages are added: 0.933
+  to 1.0 of the standard's life (safe side). The exact combination needs a life check over two signals' means. The 0.6
+  and the equations come from a text extraction of the standard (fraction bars lost); its Eq. (28) puts the lift-off
+  without f_op, which is taken at 2^1.5 f_op Fpr, where the halves meet. Seen failing:
+  `the_screw_life_takes_both_nut_halves_as_iso_3408_5` (3.84e-6 against 1.65888e-6 per hour).
+- **LuGre passivity** (`mech.rs`). The condition is σ1 ≤ b Fc / (Fs − Fc) (Barabanov and Ortega 2000 as Koopman et al.
+  restate it, CDC 2008, Eq. (21)), not 4 b Fc / (Fs − Fc): the 4 is Olsson's sufficient bound σ1(v)|v| ≤ 4 g(v). Every
+  shipped guide breaks it (1500 N s/m against 10 to 120). Experiment (the contact alone at a given speed): no energy given
+  back in a reversal at 1 to 100 m/s², nor a breakaway at 100 m/s²; 5.8 mJ at 1e4 m/s². New switch
+  `effects.bristle_damping_fade` (Olsson's σ1 exp(−(v/v_d)²), v_d = v_s / 10), off as shipped and where absent, in the 20
+  configs with LuGre guides, en+de labels, the SciPy reference follows it. On, it moved the single axis's and T-gantry's
+  verdicts by 0.1 to 1 % (settling 20.76 → 19.18 µm). Seen failing: `the_bristle_damping_fades_so_that_a_breakaway_gives_no_energy_back`.
+- **Bristle damping fade on as shipped** (13 December 2026, owner's decision). `effects.bristle_damping_fade = true` in
+  the 20 configs with LuGre guides (the machines' `default.toml`, the T-gantry's `conveyor.toml` and `exct-30.toml`, the
+  linear delta's `conveyor.toml`, `machines/*.toml`, which are also the New machine dialog's templates), as the passive
+  model. A config without the key keeps the constant σ1 (`Lugre::from_config`, unchanged): every user file is keyless,
+  since no release carried the switch, and the house rule for a switch added later is that its absence keeps the
+  results (`thermal_warm_start`, `iron_loss`, `braking_resistor_heating`, `gearbox_mesh_friction`). Verdicts of every
+  built-in machine and machine file before and after: the 32 without LuGre guides byte-identical; the 20 moved by up to
+  2.5 % in torques, currents and temperatures, more in the ringing (stepper axis settling 10.86 → 3.88 µm, motor-peak
+  +8.6 %, stepper-synchronism +10.6 %; linear delta settling −13.9 %); no pass/fail flip. The single axis's drive
+  reference (constant σ1) now sets the switch off in its stage files (`# set` line, as a rerun of the script writes it;
+  seen failing without: stage 3 following error 16 % of its peak against 2e-4). The T-gantry's `scipy_trace.csv`
+  must be written again (`reference_move_matches_scipy` fails: z 0.250864 against 0.250808 m at 58 ms). The
+  examples of `verdicts` and `analyze` (T-gantry, EXCT-30, linear delta, h-bot; README, overview, user guide, machine
+  files, mcp) and the EXCT-30's `--bands`, `--samples 200` and `--worst` take the moved values (fields equal to the run
+  before), with the figures in the prose beside them; no band's worst case flips. Not run again, so still with the values
+  before: the other examples on these 20 configs (search, optimise, sensitivity, tuning, margins, step, bode, sweep,
+  modes, stop, accuracy, breakdown, budget, compare, fit, replay, the quick start's single axis, the stepper,
+  induction and pneumatic axes, the inclined linear delta, the rest of mcp.md).
+  The velocity loops' least phase margin with friction on falls by 2.5 to 3.7° (`margins --bands`: single axis
+  50.3 → 47.0°, T-gantry 49.6 → 45.9°, EXCT-30 48.8 → 46.3°; gain margins within 0.04 dB; all pass, far above the 35°
+  the gains were tuned to; friction off unchanged): the constant σ1 had damped the loop. `sim-app`'s frequency test
+  takes the single axis's new margins (59.92° / 11.56 dB → 56.59° / 11.54 dB, as `sim-cli margins` prints them).
+- **Gearbox thermal speed** (`analysis.rs`, `catalog.rs`). New verdict `gearbox-thermal-speed`: the time mean of the
+  motor's |speed| over the pass, dwells included (WITTENSTEIN "incl. pause time", Harmonic Drive, Siemens; Apex leaves
+  pauses out, so it reads low for Apex; Neugart gives no formula), against `ratings.gearbox_rated_input_speed_rpm` (n1N).
+  A catalogue gearbox brings it; the deltas D2/D3, the planar delta and the rotary hexapod (SP+ 100 MF) carry 3100 /
+  3500 r/min (planar delta: 447 r/min mean, passes). **Siemens publishes n1av,G** ("largest average input speed",
+  Equipment Manual A5E54515894B AA, Table 5-1 p. 65, values p. 81), not in `gearbox_nrb/nrk/nlc.csv`: the NRB configs are
+  not judged on it until it is extracted (H2's not-judged list).
+- **Base step** (finding 4), fixed: see below. The scissor lift's gearbox peak (35.94 / 36.96 / 37.17 N m at 62.5 /
+  31.25 / 15.6 µs) is the payload pick at 33.4039 s: the gearbox output torque jumps from 31.2 to 37.1 N m within one
+  15.6 µs step and falls back to 33 N m within 0.2 ms. The analysis takes the peak once per base step, so it catches the
+  spike where the first sample after the jump falls (35.8 to 37.1 N m over the four phases of the fine trace). With the
+  payload off the peak converges (9.378 / 9.380 N m); the current-loop delay held in seconds (37.11 N m) and the
+  backlash off (35.96 / 36.96) change nothing. The instant payload (its weight a step) is the model's: a real gripper
+  takes the load over tens of ms (whether `effects.gripper_time` applies to the scissor lift was not checked). Left for a decision: model the pick's time, or take the peak
+  inside the substeps. The stepper axis's spread was not looked at.
+- **Payload take-over over the gripper's time** (finding 4's fix, the owner's choice). With `effects.gripper_time` the
+  payload's mass was still a step, only at the end of the close time (with a 0.5 s table 36.44 / 36.78 N m at 62.5 / 31.25 µs). Now the
+  controller gives the share of the payload carried (`Controller::payload_share`: linear over the close time from 0 to
+  1, over the open time back to 0, per base step) and every machine whose payload is a mass carries that share
+  (`Machine::set_payload_share`, `Mechanism::set_payload_share`; plant and feedforward model, the energy booked every
+  step); the crane's sling and the joint arm's swing stay a step when the gripper is done (the trait's default). No
+  default time without `[gripper]` (no source for one: a step as before). The scissor lift ships with it on, 0.3 s each
+  way (`[estimate]`, a hoist setting down at its fine speed, bounds 0.1 to 1 s): its gearbox peak 33.28 / 33.29 / 33.29
+  N m at 62.5 / 31.25 / 15.625 µs (was 35.94 / 36.96 / 37.17), 33.28 with 8 substeps, the same at both bounds; motor-thermal 7.366 to
+  7.338 K, drive-current 0.7231 to 0.7176 A. Test: `the_scissor_lift_takes_its_load_over_linearly_over_the_gripper_time`
+  (seen failing with the step: 5602.79 N against 4602.20 N).
+- Tests written and not yet run: `the_mean_input_speed_is_judged_against_the_gearbox_s_thermal_speed`
+  (machine-single-axis), `a_catalogue_gearbox_brings_its_thermal_input_speed` (sim-machines catalog), the LuGre test with
+  the switch (rewritten after its first run), the stop tests after the advisor's changes (unchanged logic).
+
+## Honesty round H4: the app (2026-12-13)
+
+From the evaluation of 2026-12-13 (figures shown as computed that are not, 3D views beyond the gantry, no guided
+entry of one's own machine, search fields without hints). Tests written but not yet run (the PC was busy: the
+coordinator runs them): see the list at the end.
+
+- Cycle analysis, motor table: the braking resistor's energy and mean power and the highest DC link voltage (need
+  `effects.dc_link`), the energy fed back into the mains (`dc_link` and `regenerative_supply`), the stator and housing
+  rise (`motor_thermal_nodes`) and the drive's thermal image (`drive_overload`) read "–" while their effect is off,
+  the switch on hover (`model::off_cell`: "–", a tab, the reason; `ui::table` shows the reason on hover). A life or the
+  belt's tooth load the machine or config has no rating or load for reads "–" too (was an empty cell). The winding
+  rise is worked out whatever the switches (`analysis.rs`, `settled_rise`), the energy budget already leaves out rows
+  of 0, the other cycle figures are `None` where absent. `a_figure_whose_effect_is_off_reads_a_dash_with_the_reason`
+  passed, and failed with the housing row's switch taken out (run before the stop on tests).
+- 3D labels (every machine): ranked, motors' first, then the machine's other values, then forces and travel limits;
+  each moves at most three label heights from its point (was twelve, which stacked the delta's and hexapod's motor
+  labels in a column with long leaders); one with no room is a white ring at its point that shows the label while the
+  pointer is within 10 px (`HIDDEN_LABEL_RADIUS`). Before: `delta-h4`, `delta-d3` showed four and three motor labels
+  stacked over the plate with leaders.
+- Winder scene: a dark frame wall behind the drives (was a floating beam above them), a stripe on each roll's face that
+  turns with the roll and spans its diameter (the rolls read as discs before), the web's label moved onto the unwind's
+  span (it sat at the motors' labels' height between them). The dancer's drawn depth (the spans' length, 1 m) is left:
+  `collision_bodies` and the base's mass point use the same geometry, so drawing it shorter would change physics; the
+  machine stays tall and narrow in the view.
+- New machine dialog (Config file, "New machine…"; `model/new_machine.rs`, `ui::new_machine`): three families from
+  `machines/single-axis.toml`, `t-gantry.toml`, `delta-d3.toml`; typed values checked against a range (unit and range
+  in the label, red and Create off when out); parts from the config row's catalogue lists (`ui::parts_fields`, shared);
+  the text written with `toml_edit` keeping the template's comments, cycle and start pose scaled with the strokes, a
+  header listing what was typed; opened through `sim_machines::load_text` and `Model::with_config` as a machine file is,
+  not in a file (Save as… writes it). Asks before dropping unsaved edits (`Ask::New`). Left out: a screw-driven single
+  axis (no template in `machines/`), `[bounds]` for the typed values (the template's stay).
+- Motor search: hints on "Article number starts with" and the duty mix; "Gearbox series" (search and ratio sweep) keeps
+  its field (size prefixes) with a menu of the catalogue's makers and tables (`catalog::gearbox_series`, new); "Rank
+  by" a list of the criteria beside the field for a weighted mix.
+- Found, not fixed (sim-components): `catalog::motor_articles_for("400v")` lists every S210 motor, also the 230 V-only
+  ones (1FK2102-0AG), which `apply_motor` then refuses; the config row's motor list and the dialog offer them.
+
+Machines' 3D views (pictures at frame 500, 1280x720, before the label change; the rest still to be looked at):
+
+| machine | seen | changed |
+| ------- | ---- | ------- |
+| single-axis, delta-d2, delta-linear, parallel-scara | readable | labels ranked (all machines) |
+| delta-d3, delta-d4, delta-h4 | motor labels stacked over the base with leaders; machine small in the view | labels ranked, at most 3 heights off |
+| screw-axis | readable; the screw itself is not drawn, only the rails | none |
+| winder | (evaluation) rolls as blobs, labels overlapping, machine small and high | frame wall, roll stripes, web label moved |
+| hexapod | (evaluation) leg and motor labels pile up | labels ranked: motors first, legs as rings with hover |
+| every other id of `sim-cli list` and every `machines/*.toml` | not yet looked at | — |
+
+Still to run (coordinator): `cargo nextest run --cargo-profile quick -p sim-app -E 'test(/new_machine|a_figure_whose|every_label_changes/)'`
+(the window test `the_new_machine_dialog_makes_a_machine_that_runs_its_cycle` passed once; its failure without the
+stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_name_outside_its_crate` and
+`every_machine_describes_a_scene`, and the winder's tests.
+
+## Honesty round, H5: browser page, quick start, vendor cross-check (2026-12-13)
+
+- Browser dropdown: the shipped machine files are listed by their own `[machine]` name under "Machine files"; a file
+  that takes a registered machine's name (`single-axis.toml`, `t-gantry.toml`) says "file form of the built-in machine"
+  (`web-file-form`, en and de). Not detected: `planar-delta.toml`, which is the planar delta's file form too but names
+  itself in plain text; and the plain-text names ("CoreXY (machine file)") stay English in German, as the files write
+  them. Rule 5 keeps machine names out of sim-wasm, so neither is patched there.
+- Progress: `sim_components::analysis::on_step` (a hook called from `Sim::step`); the module imports `env.progress` and
+  calls it every 0.5 s of machine time in a request; the page shows the seconds simulated for the sizing check, the
+  scopes, the sweep and the fit. No share: the warm start does not know its total. T-gantry in Chrome: 11.8 s, the page's
+  50 ms timer fired 240 of 240 times.
+- Load table: "Fed back into the mains [J]" / "Ins Netz zurückgespeist [J]" as in the app (the German label said the
+  opposite, "Energie aus dem Netz"). Null ("–") where the effect is off: housing rise (motor_thermal_nodes), drive
+  overload (drive_overload), braking resistor energy and mean power and DC link peak voltage (dc_link), mains energy
+  (regenerative_supply), tracking error on a cycle and dwell error on a path. Found by running every machine's sizing
+  check in the built module and listing the columns that were exactly 0 (all 40 machines and files). The tool's place
+  errors (m) are null on a machine without an axis in m (the rotary table, the arm, the crank and cam machines showed 0
+  there); its turn errors (rad) are now in the table too, null without an axis in rad, as the app shows them.
+- Tests: `machine_files_are_listed_handed_in_and_run`, `sizing_has_the_columns_of_analyze` (rewritten: each effect on
+  gives the native value, off gives null), `the_wasm_build_agrees_with_the_native_numbers` (now also checks the progress
+  the module told), `page_texts_in_both_languages`. Each of the first three fails with its fix taken out (checked).
+  The place and turn error part of `sizing_has_the_columns_of_analyze` was added after the coordinator stopped test
+  runs: not run yet.
+- Docs: `docs/quick-start.md` and `docs/de/schnellstart.md` (first in SUMMARY and linked first from the overviews), with
+  real `sim-cli` output; `docs/development/vendor-tool-crosscheck.md` with five cases; Festo Electric Motion Sizing run
+  for the ELGA-TB-KF-80 and EGC-TB-KF-70 cases (no login), a row in `docs/validation.md`. Our pulley torque with the
+  catalogue's inputs is above Festo's by the position controller's overshoot of the acceleration at a move's start
+  (14.6 m/s² for 10 m/s²); the belt's stretch adds 3 % (rigid rerun). Siemens TIA Selection Tool: the cloud version
+  says drive design is not available there, the desktop installer with its licence is left to the owner. IMI Bahr's
+  Linear Axis Configurator (guide loads, no motor sizing) gave no result without moments, which case E does not define.
+- Found, not fixed: the machine files run 5 to 20 times slower than their built-in twins in the module (t-gantry 4.2 s,
+  `file:t-gantry.toml` 59 s for the sizing check); a single axis named by `parts.axis` keeps the config's carriage mass
+  and guide friction, which made the EGC case's pulley torque 2.4 times Festo's (fixed on `fix/catalogue-axis`, below); `cargo clippy -p sim-wasm --target
+  wasm32-unknown-unknown` fails in `sim-core/src/files.rs` (`drop` of a `File`, no `Drop` on wasm).
+
+## Honesty round: ball screw life by ISO 3408-5 Eq. (39.1) (2026-12-13)
+
+- `BallScrew::damage_rates` gives each nut half's damage rate (`nut_loads`' order), two signals
+  `screw.<id>.damage_rate_pos` and `.damage_rate_neg` in place of the summed `.damage_rate`. `RatingCheck` has a
+  `pair` (the second half's signal); the analysis sums both signals apart over the measured pass and judges
+  `analysis::paired_life`, (D_1^(10/9) + D_2^(10/9))^(-9/10) = (L_1^(-10/9) + L_2^(-10/9))^(-9/10). The added damages
+  (the shortcut before) gave up to 2^(-1/10) = 0.933 of it.
+- `sim-cli verdicts`, `screw-life` after over before: hexapod 1.065 to 1.068, screw axis and the ISW dataset 1.0718
+  (both halves alike), SCARA 1.059, parallel SCARA 1.062, screw portal 1.060, portal C 1.048, five-axis 1.016,
+  five-axis table 1.063, tripod 1.012 to 1.038, wafer handler 1.022. No other row moved; every verdict still passes.
+- Tests: `the_screw_life_combines_the_nut_halves_lives_over_the_cycle_as_iso_3408_5` (a cycle of +2000, -1000 and
+  +500 N by hand: 10 939.6 h, the added damages 10 593.9 h; both halves on the preload: 646 083 h against 602 816 h)
+  and `the_screw_life_takes_both_nut_halves_as_iso_3408_5` (corrected to the per-half rates and Eq. (39.1)); both fail
+  with `paired_life` taken back to 1 / (D_1 + D_2) (checked).
+
+### A single belt axis by name brings its moved mass and friction (fix/catalogue-axis, 13 December 2026)
+
+- `catalog::apply_axis`: a single axis (Festo EGC and ELGA, Rexroth CKR, Bahr's) now sets `mass.carriage_kg` to its
+  row's moving mass and the guide's sliding level (`mechanics::GUIDE_FRICTION`, the first table the config has) to its
+  no-load torque over the pulley radius, the breakaway level moved by as much; viscous part, preload and
+  load-dependent friction stay the config's. Bahr's single axes print no moved mass and keep the config's carriage; the
+  gantries keep the config's friction (their no-load torque is printed for both motors). The search's `estimated`
+  column names both (`axis-mass`, `axis-friction`). Every front end goes through `apply_axis` (`resolve`,
+  `with_named`, the search's `job_config`), so all see the same values.
+- Tests: `a_single_belt_axis_by_name_brings_its_moved_mass_and_no_load_friction` (EGC-TB-KF-70 0.37 kg and 14.50 N,
+  ELGA-TB-KF-80 1.90 kg and 50.27 N, CKR-070 0.12 kg and 20.07 N, ELZ-60 4 kg and 29.00 N; through `resolve` and a
+  search candidate; failed before the fix, 4 kg against 0.37); `the_axis_search_rules_out_by_catalogue_numbers_and_adds_the_axis_weight`
+  now checks the two flags (fails with them taken out).
+- Festo comparison redone (`docs/development/vendor-tool-crosscheck.md`): pulley torque as shipped +33 % (ELGA) and
+  +108 % (EGC, a backlash impact; +58 % without backlash) above Festo's; with the guide's drag at the catalogue's
+  no-load force alone +22 % and +26 % (belt rigid +17 % and +25 %), the position loop's overshoot of the acceleration.
+  Gains not changed.
+- Goldens to write anew: `crates/sim-machines/tests/catalog_golden.txt` (every "axis ... single" line gains the carriage
+  and the friction levels with their rescaled bounds). It was red before this change already, on `honesty-round`
+  (gearbox lines: `error-config-missing ratings.gearbox_rated_input_speed_rpm`).
+
+### Review findings on the verdicts (fix/r-verdicts, 14 December 2026)
+
+- A machine's own check names the config keys its limit comes from (`RatingCheck::limit_keys`; empty: fixed by the
+  check); `marks::verdict` takes the weakest of them. The match of a limit to a key by its value (the `shortcut:` of
+  H2 above) is gone. `on_estimates` also lists limits no tag names (not stated), as its doc said;
+  `KEPT_GEARBOX_RATINGS` has `gearbox_rated_input_speed_rpm`.
+- `settling` and `tracking` make no row where the pass never dwelt (a conveyor's grip follows the belt: 0 against the
+  tolerance, ok, before) or the setpoint never moved; `not_judged` lists them (`not-judged-no-dwell`,
+  `not-judged-no-motion`). Not for a strain wave gear: `gearbox-life` (`strain-wave-life` judges it).
+- `report` says "no check fails, N not judged" where checks were not judged (`Report::not_judged`); Python `report()`
+  and MCP `write_report` (`no_check_failed`, was `every_check_passed`) say their boolean means no failure; MCP
+  `check_sizing`'s `passed` needs nothing unjudged and, with bands, no worst-case failure.
+- Tags: `[requirement]` (source `fixed`, "by definition or requirement") on every shipped config's required life and
+  reliability; the lives no longer count the required life among their data. The 820 V trip level has its own
+  `[catalogue]` (the induction lift's placeholder drive: `[placeholder]`), the screw nuts' preload and ratings their own
+  `[estimate]`, and the rated current standing in for a named motor's stall current reads `[estimate]` (it read
+  `[catalogue]`). These new estimates have no `[bounds]`.
+- `gearbox-thermal-speed` judges the heat-equivalent input speed (mean |n1|^(5/3))^(3/5) (`MotorLoad::heat_speed`),
+  never below the makers' time mean; its note says n1N holds at T2N and 20 °C ambient. Single axis reference cycle:
+  1919.6 r/min (the time mean 1736.2).
+- A guide whose load stays 0 over the pass (the vertical induction lift: weight along the axis, no overhang) has no
+  load or life worked out: `analyze` leaves the columns empty and says why, the app shows "–" with the reason, the
+  verdicts list `guide-load` and `guide-life` as not judged (`not-judged-no-guide-load`). It printed 0 and "inf" and
+  passed both. The app shows a guide life above 1e6 h as "> 1e6".
+- Tests: `crates/sim-machines/tests/verdict_marks.rs` (new), `a_conveyor_cycle_that_never_dwells_has_no_settling_row`,
+  `settling_and_tracking_are_not_judged_without_a_dwell_or_a_move`, `report_says_no_check_fails_and_how_many_were_not_judged`,
+  `analyze_leaves_a_guide_with_no_load_across_it_empty_and_says_why`, and the thermal speed's hand value; each failed
+  before its fix.
+
+## Review fixes in the configs (fix/r-configs, 2026-12-14)
+
+- **Gearbox life from one sheet.** Siemens' life formula 20000 h · (n2B / n2) · (M2N / M2eq)^(10/3) took Siemens' n2B
+  59 r/min (SP100-05-20, Table 6-74, at Siemens' rated 347 N m) with WITTENSTEIN's T2N 259 N m. The formula now has
+  its own M2N, `ratings.gearbox_life_reference_torque_nm` (else the rated torque; a motor's own n2B in
+  `[ratings.<id>]` goes with its own torques). D2, D3 (default, conveyor, `machines/delta-d3.toml`,
+  `machines/planar-delta.toml`) and the parallel SCARA rate 59 r/min at 347 N m, both catalogue, and keep
+  WITTENSTEIN's T2N for gearbox-continuous: every life ×2.651 (D3 motor 1 6389103 → 16938396 h, D2 motor 1 3968759 →
+  10521729 h; the parallel SCARA's tool motor, NRB060 110 r/min at its own 18 N m, unchanged). Siemens' SP100 rows
+  have n2B now (`reference_output_speed_rad_s`, Table 6-74, all 27): a gearbox by name sets n2B with its rated torque
+  as the pair; a row without n2B keeps the config's pair, its torque made explicit before the rated torque is
+  replaced. Naming SP100-05-20 or SP+100MF-19-20 on the D3 gives the config's life for the same load
+  (`a_named_gearbox_keeps_the_gearbox_life_of_the_pair_it_is_rated_with`; it was 2.65 times with the SP100; the
+  same test: NRK070 on the T-gantry keeps 805 r/min at 260 N m, and a gearbox named for the parallel SCARA's or the
+  D4's motor 4 alone keeps its 110 r/min at its own 18 N m, pinned in `catalog::motor_config`). `catalog_golden.txt`:
+  the 27 SP100 rows gain the pair. The H4 keeps 59 r/min with its NRB120's 260 N m, an estimate. T2B 347 N m holds for at most 1000 cycles an hour (WITTENSTEIN); the
+  shock factor above that is not in `catalog/`, said in the configs (the D2 and D3 cycles run 3600 to 5000 an hour).
+- **Parallel SCARA's n1N** 3100 r/min added to the shared `[ratings]` (a motor's own `[ratings.<id>]` may only change
+  a key the shared table has), tagged catalogue for the arms and estimate for the Z motor (no gearbox) and the tool's
+  NRB060, which take it too; gearbox-thermal-speed 308 / 308 / 461 / 267 r/min, all pass. Its 6500 r/min maximum input
+  speed tagged the same way (was an estimate "not in the catalogue's files").
+- **parts-missed** at the pass's own rate: 3.553e-15 a minute, a FAIL at a bound of the T-gantry conveyor, was the
+  rounding of a pass measured in steps; `analysis::missed_per_minute` counts a surplus above what one step resolves,
+  60 · dt / T² a minute. `verdicts t-gantry --config conveyor.toml --bands`: parts-missed 0 at every bound.
+- **delta-h4 self-collision.** The machine names its joined parts (`connected_bodies`); the start-pose distance rule
+  had joined the carriage and a rod, 24.6 mm apart at 70 mm of plate radius (25.1 mm at 70.5 mm, hence the cliff).
+  The carriage drawn in the plate parts' plane took a rod's plate end at the quarter turn (−14.0 mm), and two arms'
+  rods at the plate's corner were 14.3 mm apart at rest (0.1 mm at a plate radius of 60 mm). The estimated design now:
+  the carriage (pinion, gear stage, flange) hangs `geometry.carriage_drop_m` = 60 mm under the rods' plate ends, the
+  racks under the plate parts, the tool's bar and payload under it, and the rods of a pair are 60 mm apart
+  (`forearm_spacing_m`, was 100 mm). Over ±180°, the plate radius's bounds and the working range the nearest are the
+  carriage and a rod's end, 28 mm (`the_carriage_hangs_under_the_rods_ends_which_the_tool_s_turn_moves_over_it`;
+  rods on one plate part are no longer joined, every pair not at a joint is checked);
+  `verdicts delta-h4 --bands` self-collision −14.1 mm FAIL (bands −24.1 to −4.1) → 28.0 mm ok (28.0 to 28.1), every
+  other row unchanged (settling 0.436 mm, 0.510 mm at `gearbox.backlash_rad` 4 arcmin). The masses stay at the tool's
+  point (no tilt); the twist inertia with `effects.arm_tube_inertia` (off as shipped) takes the narrower pair.
+- **arm on track** settling-angle 3.82 mrad (stiffness 5e4) and 3.08 (efficiency 0.85): the curve route holds it
+  (2.05 mrad, checked) but the switch is shared by the joint kit; said in the config, not changed.
+- **overhead crane** thermal-warm-start 0.72 K and thermal-cycle-repeat 0.59 K at `crane.rope_exit_height_m` 4.8 m:
+  the cycle does not repeat (the sway carries over), not a solver failing; said in the config.
+- **Screw preload** stays 390 N; the rationale gives the ISO 3408-5 lives (35167 h at 900 N to 377364 h at 390 N) and
+  HIWIN's 5 % / 10 % of C reference preloads, above the bounds. Stepper axis: n2B dropped (no gearbox). The NRB120's
+  hand-typed n1max, FR,max, FR,eq and n2B are named in `gearbox_nrb.meta.toml` with their document.

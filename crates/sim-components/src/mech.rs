@@ -551,6 +551,8 @@ pub struct Lugre {
     pub on: bool,
     pub sigma0: f64,
     pub sigma1: f64,
+    /// effects.bristle_damping_fade (off where a config has no switch): sigma1 fades with the speed (`damping`).
+    pub damping_fade: bool,
     pub viscous: f64,
     pub coulomb: f64,
     pub stiction: f64,
@@ -569,6 +571,8 @@ impl Lugre {
             on: cfg.bool("effects.guide_friction")?,
             sigma0: cfg.positive(&format!("{table}.bristle_stiffness_n_m"))?,
             sigma1: get("bristle_damping_n_s_m")?,
+            damping_fade: cfg.get("effects.bristle_damping_fade").is_ok()
+                && cfg.bool("effects.bristle_damping_fade")?,
             // With the feedback, at ambient; the machine follows the guide's temperature (`ThermalFeedback`).
             viscous: get("viscous_n_s_m")?
                 * scale
@@ -594,6 +598,20 @@ impl Lugre {
         load_scale * (self.coulomb + (self.stiction - self.coulomb) * (-(v / self.stribeck_v).powi(2)).exp())
     }
 
+    /// The bristles' damping at a speed: sigma1, and with effects.bristle_damping_fade sigma1 exp(-(v / v_d)^2) with v_d a
+    /// tenth of the Stribeck speed (Olsson,
+    /// "Control Systems with Friction", Lund 1996, Eq. (3.8), v_d as in his section 3.6). It damps the bristles where
+    /// they hold (presliding) and fades out where they slide: a constant sigma1 makes the contact give energy back when
+    /// it breaks away with its bristles bent to the stiction level, whenever sigma1 > b F_c / (F_s - F_c) (Barabanov and
+    /// Ortega 2000, as Koopman, Jeltsema and Verhaegen restate it, CDC 2008, Eq. (21)): 60 N s/m on the belt axis of one
+    /// motor against its 1500.
+    pub fn damping(&self, v: f64) -> f64 {
+        if !self.damping_fade {
+            return self.sigma1;
+        }
+        self.sigma1 * (-(v / (BRISTLE_DAMPING_SPEED * self.stribeck_v)).powi(2)).exp()
+    }
+
     /// Returns (friction force opposing positive v, ds/dt).
     pub fn eval(&self, v: f64, s: f64, load_scale: f64) -> (f64, f64) {
         if !self.on {
@@ -603,13 +621,13 @@ impl Lugre {
         let rate = self.sigma0 * v.abs() / level;
         if rate <= BRISTLE_RATE_MAX {
             let s_dot = v - self.sigma0 * v.abs() * s / level;
-            return (self.sigma0 * s + self.sigma1 * s_dot + self.viscous * v, s_dot);
+            return (self.sigma0 * s + self.damping(v) * s_dot + self.viscous * v, s_dot);
         }
         // shortcut: bristles that would settle faster than `BRISTLE_RATE_MAX` settle at that rate, with their
         // force scaled so that sliding still takes the level; step the friction state implicitly if what
         // bristles do within 10 us ever matters.
         let s_dot = v - BRISTLE_RATE_MAX * s;
-        (self.sigma0 * s * BRISTLE_RATE_MAX / rate + self.sigma1 * s_dot + self.viscous * v, s_dot)
+        (self.sigma0 * s * BRISTLE_RATE_MAX / rate + self.damping(v) * s_dot + self.viscous * v, s_dot)
     }
 
     /// Steady sliding at v, g(v) sign(v) + b v, split into [Coulomb, viscous, stiction]: the Coulomb level, b v,
@@ -652,6 +670,9 @@ impl Lugre {
         [bristles * coulomb, viscous, bristles * (1.0 - coulomb)]
     }
 }
+
+/// The speed at which the bristles' damping has fallen to 1/e, as a share of the Stribeck speed (`Lugre::damping`).
+const BRISTLE_DAMPING_SPEED: f64 = 0.1;
 
 /// The fastest the bristles of a friction contact settle, 1/s. The bristle state settles at the rate
 /// sigma0 |v| / level, which a stiff bristle on a light contact at speed takes beyond what the integrator can
@@ -1775,6 +1796,7 @@ mod tests {
             on: true,
             sigma0: 5e5,
             sigma1: 1500.0,
+            damping_fade: true,
             viscous: 20.0,
             coulomb: 15.0,
             stiction: 20.0,
@@ -1782,6 +1804,32 @@ mod tests {
             preload: 200.0,
             load_dependent: true,
         }
+    }
+
+    /// effects.bristle_damping_fade: the bristles' damping fades with the speed: 1500 N s/m at rest, 1500 / e = 551.82 N s/m at v_d = 0.1 * 0.01 m/s,
+    /// 1500 exp(-100) at the Stribeck speed. A breakaway with the bristles bent to the stiction level (s = 0.999 F_s /
+    /// sigma0), the contact pulled from rest to 1 m/s at 1e4 m/s^2: the power the contact takes less what its bristles
+    /// store, F v - sigma0 s ds/dt, never falls below 0 (passive); with a constant sigma1 it does, by up to
+    /// v^2 (b - sigma1 (F_s / F_c - 1)) = 1 * (20 - 1500 / 3) = -480 W at 1 m/s, and gives back 5.7 mJ (Euler, 1 ns).
+    #[test]
+    fn the_bristle_damping_fades_so_that_a_breakaway_gives_no_energy_back() {
+        let f = lugre();
+        assert_eq!(f.damping(0.0), 1500.0);
+        assert_eq!(Lugre { damping_fade: false, ..lugre() }.damping(0.01), 1500.0);
+        assert!((f.damping(-1e-3) - 551.819).abs() < 1e-3 && f.damping(0.01) < 1e-40);
+        let given_back = |constant: bool| {
+            let f = Lugre { damping_fade: !constant, ..f.clone() };
+            let (mut s, mut given, dt) = (0.999 * 20.0 / 5e5, 0.0, 1e-9);
+            for step in 0..300_000 {
+                let v = (1e4 * step as f64 * dt).min(1.0);
+                let (force, s_dot) = f.eval(v, s, 1.0);
+                given += (force * v - 5e5 * s * s_dot).min(0.0) * -dt;
+                s += s_dot * dt;
+            }
+            given
+        };
+        assert!(given_back(false) < 1e-12, "{} J", given_back(false));
+        assert!((given_back(true) - 5.7e-3).abs() < 0.3e-3, "{} J", given_back(true));
     }
 
     #[test]
@@ -1814,7 +1862,7 @@ mod tests {
     /// sliding takes the level plus the viscous part as before: 12 N + 20 N s/m * 2.5 m/s = 62 N.
     #[test]
     fn lugre_with_stiff_bristles_at_speed_stays_stable_and_slides_at_its_level() {
-        let l = Lugre { sigma0: 1e6, coulomb: 12.0, stiction: 20.0, ..lugre() };
+        let l = Lugre { sigma0: 1e6, coulomb: 12.0, stiction: 20.0, damping_fade: false, ..lugre() };
         let (v, h, mut s) = (2.5, 15.625e-6, 0.0);
         for _ in 0..2000 {
             let rate = |s: f64| l.eval(v, s, 1.0).1;

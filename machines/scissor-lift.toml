@@ -130,6 +130,10 @@ motor_stiction = false
 # stay as they were.
 drive_monitoring = false
 hard_stops = true
+# The load is taken over and given back over a time, not in one step ([gripper]): the platform carries a share of it
+# that rises (falls) linearly over close_s (open_s). Without it the 200 kg came onto the platform in one base step and
+# the gearbox's peak torque depended on whether the base step's sampling met the spike it rang with.
+gripper_time = true
 
 [motor]
 # [catalogue] 1FK2105-4AF, D 32: rotor 1.7 kg cm2
@@ -357,14 +361,16 @@ braking_threshold_v = 770.0
 # 09/2022): 100 W, 5.7 kW, 820 V.
 braking_resistor_continuous_w = 100.0
 braking_resistor_peak_w = 5700.0
-dc_link_overvoltage_v = 820.0
+dc_link_overvoltage_v = 820.0  # [catalogue] the trip level of the S210 (400 V) and the S120
 dc_link_discharge_time_constant_s = 130.0
 # [catalogue] S120 Active Line Module 6SL3130-7TE21-6AA4, for effects.regenerative_supply; its efficiency [estimate].
 line_module_rated_power_w = 16000.0
 line_module_max_power_w = 35000.0
 line_module_efficiency = 0.98
+# [requirement] The life the parts are to last: a choice, no datum.
 required_life_h = 20000.0
-# Reliability of the bearing lives, %: the life factor a1 of ISO 281 (see docs/config-reference.md). 90 to 99.95.
+# [requirement] Reliability of the bearing lives, %: the life factor a1 of ISO 281 (see docs/config-reference.md).
+# 90 to 99.95.
 bearing_reliability_percent = 90.0
 # The output speed at which the planet bearings last 20000 h at the rated torque, for the gearbox life.
 # [estimate] as on the D3: not printed for the NRB080-05-20.
@@ -435,6 +441,18 @@ shaper_type = "zvd"
 trajectory_spline = "c2"
 up_acceleration_ratio = 1.0
 vertical_axis = ""
+# The load's take-over at the bottom and its hand-back at the top, with effects.gripper_time: a load set down on a lift
+# table by a hoist, as a "mechanical" gripper whose close_s and open_s are the times over which the platform takes the
+# weight over and gives it back. [estimate] no maker gives such a time. A two-speed hoist sets down at its fine speed,
+# commonly a quarter of its main speed, some 1 to 2 m/min (17 to 33 mm/s); the hoist's chain or rope and the platform
+# give a few millimetres under 2 kN, so the weight passes over in some 0.1 to 0.5 s; a crane driver setting down slowly
+# by hand may take longer. Not longer than the dwells of 1 s, it leaves the cycle's time as it was.
+# [bounds] 0.1 ... 1.0 s
+[gripper]
+kind = "mechanical"
+close_s = 0.3
+open_s = 0.3
+
 # effects.brake_delay: how long the holding brakes take to engage once asked to hold, and to release once asked to let
 # go. [estimate] the Siemens motor data in catalog/ gives no brake times; a servo motor's spring-applied brake closes in
 # some 10 to 60 ms and opens in some 30 to 150 ms.
@@ -471,13 +489,17 @@ lift.platform_kg = [50.0, 70.0]
 lift.screw_efficiency = [0.85, 0.95]
 lift.stop_stiffness_n_m = [2.0e5, 5.0e6]
 lift.stop_damping_n_s_m = [5.0e3, 5.0e4]
+gripper.close_s = [0.1, 1.0]
+gripper.open_s = [0.1, 1.0]
 
 
 # At the bottom, loaded.
 base.damping_ratio_x = [0.01, 0.05]
 base.damping_ratio_y = [0.01, 0.05]
 base.damping_ratio_z = [0.01, 0.05]
-base.mass_kg = [90.0, 240.0]
+# 300 kg of it are the platform, payload and arms; the frame and the floor that sway with them, the other 300 kg, are a
+# guess between half and twice that (90 to 240 kg before 13 December 2026, below the moving parts alone).
+base.mass_kg = [450.0, 900.0]
 base.stiffness_x_n_m = [9.6e5, 6.0e6]
 base.stiffness_y_n_m = [9.6e5, 6.0e6]
 base.stiffness_z_n_m = [6.0e6, 3.75e7]

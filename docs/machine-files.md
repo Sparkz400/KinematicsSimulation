@@ -190,43 +190,43 @@ sim-cli verdicts --machine-file machines/h-bot.toml
 ```
 
 ```
-check,motor,value,limit,result
-motor-peak,a,0.09924,1.000,ok
-motor-thermal,a,0.4460,100.0,ok
-motor-s1,a,0.09988,1.270,ok
-motor-speed,a,200.4,420.0,ok
-drive-current,a,0.2220,3.000,ok
-drive-peak-current,a,0.8388,10.90,ok
-gearbox-radial-load,a,632.2,1500,ok
-gearbox-continuous,a,0.3802,40.00,ok
-gearbox-input-speed,a,1914,13000,ok
-gearbox-peak,a,1.334,64.00,ok
-pulley-bearing-life,a,475735,20000,ok
-gearbox-life,a,71921110348,20000,ok
-belt-tooth-load,a,0.1171,1.000,ok
-dc-link-energy,a,1.147,6.205,ok
-dc-link-overvoltage,a,170.1,257.6,ok
-motor-peak,b,0.09276,1.000,ok
-motor-thermal,b,0.4597,100.0,ok
-motor-s1,b,0.1014,1.270,ok
-motor-speed,b,200.5,420.0,ok
-drive-current,b,0.2254,3.000,ok
-drive-peak-current,b,0.7839,10.90,ok
-gearbox-radial-load,b,637.6,1500,ok
-gearbox-continuous,b,0.3887,40.00,ok
-gearbox-input-speed,b,1914,13000,ok
-gearbox-peak,b,1.213,64.00,ok
-pulley-bearing-life,b,474906,20000,ok
-gearbox-life,b,68166077481,20000,ok
-belt-tooth-load,b,0.1065,1.000,ok
-dc-link-energy,b,1.146,6.205,ok
-dc-link-overvoltage,b,170.1,257.6,ok
-settling,,0.00001324,0.0001000,ok
-belt-tension,,346.8,1500,ok
-belt-least-tension,,228.3,0,ok
-guide-load,,107.9,2000,ok
-guide-life,,6789383,20000,ok
-thermal-warm-start,,0.000009028,0.1000,ok
+check,motor,value,limit,result,unit,source,note
+motor-peak,a,0.09854,1.000,ok,1,not-stated,
+motor-thermal,a,0.4402,100.0,ok,K,not-stated,
+motor-s1,a,0.09923,1.270,ok,N m,estimate,
+motor-speed,a,200.4,420.0,ok,rad/s,estimate,
+drive-current,a,0.2206,3.000,ok,A,placeholder,
+drive-peak-current,a,0.8329,10.90,ok,A,placeholder,
+gearbox-radial-load,a,632.2,3800,ok,N,catalogue,
+gearbox-continuous,a,0.3775,195.0,ok,N m,catalogue,
+gearbox-input-speed,a,1914,6500,ok,rpm,catalogue,
+gearbox-peak,a,1.323,312.0,ok,N m,catalogue,
+pulley-bearing-life,a,476230,20000,ok,h,catalogue,
+gearbox-life,a,66496983836226,20000,ok,h,catalogue,life-above-1e6-h
+belt-tooth-load,a,0.1161,1.000,ok,1,placeholder,
+dc-link-energy,a,1.154,6.205,ok,J,placeholder,
+dc-link-overvoltage,a,170.2,257.6,ok,V,not-stated,
+motor-peak,b,0.09335,1.000,ok,1,not-stated,
+motor-thermal,b,0.4622,100.0,ok,K,not-stated,
+motor-s1,b,0.1017,1.270,ok,N m,estimate,
+motor-speed,b,200.5,420.0,ok,rad/s,estimate,
+drive-current,b,0.2260,3.000,ok,A,placeholder,
+drive-peak-current,b,0.7889,10.90,ok,A,placeholder,
+gearbox-radial-load,b,637.5,3800,ok,N,catalogue,
+gearbox-continuous,b,0.3902,195.0,ok,N m,catalogue,
+gearbox-input-speed,b,1914,6500,ok,rpm,catalogue,
+gearbox-peak,b,1.224,312.0,ok,N m,catalogue,
+pulley-bearing-life,b,474956,20000,ok,h,catalogue,
+gearbox-life,b,60798241145371,20000,ok,h,catalogue,life-above-1e6-h
+belt-tooth-load,b,0.1074,1.000,ok,1,placeholder,
+dc-link-energy,b,1.139,6.205,ok,J,placeholder,
+dc-link-overvoltage,b,170.0,257.6,ok,V,not-stated,
+settling,,0.00001352,0.0001000,ok,m,not-stated,
+belt-tension,,347.0,1500,ok,N,placeholder,
+belt-least-tension,,228.6,0,ok,N,not-stated,
+guide-load,,107.9,2000,ok,N,placeholder,
+guide-life,,6789221,20000,ok,h,placeholder,life-above-1e6-h
+thermal-warm-start,,0.000006330,0.1000,ok,K,fixed,
 ```
 
 Every check passes. The motors run cooler than on the T-gantry (`motor-thermal` 0.45 against its 1.28): nothing has to
@@ -410,12 +410,13 @@ and shaft), and a rack's motor turns i x / r.
   Its bearing drags with the rotary's `friction_coulomb_nm` + `friction_viscous_nm_s_rad` w at the axis while
   `effects.guide_friction` is on, taken at the rotor as c / i + v w_rotor / i² (in the motor's shaft friction and its
   loss); no shipped file sets it.
-- Signals and checks are named by the motor, as the joint kit's are by its joint: `joint.<motor>.force` (what the
-  screw, rack, linear motor or rotary passes to its axis), `screw.<motor>.speed`, `.dn` and `.damage_rate`,
-  `rack.<motor>.feed_force`, `strain_wave.<motor>.damage_rate`; `gearbox.<motor>.output_torque` is the torque ahead of
-  the screw or rack. The checks are the kit's: `screw-speed`, `screw-dn`, `screw-buckling`, `screw-static`,
-  `screw-life`, `rack-feed-force`, `strain-wave-life` (the lives where `ratings.required_life_h` is set). A motor that
-  turns no pulley reports no `pulley.<motor>.radial_load`, so the belt-tooth and pulley-bearing checks pass it over.
+- Signals and checks are named by the motor, as the joint kit's are by its joint: `joint.<motor>.force` (what the screw,
+  rack, linear motor or rotary passes to its axis), `screw.<motor>.speed`, `.dn`, `.damage_rate_pos` and
+  `.damage_rate_neg`, `rack.<motor>.feed_force`, `strain_wave.<motor>.damage_rate`; `gearbox.<motor>.output_torque` is
+  the torque ahead of the screw or rack. The checks are the kit's: `screw-speed`, `screw-dn`, `screw-buckling`,
+  `screw-static`, `screw-life`, `rack-feed-force`, `strain-wave-life` (the lives where `ratings.required_life_h` is
+  set). A motor that turns no pulley reports no `pulley.<motor>.radial_load`, so the belt-tooth and pulley-bearing
+  checks pass it over.
 - A rack's pinion loads the gearbox's output shaft sideways: the tooth force F, tangential, and the force that pushes
   pinion and rack apart, F tan(alpha_n) / cos(beta) (alpha_n = 20 degrees, beta the helix angle), at right angles to it,
   |F| sqrt(1 + (tan(alpha_n) / cos(beta))²) together: `rack.<motor>.radial_load`, judged as `gearbox-radial-load`
@@ -869,7 +870,9 @@ derivations):
   the pulleys equally) add K^T J K. Gravity pulls axis i with m_i g sin(incline_i).
 - Gearbox (backlash, stiffness, efficiency), motor friction, torque ripple and cogging, tooth meshing, holding brake,
   hard stops at both ends of every stroke, LuGre guide friction with its load scaling: the components of
-  `sim-components::mech`, as the crates use them. Each motor's from its own config ([above](#motors-that-differ)).
+  `sim-components::mech`, as the crates use them. With `effects.bristle_damping_fade` (on in the shipped files) the
+  guides' bristle damping fades with the speed, which keeps the friction passive; a file without the key keeps it
+  constant, as files written before 13 December 2026 did ([config reference](config-reference.md#effects)). Each motor's from its own config ([above](#motors-that-differ)).
 - Idlers (`machine.idler`, `effects.idlers`): idler d passes belt at s_d . v (its `speed`), so its inertia J / r² adds
   m_d s_d s_d^T to the axes' mass matrix (which is then full), and its bearing pulls the axes back with
   F_d tanh(s_d . v / (w r)) s_d, F_d its friction torque over its radius. They carry no weight.

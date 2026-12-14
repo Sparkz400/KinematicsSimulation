@@ -459,13 +459,21 @@ braking_module = false
 # [estimate] the positioning accuracy of a delta of this class, +-0.5 mm (Festo EXPT, catalogue 2024/12); the
 # 0.1 mm the makers state is the repeatability, which a constant sag does not spoil.
 settling_tolerance_m = 0.0005
-# [catalogue] SP100-05-20 (catalog/siemens/gearbox_sp.csv): 347 N m rated (Table 6-61), 278 N m maximum (chapter
-# 6.5.2). As printed the rated torque is above the maximum: the maximum is the geared motor's, 15 N m at ratio 20 and
-# 94 %; WITTENSTEIN's own sheet has T2N 259 N m and T2B 347 N m.
-gearbox_rated_torque_nm = 347.0
-gearbox_max_torque_nm = 278.0
+# [catalogue] WITTENSTEIN SP+ 100 MF, two stages, ratio 20 (catalog/wittenstein/gearbox_sp.csv): T2N 259 N m, the rated
+# torque, and T2B 347 N m, the maximum acceleration torque. Siemens' sheet of the same gearbox (SP100-05-20 in
+# catalog/siemens/gearbox_sp.csv) prints 347 N m as the rated torque and, as the maximum, 278 N m: the geared motor's
+# (15 N m at ratio 20 and 94 %), which motor-peak judges against the motor's own limit.
+# WITTENSTEIN rates T2B for at most 1000 cycles an hour (catalog/wittenstein/gearbox_sp.meta.toml); above that its
+# catalogue lowers it by a shock factor, which the catalogue's files do not carry and which is not applied here. The
+# cycle repeats every 0.72 s, 5000 times an hour, each with several acceleration peaks: gearbox_max_torque_nm may
+# overstate what the gearbox takes.
+gearbox_rated_torque_nm = 259.0
+gearbox_max_torque_nm = 347.0
 # [catalogue] WITTENSTEIN SP+ 100 MF, two stages: maximum input speed 6500 r/min.
 gearbox_max_input_speed_rpm = 6500.0
+# [catalogue] WITTENSTEIN SP+ 100 MF, two stages, ratio 20: n1N, the permitted average input speed at T2N and 20 degC,
+# 3100 r/min (judged against the cycle's mean input speed, pauses included: gearbox-thermal-speed).
+gearbox_rated_input_speed_rpm = 3100.0
 # The DC link of the S210 converter. [estimate] as for the EXCT-30: 66 uF for 1.5 kW, the chopper at 770 V.
 dc_link_capacitance_uf = 66.0
 braking_threshold_v = 770.0
@@ -478,22 +486,30 @@ braking_resistor_peak_w = 5700.0
 # [bounds] time constant 20 ... 300 s, rise 100 ... 300 K
 braking_resistor_time_constant_s = 60.0
 braking_resistor_rated_rise_k = 200.0
-dc_link_overvoltage_v = 820.0
+dc_link_overvoltage_v = 820.0  # [catalogue] the trip level of the S210 (400 V) and the S120
 dc_link_discharge_time_constant_s = 130.0
 # [catalogue] S120 Active Line Module 6SL3130-7TE21-6AA4, for effects.regenerative_supply; its efficiency [estimate].
 line_module_rated_power_w = 16000.0
 line_module_max_power_w = 35000.0
 line_module_efficiency = 0.98
+# [requirement] The life the parts are to last: a choice, no datum.
 required_life_h = 20000.0
-# Reliability of the bearing lives, %: the life factor a1 of ISO 281 (see docs/config-reference.md). 90 to 99.95.
+# [requirement] Reliability of the bearing lives, %: the life factor a1 of ISO 281 (see docs/config-reference.md).
+# 90 to 99.95.
 bearing_reliability_percent = 90.0
-# The output speed at which the planet bearings last 20000 h at the rated torque, for the gearbox life.
-# [catalogue] SP100, two stages, ratio 20, frame 05: 59 r/min at the rated torque (Table 6-74, standard lubricant).
+# The planet bearings' life 20000 h * (n2B / n2) * (M2N / M2eq)^(10/3) takes the output speed n2B and the torque M2N
+# it is stated at from one sheet. [catalogue] Siemens prints n2B = 59 r/min for the SP100, two stages, ratio 20, frame
+# 05 (equipment manual 04/2025, Table 6-74, standard lubricant) at its own rated torque, M2N = 347 N m (Table 6-61), not
+# at WITTENSTEIN's T2N (gearbox_rated_torque_nm above, which the other checks take). Until 14 December 2026 the life
+# took 59 r/min with 259 N m: 0.377 of it. A gearbox named in [parts] brings both where its row prints n2B (Siemens'
+# SP100 rows do) and keeps these two where it does not.
 gearbox_reference_speed_rpm = 59.0
+gearbox_life_reference_torque_nm = 347.0
 # The fatigue of the gearbox's gearing above its rated torque, by Palmgren and Miner's damage sum over the cycle's
 # output torque (Siemens' own method is in its gearbox manual, which is not in this repository), on a Woehler line
-# through Siemens' two figures: gearbox_max_torque_nm (M2max) for at most 30000 output revolutions (equipment manual
-# 04/2025, chapter 6), and no damage at or below gearbox_rated_torque_nm (M2N). A torque M between allows
+# through gearbox_max_torque_nm (M2max, here WITTENSTEIN's T2B; see its rate of cycles above) for at most 30000 output
+# revolutions, the figure Siemens gives its own maximum (equipment manual 04/2025, chapter 6), and no damage at or
+# below gearbox_rated_torque_nm (M2N, WITTENSTEIN's T2N). A torque M between allows
 # 30000 * (M2max / M)^k output revolutions.
 # [estimate] k = 8.7, the slope of the tooth root's S-N line of case-hardened gears in ISO 6336-3 (life factor 2.5 at
 # 10^3 load cycles, 1 from 3 * 10^6: ln(3000) / ln(2.5)), the root stress in proportion to the torque.

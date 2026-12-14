@@ -133,7 +133,8 @@ fn a_machine_file_s_screw_takes_its_efficiency_from_its_lead_and_friction() {
 ///
 /// The pinion loads the gearbox's output shaft sideways with the tooth force and the force that pushes pinion and
 /// rack apart, F tan 20 deg / cos 19.5283 deg = 0.3861849 F at right angles to it: 35.3402 sqrt(1 + 0.3861849^2) =
-/// 35.3402 * 1.0719789 = 37.88396 N, judged against the gearbox's shaft_max_radial_load_n, 1500 N.
+/// 35.3402 * 1.0719789 = 37.88396 N, judged against the gearbox's shaft_max_radial_load_n, 3800 N (the NRB120's FR,max
+/// in machines/single-axis.toml).
 #[test]
 fn a_rack_axis_turns_its_motor_by_x_over_r_and_feeds_its_force() {
     let machine = rigid("rack-gantry.toml");
@@ -169,7 +170,7 @@ fn a_rack_axis_turns_its_motor_by_x_over_r_and_feeds_its_force() {
             && check[0].limit == 2400.0
             && check[1].check == "gearbox-radial-load"
             && check[1].signal == "rack.mx.radial_load"
-            && check[1].limit == 1500.0,
+            && check[1].limit == 3800.0,
         "{check:?}"
     );
 }
@@ -306,7 +307,8 @@ fn the_joint_kits_screw_axis_as_a_machine_file_is_its_crate() {
                 "gearbox.1.output_torque",
                 "screw.1.speed",
                 "screw.1.dn",
-                "screw.1.damage_rate",
+                "screw.1.damage_rate_pos",
+                "screw.1.damage_rate_neg",
                 "motor.1.torque_inertia",
                 "motor.1.torque_gravity",
                 "motor.1.torque_friction",
@@ -326,7 +328,7 @@ fn the_joint_kits_screw_axis_as_a_machine_file_is_its_crate() {
             m.rating_checks()
                 .into_iter()
                 .filter(|c| c.check != "gearbox-radial-load")
-                .map(|c| (c.check, c.signal, c.motor, c.limit, c.life))
+                .map(|c| (c.check, c.signal, c.motor, c.limit, c.life, c.pair))
                 .collect::<Vec<_>>()
         };
         assert_eq!(checks(kit.as_ref()), checks(from_file.as_ref()), "{what}");

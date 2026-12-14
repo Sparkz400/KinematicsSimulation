@@ -522,7 +522,8 @@ pub struct LinkageMachine {
     m_forearms: f64,
     forearm_share: f64,
     m_payload: f64,
-    payload_attached: bool,
+    /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
+    payload_share: f64,
     brake_engaged: bool,
     /// An obstacle's push on the plate (`Machine::set_tool_force`), along x and z, N; held until changed.
     tool_push: V2,
@@ -563,7 +564,7 @@ impl LinkageMachine {
             [p[0], 0.0, p[1]],
             [0.55, 0.55, 0.6],
         )];
-        if self.payload_attached && self.m_payload > 0.0 {
+        if self.payload_share > 0.0 && self.m_payload > 0.0 {
             parts.push(Part::new(
                 "payload",
                 Shape::Box { size: [0.12, 0.12, 0.1] },
@@ -632,7 +633,7 @@ impl LinkageMachine {
             m_forearms: m_fb,
             forearm_share: share,
             m_payload: if cfg.bool("effects.payload")? { n.non_negative("mass.payload_kg")? } else { 0.0 },
-            payload_attached: true,
+            payload_share: 1.0,
             brake_engaged: false,
             tool_push: [0.0; 2],
             thermal: ThermalFeedback::from_config(cfg)?,
@@ -696,7 +697,7 @@ impl LinkageMachine {
 
     /// The point mass at the plate.
     pub fn m_nt(&self) -> f64 {
-        self.m_platform + if self.payload_attached { self.m_payload } else { 0.0 }
+        self.m_platform + self.payload_share * self.m_payload
     }
 
     /// The arm's inertia about its joint, elbow share of the forearms included, rotor not.
@@ -748,7 +749,7 @@ impl LinkageMachine {
         });
         let pv = mul(&j, w);
         let velocity = self.legs.velocity_term(t, p, w, pv).map_or([f64::NAN; 2], |a| mul(&jt, a.map(|v| m * v)));
-        let mw = self.weight_platform + if self.payload_attached { self.m_payload } else { 0.0 };
+        let mw = self.weight_platform + self.payload_share * self.m_payload;
         let gravity: V2 = std::array::from_fn(|k| self.g * self.weight_moment * t[k].cos() - mw * self.g * j[1][k]);
         (mass, velocity, gravity)
     }
@@ -818,7 +819,7 @@ impl LinkageMachine {
         let (mass, ..) = self.load(t, w);
         let mut kinetic = 0.5 * dot(w, mul(&mass, w));
         let (p, _) = self.pose(t);
-        let mw = self.weight_platform + if self.payload_attached { self.m_payload } else { 0.0 };
+        let mw = self.weight_platform + self.payload_share * self.m_payload;
         let potential = self.g * (mw * p[1] - self.weight_moment * (t[0].sin() + t[1].sin()));
         let mut elastic: f64 = (0..2).map(|k| self.joints[k].stop_energy(t[k])).sum();
         if self.elastic {
@@ -1167,7 +1168,10 @@ impl Machine for LinkageMachine {
     }
 
     fn set_payload_attached(&mut self, attached: bool) {
-        self.payload_attached = attached;
+        self.payload_share = if attached { 1.0 } else { 0.0 };
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
     }
     /// The push acts on the plate, the tool (`push`): its generalised forces J^T F on the arms, whose power F . v is
     /// the plate's speed times it.

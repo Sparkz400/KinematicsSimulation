@@ -297,6 +297,10 @@ pub struct Controller {
     /// effects.gripper_time: the tick at which the gripper under way is done, and whether it then holds the payload.
     #[serde(default)]
     gripping: Option<(u64, bool)>,
+    /// The gripper under way's start and length, s: the payload is taken over (or given back) over that time
+    /// (`payload_share`). A length of 0, as a snapshot from before has it, is a step at the end.
+    #[serde(default)]
+    grip_span: (f64, f64),
     /// The ticks of the dwell under way (`dwell_progress`): its segment's `dwell_s`, or the gripper's time if longer.
     #[serde(default)]
     dwell_ticks: u64,
@@ -534,6 +538,7 @@ impl Controller {
             payload_attached: true,
             valves: machine.valves().into_iter().map(|(_, command)| command).collect(),
             gripping: None,
+            grip_span: (0.0, 0.0),
             dwell_ticks: 0,
             drives: Vec::new(),
             set_pos: vec![0.0; axes],
@@ -1442,6 +1447,14 @@ impl Controller {
         matches!(self.motion, Motion::Halting { .. })
     }
 
+    /// How long the drives take to stand from the motors' speeds now on their OFF3 ramps (`drive.off3_ramp_s` from the
+    /// rated speed, a category 1 stop's), the slowest, plus the holding brakes' engagement delay, s: what a stop's horizon
+    /// is reckoned from (`stop::study`). A drive without a ramp (at its current limit) counts 0.
+    pub fn stop_ramp_time(&self) -> f64 {
+        let ramp = self.motor_vel.iter().zip(&self.fault_settings).map(|(w, s)| w.abs() / s.off3_deceleration);
+        ramp.fold(0.0, f64::max) + self.brake_delays[0]
+    }
+
     /// Each drive's fault reaction (effects.drive_monitoring).
     pub fn fault_reaction(&self, k: usize) -> fault::Reaction {
         self.fault_settings[k].reaction
@@ -1806,7 +1819,8 @@ impl Controller {
 
     /// Segment `i` has arrived at `tick`: the dwell starts. Where the gripper changes its state, with
     /// effects.gripper_time it closes or opens for its time (`Segment::grip_ticks`), the dwell lasts at least that long
-    /// and the payload comes or goes when the gripper is done; without, at once.
+    /// and the payload counts as held or let go when the gripper is done, its mass taken over meanwhile
+    /// (`payload_share`); without, at once.
     fn arrive(&mut self, i: usize, tick: u64) -> Motion {
         let s = &self.segments[i];
         let grip = if s.payload != self.payload_attached { s.grip_ticks } else { 0 };
@@ -1814,14 +1828,34 @@ impl Controller {
             self.payload_attached = s.payload;
         } else {
             self.gripping = Some((tick + grip, s.payload));
+            self.grip_span = (self.clock, grip as f64 * self.profile_cycle);
         }
         self.dwell_ticks = s.dwell_ticks.max(grip);
         self.arrived(i, tick)
     }
 
+    /// Leaves the payload off and stops a gripper that is closing: a pick the machine refuses (`Sim::step`).
+    pub fn refuse_pick(&mut self) {
+        (self.payload_attached, self.gripping) = (false, None);
+    }
+
     /// Whether the gripper is closing or opening (effects.gripper_time).
     pub fn gripper_acting(&self) -> bool {
         self.gripping.is_some()
+    }
+
+    /// The share of the payload's mass the machine carries at the base step under way: 1 held, 0 not; while the gripper
+    /// closes (effects.gripper_time) rising linearly from 0 to 1 over its time, while it opens falling from 1 to 0, as
+    /// the jaws' grip takes the part's weight over from its support. `payload_attached` turns when it is done.
+    pub fn payload_share(&self) -> f64 {
+        let held = if self.payload_attached { 1.0 } else { 0.0 };
+        let (Some((_, holds)), (start, length)) = (self.gripping, self.grip_span) else { return held };
+        if length <= 0.0 {
+            return held;
+        }
+        let now = self.base_step as f64 * self.profile_cycle / self.n_profile as f64;
+        let done = ((now - start) / length).clamp(0.0, 1.0);
+        if holds { done } else { 1.0 - done }
     }
 
     /// Whether `other` (from a snapshot) has the per-axis and per-motor vectors of this controller, so that taking it

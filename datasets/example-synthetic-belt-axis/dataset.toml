@@ -13,7 +13,8 @@ synthetic = true
 # The simulator's machine the recordings are replayed on (`sim-cli fit --dataset`).
 simulator = "single-axis"
 # What the recording was made with beyond the default config (its notes below).
-set = ["effects.payload = false"]
+# Recorded before the guides' bristle damping faded by default (13 December 2026): the trace has it constant.
+set = ["effects.payload = false", "effects.bristle_damping_fade = false"]
 kind = "single belt axis"
 transmission = "toothed belt, pulley radius 0.02 m, planetary gearbox"
 mounting = "horizontal"

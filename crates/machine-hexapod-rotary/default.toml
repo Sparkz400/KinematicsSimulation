@@ -435,11 +435,16 @@ torque_band = 0.0
 # 0.42 mm and 0.19 mrad.
 settling_tolerance_m = 0.001
 settling_tolerance_rad = 0.002
-# [catalogue] SP100-04-50 (catalog/siemens/gearbox_sp.csv): 347 N m rated, 278 N m maximum (the geared motor's).
-gearbox_rated_torque_nm = 347.0
-gearbox_max_torque_nm = 278.0
+# [catalogue] WITTENSTEIN SP+ 100 MF, two stages, ratio 50 (catalog/wittenstein/gearbox_sp.csv): T2N 277 N m, the rated
+# torque, and T2B 347 N m, the maximum acceleration torque. Siemens' sheet of the same gearbox (SP100-04-50 in
+# catalog/siemens/gearbox_sp.csv) prints 347 N m as the rated torque and 278 N m, the geared motor's, as the maximum.
+gearbox_rated_torque_nm = 277.0
+gearbox_max_torque_nm = 347.0
 # [catalogue] WITTENSTEIN SP+ 100 MF, two stages: maximum input speed 6500 r/min.
 gearbox_max_input_speed_rpm = 6500.0
+# [catalogue] WITTENSTEIN SP+ 100 MF, two stages, ratio 50: n1N, the permitted average input speed at T2N and 20 degC,
+# 3500 r/min (judged against the cycle's mean input speed, pauses included: gearbox-thermal-speed).
+gearbox_rated_input_speed_rpm = 3500.0
 # The least angle a crank may come to its dead centre in the cycle (the rod's angle from the crank's tangent at most
 # 90 degrees less this): the motor's torque arm falls with its cosine and the rod's force grows. [estimate] a design
 # rule, 20 degrees: the arm at least sin 20 = 34 % of the crank.
@@ -454,12 +459,13 @@ braking_threshold_v = 770.0
 # [catalogue] internal braking resistor and trip level of the S210 6SL3210-5HE10-8UF0 (catalog/siemens/braking_s210.csv)
 braking_resistor_continuous_w = 50.0
 braking_resistor_peak_w = 2400.0
-dc_link_overvoltage_v = 820.0
+dc_link_overvoltage_v = 820.0  # [catalogue] the trip level of the S210 (400 V) and the S120
 dc_link_discharge_time_constant_s = 130.0
 # [catalogue] S120 Active Line Module 6SL3130-7TE21-6AA4, for effects.regenerative_supply; its efficiency [estimate].
 line_module_rated_power_w = 16000.0
 line_module_max_power_w = 35000.0
 line_module_efficiency = 0.98
+# [requirement] The life the parts are to last and the share of them to reach it: a choice, no datum.
 required_life_h = 20000.0
 bearing_reliability_percent = 90.0
 # [catalogue] S210 converter 6SL3210-5HE10-8UF0 (catalog/siemens/converters_s210.csv): 2.3 A rated, 7.6 A maximum

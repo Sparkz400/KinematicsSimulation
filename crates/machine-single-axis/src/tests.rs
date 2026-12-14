@@ -553,12 +553,12 @@ fn verdicts_match_the_hand_calculation_and_fail_where_a_part_is_too_small() {
     let m = &load.motors[0];
     assert!(all.iter().all(|v| v.ok), "{all:?}");
     // The gearbox output turns the pulley and moves the carriage, (m + J_pulley / r^2) r a = 4.25 kg * 0.02 m *
-    // 10 m/s^2 = 0.85 N m, against 40 N m rated and 64 N m maximum. The rotor's own 25 J_rotor / r^2 = 1.875 kg
-    // never pass through it: the motor torque times the ratio of 5 is 1.225 N m.
+    // 10 m/s^2 = 0.85 N m, against the NRB120's 195 N m rated and 312 N m maximum. The rotor's own 25 J_rotor / r^2 =
+    // 1.875 kg never pass through it: the motor torque times the ratio of 5 is 1.225 N m.
     let peak = find(&all, "gearbox-peak").unwrap();
     assert!(
         (peak.value - 0.85).abs() < 0.02 * 0.85
-            && peak.limit == 64.0
+            && peak.limit == 312.0
             && (5.0 * m.peak_torque - 1.225).abs() < 0.02 * 1.225,
         "{} N m",
         peak.value
@@ -572,7 +572,7 @@ fn verdicts_match_the_hand_calculation_and_fail_where_a_part_is_too_small() {
     let continuous = find(&all, "gearbox-continuous").unwrap();
     let by_hand = 4.25 * 0.02 * (100.0f64 / 1.6).cbrt();
     assert!(
-        (continuous.value - by_hand).abs() < 0.02 * by_hand && continuous.limit == 40.0,
+        (continuous.value - by_hand).abs() < 0.02 * by_hand && continuous.limit == 195.0,
         "{} N m, by hand {by_hand} N m",
         continuous.value
     );
@@ -581,13 +581,14 @@ fn verdicts_match_the_hand_calculation_and_fail_where_a_part_is_too_small() {
             && (5.0 * m.cubic_mean_torque - by_hand * 6.125 / 4.25).abs() < 0.02 * by_hand
             && m.cubic_mean_torque > 1.1 * m.rms_torque
     );
-    // The gearbox input turns at v i / r = 1 * 5 / 0.02 = 250 rad/s = 2387 r/min at most, against 13000 r/min.
+    // The gearbox input turns at v i / r = 1 * 5 / 0.02 = 250 rad/s = 2387 r/min at most, against the NRB120's 6500 r/min.
     let speed = find(&all, "gearbox-input-speed").unwrap();
-    assert!((speed.value - 2387.3).abs() < 0.01 * 2387.3 && speed.limit == 13000.0, "{} r/min", speed.value);
-    // The rigid model's belt does not stretch: both sections pull the pulley shaft with the pretension, 2 * 300 N.
+    assert!((speed.value - 2387.3).abs() < 0.01 * 2387.3 && speed.limit == 6500.0, "{} r/min", speed.value);
+    // The rigid model's belt does not stretch: both sections pull the pulley shaft with the pretension, 2 * 300 N, against
+    // the NRB120's 3800 N.
     assert_eq!(
         find(&all, "gearbox-radial-load").unwrap(),
-        Verdict { check: "gearbox-radial-load", motor: Some(0), value: 600.0, limit: 1500.0, ok: true }
+        Verdict { check: "gearbox-radial-load", motor: Some(0), value: 600.0, limit: 3800.0, ok: true }
     );
     // The guide carries the carriage of 4 kg (this config has no payload): 39.23 N, against 2000 N.
     let guide = find(&all, "guide-load").unwrap();
@@ -2962,7 +2963,10 @@ fn a_category_0_stop_coasts_the_hand_calculated_distance_with_the_brake_delay() 
 /// A hanging axis during the brake's engagement delay, by hand: the axis upright, held at rest at 0.5 m, its torque
 /// taken off (category 0). Its 4 kg weigh 39.227 N, of which the guide holds 10 N; the rest accelerates the 6.125 kg
 /// at 4.7717 m/s^2, so in the 0.03 s before the brake engages it falls 4.7717 * 0.03^2 / 2 = 2.1473 mm. The brake's
-/// 1 N m (250 N at the carriage) then stops it. Without the delay it does not fall before the brake holds.
+/// 1 N m (250 N at the carriage) then stops it. Without the delay it does not fall before the brake holds. The hand
+/// calculation takes the guide's 10 N from the first instant: with effects.bristle_damping_fade the LuGre bristles build
+/// it up over their presliding, 10 N / 5e5 N/m = 20 um, unhelped by their damping, and the axis falls 2.25 mm (5 %
+/// more); the constant damping takes up the force at once, so the test runs with it.
 #[test]
 fn a_hanging_axis_sags_by_hand_while_its_brake_engages() {
     use sim_components::{Command, StopCategory};
@@ -2973,6 +2977,7 @@ fn a_hanging_axis_sags_by_hand_while_its_brake_engages() {
             "friction_x.coulomb_n = 10.0",
             "friction_x.stiction_n = 10.0",
             "friction_x.viscous_n_s_m = 0.0",
+            "effects.bristle_damping_fade = false",
             "effects.holding_brake = true",
             "motor.brake_torque_nm = 1.0",
             "geometry.incline_deg = 90.0",
@@ -3160,4 +3165,28 @@ fn a_still_axis_has_infinite_lives_that_pass() {
     let infinite = |check| (check, f64::INFINITY, true);
     assert_eq!(lives, [infinite("pulley-bearing-life"), infinite("gearbox-life"), infinite("guide-life")]);
     assert!(!any_not_finite(&all));
+}
+
+/// The gearbox's thermal input speed n1N against the cycle's heat-equivalent input speed, (mean |n1|^(5/3))^(3/5) with
+/// the dwells. The ideal cycle moves 0.8 m out and 0.8 m back, each in 1 s (0.6 s at 1 m/s, 250 rad/s at the motor
+/// through 5 / 0.02 m, and two S-ramps of 0.2 s: jerk 100 m/s^3 to 10 m/s^2, v = 50 t^2 to 0.5 m/s, then mirrored), and
+/// dwells 0.1 s after each. Over a ramp the integral of (v / 1 m/s)^(5/3) is 0.082397 s (numerically), so the mean of
+/// (n / 250 rad/s)^(5/3) over 2.2 s is 2 (0.6 + 2 * 0.082397) / 2.2 = 0.695267, and the speed 250 * 0.695267^(3/5) =
+/// 201.016 rad/s = 1919.6 r/min (the time mean the makers average, 1.6 m in 2.2 s, 1736.2 r/min, judged until 14
+/// December 2026). A rating of 2000 r/min passes, 1850 r/min fails (1850 passed the time mean); a config without the
+/// rating is not judged.
+#[test]
+fn the_mean_input_speed_is_judged_against_the_gearbox_s_thermal_speed() {
+    use sim_components::analysis::verdicts;
+    let mut cfg = ideal_rigid();
+    cfg.set_text("effects.dc_link = false").unwrap();
+    let load = analyse_cycle(&mut Sim::new(&ENTRY, &cfg).unwrap()).unwrap();
+    assert!(verdicts(&cfg, &load).unwrap().iter().all(|v| v.check != "gearbox-thermal-speed"));
+    for (rating, ok) in [(2000.0, true), (1850.0, false)] {
+        let key = "ratings.gearbox_rated_input_speed_rpm";
+        cfg.set_text_within(&format!("{key} = {rating:?}"), &cfg.clone(), &[key]).unwrap();
+        let all = verdicts(&cfg, &load).unwrap();
+        let v = all.iter().find(|v| v.check == "gearbox-thermal-speed").unwrap();
+        assert!((v.value - 1919.6).abs() < 0.01 * 1919.6 && v.limit == rating && v.ok == ok, "{v:?}");
+    }
 }

@@ -90,6 +90,11 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Fixed
 
+- Ball screw life (`screw-life`): the two nut halves' lives are now combined as ISO 3408-5:2006, 7.2.3, Eq. (39.1)
+  does, (L_1^(-10/9) + L_2^(-10/9))^(-9/10), each half's mean kept apart over the cycle; the halves' damages were
+  added before, which gave up to 6.7 % less life (2^(-1/10) where both halves carry the same). The shipped screws'
+  lives rise by 1.2 % to 7.2 %. The screw's signal `screw.<id>.damage_rate` is now one per half,
+  `.damage_rate_pos` and `.damage_rate_neg`.
 - The .deb requires `libc6 (>= <glibc of the build host>)`, so it no longer installs on a distro too old to run it; THIRD-PARTY-LICENSES.md also covers the macOS builds.
 - Sizing verdicts: life figures shown use each motor's own ratings; the stop study fails a stop that ran into an end stop; the search flags gearboxes judged on the old gearbox's ratings (`gearbox-ratings-kept`; the app's search table now has a column "Estimated" with every such flag); the warm start sets the housing with the iron loss.
 - The parallel SCARA's arm angle was NaN at the plate positions where the half-angle equation's leading coefficient vanishes (a circle across the shipped working range); it now shares the linkage code of the planar delta. `the_inverse_is_finite_where_the_half_angle_equations_leading_coefficient_vanishes` (machine-parallel-scara).

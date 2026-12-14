@@ -211,7 +211,10 @@ fn a_part_that_is_no_name_and_a_key_the_machine_does_not_know_are_refused() {
         assert_eq!(sim_components::catalog::resolve(entry, &cfg).err(), Some(ConfigError::Type("parts.motor".into())));
 
         assert!(load_config(entry, entry.default_config).is_ok());
-        let misspelt = entry.default_config.replacen("\n[gearbox]\nratio = ", "\n[gearbox]\nratoi = ", 1);
+        // The first `ratio` of [gearbox], comments between them or not.
+        let at = entry.default_config.find("\n[gearbox]\n").unwrap();
+        let (head, gearbox) = entry.default_config.split_at(at);
+        let misspelt = format!("{head}{}", gearbox.replacen("\nratio = ", "\nratoi = ", 1));
         assert_eq!(
             load_config(entry, &misspelt).err(),
             Some(ConfigError::Unknown("gearbox.ratoi".into())),
@@ -370,9 +373,10 @@ fn a_shaper_changed_at_speed_does_not_make_the_setpoint_jump() {
 /// A gear ratio or a pulley radius changed by 1 %, at standstill and during a move. The old motor and pulley
 /// angles were kept and belonged to another pose with the new kinematics: 5323 N of belt tension against
 /// 300 N of pretension. Now the state is rebuilt at the tool's pose and speed, with the belt as it is at rest
-/// there: the belt tensions stay within 10 % of the pretension of what they are in a run left alone (at speed
-/// the belt carried the friction, 16 N per section, which it has to take up anew), and the tool within
-/// 0.1 mm of where it is there.
+/// there: the belt tensions stay within 12 % of the pretension of what they are in a run left alone (at speed
+/// the belt carried the friction, 16 N per section, which it has to take up anew: the single axis 30.7 N during a move
+/// since the guides' bristle damping fades with the speed, 13 December 2026, which damps that take-up less; within
+/// 10 % with it constant), and the tool within 0.1 mm of where it is there.
 #[test]
 fn a_changed_ratio_or_pulley_radius_does_not_tear_the_machine() {
     for entry in MACHINES.iter().copied() {
@@ -418,7 +422,7 @@ fn a_changed_ratio_or_pulley_radius_does_not_tear_the_machine() {
                     entry.id,
                     if moving { "during a move" } else { "at standstill" }
                 );
-                assert!(tension_off <= 0.1 * pretension, "{what}: belt tension off by {tension_off} N");
+                assert!(tension_off <= 0.12 * pretension, "{what}: belt tension off by {tension_off} N");
                 // 0.1 mm, or a tenth of what the machine's gears sag at rest where that is more (the delta's backlash
                 // takes up anew after the change: 0.13 mm with 9 arcmin); on a turning axis 1e-4 of its range in rad
                 // (the table: 0.68 mrad, 0.27 mm at its edge).
@@ -610,14 +614,15 @@ fn a_cycle_that_trips_before_the_measured_pass_reports_the_run_up_to_the_trip() 
     assert_eq!(candidate.tightest(), Some(("dc-link-overvoltage", f64::INFINITY)));
     // A cycle that does not trip is measured as before over its second pass, and since 13 November, with
     // effects.thermal_warm_start, over the warm passes after it: the winding, the one rise here that acts back, settles
-    // at 100 / 1.39 (0.4463 / 2.822)^2 = 1.799 K, / (1 - 0.0039 * 1.799) = 1.812 K, which the cold pass, started a few mK
+    // at 100 / 1.39 (0.4458 / 2.822)^2 = 1.795 K, / (1 - 0.0039 * 1.795) = 1.808 K (0.4463 A and 1.812 K before the
+    // guides' bristle damping faded as shipped, 13 December 2026), which the cold pass, started a few mK
     // warm, misses by more than 0.1 K. One pass started there settles within 0.1 K (2e-6 K: the warmer winding asks for
     // more voltage, not more current), so the controller has begun its fourth pass.
     let mut sim = Sim::new(entry, &entry.config()).unwrap();
     let load = analyse_cycle(&mut sim).unwrap();
     let warm = load.warm_start.unwrap();
     assert!(
-        (load.motors[0].winding_rise - 1.812).abs() < 1e-3 && warm.passes == 1 && warm.converged(),
+        (load.motors[0].winding_rise - 1.808).abs() < 1e-3 && warm.passes == 1 && warm.converged(),
         "{:?}, {} K",
         load.warm_start,
         load.motors[0].winding_rise

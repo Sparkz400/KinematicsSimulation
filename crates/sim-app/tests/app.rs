@@ -958,12 +958,20 @@ fn the_cycle_is_analysed_and_judged_in_the_app(entry: &'static MachineEntry) {
         expected.into_iter().chain(turned).filter(|(_, value)| value.is_some()).collect();
     assert!(expected.len() >= 3);
     assert_eq!(summary.len(), 1 + expected.len(), "{}: {summary:?}", entry.id);
+    // A guide life above `marks::LIFE_CAP_H` hours is shown as such, not as a figure.
+    let cap = sim_components::marks::LIFE_CAP_H;
     for (label, value) in expected {
-        assert!(shows(&row(summary, label)[0], value.unwrap()), "{}: {label} {value:?} in {summary:?}", entry.id);
+        let (cell, value) = (&row(summary, label)[0], value.unwrap());
+        let capped = label == "Guide life at the cycle's mean speed [h]" && value > cap;
+        assert!(
+            if capped { *cell == format!("> {cap:e}") } else { shows(cell, value) },
+            "{}: {label} {value:?} in {summary:?}",
+            entry.id
+        );
     }
     // One row per figure and one column per motor: peak, RMS and cubic-mean torque, winding rise, energy
     // drawn and fed back, the braking resistor's energy and mean power, the highest DC link voltage, the energy
-    // fed back into the mains (zero without the regenerative supply), and since the motor and drive model of
+    // fed back into the mains ("–" without the regenerative supply), and since the motor and drive model of
     // 14 November the housing's rise and the drive's overload image (zero with their switches off, as shipped):
     // 1 + 12 rows.
     assert_eq!(motors[0][0], "Figure");
@@ -987,7 +995,8 @@ fn the_cycle_is_analysed_and_judged_in_the_app(entry: &'static MachineEntry) {
         figures.iter().filter(|l| l.is_some()).count()
     };
     assert_eq!(motors.len(), if belted && rated { 16 } else { 13 + lives }, "{}", entry.id);
-    assert!(row(motors, "Fed back into the mains [J]").iter().all(|cell| shows(cell, 0.0)), "{motors:?}");
+    // No shipped machine has the regenerative supply on: its row reads "–", the switch it needs on hover (`off_cell`).
+    assert!(row(motors, "Fed back into the mains [J]").iter().all(|cell| cell.starts_with('\u{2013}')), "{motors:?}");
     for (k, m) in load.motors.iter().enumerate() {
         let figures = [
             ("Peak torque [N m]", m.peak_torque),
@@ -1039,15 +1048,33 @@ fn the_cycle_is_analysed_and_judged_in_the_app(entry: &'static MachineEntry) {
     }
     // One row per check: label, motor, value, limit, result, as the library judges it (every shipped config passes
     // since 14 November 2026; the D3 failed `settling` with its economy gearbox before).
-    assert_eq!(checks.len(), 1 + verdicts.len());
-    assert_eq!(checks[0], ["Check", "Motor", "Value", "Limit", "Result"]);
+    // Then a row per check the config asks for that was not judged (`marks::not_judged`), with its reason as result.
+    let unjudged =
+        sim_components::marks::not_judged(entry, &entry.config(), verdicts.iter().map(|v| (v.check, v.motor))).unwrap();
+    assert_eq!(checks.len(), 1 + verdicts.len() + unjudged.len());
+    assert_eq!(checks[0], ["Check", "Motor", "Value", "Limit", "Result", "Limit from", "Note"]);
+    for (row, n) in checks[1 + verdicts.len()..].iter().zip(&unjudged) {
+        assert!(row[2].is_empty() && row[4].starts_with("not judged"), "{row:?}");
+        assert_eq!(row[0], model.tr.tr(&model.check_key(n.check, n.motor)));
+    }
+    // The top bar's summary counts them: never "All N checks pass" with a check not judged (it said so before 13
+    // December 2026).
+    let counts = model.cycle_marks.as_ref().unwrap().counts;
+    assert_eq!(counts.not_judged, unjudged.len(), "{}", entry.id);
+    assert_eq!(counts.text(&model.tr).starts_with("All "), unjudged.is_empty() && counts.fail == 0, "{}", entry.id);
     for (row, v) in checks[1..].iter().zip(&verdicts) {
         assert_eq!(row[0], model.tr.tr(&model.check_key(v.check, v.motor)));
         assert!(model.tr.has(&format!("check-{}", v.check)), "no label for {}", v.check);
         assert_eq!(row[1].is_empty(), v.motor.is_none());
         // To the digits the tables give (an arm's wrist motor uses 0.011 of its curve, shown with three decimals).
-        assert!(shows(&row[2], v.value) && shows(&row[3], v.limit), "{row:?} against {v:?}");
+        // A life above 1e6 h is shown as such (`marks::LIFE_CAP_H`), not as a figure.
+        let capped = sim_components::marks::life_above_cap(v);
+        assert!(
+            (if capped { row[2] == "> 1e6" } else { shows(&row[2], v.value) }) && shows(&row[3], v.limit),
+            "{row:?} against {v:?}"
+        );
         assert_eq!(row[4], if v.ok { "ok" } else { "FAIL" });
+        assert!(!row[5].is_empty(), "every limit has a source: {row:?}");
     }
     assert!(
         checks.iter().any(|row| row[0] == "Winding rise, settled [K]")
@@ -1227,8 +1254,9 @@ fn the_app_optimises_the_cycle_and_applies_the_settings(entry: &'static MachineE
     }
     // At least 5 % shorter; 2 % where the cycle as configured leaves less than a tenth of the settling tolerance, which
     // a faster move uses up (the screw's 46 of 50 um: 2.9 % shorter by acceleration and jerk alone).
-    let settling = judged.iter().find(|v| v.check == "settling").unwrap();
-    let shorter = if settling.value > 0.9 * settling.limit { 0.98 } else { 0.95 };
+    // A machine without an axis in m has "settling-angle" in its place (`analysis::verdicts`).
+    let settling = judged.iter().find(|v| v.check == "settling" || v.check == "settling-angle");
+    let shorter = if settling.is_some_and(|s| s.value > 0.9 * s.limit) { 0.98 } else { 0.95 };
     // And no more than a motor's heating allows: it goes as the torque squared, the torque that accelerates as 1 / T^2,
     // so a cycle T shorter by the factor f heats by 1 / f^4 (the torque against gravity does not grow, which leaves a
     // little more). The four-arm delta's motor 1, whose arm lies along the traverse, is at 90.2 % of its thermal limit
@@ -1725,8 +1753,8 @@ fn banded_in_the_app(entry: &'static MachineEntry, library: bool) {
     // A fourth table beside the three of the cycle: per check and motor the band and the worst-case result.
     let tables = model.cycle_tables();
     let [_, _, checks, banded] = &tables[..] else { panic!("{} tables", tables.len()) };
-    assert_eq!(checks[0].len(), 5);
-    assert_eq!(banded[0], ["Check", "Motor", "Lowest", "Highest", "Worst case", "Runs passed [%]"]);
+    assert_eq!(checks[0].len(), 7);
+    assert_eq!(banded[0], ["Check", "Motor", "Lowest", "Highest", "Worst case", "Runs passed [%]", "Limit"]);
     assert_eq!(banded.len(), 1 + bands.len(), "{}", entry.id);
     for (row, band) in banded[1..].iter().zip(&bands) {
         assert_eq!(row[0], model.tr.tr(&model.check_key(band.verdict.check, band.verdict.motor)));
@@ -1751,7 +1779,7 @@ fn banded_in_the_app(entry: &'static MachineEntry, library: bool) {
     model.set_language("de");
     assert_eq!(
         model.cycle_tables()[3][0][2..],
-        ["Kleinster Wert", "Größter Wert", "Ungünstigster Fall", "Bestandene Läufe [%]"]
+        ["Kleinster Wert", "Größter Wert", "Ungünstigster Fall", "Bestandene Läufe [%]", "Grenze"]
     );
     model.set_language("en");
     assert_eq!(model.band_samples, 0);
@@ -3422,10 +3450,13 @@ fn the_belt_stiffness_is_fitted_to_a_measured_response_in_the_app(entry: &'stati
         wait_for_jobs(model);
         model.messages.last().unwrap().0
     };
-    // The same response below its dip has no upper flank to it. (The points from 90 Hz on, taken here before, hold the
-    // T-shaped belt gantry's second dip near 103 Hz, which the config's sweep, run beyond the file's range, shows with both flanks.)
+    // The same response below its lowest dip has no upper flank to it. (The points from 90 Hz on, taken here before, hold
+    // the T-shaped belt gantry's second dip near 103 Hz, which the config's sweep, run beyond the file's range, shows with
+    // both flanks; and since the guides' bristle damping fades with the speed, 13 December 2026, the fit sets that dip,
+    // 104 Hz, against the config's, with the one at 64 Hz below it.)
     let other = temp_file(entry, "sweep-without-dip.csv");
-    let below: Vec<_> = measured.iter().copied().filter(|p| p.frequency < fit.fitted.frequency).collect();
+    let lowest = sim_components::identify::resonance(&measured).unwrap().frequency;
+    let below: Vec<_> = measured.iter().copied().filter(|p| p.frequency < lowest).collect();
     std::fs::write(&other, sweep_csv(&below)).unwrap();
     assert_eq!(refused(&mut model, other.clone()), "fit-no-resonance");
     assert_eq!(refused(&mut model, temp_file(entry, "no-such-sweep.csv")), "ui-file-unreadable");

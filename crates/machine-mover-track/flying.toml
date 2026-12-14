@@ -467,6 +467,7 @@ dc_link_discharge_time_constant_s = 130.0
 line_module_rated_power_w = 768.0
 line_module_max_power_w = 2300.0
 line_module_efficiency = 0.98
+# [requirement] The life the parts are to last and the share of them to reach it: a choice, no datum.
 required_life_h = 20000.0
 bearing_reliability_percent = 90.0
 # [estimate] the power stage of the coils under one mover.
@@ -553,7 +554,11 @@ motor.magnet_temperature_coefficient_1_k = [-0.0013, -0.0009]
 segment.thermal_resistance_k_w = [1.0, 4.0]
 segment.thermal_time_constant_s = [300.0, 1200.0]
 ratings.segment_max_rise_k = [30.0, 60.0]
-ratings.mover_guide_max_load_n = [300.0, 800.0]
+# The rollers carry the magnet plate's attraction at every moment, up to 450 N within linear_motor.attraction_force_n's
+# bounds: rollers rated below that would fail standing still, which no maker builds. So the low end is 500 N, the
+# value itself, some 10 % above the highest attraction (before 13 December 2026 300 N, below the 300.3 N the rollers
+# carry as shipped).
+ratings.mover_guide_max_load_n = [500.0, 800.0]
 ratings.mover_max_liftoff_ratio = [0.5, 0.9]
 ratings.dc_link_capacitance_uf = [2200.0, 10000.0]
 ratings.dc_link_discharge_time_constant_s = [30.0, 300.0]

@@ -417,7 +417,8 @@ pub struct Delta {
     bending: Option<Bending>,
     m_platform: f64,
     m_payload: f64,
-    payload_attached: bool,
+    /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
+    payload_share: f64,
     brake_engaged: bool,
     /// An obstacle's push on the platform (`Machine::set_tool_force`), along x, y and z, N; held until changed.
     tool_push: V3,
@@ -456,7 +457,7 @@ impl Delta {
     fn on_platform(&self, p: [f64; 3]) -> Vec<Part> {
         let size = 2.4 * self.platform_radius.max(0.03);
         let mut parts = vec![Part::new("platform", Shape::Box { size: [size, size, 0.03] }, p, [0.55, 0.55, 0.6])];
-        if self.payload_attached && self.m_payload > 0.0 {
+        if self.payload_share > 0.0 && self.m_payload > 0.0 {
             parts.push(Part::new(
                 "payload",
                 Shape::Box { size: [0.1, 0.1, 0.08] },
@@ -584,7 +585,7 @@ impl Delta {
             bending: cfg.bool("effects.link_elasticity")?.then_some(bending),
             m_platform: n.positive("mass.platform_kg")? + 3.0 * (1.0 - share - middle) * m_fb,
             m_payload: if cfg.bool("effects.payload")? { n.non_negative("mass.payload_kg")? } else { 0.0 },
-            payload_attached: true,
+            payload_share: 1.0,
             brake_engaged: false,
             tool_push: [0.0; 3],
             joints: arms.joints.clone(),
@@ -684,7 +685,7 @@ impl Delta {
 
     /// The point mass at the platform.
     pub fn m_nt(&self) -> f64 {
-        self.m_platform + if self.payload_attached { self.m_payload } else { 0.0 }
+        self.m_platform + self.payload_share * self.m_payload
     }
 
     /// The arm's inertia about its joint, elbow share of the forearms included, rotor not (the arm turned whole: root,
@@ -1540,7 +1541,10 @@ impl Machine for Delta {
     }
 
     fn set_payload_attached(&mut self, attached: bool) {
-        self.payload_attached = attached;
+        self.payload_share = if attached { 1.0 } else { 0.0 };
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
     }
     /// The push acts on the platform, the tool (`push`, in `joint_load` and `distal`): its generalised forces P^T F on the coordinates its place
     /// moves with, whose power F . v is the platform's speed times it.

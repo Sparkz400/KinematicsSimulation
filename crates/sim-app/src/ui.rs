@@ -295,6 +295,8 @@ pub struct PanelState {
 #[allow(clippy::large_enum_variant)] // a few per frame at most, applied and dropped
 pub enum Action {
     Machine(&'static MachineEntry),
+    /// Make and open the machine the "New machine" dialog describes (`Model::new_machine`).
+    NewMachine,
     Language(&'static str),
     Pause(bool),
     Speed(f64),
@@ -568,10 +570,21 @@ pub fn top_bar(ui: &mut Ui, model: &Model, panels: PanelState, recording: bool, 
         let count = |key: &str, n: usize| {
             if n == 1 { model.tr.tr(&format!("{key}-one")).to_string() } else { model.tr.tr_arg(key, &n.to_string()) }
         };
-        let (summary, color) = if failed == 0 {
-            (count("ui-verdicts-pass", checks.len()), PASS)
-        } else {
-            (count("ui-verdicts-fail", failed), LIMIT)
+        // Never "all pass" where a check was not judged or fails within the bounds (`marks::Counts`): those are said,
+        // the second in amber.
+        let (summary, color) = match model.cycle_marks.as_ref().map(|m| m.counts) {
+            Some(c) if !c.clean() => (
+                c.text(&model.tr),
+                if c.fail > 0 {
+                    LIMIT
+                } else if c.fail_within_bounds > 0 {
+                    NOTE
+                } else {
+                    PASS
+                },
+            ),
+            _ if failed == 0 => (count("ui-verdicts-pass", checks.len()), PASS),
+            _ => (count("ui-verdicts-fail", failed), LIMIT),
         };
         let all = ui
             .add(egui::Button::new(RichText::new(summary).color(color).strong()).frame(false))
@@ -1265,7 +1278,10 @@ fn picked_check(ui: &mut Ui, model: &Model, check: &'static str, panels: PanelSt
 
 /// A verdict's value, limit and share of the limit as cells of a grid row, and the row's end.
 fn verdict_cells(ui: &mut Ui, model: &Model, v: &Verdict) {
-    let (value, limit) = sim_app::model::short_pair(v.value, v.limit, v.ok);
+    let (mut value, limit) = sim_app::model::short_pair(v.value, v.limit, v.ok);
+    if sim_components::marks::life_above_cap(v) {
+        value = format!("> {:e}", sim_components::marks::LIFE_CAP_H);
+    }
     ui.label(value);
     ui.label(limit);
     match usage(v) {
@@ -1863,8 +1879,9 @@ fn table(ui: &mut Ui, id: &str, table: &Table, mut pick: Option<(&str, &mut dyn 
                     _ => {}
                 }
                 for (j, cell) in row.iter().enumerate() {
-                    match (i, j) {
-                        (0, _) => ui.weak(cell),
+                    match (i, j, cell.split_once('\t')) {
+                        (0, _, _) => ui.weak(cell),
+                        (_, _, Some((text, why))) => ui.weak(text).on_hover_text(why),
                         _ => ui.label(cell),
                     };
                 }
@@ -2397,6 +2414,9 @@ fn config(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Act
                 actions.push(action);
             }
         }
+        if ui.button(tr("ui-new-machine")).clicked() {
+            inputs.new_machine = Some(sim_app::model::NewMachine::new(0));
+        }
         let report = ui
             .add_enabled(!model.report_running(), egui::Button::new(tr("ui-report-export")))
             .on_hover_text(tr("ui-report-export-hint"));
@@ -2405,11 +2425,21 @@ fn config(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Act
         }
         job_bar(ui, model, JobRef::Report, 110.0, actions);
     });
+    parts_fields(ui, model, &mut inputs.parts);
+    if ui.button(tr("ui-parts-apply")).clicked() {
+        actions.push(Action::ApplyParts);
+    }
+}
+
+/// The parts by name, as `[parts]` has them (motor, supply, gearbox, drive, belt, axis), each also picked from the
+/// catalogue.
+fn parts_fields(ui: &mut Ui, model: &Model, parts: &mut [String; 6]) {
+    let tr = |key: &str| model.tr.tr(key).to_string();
     // Each name over its field: flowed in a row, a label wrapped to the end of the line before its field and read as
     // the name of the field before it.
     // Each also from the catalogue's articles that fit what is named before it: the supply's motors and drives, the
     // motor's gearboxes. Typing stays; a belt of another width than the list's is typed (it is interpolated).
-    let (motor_name, supply_name) = (inputs.parts[0].clone(), inputs.parts[1].clone());
+    let (motor_name, supply_name) = (parts[0].clone(), parts[1].clone());
     let keys = [
         "ui-parts-motor",
         "ui-search-supply",
@@ -2418,8 +2448,8 @@ fn config(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Act
         "ui-parts-belt",
         "ui-search-axis",
     ];
-    for (i, (key, field)) in keys.into_iter().zip(inputs.parts.iter_mut()).enumerate() {
-        ui.label(tr(key));
+    for (i, (key, field)) in keys.into_iter().zip(parts.iter_mut()).enumerate() {
+        let name = ui.label(tr(key));
         let articles = || -> Vec<String> {
             use sim_components::catalog;
             match i {
@@ -2432,12 +2462,75 @@ fn config(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Act
             }
         };
         ui.horizontal(|ui| {
-            ui.add(TextEdit::singleline(&mut *field).desired_width((ui.available_width() - 110.0).max(60.0)));
+            ui.add(TextEdit::singleline(&mut *field).desired_width((ui.available_width() - 110.0).max(60.0)))
+                .labelled_by(name.id);
             catalogue_list(ui, model, key, field, articles);
         });
     }
-    if ui.button(tr("ui-parts-apply")).clicked() {
-        actions.push(Action::ApplyParts);
+}
+
+/// The "New machine" dialog over everything else while `inputs.new_machine` holds it: a family, its main values (each
+/// with its unit and range, marked where it is out of it), a name and the parts from the catalogue. Create makes and
+/// opens the machine (`Action::NewMachine`); Cancel, Escape or a click beside it closes the dialog.
+pub fn new_machine(ctx: &egui::Context, model: &Model, actions: &mut Vec<Action>) {
+    use sim_app::model::{FAMILIES, NewMachine};
+    let Some(mut form) = model.inputs.new_machine.clone() else { return };
+    let tr = |key: &str| model.tr.tr(key).to_string();
+    let mut close = false;
+    let shown = egui::Modal::new("new-machine".into()).show(ctx, |ui| {
+        ui.set_width(560.0);
+        ui.heading(tr("ui-new-title"));
+        ui.label(RichText::new(tr("ui-new-intro")).color(dim()));
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(tr("ui-new-family"));
+            ComboBox::from_id_salt("new-family").selected_text(tr(FAMILIES[form.family].key)).width(330.0).show_ui(
+                ui,
+                |ui| {
+                    for (i, family) in FAMILIES.iter().enumerate() {
+                        if ui.selectable_label(form.family == i, tr(family.key)).clicked() && form.family != i {
+                            form =
+                                NewMachine { name: form.name.clone(), parts: form.parts.clone(), ..NewMachine::new(i) };
+                        }
+                    }
+                },
+            );
+        });
+        ui.horizontal(|ui| {
+            ui.label(tr("ui-new-name"));
+            ui.add(TextEdit::singleline(&mut form.name).hint_text(tr("ui-new-name-hint")).desired_width(330.0));
+        });
+        ui.strong(tr("ui-new-values"));
+        let wrong = form.numbers().err();
+        let family = &FAMILIES[form.family];
+        Grid::new("new-values").num_columns(2).show(ui, |ui| {
+            for (i, (field, text)) in family.fields.iter().zip(form.values.iter_mut()).enumerate() {
+                let label = model.new_machine_label(field);
+                let name =
+                    if wrong == Some(i) { ui.colored_label(LIMIT, label.as_str()) } else { ui.label(label.as_str()) };
+                ui.add(TextEdit::singleline(text).desired_width(90.0)).labelled_by(name.id);
+                ui.end_row();
+            }
+        });
+        ui.strong(tr("ui-new-parts"));
+        // A delta has no belt: its belt and belt axis stay the template's.
+        let shown = if family.belt { 6 } else { 4 };
+        let mut parts = form.parts.clone();
+        parts_fields(ui, model, &mut parts);
+        form.parts[..shown].clone_from_slice(&parts[..shown]);
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            if ui.add_enabled(wrong.is_none(), egui::Button::new(tr("ui-new-create"))).clicked() {
+                actions.push(Action::NewMachine);
+            }
+            close |= ui.button(tr("ui-new-cancel")).clicked();
+        });
+    });
+    close |= shown.should_close();
+    let mut inputs = model.inputs.clone();
+    inputs.new_machine = (!close).then_some(form);
+    if inputs != model.inputs {
+        actions.push(Action::Inputs(inputs));
     }
 }
 

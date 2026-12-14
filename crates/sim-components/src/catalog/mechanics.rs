@@ -25,6 +25,18 @@ fn gearbox_tables() -> impl Iterator<Item = (&'static str, &'static str, &'stati
     })
 }
 
+/// The gearbox series a search can be limited to (`fitting`): each maker, then each of its tables as "maker-series".
+pub fn gearbox_series() -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (maker, series, _) in gearbox_tables() {
+        if !out.iter().any(|m| m == maker) {
+            out.push(maker.to_string());
+        }
+        out.push(format!("{maker}-{series}"));
+    }
+    out
+}
+
 /// Every gearbox of the catalogue.
 pub(super) fn all_gearboxes() -> Vec<Gearbox> {
     gearbox_tables()
@@ -206,7 +218,7 @@ pub const GUIDE_CARRIAGES: f64 = 4.0;
 
 /// The tables a machine's guide friction is in, with its sliding and breakaway levels, of which `apply_guides` takes the
 /// first the config has: a gantry's or one-axis machine's X guide (LuGre), each carriage's guide of a linear delta, a slide.
-const GUIDE_FRICTION: [(&str, [&str; 2]); 3] = [
+pub(super) const GUIDE_FRICTION: [(&str, [&str; 2]); 3] = [
     ("friction_x", ["coulomb_n", "stiction_n"]),
     ("friction", ["coulomb_n", "stiction_n"]),
     ("slide", ["friction_coulomb_n", "friction_breakaway_n"]),
