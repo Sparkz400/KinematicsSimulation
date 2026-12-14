@@ -327,6 +327,15 @@ fn set_if_present(cfg: &mut Config, path: &str, value: f64) -> Result<(), Config
     if cfg.get(path).is_ok() { set(cfg, path, value) } else { Ok(()) }
 }
 
+/// `set`, or the key added where the config does not have it.
+fn set_or_add(cfg: &mut Config, path: &str, value: f64) -> Result<(), ConfigError> {
+    if cfg.get(path).is_ok() {
+        set(cfg, path, value)
+    } else {
+        cfg.set_text_within(&format!("{path} = {value:?}"), &cfg.clone(), &[path])
+    }
+}
+
 /// Article numbers of the SINAMICS S210 motors, e.g. "1FK2205-4AF".
 pub fn motor_articles() -> Vec<&'static str> {
     rows(table("siemens/motors_s210.csv")).iter().map(|r| r["part_number"]).collect()
@@ -1331,24 +1340,24 @@ fn strain_wave(row: &Row) -> bool {
     matches!(row["series"], "CSF" | "CSG" | "SHG")
 }
 
-/// What a gearbox of the catalogue leaves to estimates, by name (see `estimated_data`): "gearbox-efficiency" (a strain wave
-/// gear: `STRAIN_WAVE_EFFICIENCY`), "gearbox-ratings-kept" (the config has a rating `apply_gearbox` leaves as the old
-/// gearbox's, which still judges the new one: the input speed or radial force where the row prints none, the reference
-/// speed and the pulley bearing's rating always) and "gearbox-mass" (no mass printed; the search ranks by the motor's
-/// alone).
+/// What a gearbox of the catalogue leaves to estimates, by name (see `estimated_data`): "gearbox-efficiency" (a strain
+/// wave gear: `STRAIN_WAVE_EFFICIENCY`), "gearbox-ratings-kept" (the config has a rating `apply_gearbox` leaves as the
+/// old gearbox's, which still judges the new one: the input speed, radial force or the planet bearings' reference speed
+/// where the row prints none, the pulley bearing's rating always) and "gearbox-mass" (no mass printed; the search ranks
+/// by the motor's alone).
 pub fn estimated_gearbox_data(cfg: &Config, name: &str) -> Vec<&'static str> {
     let mut out = Vec::new();
     if let Some((g, _)) = mechanics::find_gearbox(name) {
         if printed_efficiency(&g.row).is_none() && strain_wave(&g.row) {
             out.push("gearbox-efficiency");
         }
-        // `apply_gearbox` sets these from the column named, where the row prints it; the last two from none.
+        // `apply_gearbox` sets these from the column named, where the row prints it; the last from none.
         let kept = [
             (Some("max_input_speed_rad_s"), "gearbox_max_input_speed_rpm"),
             (Some("rated_input_speed_rad_s"), "gearbox_rated_input_speed_rpm"),
             (Some("max_radial_force_n"), "shaft_max_radial_load_n"),
+            (Some("reference_output_speed_rad_s"), "gearbox_reference_speed_rpm"),
             (None, "pulley_bearing_load_rating_n"),
-            (None, "gearbox_reference_speed_rpm"),
         ];
         if kept.iter().any(|(column, rating)| {
             column.is_none_or(|c| number(&g.row, c).is_none()) && cfg.f64(&format!("ratings.{rating}")).is_ok()
@@ -1365,11 +1374,13 @@ pub fn estimated_gearbox_data(cfg: &Config, name: &str) -> Vec<&'static str> {
 /// Puts a gearbox of the catalogue into a config. The name is size, motor frame (for the gearboxes fitted through an
 /// adapter plate the clamping hub's bore in mm) and ratio, e.g. "NRK070-04-5" or "SP+100MF-19-20", with "-r" after it
 /// for the maker's reduced backlash ("SP100-05-20-r"). Sets ratio, efficiency, torsional stiffness, backlash and the
-/// gearbox's own inertia, and sets the torque, input speed and radial load ratings where the config has them (and a strain wave gear's rated torque and life). Where the row has them and the config
-/// the keys: the torque the efficiency holds at (the rated torque: makers give the efficiency at full load), the
-/// no-load running torque and its speed, and the stiffness curve (a strain wave gear's K1 to K3 with its knees T1 and
-/// T2 and its hysteresis; a gearbox without one is linear, both knees at its rated torque and K2 = K3 = its stiffness,
-/// as `docs/config-reference.md` says for a planetary gearbox).
+/// gearbox's own inertia, and sets the torque, input speed and radial load ratings where the config has them (and a
+/// strain wave gear's rated torque and life); the planet bearings' reference speed with the torque it is stated at
+/// where the row prints it. Where the row has them and the config the keys: the torque the efficiency holds at (the
+/// rated torque: makers give the efficiency at full load), the no-load running torque and its speed, and the stiffness
+/// curve (a strain wave gear's K1 to K3 with its knees T1 and T2 and its hysteresis; a gearbox without one is linear,
+/// both knees at its rated torque and K2 = K3 = its stiffness, as `docs/config-reference.md` says for a planetary
+/// gearbox).
 pub fn apply_gearbox(cfg: &mut Config, name: &str) -> Result<(), ConfigError> {
     let (gearbox, reduced) = mechanics::find_gearbox(name).ok_or_else(|| unknown("gearbox", name))?;
     // A peak the old gearbox's cap held may rise to the motor's own; one the config set lower stays its own.
@@ -1399,6 +1410,20 @@ pub fn apply_gearbox(cfg: &mut Config, name: &str) -> Result<(), ConfigError> {
     if let Some(inertia) = get("inertia_at_input_kgm2") {
         set(cfg, "gearbox.inertia_at_input_kgm2", inertia)?;
     }
+    // The planet bearings' n2B goes with the torque its sheet states it at (`analysis::gearbox_life_h`): a row that
+    // prints n2B brings both, its own rated torque; for one that does not, the config's pair stays, its torque made
+    // explicit before the rated torque is replaced, so that a gearbox by name never puts one sheet's n2B beside
+    // another's torque.
+    let (speed, stated) = ("ratings.gearbox_reference_speed_rpm", "ratings.gearbox_life_reference_torque_nm");
+    if let Some(n2b) = get("reference_output_speed_rad_s") {
+        set_or_add(cfg, speed, in_unit(n2b, 30.0 / PI))?;
+        set_or_add(cfg, stated, need("rated_output_torque_nm")?)?;
+    } else if cfg.get(speed).is_ok()
+        && cfg.get(stated).is_err()
+        && let Ok(rated) = cfg.f64("ratings.gearbox_rated_torque_nm")
+    {
+        set_or_add(cfg, stated, rated)?;
+    }
     for (rating, column) in
         [("gearbox_rated_torque_nm", "rated_output_torque_nm"), ("gearbox_max_torque_nm", "max_output_torque_nm")]
     {
@@ -1419,13 +1444,7 @@ pub fn apply_gearbox(cfg: &mut Config, name: &str) -> Result<(), ConfigError> {
     // whether or not the config had the key, so that a config without it (most shipped ones; a few rate their own) is
     // judged on the new gearbox's (`gearbox-thermal-speed`).
     if let Some(speed) = get("rated_input_speed_rad_s") {
-        let path = "ratings.gearbox_rated_input_speed_rpm";
-        let rpm = in_unit(speed, 30.0 / PI);
-        if cfg.get(path).is_ok() {
-            set(cfg, path, rpm)?;
-        } else {
-            cfg.set_text_within(&format!("{path} = {rpm:?}"), &cfg.clone(), &[path])?;
-        }
+        set_or_add(cfg, "ratings.gearbox_rated_input_speed_rpm", in_unit(speed, 30.0 / PI))?;
     }
     let rated = need("rated_output_torque_nm")?;
     set_if_present(cfg, "gearbox.efficiency_torque_nm", rated)?;
@@ -2066,6 +2085,15 @@ pub fn motor_config(cfg: &Config, id: &str) -> Result<Config, ConfigError> {
             out.set(&format!("{table}.{key}"), value.clone())
                 .map_err(|_| ConfigError::Invalid(format!("{table}.{id}.{key}")))?;
         }
+    }
+    // A motor's own n2B goes with the torque its own view rates, never the shared table's M2N for the life
+    // (`analysis::gearbox_life_h`): made explicit before a gearbox it names replaces that torque.
+    let own = |key: &str| cfg.get(&format!("ratings.{id}.{key}")).is_ok() && !id.is_empty();
+    if own("gearbox_reference_speed_rpm")
+        && !own("gearbox_life_reference_torque_nm")
+        && let Ok(rated) = out.f64("ratings.gearbox_rated_torque_nm")
+    {
+        set_or_add(&mut out, "ratings.gearbox_life_reference_torque_nm", rated)?;
     }
     if named {
         let parts = Parts::of(&out)?;

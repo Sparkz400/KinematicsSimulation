@@ -530,10 +530,6 @@ bearing_contamination_factor = 0.7
 # below 100 mm mean diameter C_u = C0 / 22 = 193 N, and the mean diameter (20 + 42) / 2 = 31 mm.
 pulley_bearing_fatigue_limit_n = 193.0
 pulley_bearing_mean_diameter_mm = 31.0
-# The output speed at which the planet bearings last 20000 h at the rated torque, for the gearbox life
-# 20000 h * (n2B / n2) * (M2N / M2eq)^(10/3). Not used: there is no gearbox and no gearbox_rated_torque_nm. The value is
-# the Siemens NRB060's with ratio 5 (Table 7-15 of the manual).
-gearbox_reference_speed_rpm = 175.0
 # The fatigue of the gearbox's gearing above its rated torque, by Palmgren and Miner's damage sum over the cycle's
 # output torque (Siemens' own method is in its gearbox manual, which is not in this repository), on a Woehler line
 # through Siemens' two figures: gearbox_max_torque_nm (M2max) for at most 30000 output revolutions (equipment manual
