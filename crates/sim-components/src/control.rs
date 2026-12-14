@@ -1834,6 +1834,11 @@ impl Controller {
         self.arrived(i, tick)
     }
 
+    /// Leaves the payload off and stops a gripper that is closing: a pick the machine refuses (`Sim::step`).
+    pub fn refuse_pick(&mut self) {
+        (self.payload_attached, self.gripping) = (false, None);
+    }
+
     /// Whether the gripper is closing or opening (effects.gripper_time).
     pub fn gripper_acting(&self) -> bool {
         self.gripping.is_some()

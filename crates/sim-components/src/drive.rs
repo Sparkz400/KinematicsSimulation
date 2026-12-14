@@ -1342,7 +1342,9 @@ pub struct Drive {
     pub overload_image: f64,
     pub overload_chip: f64,
     pub overloaded: bool,
-    /// With effects.iron_loss: the stator's iron loss over the last step, W, at the speed the step started with.
+    /// With effects.iron_loss: the stator's iron loss over the last step, W, at the speed the step started with. With
+    /// effects.motor_thermal_nodes 1 / (1 - s) of the one node's (`DriveParams::iron_loss_rated`): the heat that brings
+    /// the winding to the rated rise through the housing, not a second measure of the motor's losses.
     pub iron_loss: f64,
     /// With a back-EMF constant other than the torque constant (`DriveParams::ke`): the electrical power the winding takes
     /// beyond the copper loss, the winding's stored energy and the shaft power over the last step, (kE - kt) i w, W. It
@@ -3190,21 +3192,42 @@ pub(crate) mod tests {
     /// effects.iron_loss with effects.motor_thermal_nodes, integrated: the motor of the test above with s = 0.3. The iron
     /// heats the housing, which the winding sees through (1 - s) R: R_th (P_cu + 0.7 P_fe) = 100 K at the rated point
     /// with P_fe = 5.56 * (9 - 6.25) / 0.7 = 21.843 W (`DriveParams::from_config`), the housing at 0.7 of the rated
-    /// rise times (P_cu + P_fe) / P_cu(I_0) = 70 * (6.25 + 2.75 / 0.7) / 9 = 79.167 K.
+    /// rise times (P_cu + P_fe) / P_cu(I_0) = 70 * (6.25 + 2.75 / 0.7) / 9 = 79.167 K. The drive is read from a config
+    /// (every effect off but the three), so that the iron loss is the one `from_config` calibrates.
     #[test]
     fn two_thermal_nodes_with_the_iron_loss_settle_the_rated_point_at_the_rated_rise() {
-        let p = DriveParams {
-            resistance: 4.0,
-            rated_current: 2.5,
-            stall_current: 3.0,
-            iron_loss_rated: 4.0 * (1.0 + COPPER * 100.0) * (9.0 - 6.25) / 0.7,
-            heating: true,
-            current_cycle: 1e-3,
-            thermal_time_constant: 100.0,
-            thermal_nodes: Some(ThermalNodes { winding_share: 0.3, winding_time_constant: 6.0 }),
-            ..params()
-        };
-        assert!((p.iron_loss_rated - 21.842_857).abs() < 1e-5);
+        let mut text = String::from("format_version = 1\n[effects]\n");
+        for effect in [
+            "drive_delay",
+            "notch_filter",
+            "dc_link",
+            "sensor_noise",
+            "velocity_filter",
+            "torque_filter",
+            "back_emf",
+            "voltage_limit",
+            "velocity_feedforward",
+            "torque_feedforward",
+            "torque_limit",
+            "torque_saturation",
+            "encoder_resolution",
+            "motor_friction",
+        ] {
+            text += &format!("{effect} = false\n");
+        }
+        text += "winding_heating = true\niron_loss = true\nmotor_thermal_nodes = true\n\
+                 [drive]\nvelocity_kp_nm_s_rad = 0.08\nvelocity_tn_s = 0.01\nkv_1_s = 50.0\ncurrent_kp_v_a = 40.0\n\
+                 current_tn_s = 2.5e-3\ncurrent_delay_cycles = 0.0\nvelocity_delay_cycles = 0.0\n\
+                 velocity_filter_s = 1e-3\ntorque_filter_s = 1e-3\nrated_speed_rad_s = 314.0\n\
+                 no_load_speed_rad_s = 420.0\nbus_voltage_v = 600.0\nencoder_noise_counts = 0.0\ncurrent_noise_a = 0.0\n\
+                 noise_seed = 0.0\nencoder_counts_per_rev = 1048576.0\nrated_torque_nm = 1.0\npeak_torque_nm = 3.8\n\
+                 [motor]\ntorque_constant_nm_a = 0.45\ntorque_constant_at_max_current_nm_a = 0.45\nresistance_ohm = 4.0\n\
+                 inductance_h = 0.01\nstall_current_a = 3.0\nrated_current_a = 2.5\nmax_current_a = 9.5\n\
+                 rated_temperature_rise_k = 100.0\nthermal_time_constant_s = 100.0\nwinding_resistance_share = 0.3\n\
+                 winding_time_constant_s = 6.0\nstart_temperature_rise_k = 0.0\n";
+        let p = DriveParams::from_config(&Config::parse(&text).unwrap(), 1e-3, 1e-3).unwrap();
+        assert_eq!(p.thermal_nodes, Some(ThermalNodes { winding_share: 0.3, winding_time_constant: 6.0 }));
+        assert!((p.iron_loss_rated - 21.842_857).abs() < 1e-5, "{} W", p.iron_loss_rated);
         assert!((p.settled_rise(2.5, p.iron_loss_rated) - 100.0).abs() < 1e-9);
         let mut d = Drive::default();
         for _ in 0..3_000_000 {
