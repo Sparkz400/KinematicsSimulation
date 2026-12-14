@@ -2604,7 +2604,7 @@ Per motor:
 | `line-module-continuous` | Line module energy / cycle time: its mean power either way; only with `effects.regenerative_supply` | `ratings.line_module_rated_power_w` |
 | `line-module-peak` | Line module peak power either way; only with `effects.regenerative_supply` | `ratings.line_module_max_power_w` |
 | `pulley-bearing-life` | Rating life of the pulley shaft bearing, h. Passes at or **above** the limit | `ratings.required_life_h` |
-| `gearbox-life` | Life of the gearbox's planet bearings, h; needs `gearbox_rated_torque_nm` and `gearbox_reference_speed_rpm`. Passes at or **above** the limit | `ratings.required_life_h` |
+| `gearbox-life` | Life of the gearbox's planet bearings, h; needs `gearbox_reference_speed_rpm` and the torque it is stated at, `gearbox_life_reference_torque_nm` or else `gearbox_rated_torque_nm`. Passes at or **above** the limit | `ratings.required_life_h` |
 | `gearbox-gearing-life` | Life of the gearbox's gearing, h (see the lives above); no row where the cycle never exceeds M2N. Passes at or **above** the limit | `ratings.required_life_h` |
 | `motor-bearing-life` | Life of the motor's own bearings, h, where the pulley sits on the motor shaft. Passes at or **above** the limit | `ratings.required_life_h` |
 | `belt-tooth-load` | The belt's tooth load over its rating (see [analysis quantities](#analysis-quantities)) | 1 |

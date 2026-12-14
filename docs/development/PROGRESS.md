@@ -5518,8 +5518,10 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
   have n2B now (`reference_output_speed_rad_s`, Table 6-74, all 27): a gearbox by name sets n2B with its rated torque
   as the pair; a row without n2B keeps the config's pair, its torque made explicit before the rated torque is
   replaced. Naming SP100-05-20 or SP+100MF-19-20 on the D3 gives the config's life for the same load
-  (`a_named_gearbox_keeps_the_gearbox_life_of_the_pair_it_is_rated_with`; it was 2.65 times with the SP100). The H4
-  keeps 59 r/min with its NRB120's 260 N m, an estimate. T2B 347 N m holds for at most 1000 cycles an hour (WITTENSTEIN); the
+  (`a_named_gearbox_keeps_the_gearbox_life_of_the_pair_it_is_rated_with`; it was 2.65 times with the SP100; the
+  same test: NRK070 on the T-gantry keeps 805 r/min at 260 N m, and a gearbox named for the parallel SCARA's or the
+  D4's motor 4 alone keeps its 110 r/min at its own 18 N m, pinned in `catalog::motor_config`). `catalog_golden.txt`:
+  the 27 SP100 rows gain the pair. The H4 keeps 59 r/min with its NRB120's 260 N m, an estimate. T2B 347 N m holds for at most 1000 cycles an hour (WITTENSTEIN); the
   shock factor above that is not in `catalog/`, said in the configs (the D2 and D3 cycles run 3600 to 5000 an hour).
 - **Parallel SCARA's n1N** 3100 r/min added to the shared `[ratings]` (a motor's own `[ratings.<id>]` may only change
   a key the shared table has), tagged catalogue for the arms and estimate for the Z motor (no gearbox) and the tool's
@@ -5535,7 +5537,8 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
   the carriage (pinion, gear stage, flange) hangs `geometry.carriage_drop_m` = 60 mm under the rods' plate ends, the
   racks under the plate parts, the tool's bar and payload under it, and the rods of a pair are 60 mm apart
   (`forearm_spacing_m`, was 100 mm). Over ±180°, the plate radius's bounds and the working range the nearest are the
-  carriage and a rod's end, 28 mm (`the_carriage_hangs_under_the_rods_ends_which_the_tool_s_turn_moves_over_it`);
+  carriage and a rod's end, 28 mm (`the_carriage_hangs_under_the_rods_ends_which_the_tool_s_turn_moves_over_it`;
+  rods on one plate part are no longer joined, every pair not at a joint is checked);
   `verdicts delta-h4 --bands` self-collision −14.1 mm FAIL (bands −24.1 to −4.1) → 28.0 mm ok (28.0 to 28.1), every
   other row unchanged (settling 0.436 mm, 0.510 mm at `gearbox.backlash_rad` 4 arcmin). The masses stay at the tool's
   point (no tilt); the twist inertia with `effects.arm_tube_inertia` (off as shipped) takes the narrower pair.

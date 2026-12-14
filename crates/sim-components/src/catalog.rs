@@ -2051,6 +2051,15 @@ pub fn motor_config(cfg: &Config, id: &str) -> Result<Config, ConfigError> {
                 .map_err(|_| ConfigError::Invalid(format!("{table}.{id}.{key}")))?;
         }
     }
+    // A motor's own n2B goes with the torque its own view rates, never the shared table's M2N for the life
+    // (`analysis::gearbox_life_h`): made explicit before a gearbox it names replaces that torque.
+    let own = |key: &str| cfg.get(&format!("ratings.{id}.{key}")).is_ok() && !id.is_empty();
+    if own("gearbox_reference_speed_rpm")
+        && !own("gearbox_life_reference_torque_nm")
+        && let Ok(rated) = out.f64("ratings.gearbox_rated_torque_nm")
+    {
+        set_or_add(&mut out, "ratings.gearbox_life_reference_torque_nm", rated)?;
+    }
     if named {
         let parts = Parts::of(&out)?;
         if !parts.belt.is_empty() || !parts.axis.is_empty() {

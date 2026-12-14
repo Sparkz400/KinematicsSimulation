@@ -2462,17 +2462,12 @@ pub fn life_modification_factor(kappa: f64, load_ratio: f64) -> f64 {
 /// torque and the config has both ratings. Times the life factor a1 (`reliability_factor`): Siemens' figure is an L10
 /// too.
 pub fn gearbox_life_h(cfg: &Config, m: &MotorLoad) -> Option<f64> {
-    // A motor's own n2B (`[ratings.<id>]`, its own gearbox) goes with its own torques, never the shared table's M2N.
-    let own_speed = cfg.get(&format!("ratings.{}.gearbox_reference_speed_rpm", m.id)).is_ok();
-    let shared = cfg;
     let cfg = &own_config(cfg, m);
     let reference = cfg.f64("ratings.gearbox_reference_speed_rpm").ok()?;
-    let stated = if own_speed {
-        shared.f64(&format!("ratings.{}.gearbox_life_reference_torque_nm", m.id))
-    } else {
-        cfg.f64("ratings.gearbox_life_reference_torque_nm")
-    };
-    let rated = stated.or_else(|_| cfg.f64("ratings.gearbox_rated_torque_nm")).ok()?;
+    let rated = cfg
+        .f64("ratings.gearbox_life_reference_torque_nm")
+        .or_else(|_| cfg.f64("ratings.gearbox_rated_torque_nm"))
+        .ok()?;
     Some(
         reliability_factor(cfg)? * 20000.0 * reference / output_rpm(cfg, m)
             * (rated / m.gearbox_life_torque?).powf(10.0 / 3.0),
