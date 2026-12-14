@@ -16,7 +16,8 @@ Every value in a config can say where it comes from, in a comment right above it
 
 - `# [catalogue] …` read or derived from a maker's document;
 - `# [estimate] …` not published, our estimate (with a low and a high value in `[bounds]`);
-- `# [cad] <source>: m=…, COM=(…) m, I_com=[[…]] kg m2` computed from a CAD model by the tools below.
+- `# [cad] <source>: m=…, COM=(…) m, I_com=[[…]] kg m2` computed from a CAD model by the tools below;
+- `# [requirement] …` a choice and no datum, such as `ratings.required_life_h`: a verdict on it reads `fixed`.
 
 A tag marks the keys right below it, up to a blank line or the next comment, so a group of values shares one tag;
 a `[cad]` line, which the CAD tools write per key, marks only the key below it. A tag in a comment at the end of a

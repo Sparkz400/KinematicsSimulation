@@ -274,8 +274,8 @@ friction_stribeck_rad_s = 2.0
 # With effects.magnet_temperature [estimate]: NdFeB loses about 0.12 % of its remanence per kelvin.
 # [bounds] -0.0013 ... -0.0009
 magnet_temperature_coefficient_1_k = -0.0012
-# [catalogue] a motor named in [parts] brings its stall current (static torque over torque constant); here the rated
-# current where the motor is an estimate. With effects.iron_loss the copper loss at it brings the winding to its rated
+# [estimate] the rated current: a motor named in [parts] brings its catalogue stall current (static torque over
+# torque constant) in its place. With effects.iron_loss the copper loss at it brings the winding to its rated
 # rise, and the iron loss at the rated speed is the rest of that loss at the rated current; the S1 check ("motor-s1")
 # starts at kt times it.
 stall_current_a = 2.822
@@ -572,11 +572,12 @@ shaft_max_radial_load_n = 3800.0
 # life estimate L10 = (C / P)^3 * 50 km.
 guide_max_load_n = 2000.0
 guide_dynamic_load_rating_n = 5000.0
-# The life the parts are to last, against which the lives below are judged: 20000 h, the life Siemens rates its
-# planetary gearboxes' planet bearings for.
+# [requirement] The life the parts are to last, against which the lives below are judged: 20000 h, the life Siemens
+# rates its planetary gearboxes' planet bearings for.
 required_life_h = 20000.0
-# Reliability of the two bearing lives (pulley shaft, gearbox planets), %: the life factor a1 of ISO 281 turns their
-# L10, which 90 % of bearings reach, into the life this share reaches (0.64 at 95 %, 0.25 at 99 %). 90 to 99.95.
+# [requirement] Reliability of the two bearing lives (pulley shaft, gearbox planets), %: the life factor a1 of ISO
+# 281 turns their L10, which 90 % of bearings reach, into the life this share reaches (0.64 at 95 %, 0.25 at 99 %).
+# 90 to 99.95.
 bearing_reliability_percent = 90.0
 # Dynamic load rating C of the bearing that takes the belt's pull on a pulley shaft (here the gearbox output),
 # for its rating life (C / P)^3 * 10^6 / (60 n) h. [catalogue] The output bearing of the NRB120 above, whose 1500 N of

@@ -2847,7 +2847,8 @@ fn fmu(args: &Args) -> Result<(), Failure> {
 
 /// `report <machine> --out FILE`: the sizing report a customer signs (`sim_components::report`): the machine, plots of
 /// the cycle, every verdict with value, limit and margin, where each input comes from, and a sign-off block. PDF for a
-/// file ending in .pdf, HTML otherwise; `--bands` adds the error bands. The result goes to the error stream.
+/// file ending in .pdf, HTML otherwise; `--bands` adds the error bands. The result goes to the error stream: every check
+/// passes, some fail (exit code 1), or none fails and some were not judged (exit code 0; the report lists them).
 fn report(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let path = args.option("--out").ok_or(Failure("cli-error-missing-value", "--out".into()))?;
     let ((entry, named), (_, cfg)) = (named_config(args)?, machine_and_config(args)?);
@@ -2862,7 +2863,15 @@ fn report(args: &Args, tr: &Translations) -> Result<(), Failure> {
         report.html(args.option("--lang").unwrap_or("en")).into_bytes()
     };
     write_file(path, &bytes)?;
-    eprintln!("{}", tr.tr_arg(if judged(report.passed) == "ok" { "cli-report-pass" } else { "cli-report-fail" }, path));
+    let said = match (judged(report.passed), report.not_judged) {
+        ("ok", 0) => tr.tr_arg("cli-report-pass", path),
+        ("ok", n) => tr.tr_arg(
+            "cli-report-not-judged",
+            &format!("{}: {path}", tr.tr_arg("verdicts-count-not-judged", &n.to_string())),
+        ),
+        _ => tr.tr_arg("cli-report-fail", path),
+    };
+    eprintln!("{said}");
     Ok(())
 }
 

@@ -34,6 +34,7 @@ cli-optimise-runs = Simulierte Zyklen: Suche + Fehlerbänder { $arg }
 cli-optimise-runs-worst = Simulierte Zyklen: Suche + ungünstigste Ecken { $arg }
 cli-report-pass = Bericht geschrieben, alle Prüfungen bestanden: { $arg }
 cli-report-fail = Bericht geschrieben, Prüfungen nicht bestanden: { $arg }
+cli-report-not-judged = Bericht geschrieben, keine Prüfung durchgefallen, { $arg }
 cli-planned-clearance = Geplante Bahn: kleinster Abstand zu den Hindernissen { $arg } mm
 cli-planned-contact = Geplante Bahn: erste Berührung eines Hindernisses in der Lage { $arg }
 cli-planned-own = Geplante Bahn: kleinster Abstand zwischen den eigenen Teilen der Maschine (Abstand, die beiden Teile, Lage) { $arg }

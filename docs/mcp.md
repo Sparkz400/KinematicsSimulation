@@ -77,7 +77,7 @@ environment) and no `args` does the same.
 | `get_config` | Values by dotted path, every value under a prefix (`motor.`), or the whole config as TOML |
 | `set_config_values` | Values by dotted path, all or nothing; a misspelt key is refused with the keys it may have meant |
 | `config_diff` | What differs from the machine's default, or from another session |
-| `check_sizing` | Pass or fail per check and motor: value, limit, `margin_share` (share of the limit left, negative where exceeded) and a one-line meaning, the `unit`, the limit's `source` (catalogue, estimate, placeholder, not-stated, ...) and `note`; tightest first. `not_judged` lists the checks asked for but not judged, with why; `on_estimates` the checks whose limit is an estimate or a placeholder. `bands=true` adds the range with each estimate alone at its bounds and `worst_ok` |
+| `check_sizing` | Pass or fail per check and motor: value, limit, `margin_share` (share of the limit left, negative where exceeded) and a one-line meaning, the `unit`, the limit's `source` (catalogue, estimate, placeholder, not-stated, ...) and `note`; tightest first. `not_judged` lists the checks asked for but not judged, with why; `on_estimates` the checks whose limit is an estimate, a placeholder or not stated. `passed` is true only where no check failed, none was left unjudged and, with `bands=true`, none failed in its worst case (until 14 December 2026 it ignored the last two). `bands=true` adds the range with each estimate alone at its bounds and `worst_ok` |
 | `analyze_cycle` | Per motor peak and RMS torque, peak speed, utilisation of the torque-speed curve, thermal utilisation, winding rise, RMS current, energy in and regenerated; more columns on request |
 | `run_path` | A path given inline (lines, arcs, splines; the format of a [path file](user-guide.md#run-a-path-and-read-path-error)): duration, path error, tracking error, load per motor |
 | `find_motor` | The catalogue search: the top N motors with drive and gearbox, passing and cheapest first, with what each fails and which of its values are estimates |
@@ -89,7 +89,7 @@ environment) and no `args` does the same.
 | `inject_fault` | Adds a fault (part, kind, severity, start, ramp) to the session's config list, as `--fault`: faults there layer, so the same fault again compounds and severity 0 does not clear one (`clear_faults` does), unlike Python's `Sim.inject_fault`, which replaces; refused in words, with nothing changed, where the machine cannot take it |
 | `clear_faults` | Takes every fault out of a session |
 | `run_with_faults` | Runs the cycle (or a path) and says what each fault did: its severity now, whether the run reached its start, and whether a drive's monitoring tripped after it (which monitor, which motor, how long after) |
-| `write_report` | The sizing report as HTML or PDF, into the output folder under a file name ending in `.html` or `.pdf` |
+| `write_report` | The sizing report as HTML or PDF, into the output folder under a file name ending in `.html` or `.pdf`; `no_check_failed` (until 14 December 2026 `every_check_passed`, which it never said: a check not judged is no failure) |
 | `export_fmu` | An FMI 2.0 or 3.0 FMU, into the output folder under a file name ending in `.fmu`, carrying the sim-fmi library the operator set up |
 
 `session` takes a session's name or a machine id (its default config, not stored).
@@ -155,7 +155,7 @@ It retries with `mass.payload_kg`, then calls `analyze_cycle {"session": "heavie
 and `check_sizing {"session": "heavier", "bands": true, "top": 3}`:
 
 ```json
-{"passed": true, "failed": [], "worst_case_failed": [], "not_judged": [{"check": "self-collision", "motor": "", "reason": "..."}],
+{"passed": false, "failed": [], "worst_case_failed": [], "not_judged": [{"check": "self-collision", "motor": "", "reason": "..."}],
  "on_estimates": ["belt-tension", "belt-tooth-load", "...", "dc-link-energy", "..."],
  "rows": [{"check": "dc-link-energy", "motor": "a", "meaning": "Largest braking into the DC link [J]",
            "value": 6.205, "limit": 6.205, "ok": true, "low": 6.205, "high": 6.205, "worst_ok": true,
@@ -167,9 +167,10 @@ and `check_sizing {"session": "heavier", "bands": true, "top": 3}`:
  "notes": "margin_share: share of the limit left (negative: exceeded by). ... worst_ok judges each estimate alone at its bounds, one at a time (not the worst corner of all at once). ..."}
 ```
 
-> **Model:** Yes. With 3.5 kg every one of the 40 checks passes, also with each estimated value alone at its bounds
-> (one at a time, not the worst corner of all of them at once; `sim-cli verdicts --bands --worst` searches that).
-> One check, `self-collision`, was not judged, and the braking energy's limit is a placeholder. The motors are
+> **Model:** No check fails: with 3.5 kg each of the 40 checks judged passes, also with each estimated value alone at
+> its bounds (one at a time, not the worst corner of all of them at once; `sim-cli verdicts --bands --worst` searches
+> that). `passed` is false because one check, `self-collision`, was not judged; and the braking energy's limit is a
+> placeholder. The motors are
 > lightly loaded (motor A at 17 % of its torque-speed curve and 15 % thermally); the rows closest to their limits are
 > the DC link's (the braking fills the link and the resistor takes the rest; voltage 13 % below its limit), not the
 > motors.

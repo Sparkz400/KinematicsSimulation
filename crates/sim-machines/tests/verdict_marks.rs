@@ -96,3 +96,86 @@ fn a_check_on_values_no_tag_names_is_among_those_the_bands_would_test() {
     assert_eq!(origins.verdict(&peak, &ids), Source::NotStated);
     assert_eq!(sim_components::marks::on_estimates(&origins, &ids, [&peak]), ["motor-peak"]);
 }
+
+/// The rotary table's gear is a strain wave gear, whose life "strain-wave-life" judges; the error stream also said
+/// "gearbox-life: not judged: needs ratings.gearbox_reference_speed_rpm", the planetary's check it has no use for.
+#[test]
+fn a_strain_wave_gears_life_is_not_listed_as_a_gearbox_life_not_judged() {
+    let entry = entry("rotary-table");
+    let (_, resolved) = origins(entry);
+    let machine = (entry.build)(&resolved).unwrap();
+    let motors: Vec<Option<usize>> =
+        machine.rating_checks().iter().filter(|c| c.check == "strain-wave-life").map(|c| c.motor).collect();
+    assert!(!motors.is_empty());
+    let unjudged = sim_components::marks::not_judged(entry, &resolved, []).unwrap();
+    assert!(!unjudged.iter().any(|n| n.check == "gearbox-life" && motors.contains(&n.motor)), "{unjudged:?}");
+}
+
+/// `not_judged` lists a check only where the config has a value of its limit ("a check none of whose ratings the config
+/// has is not listed"); it listed "self-collision" whatever the config. A config without `profile.min_clearance_m` (one
+/// `not_judged` is given without being run, as from Python) does not ask for it.
+#[test]
+fn self_collision_is_not_listed_where_the_config_has_no_clearance() {
+    let entry = entry("screw-axis");
+    let (_, resolved) = origins(entry);
+    let listed = |cfg: &Config| {
+        sim_components::marks::not_judged(entry, cfg, []).unwrap().iter().any(|n| n.check == "self-collision")
+    };
+    assert!(listed(&resolved), "the screw axis has no two parts to compare");
+    let text: String =
+        entry.default_config.lines().filter(|l| !l.starts_with("min_clearance_m")).collect::<Vec<_>>().join("\n");
+    let without = sim_components::catalog::resolve(entry, &Config::parse(&text).unwrap()).unwrap();
+    assert!(without.get("profile.min_clearance_m").is_err());
+    assert!(!listed(&without));
+}
+
+/// A comment's tag carries over to the keys below it, up to a blank line or the next comment: the required life read
+/// "estimate" under the line module's "[catalogue] ...; its efficiency [estimate]", or "not stated" (the single axis),
+/// the 820 V trip level the braking resistor's "[estimate]", and the stall current, the rated current where the motor is
+/// an estimate, "[catalogue]". In every shipped config the required life is now marked a requirement, the trip level
+/// catalogue, and a stall current that is the rated current in place of a named motor's an estimate.
+#[test]
+fn every_shipped_config_gives_its_requirement_trip_level_and_stall_current_their_own_tag() {
+    fn tomls(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap().map(Result::unwrap) {
+            let path = e.path();
+            let name = e.file_name().to_string_lossy().to_string();
+            if path.is_dir() && !["target", "tests", "src", "reference", "urdf"].contains(&name.as_str()) {
+                tomls(&path, out);
+            } else if name.ends_with(".toml") && !["Cargo.toml", "dataset.toml", "map.toml"].contains(&name.as_str()) {
+                out.push(path);
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = Vec::new();
+    for dir in ["crates", "machines", "datasets"] {
+        tomls(&root.join(dir), &mut files);
+    }
+    let mut seen = 0;
+    for file in files {
+        let text = std::fs::read_to_string(&file).unwrap();
+        let has = |line: &str| text.lines().any(|l| l.starts_with(line));
+        let tags = sim_components::report::sources(&text);
+        let source = |key: &str| tags.get(key).map_or(Source::NotStated, |t| Source::of_tag(t));
+        if has("required_life_h") {
+            seen += 1;
+            assert_eq!(source("ratings.required_life_h"), Source::Fixed, "{}", file.display());
+            assert_eq!(source("ratings.bearing_reliability_percent"), Source::Fixed, "{}", file.display());
+        }
+        // The S210's and S120's trip level; the induction lift's drive is a placeholder, which takes it over.
+        if has("dc_link_overvoltage_v = 820.0") {
+            let taken = text.contains("Placeholders for a drive of this size");
+            let expected = if taken { Source::Placeholder } else { Source::Catalogue };
+            assert_eq!(source("ratings.dc_link_overvoltage_v"), expected, "{}", file.display());
+        }
+        // The rated current standing in for the stall current of a motor named in [parts] (the hexapod's own motor
+        // states its stall current from the catalogue, which equals its rated current).
+        if text.contains("a motor named in [parts] brings its") {
+            let value = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)).map(str::trim);
+            assert_eq!(value("stall_current_a ="), value("rated_current_a ="), "{}", file.display());
+            assert_eq!(source("motor.stall_current_a"), Source::Estimate, "{}", file.display());
+        }
+    }
+    assert_eq!(seen, 69, "configs with a required life");
+}
