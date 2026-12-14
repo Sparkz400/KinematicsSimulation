@@ -718,3 +718,4 @@ ui-view-ortho-hint = Draws the view without perspective: parallel edges stay par
 ui-view-axis-x = X
 ui-view-axis-y = Y
 ui-view-axis-z = Z
+ui-motor-named = Motor { $arg }

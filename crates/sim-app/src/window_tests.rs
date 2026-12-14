@@ -1252,6 +1252,37 @@ fn a_value_at_rest_beside_a_part_reads_without_a_minus() {
     assert_eq!(text(1234.5678, 1), "1234.6");
 }
 
+/// Four motors on a plate seen nearly edge-on, as a four-arm delta shows them at 1600 x 900: their points in one row,
+/// the view's controls over the left one. Placed one above another only, the last found no room and its dot sat inside
+/// the first one's label; beside their points all four fit, none over another or over the controls.
+#[test]
+fn labels_whose_points_lie_in_a_row_all_find_room() {
+    let room = egui::Rect::from_min_max(egui::pos2(276.0, 58.0), egui::pos2(1164.0, 644.0)).shrink(4.0);
+    let mut taken = vec![egui::Rect::from_min_max(egui::pos2(276.0, 58.0), egui::pos2(675.6, 238.0)).expand(4.0)];
+    for (x, y, width) in [(737.3, 209.4, 136.7), (671.0, 209.6, 133.8), (771.8, 209.8, 131.4), (700.4, 210.1, 138.0)] {
+        let size = egui::vec2(width + 10.0, 24.0);
+        let frame = label_place(egui::pos2(x, y), size, room, &taken);
+        let frame = frame.unwrap_or_else(|| panic!("no room for the label at {x}, {y} beside {taken:?}"));
+        assert!(room.contains_rect(frame) && !taken.iter().any(|t| t.intersects(frame)));
+        taken.push(frame);
+    }
+}
+
+/// The camera frames the tool's whole travel, not only the parts where the machine starts: the shipped lift starts at
+/// its lowest, 0.6 m, and rises to 1.4 m, which was cut off at the top of the view.
+#[test]
+fn the_first_framing_holds_the_tools_whole_travel() {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../machines/scissor-lift.toml");
+    let mut d = Driver::of(sim_machines::load_file(std::path::Path::new(file)).unwrap(), "en");
+    let (low, high) = d.state().bounds.unwrap();
+    let travel = &d.state().model.session.travel;
+    let points: Vec<Vec3> = travel.iter().flat_map(|(_, line)| line.iter().map(|p| to_bevy(*p))).collect();
+    assert!(points.iter().any(|p| p.y > 1.39), "the travel reaches 1.4 m: {points:?}");
+    let outside: Vec<_> = points.iter().filter(|p| p.cmplt(low - 1e-4).any() || p.cmpgt(high + 1e-4).any()).collect();
+    assert!(outside.is_empty(), "beyond the framed box {low} to {high}: {outside:?}");
+    assert_eq!(corners_out_of_sight(&mut d), Vec::<Vec3>::new());
+}
+
 #[test]
 fn the_bottom_panel_keeps_its_height_with_the_kept_runs() {
     let mut d = Driver::new();
