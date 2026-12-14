@@ -114,31 +114,31 @@ b,6.080000,0.464400,0.156663,200.4648,0.1223,0.1234,...
 ```text
 $ cargo run -q --release -p sim-cli -- verdicts t-gantry
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
-check,motor,value,limit,result
-motor-peak,a,0.1469,1.000,ok
-motor-thermal,a,1.272,100.0,ok
-motor-s1,a,0.1684,1.270,ok
+check,motor,value,limit,result,unit,source,note
+motor-peak,a,0.1469,1.000,ok,1,not-stated,
+motor-thermal,a,1.272,100.0,ok,K,not-stated,
+motor-s1,a,0.1684,1.270,ok,N m,estimate,
 ...
-gearbox-peak,a,2.193,312.0,ok
-pulley-bearing-life,a,472048,20000,ok
-gearbox-life,a,5596596881544,20000,ok
-belt-tooth-load,a,0.1925,1.000,ok
-dc-link-energy,a,6.205,6.205,ok
-braking-resistor-continuous,a,0.001240,20.00,ok
-braking-resistor-peak,a,1.209,500.0,ok
-dc-link-overvoltage,a,224.7,257.6,ok
-motor-peak,b,0.1223,1.000,ok
+gearbox-peak,a,2.193,312.0,ok,N m,catalogue,
+pulley-bearing-life,a,472048,20000,ok,h,catalogue,
+gearbox-life,a,5596596881544,20000,ok,h,catalogue,life-above-1e6-h
+belt-tooth-load,a,0.1925,1.000,ok,1,placeholder,
+dc-link-energy,a,6.205,6.205,ok,J,placeholder,link-full
+braking-resistor-continuous,a,0.001240,20.00,ok,W,placeholder,
+braking-resistor-peak,a,1.209,500.0,ok,W,placeholder,
+dc-link-overvoltage,a,224.7,257.6,ok,V,not-stated,
+motor-peak,b,0.1223,1.000,ok,1,not-stated,
 ...
-dc-link-energy,b,6.205,6.205,ok
-braking-resistor-continuous,b,1.053,20.00,ok
-braking-resistor-peak,b,35.67,500.0,ok
-dc-link-overvoltage,b,224.7,257.6,ok
-settling,,0.00004298,0.0001000,ok
-belt-tension,,333.9,1500,ok
-belt-least-tension,,204.6,0,ok
-guide-load,,176.8,2000,ok
-guide-life,,3824094,20000,ok
-thermal-warm-start,,0.00002194,0.1000,ok
+dc-link-energy,b,6.205,6.205,ok,J,placeholder,link-full
+braking-resistor-continuous,b,1.053,20.00,ok,W,placeholder,
+braking-resistor-peak,b,35.67,500.0,ok,W,placeholder,
+dc-link-overvoltage,b,224.7,257.6,ok,V,not-stated,
+settling,,0.00004298,0.0001000,ok,m,not-stated,
+belt-tension,,333.9,1500,ok,N,placeholder,
+belt-least-tension,,204.6,0,ok,N,not-stated,
+guide-load,,176.8,2000,ok,N,placeholder,
+guide-life,,3824094,20000,ok,h,placeholder,life-above-1e6-h
+thermal-warm-start,,0.00002194,0.1000,ok,K,fixed,
 ```
 
 The three lives are in hours: the bearing that takes the belt's pull on each pulley shaft (ISO 281, with its a_ISO for lubrication and contamination), the gearbox's planet bearings (Siemens' formula) and the guide, each against the 20000 h of `ratings.required_life_h`. The cycle is judged warm: with the windings at the temperature rises they settle at when it repeats for long (the first line, on the error stream, and the row `thermal-warm-start`). `motor-s1` is the RMS torque at the mean speed against the motor's S1 curve. `belt-tooth-load` is the belt's tooth load over what its teeth allow at the pulley's speed (Megadyne's method): no belt maker publishes a life in hours.
@@ -150,25 +150,25 @@ The DC link is simulated (`effects.dc_link`). Motor B's braking fills the capaci
 ```text
 $ cargo run -q --release -p sim-cli -- verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
-check,motor,value,limit,result
-motor-peak,a,0.2976,1.000,ok
-motor-thermal,a,9.042,100.0,ok
+check,motor,value,limit,result,unit,source,note
+motor-peak,a,0.2976,1.000,ok,1,catalogue,
+motor-thermal,a,9.042,100.0,ok,K,catalogue,
 ...
-pulley-torque,a,3.151,12.50,ok
-gearbox-radial-load,a,983.8,2000,ok
-pulley-bearing-life,a,325714,20000,ok
-belt-tooth-load,a,0.3560,1.000,ok
-dc-link-energy,a,9.943,9.943,ok
-braking-resistor-continuous,a,8.264,100.0,ok
-braking-resistor-peak,a,204.5,5700,ok
-dc-link-overvoltage,a,770.0,820.0,ok
+pulley-torque,a,3.151,12.50,ok,N m,catalogue,
+gearbox-radial-load,a,983.8,2000,ok,N,estimate,
+pulley-bearing-life,a,325714,20000,ok,h,estimate,
+belt-tooth-load,a,0.3560,1.000,ok,1,catalogue,
+dc-link-energy,a,9.943,9.943,ok,J,estimate,link-full
+braking-resistor-continuous,a,8.264,100.0,ok,W,catalogue,
+braking-resistor-peak,a,204.5,5700,ok,W,catalogue,
+dc-link-overvoltage,a,770.0,820.0,ok,V,catalogue,
 ...
-settling,,0.00003532,0.0001000,ok
-belt-tension,,555.9,2140,ok
-belt-least-tension,,255.7,0,ok
-guide-load,,184.7,2000,ok
-guide-life,,3767778,20000,ok
-thermal-warm-start,,0.00003900,0.1000,ok
+settling,,0.00003532,0.0001000,ok,m,not-stated,
+belt-tension,,555.9,2140,ok,N,estimate,
+belt-least-tension,,255.7,0,ok,N,not-stated,
+guide-load,,184.7,2000,ok,N,estimate,
+guide-life,,3767778,20000,ok,h,estimate,life-above-1e6-h
+thermal-warm-start,,0.00003900,0.1000,ok,K,fixed,
 ```
 
 The lowest belt tension in the cycle is 256 N. With `--bands` the same command runs the cycle with each bounded value at its low and at its high bound, one at a time: the slackest section keeps 156 N and the tool is at most 0.040 mm off in the dwell. With `--bands --samples 200` all bounded values lie between their bounds at once in 200 runs: 139 N and 0.043 mm at worst. With `--bands --worst` (a search for the worst corner of the bounds) it is 88 N and 0.087 mm against 0.1 mm. Every check passes in all three, but one: the pulley shaft bearings last 324100 h as written and pass in both band modes (at least 72800 h one at a time, 55400 h in the samples), but fail 20000 h at the worst corner (9950 h, every bounded value against them at once); Festo publishes no data on them, and their load rating and lubrication values are estimates. An earlier state of this config failed `belt-least-tension` and `settling` in the worst case. For that the belt pretension was raised from 300 N to 450 N, the X jerk limit lowered from 500 to 150 m/s³, input shaping and corner blending switched on, and a second input shaper at 17.5 Hz added; the comments in the file give the reasons.
@@ -178,12 +178,12 @@ The lowest belt tension in the cycle is 256 N. With `--bands` the same command r
 ```text
 $ cargo run -q --release -p sim-cli -- verdicts t-gantry --motor 1FK2104-5AK
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
-check,motor,value,limit,result
-motor-peak,a,0.1093,1.000,ok
-motor-thermal,a,4.540,100.0,ok
+check,motor,value,limit,result,unit,source,note
+motor-peak,a,0.1091,1.000,ok,1,catalogue,
+motor-thermal,a,4.539,100.0,ok,K,not-stated,
 ...
-dc-link-energy,a,6.610,75.18,ok
-dc-link-overvoltage,a,565.4,896.7,ok
+dc-link-energy,a,6.580,75.18,ok,J,placeholder,
+dc-link-overvoltage,a,565.3,896.7,ok,V,catalogue,
 ...
 ```
 

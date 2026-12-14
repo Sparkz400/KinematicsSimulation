@@ -40,10 +40,12 @@ fn sizing_matches_the_command_line_verdicts() {
 fn a_config_from_the_page_is_checked_and_used() {
     let entry = sim_machines::MACHINES[0];
     let base = handle(2, &format!("{}\nen\n", entry.id)).unwrap();
+    // The config's own text, its tags with it: the same check, every limit's source as the shipped config gives it.
+    assert_eq!(handle(2, &format!("{}\nen\n{}", entry.id, entry.default_config)).unwrap(), base);
+    // A changed value counts.
     let mut cfg = entry.config();
-    let scale = cfg.f64("sim.dt_s").unwrap();
-    cfg.set_text(&format!("sim.dt_s = {scale:?}")).unwrap();
-    assert_eq!(handle(2, &format!("{}\nen\n{}", entry.id, cfg.to_text().unwrap())).unwrap(), base);
+    cfg.set_text(&format!("mass.payload_kg = {:?}", 2.0 * cfg.f64("mass.payload_kg").unwrap())).unwrap();
+    assert_ne!(handle(2, &format!("{}\nen\n{}", entry.id, cfg.to_text().unwrap())).unwrap(), base);
     let error = handle(2, &format!("{}\nen\n{}\n[no_such_table]\nno_such_key = 1\n", entry.id, entry.default_config))
         .unwrap_err();
     assert!(error.contains("no_such"), "{error}");
@@ -245,7 +247,25 @@ fn a_json_machine_file_is_the_same_machine() {
     let as_json = serde_json::to_string(&value).unwrap();
     let loaded = handle(4, &format!("mine.json\nen\n{as_json}")).unwrap();
     assert!(loaded.starts_with("{\"id\":\"upload:mine.json\""), "{loaded}");
-    assert_eq!(handle(2, "upload:mine.json\nen\n").unwrap(), handle(2, "file:single-axis.toml\nen\n").unwrap());
+    // The same check; a JSON file carries no comments, so its limits' sources are "not stated" but those a named part
+    // brings.
+    let untagged = |answer: String| {
+        let mut json: serde_json::Value = serde_json::from_str(&answer).unwrap();
+        let mut sources = Vec::new();
+        for row in json["verdicts"].as_array_mut().unwrap() {
+            let row = row.as_object_mut().unwrap();
+            sources.push(row.remove("source").unwrap());
+            row.remove("source_label");
+        }
+        (json, sources)
+    };
+    let (json, file) = (
+        untagged(handle(2, "upload:mine.json\nen\n").unwrap()),
+        untagged(handle(2, "file:single-axis.toml\nen\n").unwrap()),
+    );
+    assert_eq!(json.0, file.0);
+    let unstated = |sources: &[serde_json::Value]| sources.iter().filter(|s| *s == "not-stated").count();
+    assert!(unstated(&json.1) > unstated(&file.1), "{:?} against {:?}", json.1, file.1);
     assert!(handle(4, "broken.json\nen\n{\"machine\": ").unwrap_err().contains("line"));
 }
 

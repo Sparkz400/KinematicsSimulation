@@ -194,43 +194,43 @@ sim-cli verdicts --machine-file machines/h-bot.toml
 ```
 
 ```
-check,motor,value,limit,result
-motor-peak,a,0.09854,1.000,ok
-motor-thermal,a,0.4402,100.0,ok
-motor-s1,a,0.09923,1.270,ok
-motor-speed,a,200.4,420.0,ok
-drive-current,a,0.2206,3.000,ok
-drive-peak-current,a,0.8329,10.90,ok
-gearbox-radial-load,a,632.2,3800,ok
-gearbox-continuous,a,0.3775,195.0,ok
-gearbox-input-speed,a,1914,6500,ok
-gearbox-peak,a,1.323,312.0,ok
-pulley-bearing-life,a,476230,20000,ok
-gearbox-life,a,66496983836226,20000,ok
-belt-tooth-load,a,0.1161,1.000,ok
-dc-link-energy,a,1.154,6.205,ok
-dc-link-overvoltage,a,170.2,257.6,ok
-motor-peak,b,0.09335,1.000,ok
-motor-thermal,b,0.4622,100.0,ok
-motor-s1,b,0.1017,1.270,ok
-motor-speed,b,200.5,420.0,ok
-drive-current,b,0.2260,3.000,ok
-drive-peak-current,b,0.7889,10.90,ok
-gearbox-radial-load,b,637.5,3800,ok
-gearbox-continuous,b,0.3902,195.0,ok
-gearbox-input-speed,b,1914,6500,ok
-gearbox-peak,b,1.224,312.0,ok
-pulley-bearing-life,b,474956,20000,ok
-gearbox-life,b,60798241145371,20000,ok
-belt-tooth-load,b,0.1074,1.000,ok
-dc-link-energy,b,1.139,6.205,ok
-dc-link-overvoltage,b,170.0,257.6,ok
-settling,,0.00001352,0.0001000,ok
-belt-tension,,347.0,1500,ok
-belt-least-tension,,228.6,0,ok
-guide-load,,107.9,2000,ok
-guide-life,,6789221,20000,ok
-thermal-warm-start,,0.000006330,0.1000,ok
+check,motor,value,limit,result,unit,source,note
+motor-peak,a,0.09854,1.000,ok,1,not-stated,
+motor-thermal,a,0.4402,100.0,ok,K,not-stated,
+motor-s1,a,0.09923,1.270,ok,N m,estimate,
+motor-speed,a,200.4,420.0,ok,rad/s,estimate,
+drive-current,a,0.2206,3.000,ok,A,placeholder,
+drive-peak-current,a,0.8329,10.90,ok,A,placeholder,
+gearbox-radial-load,a,632.2,3800,ok,N,catalogue,
+gearbox-continuous,a,0.3775,195.0,ok,N m,catalogue,
+gearbox-input-speed,a,1914,6500,ok,rpm,catalogue,
+gearbox-peak,a,1.323,312.0,ok,N m,catalogue,
+pulley-bearing-life,a,476230,20000,ok,h,catalogue,
+gearbox-life,a,66496983836226,20000,ok,h,catalogue,life-above-1e6-h
+belt-tooth-load,a,0.1161,1.000,ok,1,placeholder,
+dc-link-energy,a,1.154,6.205,ok,J,placeholder,
+dc-link-overvoltage,a,170.2,257.6,ok,V,not-stated,
+motor-peak,b,0.09335,1.000,ok,1,not-stated,
+motor-thermal,b,0.4622,100.0,ok,K,not-stated,
+motor-s1,b,0.1017,1.270,ok,N m,estimate,
+motor-speed,b,200.5,420.0,ok,rad/s,estimate,
+drive-current,b,0.2260,3.000,ok,A,placeholder,
+drive-peak-current,b,0.7889,10.90,ok,A,placeholder,
+gearbox-radial-load,b,637.5,3800,ok,N,catalogue,
+gearbox-continuous,b,0.3902,195.0,ok,N m,catalogue,
+gearbox-input-speed,b,1914,6500,ok,rpm,catalogue,
+gearbox-peak,b,1.224,312.0,ok,N m,catalogue,
+pulley-bearing-life,b,474956,20000,ok,h,catalogue,
+gearbox-life,b,60798241145371,20000,ok,h,catalogue,life-above-1e6-h
+belt-tooth-load,b,0.1074,1.000,ok,1,placeholder,
+dc-link-energy,b,1.139,6.205,ok,J,placeholder,
+dc-link-overvoltage,b,170.0,257.6,ok,V,not-stated,
+settling,,0.00001352,0.0001000,ok,m,not-stated,
+belt-tension,,347.0,1500,ok,N,placeholder,
+belt-least-tension,,228.6,0,ok,N,not-stated,
+guide-load,,107.9,2000,ok,N,placeholder,
+guide-life,,6789221,20000,ok,h,placeholder,life-above-1e6-h
+thermal-warm-start,,0.000006330,0.1000,ok,K,fixed,
 ```
 
 Jede Prüfung besteht. Die Motoren bleiben kühler als beim T-Portal (`motor-thermal` 0,45 gegen dessen 1,28): nichts muss

@@ -45,11 +45,11 @@ etwa 12 s. Auf der Kommandozeile:
 
 ```text
 > sim-cli verdicts single-axis --set mass.payload_kg=3 --set axis.x.max_velocity_m_s=1.5
-check,motor,value,limit,result
-motor-peak,m,0.1587,1.000,ok
-motor-thermal,m,3.060,100.0,ok
-motor-s1,m,0.2601,1.270,ok
-motor-speed,m,375.3,420.0,ok
+check,motor,value,limit,result,unit,source,note
+motor-peak,m,0.1588,1.000,ok,1,not-stated,
+motor-thermal,m,3.055,100.0,ok,K,not-stated,
+motor-s1,m,0.2599,1.270,ok,N m,estimate,
+motor-speed,m,375.3,420.0,ok,rad/s,estimate,
 ...
 ```
 
@@ -58,7 +58,7 @@ Jetzt 2 m/s:
 ```text
 > sim-cli verdicts single-axis --set mass.payload_kg=3 --set axis.x.max_velocity_m_s=2
 ...
-motor-speed,m,500.2,420.0,FAIL
+motor-speed,m,500.2,420.0,FAIL,rad/s,estimate,
 ```
 
 Der Exit-Code ist 1. Der Motor müsste 500 rad/s drehen; zulässig sind 420.
@@ -75,9 +75,9 @@ Der Exit-Code ist 1. Der Motor müsste 500 rad/s drehen; zulässig sind 420.
 
 ```text
 > sim-cli verdicts single-axis --set mass.payload_kg=3 --bands
-check,motor,value,limit,result,low,high,worst_case
-motor-peak,m,0.1422,1.000,ok,0.1361,0.1539,ok
-motor-thermal,m,1.914,100.0,ok,1.441,3.197,ok
+check,motor,value,limit,result,low,high,worst_case,limit_low,limit_high,unit,source,note
+motor-peak,m,0.1423,1.000,ok,0.1361,0.1539,ok,1.000,1.000,1,not-stated,
+motor-thermal,m,1.910,100.0,ok,1.437,3.193,ok,100.0,100.0,K,not-stated,
 ...
 ```
 
@@ -104,9 +104,9 @@ Die erste Zeile in die Konfiguration übernehmen:
 
 ```text
 > sim-cli verdicts single-axis --set mass.payload_kg=3 --set 'parts.motor="1FK2203-2AK"' --set 'parts.drive="6SL3210-5HE10-4UF0"'
-check,motor,value,limit,result
-motor-peak,m,0.2791,1.000,ok
-motor-thermal,m,16.24,100.0,ok
+check,motor,value,limit,result,unit,source,note
+motor-peak,m,0.2797,1.000,ok,1,not-stated,
+motor-thermal,m,16.22,100.0,ok,K,not-stated,
 ...
 ```
 

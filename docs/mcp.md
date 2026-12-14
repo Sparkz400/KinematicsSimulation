@@ -247,12 +247,12 @@ $ sim-cli verdicts t-gantry
 check,motor,value,limit,result,unit,source,note
 motor-peak,a,0.1469,1.000,ok,1,not-stated,
 motor-thermal,a,1.272,100.0,ok,K,not-stated,
-motor-s1,a,0.1684,1.270,ok,N m,not-stated,
+motor-s1,a,0.1684,1.270,ok,N m,estimate,
 ...                                      (40 rows)
 
 $ sim-cli verdicts t-gantry --set mass.payload_kg=40 | grep FAIL
-braking-resistor-continuous,b,27.06,20.00,FAIL,W,placeholder,
-settling,,0.0003377,0.0001000,FAIL,m,not-stated,
+braking-resistor-continuous,b,27.05,20.00,FAIL,W,placeholder,
+settling,,0.0003550,0.0001000,FAIL,m,not-stated,
 belt-least-tension,,0,0,FAIL,N,not-stated,
 
 $ sim-cli verdicts t-gantry --bands
