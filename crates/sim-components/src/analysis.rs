@@ -1596,7 +1596,7 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
-pub const RATINGS_BEYOND_DEFAULT: [&str; 160] = [
+pub const RATINGS_BEYOND_DEFAULT: [&str; 161] = [
     // A guide's moment ratings (Mx, My, Mz), which its equivalent load takes where a machine gives the moments.
     "ratings.guide_moment_x_nm",
     "ratings.guide_moment_y_nm",
@@ -1626,6 +1626,8 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 160] = [
     "ratings.max_stopping_angle_rad",
     // A gearbox's thermal input speed n1N (`gearbox-thermal-speed`), which a catalogue gearbox brings.
     "ratings.gearbox_rated_input_speed_rpm",
+    // The torque the planet bearings' n2B is stated at (`gearbox_life_h`), which a catalogue gearbox with n2B brings.
+    "ratings.gearbox_life_reference_torque_nm",
     // The guides' bristle damping fading with the speed (`mech::Lugre::damping`), off where a config has no switch.
     "effects.bristle_damping_fade",
     // The gripper's time and hold (`gripper::Gripper`), and the hold's safety factor.
@@ -2452,15 +2454,25 @@ pub fn life_modification_factor(kappa: f64, load_ratio: f64) -> f64 {
 }
 
 /// The life of a planetary gearbox's planet bearings in hours by Siemens' formula (configuration manual "Planetary
-/// gearboxes for S-1FK2 and S-1FT2 servomotors", 01/2023, section 6.3.3): L10h = 20000 h · (n2B / n2) · (M2N / M2eq)^(10/3),
-/// with the rated torque M2N (`ratings.gearbox_rated_torque_nm`), the reference output speed n2B
-/// (`ratings.gearbox_reference_speed_rpm`), the mean output speed n2 and M2eq the mean of the output torque with the
-/// exponent 10/3 weighted with the speed (`MotorLoad::gearbox_life_torque`). Where the machine reports the output torque
-/// and the config has both ratings. Times the life factor a1 (`reliability_factor`): Siemens' figure is an L10 too.
+/// gearboxes for S-1FK2 and S-1FT2 servomotors", 01/2023, section 6.3.3): L10h = 20000 h · (n2B / n2) · (M2N /
+/// M2eq)^(10/3), with the reference output speed n2B (`ratings.gearbox_reference_speed_rpm`), the torque M2N the maker
+/// states it at (`ratings.gearbox_life_reference_torque_nm`, from n2B's sheet; else the rated torque,
+/// `ratings.gearbox_rated_torque_nm`), the mean output speed n2 and M2eq the mean of the output torque with the
+/// exponent 10/3 weighted with the speed (`MotorLoad::gearbox_life_torque`). Where the machine reports the output
+/// torque and the config has both ratings. Times the life factor a1 (`reliability_factor`): Siemens' figure is an L10
+/// too.
 pub fn gearbox_life_h(cfg: &Config, m: &MotorLoad) -> Option<f64> {
+    // A motor's own n2B (`[ratings.<id>]`, its own gearbox) goes with its own torques, never the shared table's M2N.
+    let own_speed = cfg.get(&format!("ratings.{}.gearbox_reference_speed_rpm", m.id)).is_ok();
+    let shared = cfg;
     let cfg = &own_config(cfg, m);
-    let (rated, reference) =
-        (cfg.f64("ratings.gearbox_rated_torque_nm").ok()?, cfg.f64("ratings.gearbox_reference_speed_rpm").ok()?);
+    let reference = cfg.f64("ratings.gearbox_reference_speed_rpm").ok()?;
+    let stated = if own_speed {
+        shared.f64(&format!("ratings.{}.gearbox_life_reference_torque_nm", m.id))
+    } else {
+        cfg.f64("ratings.gearbox_life_reference_torque_nm")
+    };
+    let rated = stated.or_else(|_| cfg.f64("ratings.gearbox_rated_torque_nm")).ok()?;
     Some(
         reliability_factor(cfg)? * 20000.0 * reference / output_rpm(cfg, m)
             * (rated / m.gearbox_life_torque?).powf(10.0 / 3.0),

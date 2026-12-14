@@ -5509,12 +5509,17 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
 ## Review fixes in the configs (fix/r-configs, 2026-12-14)
 
 - **Gearbox life from one sheet.** Siemens' life formula 20000 h · (n2B / n2) · (M2N / M2eq)^(10/3) took Siemens' n2B
-  59 r/min (SP100-05-20, Table 6-74, at Siemens' rated 347 N m) with WITTENSTEIN's T2N 259 N m. D2, D3 (default,
-  conveyor, `machines/delta-d3.toml`, `machines/planar-delta.toml`) and the parallel SCARA now rate
-  n2B = 59 · (347 / 259)^(10/3) = 156.4 r/min, derived, so gearbox-continuous keeps WITTENSTEIN's T2N: every life
-  ×2.651 (D3 motor 1 6389103 → 16936539 h, D2 motor 1 3968759 → 10520575 h). Naming SP100-05-20 in `[parts]` brings
-  Siemens' 347 N m as M2N and keeps 156.4: the life then 2.65 times too long (the configs say so). The H4 keeps 59
-  r/min with its NRB120's 260 N m, an estimate. T2B 347 N m holds for at most 1000 cycles an hour (WITTENSTEIN); the
+  59 r/min (SP100-05-20, Table 6-74, at Siemens' rated 347 N m) with WITTENSTEIN's T2N 259 N m. The formula now has
+  its own M2N, `ratings.gearbox_life_reference_torque_nm` (else the rated torque; a motor's own n2B in
+  `[ratings.<id>]` goes with its own torques). D2, D3 (default, conveyor, `machines/delta-d3.toml`,
+  `machines/planar-delta.toml`) and the parallel SCARA rate 59 r/min at 347 N m, both catalogue, and keep
+  WITTENSTEIN's T2N for gearbox-continuous: every life ×2.651 (D3 motor 1 6389103 → 16938396 h, D2 motor 1 3968759 →
+  10521729 h; the parallel SCARA's tool motor, NRB060 110 r/min at its own 18 N m, unchanged). Siemens' SP100 rows
+  have n2B now (`reference_output_speed_rad_s`, Table 6-74, all 27): a gearbox by name sets n2B with its rated torque
+  as the pair; a row without n2B keeps the config's pair, its torque made explicit before the rated torque is
+  replaced. Naming SP100-05-20 or SP+100MF-19-20 on the D3 gives the config's life for the same load
+  (`a_named_gearbox_keeps_the_gearbox_life_of_the_pair_it_is_rated_with`; it was 2.65 times with the SP100). The H4
+  keeps 59 r/min with its NRB120's 260 N m, an estimate. T2B 347 N m holds for at most 1000 cycles an hour (WITTENSTEIN); the
   shock factor above that is not in `catalog/`, said in the configs (the D2 and D3 cycles run 3600 to 5000 an hour).
 - **Parallel SCARA's n1N** 3100 r/min added to the shared `[ratings]` (a motor's own `[ratings.<id>]` may only change
   a key the shared table has), tagged catalogue for the arms and estimate for the Z motor (no gearbox) and the tool's
@@ -5525,10 +5530,15 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
   60 · dt / T² a minute. `verdicts t-gantry --config conveyor.toml --bands`: parts-missed 0 at every bound.
 - **delta-h4 self-collision.** The machine names its joined parts (`connected_bodies`); the start-pose distance rule
   had joined the carriage and a rod, 24.6 mm apart at 70 mm of plate radius (25.1 mm at 70.5 mm, hence the cliff).
-  The carriage as drawn takes a rod's plate end at the quarter turn: −14.0 mm shipped, −24.0 to −4.0 mm over the
-  plate radius's bounds. Shipped as a FAIL, said in the config: `the_shipped_cycle_of_every_machine_keeps_its_parts_apart_or_is_not_checked`
-  fails on it until the geometry (plate radius, carriage, the turn's slide) is decided. Settling within the bounds:
-  0.510 mm at `gearbox.backlash_rad` 4 arcmin.
+  The carriage drawn in the plate parts' plane took a rod's plate end at the quarter turn (−14.0 mm), and two arms'
+  rods at the plate's corner were 14.3 mm apart at rest (0.1 mm at a plate radius of 60 mm). The estimated design now:
+  the carriage (pinion, gear stage, flange) hangs `geometry.carriage_drop_m` = 60 mm under the rods' plate ends, the
+  racks under the plate parts, the tool's bar and payload under it, and the rods of a pair are 60 mm apart
+  (`forearm_spacing_m`, was 100 mm). Over ±180°, the plate radius's bounds and the working range the nearest are the
+  carriage and a rod's end, 28 mm (`the_carriage_hangs_under_the_rods_ends_which_the_tool_s_turn_moves_over_it`);
+  `verdicts delta-h4 --bands` self-collision −14.1 mm FAIL (bands −24.1 to −4.1) → 28.0 mm ok (28.0 to 28.1), every
+  other row unchanged (settling 0.436 mm, 0.510 mm at `gearbox.backlash_rad` 4 arcmin). The masses stay at the tool's
+  point (no tilt); the twist inertia with `effects.arm_tube_inertia` (off as shipped) takes the narrower pair.
 - **arm on track** settling-angle 3.82 mrad (stiffness 5e4) and 3.08 (efficiency 0.85): the curve route holds it
   (2.05 mrad, checked) but the switch is shared by the joint kit; said in the config, not changed.
 - **overhead crane** thermal-warm-start 0.72 K and thermal-cycle-repeat 0.59 K at `crane.rope_exit_height_m` 4.8 m:
