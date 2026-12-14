@@ -667,12 +667,12 @@ fn pause_speed_units_and_theme_from_the_top_bar() {
 #[test]
 fn the_motion_tab_drives_the_machine() {
     let mut d = Driver::new();
-    let tool = |d: &Driver| d.state().model.scene.tool.expect("a tool");
-    let still = tool(&d);
+    // Drawn from the machine's first frame, which may come a poll after the window opens.
+    let tool = |d: &Driver| d.state().model.scene.tool;
+    let still = d.eventually("the tool drawn", |d| tool(d).ok_or_else(|| "no tool yet".to_string()));
     d.button_of("ui-start-cycle");
     d.wait("the cycle moves the tool", |d| {
-        let now = tool(d);
-        (0..3).map(|i| (now[i] - still[i]).abs()).sum::<f64>() > 1e-3
+        tool(d).is_some_and(|now| (0..3).map(|i| (now[i] - still[i]).abs()).sum::<f64>() > 1e-3)
     });
     d.button_of("ui-stop");
     d.button_of("ui-disable");
@@ -2249,9 +2249,11 @@ fn the_new_machine_dialog_makes_a_machine_that_runs_its_cycle() {
     assert_eq!(config.f64("mass.payload_kg").unwrap(), 3.0);
     assert_eq!(config.get("parts.motor").unwrap().as_str(), Some(motor));
     d.tab("ui-motion");
-    let tool = |d: &Driver| d.state().model.scene.tool.expect("a tool");
-    let still = tool(&d);
+    // The new machine's tool is drawn from its first frame, which may come a poll after the dialog closes (a Windows
+    // runner read none on 14 December 2026).
+    let tool = |d: &Driver| d.state().model.scene.tool;
+    let still = d.eventually("the new machine's tool drawn", |d| tool(d).ok_or_else(|| "no tool yet".to_string()));
     d.button_of("ui-start-cycle");
     // The cycle's far target is 0.9 of the stroke: 1.35 m on the stroke of 1.5 m, beyond the template's 1 m.
-    d.wait("the cycle reaches past the template's stroke", |d| (tool(d)[0] - still[0]).abs() > 1.0);
+    d.wait("the cycle reaches past the template's stroke", |d| tool(d).is_some_and(|t| (t[0] - still[0]).abs() > 1.0));
 }
