@@ -897,11 +897,17 @@ fn the_modes_are_damped_as_the_linearised_machine_at_the_nut() {
 }
 
 /// Every machine whose payload is a mass carries the share of it a gripper has taken over (`Machine::set_payload_share`,
-/// effects.gripper_time). Its rigid feedforward torque M(q) a + g(q) is affine in the payload's mass, so with half the
-/// payload taken over it is the mean of the torques without and with it, to 1e-9 of their difference. The overhead
-/// crane, whose sling is no fixed mass, takes the payload as a step when the gripper is done: half way it has none. On
-/// every registered machine and every machine file, at its start pose (or its axes' middles) and 0.3 of every axis's
-/// acceleration limit; the machines whose payload does not change the torque there are counted apart.
+/// effects.gripper_time), in the controller's model and in the plant. Its rigid feedforward torque M(q) a + g(q) is
+/// affine in the payload's mass, so with half the payload taken over it is the mean of the torques without and with it,
+/// to 1e-9 of their difference; so is the plant's energy (`Machine::energy`, kinetic plus potential) at one state with
+/// the tool moving, which the plant's own masses make. The overhead crane, whose sling is no fixed mass, takes the
+/// payload as a step when the gripper is done: half way it has none. On every registered machine and every machine
+/// file, at 0.3 of every axis's acceleration limit and speed, at its start pose or, where the payload changes no torque
+/// there (a cam's dwell: the indexers, the disc cam), at the first of 15 poses across its axes' ranges where it does.
+/// The winder alone is left out: its payload is a weight hung on its dancer, which no motor drives and no feedforward
+/// holds, so its torques do not move at any pose, and in the state its equilibrium gives the dancer stands at its zero
+/// (y = 0, v_y = 0), where the weight's energy -m g y and 1/2 m v_y^2 are nil too; it carries the share in its dancer's
+/// mass, which this test cannot see without a state of the dancer's own.
 #[test]
 fn every_machine_with_a_payload_mass_carries_the_share_taken_over() {
     const STEP: [&str; 1] = ["overhead-crane"];
@@ -920,30 +926,46 @@ fn every_machine_with_a_payload_mass_carries_the_share_taken_over() {
         let cfg = entry.config();
         let mut machine = (entry.build)(&cfg).unwrap();
         let axes = machine.axes().to_vec();
-        let pose = cfg
-            .f64s("start.pose")
-            .ok()
-            .filter(|p| p.len() == axes.len())
-            .unwrap_or_else(|| axes.iter().map(|a| 0.5 * (a.min + a.max)).collect());
+        let start = cfg.f64s("start.pose").ok().filter(|p| p.len() == axes.len());
+        let across = (0..15).map(|j| axes.iter().map(|a| a.min + (j as f64 + 0.5) / 15.0 * (a.max - a.min)).collect());
         let acc: Vec<f64> = axes.iter().map(|a| 0.3 * a.max_acc).collect();
-        let mut torque = |attached: bool, share: f64| {
-            machine.set_payload_attached(attached);
-            machine.set_payload_share(share);
-            let mut out = vec![0.0; machine.motors().len()];
-            machine.feedforward_torque(&pose, &acc, &mut out);
-            out
+        let vel: Vec<f64> = axes.iter().map(|a| 0.3 * a.max_vel).collect();
+        let mut held = vec![0.0; machine.motors().len()];
+        // Per share: the feedforward torques and the plant's energy, at a state the empty machine holds at rest.
+        let mut at = |pose: &Vec<f64>| {
+            machine.set_payload_attached(false);
+            machine.set_payload_share(0.0);
+            let mut state = Vec::new();
+            machine.equilibrium(pose, &mut state, &mut held);
+            machine.set_tool_velocity(&mut state, &vel);
+            [(false, 0.0), (true, 1.0), (false, 0.5)].map(|(attached, share)| {
+                machine.set_payload_attached(attached);
+                machine.set_payload_share(share);
+                let mut out = vec![0.0; machine.motors().len()];
+                machine.feedforward_torque(pose, &acc, &mut out);
+                out.push(machine.energy(&state));
+                out
+            })
         };
-        let (empty, full, half) = (torque(false, 0.0), torque(true, 1.0), torque(false, 0.5));
-        let spread = empty.iter().zip(&full).map(|(e, f)| (f - e).abs()).fold(0.0, f64::max);
-        if !(spread > 1e-9) {
+        let spread = |[empty, full, _]: &[Vec<f64>; 3]| {
+            let motors = empty.len() - 1;
+            empty[..motors].iter().zip(&full[..motors]).map(|(e, f)| (f - e).abs()).fold(0.0, f64::max)
+        };
+        let found = start.into_iter().chain(across).map(|p| at(&p)).map(|t| (spread(&t), t)).find(|(s, _)| *s > 1e-9);
+        let Some((spread, [empty, full, half])) = found else {
             untouched.push(entry.id);
             continue;
-        }
+        };
         for k in 0..empty.len() {
             let expected = if STEP.contains(&entry.id) { empty[k] } else { 0.5 * (empty[k] + full[k]) };
+            let energy = k + 1 == empty.len();
+            let what = if energy { "energy".to_string() } else { format!("motor {k}") };
+            // The energy's own difference, and the rounding of its sum of parts.
+            let tolerance =
+                if energy { 1e-9 * (full[k] - empty[k]).abs() + 1e-12 * empty[k].abs() } else { 1e-9 * spread };
             assert!(
-                (half[k] - expected).abs() <= 1e-9 * spread,
-                "{}: motor {k} {} N m half way, {expected} expected ({} without, {} with)",
+                (half[k] - expected).abs() <= tolerance,
+                "{}: {what} {} half way, {expected} expected ({} without, {} with)",
                 entry.id,
                 half[k],
                 empty[k],
@@ -952,6 +974,6 @@ fn every_machine_with_a_payload_mass_carries_the_share_taken_over() {
         }
         carried.push(entry.id);
     }
-    println!("carry the share: {carried:?}\nno payload torque at the pose: {untouched:?}");
-    assert!(carried.len() > 30, "{carried:?}");
+    println!("carry the share: {carried:?}\nno payload torque at any pose: {untouched:?}");
+    assert!(carried.len() > 30 && untouched == ["winder"], "{carried:?}, {untouched:?}");
 }

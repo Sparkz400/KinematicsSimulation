@@ -38,7 +38,8 @@ pub struct MotorLoad {
     /// A stepper's highest |load angle| over the pass, electrical rad (drive::Phases::load_angle): beyond pi / 2 it
     /// is past its pull-out angle, beyond pi it has lost steps. None for the other motors.
     pub load_angle: Option<f64>,
-    /// With effects.iron_loss: the stator's mean iron loss over the pass, W (`DriveParams::iron_loss_at`); 0 without.
+    /// With effects.iron_loss: the stator's mean iron loss over the pass, W (`DriveParams::iron_loss_at`; with two
+    /// thermal nodes 1 / (1 - s) of the one node's, as `DriveParams::iron_loss_rated`); 0 without.
     pub iron_loss: f64,
     /// With effects.motor_thermal_nodes: the rise the stator and housing settle at, K, the winding's times the housing's
     /// share of the thermal resistance (`drive::ThermalNodes`); 0 without.

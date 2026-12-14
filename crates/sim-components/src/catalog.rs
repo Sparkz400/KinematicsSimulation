@@ -1416,7 +1416,8 @@ pub fn apply_gearbox(cfg: &mut Config, name: &str) -> Result<(), ConfigError> {
         }
     }
     // The thermal input speed n1N (the mean input speed the maker allows at the rated torque) comes with the article
-    // whether or not the config had the key: no shipped config rates its own gearbox's (`gearbox-thermal-speed`).
+    // whether or not the config had the key, so that a config without it (most shipped ones; a few rate their own) is
+    // judged on the new gearbox's (`gearbox-thermal-speed`).
     if let Some(speed) = get("rated_input_speed_rad_s") {
         let path = "ratings.gearbox_rated_input_speed_rpm";
         let rpm = in_unit(speed, 30.0 / PI);
@@ -1860,6 +1861,7 @@ pub fn apply_axis(cfg: &mut Config, name: &str, entry: Option<&MachineEntry>) ->
         }
         _ => {}
     }
+    let guide_before = guide_feedforward(cfg);
     if let Some((profile, width)) = &axis.belt {
         apply_belt_at(cfg, profile, *width).ok_or_else(|| unknown("belt", profile))??;
     }
@@ -1900,7 +1902,40 @@ pub fn apply_axis(cfg: &mut Config, name: &str, entry: Option<&MachineEntry>) ->
             }
         }
     }
+    // The drive's friction characteristic was set for the config's guide and pulley: its guide share moves to the
+    // axis's, on a one-motor axis (an XZ gantry's two motors share the X guide, which neither motor's characteristic
+    // tells apart: kept there). A characteristic of zeros is none recorded, and stays none.
+    const TORQUES: &str = "drive.friction_feedforward_torque_nm";
+    if axis.kind == Kind::Single
+        && let (Some(before), Some(after)) = (guide_before, guide_feedforward(cfg))
+    {
+        let torques = cfg.f64s(TORQUES)?;
+        if torques.len() == before.len() && torques.iter().any(|t| *t != 0.0) {
+            let moved = torques.iter().zip(before.iter().zip(&after)).map(|(t, (b, a))| (t - b + a).max(0.0));
+            cfg.set(TORQUES, toml::Value::Array(moved.map(toml::Value::Float).collect()))?;
+        }
+    }
     Ok(())
+}
+
+/// The guide's friction a one-motor axis's drive feels at the speeds of its friction characteristic
+/// (`drive.friction_feedforward_speed_rad_s`), N m: (F_c + c_v w r / i) r / (i eta) at each motor speed w, from the
+/// guide's sliding level F_c and viscous coefficient c_v (`mechanics::GUIDE_FRICTION`), the pulley radius r and the
+/// gearbox's ratio i and efficiency eta, as a shipped characteristic is worked out from the model (its config's
+/// comment). `None` where the drive adds the machine's own friction (`friction_feedforward_model = "machine"`) or the
+/// config has no characteristic, guide friction or pulley.
+fn guide_feedforward(cfg: &Config) -> Option<Vec<f64>> {
+    if cfg.get("drive.friction_feedforward_model").ok().and_then(|v| v.as_str()) == Some("machine") {
+        return None;
+    }
+    let (table, [sliding, _]) =
+        mechanics::GUIDE_FRICTION.iter().find(|(t, l)| cfg.get(&format!("{t}.{}", l[0])).is_ok())?;
+    let coulomb = cfg.f64(&format!("{table}.{sliding}")).ok()?;
+    let viscous = cfg.f64(&format!("{table}.{}", sliding.replace("coulomb_n", "viscous_n_s_m"))).unwrap_or(0.0);
+    let (r, i) = (cfg.f64("geometry.pulley_radius_m").ok()?, cfg.f64("gearbox.ratio").unwrap_or(1.0));
+    let eta = cfg.f64("gearbox.efficiency").unwrap_or(1.0);
+    let speeds = cfg.f64s("drive.friction_feedforward_speed_rad_s").ok()?;
+    Some(speeds.iter().map(|w| (coulomb + viscous * w * r / i) * r / (i * eta)).collect())
 }
 
 /// The carriage mass at which the machine of `cfg` needs `target` N m per m/s² of acceleration at 45 degrees (both

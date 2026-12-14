@@ -1339,6 +1339,25 @@ fn the_rated_point_settles_at_the_rated_rise_with_one_and_two_thermal_nodes() {
     }
 }
 
+/// An axis by name moves the guide's share of the drive's friction characteristic (`drive.friction_feedforward_*`,
+/// "characteristic") to its own friction and pulley. The single axis's was worked out for 15 N + 20 N s/m through
+/// r / i = 0.02 / 5 m and the gearbox's 0.95: (F_c + c_v w r / i) r / (i eta) = 0.064 N m at 2.5 rad/s and 0.147368 N m
+/// at 250 rad/s of its 0.084 and 0.192. The Festo EGC-TB-KF-70 feeds 78 mm a turn (r = 0.078 / 2 pi = 12.4141 mm) with
+/// 0.18 N m no-load torque, F_c = 0.18 / 0.0124141 = 14.4997 N through r / i = 0.00248282 m: 0.038219 and 0.070339 N m,
+/// so the characteristic is 0.084 - 0.064 + 0.038219 = 0.058219 and 0.192 - 0.147368 + 0.070339 = 0.114970 N m. With the
+/// machine's own friction in the feedforward it is left alone.
+#[test]
+fn a_catalogue_axis_moves_the_guide_share_of_the_friction_characteristic() {
+    let mut cfg = machine_single_axis::ENTRY.config();
+    sim_components::catalog::apply_axis(&mut cfg, "EGC-TB-KF-70", Some(&machine_single_axis::ENTRY)).unwrap();
+    let torques = cfg.f64s("drive.friction_feedforward_torque_nm").unwrap();
+    assert!((torques[0] - 0.058_219_2).abs() < 1e-6 && (torques[1] - 0.114_970_4).abs() < 1e-6, "{torques:?} N m");
+    let mut machine = machine_single_axis::ENTRY.config();
+    machine.set_text("drive.friction_feedforward_model = \"machine\"").unwrap();
+    sim_components::catalog::apply_axis(&mut machine, "EGC-TB-KF-70", Some(&machine_single_axis::ENTRY)).unwrap();
+    assert_eq!(machine.f64s("drive.friction_feedforward_torque_nm").unwrap(), [0.084, 0.192]);
+}
+
 /// A gearbox by name brings its thermal input speed n1N as `ratings.gearbox_rated_input_speed_rpm`, though the config
 /// had none: the Neugart PLE040 3:1 prints 5000 r/min (523.599 rad/s in the file).
 #[test]
