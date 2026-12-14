@@ -699,8 +699,8 @@ fn the_time_optimal_plan_keeps_the_scara_motors_within_their_rated_speed_along_a
 }
 
 /// The tool-space configs' cycles of straight lines pass every verdict, as the defaults' do: the SCARA's in 2.542 s
-/// (settling 0.04 mm), the arm's in 3.858 s (settling 2.4 mm of its 5 mm and 3.2 mrad of its 5 mrad: the gears' twist
-/// under the payload).
+/// (settling 0.03 mm), the arm's in 3.858 s (settling 1.5 mm of its 5 mm and 2.0 mrad of its 5 mrad: the gears' twist
+/// under the payload; `sim-cli verdicts urdf-arm --config config/arm-tool.toml`, 14 December 2026).
 #[test]
 fn the_tool_space_cycles_pass_their_verdicts() {
     for (entry, text) in

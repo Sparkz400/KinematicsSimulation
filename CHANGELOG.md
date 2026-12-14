@@ -90,6 +90,8 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Fixed
 
+- The winder judges its gearboxes' planet bearing life (`gearbox-life`): it rates n2B 695 r/min at 65 N m, an estimate
+  from Siemens' NRB080 with ratio 7 (bounds 353 to 1600 r/min); both lives were "not judged" before.
 - Ball screw life (`screw-life`): the two nut halves' lives are now combined as ISO 3408-5:2006, 7.2.3, Eq. (39.1)
   does, (L_1^(-10/9) + L_2^(-10/9))^(-9/10), each half's mean kept apart over the cycle; the halves' damages were
   added before, which gave up to 6.7 % less life (2^(-1/10) where both halves carry the same). The shipped screws'

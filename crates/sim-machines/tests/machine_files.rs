@@ -4,7 +4,7 @@
 use sim_components::Sim;
 use sim_components::analysis::{analyse_cycle, verdicts};
 use sim_core::{Config, ConfigError, Machine, MachineEntry};
-use sim_machines::{MACHINES, find, load_file};
+use sim_machines::{LANGUAGES, MACHINES, find, load_file, translations};
 use std::path::{Path, PathBuf};
 
 fn root() -> PathBuf {
@@ -1124,4 +1124,82 @@ fn a_belt_in_the_y_z_plane_turns_its_wheels_about_x() {
     assert!(f.angular[1].abs() < 1e-12, "{:?}", f.angular);
     assert!((f.angular[2] - 5.0 * x * vy).abs() < 1e-12, "{:?}", f.angular);
     assert!((f.angular[0] - lx).abs() < 1e-12, "{} against {lx}", f.angular[0]);
+}
+
+/// A machine file's motor without a name of its own is named after the one axis it drives, in every language and for
+/// every front end (the CLI and the report take `translations` as the app does; until 14 December 2026 they showed the
+/// key, "motor-mx"): the XYZ portal's "Motor X", "Motor Y", "Motor Z", the dual gantry's two X motors numbered. A name a
+/// registered machine has for the key stays (the CoreXY's motors a and b drive both axes: "Motor A", "Motor B").
+#[test]
+fn a_machine_files_motors_are_named_after_the_axis_they_drive() {
+    for lang in LANGUAGES {
+        let names = |name: &str| -> Vec<String> {
+            let entry = file(name);
+            let tr = translations(lang, entry);
+            let machine = (entry.build)(&entry.config()).unwrap();
+            machine.motors().iter().map(|m| tr.tr(m.key).to_string()).collect()
+        };
+        assert_eq!(names("xyz-portal.toml"), ["Motor X", "Motor Y", "Motor Z"], "{lang}");
+        assert_eq!(names("dual-gantry.toml"), ["Motor X1", "Motor X2", "Motor Y"], "{lang}");
+        assert_eq!(names("corexy.toml"), ["Motor A", "Motor B"], "{lang}");
+        // A key the file gives is its name, translated where a registered machine has it, else as written.
+        let text = std::fs::read_to_string(root().join("machines/xyz-portal.toml")).unwrap();
+        let named =
+            sim_machines::load_text(&text.replacen("id = \"mx\"", "id = \"mx\"\nkey = \"Spindle X\"", 1), "named")
+                .unwrap();
+        let tr = translations(lang, named);
+        let motors: Vec<String> =
+            (named.build)(&named.config()).unwrap().motors().iter().map(|m| tr.tr(m.key).to_string()).collect();
+        assert_eq!(motors, ["Spindle X", "Motor Y", "Motor Z"], "{lang}");
+    }
+}
+
+/// A one-motor belt axis's friction characteristic (`drive.friction_feedforward_*`, worked out from its model as its
+/// comment says) is its own model's friction at each speed: the guide's (F_c + c_v w r / i) r / (i eta) and the motor's
+/// T_c + c w, within 1 %. Until 14 December 2026 the induction lift's and the stepper axis's files carried the single
+/// axis's 0.084 and 0.192 N m (theirs 0.1577 and 0.274 N m at 2.5 and 120 rad/s; 0.0875 and 0.1271 N m at 2.5 and
+/// 31.25 rad/s). A characteristic of zeros is none, and the machine's own friction (`"machine"`) has none to check.
+#[test]
+fn a_belt_axis_friction_characteristic_is_its_own_models_friction() {
+    let mut entries: Vec<&'static MachineEntry> = MACHINES.to_vec();
+    for path in std::fs::read_dir(root().join("machines")).unwrap() {
+        let path = path.unwrap().path();
+        if path.extension().is_some_and(|e| e == "toml") {
+            entries.push(load_file(&path).unwrap_or_else(|e| panic!("{e}")));
+        }
+    }
+    let mut checked = 0;
+    for entry in entries {
+        let cfg = entry.config();
+        let model = cfg.get("drive.friction_feedforward_model").ok().and_then(|v| v.as_str().map(str::to_string));
+        let (Ok(torques), Ok(speeds)) =
+            (cfg.f64s("drive.friction_feedforward_torque_nm"), cfg.f64s("drive.friction_feedforward_speed_rad_s"))
+        else {
+            continue;
+        };
+        let keys = ["geometry.pulley_radius_m", "friction_x.coulomb_n", "motor.friction_coulomb_nm"];
+        if model.as_deref() != Some("characteristic")
+            || torques.iter().all(|t| *t == 0.0)
+            || keys.iter().any(|k| cfg.get(k).is_err())
+            || (entry.build)(&cfg).unwrap().motors().len() != 1
+        {
+            continue;
+        }
+        let f = |k: &str| cfg.f64(k).unwrap_or(0.0);
+        let (r, i) = (f("geometry.pulley_radius_m"), cfg.f64("gearbox.ratio").unwrap_or(1.0));
+        let eta = cfg.f64("gearbox.efficiency").unwrap_or(1.0);
+        for (w, t) in speeds.iter().zip(&torques) {
+            let guide = (f("friction_x.coulomb_n") + f("friction_x.viscous_n_s_m") * w * r / i) * r / (i * eta);
+            let motor = f("motor.friction_coulomb_nm") + f("motor.friction_viscous_nm_s_rad") * w;
+            assert!(
+                (t / (guide + motor) - 1.0).abs() < 0.01,
+                "{}: {t} N m at {w} rad/s, its model {}",
+                entry.id,
+                guide + motor
+            );
+        }
+        checked += 1;
+    }
+    // The single axis, its file, the induction lift, the pneumatic axis's servo and the stepper axis.
+    assert!(checked >= 5, "{checked} characteristics checked");
 }
