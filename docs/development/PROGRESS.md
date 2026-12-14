@@ -5587,7 +5587,8 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
   `gearbox_csf.csv`: K1 6.7e4 to T1 29 N m, K2 1.1e5 to T2 108 N m, K3 1.2e5), already in the config, holds it:
   `effects.gearbox_stiffness_curve` is on in the joint kit's `common.toml` (a TOML table cannot be opened twice, so the
   switch cannot be set per machine) and in the five tool-space configs. 1.864 mrad, 1.697 to 2.123 over the bounds,
-  2.588 with K1, K2, K3 at their low bounds and the efficiency at 0.85 together. New bounds on K2 and K3 where the
+  2.588 with K1, K2, K3 at their low bounds and the efficiency at 0.85 together (with the shoulder retuned, below: 1.857,
+  1.691 to 2.111, 2.568). New bounds on K2 and K3 where the
   curve is the catalogue's (arm, table, SCARA and their tool configs): 80 % of the reference values (the catalogue's
   stated minimum) to 120 %. The curve data was made right for every gear first: the wrists' size 20 gears (arm,
   arm on track and the tool configs) had the size 32's knees and K2/K3 by inheritance: now the CSF-20's (T1 7, T2 25,
@@ -5598,11 +5599,19 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
   digit; arm on track, urdf-arm, SCARA and rotary table move by a few % (urdf-arm settling-angle 2.053 → 1.527 mrad,
   gearbox-peak 2 286.4 → 293.3 of 333 N m; rotary table settling-angle 2.244e-5 → 2.224e-5 rad). `--bands`: every
   row ok on arm-on-track, urdf-arm, scara, rotary-table, palletiser and the five tool configs (settling, settling-angle
-  over the bounds: arm-tool 1.37-1.71 mm, 1.82-2.42 mrad; arm5-tool 1.38-1.71 mm, 1.70-2.16 mrad; arm7-tool 1.40-1.74
-  mm, 1.81-2.45 mrad; arm-on-track-tool 1.42-1.79 mm, 1.60-2.07 mrad; scara-tool 0.024-0.038 mm, 0.6-10.5 µrad; limits
-  5 mm and 5 mrad, the SCARA's 0.5 mm and 2 mrad). `sim-cli margins arm-on-track --bands`: every row ok, the least
-  38.1 degrees (joint 3, gearbox.stiffness_k2_nm_rad at 132000) and 7.61 dB (joint 2, gearbox.inertia_at_input_kgm2 at
-  1e-4).
+  over the bounds: arm-tool 1.38-1.71 mm, 1.84-2.43 mrad; arm5-tool 1.38-1.71 mm, 1.70-2.16 mrad; arm7-tool 1.40-1.74
+  mm, 1.81-2.45 mrad; arm-on-track-tool 1.43-1.81 mm, 1.61-2.08 mrad; scara-tool 0.024-0.038 mm, 0.6-10.5 µrad; limits
+  5 mm and 5 mrad, the SCARA's 0.5 mm and 2 mrad).
+- **The shoulder's velocity loop with the stiffness curve.** The margin sweep (`across_the_bounds::arm_on_track::
+  as_configured`, motor and joint friction off) failed: joint 3 of the arm on track at the reach-out pose 28.6 degrees,
+  crossover 8.7 Hz, near the integrator's corner (37.5 with the curve off); 25.5 at the start with
+  `gearbox.stiffness_k2_nm_rad` at its high bound; the URDF arm's shoulder the same (43.5 nominal, 25.5 there). Retuned
+  `[drive.3]` (arm on track) and `[drive.2]` (arm), and their tool configs: kp 0.3 → 0.35, tn 0.03 → 0.08 s (screened at
+  that bound: tn 0.08 alone 38.4, kp 0.35 / tn 0.06 38.4, kp 0.4 / tn 0.06 41.8 but 7.96 dB). `margins --bands`, the
+  least: arm on track 50.3 degrees / 7.61 dB, friction off 41.2 / 7.05; URDF arm 50.5 / 7.65, friction off 41.1 / 7.08.
+  `verdicts --bands` again on arm-on-track, urdf-arm, arm-on-track-tool, arm-tool: 0 FAIL rows. Not retuned, and not
+  in any sweep: arm5-tool and arm7-tool (own arms, no shoulder override), friction off 23.4 and 34.6 degrees at joint
+  1, 34.2 at joint 2, already below 35 with the curve off (20.3 / 31.1, 26.6).
 - **delta-h4, settling at 4 arcmin.** Cause: the backlash bound was invented. The config named the Siemens
   NRB120-05-20 (9 arcmin at two stages, `gearbox_nrb.csv`; NLC and NRK of the size and ratio 9 too) and gave it 3 arcmin,
   bounded 2 to 4, "a reduced-backlash planetary" that the catalogue has not. The gearbox is now the WITTENSTEIN SP+ 100

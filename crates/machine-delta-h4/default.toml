@@ -441,7 +441,9 @@ kv_1_s = 50.0
 # 0.48, not 0.6, with the SP+ 100 (14 December 2026): its 0.70 kg cm2 at the input against the NRB120's 1.57 leave
 # 3.4 kg cm2 at the motor, not 4.27, and 0.6 then crossed over at 316 Hz with 37.6 degrees and 5.80 dB; 0.6 x 3.4 / 4.27
 # keeps the crossover where it was tuned: 270 to 281 Hz, at least 46.7 degrees, 7.83 dB and 6.09 dB across the backlash
-# over the bounds and the cycle's poses (sim-cli margins delta-h4 --bands, friction on).
+# over the bounds and the cycle's poses (sim-cli margins delta-h4 --bands, friction on); motor and joint friction off at
+# least 40.4 degrees and 7.23 dB, and 4.99 dB across the backlash with geometry.plate_radius_m at its low bound (7.05
+# with the NRB120 there; the margin across the backlash is told, not judged: the time run is the verdict).
 velocity_kp_nm_s_rad = 0.48
 velocity_tn_s = 0.06
 velocity_feedforward_factor = 1.0
