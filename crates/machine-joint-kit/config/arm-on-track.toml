@@ -449,8 +449,15 @@ kv_1_s = 30.0
 # The arm's shoulder, as the URDF arm's (26 November 2026): the cycle returns to the start without the payload, and
 # the shared 0.15 left it there a crossover of 8.3 Hz against the integrator's corner with 20.4 degrees friction off.
 # At 0.3 over the cycle's poses at least 55.0 degrees and 11.03 dB, friction off 37.5 degrees and 10.45 dB.
+# 0.35 and 80 ms, not 0.3 and 30 ms (14 December 2026): with the gears' stiffness curve (effects.gearbox_stiffness_curve)
+# the loop crossed over at 8.7 Hz, near the integrator's corner, with 28.6 degrees friction off at the reach-out pose,
+# and 25.5 at the start with gearbox.stiffness_k2_nm_rad at its high bound (80 ms alone: 38.4; 0.35 and 60 ms: 38.4;
+# 0.4 and 60 ms: 41.8 degrees but 7.96 dB). Now over the bounds and the cycle's poses at least 50.3 degrees and 7.61
+# dB, friction off 41.2 degrees and 7.05 dB (sim-cli margins arm-on-track --bands, with and without --set
+# effects.motor_friction=false --set effects.joint_friction=false).
 [drive.3]
-velocity_kp_nm_s_rad = 0.3
+velocity_kp_nm_s_rad = 0.35
+velocity_tn_s = 0.08
 
 [drive.5]
 velocity_kp_nm_s_rad = 0.05
@@ -461,20 +468,35 @@ velocity_kp_nm_s_rad = 0.05
 [drive.7]
 velocity_kp_nm_s_rad = 0.05
 
+# With effects.gearbox_stiffness_curve: [catalogue] Harmonic Drive's CSF-20, ratio 80 and up (catalog/harmonicdrive/
+# gearbox_csf.csv): T1 7 and T2 25 N m, K2 2.5e4 and K3 2.9e4 N m/rad. Its K1 is 1.6e4; stiffness_nm_rad (2.5e4, its K2)
+# stays the estimate it was, so the wrist's gears are straight up to T2 (their torques stay below it).
 [gearbox.5]
 ratio = 80.0
 stiffness_nm_rad = 25000.0
 inertia_at_input_kgm2 = 4.1e-5
+stiffness_t1_nm = 7.0
+stiffness_t2_nm = 25.0
+stiffness_k2_nm_rad = 25000.0
+stiffness_k3_nm_rad = 29000.0
 
 [gearbox.6]
 ratio = 80.0
 stiffness_nm_rad = 25000.0
 inertia_at_input_kgm2 = 4.1e-5
+stiffness_t1_nm = 7.0
+stiffness_t2_nm = 25.0
+stiffness_k2_nm_rad = 25000.0
+stiffness_k3_nm_rad = 29000.0
 
 [gearbox.7]
 ratio = 80.0
 stiffness_nm_rad = 25000.0
 inertia_at_input_kgm2 = 4.1e-5
+stiffness_t1_nm = 7.0
+stiffness_t2_nm = 25.0
+stiffness_k2_nm_rad = 25000.0
+stiffness_k3_nm_rad = 29000.0
 
 [strain_wave.5]
 rated_torque_nm = 40.0
@@ -501,12 +523,12 @@ gearbox_max_torque_nm = 76.0
 # How far the tool may be off its target in the second half of a dwell: its place (m) and its turn (rad) apart. Here in
 # joints: settling_tolerance_m judges the track, settling_tolerance_rad the arm's joints (config/arm.toml's 3 mrad: the
 # gears' twist under the arm's weight). [estimate] the track to 0.5 mm, its encoder on the motor.
-# Fails within its bounds, shipped as it is: the arm settles to 2.82 mrad, and 3.82 mrad at gearbox.stiffness_nm_rad's
-# low bound (5e4 N m/rad), 3.08 at gearbox.efficiency's high bound (0.85) (sim-cli verdicts arm-on-track --bands, and
-# each alone, 14 December 2026). The strain wave gears' catalogue stiffness curve ([gearbox], Harmonic Drive's Table 43,
-# K2 and K3 above K1) would hold it: with effects.gearbox_stiffness_curve on, 2.05 mrad at 5e4 (2.02 at 0.85, PROGRESS).
-# That switch is in the joint kit's common.toml, shared with every machine of the kit, and stays off here until it is
-# turned on for all of them.
+# What is left in the dwell is the gears' twist under the arm's weight, which the motors' encoders do not see (the
+# shoulder's most). With K1 alone (effects.gearbox_stiffness_curve off) the arm settled to 2.82 mrad and failed within
+# its bounds, 3.82 mrad at gearbox.stiffness_nm_rad's low bound (5e4 N m/rad); with the catalogue's curve ([gearbox], on
+# since 14 December 2026) and the shoulder's loop retuned for it ([drive.3]) 1.86 mrad, 1.69 to 2.11 over the bounds,
+# and 2.57 with K1, K2 and K3 at their low bounds and gearbox.efficiency at its high one together (sim-cli verdicts
+# arm-on-track --bands, 14 December 2026).
 settling_tolerance_m = 0.0005
 settling_tolerance_rad = 0.003
 # The track's guide blocks (axis.j1.guide_load, the most loaded block's load times four). [catalogue] four HIWIN
@@ -649,6 +671,10 @@ joint.friction_coulomb_nm = [0.5, 2.0]
 joint.friction_viscous_nm_s_rad = [0.25, 1.0]
 gearbox.efficiency = [0.65, 0.85]
 gearbox.stiffness_nm_rad = [50000.0, 80000.0]
+# The catalogue's K2 and K3 are reference values, the least about 80 % of them
+# (catalog/harmonicdrive/gearbox_csf.meta.toml); [estimate] as far above.
+gearbox.stiffness_k2_nm_rad = [88000.0, 132000.0]
+gearbox.stiffness_k3_nm_rad = [96000.0, 144000.0]
 gearbox.damping_nm_s_rad = [15.0, 60.0]
 gearbox.inertia_at_input_kgm2 = [1.0e-4, 1.8e-4]
 # No bound on gearbox.backlash_rad (0 to 1 arcmin before 13 December 2026): a strain wave gear has no backlash, its
