@@ -428,9 +428,10 @@ current_delay_cycles = 1
 velocity_delay_cycles = 1
 kv_1_s = 50.0
 # Velocity loop gain, tuned with `sim-cli margins delta-h4 --bands` for a phase margin of at least 35 degrees and a gain
-# margin of at least 6 dB in every run: the loop crosses over near 223 Hz, where the rotor and the gearbox's input are
-# left (above the gearboxes' resonance), with 0.1 ms filters as the D3's. Found: at least 46.4 degrees and 8.88 dB
-# (motor and joint friction off), 50.7 degrees and 9.35 dB (on). 0.7 left 42 degrees and 6.7 dB as configured; the
+# margin of at least 6 dB in every run: the loop crosses over at 270 to 281 Hz (223 Hz with the NRB120, before 14
+# December 2026), where the rotor and the gearbox's input are left (above the gearboxes' resonance), with 0.1 ms
+# filters as the D3's. Found with the NRB120: at least 46.4 degrees and 8.88 dB (motor and joint friction off), 50.7
+# degrees and 9.35 dB (on). 0.7 left 42 degrees and 6.7 dB as configured; the
 # slide's heavy turn (see [plate]) asks the other way.
 # 0.6 and 60 ms, not 0.5 and 30 ms (14 November): with the arms' load each loop crosses over at only 12 to 14 Hz, near
 # the position loop's 8 Hz, and the tool's turn, 30 times the slide, rang at 7.8 Hz after a move, 47 and 34 mrad in its
