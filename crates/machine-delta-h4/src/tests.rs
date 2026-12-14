@@ -907,3 +907,18 @@ fn the_tubes_kinetic_energy_is_the_cantilever_modes() {
     close(light.root_inertia, 4.5714e-3, 1e-4, "a hub on the axis");
     close(light.tube_mass, 0.96, 1e-12, "the tube mass");
 }
+
+/// The carriage is checked against the forearm rods' plate ends: it sits on the slide between the plate's two parts,
+/// which the tool's turn moves under it, so the two are not joined. At the cycle's quarter turn (pose -0.1525, 0,
+/// -0.851, turn pi/2) the plate end of a rod of arm 1 lies 33.0 mm from the carriage's centre along x and 13.0 mm
+/// across (from the scene's parts there), inside its 80 mm square: 40 - 33.0 = 7.0 mm from its nearest face, and the
+/// rod's 7 mm radius beyond, -14.0 mm. Until 14 December 2026 the check joined every pair nearer than
+/// profile.min_clearance_m (25 mm) at the start pose, where these two lie 24.6 mm apart at the shipped plate radius of
+/// 70 mm and 25.1 mm at 70.5 mm: the overlap was reported at the second and not at the first.
+#[test]
+fn the_carriage_is_checked_against_the_rods_ends_which_the_tool_s_turn_moves_under_it() {
+    use sim_components::collision::{Body, check_cycle};
+    let own = check_cycle(&ENTRY, &ENTRY.config()).unwrap().unwrap().own.unwrap();
+    assert_eq!(own.bodies, [Body::Box(0), Body::Capsule(2)], "{own:?}");
+    close(own.clearance, -0.0140, 0.01, "the carriage over a rod's plate end, m");
+}

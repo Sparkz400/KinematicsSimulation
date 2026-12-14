@@ -2299,6 +2299,34 @@ impl Machine for H4 {
         out
     }
 
+    /// The parts that meet at a joint, as `collision_capsules` and `collision_bodies` order them: the carriage with the
+    /// plate parts it slides on, the tool's bar it carries and the payload under it; the tool's bar with the plate
+    /// parts' racks it meshes with and the payload it grips; each plate part with the four rods on its ends, which sit
+    /// there side by side, 13 to 14 mm apart; each pair of rods with its upper arm. Every other pair is checked, the
+    /// carriage against the rods' ends too: it rides on the slide, so the tool's turn moves them against each other.
+    fn connected_bodies(&self, _s: &[f64], boxes: usize, capsules: usize) -> Option<Vec<(usize, usize)>> {
+        if capsules != 15 {
+            return None;
+        }
+        let (plate, tool) = (|part: usize| boxes + part, boxes + 14);
+        let rods = |k: usize| [boxes + 2 + 3 * k, boxes + 3 + 3 * k];
+        let mut pairs = vec![(0, plate(0)), (0, plate(1)), (0, tool), (plate(0), tool), (plate(1), tool)];
+        // The payload hangs from the tool, below the carriage.
+        if boxes > 1 {
+            pairs.extend([(1, tool), (0, 1)]);
+        }
+        for k in 0..4 {
+            let (on, arm, [a, b]) = (plate(k / 2), boxes + 4 + 3 * k, rods(k));
+            pairs.extend([(on, a), (on, b), (a, arm), (b, arm)]);
+        }
+        // The rods on one plate part, at its two ends.
+        for part in 0..2 {
+            let ends: Vec<usize> = (2 * part..2 * part + 2).flat_map(rods).collect();
+            pairs.extend(ends.iter().enumerate().flat_map(|(i, &a)| ends[i + 1..].iter().map(move |&b| (a, b))));
+        }
+        Some(pairs)
+    }
+
     /// With effects.joint_elasticity: per arm its gearbox's spring (K1) between the rotor and the rest of the motor's
     /// rigid inertia at the pose, over the ratio squared; the arms' bending and the amplifier are left out.
     fn trains(&self, tool_pose: &[f64]) -> Vec<Option<sim_core::Train>> {

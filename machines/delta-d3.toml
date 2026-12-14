@@ -460,6 +460,9 @@ settling_tolerance_m = 0.0005
 # catalog/siemens/gearbox_sp.csv) prints 347 N m as the rated torque and, as the maximum, 278 N m: the geared motor's
 # (15 N m at ratio 20 and 94 %), which motor-peak judges against the motor's own limit. (This said NRB080-05-20 before
 # 13 December 2026, whose 120 and 192 N m these never were.)
+# WITTENSTEIN rates T2B for at most 1000 cycles an hour (catalog/wittenstein/gearbox_sp.meta.toml); above that its
+# catalogue lowers it by a shock factor, which the catalogue's files do not carry and which is not applied here. The
+# cycle repeats every 0.72 s, 5000 times an hour: gearbox_max_torque_nm may overstate what the gearbox takes.
 gearbox_rated_torque_nm = 259.0
 gearbox_max_torque_nm = 347.0
 # [catalogue] WITTENSTEIN SP+ 100 MF, two stages: maximum input speed 6500 r/min.
@@ -483,14 +486,19 @@ line_module_efficiency = 0.98
 required_life_h = 20000.0
 # Reliability of the bearing lives, %: the life factor a1 of ISO 281 (see docs/config-reference.md). 90 to 99.95.
 bearing_reliability_percent = 90.0
-# The output speed at which the planet bearings last 20000 h at the rated torque, for the gearbox life.
-# [estimate] the NRB060 ratio 5 figure (175 r/min, Table 7-15 of the manual) scaled with the ratio's slower planets:
-# not printed for the NRB080-05-20.
-gearbox_reference_speed_rpm = 59.0
+# The output speed n2B at which the planet bearings last 20000 h at the rated torque, for the gearbox life
+# 20000 h * (n2B / n2) * (M2N / M2eq)^(10/3), whose M2N is gearbox_rated_torque_nm. [catalogue] Siemens prints
+# n2B = 59 r/min for the SP100, two stages, ratio 20, frame 05 (equipment manual 04/2025, Table 6-74, standard
+# lubricant) at its own rated torque, 347 N m (Table 6-61); with WITTENSTEIN's T2N 259 N m above as M2N the same life
+# needs n2B = 59 * (347 / 259)^(10/3) = 156.4 r/min, derived so that the formula takes Siemens' pair. (59 r/min with
+# 259 N m, until 14 December 2026, gave 0.377 of that life.) A gearbox named in [parts] does not set it: naming
+# SP100-05-20 brings Siemens' 347 N m as M2N, and with it 59 r/min is the figure.
+gearbox_reference_speed_rpm = 156.4
 # The fatigue of the gearbox's gearing above its rated torque, by Palmgren and Miner's damage sum over the cycle's
 # output torque (Siemens' own method is in its gearbox manual, which is not in this repository), on a Woehler line
-# through Siemens' two figures: gearbox_max_torque_nm (M2max) for at most 30000 output revolutions (equipment manual
-# 04/2025, chapter 6), and no damage at or below gearbox_rated_torque_nm (M2N). A torque M between allows
+# through gearbox_max_torque_nm (M2max, here WITTENSTEIN's T2B; see its rate of cycles above) for at most 30000 output
+# revolutions, the figure Siemens gives its own maximum (equipment manual 04/2025, chapter 6), and no damage at or
+# below gearbox_rated_torque_nm (M2N, WITTENSTEIN's T2N). A torque M between allows
 # 30000 * (M2max / M)^k output revolutions.
 # [estimate] k = 8.7, the slope of the tooth root's S-N line of case-hardened gears in ISO 6336-3 (life factor 2.5 at
 # 10^3 load cycles, 1 from 3 * 10^6: ln(3000) / ln(2.5)), the root stress in proportion to the torque.

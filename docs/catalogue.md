@@ -195,7 +195,7 @@ Columns as the other gearbox files, and `backlash_reduced_rad`: the backlash of 
 - Siemens fits the SP+ to 1FT2 motors only ("Coaxial precision gearbox only for 1FT2", chapter 3.1). The frame code is the 1FT2's.
 - As printed, the frames 04 and 05 have a rated torque (347 N m, Table 6-61) above their maximum (278 N m, chapter 6.5.2): the maximum is the geared motor's, 15 N m of a 1FT2105 at ratio 20 and 94 %. WITTENSTEIN's own sheet for the SP+ 100 MF gives T2N 259 N m and T2B 347 N m. Both are kept as Siemens prints them.
 - `mass_kg` (added 14 November 2026): Table 6-72, 7.1 kg for frames 03 and 04; frame 05 prints 7.2 kg with a 1FT2205 and 7.3 kg with a 1FT2105, and the row keeps the 1FT2105's.
-- Not in the file: the other SP+ sizes, one stage, TP+, forces, reference speeds (the delta configs take 59 r/min from Table 6-74 by hand) and the no-load torque (WITTENSTEIN's sheet, in the delta configs).
+- Not in the file: the other SP+ sizes, one stage, TP+, forces, reference speeds (the delta configs take 59 r/min from Table 6-74 by hand, given at Siemens' rated 347 N m, and rescale it to WITTENSTEIN's T2N 259 N m, which they rate: 59 · (347 / 259)^(10/3) = 156.4 r/min, so that the life formula takes one sheet's pair) and the no-load torque (WITTENSTEIN's sheet, in the delta configs).
 - Read by the simulator since 14 November 2026: a gearbox by name, `SP100-05-20`, or `SP100-05-20-r` for the reduced backlash, and the search, which offers it on a 1FT2 only (`siemens-sp`). The delta pickers D2 and D3 write its numbers into their configs.
 
 ### `siemens/gearbox_mass.csv`
