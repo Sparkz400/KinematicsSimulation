@@ -1039,7 +1039,8 @@ Jede Prüfung besteht. Motor 1 trägt mehr als beim D3 (Spitze 0,553 gegen 0,471
 
 `delta-h4` ist ein Vierarm-Delta der Bauart Quattro / H4, ausgelegt nahe der Klasse des Omron Quattro s650H: Arbeitsraum
 1300 mm im Durchmesser, 250 mm hoch am Rand und 450 mm in der Mitte, 6 kg Nutzlast, vier Siemens 1FK2105-6AF an
-S210-Umrichtern hinter Planetengetrieben mit Übersetzung 20 (NRB120-05-20). Omron veröffentlicht weder Geometrie noch
+S210-Umrichtern hinter Planetengetrieben mit Übersetzung 20 (WITTENSTEIN SP+ 100 MF, spielreduziert, höchstens 3
+Winkelminuten). Omron veröffentlicht weder Geometrie noch
 Massen oder Antriebe; jeder solche Wert ist eine Schätzung (`[estimate]`) mit Grenzen
 ([die Konfiguration](../../crates/machine-delta-h4/default.toml)). Es gibt keinen vierten Motor für das Werkzeug: Die
 Plattform besteht aus zwei Teilen, die Arme 1 und 2 tragen den einen, die Arme 3 und 4 den anderen, und die Teile
@@ -1052,24 +1053,26 @@ sich das Werkzeug auf jeder Querfahrt um 90° dreht, 100 mm unter der Oberkante 
 
 ```text
 $ sim-cli verdicts delta-h4
-motor-peak,1,0.5721,1.000,ok,1,not-stated,
-motor-thermal,1,33.48,100.0,ok,K,catalogue,
-gearbox-peak,1,244.8,416.0,ok,N m,catalogue,
+motor-peak,1,0.5396,1.000,ok,1,not-stated,
+motor-thermal,1,31.41,100.0,ok,K,catalogue,
+gearbox-peak,1,237.2,347.0,ok,N m,catalogue,
 ...
-settling,,0.0004359,0.0005000,ok,m,estimate,
+settling,,0.0003636,0.0005000,ok,m,estimate,
+self-collision,,0.02800,0.02500,ok,m,not-stated,
 singularity,,2.028,5.000,ok,1,estimate,
-thermal-warm-start,,0.009744,0.1000,ok,K,fixed,
+thermal-warm-start,,0.007569,0.1000,ok,K,fixed,
 ```
 
-Jede Prüfung besteht, das Einschwingen knapp, ein Befund der Bauart: Die Drehung des Werkzeugs ist das 30-Fache der
-Verschiebung der Plattform, also drehen Verdrehung und Spiel der Armgetriebe, die die Geber der Motoren nicht sehen, und
-das Nachschwingen der Verschiebung nach der Querfahrt das Werkzeug in der Verweilzeit: 0,44 mm der erlaubten 0,5 mm
-(der Fehler einer Drehachse in rad als mm gezählt). Mit dem Spiel des Katalogs von 9 Winkelminuten
+Jede Prüfung besteht, das Einschwingen mit der kleinsten Reserve, ein Befund der Bauart: Die Drehung des Werkzeugs ist
+das 30-Fache der Verschiebung der Plattform, also drehen Verdrehung und Spiel der Armgetriebe, die die Geber der Motoren
+nicht sehen, und das Nachschwingen der Verschiebung nach der Querfahrt das Werkzeug in der Verweilzeit: 0,36 mm der
+erlaubten 0,5 mm (der Fehler einer Drehachse in rad als mm gezählt), 0,42 mm im ungünstigsten Fall der Grenzen
+(`--bands`, das Spiel bei seinen 3 Winkelminuten). Mit den 9 Winkelminuten eines Standardgetriebes
 (`--set gearbox.backlash_rad=2.618e-3`) scheitert es mit 0,88 mm; mit 1 Winkelminute und einem Input Shaper bei 12 Hz
 (`--set gearbox.backlash_rad=2.909e-4 --set effects.input_shaping=true --set profile.shaper_frequency_hz=12 --set profile.shaper_damping=0.1`)
-0,31 mm. Motor 1 (entlang +x, der Richtung des Zyklus) arbeitet am meisten: 0,57 seiner Spitze, 33 K Erwärmung der
-Wicklung; die Motoren 2 und 4 tragen 0,26 und 0,27. `sim-cli modes delta-h4` nennt die vier Moden der Arme (in der Mitte zweimal
-30,5 Hz, 46,8 und 51,9 Hz; am Rand 20 Hz) und die Drehung des Werkzeugs an der Übersetzung (76,5 Hz mit Nutzlast).
+0,29 mm. Motor 1 (entlang +x, der Richtung des Zyklus) arbeitet am meisten: 0,54 seiner Spitze, 31 K Erwärmung der
+Wicklung; die Motoren 2 und 4 tragen 0,25 und 0,26. `sim-cli modes delta-h4` nennt die vier Moden der Arme (in der Mitte zweimal
+36,2 Hz, 55,5 und 61,6 Hz; am Rand 24 Hz) und die Drehung des Werkzeugs an der Übersetzung (76,5 Hz mit Nutzlast).
 
 ### SCARA und Sechsachsroboter im Werkzeugraum
 
@@ -1101,8 +1104,8 @@ sim-cli verdicts arm-on-track --config crates/machine-joint-kit/config/arm-on-tr
 
 Der Standardzyklus greift bei 0,5 m links des Arms und legt bei 3,5 m rechts ab, der Arm schwenkt herum, während die
 Schiene fährt, und leer zurück: 7,27 s, jede Prüfung besteht; der Motor der Schiene bei 15 % seines Spitzenmoments und
-seinen Nenn-3000 1/min, die Zähne der Zahnstange bei 583 ihrer 2400 N, der höchstbelastete Führungswagen bei 896 N
-(3584 N für den Satz von vier, gegen 320 N je Wagen aus dem Gewicht allein). Im Werkzeugraum sind die Achsen die
+seinen Nenn-3000 1/min, die Zähne der Zahnstange bei 584 ihrer 2400 N, der höchstbelastete Führungswagen bei 887 N
+(3547 N für den Satz von vier, gegen 320 N je Wagen aus dem Gewicht allein). Im Werkzeugraum sind die Achsen die
 Stellung der Schiene neben x, y, z, rx, ry, rz des Flanschs (`kinematics.tool_axes = ["j1", "x", ...]`): sieben Achsen
 für sieben Gelenke, die Schiene vorgegeben und der Arm für die Lage gelöst, eine Gerade bewegt also Schiene und Flansch
 zusammen gerade.

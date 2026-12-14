@@ -1061,7 +1061,7 @@ Every check passes. Motor 1 carries more than on the D3 (peak 0.553 against 0.47
 
 `delta-h4` is a four-arm delta of the Quattro / H4 type, sized near the Omron Quattro s650H class: working range 1300 mm
 across, 250 mm high at the edge and 450 mm at the centre, 6 kg payload, four Siemens 1FK2105-6AF on S210 converters
-behind planetary gearboxes of ratio 20 (NRB120-05-20). Omron publishes no geometry, masses or drives; every such value is
+behind planetary gearboxes of ratio 20 (WITTENSTEIN SP+ 100 MF, reduced backlash, at most 3 arcmin). Omron publishes no geometry, masses or drives; every such value is
 an `[estimate]` with bounds ([the config](../crates/machine-delta-h4/default.toml)). There is no fourth motor for the
 tool: the plate is in two parts, arms 1 and 2 carrying one and arms 3 and 4 the other, and the parts slide against each
 other; a pinion between a rack on each part and a gear stage turn the tool by 30 rad per metre of half slide
@@ -1072,23 +1072,25 @@ amplifier's twist at the tool.
 
 ```text
 $ sim-cli verdicts delta-h4
-motor-peak,1,0.5721,1.000,ok,1,not-stated,
-motor-thermal,1,33.48,100.0,ok,K,catalogue,
-gearbox-peak,1,244.8,416.0,ok,N m,catalogue,
+motor-peak,1,0.5396,1.000,ok,1,not-stated,
+motor-thermal,1,31.41,100.0,ok,K,catalogue,
+gearbox-peak,1,237.2,347.0,ok,N m,catalogue,
 ...
-settling,,0.0004359,0.0005000,ok,m,estimate,
+settling,,0.0003636,0.0005000,ok,m,estimate,
+self-collision,,0.02800,0.02500,ok,m,not-stated,
 singularity,,2.028,5.000,ok,1,estimate,
-thermal-warm-start,,0.009744,0.1000,ok,K,fixed,
+thermal-warm-start,,0.007569,0.1000,ok,K,fixed,
 ```
 
-Every check passes, `settling` narrowly, a finding of the type: the tool's turn is 30 times the plate's slide, so the
-arms' gearbox twist and backlash, which the motors' encoders do not see, and the ringing of the slide after the traverse
-turn the tool in the dwell: 0.44 mm of the 0.5 mm allowed (a turning axis's error in rad counted as mm). With the
-catalogue's 9 arcmin backlash (`--set gearbox.backlash_rad=2.618e-3`) it fails, 0.88 mm; with 1 arcmin and an input shaper at 12 Hz
+Every check passes, `settling` with the least margin, a finding of the type: the tool's turn is 30 times the plate's
+slide, so the arms' gearbox twist and backlash, which the motors' encoders do not see, and the ringing of the slide after
+the traverse turn the tool in the dwell: 0.36 mm of the 0.5 mm allowed (a turning axis's error in rad counted as mm),
+0.42 mm at the worst of the bounds (`--bands`, the backlash at its 3 arcmin). With an economy gearbox's 9 arcmin
+(`--set gearbox.backlash_rad=2.618e-3`) it fails, 0.88 mm; with 1 arcmin and an input shaper at 12 Hz
 (`--set gearbox.backlash_rad=2.909e-4 --set effects.input_shaping=true --set profile.shaper_frequency_hz=12 --set profile.shaper_damping=0.1`)
-0.31 mm. Motor 1 (along +x, the cycle's direction) works hardest: 0.57 of its peak, 33 K winding rise; motors 2
-and 4 carry 0.26 and 0.27. `sim-cli modes delta-h4` lists the arms' four modes (30.5 Hz twice at the centre, 46.8 and 51.9 Hz;
-20 Hz at the rim) and the tool's turn on the amplifier (76.5 Hz with the payload).
+0.29 mm. Motor 1 (along +x, the cycle's direction) works hardest: 0.54 of its peak, 31 K winding rise; motors 2
+and 4 carry 0.25 and 0.26. `sim-cli modes delta-h4` lists the arms' four modes (36.2 Hz twice at the centre, 55.5 and 61.6 Hz;
+24 Hz at the rim) and the tool's turn on the amplifier (76.5 Hz with the payload).
 
 ### SCARA and six-axis arm in tool space
 
@@ -1119,7 +1121,7 @@ sim-cli verdicts arm-on-track --config crates/machine-joint-kit/config/arm-on-tr
 
 The default cycle picks at 0.5 m on the arm's left and places at 3.5 m on its right, the arm swinging round while the
 track travels, and back empty: 7.27 s, every check passes; the track's motor at 15 % of its peak torque and its rated
-3000 r/min, the rack's teeth at 583 of their 2400 N, the most loaded guide block at 896 N (3584 N for the set of four,
+3000 r/min, the rack's teeth at 584 of their 2400 N, the most loaded guide block at 887 N (3547 N for the set of four,
 against 320 N a block from the weight alone). In tool space the axes are the track's position beside the flange's
 x, y, z, rx, ry, rz (`kinematics.tool_axes = ["j1", "x", ...]`): seven axes for seven joints, the track given and the arm
 solved for the pose, so a line moves the track and the flange straight together.

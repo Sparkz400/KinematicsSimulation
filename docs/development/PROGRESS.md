@@ -5578,3 +5578,36 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
 - **Screw preload** stays 390 N; the rationale gives the ISO 3408-5 lives (35167 h at 900 N to 377364 h at 390 N) and
   HIWIN's 5 % / 10 % of C reference preloads, above the bounds. Stepper axis: n2B dropped (no gearbox). The NRB120's
   hand-typed n1max, FR,max, FR,eq and n2B are named in `gearbox_nrb.meta.toml` with their document.
+
+## Two shipped configs that failed within their bounds (worktree-agent-a84260b67e6368d5b, 2026-12-14)
+
+- **arm on track, settling-angle.** Cause: what is left in the dwell is the strain wave gears' twist under the arm's
+  weight (the shoulder's most), modelled with K1 alone: 2.823 mrad of 3, 3.822 at `gearbox.stiffness_nm_rad` 5e4
+  (`verdicts arm-on-track --bands`). Harmonic Drive's curve for the CSF-32, ratio 80 and up (Table 043-1,
+  `gearbox_csf.csv`: K1 6.7e4 to T1 29 N m, K2 1.1e5 to T2 108 N m, K3 1.2e5), already in the config, holds it:
+  `effects.gearbox_stiffness_curve` is on in the joint kit's `common.toml` (a TOML table cannot be opened twice, so the
+  switch cannot be set per machine) and in the five tool-space configs. 1.864 mrad, 1.697 to 2.123 over the bounds,
+  2.588 with K1, K2, K3 at their low bounds and the efficiency at 0.85 together. New bounds on K2 and K3 where the
+  curve is the catalogue's (arm, table, SCARA and their tool configs): 80 % of the reference values (the catalogue's
+  stated minimum) to 120 %. The curve data was made right for every gear first: the wrists' size 20 gears (arm,
+  arm on track and the tool configs) had the size 32's knees and K2/K3 by inheritance: now the CSF-20's (T1 7, T2 25,
+  K2 2.5e4, K3 2.9e4; their K1 stays the estimate 2.5e4, the table's is 1.6e4); the palletiser's 600 N m gear (K1 2e5,
+  an estimate of no catalogue size) had the size 32's curve with K2 1.1e5 below its K1: now straight (K2 = K3 = K1, knees
+  at 1100 N m), as its joint 4; the SCARA's screw joint 3 and joint 4 straight. With the switch off and on
+  (`--set effects.gearbox_stiffness_curve=false`): palletiser, rack, screw and linear motor axis identical to the
+  digit; arm on track, urdf-arm, SCARA and rotary table move by a few % (urdf-arm settling-angle 2.053 → 1.527 mrad,
+  gearbox-peak 2 286.4 → 293.3 of 333 N m; rotary table settling-angle 2.244e-5 → 2.224e-5 rad). `--bands`: every
+  row ok on arm-on-track, urdf-arm, scara, rotary-table, palletiser and the five tool configs.
+- **delta-h4, settling at 4 arcmin.** Cause: the backlash bound was invented. The config named the Siemens
+  NRB120-05-20 (9 arcmin at two stages, `gearbox_nrb.csv`; NLC and NRK of the size and ratio 9 too) and gave it 3 arcmin,
+  bounded 2 to 4, "a reduced-backlash planetary" that the catalogue has not. The gearbox is now the WITTENSTEIN SP+ 100
+  MF, two stages, ratio 20, 19 mm clamping hub (the 1FK2105's shaft; Siemens fits its SP100 to 1FT2 only), reduced
+  backlash at most 3 arcmin: as the D3, 2.25 arcmin typical, bounds 1.5 to 3; 106570 N m/rad, 0.70 kg cm²; ratings
+  T2N 259, T2B 347 N m, 6500 r/min, n1N 3100 r/min (new row gearbox-thermal-speed), life at Siemens' 59 r/min and 347 N m.
+  Its lighter input moved the velocity loops' crossover to 316 Hz (37.6°, 5.80 dB): gain 0.6 → 0.48 (0.6 · 3.4 / 4.27),
+  over the bounds at least 46.7°, 7.83 dB, 6.09 dB across the backlash. Settling 0.436 → 0.364 mm, 0.309 to 0.418 over
+  the bounds (was 0.510 FAIL); at 4 arcmin it would be 0.492 mm, so the pass does not rest on the narrower bound.
+  `--gearbox SP+100MF-19-20-r --set gearbox.backlash_rad=6.545e-4` gives the hand-typed config's rows to the digit.
+  gearbox-gearing-life (motor 1, only at bounds, was 140516 h) has no row now: no bound takes the torque above T2N
+  (255 N m the highest). Self-collision 28.0 mm unchanged. Modes (`sim-cli modes delta-h4`): 36.2 Hz twice at the
+  centre, 55.5 and 61.6 Hz (were 30.5, 46.8, 51.9), 23.9 Hz at the rim (20.1).

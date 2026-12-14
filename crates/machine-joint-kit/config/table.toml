@@ -316,6 +316,10 @@ joint.friction_coulomb_nm = [1.0, 4.0]
 joint.friction_viscous_nm_s_rad = [0.25, 1.0]
 gearbox.efficiency = [0.65, 0.85]
 gearbox.stiffness_nm_rad = [50000.0, 80000.0]
+# The catalogue's K2 and K3 are reference values, the least about 80 % of them
+# (catalog/harmonicdrive/gearbox_csf.meta.toml); [estimate] as far above.
+gearbox.stiffness_k2_nm_rad = [88000.0, 132000.0]
+gearbox.stiffness_k3_nm_rad = [96000.0, 144000.0]
 gearbox.damping_nm_s_rad = [15.0, 60.0]
 gearbox.inertia_at_input_kgm2 = [1.0e-4, 1.8e-4]
 gearbox.backlash_rad = [0.0, 2.909e-4]
