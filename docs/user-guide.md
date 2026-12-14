@@ -180,8 +180,9 @@ The last three columns (added 13 December 2026, after the five a script may alre
   the shortfall below the least rope tension in N, not the tension.
 
 On the error stream come the checks the config asks for that were not judged, each with why: a rating missing beside
-others of the same check (the winder has `required_life_h` and a gearbox's rated torque but no
-`gearbox_reference_speed_rpm`: `gearbox-life (unwind): not judged: needs ratings.gearbox_reference_speed_rpm`), no axis
+others of the same check (a config with `required_life_h` and a gearbox's rated torque but no
+`gearbox_reference_speed_rpm`, as the winder's until 14 December 2026: `gearbox-life (unwind): not judged: needs
+ratings.gearbox_reference_speed_rpm`), no axis
 of the kind (`settling` on the six-axis arm, which has no axis in m), no dwell in the pass (`settling` on a conveyor
 config, whose grip follows the belt: until 14 December 2026 it read 0 against the tolerance, ok), no motion of the
 setpoint (`tracking`), no two own parts to check (`self-collision`), or judged only by `sim-cli stop`

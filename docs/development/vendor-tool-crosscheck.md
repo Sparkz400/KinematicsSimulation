@@ -201,9 +201,10 @@ the trapezoid): the axis lags first and makes it up later. What the table shows:
   higher (0.769 N m against 0.730): the higher gain excites the belt. No set tried tracks within a few percent with
   the friction on at 1000 m/s³; friction feedforward and the tuned gain together come closest (11.9 and 11.1 m/s²).
   The retune rule errs low on the EGC; nothing was retuned in the configs.
-- **Open**: with `effects.friction_feedforward` and the model `"characteristic"`, a named axis keeps the config's
-  characteristic (`drive.friction_feedforward_torque_nm`, worked out for 15 N); `apply_axis` does not rescale it. The
-  model `"machine"` takes the axis's own friction.
+- **Closed since 14 December 2026**: with `effects.friction_feedforward` and the model `"characteristic"`, a named axis
+  kept the config's characteristic (`drive.friction_feedforward_torque_nm`, worked out for 15 N); `apply_axis` now moves
+  its guide share to the axis's friction and pulley (ELGA-TB-KF-80: 0.084 and 0.192 to 0.2314 and 0.3385 N m at 2.5
+  and 250 rad/s). The model `"machine"` takes the axis's own friction.
 
 Against Festo's 2.01 and 0.58 N m: as compared above (belt rigid) +17 % and +25 %; with the friction fed forward and the
 tuned gain +5.5 % and +16 % (belt elastic +8.4 % and +33 %); the middle of the acceleration phase -7.5 % and +1 %.
@@ -217,6 +218,42 @@ retuned to is low (the EGC's), and the drive's delays and 1 ms profile cycle lag
 no friction). Traced above; no modelling error found, gains not changed. In the middle of the acceleration phase our
 pulley torque is within -7.5 % and +1 % of Festo's. As shipped, the config's own viscous and load-dependent
 friction and its gearbox backlash add to that: +33 % (ELGA) and +108 % (EGC, a backlash impact; +58 % without it).
+
+### Settling of the ELGA-TB-KF-80 (14 December 2026)
+
+Case C with the friction fed forward (`--set 'parts.axis="ELGA-TB-KF-80"' --set effects.friction_feedforward=true`,
+the characteristic rescaled to the axis) fails `settling`: 0.1024 mm against 0.1 mm (1FK2203-2AK on 6SL3210-5HE10-4UF0
+of case A: 0.1121 mm; jerk 1000 m/s³: 0.1023 mm). No shipped config names the axis. The cause is not the
+characteristic (the model `"machine"`, the axis's own friction at the planned speed: 0.1138 mm) but where the encoder
+sits. In the second half of the dwell at 0.9 m (`sim-cli run ... --cycle`) the carriage is 72 to 101 µm short of its
+target: the guide holds it with 39 to 42 N (below its breakaway of 55.27 N) while the belt between pulley and carriage
+is stretched 51 to 56 µm by that force, and the motor, whose encoder the position loop closes on, is itself 6 to 40 µm
+short (its integral rebuilds the torque the characteristic, zero at standstill, stops feeding), the gearbox's give the
+rest. Belt stretch by hand: the carriage at x = 0.9 m on sections of L1 = 0.15 + 0.9 = 1.05 m and L2 = 0.45 + 2 - 0.9
+= 1.55 m (`geo`, teeth rigid), k = EA (1/L1 + 1/L2) = 4.762e5 · 1.5975 = 7.61e5 N/m, so 40.5 N stretches it 53 µm.
+
+What a motor encoder cannot remove: with the motor exactly on target the carriage stays stuck while the belt's pull
+F = k e is below the breakaway, so it may stop up to F_breakaway / k off: 55.27 / 7.61e5 = 0.073 mm as configured, and
+at the corner of the axis's bounds (breakaway 82.9 N, EA 3.81e5 N, k = 6.09e5 N/m) 0.136 mm, over the 0.1 mm limit
+whatever the gains. The runs agree (`verdicts single-axis --bands`, the axis named, Kp as retuned 0.0216 N m s/rad):
+
+| Variant | Nominal | 60 samples: highest, share passing | Worst corner (`--worst`) |
+| --- | --- | --- | --- |
+| Friction not fed forward | 0.0632 mm | 0.1030 mm, 98.3 % | 0.1336 mm |
+| Friction fed forward | 0.1024 mm | 0.1434 mm, 21.3 % | 0.1824 mm |
+| Fed forward, Kp 0.025 (the config's own before the retune) | 0.0984 mm | not run | not run |
+| Fed forward, Kp 0.0344 from `sim-cli tune` (35.2°, 7.35 dB; `margins --bands` 39.9° and 8.0 dB at least) | 0.0909 mm | 0.1312 mm, 54.0 % | 0.1548 mm |
+| Fed forward, Tn 5 ms / Kv 80 1/s / belt rigid | 0.0804 / 0.0803 / 0.0428 mm | not run | not run |
+| Fed forward, position loop on a load-side scale (`effects.load_encoder=true`, 1 µm) | 0.0426 mm | 0.0653 mm, 100 % | 0.0887 mm |
+| Not fed forward, load-side scale | not run | not run | 0.0816 mm |
+
+The gains move the nominal figure (the motor's share) but not the bound: no motor-side tuning holds 0.1 mm across the
+axis's bounds, by hand or run (the tuned gain still passes only 54 % of the samples). This pairing settles to 0.1 mm only
+with the position loop closed on the carriage, a direct measuring system (SINAMICS S120/S210 second encoder, a linear
+scale on the axis), which passes in every run above; on the motor encoder a tolerance of 0.15 mm would be what this
+axis holds within its bounds. Not changed: the single axis's own config names no axis and passes as shipped; the
+retune rule (`catalog::retuned`) scales the gain with the inertias and does not see friction, which is not what limits
+here.
 
 ## Tools not run
 
