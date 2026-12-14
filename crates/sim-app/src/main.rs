@@ -1230,24 +1230,29 @@ fn sync_scene(
         }
         if state.part_ids.is_empty() && !scene.parts.is_empty() {
             // First scene of a machine: the box its parts fill, for the camera to frame, and a floor under it.
-            let corners = scene.parts.iter().flat_map(|p| {
+            let corners = |p: &sim_core::Part| {
                 let t = part_transform(p);
                 // Half the box along each axis: what its turned edges reach together.
                 let (turned, half) = (Mat3::from_quat(t.rotation), t.scale.abs() / 2.0);
                 let reach = turned.x_axis.abs() * half.x + turned.y_axis.abs() * half.y + turned.z_axis.abs() * half.z;
                 [t.translation - reach, t.translation + reach]
-            });
+            };
+            let wider = |(l, h): (Vec3, Vec3), c: Vec3| (l.min(c), h.max(c));
             let (low, high) =
-                corners.fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(l, h), c| (l.min(c), h.max(c)));
-            state.bounds = Some((low, high));
-            state.orbit.target = (low + high) / 2.0;
+                scene.parts.iter().flat_map(corners).fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), wider);
+            // The camera frames the parts wherever the axes take them (`Session::reach`): a lift that starts low rises
+            // out of the start's box.
+            let reach = state.model.session.reach.iter().flat_map(corners).filter(|c| c.is_finite());
+            let (near, far) = reach.fold((low, high), wider);
+            state.bounds = Some((near, far));
+            state.orbit.target = (near + far) / 2.0;
             state.fit = true;
             if let Some((old, ..)) = state.floor.take() {
                 commands.entity(old).despawn();
             }
             // A floor some way around the machine, not to the horizon: under the dark sky it reads as a stage.
             let width = (high - low).x.max((high - low).z) * 2.2 + 0.6;
-            let middle = Vec3::new(state.orbit.target.x, low.y - 0.02, state.orbit.target.z);
+            let middle = Vec3::new((low.x + high.x) / 2.0, low.y - 0.02, (low.z + high.z) / 2.0);
             let ground = materials.add(StandardMaterial {
                 base_color: Color::srgb(0.17, 0.18, 0.2),
                 perceptual_roughness: 0.95,
@@ -1893,15 +1898,7 @@ fn panels(
     let mut hidden = None;
     for (_, at, galley) in labels {
         let size = galley.size() + egui::vec2(10.0, 6.0);
-        let room = view.shrink(4.0);
-        // Within the view across; then down or up by a label's height at a time, nearest first.
-        let x = at.x.clamp(room.left() + size.x / 2.0, (room.right() - size.x / 2.0).max(room.left() + size.x / 2.0));
-        // Three label heights away at most: further, a stack of labels with long leaders reads worse than a dot.
-        let free = (0..7)
-            .map(|i| (if i % 2 == 0 { 1.0 } else { -1.0 }) * ((i + 1) / 2) as f32 * (size.y + 2.0))
-            .map(|dy| egui::Rect::from_center_size(egui::pos2(x, at.y + dy), size))
-            .find(|frame| room.contains_rect(*frame) && !taken.iter().any(|t| t.intersects(*frame)));
-        let Some(frame) = free else {
+        let Some(frame) = label_place(at, size, view.shrink(4.0), &taken) else {
             // No room: a dot where it belongs, and the label over everything while the pointer is on the dot.
             painter.circle_stroke(at, 3.5, egui::Stroke::new(1.5, egui::Color32::WHITE));
             if pointer.is_some_and(|p| p.distance(at) < HIDDEN_LABEL_RADIUS) {
@@ -2348,6 +2345,20 @@ fn config_path(model: &Model, dialog: bool, save: bool, start: &str) -> Option<S
 
 /// How near the pointer has to come to the dot of a label the 3D view had no room for to show it, pixels.
 const HIDDEN_LABEL_RADIUS: f32 = 10.0;
+
+/// Where a label of `size` for the point `at` goes within `room`, free of the frames `taken`: nearest first, `None`
+/// where there is no room.
+fn label_place(at: egui::Pos2, size: egui::Vec2, room: egui::Rect, taken: &[egui::Rect]) -> Option<egui::Rect> {
+    // Within the view across; then down or up by a label's height at a time, nearest first, at each height over the
+    // point and then right and left of it: points in a row (a plate seen edge-on) would all want the same column.
+    let x = |x: f32| x.clamp(room.left() + size.x / 2.0, (room.right() - size.x / 2.0).max(room.left() + size.x / 2.0));
+    // Three label heights away at most: further, a stack of labels with long leaders reads worse than a dot.
+    (0..7)
+        .map(|i| (if i % 2 == 0 { 1.0 } else { -1.0 }) * ((i + 1) / 2) as f32 * (size.y + 2.0))
+        .flat_map(|dy| [0.0, 1.0, -1.0].map(|side| egui::pos2(x(at.x + side * size.x / 2.0), at.y + dy)))
+        .map(|middle| egui::Rect::from_center_size(middle, size))
+        .find(|frame| room.contains_rect(*frame) && !taken.iter().any(|t| t.intersects(*frame)))
+}
 
 /// For checking the window without a person in front of it: with SIM_APP_SCREENSHOT=path set, the app
 /// starts the cycle, measures the tuning of the first axis, runs the three analyses (the cycle with its

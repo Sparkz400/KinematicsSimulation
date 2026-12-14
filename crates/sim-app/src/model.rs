@@ -1184,6 +1184,17 @@ fn texts(lang: &str, entry: &MachineEntry) -> Translations {
     tr
 }
 
+/// `texts` with a name for each motor that has none: a machine file's motor without a `key`, whose default
+/// (`motor-mx`) no registered machine has, is called by its id in the file, "Motor mx".
+fn texts_named(lang: &str, entry: &MachineEntry, session: &Session) -> Translations {
+    let mut tr = texts(lang, entry);
+    for motor in session.motors.iter().filter(|m| !tr.has(m.key)).collect::<Vec<_>>() {
+        let name = tr.tr_arg("ui-motor-named", motor.id);
+        tr.add(&format!("{} = {name}", motor.key));
+    }
+    tr
+}
+
 /// The quantity a setpoint or command belongs to: "position-setpoint" is drawn with "position".
 fn actual_quantity(quantity_key: &str) -> Option<&str> {
     quantity_key.strip_suffix("-setpoint").or_else(|| quantity_key.strip_suffix("-command"))
@@ -1248,7 +1259,7 @@ impl Model {
         let mut model = Self {
             entry,
             lang,
-            tr: texts(lang, entry),
+            tr: texts_named(lang, entry, &session),
             scopes: scopes_for(&session.signals),
             accepted: config.clone(),
             sent: VecDeque::new(),
@@ -1522,7 +1533,7 @@ impl Model {
 
     pub fn set_language(&mut self, lang: &'static str) {
         self.lang = lang;
-        self.tr = texts(lang, self.entry);
+        self.tr = texts_named(lang, self.entry, &self.session);
     }
 
     pub fn set_paused(&mut self, paused: bool) {
@@ -4319,6 +4330,25 @@ impl Model {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    /// A machine file's motors that have no name of their own read "Motor mx" by their id in the file, in either
+    /// language, not "motor-mx"; a name the file gives (`key`) or a registered machine has for the default stays.
+    #[test]
+    fn a_machine_files_motor_without_a_name_is_called_by_its_id() {
+        let file = |name: &str| {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines").join(name);
+            sim_machines::load_file(&path).unwrap()
+        };
+        let names = |model: &Model| -> Vec<String> {
+            model.session.motors.iter().map(|m| model.tr.tr(m.key).to_string()).collect()
+        };
+        let mut model = Model::new(file("five-axis-table.toml"), "en");
+        assert_eq!(names(&model), ["Motor mx", "Motor my", "Motor mz", "Motor ma", "Motor mc"]);
+        model.set_language("de");
+        assert_eq!(names(&model), ["Motor mx", "Motor my", "Motor mz", "Motor ma", "Motor mc"]);
+        assert_eq!(names(&Model::new(file("corexy.toml"), "en")), ["Motor A", "Motor B"]);
+        assert_eq!(names(&Model::new(file("delta-d3.toml"), "de")), ["Motor Arm 1", "Motor Arm 2", "Motor Arm 3"]);
+    }
 
     /// A sweep at which every frequency of one motor is left out (the machine drifted, or never settled) and another
     /// motor has its points: the others are shown, the first one's response empty with its frequencies named left out

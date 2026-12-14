@@ -718,3 +718,4 @@ ui-view-ortho-hint = Zeichnet die Ansicht ohne Perspektive: parallele Kanten ble
 ui-view-axis-x = X
 ui-view-axis-y = Y
 ui-view-axis-z = Z
+ui-motor-named = Motor { $arg }
