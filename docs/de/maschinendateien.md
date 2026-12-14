@@ -252,7 +252,7 @@ Motorsignale und von `--motor N`.
 | | `stroke_rad` | | Bereich einer Drehachse ab 0, rad, an Stelle von `stroke_m` |
 | | `incline_deg` | | Winkel über der Waagrechten, Grad, 90 senkrecht und nach + steigend; Vorgabe 0; bei einer Drehachse die Neigung der Achse, um die sie dreht, aus der Senkrechten (0, eine C-Achse) nach x (90, eine A-Achse) |
 | `motor` | `id` | Pflicht | ein Servomotor mit seinem Antrieb; Signale `motor.<id>.*` |
-| | `key` | | Übersetzungsschlüssel seines Namens; Vorgabe `motor-<id>` |
+| | `key` | | Übersetzungsschlüssel seines Namens; Vorgabe `motor-<id>`. Wo keine registrierte Maschine diesen Schlüssel benennt, heißt der Motor nach der einen Achse, die er antreibt, „Motor X“ (nummeriert, wo mehrere Motoren sie antreiben, „Motor X1“, „Motor X2“), sonst nach seiner ID, „Motor a“, in App, CLI und Bericht gleich |
 | `gearbox` | `motor` | Pflicht | der Motor, der es antreibt; ein Getriebe je Motor (keins bei einem Linearmotor); Übersetzung 1 ist eine Kupplung |
 | `pulley` | `gearbox` | Pflicht | das Getriebe, dessen Abtrieb sie dreht; eine Scheibe, Spindel, Zahnstange oder ein Rundtisch je Getriebe |
 | | `radius_m` | Pflicht | Wirkradius, m |

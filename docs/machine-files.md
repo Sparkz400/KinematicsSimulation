@@ -247,7 +247,7 @@ the file. The order of the motors in the file is the order of the motor signals 
 | | `stroke_rad` | | a rotary axis's range from 0, rad, in place of `stroke_m` |
 | | `incline_deg` | | angle above the horizontal, deg, 90 vertical and rising towards +; default 0; on a rotary axis the tilt of the axis it turns about from the vertical (0, a C axis) towards x (90, an A axis) |
 | `motor` | `id` | required | a servo motor with its drive; signals `motor.<id>.*` |
-| | `key` | | translation key of its name; default `motor-<id>` |
+| | `key` | | translation key of its name; default `motor-<id>`. Where no registered machine names that key, the motor is named after the one axis it drives, "Motor X" (numbered where several motors drive it, "Motor X1", "Motor X2"), else by its id, "Motor a", in the app, the CLI and the report alike |
 | `gearbox` | `motor` | required | the motor that drives it; one gearbox per motor (none for a linear motor); ratio 1 is a coupling |
 | `pulley` | `gearbox` | required | the gearbox whose output turns it; one pulley, screw, rack or rotary per gearbox |
 | | `radius_m` | required | pitch radius, m |
