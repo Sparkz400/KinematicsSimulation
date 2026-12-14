@@ -1430,6 +1430,17 @@ fn a_catalogue_gearbox_moves_the_guide_share_of_the_friction_characteristic_to_i
     assert!((alone[0] - 0.050_816_3).abs() < 1e-6 && (alone[1] - 0.095_652_0).abs() < 1e-6, "{alone:?} N m");
 }
 
+/// A guide set by name (a mechanical axis) moves the guide share of the friction characteristic too: four HIWIN HGH15CA
+/// carriages drag 4 x 4.7 N in their seals, 18.8 N more on the guide's 15 N, through r / (i eta) = 0.02 / (5 * 0.95) m
+/// 0.079158 N m more at every speed: 0.163158 and 0.271158 N m (until 14 December 2026 it stayed 0.084 and 0.192).
+#[test]
+fn a_catalogue_guide_set_moves_the_guide_share_of_the_friction_characteristic() {
+    let mut cfg = machine_single_axis::ENTRY.config();
+    sim_components::catalog::apply_axis(&mut cfg, "HGH15CAx4", Some(&machine_single_axis::ENTRY)).unwrap();
+    let torques = cfg.f64s("drive.friction_feedforward_torque_nm").unwrap();
+    assert!((torques[0] - 0.163_157_9).abs() < 1e-6 && (torques[1] - 0.271_157_9).abs() < 1e-6, "{torques:?} N m");
+}
+
 /// A gearbox by name brings its thermal input speed n1N as `ratings.gearbox_rated_input_speed_rpm`, though the config
 /// had none: the Neugart PLE040 3:1 prints 5000 r/min (523.599 rad/s in the file).
 #[test]

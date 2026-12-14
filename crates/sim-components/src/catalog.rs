@@ -1871,7 +1871,9 @@ fn axis_weight(cfg: &Config, axis: &AxisData) -> f64 {
 /// "+" (e.g. "R25-20K4-FSC+HGH25CAx4"), as `mechanics::apply_mech_axis` puts them in.
 pub fn apply_axis(cfg: &mut Config, name: &str, entry: Option<&MachineEntry>) -> Result<(), ConfigError> {
     let Some(axis) = axis_data(name) else {
-        return mechanics::apply_mech_axis(cfg, name).unwrap_or_else(|| Err(unknown("axis", name)));
+        let guide_before = guide_feedforward(cfg);
+        mechanics::apply_mech_axis(cfg, name).unwrap_or_else(|| Err(unknown("axis", name)))?;
+        return move_guide_share(cfg, guide_before);
     };
     match axis_refusal(cfg, &axis) {
         "axis-kind" => return Err(ConfigError::Invalid("parts.axis".into())),
