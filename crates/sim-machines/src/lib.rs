@@ -50,14 +50,16 @@ pub fn find(id: &str) -> Option<&'static MachineEntry> {
 /// Everything core, components and `machine` name, in one language, and every registered machine's own name (for lists
 /// of machines). Front ends add their own labels. A registered machine's labels come from its own crate first, then from
 /// the shared components, never from another machine's (where several machine crates had the same key, the last
-/// registered one's wording won on every machine without its own). A machine file has no labels of its own: its tables
-/// are the registered machines', so it borrows theirs, beneath the shared ones.
+/// registered one's wording won on every machine without its own). A machine file's tables are the registered machines',
+/// so it borrows their labels, beneath the shared ones; its own are its motors' names (`sim_netlist`: "Motor X"), which
+/// only fill the keys nothing borrowed names.
 pub fn translations(lang: &str, machine: &MachineEntry) -> Translations {
     let mut out = Translations::default();
     let texts = |sources: &'static [(&'static str, &'static str)]| {
         sources.iter().filter(move |(l, _)| *l == lang).map(|(_, text)| *text)
     };
-    if !MACHINES.iter().any(|m| m.id == machine.id && std::ptr::eq(m.i18n, machine.i18n)) {
+    let file = !MACHINES.iter().any(|m| m.id == machine.id && std::ptr::eq(m.i18n, machine.i18n));
+    if file {
         MACHINES.iter().flat_map(|m| texts(m.i18n)).for_each(|t| out.add(t));
     }
     texts(sim_core::i18n::I18N).chain(texts(sim_components::I18N)).for_each(|t| out.add(t));
@@ -66,7 +68,13 @@ pub fn translations(lang: &str, machine: &MachineEntry) -> Translations {
             texts(m.i18n).flat_map(str::lines).find(|l| l.split_once('=').is_some_and(|(k, _)| k.trim() == m.key));
         name.into_iter().for_each(|line| out.add(line));
     }
-    texts(machine.i18n).for_each(|t| out.add(t));
+    if file {
+        let unnamed = |l: &&str| l.split_once('=').is_some_and(|(k, _)| !out.has(k.trim()));
+        let own: Vec<&str> = texts(machine.i18n).flat_map(str::lines).filter(unnamed).collect();
+        own.into_iter().for_each(|l| out.add(l));
+    } else {
+        texts(machine.i18n).for_each(|t| out.add(t));
+    }
     out
 }
 
