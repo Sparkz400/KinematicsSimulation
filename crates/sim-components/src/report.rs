@@ -403,7 +403,7 @@ pub fn make(
         title: format!("{} – {}", t("report-title"), tr.tr(entry.key)),
         blocks,
         passed,
-        not_judged: unjudged.len(),
+        not_judged: unjudged.iter().filter(|n| n.is_gap()).count(),
     })
 }
 

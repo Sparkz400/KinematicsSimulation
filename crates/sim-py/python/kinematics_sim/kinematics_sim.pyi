@@ -164,7 +164,8 @@ def verdicts(
 
 def not_judged(config: Config, judged: dict[str, Any], *, lang: Literal["en", "de"] = "en") -> dict[str, list[Any]]:
     """The checks the config asks for that `judged` (a `verdicts` result of the same config) has no row of: check,
-    motor and reason. No pass and no failure."""
+    motor, reason and gap (True where it could be judged here and is not: a rating missing, or judged by the stop study
+    alone; False where the machine or its cycle has nothing it could judge). No pass and no failure."""
 
 def sizing(
     config: Config,

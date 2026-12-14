@@ -2348,13 +2348,17 @@ fn report_lists_every_verdict_and_the_source_of_each_input() {
 #[test]
 fn report_says_no_check_fails_and_how_many_were_not_judged() {
     let html = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("not-judged-report.html");
-    for (lang, said) in
-        [("en", "no check fails, 1 not judged"), ("de", "keine Prüfung durchgefallen, 1 nicht bewertet")]
-    {
-        let out = cli(&["report", "screw-axis", "--lang", lang, "--out", html.to_str().unwrap()]);
+    // The winder's gearbox lives lack their reference speed: two gaps. The screw axis has no two own parts, so its
+    // self-collision is listed as not judged by `verdicts` but is no gap: the report signs off every check.
+    for (machine, lang, said) in [
+        ("winder", "en", "no check fails, 2 not judged"),
+        ("winder", "de", "keine Prüfung durchgefallen, 2 nicht bewertet"),
+        ("screw-axis", "en", "every check passes"),
+    ] {
+        let out = cli(&["report", machine, "--lang", lang, "--out", html.to_str().unwrap()]);
         assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
         let err = text(&out.stderr);
-        assert!(err.contains(said) && !err.contains("every check passes"), "{lang}: {err}");
+        assert!(err.contains(said), "{machine} {lang}: {err}");
     }
 }
 
