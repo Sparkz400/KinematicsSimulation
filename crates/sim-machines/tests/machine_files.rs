@@ -4,7 +4,7 @@
 use sim_components::Sim;
 use sim_components::analysis::{analyse_cycle, verdicts};
 use sim_core::{Config, ConfigError, Machine, MachineEntry};
-use sim_machines::{MACHINES, find, load_file};
+use sim_machines::{LANGUAGES, MACHINES, find, load_file, translations};
 use std::path::{Path, PathBuf};
 
 fn root() -> PathBuf {
@@ -1124,4 +1124,32 @@ fn a_belt_in_the_y_z_plane_turns_its_wheels_about_x() {
     assert!(f.angular[1].abs() < 1e-12, "{:?}", f.angular);
     assert!((f.angular[2] - 5.0 * x * vy).abs() < 1e-12, "{:?}", f.angular);
     assert!((f.angular[0] - lx).abs() < 1e-12, "{} against {lx}", f.angular[0]);
+}
+
+/// A machine file's motor without a name of its own is named after the one axis it drives, in every language and for
+/// every front end (the CLI and the report take `translations` as the app does; until 14 December 2026 they showed the
+/// key, "motor-mx"): the XYZ portal's "Motor X", "Motor Y", "Motor Z", the dual gantry's two X motors numbered. A name a
+/// registered machine has for the key stays (the CoreXY's motors a and b drive both axes: "Motor A", "Motor B").
+#[test]
+fn a_machine_files_motors_are_named_after_the_axis_they_drive() {
+    for lang in LANGUAGES {
+        let names = |name: &str| -> Vec<String> {
+            let entry = file(name);
+            let tr = translations(lang, entry);
+            let machine = (entry.build)(&entry.config()).unwrap();
+            machine.motors().iter().map(|m| tr.tr(m.key).to_string()).collect()
+        };
+        assert_eq!(names("xyz-portal.toml"), ["Motor X", "Motor Y", "Motor Z"], "{lang}");
+        assert_eq!(names("dual-gantry.toml"), ["Motor X1", "Motor X2", "Motor Y"], "{lang}");
+        assert_eq!(names("corexy.toml"), ["Motor A", "Motor B"], "{lang}");
+        // A key the file gives is its name, translated where a registered machine has it, else as written.
+        let text = std::fs::read_to_string(root().join("machines/xyz-portal.toml")).unwrap();
+        let named =
+            sim_machines::load_text(&text.replacen("id = \"mx\"", "id = \"mx\"\nkey = \"Spindle X\"", 1), "named")
+                .unwrap();
+        let tr = translations(lang, named);
+        let motors: Vec<String> =
+            (named.build)(&named.config()).unwrap().motors().iter().map(|m| tr.tr(m.key).to_string()).collect();
+        assert_eq!(motors, ["Spindle X", "Motor Y", "Motor Z"], "{lang}");
+    }
 }

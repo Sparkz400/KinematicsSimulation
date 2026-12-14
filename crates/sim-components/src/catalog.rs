@@ -1380,9 +1380,11 @@ pub fn estimated_gearbox_data(cfg: &Config, name: &str) -> Vec<&'static str> {
 /// rated torque: makers give the efficiency at full load), the no-load running torque and its speed, and the stiffness
 /// curve (a strain wave gear's K1 to K3 with its knees T1 and T2 and its hysteresis; a gearbox without one is linear,
 /// both knees at its rated torque and K2 = K3 = its stiffness, as `docs/config-reference.md` says for a planetary
-/// gearbox).
+/// gearbox). The guide share of the drive's friction characteristic moves to the new ratio and efficiency
+/// (`move_guide_share`).
 pub fn apply_gearbox(cfg: &mut Config, name: &str) -> Result<(), ConfigError> {
     let (gearbox, reduced) = mechanics::find_gearbox(name).ok_or_else(|| unknown("gearbox", name))?;
+    let guide_before = guide_feedforward(cfg);
     // A peak the old gearbox's cap held may rise to the motor's own; one the config set lower stays its own.
     let held_by_cap = cfg.f64("drive.peak_torque_nm").is_ok_and(|peak| peak >= pulley_allowed(cfg) * (1.0 - 1e-12));
     let get = |column: &str| number(&gearbox.row, column);
@@ -1482,7 +1484,7 @@ pub fn apply_gearbox(cfg: &mut Config, name: &str) -> Result<(), ConfigError> {
     {
         cap_peak_torque(cfg, if held_by_cap { peak.max(current * constant) } else { peak })?;
     }
-    Ok(())
+    move_guide_share(cfg, guide_before)
 }
 
 /// A belt's values at a width, from the rows of its profile in `belts.csv`: linear between the standard widths,
@@ -1921,12 +1923,20 @@ pub fn apply_axis(cfg: &mut Config, name: &str, entry: Option<&MachineEntry>) ->
             }
         }
     }
-    // The drive's friction characteristic was set for the config's guide and pulley: its guide share moves to the
-    // axis's, on a one-motor axis (an XZ gantry's two motors share the X guide, which neither motor's characteristic
-    // tells apart: kept there). A characteristic of zeros is none recorded, and stays none.
+    move_guide_share(cfg, guide_before)
+}
+
+/// Moves the guide share of the drive's friction characteristic from `before` (`guide_feedforward` before a part
+/// changed the guide, the pulley or the gearbox) to what it is now. The characteristic was set for the config's guide,
+/// pulley and gearbox; each part that changes one of them moves the share by its own change, so that parts put in one
+/// after another (an axis, then a gearbox) leave it at the last ones. Only on a one-motor axis (an XZ gantry's two
+/// motors share the X guide, which neither motor's characteristic tells apart: kept there). A characteristic of zeros
+/// is none recorded, and stays none.
+fn move_guide_share(cfg: &mut Config, before: Option<Vec<f64>>) -> Result<(), ConfigError> {
     const TORQUES: &str = "drive.friction_feedforward_torque_nm";
-    if axis.kind == Kind::Single
-        && let (Some(before), Some(after)) = (guide_before, guide_feedforward(cfg))
+    if kind(cfg) == Some(Kind::Single)
+        && let (Some(before), Some(after)) = (before, guide_feedforward(cfg))
+        && before != after
     {
         let torques = cfg.f64s(TORQUES)?;
         if torques.len() == before.len() && torques.iter().any(|t| *t != 0.0) {
