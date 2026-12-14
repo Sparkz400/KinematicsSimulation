@@ -81,9 +81,12 @@ slide_presliding = false
 # The gearbox's flanks take the load over a band beyond the backlash, with a hysteresis (gearbox.lost_motion_band_rad,
 # hysteresis_rad).
 gearbox_lost_motion = false
-# A strain wave gear's three-segment stiffness, K1 to T1, K2 to T2, K3 beyond (gearbox.stiffness_*). Off in the shipped
-# configs.
-gearbox_stiffness_curve = false
+# A strain wave gear's three-segment stiffness, K1 to T1, K2 to T2, K3 beyond (gearbox.stiffness_*), as Harmonic Drive
+# gives it (Table 043-1, catalog/harmonicdrive/gearbox_csf.csv). On since 14 December 2026: with K1 alone a gear twisted
+# under its whole load at K1, though the size 32's K3 is 1.8 times its K1, and the arm on its track failed settling within
+# its bounds (config/arm-on-track.toml, [ratings]). A gear without a curve (a planetary gearbox, a screw's coupling, a
+# gear whose stiffness is an estimate of one figure) has K2 = K3 = K1 and changes nothing with it.
+gearbox_stiffness_curve = true
 torque_ripple = true
 hard_stops = true
 holding_brake = true
@@ -593,20 +596,35 @@ velocity_kp_nm_s_rad = 0.05
 [drive.6]
 velocity_kp_nm_s_rad = 0.05
 
+# With effects.gearbox_stiffness_curve: [catalogue] Harmonic Drive's CSF-20, ratio 80 and up (catalog/harmonicdrive/
+# gearbox_csf.csv): T1 7 and T2 25 N m, K2 2.5e4 and K3 2.9e4 N m/rad. Its K1 is 1.6e4; stiffness_nm_rad (2.5e4, its K2)
+# stays the estimate it was, so the wrist's gears are straight up to T2 (their torques stay below it).
 [gearbox.4]
 ratio = 80.0
 stiffness_nm_rad = 25000.0
 inertia_at_input_kgm2 = 4.1e-5
+stiffness_t1_nm = 7.0
+stiffness_t2_nm = 25.0
+stiffness_k2_nm_rad = 25000.0
+stiffness_k3_nm_rad = 29000.0
 
 [gearbox.5]
 ratio = 80.0
 stiffness_nm_rad = 25000.0
 inertia_at_input_kgm2 = 4.1e-5
+stiffness_t1_nm = 7.0
+stiffness_t2_nm = 25.0
+stiffness_k2_nm_rad = 25000.0
+stiffness_k3_nm_rad = 29000.0
 
 [gearbox.6]
 ratio = 80.0
 stiffness_nm_rad = 25000.0
 inertia_at_input_kgm2 = 4.1e-5
+stiffness_t1_nm = 7.0
+stiffness_t2_nm = 25.0
+stiffness_k2_nm_rad = 25000.0
+stiffness_k3_nm_rad = 29000.0
 
 [strain_wave.4]
 rated_torque_nm = 40.0
@@ -789,6 +807,10 @@ joint.friction_coulomb_nm = [0.5, 2.0]
 joint.friction_viscous_nm_s_rad = [0.25, 1.0]
 gearbox.efficiency = [0.65, 0.85]
 gearbox.stiffness_nm_rad = [50000.0, 80000.0]
+# The catalogue's K2 and K3 are reference values, the least about 80 % of them
+# (catalog/harmonicdrive/gearbox_csf.meta.toml); [estimate] as far above.
+gearbox.stiffness_k2_nm_rad = [88000.0, 132000.0]
+gearbox.stiffness_k3_nm_rad = [96000.0, 144000.0]
 gearbox.damping_nm_s_rad = [15.0, 60.0]
 gearbox.inertia_at_input_kgm2 = [1.0e-4, 1.8e-4]
 gearbox.backlash_rad = [0.0, 2.909e-4]

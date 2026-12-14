@@ -2192,15 +2192,15 @@ E_B, the base's energy (its sway, its sway with the machine's momentum, its spri
 
 Assumptions (shortcut in `base.rs`): the gyroscopic and centrifugal terms of the base's tilt rates on the machine (second order in the small tilt; they do no work, so the energy stays conserved) and the change of the base's inertia with the machine's pose are left out; the process force's work on the moving base is not in the budget. The frame of the T-gantry and the machine files (`frame_compliance`) is the two-way base along one axis, in series with this one. The machine files' belt drives count their pulleys', rotors' and idlers' spin about the normal of the belt's plane (a screw's rotor about its axis); the table's worm motor spins about the worm's own axis (`worm.motor_axis`), the T-gantry counts its idlers' spin and its belt runs' angular momentum (`idler_angular`, `belt_angular`); the parallel SCARA's arm has its first moment m c from `mass.upper_arm_cg_m` (its weight being out of the plane), the crank-cam machines' rotors turn about −y with their crank, roll or disc (the saw's pinion about y), and the knife's cut acts at the cut point.
 
-The cycles of the default configs with the shipped estimates (`[base]` of each config): base off → on one-way → on two-way (`base_reaction`), tracking error peak and dwell error peak (what the settling verdict judges), m (rad where the tool is a turn or the joints). Measured on 15 November 2026, re-run 17 November; after the model changes of November 2026 spot-checked on the D3 (off, one-way), the T-gantry (off) and the single axis (off, two-way), which agree to the third digit, and on 21 November 2026 the T-gantry, screw axis, rack axis, parallel SCARA and hexapod rows (after the screw and rack damping, the screw stiffness at the nut and the T-gantry's belt runs' weight), and every row but the six-axis arm and the palletiser again on 26 November 2026 (the figures above; those two on 28 November) (`sim-cli analyze ID --set effects.friction_feedforward=false`, with `--set effects.base_compliance=true` and then `--set effects.base_reaction=true`); the two-way runs took 3 to 10 times as long as the one-way ones (the H4 161 s against 17 s, the SCARA 301 s against 34 s).
+The cycles of the default configs with the shipped estimates (`[base]` of each config): base off → on one-way → on two-way (`base_reaction`), tracking error peak and dwell error peak (what the settling verdict judges), m (rad where the tool is a turn or the joints). Measured on 15 November 2026, re-run 17 November; after the model changes of November 2026 spot-checked on the D3 (off, one-way), the T-gantry (off) and the single axis (off, two-way), which agree to the third digit, and on 21 November 2026 the T-gantry, screw axis, rack axis, parallel SCARA and hexapod rows (after the screw and rack damping, the screw stiffness at the nut and the T-gantry's belt runs' weight), and every row but the six-axis arm and the palletiser again on 26 November 2026 (the figures above; those two on 28 November) (`sim-cli analyze ID --set effects.friction_feedforward=false`, with `--set effects.base_compliance=true` and then `--set effects.base_reaction=true`); the H4 (its SP+ 100 gearbox), rotary table, SCARA and six-axis arm (the joint kit's strain wave curve on) again on 14 December 2026; the two-way runs took 3 to 10 times as long as the one-way ones (the H4 161 s against 17 s, the SCARA 301 s against 34 s).
 
 | Machine | Base | Tracking peak off → one-way → two-way | Dwell peak off → one-way → two-way |
 | --- | --- | --- | --- |
 | D2 | 300 kg, 15/15/40 Hz | 1.061e-3 → 1.270e-3 → 1.277e-3 | 3.696e-4 → 3.714e-4 → 3.555e-4 |
 | D3 | 300 kg, 15/15/40 Hz | 1.460e-3 → 1.601e-3 → 1.625e-3 | 3.052e-4 → 3.177e-4 → 3.002e-4 |
 | D4 | 300 kg, 15/15/40 Hz | 3.655e-3 → 3.806e-3 → 3.844e-3 | 3.879e-4 → 3.463e-4 → 3.707e-4 |
-| H4 | 300 kg, 15/15/40 Hz | 2.477e-3 → 2.750e-3 → 2.769e-3 | 4.359e-4 → 4.255e-4 → 4.311e-4 |
-| H4, its turn c (rad) | | 2.451e-2 → 2.451e-2 → 2.404e-2 | 3.589e-3 → 3.589e-3 → 4.176e-3 |
+| H4 | 300 kg, 15/15/40 Hz | 1.913e-3 → 2.196e-3 → 2.222e-3 | 3.636e-4 → 3.686e-4 → 3.417e-4 |
+| H4, its turn c (rad) | | 1.761e-2 → 1.761e-2 → 1.699e-2 | 3.273e-3 → 3.273e-3 → 3.385e-3 |
 | Linear delta | 300 kg, 15/15/40 Hz | 7.004e-4 → 7.136e-4 → 6.811e-4 | 7.352e-5 → 9.171e-5 → 6.653e-5 |
 | Parallel SCARA | 300 kg, 15/15/40 Hz | 1.012e-3 → 1.227e-3 → 1.336e-3 | 3.347e-4 → 5.910e-4 → 3.200e-4 |
 | T-gantry | 150 kg, 20/20/50 Hz | 2.015e-4 → 2.759e-4 → 2.358e-4 | 4.88e-5 → 5.03e-5 → 5.49e-5 |
@@ -2208,9 +2208,9 @@ The cycles of the default configs with the shipped estimates (`[base]` of each c
 | Screw axis | 100 kg, 25 Hz along x | 7.985e-5 → 1.764e-4 → 1.819e-4 | 4.52e-5 → 1.181e-4 → 1.040e-4 |
 | Rack axis | 100 kg, 25 Hz along x | 1.184e-4 → 4.012e-4 → 3.643e-4 | 6.17e-5 → 1.634e-4 → 9.30e-5 |
 | Linear motor axis | 100 kg, 25 Hz along x | 5.652e-5 → 2.538e-4 → 2.776e-4 | 2.954e-5 → 1.324e-4 → 1.460e-4 |
-| Rotary table (rad) | 20 kg m², 30 Hz twist | 2.584e-3 → 2.753e-3 → 2.794e-3 | 3.41e-5 → 9.18e-5 → 4.92e-5 |
-| SCARA (rad, joints) | 30 kg m² tilts, 5 twist | 1.776e-3 → 1.776e-3 → 1.834e-3 | 2.699e-4 → 2.699e-4 → 2.717e-4 |
-| Six-axis arm (rad, joints) | 60 kg m² tilts, 10 twist | 4.286e-3 → 4.286e-3 → refused | 2.053e-3 → 2.053e-3 → refused |
+| Rotary table (rad) | 20 kg m², 30 Hz twist | 1.813e-3 → 2.026e-3 → 2.035e-3 | 3.41e-5 → 4.04e-5 → 4.63e-5 |
+| SCARA (rad, joints) | 30 kg m² tilts, 5 twist | 1.504e-3 → 1.504e-3 → 1.538e-3 | 2.705e-4 → 2.705e-4 → 2.721e-4 |
+| Six-axis arm (rad, joints) | 60 kg m² tilts, 10 twist | 2.935e-3 → 2.935e-3 → refused | 1.527e-3 → 1.527e-3 → refused |
 | Palletiser (m) | as the six-axis arm | 5.794e-3 → 7.071e-3 → refused | 2.185e-3 → 2.735e-3 → refused |
 | Slider-crank, rotary knife, flying saw, disc cam | 20 kg m², 30 Hz twist about z | unchanged (4.444e-3 rad, 11.15e-3 rad, 3.814e-4 m, 3.190e-4 rad off; one-way and two-way equal them, 26 November) | unchanged |
 | Hexapod | 150 kg, 20/20/50 Hz | 2.540e-5 → 1.470e-4 → 1.482e-4 | 1.551e-5 → 4.144e-5 → 4.65e-5 |
