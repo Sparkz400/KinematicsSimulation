@@ -129,9 +129,9 @@ pub(super) fn search(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &
             }
         });
         ui.label(tr("ui-search-series"));
-        ui.add(TextEdit::singleline(&mut inputs.series).desired_width(90.0));
+        ui.add(TextEdit::singleline(&mut inputs.series).hint_text(tr("ui-search-series-hint")).desired_width(90.0));
         ui.label(tr("ui-search-gearboxes"));
-        ui.add(TextEdit::singleline(&mut inputs.gearboxes).desired_width(60.0));
+        series_list(ui, model, "search-gearboxes", "ui-search-gearboxes-keep", &mut inputs.gearboxes);
         ui.checkbox(&mut inputs.axes, tr("ui-search-axes"));
     });
     ui.horizontal_wrapped(|ui| {
@@ -149,8 +149,20 @@ pub(super) fn search(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &
                 ui.selectable_value(&mut s.drives, drives, tr(key));
             }
         });
+        room_for_list(ui, 90.0);
         ui.label(tr("ui-search-rank-by")).on_hover_text(tr("ui-search-rank-by-hint"));
-        ui.add(TextEdit::singleline(&mut s.rank_by).desired_width(110.0));
+        let rank_name = |by: &str| {
+            let key = format!("ui-search-rank-{by}");
+            tr(if model.tr.has(&key) { &key } else { "ui-search-rank-mix" })
+        };
+        // One criterion from the list; a weighted mix ("cost=1,energy=0.5") typed in the field beside it.
+        ComboBox::from_id_salt("search-rank-by").selected_text(rank_name(&s.rank_by)).width(90.0).show_ui(ui, |ui| {
+            for (name, _) in sim_components::search::CRITERIA {
+                ui.selectable_value(&mut s.rank_by, name.to_string(), rank_name(name));
+            }
+        });
+        ui.add(TextEdit::singleline(&mut s.rank_by).hint_text(tr("ui-search-rank-mix-hint")).desired_width(110.0))
+            .on_hover_text(tr("ui-search-rank-by-hint"));
         let motor = if s.motor.is_empty() { tr("ui-search-motor-all") } else { s.motor.clone() };
         room_for_list(ui, 80.0);
         ui.label(tr("ui-search-motor-id"));
@@ -161,7 +173,7 @@ pub(super) fn search(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &
             }
         });
         ui.label(tr("ui-search-duties")).on_hover_text(tr("ui-search-duties-hint"));
-        ui.add(TextEdit::singleline(&mut s.duties).desired_width(160.0));
+        ui.add(TextEdit::singleline(&mut s.duties).hint_text(tr("ui-search-duties-placeholder")).desired_width(160.0));
         ui.label(tr("ui-search-top"));
         ui.add(DragValue::new(&mut s.top).range(0..=6));
         run_button(ui, model, "ui-search-run", Analysis::Search, actions);
@@ -188,6 +200,21 @@ pub(super) fn search(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &
     ratio_sweep(ui, model, inputs, actions);
     ui.separator();
     kinematics(ui, model, inputs, actions);
+}
+
+/// A gearbox series typed (a size prefix such as "NRK070" too), with `none` as its hint where empty, and a menu
+/// beside it of the catalogue's makers and series (`catalog::gearbox_series`) that fills it in.
+fn series_list(ui: &mut Ui, model: &Model, id: &str, none: &str, series: &mut String) {
+    ui.add(TextEdit::singleline(series).id_salt(id).hint_text(model.tr.tr(none)).desired_width(110.0));
+    ui.menu_button("\u{25be}", |ui| {
+        for g in std::iter::once(String::new()).chain(sim_components::catalog::gearbox_series()) {
+            let label = if g.is_empty() { model.tr.tr(none).to_string() } else { g.clone() };
+            if ui.selectable_label(*series == g, label).clicked() {
+                *series = g;
+                ui.close();
+            }
+        }
+    });
 }
 
 /// Rows of the heat map: the first of the ranking.
@@ -377,7 +404,7 @@ fn ratio_sweep(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Ve
         ui.label(tr("ui-ratio-count"));
         ui.add(DragValue::new(&mut s.sweep_count).range(2..=40));
         ui.label(tr("ui-search-gearboxes")).on_hover_text(tr("ui-ratio-snap-hint"));
-        ui.add(TextEdit::singleline(&mut s.sweep_snap).desired_width(90.0));
+        series_list(ui, model, "ratio-snap", "ui-ratio-snap-none", &mut s.sweep_snap);
         view_button(ui, model, ViewJob::Sweep, actions);
     });
     let Some((config, sweep)) = &model.views.sweep else { return };

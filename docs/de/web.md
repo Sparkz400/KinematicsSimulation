@@ -36,7 +36,13 @@ den eingebauten Maschinendateien).
 
 Das Modul läuft in zwei Web Workern, damit die Seite bedienbar bleibt: einer rechnet die 3D-Ansicht, der andere die
 Auslegungsprüfung, den Frequenzgang und die Anpassung, die vorher die Seite sekundenlang blockierten. Jeder Worker hat
-sein eigenes Modul und damit seine eigenen Maschinendateien; die Seite gibt eine geöffnete Datei beiden. Der Worker der
+sein eigenes Modul und damit seine eigenen Maschinendateien; die Seite gibt eine geöffnete Datei beiden. Während eine
+Anfrage läuft, ruft das Modul die eine Funktion, die es importiert, `env.progress(sekunden)`, alle 0,5 s simulierter
+Maschinenzeit (`sim_components::analysis::on_step` zählt die Grundschritte); der Worker schickt das an die Seite, die
+„Auslegung: bisher 12.0 s Maschinenzeit simuliert“ zeigt und danach dasselbe für die Scopes. Es ist simulierte Zeit,
+kein Anteil: Der Warmstart rechnet Durchläufe, bis die Erwärmungen stehen, die Gesamtzeit ist vorher nicht bekannt. Auf
+dem T-Portal brauchten die beiden Anfragen der Seite in Chrome 11,8 s (13. Dezember 2026), während ein 50-ms-Takt der
+Seite weiterlief (240 von 240). Der Worker der
 Ansicht beantwortet eine Anfrage nach der anderen mit der ganzen seit der letzten geschuldeten Simulationszeit (höchstens
 0,25 s, sodass eine für Echtzeit zu langsame Maschine zurückfällt, statt Arbeit aufzustauen), und gibt das Bild als
 übertragene Kopie zurück.
@@ -61,7 +67,7 @@ Modul (`file:corexy.toml`) oder eine von der Seite übergebene (`upload:<Dateina
 
 | Anfrage | Zeilen | Antwort (JSON) |
 | --- | --- | --- |
-| 0 | Sprache | jede Maschine: `[{"id", "name", "file"}]`, die eingebauten, dann die Maschinendateien |
+| 0 | Sprache | jede Maschine: `[{"id", "name", "file", "of"}]`, die eingebauten, dann die Maschinendateien unter ihrem eigenen `[machine]`-Namen (übersetzt, wo der Name ein Übersetzungsschlüssel ist, sonst wie die Datei ihn schreibt); `of` ist die eingebaute Maschine, deren Namen eine Datei trägt (die Seite schreibt „Dateiform der eingebauten Maschine“ dazu), sonst null |
 | 1 | Maschine | `{"config"}`: die Standardkonfiguration (einer Maschinendatei: die Datei) |
 | 2 | Maschine, Sprache und Optionen, Konfiguration | die Auslegungsprüfung: `machine`, `cycle_s`, `tripped`, `warnings`, die maschinenweiten Spalten von `sim-cli analyze`, `motors` (jede Spalte je Motor von `sim-cli analyze` unter ihrem Namen, `points` die Arbeitspunkte, `curve` der Umriss der Spitzenkennlinie, `s1` der Dauerbetrieb), `verdicts` |
 | 3 | Maschine, Sprache und Optionen, Konfiguration | startet die 3D-Ansicht: `{"dt_s", "centre", "radius", "motors", "sample"}` |
@@ -83,6 +89,14 @@ Spalte, die `sim-cli analyze` schreibt (Gehäuseerwärmung, Überlast des Antrie
 Zwischenkreis, Lebensdauern, Riemenkraft, Bahn- und Folgefehler, Änderung beim Warmstart). Was die Seite nicht gibt:
 `--breakdown` und `--budget` von `analyze` (die Effektansichten; die Seite rechnet ohne sie, wie `verdicts`), die
 Fehlerbänder von `verdicts --bands` und die Katalogsuche.
+
+Eine Größe, deren Effekt aus ist, zeigt „–“ (null in der Antwort), nicht die 0, die die Analyse darin lässt: die
+Erwärmung des Gehäuses ohne `effects.motor_thermal_nodes`, die Überlast des Antriebs ohne `effects.drive_overload`,
+Energie und mittlere Leistung des Bremswiderstands und die Spitzenspannung im Zwischenkreis ohne `effects.dc_link`, das
+ins Netz Zurückgespeiste ohne `effects.regenerative_supply`, der Bahnfehler beim Verfolgen im Zyklus und der Fehler im
+Verweilen auf einer Bahn (wie in der Tabelle der App). Die Fehler des Werkzeugorts (in m) sind „–“ an einer Maschine
+ohne Achse in m, die Fehler seiner Drehung (in rad) an einer ohne Achse in rad. Eine 0, die bleibt, ist gemessen: ein
+Bremswiderstand, der nie zuschaltete, ein Riemen, der nie durchhing.
 
 Die Zahlen stimmen mit denen der Kommandozeile auf vier bis fünf gültige Stellen überein, nicht bitgenau: WebAssembly
 rechnet `sin`, `exp` und Ähnliches mit Rusts libm, der native Build mit der Mathematikbibliothek der Plattform. Ein

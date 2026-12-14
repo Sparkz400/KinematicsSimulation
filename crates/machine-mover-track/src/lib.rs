@@ -66,6 +66,11 @@ pub static ENTRY: MachineEntry = MachineEntry {
 pub const FLYING_CONFIG: &str = include_str!("../flying.toml");
 
 const G: f64 = 9.80665;
+/// The ratings of the movers' own checks.
+const GUIDE: &str = "ratings.mover_guide_max_load_n";
+const LIFTOFF: &str = "ratings.mover_max_liftoff_ratio";
+const GAP: &str = "ratings.min_gap_m";
+const STATION: &str = "ratings.station_tolerance_m";
 /// Steps of the curve's table of points (drawing only).
 const CURVE_POINTS: usize = 2000;
 /// Strips a curve segment is drawn with.
@@ -466,7 +471,8 @@ pub struct Movers {
     /// The mass centre's distance outside the centre line, m.
     pub centre_offset: f64,
     pub plate_mass: f64,
-    attached: bool,
+    /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
+    payload_share: f64,
     pub attraction: f64,
     pub g: f64,
     pub wheelbase: f64,
@@ -486,7 +492,7 @@ impl Movers {
     }
     /// What a mover's body moves along the track: body and payload (the plate is the joint's rotor).
     pub fn moving(&self) -> f64 {
-        self.body + if self.attached { self.payload } else { 0.0 }
+        self.body + self.payload_share * self.payload
     }
     /// What the rollers hold across the track: the whole mover.
     pub fn total(&self) -> f64 {
@@ -533,19 +539,31 @@ impl Movers {
     }
 
     fn all_checks(&self) -> Vec<RatingCheck> {
-        let check = |check, signal: String, motor, limit| RatingCheck { check, signal, motor, limit, life: false };
+        let check = |check, signal: String, motor, limit, key: &str| RatingCheck {
+            check,
+            signal,
+            motor,
+            limit,
+            life: false,
+            pair: None,
+            limit_keys: RatingCheck::keys(&[key]),
+        };
         let mut out = Vec::new();
         let index = self.cycle.as_ref().is_some_and(|c| c.kind == Kind::Index);
         for k in 0..self.n() {
             let id = k + 1;
-            out.push(check("mover-guide-load", format!("mover.{id}.guide_load"), Some(k), self.limits.guide));
-            out.push(check("curve-holding", format!("mover.{id}.liftoff_ratio"), Some(k), self.limits.liftoff));
+            let guide = self.limits.guide;
+            out.push(check("mover-guide-load", format!("mover.{id}.guide_load"), Some(k), guide, GUIDE));
+            let liftoff = self.limits.liftoff;
+            out.push(check("curve-holding", format!("mover.{id}.liftoff_ratio"), Some(k), liftoff, LIFTOFF));
             if index {
-                out.push(check("station-settling", format!("mover.{id}.station_error"), Some(k), self.limits.station));
+                let station = self.limits.station;
+                out.push(check("station-settling", format!("mover.{id}.station_error"), Some(k), station, STATION));
             }
         }
+        // The gap's ratio is the least gap over the rating: a share of 1 of it.
         let gap = if self.limits.gap.is_finite() { 1.0 } else { f64::INFINITY };
-        out.push(check("mover-gap", "track.gap_ratio".into(), None, gap));
+        out.push(check("mover-gap", "track.gap_ratio".into(), None, gap, GAP));
         out
     }
 }
@@ -598,7 +616,10 @@ impl Mechanism for Movers {
         Some(f)
     }
     fn set_payload_attached(&mut self, attached: bool) {
-        self.attached = attached;
+        self.payload_share = if attached { 1.0 } else { 0.0 };
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
     }
 
     fn cam(&self) -> Option<CamMaster> {
@@ -696,7 +717,7 @@ impl Mechanism for Movers {
                 p,
                 colours[k % colours.len()],
             ));
-            if self.attached && self.payload > 0.0 {
+            if self.payload_share > 0.0 && self.payload > 0.0 {
                 out.parts.push(Part::new(
                     "payload",
                     Shape::Box { size: [0.04, 0.04, 0.04] },
@@ -776,7 +797,7 @@ impl MoverTrack {
             payload: if cfg.bool("effects.payload")? { cfg.non_negative("mass.payload_kg")? } else { 0.0 },
             centre_offset: cfg.f64("mass.centre_offset_m")?,
             plate_mass: joint.rotor_inertia,
-            attached: true,
+            payload_share: 1.0,
             attraction: motor.attraction.max(1e-9),
             g: if cfg.bool("effects.gravity")? { G } else { 0.0 },
             wheelbase: cfg.non_negative("mover.wheelbase_m")?,
@@ -786,10 +807,10 @@ impl MoverTrack {
             cycle: if cfg.bool("cam.run")? { Some(cycle) } else { None },
             master: AtomicU64::new(0f64.to_bits()),
             limits: Limits {
-                guide: rating("ratings.mover_guide_max_load_n"),
-                liftoff: rating("ratings.mover_max_liftoff_ratio"),
-                gap: rating("ratings.min_gap_m"),
-                station: rating("ratings.station_tolerance_m"),
+                guide: rating(GUIDE),
+                liftoff: rating(LIFTOFF),
+                gap: rating(GAP),
+                station: rating(STATION),
             },
             track,
         };
@@ -909,11 +930,18 @@ impl MoverTrack {
     /// The segments judged by the highest of them (`track.max_segment_current`, `track.max_settled_rise`): one verdict
     /// each, as a check without a motor is one row of the verdicts.
     fn own_checks(&self) -> Vec<RatingCheck> {
-        let check =
-            |check, signal: &str, limit| RatingCheck { check, signal: signal.into(), motor: None, limit, life: false };
+        let check = |check, signal: &str, limit, key: &str| RatingCheck {
+            check,
+            signal: signal.into(),
+            motor: None,
+            limit,
+            life: false,
+            pair: None,
+            limit_keys: RatingCheck::keys(&[key]),
+        };
         [
-            check("segment-current", "track.max_segment_current", self.current_limit),
-            check("segment-temperature", "track.max_settled_rise", self.rise_limit),
+            check("segment-current", "track.max_segment_current", self.current_limit, "ratings.segment_max_current_a"),
+            check("segment-temperature", "track.max_settled_rise", self.rise_limit, "ratings.segment_max_rise_k"),
         ]
         .into_iter()
         .filter(|c| c.limit.is_finite())
@@ -1019,6 +1047,9 @@ impl Machine for MoverTrack {
     }
     fn set_payload_attached(&mut self, attached: bool) {
         self.inner.set_payload_attached(attached)
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.inner.set_payload_share(share)
     }
     fn links(&self) -> Vec<String> {
         self.inner.links()

@@ -19,6 +19,8 @@ Semicolons and decimal commas, as a German Windows writes CSV. Six significant d
 Regenerated on 17 November 2026 (`sim-cli run single-axis --cycle --time 6 --every 16 --set effects.payload=false`):
 the trace of 13 November had been recorded by an older model, whose belt rang so that `fit --stiffness` read
 × 1.027 ± 0.006 against this model's 1; the trace now reads × 1.005 ± 0.006.
+The guides' bristle damping was constant then: since 13 December 2026 the default fades it
+(`effects.bristle_damping_fade`), so the dataset's `set` turns the fade off to replay it as recorded.
 
 ```text
 sim-cli identify --trace trace.csv --map map.toml

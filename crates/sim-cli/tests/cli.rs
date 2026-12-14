@@ -809,7 +809,7 @@ fn verdicts_judge_the_default_cycle_of_every_machine() {
         assert_judged(&run);
         let out = text(&run.stdout);
         let mut lines = out.lines();
-        assert_eq!(lines.next().unwrap(), "check,motor,value,limit,result");
+        assert_eq!(lines.next().unwrap(), "check,motor,value,limit,result,unit,source,note");
         let rows: Vec<Vec<&str>> = lines.map(|l| l.split(',').collect()).collect();
         // The belt's tension where the machine has belts.
         let belted = !sim_components::Sim::new(entry, &entry.config()).unwrap().machine.belt_sections().is_empty();
@@ -831,7 +831,7 @@ fn verdicts_judge_the_default_cycle_of_every_machine() {
         assert!(
             rows.iter()
                 .zip(&judged)
-                .all(|(r, v)| r.len() == 5 && r[0] == v.check && r[4] == if v.ok { "ok" } else { "FAIL" }),
+                .all(|(r, v)| r.len() == 8 && r[0] == v.check && r[4] == if v.ok { "ok" } else { "FAIL" }),
             "{}: {out}",
             entry.id
         );
@@ -876,16 +876,19 @@ fn verdicts_judge_the_default_cycle_of_every_machine() {
         let run = cli(&[&["verdicts", entry.id, "--bands"][..], &cold].concat());
         assert_judged(&run);
         let out = text(&run.stdout);
-        assert_eq!(out.lines().next().unwrap(), "check,motor,value,limit,result,low,high,worst_case");
+        assert_eq!(
+            out.lines().next().unwrap(),
+            "check,motor,value,limit,result,low,high,worst_case,limit_low,limit_high,unit,source,note"
+        );
         let banded: Vec<Vec<&str>> = out.lines().skip(1).map(|l| l.split(',').collect()).collect();
         assert!(
-            banded.len() >= rows.len() && banded.iter().zip(&rows).all(|(b, r)| b[..5] == r[..]),
+            banded.len() >= rows.len() && banded.iter().zip(&rows).all(|(b, r)| b[..5] == r[..5]),
             "{}: {out}",
             entry.id
         );
         let number = |cell: &str| cell.parse::<f64>().unwrap();
         assert!(
-            banded.iter().all(|b| b.len() == 8 && number(b[5]) <= number(b[2]) && number(b[2]) <= number(b[6])),
+            banded.iter().all(|b| b.len() == 13 && number(b[5]) <= number(b[2]) && number(b[2]) <= number(b[6])),
             "{}: {out}",
             entry.id
         );
@@ -900,16 +903,19 @@ fn verdicts_judge_the_default_cycle_of_every_machine() {
             text(&run.stdout)
         };
         let out = sampled("1");
-        assert_eq!(out.lines().next().unwrap(), "check,motor,value,limit,result,low,high,worst_case,pass_share");
+        assert_eq!(
+            out.lines().next().unwrap(),
+            "check,motor,value,limit,result,low,high,worst_case,pass_share,limit_low,limit_high,unit,source,note"
+        );
         let samples: Vec<Vec<&str>> = out.lines().skip(1).map(|l| l.split(',').collect()).collect();
         // The rows of the checks the config's own cycle has come first and are its own. A check that only some runs have
         // (the SCARA's motor 3 brakes into its resistor only in some) follows, with the value of the first run that has it.
         assert!(
-            samples.len() >= rows.len() && samples.iter().zip(&rows).all(|(s, r)| s[..5] == r[..]),
+            samples.len() >= rows.len() && samples.iter().zip(&rows).all(|(s, r)| s[..5] == r[..5]),
             "{}: {out}",
             entry.id
         );
-        assert!(samples.iter().all(|s| s.len() == 9 && (0.0..=1.0).contains(&number(s[8]))), "{}: {out}", entry.id);
+        assert!(samples.iter().all(|s| s.len() == 14 && (0.0..=1.0).contains(&number(s[8]))), "{}: {out}", entry.id);
         assert!(out == sampled("1") && out != sampled("2"), "{}", entry.id);
         // Samples without bands, no samples at all, half a sample and a seed without samples are refused.
         for bad in [
@@ -953,13 +959,13 @@ fn verdicts_search_the_worst_corner_of_the_bounds() {
         Some(format!("Cycles simulated in the search for the worst corners: {runs}").as_str())
     );
     let mut lines = out.lines();
-    assert_eq!(lines.next().unwrap(), "check,motor,worst,limit,worst_case,at_high_bound,at_low_bound");
+    assert_eq!(lines.next().unwrap(), "check,motor,worst,limit,worst_case,at_high_bound,at_low_bound,unit,source,note");
     let rows: Vec<Vec<&str>> = lines.map(|l| l.split(',').collect()).collect();
     assert_eq!(rows.len(), worst.len(), "{out}");
     for (row, w) in rows.iter().zip(&worst) {
         let number = |cell: &str| cell.parse::<f64>().unwrap();
         assert!(
-            row.len() == 7 && row[0] == w.verdict.check && (number(row[2]) / w.verdict.value - 1.0).abs() < 1e-3,
+            row.len() == 10 && row[0] == w.verdict.check && (number(row[2]) / w.verdict.value - 1.0).abs() < 1e-3,
             "{row:?} against {w:?}"
         );
         assert_eq!(row[4], if w.verdict.ok { "ok" } else { "FAIL" });
@@ -2261,7 +2267,7 @@ fn a_machine_file_is_run_judged_and_checked() {
     let verdicts = cli(&["verdicts", "--machine-file", file]);
     assert_eq!(verdicts.status.code(), Some(0), "{}", text(&verdicts.stderr));
     let rows: Vec<String> = text(&verdicts.stdout).lines().map(str::to_string).collect();
-    assert!(rows.len() > 20 && rows.iter().skip(1).all(|r| r.ends_with(",ok")), "{rows:?}");
+    assert!(rows.len() > 20 && rows.iter().skip(1).all(|r| r.split(',').nth(4) == Some("ok")), "{rows:?}");
     let run = cli(&["run", "--machine-file", file, "--move", "0.5,0.2", "--time", "0.01"]);
     assert_eq!(run.status.code(), Some(0), "{}", text(&run.stderr));
     assert!(text(&run.stdout).starts_with("time[s]") && text(&run.stdout).contains("belt.3.tension"));
@@ -2308,8 +2314,12 @@ fn report_lists_every_verdict_and_the_source_of_each_input() {
             text(&verdicts.stdout).lines().skip(1).map(|l| l.split(',').map(String::from).collect()).collect();
         assert!(!rows.is_empty());
         for row in &rows {
-            // Value, limit and result as `verdicts` has them, in that order, in the row of the report.
-            let cells = format!("<td>{}</td><td>{}</td><td>", row[2], row[3]);
+            // Value, limit and result as `verdicts` has them, in that order, in the row of the report; a life above
+            // `marks::LIFE_CAP_H` as such, not as a figure.
+            let cap = sim_components::marks::LIFE_CAP_H;
+            let capped = row[0].ends_with("-life") && row[2].parse::<f64>().unwrap() > cap;
+            let value = if capped { format!("&gt; {cap:e}") } else { row[2].clone() };
+            let cells = format!("<td>{value}</td><td>{}</td><td>", row[3]);
             assert!(html.contains(&cells), "{}: {cells} missing", entry.id);
         }
         let failed = rows.iter().filter(|r| r[4] == "FAIL").count();
@@ -2335,6 +2345,47 @@ fn report_lists_every_verdict_and_the_source_of_each_input() {
     assert!(pdf.windows(b"(set for this run)".len()).all(|w| w != b"(set for this run)"));
     let unknown = cli(&["report", id]);
     assert!(!unknown.status.success(), "a report needs --out");
+}
+
+/// The report said "every check passes" while checks it asks for were not judged (the screw axis's self-collision: no
+/// two parts to compare). It says no check fails and how many were not judged; the exit code stays 0 for them.
+#[test]
+fn report_says_no_check_fails_and_how_many_were_not_judged() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let (html, gap) = (dir.join("not-judged-report.html"), dir.join("not-judged-axis.toml"));
+    // The belt axis's file without its gearbox's reference speed: its gearbox life is a gap. As shipped, its
+    // self-collision is listed as not judged by `verdicts` (no two own parts) but is no gap: the report signs off every check.
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../machines/single-axis.toml");
+    let original = std::fs::read_to_string(file).unwrap();
+    let without: Vec<&str> = original.lines().filter(|l| !l.starts_with("gearbox_reference_speed_rpm")).collect();
+    assert_eq!(without.len() + 1, original.lines().count());
+    std::fs::write(&gap, without.join("\n")).unwrap();
+    for (machine, lang, said) in [
+        (gap.to_str().unwrap(), "en", "no check fails, 1 not judged"),
+        (gap.to_str().unwrap(), "de", "keine Prüfung durchgefallen, 1 nicht bewertet"),
+        (file, "en", "every check passes"),
+    ] {
+        let out = cli(&["report", "--machine-file", machine, "--lang", lang, "--out", html.to_str().unwrap()]);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        let err = text(&out.stderr);
+        assert!(err.contains(said), "{machine} {lang}: {err}");
+    }
+}
+
+/// The vertical induction lift's guide carries nothing across it in the model: `analyze` printed a highest guide load of
+/// "0.0000e0" and both guide lives "inf". The three columns stay empty and the error stream says why.
+#[test]
+fn analyze_leaves_a_guide_with_no_load_across_it_empty_and_says_why() {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines/induction-lift.toml");
+    let out = cli(&["analyze", "--machine-file", file.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let table = text(&out.stdout);
+    let head: Vec<&str> = table.lines().next().unwrap().split(',').collect();
+    let row: Vec<&str> = table.lines().nth(1).unwrap().split(',').collect();
+    for column in ["guide_load_peak_n", "guide_life_km", "guide_life_h"] {
+        assert_eq!(row[head.iter().position(|c| *c == column).unwrap()], "", "{column}: {table}");
+    }
+    assert!(text(&out.stderr).contains("the model puts no load across the guide"), "{}", text(&out.stderr));
 }
 
 /// `modes` writes the reported modes over an axis's stroke for every machine (a header alone after "position" where the
@@ -2641,6 +2692,51 @@ fn tune_exits_1_where_its_targets_are_not_met() {
     }
 }
 
+/// The web unwind machine (MACHINES[26]) judged as shipped: each row ends with its unit, where its limit comes from and its notes; the gearbox life
+/// it cannot judge (a rated torque and a required life, no reference speed) is named on the error stream, not left out
+/// in silence, with the checks whose limits are estimates; the exit code stays 0. The full DC link reads "link-full",
+/// not a figure at its limit. Before 13 December 2026 the table had five columns and the error stream said nothing of
+/// the gearbox life. And the six-axis arm, which has no axis in m, has no "settling" row (it read 0 against 5 mm, ok)
+/// but names it as not judged.
+#[test]
+fn verdicts_name_the_source_unit_and_notes_and_what_was_not_judged() {
+    let run = cli(&["verdicts", MACHINES[26].id]);
+    assert_eq!(run.status.code(), Some(0), "{}", text(&run.stderr));
+    let (out, err) = (text(&run.stdout), text(&run.stderr));
+    let row = |check: &str| -> Vec<String> {
+        let line = out.lines().find(|l| l.starts_with(&format!("{check},unwind,"))).unwrap_or_else(|| panic!("{out}"));
+        line.split(',').map(str::to_string).collect()
+    };
+    // The config's own words: "[estimate] a planetary gearbox of this size", "[catalogue] Motor Module ... 5 A rated".
+    assert_eq!(row("gearbox-continuous")[5..], ["N m", "estimate", ""]);
+    assert_eq!(row("drive-current")[5..], ["A", "catalogue", ""]);
+    assert_eq!(row("gearbox-input-speed")[5], "rpm");
+    assert_eq!(row("dc-link-energy")[5..], ["J", "catalogue", "link-full"]);
+    assert!(err.contains("gearbox-life (unwind): not judged: needs ratings.gearbox_reference_speed_rpm"), "{err}");
+    assert!(!out.contains("gearbox-life,"), "{out}");
+    let estimates = err.lines().find(|l| l.contains("--bands")).unwrap_or_else(|| panic!("{err}"));
+    assert!(estimates.contains("gearbox-continuous") && !estimates.contains("drive-current"), "{estimates}");
+
+    let arm = cli(&["verdicts", "urdf-arm"]);
+    assert_judged(&arm);
+    assert!(!text(&arm.stdout).contains("\nsettling,"), "{}", text(&arm.stdout));
+    assert!(text(&arm.stderr).contains("settling: not judged: the machine has no axis in m"), "{}", text(&arm.stderr));
+
+    // A config that rates the stop asks for checks only `sim-cli stop` judges: named as such, no row, exit code kept.
+    let entry = MACHINES[0];
+    let file = std::env::temp_dir().join(format!("sim-cli-stop-rated-{}.toml", std::process::id()));
+    let rated = entry.default_config.replacen("[ratings]\n", "[ratings]\nmax_stopping_distance_m = 0.01\n", 1);
+    std::fs::write(&file, rated).unwrap();
+    let stop = cli(&["verdicts", entry.id, "--config", file.to_str().unwrap()]);
+    std::fs::remove_file(&file).unwrap();
+    assert_judged(&stop);
+    let (out, err) = (text(&stop.stdout), text(&stop.stderr));
+    assert!(!out.contains("stopping-distance,") && !out.contains("stop-dc-link,"), "{out}");
+    for check in ["stopping-distance", "stop-dc-link"] {
+        assert!(err.contains(&format!("{check}: not judged here: only sim-cli stop judges it")), "{err}");
+    }
+}
+
 /// `verdicts` says where the machine's own parts are not checked: the screw axis (its payload sits on its carriage, the
 /// two joined, nothing else) has no row "self-collision" and says so on the error stream; the six-axis arm, with links
 /// to compare, has the row and tells the planned cycle's least clearance between its parts instead.
@@ -2650,7 +2746,7 @@ fn verdicts_say_where_the_machines_own_parts_are_not_checked() {
         let out = cli(&["verdicts", id]);
         assert_judged(&out);
         let row = text(&out.stdout).lines().any(|l| l.starts_with("self-collision,"));
-        let said = text(&out.stderr).contains("not checked against each other");
+        let said = text(&out.stderr).contains("self-collision: not judged");
         let figure = text(&out.stderr).contains("least clearance between the machine's own parts");
         assert_eq!((row, said, figure), (checked, !checked, checked), "{id}: {}", text(&out.stderr));
     }

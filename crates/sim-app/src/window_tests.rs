@@ -1252,6 +1252,37 @@ fn a_value_at_rest_beside_a_part_reads_without_a_minus() {
     assert_eq!(text(1234.5678, 1), "1234.6");
 }
 
+/// Four motors on a plate seen nearly edge-on, as a four-arm delta shows them at 1600 x 900: their points in one row,
+/// the view's controls over the left one. Placed one above another only, the last found no room and its dot sat inside
+/// the first one's label; beside their points all four fit, none over another or over the controls.
+#[test]
+fn labels_whose_points_lie_in_a_row_all_find_room() {
+    let room = egui::Rect::from_min_max(egui::pos2(276.0, 58.0), egui::pos2(1164.0, 644.0)).shrink(4.0);
+    let mut taken = vec![egui::Rect::from_min_max(egui::pos2(276.0, 58.0), egui::pos2(675.6, 238.0)).expand(4.0)];
+    for (x, y, width) in [(737.3, 209.4, 136.7), (671.0, 209.6, 133.8), (771.8, 209.8, 131.4), (700.4, 210.1, 138.0)] {
+        let size = egui::vec2(width + 10.0, 24.0);
+        let frame = label_place(egui::pos2(x, y), size, room, &taken);
+        let frame = frame.unwrap_or_else(|| panic!("no room for the label at {x}, {y} beside {taken:?}"));
+        assert!(room.contains_rect(frame) && !taken.iter().any(|t| t.intersects(frame)));
+        taken.push(frame);
+    }
+}
+
+/// The camera frames the tool's whole travel, not only the parts where the machine starts: the shipped lift starts at
+/// its lowest, 0.6 m, and rises to 1.4 m, which was cut off at the top of the view.
+#[test]
+fn the_first_framing_holds_the_tools_whole_travel() {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../machines/scissor-lift.toml");
+    let mut d = Driver::of(sim_machines::load_file(std::path::Path::new(file)).unwrap(), "en");
+    let (low, high) = d.state().bounds.unwrap();
+    let travel = &d.state().model.session.travel;
+    let points: Vec<Vec3> = travel.iter().flat_map(|(_, line)| line.iter().map(|p| to_bevy(*p))).collect();
+    assert!(points.iter().any(|p| p.y > 1.39), "the travel reaches 1.4 m: {points:?}");
+    let outside: Vec<_> = points.iter().filter(|p| p.cmplt(low - 1e-4).any() || p.cmpgt(high + 1e-4).any()).collect();
+    assert!(outside.is_empty(), "beyond the framed box {low} to {high}: {outside:?}");
+    assert_eq!(corners_out_of_sight(&mut d), Vec::<Vec3>::new());
+}
+
 #[test]
 fn the_bottom_panel_keeps_its_height_with_the_kept_runs() {
     let mut d = Driver::new();
@@ -2160,4 +2191,67 @@ fn a_target_is_dragged_by_its_sphere_and_a_click_adds_after_the_one_asked_for() 
     assert!((now[1][0] - aim[0]).abs() < 1e-3 && (now[1][1] - aim[1]).abs() < 1e-3, "{now:?}");
     assert_eq!(now[0], before[0]);
     assert_eq!(now[2], before[1]);
+}
+
+/// The text field beside the words `label` (on its row, or the row under it), once the window shows both.
+fn beside(d: &mut Driver, label: &str) -> egui::Rect {
+    d.eventually(&format!("the field beside {label}"), |d| {
+        // The dialog's, in the middle of the window: the setup panel has the same words for the config's parts.
+        let setup = d.regions()[SETUP];
+        let widgets: Vec<Widget> = d.widgets().into_iter().filter(|w| !setup.intersects(w.rect)).collect();
+        let words = |w: &&Widget| (w.label == label || w.value == label) && w.role != Role::TextInput;
+        let name = widgets.iter().find(words).ok_or("no words")?;
+        let below = |w: &&Widget| w.rect.bottom() > name.rect.top() && w.rect.top() < name.rect.bottom() + 30.0;
+        let distance = |w: &&Widget| (w.rect.center() - name.rect.center()).length();
+        let fields = widgets.iter().filter(|w| w.role == Role::TextInput).filter(below);
+        fields.min_by(|a, b| distance(a).total_cmp(&distance(b))).map(|w| w.rect).ok_or_else(|| "no field".to_string())
+    })
+}
+
+/// The "New machine" dialog filled as a user would: the stroke and payload typed, a motor named, Create; the machine
+/// opens with those values and runs its cycle.
+#[test]
+fn the_new_machine_dialog_makes_a_machine_that_runs_its_cycle() {
+    let mut d = Driver::new();
+    d.tab("ui-config");
+    d.button_of("ui-new-machine");
+    let field = |d: &mut Driver, path: &str| {
+        let family = &sim_app::model::FAMILIES[0];
+        let label = d.state().model.new_machine_label(family.fields.iter().find(|f| f.path == path).unwrap());
+        beside(d, &label)
+    };
+    let stroke = field(&mut d, "geometry.stroke_m");
+    d.type_into(stroke, "1.5");
+    let payload = field(&mut d, "mass.payload_kg");
+    d.type_into(payload, "3");
+    // Out of its range the value is refused: Create stays off until it is right.
+    let carriage = field(&mut d, "mass.carriage_kg");
+    d.type_into(carriage, "-1");
+    d.wait("the bad value seen", |d| d.state().model.inputs.new_machine.as_ref().is_some_and(|f| f.numbers().is_err()));
+    d.type_into(carriage, "5");
+    // An S210 motor with 400 V data (`motor_articles_for("400v")` also lists the 230 V-only ones, which are refused).
+    let motor = "1FK2205-4AF";
+    let label = d.tr("ui-parts-motor");
+    let motor_field = beside(&mut d, &label);
+    d.type_into(motor_field, motor);
+    d.eventually("the dialog filled", |d| {
+        let form = d.state().model.inputs.new_machine.clone();
+        form.as_ref().filter(|f| f.numbers().is_ok() && f.parts[0] == motor).map(|_| ()).ok_or(format!("{form:?}"))
+    });
+    d.button_of("ui-new-create");
+    d.eventually("the new machine", |d| {
+        let m = &d.state().model;
+        (m.entry.id == "new-axis").then_some(()).ok_or_else(|| format!("{:?}", m.messages))
+    });
+    assert!(d.state().model.inputs.new_machine.is_none(), "the dialog closes");
+    let config = &d.state().model.config;
+    assert_eq!(config.f64("geometry.stroke_m").unwrap(), 1.5);
+    assert_eq!(config.f64("mass.payload_kg").unwrap(), 3.0);
+    assert_eq!(config.get("parts.motor").unwrap().as_str(), Some(motor));
+    d.tab("ui-motion");
+    let tool = |d: &Driver| d.state().model.scene.tool.expect("a tool");
+    let still = tool(&d);
+    d.button_of("ui-start-cycle");
+    // The cycle's far target is 0.9 of the stroke: 1.35 m on the stroke of 1.5 m, beyond the template's 1 m.
+    d.wait("the cycle reaches past the template's stroke", |d| (tool(d)[0] - still[0]).abs() > 1.0);
 }

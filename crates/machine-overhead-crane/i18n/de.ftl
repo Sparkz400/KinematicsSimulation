@@ -27,6 +27,7 @@ quantity-floor-force = Bodenkraft auf die Last
 quantity-brake-load = Seilmoment am Hubmotor
 check-rope-max-tension = Seilkraft, höchste, gegen die Mindestbruchkraft durch die Sicherheit [N]
 check-rope-min-tension = Seilkraft, am weitesten unter der kleinsten Seilkraft (Schlaffseil) [N]
+check-note-rope-min-tension = der Wert ist der Fehlbetrag unter der kleinsten Seilkraft, nicht die Seilkraft: 0 heißt, das Seil kam nie darunter
 check-residual-sway = Restpendeln der Last beim Verweilen (Aufnehmen und Absetzen), Amplitude [m]
 check-hoist-brake = Seilmoment am Hubmotor gegen seine Bremse durch die Bremssicherheit [N m]
 effect-rope_damping = Dämpfung im Seil

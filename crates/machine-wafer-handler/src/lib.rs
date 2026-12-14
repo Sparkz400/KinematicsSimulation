@@ -256,17 +256,18 @@ impl Arm {
     }
 
     /// The bodies with their link and centre: upper arm, forearm, effector, and the wafer while it is held.
-    fn moving(&self, wafer: bool) -> impl Iterator<Item = (usize, Body)> + '_ {
+    fn moving(&self, wafer: f64) -> impl Iterator<Item = (usize, Body)> + '_ {
         let mut list = vec![(0, self.bodies[0]), (1, self.bodies[1]), (2, self.bodies[2])];
-        if wafer {
-            list.push((2, Body { centre: self.effector, ..self.wafer }));
+        if wafer > 0.0 {
+            let Body { mass, inertia, .. } = self.wafer;
+            list.push((2, Body { centre: self.effector, mass: wafer * mass, inertia: wafer * inertia }));
         }
         list.into_iter()
     }
 
     /// The mass matrix M (column, links, effector, and the wafer while held) and the velocity term h = sum m J_v^T
     /// (dJ_v/dt q') at q and q', over all four coordinates.
-    pub fn dynamics(&self, q: &Q, qd: &Q, wafer: bool) -> (Mat, Q) {
+    pub fn dynamics(&self, q: &Q, qd: &Q, wafer: f64) -> (Mat, Q) {
         let (mut m, mut h) = ([[0.0; 4]; 4], [0.0; 4]);
         m[0][0] = self.column_inertia;
         for (k, body) in self.moving(wafer) {
@@ -283,7 +284,7 @@ impl Arm {
     }
 
     /// The mass the arm moves in the plane (links, effector, wafer while held), kg.
-    pub fn mass(&self, wafer: bool) -> f64 {
+    pub fn mass(&self, wafer: f64) -> f64 {
         self.moving(wafer).map(|(_, b)| b.mass).sum()
     }
 }
@@ -369,6 +370,15 @@ impl Hold {
         })
     }
 
+    /// The config values `at_rest` is worked out from (the wafer's mass besides).
+    pub fn keys(&self) -> &'static [&'static str] {
+        match self {
+            Self::Pads { .. } => &["wafer.friction_coefficient"],
+            Self::Vacuum { .. } => &["wafer.friction_coefficient", "wafer.vacuum_area_m2", "wafer.vacuum_pa"],
+            Self::Edge { .. } => &["wafer.edge_grip_acceleration_m_s2"],
+        }
+    }
+
     /// The highest in-plane acceleration it holds at rest under gravity `g`, m/s^2: mu g, mu (g + F / m), or the grip's.
     pub fn at_rest(&self, g: f64) -> f64 {
         match *self {
@@ -418,13 +428,13 @@ struct Lift {
 }
 
 impl Lift {
-    fn mass(&self, attached: bool) -> f64 {
-        self.load + if attached { self.payload } else { 0.0 }
+    fn mass(&self, share: f64) -> f64 {
+        self.load + share * self.payload
     }
 
     /// The weight along the stroke (negative: down).
-    fn weight(&self, attached: bool) -> f64 {
-        -self.g * self.mass(attached)
+    fn weight(&self, share: f64) -> f64 {
+        -self.g * self.mass(share)
     }
 
     fn ratio(&self) -> f64 {
@@ -447,18 +457,17 @@ impl Lift {
 
     /// The acceleration, and the force into the screw after the rotor's own acceleration and out of it:
     /// (m + eta i^2 J_rotor) q'' = eta drive + weight + stops and friction.
-    fn solve(&self, x: &[f64], torque: f64, engaged: bool, attached: bool) -> (f64, f64, f64) {
+    fn solve(&self, x: &[f64], torque: f64, engaged: bool, share: f64) -> (f64, f64, f64) {
         let (j, i) = (&self.joint, self.ratio());
         if self.elastic {
             // The gearbox's spring between the rotor and the column: (acceleration, torque into it, force out of it).
             let gear = self.gear(x);
-            let acc =
-                (gear.output + j.output_torque(x[0], x[1]) + self.weight(attached) + self.push) / self.mass(attached);
+            let acc = (gear.output + j.output_torque(x[0], x[1]) + self.weight(share) + self.push) / self.mass(share);
             return (acc, gear.rotor * i, gear.output);
         }
         let drive = j.rigid_drive(torque, x[0] * i, x[1] * i, x[2], engaged).0;
-        let rest = self.weight(attached) + j.output_torque(x[0], x[1]) + self.push;
-        let (m, r) = (self.mass(attached), j.reflected_inertia());
+        let rest = self.weight(share) + j.output_torque(x[0], x[1]) + self.push;
+        let (m, r) = (self.mass(share), j.reflected_inertia());
         // The loss factor of the torque going in, at its fixed point (`mech::settled_loss`).
         let solve = |loss: f64| (loss * drive + rest) / (m + loss * r);
         let [loss] =
@@ -469,14 +478,14 @@ impl Lift {
     }
 
     /// Kinetic, potential and elastic (stops) energy.
-    fn energy(&self, x: &[f64], attached: bool) -> [f64; 3] {
+    fn energy(&self, x: &[f64], share: f64) -> [f64; 3] {
         if self.elastic {
-            let kinetic = 0.5 * self.mass(attached) * x[1] * x[1] + 0.5 * self.joint.rotor_inertia * x[4] * x[4];
+            let kinetic = 0.5 * self.mass(share) * x[1] * x[1] + 0.5 * self.joint.rotor_inertia * x[4] * x[4];
             let spring = self.joint.stop_energy(x[0]) + self.joint.gearbox.energy_with(x[3], x[0], self.arm(x));
-            return [kinetic, -self.weight(attached) * x[0], spring];
+            return [kinetic, -self.weight(share) * x[0], spring];
         }
-        let kinetic = 0.5 * (self.mass(attached) + self.joint.reflected_inertia()) * x[1] * x[1];
-        [kinetic, -self.weight(attached) * x[0], self.joint.stop_energy(x[0])]
+        let kinetic = 0.5 * (self.mass(share) + self.joint.reflected_inertia()) * x[1] * x[1];
+        [kinetic, -self.weight(share) * x[0], self.joint.stop_energy(x[0])]
     }
 
     /// The rotor's angle and speed.
@@ -486,7 +495,7 @@ impl Lift {
 
     /// Powers lost in its guides, its motor's friction with the brake, its coupling and screw, its stops and what the
     /// ripple gives off; and the coupling's loss as a torque at the rotor.
-    fn losses(&self, x: &[f64], torque: f64, engaged: bool, attached: bool) -> ([f64; 5], f64) {
+    fn losses(&self, x: &[f64], torque: f64, engaged: bool, share: f64) -> ([f64; 5], f64) {
         let i = self.ratio();
         let (rotor, speed) = self.rotor(x);
         let [friction, stop, shaft, drag] = self.joint.losses(x[0], x[1], speed, x[2], engaged);
@@ -496,28 +505,27 @@ impl Lift {
             let loss = self.joint.gearbox.loss_power_with(rotor, speed, x[0], x[1], self.arm(x));
             return ([friction, shaft, loss + drag, stop, other], g.rotor - g.output / i);
         }
-        let (_, into, out) = self.solve(x, torque, engaged, attached);
+        let (_, into, out) = self.solve(x, torque, engaged, share);
         ([friction, shaft, (into - out) * x[1] + drag, stop, other], (into - out) / i)
     }
 
     /// The motor torque's parts (`TORQUE_PARTS`).
-    fn torque_parts(&self, x: &[f64], torque: f64, engaged: bool, attached: bool) -> [f64; 4] {
+    fn torque_parts(&self, x: &[f64], torque: f64, engaged: bool, share: f64) -> [f64; 4] {
         let (j, i) = (&self.joint, self.ratio());
-        let (acc, ..) = self.solve(x, torque, engaged, attached);
-        let (_, gear_at_rotor) = self.losses(x, torque, engaged, attached);
+        let (acc, ..) = self.solve(x, torque, engaged, share);
+        let (_, gear_at_rotor) = self.losses(x, torque, engaged, share);
         let held = j.brake.torque(engaged, self.rotor(x).1, x[2]).0;
         let parts = [
-            (self.mass(attached) + j.reflected_inertia()) * acc / i,
-            -self.weight(attached) / i,
+            (self.mass(share) + j.reflected_inertia()) * acc / i,
+            -self.weight(share) / i,
             j.shaft.torque(self.rotor(x).1) + held + gear_at_rotor + j.friction.torque(x[1]) / i,
         ];
         [parts[0], parts[1], parts[2], torque - parts.iter().sum::<f64>()]
     }
 
     /// Rigid, loss-free: (m q'' - weight) / i + J_rotor i q''.
-    fn feedforward(&self, acc: f64, attached: bool) -> f64 {
-        (self.mass(attached) * acc - self.weight(attached)) / self.ratio()
-            + self.joint.rotor_inertia * self.ratio() * acc
+    fn feedforward(&self, acc: f64, share: f64) -> f64 {
+        (self.mass(share) * acc - self.weight(share)) / self.ratio() + self.joint.rotor_inertia * self.ratio() * acc
     }
 }
 
@@ -543,7 +551,8 @@ pub struct WaferHandler {
     slip_limit: f64,
     direction_limit: f64,
     band_limit: f64,
-    payload_attached: bool,
+    /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
+    payload_share: f64,
     brake_engaged: bool,
     /// An obstacle's push on the tool in the plane, along its reach and its turn (`Machine::set_tool_force`), held
     /// until changed; the lift's is the lift's.
@@ -618,7 +627,7 @@ impl WaferHandler {
             return Err(ConfigError::Invalid("screw.length_m".into()));
         }
         // The column on the nut's spring, without the wafer (`Converter::apply_back`'s damper of the screw).
-        screw.converter(screw.softest_position()).apply_to(&z, &mut joint, carriage + arm.mass(false))?;
+        screw.converter(screw.softest_position()).apply_to(&z, &mut joint, carriage + arm.mass(0.0))?;
         // The nut's preload drags like friction in the guides, as a force at the nut.
         if z.bool("effects.joint_friction")? {
             joint.friction.coulomb += screw.preload_torque() * screw.ratio();
@@ -627,7 +636,7 @@ impl WaferHandler {
         let lift = Lift {
             elastic: cfg.bool("effects.joint_elasticity")?,
             joint,
-            load: carriage + arm.mass(false),
+            load: carriage + arm.mass(0.0),
             payload: arm.wafer.mass,
             g,
             screw,
@@ -650,7 +659,7 @@ impl WaferHandler {
             slip_limit: hold.at_rest(g) / factor,
             direction_limit: cfg.positive("ratings.direction_tolerance_rad")?,
             band_limit: cfg.positive("ratings.band_max_pretension_share")?,
-            payload_attached: true,
+            payload_share: 1.0,
             brake_engaged: false,
             push: [0.0; 2],
             dwelling: false,
@@ -704,7 +713,7 @@ impl WaferHandler {
         let [theta, phi] = [&self.joints[0], &self.joints[1]].map(|j| j.gearbox.half_backlash);
         // The stroke's: half its play and what its weight compresses the screw by, m g / K, in m.
         let k = self.lift.joint.gearbox.softest(self.lift.joint.range).stiffness;
-        let lift = self.lift.joint.gearbox.half_backlash + if k > 0.0 { -self.lift.weight(true) / k } else { 0.0 };
+        let lift = self.lift.joint.gearbox.half_backlash + if k > 0.0 { -self.lift.weight(1.0) / k } else { 0.0 };
         (1.1 * theta.max(2.0 * self.arm.link * phi).max(lift)).max(1e-4)
     }
 
@@ -812,7 +821,7 @@ impl WaferHandler {
             let [[s1, _], [s2, _]] = self.stretches(q, qd);
             return [0, 1].map(|k| self.bands[k].stiffness * [s1, s2][k] / self.bands[k].pretension);
         }
-        let (m, h) = self.arm.dynamics(q, qd, self.payload_attached);
+        let (m, h) = self.arm.dynamics(q, qd, self.payload_share);
         let g: Q = std::array::from_fn(|r| dot(&m[r], qdd) + h[r]);
         let [b1, b2] = self.bands;
         let (d2, d1) = (g[3] / b2.radius, (g[2] + 0.5 * g[3]) / b1.radius);
@@ -873,7 +882,7 @@ impl WaferHandler {
         let (q, qd) = self.coordinates(s);
         let (rotor, rotor_speed) = self.rotors(s);
         let brakes = self.brakes(s);
-        let (mass, h) = self.arm.dynamics(&q, &qd, self.payload_attached);
+        let (mass, h) = self.arm.dynamics(&q, &qd, self.payload_share);
         let bands = self.band_forces(&q, &qd);
         let drive: V2 = std::array::from_fn(|k| {
             self.joints[k].rigid_drive(torque[k], rotor[k], rotor_speed[k], brakes[k], self.brake_engaged).0
@@ -930,7 +939,7 @@ impl WaferHandler {
     fn energy_parts(&self, s: &[f64]) -> [f64; 3] {
         let n = self.nq();
         let (q, qd) = self.coordinates(s);
-        let (mass, _) = self.arm.dynamics(&q, &qd, self.payload_attached);
+        let (mass, _) = self.arm.dynamics(&q, &qd, self.payload_share);
         let mut kinetic = 0.5 * (0..n).map(|r| qd[r] * dot(&mass[r][..n], &qd[..n])).sum::<f64>();
         let mut elastic: f64 = (0..2).map(|k| self.joints[k].stop_energy(q[k])).sum();
         if self.bands_elastic {
@@ -946,7 +955,7 @@ impl WaferHandler {
             kinetic += 0.5 * (0..2).map(|k| self.joints[k].reflected_inertia() * qd[k] * qd[k]).sum::<f64>();
         }
         // Nothing in the plane rises or falls: the potential energy is the Z stroke's alone.
-        let own = self.lift.energy(self.lift_state(s), self.payload_attached);
+        let own = self.lift.energy(self.lift_state(s), self.payload_share);
         [kinetic + own[0], own[1], elastic + own[2]]
     }
 
@@ -980,7 +989,7 @@ impl WaferHandler {
             other += (torque[k] - joint.ripple.apply(torque[k], rotor[k])) * rotor_speed[k];
         }
         let ([.., stop, ripple], _) =
-            self.lift.losses(self.lift_state(s), torque[2], self.brake_engaged, self.payload_attached);
+            self.lift.losses(self.lift_state(s), torque[2], self.brake_engaged, self.payload_share);
         powers[6] = stops + stop;
         powers[7] = other + ripple;
         if self.bands_elastic {
@@ -1002,7 +1011,7 @@ impl WaferHandler {
         let (q, qd) = self.coordinates(s);
         let (_, rotor_speed) = self.rotors(s);
         let brakes = self.brakes(s);
-        let (mass, h) = self.arm.dynamics(&q, &qd, self.payload_attached);
+        let (mass, h) = self.arm.dynamics(&q, &qd, self.payload_share);
         let acc = self.arm_acceleration(s, torque);
         let losses = self.losses(s, torque);
         for k in 0..2 {
@@ -1020,7 +1029,7 @@ impl WaferHandler {
         }
         out.extend(losses.powers);
         out.extend(self.energy_parts(s));
-        let (state, at) = (self.lift_state(s), (torque[2], self.brake_engaged, self.payload_attached));
+        let (state, at) = (self.lift_state(s), (torque[2], self.brake_engaged, self.payload_share));
         out.extend(self.lift.torque_parts(state, at.0, at.1, at.2));
         out.extend(&self.lift.losses(state, at.0, at.1, at.2).0[..3]);
     }
@@ -1079,7 +1088,7 @@ impl WaferHandler {
             [wrist[0], wrist[1], z],
             [0.85, 0.85, 0.8],
         )];
-        if self.payload_attached && self.arm.wafer.mass > 0.0 {
+        if self.payload_share > 0.0 && self.arm.wafer.mass > 0.0 {
             parts.push(Part::new(
                 "wafer",
                 Shape::Box { size: [0.3, 0.3, 0.002] },
@@ -1100,7 +1109,7 @@ impl Machine for WaferHandler {
         let mut f = sim_core::FrameMomentum { gravity: [0.0, 0.0, -self.g], ..Default::default() };
         let (q, qd) = self.coordinates(s);
         let (z, vz) = (self.lift_state(s)[0], self.lift_state(s)[1]);
-        for (k, body) in self.arm.moving(self.payload_attached) {
+        for (k, body) in self.arm.moving(self.payload_share) {
             let p = self.arm.point(&q, k, body.centre);
             let (jac, _) = self.arm.point_motion(&q, &qd, k, body.centre);
             let v = [dot(&jac[0], &qd), dot(&jac[1], &qd)];
@@ -1178,7 +1187,7 @@ impl Machine for WaferHandler {
         state.extend([0.0; 2]);
         // The stroke holds what it lifts.
         let (z, i) = (tool[2], self.lift.ratio());
-        let out = -self.lift.weight(self.payload_attached) - self.lift.joint.output_torque(z, 0.0);
+        let out = -self.lift.weight(self.payload_share) - self.lift.joint.output_torque(z, 0.0);
         let rotor = i * (z + if self.elastic { self.lift.joint.gearbox.static_twist_at(z, out) } else { 0.0 });
         let held = if self.elastic { self.lift.joint.gearbox.held_at(z, out) } else { out };
         torque[2] = self.lift.joint.ripple.invert(held / i, rotor);
@@ -1196,7 +1205,7 @@ impl Machine for WaferHandler {
         let at = self.planar_len();
         let state = self.lift_state(s);
         out[at] = state[1];
-        out[at + 1] = self.lift.solve(state, torque[2], self.brake_engaged, self.payload_attached).0;
+        out[at + 1] = self.lift.solve(state, torque[2], self.brake_engaged, self.payload_share).0;
         out[at + 2] = self.lift.joint.brake.torque(self.brake_engaged, self.lift.rotor(state).1, state[2]).1;
         if self.elastic {
             let j = &self.lift.joint;
@@ -1219,7 +1228,7 @@ impl Machine for WaferHandler {
             return;
         }
         let (q, qd) = self.coordinates(s);
-        let (mass, h) = self.arm.dynamics(&q, &qd, self.payload_attached);
+        let (mass, h) = self.arm.dynamics(&q, &qd, self.payload_share);
         let (mut rhs, push) = (self.band_forces(&q, &qd), self.pushed(s));
         for r in 0..4 {
             rhs[r] += push[r] - h[r];
@@ -1284,13 +1293,13 @@ impl Machine for WaferHandler {
     /// J_rotor i q''.
     fn feedforward_torque_moving(&self, pos: &[f64], vel: &[f64], acc: &[f64], out: &mut [f64]) {
         let (q, qd, qdd) = self.joint_motion(pos, vel, acc);
-        let (mass, h) = self.arm.dynamics(&q, &qd, self.payload_attached);
+        let (mass, h) = self.arm.dynamics(&q, &qd, self.payload_share);
         for k in 0..2 {
             let joint = &self.joints[k];
             let at_joint = mass[k][0] * qdd[0] + mass[k][1] * qdd[1] + h[k];
             out[k] = at_joint / joint.ratio() + joint.rotor_inertia * joint.ratio() * qdd[k];
         }
-        out[2] = self.lift.feedforward(acc[2], self.payload_attached);
+        out[2] = self.lift.feedforward(acc[2], self.payload_share);
     }
 
     /// The rigid model at q'' = 0: per joint the motor shaft's friction (with the gearbox's drag) at i q' and the joint's
@@ -1310,7 +1319,7 @@ impl Machine for WaferHandler {
     /// is judged, and `sim-cli optimise` keeps it, the cycle's axis limits are sized for it); "effector-direction" NaN
     /// (the rigid model has none); the bands' tension swings (`band_shares`), linear in the acceleration.
     fn rigid_checks(&self, pos: &[f64], vel: &[f64], acc: &[f64], out: &mut Vec<f64>) {
-        let force = self.lift.mass(self.payload_attached) * (acc[2] + self.g);
+        let force = self.lift.mass(self.payload_share) * (acc[2] + self.g);
         let mut screw = Vec::new();
         self.lift.screw.signals(vel[2], force, &mut screw);
         for check in self.lift.screw.rating_checks("z", 2, self.required_life) {
@@ -1331,7 +1340,10 @@ impl Machine for WaferHandler {
     }
 
     fn set_payload_attached(&mut self, attached: bool) {
-        self.payload_attached = attached;
+        self.payload_share = if attached { 1.0 } else { 0.0 };
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
     }
     fn set_brake_engaged(&mut self, engaged: bool) {
         self.brake_engaged = engaged;
@@ -1434,7 +1446,7 @@ impl Machine for WaferHandler {
     fn modes(&self, tool_pose: &[f64]) -> Vec<Mode> {
         let phi = self.arm.phi(tool_pose[0]);
         let q = [tool_pose[1], phi, 0.0, 0.0];
-        let (mass, _) = self.arm.dynamics(&q, &[0.0; 4], self.payload_attached);
+        let (mass, _) = self.arm.dynamics(&q, &[0.0; 4], self.payload_share);
         // K and the damping matrix C alike: the bands' 2 k r^2 and 2 c r^2, the gearboxes' stiffness and damping.
         let (mut k, mut damper) = ([[0.0; 4]; 4], [[0.0; 4]; 4]);
         if self.bands_elastic {
@@ -1453,7 +1465,7 @@ impl Machine for WaferHandler {
         // Damping ratio c / (2 sqrt(K m)), c the gear's at the ring (`Gearbox::damping_at`).
         let gear = self.lift.joint.gearbox.at(tool_pose[2]);
         let lift = (self.elastic && gear.stiffness.is_finite()).then(|| {
-            let mass = self.lift.mass(self.payload_attached);
+            let mass = self.lift.mass(self.payload_share);
             let w = (gear.stiffness / mass).sqrt();
             Mode { hz: w / std::f64::consts::TAU, damping: gear.damping_at(w) / (2.0 * (gear.stiffness * mass).sqrt()) }
         });
@@ -1502,13 +1514,13 @@ impl Machine for WaferHandler {
             return Vec::new();
         }
         let q = [tool_pose[1], self.arm.phi(tool_pose[0]), 0.0, 0.0];
-        let (mass, _) = self.arm.dynamics(&q, &[0.0; 4], self.payload_attached);
+        let (mass, _) = self.arm.dynamics(&q, &[0.0; 4], self.payload_share);
         let whole = |j: &RotaryJoint, m: f64| m / (j.ratio() * j.ratio()) + j.rotor_inertia;
         let lift = &self.lift.joint;
         vec![
             self.joints[0].train(whole(&self.joints[0], mass[0][0])),
             self.joints[1].train(whole(&self.joints[1], mass[1][1])),
-            lift.train_at(tool_pose[2], whole(lift, self.lift.mass(self.payload_attached))),
+            lift.train_at(tool_pose[2], whole(lift, self.lift.mass(self.payload_share))),
         ]
     }
 
@@ -1593,17 +1605,22 @@ impl Machine for WaferHandler {
     /// `ratings.band_max_pretension_share` of its pretension ("elbow-band-slack", "wrist-band-slack").
     fn rating_checks(&self) -> Vec<RatingCheck> {
         let mut out = self.lift.screw.rating_checks("z", 2, self.required_life);
-        let own = |check: &'static str, signal: &str, limit: f64| RatingCheck {
+        let own = |check: &'static str, signal: &str, limit: f64, keys: &[&str]| RatingCheck {
             check,
             signal: signal.into(),
             motor: None,
             limit,
             life: false,
+            pair: None,
+            limit_keys: RatingCheck::keys(keys),
         };
-        out.push(own("wafer-slip", "wafer.acceleration", self.slip_limit));
-        out.push(own("effector-direction", "effector.direction_error_at_station", self.direction_limit));
-        out.push(own("elbow-band-slack", "band.elbow.pretension_share", self.band_limit));
-        out.push(own("wrist-band-slack", "band.wrist.pretension_share", self.band_limit));
+        let slip = [self.hold.keys(), &["ratings.wafer_slip_safety_factor"]].concat();
+        out.push(own("wafer-slip", "wafer.acceleration", self.slip_limit, &slip));
+        let direction = ["ratings.direction_tolerance_rad"];
+        out.push(own("effector-direction", "effector.direction_error_at_station", self.direction_limit, &direction));
+        let band = ["ratings.band_max_pretension_share"];
+        out.push(own("elbow-band-slack", "band.elbow.pretension_share", self.band_limit, &band));
+        out.push(own("wrist-band-slack", "band.wrist.pretension_share", self.band_limit, &band));
         out
     }
 
@@ -1618,9 +1635,9 @@ impl Machine for WaferHandler {
         out.extend([direction, if self.dwelling { direction } else { 0.0 }]);
         let qdd = self.arm_acceleration(s, torque);
         let state = self.lift_state(s);
-        let (a_z, _, force) = self.lift.solve(state, torque[2], self.brake_engaged, self.payload_attached);
+        let (a_z, _, force) = self.lift.solve(state, torque[2], self.brake_engaged, self.payload_share);
         let a = self.wafer_acceleration(&q, &qd, &qdd);
-        let held = self.payload_attached && self.arm.wafer.mass > 0.0;
+        let held = self.payload_share > 0.0 && self.arm.wafer.mass > 0.0;
         out.push(if held { self.hold.equivalent(a[0].hypot(a[1]), a_z, self.g) } else { 0.0 });
         out.extend(self.band_shares(&q, &qd, &qdd, self.bands_elastic));
         out.push(force);
@@ -1631,7 +1648,7 @@ impl Machine for WaferHandler {
     }
     fn loss_powers(&self, s: &[f64], torque: &[f64], out: &mut Vec<f64>) {
         out.extend(self.losses(s, torque).powers);
-        out.extend(&self.lift.losses(self.lift_state(s), torque[2], self.brake_engaged, self.payload_attached).0[..3]);
+        out.extend(&self.lift.losses(self.lift_state(s), torque[2], self.brake_engaged, self.payload_share).0[..3]);
     }
 
     /// The two gearboxes, where there are gearboxes (not on a direct drive); the stroke's coupling warms nothing.

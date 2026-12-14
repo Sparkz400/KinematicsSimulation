@@ -251,7 +251,8 @@ pub struct Winder {
     pub spans: [f64; 2],
     pub dancer_mass: f64,
     pub payload: f64,
-    pub attached: bool,
+    /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
+    pub payload_share: f64,
     pub roller_radius: f64,
     pub roller_inertia: f64,
     pub air_spring: f64,
@@ -278,6 +279,8 @@ pub struct Winder {
     /// Limits of the own verdicts: web's highest and lowest tension, dancer travel, inertia ratio, the motor's peak
     /// torque, its rated torque and its highest speed.
     limits: [f64; 7],
+    /// The config value each of `limits` is.
+    limit_keys: [&'static str; 7],
     axes: [AxisInfo; 1],
     motors: [MotorInfo; 2],
 }
@@ -323,6 +326,11 @@ impl Winder {
         }
         let get = |what: &str, rate: &str| cfg.positive(&format!("axis.web.max_{what}_m_{rate}"));
         let rating = |key: &str| cfg.f64(key).unwrap_or(f64::INFINITY);
+        let speed_key = if cfg.get("drive.max_speed_rad_s").is_ok() {
+            "drive.max_speed_rad_s"
+        } else {
+            "drive.no_load_speed_rad_s"
+        };
         Ok(Self {
             roll,
             ratio: cfg.positive("gearbox.ratio")?,
@@ -343,7 +351,7 @@ impl Winder {
             spans: [cfg.positive("span.unwind_m")?, cfg.positive("span.rewind_m")?],
             dancer_mass: cfg.positive("mass.dancer_kg")?,
             payload: if on("payload")? { cfg.non_negative("mass.payload_kg")? } else { 0.0 },
-            attached: true,
+            payload_share: 1.0,
             roller_radius: cfg.positive("dancer.roller_radius_m")?,
             roller_inertia: cfg.positive("dancer.roller_inertia_kgm2")?,
             air_spring: cfg.non_negative("dancer.air_spring_n_m")?,
@@ -392,11 +400,16 @@ impl Winder {
                 rating("ratings.max_inertia_ratio"),
                 cfg.positive("drive.peak_torque_nm")?,
                 cfg.positive("drive.rated_torque_nm")?,
-                if cfg.get("drive.max_speed_rad_s").is_ok() {
-                    cfg.positive("drive.max_speed_rad_s")?
-                } else {
-                    cfg.positive("drive.no_load_speed_rad_s")?
-                },
+                cfg.positive(speed_key)?,
+            ],
+            limit_keys: [
+                "ratings.web_max_tension_n",
+                "ratings.web_min_tension_n",
+                "ratings.dancer_max_travel_m",
+                "ratings.max_inertia_ratio",
+                "drive.peak_torque_nm",
+                "drive.rated_torque_nm",
+                speed_key,
             ],
             axes: [AxisInfo {
                 id: "web",
@@ -414,7 +427,7 @@ impl Winder {
 
     /// The dancer with what it carries.
     pub fn dancer_total_mass(&self) -> f64 {
-        self.dancer_mass + if self.attached { self.payload } else { 0.0 }
+        self.dancer_mass + self.payload_share * self.payload
     }
 
     /// Radii at the line position `l`: the unwind with the capacity less `l` on its core, the rewind with `l`.
@@ -706,26 +719,37 @@ impl Winder {
     /// ratio at the full roll, its torque at the full roll and at the core against its peak torque, its speed at the core
     /// against its highest speed, and the tension's torque at the full roll against its rated torque.
     fn all_checks(&self) -> Vec<RatingCheck> {
-        let check = |check: &'static str, signal: String, motor: Option<usize>, limit: f64| RatingCheck {
+        let check = |check: &'static str, signal: String, motor: Option<usize>, limit: f64, key: &str| RatingCheck {
             check,
             signal,
             motor,
             limit,
             life: false,
+            pair: None,
+            limit_keys: RatingCheck::keys(&[key]),
         };
         let [tension, minimum, travel, ratio, peak, rated, speed] = self.limits;
+        let [tension_key, minimum_key, travel_key, ratio_key, peak_key, rated_key, speed_key] = self.limit_keys;
+        // The slack ratio is the least tension's rating over the lowest tension: a share of 1 of it.
+        let slack = if minimum.is_finite() { 1.0 } else { minimum };
         let mut out = vec![
-            check("web-tension", "web.tension_peak".into(), None, tension),
-            check("web-slack", "web.slack_ratio".into(), None, if minimum.is_finite() { 1.0 } else { minimum }),
-            check("dancer-travel", "dancer.position".into(), None, travel),
+            check("web-tension", "web.tension_peak".into(), None, tension, tension_key),
+            check("web-slack", "web.slack_ratio".into(), None, slack, minimum_key),
+            check("dancer-travel", "dancer.position".into(), None, travel, travel_key),
         ];
         for (k, roll) in ROLLS.iter().enumerate() {
             out.extend([
-                check("inertia-ratio", format!("{roll}.inertia_ratio_at_full"), Some(k), ratio),
-                check("torque-at-full-roll", format!("{roll}.torque_at_full"), Some(k), peak),
-                check("torque-at-core", format!("{roll}.torque_at_core"), Some(k), peak),
-                check("speed-at-core", format!("{roll}.speed_at_core"), Some(k), speed),
-                check("tension-torque-at-full-roll", format!("{roll}.tension_torque_at_full"), Some(k), rated),
+                check("inertia-ratio", format!("{roll}.inertia_ratio_at_full"), Some(k), ratio, ratio_key),
+                check("torque-at-full-roll", format!("{roll}.torque_at_full"), Some(k), peak, peak_key),
+                check("torque-at-core", format!("{roll}.torque_at_core"), Some(k), peak, peak_key),
+                check("speed-at-core", format!("{roll}.speed_at_core"), Some(k), speed, speed_key),
+                check(
+                    "tension-torque-at-full-roll",
+                    format!("{roll}.tension_torque_at_full"),
+                    Some(k),
+                    rated,
+                    rated_key,
+                ),
             ]);
         }
         out
@@ -737,7 +761,7 @@ impl Winder {
         let (width, rd) = (self.width, self.roller_radius);
         let depth = 0.5 * (self.spans[0] + self.spans[1]) + y;
         let mut parts = Vec::with_capacity(4);
-        if self.attached && self.payload > 0.0 {
+        if self.payload_share > 0.0 && self.payload > 0.0 {
             parts.push(Part::new(
                 "payload",
                 Shape::Box { size: [0.08, 0.05, 0.05] },
@@ -966,7 +990,10 @@ impl Machine for Winder {
     }
 
     fn set_payload_attached(&mut self, attached: bool) {
-        self.attached = attached;
+        self.payload_share = if attached { 1.0 } else { 0.0 };
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
     }
     fn set_brake_engaged(&mut self, engaged: bool) {
         self.drives_off = engaged;
@@ -1204,7 +1231,15 @@ impl Machine for Winder {
         let grey = [0.62, 0.64, 0.68];
         let (mut angle, mut speed) = ([0.0; 2], [0.0; 2]);
         self.motor_state(s, &mut angle, &mut speed);
-        out.parts.push(Part::new("frame", Shape::Box { size: [1.2, 0.04, 0.06] }, [0.0, 0.3, 0.25], grey));
+        // The frame wall the rolls hang on, behind the drives: dark, so that rolls, web and dancer stand out against it,
+        // from above the full rolls down past the dancer's cylinder at the end of its travel.
+        let (top, bottom) = (self.roll.full + 0.05, -depth - e.y.abs() - 0.45);
+        out.parts.push(Part::new(
+            "frame",
+            Shape::Box { size: [2.0 * (x + self.roll.full) + 0.1, 0.02, top - bottom] },
+            [0.0, 0.5 * width + 0.36, 0.5 * (top + bottom)],
+            [0.22, 0.24, 0.28],
+        ));
         for (k, centre) in [-x, x].into_iter().enumerate() {
             let turn = -phi[k];
             out.parts.extend([
@@ -1220,6 +1255,14 @@ impl Machine for Winder {
                     [centre, 0.0, 0.0],
                     [0.55, 0.4, 0.25],
                 ),
+                // A stripe across the roll's front face, turning with it: the roll's size and its turn at a glance.
+                Part::new(
+                    "roll-mark",
+                    Shape::Box { size: [1.9 * e.r[k], 0.004, 0.012] },
+                    [centre, -0.5 * width - 0.003, 0.0],
+                    [0.45, 0.35, 0.2],
+                )
+                .turned(turn),
                 Part::new(
                     "roll-spoke",
                     Shape::Box { size: [1.8 * self.roll.core, 0.004, 0.2 * self.roll.core] },
@@ -1270,8 +1313,9 @@ impl Machine for Winder {
         }
         out.labels.extend([
             Label { pos: [0.15, 0.0, -depth], owner_key: "group-dancer", value: e.y, unit_key: "unit-m", decimals: 4 },
+            // On the unwind's span, halfway down: clear of the motors' labels over the rolls and the dancer's.
             Label {
-                pos: [0.0, 0.0, 0.25],
+                pos: [-0.5 * x, 0.0, -0.5 * depth],
                 owner_key: "group-web",
                 value: e.t[0].max(e.t[1]),
                 unit_key: "unit-n",

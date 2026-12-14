@@ -604,8 +604,10 @@ async def check_sizing(
     session: str, bands: bool = False, path: str | None = None, top: int = MAX_ROWS, ctx: Context | None = None
 ) -> dict[str, Any]:
     """Pass or fail of the configured cycle (or a `path`, text of a path file) against every rating: per check and
-    motor the value, the limit, the margin and a one-line meaning; tightest first. `bands` adds each check's range over
-    the estimates' bounds and whether the worst case passes (slower)."""
+    motor the value, the limit, the margin, a one-line meaning, the unit, where the limit comes from (source) and notes;
+    tightest first. not_judged lists the checks asked for that were not judged, and why. `bands` adds each check's
+    range with each estimate alone at its bounds and whether that worst case passes (slower). passed: no check failed,
+    none that could be judged was left unjudged (gap), and with `bands` none failed in its worst case either."""
     cfg = _config(session)
     r = await _call(ctx, "verdicts", ks.verdicts, cfg, bands=bands, path=path)
     rows = []
@@ -615,19 +617,38 @@ async def check_sizing(
         row["margin_share"] = _margin(r["value"][i], r["limit"][i], r["ok"][i])
         rows.append(row)
     rows.sort(key=lambda x: (x["ok"], x.get("worst_ok", True), x["margin_share"] if x["margin_share"] is not None else 9))
-    failed = [f"{x['check']}" + (f" ({x['motor']})" if x["motor"] else "") for x in rows if not x["ok"]]
+    # A row only a bound brought up (nominal false) is no result of the config as it is.
+    nominal = [x for x in rows if x.get("nominal", True)]
+    failed = [f"{x['check']}" + (f" ({x['motor']})" if x["motor"] else "") for x in nominal if not x["ok"]]
+    unjudged = ks.not_judged(cfg, r)
+    not_judged = [
+        {"check": c, "motor": m, "reason": why, "gap": gap}
+        for c, m, why, gap in zip(unjudged["check"], unjudged["motor"], unjudged["reason"], unjudged["gap"])
+    ]
+    worst_case_failed = [x["check"] for x in rows if x.get("worst_ok") is False]
     out = {
-        "passed": not failed,
+        "passed": not failed and not any(n["gap"] for n in not_judged) and not (bands and worst_case_failed),
         "failed": failed,
+        "not_judged": not_judged,
+        # As `sim-cli verdicts` names them: a value no tag names is no better than an estimate.
+        "on_estimates": sorted(
+            {x["check"] for x in nominal if x["source"] in ("not-stated", "estimate", "placeholder")}
+        ),
         **_capped(rows, top),
-        "notes": "margin_share: share of the limit left (negative: exceeded by). value and limit are in the unit in "
-        "brackets at the end of meaning. "
-        + ("worst_ok judges the worst case within the bounds. " if bands else "Without bands: at the nominal values only. ")
-        + "Settling, stops' verdicts and the time-optimal plan's whole-cycle limits are not all covered here. "
+        "notes": "margin_share: share of the limit left (negative: exceeded by). value and limit are in unit. source: "
+        "where the limit comes from; a pass on an estimate, a placeholder or a value no tag names (on_estimates) is no "
+        "pass on catalogue data. passed is false while a check fails, could be judged and is not (not_judged with gap true: a rating missing, or judged by the stop study alone) or, with bands, fails in "
+        "its worst case (worst_case_failed). A life above 1e6 h (note life-above-1e6-h) only says the part does not wear "
+        "out on this cycle. "
+        + (
+            "worst_ok judges each estimate alone at its bounds, one at a time (not the worst corner of all at once). "
+            if bands
+            else "Without bands: at the nominal values only; run with bands to test the checks in on_estimates. "
+        )
         + ESTIMATES,
     }
     if bands:
-        out["worst_case_failed"] = [x["check"] for x in rows if x.get("worst_ok") is False]
+        out["worst_case_failed"] = worst_case_failed
     return out
 
 
@@ -800,11 +821,13 @@ async def write_report(
     session: str, file_name: str, bands: bool = False, lang: str = "en", ctx: Context | None = None
 ) -> dict[str, Any]:
     """Write the sizing report into the server's output folder: `file_name` ending in .html (or .pdf), e.g.
-    "gantry-3kg.html". The result gives the full path to show the user."""
+    "gantry-3kg.html". The result gives the full path to show the user. no_check_failed: no check failed (with `bands`,
+    in its worst case either); a check not judged is no failure, so it does not say every check passed: check_sizing's
+    not_judged and the report list those."""
     cfg = _config(session)
     p = _output_file(file_name, (".html", ".htm", ".pdf"))
     passed = await _call(ctx, "report", ks.report, cfg, p, bands=bands, lang=lang)
-    return {"written": str(p), "every_check_passed": passed, "notes": ESTIMATES}
+    return {"written": str(p), "no_check_failed": passed, "notes": ESTIMATES}
 
 
 @mcp.tool()

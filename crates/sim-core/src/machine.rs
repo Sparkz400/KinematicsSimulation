@@ -111,8 +111,25 @@ pub struct RatingCheck {
     pub limit: f64,
     /// `false`: the highest |signal| over the pass has to stay at or below `limit`. `true`: the signal is a damage
     /// rate, the share of the part's life used per hour, and the life in hours, 1 / its mean over the pass (Palmgren
-    /// and Miner), has to reach `limit`; such a check's id ends in "-life" and is one of `analysis::AT_LEAST`.
+    /// and Miner), or with a `pair` the two halves' lives combined, has to reach `limit`; such a check's id ends in
+    /// "-life" and is one of `analysis::AT_LEAST`.
     pub life: bool,
+    /// For a life check of a part whose two halves wear apart (a ball screw's two nut halves): the second half's damage
+    /// rate, `signal` the first's. The life is then the halves' lives L_i (1 / each mean) combined as
+    /// (L_1^(-10/9) + L_2^(-10/9))^(-9/10) (ISO 3408-5:2006, 7.2.3, Eq. (39.1)). `None` for every other check.
+    pub pair: Option<String>,
+    /// The config values `limit` is worked out from, as dotted paths (`ratings.web_max_tension_n`, `screw.length_m`): the
+    /// verdict's source is the weakest of theirs (`marks::Origins::verdict`). Empty: the limit is fixed by what the check
+    /// is (a share of 1, no slack at all). A life lists the load ratings it rests on, not the required life, which is a
+    /// requirement and no datum.
+    pub limit_keys: Vec<String>,
+}
+
+impl RatingCheck {
+    /// `limit_keys` from string slices.
+    pub fn keys(paths: &[&str]) -> Vec<String> {
+        paths.iter().map(|p| p.to_string()).collect()
+    }
 }
 
 /// A motor's elastic drive train as the time-optimal plan allows for it (`Machine::trains`), reduced to two masses on a
@@ -340,6 +357,10 @@ pub trait Machine: Send {
     /// Kinetic plus potential energy, for the conservation check.
     fn energy(&self, state: &[f64]) -> f64;
     fn set_payload_attached(&mut self, attached: bool);
+    /// The share of the payload's mass the machine carries, 0 to 1, while a gripper takes it over or gives it back
+    /// (effects.gripper_time), told after every `set_payload_attached`. A machine whose payload is a mass carries that
+    /// share of it; one that ignores it (the default) takes the payload as a step, when the gripper is done.
+    fn set_payload_share(&mut self, _share: f64) {}
     /// The rigid bodies whose inertial parameters a trace can be fitted for (`identify::fit_joints`), by name: the links
     /// of a URDF chain. None by default.
     fn links(&self) -> Vec<String> {

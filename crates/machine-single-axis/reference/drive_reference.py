@@ -234,6 +234,7 @@ def run(spec):
         return tau, tau * eta ** math.tanh(tau * w_out / 0.5)
 
     def guide(v, z):
+        # A constant sigma1: effects.bristle_damping_fade is in no stage, so the stage files set it false.
         g = f_c + (f_s - f_c) * math.exp(-((v / v_s) ** 2))
         dz = v - sigma0 * abs(v) * z / g
         return sigma0 * z + sigma1 * dz + b_x * v, dz

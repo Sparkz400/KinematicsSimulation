@@ -10,8 +10,16 @@ fn cam_indexer_passes_the_standard_suite() {
     sim_core::testkit::run_standard_suite(&CAM_INDEXER);
 }
 
-fn geneva(n: usize) -> Indexer {
+/// The Geneva drive with the table shaft the hand calculations here take, 2e5 N m/rad. The shipped one has 8e5 since
+/// 13 December 2026, stiff enough that its ring stays within the tolerance and has no settling time to check.
+fn hand_geneva() -> sim_core::Config {
     let mut cfg = GENEVA_DRIVE.config();
+    cfg.set_text("table.stiffness_nm_rad = 200000.0").unwrap();
+    cfg
+}
+
+fn geneva(n: usize) -> Indexer {
+    let mut cfg = hand_geneva();
     cfg.set_text(&format!("indexer.stations = {n}")).unwrap();
     Indexer::from_config(&cfg, false).unwrap()
 }
@@ -63,7 +71,7 @@ fn the_geneva_s_dwell_share_and_peak_speed_and_acceleration_ratios_match_the_tex
 /// 0.103923 m) to 120.63 N; the crank's torque J phi' phi'' theta'^2 stays 0.
 #[test]
 fn the_geneva_s_acceleration_jumps_at_the_pin_s_entry_and_the_torque_on_the_wheel_with_it() {
-    let ix = Indexer::from_config(&GENEVA_DRIVE.config(), false).unwrap();
+    let ix = Indexer::from_config(&hand_geneva(), false).unwrap();
     let w = TAU;
     let before = ix.loads(-ix.half - 1e-9, w, 0.0);
     let after = ix.loads(-ix.half + 1e-9, w, 0.0);
@@ -124,7 +132,7 @@ fn the_cam_indexer_s_peaks_are_the_modified_sine_s_over_its_index_angle() {
 /// leaves j / w_n^3 = 1964.1 / 2.3853e8 = 8.23e-6 rad, 1.6 um: within the tolerance when the index ends.
 #[test]
 fn the_geneva_leaves_the_table_ringing_by_its_acceleration_step_and_the_cam_indexer_does_not() {
-    let wheel = Indexer::from_config(&GENEVA_DRIVE.config(), false).unwrap();
+    let wheel = Indexer::from_config(&hand_geneva(), false).unwrap();
     let a = wheel.residual(TAU);
     assert!((a / 5.927e-5 - 1.0).abs() < 0.03, "{a}");
     let t = wheel.settling_time(TAU);
@@ -207,13 +215,16 @@ fn the_table_twist_is_a_joint_of_its_own_with_the_matrix_of_the_two_inertias() {
 /// its spring's energy elastic), its signal is `table.twist`. The mode by hand: in the dwell (phi' = 0) the joint is
 /// free of the driver, J_s x'' = -k x - c x', w_n = sqrt(2e5 / 0.52) = 620.17 rad/s, zeta 0.03: a twist of 1e-4 rad
 /// rings at w_d = 619.89 rad/s (period 10.136 ms) and its peaks fall by exp(-2 pi 0.03 / sqrt(1 - 0.03^2)) = 0.82814
-/// a period.
+/// a period. Both on a shaft of 2e5 N m/rad: the Geneva drive's config has 8e5 since 13 December 2026, whose mode
+/// (1240 rad/s) the standard budgets, stepped at the base step without the config's four substeps, lose 0.29 % of
+/// over 10 s to RK4's own damping (it goes as (w h)^6: 64 times that of 2e5); the simulation steps four times finer.
 #[test]
 fn the_table_twist_rings_at_its_mode_by_hand_and_its_budgets_close_rigid_and_elastic() {
     for (entry, cam) in [(&GENEVA_DRIVE, false), (&CAM_INDEXER, true)] {
         for elastic in [false, true] {
             let mut cfg = lossless_config(entry);
             cfg.set_text(&format!("effects.joint_elasticity = {elastic}")).unwrap();
+            cfg.set_text("table.stiffness_nm_rad = 200000.0").unwrap();
             cfg.set_text("effects.table_twist = true").unwrap();
             let m = (entry.build)(&cfg).ok().unwrap();
             let ids: Vec<String> = m.signal_infos().iter().map(|s| s.id.to_string()).collect();
@@ -259,7 +270,7 @@ fn the_table_twist_rings_at_its_mode_by_hand_and_its_budgets_close_rigid_and_ela
 /// first sample of the dwell, where the table's speed is the twist's x'. The run: 5.930e-5 against 5.940e-5 beside.
 #[test]
 fn the_geneva_s_ring_as_a_joint_is_the_ring_worked_out_beside() {
-    let mut cfg = GENEVA_DRIVE.config();
+    let mut cfg = hand_geneva();
     cfg.set_text("cam.run = true").unwrap();
     cfg.set_text("effects.table_twist = true").unwrap();
     let mut sim = sim_components::Sim::new(&GENEVA_DRIVE, &cfg).unwrap();
@@ -319,7 +330,7 @@ fn the_table_twist_is_among_the_modes_with_its_damping() {
 #[test]
 fn the_frame_momentum_is_the_hand_calculated_one() {
     let near = |a: [f64; 3], b: [f64; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-9);
-    let mut cfg = GENEVA_DRIVE.config();
+    let mut cfg = hand_geneva();
     let f = Indexer::from_config(&cfg, false).unwrap().frame_momentum(&[0.0], &[2.0], &[0.01]).unwrap();
     assert!(near(f.angular, [0.0, 1.07, 0.0]) && near(f.linear, [0.0; 3]), "{f:?}");
     assert!(near(f.first_moment, [0.0; 3]) && (f.mass - 3.0).abs() < 1e-12, "{f:?}");
@@ -354,7 +365,7 @@ fn a_table_damped_critically_or_over_settles_by_its_own_decay_not_nan() {
 /// is that; it is beyond the 5e-5 rad tolerance until (1 + u) e^-u = 5 / 5.927 = 0.8436, u = 0.70, 1.13 ms.
 #[test]
 fn the_geneva_s_ring_at_critical_damping_is_its_exit_step_and_finite_over_it() {
-    let mut ix = Indexer::from_config(&GENEVA_DRIVE.config(), false).unwrap();
+    let mut ix = Indexer::from_config(&hand_geneva(), false).unwrap();
     ix.mode.1 = 1.0;
     let (a, t) = (ix.residual(TAU), ix.settling_time(TAU));
     assert!((a / 5.927e-5 - 1.0).abs() < 0.06, "{a}");
@@ -385,8 +396,7 @@ fn the_settling_time_is_the_twist_s_own_last_time_beyond_the_tolerance() {
     ];
     let cases = geneva.map(|(z, s, t)| (false, z, s, t)).into_iter().chain([(false, 0.03, 2.0 * TAU, 81.20e-3)]);
     for (cam, zeta, speed, hand) in cases.chain([(true, 0.03, TAU, 0.0)]) {
-        let entry = if cam { &CAM_INDEXER } else { &GENEVA_DRIVE };
-        let mut ix = Indexer::from_config(&entry.config(), cam).unwrap();
+        let mut ix = Indexer::from_config(&if cam { CAM_INDEXER.config() } else { hand_geneva() }, cam).unwrap();
         let (w, tolerance, half) = (ix.mode.0, ix.tolerance, ix.half);
         ix.mode.1 = zeta;
         let steps = (2.0 * half / speed / 2e-7).round() as usize;
@@ -433,7 +443,7 @@ fn the_settling_time_is_the_twist_s_own_last_time_beyond_the_tolerance() {
 /// in steps of 1e-7 s, its largest |x| and its last time beyond the tolerance.
 #[test]
 fn the_ring_s_figures_run_on_through_critical_damping() {
-    let mut ix = Indexer::from_config(&GENEVA_DRIVE.config(), false).unwrap();
+    let mut ix = Indexer::from_config(&hand_geneva(), false).unwrap();
     let (w, tolerance) = (ix.mode.0, ix.tolerance);
     for zeta in [0.9, 0.999, 0.9999999, 1.0, 1.001] {
         ix.mode.1 = zeta;

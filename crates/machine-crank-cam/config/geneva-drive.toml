@@ -31,7 +31,10 @@ turns_per_min = 60.0
 [table]
 inertia_kgm2 = 0.4
 station_radius_m = 0.2
-stiffness_nm_rad = 200000.0
+# A table shaft stiff enough to stop ringing within the 0.1 s after an index across its bounds: some 57 mm of steel
+# instead of 40 mm (k = G pi d^4 / (32 L) over 0.1 m: 8e5 against 2e5 N m/rad). With 2e5 the table rang 0.19 s at the
+# damping ratio's low bound (index-settling failed with --bands until 13 December 2026); with 4e5, 0.065 s.
+stiffness_nm_rad = 800000.0
 damping_ratio = 0.03
 
 # The parts on the table, at its station radius (effects.payload). [estimate] six parts of 0.5 kg.
@@ -230,12 +233,13 @@ braking_resistor_peak_w = 5700.0
 # power. Siemens gives duty cycles (catalog/siemens/braking_s120.csv: peak power 1 s in 68 s), not these.
 braking_resistor_time_constant_s = 60.0
 braking_resistor_rated_rise_k = 200.0
-dc_link_overvoltage_v = 820.0
+dc_link_overvoltage_v = 820.0  # [catalogue] the trip level of the S210 (400 V) and the S120
 dc_link_discharge_time_constant_s = 130.0
 # [catalogue] S120 Active Line Module 6SL3130-7TE21-6AA4, for effects.regenerative_supply; its efficiency [estimate].
 line_module_rated_power_w = 16000.0
 line_module_max_power_w = 35000.0
 line_module_efficiency = 0.98
+# [requirement] The life the parts are to last and the share of them to reach it: a choice, no datum.
 required_life_h = 20000.0
 bearing_reliability_percent = 90.0
 # [catalogue] S210 converter 6SL3210-5HE11-5UF0: 5 A rated, 19 A maximum
@@ -331,6 +335,6 @@ indexer.driver_inertia_kgm2 = [0.008, 0.012]
 indexer.wheel_inertia_kgm2 = [0.025, 0.035]
 indexer.locking_play_rad = [1.0e-4, 3.0e-4]
 table.inertia_kgm2 = [0.3, 0.5]
-table.stiffness_nm_rad = [100000.0, 400000.0]
+table.stiffness_nm_rad = [400000.0, 1600000.0]
 table.damping_ratio = [0.01, 0.06]
 mass.payload_kg = [2.0, 4.0]

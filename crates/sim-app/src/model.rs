@@ -43,6 +43,9 @@ pub const HISTORY: usize = 60_000;
 /// A message for the user, as a translation key and its argument.
 pub type Message = (&'static str, String);
 
+mod new_machine;
+pub use new_machine::{FAMILIES, NewMachine};
+
 /// One group of the parameter panel: a config table and its scalar values.
 pub struct ParamGroup {
     pub key: String,
@@ -154,6 +157,8 @@ pub struct Inputs {
     pub config_file: String,
     /// Part names as typed, in the order of `PARTS`: motor article, supply, gearbox, drive, belt and axis; "" for none.
     pub parts: [String; 6],
+    /// The "New machine" dialog while it is open (`new_machine::NewMachine`).
+    pub new_machine: Option<NewMachine>,
     /// Frequency response: lowest and highest frequency in Hz, number of frequencies and torque amplitude in
     /// N m, as `sim-cli sweep` takes them. The amplitude is also the one a measured sweep was taken with.
     pub sweep_from: f64,
@@ -363,15 +368,23 @@ const LIFE_KEYS: [&str; 5] = [
     "ui-analysis-motor-bearing-life",
     "ui-analysis-belt-tooth",
 ];
-const VERDICT_KEYS: [&str; 5] =
-    ["ui-analysis-check", "ui-analysis-motor", "ui-analysis-value", "ui-analysis-limit", "ui-analysis-result"];
-const BAND_KEYS: [&str; 6] = [
+const VERDICT_KEYS: [&str; 7] = [
+    "ui-analysis-check",
+    "ui-analysis-motor",
+    "ui-analysis-value",
+    "ui-analysis-limit",
+    "ui-analysis-result",
+    "ui-analysis-source",
+    "ui-analysis-note",
+];
+const BAND_KEYS: [&str; 7] = [
     "ui-analysis-check",
     "ui-analysis-motor",
     "ui-analysis-band-low",
     "ui-analysis-band-high",
     "ui-analysis-band-worst",
     "ui-analysis-band-share",
+    "ui-analysis-band-limit",
 ];
 const WORST_KEYS: [&str; 7] = [
     "ui-analysis-check",
@@ -695,7 +708,7 @@ const SENSITIVITY_KEYS: [&str; 6] = [
 ];
 const OPTIMISED_KEYS: [&str; 3] = ["ui-analysis-setting", "ui-analysis-before", "ui-analysis-after"];
 /// Every check a cycle can be judged by (`verdicts`); each has a label "check-<name>".
-const CHECKS: [&str; 57] = [
+const CHECKS: [&str; 58] = [
     "motor-peak",
     "motor-thermal",
     "stepper-synchronism",
@@ -714,6 +727,7 @@ const CHECKS: [&str; 57] = [
     "belt-tension",
     "belt-least-tension",
     "gearbox-input-speed",
+    "gearbox-thermal-speed",
     "gearbox-radial-load",
     "guide-load",
     "dc-link-overvoltage",
@@ -935,6 +949,11 @@ const UNDO_STEPS: usize = 50;
 /// Edits of one value this close together are one step: a drag changes it every frame.
 const SAME_EDIT: std::time::Duration = std::time::Duration::from_millis(600);
 
+/// A cell for a figure that is not worked out: "–", and after a tab why, which the table shows on hover (`ui::table`).
+pub fn off_cell(reason: &str) -> String {
+    format!("\u{2013}\t{reason}")
+}
+
 /// A number at a readable length, whatever its size: four digits and at most three decimals, so 12.5 reads
 /// as 12.50 and 1912.141 as 1912, and 0.0000312 as 3.12e-5; at least three digits, as the exponent has, so 0.0146
 /// reads as 0.0146 and not 0.015. Narrow, so that the tables fit the panel.
@@ -962,6 +981,43 @@ pub fn short_pair(value: f64, limit: f64, ok: bool) -> (String, String) {
     }
     let digits = (4..=17).find(|d| format!("{value:.*e}", d - 1) != format!("{limit:.*e}", d - 1)).unwrap_or(17);
     (format!("{value:.*e}", digits - 1), format!("{limit:.*e}", digits - 1))
+}
+
+/// What the cycle's verdicts rest on (`sim_components::marks`), worked out once when the result comes in: per verdict
+/// of `Model::cycle_report`, in its order, where its limit comes from and its notes; the checks the config asks for
+/// that were not judged; and the counts the top bar's summary gives.
+pub struct CycleMarks {
+    pub sources: Vec<sim_components::marks::Source>,
+    pub notes: Vec<Vec<sim_components::marks::Note>>,
+    pub not_judged: Vec<sim_components::marks::NotJudged>,
+    pub counts: sim_components::marks::Counts,
+}
+
+impl CycleMarks {
+    /// `None` where the config cannot be resolved or built: the verdicts are then shown without marks.
+    fn new(model: &Model, config: &Config, verdicts: &[Verdict], bands: Option<&[Band]>) -> Option<Self> {
+        use sim_components::marks::{Counts, Origins, not_judged, notes};
+        let resolved = sim_components::catalog::resolve(model.entry, config).ok()?;
+        let origins = Origins::new(model.entry, &model.config_text, config, &resolved).ok()?;
+        let ids: Vec<&str> = model.session.motors.iter().map(|m| m.id).collect();
+        let band = |v: &Verdict| {
+            bands
+                .and_then(|b| b.iter().find(|b| b.verdict.check == v.check && b.verdict.motor == v.motor))
+                .cloned()
+                .unwrap_or_else(|| Band::of(v.clone()))
+        };
+        let not_judged = not_judged(model.entry, &resolved, verdicts.iter().map(|v| (v.check, v.motor))).ok()?;
+        let all: Vec<Band> = match bands {
+            Some(b) => b.to_vec(),
+            None => verdicts.iter().cloned().map(Band::of).collect(),
+        };
+        Some(CycleMarks {
+            sources: verdicts.iter().map(|v| origins.verdict(v, &ids)).collect(),
+            notes: verdicts.iter().map(|v| notes(&band(v), bands.is_some(), &model.tr)).collect(),
+            counts: Counts::of(&all, bands.is_some(), not_judged.len()),
+            not_judged,
+        })
+    }
 }
 
 pub struct Model {
@@ -1030,6 +1086,8 @@ pub struct Model {
     pub cycle_report: Option<(CycleLoad, Vec<Verdict>, Curves)>,
     /// The checks of the cycle with their error bands, where the cycle was analysed with them.
     pub bands: Option<Vec<Band>>,
+    /// What the cycle's verdicts rest on and what was not judged (`CycleMarks`), with `cycle_report`.
+    pub cycle_marks: Option<CycleMarks>,
     /// How many samples those bands are of; 0: each bounded value alone at its low and at its high bound.
     pub band_samples: usize,
     /// Per check the worst corner of the bounds found, and the paths of the bounds in the order its `high` has them.
@@ -1126,6 +1184,17 @@ fn texts(lang: &str, entry: &MachineEntry) -> Translations {
     tr
 }
 
+/// `texts` with a name for each motor that has none: a machine file's motor without a `key`, whose default
+/// (`motor-mx`) no registered machine has, is called by its id in the file, "Motor mx".
+fn texts_named(lang: &str, entry: &MachineEntry, session: &Session) -> Translations {
+    let mut tr = texts(lang, entry);
+    for motor in session.motors.iter().filter(|m| !tr.has(m.key)).collect::<Vec<_>>() {
+        let name = tr.tr_arg("ui-motor-named", motor.id);
+        tr.add(&format!("{} = {name}", motor.key));
+    }
+    tr
+}
+
 /// The quantity a setpoint or command belongs to: "position-setpoint" is drawn with "position".
 fn actual_quantity(quantity_key: &str) -> Option<&str> {
     quantity_key.strip_suffix("-setpoint").or_else(|| quantity_key.strip_suffix("-command"))
@@ -1190,7 +1259,7 @@ impl Model {
         let mut model = Self {
             entry,
             lang,
-            tr: texts(lang, entry),
+            tr: texts_named(lang, entry, &session),
             scopes: scopes_for(&session.signals),
             accepted: config.clone(),
             sent: VecDeque::new(),
@@ -1242,6 +1311,7 @@ impl Model {
                 trace_stiffness: false,
                 config_file: String::new(),
                 parts: Default::default(),
+                new_machine: None,
                 sweep_from: 5.0,
                 sweep_to: 500.0,
                 sweep_count: SWEEP_POINTS,
@@ -1260,6 +1330,7 @@ impl Model {
                 run_file: String::new(),
             },
             cycle_report: None,
+            cycle_marks: None,
             bands: None,
             band_samples: 0,
             worst: None,
@@ -1462,7 +1533,7 @@ impl Model {
 
     pub fn set_language(&mut self, lang: &'static str) {
         self.lang = lang;
-        self.tr = texts(lang, self.entry);
+        self.tr = texts_named(lang, self.entry, &self.session);
     }
 
     pub fn set_paused(&mut self, paused: bool) {
@@ -2039,6 +2110,7 @@ impl Model {
                         self.say(("verdict-not-finite", String::new()));
                     }
                     let note = tripped(&load);
+                    self.cycle_marks = CycleMarks::new(self, &config, &verdicts, bands.as_deref());
                     (self.cycle_report, self.bands, self.band_samples, self.worst) =
                         (Some((load, verdicts, curve)), bands, samples, worst);
                     note
@@ -2765,7 +2837,9 @@ impl Model {
     /// Forgets the result of one kind of analysis.
     pub fn clear(&mut self, kind: Analysis) {
         match kind {
-            Analysis::Cycle => (self.cycle_report, self.bands, self.worst) = (None, None, None),
+            Analysis::Cycle => {
+                (self.cycle_report, self.bands, self.worst, self.cycle_marks) = (None, None, None, None);
+            }
             Analysis::Sensitivity => self.sensitivity = None,
             Analysis::Optimise => self.optimised = None,
             Analysis::Search => self.candidates = None,
@@ -2892,6 +2966,7 @@ impl Model {
         load: &CycleLoad,
         verdicts: &[Verdict],
         bands: Option<&[Band]>,
+        marks: Option<&CycleMarks>,
         deviation: Option<f64>,
     ) -> Vec<Table> {
         let tr = |key: &str| self.tr.tr(key).to_string();
@@ -2923,7 +2998,19 @@ impl Model {
             resolved.as_ref().and_then(|cfg| guide_life_h(cfg, load)),
         ];
         let mut summary = vec![self.header(&["ui-analysis-figure", "ui-analysis-value"])];
-        summary.extend(CYCLE_KEYS.iter().zip(figures).filter_map(|(key, value)| Some(vec![tr(key), short(value?)])));
+        // Guides the model puts no load across have no load or life worked out: "–" and why, not "0" and "inf".
+        let unloaded = !load.guides.is_empty() && load.guide_load.is_none();
+        let guides = ["ui-analysis-guide-load", "ui-analysis-guide-life", "ui-analysis-guide-life-h"];
+        let cap = sim_components::marks::LIFE_CAP_H;
+        summary.extend(CYCLE_KEYS.iter().zip(figures).filter_map(|(key, value)| {
+            let cell = match value {
+                Some(hours) if *key == "ui-analysis-guide-life-h" && hours > cap => format!("> {cap:e}"),
+                Some(value) => short(value),
+                None if unloaded && guides.contains(key) => off_cell(&tr("not-judged-no-guide-load")),
+                None => return None,
+            };
+            Some(vec![tr(key), cell])
+        }));
         // In the order of `MOTOR_KEYS`.
         let values = |m: &MotorLoad| {
             [
@@ -2941,9 +3028,34 @@ impl Model {
                 m.drive_overload,
             ]
         };
+        // A figure whose effect is off reads 0 without being worked out: "–", the switch it needs on hover (`OFF_CELL`).
+        let cfg = self.computed_for[kind as usize].as_ref().unwrap_or(&self.config);
+        let on = |effect: &str| cfg.bool(&format!("effects.{effect}")).unwrap_or(false);
+        let needs = |effects: &[&str]| {
+            effects
+                .iter()
+                .find(|e| !on(e))
+                .map(|e| off_cell(&self.tr.tr_arg("ui-analysis-effect-off", tr(&format!("effect-{e}")).as_str())))
+        };
+        // In the order of `MOTOR_KEYS`: the switches each figure needs.
+        let switches: [&[&str]; 12] = [
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &["dc_link"],
+            &["dc_link"],
+            &["dc_link"],
+            &["dc_link", "regenerative_supply"],
+            &["motor_thermal_nodes"],
+            &["drive_overload"],
+        ];
         let mut motors = vec![self.per_motor()];
         for (i, key) in MOTOR_KEYS.iter().enumerate() {
-            motors.push([vec![tr(key)], load.motors.iter().map(|m| short(values(m)[i])).collect()].concat());
+            let cell = |m: &MotorLoad| needs(switches[i]).unwrap_or_else(|| short(values(m)[i]));
+            motors.push([vec![tr(key)], load.motors.iter().map(cell).collect()].concat());
         }
         // In the order of `LIFE_KEYS`; a row only where some motor has the figure.
         let lives = |m: &MotorLoad| -> [Option<f64>; 5] {
@@ -2959,24 +3071,46 @@ impl Model {
         for (i, key) in LIFE_KEYS.iter().enumerate() {
             let row: Vec<Option<f64>> = load.motors.iter().map(|m| lives(m)[i]).collect();
             if row.iter().any(Option::is_some) {
-                motors
-                    .push([vec![tr(key)], row.into_iter().map(|v| v.map_or(String::new(), short)).collect()].concat());
+                let missing = || off_cell(&tr("ui-analysis-no-rating"));
+                motors.push([vec![tr(key)], row.into_iter().map(|v| v.map_or_else(missing, short)).collect()].concat());
             }
         }
         let motor = |k: usize| tr(self.session.motors[k].key);
         let named = |v: &Verdict| vec![tr(&self.check_key(v.check, v.motor)), v.motor.map_or(String::new(), motor)];
         let mut checks = vec![self.header(&VERDICT_KEYS)];
-        checks.extend(verdicts.iter().map(|v| {
-            let (value, limit) = short_pair(v.value, v.limit, v.ok);
-            [named(v), vec![value, limit, self.result(v.ok)]].concat()
+        checks.extend(verdicts.iter().enumerate().map(|(i, v)| {
+            let (mut value, limit) = short_pair(v.value, v.limit, v.ok);
+            if sim_components::marks::life_above_cap(v) {
+                value = format!("> {:e}", sim_components::marks::LIFE_CAP_H);
+            }
+            let notes = marks.and_then(|m| m.notes.get(i)).map_or(&[][..], Vec::as_slice);
+            let within = notes.contains(&sim_components::marks::Note::FailsWithinBounds);
+            let result = if within { tr("ui-analysis-ok-fails-within-bounds") } else { self.result(v.ok) };
+            let source = marks.and_then(|m| m.sources.get(i)).map_or(String::new(), |s| tr(&s.key()));
+            let notes = notes.iter().map(|n| n.text(&self.tr)).collect::<Vec<_>>().join("; ");
+            [named(v), vec![value, limit, result, source, notes]].concat()
         }));
+        // The checks the config asks for that were not judged: no value, no limit, and why.
+        for n in marks.map_or(&[][..], |m| m.not_judged.as_slice()) {
+            let row = [tr(&self.check_key(n.check, n.motor)), n.motor.map_or(String::new(), motor)];
+            checks.push(
+                [row.to_vec(), vec![String::new(), String::new(), n.text(&self.tr), String::new(), String::new()]]
+                    .concat(),
+            );
+        }
         let mut tables = vec![summary, motors, checks];
         if let Some(bands) = bands {
             let mut banded = vec![self.header(&BAND_KEYS)];
             banded.extend(bands.iter().map(|b| {
+                // A limit with bounds of its own shows its range: the worst case may fail on it.
+                let limit = if b.limit_low == b.limit_high {
+                    short(b.limit_low)
+                } else {
+                    format!("{} … {}", short(b.limit_low), short(b.limit_high))
+                };
                 [
                     named(&b.verdict),
-                    vec![short(b.low), short(b.high), self.result(b.ok), short(100.0 * b.share_shown(4))],
+                    vec![short(b.low), short(b.high), self.result(b.ok), short(100.0 * b.share_shown(4)), limit],
                 ]
                 .concat()
             }));
@@ -2988,7 +3122,7 @@ impl Model {
     /// The analysed cycle as the tables of `load_tables`. Empty until a cycle was analysed.
     pub fn cycle_tables(&self) -> Vec<Table> {
         let Some((load, verdicts, _)) = &self.cycle_report else { return Vec::new() };
-        self.load_tables(Analysis::Cycle, load, verdicts, self.bands.as_deref(), None)
+        self.load_tables(Analysis::Cycle, load, verdicts, self.bands.as_deref(), self.cycle_marks.as_ref(), None)
     }
 
     /// The worst corners of the bounds, where the cycle was analysed with that search: per check and motor the worst
@@ -3071,7 +3205,7 @@ impl Model {
     /// The path that was run as the three tables of `load_tables`. Empty until a path was run.
     pub fn path_tables(&self) -> Vec<Table> {
         let Some(run) = &self.path_run else { return Vec::new() };
-        self.load_tables(Analysis::Path, &run.load, &run.verdicts, None, Some(run.deviation))
+        self.load_tables(Analysis::Path, &run.load, &run.verdicts, None, None, Some(run.deviation))
     }
 
     /// The planned path for a plot, with the labels of its two directions: the second axis over the first,
@@ -4209,6 +4343,25 @@ mod tests {
     use super::*;
     use std::time::{Duration, Instant};
 
+    /// A machine file's motors that have no name of their own read "Motor mx" by their id in the file, in either
+    /// language, not "motor-mx"; a name the file gives (`key`) or a registered machine has for the default stays.
+    #[test]
+    fn a_machine_files_motor_without_a_name_is_called_by_its_id() {
+        let file = |name: &str| {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines").join(name);
+            sim_machines::load_file(&path).unwrap()
+        };
+        let names = |model: &Model| -> Vec<String> {
+            model.session.motors.iter().map(|m| model.tr.tr(m.key).to_string()).collect()
+        };
+        let mut model = Model::new(file("five-axis-table.toml"), "en");
+        assert_eq!(names(&model), ["Motor mx", "Motor my", "Motor mz", "Motor ma", "Motor mc"]);
+        model.set_language("de");
+        assert_eq!(names(&model), ["Motor mx", "Motor my", "Motor mz", "Motor ma", "Motor mc"]);
+        assert_eq!(names(&Model::new(file("corexy.toml"), "en")), ["Motor A", "Motor B"]);
+        assert_eq!(names(&Model::new(file("delta-d3.toml"), "de")), ["Motor Arm 1", "Motor Arm 2", "Motor Arm 3"]);
+    }
+
     /// A sweep at which every frequency of one motor is left out (the machine drifted, or never settled) and another
     /// motor has its points: the others are shown, the first one's response empty with its frequencies named left out
     /// (it refused the whole sweep, naming no motor). Only where every motor's is left out is the sweep refused, each
@@ -4325,5 +4478,22 @@ mod tests {
         model.set_param("no.such_value", Value::Float(1.0));
         model.poll();
         assert_eq!(reports(&model), 1, "{:?}", model.messages);
+    }
+
+    #[test]
+    fn a_figure_whose_effect_is_off_reads_a_dash_with_the_reason() {
+        let mut model = Model::new(MACHINES[0], "en");
+        let motors = model.session.motors.iter().map(|m| MotorLoad { id: m.id.into(), ..MotorLoad::default() });
+        let load = CycleLoad { duration: 1.0, motors: motors.collect(), ..CycleLoad::default() };
+        model.cycle_report = Some((load, Vec::new(), Vec::new()));
+        let housing = |model: &Model| {
+            let label = model.tr.tr("ui-analysis-housing-rise").to_string();
+            model.cycle_tables()[1].iter().find(|row| row[0] == label).expect("housing row")[1].clone()
+        };
+        model.config.set_text("effects.motor_thermal_nodes = false").unwrap();
+        let off = housing(&model);
+        assert!(off.starts_with("\u{2013}\t") && off.contains(model.tr.tr("effect-motor_thermal_nodes")), "{off}");
+        model.config.set_text("effects.motor_thermal_nodes = true").unwrap();
+        assert_eq!(housing(&model), "0.000");
     }
 }

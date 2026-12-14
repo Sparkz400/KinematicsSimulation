@@ -65,12 +65,12 @@ cargo run --release -p sim-cli -- verdicts t-gantry   # command line
 ```
 
 ```text
-check,motor,value,limit,result
-motor-peak,a,0.1469,1.000,ok
-motor-thermal,a,1.238,100.0,ok
-gearbox-life,a,6519740756,20000,ok
-belt-tension,,333.5,1500,ok
-settling,,0.00004292,0.0001000,ok
+check,motor,value,limit,result,unit,source,note
+motor-peak,a,0.1469,1.000,ok,1,not-stated,
+motor-thermal,a,1.272,100.0,ok,K,not-stated,
+gearbox-life,a,5596596881544,20000,ok,h,catalogue,life-above-1e6-h
+settling,,0.00004298,0.0001000,ok,m,not-stated,
+belt-tension,,333.9,1500,ok,N,placeholder,
 ...
 ```
 
@@ -78,7 +78,7 @@ Next: the [overview and five-minute tour](docs/overview.md), the [user guide](do
 
 ## How accurate is it?
 
-Every component and analysis figure is tested against a hand calculation. The arms' dynamics match MuJoCo to 1e-14, the deltas' match independent Lagrangian derivations, and the drive loop matches an independent Python implementation. One real machine, a ball screw bench of ISW Stuttgart, has been replayed: the simulated motor torque is within 4.6 to 13 % RMS of the measured one.
+Every component and analysis figure is tested against a hand calculation. The arms' dynamics are tested against MuJoCo to 1e-9 (the largest difference seen is 2e-14); the inverse dynamics of the 3-arm, the planar and the linear delta are tested against independent Lagrangian derivations (the 4-axis and the Quattro-type delta have none); the drive loop matches an independent Python implementation. One real machine, a ball screw bench of ISW Stuttgart, has been replayed. With its friction fitted on one recording, the simulated motor torque differs from the measured one by 4.6 % of the peak torque in RMS on that recording, and by 2.1 % and 6.1 % on the two recordings kept as checks; single samples differ by up to 72 % (at the jolt that ends the sine recording; without it that recording's RMS difference is 13.1 % of its own peak, a figure no test asserts). A test pins these figures in N m; see [datasets/RESULTS.md](datasets/RESULTS.md).
 
 The equations are checked; the parameters of a given machine (friction, damping, stiffness) are often estimates, and the configs mark which. Comparisons and trends are reliable; absolute numbers are as good as those values. Every check with its outcome and values: the [validation dashboard](https://sparkz400.github.io/KinematicsSimulation/validation/). Details and open points: [validation](docs/validation.md). Results per measured machine: [datasets/RESULTS.md](datasets/RESULTS.md). Measured data from your machine is the most valuable contribution: see [contributing a measured machine](docs/measurement-procedure.md#contributing-a-measured-machine-step-by-step).
 

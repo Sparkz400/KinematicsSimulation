@@ -124,8 +124,9 @@ pub struct DriveParams {
     pub thermal_nodes: Option<ThermalNodes>,
     /// effects.iron_loss: hysteresis and eddy-current loss in the stator iron at the rated speed, W (`iron_loss_at`), and
     /// the stall current `motor.stall_current_a`, at which the copper loss alone brings the winding to its rated rise.
-    /// The iron loss is what the copper loss at the rated speed leaves of that, R (I_0^2 - I_N^2): Siemens' rated and
-    /// static data both hold for the rated rise. 0 and the rated current with the effect off. This is the speed losses'
+    /// The iron loss is what the copper loss at the rated speed leaves of that, R (I_0^2 - I_N^2), and with
+    /// effects.motor_thermal_nodes R (I_0^2 - I_N^2) / (1 - s), as the winding sees (1 - s) of the stator's heat
+    /// (`settled_rise`): Siemens' rated and static data both hold for the rated rise in either model. 0 and the rated current with the effect off. This is the speed losses'
     /// heat as the winding feels it, in copper-loss watts (`iron_heating`), not the power they take from the shaft
     /// (`iron_drag_rated`): on the 144 1FK7/1FT7 rows with a printed resistance the printed torque gap (k_t I_N - M_N)
     /// times the rated speed is a median 2.9 times it, and the printed efficiency's losses beyond copper side with the gap
@@ -595,9 +596,12 @@ impl DriveParams {
             if on("encoder_resolution")? { TAU / cfg.positive("drive.encoder_counts_per_rev")? } else { 0.0 };
         Ok(Self {
             // Copper at the rated rise; a rated current above the stall current (a misprint, see catalog) gives no iron loss.
+            // With two nodes the iron heats the housing, whose rise the winding sees, (1 - s) R of the whole R: so it
+            // takes 1 / (1 - s) the heat to bring the rated point to the rated rise (`settled_rise`).
             iron_loss_rated: resistance
                 * (1.0 + COPPER * rated_rise)
-                * (stall_current * stall_current - rated_current * rated_current).max(0.0),
+                * (stall_current * stall_current - rated_current * rated_current).max(0.0)
+                / thermal_nodes.map_or(1.0, |n| 1.0 - n.winding_share),
             iron_drag_rated,
             // An induction motor's rotor heats it too: at the rated point the copper loss of both brings it to its rated
             // rise, as the stall current's alone would (Drive::thermal_current).
@@ -1338,7 +1342,9 @@ pub struct Drive {
     pub overload_image: f64,
     pub overload_chip: f64,
     pub overloaded: bool,
-    /// With effects.iron_loss: the stator's iron loss over the last step, W, at the speed the step started with.
+    /// With effects.iron_loss: the stator's iron loss over the last step, W, at the speed the step started with. With
+    /// effects.motor_thermal_nodes 1 / (1 - s) of the one node's (`DriveParams::iron_loss_rated`): the heat that brings
+    /// the winding to the rated rise through the housing, not a second measure of the motor's losses.
     pub iron_loss: f64,
     /// With a back-EMF constant other than the torque constant (`DriveParams::ke`): the electrical power the winding takes
     /// beyond the copper loss, the winding's stored energy and the shaft power over the last step, (kE - kt) i w, W. It
@@ -3181,6 +3187,56 @@ pub(crate) mod tests {
         // Off, the rated current alone brings the winding to 100 K (the iron loss lumped in), as before.
         let off = DriveParams { iron_loss_rated: 0.0, stall_current: 2.5, ..p.clone() };
         assert!((off.settled_rise(2.5, 0.0) - 100.0).abs() < 1e-9);
+    }
+
+    /// effects.iron_loss with effects.motor_thermal_nodes, integrated: the motor of the test above with s = 0.3. The iron
+    /// heats the housing, which the winding sees through (1 - s) R: R_th (P_cu + 0.7 P_fe) = 100 K at the rated point
+    /// with P_fe = 5.56 * (9 - 6.25) / 0.7 = 21.843 W (`DriveParams::from_config`), the housing at 0.7 of the rated
+    /// rise times (P_cu + P_fe) / P_cu(I_0) = 70 * (6.25 + 2.75 / 0.7) / 9 = 79.167 K. The drive is read from a config
+    /// (every effect off but the three), so that the iron loss is the one `from_config` calibrates.
+    #[test]
+    fn two_thermal_nodes_with_the_iron_loss_settle_the_rated_point_at_the_rated_rise() {
+        let mut text = String::from("format_version = 1\n[effects]\n");
+        for effect in [
+            "drive_delay",
+            "notch_filter",
+            "dc_link",
+            "sensor_noise",
+            "velocity_filter",
+            "torque_filter",
+            "back_emf",
+            "voltage_limit",
+            "velocity_feedforward",
+            "torque_feedforward",
+            "torque_limit",
+            "torque_saturation",
+            "encoder_resolution",
+            "motor_friction",
+        ] {
+            text += &format!("{effect} = false\n");
+        }
+        text += "winding_heating = true\niron_loss = true\nmotor_thermal_nodes = true\n\
+                 [drive]\nvelocity_kp_nm_s_rad = 0.08\nvelocity_tn_s = 0.01\nkv_1_s = 50.0\ncurrent_kp_v_a = 40.0\n\
+                 current_tn_s = 2.5e-3\ncurrent_delay_cycles = 0.0\nvelocity_delay_cycles = 0.0\n\
+                 velocity_filter_s = 1e-3\ntorque_filter_s = 1e-3\nrated_speed_rad_s = 314.0\n\
+                 no_load_speed_rad_s = 420.0\nbus_voltage_v = 600.0\nencoder_noise_counts = 0.0\ncurrent_noise_a = 0.0\n\
+                 noise_seed = 0.0\nencoder_counts_per_rev = 1048576.0\nrated_torque_nm = 1.0\npeak_torque_nm = 3.8\n\
+                 [motor]\ntorque_constant_nm_a = 0.45\ntorque_constant_at_max_current_nm_a = 0.45\nresistance_ohm = 4.0\n\
+                 inductance_h = 0.01\nstall_current_a = 3.0\nrated_current_a = 2.5\nmax_current_a = 9.5\n\
+                 rated_temperature_rise_k = 100.0\nthermal_time_constant_s = 100.0\nwinding_resistance_share = 0.3\n\
+                 winding_time_constant_s = 6.0\nstart_temperature_rise_k = 0.0\n";
+        let p = DriveParams::from_config(&Config::parse(&text).unwrap(), 1e-3, 1e-3).unwrap();
+        assert_eq!(p.thermal_nodes, Some(ThermalNodes { winding_share: 0.3, winding_time_constant: 6.0 }));
+        assert!((p.iron_loss_rated - 21.842_857).abs() < 1e-5, "{} W", p.iron_loss_rated);
+        assert!((p.settled_rise(2.5, p.iron_loss_rated) - 100.0).abs() < 1e-9);
+        let mut d = Drive::default();
+        for _ in 0..3_000_000 {
+            d.copper_loss = p.resistance_at(d.temperature_rise) * 2.5 * 2.5;
+            d.iron_loss = p.iron_loss_at(p.rated_speed);
+            d.warm(&p);
+        }
+        assert!((d.temperature_rise - 100.0).abs() < 1e-3, "{} K", d.temperature_rise);
+        assert!((d.housing_rise - 79.1667).abs() < 1e-3, "{} K", d.housing_rise);
     }
 
     /// effects.magnet_temperature: the catalogue's torque constant holds at the rated rise; a cold motor (0 K) with

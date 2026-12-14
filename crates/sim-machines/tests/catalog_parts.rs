@@ -147,6 +147,42 @@ fn bahr_axes_by_name_bring_the_sheets_moved_masses_pulley_and_belt() {
     }
 }
 
+/// A single belt axis by name brings its own moved mass and friction, not the config's 4 kg carriage and 15 N of guide
+/// friction: the row's moving mass is the carriage (Festo EGC-TB-KF-70 0.37 kg, ELGA-TB-KF-80 1.90 kg, Rexroth CKR-070
+/// 0.12 kg), and its no-load torque over the pulley radius (feed constant / 2 pi) the guide's sliding level:
+/// 0.18 N m / (0.078 / 2 pi) = 14.50 N, 1.0 N m / (0.125 / 2 pi) = 50.27 N, 0.23 N m / (0.072 / 2 pi) = 20.07 N. The
+/// breakaway level keeps the config's 5 N above it (20 N over 15 N): 19.50, 55.27, 25.07 N. Bahr's ELZ 60 prints no
+/// moved mass, so the config's 4 kg stays; its friction is 0.6 N m / (0.13 / 2 pi) = 29.00 N. A candidate of the axis
+/// search on that axis runs with the same values.
+#[test]
+fn a_single_belt_axis_by_name_brings_its_moved_mass_and_no_load_friction() {
+    let single = &machine_single_axis::ENTRY;
+    for (axis, carriage, coulomb) in [
+        ("EGC-TB-KF-70", 0.37, 14.4997),
+        ("ELGA-TB-KF-80", 1.90, 50.2655),
+        ("CKR-070", 0.12, 20.0713),
+        ("ELZ-60", 4.0, 28.9993),
+    ] {
+        let mut cfg = single.config();
+        cfg.set_text(&format!("parts.axis = {axis:?}")).unwrap();
+        let candidate = Candidate { axis: axis.into(), supply: "400v", ..Candidate::default() };
+        let searched = sim_components::catalog::candidate_config(single, &single.config(), &candidate).unwrap();
+        for r in [resolve(single, &cfg).unwrap(), searched] {
+            for (path, want) in [
+                ("mass.carriage_kg", carriage),
+                ("friction_x.coulomb_n", coulomb),
+                ("friction_x.stiction_n", coulomb + 5.0),
+            ] {
+                assert!(
+                    close(r.f64(path).unwrap(), want, 1e-5),
+                    "{axis} {path}: {} against {want}",
+                    r.f64(path).unwrap()
+                );
+            }
+        }
+    }
+}
+
 /// Festo rates the ELGA-TB-KF's loads for 5000 km and the -RF's for 10000 km; its own graph of the load comparison
 /// factor (fv 1.5: about 1500 km for KF, 3000 km for RF) is the cube law, so the RF-70's Fz of 500 N for 10000 km is
 /// 500 x 2^(1/3) = 629.96 N for 5000 km, the basis the axes are screened on. On the single axis a payload of 64.0 kg
@@ -505,6 +541,9 @@ fn an_s120_line_up_is_judged_against_its_one_braking_module() {
     };
     let load = CycleLoad {
         duration: 1.0,
+        unmeasured: [false; 2],
+        undwelt: false,
+        unmoved: false,
         belt_tension: None,
         belt_slack_time: None,
         belt_tooth_jumps: None,
@@ -702,6 +741,9 @@ fn the_s1_check_judges_the_rms_torque_at_the_mean_speed_by_hand() {
         let motor = MotorLoad { rms_torque, mean_speed: 157.08, peak_speed: 700.0, ..Default::default() };
         let load = CycleLoad {
             duration: 1.0,
+            unmeasured: [false; 2],
+            undwelt: false,
+            unmoved: false,
             belt_tension: None,
             belt_slack_time: None,
             belt_tooth_jumps: None,
@@ -828,11 +870,20 @@ fn the_axis_search_rules_out_by_catalogue_numbers_and_adds_the_axis_weight() {
     assert_eq!(found.iter().filter(|c| c.result.is_some()).count(), 4, "EXCT-30, EXCT-100, ELZI-40, ELZI-60");
     let passing: Vec<&Candidate> = found.iter().take_while(|c| c.passes()).collect();
     assert!(passing.windows(2).all(|w| w[0].cost <= w[1].cost));
-    // On the single axis only Bahr's single axes are tried; the gantries are of another kind.
+    // On the single axis only the single axes are tried; the gantries are of another kind.
     let single = &machine_single_axis::ENTRY;
     let found = search_axes(single, &single.config(), "400v", &|a| a == "1FK2205-4AF", None);
     assert!(
         found.iter().all(|c| !c.axis.starts_with("EXCT") && !c.axis.starts_with("ELZI"))
             && found.iter().any(Candidate::passes)
     );
+    // What an axis leaves the config's is named: Bahr's single axes print no moved mass, the gantries bring no friction.
+    let kept = |found: &[Candidate], axis: &str| {
+        let c = found.iter().find(|c| c.axis == axis).unwrap_or_else(|| panic!("{axis}"));
+        c.figures.as_ref().unwrap_or_else(|| panic!("{axis}: {}", c.refused)).estimated.clone()
+    };
+    assert!(kept(&found, "ELZ-60").contains(&"axis-mass") && !kept(&found, "ELZ-60").contains(&"axis-friction"));
+    assert!(!kept(&found, "EGC-TB-KF-70").contains(&"axis-mass"));
+    let gantry = search_axes(&machine_t_gantry::ENTRY, &exct_30(), "400v", &|a| a == "1FK2205-4AF", None);
+    assert!(kept(&gantry, "EXCT-30").contains(&"axis-friction") && !kept(&gantry, "EXCT-30").contains(&"axis-mass"));
 }

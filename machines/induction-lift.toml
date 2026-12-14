@@ -46,6 +46,10 @@ belt_mass = true
 belt_tooth_stiffness = false
 belt_material_damping = false
 guide_friction = true
+# On, for a passive friction: the guides' bristle damping (bristle_damping_n_s_m) fades with the speed, sigma1
+# exp(-(v / (stribeck / 10))^2) (Olsson 1996, Eq. (3.8)). A constant sigma1 is passive only up to b Fc / (Fs - Fc)
+# (Barabanov and Ortega 2000; Koopman et al., CDC 2008, Eq. (21)), which 1500 N s/m exceeds. Off: constant.
+bristle_damping_fade = true
 load_dependent_friction = true
 motor_friction = true
 gearbox_backlash = true
@@ -225,7 +229,7 @@ friction_viscous_nm_s_rad = 2.0e-4
 friction_smoothing_rad_s = 0.5
 # With effects.motor_stiction [estimate]: the shaft's breakaway torque, 1.5 times its Coulomb level (lip seals and
 # bearings break away at about 1.3 to 2 times their running torque), and the speed over which it falls to that level.
-friction_breakaway_nm = 0.03
+friction_breakaway_nm = 0.075
 friction_stribeck_rad_s = 2.0
 ripple_fraction = 0.02
 ripple_order = 24.0
@@ -244,8 +248,8 @@ d_inductance_h = 0.01
 # rest is the stator and housing's), and its time constant against the housing.
 winding_resistance_share = 0.3
 winding_time_constant_s = 60.0
-# [catalogue] a motor named in [parts] brings its stall current (static torque over torque constant); here the rated
-# current where the motor is an estimate. With effects.iron_loss the copper loss at it brings the winding to its rated
+# [estimate] the rated current: a motor named in [parts] brings its catalogue stall current (static torque over
+# torque constant) in its place. With effects.iron_loss the copper loss at it brings the winding to its rated
 # rise, and the iron loss at the rated speed is the rest of that loss at the rated current; the S1 check ("motor-s1")
 # starts at kt times it.
 stall_current_a = 3.3
@@ -471,7 +475,9 @@ belt_min_tension_n = 0.0
 # How far the tool may be from its target in the second half of a dwell, when the gripper acts [estimate]: a lift's
 # landing, half a millimetre.
 settling_tolerance_m = 0.0005
-# As the Siemens NRB060 with ratio 5 in catalog/siemens/gearbox_nrb.csv.
+# Placeholders for a planetary gearbox of ratio 10 for an induction motor of this size: no catalogue article has these
+# values (the Siemens NRB in catalog/siemens/gearbox_nrb.csv are for 1FK2 and 1FT2 servo motors; their maximum is 1.6
+# times the rated torque, as here). Until 13 December 2026 this said they were the NRB060's.
 gearbox_rated_torque_nm = 100.0
 gearbox_max_torque_nm = 160.0
 # Placeholders for a drive of this size: the DC link capacitors take braking energy until the voltage
@@ -488,7 +494,7 @@ braking_resistor_time_constant_s = 60.0
 braking_resistor_rated_rise_k = 200.0
 # With effects.dc_link the four values above are also what the simulated DC link is built from, and the
 # drive trips when the voltage passes this one.
-dc_link_overvoltage_v = 820.0
+dc_link_overvoltage_v = 820.0  # [placeholder] the S210's trip level (400 V), taken over for this drive
 # With effects.dc_link: a disabled drive's DC link discharges through its bleeder and the drive's own consumption
 # with this time constant, down to the bus level the rectifier holds. An estimate: Siemens asks to wait 5 minutes
 # after switching off for the DC link to discharge, taken as 600 V falling to 60 V, 300 s / ln 10.
@@ -499,27 +505,25 @@ dc_link_discharge_time_constant_s = 130.0
 line_module_rated_power_w = 16000.0
 line_module_max_power_w = 35000.0
 line_module_efficiency = 0.98
-# Placeholders: neither is in the catalogue's gearbox files. Highest speed at the gearbox input, and the
-# radial load its output shaft takes from the belt.
+# Placeholders for the same gearbox, no catalogue article: highest speed at its input, and the radial load its output
+# shaft may take from the belt.
 gearbox_max_input_speed_rpm = 13000.0
 shaft_max_radial_load_n = 4000.0
 # Placeholders for a ball guide of this size: the highest load, and the dynamic load rating C of the
 # life estimate L10 = (C / P)^3 * 50 km.
 guide_max_load_n = 5000.0
 guide_dynamic_load_rating_n = 15000.0
-# The life the parts are to last, against which the lives below are judged: 20000 h, the life Siemens rates its
-# planetary gearboxes' planet bearings for.
+# [requirement] The life the parts are to last, against which the lives below are judged: 20000 h, the life Siemens
+# rates its planetary gearboxes' planet bearings for.
 required_life_h = 20000.0
-# Reliability of the two bearing lives (pulley shaft, gearbox planets), %: the life factor a1 of ISO 281 turns their
-# L10, which 90 % of bearings reach, into the life this share reaches (0.64 at 95 %, 0.25 at 99 %). 90 to 99.95.
+# [requirement] Reliability of the two bearing lives (pulley shaft, gearbox planets), %: the life factor a1 of ISO
+# 281 turns their L10, which 90 % of bearings reach, into the life this share reaches (0.64 at 95 %, 0.25 at 99 %).
+# 90 to 99.95.
 bearing_reliability_percent = 90.0
 # Dynamic load rating C of the bearing that takes the belt's pull on a pulley shaft (here the gearbox output),
-# for its rating life (C / P)^3 * 10^6 / (60 n) h. Placeholder: the output bearing of a Siemens NRB120, whose
-# 1500 N of average radial force for 30000 h at 100 r/min in the middle of the shaft (Table 7-14 of the
-# configuration manual "Planetary gearboxes for S-1FK2 and S-1FT2 servomotors", 01/2023) give
-# C = 1500 N * (30000 * 60 * 100 / 10^6)^(1/3) = 8469 N. The NRB060 whose torques are taken above allows 340 N
-# there (C = 1920 N), the NRB080 650 N (C = 3670 N): less than the 600 N the belt's pretension alone puts on
-# the shaft; on this cycle they would last about 2500 h and 17000 h.
+# for its rating life (C / P)^3 * 10^6 / (60 n) h. Placeholder for the same gearbox's output bearing, no catalogue
+# article. (The Siemens NRB120 of this ratio, whose 1500 N of average radial force for 30000 h at 100 r/min give
+# C = 8469 N, would last some 4700 h here, at twice and more the pull of the belt axes.)
 pulley_bearing_load_rating_n = 30000.0
 # The life modification factor a_ISO of ISO 281:2007 on that bearing's life, L_nm = a1 * a_ISO * L10, from the viscosity
 # ratio kappa = nu / nu1 (nu1 from the mean diameter and the pulley's mean speed by the standard's formula), the
@@ -528,14 +532,13 @@ pulley_bearing_load_rating_n = 30000.0
 # about 50 degC; and e_C of a bearing sealed and greased for life (ISO 281:2007, Table 13: 0.8 to 0.6).
 bearing_lubricant_viscosity_mm2_s = 60.0
 bearing_contamination_factor = 0.7
-# Placeholders that go with the bearing above, taken as a deep-groove ball bearing like a 6004 (20 x 42 mm, C0 / C =
-# 5.0 / 9.95 kN): C0 = 0.5 * 8469 N = 4235 N, the fatigue load limit by the standard's approximation for ball bearings
-# below 100 mm mean diameter C_u = C0 / 22 = 193 N, and the mean diameter (20 + 42) / 2 = 31 mm.
+# Placeholders, the belt axes' values (a deep-groove ball bearing like a 6004 under a bearing of C = 8469 N: C_u =
+# 0.5 * 8469 N / 22 = 193 N, mean diameter 31 mm), not scaled to the bearing above.
 pulley_bearing_fatigue_limit_n = 193.0
 pulley_bearing_mean_diameter_mm = 31.0
 # The output speed at which the planet bearings last 20000 h at the rated torque, for the gearbox life
-# 20000 h * (n2B / n2) * (M2N / M2eq)^(10/3): 175 r/min for the NRB060 with ratio 5 (Table 7-15 of the manual).
-# A gearbox named in [parts] does not set it.
+# 20000 h * (n2B / n2) * (M2N / M2eq)^(10/3). Placeholder: 175 r/min, the Siemens NRB060's with ratio 5 (Table 7-15 of
+# its configuration manual), not this gearbox's. A gearbox named in [parts] does not set it.
 gearbox_reference_speed_rpm = 175.0
 # The fatigue of the gearbox's gearing above its rated torque, by Palmgren and Miner's damage sum over the cycle's
 # output torque (Siemens' own method is in its gearbox manual, which is not in this repository), on a Woehler line
@@ -697,15 +700,19 @@ motor.winding_time_constant_s = [20.0, 120.0]
 ratings.drive_base_load_current_a = [3.3, 3.7]
 ratings.drive_overload_time_constant_s = [2.0, 60.0]
 ratings.drive_max_current_time_s = [0.1, 1.0]
-belt.stiffness_ea_n = [4.0e5, 6.0e5]
-belt.pretension_n = [200.0, 400.0]
-belt.damping_n_s_m = [50.0, 200.0]
+# Bounds around this file's own value, with the relative width the single axis's bounds have around its own (they
+# were the single axis's, copied, and left this file's value outside until 13 December 2026).
+belt.stiffness_ea_n = [1.6e6, 2.4e6]
+belt.pretension_n = [667.0, 1333.0]
+belt.damping_n_s_m = [200.0, 800.0]
 belt.tooth_force_n = [1.0, 4.0]
 belt.tooth_jump_factor = [1.2, 4.8]
 friction_x.coulomb_n = [10.0, 20.0]
 friction_x.stiction_n = [15.0, 30.0]
 friction_x.viscous_n_s_m = [10.0, 40.0]
-motor.friction_coulomb_nm = [0.01, 0.04]
+# Bounds around this file's own value, with the relative width the single axis's bounds have around its own (they
+# were the single axis's, copied, and left this file's value outside until 13 December 2026).
+motor.friction_coulomb_nm = [0.025, 0.1]
 motor.friction_viscous_nm_s_rad = [0.5e-4, 2.0e-4]
 motor.ripple_fraction = [0.01, 0.04]
 motor.cogging_nm = [0.005, 0.02]
@@ -726,7 +733,8 @@ thermal_feedback.ambient_c = [10.0, 40.0]
 thermal_feedback.viscosity_slope_k = [3470.0, 4730.0]
 thermal_feedback.gearbox_viscous_loss_share = [0.25, 0.75]
 thermal_feedback.belt_stiffness_coefficient_1_k = [0.0, 1.0e-3]
-motor.friction_breakaway_nm = [0.02, 0.04]
+# 1.5 times the Coulomb level as the comment at the value says (0.03 until 13 December 2026, below the Coulomb level).
+motor.friction_breakaway_nm = [0.05, 0.1]
 motor.friction_stribeck_rad_s = [0.5, 10.0]
 gearbox.no_load_torque_nm = [0.10, 0.15]
 gearbox.lost_motion_band_rad = [0.0, 2.909e-4]

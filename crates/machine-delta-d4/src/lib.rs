@@ -242,7 +242,8 @@ pub struct Delta4 {
     /// Tool and gripper with the shaft's spin (kg m^2), and the payload's about the tool's axis.
     j_tool: f64,
     j_payload: f64,
-    payload_attached: bool,
+    /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
+    payload_share: f64,
     brake_engaged: bool,
     /// An obstacle's torque on the tool about its turn (`Machine::set_tool_force`, its c component), N m.
     turn_push: f64,
@@ -387,7 +388,7 @@ impl Delta4 {
             c_shaft,
             j_tool: cfg.positive("tool.inertia_kgm2")? + j_shaft,
             j_payload: if cfg.bool("effects.payload")? { cfg.non_negative("tool.payload_inertia_kgm2")? } else { 0.0 },
-            payload_attached: true,
+            payload_share: 1.0,
             brake_engaged: false,
             turn_push: 0.0,
             shaft,
@@ -414,7 +415,7 @@ impl Delta4 {
 
     /// What the tool's joint turns: tool, gripper, shaft spin and, while held, the payload.
     pub fn tool_inertia(&self) -> f64 {
-        self.j_tool + if self.payload_attached { self.j_payload } else { 0.0 }
+        self.j_tool + self.payload_share * self.j_payload
     }
 
     /// The tool's turn and its speed.
@@ -717,8 +718,12 @@ impl Machine for Delta4 {
     }
 
     fn set_payload_attached(&mut self, attached: bool) {
-        self.payload_attached = attached;
+        self.payload_share = if attached { 1.0 } else { 0.0 };
         self.arms.set_payload_attached(attached);
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
+        self.arms.set_payload_share(share);
     }
     fn set_brake_engaged(&mut self, engaged: bool) {
         self.brake_engaged = engaged;

@@ -484,7 +484,8 @@ def test_report_matches_the_cli(tmp_path):
     assert done.returncode == 0, done.stderr
     # The same page, dated the same day.
     assert mine.read_text(encoding="utf-8") == theirs.read_text(encoding="utf-8")
-    assert passed == ("every check passes" in done.stderr)
+    # True where no check failed: the CLI says "every check passes", or "no check fails, N not judged".
+    assert passed == ("every check passes" in done.stderr or "no check fails" in done.stderr)
     pdf = tmp_path / "report.pdf"
     ks.report(ks.Config(FIRST), pdf, lang="de")
     assert pdf.read_bytes().startswith(b"%PDF")

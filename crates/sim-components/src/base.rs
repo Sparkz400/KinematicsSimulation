@@ -632,6 +632,9 @@ impl Machine for Based {
     fn set_payload_attached(&mut self, attached: bool) {
         self.inner.set_payload_attached(attached)
     }
+    fn set_payload_share(&mut self, share: f64) {
+        self.inner.set_payload_share(share)
+    }
     fn valves(&self) -> Vec<(String, f64)> {
         self.inner.valves()
     }

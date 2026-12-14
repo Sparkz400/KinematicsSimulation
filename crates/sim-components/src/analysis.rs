@@ -38,7 +38,8 @@ pub struct MotorLoad {
     /// A stepper's highest |load angle| over the pass, electrical rad (drive::Phases::load_angle): beyond pi / 2 it
     /// is past its pull-out angle, beyond pi it has lost steps. None for the other motors.
     pub load_angle: Option<f64>,
-    /// With effects.iron_loss: the stator's mean iron loss over the pass, W (`DriveParams::iron_loss_at`); 0 without.
+    /// With effects.iron_loss: the stator's mean iron loss over the pass, W (`DriveParams::iron_loss_at`; with two
+    /// thermal nodes 1 / (1 - s) of the one node's, as `DriveParams::iron_loss_rated`); 0 without.
     pub iron_loss: f64,
     /// With effects.motor_thermal_nodes: the rise the stator and housing settle at, K, the winding's times the housing's
     /// share of the thermal resistance (`drive::ThermalNodes`); 0 without.
@@ -82,6 +83,10 @@ pub struct MotorLoad {
     pub gearbox_torque: Option<(f64, f64)>,
     /// Mean of the motor's |speed| over the pass, rad/s: for the lives in hours.
     pub mean_speed: f64,
+    /// The heat-equivalent speed of the motor over the pass, rad/s: (mean of |speed|^(5/3))^(3/5), the steady speed at
+    /// which a gear's drag, M0 ∝ n^(2/3) (Palmgren, docs/model-reference.md), makes the same heat. At least
+    /// `mean_speed`. For `gearbox-thermal-speed`.
+    pub heat_speed: f64,
     /// Where the machine reports the gearbox output torque: its mean with the exponent 10/3, weighted with the
     /// speed, the equivalent torque of Siemens' life formula for the planet bearings (`gearbox_life_h`).
     pub gearbox_life_torque: Option<f64>,
@@ -200,7 +205,9 @@ pub struct CycleLoad {
     /// The mean |speed| of the axis of that guide over the cycle, m/s: the distance it runs per hour.
     pub guide_speed: Option<f64>,
     /// Every guide the machine reports, each with its own figures: `guide_life_km` and `guide_life_h` take the lowest
-    /// life over them. `guide_load` and `guide_speed` above are those of the one that wears out first.
+    /// life over them. `guide_load` and `guide_speed` above are those of the one that wears out first. A guide whose
+    /// load stays 0 over the pass (the model puts none across it: an axis along the weight, no overhang, no motor
+    /// pressing) is listed, but its load and life are not worked out: `guide_load` and the lives leave it out.
     pub guides: Vec<GuideLoad>,
     /// How far the tool was from the path its setpoint drew: the most and the RMS. And the most it was
     /// from where the setpoint was at the same moment, which also counts lagging behind along the path. Of the
@@ -217,6 +224,15 @@ pub struct CycleLoad {
     pub path_angle_error_rms: f64,
     pub tracking_angle_error_peak: f64,
     pub dwell_angle_error_peak: f64,
+    /// The machine has no axis in m (`[0]`), in rad (`[1]`): the four errors of that kind were not measured, and
+    /// "settling" and "tracking" (or their "-angle" twins) are not judged (`marks::not_judged` lists them).
+    pub unmeasured: [bool; 2],
+    /// No sample of the pass fell in the second half of a dwell (a cycle without dwells, or one on a conveyor, whose
+    /// grips follow the belt): the dwell errors are 0 without being measured, and "settling" is not judged.
+    pub undwelt: bool,
+    /// The setpoint stood still the whole pass: the tracking errors are those of a tool at rest, and "tracking" is not
+    /// judged.
+    pub unmoved: bool,
     /// The tool's distance to the path every millisecond of the measured pass, of which `path_error_peak` is the most:
     /// [time from the pass's start in s, place in m, turn in rad], for the error views (`charts::tool_error`).
     pub path_error_series: Vec<[f64; 3]>,
@@ -235,7 +251,8 @@ pub struct CycleLoad {
     /// the cycle repeats for long: its thermal resistance times its mean loss over the measured pass. Empty without.
     pub part_rises: Vec<(ThermalPart, f64)>,
     /// The machine's own rating checks (`Machine::rating_checks`) and what the pass reached in each: the highest
-    /// |signal|, or for a life check the life in hours, 1 / the mean damage rate (infinite where nothing wore).
+    /// |signal|, or for a life check the life in hours, 1 / the mean damage rate (infinite where nothing wore), of a
+    /// check with a `pair` the two halves' lives combined (`paired_life`).
     pub checks: Vec<(RatingCheck, f64)>,
     /// Where the config has obstacles: the least clearance to them over the whole run, the way to the cycle and its
     /// first pass included (`Sim::least_clearance`), m; and the run's first contact with one.
@@ -262,7 +279,7 @@ pub struct CycleLoad {
 /// With an electronic cam (`Machine::cam`): per slave axis what its cam asks at the master's steady speed against the
 /// axis limits, as rating checks "cam-speed", "cam-acceleration" and "cam-jerk" (signal: the axis's id); the motor is
 /// the axis's, where there are as many motors as axes. A cam that asks more than its slave may do fails them.
-fn cam_checks(machine: &dyn sim_core::Machine) -> Vec<(RatingCheck, f64)> {
+pub(crate) fn cam_checks(machine: &dyn sim_core::Machine) -> Vec<(RatingCheck, f64)> {
     let (axes, motors) = (machine.axes(), machine.motors().len());
     let checks = ["cam-speed", "cam-acceleration", "cam-jerk"];
     crate::control::cam_peaks(machine)
@@ -271,10 +288,24 @@ fn cam_checks(machine: &dyn sim_core::Machine) -> Vec<(RatingCheck, f64)> {
         .enumerate()
         .flat_map(|(i, (peak, axis))| {
             let limits = [axis.max_vel, axis.max_acc, axis.max_jerk];
+            let unit = if axis.unit == "rad" { "rad" } else { "m" };
+            let keys = [
+                format!("axis.{}.max_velocity_{unit}_s", axis.id),
+                format!("axis.{}.max_acceleration_{unit}_s2", axis.id),
+                format!("axis.{}.max_jerk_{unit}_s3", axis.id),
+            ];
             (0..3).map(move |k| {
                 let motor = (axes.len() == motors).then_some(i);
                 (
-                    RatingCheck { check: checks[k], signal: axis.id.to_string(), motor, limit: limits[k], life: false },
+                    RatingCheck {
+                        check: checks[k],
+                        signal: axis.id.to_string(),
+                        motor,
+                        limit: limits[k],
+                        life: false,
+                        pair: None,
+                        limit_keys: vec![keys[k].clone()],
+                    },
                     peak[k],
                 )
             })
@@ -294,6 +325,17 @@ pub struct ConveyorLoad {
     /// Parts a minute that pass the window unpicked (the verdict `parts-missed`): those the belt brings beyond the picks a
     /// minute, which one pass cannot see when the misses come in bursts, or those missed in the pass, whichever is more.
     pub missed_per_minute: f64,
+}
+
+/// Parts a minute that pass the window unpicked (`ConveyorLoad::missed_per_minute`): the `missed` of a pass of
+/// `duration` s, or the belt's `offered` parts a minute beyond the pass's one, whichever is more. The pass lasts a
+/// whole number of steps of `step` s, so a belt that brings its parts at the pass's own rate differs from it by
+/// rounding alone (1.8e-15 a minute for 80000 steps of 62.5 us from step 64): a surplus counts where it is more than
+/// one step of the pass moves its rate, 60 step / duration^2 a minute (1.5e-4 for a pass of 5 s), and then as it is.
+pub fn missed_per_minute(missed: u64, offered: f64, duration: f64, step: f64) -> f64 {
+    let surplus = offered - 60.0 / duration;
+    let surplus = if surplus > 60.0 * step / (duration * duration) { surplus } else { 0.0 };
+    (missed as f64 * 60.0 / duration).max(surplus)
 }
 
 /// How far the rises a warm pass starts at may lie from those it settles at for the warm start to count as converged,
@@ -516,9 +558,9 @@ pub struct Tally {
     condition: Option<usize>,
     condition_peak: f64,
     lowest_detuning: f64,
-    /// The machine's rating checks, the places of their signals, and per check the highest |signal| and the sum of the
-    /// signal, one per sample.
-    checks: Vec<(RatingCheck, usize, f64, f64)>,
+    /// The machine's rating checks, the places of their signal and `pair`, and per check the highest |signal| and the
+    /// sums of the signal and its pair, one per sample.
+    checks: Vec<(RatingCheck, usize, Option<usize>, f64, [f64; 2])>,
     /// The checks on `plan.<signal>` (a limit the plan keeps: an arm's flange spin), their places among
     /// `Machine::rating_checks` (and so in `Machine::rigid_checks`), and the highest |value| on the setpoint's rigid
     /// motion, once per sample.
@@ -542,6 +584,8 @@ pub struct Tally {
     radial_peaks: Vec<f64>,
     /// Per motor with a gearbox output torque: the sum of |torque|^(10/3) |speed|, and its peak per speed band.
     gear_life: Vec<f64>,
+    /// Per motor: the sum of |speed|^(5/3) over the steps, for `MotorLoad::heat_speed`.
+    heat_sums: Vec<f64>,
     gear_bands: Vec<Vec<f64>>,
     /// Per motor with a gearbox output torque: the sum of |speed| per torque band (`MotorLoad::gearbox_torque_spectrum`).
     gear_spectrum: Vec<Vec<f64>>,
@@ -604,6 +648,9 @@ pub struct Tally {
     path_series: Vec<[f64; 3]>,
     tracking_error: [f64; 2],
     dwell_error: [f64; 2],
+    /// A sample fell in the second half of a dwell; one while the setpoint moved (`CycleLoad::undwelt`, `unmoved`).
+    dwelt: bool,
+    moved: bool,
     /// The tool's axes in m and those in rad, by index.
     groups: [Vec<usize>; 2],
     /// With `[conveyor]`: the most the tool was from the gripped part along the belt, and the parts missed before.
@@ -709,14 +756,23 @@ impl Tally {
         let mut base = Vec::new();
         sim.sample_base(&mut base);
         let condition = infos.iter().position(|s| s.id == "kinematics.condition");
-        let checks: Vec<(RatingCheck, usize, f64, f64)> = sim
+        let place = |id: &str| infos.iter().position(|s| s.id == id);
+        let checks: Vec<(RatingCheck, usize, Option<usize>, f64, [f64; 2])> = sim
             .machine
             .rating_checks()
             .into_iter()
-            .filter_map(|c| Some((infos.iter().position(|s| s.id == c.signal)?, c)))
-            .map(|(i, c)| (c, i, 0.0, 0.0))
+            .filter_map(|c| {
+                let (i, pair) = (
+                    place(&c.signal)?,
+                    match &c.pair {
+                        Some(id) => Some(place(id)?),
+                        None => None,
+                    },
+                );
+                Some((c, i, pair, 0.0, [0.0; 2]))
+            })
             .collect();
-        let check_places: Vec<usize> = checks.iter().map(|c| c.1).collect();
+        let check_places: Vec<usize> = checks.iter().flat_map(|c| std::iter::once(c.1).chain(c.2)).collect();
         let plan_checks = sim
             .machine
             .rating_checks()
@@ -786,6 +842,7 @@ impl Tally {
             radial_sums: vec![(0.0, 0.0); motors],
             radial_peaks: vec![0.0; motors],
             gear_life: vec![0.0; motors],
+            heat_sums: vec![0.0; motors],
             gear_bands: vec![Vec::new(); motors],
             gear_spectrum: vec![Vec::new(); motors],
             guides,
@@ -822,6 +879,8 @@ impl Tally {
             path_series: Vec::new(),
             tracking_error: [0.0; 2],
             dwell_error: [0.0; 2],
+            dwelt: false,
+            moved: false,
             groups: [false, true].map(|turn| {
                 sim.machine
                     .axes()
@@ -906,8 +965,11 @@ impl Tally {
             {
                 load.belt_wrap = Some(load.belt_wrap.map_or(wrap, |least| least.min(wrap)));
             }
-            for (_, i, peak, sum) in &mut self.checks {
-                (*peak, *sum) = (peak.max(self.sample[*i].abs()), *sum + self.sample[*i]);
+            for (_, i, pair, peak, sums) in &mut self.checks {
+                (*peak, sums[0]) = (peak.max(self.sample[*i].abs()), sums[0] + self.sample[*i]);
+                if let Some(j) = pair {
+                    sums[1] += self.sample[*j];
+                }
             }
             // A limit of the plan on the setpoint as the rigid model moves along it: the simulated machine's own
             // signal counts what the plan cannot hold (the gears' ringing, the servo's steps).
@@ -923,7 +985,9 @@ impl Tally {
             }
             for (k, (&i, (peak, cubed))) in self.guides.iter().zip(&mut self.guide_loads).enumerate() {
                 let weight = self.guide_axes[k].map_or(1.0, |a| rate[a].abs());
-                (*peak, *cubed) = (peak.max(self.sample[i]), *cubed + self.sample[i].powi(3) * weight);
+                // The load's size: a guide pressed from the other side wears it alike (ISO 14728-1 takes |F|).
+                let load = self.sample[i].abs();
+                (*peak, *cubed) = (peak.max(load), *cubed + load.powi(3) * weight);
                 self.guide_weights[k] += weight;
             }
             if let (0, Some(i)) = (self.steps, self.slack) {
@@ -984,6 +1048,8 @@ impl Tally {
             // the nearest, and is skipped. The smallest distance is the same as over all pieces. The place (axes in m)
             // and the turn (axes in rad) each by itself: each its own nearest piece.
             let dwelling = sim.control.dwell_progress().is_some_and(|done| done >= 0.5);
+            self.dwelt |= dwelling;
+            self.moved |= sim.control.set_vel.iter().any(|v| v.abs() > 1e-9);
             let mut series = [sim.time(), 0.0, 0.0];
             for (g, group) in self.groups.iter().enumerate() {
                 let mut off_path = distance_to_piece(&tool, now, now, group);
@@ -1116,6 +1182,7 @@ impl Tally {
             load.iron_loss += sim.control.drives[k].iron_loss;
             self.cubic[k] =
                 (self.cubic[k].0 + torque.abs().powi(3) * self.speed[k].abs(), self.cubic[k].1 + self.speed[k].abs());
+            self.heat_sums[k] += self.speed[k].abs().powf(5.0 / 3.0);
             let drive = &sim.control.drives[k];
             load.resistor_energy += drive.resistor_power * sim.dt;
             load.discharge_energy += drive.discharge_power * sim.dt;
@@ -1165,6 +1232,7 @@ impl Tally {
             load.cubic_mean_torque = equivalent_load(self.cubic[k].0, self.cubic[k].1);
             load.gearbox_torque = self.gear[k].map(|(_, peak, cubed)| (peak, equivalent_load(cubed, self.cubic[k].1)));
             load.mean_speed = self.cubic[k].1 / steps;
+            load.heat_speed = (self.heat_sums[k] / steps).powf(0.6);
             load.gearbox_life_torque = self.gear[k]
                 .map(|_| if self.cubic[k].1 > 0.0 { (self.gear_life[k] / self.cubic[k].1).powf(0.3) } else { 0.0 });
             load.gearbox_torque_by_speed = std::mem::take(&mut self.gear_bands[k]);
@@ -1205,8 +1273,10 @@ impl Tally {
         let equivalent = |g: usize| equivalent_load(self.guide_loads[g].1, self.guide_weights[g]);
         let speed = |g: usize| self.guide_axes[g].map(|_| self.guide_speeds[g] / samples);
         let wear = |g: usize| equivalent(g).powi(3) * speed(g).unwrap_or(1.0);
-        let guide = (0..self.guide_loads.len()).max_by(|&a, &b| wear(a).total_cmp(&wear(b)));
-        let peak = self.guide_loads.iter().map(|g| g.0).reduce(f64::max);
+        // A guide the model puts no load across has no figures worked out (`CycleLoad::guides`).
+        let loaded: Vec<usize> = (0..self.guide_loads.len()).filter(|&g| self.guide_loads[g].0 > 0.0).collect();
+        let guide = loaded.iter().copied().max_by(|&a, &b| wear(a).total_cmp(&wear(b)));
+        let peak = loaded.iter().map(|&g| self.guide_loads[g].0).reduce(f64::max);
         let guide_load = guide.zip(peak).map(|(g, peak)| (peak, equivalent(g)));
         let guide_speed = guide.and_then(speed);
         let guides = (0..self.guide_loads.len())
@@ -1228,6 +1298,9 @@ impl Tally {
             path_error_rms: (self.path_error[0].1 / self.path_error[0].2.max(1) as f64).sqrt(),
             tracking_error_peak: self.tracking_error[0],
             dwell_error_peak: self.dwell_error[0],
+            unmeasured: self.groups.each_ref().map(Vec::is_empty),
+            undwelt: !self.dwelt,
+            unmoved: !self.moved,
             // + 0.0: a machine without turning axes keeps the peaks' start of -0.0, which printed as "-0.000e0".
             path_angle_error_peak: self.path_error[1].0 + 0.0,
             path_angle_error_rms: (self.path_error[1].1 / self.path_error[1].2.max(1) as f64).sqrt(),
@@ -1244,8 +1317,12 @@ impl Tally {
             part_rises,
             checks: std::mem::take(&mut self.checks)
                 .into_iter()
-                .map(|(c, _, peak, sum)| {
-                    let value = if c.life { samples / sum } else { peak };
+                .map(|(c, _, _, peak, [sum, pair])| {
+                    let value = match (c.life, &c.pair) {
+                        (false, _) => peak,
+                        (true, None) => samples / sum,
+                        (true, Some(_)) => paired_life([sum / samples, pair / samples]),
+                    };
                     (c, value)
                 })
                 .chain(std::mem::take(&mut self.plan_checks).into_iter().map(|(c, _, peak)| (c, peak)))
@@ -1262,9 +1339,7 @@ impl Tally {
                     picks_per_minute: 60.0 / duration,
                     tracking_peak: self.pick_tracking,
                     missed,
-                    missed_per_minute: (missed as f64 * 60.0 / duration)
-                        .max(c.offered_per_minute() - 60.0 / duration)
-                        .max(0.0),
+                    missed_per_minute: missed_per_minute(missed, c.offered_per_minute(), duration, sim.dt),
                 }
             }),
             held_accelerations: self.held,
@@ -1559,7 +1634,7 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
-pub const RATINGS_BEYOND_DEFAULT: [&str; 158] = [
+pub const RATINGS_BEYOND_DEFAULT: [&str; 161] = [
     // A guide's moment ratings (Mx, My, Mz), which its equivalent load takes where a machine gives the moments.
     "ratings.guide_moment_x_nm",
     "ratings.guide_moment_y_nm",
@@ -1587,6 +1662,12 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 158] = [
     // What `stop::study` judges the worst stop against.
     "ratings.max_stopping_distance_m",
     "ratings.max_stopping_angle_rad",
+    // A gearbox's thermal input speed n1N (`gearbox-thermal-speed`), which a catalogue gearbox brings.
+    "ratings.gearbox_rated_input_speed_rpm",
+    // The torque the planet bearings' n2B is stated at (`gearbox_life_h`), which a catalogue gearbox with n2B brings.
+    "ratings.gearbox_life_reference_torque_nm",
+    // The guides' bristle damping fading with the speed (`mech::Lugre::damping`), off where a config has no switch.
+    "effects.bristle_damping_fade",
     // The gripper's time and hold (`gripper::Gripper`), and the hold's safety factor.
     "effects.gripper_time",
     "gripper",
@@ -1882,6 +1963,12 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
         if let Some(limit) = rating("gearbox_max_input_speed_rpm") {
             out.push(at_most("gearbox-input-speed", Some(k), m.peak_speed * 30.0 / std::f64::consts::PI, limit));
         }
+        // The cycle's heat-equivalent input speed over the pass with its dwells against the gearbox's thermal rating n1N
+        // (the makers' mean input speed at the rated torque and 20 °C, docs/catalogue.md); never below the time mean of
+        // |n1| the makers average, so stricter than they are.
+        if let Some(limit) = rating("gearbox_rated_input_speed_rpm") {
+            out.push(at_most("gearbox-thermal-speed", Some(k), m.heat_speed * 30.0 / std::f64::consts::PI, limit));
+        }
         if let (Some((peak, _)), Some(limit)) = (m.gearbox_torque, rating("gearbox_max_torque_nm")) {
             out.push(at_most("gearbox-peak", Some(k), peak, limit));
         }
@@ -1979,19 +2066,22 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
             out.push(at_most("braking-resistor-peak", None, load.braking_power_peak, limit));
         }
     }
-    if let Some(limit) = rating("settling_tolerance_m") {
+    // Not where the machine has no axis of the kind, nor where the pass never dwelt: a row would pass on an error
+    // nobody measured.
+    if let (Some(limit), false, false) = (rating("settling_tolerance_m"), load.unmeasured[0], load.undwelt) {
         out.push(at_most("settling", None, load.dwell_error_peak, limit));
     }
     // The turn's (an arm's orientation, a turning tool or table), on its own: no metres and radians added.
-    if let Some(limit) = rating("settling_tolerance_rad") {
+    if let (Some(limit), false, false) = (rating("settling_tolerance_rad"), load.unmeasured[1], load.undwelt) {
         out.push(at_most("settling-angle", None, load.dwell_angle_error_peak, limit));
     }
     // The tool's error while it moves, from where its setpoint was at the same moment, where the config asks a limit
-    // for it: the drives' following error window (p2546) trips a drive at its motor, this judges the tool.
-    if let Some(limit) = rating("tracking_tolerance_m") {
+    // for it: the drives' following error window (p2546) trips a drive at its motor, this judges the tool. Not where
+    // the setpoint never moved.
+    if let (Some(limit), false, false) = (rating("tracking_tolerance_m"), load.unmeasured[0], load.unmoved) {
         out.push(at_most("tracking", None, load.tracking_error_peak, limit));
     }
-    if let Some(limit) = rating("tracking_tolerance_rad") {
+    if let (Some(limit), false, false) = (rating("tracking_tolerance_rad"), load.unmeasured[1], load.unmoved) {
         out.push(at_most("tracking-angle", None, load.tracking_angle_error_peak, limit));
     }
     // A vacuum gripper (effects.gripper_time): the most the held part asked of the cup against its hold over the
@@ -2254,11 +2344,11 @@ pub fn guide_life_h(cfg: &Config, load: &CycleLoad) -> Option<f64> {
     guides_of(load).iter().filter_map(hours).reduce(f64::min)
 }
 
-/// The guides of a load: `CycleLoad::guides`, or the one pair of `guide_load` and `guide_speed` where a load was built
-/// without them.
+/// The guides of a load: `CycleLoad::guides` with a load across them, or the one pair of `guide_load` and
+/// `guide_speed` where a load was built without them.
 fn guides_of(load: &CycleLoad) -> Vec<GuideLoad> {
     if !load.guides.is_empty() {
-        return load.guides.clone();
+        return load.guides.iter().filter(|g| g.peak > 0.0).cloned().collect();
     }
     load.guide_load
         .map(|(peak, equivalent)| GuideLoad { peak, equivalent, speed: load.guide_speed })
@@ -2366,6 +2456,14 @@ pub fn lubrication(cfg: &Config) -> Result<Option<Lubrication>, ConfigError> {
     Ok(Some(Lubrication { viscosity, contamination, fatigue_limit, mean_diameter_mm }))
 }
 
+/// The life in hours of a part with two halves that wear apart (a check with a `pair`: a ball screw's nut halves), from
+/// each half's mean damage rate D_i over the pass (per hour; its life L_i = 1 / D_i):
+/// (L_1^(-10/9) + L_2^(-10/9))^(-9/10) = (D_1^(10/9) + D_2^(10/9))^(-9/10), ISO 3408-5:2006, 7.2.3, Eq. (39.1). In
+/// turns or in hours alike: the formula scales with the lives. One half unworn leaves the other's life, both infinite.
+pub fn paired_life(damage: [f64; 2]) -> f64 {
+    (damage[0].powf(10.0 / 9.0) + damage[1].powf(10.0 / 9.0)).powf(-0.9)
+}
+
 /// The rated viscosity ν1 of ISO 281:2007 (section 6.3.3.2), mm²/s: what the lubricant needs at operating temperature
 /// for a bearing of mean diameter D_pw (`mean_diameter_mm`) at n (`rpm`, r/min): 45000 · n^-0.83 · D_pw^-0.5 below
 /// 1000 r/min, 4500 · n^-0.5 · D_pw^-0.5 from 1000 r/min. The viscosity ratio is κ = ν / ν1.
@@ -2397,15 +2495,20 @@ pub fn life_modification_factor(kappa: f64, load_ratio: f64) -> f64 {
 }
 
 /// The life of a planetary gearbox's planet bearings in hours by Siemens' formula (configuration manual "Planetary
-/// gearboxes for S-1FK2 and S-1FT2 servomotors", 01/2023, section 6.3.3): L10h = 20000 h · (n2B / n2) · (M2N / M2eq)^(10/3),
-/// with the rated torque M2N (`ratings.gearbox_rated_torque_nm`), the reference output speed n2B
-/// (`ratings.gearbox_reference_speed_rpm`), the mean output speed n2 and M2eq the mean of the output torque with the
-/// exponent 10/3 weighted with the speed (`MotorLoad::gearbox_life_torque`). Where the machine reports the output torque
-/// and the config has both ratings. Times the life factor a1 (`reliability_factor`): Siemens' figure is an L10 too.
+/// gearboxes for S-1FK2 and S-1FT2 servomotors", 01/2023, section 6.3.3): L10h = 20000 h · (n2B / n2) · (M2N /
+/// M2eq)^(10/3), with the reference output speed n2B (`ratings.gearbox_reference_speed_rpm`), the torque M2N the maker
+/// states it at (`ratings.gearbox_life_reference_torque_nm`, from n2B's sheet; else the rated torque,
+/// `ratings.gearbox_rated_torque_nm`), the mean output speed n2 and M2eq the mean of the output torque with the
+/// exponent 10/3 weighted with the speed (`MotorLoad::gearbox_life_torque`). Where the machine reports the output
+/// torque and the config has both ratings. Times the life factor a1 (`reliability_factor`): Siemens' figure is an L10
+/// too.
 pub fn gearbox_life_h(cfg: &Config, m: &MotorLoad) -> Option<f64> {
     let cfg = &own_config(cfg, m);
-    let (rated, reference) =
-        (cfg.f64("ratings.gearbox_rated_torque_nm").ok()?, cfg.f64("ratings.gearbox_reference_speed_rpm").ok()?);
+    let reference = cfg.f64("ratings.gearbox_reference_speed_rpm").ok()?;
+    let rated = cfg
+        .f64("ratings.gearbox_life_reference_torque_nm")
+        .or_else(|_| cfg.f64("ratings.gearbox_rated_torque_nm"))
+        .ok()?;
     Some(
         reliability_factor(cfg)? * 20000.0 * reference / output_rpm(cfg, m)
             * (rated / m.gearbox_life_torque?).powf(10.0 / 3.0),
@@ -2659,12 +2762,19 @@ fn effect_off(cfg: &Config, path: &str) -> bool {
 
 /// A verdict with what the uncertain parameters do to it: the lowest and the highest value it took, and
 /// whether it passed every time. `verdict` is the one of the config as it is; for a check that only a
-/// bound brings up (the braking resistor, once the DC link is full) it is the first one seen.
+/// bound brings up (the braking resistor, once the DC link is full) it is the first one seen, and `nominal` is false:
+/// a front end shows no value, limit or result of the config as it is for it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Band {
     pub verdict: Verdict,
     pub low: f64,
     pub high: f64,
+    /// The config as it is has this row (run 0).
+    pub nominal: bool,
+    /// The lowest and the highest limit over the runs: a limit with `[bounds]` of its own (a guide's rating, the DC
+    /// link's room) moves too, and a worst case can fail on the limit alone.
+    pub limit_low: f64,
+    pub limit_high: f64,
     /// The worst case passes. Only then does the verdict pass with margin.
     pub ok: bool,
     /// The share of the runs in which the check passed, the config as it is among them. A run in which the
@@ -2673,6 +2783,12 @@ pub struct Band {
 }
 
 impl Band {
+    /// The band of one run's verdict: no bounds, the config as it is.
+    pub fn of(verdict: Verdict) -> Self {
+        let (value, limit, ok) = (verdict.value, verdict.limit, verdict.ok);
+        Band { low: value, high: value, nominal: true, limit_low: limit, limit_high: limit, ok, share: 1.0, verdict }
+    }
+
     /// `share` for showing with this many decimals: cut off, not rounded, so that a share below 1 never
     /// reads as 1 (one failed run in 2001 is 0.999, not 1.000).
     pub fn share_shown(&self, decimals: i32) -> f64 {
@@ -2752,6 +2868,25 @@ pub fn with_progress<T>(progress: &std::sync::Arc<Progress>, job: impl FnOnce() 
         Ok(value) => Ok(value),
         Err(payload) if payload.is::<Cancelled>() => Err(Cancelled),
         Err(payload) => std::panic::resume_unwind(payload),
+    }
+}
+
+thread_local! {
+    /// What `on_step` installed on this thread.
+    static ON_STEP: std::cell::Cell<Option<fn(f64)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Calls `hook` with the base step's length after every base step any simulation on this thread takes (`None`: no
+/// call): how a front end without threads (the browser module) tells how far a long analysis has got. It sees time
+/// simulated, not a share of a total, which a warm start does not know beforehand.
+pub fn on_step(hook: Option<fn(f64)>) {
+    ON_STEP.set(hook);
+}
+
+/// After a base step of `dt` (`Sim::step`).
+pub(crate) fn stepped(dt: f64) {
+    if let Some(hook) = ON_STEP.get() {
+        hook(dt);
     }
 }
 
@@ -2845,17 +2980,27 @@ fn envelope(
 fn bands_of(runs: Vec<Result<Vec<Verdict>, ConfigError>>) -> Result<Vec<Band>, ConfigError> {
     // The failed runs are counted and divided once: subtracting 1 / total per failure left -5e-16 where all failed.
     let (total, mut bands, mut failed) = (runs.len(), Vec::<Band>::new(), Vec::<usize>::new());
-    for run in runs {
-        for v in run? {
+    for (run, verdicts) in runs.into_iter().enumerate() {
+        for v in verdicts? {
             let fails = usize::from(!v.ok);
             match bands.iter().position(|b| b.verdict.check == v.check && b.verdict.motor == v.motor) {
                 Some(k) => {
                     let b = &mut bands[k];
                     (b.low, b.high, b.ok) = (b.low.min(v.value), b.high.max(v.value), b.ok && v.ok);
+                    (b.limit_low, b.limit_high) = (b.limit_low.min(v.limit), b.limit_high.max(v.limit));
                     failed[k] += fails;
                 }
                 None => {
-                    bands.push(Band { low: v.value, high: v.value, ok: v.ok, share: 1.0, verdict: v });
+                    bands.push(Band {
+                        low: v.value,
+                        high: v.value,
+                        nominal: run == 0,
+                        limit_low: v.limit,
+                        limit_high: v.limit,
+                        ok: v.ok,
+                        share: 1.0,
+                        verdict: v,
+                    });
                     failed.push(fails);
                 }
             }
@@ -5542,6 +5687,90 @@ pub fn compare_effect(entry: &MachineEntry, cfg: &Config, effect: &str) -> Resul
 
 #[cfg(test)]
 mod tests {
+    /// A belt that brings a part every 5 s to a pass of 5 s misses none: the pass measured as the time of step 80064
+    /// less that of step 64, at 62.5 us a step, is 5.000000000000001 s, and 12 - 60 / that = 1.8e-15 parts a minute
+    /// was a FAIL of `parts-missed` against its limit 0. A belt of 13 parts a minute leaves 13 - 60 / 5 = 1 a minute,
+    /// and two parts missed in the pass 2 * 60 / 5 = 24 a minute.
+    #[test]
+    fn a_belt_at_the_pass_s_own_rate_misses_no_part_and_a_faster_one_its_surplus() {
+        use super::missed_per_minute;
+        let step = 62.5e-6;
+        let duration = 80064.0 * step - 64.0 * step;
+        assert!(duration > 5.0, "the rounding this test is about");
+        assert_eq!(missed_per_minute(0, 12.0, duration, step), 0.0);
+        assert!((missed_per_minute(0, 13.0, duration, step) - 1.0).abs() < 1e-9);
+        assert!((missed_per_minute(2, 12.0, duration, step) - 24.0).abs() < 1e-9);
+    }
+
+    /// The bands table showed a check that only a run at a bound brought up (a crane's
+    /// "thermal-cycle-repeat", where one bound's warm start did not converge) with that run's value, limit and FAIL in
+    /// the columns of the config as it is, and only the nominal limit of a limit with bounds of its own (a track of
+    /// movers' guide load). Run 0 is the config as it is.
+    #[test]
+    fn a_band_says_whether_the_nominal_run_had_it_and_how_far_its_limit_moved() {
+        use super::{Verdict, bands_of};
+        let v = |check, value, limit, ok| Verdict { check, motor: None, value, limit, ok };
+        let runs = vec![
+            Ok(vec![v("guide-load", 900.0, 1000.0, true)]),
+            Ok(vec![v("guide-load", 950.0, 800.0, false), v("thermal-cycle-repeat", 0.5885, 0.1, false)]),
+            Ok(vec![v("guide-load", 850.0, 1200.0, true)]),
+        ];
+        let bands = bands_of(runs).unwrap();
+        let (guide, repeat) = (&bands[0], &bands[1]);
+        assert!(guide.nominal && !repeat.nominal);
+        assert_eq!((guide.limit_low, guide.limit_high), (800.0, 1200.0));
+        assert_eq!((guide.verdict.limit, guide.low, guide.high, guide.ok), (1000.0, 850.0, 950.0, false));
+        assert_eq!((repeat.low, repeat.high, repeat.ok), (0.5885, 0.5885, false));
+    }
+
+    /// The six-axis arm has no axis in m: its "settling" row read 0 against 5 mm, ok, on an error nobody measured.
+    #[test]
+    fn settling_and_tracking_are_not_judged_without_an_axis_of_their_kind() {
+        use super::{CycleLoad, verdicts};
+        let cfg = sim_core::Config::parse(
+            "format_version = 1\n[effects]\ndc_link = false\npart_heating = false\nthermal_feedback = false\n\
+             [ratings]\nsettling_tolerance_m = 1e-3\nsettling_tolerance_rad = 1e-3\ntracking_tolerance_m = 1e-3\n\
+             tracking_tolerance_rad = 1e-3\n",
+        )
+        .unwrap();
+        let judged = |unmeasured: [bool; 2]| -> Vec<&'static str> {
+            let load = CycleLoad { unmeasured, ..CycleLoad::default() };
+            let rows = verdicts(&cfg, &load).unwrap();
+            ["settling", "settling-angle", "tracking", "tracking-angle"]
+                .into_iter()
+                .filter(|c| rows.iter().any(|v| v.check == *c))
+                .collect()
+        };
+        assert_eq!(judged([false, false]), ["settling", "settling-angle", "tracking", "tracking-angle"]);
+        assert_eq!(judged([true, false]), ["settling-angle", "tracking-angle"]);
+        assert_eq!(judged([false, true]), ["settling", "tracking"]);
+    }
+
+    /// A cycle on a conveyor dwells nowhere the analysis looks (its grips follow the belt): its "settling" row read 0
+    /// against 0.1 mm, ok, on an error nobody measured. A pass that never dwelt has no settling row, one in which the
+    /// setpoint never moved no tracking row (`marks::not_judged` names them).
+    #[test]
+    fn settling_and_tracking_are_not_judged_without_a_dwell_or_a_move() {
+        use super::{CycleLoad, verdicts};
+        let cfg = sim_core::Config::parse(
+            "format_version = 1\n[effects]\ndc_link = false\npart_heating = false\nthermal_feedback = false\n\
+             [ratings]\nsettling_tolerance_m = 1e-3\nsettling_tolerance_rad = 1e-3\ntracking_tolerance_m = 1e-3\n\
+             tracking_tolerance_rad = 1e-3\n",
+        )
+        .unwrap();
+        let judged = |undwelt: bool, unmoved: bool| -> Vec<&'static str> {
+            let load = CycleLoad { undwelt, unmoved, ..CycleLoad::default() };
+            let rows = verdicts(&cfg, &load).unwrap();
+            ["settling", "settling-angle", "tracking", "tracking-angle"]
+                .into_iter()
+                .filter(|c| rows.iter().any(|v| v.check == *c))
+                .collect()
+        };
+        assert_eq!(judged(false, false), ["settling", "settling-angle", "tracking", "tracking-angle"]);
+        assert_eq!(judged(true, false), ["tracking", "tracking-angle"]);
+        assert_eq!(judged(false, true), ["settling", "settling-angle"]);
+    }
+
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
@@ -5987,6 +6216,9 @@ line_module_efficiency = 0.9
             path_angle_error_rms: 0.0,
             tracking_angle_error_peak: 0.0,
             dwell_angle_error_peak: 0.0,
+            unmeasured: [false; 2],
+            undwelt: false,
+            unmoved: false,
             path_error_series: Vec::new(),
             tripped: false,
             faults: Vec::new(),

@@ -169,6 +169,9 @@ pub struct Sim {
     /// The tool's pose, speed and push force at a stage of the integration (`tool_push_stage`), as long as the axes.
     tool_buffers: [Vec<f64>; 3],
     payload_attached: bool,
+    /// The share of the payload the machine carries (`Controller::payload_share`): 0 or 1, between them while a gripper
+    /// takes it over or gives it back.
+    payload_share: f64,
     /// What switching the payload has added to the machine's energy since the start: a payload picked up brings
     /// its energy along, one put down takes it away, unless the machine keeps it as a free body (the crane's with the
     /// hook block and the floor: letting go books the sling's elastic energy alone, a pick of it where it lies nothing).
@@ -277,6 +280,8 @@ pub struct Snapshot {
     torque: Vec<f64>,
     step: u64,
     payload_attached: bool,
+    #[serde(default)]
+    payload_share: Option<f64>,
     payload_energy: f64,
     crash_energy: f64,
     /// The severity each fault had at the machine, and the energy setting them took.
@@ -620,6 +625,7 @@ impl Sim {
             dt,
             substeps,
             payload_attached: true,
+            payload_share: 1.0,
             payload_energy: 0.0,
             crash_energy: 0.0,
             injection,
@@ -734,11 +740,11 @@ impl Sim {
         self.control.fault_jump = 0.0;
         own_parts.own = self.own_parts.own.take();
         self.own_parts = own_parts;
-        machine.set_payload_attached(self.payload_attached);
+        hand_payload(machine.as_mut(), self.payload_attached, self.payload_share);
         let motors = machine.motors().len();
         let mut model = model;
         if let Some(model) = &mut model {
-            model.set_payload_attached(self.payload_attached);
+            hand_payload(model.as_mut(), self.payload_attached, self.payload_share);
         }
         let (mut before, mut after, mut speed) = (vec![0.0; motors], vec![0.0; motors], vec![0.0; motors]);
         self.machine.motor_state(&self.state, &mut before, &mut speed);
@@ -775,6 +781,13 @@ impl Sim {
         self.step as f64 * self.dt
     }
 
+    /// The payload as the plant has it: as the controller holds it, unless a fault dropped it.
+    fn hand_plant_payload(&mut self) {
+        let dropped = self.injection.dropped();
+        let share = if dropped { 0.0 } else { self.payload_share };
+        hand_payload(self.machine.as_mut(), self.payload_attached && !dropped, share);
+    }
+
     /// Everything but the machine, to go back to with `restore`: a copy, as long as the simulation's state takes to copy.
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
@@ -784,6 +797,7 @@ impl Sim {
             torque: self.torque.clone(),
             step: self.step,
             payload_attached: self.payload_attached,
+            payload_share: Some(self.payload_share),
             payload_energy: self.payload_energy,
             crash_energy: self.crash_energy,
             applied: self.injection.applied.clone(),
@@ -850,14 +864,15 @@ impl Sim {
         self.pushes.clear();
         // What the machine keeps between steps, as `step` sets it.
         self.payload_attached = s.payload_attached;
+        self.payload_share = s.payload_share.unwrap_or(if s.payload_attached { 1.0 } else { 0.0 });
         self.machine.set_memory(&s.memory);
-        self.machine.set_payload_attached(s.payload_attached && !self.injection.dropped());
+        self.hand_plant_payload();
         self.machine.set_dwelling(self.control.dwell_progress().is_some());
         self.machine.set_brake_engaged(self.plant_brake());
         self.feed_temperatures_back();
         if let Some(model) = &mut self.model {
             model.set_memory(&s.memory);
-            model.set_payload_attached(s.payload_attached);
+            hand_payload(model.as_mut(), self.payload_attached, self.payload_share);
             model.set_dwelling(self.control.dwell_progress().is_some());
             model.set_brake_engaged(self.control.brake_engaged());
         }
@@ -981,27 +996,31 @@ impl Sim {
         let planner = self.model.as_deref().unwrap_or(self.machine.as_ref());
         self.control.update(self.step, planner, &self.state, &mut self.torque);
         self.unmirror_model();
-        if self.control.payload_attached != self.payload_attached {
-            // A pick the machine cannot make where the tool really is (a hook block that hangs inside the payload) is
-            // refused as the cycle's segment is at load (`Machine::refuses_pick`): the payload stays off.
-            if self.control.payload_attached {
-                let motors = self.machine.motors().len();
-                let (mut angle, mut speed) = (vec![0.0; motors], vec![0.0; motors]);
-                self.machine.motor_state(&self.state, &mut angle, &mut speed);
-                let mut tool = vec![0.0; self.machine.axes().len()];
-                self.machine.forward(&angle, &mut tool);
-                if let Some(why) = self.machine.refuses_pick(&tool) {
-                    (self.pick_refused, self.control.payload_attached) = (Some(why), false);
-                }
+        // A pick the machine cannot make where the tool really is (a hook block that hangs inside the payload) is
+        // refused as the cycle's segment is at load (`Machine::refuses_pick`), as the grip starts: the step the machine
+        // would take its first share of the payload (all of it at once, or the first of the gripper's close time with
+        // effects.gripper_time). The payload stays off and the gripper stops.
+        let mut share = self.control.payload_share();
+        if self.payload_share == 0.0 && share > 0.0 {
+            let motors = self.machine.motors().len();
+            let (mut angle, mut speed) = (vec![0.0; motors], vec![0.0; motors]);
+            self.machine.motor_state(&self.state, &mut angle, &mut speed);
+            let mut tool = vec![0.0; self.machine.axes().len()];
+            self.machine.forward(&angle, &mut tool);
+            if let Some(why) = self.machine.refuses_pick(&tool) {
+                self.pick_refused = Some(why);
+                self.control.refuse_pick();
+                share = 0.0;
             }
         }
-        if self.control.payload_attached != self.payload_attached {
-            self.payload_attached = self.control.payload_attached;
+        // With effects.gripper_time the share changes every step while the gripper acts, and with it the energy.
+        if self.control.payload_attached != self.payload_attached || share != self.payload_share {
+            (self.payload_attached, self.payload_share) = (self.control.payload_attached, share);
             let before = self.machine.energy(&self.state);
-            self.machine.set_payload_attached(self.payload_attached && !self.injection.dropped());
+            self.hand_plant_payload();
             self.payload_energy += self.machine.energy(&self.state) - before;
             if let Some(model) = &mut self.model {
-                model.set_payload_attached(self.payload_attached);
+                hand_payload(model.as_mut(), self.payload_attached, self.payload_share);
             }
         }
         self.machine.set_dwelling(self.control.dwell_progress().is_some());
@@ -1101,6 +1120,7 @@ impl Sim {
             }
         }
         self.step += 1;
+        crate::analysis::stepped(self.dt);
     }
 
     /// The machine's own parts after a base step (`own_parts`), where `OWN_PARTS_EVERY_S` has passed since the last look
@@ -1369,7 +1389,12 @@ impl Sim {
         let before = self.machine.energy(&self.state);
         self.state = machine.adopt_state(self.machine.as_ref(), &self.state);
         machine.set_memory(&self.machine.memory());
-        machine.set_payload_attached(self.payload_attached && !self.injection.dropped());
+        let dropped = self.injection.dropped();
+        hand_payload(
+            machine.as_mut(),
+            self.payload_attached && !dropped,
+            if dropped { 0.0 } else { self.payload_share },
+        );
         machine.set_dwelling(self.control.dwell_progress().is_some());
         machine.set_brake_engaged(self.plant_brake());
         for (fault, &severity) in self.injection.faults.iter().zip(&self.injection.applied) {
@@ -1427,7 +1452,7 @@ impl Sim {
         }
         if payload_touched {
             let before = self.machine.energy(&self.state);
-            self.machine.set_payload_attached(self.payload_attached && !self.injection.dropped());
+            self.hand_plant_payload();
             if book {
                 self.fault_energy += self.machine.energy(&self.state) - before;
             }
@@ -1603,7 +1628,9 @@ impl Sim {
     pub fn signal_infos(&self) -> Vec<SignalInfo> {
         let mut out = vec![
             SignalInfo::new("time", "group-sim", "quantity-time", "s"),
-            SignalInfo::new("payload", "effect-payload", "quantity-attached", ""),
+            // The share of the payload the machine carries: 0 or 1, between them while a gripper takes it over or gives it
+            // back (effects.gripper_time).
+            SignalInfo::new("payload", "effect-payload", "quantity-payload-share", ""),
             // How long the axes' setpoints have been held: the plan now is `position_setpoint` run on by it.
             SignalInfo::new("setpoint_age", "group-sim", "quantity-setpoint-age", "s"),
         ];
@@ -1700,7 +1727,7 @@ impl Sim {
         self.machine.motor_state(&self.state, &mut angle, &mut speed);
         let c = &self.control;
         out.clear();
-        out.extend([self.time(), if self.payload_attached { 1.0 } else { 0.0 }, c.setpoint_age(self.time())]);
+        out.extend([self.time(), self.payload_share, c.setpoint_age(self.time())]);
         for i in 0..axes {
             out.extend([pos[i], vel[i], c.set_pos[i], c.set_vel[i], c.set_acc[i], c.tool_error[i]]);
         }
@@ -1821,4 +1848,10 @@ impl Sim {
         self.machine.tool_state(&self.state, &mut pos, &mut vel);
         self.machine.scene_point(&pos)
     }
+}
+
+/// Tells `machine` whether the payload is attached and then the share of it it carries (`Machine::set_payload_share`).
+fn hand_payload(machine: &mut dyn Machine, attached: bool, share: f64) {
+    machine.set_payload_attached(attached);
+    machine.set_payload_share(share);
 }

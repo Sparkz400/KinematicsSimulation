@@ -59,6 +59,10 @@ belt_mass = true
 belt_tooth_stiffness = false
 belt_material_damping = false
 guide_friction = true
+# On, for a passive friction: the guides' bristle damping (bristle_damping_n_s_m) fades with the speed, sigma1
+# exp(-(v / (stribeck / 10))^2) (Olsson 1996, Eq. (3.8)). A constant sigma1 is passive only up to b Fc / (Fs - Fc)
+# (Barabanov and Ortega 2000; Koopman et al., CDC 2008, Eq. (21)), which 1500 N s/m exceeds. Off: constant.
+bristle_damping_fade = true
 # The guides' friction levels grow with their load across the rail: the rods' pull on the carriage at rest, and on an
 # inclined column the carriage's weight across it.
 load_dependent_friction = true
@@ -508,12 +512,13 @@ braking_resistor_peak_w = 3000.0
 # [bounds] time constant 20 ... 300 s, rise 100 ... 300 K
 braking_resistor_time_constant_s = 60.0
 braking_resistor_rated_rise_k = 200.0
-dc_link_overvoltage_v = 820.0
+dc_link_overvoltage_v = 820.0  # [catalogue] the trip level of the S210 (400 V) and the S120
 dc_link_discharge_time_constant_s = 130.0
 # [catalogue] S120 Active Line Module 6SL3130-7TE21-6AA4, for effects.regenerative_supply; its efficiency [estimate].
 line_module_rated_power_w = 16000.0
 line_module_max_power_w = 35000.0
 line_module_efficiency = 0.98
+# [requirement] The life the parts are to last and the share of them to reach it: a choice, no datum.
 required_life_h = 20000.0
 bearing_reliability_percent = 90.0
 # [catalogue] S210 converter 6SL3210-5HE11-0UF0, which D 32 pairs with the 1FK2205-2AF at 400 V: 3 A rated, 10.9 A
@@ -669,8 +674,12 @@ thermal_feedback.gearbox_viscous_loss_share = [0.25, 0.75]
 thermal_feedback.belt_stiffness_coefficient_1_k = [0.0, 1.0e-3]
 thermal.guide_resistance_k_w = [0.25, 1.0]
 thermal.guide_time_constant_s = [1200.0, 4800.0]
+# Fails within its bounds, shipped as it is: at C = 3000 N the drive pulley's bearing lasts some 5100 h, and at
+# belt.pretension_n's 400 N some 10400 h, of the 20000 h required (`sim-cli verdicts delta-linear --bands`). The
+# bearing is inside Festo's EGC-80, which publishes neither it nor a radial load for the shaft: no part to swap here.
 ratings.pulley_bearing_load_rating_n = [3000.0, 10000.0]
-ratings.belt_service_factor = [1.0, 1.4]
+# No bound on ratings.belt_service_factor (1.0 to 1.4 before 13 December 2026): the tooth table above is Festo's own
+# 350 N of feed force at a factor of 1, so a factor above 1 counted Festo's margin twice.
 
 # Where the cycle ends, above its place position, as on every machine (the cycle runs on from there), 10 mm below the
 # working range's top face: on the face, the pose the motors stand at (the belts stretch and the couplings twist a few

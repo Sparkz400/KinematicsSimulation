@@ -259,20 +259,20 @@ python examples/fmu_controller.py target/single-axis.fmu
 ```
 
 ```text
-inertia at the motor 0.0001344 kg m^2, kp 2.123 N m/rad, kd 0.03379 N m s/rad
+inertia at the motor 0.0001346 kg m^2, kp 2.125 N m/rad, kd 0.03382 N m s/rad
 time_s,setpoint_rad,angle_rad,error_rad,current_a
-0.100,1.8169,1.7177,9.92e-02,0.477
-0.200,10.0000,9.9263,7.37e-02,0.309
-0.300,18.1831,18.1775,5.59e-03,0.026
-0.400,20.0000,19.9672,3.28e-02,0.163
-0.500,20.0000,19.9663,3.37e-02,0.159
-0.600,20.0000,19.9663,3.37e-02,0.159
-peak following error 1.048e-01 rad
+0.100,1.8169,1.7178,9.91e-02,0.477
+0.200,10.0000,9.9264,7.36e-02,0.309
+0.300,18.1831,18.1775,5.58e-03,0.026
+0.400,20.0000,19.9680,3.20e-02,0.160
+0.500,20.0000,19.9671,3.29e-02,0.156
+0.600,20.0000,19.9671,3.29e-02,0.156
+peak following error 1.047e-01 rad
 ```
 
-The script measures the inertia at the motor with two torques (the same 1.344e-4 kg m² as the Python module), tunes
-the PD for 20 Hz and runs the move: 0.1 rad (0.4 mm at the carriage) behind while it accelerates, and 0.034 rad short
-at rest, where 0.159 A still push against the friction a PD without integrator cannot overcome. The current is the
+The script measures the inertia at the motor with two torques (1.346e-4 kg m², within 0.2 % of the Python module's
+1.344e-4: the guides' friction moves the measurement a little), tunes the PD for 20 Hz and runs the move: 0.1 rad (0.4 mm at the carriage) behind while it accelerates, and 0.033 rad short
+at rest, where 0.156 A still push against the friction a PD without integrator cannot overcome. The current is the
 winding's, through the drive's current loop. In Simulink, Dymola or OpenModelica the same two
 inputs do it ([docs/fmi.md](../docs/fmi.md#your-own-controller-torque-and-velocity-mode)). These two run in
 `crates/sim-py/tests/test_examples.py`, not in the `sim-cli` test (an `sh` block).

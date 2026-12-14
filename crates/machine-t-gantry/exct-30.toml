@@ -67,6 +67,10 @@ belt_mass = true
 belt_tooth_stiffness = false
 belt_material_damping = false
 guide_friction = true
+# On, for a passive friction: the guides' bristle damping (bristle_damping_n_s_m) fades with the speed, sigma1
+# exp(-(v / (stribeck / 10))^2) (Olsson 1996, Eq. (3.8)). A constant sigma1 is passive only up to b Fc / (Fs - Fc)
+# (Barabanov and Ortega 2000; Koopman et al., CDC 2008, Eq. (21)), which 1500 N s/m exceeds. Off: constant.
+bristle_damping_fade = true
 load_dependent_friction = true
 motor_friction = true
 # Direct drive: the "gearbox" is the coupling, with ratio 1, no backlash and no loss.
@@ -621,7 +625,7 @@ braking_resistor_peak_w = 5700.0
 # [bounds] time constant 20 ... 300 s, rise 100 ... 300 K
 braking_resistor_time_constant_s = 60.0
 braking_resistor_rated_rise_k = 200.0
-dc_link_overvoltage_v = 820.0
+dc_link_overvoltage_v = 820.0  # [catalogue] the trip level of the S210 (400 V) and the S120
 # With effects.dc_link: a disabled drive's DC link discharges through its bleeder and the drive's own consumption
 # with this time constant, down to the bus level the rectifier holds. Siemens asks to wait 5 minutes after
 # switching off for the DC link to discharge; taken as 600 V falling to 60 V, 300 s / ln 10.
@@ -643,11 +647,12 @@ shaft_max_radial_load_n = 2000.0
 # [estimate]
 guide_max_load_n = 2000.0
 guide_dynamic_load_rating_n = 8000.0
-# The life the parts are to last, against which the lives below are judged: 20000 h, the life Siemens rates its
-# planetary gearboxes' planet bearings for (the 1FK2's own bearings: about 25000 h at medium load).
+# [requirement] The life the parts are to last, against which the lives below are judged: 20000 h, the life Siemens
+# rates its planetary gearboxes' planet bearings for (the 1FK2's own bearings: about 25000 h at medium load).
 required_life_h = 20000.0
-# Reliability of the two bearing lives (pulley shaft, gearbox planets), %: the life factor a1 of ISO 281 turns their
-# L10, which 90 % of bearings reach, into the life this share reaches (0.64 at 95 %, 0.25 at 99 %). 90 to 99.95.
+# [requirement] Reliability of the two bearing lives (pulley shaft, gearbox planets), %: the life factor a1 of ISO
+# 281 turns their L10, which 90 % of bearings reach, into the life this share reaches (0.64 at 95 %, 0.25 at 99 %).
+# 90 to 99.95.
 bearing_reliability_percent = 90.0
 # Dynamic load rating C of the bearing that takes the belt's pull on a pulley shaft (in Festo's drive head),
 # for its rating life (C / P)^3 * 10^6 / (60 n) h. Festo publishes neither the bearings nor a rating. Taken as

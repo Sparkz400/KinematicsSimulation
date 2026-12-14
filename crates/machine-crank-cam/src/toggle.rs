@@ -81,7 +81,8 @@ pub struct TogglePress {
     /// The ram and the lower link's rest, the die (payload) apart.
     pub m_ram: f64,
     pub payload: f64,
-    pub attached: bool,
+    /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
+    pub payload_share: f64,
     pub g: f64,
     pub(crate) process: Option<Table>,
     /// The process force fades out over this ram speed upwards, m/s.
@@ -169,7 +170,7 @@ impl TogglePress {
             m_knee: (1.0 - rod_share) * rod + knee_share * lower,
             m_ram: cfg.positive("ram.mass_kg")? + (1.0 - knee_share) * lower,
             payload: payload(cfg)?,
-            attached: true,
+            payload_share: 1.0,
             g: gravity(cfg)?,
             process: if cfg.bool("effects.process_force")? {
                 Some(Table::from_config(cfg, "process.distance_m", "process.force_n")?)
@@ -243,7 +244,7 @@ impl TogglePress {
     }
 
     fn m_x(&self) -> f64 {
-        self.m_ram + if self.attached { self.payload } else { 0.0 }
+        self.m_ram + self.payload_share * self.payload
     }
 
     /// What the knee and the upper link put in J: m_up a^2 / 3 + m_knee a^2.
@@ -373,7 +374,10 @@ impl Mechanism for TogglePress {
                 - self.m_x() * p.x[0])
     }
     fn set_payload_attached(&mut self, attached: bool) {
-        self.attached = attached;
+        self.payload_share = if attached { 1.0 } else { 0.0 };
+    }
+    fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
     }
     /// The speed term of J(q) needs the feedforward's speed terms.
     fn tool_is_joints(&self) -> bool {
@@ -462,16 +466,25 @@ impl Mechanism for TogglePress {
     }
     fn rating_checks(&self) -> Vec<RatingCheck> {
         let [link, rod, frame] = self.limits;
+        // The press's capacity over the crank angle rests on its rated force: a share of 1 of it.
         [
-            ("press-capacity", "press.capacity_use", 1.0),
-            ("upper-link-force", "toggle.upper_link_force", link),
-            ("lower-link-force", "toggle.lower_link_force", link),
-            ("rod-force", "rod.force", rod),
-            ("frame-deflection", "frame.deflection", frame),
+            ("press-capacity", "press.capacity_use", 1.0, Some("ratings.rated_press_force_n")),
+            ("upper-link-force", "toggle.upper_link_force", link, Some("ratings.link_max_force_n")),
+            ("lower-link-force", "toggle.lower_link_force", link, Some("ratings.link_max_force_n")),
+            ("rod-force", "rod.force", rod, Some("ratings.rod_max_force_n")),
+            ("frame-deflection", "frame.deflection", frame, Some("ratings.frame_max_deflection_m")),
         ]
         .into_iter()
-        .filter(|(_, _, limit)| limit.is_finite())
-        .map(|(check, signal, limit)| RatingCheck { check, signal: signal.into(), motor: None, limit, life: false })
+        .filter(|(_, _, limit, _)| limit.is_finite())
+        .map(|(check, signal, limit, key)| RatingCheck {
+            check,
+            signal: signal.into(),
+            motor: None,
+            limit,
+            life: false,
+            pair: None,
+            limit_keys: key.into_iter().map(String::from).collect(),
+        })
         .collect()
     }
 
@@ -532,7 +545,7 @@ impl Mechanism for TogglePress {
             [0.0, 0.0, ram - 0.03],
             [0.2, 0.22, 0.26],
         ));
-        if self.attached && self.payload > 0.0 {
+        if self.payload_share > 0.0 && self.payload > 0.0 {
             out.parts.push(Part::new(
                 "payload",
                 Shape::Box { size: [0.08, 0.08, 0.04] },

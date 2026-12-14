@@ -169,6 +169,12 @@
       "minimum": 0,
       "unit": "rad",
       "description": "Lost motion at the maker's test torque, referred to the output."
+    },
+    "reference_output_speed_rad_s": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "unit": "rad/s",
+      "description": "Planetary gearboxes: the output speed n2B at which the planet bearings last 20000 h (L10) at the row's rated_output_torque_nm, for Siemens' life formula L10h = 20000 h (n2B / n2) (M2N / M2eq)^(10/3); n2B and M2N from the same sheet."
     }
   },
   "$defs": {

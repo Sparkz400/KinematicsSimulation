@@ -157,8 +157,15 @@ def verdicts(
     path_file: str | None = None,
     time_optimal: bool = False,
 ) -> dict[str, Any]:
-    """The checks of the cycle, one row per check and motor; with bands their low, high and worst case; with
-    bands and worst the worst corner of the bounds per check (worst, worst_ok, at_high_bound, at_low_bound, runs)."""
+    """The checks of the cycle, one row per check and motor; with bands their low, high and worst case (and nominal,
+    limit_low, limit_high); with bands and worst the worst corner of the bounds per check (worst, worst_ok,
+    at_high_bound, at_low_bound, runs). Every table has unit, source (where the limit comes from: catalogue, cad,
+    fixed, set, not-stated, estimate, placeholder) and note (ids joined by ";")."""
+
+def not_judged(config: Config, judged: dict[str, Any], *, lang: Literal["en", "de"] = "en") -> dict[str, list[Any]]:
+    """The checks the config asks for that `judged` (a `verdicts` result of the same config) has no row of: check,
+    motor, reason and gap (True where it could be judged here and is not: a rating missing, or judged by the stop study
+    alone; False where the machine or its cycle has nothing it could judge). No pass and no failure."""
 
 def sizing(
     config: Config,
@@ -305,7 +312,8 @@ def compare(config: Config, *, effect: str, signals: Sequence[str] | None = None
     """The cycle with effects.<effect> on and off: time, <id>.on, <id>.off, and differences."""
 
 def report(config: Config, path: str | PathLike[str], *, bands: bool = False, lang: Literal["en", "de"] = "en") -> bool:
-    """The sizing report as PDF (a path ending in .pdf) or HTML; True where every check passed."""
+    """The sizing report as PDF (a path ending in .pdf) or HTML; True where no check failed. A check not judged is no
+    failure, so True does not mean every check passed: `not_judged` lists those, as the report does."""
 
 def check_dataset(path: str | PathLike[str]) -> list[str]:
     """What keeps a dataset folder from being published; empty where nothing does."""
