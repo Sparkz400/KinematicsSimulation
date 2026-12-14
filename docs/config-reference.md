@@ -1559,7 +1559,12 @@ The verdicts `torque-at-full-roll` and `torque-at-core` judge against `drive.pea
 judged. With `effects.part_heating` both gearboxes warm (`thermal.gearbox_*`); with `effects.thermal_feedback` their
 efficiency and drag follow it (`[thermal_feedback]`; the seals' exponent and the belt's coefficient are read and not
 used). The torque at each gearbox's output (`gearbox.<motor>.output_torque`) is judged against
-`ratings.gearbox_max_torque_nm` and `gearbox_rated_torque_nm` as on every geared machine.
+`ratings.gearbox_max_torque_nm` and `gearbox_rated_torque_nm` as on every geared machine, and the planet bearings' life
+(`gearbox-life`) with `ratings.gearbox_reference_speed_rpm` 695 r/min at `gearbox_life_reference_torque_nm` 65 N m: an
+estimate, the gearbox being no maker's, taken from Siemens' gearbox of its size and ratio for the 1FK2206, the NRB080
+with ratio 7 (equipment manual 04/2025, Table 6-15), bounds 353 to 1600 r/min (the same size at ratios 5 and 8). The
+unwind's life is 1.28e7 h (6.5e6 to 3.0e7 h across the bounds, in proportion to n2B), the rewind's 3.6e8 h. Until 14
+December 2026 the file had no n2B and both lives were not judged.
 
 ## Overhead crane
 
