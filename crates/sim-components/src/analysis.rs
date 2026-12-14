@@ -82,6 +82,10 @@ pub struct MotorLoad {
     pub gearbox_torque: Option<(f64, f64)>,
     /// Mean of the motor's |speed| over the pass, rad/s: for the lives in hours.
     pub mean_speed: f64,
+    /// The heat-equivalent speed of the motor over the pass, rad/s: (mean of |speed|^(5/3))^(3/5), the steady speed at
+    /// which a gear's drag, M0 ∝ n^(2/3) (Palmgren, docs/model-reference.md), makes the same heat. At least
+    /// `mean_speed`. For `gearbox-thermal-speed`.
+    pub heat_speed: f64,
     /// Where the machine reports the gearbox output torque: its mean with the exponent 10/3, weighted with the
     /// speed, the equivalent torque of Siemens' life formula for the planet bearings (`gearbox_life_h`).
     pub gearbox_life_torque: Option<f64>,
@@ -200,7 +204,9 @@ pub struct CycleLoad {
     /// The mean |speed| of the axis of that guide over the cycle, m/s: the distance it runs per hour.
     pub guide_speed: Option<f64>,
     /// Every guide the machine reports, each with its own figures: `guide_life_km` and `guide_life_h` take the lowest
-    /// life over them. `guide_load` and `guide_speed` above are those of the one that wears out first.
+    /// life over them. `guide_load` and `guide_speed` above are those of the one that wears out first. A guide whose
+    /// load stays 0 over the pass (the model puts none across it: an axis along the weight, no overhang, no motor
+    /// pressing) is listed, but its load and life are not worked out: `guide_load` and the lives leave it out.
     pub guides: Vec<GuideLoad>,
     /// How far the tool was from the path its setpoint drew: the most and the RMS. And the most it was
     /// from where the setpoint was at the same moment, which also counts lagging behind along the path. Of the
@@ -566,6 +572,8 @@ pub struct Tally {
     radial_peaks: Vec<f64>,
     /// Per motor with a gearbox output torque: the sum of |torque|^(10/3) |speed|, and its peak per speed band.
     gear_life: Vec<f64>,
+    /// Per motor: the sum of |speed|^(5/3) over the steps, for `MotorLoad::heat_speed`.
+    heat_sums: Vec<f64>,
     gear_bands: Vec<Vec<f64>>,
     /// Per motor with a gearbox output torque: the sum of |speed| per torque band (`MotorLoad::gearbox_torque_spectrum`).
     gear_spectrum: Vec<Vec<f64>>,
@@ -822,6 +830,7 @@ impl Tally {
             radial_sums: vec![(0.0, 0.0); motors],
             radial_peaks: vec![0.0; motors],
             gear_life: vec![0.0; motors],
+            heat_sums: vec![0.0; motors],
             gear_bands: vec![Vec::new(); motors],
             gear_spectrum: vec![Vec::new(); motors],
             guides,
@@ -1159,6 +1168,7 @@ impl Tally {
             load.iron_loss += sim.control.drives[k].iron_loss;
             self.cubic[k] =
                 (self.cubic[k].0 + torque.abs().powi(3) * self.speed[k].abs(), self.cubic[k].1 + self.speed[k].abs());
+            self.heat_sums[k] += self.speed[k].abs().powf(5.0 / 3.0);
             let drive = &sim.control.drives[k];
             load.resistor_energy += drive.resistor_power * sim.dt;
             load.discharge_energy += drive.discharge_power * sim.dt;
@@ -1208,6 +1218,7 @@ impl Tally {
             load.cubic_mean_torque = equivalent_load(self.cubic[k].0, self.cubic[k].1);
             load.gearbox_torque = self.gear[k].map(|(_, peak, cubed)| (peak, equivalent_load(cubed, self.cubic[k].1)));
             load.mean_speed = self.cubic[k].1 / steps;
+            load.heat_speed = (self.heat_sums[k] / steps).powf(0.6);
             load.gearbox_life_torque = self.gear[k]
                 .map(|_| if self.cubic[k].1 > 0.0 { (self.gear_life[k] / self.cubic[k].1).powf(0.3) } else { 0.0 });
             load.gearbox_torque_by_speed = std::mem::take(&mut self.gear_bands[k]);
@@ -1248,8 +1259,10 @@ impl Tally {
         let equivalent = |g: usize| equivalent_load(self.guide_loads[g].1, self.guide_weights[g]);
         let speed = |g: usize| self.guide_axes[g].map(|_| self.guide_speeds[g] / samples);
         let wear = |g: usize| equivalent(g).powi(3) * speed(g).unwrap_or(1.0);
-        let guide = (0..self.guide_loads.len()).max_by(|&a, &b| wear(a).total_cmp(&wear(b)));
-        let peak = self.guide_loads.iter().map(|g| g.0).reduce(f64::max);
+        // A guide the model puts no load across has no figures worked out (`CycleLoad::guides`).
+        let loaded: Vec<usize> = (0..self.guide_loads.len()).filter(|&g| self.guide_loads[g].0 > 0.0).collect();
+        let guide = loaded.iter().copied().max_by(|&a, &b| wear(a).total_cmp(&wear(b)));
+        let peak = loaded.iter().map(|&g| self.guide_loads[g].0).reduce(f64::max);
         let guide_load = guide.zip(peak).map(|(g, peak)| (peak, equivalent(g)));
         let guide_speed = guide.and_then(speed);
         let guides = (0..self.guide_loads.len())
@@ -1936,10 +1949,11 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
         if let Some(limit) = rating("gearbox_max_input_speed_rpm") {
             out.push(at_most("gearbox-input-speed", Some(k), m.peak_speed * 30.0 / std::f64::consts::PI, limit));
         }
-        // The cycle's mean input speed, the time mean of |n1| over the pass with its dwells, against the gearbox's thermal
-        // rating n1N (the makers' mean input speed at the rated torque, docs/catalogue.md).
+        // The cycle's heat-equivalent input speed over the pass with its dwells against the gearbox's thermal rating n1N
+        // (the makers' mean input speed at the rated torque and 20 °C, docs/catalogue.md); never below the time mean of
+        // |n1| the makers average, so stricter than they are.
         if let Some(limit) = rating("gearbox_rated_input_speed_rpm") {
-            out.push(at_most("gearbox-thermal-speed", Some(k), m.mean_speed * 30.0 / std::f64::consts::PI, limit));
+            out.push(at_most("gearbox-thermal-speed", Some(k), m.heat_speed * 30.0 / std::f64::consts::PI, limit));
         }
         if let (Some((peak, _)), Some(limit)) = (m.gearbox_torque, rating("gearbox_max_torque_nm")) {
             out.push(at_most("gearbox-peak", Some(k), peak, limit));
@@ -2316,11 +2330,11 @@ pub fn guide_life_h(cfg: &Config, load: &CycleLoad) -> Option<f64> {
     guides_of(load).iter().filter_map(hours).reduce(f64::min)
 }
 
-/// The guides of a load: `CycleLoad::guides`, or the one pair of `guide_load` and `guide_speed` where a load was built
-/// without them.
+/// The guides of a load: `CycleLoad::guides` with a load across them, or the one pair of `guide_load` and
+/// `guide_speed` where a load was built without them.
 fn guides_of(load: &CycleLoad) -> Vec<GuideLoad> {
     if !load.guides.is_empty() {
-        return load.guides.clone();
+        return load.guides.iter().filter(|g| g.peak > 0.0).cloned().collect();
     }
     load.guide_load
         .map(|(peak, equivalent)| GuideLoad { peak, equivalent, speed: load.guide_speed })

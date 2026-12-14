@@ -111,7 +111,7 @@ The simulator starts the cycle, lets the first pass go by, and measures the seco
 | `dc_link_peak_voltage_v` | V | Highest DC link voltage. Stays at `drive.bus_voltage_v` without `effects.dc_link` |
 | `belt_slack_time_s` | s | Time any belt section spent without tension. Machine-wide |
 | `radial_load_peak_n` | N | Highest pull of the belt on a pulley shaft. Machine-wide |
-| `guide_load_peak_n` | N | Highest load on the guide with the highest equivalent load. Machine-wide |
+| `guide_load_peak_n` | N | Highest load on the guide with the highest equivalent load. Machine-wide. Empty, with the three guide columns, where the model puts no load across any guide (a vertical axis without an overhang, as the induction lift: it read 0 and both lives `inf` until 14 December 2026); the error stream says so, and `guide-load` and `guide-life` are not judged |
 | `guide_life_km` | km | L10 = (C / P)³ · 50 km for that guide. Empty without `ratings.guide_dynamic_load_rating_n` |
 | `mains_energy_j` | J | With `effects.regenerative_supply`: energy the line module fed back into the mains over the pass (after its efficiency). 0 without |
 | `guide_life_h` | h | `guide_life_km` over the mean speed of that guide's axis. Machine-wide |
@@ -201,7 +201,7 @@ placeholder, which a run with `--bands` tests at their bounds.
 | `pulley-torque` | peak of the torque at the gearbox output (signal `gearbox.<motor id>.output_torque`) | `ratings.pulley_max_torque_nm` | N m |
 | `gearbox-continuous` | cubic mean of the torque at the gearbox output, weighted with speed | `ratings.gearbox_rated_torque_nm` | N m |
 | `gearbox-input-speed` | peak motor speed | `ratings.gearbox_max_input_speed_rpm` | r/min |
-| `gearbox-thermal-speed` | the cycle's mean motor speed, the time mean of its magnitude with the dwells | `ratings.gearbox_rated_input_speed_rpm` (n1N) | r/min |
+| `gearbox-thermal-speed` | the cycle's heat-equivalent motor speed, (mean of \|n1\|^(5/3) with the dwells)^(3/5): the steady speed at which the gear's drag (∝ n^(2/3), Palmgren) makes the same heat; at least the time mean the makers average. n1N holds at T2N and 20 °C ambient; a warmer place is not charged | `ratings.gearbox_rated_input_speed_rpm` (n1N) | r/min |
 | `gearbox-peak` | peak of the torque at the gearbox output, looked at every simulation step | `ratings.gearbox_max_torque_nm` | N m |
 | `dc-link-energy` | energy into the DC link capacitors | room between the DC link voltage (`drive.bus_voltage_v`) and the braking threshold | J |
 | `braking-resistor-continuous` | mean power of the resistor | `ratings.braking_resistor_continuous_w` | W |
