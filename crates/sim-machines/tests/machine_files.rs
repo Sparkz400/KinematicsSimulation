@@ -1153,3 +1153,53 @@ fn a_machine_files_motors_are_named_after_the_axis_they_drive() {
         assert_eq!(motors, ["Spindle X", "Motor Y", "Motor Z"], "{lang}");
     }
 }
+
+/// A one-motor belt axis's friction characteristic (`drive.friction_feedforward_*`, worked out from its model as its
+/// comment says) is its own model's friction at each speed: the guide's (F_c + c_v w r / i) r / (i eta) and the motor's
+/// T_c + c w, within 1 %. Until 14 December 2026 the induction lift's and the stepper axis's files carried the single
+/// axis's 0.084 and 0.192 N m (theirs 0.1577 and 0.274 N m at 2.5 and 120 rad/s; 0.0875 and 0.1271 N m at 2.5 and
+/// 31.25 rad/s). A characteristic of zeros is none, and the machine's own friction (`"machine"`) has none to check.
+#[test]
+fn a_belt_axis_friction_characteristic_is_its_own_models_friction() {
+    let mut entries: Vec<&'static MachineEntry> = MACHINES.to_vec();
+    for path in std::fs::read_dir(root().join("machines")).unwrap() {
+        let path = path.unwrap().path();
+        if path.extension().is_some_and(|e| e == "toml") {
+            entries.push(load_file(&path).unwrap_or_else(|e| panic!("{e}")));
+        }
+    }
+    let mut checked = 0;
+    for entry in entries {
+        let cfg = entry.config();
+        let model = cfg.get("drive.friction_feedforward_model").ok().and_then(|v| v.as_str().map(str::to_string));
+        let (Ok(torques), Ok(speeds)) =
+            (cfg.f64s("drive.friction_feedforward_torque_nm"), cfg.f64s("drive.friction_feedforward_speed_rad_s"))
+        else {
+            continue;
+        };
+        let keys = ["geometry.pulley_radius_m", "friction_x.coulomb_n", "motor.friction_coulomb_nm"];
+        if model.as_deref() != Some("characteristic")
+            || torques.iter().all(|t| *t == 0.0)
+            || keys.iter().any(|k| cfg.get(k).is_err())
+            || (entry.build)(&cfg).unwrap().motors().len() != 1
+        {
+            continue;
+        }
+        let f = |k: &str| cfg.f64(k).unwrap_or(0.0);
+        let (r, i) = (f("geometry.pulley_radius_m"), cfg.f64("gearbox.ratio").unwrap_or(1.0));
+        let eta = cfg.f64("gearbox.efficiency").unwrap_or(1.0);
+        for (w, t) in speeds.iter().zip(&torques) {
+            let guide = (f("friction_x.coulomb_n") + f("friction_x.viscous_n_s_m") * w * r / i) * r / (i * eta);
+            let motor = f("motor.friction_coulomb_nm") + f("motor.friction_viscous_nm_s_rad") * w;
+            assert!(
+                (t / (guide + motor) - 1.0).abs() < 0.01,
+                "{}: {t} N m at {w} rad/s, its model {}",
+                entry.id,
+                guide + motor
+            );
+        }
+        checked += 1;
+    }
+    // The single axis, its file, the induction lift, the pneumatic axis's servo and the stepper axis.
+    assert!(checked >= 5, "{checked} characteristics checked");
+}
