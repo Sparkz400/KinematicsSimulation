@@ -5597,7 +5597,8 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
   (`--set effects.gearbox_stiffness_curve=false`): palletiser, rack, screw and linear motor axis identical to the
   digit; arm on track, urdf-arm, SCARA and rotary table move by a few % (urdf-arm settling-angle 2.053 → 1.527 mrad,
   gearbox-peak 2 286.4 → 293.3 of 333 N m; rotary table settling-angle 2.244e-5 → 2.224e-5 rad). `--bands`: every
-  row ok on arm-on-track, urdf-arm, scara, rotary-table, palletiser and the five tool configs.
+  row ok on arm-on-track, urdf-arm, scara, rotary-table and palletiser; the five tool configs' `--bands` not yet
+  run to the end (the tool-space runs take over 30 minutes each).
 - **delta-h4, settling at 4 arcmin.** Cause: the backlash bound was invented. The config named the Siemens
   NRB120-05-20 (9 arcmin at two stages, `gearbox_nrb.csv`; NLC and NRK of the size and ratio 9 too) and gave it 3 arcmin,
   bounded 2 to 4, "a reduced-backlash planetary" that the catalogue has not. The gearbox is now the WITTENSTEIN SP+ 100
