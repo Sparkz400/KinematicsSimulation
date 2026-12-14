@@ -137,16 +137,16 @@ Thermal start: warm, at the rises the cycle settles at; largest change of a rise
 check,motor,value,limit,result,unit,source,note
 motor-peak,a,0.1469,1.000,ok,1,not-stated,
 motor-thermal,a,1.272,100.0,ok,K,not-stated,
-motor-s1,a,0.1684,1.270,ok,N m,not-stated,
+motor-s1,a,0.1684,1.270,ok,N m,estimate,
 motor-speed,a,200.5,420.0,ok,rad/s,estimate,
 drive-current,a,0.3743,3.000,ok,A,placeholder,
 drive-peak-current,a,1.242,10.90,ok,A,placeholder,
-gearbox-radial-load,a,637.1,1500,ok,N,placeholder,
-gearbox-continuous,a,0.8162,40.00,ok,N m,not-stated,
-gearbox-input-speed,a,1914,13000,ok,rpm,placeholder,
-gearbox-peak,a,2.193,64.00,ok,N m,not-stated,
-pulley-bearing-life,a,472048,20000,ok,h,placeholder,
-gearbox-life,a,6084053913,20000,ok,h,not-stated,life-above-1e6-h
+gearbox-radial-load,a,637.1,3800,ok,N,catalogue,
+gearbox-continuous,a,0.8162,195.0,ok,N m,catalogue,
+gearbox-input-speed,a,1914,6500,ok,rpm,catalogue,
+gearbox-peak,a,2.193,312.0,ok,N m,catalogue,
+pulley-bearing-life,a,472048,20000,ok,h,catalogue,
+gearbox-life,a,5596596881544,20000,ok,h,catalogue,life-above-1e6-h
 belt-tooth-load,a,0.1925,1.000,ok,1,placeholder,
 dc-link-energy,a,6.205,6.205,ok,J,placeholder,link-full
 braking-resistor-continuous,a,0.001240,20.00,ok,W,placeholder,
@@ -160,7 +160,7 @@ guide-load,,176.8,2000,ok,N,placeholder,
 guide-life,,3824094,20000,ok,h,placeholder,life-above-1e6-h
 thermal-warm-start,,0.00002194,0.1000,ok,K,fixed,
 self-collision: not judged: the machine has no two parts not joined at its start pose
-These checks rest on a limit that is an estimate or a placeholder: motor-speed, drive-current, ... guide-life. Run with --bands to see whether they hold with the uncertain values at their bounds.
+These checks rest on a limit that is an estimate, a placeholder or a value no tag names: motor-peak, motor-thermal, motor-s1, ... guide-life. Run with --bands to see whether they hold with the uncertain values at their bounds; a value without bounds in [bounds] is tested at its own value only.
 ```
 
 Die letzten drei Spalten (seit dem 13. Dezember 2026, hinter den fünf, die ein Skript vielleicht schon liest) sagen, worauf
@@ -196,7 +196,8 @@ simuliertem Zwischenkreis, `stop-dc-link`, wo die Konfiguration den Halt bewerte
 die Konfiguration keine hat, wird nicht gefragt und nicht genannt; ebenso wenig `gearbox-life` bei einem
 Wellgetriebe, das `strain-wave-life` bewertet. Eine nicht bewertete Prüfung ist kein Fehlschlag: Der Exit-Code bleibt
 dafür 0, und `report` meldet „keine Prüfung durchgefallen, N nicht bewertet“ statt „alle Prüfungen bestanden“. Danach, ohne `--bands`, die Prüfungen, deren Grenze eine
-Schätzung oder ein Platzhalter ist; ein Lauf mit `--bands` prüft sie an ihren Grenzen.
+Schätzung, ein Platzhalter oder ein Wert ohne Kennzeichnung ist; ein Lauf mit `--bands` prüft sie an ihren Grenzen
+(ein Wert ohne Grenzen in `[bounds]` nur an seinem eigenen Wert).
 
 Die Namen der Prüfungen sind Bezeichner. In der App heißt jede Prüfung so, wie in der zweiten Spalte angegeben.
 
@@ -210,7 +211,7 @@ Die Namen der Prüfungen sind Bezeichner. In der App heißt jede Prüfung so, wi
 | `pulley-torque` | Moment an der Riemenscheibe | Spitze des Getriebe-Abtriebsmoments (Signal `gearbox.<motor id>.output_torque`) | `ratings.pulley_max_torque_nm` | N m |
 | `gearbox-continuous` | Getriebe-Abtriebsmoment, kubisches Mittel | kubisches Mittel des Getriebe-Abtriebsmoments, gewichtet mit der Drehzahl | `ratings.gearbox_rated_torque_nm` | N m |
 | `gearbox-input-speed` | Getriebe-Antriebsdrehzahl, Spitze | höchste Motordrehzahl | `ratings.gearbox_max_input_speed_rpm` | 1/min |
-| `gearbox-thermal-speed` | Getriebe-Antriebsdrehzahl, wärmegleiches Mittel über den Zyklus | (Mittel von \|n1\|^(5/3), Pausen eingeschlossen)^(3/5): die stetige Drehzahl, bei der das Schleppmoment des Getriebes (∝ n^(2/3), Palmgren) dieselbe Wärme macht; mindestens das zeitliche Mittel der Hersteller. n1N gilt bei T2N und 20 °C Umgebung; eine wärmere Umgebung wird nicht angerechnet | `ratings.gearbox_rated_input_speed_rpm` (n1N) | 1/min |
+| `gearbox-thermal-speed` | Getriebe-Antriebsdrehzahl, wärmegleiches Mittel über den Zyklus | (Mittel von \|n1\|^(5/3), Pausen eingeschlossen)^(3/5): die stetige Drehzahl, bei der das Schleppmoment des Getriebes (∝ n^(2/3), Palmgren) dieselbe Wärme macht; mindestens das zeitliche Mittel der Hersteller. n1N gilt bei T2N und 20 °C Umgebung, in der Betriebsart, für die sein Hersteller es angibt (zyklisch S5 bei WITTENSTEIN, S1 bei Neugart; siehe den Katalog-Leitfaden); eine wärmere Umgebung wird nicht angerechnet | `ratings.gearbox_rated_input_speed_rpm` (n1N) | 1/min |
 | `gearbox-peak` | Getriebe-Abtriebsmoment, Spitze | Spitze des Getriebe-Abtriebsmoments, in jedem Simulationsschritt betrachtet | `ratings.gearbox_max_torque_nm` | N m |
 | `dc-link-energy` | Größte Bremsenergie in den Zwischenkreis | Energie in die Zwischenkreiskondensatoren | Raum zwischen der Zwischenkreisspannung (`drive.bus_voltage_v`) und der Einschaltspannung des Bremswiderstands | J |
 | `braking-resistor-continuous` | Bremswiderstand, mittlere Leistung | mittlere Leistung am Bremswiderstand | `ratings.braking_resistor_continuous_w` | W |

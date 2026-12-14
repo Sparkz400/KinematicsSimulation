@@ -212,4 +212,7 @@ fn a_guide_the_model_puts_no_load_across_is_not_worked_out() {
     assert!(peak > 100.0, "{peak} N");
     assert!(rows.iter().any(|v| v.check == "guide-load") && rows.iter().any(|v| v.check == "guide-life"));
     assert!(!unjudged.iter().any(|n| n.check.starts_with("guide-")), "{unjudged:?}");
+    // A guide-load row means a guide is loaded: a guide life missing beside it is not for want of load.
+    let unjudged = sim_components::marks::not_judged(entry, &cfg, [("guide-load", None)]).unwrap();
+    assert!(!unjudged.iter().any(|n| n.reason == "not-judged-no-guide-load"), "{unjudged:?}");
 }
