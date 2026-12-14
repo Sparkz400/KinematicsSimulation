@@ -13,3 +13,4 @@ recordings/
 /crates/sim-py/python/kinematics_sim/*.pyd
 /crates/sim-py/python/kinematics_sim/*.so
 /crates/sim-py/python/kinematics_sim/*.pdb
+/target-*/
