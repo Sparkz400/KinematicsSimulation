@@ -5375,7 +5375,7 @@ below is written and needs its first run (and the see-it-fail check where it say
   step); the crane's sling and the joint arm's swing stay a step when the gripper is done (the trait's default). No
   default time without `[gripper]` (no source for one: a step as before). The scissor lift ships with it on, 0.3 s each
   way (`[estimate]`, a hoist setting down at its fine speed, bounds 0.1 to 1 s): its gearbox peak 33.28 / 33.29 / 33.29
-  N m at 62.5 / 31.25 / 15.625 µs (was 35.94 / 36.96 / 36.97), 33.28 with 8 substeps, the same at both bounds; motor-thermal 7.366 to
+  N m at 62.5 / 31.25 / 15.625 µs (was 35.94 / 36.96 / 37.17), 33.28 with 8 substeps, the same at both bounds; motor-thermal 7.366 to
   7.338 K, drive-current 0.7231 to 0.7176 A. Test: `the_scissor_lift_takes_its_load_over_linearly_over_the_gripper_time`
   (seen failing with the step: 5602.79 N against 4602.20 N).
 - Tests written and not yet run: `the_mean_input_speed_is_judged_against_the_gearbox_s_thermal_speed`

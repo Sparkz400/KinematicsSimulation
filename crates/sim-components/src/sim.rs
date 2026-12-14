@@ -996,22 +996,24 @@ impl Sim {
         let planner = self.model.as_deref().unwrap_or(self.machine.as_ref());
         self.control.update(self.step, planner, &self.state, &mut self.torque);
         self.unmirror_model();
-        if self.control.payload_attached != self.payload_attached {
-            // A pick the machine cannot make where the tool really is (a hook block that hangs inside the payload) is
-            // refused as the cycle's segment is at load (`Machine::refuses_pick`): the payload stays off.
-            if self.control.payload_attached {
-                let motors = self.machine.motors().len();
-                let (mut angle, mut speed) = (vec![0.0; motors], vec![0.0; motors]);
-                self.machine.motor_state(&self.state, &mut angle, &mut speed);
-                let mut tool = vec![0.0; self.machine.axes().len()];
-                self.machine.forward(&angle, &mut tool);
-                if let Some(why) = self.machine.refuses_pick(&tool) {
-                    (self.pick_refused, self.control.payload_attached) = (Some(why), false);
-                }
+        // A pick the machine cannot make where the tool really is (a hook block that hangs inside the payload) is
+        // refused as the cycle's segment is at load (`Machine::refuses_pick`), as the grip starts: the step the machine
+        // would take its first share of the payload (all of it at once, or the first of the gripper's close time with
+        // effects.gripper_time). The payload stays off and the gripper stops.
+        let mut share = self.control.payload_share();
+        if self.payload_share == 0.0 && share > 0.0 {
+            let motors = self.machine.motors().len();
+            let (mut angle, mut speed) = (vec![0.0; motors], vec![0.0; motors]);
+            self.machine.motor_state(&self.state, &mut angle, &mut speed);
+            let mut tool = vec![0.0; self.machine.axes().len()];
+            self.machine.forward(&angle, &mut tool);
+            if let Some(why) = self.machine.refuses_pick(&tool) {
+                self.pick_refused = Some(why);
+                self.control.refuse_pick();
+                share = 0.0;
             }
         }
         // With effects.gripper_time the share changes every step while the gripper acts, and with it the energy.
-        let share = self.control.payload_share();
         if self.control.payload_attached != self.payload_attached || share != self.payload_share {
             (self.payload_attached, self.payload_share) = (self.control.payload_attached, share);
             let before = self.machine.energy(&self.state);
@@ -1626,7 +1628,9 @@ impl Sim {
     pub fn signal_infos(&self) -> Vec<SignalInfo> {
         let mut out = vec![
             SignalInfo::new("time", "group-sim", "quantity-time", "s"),
-            SignalInfo::new("payload", "effect-payload", "quantity-attached", ""),
+            // The share of the payload the machine carries: 0 or 1, between them while a gripper takes it over or gives it
+            // back (effects.gripper_time).
+            SignalInfo::new("payload", "effect-payload", "quantity-payload-share", ""),
             // How long the axes' setpoints have been held: the plan now is `position_setpoint` run on by it.
             SignalInfo::new("setpoint_age", "group-sim", "quantity-setpoint-age", "s"),
         ];
@@ -1723,7 +1727,7 @@ impl Sim {
         self.machine.motor_state(&self.state, &mut angle, &mut speed);
         let c = &self.control;
         out.clear();
-        out.extend([self.time(), if self.payload_attached { 1.0 } else { 0.0 }, c.setpoint_age(self.time())]);
+        out.extend([self.time(), self.payload_share, c.setpoint_age(self.time())]);
         for i in 0..axes {
             out.extend([pos[i], vel[i], c.set_pos[i], c.set_vel[i], c.set_acc[i], c.tool_error[i]]);
         }

@@ -1342,7 +1342,9 @@ pub struct Drive {
     pub overload_image: f64,
     pub overload_chip: f64,
     pub overloaded: bool,
-    /// With effects.iron_loss: the stator's iron loss over the last step, W, at the speed the step started with.
+    /// With effects.iron_loss: the stator's iron loss over the last step, W, at the speed the step started with. With
+    /// effects.motor_thermal_nodes 1 / (1 - s) of the one node's (`DriveParams::iron_loss_rated`): the heat that brings
+    /// the winding to the rated rise through the housing, not a second measure of the motor's losses.
     pub iron_loss: f64,
     /// With a back-EMF constant other than the torque constant (`DriveParams::ke`): the electrical power the winding takes
     /// beyond the copper loss, the winding's stored energy and the shaft power over the last step, (kE - kt) i w, W. It
