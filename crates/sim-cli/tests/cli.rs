@@ -2343,6 +2343,21 @@ fn report_lists_every_verdict_and_the_source_of_each_input() {
     assert!(!unknown.status.success(), "a report needs --out");
 }
 
+/// The report said "every check passes" while checks it asks for were not judged (the screw axis's self-collision: no
+/// two parts to compare). It says no check fails and how many were not judged; the exit code stays 0 for them.
+#[test]
+fn report_says_no_check_fails_and_how_many_were_not_judged() {
+    let html = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("not-judged-report.html");
+    for (lang, said) in
+        [("en", "no check fails, 1 not judged"), ("de", "keine Prüfung durchgefallen, 1 nicht bewertet")]
+    {
+        let out = cli(&["report", "screw-axis", "--lang", lang, "--out", html.to_str().unwrap()]);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        let err = text(&out.stderr);
+        assert!(err.contains(said) && !err.contains("every check passes"), "{lang}: {err}");
+    }
+}
+
 /// `modes` writes the reported modes over an axis's stroke for every machine (a header alone after "position" where the
 /// machine reports none). The single belt axis's carriage, m = 6 kg on k = EA / l1 + EA / l2 with EA = 5e5 N, l the
 /// unstretched belt of each section under the 300 N pretension, l = L / (1 + 300 / 5e5) (as the machine's own

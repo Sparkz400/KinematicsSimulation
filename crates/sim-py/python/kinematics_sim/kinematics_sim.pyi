@@ -311,7 +311,8 @@ def compare(config: Config, *, effect: str, signals: Sequence[str] | None = None
     """The cycle with effects.<effect> on and off: time, <id>.on, <id>.off, and differences."""
 
 def report(config: Config, path: str | PathLike[str], *, bands: bool = False, lang: Literal["en", "de"] = "en") -> bool:
-    """The sizing report as PDF (a path ending in .pdf) or HTML; True where every check passed."""
+    """The sizing report as PDF (a path ending in .pdf) or HTML; True where no check failed. A check not judged is no
+    failure, so True does not mean every check passed: `not_judged` lists those, as the report does."""
 
 def check_dataset(path: str | PathLike[str]) -> list[str]:
     """What keeps a dataset folder from being published; empty where nothing does."""

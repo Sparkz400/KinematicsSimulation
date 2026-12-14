@@ -168,10 +168,11 @@ eine Zeile beruht:
 
 - `unit`: Einheit von Wert und Grenze (Tabelle unten; `1` ist ein Anteil oder eine Anzahl). Eine eigene Prüfung der
   Maschine hat die Einheit ihres Signals.
-- `source`: woher die Grenze stammt, die schwächste der Angaben dahinter (bei einer Lebensdauer auch die Tragzahl, aus
-  der sie berechnet wird), so wie die Kommentare der Konfiguration sie kennzeichnen: `catalogue` (ein Herstellerdokument
-  oder von einem in `[parts]` genannten Teil mitgebracht), `cad`, `fixed` (durch die Prüfung selbst festgelegt: der
-  Anteil 1 der Kennlinie, kein Zahnsprung), `set` (`--set`), `not-stated` (ohne Kennzeichen), `estimate` (auch ein
+- `source`: woher die Grenze stammt, die schwächste der Angaben dahinter (bei einer Lebensdauer die Tragzahl, aus der
+  sie berechnet wird; die geforderte Lebensdauer selbst ist eine Anforderung), so wie die Kommentare der Konfiguration
+  sie kennzeichnen: `catalogue` (ein Herstellerdokument oder von einem in `[parts]` genannten Teil mitgebracht), `cad`,
+  `fixed` (durch die Prüfung selbst festgelegt: der Anteil 1 der Kennlinie, kein Zahnsprung; oder eine Anforderung,
+  `[requirement]`: die geforderte Lebensdauer), `set` (`--set`), `not-stated` (ohne Kennzeichen), `estimate` (auch ein
   Kommentar, der Katalog und Schätzung nennt) oder `placeholder` (ein Kommentar nennt sie Platzhalter). Eine
   Getriebe-Nenngröße, die ein in `[parts]` genanntes Katalog-Getriebe nicht mitbringt, wird aus der Datei behalten und
   beurteilt das neue Getriebe: `estimate`. Ein Bestehen mit `estimate` oder `placeholder` ist kein Bestehen auf
@@ -188,10 +189,13 @@ Auf dem Fehlerkanal stehen die Prüfungen, nach denen die Konfiguration fragt, d
 mit Grund: eine Nenngröße fehlt neben anderen derselben Prüfung (der Wickler hat `required_life_h` und das Nennmoment
 eines Getriebes, aber kein `gearbox_reference_speed_rpm`: `gearbox-life (unwind): not judged: needs
 ratings.gearbox_reference_speed_rpm`), keine Achse dieser Art (`settling` beim sechsachsigen Arm, der keine Achse in m
-hat), keine zwei eigenen Teile zum Prüfen (`self-collision`), oder nur von `sim-cli stop` bewertet
-(`stopping-distance` und, mit simuliertem Zwischenkreis, `stop-dc-link`, wo die Konfiguration den Halt bewertet). Eine
-Prüfung, von deren Nenngrößen die Konfiguration keine hat, wird nicht gefragt und nicht genannt. Eine nicht bewertete
-Prüfung ist kein Fehlschlag: Der Exit-Code bleibt dafür 0. Danach, ohne `--bands`, die Prüfungen, deren Grenze eine
+hat), keine Verweilzeit im Durchlauf (`settling` in einer Förderband-Konfiguration, deren Griff dem Band folgt: bis zum
+14. Dezember 2026 stand dort 0 gegen die Toleranz, bestanden), keine Bewegung des Sollwerts (`tracking`), keine zwei
+eigenen Teile zum Prüfen (`self-collision`), oder nur von `sim-cli stop` bewertet (`stopping-distance` und, mit
+simuliertem Zwischenkreis, `stop-dc-link`, wo die Konfiguration den Halt bewertet). Eine Prüfung, von deren Nenngrößen
+die Konfiguration keine hat, wird nicht gefragt und nicht genannt; ebenso wenig `gearbox-life` bei einem
+Wellgetriebe, das `strain-wave-life` bewertet. Eine nicht bewertete Prüfung ist kein Fehlschlag: Der Exit-Code bleibt
+dafür 0, und `report` meldet „keine Prüfung durchgefallen, N nicht bewertet“ statt „alle Prüfungen bestanden“. Danach, ohne `--bands`, die Prüfungen, deren Grenze eine
 Schätzung oder ein Platzhalter ist; ein Lauf mit `--bands` prüft sie an ihren Grenzen.
 
 Die Namen der Prüfungen sind Bezeichner. In der App heißt jede Prüfung so, wie in der zweiten Spalte angegeben.

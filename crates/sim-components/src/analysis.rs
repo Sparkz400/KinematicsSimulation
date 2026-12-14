@@ -220,6 +220,12 @@ pub struct CycleLoad {
     /// The machine has no axis in m (`[0]`), in rad (`[1]`): the four errors of that kind were not measured, and
     /// "settling" and "tracking" (or their "-angle" twins) are not judged (`marks::not_judged` lists them).
     pub unmeasured: [bool; 2],
+    /// No sample of the pass fell in the second half of a dwell (a cycle without dwells, or one on a conveyor, whose
+    /// grips follow the belt): the dwell errors are 0 without being measured, and "settling" is not judged.
+    pub undwelt: bool,
+    /// The setpoint stood still the whole pass: the tracking errors are those of a tool at rest, and "tracking" is not
+    /// judged.
+    pub unmoved: bool,
     /// The tool's distance to the path every millisecond of the measured pass, of which `path_error_peak` is the most:
     /// [time from the pass's start in s, place in m, turn in rad], for the error views (`charts::tool_error`).
     pub path_error_series: Vec<[f64; 3]>,
@@ -622,6 +628,9 @@ pub struct Tally {
     path_series: Vec<[f64; 3]>,
     tracking_error: [f64; 2],
     dwell_error: [f64; 2],
+    /// A sample fell in the second half of a dwell; one while the setpoint moved (`CycleLoad::undwelt`, `unmoved`).
+    dwelt: bool,
+    moved: bool,
     /// The tool's axes in m and those in rad, by index.
     groups: [Vec<usize>; 2],
     /// With `[conveyor]`: the most the tool was from the gripped part along the belt, and the parts missed before.
@@ -849,6 +858,8 @@ impl Tally {
             path_series: Vec::new(),
             tracking_error: [0.0; 2],
             dwell_error: [0.0; 2],
+            dwelt: false,
+            moved: false,
             groups: [false, true].map(|turn| {
                 sim.machine
                     .axes()
@@ -1014,6 +1025,8 @@ impl Tally {
             // the nearest, and is skipped. The smallest distance is the same as over all pieces. The place (axes in m)
             // and the turn (axes in rad) each by itself: each its own nearest piece.
             let dwelling = sim.control.dwell_progress().is_some_and(|done| done >= 0.5);
+            self.dwelt |= dwelling;
+            self.moved |= sim.control.set_vel.iter().any(|v| v.abs() > 1e-9);
             let mut series = [sim.time(), 0.0, 0.0];
             for (g, group) in self.groups.iter().enumerate() {
                 let mut off_path = distance_to_piece(&tool, now, now, group);
@@ -1259,6 +1272,8 @@ impl Tally {
             tracking_error_peak: self.tracking_error[0],
             dwell_error_peak: self.dwell_error[0],
             unmeasured: self.groups.each_ref().map(Vec::is_empty),
+            undwelt: !self.dwelt,
+            unmoved: !self.moved,
             // + 0.0: a machine without turning axes keeps the peaks' start of -0.0, which printed as "-0.000e0".
             path_angle_error_peak: self.path_error[1].0 + 0.0,
             path_angle_error_rms: (self.path_error[1].1 / self.path_error[1].2.max(1) as f64).sqrt(),
@@ -2023,20 +2038,22 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
             out.push(at_most("braking-resistor-peak", None, load.braking_power_peak, limit));
         }
     }
-    // Not where the machine has no axis of the kind: a row would pass on an error nobody measured.
-    if let (Some(limit), false) = (rating("settling_tolerance_m"), load.unmeasured[0]) {
+    // Not where the machine has no axis of the kind, nor where the pass never dwelt: a row would pass on an error
+    // nobody measured.
+    if let (Some(limit), false, false) = (rating("settling_tolerance_m"), load.unmeasured[0], load.undwelt) {
         out.push(at_most("settling", None, load.dwell_error_peak, limit));
     }
     // The turn's (an arm's orientation, a turning tool or table), on its own: no metres and radians added.
-    if let (Some(limit), false) = (rating("settling_tolerance_rad"), load.unmeasured[1]) {
+    if let (Some(limit), false, false) = (rating("settling_tolerance_rad"), load.unmeasured[1], load.undwelt) {
         out.push(at_most("settling-angle", None, load.dwell_angle_error_peak, limit));
     }
     // The tool's error while it moves, from where its setpoint was at the same moment, where the config asks a limit
-    // for it: the drives' following error window (p2546) trips a drive at its motor, this judges the tool.
-    if let (Some(limit), false) = (rating("tracking_tolerance_m"), load.unmeasured[0]) {
+    // for it: the drives' following error window (p2546) trips a drive at its motor, this judges the tool. Not where
+    // the setpoint never moved.
+    if let (Some(limit), false, false) = (rating("tracking_tolerance_m"), load.unmeasured[0], load.unmoved) {
         out.push(at_most("tracking", None, load.tracking_error_peak, limit));
     }
-    if let (Some(limit), false) = (rating("tracking_tolerance_rad"), load.unmeasured[1]) {
+    if let (Some(limit), false, false) = (rating("tracking_tolerance_rad"), load.unmeasured[1], load.unmoved) {
         out.push(at_most("tracking-angle", None, load.tracking_angle_error_peak, limit));
     }
     // A vacuum gripper (effects.gripper_time): the most the held part asked of the cup against its hold over the
@@ -5681,6 +5698,31 @@ mod tests {
         assert_eq!(judged([false, true]), ["settling", "tracking"]);
     }
 
+    /// A cycle on a conveyor dwells nowhere the analysis looks (its grips follow the belt): its "settling" row read 0
+    /// against 0.1 mm, ok, on an error nobody measured. A pass that never dwelt has no settling row, one in which the
+    /// setpoint never moved no tracking row (`marks::not_judged` names them).
+    #[test]
+    fn settling_and_tracking_are_not_judged_without_a_dwell_or_a_move() {
+        use super::{CycleLoad, verdicts};
+        let cfg = sim_core::Config::parse(
+            "format_version = 1\n[effects]\ndc_link = false\npart_heating = false\nthermal_feedback = false\n\
+             [ratings]\nsettling_tolerance_m = 1e-3\nsettling_tolerance_rad = 1e-3\ntracking_tolerance_m = 1e-3\n\
+             tracking_tolerance_rad = 1e-3\n",
+        )
+        .unwrap();
+        let judged = |undwelt: bool, unmoved: bool| -> Vec<&'static str> {
+            let load = CycleLoad { undwelt, unmoved, ..CycleLoad::default() };
+            let rows = verdicts(&cfg, &load).unwrap();
+            ["settling", "settling-angle", "tracking", "tracking-angle"]
+                .into_iter()
+                .filter(|c| rows.iter().any(|v| v.check == *c))
+                .collect()
+        };
+        assert_eq!(judged(false, false), ["settling", "settling-angle", "tracking", "tracking-angle"]);
+        assert_eq!(judged(true, false), ["tracking", "tracking-angle"]);
+        assert_eq!(judged(false, true), ["settling", "settling-angle"]);
+    }
+
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
@@ -6127,6 +6169,8 @@ line_module_efficiency = 0.9
             tracking_angle_error_peak: 0.0,
             dwell_angle_error_peak: 0.0,
             unmeasured: [false; 2],
+            undwelt: false,
+            unmoved: false,
             path_error_series: Vec::new(),
             tripped: false,
             faults: Vec::new(),

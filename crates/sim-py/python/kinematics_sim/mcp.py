@@ -821,11 +821,13 @@ async def write_report(
     session: str, file_name: str, bands: bool = False, lang: str = "en", ctx: Context | None = None
 ) -> dict[str, Any]:
     """Write the sizing report into the server's output folder: `file_name` ending in .html (or .pdf), e.g.
-    "gantry-3kg.html". The result gives the full path to show the user."""
+    "gantry-3kg.html". The result gives the full path to show the user. no_check_failed: no check failed (with `bands`,
+    in its worst case either); a check not judged is no failure, so it does not say every check passed: check_sizing's
+    not_judged and the report list those."""
     cfg = _config(session)
     p = _output_file(file_name, (".html", ".htm", ".pdf"))
     passed = await _call(ctx, "report", ks.report, cfg, p, bands=bands, lang=lang)
-    return {"written": str(p), "every_check_passed": passed, "notes": ESTIMATES}
+    return {"written": str(p), "no_check_failed": passed, "notes": ESTIMATES}
 
 
 @mcp.tool()

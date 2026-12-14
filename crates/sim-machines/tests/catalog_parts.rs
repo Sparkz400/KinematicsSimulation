@@ -542,6 +542,8 @@ fn an_s120_line_up_is_judged_against_its_one_braking_module() {
     let load = CycleLoad {
         duration: 1.0,
         unmeasured: [false; 2],
+        undwelt: false,
+        unmoved: false,
         belt_tension: None,
         belt_slack_time: None,
         belt_tooth_jumps: None,
@@ -740,6 +742,8 @@ fn the_s1_check_judges_the_rms_torque_at_the_mean_speed_by_hand() {
         let load = CycleLoad {
             duration: 1.0,
             unmeasured: [false; 2],
+            undwelt: false,
+            unmoved: false,
             belt_tension: None,
             belt_slack_time: None,
             belt_tooth_jumps: None,

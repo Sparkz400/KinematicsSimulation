@@ -34,6 +34,7 @@ cli-optimise-runs = Cycles simulated: search + error bands { $arg }
 cli-optimise-runs-worst = Cycles simulated: search + worst corners { $arg }
 cli-report-pass = Report written, every check passes: { $arg }
 cli-report-fail = Report written, some checks fail: { $arg }
+cli-report-not-judged = Report written, no check fails, { $arg }
 cli-planned-clearance = Planned path: least clearance to the obstacles { $arg } mm
 cli-planned-contact = Planned path: first contact with an obstacle at the pose { $arg }
 cli-planned-own = Planned path: least clearance between the machine's own parts (clearance, the two parts, pose) { $arg }

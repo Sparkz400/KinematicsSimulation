@@ -16,7 +16,8 @@ pub enum Source {
     Catalogue,
     /// Measured from the CAD model (`[cad]`).
     Cad,
-    /// Fixed by what the check is: a share of 1 of a curve, no tooth jump, the stepper's pull-out angle.
+    /// Fixed by what the check is (a share of 1 of a curve, no tooth jump, the stepper's pull-out angle), or a
+    /// requirement the config sets (`[requirement]`: the required life), a choice and no datum that could be wrong.
     Fixed,
     /// Set for this run (`--set`, an edit in the app) on top of the file.
     Set,
@@ -52,12 +53,19 @@ impl Source {
         self >= Source::NotStated
     }
 
-    /// The source a comment tag of `report::sources` stands for ("[catalogue] / [estimate]" is an estimate).
+    /// The source a comment tag of `report::sources` stands for, the weakest it names ("[catalogue] / [estimate]" is an
+    /// estimate); "[requirement]" is `Fixed`.
     pub fn of_tag(tag: &str) -> Self {
-        [("[placeholder]", Source::Placeholder), ("[estimate]", Source::Estimate), ("[cad]", Source::Cad)]
-            .into_iter()
-            .find(|(t, _)| tag.contains(t))
-            .map_or(if tag.contains("[catalogue]") { Source::Catalogue } else { Source::NotStated }, |(_, s)| s)
+        [
+            ("[placeholder]", Source::Placeholder),
+            ("[estimate]", Source::Estimate),
+            ("[requirement]", Source::Fixed),
+            ("[cad]", Source::Cad),
+            ("[catalogue]", Source::Catalogue),
+        ]
+        .into_iter()
+        .find(|(t, _)| tag.contains(t))
+        .map_or(Source::NotStated, |(_, s)| s)
     }
 }
 
@@ -189,8 +197,8 @@ impl Origins {
 }
 
 /// The values behind the limit of each check `analysis::verdicts` makes itself; an empty list: a limit fixed by what
-/// the check is. A life's limit is the required life, but how long the part lasts rests on its load rating, so that is
-/// listed too.
+/// the check is. A life's limit is the required life, a requirement (`[requirement]`) and no datum; how long the part
+/// lasts rests on its load rating, so a life lists that, not the required life.
 pub const LIMIT_KEYS: &[(&str, &[&str])] = &[
     ("motor-peak", &["drive.peak_torque_nm", "drive.no_load_speed_rad_s"]),
     ("motor-thermal", &["motor.rated_temperature_rise_k"]),
@@ -209,22 +217,18 @@ pub const LIMIT_KEYS: &[(&str, &[&str])] = &[
     ("gearbox-input-speed", &["ratings.gearbox_max_input_speed_rpm"]),
     ("gearbox-thermal-speed", &["ratings.gearbox_rated_input_speed_rpm"]),
     ("gearbox-peak", &["ratings.gearbox_max_torque_nm"]),
-    ("pulley-bearing-life", &["ratings.required_life_h", "ratings.pulley_bearing_load_rating_n"]),
-    (
-        "gearbox-life",
-        &["ratings.required_life_h", "ratings.gearbox_rated_torque_nm", "ratings.gearbox_reference_speed_rpm"],
-    ),
+    ("pulley-bearing-life", &["ratings.pulley_bearing_load_rating_n"]),
+    ("gearbox-life", &["ratings.gearbox_rated_torque_nm", "ratings.gearbox_reference_speed_rpm"]),
     (
         "gearbox-gearing-life",
         &[
-            "ratings.required_life_h",
             "ratings.gearbox_rated_torque_nm",
             "ratings.gearbox_max_torque_nm",
             "ratings.gearbox_gearing_wohler_exponent",
         ],
     ),
-    ("motor-bearing-life", &["ratings.required_life_h", "ratings.motor_bearing_load_rating_n"]),
-    ("guide-life", &["ratings.required_life_h", "ratings.guide_dynamic_load_rating_n"]),
+    ("motor-bearing-life", &["ratings.motor_bearing_load_rating_n"]),
+    ("guide-life", &["ratings.guide_dynamic_load_rating_n"]),
     (
         "belt-tooth-load",
         &[
@@ -421,7 +425,7 @@ pub struct NotJudged {
     pub check: &'static str,
     pub motor: Option<usize>,
     /// Its label key, "not-judged-<reason>": "missing" (with the ratings missing in `detail`), "no-axis-m",
-    /// "no-axis-rad", "stop-only", "no-own-parts".
+    /// "no-axis-rad", "no-dwell", "no-motion", "stop-only", "no-own-parts".
     pub reason: &'static str,
     pub detail: String,
 }
@@ -433,7 +437,8 @@ impl NotJudged {
 }
 
 /// Checks that need several ratings: (check, judged per motor, the ratings that ask for it, the ratings it needs
-/// besides). Listed as not judged where every rating that asks for it and some it needs are there, but not all.
+/// besides). Listed as not judged where every rating that asks for it and some it needs are there, but not all;
+/// "gearbox-life" not for a motor whose gear the machine judges as a strain wave gear ("strain-wave-life").
 const NEEDS: &[(&str, bool, &[&str], &[&str])] = &[
     (
         "gearbox-life",
@@ -464,10 +469,13 @@ const NEEDS: &[(&str, bool, &[&str], &[&str])] = &[
 
 /// The checks `cfg` (resolved) asks for that `rows` (check and motor of each verdict of the config as it is) have no
 /// row of:
-/// - a check whose ratings are there in part (`NEEDS`: a web unwind machine's gearbox life without a reference speed);
+/// - a check whose ratings are there in part (`NEEDS`: a web unwind machine's gearbox life without a reference speed;
+///   not the gearbox life of a strain wave gear, which "strain-wave-life" judges);
 /// - "settling" and "tracking" (and their "-angle" twins) on a machine with no axis in m (in rad): nothing to judge, so
-///   `analysis::verdicts` makes no row;
-/// - "self-collision" where the machine has no two parts not joined at its start pose;
+///   `analysis::verdicts` makes no row; nor for "settling" where the pass never dwelt (`CycleLoad::undwelt`: a conveyor's
+///   grips follow the belt), nor for "tracking" where its setpoint never moved (`CycleLoad::unmoved`);
+/// - "self-collision" where the machine has no two parts not joined at its start pose and the config has its limit,
+///   `profile.min_clearance_m` (which every config that runs has);
 /// - "stopping-distance" and, with the DC link simulated, "stop-dc-link" where the config rates the stop: they are
 ///   judged by `sim-cli stop` (`stop::study`) alone.
 ///
@@ -483,10 +491,16 @@ pub fn not_judged<'a>(
         rows.iter().any(|&(c, m)| c == check && (m.is_none() || motor.is_none() || m == motor))
     };
     let mut out = Vec::new();
+    // A strain wave gear's life is its own check (Harmonic Drive's formula), in place of a planetary's.
+    let own = machine.rating_checks();
+    let strain_wave = |motor: Option<usize>| own.iter().any(|c| c.check == "strain-wave-life" && c.motor == motor);
     for &(check, per_motor, asking, needed) in NEEDS {
         let ids: Vec<Option<usize>> =
             if per_motor { (0..machine.motors().len()).map(Some).collect() } else { vec![None] };
         for motor in ids {
+            if check == "gearbox-life" && strain_wave(motor) {
+                continue;
+            }
             let seen = match motor {
                 Some(k) => crate::catalog::motor_config(cfg, machine.motors()[k].id)?,
                 None => cfg.clone(),
@@ -509,12 +523,18 @@ pub fn not_judged<'a>(
     ] {
         let none = !axes.iter().any(|a| (a.unit == "rad") == rad);
         for (check, rating) in checks {
-            if none && cfg.get(&format!("ratings.{rating}")).is_ok() && !has_row(check, None) {
+            if cfg.get(&format!("ratings.{rating}")).is_ok() && !has_row(check, None) {
+                // With an axis of the kind, the pass never dwelt (settling) or its setpoint never moved (tracking).
+                let reason = match (none, check.starts_with("settling")) {
+                    (true, _) => reason,
+                    (false, true) => "not-judged-no-dwell",
+                    (false, false) => "not-judged-no-motion",
+                };
                 out.push(NotJudged { check, motor: None, reason, detail: String::new() });
             }
         }
     }
-    if !has_row("self-collision", None) {
+    if cfg.get("profile.min_clearance_m").is_ok() && !has_row("self-collision", None) {
         out.push(NotJudged {
             check: "self-collision",
             motor: None,
@@ -685,6 +705,8 @@ mod tests {
         assert_eq!(Source::of_tag("[catalogue] / [estimate]"), Source::Estimate);
         assert_eq!(Source::of_tag("[placeholder] / [catalogue]"), Source::Placeholder);
         assert_eq!(Source::of_tag("[cad]"), Source::Cad);
+        assert_eq!(Source::of_tag("[requirement]"), Source::Fixed);
+        assert_eq!(Source::of_tag("[requirement] / [estimate]"), Source::Estimate);
         assert!(Source::Placeholder > Source::Estimate && Source::Estimate > Source::NotStated);
         assert!(!Source::Catalogue.uncertain() && Source::NotStated.uncertain());
     }

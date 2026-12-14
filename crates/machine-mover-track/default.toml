@@ -467,6 +467,7 @@ dc_link_discharge_time_constant_s = 130.0
 line_module_rated_power_w = 768.0
 line_module_max_power_w = 2300.0
 line_module_efficiency = 0.98
+# [requirement] The life the parts are to last and the share of them to reach it: a choice, no datum.
 required_life_h = 20000.0
 bearing_reliability_percent = 90.0
 # [estimate] the power stage of the coils under one mover.

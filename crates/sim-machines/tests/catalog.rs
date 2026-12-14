@@ -778,6 +778,8 @@ fn the_tightest_check_leaves_out_a_dc_link_that_a_resistor_backs() {
     let load = CycleLoad {
         duration: 1.0,
         unmeasured: [false; 2],
+        undwelt: false,
+        unmoved: false,
         belt_tension: None,
         belt_slack_time: None,
         belt_tooth_jumps: None,
@@ -901,6 +903,8 @@ fn the_tightest_check_of_a_one_motor_search_is_that_motors() {
     let load = CycleLoad {
         duration: 1.0,
         unmeasured: [false; 2],
+        undwelt: false,
+        unmoved: false,
         belt_tension: None,
         belt_slack_time: None,
         belt_tooth_jumps: None,

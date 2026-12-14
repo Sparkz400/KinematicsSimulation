@@ -282,6 +282,7 @@ bearing_stiffness_n_m = 1.0e9
 axial_damping_ratio = 0.04
 # [estimate] 2000 N before any fit, times the fit's 0.876 and 1.115 (above).
 preload_n = 1953.0
+# [estimate] Ca and C0a of a nut of this size; the dataset does not give them ([bounds]).
 dynamic_load_rating_n = 40000.0
 static_load_rating_n = 80000.0
 # fw: smooth running without shocks, 1.0 to 1.2 in the makers' tables.
@@ -463,12 +464,13 @@ braking_resistor_peak_w = 5700.0
 # [bounds] time constant 20 ... 300 s, rise 100 ... 300 K
 braking_resistor_time_constant_s = 60.0
 braking_resistor_rated_rise_k = 200.0
-dc_link_overvoltage_v = 820.0
+dc_link_overvoltage_v = 820.0  # [catalogue] the trip level of the S210 (400 V) and the S120
 dc_link_discharge_time_constant_s = 130.0
 # [catalogue] S120 Active Line Module 6SL3130-7TE21-6AA4, for effects.regenerative_supply; its efficiency [estimate].
 line_module_rated_power_w = 16000.0
 line_module_max_power_w = 35000.0
 line_module_efficiency = 0.98
+# [requirement] The life the parts are to last and the share of them to reach it: a choice, no datum.
 required_life_h = 20000.0
 bearing_reliability_percent = 90.0
 # Set by the Motor Module in [parts].

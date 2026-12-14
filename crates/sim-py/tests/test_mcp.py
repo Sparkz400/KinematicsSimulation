@@ -210,6 +210,7 @@ def test_report_and_fmu_only_inside_the_output_folder(tmp_path, monkeypatch):
     monkeypatch.delenv("KINEMATICS_SIM_MCP_OVERWRITE", raising=False)
     out = call("write_report", session=AXIS, file_name="axis.html")
     assert Path(out["written"]) == (out_dir / "axis.html").resolve() and Path(out["written"]).stat().st_size > 1000
+    assert "every_check_passed" not in out and isinstance(out["no_check_failed"], bool)
     assert call("write_report", session=AXIS, file_name="variants/axis.html")["written"].endswith("axis.html")
     refused = calls(
         ("write_report", {"session": AXIS, "file_name": "../escape.html"}),

@@ -165,9 +165,10 @@ These checks rest on a limit that is an estimate or a placeholder: motor-speed, 
 The last three columns (added 13 December 2026, after the five a script may already read) say what a row rests on:
 
 - `unit`: of value and limit (the table below; `1` is a share or a count). A machine's own check takes its signal's unit.
-- `source`: where the limit comes from, the weakest of the values behind it (for a life also the load rating the life
-  is worked out from), as the config's comments tag them: `catalogue` (a maker's document, or brought by a part named in
-  `[parts]`), `cad`, `fixed` (by what the check is: the curve's share 1, no tooth jump), `set` (`--set`), `not-stated`
+- `source`: where the limit comes from, the weakest of the values behind it (for a life the load rating the life is
+  worked out from; the required life itself is a requirement), as the config's comments tag them: `catalogue` (a
+  maker's document, or brought by a part named in `[parts]`), `cad`, `fixed` (by what the check is: the curve's share 1,
+  no tooth jump; or a requirement, `[requirement]`: the required life), `set` (`--set`), `not-stated`
   (no tag), `estimate` (also a comment naming both catalogue and estimate) or `placeholder` (a comment calls it one). A
   gearbox rating that a catalogue gearbox named in `[parts]` does not bring is kept from the file and judges the new
   gearbox: `estimate`. A pass with `estimate` or `placeholder` there is no pass on catalogue data.
@@ -181,10 +182,13 @@ The last three columns (added 13 December 2026, after the five a script may alre
 On the error stream come the checks the config asks for that were not judged, each with why: a rating missing beside
 others of the same check (the winder has `required_life_h` and a gearbox's rated torque but no
 `gearbox_reference_speed_rpm`: `gearbox-life (unwind): not judged: needs ratings.gearbox_reference_speed_rpm`), no axis
-of the kind (`settling` on the six-axis arm, which has no axis in m), no two own parts to check (`self-collision`), or
-judged only by `sim-cli stop` (`stopping-distance` and, with the DC link simulated, `stop-dc-link`, where the config
-rates the stop). A check none of whose ratings the config has is not asked for and not listed. A check not judged is
-no failure: the exit code stays 0 for it. Then, without `--bands`, the checks whose limit is an estimate or a
+of the kind (`settling` on the six-axis arm, which has no axis in m), no dwell in the pass (`settling` on a conveyor
+config, whose grip follows the belt: until 14 December 2026 it read 0 against the tolerance, ok), no motion of the
+setpoint (`tracking`), no two own parts to check (`self-collision`), or judged only by `sim-cli stop`
+(`stopping-distance` and, with the DC link simulated, `stop-dc-link`, where the config rates the stop). A check none of
+whose ratings the config has is not asked for and not listed; nor is `gearbox-life` for a strain wave gear, which
+`strain-wave-life` judges. A check not judged is no failure: the exit code stays 0 for it, and `report` says "no check
+fails, N not judged" in place of "every check passes". Then, without `--bands`, the checks whose limit is an estimate or a
 placeholder, which a run with `--bands` tests at their bounds.
 
 | Check | Value | Limit | Unit |
