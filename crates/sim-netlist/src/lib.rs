@@ -120,7 +120,7 @@ pub fn from_text(
     // Everything the simulation reads at its start, with the parts the file names from the catalogue. Checked on an
     // entry that is not kept (the simulation reads only its `build`), so a refused file leaks nothing.
     let probe = MachineEntry { id: "", key: "", default_config: "", i18n: &[], build, suite_configs: no_suite_configs };
-    sim_components::Sim::new(&probe, &cfg).map_err(located)?;
+    let names = motor_names(&net, sim_components::Sim::new(&probe, &cfg).map_err(located)?.machine.motors());
     let mut cache = cache();
     // Another thread may have kept the same text meanwhile: its entry stays the one.
     let entry = *cache.entry(key).or_insert_with(|| {
@@ -128,10 +128,55 @@ pub fn from_text(
             id: intern(&id),
             key: intern(&name),
             default_config: Box::leak(default_config.into_boxed_str()),
+            i18n: Box::leak(names.into_iter().map(|(lang, ftl)| (lang, &*Box::leak(ftl.into_boxed_str()))).collect()),
             ..probe
         }))
     });
     Ok(entry)
+}
+
+/// Per language, a name for each motor of a machine file that keeps the default key `motor-<id>` (`motor-named`):
+/// "Motor X" after the one axis it drives (numbered where several motors drive it alone, "Motor X1"), else by its id
+/// ("Motor a"). `sim_machines::translations` puts them beneath the names a registered machine has for the same key, so
+/// a borrowed name stays; a key the file gives is its name as it is (translated where a registered machine has it).
+fn motor_names(net: &Netlist, motors: &[sim_core::MotorInfo]) -> Vec<(&'static str, String)> {
+    let axes_of = |k: usize| -> Vec<usize> {
+        let Some(motor) = net.motors.get(k).filter(|_| net.motors.len() == motors.len()) else { return Vec::new() };
+        if let Some(axis) = motor.axis {
+            return vec![axis];
+        }
+        let driven =
+            |j: usize| net.sections.iter().any(|s| s.pulleys.get(k).is_some_and(|p| *p != 0.0) && s.axes[j] != 0.0);
+        (0..net.axes.len()).filter(|&j| driven(j)).collect()
+    };
+    let axes: Vec<Vec<usize>> = (0..motors.len()).map(axes_of).collect();
+    let label = |k: usize| match axes[k][..] {
+        [axis] => {
+            let id = &net.axes[axis].id;
+            let name = if id.chars().count() == 1 { id.to_uppercase() } else { id.clone() };
+            let sharing: Vec<usize> = (0..motors.len()).filter(|&m| axes[m] == [axis]).collect();
+            match sharing.iter().position(|&m| m == k) {
+                Some(n) if sharing.len() > 1 => format!("{name}{}", n + 1),
+                _ => name,
+            }
+        }
+        _ => motors[k].id.to_string(),
+    };
+    let mut languages: Vec<&'static str> = sim_components::I18N.iter().map(|(lang, _)| *lang).collect();
+    languages.sort_unstable();
+    languages.dedup();
+    languages
+        .into_iter()
+        .map(|lang| {
+            let mut tr = sim_core::i18n::Translations::default();
+            sim_components::I18N.iter().filter(|(l, _)| *l == lang).for_each(|(_, text)| tr.add(text));
+            let default = |k: &usize| motors[*k].key == format!("motor-{}", motors[*k].id);
+            let lines = (0..motors.len())
+                .filter(default)
+                .map(|k| format!("{} = {}\n", motors[k].key, tr.tr_arg("motor-named", &label(k))));
+            (lang, lines.collect())
+        })
+        .collect()
 }
 
 // shortcut: every distinct machine-file text stays for the life of the process (an entry is `&'static`, so none can be
