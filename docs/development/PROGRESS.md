@@ -5505,3 +5505,32 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
 - Goldens to write anew: `crates/sim-machines/tests/catalog_golden.txt` (every "axis ... single" line gains the carriage
   and the friction levels with their rescaled bounds). It was red before this change already, on `honesty-round`
   (gearbox lines: `error-config-missing ratings.gearbox_rated_input_speed_rpm`).
+
+## Review fixes in the configs (fix/r-configs, 2026-12-14)
+
+- **Gearbox life from one sheet.** Siemens' life formula 20000 h · (n2B / n2) · (M2N / M2eq)^(10/3) took Siemens' n2B
+  59 r/min (SP100-05-20, Table 6-74, at Siemens' rated 347 N m) with WITTENSTEIN's T2N 259 N m. D2, D3 (default,
+  conveyor, `machines/delta-d3.toml`, `machines/planar-delta.toml`) and the parallel SCARA now rate
+  n2B = 59 · (347 / 259)^(10/3) = 156.4 r/min, derived, so gearbox-continuous keeps WITTENSTEIN's T2N: every life
+  ×2.651 (D3 motor 1 6389103 → 16936539 h, D2 motor 1 3968759 → 10520575 h). Naming SP100-05-20 in `[parts]` brings
+  Siemens' 347 N m as M2N and keeps 156.4: the life then 2.65 times too long (the configs say so). The H4 keeps 59
+  r/min with its NRB120's 260 N m, an estimate. T2B 347 N m holds for at most 1000 cycles an hour (WITTENSTEIN); the
+  shock factor above that is not in `catalog/`, said in the configs (the D2 and D3 cycles run 3600 to 5000 an hour).
+- **Parallel SCARA's n1N** not added: a motor's own `[ratings.<id>]` may only change a key the shared table has, and
+  the shared key would judge the Z motor (no gearbox) and the tool's NRB060 against WITTENSTEIN's 3100 r/min.
+- **parts-missed** at the pass's own rate: 3.553e-15 a minute, a FAIL at a bound of the T-gantry conveyor, was the
+  rounding of a pass measured in steps; `analysis::missed_per_minute` counts a surplus above what one step resolves,
+  60 · dt / T² a minute. `verdicts t-gantry --config conveyor.toml --bands`: parts-missed 0 at every bound.
+- **delta-h4 self-collision.** The machine names its joined parts (`connected_bodies`); the start-pose distance rule
+  had joined the carriage and a rod, 24.6 mm apart at 70 mm of plate radius (25.1 mm at 70.5 mm, hence the cliff).
+  The carriage as drawn takes a rod's plate end at the quarter turn: −14.0 mm shipped, −24.0 to −4.0 mm over the
+  plate radius's bounds. Shipped as a FAIL, said in the config: `the_shipped_cycle_of_every_machine_keeps_its_parts_apart_or_is_not_checked`
+  fails on it until the geometry (plate radius, carriage, the turn's slide) is decided. Settling within the bounds:
+  0.510 mm at `gearbox.backlash_rad` 4 arcmin.
+- **arm on track** settling-angle 3.82 mrad (stiffness 5e4) and 3.08 (efficiency 0.85): the curve route holds it
+  (2.05 mrad, checked) but the switch is shared by the joint kit; said in the config, not changed.
+- **overhead crane** thermal-warm-start 0.72 K and thermal-cycle-repeat 0.59 K at `crane.rope_exit_height_m` 4.8 m:
+  the cycle does not repeat (the sway carries over), not a solver failing; said in the config.
+- **Screw preload** stays 390 N; the rationale gives the ISO 3408-5 lives (35167 h at 900 N to 377364 h at 390 N) and
+  HIWIN's 5 % / 10 % of C reference preloads, above the bounds. Stepper axis: n2B dropped (no gearbox). The NRB120's
+  hand-typed n1max, FR,max, FR,eq and n2B are named in `gearbox_nrb.meta.toml` with their document.

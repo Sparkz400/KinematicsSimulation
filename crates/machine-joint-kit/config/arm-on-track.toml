@@ -501,6 +501,12 @@ gearbox_max_torque_nm = 76.0
 # How far the tool may be off its target in the second half of a dwell: its place (m) and its turn (rad) apart. Here in
 # joints: settling_tolerance_m judges the track, settling_tolerance_rad the arm's joints (config/arm.toml's 3 mrad: the
 # gears' twist under the arm's weight). [estimate] the track to 0.5 mm, its encoder on the motor.
+# Fails within its bounds, shipped as it is: the arm settles to 2.82 mrad, and 3.82 mrad at gearbox.stiffness_nm_rad's
+# low bound (5e4 N m/rad), 3.08 at gearbox.efficiency's high bound (0.85) (sim-cli verdicts arm-on-track --bands, and
+# each alone, 14 December 2026). The strain wave gears' catalogue stiffness curve ([gearbox], Harmonic Drive's Table 43,
+# K2 and K3 above K1) would hold it: with effects.gearbox_stiffness_curve on, 2.05 mrad at 5e4 (2.02 at 0.85, PROGRESS).
+# That switch is in the joint kit's common.toml, shared with every machine of the kit, and stays off here until it is
+# turned on for all of them.
 settling_tolerance_m = 0.0005
 settling_tolerance_rad = 0.003
 # The track's guide blocks (axis.j1.guide_load, the most loaded block's load times four). [catalogue] four HIWIN
