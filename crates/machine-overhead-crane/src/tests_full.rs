@@ -1189,6 +1189,59 @@ fn a_pick_commanded_with_the_hook_block_inside_the_payload_is_refused_at_the_gri
     assert!(refused.is_none() && held && energy == 0.0, "{refused:?} {energy} {held}");
 }
 
+/// With effects.gripper_time the refusal of the test above comes as the gripper starts to close, not when it is done:
+/// the hook block at 2.85 m hangs inside the payload on the floor at 2.7 m, and a cycle of one segment that holds the
+/// payload (which the config check, comparing it with itself, lets through) grips there from rest with the payload let
+/// go. The pick is refused within a step of the gripper's start (it was refused 0.3 s later, its close time, after the
+/// controller had handed the hoist the share taken over meanwhile), the gripper stops, and the payload stays off.
+#[test]
+fn a_pick_with_the_gripper_time_is_refused_as_the_gripper_starts_to_close() {
+    let mut cfg = ENTRY.config();
+    for set in [
+        "effects.floor_contact = true",
+        "effects.hook_block = true",
+        "crane.floor_height_m = 2.7",
+        "start.pose = [1.0, 1.0, 2.85]",
+        "cycle.segment = [{ target = [1.0, 1.0, 2.85], dwell_s = 0.5, payload = true }]",
+    ] {
+        cfg.set_text(set).unwrap();
+    }
+    let gripper = [
+        "effects.gripper_time = true",
+        "gripper.kind = \"mechanical\"",
+        "gripper.close_s = 0.3",
+        "gripper.open_s = 0.3",
+    ];
+    let optional: Vec<&str> = gripper.iter().map(|g| g.split(" = ").next().unwrap()).collect();
+    for set in gripper {
+        cfg.set_text_within(set, &cfg.clone(), &optional).unwrap();
+    }
+    let mut sim = Sim::new(&ENTRY, &cfg).unwrap();
+    sim.control.payload_attached = false;
+    sim.step();
+    let let_go = sim.payload_energy;
+    sim.command(sim_components::Command::StartCycle).unwrap();
+    let (mut started, mut refused) = (None, None);
+    while refused.is_none() && sim.time() < 1.0 {
+        sim.step();
+        started = started.or(sim.control.gripper_acting().then(|| sim.time()));
+        refused = sim.pick_refused.map(|why| (why, sim.time()));
+    }
+    let (started, (why, at)) = (started.unwrap(), refused.unwrap());
+    assert!(
+        why == "error-pick-hook-in-payload" && at - started <= 1.5 * sim.dt,
+        "refused at {at} s, gripping from {started} s"
+    );
+    // A tenth of a second on, within the segment's dwell: the gripper stopped, the payload off.
+    let mut acting = false;
+    for _ in 0..(0.1 / sim.dt) as usize {
+        sim.step();
+        acting |= sim.control.gripper_acting();
+    }
+    let (held, energy) = (sim.control.payload_attached, sim.payload_energy - let_go);
+    assert!(!acting && !held && energy == 0.0, "acting {acting}, held {held}, payload energy {energy} J");
+}
+
 /// The hook block sliding on the payload's top rubs with Coulomb friction mu_f N along the face (`faces`; the floor's
 /// coefficient, 0.3 here): the payload let go and set down on the floor, the hook block on it with the rope slack, N = m_hook g
 /// by hand, the block pushed to 1 m/s along x slows by mu g t = 0.3 x 9.80665 x 0.1 = 0.2942 m/s in 0.1 s (the 5 mm/s

@@ -410,8 +410,14 @@ impl BallScrew {
     /// axial force, ISO 3408-5:2006, 7.1.3: [the half a positive force loads, the other]. With the operating preload
     /// f_op Fpr (`OPERATING_PRELOAD`), the loaded half carries f_op Fpr (1 + F / (2^(3/2) f_op Fpr))^(3/2) and the other
     /// that less F (Eqs. (29), (30)), until the force lifts the preload off the other half; beyond, the loaded half
-    /// carries F and the other none (Eqs. (31), (32)). The standard's Eq. (28) puts the lift-off at 2^(3/2) Fpr without
-    /// f_op; at 2^(3/2) f_op Fpr, where the two meet, the other half's load reaches 0, so the lift-off is taken there.
+    /// carries F and the other none (Eqs. (31), (32)). The lift-off is taken at 2^(3/2) f_op Fpr, where the other half's
+    /// load in Eqs. (29), (30) reaches 0: of two Hertzian halves (F ~ delta^(3/2)) preloaded by P, one is unloaded when the
+    /// other carries 2^(3/2) P = F, with P the preload the formula takes. The standard's Eq. (28) states the limit as
+    /// 2^(3/2) Fpr, the nominal preload, as MITcalc restates it (F_lim = 2^(3/2) Fpr beside the halves' loads with
+    /// f_op Fpr, f_op = 0.6); the makers' "2.83 Fpr" (SKF, Concar) has the same preload inside as outside, f_op = 1. With
+    /// 0.6 inside and the nominal limit, the other half would carry 0.6 (1 + 1 / 0.6)^1.5 - 2^1.5 = -0.22 Fpr at the
+    /// limit, which no ball can. The standard's own text (paywalled) was not read; its symbol list defines F_lim as the
+    /// load at which contact is lost under the operating load.
     /// Without preload the halves are the two directions of a screw with backlash.
     pub fn nut_loads(&self, force: f64) -> [f64; 2] {
         let (f, preload) = (force.abs(), OPERATING_PRELOAD * self.preload);

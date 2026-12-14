@@ -655,17 +655,20 @@ fn the_scissor_lifts_gearbox_carries_the_screws_loss_both_ways() {
 /// - at the bottom, s = 1/4, 1/2, 3/4: 8107.62, 11225.94, 14344.25 N.
 ///
 /// Within 1 % of the payload's share of the force (4001.91 and 12473.26 N): the drive holds the platform to some
-/// micrometres on its end stops. As a step the force stayed at s = 1 (s = 0) until the time was over.
+/// micrometres on its end stops. As a step the force stayed at s = 1 (s = 0) until the time was over. The signal
+/// `payload` shows the share, to a base step of the 0.3 s (it showed whether the payload was attached: 1 and 0 until
+/// the time was over).
 #[test]
 fn the_scissor_lift_takes_its_load_over_linearly_over_the_gripper_time() {
     let cfg = scissor_file().config();
     assert!(cfg.bool("effects.gripper_time").unwrap() && cfg.f64("gripper.close_s").unwrap() == 0.3);
     assert_eq!(cfg.f64("gripper.open_s").unwrap(), 0.3);
     let mut sim = Sim::new(scissor_file(), &cfg).unwrap();
-    let force = sim.signal_index("scissor.scissor.actuator_force").unwrap();
+    let (force, share) =
+        (sim.signal_index("scissor.scissor.actuator_force").unwrap(), sim.signal_index("payload").unwrap());
     sim.command(Command::StartCycle).unwrap();
     // Each gripper action: when it started, and the force at the quarters of its time.
-    let mut actions: Vec<(f64, Vec<f64>)> = Vec::new();
+    let mut actions: Vec<(f64, Vec<(f64, f64)>)> = Vec::new();
     let mut values = Vec::new();
     sim.run(36.0, |s| {
         if !s.control.gripper_acting() {
@@ -677,14 +680,18 @@ fn the_scissor_lift_takes_its_load_over_linearly_over_the_gripper_time() {
         let (start, seen) = actions.last_mut().unwrap();
         if s.time() >= *start + 0.075 * (seen.len() + 1) as f64 && seen.len() < 3 {
             s.sample(&mut values);
-            seen.push(values[force]);
+            seen.push((values[force], values[share]));
         }
     });
-    let by_hand = [([4602.20, 3601.72, 2601.24], 4001.91), ([8107.62, 11225.94, 14344.25], 12473.26)];
+    let by_hand = [
+        ([4602.20, 3601.72, 2601.24], 4001.91, [0.75, 0.5, 0.25]),
+        ([8107.62, 11225.94, 14344.25], 12473.26, [0.25, 0.5, 0.75]),
+    ];
     assert_eq!(actions.len(), 2, "{actions:?}");
-    for ((_, seen), (expected, payload)) in actions.iter().zip(by_hand) {
-        for (seen, expected) in seen.iter().zip(expected) {
+    for ((_, seen), (expected, payload, shares)) in actions.iter().zip(by_hand) {
+        for ((seen, carried), (expected, s)) in seen.iter().zip(expected.iter().zip(shares)) {
             assert!((seen - expected).abs() < 0.01 * payload, "{seen} N against {expected} N: {actions:?}");
+            assert!((carried - s).abs() < 2.0 * sim.dt / 0.3, "payload {carried} against {s}: {actions:?}");
         }
     }
 }
