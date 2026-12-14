@@ -1239,9 +1239,9 @@ fn a_move_into_an_obstacle_or_behind_a_wall_is_refused_with_its_own_message() {
 /// A cycle that keeps the machine's own parts nearer than `profile.min_clearance_m` as it is configured gets its ways
 /// round the obstacles all the same: they are not what brought the parts that near (`route::brings_own_too_close`
 /// blames them only for what they add), and the optimiser refuses the cycle as it refuses any that fails as configured.
-/// The delta-h4's cycle keeps its own parts 0.03363 m apart at the nearest; asked for 0.0345 m with a pin 4 cm under
-/// the middle of the traverse between segments 1 and 2, the straight line is blocked and the cycle fails the own-part
-/// check before any way is given.
+/// The delta-h4's cycle brings its carriage over a rod's end (-14 mm) at the nearest; asked for 0.0345 m with a pin 4 cm
+/// under the middle of the traverse between segments 1 and 2, the straight line is blocked and the cycle fails the
+/// own-part check before any way is given.
 #[test]
 fn ways_are_given_for_a_cycle_whose_own_parts_were_too_close_as_it_was() {
     use sim_components::route::reroute_candidates;
