@@ -2210,7 +2210,7 @@ The cycles of the default configs with the shipped estimates (`[base]` of each c
 | Linear motor axis | 100 kg, 25 Hz along x | 5.652e-5 → 2.538e-4 → 2.776e-4 | 2.954e-5 → 1.324e-4 → 1.460e-4 |
 | Rotary table (rad) | 20 kg m², 30 Hz twist | 1.813e-3 → 2.026e-3 → 2.035e-3 | 3.41e-5 → 4.04e-5 → 4.63e-5 |
 | SCARA (rad, joints) | 30 kg m² tilts, 5 twist | 1.504e-3 → 1.504e-3 → 1.538e-3 | 2.705e-4 → 2.705e-4 → 2.721e-4 |
-| Six-axis arm (rad, joints) | 60 kg m² tilts, 10 twist | 2.935e-3 → 2.935e-3 → refused | 1.527e-3 → 1.527e-3 → refused |
+| Six-axis arm (rad, joints) | 60 kg m² tilts, 10 twist | 2.796e-3 → 2.796e-3 → refused | 1.533e-3 → 1.533e-3 → refused |
 | Palletiser (m) | as the six-axis arm | 5.794e-3 → 7.071e-3 → refused | 2.185e-3 → 2.735e-3 → refused |
 | Slider-crank, rotary knife, flying saw, disc cam | 20 kg m², 30 Hz twist about z | unchanged (4.444e-3 rad, 11.15e-3 rad, 3.814e-4 m, 3.190e-4 rad off; one-way and two-way equal them, 26 November) | unchanged |
 | Hexapod | 150 kg, 20/20/50 Hz | 2.540e-5 → 1.470e-4 → 1.482e-4 | 1.551e-5 → 4.144e-5 → 4.65e-5 |
