@@ -176,12 +176,14 @@ no_load_speed_rpm = 2000.0
 # ratio 100, size 32, 2000 r/min, 20 degC): about 50 N cm, to about 20 %. The chart's fall from 20 to 40 degC (a
 # factor of about 0.54 for size 32) is what Palmgren's law with thermal_feedback.viscosity_slope_k gives (0.56).
 no_load_torque_nm = 0.5
-stiffness_k2_nm_rad = 110000.0
-stiffness_k3_nm_rad = 120000.0
-# With effects.gearbox_stiffness_curve: [catalogue] Harmonic Drive's Table 43 (ratio 80 and up, size 32): K1 is
-# stiffness_nm_rad up to T1, K2 up to T2, K3 beyond.
-stiffness_t1_nm = 29.0
-stiffness_t2_nm = 108.0
+# With effects.gearbox_stiffness_curve: one stiffness, K2 = K3 = stiffness_nm_rad, the knees at the gear's maximum
+# torque. The gear of 600 N m is an estimate of one stiffness and of no catalogue size (between Harmonic Drive's CSF-45
+# and CSF-50 at ratio 160, K1 1.8e5 and 2.5e5); until 14 December 2026 the size 32's curve stood here, its K2 1.1e5 below
+# this K1, which would have softened the gear under load.
+stiffness_t1_nm = 1100.0
+stiffness_t2_nm = 1100.0
+stiffness_k2_nm_rad = 200000.0
+stiffness_k3_nm_rad = 200000.0
 [strain_wave]
 rated_torque_nm = 600.0
 rated_input_speed_rpm = 2000.0
@@ -375,6 +377,8 @@ velocity_kp_nm_s_rad = 0.05
 [gearbox.4]
 ratio = 50.0
 stiffness_nm_rad = 31000.0
+stiffness_k2_nm_rad = 31000.0
+stiffness_k3_nm_rad = 31000.0
 inertia_at_input_kgm2 = 4.1e-5
 damping_nm_s_rad = 10.0
 efficiency = 0.75
