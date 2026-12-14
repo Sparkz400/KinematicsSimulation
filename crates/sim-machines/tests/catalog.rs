@@ -242,6 +242,7 @@ fn shipped_motor_blocks_have_their_catalogue_motors_values() {
 /// gearbox, which brings the pair and Siemens' 347 N m as the rated torque, leaves the life as it was; so does naming
 /// WITTENSTEIN's SP+100MF-19-20, whose sheet has no n2B (the config's pair stays). Until 14 December 2026 the config
 /// rescaled n2B to WITTENSTEIN's 259 N m (156.4 r/min) and naming the SP100 put 347 N m beside it: 2.65 times the life.
+/// A gearbox without n2B keeps the config's pair, and a motor's own n2B its own torque, whatever is named.
 #[test]
 fn a_named_gearbox_keeps_the_gearbox_life_of_the_pair_it_is_rated_with() {
     use sim_components::analysis::{MotorLoad, gearbox_life_h};
@@ -254,6 +255,24 @@ fn a_named_gearbox_keeps_the_gearbox_life_of_the_pair_it_is_rated_with() {
         assert_eq!(named.f64("gearbox.ratio").unwrap(), 20.0);
         let own = gearbox_life_h(&named, &load).unwrap();
         assert!(close(own, life, 1e-12), "{name}: {own} h against the config's {life} h");
+    }
+    // A row without n2B on a config that states n2B at its rated torque (the T-gantry's NRB120, 805 r/min at 260 N m):
+    // the pair stays, its torque made explicit before the NRK070's replaces the rated torque.
+    let mut gantry = machine_t_gantry::ENTRY.config();
+    let rated = gantry.f64("ratings.gearbox_rated_torque_nm").unwrap();
+    assert!(gantry.get("ratings.gearbox_life_reference_torque_nm").is_err());
+    sim_components::catalog::apply_gearbox(&mut gantry, "NRK070-04-10").unwrap();
+    assert_eq!(gantry.f64("ratings.gearbox_life_reference_torque_nm").unwrap(), rated);
+    assert_ne!(gantry.f64("ratings.gearbox_rated_torque_nm").unwrap(), rated);
+    // A motor's own n2B (the tool motor's NRB060-03-8: 110 r/min at its own 18 N m) keeps its own torque, not the
+    // shared table's 347 N m (parallel SCARA) or none (D4), when a gearbox is named for that motor alone: the
+    // NRB060-03-5 brings 40 N m rated and no n2B.
+    for entry in [&machine_parallel_scara::ENTRY, &machine_delta_d4::ENTRY] {
+        let text = format!("{}\n[parts.4]\ngearbox = \"NRB060-03-5\"\n", entry.default_config);
+        let own = sim_components::catalog::motor_config(&sim_core::Config::parse(&text).unwrap(), "4").unwrap();
+        assert_eq!(own.f64("ratings.gearbox_rated_torque_nm").unwrap(), 40.0, "{}", entry.id);
+        assert_eq!(own.f64("ratings.gearbox_reference_speed_rpm").unwrap(), 110.0, "{}", entry.id);
+        assert_eq!(own.f64("ratings.gearbox_life_reference_torque_nm").unwrap(), 18.0, "{}", entry.id);
     }
     // By hand: 20000 h * 59 / (100 rad/s * 30 / pi / 20 = 47.746 r/min) * (347 / 80)^(10/3) * a1 (1 at 90 %).
     assert!(close(

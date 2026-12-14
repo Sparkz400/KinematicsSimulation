@@ -2305,10 +2305,10 @@ impl Machine for H4 {
     }
 
     /// The parts that meet at a joint, as `collision_capsules` and `collision_bodies` order them: the carriage with the
-    /// plate parts it slides on, the tool's bar it carries and the payload under it; the tool's bar with the plate
-    /// parts' racks it meshes with and the payload it grips; each plate part with the four rods on its ends, which sit
-    /// there side by side, 13 to 14 mm apart; each pair of rods with its upper arm. Every other pair is checked, the
-    /// carriage against the rods' ends too: it rides on the slide, so the tool's turn moves them against each other.
+    /// plate parts whose racks it hangs from, the tool's bar it carries and the payload under it; the tool's bar with
+    /// the plate parts and the payload it grips; each plate part with the rods on its ends; each pair of rods with its
+    /// upper arm. Every other pair is checked, rods against rods and the carriage against the rods' ends too: the
+    /// tool's turn slides the plate parts, and the rods' ends with them, over the carriage.
     fn connected_bodies(&self, _s: &[f64], boxes: usize, capsules: usize) -> Option<Vec<(usize, usize)>> {
         if capsules != 15 {
             return None;
@@ -2323,11 +2323,6 @@ impl Machine for H4 {
         for k in 0..4 {
             let (on, arm, [a, b]) = (plate(k / 2), boxes + 4 + 3 * k, rods(k));
             pairs.extend([(on, a), (on, b), (a, arm), (b, arm)]);
-        }
-        // The rods on one plate part, at its two ends.
-        for part in 0..2 {
-            let ends: Vec<usize> = (2 * part..2 * part + 2).flat_map(rods).collect();
-            pairs.extend(ends.iter().enumerate().flat_map(|(i, &a)| ends[i + 1..].iter().map(move |&b| (a, b))));
         }
         Some(pairs)
     }
