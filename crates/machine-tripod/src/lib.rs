@@ -927,18 +927,35 @@ impl Mechanism for Tripod {
             (0..3).flat_map(|i| self.screw.rating_checks(MOTOR_IDS[i], i, self.required_life)).collect();
         for i in 0..3 {
             let id = MOTOR_IDS[i];
-            let check = |check: &'static str, signal: String, limit: f64| RatingCheck {
+            let check = |check: &'static str, signal: String, limit: f64, key: &str| RatingCheck {
                 check,
                 signal,
                 motor: Some(i),
                 limit,
                 life: false,
                 pair: None,
+                limit_keys: RatingCheck::keys(&[key]),
             };
-            out.push(check("tripod-leg-force", format!("joint.{id}.force"), self.max_force));
-            out.push(check("tripod-leg-stroke", format!("leg.{id}.from_middle"), 0.5 * self.geo.stroke));
-            out.push(check("tripod-revolute-angle", format!("leg.{id}.swing"), self.geo.max_revolute));
-            out.push(check("tripod-cone-angle", format!("leg.{id}.cone"), self.geo.max_cone));
+            out.push(check("tripod-leg-force", format!("joint.{id}.force"), self.max_force, "leg.max_force_n"));
+            out.push(check(
+                "tripod-leg-stroke",
+                format!("leg.{id}.from_middle"),
+                0.5 * self.geo.stroke,
+                "leg.stroke_m",
+            ));
+            let revolute = self.geo.max_revolute;
+            out.push(check(
+                "tripod-revolute-angle",
+                format!("leg.{id}.swing"),
+                revolute,
+                "workspace.max_revolute_angle_deg",
+            ));
+            out.push(check(
+                "tripod-cone-angle",
+                format!("leg.{id}.cone"),
+                self.geo.max_cone,
+                "workspace.max_cone_angle_deg",
+            ));
         }
         if let Some(limit) = self.parasitic_tolerance {
             out.push(RatingCheck {
@@ -948,6 +965,7 @@ impl Mechanism for Tripod {
                 limit,
                 life: false,
                 pair: None,
+                limit_keys: RatingCheck::keys(&["ratings.parasitic_tolerance_m"]),
             });
         }
         out

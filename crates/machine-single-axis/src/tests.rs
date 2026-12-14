@@ -3167,10 +3167,14 @@ fn a_still_axis_has_infinite_lives_that_pass() {
     assert!(!any_not_finite(&all));
 }
 
-/// The gearbox's thermal input speed n1N against the cycle's mean input speed, the time mean of |n1| with the dwells.
-/// The ideal cycle moves 0.8 m out and 0.8 m back, each in 1 s (0.2 s ramps to 1 m/s, 0.6 s at it), and dwells 0.1 s
-/// after each: 1.6 m in 2.2 s, at the motor 1.6 / 2.2 * 5 / 0.02 = 181.82 rad/s = 1736.2 r/min (the peak: 2387 r/min).
-/// A rating of 1800 r/min passes, 1700 r/min fails; a config without the rating is not judged.
+/// The gearbox's thermal input speed n1N against the cycle's heat-equivalent input speed, (mean |n1|^(5/3))^(3/5) with
+/// the dwells. The ideal cycle moves 0.8 m out and 0.8 m back, each in 1 s (0.6 s at 1 m/s, 250 rad/s at the motor
+/// through 5 / 0.02 m, and two S-ramps of 0.2 s: jerk 100 m/s^3 to 10 m/s^2, v = 50 t^2 to 0.5 m/s, then mirrored), and
+/// dwells 0.1 s after each. Over a ramp the integral of (v / 1 m/s)^(5/3) is 0.082397 s (numerically), so the mean of
+/// (n / 250 rad/s)^(5/3) over 2.2 s is 2 (0.6 + 2 * 0.082397) / 2.2 = 0.695267, and the speed 250 * 0.695267^(3/5) =
+/// 201.016 rad/s = 1919.6 r/min (the time mean the makers average, 1.6 m in 2.2 s, 1736.2 r/min, judged until 14
+/// December 2026). A rating of 2000 r/min passes, 1850 r/min fails (1850 passed the time mean); a config without the
+/// rating is not judged.
 #[test]
 fn the_mean_input_speed_is_judged_against_the_gearbox_s_thermal_speed() {
     use sim_components::analysis::verdicts;
@@ -3178,11 +3182,11 @@ fn the_mean_input_speed_is_judged_against_the_gearbox_s_thermal_speed() {
     cfg.set_text("effects.dc_link = false").unwrap();
     let load = analyse_cycle(&mut Sim::new(&ENTRY, &cfg).unwrap()).unwrap();
     assert!(verdicts(&cfg, &load).unwrap().iter().all(|v| v.check != "gearbox-thermal-speed"));
-    for (rating, ok) in [(1800.0, true), (1700.0, false)] {
+    for (rating, ok) in [(2000.0, true), (1850.0, false)] {
         let key = "ratings.gearbox_rated_input_speed_rpm";
         cfg.set_text_within(&format!("{key} = {rating:?}"), &cfg.clone(), &[key]).unwrap();
         let all = verdicts(&cfg, &load).unwrap();
         let v = all.iter().find(|v| v.check == "gearbox-thermal-speed").unwrap();
-        assert!((v.value - 1736.2).abs() < 0.01 * 1736.2 && v.limit == rating && v.ok == ok, "{v:?}");
+        assert!((v.value - 1919.6).abs() < 0.01 * 1919.6 && v.limit == rating && v.ok == ok, "{v:?}");
     }
 }

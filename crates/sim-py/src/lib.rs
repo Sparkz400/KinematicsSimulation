@@ -1749,7 +1749,9 @@ fn compare(py: Python<'_>, config: &PyConfig, effect: &str, signals: Option<Vec<
 }
 
 /// The sizing report a customer signs, written to `path` as `sim-cli report` writes it: PDF for a path ending in .pdf,
-/// HTML otherwise, in `lang`; `bands=True` adds the error bands. True where every check passed.
+/// HTML otherwise, in `lang`; `bands=True` adds the error bands. True where no check failed (with `bands`, in its worst
+/// case either): a check the config asks for that was not judged makes no failure, so True does not say every check
+/// passed. The report lists those not judged; `not_judged` gives them.
 #[pyfunction]
 #[pyo3(signature = (config, path, *, bands=false, lang="en"))]
 fn report(py: Python<'_>, config: &PyConfig, path: PathBuf, bands: bool, lang: &str) -> PyResult<bool> {

@@ -505,20 +505,21 @@ impl Mechanism for Indexer {
     }
     fn rating_checks(&self) -> Vec<RatingCheck> {
         [
-            ("indexer-contact-force", "indexer.contact_force"),
-            ("index-accuracy", "table.index_error"),
-            ("index-settling", "table.settling_time"),
+            ("indexer-contact-force", "indexer.contact_force", "ratings.indexer_max_contact_force_n"),
+            ("index-accuracy", "table.index_error", "ratings.index_max_error_m"),
+            ("index-settling", "table.settling_time", "ratings.index_max_settling_s"),
         ]
         .into_iter()
         .zip(self.limits)
         .filter(|(_, limit)| limit.is_finite())
-        .map(|((check, signal), limit)| RatingCheck {
+        .map(|((check, signal, key), limit)| RatingCheck {
             check,
             signal: signal.into(),
             motor: None,
             limit,
             life: false,
             pair: None,
+            limit_keys: RatingCheck::keys(&[key]),
         })
         .collect()
     }

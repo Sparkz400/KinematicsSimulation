@@ -56,12 +56,15 @@ pub struct Plot {
 pub struct Report {
     pub title: String,
     pub blocks: Vec<Block>,
-    /// Every check passed (with `bands`: in the worst case too).
+    /// No check failed (with `bands`: in the worst case either). Not that every check passed: see `not_judged`.
     pub passed: bool,
+    /// The checks the config asks for that were not judged (`marks::not_judged`), listed in the report.
+    pub not_judged: usize,
 }
 
 /// The source of each value of a config text, by dotted path, as its comments say: a comment line naming
-/// `[catalogue]`, `[estimate]` or `[cad]` (any case) marks the keys right below it, up to a blank line or the next
+/// `[catalogue]`, `[estimate]`, `[cad]` or `[requirement]` (a choice such as a required life, no datum; any case) marks
+/// the keys right below it, up to a blank line or the next
 /// comment; a `[cad]` line, which the CAD tools write per key, marks only the key right below it. A tag in a comment
 /// at the end of a key's line marks that key. One right above or after a table header marks every key of the table
 /// that has none of its own. A comment naming two tags gives both, "[catalogue] / [estimate]": which value is which
@@ -71,7 +74,7 @@ pub struct Report {
 pub fn sources(text: &str) -> BTreeMap<String, String> {
     let tags = |comment: &str| {
         let lower = comment.to_lowercase();
-        let mut found: Vec<(usize, &str)> = ["catalogue", "estimate", "cad"]
+        let mut found: Vec<(usize, &str)> = ["catalogue", "estimate", "cad", "requirement"]
             .into_iter()
             .filter_map(|t| lower.find(&format!("[{t}]")).map(|at| (at, t)))
             .chain(lower.find("placeholder").map(|at| (at, "placeholder")))
@@ -396,7 +399,12 @@ pub fn make(
         roles,
         ["report-name", "report-company", "report-date", "report-signature"].map(t).to_vec(),
     ));
-    Ok(Report { title: format!("{} – {}", t("report-title"), tr.tr(entry.key)), blocks, passed })
+    Ok(Report {
+        title: format!("{} – {}", t("report-title"), tr.tr(entry.key)),
+        blocks,
+        passed,
+        not_judged: unjudged.len(),
+    })
 }
 
 /// Where each value the run used comes from: set on top of the file, brought by a part named in `[parts]`, or the
@@ -1090,6 +1098,7 @@ g = 1
                 Block::SignOff(vec!["x".into()], vec!["Name".into()]),
             ],
             passed: true,
+            not_judged: 0,
         };
         let pdf = report.pdf();
         // One character per byte, so that offsets in the text are offsets in the file.

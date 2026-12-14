@@ -17,7 +17,8 @@ Jeder Wert einer Konfiguration kann in einem Kommentar direkt darüber sagen, wo
 
 - `# [catalogue] …` aus einem Herstellerdokument gelesen oder abgeleitet;
 - `# [estimate] …` nicht veröffentlicht, unsere Schätzung (mit unterem und oberem Wert in `[bounds]`);
-- `# [cad] <Quelle>: m=…, COM=(…) m, I_com=[[…]] kg m2` von den Werkzeugen unten aus einem CAD-Modell berechnet.
+- `# [cad] <Quelle>: m=…, COM=(…) m, I_com=[[…]] kg m2` von den Werkzeugen unten aus einem CAD-Modell berechnet;
+- `# [requirement] …` eine Wahl und keine Angabe, etwa `ratings.required_life_h`: ein Urteil darauf heißt `fixed`.
 
 Eine Markierung gilt für die Schlüssel direkt darunter, bis zu einer Leerzeile oder dem nächsten Kommentar, so dass
 eine Gruppe von Werten eine Markierung teilt; eine `[cad]`-Zeile, die die CAD-Werkzeuge je Schlüssel schreiben, gilt

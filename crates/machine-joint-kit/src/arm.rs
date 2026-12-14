@@ -113,6 +113,8 @@ pub struct Arm {
     /// planned flange's angular speed and acceleration are held to (`tool.angular_speed`, `tool.angular_acceleration`:
     /// shown as measured; kept by both planners and judged on the plan's rigid motion, see `rating_checks`).
     angular_limits: Option<[f64; 2]>,
+    /// The config's limits behind `angular_limits`: the turn axes' `max_velocity_rad_s` and `max_acceleration_rad_s2`.
+    angular_keys: [Vec<String>; 2],
 }
 
 /// A link's mode (effects.link_bending) as a cantilever from its joint: from the joint's origin to the next joint (the
@@ -1016,6 +1018,7 @@ pub fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
         bars,
         rocking,
         angular_limits: None,
+        angular_keys: [Vec::new(), Vec::new()],
     };
     arm.built = arm.chain.bodies.iter().map(|b| b.inertial).collect();
     // The bending modes' masses are taken at zero joints (`flex_modes`), where a four-bar on them must be regular: a
@@ -1087,6 +1090,10 @@ pub fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
                 };
                 if let (Some(v), Some(a)) = (least("max_velocity_rad_s")?, least("max_acceleration_rad_s2")?) {
                     arm.angular_limits = Some([v, a]);
+                    let turns: Vec<&str> =
+                        picked.iter().filter(|a| (3..6).contains(*a)).map(|&a| POSE_AXES[a].0).collect();
+                    arm.angular_keys = ["max_velocity_rad_s", "max_acceleration_rad_s2"]
+                        .map(|key| turns.iter().map(|id| format!("axis.{id}.{key}")).collect());
                 }
                 let first = (AXIS_IDS[0], JOINT_KEYS[0], if arm.prismatic[0] { "m" } else { "rad" });
                 picked.iter().map(|&a| if a == FIRST_JOINT { first } else { POSE_AXES[a] }).collect()
@@ -1956,6 +1963,7 @@ impl Mechanism for Arm {
                     limit,
                     life: false,
                     pair: None,
+                    limit_keys: RatingCheck::keys(&["ratings.shaft_max_radial_load_n"]),
                 }));
                 continue;
             }
@@ -1971,17 +1979,19 @@ impl Mechanism for Arm {
         // the simulated pass they would count the gears' ringing: 22 rad/s2 on the arm's tool cycle, whose plan holds the
         // orientation (0 rad/s2), 6.4 with the joints rigid (the servo's steps).
         if let Some([speed, acceleration]) = self.angular_limits {
-            let check = |check, signal: &str, limit| RatingCheck {
+            let check = |check, signal: &str, limit, limit_keys: &Vec<String>| RatingCheck {
                 check,
                 signal: signal.into(),
                 motor: None,
                 limit,
                 life: false,
                 pair: None,
+                limit_keys: limit_keys.clone(),
             };
+            let [speeds, accelerations] = &self.angular_keys;
             out.extend([
-                check("tool-angular-speed", "plan.tool.angular_speed", speed),
-                check("tool-angular-acceleration", "plan.tool.angular_acceleration", acceleration),
+                check("tool-angular-speed", "plan.tool.angular_speed", speed, speeds),
+                check("tool-angular-acceleration", "plan.tool.angular_acceleration", acceleration, accelerations),
             ]);
         }
         out

@@ -346,19 +346,23 @@ impl Mechanism for DiscCam {
         }
     }
     fn rating_checks(&self) -> Vec<RatingCheck> {
-        [("disc-contact-force", "follower.contact_force"), ("disc-pressure-angle", "follower.pressure_angle")]
-            .into_iter()
-            .zip(self.limits)
-            .filter(|(_, limit)| limit.is_finite())
-            .map(|((check, signal), limit)| RatingCheck {
-                check,
-                signal: signal.into(),
-                motor: None,
-                limit,
-                life: false,
-                pair: None,
-            })
-            .collect()
+        [
+            ("disc-contact-force", "follower.contact_force", "ratings.disc_max_contact_force_n"),
+            ("disc-pressure-angle", "follower.pressure_angle", "ratings.disc_max_pressure_angle_deg"),
+        ]
+        .into_iter()
+        .zip(self.limits)
+        .filter(|(_, limit)| limit.is_finite())
+        .map(|((check, signal, key), limit)| RatingCheck {
+            check,
+            signal: signal.into(),
+            motor: None,
+            limit,
+            life: false,
+            pair: None,
+            limit_keys: RatingCheck::keys(&[key]),
+        })
+        .collect()
     }
 
     fn collision_parts(&self) -> &'static [&'static str] {

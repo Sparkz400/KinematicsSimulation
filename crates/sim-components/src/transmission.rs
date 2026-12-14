@@ -674,25 +674,48 @@ impl BallScrew {
     }
 
     pub fn rating_checks(&self, id: &str, motor: usize, required_life_h: Option<f64>) -> Vec<RatingCheck> {
-        let check = |check: &'static str, signal: &str, limit: f64, life: bool| RatingCheck {
+        let check = |check: &'static str, signal: &str, limit: f64, life: bool, keys: &[&str]| RatingCheck {
             check,
             signal: signal.into(),
             motor: Some(motor),
             limit,
             life,
             pair: life.then(|| format!("screw.{id}.damage_rate_neg")),
+            limit_keys: keys.iter().map(|k| format!("screw.{k}")).collect(),
         };
         let force = format!("joint.{id}.force");
+        // The shaft's bending mode and buckling load rest on its root section, length and mounting.
+        let shaft = ["root_diameter_m", "length_m", "mounting"];
         let mut out = vec![
-            check("screw-speed", &format!("screw.{id}.speed"), self.allowed_speed_rpm(), false),
-            check("screw-buckling", &force, self.allowed_buckling_force(), false),
-            check("screw-static", &force, self.allowed_static_force(), false),
+            check(
+                "screw-speed",
+                &format!("screw.{id}.speed"),
+                self.allowed_speed_rpm(),
+                false,
+                &[&shaft[..], &["critical_speed_factor"]].concat(),
+            ),
+            check(
+                "screw-buckling",
+                &force,
+                self.allowed_buckling_force(),
+                false,
+                &[&shaft[..], &["buckling_safety_factor"]].concat(),
+            ),
+            check(
+                "screw-static",
+                &force,
+                self.allowed_static_force(),
+                false,
+                &["static_load_rating_n", "static_safety_factor"],
+            ),
         ];
         if self.max_dn > 0.0 {
-            out.push(check("screw-dn", &format!("screw.{id}.dn"), self.max_dn, false));
+            out.push(check("screw-dn", &format!("screw.{id}.dn"), self.max_dn, false, &["max_dn"]));
         }
+        // The nut's life rests on its dynamic load rating C, the load factor and the preload (`damage_rates`).
         if let Some(life) = required_life_h {
-            out.push(check("screw-life", &format!("screw.{id}.damage_rate_pos"), life, true));
+            let rests_on = ["dynamic_load_rating_n", "load_factor", "preload_n"];
+            out.push(check("screw-life", &format!("screw.{id}.damage_rate_pos"), life, true, &rests_on));
         }
         out
     }
@@ -728,6 +751,7 @@ impl RackPinion {
             limit: self.allowed_force(),
             life: false,
             pair: None,
+            limit_keys: RatingCheck::keys(&["rack.rated_feed_force_n", "rack.service_factor"]),
         }]
     }
 }
@@ -751,6 +775,11 @@ impl StrainWave {
             limit: required_life_h,
             life: true,
             pair: None,
+            limit_keys: RatingCheck::keys(&[
+                "strain_wave.rated_torque_nm",
+                "strain_wave.rated_input_speed_rpm",
+                "strain_wave.rated_life_h",
+            ]),
         }
     }
 }

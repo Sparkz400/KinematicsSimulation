@@ -2998,7 +2998,19 @@ impl Model {
             resolved.as_ref().and_then(|cfg| guide_life_h(cfg, load)),
         ];
         let mut summary = vec![self.header(&["ui-analysis-figure", "ui-analysis-value"])];
-        summary.extend(CYCLE_KEYS.iter().zip(figures).filter_map(|(key, value)| Some(vec![tr(key), short(value?)])));
+        // Guides the model puts no load across have no load or life worked out: "–" and why, not "0" and "inf".
+        let unloaded = !load.guides.is_empty() && load.guide_load.is_none();
+        let guides = ["ui-analysis-guide-load", "ui-analysis-guide-life", "ui-analysis-guide-life-h"];
+        let cap = sim_components::marks::LIFE_CAP_H;
+        summary.extend(CYCLE_KEYS.iter().zip(figures).filter_map(|(key, value)| {
+            let cell = match value {
+                Some(hours) if *key == "ui-analysis-guide-life-h" && hours > cap => format!("> {cap:e}"),
+                Some(value) => short(value),
+                None if unloaded && guides.contains(key) => off_cell(&tr("not-judged-no-guide-load")),
+                None => return None,
+            };
+            Some(vec![tr(key), cell])
+        }));
         // In the order of `MOTOR_KEYS`.
         let values = |m: &MotorLoad| {
             [

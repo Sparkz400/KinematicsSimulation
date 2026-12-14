@@ -119,7 +119,7 @@ number into the field "Motor (catalogue)" under
 
 ```text
 > sim-cli report single-axis --set mass.payload_kg=3 --out report.html
-Report written, every check passes: report.html
+Report written, no check fails, 1 not judged: report.html
 ```
 
 `--out report.pdf` writes a PDF, `--bands` adds the error bands. In the browser, "Save as CSV" saves the verdicts,
