@@ -249,9 +249,10 @@ whatever the gains. The runs agree (`verdicts single-axis --bands`, the axis nam
 
 The gains move the nominal figure (the motor's share) but not the bound: no motor-side tuning holds 0.1 mm across the
 axis's bounds, by hand or run (the tuned gain still passes only 54 % of the samples). This pairing settles to 0.1 mm only
-with the position loop closed on the carriage, a direct measuring system (SINAMICS S120/S210 second encoder, a linear
-scale on the axis), which passes in every run above; on the motor encoder a tolerance of 0.15 mm would be what this
-axis holds within its bounds. Not changed: the single axis's own config names no axis and passes as shipped; the
+with the position loop closed on the carriage, a direct measuring system (a linear scale on the axis, read by the
+drive as a second encoder, as the S120's direct measuring system the model's `effects.load_encoder` stands for), which
+passes in every run above. On the motor encoder the worst corner reads 0.134 mm without and 0.155 to 0.182 mm with the
+friction fed forward: no tolerance below 0.2 mm is held across the bounds that way. Not changed: the single axis's own config names no axis and passes as shipped; the
 retune rule (`catalog::retuned`) scales the gain with the inertias and does not see friction, which is not what limits
 here.
 
