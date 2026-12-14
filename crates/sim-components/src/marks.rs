@@ -474,6 +474,8 @@ const NEEDS: &[(&str, bool, &[&str], &[&str])] = &[
 /// - "settling" and "tracking" (and their "-angle" twins) on a machine with no axis in m (in rad): nothing to judge, so
 ///   `analysis::verdicts` makes no row; nor for "settling" where the pass never dwelt (`CycleLoad::undwelt`: a conveyor's
 ///   grips follow the belt), nor for "tracking" where its setpoint never moved (`CycleLoad::unmoved`);
+/// - "guide-load" and "guide-life" where the machine reports guide loads but the model puts no load across any guide
+///   (an axis along the weight without an overhang: the vertical lift), so that neither is worked out;
 /// - "self-collision" where the machine has no two parts not joined at its start pose and the config has its limit,
 ///   `profile.min_clearance_m` (which every config that runs has);
 /// - "stopping-distance" and, with the DC link simulated, "stop-dc-link" where the config rates the stop: they are
@@ -530,6 +532,15 @@ pub fn not_judged<'a>(
                     (false, true) => "not-judged-no-dwell",
                     (false, false) => "not-judged-no-motion",
                 };
+                out.push(NotJudged { check, motor: None, reason, detail: String::new() });
+            }
+        }
+    }
+    // Guides the machine reports, but whose load the model leaves at 0 over the pass (`CycleLoad::guides`).
+    if machine.signal_infos().iter().any(|s| s.id.starts_with("axis.") && s.id.ends_with(".guide_load")) {
+        for (check, rating) in [("guide-load", "guide_max_load_n"), ("guide-life", "guide_dynamic_load_rating_n")] {
+            if cfg.get(&format!("ratings.{rating}")).is_ok() && !has_row(check, None) {
+                let reason = "not-judged-no-guide-load";
                 out.push(NotJudged { check, motor: None, reason, detail: String::new() });
             }
         }

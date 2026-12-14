@@ -112,7 +112,7 @@ Der Simulator startet den Zyklus, lässt den ersten Durchlauf verstreichen und m
 | `dc_link_peak_voltage_v` | V | Höchste Zwischenkreisspannung. Bleibt ohne `effects.dc_link` bei `drive.bus_voltage_v` |
 | `belt_slack_time_s` | s | Zeit, in der irgendein Riementrum ohne Riemenkraft war. Gilt für die ganze Maschine |
 | `radial_load_peak_n` | N | Größte Radialkraft des Riemens auf eine Scheibenwelle. Gilt für die ganze Maschine |
-| `guide_load_peak_n` | N | Größte Führungsbelastung, und zwar der Führung mit der höchsten äquivalenten Belastung. Gilt für die ganze Maschine |
+| `guide_load_peak_n` | N | Größte Führungsbelastung, und zwar der Führung mit der höchsten äquivalenten Belastung. Gilt für die ganze Maschine. Leer, mit den drei Führungsspalten, wo das Modell keine Last quer auf eine Führung legt (eine senkrechte Achse ohne Überhang wie der Induktionslift: bis zum 14. Dezember 2026 stand dort 0 und beide Lebensdauern `inf`); der Fehlerkanal sagt es, und `guide-load` und `guide-life` werden nicht bewertet |
 | `guide_life_km` | km | L10 = (C / P)³ · 50 km für diese Führung. Leer ohne `ratings.guide_dynamic_load_rating_n` |
 | `mains_energy_j` | J | Mit `effects.regenerative_supply`: Energie, die das Line Module über den Durchlauf ins Netz zurückgespeist hat (nach seinem Wirkungsgrad). Ohne 0 |
 | `guide_life_h` | h | `guide_life_km` geteilt durch die mittlere Geschwindigkeit der Achse dieser Führung. Für die ganze Maschine |
@@ -210,7 +210,7 @@ Die Namen der Prüfungen sind Bezeichner. In der App heißt jede Prüfung so, wi
 | `pulley-torque` | Moment an der Riemenscheibe | Spitze des Getriebe-Abtriebsmoments (Signal `gearbox.<motor id>.output_torque`) | `ratings.pulley_max_torque_nm` | N m |
 | `gearbox-continuous` | Getriebe-Abtriebsmoment, kubisches Mittel | kubisches Mittel des Getriebe-Abtriebsmoments, gewichtet mit der Drehzahl | `ratings.gearbox_rated_torque_nm` | N m |
 | `gearbox-input-speed` | Getriebe-Antriebsdrehzahl, Spitze | höchste Motordrehzahl | `ratings.gearbox_max_input_speed_rpm` | 1/min |
-| `gearbox-thermal-speed` | Getriebe-Antriebsdrehzahl, Mittel über den Zyklus | zeitliches Mittel des Betrags der Motordrehzahl über den Zyklus, Pausen eingeschlossen | `ratings.gearbox_rated_input_speed_rpm` (n1N) | 1/min |
+| `gearbox-thermal-speed` | Getriebe-Antriebsdrehzahl, wärmegleiches Mittel über den Zyklus | (Mittel von \|n1\|^(5/3), Pausen eingeschlossen)^(3/5): die stetige Drehzahl, bei der das Schleppmoment des Getriebes (∝ n^(2/3), Palmgren) dieselbe Wärme macht; mindestens das zeitliche Mittel der Hersteller. n1N gilt bei T2N und 20 °C Umgebung; eine wärmere Umgebung wird nicht angerechnet | `ratings.gearbox_rated_input_speed_rpm` (n1N) | 1/min |
 | `gearbox-peak` | Getriebe-Abtriebsmoment, Spitze | Spitze des Getriebe-Abtriebsmoments, in jedem Simulationsschritt betrachtet | `ratings.gearbox_max_torque_nm` | N m |
 | `dc-link-energy` | Größte Bremsenergie in den Zwischenkreis | Energie in die Zwischenkreiskondensatoren | Raum zwischen der Zwischenkreisspannung (`drive.bus_voltage_v`) und der Einschaltspannung des Bremswiderstands | J |
 | `braking-resistor-continuous` | Bremswiderstand, mittlere Leistung | mittlere Leistung am Bremswiderstand | `ratings.braking_resistor_continuous_w` | W |

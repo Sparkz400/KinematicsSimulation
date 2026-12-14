@@ -179,3 +179,37 @@ fn every_shipped_config_gives_its_requirement_trip_level_and_stall_current_their
     }
     assert_eq!(seen, 69, "configs with a required life");
 }
+
+/// The vertical induction lift's guide carries no load in the model: its axis runs along the weight and there is no
+/// overhang, so the guide load stayed 0 over the pass and `analyze` printed "0.000" and both guide lives "inf", and the
+/// verdicts passed both. The load and the lives are not worked out: no figure, no row, and the checks are listed as
+/// not judged with that reason. Laid flat (incline 0), the same guide carries the weight and is judged.
+#[test]
+fn a_guide_the_model_puts_no_load_across_is_not_worked_out() {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines/induction-lift.toml");
+    let entry = sim_machines::load_file(&file).unwrap_or_else(|e| panic!("{e}"));
+    let cfg = sim_components::catalog::resolve(entry, &entry.config()).unwrap();
+    let judge = |cfg: &Config| {
+        let load = sim_components::analysis::analyse_cycle(&mut sim_components::Sim::new(entry, cfg).unwrap()).unwrap();
+        let rows = sim_components::analysis::verdicts(cfg, &load).unwrap();
+        let unjudged = sim_components::marks::not_judged(entry, cfg, rows.iter().map(|v| (v.check, v.motor))).unwrap();
+        (load, rows, unjudged)
+    };
+    let (load, rows, unjudged) = judge(&cfg);
+    assert!(!load.guides.is_empty() && load.guides.iter().all(|g| g.peak == 0.0), "{:?}", load.guides);
+    assert_eq!(load.guide_load, None);
+    assert_eq!(sim_components::analysis::guide_life_km(&cfg, &load), None);
+    assert_eq!(sim_components::analysis::guide_life_h(&cfg, &load), None);
+    assert!(!rows.iter().any(|v| v.check.starts_with("guide-")), "{rows:?}");
+    for check in ["guide-load", "guide-life"] {
+        assert!(unjudged.iter().any(|n| n.check == check && n.reason == "not-judged-no-guide-load"), "{unjudged:?}");
+    }
+
+    let mut flat = cfg.clone();
+    flat.set_text("geometry.incline_deg = 0.0").unwrap();
+    let (load, rows, unjudged) = judge(&flat);
+    let peak = load.guide_load.map(|(peak, _)| peak).unwrap();
+    assert!(peak > 100.0, "{peak} N");
+    assert!(rows.iter().any(|v| v.check == "guide-load") && rows.iter().any(|v| v.check == "guide-life"));
+    assert!(!unjudged.iter().any(|n| n.check.starts_with("guide-")), "{unjudged:?}");
+}

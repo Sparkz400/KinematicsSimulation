@@ -2358,6 +2358,22 @@ fn report_says_no_check_fails_and_how_many_were_not_judged() {
     }
 }
 
+/// The vertical induction lift's guide carries nothing across it in the model: `analyze` printed a highest guide load of
+/// "0.0000e0" and both guide lives "inf". The three columns stay empty and the error stream says why.
+#[test]
+fn analyze_leaves_a_guide_with_no_load_across_it_empty_and_says_why() {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines/induction-lift.toml");
+    let out = cli(&["analyze", "--machine-file", file.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let table = text(&out.stdout);
+    let head: Vec<&str> = table.lines().next().unwrap().split(',').collect();
+    let row: Vec<&str> = table.lines().nth(1).unwrap().split(',').collect();
+    for column in ["guide_load_peak_n", "guide_life_km", "guide_life_h"] {
+        assert_eq!(row[head.iter().position(|c| *c == column).unwrap()], "", "{column}: {table}");
+    }
+    assert!(text(&out.stderr).contains("the model puts no load across the guide"), "{}", text(&out.stderr));
+}
+
 /// `modes` writes the reported modes over an axis's stroke for every machine (a header alone after "position" where the
 /// machine reports none). The single belt axis's carriage, m = 6 kg on k = EA / l1 + EA / l2 with EA = 5e5 N, l the
 /// unstretched belt of each section under the 300 N pretension, l = L / (1 + 300 / 5e5) (as the machine's own
