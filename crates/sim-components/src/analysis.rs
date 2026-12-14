@@ -327,6 +327,17 @@ pub struct ConveyorLoad {
     pub missed_per_minute: f64,
 }
 
+/// Parts a minute that pass the window unpicked (`ConveyorLoad::missed_per_minute`): the `missed` of a pass of
+/// `duration` s, or the belt's `offered` parts a minute beyond the pass's one, whichever is more. The pass lasts a
+/// whole number of steps of `step` s, so a belt that brings its parts at the pass's own rate differs from it by
+/// rounding alone (1.8e-15 a minute for 80000 steps of 62.5 us from step 64): a surplus counts where it is more than
+/// one step of the pass moves its rate, 60 step / duration^2 a minute (1.5e-4 for a pass of 5 s), and then as it is.
+pub fn missed_per_minute(missed: u64, offered: f64, duration: f64, step: f64) -> f64 {
+    let surplus = offered - 60.0 / duration;
+    let surplus = if surplus > 60.0 * step / (duration * duration) { surplus } else { 0.0 };
+    (missed as f64 * 60.0 / duration).max(surplus)
+}
+
 /// How far the rises a warm pass starts at may lie from those it settles at for the warm start to count as converged,
 /// K: a tenth of a kelvin moves a winding's resistance by 0.04 % and a guide's viscosity by 0.5 %.
 pub const WARM_START_TOLERANCE_K: f64 = 0.1;
@@ -1328,9 +1339,7 @@ impl Tally {
                     picks_per_minute: 60.0 / duration,
                     tracking_peak: self.pick_tracking,
                     missed,
-                    missed_per_minute: (missed as f64 * 60.0 / duration)
-                        .max(c.offered_per_minute() - 60.0 / duration)
-                        .max(0.0),
+                    missed_per_minute: missed_per_minute(missed, c.offered_per_minute(), duration, sim.dt),
                 }
             }),
             held_accelerations: self.held,
@@ -1625,7 +1634,7 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
-pub const RATINGS_BEYOND_DEFAULT: [&str; 160] = [
+pub const RATINGS_BEYOND_DEFAULT: [&str; 161] = [
     // A guide's moment ratings (Mx, My, Mz), which its equivalent load takes where a machine gives the moments.
     "ratings.guide_moment_x_nm",
     "ratings.guide_moment_y_nm",
@@ -1655,6 +1664,8 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 160] = [
     "ratings.max_stopping_angle_rad",
     // A gearbox's thermal input speed n1N (`gearbox-thermal-speed`), which a catalogue gearbox brings.
     "ratings.gearbox_rated_input_speed_rpm",
+    // The torque the planet bearings' n2B is stated at (`gearbox_life_h`), which a catalogue gearbox with n2B brings.
+    "ratings.gearbox_life_reference_torque_nm",
     // The guides' bristle damping fading with the speed (`mech::Lugre::damping`), off where a config has no switch.
     "effects.bristle_damping_fade",
     // The gripper's time and hold (`gripper::Gripper`), and the hold's safety factor.
@@ -2484,15 +2495,20 @@ pub fn life_modification_factor(kappa: f64, load_ratio: f64) -> f64 {
 }
 
 /// The life of a planetary gearbox's planet bearings in hours by Siemens' formula (configuration manual "Planetary
-/// gearboxes for S-1FK2 and S-1FT2 servomotors", 01/2023, section 6.3.3): L10h = 20000 h · (n2B / n2) · (M2N / M2eq)^(10/3),
-/// with the rated torque M2N (`ratings.gearbox_rated_torque_nm`), the reference output speed n2B
-/// (`ratings.gearbox_reference_speed_rpm`), the mean output speed n2 and M2eq the mean of the output torque with the
-/// exponent 10/3 weighted with the speed (`MotorLoad::gearbox_life_torque`). Where the machine reports the output torque
-/// and the config has both ratings. Times the life factor a1 (`reliability_factor`): Siemens' figure is an L10 too.
+/// gearboxes for S-1FK2 and S-1FT2 servomotors", 01/2023, section 6.3.3): L10h = 20000 h · (n2B / n2) · (M2N /
+/// M2eq)^(10/3), with the reference output speed n2B (`ratings.gearbox_reference_speed_rpm`), the torque M2N the maker
+/// states it at (`ratings.gearbox_life_reference_torque_nm`, from n2B's sheet; else the rated torque,
+/// `ratings.gearbox_rated_torque_nm`), the mean output speed n2 and M2eq the mean of the output torque with the
+/// exponent 10/3 weighted with the speed (`MotorLoad::gearbox_life_torque`). Where the machine reports the output
+/// torque and the config has both ratings. Times the life factor a1 (`reliability_factor`): Siemens' figure is an L10
+/// too.
 pub fn gearbox_life_h(cfg: &Config, m: &MotorLoad) -> Option<f64> {
     let cfg = &own_config(cfg, m);
-    let (rated, reference) =
-        (cfg.f64("ratings.gearbox_rated_torque_nm").ok()?, cfg.f64("ratings.gearbox_reference_speed_rpm").ok()?);
+    let reference = cfg.f64("ratings.gearbox_reference_speed_rpm").ok()?;
+    let rated = cfg
+        .f64("ratings.gearbox_life_reference_torque_nm")
+        .or_else(|_| cfg.f64("ratings.gearbox_rated_torque_nm"))
+        .ok()?;
     Some(
         reliability_factor(cfg)? * 20000.0 * reference / output_rpm(cfg, m)
             * (rated / m.gearbox_life_torque?).powf(10.0 / 3.0),
@@ -5671,6 +5687,21 @@ pub fn compare_effect(entry: &MachineEntry, cfg: &Config, effect: &str) -> Resul
 
 #[cfg(test)]
 mod tests {
+    /// A belt that brings a part every 5 s to a pass of 5 s misses none: the pass measured as the time of step 80064
+    /// less that of step 64, at 62.5 us a step, is 5.000000000000001 s, and 12 - 60 / that = 1.8e-15 parts a minute
+    /// was a FAIL of `parts-missed` against its limit 0. A belt of 13 parts a minute leaves 13 - 60 / 5 = 1 a minute,
+    /// and two parts missed in the pass 2 * 60 / 5 = 24 a minute.
+    #[test]
+    fn a_belt_at_the_pass_s_own_rate_misses_no_part_and_a_faster_one_its_surplus() {
+        use super::missed_per_minute;
+        let step = 62.5e-6;
+        let duration = 80064.0 * step - 64.0 * step;
+        assert!(duration > 5.0, "the rounding this test is about");
+        assert_eq!(missed_per_minute(0, 12.0, duration, step), 0.0);
+        assert!((missed_per_minute(0, 13.0, duration, step) - 1.0).abs() < 1e-9);
+        assert!((missed_per_minute(2, 12.0, duration, step) - 24.0).abs() < 1e-9);
+    }
+
     /// The bands table showed a check that only a run at a bound brought up (a crane's
     /// "thermal-cycle-repeat", where one bound's warm start did not converge) with that run's value, limit and FAIL in
     /// the columns of the config as it is, and only the nominal limit of a limit with bounds of its own (a track of

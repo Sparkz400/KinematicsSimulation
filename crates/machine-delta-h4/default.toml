@@ -170,8 +170,23 @@ base_radius_m = 0.25
 plate_radius_m = 0.07
 upper_arm_m = 0.5
 forearm_m = 1.1
-# Distance between the two rods of a forearm pair, for the 3D view only.
-forearm_spacing_m = 0.1
+# Distance between the two rods of a forearm pair, along the elbow's axis: for the 3D view, the check of the machine's
+# own parts and, with effects.arm_tube_inertia, the rods' share of the elbow's twist inertia. [estimate] 60 mm: at the
+# plate's corners the rods of two arms on different plate parts end sqrt(2) (plate_radius_m - 30 mm) apart, less two
+# rods' radii (7 mm each), 28.4 mm at the plate radius's low bound (60 mm), above profile.min_clearance_m, and the slide
+# moves them only apart. Until 14 December 2026 100 mm, at which they came within 14.3 mm at 70 mm and 0.1 mm at 60 mm.
+forearm_spacing_m = 0.06
+# How far the carriage's centre hangs under the plane of the rods' plate-end joints, for the 3D view and the check of
+# the machine's own parts. [estimate] The racks sit under the two plate parts, and the carriage they turn (pinion,
+# gear stage and flange, drawn 80 x 80 x 50 mm) hangs under them: the slide moves each part and its rods' ends along
+# its diagonal, at +-180 degrees 104.7 mm (74 mm along x and y), past the carriage's centre, so nothing of the carriage
+# may reach up into that plane at any turn. 60 mm leaves 60 - 25 (the carriage's half height) - 7 (a rod's radius
+# under its joint) = 28 mm under every rod's end, above profile.min_clearance_m (25 mm); the tool's bar and the
+# payload hang under the carriage as before. The masses stay at the tool's point, as the model has them: the plate
+# does not tilt, so a part moved along the vertical neither moves the mass the motors carry nor changes the inertia
+# about the tool's axis. Until 14 December 2026 the carriage was drawn in that plane, and the cycle's quarter turn
+# brought a rod's end 14 mm into it.
+carriage_drop_m = 0.06
 
 # The working range: a cylinder with a spherical bottom.
 # [estimate] 1300 mm across as the Quattro s650H; 250 mm high at the edge and 450 mm at the centre.
@@ -493,9 +508,11 @@ torque_band = 0.0
 # gearboxes' twist and backlash under the plate's weight, which the motors' encoders do not see, and the tool's turn
 # off its target in rad (counted as m, as on every machine with a turning axis). [estimate] the positioning accuracy
 # of a delta of this class, +-0.5 mm (Festo EXPT, catalogue 2024/12).
-# The cycle fails it, 4.72 mm: the tool's turn is 30 times the plate's slide ([plate]), so the arms' twist and backlash
-# and the slide's ringing after the traverse turn the tool by 4.7 mrad in the dwell. A finding about the type: with the
-# catalogue's 9 arcmin 9.9 mm; with 1 arcmin and an input shaper at 12 Hz still 0.70 mm.
+# When the machine was added the cycle failed it, 4.72 mm: the tool's turn is 30 times the plate's slide ([plate]), so
+# the arms' twist and backlash and the slide's ringing after the traverse turned the tool by 4.7 mrad in the dwell
+# (with the catalogue's 9 arcmin 9.9 mm; with 1 arcmin and an input shaper at 12 Hz still 0.70 mm). On 14 December 2026
+# it passes, 0.436 mm, and fails within the bounds: at gearbox.backlash_rad's high bound (4 arcmin) 0.510 mm, every
+# other bound alone at most 0.473 mm (sim-cli verdicts delta-h4 --bands, and each bound alone).
 settling_tolerance_m = 0.0005
 # [catalogue] NRB120-05-20: 260 N m rated, 416 N m maximum
 gearbox_rated_torque_nm = 260.0
@@ -521,7 +538,8 @@ required_life_h = 20000.0
 # 90 to 99.95.
 bearing_reliability_percent = 90.0
 # The output speed at which the planet bearings last 20000 h at the rated torque, for the gearbox life.
-# [estimate] as the D3's, not printed for the NRB120-05-20.
+# [estimate] Siemens' figure for the SP100-05-20 at its own rated torque of 347 N m (59 r/min, equipment manual 04/2025,
+# Table 6-74), taken with this NRB120's 260 N m; not printed for the NRB120-05-20.
 gearbox_reference_speed_rpm = 59.0
 # The fatigue of the gearbox's gearing above its rated torque, by Palmgren and Miner's damage sum over the cycle's
 # output torque, on a Woehler line through gearbox_max_torque_nm (M2max) for at most 30000 output revolutions and no
@@ -571,6 +589,11 @@ time_optimal_margin = 1.0
 path_tolerance_m = 0.0
 # For `sim-cli optimise`: the cycle's own 25 mm lift, as if something that high stood between pick and place. The
 # same clearance is kept from every obstacle.
+# Between the machine's own parts too (self-collision): the machine names the parts that meet at a joint, and every
+# other pair is checked. The nearest are the carriage's top and a rod's plate end passing over it, 28 mm
+# (geometry.carriage_drop_m) over the whole turn of the tool and the plate radius's bounds. Until 14 December 2026 the
+# carriage was drawn in the plate parts' plane, the cycle's quarter turn brought a rod's end 14 mm into it, and the
+# check, which then joined every pair nearer than this clearance at the start pose, did not see it.
 min_clearance_m = 0.025
 
 # Low and high bound of the values that are estimates (see the other machines' configs).

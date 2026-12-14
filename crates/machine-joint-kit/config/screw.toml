@@ -54,9 +54,14 @@ bearing_stiffness_n_m = 7.5e8
 # identified by Hosseinkhani (Control Methods for Improving Tracking Accuracy and Disturbance Rejection in Ball
 # Screw Feed Drives, PhD thesis, University of Waterloo, 2013, Table 3.5: 865 rad/s, zeta 0.04).
 axial_damping_ratio = 0.04
-# A nut of light preload, 3 % of dynamic_load_rating_n (makers' light class 2 to 3 %, medium 5 to 7 %). Until 13
-# December 2026 600 N with bounds 300 to 900 N, light to medium unchosen: at 900 N the screw lasted 12000 of the
-# 20000 h required, at 780 N 18100 h. [estimate] the preload of a given nut within +-30 % (the drag torque's tolerance).
+# A nut of light preload, 3 % of dynamic_load_rating_n. Until 13 December 2026 600 N with bounds 300 to 900 N, light to
+# medium unchosen; it went light because at 900 N the screw lasted 12000 of the 20000 h required, at 780 N 18100 h.
+# With the life of ISO 3408-5 that the screw now takes (rerun 14 December 2026, the stiffness held at 3.5e8 N/m):
+# 35167 h at 900 N, 53324 h at 780 N, 179692 h at 510 N and 377364 h at 390 N: the life no longer chooses the class. Nor
+# does a maker's figure in catalog/: HIWIN's preloaded nuts (catalog/hiwin/ball_screws.meta.toml) state their stiffness
+# at a preload of 5 % of C for the high-lead single nut FSH and 10 % for the double nuts FDC and FDW, 650 and 1300 N on
+# this screw, above these bounds, and no light class. [estimate] the preload of a given nut within +-30 % (the drag
+# torque's tolerance); the light class stays an assumption.
 preload_n = 390.0
 # [estimate] Ca and C0a: no maker's nut ([bounds]).
 dynamic_load_rating_n = 13000.0

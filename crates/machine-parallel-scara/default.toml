@@ -611,10 +611,21 @@ settling_tolerance_m = 0.0005
 # torque, and T2B 347 N m, the maximum acceleration torque. Siemens' sheet of the same gearbox (SP100-05-20 in
 # catalog/siemens/gearbox_sp.csv) prints 347 N m as the rated torque and, as the maximum, 278 N m: the geared motor's
 # (15 N m at ratio 20 and 94 %), which motor-peak judges against the motor's own limit.
+# WITTENSTEIN rates T2B for at most 1000 cycles an hour (catalog/wittenstein/gearbox_sp.meta.toml); above that its
+# catalogue lowers it by a shock factor, which the catalogue's files do not carry and which is not applied here. The
+# cycle repeats every 0.906 s, 3970 times an hour, each with several acceleration peaks: gearbox_max_torque_nm may
+# overstate what the gearbox takes.
 gearbox_rated_torque_nm = 259.0
 gearbox_max_torque_nm = 347.0
-# [estimate] a gearbox of this size; not in the catalogue's files.
+# [catalogue] for the arms: WITTENSTEIN SP+ 100 MF, two stages, maximum input speed 6500 r/min (catalog/wittenstein/
+# gearbox_sp.csv). [estimate] for motors 3 and 4, which take it too: the Z motor has no gearbox, and the tool's NRB060's
+# own figure is not in the catalogue's files.
 gearbox_max_input_speed_rpm = 6500.0
+# [catalogue] for the arms: WITTENSTEIN SP+ 100 MF, two stages, ratio 20: n1N, the permitted average input speed at T2N
+# and 20 degC, 3100 r/min (judged against the cycle's mean input speed, pauses included: gearbox-thermal-speed).
+# [estimate] for motors 3 and 4, which take it too (a motor's own table may only change a key this one has): the Z
+# motor has no gearbox, and the tool's NRB060's own figure is not in the catalogue's files.
+gearbox_rated_input_speed_rpm = 3100.0
 # The DC link of the S210 converter. [estimate] as for the EXCT-30: 66 uF for 1.5 kW, the chopper at 770 V.
 dc_link_capacitance_uf = 66.0
 braking_threshold_v = 770.0
@@ -633,9 +644,14 @@ required_life_h = 20000.0
 # [requirement] Reliability of the bearing lives, %: the life factor a1 of ISO 281 (see docs/config-reference.md).
 # 90 to 99.95.
 bearing_reliability_percent = 90.0
-# The output speed at which the planet bearings last 20000 h at the rated torque, for the gearbox life.
-# [estimate] as on the D3: not printed for the NRB080-05-20.
+# The planet bearings' life 20000 h * (n2B / n2) * (M2N / M2eq)^(10/3) takes the output speed n2B and the torque M2N
+# it is stated at from one sheet. [catalogue] Siemens prints n2B = 59 r/min for the SP100, two stages, ratio 20, frame
+# 05 (equipment manual 04/2025, Table 6-74, standard lubricant) at its own rated torque, M2N = 347 N m (Table 6-61), not
+# at WITTENSTEIN's T2N (gearbox_rated_torque_nm above, which the other checks take). Until 14 December 2026 the life
+# took 59 r/min with 259 N m: 0.377 of it. A gearbox named in [parts] brings both where its row prints n2B (Siemens'
+# SP100 rows do) and keeps these two where it does not.
 gearbox_reference_speed_rpm = 59.0
+gearbox_life_reference_torque_nm = 347.0
 # [catalogue] S210 converter 6SL3210-5HE11-5UF0, which D 32 pairs with the 1FK2105-4AF at 400 V: 5 A rated, 19 A maximum
 drive_rated_current_a = 5.0
 drive_max_current_a = 19.0

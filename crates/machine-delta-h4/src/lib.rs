@@ -568,10 +568,12 @@ struct Bending {
 
 pub struct H4 {
     legs: Legs,
-    /// The geometry as configured, for the scene: base and plate radius, the rods' spacing.
+    /// The geometry as configured, for the scene: base and plate radius, the rods' spacing, and how far the carriage's
+    /// centre hangs under the plate parts' plane.
     base_radius: f64,
     plate_radius: f64,
     rod_spacing: f64,
+    carriage_drop: f64,
     elastic: bool,
     g: f64,
     /// The arm's inertia about its joint and its m_LG, the elbow's share of the forearms included, rotor not.
@@ -774,6 +776,7 @@ impl H4 {
             base_radius,
             plate_radius,
             rod_spacing,
+            carriage_drop: cfg.non_negative("geometry.carriage_drop_m")?,
             elastic: cfg.bool("effects.joint_elasticity")?,
             g: if cfg.bool("effects.gravity")? { G } else { 0.0 },
             arm_inertia: i_arm + la * la * elbow,
@@ -1555,7 +1558,7 @@ impl H4 {
     /// The tool's bar under the carriage at p, 0.12 m long, turned by `c`: its two ends.
     fn tool_bar(&self, p: V3, c: f64) -> (V3, V3) {
         let half = [0.06 * c.cos(), 0.06 * c.sin(), 0.0];
-        let under = [p[0], p[1], p[2] - 0.04];
+        let under = [p[0], p[1], p[2] - self.carriage_drop - 0.04];
         (std::array::from_fn(|k| under[k] - half[k]), std::array::from_fn(|k| under[k] + half[k]))
     }
 
@@ -1570,14 +1573,16 @@ impl H4 {
         [(end(0), end(1)), (end(2), end(3))]
     }
 
-    /// The carriage at the tool's point and the payload under it, as `scene` draws them.
+    /// The carriage under the tool's point p (`geometry.carriage_drop_m` under the plate parts' plane, which the rods'
+    /// plate ends pass over as the tool turns) and the payload under it, as `scene` draws them.
     fn on_carriage(&self, p: V3) -> Vec<Part> {
-        let mut parts = vec![Part::new("carriage", Shape::Box { size: [0.08, 0.08, 0.05] }, p, [0.55, 0.55, 0.6])];
+        let at = [p[0], p[1], p[2] - self.carriage_drop];
+        let mut parts = vec![Part::new("carriage", Shape::Box { size: [0.08, 0.08, 0.05] }, at, [0.55, 0.55, 0.6])];
         if self.payload_share > 0.0 && self.m_payload > 0.0 {
             parts.push(Part::new(
                 "payload",
                 Shape::Box { size: [0.12, 0.12, 0.08] },
-                [p[0], p[1], p[2] - 0.1],
+                [p[0], p[1], at[2] - 0.1],
                 [0.2, 0.7, 0.3],
             ));
         }
@@ -2268,7 +2273,7 @@ impl Machine for H4 {
         });
     }
 
-    /// The carriage's centre, the tool's point: the machine's frame is the scene's.
+    /// The tool's point, the plate parts' centre (the carriage hangs under it): the machine's frame is the scene's.
     fn scene_point(&self, tool_pose: &[f64]) -> Option<[f64; 3]> {
         Some([tool_pose[0], tool_pose[1], tool_pose[2]])
     }
@@ -2297,6 +2302,29 @@ impl Machine for H4 {
         }
         out.push(capsule(self.tool_bar([x[0], x[1], x[2]], self.turn(s).0), TOOL_BAR_WIDTH));
         out
+    }
+
+    /// The parts that meet at a joint, as `collision_capsules` and `collision_bodies` order them: the carriage with the
+    /// plate parts whose racks it hangs from, the tool's bar it carries and the payload under it; the tool's bar with
+    /// the plate parts and the payload it grips; each plate part with the rods on its ends; each pair of rods with its
+    /// upper arm. Every other pair is checked, rods against rods and the carriage against the rods' ends too: the
+    /// tool's turn slides the plate parts, and the rods' ends with them, over the carriage.
+    fn connected_bodies(&self, _s: &[f64], boxes: usize, capsules: usize) -> Option<Vec<(usize, usize)>> {
+        if capsules != 15 {
+            return None;
+        }
+        let (plate, tool) = (|part: usize| boxes + part, boxes + 14);
+        let rods = |k: usize| [boxes + 2 + 3 * k, boxes + 3 + 3 * k];
+        let mut pairs = vec![(0, plate(0)), (0, plate(1)), (0, tool), (plate(0), tool), (plate(1), tool)];
+        // The payload hangs from the tool, below the carriage.
+        if boxes > 1 {
+            pairs.extend([(1, tool), (0, 1)]);
+        }
+        for k in 0..4 {
+            let (on, arm, [a, b]) = (plate(k / 2), boxes + 4 + 3 * k, rods(k));
+            pairs.extend([(on, a), (on, b), (a, arm), (b, arm)]);
+        }
+        Some(pairs)
     }
 
     /// With effects.joint_elasticity: per arm its gearbox's spring (K1) between the rotor and the rest of the motor's

@@ -305,6 +305,7 @@ param-pulley_bearing_fatigue_limit_n = Ermüdungsgrenzbelastung C_u des Lagers d
 param-pulley_bearing_mean_diameter_mm = Mittlerer Durchmesser des Lagers der Scheibenwelle [mm]
 param-gearbox_gearing_wohler_exponent = Verzahnung des Getriebes, Exponent der Wöhlerlinie
 param-gearbox_reference_speed_rpm = Bezugsdrehzahl am Getriebeabtrieb für 20000 h bei Nennmoment [1/min]
+param-gearbox_life_reference_torque_nm = Getriebemoment, zu dem die Bezugsdrehzahl n2B angegeben ist (selbes Datenblatt) [N m]
 param-belt_width_mm = Riemenbreite [mm]
 param-belt_service_factor = Betriebsfaktor auf die Zahnbelastung des Riemens
 param-belt_teeth_in_mesh = Eingreifende Riemenzähne an einer Antriebsscheibe

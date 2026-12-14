@@ -254,6 +254,11 @@ substeps = 4
 
 [crane]
 # [estimate] Where the rope leaves the trolley's sheave, over the floor (m).
+# At its low bound, 4.8 m, the cycle no longer repeats itself: the sway left at a pass's end (residual-sway fails
+# as shipped and at every bound, 0.28 to 0.40 m) loads the next pass differently, two passes started at the same
+# rises settle 0.59 K apart (thermal-cycle-repeat), and the warm start ends unconverged, 0.72 K (thermal-warm-start).
+# Not the solver's failing: no start temperature settles a cycle that does not repeat (sim-cli verdicts overhead-crane
+# --bands, and each bound alone, 14 December 2026; every other bound alone at most 0.098 K).
 rope_exit_height_m = 5.0
 # [estimate] The girder with its end carriages and the bridge drive; the trolley with the hoist on it (drum, gearbox,
 # motor); the hook block. The payload hangs from the hook with effects.payload and a segment's payload.
