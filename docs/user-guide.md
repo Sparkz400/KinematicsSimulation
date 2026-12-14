@@ -187,8 +187,9 @@ config, whose grip follows the belt: until 14 December 2026 it read 0 against th
 setpoint (`tracking`), no two own parts to check (`self-collision`), or judged only by `sim-cli stop`
 (`stopping-distance` and, with the DC link simulated, `stop-dc-link`, where the config rates the stop). A check none of
 whose ratings the config has is not asked for and not listed; nor is `gearbox-life` for a strain wave gear, which
-`strain-wave-life` judges. A check not judged is no failure: the exit code stays 0 for it, and `report` says "no check
-fails, N not judged" in place of "every check passes". Then, without `--bands`, the checks whose limit is an estimate, a
+`strain-wave-life` judges. A check not judged is no failure: the exit code stays 0 for it, and where it could be judged
+here and is not (a rating missing, or judged by `sim-cli stop` alone) `report` says "no check fails, N not judged" in
+place of "every check passes"; a check the machine or its cycle has nothing to judge for is listed but not counted. Then, without `--bands`, the checks whose limit is an estimate, a
 placeholder or a value no tag names, which a run with `--bands` tests at their bounds (a value without bounds in
 `[bounds]` at its own value only).
 

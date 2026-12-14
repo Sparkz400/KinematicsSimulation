@@ -119,7 +119,7 @@ Bestellnummer des Motors in das Feld „Motor (Katalog)“ unter
 
 ```text
 > sim-cli report single-axis --set mass.payload_kg=3 --out report.html
-Report written, no check fails, 1 not judged: report.html
+Report written, every check passes: report.html
 ```
 
 `--out report.pdf` schreibt ein PDF, `--bands` fügt die Fehlerbänder an. Im Browser speichert „Als CSV speichern“ die

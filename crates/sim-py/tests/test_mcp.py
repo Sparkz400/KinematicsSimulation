@@ -114,10 +114,12 @@ def test_describe_check_analyze_margins_accuracy(machine):
     # The verdicts as ks.verdicts gives them, tightest first, with a meaning and a margin.
     sizing = call("check_sizing", session=machine, top=500)
     v = ks.verdicts(cfg)
-    # A check not judged is no pass: "passed" said true with checks unjudged before 14 December 2026.
+    # A check that could be judged and is not is no pass: "passed" said true with such checks before 14 December 2026.
+    # One the machine has nothing to judge for (gap false: no two own parts, no axis of the kind) is listed only.
     unjudged = ks.not_judged(cfg, v)
     assert sizing["row_count"] == len(v["check"])
-    assert sizing["passed"] == (bool(np.all(v["ok"])) and len(unjudged["check"]) == 0)
+    assert sizing["passed"] == (bool(np.all(v["ok"])) and not any(unjudged["gap"]))
+    assert [n["gap"] for n in sizing["not_judged"]] == list(unjudged["gap"])
     rows = sizing["rows"]
     assert all(r["meaning"] and not r["meaning"].startswith("check-") for r in rows)
     margins = [r["margin_share"] for r in rows if r["ok"] and r["margin_share"] is not None]

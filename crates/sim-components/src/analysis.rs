@@ -974,7 +974,9 @@ impl Tally {
             }
             for (k, (&i, (peak, cubed))) in self.guides.iter().zip(&mut self.guide_loads).enumerate() {
                 let weight = self.guide_axes[k].map_or(1.0, |a| rate[a].abs());
-                (*peak, *cubed) = (peak.max(self.sample[i]), *cubed + self.sample[i].powi(3) * weight);
+                // The load's size: a guide pressed from the other side wears it alike (ISO 14728-1 takes |F|).
+                let load = self.sample[i].abs();
+                (*peak, *cubed) = (peak.max(load), *cubed + load.powi(3) * weight);
                 self.guide_weights[k] += weight;
             }
             if let (0, Some(i)) = (self.steps, self.slack) {

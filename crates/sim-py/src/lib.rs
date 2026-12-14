@@ -694,7 +694,8 @@ fn set_marks(out: &Bound<'_, PyDict>, (units, sources, notes): Marks) -> PyResul
 
 /// The checks the config asks for that `judged` (a dict of `verdicts`, of the same config) has no row of, and why
 /// (`marks::not_judged`): a rating missing, no axis of the kind, no own parts to check, or judged by `stop` alone.
-/// A dict of columns "check", "motor", "reason" (in `lang`). Such a check is no pass and no failure.
+/// A dict of columns "check", "motor", "reason" (in `lang`) and "gap" (`NotJudged::is_gap`). Such a check is no pass and
+/// no failure.
 #[pyfunction]
 #[pyo3(signature = (config, judged, *, lang="en"))]
 fn not_judged(py: Python<'_>, config: &PyConfig, judged: &Bound<'_, PyDict>, lang: &str) -> PyResult<Py<PyDict>> {
@@ -722,6 +723,7 @@ fn not_judged(py: Python<'_>, config: &PyConfig, judged: &Bound<'_, PyDict>, lan
     out.set_item("check", found.iter().map(|n| n.check).collect::<Vec<_>>())?;
     out.set_item("motor", found.iter().map(|n| n.motor.map(|k| ids[k])).collect::<Vec<_>>())?;
     out.set_item("reason", found.iter().map(|n| n.text(&tr)).collect::<Vec<_>>())?;
+    out.set_item("gap", found.iter().map(|n| n.is_gap()).collect::<Vec<_>>())?;
     Ok(out.unbind())
 }
 

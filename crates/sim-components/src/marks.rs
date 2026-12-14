@@ -431,6 +431,14 @@ pub struct NotJudged {
 }
 
 impl NotJudged {
+    /// Whether the check could be judged here and is not: a rating missing ("missing"), or a check `sim-cli stop` alone
+    /// judges ("stop-only"). Every other reason says the machine or its cycle has nothing the check could judge (no axis
+    /// of the kind, no dwell, no motion of the setpoint, no load across the guide, no two own parts): listed, but no gap
+    /// in the sign-off (`report`'s count, the MCP `passed`).
+    pub fn is_gap(&self) -> bool {
+        matches!(self.reason, "not-judged-missing" | "not-judged-stop-only")
+    }
+
     pub fn text(&self, tr: &Translations) -> String {
         tr.tr_arg(self.reason, &self.detail)
     }

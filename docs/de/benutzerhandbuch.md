@@ -195,7 +195,7 @@ eigenen Teile zum Prüfen (`self-collision`), oder nur von `sim-cli stop` bewert
 simuliertem Zwischenkreis, `stop-dc-link`, wo die Konfiguration den Halt bewertet). Eine Prüfung, von deren Nenngrößen
 die Konfiguration keine hat, wird nicht gefragt und nicht genannt; ebenso wenig `gearbox-life` bei einem
 Wellgetriebe, das `strain-wave-life` bewertet. Eine nicht bewertete Prüfung ist kein Fehlschlag: Der Exit-Code bleibt
-dafür 0, und `report` meldet „keine Prüfung durchgefallen, N nicht bewertet“ statt „alle Prüfungen bestanden“. Danach, ohne `--bands`, die Prüfungen, deren Grenze eine
+dafür 0, und wo sie hier bewertet werden könnte und es nicht wird (eine Kennzahl fehlt, oder nur `sim-cli stop` bewertet sie), meldet `report` „keine Prüfung durchgefallen, N nicht bewertet“ statt „alle Prüfungen bestanden“; eine Prüfung, für die Maschine oder Zyklus nichts zu bewerten haben, steht in der Liste, zählt aber nicht. Danach, ohne `--bands`, die Prüfungen, deren Grenze eine
 Schätzung, ein Platzhalter oder ein Wert ohne Kennzeichnung ist; ein Lauf mit `--bands` prüft sie an ihren Grenzen
 (ein Wert ohne Grenzen in `[bounds]` nur an seinem eigenen Wert).
 

@@ -607,7 +607,7 @@ async def check_sizing(
     motor the value, the limit, the margin, a one-line meaning, the unit, where the limit comes from (source) and notes;
     tightest first. not_judged lists the checks asked for that were not judged, and why. `bands` adds each check's
     range with each estimate alone at its bounds and whether that worst case passes (slower). passed: no check failed,
-    none was left unjudged, and with `bands` none failed in its worst case either."""
+    none that could be judged was left unjudged (gap), and with `bands` none failed in its worst case either."""
     cfg = _config(session)
     r = await _call(ctx, "verdicts", ks.verdicts, cfg, bands=bands, path=path)
     rows = []
@@ -622,12 +622,12 @@ async def check_sizing(
     failed = [f"{x['check']}" + (f" ({x['motor']})" if x["motor"] else "") for x in nominal if not x["ok"]]
     unjudged = ks.not_judged(cfg, r)
     not_judged = [
-        {"check": c, "motor": m, "reason": why}
-        for c, m, why in zip(unjudged["check"], unjudged["motor"], unjudged["reason"])
+        {"check": c, "motor": m, "reason": why, "gap": gap}
+        for c, m, why, gap in zip(unjudged["check"], unjudged["motor"], unjudged["reason"], unjudged["gap"])
     ]
     worst_case_failed = [x["check"] for x in rows if x.get("worst_ok") is False]
     out = {
-        "passed": not failed and not not_judged and not (bands and worst_case_failed),
+        "passed": not failed and not any(n["gap"] for n in not_judged) and not (bands and worst_case_failed),
         "failed": failed,
         "not_judged": not_judged,
         # As `sim-cli verdicts` names them: a value no tag names is no better than an estimate.
@@ -637,7 +637,7 @@ async def check_sizing(
         **_capped(rows, top),
         "notes": "margin_share: share of the limit left (negative: exceeded by). value and limit are in unit. source: "
         "where the limit comes from; a pass on an estimate, a placeholder or a value no tag names (on_estimates) is no "
-        "pass on catalogue data. passed is false while a check fails, is not judged (not_judged) or, with bands, fails in "
+        "pass on catalogue data. passed is false while a check fails, could be judged and is not (not_judged with gap true: a rating missing, or judged by the stop study alone) or, with bands, fails in "
         "its worst case (worst_case_failed). A life above 1e6 h (note life-above-1e6-h) only says the part does not wear "
         "out on this cycle. "
         + (
