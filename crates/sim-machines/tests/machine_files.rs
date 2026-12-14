@@ -1142,5 +1142,14 @@ fn a_machine_files_motors_are_named_after_the_axis_they_drive() {
         assert_eq!(names("xyz-portal.toml"), ["Motor X", "Motor Y", "Motor Z"], "{lang}");
         assert_eq!(names("dual-gantry.toml"), ["Motor X1", "Motor X2", "Motor Y"], "{lang}");
         assert_eq!(names("corexy.toml"), ["Motor A", "Motor B"], "{lang}");
+        // A key the file gives is its name, translated where a registered machine has it, else as written.
+        let text = std::fs::read_to_string(root().join("machines/xyz-portal.toml")).unwrap();
+        let named =
+            sim_machines::load_text(&text.replacen("id = \"mx\"", "id = \"mx\"\nkey = \"Spindle X\"", 1), "named")
+                .unwrap();
+        let tr = translations(lang, named);
+        let motors: Vec<String> =
+            (named.build)(&named.config()).unwrap().motors().iter().map(|m| tr.tr(m.key).to_string()).collect();
+        assert_eq!(motors, ["Spindle X", "Motor Y", "Motor Z"], "{lang}");
     }
 }
