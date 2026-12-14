@@ -538,8 +538,15 @@ pub fn not_judged<'a>(
     }
     // Guides the machine reports, but whose load the model leaves at 0 over the pass (`CycleLoad::guides`).
     if machine.signal_infos().iter().any(|s| s.id.starts_with("axis.") && s.id.ends_with(".guide_load")) {
+        // The life's row needs the required life too, and a guide-load row means a guide is loaded: then a life
+        // missing has another reason than this one.
+        let asked = |check: &str, rating: &str| {
+            cfg.get(&format!("ratings.{rating}")).is_ok()
+                && (check == "guide-load"
+                    || (cfg.get("ratings.required_life_h").is_ok() && !has_row("guide-load", None)))
+        };
         for (check, rating) in [("guide-load", "guide_max_load_n"), ("guide-life", "guide_dynamic_load_rating_n")] {
-            if cfg.get(&format!("ratings.{rating}")).is_ok() && !has_row(check, None) {
+            if asked(check, rating) && !has_row(check, None) {
                 let reason = "not-judged-no-guide-load";
                 out.push(NotJudged { check, motor: None, reason, detail: String::new() });
             }
