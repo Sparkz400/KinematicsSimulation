@@ -2174,7 +2174,7 @@ The signals:
 | Signal | Unit | Meaning |
 | --- | --- | --- |
 | `time` | s | Simulated time |
-| `payload` | 0 to 1 | The share of the payload the machine carries: 1 attached, 0 not, rising over the gripper's close time and falling over its open time with `effects.gripper_time` |
+| `payload` | 0 to 1 | The share of the payload the machine carries: 1 attached, 0 not, rising over the gripper's close time and falling over its open time with `effects.gripper_time` (the controller's share: the crane and the joint arm take the load as a step when the gripper is done) |
 | `axis.<id>.position`, `.velocity` | m, m/s | Tool position and speed (on the T-gantry in X: of the tool tip over the floor, which is the carriage on the beam plus `frame.deflection` plus `axis.x.tool_deflection`) |
 | `axis.<id>.position_setpoint`, `.velocity_setpoint`, `.acceleration_setpoint` | m, m/s, m/s² | The controller's setpoints, after input shaping and before the fieldbus delay, as the last profile cycle set them |
 | `setpoint_age` | s | How long ago, at the sample, the profile cycle set those setpoints (0 to one cycle): the plan now is position + (velocity + acceleration · age / 2) · age, what the [tool position error](model-reference.md#tool-position-error) is measured against |
