@@ -135,9 +135,10 @@ pub fn from_text(
     Ok(entry)
 }
 
-/// Per language, a name for each motor of a machine file (`motor-named`): "Motor X" after the one axis it drives
-/// (numbered where several motors drive it alone, "Motor X1"), else by its id ("Motor a"). `sim_machines::translations`
-/// puts them beneath the names a registered machine has for the same key, so a borrowed name stays.
+/// Per language, a name for each motor of a machine file that keeps the default key `motor-<id>` (`motor-named`):
+/// "Motor X" after the one axis it drives (numbered where several motors drive it alone, "Motor X1"), else by its id
+/// ("Motor a"). `sim_machines::translations` puts them beneath the names a registered machine has for the same key, so
+/// a borrowed name stays; a key the file gives is its name as it is (translated where a registered machine has it).
 fn motor_names(net: &Netlist, motors: &[sim_core::MotorInfo]) -> Vec<(&'static str, String)> {
     let axes_of = |k: usize| -> Vec<usize> {
         let Some(motor) = net.motors.get(k).filter(|_| net.motors.len() == motors.len()) else { return Vec::new() };
@@ -169,8 +170,10 @@ fn motor_names(net: &Netlist, motors: &[sim_core::MotorInfo]) -> Vec<(&'static s
         .map(|lang| {
             let mut tr = sim_core::i18n::Translations::default();
             sim_components::I18N.iter().filter(|(l, _)| *l == lang).for_each(|(_, text)| tr.add(text));
-            let lines =
-                (0..motors.len()).map(|k| format!("{} = {}\n", motors[k].key, tr.tr_arg("motor-named", &label(k))));
+            let default = |k: &usize| motors[*k].key == format!("motor-{}", motors[*k].id);
+            let lines = (0..motors.len())
+                .filter(default)
+                .map(|k| format!("{} = {}\n", motors[k].key, tr.tr_arg("motor-named", &label(k))));
             (lang, lines.collect())
         })
         .collect()
