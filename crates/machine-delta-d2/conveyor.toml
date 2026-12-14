@@ -416,7 +416,8 @@ settling_tolerance_m = 0.0005
 # (15 N m at ratio 20 and 94 %), which motor-peak judges against the motor's own limit.
 # WITTENSTEIN rates T2B for at most 1000 cycles an hour (catalog/wittenstein/gearbox_sp.meta.toml); above that its
 # catalogue lowers it by a shock factor, which the catalogue's files do not carry and which is not applied here. The
-# cycle repeats every 1 s, 3600 times an hour: gearbox_max_torque_nm may overstate what the gearbox takes.
+# cycle repeats every 1 s, 3600 times an hour, each with several acceleration peaks: gearbox_max_torque_nm may
+# overstate what the gearbox takes.
 gearbox_rated_torque_nm = 259.0
 gearbox_max_torque_nm = 347.0
 # [catalogue] WITTENSTEIN SP+ 100 MF, two stages: maximum input speed 6500 r/min.

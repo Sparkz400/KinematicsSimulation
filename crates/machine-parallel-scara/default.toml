@@ -612,17 +612,19 @@ settling_tolerance_m = 0.0005
 # (15 N m at ratio 20 and 94 %), which motor-peak judges against the motor's own limit.
 # WITTENSTEIN rates T2B for at most 1000 cycles an hour (catalog/wittenstein/gearbox_sp.meta.toml); above that its
 # catalogue lowers it by a shock factor, which the catalogue's files do not carry and which is not applied here. The
-# cycle repeats every 0.906 s, 3970 times an hour: gearbox_max_torque_nm may overstate what the gearbox takes.
+# cycle repeats every 0.906 s, 3970 times an hour, each with several acceleration peaks: gearbox_max_torque_nm may
+# overstate what the gearbox takes.
 gearbox_rated_torque_nm = 259.0
 gearbox_max_torque_nm = 347.0
 # [catalogue] for the arms: WITTENSTEIN SP+ 100 MF, two stages, maximum input speed 6500 r/min (catalog/wittenstein/
 # gearbox_sp.csv). [estimate] for motors 3 and 4, which take it too: the Z motor has no gearbox, and the tool's NRB060's
 # own figure is not in the catalogue's files.
 gearbox_max_input_speed_rpm = 6500.0
-# Not rated here: the arms' gearboxes' n1N, WITTENSTEIN's permitted average input speed at T2N and 20 degC, 3100 r/min
-# for the SP+ 100 MF, two stages, ratio 20 (gearbox_rated_input_speed_rpm, gearbox-thermal-speed), which the D2 and D3
-# rate. A motor's own table ([ratings.1]) may only change a key the shared one has, and in the shared one it would
-# judge the Z motor, which has no gearbox, and the tool's NRB060, whose figure the catalogue does not have, against it.
+# [catalogue] for the arms: WITTENSTEIN SP+ 100 MF, two stages, ratio 20: n1N, the permitted average input speed at T2N
+# and 20 degC, 3100 r/min (judged against the cycle's mean input speed, pauses included: gearbox-thermal-speed).
+# [estimate] for motors 3 and 4, which take it too (a motor's own table may only change a key this one has): the Z
+# motor has no gearbox, and the tool's NRB060's own figure is not in the catalogue's files.
+gearbox_rated_input_speed_rpm = 3100.0
 # The DC link of the S210 converter. [estimate] as for the EXCT-30: 66 uF for 1.5 kW, the chopper at 770 V.
 dc_link_capacitance_uf = 66.0
 braking_threshold_v = 770.0

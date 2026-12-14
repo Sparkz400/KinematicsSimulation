@@ -5516,8 +5516,10 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
   Siemens' 347 N m as M2N and keeps 156.4: the life then 2.65 times too long (the configs say so). The H4 keeps 59
   r/min with its NRB120's 260 N m, an estimate. T2B 347 N m holds for at most 1000 cycles an hour (WITTENSTEIN); the
   shock factor above that is not in `catalog/`, said in the configs (the D2 and D3 cycles run 3600 to 5000 an hour).
-- **Parallel SCARA's n1N** not added: a motor's own `[ratings.<id>]` may only change a key the shared table has, and
-  the shared key would judge the Z motor (no gearbox) and the tool's NRB060 against WITTENSTEIN's 3100 r/min.
+- **Parallel SCARA's n1N** 3100 r/min added to the shared `[ratings]` (a motor's own `[ratings.<id>]` may only change
+  a key the shared table has), tagged catalogue for the arms and estimate for the Z motor (no gearbox) and the tool's
+  NRB060, which take it too; gearbox-thermal-speed 308 / 308 / 461 / 267 r/min, all pass. Its 6500 r/min maximum input
+  speed tagged the same way (was an estimate "not in the catalogue's files").
 - **parts-missed** at the pass's own rate: 3.553e-15 a minute, a FAIL at a bound of the T-gantry conveyor, was the
   rounding of a pass measured in steps; `analysis::missed_per_minute` counts a surplus above what one step resolves,
   60 · dt / T² a minute. `verdicts t-gantry --config conveyor.toml --bands`: parts-missed 0 at every bound.
