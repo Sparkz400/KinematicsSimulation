@@ -36,7 +36,9 @@ def test_the_fmu_controller_example_follows_its_move(tmp_path):
     out = subprocess.run([sys.executable, str(ROOT / "examples" / "fmu_controller.py"), str(fmu)], cwd=ROOT,
                          capture_output=True, text=True, check=True).stdout.splitlines()
     # The inertia at the motor as docs/python.md works it out by hand: 6 kg (0.02/5)^2 + 0.26 kg (0.02/5)^2
-    # + 1e-4/25 + 0.3e-4 = 1.344e-4 kg m^2.
-    assert out[0].startswith("inertia at the motor 0.0001344 "), out[0]
+    # + 1e-4/25 + 0.3e-4 = 1.344e-4 kg m^2, measured from two torques within 0.5 % of it (1.346e-4 since the guides'
+    # bristle damping fades with the speed, 13 December 2026: the friction during the measurement moves it a little).
+    measured = float(re.search(r"inertia at the motor (\S+) ", out[0]).group(1))
+    assert abs(measured / 1.344e-4 - 1) < 5e-3, out[0]
     # The 20 rad move is followed within 0.2 rad (the README shows 0.105 at the peak).
     assert float(out[-1].split()[-2]) < 0.2, out[-1]
