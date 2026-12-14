@@ -5578,3 +5578,23 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
 - **Screw preload** stays 390 N; the rationale gives the ISO 3408-5 lives (35167 h at 900 N to 377364 h at 390 N) and
   HIWIN's 5 % / 10 % of C reference preloads, above the bounds. Stepper axis: n2B dropped (no gearbox). The NRB120's
   hand-typed n1max, FR,max, FR,eq and n2B are named in `gearbox_nrb.meta.toml` with their document.
+
+## Open items: the winder's n2B, the ELGA's settling (2026-12-14)
+
+- **Winder gearbox life judged.** `ratings.gearbox_reference_speed_rpm` 695 r/min with
+  `gearbox_life_reference_torque_nm` 65 N m, an estimate: the winder's gearbox is no maker's (60 / 100 N m, ratio 7);
+  the pair is Siemens' NRB080 with ratio 7 for the 1FK2206 (65 / 104 N m, `gearbox_nrb.csv`), n2B from Table 6-15 of
+  the equipment manual 04/2025 (A5E54515894B AA; the NRK090 and NLC080 read the same; the table's NRB060 and NRB120 at
+  ratio 5, 175 and 805 r/min, are the configs' figures from the 01/2023 manual). Bounds 353 to 1600 r/min, the same
+  size at ratios 5 and 8. `verdicts winder`: gearbox-life unwind 12846401 h, rewind 357717914 h (both "not judged:
+  needs ratings.gearbox_reference_speed_rpm" before); `--bands` 6524863 to 29574449 h and 181689818 to 823523256 h,
+  in proportion to n2B; `report winder` "every check passes" (was "no check fails, 2 not judged").
+  `verdicts_name_the_source_unit_and_notes_and_what_was_not_judged` judges the shipped file and takes the not-judged
+  case from the file without n2B (seen failing with the config change taken out).
+- **ELGA-TB-KF-80 settling** (`--set 'parts.axis="ELGA-TB-KF-80"' --set effects.friction_feedforward=true` on the
+  single axis): 0.1024 mm against 0.1 mm. Not a tuning fault and not the rescaled characteristic: the guide holds the
+  carriage with up to its breakaway while the belt carries that force, which a motor encoder does not see,
+  F_breakaway / (EA (1/L1 + 1/L2)) = 55.27 / 7.61e5 = 0.073 mm as configured and 0.136 mm at the corner of the axis's
+  bounds; worst corner run 0.1336 mm without, 0.1824 mm with the friction fed forward, 0.1548 mm with `sim-cli tune`'s
+  gain, 0.0887 mm with the position loop on a load-side scale (`effects.load_encoder`). Traced in
+  `docs/development/vendor-tool-crosscheck.md`; no config names the axis, nothing changed in code or configs.

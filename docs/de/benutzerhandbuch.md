@@ -186,9 +186,9 @@ eine Zeile beruht:
   die Seilkraft.
 
 Auf dem Fehlerkanal stehen die Prüfungen, nach denen die Konfiguration fragt, die aber nicht bewertet wurden, jeweils
-mit Grund: eine Nenngröße fehlt neben anderen derselben Prüfung (der Wickler hat `required_life_h` und das Nennmoment
-eines Getriebes, aber kein `gearbox_reference_speed_rpm`: `gearbox-life (unwind): not judged: needs
-ratings.gearbox_reference_speed_rpm`), keine Achse dieser Art (`settling` beim sechsachsigen Arm, der keine Achse in m
+mit Grund: eine Nenngröße fehlt neben anderen derselben Prüfung (eine Konfiguration mit `required_life_h` und dem
+Nennmoment eines Getriebes, aber ohne `gearbox_reference_speed_rpm`, wie die des Wicklers bis zum 14. Dezember 2026:
+`gearbox-life (unwind): not judged: needs ratings.gearbox_reference_speed_rpm`), keine Achse dieser Art (`settling` beim sechsachsigen Arm, der keine Achse in m
 hat), keine Verweilzeit im Durchlauf (`settling` in einer Förderband-Konfiguration, deren Griff dem Band folgt: bis zum
 14. Dezember 2026 stand dort 0 gegen die Toleranz, bestanden), keine Bewegung des Sollwerts (`tracking`), keine zwei
 eigenen Teile zum Prüfen (`self-collision`), oder nur von `sim-cli stop` bewertet (`stopping-distance` und, mit

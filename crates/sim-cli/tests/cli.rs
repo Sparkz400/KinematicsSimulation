@@ -2692,15 +2692,27 @@ fn tune_exits_1_where_its_targets_are_not_met() {
     }
 }
 
-/// The web unwind machine (MACHINES[26]) judged as shipped: each row ends with its unit, where its limit comes from and its notes; the gearbox life
-/// it cannot judge (a rated torque and a required life, no reference speed) is named on the error stream, not left out
-/// in silence, with the checks whose limits are estimates; the exit code stays 0. The full DC link reads "link-full",
-/// not a figure at its limit. Before 13 December 2026 the table had five columns and the error stream said nothing of
-/// the gearbox life. And the six-axis arm, which has no axis in m, has no "settling" row (it read 0 against 5 mm, ok)
-/// but names it as not judged.
+/// The web unwind machine (MACHINES[26]) judged: each row ends with its unit, where its limit comes from and its notes;
+/// a gearbox life it cannot judge (its file without the reference speed: a rated torque and a required life, no n2B) is
+/// named on the error stream, not left out in silence, with the checks whose limits are estimates; the exit code stays
+/// 0. As shipped it rates n2B (since 14 December 2026) and judges the life. The full DC link reads "link-full", not a
+/// figure at its limit. Before 13 December 2026 the table had five columns and the error stream said nothing of the
+/// gearbox life. And the six-axis arm, which has no axis in m, has no "settling" row (it read 0 against 5 mm, ok) but
+/// names it as not judged.
 #[test]
 fn verdicts_name_the_source_unit_and_notes_and_what_was_not_judged() {
-    let run = cli(&["verdicts", MACHINES[26].id]);
+    let shipped = cli(&["verdicts", MACHINES[26].id]);
+    assert_eq!(shipped.status.code(), Some(0), "{}", text(&shipped.stderr));
+    let judged = text(&shipped.stdout).contains("gearbox-life,unwind,")
+        && text(&shipped.stdout).contains("gearbox-life,rewind,");
+    assert!(judged && !text(&shipped.stderr).contains("not judged: needs"), "{}", text(&shipped.stderr));
+    let original = MACHINES[26].default_config;
+    // The rating and its bounds.
+    let without: Vec<&str> = original.lines().filter(|l| !l.contains("gearbox_reference_speed_rpm =")).collect();
+    assert_eq!(without.len() + 2, original.lines().count());
+    let gap = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("unwind-without-n2b.toml");
+    std::fs::write(&gap, without.join("\n")).unwrap();
+    let run = cli(&["verdicts", MACHINES[26].id, "--config", gap.to_str().unwrap()]);
     assert_eq!(run.status.code(), Some(0), "{}", text(&run.stderr));
     let (out, err) = (text(&run.stdout), text(&run.stderr));
     let row = |check: &str| -> Vec<String> {

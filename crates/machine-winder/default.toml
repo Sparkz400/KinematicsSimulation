@@ -327,6 +327,17 @@ settling_tolerance_m = 0.001
 gearbox_rated_torque_nm = 60.0
 gearbox_max_torque_nm = 100.0
 gearbox_max_input_speed_rpm = 6000.0
+# The output speed n2B at which the planet bearings last 20000 h at the torque M2N it is stated at, for the gearbox
+# life 20000 h * (n2B / n2) * (M2N / M2eq)^(10/3); M2N from the same sheet, so that the formula takes one pair.
+# [estimate] the gearbox above is no maker's; taken from Siemens' gearbox of its size and ratio for the 1FK2206, the
+# NRB080 with ratio 7 (65 N m rated, 104 N m maximum: catalog/siemens/gearbox_nrb.csv): n2B 695 r/min at its rated
+# torque (equipment manual "Planetary gearboxes for 1FK2 and 1FT2 servomotors", 04/2025, A5E54515894B AA, Table 6-15;
+# the NRK090 and NLC080 with ratio 7 read the same, Tables 6-36 and 6-57; read from the PDF's text layer, not checked
+# against the rendered page). Bounds: Siemens' one-stage gearboxes of that size at the ratios beside 7, 353 r/min
+# (ratio 5) and 1600 r/min (ratio 8). M2N has none: it names the torque n2B is stated at, the pair's uncertainty is
+# n2B's.
+gearbox_reference_speed_rpm = 695.0
+gearbox_life_reference_torque_nm = 65.0
 # [catalogue] Each Motor Module's DC link capacitance, 6SL3120-1TE15-0AD0 (catalog/siemens); the line-up's whole link with
 # the Smart Line Module 6SL3130-6AE15-0AB1 (220 uF) and the Braking Module 6SL3100-1AE31-0AB1 (110 uF, switching in at
 # 770 V) holds 550 uF.
@@ -461,6 +472,7 @@ motor.d_inductance_h = [0.009, 0.015]
 motor.winding_resistance_share = [0.2, 0.5]
 motor.winding_time_constant_s = [20.0, 120.0]
 ratings.drive_base_load_current_a = [4.0, 4.5]
+ratings.gearbox_reference_speed_rpm = [353.0, 1600.0]
 ratings.drive_overload_time_constant_s = [2.0, 60.0]
 ratings.drive_max_current_time_s = [0.1, 1.0]
 ratings.dc_link_discharge_time_constant_s = [30.0, 300.0]
