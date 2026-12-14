@@ -23,7 +23,8 @@ substeps = 4
 
 # Parts by name from the catalogue in catalog/, as for every machine (see docs/config-reference.md). Named here, they
 # would replace the numbers below when the config is loaded; the numbers below are those parts' own, written out
-# (motor 1FK2105-6AF at 400 V, gearbox NRB120-05-20, converter 6SL3210-5HE12-0UF0), so that the config reads as it
+# (motor 1FK2105-6AF at 400 V, gearbox WITTENSTEIN SP+ 100 MF, two stages, ratio 20, 19 mm clamping hub, reduced
+# backlash, converter 6SL3210-5HE12-0UF0), so that the config reads as it
 # runs. "" names none.
 [parts]
 motor = ""
@@ -318,11 +319,19 @@ torque_constant_at_max_current_nm_a = 1.0
 brake_torque_nm = 12.0
 
 # The gearbox of each arm.
-# [catalogue] Siemens NRB120-05-20 (catalog/siemens/gearbox_nrb.csv): ratio 20, 96 % at full load, 75630 N m/rad,
-# 1.57 kg cm2 at the input; 260 N m rated, 416 N m maximum ([ratings]). Its backlash [estimate] 3 arcmin, a
-# reduced-backlash planetary (catalogue: 9 arcmin), bounded 2 to 4 arcmin.
-# The ratio is chosen: on the cycle the motors turn at most at 117 rad/s of the rated 314 and take at most 13.8 N m of
-# the 24 (motor 1, along the cycle); the gearbox passes at most 243 N m of its 416. The NRB080 of the D3 (192 N m)
+# [catalogue] WITTENSTEIN alpha SP+ 100 MF, two stages, ratio 20, with the 19 mm clamping hub of the 1FK2105's shaft
+# (catalog/wittenstein/gearbox_sp.csv; catalog/siemens/motor_shafts.csv: 19 mm): 94 % at full load, 106570 N m/rad,
+# 0.70 kg cm2 at the input, 259 N m rated (T2N) and 347 N m maximum (T2B) ([ratings]), at most 3 arcmin of backlash with
+# the reduced-backlash option (5 standard). The motor keeps its 1FK2: Siemens fits its own SP100 to 1FT2 motors only
+# (catalog/siemens/gearbox_sp.meta.toml), WITTENSTEIN fits the SP+ to any motor by its hub and adapter plate.
+# [estimate] backlash_rad: a typical 2.25 arcmin, not the catalogue's 3: the catalogue's figure is the most a gearbox
+# has; the bounds run from half to all of it (1.5 to 3 arcmin), as the D3's same gearbox.
+# Until 14 December 2026 the Siemens NRB120-05-20 (75630 N m/rad, 1.57 kg cm2, 260 and 416 N m) with an invented 3
+# arcmin, bounded 2 to 4: no NRB has less than 9 arcmin at two stages (catalog/siemens/gearbox_nrb.csv; the NLC and NRK
+# of this size and ratio 9 too). The cycle settled to 0.436 mm, 0.510 mm at the 4 arcmin bound, and failed there; with
+# the SP+ 100 it settles to 0.364 mm, and would to 0.492 mm at 4 arcmin (sim-cli verdicts delta-h4, 14 December 2026).
+# The ratio is chosen: on the cycle the motors turn at most at 116 rad/s of the rated 314 and take at most 13.0 N m of
+# the 24 (motor 1, along the cycle); the gearbox passes at most 237 N m of its 347. The NRB080 of the D3 (192 N m)
 # would be too small for the 6 kg payload.
 # With effects.motor_stiction [estimate]: the shaft's breakaway torque, 1.5 times its Coulomb level (lip seals and
 # bearings break away at about 1.3 to 2 times their running torque), and the speed over which it falls to that level.
@@ -339,11 +348,11 @@ stall_current_a = 6.7
 [gearbox]
 ratio = 20.0
 efficiency = 0.94
-backlash_rad = 8.727e-4
-stiffness_nm_rad = 75630.4
+backlash_rad = 6.545e-4
+stiffness_nm_rad = 106570.15
 # [estimate]
 damping_nm_s_rad = 8.0
-inertia_at_input_kgm2 = 1.57e-4
+inertia_at_input_kgm2 = 7.0e-5
 
 # With effects.part_heating: each gearbox warms with its loss (power.gearbox_*). [estimate] as for the other machines'
 # planetary gearboxes, a little lower for the larger size.
@@ -364,8 +373,8 @@ no_load_speed_rpm = 3000.0
 # come out loss-free and the gearbox passes 93.3 % at T2N and 20 degC; its efficiency falls at part load and in the
 # cold through this drag (mech::GearDrag), and rises as it warms.
 no_load_torque_nm = 0.93
-stiffness_k2_nm_rad = 75630.4
-stiffness_k3_nm_rad = 75630.4
+stiffness_k2_nm_rad = 106570.15
+stiffness_k3_nm_rad = 106570.15
 # With effects.gearbox_stiffness_curve: a planetary gearbox has one stiffness, the knees at T2B and K2 = K3 = K1.
 stiffness_t1_nm = 347.0
 stiffness_t2_nm = 347.0
@@ -419,16 +428,23 @@ current_delay_cycles = 1
 velocity_delay_cycles = 1
 kv_1_s = 50.0
 # Velocity loop gain, tuned with `sim-cli margins delta-h4 --bands` for a phase margin of at least 35 degrees and a gain
-# margin of at least 6 dB in every run: the loop crosses over near 223 Hz, where the rotor and the gearbox's input are
-# left (above the gearboxes' resonance), with 0.1 ms filters as the D3's. Found: at least 46.4 degrees and 8.88 dB
-# (motor and joint friction off), 50.7 degrees and 9.35 dB (on). 0.7 left 42 degrees and 6.7 dB as configured; the
+# margin of at least 6 dB in every run: the loop crosses over at 270 to 281 Hz (223 Hz with the NRB120, before 14
+# December 2026), where the rotor and the gearbox's input are left (above the gearboxes' resonance), with 0.1 ms
+# filters as the D3's. Found with the NRB120: at least 46.4 degrees and 8.88 dB (motor and joint friction off), 50.7
+# degrees and 9.35 dB (on). 0.7 left 42 degrees and 6.7 dB as configured; the
 # slide's heavy turn (see [plate]) asks the other way.
 # 0.6 and 60 ms, not 0.5 and 30 ms (14 November): with the arms' load each loop crosses over at only 12 to 14 Hz, near
 # the position loop's 8 Hz, and the tool's turn, 30 times the slide, rang at 7.8 Hz after a move, 47 and 34 mrad in its
 # first two tenths of a second and still 4.6 mrad 0.3 s on (34, 17 and 0.82 mrad now); the cycle's following error on c
 # fell from 11.7 to 9.2 mrad. Over the bounds: at least 50.8 degrees and 8.01 dB (friction on), 44.0 and 7.46
 # (off).
-velocity_kp_nm_s_rad = 0.6
+# 0.48, not 0.6, with the SP+ 100 (14 December 2026): its 0.70 kg cm2 at the input against the NRB120's 1.57 leave
+# 3.4 kg cm2 at the motor, not 4.27, and 0.6 then crossed over at 316 Hz with 37.6 degrees and 5.80 dB; 0.6 x 3.4 / 4.27
+# keeps the crossover where it was tuned: 270 to 281 Hz, at least 46.7 degrees, 7.83 dB and 6.09 dB across the backlash
+# over the bounds and the cycle's poses (sim-cli margins delta-h4 --bands, friction on); motor and joint friction off at
+# least 40.4 degrees and 7.23 dB, and 4.99 dB across the backlash with geometry.plate_radius_m at its low bound (7.05
+# with the NRB120 there; the margin across the backlash is told, not judged: the time run is the verdict).
+velocity_kp_nm_s_rad = 0.48
 velocity_tn_s = 0.06
 velocity_feedforward_factor = 1.0
 torque_feedforward_factor = 1.0
@@ -510,15 +526,22 @@ torque_band = 0.0
 # of a delta of this class, +-0.5 mm (Festo EXPT, catalogue 2024/12).
 # When the machine was added the cycle failed it, 4.72 mm: the tool's turn is 30 times the plate's slide ([plate]), so
 # the arms' twist and backlash and the slide's ringing after the traverse turned the tool by 4.7 mrad in the dwell
-# (with the catalogue's 9 arcmin 9.9 mm; with 1 arcmin and an input shaper at 12 Hz still 0.70 mm). On 14 December 2026
-# it passes, 0.436 mm, and fails within the bounds: at gearbox.backlash_rad's high bound (4 arcmin) 0.510 mm, every
-# other bound alone at most 0.473 mm (sim-cli verdicts delta-h4 --bands, and each bound alone).
+# (with the catalogue's 9 arcmin 9.9 mm; with 1 arcmin and an input shaper at 12 Hz still 0.70 mm). With the NRB120 and
+# an invented 3 arcmin it passed, 0.436 mm, and failed at its 4 arcmin bound, 0.510 mm; with the SP+ 100 ([gearbox],
+# 14 December 2026) 0.364 mm, 0.309 to 0.418 mm over the bounds (sim-cli verdicts delta-h4 --bands).
 settling_tolerance_m = 0.0005
-# [catalogue] NRB120-05-20: 260 N m rated, 416 N m maximum
-gearbox_rated_torque_nm = 260.0
-gearbox_max_torque_nm = 416.0
-# [estimate] a gearbox of this size; not in the catalogue's files.
-gearbox_max_input_speed_rpm = 5000.0
+# [catalogue] WITTENSTEIN SP+ 100 MF, two stages, ratio 20 (catalog/wittenstein/gearbox_sp.csv): T2N 259 N m, the rated
+# torque, and T2B 347 N m, the maximum acceleration torque, as the D3's. WITTENSTEIN rates T2B for at most 1000 cycles
+# an hour; above that its catalogue lowers it by a shock factor, which the catalogue's files do not carry and which is
+# not applied here. The cycle stops at six corners some 3000 times an hour: gearbox_max_torque_nm may overstate what the
+# gearbox takes.
+gearbox_rated_torque_nm = 259.0
+gearbox_max_torque_nm = 347.0
+# [catalogue] WITTENSTEIN SP+ 100 MF, two stages: maximum input speed 6500 r/min.
+gearbox_max_input_speed_rpm = 6500.0
+# [catalogue] WITTENSTEIN SP+ 100 MF, two stages, ratio 20: n1N, the permitted average input speed at T2N and 20 degC,
+# 3100 r/min (judged against the cycle's mean input speed, pauses included: gearbox-thermal-speed).
+gearbox_rated_input_speed_rpm = 3100.0
 # The DC link of the S210 converter. [estimate] as for the D3: 66 uF, the chopper at 770 V.
 dc_link_capacitance_uf = 66.0
 braking_threshold_v = 770.0
@@ -537,10 +560,12 @@ required_life_h = 20000.0
 # [requirement] Reliability of the bearing lives, %: the life factor a1 of ISO 281 (see docs/config-reference.md).
 # 90 to 99.95.
 bearing_reliability_percent = 90.0
-# The output speed at which the planet bearings last 20000 h at the rated torque, for the gearbox life.
-# [estimate] Siemens' figure for the SP100-05-20 at its own rated torque of 347 N m (59 r/min, equipment manual 04/2025,
-# Table 6-74), taken with this NRB120's 260 N m; not printed for the NRB120-05-20.
+# The planet bearings' life 20000 h * (n2B / n2) * (M2N / M2eq)^(10/3) takes the output speed n2B and the torque M2N
+# it is stated at from one sheet. [catalogue] Siemens prints n2B = 59 r/min for its SP100 (the SP+ 100), two stages,
+# ratio 20, motor frame 05 (equipment manual 04/2025, Table 6-74, standard lubricant) at its own rated torque, M2N =
+# 347 N m (Table 6-61), not at WITTENSTEIN's T2N, as the D3 takes it.
 gearbox_reference_speed_rpm = 59.0
+gearbox_life_reference_torque_nm = 347.0
 # The fatigue of the gearbox's gearing above its rated torque, by Palmgren and Miner's damage sum over the cycle's
 # output torque, on a Woehler line through gearbox_max_torque_nm (M2max) for at most 30000 output revolutions and no
 # damage at or below gearbox_rated_torque_nm (M2N), as for the D3.
@@ -670,7 +695,7 @@ motor.friction_viscous_nm_s_rad = [1.2e-4, 5.0e-4]
 motor.ripple_fraction = [0.01, 0.04]
 motor.cogging_nm = [0.015, 0.06]
 motor.resistance_ohm = [1.0, 2.2]
-gearbox.backlash_rad = [5.818e-4, 1.164e-3]
+gearbox.backlash_rad = [4.363e-4, 8.727e-4]
 gearbox.damping_nm_s_rad = [4.0, 16.0]
 thermal.gearbox_resistance_k_w = [0.6, 2.4]
 thermal.gearbox_time_constant_s = [750.0, 3000.0]

@@ -254,7 +254,7 @@ verified the model by hand values and runs and found it ready to switch on.
 | Switch | Machine | State |
 | --- | --- | --- |
 | `effects.tool_gearbox_body` | D4 | Fit (tool mode 41.07 Hz, a second overdamped motion). |
-| `effects.arm_bending`, `effects.arm_tube_inertia` | H4 (and the corrected tube model on the D3) | Fit; gearbox modes 834 to 853 Hz at the centre with the tube on (since 22 November in the static shape, whose root keeps 0.0190 m L² against the exact mode's 0.0145: about 945 Hz before). |
+| `effects.arm_bending`, `effects.arm_tube_inertia` | H4 (and the corrected tube model on the D3) | Fit; gearbox modes 899 to 919 Hz at the centre with the tube on (`sim-cli modes delta-h4 --set effects.arm_tube_inertia=true --set effects.arm_bending=true`, 14 December 2026, with the SP+ 100; 834 to 853 Hz with the NRB120 before; since 22 November in the static shape, whose root keeps 0.0190 m L² against the exact mode's 0.0145: about 945 Hz before that). |
 | `effects.table_twist` | cam and Geneva indexers | Fit. |
 | `effects.follower_lift_off` | disc cam | Fit; adds 5 N of guide friction that the model without it does not have. |
 | `effects.beam_vertical_mode` | T-gantry, its machine file | Fit; the beam's mass and stiffness are estimates. Since 21 November the belt rides on it in the crate and the file (58.776 Hz in the middle). |

@@ -79,9 +79,12 @@ slide_presliding = false
 # The gearbox's flanks take the load over a band beyond the backlash, with a hysteresis (gearbox.lost_motion_band_rad,
 # hysteresis_rad).
 gearbox_lost_motion = false
-# A strain wave gear's three-segment stiffness, K1 to T1, K2 to T2, K3 beyond (gearbox.stiffness_*). Off in the shipped
-# configs.
-gearbox_stiffness_curve = false
+# A strain wave gear's three-segment stiffness, K1 to T1, K2 to T2, K3 beyond (gearbox.stiffness_*), as Harmonic Drive
+# gives it (Table 043-1, catalog/harmonicdrive/gearbox_csf.csv). On since 14 December 2026: with K1 alone a gear twisted
+# under its whole load at K1, though the size 32's K3 is 1.8 times its K1, and the arm on its track failed settling within
+# its bounds (config/arm-on-track.toml, [ratings]). A gear without a curve (a planetary gearbox, a screw's coupling, a
+# gear whose stiffness is an estimate of one figure) has K2 = K3 = K1 and changes nothing with it.
+gearbox_stiffness_curve = true
 torque_ripple = true
 hard_stops = true
 holding_brake = true
