@@ -307,6 +307,17 @@ pub struct ConveyorLoad {
     pub missed_per_minute: f64,
 }
 
+/// Parts a minute that pass the window unpicked (`ConveyorLoad::missed_per_minute`): the `missed` of a pass of
+/// `duration` s, or the belt's `offered` parts a minute beyond the pass's one, whichever is more. The pass lasts a
+/// whole number of steps of `step` s, so a belt that brings its parts at the pass's own rate differs from it by
+/// rounding alone (1.8e-15 a minute for 80000 steps of 62.5 us from step 64): a surplus counts where it is more than
+/// one step of the pass moves its rate, 60 step / duration^2 a minute (1.5e-4 for a pass of 5 s), and then as it is.
+pub fn missed_per_minute(missed: u64, offered: f64, duration: f64, step: f64) -> f64 {
+    let surplus = offered - 60.0 / duration;
+    let surplus = if surplus > 60.0 * step / (duration * duration) { surplus } else { 0.0 };
+    (missed as f64 * 60.0 / duration).max(surplus)
+}
+
 /// How far the rises a warm pass starts at may lie from those it settles at for the warm start to count as converged,
 /// K: a tenth of a kelvin moves a winding's resistance by 0.04 % and a guide's viscosity by 0.5 %.
 pub const WARM_START_TOLERANCE_K: f64 = 0.1;
@@ -1290,9 +1301,7 @@ impl Tally {
                     picks_per_minute: 60.0 / duration,
                     tracking_peak: self.pick_tracking,
                     missed,
-                    missed_per_minute: (missed as f64 * 60.0 / duration)
-                        .max(c.offered_per_minute() - 60.0 / duration)
-                        .max(0.0),
+                    missed_per_minute: missed_per_minute(missed, c.offered_per_minute(), duration, sim.dt),
                 }
             }),
             held_accelerations: self.held,
@@ -5630,6 +5639,21 @@ pub fn compare_effect(entry: &MachineEntry, cfg: &Config, effect: &str) -> Resul
 
 #[cfg(test)]
 mod tests {
+    /// A belt that brings a part every 5 s to a pass of 5 s misses none: the pass measured as the time of step 80064
+    /// less that of step 64, at 62.5 us a step, is 5.000000000000001 s, and 12 - 60 / that = 1.8e-15 parts a minute
+    /// was a FAIL of `parts-missed` against its limit 0. A belt of 13 parts a minute leaves 13 - 60 / 5 = 1 a minute,
+    /// and two parts missed in the pass 2 * 60 / 5 = 24 a minute.
+    #[test]
+    fn a_belt_at_the_pass_s_own_rate_misses_no_part_and_a_faster_one_its_surplus() {
+        use super::missed_per_minute;
+        let step = 62.5e-6;
+        let duration = 80064.0 * step - 64.0 * step;
+        assert!(duration > 5.0, "the rounding this test is about");
+        assert_eq!(missed_per_minute(0, 12.0, duration, step), 0.0);
+        assert!((missed_per_minute(0, 13.0, duration, step) - 1.0).abs() < 1e-9);
+        assert!((missed_per_minute(2, 12.0, duration, step) - 24.0).abs() < 1e-9);
+    }
+
     /// The bands table showed a check that only a run at a bound brought up (a crane's
     /// "thermal-cycle-repeat", where one bound's warm start did not converge) with that run's value, limit and FAIL in
     /// the columns of the config as it is, and only the nominal limit of a limit with bounds of its own (a track of

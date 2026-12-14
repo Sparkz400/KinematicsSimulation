@@ -493,9 +493,11 @@ torque_band = 0.0
 # gearboxes' twist and backlash under the plate's weight, which the motors' encoders do not see, and the tool's turn
 # off its target in rad (counted as m, as on every machine with a turning axis). [estimate] the positioning accuracy
 # of a delta of this class, +-0.5 mm (Festo EXPT, catalogue 2024/12).
-# The cycle fails it, 4.72 mm: the tool's turn is 30 times the plate's slide ([plate]), so the arms' twist and backlash
-# and the slide's ringing after the traverse turn the tool by 4.7 mrad in the dwell. A finding about the type: with the
-# catalogue's 9 arcmin 9.9 mm; with 1 arcmin and an input shaper at 12 Hz still 0.70 mm.
+# When the machine was added the cycle failed it, 4.72 mm: the tool's turn is 30 times the plate's slide ([plate]), so
+# the arms' twist and backlash and the slide's ringing after the traverse turned the tool by 4.7 mrad in the dwell
+# (with the catalogue's 9 arcmin 9.9 mm; with 1 arcmin and an input shaper at 12 Hz still 0.70 mm). On 14 December 2026
+# it passes, 0.436 mm, and fails within the bounds: at gearbox.backlash_rad's high bound (4 arcmin) 0.510 mm, every
+# other bound alone at most 0.473 mm (sim-cli verdicts delta-h4 --bands, and each bound alone).
 settling_tolerance_m = 0.0005
 # [catalogue] NRB120-05-20: 260 N m rated, 416 N m maximum
 gearbox_rated_torque_nm = 260.0
@@ -519,7 +521,8 @@ required_life_h = 20000.0
 # Reliability of the bearing lives, %: the life factor a1 of ISO 281 (see docs/config-reference.md). 90 to 99.95.
 bearing_reliability_percent = 90.0
 # The output speed at which the planet bearings last 20000 h at the rated torque, for the gearbox life.
-# [estimate] as the D3's, not printed for the NRB120-05-20.
+# [estimate] Siemens' figure for the SP100-05-20 at its own rated torque of 347 N m (59 r/min, equipment manual 04/2025,
+# Table 6-74), taken with this NRB120's 260 N m; not printed for the NRB120-05-20.
 gearbox_reference_speed_rpm = 59.0
 # The fatigue of the gearbox's gearing above its rated torque, by Palmgren and Miner's damage sum over the cycle's
 # output torque, on a Woehler line through gearbox_max_torque_nm (M2max) for at most 30000 output revolutions and no
@@ -569,6 +572,13 @@ time_optimal_margin = 1.0
 path_tolerance_m = 0.0
 # For `sim-cli optimise`: the cycle's own 25 mm lift, as if something that high stood between pick and place. The
 # same clearance is kept from every obstacle.
+# Between the machine's own parts too, and the cycle fails it (self-collision): at its quarter turn of the tool the
+# slide moves a plate part under the carriage, and a forearm rod's plate end lies 14.0 mm inside the carriage as the
+# scene draws it (80 mm square), -24.0 mm at the plate radius's low bound, -4.0 mm at its high one: roughly
+# plate_radius_m - 84 mm. A finding about the geometry, not tuned away. Until 14 December 2026 the check joined every
+# pair nearer than this clearance at the start pose, where the carriage and that rod lie 24.6 mm apart at 70 mm of
+# plate radius and 25.1 mm at 70.5 mm: it reported 27.3 mm (two other parts) at the first and the overlap at the second.
+# The machine now names the parts that meet at a joint, and checks every other pair.
 min_clearance_m = 0.025
 
 # Low and high bound of the values that are estimates (see the other machines' configs).

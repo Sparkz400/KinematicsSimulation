@@ -411,6 +411,9 @@ settling_tolerance_m = 0.0005
 # torque, and T2B 347 N m, the maximum acceleration torque. Siemens' sheet of the same gearbox (SP100-05-20 in
 # catalog/siemens/gearbox_sp.csv) prints 347 N m as the rated torque and, as the maximum, 278 N m: the geared motor's
 # (15 N m at ratio 20 and 94 %), which motor-peak judges against the motor's own limit.
+# WITTENSTEIN rates T2B for at most 1000 cycles an hour (catalog/wittenstein/gearbox_sp.meta.toml); above that its
+# catalogue lowers it by a shock factor, which the catalogue's files do not carry and which is not applied here. The
+# cycle repeats every 0.72 s, 5000 times an hour: gearbox_max_torque_nm may overstate what the gearbox takes.
 gearbox_rated_torque_nm = 259.0
 gearbox_max_torque_nm = 347.0
 # [catalogue] WITTENSTEIN SP+ 100 MF, two stages: maximum input speed 6500 r/min.
@@ -439,9 +442,14 @@ line_module_efficiency = 0.98
 required_life_h = 20000.0
 # Reliability of the bearing lives, %: the life factor a1 of ISO 281 (see docs/config-reference.md). 90 to 99.95.
 bearing_reliability_percent = 90.0
-# The output speed at which the planet bearings last 20000 h at the rated torque, for the gearbox life.
-# [catalogue] SP100, two stages, ratio 20, frame 05: 59 r/min at the rated torque (Table 6-74, standard lubricant).
-gearbox_reference_speed_rpm = 59.0
+# The output speed n2B at which the planet bearings last 20000 h at the rated torque, for the gearbox life
+# 20000 h * (n2B / n2) * (M2N / M2eq)^(10/3), whose M2N is gearbox_rated_torque_nm. [catalogue] Siemens prints
+# n2B = 59 r/min for the SP100, two stages, ratio 20, frame 05 (equipment manual 04/2025, Table 6-74, standard
+# lubricant) at its own rated torque, 347 N m (Table 6-61); with WITTENSTEIN's T2N 259 N m above as M2N the same life
+# needs n2B = 59 * (347 / 259)^(10/3) = 156.4 r/min, derived so that the formula takes Siemens' pair. (59 r/min with
+# 259 N m, until 14 December 2026, gave 0.377 of that life.) A gearbox named in [parts] does not set it: naming
+# SP100-05-20 brings Siemens' 347 N m as M2N, and with it 59 r/min is the figure.
+gearbox_reference_speed_rpm = 156.4
 # [catalogue] S210 converter 6SL3210-5HE11-5UF0, which D 32 pairs with the 1FK2105-4AF and the 1FT2105-4AF at 400 V:
 # 5 A rated, 19 A maximum
 drive_rated_current_a = 5.0
