@@ -2175,7 +2175,7 @@ Die Signale (in Klammern der Name, unter dem die App die Größe zeigt):
 | Signal | Einheit | Bedeutung |
 | --- | --- | --- |
 | `time` | s | Simulierte Zeit |
-| `payload` | 0 bis 1 | Der Anteil der Nutzlast, den die Maschine trägt: 1 angehängt, 0 nicht, mit `effects.gripper_time` über die Schließzeit des Greifers steigend und über seine Öffnungszeit fallend (Getragener Anteil) |
+| `payload` | 0 bis 1 | Der Anteil der Nutzlast, den die Maschine trägt: 1 angehängt, 0 nicht, mit `effects.gripper_time` über die Schließzeit des Greifers steigend und über seine Öffnungszeit fallend (der Anteil der Steuerung: Kran und Gelenkarm nehmen die Last als Sprung, wenn der Greifer fertig ist; Getragener Anteil) |
 | `axis.<id>.position`, `.velocity` | m, m/s | Position und Geschwindigkeit des Werkzeugs (am T-Portal in X: der Werkzeugspitze über dem Boden, also Schlitten auf dem Träger plus `frame.deflection` plus `axis.x.tool_deflection`) |
 | `axis.<id>.position_setpoint`, `.velocity_setpoint`, `.acceleration_setpoint` | m, m/s, m/s² | Lagesollwert, Geschwindigkeitssollwert und Beschleunigungssollwert der Steuerung, nach dem Input Shaping und vor der Feldbus-Totzeit, wie der letzte Profiltakt sie gesetzt hat |
 | `setpoint_age` | s | Wie lange der Profiltakt diese Sollwerte zum Zeitpunkt der Abtastung schon hält (0 bis ein Takt): der Plan jetzt ist Lage + (Geschwindigkeit + Beschleunigung · Alter / 2) · Alter, wogegen der [Lagefehler des Werkzeugs](../model-reference.md#tool-position-error) gemessen wird |
