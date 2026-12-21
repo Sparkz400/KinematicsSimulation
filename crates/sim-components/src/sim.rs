@@ -289,6 +289,9 @@ pub struct Snapshot {
     applied: Vec<f64>,
     #[serde(default)]
     fault_energy: f64,
+    /// `Machine::breakage`.
+    #[serde(default)]
+    breakage: Vec<f64>,
     heated: Vec<HeatedPart>,
     obstacles: Vec<Obstacle>,
     clearance: f64,
@@ -728,6 +731,19 @@ impl Sim {
         spare.equilibrium(&start, &mut at, &mut torque);
         let build = || (entry.build)(cfg);
         let mut own_parts = crate::collision::PlanCheck::at_start(min_clearance, spare.as_ref(), &at, &start, build)?;
+        // The machine as it stands without its faults (they are set again below), so that a bent or broken one is not taken for
+        // one of other kinematics; a state the new machine cannot take over is refused with the rest.
+        let breakage = self.machine.breakage();
+        self.clear_machine_faults();
+        hand_payload(machine.as_mut(), self.payload_attached, self.payload_share);
+        let adopted = machine.adopt_state(self.machine.as_ref(), &self.state);
+        // As built again for the controller, which reads the machine with its payload on.
+        hand_payload(machine.as_mut(), true, 1.0);
+        if adopted.iter().any(|x| !x.is_finite()) && self.state.iter().all(|x| x.is_finite()) {
+            self.set_machine_faults();
+            self.machine.set_breakage(&breakage);
+            return Err(ConfigError::Part("error-state-not-adopted", entry.id.to_string()));
+        }
         // The last fallible step; it changes the controller only once it has checked all it reads.
         self.control.apply_config(cfg, machine.as_ref())?;
         // The controller outlives the reconfigure, the machine and the faults' bookkeeping do not: the faults it holds go
@@ -748,7 +764,7 @@ impl Sim {
         }
         let (mut before, mut after, mut speed) = (vec![0.0; motors], vec![0.0; motors], vec![0.0; motors]);
         self.machine.motor_state(&self.state, &mut before, &mut speed);
-        self.state = machine.adopt_state(self.machine.as_ref(), &self.state);
+        self.state = adopted;
         machine.motor_state(&self.state, &mut after, &mut speed);
         for k in 0..motors {
             after[k] -= before[k];
@@ -769,9 +785,11 @@ impl Sim {
         (self.obstacles, self.crash, self.min_clearance) = (obstacles, crash, min_clearance);
         self.machine = machine;
         // The faults of the new config, each at the severity it has now (what the rebuilt machine is not yet at).
-        (self.injection, self.model) = (injection, model);
+        let old = std::mem::replace(&mut self.injection, injection);
+        self.model = model;
         self.rebuild = rebuild_of(entry, cfg, &self.injection);
-        self.apply_faults(false);
+        self.apply_faults_after(false, Some(&old));
+        self.machine.set_breakage(&breakage);
         self.feed_temperatures_back();
         self.substeps = substeps;
         Ok(())
@@ -802,6 +820,7 @@ impl Sim {
             crash_energy: self.crash_energy,
             applied: self.injection.applied.clone(),
             fault_energy: self.fault_energy,
+            breakage: self.machine.breakage(),
             heated: self.heated.clone(),
             obstacles: self.obstacles.clone(),
             clearance: self.clearance,
@@ -849,6 +868,7 @@ impl Sim {
         }
         // The plant as the snapshot's faults made it (its payload's mass, its air), before the next step would.
         self.sync_plant(false);
+        self.machine.set_breakage(&s.breakage);
         // Each part as this machine has it, warmed as the snapshot's (a deserialized one carries no part).
         for (mine, theirs) in self.heated.iter_mut().zip(&s.heated) {
             *mine = HeatedPart { part: std::mem::take(&mut mine.part), ..theirs.clone() };
@@ -1090,6 +1110,7 @@ impl Sim {
         }
         self.refined_steps += u64::from(self.cuts > 1);
         self.machine.after_step(&mut self.state, self.dt);
+        self.fault_energy += self.machine.take_fault_energy();
         if disturbed {
             // The slot before the pushes' (`advance_with_windings`): the work the load torque took out of the machine.
             let at = self.joint.len() - 2;
@@ -1387,7 +1408,10 @@ impl Sim {
         }
         (r.last, r.steps_of) = (edits, moved);
         let before = self.machine.energy(&self.state);
-        self.state = machine.adopt_state(self.machine.as_ref(), &self.state);
+        let breakage = self.machine.breakage();
+        self.clear_machine_faults();
+        let adopted = machine.adopt_state(self.machine.as_ref(), &self.state);
+        self.state = adopted;
         machine.set_memory(&self.machine.memory());
         let dropped = self.injection.dropped();
         hand_payload(
@@ -1397,12 +1421,9 @@ impl Sim {
         );
         machine.set_dwelling(self.control.dwell_progress().is_some());
         machine.set_brake_engaged(self.plant_brake());
-        for (fault, &severity) in self.injection.faults.iter().zip(&self.injection.applied) {
-            if severity != 0.0 && !crate::inject::is_controller_part(machine.as_ref(), &fault.part) {
-                machine.set_fault(&fault.part, &fault.kind, severity);
-            }
-        }
         self.machine = machine;
+        self.set_machine_faults();
+        self.machine.set_breakage(&breakage);
         self.feed_temperatures_back();
         if book {
             self.fault_energy += self.machine.energy(&self.state) - before;
@@ -1410,6 +1431,30 @@ impl Sim {
     }
 
     fn apply_faults(&mut self, book: bool) {
+        self.apply_faults_after(book, None);
+    }
+
+    /// The machine's own faults at severity 0, with nothing booked: the machine as built, to hand its state to a rebuilt one.
+    fn clear_machine_faults(&mut self) {
+        for (fault, &severity) in self.injection.faults.iter().zip(&self.injection.applied) {
+            if severity != 0.0 && !crate::inject::is_controller_part(self.machine.as_ref(), &fault.part) {
+                self.machine.set_fault(&fault.part, &fault.kind, 0.0);
+            }
+        }
+    }
+
+    /// The machine's own faults at the severities applied, on a rebuilt machine.
+    fn set_machine_faults(&mut self) {
+        for (fault, &severity) in self.injection.faults.iter().zip(&self.injection.applied) {
+            if severity != 0.0 && !crate::inject::is_controller_part(self.machine.as_ref(), &fault.part) {
+                self.machine.set_fault(&fault.part, &fault.kind, severity);
+            }
+        }
+    }
+
+    /// `apply_faults`; on a machine rebuilt with the state of one that had the faults `old`, a fault that was already there at
+    /// the severity it has now changes no state again (`Machine::fault_event`).
+    fn apply_faults_after(&mut self, book: bool, old: Option<&crate::inject::Injection>) {
         if self.injection.is_empty() {
             return;
         }
@@ -1433,7 +1478,15 @@ impl Sim {
                 }
                 _ => {
                     self.machine.set_fault(&fault.part, &fault.kind, severity);
-                    self.machine.fault_event(&mut self.state, &fault.part, &fault.kind, severity);
+                    let there = old.is_some_and(|old| {
+                        old.faults
+                            .iter()
+                            .zip(&old.applied)
+                            .any(|(f, s)| (&f.part, &f.kind, *s) == (&fault.part, &fault.kind, severity))
+                    });
+                    if !there {
+                        self.machine.fault_event(&mut self.state, &fault.part, &fault.kind, severity);
+                    }
                 }
             }
             let jump = std::mem::take(&mut self.control.fault_jump);

@@ -1,0 +1,255 @@
+//! Structural failures against hand calculations: links bent, cracked and broken, a parallelogram's rod snapped. What each does
+//! is told where it is modelled (`machine_joint_kit::arm::failures`).
+
+use sim_components::analysis::{BUDGET_TOLERANCE, EnergyBudget, analyse_trajectory};
+use sim_components::fallen::FALLEN_PART;
+use sim_components::path::Piece;
+use sim_components::{Sim, set_config_text};
+use sim_core::{Config, ConfigError, Scene};
+use sim_machines::find;
+
+const G: f64 = 9.80665;
+
+fn config(id: &str, edits: &[&str], faults: &str) -> Config {
+    let entry = find(id).unwrap();
+    // The SCARA in tool space, where its flange's pose is the machine's.
+    let mut cfg = match id {
+        "scara" => sim_components::load_config(entry, machine_joint_kit::SCARA_TOOL_CONFIG).unwrap(),
+        _ => entry.config(),
+    };
+    for e in edits {
+        set_config_text(entry, &mut cfg, e).unwrap();
+    }
+    set_config_text(entry, &mut cfg, &format!("fault = [{faults}]")).unwrap();
+    cfg
+}
+
+fn sim(id: &str, edits: &[&str], faults: &str) -> Sim {
+    Sim::new(find(id).unwrap(), &config(id, edits, faults)).unwrap()
+}
+
+fn fault(part: &str, kind: &str, severity: f64, start_s: f64) -> String {
+    format!(r#"{{ part = "{part}", kind = "{kind}", severity = {severity:?}, start_s = {start_s:?} }}"#)
+}
+
+fn tool(sim: &Sim) -> Vec<f64> {
+    let n = sim.machine.axes().len();
+    let (mut pos, mut vel) = (vec![0.0; n], vec![0.0; n]);
+    sim.machine.tool_state(&sim.state, &mut pos, &mut vel);
+    pos
+}
+
+/// Where the first piece that broke off starts in the scene.
+fn fallen(sim: &Sim) -> Option<[f64; 3]> {
+    let mut scene = Scene::default();
+    sim.scene(&mut scene);
+    scene.parts.iter().find(|p| p.id == FALLEN_PART).map(|p| p.pos)
+}
+
+fn fault_row(budget: &EnergyBudget) -> f64 {
+    budget.rows.iter().find(|r| r.id == "fault").map_or(0.0, |r| r.energy)
+}
+
+/// By hand: the SCARA's first arm, 0.325 m, with a kink of 0.02 rad (severity 1) in its middle: its end sits at 0.1625 (1 +
+/// e^{0.02 i}) turned by joint 1, and the second arm of 0.275 m and the flange are turned by 0.02 rad more. The controller does
+/// not know: the joints stand where it wants them, the flange is off by 0.02 x (0.1625 + 0.275) = 8.75 mm on a stretched arm,
+/// less with the elbow bent. It stays so once the arm has moved.
+#[test]
+fn a_bent_link_puts_the_flange_off_by_its_kink_times_the_lever() {
+    let mut sim = sim("scara", &[], &fault("link.1", "bent", 1.0, 0.0));
+    let start = sim.control.set_pos.clone();
+    let target = vec![start[0], start[1] + 0.05, start[2], start[3]];
+    let points = sim.plan_path(&[Piece::Line(target.clone())], false).unwrap();
+    sim.command(sim_components::Command::Trajectory(points)).unwrap();
+    sim.run(2.0, |_| {});
+    // The joints for the target of the arm as the controller knows it: elbow "right", joint 2 positive.
+    let (a, b): (f64, f64) = (0.325, 0.275);
+    let (x, y) = (target[0], target[1]);
+    let q2 = ((x * x + y * y - a * a - b * b) / (2.0 * a * b)).acos();
+    let q1 = y.atan2(x) - (b * q2.sin()).atan2(a + b * q2.cos());
+    let kink: f64 = 0.02;
+    let at = |f: fn(f64) -> f64| a / 2.0 * (f(q1) + f(q1 + kink)) + b * f(q1 + q2 + kink);
+    let by_hand = [at(f64::cos), at(f64::sin), target[2], target[3] + kink];
+    let pos = tool(&sim);
+    for k in 0..4 {
+        assert!((pos[k] - by_hand[k]).abs() < 2e-5, "{k}: {pos:?}, by hand {by_hand:?}");
+    }
+    let miss = (pos[0] - x).hypot(pos[1] - y);
+    assert!(miss > 0.005 && miss < 0.00875, "{miss} m");
+    assert!(sim.control.fault.is_none());
+}
+
+/// By hand: the six-axis arm standing still with its forearm (link 4, 0.4 m, 4 kg) broken in its middle. Half the forearm (2 kg,
+/// centre at 0.3 m), the wrist (2 kg), the flange (1.5 kg) and the payload (6 kg) leave with their height's energy, the row
+/// `fault`; the piece falls g t^2 / 2 = 0.1103 m in 0.15 s, and is still there; the arm's own energy is the rest.
+#[test]
+fn a_broken_link_drops_what_it_carried_and_books_its_energy() {
+    let broken = fault("link.4", "link_break", 1.0, 0.1);
+    let mut sim = sim("urdf-arm", &[], &broken);
+    sim.run(0.1, |_| {});
+    assert!(fallen(&sim).is_none() && sim.fault_energy == 0.0);
+    let q = tool(&sim);
+    // Rotations about y and x on a vector.
+    let ry = |a: f64, v: [f64; 3]| [a.cos() * v[0] + a.sin() * v[2], v[1], -a.sin() * v[0] + a.cos() * v[2]];
+    let rx = |a: f64, v: [f64; 3]| [v[0], a.cos() * v[1] - a.sin() * v[2], a.sin() * v[1] + a.cos() * v[2]];
+    let elbow = 0.65 + 0.6 * q[1].cos();
+    let in_forearm = |v: [f64; 3]| elbow + ry(q[1] + q[2], v)[2];
+    let along = |x: f64| in_forearm([0.25 + x, 0.0, 0.12]);
+    // From joint 5, x along the wrist.
+    let wrist = |x: f64| {
+        let v = rx(q[3], ry(q[4], [x, 0.0, 0.0]));
+        in_forearm([0.65 + v[0], v[1], 0.12 + v[2]])
+    };
+    let heights = 2.0 * along(0.3) + 2.0 * wrist(0.03) + 1.5 * wrist(0.09) + 6.0 * wrist(0.15);
+    let dt = sim.dt;
+    sim.step();
+    sim.step();
+    let started = fallen(&sim).expect("a piece came off");
+    assert!((sim.fault_energy + G * heights).abs() < 0.02, "{} J, by hand {}", sim.fault_energy, -G * heights);
+    assert!((started[2] - along(0.2)).abs() < 1e-4, "{started:?}, by hand {} m high", along(0.2));
+    let t0 = sim.time() - 0.1;
+    let steps = (0.15 / dt).round() as usize;
+    (0..steps).for_each(|_| sim.step());
+    let t = sim.time() - 0.1;
+    let by_hand = 0.5 * G * (t * t - t0 * t0);
+    let drop = started[2] - fallen(&sim).unwrap()[2];
+    assert!((drop - by_hand).abs() < 1e-3, "{drop} m, by hand {by_hand}");
+    sim.run(2.0, |_| {});
+    assert!(sim.state.iter().all(|v| v.is_finite()));
+}
+
+/// The energy budget closes to its tolerance across a break in the middle of a move, on every arm, with the links' bending and
+/// the rod's spring on too; the flange is then nowhere near its setpoint.
+#[test]
+fn the_budget_closes_across_a_break_on_every_arm() {
+    let bending = "effects.link_bending = true";
+    let reaction = "effects.link_bending_reaction = true";
+    let rocking = "effects.bar_rocking = true";
+    let cases: [(&str, &[&str], String); 7] = [
+        ("urdf-arm", &[], fault("link.3", "link_break", 1.0, 0.1)),
+        ("urdf-arm", &[bending], fault("link.4", "link_break", 1.0, 0.1)),
+        ("urdf-arm", &[bending, reaction], fault("link.4", "link_break", 1.0, 0.1)),
+        ("scara", &[bending, reaction], fault("link.2", "link_break", 1.0, 0.1)),
+        ("palletiser", &[rocking, bending, reaction], fault("link.3", "link_break", 1.0, 0.1)),
+        ("palletiser", &[rocking], fault("bar.2", "bar_break", 1.0, 0.1)),
+        ("arm-on-track", &[], fault("link.5", "link_break", 1.0, 0.1)),
+    ];
+    for (id, edits, broken) in cases {
+        let mut sim = sim(id, edits, &broken);
+        let start = sim.control.set_pos.clone();
+        let target: Vec<f64> = start.iter().enumerate().map(|(k, p)| if k < 3 { p + 0.04 } else { *p }).collect();
+        let points = sim.plan_path(&[Piece::Line(target)], false).unwrap();
+        let load = analyse_trajectory(&mut sim, points).unwrap();
+        let budget = load.budget.unwrap();
+        let off = budget.unaccounted() / budget.supply;
+        println!("{id} {broken}: row {} J, unaccounted {off} of {} J", fault_row(&budget), budget.supply);
+        assert!(fallen(&sim).is_some(), "{id}");
+        assert!(fault_row(&budget) != 0.0, "{id}");
+        assert!((sim.fault_energy + fault_row(&budget)).abs() < 1e-9);
+        assert!(off.abs() < BUDGET_TOLERANCE, "{id}: {off} of {} J", budget.supply);
+        assert!(sim.state.iter().all(|v| v.is_finite()));
+    }
+}
+
+/// By hand: the palletiser's rod snaps with the arm at rest. The forearm (20 kg, 2.5 kg m^2 about its centre 0.55 m out) with
+/// the wrist, flange and carton (33 kg, held level, so a point mass at 1.2 m) turns about the elbow with 2.5 + 20 x 0.55^2 + 33 x
+/// 1.2^2 = 56.07 kg m^2 under g x (20 x 0.55 + 33 x 1.2) = 496.2 N m times the cosine of its angle: 8.85 rad/s^2 cos. The flange,
+/// 1.2 m out, falls 1.2 cos x (8.85 cos) t^2 / 2.
+#[test]
+fn a_snapped_palletiser_bar_lets_the_forearm_fall_about_the_elbow() {
+    let edits = ["effects.bar_rocking = true"];
+    let mut sim = sim("palletiser", &edits, &fault("bar.2", "bar_break", 1.0, 0.1));
+    sim.run(0.1, |_| {});
+    let before = tool(&sim);
+    sim.run(0.05, |_| {});
+    let t = sim.time() - 0.1;
+    let after = tool(&sim);
+    // The forearm's angle from the flange's pose: the elbow is where the upper arm puts it, 1 m from (0.25, 0.75) in the arm's
+    // plane, the flange 0.25 m under the forearm's end.
+    let (r, z) = (before[0].hypot(before[1]) - 0.25, before[2] + 0.25 - 0.75);
+    let d = r.hypot(z);
+    let upper = ((1.0 + d * d - 1.44) / (2.0 * d)).acos() + z.atan2(r);
+    let cos = (r - upper.cos()) / 1.2;
+    let by_hand = 1.2 * cos * 8.85 * cos * t * t / 2.0;
+    let drop = before[2] - after[2];
+    assert!((drop / by_hand - 1.0).abs() < 0.08, "{drop} m, by hand {by_hand} m");
+    assert!(fallen(&sim).is_some(), "the rod is not drawn");
+    sim.run(2.0, |_| {});
+    assert!(sim.state.iter().all(|v| v.is_finite()));
+}
+
+/// By hand: the six-axis arm at rest with link 2 leaning by its joint 2; the moment about link 2's foot is g times the masses
+/// times their distances from it in the arm's plane, less for link 2's own weight. The nominal stress M D / (2 I) of its tube of
+/// 140 x 8 mm (I = pi / 64 (0.14^4 - 0.124^4) = 7.25e-6 m^4). A crack whose strength is a tenth above it holds, a tenth below it runs
+/// through and the link breaks.
+#[test]
+fn a_cracked_link_holds_below_its_strength_and_breaks_above_it() {
+    let edits = ["effects.link_bending = true"];
+    let healthy = sim("urdf-arm", &edits, "");
+    let q = tool(&healthy);
+    // In the arm's plane, x outwards: a piece along x and z of the frame pitched by p.
+    let out = |p: f64, x: f64, z: f64| p.cos() * x + p.sin() * z;
+    let (p2, p3) = (q[1], q[1] + q[2]);
+    let elbow = out(p2, 0.0, 0.6);
+    // Joint 5's turn seen past joint 4's roll: the part in the arm's plane.
+    let along = |x: f64| {
+        let v = [q[4].cos() * x, -q[4].sin() * x];
+        elbow + out(p3, 0.65 + v[0], 0.12 + q[3].cos() * v[1])
+    };
+    let moment = G
+        * (12.0 * out(p2, 0.0, 0.3)
+            + 7.0 * (elbow + out(p3, 0.08, 0.08))
+            + 4.0 * (elbow + out(p3, 0.45, 0.12))
+            + 2.0 * along(0.03)
+            + 1.5 * along(0.09)
+            + 6.0 * along(0.15));
+    let stress = moment.abs() * 0.07 / (std::f64::consts::PI / 64.0 * (0.14f64.powi(4) - 0.124f64.powi(4)));
+    // Grown over 0.3 s: at once, the link would swing past its new sag by half the stress.
+    let grown = fault("link.2", "crack", 1.0, 0.0).replace(" }", ", ramp_s = 0.3 }");
+    let run = |share: f64, reaction: bool| {
+        let strength = format!("fault_law.crack_fracture_stress_at_full_pa = {:?}", share * stress);
+        let mut sim =
+            sim("urdf-arm", &[edits[0], &strength, &format!("effects.link_bending_reaction = {reaction}")], &grown);
+        sim.run(0.5, |_| {});
+        assert!(sim.state.iter().all(|v| v.is_finite()));
+        (fallen(&sim).is_some(), sim.fault_energy != 0.0)
+    };
+    // Where the bending acts back on the joints it is the machine's, and the energy the softer link gives up is booked.
+    for reaction in [false, true] {
+        assert_eq!(run(1.1, reaction), (false, reaction), "holds at {stress} Pa");
+        assert_eq!(run(0.9, reaction), (true, true), "breaks at {stress} Pa");
+    }
+}
+
+/// A snapshot taken after a break brings the piece, where it is, and the plant back: the restored run is bit for bit the one it
+/// was taken from. Reconfiguring keeps both too.
+#[test]
+fn a_broken_arm_survives_a_restore_and_a_reconfigure() {
+    let broken = fault("link.4", "link_break", 1.0, 0.05);
+    let mut a = sim("urdf-arm", &[], &broken);
+    a.run(0.1, |_| {});
+    let snapshot = a.snapshot();
+    let mut b = sim("urdf-arm", &[], &broken);
+    b.restore(&snapshot).unwrap();
+    assert_eq!(fallen(&a), fallen(&b));
+    a.run(0.1, |_| {});
+    b.run(0.1, |_| {});
+    let bits = |s: &Sim| s.state.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    assert_eq!(bits(&a), bits(&b));
+    assert_eq!(fallen(&a), fallen(&b));
+    let (at, energy) = (fallen(&a), a.fault_energy);
+    let mut cfg = config("urdf-arm", &[], &broken);
+    cfg.set_text("joint.stop_damping_nm_s_rad = 11.0").unwrap();
+    a.reconfigure(find("urdf-arm").unwrap(), &cfg).unwrap();
+    assert_eq!((fallen(&a), a.fault_energy), (at, energy));
+    a.run(0.1, |_| {});
+    assert!(a.state.iter().all(|v| v.is_finite()) && a.fault_energy == energy);
+}
+
+/// A controller that knew of the break would have no motion to plan with: refused.
+#[test]
+fn a_controller_told_of_a_broken_link_is_refused() {
+    let cfg = config("urdf-arm", &["fault_options.controller_knows = true"], &fault("link.4", "link_break", 1.0, 0.0));
+    let refused = Sim::new(find("urdf-arm").unwrap(), &cfg);
+    assert!(matches!(refused, Err(ConfigError::Part(key, _)) if key == "error-fault-cannot-plan"));
+}

@@ -206,3 +206,21 @@ seal_leak_added = 0.02
 # The factor on a holding brake's torque at severity 1 when its lining is worn or oiled: 0.4. Maker's service intervals call a brake
 # worn out at the loss of its rated torque by some tenth, an oiled one holds far less. [estimate], bounds 0.2 to 0.8.
 brake_torque_left_at_full = 0.4
+
+# --- Structural failures: links, rods, anchors ---
+
+# The kink a bent arm link has in its middle at severity 1, rad: 0.02 (1.1 degrees; an arm that ran into something and was driven on is
+# off by millimetres at the flange, 10 mm on a lever of 0.5 m here). [estimate], bounds 0.005 to 0.1.
+link_bend_angle_at_full_rad = 0.02
+
+# What a cracked arm link keeps of its bending stiffness at severity 1: 0.5 (a crack through half a tube's section). [estimate], bounds
+# 0.1 to 0.9.
+crack_stiffness_left_at_full = 0.5
+
+# The nominal bending stress at the link's root a crack of severity 1 holds before it runs through, Pa: 80 MPa. A crack of half length a
+# in cast aluminium (K_Ic some 20 MPa sqrt(m)) holds K_Ic / sqrt(pi a), 80 MPa at a = 20 mm; at severity s, a being in proportion,
+# 80 MPa / sqrt(s). [estimate], bounds 2e7 to 2e8.
+crack_fracture_stress_at_full_pa = 8e7
+
+# Where along its length a link breaks, 0 at its joint to 1 at the next: 0.5. [estimate], bounds 0.1 to 0.9.
+link_break_at = 0.5
