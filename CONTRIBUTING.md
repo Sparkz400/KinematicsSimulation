@@ -46,10 +46,9 @@ release built incrementally: after a change only what changed is compiled again.
 
 Its default profile runs the fast tests: it leaves out every test that takes over 20 s, written into its filter by
 `tools/slow_tests.py` from the timings of a full run. A pull request and a push to main run fewer in CI (profile `ci`:
-none that took over 10 s on a runner either), so that their checks, which main's branch protection requires, end within
-15 minutes. Every test runs nightly on main (the profile `full` locally, `ci-full` in CI, some three hours), by hand
-(Actions, CI, "Run workflow"), and on a pull request with the label `full-tests`, which is worth it for a change to the
-physics before its merge. The long sweeps run on Sunday's nightly run and by hand, as they take hours: the velocity loops' margins across the bounds (`across_the_bounds::*` in the control tests
+none that took over 5 s on a runner either), so that they end within 10 minutes. Every test runs by hand only (the
+profile `full` locally, `ci-full` in CI: Actions, CI, "Run workflow"; hours) and on a pull request with the label
+`full-tests`: before a release, and for a change to the physics before its merge. The full run in CI runs the long sweeps too: the velocity loops' margins across the bounds (`across_the_bounds::*` in the control tests
 of sim-machines) and the EXCT-30's search for the worst corner of its bounds, which no profile runs by itself. The
 filter names each slow test exactly, so a new or renamed test (or a check split into one test per machine,
 `<check>::machine_06`) runs in the default profile until the list is written again.
@@ -68,21 +67,20 @@ is built and tested with maturin (see the CI workflow).
 ### CI
 
 `.github/workflows/ci.yml` runs on every pull request and every push to main, each check a job of its own, so that a
-red one hides none of the others; Windows and Linux each. A pull request runs Linux only, unless it changes
-`Cargo.toml`/`Cargo.lock`, `deny.toml`, `.gitattributes`, `.github/`, `tools/` or the crates `sim-py`, `sim-app`,
-`sim-cli`, `sim-fmi`, `sim-opcua`, the file writer `crates/sim-core/src/files.rs` (a rename over an existing file differs on Windows), or carries the label `windows` (job `plan`); a push to main, the nightly run and a run
-by hand run both. The one check main requires is `ci-ok`, green when every job passed or was left out on purpose.
+red one hides none of the others, on Linux, within 10 minutes with a warm cache. The label `windows` adds Windows (job `plan`); set it
+for a change to what differs there (`sim-app`, `sim-fmi`, `sim-opcua`, the file writer `crates/sim-core/src/files.rs`)
+that was not tested on Windows before. On Mondays the job `deny` runs alone, for new advisories. The one check main requires is `ci-ok`, green when every job passed or was left out on purpose.
 The tests run on Windows before the pull request: `pwsh tools/prepr.ps1` (see above).
 
 - `lint`: `cargo fmt --check` and clippy, without waiting for any test; red in the first minutes.
 - `build`: every test binary, built once and packed with `cargo nextest archive`.
-- `test`: the archive run in partitions, each on a runner of its own (`--partition count:k/n`, n = 4 on a pull request
-  and a push, 6 in the full run), with the profile `ci` (fast tests) or `ci-full` (all). In the full run every partition
+- `test`: the archive run in partitions, each on a runner of its own (2 in the fast run; 12 on Linux in the full run,
+  with the fast tests on Windows), with the profile `ci` (fast tests) or `ci-full` (all). In the full run every partition
   keeps its `junit.xml` as an artifact `junit-<os>-<k>`; `python tools/slow_tests.py --ci junit-*/junit.xml` writes the
-  pull requests' list from them (the tests over 10 s on a runner, CI's runners have 4 cores), and without `--ci` the
+  pull requests' list from them (the tests over 5 s on a runner, CI's runners have 4 cores), and without `--ci` the
   default's list as from a local full run.
 - `plc`: the OPC UA tests that run against the wall clock, one at a time.
-- `sweeps` (Sunday's nightly run and by hand): the long sweeps in fifteen groups (the slowest machines each alone), the
+- `sweeps` (the full run only): the long sweeps in fifteen groups (the slowest machines each alone), the
   last taking every sweep the others do not name; a group may take up to GitHub's 6 hours.
 - `doctests`, `python` (wheel, clippy of sim-py, pytest with one worker per core, the FMU check with fmpy,
   CAD mass tests; the tests marked slow only in the full run), `deny`, `wasm`.
@@ -90,12 +88,15 @@ The tests run on Windows before the pull request: `pwsh tools/prepr.ps1` (see ab
 The jobs that run the archive wait for `build`, but run even when the other platform's build failed.
 
 `.github/workflows/bench.yml` runs the Criterion benchmarks of `crates/sim-machines/benches` (one step and one pass of
-the default cycle, per machine; not the analysis, minutes a machine) on every push to main and by hand, some 20 minutes.
-It compares each median with the last run on main (`tools/bench_compare.py`, the baseline kept in the Actions cache) and
+the default cycle, per machine; not the analysis, minutes a machine) by hand, some 12 minutes.
+It compares each median with the last run by hand on main (`tools/bench_compare.py`, the baseline kept in the Actions cache) and
 warns, in the job summary, about every bench more than 15 % slower whose 95 % interval lies wholly above the baseline's.
 It never fails: shared runners differ by 10 to 20 % between runs. Since each run on main becomes the next baseline, a
 slowdown in steps of under 15 % passes unwarned; compare against an older commit by hand on a quiet machine (`cargo
 bench -p sim-machines --bench simulate -- --save-baseline before`, then `-- --baseline before` after the change).
+
+`.github/workflows/pages.yml` (docs, API docs, sizing page, validation dashboard) runs by hand too, at a release: the
+dashboard's tests take hours.
 
 ### Not on crates.io
 

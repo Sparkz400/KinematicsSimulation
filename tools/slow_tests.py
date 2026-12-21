@@ -1,13 +1,13 @@
 """Writes the slow tests into .config/nextest.toml: those that took longer than THRESHOLD seconds in a full run's JUnit
 report (`cargo nextest run --workspace --cargo-profile quick --exclude sim-py --profile full` writes target/nextest/full/junit.xml).
 The default profile leaves them out (`cargo nextest run` takes a few minutes); the profiles `full` and `ci-full` (CI's
-nightly run) run them. The filter names each test exactly, so that a test it does not name (a new one, or one renamed
+full run) run them. The filter names each test exactly, so that a test it does not name (a new one, or one renamed
 or split into one test per machine) is run until the next rewrite, not left out. Several reports (CI's partitions,
 artifacts junit-*) are read together.
 
-With --ci the reports are CI's (the nightly run's artifacts junit-*): the pull requests' profile `ci` leaves out every
+With --ci the reports are CI's (the full run's artifacts junit-*): the pull requests' profile `ci` leaves out every
 test that took longer than CI_THRESHOLD seconds on a runner there, and those the default leaves out, so that a pull
-request's run stays within 15 minutes.
+request's run stays within 10 minutes.
 
     python tools/slow_tests.py [target/nextest/full/junit.xml ...]
     python tools/slow_tests.py --ci junit-*/junit.xml
@@ -19,7 +19,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 THRESHOLD = 20.0
-CI_THRESHOLD = 10.0
+CI_THRESHOLD = 5.0
 CONFIG = Path(__file__).resolve().parent.parent / ".config" / "nextest.toml"
 BEGIN, END = "# The default filter, written by tools/slow_tests.py:", "# End of the default filter."
 CI_BEGIN, CI_END = "# The pull requests' filter, written by tools/slow_tests.py --ci:", "# End of the pull requests' filter."

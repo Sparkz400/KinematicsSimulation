@@ -1,10 +1,11 @@
 name: CI
 
-# A push to a branch other than main runs nothing: its pull request does (otherwise each push of a pull request's
-# branch ran the workflow twice). A pull request runs Linux, and Windows too when it
-# touches what differs between platforms or carries the label windows (job plan); main, the nightly run and a run by hand
-# run both. The one required check is ci-ok. A pull request and a push to main run the fast checks, within 15 minutes; every test
-# runs nightly on main (and by hand, or on a pull request labelled full-tests), the long sweeps on Sunday's night.
+# Two runs. The fast one, on a pull request and on a push to main: Linux, the tests up to 5 s, within 10 minutes
+# with a warm build cache (a changed Cargo.lock builds everything again; a job is stopped at 20). The full one, by hand (Actions, CI, "Run workflow") and on a pull request labelled full-tests:
+# every test and the long sweeps on Linux and the fast tests on Windows; hours, so run it before a release and for a
+# change to the physics, not by the clock (until 21 December 2026 it ran every night, eight nights on one commit).
+# Windows on a pull request: the label windows; tools/prepr.ps1 runs the tests there before it is opened.
+# The one required check is ci-ok.
 on:
   push:
     branches: [main]
@@ -12,70 +13,54 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
   schedule:
-    # Monday to Saturday the full run; on Sunday the full run and the sweeps (the job "sweeps" asks for this cron).
-    - cron: "0 1 * * 1-6"
-    - cron: "0 1 * * 0"
+    # Mondays, the job "deny" alone: a new advisory comes without a commit.
+    - cron: "0 1 * * 1"
   workflow_dispatch:
 
 # A newer push to a pull request stops the run of the older one; runs on main all finish. The full and the fast run
 # are groups of their own: `gh pr create --label full-tests` sends "opened" without the label and "labeled" at once,
 # and in one group the fast run cancelled the full one (pull request 10, 28 November 2026).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 'full' || 'fast' }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 'full' || 'fast' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# The jobs read the repository and nothing else (artifacts and the cache use the runner's own token); "plan" asks
-# for pull-requests: read on top, for its file list.
+# The jobs read the repository and nothing else (artifacts and the cache use the runner's own token).
 permissions:
   contents: read
 
 env:
   CARGO_TERM_COLOR: always
-  # Every test (profile ci-full, pytest with its slow tests) nightly, by hand and on a pull request labelled
-  # full-tests; else the fast ones (profile ci: none over 10 s on a runner; pytest -m "not slow"), so that a pull
-  # request's checks, which the branch protection of main requires, take 15 minutes at most.
-  FULL: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests') }}
-  TEST_PROFILE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 'ci-full' || 'ci' }}
-  # The jobs "test" split the tests into this many partitions per platform; keep it equal to the length of their
-  # matrix's list "partition".
-  PARTITIONS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 6 || 4 }}
+  # The full run: pytest with its slow tests too, and longer times allowed.
+  FULL: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests') }}
 
 # The jobs that need the test binaries wait for "build" and run even when it failed for the other platform
 # (`!cancelled()`); where their own platform's archive is missing, they fail at its download. No job skips the steps
 # after a failed one: each check is a job of its own, so one red check hides none of the others.
 jobs:
-  # Which platforms this run builds for. The Windows runners cost most of a pull request's 15 minutes (their build is
-  # the longest job), and the code is developed on Windows, where tools/prepr.ps1 has run the tests before the pull
-  # request. So a pull request runs Linux, and Windows too when it touches what differs between the platforms
-  # (dependencies, the workflows and tools, the crates that meet the operating system) or carries the label windows
-  # (or full-tests). A push to main, the nightly run and a run by hand always run both.
+  # Which platforms this run builds for, and the partitions of its tests: [{os, profile, k, n}].
   plan:
+    if: ${{ github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: read
     outputs:
       oses: ${{ steps.p.outputs.oses }}
+      tests: ${{ steps.p.outputs.tests }}
     steps:
       - id: p
         env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
-          PR: ${{ github.event.pull_request.number }}
         run: |
-          windows=true
-          if [ "$EVENT" = pull_request ]; then
-            windows=false
-            case " $LABELS " in *" windows "* | *" full-tests "*) windows=true ;; esac
-            files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate -q '.[].filename')
-            if printf '%s\n' "$files" | grep -Eq '^(Cargo\.(toml|lock)|deny\.toml|\.gitattributes|\.github/|tools/|crates/(sim-py|sim-app|sim-cli|sim-fmi|sim-opcua)/|crates/sim-core/src/files\.rs)'; then
-              windows=true
-            fi
-          fi
-          if [ "$windows" = true ]; then oses='["ubuntu-latest","windows-latest"]'; else oses='["ubuntu-latest"]'; fi
+          windows=$FULL
+          case " $LABELS " in *" windows "*) windows=true ;; esac
+          part() { for k in $(seq "$3"); do echo "{\"os\":\"$1\",\"profile\":\"$2\",\"k\":$k,\"n\":$3}"; done; }
+          oses='["ubuntu-latest"]'
+          if [ "$windows" = true ]; then oses='["ubuntu-latest","windows-latest"]'; fi
+          tests=$({
+            if [ "$FULL" = true ]; then part ubuntu-latest ci-full 12; else part ubuntu-latest ci 2; fi
+            if [ "$windows" = true ]; then part windows-latest ci 2; fi
+          } | paste -sd, -)
           echo "oses=$oses" >> "$GITHUB_OUTPUT"
-          echo "platforms: $oses"
+          echo "tests=[$tests]" >> "$GITHUB_OUTPUT"
+          echo "platforms: $oses, tests: [$tests]"
 
   # Formatting and clippy, without waiting for any test. Every warning fails; the lints allowed on purpose are in the
   # root Cargo.toml ([workspace.lints.clippy]).
@@ -86,7 +71,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.plan.outputs.oses) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 45 || 20 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -143,7 +128,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.plan.outputs.oses) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 60 || 20 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -185,18 +170,16 @@ jobs:
   # run in the job "plc".
   test:
     needs: [plan, build]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.plan.outputs.oses) }}
-        partition: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && '[1, 2, 3, 4, 5, 6]' || '[1, 2, 3, 4]') }}
-    name: test (${{ matrix.os }}, ${{ matrix.partition }})
-    runs-on: ${{ matrix.os }}
-    # The fast run's partitions take some 3 minutes (about 50 runner-minutes of tests over four partitions of four
-    # threads). The full run's took up to 168 minutes (29 November 2026, Windows, its slowest test stopped at 90; the
-    # tool tables may take 150 since, .config/nextest.toml).
-    timeout-minutes: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 300 || 12 }}
+        part: ${{ fromJSON(needs.plan.outputs.tests) }}
+    name: test (${{ matrix.part.os }}, ${{ matrix.part.k }})
+    runs-on: ${{ matrix.part.os }}
+    # The fast run's partitions take some 3 minutes (21 thread-minutes over two runners of four threads). The full run's
+    # 42 thread-hours over twelve take about an hour each, but one test alone may take 150 minutes (.config/nextest.toml).
+    timeout-minutes: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 300 || 10 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -212,7 +195,7 @@ jobs:
           tool: cargo-nextest
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: tests-${{ matrix.os }}
+          name: tests-${{ matrix.part.os }}
       # Unpacked into target/ of the checkout, where the binaries were built: the CLI's tests find sim-cli by the
       # path it had at build time (env!("CARGO_BIN_EXE_sim-cli")), the same on every runner of one platform.
       # The tests' own folder for the files they write (CARGO_TARGET_TMPDIR, a path fixed at build time): cargo makes
@@ -225,13 +208,13 @@ jobs:
         shell: bash
         run: >-
           cargo nextest run --archive-file tests.tar.zst --workspace-remap . --extract-to . --extract-overwrite
-          --profile $TEST_PROFILE --partition count:${{ matrix.partition }}/$PARTITIONS
+          --profile ${{ matrix.part.profile }} --partition count:${{ matrix.part.k }}/${{ matrix.part.n }}
           -E "not (package(sim-opcua) & (binary(plc) | binary(soak) | binary(interop)))"
       # The times of every test, for tools/slow_tests.py and for sizing the partitions (profile ci-full only).
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: ${{ !cancelled() && env.TEST_PROFILE == 'ci-full' }}
+        if: ${{ !cancelled() && matrix.part.profile == 'ci-full' }}
         with:
-          name: junit-${{ matrix.os }}-${{ matrix.partition }}
+          name: junit-${{ matrix.part.os }}-${{ matrix.part.k }}
           path: target/nextest/ci-full/junit.xml
           retention-days: 30
           if-no-files-found: ignore
@@ -239,13 +222,13 @@ jobs:
   # The OPC UA server against a client, one test at a time, so that the runner is not too busy for their times.
   plc:
     needs: [plan, build]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.plan.outputs.oses) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 45 || 20 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -265,22 +248,18 @@ jobs:
         shell: bash
         run: >-
           cargo nextest run --archive-file tests.tar.zst --workspace-remap . --extract-to . --extract-overwrite
-          --profile $TEST_PROFILE -E "package(sim-opcua) & (binary(plc) | binary(soak) | binary(interop))" --test-threads 1
+          --profile ${{ env.FULL == 'true' && 'ci-full' || 'ci' }} -E "package(sim-opcua) & (binary(plc) | binary(soak) | binary(interop))" --test-threads 1
 
-  # Weekly and by hand (Actions, CI, "Run workflow"): what every profile leaves out, the long sweeps of the velocity
-  # loops' margins across the bounds and the EXCT-30's worst corner. Each spreads its runs over every core, so one at a
-  # time on a runner, and the longest apart. On 16 November 2026 every group but two ended within 2 hours on a push;
-  # since the margins are measured at every pose the cycle stops at (22 November) the sweeps cost several times that,
-  # and on 25 November ten of 22 groups ran past 2 hours (the platform on cables in space alone among them), so they
-  # left the push to main, which they held up for hours, and a group may take GitHub's 6 hours. The last group takes
-  # every sweep the others do not name, so that a new one is run, not left out.
+  # By hand only (Actions, CI, "Run workflow"): what every profile leaves out, the long sweeps of the velocity loops'
+  # margins across the bounds and the EXCT-30's worst corner. Each spreads its runs over every core, so one at a time on
+  # a runner, and the longest apart. The last group takes every sweep the others do not name, so that a new one is run,
+  # not left out. Linux alone: the figures are the same on Windows.
   sweeps:
     needs: [plan, build]
-    if: ${{ !cancelled() && (github.event.schedule == '0 1 * * 0' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.plan.outputs.oses) }}
         group:
           - name: delta-d4
             filter: test(/^across_the_bounds::delta_d4::/)
@@ -314,15 +293,14 @@ jobs:
             filter: >-
               (package(sim-machines) & binary(control) & test(/^across_the_bounds::/))
               & not test(/^across_the_bounds::(delta_d4|urdf_arm|delta_d3|scara|hexapod_rotary|cable_spatial|hexapod|delta_h4|arm_on_track|tripod|cable_planar|palletiser|parallel_scara|wafer_handler)::/)
-    name: sweeps (${{ matrix.os }}, ${{ matrix.group.name }})
-    runs-on: ${{ matrix.os }}
+    name: sweeps (${{ matrix.group.name }})
+    runs-on: ubuntu-latest
     timeout-minutes: 355
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Linux system libraries
-        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libxkbcommon-x11-0 libwayland-dev libvulkan-dev
@@ -331,7 +309,7 @@ jobs:
           tool: cargo-nextest
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: tests-${{ matrix.os }}
+          name: tests-ubuntu-latest
       - name: Long sweeps
         shell: bash
         run: >-
@@ -346,7 +324,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.plan.outputs.oses) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 45 || 20 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -369,6 +347,7 @@ jobs:
   # Advisories, licences, duplicate versions and sources of the dependency tree, against deny.toml.
   deny:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -379,7 +358,9 @@ jobs:
 
   # The core, the machines and the analysis for the browser, and the page that runs a sizing check with them.
   wasm:
+    needs: plan
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -411,7 +392,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.plan.outputs.oses) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 60 || 20 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -475,8 +456,9 @@ jobs:
   # The data catalogue in catalog/: schema, provenance, physics and cross-document checks, and the tools' own tests.
   # It runs on every run (a minute), so that ci-ok, the one required check, covers bad catalogue data too.
   catalogue:
+    needs: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: catalog
@@ -498,7 +480,7 @@ jobs:
   # always() keeps it running when a job it needs failed.
   ci-ok:
     if: ${{ always() }}
-    needs: [plan, lint, build, test, plc, doctests, deny, wasm, python, catalogue]
+    needs: [plan, lint, build, test, plc, sweeps, doctests, deny, wasm, python, catalogue]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed or was left out
