@@ -1,14 +1,12 @@
 name: Bench
 
 # The Criterion benchmarks of crates/sim-machines/benches, one step and one pass of the default cycle per registered
-# machine (the group "analysis" is left out: up to 40 s an iteration, minutes a machine), on a push to main and by
-# hand, against the medians of the last run on main, kept in the Actions cache. Slower by more than 15 % with the 95 %
+# machine (the group "analysis" is left out: up to 40 s an iteration, minutes a machine), by hand (before a release,
+# or for a change to the step's speed), against the medians of the last run on main, kept in the Actions cache. Slower by more than 15 % with the 95 %
 # intervals apart gives a warning and a table in the job summary; it never fails the run, since shared runners differ
 # by 10 to 20 % from one run to the next (tools/bench_compare.py). Not on pull requests: some 20 minutes. Only a run on
 # main moves the baseline, so a run by hand on a branch compares that branch with main.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
