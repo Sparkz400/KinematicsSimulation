@@ -15,6 +15,7 @@ Not filled although the catalogue has them: the permissible regenerative power o
 merges cells over several amplifiers and the text extraction does not place them unambiguously.
 Not in the catalogue, and so empty: DC link voltage and capacitance, internal braking resistance, minimum external braking
 resistance, chopper threshold, overvoltage trip level.
+Checked 2026-12-22 against the same catalogue edition (L(NA)03179ENG-L, January 2026), "Output, Rated current" of the specification tables of MR-J5-G (200 V and 400 V) and MR-J5-A (200 V and 400 V): all 44 rows, every value found and unchanged.
 '''
 
 [[sources]]

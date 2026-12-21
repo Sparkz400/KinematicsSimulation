@@ -5645,3 +5645,15 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
   gearbox-gearing-life (motor 1, only at bounds, was 140516 h) has no row now: no bound takes the torque above T2N
   (255 N m the highest). Self-collision 28.0 mm unchanged. Modes (`sim-cli modes delta-h4`): 36.2 Hz twice at the
   centre, 55.5 and 61.6 Hz (were 30.5, 46.8, 51.9), 23.9 Hz at the rim (20.1).
+
+## Catalogue check, motors and drives (block G2, 22 December 2026)
+
+Beckhoff (AM8000, AL8000, AX5000, AX8000), B&R (8LS, ACOPOS P3), Lenze (MCS, m850, i950), Mitsubishi (J5 motors and
+amplifiers), SEW (CMP, MOVIDRIVE), Yaskawa (Sigma-7 motors, SERVOPACKs, shafts) and Rexroth ctrlX drives were compared
+with the vendors' own documents downloaded again: the extraction scripts run on fresh text reproduce every row of the
+files without a difference, and the hand-typed tables (brake inertia, weights, minimum resistances, paired drives) were
+read against their pages. Two findings: the SGM7A-10D (400 V) belongs to the SGD7S-5R4D, not the 3R5D (catalogue, golden
+and snapshot updated); the SGD7S-210D/-260D/-280D/-370D minimum external resistances are read from the centred cells
+(position based). Not checked: Kollmorgen AKM/AKM2G/AKD (Cloudflare bot check on kollmorgen.com, not bypassed), Rexroth
+MS2N (manual behind a sign-in), Beckhoff AM8000 shaft drawings (no renderer). Section 7 of the open-items list and the
+TODO name them.

@@ -295,12 +295,20 @@ commanded acceleration.
 - **Checked on 22 December 2026 against the vendor's PDF by a second reader, none wrong:** Gates 46 rows
   (catalog 20166, 2025), Megadyne 43 belt rows and 126 tooth-load rows (MEGALINEAR 02.2026), HIWIN 203
   ball screws, 4 mountings and 22 guide carriages (S99TE22-2009, G99TE24-2410; the page numbers in the metadata were
-  one too high and are corrected), Festo EGC-TB 5 and ELGA-TB 16 rows (2026/06, 2026/02). Two merged cells of
-  the EGC (speed, repeatability) are read from text columns, not seen on a rendered page.
+  one too high and are corrected), Festo EGC-TB 5 and ELGA-TB 16 rows (2026/06, 2026/02). The EGC's
+  merged cells (speed, repeatability) were looked at on the rendered page 11.
 - **Not checkable at the moment:** THK (59 rows): tech.thk.com answers 503 (maintenance) and the full catalogue
   on www.thk.com needs a login; the rows come from the script alone.
-- **Never checked against a PDF (none on this machine):** Beckhoff, B&R, Kollmorgen, Lenze, Mitsubishi, SEW,
-  Yaskawa; Rexroth MS2N / ctrlX.
+- **Motors and drives checked on 22 December 2026 against the vendors' own documents** (each file's
+  `notes` say which edition and what; the extraction scripts were run on fresh text and reproduce the
+  files): Beckhoff AM8000 300 rows and its 10 shafts (rendered drawings), AL8000 30, AX5000 16, AX8000 12; B&R 8LS 109, ACOPOS P3 34; Lenze
+  MCS 54, m850 15, i950 18; Mitsubishi J5 motors 57, amplifiers 44; SEW CMP 57, MOVIDRIVE 30, CMP
+  shafts 7; Yaskawa Sigma-7 motors 37, SERVOPACKs 25, shafts 22; Rexroth ctrlX 59. Found wrong and
+  corrected: the paired SERVOPACK of the SGM7A-10D (400 V) was SGD7S-3R5D, the catalogue says
+  SGD7S-5R4D; four SGD7S minimum external resistances (210D, 260D: 18 ohm; 280D, 370D: 14.25 ohm) were
+  empty; both seen on the rendered pages 9 and 109. Nothing else differed.
+- **Not checked, document not obtainable:** Kollmorgen AKM, AKM2G and AKD (kollmorgen.com answers
+  with a Cloudflare bot check), Rexroth MS2N (the manual is behind a Rexroth sign-in).
 - **Known disagreement inside Siemens' documents:** catalogue D 21.4 prints 5 pole pairs for all
   sixteen 1FT7 High Dynamic motors; the per-motor data sheets say 8 poles (6 for the smaller sizes).
   The catalogue code takes the data sheet's.
