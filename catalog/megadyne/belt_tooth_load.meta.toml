@@ -11,6 +11,8 @@ HTD-compatible profile: MTD3, MTD5, MTD8 fit Bahr's 3M, 5M, 8M belts.
 The "tooth resistance" table: specific tooth load Fp spec in N per cm of width and per tooth in mesh, over the
   pulley's r/min. The handbook sizes by effective pull * service factor <= Fp spec * width in cm * teeth in mesh
   (at most 12 for open-ended belts), page 9.
+Checked on 22 December 2026 against the same handbook (02.2026), second reader pypdf: all 7 profiles, 18 speeds each (126 rows,
+  252 values: rpm and Fp spec in N per cm). The script's own output equals the CSV byte for byte. No value was wrong.
 '''
 
 [[sources]]

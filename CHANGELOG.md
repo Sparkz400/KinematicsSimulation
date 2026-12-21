@@ -41,6 +41,8 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Changed
 
+- Catalogue: the Gates, Megadyne, HIWIN and Festo EGC / ELGA rows were compared with the vendors' PDFs value by value
+  (no value wrong; the HIWIN page references were one too high and are corrected); THK could not be checked (site down).
 - The app redraws only a few times a second while paused and untouched, and every frame while anything moves, a job
   runs or the window is used. Without CAD meshes, motors get a flange and shaft, long square bars a grooved profile.
 - `sim-cli tune` also measures with the motor and guide friction off, so the gains it suggests keep the margins in

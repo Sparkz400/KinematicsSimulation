@@ -18,6 +18,11 @@ thickness_m: "Standard thickness" of the profile's page (the nominal value, with
 min_pulley_diameter_m: empty; the handbook prints minimum diameters only for idlers, the pulley minimum as ZMIN.
 Not extracted: the other cord materials (Kevlar, HP, HF, HPF, stainless), idler diameters, pulley tables and
   tolerances.
+Checked on 22 December 2026 against the MEGALINEAR handbook 02.2026 as downloaded from the url below (PDF created
+  2026-02-10), by a second reader (pypdf) that shares no code with the script, the profile pages of T5, AT3, AT5, AT10, MTD3,
+  MTD5 and MTD8: all 43 rows, 8 values each (width, weight, max traction load, breaking strength, elongation, ZMIN,
+  thickness, pitch; 344 values) and the width lists of the pages (no width left out). The script's own output equals the
+  CSV byte for byte. No value was wrong.
 '''
 
 [[sources]]

@@ -47,6 +47,11 @@ Not extracted: ELGC-TB (another family: its sheet prints units inside the cells 
   only by guessing), the slide variants ZL/ZR and -S/-L/T8 of RF, mass moments of inertia (no schema column),
   displacement encoder, graphs, dimensions, order codes.
 No misprints found.
+Checked on 22 December 2026 against the catalogue 2026/02 as downloaded from the url below (PDF created 2026-02-26, 105 pages),
+  by a second reader (pypdf) that shares no code with the script: all 16 rows (KF 4, KF-F1 3, RF 3, RF-F1 3, G 3) in
+  every column (the printed pages 13 and 16, 32 to 34, 49 to 51, 66 to 68, 83 and 84; 460 values with EGC). The script's
+  own output equals the CSV. No value was wrong. The speed, acceleration and repeatability are one value printed for
+  all sizes of a series, as the notes say.
 '''
 
 [[sources]]
