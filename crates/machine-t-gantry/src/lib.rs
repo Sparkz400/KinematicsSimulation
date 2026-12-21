@@ -130,6 +130,9 @@ pub struct TGantry {
     belt: Belt,
     /// Unstretched belt per section at x = z = 0 with the pulleys at angle 0.
     mat0: [f64; 3],
+    /// The belt's two ends in their clamps on the Z axis, section 1's and 3's (section 2 runs from pulley to pulley: its
+    /// entry stays sound).
+    clamps: [sim_core::Loose; 3],
     friction_x: Lugre,
     friction_z: Lugre,
     shaft: [ShaftFriction; 2],
@@ -390,6 +393,7 @@ impl TGantry {
             j_lump: 0.0,
             g: if cfg.bool("effects.gravity")? { G } else { 0.0 },
             mat0: [0.0; 3],
+            clamps: [sim_core::Loose { end: sim_core::LooseEnd::Clamp, ..Default::default() }; 3],
             friction_x: Lugre::from_config(cfg, "friction_x")?,
             friction_z: Lugre::from_config(cfg, "friction_z")?,
             m_idlers: [12.0 * idler_mass, 4.0 * idler_mass],
@@ -441,6 +445,7 @@ impl TGantry {
         };
         let geo = m.geo(0.0, 0.0);
         m.mat0 = geo.map(|g| m.belt.rest_length(g));
+        m.gears.iter_mut().for_each(|g| g.loose.end = sim_core::LooseEnd::Pulley);
         if m.elastic {
             // Half the belt's mass is lumped on each motor pulley (below).
             m.jump = ToothJump::from_config(
@@ -649,7 +654,7 @@ impl TGantry {
         // unstretched belt what carries the weight; dT/dL = EA / l of `Belt::section` with l that belt.
         let (x, z) = (tool_pose[0], tool_pose[1] + self.sag(tool_pose[0]).0);
         let geo = self.geo(x, z);
-        let rest = self.belt.static_material(&geo, &[0.0, self.z_weight() / 2.0, 0.0], self.mat0.iter().sum());
+        let rest = self.belt.static_material(&geo, &[0.0, self.z_weight() / 2.0, 0.0], self.held().iter().sum());
         let at = self.coordinates();
         let n = at.len();
         let index = |coordinate: usize| at.iter().position(|&c| c == coordinate);
@@ -1095,8 +1100,13 @@ impl TGantry {
 
     /// Unstretched belt in the three sections for pulley angles a and b.
     fn mat(&self, a: f64, b: f64) -> [f64; 3] {
-        let r = self.r_mat;
-        [self.mat0[0] + r * a, self.mat0[1] - r * a + r * b, self.mat0[2] - r * b]
+        let (r, mat0) = (self.r_mat, self.held());
+        [mat0[0] + r * a, mat0[1] - r * a + r * b, mat0[2] - r * b]
+    }
+
+    /// `mat0` with the belt that has slid out of the clamps into each section.
+    fn held(&self) -> [f64; 3] {
+        std::array::from_fn(|i| self.mat0[i] + self.clamps[i].slipped)
     }
 
     /// The pulley angles as far as the belt sections see them: each pulley's angle plus the belt's slip over it
@@ -1129,7 +1139,7 @@ impl TGantry {
             if self.cut[i] {
                 SectionForce::default()
             } else {
-                self.belt.section(geo[i], mat[i], geo_rate[i], mat_rate[i])
+                self.belt.section_held(geo[i], mat[i], geo_rate[i], mat_rate[i], self.clamps[i].limit)
             }
         })
     }
@@ -1453,7 +1463,7 @@ impl TGantry {
             }
             let belt: f64 = (0..3)
                 .filter(|&i| !self.cut[i])
-                .map(|i| self.belt.loss_power(geo[i], mat[i], geo_rate[i], mat_rate[i]))
+                .map(|i| self.belt.loss_power_held(geo[i], mat[i], geo_rate[i], mat_rate[i], self.clamps[i].limit))
                 .sum();
             let frame = self.frame.as_ref().map_or(0.0, |f| f.damping * s[V + Q].powi(2));
             let flex = self.flex.as_ref().map_or(0.0, |f| f.damping * s[V + U].powi(2));
@@ -1838,8 +1848,8 @@ impl Machine for TGantry {
         // X balance: T1 = T3. Z balance: 2 T2 - T1 - T3 = W_z (`z_weight`). The belt total fixes the level.
         // The beam's sag lowers the tool under the Z axis's place on its belt: the belt holds the state's Z, not z.
         let geo = self.geo(x, z + self.sag(x).0);
-        let mat = self.belt.static_material(&geo, &[0.0, self.z_weight() / 2.0, 0.0], self.mat0.iter().sum());
-        let (a, b) = ((mat[0] - self.mat0[0]) / self.r_mat, (self.mat0[2] - mat[2]) / self.r_mat);
+        let mat = self.belt.static_material(&geo, &[0.0, self.z_weight() / 2.0, 0.0], self.held().iter().sum());
+        let (a, b) = ((mat[0] - self.held()[0]) / self.r_mat, (self.held()[2] - mat[2]) / self.r_mat);
         let m: [f64; 3] = std::array::from_fn(|i| self.belt.section(geo[i], mat[i], 0.0, 0.0).material);
         *state = vec![0.0; self.state_len()];
         state[X] = x;
@@ -1852,7 +1862,7 @@ impl Machine for TGantry {
             [(a, self.r_mat * (m[0] - m[1])), (b, self.r_mat * (m[1] - m[2]))].into_iter().enumerate()
         {
             let gear = -belt_torque - r * self.mesh.force(r * theta);
-            let phi = ratio * (theta + self.gearbox.static_twist(gear));
+            let phi = ratio * (theta + self.gears[k].static_twist(gear));
             state[A + k] = theta;
             state[PA + k] = phi;
             torque[k] = self.ripple.invert(gear / ratio, phi);
@@ -1995,7 +2005,7 @@ impl Machine for TGantry {
         }
         let (x, z) = (tool_pose[0], tool_pose[1] + self.sag(tool_pose[0]).0);
         let geo = self.geo(x, z);
-        let rest = self.belt.static_material(&geo, &[0.0, self.z_weight() / 2.0, 0.0], self.mat0.iter().sum());
+        let rest = self.belt.static_material(&geo, &[0.0, self.z_weight() / 2.0, 0.0], self.held().iter().sum());
         let k = |i: usize| self.belt.ea / rest[i];
         let whole = sim_components::control::rigid_inertias(self, tool_pose);
         [k(0) + k(1), k(1) + k(2)]
@@ -2109,6 +2119,21 @@ impl Machine for TGantry {
         (0..2).map(|k| self.stops.substeps(s[k], v[k], self.axes[k].max, dt)).max().unwrap_or(1)
     }
 
+    fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        let clamps = [0, 2].map(|i| (i, &self.clamps[i]));
+        self.gears.iter().enumerate().map(|(k, g)| (k, &g.loose)).chain(clamps).collect()
+    }
+    fn loose_mut(&mut self) -> Vec<&mut sim_core::Loose> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        let [first, _, last] = &mut self.clamps;
+        self.gears.iter_mut().map(|g| &mut g.loose).chain([first, last]).collect()
+    }
+
     fn memory(&self) -> Vec<f64> {
         Gearbox::anchors(&self.gears)
     }
@@ -2124,6 +2149,11 @@ impl Machine for TGantry {
         if self.elastic {
             for k in 0..2 {
                 self.gears[k].commit(s[PA + k], s[A + k]);
+            }
+            let ([a, b], _) = self.fed_angles(s);
+            let (geo, mat, longer) = (self.geo(s[X], s[Z]), self.mat(a, b), self.lean_lengths(s).0);
+            for i in (0..3).filter(|&i| !self.cut[i]) {
+                self.belt.pay_out(geo[i] + longer[i], mat[i], &mut self.clamps[i]);
             }
         }
         let Some(mut jump) = self.jump.clone() else { return };

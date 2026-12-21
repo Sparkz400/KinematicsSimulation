@@ -723,6 +723,12 @@ impl Machine for Based {
     fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
         self.inner.set_fault(part, kind, severity)
     }
+    fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
+        self.inner.loose()
+    }
+    fn loose_mut(&mut self) -> Vec<&mut sim_core::Loose> {
+        self.inner.loose_mut()
+    }
     /// The lower of the machine's resonance and the base's lowest mode that moves the tool along its first axis.
     fn resonance_hz(&self, tool_pose: &[f64]) -> Option<f64> {
         let base = self.mode_shape(tool_pose).map(|(hz, _)| hz);

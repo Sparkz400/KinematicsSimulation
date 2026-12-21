@@ -825,6 +825,8 @@ impl H4 {
             ],
             rest_slack: 0.0,
         };
+        // A clearance in the elbows' pins or ball joints is the arm's play over its length.
+        h4.joints.iter_mut().for_each(|j| j.gearbox.loose.pin_lever = Some(la));
         h4.rest_slack = h4.rest_sag();
         Ok(h4)
     }
@@ -2064,6 +2066,19 @@ impl Machine for H4 {
     fn set_tool_force(&mut self, force: &[f64]) -> bool {
         self.push = [force[0], force[1], force[2], force[3]];
         true
+    }
+
+    fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        self.joints.iter().enumerate().map(|(k, j)| (k, &j.gearbox.loose)).collect()
+    }
+    fn loose_mut(&mut self) -> Vec<&mut sim_core::Loose> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        self.joints.iter_mut().map(|j| &mut j.gearbox.loose).collect()
     }
 
     /// The gearboxes' hysteresis states move on to where the step ended (`Gearbox::commit`).

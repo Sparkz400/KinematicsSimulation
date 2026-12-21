@@ -526,6 +526,8 @@ impl ParallelScara {
             motors,
             rest_slack: 0.0,
         };
+        // A clearance in the elbows' pins or ball joints is the arm's play over its length.
+        scara.joints.iter_mut().for_each(|j| j.gearbox.loose.pin_lever = Some(la));
         scara.rest_slack = scara.rest_sag();
         Ok(scara)
     }
@@ -1208,6 +1210,21 @@ impl Machine for ParallelScara {
         self.push = [force[0], force[1]];
         self.extras.iter_mut().zip(&force[2..]).for_each(|(x, f)| x.push = *f);
         true
+    }
+
+    fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        let extras = self.extras.iter().map(|x| &x.joint);
+        self.joints.iter().chain(extras).enumerate().map(|(k, j)| (k, &j.gearbox.loose)).collect()
+    }
+    fn loose_mut(&mut self) -> Vec<&mut sim_core::Loose> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        let extras = self.extras.iter_mut().map(|x| &mut x.joint);
+        self.joints.iter_mut().chain(extras).map(|j| &mut j.gearbox.loose).collect()
     }
 
     /// The arms' gearboxes' hysteresis states move on to where the step ended (`Gearbox::commit`).

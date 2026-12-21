@@ -276,6 +276,8 @@ pub struct Winder {
     drives_off: bool,
     /// An obstacle's push on the dancer, down along its travel y (`Machine::set_tool_force`), N, held until changed.
     obstacle: f64,
+    /// The web on the dancer's roller, which it turns by friction (`grip`).
+    web: sim_core::Loose,
     /// Limits of the own verdicts: web's highest and lowest tension, dancer travel, inertia ratio, the motor's peak
     /// torque, its rated torque and its highest speed.
     limits: [f64; 7],
@@ -393,6 +395,7 @@ impl Winder {
             trim_speed: 0.0,
             drives_off: false,
             obstacle: 0.0,
+            web: sim_core::Loose { end: sim_core::LooseEnd::Web, ..Default::default() },
             limits: [
                 rating("ratings.web_max_tension_n"),
                 rating("ratings.web_min_tension_n"),
@@ -499,6 +502,52 @@ impl Winder {
         [t - d, t + d]
     }
 
+    /// What the web gives the dancer's roller at its rim, T2 - T1: as much as its friction holds, by Euler's T_high =
+    /// T_low exp(mu beta) (`Loose::limit` is mu beta, infinite for a sound web).
+    fn grip(&self, t: [f64; 2]) -> f64 {
+        let pull = t[1] - t[0];
+        if self.web.limit.is_infinite() {
+            return pull;
+        }
+        let most = t[0].min(t[1]) * self.web.limit.exp_m1();
+        pull.clamp(-most, most)
+    }
+
+    /// The web that slides over the dancer's roller, from the unwind's span into the rewind's (against the line where
+    /// negative), until spans of these lengths and unstretched webs pull as far apart as its friction holds; 0 where they
+    /// are not further apart. With it the two tensions there.
+    fn slid_web(&self, length: [f64; 2], material: [f64; 2]) -> (f64, [f64; 2]) {
+        let tension = |k: usize, material: f64| self.ea * (length[k] / material - 1.0).max(0.0);
+        let sound = [tension(0, material[0]), tension(1, material[1])];
+        let ratio = self.web.limit.exp();
+        let (loose, tight) = if sound[1] > sound[0] { (0, 1) } else { (1, 0) };
+        if ratio.is_infinite() || sound[tight] <= ratio * sound[loose] {
+            return (0.0, sound);
+        }
+        let at = |slid: f64| [tension(loose, material[loose] - slid), tension(tight, material[tight] + slid)];
+        let (mut lo, mut hi) = (0.0, length[tight] - material[tight]);
+        for _ in 0..60 {
+            let mid = 0.5 * (lo + hi);
+            let [low, high] = at(mid);
+            if high > ratio * low { lo = mid } else { hi = mid }
+        }
+        let [low, high] = at(hi);
+        if tight == 1 { (hi, [low, high]) } else { (-hi, [high, low]) }
+    }
+
+    /// Ends a step for a web that slips on the dancer's roller: what has slid over it is in the other span (`slid_web`), and
+    /// its friction has taken the pull times the way (and the strain it carries).
+    fn slide_web(&mut self, s: &mut [f64]) {
+        let (slid, t) = self.slid_web([self.spans[0] + s[2], self.spans[1] + s[2]], [s[7], s[8]]);
+        let carried = |t: f64| t * (1.0 + 0.5 * t / self.ea);
+        s[7] -= slid;
+        s[8] += slid;
+        self.web.slipped += slid;
+        self.web.heat += (carried(t[1]) - carried(t[0])) * slid;
+        // At rest the spans pull alike: a limit that falls there finds nothing beyond it.
+        self.web.lets_go = false;
+    }
+
     /// Everything of a state (see `Eval`).
     pub fn eval(&self, s: &[f64], torque: &[f64]) -> Eval {
         let (h, i, rd) = (self.roll.thickness, self.ratio, self.roller_radius);
@@ -536,6 +585,11 @@ impl Winder {
             for k in 0..2 {
                 e.length[k] = self.spans[k] + e.y;
                 e.material[k] = s[7 + k];
+            }
+            // Within a step a web that slips has slid already: the spans never pull further apart than its friction holds.
+            let slid = self.slid_web(e.length, e.material).0;
+            e.material = [e.material[0] - slid, e.material[1] + slid];
+            for k in 0..2 {
                 e.strain[k] = e.length[k] / e.material[k] - 1.0;
             }
             let taut = e.strain.map(|x| x.max(0.0));
@@ -563,7 +617,7 @@ impl Winder {
                 e.acc[k] = acc(e.factor[k]);
             }
             e.ydd = (push - e.t[0] - e.t[1]) / m;
-            e.wdd = (rd * (e.t[1] - e.t[0]) - e.roller) / self.roller_inertia;
+            e.wdd = (rd * self.grip(e.t) - e.roller) / self.roller_inertia;
         } else {
             // a_u = b_u + k_u T1, a_r = b_r - k_r T2 (the surfaces' accelerations), y'' = (a_u - a_r) / 2 and
             // R w_d' = (a_u + a_r) / 2 into the dancer's and the roller's balance: two equations in T1 and T2. Solved
@@ -651,7 +705,7 @@ impl Winder {
         let dancer = e.slide * e.vy + e.roller * e.wd;
         let growth = [-h * e.w[0] / TAU, h * e.w[1] / TAU];
         let mass_flow: f64 = (0..2).map(|k| 0.5 * self.roll.inertia_slope(e.r[k]) * growth[k] * e.w[k] * e.w[k]).sum();
-        let bodies = e.t[0] * e.v[0] - e.t[1] * e.v[1] + rd * e.wd * (e.t[1] - e.t[0]) - (e.t[0] + e.t[1]) * e.vy;
+        let bodies = e.t[0] * e.v[0] - e.t[1] * e.v[1] + rd * e.wd * self.grip(e.t) - (e.t[0] + e.t[1]) * e.vy;
         let (mut stored, mut damping) = (0.0, 0.0);
         if self.elastic {
             for k in 0..2 {
@@ -1029,6 +1083,13 @@ impl Machine for Winder {
         }
     }
 
+    fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
+        if self.elastic { vec![(0, &self.web)] } else { Vec::new() }
+    }
+    fn loose_mut(&mut self) -> Vec<&mut sim_core::Loose> {
+        if self.elastic { vec![&mut self.web] } else { Vec::new() }
+    }
+
     /// The dancer's position loop, every base step while the drives are on: the trim v = -(Kp e + integral), e the
     /// dancer's travel from the middle (down: too much web between the rolls, so the unwind slows), held to the most it
     /// may trim, the integrator Kp / Tn e (held while the trim is at its limit); the unwind's setpoint moves on by
@@ -1037,6 +1098,9 @@ impl Machine for Winder {
     /// they stand. Before 15 November 2026 a re-enable after a coast set both rolls to the mean of the two, yanked them
     /// by the dancer's travel and tripped a weak DC link again.
     fn after_step(&mut self, s: &mut [f64], dt: f64) {
+        if self.elastic && self.web.limit.is_finite() {
+            self.slide_web(s);
+        }
         if self.drives_off {
             (self.trim_speed, self.trim_integral) = (0.0, 0.0);
             self.trim_length = self.paid_out(s[0]) - self.wound_up(s[1]);

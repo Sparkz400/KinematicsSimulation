@@ -99,6 +99,62 @@ pub struct FaultPart {
     pub needs: Option<&'static str>,
 }
 
+/// What a connection of a drive train holds the next part by, which says the ways it can come loose (`Loose`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LooseEnd {
+    /// Motor, gearbox and the driven part itself: the clamps of the coupling, the gearbox's teeth.
+    #[default]
+    Shaft,
+    /// A belt pulley on the shaft.
+    Pulley,
+    /// The pinion of a rack.
+    Pinion,
+    /// A ball screw, its nut in the carriage and its fixed bearing.
+    Screw,
+    /// A belt's end in its clamp on the carriage.
+    Clamp,
+    /// The web on a roller it turns.
+    Web,
+}
+
+/// A connection that can slip at a limit and rattle in a play: a drive train (`mech::Gearbox::loose`), a belt's end in its
+/// clamp, a web on its roller. A sound one has an infinite limit and no play and changes nothing, to the bit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Loose {
+    pub end: LooseEnd,
+    /// A gearbox is in the train, whose teeth can strip.
+    pub geared: bool,
+    /// The lever (m) at which the joints behind the drive have their pins, where they have any: a clearance c there is
+    /// a play of c / lever of the drive's output.
+    pub pin_lever: Option<f64>,
+    /// What it passes before it slips: N m at the motor for a drive train, N for a clamp, ln(T2 / T1) for a web.
+    pub limit: f64,
+    /// Half the play it has beside the gearbox's own backlash, in the output's unit (rad or m).
+    pub half_play: f64,
+    /// How far it has slipped since the start, in the output's unit (a clamp: m of belt paid out).
+    pub slipped: f64,
+    /// The work its friction has taken since it was last collected, J (`Sim` books it as the budget's fault row).
+    pub heat: f64,
+    /// Its limit has just fallen under what it may hold: at the end of this step it lets go of a store wound up to more,
+    /// not to its limit, and the heat is that store's fall.
+    pub lets_go: bool,
+}
+
+impl Default for Loose {
+    fn default() -> Self {
+        Self {
+            end: LooseEnd::Shaft,
+            geared: false,
+            pin_lever: None,
+            limit: f64::INFINITY,
+            half_play: 0.0,
+            slipped: 0.0,
+            heat: 0.0,
+            lets_go: false,
+        }
+    }
+}
+
 /// A rating of one of the machine's own parts that the cycle is judged against (`Machine::rating_checks`), beside the
 /// checks every machine gets from its motors, drives, gearbox, guides and belts. The analysis follows the signal `signal`
 /// (one of `signal_infos`, among the base signals) over the measured pass.
@@ -469,6 +525,17 @@ pub trait Machine: Send {
     /// Not called when a snapshot is restored or the machine rebuilt, where the state is already as the fault left it. Nothing by
     /// default.
     fn fault_event(&mut self, _state: &mut [f64], _part: &str, _kind: &str, _severity: f64) {}
+    /// The connections that can come loose (`Loose`) in the elastic model: each drive train's with the motor's index, a
+    /// belt's end in its clamp with its section's, a web's with its roller's. The simulation sets their limits and plays from
+    /// the faults in force and carries what they have slipped; `after_step` slides them. The rigid model has none, since
+    /// nothing in it winds up to the limit. None by default.
+    fn loose(&self) -> Vec<(usize, &Loose)> {
+        Vec::new()
+    }
+    /// The same connections, in the order of `loose`.
+    fn loose_mut(&mut self) -> Vec<&mut Loose> {
+        Vec::new()
+    }
 
     /// Per motor at a tool pose its elastic drive train (`Train`), for the time-optimal plan to keep back the speed the
     /// train's twist adds to the motor's: `None`, or no entry, where the train is rigid (no allowance).

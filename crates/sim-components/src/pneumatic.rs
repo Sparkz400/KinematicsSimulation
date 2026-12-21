@@ -981,6 +981,12 @@ impl Machine for Pneumatic {
     fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
         self.inner.set_fault(part, kind, severity)
     }
+    fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
+        self.inner.loose()
+    }
+    fn loose_mut(&mut self) -> Vec<&mut sim_core::Loose> {
+        self.inner.loose_mut()
+    }
     fn resonance_hz(&self, tool_pose: &[f64]) -> Option<f64> {
         self.inner.resonance_hz(tool_pose)
     }
