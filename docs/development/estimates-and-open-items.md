@@ -278,8 +278,15 @@ commanded acceleration.
 - **Checked row by row against the PDF, none wrong:** Bahr 23 rows, Festo DSBC 7, Harmonic Drive SHG
   44, Rexroth CKR 11, Siemens S210 8 (shaft height 40). The Rexroth extraction script reproduces the
   CSV from the vendor's PDF.
-- **Never checked against a PDF (none on this machine):** Apex, Beckhoff, B&R, Gates, HIWIN,
-  Kollmorgen, Lenze, Megadyne, Mitsubishi, Neugart, SEW, Wittenstein, Yaskawa; Festo EGC / ELGA;
+- **Checked on 22 December 2026 against the vendor's PDF by a second reader, none wrong:** Gates 46 rows
+  (catalog 20166, 2025), Megadyne 43 belt rows and 126 tooth-load rows (MEGALINEAR 02.2026), HIWIN 203
+  ball screws, 4 mountings and 22 guide carriages (S99TE22-2009, G99TE24-2410; the page numbers in the metadata were
+  one too high and are corrected), Festo EGC-TB 5 and ELGA-TB 16 rows (2026/06, 2026/02). Two merged cells of
+  the EGC (speed, repeatability) are read from text columns, not seen on a rendered page.
+- **Not checkable at the moment:** THK (59 rows): tech.thk.com answers 503 (maintenance) and the full catalogue
+  on www.thk.com needs a login; the rows come from the script alone.
+- **Never checked against a PDF (none on this machine):** Apex, Beckhoff, B&R,
+  Kollmorgen, Lenze, Mitsubishi, Neugart, SEW, Wittenstein, Yaskawa;
   Harmonic Drive CSF / CSG; Rexroth MS2N / ctrlX.
 - **Known disagreement inside Siemens' documents:** catalogue D 21.4 prints 5 pole pairs for all
   sixteen 1FT7 High Dynamic motors; the per-motor data sheets say 8 poles (6 for the smaller sizes).

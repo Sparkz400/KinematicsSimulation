@@ -4,8 +4,8 @@ key = ["part_number"]
 default_source = "hiwin-guideway"
 notes = '''
 Source: HIWIN Technologies, "Linear Guideway Technical Information", FORM G99TE24-2410 (2024), dimension tables
-2-1-13 (1) HGH-CA (page 39) and (5) HGW-CC (page 43), 2-2-13 (1) EGH-CA (page 58) and (2) EGW-CA (page 59), seal
-resistance Tables 2-1-21 (page 36) and 2-2-17 (page 55). Extracted by catalog/tools/extract_hiwin_guides.py; the
+2-1-13 (1) HGH-CA (page 38) and (5) HGW-CC (page 42), 2-2-13 (1) EGH-CA (page 57) and (2) EGW-CA (page 58), seal
+resistance Tables 2-1-21 (page 35) and 2-2-17 (page 54). Extracted by catalog/tools/extract_hiwin_guides.py; the
 numbers are HIWIN's, the layout is ours.
 One row per carriage model: HG series (heavy load ball type, four rows, 45 degree contact) sizes 15, 20, 25, 30, 35,
   45 with the HGH-CA and HGW-CC blocks; EG series (low profile ball type) sizes 15 to 35 with EGH-CA and EGW-CA.
@@ -13,7 +13,7 @@ One row per carriage model: HG series (heavy load ball type, four rows, 45 degre
   EGW-CB, and every other series.
 part_number: HIWIN's model number as printed (series, block type, size, load type and mounting), e.g. HGW25CC; the
   full order code adds preload, accuracy, rail length and options. series: HG or EG. size: the rail size.
-carriage_type: Table 2-1 (page 20): block shape (square / flange), mounting holes, assembly height, load type.
+carriage_type: Table 2-1 (page 19): block shape (square / flange), mounting holes, assembly height, load type.
 rail_width: WR; height: H, the assembly height from the bottom of the rail to the top of the block; carriage_length:
   L, the block length including the end seals; all mm as printed.
 dynamic_load_rating: C in kN, the basic dynamic load rating for a nominal life of 50 km (section 1, page 4: "50km of
@@ -25,13 +25,20 @@ seal_drag: TWICE the printed "maximum value of resistance per end seal" in N (a 
   4.91 N; EG35 1.96 N is below EG30 2.45 N.
 friction_force and preload_class: not given per model (friction only as a coefficient, page 9); empty. The dynamic
   moments are not printed; empty.
+Checked on 22 December 2026 against HIWIN's "Linear Guideway Technical Information" G99TE24-2410 as downloaded from the
+  url below (PDF created 2024-10-23, 245 pages), by a second reader (pypdf) that shares no code with the script: all 22
+  rows, 13 values each (rail width, height, length, C, C0, MR, MP, MY, block and rail mass, size, seal drag as twice the
+  printed per-seal figure, the 50 km basis; 286 values), the HG55, HG65 and HA/SA rows being left out as stated. The
+  script's own output equals the CSV byte for byte. No value was wrong. The page numbers were one too high (printed
+  numbers: HGH-CA 38, HGW-CC 42, EGH-CA 57, EGW-CA 58, seal tables 35 and 54, Table 2-1 page 19; the PDF page index is 2
+  more); they are corrected here. The definition of C (50 km) is on the printed pages 3 and 4.
 '''
 
 [[sources]]
 id = "hiwin-guideway"
 document = "HIWIN Technologies, Linear Guideway Technical Information, FORM G99TE24-2410"
 date = "2024-10"
-locator = "page 4 (definition of C); Table 2-1 page 20; Tables 2-1-21 page 36 and 2-2-17 page 55; dimension tables 2-1-13 (1) page 39, (5) page 43, 2-2-13 (1) page 58, (2) page 59"
+locator = "pages 3 and 4 (definition of C); Table 2-1 page 19; Tables 2-1-21 page 35 and 2-2-17 page 54; dimension tables 2-1-13 (1) page 38, (5) page 42, 2-2-13 (1) page 57, (2) page 58 (printed page numbers)"
 method = "script:tools/extract_hiwin_guides.py"
 url = "https://hiwin.com/wp-content/uploads/2026/08/HIWIN-Linear-Guideway-Catalog-1.pdf"
 retrieved = "2026-11-14"

@@ -16,6 +16,9 @@ One row per profile at standstill only: specific_tooth_load_n_m = Feall / 12 / w
   within 1.5 % (T10 12 mm: 683 N / 12 / 0.012 m = 4743 N/m).
 Not taken: the speed factor tv, because it is over belt speed (m/s) and this table is over pulley speed (rad/s);
   converting needs the pulley diameter. The schema has no belt-speed column.
+Checked on 22 December 2026 against the same edition (20166, 2025), second reader pypdf: the six values recompute from the
+  widest width's allowable effective force on each page (Feall / 12 / width, rounded); the narrower widths stay within
+  1.5 % of them. No value was wrong.
 '''
 
 [[sources]]
