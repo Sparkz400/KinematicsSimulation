@@ -1985,6 +1985,18 @@ impl<M: Mechanism> Machine for JointMachine<M> {
             self.joints[k].drive.friction.commit(s[k], s[n + k]);
         }
     }
+    fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        self.joints.iter().enumerate().map(|(k, j)| (k, &j.drive.gearbox.loose)).collect()
+    }
+    fn loose_mut(&mut self) -> Vec<&mut sim_core::Loose> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        self.joints.iter_mut().map(|j| &mut j.drive.gearbox.loose).collect()
+    }
     /// The mechanism's, then the gearboxes' hysteresis anchors, then those of the joints whose friction has a presliding
     /// state.
     fn memory(&self) -> Vec<f64> {

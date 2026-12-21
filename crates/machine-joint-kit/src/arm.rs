@@ -896,6 +896,7 @@ pub fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
                 joint.gearbox.ratio = ratios[k];
                 joint.coupled = ratios[k] == 1.0;
                 rack.converter().apply_to(own, &mut joint, beyond)?;
+                joint.gearbox.loose.end = sim_core::LooseEnd::Pinion;
                 racks[k] =
                     Some((rack.clone(), joint.extra_efficiency, own.f64("ratings.shaft_max_radial_load_n").ok()));
                 (joint, Some(rack.radius()))

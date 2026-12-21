@@ -1366,6 +1366,20 @@ impl Machine for WaferHandler {
         self.dwelling = dwelling;
     }
 
+    fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        let lift = (2, &self.lift.joint.gearbox.loose);
+        self.joints.iter().enumerate().map(|(k, j)| (k, &j.gearbox.loose)).chain([lift]).collect()
+    }
+    fn loose_mut(&mut self) -> Vec<&mut sim_core::Loose> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        self.joints.iter_mut().chain([&mut self.lift.joint]).map(|j| &mut j.gearbox.loose).collect()
+    }
+
     /// The joints' gearboxes' hysteresis states move on to where the step ended (`Gearbox::commit`).
     fn after_step(&mut self, s: &mut [f64], _dt: f64) {
         if self.elastic {

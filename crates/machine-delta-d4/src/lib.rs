@@ -747,6 +747,19 @@ impl Machine for Delta4 {
             self.tool.gearbox.commit(rotor, c);
         }
     }
+    fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        let tool = (3, &self.tool.gearbox.loose);
+        self.arms.loose().into_iter().chain([tool]).collect()
+    }
+    fn loose_mut(&mut self) -> Vec<&mut sim_core::Loose> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        self.arms.loose_mut().into_iter().chain([&mut self.tool.gearbox.loose]).collect()
+    }
     /// The arms' gearboxes, then the tool's.
     fn memory(&self) -> Vec<f64> {
         [self.arms.memory(), self.tool.gearbox.anchor.to_vec()].concat()
