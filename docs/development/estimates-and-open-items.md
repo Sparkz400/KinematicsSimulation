@@ -278,9 +278,23 @@ commanded acceleration.
 - **Checked row by row against the PDF, none wrong:** Bahr 23 rows, Festo DSBC 7, Harmonic Drive SHG
   44, Rexroth CKR 11, Siemens S210 8 (shaft height 40). The Rexroth extraction script reproduces the
   CSV from the vendor's PDF.
-- **Never checked against a PDF (none on this machine):** Apex, Beckhoff, B&R, Gates, HIWIN,
-  Kollmorgen, Lenze, Megadyne, Mitsubishi, Neugart, SEW, Wittenstein, Yaskawa; Festo EGC / ELGA;
-  Harmonic Drive CSF / CSG; Rexroth MS2N / ctrlX.
+- **Checked against the vendor's current PDF on 2026-12-22, none wrong (catalogue round of 1.2.0):**
+  Apex AF 243 and PEII 368 rows, Neugart PLE 108, PLN 75 and PLFE 64, WITTENSTEIN SP+ 304 and TP+ 351.
+  The extraction scripts were run again on the files the sources' urls serve today (editions unchanged:
+  Apex 2025-02 and 2025-06, Neugart 05.2026, WITTENSTEIN files of 2025-11-26 and 2026-05-29) and give
+  every cell of the shipped tables; every printed value was also found in the text. Only the PDF's text
+  layer was compared (no page images), so a column shift that keeps the value count would pass. Each
+  table's notes name this.
+- **Harmonic Drive CSF / CSG: not checked against TI-26108** (harmonicdrive.net serves only a "Website
+  Update" page, every document URL answers 404 on 2026-12-22). Cross-checked against Harmonic Drive
+  SE's "Harmonic Drive Gears" (EN, 1053522, 2025-09), CSG-2A/HFUC-2A tables: all 44 CSG rows agree in
+  torques, speeds, inertia, mass and stiffness; of the CSF rows 29 have an HFUC counterpart (agree) and
+  the stiffness of all 73 agrees; the torques of the other 44 CSF rows stay unchecked. One disagreement
+  between the two documents: hysteresis loss at ratio 50 (2 arcmin here, "< 1.0" in the SE table; 7 CSG
+  and 13 CSF rows), unresolved until TI-26108 is back.
+- **Never checked against a PDF (none on this machine):** Beckhoff, B&R, Gates, HIWIN,
+  Kollmorgen, Lenze, Megadyne, Mitsubishi, SEW, Yaskawa; Festo EGC / ELGA;
+  Rexroth MS2N / ctrlX.
 - **Known disagreement inside Siemens' documents:** catalogue D 21.4 prints 5 pole pairs for all
   sixteen 1FT7 High Dynamic motors; the per-motor data sheets say 8 poles (6 for the smaller sizes).
   The catalogue code takes the data sheet's.
