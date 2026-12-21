@@ -39,6 +39,14 @@ Not extracted (no schema column, or not printed): mass (the P-Series catalogue p
   dimensions, the other series of the catalogue.
 Kept as printed: the PEII155 1-stage column has no value for bore 19 although its 2-stage column has one, so there
   is no 1-stage row with that bore. No misprints found in the extracted rows.
+Checked 2026-12-22 against the vendor's PDF at the source's url (document code APEX-2025-06-PII/PIIR/PIIS SERIES-TWN, file dated
+  2025-06-04): a fresh extraction gives the same 368 rows and all 6992 cells; no correction. Every value is printed in the document
+  except max_output_torque_nm and emergency_stop_output_torque_nm, which are 1.8 and 3 times T2N by the document's own rules (T2NOT
+  "3 times T2N", T2B = 60 % of T2NOT).
+  Method and limit: the script was run again on the vendor's PDF as the source's url serves it today, and its output compared with
+  this table cell by cell; every number of the table was also looked for as a printed token in the document's text. The pages were not
+  looked at as images (no renderer on the machine), so a mistake that the text layer shares with the script (a shifted column that
+  keeps the count of values) would not show; the script's own checks (value counts per row, ratio lists) stand.
 '''
 
 [[sources]]
