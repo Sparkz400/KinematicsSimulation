@@ -1732,8 +1732,23 @@ refused (`error-fault-unknown-part`, `error-fault-unknown-kind`), and so is one 
 | `fault_options.controller_knows` | true/false | Off (default): the controller plans (feedforward, the friction it expects, the torque it watches) with a machine built without the faults, as a controller that has not been told. On: with the faulted machine |
 | `fault_law.<name>` | – | The law that turns a severity into a change of a part, in place of the shipped one (`crates/sim-components/faults.toml`, each an [estimate]): `guide_friction_at_full`, the factor on a guide's friction at severity 1 (shipped 5); `magnet_loss_at_full`, the share of a motor's flux gone (0.4); `current_limit_at_full`, the share of the torque limits left (0.5); `encoder_offset_at_full_rad`, the encoder's error in rad at the motor (0.2); and the other laws of the tables below, each by its name |
 
+**What comes loose** (a connection that slips at a limit or has play; every machine with such a part, on its elastic model: a rigid one refuses with `belt_stretch`, `joint_elasticity`, `cable_stretch` or `web_stretch`). A part followed by a motor's id (`pulley.x`) or, for `clamp`, a belt section's number (`clamp.2`) loosens that one alone.
+
+| Part | Kind | Model | Law (shipped value at severity 1) |
+| --- | --- | --- | --- |
+| `pulley` | `slip` | the motor pulley turns on its shaft above the law's share / severity of the motor's peak torque (at the motor; times the ratio at the output) | `clamp_torque_share_at_full` (0.05) |
+| `pinion` | `slip` | a rack's pinion likewise | `clamp_torque_share_at_full` |
+| `coupling` | `slip` | a coupling's hub likewise, on any drive with a shaft | `clamp_torque_share_at_full` |
+| `gearbox` | `teeth_stripped` | a gearbox (ratio not 1) rides over its stripped teeth likewise | `teeth_torque_share_at_full` (0.02) |
+| `clamp` | `slip` | the belt's end on the carriage pays belt out above the law's share / severity of the pretension; needs `belt.pretension_n` above 0 | `belt_clamp_share_at_full` (1) |
+| `web` | `slip` | the web slides on the winder's dancer roller where its spans' pulls differ by more than exp(π μ), μ the law's friction / severity | `web_friction_at_full` (0.01) |
+| `pulley` | `bore_wear` | severity × law of play between shaft and pulley | `pulley_play_at_full_rad` (0.01 rad) |
+| `screw` | `nut_loose` | severity × law of play between nut and carriage | `nut_play_at_full_m` (0.2 mm) |
+| `screw` | `bearing_play` | severity × law of axial play in the fixed bearing | `bearing_play_at_full_m` (0.1 mm) |
+| `joint` | `pin_wear` | severity × law of clearance in the pins or balls between arm (leg, crank) and rod, as play at the drive over the arm's length: parallel SCARA, deltas, hexapods, tripod | `pin_clearance_at_full_m` (0.2 mm) |
+
 The signals `fault.active_count`, `fault.severity_max`, `fault.tripped` and `fault.energy` are always there (0 without faults).
-What setting a fault takes out of the machine's stored energy (a part that is softer or gone) is the budget's row `fault`.
+What setting a fault takes out of the machine's stored energy (a part that is softer or gone) and the friction heat of a loose connection that slips are the budget's row `fault`.
 On the command line `--fault PART:KIND[:SEVERITY[:START_S]]` (severity 1 and start 0 where left out; may repeat) is the same as `--set 'fault=[{part=..., kind=..., ...}]'`. `sim-cli faults MACHINE` (with the `--set` or `--config` of the run) lists every part and kind the machine takes, each with `ok` where this config takes it, else the refusal key (`error-fault-needs-effect` with the switch to turn on, `error-fault-needs-value` with the config keys it lacks), tab-separated.
 
 The **fault report** says, per fault (configured, or injected at run time: `fault[].injected`), what it did: on the error stream of `run`, `analyze` and `verdicts` (for `verdicts` from one extra run of the config as it is, not of the bands), one line for the fault (part, kind, severity now, start) and one for what the drives made of it: caught by which monitor on which motor and how long after the fault began (the time to detection) with the stopping distance per axis and when the machine stood, or "no drive monitor tripped on it", or "the run ended before it began". Only a drive's monitoring (`effects.drive_monitoring`, off in the shipped configs) can catch a fault; the trip is shown against every fault already begun, as the monitor cannot say which it saw. A fault the drives cannot feel (a sheared drive train, a torn belt: each drive still tracks its own motor) stays uncaught, which is what the report is for.
