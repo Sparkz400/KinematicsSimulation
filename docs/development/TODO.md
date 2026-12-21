@@ -26,7 +26,7 @@ finished the physics audit of 21 and 22 November 2026 (state of 26 November 2026
 ## Data and verification (no code can close these)
 
 - Section 1 of the open-items list: measured traces of the project's own machines, unpublished motor data.
-- Section 7: the catalogue rows never checked against a vendor PDF (Apex, Beckhoff, B&R, Gates, HIWIN, Kollmorgen,
-  Lenze, Megadyne, Mitsubishi, Neugart, SEW, Wittenstein, Yaskawa; Festo EGC / ELGA; Harmonic Drive CSF / CSG; Rexroth
-  MS2N / ctrlX): fetch the PDFs and check row by row.
+- Section 7: the catalogue rows never checked against a vendor PDF (Apex, Beckhoff, B&R, Kollmorgen,
+  Lenze, Mitsubishi, Neugart, SEW, Wittenstein, Yaskawa; Harmonic Drive CSF / CSG; Rexroth
+  MS2N / ctrlX; THK, whose site was down on 22 December 2026): fetch the PDFs and check row by row.
 - Install the MSI and the .deb once each on a clean machine.
