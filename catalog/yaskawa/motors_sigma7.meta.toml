@@ -23,8 +23,9 @@ paired_drive: the SGD7S SERVOPACK of the documents' combination tables (SIEP S80
   document lists an A and an F model (F = 100 V input) the 200 V A model is taken; SGD7W/SGD7C two-axis units are left out.
   The tables merge cells over neighbouring motors; read as: SGM7J-C2A/-02A -> 1R6A, -06A/-08A -> 5R5A; SGM7A-C2A/-02A -> 1R6A,
   -06A/-08A -> 5R5A, -10A/-15A -> 120A, -25A/-30A -> 200A, -40A/-50A -> 330A; SGM7J-02D/-04D -> 1R9D; SGM7A-02D/-04D -> 1R9D,
-  -08D/-10D -> 3R5D, -25D/-30D -> 120D, -40D/-50D -> 170D. Each agrees with the drive's "Maximum Applicable Motor Capacity".
+  -08D -> 3R5D, -10D/-15D -> 5R4D, -25D/-30D -> 120D, -40D/-50D -> 170D. Each agrees with the drive's "Maximum Applicable Motor Capacity".
 Nothing looked like a misprint; the self-checks (rated power, paired drive current, brake inertia and mass) pass for every row.
+Checked 2026-12-22 against the documents downloaded again from the URLs of the sources (SIEP S800001 36J for the 200 V rows, YEU_MuC_Sigma7_400V_Cat_EN_v12 for the 400 V rows), all 37 rows: rated output, rated and maximum torque, rated and maximum current, torque constant, inertia with and without brake from the ratings tables, masses from the external dimensions, and the paired SERVOPACK from the combination tables (SIEP 1.4.1; 400 V catalogue, "Combination of rotary servomotors and SERVOPACKs"). One correction: the paired drive of SGM7A-10D (400 V) was SGD7S-3R5D, the 400 V catalogue's combination table gives SGD7S-5R4D for the 1.0 kW motor (its maximum current 12 A is above the 8.5 A of the 3R5D). The rated torque is the document's 100 K winding rise value, currents RMS.
 '''
 
 [[sources]]

@@ -19,6 +19,7 @@ Left out: AM801x (not in motors_am8000.csv). The AM8x5x-xxxx-9000 version (flang
 □108, bolt circle 130; section 4.7.2) is chosen by an option of the full article number that the motor table does
 not carry; the standard flange is in the table.
 No misprints found.
+Not checked again on 2026-12-22: the dimensions are labels in the drawings (not in the text layer) and there was no way to render the pages in this check; the values are as typed in and checked once more in November 2026.
 '''
 
 [[sources]]
