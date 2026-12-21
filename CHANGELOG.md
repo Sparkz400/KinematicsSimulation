@@ -92,6 +92,7 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Fixed
 
+- Catalogue: motors and drives of Beckhoff, B&R, Lenze, Mitsubishi, SEW, Yaskawa and Rexroth ctrlX checked row by row against the vendors' own documents (what, which edition and date in each file's `notes`); the Yaskawa SGM7A-10D (400 V) is now paired with the SGD7S-5R4D (was 3R5D), and the minimum external resistance of the SGD7S-210D/-260D (18 ohm) and -280D/-370D (14.25 ohm) is filled in. Kollmorgen and Rexroth MS2N could not be fetched and stay unchecked.
 - The winder judges its gearboxes' planet bearing life (`gearbox-life`): it rates n2B 695 r/min at 65 N m, an estimate
   from Siemens' NRB080 with ratio 7 (bounds 353 to 1600 r/min); both lives were "not judged" before.
 - Ball screw life (`screw-life`): the two nut halves' lives are now combined as ISO 3408-5:2006, 7.2.3, Eq. (39.1)

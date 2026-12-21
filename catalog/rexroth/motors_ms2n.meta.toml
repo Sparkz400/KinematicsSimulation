@@ -37,6 +37,7 @@ The self-check (max torque > static torque; M0/I0 within 15 % of Km; Km within 2
   within 12 % of rated torque * rated speed; rated torque <= static torque; rated speed <= max speed; with brake >=
   without) passes for every row; nothing is kept as a suspected misprint. M0/I0 is 3 to 15 % below Km (Km at
   20 degC, M0 and I0 at 100 K).
+NOT checked against the document (attempt 2026-12-22): the manual's URL (boschrexroth.com/media/df1540c6-...) leads to Bosch Rexroth's sign-in page, not to the PDF, and an account is not used; the only MS2N document on the vendor's site that can be fetched (ctrlX DRIVE product information MS2N, 05.2021) prints ranges per frame size only. Every value of this table is as the extraction script read it in November 2026 and is unchecked.
 '''
 
 [[sources]]

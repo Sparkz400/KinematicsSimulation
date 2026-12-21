@@ -38,6 +38,7 @@ Merged table cells (one value spanning several device columns) are assigned by t
 Kept as printed although it looks odd: XCS2-W0090's integrated braking resistor (11 ohm) is below the minimum
   external resistance it allows (11.2 ohm); the compact XCS2-W0005H/-W0007H/-W0012H have the same 160 ohm resistor
   but different peak powers (1.43, 2.61, 3.43 kW).
+Checked 2026-12-22 against the two project planning manuals downloaded again from the URLs of the sources (ctrlX DRIVE modular R911386579 edition 17, ctrlX DRIVE compact XCS2-F/H R912009455 edition 07), chapter 10, all 59 rows: rated and maximum current at 4 kHz (per axis "2 x" of the XCD and XMD), capacitance in the DC bus, nominal resistance and power of the integrated braking resistor, peak power, minimum resistance of the external resistor, switch-on threshold and the DC bus limits; every value is in the tables and none differs. The merged cells were assigned by position on the page as noted above.
 '''
 
 [[sources]]

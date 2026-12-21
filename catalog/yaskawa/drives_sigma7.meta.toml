@@ -15,10 +15,11 @@ braking_resistor_internal_ohm / _continuous_w: "Built-in Regenerative Resistor" 
   without one (200 V: R70A ... 2R8A; 400 V: 210D ... 370D). The 200 V SGD7S-470A ... -780A use an optional external
   regenerative resistor unit (JUSP-RA04-E / -RA05-E), not an internal resistor: those columns are empty for them.
 min_braking_resistance_ohm: "Minimum Allowable External Resistance". 400 V: the catalogue's row has 8 values for the 10 models
-  (75 75 75 43 43 27 18 14.25) with merged cells for 210D ... 370D that the text does not place unambiguously, so it is empty
-  for SGD7S-210D, -260D, -280D, -370D.
+  (75 75 75 43 43 27 18 14.25); 18 and 14.25 are centred between two columns each (as the table centres its other merged
+  cells), so 18 is for SGD7S-210D and -260D and 14.25 for -280D and -370D (seen on the rendered page 109, 2026-12-22).
 Not in the catalogues, and so empty: DC link voltage and capacitance, braking chopper threshold, overvoltage trip level,
   peak braking power.
+Checked 2026-12-22 against YEU_MuC_Sigma7_200V_Cat_EN_v9 (200 V, SGD7S three-phase table, "Three-phase, 200 VAC", catalogue page 302) and YEU_MuC_Sigma7_400V_Cat_EN_v12 (400 V, "Three-phase, 400 VAC"), all 25 rows: continuous and instantaneous maximum output current, built-in regenerative resistor, minimum allowable external resistance. One addition: the 400 V catalogue prints the minimum allowable external resistance as 18 ohm and 14.25 ohm, each centred between two columns (at the position where the same table centres its merged cells, e.g. the "(180)" of the built-in resistor loss); they are 18 ohm for SGD7S-210D and -260D and 14.25 ohm for -280D and -370D, which were empty.
 '''
 
 [[sources]]

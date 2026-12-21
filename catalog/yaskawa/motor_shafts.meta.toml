@@ -20,6 +20,7 @@ change). Section 4.3.1 (SGM7J) and 5.3.1 (SGM7A), servomotors without gears.
 Left out: the 400 V models (SGM7J-..D, SGM7A-..D in motors_sigma7.csv); their dimensions are in the Sigma-7 400 V
 catalogue (source cat400 of motors_sigma7), not read here; no prefix covers them.
 No misprints found.
+Checked 2026-12-22: for every row the shaft diameter S, shaft length LR, centering LB, flange square LC and bolt circle LA are found in the SIEP S800001 36J dimension tables of 4.3.1 and 5.3.1 (SGM7A-15 and up: LR from the L / LL / LP / LR table, S and Q from the next); all 22 rows agree.
 '''
 
 [[sources]]
