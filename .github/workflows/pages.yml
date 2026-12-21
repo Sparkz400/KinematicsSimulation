@@ -4,9 +4,8 @@ name: Pages
 # and the documentation (docs/, mdBook) beside it: https://sparkz400.github.io/KinematicsSimulation/docs/
 # the validation dashboard: https://sparkz400.github.io/KinematicsSimulation/validation/
 # and the API docs (rustdoc): https://sparkz400.github.io/KinematicsSimulation/api/
+# By hand, at a release: the dashboard's tests run for four to nine hours, which every push to main cost before.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 # The build runs third-party actions with read access only; the deploy job alone may write Pages and get an OIDC token.

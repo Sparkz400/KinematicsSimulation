@@ -12,7 +12,7 @@ The workspace builds bevy and ~28 crates and its physics tests run optimised, so
   CONTRIBUTING rule 2 still holds: see it fail without the fix.
 - **At the end**, once, before the pull request: `pwsh tools/prepr.ps1` (on top of origin/main, fmt, clippy, licences, deny, wasm, the fast tests, doctests: what CI
   runs for Rust). Do not repeat it after every small fix; fix, `cargo check`, and run it again only when done.
-- Slow tests (over 20 s) are left out of the default profile on purpose; CI runs them nightly. Run them only when the
+- Slow tests (over 20 s) are left out of the default profile on purpose; CI runs them by hand only, before a release. Run them only when the
   change touches what they cover (`--profile full`, see CONTRIBUTING).
 
 ## Parallel sessions
