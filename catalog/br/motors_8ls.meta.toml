@@ -26,6 +26,7 @@ Kept as printed although it looks wrong: "Mass of brake" is 0 kg for the 8LSA5A/
 mass_with_brake_kg equals mass_kg there, although these motors list a holding brake with its own inertia.
 Every column has a value in every row. In the manual but not extracted: the electrical time constant, the brake's
 holding torque, the speed-torque curves and the ACOPOS / ACOPOSmulti recommendations.
+Checked 2026-12-22: the manual downloaded again from the URL of the source (8LS...-3 user's manual V2.51, December 2020, MAMOT2-ENG, the source's edition); tools/extract_br.py run on a fresh pdftotext -table -fixed 2 -f 52 -l 167 text reproduces all 109 rows in every column without one difference. Conventions read off the 8LSA23 table (technical data of 8LSA2...-3): KE 43.98 V/1000 rpm is the document's line-to-line value (0.4200 V s/rad), R2ph and L2ph are phase to phase, the thermal time constant is printed in minutes (13 min = 780 s).
 '''
 
 [[sources]]

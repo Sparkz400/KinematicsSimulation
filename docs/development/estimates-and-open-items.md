@@ -278,9 +278,19 @@ commanded acceleration.
 - **Checked row by row against the PDF, none wrong:** Bahr 23 rows, Festo DSBC 7, Harmonic Drive SHG
   44, Rexroth CKR 11, Siemens S210 8 (shaft height 40). The Rexroth extraction script reproduces the
   CSV from the vendor's PDF.
-- **Never checked against a PDF (none on this machine):** Apex, Beckhoff, B&R, Gates, HIWIN,
-  Kollmorgen, Lenze, Megadyne, Mitsubishi, Neugart, SEW, Wittenstein, Yaskawa; Festo EGC / ELGA;
-  Harmonic Drive CSF / CSG; Rexroth MS2N / ctrlX.
+- **Motors and drives checked on 22 December 2026 against the vendors' own documents** (each file's
+  `notes` say which edition and what; the extraction scripts were run on fresh text and reproduce the
+  files): Beckhoff AM8000 300 rows, AL8000 30, AX5000 16, AX8000 12; B&R 8LS 109, ACOPOS P3 34; Lenze
+  MCS 54, m850 15, i950 18; Mitsubishi J5 motors 57, amplifiers 44; SEW CMP 57, MOVIDRIVE 30, CMP
+  shafts 7; Yaskawa Sigma-7 motors 37, SERVOPACKs 25, shafts 22; Rexroth ctrlX 59. Found wrong and
+  corrected: the paired SERVOPACK of the SGM7A-10D (400 V) was SGD7S-3R5D, the catalogue says
+  SGD7S-5R4D; four SGD7S minimum external resistances (210D, 260D: 18 ohm; 280D, 370D: 14.25 ohm) were
+  empty and are read from the centred cells. Nothing else differed.
+- **Not checked, document not obtainable:** Kollmorgen AKM, AKM2G and AKD (kollmorgen.com answers
+  with a Cloudflare bot check), Rexroth MS2N (the manual is behind a Rexroth sign-in). The shaft
+  drawings of Beckhoff AM8000 (labels in drawings, no way to render them).
+- **Never checked against a PDF (none on this machine):** Apex, Gates, HIWIN, Megadyne, Neugart,
+  Wittenstein; Festo EGC / ELGA; Harmonic Drive CSF / CSG.
 - **Known disagreement inside Siemens' documents:** catalogue D 21.4 prints 5 pole pairs for all
   sixteen 1FT7 High Dynamic motors; the per-motor data sheets say 8 poles (6 for the smaller sizes).
   The catalogue code takes the data sheet's.

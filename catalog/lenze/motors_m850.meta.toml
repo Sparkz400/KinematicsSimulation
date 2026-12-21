@@ -29,6 +29,7 @@ paired_drive: the selection table "i950 cabinet servo inverter", 3x 400 V and 4 
 Kept as printed although it does not fit: JMB of the m850-S40 and S60 is larger than J plus the brake's own J
   (m850-S40/S9000: 0.055 kg cm2, J 0.03 + 0.0143).
 Not in the document, so empty: pole pairs and the thermal time constant.
+Checked 2026-12-22: the document downloaded again from the URL of the source (project planning, m850, version 7.0, 08/2024, the source's edition); tools/extract_lenze.py reproduces all 15 rows in every column without one difference. The values typed into the script agree with the pages: brake motor inertia JMB on pages 67 and 68, brake weights on page 57, and the paired i950 of each motor with the selection tables of pages 37 and 38 (the smallest inverter whose Mmax equals the motor's Mmax: S120/S3960 C4.0, /M C7.5, /L C11; S140/S C7.5, /M C11, /L C22; S190/S C15, /M C22, /L C30).
 '''
 
 [[sources]]

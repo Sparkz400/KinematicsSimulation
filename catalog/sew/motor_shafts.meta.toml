@@ -17,6 +17,7 @@ Columns (the catalogue's letters, mm as printed, here in m):
 The table is for the standard CMP (plain shaft; keyway and key optional, same diameter). CMP112 is in the table
 though not in motors_cmp.csv. Left out: s5 (bore Ø of the flange holes), the key dimensions; the schema has no
 column for them.
+Checked 2026-12-22: tools/extract_sew_cmp_shafts.py run on a fresh pdftotext -table of page 32 of 27799468/EN (11/2023, the source's edition) reproduces all 7 rows without a difference.
 '''
 
 [[sources]]
