@@ -195,10 +195,20 @@ pub fn fault_table(entry: &sim_core::MachineEntry, cfg: &Config) -> Result<Vec<F
     Ok(rows)
 }
 
-/// Kinds of failure that are asked for by name and refused with their own message (`error-fault-not-modelled`): a part that breaks off
-/// (a delta's forearm rod or arm, a joint arm's link) leaves the machine with a constraint fewer and a body free, which the machines'
-/// reduced coordinates cannot hold (spikes 3 and 4 of `docs/development/fault-implementation-plan.md`).
-const NOT_MODELLED: [&str; 4] = ["rod_break", "arm_break", "link_break", "arm_fall"];
+/// Kinds of failure where a part breaks off: on a machine without a model of itself broken that way they are refused with their own
+/// message (`error-fault-not-modelled`), not as an unknown kind. Which machines have one: `Machine::fault_parts`
+/// (`docs/development/fault-implementation-plan.md`, Phase 5).
+const BREAKS: [&str; 5] = ["rod_break", "arm_break", "link_break", "arm_fall", "bar_break"];
+
+/// Whether `cfg` lists a fault of kind `kind` with a severity above 0, for a machine whose broken state needs states of its own.
+pub fn asked_for(cfg: &Config, kind: &str) -> bool {
+    let severity = |f: &Value| match f.get("severity") {
+        None => 1.0,
+        Some(v) => v.as_float().or_else(|| v.as_integer().map(|n| n as f64)).unwrap_or(0.0),
+    };
+    cfg.array("fault")
+        .is_ok_and(|all| all.iter().any(|f| f.get("kind").and_then(Value::as_str) == Some(kind) && severity(f) > 0.0))
+}
 
 /// Fouled cooling paths (dust on the fins, a fan that turns slower): the thermal resistance of every part that warms is higher.
 const COOLING_KINDS: [(&str, Option<&str>); 1] = [("fouling", Some("cooling_resistance_at_full"))];
@@ -433,16 +443,23 @@ impl Injection {
                 });
                 continue;
             }
-            let Some(listed) = parts.iter().find(|p| p.id == part) else {
+            // A part may be listed more than once, its kinds needing different effects.
+            let has = |p: &&FaultPart| p.id == part && p.kinds.contains(&kind.as_str());
+            let Some(listed) = parts.iter().find(has).or_else(|| parts.iter().find(|p| p.id == part)) else {
                 return Err(ConfigError::Part("error-fault-unknown-part", part));
             };
-            // A part that breaks off needs a model with the part's own states, which the reduced-coordinate machines do not have: said
-            // so where it is asked for, not an unknown kind.
-            if NOT_MODELLED.contains(&kind.as_str()) {
-                return Err(ConfigError::Part("error-fault-not-modelled", format!("{part}: {kind}")));
+            if !has(&listed) {
+                let key = if BREAKS.contains(&kind.as_str()) {
+                    "error-fault-not-modelled"
+                } else {
+                    "error-fault-unknown-kind"
+                };
+                return Err(ConfigError::Part(key, format!("{part}: {kind}")));
             }
-            if !listed.kinds.contains(&kind.as_str()) {
-                return Err(ConfigError::Part("error-fault-unknown-kind", format!("{part}: {kind}")));
+            // A controller told of a broken machine would have to plan with one that no longer reaches its poses. (A crack breaks
+            // through under load.)
+            if controller_knows && (BREAKS.contains(&kind.as_str()) || kind == "crack") {
+                return Err(ConfigError::Part("error-fault-cannot-plan", format!("{part}: {kind}")));
             }
             if let Some(needs) = listed.needs
                 && cfg.bool(&format!("effects.{needs}")) != Ok(true)

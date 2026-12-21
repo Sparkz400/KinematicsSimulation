@@ -469,6 +469,19 @@ pub trait Machine: Send {
     /// Not called when a snapshot is restored or the machine rebuilt, where the state is already as the fault left it. Nothing by
     /// default.
     fn fault_event(&mut self, _state: &mut [f64], _part: &str, _kind: &str, _severity: f64) {}
+    /// The energy (J) a part that broke of itself within the last step (a cracked link under its load) put into the machine
+    /// (negative: took with it), once: booked in the budget's row `fault`. 0 by default.
+    fn take_fault_energy(&mut self) -> f64 {
+        0.0
+    }
+    /// What has broken and where the pieces are, beyond what the severities say (a crack that ran through, a link in free
+    /// fall): kept by a snapshot and carried to a rebuilt machine, but unlike `memory` never given to the controller's
+    /// healthy copy. Empty by default, of any length.
+    fn breakage(&self) -> Vec<f64> {
+        Vec::new()
+    }
+    /// Sets back what `breakage` gave, after the faults were set (`set_fault`); what no fault in force explains is dropped.
+    fn set_breakage(&mut self, _breakage: &[f64]) {}
 
     /// Per motor at a tool pose its elastic drive train (`Train`), for the time-optimal plan to keep back the speed the
     /// train's twist adds to the motor's: `None`, or no entry, where the train is rigid (no allowance).

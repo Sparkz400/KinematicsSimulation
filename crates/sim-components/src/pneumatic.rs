@@ -975,6 +975,15 @@ impl Machine for Pneumatic {
     fn set_part_temperatures(&mut self, rises: &[f64]) {
         self.inner.set_part_temperatures(rises)
     }
+    fn take_fault_energy(&mut self) -> f64 {
+        self.inner.take_fault_energy()
+    }
+    fn breakage(&self) -> Vec<f64> {
+        self.inner.breakage()
+    }
+    fn set_breakage(&mut self, breakage: &[f64]) {
+        self.inner.set_breakage(breakage)
+    }
     fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
         self.inner.fault_parts()
     }

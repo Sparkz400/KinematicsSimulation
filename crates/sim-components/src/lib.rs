@@ -21,6 +21,7 @@ pub mod control;
 pub mod conveyor;
 pub mod dataset;
 pub mod drive;
+pub mod fallen;
 pub mod fault;
 pub mod gripper;
 pub mod identify;
