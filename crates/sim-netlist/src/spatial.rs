@@ -63,6 +63,8 @@ use sim_core::{
     SignalInfo, TORQUE_PARTS, ThermalPart,
 };
 
+mod broken;
+
 const G: f64 = 9.80665;
 
 pub type V3 = [f64; 3];
@@ -437,6 +439,8 @@ pub struct Delta {
     rest_slack: f64,
     /// A fault (`set_fault`): the drive trains that have sheared, whose gearbox passes no torque either way. Elastic model.
     sheared: [bool; 3],
+    /// A broken rod's or arm's model (`broken`), where the config asks for one.
+    broken: Option<broken::Broken>,
 }
 
 // Elastic state: [theta 1..3, omega 1..3, rotor angle 1..3, rotor speed 1..3, brake 1..3].
@@ -603,8 +607,10 @@ impl Delta {
             gearbox_ids: arms.gearboxes,
             rest_slack: 0.0,
             sheared: [false; 3],
+            broken: None,
         };
         delta.rest_slack = delta.rest_sag();
+        delta.broken = broken::Broken::of(cfg, &delta, (i_arm, m_arm * cg))?;
         Ok(delta)
     }
 
@@ -773,7 +779,10 @@ impl Delta {
     }
 
     /// The platform's position and velocity at state s.
-    fn platform(&self, s: &[f64]) -> (V3, V3) {
+    pub fn platform(&self, s: &[f64]) -> (V3, V3) {
+        if let Some(pose) = self.loose_pose(s) {
+            return (pose.at, pose.velocity);
+        }
         let ((t, w), (y, yv)) = (self.elbows(s), self.lateral(s));
         let (p, j, jy) = self.pose_moved(t, y);
         let (a, b) = (mul(&j, w), mul(&jy, yv));
@@ -926,6 +935,9 @@ impl Delta {
     /// An obstacle's push on the platform (`set_tool_force`) is in these equations of motion only, not in the
     /// feedforward or the state at rest (`push`): with rigid arms in the gravity, with bending ones beyond the tubes.
     fn joint_load(&self, s: &[f64]) -> (M3, V3, V3) {
+        if let Some(pose) = self.loose_pose(s) {
+            return self.loose_joint_load(s, &pose);
+        }
         let (t, w) = self.arms(s);
         let Some(b) = self.bending else {
             let (mass, velocity, gravity) = self.load(t, w);
@@ -974,6 +986,17 @@ impl Delta {
         std::array::from_fn(|c| {
             (0..3).map(|k| if c < 3 { j[k][c] } else { jy[k][c - 3] } * self.tool_push[k]).sum::<f64>()
         })
+    }
+
+    /// The rates of a loose platform's states (zero while it is held) and with bending arms of theirs (`bend_rates`).
+    fn other_rates(&self, s: &[f64], acc: V3, out: &mut [f64]) {
+        if let Some(pose) = self.loose_pose(s) {
+            return self.loose_rates(s, &pose, acc, out);
+        }
+        if let Some(at) = self.loose_at() {
+            out[at..].fill(0.0);
+        }
+        self.bend_rates(s, acc, out);
     }
 
     /// With bending arms, the rates of the bend states into `out`, from the joints' acceleration `acc`: the elbows'
@@ -1118,10 +1141,35 @@ impl Delta {
 
     pub fn energy_parts(&self, s: &[f64]) -> [f64; 3] {
         let (t, w) = self.arms(s);
+        let [mut kinetic, potential, mut elastic] = match self.loose_pose(s) {
+            Some(pose) => self.loose_energy(s, &pose).0,
+            None => self.held_energy(s),
+        };
+        elastic += (0..3).map(|k| self.joints[k].stop_energy(t[k])).sum::<f64>();
+        if let Some(b) = self.bending {
+            let ((bend, _), (y, _)) = (self.bend(s), self.lateral(s));
+            elastic += 0.5 * b.k * dot(bend, bend) + 0.5 * b.k_lateral * dot(y, y);
+        }
+        if self.elastic {
+            for k in 0..3 {
+                kinetic += 0.5 * self.joints[k].rotor_inertia * s[9 + k] * s[9 + k];
+                if !self.sheared[k] {
+                    elastic += self.joints[k].gearbox.energy(s[6 + k], s[k]);
+                }
+            }
+        } else {
+            kinetic += 0.5 * (0..3).map(|k| self.joints[k].reflected_inertia() * w[k] * w[k]).sum::<f64>();
+        }
+        [kinetic, potential, elastic]
+    }
+
+    /// The kinetic and potential energy of the arms (rotors not), the rods and the platform they hold.
+    fn held_energy(&self, s: &[f64]) -> [f64; 3] {
+        let (t, w) = self.arms(s);
         let ((elbows, speeds), (y, yv)) = (self.elbows(s), self.lateral(s));
         // Beyond the tubes at the elbows' speeds and moves, the tubes at the joints' (all of it at once with rigid
         // links).
-        let mut kinetic = if self.bending.is_some() {
+        let kinetic = if self.bending.is_some() {
             let (mass, ..) = self.load_n::<6>(elbows, y, speeds, yv, self.m_nt(), false);
             let q: [f64; 6] = std::array::from_fn(|i| if i < 3 { speeds[i] } else { yv[i - 3] });
             let moving: f64 = (0..6).map(|r| q[r] * (0..6).map(|c| mass[r][c] * q[c]).sum::<f64>()).sum();
@@ -1136,22 +1184,7 @@ impl Delta {
             * ((self.m_nt() + 3.0 * self.weight_shift) * p[2] + self.m_rod_middle * middles
                 - self.root_moment * sines(t)
                 - (self.tip_moment - self.legs.la * self.weight_shift) * sines(elbows));
-        let mut elastic: f64 = (0..3).map(|k| self.joints[k].stop_energy(t[k])).sum();
-        if let Some(b) = self.bending {
-            let (bend, _) = self.bend(s);
-            elastic += 0.5 * b.k * dot(bend, bend) + 0.5 * b.k_lateral * dot(y, y);
-        }
-        if self.elastic {
-            for k in 0..3 {
-                kinetic += 0.5 * self.joints[k].rotor_inertia * s[9 + k] * s[9 + k];
-                if !self.sheared[k] {
-                    elastic += self.joints[k].gearbox.energy(s[6 + k], s[k]);
-                }
-            }
-        } else {
-            kinetic += 0.5 * (0..3).map(|k| self.joints[k].reflected_inertia() * w[k] * w[k]).sum::<f64>();
-        }
-        [kinetic, potential, elastic]
+        [kinetic, potential, 0.0]
     }
 
     fn losses(&self, s: &[f64], torque: &[f64]) -> Losses {
@@ -1182,7 +1215,8 @@ impl Delta {
             other += (torque[k] - joint.ripple.apply(torque[k], rotor[k])) * rotor_speed[k];
         }
         powers[9] = stops;
-        powers[10] = other;
+        // A loose platform's rods take theirs into the row of what is given off otherwise.
+        powers[10] = other + self.loose_pose(s).map_or(0.0, |pose| self.loose_energy(s, &pose).1);
         if let Some(b) = self.bending {
             let ((_, rate), (_, moving)) = (self.bend(s), self.lateral(s));
             powers[11] = b.c * dot(rate, rate) + b.c_lateral * dot(moving, moving);
@@ -1297,6 +1331,9 @@ impl Machine for Delta {
     /// forearm, from the elbow to the platform joint): the angular momentum I s e of `add_spin` (`rod_spin` is s). What
     /// does not move is left out (see `FrameMomentum`).
     fn frame_momentum(&self, s: &[f64]) -> Option<sim_core::FrameMomentum> {
+        if let Some(pose) = self.loose_pose(s) {
+            return Some(self.loose_momentum(s, &pose));
+        }
         use sim_components::base::{add_point, add_spin, add_turning};
         let mut f = sim_core::FrameMomentum { gravity: [0.0, 0.0, -self.g], ..Default::default() };
         let ((t, w), (e, ew), (y, yv)) = (self.arms(s), self.elbows(s), self.lateral(s));
@@ -1378,7 +1415,12 @@ impl Machine for Delta {
     }
 
     fn state_len(&self) -> usize {
-        self.bend_at() + if self.bending.is_some() { 12 } else { 0 }
+        self.bend_at()
+            + if self.bending.is_some() { 12 } else { 0 }
+            + if self.broken.is_some() { sim_components::loose::STATES } else { 0 }
+    }
+    fn loose_states(&self) -> Option<usize> {
+        self.loose_at()
     }
 
     fn equilibrium(&self, tool: &[f64], state: &mut Vec<f64>, torque: &mut [f64]) {
@@ -1417,7 +1459,7 @@ impl Machine for Delta {
             for k in 0..3 {
                 out[6 + k] = self.joints[k].brake.torque(self.brake_engaged, rotor_speed[k], brakes[k]).1;
             }
-            self.bend_rates(s, acc, out);
+            self.other_rates(s, acc, out);
             return;
         }
         let (t, w) = self.arms(s);
@@ -1436,7 +1478,7 @@ impl Machine for Delta {
         let acc = inverse(&mass).map_or([f64::NAN; 3], |inv| mul(&inv, rhs));
         out[..3].copy_from_slice(&s[3..6]);
         out[3..6].copy_from_slice(&acc);
-        self.bend_rates(s, acc, out);
+        self.other_rates(s, acc, out);
     }
 
     fn tool_state(&self, s: &[f64], pos: &mut [f64], vel: &mut [f64]) {
@@ -1563,7 +1605,8 @@ impl Machine for Delta {
 
     /// The gearboxes, in the order of `thermal_parts`.
     /// The gearboxes' hysteresis states move on to where the step ended (`Gearbox::commit`).
-    fn after_step(&mut self, s: &mut [f64], _dt: f64) {
+    fn after_step(&mut self, s: &mut [f64], dt: f64) {
+        self.loose_step(s, dt);
         if self.elastic {
             for k in 0..3 {
                 self.joints[k].gearbox.commit(s[6 + k], s[k]);
@@ -1578,19 +1621,21 @@ impl Machine for Delta {
     }
 
     fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
-        self.motors
-            .iter()
-            .map(|m| sim_core::FaultPart {
-                id: format!("drive.{}", m.id),
-                kinds: vec!["shear"],
-                needs: Some("joint_elasticity"),
-            })
-            .collect()
+        let drives = self.motors.iter().map(|m| sim_core::FaultPart {
+            id: format!("drive.{}", m.id),
+            kinds: vec!["shear"],
+            needs: Some("joint_elasticity"),
+        });
+        drives.chain(self.break_parts()).collect()
     }
 
     /// A drive train shears from severity 0.5 up (a break has no half): its gearbox passes no torque either way, the arm
     /// is free (gravity, its joint's friction and stops) and the motor turns on its own, held by its brake if it is on.
+    /// A rod or an arm breaks: `broken`.
     fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
+        if let Some(done) = self.set_break(part, kind, severity) {
+            return done;
+        }
         let Some(k) = self.motors.iter().position(|m| part.strip_prefix("drive.") == Some(m.id)) else {
             return false;
         };
@@ -1599,6 +1644,15 @@ impl Machine for Delta {
         }
         self.sheared[k] = severity >= 0.5;
         true
+    }
+    fn fault_event(&mut self, state: &mut [f64], _part: &str, _kind: &str, _severity: f64) {
+        self.come_loose(state);
+    }
+    fn breakage(&self) -> Vec<f64> {
+        self.broken.as_ref().map_or(Vec::new(), |b| b.loose.pieces())
+    }
+    fn set_breakage(&mut self, breakage: &[f64]) {
+        self.broken.iter_mut().for_each(|b| b.loose.set_pieces(breakage));
     }
 
     fn set_part_temperatures(&mut self, rises: &[f64]) {
@@ -1667,8 +1721,9 @@ impl Machine for Delta {
         for k in 0..3 {
             out.extend([t[k], gear[k]]);
         }
-        let (_, j) = self.pose(self.elbows(s).0);
-        out.push(condition_number(&j));
+        // A loose platform is no longer placed by the arms.
+        let placed = self.loose_pose(s).is_none().then(|| condition_number(&self.pose(self.elbows(s).0).1));
+        out.push(placed.unwrap_or(f64::INFINITY));
     }
     fn effect_signals(&self, s: &[f64], torque: &[f64], out: &mut Vec<f64>) {
         self.view_signals(s, torque, out);
@@ -1711,7 +1766,8 @@ impl Machine for Delta {
         // The arms drawn straight to their elbows, bent or not.
         let ((t, _), (y, _)) = (self.elbows(s), self.lateral(s));
         let (rotor, rotor_speed) = self.rotors(s);
-        let (p, ..) = self.pose_moved(t, y);
+        let (p, _) = self.platform(s);
+        let rods = self.rod_lines(s);
         out.parts.clear();
         out.labels.clear();
         let grey = [0.62, 0.64, 0.68];
@@ -1723,7 +1779,7 @@ impl Machine for Delta {
         ));
         for k in 0..3 {
             let (c, sn) = self.legs.azimuth[k];
-            let (shoulder, arm_end) = self.arm(k, t, y);
+            let (shoulder, arm_end) = self.arm_line(k, t, y);
             let at = |r: f64, z: f64| [r * c, r * sn, z];
             out.parts.push(Part::new(
                 sim_core::scene::MOTOR_PART,
@@ -1753,7 +1809,7 @@ impl Machine for Delta {
                 [0.2, 0.22, 0.26],
             ));
             // The two rods of the forearm pair, apart along the elbow's axis (tangential to the base).
-            for (from, to) in self.legs.rods(k, t[k], y[k], p, self.platform_radius, self.rod_spacing) {
+            for [from, to] in rods[2 * k..2 * k + 2].iter().flatten().copied() {
                 out.parts.push(Part::new("forearm", Shape::Segment { to, width: ROD_WIDTH }, from, [0.15, 0.15, 0.15]));
             }
             out.labels.push(Label {
@@ -1764,7 +1820,10 @@ impl Machine for Delta {
                 decimals: 0,
             });
         }
-        out.parts.extend(self.on_platform(p));
+        match self.loose_pose(s) {
+            Some(pose) => self.loose_parts(&pose, &mut out.parts),
+            None => out.parts.extend(self.on_platform(p)),
+        }
         out.labels.push(Label {
             pos: [p[0], p[1], p[2] - 0.15],
             owner_key: self.axes[2].key,
@@ -1782,8 +1841,7 @@ impl Machine for Delta {
     /// The platform and the payload under it, where `scene` draws them, without drawing the rest: the live check asks
     /// for them every base step. The rods and arms are `collision_capsules`.
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {
-        let ((t, _), (y, _)) = (self.elbows(s), self.lateral(s));
-        let p = self.pose_moved(t, y).0;
+        let p = self.platform(s).0;
         sim_core::scene::scene_boxes(&self.on_platform(p), &["platform", "payload"])
     }
 
@@ -1791,15 +1849,12 @@ impl Machine for Delta {
     /// width: exact for a round rod of that width, and no wider than the drawn strip anywhere along it.
     fn collision_capsules(&self, s: &[f64]) -> Vec<sim_core::Capsule> {
         let ((t, _), (y, _)) = (self.elbows(s), self.lateral(s));
-        let p = self.pose_moved(t, y).0;
         let mut out = Vec::new();
-        for k in 0..3 {
-            for (from, to) in self.legs.rods(k, t[k], y[k], p, self.platform_radius, self.rod_spacing) {
-                out.push(sim_core::Capsule { from, to, radius: ROD_WIDTH / 2.0 });
-            }
+        for [from, to] in self.rod_lines(s).into_iter().flatten() {
+            out.push(sim_core::Capsule { from, to, radius: ROD_WIDTH / 2.0 });
         }
         for k in 0..3 {
-            let (from, to) = self.arm(k, t, y);
+            let (from, to) = self.arm_line(k, t, y);
             out.push(sim_core::Capsule { from, to, radius: ARM_WIDTH / 2.0 });
         }
         out

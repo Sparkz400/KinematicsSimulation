@@ -224,3 +224,11 @@ crack_fracture_stress_at_full_pa = 8e7
 
 # Where along its length a link breaks, 0 at its joint to 1 at the next: 0.5. [estimate], bounds 0.1 to 0.9.
 link_break_at = 0.5
+
+# A delta's forearm rod along its line, once a rod has broken and the others carry a platform that is loose, N/m: 5e6. E A / L of a
+# carbon tube 14 x 11 mm (59 mm^2 at 85 GPa along it) over 1 m. [estimate], bounds 1e6 to 2e7.
+rod_axial_stiffness_n_m = 5e6
+
+# And its damping along its line, ball joints included, N s/m: 200, some 3 % of critical for the 0.2 kg a rod's end moves.
+# [estimate], bounds 20 to 1000.
+rod_axial_damping_n_s_m = 200.0

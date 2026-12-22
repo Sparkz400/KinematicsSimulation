@@ -739,7 +739,10 @@ impl Sim {
         let adopted = machine.adopt_state(self.machine.as_ref(), &self.state);
         // As built again for the controller, which reads the machine with its payload on.
         hand_payload(machine.as_mut(), true, 1.0);
-        if adopted.iter().any(|x| !x.is_finite()) && self.state.iter().all(|x| x.is_finite()) {
+        // (Arms that no longer close round a platform have finite states and an energy that is none.)
+        let stands =
+            |machine: &dyn Machine, s: &[f64]| s.iter().all(|x| x.is_finite()) && machine.energy(s).is_finite();
+        if !stands(machine.as_ref(), &adopted) && stands(self.machine.as_ref(), &self.state) {
             self.set_machine_faults();
             self.machine.set_breakage(&breakage);
             return Err(ConfigError::Part("error-state-not-adopted", entry.id.to_string()));

@@ -29,6 +29,15 @@ impl Fallen {
         Self { com, velocity, turn: [0.0; 3], spin, outline: outline.iter().map(|s| s.map(from_com)).collect(), floor }
     }
 
+    /// A uniform bar between two points of given velocities.
+    pub fn bar(a: (V3, V3), b: (V3, V3), floor: f64) -> Self {
+        let sub = |a: V3, b: V3| -> V3 { std::array::from_fn(|i| a[i] - b[i]) };
+        let mean = |a: V3, b: V3| add(a, b).map(|x| 0.5 * x);
+        let line = sub(b.0, a.0);
+        let spin = crate::rigid::cross(line, sub(b.1, a.1)).map(|w| w / crate::rigid::dot(line, line));
+        Self::new(&[[a.0, b.0]], mean(a.0, b.0), mean(a.1, b.1), spin, floor)
+    }
+
     /// Its segments where they are now.
     pub fn segments(&self) -> Vec<[V3; 2]> {
         let rot = exp(self.turn);
