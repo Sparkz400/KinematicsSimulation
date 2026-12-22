@@ -232,3 +232,11 @@ rod_axial_stiffness_n_m = 5e6
 # And its damping along its line, ball joints included, N s/m: 200, some 3 % of critical for the 0.2 kg a rod's end moves.
 # [estimate], bounds 20 to 1000.
 rod_axial_damping_n_s_m = 200.0
+
+# A cable's pulley on the frame, given way towards the frame's middle, at severity 1, m: 0.03. A bracket bent or slipped on its
+# clamp. [estimate], bounds 0.005 to 0.1.
+cable_anchor_shift_at_full_m = 0.03
+
+# How much larger a winch's drum is with the cable lying on its own turns, at severity 1: 0.08. One layer of a 2 mm rope adds its
+# diameter to a drum of 25 mm radius. [estimate], bounds 0.02 to 0.2.
+drum_radius_added_at_full = 0.08
