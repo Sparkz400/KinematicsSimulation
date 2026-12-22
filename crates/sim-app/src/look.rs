@@ -68,7 +68,7 @@ pub fn place(part: &Part) -> Transform {
     if let Shape::Segment { to, .. } = &part.shape {
         let (from, to) = (to_bevy(part.pos), to_bevy(*to));
         let along = (to - from).try_normalize().unwrap_or(Vec3::Y);
-        if design_of_strip(part) == Design::Sheet {
+        if design_of_strip(part, &[]) == Design::Sheet {
             // A web lies across the scene's depth, Bevy's z, however its piece runs.
             let turn = Quat::from_rotation_arc(Vec3::X, along) * Quat::from_rotation_z(-std::f32::consts::FRAC_PI_2);
             return Transform::from_translation((from + to) / 2.0).with_rotation(turn);
@@ -105,13 +105,17 @@ pub fn design(part: &Part, parts: &[Part]) -> Design {
         Shape::Cylinder { .. } if is(part, &["pulley", "idler"]) && size.y < 1.5 * size.x => Design::Pulley,
         Shape::Cylinder { .. } if is(part, &["rod", "forearm"]) && size.y > 8.0 * size.x => Design::Rod,
         Shape::Cylinder { .. } => Design::Round,
-        Shape::Segment { .. } => design_of_strip(part),
+        Shape::Segment { .. } => design_of_strip(part, parts),
         Shape::Box { .. } => {
             if is_mark(part) {
                 return Design::Block;
             }
-            // A flat motor (a linear motor's coil, a torque motor drawn as a plate) is a plate.
-            if is(part, &["motor"]) && size.min_element() > 0.4 * size.max_element() {
+            // A flat motor (a linear motor's coil, a torque motor drawn as a plate) is a plate, and so is one that runs
+            // on the track's segments itself.
+            if is(part, &["motor"])
+                && size.min_element() > 0.4 * size.max_element()
+                && !parts.iter().any(|p| is(p, &["segment", "magnet"]))
+            {
                 return Design::Motor(motor_axis(part, parts));
             }
             if is(part, &["rail"]) {
@@ -120,8 +124,12 @@ pub fn design(part: &Part, parts: &[Part]) -> Design {
             let long = solid::longest(size);
             let section = [size[(long + 1) % 3], size[(long + 2) % 3]];
             let (thick, thin) = (section[0].max(section[1]), section[0].min(section[1]));
-            let bar = thick <= 2.5 * thin && thick <= 0.2 && size[long] >= 4.0 * thick;
-            if bar && !is(part, &["payload", "box", "workpiece"]) {
+            // Aluminium profiles are made up to some 160 mm wide: a stouter column is steel.
+            let bar = thick <= 2.5 * thin && thick < 0.18 && size[long] >= 4.0 * thick;
+            // Long, but ground, forged or cut, or no part at all but a mark.
+            let solid =
+                ["payload", "box", "workpiece", "quill", "follower", "blade", "window", "crank", "fixture", "rod"];
+            if bar && !is(part, &solid) {
                 Design::Profile(long)
             } else if is(part, &["motor", "gearbox", "carriage", "slider", "trolley", "plate", "platform"])
                 || is(part, &["table", "flange", "bracket", "base", "bed", "fixture", "slide", "effector"])
@@ -135,15 +143,24 @@ pub fn design(part: &Part, parts: &[Part]) -> Design {
 }
 
 /// The solid of a straight piece from one point to another (`Shape::Segment`).
-fn design_of_strip(part: &Part) -> Design {
+fn design_of_strip(part: &Part, parts: &[Part]) -> Design {
     let size = size_of(part);
     match part.id {
         "belt" => Design::Belt,
         _ if is(part, &["motor"]) => Design::RoundMotor(true),
         _ if is(part, &["web", "film", "sheet"]) => Design::Sheet,
         _ if is(part, &["cable", "rope", "sling", "hose", "wire"]) => Design::Cable,
-        _ if is(part, &["rod", "forearm"]) && size.y > 8.0 * size.x => Design::Rod,
+        // A cylinder's rod slides into it: a plain round bar however far it is out.
+        _ if is(part, &["rod", "forearm"])
+            && size.y > 8.0 * size.x
+            && !parts.iter().any(|p| is(p, &["cylinder"]) && matches!(p.shape, Shape::Segment { .. })) =>
+        {
+            Design::Rod
+        }
         _ if is(part, &["cylinder", "rod", "forearm", "link", "arm", "shaft", "screw", "ram", "quill"]) => Design::Tube,
+        _ if is(part, &["column", "gearbox"]) => Design::Tube,
+        // Steel bars, solid: a rack, a crank, a linear motor's track.
+        _ if is(part, &["rack", "crank", "segment", "effector"]) => Design::Beam,
         _ if grey(part) && size.y > 4.0 * size.x && size.x >= 0.02 => Design::ProfileBeam,
         _ => Design::Beam,
     }
@@ -333,6 +350,24 @@ const PLASTIC: Finish =
 const MIRROR: Finish =
     Finish { metallic: 1.0, roughness: 0.06, reflectance: 0.5, clearcoat: 0.0, grain: Grain::None, lift: 0.2 };
 
+/// The colour a part is drawn in: its own, but for the greys near black, which the scenes give a third of all parts and
+/// which against a dark hall are holes in the picture. They are lifted, by kind: what slides a cool slate, a gearbox a
+/// warm grey, the rest between them. And a belt's marks, near white in the scene, only a shade lighter than its rubber.
+pub fn color(part: &Part) -> [f32; 3] {
+    if part.id == "belt-tooth" {
+        return [0.21, 0.21, 0.22];
+    }
+    let [r, g, b] = part.color;
+    if !grey(part) || r.max(g).max(b) >= 0.35 || is_mark(part) || is(part, &["belt", "rope", "cable", "chain"]) {
+        return part.color;
+    }
+    match part {
+        _ if is(part, &["gearbox"]) => [0.50, 0.47, 0.43],
+        _ if is(part, &["carriage", "slider", "trolley", "ram", "arm", "link", "tool"]) => [0.29, 0.36, 0.46],
+        _ => [0.38, 0.40, 0.43],
+    }
+}
+
 /// The finish of a part by its kind and, where that says nothing, by its colour: grey is metal, any other colour paint.
 pub fn finish(part: &Part, design: Design) -> Finish {
     let [r, g, b] = part.color;
@@ -343,6 +378,7 @@ pub fn finish(part: &Part, design: Design) -> Finish {
         Design::Sheet => Finish { roughness: 0.3, ..PLASTIC },
         Design::Motor(_) | Design::RoundMotor(_) => PAINT,
         _ if part.id == "belt-tooth" || is(part, &["conveyor"]) => RUBBER,
+        _ if is(part, &["screw"]) => Finish { grain: Grain::Laid, ..STEEL },
         _ if is(part, &["chain", "payload", "box", "workpiece", "core", "material"]) => PLASTIC,
         _ if is(part, &["roll"]) => Finish { roughness: 0.55, ..PLASTIC },
         _ if is(part, &["wafer"]) => MIRROR,
@@ -570,6 +606,35 @@ mod tests {
         for id in ["thing", "motor", "gearbox", "rail", "rod"] {
             assert!(pieces(design(&part(id, strip(0.03)), &[]), Vec3::new(0.03, 1.0, 0.03)).is_some());
         }
+    }
+
+    /// What was guessed wrong by proportions alone, found by looking at every shipped machine: ground, forged and cut
+    /// parts are no aluminium profiles, a steel column is none, and a mover on its track is no servo motor.
+    #[test]
+    fn long_parts_that_are_no_profiles_are_not_drawn_as_such() {
+        let bar = |id| design(&part(id, Shape::Box { size: [0.04, 0.04, 0.5] }), &[]);
+        for id in ["quill", "follower", "blade", "window", "crank-arm", "fixture", "rod"] {
+            assert!(!matches!(bar(id), Design::Profile(_)), "{id}");
+        }
+        assert_eq!(bar("beam"), Design::Profile(1));
+        assert_eq!(design(&part("column", Shape::Box { size: [0.2, 0.2, 4.0] }), &[]), Design::Block);
+        let strip = |id, length| part(id, Shape::Segment { to: [length, 0.0, 0.0], width: 0.03 });
+        for (id, expected) in [
+            ("rack", Design::Beam),
+            ("crank", Design::Beam),
+            ("segment", Design::Beam),
+            ("column", Design::Tube),
+            ("gearbox", Design::Tube),
+            ("frame", Design::ProfileBeam),
+        ] {
+            assert_eq!(design(&strip(id, 1.0), &[]), expected, "{id}");
+        }
+        // A delta's rod has a joint at each end, an electric cylinder's slides into it.
+        assert_eq!(design(&strip("rod", 1.0), &[]), Design::Rod);
+        assert_eq!(design(&strip("rod", 1.0), &[strip("cylinder", 0.5)]), Design::Tube);
+        let mover = part("motor", Shape::Box { size: [0.1, 0.08, 0.06] });
+        assert!(matches!(design(&mover, &[]), Design::Motor(_)));
+        assert_eq!(design(&mover, &[strip("segment", 1.0)]), Design::Bolted);
     }
 
     /// A motor's flange faces what it drives: the gearbox in front of it (the scene's -y is Bevy's +z), whether the motor's

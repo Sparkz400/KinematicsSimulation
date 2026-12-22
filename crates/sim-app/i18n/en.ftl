@@ -704,7 +704,7 @@ ui-loop-unit-circle = Unit circle
 
 ui-view-more = More…
 ui-view-less = Less
-ui-view-more-hint = Shows or hides the view's other controls: what is drawn besides the parts, the mode, the compared run, the path's colours and the exaggeration. In a small window they start hidden, so that the machine stays in sight.
+ui-view-more-hint = Shows or hides the view's other controls: what is drawn besides the parts, the mode, the compared run, the path's colours and the exaggeration. They start hidden; the choice is kept for the next start.
 
 ui-view-triad = Axes
 ui-view-triad-hint = Draws the machine's x (red), y (green) and z (blue) axes as the camera sees them, in the bottom left corner of the view. x is to the right, y into the depth and z up, as in the scene coordinates of the config (obstacles).

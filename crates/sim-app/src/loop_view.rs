@@ -3,7 +3,7 @@
 //! shaper's and notch filter's frequencies as vertical lines, and the Nyquist plot of L around the critical point.
 //! The measurement is `sim_app::frequency`'s, in the background with progress and a cancel button.
 
-use crate::ui::{Action, LIMIT, PALETTE, PASS, PLAN, hertz, key_row, plot};
+use crate::ui::{Action, LIMIT, PALETTE, PASS, PLAN, hertz, ink, key_row, plot};
 use bevy_egui::egui::{self, Color32, RichText, Ui};
 use egui_plot::{HLine, Line, LineStyle, MarkerShape, PlotUi, Points, VLine};
 use sim_app::frequency::{Response, closed_loop, phase_crossover, phases};
@@ -62,7 +62,7 @@ pub fn loop_response(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
     });
     let Some((config, response)) = &state.result else { return };
     if *config != model.config {
-        ui.label(RichText::new(tr("ui-analysis-outdated")).color(PLAN));
+        ui.label(RichText::new(tr("ui-analysis-outdated")).color(ink(PLAN)));
     }
     let (Some(points), Some(m)) = (response.curves.get(state.motor), response.margins.get(state.motor)) else {
         return;
@@ -97,9 +97,9 @@ pub fn loop_response(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
                 at += ", effects.payload = false";
             }
         }
-        ui.label(RichText::new(model.tr.tr_arg("loop-hammers", &at)).color(LIMIT));
+        ui.label(RichText::new(model.tr.tr_arg("loop-hammers", &at)).color(ink(LIMIT)));
     } else if !m.stable() {
-        ui.label(RichText::new(tr("ui-loop-unstable")).color(LIMIT));
+        ui.label(RichText::new(tr("ui-loop-unstable")).color(ink(LIMIT)));
     }
     let mut keys = vec![
         (tr("ui-loop-open"), OPEN, false),

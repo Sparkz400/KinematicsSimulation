@@ -2,12 +2,14 @@
 //! It knows no machine; it draws whatever parts the selected machine describes.
 
 mod belt;
+mod labels;
 mod look;
 mod loop_view;
 mod marks;
 mod orbit;
 mod solid;
 mod stage;
+mod stand;
 mod ui;
 mod views;
 #[cfg(test)]
@@ -66,8 +68,14 @@ struct State {
     floor: Option<(Entity, Vec3, f32)>,
     /// The box the machine's parts filled when its first scene arrived, which the camera frames.
     bounds: Option<(Vec3, Vec3)>,
+    /// The corners of all the parts wherever the axes take them, and of the stand's (`stand`): what the camera frames.
+    outline: Vec<Vec3>,
+    /// The stand's entity, where the machine has one.
+    stand: Option<Entity>,
     /// The camera is to frame the machine anew: a new machine, or a view preset was picked.
     fit: bool,
+    /// The user has moved the camera since it last framed the machine: a resized view leaves it where it is.
+    moved: bool,
     overlays: ui::Overlays,
     /// The quality is the one the last run left: no weak graphics card lowers it (`stage::suit_card`).
     quality_picked: bool,
@@ -145,8 +153,12 @@ const GHOST: Color = Color::srgba(0.86, 0.88, 0.92, 0.25);
 /// the two runs stand in the same place the machine is seen, not a flicker of both.
 const GHOST_BEHIND: f32 = -3000.0;
 
+/// Where the camera looks from at the start: over the machine's left shoulder and a little down on it.
+const START_YAW: f32 = 0.5;
+const START_PITCH: f32 = 0.3;
+
 /// The view's height in logical pixels the camera leaves free of the machine at the top and at the bottom when it
-/// frames it (`fit_distance`): the folded controls' row on top and the timeline below are each some 36 pixels tall and
+/// frames it (`orbit::frame`): the folded controls' row on top and the timeline below are each some 36 pixels tall and
 /// 10 from the edge. Framed in the whole height, a tall machine (the six-axis arm) had its top under the controls and
 /// its base under the timeline.
 const OVERLAY_ROOM: f32 = 56.0;
@@ -271,6 +283,7 @@ fn main() {
     state.panels.light = stored.light.unwrap_or(false);
     let quality = stored.quality.as_deref().and_then(Quality::from_id);
     (state.overlays.quality, state.quality_picked) = (quality.unwrap_or_default(), quality.is_some());
+    state.overlays.controls = stored.view_controls.unwrap_or(false);
     app.run();
 }
 
@@ -316,6 +329,7 @@ fn settings_of(state: &State) -> Settings {
         lang: Some(model.lang.to_string()),
         light: Some(state.panels.light),
         quality: Some(state.overlays.quality.id().to_string()),
+        view_controls: Some(state.overlays.controls),
         rpm: Some(model.units.rpm),
         mm: Some(model.units.mm),
         speed: Some(model.speed),
@@ -366,12 +380,15 @@ fn add_app(app: &mut App, model: Model) {
         .insert_resource(WinitSettings::game())
         .insert_resource(State {
             model,
-            orbit: Orbit { yaw: 0.35, pitch: 0.2, distance: 2.5, target: Vec3::ZERO },
+            orbit: Orbit { yaw: START_YAW, pitch: START_PITCH, distance: 2.5, target: Vec3::ZERO },
             seen: None,
             parts: Vec::new(),
             floor: None,
             bounds: None,
+            outline: Vec::new(),
+            stand: None,
             fit: false,
+            moved: false,
             overlays: ui::Overlays::default(),
             quality_picked: false,
             panels: ui::PanelState::default(),
@@ -445,7 +462,7 @@ fn setup(
     // The studio the machine stands in: a room with softboxes for the metal to mirror (a plain sky gives metal nothing
     // to mirror, so it reads as grey plastic), filtered on the graphics card since it is made here and not shipped so.
     // What the main camera adds to it depends on the quality, and so do the lamps (`stage::light_stage`).
-    let stage = Stage::new(&mut commands, &mut images, &mut meshes, &mut floors);
+    let stage = Stage::new(&mut commands, &mut images, &mut meshes, &mut floors, &mut materials);
     // The tool view renders into a picture the panels show, not into the window: a camera with a viewport there
     // would clear or draw through the main view's picture under it. Only what the colours need is shared with the
     // main camera (HDR, the tone mapping, the sky light, the glow): without them the same parts look different.
@@ -512,6 +529,21 @@ fn part_transform(part: &Part) -> Transform {
         }
     };
     transform.with_rotation(flat * transform.rotation)
+}
+
+/// The least and the greatest corner of a part as it stands in the scene.
+fn extent(part: &Part) -> (Vec3, Vec3) {
+    let t = part_transform(part);
+    // Half the box along each axis: what its turned edges reach together.
+    let (turned, half) = (Mat3::from_quat(t.rotation), t.scale.abs() / 2.0);
+    let reach = turned.x_axis.abs() * half.x + turned.y_axis.abs() * half.y + turned.z_axis.abs() * half.z;
+    (t.translation - reach, t.translation + reach)
+}
+
+/// The eight corners of a part's box, turned as the part is.
+fn corners(part: &Part) -> [Vec3; 8] {
+    let t = part_transform(part);
+    std::array::from_fn(|i| t * (Vec3::new([-1.0, 1.0][i & 1], [-1.0, 1.0][(i >> 1) & 1], [-1.0, 1.0][i >> 2]) / 2.0))
 }
 
 /// A part drawn from a vendor CAD mesh instead of a box: the index of its part in the scene.
@@ -1075,22 +1107,28 @@ fn sync_scene(
         }
         if state.part_ids.is_empty() && !scene.parts.is_empty() {
             // First scene of a machine: the box its parts fill, for the camera to frame, and a floor under it.
-            let corners = |p: &sim_core::Part| {
-                let t = part_transform(p);
-                // Half the box along each axis: what its turned edges reach together.
-                let (turned, half) = (Mat3::from_quat(t.rotation), t.scale.abs() / 2.0);
-                let reach = turned.x_axis.abs() * half.x + turned.y_axis.abs() * half.y + turned.z_axis.abs() * half.z;
-                [t.translation - reach, t.translation + reach]
-            };
             let wider = |(l, h): (Vec3, Vec3), c: Vec3| (l.min(c), h.max(c));
             let (low, high) =
                 scene.parts.iter().flat_map(corners).fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), wider);
             // The camera frames the parts wherever the axes take them (`Session::reach`): a lift that starts low rises
             // out of the start's box.
-            let reach = state.model.session.reach.iter().flat_map(corners).filter(|c| c.is_finite());
-            let (near, far) = reach.fold((low, high), wider);
+            let reach = &state.model.session.reach;
+            state.outline = scene.parts.iter().chain(reach).flat_map(corners).filter(|c| c.is_finite()).collect();
+            let floor = stand::floor(&scene.parts, reach);
+            // What the machine could reach below its own floor is not framed.
+            state.outline.iter_mut().for_each(|p| p.y = p.y.max(floor));
+            let (near, far) = state.outline.iter().copied().fold((low, high), wider);
             state.bounds = Some((near, far));
             state.orbit.target = (near + far) / 2.0;
+            if let Some(old) = state.stand.take() {
+                commands.entity(old).despawn();
+            }
+            let beams = stand::beams(&scene.parts, reach, floor);
+            if !beams.is_empty() {
+                state.outline.extend(beams.iter().flat_map(|(at, size)| [*at - *size / 2.0, *at + *size / 2.0]));
+                let bundle = (Mesh3d(meshes.add(stand::mesh(&beams))), MeshMaterial3d(stage.stand.clone()));
+                state.stand = Some(commands.spawn((bundle, marks::Annotation)).id());
+            }
             (state.fit, state.seen) = (true, None);
             if let Some((old, ..)) = state.floor.take() {
                 commands.entity(old).despawn();
@@ -1137,7 +1175,7 @@ fn sync_scene(
             Some(_) => look::MEANING,
             None => look::finish(part, design.unwrap_or_else(|| look::design(part, &[]))),
         };
-        let own = meaning.unwrap_or_else(|| finish.tint(part.color));
+        let own = meaning.unwrap_or_else(|| finish.tint(look::color(part)));
         let (color, mode) = if cad && state.overlays.xray {
             (own.with_alpha(0.18), AlphaMode::Blend)
         } else {
@@ -1212,20 +1250,6 @@ fn fill_obstacles(
     }
 }
 
-/// How far back the camera must stand, looking along `rotation` at `target`, for the box from `low` to `high`
-/// to fill the view with a little room: each corner within the share `free` of the vertical field of view of 45
-/// degrees (`OVERLAY_ROOM`) and within the horizontal one the view's `aspect` gives.
-fn fit_distance(low: Vec3, high: Vec3, target: Vec3, rotation: Quat, aspect: f32, free: f32) -> f32 {
-    let tan_h = std::f32::consts::FRAC_PI_8.tan() * aspect;
-    let tan_v = std::f32::consts::FRAC_PI_8.tan() * free;
-    let into_camera = rotation.inverse();
-    let corners =
-        (0..8).map(|i| Vec3::new([low.x, high.x][i & 1], [low.y, high.y][(i >> 1) & 1], [low.z, high.z][i >> 2]));
-    // Seen from the camera, a corner at (x, y) and depth z towards it needs the camera at least that far back.
-    let needed = corners.map(|c| into_camera * (c - target)).map(|p| p.z + (p.x.abs() / tan_h).max(p.y.abs() / tan_v));
-    1.08 * needed.fold(0.1, f32::max)
-}
-
 /// A part's key across scenes: its id and how many parts of that id came before it.
 fn occurrence(seen: &mut std::collections::HashMap<&'static str, usize>, id: &'static str) -> (&'static str, usize) {
     let count = seen.entry(id).or_default();
@@ -1235,8 +1259,8 @@ fn occurrence(seen: &mut std::collections::HashMap<&'static str, usize>, id: &'s
 
 /// Orbit with the left mouse button, pan with the right or middle one, zoom with the wheel, while the pointer is over
 /// the 3D view. A click there without dragging picks the part under the pointer, or on empty space lets go of the one
-/// picked; a double click brings the camera to the part, or on empty space back to the whole machine. A resize keeps the
-/// machine in view. The camera glides to where all this wants it (`Orbit::towards`).
+/// picked; a double click brings the camera to the part, or on empty space back to the whole machine. A resize frames the
+/// machine anew unless the user has moved the camera. The camera glides to where all this wants it (`Orbit::towards`).
 #[allow(clippy::too_many_arguments)]
 fn orbit_camera(
     mut state: ResMut<State>,
@@ -1255,7 +1279,7 @@ fn orbit_camera(
     mut pressed_at: Local<Option<Vec2>>,
     mut panning: Local<bool>,
     mut grabbed: Local<Option<usize>>,
-    mut last_aspect: Local<f32>,
+    mut last_view: Local<(Vec2, bool)>,
     // When and where the last click was, for a double click.
     mut last_click: Local<Option<(f64, Vec2)>>,
 ) {
@@ -1355,16 +1379,14 @@ fn orbit_camera(
             Some(Some(part)) => {
                 state.orbit.target = part.translation;
                 state.orbit.distance = (2.2 * part.scale.length()).clamp(0.25, 20.0);
+                state.moved = true;
             }
-            Some(None) => {
-                if let Some((low, high)) = state.bounds {
-                    (state.orbit.target, state.fit) = ((low + high) / 2.0, true);
-                }
-            }
+            Some(None) => state.fit = true,
             None => {}
         }
     }
     let state = &mut *state;
+    let before = state.orbit;
     let farthest = state.bounds.map_or(20.0, |(low, high)| (6.0 * (high - low).length()).max(20.0));
     let orbit = &mut state.orbit;
     // A drag turns or pans only where it started over the view: one from a panel or a control passing over the view
@@ -1399,21 +1421,19 @@ fn orbit_camera(
         };
         orbit.distance = (orbit.distance * 0.9f32.powf(notches)).clamp(0.2, farthest);
     }
-    let aspect = (right - left) / (bottom - top);
-    if let Some((low, high)) = state.bounds
-        && right > left
-        && bottom > top
-    {
-        let free = ((bottom - top - 2.0 * OVERLAY_ROOM) / (bottom - top)).max(0.5);
-        let fit = fit_distance(low, high, orbit.target, rotation, aspect, free);
-        if state.fit {
-            orbit.distance = fit;
-            state.fit = false;
-        } else if *last_aspect != aspect {
-            // The window or a panel was resized: back as far as the machine needs, never nearer than it was.
-            orbit.distance = orbit.distance.max(fit);
+    // The presentation turns the camera, but does not take it away from the machine.
+    state.moved |=
+        turning && motion.delta != Vec2::ZERO || orbit.target != before.target || orbit.distance != before.distance;
+    if right > left && bottom > top {
+        let (size, ortho) = (Vec2::new(right - left, bottom - top), state.overlays.ortho);
+        if state.fit || (!state.moved && *last_view != (size, ortho)) {
+            let free = ((size.y - 2.0 * OVERLAY_ROOM) / size.y).max(0.5);
+            if let Some(framed) = orbit::frame(&state.outline, rotation, size.x / size.y, free, ortho) {
+                (orbit.target, orbit.distance) = framed;
+                (state.fit, state.moved) = (false, false);
+            }
         }
-        *last_aspect = aspect;
+        *last_view = (size, ortho);
     }
     // Without perspective the distance only sets the scale (`camera_projection`): the camera stands back far enough
     // to have the whole machine in front of it, so that zooming in does not cut it off.
@@ -1549,6 +1569,7 @@ fn panels(
     (view_picture, tool_view): (Res<ViewPicture>, Res<ToolView>),
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
+    mut label_places: Local<std::collections::HashMap<labels::Key, labels::Place>>,
 ) -> Result {
     let (camera, camera_transform) = camera.into_inner();
     let ctx = contexts.ctx_mut()?;
@@ -1649,7 +1670,6 @@ fn panels(
                     },
                     compare: (state.ghost.is_some(), &state.compare_effect),
                     recording: state.recording.is_some(),
-                    open: state.overlays.controls.unwrap_or(view_bottom - view_top >= ui::CONTROLS_OPEN_FROM),
                 };
                 // Within the view: in German in a narrow window its rows ran over the tools panel; now they wrap.
                 let room = egui::vec2((right.left() - left.right() - 36.0).max(100.0), ui.available_height());
@@ -1755,17 +1775,17 @@ fn panels(
         .chain(ghost)
         .chain(clearance)
         .chain(travel)
-        .filter_map(|(rank, pos, text)| {
+        .enumerate()
+        .filter_map(|(i, (rank, pos, text))| {
             let at = on_screen(camera, camera_transform, state, pos)?;
             let at = egui::pos2(at.x, at.y);
             view.contains(at).then(|| {
-                (rank, at, painter.layout_no_wrap(text, egui::FontId::proportional(14.0), egui::Color32::WHITE))
+                ((rank, i), at, painter.layout_no_wrap(text, egui::FontId::proportional(14.0), egui::Color32::WHITE))
             })
         })
         .collect();
-    // By rank, then top to bottom, each label where it is free of those placed before, of the view's controls and of
-    // the timeline.
-    labels.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.y.total_cmp(&b.1.y)));
+    // By rank, each label where it is free of those placed before, of the view's controls and of the timeline.
+    labels.sort_by_key(|l| l.0);
     state.covered = [controls, timeline, tool_picture].into_iter().flatten().collect();
     let mut taken: Vec<egui::Rect> = state.covered.iter().map(|r| r.expand(4.0)).collect();
     // The view's aids in its bottom left corner, over the timeline: the axes' triad, and by it the grid's cell size.
@@ -1805,35 +1825,44 @@ fn panels(
             corner - egui::vec2(0.0, galley.size().y + 6.0),
             galley.size() + egui::vec2(10.0, 6.0),
         );
-        painter.rect_filled(frame, 3.0, egui::Color32::from_rgba_unmultiplied(36, 40, 45, 200));
+        painter.rect_filled(frame, 3.0, LABEL);
         painter.galley(frame.min + egui::vec2(5.0, 3.0), galley, egui::Color32::WHITE);
         taken.push(frame.expand(4.0));
     }
     let pointer = ctx.input(|i| i.pointer.hover_pos()).filter(|p| view.contains(*p));
     let mut hidden = None;
-    for (_, at, galley) in labels {
-        let size = galley.size() + egui::vec2(10.0, 6.0);
-        let Some(frame) = label_place(at, size, view.shrink(4.0), &taken) else {
-            // No room: a dot where it belongs, and the label over everything while the pointer is on the dot.
-            painter.circle_stroke(at, 3.5, egui::Stroke::new(1.5, egui::Color32::WHITE));
+    let written = labels::written(&labels.iter().map(|l| l.0.0).collect::<Vec<_>>());
+    let (shown, dots): (Vec<_>, Vec<_>) =
+        labels.into_iter().partition(|l| l.0.0 <= written || l.0.0 >= labels::ASKED_FOR);
+    let room_for = |galley: &std::sync::Arc<egui::Galley>| galley.size() + egui::vec2(10.0, 6.0);
+    let wishes: Vec<_> =
+        shown.iter().map(|(key, at, galley)| labels::Wish { key: *key, at: *at, size: room_for(galley) }).collect();
+    let cover = if wishes.is_empty() {
+        labels::Cover::new(view)
+    } else {
+        covered(scene, view, camera, camera_transform, state)
+    };
+    let frames = labels::place(&wishes, view.shrink(4.0), &mut taken, &cover, &mut label_places);
+    for ((_, at, galley), frame) in shown.into_iter().zip(frames).chain(dots.into_iter().map(|l| (l, None))) {
+        let Some(frame) = frame else {
+            // Not written: a dot where it belongs, and the label over everything while the pointer is on the dot.
+            painter.circle(at, 3.5, LABEL, egui::Stroke::new(1.5, egui::Color32::WHITE));
             if pointer.is_some_and(|p| p.distance(at) < HIDDEN_LABEL_RADIUS) {
+                let size = room_for(&galley);
                 hidden = Some((at, galley, size));
             }
             continue;
         };
-        taken.push(frame);
-        if !frame.contains(at) {
-            // A label moved off its point is tied to it by a thin line.
-            painter.line_segment([at, frame.clamp(at)], egui::Stroke::new(1.0, ui::dim()));
-            painter.circle_filled(at, 2.0, ui::dim());
-        }
-        painter.rect_filled(frame, 3.0, egui::Color32::from_rgba_unmultiplied(36, 40, 45, 200));
+        // A thin line ties a label to its point.
+        painter.line_segment([at, frame.clamp(at)], egui::Stroke::new(1.0, ui::dim()));
+        painter.circle(at, 2.5, egui::Color32::WHITE, egui::Stroke::new(1.0, LABEL));
+        painter.rect_filled(frame, 3.0, LABEL);
         painter.galley(frame.min + egui::vec2(5.0, 3.0), galley, egui::Color32::WHITE);
     }
     if let Some((at, galley, size)) = hidden {
         let front = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("hidden-label")));
         let frame = egui::Rect::from_min_size(at + egui::vec2(8.0, -size.y - 4.0), size);
-        front.rect_filled(frame, 3.0, egui::Color32::from_rgba_unmultiplied(36, 40, 45, 235));
+        front.rect_filled(frame, 3.0, LABEL);
         front.galley(frame.min + egui::vec2(5.0, 3.0), galley, egui::Color32::WHITE);
     }
 
@@ -2258,22 +2287,46 @@ fn config_path(model: &Model, dialog: bool, save: bool, start: &str) -> Option<S
     picked.map(|path| path.display().to_string())
 }
 
+/// What a label over the 3D view stands on, white on it in either theme: nearly opaque, since what little shows through
+/// is white in the light theme (at 200 of 255 the text had a contrast of 3.7).
+const LABEL: egui::Color32 = egui::Color32::from_rgb(36, 40, 45);
+
+/// What the parts of `scene` cover of the view (`labels::Cover`): points spread over each part's box, a cell apart.
+fn covered(
+    scene: &Scene,
+    view: egui::Rect,
+    lens: &Camera,
+    seen_from: &GlobalTransform,
+    state: &State,
+) -> labels::Cover {
+    let mut cover = labels::Cover::new(view);
+    let tan = std::f32::consts::FRAC_PI_8.tan();
+    for part in &scene.parts {
+        let place = part_transform(part);
+        let away = if state.overlays.ortho {
+            state.orbit.distance
+        } else {
+            place.translation.distance(seen_from.translation())
+        };
+        let cells = view.height() / (2.0 * tan * away.max(0.1)) / labels::CELL;
+        // Along the part's shortest edge three points will do.
+        let short = (0..3).fold(0, |s, i| if place.scale[i] < place.scale[s] { i } else { s });
+        let counts: [usize; 3] = std::array::from_fn(|i| {
+            ((place.scale[i] * cells).ceil() as usize).clamp(1, if i == short { 3 } else { 40 })
+        });
+        for i in 0..counts.iter().product() {
+            let at = [i % counts[0], i / counts[0] % counts[1], i / counts[0] / counts[1]];
+            let share = Vec3::from_array(std::array::from_fn(|k| (at[k] as f32 + 0.5) / counts[k] as f32 - 0.5));
+            if let Some(p) = on_screen(lens, seen_from, state, place * share) {
+                cover.mark(egui::pos2(p.x, p.y));
+            }
+        }
+    }
+    cover
+}
+
 /// How near the pointer has to come to the dot of a label the 3D view had no room for to show it, pixels.
 const HIDDEN_LABEL_RADIUS: f32 = 10.0;
-
-/// Where a label of `size` for the point `at` goes within `room`, free of the frames `taken`: nearest first, `None`
-/// where there is no room.
-fn label_place(at: egui::Pos2, size: egui::Vec2, room: egui::Rect, taken: &[egui::Rect]) -> Option<egui::Rect> {
-    // Within the view across; then down or up by a label's height at a time, nearest first, at each height over the
-    // point and then right and left of it: points in a row (a plate seen edge-on) would all want the same column.
-    let x = |x: f32| x.clamp(room.left() + size.x / 2.0, (room.right() - size.x / 2.0).max(room.left() + size.x / 2.0));
-    // Three label heights away at most: further, a stack of labels with long leaders reads worse than a dot.
-    (0..7)
-        .map(|i| (if i % 2 == 0 { 1.0 } else { -1.0 }) * ((i + 1) / 2) as f32 * (size.y + 2.0))
-        .flat_map(|dy| [0.0, 1.0, -1.0].map(|side| egui::pos2(x(at.x + side * size.x / 2.0), at.y + dy)))
-        .map(|middle| egui::Rect::from_center_size(middle, size))
-        .find(|frame| room.contains_rect(*frame) && !taken.iter().any(|t| t.intersects(*frame)))
-}
 
 /// For checking the window without a person in front of it: with SIM_APP_SCREENSHOT=path set, the app
 /// starts the cycle, measures the tuning of the first axis, runs the three analyses (the cycle with its
@@ -2357,7 +2410,7 @@ fn developer_hooks(
                 trail,
                 tube: has("tube"),
                 tool_view: has("toolview"),
-                controls: has("controls").then_some(true),
+                controls: has("controls"),
                 triad: has("triad"),
                 grid: has("grid"),
                 travel: has("travel"),
