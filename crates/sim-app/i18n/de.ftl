@@ -314,6 +314,7 @@ ui-search-rank-error = Schleppfehler
 ui-search-rank-thermal = thermisch
 ui-search-rank-inertia = Trägheitsverhältnis
 ui-search-rank-drive = Antrieb
+ui-search-rank-time = Zykluszeit
 ui-search-rank-price = Preis
 ui-search-duties-placeholder = leicht.toml=3; schwer.toml
 ui-search-run = Suchen
@@ -333,6 +334,7 @@ ui-search-axis-speed = Achsgrenzwerte über Geschwindigkeit oder Beschleunigung 
 ui-search-tightest = Knappste Prüfung
 ui-search-share = Wert / Grenze
 ui-search-estimated = Geschätzt
+ui-search-slowed = verlangsamt (Zyklus / ungebremst [s]: { $arg })
 ui-estimate-motor-winding = Wicklungswiderstand und -induktivität
 ui-estimate-motor-thermal-time = thermische Zeitkonstante des Motors
 ui-estimate-motor-pole-pairs = Polpaarzahl
@@ -358,7 +360,7 @@ ui-search-drives-paired = der zugeordnete
 ui-search-drives-neighbours = und je eine Größe kleiner und größer
 ui-search-drives-all = jeder Antrieb der Netzspannung
 ui-search-rank-by = Rangfolge nach
-ui-search-rank-by-hint = cost, margin, energy, error, thermal, inertia oder drive; oder eine gewichtete Mischung wie cost=1,energy=0.5
+ui-search-rank-by-hint = cost, margin, energy, error, thermal, inertia, drive oder time; oder eine gewichtete Mischung wie cost=1,energy=0.5
 ui-search-motor-id = Motor
 ui-search-motor-all = jeder Motor
 ui-search-duties = Lastmix

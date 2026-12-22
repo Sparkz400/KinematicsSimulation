@@ -5676,3 +5676,25 @@ gearing's life was what failed.
 
 The short piece whose speed curve rises into its end: no longer refused, but timed at about the speed of its slowest
 place. A quicker plan needs a look ahead in `path::follow` at every step; left open in the roadmap.
+
+## Review of the time-optimal cycle limits (worktree-agent-af2469e105d76d479, 2026-12-22)
+
+Judged by experiment; the section above has the author's figures. Changed: the search turns all budgets at once by a
+secant in place of halving and bisection, a path is read once and only timed per budget, the parabola has one top for
+the path (it had one per place, which made the speed curve's smoothing slow), and the check that a path stays in reach
+solves its start once, not per pose.
+
+| Machine | build before, s of CPU | after | cycle before, s | after |
+|---|---|---|---|---|
+| parallel SCARA | 3.41 | 0.23 | 0.792 | 0.791 |
+| URDF arm | 4.84 | 0.38 | 1.860 | 1.878 |
+| four-arm delta | 1.08 | 0.39 | 0.698 | 0.698 |
+| rotary table | 0.81 | 0.11 | 1.473 | 1.353 |
+| flying saw | 0.31 | 0.13 | 0.982 | 0.970 |
+| palletiser (also without the limits) | 6.08 | 2.55 | 5.328 | 5.328 |
+
+With the limits off the plans of all 32 machines (cycle and three lines each) are those of c7f632c7 to the bit.
+A search now marks a candidate that passes only by being slower. The reserves of 5 and 10 % stay; what they are for and
+what they were checked on is in the model reference. Open: a path (`plan_path`) is still read once per plan (up to 2 s
+on the arms), the palletiser and the spatial cable robot build in 2.5 s, and the app sends every edit of a config to
+its worker as a job of its own.

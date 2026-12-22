@@ -7,12 +7,13 @@
 //! model puts on the motors along the plan (`Tally`) in place of a simulated one: a simulation of the cycle per step of
 //! the search would take seconds each.
 
-use super::{Controller, at_target, near_start};
+use super::{Controller, all_near_start, at_target};
 use crate::analysis::{self, CycleLoad, LinkAccount, MotorLoad, Verdict};
 use crate::control::CommandError;
 use crate::drive::DriveParams;
+use crate::path;
 use crate::path::PlanLimits;
-use sim_core::{Config, ConfigError, Machine, RatingCheck};
+use sim_core::{AxisInfo, Config, ConfigError, Machine, RatingCheck};
 
 /// Poses at times, as `Command::Trajectory` runs them.
 type Points = Vec<(f64, Vec<f64>)>;
@@ -21,9 +22,11 @@ type Points = Vec<(f64, Vec<f64>)>;
 pub(crate) type Budgets = Vec<[f64; 2]>;
 
 /// What the torque of the rigid model is raised by for the judgement (`Kept`), for what it leaves out of the simulated
-/// cycle (the drive train's swing, the loops' settling, a winding cooler or warmer than its rating): the shipped cycles
-/// ran at up to 4 % more RMS torque than it gives where a limit is near (docs/model-reference.md). The energy braked, as
-/// a torque squared, by its square.
+/// cycle, above all the load's swing on the drive train's springs: with effects.joint_elasticity off the RMS torque
+/// simulated is within 1.2 % of it, with it up to 7 % above on a motor near a limit (docs/model-reference.md, with the
+/// runs this was checked on). How long a swing goes on depends on the loops and the couplings between the motors, which a
+/// two-mass model per motor misses by up to 35 % either way: so a share, not a figure per machine. The energy braked,
+/// as a torque squared, by its square.
 const TORQUE_KEPT: f64 = 1.05;
 
 /// The same for the gearboxes' output, whose tooth fatigue goes with a high power of the torque's peaks: those swing by
@@ -31,10 +34,11 @@ const TORQUE_KEPT: f64 = 1.05;
 const GEAR_KEPT: f64 = 1.1;
 
 /// The factors on the torque and on the gearboxes' output torque. A cycle that no budget brings within the limits with
-/// them (a load whose holding alone takes a motor close to its rating) is judged by the bare rigid model before it is
-/// refused.
+/// them (a load whose holding alone takes a motor close to its rating) is judged with 2 % before it is refused: so slow
+/// nothing swings, and the simulated torque of such a cycle was 1.6 % over the rigid one (the bare model let an arm
+/// through that then failed "gearbox-continuous" by 0.1 %).
 type Kept = [f64; 2];
-const KEPT: [Kept; 2] = [[TORQUE_KEPT, GEAR_KEPT], [1.0, 1.0]];
+const KEPT: [Kept; 2] = [[TORQUE_KEPT, GEAR_KEPT], [1.02, 1.02]];
 
 /// The checks over the whole cycle that a motor's torque budget lowers (0) or its speed (1): heat and wear go with the
 /// torque, what is braked per move with the speed squared.
@@ -57,16 +61,24 @@ const LIFE_EXPONENT: i32 = 3;
 /// is there above the sqrt(a L) that full torque reaches on the way, from 1 / 0.375 of it on.
 const TORQUE_TOP: f64 = 3.0;
 
-/// Halvings of a budget before a cycle counts as one that no budget lets pass: a thousandth of the torque makes a move
-/// some 30 times as long.
-const HALVINGS: i32 = 10;
+/// How much slower than the motors allow a cycle is judged before the search (`search`): if it does not pass so slow,
+/// what holds the load is over a limit and no budget helps. The least share of a budget goes with it: a move's time goes
+/// with one over the root of its torque.
+const CRAWL: f64 = 32.0;
+const LEAST: f64 = 1.0 / (CRAWL * CRAWL);
 
-/// Bisections between budgets that pass and ones up to twice as high that do not: within 2 % of the budget, and so
-/// within half that of the time of a move.
-const BISECTIONS: usize = 5;
+/// The share of its limit that the search aims a check at, and the one from which on it counts as used up: within 2 %
+/// of the limit, and so within 1 % of the time of a move.
+const AIM: f64 = 0.99;
+const FILLED: f64 = 0.98;
 
-/// A knob whose check uses less than this of its limit is raised on its own once the cycle passes.
-const FILLED: f64 = 0.97;
+/// Plans the search refines a cycle that passes with, at most, and the change of time from one to the next below
+/// which it stops.
+const ROUNDS: usize = 12;
+const GAIN: f64 = 1e-3;
+
+/// The most poses of a move the load is read at: a longer one is read every so many profile cycles.
+const READ_MOST: usize = 256;
 
 /// One thing the search lowers: the torque (0) or the speed (1) of a motor, or of all of them (`None`: they brake through
 /// one resistor).
@@ -79,6 +91,8 @@ struct Tally<'a> {
     limits: &'a PlanLimits,
     kept: Kept,
     dt: f64,
+    /// How much slower than planned the poses are passed (`CRAWL`; 1: as planned).
+    slow: f64,
     steps: f64,
     motors: Vec<MotorSums>,
     /// Per check of the machine's own (`Machine::rating_checks`) the sum of its value: a life's is its damage rate.
@@ -100,7 +114,7 @@ struct MotorSums {
 }
 
 impl<'a> Tally<'a> {
-    fn new(control: &'a Controller, machine: &dyn Machine, kept: Kept) -> Self {
+    fn new(control: &'a Controller, machine: &dyn Machine, kept: Kept, slow: f64) -> Self {
         let motors = machine.motors().len();
         let room = |k| control.dc_link_room(k);
         let links: Vec<Option<f64>> = if control.drive_params().shared_dc_link {
@@ -112,7 +126,8 @@ impl<'a> Tally<'a> {
             drives: control.motor_drives(machine),
             limits: &control.plan_limits,
             kept,
-            dt: control.profile_cycle,
+            dt: slow * control.profile_cycle,
+            slow,
             steps: 0.0,
             motors: vec![MotorSums::default(); motors],
             wear: Vec::new(),
@@ -125,14 +140,17 @@ impl<'a> Tally<'a> {
         let last = points.len() - 1;
         let pose = |k: usize| &points[k.min(last)].1;
         // A step of the plan has the speed and the acceleration by differences about its middle pose.
-        for k in 0..last {
-            self.step(machine, [pose(k.saturating_sub(1)), pose(k), pose(k + 1)], 1.0);
+        let every = last.div_ceil(READ_MOST);
+        for from in (0..last).step_by(every) {
+            let count = every.min(last - from);
+            let k = from + count / 2;
+            self.step(machine, [pose(k.saturating_sub(1)), pose(k), pose(k + 1)], count as f64);
         }
     }
 
     /// At rest at `pose` for `ticks` profile cycles.
     fn rest(&mut self, machine: &dyn Machine, pose: &[f64], ticks: f64) {
-        self.step(machine, [pose; 3], ticks);
+        self.step(machine, [pose; 3], ticks / self.slow);
     }
 
     /// `count` profile cycles at the middle one of three poses a cycle apart.
@@ -278,159 +296,211 @@ fn used(v: &Verdict) -> f64 {
 /// A cycle that no budget lets pass: what holds the load alone is over the limit.
 const NO_CYCLE: CommandError = CommandError { key: "error-cycle-limits" };
 
-/// The knobs the search has turned and how far, as shares of where it starts.
+/// A figure per knob: how far the search has turned it, as a share of its top, or how much of its limit it uses.
 type Knobs = Vec<(Knob, f64)>;
 
-/// The budgets of the fastest cycle that keeps the limits over it, and its plan. `plan` times the cycle under budgets
-/// and gives its load. Where the cycle passes without any, that is it. Else the budget of each knob whose check fails is
-/// halved until all pass: a lower budget makes the cycle slower, which takes load off every motor, so this ends, by
-/// `HALVINGS` at the latest. Then all are bisected together back towards the last ones that failed, and each that does
-/// not fill its own limit is raised alone. What is returned has passed as a whole.
-fn search<T>(
-    cfg: &Config,
-    control: &Controller,
-    mut plan: impl FnMut(&Budgets, Kept) -> Result<(T, CycleLoad), CommandError>,
-) -> Result<(Budgets, T), CommandError> {
-    let [first, bare] = KEPT;
-    match search_keeping(cfg, control, |budgets| plan(budgets, first)) {
-        Err(NO_CYCLE) => search_keeping(cfg, control, |budgets| plan(budgets, bare)),
-        found => found,
-    }
+fn of(knobs: &Knobs, knob: &Knob) -> Option<f64> {
+    knobs.iter().find(|(k, _)| k == knob).map(|(_, x)| *x)
 }
 
-/// `search` with the load as `plan` gives it.
-fn search_keeping<T>(
+/// The budgets of the fastest cycle that keeps the limits over it, and its plan. `tops` is what the budgets are shares
+/// of, per motor torque and speed, `shared` whether the motors brake through one resistor. `first` is the plan without any, `plan`
+/// times the cycle under budgets and `load` gives the load of a plan, passed so many times slower. Where the first
+/// passes, that is it; where it fails even at a crawl (`CRAWL`), there is none. Else each knob whose check fails is
+/// turned until the check uses its limit up (`AIM`), all at once: by the power law through its last two plans, the RMS
+/// law's square to begin with. What is returned has passed as a whole.
+fn search<T>(
     cfg: &Config,
-    control: &Controller,
-    mut plan: impl FnMut(&Budgets) -> Result<(T, CycleLoad), CommandError>,
+    (tops, shared): (&[[f64; 2]], bool),
+    first: T,
+    mut plan: impl FnMut(&Budgets) -> Result<T, CommandError>,
+    mut load: impl FnMut(&T, Kept, f64) -> CycleLoad,
 ) -> Result<(Budgets, T), CommandError> {
-    let (motors, shared) = (control.plan_limits.ratings.len(), control.drive_params().shared_dc_link);
+    let motors = tops.len();
     let budgets = |knobs: &Knobs| -> Budgets {
-        let share = |kind: usize, m: usize| {
-            knobs.iter().find(|((k, motor), _)| *k == kind && motor.is_none_or(|j| j == m)).map(|(_, x)| *x)
-        };
         let budget = |m: usize| {
-            let p = control.drive_params_of(m);
-            let tops = [TORQUE_TOP * p.peak_torque, p.max_speed];
-            std::array::from_fn(|kind| share(kind, m).map_or(f64::INFINITY, |x| x * tops[kind]))
+            let share = |kind: usize| of(knobs, &(kind, Some(m))).or_else(|| of(knobs, &(kind, None)));
+            std::array::from_fn(|kind| share(kind).map_or(f64::INFINITY, |x| x * tops[m][kind]))
         };
         if knobs.is_empty() { Vec::new() } else { (0..motors).map(budget).collect() }
     };
-    let mut judge = |knobs: &Knobs| {
-        let (planned, load) = plan(&budgets(knobs))?;
-        // The config is the one the controller runs with: read before, so no key of it can fail here.
-        let over = over(cfg, &load, shared).map_err(|_| CommandError { key: "error-config-invalid" })?;
-        Ok::<_, CommandError>((planned, over))
-    };
-    let passes = |over: &Knobs| over.iter().all(|(_, used)| *used <= 1.0);
-    let mut knobs = Knobs::new();
-    let (mut planned, mut state) = judge(&knobs)?;
-    let mut failed = knobs.clone();
-    while !passes(&state) {
-        for (knob, _) in state.iter().filter(|(_, used)| *used > 1.0) {
-            if !knobs.iter().any(|(k, _)| k == knob) {
-                knobs.push((*knob, 1.0));
-            }
+    // The config is the one the controller runs with: read before, so no key of it can fail here.
+    let over = |load: &CycleLoad| over(cfg, load, shared).map_err(|_| CommandError { key: "error-config-invalid" });
+    let passes = |used: &Knobs| used.iter().all(|(_, used)| *used <= 1.0);
+    let mut judged = (load(&first, KEPT[0], 1.0), KEPT[0]);
+    let mut used = over(&judged.0)?;
+    if passes(&used) {
+        return Ok((Vec::new(), first));
+    }
+    if !passes(&over(&load(&first, KEPT[0], CRAWL))?) {
+        judged = (load(&first, KEPT[1], 1.0), KEPT[1]);
+        used = over(&judged.0)?;
+        if passes(&used) {
+            return Ok((Vec::new(), first));
         }
-        failed.clone_from(&knobs);
-        for (knob, share) in &mut knobs {
-            if state.iter().any(|(k, used)| k == knob && *used > 1.0) {
-                *share *= 0.5;
-            }
-        }
-        if knobs.iter().any(|(_, share)| *share < 0.5_f64.powi(HALVINGS)) {
+        if !passes(&over(&load(&first, KEPT[1], CRAWL))?) {
             return Err(NO_CYCLE);
         }
-        // A crawl that is refused is slower than any cycle worth planning.
-        (planned, state) = judge(&knobs).map_err(|_| NO_CYCLE)?;
     }
-    // Between `knobs`, which pass, and `high`, which do not or are not worth trying.
-    let mut raise = |knobs: &mut Knobs, mut high: Knobs| {
-        for _ in 0..BISECTIONS {
-            let middle: Knobs = knobs.iter().zip(&high).map(|((k, a), (_, b))| (*k, (a * b).sqrt())).collect();
-            let (plan, over) = judge(&middle)?;
-            if passes(&over) {
-                (*knobs, planned, state) = (middle, plan, over);
-            } else {
-                high = middle;
-            }
-        }
-        Ok::<_, CommandError>(state.clone())
+    let (first_load, kept) = judged;
+    // What of its top a motor uses without a budget: the parabola's RMS torque is 1 / sqrt(3) of the one it starts with.
+    let start = |(kind, motor): Knob| {
+        let share = |m: usize| {
+            let own = &first_load.motors[m];
+            [3f64.sqrt() * own.rms_torque, 2.0 * own.mean_speed][kind] / tops[m][kind]
+        };
+        let most = motor.map_or_else(|| (0..motors).map(share).fold(0.0, f64::max), share);
+        most.clamp(LEAST, 1.0)
     };
-    if !knobs.is_empty() {
-        let mut state = raise(&mut knobs, failed)?;
-        for at in 0..if knobs.len() > 1 { knobs.len() } else { 0 } {
-            if state.iter().any(|(k, used)| *k == knobs[at].0 && *used < FILLED) {
-                let mut high = knobs.clone();
-                high[at].1 = (2.0 * high[at].1).min(1.0);
-                state = raise(&mut knobs, high)?;
+    let mut knobs = Knobs::new();
+    // Each knob's place and use a plan before, for the power between them.
+    let mut before: Vec<(Knob, [f64; 2])> = Vec::new();
+    let mut best: Option<(f64, Budgets, T)> = None;
+    let mut last_time = first_load.duration;
+    for round in 1.. {
+        for (knob, _) in used.iter().filter(|(_, used)| *used > 1.0) {
+            if of(&knobs, knob).is_none() {
+                knobs.push((*knob, start(*knob)));
             }
         }
+        // Near a load that only holds, a check hardly follows its knob; with several knobs turned down the others'
+        // turns are in it too.
+        let least = if knobs.iter().filter(|(_, share)| *share < 1.0).count() == 1 { 0.1 } else { 1.0 };
+        for (knob, share) in &mut knobs {
+            // A check no longer there (nothing is braked any more) leaves its knob room.
+            let now = of(&used, knob).unwrap_or(0.0);
+            let last = before.iter_mut().find(|(k, _)| k == knob);
+            let power = last.as_ref().map(|(_, [x, u])| (now / u).ln() / (*share / x).ln());
+            let power = power.filter(|p| p.is_finite()).unwrap_or(2.0).clamp(least, 8.0);
+            match last {
+                Some((_, last)) => *last = [*share, now],
+                None => before.push((*knob, [*share, now])),
+            }
+            let turn = (AIM / now).powf(1.0 / power).clamp(0.25, 4.0);
+            // Plans that go round in circles, or a check that hardly follows its knob: down for certain.
+            *share = (*share * if round > ROUNDS && now > 1.0 { 0.5 } else { turn }).min(1.0);
+        }
+        if knobs.iter().any(|(_, share)| *share < LEAST) {
+            return best.map(|(_, budgets, planned)| (budgets, planned)).ok_or(NO_CYCLE);
+        }
+        let tried = budgets(&knobs);
+        // A crawl that is refused is slower than any cycle worth planning.
+        let Ok(planned) = plan(&tried) else {
+            return best.map(|(_, budgets, planned)| (budgets, planned)).ok_or(NO_CYCLE);
+        };
+        let load = load(&planned, kept, 1.0);
+        used = over(&load)?;
+        let full = |(knob, share): &(Knob, f64)| *share >= 1.0 || of(&used, knob).is_some_and(|used| used >= FILLED);
+        let mut done = false;
+        if passes(&used) {
+            // Not against the best: a plan that a knob turned down too far slowed is quicker again a round later.
+            done = knobs.iter().all(full) || (load.duration / last_time - 1.0).abs() < GAIN;
+            if best.as_ref().is_none_or(|(time, ..)| load.duration < *time) {
+                best = Some((load.duration, tried, planned));
+            }
+        }
+        last_time = load.duration;
+        if (done || round >= ROUNDS)
+            && let Some((_, budgets, planned)) = best.take()
+        {
+            return Ok((budgets, planned));
+        }
     }
-    Ok((budgets(&knobs), planned))
+    unreachable!("the rounds end by a cycle that passes or a budget below the least")
 }
 
 impl Controller {
     /// Plans every segment of the cycle as fast as the motors allow (`profile.cycle_timing = "time_optimal"`), from where
     /// the one before ends and with the payload it carries there, and keeps the limits over the cycle where `cfg`'s
     /// `profile.time_optimal_cycle_limits` asks for it: the budgets that do (`set_cycle_budgets`), empty where nothing
-    /// binds. Refused where a segment cannot be planned, or no budget lets the cycle pass (`error-cycle-limits`).
+    /// binds, and where they are not the time of the cycle without them. Refused where a segment cannot be planned, or no
+    /// budget lets the cycle pass (`error-cycle-limits`).
     pub(crate) fn cycle_budgets(
         &self,
         cfg: &Config,
         machine: &mut dyn Machine,
         carry: impl Fn(&mut dyn Machine, bool),
-    ) -> Result<Budgets, ConfigError> {
+    ) -> Result<(Budgets, Option<f64>), ConfigError> {
         let n = self.segments.len();
         if !self.cycle_time_optimal || n == 0 {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), None));
+        }
+        let axes: Vec<AxisInfo> = machine.axes().to_vec();
+        let before = |i: usize| &self.segments[(i + n - 1) % n];
+        // Per segment its path, read once, and its plan without budgets; none where it stays at its target.
+        let (mut paths, mut first): (Vec<_>, Vec<Points>) = (Vec::new(), Vec::new());
+        for (i, segment) in self.segments.iter().enumerate() {
+            carry(machine, before(i).payload);
+            if at_target(&before(i).target, &segment.target) {
+                paths.push(None);
+                first.push(Vec::new());
+                continue;
+            }
+            let planned = self.read_segment(machine, &before(i).target, segment).and_then(|path| {
+                let points = path.timed(&axes, &[], self.profile_cycle)?;
+                Ok((path, points))
+            });
+            let near = |points: &Points| all_near_start(machine, &before(i).target, points);
+            let Some((path, points)) = planned.ok().filter(|(_, points)| near(points)) else {
+                carry(machine, true);
+                return Err(ConfigError::Invalid(match segment.path {
+                    Some(_) => format!("cycle.segment[{i}].via"),
+                    None => "profile.cycle_timing".into(),
+                }));
+            };
+            paths.push(Some(path));
+            first.push(points);
         }
         // A cam or a conveyor runs a motion of its own: the segments only have to be ones the planner times.
-        let judged = keeps(cfg)? && self.cam.is_none() && self.conveyor.is_none();
-        let mut refused = None;
-        let mut plan = |budgets: &Budgets, kept: Kept| {
-            let mut tally = Tally::new(self, machine, kept);
-            for (i, segment) in self.segments.iter().enumerate() {
-                let before = &self.segments[(i + n - 1) % n];
-                carry(machine, before.payload);
-                if !at_target(&before.target, &segment.target) {
-                    let planned = self
-                        .plan_segment(machine, &before.target, segment, budgets)
-                        .ok()
-                        .filter(|points| points.iter().all(|(_, pose)| near_start(machine, &before.target, pose)));
-                    let Some(points) = planned else {
-                        refused = Some(match segment.path {
-                            Some(_) => format!("cycle.segment[{i}].via"),
-                            None => "profile.cycle_timing".to_string(),
-                        });
-                        return Err(CommandError { key: "error-path" });
-                    };
-                    tally.run(machine, &points);
+        if !keeps(cfg)? || self.cam.is_some() || self.conveyor.is_some() {
+            carry(machine, true);
+            return Ok((Vec::new(), None));
+        }
+        let plan = |budgets: &Budgets| {
+            let timed = |path: &path::TimeOptimalPath| path.timed(&axes, budgets, self.profile_cycle);
+            paths.iter().map(|path| path.as_ref().map_or(Ok(Vec::new()), timed)).collect()
+        };
+        // The first plan judged is the one without budgets.
+        let mut unslowed = None;
+        let load = |planned: &Vec<Points>, kept: Kept, slow: f64| {
+            let mut tally = Tally::new(self, machine, kept, slow);
+            for (i, (segment, points)) in self.segments.iter().zip(planned).enumerate() {
+                if !points.is_empty() {
+                    carry(machine, before(i).payload);
+                    tally.run(machine, points);
                 }
                 carry(machine, segment.payload);
-                let grips = segment.payload != before.payload;
+                let grips = segment.payload != before(i).payload;
                 let dwell = segment.dwell_ticks.max(if grips { segment.grip_ticks } else { 0 });
                 let lag = if dwell > 0 || grips { self.shaper_span(machine, &segment.target).ceil() } else { 0.0 };
                 tally.rest(machine, &segment.target, dwell as f64 + lag);
             }
-            Ok(((), tally.finish(machine)))
+            let load = tally.finish(machine);
+            unslowed.get_or_insert(load.duration);
+            load
         };
-        let found = if judged {
-            search(cfg, self, &mut plan)
-        } else {
-            plan(&Vec::new(), KEPT[0]).map(|(planned, _)| (Vec::new(), planned))
-        };
+        let found = search(cfg, (&self.tops(), self.drive_params().shared_dc_link), first, plan, load);
         carry(machine, true);
-        match found {
-            Ok((budgets, ())) => Ok(budgets),
-            Err(NO_CYCLE) => Err(ConfigError::Part(NO_CYCLE.key, "profile.cycle_timing".into())),
-            Err(_) => Err(ConfigError::Invalid(refused.unwrap_or_else(|| "profile.cycle_timing".into()))),
-        }
+        let (budgets, _) = found.map_err(|e| ConfigError::Part(e.key, "profile.cycle_timing".into()))?;
+        let unslowed = unslowed.filter(|_| !budgets.is_empty());
+        Ok((budgets, unslowed))
+    }
+
+    /// The budgets' tops for `search`, per motor.
+    fn tops(&self) -> Vec<[f64; 2]> {
+        let top = |p: &DriveParams| [TORQUE_TOP * p.peak_torque, p.max_speed];
+        (0..self.plan_limits.ratings.len()).map(|m| top(self.drive_params_of(m))).collect()
     }
 
     /// Takes what `cycle_budgets` found for the cycle this controller runs.
-    pub(crate) fn set_cycle_budgets(&mut self, budgets: Budgets) {
-        self.plan_limits.cycle = budgets;
+    pub(crate) fn set_cycle_budgets(&mut self, (budgets, unslowed): (Budgets, Option<f64>)) {
+        (self.plan_limits.cycle, self.unslowed) = (budgets, unslowed);
+    }
+
+    /// How long the cycle takes as fast as the motors allow at each point of its path, where the limits over the cycle
+    /// slow it, s.
+    pub fn unslowed(&self) -> Option<f64> {
+        self.unslowed
     }
 
     /// The path or program `plan` times, as fast as the motors allow within the limits over the cycle: judged as
@@ -441,12 +511,12 @@ impl Controller {
         machine: &dyn Machine,
         mut plan: impl FnMut(&Budgets) -> Result<Points, CommandError>,
     ) -> Result<Points, CommandError> {
-        search(cfg, self, |budgets, kept| {
-            let points = plan(budgets)?;
-            let mut tally = Tally::new(self, machine, kept);
-            tally.run(machine, &points);
+        let first = plan(&Vec::new())?;
+        search(cfg, (&self.tops(), self.drive_params().shared_dc_link), first, plan, |points, kept, slow| {
+            let mut tally = Tally::new(self, machine, kept, slow);
+            tally.run(machine, points);
             tally.rest(machine, &points[points.len() - 1].1, analysis::TRAJECTORY_REST_S / self.profile_cycle);
-            Ok((points, tally.finish(machine)))
+            tally.finish(machine)
         })
         .map(|(_, points)| points)
     }
@@ -456,4 +526,55 @@ impl Controller {
 pub(crate) fn keeps(cfg: &Config) -> Result<bool, ConfigError> {
     let key = "profile.time_optimal_cycle_limits";
     if cfg.get(key).is_ok() { cfg.bool(key) } else { Ok(true) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A cycle of a time T that goes with one over the root of the tightest torque budget (a budget of a third of the top
+    /// gives the fastest, T = 1 s, and more changes nothing), whose motors take the RMS currents `held` + `moved` / T^2 of
+    /// a drive rated 1 A. How often it is planned, and the time found.
+    fn searched(held: [f64; 2], moved: [f64; 2]) -> (usize, Result<f64, &'static str>) {
+        let cfg = Config::parse(
+            "format_version = 1\n[effects]\nthermal_feedback = false\npart_heating = false\ndc_link = false\n\
+             [drive]\nbus_voltage_v = 600.0\nrated_torque_nm = 100.0\nrated_speed_rad_s = 300.0\n\
+             [motor]\nrated_temperature_rise_k = 100.0\n[ratings]\ndrive_rated_current_a = 1.0\n",
+        )
+        .unwrap();
+        let mut plans = 0;
+        let plan = |budgets: &Budgets| {
+            plans += 1;
+            let least = budgets.iter().map(|b| b[0] / 10.0).fold(1.0 / 3.0, f64::min);
+            Ok((3.0 * least).powf(-0.5))
+        };
+        let load = |time: &f64, kept: Kept, slow: f64| {
+            let time = time * slow;
+            let motor = |m: usize| {
+                let current = kept[0] * (held[m] + moved[m] / (time * time));
+                MotorLoad { rms_torque: current, rms_current: current, ..MotorLoad::default() }
+            };
+            CycleLoad { duration: time, motors: vec![motor(0), motor(1)], ..CycleLoad::default() }
+        };
+        let found = search(&cfg, (&[[10.0, 300.0]; 2], false), 1.0, plan, load);
+        (plans, found.map(|(_, time)| time).map_err(|e| e.key))
+    }
+
+    /// The search plans a cycle a few times, not the 15 to 30 of the halving and bisection it had: 1.05 (0.1 + 3.6 / T^2)
+    /// = 1 for the first motor gives T = 2.0551 s; the check is aimed at 0.99 of its limit, T = 2.0667 s, and is used up from
+    /// 0.98 on, T = 2.0785 s. The second motor, at 2.6 A in the fastest cycle too, passes with it (0.71 A) or is
+    /// slowed alike. A cycle within its limits is not planned again, one that holds 1.1 A at a standstill is refused
+    /// without a plan more, and one that holds 0.96 A passes with less kept back.
+    #[test]
+    fn the_budgets_are_found_in_a_few_plans() {
+        let (plans, time) = searched([0.1, 0.1], [3.6, 2.5]);
+        let time = time.unwrap();
+        assert!((2.0550..2.0786).contains(&time), "{time} s");
+        assert!(plans <= 8, "{plans} plans");
+        assert_eq!(searched([0.1, 0.1], [0.5, 0.4]), (0, Ok(1.0)));
+        assert_eq!(searched([1.1, 0.1], [0.5, 0.4]), (0, Err("error-cycle-limits")));
+        // 1.02 (0.96 + 0.5 / T^2) = 1 at T = 4.95 s and 0.99 at 6.87 s.
+        let (plans, time) = searched([0.96, 0.1], [0.5, 0.4]);
+        assert!((4.95..6.9).contains(&time.unwrap()) && plans <= ROUNDS, "{time:?} s, {plans} plans");
+    }
 }
