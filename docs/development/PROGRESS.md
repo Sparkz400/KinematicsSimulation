@@ -5677,6 +5677,8 @@ By experiment on every machine and machine file; each point has a test in `fault
 - **The diagnosis** named an order or a place for 120 of 419 faults without one and a wrong one for 38 of 219 with one; now 1 of 426 and 1 of 226. Done anew on the motors' load (`pattern.rs`, method and
   figures in `docs/model-reference.md`). Kinds at severity 1 on delta-d3, rack-axis, rotary-table, scara, screw-axis, single-axis, t-gantry, winder,
   palletiser, overhead-crane, corexy and portal-c. The travel is each axis's own (portal-c's head turns under the tool), of the axes the motor moves.
+- **A reload forgot what the machine remembers** where the config differed in more than its faults: any switch flipped in the app set a mover
+  track's coil temperatures back to 0 K. Kept now where the state stays as it is.
 - **On the loose and broken parts** (18 cases of slip, play, links, rods and cables on eight machines) it names no place and no order: 13 "not clear",
   5 "with the speed and the acceleration only". The signal that shows it best is the tool's position where something has broken.
 - **Wrappers**: `Pneumatic` dropped 18 of the trait's methods (a guide's dent and an obstacle's push were refused there), `MoverTrack` 12.
