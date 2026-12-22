@@ -1167,12 +1167,14 @@ fn switching_the_model_at_speed_carries_the_motion_over() {
                 .collect();
             let after = tool(&sim);
             // To the last digits: the hexapod's forward kinematics is a Newton iteration to 1e-13 m of leg length, and its
-            // speeds pass through J^-1 at the new state, up to 1.7e-11 m/s (or rad/s) apart at 0.2 m/s.
+            // speeds pass through J^-1 at the new state, up to 1.7e-11 m/s (or rad/s) apart at 0.2 m/s. The rotary hexapod's
+            // Newton leaves the most, as a share of the speed 5.0e-10 on Windows and 1.3e-9 on Linux (22 December 2026),
+            // the poses within 4e-16.
             let fastest = before.1.iter().fold(0f64, |m, v| m.max(v.abs()));
             for i in 0..axes.len() {
                 assert!(
                     (after.0[i] - before.0[i]).abs() < 1e-12
-                        && (after.1[i] - before.1[i]).abs() < 1e-12 + 1e-9 * fastest,
+                        && (after.1[i] - before.1[i]).abs() < 1e-12 + 5e-9 * fastest,
                     "{}: {before:?} to {after:?}",
                     entry.id
                 );
