@@ -5662,7 +5662,8 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
   estimates in the band too and missed the toggle press's second crossover with its gear at its softest (55.0 degrees
   told, 45.1 so): a test now. A third left out the points at the modes of the config as it is, which the full measurement
   takes for every bound, and missed the T-gantry's crossover at 201.6 Hz with a soft tool (49.3 degrees told, 46.2 so):
-  a test too.
+  a test too. A fourth trusted the estimate's phase at a crossover: 12 degrees off on the D3, whose second one at 288 Hz
+  it missed friction off (56.1 degrees told, 49.8 so). Both ends of every crossover are measured since; a test.
 - **Violations** (friction off, all of them), before and after:
 
   | Config | Run | Before | Gains | After |

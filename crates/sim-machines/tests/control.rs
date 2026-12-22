@@ -1388,6 +1388,14 @@ fn a_few_points_give_the_margins_of_a_loop_that_crosses_over_below_the_band() {
     a_few_points_give_the_margins_of_all(axis, cfg, &[("belt.damping_n_s_m".into(), 50.0, 400.0)]);
 }
 
+/// The D3's motors 2 and 3 cross over at 16.9 Hz (56.1 degrees) and at 288 Hz (49.8), where the estimate is 12 degrees off.
+#[test]
+fn a_few_points_give_the_margins_of_the_delta_that_crosses_over_twice() {
+    let delta = sim_machines::find("delta-d3").unwrap();
+    let cfg = config_of(&delta.config(), &["effects.motor_friction = false", "effects.joint_friction = false"]);
+    a_few_points_give_the_margins_of_all(delta, cfg, &[]);
+}
+
 /// With the tool's flexure at its softest the gantry's loop crosses over once more in a narrow peak, at 201.6 Hz (46.2
 /// degrees, 49.3 at the crossover before it), which only the points at the modes of the config as it is find.
 #[test]

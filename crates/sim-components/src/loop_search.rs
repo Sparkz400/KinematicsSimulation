@@ -5,8 +5,9 @@
 //! point is measured as the full measurement does it, on the same frequencies, and the margins are read from those.
 //! Where the estimate turns out worse than thought, the room grows, up to the full measurement. Below the band, where a
 //! soft-geared or friction-held loop crosses over and the sweep says little, what the estimate was off by in the config
-//! as it is corrects it at the other poses and bounds (`Known`), and both ends of the crossover are measured. In the band
-//! it does not: a bound that moves a resonance moves the error too, and the toggle press's second crossover was missed.
+//! as it is corrects it at the other poses and bounds (`Known`). In the band it does not: a bound that moves a resonance
+//! moves the error too, and the toggle press's second crossover was missed. Both ends of every gain crossover are
+//! measured, whatever phase the estimate has there: the D3's was 12 degrees off at the one with the least margin.
 //! Loops that answer that sweep alike (`Trace::same`) are one loop: a bound that a motor's loop does not feel, motors
 //! equal by symmetry.
 
@@ -25,7 +26,7 @@ const SAME: f64 = 1e-4;
 /// The room left for the estimate's error at least: how far (dB, degrees) from setting a margin a point may lie and still
 /// be measured. `ROOM_GROWS` times the error found at the points measured where that is more.
 const ROOM_DB: f64 = 2.0;
-const ROOM_DEG: f64 = 8.0;
+const ROOM_DEG: f64 = 15.0;
 const ROOM_GROWS: f64 = 1.5;
 /// With more room than this the estimate is of no use. Points beyond `DEEP_DB` from |L| = 1 do not count for it.
 const ROOM_MOST_DB: f64 = 6.0;
@@ -152,8 +153,8 @@ impl Trace {
 /// A loop measured before, much like the one to measure: its sweep, and its points measured.
 pub(crate) type Known<'a> = (&'a Trace, &'a [LoopPoint]);
 
-/// What the estimate of a `Known` loop was off by up to the band's `first` frequency: per frequency measured (in order) the ratio of L as measured to L as
-/// estimated. Taken between two of them linearly over the logarithm of the frequency, and as at the last beyond them.
+/// What the estimate of a `Known` loop was off by up to the band's `first` frequency: per frequency measured (in order)
+/// the ratio of L as measured to L as estimated. Taken between two of them linearly over the logarithm of the frequency, and as at the last beyond them.
 fn error_of(known: Option<Known>, near: bool, first: f64) -> Vec<(f64, [f64; 2])> {
     let Some((trace, points)) = known.filter(|(trace, _)| trace.usable) else { return Vec::new() };
     let mut error: Vec<(f64, [f64; 2])> = points
@@ -353,7 +354,7 @@ fn ends_at(points: &[LoopPoint], first: f64) -> usize {
     if above(within) { within } else { (0..within).rev().find(|&k| above(k)).unwrap_or(0) }
 }
 
-/// The next point to measure, if one is left: an end of a segment a margin is read in, the sensitivity's peak, or a point
+/// The next point to measure, if one is left: an end of a gain crossover or of a segment a margin is read in, the sensitivity's peak, or a point
 /// that would set a margin if it were wrong by the room given.
 ///
 /// Below the band's `first` frequency the sweep says little: there the end (`ends_at`) and the point above it are measured
@@ -364,6 +365,10 @@ fn wanted(points: &[LoopPoint], curve: &Curve, first: f64, (room_db, room_deg): 
     if points[end].frequency < first
         && let Some(k) = [end, end + 1].into_iter().find(left)
     {
+        return Some(k);
+    }
+    let above = |k: usize| place(&points[k]).0 >= 0.0;
+    if let Some(k) = (end + 1..points.len()).filter(|&k| above(k - 1) != above(k)).flat_map(|k| [k - 1, k]).find(left) {
         return Some(k);
     }
     let (m, read) = read_margins(points);
@@ -416,6 +421,19 @@ mod tests {
         };
         assert_eq!(wanted(&points, &curve(&[]), 50.0, (0.0, 0.0)), Some(2));
         assert_eq!(wanted(&points, &curve(&[2]), 50.0, (0.0, 0.0)), Some(3));
+    }
+
+    /// A loop that crosses over at 25 Hz with 40 degrees and, by the estimate, at 45 Hz with 90: the second is measured
+    /// too, however far from the least margin it seems.
+    #[test]
+    fn every_crossover_is_measured_whatever_its_phase_by_the_estimate() {
+        let points = response(&[(8.0, 60.0), (4.0, 40.0), (-4.0, 40.0), (4.0, 90.0), (-4.0, 90.0), (-30.0, 20.0)]);
+        let curve =
+            |estimated: usize| -> Curve { points.iter().enumerate().map(|(k, p)| (*p, k != estimated)).collect() };
+        for end in [3, 4] {
+            assert_eq!(wanted(&points, &curve(end), 10.0, (ROOM_DB, ROOM_DEG)), Some(end));
+        }
+        assert_eq!(wanted(&points, &curve(5), 10.0, (ROOM_DB, ROOM_DEG)), None);
     }
 
     /// A resonance that the estimate has just below |L| = 1 sets no margin as estimated, but would set the smallest one
