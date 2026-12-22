@@ -7,6 +7,22 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-22
+
+A simple mode for people who are new to machines, a 3D view drawn anew, far more faults to simulate with a diagnosis of
+them, and time-optimal cycles that keep the thermal limits.
+
+What to know when coming from 1.1.0:
+
+- Cycle times, gains and following errors of shipped configs differ: velocity loops were retuned, the friction
+  feedforward is on in most of them, and seven time-optimal machines are slower because they now keep the limits judged
+  over the whole cycle.
+- An FMU state saved with 1.1.0 is refused: the format is 9.
+- Known limit: the margin sweeps judge the bounds at each machine's start pose. With `belt.damping_n_s_m` at its lower
+  bound of 50 and the friction off, the T-gantry keeps 30.6 degrees of phase margin at other poses of its cycle, its
+  conveyor config 33.5, against the 35 aimed for.
+- Known limit: the margin search can miss a resonance damped far less than any shipped machine's (seen at 0.044 %).
+
 ### Added
 
 - A simple mode in the desktop app for people who know little about machines: pick a machine by what it is for, set the
@@ -39,7 +55,7 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
   node `command.fault` and the FMU string input `command.fault` (`PART:KIND[:SEVERITY]`); `sim-cli faults MACHINE`
   lists what a machine takes. New wear rules `belt/tooth_wear`, `belt/tooth_shear`, `motor/commutation_error`,
   `motor/cogging_up`, `motor/brake_wear` and `cylinder/seal_leak` (a piston seal leak between a cylinder's chambers).
-- Faults: a forced tooth skip (`belt/tooth_skip`) and a snap of one cable (`cable.<n>/snap`); the FMU state (format 7) now carries the faults injected before it; the planning copy of the controller begins every step with the machine's memory (the palletiser's inverse-kinematics start), so a fault at severity 0 is bit for bit the healthy run; a fault run in Python is capped by its base steps.
+- Faults: a forced tooth skip (`belt/tooth_skip`) and a snap of one cable (`cable.<n>/snap`); the FMU state now carries the faults injected before it; the planning copy of the controller begins every step with the machine's memory (the palletiser's inverse-kinematics start), so a fault at severity 0 is bit for bit the healthy run; a fault run in Python is capped by its base steps.
 - Faults: `segment.<n>/force_loss` for the coil segments of the mover track, and a Faults section in the app's Parameters tab (add, edit severity, start and ramp, remove; refused faults are said and leave the config as it was).
 - Faults: `motor.<id>/eccentric_load` (a once-per-revolution load torque on the shaft, `eccentric_load_at_full` of the peak torque; its work is the budget's row `fault`) and `gearbox/tooth_skip` (the single axis; the input jumps one tooth, no energy booked). The panel keeps a fault's pattern when another one is removed.
 - Faults that come back: once per revolution, tooth mesh or ball pass (`bearing`, `gearbox`, `coupling`, `pulley`, `idler`, `screw`, `roll`, `brake/dragging`) and at one place of the travel (`guide/dent`, `dry_zone`, `dirt`, `rail_step`, `cable_chain/snag`, `belt/cord_break`, `belt/foreign_body`, `rack/*`, `screw/lead_error`, with `position_m`); wrong parameters (`gearbox/wrong_ratio`, `belt/tooth_short`, `tooth_long`, `tensioner_stuck`, `ambient/drop`, one belt section `cut` or slack on machines from files, and more) and drive and encoder faults (`phase_lost`, `commutation_offset`, `loop_gain_low`, `winding_resistance_up`, `resolver_mismatch`, `encoder_resolution_loss`).
@@ -126,7 +142,7 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
   linear motor axis read the rounding (mover track now 13.2 to 17.3 dB gain margin, linear motor axis 23.90 dB with the
   payload at its new gain).
 - The planner's orientation rates on a turning slerp are exact (closed form), not difference quotients.
-- The FMU's saved state is format 5 and ends in a CRC-32; a state of format 4 or earlier is refused by name. A state is
+- The FMU's saved state is format 9 and ends in a CRC-32; an earlier format is refused by name. A state is
   checked whole (start and sample times finite, one output per signal, value types, every controller vector against
   the machine) before anything is replaced.
 - The cam table's periodic spline is solved in O(n) (cyclic tridiagonal), so a 9000-row table from the PLC builds in
@@ -1414,6 +1430,7 @@ Phases 0 to 6 of the project plan.
 - **Phase 6:** PLC link as an OPC UA server (`sim-opcua`).
 - After phase 6: winding model, corner blending, tuning help, a reworked 3D view and scopes.
 
-[Unreleased]: https://github.com/Sparkz400/KinematicsSimulation/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/Sparkz400/KinematicsSimulation/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/Sparkz400/KinematicsSimulation/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Sparkz400/KinematicsSimulation/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Sparkz400/KinematicsSimulation/releases/tag/v1.0.0

@@ -109,4 +109,4 @@ No dates. What to verify before the release is in [TODO.md](docs/development/TOD
 - The Linux .deb and the MSI were built and inspected but never installed; signing them; packages for Linux
   distributions other than Debian and Ubuntu.
 - The GitHub workflows restructured since the 1.0.0 cut have run on GitHub (CI as partitions, fuzzing, docs site);
-  the release and the Python publishing workflows ran for v1.0.0 only.
+  the release and the Python publishing workflows ran for v1.0.0 and v1.1.0.
