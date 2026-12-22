@@ -46,7 +46,9 @@ pub const HISTORY: usize = 60_000;
 pub type Message = (&'static str, String);
 
 mod new_machine;
+mod schematic;
 pub use new_machine::{FAMILIES, NewMachine};
+pub use schematic::{AXES, Draw, Drawing};
 mod simple;
 pub use simple::{Outcome, Verdicts};
 
@@ -1068,6 +1070,8 @@ pub struct Model {
     /// The configs before each edit (`UNDO_STEPS` at most, oldest first) and those undone, for `undo` and `redo`.
     undone: Vec<Config>,
     redone: Vec<Config>,
+    /// The machine as a schematic, while it is open.
+    pub drawing: Option<Drawing>,
     /// The path and time of the last edit of one value, so that a drag is one step (`record_edit`).
     last_edit: Option<(String, std::time::Instant)>,
     pub session: Session,
@@ -1286,6 +1290,7 @@ impl Model {
             default: entry.config(),
             undone: Vec::new(),
             redone: Vec::new(),
+            drawing: None,
             last_edit: None,
             config,
             config_text: text,

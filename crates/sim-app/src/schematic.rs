@@ -34,10 +34,6 @@ pub struct Node {
 }
 
 impl Node {
-    fn text<'a>(&self, text: &'a str) -> &'a str {
-        &text[self.top..self.end]
-    }
-
     /// Where a node editor draws it.
     pub fn pos(&self) -> Option<[f32; 2]> {
         let at = self.values.get("pos")?.as_array()?;
@@ -151,8 +147,8 @@ fn newline(text: &str) -> &'static str {
 fn with_key(text: &str, top: usize, end: usize, header: &str, key: &str, value: Option<&str>) -> Result<String> {
     let block = &text[top..end];
     let doc = toml_edit::Document::parse(block).map_err(|_| ("schematic-unreadable", header.to_string()))?;
-    let table = header.split('.').fold(Some(doc.as_item()), |item, part| {
-        let item = item?.get(part)?;
+    let table = header.split('.').try_fold(doc.as_item(), |item, part| {
+        let item = item.get(part)?;
         item.as_array_of_tables().map_or(Some(item), |list| list.len().checked_sub(1).and_then(|k| item.get(k)))
     });
     let table = table.and_then(toml_edit::Item::as_table).ok_or(("schematic-unreadable", header.to_string()))?;
@@ -309,6 +305,11 @@ fn at<'a>(config: &'a Table, path: &str) -> Option<&'a Value> {
     let (first, rest) = path.split_once('.').map_or((path, None), |(a, b)| (a, Some(b)));
     let value = config.get(first)?;
     rest.map_or(Some(value), |rest| at(value.as_table()?, rest))
+}
+
+/// The number at a dotted path of a machine file.
+pub fn number_at(config: &Table, path: &str) -> Option<f64> {
+    at(config, path).and_then(|v| v.as_float().or(v.as_integer().map(|i| i as f64)))
 }
 
 /// A number, or a point's three, with the paths they name read from `config`.
@@ -1145,7 +1146,7 @@ mod tests {
             let nodes = nodes(&text).unwrap();
             assert!(lacks(&nodes).is_empty(), "{name}: {:?}", lacks(&nodes));
             for n in &nodes {
-                let block = n.text(&text);
+                let block = &text[n.top..n.end];
                 for f in n.values.keys() {
                     let at = block.lines().find(|l| l.split('=').next().is_some_and(|k| k.trim() == f)).unwrap();
                     let value = at.split_once('=').unwrap().1.trim();
@@ -1162,11 +1163,11 @@ mod tests {
         }
     }
 
-    /// The T-gantry drawn again, node by node with the editor's own changes, from its file without a node: the same
+    /// A whole gantry drawn again, node by node with the editor's own changes, from its file without a node: the same
     /// netlist, value by value, and so the same machine.
     #[test]
-    fn a_t_gantry_drawn_node_by_node_is_the_t_gantry() {
-        let text = file("t-gantry");
+    fn a_gantry_drawn_node_by_node_is_the_one_of_the_file() {
+        let text = crate::model::FAMILIES[1].template().to_string();
         let whole = nodes(&text).unwrap();
         let mut drawn = text.clone();
         for n in whole.iter().rev() {
@@ -1199,7 +1200,7 @@ mod tests {
     /// the two again it is the belt axis, its cycle as it was.
     #[test]
     fn axes_from_other_machines_make_a_portal() {
-        let axis = file("single-axis");
+        let axis = crate::model::FAMILIES[0].template().to_string();
         let y = assembly(&file("xyz-portal"), "y").unwrap();
         let (two, id) = insert(&axis, &y, Some("carriage"), false).unwrap();
         assert_eq!(id, "y");

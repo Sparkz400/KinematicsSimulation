@@ -2901,3 +2901,64 @@ fn a_machine_is_put_on_a_table_and_its_profile_chosen() {
     d.state_mut().model.undo();
     assert!(d.state().model.config == before);
 }
+
+/// The schematic as a user would use it: opened on a new belt axis, an upright screw axis put on the carriage, the new
+/// machine there with two motors; a box picked shows its values, one typed goes to the machine; taken back it is gone.
+#[test]
+fn an_axis_is_put_on_in_the_schematic() {
+    let mut d = Driver::new();
+    d.tab("ui-config");
+    d.button_of("ui-new-machine");
+    d.button_of("ui-new-create");
+    d.wait("the belt axis", |d| d.state().model.entry.id == "new-axis");
+    d.tab("ui-config");
+    d.button_of("schematic-open");
+    d.wait("the schematic", |d| d.state().model.drawing.is_some());
+    let motors = |d: &Driver| d.state().model.session.motors.len();
+    assert_eq!(motors(&d), 1);
+    d.settle();
+    d.button_of("schematic-add-axis");
+    d.settle();
+    let upright = d.tr("schematic-upright");
+    let screw = d.tr("schematic-axis-screw");
+    let row = d.find_where("the screw axis's row", |w| w.label == screw || w.value == screw).rect;
+    let button = d.find_where("its upright button", |w| {
+        w.role == Role::Button && w.label == upright && (w.rect.center().y - row.center().y).abs() < 8.0
+    });
+    d.click_at(Vec2::new(button.rect.center().x, button.rect.center().y));
+    d.eventually("the axis put on", |d| {
+        if motors(d) == 2 { Ok(()) } else { Err(format!("{:?}", d.state().model.messages)) }
+    });
+    let node = format!("carriage {}", d.tr("node-body"));
+    d.settle();
+    // A box is told in the canvas's own coordinates, before the zoom.
+    let at = d.find(Role::Button, &node).rect.center();
+    let at = d.app.world_mut().query::<&mut EguiContext>().iter_mut(d.app.world_mut()).find_map(|mut c| {
+        let zoomed = c.get_mut().memory(|m| m.to_global.values().find(|t| t.scaling != 1.0).copied());
+        zoomed.map(|t| t * at)
+    });
+    let at = at.expect("a zoomed canvas");
+    d.click_at(Vec2::new(at.x, at.y));
+    d.wait("the carriage picked", |d| {
+        d.state().model.drawing.as_ref().is_some_and(|s| s.selected.as_deref() == Some("carriage"))
+    });
+    let mass = d.tr("param-mass_kg");
+    d.settle();
+    let field = d.find_where("its mass", |w| w.role == Role::TextInput && w.label == mass).rect;
+    d.type_into(field, "7.5");
+    d.enter();
+    d.eventually("the mass in the machine", |d| {
+        let m = &d.state().model;
+        let mass = m.config.f64("mass.carriage_kg").unwrap();
+        if mass == 7.5 { Ok(()) } else { Err(format!("{mass} {field:?} {:?}", m.messages)) }
+    });
+    // The schematic's own, in the row of its other buttons: the setup panel has one of that name.
+    let (undo, add) = (d.tr("schematic-undo"), d.tr("schematic-add-axis"));
+    for _ in 0..2 {
+        d.settle();
+        let row = d.find(Role::Button, &add).rect.center().y;
+        let at = d.find_where("the schematic's undo", |w| w.label == undo && (w.rect.center().y - row).abs() < 8.0);
+        d.click_at(Vec2::new(at.rect.center().x, at.rect.center().y));
+    }
+    d.wait("the axis gone again", |d| motors(d) == 1);
+}
