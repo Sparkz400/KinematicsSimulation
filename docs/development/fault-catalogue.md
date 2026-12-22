@@ -224,9 +224,9 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 
 | Fault | Physics | Enters via | Seen as | Status |
 | --- | --- | --- | --- | --- |
-| **Arm link broken** (fracture at a section) | link mass beyond the break detaches, lever lost | NEW: link split into two bodies | arm drops, drive blocked or runaway | refused: `error-fault-not-modelled` (`link_break`, `arm_break`, `arm_fall`) |
-| Link cracked (stiffness down before breaking) | link bending stiffness down | `link_bending`, `link_elasticity`, `arm_bending` scale | sag, vibration | built: `structure/loosening` (arm and tool stiffness keys); not built (Phase 5): the fracture |
-| Link bent (permanent deformation after a crash) | tool pose off by a fixed error | NEW: link offset | accuracy off | not built (Phase 5) |
+| **Arm link broken** (fracture at a section) | link mass beyond the break detaches, lever lost | NEW: link split into two bodies | arm drops, drive blocked or runaway | built: `link.<n>/link_break` on the joint kit's arms (six-axis arms, SCARA, palletiser, arm on track): what is beyond the break falls, the lever is shorter; an upper arm of the D3 and D4: `arm.<id>/arm_break` |
+| Link cracked (stiffness down before breaking) | link bending stiffness down | `link_bending`, `link_elasticity`, `arm_bending` scale | sag, vibration | built: `link.<n>/crack` (needs `link_bending`; breaks through above its strength), `structure/loosening` (arm and tool stiffness keys) |
+| Link bent (permanent deformation after a crash) | tool pose off by a fixed error | NEW: link offset | accuracy off | built: `link.<n>/bent` (a kink in the link's middle; the controller does not know). It comes on as a fault, not by itself out of a crash |
 | Link tube dented or hollow filled | mass, inertia change | `arm_tube_inertia` | | not built |
 | Link bolts loose | stiffness down, play, clicks | NEW joint stiffness / play | | built: `structure/loosening` (stiffness); not built (Phase 4): the play |
 | Joint bearing play (worn) | backlash at the joint | `joint_friction`, NEW play | | built: `joint/pin_wear` (parallel SCARA, D2); not built: a serial arm's own bearings (`gearbox/backlash_onset` is the nearest) |
@@ -234,7 +234,7 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Joint friction up | | `joint_friction` scale | | built: `friction/lubrication_loss` (joint friction) |
 | Joint hard stop moved, damaged | `hard_stops` | | | not built |
 | Joint cable (hose package) stiff or snagged | torque offset by angle, then snags | NEW joint torque map | | not built |
-| Parallelogram bar broken (palletiser, SCARA-like, delta) | flange no longer kept level | `bar_elasticity` to zero for one bar | tilt | not built (Phase 5) |
+| Parallelogram bar broken (palletiser, SCARA-like, delta) | flange no longer kept level | `bar_elasticity` to zero for one bar | tilt | built: `bar.2/bar_break` on the palletiser (needs `bar_rocking`); deltas: `rod.<n>/rod_break`, section 8 |
 | Bar joint (ball joint) worn: play | rattle, lost motion | NEW | | built: `joint/pin_wear`, as play at the arm's or leg's drive; not built: the rod's rattle across itself |
 | Bar joint ball socket pulled out | S: the rod is free | NEW | platform collapses | not built |
 | Frame bolts loose, base not rigid | `base_compliance` scale | | | built: `structure/loosening` |
@@ -249,14 +249,14 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Cable chain jams or breaks | force, then loss | `cable_chain` | | built: `cable_chain/stiffening` (jam); not built: the break |
 | Cable break in a moving harness (power, encoder, brake) | S per cable | NEW | specific faults above | not built (the effects exist: `motor.<id>/encoder_freeze`, `supply/outage`) |
 | Tool or gripper loose on flange | tool offset, rocking | `tool_flex` scale, NEW | | built: `structure/loosening` (tool flex stiffness); not built: the rocking play |
-| Tool collision (previous crash left damage) | persistent offset | `crash` + NEW persistent | | not built (Phase 5) |
+| Tool collision (previous crash left damage) | persistent offset | `crash` + NEW persistent | | built as the fault `link.<n>/bent`; not built: a crash that bends the link by itself |
 
 ## 8. Parallel kinematics (deltas D2, D3, D4, H4, linear delta, tripod, hexapod, hexapod-rotary, parallel SCARA, cable robots)
 
 | Fault | Physics | Enters via | Seen as | Status |
 | --- | --- | --- | --- | --- |
-| Rod broken (a delta forearm, hexapod leg) | platform loses a constraint, collapses to a mechanism | NEW: remove a kinematic link | platform sags, tilts, goes unstable | refused: `error-fault-not-modelled` (`rod_break`, `arm_break`): the D3's states are the three arm angles with rigid forearm pairs and no platform orientation, so a broken rod needs new platform states and a new constraint set (a different model, not a switch); built: `drive.<id>/shear` (the arm's drive train) |
-| Rod bent | rod length and stiffness change | `link_bending`, `bar_elasticity`, length error | platform pose error and parasitic motion | not built (Phase 5) |
+| Rod broken (a delta forearm, hexapod leg) | platform loses a constraint, collapses to a mechanism | NEW: remove a kinematic link | platform sags, tilts, goes unstable | built: `rod.<n>/rod_break` on the D3, D4 and linear delta (the platform a free body on the rods left) and on the H4 (one rod: its plate stays held by seven); refused (`error-fault-unknown-part`, no model): D2, tripod, hexapods; an H4 with a second broken rod (`error-fault-not-modelled`) |
+| Rod bent | rod length and stiffness change | `link_bending`, `bar_elasticity`, length error | platform pose error and parasitic motion | not built |
 | Ball joint worn / loose | play, rattle, then loss | NEW play per joint | | built: `joint/pin_wear` (D3, H4, D4), as play at the arm's drive; not built: the loss of the joint, the linear delta's rods |
 | Ball joint seized (stiff) | extra friction, binding, over-constrained | NEW | | not built |
 | Ball joint released (spring holding the rods fails) | rod pops off | NEW S | platform loose | not built |
@@ -276,10 +276,10 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Cable robot: cable slack (winch pays out too much) | tension 0 transiently | `cable_*` | | not built |
 | Cable robot: cable stretched / creep | length offset, stiffness down | `cable_stretch` scale | | not built |
 | Cable robot: cable frayed | strength down | NEW capacity | | not built |
-| Cable robot: winch drum spooling wrong (cable jumps groove) | length error | NEW | | not built (Phase 5) |
+| Cable robot: winch drum spooling wrong (cable jumps groove) | length error | NEW | | built: `cable.<n>/spooling` (needs `cable_stretch`) |
 | Cable robot: winch brake failed | cable pays out | brake faults | | built: `brake/stuck_open` |
 | Cable robot: pulley seized or detached | cable friction, direction wrong | `winch_friction` scale | | not built |
-| Cable robot: anchor point moved (frame loose) | geometry changes | NEW anchor offset | | not built (Phase 5) |
+| Cable robot: anchor point moved (frame loose) | geometry changes | NEW anchor offset | | built: `cable.<n>/anchor_shift` (needs `cable_stretch`) |
 | Cable robot: cable catches on an obstacle | tension spikes | NEW | | not built |
 
 ## 9. Crane, winder, indexing, cam, special mechanisms

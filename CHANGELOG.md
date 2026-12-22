@@ -21,6 +21,10 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - Faults: a forced tooth skip (`belt/tooth_skip`) and a snap of one cable (`cable.<n>/snap`); the FMU state (format 7) now carries the faults injected before it; the planning copy of the controller begins every step with the machine's memory (the palletiser's inverse-kinematics start), so a fault at severity 0 is bit for bit the healthy run; a fault run in Python is capped by its base steps.
 - Faults: `segment.<n>/force_loss` for the coil segments of the mover track, and a Faults section in the app's Parameters tab (add, edit severity, start and ramp, remove; refused faults are said and leave the config as it was).
 - Faults: `motor.<id>/eccentric_load` (a once-per-revolution load torque on the shaft, `eccentric_load_at_full` of the peak torque; its work is the budget's row `fault`) and `gearbox/tooth_skip` (the single axis; the input jumps one tooth, no energy booked). The panel keeps a fault's pattern when another one is removed.
+- Faults: structural failures. A link of an arm bent, cracked or broken (`link.<n>`), the palletiser's rod snapped
+  (`bar.2/bar_break`), a rod or an upper arm of a delta broken (`rod.<n>/rod_break`, `arm.<id>/arm_break`: D3, D4, linear,
+  H4), a cable robot's pulley shifted or a cable wound on its own turns (`cable.<n>/anchor_shift`, `spooling`). What breaks off
+  falls and is drawn. An intermittent break is refused.
 - `optimise` finds a way round obstacles for a move the straight line of which does not keep `profile.min_clearance_m`
   (`sim-components::route`, RRT-connect, several candidates ranked by planned time, verified against the verdicts);
   the way is listed as `cycle.segment[n].via_m`. The app's Parameters tab has an Obstacles editor (add, remove, name,

@@ -5679,3 +5679,22 @@ TODO name them.
   `drive.1/shear` (-0.012 J), which was there before; the slide itself adds nothing (1e-6 J over 17 J of heat). Not built: play in a serial
   arm's own bearings, in the linear delta's rods, in the crank's and the toggle's pins; guide preload play; the wafer on the
   effector and the roll on its core; a clamp that takes belt back.
+
+## Structural failures (Phase 5 of the faults, 22 December 2026)
+
+- **Arms** (`machine-joint-kit/src/arm/failures.rs`): `link.<n>` bent, cracked, broken; `bar.2` of the palletiser. The arm keeps its
+  joints and states; bodies beyond a break weigh nothing.
+- **Deltas**: spike 3 passed with the penalty model (figures in
+  [the plan](fault-implementation-plan.md#spike-3-and-4-results-22-december-2026)). `sim-components/src/loose.rs` has the platform and
+  its rods, `sim-netlist/src/spatial/broken.rs` the D3's arms (rigid, elastic, bending) on it, which the D4 takes over, and
+  `machine-delta-linear/src/broken.rs` the carriages. 13 states more, only where the config asks for a break
+  (`Machine::loose_states`, which a changed config adds or removes in a running state). The H4 needs no such model.
+- **Cable robots**: `cable.<n>` `anchor_shift` and `spooling`.
+- A config change with a loose platform that moves the kinematics by more than 0.01 rad (or m) at the drives is refused
+  (`error-state-not-adopted`); so is one whose machine no longer closes at the state it stands in.
+- Tests: `sim-machines/tests/faults_structure.rs`, `loose.rs`, `fallen.rs`; the hand calculations are in
+  [validation](../validation.md). Budget across a break, not accounted for: arms up to 1e-5 of the supply, deltas 9e-6, cables 1.3e-4.
+- A break injected into a running simulation that begins at once is not in the row `fault`: `Sim::reconfigure` books nothing for
+  any fault (as before). One that starts later is booked.
+- Not done: D2, tripod and hexapods (no `rod` part there), a rod bent, a crash that bends a link by itself, ball-joint friction and
+  contacts of a broken delta.

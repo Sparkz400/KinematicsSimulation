@@ -2143,7 +2143,14 @@ cooling	fouling	error-fault-needs-effect: effects.part_heating
 
 In der App hat der Reiter Parameter einen Abschnitt Fehler: jeder Fehler der Konfiguration mit Schwere, Start und Anstieg, Entfernen und eine Auswahl von Teil und Art zum Hinzufügen; einen Fehler, den die Maschine nicht aufnehmen kann, lehnt sie mit dem Grund ab, und die Konfiguration bleibt, wie sie war.
 
-`faults MASCHINE` listet jedes Teil und jede Art, die die Maschine annimmt (mit `--set` oder `--config` des Laufs); `ok`, wo diese Konfiguration sie annimmt, sonst den Grund: ein Effekt, der eingeschaltet werden muss, ein Konfigurationswert, den die Maschine nicht hat, oder ein Ausfall, für den es kein Modell gibt (`error-fault-not-modelled`: eine gebrochene Delta-Stange oder ein gebrochener Arm; der Antriebsstrang wird stattdessen als abgeschert modelliert).
+`faults MASCHINE` listet jedes Teil und jede Art, die die Maschine annimmt (mit `--set` oder `--config` des Laufs); `ok`, wo diese Konfiguration sie annimmt, sonst den Grund: ein Effekt, der eingeschaltet werden muss, ein Konfigurationswert, den die Maschine nicht hat, oder ein Ausfall, für den es kein Modell gibt (`error-fault-not-modelled`: eine zweite gebrochene Stange am vierarmigen Delta).
+
+**Gebrochene Teile.** `link.<n>` der Arme (Sechsachser, SCARA, Palettierer, Arm auf Schiene) nimmt `bent` (verbogen), `crack` (Riss) und `link_break` (Bruch) an, `bar.2` des Palettierers `bar_break`, `rod.<n>` der Deltas `rod_break` (D3, D4, linear, H4), `arm.<Motor>` des D3 und D4 `arm_break`, und `cable.<n>` eines Seilroboters `anchor_shift` (Umlenkrolle verschoben) und `spooling` (Seil liegt auf den eigenen Windungen). Ein Bruch kommt ab Schwere 0,5 und heilt nicht von selbst (in eine laufende Simulation eingespeist, macht Schwere 0 die Maschine wieder ganz, nicht aber eine abgefallene Stange, solange die Plattform wegen eines anderen Bruchs noch lose ist); was abbricht, fällt und wird gezeichnet. Die Antriebe laufen weiter, denn die Steuerung weiß nichts davon: Ob einer auslöst, entscheidet seine Überwachung (`effects.drive_monitoring`). `fault_options.controller_knows` wird mit einem Bruch abgelehnt: Für eine Maschine, die ihre Posen nicht mehr erreicht, gibt es keine Planung.
+
+```
+$ sim-cli run delta-d3 --cycle --time 1 --fault rod.1:rod_break:1:0.3 --out trace.csv
+$ sim-cli run palletiser --cycle --time 2 --fault link.3:link_break:1:0.5 --out trace.csv
+```
 
 ```text
 $ sim-cli run single-axis --cycle --time 1.5 --set effects.drive_monitoring=true --fault guide:friction:1:0.5 --out trace.csv
