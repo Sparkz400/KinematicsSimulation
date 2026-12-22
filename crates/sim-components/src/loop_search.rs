@@ -3,10 +3,12 @@
 //! 0.2 s or more of simulated time, was most of the cost. So one short sweep at the measurement's own amplitude
 //! estimates the whole response first (`Trace`): wherever the estimate, with room for its error, could set a margin, the
 //! point is measured as the full measurement does it, on the same frequencies, and the margins are read from those.
-//! Where the estimate turns out worse than thought, the room grows, up to the full measurement. What the estimate of a
-//! motor's loop was off by in the config as it is corrects the estimates at the other poses and bounds (`Known`): it is
-//! mostly friction's part in it, much the same in all of them. Loops that answer
-//! that sweep alike (`Trace::same`) are one loop: a bound that a motor's loop does not feel, motors equal by symmetry.
+//! Where the estimate turns out worse than thought, the room grows, up to the full measurement. Below the band, where a
+//! soft-geared or friction-held loop crosses over and the sweep says little, what the estimate was off by in the config
+//! as it is corrects it at the other poses and bounds (`Known`), and both ends of the crossover are measured. In the band
+//! it does not: a bound that moves a resonance moves the error too, and the toggle press's second crossover was missed.
+//! Loops that answer that sweep alike (`Trace::same`) are one loop: a bound that a motor's loop does not feel, motors
+//! equal by symmetry.
 
 use crate::analysis::{LOOP_FLOOR_HZ, LoopPoint, check_cancelled, loop_point, read_margins, refinement, sweep_phase};
 use crate::sim::{Sim, Snapshot};
@@ -24,9 +26,6 @@ const SAME: f64 = 1e-4;
 /// be measured. `ROOM_GROWS` times the error found at the points measured where that is more.
 const ROOM_DB: f64 = 2.0;
 const ROOM_DEG: f64 = 8.0;
-/// The same for an estimate corrected by a `Known` loop: over the tripod's bounds it was within 0.1 dB and 0.3 degrees.
-const ROOM_KNOWN_DB: f64 = 0.5;
-const ROOM_KNOWN_DEG: f64 = 2.0;
 const ROOM_GROWS: f64 = 1.5;
 /// With more room than this the estimate is of no use. Points beyond `DEEP_DB` from |L| = 1 do not count for it.
 const ROOM_MOST_DB: f64 = 6.0;
@@ -153,12 +152,13 @@ impl Trace {
 /// A loop measured before, much like the one to measure: its sweep, and its points measured.
 pub(crate) type Known<'a> = (&'a Trace, &'a [LoopPoint]);
 
-/// What the estimate of a `Known` loop was off by: per frequency measured (in order) the ratio of L as measured to L as
+/// What the estimate of a `Known` loop was off by up to the band's `first` frequency: per frequency measured (in order) the ratio of L as measured to L as
 /// estimated. Taken between two of them linearly over the logarithm of the frequency, and as at the last beyond them.
-fn error_of(known: Option<Known>, near: bool) -> Vec<(f64, [f64; 2])> {
+fn error_of(known: Option<Known>, near: bool, first: f64) -> Vec<(f64, [f64; 2])> {
     let Some((trace, points)) = known.filter(|(trace, _)| trace.usable) else { return Vec::new() };
     let mut error: Vec<(f64, [f64; 2])> = points
         .iter()
+        .filter(|p| p.frequency <= first)
         .map(|p| {
             let e = trace.estimate(p.frequency, near);
             let n = e.re * e.re + e.im * e.im;
@@ -231,13 +231,17 @@ impl Loop<'_> {
     /// The response in frequency order, measured where it sets a margin and estimated from `trace` elsewhere:
     /// `analysis::loop_margins` of it is that of the full measurement.
     pub fn response(&mut self, trace: &Trace, known: Option<Known>) -> Result<Vec<LoopPoint>, ConfigError> {
-        // By what was off for the loop measured before, then by the sweep alone.
-        for known in known.into_iter().map(Some).chain([None]) {
-            let room = if known.is_some() { (ROOM_KNOWN_DB, ROOM_KNOWN_DEG) } else { (ROOM_DB, ROOM_DEG) };
+        // With what was off for the loop measured before, where that one was followed below the band, then without.
+        let first = self.band[0];
+        let below = known.filter(|(_, points)| points.iter().any(|p| p.frequency < first));
+        for known in below.into_iter().map(Some).chain([None]) {
             for near in [false, true].into_iter().filter(|_| trace.usable) {
-                let error = error_of(known, near);
-                let band = self.band_from(known);
-                if let Some(points) = self.search(&band, &|f| corrected(trace.estimate(f, near), &error), room)? {
+                let error = error_of(known, near, first);
+                let estimate = |f| {
+                    let p = trace.estimate(f, near);
+                    if f < first { corrected(p, &error) } else { p }
+                };
+                if let Some(points) = self.search(&self.band_from(known), &estimate)? {
                     return Ok(points);
                 }
             }
@@ -283,12 +287,11 @@ impl Loop<'_> {
         Ok(())
     }
 
-    /// `response` by `estimate`, off by up to `room` (dB, degrees) or more; None where that proves too far off to search by (`ROOM_MOST_DB`, `ROOM_MOST_DEG`).
+    /// `response` by `estimate`; None where that proves too far off to search by (`ROOM_MOST_DB`, `ROOM_MOST_DEG`).
     fn search(
         &mut self,
         band: &[f64],
         estimate: &impl Fn(f64) -> LoopPoint,
-        room: (f64, f64),
     ) -> Result<Option<Vec<LoopPoint>>, ConfigError> {
         let mut curve: Curve = Trace::curve(band, estimate).into_iter().map(|p| (p, false)).collect();
         // Below the band the sweep says little: from its lowest point down as the full measurement.
@@ -297,7 +300,7 @@ impl Loop<'_> {
             self.follow_down(&mut below)?;
             curve.splice(0..1, below.into_iter().map(|p| (p, true)));
         }
-        let (mut room_db, mut room_deg) = room;
+        let (mut room_db, mut room_deg) = (ROOM_DB, ROOM_DEG);
         loop {
             let points: Vec<LoopPoint> = curve.iter().map(|(p, _)| *p).collect();
             // What lies below the end the full measurement does not see; with no end yet it goes on down.

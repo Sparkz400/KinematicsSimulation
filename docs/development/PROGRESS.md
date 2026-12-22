@@ -5651,14 +5651,16 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
 - **All violations in one panic.** `loops_keep_their_margins` collects them (config, friction, run, motor, both margins).
 - **Cost** (`sim-components::loop_search`). A margin is read between two or three points of a response, and 60 to 1000
   were measured. One 0.4 s record (a 0.2 s sweep at the measurement's amplitude, then rest) estimates L over the band;
-  only the points that could set a margin are measured, on the same frequencies. The estimate's error in the config as it
-  is corrects the other runs' estimates. Loops whose torques in the sweep agree within 1e-4 are measured once. A loop
+  only the points that could set a margin are measured, on the same frequencies. Below the band the estimate's
+  error in the config as it is corrects the other runs' estimates. Loops whose torques in the sweep agree within 1e-4 are measured once. A loop
   the estimate is no use for is measured whole. The tests leave the play's margin out (`judged_loop_margins`): it is told,
   not judged, and takes both responses whole.
 - **Equal margins.** Old `sim-cli margins` against the new at the cycle's poses, every machine: both margins equal to the
   printed digit but for the D3's motor 2 at [0.1525 0 -0.75] without payload (68.8 against 68.0 degrees: the new one
   split a wide segment further) and 0.05 dB on the parallel SCARA. A first version read the linear delta's low crossover
-  4.4 degrees off across the bounds; below the band both ends of the crossover are measured since.
+  4.4 degrees off across the bounds; below the band both ends of the crossover are measured since. A second one corrected the
+  estimates in the band too and missed the toggle press's second crossover with its gear at its softest (55.0 degrees
+  told, 45.1 so): a test now.
 - **Violations** (friction off, all of them), before and after:
 
   | Config | Run | Before | Gains | After |
