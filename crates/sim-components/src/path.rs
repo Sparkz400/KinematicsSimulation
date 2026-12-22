@@ -2215,6 +2215,12 @@ pub struct PlanLimits {
     /// trains, rigid inertias and jerks) and `speed_kept` is the least of them. No entry: `speed_kept` everywhere.
     #[serde(default)]
     pub loops: Vec<LoopKeep>,
+    /// Per motor (in the order of `Machine::motors`) what the limits over the whole cycle leave it
+    /// (`control::cycle`): [the torque beside the one that holds the tool, N m, which it may give at a standstill and
+    /// which falls as sqrt(1 - v / V) to the path's top speed V (`Place::budget`); its speed, rad/s], infinite where
+    /// nothing binds. No entry: none.
+    #[serde(default)]
+    pub cycle: Vec<[f64; 2]>,
 }
 
 /// What `speed_kept_of` takes of one motor's loop and drive: the loop's integral gain (N m per rad), the share of the
@@ -2281,6 +2287,7 @@ impl PlanLimits {
             hermite: false,
             speed_kept: SPEED_KEPT,
             loops: Vec::new(),
+            cycle: Vec::new(),
         }
     }
 
@@ -2357,6 +2364,10 @@ impl PlanLimits {
     /// Stribeck rise near a standstill.
     pub fn shaft_friction(&self, m: usize, speed: f64) -> f64 {
         let Some(&[coulomb, viscous, smoothing, drag, drag_speed]) = self.friction.get(m) else { return 0.0 };
+        // Without a smoothing (a winder's motors have none here) 0 / 0 is no friction at rest, not no number.
+        if speed == 0.0 {
+            return 0.0;
+        }
         let drag = if drag > 0.0 { drag * (speed / drag_speed).powf(crate::mech::DRAG_EXPONENT) } else { 0.0 };
         coulomb * (speed / smoothing).tanh() + viscous * speed + drag
     }
@@ -2490,9 +2501,20 @@ pub fn plan_time_optimal(
         .enumerate()
         .map(|(m, drive)| MotorCurve::new(drive, limits.reserve, limits.braking(m), |w| limits.shaft_friction(m, w)))
         .collect();
-    let places =
-        geo.iter().map(|piece| piece_limits(machine, &curves, limits, piece, cycle)).collect::<Result<Vec<_>, _>>()?;
-    timed_by_motors(machine.axes(), &geo, &places, cycle)
+    let whole = geo.iter().map(Geo::length).sum();
+    let mut read = geo
+        .iter()
+        .map(|piece| piece_places(machine, &curves, limits, piece, whole, cycle))
+        .collect::<Result<Vec<_>, _>>()?;
+    // Held at a top speed below the parabola's (`Place::budget`), the least loss falls to that one alike.
+    let tops = read.iter().flat_map(|(places, ..)| places).map(|p| p.top).filter(|top| top.is_finite());
+    let fastest = tops.fold(0.0, f64::max);
+    read.iter_mut().flat_map(|(places, ..)| places).for_each(|p| p.peak = p.peak.min(fastest));
+    let limits = read
+        .into_iter()
+        .map(|(places, spacing, jerk)| piece_limits_of(places, spacing, jerk))
+        .collect::<Result<Vec<_>, _>>()?;
+    timed_by_motors(machine.axes(), &geo, &limits, cycle)
 }
 
 /// The same path as `plan` times, transition curves included, their lengths for the speeds the motors allow, with
@@ -2842,6 +2864,14 @@ struct Place {
     scale: f64,
     /// The highest speed at which the place holds every row and bend without acceleration.
     top: f64,
+    /// Per motor the torque beside its holding torque that the limits over the cycle leave it at a standstill
+    /// (`PlanLimits::cycle`), and the speed V along the path towards which it falls as sqrt(1 - v / V). The least copper
+    /// loss for a move's time: with the loss's price l the Hamiltonian 1 + l a^2 - 2 l a a + p v = 0 (p constant, l a the
+    /// other costate) gives a^2 = (1 + p v) / l, so every move starts at the same a0 = 1 / sqrt(l), whatever its length,
+    /// and its acceleration falls as sqrt(1 - v / V) (linearly in time: the speed is a parabola). From rest to rest over
+    /// L that parabola lasts 4 V / a0 and covers 2 / 3 V of it, so V = sqrt(3 a0 L / 8). Empty where nothing binds.
+    budget: Vec<f64>,
+    peak: f64,
 }
 /// A motor's friction against the guides it drives at the speed w along the path,
 /// f(w) = c + sum level exp(-(w / speed)^2) + b w, a [level, speed] per guide (`Machine::rigid_friction`,
@@ -2971,7 +3001,16 @@ impl Place {
                 // The guides' friction takes its torque off the room on its side, at its most over the speeds up to v
                 // (from none at a standstill).
                 let (least, most) = self.guide.get(i).map_or((0.0, 0.0), |g| g.range(v));
-                (low - least, high - most)
+                let (low, high) = (low - least, high - most);
+                match self.budget.get(i) {
+                    Some(budget) if budget.is_finite() => {
+                        // The last of the ceilings' speed levels keeps what the parabola has at its start, not nothing.
+                        let room = budget * (1.0 - v / self.peak).max(1.0 / LEVELS as f64).sqrt();
+                        let (e, back) = (self.rows[i][2], self.low.get(i).map_or(self.rows[i][2], |l| l[2]));
+                        (low.max(e.min(back) - room), high.min(e.max(back) + room))
+                    }
+                    _ => (low, high),
+                }
             }
             None => {
                 // The part b v takes its room off its side, at its most over the speeds up to v, as the friction above.
@@ -3172,14 +3211,16 @@ fn ramp_share(axes: &[AxisInfo], derivatives: &[[Vec<f64>; 4]]) -> f64 {
 
 /// The places of a piece and what bounds the time-optimal plan at each (see `plan_time_optimal`). Refused where the
 /// torque that holds the tool (at a motor or a gearbox), the belt's holding tension or a guide's load at rest leaves no
-/// room, or where the piece turns no motor.
-fn piece_limits(
+/// room, or where the piece turns no motor. `whole` is the length of the path from rest to rest, which the limits over
+/// the cycle (`PlanLimits::cycle`) work out their top speed from.
+fn piece_places(
     machine: &dyn Machine,
     curves: &Arc<[MotorCurve]>,
     limits: &PlanLimits,
     geo: &Geo,
+    whole: f64,
     cycle: f64,
-) -> Result<PieceLimits, CommandError> {
+) -> Result<(Vec<Place>, f64, f64), CommandError> {
     let (reserve, [lowest, highest, share]) = (limits.reserve, limits.tension);
     let gearbox = |m: usize| limits.gearbox.get(m).copied().flatten();
     let (axes, motors, length) = (machine.axes(), machine.motors().len(), geo.length());
@@ -3358,7 +3399,8 @@ fn piece_limits(
                 (values(&zero, &zero), values(&zero, d1), values(d1, d2), values(&twice, &four));
             for (k, check) in checks.iter().enumerate().take(still.len()) {
                 let e = still[k];
-                if !e.is_finite() {
+                // A life is judged over the whole cycle (`control::cycle`), not at a place.
+                if check.life || !e.is_finite() {
                     continue;
                 }
                 let (c, d) = (per_acc[k] - e, 0.5 * (fast[k] - 2.0 * once[k] + e));
@@ -3411,6 +3453,12 @@ fn piece_limits(
         let turn: Vec<f64> = (0..motors).map(|m| (ahead[m] - behind[m]) / (2.0 * TURN_STEP)).collect();
         let mut x =
             (0..motors).map(|m| (scale * curves[m].max_speed() / turn[m].abs()).powi(2)).fold(f64::INFINITY, f64::min);
+        // What the limits over the cycle leave: each motor's speed, and the top of the parabola of the least loss.
+        let least = limits.cycle.iter().zip(&rows).map(|([b, _], row)| b / row[0].abs()).fold(f64::INFINITY, f64::min);
+        let peak = (0.375 * least * whole).sqrt();
+        x = limits.cycle.iter().zip(&turn).map(|([_, w], turn)| (w / turn.abs()).powi(2)).fold(x, f64::min);
+        x = x.min(peak * peak);
+        let budget: Vec<f64> = limits.cycle.iter().map(|c| c[0]).collect();
         for [_, d, e, low, high] in rows[motors..].iter().filter(|r| r[1] != 0.0) {
             x = x.min(if *d > 0.0 { (high - e) / d } else { (e - low) / -d });
         }
@@ -3431,7 +3479,8 @@ fn piece_limits(
                 Friction::new(c * over, b * over, rises)
             })
             .collect();
-        let mut place = Place { rows, low, turn, curves: curves.clone(), guide, speed, bends, top: x.sqrt(), scale };
+        let (top, curves) = (x.sqrt(), curves.clone());
+        let mut place = Place { rows, low, turn, curves, guide, speed, bends, scale, top, budget, peak };
         // A motor that turns here and has to hold the tool against more than its curve less its friction leaves no room.
         if (0..motors).any(|m| place.turn[m] != 0.0 && !place.holds(m, 0.0)) {
             return Err(CommandError { key: "error-path-torque" });
@@ -3450,7 +3499,7 @@ fn piece_limits(
         }
         places.push(place);
     }
-    piece_limits_of(places, spacing, jerk)
+    Ok((places, spacing, jerk))
 }
 
 /// A piece's `PieceLimits` from its places, `spacing` apart, and the jerk along the path its ramps may use.
@@ -5166,6 +5215,8 @@ line,0.3,0.13",
                 bends: Vec::new(),
                 top: if k == 20 { 0.5 } else { 1.0 },
                 scale: 1.0,
+                budget: Vec::new(),
+                peak: f64::INFINITY,
             })
             .collect();
         let x = smoothed(&places, 0.01, jerk, 1.0);
@@ -5191,6 +5242,8 @@ line,0.3,0.13",
                 bends: Vec::new(),
                 top: 4.0 - 2.0 * k as f64 / 40.0,
                 scale: 1.0,
+                budget: Vec::new(),
+                peak: f64::INFINITY,
             })
             .collect();
         let limits = piece_limits_of(places, 0.01, 20.0).unwrap();
@@ -5646,6 +5699,8 @@ line,0.3,0.13",
                 bends: Vec::new(),
                 top: top(k as f64 / count as f64),
                 scale: 1.0,
+                budget: Vec::new(),
+                peak: f64::INFINITY,
             })
             .collect();
         piece_limits_of(places, length / count as f64, 1000.0).unwrap()
@@ -5721,6 +5776,8 @@ line,0.3,0.13",
                     bends: Vec::new(),
                     top: 10.0,
                     scale: 1.0,
+                    budget: Vec::new(),
+                    peak: f64::INFINITY,
                 })
                 .collect();
             let limits = piece_limits_of(places, length / count as f64, 1e5).unwrap();
@@ -5801,6 +5858,8 @@ line,0.3,0.13",
             bends: Vec::new(),
             top: 1.0,
             scale: 1.0,
+            budget: Vec::new(),
+            peak: f64::INFINITY,
         };
         for sign in [1.0, -1.0] {
             let (up, down) = (place(sign, 0.0075, 0.0).most(1.0, 1.0), place(sign, 0.0075, 0.0).most(1.0, -1.0));

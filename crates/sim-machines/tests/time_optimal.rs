@@ -9,8 +9,10 @@ use sim_machines::MACHINES;
 
 /// The verdicts whose limits the time-optimal plan reads (`path::plan_time_optimal`): the motor's curve, speed and the
 /// drive's current, the gearbox's and the pulley's torque and the gearbox's input speed, the guides, the belt and the
-/// braking resistor; besides them the machine's own checks that the rigid model gives (`Machine::rigid_checks`).
-const KEPT: [&str; 10] = [
+/// braking resistor; from "motor-thermal" on those over the whole cycle (`profile.time_optimal_cycle_limits`), whose load
+/// the plan predicts from the rigid model with 5 % of the torque kept back. Besides them the machine's own checks that
+/// the rigid model gives (`Machine::rigid_checks`), the lives by their damage rates.
+const KEPT: [&str; 18] = [
     "motor-peak",
     "motor-speed",
     "drive-peak-current",
@@ -21,6 +23,14 @@ const KEPT: [&str; 10] = [
     "belt-tension",
     "belt-least-tension",
     "braking-resistor-peak",
+    "motor-thermal",
+    "motor-s1",
+    "drive-current",
+    "gearbox-continuous",
+    "gearbox-life",
+    "gearbox-gearing-life",
+    "gearbox-thermal-speed",
+    "braking-resistor-continuous",
 ];
 
 /// The machine's cycle, each segment timed as fast as the motors allow, run and judged: every verdict the plan keeps
@@ -38,26 +48,15 @@ fn keeps_its_verdicts(entry: &'static MachineEntry) {
     sim.machine.rigid_checks(&start, &zero, &zero, &mut values);
     let own: Vec<&'static str> =
         sim.machine.rating_checks().iter().zip(&values).filter(|(_, v)| v.is_finite()).map(|(c, _)| c.check).collect();
-    let judged = |cfg: &Config| {
-        let mut sim = Sim::new(entry, cfg).unwrap();
-        let load = analyse_cycle_with(&mut sim, false).unwrap_or_else(|e| panic!("{}: {}", entry.id, e.key));
-        (load.duration, verdicts(cfg, &load).unwrap())
-    };
-    let (duration, mut judgement) = judged(&cfg);
-    // A winding that overheats on the cycle repeated ("motor-thermal", the RMS torque over the cycle, which no bound at
-    // a point of the path keeps) runs away in temperature, and its resistance takes the torque the plan counts on: the
-    // plan's own verdicts are then judged on the winding at its starting temperature.
-    let overheats = judgement.iter().any(|v| v.check == "motor-thermal" && !v.ok);
-    if overheats {
-        cfg.set_text("effects.winding_heating = false").unwrap();
-        judgement = judged(&cfg).1;
-    }
-    let failed: Vec<String> = judgement
+    let mut sim = Sim::new(entry, &cfg).unwrap();
+    let load = analyse_cycle_with(&mut sim, false).unwrap_or_else(|e| panic!("{}: {}", entry.id, e.key));
+    let failed: Vec<String> = verdicts(&cfg, &load)
+        .unwrap()
         .into_iter()
         .filter(|v| !v.ok && (KEPT.contains(&v.check) || own.contains(&v.check)))
         .map(|v| format!("{} (motor {:?}): {} against {}", v.check, v.motor, v.value, v.limit))
         .collect();
-    eprintln!("{}: cycle {duration:.4} s{}", entry.id, if overheats { ", overheats" } else { "" });
+    eprintln!("{}: cycle {:.4} s", entry.id, load.duration);
     assert!(failed.is_empty(), "{}: {failed:?}", entry.id);
 }
 
