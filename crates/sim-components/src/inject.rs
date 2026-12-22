@@ -637,7 +637,9 @@ impl Injection {
             }
         }
         for (l, (_, limit, play)) in machine.loose_mut().into_iter().zip(now) {
-            l.lets_go = book && limit < l.limit;
+            if book && limit < l.limit {
+                l.fell_from = l.fell_from.max(l.limit);
+            }
             (l.limit, l.half_play) = (limit, play);
         }
     }

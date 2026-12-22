@@ -206,6 +206,9 @@ pub struct Eval {
     /// The web crossing into span 1 from the unwind, from span 1 to span 2 over the roller, and out of span 2 onto the
     /// rewind, m/s unstretched (the elastic model).
     pub flow: [f64; 3],
+    /// What a web that slides over the roller adds to each span's web beside `flow`, m/s unstretched (`Winder::slide_flow`);
+    /// not in `material_rate`: the state gets it at the step's end (`Winder::slide_web`).
+    pub slides: [f64; 2],
     /// The rolls' angular accelerations, the dancer's and its roller's.
     pub acc: [f64; 2],
     pub ydd: f64,
@@ -535,6 +538,22 @@ impl Winder {
         if tight == 1 { (hi, [low, high]) } else { (-hi, [high, low]) }
     }
 
+    /// How fast (unstretched m/s, from the unwind's span into the rewind's) the web slides over the dancer's roller while its
+    /// friction is at its limit T_tight = k T_loose: at the rate that keeps the spans there, EA eps_tight' = k EA eps_loose',
+    /// with eps' = (y' - (1 + eps) M') / M and M' the sliding web's too. Then the damping, in proportion to eps', keeps the
+    /// ratio as well. 0 where the web sticks, and where it would have to slide back.
+    fn slide_flow(&self, e: &Eval) -> f64 {
+        let taut = e.strain.map(|x| x.max(0.0));
+        let (loose, tight, way) = if taut[1] > taut[0] { (0, 1, 1.0) } else { (1, 0, -1.0) };
+        let ratio = self.web.limit.exp();
+        if ratio.is_infinite() || taut[loose] <= 0.0 || taut[tight] < ratio * taut[loose] * (1.0 - 1e-9) {
+            return 0.0;
+        }
+        let sticks = |k: usize| (e.vy - (1.0 + e.strain[k]) * e.material_rate[k]) / e.material[k];
+        let per_flow = |k: usize| (1.0 + e.strain[k]) / e.material[k];
+        way * ((sticks(tight) - ratio * sticks(loose)) / (per_flow(tight) + ratio * per_flow(loose))).max(0.0)
+    }
+
     /// Ends a step for a web that slips on the dancer's roller: what has slid over it is in the other span (`slid_web`), and
     /// its friction has taken the pull times the way (and the strain it carries).
     fn slide_web(&mut self, s: &mut [f64]) {
@@ -544,8 +563,6 @@ impl Winder {
         s[8] += slid;
         self.web.slipped += slid;
         self.web.heat += (carried(t[1]) - carried(t[0])) * slid;
-        // At rest the spans pull alike: a limit that falls there finds nothing beyond it.
-        self.web.lets_go = false;
     }
 
     /// Everything of a state (see `Eval`).
@@ -599,8 +616,11 @@ impl Winder {
             let q = [flow(e.v[0], self.wound_strain, taut[0]), flow(vd, taut[0], taut[1]), flow(e.v[1], taut[1], back)];
             e.material_rate = [q[0] - q[1], q[1] - q[2]];
             e.flow = q;
+            // The web that slides over the roller strains the spans less than one that sticks to it.
+            let slides = self.slide_flow(&e);
+            e.slides = [-slides, slides];
             for k in 0..2 {
-                let rate = (e.vy - (1.0 + e.strain[k]) * e.material_rate[k]) / e.material[k];
+                let rate = (e.vy - (1.0 + e.strain[k]) * (e.material_rate[k] + e.slides[k])) / e.material[k];
                 if e.strain[k] > 0.0 {
                     e.spring[k] = self.ea * e.strain[k];
                     e.t[k] = (e.spring[k] + self.ea * self.damping_time * rate).max(0.0);
@@ -710,7 +730,7 @@ impl Winder {
         if self.elastic {
             for k in 0..2 {
                 stored += e.spring[k] * (e.vy - (1.0 + 0.5 * e.strain[k]) * e.material_rate[k]);
-                damping += (e.t[k] - e.spring[k]) * (e.vy - (1.0 + e.strain[k]) * e.material_rate[k]);
+                damping += (e.t[k] - e.spring[k]) * (e.vy - (1.0 + e.strain[k]) * (e.material_rate[k] + e.slides[k]));
             }
         }
         let r = e.r[1].max(self.roll.core);

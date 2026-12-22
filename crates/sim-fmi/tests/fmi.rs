@@ -1039,12 +1039,23 @@ fn a_fault_start_before_the_experiment_begins_at_once() {
 /// instance would be healthy and differ.
 #[test]
 fn a_saved_fmu_state_carries_the_faults_injected_before_it() {
+    // A guide's friction: the fault the machine takes at once and that it feels at every speed.
+    a_saved_state_carries("friction", None);
+}
+
+/// And one taken while a loose pulley slips on its shaft: what it has slipped goes with it.
+#[test]
+fn a_saved_fmu_state_carries_a_slip_under_way() {
+    a_saved_state_carries("slip", Some("pulley"));
+}
+
+fn a_saved_state_carries(kind: &str, part: Option<&str>) {
     let entry = MACHINES[0];
-    let (model, resources) = unpack(entry, "state-faults");
+    let (model, resources) = unpack(entry, &format!("state-faults-{kind}"));
     let cfg = load_config(entry, &model.config_text).unwrap();
     let table = sim_components::inject::fault_table(entry, &cfg).unwrap();
-    // A guide's friction: the fault the machine takes at once and that it feels at every speed.
-    let row = table.iter().find(|r| r.refused.is_none() && r.kind == "friction").unwrap();
+    let of = |p: &str| part.is_none_or(|part| part == p);
+    let row = table.iter().find(|r| r.refused.is_none() && r.kind == kind && of(&r.part)).unwrap();
     let (fault, signals) = (vr(&model, &Kind::Fault), signal_refs(&model));
     // The axis moves (a setpoint 1 mm on at every step): friction is felt only by a carriage that moves.
     let setpoint = vr(&model, &Kind::Setpoint(0));
