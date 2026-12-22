@@ -400,6 +400,7 @@ budget-resistor = Braking resistor
 budget-capacitors = Stored in the DC link capacitors
 budget-windings = Stored in the winding inductance
 budget-payload = Carried off with the payload
+budget-obstacles = Moving obstacles: the work they pushed with
 budget-crash = Crash: lost at the impact on an obstacle
 budget-discharge = DC link discharge of drives switched off
 budget-unaccounted = Not accounted for

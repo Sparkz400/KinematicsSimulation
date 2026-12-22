@@ -400,6 +400,7 @@ budget-resistor = Bremswiderstand
 budget-capacitors = Gespeichert in den Zwischenkreiskondensatoren
 budget-windings = Gespeichert in der Wicklungsinduktivität
 budget-payload = Mit der Nutzlast abgegeben
+budget-obstacles = Bewegte Hindernisse: die Arbeit, mit der sie geschoben haben
 budget-crash = Aufprall: beim Anstoß an ein Hindernis verloren
 budget-discharge = Zwischenkreisentladung abgeschalteter Antriebe
 budget-unaccounted = Nicht zugeordnet

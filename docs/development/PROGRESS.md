@@ -6145,3 +6145,9 @@ The [plan](ausbauplan.md)'s first two waves; what the four trials of wave 0 gave
   and against `worst_acceleration`. Cables only pull, so they have no body of force.
 - **G3, lessons.** `lessons/*.toml`, `sim-app/src/lesson.rs`; `every_claim_of_the_lessons_holds` runs each.
 - **Open.** None of the windows was looked at by a person; they are tested headless.
+
+## Design tool, wave 5 (ausbau-welle-2-7, 2026-12-23)
+
+- **F4, moving obstacles.** `sim_core::scene::{Motion, Course}`, the contact with the relative speed in `Sim::pushes`, the waiting in
+  `Controller::ticks_until_free`; `sim-machines/tests/collision.rs`. There is no search for a way in space and time: a move waits, or
+  goes round the whole room the obstacle sweeps.

@@ -203,6 +203,11 @@ enum Motion {
     Dwell {
         until_tick: u64,
     },
+    /// A move of the cycle that waits at rest for its way to be free (`Controller::ticks_until_free`).
+    Held {
+        until_tick: u64,
+        then: Box<Motion>,
+    },
     /// Linear interpolation from `from` to `to` between two ticks.
     Following {
         from: Vec<f64>,
@@ -438,6 +443,10 @@ pub struct Controller {
     ss1_time: f64,
     #[serde(default)]
     halt: Option<Halt>,
+    /// The moving obstacles the cycle's moves wait for (`collision::Motion::wait`), and the clearance they keep to
+    /// them (`profile.min_clearance_m`).
+    #[serde(default)]
+    waits_for: (Vec<sim_core::Obstacle>, f64),
 }
 
 /// How the two drives of a dual-drive gantry are kept in step, beyond each following the common setpoint.
@@ -614,6 +623,7 @@ impl Controller {
             brake_timer: 0.0,
             ss1_time: f64::INFINITY,
             halt: None,
+            waits_for: Default::default(),
         };
         c.apply_config(cfg, machine)?;
         // Nothing moves yet: the shaper is in use from the first cycle on.
@@ -714,6 +724,9 @@ impl Controller {
         let n_position = steps(cfg, "drive.position_cycle_s", dt)?;
         let n_profile = steps(cfg, "profile.cycle_s", dt)?;
         let profile_cycle = n_profile as f64 * dt;
+        let mut obstacles = crate::collision::obstacles(cfg)?;
+        obstacles.retain(|o| o.motion.as_ref().is_some_and(|m| m.wait));
+        let waits_for = (obstacles, cfg.non_negative("profile.min_clearance_m")?);
         let setpoint_ticks = steps(cfg, "profile.setpoint_interval_s", profile_cycle)?;
         let params = DriveParams::from_config(cfg, dt, n_velocity as f64 * dt)?;
         let mut motor_params = machine
@@ -1120,7 +1133,7 @@ impl Controller {
             .iter()
             .map(|m| reported.iter().position(|s| s.id == format!("motor.{}.torque_friction", m.id)))
             .collect();
-        (self.law, self.spline_c2) = (law, spline_c2);
+        (self.law, self.spline_c2, self.waits_for) = (law, spline_c2, waits_for);
         (self.pending_shaper, self.fieldbus_delay, self.fieldbus_jitter) =
             (Some(shaper), fieldbus_delay, fieldbus_jitter);
         Ok(())
@@ -1162,7 +1175,7 @@ impl Controller {
                     scale(old_start);
                 }
             }
-            Motion::Dwell { until_tick } => scale(until_tick),
+            Motion::Dwell { until_tick } | Motion::Held { until_tick, .. } => scale(until_tick),
             Motion::Following { start_tick, .. }
             | Motion::Trajectory { start_tick, .. }
             | Motion::Cam { start_tick, .. }
@@ -1809,6 +1822,7 @@ impl Controller {
                 self.motion,
                 Motion::Moving { .. }
                     | Motion::Dwell { .. }
+                    | Motion::Held { .. }
                     | Motion::Trajectory { .. }
                     | Motion::Conveyor
                     | Motion::Cam { .. }
@@ -1869,6 +1883,7 @@ impl Controller {
             Motion::Dwell { .. } if self.gripping.is_some() => Phase::Gripper,
             Motion::Dwell { until_tick: u64::MAX } => Phase::Wait,
             Motion::Dwell { .. } => Phase::Dwell,
+            Motion::Held { .. } => Phase::Wait,
             Motion::Conveyor => match (&self.conveyor, &self.pass) {
                 (Some(_), Some(pass)) if self.clock < pass.start => Phase::Wait,
                 (Some(conveyor), Some(pass)) if conveyor.gripping(pass, self.clock).is_some() => Phase::Gripper,
@@ -2404,6 +2419,11 @@ impl Controller {
                     self.motion = Motion::Dwell { until_tick };
                 }
             }
+            Motion::Held { until_tick, then } => {
+                self.set_vel.fill(0.0);
+                self.set_acc.fill(0.0);
+                self.motion = if tick >= until_tick { *then } else { Motion::Held { until_tick, then } };
+            }
             Motion::Trajectory { points, speeds, accelerations, start_tick } => {
                 let start_tick = if start_tick == u64::MAX { tick } else { start_tick };
                 let t = (tick - start_tick) as f64 * dt;
@@ -2721,7 +2741,7 @@ impl Controller {
         let (mut pos, mut vel, mut acc) = (vec![0.0; n], vec![0.0; n], vec![0.0; n]);
         let since = |start: u64| (x - start as f64) * dt;
         match &plan.motion {
-            Motion::Idle | Motion::Dwell { .. } => return None,
+            Motion::Idle | Motion::Dwell { .. } | Motion::Held { .. } => return None,
             Motion::Moving { mv, start_tick, tail } => {
                 let old = tail.as_ref().map(|(old, start)| (old, since(*start)));
                 move_at(mv, since(*start_tick), old, [&mut pos, &mut vel, &mut acc]);
@@ -2956,6 +2976,12 @@ impl Controller {
         if t < current.duration() - lead {
             return None;
         }
+        // Not into a way that is not free: the move ends, and the next one waits.
+        let next = Motion::Moving { mv: next, start_tick: u64::MAX, tail: None };
+        if self.ticks_until_free(machine, &next, self.segments[next_index].dwell_ticks) > 0 {
+            return None;
+        }
+        let Motion::Moving { mv: next, .. } = next else { return None };
         self.cycle = Some(next_index);
         self.passes += (next_index == 0) as u64;
         Some(next)
@@ -3050,8 +3076,62 @@ impl Controller {
                 tail: None,
             },
         };
+        let wait = self.ticks_until_free(machine, &self.motion, self.segments[next].dwell_ticks);
+        if wait > 0 {
+            let then = Box::new(std::mem::replace(&mut self.motion, Motion::Idle));
+            self.motion = Motion::Held { until_tick: self.tick + wait, then };
+        }
+    }
+
+    /// How many profile cycles from now `motion`, with the `dwell` after it, has to wait until it keeps
+    /// `profile.min_clearance_m` to every obstacle it waits for (`waits_for`), looked at every `WAY_STEP_S` with the
+    /// machine at rest at each pose. 0 where it need not, or where no start within `LONGEST_WAIT_S` is free: it then goes
+    /// at once, and the check "collision" judges what comes of it.
+    fn ticks_until_free(&self, machine: &dyn Machine, motion: &Motion, dwell: u64) -> u64 {
+        let (obstacles, clearance) = &self.waits_for;
+        if obstacles.is_empty() {
+            return 0;
+        }
+        let duration = match motion {
+            Motion::Moving { mv, .. } => mv.duration(),
+            Motion::Trajectory { points, .. } => points.last().map_or(0.0, |p| p.0),
+            _ => return 0,
+        } + dwell as f64 * self.profile_cycle;
+        let n = self.set_pos.len();
+        let (mut pos, mut vel, mut acc) = (vec![0.0; n], vec![0.0; n], vec![0.0; n]);
+        let (mut state, mut torque) = (Vec::new(), vec![0.0; machine.motors().len()]);
+        let samples = (duration / WAY_STEP_S).ceil() as usize;
+        let way: Vec<(f64, crate::collision::Bodies)> = (0..=samples)
+            .map(|k| {
+                let t = (k as f64 * WAY_STEP_S).min(duration);
+                let out = [&mut pos, &mut vel, &mut acc];
+                match motion {
+                    Motion::Moving { mv, .. } => move_at(mv, t, None, out),
+                    Motion::Trajectory { points, speeds, accelerations, .. } => {
+                        path_at(points, speeds, accelerations.as_deref(), t, self.profile_cycle, out)
+                    }
+                    _ => {}
+                }
+                machine.equilibrium(&pos, &mut state, &mut torque);
+                (t, crate::collision::Bodies::of(machine, &state))
+            })
+            .collect();
+        let mut moved = obstacles.clone();
+        let mut free = |start: f64| {
+            way.iter().all(|(t, bodies)| {
+                moved.iter_mut().for_each(|o| o.move_to(self.clock + start + t));
+                crate::collision::nearest(bodies, &moved).is_none_or(|(_, (_, _, gap))| gap >= *clearance)
+            })
+        };
+        let step = (WAY_STEP_S / self.profile_cycle).round().max(1.0) as u64;
+        let last = (LONGEST_WAIT_S / self.profile_cycle) as u64;
+        (0..=last).step_by(step as usize).find(|k| free(*k as f64 * self.profile_cycle)).unwrap_or(0)
     }
 }
+
+/// How often a way is looked at for `Controller::ticks_until_free`, and the starts tried, s; and the longest wait.
+const WAY_STEP_S: f64 = 0.01;
+const LONGEST_WAIT_S: f64 = 60.0;
 
 /// A path given as poses at times as the controller runs it: a cubic through them, at rest at both ends. With `c2`
 /// the cubic spline whose acceleration is continuous at every point (`c2_speeds`); without, the speed at each point is
@@ -3255,7 +3335,7 @@ fn line_at(from: &[f64], to: &[f64], done: f64, time: f64, [pos, vel, acc]: [&mu
 fn plan_key(motion: &Motion, pass: Option<&Pass>, tick: u64) -> [u64; 4] {
     let at = |start: u64, before: u64| if start == u64::MAX { tick - before } else { start };
     match motion {
-        Motion::Idle | Motion::Dwell { .. } => [0, 0, 0, 0],
+        Motion::Idle | Motion::Dwell { .. } | Motion::Held { .. } => [0, 0, 0, 0],
         Motion::Moving { start_tick, tail, .. } => {
             [1, at(*start_tick, 0), tail.as_ref().map_or(u64::MAX, |(_, start)| *start), 0]
         }

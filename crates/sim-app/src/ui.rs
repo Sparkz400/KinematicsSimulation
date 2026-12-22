@@ -392,7 +392,7 @@ pub enum Action {
     Command(Command),
     Param(String, Value),
     /// The obstacles of the config, as the editor now has them; a new one beside the tool.
-    Obstacles(Vec<sim_core::Obstacle>),
+    Obstacles(Vec<sim_app::model::ObstacleEntry>),
     AddObstacle,
     RemoveObstacle(usize),
     /// The faults of the config, as the panel now has them; a new one of a part and kind; one taken out.
@@ -1217,8 +1217,8 @@ fn obstacles(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
                         }
                     });
                     for (label, values, least) in [
-                        ("ui-obstacle-centre", &mut obstacle.aabb.centre, -100.0),
-                        ("ui-obstacle-size", &mut obstacle.aabb.size, sim_app::model::MIN_OBSTACLE_M),
+                        ("ui-obstacle-centre", &mut obstacle.centre, -100.0),
+                        ("ui-obstacle-size", &mut obstacle.size, sim_app::model::MIN_OBSTACLE_M),
                     ] {
                         ui.horizontal(|ui| {
                             for (axis, value) in ["x", "y", "z"].iter().zip(values.iter_mut()) {
@@ -1228,6 +1228,7 @@ fn obstacles(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
                             ui.label(RichText::new(tr(label)).small().color(dim()));
                         });
                     }
+                    obstacle_motion(ui, &tr, &mut obstacle.rest);
                 });
             }
             if let Some(i) = removed {
@@ -1240,6 +1241,123 @@ fn obstacles(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
             }
         },
     );
+}
+
+/// How an obstacle moves (`motion` of its entry, `rest`): it stands, goes from place to place at times, or rides on a
+/// belt; and whether the cycle's moves wait for it.
+fn obstacle_motion(ui: &mut Ui, tr: &dyn Fn(&str) -> String, rest: &mut toml::Table) {
+    use toml::Value::{Array, Boolean, Float, Table};
+    let number = |v: &toml::Value| v.as_float().or_else(|| v.as_integer().map(|i| i as f64)).unwrap_or(0.0);
+    let three = |v: Option<&toml::Value>| -> [f64; 3] {
+        let values: Vec<f64> = v.and_then(|v| v.as_array()).map(|a| a.iter().map(number).collect()).unwrap_or_default();
+        values.try_into().unwrap_or_default()
+    };
+    let triple = |v: [f64; 3]| Array(v.iter().map(|x| Float(*x)).collect());
+    let motion = rest.get("motion").and_then(|m| m.as_table()).cloned();
+    let kind = match &motion {
+        None => 0,
+        Some(m) if m.contains_key("at_s") => 1,
+        Some(_) => 2,
+    };
+    ui.horizontal(|ui| {
+        for (k, key) in ["ui-obstacle-stands", "ui-obstacle-goes", "ui-obstacle-belt"].into_iter().enumerate() {
+            if !ui.selectable_label(kind == k, tr(key)).clicked() || kind == k {
+                continue;
+            }
+            let table =
+                |list: [(&str, toml::Value); 3]| Table(list.map(|(k, v)| (k.to_string(), v)).into_iter().collect());
+            match k {
+                0 => {
+                    rest.remove("motion");
+                    rest.remove("wait");
+                }
+                1 => {
+                    let shift = Array(vec![triple([0.0; 3]), triple([0.0, 0.5, 0.0])]);
+                    let at = Array(vec![Float(0.0), Float(1.0)]);
+                    rest.insert("motion".into(), table([("at_s", at), ("shift_m", shift), ("repeat", Boolean(false))]));
+                }
+                _ => {
+                    let (speed, length, pitch) = (triple([0.0, 0.2, 0.0]), Float(1.0), Float(0.4));
+                    let belt = [("velocity_m_s", speed), ("length_m", length), ("pitch_m", pitch)];
+                    rest.insert("motion".into(), table(belt));
+                }
+            }
+        }
+    });
+    let Some(mut motion) = motion.filter(|_| rest.contains_key("motion")) else { return };
+    let was = motion.clone();
+    let drag = |ui: &mut Ui, value: &mut f64, range: std::ops::RangeInclusive<f64>, prefix: &str| {
+        ui.add(DragValue::new(value).speed(0.005).range(range).max_decimals(4).prefix(prefix));
+    };
+    let place = |ui: &mut Ui, values: &mut [f64; 3]| {
+        for (axis, value) in ["x ", "y ", "z "].into_iter().zip(values.iter_mut()) {
+            drag(ui, value, -100.0..=100.0, axis);
+        }
+    };
+    if kind == 1 {
+        let list = |key: &str| motion.get(key).and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        let mut rows: Vec<(f64, [f64; 3])> =
+            list("at_s").iter().map(number).zip(list("shift_m").iter().map(|s| three(Some(s)))).collect();
+        let mut repeat = motion.get("repeat").and_then(|r| r.as_bool()).unwrap_or(false);
+        let mut gone = None;
+        let many = rows.len() > 2;
+        for (k, (t, shift)) in rows.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                drag(ui, t, 0.0..=1e4, "s ");
+                place(ui, shift);
+                if many && ui.small_button("×").on_hover_text(tr("ui-obstacle-remove")).clicked() {
+                    gone = Some(k);
+                }
+            });
+        }
+        if let Some(k) = gone {
+            rows.remove(k);
+        }
+        ui.horizontal(|ui| {
+            if ui.small_button(tr("ui-obstacle-place")).clicked()
+                && let [.., (t0, _), (t1, last)] = rows[..]
+            {
+                rows.push((2.0 * t1 - t0, last));
+            }
+            ui.checkbox(&mut repeat, tr("ui-obstacle-repeat"));
+        });
+        // Over and over it begins where it ends: at the first place again.
+        if repeat
+            && let (Some((t0, first)), Some((t1, last))) = (rows.first().copied(), rows.last().copied())
+            && first != last
+        {
+            rows.push((2.0 * t1 - t0, first));
+        }
+        motion.insert("at_s".into(), Array(rows.iter().map(|r| Float(r.0)).collect()));
+        motion.insert("shift_m".into(), Array(rows.iter().map(|r| triple(r.1)).collect()));
+        motion.insert("repeat".into(), Boolean(repeat));
+    } else {
+        let mut velocity = three(motion.get("velocity_m_s"));
+        ui.horizontal(|ui| {
+            place(ui, &mut velocity);
+            ui.label(RichText::new(tr("ui-obstacle-speed")).small().color(dim()));
+        });
+        motion.insert("velocity_m_s".into(), triple(velocity));
+        ui.horizontal(|ui| {
+            for (key, label) in [("length_m", "ui-obstacle-length"), ("pitch_m", "ui-obstacle-pitch")] {
+                let mut value = motion.get(key).map_or(0.0, number);
+                drag(ui, &mut value, 0.01..=100.0, "");
+                ui.label(RichText::new(tr(label)).small().color(dim()));
+                motion.insert(key.into(), Float(value));
+            }
+        });
+    }
+    if motion != was && rest.get("motion").and_then(|m| m.as_table()) == Some(&was) {
+        rest.insert("motion".into(), Table(motion));
+    }
+    let mut wait = rest.get("wait").and_then(|w| w.as_bool()).unwrap_or(false);
+    if ui.checkbox(&mut wait, tr("ui-obstacle-wait")).on_hover_text(tr("ui-obstacle-wait-hint")).changed() {
+        if wait {
+            rest.insert("wait".into(), Boolean(true))
+        } else {
+            rest.remove("wait")
+        };
+    }
 }
 
 /// The faults of the config (`[[fault]]`): each one's part, kind, severity, start and ramp, Remove, and a choice of part and kind to

@@ -670,6 +670,8 @@ pub struct Tally {
     end: (f64, f64, f64),
     /// `Sim::crash_energy` when the measurement began and after the last step counted.
     crash: (f64, f64),
+    /// `Sim::obstacle_energy` likewise.
+    pushed: (f64, f64),
     /// `Sim::fault_energy` when the measurement began and after the last step counted.
     fault: (f64, f64),
     supply: f64,
@@ -852,6 +854,7 @@ impl Tally {
             start: (energies.iter().map(|&i| machine_signals[i]).collect(), windings, capacitors, sim.payload_energy),
             end: (windings, capacitors, sim.payload_energy),
             crash: (sim.crash_energy, sim.crash_energy),
+            pushed: (sim.obstacle_energy, sim.obstacle_energy),
             fault: (sim.fault_energy, sim.fault_energy),
             losses,
             energies,
@@ -1159,7 +1162,7 @@ impl Tally {
             if !self.losses.is_empty() {
                 let (windings, capacitors) = stored_electrically(sim);
                 self.end = (windings, capacitors, sim.payload_energy);
-                self.crash.1 = sim.crash_energy;
+                (self.crash.1, self.pushed.1) = (sim.crash_energy, sim.obstacle_energy);
                 self.fault.1 = sim.fault_energy;
             }
         }
@@ -1436,6 +1439,9 @@ impl Tally {
         // What the stops at obstacles took out of the machine (effects.crash).
         if sim.crash {
             rows.push(row("crash", "group-energy", "budget-crash", self.crash.1 - self.crash.0));
+            if sim.obstacles.iter().any(|o| o.motion.is_some()) {
+                rows.push(row("obstacles", "group-energy", "budget-obstacles", self.pushed.0 - self.pushed.1));
+            }
         }
         // What setting a fault took out of the machine's stored energy (a belt torn with its elastic energy), or put in.
         if !sim.injection.is_empty() {
@@ -3956,7 +3962,8 @@ pub fn lift_profiles(entry: &MachineEntry, cfg: &Config) -> Result<Vec<([usize; 
     let mut probe = Sim::new(entry, cfg)?;
     let clearance = cfg.non_negative("profile.min_clearance_m")?;
     let (cycle, tolerance) = (cfg.positive("profile.cycle_s")?, cfg.non_negative("profile.path_tolerance_m")?);
-    let (axes, obstacles) = (probe.machine.axes().to_vec(), probe.obstacles.clone());
+    let (axes, obstacles) =
+        (probe.machine.axes().to_vec(), crate::collision::swept(&probe.obstacles, true).into_owned());
     let mut out = Vec::new();
     for lift in lifts(cfg, clearance)?.iter().filter(|_| !obstacles.is_empty()) {
         let planned = (axes.as_slice(), cycle, tolerance);
@@ -4217,7 +4224,7 @@ fn optimise_from(
     let allowed = if probe.path.is_some() { cfg.non_negative("profile.path_tolerance_m")?.max(corner_s) } else { 0.0 };
     let (cycle_s, tolerance) = (cfg.positive("profile.cycle_s")?, cfg.non_negative("profile.path_tolerance_m")?);
     let axis_infos = probe.machine.axes().to_vec();
-    let obstacles = probe.obstacles.clone();
+    let obstacles = crate::collision::swept(&probe.obstacles, true).into_owned();
     if !obstacles.is_empty() {
         for lift in &mut lifts {
             let axis = &axis_infos[lift.from.len() - 1];

@@ -70,26 +70,36 @@ struct Push {
     slope: Vec<f64>,
     stiffness: f64,
     damping: f64,
+    /// How fast the clearance grows by the obstacle's own motion, m/s: negative where it comes on; 0 where it stands.
+    rate: f64,
 }
 
 impl Push {
-    /// The obstacle's force at the motor angles `angle` and speeds `speed`, N: the stiffness times the depth there plus
-    /// the damping times the speed into it, pushing only (an obstacle does not pull a part back).
-    fn force(&self, from: &[f64], angle: &[f64], speed: &[f64]) -> f64 {
+    /// The obstacle's force at the motor angles `angle` and speeds `speed`, `after` seconds into the step, N: the
+    /// stiffness times the depth there plus the damping times the speed of the two into each other, pushing only (an
+    /// obstacle does not pull a part back).
+    fn force(&self, from: &[f64], angle: &[f64], speed: &[f64], after: f64) -> f64 {
         let moved: f64 = self.slope.iter().zip(angle.iter().zip(from)).map(|(g, (a, f))| g * (a - f)).sum();
-        let into = -self.slope.iter().zip(speed).map(|(g, w)| g * w).sum::<f64>();
-        let depth = self.depth - moved;
+        let into = -self.slope.iter().zip(speed).map(|(g, w)| g * w).sum::<f64>() - self.rate;
+        let depth = self.depth - moved - self.rate * after;
         if depth > 0.0 { (self.stiffness * depth + self.damping * into).max(0.0) } else { 0.0 }
     }
 }
 
 /// The motor torques of the pushes, added to `out`: each force times its clearance's slope at the motor, which is the
-/// force's virtual work per radian. Returns the sum of the forces, N.
-fn push_torques(pushes: &[Push], from: &[f64], angle: &[f64], speed: &[f64], out: &mut [f64]) -> f64 {
-    let mut total = 0.0;
+/// force's virtual work per radian. Returns the sum of the forces, N, and the power moving obstacles push with, W.
+fn push_torques(
+    pushes: &[Push],
+    from: &[f64],
+    angle: &[f64],
+    speed: &[f64],
+    after: f64,
+    out: &mut [f64],
+) -> (f64, f64) {
+    let mut total = (0.0, 0.0);
     for push in pushes {
-        let force = push.force(from, angle, speed);
-        total += force;
+        let force = push.force(from, angle, speed, after);
+        total = (total.0 + force, total.1 - force * push.rate);
         for (torque, g) in out.iter_mut().zip(&push.slope) {
             *torque += force * g;
         }
@@ -100,12 +110,18 @@ fn push_torques(pushes: &[Push], from: &[f64], angle: &[f64], speed: &[f64], out
 /// The pushes' force on the contact coordinates (`Machine::contact_state`, the tool's by default) at `state`, one per
 /// coordinate (the generalised force: each push's force times its clearance's slope along it), the coordinates they
 /// were worked out at, and the sum of the forces, N.
-fn tool_push_forces(machine: &dyn Machine, pushes: &[Push], from: &[f64], state: &[f64]) -> (Vec<f64>, Vec<f64>, f64) {
+fn tool_push_forces(
+    machine: &dyn Machine,
+    pushes: &[Push],
+    from: &[f64],
+    state: &[f64],
+    after: f64,
+) -> (Vec<f64>, Vec<f64>, f64) {
     let n = machine.contact_axes();
     let (mut pos, mut vel, mut force, mut total) = (vec![0.0; n], vec![0.0; n], vec![0.0; n], 0.0);
     machine.contact_state(state, &mut pos, &mut vel);
     for push in pushes {
-        let f = push.force(from, &pos, &vel);
+        let f = push.force(from, &pos, &vel, after);
         total += f;
         force.iter_mut().zip(&push.slope).for_each(|(t, g)| *t += f * g);
     }
@@ -114,23 +130,30 @@ fn tool_push_forces(machine: &dyn Machine, pushes: &[Push], from: &[f64], state:
 
 /// At one stage of the integration: the pushes' force on the tool at the mechanical state `mech`, given to the machine
 /// (`Machine::set_tool_force`), as the motors' pushes are worked out at every stage; returns the power they take out of
-/// the machine, -F . v, W. `pos`, `vel` and `force` are buffers as long as the contact coordinates.
+/// the machine, -F . v, and the power moving obstacles push with, W. `pos`, `vel` and `force` are buffers as long as the contact coordinates.
 fn tool_push_stage(
     machine: &mut dyn Machine,
     pushes: &[Push],
     from: &[f64],
     mech: &[f64],
+    after: f64,
     [pos, vel, force]: [&mut Vec<f64>; 3],
-) -> f64 {
+) -> (f64, f64) {
     machine.contact_state(mech, pos, vel);
     force.fill(0.0);
+    let mut given = 0.0;
     for push in pushes {
-        let f = push.force(from, pos, vel);
+        let f = push.force(from, pos, vel, after);
+        given -= f * push.rate;
         force.iter_mut().zip(&push.slope).for_each(|(t, g)| *t += f * g);
     }
     machine.set_tool_force(force);
-    -force.iter().zip(vel.iter()).map(|(f, v)| f * v).sum::<f64>()
+    (-force.iter().zip(vel.iter()).map(|(f, v)| f * v).sum::<f64>(), given)
 }
+
+/// Behind the drives' entries of the integrated state: the time into the step (s), the work moving obstacles have pushed
+/// with, the work a fault's load torque and that the obstacles' pushes took out of the machine (J).
+const STEP_ENTRIES: usize = 4;
 
 // Per drive in the integrated state: winding current, and since the start of the step the electrical energy, the
 // copper loss and the work on the shaft; then a stepper's or an induction motor's further states.
@@ -167,6 +190,9 @@ pub struct Sim {
     /// The work the obstacles' pushes took out of the machine since the start (effects.crash, `pushes`): what the
     /// contacts' damping lost and their springs hold. For the energy budget.
     pub crash_energy: f64,
+    /// The work moving obstacles have pushed with since the start, J (0 where all stand): what the contacts take of it
+    /// is in `crash_energy`, the rest went into the machine.
+    pub obstacle_energy: f64,
     /// The faults of the config (`[[fault]]`, `inject`) and what each has been set to at the machine.
     pub injection: crate::inject::Injection,
     /// What setting a fault has added to the machine's energy since the start (a stored belt energy gone with the belt,
@@ -247,7 +273,7 @@ pub struct Sim {
 
 /// The first contact of a run with an obstacle: when (the end of the base step that found it, s), at which tool pose,
 /// how fast the tool went into it (the length of its speed vector at the start of that step, before a push braked it,
-/// axis units per second) and which obstacle. With
+/// axis units per second; for a moving obstacle how fast the two came together, m/s) and which obstacle. With
 /// effects.crash, from then on: the largest force of the obstacles on the machine (N) and the impact energy, the most
 /// work their pushes had taken out of the machine at any time (J; at the deepest point of a blocked impact, the
 /// kinetic energy the impact took).
@@ -279,6 +305,8 @@ pub struct Snapshot {
     payload_share: Option<f64>,
     payload_energy: f64,
     crash_energy: f64,
+    #[serde(default)]
+    obstacle_energy: f64,
     /// The severity each fault had at the machine, and the energy setting them took.
     #[serde(default)]
     applied: Vec<f64>,
@@ -726,7 +754,7 @@ impl Sim {
         let motors = torque.len();
         Ok(Self {
             rk: Rk4::new(state.len()),
-            rk_joint: Rk4::new(state.len() + WINDING_STATES * motors + 2),
+            rk_joint: Rk4::new(state.len() + WINDING_STATES * motors + STEP_ENTRIES),
             joint: Vec::new(),
             motor_buffers: std::array::from_fn(|_| vec![0.0; motors]),
             loads: crate::disturb::Loads::new(cfg)?,
@@ -742,6 +770,7 @@ impl Sim {
             payload_share: 1.0,
             payload_energy: 0.0,
             crash_energy: 0.0,
+            obstacle_energy: 0.0,
             injection,
             fault_energy: 0.0,
             rebuild,
@@ -948,7 +977,7 @@ impl Sim {
             self.control.motors_shifted(&after);
         }
         self.rk = Rk4::new(self.state.len());
-        self.rk_joint = Rk4::new(self.state.len() + WINDING_STATES * motors + 2);
+        self.rk_joint = Rk4::new(self.state.len() + WINDING_STATES * motors + STEP_ENTRIES);
         self.motor_buffers = std::array::from_fn(|_| vec![0.0; motors]);
         self.loads = loads;
         self.limit_violations = check_limits(machine.as_ref(), &self.control.motor_drives(machine.as_ref()));
@@ -960,6 +989,8 @@ impl Sim {
         self.thermal_feedback = thermal_feedback;
         (self.warm_start, self.path) = (warm_start, path);
         (self.space, self.obstacles, self.crash, self.min_clearance) = (space, obstacles, crash, min_clearance);
+        let now = self.time();
+        self.obstacles.iter_mut().for_each(|o| o.move_to(now));
         let limits: Vec<f64> = self.machine.loose().iter().map(|(_, l)| l.limit).collect();
         self.sound = sound;
         machine.set_memory(&memory);
@@ -1009,6 +1040,7 @@ impl Sim {
             payload_share: Some(self.payload_share),
             payload_energy: self.payload_energy,
             crash_energy: self.crash_energy,
+            obstacle_energy: self.obstacle_energy,
             applied: self.injection.applied.clone(),
             fault_energy: self.fault_energy,
             slipped: slipped(self.machine.as_ref()),
@@ -1047,7 +1079,7 @@ impl Sim {
         self.state.clone_from(&s.state);
         self.torque.clone_from(&s.torque);
         (self.step, self.payload_energy, self.crash_energy) = (s.step, s.payload_energy, s.crash_energy);
-        self.fault_energy = s.fault_energy;
+        (self.fault_energy, self.obstacle_energy) = (s.fault_energy, s.obstacle_energy);
         // Each fault at the severity the snapshot had it.
         for (fault, (now, was)) in self.injection.faults.iter().zip(self.injection.applied.iter_mut().zip(&s.applied)) {
             if now != was {
@@ -1188,9 +1220,7 @@ impl Sim {
         if !time_optimal || (self.obstacles.is_empty() && !self.own_parts.has_pairs()) {
             return Ok(());
         }
-        let Some(check) = self.check_plan(&points.iter().map(|(_, pose)| pose.clone()).collect::<Vec<_>>()) else {
-            return Ok(());
-        };
+        let Some(check) = self.check_points(points) else { return Ok(()) };
         if check.clearance < self.min_clearance || check.contact.is_some() {
             return Err(CommandError { key: "error-path-collision" });
         }
@@ -1209,6 +1239,16 @@ impl Sim {
         }
         let mut check = self.own_parts.anew();
         crate::collision::check_path(self.machine.as_ref(), &self.obstacles, poses, &mut check);
+        (!self.obstacles.is_empty() || check.own.is_some()).then_some(check)
+    }
+
+    /// `check_plan` for poses at times, s, run from now: a moving obstacle where it is then (`collision::check_timed`).
+    pub fn check_points(&self, points: &[(f64, Vec<f64>)]) -> Option<crate::collision::PlanCheck> {
+        if self.obstacles.is_empty() && !self.own_parts.has_pairs() {
+            return None;
+        }
+        let mut check = self.own_parts.anew();
+        crate::collision::check_timed(self.machine.as_ref(), &self.obstacles, points, self.time(), &mut check);
         (!self.obstacles.is_empty() || check.own.is_some()).then_some(check)
     }
 
@@ -1404,9 +1444,12 @@ impl Sim {
     fn check_obstacles(&mut self, speed: f64) {
         let bodies = crate::collision::Bodies::of(self.machine.as_ref(), &self.state);
         let mut nearest = (f64::INFINITY, 0);
-        self.gaps.clear();
+        let before = std::mem::take(&mut self.gaps);
+        // The step counter moves on after this check.
+        let time = (self.step + 1) as f64 * self.dt;
         for (k, obstacle) in self.obstacles.iter_mut().enumerate() {
-            let gap = bodies.gap(&obstacle.aabb).map_or(f64::INFINITY, |g| g.2);
+            obstacle.move_to(time);
+            let gap = bodies.gap(&obstacle.aabb).filter(|_| !obstacle.away).map_or(f64::INFINITY, |g| g.2);
             obstacle.contact = gap <= 0.0;
             if gap < nearest.0 {
                 nearest = (gap, k);
@@ -1419,8 +1462,8 @@ impl Sim {
             let n = self.machine.axes().len();
             let (mut pos, mut vel) = (vec![0.0; n], vec![0.0; n]);
             self.machine.tool_state(&self.state, &mut pos, &mut vel);
-            // The step counter moves on after this check.
-            let time = (self.step + 1) as f64 * self.dt;
+            let closing = before.get(nearest.1).map_or(speed, |was| (was - nearest.0) / self.dt);
+            let speed = if self.obstacles[nearest.1].motion.is_some() { closing } else { speed };
             let (peak_force, impact_energy) = (self.contact_force, 0.0);
             self.contact = Some(Contact { time, pose: pos, speed, obstacle: nearest.1, peak_force, impact_energy });
         }
@@ -1487,10 +1530,23 @@ impl Sim {
                 slope[m] = (up[j] - down[j]) / (2.0 * SLOPE_STEP);
             }
         }
+        let bodies = crate::collision::Bodies::of(machine, &self.state);
         for ((&k, depth), slope) in near.iter().zip(depths).zip(slopes) {
-            let (stiffness, damping) = (self.obstacles[k].stiffness, self.obstacles[k].damping);
-            if depth.is_finite() && slope.iter().all(|g| g.is_finite()) {
-                self.pushes.push(Push { depth, slope, stiffness, damping });
+            let Obstacle { stiffness, damping, velocity, .. } = self.obstacles[k];
+            // The clearance as the obstacle alone goes on for a moment and back.
+            let after = |t: f64| {
+                let mut there = self.obstacles[k].aabb;
+                there.centre = std::array::from_fn(|i| there.centre[i] + velocity[i] * t);
+                bodies.gap(&there).map_or(f64::INFINITY, |g| g.2)
+            };
+            let speed = velocity.iter().map(|v| v * v).sum::<f64>().sqrt();
+            let rate = if speed > 0.0 {
+                (after(SLOPE_STEP / speed) - after(-SLOPE_STEP / speed)) * speed / (2.0 * SLOPE_STEP)
+            } else {
+                0.0
+            };
+            if depth.is_finite() && rate.is_finite() && slope.iter().all(|g| g.is_finite()) {
+                self.pushes.push(Push { depth, slope, stiffness, damping, rate });
             }
         }
         self.push_from = angle;
@@ -1508,7 +1564,8 @@ impl Sim {
             return 0.0;
         }
         self.contact_force = if self.tool_push {
-            let (force, _, total) = tool_push_forces(self.machine.as_ref(), &self.pushes, &self.push_from, &self.state);
+            let (machine, from) = (self.machine.as_ref(), &self.push_from);
+            let (force, _, total) = tool_push_forces(machine, &self.pushes, from, &self.state, self.dt);
             // What is sampled after the step (the losses of a gearbox or a guide the push loads) sees the push at its
             // end, not at the integration's last stage.
             self.machine.set_tool_force(&force);
@@ -1517,11 +1574,14 @@ impl Sim {
             let motors = self.push_from.len();
             let (mut angle, mut speed, mut torque) = (vec![0.0; motors], vec![0.0; motors], vec![0.0; motors]);
             self.machine.motor_state(&self.state, &mut angle, &mut speed);
-            push_torques(&self.pushes, &self.push_from, &angle, &speed, &mut torque)
+            push_torques(&self.pushes, &self.push_from, &angle, &speed, self.dt, &mut torque).0
         };
-        let taken = self.joint.last().copied().unwrap_or(0.0);
-        self.crash_energy += taken;
-        taken
+        let n = self.joint.len();
+        let (given, taken) = if n < STEP_ENTRIES { (0.0, 0.0) } else { (self.joint[n - 3], self.joint[n - 1]) };
+        // What the contacts took: out of the machine, and out of the moving obstacles.
+        self.obstacle_energy += given;
+        self.crash_energy += taken + given;
+        taken + given
     }
 
     /// The torques the machine's mechanics take at the end of the last step: the drives' plus the obstacles' pushes
@@ -1540,7 +1600,7 @@ impl Sim {
             let motors = out.len();
             let (mut angle, mut speed) = (vec![0.0; motors], vec![0.0; motors]);
             self.machine.motor_state(&self.state, &mut angle, &mut speed);
-            push_torques(&self.pushes, &self.push_from, &angle, &speed, &mut out);
+            push_torques(&self.pushes, &self.push_from, &angle, &speed, self.dt, &mut out);
         }
         out
     }
@@ -1606,7 +1666,7 @@ impl Sim {
         let n = state.len();
         joint.clear();
         joint.extend_from_slice(state);
-        joint.resize(n + WINDING_STATES * torque.len() + 2, 0.0);
+        joint.resize(n + WINDING_STATES * torque.len() + STEP_ENTRIES, 0.0);
         let finer = if *tool_push { PUSH_SUBSTEPS * machine.push_substeps().max(1) } else { 1 };
         let substeps = *substeps * finer.max(*cuts);
         let h = *dt / substeps as f64;
@@ -1617,7 +1677,8 @@ impl Sim {
                     let (mech, (dmech, rest)) = (&y[..n], dy.split_at_mut(n));
                     machine.motor_state(mech, angle, speed);
                     push.fill(0.0);
-                    push_torques(motor_pushes, push_from, angle, speed, push);
+                    let after = y[y.len() - STEP_ENTRIES];
+                    let (_, mut given) = push_torques(motor_pushes, push_from, angle, speed, after, push);
                     rest.fill(0.0);
                     let last = rest.len() - 1;
                     let [at_motors, on_axes] = loads.stage(machine.as_mut(), mech, angle, speed, push);
@@ -1629,8 +1690,10 @@ impl Sim {
                     rest[last - 1] += on_axes;
                     if on_tool {
                         let buffers = [&mut *pos, &mut *vel, &mut *force];
-                        rest[last] += tool_push_stage(machine.as_mut(), pushes, push_from, mech, buffers);
+                        let (taken, by) = tool_push_stage(machine.as_mut(), pushes, push_from, mech, after, buffers);
+                        (rest[last], given) = (rest[last] + taken, given + by);
                     }
+                    (rest[last - 3], rest[last - 2]) = (1.0, given);
                     machine.derivatives(mech, stage, dmech);
                 },
                 joint,
@@ -1908,7 +1971,7 @@ impl Sim {
             joint.extend(d.winding_states(control.drive_params_of(k)));
         }
         // The work the load torque of a fault takes out of the machine over the step, and the obstacles' pushes (`pushed`).
-        joint.extend([0.0, 0.0]);
+        joint.extend([0.0; STEP_ENTRIES]);
         let finer = if *tool_push { PUSH_SUBSTEPS * machine.push_substeps().max(1) } else { 1 };
         let substeps = *substeps * finer.max(*cuts);
         let h = *dt / substeps as f64;
@@ -1943,7 +2006,8 @@ impl Sim {
                         );
                     }
                     push.fill(0.0);
-                    push_torques(motor_pushes, push_from, angle, speed, push);
+                    let after = y[y.len() - STEP_ENTRIES];
+                    let (_, mut given) = push_torques(motor_pushes, push_from, angle, speed, after, push);
                     let work = dwindings.len() - 1;
                     let [at_motors, on_axes] = loads.stage(machine.as_mut(), mech, angle, speed, push);
                     dwindings[work - 1] = at_motors;
@@ -1955,8 +2019,10 @@ impl Sim {
                     dwindings[work - 1] += on_axes;
                     if on_tool {
                         let buffers = [&mut *pos, &mut *vel, &mut *force];
-                        dwindings[work] += tool_push_stage(machine.as_mut(), pushes, push_from, mech, buffers);
+                        let (taken, by) = tool_push_stage(machine.as_mut(), pushes, push_from, mech, after, buffers);
+                        (dwindings[work], given) = (dwindings[work] + taken, given + by);
                     }
+                    (dwindings[work - 3], dwindings[work - 2]) = (1.0, given);
                     machine.derivatives(mech, stage_torque, dmech);
                 },
                 joint,

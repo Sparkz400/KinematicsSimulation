@@ -1273,3 +1273,158 @@ fn ways_are_given_for_a_cycle_whose_own_parts_were_too_close_as_it_was() {
     let (before, after) = (planned.own.unwrap().clearance, after.own.unwrap().clearance);
     assert!(after >= before - 1e-6, "{after} against {before}");
 }
+
+/// A 0.1 m cube at y = 0.5 going at -0.5 m/s across the resting single axis (x = 0.1: its payload, y -0.08 to 0.02,
+/// straight in its way): its front face y = 0.45 - 0.5 t meets the payload's side after 0.43 / 0.5 = 0.86 s, its back
+/// face 0.55 - 0.5 t leaves the other after 0.63 / 0.5 = 1.26 s. After 0.5 s the gap is 0.45 - 0.25 - 0.02 = 0.18 m.
+/// The contact's speed is the obstacle's own. A plan with times is held against the box where it is then, one without
+/// against all it sweeps.
+#[test]
+fn a_box_crossing_the_axis_meets_and_leaves_it_at_the_hand_calculated_times() {
+    let entry = find("single-axis").unwrap();
+    let crossing = r#"obstacles = [{ name = "cart", centre_m = [0.25, 0.5, 0.06], size_m = [0.1, 0.1, 0.1], motion = { at_s = [0.0, 2.0], shift_m = [[0.0, 0.0, 0.0], [0.0, -1.0, 0.0]] } }]"#;
+    let mut sim = Sim::new(entry, &with(entry, &[crossing])).unwrap();
+    let still = |from: f64, to: f64| [(from, vec![0.1]), (to, vec![0.1])];
+    assert!(sim.check_points(&still(0.0, 0.85)).unwrap().contact.is_none());
+    assert!(sim.check_points(&still(0.0, 0.87)).unwrap().contact.is_some());
+    assert!(sim.check_points(&still(1.27, 3.0)).unwrap().contact.is_none());
+    assert!(sim.check_plan(&[vec![0.1]]).unwrap().contact.is_some());
+    let (mut met, mut left) = (None, None);
+    while sim.time() < 1.5 {
+        sim.step();
+        let touches = sim.obstacles[0].contact;
+        if touches && met.is_none() {
+            met = Some(sim.time());
+        }
+        if !touches && met.is_some() && left.is_none() {
+            left = Some(sim.time());
+        }
+        if (sim.time() - 0.5).abs() < 1e-9 {
+            assert!((sim.clearance - 0.18).abs() < 1e-6, "{}", sim.clearance);
+        }
+    }
+    assert!((met.unwrap() - 0.86).abs() < 2e-4 && (left.unwrap() - 1.26).abs() < 2e-4, "{met:?} {left:?}");
+    let speed = sim.contact.clone().unwrap().speed;
+    assert!((speed - 0.5).abs() < 1e-6, "{speed}");
+}
+
+/// A cart pushes the carriage along, its drives off and no brake: once both go at the cart's 0.2 m/s the contact's
+/// damper takes nothing, so the force is the stiffness times the depth alone, no more is lost in the contact, and the
+/// cart does the work F v t. Before that, at the impact, the damper takes its share.
+#[test]
+fn an_obstacle_moving_with_the_carriage_pushes_without_damping() {
+    let entry = find("single-axis").unwrap();
+    let cart = r#"obstacles = [{ name = "cart", centre_m = [0.10, -0.03, 0.06], size_m = [0.1, 0.2, 0.2], motion = { at_s = [0.0, 3.0], shift_m = [[0.0, 0.0, 0.0], [0.6, 0.0, 0.0]] } }]"#;
+    let mut sim =
+        Sim::new(entry, &with(entry, &[cart, "effects.crash = true", "effects.holding_brake = false"])).unwrap();
+    sim.command(Command::Disable).unwrap();
+    sim.run(2.0, |_| {});
+    let (_, front) = carriage_front(&sim);
+    // The cart's front face is at 0.15 + 0.2 t, the carriage's back 0.16 m behind its front.
+    assert!((front - 0.16 - 0.55).abs() < 2e-3, "front {front}");
+    let (lost, given) = (sim.crash_energy, sim.obstacle_energy);
+    assert!(lost > 0.0 && given > lost, "{lost} J lost of {given} J");
+    let mut force = 0.0;
+    let mut steps = 0.0;
+    sim.run(0.5, |s| {
+        (force, steps) = (force + s.contact_force, steps + 1.0);
+        let spring = 1e7 * -s.clearance;
+        assert!((s.contact_force - spring).abs() < 0.05 * spring + 0.5, "{} N against {spring} N", s.contact_force);
+    });
+    let (mean, work) = (force / steps, sim.obstacle_energy - given);
+    println!("{mean} N, {work} J, lost {} J", sim.crash_energy - lost);
+    assert!(mean > 1.0 && (work - mean * 0.2 * 0.5).abs() < 0.01 * work, "{mean} N, {work} J");
+    assert!((sim.crash_energy - lost).abs() < 0.01 * work, "{} J", sim.crash_energy - lost);
+}
+
+/// The energy budget closes with a wall that comes towards the axis at 0.3 m/s: the work it pushes with is a row of its
+/// own, what the contact takes the row `crash`.
+#[test]
+fn the_energy_budget_closes_with_an_obstacle_coming_on() {
+    let wall = r#"obstacles = [{ name = "wall", centre_m = [0.95, -0.03, 0.06], size_m = [0.1, 0.2, 0.2], motion = { at_s = [0.0, 1.0], shift_m = [[0.0, 0.0, 0.0], [-0.3, 0.0, 0.0]] } }]"#;
+    let entry = find("single-axis").unwrap();
+    let file = load_file(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines/single-axis.toml"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    for entry in [entry, file] {
+        let mut sim = Sim::new(entry, &with(entry, &[wall, "effects.crash = true"])).unwrap();
+        let points = sim.plan_path(&[Piece::Line(vec![0.9])], false).unwrap();
+        let load = sim_components::analysis::analyse_trajectory(&mut sim, points).unwrap();
+        let budget = load.budget.unwrap();
+        let row = |id: &str| budget.rows.iter().find(|r| r.id == id).unwrap().energy;
+        println!("crash {}, wall {}, {} of {}", row("crash"), row("obstacles"), budget.unaccounted(), budget.supply);
+        assert!(row("crash") > 0.0 && row("obstacles") < 0.0);
+        let limit = sim_components::analysis::BUDGET_TOLERANCE * budget.supply;
+        assert!(budget.unaccounted().abs() < limit, "{} J of {} J", budget.unaccounted(), budget.supply);
+    }
+}
+
+/// A box across the way at x = 0.55 to 0.65 that starts to leave after 1 s at 1 m/s in y. With `wait` the cycle's first
+/// move, 0.1 to 0.6 at 1 m/s (at x = t from 0.2 s on), starts when it keeps 50 mm. For a start s the carriage's front
+/// corner is (0.32 - t) m before the box in x and (s + t - 1.045) m beside it in y while it passes the corner: nearest
+/// where the two are equal, (s - 0.725) / sqrt(2) = 0.05 m, so s = 0.7957 s (the payload's corner, likewise with 0.72,
+/// 0.7907 s). Tried every 10 ms on a way sampled every 10 ms: from 0.79 to 0.82 s. Without `wait` it runs into the box.
+#[test]
+fn a_move_of_the_cycle_waits_until_the_obstacle_is_out_of_its_way() {
+    let entry = find("single-axis").unwrap();
+    let gate = |wait: bool| {
+        format!(
+            r#"obstacles = [{{ name = "gate", centre_m = [0.6, 0.0, 0.06], size_m = [0.1, 0.1, 0.1], wait = {wait}, motion = {{ at_s = [1.0, 2.0], shift_m = [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]] }} }}]"#
+        )
+    };
+    let cycle = "cycle.segment = [{ target = [0.6], dwell_s = 0.1, payload = true }, { target = [0.1], dwell_s = 0.1, payload = true }]";
+    let run = |wait: bool| {
+        let cfg = with(entry, &[&gate(wait), cycle, "profile.min_clearance_m = 0.05"]);
+        let mut sim = Sim::new(entry, &cfg).unwrap();
+        sim.command(Command::StartCycle).unwrap();
+        let mut started = None;
+        sim.run(3.0, |s| {
+            if started.is_none() && s.control.set_vel[0] > 0.0 {
+                started = Some(s.time());
+            }
+        });
+        (started.unwrap(), sim.least_clearance, sim.control.set_pos[0])
+    };
+    let (start, clearance, at) = run(true);
+    assert!((0.79..0.82).contains(&start) && clearance > 0.048 && at < 0.6, "{start} s, {clearance} m");
+    let (start, clearance, _) = run(false);
+    assert!(start < 0.01 && clearance < 0.0, "{start} s, {clearance} m");
+}
+
+/// Boxes every 0.4 m on a belt of 1 m at 0.5 m/s: three of them (the third comes in as the first goes off), at 0, 0.8
+/// and 0.4 m at the start; after 0.6 s at 0.3 and 0.7 m, and one between the belt's end and its start. The room they
+/// take is the belt's tunnel. Misspelt, both or half a motion is refused.
+#[test]
+fn boxes_ride_on_a_belt() {
+    let entry = find("single-axis").unwrap();
+    let belt = |motion: &str| {
+        with(
+            entry,
+            &[&format!(
+                r#"obstacles = [{{ name = "box", centre_m = [0.0, 1.0, 0.0], size_m = [0.1, 0.1, 0.1], motion = {{ {motion} }} }}]"#
+            )],
+        )
+    };
+    let read = sim_components::collision::obstacles;
+    let mut boxes = read(&belt("velocity_m_s = [0.5, 0.0, 0.0], length_m = 1.0, pitch_m = 0.4")).unwrap();
+    let mut at = |t: f64| {
+        boxes.iter_mut().for_each(|o| o.move_to(t));
+        let mut x: Vec<f64> = boxes.iter().filter(|o| !o.away).map(|o| o.aabb.centre[0]).collect();
+        x.sort_by(f64::total_cmp);
+        x
+    };
+    let near = |a: &[f64], b: &[f64]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-12);
+    assert!(near(&at(0.0), &[0.0, 0.4, 0.8]), "{:?}", at(0.0));
+    assert!(near(&at(0.6), &[0.3, 0.7]), "{:?}", at(0.6));
+    let tunnel = boxes[0].swept()[0].aabb;
+    assert!((tunnel.centre[0] - 0.5).abs() < 1e-12 && (tunnel.size[0] - 1.1).abs() < 1e-12, "{tunnel:?}");
+    for bad in [
+        "velocity_m_s = [0.0, 0.0, 0.0], length_m = 1.0, pitch_m = 0.4",
+        "velocity_m_s = [0.5, 0.0, 0.0], length_m = 1.0",
+        "velocity_m_s = [0.5, 0.0, 0.0], length_m = 1.0, pitch_m = 0.4, at_s = [0.0, 1.0]",
+        "at_s = [0.0, 1.0], shift_m = [[0.0, 0.0, 0.0]]",
+        "at_s = [1.0, 0.0], shift_m = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]",
+        "at_s = [0.0, 1.0], shift_m = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], repeat = true",
+    ] {
+        assert_eq!(read(&belt(bad)).unwrap_err(), sim_core::ConfigError::Invalid("obstacles[0]".into()), "{bad}");
+    }
+}
