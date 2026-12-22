@@ -182,7 +182,9 @@ fn a_fault_in_the_run_keeps_the_timed_cycle_and_a_changed_config_times_it_anew()
     assert_eq!(setpoints(&mut hurt), setpoints(&mut healthy));
 
     let mut other = cfg.clone();
-    other.set("table.payload_inertia_kgm2", toml::Value::Float(1.5 * cfg.f64("table.payload_inertia_kgm2").unwrap())).unwrap();
+    other
+        .set("table.payload_inertia_kgm2", toml::Value::Float(1.5 * cfg.f64("table.payload_inertia_kgm2").unwrap()))
+        .unwrap();
     let mut changed = Sim::new(entry, &cfg).unwrap();
     changed.reconfigure(entry, &other).unwrap();
     let mut fresh = Sim::new(entry, &other).unwrap();
