@@ -9,6 +9,10 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Added
 
+- Faults: parts that come loose. Slip at a torque or force limit (`pulley/slip`, `pinion/slip`, `coupling/slip`,
+  `gearbox/teeth_stripped`, `clamp/slip`, `web/slip`; the friction's heat is the budget's row `fault`) and play
+  (`pulley/bore_wear`, `screw/nut_loose`, `screw/bearing_play`, `joint/pin_wear`), on every machine with such a part and an
+  elastic model, one drive alone with `pulley.<motor>`. The serialized FMU state is format 9 (it carries what has slipped).
 - Fault injection into a running simulation: `Sim::inject`, the Python `faults`, `fault_run`, `Sim.inject_fault` and
   `Sim.fault_report`, the MCP tools `list_faults`, `inject_fault`, `clear_faults` and `run_with_faults`, the OPC UA
   node `command.fault` and the FMU string input `command.fault` (`PART:KIND[:SEVERITY]`); `sim-cli faults MACHINE`

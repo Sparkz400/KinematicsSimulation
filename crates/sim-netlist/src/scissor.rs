@@ -601,6 +601,18 @@ impl Machine for ScissorMachine {
             self.joint.gearbox.commit(s[2], s[0]);
         }
     }
+    fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        vec![(0, &self.joint.gearbox.loose)]
+    }
+    fn loose_mut(&mut self) -> Vec<&mut sim_core::Loose> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        vec![&mut self.joint.gearbox.loose]
+    }
     fn memory(&self) -> Vec<f64> {
         self.joint.gearbox.anchor.to_vec()
     }

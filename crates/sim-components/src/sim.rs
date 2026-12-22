@@ -289,6 +289,9 @@ pub struct Snapshot {
     applied: Vec<f64>,
     #[serde(default)]
     fault_energy: f64,
+    /// How far each connection that can come loose has slipped (`sim_core::Loose::slipped`); none in an older snapshot.
+    #[serde(default)]
+    slipped: Vec<f64>,
     heated: Vec<HeatedPart>,
     obstacles: Vec<Obstacle>,
     clearance: f64,
@@ -590,6 +593,17 @@ fn injection_of(
     Ok((injection, model))
 }
 
+/// How far each connection of `machine` that can come loose has slipped.
+fn slipped(machine: &dyn Machine) -> Vec<f64> {
+    machine.loose().iter().map(|(_, l)| l.slipped).collect()
+}
+
+/// Gives the connections of a machine what those of another build of it have slipped (`slipped`), so that it stands where
+/// that one stands.
+fn hand_slipped(machine: &mut dyn Machine, slipped: &[f64]) {
+    machine.loose_mut().into_iter().zip(slipped).for_each(|(l, s)| l.slipped = *s);
+}
+
 impl Sim {
     /// The machine at rest at its configured start pose.
     pub fn new(entry: &MachineEntry, cfg: &Config) -> Result<Self, ConfigError> {
@@ -748,6 +762,7 @@ impl Sim {
         }
         let (mut before, mut after, mut speed) = (vec![0.0; motors], vec![0.0; motors], vec![0.0; motors]);
         self.machine.motor_state(&self.state, &mut before, &mut speed);
+        hand_slipped(machine.as_mut(), &slipped(self.machine.as_ref()));
         self.state = machine.adopt_state(self.machine.as_ref(), &self.state);
         machine.motor_state(&self.state, &mut after, &mut speed);
         for k in 0..motors {
@@ -802,6 +817,7 @@ impl Sim {
             crash_energy: self.crash_energy,
             applied: self.injection.applied.clone(),
             fault_energy: self.fault_energy,
+            slipped: slipped(self.machine.as_ref()),
             heated: self.heated.clone(),
             obstacles: self.obstacles.clone(),
             clearance: self.clearance,
@@ -849,6 +865,9 @@ impl Sim {
         }
         // The plant as the snapshot's faults made it (its payload's mass, its air), before the next step would.
         self.sync_plant(false);
+        self.loosen(false);
+        self.machine.loose_mut().into_iter().for_each(|l| l.slipped = 0.0);
+        hand_slipped(self.machine.as_mut(), &s.slipped);
         // Each part as this machine has it, warmed as the snapshot's (a deserialized one carries no part).
         for (mine, theirs) in self.heated.iter_mut().zip(&s.heated) {
             *mine = HeatedPart { part: std::mem::take(&mut mine.part), ..theirs.clone() };
@@ -1090,6 +1109,11 @@ impl Sim {
         }
         self.refined_steps += u64::from(self.cuts > 1);
         self.machine.after_step(&mut self.state, self.dt);
+        if !self.injection.is_empty() {
+            // What the friction of loose connections took over the step.
+            let heat = |l: &mut sim_core::Loose| std::mem::take(&mut l.heat);
+            self.fault_energy -= self.machine.loose_mut().into_iter().map(heat).sum::<f64>();
+        }
         if disturbed {
             // The slot before the pushes' (`advance_with_windings`): the work the load torque took out of the machine.
             let at = self.joint.len() - 2;
@@ -1387,6 +1411,7 @@ impl Sim {
         }
         (r.last, r.steps_of) = (edits, moved);
         let before = self.machine.energy(&self.state);
+        hand_slipped(machine.as_mut(), &slipped(self.machine.as_ref()));
         self.state = machine.adopt_state(self.machine.as_ref(), &self.state);
         machine.set_memory(&self.machine.memory());
         let dropped = self.injection.dropped();
@@ -1403,10 +1428,20 @@ impl Sim {
             }
         }
         self.machine = machine;
+        self.loosen(book);
         self.feed_temperatures_back();
         if book {
             self.fault_energy += self.machine.energy(&self.state) - before;
         }
+    }
+
+    /// Sets what the faults in force have loosened in the plant (`Injection::loosen`).
+    fn loosen(&mut self, book: bool) {
+        let control = &self.control;
+        self.injection.loosen(self.machine.as_mut(), book, |k| {
+            let p = control.drive_params_of(k);
+            p.torque_of(p.max_current)
+        });
     }
 
     fn apply_faults(&mut self, book: bool) {
@@ -1414,7 +1449,7 @@ impl Sim {
             return;
         }
         let t = self.time();
-        let mut payload_touched = false;
+        let (mut payload_touched, mut moved) = (false, false);
         let cooling_before = self.injection.cooling_factor();
         for i in 0..self.injection.faults.len() {
             let (fault, severity) = (&self.injection.faults[i], self.injection.severity_at(i, t));
@@ -1441,6 +1476,7 @@ impl Sim {
                 self.fault_energy += self.machine.energy(&self.state) - before + jump;
             }
             *applied = severity;
+            moved = true;
         }
         // Fouled cooling: the parts' thermal resistance, and their time constant with it (the heat capacity stays), by the change.
         let cooling = self.injection.cooling_factor() / cooling_before;
@@ -1453,6 +1489,14 @@ impl Sim {
         if payload_touched {
             let before = self.machine.energy(&self.state);
             self.hand_plant_payload();
+            if book {
+                self.fault_energy += self.machine.energy(&self.state) - before;
+            }
+        }
+        if moved {
+            // A play that opens lets go of what the spring held in it.
+            let before = self.machine.energy(&self.state);
+            self.loosen(book);
             if book {
                 self.fault_energy += self.machine.energy(&self.state) - before;
             }

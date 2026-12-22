@@ -202,6 +202,7 @@ impl BackDriven {
         let l2 = self.lever * self.lever;
         let gear = [joint.gearbox.stiffness / l2, joint.gearbox.damping / l2];
         self.converter.apply_back(cfg, joint, output, self.back_efficiency)?;
+        joint.gearbox.loose.end = sim_core::LooseEnd::Screw;
         joint.gearbox.travel =
             self.travel.map(|t| TravelCompliance { gear, converter: [self.stiffness, self.own_damping(output)], ..t });
         Ok(())
