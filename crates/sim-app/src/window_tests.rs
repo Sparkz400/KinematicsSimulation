@@ -2257,3 +2257,187 @@ fn the_new_machine_dialog_makes_a_machine_that_runs_its_cycle() {
     // The cycle's far target is 0.9 of the stroke: 1.35 m on the stroke of 1.5 m, beyond the template's 1 m.
     d.wait("the cycle reaches past the template's stroke", |d| tool(d).is_some_and(|t| (t[0] - still[0]).abs() > 1.0));
 }
+
+/// The window in the simple mode, switched to by its button in the bar, without the first-run hints.
+fn simple_mode(lang: &'static str) -> Driver {
+    let mut d = Driver::of(MACHINES[1], lang);
+    d.button_of("simple-mode");
+    d.wait("the simple mode", |d| d.state().panels.simple && d.state().model.simple.shown.is_some());
+    d.settle();
+    d
+}
+
+/// Scrolls the simple mode's panel until the widget labelled by `key` stands in sight; where it is then.
+fn in_sight(d: &mut Driver, role: Role, key: &str) -> egui::Rect {
+    let label = d.tr(key);
+    let mut before = egui::Rect::NOTHING;
+    d.eventually(&format!("{label} in sight"), |d| {
+        let panel = d.regions()[TOOLS];
+        let middle = panel.center();
+        // The topmost, where a list has several.
+        let named = d.widgets().into_iter().filter(|w| w.role == role && w.label == label);
+        let found = named.min_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+        let Some(found) = found else { return Err("no such widget".into()) };
+        // Still, and not on its way there: a wheel's scroll runs on for some frames.
+        let still = std::mem::replace(&mut before, found.rect) == found.rect;
+        if panel.shrink(12.0).contains_rect(found.rect) {
+            d.frames(2);
+            return if still { Ok(found.rect) } else { Err("still scrolling".into()) };
+        }
+        d.move_to(Vec2::new(middle.x, middle.y));
+        d.wheel(if found.rect.center().y > middle.y { -80.0 } else { 80.0 }, MouseScrollUnit::Pixel);
+        d.frames(20);
+        Err(format!("{:?}", found.rect))
+    })
+}
+
+/// Clicks the button labelled by `key` in the simple mode's panel, wherever it has to be scrolled to.
+fn press(d: &mut Driver, key: &str) {
+    let at = in_sight(d, Role::Button, key).center();
+    d.click_at(Vec2::new(at.x, at.y));
+}
+
+/// Start, the traffic light and the way to the details and back: the same machine and config on both sides.
+#[test]
+fn the_simple_mode_judges_the_task_and_the_details_show_the_same() {
+    use sim_app::model::Outcome;
+    use sim_app::simple::Light;
+    let mut d = simple_mode("en");
+    for key in ["simple-step-machine", "simple-step-task", "simple-step-result"] {
+        let label = d.tr(key);
+        d.find_where(&label, |w| w.role == Role::Label && w.value == label);
+    }
+    assert!(!d.has(Role::Button, "Motion"), "the expert's tabs are gone");
+    assert!(matches!(d.state().model.outcome(), Outcome::None));
+    press(&mut d, "simple-start");
+    d.wait_result("the result", |d| matches!(d.state().model.outcome(), Outcome::Done(_)));
+    let Outcome::Done(found) = d.state().model.outcome() else { unreachable!() };
+    assert_eq!((found.light, found.sentences), (Light::Green, vec![d.tr("simple-ok")]));
+    let green = d.tr("simple-light-green");
+    d.find_where("the green lamp in words", |w| w.label == green || w.value == green);
+    // A slider moved takes the result away: it was of another setting.
+    let weight = d.state().model.simple.shown.as_ref().unwrap().dials[0].clone();
+    let slider = in_sight(&mut d, Role::Slider, "simple-slider-weight");
+    d.click_at(Vec2::new(slider.right() - 2.0, slider.center().y));
+    d.wait("the weight changed", |d| d.state().model.simple.shown.as_ref().unwrap().dials[0].value > weight.value);
+    assert!(matches!(d.state().model.outcome(), Outcome::Changed));
+    // To the details with everything as it is, and back, with a value the sliders cannot show named.
+    let config = d.state().model.config.clone();
+    press(&mut d, "simple-details");
+    d.wait("the expert's panels", |d| !d.state().panels.simple);
+    d.settle();
+    let motion = d.tr("ui-motion");
+    d.find(Role::Button, &motion);
+    assert_eq!(d.state().model.config, config);
+    d.state_mut().model.set_value("belt.damping_n_s_m = 1.0");
+    d.button_of("simple-mode");
+    d.wait("what is not shown", |d| d.state().model.simple.shown.as_ref().is_some_and(|s| s.hidden.len() == 1));
+}
+
+/// A part broken by one click is a fault of the config and turns the light red; the other click repairs it.
+#[test]
+fn a_part_breaks_and_is_repaired_by_a_click() {
+    use sim_app::model::Outcome;
+    use sim_app::simple::Light;
+    let mut d = simple_mode("de");
+    press(&mut d, "simple-break");
+    d.wait("a fault in the config", |d| d.state().model.fault_list().len() == 1);
+    press(&mut d, "simple-start");
+    d.wait_result("the result", |d| matches!(d.state().model.outcome(), Outcome::Done(_)));
+    let Outcome::Done(found) = d.state().model.outcome() else { unreachable!() };
+    assert_eq!(found.light, Light::Red);
+    assert_eq!(found.sentences.last(), Some(&d.tr("simple-advice-repair")));
+    press(&mut d, "simple-fix");
+    d.wait_result("a setting that works, started", |d| {
+        d.state().model.simple.fixed.is_some() && matches!(d.state().model.outcome(), Outcome::Done(_))
+    });
+    let Outcome::Done(found) = d.state().model.outcome() else { unreachable!() };
+    assert_eq!((found.light, d.state().model.fault_list().len()), (Light::Green, 0));
+    press(&mut d, "simple-fix-undo");
+    // The own setting back, and started again with it: the light is red as before.
+    d.wait_result("the fault back", |d| {
+        let red = matches!(d.state().model.outcome(), Outcome::Done(found) if found.light == Light::Red);
+        d.state().model.fault_list().len() == 1 && d.state().model.simple.fixed.is_none() && red
+    });
+    press(&mut d, "simple-repair");
+    d.wait("repaired", |d| d.state().model.fault_list().is_empty());
+}
+
+/// The four hints one after the other, and gone for good: the settings remember it, with the mode.
+#[test]
+fn the_first_hints_go_through_and_are_remembered() {
+    let mut d = simple_mode("en");
+    d.state_mut().panels.look.hint = Some(0);
+    for i in 1..=4 {
+        let title = d.tr(&format!("simple-hint-{i}-title"));
+        d.find_where(&title, |w| w.role == Role::Label && w.value == title);
+        assert_eq!(settings_of(d.state()).hints_seen, Some(false));
+        d.button_of(if i < 4 { "simple-hint-next" } else { "simple-hint-done" });
+        d.settle();
+    }
+    let stored = settings_of(d.state());
+    assert_eq!((stored.simple, stored.hints_seen), (Some(true), Some(true)));
+    d.button_of("simple-mode-expert");
+    d.wait("the expert's panels", |d| !d.state().panels.simple);
+    assert_eq!(settings_of(d.state()).simple, Some(false));
+}
+
+/// Another machine by its group and its card: no question about unsaved edits, as only the sliders were moved.
+#[test]
+fn a_card_picks_another_machine() {
+    let mut d = simple_mode("en");
+    d.state_mut().model.set_dial(0, 3.0);
+    d.frames(3);
+    let of = |m: &sim_core::MachineEntry| sim_app::simple::Offer::of(m).group;
+    let here = d.state().model.entry;
+    let other = *MACHINES.iter().find(|m| of(m) == of(here) && m.id != here.id).unwrap();
+    press(&mut d, &format!("simple-use-{}", of(here)));
+    press(&mut d, &format!("{}-simple", other.key));
+    d.wait("the other machine", |d| d.state().model.entry.id == other.id && d.state().ask.is_none());
+    d.wait("its sliders", |d| d.state().model.simple.shown.is_some() && d.state().panels.look.group.is_none());
+}
+
+/// Nothing sticks out of the simple mode's panel and nothing in it overlaps, in either language, at both sizes, with
+/// the cards open, before and after a result.
+#[test]
+fn the_simple_panel_is_not_cut_off_in_either_language() {
+    use sim_app::model::Outcome;
+    let mut problems = Vec::new();
+    for lang in LANGUAGES {
+        let mut d = simple_mode(lang);
+        press(&mut d, "simple-start");
+        d.wait_result("the result", |d| matches!(d.state().model.outcome(), Outcome::Done(_)));
+        for (width, height) in [(1920.0, 1080.0), (1280.0, 720.0)] {
+            d.resize(width, height);
+            for group in [None, Some(0), Some(4)] {
+                d.state_mut().panels.look.group = group;
+                d.settle();
+                let panel = d.regions()[TOOLS];
+                assert!(panel.width() < 0.35 * width, "the view stays large: {panel:?} of {width}");
+                let inside: Vec<Widget> = d
+                    .widgets()
+                    .into_iter()
+                    .filter(|w| w.rect.is_positive() && w.rect.center().x > panel.left() && w.rect.top() >= panel.top())
+                    .filter(|w| {
+                        !matches!(w.role, Role::TextRun | Role::GenericContainer | Role::Unknown | Role::ScrollBar)
+                    })
+                    .collect();
+                assert!(inside.len() > 10);
+                for (i, a) in inside.iter().enumerate() {
+                    let name = |w: &Widget| format!("{:?} {:?}{:?} {:?}", w.role, w.label, w.value, w.rect);
+                    if a.rect.left() < panel.left() || a.rect.right() > panel.right() {
+                        problems.push(format!("{lang} {width} {group:?}: cut off: {}", name(a)));
+                    }
+                    for b in &inside[i + 1..] {
+                        let overlap = a.rect.intersect(b.rect);
+                        let within = a.rect.contains_rect(b.rect) || b.rect.contains_rect(a.rect);
+                        if overlap.width() > 1.0 && overlap.height() > 1.0 && !within {
+                            problems.push(format!("{lang} {width} {group:?}: overlap: {} and {}", name(a), name(b)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}

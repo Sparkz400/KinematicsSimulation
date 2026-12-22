@@ -510,7 +510,7 @@ pub fn move_map(entry: &MachineEntry, config: &Config, m: &MapInputs, progress: 
 
 /// `work` for 0..count on every processor, the results in order, counted in `progress`; `None` where it was cancelled
 /// (no new run starts then).
-fn on_cores<T: Send>(count: usize, progress: &Progress, work: impl Fn(usize) -> T + Sync) -> Option<Vec<T>> {
+pub(crate) fn on_cores<T: Send>(count: usize, progress: &Progress, work: impl Fn(usize) -> T + Sync) -> Option<Vec<T>> {
     progress.total.fetch_add(count, Relaxed);
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(count.max(1));
     let next = std::sync::atomic::AtomicUsize::new(0);

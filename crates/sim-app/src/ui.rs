@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use toml::Value;
 
 mod search_views;
+pub mod simple;
 
 // The palette. Each colour stands for one thing, the same in the panels as in the 3D view: amber what is planned,
 // cyan what is measured or travelled, red what is over its limit. Green only marks a check that passes. The neutral
@@ -108,7 +109,8 @@ pub fn apply_theme(ctx: &egui::Context, light: bool) {
         (graphite(), graphite(), inset(), neutral([42, 46, 52], [234, 236, 239]));
     (v.hyperlink_color, v.warn_fg_color, v.error_fg_color) = (PLAN, PLAN, LIMIT);
     v.selection.bg_fill = Color32::from_rgba_unmultiplied(76, 201, 217, 70);
-    v.selection.stroke = Stroke::new(1.0, ACTUAL);
+    // The cyan of the plots, darker on a light panel so that a picked button's text can be read.
+    v.selection.stroke = Stroke::new(1.0, neutral([76, 201, 217], [10, 98, 112]));
     v.window_stroke = Stroke::new(1.0, machined());
     let w = &mut v.widgets;
     w.noninteractive.bg_stroke = Stroke::new(1.0, machined());
@@ -289,6 +291,9 @@ pub struct PanelState {
     pub place_after: Option<usize>,
     /// The light theme in place of the dark one.
     pub light: bool,
+    /// The simple mode in place of the expert's panels, and what it keeps (`simple::Look`).
+    pub simple: bool,
+    pub look: simple::Look,
 }
 
 /// What the user did this frame. Collected while drawing, applied afterwards.
@@ -387,6 +392,12 @@ pub enum Action {
     PickMode(Option<usize>),
     /// The cycle is run with each bounded value at its bounds, for the bands over its traces (`Model::trace_bands`).
     TraceBands,
+    /// The simple mode: a slider of the machine's offer at a value, one of its faults put in (`true`) or taken out, the
+    /// machine started anew and judged, and the search for a setting that passes.
+    Dial(usize, f64),
+    Broken(usize, bool),
+    StartSimple,
+    MakeItWork,
 }
 
 /// How much of its limit a check uses (`analysis::utilisation`): 1 is at the limit, above 1 over it. `None` where
@@ -495,12 +506,36 @@ pub fn load_color(model: &Model, id: &str, nth: usize) -> Option<Color32> {
 /// limit chosen, not one measured.
 pub const SPEEDS: std::ops::RangeInclusive<f64> = 0.01..=10.0;
 
+/// The language of the window.
+fn language(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
+    let name = |lang: &str| model.tr.tr(&format!("lang-{lang}")).to_string();
+    ComboBox::from_id_salt("language").width(90.0).selected_text(name(model.lang)).show_ui(ui, |ui| {
+        for lang in LANGUAGES {
+            if ui.selectable_label(*lang == model.lang, name(lang)).clicked() {
+                actions.push(Action::Language(lang));
+            }
+        }
+    });
+}
+
+/// While the view is recorded, a sign of it and its Stop button.
+fn recording_sign(ui: &mut Ui, model: &Model, recording: bool, actions: &mut Vec<Action>) {
+    if recording {
+        ui.separator();
+        ui.label(RichText::new(model.tr.tr("ui-recording")).color(LIMIT).strong());
+        if ui.button(model.tr.tr("ui-recording-stop")).clicked() {
+            actions.push(Action::Record(false));
+        }
+    }
+}
+
 /// The bar on top: machine and language, run and speed, the open config file, and how close the analysed cycle
 /// runs each part to its limit, the tightest checks as gauges. A gauge opens its check in the tools panel. While the
 /// view is `recording`, a sign of it and its Stop button, out of the frames (the view's own controls are hidden then).
 pub fn top_bar(ui: &mut Ui, model: &Model, panels: PanelState, recording: bool, actions: &mut Vec<Action>) {
     let tr = |key: &str| model.tr.tr(key).to_string();
     ui.horizontal_centered(|ui| {
+        simple::mode_switch(ui, model, panels, actions);
         ComboBox::from_id_salt("machine").selected_text(RichText::new(tr(model.entry.key)).strong()).show_ui(
             ui,
             |ui| {
@@ -511,16 +546,7 @@ pub fn top_bar(ui: &mut Ui, model: &Model, panels: PanelState, recording: bool, 
                 }
             },
         );
-        ComboBox::from_id_salt("language").width(90.0).selected_text(tr(&format!("lang-{}", model.lang))).show_ui(
-            ui,
-            |ui| {
-                for lang in LANGUAGES {
-                    if ui.selectable_label(*lang == model.lang, tr(&format!("lang-{lang}"))).clicked() {
-                        actions.push(Action::Language(lang));
-                    }
-                }
-            },
-        );
+        language(ui, model, actions);
         ui.separator();
         if ui.button(tr(if model.paused { "ui-resume" } else { "ui-pause" })).clicked() {
             actions.push(Action::Pause(!model.paused));
@@ -542,13 +568,7 @@ pub fn top_bar(ui: &mut Ui, model: &Model, panels: PanelState, recording: bool, 
         if ui.checkbox(&mut light, tr("ui-theme-light")).changed() {
             actions.push(Action::Panels(PanelState { light, ..panels }));
         }
-        if recording {
-            ui.separator();
-            ui.label(RichText::new(tr("ui-recording")).color(LIMIT).strong());
-            if ui.button(tr("ui-recording-stop")).clicked() {
-                actions.push(Action::Record(false));
-            }
-        }
+        recording_sign(ui, model, recording, actions);
         if let Some(name) = std::path::Path::new(&model.file).file_name() {
             ui.separator();
             ui.label(RichText::new(name.to_string_lossy()).color(dim())).on_hover_text(&model.file);

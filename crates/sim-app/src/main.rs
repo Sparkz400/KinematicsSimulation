@@ -33,7 +33,7 @@ use bevy_egui::{
     EguiContexts, EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass, EguiTextureHandle, EguiUserTextures,
     PrimaryEguiContext, egui,
 };
-use sim_app::model::{Analysis, Message, Model};
+use sim_app::model::{Analysis, JobRef, Message, Model};
 use sim_app::runs::{History, Run, RunKind, Units, trail_until};
 use sim_app::session::{Event, Request, Session, TrailPoint};
 use sim_app::settings::{self, Settings};
@@ -201,6 +201,7 @@ fn main() {
     // What the last run left (`settings`): under the values the environment and the arguments give.
     let settings_file = settings::path(env);
     let (stored, note) = settings_file.as_deref().map(settings::load).unwrap_or_default();
+    let simple = stored.starts_simple(settings_file.as_deref().is_some_and(std::path::Path::exists));
     let lang = settings::language(
         LANGUAGES,
         env("SIM_APP_LANG").as_deref(),
@@ -256,7 +257,14 @@ fn main() {
     if let Some(file) = settings_file {
         app.insert_resource(file);
     }
-    app.world_mut().resource_mut::<State>().panels.light = stored.light.unwrap_or(false);
+    let look = ui::simple::Look {
+        hint: (!stored.hints_seen.unwrap_or(false)).then_some(0),
+        price: stored.kwh_price,
+        hours: stored.hours_per_year,
+        ..default()
+    };
+    app.world_mut().resource_mut::<State>().panels =
+        ui::PanelState { light: stored.light.unwrap_or(false), simple, look, ..default() };
     app.run();
 }
 
@@ -308,6 +316,10 @@ fn settings_of(state: &State) -> Settings {
         // opened is none.
         config_file: Some(model.file.clone()),
         machine: Some(model.entry.id.to_string()),
+        simple: Some(state.panels.simple),
+        hints_seen: Some(state.panels.look.hint.is_none()),
+        kwh_price: state.panels.look.price,
+        hours_per_year: state.panels.look.hours,
     }
 }
 
@@ -1667,58 +1679,97 @@ fn panels(
     );
     // The bar on top and the scopes below span the window; setup and tools flank the view between them.
     let edge = egui::Frame::new().fill(ui::graphite()).inner_margin(egui::Margin::symmetric(10, 6));
+    // The simple mode has one panel, right of the view, and the messages below it.
+    let simple = state.panels.simple;
+    if simple {
+        state.model.refresh_simple();
+        if state.model.simple.start_again {
+            actions.push(Action::StartSimple);
+        }
+    }
     let top = egui::Panel::top("bar")
         .exact_size(52.0)
         .frame(edge)
-        .show(&mut root, |ui| ui::top_bar(ui, &state.model, state.panels, state.recording.is_some(), &mut actions))
-        .response
-        .rect;
-    let bottom = egui::Panel::bottom("scopes")
-        .resizable(true)
-        .default_size(250.0)
-        .frame(edge)
         .show(&mut root, |ui| {
-            ui::scopes(ui, &state.model, state.timeline, state.panels, &mut actions);
-            // The panel keeps its height whatever it holds: with the kept runs (none yet, or plots that shrink to
-            // fit) it shrank to some 60 pixels and stayed so. Only where room is left: the scopes fill it, and an
-            // allocation past the end grew the panel by a gap each frame.
-            let room = ui.available_size();
-            if room.y > 1.0 {
-                ui.allocate_space(room);
-            }
+            let bar = if simple { ui::simple::bar } else { ui::top_bar };
+            bar(ui, &state.model, state.panels, state.recording.is_some(), &mut actions)
         })
         .response
         .rect;
     let side = egui::Frame::new().fill(ui::graphite()).inner_margin(egui::Margin::same(10));
-    let left = egui::Panel::left("setup")
-        .resizable(true)
-        .default_size(270.0)
-        .frame(side)
-        .show(&mut root, |ui| in_width(ui, |ui| ui::setup(ui, &state.model, state.panels, &mut actions)))
-        .response
-        .rect;
-    let scene = shown(&state.model, &state.recorded, state.timeline);
-    let right = egui::Panel::right("tools")
-        .resizable(true)
-        .default_size(430.0)
-        .frame(side)
-        .show(&mut root, |ui| {
-            in_width(ui, |ui| {
-                let ghost = state.ghost.is_some();
-                ui::tools(
-                    ui,
-                    &state.model,
-                    scene,
-                    state.panels,
-                    &mut actions,
-                    state.scroll,
-                    ghost,
-                    state.overlays.tolerance,
-                )
+    let whole = ctx.viewport_rect();
+    let steps = simple.then(|| {
+        egui::Panel::right("steps")
+            .resizable(false)
+            .exact_size(ui::simple::panel_width(whole.width()))
+            .frame(side)
+            .show(&mut root, |ui| {
+                in_width(ui, |ui| ui::simple::panel(ui, &state.model, state.panels, state.scroll, &mut actions))
             })
-        })
-        .response
-        .rect;
+            .response
+            .rect
+    });
+    let bottom = if simple {
+        // Limits beyond the drive's rating are said by the traffic light, in plain words.
+        let to_say = state.model.messages.iter().any(|(key, _)| !key.starts_with("limit-"));
+        let messages = to_say.then(|| {
+            let strip = egui::Panel::bottom("steps-messages").frame(edge);
+            strip.show(&mut root, |ui| ui::simple::message_strip(ui, &state.model, &mut actions)).response.rect
+        });
+        messages.unwrap_or(egui::Rect::from_min_max(whole.left_bottom(), whole.right_bottom()))
+    } else {
+        egui::Panel::bottom("scopes")
+            .resizable(true)
+            .default_size(250.0)
+            .frame(edge)
+            .show(&mut root, |ui| {
+                ui::scopes(ui, &state.model, state.timeline, state.panels, &mut actions);
+                // The panel keeps its height whatever it holds: with the kept runs (none yet, or plots that shrink to
+                // fit) it shrank to some 60 pixels and stayed so. Only where room is left: the scopes fill it, and an
+                // allocation past the end grew the panel by a gap each frame.
+                let room = ui.available_size();
+                if room.y > 1.0 {
+                    ui.allocate_space(room);
+                }
+            })
+            .response
+            .rect
+    };
+    let left = if simple {
+        egui::Rect::from_min_max(whole.left_top(), whole.left_bottom())
+    } else {
+        egui::Panel::left("setup")
+            .resizable(true)
+            .default_size(270.0)
+            .frame(side)
+            .show(&mut root, |ui| in_width(ui, |ui| ui::setup(ui, &state.model, state.panels, &mut actions)))
+            .response
+            .rect
+    };
+    let scene = shown(&state.model, &state.recorded, state.timeline);
+    let right = steps.unwrap_or_else(|| {
+        egui::Panel::right("tools")
+            .resizable(true)
+            .default_size(430.0)
+            .frame(side)
+            .show(&mut root, |ui| {
+                in_width(ui, |ui| {
+                    let ghost = state.ghost.is_some();
+                    ui::tools(
+                        ui,
+                        &state.model,
+                        scene,
+                        state.panels,
+                        &mut actions,
+                        state.scroll,
+                        ghost,
+                        state.overlays.tolerance,
+                    )
+                })
+            })
+            .response
+            .rect
+    });
 
     // The 3D camera draws into what the panels leave free.
     let scale = window.scale_factor();
@@ -1735,7 +1786,7 @@ fn panels(
     // The view's own controls float over its top left corner. While recording, they, the timeline and the tool
     // view are hidden, so that the frames show the view alone; Stop is then in the top bar.
     let recording = state.recording.is_some();
-    let controls = (!recording).then(|| {
+    let controls = (!recording && !simple).then(|| {
         egui::Area::new("view-controls".into())
             .fixed_pos(egui::pos2(left.right() + 10.0, view_top + 10.0))
             .show(ctx, |ui| {
@@ -1758,6 +1809,7 @@ fn panels(
     });
     // The timeline floats over the view's bottom edge, once there is a scene to go back to.
     let span = state.recorded.front().zip(state.recorded.back()).map(|((first, _), (last, _))| (*first, *last));
+    let span = span.filter(|_| !simple);
     let timeline = span.filter(|_| !recording).map(|span| {
         let width = (right.left() - left.right() - 36.0).max(100.0);
         let area = egui::Area::new("timeline".into())
@@ -1766,13 +1818,20 @@ fn panels(
         area.show(ctx, |ui| ui::timeline(ui, &state.model, state.timeline, span, width, &mut actions)).response.rect
     });
     // The tool view in the view's bottom right corner, above the timeline.
-    let tool_picture = (state.overlays.tool_view && !recording).then(|| {
+    let tool_picture = (state.overlays.tool_view && !recording && !simple).then(|| {
         let above = timeline.map_or(view_bottom, |t| t.top()) - 8.0;
         let area = egui::Area::new("tool-view".into())
             .pivot(egui::Align2::RIGHT_BOTTOM)
             .fixed_pos(egui::pos2(right.left() - 10.0, above));
         let frame = egui::Frame::new().stroke(egui::Stroke::new(1.0, ui::machined())).corner_radius(3);
         area.show(ctx, |ui| frame.show(ui, |ui| ui.image((tool_view.0, TOOL_VIEW_SIZE)))).response.rect
+    });
+    // The first-run hint, beside the part of the panel it is about.
+    let hint = (simple && !recording && state.panels.look.hint.is_some()).then(|| {
+        let area = egui::Area::new("first-hint".into())
+            .pivot(egui::Align2::RIGHT_TOP)
+            .fixed_pos(egui::pos2(right.left() - 16.0, view_top + 16.0));
+        area.show(ctx, |ui| ui::simple::hints(ui, &state.model, state.panels, &mut actions)).response.rect
     });
     // Space replays, the arrow keys step, while the pointer is over the view (or the timeline on it) and no field
     // takes the keys.
@@ -1840,6 +1899,8 @@ fn panels(
         .chain(ghost)
         .chain(clearance)
         .chain(travel)
+        // The values are the expert's: no layperson's figures.
+        .filter(|_| !simple)
         .filter_map(|(rank, pos, text)| {
             let at = camera.world_to_viewport(camera_transform, pos).ok()?;
             let at = egui::pos2(at.x, at.y);
@@ -1851,7 +1912,7 @@ fn panels(
     // By rank, then top to bottom, each label where it is free of those placed before, of the view's controls and of
     // the timeline.
     labels.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.y.total_cmp(&b.1.y)));
-    state.covered = [controls, timeline, tool_picture].into_iter().flatten().collect();
+    state.covered = [controls, timeline, tool_picture, hint].into_iter().flatten().collect();
     let mut taken: Vec<egui::Rect> = state.covered.iter().map(|r| r.expand(4.0)).collect();
     // The view's aids in its bottom left corner, over the timeline: the axes' triad, and by it the grid's cell size.
     let mut corner = egui::pos2(left.right() + 10.0, timeline.map_or(view_bottom, |t| t.top()) - 10.0);
@@ -1948,6 +2009,10 @@ fn panels(
     for action in actions {
         let model = &mut state.model;
         match action {
+            // In the simple mode the sliders' places are no work to save: only what they do not show is asked about.
+            Action::Machine(entry) if simple && model.simple.shown.as_ref().is_some_and(|s| s.hidden.is_empty()) => {
+                switch_machine(state, entry);
+            }
             Action::Machine(entry) if model.dirty() => state.ask = Some(Ask::Machine(entry)),
             Action::Machine(entry) => switch_machine(state, entry),
             Action::NewMachine if model.dirty() => state.ask = Some(Ask::New),
@@ -2009,6 +2074,15 @@ fn panels(
             Action::Panels(panels) => {
                 // Another theme is put in place next frame.
                 state.themed &= panels.light == state.panels.light;
+                if panels.simple != state.panels.simple {
+                    // The view has another size, and the simple mode no switches for the timeline, the mode shown and
+                    // the compared run.
+                    state.fit = true;
+                    if panels.simple {
+                        go_live(state);
+                        (state.overlays.mode, state.ghost) = (false, None);
+                    }
+                }
                 state.panels = panels;
             }
             Action::Exaggeration(factor) => model.set_exaggeration(factor),
@@ -2125,6 +2199,15 @@ fn panels(
                 state.overlays.mode |= i.is_some();
             }
             Action::TraceBands => model.trace_bands(),
+            Action::Dial(i, value) => model.set_dial(i, value),
+            Action::Broken(i, broken) => model.set_broken(i, broken),
+            Action::StartSimple => {
+                forget_run(state);
+                go_live(state);
+                state.recorded.clear();
+                state.model.start_simple();
+            }
+            Action::MakeItWork => model.make_it_work(),
         }
     }
     Ok(())
@@ -2381,6 +2464,7 @@ fn label_place(at: egui::Pos2, size: egui::Vec2, room: egui::Rect, taken: &[egui
 /// search, path, trace, sweep, tuning, runs (with the runs in the bottom panel) or views) opens that tab of it,
 /// SIM_APP_SETUP (motion, effects, parameters or config) that of the setup panel, SIM_APP_SIZE ("1280x720") sizes the
 /// window,
+/// SIM_APP_SIMPLE shows the simple mode in place of the panels, with what its words ask for (below).
 /// SIM_APP_THEME=light shows the light theme, and SIM_APP_WORKSPACE_Z (in the third axis's unit) sets
 /// the height of the workspace map in the path tab. SIM_APP_PART (a part's id,
 /// e.g. "motor", or "motor,1" for the second of them) picks that part as a click would. SIM_APP_SCRUB (seconds)
@@ -2483,6 +2567,35 @@ fn developer_hooks(
             }
             state.panels.light = asked("SIM_APP_THEME").is_some_and(|theme| theme == "light");
             state.themed = false;
+            // SIM_APP_SIMPLE: the simple mode, as words: "start" (its cycle is run and judged), "fix" (and then made to
+            // work), "hint-1" to "hint-4", "cards-0" to "cards-4" (a group's machine cards), "break-0"... (a fault put
+            // in), "dial-0=2.5" (a slider's place and value).
+            if let Some(words) = asked("SIM_APP_SIMPLE") {
+                (state.panels.simple, state.panels.look.hint) = (true, None);
+                state.fit = true;
+                state.model.refresh_simple();
+                for word in words.split(',') {
+                    let number = |prefix: &str| word.strip_prefix(prefix).and_then(|n| n.parse::<usize>().ok());
+                    state.panels.look.hint = number("hint-").map(|i| i - 1).or(state.panels.look.hint);
+                    state.panels.look.group = number("cards-").or(state.panels.look.group);
+                    if let Some(i) = number("break-") {
+                        state.model.set_broken(i, true);
+                    }
+                    if let Some((i, value)) = word.strip_prefix("dial-").and_then(|w| w.split_once('='))
+                        && let (Ok(i), Ok(value)) = (i.parse(), value.parse())
+                    {
+                        state.model.set_dial(i, value);
+                    }
+                    state.model.refresh_simple();
+                }
+                if words.contains("start") {
+                    state.model.start_simple();
+                }
+                if words.contains("fix") {
+                    state.model.make_it_work();
+                }
+                return;
+            }
             if let Some(height) = asked("SIM_APP_WORKSPACE_Z").and_then(|z| z.parse().ok()) {
                 state.model.inputs.workspace_z = Some(height);
             }
@@ -2595,7 +2708,12 @@ fn developer_hooks(
         }
         // Wait here until the background jobs have answered. The second after that is for the tables' new
         // letters: they reach the picture a frame after they are first drawn.
-        480 if state.model.tuning_running() || state.model.analysis_running() => state.frame -= 1,
+        480 if state.model.tuning_running()
+            || state.model.analysis_running()
+            || state.model.job_progress(JobRef::Fix).is_some() =>
+        {
+            state.frame -= 1;
+        }
         500 => {
             if let Some(back) = std::env::var("SIM_APP_SCRUB").ok().and_then(|s| s.parse::<f64>().ok())
                 && let Some((last, _)) = state.recorded.back()
