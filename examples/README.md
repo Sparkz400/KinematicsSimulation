@@ -104,7 +104,8 @@ b,1.658000,0.391303,0.153789,394.6258,0.1032,0.1211,...,1.702e-4,...
 torque in the faster plan, because the axes' jerk limit (100 m/s³ by default) decides nearly everywhere; with
 `--set axis.x.max_jerk_m_s3=...` (and `axis.z`) raised the path gets faster still, until a motor or belt rating binds. The
 path error grows from 0.13 to 0.17 mm: check it against your tolerance. A time-optimal plan keeps every rating that
-holds at a point of the path; it does not know the winding's warming over the cycle, so run `verdicts` on it as well.
+holds at a point of the path and, by a prediction, the motors', drives' and gearboxes' limits over the cycle; it does
+not know the settling, so run `verdicts` on it as well.
 
 ## What happens in an E-stop?
 
