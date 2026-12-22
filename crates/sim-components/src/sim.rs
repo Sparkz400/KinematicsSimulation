@@ -793,6 +793,12 @@ impl Sim {
         self.rebuild = rebuild_of(entry, cfg, &self.injection);
         self.apply_faults_after(false, Some(&old));
         self.machine.set_breakage(&breakage);
+        // What the new config has just broken off is not among the pieces kept (a break's event only adds what is missing).
+        for (fault, &severity) in self.injection.faults.iter().zip(&self.injection.applied) {
+            if severity > 0.0 && crate::inject::BREAKS.contains(&fault.kind.as_str()) {
+                self.machine.fault_event(&mut self.state, &fault.part, &fault.kind, severity);
+            }
+        }
         self.feed_temperatures_back();
         self.substeps = substeps;
         Ok(())
