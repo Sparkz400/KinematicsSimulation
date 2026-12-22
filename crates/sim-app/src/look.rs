@@ -186,7 +186,7 @@ fn motor_axis(part: &Part, parts: &[Part]) -> Vec3 {
         _ => long,
     };
     let sign = towards.map_or(-1.0, |d| if d[axis] < 0.0 { -1.0 } else { 1.0 });
-    Vec3::from(Vec3::AXES[axis]) * sign
+    Vec3::AXES[axis] * sign
 }
 
 /// Which end of a motor in a cylinder its flange is at: `None` where what it drives stands beside it.
@@ -212,7 +212,7 @@ pub fn pieces(design: Design, size: Vec3) -> Option<Pieces> {
         Design::Rod => Some(solid::jointed_rod(size.x / 2.0, size.y)),
         Design::Profile(axis) => {
             // The profile is made along y: turned to the box's long axis, its width and depth are the other two.
-            let turn = solid::upright(Vec3::from(Vec3::AXES[axis]));
+            let turn = solid::upright(Vec3::AXES[axis]);
             let own = (turn.inverse() * size).abs();
             body(solid::profile(own.x, own.y, own.z).moved(Transform::from_rotation(turn)))
         }

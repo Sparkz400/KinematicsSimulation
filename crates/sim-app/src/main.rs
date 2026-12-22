@@ -2356,7 +2356,9 @@ fn developer_hooks(
                 travel: has("travel"),
                 ortho: has("ortho"),
                 turntable: has("turntable"),
-                quality: asked("SIM_APP_QUALITY").and_then(|id| Quality::from_id(&id)).unwrap_or_default(),
+                quality: asked("SIM_APP_QUALITY")
+                    .and_then(|id| Quality::from_id(&id))
+                    .unwrap_or(state.overlays.quality),
                 ..Default::default()
             };
             if let Some(effect) = words.iter().find_map(|w| w.strip_prefix("compare-")) {
@@ -2541,12 +2543,7 @@ fn developer_hooks(
                 frames.push(clock.delta_secs_f64() * 1e3);
                 state.frame -= 1;
             } else if wanted > 0 {
-                let mut times = frames.split_off(30);
-                times.sort_by(f64::total_cmp);
-                let mean = times.iter().sum::<f64>() / times.len() as f64;
-                let at = |share: f64| times[((times.len() - 1) as f64 * share) as usize];
-                let quality = state.overlays.quality.id();
-                println!("frame time, {quality}: mean {mean:.2} ms, median {:.2} ms, 99 % {:.2} ms", at(0.5), at(0.99));
+                stage::print_times(frames.split_off(30), state.overlays.quality);
             }
         }
         500 => {
