@@ -3,7 +3,7 @@
 //! the same undo.
 
 use super::*;
-use crate::simple::{Dial, Figures, Fix, Light, Offer, Room, Step, decimal, light, make_it_work, planned, sentences};
+use crate::simple::{Dial, Figures, Fix, Light, Offer, Room, Step, decimal, light, make_it_work, sentences};
 
 /// What the simple mode shows of a config, worked out when the config changes (`Model::refresh_simple`).
 pub struct Shown {
@@ -14,8 +14,6 @@ pub struct Shown {
     pub broken: Vec<bool>,
     /// What the config holds that the sliders and faults do not show, by its labels.
     pub hidden: Vec<String>,
-    /// The time of a cycle the machine moves, s.
-    moving_s: f64,
 }
 
 #[derive(Default)]
@@ -30,6 +28,10 @@ pub struct Simple {
     started: Option<Config>,
     /// A setting was found and put into the config: the window starts the machine anew with it.
     pub start_again: bool,
+    /// What "Make it work" answered where it changed nothing, and the config it said that of.
+    no_fix: Option<(Config, Message)>,
+    /// The simulation refused the last change, and the config is back at what it was before.
+    pub refused: bool,
 }
 
 /// Where the result of the simple mode stands.
@@ -51,12 +53,41 @@ pub struct Verdicts {
     pub technical: Vec<String>,
     /// Some limits judged against are estimates, not a maker's figures.
     pub estimates: bool,
-    pub figures: Figures,
+    /// `None` where the machine does not do its task (red, or a fault is on): nobody gets these parts an hour.
+    pub figures: Option<Figures>,
 }
 
 impl Model {
-    /// Works out what the simple mode shows, where the config has changed since.
+    /// The simple mode shown in place of the expert's panels, or left (`on` false): the machine runs in real time and is
+    /// drawn as it is there, where only the expert's panels have the speed and the exaggeration. A machine still as it
+    /// is shipped starts where the simple mode has it (`Offer::start`), one step to undo.
+    pub fn show_simple(&mut self, on: bool) {
+        self.pace_of_view(on);
+        if on && self.config == self.entry.config() {
+            match Offer::of(self.entry).start(self.entry) {
+                Ok(start) if start != self.config => {
+                    let before = std::mem::replace(&mut self.config, start);
+                    // Nothing of the user's: no work to save.
+                    self.clean = self.config.clone();
+                    self.record_edit(before, None);
+                    self.reconfigure();
+                }
+                Ok(_) => {}
+                Err(e) => self.say((e.key(), e.detail().into())),
+            }
+        }
+    }
+
+    fn pace_of_view(&mut self, simple: bool) {
+        let (speed, exaggeration) = if simple { (1.0, 1.0) } else { (self.speed, self.exaggeration) };
+        self.session.send(Request::Speed(speed));
+        self.session.send(Request::Exaggeration(exaggeration));
+    }
+
+    /// Works out what the simple mode shows, where the config has changed since, and takes in what "Make it work" found:
+    /// only here, so that it never changes the config under the expert's panels.
     pub fn refresh_simple(&mut self) {
+        self.poll_simple();
         if self.simple.fixed.as_ref().is_some_and(|fix| fix.config != self.config) {
             self.simple.fixed = None;
         }
@@ -73,16 +104,22 @@ impl Model {
         self.simple.shown = Some(Shown {
             dials: offer.dials(self.entry, &self.config),
             broken: offer.broken(&self.config),
-            moving_s: planned(self.entry, &self.config).map_or(0.0, |(_, moving)| moving),
             config: self.config.clone(),
             offer,
             hidden,
         });
     }
 
+    /// The config is no file's and differs from the machine's only by the sliders and faults shown: no work to save, only
+    /// what they do not show is asked about.
+    pub fn only_sliders(&self) -> bool {
+        self.file.is_empty() && self.simple.shown.as_ref().is_some_and(|s| s.hidden.is_empty())
+    }
+
     /// Slider `i` of the offer at `value`; a drag is one step to undo.
     pub fn set_dial(&mut self, i: usize, value: f64) {
         let Some(shown) = &self.simple.shown else { return };
+        self.simple.refused = false;
         match shown.offer.set(self.entry, &self.config, i, value) {
             Ok(next) => {
                 let before = std::mem::replace(&mut self.config, next);
@@ -90,7 +127,7 @@ impl Model {
                 self.record_edit(before, Some(&format!("simple.{i}")));
                 self.reconfigure();
             }
-            Err(e) => self.say((e.key(), e.detail().into())),
+            Err(_) => self.simple.refused = true,
         }
     }
 
@@ -99,7 +136,7 @@ impl Model {
         let Some((part, kind)) = self.simple.shown.as_ref().and_then(|s| s.offer.faults.get(i).cloned()) else {
             return;
         };
-        self.simple.own = true;
+        (self.simple.own, self.simple.refused) = (true, false);
         if broken {
             self.add_fault(&part, &kind);
         } else if let Some(at) = self.fault_list().iter().position(|f| f.part == part && f.kind == kind) {
@@ -111,7 +148,7 @@ impl Model {
     /// background. (An enable and a start on the running machine would not do: it is busy, or stands where a fault
     /// left it.)
     pub fn start_simple(&mut self) {
-        self.simple.start_again = false;
+        (self.simple.start_again, self.simple.refused) = (false, false);
         self.analysis_jobs.retain(|(kind, ..)| *kind != Analysis::Cycle);
         self.simple.started = Some(self.config.clone());
         match Session::start(self.entry, &self.config) {
@@ -127,8 +164,7 @@ impl Model {
         self.sent.clear();
         (self.history, self.frozen, self.trail) = (History::new(HISTORY), None, None);
         self.set_paused(false);
-        self.set_speed(self.speed);
-        self.set_exaggeration(self.exaggeration);
+        self.pace_of_view(true);
         self.command(Command::StartCycle);
         // The error bands are the expert's: many more runs than a first look needs.
         let bands = std::mem::take(&mut self.inputs.bands);
@@ -140,6 +176,7 @@ impl Model {
     pub fn make_it_work(&mut self) {
         let (entry, config, offer) = (self.entry, self.config.clone(), Offer::of(self.entry));
         let started = config.clone();
+        self.simple.no_fix = None;
         let job = Job::spawn(move |progress| make_it_work(entry, &config, &offer, progress));
         self.simple.job = Some((started, job));
     }
@@ -149,14 +186,14 @@ impl Model {
     }
 
     /// Takes in the setting "Make it work" found: one step to undo.
-    pub(super) fn poll_simple(&mut self) {
+    fn poll_simple(&mut self) {
         let Some((config, result)) = self.simple.job.as_ref().and_then(|(c, job)| Some((c.clone(), answer(job)?)))
         else {
             return;
         };
         self.simple.job = None;
-        match result {
-            Ok(_) if config != self.config => self.say(("ui-analysis-stale", String::new())),
+        let answer = match result {
+            Ok(_) if config != self.config => ("simple-fix-stale", String::new()),
             Ok(fix) => {
                 let before = std::mem::replace(&mut self.config, fix.config.clone());
                 self.simple.own = true;
@@ -164,9 +201,26 @@ impl Model {
                 self.reconfigure();
                 self.show_parts();
                 (self.simple.fixed, self.simple.start_again) = (Some(fix), true);
+                return;
             }
-            Err(message) => self.say(message),
+            Err(message) if message.0 == "simple-fix-none" => message,
+            Err(("ui-job-cancelled", _)) => ("simple-fix-stopped", String::new()),
+            Err(_) => ("simple-fix-not-possible", String::new()),
+        };
+        self.simple.no_fix = Some((self.config.clone(), answer));
+    }
+
+    /// What "Make it work" said of the config as it is where it changed nothing, and what to change instead.
+    pub fn no_fix(&self) -> Option<Vec<String>> {
+        let (_, (key, check)) = self.simple.no_fix.as_ref().filter(|(config, _)| *config == self.config)?;
+        let left = if check.is_empty() { String::new() } else { self.tr.tr(&format!("simple-check-{check}")).into() };
+        let mut lines = vec![self.tr.tr_arg(key, &left)];
+        let dials = self.simple.shown.iter().flat_map(|s| &s.dials).filter(|d| d.kind != "time");
+        let names: Vec<String> = dials.map(|d| self.tr.tr(&format!("simple-slider-{}", d.kind)).into()).collect();
+        if ["simple-fix-none", "simple-fix-not-possible"].contains(key) && !names.is_empty() {
+            lines.push(self.tr.tr_arg("simple-advice-sliders", &names.join(", ")));
         }
+        Some(lines)
     }
 
     /// The result to show: only ever that of the config as it is.
@@ -185,29 +239,27 @@ impl Model {
         let marks = self.cycle_marks.as_ref();
         let gaps = marks.map(|m| m.not_judged.iter().filter(|n| NotJudged::is_gap(n)).count());
         let shown = self.simple.shown.as_ref();
-        let broken = shown.is_some_and(|s| s.broken.contains(&true));
+        let faulty = self.config.array("fault").is_ok_and(|list| !list.is_empty());
+        let broken: Vec<(String, String)> = shown.map_or(Vec::new(), |s| {
+            s.offer.faults.iter().zip(&s.broken).filter(|(_, on)| **on).map(|(fault, _)| fault.clone()).collect()
+        });
         let at_bounds = marks.map_or(0, |m| m.counts.fail_within_bounds);
-        let light = light(verdicts, load.tripped, gaps, at_bounds, broken);
+        let light = light(verdicts, load.tripped, gaps, at_bounds, faulty);
         let has = |kind: &str| shown.is_some_and(|s| s.dials.iter().any(|d| d.kind == kind));
-        let room = Room {
-            lighter: has("weight"),
-            slower: has("time"),
-            pause: has("pause"),
-            broken,
-            moving_s: shown.map_or(0.0, |s| s.moving_s),
-        };
+        let room = Room { lighter: has("weight"), slower: has("time"), pause: has("pause") };
         let technical = verdicts.iter().filter(|v| !v.ok).map(|v| {
             let (value, limit) = short_pair(v.value, v.limit, v.ok);
             format!("{}: {value} / {limit}", self.tr.tr(&self.check_key(v.check, v.motor)))
         });
         Outcome::Done(Verdicts {
             light,
-            sentences: sentences(&self.tr, light, verdicts, gaps, room),
+            sentences: sentences(&self.tr, light, verdicts, gaps, room, &broken, faulty),
             technical: technical.collect(),
             estimates: marks.is_some_and(|m| {
                 m.sources.iter().any(|s| matches!(s, Source::NotStated | Source::Estimate | Source::Placeholder))
             }),
-            figures: Figures::of(&self.config, load, shown.map_or(0.0, |s| s.offer.parts)),
+            figures: (light != Light::Red && !faulty)
+                .then(|| Figures::of(&self.config, load, shown.map_or(0.0, |s| s.offer.parts))),
         })
     }
 

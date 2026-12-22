@@ -2025,6 +2025,7 @@ impl Model {
                         // refused with it.
                         Err(message) => {
                             self.config = self.accepted.clone();
+                            self.simple.refused = true;
                             self.say(message);
                         }
                     }
@@ -2082,7 +2083,6 @@ impl Model {
                 Err(message) => self.say(message),
             }
         }
-        self.poll_simple();
         // A job stays until it has answered.
         let mut reports = Vec::new();
         self.analysis_jobs.retain(|(kind, config, job)| {
