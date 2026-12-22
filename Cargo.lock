@@ -6366,6 +6366,7 @@ dependencies = [
  "sim-components",
  "sim-core",
  "sim-machines",
+ "sim-netlist",
  "toml",
  "toml_edit",
 ]
