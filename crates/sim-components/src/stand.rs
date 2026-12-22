@@ -322,6 +322,9 @@ fn three(cfg: &Config, path: &str) -> Result<[f64; 3], ConfigError> {
 }
 
 /// The structure before the machine is put on it.
+/// The most nodes, and members, a stand may have: its matrices are full, and the work grows with the cube of their number.
+const MOST: usize = 100;
+
 struct Mesh {
     at: Vec<[f64; 3]>,
     held: Vec<[bool; SIX]>,
@@ -337,6 +340,11 @@ impl Mesh {
         let nodes: Vec<Node> = list(cfg, "stand.node")?;
         let members: Vec<Member> = list(cfg, "stand.member")?;
         let invalid = |what: String| ConfigError::Invalid(what);
+        for (what, count) in [("stand.node", nodes.len()), ("stand.member", members.len())] {
+            if count > MOST {
+                return Err(invalid(format!("{what} ({count} > {MOST})")));
+            }
+        }
         for (i, n) in nodes.iter().enumerate() {
             let twice = nodes[..i].iter().any(|o| o.id == n.id || o.at_m == n.at_m);
             if twice || n.at_m.iter().any(|v| !v.is_finite()) || !(n.mass_kg >= 0.0) {

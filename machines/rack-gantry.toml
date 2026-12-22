@@ -181,6 +181,11 @@ drive_monitoring = false
 pulley_radius_m = 0.02
 stroke_x_m = 3.0
 stroke_y_m = 0.5
+# What hangs on the strokes: each belt's length and free spans at zero, the far wheels' places ([design] below).
+belt_y_m = 1.3
+span_y_far_m = 0.7
+span_y_back_m = 0.6
+idler_y_m = 0.63
 
 [mass]
 # The X carriage (the gantry's bridge, with the pinion's motor and gearbox on it) and the Y carriage on it, which
@@ -345,6 +350,8 @@ service_factor = 1.25
 # carriages against yawing, and its damping.
 [gantry]
 width_m = 1.0
+# Where each X drive pulls, from the bridge's centre.
+drive_lever_m = -0.5
 inertia_kgm2 = 1.339
 stiffness_nm_rad = 2.0e5
 damping_nm_s_rad = 50.0
@@ -865,7 +872,7 @@ pos = [450, 240]
 
 [[machine.section]]
 id = "y2"
-length_m = 1.3
+length_m = "geometry.belt_y_m"
 axes = { y = -1 }
 pulleys = { pulley_y = -1 }
 route = ["pulley_y", "far_y", "y_carriage"]
@@ -894,14 +901,14 @@ velocity_y = { y = 1 }
 [[machine.span]]
 id = "y_2"
 section = "y2"
-length_m = 0.7
+length_m = "geometry.span_y_far_m"
 velocity_x = { x = 1 }
 velocity_y = { y = -1 }
 
 [[machine.span]]
 id = "y_3"
 section = "y2"
-length_m = 0.6
+length_m = "geometry.span_y_back_m"
 axes = { y = -1 }
 velocity_x = { x = 1 }
 velocity_y = { y = 1 }
@@ -918,7 +925,7 @@ radius_m = 0.012
 inertia_kgm2 = 2.0e-6
 friction_nm = 0.002
 body = "bridge"
-at_m = [0.0, 0.63, 0.0]
+at_m = [0.0, "geometry.idler_y_m", 0.0]
 
 [[machine.body]]
 id = "bridge"
@@ -958,5 +965,58 @@ width_m = "gantry.width_m"
 inertia_kgm2 = "gantry.inertia_kgm2"
 stiffness_nm_rad = "gantry.stiffness_nm_rad"
 damping_nm_s_rad = "gantry.damping_nm_s_rad"
-drives = { mx = -0.5 }
+drives = { mx = "gantry.drive_lever_m" }
 pos = [1050, 150]
+
+# This machine's sizes, and what of the config hangs on each, as a machine's design.toml says it (docs/config-reference.md,
+# "design.toml"): the New machine dialog and sim-cli resize take them from here. [estimate] every min and max.
+[design]
+stays = [
+    "mass.y_carriage_kg",
+    "mass.payload_kg",
+]
+
+# The rack is laid as long as the stroke; the pinion does not feel it.
+[[design.dimension]]
+key = "geometry.stroke_x_m"
+min = 0.5
+max = 10.0
+
+# The bridge is 0.5 m wider than the Y stroke. [estimate] 10 kg of it along its width: its inertia goes with the width
+# cubed (m L^2 / 12), its yaw stiffness and damping, two guides' springs across it, with the width squared.
+[[design.dimension]]
+key = "geometry.stroke_y_m"
+min = 0.2
+max = 2.0
+scales = [
+    { key = "geometry.belt_y_m", power = 1.0, share = 0.769230769231 },
+    { key = "geometry.span_y_far_m", power = 1.0, share = 0.714285714286 },
+    { key = "geometry.span_y_back_m", power = 1.0, share = 0.833333333333 },
+    { key = "geometry.idler_y_m", power = 1.0, share = 0.793650793651 },
+    { key = "gantry.drive_lever_m", power = 1.0, share = 0.5 },
+    { key = "gantry.width_m", power = 1.0, share = 0.5 },
+    { key = "gantry.inertia_kgm2", power = 1.0, share = 0.5 },
+    { key = "gantry.inertia_kgm2", power = 1.0, share = 0.5 },
+    { key = "gantry.inertia_kgm2", power = 1.0, share = 0.5 },
+    { key = "gantry.stiffness_nm_rad", power = 1.0, share = 0.5 },
+    { key = "gantry.stiffness_nm_rad", power = 1.0, share = 0.5 },
+    { key = "gantry.damping_nm_s_rad", power = 1.0, share = 0.5 },
+    { key = "gantry.damping_nm_s_rad", power = 1.0, share = 0.5 },
+    { key = "mass.carriage_kg", power = 1.0, share = 0.416666666667 },
+]
+
+[[design.dimension]]
+key = "geometry.pulley_radius_m"
+min = 0.0096
+max = 0.05
+scales = [
+    { key = "pulley.inertia_kgm2", power = 4.0 },
+]
+
+[[design.weight]]
+key = "mass.carriage_kg"
+count = 1.0
+
+[[design.weight]]
+key = "mass.y_carriage_kg"
+count = 1.0

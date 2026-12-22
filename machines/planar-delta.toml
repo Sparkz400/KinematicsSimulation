@@ -706,3 +706,77 @@ height_edge_m = "workspace.height_edge_m"
 height_centre_m = "workspace.height_centre_m"
 max_condition_number = "workspace.max_condition_number"
 pos = [350, 75]
+
+# This machine's sizes, and what of the config hangs on each, as a machine's design.toml says it (docs/config-reference.md,
+# "design.toml"): the New machine dialog and sim-cli resize take them from here. [estimate] every min and max.
+[design]
+stays = [
+    "geometry.forearm_spacing_m",
+    "mass.elbow_kg",
+    "mass.forearm_elbow_share",
+    "mass.payload_kg",
+]
+
+# [estimate] the laws of the three-arm delta's (crates/machine-delta-d3/design.toml): the same tube, longer.
+[[design.dimension]]
+key = "geometry.upper_arm_m"
+min = 0.2
+max = 0.65
+scales = [
+    { key = "mass.upper_arm_kg", power = 1.0 },
+    { key = "mass.upper_arm_cg_m", power = 1.0 },
+    { key = "mass.upper_arm_inertia_kgm2", power = 3.0 },
+]
+
+[[design.dimension]]
+key = "geometry.forearm_m"
+min = 0.45
+max = 1.4
+scales = [
+    { key = "mass.forearm_pair_kg", power = 1.0, share = 0.6 },
+]
+
+[[design.dimension]]
+key = "geometry.platform_radius_m"
+min = 0.025
+max = 0.1
+scales = [
+    { key = "mass.platform_kg", power = 2.0, share = 0.18 },
+]
+
+[[design.dimension]]
+key = "geometry.base_radius_m"
+min = 0.075
+max = 0.3
+
+[[design.weight]]
+key = "mass.upper_arm_kg"
+count = 2.0
+
+[[design.weight]]
+key = "mass.elbow_kg"
+count = 2.0
+
+[[design.weight]]
+key = "mass.forearm_pair_kg"
+count = 2.0
+
+[[design.weight]]
+key = "mass.platform_kg"
+count = 1.0
+
+[[design.range]]
+key = "workspace.half_width_m"
+with = ["geometry.upper_arm_m", "geometry.forearm_m"]
+
+[[design.range]]
+key = "workspace.top_z_m"
+with = ["geometry.upper_arm_m", "geometry.forearm_m"]
+
+[[design.range]]
+key = "workspace.height_edge_m"
+with = ["geometry.upper_arm_m", "geometry.forearm_m"]
+
+[[design.range]]
+key = "workspace.height_centre_m"
+with = ["geometry.upper_arm_m", "geometry.forearm_m"]

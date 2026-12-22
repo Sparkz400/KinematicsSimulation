@@ -54,11 +54,22 @@ pub struct Weight {
     pub count: f64,
 }
 
+/// A length made of others (a belt section of its free spans, `of`, each as often as it is named): worked out again where
+/// one of them changed.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sum {
+    pub key: String,
+    pub of: Vec<String>,
+}
+
 /// A machine's `design.toml`.
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 struct Laws {
     #[serde(default)]
     dimension: Vec<Dimension>,
+    #[serde(default)]
+    sum: Vec<Sum>,
     #[serde(default)]
     range: Vec<Range>,
     #[serde(default)]
@@ -78,6 +89,12 @@ pub fn of_file(cfg: &Config) -> Result<String, ConfigError> {
             return Err(ConfigError::Invalid(format!("design.dimension[{i}]")));
         }
         d.scales.iter().try_for_each(|s| cfg.f64(&s.key).map(|_| ()))?;
+    }
+    for (i, s) in laws.sum.iter().enumerate() {
+        let of = s.of.iter().map(|key| cfg.f64(key)).sum::<Result<f64, _>>()?;
+        if !((of - cfg.f64(&s.key)?).abs() < 1e-9) {
+            return Err(ConfigError::Invalid(format!("design.sum[{i}]")));
+        }
     }
     let ranges = laws.range.iter().flat_map(|r| r.with.iter().chain([&r.key]));
     let weights = laws.weight.iter().flat_map(|w| w.times.iter().chain([&w.key]));
@@ -147,6 +164,12 @@ fn scaled(entry: &MachineEntry, cfg: &Config, values: &[(String, f64)]) -> Resul
         for s in &d.scales {
             let scaled = out.f64(&s.key)? * (1.0 - s.share + s.share * ratio.powf(s.power));
             set(&mut out, &s.key, scaled)?;
+        }
+    }
+    for s in laws(entry).sum {
+        if s.of.iter().any(|key| out.f64(key) != cfg.f64(key)) {
+            let sum = s.of.iter().map(|key| out.f64(key)).sum::<Result<f64, _>>()?;
+            set(&mut out, &s.key, sum)?;
         }
     }
     Ok(out)

@@ -9,7 +9,7 @@ use sim_components::order::{self, Goal, Grid};
 use sim_components::synthesis::{self, Effort, Parts, Proposal, roles};
 use sim_components::task::Task;
 use sim_components::why::{Change, Standing, answer as why_answer};
-use sim_core::{Config, MachineEntry};
+use sim_core::{Config, ConfigError, MachineEntry};
 use sim_machines::{LANGUAGES, MACHINES, translations};
 use std::sync::Mutex;
 
@@ -141,29 +141,37 @@ pub(super) fn stand(
 ) -> PyResult<Py<PyDict>> {
     use sim_components::stand::{Stand, Table, own_frequencies};
     let entry = config.entry;
-    let refused = |e| config_error(entry, e);
+    let table = match (table, profile) {
+        (None, _) => None,
+        (Some(size), Some(profile)) => Some((size, profile)),
+        (Some(_), None) => return Err(PyValueError::new_err("table needs a profile")),
+    };
     let mut cfg = config.cfg.clone();
-    if let Some(size) = table {
-        let profile = profile.ok_or_else(|| PyValueError::new_err("table needs a profile"))?;
-        let top = match at {
-            Some(at) => at,
-            None => Table::place((entry.build)(&cfg).map_err(refused)?.as_ref()),
-        };
-        cfg = Table { size, top, profile }.under(entry, &cfg).map_err(refused)?;
-    }
-    let g = [0.0, 0.0, -sim_components::beam::G];
-    let missing = || sim_core::ConfigError::Missing("stand.member".into());
-    let found = Stand::of(&cfg, g).and_then(|s| s.ok_or_else(missing)).map_err(refused)?;
+    let (cfg, found, stresses, modes) = py
+        .detach(|| -> Result<_, ConfigError> {
+            if let Some((size, profile)) = table {
+                let top = match at {
+                    Some(at) => at,
+                    None => Table::place((entry.build)(&cfg)?.as_ref()),
+                };
+                cfg = Table { size, top, profile }.under(entry, &cfg)?;
+            }
+            let g = [0.0, 0.0, -sim_components::beam::G];
+            let found = Stand::of(&cfg, g)?.ok_or_else(|| ConfigError::Missing("stand.member".into()))?;
+            let (stresses, modes) = (found.stresses(&[0.0; 6]), own_frequencies(&cfg, 6)?);
+            Ok((cfg, found, stresses, modes))
+        })
+        .map_err(|e| config_error(entry, e))?;
     let members = PyDict::new(py);
     members.set_item("name", found.names.clone())?;
     members.set_item("section", found.members.iter().map(|(s, _)| s.name.clone()).collect::<Vec<_>>())?;
     members.set_item("length_m", super::column(py, found.members.iter().map(|(_, l)| *l)))?;
     members.set_item("weight_kg", super::column(py, found.members.iter().map(|(s, l)| s.mass_per_m * l)))?;
-    members.set_item("stress_at_rest_pa", super::column(py, found.stresses(&[0.0; 6]).into_iter()))?;
+    members.set_item("stress_at_rest_pa", super::column(py, stresses.into_iter()))?;
     let out = PyDict::new(py);
     out.set_item("members", members)?;
     out.set_item("weight_kg", found.weight)?;
-    out.set_item("first_modes_hz", super::column(py, own_frequencies(&cfg, 6).map_err(refused)?.into_iter()))?;
+    out.set_item("first_modes_hz", super::column(py, modes.into_iter()))?;
     out.set_item("config", Py::new(py, made(entry, &cfg)?)?)?;
     Ok(out.unbind())
 }

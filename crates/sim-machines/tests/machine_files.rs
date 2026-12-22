@@ -511,9 +511,9 @@ fn a_broken_machine_file_is_refused_with_its_key_and_line() {
     let (e, _) = refused(without_lean);
     assert_eq!(e, ConfigError::Missing("machine.lean (effects.tool_flex)".into()));
     let (e, _) = refused(|t: &str| {
-        t.replacen("belt_wrap = false", "belt_wrap = true", 1).replacen("at_m = [1.15, -0.03, 0.06]\n", "", 1)
+        t.replacen("belt_wrap = false", "belt_wrap = true", 1).replacen("at_m = [-0.15, -0.03, 0.06]\n", "", 1)
     });
-    assert_eq!(e, ConfigError::Invalid("effects.belt_wrap (pulley_b has no at_m)".into()));
+    assert_eq!(e, ConfigError::Invalid("effects.belt_wrap (pulley_a has no at_m)".into()));
     let (e, line) = refused(one("lever_axis = \"z\"\nlateral", "lever_axis = \"y\"\nlateral"));
     assert_eq!(e, ConfigError::Invalid("machine.lean[z_lean].lever_axis = \"y\"".into()));
     assert_eq!(line, Some(line_with(&text, "lateral_stiffness_n_m = \"tool_flex") - 1));

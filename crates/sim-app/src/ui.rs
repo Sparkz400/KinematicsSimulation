@@ -2599,8 +2599,7 @@ pub fn new_machine(ctx: &egui::Context, model: &Model, actions: &mut Vec<Action>
                 |ui| {
                     for (i, family) in FAMILIES.iter().enumerate() {
                         if ui.selectable_label(form.family == i, tr(family.key)).clicked() && form.family != i {
-                            form =
-                                NewMachine { name: form.name.clone(), parts: form.parts.clone(), ..NewMachine::new(i) };
+                            form = NewMachine { name: form.name.clone(), ..NewMachine::new(i) };
                         }
                     }
                 },
@@ -2613,21 +2612,24 @@ pub fn new_machine(ctx: &egui::Context, model: &Model, actions: &mut Vec<Action>
         ui.strong(tr("ui-new-values"));
         let wrong = form.numbers().err();
         let family = &FAMILIES[form.family];
-        Grid::new("new-values").num_columns(2).show(ui, |ui| {
-            for (i, (field, text)) in family.fields.iter().zip(form.values.iter_mut()).enumerate() {
-                let label = model.new_machine_label(field);
-                let name = if wrong == Some(i) {
-                    ui.colored_label(ink(LIMIT), label.as_str())
-                } else {
-                    ui.label(label.as_str())
-                };
-                ui.add(TextEdit::singleline(text).desired_width(90.0)).labelled_by(name.id);
-                ui.end_row();
-            }
+        let height = 0.4 * ctx.content_rect().height();
+        egui::ScrollArea::vertical().id_salt("new-scroll").max_height(height).show(ui, |ui| {
+            Grid::new("new-values").num_columns(2).show(ui, |ui| {
+                for (i, (field, text)) in family.fields().iter().zip(form.values.iter_mut()).enumerate() {
+                    let label = model.new_machine_label(field);
+                    let name = if wrong == Some(i) {
+                        ui.colored_label(ink(LIMIT), label.as_str())
+                    } else {
+                        ui.label(label.as_str())
+                    };
+                    ui.add(TextEdit::singleline(text).desired_width(90.0)).labelled_by(name.id);
+                    ui.end_row();
+                }
+            });
         });
         ui.strong(tr("ui-new-parts"));
         // A delta has no belt: its belt and belt axis stay the template's.
-        let shown = if family.belt { 6 } else { 4 };
+        let shown = if family.belt() { 6 } else { 4 };
         let mut parts: [String; PARTS.len()] = std::array::from_fn(|i| form.parts.get(i).cloned().unwrap_or_default());
         parts_fields(ui, model, &mut parts);
         form.parts[..shown].clone_from_slice(&parts[..shown]);

@@ -209,6 +209,12 @@ z_com_drop_m = 0.3
 guide_spacing_m = 0.12
 # Tool tip below the carriage at z = 0; it rises with z.
 z_tool_drop_m = 0.7
+# What hangs on the strokes: each belt's length and free spans at zero, the far wheels' places ([design] below).
+belt_2_m = 2.6
+belt_3_m = 1.3
+span_z_m = 0.65
+span_x_m = 1.15
+motor_b_m = 1.15
 
 [mass]
 carriage_kg = 4.0
@@ -913,7 +919,7 @@ id = "pulley_b"
 gearbox = "gearbox_b"
 radius_m = "geometry.pulley_radius_m"
 inertia_kgm2 = "pulley.inertia_kgm2"
-at_m = [1.15, -0.03, 0.06]
+at_m = ["geometry.motor_b_m", -0.03, 0.06]
 pos = [300, 300]
 
 # Clamp to motor A: 2 span_min_m + x + z.
@@ -928,7 +934,7 @@ pos = [450, -80]
 # Motor A around the Z axis to motor B: 4 span_min_m + stroke_x + 2 stroke_z - 2 z.
 [[machine.section]]
 id = "2"
-length_m = 2.6
+length_m = "geometry.belt_2_m"
 axes = { z = -2 }
 pulleys = { pulley_a = -1, pulley_b = 1 }
 route = ["pulley_a", "lower_left", "bottom", "lower_right", "pulley_b"]
@@ -937,7 +943,7 @@ pos = [450, 150]
 # Motor B to clamp: 2 span_min_m + stroke_x - x + z.
 [[machine.section]]
 id = "3"
-length_m = 1.3
+length_m = "geometry.belt_3_m"
 axes = { x = -1, z = 1 }
 pulleys = { pulley_b = -1 }
 route = ["pulley_b", "upper_right", "z_axis"]
@@ -1104,7 +1110,7 @@ velocity_x = { x = -1, z = -1 }
 [[machine.span]]
 id = "span_4"
 section = "2"
-length_m = 0.65
+length_m = "geometry.span_z_m"
 axes = { z = -1 }
 velocity_x = { x = 1 }
 velocity_z = { x = 2, z = 1 }
@@ -1112,7 +1118,7 @@ velocity_z = { x = 2, z = 1 }
 [[machine.span]]
 id = "span_5"
 section = "2"
-length_m = 0.65
+length_m = "geometry.span_z_m"
 axes = { z = -1 }
 velocity_x = { x = 1 }
 velocity_z = { x = -2, z = 1 }
@@ -1120,14 +1126,14 @@ velocity_z = { x = -2, z = 1 }
 [[machine.span]]
 id = "span_6"
 section = "2"
-length_m = 1.15
+length_m = "geometry.span_x_m"
 axes = { x = -1 }
 velocity_x = { x = -1, z = 1 }
 
 [[machine.span]]
 id = "span_7"
 section = "3"
-length_m = 1.15
+length_m = "geometry.span_x_m"
 axes = { x = -1 }
 velocity_x = { x = 1, z = -1 }
 
@@ -1138,3 +1144,62 @@ length_m = "geometry.span_min_m"
 axes = { z = 1 }
 velocity_x = { x = 1 }
 velocity_z = { z = 1 }
+
+# This machine's sizes, and what of the config hangs on each, as a machine's design.toml says it (docs/config-reference.md,
+# "design.toml"): the New machine dialog and sim-cli resize take them from here. [estimate] every min and max.
+[design]
+stays = [
+    "geometry.span_min_m",
+    "geometry.guide_spacing_m",
+    "mass.carriage_kg",
+    "mass.payload_kg",
+    "beam.carriage_at_zero_m",
+    "beam.bending_stiffness_nm2",
+    "beam.mass_kg_m",
+    "beam.damping_ratio",
+]
+
+[[design.dimension]]
+key = "geometry.stroke_x_m"
+min = 0.4
+max = 3.0
+scales = [
+    { key = "geometry.belt_3_m", power = 1.0, share = 0.769230769231 },
+    { key = "geometry.span_x_m", power = 1.0, share = 0.869565217391 },
+    { key = "geometry.motor_b_m", power = 1.0, share = 0.869565217391 },
+    { key = "beam.span_m", power = 1.0, share = 0.769230769231 },
+]
+
+# The cantilever is the stroke longer than its guide, its centre goes out by half of it. [estimate] a profile of 3.5 kg/m:
+# 1.75 of its 5 kg along the stroke.
+[[design.dimension]]
+key = "geometry.stroke_z_m"
+min = 0.2
+max = 1.2
+scales = [
+    { key = "geometry.span_z_m", power = 1.0, share = 0.769230769231 },
+    { key = "geometry.z_tool_drop_m", power = 1.0, share = 0.714285714286 },
+    { key = "geometry.z_com_drop_m", power = 1.0, share = 0.833333333333 },
+    { key = "mass.z_axis_kg", power = 1.0, share = 0.35 },
+]
+
+[[design.dimension]]
+key = "geometry.pulley_radius_m"
+min = 0.0096
+max = 0.05
+scales = [
+    { key = "pulley.inertia_kgm2", power = 4.0 },
+]
+
+# The belt sections that grow with both strokes: their free spans together.
+[[design.sum]]
+key = "geometry.belt_2_m"
+of = ["geometry.span_min_m", "geometry.span_z_m", "geometry.span_z_m", "geometry.span_x_m"]
+
+[[design.weight]]
+key = "mass.carriage_kg"
+count = 1.0
+
+[[design.weight]]
+key = "mass.z_axis_kg"
+count = 1.0
