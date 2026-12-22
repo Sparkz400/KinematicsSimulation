@@ -44,11 +44,13 @@ pub struct Range {
     pub with: Vec<String>,
 }
 
-/// A mass of the machine's own structure, `count` of them: what a design weighs beside its bought parts.
+/// A mass of the machine's own structure, `count` of them: what a design weighs beside its bought parts. One per metre
+/// goes `times` the length it names.
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Weight {
     pub key: String,
+    pub times: Option<String>,
     pub count: f64,
 }
 
@@ -63,6 +65,26 @@ struct Laws {
     weight: Vec<Weight>,
 }
 
+/// The laws of size a machine file brings (its `[design]`), as the text a `design.toml` has: refused where one names no
+/// number of the config or the file's own size is not between a dimension's ends.
+pub fn of_file(cfg: &Config) -> Result<String, ConfigError> {
+    let Ok(table) = cfg.get("design") else { return Ok(String::new()) };
+    let text = toml::to_string(table).map_err(|_| ConfigError::Invalid("design".into()))?;
+    let laws: Laws = toml::from_str(&text)
+        .map_err(|e| ConfigError::Part("error-design-laws", e.message().lines().next().unwrap_or("").into()))?;
+    for (i, d) in laws.dimension.iter().enumerate() {
+        let now = cfg.positive(&d.key)?;
+        if !(d.min > 0.0 && d.min <= now && now <= d.max && d.max.is_finite()) {
+            return Err(ConfigError::Invalid(format!("design.dimension[{i}]")));
+        }
+        d.scales.iter().try_for_each(|s| cfg.f64(&s.key).map(|_| ()))?;
+    }
+    let ranges = laws.range.iter().flat_map(|r| r.with.iter().chain([&r.key]));
+    let weights = laws.weight.iter().flat_map(|w| w.times.iter().chain([&w.key]));
+    ranges.chain(weights).try_for_each(|key| cfg.f64(key).map(|_| ()))?;
+    Ok(text)
+}
+
 fn laws(entry: &MachineEntry) -> Laws {
     toml::from_str(entry.design).expect("a machine's design.toml reads")
 }
@@ -75,7 +97,11 @@ pub fn dimensions(entry: &MachineEntry) -> Vec<Dimension> {
 /// What the machine's own structure weighs in `cfg`, kg: the masses its laws name. `None` where it names none.
 pub fn structure_mass(entry: &MachineEntry, cfg: &Config) -> Option<f64> {
     let weights = laws(entry).weight;
-    (!weights.is_empty()).then(|| weights.iter().filter_map(|w| Some(cfg.f64(&w.key).ok()? * w.count)).sum())
+    let mass = |w: &Weight| {
+        let length = w.times.as_ref().map_or(Some(1.0), |key| cfg.f64(key).ok())?;
+        Some(cfg.f64(&w.key).ok()? * length * w.count)
+    };
+    (!weights.is_empty()).then(|| weights.iter().filter_map(mass).sum())
 }
 
 /// `scaled` with the working range in proportion, as a design wants it. Nothing retuned: `retuned_for` does that.

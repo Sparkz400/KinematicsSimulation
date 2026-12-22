@@ -86,7 +86,7 @@ pub static ENTRY: MachineEntry = MachineEntry {
         ("de", include_str!("../i18n/de.ftl")),
     ],
     simple: include_str!("../simple.toml"),
-    design: "",
+    design: include_str!("../design.toml"),
     build,
     suite_configs,
 };

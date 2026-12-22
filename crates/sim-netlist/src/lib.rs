@@ -119,6 +119,7 @@ pub fn from_text(
     let name = text_of("machine.name").unwrap_or_else(|| id.clone());
     // Everything the simulation reads at its start, with the parts the file names from the catalogue. Checked on an
     // entry that is not kept (the simulation reads only its `build`), so a refused file leaks nothing.
+    let design = sim_components::design::of_file(&cfg).map_err(located)?;
     let probe = MachineEntry {
         id: "",
         key: "",
@@ -138,6 +139,7 @@ pub fn from_text(
             key: intern(&name),
             default_config: Box::leak(default_config.into_boxed_str()),
             i18n: Box::leak(names.into_iter().map(|(lang, ftl)| (lang, &*Box::leak(ftl.into_boxed_str()))).collect()),
+            design: Box::leak(design.into_boxed_str()),
             ..probe
         }))
     });
@@ -303,8 +305,11 @@ fn schema(cfg: &Config, net: &Netlist, known: &[Config]) -> Config {
         }
         merge(&mut all, &Table::from_iter([("effects".to_string(), Value::Table(Table::from_iter(effects)))]));
     }
-    if let Ok(machine) = cfg.get("machine") {
-        all.insert("machine".into(), machine.clone());
+    // The nodes, and the laws of size the file may bring (`sim_components::design::of_file` checks them).
+    for own in ["machine", "design"] {
+        if let Ok(table) = cfg.get(own) {
+            all.insert(own.into(), table.clone());
+        }
     }
     all.insert("format_version".into(), Value::Integer(sim_core::config::FORMAT_VERSION));
     Config::parse(&toml::to_string(&all).unwrap_or_default()).unwrap_or_else(|_| cfg.clone())

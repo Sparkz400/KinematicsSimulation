@@ -997,3 +997,5 @@ check-balancer-rope = Schlaffes Seil des Gegengewichts [Anteil der Fallbeschleun
 check-brake-holds-alone = Moment, das die Bremse hält, wenn der Ausgleich ausfällt [N m]
 fault-balancer-lost = Ausgleich ausgefallen: Seil gerissen oder Feder ohne Kraft
 fault-balancer-weak = Die Feder des Ausgleichs hat einen Teil ihrer Kraft verloren
+error-design-laws = Die Größengesetze der Maschinendatei ([design]) sind nicht lesbar: { $arg }
+param-beam = Trägerprofil
