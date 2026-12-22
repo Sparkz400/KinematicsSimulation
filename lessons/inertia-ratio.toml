@@ -1,0 +1,19 @@
+# The load a motor feels against its own rotor, and that a gear ratio counts twice.
+machine = "single-axis"
+
+[[step]]
+highlight = ["motor"]
+claim = [{ measure = "inertia-ratio", least = 3.3, most = 3.7 }]
+show = ["inertia-ratio"]
+
+[[step]]
+highlight = ["gearbox"]
+set = { "gearbox.ratio" = 10.0 }
+show = ["inertia-ratio"]
+claim = [{ measure = "inertia-ratio", against = 1, least = 0.2, most = 0.3 }]
+
+[[step]]
+highlight = ["carriage", "payload"]
+set = { "mass.payload_kg" = 20.0 }
+show = ["inertia-ratio"]
+goal = { key = "gearbox.ratio", label = "param-ratio", unit = "", min = 3.0, max = 20.0, measure = "inertia-ratio", at_most = 3.0, solution = 12.0 }

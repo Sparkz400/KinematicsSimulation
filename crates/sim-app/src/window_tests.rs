@@ -2962,3 +2962,68 @@ fn an_axis_is_put_on_in_the_schematic() {
     }
     d.wait("the axis gone again", |d| motors(d) == 1);
 }
+
+/// What the tool can do, switched on in the view's controls: the body is there with its values and words, follows the
+/// quantity picked, and goes when switched off.
+#[test]
+fn what_the_tool_can_do_is_drawn_and_told() {
+    use sim_components::ability::Quantity;
+    let mut d = Driver::new();
+    d.button_of("ui-view-more");
+    d.settle();
+    for quantity in [Quantity::Velocity, Quantity::Stiffness] {
+        let name = d.tr(quantity.key());
+        d.click(Role::RadioButton, &name);
+        d.eventually("the body picked", |d| {
+            if d.state().overlays.ability == Some(quantity) { Ok(()) } else { Err("another".into()) }
+        });
+        d.settle();
+        let body = d.state().model.ability(None, quantity).expect("the default machine has one");
+        assert!(body.1.most > 0.0 && !body.1.faces.is_empty());
+        let words = sim_components::ability::words(&d.state().model.tr, quantity, &body.1);
+        for line in words {
+            d.find_where("its words", |w| w.label == line || w.value == line);
+        }
+    }
+    let off = d.tr("ui-view-ability-off");
+    d.click(Role::RadioButton, &off);
+    d.eventually("no body", |d| if d.state().overlays.ability.is_none() { Ok(()) } else { Err("still".into()) });
+}
+
+/// A lesson from the simple mode as a learner takes it: picked from the list, on to the step with something to do, that
+/// solved by "Show me", ended; the machine from before is back, with its edit and what undoes it.
+#[test]
+fn a_lesson_is_taken_and_leaves_the_machine_as_it_was() {
+    let mut d = Driver::new();
+    d.button_of("simple-mode");
+    d.settle();
+    let (id, before) = (d.state().model.entry.id, d.state().model.config.clone());
+    d.state_mut().model.set_param("effects.gravity", toml::Value::Boolean(false));
+    let edited = d.state().model.config.clone();
+    assert_ne!(before, edited);
+    d.settle();
+    d.button_of("lessons");
+    d.settle();
+    let title = format!("1. {}", d.tr("lesson-axis-and-motor"));
+    d.click(Role::Button, &title);
+    let step = |d: &Driver| d.state().model.course.as_ref().map(|c| c.step);
+    d.wait("the first step", |d| step(d) == Some(0));
+    d.wait("its torque", |d| d.state().model.course.as_ref().is_some_and(|c| c.measured[0].is_some()));
+    assert_ne!(d.state().model.config, edited);
+    assert!(d.state().model.lit("motor"));
+    for i in 1..4 {
+        d.settle();
+        d.button_of("lesson-next");
+        d.wait("the next step", |d| step(d) == Some(i));
+    }
+    d.settle();
+    assert!(!d.state().model.course.as_ref().unwrap().done());
+    d.button_of("lesson-show-me");
+    d.wait("the goal met", |d| d.state().model.course.as_ref().is_some_and(|c| c.done()));
+    d.settle();
+    d.button_of("lesson-finish");
+    d.wait("the end", |d| step(d).is_none());
+    assert_eq!((d.state().model.entry.id, &d.state().model.config), (id, &edited));
+    d.state_mut().model.undo();
+    assert_eq!(d.state().model.config, before);
+}

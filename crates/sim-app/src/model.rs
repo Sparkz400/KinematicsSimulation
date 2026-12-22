@@ -49,6 +49,8 @@ mod new_machine;
 mod schematic;
 pub use new_machine::{FAMILIES, NewMachine};
 pub use schematic::{AXES, Draw, Drawing};
+mod lesson;
+pub use lesson::Course;
 mod simple;
 pub use simple::{Outcome, Verdicts};
 
@@ -487,6 +489,9 @@ struct Cache {
     machine: Option<(Config, Option<Box<dyn Machine>>)>,
     /// Each motor's highest rotor speed, for the config (`Model::motor_speeds`).
     motor_speed: Option<(Config, Vec<f64>)>,
+    /// Each motor's limits, for the config, and the body last asked for with what it is of (`Model::ability`).
+    ability_limits: Option<(Config, Vec<sim_components::ability::Limit>)>,
+    ability: Option<(sim_components::ability::Quantity, Vec<f64>, Option<Arc<Ability>>)>,
     /// The planned time of each segment of the cycle, for the config (`Model::segment_times`).
     plan: Option<(Config, Option<Vec<f64>>)>,
     /// The parts list, for the config (`Model::parts`).
@@ -498,6 +503,9 @@ struct Cache {
     /// The run comparison's plots (`Model::run_plots`), for the runs' version, the units and the language.
     run_plots: Option<((u64, Units, &'static str), Arc<Vec<RunPlot>>)>,
 }
+
+/// The tool's point in the scene and what the motors can do there (`Model::ability`).
+pub type Ability = ([f64; 3], sim_components::ability::Body);
 
 /// The ids of a machine's belt sections.
 /// The report of a sweep of every motor from each motor's response. A motor at which every frequency was left out (the
@@ -1159,6 +1167,8 @@ pub struct Model {
     pub insight: crate::insight::Insight,
     /// What the simple mode shows and has under way (`model/simple.rs`).
     pub simple: simple::Simple,
+    /// The lesson under way: this model is then the lesson's, and the user's waits in it.
+    pub course: Option<Course>,
 }
 
 /// A config without the names of its motor, gearbox and drive: what a motor search does not depend on, because it puts its
@@ -1380,6 +1390,7 @@ impl Model {
             loop_response: Default::default(),
             insight: Default::default(),
             simple: Default::default(),
+            course: None,
         };
         model.target = model.config.f64s("start.pose").unwrap_or_default();
         model.show_parts();
@@ -3807,6 +3818,39 @@ impl Model {
             cache.motor_speed = Some((self.config.clone(), speeds));
         }
         cache.motor_speed.as_ref().map(|(_, speeds)| speeds.clone()).unwrap_or_default()
+    }
+
+    /// What the motors can do at the tool where it is at `time` (the newest sample at `None`): the tool's point in the
+    /// scene and the body around it (`ability::body`). `None` for a machine that has none there. Worked out anew where
+    /// the pose has moved by a thousandth (of a metre or a radian).
+    pub fn ability(&self, time: Option<f64>, quantity: sim_components::ability::Quantity) -> Option<Arc<Ability>> {
+        let last = self.history.len().checked_sub(1)?;
+        let row = self.history.get(time.map_or(last, |t| self.history.first_at(t).min(last)))?;
+        let at = |id: &str| self.session.signals.iter().position(|s| s.id == format!("axis.{id}.position"));
+        let pose: Vec<f64> = self.session.axes.iter().map(|a| Some(row[at(a.id)?])).collect::<Option<_>>()?;
+        {
+            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            if cache.ability_limits.as_ref().is_none_or(|(config, _)| *config != self.config) {
+                let limits = Sim::new(self.entry, &self.config).map(|sim| sim_components::ability::limits(&sim));
+                cache.ability_limits = Some((self.config.clone(), limits.unwrap_or_default()));
+                cache.ability = None;
+            }
+            if let Some((of, kept, body)) = &cache.ability
+                && *of == quantity
+                && kept.len() == pose.len()
+                && kept.iter().zip(&pose).all(|(a, b)| (a - b).abs() < 1e-3)
+            {
+                return body.clone();
+            }
+        }
+        let limits = self.cache.lock().unwrap_or_else(|e| e.into_inner()).ability_limits.clone()?.1;
+        let body = self.with_machine(|machine| {
+            let body = sim_components::ability::body(machine, &pose, &limits, quantity)?;
+            Some(Arc::new((machine.scene_point(&pose)?, body)))
+        });
+        let body = body.flatten();
+        self.cache.lock().unwrap_or_else(|e| e.into_inner()).ability = Some((quantity, pose, body.clone()));
+        body
     }
 
     fn friction_of(&self, machine: &dyn Machine, motor_speed: &[f64]) -> Vec<FrictionView> {

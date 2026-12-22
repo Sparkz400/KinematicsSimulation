@@ -3129,3 +3129,37 @@ fn the_design_commands_answer_and_write_configs() {
     assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
     assert!(!text(&out.stderr).is_empty());
 }
+
+/// What the tool can do is told as a table and in words, in both languages, and a pose with too few values is refused.
+#[test]
+fn capability_is_a_table_and_words() {
+    let id = MACHINES[0].id;
+    let out = cli(&["capability", id, "--lang", "de"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let table = text(&out.stdout);
+    let rows: Vec<Vec<&str>> = table.lines().map(|l| l.split(',').collect()).collect();
+    assert_eq!(rows[0].join(","), "quantity,unit,x,y,z,least,most");
+    assert_eq!(rows[1..].iter().map(|r| r[0]).collect::<Vec<_>>(), ["velocity", "acceleration", "force", "stiffness"]);
+    assert!(rows.iter().all(|r| r.len() == 7));
+    // 154.67 over 113.86 m/s^2 is 1.36, in German with a comma.
+    assert!(text(&out.stderr).contains("1,4-mal"), "{}", text(&out.stderr));
+    assert_eq!(cli(&["capability", id, "--pose", "0.1"]).status.code(), Some(2));
+}
+
+/// An arm of a URDF file as a machine file that the simulator runs.
+#[test]
+fn a_urdf_file_becomes_a_machine_file() {
+    let at = |end: &str| std::env::temp_dir().join(format!("sim-cli-arm-{}.{end}", std::process::id()));
+    let (urdf, file) = (at("urdf"), at("toml"));
+    let arm = r#"<robot name="one"><link name="base"/><link name="tool"><inertial><origin xyz="0.2 0 0"/>
+        <mass value="3"/><inertia ixx="0.01" iyy="0.04" izz="0.04" ixy="0" ixz="0" iyz="0"/></inertial></link>
+        <joint name="turn" type="revolute"><parent link="base"/><child link="tool"/><axis xyz="0 0 1"/>
+        <limit lower="-2" upper="2" effort="50" velocity="3"/></joint></robot>"#;
+    std::fs::write(&urdf, arm).unwrap();
+    let made = cli(&["urdf", urdf.to_str().unwrap(), "--out", file.to_str().unwrap()]);
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    let run = cli(&["modes", "--machine-file", file.to_str().unwrap(), "--points", "2"]);
+    [&file, &urdf].iter().for_each(|f| std::fs::remove_file(f).unwrap());
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    assert_eq!(cli(&["urdf"]).status.code(), Some(2));
+}

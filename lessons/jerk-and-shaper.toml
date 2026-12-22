@@ -1,0 +1,19 @@
+# Two ways to leave no swinging behind: a gentler start, and a start in steps half a swing apart.
+machine = "single-axis"
+
+[[step]]
+cycle = true
+set = { "belt.stiffness_ea_n" = 1.25e5, "axis.x.max_jerk_m_s3" = 2000.0 }
+show = ["swing", "cycle-time"]
+
+[[step]]
+cycle = true
+set = { "belt.stiffness_ea_n" = 1.25e5, "axis.x.max_jerk_m_s3" = 100.0 }
+show = ["swing", "cycle-time"]
+claim = [{ measure = "swing", against = 1, least = 0.15, most = 0.25 }, { measure = "cycle-time", against = 1, least = 1.05, most = 1.2 }]
+
+[[step]]
+cycle = true
+set = { "belt.stiffness_ea_n" = 1.25e5, "axis.x.max_jerk_m_s3" = 2000.0, "effects.input_shaping" = true, "profile.shaper_frequency_hz" = 48.4 }
+show = ["swing", "cycle-time"]
+claim = [{ measure = "swing", against = 1, least = 0.4, most = 0.6 }, { measure = "cycle-time", against = 2, least = 0.9, most = 0.97 }]

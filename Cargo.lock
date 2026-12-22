@@ -6363,6 +6363,7 @@ dependencies = [
  "bevy_egui",
  "egui_plot",
  "rfd",
+ "serde",
  "sim-components",
  "sim-core",
  "sim-machines",

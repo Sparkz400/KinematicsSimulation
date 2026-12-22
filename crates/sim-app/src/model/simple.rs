@@ -80,7 +80,7 @@ impl Model {
         }
     }
 
-    fn pace_of_view(&mut self, simple: bool) {
+    pub(super) fn pace_of_view(&mut self, simple: bool) {
         let (speed, exaggeration) = if simple { (1.0, 1.0) } else { (self.speed, self.exaggeration) };
         self.session.send(Request::Speed(speed));
         self.session.send(Request::Exaggeration(exaggeration));

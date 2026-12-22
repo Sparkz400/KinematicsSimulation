@@ -1,0 +1,19 @@
+# Motors that stay on the frame move only light arms.
+machine = "delta-d3"
+
+[[step]]
+machine = "t-gantry"
+highlight = ["carriage", "beam"]
+cycle = true
+show = ["moved-mass", "speed-least"]
+
+[[step]]
+highlight = ["motor"]
+cycle = true
+show = ["moved-mass", "speed-least"]
+claim = [{ measure = "moved-mass", against = 1, least = 0.28, most = 0.4 }]
+
+[[step]]
+ability = "velocity"
+show = ["speed-least"]
+claim = [{ measure = "speed-least", against = 1, least = 7.0, most = 9.0 }]

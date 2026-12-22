@@ -1,0 +1,26 @@
+# What a motor has to do: a force for every kilogram it speeds up.
+machine = "single-axis"
+
+[[step]]
+highlight = ["motor"]
+cycle = true
+show = ["peak-torque"]
+
+[[step]]
+highlight = ["payload", "carriage"]
+cycle = true
+set = { "mass.payload_kg" = 14.0 }
+show = ["peak-torque"]
+claim = [{ measure = "peak-torque", against = 1, least = 1.9, most = 2.3 }]
+
+[[step]]
+highlight = ["motor"]
+cycle = true
+set = { "axis.x.max_acceleration_m_s2" = 5.0 }
+show = ["peak-torque", "cycle-time"]
+claim = [{ measure = "peak-torque", against = 1, least = 0.68, most = 0.8 }, { measure = "cycle-time", against = 1, least = 1.0, most = 1.08 }]
+
+[[step]]
+cycle = true
+set = { "mass.payload_kg" = 14.0 }
+goal = { key = "mass.payload_kg", label = "simple-slider-weight", unit = "kg", min = 1.0, max = 20.0, measure = "peak-torque", at_most = 0.5, solution = 1.0 }

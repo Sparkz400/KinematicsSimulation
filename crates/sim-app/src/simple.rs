@@ -586,7 +586,7 @@ pub fn advice(check: &str, kinds: &[&str]) -> Option<&'static str> {
     remedy(check).iter().copied().find(|class| can(class, kinds))
 }
 
-/// `value` as this mode writes numbers: with the decimal mark of the language ("simple-decimal-mark"), and a space
+/// `value` as this mode writes numbers: with the decimal mark of the language ("decimal-mark"), and a space
 /// between the thousands.
 pub fn decimal(tr: &Translations, value: f64, decimals: usize) -> String {
     let text = format!("{:.decimals$}", value.abs());
@@ -599,7 +599,7 @@ pub fn decimal(tr: &Translations, value: f64, decimals: usize) -> String {
         out.push(digit);
     }
     if !rest.is_empty() {
-        out.push_str(tr.tr("simple-decimal-mark"));
+        out.push_str(tr.tr("decimal-mark"));
         out.push_str(rest);
     }
     out

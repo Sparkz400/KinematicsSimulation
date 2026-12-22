@@ -337,9 +337,10 @@ fn restore(model: &mut Model, stored: &Settings) {
 
 /// What is saved of the window's state, when it changes (`save_settings`).
 fn settings_of(state: &State) -> Settings {
-    let model = &state.model;
+    // What a lesson shows is not the user's.
+    let model = state.model.own();
     Settings {
-        lang: Some(model.lang.to_string()),
+        lang: Some(state.model.lang.to_string()),
         light: Some(state.panels.light),
         quality: Some(state.overlays.quality.id().to_string()),
         view_controls: Some(state.overlays.controls),
@@ -440,6 +441,7 @@ fn add_app(app: &mut App, model: Model) {
             Update,
             (
                 (sync_scene, belt::sync_belts, fill_obstacles, sync_ghost, paint_cad_parts, marks::draw_arrows).chain(),
+                marks::draw_ability,
                 draw_paths,
                 orbit_camera,
                 camera_projection,
@@ -663,6 +665,7 @@ fn paint_cad_parts(
         let coloured = part.heat.is_some()
             || part.highlight != 0.0
             || state.overlays.xray
+            || state.model.lit(part.id)
             || load_color(&state, scene, *index).is_some();
         for entity in children.iter_descendants(root) {
             let Ok((mut material, vendor)) = meshes.get_mut(entity) else { continue };
@@ -1196,7 +1199,9 @@ fn sync_scene(
         };
         // A meaning colour (heat, load, belt tension) is drawn as matt paint on every part: on metal the same colour
         // would read differently on a profile than on a motor.
-        let meaning = bad.or(load).or((part.heat.is_some() || part.highlight != 0.0).then(|| part_color(part)));
+        // Cyan: what the lesson under way speaks of.
+        let lit = state.model.lit(part.id).then(|| part_color(part).mix(&palette(ui::ACTUAL), 0.7));
+        let meaning = bad.or(lit).or(load).or((part.heat.is_some() || part.highlight != 0.0).then(|| part_color(part)));
         let finish = match meaning {
             Some(_) => look::MEANING,
             None => look::finish(part, design.unwrap_or_else(|| look::design(part, &[]))),
@@ -1615,6 +1620,7 @@ fn panels(
     // The simple mode has one panel, right of the view.
     let simple = state.panels.simple;
     if simple {
+        state.model.poll_lesson();
         state.model.refresh_simple();
         if state.model.simple.start_again {
             actions.push(Action::StartSimple);
@@ -1730,6 +1736,7 @@ fn panels(
                     },
                     compare: (state.ghost.is_some(), &state.compare_effect),
                     recording: state.recording.is_some(),
+                    time: state.timeline.time,
                 };
                 // Within the view: in German in a narrow window its rows ran over the tools panel; now they wrap.
                 let room = egui::vec2((right.left() - left.right() - 36.0).max(100.0), ui.available_height());
@@ -2063,6 +2070,10 @@ fn panels(
             Action::Panels(panels) => {
                 // Another theme is put in place next frame.
                 state.themed &= panels.light == state.panels.light;
+                if !panels.simple {
+                    end_lesson(state);
+                }
+                let model = &mut state.model;
                 if panels.simple != state.panels.simple {
                     model.show_simple(panels.simple);
                     // The view has another size, and the simple mode no switches for the timeline, the mode shown and
@@ -2192,6 +2203,16 @@ fn panels(
             }
             Action::TraceBands => model.trace_bands(),
             Action::Dial(i, value) => model.set_dial(i, value),
+            Action::Lesson(Some(i)) => {
+                model.start_lesson(i, state.overlays.ability);
+                show_lesson(state);
+            }
+            Action::Lesson(None) => end_lesson(state),
+            Action::LessonStep(i) => {
+                model.lesson_step(i);
+                show_lesson(state);
+            }
+            Action::LessonValue(value) => model.lesson_value(value),
             Action::Broken(i, broken) => model.set_broken(i, broken),
             Action::StartSimple => {
                 forget_run(state);
@@ -2211,7 +2232,11 @@ fn switch_machine(state: &mut State, entry: &'static sim_core::MachineEntry) {
     if state.panels.simple {
         state.model.show_simple(true);
     }
-    // Forget the drawn parts, so the camera frames the new machine; its scenes start anew, live.
+    show_anew(state);
+}
+
+/// Another machine is shown: forgets the drawn parts, so that the camera frames it; its scenes start anew, live.
+fn show_anew(state: &mut State) {
     state.part_ids.clear();
     forget_run(state);
     state.panels.part = None;
@@ -2220,15 +2245,32 @@ fn switch_machine(state: &mut State, entry: &'static sim_core::MachineEntry) {
     state.recorded.clear();
 }
 
+/// A step of the lesson under way is shown: its machine, seen from where the step looks, with what it draws at the tool.
+fn show_lesson(state: &mut State) {
+    let Some(course) = &state.model.course else { return };
+    let step = &course.lesson.step[course.step];
+    let (camera, ability) = (step.camera, step.ability());
+    show_anew(state);
+    state.overlays.ability = ability;
+    if let Some([yaw, pitch]) = camera {
+        (state.orbit.yaw, state.orbit.pitch) = (yaw.to_radians(), pitch.to_radians());
+    }
+    state.fit = true;
+}
+
+/// The lesson under way, if one is, ends: the user's machine is back, and what the view drew.
+fn end_lesson(state: &mut State) {
+    let Some(before) = state.model.course.as_ref().map(|c| c.ability_before) else { return };
+    state.model.end_lesson();
+    state.overlays.ability = before;
+    show_anew(state);
+}
+
 /// Opens the config or machine file `path`, forgetting the drawn parts so that the camera frames the machine as the
 /// file sets it up (another machine, where the file is of one).
 fn open_file(state: &mut State, path: &str) {
     state.model.open_config(path);
-    state.part_ids.clear();
-    state.panels.part = None;
-    forget_run(state);
-    go_live(state);
-    state.recorded.clear();
+    show_anew(state);
 }
 
 /// Makes and opens the machine of the "New machine" dialog, which closes where it opened; the camera frames it as
@@ -2237,22 +2279,14 @@ fn new_machine(state: &mut State) {
     let Some(form) = state.model.inputs.new_machine.clone() else { return };
     if state.model.new_machine(&form) {
         state.model.inputs.new_machine = None;
-        state.part_ids.clear();
-        state.panels.part = None;
-        forget_run(state);
-        go_live(state);
-        state.recorded.clear();
+        show_anew(state);
     }
 }
 
 /// A change of the schematic; where it makes another machine, the view starts over with it.
 fn draw(state: &mut State, what: Draw) {
     if state.model.draw(what) {
-        state.part_ids.clear();
-        state.panels.part = None;
-        forget_run(state);
-        go_live(state);
-        state.recorded.clear();
+        show_anew(state);
     }
 }
 
@@ -2263,11 +2297,7 @@ fn open_proposal(state: &mut State, i: usize) {
         if state.panels.simple {
             state.model.show_simple(true);
         }
-        state.part_ids.clear();
-        state.panels.part = None;
-        forget_run(state);
-        go_live(state);
-        state.recorded.clear();
+        show_anew(state);
     }
 }
 
@@ -2302,6 +2332,7 @@ fn on_close_request(
     if requests.read().count() == 0 {
         return;
     }
+    end_lesson(&mut state);
     if state.model.dirty() && !(state.panels.simple && state.model.only_sliders()) {
         state.ask = Some(Ask::Close);
     } else {
@@ -2572,6 +2603,7 @@ fn developer_hooks(
                 trail,
                 tube: has("tube"),
                 tool_view: has("toolview"),
+                ability: sim_components::ability::Quantity::ALL.into_iter().find(|q| has(q.key())),
                 controls: has("controls"),
                 triad: has("triad"),
                 grid: has("grid"),

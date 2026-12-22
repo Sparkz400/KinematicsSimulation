@@ -1,0 +1,23 @@
+# The teeth of a gearbox have room: the load stands anywhere in it.
+machine = "single-axis"
+
+[[step]]
+highlight = ["gearbox"]
+cycle = true
+set = { "effects.gearbox_backlash" = false }
+claim = [{ measure = "off-target", least = 5.0e-6, most = 5.0e-5 }]
+show = ["off-target"]
+
+[[step]]
+highlight = ["gearbox"]
+cycle = true
+set = { "gearbox.backlash_rad" = 0.004 }
+show = ["off-target"]
+claim = [{ measure = "off-target", against = 1, least = 2.7, most = 3.6 }]
+
+[[step]]
+highlight = ["gearbox"]
+cycle = true
+set = { "gearbox.backlash_rad" = 0.004 }
+show = ["off-target"]
+goal = { key = "gearbox.backlash_rad", label = "param-backlash_rad", unit = "", min = 1.0e-4, max = 5.0e-3, measure = "off-target", at_most = 3.5e-5, solution = 8.0e-4 }

@@ -290,3 +290,48 @@ fn table(args: &Args, found: &Design, task: &sim_components::task::Task) -> Resu
     }
     out.flush().map_err(io)
 }
+
+/// `capability <machine> [--pose V1,V2,...]`: what the motors can do at the tool there (`ability::body`), by default at
+/// the start pose: per quantity how far along x, y and z, the least and the most in any direction; and in words how
+/// the ways compare.
+pub(super) fn capability(args: &Args, tr: &Translations) -> Result<(), Failure> {
+    use sim_components::ability::{Quantity, body, limits, words};
+    let (entry, cfg) = machine_and_config(args)?;
+    let sim = sim_components::Sim::new(entry, &cfg)?;
+    let pose = match args.option("--pose") {
+        Some(text) => {
+            let values: Option<Vec<f64>> = text.split(',').map(|v| v.trim().parse().ok()).collect();
+            values
+                .filter(|v| v.len() == sim.machine.axes().len() && v.iter().all(|v: &f64| v.is_finite()))
+                .ok_or_else(|| Failure("cli-error-bad-argument", format!("--pose {text}")))?
+        }
+        None => cfg.f64s("start.pose")?,
+    };
+    let limits = limits(&sim);
+    let mut out = output(args, "--out")?;
+    writeln!(out, "quantity,unit,x,y,z,least,most").map_err(io)?;
+    let mut any = false;
+    for quantity in Quantity::ALL {
+        let Some(b) = body(&*sim.machine, &pose, &limits, quantity) else { continue };
+        any = true;
+        let [x, y, z] = b.along;
+        let name = quantity.key().trim_start_matches("ability-");
+        writeln!(out, "{name},{},{x:.6},{y:.6},{z:.6},{:.6},{:.6}", quantity.unit(), b.least, b.most).map_err(io)?;
+        words(tr, quantity, &b).iter().for_each(|line| eprintln!("{line}"));
+    }
+    if !any {
+        eprintln!("{}", tr.tr("ability-none"));
+    }
+    out.flush().map_err(io)
+}
+
+/// `urdf FILE [--out FILE]`: the arm of a URDF file as a machine file, joint by joint
+/// (`sim_machines::urdf_as_machine_file`).
+pub(super) fn urdf(args: &Args) -> Result<(), Failure> {
+    let path = args.positional(1).ok_or(Failure("cli-usage", String::new()))?;
+    let stem = std::path::Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("arm");
+    let text = sim_machines::urdf_as_machine_file(&read(path)?, stem)?;
+    let mut out = output(args, "--out")?;
+    out.write_all(text.as_bytes()).map_err(io)?;
+    out.flush().map_err(io)
+}
