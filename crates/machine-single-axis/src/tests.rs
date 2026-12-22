@@ -1972,8 +1972,8 @@ fn a_time_optimal_line_under_an_rms_limit_takes_the_hand_calculated_least_loss_t
 
 /// The shipped cycle timed time-optimal with the drive rated 0.16 A, too little for it at full speed: it runs slower,
 /// says so with the time at full speed (that of the plan without the limits), and keeps the rating. With the shipped
-/// rating nothing is slowed and nothing said. Without dwells, and with one move alone (the way out, and back at once
-/// with the same dwell), it passes as well. A config changed while the cycle runs is taken: the cycle goes on in its new time.
+/// rating nothing is slowed and nothing said. A path in place of the cycle alike. Without dwells it passes as well. A
+/// config changed while the cycle runs is taken: the cycle goes on in its new time.
 #[test]
 fn a_cycle_slowed_for_its_motor_says_so_with_its_time_at_full_speed() {
     use sim_components::analysis::{analyse_cycle_with, verdicts};
@@ -1996,6 +1996,12 @@ fn a_cycle_slowed_for_its_motor_says_so_with_its_time_at_full_speed() {
     assert!((unslowed.unwrap() - full).abs() < 0.01, "{unslowed:?} against {full} s");
     let (time_quick, none, ..) = run(&quick);
     assert!(none.is_none() && (time_quick - full).abs() < 1e-9);
+
+    // A path in the cycle's place says so alike.
+    let path = |cfg: &Config| run(&sim_components::sim::with_path(cfg, "p.path", "line,0.9", true).unwrap());
+    let ((time_path, slowed, ok, _), (full_path, none, ..)) = (path(&small), path(&quick));
+    assert!(ok && none.is_none() && time_path > full_path, "{time_path} s, {full_path} s");
+    assert!((slowed.unwrap() - full_path).abs() < 1e-9, "{slowed:?} against {full_path} s");
 
     // No dwell at all: the RMS current has no rest to fall in, so the cycle is slower on the way.
     let segments = |dwell: f64| {
