@@ -2830,6 +2830,36 @@ Source: [`inject.rs`](../crates/sim-components/src/inject.rs) (the schedule), `S
   kg m2 on the D3). The gearbox spring's stored energy leaves the machine at the break. The motor's brake still holds the rotor.
   Test `a_sheared_drive_train_lets_the_rotor_run_free_and_the_arm_fall`. The modal analysis (`arm_modes`) of a faulted machine
   still counts the sheared gearbox's spring.
+- **An arm's link, bent, cracked or broken** (joint kit, `link.<n>`; [`failures.rs`](../crates/machine-joint-kit/src/arm/failures.rs)).
+  *Bent*: a kink in the link's middle turns and shifts all beyond it, in the plant alone; the flange misses by the kink times the
+  lever beyond (SCARA, 0.02 rad: 0.02 (0.1625 + 0.275) = 8.75 mm on the stretched arm). *Cracked*: the link's bending stiffness is
+  scaled down, and the nominal stress at its root, M D / (2 I) from the bending that is simulated, is watched once a step; above
+  the strength over √severity (a crack's stress intensity grows with √ of its depth) the link breaks. At the shipped 80 MPa no
+  shipped arm's normal motion does that (its links carry some 1 MPa): set the law lower to see it. *Broken*: the outer part of the link
+  and every body beyond weigh nothing from then on, the joints beyond turn empty, and their energy goes to the row `fault`.
+- **A delta that lost a rod or an arm** (D3, D4, linear delta; [`loose.rs`](../crates/sim-components/src/loose.rs)): whole, three
+  drives and three parallelograms place the platform, level. From the break on it is a rigid body with 13 states (place, velocity,
+  quaternion q, spin ω), a disc with the payload a point at its centre, hung on the rods left. A rod is slender and uniform (a sixth of its mass
+  at each end, two thirds at its middle) and pulls along its line with N = k (L − L₀) + c L'. Drives and platform make one system
+
+  ```text
+  M(s) (θ'', v', ω') = f,    M = Σ m Pᵀ P + diag(0, 0, R I Rᵀ),   f = Σ m Pᵀ (g − a₀) + Σ (P_top − P_platform)ᵀ N u − (0, 0, ω × R I Rᵀ ω)
+  q' = (0, ω) q / 2
+  ```
+
+  with P a point's Jacobian and a₀ its acceleration at none of the coordinates'. The joints see the rest solved for: the mass matrix
+  ((M⁻¹)_θθ)⁻¹ and the load that times (M⁻¹ f)_θ. The rods' dampers are in the loss row `other`. A platform with
+  five rods has one motion left, with four two, and swings; nothing but the rods' dampers and the drives slows it. Not modelled: the ball joints' friction and the
+  angle they come off at, and rods and platform meeting each other, the arms or the floor.
+- **The four-arm delta with a rod less** (H4): its plate can move in seven ways (place, slide, three
+  turns) and has seven rods left. A whole pair k allows only turns at right angles to n_k = u_k × a_k; three
+  pairs' n_k span all directions, so the plate cannot turn and goes on as before, short of the rod's mass.
+- **What breaks off** ([`fallen.rs`](../crates/sim-components/src/fallen.rs)) falls freely with the velocity and spin it had, lies where it
+  meets the floor (the bottom of the working range) and pushes nothing. It is in snapshots and in the scene (part `fallen`).
+- **A cable robot's shifted pulley and wrongly wound drum** (`cable.<n>`/`anchor_shift`, `spooling`): the shifted pulley is geometry of the
+  plant alone. A drum with the cable on its own turns pays out l + δ (l − l_start) at the drum's l, and the cable pulls it with
+  (1 + δ) times its force, so the power is the same on both sides. With the drums held the platform goes to where the springs EA / l balance
+  again.
 
 ## Picking from a conveyor
 
