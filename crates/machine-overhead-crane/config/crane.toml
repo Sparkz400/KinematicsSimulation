@@ -206,6 +206,9 @@ tension_margin_n = 0.0
 # off their plan by up to the load's weight times the sway angle; planned at the motors' full speed, the bridge's had no
 # torque left to hold against it and ran past its no-load speed. The plan is no sway-aware one (see mechanisms.md).
 time_optimal_margin = 0.7
+# true: a time-optimal cycle or path keeps the limits judged over the whole cycle too (winding temperature, S1, RMS
+# current, gearbox torque and life, mean braking power), slower where it has to be; false: only those at each point.
+time_optimal_cycle_limits = true
 path_tolerance_m = 0.0
 min_clearance_m = 0.0
 # How far a planned path may leave a corner between two lines to round it instead of stopping there (as a CNC's

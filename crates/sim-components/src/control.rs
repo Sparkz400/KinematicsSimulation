@@ -9,6 +9,8 @@ use crate::profile::{MotionLaw, Move, Shape};
 use crate::shaper;
 use sim_core::{CamMaster, Config, ConfigError, Machine};
 
+pub(crate) mod cycle;
+
 type Result<T> = std::result::Result<T, ConfigError>;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1008,37 +1010,18 @@ impl Controller {
             hermite: !spline_c2,
             speed_kept,
             loops,
+            cycle: Vec::new(),
         };
-        // A path through via points has to be one the planner times, from where the segment before ends; timed as fast as
-        // the motors allow, so has the straight way of every other segment.
+        // A path through via points has to be one the planner times, from where the segment before ends (timed as fast as
+        // the motors allow: `cycle_budgets`).
         for (i, segment) in segments.iter().enumerate() {
             let from = &segments[(i + segments.len() - 1) % segments.len()].target;
-            let (straight, key) = (vec![Piece::Line(segment.target.clone())], format!("cycle.segment[{i}].via"));
-            let (pieces, key) = match &segment.path {
-                Some(pieces) => (pieces, key),
-                None if cycle_time_optimal && !at_target(from, &segment.target) => {
-                    (&straight, "profile.cycle_timing".to_string())
-                }
-                None => continue,
-            };
+            let Some(pieces) = segment.path.as_ref().filter(|_| !cycle_time_optimal) else { continue };
             let tolerance =
                 path::Tolerance { corner: segment.corner.unwrap_or(path_tolerance.corner), ..path_tolerance };
-            let planned = if cycle_time_optimal {
-                path::plan_time_optimal(
-                    machine,
-                    &motor_params.iter().collect::<Vec<_>>(),
-                    &plan_limits,
-                    from,
-                    pieces,
-                    profile_cycle,
-                    tolerance,
-                    path::ARC_SLACK,
-                )
-            } else {
-                path::plan(machine.axes(), from, pieces, profile_cycle, tolerance, path::ARC_SLACK)
-            };
+            let planned = path::plan(machine.axes(), from, pieces, profile_cycle, tolerance, path::ARC_SLACK);
             if planned.map_or(true, |points| !points.iter().all(|(_, pose)| near_start(machine, from, pose))) {
-                return Err(ConfigError::Invalid(key));
+                return Err(ConfigError::Invalid(format!("cycle.segment[{i}].via")));
             }
         }
         // The belt goes on where it was: the parts picked and missed so far stay so.
@@ -1563,14 +1546,16 @@ impl Controller {
     }
 
     /// The timing for a path of lines and arcs from where the setpoint stands, as the poses that
-    /// `Command::Trajectory` runs: within the axis limits, or as fast as the motors allow (see `path`).
-    pub fn plan_path(
+    /// `Command::Trajectory` runs: within the axis limits, or as fast as the motors allow (see `path`), within the
+    /// `budgets` that the limits over the cycle leave them (`cycle`).
+    pub(crate) fn plan_path(
         &self,
         machine: &dyn Machine,
         pieces: &[Piece],
         time_optimal: bool,
+        budgets: &cycle::Budgets,
     ) -> std::result::Result<Vec<(f64, Vec<f64>)>, CommandError> {
-        self.plan_from(machine, &self.raw_pos, pieces, time_optimal, None, self.path_tolerance)
+        self.plan_from(machine, &self.raw_pos, pieces, time_optimal, None, self.path_tolerance, budgets)
     }
 
     /// The tolerances a run of a program is planned within: the config's, with the corner tolerance a G61 or G64 gave it.
@@ -1590,11 +1575,12 @@ impl Controller {
     /// capped at its own feed times `profile.feed_override` (`path::plan_feeds`); one without as `plan_path` plans it, as
     /// fast as the motors allow with `time_optimal`. A dwell (G4) holds the last pose for its time, in whole profile
     /// cycles, as a cycle segment's dwell does. A program without a move is refused (`error-path`).
-    pub fn plan_program(
+    pub(crate) fn plan_program(
         &self,
         machine: &dyn Machine,
         runs: &[crate::program::Run],
         time_optimal: bool,
+        budgets: &cycle::Budgets,
     ) -> std::result::Result<Vec<(f64, Vec<f64>)>, CommandError> {
         // The dwells alone are counted first, so that a program of dwells is refused before any of them is allocated.
         let dwelt: f64 = runs.iter().map(|r| (r.dwell_s / self.profile_cycle).round()).sum();
@@ -1622,6 +1608,7 @@ impl Controller {
                 time_optimal && run.feed.is_none(),
                 self.run_caps(run).as_deref(),
                 self.run_tolerance(run),
+                budgets,
             )?;
             if (points.len() + planned.len()) as f64 > crate::path::PLAN_POINTS_MOST {
                 return Err(CommandError { key: "error-path-long" });
@@ -1637,6 +1624,7 @@ impl Controller {
 
     /// `plan_path` from `start` within `tolerance`, with the speed along the path of piece i capped at `feeds[i]` where
     /// there are any (then within the axis limits, also with `time_optimal`).
+    #[allow(clippy::too_many_arguments)]
     fn plan_from(
         &self,
         machine: &dyn Machine,
@@ -1645,6 +1633,7 @@ impl Controller {
         time_optimal: bool,
         feeds: Option<&[f64]>,
         tolerance: path::Tolerance,
+        budgets: &cycle::Budgets,
     ) -> std::result::Result<Vec<(f64, Vec<f64>)>, CommandError> {
         let time_optimal = time_optimal && feeds.is_none();
         // An arc or a spline can swing out of the range although every point given is inside. Said here,
@@ -1671,7 +1660,7 @@ impl Controller {
             }
         }
         let points = if time_optimal {
-            self.plan_time_optimal_from(machine, start, pieces, tolerance)
+            self.plan_time_optimal_from(machine, start, pieces, tolerance, budgets)
         } else {
             within_axis_limits()
         }?;
@@ -1679,24 +1668,44 @@ impl Controller {
         Ok(points)
     }
 
-    /// `path::plan_time_optimal` from `from` with this controller's drive, limits and cycle, within `tolerance`.
+    /// `path::plan_time_optimal` from `from` with this controller's drive, limits and cycle, within `tolerance` and the
+    /// `budgets` of the limits over the cycle.
     fn plan_time_optimal_from(
         &self,
         machine: &dyn Machine,
         from: &[f64],
         pieces: &[Piece],
         tolerance: path::Tolerance,
+        budgets: &cycle::Budgets,
     ) -> std::result::Result<Vec<(f64, Vec<f64>)>, CommandError> {
         path::plan_time_optimal(
             machine,
             &self.motor_drives(machine),
-            &self.plan_limits,
+            &path::PlanLimits { cycle: budgets.clone(), ..self.plan_limits.clone() },
             from,
             pieces,
             self.profile_cycle,
             tolerance,
             machine.setpoint_slack(),
         )
+    }
+
+    /// A cycle segment's plan as fast as the motors allow, its straight way where it has no via points.
+    fn plan_segment(
+        &self,
+        machine: &dyn Machine,
+        from: &[f64],
+        segment: &Segment,
+        budgets: &cycle::Budgets,
+    ) -> std::result::Result<Vec<(f64, Vec<f64>)>, CommandError> {
+        let straight = [Piece::Line(segment.target.clone())];
+        let pieces = segment.path.as_deref().unwrap_or(&straight);
+        self.plan_time_optimal_from(machine, from, pieces, self.segment_tolerance(segment), budgets)
+    }
+
+    /// The tolerances a segment's path is planned within: the config's, or the segment's own at the corners.
+    fn segment_tolerance(&self, segment: &Segment) -> path::Tolerance {
+        path::Tolerance { corner: segment.corner.unwrap_or(self.path_tolerance.corner), ..self.path_tolerance }
     }
 
     /// How far the path `plan_path` plans for these pieces is from the pieces as given, at most (see
@@ -1709,7 +1718,7 @@ impl Controller {
         pieces: &[Piece],
         time_optimal: bool,
     ) -> std::result::Result<f64, CommandError> {
-        self.plan_path(machine, pieces, time_optimal)?;
+        self.plan_path(machine, pieces, time_optimal, &Vec::new())?;
         if time_optimal {
             path::deviation_time_optimal(
                 machine,
@@ -1739,8 +1748,8 @@ impl Controller {
         for run in runs.iter().filter(|run| !run.pieces.is_empty()) {
             let optimal = time_optimal && run.feed.is_none();
             let tolerance = self.run_tolerance(run);
-            let planned =
-                self.plan_from(machine, &start, &run.pieces, optimal, self.run_caps(run).as_deref(), tolerance)?;
+            let (caps, none) = (self.run_caps(run), Vec::new());
+            let planned = self.plan_from(machine, &start, &run.pieces, optimal, caps.as_deref(), tolerance, &none)?;
             out.push(if optimal {
                 path::deviation_time_optimal(
                     machine,
@@ -2928,14 +2937,9 @@ impl Controller {
         // from the start pose), the straight move. Timed as fast as the motors allow, the straight way too; refused, as
         // the axis limits time it.
         let segment = &self.segments[next];
-        let straight = [Piece::Line(segment.target.clone())];
-        let tolerance =
-            path::Tolerance { corner: segment.corner.unwrap_or(self.path_tolerance.corner), ..self.path_tolerance };
+        let tolerance = self.segment_tolerance(segment);
         let time_optimal = (self.cycle_time_optimal && !at_target(&self.set_pos, &segment.target))
-            .then(|| {
-                let pieces = segment.path.as_deref().unwrap_or(&straight);
-                self.plan_time_optimal_from(machine, &self.set_pos, pieces, tolerance)
-            })
+            .then(|| self.plan_segment(machine, &self.set_pos, segment, &self.plan_limits.cycle))
             .and_then(|planned| planned.ok());
         let planned = time_optimal.or_else(|| {
             self.segments[next].path.as_ref().and_then(|pieces| {

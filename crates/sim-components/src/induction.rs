@@ -555,6 +555,15 @@ impl Induction {
         }
     }
 
+    /// The RMS phase current at the rated flux and the torque `torque`, and the one that heats the motor
+    /// (`Drive::thermal_current`): sqrt(copper loss / R_s) with the rotor's loss in it, i_r = (L_m / L_r) i_sq.
+    pub(crate) fn steady_currents(&self, torque: f64, resistance: f64) -> (f64, f64) {
+        let k = self.magnetizing / self.rotor;
+        let (id, iq) = (self.rated_flux / self.magnetizing, torque / (1.5 * self.pole_pairs * k * self.rated_flux));
+        let copper = 1.5 * (resistance * (id * id + iq * iq) + self.rotor_resistance * (k * iq).powi(2));
+        (id.hypot(iq) / SQRT_2, (copper / resistance).sqrt())
+    }
+
     /// The copper loss at the rated point of the name plate, from the equivalent circuit at the rated voltage, frequency
     /// and slip, with the stator at `resistance` (warm): what brings the motor to its rated rise.
     pub fn rated_copper_loss(&self, resistance: f64) -> f64 {

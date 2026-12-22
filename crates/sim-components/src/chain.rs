@@ -1837,13 +1837,13 @@ impl<M: Mechanism> Machine for JointMachine<M> {
         let mut values = Vec::new();
         self.mechanism.signals(&q, &qd, &qdd, &force, &mut values);
         let infos = self.mechanism.signal_infos();
+        // A life's value is its damage rate, for the limits over the cycle (`control::cycle`).
         for check in self.mechanism.rating_checks() {
             let signal = check.signal.strip_prefix("plan.").unwrap_or(&check.signal);
             let joint = (0..n).find(|&k| signal == format!("joint.{}.force", self.joints[k].id));
-            let value = match (check.life, joint) {
-                (true, _) => f64::NAN,
-                (false, Some(k)) => force[k],
-                (false, None) => infos.iter().position(|s| s.id == signal).map_or(f64::NAN, |i| values[i]),
+            let value = match joint {
+                Some(k) => force[k],
+                None => infos.iter().position(|s| s.id == signal).map_or(f64::NAN, |i| values[i]),
             };
             out.push(value);
         }
