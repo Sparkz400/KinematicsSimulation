@@ -26,6 +26,10 @@ Sizing spreadsheets treat a machine as rigid masses and constant efficiencies. T
 - **Real data.** Replay a drive trace and fit mass, inertia, friction and belt stiffness to it.
 - **Your controller.** Drive the simulated machine in torque or velocity mode from Python, an FMU or a PLC over OPC UA.
 
+## New to machines?
+
+The desktop app starts in a **simple mode** for people who know little about drives and kinematics: pick what you want to move, set weight, distance and time with sliders, press Start, and a traffic light says in plain words whether the machine can do it. "Make it work" looks for a setting that does, and you can break a belt or a motor to see what happens. One click opens the same machine in the expert view. The [first chapter of the user guide](docs/user-guide.md#first-steps-the-simple-mode) walks through it ([Deutsch](docs/de/benutzerhandbuch.md#erste-schritte-der-einfache-modus)).
+
 ## Machines
 
 | Family | Machines |

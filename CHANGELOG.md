@@ -9,6 +9,12 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Added
 
+- A simple mode in the desktop app for people who know little about machines: pick a machine by what it is for, set the
+  task with two to five sliders in everyday units, press Start, and a traffic light with at most three plain sentences says
+  whether it works, with time per cycle, parts per hour, energy, yearly power cost and accuracy. "Make it work" looks for a
+  setting that passes (repairs, a stronger motor, a slower pace, the optimiser) and can be undone; parts break and are
+  repaired by a click. New users start in it; a settings file from before keeps the expert's panels. Each machine supplies its card, sliders and faults (`simple.toml`,
+  `MachineEntry::simple`). `control::CyclePlan` gives a cycle's planned time without running it.
 - Fault injection into a running simulation: `Sim::inject`, the Python `faults`, `fault_run`, `Sim.inject_fault` and
   `Sim.fault_report`, the MCP tools `list_faults`, `inject_fault`, `clear_faults` and `run_with_faults`, the OPC UA
   node `command.fault` and the FMU string input `command.fault` (`PART:KIND[:SEVERITY]`); `sim-cli faults MACHINE`

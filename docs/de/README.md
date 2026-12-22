@@ -21,6 +21,10 @@ Auslegungstabellen rechnen eine Maschine als starre Massen mit festen Wirkungsgr
 - **Echte Daten.** Eine Antriebsaufzeichnung nachfahren und Masse, Trägheit, Reibung und Riemensteifigkeit daran anpassen.
 - **Eigener Regler.** Die simulierte Maschine in Momenten- oder Drehzahlregelung aus Python, einer FMU oder einer SPS über OPC UA führen.
 
+## Neu bei Maschinen?
+
+Die Desktop-App startet in einem **einfachen Modus** für alle, die wenig über Antriebe und Kinematik wissen: wählen, was sich bewegen soll, Gewicht, Weg und Zeit mit Reglern einstellen, Start drücken, und eine Ampel sagt in einfachen Worten, ob die Maschine das schafft. „Mach, dass es klappt“ sucht eine Einstellung, mit der es geht, und einen Riemen oder Motor kann man kaputt machen und zusehen. Ein Klick öffnet dieselbe Maschine in der Expertenansicht. Das [erste Kapitel des Benutzerhandbuchs](benutzerhandbuch.md#erste-schritte-der-einfache-modus) führt durch.
+
 ## Maschinen
 
 | Familie | Maschinen |

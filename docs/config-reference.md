@@ -1883,3 +1883,27 @@ The gripper of the `[[cycle.segment]]` cycle, with `effects.gripper_time` (in `s
 | `friction_coefficient` | – | The cup's friction on the part sideways (rubber on dry sheet metal 0.5, on oily 0.1 to 0.2) | 0.5 |
 
 With the example the cup grips in 0.12 ln(80/20) = 0.166 s, lets go in 0.03 ln 8 = 0.062 s and holds 42.4 N. No vendor table of cups and generators is in `catalog/` yet: the example values are typical of vendors' catalogues (Festo, Schmalz, Piab) but not taken from one.
+
+## `simple.toml`
+
+Not part of a config: what a machine built into the app offers the app's simple mode, next to its crate's config
+(`simple.toml`, or `simple/<machine>.toml` where a crate has several machines). The card's texts are in the machine's
+translation files: `machine-<id>-simple` (its plain name), `-simple-what` and `-simple-for`. A machine file has none; it gets
+the sliders for time and pause.
+
+| Key | Meaning |
+| --- | --- |
+| `use` | The group of the machine's card: `move`, `pick`, `heavy`, `turn` or `process`. |
+| `parts_per_cycle` | Parts one cycle handles, for the parts per hour; 0: it handles none, and cycles per hour are shown. |
+| `faults` | The faults of "Break something" as `"part/kind"` (see [`[[fault]]`](#fault-fault_options-and-fault_law)), put in at severity 1. |
+| `[[slider]]` | One slider, in the order shown. |
+| `kind` | What it is, for its label and explanation: `weight`, `distance`, `height`, `turn`, `length`, `force`, `tension`, `time` or `pause`. |
+| `unit` | The unit shown: `m`, `mm`, `kg`, `g`, `s`, `°`, `N` or `kN`. |
+| `min`, `max` | The slider's range in that unit (not for `time`). [estimate] in every file: from a light task to beyond what the shipped drives can do. |
+| `key` | The config value it sets, in SI units. A list keeps its shape: its largest entry gets the value, the others follow in proportion. |
+| `per_unit` | How much of the config's value one unit (m, kg, N, rad) is; 1 by default. |
+| `with` | Config values scaled along with `key`, in proportion. |
+| `axis` | In place of `key`: the slider sets how far the cycle goes along this axis. Its targets, and the start pose where it lies on the way, are stretched about their middle and kept within the axis's travel. |
+| `slowest`, `fastest` | For `time`: the range, as paces against the shipped config. A pace p sets every axis limit: speeds times p, accelerations times p², jerks times p³, so that a move takes 1/p of its time. |
+
+A `pause` slider scales all dwells of the cycle in proportion; it shows the longest.
