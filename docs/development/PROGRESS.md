@@ -6130,3 +6130,18 @@ The [plan](ausbauplan.md)'s first two waves; what the four trials of wave 0 gave
   too. The SCARA has none: its lengths are in its URDF. On `examples/design-task.toml` all seven machines take 9.5 min, one with
   `--quick` 60 to 100 s.
 - **Open.** Hexapods and crank drives take no balancer. The counterweight is not drawn on the T-gantry.
+
+## Design tool, wave 4 (ausbau-welle-2-7, 2026-12-23)
+
+- **C1, templates.** The New machine dialog takes all files of `machines/`, its fields from `[design]`; `[[design.sum]]` for an
+  arm's reach.
+- **C2 and C5, the schematic.** `sim-app/src/schematic.rs` changes the text (every file opens and is written back byte for byte),
+  `model/schematic.rs` holds it with the last whole machine, `ui/schematic.rs` draws it from `sim_netlist::netlist::NODES`. The
+  T-gantry drawn node by node is its file (`a_gantry_drawn_node_by_node_is_the_one_of_the_file`).
+- **C3, arms.** `sim-netlist/src/joint.rs`; `machines/scara.toml` against its crate, 1e-9.
+- **C4, in the 3D view.** `Model::stroke_handles`, `pulled`, `Draw::Stroke`. Picking works on a file's carriages (the scene draws one per
+  body); the arms' links are not pulled.
+- **G2, the body at the tool.** `ability.rs`: the polytope from the motors' limits, checked by hand on a portal and a two-link arm
+  and against `worst_acceleration`. Cables only pull, so they have no body of force.
+- **G3, lessons.** `lessons/*.toml`, `sim-app/src/lesson.rs`; `every_claim_of_the_lessons_holds` runs each.
+- **Open.** None of the windows was looked at by a person; they are tested headless.

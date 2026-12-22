@@ -753,7 +753,7 @@ def test_why_order_place_and_design_match_the_cli(tmp_path):
 def test_a_stand_and_its_profiles_are_the_command_lines():
     """The table under the belt axis and the profiles for it, as `sim-cli stand` works them out."""
     axis = next(m["id"] for m in ks.machines() if m["id"].startswith("single"))
-    cfg = ks.config(axis)
+    cfg = ks.Config(axis)
     with pytest.raises(ValueError):
         ks.stand(cfg)  # no stand yet
     mine = ks.stand(cfg, table=[1.4, 0.6, 0.8], profile="8 40x40")
@@ -762,3 +762,17 @@ def test_a_stand_and_its_profiles_are_the_command_lines():
     assert mine["weight_kg"] > 0 and mine["first_modes_hz"][0] > 0
     found = ks.profile_choices(mine["config"])
     assert list(found["weight_kg"]) == sorted(found["weight_kg"]) and all(found["ok"])
+
+
+def test_what_the_tool_can_do_is_the_command_lines():
+    """The belt axis's tool at the start: speed, acceleration, force and stiffness, as `sim-cli capability` tells them."""
+    axis = next(m["id"] for m in ks.machines() if m["id"].startswith("single"))
+    mine, rows = ks.capability(ks.Config(axis)), cli("capability", axis)
+    assert mine["quantity"] == [r["quantity"] for r in rows] and mine["sentences"]
+    for column in ("x", "y", "z", "least", "most"):
+        np.testing.assert_allclose(mine[column], floats(rows, column), atol=1e-6)
+    assert mine["x"][0] > 0 and mine["y"][0] == 0
+    with pytest.raises(ValueError):
+        ks.capability(ks.Config(axis), pose=[0.1, 0.2])
+    with pytest.raises(ValueError):
+        ks.urdf_as_machine_file("<robot", "arm")

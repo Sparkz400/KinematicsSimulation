@@ -30,6 +30,14 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
   app's section *Stand and beam*, `stand` and `profile_choices` in Python, `stand_and_profiles` over MCP.
 - The gantry's beam is judged by its deflection and stress; `parts.beam` names its profile.
 - `[payload.product]`: whether the product tips, slips or peels off its cup.
+- "New machine…" in the app starts from any of the 18 files in `machines/`, asking the dimensions their laws of size name.
+- A schematic of a machine file in the app: boxes and lines to change, whole axes to add, take off, save and put on another machine;
+  and building on in the 3D view, pulling the ends of the axes.
+- Serial arms joint by joint in a machine file (`[[machine.joint]]`), `machines/scara.toml`, and `sim-cli urdf`, which writes
+  such a file from a URDF.
+- What the motors can do at the tool, as a body in the 3D view, `sim-cli capability`, `capability` in Python and
+  `tool_capability` over MCP.
+- Ten guided lessons in the app.
 
 ### Fixed
 

@@ -351,6 +351,13 @@ def profile_choices(config: Config, *, what: Literal["stand", "beam"] = "stand")
     """Every catalogue profile in the stand or as the beam, lightest first: profile, weight_kg, first_mode_hz,
     deflection_m, stress_pa, ok (columns)."""
 
+def capability(config: Config, *, pose: Sequence[float] | None = None, lang: Literal["en", "de"] = "en") -> dict[str, Any]:
+    """What the motors can do at the tool there (default the start pose): columns quantity (velocity, acceleration, force,
+    stiffness), unit, x, y, z, least, most (in any direction), and sentences."""
+
+def urdf_as_machine_file(text: str, name: str) -> str:
+    """A URDF file's text as a machine file's, its joints as [[machine.joint]] nodes."""
+
 def report(config: Config, path: str | PathLike[str], *, bands: bool = False, lang: Literal["en", "de"] = "en") -> bool:
     """The sizing report as PDF (a path ending in .pdf) or HTML; True where no check failed. A check not judged is no
     failure, so True does not mean every check passed: `not_judged` lists those, as the report does."""

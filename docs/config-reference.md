@@ -2037,6 +2037,7 @@ over its old value.
 | `scales` | What hangs on it: `key`, `power` and `share`, the part of the value that follows (1 where left out). Its `[bounds]` follow in proportion. |
 | `[[range]]` | A value that bounds the working range and follows the reach: `key`, and `with`, the dimensions whose sum it goes in proportion to. |
 | `[[weight]]` | What the design search counts as the machine's structure: `key`, a mass in the config, and `count`, how many there are; `times` names a length for a mass per metre. |
+| `[[sum]]` | A value that is the sum of dimensions, such as an arm's reach: `key`, and `of`, the keys it adds up. |
 
 The T-gantry, the single axis and the delta machines (three arms, linear, four axes, four arms) have one. A machine file brings
 its own as `[design]`, `[[design.dimension]]` and so on (`machines/xyz-portal.toml`).

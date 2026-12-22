@@ -199,6 +199,48 @@ pub(super) fn profile_choices(py: Python<'_>, config: &PyConfig, what: &str) -> 
     Ok(out.unbind())
 }
 
+/// What the motors can do at the tool, as `sim-cli capability` tells it: rows of the columns "quantity", "unit", "x", "y",
+/// "z", "least", "most", and "sentences" in `lang`. `pose` in the axes' units, by default the start pose.
+#[pyfunction]
+#[pyo3(signature = (config, *, pose=None, lang="en"))]
+pub(super) fn capability(
+    py: Python<'_>,
+    config: &PyConfig,
+    pose: Option<Vec<f64>>,
+    lang: &str,
+) -> PyResult<Py<PyDict>> {
+    use sim_components::ability::{Quantity, body, limits, words};
+    language(lang)?;
+    let (entry, cfg) = (config.entry, &config.cfg);
+    let sim = sim_components::Sim::new(entry, cfg).map_err(|e| config_error(entry, e))?;
+    let pose = match pose {
+        Some(pose) if pose.len() == sim.machine.axes().len() && pose.iter().all(|v| v.is_finite()) => pose,
+        Some(pose) => return Err(PyValueError::new_err(format!("pose: {pose:?}"))),
+        None => cfg.f64s("start.pose").map_err(|e| config_error(entry, e))?,
+    };
+    let (limits, tr) = (limits(&sim), translations(lang, entry));
+    let found: Vec<_> =
+        Quantity::ALL.into_iter().filter_map(|q| Some((q, body(&*sim.machine, &pose, &limits, q)?))).collect();
+    let out = PyDict::new(py);
+    let names = found.iter().map(|(q, _)| q.key().trim_start_matches("ability-")).collect::<Vec<_>>();
+    out.set_item("quantity", names)?;
+    out.set_item("unit", found.iter().map(|(q, _)| q.unit()).collect::<Vec<_>>())?;
+    for (k, key) in ["x", "y", "z"].into_iter().enumerate() {
+        out.set_item(key, super::column(py, found.iter().map(|(_, b)| b.along[k])))?;
+    }
+    out.set_item("least", super::column(py, found.iter().map(|(_, b)| b.least)))?;
+    out.set_item("most", super::column(py, found.iter().map(|(_, b)| b.most)))?;
+    out.set_item("sentences", found.iter().flat_map(|(q, b)| words(&tr, *q, b)).collect::<Vec<_>>())?;
+    Ok(out.unbind())
+}
+
+/// A URDF file's text as a machine file's, its joints as `[[machine.joint]]` nodes, as `sim-cli urdf` writes it.
+#[pyfunction]
+pub(super) fn urdf_as_machine_file(text: &str, name: &str) -> PyResult<String> {
+    sim_machines::urdf_as_machine_file(text, name)
+        .map_err(|e| PyValueError::new_err(format!("{} {}", e.key(), e.detail())))
+}
+
 fn proposal(py: Python<'_>, p: &Proposal, task: &Task) -> PyResult<Py<PyDict>> {
     let row = PyDict::new(py);
     row.set_item("machine", p.machine)?;
