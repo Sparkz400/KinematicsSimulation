@@ -48,7 +48,7 @@ pub type Message = (&'static str, String);
 mod new_machine;
 mod schematic;
 pub use new_machine::{FAMILIES, NewMachine};
-pub use schematic::{AXES, Draw, Drawing};
+pub use schematic::{AXES, Draw, Drawing, Handle};
 mod lesson;
 pub use lesson::Course;
 mod simple;

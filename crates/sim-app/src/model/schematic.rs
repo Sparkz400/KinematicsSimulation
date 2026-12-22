@@ -8,6 +8,27 @@ use crate::schematic::{self, Reason};
 /// How many changes the schematic takes back.
 const STEPS: usize = 100;
 
+/// A pulled stroke goes by whole centimetres, and takes a length that means something within half of one, m.
+const GRID_M: f64 = 0.01;
+const SNAP_M: f64 = 0.005;
+
+/// The end of a straight axis's travel in the scene, to pull its stroke by.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Handle {
+    pub axis: &'static str,
+    pub stroke: f64,
+    /// The travel's ends, at 0 and at the stroke.
+    pub from: [f64; 3],
+    pub to: [f64; 3],
+}
+
+impl Handle {
+    /// Where the travel ends with `stroke`.
+    pub fn end(&self, stroke: f64) -> [f64; 3] {
+        std::array::from_fn(|k| self.from[k] + (self.to[k] - self.from[k]) * stroke / self.stroke)
+    }
+}
+
 /// The axes the editor offers to put on: a label key, the machine file they come from and their id there.
 pub const AXES: [(&str, &str, &str); 4] = [
     ("schematic-axis-belt", include_str!("../../../../machines/xyz-portal.toml"), "y"),
@@ -24,6 +45,8 @@ pub struct Drawing {
     pub selected: Option<String>,
     /// Why the text is no machine: the node it is about, where it names one, and the reason.
     pub refused: Option<(Option<String>, Reason)>,
+    /// Whether the boxes and lines are shown; else the machine is built on in the 3D view alone.
+    pub canvas: bool,
     /// What each node still lacks.
     pub lacks: Vec<(String, Reason)>,
     /// The config the text last had the values of: what the panels change after that goes into the text too.
@@ -45,7 +68,8 @@ impl Drawing {
 /// One change of the schematic, or of what of it is shown.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Draw {
-    Open,
+    /// Opens it with its boxes and lines, or (`false`) to build on the machine in the 3D view.
+    Open(bool),
     Close,
     Select(Option<String>),
     Undo,
@@ -62,6 +86,8 @@ pub enum Draw {
     /// An axis with everything that makes it one.
     RemoveAxis(String),
     Rename(String, String),
+    /// An axis's stroke pulled to a length, m, with what hangs on it by the machine's laws of size.
+    Stroke(String, f64),
     /// An assembly's text on a body (on the frame where `None`), standing up or level.
     Insert(String, Option<String>, bool),
 }
@@ -70,7 +96,13 @@ impl Model {
     /// The schematic's change. Whether another machine is shown now.
     pub fn draw(&mut self, what: Draw) -> bool {
         match what {
-            Draw::Open => return self.open_drawing(),
+            Draw::Open(canvas) => {
+                match &mut self.drawing {
+                    Some(d) => d.canvas = canvas,
+                    None => self.open_drawing(canvas),
+                }
+                return false;
+            }
             Draw::Close => {
                 self.drawing = None;
                 return false;
@@ -109,7 +141,11 @@ impl Model {
                     new
                 },
             )),
-            ref edit => changed(&text, edit, &mut selected).inspect(|new| {
+            ref edit => match edit {
+                Draw::Stroke(axis, value) => self.stroked(&text, &d.nodes, axis, *value),
+                _ => changed(&text, edit, &mut selected),
+            }
+            .inspect(|new| {
                 if *new != text {
                     d.undone.push(text.clone());
                     d.redone.clear();
@@ -135,7 +171,7 @@ impl Model {
     }
 
     /// Opens the schematic of the machine shown: a machine file's. A machine of a crate has none.
-    fn open_drawing(&mut self) -> bool {
+    fn open_drawing(&mut self, canvas: bool) {
         let text = saved_text(&self.config, &self.config_text).and_then(|text| schematic::tidy(&text));
         let read = text.and_then(|text| schematic::nodes(&text).map(|nodes| (text, nodes)));
         match read {
@@ -144,6 +180,7 @@ impl Model {
                     lacks: schematic::lacks(&nodes),
                     text,
                     nodes,
+                    canvas,
                     selected: None,
                     refused: None,
                     at: self.config.clone(),
@@ -154,7 +191,97 @@ impl Model {
             Ok(_) => self.say(("schematic-none", String::new())),
             Err(message) => self.say(message),
         }
-        false
+    }
+
+    /// Whether the machine shown is a machine file's, with nodes to build on.
+    pub fn can_build(&self) -> bool {
+        self.config.get("machine").is_ok()
+    }
+
+    /// The body drawn as the `nth` part `id` of the scene (`Machine::scene` draws a carriage for each in turn).
+    pub fn body_of(&self, (id, nth): (&str, usize)) -> Option<String> {
+        let bodies = self.config.array("machine.body").ok().filter(|_| id == "carriage")?;
+        bodies.get(nth)?.get("id")?.as_str().map(str::to_string)
+    }
+
+    /// The straight axes whose stroke can be pulled in the view while the machine is drawn whole: each with its travel
+    /// line's ends in the scene.
+    pub fn stroke_handles(&self) -> Vec<Handle> {
+        let Some(d) = self.drawing.as_ref().filter(|d| d.refused.is_none()) else { return Vec::new() };
+        let of = |(i, line): &(usize, Vec<[f64; 3]>)| {
+            let axis = &self.session.axes[*i];
+            let node = d.nodes.iter().find(|n| n.list == "axis" && n.id == axis.id)?;
+            node.values.contains_key("stroke_m").then(|| Handle {
+                axis: axis.id,
+                stroke: axis.max - axis.min,
+                from: line[0],
+                to: line[line.len() - 1],
+            })
+        };
+        self.session.travel.iter().filter_map(of).collect()
+    }
+
+    /// The stroke `handle` has pulled to where the ray passes its line, m. It stays within the dimension's range and holds
+    /// every target of the cycle, and snaps to the farthest of them, to the other axes' strokes and to whole centimetres.
+    pub fn pulled(&self, handle: &Handle, origin: [f64; 3], direction: [f64; 3]) -> f64 {
+        let along: [f64; 3] = std::array::from_fn(|k| (handle.to[k] - handle.from[k]) / handle.stroke);
+        let apart: [f64; 3] = std::array::from_fn(|k| origin[k] - handle.from[k]);
+        let dot = |a: [f64; 3], b: [f64; 3]| (0..3).map(|k| a[k] * b[k]).sum::<f64>();
+        let (uu, ur, rr) = (dot(along, along), dot(along, direction), dot(direction, direction));
+        let flat = uu * rr - ur * ur;
+        // Seen along the axis itself a pull says nothing.
+        if flat < 1e-4 * uu * rr {
+            return handle.stroke;
+        }
+        let wanted = (dot(apart, along) * rr - dot(apart, direction) * ur) / flat;
+        let farthest = self.farthest(handle.axis);
+        let others = self.session.axes.iter().filter(|a| a.unit == "m" && a.id != handle.axis).map(|a| a.max - a.min);
+        let near = others.chain([farthest]).filter(|s| (s - wanted).abs() < SNAP_M);
+        let snapped = near.min_by(|a, b| (a - wanted).abs().total_cmp(&(b - wanted).abs()));
+        let value = snapped.unwrap_or_else(|| (wanted / GRID_M).round() * GRID_M);
+        let (least, most) = self.stroke_range(handle.axis);
+        value.max(farthest).min(most).max(least)
+    }
+
+    /// The farthest place of the cycle and of the start on an axis, m.
+    fn farthest(&self, axis: &str) -> f64 {
+        let Some(k) = self.session.axes.iter().position(|a| a.id == axis) else { return 0.0 };
+        let start = self.config.f64s("start.pose").unwrap_or_default();
+        self.waypoints().iter().chain([&start]).filter_map(|p| p.get(k).copied()).fold(0.0, f64::max)
+    }
+
+    /// The path of an axis's stroke, where the file names one for it.
+    fn stroke_path(&self, axis: &str) -> Option<String> {
+        let axes = self.config.array("machine.axis").ok()?;
+        let node = axes.iter().find(|a| a.get("id").and_then(Value::as_str) == Some(axis))?;
+        node.get("stroke_m")?.as_str().map(str::to_string)
+    }
+
+    fn stroke_range(&self, axis: &str) -> (f64, f64) {
+        let path = self.stroke_path(axis);
+        let dimensions = sim_components::design::dimensions(self.entry);
+        let known = dimensions.iter().find(|d| Some(&d.key) == path.as_ref());
+        known.map_or((GRID_M, f64::INFINITY), |d| (d.min, d.max))
+    }
+
+    /// `text` with an axis's stroke at `value`: by the machine's laws of size where it is one of its dimensions.
+    fn stroked(&self, text: &str, nodes: &[schematic::Node], axis: &str, value: f64) -> Result<String, Reason> {
+        let number = Value::from(value).to_string();
+        let Some(path) = self.stroke_path(axis).filter(|_| nodes.iter().any(|n| n.id == axis)) else {
+            return schematic::set_field(text, axis, "stroke_m", Some(&number));
+        };
+        if !sim_components::design::dimensions(self.entry).iter().any(|d| d.key == path) {
+            return schematic::set_path(text, &path, &number);
+        }
+        let sized = sim_components::design::resize(self.entry, &self.config, &[(path, value)])
+            .map_err(|e| (e.key(), e.detail().to_string()))?;
+        let mut out = text.to_string();
+        for (path, value) in sized.leaves() {
+            if !path.starts_with("machine.") && self.config.get(&path).ok() != Some(&value) {
+                out = schematic::set_path(&out, &path, &value.to_string())?;
+            }
+        }
+        Ok(out)
     }
 
     /// Reads the text drawn, and where it is a machine puts it in place of the one shown. A box that only `moved` changes
@@ -230,7 +357,9 @@ fn changed(text: &str, edit: &Draw, selected: &mut Option<String>) -> Result<Str
             *selected = Some(axis);
             Ok(text)
         }
-        Draw::Open | Draw::Close | Draw::Select(_) | Draw::Undo | Draw::Redo => Ok(text.to_string()),
+        Draw::Open(_) | Draw::Close | Draw::Select(_) | Draw::Stroke(..) | Draw::Undo | Draw::Redo => {
+            Ok(text.to_string())
+        }
     }
 }
 
@@ -250,7 +379,7 @@ mod tests {
     #[test]
     fn a_half_drawn_machine_leaves_the_last_whole_one_running() {
         let mut model = portal();
-        assert!(!model.draw(Draw::Open) && model.drawing.is_some());
+        assert!(!model.draw(Draw::Open(true)) && model.drawing.is_some());
         model.set_value("mass.carriage_kg = 6.5");
         assert!(!model.draw(Draw::Move("mx".into(), [7.0, 9.0])));
         let text = model.drawing.as_ref().unwrap().text.clone();
@@ -279,7 +408,7 @@ mod tests {
             for upright in [false, true] {
                 let mut model = Model::new(MACHINES[0], "en");
                 assert!(model.new_machine(&NewMachine::new(0)));
-                model.draw(Draw::Open);
+                model.draw(Draw::Open(true));
                 let assembly = schematic::assembly(text, axis).unwrap();
                 assert!(
                     model.draw(Draw::Insert(assembly, Some("carriage".into()), upright)),
@@ -290,6 +419,42 @@ mod tests {
                 assert_eq!(model.session.motors.len(), 2, "{key}");
             }
         }
+    }
+
+    /// A stroke pulled in the view: where the ray passes the travel's line, by whole centimetres, no shorter than the
+    /// cycle, equal to another axis's near it; the belt and all else that hangs on it follow by the laws of size.
+    #[test]
+    fn a_stroke_is_pulled_in_the_view() {
+        let mut model = portal();
+        assert!(model.stroke_handles().is_empty(), "only while it is built on");
+        model.draw(Draw::Open(false));
+        let handles = model.stroke_handles();
+        assert_eq!(handles.iter().map(|h| h.axis).collect::<Vec<_>>(), ["x", "y", "z"]);
+        let x = &handles[0];
+        assert_eq!(x.end(x.stroke), x.to);
+        // Looked at from the front, 1 m away, and slanted: the ray through a point of the line finds it.
+        let look = |to: f64, from: [f64; 3]| {
+            let at = x.end(to);
+            model.pulled(x, from, std::array::from_fn(|k| at[k] - from[k]))
+        };
+        for from in [[0.3, -3.0, 0.4], [2.0, -1.0, 2.5]] {
+            assert!((look(1.4321, from) - 1.43).abs() < 1e-9, "{}", look(1.4321, from));
+            assert!((look(9.0, from) - 3.0).abs() < 1e-9, "the dimension's range");
+            assert!((look(0.01, from) - model.farthest("x")).abs() < 1e-9, "the cycle stays on the axis");
+        }
+        let z = &handles[2];
+        assert_eq!(model.pulled(z, z.end(0.0), [0.0, 0.0, 1.0]), z.stroke, "looked at along the axis");
+
+        let (belt, was) = (model.config.f64("geometry.belt_x_m").unwrap(), x.stroke);
+        assert!(model.draw(Draw::Stroke("x".into(), 1.5 * was)), "{:?}", model.messages);
+        assert!((model.stroke_handles()[0].stroke - 1.5 * was).abs() < 1e-9);
+        let share = 0.869565217391;
+        let grown = belt * (1.0 - share + share * 1.5);
+        assert!((model.config.f64("geometry.belt_x_m").unwrap() - grown).abs() < 1e-9, "the belt grew with it");
+        assert!(model.draw(Draw::Undo));
+        assert_eq!(model.config.f64("geometry.belt_x_m").unwrap(), belt, "one step back");
+        assert_eq!(model.body_of(("carriage", 1)).as_deref(), Some("y_carriage"));
+        assert_eq!(model.body_of(("beam", 0)), None);
     }
 
     /// Every kind of node and every field of one has its words in both languages, and so has what a machine can lack.

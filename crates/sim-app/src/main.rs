@@ -80,6 +80,8 @@ struct State {
     overlays: ui::Overlays,
     /// The quality is the one the last run left: no weak graphics card lowers it (`stage::suit_card`).
     quality_picked: bool,
+    /// The end of an axis being pulled in the view (`Model::stroke_handles`) and the stroke it has there, m.
+    pull: Option<(sim_app::model::Handle, f64)>,
     /// The tabs shown and the check picked.
     panels: ui::PanelState,
     /// The panels' look is set: once, on the first frame.
@@ -409,6 +411,7 @@ fn add_app(app: &mut App, model: Model) {
             moved: false,
             overlays: ui::Overlays::default(),
             quality_picked: false,
+            pull: None,
             panels: ui::PanelState::default(),
             themed: false,
             meshes: MeshSource::default(),
@@ -724,6 +727,13 @@ fn draw_paths(state: Res<State>, mut gizmos: Gizmos, mut wide: Gizmos<PathGizmos
                 gizmos.sphere(Isometry3d::from_translation(to_bevy(end)), 0.008, TRAVEL);
             }
         }
+    }
+    // The ends of the axes to pull their strokes by, and how far the one pulled goes.
+    for handle in state.model.stroke_handles() {
+        let pulled = state.pull.as_ref().filter(|(h, _)| h.axis == handle.axis).map(|p| p.1);
+        let end = to_bevy(handle.end(pulled.unwrap_or(handle.stroke)));
+        gizmos.line(to_bevy(handle.from), end, palette(ui::ACTUAL));
+        gizmos.sphere(Isometry3d::from_translation(end), 0.022, palette(ui::ACTUAL));
     }
     let scene = shown(&state.model, &state.recorded, state.timeline);
     // The part's own box, a little larger so that it shows around it. A CAD part's box is the size the scene gives
@@ -1331,6 +1341,32 @@ fn orbit_camera(
     if buttons.just_pressed(MouseButton::Left) {
         *pressed_at = window.cursor_position().filter(|_| over_view);
     }
+    // While the machine is built on, the end of an axis's travel can be taken (within 14 pixels) and pulled along it; let
+    // go, the machine has the stroke.
+    if buttons.just_pressed(MouseButton::Left)
+        && let Some(at) = pressed_at.as_ref().copied()
+    {
+        let seen = |p: [f64; 3]| on_screen(lens, seen_from, &state, to_bevy(p)).map(|s| s.distance(at));
+        let near = state.model.stroke_handles().into_iter().filter_map(|h| Some((seen(h.to)?, h)));
+        let nearest = near.min_by(|a, b| a.0.total_cmp(&b.0)).filter(|(d, _)| *d < 14.0);
+        state.pull = nearest.map(|(_, h)| (h.clone(), h.stroke));
+        if state.pull.is_some() {
+            *pressed_at = None;
+        }
+    }
+    if let (Some((handle, _)), Some(at)) = (state.pull.clone(), window.cursor_position())
+        && let Some(ray) = ray_at(lens, seen_from, &state, at)
+    {
+        let scene = |v: Vec3| [v.x as f64, -v.z as f64, v.y as f64];
+        let stroke = state.model.pulled(&handle, scene(ray.origin), scene(*ray.direction));
+        state.pull = Some((handle, stroke));
+    }
+    if !buttons.pressed(MouseButton::Left)
+        && let Some((handle, stroke)) = state.pull.take()
+        && (stroke - handle.stroke).abs() > 1e-9
+    {
+        draw(&mut state, Draw::Stroke(handle.axis.into(), stroke));
+    }
     // With the path switch on, a target in the view can be taken by its sphere (within 12 pixels) and dragged: the
     // pose follows where the pointer looks, and the camera does not turn.
     if buttons.just_pressed(MouseButton::Left)
@@ -1406,6 +1442,12 @@ fn orbit_camera(
         let ids = &state.part_ids;
         let picked = index.map(|i| (ids[i], ids[..i].iter().filter(|id| **id == ids[i]).count()));
         state.panels.part = picked;
+        // Built on in the view, the carriage clicked is what the next axis goes on.
+        if state.model.drawing.is_some()
+            && let Some(body) = picked.and_then(|part| state.model.body_of(part))
+        {
+            state.model.draw(Draw::Select(Some(body)));
+        }
         match focus {
             Some(Some(part)) => {
                 state.orbit.target = part.translation;
@@ -1847,6 +1889,11 @@ fn panels(
         [(line[0], axis.min), (line[line.len() - 1], axis.max)]
             .map(|(end, limit)| (2, to_bevy(end), format!("{name} {limit:.3} {}", axis.unit)))
     });
+    // Each stroke that can be pulled, the one pulled as it would be.
+    let strokes = state.model.stroke_handles().into_iter().map(|h| {
+        let stroke = state.pull.as_ref().filter(|(p, _)| p.axis == h.axis).map_or(h.stroke, |p| p.1);
+        (0, to_bevy(h.end(stroke)), format!("{} {stroke:.3} m", h.axis))
+    });
     // Each label where its point is seen, if that is in the view.
     let view = egui::Rect::from_min_max(egui::pos2(view_left, view_top), egui::pos2(view_right, view_bottom));
     let mut labels: Vec<_> = values
@@ -1856,6 +1903,7 @@ fn panels(
         .chain(ghost)
         .chain(clearance)
         .chain(travel)
+        .chain(strokes)
         // The values are the expert's: no layperson's figures.
         .filter(|_| !simple)
         .enumerate()
@@ -1972,7 +2020,9 @@ fn panels(
         ui::unsaved(ctx, &state.model, key, &mut actions);
     } else {
         ui::new_machine(ctx, &state.model, &mut actions);
-        ui::schematic::window(ctx, &state.model, &mut actions);
+        let [x0, y0, x1, y1] = state.view_rect;
+        let view = egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1));
+        ui::schematic::window(ctx, &state.model, view, &mut actions);
     }
 
     for action in actions {
