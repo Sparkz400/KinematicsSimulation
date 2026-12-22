@@ -54,7 +54,7 @@ pub static ENTRY: MachineEntry = MachineEntry {
     default_config: include_str!("../default.toml"),
     i18n: &[("en", include_str!("../i18n/en.ftl")), ("de", include_str!("../i18n/de.ftl"))],
     simple: include_str!("../simple.toml"),
-    design: "",
+    design: include_str!("../design.toml"),
     build,
     suite_configs,
 };

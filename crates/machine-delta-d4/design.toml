@@ -1,0 +1,103 @@
+# The four-axis delta's dimensions a design may change, and what of the config hangs on each (docs/config-reference.md,
+# "design.toml"; the laws are the three-arm delta's, whose file says why). [estimate] every min and max: from half to at
+# most two and a half times the shipped size.
+stays = [
+    "geometry.forearm_spacing_m",
+    "mass.elbow_kg",
+    "mass.elbow_twist_inertia_kgm2",
+    "mass.forearm_elbow_share",
+    "mass.payload_kg",
+    "shaft.upper_joint_z_m",
+    "shaft.lower_joint_offset_m",
+    "shaft.max_cardan_angle_deg",
+    "shaft.platform_share",
+    "shaft.slide_friction_n",
+    "shaft.slide_friction_viscous_n_s_m",
+    "shaft.slide_friction_smoothing_m_s",
+]
+
+# The arms' tubes as the three-arm delta's. The telescopic shaft spans what the arms reach: of its two lengths, its spin and
+# its twist the upper arm has the share L_a / (L_a + L_b) = 0.4 / 1.35 = 0.296, the forearm the other 0.704. Its tubes are
+# 1.1 of its 1.4 kg, the joints the rest: shares 0.296 x 1.1 / 1.4 = 0.233 and 0.553.
+[[dimension]]
+key = "geometry.upper_arm_m"
+min = 0.2
+max = 0.8
+scales = [
+    { key = "mass.upper_arm_kg", power = 1.0 },
+    { key = "mass.upper_arm_cg_m", power = 1.0 },
+    { key = "mass.upper_arm_inertia_kgm2", power = 3.0 },
+    { key = "upper_arm.bending_stiffness_nm_rad", power = -1.0 },
+    { key = "upper_arm.lateral_stiffness_n_m", power = -3.0 },
+    { key = "upper_arm.bending_damping_nm_s_rad", power = 0.5 },
+    { key = "upper_arm.lateral_damping_n_s_m", power = -1.5 },
+    { key = "shaft.min_length_m", power = 1.0, share = 0.296 },
+    { key = "shaft.max_length_m", power = 1.0, share = 0.296 },
+    { key = "shaft.mass_kg", power = 1.0, share = 0.233 },
+    { key = "shaft.spin_inertia_kgm2", power = 1.0, share = 0.296 },
+    { key = "shaft.torsional_stiffness_nm_rad", power = -1.0, share = 0.296 },
+    { key = "shaft.torsional_damping_nm_s_rad", power = -0.5, share = 0.296 },
+]
+
+[[dimension]]
+key = "geometry.forearm_m"
+min = 0.475
+max = 1.5
+scales = [
+    { key = "mass.forearm_pair_kg", power = 1.0, share = 0.6 },
+    { key = "mass.forearm_rod_spin_inertia_kgm2", power = 1.0 },
+    { key = "shaft.min_length_m", power = 1.0, share = 0.704 },
+    { key = "shaft.max_length_m", power = 1.0, share = 0.704 },
+    { key = "shaft.mass_kg", power = 1.0, share = 0.553 },
+    { key = "shaft.spin_inertia_kgm2", power = 1.0, share = 0.704 },
+    { key = "shaft.torsional_stiffness_nm_rad", power = -1.0, share = 0.704 },
+    { key = "shaft.torsional_damping_nm_s_rad", power = -0.5, share = 0.704 },
+]
+
+[[dimension]]
+key = "geometry.platform_radius_m"
+min = 0.025
+max = 0.1
+scales = [{ key = "mass.platform_kg", power = 2.0, share = 0.18 }]
+
+[[dimension]]
+key = "geometry.base_radius_m"
+min = 0.1
+max = 0.4
+
+[[range]]
+key = "workspace.radius_m"
+with = ["geometry.upper_arm_m", "geometry.forearm_m"]
+
+[[range]]
+key = "workspace.top_z_m"
+with = ["geometry.upper_arm_m", "geometry.forearm_m"]
+
+[[range]]
+key = "workspace.height_edge_m"
+with = ["geometry.upper_arm_m", "geometry.forearm_m"]
+
+[[range]]
+key = "workspace.height_centre_m"
+with = ["geometry.upper_arm_m", "geometry.forearm_m"]
+
+# What its own structure weighs beside the bought parts, without the frame it hangs on.
+[[weight]]
+key = "mass.upper_arm_kg"
+count = 3.0
+
+[[weight]]
+key = "mass.elbow_kg"
+count = 3.0
+
+[[weight]]
+key = "mass.forearm_pair_kg"
+count = 3.0
+
+[[weight]]
+key = "mass.platform_kg"
+count = 1.0
+
+[[weight]]
+key = "shaft.mass_kg"
+count = 1.0

@@ -3037,8 +3037,13 @@ fn parts_lists_what_the_config_names_with_the_users_prices() {
 /// refused. (The laws themselves: `sim-machines/tests/design.rs`.)
 #[test]
 fn resize_changes_a_dimension_with_what_hangs_on_it() {
-    let entry = MACHINES.iter().find(|e| !e.design.is_empty()).unwrap();
-    let dimension = sim_components::design::dimensions(entry).remove(0);
+    // The first dimension a mass hangs on: what the motors then feel.
+    let heavier = |e: &'static sim_core::MachineEntry| {
+        let all = sim_components::design::dimensions(e);
+        all.into_iter().find(|d| d.scales.iter().any(|s| s.key.starts_with("mass."))).map(|d| (e, d))
+    };
+    let designed = MACHINES.iter().copied().filter(|e| !e.design.is_empty());
+    let (entry, dimension) = designed.filter_map(heavier).next().unwrap();
     let value = entry.config().f64(&dimension.key).unwrap() * 1.1;
     let peak = |option: &str| {
         let out = cli(&["verdicts", entry.id, option, &format!("{}={value}", dimension.key)]);

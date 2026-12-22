@@ -997,3 +997,5 @@ check-balancer-rope = Slack rope of the counterweight [share of the acceleration
 check-brake-holds-alone = Torque the brake holds when the balancer fails [N m]
 fault-balancer-lost = Balancer failed: the rope torn or the spring out of force
 fault-balancer-weak = Balancer's spring has lost part of its force
+error-design-laws = The machine file's laws of size ([design]) do not read: { $arg }
+param-beam = Beam profile

@@ -1291,6 +1291,9 @@ impl Machine for MoverTrack {
     fn setpoint_slack(&self) -> f64 {
         self.inner.setpoint_slack()
     }
+    fn set_balance(&mut self, items: Vec<sim_core::balance::Balancer>) -> Result<(), String> {
+        self.inner.set_balance(items)
+    }
     fn cam(&self) -> Option<CamMaster> {
         self.inner.cam()
     }
