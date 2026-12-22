@@ -154,3 +154,32 @@ param-four_bar_normal = Four-bar: the loop plane's normal in the pivot link's fr
 param-four_bar_lengths_m = Four-bar: the coupler's and the follower's lengths [m]
 param-four_bar_masses_kg = Four-bar: the coupler's and the follower's masses [kg]
 param-four_bar_branch = Four-bar: the loop's branch (+1 or -1)
+
+# The machine's card in the app's simple mode.
+machine-screw-axis-simple = Precise slide with a screw
+machine-screw-axis-simple-what = A turning screw pushes the slide. Slower than a belt, but strong and exact.
+machine-screw-axis-simple-for = Good where a part must stand very exactly: drilling, pressing, measuring.
+machine-rack-axis-simple = Long slide with a toothed rail
+machine-rack-axis-simple-what = A gear wheel rolls along a toothed rail and takes the slide with it.
+machine-rack-axis-simple-for = Good for long ways and heavier parts, such as feeding machines in a row.
+machine-linear-motor-axis-simple = Very fast slide with magnets
+machine-linear-motor-axis-simple-what = Magnets push the slide directly. There is no belt and no gear in between.
+machine-linear-motor-axis-simple-for = Good for very quick and exact moves with light parts.
+machine-scara-simple = Table robot with a folding arm
+machine-scara-simple-what = The arm folds like an elbow above the table, and its hand goes up and down.
+machine-scara-simple-for = Good for picking, plugging and screwing small parts on a table.
+machine-urdf-arm-simple = Robot arm with six joints
+machine-urdf-arm-simple-what = The classic robot arm. It reaches a part from any side, like a human arm.
+machine-urdf-arm-simple-for = Good when parts must be turned and placed in many ways: loading, gluing, welding.
+machine-palletiser-simple = Strong arm for stacking boxes
+machine-palletiser-simple-what = A strong arm lifts boxes and stacks them. Its hand always stays level.
+machine-palletiser-simple-for = Good for stacking boxes and sacks on a pallet at the end of a line.
+machine-arm-on-track-simple = Robot arm that drives along a rail
+machine-arm-on-track-simple-what = A robot arm rides on a long rail and serves several places.
+machine-arm-on-track-simple-for = Good when one robot is to look after several machines.
+machine-rotary-table-simple = Turning table
+machine-rotary-table-simple-what = A round table turns to an exact angle and stops there.
+machine-rotary-table-simple-for = Good for turning a part so that a tool reaches its next side.
+# Failing checks in the words of the app's simple mode.
+simple-check-tool-angular-speed = The robot's hand turns faster than it may.
+simple-check-tool-angular-acceleration = The robot's hand starts to turn too abruptly.

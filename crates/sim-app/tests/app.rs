@@ -148,7 +148,7 @@ fn string_literals(source: &str) -> Vec<String> {
 }
 
 fn window_sources() -> String {
-    ["src/main.rs", "src/ui.rs", "src/ui/search_views.rs", "src/views.rs"]
+    ["src/main.rs", "src/ui.rs", "src/ui/search_views.rs", "src/ui/simple.rs", "src/model/simple.rs", "src/views.rs"]
         .map(|f| std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(f)).unwrap())
         .concat()
 }
@@ -184,7 +184,8 @@ fn window_code_holds_no_text_for_the_user() {
 fn every_label_exists_in_every_language() {
     let ui_keys: Vec<String> = string_literals(&window_sources())
         .into_iter()
-        .filter(|l| (l.starts_with("ui-") || l.starts_with("lang-") || l.starts_with("charts-")) && !l.contains('{'))
+        .filter(|l| ["ui-", "lang-", "charts-", "simple-"].iter().any(|p| l.starts_with(p)))
+        .filter(|l| !l.contains('{') && !l.ends_with('-'))
         .collect();
     assert!(ui_keys.len() >= 15);
     let mut model = Model::new(MACHINES[0], "en");

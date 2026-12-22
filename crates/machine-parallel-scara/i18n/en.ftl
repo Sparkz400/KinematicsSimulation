@@ -55,3 +55,8 @@ param-near_y_m = Near edge, y in front of the shoulder axes
 param-depth_edge_m = Depth at the edge
 param-depth_centre_m = Depth in the centre
 effect-hard_stops = Stops at the ends of the arms' angle range and of the Z stroke
+
+# The machine's card in the app's simple mode.
+machine-parallel-scara-simple = Two arms holding hands
+machine-parallel-scara-simple-what = Two arms lying flat meet at the gripper. It goes up and down and turns, too.
+machine-parallel-scara-simple-for = Good for quick and exact work on a table, such as putting small parts together.

@@ -4,6 +4,7 @@ Ein Abschnitt je Aufgabe. Jeder nennt den Befehl, erklärt die Ausgabe und führ
 
 Die Referenzdokumente, auf die dieses Handbuch verweist, gibt es nur auf Englisch. Die englische Fassung dieses Handbuchs ist [user-guide.md](../user-guide.md).
 
+- [Erste Schritte: der einfache Modus](#erste-schritte-der-einfache-modus)
 - [Für alle Befehle gleich](#für-alle-befehle-gleich)
 - [Einen Motor für einen Zyklus auslegen](#einen-motor-für-einen-zyklus-auslegen)
 - [Eine reale Katalogmaschine prüfen](#eine-reale-katalogmaschine-prüfen)
@@ -30,6 +31,53 @@ Die Referenzdokumente, auf die dieses Handbuch verweist, gibt es nur auf Englisc
 - [Die App bedienen](#die-app-bedienen)
 
 In den Beispielen steht `sim-cli` für `cargo run -q --release -p sim-cli --`. Jede gezeigte Ausgabe stammt von dem Befehl, der darüber steht. Wo ein Befehl Meldungen ausgibt, lief er mit `--lang de`; in den Beispielen ist die Option der Kürze halber weggelassen. Die Spaltennamen der CSV-Ausgabe und die Namen der Prüfungen sind englische Bezeichner und in beiden Sprachen gleich.
+
+## Erste Schritte: der einfache Modus
+
+Du kennst dich mit Motoren und Antrieben wenig aus und möchtest eine Maschine ausprobieren? Dann fang hier an. Du brauchst
+keine Befehle und kein Vorwissen. Starte die App (`sim-app`). Beim ersten Mal öffnet sie sich im einfachen Modus und zeigt
+vier kurze Tipps. Siehst du stattdessen viele Reiter und Kurven, klicke oben links auf **Einfach**.
+
+Links siehst du die Maschine. Ziehe mit der Maus, um sie von allen Seiten zu sehen, und drehe am Mausrad, um näher
+heranzukommen. Rechts stehen drei Schritte.
+
+**1. Was möchtest du bewegen?** Fünf Bilder stehen für fünf Arten von Arbeit: schieben, greifen, heben, drehen und
+bearbeiten. Klicke auf eines, dann zeigen Karten, welche Maschinen das können und wofür jede gut ist. Ein Klick auf eine
+Karte wählt sie aus.
+
+**2. Deine Aufgabe.** Zwei bis fünf Regler: Wie schwer ist das Teil, wie weit muss es, wie lange darf eine Runde dauern?
+Jeder Regler geht nur so weit, wie es für diese Maschine sinnvoll ist. Du kannst auch auf die Zahl klicken und tippen.
+Halte die Maus still auf ein Wort, dann steht da, was es bedeutet.
+
+**3. Ergebnis.** Drücke **Start**. Die Maschine läuft, und im Hintergrund wird berechnet, ob alles hält: Motor, Riemen,
+Lager und so weiter. Dann sagt dir eine Ampel:
+
+- **Grün:** Es klappt, und zwar auf Dauer. Alle Prüfungen wurden gemacht, und alle sind bestanden.
+- **Gelb:** Bisher ist nichts falsch, aber etwas konnte nicht geprüft werden, oder du hast ein Teil kaputt gemacht. Der
+  Text sagt, was es ist.
+- **Rot:** So klappt es nicht. Der Text sagt, was nicht stimmt und was du versuchen kannst, zum Beispiel: „Der Motor wird
+  zu heiß. Versuche ein leichteres Teil, oder gib jedem Takt erst einmal 0,3 s mehr.“
+
+Darunter stehen die großen Zahlen: Zeit pro Takt, Teile pro Stunde, Energie, Stromkosten pro Jahr und wie weit die Maschine
+beim Halten neben dem Ziel steht. Trage deinen eigenen Strompreis und deine Laufzeit ein: 0,20 € für die Kilowattstunde und
+4000 Stunden sind nur geschätzt. Gezählt wird, was die Motoren ziehen. Steuerung, Licht und Druckluft kommen dazu. Bei roter
+Ampel verlass dich noch nicht auf die Zahlen.
+
+Ist die Ampel rot, drücke **Mach, dass es klappt**. Die App sucht eine Einstellung, die besteht: Sie repariert, was du
+kaputt gemacht hast, versucht dann stärkere Motoren und dann ein ruhigeres Tempo. Dein Gewicht, dein Weg und deine Pausen
+bleiben, wie sie sind. Danach sagt sie, was sie geändert hat, und **Änderung zurücknehmen** holt deine eigene Einstellung
+zurück. Das kann ein paar Minuten dauern; abbrechen kannst du jederzeit.
+
+**Mach etwas kaputt.** Lass den Riemen reißen, mach einen Motor schwach, lass ein Teil klemmen: Ein Klick macht es kaputt,
+ein Klick repariert es. Drücke **Neu starten** und sieh zu, was passiert. In echt geht dabei nichts zu Bruch.
+
+**Zeig mir die Details** öffnet die Expertenansicht mit derselben Maschine und denselben Einstellungen, **Einfach** bringt
+dich zurück. Hast du in der Expertenansicht etwas geändert, für das es keinen Regler gibt, sagt der einfache Modus das ganz
+oben, und es gilt weiter.
+
+Behalte im Kopf: Einige Grenzwerte sind geschätzt und nicht vom Hersteller; der einfache Modus sagt, wenn das so ist. Das
+Ergebnis ist gut für einen ersten Eindruck. Bevor du etwas kaufst oder baust, lass es von jemandem prüfen, der sich mit
+Maschinen auskennt. Die App merkt sich den Modus, deinen Strompreis und deine Laufzeit.
 
 ## Für alle Befehle gleich
 

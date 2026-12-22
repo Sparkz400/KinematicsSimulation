@@ -73,6 +73,7 @@ pub static ENTRY: MachineEntry = MachineEntry {
     key: "machine-tripod",
     default_config: include_str!("../default.toml"),
     i18n: &[("en", include_str!("../i18n/en.ftl")), ("de", include_str!("../i18n/de.ftl"))],
+    simple: include_str!("../simple.toml"),
     build,
     suite_configs,
 };

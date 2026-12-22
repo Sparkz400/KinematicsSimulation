@@ -56,3 +56,8 @@ param-max_joint_angle_deg = Steilster Beinwinkel an den Gelenken [°]
 param-max_condition_number = Größte Konditionszahl der Jacobi-Matrix
 error-hexapod-joint-angle = Ein Bein stünde für das Ziel an seinem Gelenk steiler, als das Gelenk zulässt.
 error-hexapod-singularity = Das Ziel liegt zu nah an einer Singularität der Kinematik des Hexapods.
+
+# Die Karte der Maschine im einfachen Modus der App.
+machine-hexapod-simple = Plattform auf sechs Beinen
+machine-hexapod-simple-what = Sechs Beine werden länger und kürzer. So verschiebt und neigt sich die Plattform in alle Richtungen.
+machine-hexapod-simple-for = Gut, um Dinge genau auszurichten oder sie mit Absicht zu bewegen und zu kippen.

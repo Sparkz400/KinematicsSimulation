@@ -47,8 +47,8 @@ pub fn find(id: &str) -> Option<&'static MachineEntry> {
     MACHINES.iter().copied().find(|m| m.id == id)
 }
 
-/// Everything core, components and `machine` name, in one language, and every registered machine's own name (for lists
-/// of machines). Front ends add their own labels. A registered machine's labels come from its own crate first, then from
+/// Everything core, components and `machine` name, in one language, and every registered machine's own name and its
+/// card in the app's simple mode (for lists of machines). Front ends add their own labels. A registered machine's labels come from its own crate first, then from
 /// the shared components, never from another machine's (where several machine crates had the same key, the last
 /// registered one's wording won on every machine without its own). A machine file's tables are the registered machines',
 /// so it borrows their labels, beneath the shared ones; its own are its motors' names (`sim_netlist`: "Motor X"), which
@@ -64,9 +64,10 @@ pub fn translations(lang: &str, machine: &MachineEntry) -> Translations {
     }
     texts(sim_core::i18n::I18N).chain(texts(sim_components::I18N)).for_each(|t| out.add(t));
     for m in MACHINES {
-        let name =
-            texts(m.i18n).flat_map(str::lines).find(|l| l.split_once('=').is_some_and(|(k, _)| k.trim() == m.key));
-        name.into_iter().for_each(|line| out.add(line));
+        let card = format!("{}-simple", m.key);
+        let listed = |k: &str| k == m.key || k.starts_with(&card);
+        let lines = texts(m.i18n).flat_map(str::lines);
+        lines.filter(|l| l.split_once('=').is_some_and(|(k, _)| listed(k.trim()))).for_each(|line| out.add(line));
     }
     if file {
         let unnamed = |l: &&str| l.split_once('=').is_some_and(|(k, _)| !out.has(k.trim()));
