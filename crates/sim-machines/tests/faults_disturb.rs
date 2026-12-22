@@ -610,6 +610,21 @@ fn setting_another_fault_leaves_a_wrong_gearbox_and_the_frictions_alone() {
     }
 }
 
+/// A reload that leaves the machine's state alone leaves what it remembers too: the coils of a mover track, warm from 0.3 s of the cycle,
+/// stay as warm when a switch that does not act there is flipped (they went back to 0 K).
+#[test]
+fn a_reload_keeps_what_the_machine_remembers() {
+    let entry = find("mover-track").unwrap();
+    let cfg = entry.config();
+    let mut sim = Sim::new(entry, &cfg).unwrap();
+    sim.command(sim_components::Command::StartCycle).unwrap();
+    sim.run(0.3, |_| {});
+    let warm = signal(&sim, "track.max_settled_rise");
+    let flipped = format!("effects.field_weakening = {}", !cfg.bool("effects.field_weakening").unwrap());
+    sim.reconfigure(entry, &with(entry, cfg, &[&flipped])).unwrap();
+    assert!(warm > 0.0 && signal(&sim, "track.max_settled_rise") == warm, "{warm} K before");
+}
+
 /// A wrong gearbox put on, taken off, put on and taken off again at rest leaves the axis where it stood, and it still goes where it is told.
 #[test]
 fn a_wrong_gearbox_put_on_and_off_twice_leaves_the_axis_where_it_was() {

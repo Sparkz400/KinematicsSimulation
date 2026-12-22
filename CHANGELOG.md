@@ -130,6 +130,8 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Fixed
 
+- A switch flipped in the running simulation set what the machine remembers back to its start where nothing else of it changed (a mover
+  track's coil temperatures to 0 K, frictions' anchors).
 - `Machine::trains` of a machine from a file with a tool centre point took its screws' stiffness at the tool's height instead of the
   slide's (portal-c: 25 % too soft in Z at the start pose); only the time-optimal planner's jerk room reads it.
 - Catalogue: motors and drives of Beckhoff, B&R, Lenze, Mitsubishi, SEW, Yaskawa and Rexroth ctrlX checked row by row against the vendors' own documents (what, which edition and date in each file's `notes`); the Yaskawa SGM7A-10D (400 V) is now paired with the SGD7S-5R4D (was 3R5D), and the minimum external resistance of the SGD7S-210D/-260D (18 ohm) and -280D/-370D (14.25 ohm) is filled in. Kollmorgen and Rexroth MS2N could not be fetched and stay unchecked.
