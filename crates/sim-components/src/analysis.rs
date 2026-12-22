@@ -223,6 +223,9 @@ pub struct CycleLoad {
     /// because that is when the gripper acts. Of the axes in m.
     pub dwell_error_peak: f64,
     /// The same four of the axes in rad, rad: 0 on a machine without one.
+    /// The torque each motor holds without the balancers (`effects.balancer`), N m, the highest over the corners of the
+    /// strokes: what its brake has to hold when one fails. Empty without them.
+    pub held_alone: Vec<f64>,
     pub path_angle_error_peak: f64,
     pub path_angle_error_rms: f64,
     pub tracking_angle_error_peak: f64,
@@ -1305,6 +1308,7 @@ impl Tally {
             belt_slack_time: self.slack.map(|i| self.sample[i] - self.slack_start),
             belt_tooth_jumps: (!self.jumps.is_empty())
                 .then(|| self.jumps.iter().map(|&i| self.sample[i]).sum::<f64>() - self.jumps_start),
+            held_alone: Vec::new(),
             belt_span_detuning: self.detuning.map(|_| self.lowest_detuning),
             radial_load_peak: (!self.radial.is_empty()).then_some(self.radial_peak),
             condition_peak: self.condition.map(|_| self.condition_peak),
@@ -1474,11 +1478,36 @@ pub fn analyse_cycle(sim: &mut Sim) -> Result<CycleLoad, CommandError> {
     analyse_cycle_with(sim, true)
 }
 
+/// `CycleLoad::held_alone`.
+fn held_alone(sim: &mut Sim) -> Vec<f64> {
+    if !sim.machine.set_fault("balancer", "lost", 1.0) {
+        return Vec::new();
+    }
+    let ends: Vec<[f64; 2]> = sim.machine.axes().iter().map(|a| [a.min, a.max]).collect();
+    let motors = sim.machine.motors().len();
+    let (rest, mut worst) = (vec![0.0; ends.len()], vec![0.0_f64; motors]);
+    for corner in 0..1usize << ends.len() {
+        let pose: Vec<f64> = ends.iter().enumerate().map(|(i, e)| e[corner >> i & 1]).collect();
+        let mut torque = vec![0.0; motors];
+        sim.machine.feedforward_torque(&pose, &rest, &mut torque);
+        // A corner out of reach has no torque (NaN), which `max` leaves out.
+        worst.iter_mut().zip(&torque).for_each(|(w, t)| *w = w.max(t.abs()));
+    }
+    // One that a fault of the run has taken comes back only where the run puts it back: on this machine it is whole again.
+    sim.machine.set_fault("balancer", "lost", 0.0);
+    worst
+}
+
 /// `analyse_cycle`, with the effect views (`MotorLoad::torque_parts`, `CycleLoad::budget`) only where `views` asks
 /// for them: they cost one more evaluation of the machine per step, and no verdict needs them.
 pub fn analyse_cycle_with(sim: &mut Sim, views: bool) -> Result<CycleLoad, CommandError> {
     // Every sequential batch of cycles (searches, the sweeps below) goes through here: where a job is cancelled.
     check_cancelled();
+    let held_alone = held_alone(sim);
+    cycle_load(sim, views).map(|load| CycleLoad { held_alone, ..load })
+}
+
+fn cycle_load(sim: &mut Sim, views: bool) -> Result<CycleLoad, CommandError> {
     if let Some(points) = sim.plan_configured_path() {
         let points = points?;
         let unslowed = sim.unslowed_path(&points).map(|end| end + TRAJECTORY_REST_S);
@@ -1666,7 +1695,10 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
-pub const RATINGS_BEYOND_DEFAULT: [&str; 255] = [
+pub const RATINGS_BEYOND_DEFAULT: [&str; 257] = [
+    // Counterweights and springs on the axes (`balance`).
+    "effects.balancer",
+    "balancer",
     // The machine's beam (`beam::BeamRatings`), its profile, and the stand under the machine (`stand::Stand`).
     "parts.beam",
     "beam.section_modulus_m3",
@@ -2248,6 +2280,12 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
             out.push(at_most("product-tip", None, most[1], limit));
             out.push(at_most("product-slip", None, most[2], limit));
         }
+    }
+    // Each motor's brake against what it holds when a balancer fails; one without a brake holds nothing.
+    for (k, &torque) in load.held_alone.iter().enumerate().filter(|(_, t)| **t > 1e-9) {
+        let id = load.motors.get(k).map_or("", |m| &m.id);
+        let brake = crate::catalog::motor_config(shared, id)?.f64("motor.brake_torque_nm").unwrap_or(0.0);
+        out.push(at_most("brake-holds-alone", Some(k), torque, brake));
     }
     // The machine on its stand against what the stand should sway at least at: a property of the two, not of the cycle.
     if let (Some(limit), Some(stand)) = (rating("stand_min_frequency_hz"), crate::stand::Stand::of(cfg, [0.0; 3])?) {
@@ -6639,6 +6677,7 @@ line_module_efficiency = 0.9
             belt_slack_time: None,
             belt_tooth_jumps: None,
             belt_span_detuning: None,
+            held_alone: Vec::new(),
             radial_load_peak: None,
             condition_peak: None,
             space_margin: None,

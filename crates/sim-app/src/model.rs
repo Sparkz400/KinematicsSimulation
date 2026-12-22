@@ -723,7 +723,10 @@ const SENSITIVITY_KEYS: [&str; 6] = [
 ];
 const OPTIMISED_KEYS: [&str; 3] = ["ui-analysis-setting", "ui-analysis-before", "ui-analysis-after"];
 /// Every check a cycle can be judged by (`verdicts`); each has a label "check-<name>".
-pub const CHECKS: [&str; 64] = [
+pub const CHECKS: [&str; 67] = [
+    "balancer-stroke",
+    "balancer-rope",
+    "brake-holds-alone",
     "beam-deflection",
     "beam-stress",
     "stand-first-mode",

@@ -235,7 +235,8 @@ fn configured(cfg: &Config) -> Result<(Springs, [f64; 3]), ConfigError> {
 
 /// The machine on a compliant base with effects.base_compliance, as it is without. A config without the switch (one
 /// written before 14 November 2026) has a rigid base.
-pub fn mount(cfg: &Config, machine: Box<dyn Machine>) -> Result<Box<dyn Machine>, ConfigError> {
+pub fn mount(cfg: &Config, mut machine: Box<dyn Machine>) -> Result<Box<dyn Machine>, ConfigError> {
+    crate::balance::mount(cfg, machine.as_mut())?;
     if cfg.get("effects.base_compliance").is_err() || !cfg.bool("effects.base_compliance")? {
         return Ok(machine);
     }
