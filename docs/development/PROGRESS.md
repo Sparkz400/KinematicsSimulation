@@ -5661,8 +5661,31 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
   slide takes back at the step's end; it now winds no further than the springs hold (2.8e-5 J). The winder 8.6 J of 768 J: the
   spans pulled further apart within a step than the web's friction holds; `eval` takes the tensions after the slide
   (1.9e-7 J of 412 J). A limit that falls onto a preloaded belt lets go of the store, not of the limit's work: 0.19 J of 4.0 J on
-  the single axis's clamp, now 1.8e-6 J (`Loose::lets_go`).
-- **Open.** The D3 with nothing left to hold its arms is open by 0.017 J in its first 70 ms, at severity 1 of stripped teeth as with
-  `drive.1/shear` (-0.012 J), which was there before; the slide itself adds nothing (1e-6 J over 17 J of heat). Not built: play in a serial
+  the single axis's clamp, now 1.8e-6 J (`Loose::fell_from`).
+- **Open.** (The D3's 0.02 J at severity 1 is explained and closed in the review below.) Not built: play in a serial
   arm's own bearings, in the linear delta's rods, in the crank's and the toggle's pins; guide preload play; the wafer on the
   effector and the roll on its core; a clamp that takes belt back.
+
+## Faults: the slip and play elements reviewed by experiment (2026-12-22)
+
+- **Heat at a falling limit.** A load sliding down a vertical screw while its coupling comes loose booked 6.83 J where the limit
+  times the way is 5.25 J: a limit that fell a little every step let go of all the springs would have wound up to. Only what
+  stood beyond the old limit slides (`Loose::fell_from`): open 9e-5 J, and half that at half the step.
+- **The Maxwell arm** was not in the slip's criterion: a hub of 2 N m with an arm as stiff as its spring wound up to 4e-4 J where
+  1e-4 J is the most it can hold. Springs, hysteresis and arm now reach the limit together (`Gearbox::holds`).
+- **The D3's 0.02 J** at severity 1 of stripped teeth: its teeth then hold less than the gearboxes' own hysteresis, whose state
+  went on storing more than they pass. It holds the limit at most now: -4.7e-4 J of 4.4 J, tested at 1. Flanks that slide with
+  nothing but hysteresis on them stay 1e-9 in touch; rounding decided it before.
+- **The winder's web damper** took the strain rate of a web that sticks: 87.6 and 111.9 N where the friction (exp(0.01 pi)) lets
+  the spans differ by 3 N, and 11 J of damping that was not there. With the sliding web's rate: 98.17 and 101.30 N, as undamped.
+- **Injected into a run**, a fault booked nothing of what it did to the store: -1.34 J over 20 times a worn bore, and 0.06 J over
+  20 times a clamp. `Sim::inject` books it, and a reconfigure tells a connection that its limit fell.
+- **Laws.** `belt_clamp_share_at_full` 1 to 0.5 and `web_friction_at_full` 0.01 to 0.005: at 0.5 neither slipped in the shipped
+  cycles; both inside their bounds. The clamp torque share (0.05) and stripped teeth (0.02) stay.
+- **Held up.** A vertical screw slides at 4.152 m/s^2 (by hand 4.152); a load 1 % under the limit drifts nothing from 1 s to 10 s on
+  five machines; severity 0 is bit for bit the healthy run on 48 machines; lost motion 0.2, 0.1, 0.2 mm, none under a constant
+  load; ramp with a wear rebuild and up to four loose faults at once; a snapshot and an FMU state taken in the slip.
+- **Open.** Seven shipped machines do not slip in their cycle even at severity 1, their motors being oversized: the pulleys of
+  the dual gantry, the rack gantry and the H-bot, the couplings of the H-bot, the SCARA, the hexapod and the disc cam (the law is
+  a share of the motor's peak torque). The toggle press with a loose coupling leaves 0.6 % open where it hits its end
+  stop; half the step brings it to a third (-0.18 to -0.055 J).
