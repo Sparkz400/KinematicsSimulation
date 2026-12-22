@@ -1487,11 +1487,10 @@ fn the_loop_margins_do_not_read_the_encoder_counts() {
 }
 
 /// The shipped velocity loops keep their margins across the bounds (`loops_keep_their_margins`), a module per config
-/// with a test per pass, friction as configured and friction off: in all 8600 s of processor time in a full run, 10
-/// minutes alone on the 16 threads of the 8-core development machine. Split by pass since 17 November 2026: the platform
-/// on cables in space took 391 s with friction and 756 s without (its loops' sharp resonances refined to some 1000
-/// points a run against 590), more than the 15-minute limit together. The default filter of `.config/nextest.toml`
-/// leaves them out; CI runs them one at a time after the other tests.
+/// with a test per pass, friction as configured and friction off. Since 22 December 2026 only the points that decide a
+/// margin are measured (`sim_components::loop_search`): the SCARA's bounds without friction, 4900 s of processor time
+/// before, take a small fraction of it. The default filter of `.config/nextest.toml` leaves them out; CI runs them one at
+/// a time after the other tests.
 mod across_the_bounds {
     macro_rules! swept {
         ($($test:ident: $name:literal),* $(,)?) => {
