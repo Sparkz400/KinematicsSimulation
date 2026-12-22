@@ -53,13 +53,15 @@ Halte die Maus still auf ein Wort, dann steht da, was es bedeutet.
 Lager und so weiter. Dann sagt dir eine Ampel:
 
 - **Grün:** Es klappt, und zwar auf Dauer. Alle Prüfungen wurden gemacht, und alle sind bestanden.
-- **Gelb:** Bisher ist nichts falsch, aber etwas konnte nicht geprüft werden. Der Text sagt das dazu.
+- **Gelb:** Bisher ist nichts falsch, aber etwas konnte nicht geprüft werden, oder du hast ein Teil kaputt gemacht. Der
+  Text sagt, was es ist.
 - **Rot:** So klappt es nicht. Der Text sagt, was nicht stimmt und was du versuchen kannst, zum Beispiel: „Der Motor wird
   zu heiß. Versuche ein leichteres Teil, oder gib jedem Takt erst einmal 0,3 s mehr.“
 
 Darunter stehen die großen Zahlen: Zeit pro Takt, Teile pro Stunde, Energie, Stromkosten pro Jahr und wie weit die Maschine
 beim Halten neben dem Ziel steht. Trage deinen eigenen Strompreis und deine Laufzeit ein: 0,20 € für die Kilowattstunde und
-4000 Stunden sind nur geschätzt. Gezählt wird, was die Motoren ziehen. Steuerung, Licht und Druckluft kommen dazu.
+4000 Stunden sind nur geschätzt. Gezählt wird, was die Motoren ziehen. Steuerung, Licht und Druckluft kommen dazu. Bei roter
+Ampel verlass dich noch nicht auf die Zahlen.
 
 Ist die Ampel rot, drücke **Mach, dass es klappt**. Die App sucht eine Einstellung, die besteht: Sie repariert, was du
 kaputt gemacht hast, versucht dann stärkere Motoren und dann ein ruhigeres Tempo. Dein Gewicht, dein Weg und deine Pausen
