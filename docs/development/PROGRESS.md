@@ -5677,9 +5677,8 @@ settings (`simple`); without a settings file the app starts in Simple, a file fr
 - **Found by the tests:** the winder's tension slider named a key its config has not (`web.wound_tension_n`, is
   `roll.wound_tension_n`); the light theme's picked buttons were light cyan on light grey (now a dark teal, in the expert's
   panels too).
-- **Not there:** the crane's shipped cycle fails its residual sway check and so is red at the first Start, which is right.
-  On the palletiser, the wafer handler, the tripod and the crane judging a cycle takes about a minute or more; it runs in
-  the background with progress and cancel. The seconds advised do not know the share of gravity or friction.
+- **Not there:** on the palletiser, the wafer handler, the tripod and the crane judging a cycle takes about a minute or more; it runs in
+  the background with progress and cancel. (The review below changed the crane's start, the advice and the figures at a red light.)
 
 ## The 3D view drawn anew (block E of 1.2.0, 2026-12-22)
 
@@ -5734,3 +5733,38 @@ Looked at with every shipped machine and machine file, dark and light, before an
   screenshot hook's 540 frames take over seven minutes.
 - **Display scale**: at 200 % the path lines were half as wide as at 100 %; picking, framing and focus held.
 - **Light theme**: amber and cyan as text had 1.8 to 1 on the light panels, 1.4 on buttons; `ui::ink` darkens them to 4.5 to 1.
+
+## The simple mode reviewed by using it (1.2.0, 2026-12-22)
+
+All 32 machines were started, each slider run at both ends on 22 of them, each fault offered tried on every machine and
+the advice followed on 16 red cases. No crash and no error; what was wrong and is fixed:
+
+- **Time and energy of a cycle that repeats over several passes** were shown for the whole span, in the expert's panels,
+  `sim-cli analyze`, Python and the web page alike (the shipped crane: 14.09 s for a cycle of 7.04 s, its energy twice).
+  `CycleLoad` now gives them per pass (`per_pass`), belt slack and tooth jumps too; the verdicts are the same.
+- **The crane was red at the first Start.** `simple.toml` can name config values the simple mode starts with (`[start]`);
+  the crane starts with its sway control (`effects.input_shaping`): green, 12.82 s a round. The shipped config is as it was.
+  `control::CyclePlan` left out that a dwell waits for the shaped setpoint, 1.4 s four times a round here: the slider said
+  7.0 s; now 12.819 s against 12.82 s run.
+- **What is broken is said first** (`simple-effect-<part>-<kind>`), then the worst check. A part that fell off, a torn belt,
+  rope or web and a sheared coupling are red whatever the checks say of the motion: the winder with a torn web and fourteen
+  machines that had dropped their part passed every check and were yellow. A fault only the expert's panels show is no green.
+  The screw axis no longer offers a sheared coupling: a thousandth of the stiffness is left (`fault_law`), and behind its
+  screw that still carries the slide.
+- **No figures at a red light or with a fault on**, one line in their place.
+- **The advice.** No seconds any more: they did not know gravity's and friction's share. More time per round led out of the
+  red in 13 of 16 cases within 1.7 times the time, not on the toggle press at its greatest force, the rotary table that
+  hits itself and the T-gantry at its greatest weight. A lighter part does nothing for a press or a table that rests off its target, a longer pause
+  nothing for a load on a rope (0.30 m of sway at 0.3 s, 0.37 m at 5 s) or the T-gantry's sag. Each check now has the
+  advices that helped, taken by the sliders there are (`remedy`, `can`).
+- **"Make it work"** searched down to a quarter of the pace asked for, not to the slowest the slider allows; it now does. The
+  T-gantry with 12 kg or more finds nothing at any pace because its tool rests 0.115 mm off target against 0.1 mm: the load
+  stretches the lift's belt. With 10 kg it passes. The answer stands beside the button, with the check that still fails and
+  the sliders to change. Its result is only taken in while the simple mode is shown.
+- **Judging one cycle** counts its progress in per cent of the time it simulates, and ends within the pass when cancelled.
+  A shorter run is not possible without another verdict: the passes before the measured one are what lets the machine and
+  its temperatures settle.
+- **The view** offers a beginner the four views and nothing else, without the values at the parts; it runs in real time and
+  undistorted whatever the expert's panels are set to, which have their own back afterwards.
+- **Open:** the wafer handler's arm floats over its base (its model draws no mast), and the crane's hoist and load are small
+  in the picture, as the whole hall is framed.

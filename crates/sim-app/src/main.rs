@@ -1700,7 +1700,7 @@ fn panels(
     // The view's own controls float over its top left corner. While recording, they, the timeline and the tool
     // view are hidden, so that the frames show the view alone; Stop is then in the top bar.
     let recording = state.recording.is_some();
-    let controls = (!recording && !simple).then(|| {
+    let controls = (!recording).then(|| {
         egui::Area::new("view-controls".into())
             .fixed_pos(egui::pos2(left.right() + 10.0, view_top + 10.0))
             .show(ctx, |ui| {

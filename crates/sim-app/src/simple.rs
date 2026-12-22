@@ -24,7 +24,8 @@ pub const GROUPS: [&str; 5] = ["move", "pick", "heavy", "turn", "process"];
 pub const KINDS: [&str; 9] = ["weight", "distance", "height", "turn", "length", "force", "tension", "time", "pause"];
 
 /// The classes of advice (`remedy`, fitted to the sliders there are): the texts `simple-advice-<class>`.
-pub const ADVICE: [&str; 13] = [
+pub const ADVICE: [&str; 14] = [
+    "gentler-slower",
     "lighter-pause",
     "lighter-slower",
     "slower",
@@ -553,7 +554,7 @@ fn remedy(check: &str) -> &'static [&'static str] {
         | "disc-pressure-angle"
         | "web-slack"
         | "mover-gap" => &[],
-        _ => &["lighter-slower", "lighter", "slower"],
+        _ => &["gentler-slower", "lighter-slower", "lighter", "slower"],
     }
 }
 
@@ -562,7 +563,9 @@ fn can(class: &str, kinds: &[&str]) -> bool {
     let has = |kind: &str| kinds.contains(&kind);
     match class {
         "lighter-slower" => has("weight") && has("time"),
-        "lighter-pause" => has("weight") && has("pause"),
+        // Where a tool presses, its force is the load, not the weight it moves.
+        "gentler-slower" => has("force") && has("time"),
+        "lighter-pause" => has("weight") && has("pause") && !has("force"),
         "lighter" => has("weight"),
         "slower" => has("time"),
         "pause" => has("pause"),
@@ -683,8 +686,11 @@ pub struct Figures {
 }
 
 impl Figures {
-    pub fn of(cfg: &Config, load: &CycleLoad, parts: f64) -> Self {
+    pub fn of(cfg: &Config, load: &CycleLoad, verdicts: &[Verdict], parts: f64) -> Self {
+        // A load on a rope still swings where the tool stands: its way beside the target is the sway's too.
+        let sway = verdicts.iter().filter(|v| v.check == "residual-sway").map(|v| v.value).reduce(f64::max);
         let off_target = match load.unmeasured {
+            _ if sway.is_some() => sway.map(|sway| (sway + load.dwell_error_peak, false)),
             _ if load.undwelt => None,
             [false, _] => Some((load.dwell_error_peak, false)),
             [true, false] => Some((load.dwell_angle_error_peak, true)),
@@ -949,7 +955,7 @@ mod tests {
     /// builds and takes its cycle's start, and the slider then stands where it was put.
     fn takes_every_slider(entry: &'static MachineEntry) {
         let offer = Offer::of(entry);
-        let own = entry.config();
+        let own = offer.start(entry).unwrap_or_else(|e| panic!("{}: its start: {e:?}", entry.id));
         let dials = offer.dials(entry, &own);
         assert_eq!(dials.len(), offer.sliders.len(), "{}: a slider has no place in its own config", entry.id);
         assert!((2..=5).contains(&dials.len()), "{}: {} sliders", entry.id, dials.len());
@@ -1002,7 +1008,7 @@ mod tests {
             let offer = Offer::of(entry);
             assert!((3..=6).contains(&offer.faults.len()), "{}: {:?}", entry.id, offer.faults);
             for fault in &offer.faults {
-                let cfg = faulty(&entry.config(), fault, 1.0);
+                let cfg = faulty(&offer.start(entry).unwrap(), fault, 1.0);
                 Sim::new(entry, &cfg).unwrap_or_else(|e| panic!("{}: {fault:?}: {e:?}", entry.id));
                 assert_eq!(offer.broken(&cfg).iter().filter(|b| **b).count(), 1);
                 assert_eq!(offer.hidden(entry, &cfg), Vec::<String>::new(), "{}: {fault:?}", entry.id);
@@ -1046,8 +1052,11 @@ mod tests {
         }
         for lang in LANGUAGES {
             let tr = crate::model::texts(lang, MACHINES[0]);
-            let said: Vec<String> =
-                crate::model::CHECKS.iter().map(|c| tr.tr(&format!("simple-check-{c}")).into()).collect();
+            let said: Vec<String> = crate::model::CHECKS
+                .iter()
+                .chain(&["stop-dc-link"])
+                .map(|c| tr.tr(&format!("simple-check-{c}")).into())
+                .collect();
             for word in WORDS {
                 let hint = tr.tr(&format!("simple-word-{word}-hint")).to_string();
                 let used = said.iter().any(|s| explained(&tr, s).contains(&hint));
@@ -1077,18 +1086,53 @@ mod tests {
         );
     }
 
+    /// Green takes every one of: all checks pass with numbers, no trip, no gap, nothing at its bound, no fault. Tried with
+    /// each kind of bad row, in every place among good ones, and every mix of the rest.
+    #[test]
+    fn nothing_but_a_clean_result_is_green() {
+        let good = || row("motor-peak", 1.0, 2.0);
+        let not_ok = Verdict { ok: false, ..good() };
+        let mut bad = vec![not_ok, row("motor-thermal", 3.0, 2.0)];
+        for x in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            // Said to pass all the same: a comparison with NaN can fall either way.
+            bad.push(Verdict { value: x, ok: true, ..good() });
+            bad.push(Verdict { limit: x, ok: true, ..good() });
+            if x != f64::INFINITY {
+                bad.push(Verdict { check: "gearbox-life", value: x, ok: true, ..good() });
+            }
+        }
+        for (i, row) in bad.iter().enumerate() {
+            for place in 0..3 {
+                let mut rows = vec![good(), good()];
+                rows.insert(place, row.clone());
+                assert_eq!(light(&rows, false, Some(0), 0, false), Light::Red, "bad row {i} at {place}");
+            }
+        }
+        for mix in 1..32 {
+            let on = |bit: usize| mix >> bit & 1 == 1;
+            let rows = if on(0) { Vec::new() } else { vec![good()] };
+            let gaps = if on(1) { None } else { Some(usize::from(on(2))) };
+            assert_ne!(light(&rows, false, gaps, usize::from(on(3)), on(4)), Light::Green, "mix {mix}");
+            assert_eq!(light(&rows, true, gaps, usize::from(on(3)), on(4)), Light::Red, "tripped, mix {mix}");
+        }
+    }
+
     /// The sentences: the worst first, never more than three, each once, and the advice fitted to the sliders there are.
     #[test]
     fn a_failing_cycle_is_said_in_three_sentences_with_what_to_try() {
         let tr = crate::model::texts("en", slide());
-        let room: &[&str] = &["weight", "force", "time", "pause"];
+        let room: &[&str] = &["weight", "time", "pause"];
         let red = |rows: &[Verdict], room: &[&str]| sentences(&tr, Light::Red, rows, Some(0), room, &[], false);
         let hot = [row("motor-peak", 1.0, 2.0), row("motor-thermal", 1.5, 1.0)];
         assert_eq!(red(&hot, room), ["The motor gets too hot.", tr.tr("simple-advice-lighter-slower")]);
         assert_eq!(red(&hot, &["weight", "pause"])[1], tr.tr("simple-advice-lighter"));
         assert_eq!(red(&[row("motor-speed", 1.5, 1.0)], room)[1], tr.tr("simple-advice-slower"));
         assert_eq!(red(&[row("self-collision", 1.5, 1.0)], &["turn", "time"])[1], tr.tr("simple-advice-shorter"));
-        assert_eq!(red(&[row("press-capacity", 1.5, 1.0)], room)[1], tr.tr("simple-advice-gentler"));
+        let press = &["force", "weight", "time", "pause"];
+        assert_eq!(red(&[row("press-capacity", 1.5, 1.0)], press)[1], tr.tr("simple-advice-gentler"));
+        assert_eq!(red(&hot, press)[1], tr.tr("simple-advice-gentler-slower"));
+        assert_eq!(red(&[row("settling", 1.5, 1.0)], room)[1], tr.tr("simple-advice-lighter-pause"));
+        assert_eq!(red(&[row("settling", 1.5, 1.0)], press)[1], tr.tr("simple-advice-pause"));
         assert_eq!(red(&[row("press-capacity", 1.5, 1.0)], &["time"])[1], tr.tr("simple-advice-details"));
         let many = [
             row("motor-thermal", 1.5, 1.0),
@@ -1120,6 +1164,17 @@ mod tests {
         assert_eq!(said[0], tr.tr("simple-broken-elsewhere"));
     }
 
+    /// By hand on the belt slide: its shaper of 25 Hz with a damping of 0.03 spreads a setpoint over one damped period,
+    /// 1 / (25 sqrt(1 - 0.0009)) = 40.02 ms, 41 cycles of 1 ms; both dwells of the round wait for it: 82 ms more.
+    #[test]
+    fn the_time_of_a_round_has_the_wait_for_the_shaper() {
+        let mut cfg = slide().config();
+        let plain = planned(slide(), &cfg).unwrap();
+        cfg.set_text("effects.input_shaping = true").unwrap();
+        let more = planned(slide(), &cfg).unwrap() - plain;
+        assert!((more - 0.082).abs() < 1e-9, "{more}");
+    }
+
     /// 36 kJ a cycle of 10 s: 0.01 kWh each, 360 an hour, so 3.6 kWh an hour; 1000 h at 0.25 are 900.
     #[test]
     fn the_yearly_cost_is_energy_times_cycles_times_price() {
@@ -1128,6 +1183,17 @@ mod tests {
         let tr = crate::model::texts("de", slide());
         assert_eq!(decimal(&tr, 12345.678, 1), "12\u{a0}345,7");
         assert_eq!(decimal(&tr, -0.25, 2), "-0,25");
+    }
+
+    /// A load that still swings 30 mm where the tool stands is that much further off, not where the trolley is.
+    #[test]
+    fn the_accuracy_has_the_sway_of_a_load_on_a_rope() {
+        let cfg = slide().config();
+        let (load, mut rows) = judge(slide(), &cfg).unwrap();
+        let still = Figures::of(&cfg, &load, &rows, 1.0).off_target;
+        assert_eq!(still, Some((load.dwell_error_peak, false)));
+        rows.push(row("residual-sway", 0.03, 0.05));
+        assert_eq!(Figures::of(&cfg, &load, &rows, 1.0).off_target, Some((0.03 + load.dwell_error_peak, false)));
     }
 
     /// What the expert set and the sliders do not show is named; what they show is not.

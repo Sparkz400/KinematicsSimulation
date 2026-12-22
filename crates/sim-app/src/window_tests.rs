@@ -2529,6 +2529,83 @@ fn a_part_breaks_and_is_repaired_by_a_click() {
     d.wait("repaired", |d| d.state().model.fault_list().is_empty());
 }
 
+/// The crane starts the simple mode with its sway control on, with nothing said to be hidden or unsaved; one undo has the
+/// shipped config back, which the expert's panels go by.
+#[test]
+fn the_simple_mode_starts_a_machine_as_its_file_says() {
+    let crane = *MACHINES.iter().find(|m| m.id == "overhead-crane").unwrap();
+    let mut d = Driver::of(crane, "de");
+    let shaped = |d: &Driver| d.state().model.config.bool("effects.input_shaping").unwrap();
+    assert!(!shaped(&d));
+    d.button_of("simple-mode");
+    d.wait("the simple mode", |d| d.state().model.simple.shown.is_some());
+    assert!(shaped(&d) && !d.state().model.dirty());
+    assert_eq!(d.state().model.simple.shown.as_ref().unwrap().hidden, Vec::<String>::new());
+    d.state_mut().model.undo();
+    assert_eq!(d.state().model.config, crane.config());
+}
+
+/// A cancelled judgement, a fault only the expert's panels show and a setting changed under a result: none is green.
+#[test]
+fn no_stale_or_half_result_is_green() {
+    use sim_app::model::Outcome;
+    use sim_app::simple::Light;
+    let mut d = simple_mode("en");
+    d.state_mut().model.start_simple();
+    assert!(matches!(d.state().model.outcome(), Outcome::Running));
+    d.state_mut().model.cancel_job(sim_app::model::JobRef::Analysis(Analysis::Cycle));
+    d.wait("the end of the cancelled run", |d| !matches!(d.state().model.outcome(), Outcome::Running));
+    assert!(matches!(d.state().model.outcome(), Outcome::Failed));
+    let mut half = d.state().model.config.clone();
+    half.set_text("fault = [{ part = \"friction\", kind = \"lubrication_loss\", severity = 0.05 }]").unwrap();
+    d.state_mut().model.config = half;
+    d.frames(3);
+    assert!(matches!(d.state().model.outcome(), Outcome::Changed));
+    d.state_mut().model.start_simple();
+    d.wait_result("the result", |d| matches!(d.state().model.outcome(), Outcome::Done(_)));
+    let Outcome::Done(found) = d.state().model.outcome() else { unreachable!() };
+    assert_eq!(found.light, Light::Amber, "{:?}", found.sentences);
+    assert_eq!(found.sentences[0], d.tr("simple-broken-elsewhere"));
+    assert!(found.figures.is_none());
+}
+
+/// Without a mouse: Tab reaches a slider and "Start", both in sight; an arrow moves the one, Enter presses the other.
+#[test]
+fn the_simple_mode_goes_by_keyboard_alone() {
+    use sim_app::model::Outcome;
+    let mut d = simple_mode("de");
+    d.resize(1280.0, 720.0);
+    d.settle();
+    let tab_to = |d: &mut Driver, role: Role, key: &str| {
+        let label = d.tr(key);
+        for _ in 0..80 {
+            d.key(KeyCode::Tab, Key::Tab);
+            d.frames(20);
+            let focused =
+                d.app.world_mut().query::<&mut EguiContext>().iter_mut(d.app.world_mut()).find_map(|mut c| {
+                    let ctx = c.get_mut();
+                    let id = ctx.memory(|m| m.focused())?;
+                    ctx.read_response(id).map(|r| r.rect)
+                });
+            let Some(at) = focused else { continue };
+            if d.widgets().iter().any(|w| w.role == role && w.label == label && w.rect.intersects(at)) {
+                let panel = d.regions()[TOOLS];
+                assert!(panel.expand(1.0).contains_rect(at), "{label} has the focus out of sight: {at:?} of {panel:?}");
+                return;
+            }
+        }
+        panic!("Tab does not reach {label}");
+    };
+    let weight = |d: &Driver| d.state().model.simple.shown.as_ref().unwrap().dials[0].value;
+    let before = weight(&d);
+    tab_to(&mut d, Role::Slider, "simple-slider-weight");
+    d.key(KeyCode::ArrowRight, Key::ArrowRight);
+    d.wait("the weight changed", |d| weight(d) > before);
+    tab_to(&mut d, Role::Button, "simple-start");
+    d.enter();
+    d.wait("the machine started", |d| !matches!(d.state().model.outcome(), Outcome::None | Outcome::Changed));
+}
+
 /// The four hints one after the other, and gone for good: the settings remember it, with the mode.
 #[test]
 fn the_first_hints_go_through_and_are_remembered() {

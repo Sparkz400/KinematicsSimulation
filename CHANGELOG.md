@@ -11,9 +11,9 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 - A simple mode in the desktop app for people who know little about machines: pick a machine by what it is for, set the
   task with two to five sliders in everyday units, press Start, and a traffic light with at most three plain sentences says
-  whether it works, with time per cycle, parts per hour, energy, yearly power cost and accuracy. "Make it work" looks for a
+  whether it works, with time per round, parts per hour, energy, yearly power cost and accuracy (none at a red light). "Make it work" looks for a
   setting that passes (repairs, a stronger motor, a slower pace, the optimiser) and can be undone; parts break and are
-  repaired by a click. New users start in it; a settings file from before keeps the expert's panels. Each machine supplies its card, sliders and faults (`simple.toml`,
+  repaired by a click, and the result says first what the broken part does. New users start in it; a settings file from before keeps the expert's panels. Each machine supplies its card, sliders and faults (`simple.toml`,
   `MachineEntry::simple`). `control::CyclePlan` gives a cycle's planned time without running it.
 - The 3D view is drawn anew: parts in the shape their id names (motors with ribs, flange and connectors, planetary
   gearboxes, toothed belts and pulleys, slotted profiles, rails, bolted plates, rods with ball joints) in materials the
@@ -105,6 +105,9 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Fixed
 
+- The cycle analysis gave the time and the energies of the whole measured span where a cycle repeats only every second or
+  third pass (the overhead crane: 14.09 s for a cycle of 7.04 s), in the app, `sim-cli analyze`, Python and the web page;
+  they are now those of one pass. The verdicts do not change. A cancelled analysis also ends within a cycle.
 - The winder judges its gearboxes' planet bearing life (`gearbox-life`): it rates n2B 695 r/min at 65 N m, an estimate
   from Siemens' NRB080 with ratio 7 (bounds 353 to 1600 r/min); both lives were "not judged" before.
 - Ball screw life (`screw-life`): the two nut halves' lives are now combined as ISO 3408-5:2006, 7.2.3, Eq. (39.1)

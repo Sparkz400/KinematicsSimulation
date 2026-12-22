@@ -51,20 +51,25 @@ and you read what it means.
 belt, bearings and so on. Then a traffic light tells you:
 
 - **Green:** it works, day in, day out. Every check was done, and every one passes.
-- **Yellow:** nothing is wrong so far, but something could not be checked, or you broke a part. The text says which.
+- **Yellow:** nothing is wrong so far, but something could not be checked, or you broke a part and the machine copes. The
+  text says which.
 - **Red:** it does not work like this. The text says what is wrong and what you can try, for example "The motor gets too
-  hot. Try a lighter part, or start with 0.3 s more per cycle."
+  hot. Try a lighter part, or more time per round."
 
-Below it are the big figures: time per cycle, parts per hour, energy, power cost per year, and how far off target the
-machine is when it stops. Put in your own power price and running hours: 0.20 € a kWh and 4000 hours are only a guess.
-The figures count what the motors draw. Control, lights and compressed air come on top. With a red light, do not count on
-the figures yet.
+With a green or yellow light the big figures stand below it: time per round, parts per hour, electricity, its cost per
+year, and how far off target the machine is when it stops. With a red light, or while something is broken, there are none:
+nobody gets those parts. Put in your own power price and running hours: 0.20 € a kWh and 4000 hours are only a guess.
+The figures count what the motors draw. Control, lights and compressed air come on top.
+
+Judging a round takes seconds on most machines, and up to a minute or two on the largest; a bar shows how far it is.
 
 When it is red, press **Make it work**. The app looks for a setting that passes: it repairs what you broke, then it tries
 stronger motors, then a slower pace. Your weight, your distance and your pauses stay as they are. It then says what it
-changed, and **Undo this change** brings your own setting back. This can take a few minutes; you can cancel at any time.
+changed, and **Undo this change** brings your own setting back. This can take a few minutes; you can cancel at any time. If it finds nothing, it says what still fails at the slowest pace
+and which sliders to change.
 
-**Break something.** Tear the belt, make a motor weak, let a part jam: one click breaks it, one click repairs it. Press
+**Break something.** Tear the belt, make a motor weak, let a part jam: one click breaks it, one click repairs it. The
+result then says first what the broken part does. Press
 **Start again** and watch what happens. Nothing can go wrong for real.
 
 **Show me the details** opens the expert view with the same machine and the same settings, and **Simple** brings you back.

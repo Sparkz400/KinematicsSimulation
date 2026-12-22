@@ -3347,6 +3347,8 @@ pub struct CyclePlan {
     blend_time: f64,
     /// Per segment its target, its dwell in s and whether the payload hangs on the tool after it.
     segments: Vec<(Vec<f64>, f64, bool)>,
+    /// Per segment how long its dwell or gripper waits for the shaped setpoint, s (`Controller::shaper_span`).
+    waits: Vec<f64>,
 }
 
 impl CyclePlan {
@@ -3365,7 +3367,7 @@ impl CyclePlan {
         if list.is_empty() || other || !list.iter().all(plain) {
             return Ok(None);
         }
-        let segments = (0..list.len())
+        let segments: Vec<(Vec<f64>, f64, bool)> = (0..list.len())
             .map(|i| {
                 let at = |key: &str| format!("cycle.segment.{i}.{key}");
                 let number = |v: &toml::Value| v.as_float().or_else(|| v.as_integer().map(|i| i as f64));
@@ -3380,12 +3382,24 @@ impl CyclePlan {
             .collect::<Result<_>>()?;
         let blend_time =
             if cfg.bool("effects.corner_blending")? { cfg.non_negative("profile.blend_time_s")? } else { 0.0 };
-        Ok(Some(Self { axes: machine.axes().to_vec(), law: motion_law(cfg, machine)?, blend_time, segments }))
+        let mut waits = vec![0.0; segments.len()];
+        if cfg.bool("effects.input_shaping")? {
+            let (mut state, mut torque) = (Vec::new(), vec![0.0; machine.motors().len()]);
+            machine.equilibrium(&crate::sim::start_pose(cfg, machine)?, &mut state, &mut torque);
+            let control = Controller::new(cfg, machine, &state)?;
+            for (i, (target, dwell, payload)) in segments.iter().enumerate() {
+                let carried = segments[(i + segments.len() - 1) % segments.len()].2;
+                if *dwell > 0.0 || *payload != carried {
+                    waits[i] = control.shaper_span(machine, target).ceil() * control.profile_cycle;
+                }
+            }
+        }
+        Ok(Some(Self { axes: machine.axes().to_vec(), law: motion_law(cfg, machine)?, blend_time, segments, waits }))
     }
 
     /// The time of a pass in s, once it repeats, with every speed limit `pace` times, every acceleration limit
     /// `pace` squared and every jerk limit `pace` cubed times as high: each move is then run in its own time over
-    /// `pace`. The dwells stay; a rounded corner saves up to `profile.blend_time_s` as `blend_into_next` has it.
+    /// `pace`. The dwells stay, and with input shaping their wait for the shaped setpoint; a rounded corner saves up to `profile.blend_time_s` as `blend_into_next` has it.
     pub fn time(&self, pace: f64) -> f64 {
         let axes: Vec<_> = self
             .axes
@@ -3409,7 +3423,7 @@ impl CyclePlan {
                 let on = now.delta().iter().zip(next.delta()).all(|(a, b)| a * b >= 0.0);
                 let rounded = *dwell == 0.0 && *payload == carried && on && next.duration() > 0.0;
                 let saved = if rounded { self.blend_time.min(now.brake()).min(next.ramp()) } else { 0.0 };
-                now.duration() + dwell - saved
+                now.duration() + self.waits[i] + dwell - saved
             })
             .sum()
     }
