@@ -228,7 +228,8 @@ mod tests {
     }
 
     /// 0.3 sin(3.585 a) is found at 3.585 and is all there is; a drag's ripple, which turns round with the motion, at its 2; a tooth that knocks for a
-    /// tenth of each pass, 2.4 times per revolution, at 2.4 and not at a harmonic, each of which is a smaller part of it. At
+    /// tenth of each pass, 2.4 times per revolution, at 2.4 and not at a harmonic, each of which is a smaller part of it: the means over 20 bins keep, by
+    /// hand, 0.794 of the variance of a half sine over two of them. At
     /// one place only (three revolutions from the start) the same knock is no pattern but a stretch, passed twice.
     #[test]
     fn a_pattern_is_found_at_its_own_order_and_a_place_is_none() {
@@ -242,7 +243,7 @@ mod tests {
         assert!((drag.order - 2.0).abs() < 0.01 && drag.share > 0.95, "{drag:?}");
         let knock = |u: f64| if u < 0.1 { (10.0 * std::f64::consts::PI * u).sin() } else { 0.0 };
         let tooth = find(&angle.iter().map(|a| knock((2.4 * a / TAU).fract())).collect::<Vec<_>>());
-        assert!((tooth.order - 2.4).abs() < 0.01 && tooth.share > 0.8, "{tooth:?}");
+        assert!((tooth.order - 2.4).abs() < 0.01 && (tooth.share - 0.794).abs() < 0.01, "{tooth:?}");
         let once: Vec<f64> = angle.iter().map(|a| knock((a / TAU - 3.0).max(0.0))).collect();
         assert!(find(&once).share < 0.1, "{:?}", find(&once));
         let speed: Vec<f64> = (0..8000).map(|i| (TAU * i as f64 / 8000.0).sin()).collect();

@@ -5672,12 +5672,13 @@ By experiment on every machine and machine file; each point has a test in `fault
   motor by motor), portal-c's Y 0.21 mm. New `Machine::set_axis_force`, `axis_state` and `axis_drive`: now 0.2 mm on X and nothing else.
 - **Wrong gear ratio**: without a word nothing on the SCARA (its ratios are a list) and unbuildable where a coupling's 1 was scaled; any
   fault set while it was on moved the machine by 0.03 to 1.7 mm. A plant that cannot be built is refused now; the state is taken over from the plant as
-  it was, with its friction memory.
+  it was, with its friction memory and an arm's start for its inverse kinematics (the palletiser was set to rest in its motion, 1.3 mm).
 - **Refused now**: a ripple faster than half the step rate at the motor's top speed, a screw's faults where there is no screw or one per leg.
-- **The diagnosis** named a place where there was none for 22 % of the faults without one. Done anew on the motors' load (`pattern.rs`, method and
+- **The diagnosis** named an order or a place for 120 of 419 faults without one and a wrong one for 38 of 219 with one; now 1 of 426 and 1 of 226. Done anew on the motors' load (`pattern.rs`, method and
   figures in `docs/model-reference.md`). Kinds at severity 1 on delta-d3, rack-axis, rotary-table, scara, screw-axis, single-axis, t-gantry, winder,
-  palletiser and overhead-crane.
-- **Wrappers**: `Pneumatic` dropped 18 of the trait's methods (a guide's dent and an obstacle's push were refused there), `MoverTrack` 16. A test
+  palletiser, overhead-crane, corexy and portal-c. The travel is each axis's own (portal-c's head turns under the tool), of the axes the motor moves.
+- **Wrappers**: `Pneumatic` dropped 18 of the trait's methods (a guide's dent and an obstacle's push were refused there), `MoverTrack` 12.
+  A seized guide silently did nothing on the pneumatic axis: it also scaled the cylinder's friction, with which no plant could be built. A test
   reads the sources and names what a wrapper leaves out.
 - **Catalogue**: counted again, 160 of 257 rows built, 79 not built, 2 refused, 16 no physics fault or no kind of their own.
 - **Open**: an oscillation of a fixed frequency can pass for an order; axes that move together cannot be told apart; `Delta4` has no

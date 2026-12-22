@@ -2746,9 +2746,10 @@ Source: [`inject.rs`](../crates/sim-components/src/inject.rs) (the schedule), `S
   4 times, the pattern fitted on the even periods and judged on the odd ones, so that a chance shape scores nothing; or over each axis's travel, where 80 % of
   it has to lie in at most 16 % of the way, alike at every pass, not at an end of the motion and over less than 0.4 of a motor's turn. A
   pattern the healthy load has too is no finding. Under those limits it is "not clear", under a 4096th of the peak torque "too small".
-  Each fault kind at severity 1 on ten machines, one motor each (`docs/development/PROGRESS.md`): of the faults with an order or a place
-  80 % are named, 1 % by a multiple, 0 wrongly and 20 % not clear; of the others 1 in 327 was given an order (a limit cycle of
-  the SCARA's screw at a slow fieldbus, a fixed frequency). Before, 48 % were named and 13 % wrongly, and 22 % of the others were given a place.
+  Each fault kind at severity 1 on twelve machines, one motor each (`docs/development/PROGRESS.md`): of the faults with an order or a place
+  (226) 178 are named, 2 by a multiple, 45 not clear and 1 wrongly (a tooth of the crane's trolley gearbox that knocks once in the travel looks
+  like a place); of the 426 others 1 was given an order (a limit cycle of the SCARA's screw at a slow fieldbus, a fixed frequency).
+  Before, 110 of 219 were named and 38 wrongly, and 120 of the 419 others were given an order or a place.
 - **Wear and the maintenance slider** (`crates/sim-components/src/wear.rs`, `wear.toml`; every machine): a kind of wear is a
   rule, the config values it scales by key and the law that gives their factor at severity 1; the plant is rebuilt from the
   scaled config (`Sim::sync_plant`, as for the payload's mass), so every field a machine derives from a value follows it (the
