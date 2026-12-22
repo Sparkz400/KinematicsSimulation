@@ -143,6 +143,7 @@ kind = "support_bearing"
 law = "bearing_ripple_at_full"
 shape = "drag"
 order = "screw_bearing"
+needs = ["screw.lead_m", "screw_?.lead_m"]
 
 [[disturbance]]
 part = "roll"

@@ -659,6 +659,16 @@ impl Machine for Based {
         let k = self.inner.contact_axes();
         self.inner.set_tool_force(&force[..k.min(force.len())])
     }
+    /// Between parts of the machine: the base feels it only as it moves them.
+    fn set_axis_force(&mut self, force: &[f64]) -> bool {
+        self.inner.set_axis_force(force)
+    }
+    fn axis_state(&self, state: &[f64], pos: &mut [f64], vel: &mut [f64]) {
+        self.inner.axis_state(&state[..self.n()], pos, vel)
+    }
+    fn axis_drive(&self, tool_pose: &[f64]) -> Option<sim_core::AxisDrive> {
+        self.inner.axis_drive(tool_pose)
+    }
     /// The machine's contact coordinates, then the base's deflections (`dofs`): the clearance's slopes along these
     /// are those of whichever part touches, and the push's generalised forces on them act on the base directly
     /// (`pushed`). Before, the push reached the base through the tool's move by the base's deflection (`tool_shift`),
@@ -757,6 +767,13 @@ impl Machine for Based {
     }
     fn modes(&self, tool_pose: &[f64]) -> Vec<Mode> {
         let mut modes = self.inner.modes(tool_pose);
+        modes.extend(self.base_modes().map(|(mode, _)| mode));
+        modes.sort_by(|a, b| a.hz.total_cmp(&b.hz));
+        modes
+    }
+    /// The machine's own with the base's, as `modes`.
+    fn modes_small_amplitude(&self, tool_pose: &[f64]) -> Vec<Mode> {
+        let mut modes = self.inner.modes_small_amplitude(tool_pose);
         modes.extend(self.base_modes().map(|(mode, _)| mode));
         modes.sort_by(|a, b| a.hz.total_cmp(&b.hz));
         modes

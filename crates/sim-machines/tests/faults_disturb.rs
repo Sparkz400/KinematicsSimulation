@@ -449,3 +449,353 @@ fn the_diagnosis_names_the_place_of_a_dent_and_the_order_of_a_bearing() {
     assert!(none.findings.is_empty(), "severity 0 shows in {:?}", none.findings);
     assert!(diagnose(entry, &entry.config()).is_err(), "no fault to diagnose");
 }
+
+/// A signal of the base set or the machine's own, now.
+fn signal(sim: &Sim, id: &str) -> f64 {
+    let mut row = Vec::new();
+    sim.sample(&mut row);
+    row[sim.signal_index(id).unwrap_or_else(|| panic!("no signal {id}"))]
+}
+
+/// An error of the belt is a force between the carriage and its motors and none on anything else, by hand: at rest and without friction the X
+/// carriage stands e = 0.2 mm off (`cord_break_error_m`) and nothing else moves. That is so on a frame that gives and with a tool that
+/// leans (a force on the tool from nothing pushed the frame 0.38 mm and the tool 2.0 mm away), with a cylinder on the carriage (whose wrapper refused the fault), with one belt round two motors that also holds Z (its
+/// stiffness taken a motor at a time gave 0.31 mm and moved Z by 0.04 mm), and on a portal whose tool is off the axes' centre (0.21 mm on Y).
+#[test]
+fn an_error_of_a_belt_moves_its_own_axis_only() {
+    let crates = find("t-gantry").unwrap();
+    let (gantry, on_file) = file("t-gantry.toml");
+    let (portal, on_portal) = file("portal-c.toml");
+    let (wrapped, on_wrapped) = file("pneumatic-axis.toml");
+    for (entry, base, effect, part) in [
+        (crates, crates.config(), None, "belt.x"),
+        (gantry, on_file.clone(), Some("effects.frame_compliance = true"), "belt.x"),
+        (gantry, on_file, Some("effects.tool_flex = true"), "belt.x"),
+        (portal, on_portal, None, "belt.x"),
+        (wrapped, on_wrapped, None, "belt"),
+    ] {
+        // (Nor a gearbox's play, on one side of which the pair pushes: 17 um here.)
+        let off = ["guide_friction", "gearbox_efficiency", "gearbox_backlash"];
+        let off: Vec<String> = (off.iter().filter(|e| base.bool(&format!("effects.{e}")).is_ok()))
+            .map(|e| format!("effects.{e} = false"))
+            .collect();
+        let edits: Vec<&str> = off.iter().map(String::as_str).chain(effect).collect();
+        let base = with(entry, base, &edits);
+        let start = pose(&Sim::new(entry, &base).unwrap());
+        let stands = |by: f64| {
+            let at = start[0] + by;
+            let spot = format!(r#"fault = [{{ part = "{part}", kind = "cord_break", position_m = {at:?} }}]"#);
+            let mut sim = Sim::new(entry, &with(entry, base.clone(), &[&spot])).unwrap();
+            sim.run(2.5, |_| {});
+            pose(&sim)
+        };
+        let off: Vec<f64> = stands(0.0).iter().zip(stands(0.06)).map(|(on, beside)| on - beside).collect();
+        println!("{} {effect:?}: {off:?} m", entry.id);
+        assert!((off[0] - 2e-4).abs() < 6e-6, "{} {effect:?}: {off:?}, by hand 2e-4 m on X", entry.id);
+        assert!(off[1..].iter().all(|o| o.abs() < 6e-6), "{} {effect:?}: {off:?}, by hand X alone", entry.id);
+    }
+}
+
+/// The energy budget of a cycle closes with forces between the carriage and its beam on a machine that is not fixed: a dent, a rail step, a belt's
+/// broken cords and an eccentric pulley on the gantry whose frame gives.
+#[test]
+fn the_energy_budget_closes_on_a_frame_that_gives() {
+    let (entry, base) = file("t-gantry.toml");
+    let names = [("guide", "dent"), ("guide", "rail_step"), ("belt", "cord_break"), ("pulley", "eccentric")];
+    let list: Vec<String> = names.iter().map(|(p, k)| format!(r#"{{ part = "{p}", kind = "{k}" }}"#)).collect();
+    let faults = format!("fault = [{}]", list.join(", "));
+    let mut sim = Sim::new(entry, &with(entry, base, &["effects.frame_compliance = true", &faults])).unwrap();
+    let budget = analyse_cycle_with(&mut sim, true).unwrap().budget.unwrap();
+    println!("{} J of {} J, faults {} J", budget.unaccounted(), budget.supply, sim.fault_energy);
+    assert!(sim.fault_energy < -1.0, "{} J", sim.fault_energy);
+    assert!(budget.unaccounted().abs() < BUDGET_TOLERANCE * budget.supply.abs(), "{} J", budget.unaccounted());
+}
+
+/// The Z screw of the portal at the slide, by hand: E A / L of the 13.2 mm root over the length to the fixed bearing at 0.375 m, in series
+/// with the nut (2e8 N/m), the bearing (3e8) and the coupling (2500 N m/rad over (0.01 / 2 pi)^2: 9.87e8). With the slide at 0.2 m,
+/// L = 0.175 m and E A = 2.06e11 x 1.3685e-4 = 2.819e7 N: 1 / (6.21e-9 + 5e-9 + 3.33e-9 + 1.01e-9) = 6.43e7 N/m. The tool's tip hangs
+/// 0.15 m below; taken at the tip, L was 0.325 m and the screw 4.79e7 N/m.
+#[test]
+fn the_screw_of_a_portal_has_its_stiffness_at_the_slide() {
+    let (entry, cfg) = file("portal-c.toml");
+    let sim = Sim::new(entry, &cfg).unwrap();
+    let machine = sim.machine.as_ref();
+    let at = |id: &str| machine.axes().iter().position(|a| a.id == id).unwrap();
+    let motor = machine.motors().iter().position(|m| m.id == "mz").unwrap();
+    let (z, radius) = (at("z"), 0.01 / TAU);
+    // The slide at 0.2 m: the tip's pose that puts the motor 0.2 m of travel from where the slide's zero is.
+    let mut tool = pose(&sim);
+    let mut angle = vec![0.0; machine.motors().len()];
+    machine.inverse(&tool, &mut angle);
+    tool[z] += 0.2 - angle[motor] * radius;
+    let train = machine.trains(&tool)[motor].unwrap();
+    let inertia = sim_components::control::rigid_inertias(machine, &tool)[motor];
+    let stiffness = (TAU * train.hz).powi(2) * train.load_share * inertia / radius.powi(2);
+    let coupling = 2500.0 / radius.powi(2);
+    let hand = |length: f64| {
+        1.0 / (length / (2.06e11 * 0.25 * TAU * 0.5 * 0.0132f64.powi(2)) + 1.0 / 2e8 + 1.0 / 3e8 + 1.0 / coupling)
+    };
+    println!("{stiffness} N/m at the slide, by hand {}, at the tip {}", hand(0.175), hand(0.325));
+    assert!((stiffness / hand(0.175) - 1.0).abs() < 0.01, "{stiffness} N/m, by hand {}", hand(0.175));
+}
+
+/// A wrong gearbox stays as it is while something else is set: an unrelated fault of severity 0, put in while the axis moves, leaves the run
+/// bit for bit (it was fitted anew at rest, 64 um beside where the carriage was). And an arm's gears and frictions stick where they stuck,
+/// which the reconfigure of an unchanged config forgot (1.6 mm on the palletiser within 0.1 s).
+#[test]
+fn setting_another_fault_leaves_a_wrong_gearbox_and_the_frictions_alone() {
+    for (id, own) in [("single-axis", Some("gearbox:wrong_ratio:1")), ("palletiser", None)] {
+        let entry = find(id).unwrap();
+        let mut cfg = entry.config();
+        let mut sim = Sim::new(entry, &cfg).unwrap();
+        sim.command(sim_components::Command::StartCycle).unwrap();
+        sim.run(0.1, |_| {});
+        if let Some(own) = own {
+            sim.inject(entry, &mut cfg, own).unwrap();
+        }
+        sim.run(0.1, |_| {});
+        let mut other = Sim::new(entry, &cfg).unwrap();
+        other.restore(&sim.snapshot()).unwrap();
+        other.inject(entry, &mut cfg, "coupling:misaligned:0").unwrap();
+        sim.run(0.05, |_| {});
+        other.run(0.05, |_| {});
+        assert!(sim.state == other.state, "{id}: {:?} against {:?}", pose(&sim), pose(&other));
+    }
+}
+
+/// A wrong gearbox put on, taken off, put on and taken off again at rest leaves the axis where it stood, and it still goes where it is told.
+#[test]
+fn a_wrong_gearbox_put_on_and_off_twice_leaves_the_axis_where_it_was() {
+    let entry = find("single-axis").unwrap();
+    let mut cfg = entry.config();
+    let mut sim = Sim::new(entry, &cfg).unwrap();
+    sim.run(0.1, |_| {});
+    let start = pose(&sim)[0];
+    for severity in [1, 0, 1, 0] {
+        sim.inject(entry, &mut cfg, &format!("gearbox:wrong_ratio:{severity}")).unwrap();
+        sim.run(0.1, |_| {});
+        assert!((pose(&sim)[0] - start).abs() < 5e-6, "severity {severity}: {} m", pose(&sim)[0] - start);
+    }
+    sim.command(sim_components::Command::MoveTo(vec![start + 0.1])).unwrap();
+    sim.run(2.5, |_| {});
+    assert!((pose(&sim)[0] - start - 0.1).abs() < 5e-5, "{} m", pose(&sim)[0] - start);
+}
+
+/// An arm's ratios stand in a list (`arm.gear_ratios`): the wrong gearboxes go on all its geared joints, by hand each motor at 0.8 of
+/// the angle for the same pose, and the joint with a coupling (ratio 1, the SCARA's screw) keeps it. One joint's alone is not in the table the arm reads, and is
+/// refused instead of left without effect.
+#[test]
+fn a_wrong_gearbox_reaches_the_ratios_of_an_arm() {
+    let entry = find("scara").unwrap();
+    let angles = |sim: &Sim| {
+        let n = sim.torque.len();
+        let (mut a, mut w) = (vec![0.0; n], vec![0.0; n]);
+        sim.machine.motor_state(&sim.state, &mut a, &mut w);
+        a
+    };
+    let mut wrong = Sim::new(entry, &with(entry, entry.config(), &[&fault("gearbox", "wrong_ratio")])).unwrap();
+    wrong.step();
+    let healthy = angles(&Sim::new(entry, &entry.config()).unwrap());
+    for (k, (w, h)) in angles(&wrong).iter().zip(&healthy).enumerate() {
+        let hand = if k == 2 { 1.0 } else { 0.8 };
+        assert!((w - hand * h).abs() < 2e-3 * h.abs().max(1.0), "motor {k}: {w} rad for {h}, by hand {hand} of it");
+    }
+    let one = with(entry, entry.config(), &[&fault("gearbox.4", "wrong_ratio")]);
+    assert_eq!(refusal(entry, &one), "error-fault-no-such-plant");
+}
+
+/// A screw's faults are refused where there is none or where it does not drive the axis alone (a platform's legs).
+#[test]
+fn a_fault_of_a_screw_goes_where_the_screw_is() {
+    for (id, kind, key) in [
+        ("t-gantry", "support_bearing", "error-fault-needs-value"),
+        ("hexapod", "lead_error", "error-fault-needs-value"),
+    ] {
+        let entry = find(id).unwrap();
+        assert_eq!(refusal(entry, &with(entry, entry.config(), &[&fault("screw", kind)])), key, "{id} {kind}");
+    }
+    let entry = find("wafer-handler").unwrap();
+    let sim = Sim::new(entry, &with(entry, entry.config(), &[&fault("screw", "lead_error")])).unwrap();
+    let on: Vec<usize> = sim
+        .injection
+        .elements
+        .iter()
+        .map(|(_, e)| match e {
+            sim_components::disturb::Element::Spot { axis, .. } => *axis,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    let lift = sim.machine.axes().iter().position(|a| a.id == "z").unwrap();
+    assert_eq!(on, [lift], "the lift's screw is not the arm's reach");
+}
+
+/// A ripple faster than two base steps a period is refused, by hand: a mesh of 200 teeth, 200 x 0.8 = 160 per revolution, at the drive's top speed
+/// w is 160 w / 2 pi Hz, against 1 / (2 dt) = 8 kHz. Taken, it would show as a slow ripple that no part of the machine makes.
+#[test]
+fn a_ripple_the_base_step_cannot_resolve_is_refused() {
+    let entry = find("single-axis").unwrap();
+    let base = entry.config();
+    let top = Sim::new(entry, &base).unwrap().control.drive_params_of(0).max_speed;
+    let most = 0.5 / base.f64("sim.dt_s").unwrap();
+    let hz = |teeth: f64| 0.8 * teeth * top / TAU;
+    let mesh = |teeth: f64| {
+        let teeth = format!("fault_law.gear_sun_teeth = {teeth:?}");
+        with(entry, base.clone(), &[&teeth, &fault("gearbox", "pitting")])
+    };
+    let (slow, fast) = ((0.95 * most / hz(1.0)).floor(), (1.05 * most / hz(1.0)).ceil());
+    println!("{slow} teeth: {} Hz, {fast}: {} Hz, of {most} Hz", hz(slow), hz(fast));
+    assert!(Sim::new(entry, &mesh(slow)).is_ok());
+    assert_eq!(refusal(entry, &mesh(fast)), "error-fault-too-fast");
+}
+
+/// The sizes of the kinds no test above has, each by hand.
+///
+/// - A screw's preload twice as high adds its drag once more (THK): K P l / (2 pi), K = 0.05 / sqrt(tan beta), tan beta = l / (pi d). The motor
+///   turning steadily pays that much more, through the screw's efficiency of 0.9.
+/// - One seized block of four makes a guide of 15 N Coulomb friction (3 + 40) / 4 = 10.75 times as heavy: 9.75 x 15 N x 4 mm/rad / the
+///   gearbox's efficiency more at the motor.
+#[test]
+fn a_tight_nut_and_a_seized_block_cost_their_torque() {
+    let steady = |entry: &'static MachineEntry, base: &Config, speed: f64, edits: &[&str]| {
+        let mut sim = Sim::new(entry, &with(entry, base.clone(), edits)).unwrap();
+        sim.set_drive_mode(0, DriveMode::Velocity(speed)).unwrap();
+        sim.run(0.4, |_| {});
+        let (mut sum, mut n) = (0.0, 0);
+        sim.run(0.2, |s| (sum, n) = (sum + s.torque[0], n + 1));
+        sum / n as f64
+    };
+    let screw = find("screw-axis").unwrap();
+    let base = screw.config();
+    let of = |key: &str| base.f64(key).unwrap();
+    let tan_beta = of("screw.lead_m") / (0.5 * TAU * of("screw.nominal_diameter_m"));
+    let hand = 0.05 / tan_beta.sqrt() * of("screw.preload_n") * of("screw.lead_m") / TAU / of("screw.efficiency");
+    let more = steady(screw, &base, 60.0, &[&fault("screw", "preload_high")]) - steady(screw, &base, 60.0, &[]);
+    println!("preload: {more} N m more, by hand {hand}");
+    assert!((more / hand - 1.0).abs() < 0.01, "{more} N m more, by hand {hand}");
+
+    let (axis, base) = single(&["effects.guide_friction = true"]);
+    let hand = 9.75 * base.f64("friction_x.coulomb_n").unwrap() * M_PER_RAD;
+    let more = steady(axis, &base, 60.0, &[&fault("guide", "block_seized")]) - steady(axis, &base, 60.0, &[]);
+    println!("seized block: {more} N m more, by hand {hand}");
+    assert!((more / hand - 1.0).abs() < 0.05, "{more} N m more, by hand {hand}");
+}
+
+/// A web whose dancer has lost its air runs at 0.3 of its tension: 100 N set, 30 N left, in the span at rest.
+#[test]
+fn a_slack_web_has_the_tension_that_is_left() {
+    let entry = find("winder").unwrap();
+    let tension = |edits: &[&str]| {
+        let mut sim = Sim::new(entry, &with(entry, entry.config(), edits)).unwrap();
+        sim.run(1.0, |_| {});
+        let id = sim.signal_infos().iter().map(|s| s.id.to_string()).find(|i| i.ends_with("tension")).unwrap();
+        signal(&sim, &id)
+    };
+    let (sound, slack) = (tension(&[]), tension(&[&fault("web", "slack")]));
+    println!("{sound} N, slack {slack} N");
+    assert!((slack / sound - 0.3).abs() < 0.01, "{slack} N of {sound} N, by hand 0.3");
+}
+
+/// A cylinder at rest at the end of its stroke: its full chamber stands at the ambient air's pressure and the supply's 6 bar, with the pressure low at
+/// 0.6 of them. And with the seal of its cushion gone the piston runs into its end cover nearly as if it had none; a sound cushion takes
+/// most of its speed.
+#[test]
+fn a_cylinder_has_the_pressure_and_the_cushion_that_are_left() {
+    let (entry, base) = file("pneumatic-axis.toml");
+    let ambient = base.f64("cylinder_z.ambient_pressure_pa").unwrap();
+    for (edits, share) in [(vec![], 1.0), (vec![fault("cylinder", "supply_low")], 0.6)] {
+        let edits: Vec<&str> = edits.iter().map(String::as_str).collect();
+        let mut sim = Sim::new(entry, &with(entry, base.clone(), &edits)).unwrap();
+        sim.run(1.0, |_| {});
+        let full = signal(&sim, "cylinder.z.pressure_cap").max(signal(&sim, "cylinder.z.pressure_rod"));
+        let hand = ambient + share * 6e5;
+        println!("{full} Pa, by hand {hand}");
+        assert!((full / hand - 1.0).abs() < 0.01, "{full} Pa, by hand {hand}");
+    }
+    // The first stroke of the cycle, to its end.
+    let hits = |edits: &[&str]| {
+        let mut sim = Sim::new(entry, &with(entry, base.clone(), edits)).unwrap();
+        sim.command(sim_components::Command::StartCycle).unwrap();
+        let mut hit = 0.0;
+        while hit == 0.0 && sim.time() < 3.0 {
+            sim.run(0.02, |_| {});
+            hit = signal(&sim, "cylinder.z.end_speed");
+        }
+        println!("{hit} m/s at {} s", sim.time());
+        hit
+    };
+    let (sound, failed) = (hits(&[]), hits(&[&fault("cylinder", "cushion_failed")]));
+    let bare = hits(&["effects.cylinder_cushion = false"]);
+    assert!(failed > 0.7 * bare && failed > 2.0 * sound, "{failed} m/s of {bare} and {sound}");
+}
+
+/// The rack's errors, at rest and by hand: over a broken tooth the carriage stands 0.3 mm off, beyond a joint 0.1 mm, and a pitch that wanders
+/// with the 0.5 m of a segment has it 0.05 mm sin(2 pi x / 0.5) off, at an eighth of a period 0.0354 mm.
+#[test]
+fn a_rack_puts_the_carriage_off_by_its_error() {
+    let entry = find("rack-axis").unwrap();
+    let base = with(
+        entry,
+        entry.config(),
+        &["effects.joint_friction = false", "effects.gearbox_efficiency = false", "effects.gearbox_backlash = false"],
+    );
+    let start = pose(&Sim::new(entry, &base).unwrap())[0];
+    let off = |kind: &str, by: f64| {
+        let reached = |edits: &[&str]| {
+            let mut sim = Sim::new(entry, &with(entry, base.clone(), edits)).unwrap();
+            sim.run(1.5, |_| {});
+            pose(&sim)[0]
+        };
+        let at = start - by;
+        let one = format!(r#"fault = [{{ part = "rack", kind = "{kind}", position_m = {at:?} }}]"#);
+        reached(&[&one]) - reached(&[])
+    };
+    for (kind, by, hand) in
+        [("broken_tooth", 0.0, 3e-4), ("segment_joint", 0.05, 1e-4), ("pitch_error", 0.0625, 0.5f64.sqrt() * 5e-5)]
+    {
+        let got = off(kind, by);
+        println!("{kind}: {got} m, by hand {hand}");
+        assert!((got - hand).abs() < 0.03 * hand, "{kind}: {got} m, by hand {hand}");
+    }
+}
+
+/// A roll out of round turns with the gearbox's output: once in 7 turns of the winder's motor, a tenth of its peak torque; an eccentric
+/// idler of 12 mm at the gantry's pulley of 20 mm behind 5 : 1 comes 20 / 12 / 5 = 0.333 times.
+#[test]
+fn a_roll_and_an_idler_come_as_often_as_they_turn() {
+    use sim_components::disturb::Element;
+    for (id, part, kind, hand) in
+        [("winder", "roll", "out_of_round", 1.0 / 7.0), ("t-gantry", "idler", "eccentric", 1.0 / 3.0)]
+    {
+        let entry = find(id).unwrap();
+        let sim = Sim::new(entry, &with(entry, entry.config(), &[&fault(part, kind)])).unwrap();
+        assert_eq!(sim.injection.elements.len(), 2, "{id}: one on each motor");
+        for (_, e) in &sim.injection.elements {
+            let &Element::Turn { order, full, of_peak: true, .. } = e else { panic!("{e:?}") };
+            assert!((order - hand).abs() < 1e-9 && (full - 0.1).abs() < 1e-12, "{id}: {order}, {full}");
+        }
+    }
+}
+
+/// Where a fault shows neither a pattern nor a place the diagnosis says so. By hand: a pitted tooth of the delta's gearbox comes 18 x 0.95 = 17.1
+/// times per revolution, but in this cycle its arms turn 1.1 to 1.9 revolutions back and forth and never keep a speed, so no stretch of X is right (it named one); a friction is a level,
+/// and a fault no drive can read is too small. What it does name is right: the same tooth on the single axis, 14.4, and a broken one 2.4.
+#[test]
+fn the_diagnosis_names_no_place_it_is_not_sure_of() {
+    use sim_components::diagnose::{Place, diagnose};
+    let look = |id: &str, fault: &str| {
+        let entry = find(id).unwrap();
+        diagnose(entry, &with(entry, entry.config(), &[fault])).unwrap().place
+    };
+    assert_eq!(look("single-axis", &fault("friction", "lubrication_loss")), Place::Everywhere);
+    assert_eq!(look("single-axis", &fault("belt", "over_tension")), Place::TooSmall);
+    assert_eq!(look("single-axis", &fault("belt", "hardening")), Place::Unclear);
+    for (kind, hand) in [("pitting", 14.4), ("broken_tooth", 2.4)] {
+        let Place::Turning { motor: 0, order, .. } = look("single-axis", &fault("gearbox", kind)) else {
+            panic!("{kind}")
+        };
+        assert!((order - hand).abs() < 0.02, "{kind}: {order} per revolution, by hand {hand}");
+    }
+    let delta = look("delta-d3", &fault("gearbox", "pitting"));
+    let right = matches!(delta, Place::Turning { order, .. } if (order - 17.1).abs() < 0.2);
+    assert!(right || delta == Place::Unclear, "{delta:?}");
+}

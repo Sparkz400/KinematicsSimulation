@@ -425,6 +425,8 @@ struct Lift {
     screw: BallScrew,
     /// An obstacle's push on the tool along the stroke (`Machine::set_tool_force`), N, held until changed.
     push: f64,
+    /// A force between the lift and its screw or guide (`Machine::set_axis_force`), N.
+    axis_push: f64,
 }
 
 impl Lift {
@@ -462,11 +464,12 @@ impl Lift {
         if self.elastic {
             // The gearbox's spring between the rotor and the column: (acceleration, torque into it, force out of it).
             let gear = self.gear(x);
-            let acc = (gear.output + j.output_torque(x[0], x[1]) + self.weight(share) + self.push) / self.mass(share);
+            let acc = (gear.output + j.output_torque(x[0], x[1]) + self.weight(share) + self.push + self.axis_push)
+                / self.mass(share);
             return (acc, gear.rotor * i, gear.output);
         }
         let drive = j.rigid_drive(torque, x[0] * i, x[1] * i, x[2], engaged).0;
-        let rest = self.weight(share) + j.output_torque(x[0], x[1]) + self.push;
+        let rest = self.weight(share) + j.output_torque(x[0], x[1]) + self.push + self.axis_push;
         let (m, r) = (self.mass(share), j.reflected_inertia());
         // The loss factor of the torque going in, at its fixed point (`mech::settled_loss`).
         let solve = |loss: f64| (loss * drive + rest) / (m + loss * r);
@@ -641,6 +644,7 @@ impl WaferHandler {
             g,
             screw,
             push: 0.0,
+            axis_push: 0.0,
         };
         let hold = Hold::from_config(cfg, wafer_kg)?;
         let factor = cfg.positive("ratings.wafer_slip_safety_factor")?;
@@ -1361,6 +1365,11 @@ impl Machine for WaferHandler {
         self.push = [force[0], force[1]];
         self.lift.push = force[2];
         true
+    }
+    /// The lift alone runs on a guide of its own: a force along the arm's reach or turn is refused.
+    fn set_axis_force(&mut self, force: &[f64]) -> bool {
+        self.lift.axis_push = force[2];
+        force[..2] == [0.0; 2]
     }
     fn set_dwelling(&mut self, dwelling: bool) {
         self.dwelling = dwelling;

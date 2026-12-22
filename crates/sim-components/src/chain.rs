@@ -738,6 +738,9 @@ pub struct JointMachine<M: Mechanism> {
     two_way: bool,
     /// An obstacle's push on the tool, per axis (`Machine::set_tool_force`), held until changed; empty for none.
     push: Vec<f64>,
+    /// The forces on the joints' own coordinates (`Machine::set_axis_force`), empty for none, and whether the axes are the joints.
+    axis_push: Vec<f64>,
+    axes_are_joints: bool,
     /// The joints and the Jacobian the push was last taken through (`push_on_joints`).
     push_jacobian: std::sync::Mutex<(Vec<f64>, Vec<f64>)>,
 }
@@ -770,7 +773,18 @@ impl<M: Mechanism> JointMachine<M> {
         assert!(passive_row.is_some() || passive.iter().all(|(_, c)| *c == 0.0));
         let rest = vec![0.0; joints.len() + passive.len()];
         let two_way = flex > 0 && mechanism.flex_coupling(&rest, &rest, &vec![0.0; flex], &vec![0.0; flex]).is_some();
+        // (Somewhere in the joints' ranges, each at another place.)
+        let at: Vec<f64> = (axes.iter().enumerate())
+            .map(|(i, a)| a.min + (a.max - a.min) * (0.3 + 0.05 * i as f64))
+            .chain(std::iter::repeat(0.0))
+            .take(joints.len())
+            .collect();
+        let mut stands = vec![0.0; axes.len()];
+        mechanism.forward(&at, &mut stands);
+        let axes_are_joints = axes.len() == joints.len() && stands == at;
         Self {
+            axis_push: Vec::new(),
+            axes_are_joints,
             mechanism,
             joints,
             elastic,
@@ -1158,6 +1172,7 @@ impl<M: Mechanism> JointMachine<M> {
         if let Some(push) = self.push_on_joints(q) {
             process.iter_mut().zip(push).for_each(|(p, f)| *p += f);
         }
+        process.iter_mut().zip(&self.axis_push).for_each(|(p, f)| *p += f);
         let rest: Vec<f64> = (0..n)
             .map(|k| self.joints[k].drive.output_torque(q[k], qd[k]) - bias[k] + process[k])
             .chain((0..p).map(|i| springs[i] - bias[n + i]))
@@ -1671,6 +1686,7 @@ impl<M: Mechanism> Machine for JointMachine<M> {
         if let Some(push) = self.push_on_joints(q) {
             process.iter_mut().zip(push).for_each(|(p, f)| *p += f);
         }
+        process.iter_mut().zip(&self.axis_push).for_each(|(p, f)| *p += f);
         for i in 0..p {
             rhs[n + i] = springs[i] - bias[n + i];
         }
@@ -1968,6 +1984,22 @@ impl<M: Mechanism> Machine for JointMachine<M> {
         self.push.clear();
         self.push.extend_from_slice(force);
         true
+    }
+    /// On the joints, where each axis is one.
+    fn set_axis_force(&mut self, force: &[f64]) -> bool {
+        if self.axes_are_joints {
+            self.axis_push.clear();
+            self.axis_push.extend_from_slice(force);
+        }
+        self.axes_are_joints
+    }
+    fn axis_state(&self, s: &[f64], pos: &mut [f64], vel: &mut [f64]) {
+        if !self.axes_are_joints {
+            return self.tool_state(s, pos, vel);
+        }
+        let (q, qd) = self.arms(s);
+        pos.copy_from_slice(q);
+        vel.copy_from_slice(qd);
     }
 
     /// The gearboxes, in the order of `thermal_parts`.

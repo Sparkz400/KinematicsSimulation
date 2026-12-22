@@ -469,6 +469,8 @@ pub struct ConfigMachine {
     /// force, whether or not the cycle dwells. Its power is not in the machine's rows: the simulation books it as the
     /// crash's.
     tool_push: Vec<f64>,
+    /// The forces between the carriages and what carries them (`Machine::set_axis_force`), per coordinate.
+    axis_push: Vec<f64>,
     dwelling: bool,
     /// The netlist has a frame, and with effects.frame_compliance in the elastic model it sways.
     frame_node: bool,
@@ -1218,6 +1220,7 @@ impl ConfigMachine {
             chain_fade,
             process,
             tool_push: Vec::new(),
+            axis_push: Vec::new(),
             dwelling: false,
             frame_node: net.frame.is_some(),
             frame,
@@ -2190,7 +2193,7 @@ impl ConfigMachine {
         let on_q = self.on_coordinates(q, &process);
         let (runs, runs_on_frame) = self.runs_speed(q, vq, self.sway_direction(), du);
         for i in 0..n {
-            force[i] += chain[i] + on_q[i] + runs[i];
+            force[i] += chain[i] + on_q[i] + runs[i] + self.axis_push.get(i).unwrap_or(&0.0);
         }
         out[fa..fa + n].copy_from_slice(&rates[..n]);
         // Lagrange's equations over the axes (on the frame), the frame's sway and the lean, M a = F (`elastic_mass`). The
@@ -2325,6 +2328,7 @@ impl ConfigMachine {
                 mesh - friction[i] + self.stop_force(i, q[i], v[i]) + gravity[i] + idlers[i] - drag[i]
                     + chain[i]
                     + process[i]
+                    + self.axis_push.get(i).unwrap_or(&0.0)
                     + inertial[i]
                     + yaw[i]
                     + runs[i]
@@ -4032,6 +4036,48 @@ impl Machine for ConfigMachine {
         self.tool_push.clear();
         self.tool_push.extend_from_slice(force);
         true
+    }
+    fn set_axis_force(&mut self, force: &[f64]) -> bool {
+        self.axis_push.clear();
+        self.axis_push.extend_from_slice(force);
+        true
+    }
+    /// The joint coordinates: each carriage on what carries it.
+    fn axis_state(&self, s: &[f64], pos: &mut [f64], vel: &mut [f64]) {
+        let (q, v) = self.positions(s);
+        pos.copy_from_slice(&q[..self.nt()]);
+        vel.copy_from_slice(&v[..self.nt()]);
+    }
+    /// The carriages on their belts with the pulleys held (`modes`: B = sum EA / l c c^T over the axes a belt holds), beside the twist of
+    /// the gearboxes, screws and racks: C = B^-1 + J G^-1 J^T. A belt round several motors couples its axes.
+    fn axis_drive(&self, tool_pose: &[f64]) -> Option<sim_core::AxisDrive> {
+        let (nt, q) = (self.nt(), self.joints(tool_pose));
+        let moves: Vec<Vec<f64>> =
+            (0..nt).map(|i| (0..self.m()).map(|kk| self.k_inv[i][kk] / self.ratio[kk]).collect()).collect();
+        let mut compliance = vec![vec![0.0; nt]; nt];
+        if self.elastic {
+            let geo = self.geo(&q);
+            let held: Vec<usize> = (0..nt).filter(|&i| self.sections.iter().any(|s| s.c[i] != 0.0)).collect();
+            let on = |i: usize, l: usize| -> f64 {
+                self.sections.iter().zip(&geo).map(|(s, length)| self.belt.ea / length * s.c[i] * s.c[l]).sum()
+            };
+            let b: Vec<f64> =
+                held.iter().flat_map(|&i| held.iter().map(move |&l| (i, l))).map(|(i, l)| on(i, l)).collect();
+            for (col, &l) in held.iter().enumerate() {
+                let unit: Vec<f64> = (0..held.len()).map(|r| f64::from(u8::from(r == col))).collect();
+                let give = sim_components::chain::solve(&b, &unit)?;
+                held.iter().zip(give).for_each(|(&i, c)| compliance[i][l] = c);
+            }
+            for (kk, gear) in self.gears.iter().enumerate() {
+                let twist = self.ratio[kk].powi(2) / gear.at(self.pulley_angle(kk, &q)).stiffness;
+                for i in 0..nt {
+                    for l in 0..nt {
+                        compliance[i][l] += twist * moves[i][kk] * moves[l][kk];
+                    }
+                }
+            }
+        }
+        Some(sim_core::AxisDrive { moves, compliance })
     }
     fn set_brake_engaged(&mut self, engaged: bool) {
         self.brake_engaged = engaged;

@@ -5659,6 +5659,26 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
 - **Found on the way**: `ConfigMachine::trains` read a screw's stiffness at the tool tip's height, not the slide's (portal-c's Z at the start pose
   4.79e7 against 6.43e7 N/m measured by a force on the tool). A fault's law was looked up by its kind alone, so a second kind of one name
   (`ambient/drop` beside `payload/drop`) had none; it goes by the part now.
-- **Catalogue**: 160 of 255 rows built (123 before), 78 not built (130 before), 2 refused, 15 marked as no physics fault or no kind of their own.
+- **Catalogue**: 160 of 257 rows built (123 before), 79 not built (130 before), 2 refused, 16 marked as no physics fault or no kind of their own.
 - **Open**: the pull of the transmitted force on a transmission error's slope, the changing radius of a roll or pulley, impacts and
   resonances of a damaged race (its ripple is a sine), all amplitudes (estimates).
+
+## Review of the faults that come back and of the diagnosis (December 2026)
+
+By experiment on every machine and machine file; each point has a test in `faults_disturb.rs`, `architecture.rs`, `pattern.rs` or `diagnose.rs`.
+
+- **An error of a drive train pushed things it does not touch.** Its force went on the tool. With 0.2 mm of a broken cord on X: the T-gantry's frame
+  0.38 mm and its leaning tool 2.0 mm away, x 0.31 mm and z 0.04 mm on the crate (the stiffness of a belt round two motors taken
+  motor by motor), portal-c's Y 0.21 mm. New `Machine::set_axis_force`, `axis_state` and `axis_drive`: now 0.2 mm on X and nothing else.
+- **Wrong gear ratio**: without a word nothing on the SCARA (its ratios are a list) and unbuildable where a coupling's 1 was scaled; any
+  fault set while it was on moved the machine by 0.03 to 1.7 mm. A plant that cannot be built is refused now; the state is taken over from the plant as
+  it was, with its friction memory.
+- **Refused now**: a ripple faster than half the step rate at the motor's top speed, a screw's faults where there is no screw or one per leg.
+- **The diagnosis** named a place where there was none for 22 % of the faults without one. Done anew on the motors' load (`pattern.rs`, method and
+  figures in `docs/model-reference.md`). Kinds at severity 1 on delta-d3, rack-axis, rotary-table, scara, screw-axis, single-axis, t-gantry, winder,
+  palletiser and overhead-crane.
+- **Wrappers**: `Pneumatic` dropped 18 of the trait's methods (a guide's dent and an obstacle's push were refused there), `MoverTrack` 16. A test
+  reads the sources and names what a wrapper leaves out.
+- **Catalogue**: counted again, 160 of 257 rows built, 79 not built, 2 refused, 16 no physics fault or no kind of their own.
+- **Open**: an oscillation of a fixed frequency can pass for an order; axes that move together cannot be told apart; `Delta4` has no
+  `friction_contacts` and `modes_small_amplitude` of the arms it takes over (not a fault, but not shown).

@@ -172,6 +172,8 @@ pub struct TGantry {
     /// An obstacle's push on the contact coordinates (`Machine::set_tool_force`): the tool's [X, Z], or with the lean the
     /// elastic model's `coordinates`. Held until changed.
     push: Short<f64, MAX_COORDINATES>,
+    /// The forces between the carriages and their rails or belts (`Machine::set_axis_force`), along x and z.
+    axis_push: [f64; 2],
     stops: HardStop,
     /// Holding brake of one motor shaft.
     brake: HoldingBrake,
@@ -403,6 +405,7 @@ impl TGantry {
             ],
             dwelling: false,
             push: Short::zeros(2),
+            axis_push: [0.0; 2],
             stops: HardStop::from_config(cfg)?,
             brake,
             brake_engaged: false,
@@ -1255,6 +1258,8 @@ impl TGantry {
         if let Some(push) = sim_core::tool_force_on_rates(self, s, &self.push, V..S) {
             force.iter_mut().zip(at.iter()).for_each(|(f, c)| *f += push[*c]);
         }
+        // (x and z are relative to what carries them: the first two coordinates, and nothing on the others.)
+        force.iter_mut().zip(self.axis_push).for_each(|(f, p)| *f += p);
         // `chain::solve` without its copies: the same elimination on the stack.
         let mut mass = self.elastic_mass(s[X], s[Z]);
         let mut acc = force;
@@ -1326,11 +1331,11 @@ impl TGantry {
         // Idlers, chain, process and end stops; the growing chain takes m' vx^2 / 2 (see the elastic model).
         let (idler_x, idler_z) = self.idler_friction(s[2], s[3]);
         let [process_x, process_z] = self.process_force();
-        let extra_x = process_x + self.push[0] + self.stop_force(0, s[0], s[2])
+        let extra_x = process_x + self.push[0] + self.axis_push[0] + self.stop_force(0, s[0], s[2])
             - idler_x
             - self.chain_drag(s[2])
             - 0.5 * chain_growth * s[2] * s[2];
-        let extra_z = process_z + self.push[1] + self.stop_force(1, s[1], s[3]) - idler_z;
+        let extra_z = process_z + self.push[1] + self.axis_push[1] + self.stop_force(1, s[1], s[3]) - idler_z;
         // One pass with the loss factors `loss`: the solution, and the factors of the torques it puts into the gearboxes.
         let pass = |loss: &[f64; 2]| -> ([f64; 10], [f64; 2]) {
             let bx = loss[0] * drive[0] + loss[1] * drive[1] + mesh[0] + mesh[1] - ffx + extra_x + belt_x;
@@ -2066,6 +2071,41 @@ impl Machine for TGantry {
         self.push = Short::default();
         force.iter().for_each(|f| self.push.push(*f));
         true
+    }
+    fn set_axis_force(&mut self, force: &[f64]) -> bool {
+        self.axis_push = [force[0], force[1]];
+        true
+    }
+    /// The carriage on the beam and the Z axis on the carriage.
+    fn axis_state(&self, s: &[f64], pos: &mut [f64], vel: &mut [f64]) {
+        let v = if self.elastic { V } else { 2 };
+        pos.copy_from_slice(&s[..2]);
+        vel.copy_from_slice(&s[v..v + 2]);
+    }
+    /// One belt round both motors: with the pulleys held x and z hang on its three sections together, V = sum EA / l (c . (x, z))^2 / 2
+    /// with c = (1, 1), (0, -2), (-1, 1) (`modal`), beside the twist of the gearboxes: C = (sum EA / l c c^T)^-1 + J G^-1 J^T.
+    fn axis_drive(&self, tool_pose: &[f64]) -> Option<sim_core::AxisDrive> {
+        let (x, z) = (tool_pose[0], tool_pose[1] + self.sag(tool_pose[0]).0);
+        let j = 0.5 * self.r / self.gearbox.ratio;
+        let moves = vec![vec![j, j], vec![j, -j]];
+        if !self.elastic {
+            return Some(sim_core::AxisDrive { moves, compliance: vec![vec![0.0; 2]; 2] });
+        }
+        let rest =
+            self.belt.static_material(&self.geo(x, z), &[0.0, self.z_weight() / 2.0, 0.0], self.mat0.iter().sum());
+        let k = |i: usize| self.belt.ea / rest[i];
+        let (xx, zz, xz) = (k(0) + k(2), k(0) + 4.0 * k(1) + k(2), k(0) - k(2));
+        let det = xx * zz - xz * xz;
+        let mut compliance = vec![vec![zz / det, -xz / det], vec![-xz / det, xx / det]];
+        for (m, gear) in self.gears.iter().enumerate() {
+            let twist = (1.0 / gear.stiffness + gear.band_compliance) * self.gearbox.ratio * self.gearbox.ratio;
+            for a in 0..2 {
+                for b in 0..2 {
+                    compliance[a][b] += twist * moves[a][m] * moves[b][m];
+                }
+            }
+        }
+        Some(sim_core::AxisDrive { moves, compliance })
     }
     /// The tool's two axes, or with the lean the elastic model's coordinates (`pushes_on_coordinates`).
     fn contact_axes(&self) -> usize {

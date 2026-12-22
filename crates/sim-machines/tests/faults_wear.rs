@@ -146,12 +146,26 @@ fn every_wear_rule_makes_the_plant_of_the_config_with_its_values_scaled() {
                 for key in group.keys_in(&base, None) {
                     let was: Vec<f64> = base.f64s(&key).or_else(|_| base.f64(&key).map(|v| vec![v])).unwrap();
                     let list = base.get(&key).unwrap().is_array();
+                    // (A ratio of 1 is a coupling, no gearbox that could be a wrong one: it stays.)
+                    let coupling = |v: f64| rule.kind == "wrong_ratio" && v == 1.0;
                     let now: Vec<toml::Value> = was
                         .iter()
-                        .map(|v| toml::Value::Float(if group.mode == wear::Mode::Add { v + law } else { v * law }))
+                        .map(|v| {
+                            toml::Value::Float(if coupling(*v) {
+                                *v
+                            } else if group.mode == wear::Mode::Add {
+                                v + law
+                            } else {
+                                v * law
+                            })
+                        })
                         .collect();
                     by_hand.set(&key, if list { toml::Value::Array(now) } else { now[0].clone() }).unwrap();
                 }
+            }
+            // (Couplings alone: refused, nothing would change.)
+            if rule.kind == "wrong_ratio" && keys.iter().all(|k| by_hand.get(k) == base.get(k)) {
+                continue;
             }
             let Ok(mut expected) = Sim::new(entry, &by_hand) else { continue };
             let cfg = with(entry, &base, &[fault(&rule.part, &rule.kind, 1.0)]);
@@ -514,6 +528,8 @@ fn every_failure_builds_and_runs_where_the_machine_has_the_values() {
                 Ok(sim) => sim,
                 // The wrong gearbox under a stepper, whose field would tear it out of step: refused on purpose.
                 Err(ConfigError::Part("error-fault-not-this-motor", _)) if rule.kind == "wrong_ratio" => continue,
+                // Nor where every motor drives through a coupling, ratio 1.
+                Err(ConfigError::Part("error-fault-needs-value", _)) if rule.kind == "wrong_ratio" => continue,
                 Err(e) => panic!("{}: {}/{}: {e:?}", entry.id, rule.part, rule.kind),
             };
             sim.run(0.05, |_| {});
