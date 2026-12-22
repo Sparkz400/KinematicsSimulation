@@ -153,14 +153,8 @@ fn no_machine_name_outside_its_crate() {
 
 /// What a machine that wraps another may leave to the trait's default, with the reason: the default is built from
 /// methods the wrapper does forward, or asks both machines.
-const NOT_FORWARDED: &[(&str, &str)] = &[
-    ("*", "signals"),
-    ("*", "adopt_state"),
-    ("MoverTrack", "modes_small_amplitude"),
-    ("MoverTrack", "sway_modes"),
-    // To go once the branch that forwards it is merged: this test then says so.
-    ("Pneumatic", "steady_friction"),
-];
+const NOT_FORWARDED: &[(&str, &str)] =
+    &[("*", "signals"), ("*", "adopt_state"), ("MoverTrack", "modes_small_amplitude"), ("MoverTrack", "sway_modes")];
 
 /// The names of the methods in the block that opens at `from`, up to the brace that closes it at the line's start.
 fn methods(source: &str, from: usize) -> Vec<&str> {

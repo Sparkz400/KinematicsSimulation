@@ -35068,7 +35068,7 @@ pair SGM7A-10D sew-400v:  mass None
 motor SGM7A-10D yaskawa-200v: error error-config-part-motor SGM7A-10D
 pair SGM7A-10D yaskawa-200v:  mass None
 motor SGM7A-10D yaskawa-400v: drive.no_load_speed_rad_s = 665.5217414354295; drive.peak_torque_nm = 11.1; drive.rated_speed_rad_s = 314.1592653589793; drive.rated_torque_nm = 3.18; motor.max_current_a = 12.0; motor.rated_current_a = 3.2; motor.rotor_inertia_kgm2 = 0.0000971; motor.stall_current_a = 3.2; motor.torque_constant_at_max_current_nm_a = 0.9249999999999999; motor.torque_constant_nm_a = 0.99375
-pair SGM7A-10D yaskawa-400v: SGD7S-3R5D mass Some(3.2)
+pair SGM7A-10D yaskawa-400v: SGD7S-5R4D mass Some(3.2)
 motor SGM7A-15A 230v: error error-config-part-motor SGM7A-15A
 pair SGM7A-15A 230v:  mass None
 motor SGM7A-15A 400v: error error-config-part-motor SGM7A-15A

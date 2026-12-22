@@ -9,8 +9,10 @@ use sim_machines::MACHINES;
 
 /// The verdicts whose limits the time-optimal plan reads (`path::plan_time_optimal`): the motor's curve, speed and the
 /// drive's current, the gearbox's and the pulley's torque and the gearbox's input speed, the guides, the belt and the
-/// braking resistor; besides them the machine's own checks that the rigid model gives (`Machine::rigid_checks`).
-const KEPT: [&str; 10] = [
+/// braking resistor; from "motor-thermal" on those over the whole cycle (`profile.time_optimal_cycle_limits`), whose load
+/// the plan predicts from the rigid model with 5 % of the torque kept back. Besides them the machine's own checks that
+/// the rigid model gives (`Machine::rigid_checks`), the lives by their damage rates.
+const KEPT: [&str; 18] = [
     "motor-peak",
     "motor-speed",
     "drive-peak-current",
@@ -21,6 +23,14 @@ const KEPT: [&str; 10] = [
     "belt-tension",
     "belt-least-tension",
     "braking-resistor-peak",
+    "motor-thermal",
+    "motor-s1",
+    "drive-current",
+    "gearbox-continuous",
+    "gearbox-life",
+    "gearbox-gearing-life",
+    "gearbox-thermal-speed",
+    "braking-resistor-continuous",
 ];
 
 /// The machine's cycle, each segment timed as fast as the motors allow, run and judged: every verdict the plan keeps
@@ -38,26 +48,15 @@ fn keeps_its_verdicts(entry: &'static MachineEntry) {
     sim.machine.rigid_checks(&start, &zero, &zero, &mut values);
     let own: Vec<&'static str> =
         sim.machine.rating_checks().iter().zip(&values).filter(|(_, v)| v.is_finite()).map(|(c, _)| c.check).collect();
-    let judged = |cfg: &Config| {
-        let mut sim = Sim::new(entry, cfg).unwrap();
-        let load = analyse_cycle_with(&mut sim, false).unwrap_or_else(|e| panic!("{}: {}", entry.id, e.key));
-        (load.duration, verdicts(cfg, &load).unwrap())
-    };
-    let (duration, mut judgement) = judged(&cfg);
-    // A winding that overheats on the cycle repeated ("motor-thermal", the RMS torque over the cycle, which no bound at
-    // a point of the path keeps) runs away in temperature, and its resistance takes the torque the plan counts on: the
-    // plan's own verdicts are then judged on the winding at its starting temperature.
-    let overheats = judgement.iter().any(|v| v.check == "motor-thermal" && !v.ok);
-    if overheats {
-        cfg.set_text("effects.winding_heating = false").unwrap();
-        judgement = judged(&cfg).1;
-    }
-    let failed: Vec<String> = judgement
+    let mut sim = Sim::new(entry, &cfg).unwrap();
+    let load = analyse_cycle_with(&mut sim, false).unwrap_or_else(|e| panic!("{}: {}", entry.id, e.key));
+    let failed: Vec<String> = verdicts(&cfg, &load)
+        .unwrap()
         .into_iter()
         .filter(|v| !v.ok && (KEPT.contains(&v.check) || own.contains(&v.check)))
         .map(|v| format!("{} (motor {:?}): {} against {}", v.check, v.motor, v.value, v.limit))
         .collect();
-    eprintln!("{}: cycle {duration:.4} s{}", entry.id, if overheats { ", overheats" } else { "" });
+    eprintln!("{}: cycle {:.4} s", entry.id, load.duration);
     assert!(failed.is_empty(), "{}: {failed:?}", entry.id);
 }
 
@@ -156,4 +155,39 @@ fn a_jerky_corner_on_the_belt_gantry_keeps_its_motors_within_their_speed() {
             assert!(peak < top && peak > least * top, "jerk {jerk}, motor {k}: {peak} rad/s");
         }
     }
+}
+
+/// A fault set in the run leaves the cycle as it was timed: the controller plans on the machine without faults. (It is not
+/// timed anew for that, which takes up to a second.) A changed config times it anew, as a start with that config does.
+#[test]
+fn a_fault_in_the_run_keeps_the_timed_cycle_and_a_changed_config_times_it_anew() {
+    let entry = sim_machines::find("rotary-table").unwrap();
+    let mut cfg = entry.config();
+    cfg.set_text("profile.cycle_timing = \"time_optimal\"").unwrap();
+    let setpoints = |sim: &mut Sim| -> Vec<Vec<f64>> {
+        sim.command(sim_components::Command::StartCycle).unwrap();
+        let step = |sim: &mut Sim| {
+            sim.step();
+            sim.control.planned_pos().to_vec()
+        };
+        (0..1000).map(|_| step(sim)).collect()
+    };
+    let mut healthy = Sim::new(entry, &cfg).unwrap();
+    let unslowed = healthy.control.unslowed();
+    assert!(unslowed.is_some(), "the limits over the cycle do not slow this machine: nothing is tested");
+    let mut hurt = Sim::new(entry, &cfg).unwrap();
+    let part = format!("motor.{}:magnet_loss:0.05", hurt.machine.motors()[0].id);
+    hurt.inject(entry, &mut cfg.clone(), &part).unwrap();
+    assert_eq!(hurt.control.unslowed(), unslowed);
+    assert_eq!(setpoints(&mut hurt), setpoints(&mut healthy));
+
+    let mut other = cfg.clone();
+    other
+        .set("table.payload_inertia_kgm2", toml::Value::Float(1.5 * cfg.f64("table.payload_inertia_kgm2").unwrap()))
+        .unwrap();
+    let mut changed = Sim::new(entry, &cfg).unwrap();
+    changed.reconfigure(entry, &other).unwrap();
+    let mut fresh = Sim::new(entry, &other).unwrap();
+    assert_ne!(fresh.control.unslowed(), unslowed);
+    assert_eq!(setpoints(&mut changed), setpoints(&mut fresh));
 }

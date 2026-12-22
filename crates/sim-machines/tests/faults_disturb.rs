@@ -857,6 +857,10 @@ fn the_diagnosis_names_no_place_it_is_not_sure_of() {
     let Place::Along { axis: 0, from, to, .. } = dent.place else { panic!("{:?}", dent.place) };
     let [Expected::Along { axis: 0, at }] = dent.expected[..] else { panic!("{:?}", dent.expected) };
     assert!((from..=to).contains(&at), "{from} to {to} m, the dent at {at}");
+    // A broken rod moves the platform along Y, where the healthy one stands to 1e-14 m: that is all of the signal, not 5e13 % of it.
+    let entry = find("delta-d3").unwrap();
+    let broken = diagnose(entry, &with(entry, entry.config(), &[&fault("rod.1", "rod_break")])).unwrap();
+    assert!(broken.place == Place::Unclear && broken.findings.iter().all(|f| f.share < 1e3), "{:?}", broken.findings);
     let delta = look("delta-d3", &fault("gearbox", "pitting"));
     let right = matches!(delta, Place::Turning { order, .. } if (order - 17.1).abs() < 0.2);
     assert!(right || delta == Place::Unclear, "{delta:?}");

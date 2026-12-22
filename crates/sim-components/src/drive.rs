@@ -240,7 +240,7 @@ pub struct Precontrol {
     /// (S120 p3820-p3839); empty when off. See `friction_at`.
     pub friction: Vec<[f64; 2]>,
     /// effects.friction_feedforward with drive.friction_feedforward_model = "machine": in place of the characteristic,
-    /// the friction of the machine's own model at the planned speed (`Machine::steady_friction`, `Drive::friction_ff`).
+    /// the friction of the machine's own model along the plan (`Machine::planned_friction`, `Drive::friction_ff`).
     #[serde(default)]
     pub machine_friction: bool,
     /// drive.precontrol_balance_s: the position setpoint passes a first-order lag of this time constant before the
@@ -515,7 +515,7 @@ impl DriveParams {
             Ok(_) => return Err(ConfigError::Invalid("drive.torque_feedforward_model".into())),
         };
         // Which friction the feedforward adds: the drive's recorded characteristic (no key: as before 15 November 2026),
-        // or the machine's own model at the planned speed.
+        // or the machine's own model along the plan.
         let machine_friction = match cfg.get("drive.friction_feedforward_model").map(|v| v.as_str()) {
             Err(_) | Ok(Some("characteristic")) => false,
             Ok(Some("machine")) => true,
@@ -789,6 +789,23 @@ impl DriveParams {
             }
         }
         (x * self.max_current).copysign(torque)
+    }
+
+    /// The RMS phase current with which the winding, warm at its rated rise, holds the air-gap torque `torque` at `speed`,
+    /// and the current that heats it (`Drive::thermal_current`): the d current of field weakening is in both, an
+    /// induction motor's magnetizing current too and its rotor's loss in the second. For judging a plan without a run
+    /// (`control::cycle`). A stepper's are 0: its drive holds the same current whatever the motion, no plan changes it.
+    pub fn steady_currents(&self, torque: f64, speed: f64) -> (f64, f64) {
+        let resistance = if self.heating { self.resistance_at(self.rated_rise) } else { self.resistance };
+        match &self.motor {
+            Motor::Servo => {
+                let (q, most) = (self.current_for(torque), self.max_current.min(self.drive_max_current));
+                let current = q.hypot(self.d_current_for(q, speed, self.max_voltage, most, resistance, 1.0));
+                (current, current)
+            }
+            Motor::Stepper(_) => (0.0, 0.0),
+            Motor::Induction(m) => m.steady_currents(torque, resistance),
+        }
     }
 
     /// Back-EMF at a current and speed. The torque constant that saturation leaves is the back-EMF
@@ -1324,7 +1341,7 @@ pub struct Drive {
     pub since_setpoint: f64,
     pub torque_ff: f64,
     /// With `drive.friction_feedforward_model = "machine"` (`Precontrol::machine_friction`): the friction the machine's
-    /// own model has at the planned speed (`Machine::steady_friction`), written with the setpoints; 0 otherwise.
+    /// own model has along the plan (`Machine::planned_friction`), written with the setpoints; 0 otherwise.
     #[serde(default)]
     pub friction_ff: f64,
     /// The setpoint the position loop compared with at its last cycle: `pos_set` run on between profile cycles

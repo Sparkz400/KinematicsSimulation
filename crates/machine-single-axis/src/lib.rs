@@ -100,6 +100,8 @@ pub struct SingleAxis {
     belt: Belt,
     /// Unstretched belt per section at x = 0 with the pulley at angle 0.
     mat0: [f64; 2],
+    /// The belt's two ends in their clamps on the carriage, section 1's and 2's.
+    clamps: [sim_core::Loose; 2],
     friction: Lugre,
     shaft: ShaftFriction,
     ripple: Ripple,
@@ -149,6 +151,27 @@ const N_RIGID: usize = 4;
 const JUMP: usize = N_ELASTIC;
 
 impl SingleAxis {
+    /// The rigid model at a = 0: shaft friction (with the gearbox's drag) at the rotor's speed i v / r, and the guide's
+    /// steady sliding force and the cable chain's drag at v, through the pulley and the gearbox as `rigid_solve` takes
+    /// them: r / (i loss) (F + W) - r W / i, F the guide and chain force and W the weight along the guide (the rigid
+    /// feedforward carries r W / i itself). The loss factor is the one of the whole torque the gearbox passes, as in
+    /// `rigid_solve`, so the weight's own loss is in it too.
+    /// `guide` gives a guide's force from its number, contact, speed and load scale: `steady_friction`'s or, with the
+    /// bristles' state, `planned_friction`'s.
+    fn friction_torques(
+        &self,
+        pos: &[f64],
+        vel: &[f64],
+        mut guide: impl FnMut(usize, &Lugre, f64, f64) -> f64,
+        out: &mut [f64],
+    ) {
+        let (r, ratio, v) = (self.r, self.gearbox.ratio, vel[0]);
+        let force = guide(0, &self.friction, v, self.load_scale()) + self.chain.drag(v, self.friction.stribeck_v);
+        let weight = (self.m() + self.chain.mass(pos[0]).0) * self.g_along;
+        let loss = self.gearbox.loss_factor((force + weight) * r, v / r);
+        out[0] = self.shaft.torque(ratio * v / r) + r / ratio * ((force + weight) / loss - weight);
+    }
+
     /// The carriage at `x`, the belt's clamp on it and the payload, as `scene` draws them.
     fn on_carriage(&self, x: f64) -> Vec<Part> {
         let (cx, part) = (self.span_min + x, Part::new);
@@ -189,6 +212,7 @@ impl SingleAxis {
             g_normal: g * incline.cos(),
             belt,
             mat0: [0.0; 2],
+            clamps: [sim_core::Loose { end: sim_core::LooseEnd::Clamp, ..Default::default() }; 2],
             friction: Lugre::from_config(cfg, "friction_x")?,
             shaft: ShaftFriction::from_config(cfg)?,
             ripple: Ripple::from_config(cfg)?,
@@ -237,6 +261,7 @@ impl SingleAxis {
         };
         let geo = m.geo(0.0);
         m.mat0 = geo.map(|g| m.belt.rest_length(g));
+        m.gearbox.loose.end = sim_core::LooseEnd::Pulley;
         if m.elastic {
             // The whole belt's mass is lumped on the motor pulley (below).
             m.jump = ToothJump::from_config(cfg, r, m.belt.mass_per_m * (geo[0] + geo[1] - 2.0 * m.belt.tooth_length))?;
@@ -267,13 +292,18 @@ impl SingleAxis {
     /// pushes it at rest (the process force while dwelling); the belt total fixes the level.
     fn rest_material(&self, x: f64) -> Vec<f64> {
         let weight = (self.m() + self.chain.mass(x).0) * self.g_along - self.extra_force(x, 0.0);
-        self.belt.static_material(&self.geo(x), &[0.0, weight], self.mat0.iter().sum())
+        self.belt.static_material(&self.geo(x), &[0.0, weight], self.held().iter().sum())
+    }
+    /// `mat0` with the belt that has slid out of the clamps into each section.
+    fn held(&self) -> [f64; 2] {
+        std::array::from_fn(|i| self.mat0[i] + self.clamps[i].slipped)
     }
     /// Unstretched belt per section of the elastic state `s`: the pulley at angle s[1] has fed in r_mat a, and with
     /// effects.belt_tooth_jump the belt has slipped over it by u, which is r_mat / r u of material.
     fn mat(&self, s: &[f64]) -> [f64; 2] {
         let fed = self.r_mat * (s[1] + self.slip(s).0 / self.r);
-        [self.mat0[0] + fed, self.mat0[1] - fed]
+        let mat0 = self.held();
+        [mat0[0] + fed, mat0[1] - fed]
     }
     /// The belt's slip over the motor pulley and its rate (m, m/s); 0 without effects.belt_tooth_jump.
     fn slip(&self, s: &[f64]) -> (f64, f64) {
@@ -282,7 +312,11 @@ impl SingleAxis {
     fn sections(&self, s: &[f64]) -> [SectionForce; 2] {
         let (geo, mat, r) = (self.geo(s[0]), self.mat(s), self.r_mat);
         let fed = r * (s[4] + self.slip(s).1 / self.r);
-        [self.belt.section(geo[0], mat[0], s[3], fed), self.belt.section(geo[1], mat[1], -s[3], -fed)]
+        let hold = self.clamps.map(|c| c.limit);
+        [
+            self.belt.section_held(geo[0], mat[0], s[3], fed, hold[0]),
+            self.belt.section_held(geo[1], mat[1], -s[3], -fed, hold[1]),
+        ]
     }
 
     /// The guide carries the weight; the friction levels are given for the carriage without payload.
@@ -406,7 +440,9 @@ impl SingleAxis {
         let (gear_loss, gear_power, brake, mesh_in, belt) = if self.elastic {
             let gear = self.gearbox.torque(self.rotor(s), s[5], s[1], s[4]);
             let (geo, mat, fed) = (self.geo(x), self.mat(s), self.r_mat * (s[4] + self.slip(s).1 / r));
-            let belt = self.belt.loss_power(geo[0], mat[0], v, fed) + self.belt.loss_power(geo[1], mat[1], -v, -fed);
+            let hold = self.clamps.map(|c| c.limit);
+            let belt = self.belt.loss_power_held(geo[0], mat[0], v, fed, hold[0])
+                + self.belt.loss_power_held(geo[1], mat[1], -v, -fed, hold[1]);
             let brake = self.brake.torque(self.brake_engaged, s[5], s[8]).0;
             (
                 gear.rotor - gear.output / ratio,
@@ -619,7 +655,7 @@ impl Machine for SingleAxis {
             return;
         }
         let (geo, mat) = (self.geo(x), self.rest_material(x));
-        let a = (mat[0] - self.mat0[0]) / self.r_mat;
+        let a = (mat[0] - self.held()[0]) / self.r_mat;
         let m: [f64; 2] = std::array::from_fn(|i| self.belt.section(geo[i], mat[i], 0.0, 0.0).material);
         let gear = -self.r_mat * (m[0] - m[1]) - r * self.mesh.force(r * a);
         let p = ratio * (a + self.gearbox.static_twist(gear)) + self.gear_offset;
@@ -678,17 +714,20 @@ impl Machine for SingleAxis {
         out.push([self.m() * self.g_normal, 0.0]);
     }
 
-    /// The rigid model at a = 0: shaft friction (with the gearbox's drag) at the rotor's speed i v / r, and the guide's
-    /// steady sliding force and the cable chain's drag at v, through the pulley and the gearbox as `rigid_solve` takes
-    /// them: r / (i loss) (F + W) - r W / i, F the guide and chain force and W the weight along the guide (the rigid
-    /// feedforward carries r W / i itself). The loss factor is the one of the whole torque the gearbox passes, as in
-    /// `rigid_solve`, so the weight's own loss is in it too.
     fn steady_friction(&self, pos: &[f64], vel: &[f64], out: &mut [f64]) {
-        let (r, ratio, v) = (self.r, self.gearbox.ratio, vel[0]);
-        let force = self.friction.feedforward(v, self.load_scale()) + self.chain.drag(v, self.friction.stribeck_v);
-        let weight = (self.m() + self.chain.mass(pos[0]).0) * self.g_along;
-        let loss = self.gearbox.loss_factor((force + weight) * r, v / r);
-        out[0] = self.shaft.torque(ratio * v / r) + r / ratio * ((force + weight) / loss - weight);
+        self.friction_torques(pos, vel, |_, guide, v, scale| guide.steady(v, scale).iter().sum(), out);
+    }
+    fn planned_friction(
+        &self,
+        pos: &[f64],
+        vel: &[f64],
+        _acc: &[f64],
+        dt: f64,
+        bristles: &mut Vec<f64>,
+        out: &mut [f64],
+    ) {
+        bristles.resize(1, 0.0);
+        self.friction_torques(pos, vel, |i, guide, v, scale| guide.planned(v, &mut bristles[i], scale, dt), out);
     }
 
     fn energy(&self, s: &[f64]) -> f64 {
@@ -765,6 +804,20 @@ impl Machine for SingleAxis {
         vec![wrap_angle(r, [self.span_min + tool_pose[0], r, 0.0], [end, 0.0, -r])]
     }
 
+    fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        let clamps = self.clamps.iter().enumerate();
+        std::iter::once((0, &self.gearbox.loose)).chain(clamps).collect()
+    }
+    fn loose_mut(&mut self) -> Vec<&mut sim_core::Loose> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        std::iter::once(&mut self.gearbox.loose).chain(self.clamps.iter_mut()).collect()
+    }
+
     fn memory(&self) -> Vec<f64> {
         let mut memory = Gearbox::anchors([&self.gearbox]);
         memory.push(f64::from(u8::from(self.skip.1)));
@@ -835,6 +888,10 @@ impl Machine for SingleAxis {
         // The gearbox's hysteresis state moves on to where the step ended (`Gearbox::commit`).
         if self.elastic {
             self.gearbox.commit(self.rotor(s), s[1]);
+            let (geo, mat) = (self.geo(s[0]), self.mat(s));
+            for (i, clamp) in self.clamps.iter_mut().enumerate() {
+                self.belt.pay_out(geo[i], mat[i], clamp);
+            }
         }
         let Some(mut jump) = self.jump.clone() else { return };
         if let Some(&wrap) = self.belt_wraps(&s[..1]).first() {

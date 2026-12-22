@@ -647,6 +647,8 @@ impl LinkageMachine {
             joints: arms.joints,
             rest_slack: 0.0,
         };
+        // A clearance in the elbows' pins or ball joints is the arm's play over its length.
+        machine.joints.iter_mut().for_each(|j| j.gearbox.loose.pin_lever = Some(la));
         machine.rest_slack = machine.rest_sag();
         Ok(machine)
     }
@@ -1196,6 +1198,18 @@ impl Machine for LinkageMachine {
                 self.joints[k].gearbox.commit(s[4 + k], s[k]);
             }
         }
+    }
+    fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        self.joints.iter().enumerate().map(|(k, j)| (k, &j.gearbox.loose)).collect()
+    }
+    fn loose_mut(&mut self) -> Vec<&mut sim_core::Loose> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        self.joints.iter_mut().map(|j| &mut j.gearbox.loose).collect()
     }
     fn memory(&self) -> Vec<f64> {
         sim_components::mech::Gearbox::anchors(self.joints.iter().map(|j| &j.gearbox))

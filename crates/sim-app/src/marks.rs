@@ -1,0 +1,270 @@
+//! What is drawn into the scene to be read, not seen: the forces and torques as solid arrows, the part that touches an
+//! obstacle and the parts a fault acts on.
+
+use crate::look::{Design, design, is, is_mark, place, size_of};
+use crate::solid::{Solid, bent_arrow, straight_arrow};
+use crate::*;
+use bevy::camera::visibility::NoFrustumCulling;
+
+/// The motors' torques: a violet none of the palette's meaning colours is near.
+pub const TORQUE: egui::Color32 = egui::Color32::from_rgb(178, 140, 255);
+
+/// The unit the motors' torque signals are in.
+pub const TORQUE_UNIT: &str = "N m";
+
+/// How large the arrows are drawn on this machine: as they are on one of a metre and a half, and larger or smaller with
+/// the machine, so that a crane's are seen and a small stage's do not hide it.
+pub fn scale(bounds: Option<(Vec3, Vec3)>) -> f32 {
+    bounds.map_or(1.0, |(low, high)| ((high - low).length() / 1.5).clamp(0.4, 12.0))
+}
+
+/// How far round a motor's axis a torque's arrow goes, in radians: growing with the torque's order of magnitude, a
+/// tenth of a newton metre an eighth of a turn, a hundred and more three quarters.
+pub fn torque_turn(torque: f32) -> f32 {
+    std::f32::consts::TAU * (0.125 + 0.625 * ((torque.abs() / 0.1).max(1.0).log10() / 3.0).min(1.0))
+}
+
+/// Each turning motor's torque at the time shown: the motor's part among the scene's, N m. A linear motor's force and a
+/// torque too small to matter are left out.
+pub fn torques(state: &State, scene: &Scene) -> Vec<(usize, f64)> {
+    let session = &state.model.session;
+    let history = &state.model.history;
+    let row = match state.timeline.time {
+        Some(time) => history.get(history.first_at(time).min(history.len().saturating_sub(1))),
+        None => history.back(),
+    };
+    let Some(row) = row else { return Vec::new() };
+    let parts = scene.parts.iter().enumerate().filter(|(_, p)| p.id == "motor").map(|(i, _)| i);
+    session
+        .motors
+        .iter()
+        .zip(parts)
+        .filter_map(|(motor, part)| {
+            let id = format!("motor.{}.torque", motor.id);
+            let k = session.signals.iter().position(|s| s.id == id && s.unit == TORQUE_UNIT)?;
+            row.get(k).filter(|t| t.abs() >= 0.01).map(|t| (part, *t))
+        })
+        .collect()
+}
+
+/// Where a motor's torque arrow goes: round its shaft at the flange, upright about its axis; and how far it reaches.
+pub fn torque_place(part: &Part, parts: &[Part]) -> (Transform, f32) {
+    let size = size_of(part);
+    let axis = match design(part, parts) {
+        Design::Motor(towards) => towards,
+        Design::RoundMotor(false) => Vec3::NEG_Y,
+        _ => Vec3::Y,
+    };
+    let across = size * (Vec3::ONE - axis.abs());
+    let at = place(part);
+    let middle = at.translation + at.rotation * (axis * (size * axis.abs()).element_sum() * 0.36);
+    (
+        Transform::from_translation(middle).with_rotation(solid::upright((at.rotation * axis).normalize())),
+        0.62 * across.length(),
+    )
+}
+
+/// The meshes of the arrows, one per colour, made anew while they are shown and something moves.
+pub fn draw_arrows(
+    state: Res<State>,
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut drawn: Local<Option<[(Entity, Handle<Mesh>); 2]>>,
+    mut visible: Query<&mut Visibility>,
+    mut last: Local<Vec<[f32; 6]>>,
+) {
+    let scene = shown(&state.model, &state.recorded, state.timeline);
+    let on = state.overlays.forces;
+    let scale = scale(state.bounds);
+    // What they are drawn from: another, and they are made anew.
+    let mut from: Vec<[f32; 6]> = Vec::new();
+    let mut solids = [Solid::new(Vec3::Y), Solid::new(Vec3::Y)];
+    if on {
+        for arrow in &scene.arrows {
+            let (at, force) = (to_bevy(arrow.pos), to_bevy(arrow.force));
+            if force.length() > 0.5 {
+                from.push([at.x, at.y, at.z, force.x, force.y, force.z]);
+                let place =
+                    Transform::from_translation(at).with_rotation(Quat::from_rotation_arc(Vec3::Y, force.normalize()));
+                solids[0].add(&straight_arrow(arrow_length(force.length()) * scale, 0.0045 * scale), place);
+            }
+        }
+        for (part, torque) in torques(&state, scene) {
+            let (place, reach) = torque_place(&scene.parts[part], &scene.parts);
+            let (at, turn) = (place.translation, torque_turn(torque as f32));
+            let axis = place.rotation * Vec3::Y * turn * torque.signum() as f32;
+            from.push([at.x, at.y, at.z, axis.x, axis.y, axis.z]);
+            solids[1].add(&bent_arrow(reach, 0.0045 * scale, turn * torque.signum() as f32), place);
+        }
+    }
+    let drawn = drawn.get_or_insert_with(|| {
+        [ui::LIMIT, TORQUE].map(|color| {
+            let mesh = meshes.add(straight_arrow(1.0, 0.1).mesh());
+            let color = palette(color);
+            // Lit from within a little: an arrow keeps its colour in the machine's shade.
+            let material = materials.add(StandardMaterial {
+                base_color: color,
+                emissive: color.to_linear() * 0.35,
+                perceptual_roughness: 0.55,
+                ..default()
+            });
+            let bundle =
+                (Mesh3d(mesh.clone()), MeshMaterial3d(material), Visibility::Hidden, NotShadowCaster, NoFrustumCulling);
+            (commands.spawn((bundle, Annotation)).id(), mesh)
+        })
+    });
+    if *last == from {
+        return;
+    }
+    *last = from;
+    for ((entity, mesh), solid) in drawn.iter().zip(solids) {
+        if let Ok(mut visible) = visible.get_mut(*entity) {
+            *visible = if solid.is_empty() { Visibility::Hidden } else { Visibility::Inherited };
+        }
+        // Bevy warns of a mesh with nothing in it.
+        if !solid.is_empty() {
+            let _ = meshes.insert(mesh, solid.mesh());
+        }
+    }
+}
+
+/// Something drawn to be read: a click goes through it.
+#[derive(Component)]
+pub struct Annotation;
+
+/// The part that touches an obstacle: the one nearest to where the scene says the two meet. `None` while nothing does.
+pub fn touching(scene: &Scene) -> Option<usize> {
+    let (at, ..) = scene.clearance.filter(|_| scene.obstacles.iter().any(|o| o.contact))?;
+    let at = to_bevy(at);
+    let away = |part: &Part| {
+        let (place, half) = (place(part), size_of(part) / 2.0);
+        let own = place.rotation.inverse() * (at - place.translation);
+        (own.abs() - half).max(Vec3::ZERO).length()
+    };
+    let parts = scene.parts.iter().enumerate().filter(|(_, p)| !is_mark(p) && p.id != "belt");
+    // Among several it lies in, the smallest is the one that says most.
+    parts
+        .min_by(|(_, a), (_, b)| {
+            let volume = |p: &Part| size_of(p).element_product();
+            away(a).total_cmp(&away(b)).then(volume(a).total_cmp(&volume(b)))
+        })
+        .map(|(i, _)| i)
+}
+
+/// The scene's part a fault of the config acts on (its `part`, "motor.a" or "gearbox"), or `None` for one the scene does
+/// not show (the supply, the field bus). `motors` are the machine's motors in the order the scene draws them.
+pub fn faulty(parts: &[Part], motors: &[&str], fault: &str) -> Option<usize> {
+    let (kind, which) = fault.split_once('.').unwrap_or((fault, ""));
+    let words: &[&str] = match kind {
+        "motor" | "drive" => &["motor"],
+        "gearbox" => &["gearbox"],
+        "belt" => &["belt"],
+        "cable" | "rope" => &["cable", "rope"],
+        "screw" => &["screw"],
+        "rack" => &["rack"],
+        "idler" => &["idler", "pulley"],
+        "guide" => &["carriage", "slider", "trolley", "rail"],
+        "cylinder" => &["cylinder"],
+        "payload" => &["payload"],
+        "web" => &["web"],
+        "dancer" => &["dancer"],
+        "cable_chain" => &["chain"],
+        _ => return None,
+    };
+    let nth = motors.iter().position(|m| *m == which);
+    let nth = nth.or_else(|| which.parse::<usize>().ok()?.checked_sub(1)).unwrap_or(0);
+    // The first word that names a part: a guide is shown by its carriage where there is one.
+    let of = |word: &&str| -> Option<usize> {
+        let found: Vec<usize> =
+            parts.iter().enumerate().filter(|(_, p)| !is_mark(p) && is(p, &[*word])).map(|(i, _)| i).collect();
+        found.get(nth).or(found.first()).copied()
+    };
+    words.iter().find_map(of)
+}
+
+/// The scene's parts the config's faults act on by the time shown, with what the faults panel calls each.
+pub fn faults(state: &State, scene: &Scene) -> Vec<(usize, String)> {
+    let list = state.model.fault_list();
+    if list.is_empty() {
+        return Vec::new();
+    }
+    let now = state.timeline.time.or_else(|| state.model.history.back().map(|row| row[0])).unwrap_or(0.0);
+    let motors: Vec<&str> = state.model.session.motors.iter().map(|m| m.id).collect();
+    list.iter()
+        .filter(|f| f.severity > 0.0 && f.start_s <= now)
+        .filter_map(|f| Some((faulty(&scene.parts, &motors, &f.part)?, format!("{} / {}", f.part, f.kind))))
+        .collect()
+}
+
+/// The tool's way through the recorded scenes (`State::recorded`) with its speed, for a machine that runs its cycle and
+/// no path; none where the tool has not moved.
+pub fn recent(recorded: &VecDeque<(f64, Scene)>) -> Vec<TrailPoint> {
+    let mut points: Vec<TrailPoint> = Vec::new();
+    for (time, scene) in recorded {
+        let Some(at) = scene.tool else { continue };
+        let speed = points.last().map_or(0.0, |last| {
+            (0..3).map(|i| (at[i] - last.at[i]).powi(2)).sum::<f64>().sqrt() / (time - last.time).max(1e-9)
+        });
+        points.push(TrailPoint { at, planned: scene.planned.unwrap_or(at), speed, time: *time });
+    }
+    // The first came at the speed it goes on with.
+    if let [first, second, ..] = &mut points[..] {
+        first.speed = second.speed;
+    }
+    if points.iter().all(|p| p.speed == 0.0) { Vec::new() } else { points }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sim_core::{Aabb, Obstacle};
+
+    fn part(id: &'static str, pos: [f64; 3]) -> Part {
+        Part::new(id, Shape::Box { size: [0.1, 0.1, 0.1] }, pos, [0.5; 3])
+    }
+
+    /// By hand: 0.1 N m and less is an eighth of a turn, 100 N m and more three quarters, 10^0.5 N m, half way between
+    /// them in orders of magnitude, 0.4375 of one.
+    #[test]
+    fn a_torques_arrow_grows_with_its_order_of_magnitude() {
+        for (torque, turn) in [(0.01, 0.125), (0.1, 0.125), (-10f32.powf(0.5), 0.4375), (100.0, 0.75), (1e4, 0.75)] {
+            assert!((torque_turn(torque) / std::f32::consts::TAU - turn).abs() < 1e-5, "{torque}");
+        }
+    }
+
+    #[test]
+    fn a_fault_is_marked_on_the_part_it_acts_on() {
+        let parts = ["motor", "rotor-bar", "gearbox", "motor", "belt", "belt", "carriage"].map(|id| part(id, [0.0; 3]));
+        let of = |fault| faulty(&parts, &["a", "b"], fault);
+        assert_eq!((of("motor.a"), of("motor.b"), of("drive.2")), (Some(0), Some(3), Some(3)));
+        assert_eq!((of("gearbox"), of("belt.2"), of("guide")), (Some(2), Some(5), Some(6)));
+        // A machine with fewer of them than the fault counts shows it on the one it has; what is not drawn is not marked.
+        assert_eq!((of("gearbox.b"), of("supply"), of("cable.1")), (Some(2), None, None));
+    }
+
+    /// The part marked is the one the contact lies on, and none while the obstacles are clear of the machine.
+    #[test]
+    fn the_part_that_touches_an_obstacle_is_found() {
+        let aabb = Aabb { centre: [1.0, 0.0, 0.0], size: [0.1; 3] };
+        let mut scene = Scene {
+            parts: vec![part("beam", [0.0; 3]), part("tool", [0.9, 0.0, 0.0])],
+            obstacles: vec![Obstacle { name: "wall".into(), aabb, contact: true, stiffness: 0.0, damping: 0.0 }],
+            clearance: Some(([0.95, 0.0, 0.0], [0.95, 0.0, 0.0], 0.0)),
+            ..Default::default()
+        };
+        assert_eq!(touching(&scene), Some(1));
+        scene.obstacles[0].contact = false;
+        assert_eq!(touching(&scene), None);
+    }
+
+    /// 30 mm in 0.1 s are 0.3 m/s; a machine that stands still draws no line.
+    #[test]
+    fn the_tools_last_way_has_its_speed() {
+        let at = |x: f64| Scene { tool: Some([x, 0.0, 0.0]), ..Default::default() };
+        let way = recent(&VecDeque::from([(1.0, at(0.0)), (1.1, at(0.03)), (1.2, at(0.03))]));
+        let speeds: Vec<f64> = way.iter().map(|p| (p.speed * 1e6).round() / 1e6).collect();
+        assert_eq!(speeds, [0.3, 0.3, 0.0]);
+        assert!(recent(&VecDeque::from([(1.0, at(0.2)), (1.1, at(0.2))])).is_empty());
+    }
+}

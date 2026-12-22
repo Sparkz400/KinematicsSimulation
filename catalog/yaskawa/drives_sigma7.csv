@@ -20,7 +20,7 @@ SGD7S-5R4D,yaskawa,SGD7S,3 AC 380 ... 480 V,400,1,5.4,14,,,,75,140,,75,,,cat400
 SGD7S-8R4D,yaskawa,SGD7S,3 AC 380 ... 480 V,400,1,8.4,21,,,,43,140,,43,,,cat400
 SGD7S-120D,yaskawa,SGD7S,3 AC 380 ... 480 V,400,1,11.9,28,,,,43,140,,43,,,cat400
 SGD7S-170D,yaskawa,SGD7S,3 AC 380 ... 480 V,400,1,16,42,,,,27,180,,27,,,cat400
-SGD7S-210D,yaskawa,SGD7S,3 AC 380 ... 480 V,400,1,20.8,55,,,,,,,,,,cat400
-SGD7S-260D,yaskawa,SGD7S,3 AC 380 ... 480 V,400,1,25.7,65,,,,,,,,,,cat400
-SGD7S-280D,yaskawa,SGD7S,3 AC 380 ... 480 V,400,1,28.1,70,,,,,,,,,,cat400
-SGD7S-370D,yaskawa,SGD7S,3 AC 380 ... 480 V,400,1,37.2,85,,,,,,,,,,cat400
+SGD7S-210D,yaskawa,SGD7S,3 AC 380 ... 480 V,400,1,20.8,55,,,,,,,18,,,cat400
+SGD7S-260D,yaskawa,SGD7S,3 AC 380 ... 480 V,400,1,25.7,65,,,,,,,18,,,cat400
+SGD7S-280D,yaskawa,SGD7S,3 AC 380 ... 480 V,400,1,28.1,70,,,,,,,14.25,,,cat400
+SGD7S-370D,yaskawa,SGD7S,3 AC 380 ... 480 V,400,1,37.2,85,,,,,,,14.25,,,cat400

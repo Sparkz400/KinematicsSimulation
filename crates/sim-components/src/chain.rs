@@ -535,6 +535,33 @@ pub trait Mechanism: Send {
     }
     /// Sets back what `memory` gave (empty: none, as before the first `inverse`), as `inverse` keeps it: behind a lock.
     fn set_memory(&self, _memory: &[f64]) {}
+    /// As `Machine::fault_parts` and `Machine::set_fault`. The count of passive joints and of modes stays.
+    fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
+        Vec::new()
+    }
+    fn set_fault(&mut self, _part: &str, _kind: &str, _severity: f64) -> bool {
+        false
+    }
+    /// Told once at the joints `q` and speeds `qd` (passive ones after the driven ones) when `part` has failed
+    /// (`Machine::fault_event`): what comes off starts to fall from there.
+    fn fault_event(&mut self, _q: &[f64], _qd: &[f64], _part: &str, _severity: f64) {}
+    /// Whether a part gives way under its load at the joints `q` and the modes' deflections `d`; `break_through` then
+    /// breaks it.
+    fn overloaded(&self, _q: &[f64], _d: &[f64]) -> bool {
+        false
+    }
+    fn break_through(&mut self, _q: &[f64], _qd: &[f64], _d: &[f64]) {}
+    /// The bending modes of links that have broken off: their states are held at 0.
+    fn dead_modes(&self) -> Vec<usize> {
+        Vec::new()
+    }
+    /// What has come off falls on for `dt` seconds.
+    fn fall(&mut self, _dt: f64) {}
+    /// As `Machine::breakage` and `Machine::set_breakage`.
+    fn breakage(&self) -> Vec<f64> {
+        Vec::new()
+    }
+    fn set_breakage(&mut self, _breakage: &[f64]) {}
     fn unreachable(&self, _tool: &[f64], _slack: f64) -> Option<&'static str> {
         None
     }
@@ -743,6 +770,8 @@ pub struct JointMachine<M: Mechanism> {
     axes_are_joints: bool,
     /// The joints and the Jacobian the push was last taken through (`push_on_joints`).
     push_jacobian: std::sync::Mutex<(Vec<f64>, Vec<f64>)>,
+    /// `Machine::take_fault_energy`.
+    fault_energy: f64,
 }
 
 /// How far (m or rad) the joints may move before the push's Jacobian is worked out again (`push_on_joints`).
@@ -801,6 +830,21 @@ impl<M: Mechanism> JointMachine<M> {
             two_way,
             push: Vec::new(),
             push_jacobian: std::sync::Mutex::new((Vec::new(), Vec::new())),
+            fault_energy: 0.0,
+        }
+    }
+
+    /// What the machine works out from the mechanism once, after a fault changed that.
+    fn mechanism_changed(&mut self) {
+        self.passive = self.mechanism.passive_joints();
+        self.push_jacobian.get_mut().unwrap_or_else(|e| e.into_inner()).0.clear();
+    }
+
+    /// The modes of links that have broken off stand still at 0 (`Mechanism::dead_modes`).
+    fn still_dead_modes(&self, s: &mut [f64]) {
+        let (at, m) = (self.flex_at(), self.flex);
+        for i in self.mechanism.dead_modes() {
+            (s[at + i], s[at + m + i]) = (0.0, 0.0);
         }
     }
 
@@ -1109,6 +1153,29 @@ impl<M: Mechanism> JointMachine<M> {
         let (mass, bias) = self.load_all(&rest(q), &rest(qd));
         let all = n + p;
         ((0..n * n).map(|rc| mass[rc / n * all + rc % n]).collect(), bias[..n].to_vec())
+    }
+
+    /// The friction at the motors with the tool moving: per joint, at its speed q' (`joint_motion`), the motor shaft's
+    /// (with the gearbox's drag) at i q' and what `gear` gives for the joint's own friction (guides, bearings, a screw
+    /// nut's preload) and its gearbox's loss from the joint's number, drive, the load M q'' + h the gearbox passes on
+    /// (`rigid_motor_torque` less the rotor's own part) and speed. The brake is released and the stops are not touched in
+    /// a move.
+    fn friction_torques(
+        &self,
+        pos: &[f64],
+        vel: &[f64],
+        acc: &[f64],
+        out: &mut [f64],
+        mut gear: impl FnMut(usize, &RotaryJoint, f64, f64) -> f64,
+    ) {
+        let (q, qd, qdd) = self.joint_motion(pos, vel, acc);
+        let n = self.n();
+        let (mass, bias) = self.load(&q, &qd);
+        for (k, joint) in self.joints.iter().enumerate() {
+            let (j, v) = (&joint.drive, qd[k]);
+            let load = (0..n).map(|c| mass[k * n + c] * qdd[c]).sum::<f64>() + bias[k];
+            out[k] = j.shaft.torque(j.ratio() * v) + gear(k, j, load, v);
+        }
     }
 
     /// The load of all joints, passive ones included.
@@ -1807,21 +1874,26 @@ impl<M: Mechanism> Machine for JointMachine<M> {
         self.rigid_motor_torque(&motor(&q), &motor(&qd), &motor(&qdd), out);
     }
 
-    /// The rigid model at q'' = 0: per joint, at its speed q' (`joint_motion`), the motor shaft's friction (with the
-    /// gearbox's drag) at i q' and the joint's own friction (guides, bearings, a screw nut's preload) through the gearbox
-    /// as `rigid_solve` takes it: f(q') / (i loss), the loss factor that of what the gearbox passes at rest, f plus the
-    /// weight it holds (driven back where the weight pulls the joint along). The brake is released and the stops are
-    /// not touched in a move.
     fn steady_friction(&self, pos: &[f64], vel: &[f64], out: &mut [f64]) {
-        let (_, qd, _) = self.joint_motion(pos, vel, &vec![0.0; pos.len()]);
-        let mut hold = vec![0.0; out.len()];
-        self.feedforward_torque(pos, &vec![0.0; pos.len()], &mut hold);
-        for (k, joint) in self.joints.iter().enumerate() {
-            let (j, v) = (&joint.drive, qd[k]);
-            let friction = j.friction.torque(v);
-            let loss = j.gearbox.loss_factor(friction + j.ratio() * hold[k], v);
-            out[k] = j.shaft.torque(j.ratio() * v) + friction / (j.ratio() * loss);
-        }
+        self.friction_torques(pos, vel, &vec![0.0; pos.len()], out, |_, j, load, v| {
+            j.gearbox.friction_at_rotor(j.friction.torque(v), load, v)
+        });
+    }
+    /// The gears' mesh friction and the joints' presliding friction stick at rest.
+    fn planned_friction(
+        &self,
+        pos: &[f64],
+        vel: &[f64],
+        acc: &[f64],
+        dt: f64,
+        bristles: &mut Vec<f64>,
+        out: &mut [f64],
+    ) {
+        bristles.resize(2 * self.n(), 0.0);
+        self.friction_torques(pos, vel, acc, out, |k, j, load, v| {
+            let [gear, slide] = &mut bristles[2 * k..2 * k + 2] else { unreachable!() };
+            j.gearbox.planned_friction_at_rotor(j.friction.planned(v, slide, dt), load, v, gear, dt)
+        });
     }
 
     fn rigid_guide_loads(&self, pos: &[f64], acc: &[f64], out: &mut Vec<[f64; 2]>) {
@@ -1853,13 +1925,13 @@ impl<M: Mechanism> Machine for JointMachine<M> {
         let mut values = Vec::new();
         self.mechanism.signals(&q, &qd, &qdd, &force, &mut values);
         let infos = self.mechanism.signal_infos();
+        // A life's value is its damage rate, for the limits over the cycle (`control::cycle`).
         for check in self.mechanism.rating_checks() {
             let signal = check.signal.strip_prefix("plan.").unwrap_or(&check.signal);
             let joint = (0..n).find(|&k| signal == format!("joint.{}.force", self.joints[k].id));
-            let value = match (check.life, joint) {
-                (true, _) => f64::NAN,
-                (false, Some(k)) => force[k],
-                (false, None) => infos.iter().position(|s| s.id == signal).map_or(f64::NAN, |i| values[i]),
+            let value = match joint {
+                Some(k) => force[k],
+                None => infos.iter().position(|s| s.id == signal).map_or(f64::NAN, |i| values[i]),
             };
             out.push(value);
         }
@@ -2005,17 +2077,43 @@ impl<M: Mechanism> Machine for JointMachine<M> {
     /// The gearboxes, in the order of `thermal_parts`.
     /// The gearboxes' hysteresis states move on to where the step ended (`Gearbox::commit`), and so do the joints'
     /// presliding friction states (`ShaftFriction::commit`).
-    fn after_step(&mut self, s: &mut [f64], _dt: f64) {
+    /// A part whose load is more than it holds breaks (`Mechanism::overloaded`), the energy that goes with it
+    /// `take_fault_energy`'s.
+    fn after_step(&mut self, s: &mut [f64], dt: f64) {
         let n = self.n();
+        self.mechanism.fall(dt);
+        let d = self.flex_state(s).0;
+        if self.flex > 0 && self.mechanism.overloaded(&s[..n], d) {
+            let before = self.energy(s);
+            let (q, qd) = self.all_joints(s);
+            let d = d.to_vec();
+            self.mechanism.break_through(&q, &qd, &d);
+            self.mechanism_changed();
+            self.still_dead_modes(s);
+            self.fault_energy += self.energy(s) - before;
+        }
         if self.elastic {
             for k in 0..n {
-                self.joints[k].drive.gearbox.commit(s[2 * n + k], s[k]);
+                let u = self.arm(s, k);
+                self.joints[k].drive.gearbox.commit_with(s[2 * n + k], s[k], u);
             }
         }
         // The joints' positions and speeds lead the state in both models (`arms`).
         for k in 0..n {
             self.joints[k].drive.friction.commit(s[k], s[n + k]);
         }
+    }
+    fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        self.joints.iter().enumerate().map(|(k, j)| (k, &j.drive.gearbox.loose)).collect()
+    }
+    fn loose_mut(&mut self) -> Vec<&mut sim_core::Loose> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        self.joints.iter_mut().map(|j| &mut j.drive.gearbox.loose).collect()
     }
     /// The mechanism's, then the gearboxes' hysteresis anchors, then those of the joints whose friction has a presliding
     /// state.
@@ -2036,6 +2134,32 @@ impl<M: Mechanism> Machine for JointMachine<M> {
         for (joint, anchor) in sliding.zip(frictions.as_chunks::<2>().0) {
             joint.drive.friction.anchor = *anchor;
         }
+    }
+
+    fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
+        self.mechanism.fault_parts()
+    }
+    fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
+        let taken = self.mechanism.set_fault(part, kind, severity);
+        if taken {
+            self.mechanism_changed();
+        }
+        taken
+    }
+    fn fault_event(&mut self, s: &mut [f64], part: &str, _kind: &str, severity: f64) {
+        let (q, qd) = self.all_joints(s);
+        self.mechanism.fault_event(&q, &qd, part, severity);
+        self.still_dead_modes(s);
+    }
+    fn take_fault_energy(&mut self) -> f64 {
+        std::mem::take(&mut self.fault_energy)
+    }
+    fn breakage(&self) -> Vec<f64> {
+        self.mechanism.breakage()
+    }
+    fn set_breakage(&mut self, breakage: &[f64]) {
+        self.mechanism.set_breakage(breakage);
+        self.mechanism_changed();
     }
 
     fn set_part_temperatures(&mut self, rises: &[f64]) {
