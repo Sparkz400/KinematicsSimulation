@@ -777,6 +777,12 @@ impl Sim {
         // The machine as it stands without its faults (they are set again below), so that a bent or broken one is not taken for
         // one of other kinematics; a state the new machine cannot take over is refused with the rest.
         let breakage = self.machine.breakage();
+        // The same machine but for its faults goes on with what it keeps between steps (friction's anchors, teeth skipped);
+        // before it takes the state, which it reads with it (the web's trim).
+        let sound = sound(cfg);
+        if sound == self.sound {
+            machine.set_memory(&self.machine.memory());
+        }
         hand_payload(machine.as_mut(), self.payload_attached, self.payload_share);
         hand_slipped(machine.as_mut(), &slipped(self.machine.as_ref()));
         let motors = machine.motors().len();
@@ -830,11 +836,6 @@ impl Sim {
         (self.warm_start, self.path) = (warm_start, path);
         (self.obstacles, self.crash, self.min_clearance) = (obstacles, crash, min_clearance);
         let limits: Vec<f64> = self.machine.loose().iter().map(|(_, l)| l.limit).collect();
-        // The same machine but for its faults goes on with what it keeps between steps (friction's anchors, teeth skipped).
-        let sound = sound(cfg);
-        if sound == self.sound {
-            machine.set_memory(&self.machine.memory());
-        }
         self.sound = sound;
         self.machine = machine;
         // The faults of the new config, each at the severity it has now (what the rebuilt machine is not yet at).
@@ -1483,8 +1484,8 @@ impl Sim {
         let before = self.machine.energy(&self.state);
         hand_loose(machine.as_mut(), self.machine.as_ref());
         let (breakage, memory) = (self.machine.breakage(), self.machine.memory());
-        self.state = self.as_built(|sim| machine.adopt_state(sim.machine.as_ref(), &sim.state));
         machine.set_memory(&memory);
+        self.state = self.as_built(|sim| machine.adopt_state(sim.machine.as_ref(), &sim.state));
         let dropped = self.injection.dropped();
         hand_payload(
             machine.as_mut(),
