@@ -6,7 +6,7 @@
 //! trace's residual (measured less simulated). No text for the user is written here.
 
 use crate::ui::{
-    ACTUAL, Action, LIMIT, PALETTE, PLAN, chalk, dim, job_bar, key_row, plot, save_menu, scale_bar, trail_color,
+    ACTUAL, Action, LIMIT, PALETTE, PLAN, chalk, dim, ink, job_bar, key_row, plot, save_menu, scale_bar, trail_color,
 };
 use bevy_egui::egui::{self, Color32, ComboBox, RichText, Ui};
 use egui_plot::{Bar, BarChart, HLine, Heatmap, Line, LineStyle, MarkerShape, PlotPoint, Points, Polygon, VLine};
@@ -714,7 +714,7 @@ pub fn mode_list(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
     ui.horizontal_wrapped(|ui| {
         ui.strong(tr("ui-modes"));
         if model.modes_outdated() {
-            ui.colored_label(PLAN, tr("ui-analysis-outdated"));
+            ui.colored_label(ink(PLAN), tr("ui-analysis-outdated"));
         }
         if ui.button(tr("ui-modes-find")).on_hover_text(tr("ui-modes-hint")).clicked() {
             actions.push(Action::FindModes);
@@ -790,7 +790,7 @@ pub fn path_colouring(ui: &mut Ui, model: &Model, inputs: &mut Inputs) {
         tr("ui-time"),
         sim_app::model::short(colours.time[worst])
     );
-    if ui.button(RichText::new(label).color(LIMIT)).on_hover_text(tr("ui-colour-worst-hint")).clicked() {
+    if ui.button(RichText::new(label).color(ink(LIMIT))).on_hover_text(tr("ui-colour-worst-hint")).clicked() {
         inputs.path_probe = Some(worst);
     }
     let last = colours.values.len().saturating_sub(1);
@@ -816,7 +816,7 @@ pub fn band_plots(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
     ui.horizontal_wrapped(|ui| {
         ui.strong(tr("ui-bands-traces"));
         if model.bands_outdated() {
-            ui.colored_label(PLAN, tr("ui-analysis-outdated"));
+            ui.colored_label(ink(PLAN), tr("ui-analysis-outdated"));
         }
         if model.bands_tracing() {
             job_bar(ui, model, JobRef::Bands, 110.0, actions);

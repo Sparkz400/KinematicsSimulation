@@ -2945,6 +2945,36 @@ pub(crate) fn stepped(dt: f64) {
     }
 }
 
+/// Runs `work`, one long run on this thread, and counts the time it simulates in the current job as per cent of `whole`
+/// seconds. How many passes a warm start takes is not known beforehand: a run longer than thought stays at 99.
+pub fn in_per_cent<T>(whole: f64, work: impl FnOnce() -> T) -> T {
+    thread_local! {
+        /// The time simulated so far, and `whole`, s.
+        static TIME: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((0.0, 1.0)) };
+    }
+    fn count(dt: f64) {
+        let (time, whole) = TIME.get();
+        TIME.set((time + dt, whole));
+        let share = |time: f64| (100.0 * time / whole).min(99.0) as usize;
+        if share(time + dt) > share(time)
+            && let Some(job) = current_job()
+        {
+            job.done.store(share(time + dt), std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    struct Unhook(Option<fn(f64)>);
+    impl Drop for Unhook {
+        fn drop(&mut self) {
+            on_step(self.0);
+        }
+    }
+    let _before = Unhook(ON_STEP.get());
+    TIME.set((0.0, whole));
+    plan_steps(100);
+    on_step(Some(count));
+    work()
+}
+
 /// Ends the current job at once (an unwind to `with_progress`) where it was cancelled; does nothing outside a job. For
 /// the long loops that do not go through `on_all_cores`.
 pub fn check_cancelled() {
@@ -5910,6 +5940,25 @@ mod tests {
         let out = with_progress(&progress, || on_all_cores(40, |i| i * 2));
         assert_eq!(out, Ok((0..40).map(|i| i * 2).collect::<Vec<_>>()));
         assert_eq!((progress.total.load(Relaxed), progress.done.load(Relaxed)), (40, 40));
+    }
+
+    /// By hand: 1.5 s simulated of 4 s are 37 per cent, 5 s stay at 99; steps after it are not counted.
+    #[test]
+    fn a_long_run_is_counted_in_per_cent_of_its_time() {
+        let progress = job();
+        let done = || progress.done.load(Relaxed);
+        with_progress(&progress, || {
+            in_per_cent(4.0, || {
+                (0..3).for_each(|_| stepped(0.5));
+                assert_eq!((done(), progress.total.load(Relaxed)), (37, 100));
+                (0..7).for_each(|_| stepped(0.5));
+                assert_eq!(done(), 99);
+            });
+            progress.done.store(0, Relaxed);
+            stepped(4.0);
+        })
+        .unwrap();
+        assert_eq!(done(), 0);
     }
 
     /// Without a job nothing is counted or cancelled, and the job context is gone after `with_progress`.

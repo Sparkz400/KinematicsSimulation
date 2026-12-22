@@ -835,8 +835,9 @@ keine ist eine reale Maschine.
 
 ## Netze für die 3D-Ansicht
 
-Die App zeichnet jedes Teil, das eine Maschine meldet, als Quader, Zylinder (mit Flansch und Wellenstumpf, wo er etwas
-länger als breit ist), genutete Stange (ein langer Quader mit fast quadratischem Querschnitt) oder Streifen. Ein Teil
+Die App zeichnet jedes Teil, das eine Maschine meldet, als das, was seine id sagt (Motor, Getriebe, Scheibe, Schiene,
+Stab, Riemen), und jedes andere als verschraubten Block, genutetes Profil (ein langer Quader mit fast quadratischem
+Querschnitt), Zylinder oder Streifen, jeweils in der Größe, die die Maschine nennt. Ein Teil
 kann stattdessen aus einem CAD-Modell gezeichnet werden. Wo die Modelle liegen, sagt die Konfiguration oder
 Maschinendatei in einer optionalen Tabelle `[scene]`:
 

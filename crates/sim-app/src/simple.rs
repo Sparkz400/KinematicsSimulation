@@ -24,8 +24,21 @@ pub const GROUPS: [&str; 5] = ["move", "pick", "heavy", "turn", "process"];
 pub const KINDS: [&str; 9] = ["weight", "distance", "height", "turn", "length", "force", "tension", "time", "pause"];
 
 /// The classes of advice (`remedy`, fitted to the sliders there are): the texts `simple-advice-<class>`.
-pub const ADVICE: [&str; 9] =
-    ["lighter-slower", "slower", "lighter", "pause", "sliders", "repair", "unbreak", "details", "open-details"];
+pub const ADVICE: [&str; 13] = [
+    "lighter-pause",
+    "lighter-slower",
+    "slower",
+    "lighter",
+    "pause",
+    "shorter",
+    "gentler",
+    "looser",
+    "sliders",
+    "repair",
+    "unbreak",
+    "details",
+    "open-details",
+];
 
 /// A slider's unit and how much of the config's unit (m, rad, kg, N, s) one of it is.
 const UNITS: [(&str, f64); 8] = [
@@ -315,6 +328,12 @@ fn is_fault(entry: &Value, (part, kind): &(String, String)) -> bool {
     text("part") == Some(part) && text("kind") == Some(kind)
 }
 
+/// Whether a machine with this fault does its task no more, whatever its checks say of the motion: they judge how it
+/// moves, not whether it still holds its part.
+pub fn undone((_, kind): &(String, String)) -> bool {
+    ["cut", "shear", "drop", "parted", "break"].contains(&kind.as_str())
+}
+
 /// The text key of a fault: `simple-fault-<part without its number>-<kind>`; with "-hint" what it does.
 pub fn fault_key((part, kind): &(String, String)) -> String {
     format!("simple-fault-{}-{}", part.split('.').next().unwrap_or(part), kind.replace('_', "-"))
@@ -431,7 +450,7 @@ fn set_pace(cfg: &mut Config, pace: f64) -> Result<(), ConfigError> {
 }
 
 /// The planned time of a pass of the cycle, s (`CyclePlan`).
-fn planned(entry: &MachineEntry, cfg: &Config) -> Option<f64> {
+pub(crate) fn planned(entry: &MachineEntry, cfg: &Config) -> Option<f64> {
     let resolved = catalog::resolve(entry, cfg).ok()?;
     let machine = (entry.build)(&resolved).ok()?;
     Some(CyclePlan::of(&resolved, machine.as_ref()).ok()??.time(1.0))
@@ -481,8 +500,8 @@ pub fn explained(tr: &Translations, text: &str) -> Vec<String> {
     WORDS.iter().filter(used).map(|id| tr.tr(&format!("simple-word-{id}-hint")).to_string()).collect()
 }
 
-/// What helps against a failing check: the advice's class.
-fn remedy(check: &str) -> &'static str {
+/// What helps against a failing check: the advice's classes, the best first, for the sliders there are.
+fn remedy(check: &str) -> &'static [&'static str] {
     match check {
         "motor-speed"
         | "cam-speed"
@@ -501,12 +520,25 @@ fn remedy(check: &str) -> &'static str {
         | "tracking-angle"
         // Nothing damps a load on a rope: it swings on through any pause.
         | "residual-sway"
-        | "thermal-cycle-repeat" => "slower",
-        "settling" | "settling-angle" | "index-settling" | "station-settling" | "index-accuracy" => "pause",
+        | "thermal-cycle-repeat" => &["slower"],
+        "settling" | "settling-angle" | "index-settling" | "station-settling" | "index-accuracy" => {
+            &["lighter-pause", "pause", "slower"]
+        }
+        // The way is what no pace and no weight changes.
         "collision"
         | "self-collision"
         | "singularity"
-        | "belt-span-resonance"
+        | "crank-ball-joint"
+        | "crank-dead-centre"
+        | "platform-ball-joint"
+        | "tripod-cone-angle"
+        | "tripod-revolute-angle"
+        | "tripod-leg-stroke" => &["shorter"],
+        "press-capacity" | "frame-deflection" | "upper-link-force" | "lower-link-force" | "crank-bearing-load" => {
+            &["gentler"]
+        }
+        "web-tension" | "tension-torque-at-full-roll" => &["looser"],
+        "belt-span-resonance"
         | "belt-tooth-jump"
         | "parts-missed"
         | "pick-tracking"
@@ -517,8 +549,27 @@ fn remedy(check: &str) -> &'static str {
         | "thermal-warm-start"
         | "inertia-ratio"
         | "effector-direction"
-        | "mover-gap" => "details",
-        _ => "lighter-slower",
+        | "tripod-parasitic"
+        | "disc-pressure-angle"
+        | "web-slack"
+        | "mover-gap" => &[],
+        _ => &["lighter-slower", "lighter", "slower"],
+    }
+}
+
+/// Whether the sliders `kinds` can do what the advice `class` says.
+fn can(class: &str, kinds: &[&str]) -> bool {
+    let has = |kind: &str| kinds.contains(&kind);
+    match class {
+        "lighter-slower" => has("weight") && has("time"),
+        "lighter-pause" => has("weight") && has("pause"),
+        "lighter" => has("weight"),
+        "slower" => has("time"),
+        "pause" => has("pause"),
+        "shorter" => ["distance", "height", "turn", "length"].into_iter().any(has),
+        "gentler" => has("force"),
+        "looser" => has("tension"),
+        _ => false,
     }
 }
 
@@ -556,14 +607,6 @@ fn failing(verdicts: &[Verdict]) -> Vec<(&'static str, f64)> {
     out
 }
 
-/// What the user can do to the machine in the simple mode, for the advice.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Room {
-    pub lighter: bool,
-    pub slower: bool,
-    pub pause: bool,
-}
-
 /// The result as at most three sentences: what is wrong, the two worst first, and what to try; or that all is well, or
 /// what could not be judged. `simple-check-<check>` is a check's sentence. With a fault on (`broken`: those of "Break
 /// something"; `elsewhere`: one that only the expert's panels show) what it does comes first: the checks only see what
@@ -573,7 +616,7 @@ pub fn sentences(
     light: Light,
     verdicts: &[Verdict],
     gaps: Option<usize>,
-    room: Room,
+    kinds: &[&str],
     broken: &[(String, String)],
     elsewhere: bool,
 ) -> Vec<String> {
@@ -622,13 +665,7 @@ pub fn sentences(
         wrong[1] = tr.tr_arg("simple-more", &more.to_string());
     }
     wrong.truncate(2);
-    let class = match remedy(first) {
-        "pause" if room.pause => "pause",
-        "lighter-slower" if room.lighter && room.slower => "lighter-slower",
-        "lighter-slower" if room.lighter => "lighter",
-        "slower" | "lighter-slower" | "pause" if room.slower => "slower",
-        _ => "details",
-    };
+    let class = remedy(first).iter().find(|class| can(class, kinds)).unwrap_or(&"details");
     wrong.push(said(&format!("simple-advice-{class}")));
     wrong
 }
@@ -1044,12 +1081,15 @@ mod tests {
     #[test]
     fn a_failing_cycle_is_said_in_three_sentences_with_what_to_try() {
         let tr = crate::model::texts("en", slide());
-        let room = Room { lighter: true, slower: true, pause: true };
-        let red = |rows: &[Verdict], room: Room| sentences(&tr, Light::Red, rows, Some(0), room, &[], false);
+        let room: &[&str] = &["weight", "force", "time", "pause"];
+        let red = |rows: &[Verdict], room: &[&str]| sentences(&tr, Light::Red, rows, Some(0), room, &[], false);
         let hot = [row("motor-peak", 1.0, 2.0), row("motor-thermal", 1.5, 1.0)];
         assert_eq!(red(&hot, room), ["The motor gets too hot.", tr.tr("simple-advice-lighter-slower")]);
-        assert_eq!(red(&hot, Room { slower: false, ..room })[1], tr.tr("simple-advice-lighter"));
+        assert_eq!(red(&hot, &["weight", "pause"])[1], tr.tr("simple-advice-lighter"));
         assert_eq!(red(&[row("motor-speed", 1.5, 1.0)], room)[1], tr.tr("simple-advice-slower"));
+        assert_eq!(red(&[row("self-collision", 1.5, 1.0)], &["turn", "time"])[1], tr.tr("simple-advice-shorter"));
+        assert_eq!(red(&[row("press-capacity", 1.5, 1.0)], room)[1], tr.tr("simple-advice-gentler"));
+        assert_eq!(red(&[row("press-capacity", 1.5, 1.0)], &["time"])[1], tr.tr("simple-advice-details"));
         let many = [
             row("motor-thermal", 1.5, 1.0),
             row("belt-tension", 3.0, 1.0),
@@ -1070,7 +1110,7 @@ mod tests {
     fn a_fault_is_named_first() {
         let (tr, belt) = (crate::model::texts("en", slide()), ("belt".to_string(), "cut".to_string()));
         let slack = [row("belt-least-tension", 1.0, 0.0)];
-        let (room, broken) = (Room::default(), std::slice::from_ref(&belt));
+        let (room, broken) = (&[][..], std::slice::from_ref(&belt));
         let said = sentences(&tr, Light::Red, &slack, Some(0), room, broken, true);
         let torn = tr.tr("simple-effect-belt-cut");
         assert_eq!(said, [torn, tr.tr("simple-check-belt-least-tension"), tr.tr("simple-advice-repair")]);

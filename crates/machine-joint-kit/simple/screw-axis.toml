@@ -4,7 +4,7 @@
 # the shipped drives cannot do any more, so that both sides of the limit can be seen.
 use = "move"
 parts_per_cycle = 1
-faults = ["guide/seized", "screw/nut_wear", "motor.1/current_limit", "coupling/shear", "friction/lubrication_loss"]
+faults = ["guide/seized", "screw/nut_wear", "motor.1/current_limit", "friction/lubrication_loss"]
 
 [[slider]]
 kind = "weight"
