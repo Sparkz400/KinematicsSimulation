@@ -5645,3 +5645,34 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
   gearbox-gearing-life (motor 1, only at bounds, was 140516 h) has no row now: no bound takes the torque above T2N
   (255 N m the highest). Self-collision 28.0 mm unchanged. Modes (`sim-cli modes delta-h4`): 36.2 Hz twice at the
   centre, 55.5 and 61.6 Hz (were 30.5, 46.8, 51.9), 23.9 Hz at the rim (20.1).
+
+## The time-optimal cycle keeps the limits over the whole cycle (worktree-agent-a8d28442f38631a23, 2026-12-22)
+
+The plan kept what binds at a point of the path. `control::cycle` now judges the timed cycle as a whole with
+`analysis::verdicts`, on the load the rigid model gives along the plan, and lowers a torque budget per motor (heat,
+current, wear) or a speed cap (mean braking power, gearbox thermal speed) until it passes, by halving and bisection. The
+law of the torque budget is the least-loss one, b sqrt(1 − v / V); derivation, margins and prediction error are in the
+model reference. Switch: `profile.time_optimal_cycle_limits`, on in every shipped config.
+
+Time-optimal cycle times, s (`axis_limits`: the cycle as shipped):
+
+| Machine | axis_limits | before | after | failed before |
+|---|---|---|---|---|
+| linear motor axis | 1.122 | 0.628 | 0.796 | motor-thermal 1172/100 °C, motor-s1, drive-current, braking-resistor-continuous |
+| flying saw | 1.150 | 0.822 | 0.982 | motor-thermal 812/100 °C, motor-s1, drive-current, braking-resistor-continuous |
+| rack axis | 1.886 | 1.174 | 1.338 | braking-resistor-continuous 188/100 W |
+| rotary table | 1.880 | 1.239 | 1.473 | braking-resistor-continuous 148/100 W, strain-wave-life 5518/20000 h |
+| URDF arm | 2.306 | 1.827 | 1.860 | strain-wave-life 19813/20000 h |
+| four-arm delta | 0.720 | 0.677 | 0.698 | gearbox-gearing-life 898/20000 h |
+| parallel SCARA | 0.906 | 0.785 | 0.792 | motor-thermal 114/113 °C |
+
+Unchanged (time-optimal, s): T-gantry 3.522, single axis 1.682, delta D3 0.672, D2 0.673, D4 0.678, linear delta 0.736,
+screw axis 1.694, SCARA 1.110, slider crank 1.210, rotary knife 0.942, palletiser 5.328, hexapod 1.061, planar cable
+robot 1.684, spatial 1.207, disc cam 0.942, tripod 2.001, wafer handler 6.135, toggle press 1.486, arm on a track 4.474,
+winder 3.594, rotary hexapod 3.559, Geneva drive 1.825, cam indexer 1.668, mover track 1.071, overhead crane 6.530.
+The wafer handler's wafer-slip and the crane's residual-sway, thermal-warm-start and thermal-cycle-repeat fail before and
+after. The four-arm delta's motors were at 61 K of rise before: the roadmap's "fails motor-thermal" was out of date, its
+gearing's life was what failed.
+
+The short piece whose speed curve rises into its end: no longer refused, but timed at about the speed of its slowest
+place. A quicker plan needs a look ahead in `path::follow` at every step; left open in the roadmap.
