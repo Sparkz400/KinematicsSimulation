@@ -704,7 +704,7 @@ ui-loop-unit-circle = Einheitskreis
 
 ui-view-more = Mehr…
 ui-view-less = Weniger
-ui-view-more-hint = Zeigt oder verbirgt die übrigen Bedienelemente der Ansicht: was außer den Teilen gezeichnet wird, die Eigenform, den Vergleichslauf, die Farben der Bahn und die Überhöhung. In einem kleinen Fenster sind sie zuerst verborgen, damit die Maschine sichtbar bleibt.
+ui-view-more-hint = Zeigt oder verbirgt die übrigen Bedienelemente der Ansicht: was außer den Teilen gezeichnet wird, die Eigenform, den Vergleichslauf, die Farben der Bahn und die Überhöhung. Zuerst sind sie verborgen; die Wahl bleibt für den nächsten Start.
 
 ui-view-triad = Achsen
 ui-view-triad-hint = Zeichnet die Achsen x (rot), y (grün) und z (blau) der Maschine, wie die Kamera sie sieht, in die linke untere Ecke der Ansicht. x zeigt nach rechts, y in die Tiefe und z nach oben, wie in den Szenenkoordinaten der Konfiguration (Hindernisse).

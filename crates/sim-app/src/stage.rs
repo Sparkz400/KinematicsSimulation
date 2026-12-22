@@ -8,14 +8,18 @@ use bevy::anti_alias::smaa::{Smaa, SmaaPreset};
 use bevy::core_pipeline::tonemapping::DebandDither;
 use bevy::light::{CascadeShadowConfig, DirectionalLightShadowMap, EnvironmentMapLight, Skybox};
 use bevy::math::Affine2;
+use bevy::pbr::generate::{GeneratorBindGroups, GeneratorPipelines};
 use bevy::pbr::{
     ContactShadows, ExtendedMaterial, MaterialExtension, ScreenSpaceAmbientOcclusion,
     ScreenSpaceAmbientOcclusionQualityLevel,
 };
 use bevy::post_process::bloom::Bloom;
-use bevy::render::render_resource::AsBindGroup;
+use bevy::render::render_resource::{AsBindGroup, PipelineCache};
 use bevy::render::renderer::RenderAdapterInfo;
+use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::shader::ShaderRef;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// How much the 3D view asks of the graphics card.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -51,7 +55,7 @@ impl Quality {
     }
 
     /// What to start with on a graphics card of this type (wgpu's name for it), until the user picks one: the processor's
-    /// own graphics took 59 ms a frame on medium at 1920 x 1080 and 15 ms on low (a Ryzen 9800X3D's, measured).
+    /// own graphics took 25 ms a frame on medium at 1920 x 1080 and 14 ms on low (a Ryzen 9800X3D's, measured).
     fn suited(card: &str) -> Self {
         if matches!(card, "Cpu" | "IntegratedGpu") { Self::Low } else { Self::default() }
     }
@@ -82,7 +86,7 @@ pub fn print_times(mut times: Vec<f64>, quality: Quality) {
 
 /// The background's colour, which the floor fades into.
 pub fn backdrop(light: bool) -> Color {
-    if light { Color::linear_rgb(1.55, 1.61, 1.68) } else { Color::srgb_u8(27, 31, 37) }
+    if light { Color::linear_rgb(0.98, 1.03, 1.10) } else { Color::srgb_u8(58, 67, 79) }
 }
 
 /// The floor's material: Bevy's own, with the machine's mirror image over it.
@@ -119,6 +123,35 @@ pub fn add(app: &mut App) {
         let _ = shaders.insert(&FLOOR_SHADER, Shader::from_wesl(include_str!("floor.wesl"), "floor.wesl"));
     }
     app.add_plugins(MaterialPlugin::<FloorMaterial>::default());
+    let lit = RoomsLit::default();
+    if let Some(render) = app.get_sub_app_mut(RenderApp) {
+        render.insert_resource(lit.clone()).add_systems(Render, watch_rooms.in_set(RenderSystems::Cleanup));
+    }
+    app.insert_resource(lit);
+}
+
+/// The light of the rooms has been worked out: told by the render world to the app.
+#[derive(Resource, Clone, Default)]
+pub struct RoomsLit(Arc<AtomicBool>);
+
+/// Tells when both rooms' light has been worked out a few times over: the graphics card's programs for it are there (they
+/// are compiled at the side) and so is all they work on.
+fn watch_rooms(
+    lit: Res<RoomsLit>,
+    rooms: Query<(), With<GeneratorBindGroups>>,
+    programs: Option<Res<GeneratorPipelines>>,
+    cache: Res<PipelineCache>,
+    mut frames: Local<u32>,
+) {
+    let there = programs.is_some_and(|p| {
+        [p.downsample_first, p.downsample_second, p.copy, p.radiance, p.irradiance]
+            .iter()
+            .all(|id| cache.get_compute_pipeline(*id).is_some())
+    });
+    *frames = if there && rooms.iter().count() == 2 { *frames + 1 } else { 0 };
+    if *frames == 5 {
+        lit.0.store(true, Ordering::Relaxed);
+    }
 }
 
 /// What the stage is built of, made once.
@@ -130,6 +163,8 @@ pub struct Stage {
     skies: [Handle<Image>; 2],
     floor: Handle<FloorMaterial>,
     slab: Handle<Mesh>,
+    /// The stand's (`stand`): matt and nearly the floor's colour, so that it reads as the room's and not the machine's.
+    pub stand: Handle<StandardMaterial>,
     /// What the camera below the floor sees.
     mirror: Handle<Image>,
 }
@@ -160,7 +195,7 @@ pub fn studio(light: bool) -> Image {
         (Vec3::new(-1.0, 0.15, -0.35), Vec2::new(0.1, 0.8), 5.0),
         (Vec3::new(1.0, 0.25, 0.25), Vec2::new(0.16, 0.5), 3.0),
     ];
-    let (room, bounce) = if light { (0.55, 0.35) } else { (0.06, 0.1) };
+    let (room, bounce) = if light { (0.55, 0.35) } else { (0.16, 0.2) };
     cubemap(128, |d| {
         let mut bright = room * (1.0 + 0.5 * d.y) + bounce * (-d.y).max(0.0).sqrt();
         for (towards, half, lamp) in boxes {
@@ -185,8 +220,8 @@ fn sky(light: bool) -> Image {
     let base = backdrop(light).to_linear();
     cubemap(32, |d| {
         let up = d.y.max(0.0);
-        let glow = if light { 0.10 } else { 0.55 } * (-(up - 0.12).powi(2) / 0.03).exp() * (up / 0.12).min(1.0);
-        let shade = if light { 0.25 } else { 0.55 } * up.powf(0.8);
+        let glow = if light { 0.10 } else { 0.45 } * (-(up - 0.12).powi(2) / 0.03).exp() * (up / 0.12).min(1.0);
+        let shade = if light { 0.25 } else { 0.75 } * up.powf(0.8);
         [base.red, base.green, base.blue].map(|c| c * (1.0 + glow - shade))
     })
 }
@@ -247,6 +282,7 @@ impl Stage {
         images: &mut Assets<Image>,
         meshes: &mut Assets<Mesh>,
         materials: &mut Assets<FloorMaterial>,
+        solids: &mut Assets<StandardMaterial>,
     ) -> Self {
         let mirror = images.add(Image::new_target_texture(16, 16, TextureFormat::Rgba16Float, None));
         commands.spawn((
@@ -284,6 +320,7 @@ impl Stage {
                     pool: Vec4::new(0.0, 0.0, 1.0, 2.0),
                 },
             }),
+            stand: solids.add(StandardMaterial { perceptual_roughness: 0.95, reflectance: 0.15, ..default() }),
             slab: meshes.add(Plane3d::default().mesh().size(2.0 * FLOOR, 2.0 * FLOOR)),
             mirror,
         }
@@ -301,18 +338,17 @@ impl Stage {
 }
 
 /// Lends the light of the theme's room to the cameras, once it is worked out, and then stops working it out: Bevy filters
-/// a room's picture anew every frame for as long as it is there, for a sky that moves, which this one does not.
+/// a room's picture anew every frame for as long as it is there, for a sky that moves, which this one does not, and on a
+/// processor's own graphics that took longer than all the rest of a frame.
 pub fn light_rooms(
     state: Res<State>,
     stage: Res<Stage>,
     mut commands: Commands,
     rooms: Query<&EnvironmentMapLight, Without<Camera3d>>,
     cameras: Query<(Entity, Option<&EnvironmentMapLight>), With<Camera3d>>,
-    mut frames: Local<u32>,
+    lit: Res<RoomsLit>,
 ) {
-    // Some seconds of frames: the graphics card first has its programs for it to compile.
-    *frames = frames.saturating_add(1);
-    if *frames == 600 {
+    if lit.0.swap(false, Ordering::Relaxed) {
         for room in stage.rooms {
             commands.entity(room).remove::<GeneratedEnvironmentMapLight>();
         }
@@ -325,11 +361,12 @@ pub fn light_rooms(
     }
 }
 
-/// How wide the lines of the view are drawn, in the picture's pixels, of which `oversize` make one of the screen's.
-pub fn line_widths(lines: &mut GizmoConfigStore, oversize: f32) {
-    lines.config_mut::<DefaultGizmoConfigGroup>().0.line.width = 3.0 * oversize;
-    lines.config_mut::<PathGizmos>().0.line.width = 5.0 * oversize;
-    lines.config_mut::<PlanLine>().0.line.width = 7.0 * oversize;
+/// How wide the lines of the view are drawn, in the picture's pixels, of which `scale` make one of the window's: at a
+/// display scale of 200 % twice as many, or the lines were half as wide there.
+pub fn line_widths(lines: &mut GizmoConfigStore, scale: f32) {
+    lines.config_mut::<DefaultGizmoConfigGroup>().0.line.width = 3.0 * scale;
+    lines.config_mut::<PathGizmos>().0.line.width = 5.0 * scale;
+    lines.config_mut::<PlanLine>().0.line.width = 7.0 * scale;
 }
 
 /// The 3D view's picture as large as the panels leave it room (`State::view_rect`), and the mirror's half as large.
@@ -352,7 +389,7 @@ pub fn fit_picture(
     let scale = (window.scale_factor() * state.overlays.quality.oversize()).min(most / size.max_element());
     if picture.scale_factor != scale {
         picture.scale_factor = scale;
-        line_widths(&mut lines, state.overlays.quality.oversize());
+        line_widths(&mut lines, scale);
     }
     let mut fit = |image: &Handle<Image>, size: Vec2| {
         let size = size.round().max(Vec2::ONE).as_uvec2();
@@ -419,7 +456,7 @@ pub fn light_stage(
     mut commands: Commands,
     camera: Single<Entity, With<WorldCamera>>,
     lamps: Query<Entity, With<Lamp>>,
-    mut floors: ResMut<Assets<FloorMaterial>>,
+    (mut floors, mut solids): (ResMut<Assets<FloorMaterial>>, ResMut<Assets<StandardMaterial>>),
     mut clear: ResMut<ClearColor>,
     mut last: Local<Option<SetFor>>,
 ) {
@@ -458,7 +495,7 @@ pub fn light_stage(
         ..default()
     }
     .build();
-    let (sun, fill) = if light { (8000.0, 1200.0) } else { (7500.0, 1600.0) };
+    let (sun, rim) = if light { (8000.0, 1200.0) } else { (10500.0, 6000.0) };
     let count = quality.lamps();
     let (across, up) = (SUN.any_orthonormal_vector(), SUN.cross(SUN.any_orthonormal_vector()).normalize());
     for i in 0..count {
@@ -481,7 +518,7 @@ pub fn light_stage(
     // The room fills the shade; the back light only rims the edges.
     commands.spawn((
         Lamp,
-        DirectionalLight { illuminance: fill, color: Color::srgb(0.9, 0.95, 1.0), ..default() },
+        DirectionalLight { illuminance: rim, color: Color::srgb(0.9, 0.95, 1.0), ..default() },
         Transform::from_xyz(-3.0, 2.0, -4.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 
@@ -512,8 +549,11 @@ pub fn light_stage(
         ));
     }
     clear.0 = backdrop(light);
+    if let Some(mut stand) = solids.get_mut(&stage.stand) {
+        stand.base_color = if light { Color::srgb(0.50, 0.53, 0.57) } else { Color::srgb(0.15, 0.17, 0.2) };
+    }
     if let Some(mut floor) = floors.get_mut(&stage.floor) {
-        floor.base.base_color = if light { Color::srgb(0.77, 0.78, 0.80) } else { Color::srgb(0.115, 0.125, 0.145) };
+        floor.base.base_color = if light { Color::srgb(0.66, 0.68, 0.71) } else { Color::srgb(0.21, 0.235, 0.27) };
         (floor.extension.backdrop, floor.extension.pool) = (backdrop(light).to_linear().to_vec4(), now.pool.into());
         floor.extension.strength = if quality == Quality::High { Vec4::new(0.16, 0.012, 0.0, 0.0) } else { Vec4::ZERO };
     }

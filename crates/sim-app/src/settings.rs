@@ -16,6 +16,8 @@ pub struct Settings {
     pub light: Option<bool>,
     /// How much the 3D view asks of the graphics card: low, medium or high.
     pub quality: Option<String>,
+    /// All rows of the 3D view's controls shown.
+    pub view_controls: Option<bool>,
     pub rpm: Option<bool>,
     pub mm: Option<bool>,
     pub speed: Option<f64>,
@@ -37,6 +39,7 @@ impl Settings {
             lang: text("language"),
             light: flag("light"),
             quality: text("quality"),
+            view_controls: flag("view_controls"),
             rpm: flag("rpm"),
             mm: flag("mm"),
             speed: table.get("speed").and_then(toml::Value::as_float).filter(|s| s.is_finite() && *s > 0.0),
@@ -59,7 +62,9 @@ impl Settings {
                 table.insert(key.into(), value.clone().into());
             }
         }
-        for (key, value) in [("light", self.light), ("rpm", self.rpm), ("mm", self.mm)] {
+        for (key, value) in
+            [("light", self.light), ("view_controls", self.view_controls), ("rpm", self.rpm), ("mm", self.mm)]
+        {
             if let Some(value) = value {
                 table.insert(key.into(), value.into());
             }
@@ -162,6 +167,7 @@ mod tests {
             lang: Some("de".into()),
             light: Some(true),
             quality: Some("high".into()),
+            view_controls: Some(true),
             rpm: Some(true),
             mm: Some(false),
             speed: Some(0.25),

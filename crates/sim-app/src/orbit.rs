@@ -49,9 +49,57 @@ impl Orbit {
     }
 }
 
+/// The target and the distance from which a camera turned by `rotation` sees all of `points` as large as the share `free`
+/// of the view's height allows (what floats on it takes the rest, as much at the top as at the bottom) and in its middle.
+/// `aspect` is the view's, its field of view 45 degrees up and down. `flat`: without perspective, where the distance
+/// only sets the scale.
+pub fn frame(points: &[Vec3], rotation: Quat, aspect: f32, free: f32, flat: bool) -> Option<(Vec3, f32)> {
+    let tan = std::f32::consts::FRAC_PI_8.tan();
+    let into_camera = rotation.inverse();
+    let seen = || points.iter().map(|p| into_camera * *p);
+    let (near, far) = seen().fold((f32::MIN, f32::MAX), |(near, far), p| (near.max(p.z), far.min(p.z)));
+    if near < far {
+        return None;
+    }
+    let depth = |z: f32| if flat { 0.0 } else { z };
+    // Seen from a camera at (x, z), a point is inside the edge with the slope t when p.x - x <= t (z - p.z): the edge is as
+    // far out as the point that needs it most. Both edges together give the least z, and then the x with the same room
+    // left on either side.
+    let across = |axis: usize, t: f32| {
+        let most = |sign: f32| seen().map(|p| sign * p[axis] + t * depth(p.z)).fold(f32::MIN, f32::max);
+        let (over, under) = (most(1.0), most(-1.0));
+        ((over - under) / 2.0, (over + under) / (2.0 * t))
+    };
+    let ((x, zx), (y, zy)) = (across(0, tan * aspect), across(1, tan * free));
+    let middle = (near + far) / 2.0;
+    // A little room round it, and never nearer than the camera draws.
+    let distance = 1.04 * (zx.max(zy) - depth(middle)).max(0.1);
+    Some((rotation * Vec3::new(x, y, middle), distance))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// By hand, looking along -z at two points 1 m either side of the middle, 0 m and 1 m deep, in a square view: the
+    /// near one at (1, 0, 0) needs the right edge at 1 = tan (z - 0) + x, the far one at (-1, 0, -1) the left one at
+    /// 1 = tan (z + 1) - x. Together 2 = tan (2 z + 1), so z = 1 / tan - 0.5 and x = tan / 2, and either point lies on
+    /// its edge. Without perspective the two are 1 m from the middle: the distance is 1 / tan.
+    #[test]
+    fn a_frame_fits_its_points_and_no_more() {
+        let tan = std::f32::consts::FRAC_PI_8.tan();
+        let points = [Vec3::new(1.0, 0.0, 0.0), Vec3::new(-1.0, 0.0, -1.0)];
+        let (target, distance) = frame(&points, Quat::IDENTITY, 1.0, 1.0, false).unwrap();
+        assert!((target - Vec3::new(tan / 2.0, 0.0, -0.5)).length() < 1e-5, "{target}");
+        assert!((distance / 1.04 - 1.0 / tan).abs() < 1e-5, "{distance}");
+        let (target, distance) = frame(&points, Quat::IDENTITY, 1.0, 1.0, true).unwrap();
+        assert!(target.x.abs() < 1e-6 && (distance / 1.04 - 1.0 / tan).abs() < 1e-5, "{target} {distance}");
+        // In a view of which half the height is free, a tall pair needs twice the distance.
+        let tall = points.map(|p| Vec3::new(p.y, p.x, 0.0));
+        let of = |free| frame(&tall, Quat::IDENTITY, 1.0, free, false).unwrap().1;
+        assert!((of(0.5) / of(1.0) - 2.0).abs() < 1e-5);
+        assert_eq!(frame(&[], Quat::IDENTITY, 1.0, 1.0, false), None);
+    }
 
     /// By hand: after one `GLIDE_S` the camera has 1/e = 0.3679 of its way left, whether in one step or in many, and
     /// after 1 s it stands exactly at the goal. From 350 to 10 degrees it goes forwards over 0, not back through 180.
