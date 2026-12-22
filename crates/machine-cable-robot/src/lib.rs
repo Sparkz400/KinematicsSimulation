@@ -1634,7 +1634,7 @@ impl CableRobot {
         let mut held = vec![0.0; self.m()];
         self.torques_for(pos, &vec![0.0; n], &vec![0.0; n], &mut held);
         for (k, w) in self.winches.iter().enumerate() {
-            let (i, v) = (w.ratio(), rates[k]);
+            let (i, v) = (w.ratio(), rates[k] / (1.0 + self.spooling[k]));
             out[k] = w.shaft.torque(i * v) + gear(k, w, w.friction.torque(v), i * held[k], v);
         }
     }
@@ -1658,8 +1658,10 @@ impl CableRobot {
         let curve = self.length_curvature(&spans, pose, xi);
         for k in 0..m {
             let j = &self.winches[k];
-            let lacc = curve[k] - (0..n).map(|r| a[r * m + k] * xi_rate[r]).sum::<f64>();
-            out[k] = (self.drum_mass[k] * lacc - t[k]) / j.ratio() + j.rotor_inertia * j.ratio() * lacc;
+            // The drum turns slower and holds more under a cable on its own turns (`paid`).
+            let off = 1.0 + self.spooling[k];
+            let lacc = (curve[k] - (0..n).map(|r| a[r * m + k] * xi_rate[r]).sum::<f64>()) / off;
+            out[k] = (self.drum_mass[k] * lacc - t[k] * off) / j.ratio() + j.rotor_inertia * j.ratio() * lacc;
         }
     }
 
