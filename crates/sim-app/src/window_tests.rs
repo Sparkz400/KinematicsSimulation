@@ -2564,7 +2564,7 @@ fn a_part_breaks_and_is_repaired_by_a_click() {
 /// shipped config back, which the expert's panels go by.
 #[test]
 fn the_simple_mode_starts_a_machine_as_its_file_says() {
-    let crane = *MACHINES.iter().find(|m| m.id == "overhead-crane").unwrap();
+    let crane = *MACHINES.iter().find(|m| m.simple.contains("input_shaping")).unwrap();
     let mut d = Driver::of(crane, "de");
     let shaped = |d: &Driver| d.state().model.config.bool("effects.input_shaping").unwrap();
     assert!(!shaped(&d));
