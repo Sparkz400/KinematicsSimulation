@@ -739,9 +739,10 @@ fn not_judged(py: Python<'_>, config: &PyConfig, judged: &Bound<'_, PyDict>, lan
 /// `supply` say whose each is.
 /// `drives` is "paired", "neighbours" (the paired drive and the next
 /// size down and up) or "all"; `rank_by` orders the passing ones as `--rank-by` does ("cost", "margin", "energy",
-/// "error", "thermal", "inertia" or a weighted mix "cost=1,energy=0.5"); `duties` a duty mix, a list of (config,
+/// "error", "thermal", "inertia", "drive", "time" or a weighted mix "cost=1,energy=0.5"); `duties` a duty mix, a list of (config,
 /// weight), the first the config searched on. The columns are those of `sim-cli search`: beside the parts "rank",
-/// "front", "cycle_s", "energy_j", "thermal_utilisation", "drive_current_utilisation", "following_error_m",
+/// "front", "cycle_s", "unslowed_cycle_s" (as fast as the torque allows, where a time-optimal cycle was slowed to pass;
+/// else NaN), "energy_j", "thermal_utilisation", "drive_current_utilisation", "following_error_m",
 /// "settling_error_m", "inertia_ratio", "failing" and "estimated" (lists), and "u_<check>" per check (NaN where a
 /// candidate has no such check). With `path` (and `path_file`, `time_optimal`, see `path_instead`) each candidate runs the
 /// path in place of the cycle, the duties' configs too.
@@ -835,6 +836,7 @@ fn sizing(
     out.set_item("rank", PyArray1::from_vec(py, (1..=found.len()).collect()))?;
     out.set_item("front", PyArray1::from_vec(py, front(&found)))?;
     out.set_item("cycle_s", figure(&|f| f.cycle_s))?;
+    out.set_item("unslowed_cycle_s", figure(&|f| f.unslowed_s.unwrap_or(f64::NAN)))?;
     out.set_item("energy_j", figure(&|f| f.energy_j))?;
     out.set_item("thermal_utilisation", figure(&|f| f.thermal))?;
     out.set_item("drive_current_utilisation", figure(&|f| f.drive_current))?;

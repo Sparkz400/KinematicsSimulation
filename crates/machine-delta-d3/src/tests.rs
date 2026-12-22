@@ -1017,11 +1017,12 @@ fn a_path_in_a_tilted_plane_gets_its_transition_curves() {
 /// times 15 N m times the ratio 20). With it, each gearbox's output torque, the ratio times the motor's torque less what
 /// turns rotor and gearbox input (2.106e-4 kg m^2 times the motor's angular acceleration), stays within 0.8 * 192 N m
 /// (0.1 %), and the line takes longer. 192 N m and 2.106e-4 kg m^2 are the NRB080's, which the config had until 14
-/// November 2026, set in the test.
+/// November 2026, set in the test. The limits over the cycle are off: run again and again the line is slowed by them.
 #[test]
 fn the_time_optimal_plan_takes_the_motor_limits_where_they_are_along_a_line() {
     let mut cfg = ENTRY.config();
     cfg.set_text("ratings.gearbox_max_torque_nm = 1.0e6").unwrap();
+    cfg.set_text("profile.time_optimal_cycle_limits = false").unwrap();
     let sim = Sim::new(&ENTRY, &cfg).unwrap();
     let (from, to) = ([0.5, 0.0, -0.85], [-0.5, 0.0, -0.85]);
     let points =
@@ -1078,6 +1079,7 @@ fn the_time_optimal_plan_takes_the_motor_limits_where_they_are_along_a_line() {
     let mut nrb080 = ENTRY.config();
     nrb080.set_text("ratings.gearbox_max_torque_nm = 192.0").unwrap();
     nrb080.set_text("gearbox.inertia_at_input_kgm2 = 4.06e-5").unwrap();
+    nrb080.set_text("profile.time_optimal_cycle_limits = false").unwrap();
     let rated = Sim::new(&ENTRY, &nrb080).unwrap();
     let points = rated
         .plan_path(

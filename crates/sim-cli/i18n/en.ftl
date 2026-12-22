@@ -24,6 +24,7 @@ cli-error-parameters-unknown-drive = Parameter numbers are known for SINAMICS S1
 cli-error-parameters-not-servo = Only a rotary servo motor has such a list (not a linear, stepper or induction motor): { $arg }
 cli-parameters-note = An aid for commissioning, from the Siemens documents cited in catalog/siemens/parameters_*.meta.toml: check each number against the drive's own firmware version.
 cli-search-time = Search time on { $arg }
+cli-search-slowed = { $arg } of the motors pass only because the time-optimal cycle was slowed for them (cycle_s against unslowed_cycle_s; --rank-by time orders by the cycle time).
 cli-search-robust-changed = In the error bands (worst corner of each candidate's bounds) the ranking of the best candidates changes: see the columns robust_*
 cli-search-robust-same = In the error bands (worst corner of each candidate's bounds) the ranking of the best candidates stays as it is
 cli-transmission-optimum = Classic optimum (least torque per unit acceleration) and best value for the cycle of { $arg }
@@ -164,7 +165,7 @@ cli-help-search-4 = --gearboxes SERIES  Also tries the fitting gearboxes of this
 cli-help-search-5 = --axes  Also tries every motor on the catalogue's axes (belt axes, screws, guides).
 cli-help-search-6 = --motor-id ID  Sizes this motor of a machine with several; not with --axes.
 cli-help-search-7 = --drives paired|neighbours|all  Which drives to try with each motor.
-cli-help-search-8 = --rank-by KEY  cost, margin, energy, error, thermal, inertia or NAME=WEIGHT,...
+cli-help-search-8 = --rank-by KEY  cost, margin, energy, error, thermal, inertia, drive, time or NAME=WEIGHT,...
 cli-help-search-9 = --weights W,W,...  With several --config FILE: the weight of each duty.
 cli-help-search-10 = --robust N  Judges the best N candidates at the worst corner of their bounds.
 cli-help-search-11 = --path FILE  Searches for a path file or a program (help paths).
