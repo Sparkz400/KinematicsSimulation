@@ -857,19 +857,19 @@ The faults of `[[fault]]` ([model reference](model-reference.md#fault-injection)
 | Config | Following, peak | Off the path, RMS | Settling | Motors, RMS (mrad) | On |
 | --- | --- | --- | --- | --- | --- |
 | T-gantry | 198.4 → 169.1 | 34.73 → 35.35 | 49.3 → 43.9 | 2.192 → 2.828 | yes |
-| T-gantry conveyor | 676.7 → 663.1 | 83.09 → 81.71 | – | 2.572 → 2.954 | yes |
+| T-gantry conveyor | 681.9 → 667.7 | 83.22 → 81.63 | – | 2.78 → 3.035 | yes |
 | T-gantry EXCT-30 | 540.4 → 506.6 | 149.5 → 140.1 | 40.3 → 36.8 | 2.091 → 2.72 | yes |
 | Single axis | 193.6 → 65.6 | 5.99 → 1.86 | 19.2 → 29.8 | 6.005 → 3.735 | yes, new |
 | D3 | 1460 → 1130 | 268.5 → 218.1 | 305.2 → 179.3 | 7.66 → 5.63 | yes |
 | D3 conveyor | 1428 → 1194 | 396.8 → 353.3 | – | 7.87 → 5.74 | yes |
 | D2 | 1061 → 1046 | 257.1 → 257.1 | 369.6 → 210.5 | 11.21 → 9.128 | yes |
 | D2 conveyor | 1119 → 1080 | 303 → 312 | – | 9.413 → 7.913 | yes |
-| D4 | 3655 → 3438; 5.831 → 5.371 mrad | 449.8 → 472.8; 0.55 → 0.51 mrad | 387.9 → 308.8; 0.19 → 0.19 mrad | 11.13 → 9.993 | yes |
-| D4 conveyor | 3156 → 3046; 3.32 → 2.86 mrad | 895.9 → 890.3; 0.54 → 0.52 mrad | – | 10.75 → 10.29 | yes |
+| D4 | 3655 → 3438; 5.761 → 5.335 mrad | 449.8 → 472.8; 0.53 → 0.51 mrad | 387.9 → 308.8; 0.19 → 0.17 mrad | 11.13 → 9.986 | yes |
+| D4 conveyor | 3156 → 3046; 3.28 → 2.854 mrad | 895.9 → 890.3; 0.54 → 0.52 mrad | – | 10.75 → 10.29 | yes |
 | H4 | 1913 → 1697; 17.61 → 20.25 mrad | 334.7 → 373.3; 3.289 → 3.718 mrad | 363.6 → 269.7; 3.273 → 2.591 mrad | 7.068 → 6.658 | no: the turn follows worse |
 | Linear delta | 661.3 → 342.8 | 125.2 → 73.17 | 63.3 → 17.4 | 6.287 → 6.152 | yes, new |
 | Linear delta conveyor | 684.2 → 341.6 | 133.9 → 105.1 | – | 5.357 → 5.954 | yes |
-| Parallel SCARA | 1012 → 1039; 4.702 → 1.131 mrad | 254.3 → 276.6; 1.852 → 0.15 mrad | 334.7 → 238.1; 0.76 → 0.096 mrad | 29.11 → 20.1 | yes, new |
+| Parallel SCARA | 1018 → 1038; 4.702 → 1.131 mrad | 253.3 → 270.2; 1.852 → 0.15 mrad | 321.5 → 194.4; 0.76 → 0.096 mrad | 28.16 → 11.38 | yes, new |
 | Screw axis | 65.5 → 29.5 | 10.43 → 4.25 | 40.2 → 6.8 | 5.291 → 3.104 | yes |
 | Rack axis | 118.4 → 37.8 | 18.57 → 3.1 | 61.7 → 5.6 | 8.954 → 2.904 | yes |
 | Linear motor axis | 56.5 → 45 | 7.67 → 6.98 | 29.5 → 8 | 0.013 → 0.016 | yes |
@@ -878,8 +878,8 @@ The faults of `[[fault]]` ([model reference](model-reference.md#fault-injection)
 | SCARA in tool space | 493.2 → 430.9; 1.476 → 1.1 mrad | 95.33 → 88.73; 0.23 → 0.18 mrad | 84.3 → 22.5; 0.021 → 0.0008 mrad | 9.545 → 2.732 | yes |
 | Six-axis arm (joints) | 2.796 → 2.835 mrad | 1.613 → 1.608 mrad | 1.533 → 1.456 mrad | 4.42 → 2.727 | yes, new |
 | Six-axis arm in tool space | 3466 → 3214; 4.865 → 4.527 mrad | 1219 → 1224; 2.097 → 2.084 mrad | 1501 → 1465; 2.002 → 2.053 mrad | 5.469 → 2.191 | yes, new |
-| 5-axis arm in tool space | 3899 → 3325; 5.019 → 4.33 mrad | 1224 → 1227; 2.02 → 2.006 mrad | 1495 → 1446; 1.858 → 1.898 mrad | 7.714 → 3.805 | yes, new |
-| 7-axis arm in tool space | 3713 → 3205; 5.027 → 4.491 mrad | 1247 → 1250; 2.154 → 2.132 mrad | 1521 → 1473; 1.986 → 2.038 mrad | 7.427 → 3.841 | yes, new |
+| 5-axis arm in tool space | 3641 → 3254; 4.694 → 4.258 mrad | 1220 → 1226; 2.01 → 2.001 mrad | 1476 → 1437; 1.855 → 1.906 mrad | 5.936 → 2.359 | yes, new |
+| 7-axis arm in tool space | 3465 → 3212; 4.873 → 4.529 mrad | 1243 → 1248; 2.137 → 2.124 mrad | 1501 → 1466; 1.996 → 2.033 mrad | 5.967 → 2.6 | yes, new |
 | Arm on a track (joints) | 69.3 → 23.9; 3.104 → 3.006 mrad | 7.21 → 1.52; 1.592 → 1.587 mrad | 22.6 → 2.6; 1.857 → 1.831 mrad | 2.335 → 1.153 | yes, new |
 | Arm on a track in tool space | 3513 → 3240; 4.208 → 4.003 mrad | 1314 → 1314; 1.983 → 1.98 mrad | 1563 → 1557; 1.766 → 1.837 mrad | 3.489 → 1.467 | yes, new |
 | Palletiser | 5794 → 5647; 2.636 → 2.405 mrad | 1920 → 1920; 0.27 → 0.27 mrad | 2185 → 2179; 0.0017 → 0.0017 mrad | 3.067 → 2.131 | yes, new |
@@ -895,9 +895,9 @@ The faults of `[[fault]]` ([model reference](model-reference.md#fault-injection)
 | Geneva drive cam | 0.66 → 0.65 mrad | 0.13 → 0.13 mrad | – | 0.27 → 0.19 | yes |
 | Cam indexer | 1.075 → 1.044 mrad | 0.19 → 0.19 mrad | 0.0007 → 0.0011 mrad | 1.359 → 1.49 | yes |
 | Cam indexer cam | 0.43 → 0.42 mrad | 0.092 → 0.093 mrad | – | 0.12 → 0.074 | yes |
-| Toggle press | 11.86 → 11.91 mrad | 0.53 → 0.51 mrad | 0.17 → 0.17 mrad | 11.39 → 11.37 | yes, new |
-| Toggle press cam | 4.464 → 4.465 mrad | 0.17 → 0.16 mrad | – | 5.802 → 5.795 | yes, new |
-| Hexapod | 25.4 → 11.3; 0.077 → 0.024 mrad | 6.17 → 2.12; 0.017 → 0.0038 mrad | 15.5 → 1; 0.034 → 0.0037 mrad | 2.492 → 1.42 | yes |
+| Toggle press | 12.33 → 12.37 mrad | 0.55 → 0.54 mrad | 0.17 → 0.17 mrad | 11.89 → 11.87 | yes, new |
+| Toggle press cam | 4.576 → 4.577 mrad | 0.17 → 0.17 mrad | – | 6.044 → 6.037 | yes, new |
+| Hexapod | 28.3 → 11.5; 0.086 → 0.025 mrad | 6.88 → 2.17; 0.018 → 0.0039 mrad | 17.5 → 1.1; 0.038 → 0.0042 mrad | 2.781 → 1.435 | yes |
 | Rotary hexapod | 1134 → 1099; 0.5 → 0.5 mrad | 268.2 → 263.4; 0.13 → 0.12 mrad | 421.7 → 437.4; 0.2 → 0.18 mrad | 13 → 11.88 | yes |
 | Tripod | 48.8 → 10.7; 0.62 → 0.084 mrad | 6.44 → 1.01; 0.16 → 0.015 mrad | 18.2 → 2.4; 0.34 → 0.027 mrad | 17.72 → 2.017 | yes |
 | Planar cable robot | 714.2 → 663.6 | 150.6 → 145.2 | 157.7 → 147.5 | 5.161 → 4.466 | yes |
