@@ -564,18 +564,24 @@ fn a_break_injected_and_taken_back_leaves_a_machine_that_runs() {
 /// config has from the start, for the energy that left; whole again it is taken back, and any other change books nothing.
 #[test]
 fn a_break_put_into_a_running_simulation_is_booked_as_one_from_the_start() {
-    for (id, part, kind) in
-        [("delta-d3", "rod.1", "rod_break"), ("delta-h4", "rod.3", "rod_break"), ("urdf-arm", "link.4", "link_break")]
-    {
+    for (id, part, kind) in [
+        ("delta-d3", "rod.1", "rod_break"),
+        ("delta-h4", "rod.3", "rod_break"),
+        ("urdf-arm", "link.4", "link_break"),
+        // (Its inverse is found by iteration: the state comes over as it is all the same, its gears wound up by the motion.)
+        ("palletiser", "link.3", "link_break"),
+    ] {
         let entry = find(id).unwrap();
-        let mut own = sim(id, &[], &fault(part, kind, 1.0, 0.02));
-        own.run(0.021, |_| {});
+        let mut own = sim(id, &[], &fault(part, kind, 1.0, 0.05));
+        own.command(sim_components::Command::StartCycle).unwrap();
+        own.run(0.051, |_| {});
         assert!(own.fault_energy.abs() > 0.5, "{id}: {} J", own.fault_energy);
         let mut late = sim(id, &[], "");
-        while late.time() < 0.02 - 1e-9 {
+        late.command(sim_components::Command::StartCycle).unwrap();
+        while late.time() < 0.05 - 1e-9 {
             late.step();
         }
-        let broken = config(id, &[], &fault(part, kind, 1.0, 0.02));
+        let broken = config(id, &[], &fault(part, kind, 1.0, 0.05));
         late.reconfigure(entry, &broken).unwrap();
         let booked = late.fault_energy;
         assert!((booked - own.fault_energy).abs() < 1e-6, "{id}: {booked} J, from the start {}", own.fault_energy);
@@ -588,6 +594,23 @@ fn a_break_put_into_a_running_simulation_is_booked_as_one_from_the_start() {
         late.reconfigure(entry, &broken).unwrap();
         late.reconfigure(entry, &config(id, &[], "")).unwrap();
         assert!(late.fault_energy.abs() < 1e-2 * booked.abs(), "{id}: {} J left of {booked}", late.fault_energy);
+    }
+}
+
+/// A config given to a running machine that is the one it has leaves its state alone, bit for bit: the palletiser's iterated inverse
+/// and the winder's trimmed web both read as "another machine" and put gears, web and dancer back to rest.
+#[test]
+fn the_same_config_leaves_a_running_machine_as_it_is() {
+    for id in ["palletiser", "winder", "delta-d3"] {
+        let cfg = config(id, &[], "");
+        let mut sim = Sim::new(find(id).unwrap(), &cfg).unwrap();
+        sim.command(sim_components::Command::StartCycle).unwrap();
+        while sim.time() < 0.05 {
+            sim.step();
+        }
+        let before = sim.state.clone();
+        sim.reconfigure(find(id).unwrap(), &cfg).unwrap();
+        assert_eq!(sim.state, before, "{id}");
     }
 }
 

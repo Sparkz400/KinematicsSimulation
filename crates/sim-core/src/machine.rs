@@ -796,7 +796,8 @@ pub fn adopt_as_it_is<M: Machine + ?Sized>(new: &M, old: &dyn Machine, old_state
         // Rods of another length would throw a loose platform about: a state that is none, which the simulation refuses.
         return Some(vec![f64::NAN; new.state_len()]);
     }
-    if !loose && apart(0.0) {
+    // (An inverse found by iteration ends some 1e-12 rad beside itself, from another start.)
+    if !loose && apart(1e-8) {
         return None;
     }
     let mut state = old_state.to_vec();
