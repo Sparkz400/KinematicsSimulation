@@ -1,5 +1,5 @@
 //! A serial arm wired joint by joint (`machine.joint`): the chain `rigid::Chain` reads from a URDF file, with every
-//! length and mass a value of the config a design can change. The machine itself is the joint kit's arm, which
+//! length and mass a value of the config a design can change. The machine itself is the joint arm's, which
 //! `sim_machines` gives `from_text`; this only reads the nodes, and writes them from a URDF file.
 
 use crate::netlist::{Netlist, Node, number};

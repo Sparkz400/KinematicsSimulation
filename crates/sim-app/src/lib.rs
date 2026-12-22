@@ -4,6 +4,7 @@
 pub mod design;
 pub mod frequency;
 pub mod insight;
+pub mod lesson;
 pub mod model;
 pub mod runs;
 pub mod schematic;

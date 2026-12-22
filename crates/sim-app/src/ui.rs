@@ -26,6 +26,7 @@ use toml::Value;
 
 pub mod cycle;
 mod design;
+pub mod lesson;
 pub mod schematic;
 mod search_views;
 pub mod simple;
@@ -175,6 +176,8 @@ pub struct Overlays {
     pub tube: bool,
     /// A small picture from in front of the tool, in the view's corner.
     pub tool_view: bool,
+    /// What the motors can do at the tool, as a body around it (`Model::ability`).
+    pub ability: Option<sim_components::ability::Quantity>,
     /// The top of the travelled path's colour scale, fixed by the user in SI units (m/s or m); `None`: the highest
     /// value along the path.
     pub scale: Option<f64>,
@@ -238,6 +241,39 @@ pub struct ViewInfo<'a> {
     pub compare: (bool, &'a str),
     /// The view is being recorded (`sim_app::video`).
     pub recording: bool,
+    /// The time shown, `None` live (`Timeline::time`).
+    pub time: Option<f64>,
+}
+
+/// Which of the tool's abilities the view shows (`Overlays::ability`), with its values along x, y and z and in words.
+fn ability_row(ui: &mut Ui, model: &Model, overlays: Overlays, time: Option<f64>, actions: &mut Vec<Action>) {
+    use sim_components::ability::{Quantity, words};
+    let tr = |key: &str| model.tr.tr(key).to_string();
+    let mut shown = overlays;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr("ui-view-ability")).on_hover_text(tr("ui-view-ability-hint"));
+        ui.radio_value(&mut shown.ability, None, tr("ui-view-ability-off"));
+        for quantity in Quantity::ALL {
+            ui.radio_value(&mut shown.ability, Some(quantity), tr(quantity.key()));
+        }
+    });
+    if shown != overlays {
+        actions.push(Action::Overlays(shown));
+    }
+    let Some(quantity) = overlays.ability else { return };
+    let Some(ability) = model.ability(time, quantity) else {
+        ui.weak(tr("ability-none"));
+        return;
+    };
+    let body = &ability.1;
+    let most = body.along.iter().copied().fold(0.0, f64::max);
+    let (scale, unit) = display_scale(most, quantity.unit());
+    let ways = ["x", "y", "z"].iter().zip(body.along).filter(|(_, v)| *v > 0.0);
+    let ways: Vec<String> = ways.map(|(way, v)| format!("{way} {}", number(v * scale))).collect();
+    ui.label(format!("{} {unit}", ways.join(", ")));
+    words(&model.tr, quantity, body).into_iter().for_each(|line| {
+        ui.weak(line);
+    });
 }
 
 /// The timeline under the 3D view: which of the recorded scenes the view draws, and whether they replay.
@@ -436,6 +472,10 @@ pub enum Action {
     Broken(usize, bool),
     StartSimple,
     MakeItWork,
+    /// A lesson started, or the one under way ended (`None`); its step shown; its goal's value.
+    Lesson(Option<usize>),
+    LessonStep(usize),
+    LessonValue(f64),
 }
 
 /// How much of its limit a check uses (`analysis::utilisation`): 1 is at the limit, above 1 over it. `None` where
@@ -806,6 +846,7 @@ pub fn view_controls(
                 }
             });
         });
+        ability_row(ui, model, overlays, view.time, actions);
         ui.horizontal_wrapped(|ui| {
             let mut shown = overlays;
             ui.label(tr("ui-view-trail"));

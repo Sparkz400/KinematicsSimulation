@@ -9,7 +9,7 @@ const WIDTH: usize = 100;
 const COLUMN: usize = 30;
 
 /// The commands, in the order of the overview.
-pub(super) const COMMANDS: [&str; 35] = [
+pub(super) const COMMANDS: [&str; 37] = [
     "list",
     "run",
     "analyze",
@@ -23,6 +23,7 @@ pub(super) const COMMANDS: [&str; 35] = [
     "order",
     "place",
     "stand",
+    "capability",
     "verdicts",
     "sensitivity",
     "step",
@@ -45,6 +46,7 @@ pub(super) const COMMANDS: [&str; 35] = [
     "parts",
     "fmu",
     "parameters",
+    "urdf",
 ];
 
 /// The topics beside the commands: the options every command takes, the path formats and the units.

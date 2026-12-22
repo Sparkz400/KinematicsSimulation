@@ -393,6 +393,7 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         Some("order") => &["--write"],
         Some("place") => &["--goal", "--write"],
         Some("stand") => &["--table", "--profile", "--at", "--choose", "--write"],
+        Some("capability") => &["--pose"],
         Some("design") => &[
             "--machines",
             "--vendor",
@@ -459,6 +460,8 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some("order") => design::order(args, tr),
         Some("place") => design::place(args, tr),
         Some("stand") => design::stand(args, tr),
+        Some("capability") => design::capability(args, tr),
+        Some("urdf") => design::urdf(args),
         Some("design") => design::design(args),
         Some("stop") => stop(args, tr),
         Some("accuracy") => accuracy(args, tr),

@@ -19,6 +19,8 @@ pub struct Look {
     pub hours: Option<f64>,
     /// "I have a task" is open in place of the machines' cards.
     pub task: bool,
+    /// The lessons are.
+    pub lessons: bool,
 }
 
 /// The price of a kWh and the hours of a year until the user sets them: [estimate] what industry pays in the EU, about,
@@ -154,9 +156,21 @@ fn machines(ui: &mut Ui, model: &Model, panels: PanelState, actions: &mut Vec<Ac
     let text = RichText::new(model.tr.tr(if look.task { "simple-task-close" } else { "simple-task-title" })).size(15.0);
     let button = egui::Button::new(text).selected(look.task);
     if wide(ui, button, 32.0).on_hover_text(model.tr.tr("simple-task-what")).clicked() {
-        actions.push(Action::Panels(PanelState { look: Look { task: !look.task, ..look }, ..panels }));
+        actions.push(Action::Panels(PanelState { look: Look { task: !look.task, lessons: false, ..look }, ..panels }));
     }
     ui.add_space(4.0);
+    let text = RichText::new(model.tr.tr(if look.lessons { "lessons-close" } else { "lessons" })).size(15.0);
+    let button = egui::Button::new(text).selected(look.lessons);
+    if wide(ui, button, 32.0).on_hover_text(model.tr.tr("lessons-what")).clicked() {
+        let look = Look { lessons: !look.lessons, task: false, ..look };
+        actions.push(Action::Panels(PanelState { look, ..panels }));
+    }
+    ui.add_space(4.0);
+    if look.lessons {
+        ui.add(Label::new(RichText::new(model.tr.tr("lessons-what")).color(dim())).wrap());
+        lesson::list(ui, model, actions);
+        return;
+    }
     if look.task {
         ui.add(Label::new(RichText::new(model.tr.tr("simple-task-what")).color(dim())).wrap());
         let mut inputs = model.inputs.clone();
@@ -519,6 +533,9 @@ fn faults_to_try(ui: &mut Ui, model: &Model, faults: &[(String, String)], broken
 
 /// The simple mode's panel.
 pub fn panel(ui: &mut Ui, model: &Model, panels: PanelState, scroll: Option<f32>, actions: &mut Vec<Action>) {
+    if let Some(course) = &model.course {
+        return lesson::panel(ui, model, course, actions);
+    }
     let Some(shown) = &model.simple.shown else { return };
     let tr = |key: &str| model.tr.tr(key).to_string();
     let hint = panels.look.hint;
@@ -585,7 +602,7 @@ pub fn panel(ui: &mut Ui, model: &Model, panels: PanelState, scroll: Option<f32>
 
 /// The first-run hint shown, in a card over the view: its text, on, back and skip.
 pub fn hints(ui: &mut Ui, model: &Model, panels: PanelState, actions: &mut Vec<Action>) {
-    let Some(i) = panels.look.hint else { return };
+    let Some(i) = panels.look.hint.filter(|_| model.course.is_none()) else { return };
     let tr = |key: &str| model.tr.tr(key).to_string();
     let frame = Frame::new().fill(graphite()).stroke(Stroke::new(1.5, ACTUAL)).corner_radius(8).inner_margin(16);
     frame.show(ui, |ui| {

@@ -1,0 +1,19 @@
+# Told what is coming a controller need not wait for the error.
+machine = "single-axis"
+
+[[step]]
+cycle = true
+set = { "effects.velocity_feedforward" = false, "effects.torque_feedforward" = false }
+claim = [{ measure = "lag", least = 0.018, most = 0.022 }]
+show = ["lag"]
+
+[[step]]
+cycle = true
+set = { "effects.torque_feedforward" = false }
+show = ["lag"]
+claim = [{ measure = "lag", against = 1, least = 0.0, most = 0.01 }, { measure = "lag", least = 0.0, most = 0.001 }]
+
+[[step]]
+cycle = true
+show = ["lag"]
+claim = [{ measure = "lag", against = 2, least = 0.35, most = 0.6 }]

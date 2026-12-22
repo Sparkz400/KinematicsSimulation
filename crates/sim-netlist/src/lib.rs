@@ -45,7 +45,7 @@ pub fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
 fn build_without_cylinders(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
     let net = Netlist::parse(cfg)?;
     if net.arm.is_some() {
-        return Err(ConfigError::Invalid("machine.joint (an arm is built by the joint kit, see from_text)".into()));
+        return Err(ConfigError::Invalid("machine.joint (an arm needs from_text)".into()));
     }
     if let Some(scissor) = &net.scissor {
         return sim_components::base::mount(cfg, Box::new(scissor::ScissorMachine::from_node(cfg, &net, scissor)?));
