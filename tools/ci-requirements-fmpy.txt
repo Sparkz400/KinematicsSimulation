@@ -2,6 +2,7 @@
 # sha256 of each wheel: pip install --require-hashes --only-binary :all: -r tools/ci-requirements-fmpy.txt
 # Nothing unpinned may run in a release job: code there could upload an artifact that the release job attests.
 # Regenerate with pip download fmpy==<v> --platform manylinux2014_x86_64 --python-version 3.12 --only-binary :all:.
+# pip reads the markers for the Python it runs on: run it on 3.12, or what only 3.12 needs is missing (typing-extensions was).
 attrs==26.1.0 \
     --hash=sha256:c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309
 cmake==4.5.1 \
@@ -38,3 +39,5 @@ rpds-py==2026.9.1 \
     --hash=sha256:addeda51556dac7c1a2f14cda62db8b621cd12afba3091d03a96c72932387eab
 traitlets==5.16.1 \
     --hash=sha256:f775618166caa0396c8e337099240f2bd3e5e917d203b2e6fbe21a58d3cb1f6b
+typing-extensions==4.16.0 \
+    --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
