@@ -597,6 +597,23 @@ fn a_break_put_into_a_running_simulation_is_booked_as_one_from_the_start() {
     }
 }
 
+/// A config given to a running machine that is the one it has leaves its state alone, bit for bit: the palletiser's iterated inverse
+/// and the winder's trimmed web both read as "another machine" and put gears, web and dancer back to rest.
+#[test]
+fn the_same_config_leaves_a_running_machine_as_it_is() {
+    for id in ["palletiser", "winder", "delta-d3"] {
+        let cfg = config(id, &[], "");
+        let mut sim = Sim::new(find(id).unwrap(), &cfg).unwrap();
+        sim.command(sim_components::Command::StartCycle).unwrap();
+        while sim.time() < 0.05 {
+            sim.step();
+        }
+        let before = sim.state.clone();
+        sim.reconfigure(find(id).unwrap(), &cfg).unwrap();
+        assert_eq!(sim.state, before, "{id}");
+    }
+}
+
 /// A config refused while something is broken leaves the broken machine as it was, bit for bit.
 #[test]
 fn a_refused_config_leaves_a_broken_machine_broken() {

@@ -5673,6 +5673,7 @@ Found by running, each with a test in `sim-machines/tests/faults_structure.rs` s
   also keeps its memory (gear hysteresis, friction anchors, teeth skipped) then; before, each injection cost the elastic delta 0.8 mJ.
 - Any config given to a moving palletiser set its gears back to rest (0.18 J each time, also for a fault of an encoder): its inverse is
   iterated and missed "the same kinematics" by rounding. Within 1e-8 rad at the motors they are the same now (`adopt_as_it_is`).
+  The winder put its web and dancer back to the middle likewise (0.4 mJ): its web's trim is now handed over before the state is read.
 - A config refused by the controller (`path_tolerance_m = -1`) left the machine without its faults: whole again, mid-run. The faults, the memory and
   the pieces are now put back as soon as the state is read (`Sim::as_built`).
 - That clearing also erased "has skipped" before the plant was rebuilt: a tooth skip with a payload ramping up skipped six times (174.6 J for 26.8 J).
