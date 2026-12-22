@@ -380,16 +380,15 @@ impl Belt {
     /// it into the section until it holds again, T(mat + d) = T_c, and stays there (it does not push back). The friction
     /// takes what the section's energy falls by at T_c, T_c (1 + strain / 2) d.
     pub fn pay_out(&self, geo: f64, mat: f64, clamp: &mut sim_core::Loose) {
-        let lets_go = std::mem::take(&mut clamp.lets_go);
+        let fell_from = std::mem::take(&mut clamp.fell_from);
         if self.ea * (geo - mat) / mat > clamp.limit {
-            let strain = clamp.limit / self.ea;
-            let paid = geo / (1.0 + strain) - mat;
-            clamp.slipped += paid;
-            clamp.heat += if lets_go {
-                self.energy(geo, mat) - self.energy(geo, mat + paid)
-            } else {
-                clamp.limit * (1.0 + 0.5 * strain) * paid
-            };
+            let holds = |limit: f64| geo / (1.0 + limit / self.ea);
+            let end = holds(clamp.limit);
+            // A limit that fell: the belt that held up to the old one goes with the section's energy (`Loose::fell_from`).
+            let from = if fell_from > clamp.limit { holds(fell_from).max(mat) } else { end };
+            clamp.slipped += end - mat;
+            clamp.heat += clamp.limit * (1.0 + 0.5 * clamp.limit / self.ea) * (from - mat) + self.energy(geo, from)
+                - self.energy(geo, end);
         }
     }
 
@@ -1443,42 +1442,60 @@ impl Gearbox {
         (twist, (twist.abs() - (self.half_backlash + self.loose.half_play)).max(0.0))
     }
 
-    /// Ends a step for a loose connection: where the springs and the hysteresis hold more than it passes, it has slid by the
-    /// twist beyond the one that holds its limit M, and its friction has taken M times that. The bisection is on the
-    /// contact twist x, along which what they hold only grows from the anchor on.
-    fn slide(&mut self, rotor_angle: f64, out_angle: f64) {
+    /// Ends a step for a loose connection: where springs, hysteresis and arm hold more than it passes, it has slid by the
+    /// twist beyond the one that holds its limit M, and its friction has taken M times that. The bisection (`holds`) is on
+    /// the contact twist x, along which what they hold only grows from the anchor on.
+    fn slide(&mut self, rotor_angle: f64, out_angle: f64, u: f64) {
         let (twist, e) = self.beyond(rotor_angle, out_angle);
-        let x = Self::contact(twist, e);
-        let holds = self.holds(rotor_angle, out_angle, x);
-        if std::mem::take(&mut self.loose.lets_go) {
-            let before = self.energy(rotor_angle, out_angle);
-            self.loose.slipped += x - holds;
-            self.loose.heat += before - self.energy(rotor_angle, out_angle);
-            return;
+        let (x, limit) = (Self::contact(twist, e), self.slip_limit());
+        let fell_from = std::mem::take(&mut self.loose.fell_from) * self.ratio.abs();
+        // A limit that fell: what stood up to the old one goes with the springs' energy (`Loose::fell_from`).
+        let end = self.holds(rotor_angle, x, u, limit);
+        let from = if fell_from > limit { self.holds(rotor_angle, x, u, fell_from) } else { end };
+        let here = self.at(self.nut(rotor_angle));
+        let friction = |x: f64| here.hysteresis_torque(x, 0.0).0;
+        let store = |x: f64, z: f64| {
+            let friction = if z == 0.0 { 0.0 } else { z * z / (2.0 * here.dahl_stiffness) };
+            here.spring(x.abs()).1 + friction + 0.5 * here.relax_stiffness * (x - u).powi(2)
+        };
+        // Where the hysteresis alone would hold more than the limit (stripped teeth), it holds the limit.
+        let mut z = friction(end);
+        let held = here.spring(end.abs()).0.copysign(end) + z + here.relax_stiffness * (end - u);
+        let over = end != x && held.abs() > limit;
+        if over {
+            z = z.clamp(-limit, limit);
         }
-        self.loose.slipped += x - holds;
-        self.loose.heat += self.slip_limit() * (x - holds).abs();
+        let heat = limit * (x - from).abs() + store(from, friction(from)) - store(end, z);
+        let anchor = [end * here.twist_scale, z / here.twist_scale];
+        if over {
+            self.anchor = anchor;
+        }
+        self.loose.heat += heat;
+        self.loose.slipped += x - end;
     }
 
-    /// The contact twist at which the springs hold a loose connection's limit where they stand beyond it at `x`, else `x`.
-    fn holds(&self, rotor_angle: f64, out_angle: f64, x: f64) -> f64 {
-        let limit = self.slip_limit();
-        if limit == f64::INFINITY {
-            return x;
-        }
-        let held = self.held_torque(rotor_angle, out_angle);
-        if held.abs() <= limit {
+    /// The contact twist at which springs, hysteresis and the Maxwell arm at its state `u` hold `limit` where they stand beyond
+    /// it at `x`, else `x`.
+    fn holds(&self, rotor_angle: f64, x: f64, u: f64, limit: f64) -> f64 {
+        if limit == f64::INFINITY || (x == 0.0 && (self.has_play() || self.hysteresis == 0.0)) {
             return x;
         }
         let here = self.at(self.nut(rotor_angle));
-        let (mut lo, mut hi) = (0.0, 1.0);
+        let held = |at: f64| {
+            here.spring(at.abs()).0.copysign(at) + here.hysteresis_torque(at, 0.0).0 + here.relax_stiffness * (at - u)
+        };
+        let side = held(x).signum();
+        // Flanks with play stay in touch, 1e-9 rad (or m) above the twist where they part and pass nothing, so that rounding
+        // does not decide it; without play an arm wound the other way is slack at u.
+        let (mut lo, mut hi) = (if self.has_play() { 1e-9 } else { (side * u).min(0.0) }, side * x);
+        if held(x).abs() <= limit || hi <= lo {
+            return x;
+        }
         for _ in 0..60 {
             let mid = 0.5 * (lo + hi);
-            let at = mid * x;
-            let torque = here.spring(at.abs()).0.copysign(at) + here.hysteresis_torque(at, 0.0).0;
-            if torque * held.signum() > limit { hi = mid } else { lo = mid }
+            if held(side * mid) * side > limit { hi = mid } else { lo = mid }
         }
-        lo * x
+        side * lo
     }
 
     /// Factor on a torque at the output: efficiency when driving, 1 / (back efficiency) when driven back, the back
@@ -1602,8 +1619,14 @@ impl Gearbox {
 
     /// Ends a step: the hysteresis's state moves on to the twist the step ended at (`Machine::after_step`).
     pub fn commit(&mut self, rotor_angle: f64, out_angle: f64) {
+        debug_assert!(self.relax_stiffness == 0.0, "a gear with a Maxwell arm takes its state: `commit_with`");
+        self.commit_with(rotor_angle, out_angle, 0.0);
+    }
+
+    /// `commit` with the Maxwell arm at its state `u` (`arm`): a loose connection carries it with the springs.
+    pub fn commit_with(&mut self, rotor_angle: f64, out_angle: f64, u: f64) {
         if self.loose.limit.is_finite() {
-            self.slide(rotor_angle, out_angle);
+            self.slide(rotor_angle, out_angle, u);
         }
         // The mesh friction first, with the hysteresis's torque from its anchor as the step had it, and its bristle
         // where the nut is (`at`).
@@ -1729,7 +1752,7 @@ impl Gearbox {
         let here = self.at(self.nut(rotor_angle));
         let (twist, e) = self.beyond(rotor_angle, out_angle);
         // The arm winds with the springs: on a loose connection that slides within the step, no further than they hold.
-        let d = self.holds(rotor_angle, out_angle, Self::contact(twist, e)) - u;
+        let d = self.holds(rotor_angle, Self::contact(twist, e), u, self.slip_limit()) - u;
         (here.relax_stiffness * d, d / here.relax_time)
     }
 
@@ -1841,7 +1864,7 @@ impl Gearbox {
         let stored = if z == 0.0 { 0.0 } else { z * slope / here.dahl_stiffness };
         // While a loose connection slides, springs and hysteresis stand still and its friction takes the rest (`slide` books
         // it): what is left is what the arm's damper takes as it relaxes.
-        let held = here.spring(e).0.copysign(twist) + z;
+        let held = here.spring(e).0.copysign(twist) + z + arm;
         if held * rate > 0.0 && held.abs() >= self.slip_limit() * (1.0 - 1e-9) {
             return t.rotor * rotor_speed - t.output * out_speed - held * rate + arm * arm_rate - place
                 + self.travel_force(rotor_angle, out_angle) * rotor_speed / self.ratio
@@ -1885,9 +1908,13 @@ mod tests {
         assert!((clamp.slipped - paid).abs() < 1e-15 && (clamp.heat - 200.0 * 1.0002 * paid).abs() < 1e-12);
         assert!((b.section(1.2, mat + paid, 0.0, 0.0).tension - 200.0).abs() < 1e-6);
         // A limit that has just fallen lets go of what stands beyond it: the section's energy falls from 300 N to 200 N.
-        let mut fell = sim_core::Loose { limit: 200.0, lets_go: true, ..Default::default() };
+        let mut fell = sim_core::Loose { limit: 200.0, fell_from: f64::INFINITY, ..Default::default() };
         b.pay_out(1.2, mat, &mut fell);
-        assert!((fell.heat / (0.5 * (300.0 + 200.0) * paid) - 1.0).abs() < 1e-3 && !fell.lets_go, "{fell:?}");
+        assert!((fell.heat / (0.5 * (300.0 + 200.0) * paid) - 1.0).abs() < 1e-3 && fell.fell_from == 0.0, "{fell:?}");
+        // From 250 N: what stood beyond that has slid at 200 N, the rest goes with the energy from 250 N to 200 N.
+        let mut fell = sim_core::Loose { limit: 200.0, fell_from: 250.0, ..Default::default() };
+        b.pay_out(1.2, mat, &mut fell);
+        assert!((fell.heat / (0.5 * paid * (200.0 + 225.0)) - 1.0).abs() < 1e-3, "{fell:?}");
         assert_eq!(b.section_held(1.2, mat, 0.0, 0.0, 200.0).tension, 200.0);
         let once = clamp;
         b.pay_out(1.19, mat + paid, &mut clamp);
@@ -2280,6 +2307,74 @@ preload_n = 200.0
         let open = work - lost - stored - g.loose.heat;
         assert!(open.abs() < 2e-3 * work, "{open} J of {work} J: {lost} lost, {stored} stored, {} slid", g.loose.heat);
         assert_eq!((run(f64::INFINITY).0.loose.slipped, run(f64::INFINITY).0.loose.heat), (0.0, 0.0));
+    }
+
+    /// The rotor of a loose gear turned at 0.5 rad/s of the output against a held output, 1e-4 s a step, with the limit at
+    /// the output `limit(step)`: the work at the rotor, the losses, the friction's heat and what is stored at the end.
+    fn turned(g: &mut Gearbox, steps: usize, limit: impl Fn(usize) -> f64) -> [f64; 4] {
+        let (dt, w, mut u, mut phi) = (1e-4, 0.5 * g.ratio, 0.0, 0.0);
+        let (mut work, mut lost) = (0.0, 0.0);
+        g.loose.limit = limit(0) / g.ratio;
+        g.commit_with(0.0, 0.0, u);
+        for step in 0..steps {
+            let now = limit(step) / g.ratio;
+            if now < g.loose.limit {
+                g.loose.fell_from = g.loose.limit;
+            }
+            g.loose.limit = now;
+            let powers = |g: &Gearbox, phi: f64, u: f64| {
+                (g.torque_with(phi, w, 0.0, 0.0, u).rotor * w, g.loss_power_with(phi, w, 0.0, 0.0, u))
+            };
+            let before = powers(g, phi, u);
+            phi += w * dt;
+            u += dt * g.arm(phi, 0.0, u).1;
+            g.commit_with(phi, 0.0, u);
+            let after = powers(g, phi, u);
+            work += 0.5 * dt * (before.0 + after.0);
+            lost += 0.5 * dt * (before.1 + after.1);
+        }
+        [work, lost, g.loose.heat, g.energy_with(phi, 0.0, u)]
+    }
+
+    /// By hand: a hub that slides at 0.5 rad/s for 0.1 s while its limit falls from 2 to 1 N m takes the mean limit times the
+    /// way, 1.5 x 0.05 J, and what the spring of 1e4 N m/rad lets go of, (2^2 - 1^2) / 2e4 J. (The energy the springs would
+    /// have wound up to within each step, taken for heat, made it 1/8 too much here.)
+    #[test]
+    fn a_hub_that_slides_while_its_limit_falls_takes_the_limit_times_the_way() {
+        let mut g = Gearbox { half_backlash: 0.0, ..gearbox() };
+        // Wound up to 2 N m first, 4 steps, and as long again.
+        let [work, lost, heat, stored] = turned(&mut g, 1010, |k| 2.0 - (k.saturating_sub(10) as f64) * 1e-3);
+        let (by_hand, first) = (1.5 * 0.05 + 3.0 / 2e4, 2.0 * 6.0 * 5e-5);
+        assert!((heat / (by_hand + first) - 1.0).abs() < 2e-3, "{heat} J, by hand {}", by_hand + first);
+        assert!(
+            (work - lost - heat - stored).abs() < 1e-3 * work,
+            "{work} J: {lost} lost, {heat} slid, {stored} stored"
+        );
+    }
+
+    /// By hand: a hub that passes 2 N m of a spring of 1e4 N m/rad with a Maxwell arm of as much beside it (too slow to
+    /// relax) slides once both together pull 2 N m, at 1e-4 rad, with 2^2 / (2 x 2e4) = 1e-4 J stored, and takes 2 N m times
+    /// the rest of the way. (Wound on until the spring alone pulled it, they stored 4e-4 J, more than was put in to there.)
+    #[test]
+    fn a_hub_slides_by_what_springs_and_arm_pull_together() {
+        let mut g = Gearbox { half_backlash: 0.0, relax_stiffness: 1e4, relax_time: 1e6, ..gearbox() };
+        let [work, lost, heat, stored] = turned(&mut g, 20, |_| 2.0);
+        assert!((stored / 1e-4 - 1.0).abs() < 1e-6, "{stored} J stored, by hand 1e-4");
+        assert!((heat / (2.0 * 9e-4) - 1.0).abs() < 1e-6 && lost.abs() < 1e-9, "{heat} J slid, {lost} J lost");
+        assert!((work - heat - stored).abs() < 1e-6 * work, "{work} J: {heat} slid, {stored} stored");
+    }
+
+    /// By hand: teeth that pass 1 N m where the gear's hysteresis alone holds 3: the hysteresis holds the 1 N m, stores
+    /// 1 / (2 sigma) = 5e-5 J, and the teeth take 1 N m times the way.
+    #[test]
+    fn teeth_that_hold_less_than_the_hysteresis_take_all_that_goes_in() {
+        let mut g = Gearbox { hysteresis: 3.0, ..gearbox() };
+        g.anchor = [0.0, 3.0];
+        let [work, lost, heat, stored] = turned(&mut g, 1000, |_| 1.0);
+        let way = 0.05 - g.half_backlash;
+        assert!((work / way - 1.0).abs() < 2e-3 && (stored / 5e-5 - 1.0).abs() < 1e-3, "{work} J in, {stored} stored");
+        // The 3 N m it stood at, 9 / (2 sigma), were let go of.
+        assert!((heat - work - 4e-4).abs() < 1e-3 * work && lost.abs() < 1e-3 * work, "{heat} J slid, {lost} lost");
     }
 
     #[test]

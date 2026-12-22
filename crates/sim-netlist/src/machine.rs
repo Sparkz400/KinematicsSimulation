@@ -4103,7 +4103,8 @@ impl Machine for ConfigMachine {
             let (n, m) = (self.n(), self.m());
             for kk in 0..m {
                 let (phi, theta) = (s[n + m + kk], self.output(s, kk).0);
-                self.gears[kk].commit(phi, theta);
+                let u = self.arm(s, kk);
+                self.gears[kk].commit_with(phi, theta, u);
             }
             let (geo, mat, longer) = (self.geo(&s[..n]), self.mat(s), self.lean_lengths(s).0);
             for (i, sec) in self.sections.iter_mut().enumerate() {

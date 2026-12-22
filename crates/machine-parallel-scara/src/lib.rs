@@ -1234,7 +1234,8 @@ impl Machine for ParallelScara {
             }
             let (at, n) = (self.planar_len(), self.extra_len());
             for (e, x) in self.extras.iter_mut().enumerate() {
-                x.joint.gearbox.commit(s[at + n * e + 3], s[at + n * e]);
+                let u = x.arm(&s[at + n * e..]);
+                x.joint.gearbox.commit_with(s[at + n * e + 3], s[at + n * e], u);
             }
         }
     }

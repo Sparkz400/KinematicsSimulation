@@ -1740,8 +1740,8 @@ refused (`error-fault-unknown-part`, `error-fault-unknown-kind`), and so is one 
 | `pinion` | `slip` | a rack's pinion likewise | `clamp_torque_share_at_full` |
 | `coupling` | `slip` | a coupling's hub likewise, on any drive with a shaft | `clamp_torque_share_at_full` |
 | `gearbox` | `teeth_stripped` | a gearbox (ratio not 1) rides over its stripped teeth likewise | `teeth_torque_share_at_full` (0.02) |
-| `clamp` | `slip` | the belt's end on the carriage pays belt out above the law's share / severity of the pretension; needs `belt.pretension_n` above 0 | `belt_clamp_share_at_full` (1) |
-| `web` | `slip` | the web slides on the winder's dancer roller where its spans' pulls differ by more than exp(π μ), μ the law's friction / severity | `web_friction_at_full` (0.01) |
+| `clamp` | `slip` | the belt's end on the carriage pays belt out above the law's share / severity of the pretension; needs `belt.pretension_n` above 0 | `belt_clamp_share_at_full` (0.5) |
+| `web` | `slip` | the web slides on the winder's dancer roller where its spans' pulls differ by more than exp(π μ), μ the law's friction / severity | `web_friction_at_full` (0.005) |
 | `pulley` | `bore_wear` | severity × law of play between shaft and pulley | `pulley_play_at_full_rad` (0.01 rad) |
 | `screw` | `nut_loose` | severity × law of play between nut and carriage | `nut_play_at_full_m` (0.2 mm) |
 | `screw` | `bearing_play` | severity × law of axial play in the fixed bearing | `bearing_play_at_full_m` (0.1 mm) |
