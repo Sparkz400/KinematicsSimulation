@@ -3926,13 +3926,14 @@ impl Machine for ConfigMachine {
         if !self.elastic {
             return Vec::new();
         }
-        let geo = self.geo(&self.joints(tool_pose));
+        let q = self.joints(tool_pose);
+        let geo = self.geo(&q);
         let whole = sim_components::control::rigid_inertias(self, tool_pose);
         (0..self.m())
             .map(|kk| {
                 let belt: f64 = self.sections.iter().zip(&geo).map(|(s, l)| s.f[kk] * s.f[kk] * self.belt.ea / l).sum();
                 let belt = if belt > 0.0 { 1.0 / (self.r[kk] * self.r_mat[kk] * belt) } else { 0.0 };
-                let gear = self.gears[kk].at(self.pulley_angle(kk, tool_pose));
+                let gear = self.gears[kk].at(self.pulley_angle(kk, &q));
                 let spring = 1.0 / (1.0 / gear.stiffness + belt);
                 sim_core::Train::of(spring / (self.ratio[kk] * self.ratio[kk]), self.j_rotor[kk], whole[kk])
             })
