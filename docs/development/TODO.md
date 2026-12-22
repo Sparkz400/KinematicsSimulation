@@ -1,8 +1,24 @@
-# Open after the 1.1.0 round
+# Open after the 1.2.0 round
 
 What is not built is in [ROADMAP.md](../../ROADMAP.md); what is estimated, chosen or left out, with its size, is in
 [estimates-and-open-items.md](estimates-and-open-items.md). This file lists what is left after the round that
-finished the physics audit of 21 and 22 November 2026 (state of 26 November 2026).
+finished the physics audit of 21 and 22 November 2026, and after the round for 1.2.0 (state of 22 December 2026).
+
+## Open from the round for 1.2.0
+
+Details are in [PROGRESS.md](PROGRESS.md), in the sections of 22 December 2026.
+
+- Margins: the T-gantry's two configs fall under 35 degrees at the lower bound of the belt's damping at poses no sweep
+  judges; the hexapod's reserve is 0.06 dB; the search can miss a resonance damped below about 0.05 %.
+- Faults: 61 rows of the [catalogue](fault-catalogue.md) are not built, 25 in part. The rotary hexapod's energy budget is
+  0.15 % off with play or slip, cause unknown; the toggle press's 0.6 % at its end stop. A platform come loose is a level
+  box to the self-collision, and fallen parts touch nothing.
+- Diagnosis: its thresholds were tuned on the twelve machines it was judged on.
+- Time-optimal: no test guards the 2 % reserve; the app times the cycle on the window's thread in some places.
+- Simple mode: the slowest machines take minutes to a first result; "Make it work" was not timed to its end on the
+  palletiser, the planar cable robot and the hexapod.
+- 3D view: the wafer handler has no mast, the rotary table's motor stands free beside it, the crane's hook and load are
+  small, and fallen parts come to rest about 5 cm above the floor drawn.
 
 ## Physics still open (limits the models keep)
 
@@ -26,7 +42,7 @@ finished the physics audit of 21 and 22 November 2026 (state of 26 November 2026
 ## Data and verification (no code can close these)
 
 - Section 1 of the open-items list: measured traces of the project's own machines, unpublished motor data.
-- Section 7: the catalogue rows never checked against a vendor PDF (Apex, Beckhoff, B&R, Gates, HIWIN, Kollmorgen,
-  Lenze, Megadyne, Mitsubishi, Neugart, SEW, Wittenstein, Yaskawa; Festo EGC / ELGA; Harmonic Drive CSF / CSG; Rexroth
-  MS2N / ctrlX): fetch the PDFs and check row by row.
+- Section 7: the catalogue rows whose vendor document could not be had on 22 December 2026: Kollmorgen AKM / AKM2G / AKD
+  (bot check on kollmorgen.com), Rexroth MS2N (behind a sign-in), THK (site down). Harmonic Drive CSF / CSG: check against
+  TI-26108 once harmonicdrive.net serves it again (and settle the hysteresis loss at ratio 50).
 - Install the MSI and the .deb once each on a clean machine.

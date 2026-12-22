@@ -72,3 +72,8 @@ error-delta-outside-envelope = Das Ziel liegt außerhalb des Arbeitsraums.
 error-delta-out-of-reach = Die Arme reichen nicht bis zum Ziel.
 error-delta-joint-stop = Ein Arm müsste für das Ziel über seinen Anschlag hinaus.
 error-delta-singularity = Das Ziel liegt zu nahe an einer Singularität der Kinematik.
+
+# Die Karte der Maschine im einfachen Modus der App.
+machine-delta-h4-simple = Schneller Greifer mit vier Armen
+machine-delta-h4-simple-what = Vier Arme teilen sich die Arbeit und drehen das Teil auch.
+machine-delta-h4-simple-for = Gut für schnelles Greifen, wenn die Teile ein paar Kilogramm wiegen.

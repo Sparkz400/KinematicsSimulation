@@ -398,13 +398,18 @@ fn a_forming_stroke_takes_the_hand_worked_energy_from_the_motor() {
 
 /// Friction feedforward from the machine's own model (`steady_friction`), without gravity: at a crank speed of 2 rad/s
 /// the crank's bearings and the links' pins slide with 1 N m + 0.2 N m s/rad * 2 rad/s = 1.4 N m, through 10 and 0.97:
-/// 0.1443299 N m; the motor shaft at 20 rad/s 0.05 + 2e-4 * 20 = 0.054 N m. 0.1983299 N m in all, its negative backwards.
+/// 0.1443299 N m; the motor shaft at 20 rad/s 0.05 + 2e-4 * 20 = 0.054 N m: 0.1983299 N m, its negative backwards. The
+/// slide and the links speeding up at a steady crank take h = (J_k phi' phi'' + m_x x' x'') q'^2 at the crank
+/// besides. At q = -1 rad the circles' knee and its differences give phi' = -0.3199653, phi'' = -0.0748872,
+/// x' = 0.0307299 m, x'' = -0.0219047 m; J_k = (2 / 3 + 1.25 + 1) kg x 0.15^2 = 0.065625 kg m^2, m_x = 20 + 1 + 8 = 29 kg:
+/// h = (0.0015725 - 0.0195206) x 4 = -0.071793 N m, whose loss h (1 / 0.97 - 1) / 10 = -0.000222 N m comes on top, the
+/// same both ways: 0.1981079 N m forward, -0.1985519 N m backward.
 #[test]
 fn the_steady_friction_is_the_hand_calculated_one() {
     let m = (TOGGLE_PRESS.build)(&shipped(&["effects.gravity = false"])).unwrap();
     let mut out = [0.0];
-    for v in [2.0, -2.0] {
+    for (v, by_hand) in [(2.0, 0.1981079), (-2.0, -0.1985519)] {
         m.steady_friction(&[-1.0], &[v], &mut out);
-        assert!((out[0] - 0.1983299 * v.signum()).abs() < 1e-6, "{v}: {out:?}");
+        assert!((out[0] - by_hand).abs() < 1e-6, "{v}: {out:?} against {by_hand}");
     }
 }

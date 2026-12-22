@@ -148,7 +148,7 @@ fn string_literals(source: &str) -> Vec<String> {
 }
 
 fn window_sources() -> String {
-    ["src/main.rs", "src/ui.rs", "src/ui/search_views.rs", "src/views.rs"]
+    ["src/main.rs", "src/ui.rs", "src/ui/search_views.rs", "src/ui/simple.rs", "src/model/simple.rs", "src/views.rs"]
         .map(|f| std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(f)).unwrap())
         .concat()
 }
@@ -184,7 +184,8 @@ fn window_code_holds_no_text_for_the_user() {
 fn every_label_exists_in_every_language() {
     let ui_keys: Vec<String> = string_literals(&window_sources())
         .into_iter()
-        .filter(|l| (l.starts_with("ui-") || l.starts_with("lang-") || l.starts_with("charts-")) && !l.contains('{'))
+        .filter(|l| ["ui-", "lang-", "charts-", "simple-"].iter().any(|p| l.starts_with(p)))
+        .filter(|l| !l.contains('{') && !l.ends_with('-'))
         .collect();
     assert!(ui_keys.len() >= 15);
     let mut model = Model::new(MACHINES[0], "en");
@@ -564,8 +565,12 @@ const UNREAD: [(usize, &str); 5] = [
 /// nor field weakening changed anything within a cycle (14 November 2026). A crane's (31) weak drive keeps 1.5
 /// times the hoist's holding torque, 7.8 N m, for its bridge and trolley too, which its short positioning cycle (0.2 m
 /// at 0.4 m/s2) asks some 0.6 N m of (16 November 2026). Its hook stays 2.85 m high or more in the cycle, its load
-/// never down on the floor (crane.floor_height_m 0.5).
-const CANNOT_ACT: [(usize, &str); 11] = [
+/// never down on the floor (crane.floor_height_m 0.5). On machine 30 a run with the voltage limit or field
+/// weakening off from its start is the same bit for bit; they passed here only because a reload set its coils' temperatures back to 0
+/// (22 December 2026).
+const CANNOT_ACT: [(usize, &str); 13] = [
+    (30, "effects.voltage_limit"),
+    (30, "effects.field_weakening"),
     (31, "effects.floor_contact"),
     (31, "effects.torque_limit"),
     (17, "effects.torque_limit"),
@@ -2219,8 +2224,16 @@ fn a_path_is_planned_run_and_analysed_in_the_app(entry: &'static MachineEntry) {
         let reserve = cfg.f64("profile.torque_reserve").unwrap();
         let gears_bind =
             judged.iter().any(|v| matches!(v.check, "gearbox-peak" | "pulley-torque") && v.value > reserve * v.limit);
+        // Or where the limits over the whole path (profile.time_optimal_cycle_limits, since 22 December 2026) slow it.
+        let planned = |cfg: &Config| {
+            sim_components::Sim::new(entry, cfg).unwrap().plan_path(&pieces, true).unwrap().last().unwrap().0
+        };
+        let mut points_only = cfg.clone();
+        points_only.set_text("profile.time_optimal_cycle_limits = false").unwrap();
+        let free = planned(&points_only);
+        let cycle_binds = free < planned(&cfg) && free < slow;
         assert!(
-            (fast < slow || belts_bind || gears_bind) && model.outdated(Analysis::Path),
+            (fast < slow || belts_bind || gears_bind || cycle_binds) && model.outdated(Analysis::Path),
             "{}: {fast} s as fast as the motors allow, {slow} s within the axis limits",
             entry.id
         );

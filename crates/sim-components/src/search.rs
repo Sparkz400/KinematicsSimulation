@@ -32,6 +32,9 @@ pub struct Figures {
     pub inertia_ratio: f64,
     /// Cycle time, s; over a duty mix the mean per cycle, weighted.
     pub cycle_s: f64,
+    /// Where the candidate passes only because a time-optimal cycle was slowed for it (`CycleLoad::unslowed`): the cycle
+    /// time as fast as its torque allows, s, over a duty mix as `cycle_s`; `None` for a cycle at its full speed.
+    pub unslowed_s: Option<f64>,
     /// What the motor and drive leave to the config's estimates (`catalog::estimated_data`); empty: all from the catalogue.
     pub estimated: Vec<&'static str>,
 }
@@ -310,6 +313,10 @@ pub fn figures(
     let highest = |values: Vec<f64>| values.into_iter().filter(|x| !x.is_nan()).reduce(f64::max).unwrap_or(f64::NAN);
     out.energy_j = runs.iter().map(|(w, load, _)| w * supply_energy(cfg, load)).sum::<f64>() / weight;
     out.cycle_s = runs.iter().map(|(w, load, _)| w * load.duration).sum::<f64>() / weight;
+    if runs.iter().any(|(_, load, _)| load.unslowed.is_some()) {
+        let full = |load: &CycleLoad| load.unslowed.unwrap_or(load.duration);
+        out.unslowed_s = Some(runs.iter().map(|(w, load, _)| w * full(load)).sum::<f64>() / weight);
+    }
     let mut thermal = Vec::new();
     for (k, m) in first.motors.iter().enumerate().filter(|(k, _)| ours(k)) {
         let tau = catalog::motor_config(cfg, &m.id)?.positive("motor.thermal_time_constant_s")?;
@@ -331,7 +338,7 @@ pub fn figures(
 
 /// What a search can be ranked by (`rank_by`), lower better: the cost (`Candidate::cost`), the margin (the tightest
 /// check's utilisation, `Candidate::tightest`), the energy per cycle, the following error, the thermal utilisation, the
-/// inertia ratio (`Figures`), and the drive's size, its rated output current (`catalog::drives_for`; the catalogue
+/// inertia ratio, the cycle time (`Figures`), and the drive's size, its rated output current (`catalog::drives_for`; the catalogue
 /// has no weight of a drive, so the cost leaves it out).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Criterion {
@@ -342,12 +349,13 @@ pub enum Criterion {
     Thermal,
     Inertia,
     Drive,
+    Time,
     /// The user's price (`Candidate::price`, from `--prices`); infinite for a candidate without one.
     Price,
 }
 
 /// The criteria by the names `--rank-by` takes.
-pub const CRITERIA: [(&str, Criterion); 8] = [
+pub const CRITERIA: [(&str, Criterion); 9] = [
     ("cost", Criterion::Cost),
     ("margin", Criterion::Margin),
     ("energy", Criterion::Energy),
@@ -355,6 +363,7 @@ pub const CRITERIA: [(&str, Criterion); 8] = [
     ("thermal", Criterion::Thermal),
     ("inertia", Criterion::Inertia),
     ("drive", Criterion::Drive),
+    ("time", Criterion::Time),
     ("price", Criterion::Price),
 ];
 
@@ -370,6 +379,7 @@ impl Criterion {
             Criterion::Error => figure(&|f| f.following_error_m),
             Criterion::Thermal => figure(&|f| f.thermal),
             Criterion::Inertia => figure(&|f| f.inertia_ratio),
+            Criterion::Time => figure(&|f| f.cycle_s),
             Criterion::Drive => {
                 catalog::drives_for(c.supply).into_iter().find(|d| d.0 == c.drive).map_or(f64::INFINITY, |d| d.1)
             }
@@ -412,9 +422,10 @@ pub fn rank_by(found: &mut [Candidate], by: &[(Criterion, f64)]) {
     found[..passing].sort_by_cached_key(score);
 }
 
-/// The criteria the search's front is drawn over: cost, the drive's size, margin, energy and following error.
-pub const FRONT: [Criterion; 5] =
-    [Criterion::Cost, Criterion::Drive, Criterion::Margin, Criterion::Energy, Criterion::Error];
+/// The criteria the search's front is drawn over: cost, the drive's size, margin, energy, following error and the cycle
+/// time (alike for all but on a time-optimal cycle, where a small motor passes by being slower).
+pub const FRONT: [Criterion; 6] =
+    [Criterion::Cost, Criterion::Drive, Criterion::Margin, Criterion::Energy, Criterion::Error, Criterion::Time];
 
 /// Which candidates are on the search's front: passing, and no other passing one is as good in every criterion of
 /// `FRONT` and better in one (`analysis::non_dominated_indices`). One of two alike is on it.
@@ -1130,6 +1141,44 @@ mod tests {
         assert_eq!(front(&found), [true, true, false]);
     }
 
+    /// A small motor that passes a time-optimal cycle by being slower is not the equal of a bigger one that keeps the time:
+    /// the bigger one, dearer and no better in anything else, is on the front too, and `--rank-by time` puts it first.
+    #[test]
+    fn a_motor_that_passes_by_being_slower_does_not_beat_one_that_keeps_the_time() {
+        let candidate = |cost: f64, cycle: f64, unslowed: Option<f64>| Candidate {
+            cost,
+            result: Some((
+                test_load(),
+                vec![Verdict { check: "motor-peak", motor: None, value: 0.5, limit: 1.0, ok: true }],
+            )),
+            figures: Some(Figures { cycle_s: cycle, unslowed_s: unslowed, ..Figures::default() }),
+            ..Candidate::default()
+        };
+        let mut found = vec![candidate(10.0, 1.4, Some(1.0)), candidate(20.0, 1.0, None), candidate(30.0, 1.0, None)];
+        assert_eq!(front(&found), [true, true, false]);
+        rank_by(&mut found, &parse_ranking("time").unwrap());
+        assert_eq!(found[0].cost, 20.0);
+        let figures = |load: CycleLoad| {
+            let entry = MachineEntry {
+                id: "none",
+                key: "none",
+                default_config: "",
+                i18n: &[],
+                simple: "",
+                build: |_| Err(ConfigError::Invalid("no machine".into())),
+                suite_configs: Vec::new,
+            };
+            figures(&entry, &Config::parse("format_version = 1").unwrap(), "", &[(1.0, load, Vec::new())], Vec::new())
+                .unwrap()
+        };
+        // Told where the cycle was slowed, with the time it takes without the limits.
+        assert_eq!(
+            figures(CycleLoad { duration: 1.4, unslowed: Some(1.0), ..CycleLoad::default() }).unslowed_s,
+            Some(1.0)
+        );
+        assert_eq!(figures(CycleLoad { duration: 1.4, ..CycleLoad::default() }).unslowed_s, None);
+    }
+
     /// A check that passes against a limit of 0 has no share of it (0 / 0 is NaN): `figures` leaves it out of the table,
     /// as `Candidate::tightest` does, and a check that fails against 0 stays in, as infinitely far over.
     #[test]
@@ -1139,6 +1188,7 @@ mod tests {
             key: "none",
             default_config: "",
             i18n: &[],
+            simple: "",
             build: |_| Err(ConfigError::Invalid("no machine".into())),
             suite_configs: Vec::new,
         };

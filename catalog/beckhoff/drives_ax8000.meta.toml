@@ -24,6 +24,7 @@ dc_link_capacitance: the module's own "Capacitance". AX8525 and AX8540 share one
 Empty because the document does not give them: the nominal DC link voltage, the resistance of the internal braking
   resistors, the chopper's switch-on voltage and the overvoltage trip level. The document gives a maximum DC link
   voltage of 848 V DC for every module; it does not say whether that is the trip level, so it is not taken.
+Checked 2026-12-22 row by row against the operating instructions AX8000 version 2.4.1 (2026-12-02; the rows were typed in from 2.4.0), sections 4.3.1, 4.3.2 and 4.4 (pages 49 to 55): all 12 rows, every value found and unchanged (rated and peak current at 400 V and 480 V, 5 s, DC link capacitance, internal braking resistor of the AX8525 / AX8540).
 '''
 
 [[sources]]

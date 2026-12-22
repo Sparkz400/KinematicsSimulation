@@ -265,15 +265,19 @@ fn the_dynamics_with_the_legs_parts_agree_with_the_lagrange_equations() {
 /// nut's preload, 0.05 / sqrt(tan b) Fpr l / 2 pi with tan b = 0.01 / (pi 0.025): 0.133809 N m at the screw, times
 /// 2 pi / 0.01 = 628.3185: 84.0749 N; plus 60 N s/m x 0.0877328: 109.3388 N. Through the screw's ratio and its 0.9 (the
 /// power, 9.6 W, far above the 0.5 W the efficiency fades in): 109.3388 / (628.3185 x 0.9) = 0.193354 N m. The motor
-/// shaft at 628.3185 x 0.0877328 = 55.1241 rad/s: 0.05 tanh(110.2) + 2e-4 x 55.1241 = 0.061025 N m. So 0.254378 N m at
-/// every motor.
+/// shaft at 628.3185 x 0.0877328 = 55.1241 rad/s: 0.05 tanh(110.2) + 2e-4 x 55.1241 = 0.061025 N m. So 0.254378 N m
+/// without the weight. The screw also loses on the weight the leg holds up. By virtual work, per leg and per metre of the
+/// platform's rise: (25 + 30) / 6 = 9.166667 kg of platform and payload; the rod part's 1.2 kg, 0.175 m along the leg from
+/// the platform joint, rises by 1 - 0.175 / L (1 - 0.48^2 / L^2) = 0.926338; the body part's 2.8 kg, 0.1 m from the base
+/// joint, by 0.1 / L (1 - 0.48^2 / L^2) = 0.042093. 10.396133 kg x 9.80665 over the leg's own 0.8773279 m are 116.2065 N,
+/// and 116.2065 / 628.3185 x (1 / 0.9 - 1) = 0.020550 N m: 0.274928 N m at every motor.
 #[test]
 fn the_steady_friction_of_a_rising_platform_is_the_hand_calculated_one() {
     let machine = (ENTRY.build)(&ENTRY.config()).unwrap();
     let mut out = [0.0; 6];
     machine.steady_friction(&[0.0, 0.0, 0.48, 0.0, 0.0, 0.0], &[0.0, 0.0, 0.1, 0.0, 0.0, 0.0], &mut out);
     for (k, torque) in out.iter().enumerate() {
-        assert!((torque - 0.254378).abs() < 1e-5, "motor {k}: {torque} N m");
+        assert!((torque - 0.274928).abs() < 1e-5, "motor {k}: {torque} N m");
     }
 }
 
@@ -301,39 +305,41 @@ fn the_steady_friction_of_a_rising_platform_is_the_hand_calculated_one() {
 /// Re-recorded on 21 November 2026 for the screws' damper keeping its ratio along the stroke (`Gearbox::at`, c_c
 /// following sqrt(K_c)): motor 2's energy fed back by -0.12 %, the peak torques by -0.08 to +0.08 %, the rest by less
 /// than 0.03 %.
+/// Re-recorded on 22 December 2026 for the speed loop's gain (0.4 to 0.36) and the friction feedforward that holds the
+/// friction where the plan stops: with the old gain and the feedforward off every figure is the former one.
 #[test]
 fn the_default_cycle_keeps_its_figures() {
     const BEFORE: [f64; 30] = [
-        1.0121780648600949,
-        0.3003901602967844,
-        11.338606313964462,
-        1.0514419278973062,
-        0.665754611419263,
-        0.2459995226785837,
-        3.8041665506364417,
-        0.23743081976018035,
-        1.1253649349658366,
-        0.4723077532520366,
-        27.708623713197326,
-        3.9528759991736453,
-        0.9705969825759287,
-        0.43304444592653696,
-        26.89949320162128,
-        3.099136034687871,
-        0.8870939774456742,
-        0.34549866021231895,
-        18.323993571541752,
-        0.6382490608943987,
-        1.1059047877719177,
-        0.3565166176160971,
-        13.620141659807086,
-        0.9047132456070748,
-        8.299180037585714e-06,
-        2.0267577002557e-06,
-        1.10214065468721e-05,
-        1.3718960795220949e-05,
-        4.023680972776297e-06,
-        2.486867965877748e-05,
+        1.006238043948431,
+        0.30031447087853713,
+        11.33717612522618,
+        1.0494706266312777,
+        0.6664635264512708,
+        0.2459553031590512,
+        3.8024673599197967,
+        0.23580690252950004,
+        1.1245834764086475,
+        0.47223601368054474,
+        27.70621014724561,
+        3.952142303024445,
+        0.9688624618400249,
+        0.43298365915989995,
+        26.89927151068225,
+        3.0990438122548594,
+        0.8819073607070308,
+        0.34544512349785583,
+        18.323724316670912,
+        0.6383117076502782,
+        1.1051435126129443,
+        0.3564545081774406,
+        13.618493870363116,
+        0.9038016184465174,
+        8.719978205829495e-6,
+        2.173390774770614e-6,
+        1.1541906083231512e-5,
+        1.3633795828157458e-5,
+        3.874429889407771e-6,
+        2.472520372383372e-5,
     ];
     assert_figures("hexapod", &cycle_figures(&ENTRY), &BEFORE, 1e-3);
 }

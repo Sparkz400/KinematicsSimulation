@@ -85,6 +85,7 @@ pub static PLANAR: MachineEntry = MachineEntry {
     key: "machine-cable-planar",
     default_config: concat!(include_str!("../config/common.toml"), "\n", include_str!("../config/planar.toml")),
     i18n: I18N,
+    simple: include_str!("../simple/cable-planar.toml"),
     build,
     suite_configs: || suite_configs(&PLANAR),
 };
@@ -94,6 +95,7 @@ pub static SPATIAL: MachineEntry = MachineEntry {
     key: "machine-cable-spatial",
     default_config: concat!(include_str!("../config/common.toml"), "\n", include_str!("../config/spatial.toml")),
     i18n: I18N,
+    simple: include_str!("../simple/cable-spatial.toml"),
     build,
     suite_configs: || suite_configs(&SPATIAL),
 };
@@ -441,6 +443,13 @@ pub struct CableRobot {
     /// Per cable: snapped (`cable.<n>`/`snap`, from severity 0.5), so that it pulls and weighs nothing and holds no energy; the winch
     /// goes on spooling it.
     cut: Vec<bool>,
+    /// Per cable: how much more it pays out per turn than its bare drum would (`spooling`: it lies on its own turns), and its length
+    /// at the start pose, where the drum is wound right: what is off the drum is l + share (l - wound) at the drum's l (`paid`).
+    spooling: Vec<f64>,
+    wound: Vec<f64>,
+    /// `spooling`'s share and `anchor_shift`'s way (m) at severity 1 (`fault_law`).
+    spooling_at_full: f64,
+    shift_at_full: f64,
     /// Per winch the mass at its cable: the drum's J / r^2, with effects.cable_inertia and the cable's mass the cable
     /// running at the drum's speed too, rho (capacity + run).
     drum_mass: Vec<f64>,
@@ -654,7 +663,7 @@ impl CableRobot {
         } else {
             given.iter().map(|a| scale(*a, 1.0 / norm(*a))).collect()
         };
-        let robot = Self {
+        let mut robot = Self {
             rope,
             cable_moving,
             runs: runs.clone(),
@@ -681,6 +690,10 @@ impl CableRobot {
             elastic: cfg.bool("effects.cable_stretch")?,
             winches: vec![winch; m],
             cut: vec![false; m],
+            spooling: vec![0.0; m],
+            wound: vec![0.0; m],
+            spooling_at_full: sim_components::inject::law(cfg, "drum_radius_added_at_full")?,
+            shift_at_full: sim_components::inject::law(cfg, "cable_anchor_shift_at_full_m")?,
             drum_mass: runs.iter().map(|r| drum_mass + cable_moving + rope * r).collect(),
             drum_radius,
             thermal: ThermalFeedback::from_config(cfg)?,
@@ -694,6 +707,9 @@ impl CableRobot {
             last_forward: LastForward::default(),
             last_torque: LastTorque::default(),
         };
+        if let Some(spans) = cfg.f64s("start.pose").ok().filter(|p| p.len() == n).and_then(|p| robot.spans(&p)) {
+            robot.wound = spans.iter().map(|s| s.length).collect();
+        }
         let mut torque = vec![0.0; m];
         robot.equilibrium(&robot.home, &mut Vec::new(), &mut torque);
         if !torque.iter().all(|t| t.is_finite()) {
@@ -1101,7 +1117,7 @@ impl CableRobot {
             return Some(spans.iter().map(|s| s.length).collect());
         }
         let t = self.rest_tensions(&spans, pose)?;
-        Some(spans.iter().zip(&t).map(|(s, t)| self.free_for(s, *t)).collect())
+        Some(spans.iter().zip(&t).enumerate().map(|(k, (s, t))| self.on_drum(k, self.free_for(s, *t))).collect())
     }
 
     /// `rest_lengths` inside the wrench-feasible workspace, `None` outside it.
@@ -1114,7 +1130,8 @@ impl CableRobot {
     /// last step, `None` where it does not settle (the tool NaN).
     fn settle(&self, motors: &[f64], tool: &mut [f64], warm: Option<Forwarded>) -> Option<MassMatrix> {
         let (n, m) = (self.n(), self.m());
-        let free: PerCable = (0..m).map(|k| motors[k] / self.winches[k].ratio()).collect();
+        let drums: PerCable = (0..m).map(|k| motors[k] / self.winches[k].ratio()).collect();
+        let (free, _) = self.paid(&drums, &drums);
         let stretch = if self.elastic { 1.0 + self.t_ref / self.ea } else { 1.0 };
         let stretched: PerCable = free.iter().map(|l| l * stretch).collect();
         let (start, mut chord) = match warm {
@@ -1331,6 +1348,8 @@ impl CableRobot {
     }
 
     /// Free lengths and their rates, rotor angles and speeds of a state.
+    ///
+    /// (See `paid` for the cable that is off the drums.)
     fn winch_state(&self, s: &[f64], spans: &[Span]) -> (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>) {
         let (n, m) = (self.n(), self.m());
         if self.elastic {
@@ -1344,6 +1363,22 @@ impl CableRobot {
         let rotor = (0..m).map(|k| ratio(k) * lengths[k]).collect();
         let speed = (0..m).map(|k| ratio(k) * rates[k]).collect();
         (lengths, rates.to_vec(), rotor, speed)
+    }
+
+    /// The free lengths of the cables off their drums and those lengths' rates, for the drums' own `l` and l' (`winch_state`); the
+    /// same without a spooling fault.
+    fn paid(&self, l: &[f64], rates: &[f64]) -> (PerCable, PerCable) {
+        let off = |k: usize| self.spooling[k];
+        (
+            (0..self.m()).map(|k| l[k] + off(k) * (l[k] - self.wound[k])).collect(),
+            (0..self.m()).map(|k| rates[k] * (1.0 + off(k))).collect(),
+        )
+    }
+
+    /// The drum's l for a cable of free length `paid`.
+    fn on_drum(&self, k: usize, paid: f64) -> f64 {
+        let off = self.spooling[k];
+        if off == 0.0 { paid } else { (paid + off * self.wound[k]) / (1.0 + off) }
     }
 
     fn brakes<'a>(&self, s: &'a [f64]) -> &'a [f64] {
@@ -1448,6 +1483,7 @@ impl CableRobot {
         let Some(spans) = self.spans(pose) else { return vec![f64::NAN; self.m()] };
         if self.elastic {
             let (free, free_rates, ..) = self.winch_state(s, &spans);
+            let (free, free_rates) = self.paid(&free, &free_rates);
             return self.tensions(&spans, &self.length_rates(&spans, xi), &free, &free_rates).platform.to_vec();
         }
         let (lengths, rates, ..) = self.winch_state(s, &spans);
@@ -1583,6 +1619,28 @@ impl CableRobot {
         (xi, rate)
     }
 
+    /// The rigid model at a steady twist: per winch, at the cable's speed L' = -A^T xi, the motor shaft's friction (with
+    /// the gearbox's drag) at i L' and what `gear` gives for the drum's bearings f(L') and the gearbox's loss on them and
+    /// on the cable's tension at rest there (`torques_for`), from the winch's number, the winch, f, that load and the speed.
+    fn friction_torques(
+        &self,
+        pos: &[f64],
+        vel: &[f64],
+        out: &mut [f64],
+        mut gear: impl FnMut(usize, &RotaryJoint, f64, f64, f64) -> f64,
+    ) {
+        let n = self.n();
+        let xi = self.twist(pos, &vel[..n]);
+        let Some(spans) = self.spans(&pos[..n]) else { return out.fill(0.0) };
+        let rates = self.length_rates(&spans, &xi);
+        let mut held = vec![0.0; self.m()];
+        self.torques_for(pos, &vec![0.0; n], &vec![0.0; n], &mut held);
+        for (k, w) in self.winches.iter().enumerate() {
+            let (i, v) = (w.ratio(), rates[k] / (1.0 + self.spooling[k]));
+            out[k] = w.shaft.torque(i * v) + gear(k, w, w.friction.torque(v), i * held[k], v);
+        }
+    }
+
     /// The motor torques of the rigid, loss-free model for a pose, twist and twist rate: the tensions of the
     /// distribution for the platform's wrench, and the winches' own inertia on the cables' length accelerations.
     fn torques_for(&self, pose: &[f64], xi: &[f64], xi_rate: &[f64], out: &mut [f64]) {
@@ -1602,8 +1660,10 @@ impl CableRobot {
         let curve = self.length_curvature(&spans, pose, xi);
         for k in 0..m {
             let j = &self.winches[k];
-            let lacc = curve[k] - (0..n).map(|r| a[r * m + k] * xi_rate[r]).sum::<f64>();
-            out[k] = (self.drum_mass[k] * lacc - t[k]) / j.ratio() + j.rotor_inertia * j.ratio() * lacc;
+            // The drum turns slower and holds more under a cable on its own turns (`paid`).
+            let off = 1.0 + self.spooling[k];
+            let lacc = (curve[k] - (0..n).map(|r| a[r * m + k] * xi_rate[r]).sum::<f64>()) / off;
+            out[k] = (self.drum_mass[k] * lacc - t[k] * off) / j.ratio() + j.rotor_inertia * j.ratio() * lacc;
         }
     }
 
@@ -1621,6 +1681,7 @@ impl CableRobot {
         let rigid = (!self.elastic).then(|| self.rigid_solve(s, torque));
         let damper = self.elastic.then(|| {
             let rates = self.length_rates(&spans, xi);
+            let (free, free_rates) = self.paid(&free, &free_rates);
             let t = self.tensions(&spans, &rates, &free, &free_rates);
             (0..m).map(|k| t.damper[k] * (rates[k] - free_rates[k])).collect::<Vec<_>>()
         });
@@ -1655,7 +1716,8 @@ impl CableRobot {
         let mut kinetic = 0.5 * (0..n * n).map(|rc| xi[rc / n] * mass[rc] * xi[rc % n]).sum::<f64>();
         let (p, _) = self.place(pose);
         let (free, free_rates, rotor, speed) = self.winch_state(s, &spans);
-        let potential = self.moving() * self.g * p[2] + self.cable_weight(&spans, self.elastic.then_some(&free[..])).1;
+        let (paid, _) = self.paid(&free, &free_rates);
+        let potential = self.moving() * self.g * p[2] + self.cable_weight(&spans, self.elastic.then_some(&paid[..])).1;
         let mut elastic = 0.0;
         for k in 0..m {
             let j = &self.winches[k];
@@ -1664,7 +1726,7 @@ impl CableRobot {
                 kinetic += 0.5 * self.drum_mass[k] * free_rates[k].powi(2) + 0.5 * j.rotor_inertia * speed[k].powi(2);
                 elastic += j.gearbox.energy(rotor[k], free[k]);
                 if !self.cut[k] {
-                    elastic += self.spring_energy(&spans[k], free[k]);
+                    elastic += self.spring_energy(&spans[k], paid[k]);
                 }
             } else {
                 kinetic += 0.5 * (self.drum_mass[k] + j.reflected_inertia()) * free_rates[k].powi(2);
@@ -1714,13 +1776,16 @@ impl CableRobot {
 }
 
 impl Machine for CableRobot {
-    /// The cables, which can snap (`cable.<winch id>`): a snapped one is gone from the platform's forces, the drum's and the energy, so
-    /// it needs the elastic cables.
+    /// The cables (`cable.<winch id>`), all of it with the elastic cables only: `snap`, a snapped one is gone from the platform's
+    /// forces, the drum's and the energy; `anchor_shift`, its pulley on the frame has given way towards the frame's middle, square to
+    /// the cable's run from the winch (`Cable::ref_x`), by `fault_law.cable_anchor_shift_at_full_m` times the severity;
+    /// `spooling`, the cable lies on its own turns, so that the drum's radius is larger by `fault_law.drum_radius_added_at_full` times
+    /// the severity and pays out and takes in that much more than the drive counts, right at the start pose alone.
     fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
         (0..self.m())
             .map(|k| sim_core::FaultPart {
                 id: format!("cable.{}", MOTOR_IDS[k]),
-                kinds: vec!["snap"],
+                kinds: vec!["snap", "anchor_shift", "spooling"],
                 needs: Some("cable_stretch"),
             })
             .collect()
@@ -1731,10 +1796,16 @@ impl Machine for CableRobot {
         else {
             return false;
         };
-        if kind != "snap" {
-            return false;
+        match kind {
+            "snap" => self.cut[k] = severity >= 0.5,
+            "anchor_shift" => {
+                let c = &mut self.cables[k];
+                c.exit = add(self.frame[k], scale(c.ref_x, severity * self.shift_at_full));
+            }
+            "spooling" => self.spooling[k] = severity * self.spooling_at_full,
+            _ => return false,
         }
-        self.cut[k] = severity >= 0.5;
+        self.last_forward.set(None);
         true
     }
     /// The platform (payload at its centre p) at its twist (v, w): m v, p x m v + R I R^T w. And each winch's spin on
@@ -1752,7 +1823,8 @@ impl Machine for CableRobot {
         let turning = mul(&matmul(&matmul(&r, &self.inertia), &transpose(&r)), w);
         (0..3).for_each(|k| f.angular[k] += turning[k]);
         if let Some(spans) = self.spans(pose) {
-            let (free, rates, _, speed) = self.winch_state(s, &spans);
+            let (drums, rates, _, speed) = self.winch_state(s, &spans);
+            let (free, paid_rates) = self.paid(&drums, &rates);
             for k in 0..self.m() {
                 // With effects.cable_inertia the cable still on the drum, rho (capacity - l), turns with it. The l paid out runs
                 // along its span: like its weight (the potential's), its mass is not in the frame's, nor its momentum.
@@ -1763,7 +1835,7 @@ impl Machine for CableRobot {
                 if self.cable_moving > 0.0 {
                     let anchor = add(p, mul(&r, self.cables[k].anchor));
                     let speed = add(v, cross(w, mul(&r, self.cables[k].anchor)));
-                    self.cable_momentum(&mut f, k, anchor, speed, free[k], rates[k]);
+                    self.cable_momentum(&mut f, k, anchor, speed, free[k], paid_rates[k]);
                 }
             }
         }
@@ -1878,9 +1950,10 @@ impl Machine for CableRobot {
                 (spans[k].length, t[k])
             };
             // At rest the gearbox holds the drum against its cable and the stops.
-            let out = -drum - j.output_torque(l, 0.0);
-            let rotor = j.ratio() * (l + if self.elastic { j.gearbox.static_twist(out) } else { 0.0 });
-            free[k] = l;
+            let (drum_l, drum) = (self.on_drum(k, l), drum * (1.0 + self.spooling[k]));
+            let out = -drum - j.output_torque(drum_l, 0.0);
+            let rotor = j.ratio() * (drum_l + if self.elastic { j.gearbox.static_twist(out) } else { 0.0 });
+            free[k] = drum_l;
             rotors[k] = rotor;
             torque[k] = j.ripple.invert(out / j.ratio(), rotor);
         }
@@ -1922,10 +1995,11 @@ impl Machine for CableRobot {
         let brakes = self.brakes(s);
         let a = self.structure(&spans);
         let rates = self.length_rates_with(&a, xi);
-        let t = self.tensions(&spans, &rates, free, free_rates);
-        let mut bias = self.platform_bias_at(&rot, &spans, Some(free), xi);
+        let (paid, paid_rates) = self.paid(free, free_rates);
+        let t = self.tensions(&spans, &rates, &paid, &paid_rates);
+        let mut bias = self.platform_bias_at(&rot, &spans, Some(&paid), xi);
         let springs: PerCable = (0..m).map(|k| t.platform[k] - t.damper[k]).collect();
-        bias.iter_mut().zip(self.sag_pull(&spans, free, &springs)).for_each(|(b, f)| *b -= f);
+        bias.iter_mut().zip(self.sag_pull(&spans, &paid, &springs)).for_each(|(b, f)| *b -= f);
         self.pushed(s, &mut bias);
         let mut acc: PerDof =
             (0..n).map(|r| (0..m).map(|k| a[r * m + k] * t.platform[k]).sum::<f64>() - bias[r]).collect();
@@ -1938,8 +2012,8 @@ impl Machine for CableRobot {
             let (gear, rotor_acc, brake_rate) =
                 j.rotor(torque[k], rotor[k], speed[k], free[k], free_rates[k], brakes[k], self.brake_engaged);
             out[2 * n + k] = free_rates[k];
-            out[2 * n + m + k] =
-                (gear.output + j.output_torque(free[k], free_rates[k]) + t.drum[k]) / self.drum_mass[k];
+            let pull = t.drum[k] * (1.0 + self.spooling[k]);
+            out[2 * n + m + k] = (gear.output + j.output_torque(free[k], free_rates[k]) + pull) / self.drum_mass[k];
             out[2 * n + 2 * m + k] = speed[k];
             out[2 * n + 3 * m + k] = rotor_acc;
             out[2 * n + 4 * m + k] = brake_rate;
@@ -1998,32 +2072,23 @@ impl Machine for CableRobot {
         self.feedforward_torque_moving(pos, &vec![0.0; n], acc, out);
     }
 
-    /// The rigid model at a steady twist: per winch, at the cable's speed L' = -A^T xi, the motor shaft's friction (with
-    /// the gearbox's drag) at i L' and the drum's bearings f(L') through the gearbox as `rigid_solve` takes it,
-    /// f / (i loss). The loss factor at the power of the whole load on the gearbox (the cable's steady tension of
-    /// `torques_for` and f), as there: a cable paying out drives its gearbox back, which then takes eta off f, not on.
-    /// With effects.gearbox_mesh_friction also the mesh's friction on the tension at rest there, (1 - eta) of its torque
-    /// at the rotor, along the motion.
     fn steady_friction(&self, pos: &[f64], vel: &[f64], out: &mut [f64]) {
-        let n = self.n();
-        let xi = self.twist(pos, &vel[..n]);
-        let Some(spans) = self.spans(&pos[..n]) else { return out.fill(0.0) };
-        let rates = self.length_rates(&spans, &xi);
-        let mut held = vec![0.0; self.m()];
-        self.torques_for(pos, &xi, &vec![0.0; n], &mut held);
-        // The tension at rest there, which the mesh friction is in proportion to (no speed terms).
-        let mut resting = vec![0.0; self.m()];
-        self.torques_for(pos, &vec![0.0; n], &vec![0.0; n], &mut resting);
-        for (k, w) in self.winches.iter().enumerate() {
-            let (i, v) = (w.ratio(), rates[k]);
-            let friction = w.friction.torque(v);
-            out[k] = w.shaft.torque(i * v) + friction / (i * w.gearbox.loss_factor(i * held[k] + friction, v));
-            // The mesh friction on the torque the gear holds, the cable's tension (`Gearbox::mesh_friction`), against the
-            // motion: (1 - eta) of it, which the integrator carried and took past the target when the motion stopped.
-            if w.gearbox.mesh_stiffness > 0.0 && v != 0.0 {
-                out[k] += (1.0 - w.gearbox.efficiency) * resting[k].abs() * v.signum();
-            }
-        }
+        self.friction_torques(pos, vel, out, |_, w, f, load, v| w.gearbox.friction_at_rotor(f, load, v));
+    }
+    /// The winches' mesh friction sticks at rest.
+    fn planned_friction(
+        &self,
+        pos: &[f64],
+        vel: &[f64],
+        _acc: &[f64],
+        dt: f64,
+        bristles: &mut Vec<f64>,
+        out: &mut [f64],
+    ) {
+        bristles.resize(self.m(), 0.0);
+        self.friction_torques(pos, vel, out, |k, w, f, load, v| {
+            w.gearbox.planned_friction_at_rotor(f, load, v, &mut bristles[k], dt)
+        });
     }
 
     /// The twist and its rate from the pose's speed and acceleration (w' = J_l r'' + (d/dt J_l) r', the latter by
@@ -2076,6 +2141,18 @@ impl Machine for CableRobot {
                 self.winches[k].gearbox.commit(s[2 * n + 2 * m + k], s[2 * n + k]);
             }
         }
+    }
+    fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        self.winches.iter().enumerate().map(|(k, j)| (k, &j.gearbox.loose)).collect()
+    }
+    fn loose_mut(&mut self) -> Vec<&mut sim_core::Loose> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        self.winches.iter_mut().map(|j| &mut j.gearbox.loose).collect()
     }
     fn memory(&self) -> Vec<f64> {
         sim_components::mech::Gearbox::anchors(self.winches.iter().map(|j| &j.gearbox))
@@ -2348,14 +2425,16 @@ impl Machine for CableRobot {
         let grey = [0.55, 0.57, 0.6];
         let floor = self.frame.iter().map(|e| e[2]).fold(f64::INFINITY, f64::min) - 0.1;
         for (k, c) in self.cables.iter().enumerate() {
-            let post = [c.exit[0], c.exit[1], floor];
-            if !self.frame[..k].iter().any(|e| (e[0] - c.exit[0]).abs() < 1e-6 && (e[1] - c.exit[1]).abs() < 1e-6) {
-                let top =
-                    self.frame.iter().filter(|e| (e[0] - c.exit[0]).abs() < 1e-6 && (e[1] - c.exit[1]).abs() < 1e-6);
+            // The posts stand where they were built; a pulley that gave way is drawn off its own.
+            let at = self.frame[k];
+            let post = [at[0], at[1], floor];
+            let same = |e: &&V3| (e[0] - at[0]).abs() < 1e-6 && (e[1] - at[1]).abs() < 1e-6;
+            if !self.frame[..k].iter().any(|e| same(&e)) {
+                let top = self.frame.iter().filter(same);
                 let height = top.map(|e| e[2]).fold(f64::NEG_INFINITY, f64::max) + 0.1;
                 out.parts.push(Part::new(
                     "frame",
-                    Shape::Segment { to: [c.exit[0], c.exit[1], height], width: 0.05 },
+                    Shape::Segment { to: [at[0], at[1], height], width: 0.05 },
                     post,
                     grey,
                 ));

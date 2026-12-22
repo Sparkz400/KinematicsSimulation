@@ -5645,3 +5645,433 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
   gearbox-gearing-life (motor 1, only at bounds, was 140516 h) has no row now: no bound takes the torque above T2N
   (255 N m the highest). Self-collision 28.0 mm unchanged. Modes (`sim-cli modes delta-h4`): 36.2 Hz twice at the
   centre, 55.5 and 61.6 Hz (were 30.5, 46.8, 51.9), 23.9 Hz at the rim (20.1).
+
+## A simple mode in the app (Block F, 2026-12-22)
+
+For people who know little about drives and kinematics. A switch Simple / Expert at the start of the top bar, kept in the
+settings (`simple`); without a settings file the app starts in Simple, a file from before without the key keeps Expert.
+
+- **What a machine supplies.** `MachineEntry::simple`: a `simple.toml` in the machine's crate (config reference, "simple.toml")
+  with the card's group, the parts of a cycle, three to six faults and two to five sliders, and the card's texts in its ftl
+  files. The app names no machine. A machine file has none and gets the sliders for time and pause. All 32 machines have one.
+- **The sliders** (`sim-app/src/simple.rs`) set config values: a value (with others in proportion), the way of the cycle
+  along an axis (stretched about its middle, kept in the travel), all pauses, or the time of a cycle. The time is a pace p
+  on every axis limit (speed p, acceleration p², jerk p³), found by bisection on `control::CyclePlan`, which times the
+  cycle's segments without running it. By hand on the belt slide (0.1 to 0.9 m and back, 1 m/s, 10 m/s², 100 m/s³, 0.1 s
+  pauses): 2 (0.8 + 0.1 + 0.1 + 0.1) = 2.2 s, run 2.202 s; 0.4 m 1.4 s; 0.5 s pauses 3.0 s; 4.2 s wanted: 0.5 m/s, 2.5 m/s²,
+  12.5 m/s³.
+- **The result** is the expert's cycle analysis (`Analysis::Cycle`, without error bands). Green only where every check there
+  is was judged and passes; a check not judged (`NotJudged::is_gap`), a check that fails with a value at its bound, or a part
+  broken on purpose is yellow; a failing check, a trip or a figure that is no number is red. At most three sentences: the
+  worst check, how many more, and what to try. The seconds advised come from the check's overrun by the power its value
+  goes with the pace (speed 1, force 2, heat 4, wear 6): a first step, not a promise. A red light says not to count on the
+  figures.
+- **"Make it work"** takes out the faults, then a stronger motor of the catalogue where only the drives fail (left out where
+  the search would take over 300 s), then a slower pace, then the optimiser to win time back. Weight, way and pauses
+  stay; what comes back was run and judged as it is. It is one step to undo.
+- **Planned against run**, the shipped cycles of 29 machines (the palletiser, tripod and wafer handler were not run): the plan
+  is 0.002 to 0.016 s below the run (deltas 0.707 against 0.720 s, T-gantry 6.067 against 6.080 s). The crane's analysis
+  covers two passes (`WarmStart::period`: its sway repeats only every second one), 14.09 s for a planned 7.04; the figures
+  are divided by the period, so its time, parts per hour and energy are those of one cycle. The expert's panels show
+  the time of the whole span as before.
+- **Found by the tests:** the winder's tension slider named a key its config has not (`web.wound_tension_n`, is
+  `roll.wound_tension_n`); the light theme's picked buttons were light cyan on light grey (now a dark teal, in the expert's
+  panels too).
+- **Not there:** on the palletiser, the wafer handler, the tripod and the crane judging a cycle takes about a minute or more; it runs in
+  the background with progress and cancel. (The review below changed the crane's start, the advice and the figures at a red light.)
+
+## Faults that come back, wrong parameters, and a diagnosis (block D2, December 2026)
+
+- **Two generic elements** (`sim-components/src/disturb.rs`, 33 rules in `disturb.toml`): a torque n times per motor revolution (tooth mesh,
+  ball pass, cage, screw, pulley, idler, roll) and a force or a transmission error at one place of the travel (`position_m`).
+  `motor.<id>/eccentric_load` runs through the same code. Both book their work in the budget's row `fault` (seven of them in one cycle:
+  1e-4 J of 123 J unaccounted). Severity 0 is the healthy run bit for bit on every machine (`faults_matrix`).
+- **Parameter faults**: eleven rules in `wear.toml`, the belt's build errors, colder air, six drive and encoder kinds, and one belt section of a
+  machine from a file cut or slack (one belt of a CoreXY goes to 0 N, the other stays at 300 N).
+- **Diagnosis** (`diagnose.rs`, `sim-cli diagnose`, the app's Faults section): on the single axis a cracked inner race is found at 5.42 per
+  revolution (by hand 5.415), a dent in the middle of the travel in the 64 mm round it.
+- **Found on the way**: `ConfigMachine::trains` read a screw's stiffness at the tool tip's height, not the slide's (portal-c's Z at the start pose
+  4.79e7 against 6.43e7 N/m measured by a force on the tool). A fault's law was looked up by its kind alone, so a second kind of one name
+  (`ambient/drop` beside `payload/drop`) had none; it goes by the part now.
+- **Catalogue**: 160 of 257 rows built (123 before), 79 not built (130 before), 2 refused, 16 marked as no physics fault or no kind of their own.
+- **Open**: the pull of the transmitted force on a transmission error's slope, the changing radius of a roll or pulley, impacts and
+  resonances of a damaged race (its ripple is a sine), all amplitudes (estimates).
+
+## Review of the faults that come back and of the diagnosis (December 2026)
+
+By experiment on every machine and machine file; each point has a test in `faults_disturb.rs`, `architecture.rs`, `pattern.rs` or `diagnose.rs`.
+
+- **An error of a drive train pushed things it does not touch.** Its force went on the tool. With 0.2 mm of a broken cord on X: the T-gantry's frame
+  0.38 mm and its leaning tool 2.0 mm away, x 0.31 mm and z 0.04 mm on the crate (the stiffness of a belt round two motors taken
+  motor by motor), portal-c's Y 0.21 mm. New `Machine::set_axis_force`, `axis_state` and `axis_drive`: now 0.2 mm on X and nothing else.
+- **Wrong gear ratio**: without a word nothing on the SCARA (its ratios are a list) and unbuildable where a coupling's 1 was scaled; any
+  fault set while it was on moved the machine by 0.03 to 1.7 mm. A plant that cannot be built is refused now; the state is taken over from the plant as
+  it was, with its friction memory and an arm's start for its inverse kinematics (the palletiser was set to rest in its motion, 1.3 mm).
+- **Refused now**: a ripple faster than half the step rate at the motor's top speed, a screw's faults where there is no screw or one per leg.
+- **The diagnosis** named an order or a place for 120 of 419 faults without one and a wrong one for 38 of 219 with one; now 1 of 426 and 1 of 226. Done anew on the motors' load (`pattern.rs`, method and
+  figures in `docs/model-reference.md`). Kinds at severity 1 on delta-d3, rack-axis, rotary-table, scara, screw-axis, single-axis, t-gantry, winder,
+  palletiser, overhead-crane, corexy and portal-c. The travel is each axis's own (portal-c's head turns under the tool), of the axes the motor moves.
+- **A reload forgot what the machine remembers** where the config differed in more than its faults: any switch flipped in the app set a mover
+  track's coil temperatures back to 0 K. Kept now where the state stays as it is.
+- **On the loose and broken parts** (18 cases of slip, play, links, rods and cables on eight machines) it names no place and no order: 13 "not clear",
+  5 "with the speed and the acceleration only". The signal that shows it best is the tool's position where something has broken.
+- **Wrappers**: `Pneumatic` dropped 18 of the trait's methods (a guide's dent and an obstacle's push were refused there), `MoverTrack` 12.
+  A seized guide silently did nothing on the pneumatic axis: it also scaled the cylinder's friction, with which no plant could be built. A test
+  reads the sources and names what a wrapper leaves out.
+- **Catalogue**: counted again, 160 of 257 rows built, 79 not built, 2 refused, 16 no physics fault or no kind of their own; merged with
+  slip, play and the structural failures 180 built (25 in part), 61 not built, 16 as before, none refused.
+- **Open**: an oscillation of a fixed frequency can pass for an order; axes that move together cannot be told apart; `Delta4` has no
+  `friction_contacts` and `modes_small_amplitude` of the arms it takes over (not a fault, but not shown).
+
+## Catalogue check, motors and drives (block G2, 22 December 2026)
+
+Beckhoff (AM8000, AL8000, AX5000, AX8000), B&R (8LS, ACOPOS P3), Lenze (MCS, m850, i950), Mitsubishi (J5 motors and
+amplifiers), SEW (CMP, MOVIDRIVE), Yaskawa (Sigma-7 motors, SERVOPACKs, shafts) and Rexroth ctrlX drives were compared
+with the vendors' own documents downloaded again: the extraction scripts run on fresh text reproduce every row of the
+files without a difference, and the hand-typed tables (brake inertia, weights, minimum resistances, paired drives) were
+read against their pages. Two findings: the SGM7A-10D (400 V) belongs to the SGD7S-5R4D, not the 3R5D (catalogue, golden
+and snapshot updated); the SGD7S-210D/-260D/-280D/-370D minimum external resistances are read from the centred cells
+(seen on the rendered page 109). Not checked: Kollmorgen AKM/AKM2G/AKD (Cloudflare bot check on kollmorgen.com, not bypassed), Rexroth
+MS2N (manual behind a sign-in). The Beckhoff AM8000 shafts were read from the rendered
+drawings afterwards: all 10 rows agree. Section 7 of the open-items list and the
+TODO name them.
+
+## Faults: the slip and the play element (Phase 4, block D1, 2026-12-22)
+
+- **One interface, not a state.** `sim_core::Loose` (limit, half play, slipped, heat) per drive, belt end and web, given out by
+  `Machine::loose`; `inject::LOOSE_KINDS` says which end a kind loosens and `Sim::loosen` sets the limits. The slip is in the
+  snapshot (`slipped`), not in the machine's state or memory: no signal list, state length or golden file changes, and the
+  controller's pristine model cannot learn of it. FMU state format 9.
+- **Slip** is an elastic-plastic return at the step's end with the force capped within the step (`Gearbox::slide`, `Belt::pay_out`,
+  the winder's `slid_web`); the heat, limit times way, is the budget's row `fault`. **Play** widens the dead zone of the drive.
+- **By hand** (`faults_loose.rs`): pulley 0.05 x 3.8 N m x 5 / 0.02 m = 47.5 N, 7.60 m/s^2 on 6.25 kg; clamp 30 N, 5 m/s^2 on
+  6 kg; lost motion 0.2, 0.2 and 0.1 mm (bore, nut, bearing); pin clearance over the arm's length; the web gives the winder's
+  roller 3.1 N. Each to 1 % (the web 3 %). With `Sim::loosen` without effect nine of the ten tests fail.
+- **Found by the budget.** The rack left 35 J of 286 J open: the Maxwell arm in parallel went on winding with the twist the
+  slide takes back at the step's end; it now winds no further than the springs hold (2.8e-5 J). The winder 8.6 J of 768 J: the
+  spans pulled further apart within a step than the web's friction holds; `eval` takes the tensions after the slide
+  (1.9e-7 J of 412 J). A limit that falls onto a preloaded belt lets go of the store, not of the limit's work: 0.19 J of 4.0 J on
+  the single axis's clamp, now 1.8e-6 J (`Loose::fell_from`).
+- **Open.** (The D3's 0.02 J at severity 1 is explained and closed in the review below.) Not built: play in a serial
+  arm's own bearings, in the linear delta's rods, in the crank's and the toggle's pins; guide preload play; the wafer on the
+  effector and the roll on its core; a clamp that takes belt back.
+
+## Structural failures (Phase 5 of the faults, 22 December 2026)
+
+- **Arms** (`machine-joint-kit/src/arm/failures.rs`): `link.<n>` bent, cracked, broken; `bar.2` of the palletiser. The arm keeps its
+  joints and states; bodies beyond a break weigh nothing.
+- **Deltas**: spike 3 passed with the penalty model (figures in
+  [the plan](fault-implementation-plan.md#spike-3-and-4-results-22-december-2026)). `sim-components/src/loose.rs` has the platform and
+  its rods, `sim-netlist/src/spatial/broken.rs` the D3's arms (rigid, elastic, bending) on it, which the D4 takes over, and
+  `machine-delta-linear/src/broken.rs` the carriages. 13 states more, only where the config asks for a break
+  (`Machine::loose_states`, which a changed config adds or removes in a running state). The H4 needs no such model.
+- **Cable robots**: `cable.<n>` `anchor_shift` and `spooling`.
+- A config change with a loose platform that moves the kinematics by more than 0.01 rad (or m) at the drives is refused
+  (`error-state-not-adopted`); so is one whose machine no longer closes at the state it stands in.
+- Tests: `sim-machines/tests/faults_structure.rs`, `loose.rs`, `fallen.rs`; the hand calculations are in
+  [validation](../validation.md). Budget across a break, not accounted for: arms up to 1e-5 of the supply, deltas 9e-6, cables 1.3e-4.
+- A break set in a running simulation is booked in the row `fault` as one the config has from the start (see the review below).
+- Not done: D2, tripod and hexapods (no `rod` part there), a rod bent, a crash that bends a link by itself, ball-joint friction and
+  contacts of a broken delta.
+
+## Friction feedforward: why settling got worse with it (22 December 2026)
+
+- **Cause, from traces of the single axis' stop.** The feedforward was a function of the setpoint's speed and dropped
+  from 17 N to 0 within the last 10 ms; the guide's bristles hold those 17 N at rest and the integrator, kept empty by
+  the feedforward, had nothing to hold them with: 32 to 35 um short at the stop, creeping in over 100 ms. The recorded
+  characteristic does the same, as S120 p3820-p3839 does by construction; it is left as the vendor's function. New
+  `Machine::planned_friction` (default `steady_friction`) takes the contacts' state along the plan
+  (`ControlSystem::bristles`): `Lugre::planned` in place of `Lugre::feedforward`, `ShaftFriction::planned`,
+  `Gearbox::planned_friction_at_rotor`. Motor error at the stop now under 7 um, 1.2 um at rest.
+- **Second cause.** `steady_friction` of the joint machines, H4, crane, parallel SCARA and wafer handler left the
+  gearbox's loss off the weight (`Gearbox::friction_at_rotor` now has it), and the scissor lift had no
+  `steady_friction`.
+- **Not the feedforward's.** The single axis' dwell error of 29.8 um with it (19.2 um without) is the belt's stretch by
+  the held guide friction, half the backlash and the gear's twist, 29.4 um by hand, beyond the motor's encoder.
+- **Tests.** `the_planned_friction_holds_at_the_stop_what_the_guide_slid_with`,
+  `the_planned_friction_holds_the_mesh_s_share_of_the_load_at_the_stop`,
+  `the_friction_feedforward_holds_the_guide_at_the_end_of_a_move`,
+  `the_steady_friction_leaves_the_rigid_model_no_acceleration`. Hand values changed with the model: the planar cable
+  robot's winches and the toggle press (the loss on the load beside the friction).
+- **Configs.** Every config and machine file off against on in docs/validation.md; switched on in 24 more; H4,
+  winder, induction lift, pneumatic and stepper axis stay without. No gain was touched. Limit: on soft loops that run
+  past the stop it settles worse (EXCT-30 with the 1FK2104-6AF 58 -> 117 um, 108 um without).
+
+## Faults: the slip and play elements reviewed by experiment (2026-12-22)
+
+- **Heat at a falling limit.** A load sliding down a vertical screw while its coupling comes loose booked 6.83 J where the limit
+  times the way is 5.25 J: a limit that fell a little every step let go of all the springs would have wound up to. Only what
+  stood beyond the old limit slides (`Loose::fell_from`): open 9e-5 J, and half that at half the step.
+- **The Maxwell arm** was not in the slip's criterion: a hub of 2 N m with an arm as stiff as its spring wound up to 4e-4 J where
+  1e-4 J is the most it can hold. Springs, hysteresis and arm now reach the limit together (`Gearbox::holds`).
+- **The D3's 0.02 J** at severity 1 of stripped teeth: its teeth then hold less than the gearboxes' own hysteresis, whose state
+  went on storing more than they pass. It holds the limit at most now: -4.7e-4 J of 4.4 J, tested at 1. Flanks that slide with
+  nothing but hysteresis on them stay 1e-9 in touch; rounding decided it before.
+- **The winder's web damper** took the strain rate of a web that sticks: 87.6 and 111.9 N where the friction (exp(0.01 pi)) lets
+  the spans differ by 3 N, and 11 J of damping that was not there. With the sliding web's rate: 98.17 and 101.30 N, as undamped.
+- **Injected into a run**, a fault booked nothing of what it did to the store: -1.34 J over 20 times a worn bore, and 0.06 J over
+  20 times a clamp. `Sim::inject` books it, and a reconfigure tells a connection that its limit fell.
+- **Laws.** `belt_clamp_share_at_full` 1 to 0.5 and `web_friction_at_full` 0.01 to 0.005: at 0.5 neither slipped in the shipped
+  cycles; both inside their bounds. The clamp torque share (0.05) and stripped teeth (0.02) stay.
+- **Held up.** A vertical screw slides at 4.152 m/s^2 (by hand 4.152); a load 1 % under the limit drifts nothing from 1 s to 10 s on
+  five machines; severity 0 is bit for bit the healthy run on 48 machines; lost motion 0.2, 0.1, 0.2 mm, none under a constant
+  load; ramp with a wear rebuild and up to four loose faults at once; a snapshot and an FMU state taken in the slip.
+- **Open.** Seven shipped machines do not slip in their cycle even at severity 1, their motors being oversized: the pulleys of
+  the dual gantry, the rack gantry and the H-bot, the couplings of the H-bot, the SCARA, the hexapod and the disc cam (the law is
+  a share of the motor's peak torque). The toggle press with a loose coupling leaves 0.6 % open where it hits its end
+  stop; half the step brings it to a third (-0.18 to -0.055 J).
+
+## Review of the structural failures by experiment (22 December 2026)
+
+Found by running, each with a test in `sim-machines/tests/faults_structure.rs` seen to fail before its fix:
+
+- A break set in a running simulation booked nothing (0 of -210.4 J for the six-axis arm's link 4, 0.771 J for a D3's rod): `Sim::reconfigure`
+  now books the machine's jump when the config differs in its faults alone, and the drives' in every case. The same machine
+  also keeps its memory (gear hysteresis, friction anchors, teeth skipped) then; before, each injection cost the elastic delta 0.8 mJ.
+- Any config given to a moving palletiser set its gears back to rest (0.18 J each time, also for a fault of an encoder): its inverse is
+  iterated and missed "the same kinematics" by rounding. Within 1e-8 rad at the motors they are the same now (`adopt_as_it_is`).
+  The winder put its web and dancer back to the middle likewise (0.4 mJ): its web's trim is now handed over before the state is read.
+- A config refused by the controller (`path_tolerance_m = -1`) left the machine without its faults: whole again, mid-run. The faults, the memory and
+  the pieces are now put back as soon as the state is read (`Sim::as_built`).
+- That clearing also erased "has skipped" before the plant was rebuilt: a tooth skip with a payload ramping up skipped six times (174.6 J for 26.8 J).
+- `spooling` with `controller_knows`: the feedforward now holds the cable with the larger drum (8 % more torque).
+- The four-arm delta: made whole, its rod still lay there; a mended rod kept a second one from breaking; a fallen rod still collided.
+- The mode shapes of a D4 whose config breaks a rod later were noise: a state shifted by 1e-7 made the zero quaternion a loose platform.
+
+Held up: the platform at rest on five and four rods against an independent minimisation of the potential (NumPy): D3 0.1 um and 0.001 mrad, linear delta with
+five rods 1 um (with four it was still creeping, 0.15 mm); the same with four times the substeps, and with rods four times as stiff. 10 s of cycle with one,
+two and three breaks on D3, D4, linear, H4, six-axis arm and palletiser: no NaN. The H4's seven rods: rank 7 at all 9312 configurations tried.
+Severity 0.49 breaks nothing, 0.5 does. The rods' damping is 2 % of critical on the loaded platform, not the 3 % on the rod's end it said (10 % there).
+
+Open: the self-collision check takes a loose platform for a level box, so a tilted one reads up to 15 mm into its own rods; the drive monitors as
+shipped rarely see a break (user guide).
+
+## Review of the friction feedforward along the plan (22 December 2026)
+
+- **Fixed.** The wrapper for pneumatic cylinders forwarded neither `steady_friction` nor `planned_friction`, so "changes
+  nothing" on `pneumatic-axis.toml` was the wrapper's zero: with the X's friction (0.193588 N m at 1 m/s) its following
+  peak goes 193 -> 85 um, but its RMS off the path 11.8 -> 14.5 um and its settling 21.8 -> 29.7 um; it stays off. The
+  held friction outlived its plan in two cases, 0.077 N m of the wrong sign on the single axis: back in position mode
+  after an outside controller moved the axis, and with the feedforward switched off and on again between moves.
+  Tests: `the_servo_x_s_friction_passes_through`, `the_held_friction_is_forgotten_where_the_plan_did_not_bend_it`.
+- **EXCT-30 with a light motor, not fixed.** Inherent in holding a friction the plan expects: figures, and what a fading
+  hold costs on 17 configs, in docs/validation.md. A hold that follows the measured motion would need the drive to
+  estimate the friction's state, which this feedforward is not to do.
+- **Hand values.** The hexapod's strut torque was missing the screw's loss on the weight (0.254378 + 0.020550 = 0.274928
+  N m by virtual work). The toggle press took its load from the simulator; now by hand (-0.071793 N m, the earlier
+  comment had -0.07184). The cable robot's winches recomputed: right, and seen to fail on the code before.
+- **Fits and datasets.** The synthetic belt axis was recorded without the feedforward: its dataset now replays it without
+  (RMS 0.0080 against 0.0031 N m with it on). The mapped trace's fit differed from the run's own
+  (8.076395 against 8.076195 kg, error 0.0068) because `identify::steady` took a standing motor's sign, which is chance:
+  with the feedforward the motor stands on its setpoint, its replay creeps at 1e-3 rad/s either way, and one row of
+  2075 changed sides. Below 1e-4 of the top speed a row has no sign now: own columns, mapping, and the run without its
+  rate columns (8.074502 before) all fit 8.076527 kg, and the constant force, truly 0, 0.005 N instead of 0.021 N.
+  With the feedforward on or off the added 1.5 kg are found as 1.518 and 1.521 kg: the fit is not worse with it.
+- **Held up.** Restore from a snapshot bit for bit at 12 moments of the cycle on seven machines; the stops of category
+  0, 1 and 2; half the base step; a fault that raises the friction leaves the feedforward's trace bit for bit alone unless
+  `fault_options.controller_knows`. The table's place figures reproduce on every default config and machine file; its
+  motors' column does not (docs/validation.md).
+- **Open.** On a 20 um jog the feedforward doubles the single axis's motor error (1.6 against 0.9 mrad RMS): the guide's
+  bristles are not where the plan has them after a stop.
+  The user guides' replay and fit examples on the single axis are rerun; the belt's stiffness from its moves now comes
+  out 0.689 ± 0.006 for a true 0.7 (0.698 ± 0.001 before), as the tighter axis rings less. The delta's fit example is
+  not rerun: its `swing.csv` is not in the repository.
+
+## The 3D view drawn anew (block E of 1.2.0, 2026-12-22)
+
+- **Where.** `crates/sim-app/src`: `look.rs` (what a part is drawn as, from its id and shape, and its material),
+  `solid.rs` (the meshes, at true size with bevels, normals, texture coordinates in metres), `belt.rs` (a run of belt
+  strips as one toothed band), `stage.rs` (light, backdrop, floor, quality), `floor.wesl` (the floor's shader), `marks.rs`
+  (force and torque arrows, touching and faulty parts, the tool's last way), `orbit.rs` (the gliding camera). No new
+  dependency, no asset file: textures, cube maps and meshes are computed at the start.
+- **The view is a picture among the panels** (`ViewPicture`), no longer a viewport of the window: Bevy 0.20.1's SMAA and
+  screen-space passes take a camera's viewport for the whole target and left every edge jagged. On high the picture is
+  drawn at twice the width and height.
+- **The mirror in the floor** is a second camera below it (`stage::Mirror`), high only. Bevy's screen-space reflections
+  were tried first: they need the deferred renderer, which speckled the profiles with dark dots.
+- **The room's light** is filtered by Bevy (`GeneratedEnvironmentMapLight`) for the first 600 frames, then kept: it
+  would otherwise be filtered anew every frame.
+- **Frame time**, T-gantry in its cycle, window 1920 x 1080, no vsync, median (99 %), measured with `SIM_APP_FRAMES`
+  while other builds kept the processor at 100 %:
+
+  | Quality | RTX 5080 | Radeon graphics in the Ryzen 7 9800X3D |
+  | --- | --- | --- |
+  | low | 11.4 ms (28.2) | 14.9 ms (69.8) |
+  | medium | 11.7 ms (30.1) | 59.1 ms (73.6) |
+  | high | 11.7 ms (28.2) | 181 ms (209) |
+
+  On the RTX the processor sets the time, not the card. Built-in graphics and software rendering therefore start on low
+  until the user picks a quality. The old view had no such hook and was not measured.
+- **Hooks** for pictures: `SIM_APP_QUALITY`, `SIM_APP_ZOOM`, `SIM_APP_FRAMES`, `SIM_APP_VIEW_ONLY`, overlay `turntable`.
+
+## The 3D view reviewed (2026-12-22)
+
+Looked at with every shipped machine and machine file, dark and light, before and after (49 pictures each).
+
+- **The start view.** `orbit::frame` fits the camera to the corners of all parts wherever the axes take them, exactly in
+  perspective, from 30 degrees aside and 20 above. It frames again when the machine, the window or the parallel view
+  changes, until the user moves the camera (`State::moved`). Before, it fitted the diagonal of one box round everything.
+- **The stand** (`stand.rs`): under a machine whose fixed parts end more than 8 % of its height above the lowest thing it
+  reaches. A part is fixed when `Session::reach` has it in the same place at every pose. The posts go straight under
+  what they hold if nothing passes there, else round everything the machine reaches. It is no part of the scene. An
+  arm on its base plate stands on the floor instead (`stand::floor`): its joints could reach below, its cycle does not.
+- **Labels** (`labels.rs`): off the machine where there is room, by a coarse map of what the parts cover; at most eight,
+  else the motors' only and dots for the rest; a label keeps its place unless another is clearly better.
+- **Guessed wrong** by `look::design`, now right: drawn as slotted aluminium profile were the parallel SCARA's quill, the
+  disc cam's follower, the rotary knife's blade, the flying saw's window mark, the crank arms of slider-crank and toggle
+  press, the rotary table's fixture, the crane's 200 mm columns, the toggle press's tie rods, all racks, the rotary
+  hexapod's cranks and the mover track's segments; as servo motors the movers; as a rod with ball joints a cylinder's rod.
+- **Built-in graphics.** What cost 59 ms a frame on medium was not a pass of the picture: Bevy filtered the light of both
+  rooms anew in every one of the first 600 frames, 16 ms each (`RenderDiagnosticsPlugin`). It now stops five frames
+  after the graphics card's programs for it are there (`stage::watch_rooms`). T-gantry in its cycle, 1920 x 1080, Radeon
+  graphics of the Ryzen 7 9800X3D, the first 600 frames, median (99 %): low 14.1 ms (19.0), medium 25.4 ms (34.2), high 145 ms (172). On
+  medium the parts and the floor take 8.4 ms, the shade in corners 3.5, the glow 1.4, the edges 0.9.
+- **Software rendering** (Microsoft Basic Render Driver) does not hang: 0.82 s a frame on low at 1100 x 700, so that the
+  screenshot hook's 540 frames take over seven minutes.
+- **Display scale**: at 200 % the path lines were half as wide as at 100 %; picking, framing and focus held.
+- **Light theme**: amber and cyan as text had 1.8 to 1 on the light panels, 1.4 on buttons; `ui::ink` darkens them to 4.5 to 1.
+
+## The simple mode reviewed by using it (1.2.0, 2026-12-22)
+
+All 32 machines were started, each slider run at both ends on 22 of them, each fault offered tried on every machine and
+the advice followed on 16 red cases. No crash and no error; what was wrong and is fixed:
+
+- **Time and energy of a cycle that repeats over several passes** were shown for the whole span, in the expert's panels,
+  `sim-cli analyze`, Python and the web page alike (the shipped crane: 14.09 s for a cycle of 7.04 s, its energy twice).
+  `CycleLoad` now gives them per pass (`per_pass`), belt slack and tooth jumps too; the verdicts are the same.
+- **The crane was red at the first Start.** `simple.toml` can name config values the simple mode starts with (`[start]`);
+  the crane starts with its sway control (`effects.input_shaping`): green, 12.82 s a round. The shipped config is as it was.
+  `control::CyclePlan` left out that a dwell waits for the shaped setpoint, 1.4 s four times a round here: the slider said
+  7.0 s; now 12.819 s against 12.82 s run.
+- **What is broken is said first** (`simple-effect-<part>-<kind>`), then the worst check. A part that fell off, a torn belt,
+  rope or web and a sheared coupling are red whatever the checks say of the motion: the winder with a torn web and fourteen
+  machines that had dropped their part passed every check and were yellow. A fault only the expert's panels show is no green.
+  The screw axis no longer offers a sheared coupling: a thousandth of the stiffness is left (`fault_law`), and behind its
+  screw that still carries the slide.
+- **No figures at a red light or with a fault on**, one line in their place.
+- **The accuracy of the crane** was its trolley's, 0.07 mm, while the load may swing on by 50 mm: the sway left counts now,
+  4.48 mm at the start.
+- **The advice.** No seconds any more: they did not know gravity's and friction's share. More time per round led out of the
+  red in 13 of 16 cases within 1.7 times the time, not on the toggle press at its greatest force, the rotary table that
+  hits itself and the T-gantry at its greatest weight. A lighter part does nothing for a press or a table that rests off its target, a longer pause
+  nothing for a load on a rope (0.30 m of sway at 0.3 s, 0.37 m at 5 s) or the T-gantry's sag. Each check now has the
+  advices that helped, taken by the sliders there are (`remedy`, `can`).
+- **"Make it work"** searched down to a quarter of the pace asked for, not to the slowest the slider allows; it now does. The
+  T-gantry with 12 kg or more finds nothing at any pace because its tool rests 0.115 mm off target against 0.1 mm: the load
+  stretches the lift's belt. With 10 kg it passes. The answer stands beside the button, with the check that still fails and
+  what else to change (`advice` without the time). Its result is only taken in while the simple mode is shown. The optimiser at its end, 24
+  cycles one after another to win time back, is left out where the search would pass two minutes with it: the wafer
+  handler's search took 20 minutes on a busy machine.
+- **Judging one cycle** counts its progress in per cent of the time it simulates, and ends within the pass when cancelled.
+  A shorter run is not possible without another verdict: the passes before the measured one are what lets the machine and
+  its temperatures settle.
+- **The view** offers a beginner the four views and nothing else, without the values at the parts; it runs in real time and
+  undistorted whatever the expert's panels are set to, which have their own back afterwards.
+- **Open:** the wafer handler's arm floats over its base (its model draws no mast), and the crane's hoist and load are small
+  in the picture, as the whole hall is framed.
+
+## The time-optimal cycle keeps the limits over the whole cycle (worktree-agent-a8d28442f38631a23, 2026-12-22)
+
+The plan kept what binds at a point of the path. `control::cycle` now judges the timed cycle as a whole with
+`analysis::verdicts`, on the load the rigid model gives along the plan, and lowers a torque budget per motor (heat,
+current, wear) or a speed cap (mean braking power, gearbox thermal speed) until it passes, by halving and bisection. The
+law of the torque budget is the least-loss one, b sqrt(1 − v / V); derivation, margins and prediction error are in the
+model reference. Switch: `profile.time_optimal_cycle_limits`, on in every shipped config.
+
+Time-optimal cycle times, s (`axis_limits`: the cycle as shipped):
+
+| Machine | axis_limits | before | after | failed before |
+|---|---|---|---|---|
+| linear motor axis | 1.122 | 0.628 | 0.796 | motor-thermal 1172/100 °C, motor-s1, drive-current, braking-resistor-continuous |
+| flying saw | 1.150 | 0.822 | 0.982 | motor-thermal 812/100 °C, motor-s1, drive-current, braking-resistor-continuous |
+| rack axis | 1.886 | 1.174 | 1.338 | braking-resistor-continuous 188/100 W |
+| rotary table | 1.880 | 1.239 | 1.473 | braking-resistor-continuous 148/100 W, strain-wave-life 5518/20000 h |
+| URDF arm | 2.306 | 1.827 | 1.860 | strain-wave-life 19813/20000 h |
+| four-arm delta | 0.720 | 0.677 | 0.698 | gearbox-gearing-life 898/20000 h |
+| parallel SCARA | 0.906 | 0.785 | 0.792 | motor-thermal 114/113 °C |
+
+Unchanged (time-optimal, s): T-gantry 3.522, single axis 1.682, delta D3 0.672, D2 0.673, D4 0.678, linear delta 0.736,
+screw axis 1.694, SCARA 1.110, slider crank 1.210, rotary knife 0.942, palletiser 5.328, hexapod 1.061, planar cable
+robot 1.684, spatial 1.207, disc cam 0.942, tripod 2.001, wafer handler 6.135, toggle press 1.486, arm on a track 4.474,
+winder 3.594, rotary hexapod 3.559, Geneva drive 1.825, cam indexer 1.668, mover track 1.071, overhead crane 6.530.
+The wafer handler's wafer-slip and the crane's residual-sway, thermal-warm-start and thermal-cycle-repeat fail before and
+after. The four-arm delta's motors were at 61 K of rise before: the roadmap's "fails motor-thermal" was out of date, its
+gearing's life was what failed.
+
+The short piece whose speed curve rises into its end: no longer refused, but timed at about the speed of its slowest
+place. A quicker plan needs a look ahead in `path::follow` at every step; left open in the roadmap.
+
+## Review of the time-optimal cycle limits (worktree-agent-af2469e105d76d479, 2026-12-22)
+
+Judged by experiment; the section above has the author's figures. Changed: the search turns all budgets at once by a
+secant in place of halving and bisection, a path is read once and only timed per budget, the parabola has one top for
+the path (it had one per place, which made the speed curve's smoothing slow), and the check that a path stays in reach
+solves its start once, not per pose.
+
+| Machine | build before, s of CPU | after | cycle before, s | after |
+|---|---|---|---|---|
+| parallel SCARA | 3.41 | 0.23 | 0.792 | 0.791 |
+| URDF arm | 4.84 | 0.38 | 1.860 | 1.878 |
+| four-arm delta | 1.08 | 0.39 | 0.698 | 0.698 |
+| rotary table | 0.81 | 0.11 | 1.473 | 1.353 |
+| flying saw | 0.31 | 0.13 | 0.982 | 0.970 |
+| palletiser (also without the limits) | 6.08 | 2.55 | 5.328 | 5.328 |
+
+With the limits off the plans of all 32 machines (cycle and three lines each) are those of c7f632c7 to the bit.
+A search now marks a candidate that passes only by being slower. The reserves of 5 and 10 % stay; what they are for and
+what they were checked on is in the model reference. Open: a path (`plan_path`) is still read once per plan (up to 2 s
+on the arms), the palletiser and the spatial cable robot build in 2.5 s, and the app sends every edit of a config to
+its worker as a job of its own.
+
+## The margin sweeps: every violation told, the cost cut, the loops retuned (2026-12-22)
+
+- **All violations in one panic.** `loops_keep_their_margins` collects them (config, friction, run, motor, both margins).
+- **Cost** (`sim-components::loop_search`). A margin is read between two or three points of a response, and 60 to 1000
+  were measured. One 0.4 s record (a 0.2 s sweep at the measurement's amplitude, then rest) estimates L over the band;
+  only the points that could set a margin are measured, on the same frequencies. Below the band the estimate's
+  error in the config as it is corrects the other runs' estimates. Loops whose torques in the sweep agree within 1e-4 are measured once. A loop
+  the estimate is no use for is measured whole. The tests leave the play's margin out (`judged_loop_margins`): it is told,
+  not judged, and takes both responses whole.
+- **Equal margins.** A first version against the old `sim-cli margins` at the cycle's poses, every machine: equal to the
+  printed digit but for the D3's motor 2 at [0.1525 0 -0.75] without payload (68.8 against 68.0 degrees: the new one
+  split a wide segment further) and 0.05 dB on the parallel SCARA. Across all bounds, against the old full measurement,
+  the search as it is now: within 0.25 degrees and 0.09 dB on seven machines (friction off: D3, SCARA, T-gantry; off and
+  on: D2, toggle press, single axis, linear motor axis). Comparing across the bounds found what the first one did not,
+  each a test now (`loop_search`'s own, `a_few_points_give_the_margins_of_*`):
+  - the linear delta's low crossover 4.4 degrees off: below the band both ends of the crossover are measured;
+  - estimates corrected in the band too missed the toggle press's second crossover with its gear at its softest and Kp
+    0.25 (55.0 degrees told, 45.1 so): corrected below the band only;
+  - without the points at the modes of the config as it is, which the full measurement takes for every bound, the
+    T-gantry's crossover at 201.6 Hz with a soft tool was missed (49.3 degrees told, 46.2 so);
+  - the estimate's phase was 12 degrees off at the D3's second crossover, 288 Hz (56.1 degrees told, 49.8 so): both ends
+    of every crossover are measured.
+- **Open.** The other machines were not compared across all bounds with the friction off. Measuring every crossover
+  costs up to 2.8 times the search before it (parallel SCARA without friction 231 -> 640 s of processor time on a busy
+  host); a sweep that comes to rest sooner would give a smoother estimate and fewer points.
+- **Violations** (friction off, all of them), before and after:
+
+  | Config | Run | Before | Gains | After |
+  |---|---|---|---|---|
+  | parallel-scara, Z | poses without payload | 26.65 deg, 6.61 dB | Kp 0.0443 -> 0.042, filter 1 -> 0.5 ms | 39.7 deg; 6.4 dB over the bounds |
+  | t-gantry-conveyor, B | `belt.damping_n_s_m` 50 | 32.75 deg | Kp 0.037 -> 0.033 | 35.7 deg, 8.6 dB |
+  | hexapod, all legs | `screw.axial_damping_ratio` 0.02 | 5.46 dB | Kp 0.4 -> 0.36 | 6.06 dB at the worst pose |
+  | toggle-press | `gearbox.damping_nm_s_rad` 2 | 34.76 deg | Kp 0.25 -> 0.24 | 35.9 deg; 8.7 dB over the bounds |
+  | delta-d4, C | `tool.payload_inertia_kgm2` 0.01 | 34.95 deg | Kp 0.05 -> 0.054 | 36.1 deg, 8.8 dB |
+  | arm5-tool, 1 and 2 | nearly all | 23.4 and 34.2 deg | the six-axis arm's | 47.7 and 51.4 deg, 8.1 dB |
+  | arm7-tool, 1 and 2 | nearly all | 34.6 and 34.2 deg | the six-axis arm's | 47.4 and 51.4 deg, 8.0 dB |
+
+  A lower gain for the parallel SCARA's Z (0.036 behind 0.7 ms) passed there but not with friction, where it crosses
+  over at 1.7 Hz: 32.4 degrees with `motor.cogging_nm` 0.04.
+  The D4's crossover (21.5 Hz) lies near the integrator's corner, so it gains phase with more Kp, not less.
+- **What it costs** (`analyze`, `verdicts`: no FAIL row before or after). Settling: parallel SCARA 0.335 -> 0.322 mm (of
+  0.5), toggle press 0.169 -> 0.171 mrad (of 0.3), D4 turn 0.187 -> 0.173 mrad, hexapod 1.26 -> 1.37 um, arm5-tool 1.495
+  -> 1.476 mm, arm7-tool 1.521 -> 1.501 mm. Tracking peak: toggle press 11.9 -> 12.3 mrad, hexapod 11.0 -> 11.3 um, conveyor 0.663 -> 0.668
+  mm, arm5-tool 3.90 -> 3.64 mm, arm7-tool 3.71 -> 3.47 mm.
+- arm5-tool and arm7-tool are in the sweeps now. `default.toml` of the T-gantry has the conveyor's weakness at its right
+  end with that bound (the same loop); the sweeps judge the bounds at the start pose, which is at its left end.
+- **Open: bounds at the cycle's other poses.** With `belt.damping_n_s_m` 50 and the friction off, `default.toml` (Kp
+  0.037) keeps 30.6 degrees at [0.1 0.05] (motor A), 31.9 at [0.9 0.05] without payload (B) and 32.7 at [0.9 0.15] (B); the
+  conveyor example (0.033) 33.5 at [0.1 0.05] (A). No sweep judges these runs.
+- **Open: a narrow dip that `Machine::modes` does not tell.** With the rotary table's base at 0.044 % of damping about its
+  axis (2 % shipped) the search tells 60.9 degrees at 109 Hz, the full measurement 53.0 at 15.8 Hz: the 0.4 s record reads the
+  dip beside the resonance too shallow for the 2 dB of room.

@@ -6,7 +6,7 @@ use crate::runs::{Channel, History, Quantity, Run, RunKind, RunStore, Units, plo
 use crate::session::{Event, Request, Session, extend_trail};
 use sim_components::analysis::{
     Band, Cancelled, Comparison, CycleLoad, MotorLoad, OptimiseOptions, Optimised, Progress, Sensitivity, Verdict,
-    any_not_finite, compare_effect, with_progress,
+    any_not_finite, compare_effect, in_per_cent, with_progress,
 };
 use sim_components::analysis::{
     SWEEP_POINTS, StepResponse, SweepPoint, bandwidth, closed_loop_response, default_sweep_amplitude, frequency_sweep,
@@ -45,6 +45,8 @@ pub type Message = (&'static str, String);
 
 mod new_machine;
 pub use new_machine::{FAMILIES, NewMachine};
+mod simple;
+pub use simple::{Outcome, Verdicts};
 
 /// One group of the parameter panel: a config table and its scalar values.
 pub struct ParamGroup {
@@ -98,6 +100,9 @@ pub enum JobRef {
     Tuning,
     Report,
     Bands,
+    /// "Make it work" of the simple mode.
+    Fix,
+    Diagnosis,
 }
 
 /// What the analysis panel can compute. Each takes seconds, so each runs in a thread of its own.
@@ -708,7 +713,7 @@ const SENSITIVITY_KEYS: [&str; 6] = [
 ];
 const OPTIMISED_KEYS: [&str; 3] = ["ui-analysis-setting", "ui-analysis-before", "ui-analysis-after"];
 /// Every check a cycle can be judged by (`verdicts`); each has a label "check-<name>".
-const CHECKS: [&str; 58] = [
+pub const CHECKS: [&str; 58] = [
     "motor-peak",
     "motor-thermal",
     "stepper-synchronism",
@@ -1125,6 +1130,8 @@ pub struct Model {
     analysis_jobs: Vec<(Analysis, Config, Job<Report>)>,
     /// The mode list, the band runs over the cycle's traces and their job (`insight`).
     pub insight: crate::insight::Insight,
+    /// What the simple mode shows and has under way (`model/simple.rs`).
+    pub simple: simple::Simple,
 }
 
 /// A config without the names of its motor, gearbox and drive: what a motor search does not depend on, because it puts its
@@ -1178,7 +1185,7 @@ fn saved_text(config: &Config, text: &str) -> Result<String, Message> {
     Ok(if Config::parse(&kept).is_ok_and(|parsed| parsed.same_as(config)) { kept } else { plain })
 }
 
-fn texts(lang: &str, entry: &MachineEntry) -> Translations {
+pub(crate) fn texts(lang: &str, entry: &MachineEntry) -> Translations {
     let mut tr = translations(lang, entry);
     crate::I18N.iter().filter(|(l, _)| *l == lang).for_each(|(_, text)| tr.add(text));
     tr
@@ -1340,6 +1347,7 @@ impl Model {
             views: Default::default(),
             loop_response: Default::default(),
             insight: Default::default(),
+            simple: Default::default(),
         };
         model.target = model.config.f64s("start.pose").unwrap_or_default();
         model.show_parts();
@@ -1683,6 +1691,15 @@ impl Model {
         self.write_faults(&list, false);
     }
 
+    /// Looks in the background for the signal that shows the config's faults best (`diagnose::diagnose`); the answer comes with `poll`.
+    pub fn diagnose_faults(&mut self) {
+        let (entry, config) = (self.entry, self.config.clone());
+        self.insight.diagnosis_job = Some(Job::spawn(move |_| {
+            let found = sim_components::diagnose::diagnose(entry, &config);
+            found.map(|found| (config, found)).map_err(|e| (e.key(), e.detail().to_string()))
+        }));
+    }
+
     /// Takes fault `i` out of the config, a step of its own.
     pub fn remove_fault(&mut self, i: usize) {
         let mut list = self.fault_list();
@@ -2018,6 +2035,7 @@ impl Model {
                         // refused with it.
                         Err(message) => {
                             self.config = self.accepted.clone();
+                            self.simple.refused = true;
                             self.say(message);
                         }
                     }
@@ -2072,6 +2090,13 @@ impl Model {
             self.insight.band_job = None;
             match result {
                 Ok(runs) => self.insight.band_runs = Some(runs),
+                Err(message) => self.say(message),
+            }
+        }
+        if let Some(result) = self.insight.diagnosis_job.as_ref().and_then(answer) {
+            self.insight.diagnosis_job = None;
+            match result {
+                Ok(found) => self.insight.diagnosis = Some(found),
                 Err(message) => self.say(message),
             }
         }
@@ -2565,6 +2590,8 @@ impl Model {
             || self.tuning_running()
             || self.analysis_running()
             || self.loop_response.running()
+            || self.fix_progress().is_some()
+            || self.insight.diagnosis_job.is_some()
     }
 
     /// The progress (runs done and planned so far, the plan grows as the job goes) and the cancel switch of a
@@ -2576,6 +2603,8 @@ impl Model {
             JobRef::Tuning => self.tuning_job.as_ref().map(|j| j.progress.clone()),
             JobRef::Report => self.report_job.as_ref().map(|j| j.progress.clone()),
             JobRef::Bands => self.insight.band_job.as_ref().map(|j| j.progress.clone()),
+            JobRef::Fix => self.fix_progress(),
+            JobRef::Diagnosis => self.insight.diagnosis_job.as_ref().map(|j| j.progress.clone()),
         }
     }
 
@@ -2638,7 +2667,15 @@ impl Model {
             let run = || -> Result<Report, Message> {
                 Ok(match kind {
                     Analysis::Cycle => {
-                        let (load, verdicts, run) = judged_cycle(entry, &config, &tr, &refused)?;
+                        let judge = || judged_cycle(entry, &config, &tr, &refused);
+                        // The bands' runs are counted; one cycle alone, a minute on some machines, by its time: two
+                        // passes to settle, the measured one and with a warm start mostly one more.
+                        let planned = crate::simple::planned(entry, &config).filter(|_| !inputs.bands);
+                        let passes = if config.bool("effects.thermal_warm_start").unwrap_or(false) { 4.0 } else { 3.0 };
+                        let (load, verdicts, run) = match planned {
+                            Some(time) => in_per_cent(passes * time, judge)?,
+                            None => judge()?,
+                        };
                         // Two more cycles per bounded value, or one per sample (always with the same seed, so
                         // that asking again gives the same bands).
                         let banded = |bounds: Vec<(String, f64, f64)>| match inputs.samples {
@@ -3176,7 +3213,13 @@ impl Model {
                 c.axis.clone(),
                 mass(c.mass),
                 mass(c.cost),
-                self.result(c.passes()),
+                match c.figures.as_ref().and_then(|f| f.unslowed_s.map(|full| (f.cycle_s, full))) {
+                    Some((time, full)) => {
+                        let times = format!("{} / {}", short(time), short(full));
+                        format!("{}, {}", self.result(c.passes()), self.tr.tr_arg("ui-search-slowed", &times))
+                    }
+                    None => self.result(c.passes()),
+                },
                 check,
                 share,
                 // What the row's figures rest on that the catalogue does not print (`Figures::estimated`).

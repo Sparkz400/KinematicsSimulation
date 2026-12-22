@@ -336,20 +336,29 @@ fn the_netlist_machines_run_their_crates_cycle() {
 /// Found on 2026-11-13: the T-gantry's peak braking power spreads by 0.5 % that way, and the file lies within that. On
 /// 17 November the braking resistor's peak took three levels, 2.6191, 2.6196 and 2.6204 (the chopper switching a step
 /// earlier or later), under changes of 1e-12 to 1e-8 of the carriage, the Z axis, the guides' Coulomb levels or the
-/// pretension: the mass and the guide alone saw 7.8e-5 of it, the pretension 5.1e-4 at 1e-12; the file 4.8e-4.
+/// pretension: the mass and the guide alone saw 7.8e-5 of it, the pretension 5.1e-4 at 1e-12; the file 4.8e-4. On 22
+/// December crate and file alike take 11.2438, 11.2534 or 11.2564 (24 changes of 1e-12 to 1e-9 each, both signs), the
+/// lowest in a third of the runs; on Linux the six changes there were missed it. Hence eighteen.
 #[test]
 fn the_netlist_machines_give_their_crates_verdicts() {
     for (id, name) in PAIRS {
         let [(ea, ca), (eb, cb)] = pair(id, name, &[]);
         let (names, nominal) = cycle_numbers(ea, &ca);
         let mut spread = vec![0.0f64; nominal.len()];
-        for (key, factor) in ["mass.carriage_kg", "friction_x.coulomb_n", "belt.pretension_n"]
+        let changed: Vec<Config> = ["mass.carriage_kg", "friction_x.coulomb_n", "belt.pretension_n"]
             .iter()
-            .flat_map(|k| [(*k, 1e-12), (*k, 1e-9)])
-        {
-            let mut c = ca.clone();
-            c.set_text(&format!("{key} = {:e}", ca.f64(key).unwrap() * (1.0 + factor))).unwrap();
-            let (_, values) = cycle_numbers(ea, &c);
+            .flat_map(|key| [1e-12, -1e-12, 1e-10, -1e-10, 1e-9, -1e-9].map(|factor| (key, factor)))
+            .map(|(key, factor)| {
+                let mut c = ca.clone();
+                c.set_text(&format!("{key} = {:e}", ca.f64(key).unwrap() * (1.0 + factor))).unwrap();
+                c
+            })
+            .collect();
+        let runs: Vec<Vec<f64>> = std::thread::scope(|s| {
+            let runs: Vec<_> = changed.iter().map(|c| s.spawn(|| cycle_numbers(ea, c).1)).collect();
+            runs.into_iter().map(|run| run.join().unwrap()).collect()
+        });
+        for values in runs {
             for (s, (a, b)) in spread.iter_mut().zip(nominal.iter().zip(&values)) {
                 *s = s.max((a - b).abs());
             }
@@ -1158,7 +1167,8 @@ fn a_machine_files_motors_are_named_after_the_axis_they_drive() {
 /// comment says) is its own model's friction at each speed: the guide's (F_c + c_v w r / i) r / (i eta) and the motor's
 /// T_c + c w, within 1 %. Until 14 December 2026 the induction lift's and the stepper axis's files carried the single
 /// axis's 0.084 and 0.192 N m (theirs 0.1577 and 0.274 N m at 2.5 and 120 rad/s; 0.0875 and 0.1271 N m at 2.5 and
-/// 31.25 rad/s). A characteristic of zeros is none, and the machine's own friction (`"machine"`) has none to check.
+/// 31.25 rad/s). A characteristic of zeros is none; one that is not the
+/// shipped model (the single axis takes the machine's own friction, `"machine"`) still has to be right.
 #[test]
 fn a_belt_axis_friction_characteristic_is_its_own_models_friction() {
     let mut entries: Vec<&'static MachineEntry> = MACHINES.to_vec();
@@ -1171,15 +1181,13 @@ fn a_belt_axis_friction_characteristic_is_its_own_models_friction() {
     let mut checked = 0;
     for entry in entries {
         let cfg = entry.config();
-        let model = cfg.get("drive.friction_feedforward_model").ok().and_then(|v| v.as_str().map(str::to_string));
         let (Ok(torques), Ok(speeds)) =
             (cfg.f64s("drive.friction_feedforward_torque_nm"), cfg.f64s("drive.friction_feedforward_speed_rad_s"))
         else {
             continue;
         };
         let keys = ["geometry.pulley_radius_m", "friction_x.coulomb_n", "motor.friction_coulomb_nm"];
-        if model.as_deref() != Some("characteristic")
-            || torques.iter().all(|t| *t == 0.0)
+        if torques.iter().all(|t| *t == 0.0)
             || keys.iter().any(|k| cfg.get(k).is_err())
             || (entry.build)(&cfg).unwrap().motors().len() != 1
         {

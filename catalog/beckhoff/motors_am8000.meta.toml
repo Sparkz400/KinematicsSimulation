@@ -39,6 +39,7 @@ Kept as printed although they do not fit (the checks of the vendor-table spec tr
   AM8073-0U-fan at 480 V: rated output 4.50 kW, but 3000 min-1 x 17.8 N m is 5.59 kW (its 400 V row prints
     5.60 kW for the same speed and torque).
 Not in the document, so not here: rated current at 480 V, inertia and mass of the AM8533 with brake.
+Checked 2026-12-22 against the vendor's document, downloaded again from the URL of the source (AM8000 and AM8500 operating instructions, version 4.9.1, 2023-09-19, the same edition as the source): tools/extract_beckhoff.py run on a fresh pdftotext -table -f 30 -l 77 text reproduces all 300 rows in every column without one difference. The column assignment was read off the printed tables by hand for AM8021-0B at 400 V (page 33, 4.4 "AM802x": M0 0.50 N m, I0 0.85 A, Mn 0.50, nN 8000 r/min, Pn 0.42 kW, In 0.85 A, M0max 2.68, I0max 4.90, KTrms 0.59 N m/A, KErms 42 mVmin, R20 Ph-Ph 39.4 ohm, L 67 mH, Nmax 12000; page 34: J 0.14 / 0.21 kg cm2, 6 poles). The torque and voltage constants, resistance and inductance are the document's "rms" and "Ph-Ph" values (line to line). The misprints named above are in the document as printed.
 '''
 
 [[sources]]

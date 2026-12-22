@@ -32,3 +32,8 @@ param-torsional_damping_nm_s_rad = Torsional damping
 param-slide_friction_n = Sliding friction (Coulomb)
 param-slide_friction_viscous_n_s_m = Sliding friction (viscous)
 param-slide_friction_smoothing_m_s = Sliding friction smoothing speed
+
+# The machine's card in the app's simple mode.
+machine-delta-d4-simple = Fast picker that turns the part
+machine-delta-d4-simple-what = Three light arms carry the gripper, and a fourth motor turns it.
+machine-delta-d4-simple-for = Good for light parts that lie crooked on the belt and must be put down straight.

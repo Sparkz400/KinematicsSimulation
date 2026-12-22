@@ -56,3 +56,8 @@ param-max_joint_angle_deg = Steepest leg angle at the joints [°]
 param-max_condition_number = Highest condition number of the Jacobian
 error-hexapod-joint-angle = A leg would stand steeper at its joint than the joint allows for the target.
 error-hexapod-singularity = The target lies too near a singularity of the hexapod's kinematics.
+
+# The machine's card in the app's simple mode.
+machine-hexapod-simple = Platform on six legs
+machine-hexapod-simple-what = Six legs grow longer and shorter. So the platform shifts and tilts every way.
+machine-hexapod-simple-for = Good for aligning things exactly, or for shaking and tilting them on purpose.

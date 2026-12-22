@@ -49,3 +49,8 @@ param-lateral_stiffness_n_m = Lateral stiffness at the elbow, out of the arm's p
 param-lateral_damping_n_s_m = Lateral damping at the elbow, out of the arm's plane
 effect-arm_tube_inertia = The arm tube's share of the bending modes and the elbow block's twist (with bending arms)
 param-elbow_twist_inertia_kgm2 = Elbow block's twist inertia [kg m²]
+
+# The machine's card in the app's simple mode.
+machine-delta-d3-simple = Fast picker with three arms
+machine-delta-d3-simple-what = Three light arms hang from the ceiling and move a small plate.
+machine-delta-d3-simple-for = Good for picking light parts from a belt very quickly, such as chocolates into a box.

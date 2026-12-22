@@ -206,3 +206,227 @@ seal_leak_added = 0.02
 # The factor on a holding brake's torque at severity 1 when its lining is worn or oiled: 0.4. Maker's service intervals call a brake
 # worn out at the loss of its rated torque by some tenth, an oiled one holds far less. [estimate], bounds 0.2 to 0.8.
 brake_torque_left_at_full = 0.4
+
+# ---- Periodic and position-dependent disturbances (`disturb.toml`) and the parameter rows beside them ----
+
+# A deep groove ball bearing's geometry, for the frequencies its defects show at (n = 9 balls of d = 7.94 mm on a pitch circle of
+# D = 39.04 mm, contact angle 0: a 6205, the textbook example, in the range of a 1 to 5 kW motor's bearing). Per revolution of the shaft
+# the outer race's spot is passed n / 2 (1 - d / D) = 3.585 times, the inner race's n / 2 (1 + d / D) = 5.415 times, a ball's spot meets
+# a race D / d (1 - (d / D)^2) = 4.713 times, and the cage turns (1 - d / D) / 2 = 0.398 times. [estimate]: the machine's own bearings differ,
+# bounds 7 to 12 balls, balls of 5 to 13 mm, pitch circles of 25 to 70 mm (deep groove bearings on 15 to 40 mm shafts).
+bearing_balls = 9.0
+bearing_ball_diameter_m = 0.00794
+bearing_pitch_diameter_m = 0.03904
+
+# The drag of a pitted race, ball or cage at its peak at severity 1, as a share of the motor's peak torque; its mean is half of it.
+# [estimate], bounds 0.01 to 0.1.
+bearing_ripple_at_full = 0.04
+
+# The planetary gearbox the tooth faults count in: planets, and teeth of the sun wheel. A sun tooth meets a planet
+# planets (1 - 1 / i) times per revolution of the motor, a tooth of the ring planets / i times, and teeth mesh teeth (1 - 1 / i) times.
+# [estimate], bounds 3 to 5 planets, 12 to 30 teeth.
+gear_planets = 3.0
+gear_sun_teeth = 18.0
+
+# The diameter of a ball screw's balls, m: 3.175 mm (1/8 inch), usual at 16 to 25 mm screws. pi D / d of them stand in one turn of a screw of
+# nominal diameter D; a spot on the shaft meets half of them times (1 + d / D) per revolution, a spot in the nut (the ball return) half
+# times (1 - d / D). [estimate], bounds 0.0015 to 0.008.
+screw_ball_diameter_m = 0.003175
+
+# The torque a tooth that is broken out (a splice, a body stuck in a pulley's tooth gap) swings by as it comes round at severity 1, as a
+# share of the motor's peak torque. [estimate], bounds 0.05 to 0.5.
+broken_tooth_at_full = 0.2
+
+# The share of its period a passing fault of that kind lasts: a tenth. [estimate], bounds 0.03 to 0.3.
+disturbance_bump_share = 0.1
+
+# The drag of pitted teeth or a pitted screw track at its peak at severity 1, as a share of the motor's peak torque.
+# [estimate], bounds 0.01 to 0.1.
+pitting_ripple_at_full = 0.05
+
+# The torque of a part that runs out of true (an eccentric pulley or idler, a shaft in angular misalignment, an out-of-round roll) at
+# severity 1, as a share of the motor's peak torque. [estimate], bounds 0.02 to 0.3.
+misalignment_at_full = 0.1
+
+# The drag of a belt that rubs on the flange of a pulley out of line, at its peak at severity 1, as a share of the motor's peak torque.
+# [estimate], bounds 0.02 to 0.2.
+flange_rub_at_full = 0.08
+
+# The drag of a holding brake that does not lift fully at severity 1, as a share of its holding torque. [estimate], bounds 0.05 to 0.5.
+brake_drag_at_full = 0.15
+
+# The speeds within which a drag of this kind turns round with the motion: rad/s at the motor, m/s along an axis. [estimate], bounds 0.1 to
+# 5 and 0.001 to 0.05.
+disturbance_smoothing_rad_s = 1.0
+disturbance_smoothing_m_s = 0.01
+
+# The friction a carriage meets on top of its own over a dent in its rail, a zone without grease and a patch of dirt at severity 1, as a
+# multiple of the guide's Coulomb friction, and how long the spot is, m. [estimate], bounds 3 to 30, 1 to 9, 1 to 9; 0.005 to 0.05,
+# 0.05 to 0.5, 0.02 to 0.3.
+dent_friction_at_full = 10.0
+dent_width_m = 0.02
+dry_zone_friction_at_full = 3.0
+dry_zone_width_m = 0.2
+dirt_friction_at_full = 4.0
+dirt_width_m = 0.08
+
+# The force that throws a carriage forward and back as its blocks climb a step between two rails at severity 1, as a multiple of the
+# guide's Coulomb friction, and the length it takes, m. [estimate], bounds 3 to 30, 0.002 to 0.03.
+rail_step_force_at_full = 10.0
+rail_step_width_m = 0.01
+
+# The force of a cable chain that catches at one place at severity 1, as a multiple of its drag, and over what length, m. [estimate],
+# bounds 5 to 50, 0.01 to 0.2.
+snag_force_at_full = 20.0
+snag_width_m = 0.05
+
+# How far the carriage stands off while the place of a belt with broken cords, or with a chip under it, runs over a pulley at severity 1,
+# and over what travel, m. [estimate], bounds 5e-5 to 1e-3 and 1e-4 to 2e-3; 0.01 to 0.1 and 0.005 to 0.05.
+cord_break_error_m = 0.0002
+cord_break_width_m = 0.03
+belt_foreign_body_error_m = 0.0005
+belt_foreign_body_width_m = 0.02
+
+# How far the carriage is off at a rack's broken tooth, beyond a joint of two segments that is out of place, and along a rack whose pitch
+# wanders, at severity 1, m; the length of the spot (one tooth of module 2) and the period the pitch wanders with (the 0.5 m of a segment).
+# [estimate], bounds 5e-5 to 1e-3, 2e-5 to 3e-4, 2e-5 to 2e-4; 0.003 to 0.03, 0.1 to 2.
+rack_broken_tooth_error_m = 0.0003
+rack_joint_error_m = 0.0001
+rack_spot_width_m = 0.0067
+rack_pitch_error_m = 0.00005
+rack_pitch_error_period_m = 0.5
+
+# The lead error a worn or warm screw gains at severity 1, m per m of travel: 0.1 mm a metre (a T7 rolled screw is allowed 0.052 mm per
+# 300 mm new). [estimate], bounds 2e-5 to 5e-4.
+screw_lead_error_m_m = 0.0001
+
+# The factor on the gear ratio where the wrong gearbox is fitted: 0.8 (4 : 1 for 5 : 1). [estimate], bounds 0.3 to 3.
+wrong_ratio_factor = 0.8
+
+# The fall of the air's temperature round the machine at severity 1, K: a start in an unheated hall, 20 to -5 degC. [estimate], bounds
+# 10 to 40.
+ambient_drop_at_full_k = 25.0
+
+# How long a belt is, as a multiple of the travel of the longest axis, for the pretension a tooth too many or too few in it makes
+# (EA tooth pitch / length): 2.2, there and back with the pulleys' wraps. [estimate], bounds 2 to 6.
+belt_loop_per_travel = 2.2
+
+# The strain a belt gains at severity 1 when the frame grows with the heat and its tensioner does not follow: 25 K on an aluminium frame
+# (23e-6 per K) against steel cords (12e-6 per K), 2.75e-4. [estimate], bounds 5e-5 to 5e-4.
+tensioner_stuck_strain = 0.000275
+
+# The factor on a screw's preload at severity 1 (the wrong nut, a nut warmer than its screw): 2. [estimate], bounds 1.5 to 4.
+screw_preload_up_at_full = 2.0
+
+# The factor on a guide's friction when one of its four blocks has seized: its rolling friction (0.003) becomes a sliding one (0.12), 40
+# times, so (3 + 40) / 4 = 10.75. [estimate], bounds 5 to 50.
+block_seized_friction_at_full = 10.75
+
+# The share of the web's tension setpoint that is left at severity 1 (the dancer's cylinder has lost its air): 0.3. [estimate], bounds 0.1
+# to 0.8.
+web_tension_left_at_full = 0.3
+
+# The share of the supply's pressure that is left at a cylinder at severity 1: 0.6. [estimate], bounds 0.4 to 0.9.
+supply_pressure_left_at_full = 0.6
+
+# The factor on the conductance of a cylinder's cushion when its seal has gone: 20 (the air leaves as if there were no cushion).
+# [estimate], bounds 5 to 100.
+cushion_bleed_up_at_full = 20.0
+
+# The share of a cable's or rope's stiffness that is left at severity 1 when strands are broken: 0.7. [estimate], bounds 0.4 to 0.9.
+strand_stiffness_left_at_full = 0.7
+
+# The factor on the pull of a linear motor's magnets at severity 1 where the air gap has closed or iron chips sit on the track: 1.3.
+# [estimate], bounds 1.05 to 2.
+attraction_up_at_full = 1.3
+
+# The angle by which a servo's commutation is off at severity 1, electrical rad: it gives the cosine of its torque. [estimate], bounds 0.1 to 1.
+commutation_offset_at_full_rad = 0.5
+
+# The share of a servo's torque that a phase that is open or weak takes at the worst electrical angle at severity 1: all of it. The drive
+# asks for the same current, the two phases left give torque x cos^2 of the electrical angle, half of it on the mean. A stand-in at the
+# torque's level: the winding model has one lumped current. [estimate], bounds 0.2 to 1.
+phase_lost_at_full = 1.0
+
+# The factor on a servo's velocity loop gains at severity 1 (the wrong parameter set, an amplifier that drifts): 0.3. [estimate], bounds 0.1 to 1.
+loop_gain_left_at_full = 0.3
+
+# The factor on a winding's resistance at severity 1 (a bad solder joint or plug contact): 2. [estimate], bounds 1.2 to 5.
+winding_resistance_up_at_full = 2.0
+
+# The error of a resolver whose sine and cosine differ in amplitude at severity 1, rad at the motor, twice per electrical revolution: 5 arcmin.
+# [estimate], bounds 3e-4 to 1e-2.
+resolver_mismatch_at_full_rad = 0.0015
+
+# The step the encoder's reading falls back to at severity 1, rad: a revolution in 2048. [estimate], bounds 1e-4 to 1e-2.
+encoder_step_at_full_rad = 0.003068
+
+# What a connection that has come loose passes before it slips at severity 1, as a share of the motor's peak torque (at severity s:
+# this over s, so a slightly loose one still passes the peak): a pulley, a pinion or a coupling's hub whose clamping screw has worked
+# loose. Hubs are chosen to hold two to three times the peak, and what is left of the screw's preload holds in proportion: 0.05 is a
+# screw at 2 % of it. [estimate], bounds 0.01 to 1.
+clamp_torque_share_at_full = 0.05
+
+# The same for a gearbox with several teeth stripped: what is left of the flanks rides over at a fiftieth of the peak. [estimate],
+# bounds 0.01 to 0.5.
+teeth_torque_share_at_full = 0.02
+
+# The play of a belt pulley on its shaft at severity 1 (a worn bore, a hammered key), rad: 0.01, 0.1 mm at the hub of a 20 mm shaft.
+# [estimate], bounds 1e-3 to 5e-2.
+pulley_play_at_full_rad = 0.01
+
+# The play of a ball screw's nut in its carriage at severity 1 (loose flange screws), m: 0.2 mm. [estimate], bounds 2e-5 to 1e-3.
+nut_play_at_full_m = 0.0002
+
+# The axial play of a ball screw's fixed bearing at severity 1 (worn, its lock nut undone), m: 0.1 mm, against the 1 to 5 um of a
+# preloaded pair. [estimate], bounds 1e-5 to 5e-4.
+bearing_play_at_full_m = 0.0001
+
+# What a loosened belt clamp holds at severity 1, as a share of the belt's pretension: 0.5, a clamp so loose that the belt loses
+# half its pretension through it at rest; at severity 0.5 it just holds the belt at rest and lets it out as the drive pulls, at
+# 0.1 it holds five times the pretension. [estimate], bounds 0.3 to 5.
+belt_clamp_share_at_full = 0.5
+
+# The friction of a web on the roller it is wrapped half round at severity 1, as the coefficient in Euler's exp(mu pi): 0.005, a
+# web that floats on the air it drags along and touches at its roughest spots alone, against 0.2 to 0.4 in contact (0.01 at
+# severity 0.5). [estimate], bounds 1e-4 to 0.1.
+web_friction_at_full = 0.005
+
+# The clearance in the pins or ball joints behind an arm's drive at severity 1, m: 0.2 mm, against the 10 to 30 um of new ones.
+# [estimate], bounds 2e-5 to 1e-3.
+pin_clearance_at_full_m = 0.0002
+
+# --- Structural failures: links, rods, anchors ---
+
+# The kink a bent arm link has in its middle at severity 1, rad: 0.02 (1.1 degrees; an arm that ran into something and was driven on is
+# off by millimetres at the flange, 10 mm on a lever of 0.5 m here). [estimate], bounds 0.005 to 0.1.
+link_bend_angle_at_full_rad = 0.02
+
+# What a cracked arm link keeps of its bending stiffness at severity 1: 0.5 (a crack through half a tube's section). [estimate], bounds
+# 0.1 to 0.9.
+crack_stiffness_left_at_full = 0.5
+
+# The nominal bending stress at the link's root a crack of severity 1 holds before it runs through, Pa: 80 MPa. A crack of half length a
+# in cast aluminium (K_Ic some 20 MPa sqrt(m)) holds K_Ic / sqrt(pi a), 80 MPa at a = 20 mm; at severity s, a being in proportion,
+# 80 MPa / sqrt(s). [estimate], bounds 2e7 to 2e8.
+crack_fracture_stress_at_full_pa = 8e7
+
+# Where along its length a link breaks, 0 at its joint to 1 at the next: 0.5. [estimate], bounds 0.1 to 0.9.
+link_break_at = 0.5
+
+# A delta's forearm rod along its line, once a rod has broken and the others carry a platform that is loose, N/m: 5e6. E A / L of a
+# carbon tube 14 x 11 mm (59 mm^2 at 85 GPa along it) over 1 m. [estimate], bounds 1e6 to 2e7.
+rod_axial_stiffness_n_m = 5e6
+
+# And its damping along its line, ball joints included, N s/m: 200, some 2 % of critical for the 4 kg of a loaded
+# platform (2 sqrt(5e6 x 4.2) = 9165), 10 % for the 0.2 kg of a rod's end alone.
+# [estimate], bounds 20 to 1000.
+rod_axial_damping_n_s_m = 200.0
+
+# A cable's pulley on the frame, given way towards the frame's middle, at severity 1, m: 0.03. A bracket bent or slipped on its
+# clamp. [estimate], bounds 0.005 to 0.1.
+cable_anchor_shift_at_full_m = 0.03
+
+# How much larger a winch's drum is with the cable lying on its own turns, at severity 1: 0.08. One layer of a 2 mm rope adds its
+# diameter to a drum of 25 mm radius. [estimate], bounds 0.02 to 0.2.
+drum_radius_added_at_full = 0.08

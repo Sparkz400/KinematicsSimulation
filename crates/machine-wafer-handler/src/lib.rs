@@ -57,6 +57,7 @@ pub static ENTRY: MachineEntry = MachineEntry {
     key: "machine-wafer-handler",
     default_config: include_str!("../default.toml"),
     i18n: I18N,
+    simple: include_str!("../simple.toml"),
     build,
     suite_configs,
 };
@@ -425,6 +426,8 @@ struct Lift {
     screw: BallScrew,
     /// An obstacle's push on the tool along the stroke (`Machine::set_tool_force`), N, held until changed.
     push: f64,
+    /// A force between the lift and its screw or guide (`Machine::set_axis_force`), N.
+    axis_push: f64,
 }
 
 impl Lift {
@@ -462,11 +465,12 @@ impl Lift {
         if self.elastic {
             // The gearbox's spring between the rotor and the column: (acceleration, torque into it, force out of it).
             let gear = self.gear(x);
-            let acc = (gear.output + j.output_torque(x[0], x[1]) + self.weight(share) + self.push) / self.mass(share);
+            let acc = (gear.output + j.output_torque(x[0], x[1]) + self.weight(share) + self.push + self.axis_push)
+                / self.mass(share);
             return (acc, gear.rotor * i, gear.output);
         }
         let drive = j.rigid_drive(torque, x[0] * i, x[1] * i, x[2], engaged).0;
-        let rest = self.weight(share) + j.output_torque(x[0], x[1]) + self.push;
+        let rest = self.weight(share) + j.output_torque(x[0], x[1]) + self.push + self.axis_push;
         let (m, r) = (self.mass(share), j.reflected_inertia());
         // The loss factor of the torque going in, at its fixed point (`mech::settled_loss`).
         let solve = |loss: f64| (loss * drive + rest) / (m + loss * r);
@@ -641,6 +645,7 @@ impl WaferHandler {
             g,
             screw,
             push: 0.0,
+            axis_push: 0.0,
         };
         let hold = Hold::from_config(cfg, wafer_kg)?;
         let factor = cfg.positive("ratings.wafer_slip_safety_factor")?;
@@ -1303,13 +1308,15 @@ impl Machine for WaferHandler {
     }
 
     /// The rigid model at q'' = 0: per joint the motor shaft's friction (with the gearbox's drag) at i q' and the joint's
-    /// own friction (bearings, the Z guides and the nut's preload) through the gearbox: f(q') / (i loss).
+    /// own friction (bearings, the Z guides and the nut's preload) with the gearbox's loss on it and on the weight
+    /// (`Gearbox::friction_at_rotor`).
     fn steady_friction(&self, pos: &[f64], vel: &[f64], out: &mut [f64]) {
         let (_, qd, _) = self.joint_motion(pos, vel, &[0.0; 3]);
-        let joints = [(&self.joints[0], qd[0]), (&self.joints[1], qd[1]), (&self.lift.joint, vel[2])];
-        for (k, (joint, v)) in joints.into_iter().enumerate() {
-            let (i, friction) = (joint.ratio(), joint.friction.torque(v));
-            out[k] = joint.shaft.torque(i * v) + friction / (i * joint.gearbox.loss_factor(friction, v));
+        let weight = -self.lift.weight(self.payload_share);
+        let joints = [(&self.joints[0], qd[0], 0.0), (&self.joints[1], qd[1], 0.0), (&self.lift.joint, vel[2], weight)];
+        for (k, (joint, v, load)) in joints.into_iter().enumerate() {
+            out[k] = joint.shaft.torque(joint.ratio() * v)
+                + joint.gearbox.friction_at_rotor(joint.friction.torque(v), load, v);
         }
     }
 
@@ -1362,8 +1369,27 @@ impl Machine for WaferHandler {
         self.lift.push = force[2];
         true
     }
+    /// The lift alone runs on a guide of its own: a force along the arm's reach or turn is refused.
+    fn set_axis_force(&mut self, force: &[f64]) -> bool {
+        self.lift.axis_push = force[2];
+        force[..2] == [0.0; 2]
+    }
     fn set_dwelling(&mut self, dwelling: bool) {
         self.dwelling = dwelling;
+    }
+
+    fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        let lift = (2, &self.lift.joint.gearbox.loose);
+        self.joints.iter().enumerate().map(|(k, j)| (k, &j.gearbox.loose)).chain([lift]).collect()
+    }
+    fn loose_mut(&mut self) -> Vec<&mut sim_core::Loose> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        self.joints.iter_mut().chain([&mut self.lift.joint]).map(|j| &mut j.gearbox.loose).collect()
     }
 
     /// The joints' gearboxes' hysteresis states move on to where the step ended (`Gearbox::commit`).
@@ -1374,7 +1400,8 @@ impl Machine for WaferHandler {
                 self.joints[k].gearbox.commit(s[2 * n + k], s[k]);
             }
             let x = self.planar_len();
-            self.lift.joint.gearbox.commit(s[x + 3], s[x]);
+            let u = self.lift.arm(&s[x..]);
+            self.lift.joint.gearbox.commit_with(s[x + 3], s[x], u);
         }
     }
 

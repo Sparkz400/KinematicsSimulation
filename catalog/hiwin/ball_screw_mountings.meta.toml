@@ -5,7 +5,7 @@ key = ["mounting"]
 default_source = "hiwin-ballscrew"
 notes = '''
 Read by: the check hiwin_screws_and_guides_agree_with_their_own_geometry (checks_mech.py); the factors are the simulator's own mounting factors, compared in crates/sim-machines/tests/catalog_mech.rs.
-Source: HIWIN Technologies, "Ballscrew Technical Information", FORM S99TE22-2009, chapter 4.5, page 32. Extracted by
+Source: HIWIN Technologies, "Ballscrew Technical Information", FORM S99TE22-2009, chapter 4.5, pages 31 and 32. Extracted by
 catalog/tools/extract_hiwin_screws.py.
 HIWIN prints its own form of the formulas, with dr the root diameter and Lt the distance between the support bearings
 in mm:
@@ -18,16 +18,19 @@ HIWIN's safety factors 0.8 and 0.5:
   critical_speed_factor f = 27.1 Mf, so that n = f dr / L^2 1e7 equals HIWIN's Nc.
   buckling_factor m = 4.072 Nf x 9.80665, so that F = m dr^4 / L^2 1e4 in N equals HIWIN's Fk (1 kgf = 9.80665 N;
   HIWIN's own note says 1 kgf = 9.8 N).
-Fig 4.27 (page 33) pairs some arrangements with another case for buckling than for critical speed (a screw fixed at
+Fig 4.27 (page 32) pairs some arrangements with another case for buckling than for critical speed (a screw fixed at
   one end and free at the other: critical speed fixed-free, buckling load fixed-fixed, as the nut on its guide holds
   the screw); the simulator's mounting is one arrangement for both.
+Checked on 22 December 2026 against the same document (pypdf reading of the PDF created 2020-11-12): M29 to M32 and the
+  four Nf and Mf values on the printed page 31 are as the table states, and the converted columns recompute from them
+  (27.1 Mf; 4.072 Nf x 9.80665: 4 of 4 rows, 8 values). The page numbers were one too high and are corrected.
 '''
 
 [[sources]]
 id = "hiwin-ballscrew"
 document = "HIWIN Technologies, Ballscrew Technical Information, FORM S99TE22-2009"
 date = "2020-09"
-locator = "chapter 4.5, formulas M29 to M32 with the factors Nf and Mf, page 32"
+locator = "chapter 4.5, formulas M29 to M32 with the factors Nf and Mf, page 31 (printed page number; PDF page index 34); Fig 4.27 page 32"
 method = "script:tools/extract_hiwin_screws.py"
 url = "https://hiwin.com/wp-content/uploads/2026/08/HIWIN-Ballscrew-Catalog-1.pdf"
 retrieved = "2026-11-14"

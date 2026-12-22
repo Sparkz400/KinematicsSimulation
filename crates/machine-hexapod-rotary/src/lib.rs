@@ -68,6 +68,7 @@ pub static ENTRY: MachineEntry = MachineEntry {
     key: "machine-hexapod-rotary",
     default_config: include_str!("../default.toml"),
     i18n: &[("en", include_str!("../i18n/en.ftl")), ("de", include_str!("../i18n/de.ftl"))],
+    simple: include_str!("../simple.toml"),
     build,
     suite_configs,
 };
@@ -727,7 +728,9 @@ impl RotaryPlatform {
             buckling_limit: euler / cfg.positive("ratings.rod_buckling_safety_factor")?,
             last: LastFound::default(),
         };
-        let joint = RotaryJoint::from_config(cfg)?;
+        let mut joint = RotaryJoint::from_config(cfg)?;
+        // A clearance in the rod's ball joints is the crank's play over its length.
+        joint.gearbox.loose.pin_lever = Some(crank);
         let axes = (0..6)
             .map(|k| {
                 let unit = if k < 3 { "m" } else { "rad" };
