@@ -113,14 +113,13 @@ fn tool_push_forces(machine: &dyn Machine, pushes: &[Push], from: &[f64], state:
 }
 
 /// At one stage of the integration: the pushes' force on the tool at the mechanical state `mech`, given to the machine
-/// (`Machine::set_tool_force`) with the force `extra` of the faults' disturbances (`disturb::Loads::force`, empty without), as the
-/// motors' pushes are worked out at every stage; returns the power the pushes take out of the machine, -F . v, W. `pos`, `vel` and `force` are buffers as long as the contact coordinates.
+/// (`Machine::set_tool_force`), as the motors' pushes are worked out at every stage; returns the power they take out of
+/// the machine, -F . v, W. `pos`, `vel` and `force` are buffers as long as the contact coordinates.
 fn tool_push_stage(
     machine: &mut dyn Machine,
     pushes: &[Push],
     from: &[f64],
     mech: &[f64],
-    extra: &[f64],
     [pos, vel, force]: [&mut Vec<f64>; 3],
 ) -> f64 {
     machine.contact_state(mech, pos, vel);
@@ -129,10 +128,8 @@ fn tool_push_stage(
         let f = push.force(from, pos, vel);
         force.iter_mut().zip(&push.slope).for_each(|(t, g)| *t += f * g);
     }
-    let taken = -force.iter().zip(vel.iter()).map(|(f, v)| f * v).sum::<f64>();
-    force.iter_mut().zip(extra).for_each(|(f, e)| *f += e);
     machine.set_tool_force(force);
-    taken
+    -force.iter().zip(vel.iter()).map(|(f, v)| f * v).sum::<f64>()
 }
 
 // Per drive in the integrated state: winding current, and since the start of the step the electrical energy, the
@@ -478,11 +475,23 @@ struct Rebuild {
     steps_of: Vec<i64>,
 }
 
+/// Whether a config key holds gear ratios: a gearbox's own, or an arm's list of them.
+fn is_ratio(key: &str) -> bool {
+    key.ends_with(".ratio") || key.ends_with(".gear_ratios")
+}
+
+/// The gear ratios among `edits`.
+fn ratios(edits: &[(String, Vec<f64>)]) -> Vec<(String, Vec<f64>)> {
+    edits.iter().filter(|(key, _)| is_ratio(key)).cloned().collect()
+}
+
 impl Rebuild {
     /// Whether the plant now has another gear ratio than its config.
     fn regeared(&self) -> bool {
-        let ratio = |(key, _): &&(String, Vec<f64>)| key.ends_with(".ratio");
-        self.last.iter().filter(ratio).any(|(key, values)| numbers(&self.cfg, key).as_ref() != Some(values))
+        self.last
+            .iter()
+            .filter(|(key, _)| is_ratio(key))
+            .any(|(key, values)| numbers(&self.cfg, key).as_ref() != Some(values))
     }
 }
 
@@ -549,12 +558,25 @@ fn plant_edits(injection: &crate::inject::Injection, cfg: &Config) -> Vec<(Strin
     edits
 }
 
+/// `cfg` with the values of `edits`.
+fn edited(cfg: &Config, edits: &[(String, Vec<f64>)]) -> Result<Config, ConfigError> {
+    let mut out = cfg.clone();
+    for (key, values) in edits {
+        let list = cfg.get(key).is_ok_and(toml::Value::is_array);
+        let all = || toml::Value::Array(values.iter().map(|v| toml::Value::Float(*v)).collect());
+        out.set(key, if list { all() } else { toml::Value::Float(values[0]) })?;
+    }
+    Ok(out)
+}
+
 /// `keys` of the config, each value times `factor` plus `rise`, on top of what `edits` already has for it.
 fn change(edits: &mut Vec<(String, Vec<f64>)>, cfg: &Config, keys: Vec<String>, factor: f64, rise: f64) {
     for key in keys {
         let at = edits.iter().position(|e| e.0 == key);
         let Some(base) = at.map(|i| edits[i].1.clone()).or_else(|| numbers(cfg, &key)) else { continue };
-        let value = base.iter().map(|v| v * factor + rise).collect();
+        // (A ratio of 1 is a coupling, no gearbox to fit the wrong one of.)
+        let coupling = |v: f64| is_ratio(&key) && v == 1.0;
+        let value = base.iter().map(|&v| if coupling(v) { v } else { v * factor + rise }).collect();
         match at {
             Some(i) => edits[i].1 = value,
             None => edits.push((key, value)),
@@ -584,6 +606,21 @@ fn set_controller_fault(
     true
 }
 
+/// The state of the machine `old` on the rebuilt `machine` (`Machine::adopt_state`), with the old one's memory. An arm's inverse kinematics start
+/// from it, so it is there before both are asked where their motors stand: from another start they differ in the last digits, and the
+/// machine was set to rest in its motion (1.3 mm on a five-bar arm). Kept where the state is the same: its gears and frictions
+/// stick where they stuck.
+fn taken_over(machine: &mut dyn Machine, old: &dyn Machine, state: &[f64]) -> Vec<f64> {
+    let (fresh, memory) = (machine.memory(), old.memory());
+    let same = fresh.len() == memory.len();
+    if same {
+        machine.set_memory(&memory);
+    }
+    let adopted = machine.adopt_state(old, state);
+    machine.set_memory(if same && adopted == state { &memory } else { &fresh });
+    adopted
+}
+
 fn injection_of(
     entry: &MachineEntry,
     cfg: &Config,
@@ -598,6 +635,28 @@ fn injection_of(
         for (fault, element) in &injection.elements {
             let part = &injection.faults[*fault].part;
             crate::disturb::check(copy.as_mut(), &state, part, std::slice::from_ref(element))?;
+        }
+    }
+    // The plant the faults make at their full severity has to be one: `sync_plant` would leave the healthy one without a word.
+    let mut grown = injection.clone();
+    grown.applied = grown.faults.iter().map(|f| f.severity).collect();
+    if let Some(grown) = rebuild_of(entry, cfg, &grown) {
+        let plant = edited(cfg, &grown.last).and_then(|cfg| (entry.build)(&cfg));
+        let keys: Vec<&str> = grown.last.iter().map(|(key, _)| key.as_str()).collect();
+        // (And with another ratio the same motor angles have to be another pose: an arm takes one joint's ratio from its list, not from
+        // `gearbox.4`. Asked of a machine of its own, as an arm starts its next inverse from the last.)
+        let (sound, start) = ((entry.build)(cfg)?, start_pose(cfg, machine)?);
+        let mut angle = vec![0.0; sound.motors().len()];
+        sound.inverse(&start, &mut angle);
+        angle.iter_mut().for_each(|a| *a += 0.1);
+        let stands = |m: &dyn Machine| {
+            let mut pose = vec![0.0; start.len()];
+            m.forward(&angle, &mut pose);
+            pose
+        };
+        let other = |p: &dyn Machine| !grown.regeared() || stands(p) != stands(sound.as_ref());
+        if !plant.is_ok_and(|p| p.state_len() == machine.state_len() && other(p.as_ref())) {
+            return Err(ConfigError::Part("error-fault-no-such-plant", keys.join(", ")));
         }
     }
     let model = if injection.is_empty() || injection.controller_knows { None } else { Some((entry.build)(cfg)?) };
@@ -755,6 +814,19 @@ impl Sim {
         self.control.fault_jump = 0.0;
         own_parts.own = self.own_parts.own.take();
         self.own_parts = own_parts;
+        // The plant as the new config's faults have it now, so that the state goes over once, from plant to plant: by way of the
+        // healthy machine a wrong gearbox that stays would be fitted twice, each time at rest.
+        let now = self.time();
+        let mut grown = injection.clone();
+        grown.applied = (0..grown.faults.len()).map(|i| injection.severity_at(i, now)).collect();
+        let mut rebuild = rebuild_of(entry, cfg, &grown);
+        if let Some(r) = &mut rebuild {
+            match edited(cfg, &r.last).and_then(|cfg| (entry.build)(&cfg)) {
+                Ok(plant) if plant.state_len() == machine.state_len() => machine = plant,
+                // Not one that can be built on the way there: the config's, until `sync_plant` has one.
+                _ => *r = rebuild_of(entry, cfg, &injection).expect("the same faults"),
+            }
+        }
         hand_payload(machine.as_mut(), self.payload_attached, self.payload_share);
         let motors = machine.motors().len();
         let mut model = model;
@@ -763,13 +835,15 @@ impl Sim {
         }
         let (mut before, mut after, mut speed) = (vec![0.0; motors], vec![0.0; motors], vec![0.0; motors]);
         self.machine.motor_state(&self.state, &mut before, &mut speed);
-        self.state = machine.adopt_state(self.machine.as_ref(), &self.state);
+        self.state = taken_over(machine.as_mut(), self.machine.as_ref(), &self.state);
+        let memory = machine.memory();
         machine.motor_state(&self.state, &mut after, &mut speed);
         for k in 0..motors {
             after[k] -= before[k];
         }
-        // From a plant with the wrong gearbox back to the config's: homed where it stands (`motors_rehomed`).
-        if self.rebuild.as_ref().is_some_and(Rebuild::regeared) {
+        // To or from a plant with the wrong gearbox: homed where it stands (`motors_rehomed`).
+        let ratios = |r: &Option<Rebuild>| r.as_ref().filter(|r| r.regeared()).map(|r| ratios(&r.last));
+        if ratios(&self.rebuild) != ratios(&rebuild) {
             self.control.motors_rehomed(&after);
         } else {
             self.control.motors_shifted(&after);
@@ -787,10 +861,12 @@ impl Sim {
         self.thermal_feedback = thermal_feedback;
         (self.warm_start, self.path) = (warm_start, path);
         (self.obstacles, self.crash, self.min_clearance) = (obstacles, crash, min_clearance);
+        // (The limits were checked at other poses.)
+        machine.set_memory(&memory);
         self.machine = machine;
         // The faults of the new config, each at the severity it has now (what the rebuilt machine is not yet at).
         (self.injection, self.model) = (injection, model);
-        self.rebuild = rebuild_of(entry, cfg, &self.injection);
+        self.rebuild = rebuild;
         self.apply_faults(false);
         self.feed_temperatures_back();
         self.substeps = substeps;
@@ -1127,7 +1203,13 @@ impl Sim {
             self.fault_energy -= self.joint[at];
         }
         let taken = self.pushed();
-        self.settle_tool_force();
+        // The disturbances' force on the carriages where the step ended, for what is sampled after it.
+        if self.loads.on_axes() {
+            let motors = self.torque.len();
+            let (mut angle, mut speed, mut rest) = (vec![0.0; motors], vec![0.0; motors], vec![0.0; motors]);
+            self.machine.motor_state(&self.state, &mut angle, &mut speed);
+            self.loads.stage(self.machine.as_mut(), &self.state, &angle, &speed, &mut rest);
+        }
         if !self.obstacles.is_empty() {
             self.check_obstacles(approach.unwrap_or(0.0));
         }
@@ -1302,7 +1384,7 @@ impl Sim {
         if !self.loads.is_empty() {
             let (mut angle, mut speed) = (vec![0.0; out.len()], vec![0.0; out.len()]);
             self.machine.motor_state(&self.state, &mut angle, &mut speed);
-            self.loads.clone().stage(self.machine.as_ref(), &self.state, &angle, &speed, &mut out);
+            self.loads.clone().forces(self.machine.as_ref(), &self.state, &angle, &speed, &mut out);
         }
         if !self.pushes.is_empty() && !self.tool_push {
             let motors = out.len();
@@ -1316,7 +1398,7 @@ impl Sim {
     /// The disturbances of the faults over the coming step (`disturb`): the eccentric loads (`Drive::faults`, the share of the motor's
     /// peak torque, once per revolution) and those of `Injection::elements` at the severities now.
     fn set_loads(&mut self) {
-        let on_tool = self.loads.on_tool();
+        let on_axes = self.loads.on_axes();
         self.loads.clear();
         let peak = |control: &Controller, k: usize| {
             let p = control.drive_params_of(k);
@@ -1344,30 +1426,9 @@ impl Sim {
             self.loads.spots(self.machine.as_ref(), &self.state, &spots);
         }
         // A spot that has gone (its severity back to 0) leaves no force behind.
-        if on_tool && !self.loads.on_tool() {
-            self.machine.set_tool_force(&vec![0.0; self.machine.contact_axes()]);
+        if on_axes && !self.loads.on_axes() {
+            self.machine.set_axis_force(&vec![0.0; self.machine.axes().len()]);
         }
-        if self.loads.on_tool() {
-            self.tool_buffers = std::array::from_fn(|_| vec![0.0; self.machine.contact_axes()]);
-        }
-    }
-
-    /// The force of the disturbances on the carriage where the step ended, for what is sampled after it (as `pushed` does the
-    /// obstacles').
-    fn settle_tool_force(&mut self) {
-        if !self.loads.on_tool() {
-            return;
-        }
-        let motors = self.torque.len();
-        let (mut angle, mut speed, mut rest) = (vec![0.0; motors], vec![0.0; motors], vec![0.0; motors]);
-        self.machine.motor_state(&self.state, &mut angle, &mut speed);
-        self.loads.stage(self.machine.as_ref(), &self.state, &angle, &speed, &mut rest);
-        let mut force = self.loads.force.clone();
-        if self.tool_push {
-            let (push, ..) = tool_push_forces(self.machine.as_ref(), &self.pushes, &self.push_from, &self.state);
-            force.iter_mut().zip(&push).for_each(|(f, p)| *f += p);
-        }
-        self.machine.set_tool_force(&force);
     }
 
     /// A step with the drives disabled and the obstacles pushing: the mechanics alone, the pushes' torques worked out at
@@ -1409,18 +1470,16 @@ impl Sim {
                     push_torques(motor_pushes, push_from, angle, speed, push);
                     rest.fill(0.0);
                     let last = rest.len() - 1;
-                    let [at_motors, at_tool] = loads.stage(machine.as_ref(), mech, angle, speed, push);
+                    let [at_motors, on_axes] = loads.stage(machine.as_mut(), mech, angle, speed, push);
                     rest[last - 1] = at_motors;
                     for k in 0..stage.len() {
                         stage[k] = torque[k] + push[k];
                     }
                     rest[last] = -push.iter().zip(speed.iter()).map(|(t, w)| t * w).sum::<f64>() - rest[last - 1];
-                    rest[last - 1] += at_tool;
-                    if on_tool || loads.on_tool() {
+                    rest[last - 1] += on_axes;
+                    if on_tool {
                         let buffers = [&mut *pos, &mut *vel, &mut *force];
-                        let pushes: &[Push] = if on_tool { pushes } else { &[] };
-                        rest[last] +=
-                            tool_push_stage(machine.as_mut(), pushes, push_from, mech, loads.at_tool(), buffers);
+                        rest[last] += tool_push_stage(machine.as_mut(), pushes, push_from, mech, buffers);
                     }
                     machine.derivatives(mech, stage, dmech);
                 },
@@ -1455,29 +1514,16 @@ impl Sim {
             r.steps_of = moved;
             return;
         }
-        let mut cfg = r.cfg.clone();
-        let put = |cfg: &mut Config, key: &str, values: &[f64]| {
-            let float = |v: &f64| toml::Value::Float(*v);
-            let list = cfg.get(key).is_ok_and(toml::Value::is_array);
-            cfg.set(key, if list { toml::Value::Array(values.iter().map(float).collect()) } else { float(&values[0]) })
-        };
-        if edits.iter().any(|(key, values)| put(&mut cfg, key, values).is_err()) {
-            return;
-        }
-        let Ok(mut machine) = (r.build)(&cfg) else { return };
+        let Ok(mut machine) = edited(&r.cfg, &edits).and_then(|cfg| (r.build)(&cfg)) else { return };
         if machine.state_len() != self.machine.state_len() {
             return;
         }
-        let ratios = |edits: &[(String, Vec<f64>)]| -> Vec<(String, Vec<f64>)> {
-            edits.iter().filter(|(key, _)| key.ends_with(".ratio")).cloned().collect()
-        };
         // Another gear ratio: the motors then stand elsewhere at the same pose.
         let geared = ratios(&r.last) != ratios(&edits);
         (r.last, r.steps_of) = (edits, moved);
         let before = self.machine.energy(&self.state);
         let stood = self.motor_angles();
-        self.state = machine.adopt_state(self.machine.as_ref(), &self.state);
-        machine.set_memory(&self.machine.memory());
+        self.state = taken_over(machine.as_mut(), self.machine.as_ref(), &self.state);
         let dropped = self.injection.dropped();
         hand_payload(
             machine.as_mut(),
@@ -1691,19 +1737,17 @@ impl Sim {
                     push.fill(0.0);
                     push_torques(motor_pushes, push_from, angle, speed, push);
                     let work = dwindings.len() - 1;
-                    let [at_motors, at_tool] = loads.stage(machine.as_ref(), mech, angle, speed, push);
+                    let [at_motors, on_axes] = loads.stage(machine.as_mut(), mech, angle, speed, push);
                     dwindings[work - 1] = at_motors;
                     for (stage, push) in stage_torque.iter_mut().zip(push.iter()) {
                         *stage += push;
                     }
                     dwindings[work] =
                         -push.iter().zip(speed.iter()).map(|(t, w)| t * w).sum::<f64>() - dwindings[work - 1];
-                    dwindings[work - 1] += at_tool;
-                    if on_tool || loads.on_tool() {
+                    dwindings[work - 1] += on_axes;
+                    if on_tool {
                         let buffers = [&mut *pos, &mut *vel, &mut *force];
-                        let pushes: &[Push] = if on_tool { pushes } else { &[] };
-                        dwindings[work] +=
-                            tool_push_stage(machine.as_mut(), pushes, push_from, mech, loads.at_tool(), buffers);
+                        dwindings[work] += tool_push_stage(machine.as_mut(), pushes, push_from, mech, buffers);
                     }
                     machine.derivatives(mech, stage_torque, dmech);
                 },

@@ -196,10 +196,11 @@ part = "guide"
 kind = "seized"
 law = "seized_friction_at_full"
 discrete = true
-needs_any = ["guide_friction", "motor_friction", "cylinder_friction"]
+needs_any = ["guide_friction", "motor_friction"]
+# (Not a pneumatic cylinder's seal: it is no guide, and at 1000 times its friction the machine could not be built.)
 keys = [
     "friction_?.coulomb_n", "friction_?.stiction_n", "friction.coulomb_n", "friction.stiction_n",
-    "slide.friction_coulomb_n", "slide.friction_breakaway_n", "leg.friction_coulomb_n", "cylinder_?.friction_coulomb_n",
+    "slide.friction_coulomb_n", "slide.friction_breakaway_n", "leg.friction_coulomb_n",
     "follower.guide_friction_n", "linear_motor.guide_friction_coefficient",
 ]
 
@@ -347,7 +348,7 @@ kind = "wrong_ratio"
 law = "wrong_ratio_factor"
 discrete = true
 slider = false
-keys = ["gearbox.ratio", "gearbox.*.ratio"]
+keys = ["gearbox.ratio", "gearbox.*.ratio", "arm.gear_ratios"]
 
 [[wear]]
 part = "screw"

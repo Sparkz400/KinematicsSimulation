@@ -150,3 +150,53 @@ fn no_machine_name_outside_its_crate() {
         }
     }
 }
+
+/// What a machine that wraps another may leave to the trait's default, with the reason: the default is built from
+/// methods the wrapper does forward, or asks both machines.
+const NOT_FORWARDED: &[(&str, &str)] = &[
+    ("*", "signals"),
+    ("*", "adopt_state"),
+    ("MoverTrack", "modes_small_amplitude"),
+    ("MoverTrack", "sway_modes"),
+    // To go once the branch that forwards it is merged: this test then says so.
+    ("Pneumatic", "steady_friction"),
+];
+
+/// The names of the methods in the block that opens at `from`, up to the brace that closes it at the line's start.
+fn methods(source: &str, from: usize) -> Vec<&str> {
+    let block = &source[from..from + source[from..].find("\n}").unwrap()];
+    block.lines().filter_map(|line| line.strip_prefix("    fn ")?.split(['(', '<']).next()).collect()
+}
+
+/// A machine that wraps another (its methods call `self.inner`) forwards every method of `Machine`: one it leaves out answers with the
+/// trait's default, so a fault, a push or a rating of the wrapped machine is lost without a word.
+#[test]
+fn a_machine_that_wraps_another_forwards_every_method() {
+    let trait_file = fs::read_to_string(crates_dir().join("sim-core/src/machine.rs")).unwrap().replace("\r\n", "\n");
+    let all = methods(&trait_file, trait_file.find("pub trait Machine").unwrap());
+    assert!(all.len() > 80, "the trait's methods are read: {}", all.len());
+    let mut wrappers = Vec::new();
+    for name in crate_names() {
+        let mut files = Vec::new();
+        text_files(&crates_dir().join(&name), &mut files);
+        for file in files.iter().filter(|f| f.components().any(|c| c.as_os_str() == "src")) {
+            let source = fs::read_to_string(file).unwrap().replace("\r\n", "\n");
+            for (at, header) in source.match_indices("\nimpl Machine for ") {
+                let body = &source[at + 1..at + 1 + source[at + 1..].find("\n}").unwrap()];
+                if !body.contains("self.inner.") {
+                    continue;
+                }
+                let of = body[header.len() - 1..].split_whitespace().next().unwrap().to_string();
+                let has = methods(&source, at + 1);
+                let may = |m: &str| NOT_FORWARDED.iter().any(|(w, n)| (*w == "*" || *w == of) && *n == m);
+                let lost: Vec<_> = all.iter().filter(|m| !has.contains(m) && !may(m)).collect();
+                let stale: Vec<_> = NOT_FORWARDED.iter().filter(|(w, n)| *w == of && has.contains(n)).collect();
+                assert!(lost.is_empty(), "{of} does not forward {lost:?}");
+                assert!(stale.is_empty(), "{of} forwards {stale:?}: take them out of NOT_FORWARDED");
+                wrappers.push(of);
+            }
+        }
+    }
+    wrappers.sort();
+    assert_eq!(wrappers, ["Based", "MoverTrack", "Pneumatic"]);
+}

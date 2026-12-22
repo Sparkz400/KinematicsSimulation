@@ -1854,7 +1854,7 @@ The others sit at `position_m` of an axis (`guide.x`; without a selector the axi
 
 | Part | Kind | Values | Law | Needs one of |
 | --- | --- | --- | --- | --- |
-| `gearbox` | `wrong_ratio` | `gearbox.ratio` (and per gearbox) from severity 0.5; the axis is homed where it stands. Refused on a stepper | `wrong_ratio_factor` (0.8) | – |
+| `gearbox` | `wrong_ratio` | `gearbox.ratio` (per gearbox, or an arm's `arm.gear_ratios`; a ratio of 1 is a coupling and stays) from severity 0.5; the axis is homed where it stands. Refused on a stepper, and where all ratios are 1 | `wrong_ratio_factor` (0.8) | – |
 | `belt` | `tooth_short`, `tooth_long` | the pretension by EA × `belt.tooth_pitch_m` over the loop, `belt_loop_per_travel` (2.2) times the longest travel; a long one keeps at least a twentieth | – | `belt_stretch`, `belt_slack`, `belt_damping` |
 | `belt` | `tensioner_stuck` | the pretension by EA × `tensioner_stuck_strain` (2.75e-4) | – | the same |
 | `belt.<section>` | `cut`, `pretension_loss` | machines from files: one section of a belt | `belt_pretension_left_at_full` (0.4) | `belt_stretch` |

@@ -112,6 +112,8 @@ pub struct SingleAxis {
     dwelling: bool,
     /// An obstacle's push on the carriage towards +x (`Machine::set_tool_force`), held until changed.
     push: f64,
+    /// A force between the carriage and its rail or belt (`Machine::set_axis_force`).
+    axis_push: f64,
     brake: HoldingBrake,
     brake_engaged: bool,
     /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
@@ -197,6 +199,7 @@ impl SingleAxis {
             process: if cfg.bool("effects.process_force")? { process } else { 0.0 },
             dwelling: false,
             push: 0.0,
+            axis_push: 0.0,
             brake: HoldingBrake::from_config(cfg, j_rotor)?,
             brake_engaged: false,
             payload_share: 1.0,
@@ -316,7 +319,8 @@ impl SingleAxis {
         out[3] = (sec[1].tension - sec[0].tension - ff
             + self.stop_force(s[0], s[3])
             + self.extra_force(s[0], s[3])
-            + self.push)
+            + self.push
+            + self.axis_push)
             / m
             - self.g_along;
         let belt_torque = self.r_mat * (sec[0].material - sec[1].material);
@@ -350,7 +354,8 @@ impl SingleAxis {
         let load = self.mesh.force(s[0]) - ff - m * self.g_along
             + self.stop_force(s[0], s[1])
             + self.extra_force(s[0], s[1])
-            + self.push;
+            + self.push
+            + self.axis_push;
         let rotor = ratio * ratio * self.j_rotor / (r * r);
         let solve = |loss: f64| (loss * drive + load) / (m + self.j_pulley / (r * r) + loss * rotor);
         // The loss factor of the force through the gearbox, at its fixed point (`mech::settled_loss`).
@@ -703,6 +708,10 @@ impl Machine for SingleAxis {
     /// process's.
     fn set_tool_force(&mut self, force: &[f64]) -> bool {
         self.push = force[0];
+        true
+    }
+    fn set_axis_force(&mut self, force: &[f64]) -> bool {
+        self.axis_push = force[0];
         true
     }
     fn set_brake_engaged(&mut self, engaged: bool) {

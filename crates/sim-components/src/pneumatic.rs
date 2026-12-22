@@ -1097,6 +1097,59 @@ impl Machine for Pneumatic {
     fn thermal_parts(&self) -> Vec<ThermalPart> {
         self.inner.thermal_parts()
     }
+    fn thermal_values(&self, id: &str) -> Option<(f64, f64)> {
+        self.inner.thermal_values(id)
+    }
+    fn motor_linear(&self, motor: usize) -> bool {
+        self.inner.motor_linear(motor)
+    }
+    fn motor_flux_loss(&self, state: &[f64]) -> Vec<f64> {
+        self.inner.motor_flux_loss(&state[..self.n()])
+    }
+    fn scale_state(&self, state: &[f64], pos: &mut [f64], vel: &mut [f64]) {
+        self.inner.scale_state(&state[..self.n()], pos, vel)
+    }
+    fn rigid_checks(&self, tool_pos: &[f64], tool_vel: &[f64], tool_acc: &[f64], out: &mut Vec<f64>) {
+        let at = out.len();
+        self.inner.rigid_checks(tool_pos, tool_vel, tool_acc, out);
+        // The cylinders' two checks each (`rating_checks`): not the plan's.
+        if out.len() > at {
+            out.extend(vec![f64::NAN; 2 * self.cylinders.len()]);
+        }
+    }
+    fn set_tool_force(&mut self, force: &[f64]) -> bool {
+        self.inner.set_tool_force(force)
+    }
+    fn set_axis_force(&mut self, force: &[f64]) -> bool {
+        self.inner.set_axis_force(force)
+    }
+    fn axis_state(&self, state: &[f64], pos: &mut [f64], vel: &mut [f64]) {
+        self.inner.axis_state(&state[..self.n()], pos, vel)
+    }
+    fn axis_drive(&self, tool_pose: &[f64]) -> Option<sim_core::AxisDrive> {
+        self.inner.axis_drive(tool_pose)
+    }
+    fn contact_axes(&self) -> usize {
+        self.inner.contact_axes()
+    }
+    fn contact_state(&self, state: &[f64], pos: &mut [f64], vel: &mut [f64]) {
+        self.inner.contact_state(&state[..self.n()], pos, vel)
+    }
+    fn contact_placed(&self, state: &[f64], at: &[f64], out: &mut Vec<f64>) {
+        let n = self.n();
+        self.inner.contact_placed(&state[..n], at, out);
+        out.extend_from_slice(&state[n..]);
+    }
+    fn push_substeps(&self) -> u32 {
+        self.inner.push_substeps()
+    }
+    fn fault_event(&mut self, state: &mut [f64], part: &str, kind: &str, severity: f64) {
+        let n = self.n();
+        self.inner.fault_event(&mut state[..n], part, kind, severity)
+    }
+    fn modes_small_amplitude(&self, tool_pose: &[f64]) -> Vec<sim_core::Mode> {
+        self.inner.modes_small_amplitude(tool_pose)
+    }
 }
 
 #[cfg(test)]

@@ -200,6 +200,14 @@ pub struct CamMaster {
     pub ramp_s: f64,
 }
 
+/// The axes' own coordinates on their motors (`Machine::axis_drive`): each axis's travel per radian of each motor, and how far
+/// axis i gives way per newton along axis j with the motors held, m/N (all 0 where rigid).
+#[derive(Debug, Clone)]
+pub struct AxisDrive {
+    pub moves: Vec<Vec<f64>>,
+    pub compliance: Vec<Vec<f64>>,
+}
+
 pub trait Machine: Send {
     /// For effects.base_compliance: the momentum, mass and outside force of everything that moves on the base at state
     /// `state` (see `FrameMomentum`). The base takes the rate of change of the momentum back, and the weight and the
@@ -384,6 +392,23 @@ pub trait Machine: Send {
     /// that does not take it.
     fn set_tool_force(&mut self, _force: &[f64]) -> bool {
         false
+    }
+    /// A force along each axis (N, one per axis) between its carriage and what carries it: a spot on its rail, an error of its
+    /// drive. It acts on the axis's own coordinate (`axis_state`) alone, so not on the frame under the rail, on what leans on
+    /// the carriage or on a joint beyond it, as `set_tool_force` does, and beside that one's force. Held until changed. Returns whether
+    /// the machine takes it; by default `false`.
+    fn set_axis_force(&mut self, _force: &[f64]) -> bool {
+        false
+    }
+    /// The axes' own coordinates and rates, where `set_axis_force` acts: by default the tool's (`tool_state`); without a
+    /// frame's sway, a lean or a tool centre point where the machine has one.
+    fn axis_state(&self, s: &[f64], pos: &mut [f64], vel: &mut [f64]) {
+        self.tool_state(s, pos, vel)
+    }
+    /// How the axes' own coordinates hang on the motors at a tool pose (`AxisDrive`). `None` by default: worked out from
+    /// `forward` and `trains`, which is right where each motor's train stretches by itself.
+    fn axis_drive(&self, _tool_pose: &[f64]) -> Option<AxisDrive> {
+        None
     }
     /// How many contact coordinates an obstacle's push acts on (`set_tool_force`): by default the tool's axes. A machine
     /// whose parts that can touch do not move with its tool alone (a load swinging under it, a dancer the web holds)

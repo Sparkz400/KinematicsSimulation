@@ -475,6 +475,14 @@ impl Injection {
                     let keys: Vec<String> = rule.groups().iter().flat_map(|g| g.keys.clone()).collect();
                     return Err(ConfigError::Part("error-fault-needs-value", keys.join(", ")));
                 }
+                // A coupling (ratio 1) is no gearbox.
+                if kind == "wrong_ratio" {
+                    let ratios = |k: &String| cfg.f64(k).map(|v| vec![v]).or_else(|_| cfg.f64s(k)).unwrap_or_default();
+                    let keys = rule.keys_for(cfg, selector);
+                    if keys.iter().flat_map(ratios).all(|v| v == 1.0) {
+                        return Err(ConfigError::Part("error-fault-needs-value", keys.join(", ")));
+                    }
+                }
                 // A stepper's field stands with its rotor: another gearbox under it would tear it out of step where the motor is
                 // put elsewhere.
                 if kind == "wrong_ratio" && cfg.get("motor.kind").ok().and_then(|v| v.as_str()) == Some("stepper") {

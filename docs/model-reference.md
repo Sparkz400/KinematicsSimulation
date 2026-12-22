@@ -2730,15 +2730,25 @@ Source: [`inject.rs`](../crates/sim-components/src/inject.rs) (the schedule), `S
   sign over 1 rad/s), or a bump, one sine swing over a tenth of each period. n follows from the geometry: ball pass n_b/2 (1 ∓ d/D),
   ball spin D/d - d/D, cage 1/2 (1 - d/D), tooth mesh z_s (1 - 1/i) of a planetary stage with its ring held. A `Spot` acts along an
   axis x: a friction F sin²(πu) or a jolt F sin(2πu) as a force on the carriage, or an error e(x) of the transmission as the force
-  pair +K e on the carriage and -Jᵀ K e on the motors, K the drive train's stiffness there (`Machine::trains`), from the spring's
-  energy K (x - Jθ - e)² / 2: at rest the carriage is off by e whatever K is, less what dry friction holds back. Left out: the pull F e′ of the
+  pair +K e on the carriage and -Jᵀ K e on the motors, K the drive trains' stiffness there (`Machine::trains`, or the machine's own
+  matrix where a belt runs round two motors, `Machine::axis_drive`), from the spring's
+  energy K (x - Jθ - e)² / 2: at rest the carriage is off by e whatever K is, less what dry friction holds back and give or take the gearbox's play. The force acts on the axis's
+  own coordinate (`Machine::set_axis_force`), so neither on a frame that gives nor on what leans on the carriage. An order
+  that comes back faster than twice a base step at the motor's top speed is refused (`error-fault-too-fast`): it would alias. Left out: the pull F e′ of the
   transmitted force on the error's slope, the pulley's and roll's changing radius (only its torque), and the resonance of a cracked race
   (its ripple is a sine at the pass frequency, not an impact). The elements are evaluated in every stage of the integration, their work
   is integrated with the state and booked in the budget's row `fault`; at severity 0 there is none and the step is the healthy one.
-- **Diagnosis** (`diagnose.rs`): the cycle with and without the faults, from the start over two passes, every 0.25 ms. Signals are ranked by
-  RMS(faulty - healthy) / (max - min of healthy). In the best one the difference d is searched for a stretch of an axis's travel that holds 80 % of
-  d² (per place, 50 bins, at most a quarter of the travel; one at an end of the motion only where there is no line, since every reversal shows there), else for the line of largest share of the variance over the motor's angle (d and
-  d · sign ω, orders up to 40 that come back at least 2.5 times within one motion, weighted by the angle turned, so that dwells say nothing); under 15 % of the variance, or 2 % of the whole difference with its level, it says that none stands out.
+- **Diagnosis** (`diagnose.rs`, `pattern.rs`): the cycle with and without the faults, from the start over two passes, in means over 0.25 ms.
+  Signals are ranked by RMS(faulty - healthy) / (max - min of healthy). The place is looked for in what loads each motor and not in the
+  signal, which rings: Δload = Δtorque - J Δω̇, J the rigid inertia, for as long as the two machines' axes stay within 2 % of their
+  travel. What a linear fit on all motors' speed, its sign and its acceleration explains is taken out (a friction, a mass: "no
+  pattern and no place" where that leaves nothing). What is left is folded over the motor's angle at every order up to 40 that comes back at least
+  4 times, the pattern fitted on the even periods and judged on the odd ones, so that a chance shape scores nothing; or over each axis's travel, where 80 % of
+  it has to lie in at most 16 % of the way, alike at every pass, not at an end of the motion and over less than 0.4 of a motor's turn. A
+  pattern the healthy load has too is no finding. Under those limits it is "not clear", under a 4096th of the peak torque "too small".
+  Each fault kind at severity 1 on ten machines, one motor each (`docs/development/PROGRESS.md`): of the faults with an order or a place
+  80 % are named, 1 % by a multiple, 0 wrongly and 20 % not clear; of the others 1 in 327 was given an order (a limit cycle of
+  the SCARA's screw at a slow fieldbus, a fixed frequency). Before, 48 % were named and 13 % wrongly, and 22 % of the others were given a place.
 - **Wear and the maintenance slider** (`crates/sim-components/src/wear.rs`, `wear.toml`; every machine): a kind of wear is a
   rule, the config values it scales by key and the law that gives their factor at severity 1; the plant is rebuilt from the
   scaled config (`Sim::sync_plant`, as for the payload's mass), so every field a machine derives from a value follows it (the
