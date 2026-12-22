@@ -53,23 +53,27 @@ Halte die Maus still auf ein Wort, dann steht da, was es bedeutet.
 Lager und so weiter. Dann sagt dir eine Ampel:
 
 - **Grün:** Es klappt, und zwar auf Dauer. Alle Prüfungen wurden gemacht, und alle sind bestanden.
-- **Gelb:** Bisher ist nichts falsch, aber etwas konnte nicht geprüft werden, oder du hast ein Teil kaputt gemacht. Der
-  Text sagt, was es ist.
+- **Gelb:** Bisher ist nichts falsch, aber etwas konnte nicht geprüft werden, oder du hast ein Teil kaputt gemacht,
+  und die Maschine kommt damit zurecht. Der Text sagt, was es ist.
 - **Rot:** So klappt es nicht. Der Text sagt, was nicht stimmt und was du versuchen kannst, zum Beispiel: „Der Motor wird
-  zu heiß. Versuche ein leichteres Teil, oder gib jedem Takt erst einmal 0,3 s mehr.“
+  zu heiß. Versuche ein leichteres Teil oder mehr Zeit pro Runde.“
 
-Darunter stehen die großen Zahlen: Zeit pro Takt, Teile pro Stunde, Energie, Stromkosten pro Jahr und wie weit die Maschine
-beim Halten neben dem Ziel steht. Trage deinen eigenen Strompreis und deine Laufzeit ein: 0,20 € für die Kilowattstunde und
-4000 Stunden sind nur geschätzt. Gezählt wird, was die Motoren ziehen. Steuerung, Licht und Druckluft kommen dazu. Bei roter
-Ampel verlass dich noch nicht auf die Zahlen.
+Bei grüner oder gelber Ampel stehen darunter die großen Zahlen: Zeit pro Runde, Teile pro Stunde, Strom, Stromkosten pro
+Jahr und wie weit die Maschine beim Halten neben dem Ziel steht. Bei roter Ampel, oder solange etwas kaputt ist, stehen
+dort keine: Diese Teile bekommt niemand. Trage deinen eigenen Strompreis und deine Laufzeit ein: 0,20 € für die Kilowattstunde und
+4000 Stunden sind nur geschätzt. Gezählt wird, was die Motoren ziehen. Steuerung, Licht und Druckluft kommen dazu.
+
+Eine Runde zu prüfen dauert bei den meisten Maschinen Sekunden, bei den größten ein bis zwei Minuten; ein Balken zeigt, wie
+weit es ist.
 
 Ist die Ampel rot, drücke **Mach, dass es klappt**. Die App sucht eine Einstellung, die besteht: Sie repariert, was du
 kaputt gemacht hast, versucht dann stärkere Motoren und dann ein ruhigeres Tempo. Dein Gewicht, dein Weg und deine Pausen
 bleiben, wie sie sind. Danach sagt sie, was sie geändert hat, und **Änderung zurücknehmen** holt deine eigene Einstellung
-zurück. Das kann ein paar Minuten dauern; abbrechen kannst du jederzeit.
+zurück. Das kann ein paar Minuten dauern; abbrechen kannst du jederzeit. Findet sie nichts, sagt sie, was auch
+beim ruhigsten Tempo nicht hält und welche Regler du ändern kannst.
 
 **Mach etwas kaputt.** Lass den Riemen reißen, mach einen Motor schwach, lass ein Teil klemmen: Ein Klick macht es kaputt,
-ein Klick repariert es. Drücke **Neu starten** und sieh zu, was passiert. In echt geht dabei nichts zu Bruch.
+ein Klick repariert es. Das Ergebnis sagt dann zuerst, was das kaputte Teil bewirkt. Drücke **Neu starten** und sieh zu, was passiert. In echt geht dabei nichts zu Bruch.
 
 **Zeig mir die Details** öffnet die Expertenansicht mit derselben Maschine und denselben Einstellungen, **Einfach** bringt
 dich zurück. Hast du in der Expertenansicht etwas geändert, für das es keinen Regler gibt, sagt der einfache Modus das ganz

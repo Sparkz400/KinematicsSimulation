@@ -259,7 +259,7 @@ impl Model {
                 m.sources.iter().any(|s| matches!(s, Source::NotStated | Source::Estimate | Source::Placeholder))
             }),
             figures: (light != Light::Red && !faulty)
-                .then(|| Figures::of(&self.config, load, shown.map_or(0.0, |s| s.offer.parts))),
+                .then(|| Figures::of(&self.config, load, verdicts, shown.map_or(0.0, |s| s.offer.parts))),
         })
     }
 
