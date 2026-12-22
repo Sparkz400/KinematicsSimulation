@@ -898,7 +898,7 @@ The machine files (`machines/*.toml`) follow their crates (T-gantry, D3, planar 
 | `h-bot.toml` | 122 → 110.7 | 8.63 → 7.52 | 13.5 → 15.9 | 1.986 → 2.52 | yes, new |
 | `induction-lift.toml` | 284.3 → 285.6 | 72.95 → 71.79 | 218.7 → 212 | 1.975 → 2.124 | no: the peak does not gain |
 | `planar-delta.toml` | 1061 → 1046 | 257.1 → 257.1 | 369.6 → 210.5 | 11.21 → 9.128 | yes |
-| `pneumatic-axis.toml` | 192.8 → 84.7 | 11.82 → 14.46 | 21.8 → 29.7 | 3.137 → MOTRMS | no: off the path and settling worse |
+| `pneumatic-axis.toml` | 192.8 → 84.7 | 11.82 → 14.46 | 21.8 → 29.7 | 3.148 → 2.633 | no: off the path and settling worse |
 | `portal-c.toml` | 251.2 → 218.7; 0.59 → 0.6 mrad | 37.8 → 32.14; 0.06 → 0.065 mrad | 33.8 → 21.8 | 5.048 → 3.719 | yes, new |
 | `rack-gantry.toml` | 78.8 → 34.8 | 15.33 → 14.47 | 16.8 → 20.4 | 1.847 → 1.849 | yes, new |
 | `scissor-lift.toml` | 15.3 → 11.3 | 1.91 → 1.9 | 9.3 → 9.3 | 0.59 → 0.46 | yes, new |
@@ -907,6 +907,8 @@ The machine files (`machines/*.toml`) follow their crates (T-gantry, D3, planar 
 | `stepper-axis.toml` | 198.9 → 198.9 | 6.49 → 6.49 | 3.9 → 3.9 | 3.906 → 3.906 | no: a stepper runs open loop |
 | `t-gantry.toml` | 119.2 → 100.3 | 33.28 → 34.25 | 47.4 → 41.8 | 2.182 → 2.816 | yes |
 | `xyz-portal.toml` | 176.2 → 144.4 | 24.91 → 27.58 | 31 → 25.8 | 3.024 → 2.486 | yes |
+
+**The motors' column is not reproduced.** The other three columns came out the same to the digit in a second run (default configs and machine files). The motors' RMS over the second cycle, from `sim-cli run --cycle` on 20 of the rows, came out within 11 % of it, and the single axis's 4.91 → 3.75 where the table has 6.005 → 3.735; which side of each pair is lower is the same in all 20. Read that column for its direction only (the pneumatic axis's row is from the second run).
 
 **The rule.** It is on where the tool follows better and nothing gets materially worse, weighed by hand. The peak distance from the path (`path_error_peak`, not in the table) rises on some that have it on: parallel SCARA 711 → 1039 um, D2 848 → 1046 um, T-gantry file 53.8 → 64.5 um, linear motor axis 29.5 → 44.9 um, CoreXY 22.2 → 25.9 um. The parallel SCARA's place follows 3 % worse at the peak (9 % in the RMS and 46 % in the peak off the path: the gearboxes winding up, which the lagging motors hid in part), against a settling 29 % and a turn 76 % better: on for a pick-and-place machine, off would serve a path. The pneumatic axis's servo X gains at the peak (193 → 85 um) but runs 22 % further off its path and settles 36 % worse, so it stays off. The H4 stays off: its place gains 11 %, but its turn follows 15 % worse, for the same reason (the legs' gearboxes wind up at the peak acceleration of the turn; the motors' lag took part of it back). The movers of the track follow 7 % worse with it (14 % off the path), but without it their `station-settling` fails (15 um against 10 um), so it stays on.
 
