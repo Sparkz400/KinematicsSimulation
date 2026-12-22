@@ -921,10 +921,17 @@ async fn a_path_from_the_plc_is_planned_and_run() {
             .last()
             .unwrap()
             .0;
+            // What is sooner is the plan as fast as the motors allow at each point: the limits over the whole path
+            // (profile.time_optimal_cycle_limits, since 22 December 2026) may slow the one that is run, as the planar
+            // delta's, whose motor 1 the quicker lines heat beyond its rating.
+            let mut points_only = cfg.clone();
+            points_only.set_text("profile.time_optimal_cycle_limits = false").unwrap();
+            let free = Sim::new(entry, &points_only).unwrap().plan_path(&pieces, true).unwrap().last().unwrap().0;
+            assert!(free <= fast_plan, "{}: {free} s without the limits over the path, {fast_plan} s", entry.id);
             let sooner = (0.05 * slow_plan).min(0.5 * (slow_plan - jerk_plan));
             assert!(
-                fast_plan < slow_plan - sooner,
-                "{}: planned {fast_plan} s time-optimal, {slow_plan} s within the axis limits, {jerk_plan} s with the jerk limits alone",
+                free < slow_plan - sooner,
+                "{}: planned {free} s time-optimal, {slow_plan} s within the axis limits, {jerk_plan} s with the jerk limits alone",
                 entry.id
             );
         }
