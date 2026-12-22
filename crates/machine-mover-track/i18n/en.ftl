@@ -105,3 +105,15 @@ segment-21 = Segment 21
 segment-22 = Segment 22
 segment-23 = Segment 23
 segment-24 = Segment 24
+
+# The machine's card in the app's simple mode.
+machine-mover-track-simple = Many small carriages on a loop
+machine-mover-track-simple-what = Six small carriages run on one track. Magnets move each of them on its own.
+machine-mover-track-simple-for = Good for carrying many parts from station to station, each at its own pace.
+# Failing checks in the words of the app's simple mode.
+simple-check-mover-guide-load = The rollers of a carriage are loaded too much.
+simple-check-curve-holding = A carriage is so fast in the curve that it could come off.
+simple-check-station-settling = A carriage still wobbles when it should stand at its station.
+simple-check-mover-gap = Two carriages come too close to each other.
+simple-check-segment-current = A piece of the track needs more power than it may take.
+simple-check-segment-temperature = A piece of the track gets too hot.

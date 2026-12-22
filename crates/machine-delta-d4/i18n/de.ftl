@@ -32,3 +32,8 @@ param-torsional_damping_nm_s_rad = Torsionsdämpfung
 param-slide_friction_n = Gleitreibung (Coulomb)
 param-slide_friction_viscous_n_s_m = Gleitreibung (viskos)
 param-slide_friction_smoothing_m_s = Glättungsgeschwindigkeit der Gleitreibung
+
+# Die Karte der Maschine im einfachen Modus der App.
+machine-delta-d4-simple = Schneller Greifer, der das Teil dreht
+machine-delta-d4-simple-what = Drei leichte Arme tragen den Greifer, ein vierter Motor dreht ihn.
+machine-delta-d4-simple-for = Gut für leichte Teile, die schief auf dem Band liegen und gerade abgelegt werden sollen.

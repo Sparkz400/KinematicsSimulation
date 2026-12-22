@@ -14,3 +14,8 @@ param-stiffness_n_m = Stiffness [N/m]
 belt-span-1 = Belt span, motor pulley to carriage
 belt-span-2 = Belt span, motor pulley to idler
 belt-span-3 = Belt span, idler to carriage
+
+# The machine's card in the app's simple mode.
+machine-single-axis-simple = Simple slide with a belt
+machine-single-axis-simple-what = One slide runs back and forth, pulled by a toothed belt. The easiest machine to start with.
+machine-single-axis-simple-for = Good for pushing or carrying light parts along a straight line.
