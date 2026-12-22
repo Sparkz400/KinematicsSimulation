@@ -720,6 +720,9 @@ impl Machine for Based {
     fn take_fault_energy(&mut self) -> f64 {
         self.inner.take_fault_energy()
     }
+    fn loose_states(&self) -> Option<usize> {
+        self.inner.loose_states()
+    }
     fn breakage(&self) -> Vec<f64> {
         self.inner.breakage()
     }

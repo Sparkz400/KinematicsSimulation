@@ -253,3 +253,131 @@ fn a_controller_told_of_a_broken_link_is_refused() {
     let refused = Sim::new(find("urdf-arm").unwrap(), &cfg);
     assert!(matches!(refused, Err(ConfigError::Part(key, _)) if key == "error-fault-cannot-plan"));
 }
+
+/// The deltas' cases: machine, edits, broken part and kind.
+const DELTAS: [(&str, &[&str], &str, &str); 11] = [
+    ("delta-d3", &[], "rod.1", "rod_break"),
+    ("delta-d3", &["effects.link_elasticity = true"], "rod.4", "rod_break"),
+    ("delta-d3", &["effects.joint_elasticity = false"], "rod.1", "rod_break"),
+    ("delta-d3", &["effects.link_elasticity = false"], "arm.2", "arm_break"),
+    ("delta-d3", &["effects.link_elasticity = true"], "arm.2", "arm_break"),
+    ("delta-d3", &["effects.forearm_inertia = false"], "rod.6", "rod_break"),
+    ("delta-d4", &[], "rod.3", "rod_break"),
+    ("delta-linear", &["effects.belt_stretch = true"], "rod.1", "rod_break"),
+    ("delta-linear", &["effects.belt_stretch = false"], "rod.4", "rod_break"),
+    ("delta-h4", &[], "rod.3", "rod_break"),
+    ("delta-h4", &["effects.arm_bending = true", "effects.forearm_inertia = false"], "rod.8", "rod_break"),
+];
+
+/// The budget closes across a break in the middle of a move, the drives go on, nothing becomes NaN, and what broke off is drawn.
+#[test]
+fn the_budget_closes_across_a_break_on_every_delta() {
+    for (id, edits, part, kind) in DELTAS {
+        let mut sim = sim(id, edits, &fault(part, kind, 1.0, 0.1));
+        let mut target = sim.control.set_pos.clone();
+        target[0] -= 0.15;
+        let points = sim.plan_path(&[Piece::Line(target)], false).unwrap();
+        let load = analyse_trajectory(&mut sim, points).unwrap();
+        let budget = load.budget.unwrap();
+        let off = budget.unaccounted() / budget.supply;
+        println!("{id} {edits:?} {part}: row {} J, unaccounted {off:e} of {} J", fault_row(&budget), budget.supply);
+        assert!(fallen(&sim).is_some() && fault_row(&budget) != 0.0, "{id} {part}");
+        assert!(off.abs() < BUDGET_TOLERANCE, "{id} {part}: {off} of {} J", budget.supply);
+        sim.run(0.5, |_| {});
+        assert!(sim.state.iter().all(|v| v.is_finite()), "{id} {part}");
+        assert!(sim.machine.energy(&sim.state).is_finite(), "{id} {part}");
+    }
+}
+
+/// By hand: the machine at rest loses a rod: its weight's energy m g z at its middle goes, the row `fault`. A rod is half a pair.
+#[test]
+fn a_broken_rod_takes_its_weight_with_it() {
+    for (id, edits, pair) in [
+        ("delta-d3", &["effects.forearm_inertia = false"][..], 0.5),
+        ("delta-d3", &["effects.link_elasticity = true"], 0.5),
+        ("delta-linear", &[], 0.35),
+        ("delta-h4", &["effects.arm_bending = true"], 0.7),
+        ("delta-h4", &["effects.forearm_inertia = false"], 0.7),
+    ] {
+        let mut sim = sim(id, edits, &fault("rod.3", "rod_break", 1.0, 0.1));
+        sim.run(0.1, |_| {});
+        assert!(sim.fault_energy == 0.0);
+        sim.step();
+        sim.step();
+        let mut scene = Scene::default();
+        sim.scene(&mut scene);
+        let rod = scene.parts.iter().find(|p| p.id == FALLEN_PART).expect("the rod is drawn");
+        let sim_core::Shape::Segment { to, .. } = rod.shape else { panic!("a rod is a segment") };
+        let by_hand = -0.5 * pair * G * 0.5 * (rod.pos[2] + to[2]);
+        assert!(
+            (sim.fault_energy - by_hand).abs() < 1e-3 * by_hand.abs(),
+            "{id}: {} J, by hand {by_hand}",
+            sim.fault_energy
+        );
+    }
+}
+
+/// The four-arm delta keeps its plate level on seven rods (its crate's doc), so it goes on as before but for the rod's mass; the
+/// three-arm one's platform leaves its place. A second rod would let the four-arm's plate go: refused.
+#[test]
+fn four_arms_carry_on_with_a_rod_less_and_three_do_not() {
+    let off = |id: &str| {
+        let mut sim = sim(id, &[], &fault("rod.1", "rod_break", 1.0, 0.1));
+        sim.run(0.6, |_| {});
+        let (pos, set) = (tool(&sim), &sim.control.set_pos);
+        (0..3).map(|k| (pos[k] - set[k]).powi(2)).sum::<f64>().sqrt()
+    };
+    let (four, three) = (off("delta-h4"), off("delta-d3"));
+    assert!(four < 1e-3, "{four} m");
+    assert!(three > 0.02, "{three} m");
+    let two = [fault("rod.1", "rod_break", 1.0, 0.1), fault("rod.5", "rod_break", 1.0, 0.1)].join(", ");
+    let refused = Sim::new(find("delta-h4").unwrap(), &config("delta-h4", &[], &two));
+    assert!(matches!(refused, Err(ConfigError::Part(key, _)) if key == "error-fault-not-modelled"));
+}
+
+/// Until it breaks the machine is the healthy one bit for bit, though it carries the loose platform's states along; a break put in
+/// while it runs does what one from the start does; and a snapshot brings the platform and the pieces back.
+#[test]
+fn a_delta_is_the_healthy_one_until_it_breaks_and_survives_restore_and_reconfigure() {
+    let bits = |s: &[f64]| s.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    for id in ["delta-d3", "delta-d4", "delta-linear"] {
+        let broken = fault("rod.2", "rod_break", 1.0, 0.1);
+        let (mut healthy, mut late) = (sim(id, &[], ""), sim(id, &[], &broken));
+        healthy.run(0.09, |_| {});
+        late.run(0.09, |_| {});
+        // The states are where the machine says; without them it is the healthy one's.
+        let at = late.machine.loose_states().unwrap();
+        let mut same = late.state.clone();
+        assert!(same.drain(at..at + 13).all(|v| v == 0.0));
+        assert_eq!(bits(&healthy.state), bits(&same), "{id}");
+        healthy.reconfigure(find(id).unwrap(), &config(id, &[], &broken)).unwrap();
+        assert_eq!(bits(&healthy.state), bits(&late.state), "{id}");
+        healthy.run(0.1, |_| {});
+        late.run(0.1, |_| {});
+        assert!(fallen(&late).is_some());
+        // (The rebuilt controller's rounding is some 1e-8 off.)
+        let near = |a: &[f64], b: &[f64]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-5 * b.abs().max(1.0));
+        assert!(near(&fallen(&healthy).unwrap(), &fallen(&late).unwrap()), "{id}");
+        assert!(near(&tool(&healthy), &tool(&late)), "{id}");
+        let mut again = sim(id, &[], &broken);
+        again.restore(&late.snapshot()).unwrap();
+        again.run(0.05, |_| {});
+        late.run(0.05, |_| {});
+        assert_eq!(bits(&again.state), bits(&late.state), "{id}");
+        assert_eq!(fallen(&again), fallen(&late), "{id}");
+        // The same config anew keeps the loose platform and what fell where they are, and does not book the break again.
+        late.reconfigure(find(id).unwrap(), &config(id, &[], &broken)).unwrap();
+        assert_eq!(bits(&again.state), bits(&late.state), "{id}");
+        assert_eq!((fallen(&again), again.fault_energy), (fallen(&late), late.fault_energy), "{id}");
+        late.run(0.05, |_| {});
+        assert!(late.state.iter().all(|v| v.is_finite()) && late.fault_energy == again.fault_energy, "{id}");
+    }
+}
+
+/// What has broken off does not come back every other second.
+#[test]
+fn an_intermittent_break_is_refused() {
+    let on_off = fault("rod.1", "rod_break", 1.0, 0.1).replace(" }", r#", pattern = "intermittent", period_s = 1.0 }"#);
+    let refused = Sim::new(find("delta-d3").unwrap(), &config("delta-d3", &[], &on_off));
+    assert!(matches!(refused, Err(ConfigError::Invalid(at)) if at.contains("pattern")));
+}

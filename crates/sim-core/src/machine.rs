@@ -669,17 +669,20 @@ pub trait Machine: Send {
         None
     }
 
+    /// Where the 13 states of a platform that a broken rod or arm lets go start (`sim_components::loose`), on a machine whose
+    /// config asks for such a break; zero until it comes. `None`: it has none.
+    fn loose_states(&self) -> Option<usize> {
+        None
+    }
+
     /// Carries a running state over to a machine rebuilt from a changed config.
     fn adopt_state(&self, old: &dyn Machine, old_state: &[f64]) -> Vec<f64> {
+        if let Some(state) = adopt_as_it_is(self, old, old_state) {
+            return state;
+        }
         let (n, motors) = (self.axes().len(), self.motors().len());
         let (mut pos, mut vel) = (vec![0.0; n], vec![0.0; n]);
         old.tool_state(old_state, &mut pos, &mut vel);
-        let (mut before, mut after) = (vec![0.0; motors], vec![0.0; motors]);
-        old.inverse(&pos, &mut before);
-        self.inverse(&pos, &mut after);
-        if old.state_len() == self.state_len() && before == after {
-            return old_state.to_vec();
-        }
         // The model changed its states (rigid <-> elastic) or its kinematics (ratio, pulley radius), and the
         // old motor and pulley angles belong to another tool pose now: kept, they would tear the belt. So the
         // same tool pose and speed, with belts and gears as they are at rest there. The controller goes on
@@ -689,6 +692,35 @@ pub trait Machine: Send {
         self.set_tool_velocity(&mut state, &vel);
         state
     }
+}
+
+/// `old_state` as `new` has it, where the two have the same kinematics (the same motor angles for the tool's pose, or none for a
+/// pose no motors hold) and the same states, a loose platform's (`Machine::loose_states`) come or gone. `None` otherwise.
+pub fn adopt_as_it_is<M: Machine + ?Sized>(new: &M, old: &dyn Machine, old_state: &[f64]) -> Option<Vec<f64>> {
+    /// As `sim_components::loose::STATES`.
+    const LOOSE: usize = 13;
+    let (n, motors) = (new.axes().len(), new.motors().len());
+    let (mut pos, mut vel) = (vec![0.0; n], vec![0.0; n]);
+    old.tool_state(old_state, &mut pos, &mut vel);
+    let (mut before, mut after) = (vec![0.0; motors], vec![0.0; motors]);
+    old.inverse(&pos, &mut before);
+    new.inverse(&pos, &mut after);
+    let apart = |by: f64| before.iter().zip(&after).any(|(a, b)| (a - b).abs() > by || a.is_nan() != b.is_nan());
+    let loose = old.loose_states().is_some_and(|at| old_state[at..at + LOOSE].iter().any(|v| *v != 0.0));
+    if loose && apart(1e-2) {
+        // Rods of another length would throw a loose platform about: a state that is none, which the simulation refuses.
+        return Some(vec![f64::NAN; new.state_len()]);
+    }
+    if !loose && apart(0.0) {
+        return None;
+    }
+    let mut state = old_state.to_vec();
+    match (old.loose_states(), new.loose_states()) {
+        (None, Some(at)) if at <= state.len() => drop(state.splice(at..at, [0.0; LOOSE])),
+        (Some(at), None) => drop(state.drain(at..at + LOOSE)),
+        _ => {}
+    }
+    (state.len() == new.state_len()).then_some(state)
 }
 
 /// The generalised force of a force on the contact coordinates (`Machine::set_tool_force`, by default the tool's) on each of the

@@ -416,6 +416,10 @@ impl Injection {
                 }
                 Some(_) => return Err(ConfigError::Invalid(at("pattern"))),
             };
+            // What has broken off does not come back.
+            if BREAKS.contains(&kind.as_str()) && matches!(pattern, Pattern::Intermittent { .. }) {
+                return Err(ConfigError::Invalid(at("pattern")));
+            }
             // Wear and failures of the parts whose values a rule finds in the config (`wear.toml`), unless the machine has a part
             // of that name and kind itself (a belt section `belt.1`): refused where the config has no value for it, or where
             // the effect that makes the model read it is off.
