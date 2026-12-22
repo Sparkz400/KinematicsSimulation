@@ -1219,6 +1219,28 @@ pub struct DriveFaults {
     /// The amplitude of a torque on the load once per revolution of the shaft, as a share of the peak torque (`Sim::disturbance`).
     #[serde(default)]
     pub eccentric_load: f64,
+    /// The share of a servo's torque a lost phase takes at the worst electrical angle (`Drive::phase_share`).
+    #[serde(default)]
+    pub phase_lost: f64,
+    /// The angle a servo's commutation is off by, electrical rad.
+    #[serde(default)]
+    pub commutation: f64,
+    /// What the velocity loop's gains have lost, 0 to below 1.
+    #[serde(default)]
+    pub gain_loss: f64,
+    /// What the winding's resistance has gained, as a share of it.
+    #[serde(default)]
+    pub resistance_gain: f64,
+    /// The amplitude of a resolver's error twice per electrical revolution, rad at the motor.
+    #[serde(default)]
+    pub resolver: f64,
+    /// The step the encoder's reading has fallen back to, rad; 0 its own.
+    #[serde(default)]
+    pub coarse_step: f64,
+    /// What the encoder reads beyond the motor's angle since the wrong gearbox was fitted: the axis was homed with it, so the reading
+    /// was right where it was put on (`Controller::motors_rehomed`), rad.
+    #[serde(default)]
+    pub homed: f64,
 }
 
 impl Default for DriveFaults {
@@ -1234,6 +1256,13 @@ impl Default for DriveFaults {
             eccentricity: 0.0,
             phase_open: false,
             eccentric_load: 0.0,
+            phase_lost: 0.0,
+            commutation: 0.0,
+            gain_loss: 0.0,
+            resistance_gain: 0.0,
+            resolver: 0.0,
+            coarse_step: 0.0,
+            homed: 0.0,
         }
     }
 }
@@ -1581,6 +1610,12 @@ impl Drive {
         (1.0 - self.faults.flux_loss) * (1.0 - self.faults.segment_loss) * self.magnet_flux(p)
     }
 
+    /// The share of its torque a servo's faults leave it with the motor at `pos` (rad): cos of the commutation's error, and
+    /// 1 - s sin^2 of the electrical angle with a phase lost.
+    pub fn phase_share(&self, p: &DriveParams, pos: f64) -> f64 {
+        self.faults.commutation.cos() * (1.0 - self.faults.phase_lost * (p.pole_pairs * pos).sin().powi(2))
+    }
+
     fn magnet_flux(&self, p: &DriveParams) -> f64 {
         if p.magnet_coefficient == 0.0 || !p.heating {
             return 1.0;
@@ -1615,8 +1650,10 @@ impl Drive {
         let noise = if p.encoder_noise > 0.0 { p.encoder_noise * self.noise.next() } else { 0.0 };
         let faulty = self.faults.noise * if self.faults.noise > 0.0 { self.noise.next() } else { 0.0 }
             + self.faults.eccentricity * pos.sin()
-            + self.faults.encoder_offset;
-        self.encoder = quantise(pos + noise + faulty, p.encoder_step);
+            + self.faults.encoder_offset
+            + self.faults.resolver * (2.0 * p.pole_pairs * pos).sin()
+            + self.faults.homed;
+        self.encoder = quantise(pos + noise + faulty, p.encoder_step.max(self.faults.coarse_step));
     }
 
     /// Position loop, every `cycle`: following error times Kv against the position setpoint (`position_setpoint`),
@@ -1672,6 +1709,7 @@ impl Drive {
         };
 
         let error = self.speed_command - self.speed;
+        let gain = 1.0 - self.faults.gain_loss;
         let outside_torque = match mode {
             DriveMode::Torque(torque) => Some(torque),
             _ => None,
@@ -1683,10 +1721,10 @@ impl Drive {
             _ => 0.0,
         };
         if self.retune && outside_torque.is_none() {
-            self.integral = self.controller_torque + self.feedforward_torque - feedforward - p.kp * error;
+            self.integral = self.controller_torque + self.feedforward_torque - feedforward - gain * p.kp * error;
             self.retune = false;
         }
-        self.controller_torque = outside_torque.unwrap_or(p.kp * error + self.integral);
+        self.controller_torque = outside_torque.unwrap_or(gain * p.kp * error + self.integral);
         self.feedforward_torque = feedforward;
         let wanted = self.controller_torque + self.feedforward_torque;
         self.filtered += p.torque_filter * (wanted - self.filtered);
@@ -1712,7 +1750,7 @@ impl Drive {
         self.torque_command = delayed(&mut self.torque_queue, command - band.copysign(command), p.velocity_delay);
         // Anti-windup: the integrator stops while it would push further into the limit; in torque mode it is held.
         if outside_torque.is_none() && (out <= high || error < 0.0) && (out >= low || error > 0.0) {
-            self.integral += p.ki * error * p.velocity_cycle;
+            self.integral += gain * p.ki * error * p.velocity_cycle;
         }
     }
 
@@ -1805,7 +1843,8 @@ impl Drive {
 
     /// The winding's resistance over the next base step: at the temperature the step starts with.
     pub fn winding_resistance(&self, p: &DriveParams) -> f64 {
-        if p.heating { p.resistance_at(self.temperature_rise) } else { p.resistance }
+        (1.0 + self.faults.resistance_gain)
+            * if p.heating { p.resistance_at(self.temperature_rise) } else { p.resistance }
     }
 
     /// The base step done: the integrator has taken the winding through it (`DriveParams::winding_rates`) and left

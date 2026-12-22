@@ -1,0 +1,257 @@
+# The disturbances a fault puts on a machine once per something (a revolution, a tooth, a ball) or at one place of an axis's
+# travel (`src/disturb.rs`): per part and kind the shape, the law of its amplitude at severity 1 (`faults.toml`), and what it
+# repeats with. `needs` are config keys (`*` any run of characters, `?` one) of which one at least has to be there and not 0, or
+# the machine does not have the part and refuses the fault.
+#
+# Turning (`order`, times per revolution of the motor; the amplitude is a share of the motor's peak torque, or of the value `base`):
+#   shape = "wave"    A sin(n theta): gives back what it takes
+#   shape = "bump"    one swing up and down within `disturbance_bump_share` of each period, nothing in between: no net work
+#   shape = "drag"    A (1 + cos(n theta)) / 2 against the motion: takes A / 2 on the mean
+# Along an axis (`width`, the law of the length of the spot; its middle is the fault's `position_m`, by default the middle of the axis):
+#   shape = "spot"    friction F sin^2(pi u) against the motion over the spot
+#   shape = "jolt"    a force F sin(2 pi u) over the spot, no net work
+#   shape = "pulse"   the carriage stands E sin^2(pi u) ahead of its drive over the spot
+#   shape = "step"    the carriage stands E further ahead beyond the spot than before it
+#   shape = "cyclic"  E sin(2 pi (x - x0) / width) ahead, all along the travel
+#   shape = "slope"   E (x - x0) ahead (E in m per m)
+
+[[disturbance]]
+part = "bearing"
+kind = "outer_race"
+law = "bearing_ripple_at_full"
+shape = "drag"
+order = "outer_race"
+
+[[disturbance]]
+part = "bearing"
+kind = "inner_race"
+law = "bearing_ripple_at_full"
+shape = "drag"
+order = "inner_race"
+
+[[disturbance]]
+part = "bearing"
+kind = "ball"
+law = "bearing_ripple_at_full"
+shape = "drag"
+order = "ball_spin"
+
+[[disturbance]]
+part = "bearing"
+kind = "cage"
+law = "bearing_ripple_at_full"
+shape = "drag"
+order = "cage"
+
+[[disturbance]]
+part = "gearbox"
+kind = "broken_tooth"
+law = "broken_tooth_at_full"
+shape = "bump"
+order = "sun_tooth"
+
+[[disturbance]]
+part = "gearbox"
+kind = "broken_ring_tooth"
+law = "broken_tooth_at_full"
+shape = "bump"
+order = "ring_tooth"
+
+[[disturbance]]
+part = "gearbox"
+kind = "pitting"
+law = "pitting_ripple_at_full"
+shape = "drag"
+order = "tooth_mesh"
+
+[[disturbance]]
+part = "gearbox"
+kind = "wave_generator_worn"
+law = "bearing_ripple_at_full"
+shape = "drag"
+order = "wave_generator"
+
+[[disturbance]]
+part = "gearbox"
+kind = "spline_ripple"
+law = "misalignment_at_full"
+shape = "wave"
+order = "wave_generator"
+
+[[disturbance]]
+part = "coupling"
+kind = "misaligned"
+law = "misalignment_at_full"
+shape = "wave"
+order = "twice"
+
+[[disturbance]]
+part = "pulley"
+kind = "eccentric"
+law = "misalignment_at_full"
+shape = "wave"
+order = "output"
+needs = ["belt.pretension_n"]
+
+[[disturbance]]
+part = "pulley"
+kind = "misaligned"
+law = "flange_rub_at_full"
+shape = "drag"
+order = "output"
+needs = ["belt.pretension_n"]
+
+[[disturbance]]
+part = "pulley"
+kind = "foreign_body"
+law = "broken_tooth_at_full"
+shape = "bump"
+order = "output"
+needs = ["belt.pretension_n"]
+
+[[disturbance]]
+part = "idler"
+kind = "eccentric"
+law = "misalignment_at_full"
+shape = "wave"
+order = "idler"
+
+[[disturbance]]
+part = "idler"
+kind = "bearing"
+law = "bearing_ripple_at_full"
+shape = "drag"
+order = "idler_bearing"
+
+[[disturbance]]
+part = "screw"
+kind = "pitting"
+law = "pitting_ripple_at_full"
+shape = "drag"
+order = "screw_spot"
+
+[[disturbance]]
+part = "screw"
+kind = "ball_return"
+law = "pitting_ripple_at_full"
+shape = "drag"
+order = "screw_return"
+
+[[disturbance]]
+part = "screw"
+kind = "support_bearing"
+law = "bearing_ripple_at_full"
+shape = "drag"
+order = "screw_bearing"
+
+[[disturbance]]
+part = "roll"
+kind = "out_of_round"
+law = "misalignment_at_full"
+shape = "wave"
+order = "output"
+needs = ["roll.core_radius_m"]
+
+[[disturbance]]
+part = "roll"
+kind = "splice"
+law = "broken_tooth_at_full"
+shape = "bump"
+order = "output"
+needs = ["roll.core_radius_m"]
+
+[[disturbance]]
+part = "brake"
+kind = "dragging"
+law = "brake_drag_at_full"
+shape = "drag"
+order = "steady"
+needs = ["motor.brake_torque_nm"]
+base = ["motor.brake_torque_nm"]
+
+[[disturbance]]
+part = "guide"
+kind = "dent"
+law = "dent_friction_at_full"
+shape = "spot"
+width = "dent_width_m"
+base = ["friction_?.coulomb_n"]
+
+[[disturbance]]
+part = "guide"
+kind = "dry_zone"
+law = "dry_zone_friction_at_full"
+shape = "spot"
+width = "dry_zone_width_m"
+base = ["friction_?.coulomb_n"]
+
+[[disturbance]]
+part = "guide"
+kind = "dirt"
+law = "dirt_friction_at_full"
+shape = "spot"
+width = "dirt_width_m"
+base = ["friction_?.coulomb_n"]
+
+[[disturbance]]
+part = "guide"
+kind = "rail_step"
+law = "rail_step_force_at_full"
+shape = "jolt"
+width = "rail_step_width_m"
+base = ["friction_?.coulomb_n"]
+
+[[disturbance]]
+part = "cable_chain"
+kind = "snag"
+law = "snag_force_at_full"
+shape = "spot"
+width = "snag_width_m"
+base = ["cable_chain.drag_n"]
+
+[[disturbance]]
+part = "belt"
+kind = "cord_break"
+law = "cord_break_error_m"
+shape = "pulse"
+width = "cord_break_width_m"
+needs = ["belt.stiffness_ea_n"]
+
+[[disturbance]]
+part = "belt"
+kind = "foreign_body"
+law = "belt_foreign_body_error_m"
+shape = "pulse"
+width = "belt_foreign_body_width_m"
+needs = ["belt.stiffness_ea_n"]
+
+[[disturbance]]
+part = "rack"
+kind = "broken_tooth"
+law = "rack_broken_tooth_error_m"
+shape = "pulse"
+width = "rack_spot_width_m"
+needs = ["rack.stiffness_n_m", "rack_?.stiffness_n_m"]
+
+[[disturbance]]
+part = "rack"
+kind = "segment_joint"
+law = "rack_joint_error_m"
+shape = "step"
+width = "rack_spot_width_m"
+needs = ["rack.stiffness_n_m", "rack_?.stiffness_n_m"]
+
+[[disturbance]]
+part = "rack"
+kind = "pitch_error"
+law = "rack_pitch_error_m"
+shape = "cyclic"
+width = "rack_pitch_error_period_m"
+needs = ["rack.stiffness_n_m", "rack_?.stiffness_n_m"]
+
+[[disturbance]]
+part = "screw"
+kind = "lead_error"
+law = "screw_lead_error_m_m"
+shape = "slope"
+needs = ["screw.lead_m", "screw_?.lead_m"]

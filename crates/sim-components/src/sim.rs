@@ -97,18 +97,6 @@ fn push_torques(pushes: &[Push], from: &[f64], angle: &[f64], speed: &[f64], out
     total
 }
 
-/// The once-per-revolution load torques of the faults (`amplitude` N m per motor) added to `out`: each one's sin of the motor's angle
-/// times its amplitude. Returns the work they take out of the machine, W (what the drives' motors turn against).
-fn eccentric_loads(amplitude: &[f64], angle: &[f64], speed: &[f64], out: &mut [f64]) -> f64 {
-    let mut taken = 0.0;
-    for (k, a) in amplitude.iter().enumerate().filter(|(_, a)| **a != 0.0) {
-        let torque = a * angle[k].sin();
-        out[k] += torque;
-        taken -= torque * speed[k];
-    }
-    taken
-}
-
 /// The pushes' force on the contact coordinates (`Machine::contact_state`, the tool's by default) at `state`, one per
 /// coordinate (the generalised force: each push's force times its clearance's slope along it), the coordinates they
 /// were worked out at, and the sum of the forces, N.
@@ -125,13 +113,14 @@ fn tool_push_forces(machine: &dyn Machine, pushes: &[Push], from: &[f64], state:
 }
 
 /// At one stage of the integration: the pushes' force on the tool at the mechanical state `mech`, given to the machine
-/// (`Machine::set_tool_force`), as the motors' pushes are worked out at every stage; returns the power they take out of
-/// the machine, -F . v, W. `pos`, `vel` and `force` are buffers as long as the contact coordinates.
+/// (`Machine::set_tool_force`) with the force `extra` of the faults' disturbances (`disturb::Loads::force`, empty without), as the
+/// motors' pushes are worked out at every stage; returns the power the pushes take out of the machine, -F . v, W. `pos`, `vel` and `force` are buffers as long as the contact coordinates.
 fn tool_push_stage(
     machine: &mut dyn Machine,
     pushes: &[Push],
     from: &[f64],
     mech: &[f64],
+    extra: &[f64],
     [pos, vel, force]: [&mut Vec<f64>; 3],
 ) -> f64 {
     machine.contact_state(mech, pos, vel);
@@ -140,8 +129,10 @@ fn tool_push_stage(
         let f = push.force(from, pos, vel);
         force.iter_mut().zip(&push.slope).for_each(|(t, g)| *t += f * g);
     }
+    let taken = -force.iter().zip(vel.iter()).map(|(f, v)| f * v).sum::<f64>();
+    force.iter_mut().zip(extra).for_each(|(f, e)| *f += e);
     machine.set_tool_force(force);
-    -force.iter().zip(vel.iter()).map(|(f, v)| f * v).sum::<f64>()
+    taken
 }
 
 // Per drive in the integrated state: winding current, and since the start of the step the electrical energy, the
@@ -163,9 +154,9 @@ pub struct Sim {
     rk_joint: Rk4,
     joint: Vec<f64>,
     motor_buffers: [Vec<f64>; 4],
-    /// Per motor the amplitude of the once-per-revolution load torque a fault puts on its shaft (`motor.<id>`/`eccentric_load`), N m,
-    /// set at the start of every step; its work is the budget's row `fault`.
-    disturbance: Vec<f64>,
+    /// The periodic and position-dependent disturbances of the faults (`disturb`), set at the start of every step; their work is the
+    /// budget's row `fault`.
+    loads: crate::disturb::Loads,
     /// The tool's pose, speed and push force at a stage of the integration (`tool_push_stage`), as long as the axes.
     tool_buffers: [Vec<f64>; 3],
     payload_attached: bool,
@@ -487,6 +478,14 @@ struct Rebuild {
     steps_of: Vec<i64>,
 }
 
+impl Rebuild {
+    /// Whether the plant now has another gear ratio than its config.
+    fn regeared(&self) -> bool {
+        let ratio = |(key, _): &&(String, Vec<f64>)| key.ends_with(".ratio");
+        self.last.iter().filter(ratio).any(|(key, values)| numbers(&self.cfg, key).as_ref() != Some(values))
+    }
+}
+
 /// The severities in steps of 0.05, as `plant_edits` takes them.
 fn steps(injection: &crate::inject::Injection) -> Vec<i64> {
     injection.applied.iter().map(|s| (s * 20.0).round() as i64).collect()
@@ -518,6 +517,11 @@ fn plant_edits(injection: &crate::inject::Injection, cfg: &Config) -> Vec<(Strin
                 (table.map(|t| format!("{t}.payload_kg")).into_iter().collect(), 1.0 + share, 0.0)
             }
             ("ambient", "rise") => (vec!["thermal_feedback.ambient_c".to_string()], 1.0, share),
+            ("ambient", "drop") => (vec!["thermal_feedback.ambient_c".to_string()], 1.0, -share),
+            // The belts' build errors: the pretension by the amount worked out for the machine (`inject::belt_change`).
+            ("belt", "tooth_short" | "tooth_long" | "tensioner_stuck") => {
+                (vec!["belt.pretension_n".to_string()], 1.0, share)
+            }
             // The payload's centre of gravity further from the platform's centre, as far as the machine has a value for it.
             ("payload", "cog_shift") => (vec!["mass.payload_offset_m".to_string()], 1.0 + share, 0.0),
             // Every force the process gives, whichever axes the machine names them by.
@@ -586,6 +590,16 @@ fn injection_of(
     machine: &dyn Machine,
 ) -> Result<(crate::inject::Injection, Option<Box<dyn Machine>>), ConfigError> {
     let injection = crate::inject::Injection::from_config(cfg, machine)?;
+    if !injection.elements.is_empty() {
+        // On a copy: whether the machine takes a transmission error at its carriage.
+        let mut copy = (entry.build)(cfg)?;
+        let (mut state, mut torque) = (Vec::new(), vec![0.0; copy.motors().len()]);
+        copy.equilibrium(&start_pose(cfg, machine)?, &mut state, &mut torque);
+        for (fault, element) in &injection.elements {
+            let part = &injection.faults[*fault].part;
+            crate::disturb::check(copy.as_mut(), &state, part, std::slice::from_ref(element))?;
+        }
+    }
     let model = if injection.is_empty() || injection.controller_knows { None } else { Some((entry.build)(cfg)?) };
     Ok((injection, model))
 }
@@ -615,7 +629,7 @@ impl Sim {
             rk_joint: Rk4::new(state.len() + WINDING_STATES * motors + 2),
             joint: Vec::new(),
             motor_buffers: std::array::from_fn(|_| vec![0.0; motors]),
-            disturbance: vec![0.0; motors],
+            loads: crate::disturb::Loads::new(cfg)?,
             tool_buffers: Default::default(),
             machine,
             control,
@@ -717,6 +731,7 @@ impl Sim {
         let thermal_feedback = cfg.bool("effects.thermal_feedback")?;
         let warm_start = warm_start(cfg)?;
         let path = path_run(cfg)?;
+        let loads = crate::disturb::Loads::new(cfg)?;
         let (obstacles, crash, min_clearance) = (
             crate::collision::obstacles(cfg)?,
             cfg.bool("effects.crash")?,
@@ -753,11 +768,16 @@ impl Sim {
         for k in 0..motors {
             after[k] -= before[k];
         }
-        self.control.motors_shifted(&after);
+        // From a plant with the wrong gearbox back to the config's: homed where it stands (`motors_rehomed`).
+        if self.rebuild.as_ref().is_some_and(Rebuild::regeared) {
+            self.control.motors_rehomed(&after);
+        } else {
+            self.control.motors_shifted(&after);
+        }
         self.rk = Rk4::new(self.state.len());
         self.rk_joint = Rk4::new(self.state.len() + WINDING_STATES * motors + 2);
         self.motor_buffers = std::array::from_fn(|_| vec![0.0; motors]);
-        self.disturbance = vec![0.0; motors];
+        self.loads = loads;
         self.limit_violations = check_limits(machine.as_ref(), &self.control.motor_drives(machine.as_ref()));
         // A part that is still there keeps its warmth.
         for part in &mut heated {
@@ -849,6 +869,9 @@ impl Sim {
         }
         // The plant as the snapshot's faults made it (its payload's mass, its air), before the next step would.
         self.sync_plant(false);
+        // (The state and the controller are the snapshot's plant's already: nothing to carry over from the machine before.)
+        self.state.clone_from(&s.state);
+        self.control = s.control.clone();
         // Each part as this machine has it, warmed as the snapshot's (a deserialized one carries no part).
         for (mine, theirs) in self.heated.iter_mut().zip(&s.heated) {
             *mine = HeatedPart { part: std::mem::take(&mut mine.part), ..theirs.clone() };
@@ -991,7 +1014,15 @@ impl Sim {
         for (k, drive) in self.control.drives.iter_mut().enumerate() {
             drive.faults.segment_loss = place_loss.get(k).copied().unwrap_or(0.0);
         }
-        self.set_disturbance();
+        let weak = |d: &crate::drive::Drive| d.faults.phase_lost != 0.0 || d.faults.commutation != 0.0;
+        if self.control.drives.iter().any(weak) {
+            for (k, at) in self.motor_angles().into_iter().enumerate() {
+                let share = self.control.drives[k].phase_share(self.control.drive_params_of(k), at);
+                let faults = &mut self.control.drives[k].faults;
+                faults.segment_loss = 1.0 - (1.0 - faults.segment_loss) * share;
+            }
+        }
+        self.set_loads();
         self.mirror_model();
         let planner = self.model.as_deref().unwrap_or(self.machine.as_ref());
         self.control.update(self.step, planner, &self.state, &mut self.torque);
@@ -1049,7 +1080,7 @@ impl Sim {
         });
         self.pushes();
         // The plain advance of a disabled machine cuts its own steps (`advance_refined`); the others need the cuts first.
-        let disturbed = self.disturbance.iter().any(|a| *a != 0.0);
+        let disturbed = !self.loads.is_empty();
         let plain = !self.control.enabled() && self.pushes.is_empty() && !disturbed;
         if !plain {
             self.cuts = (self.machine.substeps_wanted(&self.state, &self.torque, self.dt, self.substeps))
@@ -1096,6 +1127,7 @@ impl Sim {
             self.fault_energy -= self.joint[at];
         }
         let taken = self.pushed();
+        self.settle_tool_force();
         if !self.obstacles.is_empty() {
             self.check_obstacles(approach.unwrap_or(0.0));
         }
@@ -1267,10 +1299,10 @@ impl Sim {
     pub fn machine_torque(&self) -> Vec<f64> {
         let mut out = self.torque.clone();
         // (Pushes at the tool are the machine's own force, not torques at its motors.)
-        if self.disturbance.iter().any(|a| *a != 0.0) {
+        if !self.loads.is_empty() {
             let (mut angle, mut speed) = (vec![0.0; out.len()], vec![0.0; out.len()]);
             self.machine.motor_state(&self.state, &mut angle, &mut speed);
-            out.iter_mut().zip(self.disturbance.iter().zip(&angle)).for_each(|(t, (a, th))| *t += a * th.sin());
+            self.loads.clone().stage(self.machine.as_ref(), &self.state, &angle, &speed, &mut out);
         }
         if !self.pushes.is_empty() && !self.tool_push {
             let motors = out.len();
@@ -1281,13 +1313,61 @@ impl Sim {
         out
     }
 
-    /// The amplitudes of the faults' once-per-revolution load torques (`Drive::faults`, the share of the motor's peak torque).
-    fn set_disturbance(&mut self) {
-        for k in 0..self.disturbance.len() {
-            let share = self.control.drives[k].faults.eccentric_load;
-            let p = self.control.drive_params_of(k);
-            self.disturbance[k] = if share == 0.0 { 0.0 } else { share * p.torque_of(p.max_current) };
+    /// The disturbances of the faults over the coming step (`disturb`): the eccentric loads (`Drive::faults`, the share of the motor's
+    /// peak torque, once per revolution) and those of `Injection::elements` at the severities now.
+    fn set_loads(&mut self) {
+        let on_tool = self.loads.on_tool();
+        self.loads.clear();
+        let peak = |control: &Controller, k: usize| {
+            let p = control.drive_params_of(k);
+            p.torque_of(p.max_current)
+        };
+        for (k, drive) in self.control.drives.iter().enumerate().filter(|(_, d)| d.faults.eccentric_load != 0.0) {
+            let amplitude = drive.faults.eccentric_load * peak(&self.control, k);
+            self.loads.turn(k, 1.0, crate::disturb::Shape::Wave, amplitude);
         }
+        let mut spots = Vec::new();
+        for (fault, element) in &self.injection.elements {
+            let severity = self.injection.applied[*fault];
+            if severity == 0.0 {
+                continue;
+            }
+            match element {
+                &crate::disturb::Element::Turn { motor, order, shape, full, of_peak } => {
+                    let full = if of_peak { full * peak(&self.control, motor) } else { full };
+                    self.loads.turn(motor, order, shape, severity * full);
+                }
+                spot => spots.push((severity, spot.clone())),
+            }
+        }
+        if !spots.is_empty() {
+            self.loads.spots(self.machine.as_ref(), &self.state, &spots);
+        }
+        // A spot that has gone (its severity back to 0) leaves no force behind.
+        if on_tool && !self.loads.on_tool() {
+            self.machine.set_tool_force(&vec![0.0; self.machine.contact_axes()]);
+        }
+        if self.loads.on_tool() {
+            self.tool_buffers = std::array::from_fn(|_| vec![0.0; self.machine.contact_axes()]);
+        }
+    }
+
+    /// The force of the disturbances on the carriage where the step ended, for what is sampled after it (as `pushed` does the
+    /// obstacles').
+    fn settle_tool_force(&mut self) {
+        if !self.loads.on_tool() {
+            return;
+        }
+        let motors = self.torque.len();
+        let (mut angle, mut speed, mut rest) = (vec![0.0; motors], vec![0.0; motors], vec![0.0; motors]);
+        self.machine.motor_state(&self.state, &mut angle, &mut speed);
+        self.loads.stage(self.machine.as_ref(), &self.state, &angle, &speed, &mut rest);
+        let mut force = self.loads.force.clone();
+        if self.tool_push {
+            let (push, ..) = tool_push_forces(self.machine.as_ref(), &self.pushes, &self.push_from, &self.state);
+            force.iter_mut().zip(&push).for_each(|(f, p)| *f += p);
+        }
+        self.machine.set_tool_force(&force);
     }
 
     /// A step with the drives disabled and the obstacles pushing: the mechanics alone, the pushes' torques worked out at
@@ -1306,7 +1386,7 @@ impl Sim {
             cuts,
             tool_buffers,
             motor_buffers: [angle, speed, stage, push],
-            disturbance,
+            loads,
             dt,
             substeps,
             ..
@@ -1329,15 +1409,18 @@ impl Sim {
                     push_torques(motor_pushes, push_from, angle, speed, push);
                     rest.fill(0.0);
                     let last = rest.len() - 1;
-                    rest[last - 1] = eccentric_loads(disturbance, angle, speed, push);
+                    let [at_motors, at_tool] = loads.stage(machine.as_ref(), mech, angle, speed, push);
+                    rest[last - 1] = at_motors;
                     for k in 0..stage.len() {
                         stage[k] = torque[k] + push[k];
                     }
                     rest[last] = -push.iter().zip(speed.iter()).map(|(t, w)| t * w).sum::<f64>() - rest[last - 1];
-                    if on_tool {
+                    rest[last - 1] += at_tool;
+                    if on_tool || loads.on_tool() {
                         let buffers = [&mut *pos, &mut *vel, &mut *force];
-                        let last = rest.len() - 1;
-                        rest[last] += tool_push_stage(machine.as_mut(), pushes, push_from, mech, buffers);
+                        let pushes: &[Push] = if on_tool { pushes } else { &[] };
+                        rest[last] +=
+                            tool_push_stage(machine.as_mut(), pushes, push_from, mech, loads.at_tool(), buffers);
                     }
                     machine.derivatives(mech, stage, dmech);
                 },
@@ -1385,8 +1468,14 @@ impl Sim {
         if machine.state_len() != self.machine.state_len() {
             return;
         }
+        let ratios = |edits: &[(String, Vec<f64>)]| -> Vec<(String, Vec<f64>)> {
+            edits.iter().filter(|(key, _)| key.ends_with(".ratio")).cloned().collect()
+        };
+        // Another gear ratio: the motors then stand elsewhere at the same pose.
+        let geared = ratios(&r.last) != ratios(&edits);
         (r.last, r.steps_of) = (edits, moved);
         let before = self.machine.energy(&self.state);
+        let stood = self.motor_angles();
         self.state = machine.adopt_state(self.machine.as_ref(), &self.state);
         machine.set_memory(&self.machine.memory());
         let dropped = self.injection.dropped();
@@ -1403,10 +1492,21 @@ impl Sim {
             }
         }
         self.machine = machine;
+        if geared {
+            let shift: Vec<f64> = self.motor_angles().iter().zip(&stood).map(|(now, then)| now - then).collect();
+            self.control.motors_rehomed(&shift);
+        }
         self.feed_temperatures_back();
         if book {
             self.fault_energy += self.machine.energy(&self.state) - before;
         }
+    }
+
+    fn motor_angles(&self) -> Vec<f64> {
+        let motors = self.torque.len();
+        let (mut angle, mut speed) = (vec![0.0; motors], vec![0.0; motors]);
+        self.machine.motor_state(&self.state, &mut angle, &mut speed);
+        angle
     }
 
     fn apply_faults(&mut self, book: bool) {
@@ -1543,7 +1643,7 @@ impl Sim {
             tool_push,
             cuts,
             tool_buffers: [pos, vel, force],
-            disturbance,
+            loads,
             ..
         } = self;
         let (on_tool, motor_pushes): (bool, &[Push]) = if *tool_push { (true, &[]) } else { (false, pushes) };
@@ -1591,15 +1691,19 @@ impl Sim {
                     push.fill(0.0);
                     push_torques(motor_pushes, push_from, angle, speed, push);
                     let work = dwindings.len() - 1;
-                    dwindings[work - 1] = eccentric_loads(disturbance, angle, speed, push);
+                    let [at_motors, at_tool] = loads.stage(machine.as_ref(), mech, angle, speed, push);
+                    dwindings[work - 1] = at_motors;
                     for (stage, push) in stage_torque.iter_mut().zip(push.iter()) {
                         *stage += push;
                     }
                     dwindings[work] =
                         -push.iter().zip(speed.iter()).map(|(t, w)| t * w).sum::<f64>() - dwindings[work - 1];
-                    if on_tool {
+                    dwindings[work - 1] += at_tool;
+                    if on_tool || loads.on_tool() {
                         let buffers = [&mut *pos, &mut *vel, &mut *force];
-                        dwindings[work] += tool_push_stage(machine.as_mut(), pushes, push_from, mech, buffers);
+                        let pushes: &[Push] = if on_tool { pushes } else { &[] };
+                        dwindings[work] +=
+                            tool_push_stage(machine.as_mut(), pushes, push_from, mech, loads.at_tool(), buffers);
                     }
                     machine.derivatives(mech, stage_torque, dmech);
                 },

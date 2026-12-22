@@ -1,0 +1,435 @@
+//! The faults that come back: once per revolution, tooth or ball, or at one place of the travel (`sim_components::disturb`), and the
+//! parameter faults beside them, against hand calculations. The single axis unless a test says otherwise: a belt axis with a pulley of
+//! 20 mm behind a gearbox 5 : 1, so 4 mm of travel per radian of the motor.
+
+use sim_components::analysis::{BUDGET_TOLERANCE, analyse_cycle_with};
+use sim_components::{DriveMode, Sim};
+use sim_core::{Config, ConfigError, MachineEntry};
+use sim_machines::find;
+use std::f64::consts::TAU;
+
+const M_PER_RAD: f64 = 0.02 / 5.0;
+
+fn single(edits: &[&str]) -> (&'static MachineEntry, Config) {
+    let entry = find("single-axis").unwrap();
+    (entry, with(entry, machine_single_axis::lossless_config(), edits))
+}
+
+fn with(entry: &MachineEntry, mut cfg: Config, edits: &[&str]) -> Config {
+    for e in edits {
+        sim_components::set_config_text(entry, &mut cfg, e).unwrap();
+    }
+    cfg
+}
+
+fn file(name: &str) -> (&'static MachineEntry, Config) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines").join(name);
+    let entry = sim_machines::load_file(&path).unwrap();
+    (entry, entry.config())
+}
+
+fn fault(part: &str, kind: &str) -> String {
+    format!(r#"fault = [{{ part = "{part}", kind = "{kind}" }}]"#)
+}
+
+fn refusal(entry: &MachineEntry, cfg: &Config) -> &'static str {
+    match Sim::new(entry, cfg).err() {
+        Some(ConfigError::Part(key, _)) => key,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn pose(sim: &Sim) -> Vec<f64> {
+    let n = sim.machine.axes().len();
+    let (mut pos, mut vel) = (vec![0.0; n], vec![0.0; n]);
+    sim.machine.tool_state(&sim.state, &mut pos, &mut vel);
+    pos
+}
+
+/// What the motor turns against over 0.8 s at 60 rad/s (0.24 m/s, 0.19 m), after 0.3 s to get there, on the rigid drive train: its
+/// torque less J dw/dt, which is the part of the ripple the velocity loop lets through. Rows of (angle, torque).
+fn at_constant_speed(edits: &[&str]) -> (Vec<[f64; 2]>, f64) {
+    let rigid = ["effects.belt_stretch = false"];
+    let (entry, cfg) = single(&[&rigid[..], edits].concat());
+    let mut sim = Sim::new(entry, &cfg).unwrap();
+    sim.set_drive_mode(0, DriveMode::Velocity(60.0)).unwrap();
+    sim.run(0.3, |_| {});
+    let mut rows = Vec::new();
+    let angle = sim.signal_index("motor.m.angle").unwrap();
+    let mut row = Vec::new();
+    let inertia = sim_components::control::rigid_inertias(sim.machine.as_ref(), &pose(&sim))[0];
+    let speed_of = |s: &Sim| {
+        let (mut a, mut w) = ([0.0], [0.0]);
+        s.machine.motor_state(&s.state, &mut a, &mut w);
+        w[0]
+    };
+    let (mut before, dt) = (speed_of(&sim), sim.dt);
+    sim.run(0.8, |s| {
+        s.sample_base(&mut row);
+        let now = speed_of(s);
+        rows.push([row[angle], s.torque[0] - inertia * (now - before) / dt]);
+        before = now;
+    });
+    let p = sim.control.drive_params_of(0);
+    (rows, p.torque_of(p.max_current))
+}
+
+/// The amplitude of the torque's part that comes `order` times per revolution.
+fn line(rows: &[[f64; 2]], order: f64) -> f64 {
+    let mean = rows.iter().map(|r| r[1]).sum::<f64>() / rows.len() as f64;
+    let (mut c, mut s) = (0.0, 0.0);
+    for r in rows {
+        c += (r[1] - mean) * (order * r[0]).cos();
+        s += (r[1] - mean) * (order * r[0]).sin();
+    }
+    2.0 * c.hypot(s) / rows.len() as f64
+}
+
+/// The order between `low` and `high` where the line is highest, in steps of 0.01 (0.8 s at 60 rad/s are 7.6 revolutions: lines are
+/// 0.13 wide), and its height.
+fn strongest(rows: &[[f64; 2]], low: f64, high: f64) -> (f64, f64) {
+    let steps = ((high - low) / 0.01).round() as usize;
+    (0..=steps).map(|i| low + 0.01 * i as f64).map(|n| (n, line(rows, n))).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap()
+}
+
+/// The ripple of the motor's torque at constant speed comes as often as the geometry says. By hand, per revolution of the motor: a pitted
+/// outer race 9 / 2 (1 - 7.94 / 39.04) = 3.585, an inner race 5.415, a shaft out of line 2, a pitted tooth face of the planetary gearbox
+/// 18 (1 - 1/5) = 14.4 (at 60 rad/s: 34.2 Hz, 51.7 Hz, 19.1 Hz and 137.5 Hz). What the motor's torque does not turn the inertia with is the
+/// load's: A = 0.1 of the peak torque for the shaft, and half of A for a drag A (1 + cos) / 2, 0.02 of the peak for a race.
+#[test]
+fn the_ripple_at_constant_speed_has_the_frequency_of_the_geometry() {
+    let (quiet, _) = at_constant_speed(&[]);
+    for (part, kind, hand, share) in [
+        ("bearing", "outer_race", 3.585, 0.02),
+        ("bearing", "inner_race", 5.415, 0.02),
+        ("coupling", "misaligned", 2.0, 0.1),
+        ("gearbox", "pitting", 14.4, 0.025),
+    ] {
+        let (rows, peak) = at_constant_speed(&[&fault(part, kind)]);
+        let (order, height) = strongest(&rows, 1.0, 20.0);
+        println!("{part}/{kind}: order {order} (by hand {hand}), {height} N m of {} N m", share * peak);
+        assert!((order - hand).abs() < 0.03, "{part}/{kind}: {order} per revolution, by hand {hand}");
+        assert!(line(&quiet, hand) < 0.05 * height, "{part}/{kind}: the healthy run has it too");
+        assert!((height / (share * peak) - 1.0).abs() < 0.05, "{part}/{kind}: {height} N m");
+    }
+}
+
+/// A sun tooth that is broken out meets one of three planets 3 (1 - 1/5) = 2.4 times per revolution, each time for a tenth of the way: the
+/// torque has lines at the multiples of 2.4 and none between them.
+#[test]
+fn a_broken_tooth_has_the_lines_of_its_passes() {
+    let (rows, _) = at_constant_speed(&[&fault("gearbox", "broken_tooth")]);
+    let (order, height) = strongest(&rows, 1.0, 40.0);
+    let passes = order / 2.4;
+    println!("strongest at {order}: {passes} times 2.4, {height} N m");
+    assert!((passes - passes.round()).abs() < 0.02, "{order} is no multiple of 2.4");
+    assert!(line(&rows, order + 1.2) < 0.15 * height, "between two passes: {}", line(&rows, order + 1.2));
+}
+
+/// The friction work over a dent, by hand: 10 times the guide's Coulomb friction of 15 N is 150 N at its worst, over 20 mm as sin^2, whose
+/// mean is a half: 150 x 0.02 / 2 = 1.5 J, once for each crossing (the drag turns round within 0.01 m/s, the axis runs at 0.24 m/s). The
+/// budget's row `fault` has it, and the motor pays it.
+#[test]
+fn a_dent_in_the_rail_takes_its_friction_work_and_the_budget_has_it() {
+    let (entry, cfg) = single(&[]);
+    let start = pose(&Sim::new(entry, &cfg).unwrap())[0];
+    let at = start + 0.1;
+    let dent = format!(r#"fault = [{{ part = "guide.x", kind = "dent", position_m = {at:?} }}]"#);
+    let mut sim = Sim::new(entry, &with(entry, cfg, &[&dent])).unwrap();
+    sim.set_drive_mode(0, DriveMode::Velocity(0.24 / M_PER_RAD)).unwrap();
+    while pose(&sim)[0] < at - 0.011 {
+        sim.step();
+    }
+    assert_eq!(sim.fault_energy, 0.0, "before the dent");
+    while pose(&sim)[0] < at + 0.02 {
+        sim.step();
+    }
+    println!("{} J", sim.fault_energy);
+    assert!((sim.fault_energy + 1.5).abs() < 0.01, "{} J, by hand -1.5 J", sim.fault_energy);
+}
+
+/// A place of the belt with broken cords, at rest over it: the carriage stands 0.2 mm (`cord_break_error_m`) off where the motor holds it,
+/// than with the spot elsewhere, whatever the belt's stiffness is.
+#[test]
+fn a_carriage_at_rest_stands_off_by_the_error_of_its_belt() {
+    let stands = |position: f64, edits: &[&str]| {
+        let entry = find("single-axis").unwrap();
+        let mut cfg = with(entry, entry.config(), &["effects.guide_friction = false"]);
+        cfg = with(entry, cfg, edits);
+        let start = pose(&Sim::new(entry, &cfg).unwrap())[0];
+        let spot =
+            format!(r#"fault = [{{ part = "belt", kind = "cord_break", position_m = {:?} }}]"#, start + position);
+        let mut sim = Sim::new(entry, &with(entry, cfg, &[&spot])).unwrap();
+        sim.run(2.0, |_| {});
+        pose(&sim)[0] - start
+    };
+    for edits in [&[][..], &["belt.stiffness_ea_n = 200000.0"]] {
+        let (on, off) = (stands(0.0, edits), stands(0.1, edits));
+        println!("on the spot {on} m, beside it {off} m");
+        assert!((on - off - 2e-4).abs() < 2e-6, "{on} m and {off} m, by hand 2e-4 m apart");
+    }
+}
+
+/// A screw whose lead is 0.1 mm a metre long: the Z axis of the portal, sent 0.1 m beyond the middle of its travel, stands 0.01 mm
+/// further. (The tool's tip is 0.15 m below the slide, so the drive train's stiffness has to be
+/// the screw's at the slide, not at the tip: `Machine::trains` had it at the tip and put it 25 % too soft. Without the friction of the guide and of
+/// the nut, `effects.gearbox_efficiency`, which hold a part of it back at rest.)
+#[test]
+fn a_screw_with_a_lead_error_goes_wrong_with_the_travel() {
+    let (entry, base) = file("portal-c.toml");
+    let base = with(entry, base, &["effects.guide_friction = false", "effects.gearbox_efficiency = false"]);
+    let z = Sim::new(entry, &base).unwrap().machine.axes().iter().position(|a| a.id == "z").unwrap();
+    let reached = |edits: &[&str], by: f64| {
+        let mut sim = Sim::new(entry, &with(entry, base.clone(), edits)).unwrap();
+        let axis = &sim.machine.axes()[z];
+        let mut target = pose(&sim);
+        target[z] = 0.5 * (axis.min + axis.max) + by;
+        sim.command(sim_components::Command::MoveTo(target)).unwrap();
+        sim.run(1.5, |_| {});
+        pose(&sim)[z]
+    };
+    let error = reached(&[&fault("screw.z", "lead_error")], 0.1) - reached(&[], 0.1);
+    println!("{error} m");
+    assert!((error - 1e-5).abs() < 2e-7, "{error} m, by hand 1e-5 m");
+}
+
+/// The energy budget of a cycle closes with every element in it: a drag and a wave round the shaft, a dent, a rail step and a belt spot on
+/// the way.
+#[test]
+fn the_energy_budget_closes_with_every_kind_of_disturbance() {
+    let entry = find("single-axis").unwrap();
+    let names = [("bearing", "inner_race"), ("pulley", "eccentric"), ("gearbox", "broken_tooth"), ("guide", "dent")];
+    let more = [("guide", "rail_step"), ("belt", "cord_break"), ("cable_chain", "snag")];
+    let list: Vec<String> =
+        names.iter().chain(&more).map(|(p, k)| format!(r#"{{ part = "{p}", kind = "{k}" }}"#)).collect();
+    let cfg = with(entry, entry.config(), &[&format!("fault = [{}]", list.join(", "))]);
+    let mut sim = Sim::new(entry, &cfg).unwrap();
+    let budget = analyse_cycle_with(&mut sim, true).unwrap().budget.unwrap();
+    println!("{} J of {} J", budget.unaccounted(), budget.supply);
+    assert!(sim.fault_energy < -1.0, "{} J", sim.fault_energy);
+    assert!(budget.unaccounted().abs() < BUDGET_TOLERANCE * budget.supply.abs(), "{} J", budget.unaccounted());
+}
+
+/// The wrong gearbox (4 : 1 where the controller counts on 5 : 1), homed where it stands: the axis goes 5 / 4 as far as it is told, 125 mm for 100 mm, and
+/// the drive sees no following error of it.
+#[test]
+fn a_wrong_gear_ratio_travels_wrong_by_the_ratio() {
+    let entry = find("single-axis").unwrap();
+    let cfg = with(entry, entry.config(), &[&fault("gearbox", "wrong_ratio")]);
+    let mut sim = Sim::new(entry, &cfg).unwrap();
+    let start = pose(&sim)[0];
+    sim.run(0.2, |_| {});
+    assert!((pose(&sim)[0] - start).abs() < 1e-4, "it moved as the gearbox was put on: {} m", pose(&sim)[0] - start);
+    sim.command(sim_components::Command::MoveTo(vec![start + 0.1])).unwrap();
+    sim.run(2.5, |_| {});
+    let gone = pose(&sim)[0] - start;
+    println!("{gone} m, following error {} rad", sim.control.drives[0].following_error);
+    assert!((gone - 0.125).abs() < 2e-4, "{gone} m, by hand 0.125 m");
+    // A snapshot of it restored into a fresh simulation is the same run.
+    let mut other = Sim::new(entry, &cfg).unwrap();
+    other.restore(&sim.snapshot()).unwrap();
+    sim.run(0.1, |_| {});
+    other.run(0.1, |_| {});
+    assert!(sim.state == other.state, "the restored run is another one");
+    // Taken off again (the config's fault gone), the axis stays where it is and goes right from there.
+    let at = pose(&sim)[0];
+    sim.reconfigure(entry, &entry.config()).unwrap();
+    sim.run(0.2, |_| {});
+    assert!((pose(&sim)[0] - at).abs() < 2e-4, "{} m", pose(&sim)[0] - at);
+}
+
+/// Cold grease: the lubricant's viscosity goes with exp(B (1 / T - 1 / T_ref)) (`thermal_feedback.viscosity_slope_k`), so 25 K colder air
+/// makes the gearbox's drag exp(B (1 / (T - 25) - 1 / T)) times what it was.
+#[test]
+fn cold_air_thickens_the_grease_by_the_viscosity_law() {
+    let entry = find("single-axis").unwrap();
+    let base = with(entry, entry.config(), &["effects.thermal_feedback = true"]);
+    let factor = |edits: &[&str]| {
+        let mut sim = Sim::new(entry, &with(entry, base.clone(), edits)).unwrap();
+        sim.set_drive_mode(0, DriveMode::Velocity(60.0)).unwrap();
+        sim.run(0.5, |_| {});
+        sim.control.drives[0].torque
+    };
+    let slope = base.f64("thermal_feedback.viscosity_slope_k").unwrap();
+    let ambient = base.f64("thermal_feedback.ambient_c").unwrap() + 273.15;
+    let hand = (slope * (1.0 / (ambient - 25.0) - 1.0 / ambient)).exp();
+    let (warm, cold) = (factor(&[]), factor(&[&fault("ambient", "drop")]));
+    println!("{warm} N m warm, {cold} N m cold; the viscosity {hand} times");
+    // Coulomb friction does not follow the viscosity: the whole grows, by less than the viscosity does.
+    assert!(cold > 1.1 * warm && cold < hand * warm, "{cold} N m against {warm} N m");
+}
+
+/// A belt a tooth too short, by hand: 5 mm over a loop of 2.2 times the travel, times EA, on the pretension; a tooth too long takes
+/// it off, down to a twentieth at most.
+#[test]
+fn a_belt_a_tooth_short_has_the_pretension_of_the_missing_tooth() {
+    let entry = find("single-axis").unwrap();
+    let base = with(entry, entry.config(), &["effects.guide_friction = false"]);
+    let axis = Sim::new(entry, &base).unwrap().machine.axes()[0].clone();
+    let tension = |edits: &[&str]| {
+        let mut sim = Sim::new(entry, &with(entry, base.clone(), edits)).unwrap();
+        sim.run(1.0, |_| {});
+        let mut row = Vec::new();
+        sim.sample(&mut row);
+        let ids: Vec<usize> = (0..row.len()).filter(|&i| sim.signal_infos()[i].id.ends_with(".tension")).collect();
+        ids.iter().map(|&i| row[i]).sum::<f64>() / ids.len() as f64
+    };
+    let (ea, set) = (base.f64("belt.stiffness_ea_n").unwrap(), base.f64("belt.pretension_n").unwrap());
+    let more = ea * 0.005 / (2.2 * (axis.max - axis.min));
+    let (healthy, short) = (tension(&[]), tension(&[&fault("belt", "tooth_short")]));
+    let long = tension(&[&fault("belt", "tooth_long")]);
+    println!("{healthy} N, short {short} N, long {long} N; by hand {more} N more");
+    assert!((short - healthy - more).abs() < 0.02 * more, "{short} N, by hand {} N", healthy + more);
+    assert!((long - (healthy - more.min(0.95 * set))).abs() < 0.02 * set, "{long} N");
+}
+
+/// One belt of a CoreXY, torn or slack: its sections have the tension of the fault, the other belt keeps its own.
+#[test]
+fn one_belt_of_a_corexy_goes_and_the_other_stays() {
+    let (entry, base) = file("corexy.toml");
+    let base = with(entry, base, &["effects.guide_friction = false"]);
+    let tensions = |edits: &[&str]| -> Vec<f64> {
+        let mut sim = Sim::new(entry, &with(entry, base.clone(), edits)).unwrap();
+        sim.run(1.0, |_| {});
+        let mut row = Vec::new();
+        sim.sample(&mut row);
+        let at = |id: &str| row[sim.signal_index(id).unwrap()];
+        ["belt.a1.tension", "belt.a2.tension", "belt.b1.tension", "belt.b2.tension"].map(at).to_vec()
+    };
+    let healthy = tensions(&[]);
+    let slack = tensions(&[&fault("belt.a1", "pretension_loss")]);
+    let cut = tensions(&[&fault("belt.a1", "cut")]);
+    println!("healthy {healthy:?}\nslack {slack:?}\ncut {cut:?}");
+    // By hand: 0.4 of the pretension is left in the slack belt (`belt_pretension_left_at_full`), in both its sections.
+    for i in 0..2 {
+        assert!((slack[i] / healthy[i] - 0.4).abs() < 0.02, "{slack:?} against {healthy:?}");
+        assert!((slack[2 + i] / healthy[2 + i] - 1.0).abs() < 0.02, "{slack:?} against {healthy:?}");
+    }
+    assert_eq!(cut[0], 0.0);
+    assert!(cut[2] > 0.5 * healthy[2], "{cut:?}");
+}
+
+/// A servo with a lost phase makes torque x (1 - sin^2) of the electrical angle, half on the mean; with its commutation 0.5 rad off,
+/// cos 0.5 = 0.878 of it. Turning at a constant speed against a steady friction, the current then has to be 1 / 0.878 of the healthy one.
+#[test]
+fn a_commutation_that_is_off_costs_current_by_its_cosine() {
+    let current = |edits: &[&str]| {
+        let friction = ["effects.motor_friction = true"];
+        let all: Vec<&str> = friction.iter().chain(edits).copied().collect();
+        let (entry, cfg) = single(&all);
+        let mut sim = Sim::new(entry, &cfg).unwrap();
+        sim.set_drive_mode(0, DriveMode::Velocity(60.0)).unwrap();
+        sim.run(0.5, |_| {});
+        let (mut sum, mut n) = (0.0, 0);
+        sim.run(0.5, |s| (sum, n) = (sum + s.control.drives[0].current, n + 1));
+        sum / n as f64
+    };
+    let (healthy, off) = (current(&[]), current(&[&fault("motor.m", "commutation_offset")]));
+    println!("{healthy} A, off {off} A");
+    assert!((healthy / off / 0.5f64.cos() - 1.0).abs() < 0.01, "{healthy} A against {off} A");
+    let lost = current(&[&fault("motor.m", "phase_lost")]);
+    println!("a phase lost: {lost} A");
+    assert!(lost > 1.2 * healthy, "{lost} A");
+}
+
+/// What a machine does not have it refuses, each with a message of its own: a wave generator on a planetary gearbox, a rack on a belt
+/// axis, an axis that is not there, a belt's error on a belt that does not give, and a place for a fault that has none.
+#[test]
+fn a_disturbance_the_machine_has_no_part_for_is_refused() {
+    for (edits, key) in [
+        (vec![fault("gearbox", "wave_generator_worn")], "error-fault-needs-value"),
+        (vec![fault("rack", "broken_tooth")], "error-fault-needs-value"),
+        (vec![fault("guide.nope", "dent")], "error-fault-unknown-part"),
+        (vec![fault("bearing.nope", "cage")], "error-fault-unknown-part"),
+        (vec!["effects.belt_stretch = false".into(), fault("belt", "cord_break")], "error-fault-needs-elastic"),
+    ] {
+        let edits: Vec<&str> = edits.iter().map(String::as_str).collect();
+        let (entry, cfg) = single(&edits);
+        assert_eq!(refusal(entry, &cfg), key, "{edits:?}");
+    }
+    for bad in [
+        r#"fault = [{ part = "guide", kind = "dent", position_m = 99.0 }]"#,
+        r#"fault = [{ part = "motor.m", kind = "magnet_loss", position_m = 0.1 }]"#,
+    ] {
+        let (entry, cfg) = single(&[bad]);
+        assert!(matches!(Sim::new(entry, &cfg), Err(ConfigError::Invalid(k)) if k == "fault[0].position_m"), "{bad}");
+    }
+    // The angle the tests above count in.
+    assert!((TAU * M_PER_RAD - 0.0251327).abs() < 1e-6);
+}
+
+/// What the encoder's and the drive's faults do, by hand: a resolver's reading swings by 0.0015 rad twice per electrical revolution, a
+/// coarse encoder reads whole steps of 2 pi / 2048, the winding has twice its resistance, and the velocity loop answers a step of its
+/// setpoint with 0.3 of the torque in its first cycle.
+#[test]
+fn the_reading_the_winding_and_the_loop_gain_follow_their_laws() {
+    let (entry, base) = single(&["effects.encoder_resolution = false"]);
+    let faulty = |kind: &str| {
+        let mut sim = Sim::new(entry, &with(entry, base.clone(), &[&fault("motor.m", kind)])).unwrap();
+        sim.set_drive_mode(0, DriveMode::Velocity(20.0)).unwrap();
+        sim.run(0.2, |_| {});
+        sim
+    };
+    // The reading less the angle, over the angle.
+    let mut resolver = faulty("resolver_mismatch");
+    let mut rows = Vec::new();
+    resolver.run(0.6, |s| {
+        let (mut a, mut w) = ([0.0], [0.0]);
+        s.machine.motor_state(&s.state, &mut a, &mut w);
+        rows.push([a[0], s.control.drives[0].encoder() - a[0]]);
+    });
+    let order = 2.0 * resolver.control.drive_params_of(0).pole_pairs;
+    let height = line(&rows, order);
+    println!("resolver: {height} rad at {order} per revolution");
+    assert!((height / 0.0015 - 1.0).abs() < 0.1, "{height} rad, by hand 0.0015");
+    let mut coarse = faulty("encoder_resolution_loss");
+    coarse.run(0.1, |s| {
+        let steps = s.control.drives[0].encoder() / 0.003068;
+        assert!((steps - steps.round()).abs() < 1e-6, "{steps} steps");
+    });
+    let hot = faulty("winding_resistance_up");
+    let p = hot.control.drive_params_of(0);
+    let healthy = Sim::new(entry, &base).unwrap();
+    let ratio = hot.control.drives[0].winding_resistance(p) / healthy.control.drives[0].winding_resistance(p);
+    assert!((ratio - 2.0).abs() < 1e-9, "{ratio} times the resistance");
+    let first = |edits: &[&str]| {
+        let mut sim = Sim::new(entry, &with(entry, base.clone(), edits)).unwrap();
+        sim.run(0.05, |_| {});
+        sim.set_drive_mode(0, DriveMode::Velocity(0.5)).unwrap();
+        let before = sim.control.drives[0].torque_command;
+        while (sim.control.drives[0].torque_command - before).abs() < 1e-3 {
+            sim.step();
+        }
+        sim.control.drives[0].torque_command - before
+    };
+    let (soft, sound) = (first(&[&fault("motor.m", "loop_gain_low")]), first(&[]));
+    println!("loop: {soft} N m against {sound} N m");
+    assert!((soft / sound - 0.3).abs() < 0.02, "{} of the torque, by hand 0.3", soft / sound);
+}
+
+/// The diagnosis finds what the elements put in: the dent at its place (20 mm at the middle of the travel), a cracked inner race at 5.415
+/// times per revolution, and a fault of severity 0 nowhere.
+#[test]
+fn the_diagnosis_names_the_place_of_a_dent_and_the_order_of_a_bearing() {
+    use sim_components::diagnose::{Place, diagnose};
+    let entry = find("single-axis").unwrap();
+    let look = |fault: &str| diagnose(entry, &with(entry, entry.config(), &[fault])).unwrap();
+    let axis = Sim::new(entry, &entry.config()).unwrap().machine.axes()[0].clone();
+    let dent = look(&fault("guide", "dent"));
+    let middle = 0.5 * (axis.min + axis.max);
+    println!("{:?} {:?}", dent.place, dent.findings);
+    let Place::Along { axis: 0, from, to, share } = dent.place else { panic!("{:?}", dent.place) };
+    assert!(from <= middle && middle <= to && to - from < 0.15 * (axis.max - axis.min) && share >= 0.8);
+    let race = look(&fault("bearing", "inner_race"));
+    println!("{:?} {:?}", race.place, race.findings);
+    let Place::Turning { motor: 0, order, .. } = race.place else { panic!("{:?}", race.place) };
+    assert!((order - 5.415).abs() < 0.05, "{order} per revolution, by hand 5.415");
+    // More friction everywhere has neither, and the motion's own slowest swing is not a line of it.
+    let dry = look(&fault("friction", "lubrication_loss"));
+    assert_eq!(dry.place, Place::Everywhere, "{dry:?}");
+    let level = diagnose(entry, &with(entry, entry.config(), &["maintenance.level = 0.5"])).unwrap();
+    assert!(!level.findings.is_empty(), "a neglected machine shows nowhere");
+    let none = look(r#"fault = [{ part = "guide", kind = "dent", severity = 0.0 }]"#);
+    assert!(none.findings.is_empty(), "severity 0 shows in {:?}", none.findings);
+    assert!(diagnose(entry, &entry.config()).is_err(), "no fault to diagnose");
+}
