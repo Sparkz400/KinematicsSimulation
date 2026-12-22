@@ -669,7 +669,7 @@ pub fn robust_ranking(
 /// A task in tool space for comparing kinematics (`compare_kinematics`), read from a task file (`Task::parse`): pick and
 /// place positions and via points of the way between them, x y z in m relative to each machine's origin (`origin`, by
 /// default the middle of its axis ranges), z up; the lift above pick and place; the dwell of the gripper; the payload;
-/// the target cycle time (or rate); assignments made to every machine's config (`set`, e.g. `cycle.timing = ...`); and
+/// the target cycle time (or rate); assignments made to every machine's config (`set`, e.g. `profile.cycle_timing = ...`); and
 /// per machine id an origin of its own, in its tool coordinates (one value per axis).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Task {
@@ -1165,6 +1165,7 @@ mod tests {
                 default_config: "",
                 i18n: &[],
                 simple: "",
+                design: "",
                 build: |_| Err(ConfigError::Invalid("no machine".into())),
                 suite_configs: Vec::new,
             };
@@ -1189,6 +1190,7 @@ mod tests {
             default_config: "",
             i18n: &[],
             simple: "",
+            design: "",
             build: |_| Err(ConfigError::Invalid("no machine".into())),
             suite_configs: Vec::new,
         };

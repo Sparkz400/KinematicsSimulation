@@ -12,6 +12,9 @@ cli-workspace-slice = Workspace map: the slice at { $arg }
 cli-error-fmu-binary = The FMU's binary cannot be read; build it with cargo build --release -p sim-fmi, or name it with --binary: { $arg }
 cli-search-screened = Not simulated (a part the config cannot take, or a cycle that does not run; the reason is in the table): { $arg } candidates
 cli-search-own-gearbox = No gearbox of the series fits, so tried with the config's own gearbox (gearbox empty in the table): { $arg } candidates
+cli-parts-none = The configuration names no part of the catalogue ([parts]).
+cli-parts-total = Total price of the parts: { $arg }
+cli-parts-unpriced = No total: these parts are not in the price list: { $arg }
 cli-search-unpriced = Candidates without a price (a part is not in the price list, so they rank after the priced ones); part numbers missing, up to ten: { $arg }
 cli-error-prices-needed = --rank-by price needs a price list: give --prices FILE (of search; compare-kinematics has none)
 cli-error-prices-mix = A ranking mixing price with other criteria cannot place a candidate without a price, and this many passing candidates have none: { $arg }. Complete the price list or rank by price alone.
@@ -124,6 +127,7 @@ cli-help-brief-compare = Runs the cycle with an effect on and off and writes bot
 cli-help-brief-stop = Stops the machine at moments of the cycle and finds the worst one.
 cli-help-brief-accuracy = Static positioning accuracy and repeatability (ISO 230-2, ISO 9283).
 cli-help-brief-report = Writes the sizing report with every verdict, as HTML or PDF.
+cli-help-brief-parts = Lists the catalogue parts the config names: count, maker, weight, price.
 cli-help-brief-fmu = Writes the machine as an FMU for co-simulation.
 cli-help-brief-parameters = Lists the drive parameters (number, name, unit) to enter for each motor's tuned settings.
 
@@ -285,6 +289,9 @@ cli-help-report-1 = sim-cli report MACHINE --out FILE [OPTIONS]
 cli-help-report-2 = --out FILE  Where to write: .pdf gives a PDF, any other name HTML.
 cli-help-report-3 = --bands  Adds the error bands.
 cli-help-report-4 = Exit code 1 where a check fails (the report is written all the same).
+cli-help-parts-1 = sim-cli parts MACHINE [OPTIONS]
+cli-help-parts-2 = --prices FILE  Your price list (part_number,price): adds the price of each line and says the total.
+cli-help-parts-3 = One line per part the config names in [parts]; the weight and the price are those of all its pieces.
 cli-help-fmu-1 = sim-cli fmu MACHINE --out FILE.fmu [OPTIONS]
 cli-help-fmu-2 = --out FILE.fmu  Where to write the FMU.
 cli-help-fmu-3 = --binary FILE  A sim_fmi library to put in; may repeat, one per platform.
@@ -310,6 +317,7 @@ cli-help-options-12 = --out FILE  Writes the CSV to a file instead of standard o
 cli-help-options-13 = --lang en|de  The language of the messages.
 cli-help-options-14 = --help, -h  This help.   --version, -V  The version.
 cli-help-options-15 = --fault PART:KIND[:SEVERITY[:START_S]]  Injects a fault (severity 0 to 1, default 1; start in s, default 0), as `--set fault=[...]`; may repeat.
+cli-help-options-16 = --resize key=value  Changes a dimension with the masses, inertias and stiffnesses that hang on it; may repeat.
 
 cli-help-paths-1 = A path file has one piece per line, from where the machine stands:
 cli-help-paths-2 = line,a,b  straight to the point a,b

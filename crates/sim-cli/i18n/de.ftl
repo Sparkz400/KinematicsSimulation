@@ -12,6 +12,9 @@ cli-workspace-slice = Arbeitsraumkarte: der Schnitt bei { $arg }
 cli-error-fmu-binary = Die Binärdatei der FMU ist nicht lesbar; mit cargo build --release -p sim-fmi bauen oder mit --binary angeben: { $arg }
 cli-search-screened = Nicht simuliert (ein Teil, das die Konfiguration nicht aufnimmt, oder ein Zyklus, der nicht läuft; der Grund steht in der Tabelle): { $arg } Kandidaten
 cli-search-own-gearbox = Kein Getriebe der Baureihe passt, daher mit dem Getriebe der Konfiguration versucht (Getriebe leer in der Tabelle): { $arg } Kandidaten
+cli-parts-none = Die Konfiguration nennt kein Bauteil aus dem Katalog ([parts]).
+cli-parts-total = Gesamtpreis der Bauteile: { $arg }
+cli-parts-unpriced = Keine Summe: Diese Bauteile stehen nicht in der Preisliste: { $arg }
 cli-search-unpriced = Kandidaten ohne Preis (ein Teil steht nicht in der Preisliste, daher folgen sie den bepreisten); fehlende Artikelnummern, höchstens zehn: { $arg }
 cli-error-prices-needed = --rank-by price braucht eine Preisliste: --prices DATEI angeben (bei search; compare-kinematics hat keine)
 cli-error-prices-mix = Eine Reihung, die den Preis mit anderen Kriterien mischt, kann einen Kandidaten ohne Preis nicht einordnen, und so viele bestandene Kandidaten haben keinen: { $arg }. Die Preisliste vervollständigen oder nur nach dem Preis reihen.
@@ -124,6 +127,7 @@ cli-help-brief-compare = Fährt den Zyklus mit einem Effekt an und aus und schre
 cli-help-brief-stop = Hält die Maschine zu Zeitpunkten des Zyklus an und findet den ungünstigsten.
 cli-help-brief-accuracy = Statische Positioniergenauigkeit und Wiederholgenauigkeit (ISO 230-2, ISO 9283).
 cli-help-brief-report = Schreibt den Auslegungsbericht mit jedem Urteil, als HTML oder PDF.
+cli-help-brief-parts = Listet die Katalogteile der Konfiguration: Anzahl, Hersteller, Gewicht, Preis.
 cli-help-brief-fmu = Schreibt die Maschine als FMU für die Co-Simulation.
 cli-help-brief-parameters = Listet je Motor die Antriebsparameter (Nummer, Name, Einheit) für seine ausgelegten Einstellungen.
 
@@ -285,6 +289,9 @@ cli-help-report-1 = sim-cli report MASCHINE --out DATEI [OPTIONEN]
 cli-help-report-2 = --out DATEI  Wohin geschrieben wird: .pdf gibt ein PDF, jeder andere Name HTML.
 cli-help-report-3 = --bands  Fügt die Fehlerbänder hinzu.
 cli-help-report-4 = Code 1, wo eine Prüfung durchfällt (der Bericht wird trotzdem geschrieben).
+cli-help-parts-1 = sim-cli parts MASCHINE [OPTIONEN]
+cli-help-parts-2 = --prices DATEI  Ihre Preisliste (part_number,price): fügt den Preis jeder Zeile hinzu und nennt die Summe.
+cli-help-parts-3 = Eine Zeile je Bauteil, das die Konfiguration in [parts] nennt; Gewicht und Preis gelten für alle Stück zusammen.
 cli-help-fmu-1 = sim-cli fmu MASCHINE --out DATEI.fmu [OPTIONEN]
 cli-help-fmu-2 = --out DATEI.fmu  Wohin die FMU geschrieben wird.
 cli-help-fmu-3 = --binary DATEI  Eine sim_fmi-Bibliothek zum Einpacken; darf wiederholt werden, eine je Plattform.
@@ -310,6 +317,7 @@ cli-help-options-12 = --out DATEI  Schreibt das CSV in eine Datei statt auf die 
 cli-help-options-13 = --lang en|de  Die Sprache der Meldungen.
 cli-help-options-14 = --help, -h  Diese Hilfe.   --version, -V  Die Version.
 cli-help-options-15 = --fault TEIL:ART[:SCHWERE[:START_S]]  Löst einen Fehler aus (Schwere 0 bis 1, Vorgabe 1; Start in s, Vorgabe 0), wie `--set fault=[...]`; darf wiederholt werden.
+cli-help-options-16 = --resize schlüssel=wert  Ändert ein Maß samt Massen, Trägheiten und Steifigkeiten, die daran hängen; mehrfach möglich.
 
 cli-help-paths-1 = Eine Pfaddatei hat ein Stück je Zeile, von dort, wo die Maschine steht:
 cli-help-paths-2 = line,a,b  gerade zum Punkt a,b

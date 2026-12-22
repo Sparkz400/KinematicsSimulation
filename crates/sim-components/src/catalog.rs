@@ -16,6 +16,8 @@ pub use mechanics::{
     GUIDE_CARRIAGES, GUIDE_STATIC_SAFETY, gearbox_series, guide_carriages, is_linear_motor, linear_motor_articles_for,
     magnet_track_weight, mech_axes, motor_shaft_diameter,
 };
+mod parts;
+pub use parts::{Part, parts_list};
 
 /// The catalogue's schema version this simulator reads. A catalogue of another version is refused.
 pub const SCHEMA_VERSION: i64 = 1;
@@ -306,7 +308,7 @@ fn in_unit(si: f64, factor: f64) -> f64 {
 /// Puts a part's value into a config. A `[bounds]` entry of that value was written for the config's own value, so it
 /// follows the part's: scaled by the same factor, new over old (the band keeps its width relative to the value). A
 /// bound of a value that was 0 stays as written.
-fn set(cfg: &mut Config, path: &str, value: f64) -> Result<(), ConfigError> {
+pub(crate) fn set(cfg: &mut Config, path: &str, value: f64) -> Result<(), ConfigError> {
     let bound = format!("bounds.{path}");
     if let (Ok(old), Ok([low, high])) = (cfg.f64(path), cfg.f64s(&bound).as_deref())
         && old != 0.0
@@ -2326,7 +2328,7 @@ pub fn inertia_ratios(entry: &MachineEntry, cfg: &Config) -> Result<Vec<f64>, Co
 /// of the inertia the motors turn (`inertia_seen`) times that of the rotor's (with the gearbox's), and on an elastic
 /// machine bounded by `bounded_gain`; the position gain lowered where the cascade needs it (`cascade`, the largest
 /// spread any motor needs, the keys being shared).
-fn retuned(entry: &MachineEntry, before: &Config, after: &mut Config) -> Result<(), ConfigError> {
+pub(crate) fn retuned(entry: &MachineEntry, before: &Config, after: &mut Config) -> Result<(), ConfigError> {
     let rotor = |cfg: &Config| {
         Ok::<f64, ConfigError>(
             cfg.positive("motor.rotor_inertia_kgm2")? + cfg.non_negative("gearbox.inertia_at_input_kgm2")?,
@@ -2907,14 +2909,7 @@ fn try_job(entry: &MachineEntry, cfg: &Config, duties: &[(Config, f64)], supply:
     let axis = or(&job.axis, shared.axis);
     let axis = mechanics::mech_axis_parts(&axis).unwrap_or_else(|| vec![(axis, 1.0)]);
     let whole = axis.into_iter().chain([(shared.belt.to_string(), 1.0)]).filter(|_| job.motor.is_empty());
-    let mut parts: Vec<(String, f64)> = Vec::new();
-    let each = trains.into_iter().flatten().map(|name| (name, 1.0));
-    for (name, n) in each.chain(whole).filter(|(name, _)| !name.is_empty()) {
-        match parts.iter_mut().find(|(known, _)| *known == name) {
-            Some((_, count)) => *count += n,
-            None => parts.push((name, n)),
-        }
-    }
+    let parts = parts::tally(trains.into_iter().flatten().map(|name| (name, 1.0)).chain(whole));
     // An unknown mass counts 0 (not NaN, which sorted the row last); `estimated` says so ("gearbox-mass").
     let gearbox_mass = if gearbox.is_empty() { 0.0 } else { gearbox_mass(gearbox).unwrap_or(0.0) };
     let mass = motor_mass_for(cfg, job.article, supply).unwrap_or(f64::INFINITY) + gearbox_mass;

@@ -115,3 +115,24 @@ fn the_reduced_backlash_option_and_the_sp_mass_come_from_the_table() {
     apply_gearbox(&mut cfg, "CSF32-14-100").unwrap();
     assert!(cfg.f64("gearbox.stiffness_k3_nm_rad").unwrap() > cfg.f64("gearbox.stiffness_nm_rad").unwrap());
 }
+
+/// A mechanical axis in the parts list, by its pieces, by hand: the screw 25-5B2-FDW, whose row prints no mass, as a
+/// steel bar of its 25 mm over the 1 m of the config, 7850 pi 0.025^2 / 4 = 3.8534 kg; four HGH25CA of 0.51 kg with two
+/// rails of 3.21 kg/m as long as the config's stroke and two carriages of 84 mm.
+#[test]
+fn a_screw_and_its_guides_are_lines_of_the_parts_list() {
+    use sim_components::catalog::{parts_list, resolve};
+    let of = |entry: &sim_core::MachineEntry, axis: &str| {
+        let mut cfg = entry.config();
+        cfg.set_text(&format!("parts.axis = {axis:?}")).unwrap();
+        let resolved = resolve(entry, &cfg).unwrap();
+        (parts_list(entry, &cfg, &resolved).unwrap(), resolved)
+    };
+    let (screw, _) = of(&machine_joint_kit::SCREW, "25-5B2-FDW");
+    assert_eq!((screw.len(), screw[0].count, screw[0].table), (1, 1.0, "hiwin/ball_screws.csv"));
+    assert!(close(screw[0].mass_kg.unwrap(), 3.8534, 1e-4), "{screw:?}");
+    let (guides, cfg) = of(&machine_joint_kit::LINEAR_MOTOR, "HGH25CAx4");
+    assert_eq!((guides[0].name.as_str(), guides[0].count, guides[0].maker()), ("HGH25CA", 4.0, "hiwin"));
+    let rail = cfg.f64("ratings.guide_rail_length_m").unwrap_or(cfg.f64("slide.stroke_m").unwrap() + 2.0 * 0.084);
+    assert!(close(guides[0].mass_kg.unwrap(), 4.0 * 0.51 + 2.0 * rail * 3.21, 1e-9), "{guides:?}");
+}
