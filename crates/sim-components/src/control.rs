@@ -1400,6 +1400,7 @@ impl Controller {
             self.plans.clear();
             self.fieldbus.clear();
             self.fieldbus_lost.clear();
+            self.bristles.clear();
             for (drive, pos) in self.drives.iter_mut().zip(&self.motor_pos) {
                 if drive.mode() == DriveMode::Position {
                     (drive.pos_set, drive.position_setpoint, drive.vel_set, drive.acc_set) = (*pos, *pos, 0.0, 0.0);
@@ -2424,6 +2425,9 @@ impl Controller {
                 &mut self.bristles,
                 &mut friction,
             );
+        } else {
+            // The plan goes on without them: switched on again, they would hold a way it no longer came.
+            self.bristles.clear();
         }
         for k in 0..motors {
             let p = &self.motor_params[k];

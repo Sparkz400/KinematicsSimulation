@@ -81,19 +81,31 @@ fn fit_through_a_mapping_gives_what_the_simulators_own_columns_give() {
         "format = \"csv\"\ntime = \"time\"\n[[motor]]\nsetpoint = \"motor.{id}.angle_setpoint\"\nangle = \"motor.{id}.angle\"\nspeed = \"motor.{id}.speed\"\ntorque = \"motor.{id}.torque\"\n"
     );
     std::fs::write(&map, mapping).unwrap();
-    let fit = |extra: &[&str]| {
-        let mut args = vec!["fit", entry.id, "--trace", run.to_str().unwrap(), "--set", "effects.payload=false"];
+    // The run without its columns of the tool's speed and acceleration setpoints, which a mapping does not carry.
+    let bare = tmp("map-run-bare.csv");
+    let whole = std::fs::read_to_string(&run).unwrap();
+    let (header, rest) = whole.split_once('\n').unwrap();
+    let renamed = header.replace(".velocity_setpoint", ".v").replace(".acceleration_setpoint", ".a");
+    assert_ne!(renamed, header);
+    std::fs::write(&bare, format!("{renamed}\n{rest}")).unwrap();
+    let fit = |file: &std::path::Path, extra: &[&str]| {
+        let mut args = vec!["fit", entry.id, "--trace", file.to_str().unwrap(), "--set", "effects.payload=false"];
         args.extend(extra);
         let out = cli(&args);
         assert!(out.status.success(), "{}", text(&out.stderr));
         table(&text(&out.stdout), 3)
     };
-    let (own, mapped) = (fit(&[]), fit(&["--map", map.to_str().unwrap()]));
+    let (own, mapped) = (fit(&bare, &[]), fit(&run, &["--map", map.to_str().unwrap()]));
     // The four rigid values, then the friction beyond its sliding level that the run shows (it ends at rest: the held
     // force).
     assert_eq!((own.len(), mapped.len()), (5, 5));
     for (a, b) in own.iter().zip(&mapped) {
         assert!((a.1 - b.1).abs() <= 1e-6 * a.1.abs().max(1e-3), "{a:?} {b:?}");
+    }
+    // With the rate columns the replay takes its rates from them instead of deriving them from the rows: 2e-4 N m of torque
+    // apart, which can move a row at a stop into or out of the samples (1 of 2075). Nothing next to the errors.
+    for (a, b) in fit(&run, &[]).iter().zip(&mapped) {
+        assert!((a.1 - b.1).abs() <= 0.2 * a.2, "{a:?} {b:?}");
     }
 }
 
