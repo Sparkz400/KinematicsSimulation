@@ -360,7 +360,7 @@ fn a_disturbance_the_machine_has_no_part_for_is_refused() {
 
 /// What the encoder's and the drive's faults do, by hand: a resolver's reading swings by 0.0015 rad twice per electrical revolution, a
 /// coarse encoder reads whole steps of 2 pi / 2048, the winding has twice its resistance, and the velocity loop answers a step of its
-/// setpoint with 0.3 of the torque in its first cycle.
+/// setpoint with 0.3 of its Kp.
 #[test]
 fn the_reading_the_winding_and_the_loop_gain_follow_their_laws() {
     let (entry, base) = single(&["effects.encoder_resolution = false"]);
@@ -387,24 +387,40 @@ fn the_reading_the_winding_and_the_loop_gain_follow_their_laws() {
         let steps = s.control.drives[0].encoder() / 0.003068;
         assert!((steps - steps.round()).abs() < 1e-6, "{steps} steps");
     });
-    let hot = faulty("winding_resistance_up");
-    let p = hot.control.drive_params_of(0);
-    let healthy = Sim::new(entry, &base).unwrap();
-    let ratio = hot.control.drives[0].winding_resistance(p) / healthy.control.drives[0].winding_resistance(p);
+    // (Against the copper at the warmth the same run has given it.)
+    let up = faulty("winding_resistance_up");
+    let (p, drive) = (up.control.drive_params_of(0), &up.control.drives[0]);
+    let ratio = drive.winding_resistance(p) / p.resistance_at(drive.temperature_rise);
     assert!((ratio - 2.0).abs() < 1e-9, "{ratio} times the resistance");
-    let first = |edits: &[&str]| {
+    // The jump of the controller's torque at a step of the setpoint by 0.5 rad/s: gain * Kp * 0.5 (the integral adds a cycle's worth).
+    let jump = |edits: &[&str]| {
         let mut sim = Sim::new(entry, &with(entry, base.clone(), edits)).unwrap();
+        sim.set_drive_mode(0, DriveMode::Velocity(0.0)).unwrap();
         sim.run(0.05, |_| {});
+        let before = sim.control.drives[0].controller_torque;
         sim.set_drive_mode(0, DriveMode::Velocity(0.5)).unwrap();
-        let before = sim.control.drives[0].torque_command;
-        while (sim.control.drives[0].torque_command - before).abs() < 1e-3 {
+        while (sim.control.drives[0].speed_command - 0.5).abs() > 1e-9 {
             sim.step();
         }
-        sim.control.drives[0].torque_command - before
+        (sim.control.drives[0].controller_torque - before) / (0.5 * sim.control.drive_params_of(0).kp)
     };
-    let (soft, sound) = (first(&[&fault("motor.m", "loop_gain_low")]), first(&[]));
-    println!("loop: {soft} N m against {sound} N m");
-    assert!((soft / sound - 0.3).abs() < 0.02, "{} of the torque, by hand 0.3", soft / sound);
+    let (soft, sound) = (jump(&[&fault("motor.m", "loop_gain_low")]), jump(&[]));
+    println!("loop: {soft} of Kp against {sound}");
+    assert!((soft - 0.3).abs() < 0.01 && (sound - 1.0).abs() < 0.01, "{soft} of Kp, by hand 0.3; healthy {sound}");
+}
+
+/// Working a disturbance out asks a machine for its inverse, and an arm starts its next one from the last: the plant must not be the
+/// machine asked. A palletiser with a cracked race of severity 0 runs bit for bit as the healthy one.
+#[test]
+fn a_disturbance_of_severity_0_leaves_an_arm_where_it_was() {
+    let entry = find("palletiser").unwrap();
+    let run = |edits: &[&str]| {
+        let mut sim = Sim::new(entry, &with(entry, entry.config(), edits)).unwrap();
+        sim.run(0.02, |_| {});
+        sim.state
+    };
+    let zero = r#"fault = [{ part = "bearing", kind = "outer_race", severity = 0.0 }]"#;
+    assert!(run(&[zero]) == run(&[]));
 }
 
 /// The diagnosis finds what the elements put in: the dent at its place (20 mm at the middle of the travel), a cracked inner race at 5.415
