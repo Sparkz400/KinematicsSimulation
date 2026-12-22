@@ -830,62 +830,94 @@ The faults of `[[fault]]` ([model reference](model-reference.md#fault-injection)
 
 ## Friction feedforward in the shipped configs
 
-`sim-cli analyze` of every shipped config with `effects.friction_feedforward = false` and with it on and `drive.friction_feedforward_model = "machine"` (15 November 2026, re-run 17 November after the stage of modelled effects, and on 21 November 2026 after the screw and rack damping, the screw stiffness that follows the nut, the T-gantry's belt runs' weight and the XYZ portal's Z belt loop, and on 26 November 2026 after the stops cut finer, the retuned gains and the margins measured without the encoders' rounding (the linear motor axis, the six-axis arm with its tool-space config and the palletiser again on 28 November, after the retuned gains and the gear cuts without mesh friction): `sim-cli analyze ID [--config FILE | --machine-file FILE] --set effects.friction_feedforward=false`, and `=true --set 'drive.friction_feedforward_model="machine"'`): the following error while moving (`tracking_error_peak`, the tool's distance from the setpoint; `_angle_` for the axes in rad) and the settling at pick and place (`dwell_error_peak`, the second half of the dwells). Place in um, turn in mrad; "–" where the machine has none (no dwell in a conveyor or cam cycle). **On** marks where it is switched on as shipped. The velocity loop's margins do not change with a feedforward (`sim-cli margins` gives the same figures with it on and off), so every config keeps the margins it was tuned to: `sim-cli margins MACHINE --bands` of every config switched on gives (26 November) the rotary knife 42.6° and 10.03 dB, the T-gantry 49.6° and 9.09 dB, the D4 45.9° and 8.92 dB (45.6° and 10.98 dB, 46.2° and 8.38 dB, 45.9° and 8.92 dB on 17 November; 35.8° and 8.0 dB, 48.9° and 8.63 dB, 40.4° and 8.92 dB on 15 November; the other configs not re-run).
+`sim-cli analyze ID [--config FILE | --machine-file FILE]` of every shipped config with `--set effects.friction_feedforward=false`, and with `=true --set 'drive.friction_feedforward_model="machine"'` (22 December 2026): the following error along the cycle, its peak (`tracking_error_peak`, the tool's distance from the setpoint; `_angle_` for the axes in rad) and its RMS (`path_error_rms`), the settling at pick and place (`dwell_error_peak`, the second half of the dwells), and the RMS of the motors' own following errors over the second cycle. Place in um, turn in mrad; "–" where the machine has none (no dwell in a conveyor or cam cycle). **On** marks where it is switched on as shipped. The velocity loop's margins do not change with a feedforward (`sim-cli margins` gives the same figures with it on and off).
 
-| Config | Following off → on | Settling off → on | On |
-| --- | --- | --- | --- |
-| T-gantry | 201.5 → 181.2 | 48.8 → 43.0 | yes |
-| T-gantry conveyor | 679.0 → 666.5 | – | yes |
-| T-gantry EXCT-30 | 543.3 → 519.6 | 40.5 → 35.4 | yes |
-| Single axis | 201.1 → 126.3 (characteristic 118.5) | 20.8 → 42.5 (characteristic 38.8) | no |
-| D3 | 1460 → 1130 | 305.2 → 179.3 | yes |
-| D3 conveyor | 1428 → 1194 | – | yes |
-| D2 | 1061 → 1046 | 369.6 → 210.5 | yes |
-| D2 conveyor | 1119 → 1080 | – | yes |
-| D4 | 3655 → 3438; 5.831 → 5.371 mrad | 387.9 → 308.8; 0.192 → 0.187 mrad | yes |
-| D4 conveyor | 3156 → 3046; 3.320 → 2.860 mrad | – | yes |
-| H4 | 2477 → 2304; 24.51 → 26.54 mrad | 435.9 → 366.1; 3.589 → 3.043 mrad | no (turn follows worse) |
-| Linear delta | 700.4 → 334.0 | 73.5 → 109.8 | no |
-| Linear delta conveyor | 730.5 → 371.8 | – | yes |
-| Parallel SCARA | 1012 → 1039; 4.702 → 1.131 mrad | 334.7 → 239.5; 0.760 → 0.095 mrad | no (place follows worse) |
-| Screw axis | 79.9 → 31.1 | 45.2 → 7.4 | yes |
-| Rack axis | 118.4 → 50.3 | 61.7 → 7.9 | yes |
-| Linear motor axis | 56.5 → 45.0 | 29.5 → 8.0 | yes |
-| Rotary table | 2.584 → 2.506 mrad | 0.0341 → 0.0224 mrad | yes |
-| Six-axis arm (joints) | 4.286 → 4.291 mrad | 2.053 → 2.044 mrad | no (gain under 3 %; its tool-space configs follow worse) |
-| Arm, 5- and 7-axis arm in tool space | 5673 → 5665, 6154 → 6136, 5868 → 5855; 7.649 → 7.695, 7.940 → 7.988, 7.920 → 7.960 mrad | 2330 → 2315, 2301 → 2285, 2309 → 2283; 3.139 → 3.226, 2.892 → 3.004, 3.072 → 3.147 mrad | no |
-| SCARA | 166.5 → 28.6; 1.776 → 1.701 mrad | 70.9 → 8.3; 0.270 → 0.080 mrad | yes |
-| SCARA in tool space | 542.5 → 512.8; 1.566 → 1.264 mrad | 84.3 → 30.6; 0.0215 → 0.0020 mrad | yes |
-| Palletiser | 5794 → 5793; 2.636 → 2.527 mrad | 2185 → 2182; 0.0017 → 0.0016 mrad | no |
-| Slider crank (and cam) | 4.444 → 4.467 mrad (2.265 → 2.269) | 0.134 → 0.047 mrad | no |
-| Rotary knife | 11.15 → 10.89 mrad | 0.214 → 0.061 mrad | yes |
-| Rotary knife cam | 5.359 → 5.362 mrad | – | yes (as the rotary knife: the cam configs are the shipped one running its cam) |
-| Flying saw (and cam) | 381.4 → 369.6 (428.9 → 342.1) | 179.9 → 25.7 | characteristic, as before: 369.3 and 26.3 (341.9) |
-| Disc cam | 0.319 → 0.232 mrad | 0.228 → 0.024 mrad | yes |
-| Disc cam cam | 0.158 → 0.158 mrad | – | yes |
-| Hexapod | 25.4 → 11.0; 0.077 → 0.025 mrad | 15.5 → 1.3; 0.034 → 0.004 mrad | yes |
-| Planar cable robot | 714.2 → 649.9 | 157.7 → 148.5 | yes |
-| Spatial cable robot | 297.7 → 204.5; 1.441 → 1.672 mrad | 36.7 → 35.7; 0.722 → 1.030 mrad (the turn follows and settles worse with it) | yes |
+| Config | Following, peak | Following, RMS | Settling | Motors, RMS (mrad) | On |
+| --- | --- | --- | --- | --- | --- |
+| T-gantry | 198.4 → 169.1 | 34.73 → 35.35 | 49.3 → 43.9 | 2.192 → 2.828 | yes |
+| T-gantry conveyor | 676.7 → 663.1 | 83.09 → 81.71 | – | 2.572 → 2.954 | yes |
+| T-gantry EXCT-30 | 540.4 → 506.6 | 149.5 → 140.1 | 40.3 → 36.8 | 2.091 → 2.72 | yes |
+| Single axis | 193.6 → 65.6 | 5.99 → 1.86 | 19.2 → 29.8 | 6.005 → 3.735 | yes, new |
+| D3 | 1460 → 1130 | 268.5 → 218.1 | 305.2 → 179.3 | 7.66 → 5.63 | yes |
+| D3 conveyor | 1428 → 1194 | 396.8 → 353.3 | – | 7.87 → 5.74 | yes |
+| D2 | 1061 → 1046 | 257.1 → 257.1 | 369.6 → 210.5 | 11.21 → 9.128 | yes |
+| D2 conveyor | 1119 → 1080 | 303 → 312 | – | 9.413 → 7.913 | yes |
+| D4 | 3655 → 3438; 5.831 → 5.371 mrad | 449.8 → 472.8; 0.55 → 0.51 mrad | 387.9 → 308.8; 0.19 → 0.19 mrad | 11.13 → 9.993 | yes |
+| D4 conveyor | 3156 → 3046; 3.32 → 2.86 mrad | 895.9 → 890.3; 0.54 → 0.52 mrad | – | 10.75 → 10.29 | yes |
+| H4 | 1913 → 1697; 17.61 → 20.25 mrad | 334.7 → 373.3; 3.289 → 3.718 mrad | 363.6 → 269.7; 3.273 → 2.591 mrad | 7.068 → 6.658 | no: the turn follows worse |
+| Linear delta | 661.3 → 342.8 | 125.2 → 73.17 | 63.3 → 17.4 | 6.287 → 6.152 | yes, new |
+| Linear delta conveyor | 684.2 → 341.6 | 133.9 → 105.1 | – | 5.357 → 5.954 | yes |
+| Parallel SCARA | 1012 → 1039; 4.702 → 1.131 mrad | 254.3 → 276.6; 1.852 → 0.15 mrad | 334.7 → 238.1; 0.76 → 0.096 mrad | 29.11 → 20.1 | yes, new |
+| Screw axis | 65.5 → 29.5 | 10.43 → 4.25 | 40.2 → 6.8 | 5.291 → 3.104 | yes |
+| Rack axis | 118.4 → 37.8 | 18.57 → 3.1 | 61.7 → 5.6 | 8.954 → 2.904 | yes |
+| Linear motor axis | 56.5 → 45 | 7.67 → 6.98 | 29.5 → 8 | 0.013 → 0.016 | yes |
+| Rotary table | 1.813 → 1.562 mrad | 0.26 → 0.26 mrad | 0.034 → 0.013 mrad | 8.54 → 5.603 | yes |
+| SCARA (turn: joints) | 166.5 → 15.5; 1.504 → 1.318 mrad | 19.51 → 1.07; 0.54 → 0.55 mrad | 70.9 → 5.8; 0.27 → 0.053 mrad | 9.132 → 2.319 | yes |
+| SCARA in tool space | 493.2 → 430.9; 1.476 → 1.1 mrad | 95.33 → 88.73; 0.23 → 0.18 mrad | 84.3 → 22.5; 0.021 → 0.0008 mrad | 9.545 → 2.732 | yes |
+| Six-axis arm (joints) | 2.796 → 2.835 mrad | 1.613 → 1.608 mrad | 1.533 → 1.456 mrad | 4.42 → 2.727 | yes, new |
+| Six-axis arm in tool space | 3466 → 3214; 4.865 → 4.527 mrad | 1219 → 1224; 2.097 → 2.084 mrad | 1501 → 1465; 2.002 → 2.053 mrad | 5.469 → 2.191 | yes, new |
+| 5-axis arm in tool space | 3899 → 3325; 5.019 → 4.33 mrad | 1224 → 1227; 2.02 → 2.006 mrad | 1495 → 1446; 1.858 → 1.898 mrad | 7.714 → 3.805 | yes, new |
+| 7-axis arm in tool space | 3713 → 3205; 5.027 → 4.491 mrad | 1247 → 1250; 2.154 → 2.132 mrad | 1521 → 1473; 1.986 → 2.038 mrad | 7.427 → 3.841 | yes, new |
+| Arm on a track (joints) | 69.3 → 23.9; 3.104 → 3.006 mrad | 7.21 → 1.52; 1.592 → 1.587 mrad | 22.6 → 2.6; 1.857 → 1.831 mrad | 2.335 → 1.153 | yes, new |
+| Arm on a track in tool space | 3513 → 3240; 4.208 → 4.003 mrad | 1314 → 1314; 1.983 → 1.98 mrad | 1563 → 1557; 1.766 → 1.837 mrad | 3.489 → 1.467 | yes, new |
+| Palletiser | 5794 → 5647; 2.636 → 2.405 mrad | 1920 → 1920; 0.27 → 0.27 mrad | 2185 → 2179; 0.0017 → 0.0017 mrad | 3.067 → 2.131 | yes, new |
+| Slider crank | 4.444 → 4.475 mrad | 0.29 → 0.27 mrad | 0.13 → 0.047 mrad | 10.47 → 10.41 | yes, new |
+| Slider crank cam | 2.265 → 2.272 mrad | 0.18 → 0.18 mrad | – | 6.844 → 6.885 | yes, new |
+| Rotary knife | 11.15 → 10.83 mrad | 1.16 → 1.171 mrad | 0.21 → 0.054 mrad | 20.07 → 19.71 | yes |
+| Rotary knife cam | 5.359 → 5.357 mrad | 0.55 → 0.55 mrad | – | 8.256 → 8.271 | yes |
+| Flying saw | 381.4 → 381.2 | 97.88 → 62.47 | 179.9 → 30.6 | 24.06 → 14.32 | its characteristic, as before: 369.3, 63.1, 26.3 |
+| Flying saw cam | 428.9 → 349.9 | 60.05 → 50.44 | – | 19.1 → 11.03 | its characteristic, as before: 341.9, 51.8 |
+| Disc cam | 0.32 → 0.23 mrad | 0.076 → 0.031 mrad | 0.23 → 0.023 mrad | 1.066 → 0.98 | yes |
+| Disc cam cam | 0.16 → 0.15 mrad | 0.03 → 0.031 mrad | – | 0.098 → 0.047 | yes |
+| Geneva drive | 1.801 → 1.79 mrad | 0.3 → 0.29 mrad | 0.0007 → 0.0011 mrad | 1.726 → 1.774 | yes |
+| Geneva drive cam | 0.66 → 0.65 mrad | 0.13 → 0.13 mrad | – | 0.27 → 0.19 | yes |
+| Cam indexer | 1.075 → 1.044 mrad | 0.19 → 0.19 mrad | 0.0007 → 0.0011 mrad | 1.359 → 1.49 | yes |
+| Cam indexer cam | 0.43 → 0.42 mrad | 0.092 → 0.093 mrad | – | 0.12 → 0.074 | yes |
+| Toggle press | 11.86 → 11.91 mrad | 0.53 → 0.51 mrad | 0.17 → 0.17 mrad | 11.39 → 11.37 | yes, new |
+| Toggle press cam | 4.464 → 4.465 mrad | 0.17 → 0.16 mrad | – | 5.802 → 5.795 | yes, new |
+| Hexapod | 25.4 → 11.3; 0.077 → 0.024 mrad | 6.17 → 2.12; 0.017 → 0.0038 mrad | 15.5 → 1; 0.034 → 0.0037 mrad | 2.492 → 1.42 | yes |
+| Rotary hexapod | 1134 → 1099; 0.5 → 0.5 mrad | 268.2 → 263.4; 0.13 → 0.12 mrad | 421.7 → 437.4; 0.2 → 0.18 mrad | 13 → 11.88 | yes |
+| Tripod | 48.8 → 10.7; 0.62 → 0.084 mrad | 6.44 → 1.01; 0.16 → 0.015 mrad | 18.2 → 2.4; 0.34 → 0.027 mrad | 17.72 → 2.017 | yes |
+| Planar cable robot | 714.2 → 663.6 | 150.6 → 145.2 | 157.7 → 147.5 | 5.161 → 4.466 | yes |
+| Spatial cable robot | 297.7 → 215.1; 1.441 → 1.548 mrad | 68.91 → 66.08; 0.48 → 0.39 mrad | 36.7 → 33.7; 0.72 → 0.66 mrad | 2.432 → 2.253 | yes |
+| Wafer handler | 179.2 → 166.7; 0.4 → 0.3 mrad | 60.1 → 55; 0.085 → 0.08 mrad | 47.5 → 5.7; 0.11 → 0.022 mrad | 5.159 → 0.68 | yes, new |
+| Winder | 9.8 → 10.2 | 3.83 → 3.96 | 0.3 → 0.2 | 0.6 → 0.63 | no: slightly worse |
+| Mover track | 116.4 → 124.6 | 34.65 → 39.57 | 2.5 → 3.2 | 0.021 → 0.024 | yes, as before: off, the index cycle's stations settle to 15 um, over their 10 um |
+| Mover track, flying | 10.4 → 11.4 | 8.07 → 8.95 | – | 0.003 → 0.004 | yes, as the index cycle |
+| Overhead crane | 471.8 → 477 | 154.3 → 154 | 470.6 → 444 | 38.07 → 37.12 | yes |
 
-The machine files (`machines/*.toml`, `sim-cli analyze --machine-file`) by the same rule. The T-gantry, D3 and planar delta files are their crates' machines and follow their configs (on); the single axis's stays off as its crate's. The netlist machine tells the same steady friction as the crate it mirrors, to 1e-9 (`the_netlist_machines_are_their_crates`).
+The machine files (`machines/*.toml`) follow their crates (T-gantry, D3, planar delta, single axis). The netlist machine tells the same steady friction as the crate it mirrors, to 1e-9 (`the_netlist_machines_are_their_crates`).
 
-| Machine file | Following off → on | Settling off → on | On |
-| --- | --- | --- | --- |
-| `t-gantry.toml` (no frame, no leaning Z) | 119.1 → 106.7 | 47.5 → 41.7 | yes |
-| `delta-d3.toml`, `planar-delta.toml` | as the D3 and D2 above | | yes |
-| `screw-portal.toml` | 189.2 → 154.9 (143.5 → 99.5 before its X and Y belts were loops round their far idlers, 22 November) | 32.8 → 27.3 (31.3 → 22.1) | yes |
-| `xyz-portal.toml` | 189.0 → 159.4 (142.7 → 107.3 before its X and Y belts were loops, 141.9 → 104.4 before its Z belt was, 21 November) | 31.7 → 27.5 (30.6 → 22.7, 29.9 → 22.3) | yes |
-| `corexy.toml` | 77.0 → 49.1 | 15.6 → 22.0 | no |
-| `h-bot.toml` | 121.8 → 111.2 | 13.2 → 18.9 | no |
-| `dual-gantry.toml` | 169.6 → 112.4 (165.5 → 109.8 before its Y belt was a loop, 21 November) | 16.1 → 37.9 (10.2 → 31.7) | no |
-| `rack-gantry.toml` | 82.3 → 57.5 (81.6 → 56.8 before its Y belt was a loop) | 16.7 → 24.6 (14.6 → 22.2) | no |
-| `portal-c.toml` | 253.1 → 231.7; 0.590 → 0.601 mrad (177.4 → 144.9; 0.576 → 0.588 before its belts were loops) | 34.9 → 27.7; 8.0e-5 → 7.3e-5 mrad (34.0 → 23.6; 7.3e-5 → 8.0e-5) | no |
-| `five-axis.toml` | 231.9 → 152.7; 0.150 → 0.154 mrad (201.1 → 132.1; 0.151 → 0.155) | 35.3 → 36.3; 0.055 → 0.059 mrad (33.6 → 32.3) | no |
-| `five-axis-table.toml` | 211.9 → 130.4; 0.088 → 0.099 mrad (189.0 → 112.6) | 32.1 → 38.2; 0.022 → 0.010 mrad (30.3 → 34.3) | no |
-| `induction-lift.toml` | 284.6 → 291.5 | 217.9 → 202.8 | no |
-| `stepper-axis.toml`, `pneumatic-axis.toml`, `scissor-lift.toml` | unchanged (15.2 to 206.2) | unchanged | no |
+| Machine file | Following, peak | Following, RMS | Settling | Motors, RMS (mrad) | On |
+| --- | --- | --- | --- | --- | --- |
+| `corexy.toml` | 70 → 31.6 | 7.39 → 7.36 | 15 → 17.2 | 3.135 → 4.204 | yes, new |
+| `delta-d3.toml` | 1460 → 1130 | 268.5 → 218.1 | 305.2 → 179.3 | 7.66 → 5.63 | yes |
+| `dual-gantry.toml` | 162.6 → 51.3 | 19.97 → 16.83 | 16.7 → 24.3 | 2.681 → 2.167 | yes, new |
+| `five-axis-table.toml` | 204.1 → 76.5; 0.088 → 0.099 mrad | 47.04 → 31.06; 0.029 → 0.032 mrad | 32.3 → 31.4; 0.022 → 0.01 mrad | 6.112 → 2.135 | yes, new |
+| `five-axis.toml` | 225.8 → 108.1; 0.15 → 0.15 mrad | 47.47 → 36.84; 0.047 → 0.049 mrad | 35.4 → 31.4; 0.055 → 0.058 mrad | 4.185 → 1.963 | yes, new |
+| `h-bot.toml` | 122 → 110.7 | 8.63 → 7.52 | 13.5 → 15.9 | 1.986 → 2.52 | yes, new |
+| `induction-lift.toml` | 284.3 → 285.6 | 72.95 → 71.79 | 218.7 → 212 | 1.975 → 2.124 | no: the peak does not gain |
+| `planar-delta.toml` | 1061 → 1046 | 257.1 → 257.1 | 369.6 → 210.5 | 11.21 → 9.128 | yes |
+| `pneumatic-axis.toml` | 192.8 → 192.8 | 11.82 → 11.82 | 21.8 → 21.8 | 3.137 → 3.137 | no: changes nothing |
+| `portal-c.toml` | 251.2 → 218.7; 0.59 → 0.6 mrad | 37.8 → 32.14; 0.06 → 0.065 mrad | 33.8 → 21.8 | 5.048 → 3.719 | yes, new |
+| `rack-gantry.toml` | 78.8 → 34.8 | 15.33 → 14.47 | 16.8 → 20.4 | 1.847 → 1.849 | yes, new |
+| `scissor-lift.toml` | 15.3 → 11.3 | 1.91 → 1.9 | 9.3 → 9.3 | 0.59 → 0.46 | yes, new |
+| `screw-portal.toml` | 176.3 → 140.4 | 17.53 → 17.47 | 31.1 → 21.2 | 4.213 → 3.114 | yes |
+| `single-axis.toml` | 193.6 → 65.6 | 5.99 → 1.86 | 19.2 → 29.8 | 6.005 → 3.735 | yes, new |
+| `stepper-axis.toml` | 198.9 → 198.9 | 6.49 → 6.49 | 3.9 → 3.9 | 3.906 → 3.906 | no: a stepper runs open loop |
+| `t-gantry.toml` | 119.2 → 100.3 | 33.28 → 34.25 | 47.4 → 41.8 | 2.182 → 2.816 | yes |
+| `xyz-portal.toml` | 176.2 → 144.4 | 24.91 → 27.58 | 31 → 25.8 | 3.024 → 2.486 | yes |
 
-Where it settles worse (the single axis, the linear delta: belt axes whose guides have a LuGre contact), the cause is not worked out; the single axis does the same with its shipped characteristic, so it is not the machine model's value. The guides' feedforward fades in over their Stribeck speed (`Lugre::feedforward`), so that a stop puts no torque step on the axis (the plain steady value changed the figures above by under 10 %). The arm's joints, the slider crank and the palletiser's place change by under 3 % (the palletiser's turn by 4 %).
+**The rule.** It is on where the tool follows better and nothing gets materially worse. The parallel SCARA's place follows 3 % worse at the peak (9 % in the RMS: the gearboxes winding up, which the lagging motors hid in part), against a settling 29 % and a turn 76 % better. The H4 stays off: its place gains 11 %, but its turn follows 15 % worse, for the same reason (the legs' gearboxes wind up at the peak acceleration of the turn; the motors' lag took part of it back). The movers of the track follow 7 % worse with it, but without it their `station-settling` fails (15 um against 10 um), so it stays on.
+
+**Why settling got worse with it until 22 December 2026.** Two causes, found on traces of the end of a move:
+
+- *The feedforward was a function of the speed.* A guide's bristles stay bent when the axis stops: the single axis's guide holds some 17 N at rest. The feedforward, g(v) tanh(v / v_s) + b v, let go of that within the last 10 ms of the setpoint, and the integrator, which the feedforward had kept empty, had nothing to hold the guide with: the motor stood 32 um to 35 um short at the stop and crept in over 100 ms (a recorded characteristic does the same, as an S120's p3820-p3839 does by construction). Now the feedforward takes the bristles along the plan (`Lugre::planned`, `ShaftFriction::planned`, `Gearbox::planned_friction_at_rotor`): it holds at the stop what the plan slid with and turns over within the presliding travel at a reversal. The motor then stands within 7 um at the stop and 1.2 um at rest (`the_friction_feedforward_holds_the_guide_at_the_end_of_a_move`).
+- *The gearbox's loss on the weight was left out* on the joint machines (arms, palletiser, SCARA, screw axis), the H4, the crane's hoist and the strokes of the parallel SCARA and the wafer handler, and the scissor lift told no friction at all: at an efficiency of 0.75 a third of the arm's weight was missing (`the_steady_friction_leaves_the_rigid_model_no_acceleration`).
+
+**What is left on the belt axes.** The single axis's settling is 29.8 um with the feedforward and 19.2 um without, although its motor now stands on its setpoint: the belt stretched by the guide's held friction (18 N over its stiffness, 20 um), half the backlash (8.7 um) and the gearbox's twist (0.7 um) lie beyond the motor's encoder, 29.4 um by hand. Without the feedforward the integrator overshoots the motor by 6 um to 12 um and hides part of it. The CoreXY, H-bot, dual gantry and rack gantry files show the same few um. All are well inside their settling tolerance; a load-side encoder would take them out, a feedforward does not.
+
+**Its limit.** The feedforward holds the friction of the plan, not of the machine. Where a loop is so soft that the axis runs past the stop, the guide's friction turns round and the feedforward pushes the wrong way. The EXCT-30 on lighter motors than its own shows it: with the 1FK2104-6AF at its scaled gain the settling is 117 um with it, 108 um without and 58 um with the feedforward that let go at the stop, against 100 um allowed; `sim-cli search` ranks that motor as failing since. With the shipped motor it is 36.8 um, 40.3 um and 35.4 um.
 
 ## Vendor formulas and vendor documents
 

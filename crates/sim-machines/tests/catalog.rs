@@ -1398,6 +1398,7 @@ fn the_rated_point_settles_at_the_rated_rise_with_one_and_two_thermal_nodes() {
 #[test]
 fn a_catalogue_axis_moves_the_guide_share_of_the_friction_characteristic() {
     let mut cfg = machine_single_axis::ENTRY.config();
+    cfg.set_text("drive.friction_feedforward_model = \"characteristic\"").unwrap();
     sim_components::catalog::apply_axis(&mut cfg, "EGC-TB-KF-70", Some(&machine_single_axis::ENTRY)).unwrap();
     let torques = cfg.f64s("drive.friction_feedforward_torque_nm").unwrap();
     assert!((torques[0] - 0.058_219_2).abs() < 1e-6 && (torques[1] - 0.114_970_4).abs() < 1e-6, "{torques:?} N m");
@@ -1420,6 +1421,7 @@ fn a_catalogue_gearbox_moves_the_guide_share_of_the_friction_characteristic_to_i
     let entry = &machine_single_axis::ENTRY;
     let characteristic = |parts: &[&str]| {
         let mut cfg = entry.config();
+        cfg.set_text("drive.friction_feedforward_model = \"characteristic\"").unwrap();
         parts.iter().for_each(|part| cfg.set_text(part).unwrap());
         let resolved = sim_components::catalog::resolve(entry, &cfg).unwrap();
         resolved.f64s("drive.friction_feedforward_torque_nm").unwrap()
@@ -1436,6 +1438,7 @@ fn a_catalogue_gearbox_moves_the_guide_share_of_the_friction_characteristic_to_i
 #[test]
 fn a_catalogue_guide_set_moves_the_guide_share_of_the_friction_characteristic() {
     let mut cfg = machine_single_axis::ENTRY.config();
+    cfg.set_text("drive.friction_feedforward_model = \"characteristic\"").unwrap();
     sim_components::catalog::apply_axis(&mut cfg, "HGH15CAx4", Some(&machine_single_axis::ENTRY)).unwrap();
     let torques = cfg.f64s("drive.friction_feedforward_torque_nm").unwrap();
     assert!((torques[0] - 0.163_157_9).abs() < 1e-6 && (torques[1] - 0.271_157_9).abs() < 1e-6, "{torques:?} N m");
