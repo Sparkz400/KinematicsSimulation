@@ -1414,8 +1414,9 @@ fn view_free(d: &Driver) -> f32 {
 
 /// At 1280 x 720, in either language, with no result and with the cycle's: every tab of either panel leaves the panels
 /// at their widths (setup 270, tools 430 pixels; a tools tab widened its panel by up to 160 pixels), and the view's
-/// controls start folded to one row, so that what floats on the view (controls and timeline) leaves at least 80 % of
-/// it free. Opened, they take more; folded again, as little as before.
+/// controls start folded to one row, so that what floats on the view (controls and timeline) leaves at least 65 % of
+/// it free (80 % until the cycle's bars came onto the timeline: at this size they take 45 of the view's 418 pixels).
+/// Opened, they take more; folded again, as little as before.
 #[test]
 fn at_1280_by_720_the_panels_keep_their_widths_and_the_view_stays_free() {
     for lang in ["en", "de"] {
@@ -1456,7 +1457,7 @@ fn at_1280_by_720_the_panels_keep_their_widths_and_the_view_stays_free() {
                 d.tab(t);
                 let [_, left, right, _, _] = d.regions();
                 let free = view_free(&d);
-                if (left.width() - 270.0).abs() > 0.5 || (right.width() - 430.0).abs() > 0.5 || free < 0.8 {
+                if (left.width() - 270.0).abs() > 0.5 || (right.width() - 430.0).abs() > 0.5 || free < 0.65 {
                     problems.push(format!(
                         "{lang} {s} {t} result {result}: setup {} tools {} free {free:.2}",
                         left.width(),
