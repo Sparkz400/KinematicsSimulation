@@ -648,6 +648,38 @@ fn closed_belts(sections: &[Section], motors: usize) -> Vec<Vec<usize>> {
 }
 
 impl ConfigMachine {
+    /// `rigid_solve` at a steady speed: the guides (`guide`, at their load at rest), idlers and cable chains
+    /// as forces on the axes, taken to the motors as the rigid forces are (`to_motors`), over each gearbox's loss factor
+    /// for what it passes at rest (that friction less the weight; the loss on the weight counts as friction), plus each
+    /// shaft's friction at its rotor's speed.
+    /// `guide` gives a guide's force from its number, contact, speed and load scale: `steady_friction`'s or, with the
+    /// bristles' state, `planned_friction`'s.
+    fn friction_torques(
+        &self,
+        pos: &[f64],
+        vel: &[f64],
+        mut guide: impl FnMut(usize, &Lugre, f64, f64) -> f64,
+        out: &mut [f64],
+    ) {
+        let (q, v, _) = self.joint_motion(pos, vel, &vec![0.0; pos.len()]);
+        let n = self.n();
+        let mut force = vec![0.0; n];
+        for (i, (g, scale)) in self.guides.iter().zip(self.load_scales_at(&q, &vec![0.0; self.n()])).enumerate() {
+            force[g.axis] += guide(i, &g.friction, v[g.axis], scale);
+        }
+        let ((idlers, _), drag, gravity) = (self.idler_friction(&v), self.chain_drag(&v), self.gravity(&q));
+        let friction: Vec<f64> = (0..n).map(|i| force[i] - idlers[i] + drag[i]).collect();
+        let held: Vec<f64> = (0..n).map(|i| friction[i] - gravity[i]).collect();
+        let (weight, passed) = (self.to_motors(&gravity), self.to_motors(&held));
+        for (kk, out) in out.iter_mut().enumerate() {
+            let pulley = self.pulley_angle(kk, &v);
+            let (output, rotor) = self.rigid_factors(kk, self.ratio[kk] * passed[kk], pulley);
+            // The loss factor acts on everything the gearbox passes, the weight included; the weight's own lossless torque
+            // (-weight) is not friction, so it comes off again.
+            *out = self.shafts[kk].torque(self.ratio[kk] * pulley) + passed[kk] * rotor / output + weight[kk];
+        }
+    }
+
     pub fn new(cfg: &Config, net: &Netlist) -> Result<Self, ConfigError> {
         let (n, m) = (net.axes.len(), net.motors.len());
         let elastic = cfg.bool("effects.belt_stretch")?;
@@ -3896,27 +3928,20 @@ impl Machine for ConfigMachine {
         out.extend(rises);
     }
 
-    /// `rigid_solve` at a steady speed: the guides (`Lugre::feedforward`, at their load at rest), idlers and cable chains
-    /// as forces on the axes, taken to the motors as the rigid forces are (`to_motors`), over each gearbox's loss factor
-    /// for what it passes at rest (that friction less the weight; the loss on the weight counts as friction), plus each shaft's friction at its rotor's speed.
     fn steady_friction(&self, pos: &[f64], vel: &[f64], out: &mut [f64]) {
-        let (q, v, _) = self.joint_motion(pos, vel, &vec![0.0; pos.len()]);
-        let n = self.n();
-        let mut force = vec![0.0; n];
-        for (g, scale) in self.guides.iter().zip(self.load_scales_at(&q, &vec![0.0; self.n()])) {
-            force[g.axis] += g.friction.feedforward(v[g.axis], scale);
-        }
-        let ((idlers, _), drag, gravity) = (self.idler_friction(&v), self.chain_drag(&v), self.gravity(&q));
-        let friction: Vec<f64> = (0..n).map(|i| force[i] - idlers[i] + drag[i]).collect();
-        let held: Vec<f64> = (0..n).map(|i| friction[i] - gravity[i]).collect();
-        let (weight, passed) = (self.to_motors(&gravity), self.to_motors(&held));
-        for (kk, out) in out.iter_mut().enumerate() {
-            let pulley = self.pulley_angle(kk, &v);
-            let (output, rotor) = self.rigid_factors(kk, self.ratio[kk] * passed[kk], pulley);
-            // The loss factor acts on everything the gearbox passes, the weight included; the weight's own lossless torque
-            // (-weight) is not friction, so it comes off again.
-            *out = self.shafts[kk].torque(self.ratio[kk] * pulley) + passed[kk] * rotor / output + weight[kk];
-        }
+        self.friction_torques(pos, vel, |_, guide, v, scale| guide.steady(v, scale).iter().sum(), out);
+    }
+    fn planned_friction(
+        &self,
+        pos: &[f64],
+        vel: &[f64],
+        _acc: &[f64],
+        dt: f64,
+        bristles: &mut Vec<f64>,
+        out: &mut [f64],
+    ) {
+        bristles.resize(self.guides.len(), 0.0);
+        self.friction_torques(pos, vel, |i, guide, v, scale| guide.planned(v, &mut bristles[i], scale, dt), out);
     }
 
     fn rigid_guide_loads(&self, pos: &[f64], acc: &[f64], out: &mut Vec<[f64; 2]>) {

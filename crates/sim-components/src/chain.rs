@@ -1141,6 +1141,29 @@ impl<M: Mechanism> JointMachine<M> {
         ((0..n * n).map(|rc| mass[rc / n * all + rc % n]).collect(), bias[..n].to_vec())
     }
 
+    /// The friction at the motors with the tool moving: per joint, at its speed q' (`joint_motion`), the motor shaft's
+    /// (with the gearbox's drag) at i q' and what `gear` gives for the joint's own friction (guides, bearings, a screw
+    /// nut's preload) and its gearbox's loss from the joint's number, drive, the load M q'' + h the gearbox passes on
+    /// (`rigid_motor_torque` less the rotor's own part) and speed. The brake is released and the stops are not touched in
+    /// a move.
+    fn friction_torques(
+        &self,
+        pos: &[f64],
+        vel: &[f64],
+        acc: &[f64],
+        out: &mut [f64],
+        mut gear: impl FnMut(usize, &RotaryJoint, f64, f64) -> f64,
+    ) {
+        let (q, qd, qdd) = self.joint_motion(pos, vel, acc);
+        let n = self.n();
+        let (mass, bias) = self.load(&q, &qd);
+        for (k, joint) in self.joints.iter().enumerate() {
+            let (j, v) = (&joint.drive, qd[k]);
+            let load = (0..n).map(|c| mass[k * n + c] * qdd[c]).sum::<f64>() + bias[k];
+            out[k] = j.shaft.torque(j.ratio() * v) + gear(k, j, load, v);
+        }
+    }
+
     /// The load of all joints, passive ones included.
     fn load_all(&self, q: &[f64], qd: &[f64]) -> (Vec<f64>, Vec<f64>) {
         let all = q.len();
@@ -1835,21 +1858,26 @@ impl<M: Mechanism> Machine for JointMachine<M> {
         self.rigid_motor_torque(&motor(&q), &motor(&qd), &motor(&qdd), out);
     }
 
-    /// The rigid model at q'' = 0: per joint, at its speed q' (`joint_motion`), the motor shaft's friction (with the
-    /// gearbox's drag) at i q' and the joint's own friction (guides, bearings, a screw nut's preload) through the gearbox
-    /// as `rigid_solve` takes it: f(q') / (i loss), the loss factor that of what the gearbox passes at rest, f plus the
-    /// weight it holds (driven back where the weight pulls the joint along). The brake is released and the stops are
-    /// not touched in a move.
     fn steady_friction(&self, pos: &[f64], vel: &[f64], out: &mut [f64]) {
-        let (_, qd, _) = self.joint_motion(pos, vel, &vec![0.0; pos.len()]);
-        let mut hold = vec![0.0; out.len()];
-        self.feedforward_torque(pos, &vec![0.0; pos.len()], &mut hold);
-        for (k, joint) in self.joints.iter().enumerate() {
-            let (j, v) = (&joint.drive, qd[k]);
-            let friction = j.friction.torque(v);
-            let loss = j.gearbox.loss_factor(friction + j.ratio() * hold[k], v);
-            out[k] = j.shaft.torque(j.ratio() * v) + friction / (j.ratio() * loss);
-        }
+        self.friction_torques(pos, vel, &vec![0.0; pos.len()], out, |_, j, load, v| {
+            j.gearbox.friction_at_rotor(j.friction.torque(v), load, v)
+        });
+    }
+    /// The gears' mesh friction and the joints' presliding friction stick at rest.
+    fn planned_friction(
+        &self,
+        pos: &[f64],
+        vel: &[f64],
+        acc: &[f64],
+        dt: f64,
+        bristles: &mut Vec<f64>,
+        out: &mut [f64],
+    ) {
+        bristles.resize(2 * self.n(), 0.0);
+        self.friction_torques(pos, vel, acc, out, |k, j, load, v| {
+            let [gear, slide] = &mut bristles[2 * k..2 * k + 2] else { unreachable!() };
+            j.gearbox.planned_friction_at_rotor(j.friction.planned(v, slide, dt), load, v, gear, dt)
+        });
     }
 
     fn rigid_guide_loads(&self, pos: &[f64], acc: &[f64], out: &mut Vec<[f64; 2]>) {

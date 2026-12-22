@@ -51,6 +51,11 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 - Catalogue: the Gates, Megadyne, HIWIN and Festo EGC / ELGA rows were compared with the vendors' PDFs value by value
   (no value wrong; the HIWIN page references were one too high and are corrected); THK could not be checked (site down).
+
+- The friction feedforward from the machine's model is on in most shipped configs, where the tool follows better with
+  it: new on the single axis (following error 194 um to 66 um), linear delta (661 um to 343 um), parallel SCARA, arms,
+  palletiser, slider crank, toggle press, wafer handler and eight more machine files. The table for every config is in
+  docs/validation.md. The search no longer passes the 1FK2104-6AF on the EXCT-30 (settling 0.117 mm against 0.1 mm).
 - The app redraws only a few times a second while paused and untouched, and every frame while anything moves, a job
   runs or the window is used. Without CAD meshes, motors get a flange and shaft, long square bars a grooved profile.
 - `sim-cli tune` also measures with the motor and guide friction off, so the gains it suggests keep the margins in
@@ -101,6 +106,12 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 ### Fixed
 
 - Catalogue: motors and drives of Beckhoff, B&R, Lenze, Mitsubishi, SEW, Yaskawa and Rexroth ctrlX checked row by row against the vendors' own documents (what, which edition and date in each file's `notes`); the Yaskawa SGM7A-10D (400 V) is now paired with the SGD7S-5R4D (was 3R5D), and the minimum external resistance of the SGD7S-210D/-260D (18 ohm) and -280D/-370D (14.25 ohm) is filled in. Kollmorgen and Rexroth MS2N could not be fetched and stay unchecked.
+
+- Friction feedforward from the machine's model: it let go of the friction when the plan stopped, which a guide does
+  not, so the axis stopped short (33 um on the single axis) and crept in over 100 ms. It now holds what the guide, the
+  gearbox's teeth and the joints hold at rest (`Machine::planned_friction`). It also left out the gearbox's loss on the
+  weight on the arms, the palletiser, SCARA, screw axis, H4, crane, parallel SCARA and wafer handler, and all friction
+  of the scissor lift.
 - The winder judges its gearboxes' planet bearing life (`gearbox-life`): it rates n2B 695 r/min at 65 N m, an estimate
   from Siemens' NRB080 with ratio 7 (bounds 353 to 1600 r/min); both lives were "not judged" before.
 - Ball screw life (`screw-life`): the two nut halves' lives are now combined as ISO 3408-5:2006, 7.2.3, Eq. (39.1)

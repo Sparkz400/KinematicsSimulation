@@ -404,6 +404,23 @@ pub trait Machine: Send {
     fn steady_friction(&self, _tool_pos: &[f64], _tool_vel: &[f64], out: &mut [f64]) {
         out.fill(0.0);
     }
+    /// `steady_friction` along a plan that starts and stops, for the friction feedforward: a contact that sticks at rest
+    /// (a guide's bristles) keeps the force it slid with when the plan stops, and turns it over within its presliding
+    /// travel when the plan moves off again. `bristles` holds each such contact's state between the calls (empty: none is
+    /// bent yet; the machine sizes it), taken on by `dt` seconds at `tool_vel`. The default, for a machine whose contacts
+    /// let go at rest: `steady_friction`. `acc`, the plan's acceleration, is for a gearbox whose teeth lose a share of the
+    /// torque that accelerates the load too.
+    fn planned_friction(
+        &self,
+        pos: &[f64],
+        vel: &[f64],
+        _acc: &[f64],
+        _dt: f64,
+        _bristles: &mut Vec<f64>,
+        out: &mut [f64],
+    ) {
+        self.steady_friction(pos, vel, out);
+    }
 
     /// What limits the time-optimal plan among the machine's own parts: per check of `rating_checks` (in its order) the
     /// value of its signal in the loss-free rigid model at a tool pose, speed and acceleration (a screw's speed, its
