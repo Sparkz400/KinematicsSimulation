@@ -1150,8 +1150,8 @@ impl Machine for Crane {
         }
     }
 
-    /// At a steady speed: the motor shaft's friction and, through the gearbox as `motion` takes it, the wheels' rolling
-    /// under the load hanging still.
+    /// At a steady speed: the motor shaft's friction, the wheels' rolling under the load hanging still, and the gearbox's
+    /// loss on it and on the hoisted weight (`Gearbox::friction_at_rotor`).
     fn steady_friction(&self, pos: &[f64], vel: &[f64], out: &mut [f64]) {
         let mut held = [0.0; 3];
         self.feedforward_torque(pos, &[0.0; 3], &mut held);
@@ -1162,7 +1162,7 @@ impl Machine for Crane {
             let (i, v) = (j.ratio(), speeds[k]);
             let rolling = self.rolling * wheels[k] * (v / self.rolling_smoothing).tanh();
             let shaft = if k == 0 && self.skew.is_some() { 2.0 } else { 1.0 } * j.shaft.torque(i * v);
-            out[k] = shaft + rolling / (i * j.gearbox.loss_factor(i * held[k] + rolling, v));
+            out[k] = shaft + j.gearbox.friction_at_rotor(rolling, i * held[k], v);
         }
     }
 

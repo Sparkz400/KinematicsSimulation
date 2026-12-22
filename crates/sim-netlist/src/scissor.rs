@@ -537,6 +537,14 @@ impl Machine for ScissorMachine {
             + j.rotor_inertia * j.ratio() * theta_acc;
     }
 
+    /// The rigid model at theta'' = 0: the shaft's friction and the gearbox's and the screw's loss on the weight
+    /// (`Gearbox::friction_at_rotor`; the joint has no friction of its own).
+    fn steady_friction(&self, pos: &[f64], vel: &[f64], out: &mut [f64]) {
+        let theta = self.angle(pos[0]);
+        let (w, j) = (vel[0] / self.height(theta)[1], &self.joint);
+        out[0] = j.shaft.torque(j.ratio() * w) + j.gearbox.friction_at_rotor(0.0, -self.load(theta, 0.0).2, w);
+    }
+
     fn energy(&self, s: &[f64]) -> f64 {
         self.energy_parts(s).iter().sum()
     }
