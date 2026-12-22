@@ -338,3 +338,91 @@ kind = "brake_wear"
 law = "brake_torque_left_at_full"
 needs_any = ["holding_brake"]
 keys = ["motor.brake_torque_nm"]
+
+# ---- Parameter faults beside the disturbances of `disturb.toml` ----
+
+[[wear]]
+part = "gearbox"
+kind = "wrong_ratio"
+law = "wrong_ratio_factor"
+discrete = true
+slider = false
+keys = ["gearbox.ratio", "gearbox.*.ratio"]
+
+[[wear]]
+part = "screw"
+kind = "preload_high"
+law = "screw_preload_up_at_full"
+slider = false
+keys = ["screw.preload_n", "screw_?.preload_n"]
+
+[[wear]]
+part = "guide"
+kind = "block_seized"
+law = "block_seized_friction_at_full"
+discrete = true
+slider = false
+needs_any = ["guide_friction"]
+keys = ["friction_?.coulomb_n", "friction_?.stiction_n", "friction.coulomb_n", "friction.stiction_n"]
+
+[[wear]]
+part = "web"
+kind = "slack"
+law = "web_tension_left_at_full"
+slider = false
+keys = ["web.tension_n"]
+
+[[wear]]
+part = "cylinder"
+kind = "supply_low"
+law = "supply_pressure_left_at_full"
+slider = false
+keys = ["cylinder_?.supply_pressure_bar"]
+
+[[wear]]
+part = "cylinder"
+kind = "cushion_failed"
+law = "cushion_bleed_up_at_full"
+slider = false
+needs_any = ["cylinder_cushion"]
+keys = ["cylinder_?.cushion_bleed_c_dm3_s_bar"]
+
+[[wear]]
+part = "cable"
+kind = "frayed"
+law = "strand_stiffness_left_at_full"
+slider = false
+needs_any = ["cable_stretch"]
+keys = ["cable.ea_n"]
+
+[[wear]]
+part = "rope"
+kind = "frayed"
+law = "strand_stiffness_left_at_full"
+slider = false
+needs_any = ["rope_stretch"]
+keys = ["rope.ea_n"]
+
+[[wear]]
+part = "winch"
+kind = "friction"
+law = "friction_at_full"
+slider = false
+needs_any = ["winch_friction"]
+keys = ["winch.friction_coulomb_n", "winch.friction_viscous_n_s_m"]
+
+[[wear]]
+part = "telescope"
+kind = "jammed"
+law = "seized_friction_at_full"
+discrete = true
+slider = false
+needs_any = ["telescope_friction"]
+keys = ["shaft.slide_friction_n"]
+
+[[wear]]
+part = "linear_motor"
+kind = "gap_closed"
+law = "attraction_up_at_full"
+slider = false
+keys = ["linear_motor.attraction_force_n"]

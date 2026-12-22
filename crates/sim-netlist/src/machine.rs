@@ -428,6 +428,10 @@ pub struct ConfigMachine {
     /// its material wound on and off, and no such sum.
     loops: Vec<Vec<usize>>,
     sections: Vec<Section>,
+    /// The sections a fault has torn (`set_fault`), which pull on nothing, and what is left of a belt's pretension when it has gone
+    /// slack at severity 1 (`fault_law.belt_pretension_left_at_full`).
+    cut: Vec<bool>,
+    pretension_left: f64,
     bodies: Vec<Body>,
     guides: Vec<Guide>,
     idlers: Vec<Idler>,
@@ -1227,6 +1231,8 @@ impl ConfigMachine {
             run_mass: if runs { belt.mass_per_m } else { 0.0 },
             lump: belt_mass,
             belt,
+            cut: vec![false; sections.len()],
+            pretension_left: sim_components::inject::law(cfg, "belt_pretension_left_at_full")?,
             sections,
             guides,
             idlers,
@@ -1849,6 +1855,9 @@ impl ConfigMachine {
             .iter()
             .enumerate()
             .map(|(i, sec)| {
+                if self.cut[i] {
+                    return SectionForce::default();
+                }
                 let geo = sec.length + dot(&sec.c, &s[..n]) + longer[i];
                 let mat = sec.mat0 + (0..self.m()).map(|kk| sec.f[kk] * self.r_mat[kk] * angle[kk]).sum::<f64>();
                 let mat_rate: f64 = (0..self.m()).map(|kk| sec.f[kk] * self.r_mat[kk] * rate[kk]).sum();
@@ -2545,7 +2554,8 @@ impl ConfigMachine {
                 0.5 * c * self.leaning(s).0.powi(2)
             });
         let (geo, mat, longer) = (self.geo(q), self.mat(s), self.lean_lengths(s).0);
-        let belt: f64 = (0..geo.len()).map(|i| self.belt.energy(geo[i] + longer[i], mat[i])).sum();
+        let whole = (0..geo.len()).filter(|&i| !self.cut[i]);
+        let belt: f64 = whole.map(|i| self.belt.energy(geo[i] + longer[i], mat[i])).sum();
         let gears: f64 =
             (0..m).map(|kk| self.gears[kk].energy_with(s[n + m + kk], self.output(s, kk).0, self.arm(s, kk))).sum();
         // The beam: the carried weight at w lower, the beam's own at -phi w (its first moment, -p0 w), and its spring,
@@ -2588,7 +2598,7 @@ impl ConfigMachine {
             }
             let (geo, mat, (_, rate)) = (self.geo(q), self.mat(s), self.fed(s));
             let (longer, longer_rate) = self.lean_lengths(s);
-            for (i, sec) in self.sections.iter().enumerate() {
+            for (i, sec) in self.sections.iter().enumerate().filter(|(i, _)| !self.cut[*i]) {
                 let mat_rate: f64 = (0..m).map(|kk| sec.f[kk] * self.r_mat[kk] * rate[kk]).sum();
                 belt += self.belt.loss_power(geo[i] + longer[i], mat[i], dot(&sec.c, vq) + longer_rate[i], mat_rate);
             }
@@ -4250,6 +4260,29 @@ impl Machine for ConfigMachine {
     }
     fn friction_curve(&self, i: usize, speed: f64, load_scale: f64) -> [f64; 3] {
         self.guides.get(i).map_or([0.0; 3], |g| g.friction.steady(speed, load_scale))
+    }
+
+    /// The belts' sections, each by its id: torn, or its whole belt (the closed loop it is of) with less pretension than the others.
+    fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
+        let kinds = || vec!["cut", "pretension_loss"];
+        let part = |s: &Section| sim_core::FaultPart { id: s.id.into(), kinds: kinds(), needs: Some("belt_stretch") };
+        self.sections.iter().map(part).collect()
+    }
+    /// A tear has no half: from severity 0.5. A loss of pretension leaves the belt longer at rest: L / (1 + T / EA).
+    fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
+        let Some(i) = self.sections.iter().position(|s| s.id == part) else { return false };
+        match kind {
+            "cut" => self.cut[i] = severity >= 0.5,
+            "pretension_loss" => {
+                let left = self.belt.pretension * (1.0 - severity * (1.0 - self.pretension_left));
+                let of = self.loops.iter().find(|l| l.contains(&i)).cloned().unwrap_or_else(|| vec![i]);
+                for s in of {
+                    self.sections[s].mat0 = self.sections[s].length / (1.0 + left / self.belt.ea);
+                }
+            }
+            _ => return false,
+        }
+        true
     }
 
     fn belt_sections(&self) -> Vec<BeltSection> {
