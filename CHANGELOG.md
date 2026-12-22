@@ -71,6 +71,14 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
   palletiser, slider crank, toggle press, wafer handler and eight more machine files. The table for every config is in
   docs/validation.md. The search no longer passes the 1FK2104-6AF on the EXCT-30 (settling 0.117 mm against 0.1 mm).
   The peak distance off the path rises on some (parallel SCARA 0.71 mm to 1.04 mm).
+
+- The time-optimal cycle and path keep the limits judged over the whole cycle too: winding temperature, S1, RMS current,
+  gearbox torque and lives, mean braking power (`profile.time_optimal_cycle_limits`, on; false gives the plan as before).
+  Seven machines' cycles that failed one now pass and take longer: linear motor axis 0.628 → 0.771 s, flying saw 0.822 →
+  0.970 s, rack axis 1.174 → 1.326 s, rotary table 1.239 → 1.353 s, URDF arm 1.827 → 1.878 s, four-arm delta 0.677 →
+  0.698 s, parallel SCARA 0.785 → 0.791 s. A load no speed is slow enough for is refused (`error-cycle-limits`).
+- `search` says where a candidate passes a time-optimal cycle only by being slower: the column `unslowed_cycle_s` (CLI,
+  Python), the result column in the app. The cycle time counts for the front, and `--rank-by time` orders by it.
 - The app redraws only a few times a second while paused and untouched, and every frame while anything moves, a job
   runs or the window is used. Without CAD meshes, motors get a flange and shaft, long square bars a grooved profile.
 - `sim-cli tune` also measures with the motor and guide friction off, so the gains it suggests keep the margins in

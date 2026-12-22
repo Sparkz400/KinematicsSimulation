@@ -1845,6 +1845,8 @@ fn on_a_hanging_axis_the_time_optimal_speed_follows_the_hand_calculated_limit_cu
     let mut cfg = ideal_rigid_quick();
     cfg.set_text("drive.peak_torque_nm = 0.5").unwrap();
     cfg.set_text("geometry.incline_deg = 90.0").unwrap();
+    // The lowered weight feeds the braking resistor more than its mean power: only the limits at a point count here.
+    cfg.set_text("profile.time_optimal_cycle_limits = false").unwrap();
     let (up, down) = ((100.0 - 4.0 * G) / 6.125, (100.0 + 4.0 * G) / 6.125);
     assert!((up - 9.922).abs() < 1e-3 && (down - 22.731).abs() < 1e-3);
     let curve = |a: f64, d: f64| (2.0 * a * d).sqrt().min(TOP);
@@ -1922,6 +1924,136 @@ fn the_time_optimal_margin_plans_at_its_share_of_the_limits() {
     );
     cfg.set_text("profile.time_optimal_margin = 1.5").unwrap();
     assert!(Sim::new(&ENTRY, &cfg).is_err());
+}
+
+/// `profile.time_optimal_cycle_limits`: the line 0.1 -> 0.9 m on the loss-free axis, the drive rated so low that its RMS
+/// current over the line and the 0.3 s of rest after it binds, not the torque or the speed. The least of the integral of
+/// a^2 dt for a distance d in the time T, rest to rest, has the parabola v = 6 d / T (x - x^2), x = t / T, for its speed
+/// (its acceleration falls linearly) and is 12 d^2 / T^3. With J = 0.0245 N m per m/s^2 and k_t = 0.45 N m/A the fastest
+/// move at the RMS current I takes the T with 12 (J d / k_t)^2 / T^3 = I^2 (T + 0.3): at I = 0.13 A 1.0095 s; a
+/// symmetric trapezoid of thirds needs 13.5 for the 12 and a triangle 16. The plan keeps 5 % of the torque back
+/// (`cycle::TORQUE_KEPT`), 0.13 A of a rating of 1.05 * 0.13 A: it may not be quicker than that optimum, and is at most
+/// 1.5 % slower (1.0190 s, 0.9 %). The run keeps the rating too.
+#[test]
+fn a_time_optimal_line_under_an_rms_limit_takes_the_hand_calculated_least_loss_time() {
+    let mut cfg = ideal_rigid_quick();
+    let current = 0.13;
+    for e in [
+        "effects.torque_saturation = false".to_string(),
+        "effects.iron_loss = false".to_string(),
+        format!("ratings.drive_rated_current_a = {}", 1.05 * current),
+    ] {
+        cfg.set_text(&e).unwrap();
+    }
+    let (per_acc, d, rest) = (6.125 * 0.02 / 5.0, 0.8, 0.3);
+    // The time at which `shape` d^2 / T^3 of a^2 dt uses the current up, by halving.
+    let least = |shape: f64| {
+        let over = |t: f64| shape * (per_acc * d / 0.45f64).powi(2) / t.powi(3) > current * current * (t + rest);
+        let (mut short, mut long) = (0.1, 10.0);
+        for _ in 0..60 {
+            let t = 0.5 * (short + long);
+            if over(t) { short = t } else { long = t }
+        }
+        long
+    };
+    let by_hand = least(12.0);
+    // The peak speed 1.5 d / T stays under the motor's.
+    assert!(1.5 * d / by_hand < TOP && (least(13.5) / by_hand - 1.0) > 0.02, "{by_hand} s");
+    let (points, time) = planned(&cfg, "line,0.9");
+    assert!(time > by_hand - 1e-3 && time < 1.015 * by_hand, "{time} s, by hand {by_hand} s");
+    let mut sim = Sim::new(&ENTRY, &cfg).unwrap();
+    let load = sim_components::analysis::analyse_trajectory(&mut sim, points).unwrap();
+    let run = load.motors[0].rms_current;
+    assert!((run - current).abs() < 0.03 * current, "{run} A, planned for {current} A");
+    // Without the switch the plan takes what the motor gives.
+    cfg.set_text("profile.time_optimal_cycle_limits = false").unwrap();
+    assert!(planned(&cfg, "line,0.9").1 < 0.8 * by_hand);
+}
+
+/// The shipped cycle timed time-optimal with the drive rated 0.16 A, too little for it at full speed: it runs slower,
+/// says so with the time at full speed (that of the plan without the limits), and keeps the rating. With the shipped
+/// rating nothing is slowed and nothing said. A path in place of the cycle alike. Without dwells it passes as well. A
+/// config changed while the cycle runs is taken: the cycle goes on in its new time.
+#[test]
+fn a_cycle_slowed_for_its_motor_says_so_with_its_time_at_full_speed() {
+    use sim_components::analysis::{analyse_cycle_with, verdicts};
+    let mut quick = ideal_rigid_quick();
+    quick.set_text("profile.cycle_timing = \"time_optimal\"").unwrap();
+    let mut small = quick.clone();
+    small.set_text("ratings.drive_rated_current_a = 0.16").unwrap();
+    let run = |cfg: &Config| {
+        let mut sim = Sim::new(&ENTRY, cfg).unwrap();
+        let load = analyse_cycle_with(&mut sim, false).unwrap();
+        let current = verdicts(cfg, &load).unwrap().into_iter().find(|v| v.check == "drive-current").unwrap();
+        (load.duration, load.unslowed, current.ok, current.value)
+    };
+    let mut free = small.clone();
+    free.set_text("profile.time_optimal_cycle_limits = false").unwrap();
+    let (full, none, ok, _) = run(&free);
+    assert!(none.is_none() && !ok);
+    let (time, unslowed, ok, current) = run(&small);
+    assert!(ok && time > 1.1 * full, "{time} s, {current} A");
+    assert!((unslowed.unwrap() - full).abs() < 0.01, "{unslowed:?} against {full} s");
+    let (time_quick, none, ..) = run(&quick);
+    assert!(none.is_none() && (time_quick - full).abs() < 1e-9);
+
+    // A path in the cycle's place says so alike.
+    let path = |cfg: &Config| run(&sim_components::sim::with_path(cfg, "p.path", "line,0.9", true).unwrap());
+    let ((time_path, slowed, ok, _), (full_path, none, ..)) = (path(&small), path(&quick));
+    assert!(ok && none.is_none() && time_path > full_path, "{time_path} s, {full_path} s");
+    assert!((slowed.unwrap() - full_path).abs() < 1e-9, "{slowed:?} against {full_path} s");
+
+    // No dwell at all: the RMS current has no rest to fall in, so the cycle is slower on the way.
+    let segments = |dwell: f64| {
+        let text = small.to_text().unwrap();
+        let lines =
+            text.lines().map(|l| if l.starts_with("dwell_s") { format!("dwell_s = {dwell:?}") } else { l.into() });
+        Config::parse(&lines.collect::<Vec<String>>().join("\n")).unwrap()
+    };
+    let (at_once, _, ok, _) = run(&segments(0.0));
+    assert!(ok && at_once > time - 0.2 && at_once < time, "{at_once} s without, {time} s with 0.1 s of dwell");
+
+    // Changed under way: the same figures as built with it.
+    let mut sim = Sim::new(&ENTRY, &quick).unwrap();
+    sim.command(sim_components::Command::StartCycle).unwrap();
+    while sim.time() < 0.3 {
+        sim.step();
+    }
+    sim.reconfigure(&ENTRY, &small).unwrap();
+    let mut passes = Vec::new();
+    while passes.len() < 4 {
+        let before = sim.control.cycle_passes();
+        sim.step();
+        if sim.control.cycle_passes() != before {
+            passes.push(sim.time());
+        }
+        assert!(sim.time() < 20.0 && sim.control.fault.is_none());
+    }
+    assert!((passes[3] - passes[2] - time).abs() < 2e-3, "{passes:?}, {time} s");
+}
+
+/// The motor of a hanging axis gives 39.227 N * 0.02 m / 5 = 0.1569 N m for the carriage's weight alone, 0.349 A at k_t =
+/// 0.45 N m/A: a drive rated at 0.3 A cannot even hold it, and no cycle and no path passes, however slow. Both are refused
+/// with a message of their own; a program with a feed on every move, which the limits could not slow, is planned.
+#[test]
+fn a_load_whose_holding_torque_is_over_the_rating_is_refused_for_its_cycle() {
+    let mut cfg = ideal_rigid_quick();
+    for e in ["geometry.incline_deg = 90.0", "ratings.drive_rated_current_a = 0.3"] {
+        cfg.set_text(e).unwrap();
+    }
+    let line = sim_components::path::parse("line,0.9").unwrap();
+    let refused = Sim::new(&ENTRY, &cfg).unwrap().plan_path(&line, true).unwrap_err();
+    assert_eq!(refused.key, "error-cycle-limits");
+    let sim = Sim::new(&ENTRY, &cfg).unwrap();
+    let fed = sim_components::program::gcode("F6000\nG1 X900", sim.machine.axes(), &[0.1]).unwrap();
+    assert!(sim.plan_program(&fed, true).is_ok());
+    cfg.set_text("profile.cycle_timing = \"time_optimal\"").unwrap();
+    assert_eq!(Sim::new(&ENTRY, &cfg).err().unwrap().key(), "error-cycle-limits");
+    // A running simulation refuses the change and stays as it was.
+    let mut sim = Sim::new(&ENTRY, &ideal_rigid_quick()).unwrap();
+    assert_eq!(sim.reconfigure(&ENTRY, &cfg).err().unwrap().key(), "error-cycle-limits");
+    cfg.set_text("profile.time_optimal_cycle_limits = false").unwrap();
+    assert!(Sim::new(&ENTRY, &cfg).is_ok());
 }
 
 /// `profile.cycle_timing = "time_optimal"` times each cycle segment as fast as the motor allows, rest to rest: the

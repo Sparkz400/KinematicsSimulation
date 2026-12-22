@@ -5853,3 +5853,56 @@ Looked at with every shipped machine and machine file, dark and light, before an
   screenshot hook's 540 frames take over seven minutes.
 - **Display scale**: at 200 % the path lines were half as wide as at 100 %; picking, framing and focus held.
 - **Light theme**: amber and cyan as text had 1.8 to 1 on the light panels, 1.4 on buttons; `ui::ink` darkens them to 4.5 to 1.
+
+## The time-optimal cycle keeps the limits over the whole cycle (worktree-agent-a8d28442f38631a23, 2026-12-22)
+
+The plan kept what binds at a point of the path. `control::cycle` now judges the timed cycle as a whole with
+`analysis::verdicts`, on the load the rigid model gives along the plan, and lowers a torque budget per motor (heat,
+current, wear) or a speed cap (mean braking power, gearbox thermal speed) until it passes, by halving and bisection. The
+law of the torque budget is the least-loss one, b sqrt(1 − v / V); derivation, margins and prediction error are in the
+model reference. Switch: `profile.time_optimal_cycle_limits`, on in every shipped config.
+
+Time-optimal cycle times, s (`axis_limits`: the cycle as shipped):
+
+| Machine | axis_limits | before | after | failed before |
+|---|---|---|---|---|
+| linear motor axis | 1.122 | 0.628 | 0.796 | motor-thermal 1172/100 °C, motor-s1, drive-current, braking-resistor-continuous |
+| flying saw | 1.150 | 0.822 | 0.982 | motor-thermal 812/100 °C, motor-s1, drive-current, braking-resistor-continuous |
+| rack axis | 1.886 | 1.174 | 1.338 | braking-resistor-continuous 188/100 W |
+| rotary table | 1.880 | 1.239 | 1.473 | braking-resistor-continuous 148/100 W, strain-wave-life 5518/20000 h |
+| URDF arm | 2.306 | 1.827 | 1.860 | strain-wave-life 19813/20000 h |
+| four-arm delta | 0.720 | 0.677 | 0.698 | gearbox-gearing-life 898/20000 h |
+| parallel SCARA | 0.906 | 0.785 | 0.792 | motor-thermal 114/113 °C |
+
+Unchanged (time-optimal, s): T-gantry 3.522, single axis 1.682, delta D3 0.672, D2 0.673, D4 0.678, linear delta 0.736,
+screw axis 1.694, SCARA 1.110, slider crank 1.210, rotary knife 0.942, palletiser 5.328, hexapod 1.061, planar cable
+robot 1.684, spatial 1.207, disc cam 0.942, tripod 2.001, wafer handler 6.135, toggle press 1.486, arm on a track 4.474,
+winder 3.594, rotary hexapod 3.559, Geneva drive 1.825, cam indexer 1.668, mover track 1.071, overhead crane 6.530.
+The wafer handler's wafer-slip and the crane's residual-sway, thermal-warm-start and thermal-cycle-repeat fail before and
+after. The four-arm delta's motors were at 61 K of rise before: the roadmap's "fails motor-thermal" was out of date, its
+gearing's life was what failed.
+
+The short piece whose speed curve rises into its end: no longer refused, but timed at about the speed of its slowest
+place. A quicker plan needs a look ahead in `path::follow` at every step; left open in the roadmap.
+
+## Review of the time-optimal cycle limits (worktree-agent-af2469e105d76d479, 2026-12-22)
+
+Judged by experiment; the section above has the author's figures. Changed: the search turns all budgets at once by a
+secant in place of halving and bisection, a path is read once and only timed per budget, the parabola has one top for
+the path (it had one per place, which made the speed curve's smoothing slow), and the check that a path stays in reach
+solves its start once, not per pose.
+
+| Machine | build before, s of CPU | after | cycle before, s | after |
+|---|---|---|---|---|
+| parallel SCARA | 3.41 | 0.23 | 0.792 | 0.791 |
+| URDF arm | 4.84 | 0.38 | 1.860 | 1.878 |
+| four-arm delta | 1.08 | 0.39 | 0.698 | 0.698 |
+| rotary table | 0.81 | 0.11 | 1.473 | 1.353 |
+| flying saw | 0.31 | 0.13 | 0.982 | 0.970 |
+| palletiser (also without the limits) | 6.08 | 2.55 | 5.328 | 5.328 |
+
+With the limits off the plans of all 32 machines (cycle and three lines each) are those of c7f632c7 to the bit.
+A search now marks a candidate that passes only by being slower. The reserves of 5 and 10 % stay; what they are for and
+what they were checked on is in the model reference. Open: a path (`plan_path`) is still read once per plan (up to 2 s
+on the arms), the palletiser and the spatial cable robot build in 2.5 s, and the app sends every edit of a config to
+its worker as a job of its own.

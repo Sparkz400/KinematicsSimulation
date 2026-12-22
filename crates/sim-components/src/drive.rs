@@ -791,6 +791,23 @@ impl DriveParams {
         (x * self.max_current).copysign(torque)
     }
 
+    /// The RMS phase current with which the winding, warm at its rated rise, holds the air-gap torque `torque` at `speed`,
+    /// and the current that heats it (`Drive::thermal_current`): the d current of field weakening is in both, an
+    /// induction motor's magnetizing current too and its rotor's loss in the second. For judging a plan without a run
+    /// (`control::cycle`). A stepper's are 0: its drive holds the same current whatever the motion, no plan changes it.
+    pub fn steady_currents(&self, torque: f64, speed: f64) -> (f64, f64) {
+        let resistance = if self.heating { self.resistance_at(self.rated_rise) } else { self.resistance };
+        match &self.motor {
+            Motor::Servo => {
+                let (q, most) = (self.current_for(torque), self.max_current.min(self.drive_max_current));
+                let current = q.hypot(self.d_current_for(q, speed, self.max_voltage, most, resistance, 1.0));
+                (current, current)
+            }
+            Motor::Stepper(_) => (0.0, 0.0),
+            Motor::Induction(m) => m.steady_currents(torque, resistance),
+        }
+    }
+
     /// Back-EMF at a current and speed. The torque constant that saturation leaves is the back-EMF
     /// constant too, so that the electrical power is the shaft power plus the copper loss.
     pub fn back_emf(&self, current: f64, speed: f64) -> f64 {

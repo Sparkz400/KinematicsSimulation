@@ -34,12 +34,12 @@ No dates. What to verify before the release is in [TODO.md](docs/development/TOD
 
 ## Physics and planning
 
-- Time-optimal plan: it keeps every limit a verdict judges at a point of the path, not those judged over the whole
-  cycle (winding and part warming, S1, RMS current, the lives, the mean braking power). So the linear motor axis, the
-  flying saw, the parallel SCARA and the four-arm delta fail "motor-thermal" on their time-optimal cycles. Also not in
+- Time-optimal plan: the limits over the whole cycle are kept by a prediction from the rigid model, not by a
+  simulation; the parts' warming and the lives of bearings, guides and screws are not predicted. Also not in
   the plan: settling, the cable robots' tensions, the parallel SCARA's and the machine files' own checks, the wafer
   handler's wafer slip (an acceleration's length, no linear row), the arm on a track's guide load. A short piece
-  whose speed curve rises into its end faster than the jerk allows is refused and timed within the axis limits.
+  whose speed curve rises into its end faster than the jerk allows is planned, but only at about the speed of its
+  slowest place (0.263 s where the jerk alone allows 0.068 s).
 - Compliant base, two-way (`effects.base_reaction`): the gyroscopic and centrifugal terms of the base's tilt rates and
   the change of the base's inertia with the pose are left out; refused for the six-axis arm and the palletiser, whose
   pedestal's estimated inertia (60 kg m²) is below what the arm moves on it; the cable robots' winches' spin is left
