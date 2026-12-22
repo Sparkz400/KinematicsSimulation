@@ -5752,6 +5752,8 @@ the advice followed on 16 red cases. No crash and no error; what was wrong and i
   The screw axis no longer offers a sheared coupling: a thousandth of the stiffness is left (`fault_law`), and behind its
   screw that still carries the slide.
 - **No figures at a red light or with a fault on**, one line in their place.
+- **The accuracy of the crane** was its trolley's, 0.07 mm, while the load may swing on by 50 mm: the sway left counts now,
+  4.48 mm at the start.
 - **The advice.** No seconds any more: they did not know gravity's and friction's share. More time per round led out of the
   red in 13 of 16 cases within 1.7 times the time, not on the toggle press at its greatest force, the rotary table that
   hits itself and the T-gantry at its greatest weight. A lighter part does nothing for a press or a table that rests off its target, a longer pause
@@ -5760,7 +5762,7 @@ the advice followed on 16 red cases. No crash and no error; what was wrong and i
 - **"Make it work"** searched down to a quarter of the pace asked for, not to the slowest the slider allows; it now does. The
   T-gantry with 12 kg or more finds nothing at any pace because its tool rests 0.115 mm off target against 0.1 mm: the load
   stretches the lift's belt. With 10 kg it passes. The answer stands beside the button, with the check that still fails and
-  the sliders to change. Its result is only taken in while the simple mode is shown.
+  what else to change (`advice` without the time). Its result is only taken in while the simple mode is shown.
 - **Judging one cycle** counts its progress in per cent of the time it simulates, and ends within the pass when cancelled.
   A shorter run is not possible without another verdict: the passes before the measured one are what lets the machine and
   its temperatures settle.

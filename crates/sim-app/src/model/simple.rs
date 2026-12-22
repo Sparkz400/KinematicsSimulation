@@ -3,7 +3,9 @@
 //! the same undo.
 
 use super::*;
-use crate::simple::{Dial, Figures, Fix, Light, Offer, Step, decimal, light, make_it_work, sentences, undone};
+use crate::simple::{
+    Dial, Figures, Fix, Light, Offer, Step, advice, decimal, has_room, light, make_it_work, sentences, undone,
+};
 
 /// What the simple mode shows of a config, worked out when the config changes (`Model::refresh_simple`).
 pub struct Shown {
@@ -215,9 +217,15 @@ impl Model {
         let (_, (key, check)) = self.simple.no_fix.as_ref().filter(|(config, _)| *config == self.config)?;
         let left = if check.is_empty() { String::new() } else { self.tr.tr(&format!("simple-check-{check}")).into() };
         let mut lines = vec![self.tr.tr_arg(key, &left)];
-        let dials = self.simple.shown.iter().flat_map(|s| &s.dials).filter(|d| d.kind != "time");
-        let names: Vec<String> = dials.map(|d| self.tr.tr(&format!("simple-slider-{}", d.kind)).into()).collect();
-        if ["simple-fix-none", "simple-fix-not-possible"].contains(key) && !names.is_empty() {
+        // The time is no way out: the search went through it.
+        let free = |d: &&Dial| d.kind != "time" && has_room(d);
+        let kinds: Vec<&str> =
+            self.simple.shown.iter().flat_map(|s| &s.dials).filter(free).map(|d| d.kind.as_str()).collect();
+        if let Some(class) = advice(check, &kinds).filter(|_| !check.is_empty()) {
+            lines.push(self.tr.tr(&format!("simple-advice-{class}")).into());
+        } else if ["simple-fix-none", "simple-fix-not-possible"].contains(key) && !kinds.is_empty() {
+            let names: Vec<String> =
+                kinds.iter().map(|kind| self.tr.tr(&format!("simple-slider-{kind}")).into()).collect();
             lines.push(self.tr.tr_arg("simple-advice-sliders", &names.join(", ")));
         }
         Some(lines)
@@ -246,7 +254,8 @@ impl Model {
         let at_bounds = marks.map_or(0, |m| m.counts.fail_within_bounds);
         let judged = light(verdicts, load.tripped, gaps, at_bounds, faulty);
         let light = if broken.iter().any(undone) { Light::Red } else { judged };
-        let kinds: Vec<&str> = shown.iter().flat_map(|s| &s.dials).map(|d| d.kind.as_str()).collect();
+        let kinds: Vec<&str> =
+            shown.iter().flat_map(|s| &s.dials).filter(|d| has_room(d)).map(|d| d.kind.as_str()).collect();
         let technical = verdicts.iter().filter(|v| !v.ok).map(|v| {
             let (value, limit) = short_pair(v.value, v.limit, v.ok);
             format!("{}: {value} / {limit}", self.tr.tr(&self.check_key(v.check, v.motor)))

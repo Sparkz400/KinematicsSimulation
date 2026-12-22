@@ -2556,8 +2556,9 @@ fn no_stale_or_half_result_is_green() {
     d.state_mut().model.cancel_job(sim_app::model::JobRef::Analysis(Analysis::Cycle));
     d.wait("the end of the cancelled run", |d| !matches!(d.state().model.outcome(), Outcome::Running));
     assert!(matches!(d.state().model.outcome(), Outcome::Failed));
-    let mut half = d.state().model.config.clone();
-    half.set_text("fault = [{ part = \"friction\", kind = \"lubrication_loss\", severity = 0.05 }]").unwrap();
+    let half = d.state().model.config.to_text().unwrap()
+        + "\n[[fault]]\npart = \"friction\"\nkind = \"lubrication_loss\"\nseverity = 0.05\n";
+    let half = sim_core::Config::parse(&half).unwrap();
     d.state_mut().model.config = half;
     d.frames(3);
     assert!(matches!(d.state().model.outcome(), Outcome::Changed));
@@ -2567,6 +2568,18 @@ fn no_stale_or_half_result_is_green() {
     assert_eq!(found.light, Light::Amber, "{:?}", found.sentences);
     assert_eq!(found.sentences[0], d.tr("simple-broken-elsewhere"));
     assert!(found.figures.is_none());
+    // The part on the floor: the slide without it passes every check, and does not do its task.
+    let own = d.state().model.entry.config();
+    d.state_mut().model.config = own;
+    d.frames(3);
+    let offer = sim_app::simple::Offer::of(d.state().model.entry);
+    let drop = offer.faults.iter().position(|(_, kind)| kind == "drop").unwrap();
+    d.state_mut().model.set_broken(drop, true);
+    d.frames(3);
+    d.state_mut().model.start_simple();
+    d.wait_result("the result", |d| matches!(d.state().model.outcome(), Outcome::Done(_)));
+    let Outcome::Done(found) = d.state().model.outcome() else { unreachable!() };
+    assert_eq!((found.light, found.technical.len()), (Light::Red, 0), "{:?}", found.sentences);
 }
 
 /// Without a mouse: Tab reaches a slider and "Start", both in sight; an arrow moves the one, Enter presses the other.

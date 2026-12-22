@@ -558,6 +558,12 @@ fn remedy(check: &str) -> &'static [&'static str] {
     }
 }
 
+/// Whether the slider can still go the way the advice sends it: more time or pause, less of the rest.
+pub fn has_room(d: &Dial) -> bool {
+    let end = if ["time", "pause"].contains(&d.kind.as_str()) { d.max } else { d.min };
+    (d.value - end).abs() > 1e-3 * (d.max - d.min)
+}
+
 /// Whether the sliders `kinds` can do what the advice `class` says.
 fn can(class: &str, kinds: &[&str]) -> bool {
     let has = |kind: &str| kinds.contains(&kind);
@@ -574,6 +580,11 @@ fn can(class: &str, kinds: &[&str]) -> bool {
         "looser" => has("tension"),
         _ => false,
     }
+}
+
+/// What to try where `check` fails that the sliders `kinds` can do, as a class of `ADVICE`.
+pub fn advice(check: &str, kinds: &[&str]) -> Option<&'static str> {
+    remedy(check).iter().copied().find(|class| can(class, kinds))
 }
 
 /// `value` as this mode writes numbers: with the decimal mark of the language ("simple-decimal-mark"), and a space
@@ -668,7 +679,7 @@ pub fn sentences(
         wrong[1] = tr.tr_arg("simple-more", &more.to_string());
     }
     wrong.truncate(2);
-    let class = remedy(first).iter().find(|class| can(class, kinds)).unwrap_or(&"details");
+    let class = advice(first, kinds).unwrap_or("details");
     wrong.push(said(&format!("simple-advice-{class}")));
     wrong
 }
@@ -1173,6 +1184,19 @@ mod tests {
         cfg.set_text("effects.input_shaping = true").unwrap();
         let more = planned(slide(), &cfg).unwrap() - plain;
         assert!((more - 0.082).abs() < 1e-9, "{more}");
+    }
+
+    /// No lighter part is advised with the lightest set, and no more time at the slowest.
+    #[test]
+    fn a_slider_at_its_end_is_not_advised() {
+        let (entry, offer) = (slide(), Offer::of(slide()));
+        let room = |kind: &str, end: fn(&Dial) -> f64| {
+            let d = dial(&offer, entry, &entry.config(), kind);
+            has_room(&Dial { value: end(&d), ..d })
+        };
+        assert!(!room("weight", |d| d.min) && room("weight", |d| d.max));
+        assert!(!room("time", |d| d.max) && room("time", |d| d.min));
+        assert!(!room("pause", |d| d.max) && room("pause", |d| d.min));
     }
 
     /// 36 kJ a cycle of 10 s: 0.01 kWh each, 360 an hour, so 3.6 kWh an hour; 1000 h at 0.25 are 900.
