@@ -354,6 +354,30 @@ struct Rigid {
 }
 
 impl LinearDelta {
+    /// The rigid model at a steady speed, h' = J^-1 p': per column its guide at the steady level under the load at rest
+    /// (`load_scales`: at a steady speed the plate does not accelerate) with the gearbox's loss on it and on the weight
+    /// -Q_g (`Gearbox::friction_at_rotor`), plus the motor shaft's friction (with the gearbox's drag) at i h' / r; the
+    /// weight itself is the rigid feedforward's. The brake is released and the stops are not touched in a move.
+    /// `guide` gives a guide's force from its number, contact, speed and load scale: `steady_friction`'s or, with the
+    /// bristles' state, `planned_friction`'s.
+    fn friction_torques(
+        &self,
+        pos: &[f64],
+        vel: &[f64],
+        mut guide: impl FnMut(usize, &Lugre, f64, f64) -> f64,
+        out: &mut [f64],
+    ) {
+        let h = self.legs.inverse([pos[0], pos[1], pos[2]]).unwrap_or([f64::NAN; 3]);
+        let (_, j) = self.pose(h);
+        let v = inverse(&j).map_or([f64::NAN; 3], |inv| mul(&inv, [vel[0], vel[1], vel[2]]));
+        let (r, ratio, scales, gravity) = (self.r, self.gearbox.ratio, self.load_scales(h), self.load(h, [0.0; 3]).2);
+        for k in 0..3 {
+            let force = guide(k, &self.friction[k], v[k], scales[k]);
+            out[k] = self.shaft.torque(ratio * v[k] / r)
+                + self.gears[k].friction_at_rotor(force * r, -gravity[k] * r, v[k] / r);
+        }
+    }
+
     pub fn new(cfg: &Config) -> Result<Self, ConfigError> {
         let column_radius = cfg.positive("geometry.column_radius_m")?;
         let plate_radius = cfg.non_negative("geometry.plate_radius_m")?;
@@ -1238,21 +1262,20 @@ impl Machine for LinearDelta {
         }
     }
 
-    /// The rigid model at a steady speed, h' = J^-1 p': per column its guide at the steady level under the load at rest
-    /// (`load_scales`: at a steady speed the plate does not accelerate) through its gearbox, r / (i loss), plus the motor shaft's friction (with
-    /// the gearbox's drag) at i h' / r. The loss factor is the one of what the gearbox passes at rest, F - Q_g, as in
-    /// `rigid_solve`; the weight itself is the rigid feedforward's. The brake is released and the stops are not touched
-    /// in a move.
     fn steady_friction(&self, pos: &[f64], vel: &[f64], out: &mut [f64]) {
-        let h = self.legs.inverse([pos[0], pos[1], pos[2]]).unwrap_or([f64::NAN; 3]);
-        let (_, j) = self.pose(h);
-        let v = inverse(&j).map_or([f64::NAN; 3], |inv| mul(&inv, [vel[0], vel[1], vel[2]]));
-        let (r, ratio, scales, gravity) = (self.r, self.gearbox.ratio, self.load_scales(h), self.load(h, [0.0; 3]).2);
-        for k in 0..3 {
-            let force = self.friction[k].feedforward(v[k], scales[k]);
-            let loss = self.gears[k].loss_factor((force - gravity[k]) * r, v[k] / r);
-            out[k] = self.shaft.torque(ratio * v[k] / r) + r / (ratio * loss) * force;
-        }
+        self.friction_torques(pos, vel, |_, guide, v, scale| guide.steady(v, scale).iter().sum(), out);
+    }
+    fn planned_friction(
+        &self,
+        pos: &[f64],
+        vel: &[f64],
+        _acc: &[f64],
+        dt: f64,
+        bristles: &mut Vec<f64>,
+        out: &mut [f64],
+    ) {
+        bristles.resize(3, 0.0);
+        self.friction_torques(pos, vel, |i, guide, v, scale| guide.planned(v, &mut bristles[i], scale, dt), out);
     }
 
     /// Per column, F = m_c h'' + m_nt (J^T p'')_k - Q_g,k on the carriage (without pulley and rotor), T1 - T2 = F, and the

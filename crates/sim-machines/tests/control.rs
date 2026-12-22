@@ -1820,3 +1820,56 @@ fn the_margins_at_a_pose_follow_the_payload_the_cycle_has_there() {
     assert_eq!(run, unloaded);
     assert_ne!(run, loaded);
 }
+
+/// The friction feedforward (`Machine::steady_friction`) against the rigid model itself, the gearbox's loss on the weight
+/// in it: at a steady speed along each axis, both ways, the loss-free feedforward plus `steady_friction` leaves the tool
+/// no acceleration, to 1 % of what the loss-free one alone leaves (the loss on the speed's own torques, which some
+/// machines leave out and which grows with its square, is what remains: hence 5 % of the axis' top speed). With the loss left off the weight, as the joint
+/// machines, the crane and the strokes of the parallel SCARA and the wafer handler had it (the scissor lift had none), the six-axis arm's shoulder
+/// (efficiency 0.75) misses a third of the arm's weight. The gears' mesh friction off: a rigid model has the faded
+/// efficiency.
+#[test]
+fn the_steady_friction_leaves_the_rigid_model_no_acceleration() {
+    let lift = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines/scissor-lift.toml");
+    let lift = sim_machines::load_file(&lift).unwrap();
+    let ids = ["urdf-arm", "palletiser", "scara", "screw-axis", "parallel-scara", "wafer-handler", "overhead-crane"];
+    for entry in ids.iter().map(|id| *MACHINES.iter().find(|m| m.id == *id).unwrap()).chain([lift]) {
+        let id = entry.id;
+        let mut cfg = entry.config();
+        for key in [model_switch(&cfg), "effects.torque_ripple", "effects.gearbox_mesh_friction"] {
+            if cfg.bool(key).is_ok() {
+                cfg.set_text(&format!("{key} = false")).unwrap();
+            }
+        }
+        let machine = (entry.build)(&cfg).unwrap();
+        let axes = machine.axes().len();
+        let pose = cfg.f64s("start.pose").unwrap();
+        for axis in 0..axes {
+            for sign in [1.0, -1.0] {
+                let mut vel = vec![0.0; axes];
+                vel[axis] = sign * 0.05 * machine.axes()[axis].max_vel;
+                let (mut state, mut torque) = (Vec::new(), vec![0.0; machine.motors().len()]);
+                machine.equilibrium(&pose, &mut state, &mut torque);
+                machine.set_tool_velocity(&mut state, &vel);
+                let (mut ff, mut friction) = (torque.clone(), torque.clone());
+                machine.feedforward_torque_moving(&pose, &vel, &vec![0.0; axes], &mut ff);
+                machine.steady_friction(&pose, &vel, &mut friction);
+                let acc = |t: &[f64]| -> Vec<f64> {
+                    let mut rates = vec![0.0; machine.state_len()];
+                    machine.derivatives(&state, t, &mut rates);
+                    let velocity = |h: f64| {
+                        let s: Vec<f64> = state.iter().zip(&rates).map(|(s, r)| s + h * r).collect();
+                        let (mut p, mut v) = (vec![0.0; axes], vec![0.0; axes]);
+                        machine.tool_state(&s, &mut p, &mut v);
+                        v
+                    };
+                    velocity(1e-6).iter().zip(velocity(-1e-6)).map(|(a, b)| (a - b) / 2e-6).collect()
+                };
+                let whole: Vec<f64> = ff.iter().zip(&friction).map(|(a, b)| a + b).collect();
+                let (left, without) = (acc(&whole), acc(&ff));
+                let size = |a: &[f64]| a.iter().map(|x| x.abs()).fold(0.0, f64::max);
+                assert!(size(&left) < 1e-2 * size(&without), "{id}, axis {axis}, {sign}: {left:?} against {without:?}");
+            }
+        }
+    }
+}

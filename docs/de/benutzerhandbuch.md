@@ -81,8 +81,8 @@ Der Zyklus ist die Liste der `[[cycle.segment]]` in der Konfiguration: Zielpose,
 $ sim-cli analyze t-gantry
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,thermal_utilisation,belt_tension_min_n,belt_tension_max_n,rms_current_a,winding_rise_k,energy_in_j,energy_regenerated_j,peak_regenerated_power_w,largest_regeneration_j,path_error_peak_m,path_error_rms_m,tracking_error_peak_m,dwell_error_peak_m,path_angle_error_peak_rad,path_angle_error_rms_rad,tracking_angle_error_peak_rad,dwell_angle_error_peak_rad,cubic_mean_torque_nm,braking_resistor_energy_j,braking_resistor_mean_power_w,dc_link_peak_voltage_v,belt_slack_time_s,radial_load_peak_n,guide_load_peak_n,guide_life_km,mains_energy_j,guide_life_h,pulley_bearing_life_h,gearbox_life_h,belt_tooth_utilisation,gearbox_gearing_life_h,motor_bearing_life_h,housing_rise_k,drive_overload,torque_unit,speed_unit
-a,6.080000,0.556556,0.168366,200.4634,0.1469,0.1326,204.61,333.87,0.3743,1.27,86.041,11.011,28.83,6.210,1.063e-4,3.541e-5,1.777e-4,4.298e-5,0.000e0,0.000e0,0.000e0,0.000e0,0.200910,0.008,0.001,224.65,0.0000e0,6.4470e2,1.7683e2,3.6279e6,0.000,3.8241e6,4.7205e5,6.0841e9,1.9245e-1,,,0.00,0.0000,N m,rad/s
-b,6.080000,0.464400,0.156663,200.4648,0.1223,0.1234,204.61,333.87,0.3483,1.10,76.174,16.598,35.67,8.097,1.063e-4,3.541e-5,1.777e-4,4.298e-5,0.000e0,0.000e0,0.000e0,0.000e0,0.179421,6.403,1.053,224.65,0.0000e0,6.4470e2,1.7683e2,3.6279e6,0.000,3.8241e6,4.7087e5,9.1482e9,1.5525e-1,,,0.00,0.0000,N m,rad/s
+a,6.080000,0.551836,0.167886,200.4760,0.1459,0.1322,205.47,333.63,0.3733,1.26,85.796,10.871,28.75,6.166,1.059e-4,3.535e-5,1.691e-4,4.390e-5,0.000e0,0.000e0,0.000e0,0.000e0,0.199845,0.000,0.000,224.33,0.0000e0,6.4431e2,1.7621e2,3.6290e6,0.000,3.8255e6,4.7210e5,5.7189e12,1.9018e-1,,,0.00,0.0000,N m,rad/s
+b,6.080000,0.460941,0.156326,200.4713,0.1214,0.1231,205.47,333.63,0.3475,1.10,75.911,16.328,35.52,7.776,1.059e-4,3.535e-5,1.691e-4,4.390e-5,0.000e0,0.000e0,0.000e0,0.000e0,0.178674,6.130,1.008,224.65,0.0000e0,6.4431e2,1.7621e2,3.6290e6,0.000,3.8255e6,4.7104e5,8.5000e12,1.5335e-1,,,0.00,0.0000,N m,rad/s
 ```
 
 Der Simulator startet den Zyklus, lässt den ersten Durchlauf verstreichen und misst den zweiten. Je Motor entsteht eine Zeile. Spalten, die die ganze Maschine beschreiben und nicht einen Motor, wiederholen sich in jeder Zeile.
@@ -135,30 +135,30 @@ Danach beurteilen Sie den Zyklus:
 $ sim-cli verdicts t-gantry
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 check,motor,value,limit,result,unit,source,note
-motor-peak,a,0.1469,1.000,ok,1,not-stated,
-motor-thermal,a,1.272,100.0,ok,K,not-stated,
-motor-s1,a,0.1684,1.270,ok,N m,estimate,
+motor-peak,a,0.1459,1.000,ok,1,not-stated,
+motor-thermal,a,1.265,100.0,ok,K,not-stated,
+motor-s1,a,0.1679,1.270,ok,N m,estimate,
 motor-speed,a,200.5,420.0,ok,rad/s,estimate,
-drive-current,a,0.3743,3.000,ok,A,placeholder,
-drive-peak-current,a,1.242,10.90,ok,A,placeholder,
-gearbox-radial-load,a,637.1,3800,ok,N,catalogue,
-gearbox-continuous,a,0.8162,195.0,ok,N m,catalogue,
+drive-current,a,0.3733,3.000,ok,A,placeholder,
+drive-peak-current,a,1.234,10.90,ok,A,placeholder,
+gearbox-radial-load,a,636.7,3800,ok,N,catalogue,
+gearbox-continuous,a,0.8110,195.0,ok,N m,catalogue,
 gearbox-input-speed,a,1914,6500,ok,rpm,catalogue,
-gearbox-peak,a,2.193,312.0,ok,N m,catalogue,
-pulley-bearing-life,a,472048,20000,ok,h,catalogue,
-gearbox-life,a,5596596881544,20000,ok,h,catalogue,life-above-1e6-h
-belt-tooth-load,a,0.1925,1.000,ok,1,placeholder,
-dc-link-energy,a,6.205,6.205,ok,J,placeholder,link-full
+gearbox-peak,a,2.167,312.0,ok,N m,catalogue,
+pulley-bearing-life,a,472099,20000,ok,h,catalogue,
+gearbox-life,a,5718879537553,20000,ok,h,catalogue,life-above-1e6-h
+belt-tooth-load,a,0.1902,1.000,ok,1,placeholder,
+dc-link-energy,a,6.171,6.205,ok,J,placeholder,
 braking-resistor-continuous,a,0.001240,20.00,ok,W,placeholder,
 braking-resistor-peak,a,1.209,500.0,ok,W,placeholder,
-dc-link-overvoltage,a,224.7,257.6,ok,V,not-stated,
+dc-link-overvoltage,a,224.3,257.6,ok,V,not-stated,
 ...
-settling,,0.00004298,0.0001000,ok,m,not-stated,
-belt-tension,,333.9,1500,ok,N,placeholder,
-belt-least-tension,,204.6,0,ok,N,not-stated,
-guide-load,,176.8,2000,ok,N,placeholder,
-guide-life,,3824094,20000,ok,h,placeholder,life-above-1e6-h
-thermal-warm-start,,0.00002194,0.1000,ok,K,fixed,
+settling,,0.00004390,0.0001000,ok,m,not-stated,
+belt-tension,,333.6,1500,ok,N,placeholder,
+belt-least-tension,,205.5,0,ok,N,not-stated,
+guide-load,,176.2,2000,ok,N,placeholder,
+guide-life,,3825455,20000,ok,h,placeholder,life-above-1e6-h
+thermal-warm-start,,0.000006931,0.1000,ok,K,fixed,
 self-collision: not judged: the machine has no two parts not joined at its start pose
 These checks rest on a limit that is an estimate, a placeholder or a value no tag names: motor-peak, motor-thermal, motor-s1, ... guide-life. Run with --bands to see whether they hold with the uncertain values at their bounds; a value without bounds in [bounds] is tested at its own value only.
 ```
@@ -262,13 +262,13 @@ Grenzen bei dieser Aufgabe:
 $ sim-cli verdicts t-gantry --set effects.shared_dc_link=true
 ...
 dc-link-energy,a,6.205,6.205,ok,J,placeholder,link-full
-braking-resistor-continuous,a,0.06448,20.00,ok,W,placeholder,
-braking-resistor-peak,a,21.79,500.0,ok,W,placeholder,
+braking-resistor-continuous,a,0.06555,20.00,ok,W,placeholder,
+braking-resistor-peak,a,21.81,500.0,ok,W,placeholder,
 dc-link-overvoltage,a,224.7,257.6,ok,V,not-stated,
 ...
 dc-link-energy,b,6.205,6.205,ok,J,placeholder,link-full
-braking-resistor-continuous,b,0.06448,20.00,ok,W,placeholder,
-braking-resistor-peak,b,21.79,500.0,ok,W,placeholder,
+braking-resistor-continuous,b,0.06555,20.00,ok,W,placeholder,
+braking-resistor-peak,b,21.81,500.0,ok,W,placeholder,
 dc-link-overvoltage,b,224.7,257.6,ok,V,not-stated,
 ...
 ```
@@ -285,8 +285,8 @@ Eine Konfiguration kann eine reale Maschine mit Werten aus dem Katalog beschreib
 $ sim-cli analyze t-gantry --config crates/machine-t-gantry/exct-30.toml
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,thermal_utilisation,belt_tension_min_n,belt_tension_max_n,rms_current_a,winding_rise_k,...
-a,2.048000,3.685593,1.479820,156.9737,0.2976,0.3217,255.68,555.90,1.1668,9.04,...
-b,2.048000,3.052515,1.413073,156.9620,0.2469,0.3072,255.68,555.90,1.1126,8.62,...
+a,2.048000,3.704785,1.476326,156.9804,0.2992,0.3209,256.45,555.12,1.1641,9.02,...
+b,2.048000,3.067660,1.408482,156.9690,0.2481,0.3062,256.45,555.12,1.1090,8.59,...
 ```
 
 Fünf Werte dieser Konfiguration hat der Konstrukteur so gewählt, dass die Prüfungen auch im ungünstigsten Fall der Fehlerbänder besteht ([unten](#einfluss-unsicherer-parameter-erkennen-und-mit-fehlerbändern-beurteilen)): eine Vorspannung des Riemens von 450 N, einen Ruckgrenzwert in X von 150 m/s³, Input Shaping mit festen 25 Hz und einem zweiten Shaper bei 17,5 Hz und das Überschleifen. Die Gründe stehen in den Kommentaren der Datei.
@@ -326,11 +326,11 @@ Was ein Bauteil nach Namen **nicht** setzt und was daraus folgt:
 
 ```text
 $ sim-cli verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml --motor 1FK2204-6AF
-motor-peak,a,0.3559,1.000,ok,1,catalogue,
-motor-thermal,a,12.33,100.0,ok,K,catalogue,
+motor-peak,a,0.3599,1.000,ok,1,catalogue,
+motor-thermal,a,12.36,100.0,ok,K,catalogue,
 ...
-settling,,0.00002910,0.0001000,ok,m,not-stated,
-belt-least-tension,,251.1,0,ok,N,not-stated,
+settling,,0.00005033,0.0001000,ok,m,not-stated,
+belt-least-tension,,246.2,0,ok,N,not-stated,
 ```
 
 Der Rotor des 1FK2204-6AF hat ein Drittel der Trägheit des 1FK2205-4AF aus der Konfiguration; die Verstärkung geht von 0,45 auf 0,14 N m s/rad. (Für diesen Motor ist zufällig auch 0,45 ruhig.) Der 1FK2104-5AF hat ein Neuntel der Trägheit: Bleibt die Verstärkung bei 0,45, schwingt er, und seine Wicklung kommt nie zur Ruhe. Auf 0,049 angepasst und mit Kv bei 50 (`--set drive.kv_1_s=50`) liegt er an der Stabilitätsgrenze des Lageregelkreises: Er kommt in den Verweilzeiten nicht zur Ruhe (22,8 mm neben dem Ziel), und die Übertemperatur seiner Wicklung schwingt nicht ein (Kv 49,9 gibt 3,8 mm und einen Zyklus, der sich nicht wiederholt, 50,1 gibt 22 mm). Die Anpassung senkt Kv mit der Verstärkung, auf 24, und dann fährt er den Zyklus ruhig mit 1,22 N m Effektivmoment und verfehlt `settling` (0,15 mm gegen 0,1 mm): Seine Verstärkung, am Rotor begrenzt, ist zu klein, um in der Verweilzeit zur Ruhe zu kommen.
@@ -346,24 +346,24 @@ $ sim-cli search t-gantry --config crates/machine-t-gantry/exct-30.toml --series
 Not simulated (a part the config cannot take, or a cycle that does not run; the reason is in the table): 0 / 28 candidates
 Search time on 16: 29.1 s
 axis,motor,gearbox,drive,vendor,supply,mass_kg,cost_kg,result,tightest_check,tightest_utilisation,peak_torque_nm,winding_rise_k
-,1FK2204-5AF,,6SL3210-5HE10-8UF0,siemens,400v,2.90,5.80,ok,motor-s1,0.5361,3.3060,22.16
-,1FK2204-5AK,,6SL3210-5HE11-5UF0,siemens,400v,2.90,5.80,ok,motor-s1,0.5360,3.3052,26.00
-,1FK2104-6AF,,6SL3210-5HE11-0UF0,siemens,400v,3.40,6.80,ok,settling,0.6739,3.3929,10.87
-,1FK2204-6AF,,6SL3210-5HE11-0UF0,siemens,400v,3.50,7.00,ok,gearbox-radial-load,0.5016,3.3796,12.40
-,1FK2205-2AF,,6SL3210-5HE11-0UF0,siemens,400v,3.75,7.50,ok,gearbox-radial-load,0.5013,3.5312,14.34
+,1FK2204-5AF,,6SL3210-5HE10-8UF0,siemens,400v,2.90,5.80,ok,settling,0.5944,3.4446,21.86
+,1FK2204-5AK,,6SL3210-5HE11-5UF0,siemens,400v,2.90,5.80,ok,settling,0.5947,3.4440,25.70
+,1FK2204-6AF,,6SL3210-5HE11-0UF0,siemens,400v,3.50,7.00,ok,settling,0.5033,3.4133,12.36
+,1FK2205-2AF,,6SL3210-5HE11-0UF0,siemens,400v,3.75,7.50,ok,gearbox-radial-load,0.5009,3.5244,14.29
 ...
-,1FK2208-3AC,,6SL3210-5HE13-5UF0,siemens,400v,12.60,25.20,ok,motor-peak,0.5404,6.6737,8.95
+,1FK2208-3AC,,6SL3210-5HE13-5UF0,siemens,400v,12.60,25.20,ok,motor-peak,0.5414,6.6874,8.95
 ...
-,1FK2104-5AF,,6SL3210-5HE10-8UF0,siemens,400v,2.85,5.70,FAIL,settling,1.5331,3.3423,20.26
-,1FK2104-4AF,,6SL3210-5HE10-4UF0,siemens,400v,2.05,4.10,FAIL,settling,3.6107,3.2641,97.99
+,1FK2104-6AF,,6SL3210-5HE11-0UF0,siemens,400v,3.40,6.80,FAIL,settling,1.1674,3.3008,11.46
+,1FK2104-5AF,,6SL3210-5HE10-8UF0,siemens,400v,2.85,5.70,FAIL,settling,2.1533,3.1877,20.72
+,1FK2104-4AF,,6SL3210-5HE10-4UF0,siemens,400v,2.05,4.10,FAIL,settling,7.2693,3.5525,104.01
 ...
-,1FK2203-2AK,,6SL3210-5HE10-4UF0,siemens,400v,1.16,2.32,FAIL,motor-thermal,inf,1.8519,inf
-,1FK2103-2AH,,6SL3210-5HE10-4UF0,siemens,400v,1.18,2.36,FAIL,motor-thermal,inf,1.9507,inf
-,1FK2210-4AB,,6SL3210-5HE15-0UF0,siemens,400v,27.00,54.00,FAIL,belt-least-tension,inf,13.0229,19.52
-,1FK2210-4AC,,6SL3210-5HE17-0UF0,siemens,400v,27.00,54.00,FAIL,belt-least-tension,inf,13.1505,21.40
+,1FK2203-2AK,,6SL3210-5HE10-4UF0,siemens,400v,1.16,2.32,FAIL,motor-thermal,inf,1.8516,inf
+,1FK2103-2AH,,6SL3210-5HE10-4UF0,siemens,400v,1.18,2.36,FAIL,motor-thermal,inf,1.9506,inf
+,1FK2210-4AB,,6SL3210-5HE15-0UF0,siemens,400v,27.00,54.00,FAIL,belt-least-tension,inf,13.0328,19.56
+,1FK2210-4AC,,6SL3210-5HE17-0UF0,siemens,400v,27.00,54.00,FAIL,belt-least-tension,inf,13.1525,21.17
 ```
 
-An der EXCT-30 ist der leichteste Motor, der besteht, der 1FK2204-5AF (2,90 kg): Seine knappste Prüfung ist `motor-s1` (0,54 dessen, was der Motor bei der mittleren Drehzahl des Zyklus dauernd hergibt), und seine Wicklung wird eingeschwungen 22,2 K warm. Beim 1FK2104-6AF ist die knappste Prüfung das Verweilen (0,67 der Toleranz), bei den übrigen der Zug des Riemens an einer Scheibenwelle (1000 N von 2000 N), der kaum vom Motor abhängt: Vergleichen Sie die Motoren nach `winding_rise_k` und `peak_torque_nm`. Die Lager der Scheibenwellen halten etwa 325000 h, bei 20000 h gefordert. Die beiden leichteren 1FK2104 fallen durch: Der 5AF verfehlt `settling` (0,15 mm gegen 0,1 mm, siehe die angepasste Verstärkung [oben](#eine-reale-katalogmaschine-prüfen)), der 4AF ebenso (0,36 mm), und seine Wicklung schwingt bei 98 K der erlaubten 100 K ein. Vor dem 14. November schlossen die gemeinsame Bemessungsdrehzahl und das gemeinsame Maximalmoment den 1FK2208-3AC ohne Simulation aus (13 der 28; siehe unten), obwohl er jede Prüfung besteht.
+An der EXCT-30 ist der leichteste Motor, der besteht, der 1FK2204-5AF (2,90 kg): Seine knappste Prüfung ist das Verweilen (0,59 der Toleranz), und seine Wicklung wird eingeschwungen 21,9 K warm. Beim 1FK2204-6AF ist es ebenfalls das Verweilen (0,50), bei den übrigen der Zug des Riemens an einer Scheibenwelle (1000 N von 2000 N), der kaum vom Motor abhängt: Vergleichen Sie die Motoren nach `winding_rise_k` und `peak_torque_nm`. Die Lager der Scheibenwellen halten etwa 325000 h, bei 20000 h gefordert. Die 1FK2104 fallen durch: Der 6AF verfehlt `settling` (0,12 mm gegen 0,1 mm: Seine kleine Verstärkung lässt den Schlitten über den Halt hinauslaufen, wo die Reibung der Führung umkehrt und die Reibungsvorsteuerung nicht), der 5AF ebenso (0,22 mm, siehe die angepasste Verstärkung [oben](#eine-reale-katalogmaschine-prüfen)), der 4AF auch (0,73 mm), und seine Wicklung schwingt bei 104 K ein, wo 100 K erlaubt sind. Vor dem 14. November schlossen die gemeinsame Bemessungsdrehzahl und das gemeinsame Maximalmoment den 1FK2208-3AC ohne Simulation aus (13 der 28; siehe unten), obwohl er jede Prüfung besteht.
 
 Die Suche fährt den Zyklus der Konfiguration mit jedem Motor des Katalogs, der für die Netzspannung angeboten wird, jeden mit dem Antrieb, den der Katalog ihm zuordnet, auf allen Prozessorkernen. Zuerst kommen die Motoren, die bestehen, der günstigste voran. Danach folgen die, die nicht bestehen, der knappste voran. Ein Kandidat, dessen Antriebe wegen Überspannung im Zwischenkreis abschalten, steht hinter allen diesen, mit `inf` als `tightest_utilisation`: Seine Werte enden mit dem Abschalten.
 
@@ -509,30 +509,30 @@ Die Suche oben beantwortet „welcher ist der leichteste Motor, der besteht“. 
 
 **Nach dem ordnen, was zählt.** `--rank-by` ordnet die bestandenen Kandidaten nach `cost` (Vorgabe), `margin` (Auslastung der knappsten Prüfung), `energy`, `error` (Schleppfehler), `thermal`, `inertia` (Trägheitsverhältnis), `drive` (Nennstrom des Antriebs) oder `price` (Ihre Preisliste, `--prices`; mit ihr die Vorgabe), oder nach einer gewichteten Mischung wie `--rank-by cost=1,energy=0.5`: jede Größe über der besten aller bestandenen Kandidaten, mal ihr Gewicht, summiert, sodass Kilogramm und Joule so zählen, wie die Gewichte sagen. Die nicht bestandenen folgen wie bisher.
 
-**Der Antrieb als Suchdimension.** `--drives neighbours` probiert jeden Motor mit dem Antrieb, den der Katalog ihm zuordnet, und mit der nächstkleineren und nächstgrößeren Baugröße nach Nennausgangsstrom: unter den S210-Umrichtern der Netzspannung (bei 230 V die 1 AC und 3 AC, bei 400 V die 3 AC), den S120 Single Motor Modules oder den Antrieben des Herstellers bei dieser Netzspannung. `--drives all` probiert jeden Antrieb der Netzspannung. Ein kleinerer Antrieb wird gegen seine eigenen Ströme beurteilt (`drive-current`, `drive-peak-current`) und begrenzt mit effects.drive_current_limit den simulierten Strom. Am EXCT-30 läuft der 1FK2204-5AF am 6SL3210-5HE10-4UF0 (1,2 A) mit 0,998 seines Nennstroms, an seinem zugeordneten 5HE10-8UF0 (2,3 A) mit 0,52:
+**Der Antrieb als Suchdimension.** `--drives neighbours` probiert jeden Motor mit dem Antrieb, den der Katalog ihm zuordnet, und mit der nächstkleineren und nächstgrößeren Baugröße nach Nennausgangsstrom: unter den S210-Umrichtern der Netzspannung (bei 230 V die 1 AC und 3 AC, bei 400 V die 3 AC), den S120 Single Motor Modules oder den Antrieben des Herstellers bei dieser Netzspannung. `--drives all` probiert jeden Antrieb der Netzspannung. Ein kleinerer Antrieb wird gegen seine eigenen Ströme beurteilt (`drive-current`, `drive-peak-current`) und begrenzt mit effects.drive_current_limit den simulierten Strom. Am EXCT-30 läuft der 1FK2204-5AF am 6SL3210-5HE10-4UF0 (1,2 A) mit 0,992 seines Nennstroms, an seinem zugeordneten 5HE10-8UF0 (2,3 A) mit 0,52:
 
 ```text
 $ sim-cli search t-gantry --config crates/machine-t-gantry/exct-30.toml --series 1FK2 --drives neighbours
 Not simulated (a part the config cannot take, or a cycle that does not run; the reason is in the table): 0 / 77 candidates
 Search time on 16: 81.7 s
 motor,drive,cost_kg,result,tightest_check,tightest_utilisation,rank,front,cycle_s,energy_j,thermal_utilisation,drive_current_utilisation,inertia_ratio,estimated
-1FK2204-5AF,6SL3210-5HE10-4UF0,5.80,ok,drive-current,0.9983,1,true,2.0480,187.31,0.5298,0.9983,16.507,motor-winding;motor-pole-pairs;drive-base-load
-1FK2204-5AF,6SL3210-5HE10-8UF0,5.80,ok,motor-s1,0.5361,2,true,2.0480,187.31,0.5298,0.5209,16.507,motor-winding;motor-pole-pairs;drive-base-load
-1FK2204-5AF,6SL3210-5HE11-0UF0,5.80,ok,motor-s1,0.5361,3,false,2.0480,187.31,0.5298,0.3993,16.507,motor-winding;motor-pole-pairs;drive-base-load
-1FK2204-5AK,6SL3210-5HE11-0UF0,5.80,ok,drive-current,0.7819,4,false,2.0480,218.48,1.4128,0.7819,16.507,motor-winding;motor-pole-pairs;drive-base-load
+1FK2204-5AF,6SL3210-5HE10-4UF0,5.80,ok,drive-current,0.9921,1,true,2.0480,186.66,0.5265,0.9921,16.507,motor-winding;motor-pole-pairs;drive-base-load
+1FK2204-5AF,6SL3210-5HE10-8UF0,5.80,ok,settling,0.5944,2,true,2.0480,186.66,0.5265,0.5176,16.507,motor-winding;motor-pole-pairs;drive-base-load
+1FK2204-5AF,6SL3210-5HE11-0UF0,5.80,ok,settling,0.5944,3,false,2.0480,186.66,0.5265,0.3969,16.507,motor-winding;motor-pole-pairs;drive-base-load
+1FK2204-5AK,6SL3210-5HE11-0UF0,5.80,ok,drive-current,0.7771,4,true,2.0480,217.82,1.4038,0.7771,16.507,motor-winding;motor-pole-pairs;drive-base-load
 ...
 ```
 
 (Spalten aus der Tabelle ausgewählt.) Der Katalog kennt kein Gewicht eines Antriebs, daher lässt `cost_kg` den Antrieb aus; die Front und `--rank-by drive` zählen stattdessen seine Größe.
 
-**Lastmix.** Eine Maschine fährt selten nur einen Zyklus. Jeden Zyklus als eigene Konfiguration angeben, mehrere `--config DATEI`, und mit `--weights G1,G2,...`, wie oft jeder läuft (ohne: je 1): Gewicht 3 gegen 1 sind drei Zyklen des ersten auf einen des zweiten. Jeder Kandidat fährt jeden Zyklus mit denselben Teilen und wird nach dem schlechtesten Ergebnis je Prüfung beurteilt (eine Spitze, eine Drehzahl, eine Lebensdauer), die Wärme aber über den Mix, da die Zyklen sich abwechseln, jeder w-mal hintereinander, in der angegebenen Reihenfolge, immer wieder: das Höchste, was das Temperaturmodell der Wicklung in diesem periodischen Zustand erreicht (ihr einer Knoten, oder zwei mit `effects.motor_thermal_nodes`, ihr Widerstand mit der Temperatur steigend), getrieben von der Wärme jedes Zyklus; der Effektivstrom des Antriebs über das thermische Abbild des Antriebs (`ratings.drive_overload_time_constant_s`, mit den Chips, wo die Konfiguration `drive_chip_share` hat; ohne Zeitkonstante sqrt(Σ w I² t / Σ w t) der Effektivströme I der Zyklen); `motor-s1` und `thermal_utilisation` als Anteil jedes Zyklus an seiner Grenze, quadriert in den einen Knoten des Motors. Zyklen, viel kürzer als die Zeitkonstanten (Minuten), ergeben die Wärme des Mittels, viel längere die des schlechtesten Zyklus selbst. `energy_j` und `cycle_s` sind das gewichtete Mittel je Zyklus. Die Teile und `--set` der Kommandozeile gehen in jede Konfiguration; auf der ersten wird die Suche aufgesetzt. Jede Konfiguration darf ihre eigene Bahn oder Zeitplanung haben. Am EXCT-30 mit drei Zyklen leerem Greifer auf einen mit 3 kg Nutzlast (`exct-30-empty.toml`, nicht im Repository: `exct-30.toml` mit `effects.payload = false`) sinkt die thermische Auslastung des 1FK2204-5AF von 0,53 auf 0,47, und seine knappste Prüfung wird der Zug des Riemens an seiner Scheibenwelle (der des beladenen Zyklus); die 1FK2104 scheitern am beladenen Zyklus an `settling`, wie allein (21. November 2026):
+**Lastmix.** Eine Maschine fährt selten nur einen Zyklus. Jeden Zyklus als eigene Konfiguration angeben, mehrere `--config DATEI`, und mit `--weights G1,G2,...`, wie oft jeder läuft (ohne: je 1): Gewicht 3 gegen 1 sind drei Zyklen des ersten auf einen des zweiten. Jeder Kandidat fährt jeden Zyklus mit denselben Teilen und wird nach dem schlechtesten Ergebnis je Prüfung beurteilt (eine Spitze, eine Drehzahl, eine Lebensdauer), die Wärme aber über den Mix, da die Zyklen sich abwechseln, jeder w-mal hintereinander, in der angegebenen Reihenfolge, immer wieder: das Höchste, was das Temperaturmodell der Wicklung in diesem periodischen Zustand erreicht (ihr einer Knoten, oder zwei mit `effects.motor_thermal_nodes`, ihr Widerstand mit der Temperatur steigend), getrieben von der Wärme jedes Zyklus; der Effektivstrom des Antriebs über das thermische Abbild des Antriebs (`ratings.drive_overload_time_constant_s`, mit den Chips, wo die Konfiguration `drive_chip_share` hat; ohne Zeitkonstante sqrt(Σ w I² t / Σ w t) der Effektivströme I der Zyklen); `motor-s1` und `thermal_utilisation` als Anteil jedes Zyklus an seiner Grenze, quadriert in den einen Knoten des Motors. Zyklen, viel kürzer als die Zeitkonstanten (Minuten), ergeben die Wärme des Mittels, viel längere die des schlechtesten Zyklus selbst. `energy_j` und `cycle_s` sind das gewichtete Mittel je Zyklus. Die Teile und `--set` der Kommandozeile gehen in jede Konfiguration; auf der ersten wird die Suche aufgesetzt. Jede Konfiguration darf ihre eigene Bahn oder Zeitplanung haben. Am EXCT-30 mit drei Zyklen leerem Greifer auf einen mit 3 kg Nutzlast (`exct-30-empty.toml`, nicht im Repository: `exct-30.toml` mit `effects.payload = false`) sinkt die thermische Auslastung des 1FK2204-5AF von 0,53 auf 0,47, und seine knappste Prüfung bleibt das Verweilen des beladenen Zyklus; die 1FK2104 scheitern am beladenen Zyklus an `settling`, wie allein (22. Dezember 2026):
 
 ```text
 $ sim-cli search t-gantry --config crates/machine-t-gantry/exct-30.toml --config exct-30-empty.toml --weights 1,3 --series 1FK2 --rank-by cost=1,energy=1
 motor,drive,cost_kg,result,tightest_check,tightest_utilisation,rank,front,cycle_s,energy_j,thermal_utilisation,drive_current_utilisation
-1FK2204-5AF,6SL3210-5HE10-8UF0,5.80,ok,gearbox-radial-load,0.5012,1,true,2.0480,173.88,0.4696,0.4813
-1FK2204-5AK,6SL3210-5HE11-5UF0,5.80,ok,gearbox-radial-load,0.5012,2,true,2.0480,199.31,1.2521,0.4334
-1FK2104-6AF,6SL3210-5HE11-0UF0,6.80,ok,settling,0.6739,3,true,2.0480,172.58,0.3464,0.3587
+1FK2204-5AF,6SL3210-5HE10-8UF0,5.80,ok,settling,0.5944,1,true,2.0480,172.89,0.4679,0.4791
+1FK2204-5AK,6SL3210-5HE11-5UF0,5.80,ok,settling,0.5947,2,true,2.0480,198.37,1.2477,0.4315
+1FK2204-6AF,6SL3210-5HE11-0UF0,7.00,ok,settling,0.5033,3,true,2.0480,173.59,0.3579,0.3745
 ...
 ```
 
@@ -544,18 +544,18 @@ motor,drive,cost_kg,result,tightest_check,tightest_utilisation,rank,front,cycle_
 $ sim-cli transmission t-gantry --config crates/machine-t-gantry/exct-30.toml --motor 1FK2104-5AF --from 1 --to 20 --count 7 --gearboxes NRK
 Classic optimum (least torque per unit acceleration) and best value for the cycle of gearbox.ratio: 5.1970, 2.7144
 kind,value,gearbox,torque_per_acceleration,inertia_ratio,cycle_s,result,tightest_check,tightest_utilisation,torque_unit
-sweep,1.000000,,0.394342,35.3729,2.0480,FAIL,settling,1.5331,N m
-sweep,1.647549,,0.254001,13.0315,2.0480,ok,settling,0.7810,N m
+sweep,1.000000,,0.394342,35.3729,2.0480,FAIL,settling,2.1533,N m
+sweep,1.647549,,0.254001,13.0315,2.0480,FAIL,settling,1.0602,N m
 sweep,2.714418,,0.178307,4.8008,2.0480,ok,motor-speed,0.6071,N m
-sweep,4.472136,,0.147993,1.7686,2.0480,FAIL,motor-speed,1.0018,N m
-classic,5.197001,,0.146339,1.3097,2.0480,FAIL,motor-speed,1.1633,N m
+sweep,4.472136,,0.147993,1.7686,2.0480,FAIL,motor-speed,1.0019,N m
+classic,5.197001,,0.146339,1.3097,2.0480,FAIL,motor-speed,1.1632,N m
 ...
-catalogue,3.000000,NRK070-04-3,0.183699,4.2785,2.0480,ok,motor-speed,0.6710,N m
-catalogue,4.000000,NRK070-04-4,0.165260,2.4572,2.0480,ok,motor-speed,0.8944,N m
+catalogue,3.000000,NRK070-04-3,0.183699,4.2785,2.0480,ok,motor-speed,0.6709,N m
+catalogue,4.000000,NRK070-04-4,0.165260,2.4572,2.0480,ok,motor-speed,0.8945,N m
 ...
 ```
 
-Das klassische Optimum (5,2) braucht das kleinste Moment, besteht aber nicht: Der Motor müsste das 1,16-Fache seiner Höchstdrehzahl drehen. Auch der Direktantrieb (Übersetzung 1) besteht nicht, an `settling` (siehe [Bauteile über den Namen](#eine-reale-katalogmaschine-prüfen)). Von 1,65 bis 2,7 besteht der Zyklus; bei 4,5 ist die Höchstdrehzahl des Motors überschritten. Am besten für diesen Zyklus ist 2,71; die NRK-Getriebe mit den Übersetzungen 3 und 4, die an den Flansch passen, bestehen, die mit 5 nicht. `search --gearboxes BAUREIHE` macht dasselbe bei einem Direktantrieb: es probiert jeden Motor ohne Getriebe und mit den Getrieben der Baureihe um sein eigenes klassisches Optimum (die Wurzel aus Last- über Läuferträgheit); bei einer Maschine mit Getriebe wie bisher um die Übersetzung der Konfiguration.
+Das klassische Optimum (5,2) braucht das kleinste Moment, besteht aber nicht: Der Motor müsste das 1,16-Fache seiner Höchstdrehzahl drehen. Auch der Direktantrieb (Übersetzung 1) und die Übersetzung 1,65 bestehen nicht, an `settling` (siehe [Bauteile über den Namen](#eine-reale-katalogmaschine-prüfen)). Bei 2,7 besteht der Zyklus; bei 4,5 ist die Höchstdrehzahl des Motors überschritten. Am besten für diesen Zyklus ist 2,71; die NRK-Getriebe mit den Übersetzungen 3 und 4, die an den Flansch passen, bestehen, die mit 5 nicht. `search --gearboxes BAUREIHE` macht dasselbe bei einem Direktantrieb: es probiert jeden Motor ohne Getriebe und mit den Getrieben der Baureihe um sein eigenes klassisches Optimum (die Wurzel aus Last- über Läuferträgheit); bei einer Maschine mit Getriebe wie bisher um die Übersetzung der Konfiguration.
 
 **Querkraft am Getriebe je Motor.** `gearbox-radial-load` wird je Motor beurteilt: die höchste Querkraft jeder Welle gegen das eigene `ratings.shaft_max_radial_load_n` dieses Motors (ein kleineres Z-Getriebe hat sein eigenes, `[ratings.<id>]`). Vor dem 14. November wurde sie einmal für die Maschine beurteilt, die höchste Welle gegen das gemeinsame Rating; bei einer Maschine, die keine Welle ihrer eigenen Motoren meldet, ist das weiterhin so.
 
@@ -905,49 +905,49 @@ Das Werkzeug ist die Mitte der Platte, x, y und z in Metern, z nach oben ab dem 
 $ sim-cli analyze delta-linear
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.016 K
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,thermal_utilisation,belt_tension_min_n,belt_tension_max_n,rms_current_a,winding_rise_k,...
-1,0.720000,4.892559,2.031691,106.1283,0.4546,0.6772,149.57,535.79,1.6505,27.12,...
-2,0.720000,3.954007,1.361235,58.6626,0.3678,0.4537,149.57,535.79,1.1015,11.51,...
-3,0.720000,3.954103,1.361235,58.6626,0.3678,0.4537,149.57,535.79,1.1015,11.51,...
+1,0.720000,4.951364,2.022798,106.0715,0.4599,0.6743,149.90,530.00,1.6431,26.86,...
+2,0.720000,3.858899,1.354697,58.5983,0.3590,0.4516,149.90,530.00,1.0961,11.40,...
+3,0.720000,3.858899,1.354697,58.5983,0.3590,0.4516,149.90,530.00,1.0961,11.40,...
 ```
 
 Der Zyklus liegt entlang x, auf Säule 1 zu und von ihr weg, also arbeitet Säule 1 am meisten. Seine 0,720 s sind die des D3: derselbe Zyklus, dieselben Achsgrenzen. Festo gibt für den EXPT-95 bis zu 150 solcher Zyklen je Minute bei leichter Last an (je 0,4 s), mit verrundeten Ecken und bis zu 7 m/s und 110 m/s²; `sim-cli optimise delta-linear` verrundet die Ecken und hebt die Grenzen, so weit alle Prüfungen es zulassen.
 
 ```text
 $ sim-cli verdicts delta-linear
-motor-peak,1,0.4546,1.000,ok,1,not-stated,
-motor-thermal,1,27.12,100.0,ok,K,catalogue,
-drive-current,1,1.651,3.000,ok,A,catalogue,
-pulley-torque,1,4.108,5.000,ok,N m,estimate,
-gearbox-radial-load,1,789.4,1500,ok,N,estimate,
-pulley-bearing-life,1,23462,20000,ok,h,estimate,
-belt-tooth-load,1,0.8201,1.000,ok,1,estimate,
+motor-peak,1,0.4599,1.000,ok,1,not-stated,
+motor-thermal,1,26.86,100.0,ok,K,catalogue,
+drive-current,1,1.643,3.000,ok,A,catalogue,
+pulley-torque,1,4.065,5.000,ok,N m,estimate,
+gearbox-radial-load,1,784.7,1500,ok,N,estimate,
+pulley-bearing-life,1,23482,20000,ok,h,estimate,
+belt-tooth-load,1,0.8114,1.000,ok,1,estimate,
 ...
-settling,,0.00006332,0.0005000,ok,m,catalogue,
-belt-tension,,535.8,1000,ok,N,estimate,
-belt-least-tension,,149.6,0,ok,N,estimate,
-guide-load,1,115.4,3050,ok,N,catalogue,
-guide-life,1,466151284,20000,ok,h,not-stated,life-above-1e6-h
+settling,,0.00001744,0.0005000,ok,m,catalogue,
+belt-tension,,530.0,1000,ok,N,estimate,
+belt-least-tension,,149.9,0,ok,N,estimate,
+guide-load,1,115.9,3050,ok,N,catalogue,
+guide-life,1,474546591,20000,ok,h,not-stated,life-above-1e6-h
 ...
 singularity,,3.278,5.000,ok,1,estimate,
-thermal-warm-start,,0.01563,0.1000,ok,K,fixed,
+thermal-warm-start,,0.01452,0.1000,ok,K,fixed,
 ```
 
 Jede Prüfung besteht. Mit `--bands` fallen zwei an einer Grenze einer Schätzung durch: die Lebensdauer des Lagers der Riemenscheibe (5068 h an Säule 1 mit C an seiner unteren Grenze von 3000 N; Festo nennt kein Lager für die Antriebswelle der EGC) und die Riemenzähne (1,16 mit einem Betriebsfaktor von 1,4 auf Festos 350 N). Was man daraus liest:
 
 - **Motor.** Ein Compact-Motor, wegen seines Läufers: der High-Dynamic-Motor 1FK2104-5AF hätte das Moment (7,5 N m gegen 4,9 N m Bedarf), aber 0,65 kg cm² Läufer gegen etwa 6 kg cm² aus Schlitten, Platte und Riemenscheibe an seiner Welle: sein Drehzahlregler schwang oberhalb 0,1 N m s/rad bei etwa 450 Hz, und der Zyklus kam nur auf 2,5 mm statt 0,5 mm zur Ruhe. Die 4,0 kg cm² des 1FK2205-2AF vertragen eine Verstärkung von 0,25 mit mindestens 51,7° Phasenreserve über die Grenzen, 39,0° ohne die Reibung von Motoren und Führungen (21. November 2026), und eine Nachstellzeit von 0,012 s (0,01 s ließ 34°), kurz, damit der Integrator die Schlitten nach einer Bewegung bald durch die Reibung ihrer Führungen schiebt.
-- **Riemen.** Der Riemen jeder Säule trägt das Gewicht des Schlittens und seinen Anteil an dem der Platte (22 N in der Mitte) und was ihr Beschleunigen braucht: 150 bis 536 N in seinen beiden Abschnitten, bei 300 N Vorspannung.
+- **Riemen.** Der Riemen jeder Säule trägt das Gewicht des Schlittens und seinen Anteil an dem der Platte (22 N in der Mitte) und was ihr Beschleunigen braucht: 150 bis 530 N in seinen beiden Abschnitten, bei 300 N Vorspannung.
 - **Singularität.** Die Konditionszahl ist schon in der Mitte 3,15: ein Meter Schlittenweg bewegt die Platte seitlich weiter als nach oben. Der Arbeitsraum hat bis zu 3,98, am unteren Rand gegenüber einer Säule.
-- **Führungen, Lager der Riemenscheiben, Riemenzähne.** Die Führung der EGC-80 trägt quer zu Säule 1 höchstens 115 N (3050 N zulässig für Festos 5000 km): Sie hält im Stillstand das Gewicht der Platte (3,4 N in der Mitte) und über die Stäbe, was das seitliche Beschleunigen der Platte mit 50 m/s² braucht. Ihre Lebensdauer liegt weit über den 20000 h. Das Lager der Riemenscheibenwelle trägt den Zug beider Riemenabschnitte, bis 790 N, und hält an Säule 1 23462 h mit einem geschätzten C von 5000 N. Die Riemenzähne stehen bei 0,82 dessen, was Festos 350 N Vorschubkraft ergibt, wie das Moment an der Riemenscheibe bei 4,108 von 5 N m: Festo gibt für beides eine Zahl. Keine Getriebeprüfungen: die Achsen haben keines.
+- **Führungen, Lager der Riemenscheiben, Riemenzähne.** Die Führung der EGC-80 trägt quer zu Säule 1 höchstens 115 N (3050 N zulässig für Festos 5000 km): Sie hält im Stillstand das Gewicht der Platte (3,4 N in der Mitte) und über die Stäbe, was das seitliche Beschleunigen der Platte mit 50 m/s² braucht. Ihre Lebensdauer liegt weit über den 20000 h. Das Lager der Riemenscheibenwelle trägt den Zug beider Riemenabschnitte, bis 785 N, und hält an Säule 1 23482 h mit einem geschätzten C von 5000 N. Die Riemenzähne stehen bei 0,81 dessen, was Festos 350 N Vorschubkraft ergibt, wie das Moment an der Riemenscheibe bei 4,065 von 5 N m: Festo gibt für beides eine Zahl. Keine Getriebeprüfungen: die Achsen haben keines.
 
 **Geneigte Säulen.** `geometry.column_incline_deg` neigt die Säulen, positiv mit ihren oberen Enden zur Achse hin; die Schlitten fahren dann längs der Säulen (Hub und oberer Anschlag zählen längs der Säule), der Riemen hält das Gewicht des Schlittens mal dem Kosinus und die Führung den Rest. Die ausgelieferte Maschine steht senkrecht. Arbeitsraum und Zyklus passen zu einer Neigung nach außen und zu kleinen nach innen; bei +20° wird die Ecke (−0,1525, 0, −1,13) des Zyklus abgelehnt, weil der Stab von Säule 1 dort 60° gegen seine Säule stünde:
 
 ```text
 $ sim-cli verdicts delta-linear --set geometry.column_incline_deg=-20
-pulley-torque,1,4.613,5.000,ok,N m,estimate,
-belt-tooth-load,1,0.9209,1.000,ok,1,estimate,
-settling,,0.00009738,0.0005000,ok,m,catalogue,
-guide-load,1,31.67,3050,ok,N,catalogue,
-singularity,,3.716,5.000,ok,1,estimate,
+pulley-torque,1,4.518,5.000,ok,N m,estimate,
+belt-tooth-load,1,0.9019,1.000,ok,1,estimate,
+settling,,0.00004055,0.0005000,ok,m,catalogue,
+guide-load,1,32.68,3050,ok,N,catalogue,
+singularity,,3.715,5.000,ok,1,estimate,
 ...
 ```
 
@@ -1120,9 +1120,9 @@ voller Geschwindigkeit:
 ```text
 $ sim-cli analyze slider-crank --set cam.run=true          # 30 Hübe je Minute
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,thermal_utilisation
-1,2.000000,1.961555,0.781834,117.4215,0.1308,0.1700
+1,2.000000,1.961312,0.781828,117.4208,0.1308,0.1700
 $ sim-cli analyze rotary-knife --set cam.run=true          # Formate von 0,5 m bei 1 m/s
-1,0.500000,2.629456,0.503196,151.7660,0.1765,0.1094
+1,0.500000,2.629029,0.503071,151.7658,0.1765,0.1094
 $ sim-cli analyze flying-saw --set cam.run=true            # Längen von 1,5 m bei 1 m/s
 1,1.500000,4.539616,1.927127,159.1095,0.3031,0.4189
 ```
@@ -1163,10 +1163,10 @@ Kugelgewindetrieb 25 x 10 an einem eigenen Motor. Die Werkzeuglage ist x, y, z (
 ```text
 $ sim-cli analyze hexapod
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,...
-1,1.294000,1.012178,0.300390,109.8636,0.0675,...
-3,1.294000,1.125365,0.472308,160.9470,0.0753,...
+1,1.294000,1.011995,0.300362,109.8620,0.0676,...
+3,1.294000,1.125590,0.472258,160.9293,0.0754,...
 $ sim-cli verdicts hexapod
-settling,,0.000001259,0.00005000,ok,m,not-stated,
+settling,,0.000001046,0.00005000,ok,m,not-stated,
 screw-buckling,3,388.1,168353,ok,N,estimate,
 ...
 ```
@@ -1185,11 +1185,11 @@ rollt, nickt und giert sie, jeweils aus der Lage davor, und bringt sie waagrecht
 
 ```text
 $ sim-cli verdicts hexapod-rotary
-settling,,0.0004185,0.001000,ok,m,estimate,
+settling,,0.0004374,0.001000,ok,m,estimate,
 singularity,,3.589,15.00,ok,1,estimate,
-gearbox-peak,3,144.6,347.0,ok,N m,catalogue,
+gearbox-peak,3,142.0,347.0,ok,N m,catalogue,
 crank-dead-centre,1,0.4372,1.222,ok,rad,estimate,
-rod-buckling,4,767.1,3530,ok,N,estimate,
+rod-buckling,4,754.5,3530,ok,N,estimate,
 platform-ball-joint,1,0.5734,0.6981,ok,rad,estimate,
 ...
 ```
@@ -1217,8 +1217,8 @@ Bruchlast durch die Sicherheit tragen:
 
 ```text
 $ sim-cli verdicts cable-planar
-settling,,0.0001485,0.0003000,ok,m,estimate,
-cable-max-tension,2,186.7,400.0,ok,N,estimate,
+settling,,0.0001475,0.0003000,ok,m,estimate,
+cable-max-tension,2,187.2,400.0,ok,N,estimate,
 cable-min-tension,2,0,0,ok,N,fixed,
 ...
 $ sim-cli modes cable-planar
@@ -1249,13 +1249,13 @@ angehoben und um beide abgesenkt und fährt ohne es zurück waagrecht:
 
 ```text
 $ sim-cli verdicts tripod
-motor-peak,1,0.1971,1.000,ok,1,not-stated,
+motor-peak,1,0.1968,1.000,ok,1,not-stated,
 ...
-tripod-leg-force,1,382.0,1500,ok,N,estimate,
-tripod-leg-stroke,2,0.05162,0.1000,ok,m,estimate,
+tripod-leg-force,1,381.8,1500,ok,N,estimate,
+tripod-leg-stroke,2,0.05161,0.1000,ok,m,estimate,
 tripod-revolute-angle,2,0.2100,0.5236,ok,rad,estimate,
 tripod-cone-angle,2,0.3762,0.6109,ok,rad,estimate,
-tripod-parasitic,,0.002874,0.005000,ok,m,estimate,
+tripod-parasitic,,0.002872,0.005000,ok,m,estimate,
 ```
 
 Alle Prüfungen bestehen; die Motoren sind zu einem Fünftel ihres Spitzenmoments genutzt und werden 8 K warm, ausgelegt
@@ -1671,7 +1671,7 @@ Trajektorien (`--trajectory`, geplante Bahnen, die Stützpunkte eines Abschnitts
 
 Die Verstärkungen stehen in `[drive]`: `kv_1_s` (Lageverstärkung Kv), `velocity_kp_nm_s_rad` und `velocity_tn_s` (Drehzahlregler: Verstärkung Kp und Nachstellzeit Tn), `current_kp_v_a` und `current_tn_s` (Stromregler). Die drei folgenden Befehle geben ein Testsignal nur auf den Lagesollwert, ohne Vorsteuerung. Sie zeigen also die Regelkreise selbst.
 
-**Reibungsvorsteuerung.** `effects.friction_feedforward` gibt Reibung auf die Momentenvorsteuerung, damit der Integrator des Drehzahlreglers sie nicht aufbauen muss, während die Achse fährt. `drive.friction_feedforward_model` sagt, welche: `"characteristic"`, die Punkte `drive.friction_feedforward_*`, die ein Antrieb bei konstanten Drehzahlen aufnimmt, oder `"machine"`, die Reibung des eigenen Modells der Maschine bei der geplanten Geschwindigkeit (Führungen, Motorwelle, Leerlaufmoment des Getriebes, Gelenke, Umlenkrollen, Energiekette), die jede Maschine angibt. Mit `"machine"` ist sie in den mitgelieferten Konfigurationen dort eingeschaltet, wo sie den Schleppfehler beim Fahren und das Einschwingen an der Aufnahme verkleinert (Portal: 199,9 µm auf 182,0 µm und 48,4 µm auf 43,4 µm; Kugelgewindeachse: 79,9 auf 31,1 µm und 45,2 auf 7,4 µm); die [Validierung](../validation.md#friction-feedforward-in-the-shipped-configs) hat die Tabelle für jede Konfiguration und warum Linearachse und Linear-Delta sie aus lassen. Eine Vorsteuerung ändert die Reserven des Regelkreises nicht. Ausprobieren an jeder Konfiguration mit `--set effects.friction_feedforward=true --set 'drive.friction_feedforward_model="machine"'`.
+**Reibungsvorsteuerung.** `effects.friction_feedforward` gibt Reibung auf die Momentenvorsteuerung, damit der Integrator des Drehzahlreglers sie nicht aufbauen muss, während die Achse fährt. `drive.friction_feedforward_model` sagt, welche: `"characteristic"`, die Punkte `drive.friction_feedforward_*`, die ein Antrieb bei konstanten Drehzahlen aufnimmt, oder `"machine"`, die Reibung des eigenen Modells der Maschine entlang der geplanten Bewegung (Führungen, Motorwelle, Getriebe, Gelenke, Umlenkrollen, Energiekette); im Halt bleibt sie stehen, wie die Führung selbst hält. Mit `"machine"` ist sie in den meisten mitgelieferten Konfigurationen eingeschaltet, dort, wo das Werkzeug mit ihr besser folgt (Schleppfehler der Linearachse 194 µm auf 66 µm, des Portals 198 µm auf 169 µm; der Kugelgewindeachse 65,5 µm auf 29,5 µm und ihr Einschwingen an der Aufnahme 40,2 µm auf 6,8 µm); die [Validierung](../validation.md#friction-feedforward-in-the-shipped-configs) hat die Tabelle für jede Konfiguration und warum der H4 sie aus lässt. Eine Vorsteuerung ändert die Reserven des Regelkreises nicht. Ausprobieren an jeder Konfiguration mit `--set effects.friction_feedforward=true --set 'drive.friction_feedforward_model="machine"'`.
 
 **Eine Zeile je Achse:**
 

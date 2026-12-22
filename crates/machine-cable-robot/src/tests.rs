@@ -755,16 +755,16 @@ fn the_winches_spin_is_in_the_frames_momentum() {
 /// |u_x| x 1 m/s = 0.785495 m/s (`centre_cable`), the left ones (1 and 4) paying out, the right ones hauling in; the
 /// winch's ratio 5 / 0.025 m = 200 rad/m turns the rotor at 157.0990 rad/s. Shaft: 0.05 tanh(314.2) + 2e-4 x 157.0990 =
 /// 0.0814198 N m; the drum's bearings 2 N + 1 N s/m x 0.785495 m/s = 2.785495 N at the cable. The cable's tension
-/// (100 N to 140 N) loads every gearbox the same way, against the drum: hauling in, the motor drives, f / (200 x 0.95)
-/// = 0.0146605 N m, so -(0.0814198 + 0.0146605) = -0.0960803 N m; paying out, the cable drives the gearbox back, which
-/// takes eta off the friction, f x 0.95 / 200 = 0.0132311 N m, so 0.0946509 N m. The gears' mesh friction
-/// (effects.gearbox_mesh_friction) adds (1 - 0.95) of the torque each gear holds, t / 200 at the rotor, along the motion:
-/// 0.0349519 N m on the top cables (139.807643 N), 0.0250481 N m on the bottom ones (100.192357 N).
+/// (139.807643 N on the top cables, 100.192357 N on the bottom ones) loads every gearbox the same way, against the drum.
+/// Hauling in, the motor drives: t + f at the cable takes (t + f) / 0.95, t of it the loss-free feedforward's, so
+/// -(0.0814198 + ((t + f) / 0.95 - t) / 200) = -0.1328718 N m (top) and -0.1224467 N m (bottom). Paying out, the cable
+/// drives the gearbox back, t - f at the cable gives 0.95 (t - f) (before the first step the gears have the faded
+/// efficiency, `Gearbox::mesh_friction`), so 0.0814198 + (t - 0.95 (t - f)) / 200 = 0.1296028 and 0.1196990 N m.
 #[test]
 fn the_planar_winches_steady_friction_at_the_centre_is_the_hand_calculated_one() {
     let mut out = [0.0; 4];
     planar().steady_friction(&CENTRE, &[1.0, 0.0], &mut out);
-    for (got, want) in out.iter().zip([0.1296028, -0.1310322, -0.1211284, 0.1196990]) {
+    for (got, want) in out.iter().zip([0.1296028, -0.1328718, -0.1224467, 0.1196990]) {
         assert!((got - want).abs() < 1e-6, "{out:?}");
     }
 }

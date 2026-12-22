@@ -5698,3 +5698,26 @@ TODO name them.
   any fault (as before). One that starts later is booked.
 - Not done: D2, tripod and hexapods (no `rod` part there), a rod bent, a crash that bends a link by itself, ball-joint friction and
   contacts of a broken delta.
+
+## Friction feedforward: why settling got worse with it (22 December 2026)
+
+- **Cause, from traces of the single axis' stop.** The feedforward was a function of the setpoint's speed and dropped
+  from 17 N to 0 within the last 10 ms; the guide's bristles hold those 17 N at rest and the integrator, kept empty by
+  the feedforward, had nothing to hold them with: 32 to 35 um short at the stop, creeping in over 100 ms. The recorded
+  characteristic does the same, as S120 p3820-p3839 does by construction; it is left as the vendor's function. New
+  `Machine::planned_friction` (default `steady_friction`) takes the contacts' state along the plan
+  (`ControlSystem::bristles`): `Lugre::planned` in place of `Lugre::feedforward`, `ShaftFriction::planned`,
+  `Gearbox::planned_friction_at_rotor`. Motor error at the stop now under 7 um, 1.2 um at rest.
+- **Second cause.** `steady_friction` of the joint machines, H4, crane, parallel SCARA and wafer handler left the
+  gearbox's loss off the weight (`Gearbox::friction_at_rotor` now has it), and the scissor lift had no
+  `steady_friction`.
+- **Not the feedforward's.** The single axis' dwell error of 29.8 um with it (19.2 um without) is the belt's stretch by
+  the held guide friction, half the backlash and the gear's twist, 29.4 um by hand, beyond the motor's encoder.
+- **Tests.** `the_planned_friction_holds_at_the_stop_what_the_guide_slid_with`,
+  `the_planned_friction_holds_the_mesh_s_share_of_the_load_at_the_stop`,
+  `the_friction_feedforward_holds_the_guide_at_the_end_of_a_move`,
+  `the_steady_friction_leaves_the_rigid_model_no_acceleration`. Hand values changed with the model: the planar cable
+  robot's winches and the toggle press (the loss on the load beside the friction).
+- **Configs.** Every config and machine file off against on in docs/validation.md; switched on in 24 more; H4,
+  winder, induction lift, pneumatic and stepper axis stay without. No gain was touched. Limit: on soft loops that run
+  past the stop it settles worse (EXCT-30 with the 1FK2104-6AF 58 -> 117 um, 108 um without).
