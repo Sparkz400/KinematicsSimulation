@@ -5645,3 +5645,30 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
   gearbox-gearing-life (motor 1, only at bounds, was 140516 h) has no row now: no bound takes the torque above T2N
   (255 N m the highest). Self-collision 28.0 mm unchanged. Modes (`sim-cli modes delta-h4`): 36.2 Hz twice at the
   centre, 55.5 and 61.6 Hz (were 30.5, 46.8, 51.9), 23.9 Hz at the rim (20.1).
+
+## The 3D view drawn anew (block E of 1.2.0, 2026-12-22)
+
+- **Where.** `crates/sim-app/src`: `look.rs` (what a part is drawn as, from its id and shape, and its material),
+  `solid.rs` (the meshes, at true size with bevels, normals, texture coordinates in metres), `belt.rs` (a run of belt
+  strips as one toothed band), `stage.rs` (light, backdrop, floor, quality), `floor.wesl` (the floor's shader), `marks.rs`
+  (force and torque arrows, touching and faulty parts, the tool's last way), `orbit.rs` (the gliding camera). No new
+  dependency, no asset file: textures, cube maps and meshes are computed at the start.
+- **The view is a picture among the panels** (`ViewPicture`), no longer a viewport of the window: Bevy 0.20.1's SMAA and
+  screen-space passes take a camera's viewport for the whole target and left every edge jagged. On high the picture is
+  drawn at twice the width and height.
+- **The mirror in the floor** is a second camera below it (`stage::Mirror`), high only. Bevy's screen-space reflections
+  were tried first: they need the deferred renderer, which speckled the profiles with dark dots.
+- **The room's light** is filtered by Bevy (`GeneratedEnvironmentMapLight`) for the first 600 frames, then kept: it
+  would otherwise be filtered anew every frame.
+- **Frame time**, T-gantry in its cycle, window 1920 x 1080, no vsync, median (99 %), measured with `SIM_APP_FRAMES`
+  while other builds kept the processor at 100 %:
+
+  | Quality | RTX 5080 | Radeon graphics in the Ryzen 7 9800X3D |
+  | --- | --- | --- |
+  | low | 11.4 ms (28.2) | 14.9 ms (69.8) |
+  | medium | 11.7 ms (30.1) | 59.1 ms (73.6) |
+  | high | 11.7 ms (28.2) | 181 ms (209) |
+
+  On the RTX the processor sets the time, not the card. Built-in graphics and software rendering therefore start on low
+  until the user picks a quality. The old view had no such hook and was not measured.
+- **Hooks** for pictures: `SIM_APP_QUALITY`, `SIM_APP_ZOOM`, `SIM_APP_FRAMES`, `SIM_APP_VIEW_ONLY`, overlay `turntable`.
