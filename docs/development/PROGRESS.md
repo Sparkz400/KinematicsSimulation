@@ -5658,8 +5658,9 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
 - **Equal margins.** A first version against the old `sim-cli margins` at the cycle's poses, every machine: equal to the
   printed digit but for the D3's motor 2 at [0.1525 0 -0.75] without payload (68.8 against 68.0 degrees: the new one
   split a wide segment further) and 0.05 dB on the parallel SCARA. Across all bounds, against the old full measurement,
-  the search as it is now: the D3 within 0.12 degrees and 0.01 dB, the SCARA within 0.07 degrees and 0.08 dB (both
-  friction off). That comparison found what the first one did not, each a test now (`a_few_points_give_the_margins_of_*`):
+  the search as it is now: within 0.25 degrees and 0.09 dB on seven machines (friction off: D3, SCARA, T-gantry; off and
+  on: D2, toggle press, single axis, linear motor axis). Comparing across the bounds found what the first one did not,
+  each a test now (`loop_search`'s own, `a_few_points_give_the_margins_of_*`):
   - the linear delta's low crossover 4.4 degrees off: below the band both ends of the crossover are measured;
   - estimates corrected in the band too missed the toggle press's second crossover with its gear at its softest and Kp
     0.25 (55.0 degrees told, 45.1 so): corrected below the band only;
