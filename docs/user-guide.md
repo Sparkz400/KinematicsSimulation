@@ -3,6 +3,7 @@
 One section per task. Each gives the command, what the output means, and the limits that matter for that task. The physics behind it is in the [model reference](model-reference.md); the config keys are in the [config reference](config-reference.md).
 Deutsche Fassung: [Benutzerhandbuch](de/benutzerhandbuch.md).
 
+- [First steps: the simple mode](#first-steps-the-simple-mode)
 - [Common to all commands](#common-to-all-commands)
 - [Size a motor for a cycle](#size-a-motor-for-a-cycle)
 - [Check a real catalogue machine](#check-a-real-catalogue-machine)
@@ -29,6 +30,48 @@ Deutsche Fassung: [Benutzerhandbuch](de/benutzerhandbuch.md).
 - [Use the app](#use-the-app)
 
 The examples write `sim-cli` for `cargo run -q --release -p sim-cli --`. All output shown was produced by the commands shown.
+
+## First steps: the simple mode
+
+You know little about motors and drives, and you want to try a machine? Start here. You need no command line and no prior
+knowledge. Start the app (`sim-app`). The first time, it opens in the simple mode, with four short tips. If you see many
+tabs and plots instead, click **Simple** at the top left.
+
+On the left you see the machine. Drag with the mouse to look at it from all sides, turn the wheel to come closer. On the
+right there are three steps.
+
+**1. What do you want to move?** Five pictures stand for five kinds of work: carry, pick, lift, turn, and work on
+material. Click one, and cards show which machines can do it and what each is good for. Click a card to take it.
+
+**2. Your task.** Two to five sliders: how heavy is the part, how far does it go, how long may one round take? Each slider
+only goes as far as makes sense for this machine. You can also click the number and type. Hold the mouse still over a word,
+and you read what it means.
+
+**3. Result.** Press **Start**. The machine runs, and in the background it is worked out whether everything holds: motor,
+belt, bearings and so on. Then a traffic light tells you:
+
+- **Green:** it works, day in, day out. Every check was done, and every one passes.
+- **Yellow:** nothing is wrong so far, but something could not be checked. The text says so.
+- **Red:** it does not work like this. The text says what is wrong and what you can try, for example "The motor gets too
+  hot. Try a lighter part, or start with 0.3 s more per cycle."
+
+Below it are the big figures: time per cycle, parts per hour, energy, power cost per year, and how far off target the
+machine is when it stops. Put in your own power price and running hours: 0.20 € a kWh and 4000 hours are only a guess.
+The figures count what the motors draw. Control, lights and compressed air come on top.
+
+When it is red, press **Make it work**. The app looks for a setting that passes: it repairs what you broke, then it tries
+stronger motors, then a slower pace. Your weight, your distance and your pauses stay as they are. It then says what it
+changed, and **Undo this change** brings your own setting back. This can take a few minutes; you can cancel at any time.
+
+**Break something.** Tear the belt, make a motor weak, let a part jam: one click breaks it, one click repairs it. Press
+**Start again** and watch what happens. Nothing can go wrong for real.
+
+**Show me the details** opens the expert view with the same machine and the same settings, and **Simple** brings you back.
+If you changed something in the expert view that has no slider, the simple mode says so at the top, and it still counts.
+
+What to keep in mind: some limits are estimates and not a maker's figures; the simple mode says when that is the case.
+The result is good for a first idea. Before you buy or build something, let somebody check it who knows about machines.
+The app remembers the mode, your price and your hours.
 
 ## Common to all commands
 
