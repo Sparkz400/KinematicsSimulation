@@ -2591,18 +2591,20 @@ fn the_simple_mode_goes_by_keyboard_alone() {
     d.settle();
     let tab_to = |d: &mut Driver, role: Role, key: &str| {
         let label = d.tr(key);
+        let focus = |d: &mut Driver| {
+            d.app.world_mut().query::<&mut EguiContext>().iter_mut(d.app.world_mut()).find_map(|mut c| {
+                let ctx = c.get_mut();
+                let id = ctx.memory(|m| m.focused())?;
+                ctx.read_response(id).map(|r| r.rect)
+            })
+        };
         for _ in 0..80 {
             d.key(KeyCode::Tab, Key::Tab);
-            d.frames(20);
-            let focused =
-                d.app.world_mut().query::<&mut EguiContext>().iter_mut(d.app.world_mut()).find_map(|mut c| {
-                    let ctx = c.get_mut();
-                    let id = ctx.memory(|m| m.focused())?;
-                    ctx.read_response(id).map(|r| r.rect)
-                });
-            let Some(at) = focused else { continue };
+            let Some(at) = focus(d) else { continue };
             if d.widgets().iter().any(|w| w.role == role && w.label == label && w.rect.intersects(at)) {
-                let panel = d.regions()[TOOLS];
+                // The panel scrolls there in some frames.
+                d.frames(40);
+                let (at, panel) = (focus(d).unwrap(), d.regions()[TOOLS]);
                 assert!(panel.expand(1.0).contains_rect(at), "{label} has the focus out of sight: {at:?} of {panel:?}");
                 return;
             }
