@@ -11,7 +11,9 @@ use bevy_egui::egui::{
     TextWrapMode, Ui, vec2,
 };
 use egui_plot::{AxisHints, GridInput, GridMark, HLine, Line, LineStyle, Plot, Points, VLine, log_grid_spacer};
-use sim_app::model::{Analysis, Inputs, JobRef, Model, SUPPLIES, Table, display_scale, heat_color, part_color, short};
+use sim_app::model::{
+    Analysis, Inputs, JobRef, Model, PARTS, SUPPLIES, Table, display_scale, heat_color, part_color, short,
+};
 use sim_app::runs::{owner_slot, plot_line};
 use sim_components::Command;
 use sim_components::analysis::{AT_LEAST, Verdict, utilisation};
@@ -2533,9 +2535,10 @@ fn config(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Act
     }
 }
 
-/// The parts by name, as `[parts]` has them (motor, supply, gearbox, drive, belt, axis), each also picked from the
+/// The parts by name, as `[parts]` has them (motor, supply, gearbox, drive, belt, axis, the beam's profile where the
+/// machine has one), each also picked from the
 /// catalogue.
-fn parts_fields(ui: &mut Ui, model: &Model, parts: &mut [String; 6]) {
+fn parts_fields(ui: &mut Ui, model: &Model, parts: &mut [String; PARTS.len()]) {
     let tr = |key: &str| model.tr.tr(key).to_string();
     // Each name over its field: flowed in a row, a label wrapped to the end of the line before its field and read as
     // the name of the field before it.
@@ -2549,8 +2552,12 @@ fn parts_fields(ui: &mut Ui, model: &Model, parts: &mut [String; 6]) {
         "ui-parts-drive",
         "ui-parts-belt",
         "ui-search-axis",
+        "ui-parts-beam",
     ];
     for (i, (key, field)) in keys.into_iter().zip(parts.iter_mut()).enumerate() {
+        if PARTS[i] == "beam" && model.config.get("beam.bending_stiffness_nm2").is_err() {
+            continue;
+        }
         let name = ui.label(tr(key));
         let articles = || -> Vec<String> {
             use sim_components::catalog;
@@ -2560,6 +2567,7 @@ fn parts_fields(ui: &mut Ui, model: &Model, parts: &mut [String; 6]) {
                 2 => catalog::gearboxes_for_motor(&motor_name, ""),
                 3 => catalog::drives_for(&supply_name).into_iter().map(|(name, ..)| name.to_string()).collect(),
                 4 => catalog::belt_names(),
+                6 => catalog::profiles().iter().map(|p| p.name.to_string()).collect(),
                 _ => catalog::axis_names(),
             }
         };
@@ -2620,7 +2628,7 @@ pub fn new_machine(ctx: &egui::Context, model: &Model, actions: &mut Vec<Action>
         ui.strong(tr("ui-new-parts"));
         // A delta has no belt: its belt and belt axis stay the template's.
         let shown = if family.belt { 6 } else { 4 };
-        let mut parts = form.parts.clone();
+        let mut parts: [String; PARTS.len()] = std::array::from_fn(|i| form.parts.get(i).cloned().unwrap_or_default());
         parts_fields(ui, model, &mut parts);
         form.parts[..shown].clone_from_slice(&parts[..shown]);
         ui.add_space(6.0);

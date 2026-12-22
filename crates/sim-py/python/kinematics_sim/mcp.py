@@ -327,6 +327,19 @@ def _toml_file_settings(text: str) -> dict[str, Any]:
     return walk(tree, "")
 
 
+def _task_file_settings(text: str) -> dict[str, Any]:
+    """The file settings of a task file's text: its own keys and those its `set` lines write ("a.b_file = ...")."""
+    found = _toml_file_settings(text)
+    try:
+        import tomllib
+    except ImportError:  # the text spells no file key (above), so its `set` lines do not either
+        return found
+    lines = tomllib.loads(text).get("set", [])
+    for line in lines if isinstance(lines, list) else [lines]:
+        found.update(_toml_file_settings(str(line)))
+    return found
+
+
 def _fmi_binaries() -> list[str]:
     """The sim-fmi libraries an FMU carries: those the operator names in KINEMATICS_SIM_FMI_BINARIES (separated by
     the path separator), or else, as sim-cli does, this platform's library beside a sim-cli on PATH."""
@@ -769,6 +782,7 @@ async def design_machine(
     also accuracy_m, life_h, max_power_w, [[job]], [space] and [[forbidden]] (centre_m, size_m), [sizes]. `machines` are
     ids (default: every one that can be sized); a `series` such as "1FK2" makes it faster. `save_as` keeps the proposals as
     sessions NAME-lightest, NAME-fastest and NAME-economical."""
+    _check_files(_task_file_settings(task_toml), "")  # `set` is written into every machine's config, which reads the file
     r = await _call(
         ctx, "design", ks.design, task_toml, machines=machines, series=series, supply=supply, quick=not thorough
     )
@@ -783,6 +797,7 @@ async def design_machine(
     if save_as and r["proposals"]:
         out["saved_as"] = [f"{save_as}-{k}" for k in r["proposals"]]
         for k, p in r["proposals"].items():
+            _check_files(_file_settings(p["config"].leaves()), p["config"].machine)
             _store(f"{save_as}-{k}", p["config"])
     return out
 

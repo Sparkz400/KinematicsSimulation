@@ -13,6 +13,11 @@
 //! 3.0906 E I / L^3 (the static 3 E I / L^3 within 3 %); a load spread evenly over the beam drives it with 0.3915 of its
 //! sum, a moment at the tip with 1.3765 / L of it, and the tip turns by 1.3765 / L of its deflection.
 
+use sim_core::{Config, ConfigError, RatingCheck};
+
+/// Standard gravity, for a beam's own weight.
+pub const G: f64 = 9.80665;
+
 /// b L of a cantilever's first mode.
 pub const CANTILEVER_BETA_L: f64 = 1.875_104_068_711_961;
 /// The share of an evenly spread load that drives the first mode taken to its tip: the integral of phi over L.
@@ -88,6 +93,61 @@ pub fn span_compliance(ei: f64, span: f64, at: f64) -> f64 {
     let a = at.clamp(0.0, span);
     let b = span - a;
     a * a * b * b / (3.0 * ei * span)
+}
+
+/// The bending moment (N m) in a simply supported span under a load `force` at `at`, there, where it is highest, with the
+/// span's own weight `own` (N/m): F a b / L + q a b / 2, b = L - a.
+pub fn span_moment(force: f64, own: f64, span: f64, at: f64) -> f64 {
+    let a = at.clamp(0.0, span);
+    let ab = a * (span - a);
+    force.abs() * ab / span + 0.5 * own * ab
+}
+
+/// What a machine's beam may bear: its section modulus (`beam.section_modulus_m3`, from which the stress is worked out;
+/// `parts.beam` brings it) and the limits of its deflection and stress. Each may be missing: it is then not judged.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BeamRatings {
+    pub modulus: Option<f64>,
+    max_deflection: Option<f64>,
+    max_stress: Option<f64>,
+}
+
+impl BeamRatings {
+    pub fn of(cfg: &Config) -> Result<Self, ConfigError> {
+        let given = |key: &str| if cfg.get(key).is_ok() { cfg.positive(key).map(Some) } else { Ok(None) };
+        let ratings = Self {
+            modulus: given("beam.section_modulus_m3")?,
+            max_deflection: given("ratings.beam_max_deflection_m")?,
+            max_stress: given("ratings.beam_max_stress_pa")?,
+        };
+        match ratings {
+            Self { modulus: None, max_stress: Some(_), .. } => {
+                Err(ConfigError::Missing("beam.section_modulus_m3 (ratings.beam_max_stress_pa)".into()))
+            }
+            _ => Ok(ratings),
+        }
+    }
+
+    /// The checks `beam-deflection` of the signal `beam.deflection` and `beam-stress` of `beam.stress`.
+    pub fn checks(&self) -> impl Iterator<Item = RatingCheck> {
+        let one = |check, signal: &str, limit: Option<f64>, key: &str| {
+            limit.map(|limit| RatingCheck {
+                check,
+                signal: signal.into(),
+                motor: None,
+                limit,
+                life: false,
+                pair: None,
+                limit_keys: RatingCheck::keys(&[key]),
+            })
+        };
+        [
+            one("beam-deflection", "beam.deflection", self.max_deflection, "ratings.beam_max_deflection_m"),
+            one("beam-stress", "beam.stress", self.max_stress, "ratings.beam_max_stress_pa"),
+        ]
+        .into_iter()
+        .flatten()
+    }
 }
 
 #[cfg(test)]

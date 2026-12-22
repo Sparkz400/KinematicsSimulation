@@ -5,7 +5,7 @@
 use super::search_views::{outdated_mark, scale_color, view_button};
 use super::*;
 use egui_plot::MarkerShape;
-use sim_app::design::{TakeOver, TaskForm, designable};
+use sim_app::design::{StandForm, TakeOver, TaskForm, designable};
 use sim_app::search_views::ViewJob;
 use sim_components::order::{Goal, Place};
 use sim_components::synthesis::{Proposal, roles};
@@ -42,6 +42,10 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
     });
     ui.weak(tr("ui-place-hint"));
     place(ui, model, actions);
+    ui.separator();
+    ui.strong(tr("ui-stand"));
+    ui.weak(tr("ui-stand-hint"));
+    stand(ui, model, &mut inputs.stand, actions);
     ui.separator();
     ui.strong(tr("ui-design-task"));
     ui.weak(tr("ui-design-hint"));
@@ -183,6 +187,78 @@ fn place(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
         };
         scale_bar(ui, &format!("{} {unit}", short(low)), &format!("{} {unit}", short(high)), trail_color);
     }
+}
+
+/// The table to put under the machine, the profiles that would do for it or for the machine's beam, each to be taken over.
+fn stand(ui: &mut Ui, model: &Model, form: &mut StandForm, actions: &mut Vec<Action>) {
+    /// How many of the profiles that keep the limits are listed, the lightest first.
+    const LISTED: usize = 10;
+    let tr = |key: &str| model.tr.tr(key).to_string();
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr("ui-stand-size"));
+        for (axis, value) in ["x", "y", "z"].into_iter().zip(&mut form.size) {
+            let mut mm = *value * 1e3;
+            if ui.add(DragValue::new(&mut mm).speed(5.0).range(50.0..=1e4).prefix(format!("{axis} "))).changed() {
+                *value = mm * 1e-3;
+            }
+        }
+    });
+    ui.horizontal(|ui| {
+        let name = ui.label(tr("ui-stand-profile"));
+        ui.add(TextEdit::singleline(&mut form.profile).desired_width(110.0)).labelled_by(name.id);
+        let names = || sim_components::catalog::profiles().iter().map(|p| p.name.to_string()).collect();
+        catalogue_list(ui, model, "stand-profile", &mut form.profile, names);
+        if ui.button(tr("ui-stand-put")).on_hover_text(tr("ui-stand-put-hint")).clicked() {
+            actions.push(Action::TakeOver(TakeOver::Stand));
+        }
+    });
+    let has_stand = sim_components::stand::given(&model.config);
+    let has_beam = model.config.get("beam.bending_stiffness_nm2").is_ok();
+    if has_stand {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(tr("ui-stand-least-hz"));
+            ui.add(DragValue::new(&mut form.least_hz).speed(0.5).range(1.0..=500.0).suffix(" Hz"));
+            view_button(ui, model, ViewJob::StandProfiles, actions);
+        });
+    }
+    if has_beam {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(tr("ui-stand-most-deflection"));
+            let mut um = form.most_deflection_m * 1e6;
+            if ui.add(DragValue::new(&mut um).speed(1.0).range(1.0..=1e4).suffix(" µm")).changed() {
+                form.most_deflection_m = um * 1e-6;
+            }
+            view_button(ui, model, ViewJob::BeamProfiles, actions);
+        });
+    }
+    let Some((config, beam, found)) = &model.views.profiles else { return };
+    outdated_mark(ui, model, config);
+    if !found.iter().any(|c| c.ok) {
+        ui.colored_label(ink(NOTE), tr("ui-stand-none"));
+        return;
+    }
+    Grid::new("stand-profiles").num_columns(5).striped(true).show(ui, |ui| {
+        let figure = if *beam { "ui-stand-deflection" } else { "ui-stand-hz" };
+        for key in ["ui-stand-profile", "ui-design-weight", figure, "ui-stand-stress"] {
+            ui.label(RichText::new(tr(key)).color(dim()));
+        }
+        ui.end_row();
+        for (i, c) in found.iter().enumerate().filter(|(_, c)| c.ok).take(LISTED) {
+            ui.label(&c.name);
+            ui.label(format!("{:.1}", c.weight));
+            ui.label(match (c.hz, c.deflection) {
+                (_, Some(m)) => format!("{:.0} µm", m * 1e6),
+                (Some(hz), None) => format!("{hz:.1} Hz"),
+                (None, None) => String::new(),
+            });
+            ui.label(format!("{:.1} MPa", c.stress * 1e-6));
+            let take = ui.push_id(("profile", i), |ui| ui.small_button(tr("ui-take-over"))).inner;
+            if take.on_hover_text(tr("ui-take-over-hint")).clicked() {
+                actions.push(Action::TakeOver(TakeOver::Profile(i)));
+            }
+            ui.end_row();
+        }
+    });
 }
 
 /// The task as fields; `all` with those only the expert's tab has.

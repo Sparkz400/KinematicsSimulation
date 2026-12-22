@@ -4,7 +4,7 @@
 //! `EXACT` jobs every order is weighed (Held and Karp 1962: over sets, not over orders), so the answer is the best there
 //! is for the planned times; above, swaps from every start, which give a good order and no proof (`Ordered::proven`).
 
-use crate::analysis::on_all_cores;
+use crate::analysis::{check_cancelled, on_all_cores};
 use crate::collision::{PlanCheck, check_path, obstacles};
 use crate::control::motion_law;
 use crate::profile::Move;
@@ -69,12 +69,18 @@ fn every_order(cost: &[Vec<f64>]) -> Vec<usize> {
     out
 }
 
+/// The most jobs an order is looked for, and the most starts the swapping makes: its time goes with the fourth power of the
+/// jobs.
+const MOST_JOBS: usize = 150;
+const STARTS: usize = 32;
+
 /// The nearest next stop from every start, then, until none helps, a stretch turned round (2-opt) or moved elsewhere
-/// (Or-opt, one to three stops); the shortest of all starts.
+/// (Or-opt, one to three stops); the shortest of all starts, of which `STARTS` spread over the stops are tried.
 fn swapped(cost: &[Vec<f64>]) -> Vec<usize> {
     let n = cost.len();
-    let runs = on_all_cores(n, |start| {
-        let mut order = vec![start];
+    let starts = n.min(STARTS);
+    let runs = on_all_cores(starts, |k| {
+        let mut order = vec![k * n / starts];
         while order.len() < n {
             let last = order[order.len() - 1];
             let next = (0..n).filter(|j| !order.contains(j)).min_by(|a, b| cost[last][*a].total_cmp(&cost[last][*b]));
@@ -90,6 +96,7 @@ fn swapped(cost: &[Vec<f64>]) -> Vec<usize> {
                 }
             };
             for i in 0..n {
+                check_cancelled();
                 for j in i + 1..n {
                     let mut turned = order.clone();
                     turned[i..=j].reverse();
@@ -146,6 +153,9 @@ fn jobs(cfg: &Config) -> Result<Vec<Job>, ConfigError> {
     let picks: Vec<usize> = (0..n).filter(|i| holds(*i) && !holds(i + n - 1)).collect();
     if picks.len() < 2 {
         return Err(ConfigError::Part("error-order-jobs", picks.len().to_string()));
+    }
+    if picks.len() > MOST_JOBS {
+        return Err(ConfigError::Part("error-order-too-many", picks.len().to_string()));
     }
     let apart = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| (x - y) * (x - y)).sum::<f64>();
     // Where each job ends: behind its place (the first segment without the payload), as long as that is nearer.

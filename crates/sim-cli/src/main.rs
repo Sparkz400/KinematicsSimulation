@@ -55,7 +55,7 @@ fn texts(lang: &str, entry: &MachineEntry) -> Translations {
 struct Args(Vec<String>);
 
 /// Options every command takes, each with a value.
-const COMMON: [&str; 14] = [
+const COMMON: [&str; 15] = [
     "--machine-file",
     "--config",
     "--catalog",
@@ -65,6 +65,7 @@ const COMMON: [&str; 14] = [
     "--drive",
     "--belt",
     "--axis",
+    "--beam",
     "--set",
     "--resize",
     "--fault",
@@ -88,13 +89,14 @@ const FLAGS: [&str; 11] = [
 /// The largest count any option takes: far more than a run could use, and exact as an f64.
 const MOST: usize = 1_000_000_000;
 /// The parts of `[parts]` and the option that names each.
-const PART_OPTIONS: [(&str, &str); 6] = [
+const PART_OPTIONS: [(&str, &str); 7] = [
     ("motor", "--motor"),
     ("motor_supply", "--supply"),
     ("gearbox", "--gearbox"),
     ("drive", "--drive"),
     ("belt", "--belt"),
     ("axis", "--axis"),
+    ("beam", "--beam"),
 ];
 /// The ways to say what the machine should do: one at most.
 const MOTIONS: [&str; 4] = ["--cycle", "--move", "--trajectory", "--path"];
@@ -390,6 +392,7 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         Some("why") => &["--path", "--time-optimal"],
         Some("order") => &["--write"],
         Some("place") => &["--goal", "--write"],
+        Some("stand") => &["--table", "--profile", "--at", "--choose", "--write"],
         Some("design") => &[
             "--machines",
             "--vendor",
@@ -455,6 +458,7 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some("why") => design::why(args, tr),
         Some("order") => design::order(args, tr),
         Some("place") => design::place(args, tr),
+        Some("stand") => design::stand(args, tr),
         Some("design") => design::design(args),
         Some("stop") => stop(args, tr),
         Some("accuracy") => accuracy(args, tr),
@@ -509,7 +513,7 @@ fn resized_and_set(args: &Args, entry: &MachineEntry, cfg: &Config) -> Result<Co
         .collect::<Option<_>>()
         .ok_or_else(|| Failure("cli-error-bad-argument", format!("--resize {}", args.options("--resize").join(" "))))?;
     let mut cfg = sim_components::design::resize(entry, cfg, &sizes)?;
-    for assignment in args.options("--set") {
+    for assignment in args.options("--set").into_iter().filter(|a| !names_part(a)) {
         sim_components::set_config_text(entry, &mut cfg, assignment)?;
     }
     Ok(cfg)
@@ -540,10 +544,18 @@ fn named_config(args: &Args) -> Result<(&'static MachineEntry, Config), Failure>
     for (key, option) in PART_OPTIONS {
         let name = if option == "--motor" { motor } else { args.option(option) };
         if let Some(name) = name {
-            cfg.set_text(&format!("parts.{key} = {name:?}"))?;
+            sim_components::set_config_text(entry, &mut cfg, &format!("parts.{key} = {name:?}"))?;
         }
     }
+    // A part named by `--set` is put in as one named by its option, so that the other `--set` go on top of it.
+    for assignment in args.options("--set").into_iter().filter(|a| names_part(a)) {
+        sim_components::set_config_text(entry, &mut cfg, assignment)?;
+    }
     Ok((entry, cfg))
+}
+
+fn names_part(assignment: &str) -> bool {
+    assignment.trim_start().starts_with("parts.")
 }
 
 fn start(args: &Args, tr: &Translations) -> Result<Sim, Failure> {
@@ -1560,8 +1572,11 @@ fn duties(args: &Args, entry: &'static MachineEntry) -> Result<Vec<(Config, f64)
         let mut cfg = sim_components::load_config(entry, &read(file)?)?;
         for (key, option) in PART_OPTIONS {
             if let Some(name) = args.option(option) {
-                cfg.set_text(&format!("parts.{key} = {name:?}"))?;
+                sim_components::set_config_text(entry, &mut cfg, &format!("parts.{key} = {name:?}"))?;
             }
+        }
+        for assignment in args.options("--set").into_iter().filter(|a| names_part(a)) {
+            sim_components::set_config_text(entry, &mut cfg, assignment)?;
         }
         before_parts(args, entry, &mut cfg)?;
         out.push((resized_and_set(args, entry, &sim_components::catalog::resolve(entry, &cfg)?)?, weight));

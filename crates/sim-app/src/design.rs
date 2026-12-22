@@ -52,6 +52,23 @@ impl Default for TaskForm {
     }
 }
 
+/// The table to put under the machine, and what its profiles are chosen for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StandForm {
+    /// Length, width and height, m.
+    pub size: [f64; 3],
+    pub profile: String,
+    /// The limits a profile has to keep: the lowest frequency on the stand, Hz, and the beam's deflection, m.
+    pub least_hz: f64,
+    pub most_deflection_m: f64,
+}
+
+impl Default for StandForm {
+    fn default() -> Self {
+        Self { size: [1.2, 0.8, 0.9], profile: "8 80x80".into(), least_hz: 15.0, most_deflection_m: 1e-4 }
+    }
+}
+
 /// The machines that can be designed: those with laws of size.
 pub fn designable() -> impl Iterator<Item = &'static MachineEntry> {
     MACHINES.iter().copied().filter(|m| !m.design.is_empty())
@@ -124,6 +141,10 @@ pub enum TakeOver {
     Lever(usize),
     Order,
     Place,
+    /// The table of `Inputs::stand` under the machine.
+    Stand,
+    /// A profile of the choice, by its place in it.
+    Profile(usize),
     /// A proposal of the design search, by its place in `Design::all`: opened as the machine shown.
     Proposal(usize),
 }

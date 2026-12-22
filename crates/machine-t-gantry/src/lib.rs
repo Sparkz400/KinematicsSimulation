@@ -220,6 +220,9 @@ struct Beam {
     start: f64,
     ei: f64,
     mode: Option<BeamMode>,
+    /// The beam's own weight, N/m, for its stress.
+    own_weight: f64,
+    ratings: sim_components::beam::BeamRatings,
 }
 
 /// The beam's first vertical mode with the carriage on it (effects.beam_vertical_mode), one more coordinate w, the
@@ -398,6 +401,8 @@ impl TGantry {
                 } else {
                     None
                 },
+                own_weight: cfg.positive("beam.mass_kg_m")? * sim_components::beam::G,
+                ratings: sim_components::beam::BeamRatings::of(cfg)?,
             })
         } else {
             None
@@ -849,6 +854,19 @@ impl TGantry {
         let weight = self.on_beam_weight();
         let at = |x: f64| weight * sim_components::beam::span_compliance(beam.ei, beam.span, beam.start + x);
         (at(x), (at(x + 1e-6) - at(x - 1e-6)) / 2e-6)
+    }
+
+    /// The beam's deflection under the carriage and, where its section modulus is known, the bending stress there: from
+    /// the mode's spring force k w, or the weight on the beam where it only sags, and the beam's own weight.
+    fn beam_signals(&self, s: &[f64], out: &mut Vec<f64>) {
+        let Some(beam) = &self.beam else { return };
+        let (deflection, force) = match self.vertical() {
+            Some(_) => (s[W], beam.stiffness(s[X]) * s[W]),
+            None => (self.sag(s[X]).0, self.on_beam_weight()),
+        };
+        out.push(deflection);
+        let moment = sim_components::beam::span_moment(force, beam.own_weight, beam.span, beam.at(s[X]));
+        out.extend(beam.ratings.modulus.map(|w| moment / w));
     }
 
     /// With effects.beam_vertical_mode (elastic model): the beam and its mode, whose deflection w is a state.
@@ -2332,11 +2350,18 @@ impl Machine for TGantry {
             }));
             out.push(SignalInfo::new("belt.span_detuning", "group-belt", "quantity-span-detuning", ""));
         }
-        if self.vertical().is_some() {
+        if let Some(beam) = &self.beam {
             out.push(SignalInfo::new("beam.deflection", "group-beam", "quantity-deflection", "m"));
+            if beam.ratings.modulus.is_some() {
+                out.push(SignalInfo::new("beam.stress", "group-beam", "quantity-bending-stress", "Pa"));
+            }
         }
         self.effect_infos(&mut out);
         out
+    }
+
+    fn rating_checks(&self) -> Vec<sim_core::RatingCheck> {
+        self.beam.iter().flat_map(|b| b.ratings.checks()).collect()
     }
 
     /// The two guides. Their speeds are those of the carriage along the beam and of the Z axis.
@@ -2391,6 +2416,7 @@ impl Machine for TGantry {
             if let Some(mass) = self.span_mass {
                 self.span_signals(s, mass, out);
             }
+            self.beam_signals(s, out);
             return;
         }
         let sec = self.sections(s);
@@ -2416,9 +2442,7 @@ impl Machine for TGantry {
         if let Some(mass) = self.span_mass {
             self.span_signals(s, mass, out);
         }
-        if self.vertical().is_some() {
-            out.push(s[W]);
-        }
+        self.beam_signals(s, out);
     }
     fn effect_signals(&self, s: &[f64], torque: &[f64], out: &mut Vec<f64>) {
         self.view_signals(s, torque, out);

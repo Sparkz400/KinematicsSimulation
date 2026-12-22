@@ -2,7 +2,7 @@
 //! the config being edited, the scope history, tuning and analysis results. The window code only draws
 //! this and calls its methods.
 
-use crate::design::TakeOver;
+use crate::design::{StandForm, TakeOver};
 use crate::runs::{Channel, History, Quantity, Run, RunKind, RunStore, Units, plot_line};
 use crate::session::{Event, Request, Session, extend_trail};
 use sim_components::analysis::{
@@ -25,8 +25,9 @@ use sim_components::identify::{
 };
 use sim_components::import::{Mapping, decode, import};
 use sim_components::motor_fit::{Identified, QUANTITIES};
+use sim_components::stand::{Table as StandTable, with_profile};
 use sim_components::trace::{Trace, TraceError, differences, overlay_csv, per_axis_fit, replay};
-use sim_components::{Command, CommandError, Sim, path};
+use sim_components::{Command, CommandError, Sim, path, set_config_text};
 use sim_core::{
     Config, ConfigError, Machine, MachineEntry, Mode, MotorInfo, Scene, SignalInfo, TEMPERATURE_PREFIX, TORQUE_PARTS,
     Translations,
@@ -163,8 +164,10 @@ pub struct Inputs {
     pub trace_stiffness: bool,
     /// The config file to open or save.
     pub config_file: String,
-    /// Part names as typed, in the order of `PARTS`: motor article, supply, gearbox, drive, belt and axis; "" for none.
-    pub parts: [String; 6],
+    /// Part names as typed, in the order of `PARTS`: motor article, supply, gearbox, drive, belt, axis and the beam's
+    /// profile; "" for none.
+    pub parts: [String; PARTS.len()],
+    pub stand: StandForm,
     /// The "New machine" dialog while it is open (`new_machine::NewMachine`).
     pub new_machine: Option<NewMachine>,
     /// Frequency response: lowest and highest frequency in Hz, number of frequencies and torque amplitude in
@@ -709,7 +712,7 @@ const NOTES: [&str; 31] = [
     "ui-analysis-figure",
 ];
 /// The names of `[parts]`; a motor of the search goes into the first three, its drive and axis into two more.
-const PARTS: [&str; 6] = sim_components::catalog::PART_KEYS;
+pub const PARTS: [&str; 7] = sim_components::catalog::PART_KEYS;
 const SENSITIVITY_KEYS: [&str; 6] = [
     "ui-analysis-parameter",
     "ui-analysis-low",
@@ -720,7 +723,11 @@ const SENSITIVITY_KEYS: [&str; 6] = [
 ];
 const OPTIMISED_KEYS: [&str; 3] = ["ui-analysis-setting", "ui-analysis-before", "ui-analysis-after"];
 /// Every check a cycle can be judged by (`verdicts`); each has a label "check-<name>".
-pub const CHECKS: [&str; 60] = [
+pub const CHECKS: [&str; 64] = [
+    "beam-deflection",
+    "beam-stress",
+    "stand-first-mode",
+    "stand-stress",
     "motor-peak",
     "motor-thermal",
     "stepper-synchronism",
@@ -1323,6 +1330,7 @@ impl Model {
                 trace_stiffness: false,
                 config_file: String::new(),
                 parts: Default::default(),
+                stand: StandForm::default(),
                 new_machine: None,
                 sweep_from: 5.0,
                 sweep_to: 500.0,
@@ -2977,16 +2985,20 @@ impl Model {
             or_own(candidate.drive, "drive"),
             own("belt"),
             or_own(&candidate.axis, "axis"),
+            own("beam"),
         ];
         self.name_parts(names.each_ref().map(String::as_str));
     }
 
-    /// Names motor, supply, gearbox, drive, belt and axis in `[parts]` of the config and applies it to the running
+    /// Names motor, supply, gearbox, drive, belt, axis and beam in `[parts]` of the config and applies it to the running
     /// simulation. Names the catalogue does not have are refused here, before the config changes.
-    fn name_parts(&mut self, names: [&str; 6]) {
+    fn name_parts(&mut self, names: [&str; PARTS.len()]) {
         let mut config = self.config.clone();
-        let named =
-            PARTS.iter().zip(names).try_for_each(|(key, name)| config.set_text(&format!("parts.{key} = {name:?}")));
+        // A machine without a beam has no such name: only one typed is refused there.
+        let given = |key: &str, name: &str| !name.is_empty() || self.config.get(&format!("parts.{key}")).is_ok();
+        let named = PARTS.iter().zip(names).filter(|(key, name)| given(key, name)).try_for_each(|(key, name)| {
+            sim_components::set_config_text(self.entry, &mut config, &format!("parts.{key} = {name:?}"))
+        });
         match named.and_then(|()| sim_components::catalog::resolve(self.entry, &config)) {
             Ok(_) => {
                 let before = std::mem::replace(&mut self.config, config);
@@ -3033,6 +3045,30 @@ impl Model {
             TakeOver::Place => {
                 let Some((config, found)) = &self.views.place else { return };
                 (config, Ok(found.config.clone()))
+            }
+            TakeOver::Stand => {
+                let form = &self.inputs.stand;
+                let table = self.with_machine(|m| StandTable::place(m)).map(|top| StandTable {
+                    size: form.size,
+                    top,
+                    profile: form.profile.trim().into(),
+                });
+                match table {
+                    Some(table) => (&self.config, table.under(self.entry, &self.config)),
+                    None => return,
+                }
+            }
+            TakeOver::Profile(i) => {
+                let Some((config, beam, found)) = &self.views.profiles else { return };
+                let Some(choice) = found.get(i) else { return };
+                let taken = if *beam {
+                    let mut config = config.clone();
+                    set_config_text(self.entry, &mut config, &format!("parts.beam = {:?}", choice.name))
+                        .map(|()| config)
+                } else {
+                    with_profile(self.entry, config, &choice.name)
+                };
+                (config, taken)
             }
             TakeOver::Proposal(i) => {
                 self.open_proposal(i);

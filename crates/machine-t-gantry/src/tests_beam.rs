@@ -484,3 +484,46 @@ fn the_beams_own_mass_moves_in_the_frame_momentum() {
         assert!((d - f.linear[k]).abs() < 1e-7 * (1.0 + f.linear[k].abs()), "{k}: {d} against {}", f.linear[k]);
     }
 }
+
+/// The beam's stress and its checks by hand: with the carriage in the middle of the 1.3 m span the weight F on it bends the
+/// beam by F L / 4 there (15 kg: 47.8 N m) and its own 3.5 kg/m by q L^2 / 8 = 7.25 N m, over item 8 80x40's section
+/// modulus on edge, 25.29 cm3. The mode at rest and the quasi-static sag say the same. A limit on the stress without a
+/// modulus is refused, the profile named brings the three values, and the limits judge the two signals.
+#[test]
+fn the_beam_is_stressed_as_by_hand_and_judged() {
+    let of = |effect: &str| {
+        let mut cfg = ENTRY.config();
+        for line in [
+            effect,
+            "parts.beam = \"8 80x40\"",
+            "ratings.beam_max_deflection_m = 1e-4",
+            "ratings.beam_max_stress_pa = 6e7",
+        ] {
+            sim_components::set_config_text(&ENTRY, &mut cfg, line).unwrap();
+        }
+        sim_components::catalog::resolve(&ENTRY, &cfg).unwrap()
+    };
+    for effect in ["effects.beam_vertical_mode = true", "effects.beam_sag = true"] {
+        let cfg = of(effect);
+        assert!((cfg.f64("beam.bending_stiffness_nm2").unwrap() - 7e10 * 1.0119e-6).abs() < 1e-6);
+        let gantry = TGantry::new(&cfg).unwrap();
+        let (mut state, mut torque) = (Vec::new(), [0.0; 2]);
+        gantry.equilibrium(&[0.5, 0.0], &mut state, &mut torque);
+        let mut signals = Vec::new();
+        gantry.base_signals(&state, &torque, &mut signals);
+        let at = |id: &str| signals[gantry.signal_infos().iter().position(|s| s.id == id).unwrap()];
+        let (force, own) = (gantry.on_beam_weight(), cfg.f64("beam.mass_kg_m").unwrap() * 9.80665);
+        let stress = (force * 1.3 / 4.0 + own * 1.3 * 1.3 / 8.0) / 2.529e-5;
+        assert!((at("beam.stress") / stress - 1.0).abs() < 1e-6, "{} {stress}", at("beam.stress"));
+        let sag = force * 1.3_f64.powi(3) / (48.0 * 7e10 * 1.0119e-6);
+        assert!((at("beam.deflection") / sag - 1.0).abs() < 1e-6, "{} {sag}", at("beam.deflection"));
+        let checks: Vec<(&str, f64)> = gantry.rating_checks().iter().map(|c| (c.check, c.limit)).collect();
+        assert_eq!(checks, [("beam-deflection", 1e-4), ("beam-stress", 6e7)]);
+    }
+    assert!((sim_components::beam::span_moment(15.0 * 9.80665, 0.0, 1.3, 0.65) - 47.807).abs() < 1e-3);
+    let mut bare = ENTRY.config();
+    for line in ["effects.beam_sag = true", "ratings.beam_max_stress_pa = 6e7"] {
+        sim_components::set_config_text(&ENTRY, &mut bare, line).unwrap();
+    }
+    assert!(TGantry::new(&bare).is_err());
+}

@@ -5,12 +5,13 @@
 //! kinematics on one task (`sim-cli compare-kinematics`); and for the path tab maps of peak torque and following error
 //! over a plane of the workspace, from a grid of short moves (`move_map`). The window draws them in `ui/search_views.rs`.
 
-use crate::design::Designed;
+use crate::design::{Designed, StandForm};
 use crate::model::{Curves, Inputs, Job, Message, Table, short};
 use sim_components::analysis::{Progress, Verdict, utilisation};
 use sim_components::catalog::{self, Candidate, Drives, Options, SUPPLIES, vendor_of};
 use sim_components::order::{Grid, Ordered, Placement, best_order, best_place};
 use sim_components::search::{self, KinematicsRow, Task, TransmissionSweep};
+use sim_components::stand::{Choice, beam_choices, stand_choices};
 use sim_components::synthesis::{Proposal, judge};
 use sim_components::why::{self, Answer};
 use sim_components::{Command, Sim};
@@ -553,9 +554,13 @@ pub enum ViewJob {
     Place,
     /// A machine for the task of `Inputs::task` (`design::design`).
     Design,
+    /// Every profile of the catalogue in the stand, or as the beam (`stand`).
+    StandProfiles,
+    BeamProfiles,
 }
 
 enum Done {
+    Profiles(bool, Vec<Choice>),
     Why(Answer),
     Order(Ordered),
     Place(Placement),
@@ -578,10 +583,27 @@ pub struct Views {
     pub order: Option<(Config, Ordered)>,
     pub place: Option<(Config, Placement)>,
     pub design: Option<Designed>,
+    /// The profiles, true for the beam's, else the stand's.
+    pub profiles: Option<(Config, bool, Vec<Choice>)>,
     /// What the design search under way has simulated so far, and its task: a cancelled one is judged by it.
     pub seen: Arc<Mutex<Vec<Proposal>>>,
     task: Option<Task>,
     jobs: Vec<(ViewJob, Config, Job<Done>)>,
+}
+
+/// The profiles for the stand or the beam against the form's limits, where the config has none of its own.
+fn profiles(entry: &MachineEntry, config: &Config, form: &StandForm, beam: bool) -> Result<Done, ConfigError> {
+    let mut asked = sim_components::catalog::resolve(entry, config)?;
+    let (key, limit) = if beam {
+        ("ratings.beam_max_deflection_m", form.most_deflection_m)
+    } else {
+        ("ratings.stand_min_frequency_hz", form.least_hz)
+    };
+    if asked.get(key).is_err() {
+        sim_components::set_config_text(entry, &mut asked, &format!("{key} = {limit:?}"))?;
+    }
+    let found = if beam { beam_choices(entry, &asked)? } else { stand_choices(entry, &asked)? };
+    Ok(Done::Profiles(beam, found))
 }
 
 impl Views {
@@ -602,6 +624,9 @@ impl Views {
             ViewJob::Order => best_order(entry, &config).map(Done::Order).map_err(refused),
             ViewJob::Place => {
                 best_place(entry, &config, inputs.task.goal, Grid::default()).map(Done::Place).map_err(refused)
+            }
+            ViewJob::StandProfiles | ViewJob::BeamProfiles => {
+                profiles(entry, &config, &inputs.stand, kind == ViewJob::BeamProfiles).map_err(refused)
             }
             ViewJob::Design => crate::design::design(&inputs, &seen).map(|found| Done::Design(Box::new(found))),
         });
@@ -649,6 +674,7 @@ impl Views {
                 Ok(Done::Why(answer)) => self.why = Some((config, answer)),
                 Ok(Done::Order(found)) => self.order = Some((config, found)),
                 Ok(Done::Place(found)) => self.place = Some((config, found)),
+                Ok(Done::Profiles(beam, found)) => self.profiles = Some((config, beam, found)),
                 Ok(Done::Design(found)) => self.design = Some(*found),
                 Err(message) => {
                     said.push(message);

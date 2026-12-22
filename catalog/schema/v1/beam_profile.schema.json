@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:open-drive-catalogue:schema:1:beam_profile",
+  "$comment": "Schema 1 of the catalogue. Every value in SI units, given in each number's \"unit\"; an empty CSV field is a value the source does not give.",
+  "title": "beam_profile",
+  "description": "An extruded aluminium construction profile: one cross-section. The makers name the axes differently: some draw the long side along x, some along y; the columns here follow each maker's drawing.",
+  "type": "object",
+  "required": [
+    "profile",
+    "area_m2",
+    "i_x_m4",
+    "i_y_m4",
+    "mass_kg_m"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "profile": {
+      "type": "string",
+      "description": "The maker's designation: Rexroth's as printed (45x90L), item's with the line before it (8 80x40 light)."
+    },
+    "article": {
+      "type": "string",
+      "description": "The maker's article number of the profile cut to length, where one is given."
+    },
+    "width_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m",
+      "description": "The outer size along x."
+    },
+    "height_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m",
+      "description": "The outer size along y."
+    },
+    "area_m2": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m2",
+      "description": "The cross-section's area."
+    },
+    "i_x_m4": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m4",
+      "description": "Second moment of area about the x axis: bending in the direction of y."
+    },
+    "i_y_m4": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m4",
+      "description": "Second moment of area about the y axis: bending in the direction of x."
+    },
+    "i_t_m4": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m4",
+      "description": "Torsion constant."
+    },
+    "w_x_m3": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m3",
+      "description": "Section modulus about x, as printed."
+    },
+    "w_y_m3": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m3",
+      "description": "Section modulus about y, as printed."
+    },
+    "w_t_m3": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m3",
+      "description": "Section modulus of torsion."
+    },
+    "mass_kg_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg/m",
+      "description": "Mass per metre."
+    }
+  }
+}

@@ -3051,6 +3051,29 @@ fn resize_changes_a_dimension_with_what_hangs_on_it() {
     }
 }
 
+/// `stand --table` writes a config on a table whose members, weights and frequencies it lists; `--choose` finds the lightest
+/// profile that keeps a limit, and picks none without one; `--set parts.beam` and `--beam` put the same profile in.
+#[test]
+fn a_stand_is_built_weighed_and_its_profile_chosen() {
+    let entry = MACHINES[0];
+    let path = scratch(entry, "stand.toml");
+    let out = cli(&["stand", entry.id, "--table", "1.2x0.8x0.9", "--profile", "8 80x80", "--write", &path]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout).lines().count(), 17, "{}", text(&out.stdout));
+    let choose = |set: &[&str]| cli(&[&["stand", entry.id, "--config", &path, "--choose", "stand"], set].concat());
+    let limit = "ratings.stand_min_frequency_hz";
+    assert!(text(&choose(&[]).stderr).contains(limit));
+    let found = text(&choose(&["--set", &format!("{limit} = 15.0")]).stdout);
+    let first = found.lines().find(|l| l.ends_with(",ok")).unwrap();
+    assert!(first.split(',').nth(2).unwrap().parse::<f64>().unwrap() >= 15.0, "{first}");
+    let judged = cli(&["verdicts", entry.id, "--config", &path, "--set", &format!("{limit} = 500.0")]);
+    assert!(text(&judged.stdout).lines().any(|l| l.contains("stand-first-mode") && l.contains("FAIL")));
+    refused(&["stand", entry.id, "--choose", "chair"], "chair");
+    let parts = |named: &[&str]| text(&cli(&[&["parts", entry.id], named].concat()).stdout);
+    assert!(parts(&["--beam", "8 80x40"]).contains("beam,8 80x40,1.3,item"));
+    assert_eq!(parts(&["--beam", "8 80x40"]), parts(&["--set", "parts.beam=\"8 80x40\""]));
+}
+
 /// `why` splits the cycle's time without a rest, and its levers are runs of their own; `place --write` writes a config
 /// the machine takes; `order` says that a cycle of one job has nothing to order; `design` writes three configs that keep
 /// the task, and exits 1 with the reasons where nothing does it.

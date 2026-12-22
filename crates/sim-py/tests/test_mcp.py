@@ -289,7 +289,7 @@ def test_over_stdio_as_a_client_starts_it():
             return tools, r
 
     tools, r = anyio.run(go)
-    assert len(tools.tools) == 21
+    assert len(tools.tools) == 24
     assert [m["id"] for m in r.structured_content["machines"]] == [m["id"] for m in ks.machines()]
     json.dumps(r.structured_content)
 
@@ -513,3 +513,12 @@ def test_a_task_gives_a_machine_and_why_gives_a_change():
     assert found["proposals"]["lightest"]["passes"] and set(found["saved_as"]) <= set(server._sessions)
     error, text = calls(("design_machine", {"task_toml": "pick = 3"}))[0]
     assert error and "pick" in text
+
+
+def test_a_tasks_set_lines_name_no_file_outside_the_folder(monkeypatch, tmp_path):
+    monkeypatch.setenv("KINEMATICS_SIM_MCP_IN_DIR", str(tmp_path / "in"))
+    secret = (tmp_path / "secret.csv").as_posix()
+    task = "pick = [-0.15, 0.0, 0.0]\nplace = [0.15, 0.0, 0.0]\npayload_kg = 1.0\nrate_per_min = 40\n"
+    for line in (f'arm.urdf_file = "{secret}"', f'arm = {{ urdf_file = "{secret}" }}', f'"arm"."urdf_file" = "{secret}"'):
+        error, text = calls(("design_machine", {"task_toml": f"{task}set = ['{line}']", "machines": [AXIS]}))[0]
+        assert error and "KINEMATICS_SIM_MCP_IN_DIR" in text and secret not in text

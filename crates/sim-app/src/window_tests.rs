@@ -2865,3 +2865,39 @@ fn a_task_gives_a_machine_to_open() {
     assert!(d.state().model.config == config && d.state().model.views.design.is_some());
     d.frames(5);
 }
+
+/// The design tab's stand: a table put under the machine is in the config and in the scene, its profiles are found, and
+/// one taken over replaces it; undone, the machine stands as before.
+#[test]
+fn a_machine_is_put_on_a_table_and_its_profile_chosen() {
+    use sim_app::search_views::ViewJob;
+    let mut d = Driver::new();
+    d.tab("ui-design");
+    let before = d.state().model.config.clone();
+    d.button_of("ui-stand-put");
+    d.wait("the stand", |d| sim_components::stand::given(&d.state().model.config));
+    let members = |d: &Driver| {
+        let mut scene = sim_core::Scene::default();
+        d.state().model.with_machine(|m| {
+            let (mut s, mut t) = (Vec::new(), vec![0.0; m.motors().len()]);
+            m.equilibrium(&d.state().model.config.f64s("start.pose").unwrap(), &mut s, &mut t);
+            m.scene(&s, &mut scene);
+        });
+        scene.parts.iter().filter(|p| p.id == "stand-member").count()
+    };
+    // Sixteen members, each in two halves.
+    assert_eq!(members(&d), 32);
+    let model = &mut d.state_mut().model;
+    model.views.start(ViewJob::StandProfiles, model.entry, &model.config, &model.inputs);
+    d.wait_result("the profiles", |d| d.state().model.views.profiles.is_some());
+    let (_, beam, found) = d.state().model.views.profiles.clone().unwrap();
+    let i = found.iter().position(|c| c.ok).expect("some profile is stiff enough");
+    assert!(!beam && found[i].hz.unwrap() >= 15.0 && found[..i].iter().all(|c| c.hz.unwrap() < 15.0));
+    d.settle();
+    d.state_mut().model.take_over(TakeOver::Profile(i));
+    let member = &d.state().model.config.array("stand.member").unwrap()[0];
+    assert_eq!(member.get("profile").and_then(|p| p.as_str()), Some(found[i].name.as_str()));
+    d.state_mut().model.undo();
+    d.state_mut().model.undo();
+    assert!(d.state().model.config == before);
+}

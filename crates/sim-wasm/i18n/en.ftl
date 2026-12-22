@@ -140,3 +140,4 @@ web-note = Note
 web-scopes = Scopes over one pass of the cycle or the path
 web-scopes-help = Drag across a scope to zoom in, Ctrl + wheel to zoom, double-click or Reset for the whole pass; hover for the values.
 web-reset-zoom = Reset zoom
+web-part-beam = Beam profile (catalogue)
