@@ -4,6 +4,7 @@
 //! view's own controls over the view. Everything shown comes from the model and the translation files; no text for
 //! the user is written here.
 
+use crate::stage::Quality;
 use bevy_egui::egui::{
     self, Align, Checkbox, Color32, ComboBox, CornerRadius, DragValue, FontData, FontDefinitions, FontFamily, FontId,
     Frame, Grid, Label, Layout, Margin, Rect, RichText, ScrollArea, Sense, Slider, Stroke, TextEdit, TextStyle,
@@ -163,6 +164,10 @@ pub struct Overlays {
     pub travel: bool,
     /// The camera without perspective: parallel lines stay parallel and sizes do not shrink with distance.
     pub ortho: bool,
+    /// The camera turns slowly round the machine by itself.
+    pub turntable: bool,
+    /// How much the view asks of the graphics card.
+    pub quality: Quality,
 }
 
 /// The grid's spacing in m: 1, 2 or 5 times a power of ten, the one that gives about ten cells across `width`.
@@ -690,6 +695,7 @@ pub fn view_controls(ui: &mut Ui, model: &Model, overlays: Overlays, view: ViewI
             ui.checkbox(&mut shown.grid, tr("ui-view-grid")).on_hover_text(tr("ui-view-grid-hint"));
             ui.checkbox(&mut shown.travel, tr("ui-view-travel")).on_hover_text(tr("ui-view-travel-hint"));
             ui.checkbox(&mut shown.ortho, tr("ui-view-ortho")).on_hover_text(tr("ui-view-ortho-hint"));
+            ui.checkbox(&mut shown.turntable, tr("ui-view-turntable")).on_hover_text(tr("ui-view-turntable-hint"));
             if shown != overlays {
                 actions.push(Action::Overlays(shown));
             }
@@ -730,6 +736,17 @@ pub fn view_controls(ui: &mut Ui, model: &Model, overlays: Overlays, view: ViewI
                 ui.radio_value(&mut shown.trail, color, tr(key));
             }
             ui.checkbox(&mut shown.tube, tr("ui-view-tube")).on_hover_text(tr("ui-view-tube-hint"));
+            if shown != overlays {
+                actions.push(Action::Overlays(shown));
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            let mut shown = overlays;
+            ui.label(tr("ui-view-quality")).on_hover_text(tr("ui-view-quality-hint"));
+            for quality in Quality::ALL {
+                let label = tr(&format!("ui-view-quality-{}", quality.id()));
+                ui.radio_value(&mut shown.quality, quality, label).on_hover_text(tr("ui-view-quality-hint"));
+            }
             if shown != overlays {
                 actions.push(Action::Overlays(shown));
             }
