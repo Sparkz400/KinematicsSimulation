@@ -324,6 +324,7 @@ pub enum Action {
     /// The faults of the config, as the panel now has them; a new one of a part and kind; one taken out.
     Faults(Vec<sim_app::model::FaultEntry>),
     AddFault(String, String),
+    DiagnoseFaults,
     RemoveFault(usize),
     RemoveWaypoint(usize),
     /// Look for a way round the obstacles (`Model::find_route`), take it (`apply_route`) or drop what was found.
@@ -1151,6 +1152,21 @@ fn faults(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
             actions.push(Action::RemoveFault(i));
         } else if edited != list {
             actions.push(Action::Faults(edited));
+        }
+        if model.job_progress(JobRef::Diagnosis).is_some() {
+            ui.horizontal(|ui| job_bar(ui, model, JobRef::Diagnosis, 50.0, actions));
+        } else if !list.is_empty()
+            && ui.button(tr("ui-fault-diagnose")).on_hover_text(tr("ui-fault-diagnose-hint")).clicked()
+        {
+            actions.push(Action::DiagnoseFaults);
+        }
+        if let Some((config, found)) = &model.insight.diagnosis {
+            if *config != model.config {
+                ui.label(RichText::new(tr("ui-fault-diagnosis-old")).small().color(dim()));
+            }
+            for line in found.lines(&model.tr) {
+                ui.label(RichText::new(line).small());
+            }
         }
         let choices = model.fault_choices();
         if choices.is_empty() {
