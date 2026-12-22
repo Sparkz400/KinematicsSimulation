@@ -2077,6 +2077,18 @@ impl Machine for CableRobot {
             }
         }
     }
+    fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        self.winches.iter().enumerate().map(|(k, j)| (k, &j.gearbox.loose)).collect()
+    }
+    fn loose_mut(&mut self) -> Vec<&mut sim_core::Loose> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        self.winches.iter_mut().map(|j| &mut j.gearbox.loose).collect()
+    }
     fn memory(&self) -> Vec<f64> {
         sim_components::mech::Gearbox::anchors(self.winches.iter().map(|j| &j.gearbox))
     }

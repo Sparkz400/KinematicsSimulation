@@ -5657,3 +5657,24 @@ and snapshot updated); the SGD7S-210D/-260D/-280D/-370D minimum external resista
 (position based). Not checked: Kollmorgen AKM/AKM2G/AKD (Cloudflare bot check on kollmorgen.com, not bypassed), Rexroth
 MS2N (manual behind a sign-in), Beckhoff AM8000 shaft drawings (no renderer). Section 7 of the open-items list and the
 TODO name them.
+
+## Faults: the slip and the play element (Phase 4, block D1, 2026-12-22)
+
+- **One interface, not a state.** `sim_core::Loose` (limit, half play, slipped, heat) per drive, belt end and web, given out by
+  `Machine::loose`; `inject::LOOSE_KINDS` says which end a kind loosens and `Sim::loosen` sets the limits. The slip is in the
+  snapshot (`slipped`), not in the machine's state or memory: no signal list, state length or golden file changes, and the
+  controller's pristine model cannot learn of it. FMU state format 9.
+- **Slip** is an elastic-plastic return at the step's end with the force capped within the step (`Gearbox::slide`, `Belt::pay_out`,
+  the winder's `slid_web`); the heat, limit times way, is the budget's row `fault`. **Play** widens the dead zone of the drive.
+- **By hand** (`faults_loose.rs`): pulley 0.05 x 3.8 N m x 5 / 0.02 m = 47.5 N, 7.60 m/s^2 on 6.25 kg; clamp 30 N, 5 m/s^2 on
+  6 kg; lost motion 0.2, 0.2 and 0.1 mm (bore, nut, bearing); pin clearance over the arm's length; the web gives the winder's
+  roller 3.1 N. Each to 1 % (the web 3 %). With `Sim::loosen` without effect nine of the ten tests fail.
+- **Found by the budget.** The rack left 35 J of 286 J open: the Maxwell arm in parallel went on winding with the twist the
+  slide takes back at the step's end; it now winds no further than the springs hold (2.8e-5 J). The winder 8.6 J of 768 J: the
+  spans pulled further apart within a step than the web's friction holds; `eval` takes the tensions after the slide
+  (1.9e-7 J of 412 J). A limit that falls onto a preloaded belt lets go of the store, not of the limit's work: 0.19 J of 4.0 J on
+  the single axis's clamp, now 1.8e-6 J (`Loose::lets_go`).
+- **Open.** The D3 with nothing left to hold its arms is open by 0.017 J in its first 70 ms, at severity 1 of stripped teeth as with
+  `drive.1/shear` (-0.012 J), which was there before; the slide itself adds nothing (1e-6 J over 17 J of heat). Not built: play in a serial
+  arm's own bearings, in the linear delta's rods, in the crank's and the toggle's pins; guide preload play; the wafer on the
+  effector and the roll on its core; a clamp that takes belt back.

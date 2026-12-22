@@ -1331,6 +1331,21 @@ impl Machine for Crane {
         self.measure_reach(s);
     }
 
+    fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
+        if !self.elastic_drives {
+            return Vec::new();
+        }
+        // The bridge's second side turns with motor 0's drive.
+        let side = self.side_b.iter().map(|j| (0, &j.gearbox.loose));
+        self.drives.iter().enumerate().map(|(k, j)| (k, &j.gearbox.loose)).chain(side).collect()
+    }
+    fn loose_mut(&mut self) -> Vec<&mut sim_core::Loose> {
+        if !self.elastic_drives {
+            return Vec::new();
+        }
+        self.drives.iter_mut().chain(self.side_b.iter_mut()).map(|j| &mut j.gearbox.loose).collect()
+    }
+
     /// What the gearboxes' hysteresis carries between steps (elastic drives only).
     fn memory(&self) -> Vec<f64> {
         if !self.elastic_drives {

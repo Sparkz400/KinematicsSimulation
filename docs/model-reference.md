@@ -2675,7 +2675,7 @@ Source: [`inject.rs`](../crates/sim-components/src/inject.rs) (the schedule), `S
 - **The machine works from what it was built with.** `set_fault(part, kind, severity)` is a setting, not an increment: a
   machine keeps its built values and gives the faulted ones as a function of the severity, so the same severity is the same
   machine whatever came before. After `Sim::restore` and `Sim::reconfigure` the simulation sets every fault again (a rebuilt
-  machine is healthy); the snapshot carries the severities, and the FMU's serialized state is format 7 (it carries the faults themselves, so a state set on another instance has the injected ones).
+  machine is healthy); the snapshot carries the severities, and the FMU's serialized state is format 9 (it carries the faults themselves, so a state set on another instance has the injected ones).
 - **The controller does not know.** With faults in the config and `fault_options.controller_knows` off, the simulation keeps
   a second machine built without them (`model`) and the controller reads that one (`Controller::update`: feedforward, the
   friction it expects, the torque the monitor compares). It is never stepped; before each step it is given what the machine
@@ -2700,6 +2700,24 @@ Source: [`inject.rs`](../crates/sim-components/src/inject.rs) (the schedule), `S
   results yet.
 - **Signals.** `fault.active_count`, `fault.severity_max`, `fault.tripped` (a drive has tripped), `fault.energy` (J), at the
   end of the signal list, 0 without faults: a signal list that depends on the config would not do for an FMU.
+- **What comes loose: slip** (`sim_core::Loose`, `Machine::loose`; `mech::Gearbox::slide`, `Belt::pay_out`, the winder's `slide_web`). A
+  connection of a drive train holds a limit M_max: full × the motor's peak torque / severity, times the ratio at the
+  output. What its springs carry is capped there within the step, and at the step's end the twist x beyond the x_h that
+  holds M_max has slid (elastic-plastic return): the slip grows by x - x_h, its friction has taken M_max |x - x_h|, booked in
+  the budget's row `fault`. So the motor turns on, the load gets M_max and no more, and the springs unwind first at a
+  reversal. The drive's backlash, stiffness curve, hysteresis and Maxwell arm stay as they are on the spring's side. By hand
+  (`faults_loose.rs`): on the bare single axis 0.05 × 3.8 N m × 5 / 0.02 m = 47.5 N moves 6.25 kg at 7.60 m/s² where the move
+  asks for 10. A belt's clamp lets belt out of its section above F_max = full × pretension / severity, one way only (a belt
+  cannot push itself back): at a tenth of 300 N the carriage of 6 kg gets 30 N, 5 m/s². The web on the winder's roller
+  slides where its two spans' tensions differ by more than the capstan ratio exp(π μ / s); with 100 N and μ 0.01 the roller
+  gets 3.1 N of the 5.5 N it needs. The slip is not in the machine's state or `memory`, so the controller's pristine model
+  knows nothing of it; a snapshot and a rebuild (`reconfigure`, `sync_plant`) carry it.
+- **What comes loose: play.** Adds severity × full of lost motion to the drive's own backlash, in the same dead zone with
+  the same contact (the flanks push, never pull; `Gearbox::beyond`): a worn pulley bore in rad at the pulley, a loose nut and an
+  axially loose fixed bearing in m at the screw's carriage, a clearance c in the pins of a parallel machine as c / l at a
+  drive with the arm length l (the arm's whole inertia then stands on the platform's side of the play). By hand: the lost
+  motion of a slow move there and back is the play, 0.2 mm of a bore of 0.01 rad at 20 mm. At severity 0 the limit is
+  infinite and the play 0, and the arithmetic is the healthy one to the bit.
 - **The guide's friction fault** (single axis `guide`, T-gantry `guide.x` and `guide.z`, `friction`): Coulomb, stiction and viscous friction of the guide times
   1 + severity (A - 1), A the law `guide_friction_at_full` (`faults.toml`, [estimate] 5, a guide that has lost its
   lubrication or runs in dirt carries three to ten times its friction). By hand: severity 0.5 and A = 5 give 3; a ramp of
