@@ -531,10 +531,8 @@ fn remedy(check: &str) -> &'static [&'static str] {
         | "singularity"
         | "crank-ball-joint"
         | "crank-dead-centre"
-        | "platform-ball-joint"
-        | "tripod-cone-angle"
-        | "tripod-revolute-angle"
-        | "tripod-leg-stroke" => &["shorter"],
+        | "platform-ball-joint" => &["shorter"],
+        c if ["-cone-angle", "-revolute-angle", "-leg-stroke"].iter().any(|end| c.ends_with(end)) => &["shorter"],
         "press-capacity" | "frame-deflection" | "upper-link-force" | "lower-link-force" | "crank-bearing-load" => {
             &["gentler"]
         }
@@ -550,10 +548,10 @@ fn remedy(check: &str) -> &'static [&'static str] {
         | "thermal-warm-start"
         | "inertia-ratio"
         | "effector-direction"
-        | "tripod-parasitic"
         | "disc-pressure-angle"
         | "web-slack"
         | "mover-gap" => &[],
+        c if c.ends_with("-parasitic") => &[],
         _ => &["gentler-slower", "lighter-slower", "lighter", "slower"],
     }
 }
