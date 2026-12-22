@@ -42,7 +42,7 @@ use bevy_egui::{
 use look::{Design, Drawn, Solids, Textures};
 use orbit::Orbit;
 use sim_app::design::TakeOver;
-use sim_app::model::{Analysis, JobRef, Message, Model};
+use sim_app::model::{Analysis, Draw, JobRef, Message, Model};
 use sim_app::runs::{History, Run, RunKind, Units, trail_until};
 use sim_app::session::{Event, Request, Session, TrailPoint};
 use sim_app::settings::{self, Settings};
@@ -1948,10 +1948,12 @@ fn panels(
         let redo = ctx.input_mut(|i| {
             i.consume_key(command | egui::Modifiers::SHIFT, egui::Key::Z) || i.consume_key(command, egui::Key::Y)
         });
+        // The schematic's own steps while it is open.
+        let drawing = state.model.drawing.is_some();
         if redo {
-            actions.push(Action::Redo);
+            actions.push(if drawing { Action::Draw(Draw::Redo) } else { Action::Redo });
         } else if ctx.input_mut(|i| i.consume_key(command, egui::Key::Z)) {
-            actions.push(Action::Undo);
+            actions.push(if drawing { Action::Draw(Draw::Undo) } else { Action::Undo });
         }
     }
     if let Some(ask) = &state.ask {
@@ -1963,6 +1965,7 @@ fn panels(
         ui::unsaved(ctx, &state.model, key, &mut actions);
     } else {
         ui::new_machine(ctx, &state.model, &mut actions);
+        ui::schematic::window(ctx, &state.model, &mut actions);
     }
 
     for action in actions {
@@ -1973,6 +1976,30 @@ fn panels(
             Action::Machine(entry) => switch_machine(state, entry),
             Action::NewMachine if model.dirty() => state.ask = Some(Ask::New),
             Action::NewMachine => new_machine(state),
+            Action::Draw(what) => draw(state, what),
+            Action::OpenAssembly(carrier, upright) => {
+                let picked = rfd::FileDialog::new().add_filter("toml", &["toml"]).pick_file();
+                match picked.map(std::fs::read_to_string) {
+                    Some(Ok(part)) => draw(state, Draw::Insert(part, carrier, upright)),
+                    Some(Err(e)) => model.messages.push(("ui-file-unreadable", e.to_string())),
+                    None => {}
+                }
+            }
+            Action::SaveAssembly(axis) => {
+                let part = model.drawing.as_ref().map(|d| sim_app::schematic::assembly(&d.text, &axis));
+                match part {
+                    Some(Ok(part)) => {
+                        if let Some(path) = save_path("toml", "toml", &format!("axis-{axis}.toml")) {
+                            match sim_core::files::write_atomic(&path, &part) {
+                                Ok(()) => model.messages.push(("schematic-axis-kept", path.display().to_string())),
+                                Err(e) => model.messages.push(("ui-export-failed", format!("{}: {e}", path.display()))),
+                            }
+                        }
+                    }
+                    Some(Err(e)) => model.messages.push(e),
+                    None => {}
+                }
+            }
             Action::TakeOver(TakeOver::Proposal(i)) if model.dirty() && !(simple && model.only_sliders()) => {
                 state.ask = Some(Ask::Proposal(i))
             }
@@ -2210,6 +2237,17 @@ fn new_machine(state: &mut State) {
     let Some(form) = state.model.inputs.new_machine.clone() else { return };
     if state.model.new_machine(&form) {
         state.model.inputs.new_machine = None;
+        state.part_ids.clear();
+        state.panels.part = None;
+        forget_run(state);
+        go_live(state);
+        state.recorded.clear();
+    }
+}
+
+/// A change of the schematic; where it makes another machine, the view starts over with it.
+fn draw(state: &mut State, what: Draw) {
+    if state.model.draw(what) {
         state.part_ids.clear();
         state.panels.part = None;
         forget_run(state);

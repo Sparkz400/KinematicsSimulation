@@ -26,6 +26,7 @@ use toml::Value;
 
 pub mod cycle;
 mod design;
+pub mod schematic;
 mod search_views;
 pub mod simple;
 
@@ -328,6 +329,12 @@ pub enum Action {
     Machine(&'static MachineEntry),
     /// Make and open the machine the "New machine" dialog describes (`Model::new_machine`).
     NewMachine,
+    /// A change of the schematic (`Model::draw`).
+    Draw(sim_app::model::Draw),
+    /// An axis saved to a file by `SaveAssembly`, asked for and put on a body (the frame), level or standing up.
+    OpenAssembly(Option<String>, bool),
+    /// An axis with everything that makes it one, to a file.
+    SaveAssembly(String),
     Language(&'static str),
     Pause(bool),
     Speed(f64),
@@ -2513,6 +2520,9 @@ fn config(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Act
         }
         if ui.button(tr("ui-new-machine")).clicked() {
             inputs.new_machine = Some(sim_app::model::NewMachine::new(0));
+        }
+        if ui.button(tr("schematic-open")).on_hover_text(tr("schematic-open-hint")).clicked() {
+            actions.push(Action::Draw(sim_app::model::Draw::Open));
         }
         let report = ui
             .add_enabled(!model.report_running(), egui::Button::new(tr("ui-report-export")))

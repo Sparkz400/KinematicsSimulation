@@ -110,6 +110,11 @@ impl Family {
         })
     }
 
+    /// The machine file's text.
+    pub fn template(&self) -> &'static str {
+        self.template
+    }
+
     pub fn fields(&self) -> &[Field] {
         &self.read().fields
     }
