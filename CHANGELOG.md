@@ -13,6 +13,9 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
   `gearbox/teeth_stripped`, `clamp/slip`, `web/slip`; the friction's heat is the budget's row `fault`) and play
   (`pulley/bore_wear`, `screw/nut_loose`, `screw/bearing_play`, `joint/pin_wear`), on every machine with such a part and an
   elastic model, one drive alone with `pulley.<motor>`. The serialized FMU state is format 9 (it carries what has slipped).
+- Faults: a connection that slides while its limit falls books the limit times the way (it was up to 30 % too much), the drive's
+  Maxwell arm counts towards what a loose connection holds, the winder's web damping follows the sliding web, and an injected or
+  cleared fault books the change of the machine's stored energy.
 - Fault injection into a running simulation: `Sim::inject`, the Python `faults`, `fault_run`, `Sim.inject_fault` and
   `Sim.fault_report`, the MCP tools `list_faults`, `inject_fault`, `clear_faults` and `run_with_faults`, the OPC UA
   node `command.fault` and the FMU string input `command.fault` (`PART:KIND[:SEVERITY]`); `sim-cli faults MACHINE`

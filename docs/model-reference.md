@@ -2702,15 +2702,16 @@ Source: [`inject.rs`](../crates/sim-components/src/inject.rs) (the schedule), `S
   end of the signal list, 0 without faults: a signal list that depends on the config would not do for an FMU.
 - **What comes loose: slip** (`sim_core::Loose`, `Machine::loose`; `mech::Gearbox::slide`, `Belt::pay_out`, the winder's `slide_web`). A
   connection of a drive train holds a limit M_max: full × the motor's peak torque / severity, times the ratio at the
-  output. What its springs carry is capped there within the step, and at the step's end the twist x beyond the x_h that
+  output. What its springs, hysteresis and Maxwell arm carry together is capped there within the step, and at the step's end the twist x beyond the x_h that
   holds M_max has slid (elastic-plastic return): the slip grows by x - x_h, its friction has taken M_max |x - x_h|, booked in
   the budget's row `fault`. So the motor turns on, the load gets M_max and no more, and the springs unwind first at a
-  reversal. The drive's backlash, stiffness curve, hysteresis and Maxwell arm stay as they are on the spring's side. By hand
+  reversal. Where M_max falls during a severity ramp, what stood beyond the old limit has slid at the new one and only the
+  rest goes with the springs' store (`Loose::fell_from`). Hysteresis that alone would hold more than M_max holds M_max. The drive's backlash, stiffness curve, hysteresis and Maxwell arm stay as they are on the spring's side. By hand
   (`faults_loose.rs`): on the bare single axis 0.05 × 3.8 N m × 5 / 0.02 m = 47.5 N moves 6.25 kg at 7.60 m/s² where the move
   asks for 10. A belt's clamp lets belt out of its section above F_max = full × pretension / severity, one way only (a belt
   cannot push itself back): at a tenth of 300 N the carriage of 6 kg gets 30 N, 5 m/s². The web on the winder's roller
-  slides where its two spans' tensions differ by more than the capstan ratio exp(π μ / s); with 100 N and μ 0.01 the roller
-  gets 3.1 N of the 5.5 N it needs. The slip is not in the machine's state or `memory`, so the controller's pristine model
+  slides where its two spans' tensions differ by more than the capstan ratio exp(π μ / s); with 100 N and μ / s 0.01 the roller
+  gets 3.1 N of the 5.5 N it needs. The web's damper then takes the strain rate of a web that slides. The slip is not in the machine's state or `memory`, so the controller's pristine model
   knows nothing of it; a snapshot and a rebuild (`reconfigure`, `sync_plant`) carry it.
 - **What comes loose: play.** Adds severity × full of lost motion to the drive's own backlash, in the same dead zone with
   the same contact (the flanks push, never pull; `Gearbox::beyond`): a worn pulley bore in rad at the pulley, a loose nut and an
