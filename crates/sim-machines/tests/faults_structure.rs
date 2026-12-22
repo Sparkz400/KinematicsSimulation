@@ -476,3 +476,38 @@ fn the_budget_closes_with_the_cable_faults() {
         }
     }
 }
+
+/// Broken by hand while it runs and then told to be whole again, or broken in a second place: refused, or carried on without a NaN.
+#[test]
+fn a_break_injected_and_taken_back_leaves_a_machine_that_runs() {
+    for (id, edits, one, other) in [
+        ("delta-d3", &[][..], "rod.1:rod_break", "rod.4:rod_break"),
+        ("delta-d3", &["effects.link_elasticity = true"], "arm.1:arm_break", "rod.4:rod_break"),
+        ("delta-linear", &[], "rod.1:rod_break", "rod.6:rod_break"),
+        ("delta-h4", &[], "rod.1:rod_break", "rod.4:rod_break"),
+        ("urdf-arm", &[], "link.4:link_break", "link.2:link_break"),
+        ("palletiser", &["effects.bar_rocking = true"], "bar.2:bar_break", "link.2:link_break"),
+    ] {
+        let entry = find(id).unwrap();
+        let whole = format!("{one}:0");
+        for next in [vec![whole.as_str()], vec![other, whole.as_str()]] {
+            let mut cfg = config(id, edits, "");
+            let mut sim = Sim::new(entry, &cfg).unwrap();
+            sim.run(0.02, |_| {});
+            sim.inject(entry, &mut cfg, one).unwrap();
+            sim.run(0.1, |_| {});
+            assert!(fallen(&sim).is_some(), "{id} {one}");
+            for next in next {
+                let said = sim.inject(entry, &mut cfg, next);
+                let before = sim.machine.energy(&sim.state);
+                sim.run(0.05, |_| {});
+                let energy = sim.machine.energy(&sim.state);
+                println!("{id} {one} then {next}: {said:?}, tool {:?}, energy {before} to {energy} J", tool(&sim));
+                assert!(
+                    sim.state.iter().all(|v| v.is_finite()) && energy.is_finite(),
+                    "{id} {one} then {next}: {said:?}"
+                );
+            }
+        }
+    }
+}

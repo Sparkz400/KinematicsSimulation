@@ -20,7 +20,7 @@ impl LinearDelta {
     /// along the carriage's width.
     fn joints(&self, r: usize) -> (V3, V3) {
         let (c, s) = self.legs.azimuth[r / 2];
-        let side = if r % 2 == 0 { -0.5 } else { 0.5 } * self.rod_spacing;
+        let side = if r.is_multiple_of(2) { -0.5 } else { 0.5 } * self.rod_spacing;
         let at = |radius: f64| [radius * c - side * s, radius * s + side * c, 0.0];
         (at(self.column_radius), at(self.plate_radius))
     }

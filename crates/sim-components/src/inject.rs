@@ -198,7 +198,7 @@ pub fn fault_table(entry: &sim_core::MachineEntry, cfg: &Config) -> Result<Vec<F
 /// Kinds of failure where a part breaks off: on a machine without a model of itself broken that way they are refused with their own
 /// message (`error-fault-not-modelled`), not as an unknown kind. Which machines have one: `Machine::fault_parts`
 /// (`docs/development/fault-implementation-plan.md`, Phase 5).
-const BREAKS: [&str; 5] = ["rod_break", "arm_break", "link_break", "arm_fall", "bar_break"];
+pub(crate) const BREAKS: [&str; 5] = ["rod_break", "arm_break", "link_break", "arm_fall", "bar_break"];
 
 /// Whether `cfg` lists a fault of kind `kind` with a severity above 0, for a machine whose broken state needs states of its own.
 pub fn asked_for(cfg: &Config, kind: &str) -> bool {
