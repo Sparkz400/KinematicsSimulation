@@ -217,6 +217,9 @@ pub struct Sim {
     /// The path the config's `[path]` gives in place of the cycle (`with_path`): what the analysis of the cycle runs
     /// instead (`analysis::analyse_cycle_with`), and so the verdicts, the search and the optimiser. `None`: the cycle.
     pub path: Option<PathRun>,
+    /// With `profile.time_optimal_cycle_limits` the config whose limits over the cycle a time-optimal path keeps too
+    /// (`Controller::within_cycle_limits`); `None` without.
+    cycle_limits: Option<Config>,
     /// The clearance to the nearest obstacle after the last step, and the least since the start, m; infinite without
     /// obstacles. Checked every base step.
     pub clearance: f64,
@@ -595,8 +598,8 @@ impl Sim {
     pub fn new(entry: &MachineEntry, cfg: &Config) -> Result<Self, ConfigError> {
         // Parts the config names bring their catalogue values; the caller's config keeps the names.
         let cfg = &crate::catalog::resolve(entry, cfg)?;
-        let machine = (entry.build)(cfg)?;
-        let (injection, model) = injection_of(entry, cfg, machine.as_ref())?;
+        let mut machine = (entry.build)(cfg)?;
+        let (injection, mut model) = injection_of(entry, cfg, machine.as_ref())?;
         let rebuild = rebuild_of(entry, cfg, &injection);
         let (dt, substeps) = timing(cfg)?;
         let start = start_pose(cfg, machine.as_ref())?;
@@ -606,7 +609,9 @@ impl Sim {
         machine.equilibrium(&start, &mut state, &mut torque);
         let build = || (entry.build)(cfg);
         let own_parts = crate::collision::PlanCheck::at_start(min_clearance, machine.as_ref(), &state, &start, build)?;
-        let control = Controller::new(cfg, machine.as_ref(), &state)?;
+        let mut control = Controller::new(cfg, machine.as_ref(), &state)?;
+        let budgets = control.cycle_budgets(cfg, model.as_deref_mut().unwrap_or(machine.as_mut()), carry)?;
+        control.set_cycle_budgets(budgets);
         let limit_violations = check_limits(machine.as_ref(), &control.motor_drives(machine.as_ref()));
         let (heated, part_heating) = (heated_parts(cfg, machine.as_ref())?, heats(cfg)?);
         let motors = torque.len();
@@ -643,6 +648,7 @@ impl Sim {
             crash: cfg.bool("effects.crash")?,
             min_clearance,
             path: path_run(cfg)?,
+            cycle_limits: cycle_limits(cfg)?,
             clearance: f64::INFINITY,
             least_clearance: f64::INFINITY,
             contact: None,
@@ -723,13 +729,18 @@ impl Sim {
             cfg.non_negative("profile.min_clearance_m")?,
         );
         // On a machine of their own: this one's state is adopted below, not taken at the start pose.
-        let spare = (entry.build)(cfg)?;
+        let mut spare = (entry.build)(cfg)?;
         let (mut at, mut torque) = (Vec::new(), vec![0.0; spare.motors().len()]);
         spare.equilibrium(&start, &mut at, &mut torque);
         let build = || (entry.build)(cfg);
         let mut own_parts = crate::collision::PlanCheck::at_start(min_clearance, spare.as_ref(), &at, &start, build)?;
+        // A time-optimal cycle is timed anew, by a controller of its own.
+        let budgets = Controller::new(cfg, spare.as_ref(), &at)?.cycle_budgets(cfg, spare.as_mut(), carry)?;
+        let cycle_limits = cycle_limits(cfg)?;
         // The last fallible step; it changes the controller only once it has checked all it reads.
         self.control.apply_config(cfg, machine.as_ref())?;
+        self.control.set_cycle_budgets(budgets);
+        self.cycle_limits = cycle_limits;
         // The controller outlives the reconfigure, the machine and the faults' bookkeeping do not: the faults it holds go
         // back to none, so that one the new config drops or sets to 0 is gone from it too (`apply_faults` puts the rest back).
         for (fault, &was) in self.injection.faults.iter().zip(&self.injection.applied) {
@@ -922,7 +933,8 @@ impl Sim {
         pieces: &[crate::path::Piece],
         time_optimal: bool,
     ) -> Result<Vec<(f64, Vec<f64>)>, CommandError> {
-        let points = self.control.plan_path(self.planner(), pieces, time_optimal)?;
+        let plan = |budgets: &_| self.control.plan_path(self.planner(), pieces, time_optimal, budgets);
+        let points = self.within_cycle_limits(time_optimal, plan)?;
         self.refuse_near(&points, time_optimal)?;
         Ok(points)
     }
@@ -934,9 +946,24 @@ impl Sim {
         runs: &[crate::program::Run],
         time_optimal: bool,
     ) -> Result<Vec<(f64, Vec<f64>)>, CommandError> {
-        let points = self.control.plan_program(self.planner(), runs, time_optimal)?;
+        let plan = |budgets: &_| self.control.plan_program(self.planner(), runs, time_optimal, budgets);
+        // With a feed of its own on every move no budget changes the plan.
+        let timed = runs.iter().any(|run| run.feed.is_none() && !run.pieces.is_empty());
+        let points = self.within_cycle_limits(time_optimal && timed, plan)?;
         self.refuse_near(&points, time_optimal)?;
         Ok(points)
+    }
+
+    /// What `plan` times, under budgets that keep the limits over the cycle where it is time-optimal and they are on.
+    fn within_cycle_limits(
+        &self,
+        time_optimal: bool,
+        mut plan: impl FnMut(&crate::control::cycle::Budgets) -> Result<Vec<(f64, Vec<f64>)>, CommandError>,
+    ) -> Result<Vec<(f64, Vec<f64>)>, CommandError> {
+        match self.cycle_limits.as_ref().filter(|_| time_optimal) {
+            Some(cfg) => self.control.within_cycle_limits(cfg, self.planner(), plan),
+            None => plan(&Vec::new()),
+        }
     }
 
     /// `plan_path`'s refusal of a time-optimal plan that comes nearer than `profile.min_clearance_m` to an obstacle or
@@ -1848,6 +1875,16 @@ impl Sim {
         self.machine.tool_state(&self.state, &mut pos, &mut vel);
         self.machine.scene_point(&pos)
     }
+}
+
+/// `hand_payload` for a payload carried or not, as a cycle's plan meets it.
+fn carry(machine: &mut dyn Machine, attached: bool) {
+    hand_payload(machine, attached, if attached { 1.0 } else { 0.0 });
+}
+
+/// The config for `Sim::cycle_limits`.
+fn cycle_limits(cfg: &Config) -> Result<Option<Config>, ConfigError> {
+    Ok(crate::control::cycle::keeps(cfg)?.then(|| cfg.clone()))
 }
 
 /// Tells `machine` whether the payload is attached and then the share of it it carries (`Machine::set_payload_share`).
