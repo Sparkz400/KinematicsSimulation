@@ -228,13 +228,15 @@ nut_play_at_full_m = 0.0002
 # preloaded pair. [estimate], bounds 1e-5 to 5e-4.
 bearing_play_at_full_m = 0.0001
 
-# What a loosened belt clamp holds at severity 1, as a share of the belt's pretension: 1, so it just holds the belt at rest and
-# lets it out as the drive pulls. [estimate], bounds 0.3 to 5.
-belt_clamp_share_at_full = 1.0
+# What a loosened belt clamp holds at severity 1, as a share of the belt's pretension: 0.5, a clamp so loose that the belt loses
+# half its pretension through it at rest; at severity 0.5 it just holds the belt at rest and lets it out as the drive pulls, at
+# 0.1 it holds five times the pretension. [estimate], bounds 0.3 to 5.
+belt_clamp_share_at_full = 0.5
 
-# The friction of a web on the roller it is wrapped half round at severity 1, as the coefficient in Euler's exp(mu pi): 0.01, a
-# web that floats on the air it drags along, against 0.2 to 0.4 in contact. [estimate], bounds 1e-4 to 0.1.
-web_friction_at_full = 0.01
+# The friction of a web on the roller it is wrapped half round at severity 1, as the coefficient in Euler's exp(mu pi): 0.005, a
+# web that floats on the air it drags along and touches at its roughest spots alone, against 0.2 to 0.4 in contact (0.01 at
+# severity 0.5). [estimate], bounds 1e-4 to 0.1.
+web_friction_at_full = 0.005
 
 # The clearance in the pins or ball joints behind an arm's drive at severity 1, m: 0.2 mm, against the 10 to 30 um of new ones.
 # [estimate], bounds 2e-5 to 1e-3.

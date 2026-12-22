@@ -135,9 +135,9 @@ pub struct Loose {
     pub slipped: f64,
     /// The work its friction has taken since it was last collected, J (`Sim` books it as the budget's fault row).
     pub heat: f64,
-    /// Its limit has just fallen under what it may hold: at the end of this step it lets go of a store wound up to more,
-    /// not to its limit, and the heat is that store's fall.
-    pub lets_go: bool,
+    /// The limit it had before `limit` fell in the run, until the end of the step after (0: it did not fall): what it held
+    /// beyond the new one it lets go of, a store's fall, and only the way beyond the old one is slid at the new.
+    pub fell_from: f64,
 }
 
 impl Default for Loose {
@@ -150,7 +150,7 @@ impl Default for Loose {
             half_play: 0.0,
             slipped: 0.0,
             heat: 0.0,
-            lets_go: false,
+            fell_from: 0.0,
         }
     }
 }

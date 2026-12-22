@@ -148,10 +148,17 @@ fn a_pins_clearance_is_a_play_over_its_lever() {
 /// the other; the dancer sets their sum, 200 N, so the looser one has 200 / (1 + k) = 98.4 N and the web gives the roller 3.1 N,
 /// against the 5 N its inertia of 2e-3 kg m^2 at 40 mm takes at the line's 4 m/s^2 and the bearing's 0.5 N: the roller speeds up
 /// by 0.04^2 / 2e-3 times what is left and stays behind the web. (The dancer's own friction, 3 N, is the tolerance.)
+/// The web's damping changes none of it: a web that slides at a steady rate is not strained further. (Taken from the strain
+/// rate of a web that sticks, it pulled the spans 24 N apart where the friction holds 3 N.)
 #[test]
 fn a_web_that_floats_leaves_the_roller_behind() {
-    let texts = ["effects.web_damping = false", &fault("web", "slip", 1.0)];
-    let mut slipping = sim("winder", &texts);
+    web_that_floats("effects.web_damping = false");
+    web_that_floats("effects.web_damping = true");
+}
+
+fn web_that_floats(damping: &str) {
+    // Severity 0.5 of the law's 0.005.
+    let mut slipping = sim("winder", &[damping, &fault("web", "slip", 0.5)]);
     slipping.command(Command::MoveTo(vec![5.9])).unwrap();
     slipping.run(0.2, |_| {});
     let before = slipping.state[6];
@@ -160,8 +167,96 @@ fn a_web_that_floats_leaves_the_roller_behind() {
     let k = (0.01 * std::f64::consts::PI).exp();
     let pull = 200.0 / (1.0 + k) * (k - 1.0);
     let by_hand = 0.04 * 0.04 / 2e-3 * (pull - (0.02 + 1e-4 * before) / 0.04);
-    assert!((rim / by_hand - 1.0).abs() < 0.03, "{rim} m/s^2, by hand {by_hand}");
+    assert!((rim / by_hand - 1.0).abs() < 0.03, "{damping}: {rim} m/s^2, by hand {by_hand}");
     assert!(slipped(&slipping)[0] != 0.0);
+    slipping.run(0.15, |_| {});
+    let mut row = Vec::new();
+    slipping.machine.signals(&slipping.state, &slipping.machine_torque(), &mut row);
+    let infos = slipping.machine.signal_infos();
+    let [t1, t2] =
+        ["web.span.1.tension", "web.span.2.tension"].map(|id| row[infos.iter().position(|i| i.id == id).unwrap()]);
+    assert!((t2 / t1 / k - 1.0).abs() < 1e-3, "{damping}: {t2} N against {t1} N, by hand {k} times");
+}
+
+/// By hand: a vertical ball screw (25 kg, the brake on, nothing else that takes energy) whose coupling comes loose over 0.2 s,
+/// down to 0.03 x 15 N m x 2 pi / 0.02 m = 141.4 N, holds its 245.2 N until the limit falls under them, then falls, in the
+/// end by g - 141.4 / 25 = 4.15 m/s^2, and the coupling takes the energy that is not in the fall: m g d - m v^2 / 2. (Booked by
+/// what the springs would have wound up to within each step, it was 30 % too much.)
+#[test]
+fn a_load_slides_down_as_its_coupling_comes_loose() {
+    let ramp = r#"fault = [{ part = "coupling", kind = "slip", severity = 1.0, start_s = 0.02, ramp_s = 0.2 }]"#;
+    let texts = [
+        "slide.incline_deg = 90.0",
+        "start.pose = [0.7]",
+        "fault_law.clamp_torque_share_at_full = 0.03",
+        "effects.joint_friction = false",
+        "effects.motor_friction = false",
+        "effects.gearbox_efficiency = false",
+        ramp,
+    ];
+    let (g, limit) = (9.80665, 0.03 * 15.0 * std::f64::consts::TAU / 0.02);
+    let mut lift = sim("screw-axis", &texts);
+    lift.command(Command::Disable).unwrap();
+    let from = tool(&lift).0[0];
+    lift.run(0.11, |_| {});
+    assert!((tool(&lift).0[0] - from).abs() < 1e-5, "it slid under a limit of over 260 N");
+    lift.run(0.12, |_| {});
+    let v = tool(&lift).1[0];
+    lift.run(0.05, |_| {});
+    let (pos, vel) = tool(&lift);
+    let a = (vel[0] - v) / 0.05;
+    assert!((a / (limit / 25.0 - g) - 1.0).abs() < 1e-3, "{a} m/s^2, by hand {}", limit / 25.0 - g);
+    let by_hand = 25.0 * (g * (from - pos[0]) - 0.5 * vel[0] * vel[0]);
+    assert!((-lift.fault_energy / by_hand - 1.0).abs() < 1e-3, "{} J, by hand {by_hand}", lift.fault_energy);
+}
+
+/// Half the severity of the shipped laws is enough to be seen in the shipped cycle: a clamp that holds the belt's pretension and
+/// no more, a web at 0.01 on its roller.
+#[test]
+fn a_loose_clamp_and_a_floating_web_slip_at_half_severity() {
+    for (id, part) in [("single-axis", "clamp"), ("winder", "web")] {
+        let mut sim = sim(id, &[&fault(part, "slip", 0.5)]);
+        sim.command(Command::StartCycle).unwrap();
+        sim.run(1.0, |_| {});
+        let most = slipped(&sim).iter().fold(0.0f64, |m, s| m.max(s.abs()));
+        assert!(most > 1e-5, "{id} {part}: {most} m slipped");
+    }
+}
+
+/// A fault injected or cleared in the run books what it does to the machine's stored energy, as one that begins there by
+/// itself: a worn bore made good while the drive hangs in its play winds the belt up.
+#[test]
+fn an_injected_fault_books_the_energy_it_changes() {
+    let entry = find("single-axis").unwrap();
+    let mut cfg = with("single-axis", &[]);
+    let mut sim = Sim::new(entry, &cfg).unwrap();
+    sim.command(Command::StartCycle).unwrap();
+    let mut most = 0.0f64;
+    for severity in [1.0, 0.0, 1.0, 0.0] {
+        let (energy, booked) = (sim.machine.energy(&sim.state), sim.fault_energy);
+        sim.inject(entry, &mut cfg, &format!("pulley:bore_wear:{severity}")).unwrap();
+        let change = sim.machine.energy(&sim.state) - energy;
+        assert!((sim.fault_energy - booked - change).abs() < 1e-9, "{change} J, {} booked", sim.fault_energy - booked);
+        most = most.max(change.abs());
+        sim.run(0.05, |_| {});
+    }
+    assert!(most > 1e-3, "{most} J");
+}
+
+/// By hand: a clamp that is let go at rest from the belt's 300 N to 150 N takes what the two sections' energy falls by, the
+/// mean 225 N times the way (not 150 N times it), injected into the run as well as begun in it.
+#[test]
+fn a_clamp_loosened_at_rest_takes_the_belts_energy() {
+    let entry = find("single-axis").unwrap();
+    let mut cfg = with("single-axis", &[]);
+    let mut sim = Sim::new(entry, &cfg).unwrap();
+    sim.run(0.01, |_| {});
+    let booked = sim.fault_energy;
+    sim.inject(entry, &mut cfg, "clamp:slip:1.0").unwrap();
+    sim.run(sim.dt * 1.01, |_| {});
+    let paid: f64 = slipped(&sim).iter().sum();
+    let heat = booked - sim.fault_energy;
+    assert!(paid > 1e-5 && (heat / (225.0 * paid) - 1.0).abs() < 0.01, "{heat} J over {paid} m");
 }
 
 /// The energy budget closes with something loose, a move there on each kind of machine, and what slipped shows in its row
@@ -196,8 +291,9 @@ fn the_energy_budget_closes_with_a_loose_drive_train() {
 fn the_energy_budget_closes_with_stripped_teeth_and_worn_pins() {
     closes("rotary-table", "gearbox", "teeth_stripped", 1.0);
     closes("parallel-scara", "joint", "pin_wear", 1.0);
-    // Half: with nothing to hold the arms the budget is open by 0.02 J before they fall, as it is with `drive.1` sheared.
     closes("delta-d3", "gearbox", "teeth_stripped", 0.5);
+    // Here the teeth hold less than the gearboxes' own hysteresis, which then holds no more than they do.
+    closes("delta-d3", "gearbox", "teeth_stripped", 1.0);
 }
 
 #[test]
