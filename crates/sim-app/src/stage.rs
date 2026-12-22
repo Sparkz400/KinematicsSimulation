@@ -325,6 +325,13 @@ pub fn light_rooms(
     }
 }
 
+/// How wide the lines of the view are drawn, in the picture's pixels, of which `oversize` make one of the screen's.
+pub fn line_widths(lines: &mut GizmoConfigStore, oversize: f32) {
+    lines.config_mut::<DefaultGizmoConfigGroup>().0.line.width = 3.0 * oversize;
+    lines.config_mut::<PathGizmos>().0.line.width = 5.0 * oversize;
+    lines.config_mut::<PlanLine>().0.line.width = 7.0 * oversize;
+}
+
 /// The 3D view's picture as large as the panels leave it room (`State::view_rect`), and the mirror's half as large.
 pub fn fit_picture(
     state: Res<State>,
@@ -332,6 +339,7 @@ pub fn fit_picture(
     window: Single<&Window, With<PrimaryWindow>>,
     mut target: Single<&mut RenderTarget, With<WorldCamera>>,
     mut images: ResMut<Assets<Image>>,
+    mut lines: ResMut<GizmoConfigStore>,
 ) {
     let [left, top, right, bottom] = state.view_rect;
     let RenderTarget::Image(picture) = &mut **target else { return };
@@ -344,6 +352,7 @@ pub fn fit_picture(
     let scale = (window.scale_factor() * state.overlays.quality.oversize()).min(most / size.max_element());
     if picture.scale_factor != scale {
         picture.scale_factor = scale;
+        line_widths(&mut lines, state.overlays.quality.oversize());
     }
     let mut fit = |image: &Handle<Image>, size: Vec2| {
         let size = size.round().max(Vec2::ONE).as_uvec2();

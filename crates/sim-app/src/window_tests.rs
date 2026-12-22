@@ -1892,6 +1892,18 @@ fn the_views_quality_is_picked_kept_and_put_in_place() {
         d.wait(&format!("{label} picked"), |d| d.state().overlays.quality == quality);
         d.frames(3);
         assert_eq!(drawn(&mut d), expected, "{label}");
+        // On high the view is drawn at twice its size, and its lines twice as wide to look the same.
+        let twice = if quality == Quality::High { 2.0 } else { 1.0 };
+        let world = d.app.world_mut();
+        let RenderTarget::Image(picture) =
+            world.query_filtered::<&RenderTarget, With<WorldCamera>>().single(world).unwrap().clone()
+        else {
+            panic!("the view is drawn into the window")
+        };
+        assert_eq!(world.resource::<GizmoConfigStore>().config::<PathGizmos>().0.line.width, 5.0 * twice, "{label}");
+        let size = world.resource::<Assets<Image>>().get(&picture.handle).unwrap().size().as_vec2();
+        let [left, top, right, bottom] = d.state().view_rect;
+        assert!((size - twice * Vec2::new(right - left, bottom - top)).abs().max_element() < 1.0, "{label}: {size}");
         assert_eq!(settings_of(d.state()).quality.as_deref(), Some(quality.id()));
     }
 }
