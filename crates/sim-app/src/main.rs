@@ -141,6 +141,10 @@ struct Ghost {
 /// The ghost's colour: a light neutral grey, see-through, none of the palette's meaning colours.
 const GHOST: Color = Color::srgba(0.86, 0.88, 0.92, 0.25);
 
+/// How far back the ghost is drawn (`StandardMaterial::depth_bias`), about a millimetre from a few metres away: where
+/// the two runs stand in the same place the machine is seen, not a flicker of both.
+const GHOST_BEHIND: f32 = -3000.0;
+
 /// The view's height in logical pixels the camera leaves free of the machine at the top and at the bottom when it
 /// frames it (`fit_distance`): the folded controls' row on top and the timeline below are each some 36 pixels tall and
 /// 10 from the edge. Framed in the whole height, a tall machine (the six-axis arm) had its top under the controls and
@@ -923,7 +927,12 @@ fn sync_ghost(
     }
     let material = material
         .get_or_insert_with(|| {
-            materials.add(StandardMaterial { base_color: GHOST, alpha_mode: AlphaMode::Blend, ..default() })
+            materials.add(StandardMaterial {
+                base_color: GHOST,
+                alpha_mode: AlphaMode::Blend,
+                depth_bias: GHOST_BEHIND,
+                ..default()
+            })
         })
         .clone();
     let parts = &shown_ghost(ghost, state.timeline).parts;

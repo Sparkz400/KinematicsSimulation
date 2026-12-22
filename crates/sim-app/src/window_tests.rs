@@ -1908,6 +1908,27 @@ fn the_views_quality_is_picked_kept_and_put_in_place() {
     }
 }
 
+/// The compared run is drawn part for part, see-through and behind the machine where the two stand in the same place.
+#[test]
+fn the_compared_run_is_drawn_behind_the_machine() {
+    let mut d = Driver::new();
+    d.settle();
+    start_ghost(&mut d.state_mut(), "effects.belt_stretch".into());
+    d.wait("the ghost", |d| !d.state().ghost_parts.is_empty());
+    assert_eq!(d.state().ghost_parts.len(), d.state().ghost.as_ref().unwrap().scene.parts.len());
+    let world = d.app.world_mut();
+    let ghosts: Vec<_> = world
+        .query_filtered::<&MeshMaterial3d<StandardMaterial>, With<GhostPart>>()
+        .iter(world)
+        .map(|m| m.0.clone())
+        .collect();
+    let materials = world.resource::<Assets<StandardMaterial>>();
+    assert!(!ghosts.is_empty());
+    for ghost in ghosts.iter().map(|g| materials.get(g).unwrap()) {
+        assert!(ghost.depth_bias < 0.0 && ghost.alpha_mode == AlphaMode::Blend, "{ghost:?}");
+    }
+}
+
 /// The turntable turns the camera by itself, and keeps the window awake for it; off, the view comes to rest and the
 /// paused window goes idle, as it does once a view button's glide has ended.
 #[test]
