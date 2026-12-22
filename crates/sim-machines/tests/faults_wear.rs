@@ -178,8 +178,9 @@ fn every_wear_rule_makes_the_plant_of_the_config_with_its_values_scaled() {
             let torque: Vec<f64> = (0..sim.torque.len()).map(|i| 0.1 * (i as f64 + 1.0)).collect();
             let healthy = Sim::new(entry, &base).unwrap();
             // A small shake and a large one: a dead band (the play of a rack or of a locking) shows only when the shake is wider
-            // than the band.
-            for amplitude in [1e-3, 0.05] {
+            // than the band. And one the other way: a cylinder pushed out of its end sucks air in, pushed into it lets it out
+            // through the cushion's bleed (by little: its chamber holds 9 mg of air).
+            for amplitude in [1e-3, -1e-6, 0.05] {
                 let state: Vec<f64> =
                     sim.state.iter().enumerate().map(|(i, x)| x + amplitude * ((i % 5) as f64 + 1.0)).collect();
                 let fingerprint = |m: &dyn Machine| {
