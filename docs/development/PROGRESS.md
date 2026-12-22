@@ -5663,7 +5663,7 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
 
   | Config | Run | Before | Gains | After |
   |---|---|---|---|---|
-  | parallel-scara, Z | poses without payload | 26.65 deg, 6.61 dB | Kp 0.0443 -> 0.036, filter 1 -> 0.7 ms | 39.6 deg, 8.9 dB |
+  | parallel-scara, Z | poses without payload | 26.65 deg, 6.61 dB | Kp 0.0443 -> 0.042, filter 1 -> 0.5 ms | 39.7 deg; 6.4 dB over the bounds |
   | t-gantry-conveyor, B | `belt.damping_n_s_m` 50 | 32.75 deg | Kp 0.037 -> 0.033 | 35.7 deg, 8.6 dB |
   | hexapod, all legs | `screw.axial_damping_ratio` 0.02 | 5.46 dB | Kp 0.4 -> 0.36 | 6.06 dB at the worst pose |
   | toggle-press | `gearbox.damping_nm_s_rad` 2 | 34.76 deg | Kp 0.25 -> 0.24 | 35.7 deg, 8.9 dB |
@@ -5671,8 +5671,10 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
   | arm5-tool, 1 and 2 | nearly all | 23.4 and 34.2 deg | the six-axis arm's | 47.7 and 51.4 deg, 8.1 dB |
   | arm7-tool, 1 and 2 | nearly all | 34.6 and 34.2 deg | the six-axis arm's | 47.4 and 51.4 deg, 8.0 dB |
 
+  A lower gain for the parallel SCARA's Z (0.036 behind 0.7 ms) passed there but not with friction, where it crosses
+  over at 1.7 Hz: 32.4 degrees with `motor.cogging_nm` 0.04.
   The D4's crossover (21.5 Hz) lies near the integrator's corner, so it gains phase with more Kp, not less.
-- **What it costs** (`analyze`, `verdicts`: no FAIL row before or after). Settling: parallel SCARA 0.335 -> 0.341 mm (of
+- **What it costs** (`analyze`, `verdicts`: no FAIL row before or after). Settling: parallel SCARA 0.335 -> 0.322 mm (of
   0.5), toggle press 0.169 -> 0.171 mrad (of 0.3), D4 turn 0.187 -> 0.173 mrad, hexapod 1.26 -> 1.37 um, arm5-tool 1.495
   -> 1.476 mm, arm7-tool 1.521 -> 1.501 mm. Tracking peak: toggle press 11.9 -> 12.3 mrad, hexapod 11.0 -> 11.3 um, conveyor 0.663 -> 0.668
   mm, arm5-tool 3.90 -> 3.64 mm, arm7-tool 3.71 -> 3.47 mm.
