@@ -229,7 +229,8 @@ link_break_at = 0.5
 # carbon tube 14 x 11 mm (59 mm^2 at 85 GPa along it) over 1 m. [estimate], bounds 1e6 to 2e7.
 rod_axial_stiffness_n_m = 5e6
 
-# And its damping along its line, ball joints included, N s/m: 200, some 3 % of critical for the 0.2 kg a rod's end moves.
+# And its damping along its line, ball joints included, N s/m: 200, some 2 % of critical for the 4 kg of a loaded
+# platform (2 sqrt(5e6 x 4.2) = 9165), 10 % for the 0.2 kg of a rod's end alone.
 # [estimate], bounds 20 to 1000.
 rod_axial_damping_n_s_m = 200.0
 

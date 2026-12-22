@@ -5660,7 +5660,28 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
   (`error-state-not-adopted`); so is one whose machine no longer closes at the state it stands in.
 - Tests: `sim-machines/tests/faults_structure.rs`, `loose.rs`, `fallen.rs`; the hand calculations are in
   [validation](../validation.md). Budget across a break, not accounted for: arms up to 1e-5 of the supply, deltas 9e-6, cables 1.3e-4.
-- A break injected into a running simulation that begins at once is not in the row `fault`: `Sim::reconfigure` books nothing for
-  any fault (as before). One that starts later is booked.
+- A break set in a running simulation is booked in the row `fault` as one the config has from the start (see the review below).
 - Not done: D2, tripod and hexapods (no `rod` part there), a rod bent, a crash that bends a link by itself, ball-joint friction and
   contacts of a broken delta.
+
+## Review of the structural failures by experiment (22 December 2026)
+
+Found by running, each with a test in `sim-machines/tests/faults_structure.rs` seen to fail before its fix:
+
+- A break set in a running simulation booked nothing (0 of -210.4 J for the six-axis arm's link 4, 0.771 J for a D3's rod): `Sim::reconfigure`
+  now books the machine's jump when the config differs in its faults alone, and the drives' in every case. The same machine
+  also keeps its memory (gear hysteresis, friction anchors, teeth skipped) then; before, each injection cost the elastic delta 0.8 mJ.
+- A config refused by the controller (`path_tolerance_m = -1`) left the machine without its faults: whole again, mid-run. The faults, the memory and
+  the pieces are now put back as soon as the state is read (`Sim::as_built`).
+- That clearing also erased "has skipped" before the plant was rebuilt: a tooth skip with a payload ramping up skipped six times (174.6 J for 26.8 J).
+- `spooling` with `controller_knows`: the feedforward now holds the cable with the larger drum (8 % more torque).
+- The four-arm delta: made whole, its rod still lay there; a mended rod kept a second one from breaking; a fallen rod still collided.
+- The mode shapes of a D4 whose config breaks a rod later were noise: a state shifted by 1e-7 made the zero quaternion a loose platform.
+
+Held up: the platform at rest on five and four rods against an independent minimisation of the potential (NumPy): D3 0.1 um and 0.001 mrad, linear delta with
+five rods 1 um (with four it was still creeping, 0.15 mm); the same with four times the substeps, and with rods four times as stiff. 10 s of cycle with one,
+two and three breaks on D3, D4, linear, H4, six-axis arm and palletiser: no NaN. The H4's seven rods: rank 7 at all 9312 configurations tried.
+Severity 0.49 breaks nothing, 0.5 does. The rods' damping is 2 % of critical on the loaded platform, not the 3 % on the rod's end it said (10 % there).
+
+Open: the self-collision check takes a loose platform for a level box, so a tilted one reads up to 15 mm into its own rods; the drive monitors as
+shipped rarely see a break (user guide).

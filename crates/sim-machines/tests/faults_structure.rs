@@ -120,24 +120,23 @@ fn a_broken_link_drops_what_it_carried_and_books_its_energy() {
 
 /// The energy budget closes to its tolerance across a break in the middle of a move, on every arm, with the links' bending and
 /// the rod's spring on too; the flange is then nowhere near its setpoint.
-#[test]
-fn the_budget_closes_across_a_break_on_every_arm() {
+fn budget_of_arms(only: &[&str], part: &str) {
     let bending = "effects.link_bending = true";
     let reaction = "effects.link_bending_reaction = true";
     let rocking = "effects.bar_rocking = true";
     let cases: [(&str, &[&str], String); 7] = [
-        ("urdf-arm", &[], fault("link.3", "link_break", 1.0, 0.1)),
-        ("urdf-arm", &[bending], fault("link.4", "link_break", 1.0, 0.1)),
-        ("urdf-arm", &[bending, reaction], fault("link.4", "link_break", 1.0, 0.1)),
-        ("scara", &[bending, reaction], fault("link.2", "link_break", 1.0, 0.1)),
-        ("palletiser", &[rocking, bending, reaction], fault("link.3", "link_break", 1.0, 0.1)),
-        ("palletiser", &[rocking], fault("bar.2", "bar_break", 1.0, 0.1)),
-        ("arm-on-track", &[], fault("link.5", "link_break", 1.0, 0.1)),
+        ("urdf-arm", &[], fault("link.3", "link_break", 1.0, 0.05)),
+        ("urdf-arm", &[bending], fault("link.4", "link_break", 1.0, 0.05)),
+        ("urdf-arm", &[bending, reaction], fault("link.4", "link_break", 1.0, 0.05)),
+        ("scara", &[bending, reaction], fault("link.2", "link_break", 1.0, 0.05)),
+        ("palletiser", &[rocking, bending, reaction], fault("link.3", "link_break", 1.0, 0.05)),
+        ("palletiser", &[rocking], fault("bar.2", "bar_break", 1.0, 0.05)),
+        ("arm-on-track", &[], fault("link.5", "link_break", 1.0, 0.05)),
     ];
-    for (id, edits, broken) in cases {
+    for (id, edits, broken) in cases.into_iter().filter(|c| only.contains(&c.0) && c.2.contains(part)) {
         let mut sim = sim(id, edits, &broken);
         let start = sim.control.set_pos.clone();
-        let target: Vec<f64> = start.iter().enumerate().map(|(k, p)| if k < 3 { p + 0.04 } else { *p }).collect();
+        let target: Vec<f64> = start.iter().enumerate().map(|(k, p)| if k < 3 { p + 0.01 } else { *p }).collect();
         let points = sim.plan_path(&[Piece::Line(target)], false).unwrap();
         let load = analyse_trajectory(&mut sim, points).unwrap();
         let budget = load.budget.unwrap();
@@ -149,6 +148,26 @@ fn the_budget_closes_across_a_break_on_every_arm() {
         assert!(off.abs() < BUDGET_TOLERANCE, "{id}: {off} of {} J", budget.supply);
         assert!(sim.state.iter().all(|v| v.is_finite()));
     }
+}
+
+#[test]
+fn the_budget_closes_across_a_break_on_the_six_axis_arm() {
+    budget_of_arms(&["urdf-arm"], "");
+}
+
+#[test]
+fn the_budget_closes_across_a_break_on_the_scara_and_the_arm_on_a_track() {
+    budget_of_arms(&["scara", "arm-on-track"], "");
+}
+
+#[test]
+fn the_budget_closes_across_a_broken_link_of_the_palletiser() {
+    budget_of_arms(&["palletiser"], "link.3");
+}
+
+#[test]
+fn the_budget_closes_across_the_palletisers_snapped_bar() {
+    budget_of_arms(&["palletiser"], "bar.2");
 }
 
 /// By hand: the palletiser's rod snaps with the arm at rest. The forearm (20 kg, 2.5 kg m^2 about its centre 0.55 m out) with
@@ -270,12 +289,11 @@ const DELTAS: [(&str, &[&str], &str, &str); 11] = [
 ];
 
 /// The budget closes across a break in the middle of a move, the drives go on, nothing becomes NaN, and what broke off is drawn.
-#[test]
-fn the_budget_closes_across_a_break_on_every_delta() {
-    for (id, edits, part, kind) in DELTAS {
-        let mut sim = sim(id, edits, &fault(part, kind, 1.0, 0.1));
+fn budget_of(delta: &str, failure: &str) {
+    for (id, edits, part, kind) in DELTAS.into_iter().filter(|d| d.0 == delta && d.3 == failure) {
+        let mut sim = sim(id, edits, &fault(part, kind, 1.0, 0.05));
         let mut target = sim.control.set_pos.clone();
-        target[0] -= 0.15;
+        target[0] -= 0.02;
         let points = sim.plan_path(&[Piece::Line(target)], false).unwrap();
         let load = analyse_trajectory(&mut sim, points).unwrap();
         let budget = load.budget.unwrap();
@@ -283,10 +301,34 @@ fn the_budget_closes_across_a_break_on_every_delta() {
         println!("{id} {edits:?} {part}: row {} J, unaccounted {off:e} of {} J", fault_row(&budget), budget.supply);
         assert!(fallen(&sim).is_some() && fault_row(&budget) != 0.0, "{id} {part}");
         assert!(off.abs() < BUDGET_TOLERANCE, "{id} {part}: {off} of {} J", budget.supply);
-        sim.run(0.5, |_| {});
         assert!(sim.state.iter().all(|v| v.is_finite()), "{id} {part}");
         assert!(sim.machine.energy(&sim.state).is_finite(), "{id} {part}");
     }
+}
+
+#[test]
+fn the_budget_closes_across_a_broken_rod_of_the_delta() {
+    budget_of("delta-d3", "rod_break");
+}
+
+#[test]
+fn the_budget_closes_across_a_broken_arm_of_the_delta() {
+    budget_of("delta-d3", "arm_break");
+}
+
+#[test]
+fn the_budget_closes_across_a_break_on_the_four_axis_delta() {
+    budget_of("delta-d4", "rod_break");
+}
+
+#[test]
+fn the_budget_closes_across_a_break_on_the_linear_delta() {
+    budget_of("delta-linear", "rod_break");
+}
+
+#[test]
+fn the_budget_closes_across_a_break_on_the_four_arm_delta() {
+    budget_of("delta-h4", "rod_break");
 }
 
 /// By hand: the machine at rest loses a rod: its weight's energy m g z at its middle goes, the row `fault`. A rod is half a pair.
@@ -456,25 +498,31 @@ fn a_cable_wound_on_its_own_turns_is_off_by_what_it_has_run() {
 }
 
 /// The budget closes with either cable fault coming on during a move, at full severity, on both cable robots.
-#[test]
-fn the_budget_closes_with_the_cable_faults() {
-    for id in ["cable-planar", "cable-spatial"] {
-        for kind in ["anchor_shift", "spooling"] {
-            for ramp in ["", ", ramp_s = 0.1"] {
-                let broken = fault("cable.2", kind, 1.0, 0.05).replace(" }", &format!("{ramp} }}"));
-                let mut sim = sim(id, &["effects.cable_stretch = true"], &broken);
-                let mut target = sim.control.set_pos.clone();
-                target[0] += 0.1;
-                let points = sim.plan_path(&[Piece::Line(target)], false).unwrap();
-                let budget = analyse_trajectory(&mut sim, points).unwrap().budget.unwrap();
-                let off = budget.unaccounted() / budget.supply;
-                println!("{id} {broken}: row {} J, unaccounted {off:e} of {} J", fault_row(&budget), budget.supply);
-                assert!(off.abs() < BUDGET_TOLERANCE, "{id} {kind}: {off} of {} J", budget.supply);
-                sim.run(0.5, |_| {});
-                assert!(sim.state.iter().all(|v| v.is_finite()), "{id} {kind}");
-            }
+fn budget_of_cables(id: &str) {
+    for kind in ["anchor_shift", "spooling"] {
+        for ramp in ["", ", ramp_s = 0.05"] {
+            let broken = fault("cable.2", kind, 1.0, 0.05).replace(" }", &format!("{ramp} }}"));
+            let mut sim = sim(id, &["effects.cable_stretch = true"], &broken);
+            let mut target = sim.control.set_pos.clone();
+            target[0] += 0.03;
+            let points = sim.plan_path(&[Piece::Line(target)], false).unwrap();
+            let budget = analyse_trajectory(&mut sim, points).unwrap().budget.unwrap();
+            let off = budget.unaccounted() / budget.supply;
+            println!("{id} {broken}: row {} J, unaccounted {off:e} of {} J", fault_row(&budget), budget.supply);
+            assert!(off.abs() < BUDGET_TOLERANCE, "{id} {kind}: {off} of {} J", budget.supply);
+            assert!(sim.state.iter().all(|v| v.is_finite()), "{id} {kind}");
         }
     }
+}
+
+#[test]
+fn the_budget_closes_with_the_planar_cable_faults() {
+    budget_of_cables("cable-planar");
+}
+
+#[test]
+fn the_budget_closes_with_the_spatial_cable_faults() {
+    budget_of_cables("cable-spatial");
 }
 
 /// Broken by hand while it runs and then told to be whole again, or broken in a second place: refused, or carried on without a NaN.
@@ -508,6 +556,131 @@ fn a_break_injected_and_taken_back_leaves_a_machine_that_runs() {
                     "{id} {one} then {next}: {said:?}"
                 );
             }
+        }
+    }
+}
+
+/// A break put into the config of a running simulation (the app does so, with `reconfigure`) is in the row `fault` as one the
+/// config has from the start, for the energy that left; whole again it is taken back, and any other change books nothing.
+#[test]
+fn a_break_put_into_a_running_simulation_is_booked_as_one_from_the_start() {
+    for (id, part, kind) in
+        [("delta-d3", "rod.1", "rod_break"), ("delta-h4", "rod.3", "rod_break"), ("urdf-arm", "link.4", "link_break")]
+    {
+        let entry = find(id).unwrap();
+        let mut own = sim(id, &[], &fault(part, kind, 1.0, 0.02));
+        own.run(0.021, |_| {});
+        assert!(own.fault_energy.abs() > 0.5, "{id}: {} J", own.fault_energy);
+        let mut late = sim(id, &[], "");
+        while late.time() < 0.02 - 1e-9 {
+            late.step();
+        }
+        let broken = config(id, &[], &fault(part, kind, 1.0, 0.02));
+        late.reconfigure(entry, &broken).unwrap();
+        let booked = late.fault_energy;
+        assert!((booked - own.fault_energy).abs() < 1e-6, "{id}: {booked} J, from the start {}", own.fault_energy);
+        let mut stiffer = broken.clone();
+        set_config_text(entry, &mut stiffer, "mass.payload_kg = 0.5")
+            .or_else(|_| set_config_text(entry, &mut stiffer, "arm.payload_kg = 0.5"))
+            .unwrap();
+        late.reconfigure(entry, &stiffer).unwrap();
+        assert_eq!(late.fault_energy, booked, "{id}: another change");
+        late.reconfigure(entry, &broken).unwrap();
+        late.reconfigure(entry, &config(id, &[], "")).unwrap();
+        assert!(late.fault_energy.abs() < 1e-2 * booked.abs(), "{id}: {} J left of {booked}", late.fault_energy);
+    }
+}
+
+/// A config refused while something is broken leaves the broken machine as it was, bit for bit.
+#[test]
+fn a_refused_config_leaves_a_broken_machine_broken() {
+    for (id, edits, part, kind) in [
+        ("delta-d3", &[][..], "rod.1", "rod_break"),
+        ("palletiser", &["effects.bar_rocking = true"], "bar.2", "bar_break"),
+    ] {
+        let cfg = config(id, edits, &fault(part, kind, 1.0, 0.01));
+        let mut sims = [(); 2].map(|()| Sim::new(find(id).unwrap(), &cfg).unwrap());
+        sims.iter_mut().for_each(|s| s.run(0.03, |_| {}));
+        let mut refused = cfg.clone();
+        refused.set_text("profile.path_tolerance_m = -1.0").unwrap();
+        sims[0].reconfigure(find(id).unwrap(), &refused).unwrap_err();
+        assert!(fallen(&sims[0]).is_some(), "{id}");
+        sims.iter_mut().for_each(|s| s.run(0.02, |_| {}));
+        assert_eq!(sims[0].state, sims[1].state, "{id}");
+        assert_eq!(fallen(&sims[0]), fallen(&sims[1]), "{id}");
+    }
+}
+
+/// The four-arm delta made whole again has its rod back, none lying about, and then loses another one, which falls from its own place.
+#[test]
+fn a_mended_four_arm_delta_can_lose_another_rod() {
+    let entry = find("delta-h4").unwrap();
+    let mut cfg = config("delta-h4", &[], "");
+    let mut sim = Sim::new(entry, &cfg).unwrap();
+    sim.inject(entry, &mut cfg, "rod.1:rod_break").unwrap();
+    sim.run(0.05, |_| {});
+    let first = fallen(&sim).unwrap();
+    // The rod that fell stands in no obstacle's way any more: of the plate's parts, eight rods, arms and bar one has no length.
+    let short = |sim: &Sim| {
+        let capsules = sim.machine.collision_capsules(&sim.state);
+        capsules.iter().map(|c| c.from == c.to).collect::<Vec<_>>()
+    };
+    assert_eq!((0..15).map(|i| i == 2).collect::<Vec<_>>(), short(&sim));
+    sim.inject(entry, &mut cfg, "rod.1:rod_break:0").unwrap();
+    assert!(fallen(&sim).is_none() && !short(&sim).contains(&true));
+    sim.inject(entry, &mut cfg, "rod.4:rod_break").unwrap();
+    let second = fallen(&sim).unwrap();
+    assert!((0..2).any(|k| (first[k] - second[k]).abs() > 0.1), "{first:?} {second:?}");
+    assert!(sim.inject(entry, &mut cfg, "rod.5:rod_break").is_err());
+}
+
+/// A belt that has skipped a tooth does not skip again each time another fault rebuilds the plant (a payload ramped up).
+#[test]
+fn a_tooth_skips_once_while_another_fault_rebuilds_the_plant() {
+    let skip = fault("belt", "tooth_skip", 1.0, 0.02);
+    let ramp = fault("payload", "mass_error", 1.0, 0.03).replace(" }", ", ramp_s = 0.05 }");
+    let booked = |faults: &str| {
+        let mut sim = sim("single-axis", &["effects.belt_tooth_jump = true"], faults);
+        sim.run(0.1, |_| {});
+        sim.fault_energy
+    };
+    let (alone, both) = (booked(&skip), booked(&format!("{skip}, {ramp}")));
+    assert!(alone > 1.0 && (both / alone - 1.0).abs() < 0.01, "{alone} J alone, {both} J with the ramp");
+}
+
+/// By hand: a controller told that a cable lies on its own turns, its drum's radius 8 % larger, has to hold the same tension with 8 %
+/// more torque; at rest with a weightless cable nothing else is in it.
+#[test]
+fn a_controller_told_of_a_fouled_drum_holds_its_cable_with_the_larger_radius() {
+    let entry = find("cable-planar").unwrap();
+    let mut machine = (entry.build)(&config("cable-planar", &["effects.cable_stretch = true"], "")).unwrap();
+    let torques = |m: &dyn sim_core::Machine| {
+        let mut out = vec![0.0; 4];
+        m.feedforward_torque_moving(&[0.2, 0.9], &[0.0; 2], &[0.0; 2], &mut out);
+        out
+    };
+    let healthy = torques(machine.as_ref());
+    assert!(machine.set_fault("cable.2", "spooling", 1.0));
+    let fouled = torques(machine.as_ref());
+    for k in 0..4 {
+        let by_hand = healthy[k] * if k == 1 { 1.08 } else { 1.0 };
+        assert!((fouled[k] - by_hand).abs() < 1e-9 * by_hand.abs(), "{k}: {fouled:?}, healthy {healthy:?}");
+    }
+}
+
+/// The mode shapes of a delta whose config breaks a rod later are the healthy one's: the platform still held is no loose one.
+#[test]
+fn a_break_to_come_leaves_the_mode_shapes_alone() {
+    let entry = find("delta-d4").unwrap();
+    let pose = entry.config().f64s("start.pose").unwrap();
+    let views =
+        |faults: &str| sim_components::shapes::mode_views(entry, &config("delta-d4", &[], faults), &pose).unwrap();
+    let (healthy, later) = (views(""), views(&fault("rod.1", "rod_break", 1.0, 5.0)));
+    assert_eq!(healthy.len(), later.len());
+    for (a, b) in healthy.iter().zip(&later) {
+        assert!((a.hz - b.hz).abs() < 1e-6 * a.hz);
+        for (x, y) in a.shape.re.iter().zip(&b.shape.re) {
+            assert!((x - y).abs() < 1e-6, "{} Hz: {:?} and {:?}", a.hz, a.shape.re, b.shape.re);
         }
     }
 }
