@@ -10,6 +10,7 @@ pub static I18N: &[(&str, &str)] = &[
 
 pub mod accuracy;
 pub mod analysis;
+pub mod balance;
 pub mod base;
 pub mod beam;
 pub mod cam;

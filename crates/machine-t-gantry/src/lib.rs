@@ -30,6 +30,7 @@ use sim_components::mech::{
     Belt, CableChain, Gearbox, HardStop, HoldingBrake, JUMP_STATES, Lugre, Ripple, SectionForce, ShaftFriction,
     ThermalFeedback, ToothJump, ToothMesh, drive_excitations, span_detuning, span_frequency, wrap_angle,
 };
+use sim_core::balance::{Balance, Balancer};
 use sim_core::{
     Arrow, AxisInfo, BeltSection, Config, ConfigError, ENERGY_PARTS, FRICTION_SIGNALS, FrictionContact, LOSS_PREFIX,
     Label, Machine, MachineEntry, Mode, MotorInfo, Part, Scene, Shape, SignalInfo, TORQUE_PARTS, ThermalPart,
@@ -164,6 +165,7 @@ pub struct TGantry {
     /// Idler inertia as mass on [X, Z]: with m = J / r^2 per idler and the belt speeds of the module
     /// comment, 1/2 m (2 vz^2 + (2 vx + vz)^2 + (2 vx - vz)^2 + (2 vx)^2) = 1/2 (12 m) vx^2 + 1/2 (4 m) vz^2.
     m_idlers: [f64; 2],
+    balance: Balance,
     /// One idler's inertia over its radius, kg m (0 with the effect off): the idlers' angular momentum is this times the
     /// belt's speed past them over their radius (`idler_angular`).
     idler_spin: f64,
@@ -335,8 +337,8 @@ impl TGantry {
         let (scale_x, scale_z) = self.load_scales(pos[1], 0.0);
         let (idler_x, idler_z) = self.idler_friction(vx, vz);
         let fx = guide(0, &self.friction_x, vx, scale_x) + idler_x + self.chain_drag(vx);
-        let fz = guide(1, &self.friction_z, vz, scale_z) + idler_z;
-        let lift = self.z_weight() / 2.0;
+        let fz = guide(1, &self.friction_z, vz, scale_z) + idler_z + self.balance.drag(1, pos[1], vz);
+        let lift = self.z_load(pos[1]) / 2.0;
         let mut speed = [0.0; 2];
         self.inverse(vel, &mut speed);
         for (k, (force, weight)) in [((fx + fz) / 2.0, lift), ((fx - fz) / 2.0, -lift)].into_iter().enumerate() {
@@ -482,6 +484,7 @@ impl TGantry {
             ],
             motors: [MotorInfo { id: "a", key: "motor-a" }, MotorInfo { id: "b", key: "motor-b" }],
             belt,
+            balance: Balance::default(),
         };
         let geo = m.geo(0.0, 0.0);
         m.mat0 = geo.map(|g| m.belt.rest_length(g));
@@ -517,9 +520,33 @@ impl TGantry {
     fn z_weight(&self) -> f64 {
         (self.m_z() + self.belt_sway().0) * self.g
     }
+    /// `z_weight` at z less what a balancer takes of it.
+    fn z_load(&self, z: f64) -> f64 {
+        self.z_weight() - self.balance.force(1, z)
+    }
+    /// What the Z axis moves without lifting it: its idlers' spin and a counterweight, which goes down as Z goes up.
+    fn idle_z(&self) -> f64 {
+        self.m_idlers[1] + self.balance.inertia(1)
+    }
+    /// The carriage with the counterweight that rides on it.
+    fn carriage(&self) -> f64 {
+        self.m_carriage + self.balance.carried(0)
+    }
+    fn balance_signals(&self, s: &[f64], torque: &[f64], out: &mut Vec<f64>) {
+        if !self.balance.is_empty() {
+            let (mut rate, v) = (vec![0.0; self.state_len()], if self.elastic { V } else { 2 });
+            self.derivatives(s, torque, &mut rate);
+            self.balance.signals(&s[..2], &s[v..v + 2], &rate[v..v + 2], out);
+        }
+    }
+    /// What the balancer's friction takes, where it has some.
+    fn balance_loss(&self, s: &[f64]) -> Option<f64> {
+        let vz = if self.elastic { s[V + Z] } else { s[3] };
+        self.balance.has_friction().then(|| self.balance.drag(1, s[Z], vz) * vz)
+    }
     /// Everything that moves in X: the carriage and the whole Z axis on it.
     fn m_x(&self) -> f64 {
-        self.m_carriage + self.m_z()
+        self.carriage() + self.m_z()
     }
     /// Inertia per motor at the pulley: pulley plus rotor seen through the gearbox.
     fn j(&self) -> f64 {
@@ -646,7 +673,7 @@ impl TGantry {
             carriage.push((u, 1.0));
         }
         add(&mut mass, &carriage, self.m_z());
-        add(&mut mass, &[(1, 1.0)], self.m_z() + self.m_idlers[1]);
+        add(&mut mass, &[(1, 1.0)], self.m_z() + self.idle_z());
         let (xx, xz) = self.belt_mass(x, z);
         add(&mut mass, &[(0, 1.0)], xx);
         cross(&mut mass, 0, 1, xz);
@@ -659,8 +686,8 @@ impl TGantry {
         // (its speed over ground z' - w'), and the beam's own modal mass.
         // The belt's vertical runs move at z' - w' in Z with the Z axis (their x-speeds cancel: `belt_mass`'s table).
         if let Some(w) = index(W) {
-            add(&mut mass, &[(w, 1.0)], self.m_carriage + self.m_z() + self.beam_mode(x)[1] + self.belt_on_beam().0);
-            cross(&mut mass, 1, w, -self.m_z() - self.belt_sway().0);
+            add(&mut mass, &[(w, 1.0)], self.carriage() + self.m_z() + self.beam_mode(x)[1] + self.belt_on_beam().0);
+            cross(&mut mass, 1, w, -self.m_z() - self.belt_sway().0 + self.balance.coupling(1, 0));
         }
         mass
     }
@@ -694,7 +721,7 @@ impl TGantry {
         // unstretched belt what carries the weight; dT/dL = EA / l of `Belt::section` with l that belt.
         let (x, z) = (tool_pose[0], tool_pose[1] + self.sag(tool_pose[0]).0);
         let geo = self.geo(x, z);
-        let rest = self.belt.static_material(&geo, &[0.0, self.z_weight() / 2.0, 0.0], self.held().iter().sum());
+        let rest = self.belt.static_material(&geo, &[0.0, self.z_load(z) / 2.0, 0.0], self.held().iter().sum());
         let at = self.coordinates();
         let n = at.len();
         let index = |coordinate: usize| at.iter().position(|&c| c == coordinate);
@@ -845,7 +872,7 @@ impl TGantry {
     /// The weight on the beam under the carriage (N): the carriage, the Z axis with its payload and the belt's share riding
     /// on it (`belt_on_beam`; since 21 November 2026, 0.29 kg of 11.29 on the default gantry).
     fn on_beam_weight(&self) -> f64 {
-        (self.m_carriage + self.m_z() + self.belt_on_beam().1) * self.g
+        (self.carriage() + self.m_z() + self.belt_on_beam().1) * self.g
     }
 
     /// With effects.beam_sag: how far the beam sags under the carriage at x, and its rate of change with x.
@@ -880,7 +907,7 @@ impl TGantry {
         let Some((beam, mode)) = self.vertical() else { return [0.0; 5] };
         let (k, mass) = (beam.stiffness(x), beam.modal_mass(mode.mass_per_m, x));
         // The key is the mode's damping ratio, the carriage and the Z axis on it.
-        let riding = self.m_carriage + self.m_z() + self.belt_on_beam().0;
+        let riding = self.carriage() + self.m_z() + self.belt_on_beam().0;
         let damping = 2.0 * mode.damping_ratio * (k * (mass + riding)).sqrt();
         [k, mass, damping, slope(|x| beam.stiffness(x), x), slope(|x| beam.modal_mass(mode.mass_per_m, x), x)]
     }
@@ -1223,10 +1250,10 @@ impl TGantry {
     /// else accelerate X.
     fn commanded_ax(&self, x: f64, z: f64, torque: &[f64]) -> f64 {
         let k = self.gearbox.ratio / self.r;
-        let (fx, fz) = (k * (torque[0] + torque[1]), k * (torque[0] - torque[1]) - self.z_weight());
+        let (fx, fz) = (k * (torque[0] + torque[1]), k * (torque[0] - torque[1]) - self.z_load(z));
         let (xx, xz) = self.belt_mass(x, z);
         let mx = self.m_x() + self.m_motors() + self.m_idlers[0] + self.chain.mass(x).0 + xx;
-        let mz = self.m_z() + self.m_motors() + self.m_idlers[1];
+        let mz = self.m_z() + self.m_motors() + self.idle_z();
         (fx * mz - xz * fz) / (mx * mz - xz * xz)
     }
 
@@ -1295,7 +1322,8 @@ impl TGantry {
                 + process_z * (1.0 + d_rise * s[U] * s[U])
                 + process_x * self.tip_slope(s[Z])[0] * s[U]
                 + self.stop_force(1, s[Z], vz)
-                - self.z_weight()
+                - self.z_load(s[Z])
+                - self.balance.drag(1, s[Z], vz)
                 + belt_z,
         );
         if let Some(f) = &self.frame {
@@ -1385,7 +1413,7 @@ impl TGantry {
         let (chain_mass, chain_growth) = self.chain.mass(s[0]);
         let (belt_xx, belt_xz) = self.belt_mass(s[0], s[1]);
         let (mx, mz) =
-            (self.m_x() + pulleys + self.m_idlers[0] + chain_mass + belt_xx, self.m_z() + pulleys + self.m_idlers[1]);
+            (self.m_x() + pulleys + self.m_idlers[0] + chain_mass + belt_xx, self.m_z() + pulleys + self.idle_z());
         let (belt_x, belt_z) = self.belt_speed_terms(s[2], s[3]);
         let (ffx, ffz, dsx, dsz) = self.guide_friction(s[0], s[1], [s[2], s[3]], s[4], s[5], torque);
         // Idlers, chain, process and end stops; the growing chain takes m' vx^2 / 2 (see the elastic model).
@@ -1395,12 +1423,14 @@ impl TGantry {
             - idler_x
             - self.chain_drag(s[2])
             - 0.5 * chain_growth * s[2] * s[2];
-        let extra_z = process_z + self.push[1] + self.axis_push[1] + self.stop_force(1, s[1], s[3]) - idler_z;
+        let extra_z = process_z + self.push[1] + self.axis_push[1] + self.stop_force(1, s[1], s[3])
+            - idler_z
+            - self.balance.drag(1, s[1], s[3]);
         // One pass with the loss factors `loss`: the solution, and the factors of the torques it puts into the gearboxes.
         let pass = |loss: &[f64; 2]| -> ([f64; 10], [f64; 2]) {
             let bx = loss[0] * drive[0] + loss[1] * drive[1] + mesh[0] + mesh[1] - ffx + extra_x + belt_x;
             let bz =
-                loss[0] * drive[0] - loss[1] * drive[1] + mesh[0] - mesh[1] - ffz - self.z_weight() + extra_z + belt_z;
+                loss[0] * drive[0] - loss[1] * drive[1] + mesh[0] - mesh[1] - ffz - self.z_load(s[1]) + extra_z + belt_z;
             // (mx + p) ax + q az = bx,  q ax + (mz + p) az = bz
             let (p, q) = (rotor * (loss[0] + loss[1]), rotor * (loss[0] - loss[1]) + belt_xz);
             let det = (mx + p) * (mz + p) - q * q;
@@ -1438,14 +1468,14 @@ impl TGantry {
 
     /// Kinetic, potential and elastic energy (see `ENERGY_PARTS`).
     fn energy_parts(&self, s: &[f64]) -> [f64; 3] {
-        let potential = self.z_weight() * s[Z];
+        let potential = self.z_weight() * s[Z] + self.balance.potential(1, s[Z]);
         if !self.elastic {
             let (belt_xx, belt_xz) = self.belt_mass(s[0], s[1]);
             let kinetic = 0.5
                 * (self.m_x() + self.m_motors() + self.m_idlers[0] + self.chain.mass(s[0]).0 + belt_xx)
                 * s[2]
                 * s[2]
-                + 0.5 * (self.m_z() + self.m_motors() + self.m_idlers[1]) * s[3] * s[3]
+                + 0.5 * (self.m_z() + self.m_motors() + self.idle_z()) * s[3] * s[3]
                 + belt_xz * s[2] * s[3];
             return [kinetic, potential, self.stop_energy(s[0], s[1])];
         }
@@ -1592,7 +1622,7 @@ impl TGantry {
         self.motor_state(s, &mut angle, &mut speed);
         let (powers, gear_loss, brake) = self.losses(s, torque);
         // The inertia forces in X and Z.
-        let (motors, idlers) = (self.m_motors(), self.m_idlers);
+        let (motors, idlers) = (self.m_motors(), [self.m_idlers[0], self.idle_z()]);
         let inertia = if self.elastic {
             let mut d = [0.0; N_ELASTIC + 2 * JUMP_STATES];
             self.elastic_derivatives(s, torque, &mut d[..self.state_len()]);
@@ -1615,12 +1645,12 @@ impl TGantry {
                 - belt_x;
             [inertia_x, (self.m_z() + motors + idlers[1]) * solved[1] + belt_xz * solved[0] - belt_z]
         };
-        let friction = [ffx + idler_x + drag, ffz + idler_z];
+        let friction = [ffx + idler_x + drag, ffz + idler_z + self.balance.drag(1, z, vz)];
         for k in 0..2 {
             let sign = [1.0, -1.0][k];
             let parts = [
                 kr * (inertia[0] + sign * inertia[1]),
-                sign * kr * self.z_weight(),
+                sign * kr * self.z_load(z),
                 self.shaft[k].torque(speed[k]) + brake[k] + gear_loss[k] + kr * (friction[0] + sign * friction[1]),
             ];
             out.extend(parts);
@@ -1633,6 +1663,7 @@ impl TGantry {
         if self.vertical().is_some() {
             out.push(self.beam_loss(s));
         }
+        out.extend(self.balance_loss(s));
         out.extend(self.energy_parts(s));
         for (friction, v, state, scale) in [(&self.friction_x, vx, sx, scales.0), (&self.friction_z, vz, sz, scales.1)]
         {
@@ -1721,6 +1752,9 @@ impl TGantry {
         if self.vertical().is_some() {
             powers.push(("beam", "group-beam", damping));
         }
+        if self.balance.has_friction() {
+            powers.push(("balancer", "group-balancer", friction));
+        }
         out.extend(
             powers
                 .into_iter()
@@ -1790,12 +1824,14 @@ impl Machine for TGantry {
         };
         let chain = self.chain.mass(x).0;
         let chain_moment = self.chain.mass_per_m * (self.chain.length0 * x + 0.25 * x * x);
-        let (m_carriage, m_z) = (self.m_carriage + chain, self.m_z());
+        let (m_carriage, m_z) = (self.carriage() + chain, self.m_z());
         let frame = self.frame.as_ref().map_or(0.0, |f| f.mass);
         // The chain lies on the beam and does not ride on the beam's mode (it is not on w in `elastic_mass`).
-        let carriage = ([x + q, 0.0, self.z_com_drop - w], [m_carriage * (vx + vq), 0.0, -self.m_carriage * vw]);
+        let carriage = ([x + q, 0.0, self.z_com_drop - w], [m_carriage * (vx + vq), 0.0, -self.carriage() * vw]);
         let z_axis = ([x + q + u, 0.0, z - w], [m_z * (vx + vq + vu), 0.0, m_z * (vz - vw)]);
         let (lc, lz) = (cross(carriage.0, carriage.1), cross(z_axis.0, z_axis.1));
+        // The counterweight on the carriage goes down by its ratio per metre of Z: what that adds to the carriage's.
+        let hung = self.balance.coupling(1, 0);
         let process = self.process_force();
         let mut tool = [0.0; 2];
         self.tool_state(s, &mut tool, &mut [0.0; 2]);
@@ -1824,7 +1860,7 @@ impl Machine for TGantry {
             linear: [
                 carriage.1[0] + z_axis.1[0] + frame * vq + belt_cross * vx + belt * vq,
                 0.0,
-                carriage.1[2] + z_axis.1[2] + belt_cross * vz + beam_vertical - riding * vw,
+                carriage.1[2] + z_axis.1[2] + belt_cross * vz + beam_vertical - riding * vw - hung * vz,
             ],
             angular: [
                 0.0,
@@ -1835,13 +1871,14 @@ impl Machine for TGantry {
                     + self.idler_angular(vx)
                     + self.belt_angular(x + q, q, z, [vx, vz, vq])
                     + beam_angular
-                    + belt_beam_angular,
+                    + belt_beam_angular
+                    + hung * ((x + q) * vz - z * (vx + vq)),
                 0.0,
             ],
             mass: m_carriage + m_z + belt,
             // The chain's moving run as on the one-axis machine: mu (L0 x + x^2 / 4), whose rate is its mass times vx.
             first_moment: [
-                self.m_carriage * (x + q)
+                self.carriage() * (x + q)
                     + chain * q
                     + chain_moment
                     + m_z * (x + q + u)
@@ -1849,8 +1886,9 @@ impl Machine for TGantry {
                     + belt_cross * x
                     + belt * q,
                 0.0,
-                m_carriage * self.z_com_drop - self.m_carriage * w + m_z * (z - w) + belt_cross * z + beam_moment
-                    - riding * w,
+                m_carriage * self.z_com_drop - self.carriage() * w + m_z * (z - w) + belt_cross * z + beam_moment
+                    - riding * w
+                    - hung * z,
             ],
             gravity: [0.0, 0.0, -self.g],
             // An obstacle's push is not in it: a compliant base takes it through the tool's shift (`base::Based`).
@@ -1893,7 +1931,7 @@ impl Machine for TGantry {
             *state = vec![x, z, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
             let mut angle = [0.0; 2];
             self.inverse(tool, &mut angle);
-            let lift = self.z_weight() * r / 2.0;
+            let lift = self.z_load(z) * r / 2.0;
             for (k, at_pulley) in [lift, -lift].into_iter().enumerate() {
                 let shaft = (at_pulley - r * self.mesh.force(r * angle[k] / ratio)) / ratio;
                 torque[k] = self.ripple.invert(shaft, angle[k]);
@@ -1903,7 +1941,7 @@ impl Machine for TGantry {
         // X balance: T1 = T3. Z balance: 2 T2 - T1 - T3 = W_z (`z_weight`). The belt total fixes the level.
         // The beam's sag lowers the tool under the Z axis's place on its belt: the belt holds the state's Z, not z.
         let geo = self.geo(x, z + self.sag(x).0);
-        let mat = self.belt.static_material(&geo, &[0.0, self.z_weight() / 2.0, 0.0], self.held().iter().sum());
+        let mat = self.belt.static_material(&geo, &[0.0, self.z_load(z + self.sag(x).0) / 2.0, 0.0], self.held().iter().sum());
         let (a, b) = ((mat[0] - self.held()[0]) / self.r_mat, (self.held()[2] - mat[2]) / self.r_mat);
         let m: [f64; 3] = std::array::from_fn(|i| self.belt.section(geo[i], mat[i], 0.0, 0.0).material);
         *state = vec![0.0; self.state_len()];
@@ -1998,7 +2036,7 @@ impl Machine for TGantry {
             + 0.5 * chain_growth * vel[0] * vel[0]
             - belt_x;
         let fz =
-            (self.m_z() + self.m_motors() + self.m_idlers[1]) * acc[1] + belt_xz * acc[0] + self.z_weight() - belt_z;
+            (self.m_z() + self.m_motors() + self.idle_z()) * acc[1] + belt_xz * acc[0] + self.z_load(pos[1]) - belt_z;
         let k = self.r / (2.0 * self.gearbox.ratio);
         out[0] = k * (fx + fz);
         out[1] = k * (fx - fz);
@@ -2026,7 +2064,7 @@ impl Machine for TGantry {
     /// d1 = -((F_x + F_z) L2 / 2 + F_x L3) / (L1 + L2 + L3), d3 = d1 + F_x, d2 = d1 + (F_x + F_z) / 2.
     fn rigid_tensions(&self, pos: &[f64], acc: &[f64], out: &mut Vec<f64>) {
         let fx = (self.m_x() + self.m_idlers[0] + self.chain.mass(pos[0]).0) * acc[0];
-        let fz = (self.m_z() + self.m_idlers[1]) * acc[1] + self.z_weight();
+        let fz = (self.m_z() + self.idle_z()) * acc[1] + self.z_load(pos[1]);
         let l = self.geo(pos[0], pos[1]);
         let d1 = -((fx + fz) * l[1] / 2.0 + fx * l[2]) / (l[0] + l[1] + l[2]);
         let p = self.belt.pretension;
@@ -2054,7 +2092,7 @@ impl Machine for TGantry {
         }
         let (x, z) = (tool_pose[0], tool_pose[1] + self.sag(tool_pose[0]).0);
         let geo = self.geo(x, z);
-        let rest = self.belt.static_material(&geo, &[0.0, self.z_weight() / 2.0, 0.0], self.held().iter().sum());
+        let rest = self.belt.static_material(&geo, &[0.0, self.z_load(z) / 2.0, 0.0], self.held().iter().sum());
         let k = |i: usize| self.belt.ea / rest[i];
         let whole = sim_components::control::rigid_inertias(self, tool_pose);
         [k(0) + k(1), k(1) + k(2)]
@@ -2146,7 +2184,7 @@ impl Machine for TGantry {
             return Some(sim_core::AxisDrive { moves, compliance: vec![vec![0.0; 2]; 2] });
         }
         let rest =
-            self.belt.static_material(&self.geo(x, z), &[0.0, self.z_weight() / 2.0, 0.0], self.mat0.iter().sum());
+            self.belt.static_material(&self.geo(x, z), &[0.0, self.z_load(z) / 2.0, 0.0], self.mat0.iter().sum());
         let k = |i: usize| self.belt.ea / rest[i];
         let (xx, zz, xz) = (k(0) + k(2), k(0) + 4.0 * k(1) + k(2), k(0) - k(2));
         let det = xx * zz - xz * xz;
@@ -2261,7 +2299,19 @@ impl Machine for TGantry {
     fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
         (1..=3)
             .map(|i| sim_core::FaultPart { id: format!("belt.{i}"), kinds: vec!["cut"], needs: Some("belt_stretch") })
+            .chain(self.balance.fault_parts())
             .collect()
+    }
+    /// On the Z axis; a counterweight's rope runs over the carriage, so the carriage has to carry it.
+    fn set_balance(&mut self, items: Vec<Balancer>) -> Result<(), String> {
+        if let Some(n) = items.iter().position(|b| b.axis != "z") {
+            return Err(format!("balancer[{n}].axis"));
+        }
+        if let Some(n) = items.iter().position(|b| b.mass > 0.0 && b.carried_by != ["x"]) {
+            return Err(format!("balancer[{n}].carried_by"));
+        }
+        self.balance = Balance::placed(items, &[("x", "m"), ("z", "m")])?;
+        Ok(())
     }
 
     /// A belt section is torn from severity 0.5 up and whole below it: a tear has no half, and a severity that ramps
@@ -2269,7 +2319,7 @@ impl Machine for TGantry {
     fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
         let Some(i) = part.strip_prefix("belt.").and_then(|n| n.parse::<usize>().ok()).filter(|i| (1..=3).contains(i))
         else {
-            return false;
+            return self.balance.set_fault(part, kind, severity);
         };
         if kind != "cut" {
             return false;
@@ -2356,12 +2406,13 @@ impl Machine for TGantry {
                 out.push(SignalInfo::new("beam.stress", "group-beam", "quantity-bending-stress", "Pa"));
             }
         }
+        out.extend(self.balance.signal_infos());
         self.effect_infos(&mut out);
         out
     }
 
     fn rating_checks(&self) -> Vec<sim_core::RatingCheck> {
-        self.beam.iter().flat_map(|b| b.ratings.checks()).collect()
+        self.beam.iter().flat_map(|b| b.ratings.checks()).chain(self.balance.checks()).collect()
     }
 
     /// The two guides. Their speeds are those of the carriage along the beam and of the Z axis.
@@ -2417,6 +2468,7 @@ impl Machine for TGantry {
                 self.span_signals(s, mass, out);
             }
             self.beam_signals(s, out);
+            self.balance_signals(s, torque, out);
             return;
         }
         let sec = self.sections(s);
@@ -2443,6 +2495,7 @@ impl Machine for TGantry {
             self.span_signals(s, mass, out);
         }
         self.beam_signals(s, out);
+        self.balance_signals(s, torque, out);
     }
     fn effect_signals(&self, s: &[f64], torque: &[f64], out: &mut Vec<f64>) {
         self.view_signals(s, torque, out);
@@ -2455,6 +2508,7 @@ impl Machine for TGantry {
         if self.vertical().is_some() {
             out.push(self.beam_loss(s));
         }
+        out.extend(self.balance_loss(s));
     }
 
     fn scene(&self, s: &[f64], out: &mut Scene) {

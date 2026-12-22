@@ -306,7 +306,7 @@ impl Element {
     }
 }
 
-fn list<T: serde::de::DeserializeOwned>(cfg: &Config, path: &str) -> Result<Vec<T>, ConfigError> {
+pub(crate) fn list<T: serde::de::DeserializeOwned>(cfg: &Config, path: &str) -> Result<Vec<T>, ConfigError> {
     let items = cfg.array(path)?;
     let read = |(i, item): (usize, &toml::Value)| {
         // What serde says names the key, so the message can.

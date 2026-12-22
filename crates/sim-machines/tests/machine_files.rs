@@ -27,8 +27,8 @@ fn pair(id: &str, file_name: &str, changes: &[&str]) -> [(&'static MachineEntry,
     }
     let mut b = from_file.config();
     for change in changes {
-        a.set_text(change).unwrap();
-        b.set_text(change).unwrap();
+        sim_components::set_config_text(krate, &mut a, change).unwrap();
+        sim_components::set_config_text(from_file, &mut b, change).unwrap();
     }
     [(krate, a), (from_file, b)]
 }
@@ -1210,4 +1210,24 @@ fn a_belt_axis_friction_characteristic_is_its_own_models_friction() {
     }
     // The single axis, its file, the induction lift, the pneumatic axis's servo and the stepper axis.
     assert!(checked >= 5, "{checked} characteristics checked");
+}
+
+/// A counterweight riding on the T-gantry's carriage beside a gas spring with friction, and an axis with a
+/// counterweight: the file machine moves, holds and reports them as the crates do, elastic, rigid and on the beam's mode.
+#[test]
+fn a_balanced_machine_file_is_its_crate() {
+    let on = "effects.balancer = true";
+    let gantry = "balancer = [{ axis = \"z\", kind = \"counterweight\", mass_kg = 3.0, ratio = 0.5, carried_by = [\"x\"], \
+        friction_n = 4.0 }, { axis = \"z\", kind = \"gas_spring\", force_n = 40.0, progression = 1.3, stroke_m = 0.6, \
+        released_at_m = 0.55, friction_n = 6.0 }]";
+    let beam = "effects.beam_vertical_mode = true";
+    for more in [&[][..], &["effects.belt_stretch = false"], &[beam]] {
+        let changes = [&[gantry, on], more].concat();
+        same_machine("t-gantry", "t-gantry.toml", &changes, &[], &format!("balanced gantry {more:?}"));
+    }
+    let axis = "balancer = [{ axis = \"x\", kind = \"counterweight\", mass_kg = 3.0, friction_n = 4.0 }]";
+    for more in [&[][..], &["effects.belt_stretch = false"]] {
+        let changes = [&[axis, on], more].concat();
+        same_machine("single-axis", "single-axis.toml", &changes, &[], &format!("balanced axis {more:?}"));
+    }
 }
