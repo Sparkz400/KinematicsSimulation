@@ -3339,6 +3339,93 @@ fn motion_law(cfg: &Config, machine: &dyn Machine) -> Result<MotionLaw> {
     Ok(MotionLaw { shape, deceleration_ratio, vertical, spin })
 }
 
+/// The configured cycle as the controller plans it, without running it: how long a pass takes at the axis limits, and at
+/// limits scaled to another pace (the app's simple mode asks for a time per cycle).
+pub struct CyclePlan {
+    axes: Vec<sim_core::AxisInfo>,
+    law: MotionLaw,
+    blend_time: f64,
+    /// Per segment its target, its dwell in s and whether the payload hangs on the tool after it.
+    segments: Vec<(Vec<f64>, f64, bool)>,
+}
+
+impl CyclePlan {
+    /// `None` where the cycle is not timed by the axis limits alone: a cam, a conveyor, a path, time-optimal timing, or a
+    /// segment with more than a target, a dwell and the payload (via points, a corner, a shape of its own, waiting).
+    pub fn of(cfg: &Config, machine: &dyn Machine) -> Result<Option<Self>> {
+        let list = cfg.array("cycle.segment").cloned().unwrap_or_default();
+        let plain = |s: &toml::Value| {
+            s.as_table().is_some_and(|t| t.keys().all(|k| ["target", "dwell_s", "payload"].contains(&k.as_str())))
+        };
+        let other = machine.cam().is_some()
+            || cfg.bool("conveyor.run").unwrap_or(false)
+            || Conveyor::from_config(cfg, machine.axes().len())?.is_some()
+            || cfg.get("path").is_ok()
+            || text(cfg, "profile.cycle_timing")? != "axis_limits";
+        if list.is_empty() || other || !list.iter().all(plain) {
+            return Ok(None);
+        }
+        let segments = (0..list.len())
+            .map(|i| {
+                let at = |key: &str| format!("cycle.segment.{i}.{key}");
+                let number = |v: &toml::Value| v.as_float().or_else(|| v.as_integer().map(|i| i as f64));
+                let target = list[i].get("target").and_then(|t| t.as_array()).map(|t| t.iter().filter_map(number));
+                let target: Vec<f64> = target.into_iter().flatten().collect();
+                if target.len() != machine.axes().len() {
+                    return Err(ConfigError::Invalid(at("target")));
+                }
+                let payload = list[i].get("payload").and_then(|p| p.as_bool()).unwrap_or(false);
+                Ok((target, list[i].get("dwell_s").and_then(number).unwrap_or(0.0), payload))
+            })
+            .collect::<Result<_>>()?;
+        let blend_time =
+            if cfg.bool("effects.corner_blending")? { cfg.non_negative("profile.blend_time_s")? } else { 0.0 };
+        Ok(Some(Self { axes: machine.axes().to_vec(), law: motion_law(cfg, machine)?, blend_time, segments }))
+    }
+
+    /// The time of a pass in s, once it repeats, with every speed limit `pace` times, every acceleration limit
+    /// `pace` squared and every jerk limit `pace` cubed times as high: each move is then run in its own time over
+    /// `pace`. The dwells stay; a rounded corner saves up to `profile.blend_time_s` as `blend_into_next` has it.
+    pub fn time(&self, pace: f64) -> f64 {
+        let axes: Vec<_> = self
+            .axes
+            .iter()
+            .map(|a| sim_core::AxisInfo {
+                max_vel: a.max_vel * pace,
+                max_acc: a.max_acc * pace * pace,
+                max_jerk: a.max_jerk * pace.powi(3),
+                ..a.clone()
+            })
+            .collect();
+        let law = MotionLaw { spin: self.law.spin.map(|[w, a]| [w * pace, a * pace * pace]), ..self.law.clone() };
+        let n = self.segments.len();
+        let moves: Vec<Move> = (0..n)
+            .map(|i| Move::with_law(&self.segments[(i + n - 1) % n].0, &self.segments[i].0, &axes, &law))
+            .collect();
+        (0..n)
+            .map(|i| {
+                let (now, next) = (&moves[i], &moves[(i + 1) % n]);
+                let ((_, dwell, payload), carried) = (&self.segments[i], self.segments[(i + n - 1) % n].2);
+                let on = now.delta().iter().zip(next.delta()).all(|(a, b)| a * b >= 0.0);
+                let rounded = *dwell == 0.0 && *payload == carried && on && next.duration() > 0.0;
+                let saved = if rounded { self.blend_time.min(now.brake()).min(next.ramp()) } else { 0.0 };
+                now.duration() + dwell - saved
+            })
+            .sum()
+    }
+
+    /// The pace at which a pass takes `seconds`, within `slowest..=fastest`: the nearest of the two where it lies beyond.
+    pub fn pace_for(&self, seconds: f64, slowest: f64, fastest: f64) -> f64 {
+        let (mut low, mut high) = (slowest, fastest);
+        // Halving the range 60 times leaves less than the last digit of it.
+        for _ in 0..60 {
+            let middle = (low + high) / 2.0;
+            if self.time(middle) > seconds { low = middle } else { high = middle }
+        }
+        (low + high) / 2.0
+    }
+}
+
 /// A segment that starts on its target (within 1 nm on every axis) has no way to time: it is a move of no length.
 fn at_target(from: &[f64], target: &[f64]) -> bool {
     from.iter().zip(target).all(|(f, t)| (f - t).abs() < 1e-9)
