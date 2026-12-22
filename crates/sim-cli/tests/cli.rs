@@ -627,7 +627,7 @@ fn step_bode_and_tuning(entry: &'static sim_core::MachineEntry) {
 /// A path file is run and analysed on every machine, timed within the axis limits and as fast as the motors
 /// allow: the run ends at the end of the path, and the faster plan takes less time and more torque, or where the belts
 /// bind before the motors keeps them tauter than the axis limits do, or where a gearbox's rating binds is quicker or
-/// gentler.
+/// gentler, or keeps a limit over the whole path that the axis limits' plan fails or nearly fails.
 ///
 /// The machines each on a thread of their own (`on_every_machine`): one after the other, with the ten machines of 14
 /// November (arms and platforms that take seconds per analysis), the test ran past its 15 minutes.
@@ -692,23 +692,50 @@ fn a_path_file_is_planned_run_and_analysed_for_every_machine() {
         // quicker, or slower and gentler. The planar delta's lines within the axis limits take its gearbox 1 to 248 N m of
         // its 192 N m, the faster plan keeps 0.8 * 192 = 153.6 N m in its rigid model: 0.588 s against 0.581 s, motor 1
         // at 10.85 N m against 12.87 N m (the deltas' and the arm's other lines are quicker as before).
-        let gears_bind = {
+        let judged = |time_optimal: bool| {
             let mut sim = sim_components::Sim::new(entry, &cfg).unwrap();
             let pieces = sim_components::path::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
-            let points = sim.plan_path(&pieces, false).unwrap();
+            let points = sim.plan_path(&pieces, time_optimal).unwrap();
             let load = sim_components::analysis::analyse_trajectory(&mut sim, points).unwrap();
-            let reserve = cfg.f64("profile.torque_reserve").unwrap();
-            sim_components::analysis::verdicts(&cfg, &load)
-                .unwrap()
-                .iter()
-                .any(|v| matches!(v.check, "gearbox-peak" | "pulley-torque") && v.value > reserve * v.limit)
+            sim_components::analysis::verdicts(&cfg, &load).unwrap()
         };
+        let within = judged(false);
+        let reserve = cfg.f64("profile.torque_reserve").unwrap();
+        let gears_bind =
+            within.iter().any(|v| matches!(v.check, "gearbox-peak" | "pulley-torque") && v.value > reserve * v.limit);
+        // Where the path run over and over within the axis limits fails, or nearly, a limit judged over the whole of it, the faster
+        // plan keeps that limit (`profile.time_optimal_cycle_limits`, since 22 December 2026) and may be the slower one:
+        // the planar delta's motor 1 rises by 140 K of its 100 K in 0.581 s, by 92 K in 0.592 s.
+        let over_the_cycle = |v: &&sim_components::analysis::Verdict| {
+            matches!(
+                v.check,
+                "motor-thermal"
+                    | "motor-s1"
+                    | "drive-current"
+                    | "gearbox-continuous"
+                    | "gearbox-life"
+                    | "gearbox-gearing-life"
+                    | "gearbox-thermal-speed"
+                    | "strain-wave-life"
+                    | "braking-resistor-continuous"
+            )
+        };
+        // It keeps up to 12 % back for what its prediction misses, so a limit met that closely slows it as well: the arm
+        // on a track's gearbox 3 carries 203.5 of its 216 N m within the axis limits.
+        let slowed = within
+            .iter()
+            .filter(over_the_cycle)
+            .any(|v| !v.ok || (!v.check.ends_with("life") && v.value > v.limit / 1.12));
         if slackest < floor {
             assert!(
                 kept > floor,
                 "{}: the faster plan takes a belt to {kept} N, the axis limits to {slackest} N",
                 entry.id
             );
+        } else if slowed {
+            let kept = judged(true);
+            let failed: Vec<_> = kept.iter().filter(over_the_cycle).filter(|v| !v.ok).collect();
+            assert!(failed.is_empty(), "{}: the faster plan fails {failed:?}", entry.id);
         } else if gears_bind {
             assert!(
                 fast < slow || hard < gentle,

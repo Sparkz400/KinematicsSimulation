@@ -30,8 +30,9 @@ pub(crate) type Budgets = Vec<[f64; 2]>;
 const TORQUE_KEPT: f64 = 1.05;
 
 /// The same for the gearboxes' output, whose tooth fatigue goes with a high power of the torque's peaks: those swing by
-/// some 10 % about the rigid model's (the four-arm delta's first arm, whose gearing's life this decides).
-const GEAR_KEPT: f64 = 1.1;
+/// some 10 % about the rigid model's (the four-arm delta's first arm, whose gearing's life this decides), the mean torque
+/// of the D4's first arm by 11.5 % on two lines without a stop.
+const GEAR_KEPT: f64 = 1.12;
 
 /// The factors on the torque and on the gearboxes' output torque. A cycle that no budget brings within the limits with
 /// them (a load whose holding alone takes a motor close to its rating) is judged with 2 % before it is refused: so slow
