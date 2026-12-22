@@ -2725,6 +2725,20 @@ Source: [`inject.rs`](../crates/sim-components/src/inject.rs) (the schedule), `S
   all (a 0.2 N m load runs the rotor away), at 90 degrees electrical all the current is in B and the holding torque is the whole
   1 N m (0.6 N m deflects it by asin 0.6 / 50 either way); at half the current 0.4 N m is held at asin 0.8 / 50 and 0.6 N m is
   not.
+- **Disturbances that come back** (`crates/sim-components/src/disturb.rs`, `disturb.toml`; every machine): two elements. A `Turn` is a
+  torque at a motor's shaft over its own angle θ, n times per revolution: A sin nθ, a drag A (1 + cos nθ) / 2 against the motion (its
+  sign over 1 rad/s), or a bump, one sine swing over a tenth of each period. n follows from the geometry: ball pass n_b/2 (1 ∓ d/D),
+  ball spin D/d - d/D, cage 1/2 (1 - d/D), tooth mesh z_s (1 - 1/i) of a planetary stage with its ring held. A `Spot` acts along an
+  axis x: a friction F sin²(πu) or a jolt F sin(2πu) as a force on the carriage, or an error e(x) of the transmission as the force
+  pair +K e on the carriage and -Jᵀ K e on the motors, K the drive train's stiffness there (`Machine::trains`), from the spring's
+  energy K (x - Jθ - e)² / 2: at rest the carriage is off by e whatever K is, less what dry friction holds back. Left out: the pull F e′ of the
+  transmitted force on the error's slope, the pulley's and roll's changing radius (only its torque), and the resonance of a cracked race
+  (its ripple is a sine at the pass frequency, not an impact). The elements are evaluated in every stage of the integration, their work
+  is integrated with the state and booked in the budget's row `fault`; at severity 0 there is none and the step is the healthy one.
+- **Diagnosis** (`diagnose.rs`): the cycle with and without the faults, from the start over two passes, every 0.25 ms. Signals are ranked by
+  RMS(faulty - healthy) / (max - min of healthy). In the best one the difference d is searched for a stretch of an axis's travel that holds 80 % of
+  d² (per place, 50 bins, at most a quarter of the travel; one at an end of the motion only where there is no line, since every reversal shows there), else for the line of largest share of the variance over the motor's angle (d and
+  d · sign ω, orders up to 40 that come back at least 2.5 times within one motion, weighted by the angle turned, so that dwells say nothing); under 15 % of the variance, or 2 % of the whole difference with its level, it says that none stands out.
 - **Wear and the maintenance slider** (`crates/sim-components/src/wear.rs`, `wear.toml`; every machine): a kind of wear is a
   rule, the config values it scales by key and the law that gives their factor at severity 1; the plant is rebuilt from the
   scaled config (`Sim::sync_plant`, as for the payload's mass), so every field a machine derives from a value follows it (the
