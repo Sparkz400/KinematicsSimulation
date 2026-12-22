@@ -2143,7 +2143,14 @@ cooling	fouling	error-fault-needs-effect: effects.part_heating
 
 In the app the Parameters tab has a Faults section: each fault of the config with its severity, start and ramp, Remove, and a choice of part and kind to add; a fault the machine cannot take is refused with the reason and the config stays as it was.
 
-`faults MACHINE` lists every part and kind the machine takes (with the `--set` or `--config` of the run); `ok` where this config takes it, else the reason: an effect to switch on, a config value the machine lacks, or a failure the machine has no model for (`error-fault-not-modelled`: a broken delta rod or arm, whose drive train it models as sheared instead).
+`faults MACHINE` lists every part and kind the machine takes (with the `--set` or `--config` of the run); `ok` where this config takes it, else the reason: an effect to switch on, a config value the machine lacks, or a failure the machine has no model for (`error-fault-not-modelled`: a second broken rod on the four-arm delta).
+
+**Broken parts.** `link.<n>` of the arms (six-axis, SCARA, palletiser, arm on track) takes `bent`, `crack` and `link_break`, the palletiser's `bar.2` `bar_break`, the deltas' `rod.<n>` `rod_break` (D3, D4, linear, H4), the D3's and D4's `arm.<motor>` `arm_break`, and a cable robot's `cable.<n>` `anchor_shift` and `spooling`. A break comes from severity 0.5 up and does not heal by itself (injected into a running simulation, severity 0 makes the machine whole again, but not a rod that has fallen while the platform is still loose from another break); what comes off falls and is drawn. The drives go on, as the controller does not know: whether one trips is up to its monitoring (`effects.drive_monitoring`). `fault_options.controller_knows` is refused with a break: there is no plan for a machine that no longer reaches its poses.
+
+```
+$ sim-cli run delta-d3 --cycle --time 1 --fault rod.1:rod_break:1:0.3 --out trace.csv
+$ sim-cli run palletiser --cycle --time 2 --fault link.3:link_break:1:0.5 --out trace.csv
+```
 
 ```text
 $ sim-cli run single-axis --cycle --time 1.5 --set effects.drive_monitoring=true --fault guide:friction:1:0.5 --out trace.csv
