@@ -906,6 +906,20 @@ impl Machine for Pneumatic {
     fn rigid_guide_loads(&self, tool_pos: &[f64], tool_acc: &[f64], out: &mut Vec<[f64; 2]>) {
         self.inner.rigid_guide_loads(tool_pos, tool_acc, out)
     }
+    fn steady_friction(&self, tool_pos: &[f64], tool_vel: &[f64], out: &mut [f64]) {
+        self.inner.steady_friction(tool_pos, tool_vel, out)
+    }
+    fn planned_friction(
+        &self,
+        pos: &[f64],
+        vel: &[f64],
+        acc: &[f64],
+        dt: f64,
+        bristles: &mut Vec<f64>,
+        out: &mut [f64],
+    ) {
+        self.inner.planned_friction(pos, vel, acc, dt, bristles, out)
+    }
     fn rigid_friction(&self, tool_pos: &[f64], tool_dir: &[f64], out: &mut Vec<[f64; 2]>) {
         self.inner.rigid_friction(tool_pos, tool_dir, out)
     }

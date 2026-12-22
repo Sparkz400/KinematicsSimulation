@@ -20,7 +20,8 @@ Regenerated on 17 November 2026 (`sim-cli run single-axis --cycle --time 6 --eve
 the trace of 13 November had been recorded by an older model, whose belt rang so that `fit --stiffness` read
 × 1.027 ± 0.006 against this model's 1; the trace now reads × 1.005 ± 0.006.
 The guides' bristle damping was constant then: since 13 December 2026 the default fades it
-(`effects.bristle_damping_fade`), so the dataset's `set` turns the fade off to replay it as recorded.
+(`effects.bristle_damping_fade`), so the dataset's `set` turns the fade off to replay it as recorded. It turns the friction feedforward off too, which
+the default has had on since 22 December 2026 (on, the replay is 0.0080 N m RMS from the trace instead of 0.0031).
 
 ```text
 sim-cli identify --trace trace.csv --map map.toml

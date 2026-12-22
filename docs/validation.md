@@ -757,7 +757,7 @@ Pythagoras and central differences for the rates, not from the closed-form chain
 | A forming force early in the stroke | The 12 kN table 20 mm up asks about 380 N m of the crank's 145.5: `press-capacity` and `motor-peak` fail | – | `a_forming_force_early_in_the_stroke_overloads_the_drive` |
 | The dwell at the dead centre | The press force 11538 N held while the motor gives under a tenth of the 9.44 N m it would take 1 mm before the dead centre | 5 N; 10 % | `the_toggle_holds_the_press_force_at_the_dead_centre_with_little_motor_torque` |
 | Energy of a forming stroke | Into the part 22 J (the table's area) less 12000 u − 1e6 u² over the last u = 0.2308 mm, 19.284 J; into the frame F² / 2k = 1.331 J; 20.615 J; the motor's Σ τ Δφ from rest 5.5 mm above to rest at the dead centre, rigid and loss-free | 1 % | `a_forming_stroke_takes_the_hand_worked_energy_from_the_motor` |
-| Friction feedforward from the model | (1 N m + 0.2 · 2 rad/s) / (10 · 0.97) + 0.05 + 2e-4 · 20 = 0.1983299 N m | 1e-6 | `the_steady_friction_is_the_hand_calculated_one` |
+| Friction feedforward from the model | (1 N m + 0.2 · 2 rad/s) / (10 · 0.97) + 0.05 + 2e-4 · 20 = 0.1983299 N m, and the loss on the links' and ram's −0.071793 N m at a steady crank: 0.1981079 forward, −0.1985519 backward | 1e-6 | `the_steady_friction_is_the_hand_calculated_one` |
 | Standard suite, verdicts | The suite (with gravity: the middle of the crank's range lies where the ram's weight pulls towards the dead centre, stable); the shipped cycle and `toggle-press-cam.toml` pass every verdict | suite's | `toggle_press_passes_the_standard_suite`, `every_default_cycle_and_every_cam_passes_its_verdicts` |
 
 ## Hand calculations: indexing table
@@ -830,9 +830,9 @@ The faults of `[[fault]]` ([model reference](model-reference.md#fault-injection)
 
 ## Friction feedforward in the shipped configs
 
-`sim-cli analyze ID [--config FILE | --machine-file FILE]` of every shipped config with `--set effects.friction_feedforward=false`, and with `=true --set 'drive.friction_feedforward_model="machine"'` (22 December 2026): the following error along the cycle, its peak (`tracking_error_peak`, the tool's distance from the setpoint; `_angle_` for the axes in rad) and its RMS (`path_error_rms`), the settling at pick and place (`dwell_error_peak`, the second half of the dwells), and the RMS of the motors' own following errors over the second cycle. Place in um, turn in mrad; "–" where the machine has none (no dwell in a conveyor or cam cycle). **On** marks where it is switched on as shipped. The velocity loop's margins do not change with a feedforward (`sim-cli margins` gives the same figures with it on and off).
+`sim-cli analyze ID [--config FILE | --machine-file FILE]` of every shipped config with `--set effects.friction_feedforward=false`, and with `=true --set 'drive.friction_feedforward_model="machine"'` (22 December 2026): the following error's peak (`tracking_error_peak`, the tool's distance from where its setpoint is at that moment; `_angle_` for the axes in rad), the RMS of the tool's distance from the path (`path_error_rms`, which leaves out the lag along the path, so it is not the following error's RMS), the settling at pick and place (`dwell_error_peak`, the second half of the dwells), and the RMS of the motors' own following errors over the second cycle. Place in um, turn in mrad; "–" where the machine has none (no dwell in a conveyor or cam cycle). **On** marks where it is switched on as shipped. The velocity loop's margins do not change with a feedforward (`sim-cli margins` gives the same figures with it on and off).
 
-| Config | Following, peak | Following, RMS | Settling | Motors, RMS (mrad) | On |
+| Config | Following, peak | Off the path, RMS | Settling | Motors, RMS (mrad) | On |
 | --- | --- | --- | --- | --- | --- |
 | T-gantry | 198.4 → 169.1 | 34.73 → 35.35 | 49.3 → 43.9 | 2.192 → 2.828 | yes |
 | T-gantry conveyor | 676.7 → 663.1 | 83.09 → 81.71 | – | 2.572 → 2.954 | yes |
@@ -888,7 +888,7 @@ The faults of `[[fault]]` ([model reference](model-reference.md#fault-injection)
 
 The machine files (`machines/*.toml`) follow their crates (T-gantry, D3, planar delta, single axis). The netlist machine tells the same steady friction as the crate it mirrors, to 1e-9 (`the_netlist_machines_are_their_crates`).
 
-| Machine file | Following, peak | Following, RMS | Settling | Motors, RMS (mrad) | On |
+| Machine file | Following, peak | Off the path, RMS | Settling | Motors, RMS (mrad) | On |
 | --- | --- | --- | --- | --- | --- |
 | `corexy.toml` | 70 → 31.6 | 7.39 → 7.36 | 15 → 17.2 | 3.135 → 4.204 | yes, new |
 | `delta-d3.toml` | 1460 → 1130 | 268.5 → 218.1 | 305.2 → 179.3 | 7.66 → 5.63 | yes |
@@ -898,7 +898,7 @@ The machine files (`machines/*.toml`) follow their crates (T-gantry, D3, planar 
 | `h-bot.toml` | 122 → 110.7 | 8.63 → 7.52 | 13.5 → 15.9 | 1.986 → 2.52 | yes, new |
 | `induction-lift.toml` | 284.3 → 285.6 | 72.95 → 71.79 | 218.7 → 212 | 1.975 → 2.124 | no: the peak does not gain |
 | `planar-delta.toml` | 1061 → 1046 | 257.1 → 257.1 | 369.6 → 210.5 | 11.21 → 9.128 | yes |
-| `pneumatic-axis.toml` | 192.8 → 192.8 | 11.82 → 11.82 | 21.8 → 21.8 | 3.137 → 3.137 | no: changes nothing |
+| `pneumatic-axis.toml` | 192.8 → 84.7 | 11.82 → 14.46 | 21.8 → 29.7 | 3.137 → MOTRMS | no: off the path and settling worse |
 | `portal-c.toml` | 251.2 → 218.7; 0.59 → 0.6 mrad | 37.8 → 32.14; 0.06 → 0.065 mrad | 33.8 → 21.8 | 5.048 → 3.719 | yes, new |
 | `rack-gantry.toml` | 78.8 → 34.8 | 15.33 → 14.47 | 16.8 → 20.4 | 1.847 → 1.849 | yes, new |
 | `scissor-lift.toml` | 15.3 → 11.3 | 1.91 → 1.9 | 9.3 → 9.3 | 0.59 → 0.46 | yes, new |
@@ -908,7 +908,7 @@ The machine files (`machines/*.toml`) follow their crates (T-gantry, D3, planar 
 | `t-gantry.toml` | 119.2 → 100.3 | 33.28 → 34.25 | 47.4 → 41.8 | 2.182 → 2.816 | yes |
 | `xyz-portal.toml` | 176.2 → 144.4 | 24.91 → 27.58 | 31 → 25.8 | 3.024 → 2.486 | yes |
 
-**The rule.** It is on where the tool follows better and nothing gets materially worse. The parallel SCARA's place follows 3 % worse at the peak (9 % in the RMS: the gearboxes winding up, which the lagging motors hid in part), against a settling 29 % and a turn 76 % better. The H4 stays off: its place gains 11 %, but its turn follows 15 % worse, for the same reason (the legs' gearboxes wind up at the peak acceleration of the turn; the motors' lag took part of it back). The movers of the track follow 7 % worse with it, but without it their `station-settling` fails (15 um against 10 um), so it stays on.
+**The rule.** It is on where the tool follows better and nothing gets materially worse, weighed by hand. The peak distance from the path (`path_error_peak`, not in the table) rises on some that have it on: parallel SCARA 711 → 1039 um, D2 848 → 1046 um, T-gantry file 53.8 → 64.5 um, linear motor axis 29.5 → 44.9 um, CoreXY 22.2 → 25.9 um. The parallel SCARA's place follows 3 % worse at the peak (9 % in the RMS and 46 % in the peak off the path: the gearboxes winding up, which the lagging motors hid in part), against a settling 29 % and a turn 76 % better: on for a pick-and-place machine, off would serve a path. The pneumatic axis's servo X gains at the peak (193 → 85 um) but runs 22 % further off its path and settles 36 % worse, so it stays off. The H4 stays off: its place gains 11 %, but its turn follows 15 % worse, for the same reason (the legs' gearboxes wind up at the peak acceleration of the turn; the motors' lag took part of it back). The movers of the track follow 7 % worse with it (14 % off the path), but without it their `station-settling` fails (15 um against 10 um), so it stays on.
 
 **Why settling got worse with it until 22 December 2026.** Two causes, found on traces of the end of a move:
 
@@ -917,7 +917,7 @@ The machine files (`machines/*.toml`) follow their crates (T-gantry, D3, planar 
 
 **What is left on the belt axes.** The single axis's settling is 29.8 um with the feedforward and 19.2 um without, although its motor now stands on its setpoint: the belt stretched by the guide's held friction (18 N over its stiffness, 20 um), half the backlash (8.7 um) and the gearbox's twist (0.7 um) lie beyond the motor's encoder, 29.4 um by hand. Without the feedforward the integrator overshoots the motor by 6 um to 12 um and hides part of it. The CoreXY, H-bot, dual gantry and rack gantry files show the same few um. All are well inside their settling tolerance; a load-side encoder would take them out, a feedforward does not.
 
-**Its limit.** The feedforward holds the friction of the plan, not of the machine. Where a loop is so soft that the axis runs past the stop, the guide's friction turns round and the feedforward pushes the wrong way. The EXCT-30 on lighter motors than its own shows it: with the 1FK2104-6AF at its scaled gain the settling is 117 um with it, 108 um without and 58 um with the feedforward that let go at the stop, against 100 um allowed; `sim-cli search` ranks that motor as failing since. With the shipped motor it is 36.8 um, 40.3 um and 35.4 um.
+**Its limit.** The feedforward holds the friction of the plan, not of the machine. Where a loop is so soft that the axis runs past the stop, the guide's friction turns round and the feedforward pushes the wrong way. The EXCT-30 on lighter motors than its own shows it: with the 1FK2104-6AF at its scaled gain the settling is 117 um with it, 108 um without and 58 um with the feedforward that let go at the stop, against 100 um allowed; `sim-cli search` ranks that motor as failing since (without a feedforward it fails too). It is not an odd case: over the bounds of the guides' friction, bristle stiffness and payload it settles at 71 um to 154 um with it and 48 um to 76 um with the one that let go. On a trace the X motors run 150 um past the stop, three times the guide's presliding travel, the guide's friction turns to -13 N and the feedforward still holds +27 N. Letting the held friction fade once the plan stands (time constants of 10, 20 and 50 ms tried on 17 configs) brings this motor to 43 um, 46 um and 55 um, but takes the gain from the stiff loops, which are the shipped ones: linear delta 17 → 79, 57 and 36 um, single axis 30 → 42, 42 and 39 um and its following peak 66 → 105, 104 and 94 um, five-axis file 31 → 43, 44 and 41 um. So it holds. With the shipped motor it is 36.8 um, 40.3 um and 35.4 um.
 
 ## Vendor formulas and vendor documents
 
