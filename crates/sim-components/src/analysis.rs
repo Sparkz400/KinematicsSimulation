@@ -182,6 +182,8 @@ pub struct GuideLoad {
 
 #[derive(Debug, Clone, Default)]
 pub struct CycleLoad {
+    /// The time of a pass, s. Of a cycle that repeats only every few passes (`WarmStart::period`) the mean of them, and
+    /// so is everything else that adds up over a pass (`CycleLoad::per_pass`).
     pub duration: f64,
     /// Lowest and highest tension of any belt section during the cycle, for machines that report
     /// belt tensions. A lowest tension of zero means a section went slack.
@@ -274,6 +276,52 @@ pub struct CycleLoad {
     /// and sideways (|a_x, a_y|), m/s^2, once per millisecond from its speed a millisecond apart, for the verdict
     /// "gripper-hold" (`gripper::demand`). Empty on a machine without tool axes x, y or z in m.
     pub held_accelerations: Vec<[f64; 2]>,
+}
+
+impl CycleLoad {
+    /// How many passes were measured: the period of the cycle.
+    fn passes(&self) -> f64 {
+        self.warm_start.map_or(1.0, |w| w.period as f64)
+    }
+
+    /// What added up over a measured span of several passes (`WarmStart::period`), as the mean of them: the time, the
+    /// energies, the belt's slack time and tooth jumps. Peaks, means and lives are the span's. What was braked stays as
+    /// it came (`MotorLoad::regeneration_events`, `dc_link_account`), over the whole span. `belt`: with a conveyor the parts
+    /// it offers a minute, and the step in s.
+    fn per_pass(mut self, belt: Option<(f64, f64)>) -> Self {
+        let n = self.passes();
+        if n == 1.0 {
+            return self;
+        }
+        self.duration /= n;
+        for sum in [&mut self.belt_slack_time, &mut self.belt_tooth_jumps].into_iter().flatten() {
+            *sum /= n;
+        }
+        for m in &mut self.motors {
+            for energy in [
+                &mut m.energy_in,
+                &mut m.energy_regenerated,
+                &mut m.resistor_energy,
+                &mut m.mains_energy,
+                &mut m.line_module_energy,
+                &mut m.discharge_energy,
+            ] {
+                *energy /= n;
+            }
+        }
+        if let Some(budget) = &mut self.budget {
+            budget.supply /= n;
+            budget.shaft_work /= n;
+            budget.rows.iter_mut().for_each(|r| r.energy /= n);
+        }
+        if let (Some(c), Some((offered, dt))) = (&mut self.conveyor, belt) {
+            // One part per pass; the parts missed are those of the whole span.
+            let span = self.duration * n;
+            c.picks_per_minute = 60.0 / self.duration;
+            c.missed_per_minute = missed_per_minute(0, offered, self.duration, dt).max(c.missed as f64 * 60.0 / span);
+        }
+        self
+    }
 }
 
 /// With an electronic cam (`Machine::cam`): per slave axis what its cam asks at the master's steady speed against the
@@ -1470,6 +1518,10 @@ pub fn analyse_cycle_with(sim: &mut Sim, views: bool) -> Result<CycleLoad, Comma
     let (mut repeat, mut measured) = (None, None);
     loop {
         sim.step();
+        // One cycle can take a minute: a job cancelled meanwhile does not run it to its end.
+        if tally.steps.is_multiple_of(4096) {
+            check_cancelled();
+        }
         // The controller counts the passes: a cycle of one segment never changes its segment index.
         let now = sim.control.cycle_passes();
         if now != last {
@@ -1493,7 +1545,8 @@ pub fn analyse_cycle_with(sim: &mut Sim, views: bool) -> Result<CycleLoad, Comma
                     let _ = sim.command(Command::Stop);
                     // After the repeat span (`warm_pass`) the span before it is the measured one.
                     let load = if warm_start.repeat.is_some() { measured.take().unwrap_or(load) } else { load };
-                    return Ok(CycleLoad { warm_start: Some(warm_start), ..load });
+                    let belt = sim.control.conveyor().map(|(c, _)| (c.offered_per_minute(), sim.dt));
+                    return Ok(CycleLoad { warm_start: Some(warm_start), ..load }.per_pass(belt));
                 }
                 if repeat.is_some() {
                     measured = Some(load);
@@ -2015,6 +2068,8 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
                     Some(_) => (f64::NAN, f64::NAN),
                     None => resistor_excess(&m.regeneration_events, room),
                 };
+                // Of the whole span measured, the load's time is that of a pass.
+                let excess = excess / load.passes();
                 regenerated_excess += excess;
                 (fill, fill > room, excess / load.duration, m.peak_regenerated_power)
             };
@@ -5991,6 +6046,28 @@ mod tests {
         let settled = MotorLoad { winding_rise: 60.0, housing_rise: 37.5, ..MotorLoad::default() };
         assert!((housing_at(&settled, 0.5, 60.0) - 37.5).abs() < 1e-12);
         assert!((housing_at(&settled, 0.5, 40.0) - 27.5).abs() < 1e-12);
+    }
+
+    /// A span of two passes of 5 s each, 300 J drawn and 70 J burned in the resistor: 5 s and 150 J a pass, the resistor's
+    /// mean power 70 J / 10 s = 35 J / 5 s = 7 W either way, a peak as it was. A belt that offers 12 parts a minute to a
+    /// pick every 5 s leaves none; per span it looked as if every second part were missed.
+    #[test]
+    fn a_span_of_two_passes_is_given_as_one_pass() {
+        let warm = WarmStart { passes: 1, change: 0.0, period: 2, repeat: None };
+        let motor = MotorLoad { energy_in: 300.0, resistor_energy: 70.0, peak_torque: 3.0, ..MotorLoad::default() };
+        let conveyor = ConveyorLoad { picks_per_minute: 6.0, tracking_peak: 0.0, missed: 0, missed_per_minute: 6.0 };
+        let span = CycleLoad {
+            duration: 10.0,
+            motors: vec![motor],
+            conveyor: Some(conveyor),
+            warm_start: Some(warm),
+            ..CycleLoad::default()
+        };
+        let pass = span.per_pass(Some((12.0, 1e-4)));
+        assert_eq!((pass.duration, pass.motors[0].energy_in, pass.motors[0].peak_torque), (5.0, 150.0, 3.0));
+        assert_eq!(pass.motors[0].resistor_energy / pass.duration, 7.0);
+        let belt = pass.conveyor.unwrap();
+        assert_eq!((belt.picks_per_minute, belt.missed_per_minute), (12.0, 0.0));
     }
 
     /// By hand: a winding that settles at 102 K on every odd pass and 92 K on every even one (a pick alternating between
