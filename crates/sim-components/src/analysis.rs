@@ -5431,6 +5431,12 @@ fn margins_of(
     let first = &configs[0];
     let frequencies = loop_frequencies(first)?;
     let spacing = frequencies[1] / frequencies[0];
+    // The modes of the config as it is at each run's pose, which `velocity_loop_responses` takes for every run.
+    let machine = (entry.build)(first)?;
+    let nominal = configs
+        .iter()
+        .map(|c| Ok(machine.modes(&c.f64s("start.pose")?).iter().map(|m| m.hz).collect()))
+        .collect::<Result<Vec<Vec<f64>>, ConfigError>>()?;
     let range = frequencies[0]..=frequencies[frequencies.len() - 1];
     let configs = configs.iter().map(lossless).collect::<Result<Vec<_>, _>>()?;
     // Per config, settled at its start pose: the frequencies to begin with (`velocity_loop_responses`), and per motor
@@ -5445,9 +5451,9 @@ fn margins_of(
     let starts = on_all_cores(configs.len(), |c| -> Result<Start, ConfigError> {
         let cfg = &configs[c];
         let (mut sim, _) = settled(entry, cfg, 0)?;
-        let modes = sim.machine.modes(&cfg.f64s("start.pose")?);
-        let mut band: Vec<f64> =
-            frequencies.iter().copied().chain(modes.iter().map(|m| m.hz).filter(|f| range.contains(f))).collect();
+        let own = sim.machine.modes(&cfg.f64s("start.pose")?);
+        let modes = own.iter().map(|m| m.hz).chain(nominal[c].iter().copied()).filter(|f| range.contains(f));
+        let mut band: Vec<f64> = frequencies.iter().copied().chain(modes).collect();
         band.sort_by(f64::total_cmp);
         band.dedup();
         let ids: Vec<&str> = sim.machine.motors().iter().map(|m| m.id).collect();
