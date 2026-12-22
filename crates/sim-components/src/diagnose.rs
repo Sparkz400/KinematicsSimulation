@@ -97,6 +97,9 @@ pub struct Diagnosis {
 
 struct Run {
     rows: Vec<Vec<f64>>,
+    /// Beside each row the axes' own coordinates, then their rates (`Machine::axis_state`): under a head that turns the tool's travel is not the
+    /// slide's. From where the tool starts, as a fault's place is given.
+    travel: Vec<Vec<f64>>,
     tripped_s: Option<f64>,
 }
 
@@ -107,6 +110,16 @@ fn record(entry: &MachineEntry, cfg: &Config) -> Result<(Run, Sim), ConfigError>
     let every = ((SAMPLE_S / sim.dt).round() as u64).max(1);
     let (mut last, mut passes, mut rows, mut sample) = (sim.control.cycle_passes(), 0, Vec::new(), Vec::new());
     let mut mean: Vec<f64> = Vec::new();
+    let axes = sim.machine.axes().len();
+    let (mut travel, mut tool) = (Vec::new(), vec![0.0; axes]);
+    let own = |sim: &Sim| {
+        let mut both = vec![0.0; 2 * axes];
+        let (pos, vel) = both.split_at_mut(axes);
+        sim.machine.axis_state(&sim.state, pos, vel);
+        both
+    };
+    sim.machine.tool_state(&sim.state, &mut tool, &mut vec![0.0; axes]);
+    let ahead: Vec<f64> = own(&sim).iter().zip(&tool).map(|(own, tool)| own - tool).collect();
     while passes < 2 && sim.control.enabled() && sim.control.fault.is_none() && sim.time() < LONGEST_S {
         if sim.step.is_multiple_of(1 << 12) {
             check_cancelled();
@@ -121,10 +134,13 @@ fn record(entry: &MachineEntry, cfg: &Config) -> Result<(Run, Sim), ConfigError>
         mean.iter_mut().zip(&sample).for_each(|(m, s)| *m += s / every as f64);
         if sim.step.is_multiple_of(every) {
             rows.push(std::mem::take(&mut mean));
+            let mut now = own(&sim);
+            now.iter_mut().zip(&ahead).for_each(|(x, a)| *x -= a);
+            travel.push(now);
         }
     }
     let tripped_s = sim.control.fault.as_ref().map(|f| f.time);
-    Ok((Run { rows, tripped_s }, sim))
+    Ok((Run { rows, travel, tripped_s }, sim))
 }
 
 /// `cfg` with no faults: neither its own nor the maintenance slider's.
@@ -161,9 +177,14 @@ fn most(values: &[f64]) -> f64 {
     values.iter().fold(0.0, |m, v| m.max(v.abs()))
 }
 
-/// Where in the motors' loads the faulty run differs (`Place`), over their first `n` rows; `column` gives a signal of a run.
-fn place(sim: &Sim, n: usize, healthy: &dyn Fn(String) -> Vec<f64>, faulty: &dyn Fn(String) -> Vec<f64>) -> Place {
-    let (axes, motors) = (sim.machine.axes(), sim.machine.motors());
+/// Where in the motors' loads the faulty run differs (`Place`), over the rows of the healthy one's `travel`; the closures give a signal of a run.
+fn place(
+    sim: &Sim,
+    travel: &[Vec<f64>],
+    healthy: &dyn Fn(String) -> Vec<f64>,
+    faulty: &dyn Fn(String) -> Vec<f64>,
+) -> Place {
+    let (axes, motors, n) = (sim.machine.axes(), sim.machine.motors(), travel.len());
     if n < FEWEST_SAMPLES {
         return Place::Unclear;
     }
@@ -224,8 +245,8 @@ fn place(sim: &Sim, n: usize, healthy: &dyn Fn(String) -> Vec<f64>, faulty: &dyn
         let turning = rate(&speeds[k]);
         // (Of the axes this motor moves: what holds another one back loads that one's motor. Axes that move together look alike.)
         let stretches = (0..axes.len()).filter(|&axis| moved[axis].contains(&k)).filter_map(|axis| {
-            let of = |q: &str| healthy(format!("axis.{}.{q}", axes[axis].id));
-            pattern::stretch(&of("position"), &of("velocity"), &turning, &load.rest).map(|s| (axis, s))
+            let of = |i: usize| -> Vec<f64> { travel.iter().map(|t| t[i]).collect() };
+            pattern::stretch(&of(axis), &of(axes.len() + axis), &turning, &load.rest).map(|s| (axis, s))
         });
         for (axis, s) in stretches {
             let steady = s.passes >= 2 && s.alike >= ALIKE && !s.at_an_end && s.turns < TURNS;
@@ -314,7 +335,7 @@ pub fn diagnose(entry: &MachineEntry, cfg: &Config) -> Result<Diagnosis, ConfigE
         let i = at(id);
         run.rows[..together].iter().map(|r| r[i]).collect()
     };
-    let place = place(&sim, together, &|id| of(&healthy, id), &|id| of(&faulty, id));
+    let place = place(&sim, &healthy.travel[..together], &|id| of(&healthy, id), &|id| of(&faulty, id));
     let expected = sim.injection.elements.iter().filter_map(|(_, element)| match *element {
         Element::Turn { order: 0.0, .. } => None,
         Element::Turn { motor, order, .. } => Some(Expected::Turning { motor, order, hz: order * top_hz(motor) }),

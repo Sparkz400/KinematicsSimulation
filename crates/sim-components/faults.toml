@@ -212,7 +212,8 @@ brake_torque_left_at_full = 0.4
 # A deep groove ball bearing's geometry, for the frequencies its defects show at (n = 9 balls of d = 7.94 mm on a pitch circle of
 # D = 39.04 mm, contact angle 0: a 6205, the textbook example, in the range of a 1 to 5 kW motor's bearing). Per revolution of the shaft
 # the outer race's spot is passed n / 2 (1 - d / D) = 3.585 times, the inner race's n / 2 (1 + d / D) = 5.415 times, a ball's spot meets
-# a race D / d (1 - (d / D)^2) = 4.713 times, and the cage turns (1 - d / D) / 2 = 0.398 times. [estimate]: the machine's own bearings differ.
+# a race D / d (1 - (d / D)^2) = 4.713 times, and the cage turns (1 - d / D) / 2 = 0.398 times. [estimate]: the machine's own bearings differ,
+# bounds 7 to 12 balls, balls of 5 to 13 mm, pitch circles of 25 to 70 mm (deep groove bearings on 15 to 40 mm shafts).
 bearing_balls = 9.0
 bearing_ball_diameter_m = 0.00794
 bearing_pitch_diameter_m = 0.03904

@@ -2158,10 +2158,10 @@ Fault: no drive monitor tripped on it
 ```text
 $ sim-cli diagnose single-axis --fault bearing:inner_race
 Shows it best (difference as a share of the healthy signal's range): motor.m.following_error (RMS: healthy 3.9624e-3 rad, faulty 8.5875e-3 rad, difference 6.3390e-3 rad; 10.9 %)
-Look for a line per revolution of the motor (order, frequency at the run's top speed, height, share of the difference's variance): 5.42 × m (216.0 Hz), 2.028e-3 rad, 31 %
-The fault's own geometry gives this order or a multiple of it: 5.415 × m (215.9 Hz)
-Next: motor.m.torque (RMS: healthy 2.0057e-1 N m, faulty 2.6801e-1 N m, difference 8.8942e-2 N m; 9.8 %)
-Next: motor.m.current (RMS: healthy 4.4593e-1 A, faulty 5.9604e-1 A, difference 1.9789e-1 A; 9.8 %)
+Look at this motor's load for a pattern that comes back per revolution (order, frequency at the run's top speed, its height at the motor's shaft, its share of what the speed and the acceleration do not explain): 5.42 × m (216.0 Hz), 3.224e-1 N m, 47 %
+The geometry in [fault_law] gives this order or a multiple of it (by default an example, not this machine's part: a 6205 bearing, a planetary stage with an 18-tooth sun; enter your own): 5.415 × m (215.9 Hz)
+Next: motor.m.torque (RMS: healthy 2.0056e-1 N m, faulty 2.6798e-1 N m, difference 8.8856e-2 N m; 9.8 %)
+Next: motor.m.current (RMS: healthy 4.4591e-1 A, faulty 5.9596e-1 A, difference 1.9770e-1 A; 9.8 %)
 ```
 
 If neither a pattern nor a place stands out it says so: a change of level (more friction, a weaker motor) has none, a load that changes in some other way is called not clear, and one below what a drive reads its current to too small. A motor that turns only a revolution or two in the cycle (a delta's arms) seldom shows a pattern; a longer or steady move shows it better. Two axes that move together cannot be told apart by place, and a fault whose tooth comes round once in the whole travel looks like a place. It compares a simulation with itself; on a real machine the healthy run is a measurement taken when it was new.
