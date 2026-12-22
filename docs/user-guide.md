@@ -1910,7 +1910,7 @@ An example by hand: with `drive.kv_1_s` 50 1/s on an S120, p2538 is 50 / 16.667 
 $ sim-cli run single-axis --cycle --time 2.5 --set effects.payload=false --set mass.carriage_kg=5.5 --out measured.csv
 $ sim-cli replay single-axis --trace measured.csv --set effects.payload=false --out overlay.csv
 motor,torque_rms_nm,torque_peak_nm,following_error_rms_rad,following_error_peak_rad
-m,2.262567e-2,6.525419e-2,6.285277e-4,4.242306e-3
+m,2.250364e-2,6.565693e-2,4.450553e-4,3.214068e-3
 ```
 
 The replay starts from the trace's own state, whatever the config's start pose: at rest at a pose before the first row, it runs up to the first row's position setpoint at the first row's measured speed (a smooth run-up of 0.25 s or more, within a quarter of each axis's acceleration limit), so a trace cut out of a longer motion replays without the jolt of a start from rest; behind the last row the motion carries on, it is not forced to rest. The pose the run-up starts at has to be within the axes' ranges. Where the source records its setpoint in the same cycle as the position it is compared with (the simulator's trace holds the setpoint the drive worked with up to the row, the one of the cycle before), give the setpoint `time_offset_s` = one position cycle in the mapping, so that the following errors compare.
@@ -1926,18 +1926,18 @@ time,motor.m.torque_measured,motor.m.torque_simulated,motor.m.speed_measured,mot
 ```text
 $ sim-cli fit single-axis --trace measured.csv --set effects.payload=false
 quantity,of,config,fitted,standard_error,units
-moved_mass_kg,x,6.551676e0,8.072046e0,6.987e-3,kg
-viscous_friction_n_s_m,x,2.734540e1,2.674585e1,9.172e-2,N s/m
-coulomb_friction_n,x,2.082094e1,2.145799e1,8.114e-2,N
-constant_force_n,x,2.001275e-2,2.373566e-2,2.641e-2,N
-presliding_stiffness_n_m,x,6.780653e5,7.133195e5,2.504e5,
-Moved mass, axis x: +1.520 kg ± 0.007. Add this to the masses that move with the axis. The trace cannot tell load mass from rotor and pulley inertia.
-Viscous friction, axis x: × 0.978 ± 0.003. Scale the viscous friction of the axis's guide and of the motor shafts by this factor; the trace cannot tell the two apart.
-Coulomb friction, axis x: × 1.031 ± 0.004. Scale the Coulomb friction and stiction of the axis's guide and of the motor shafts by this factor; the trace cannot tell the two apart.
-Constant force, axis x: +0.004 N ± 0.026. The measured axis needs this much more than the config gives: a weight, an incline or a cable pull the config lacks.
+moved_mass_kg,x,6.558209e0,8.076527e0,6.385e-3,kg
+viscous_friction_n_s_m,x,2.677421e1,2.607151e1,9.160e-2,N s/m
+coulomb_friction_n,x,2.135671e1,2.209061e1,8.209e-2,N
+constant_force_n,x,3.511466e-3,5.240430e-3,2.413e-2,N
+presliding_stiffness_n_m,x,6.240968e5,6.583902e5,1.200e5,
+Moved mass, axis x: +1.518 kg ± 0.006. Add this to the masses that move with the axis. The trace cannot tell load mass from rotor and pulley inertia.
+Viscous friction, axis x: × 0.974 ± 0.003. Scale the viscous friction of the axis's guide and of the motor shafts by this factor; the trace cannot tell the two apart.
+Coulomb friction, axis x: × 1.034 ± 0.004. Scale the Coulomb friction and stiction of the axis's guide and of the motor shafts by this factor; the trace cannot tell the two apart.
+Constant force, axis x: +0.002 N ± 0.024. The measured axis needs this much more than the config gives: a weight, an incline or a cable pull the config lacks.
 ```
 
-Per axis, a least-squares fit of force = mass × acceleration + viscous × speed + Coulomb × sign(speed) + constant. The same estimate is run on the trace (`fitted`) and on the config's own simulation of the same setpoints (`config`). The difference between the two is what the config is off by: here +1.520 kg, for a true 1.5 kg. The last column names each row's unit (the axis's own: kg m², N m s/rad and N m on a rotary axis). The advice lines go to the error stream. No config is edited.
+Per axis, a least-squares fit of force = mass × acceleration + viscous × speed + Coulomb × sign(speed) + constant. The same estimate is run on the trace (`fitted`) and on the config's own simulation of the same setpoints (`config`). The difference between the two is what the config is off by: here +1.518 kg, for a true 1.5 kg. The last column names each row's unit (the axis's own: kg m², N m s/rad and N m on a rotary axis). The advice lines go to the error stream. No config is edited.
 
 Where the trace shows them, three rows of what the friction does beyond its sliding level follow, each estimated alike on the trace and on the replay: `held_force_n`, the force the axis holds at rest after its last motion (a friction smoothed through zero holds none, one that sticks holds what the loops wound up at the stop); `breakaway_force_n`, the friction at 1 to 5 % of the top speed while the speed falls towards a stop or a reversal, against the Coulomb value (above it where the friction rises towards rest); `presliding_stiffness_n_m`, from the travel over which the friction turns through zero at each reversal (Dahl's law: level · ln 2 / σ). They are compared, not advised: the guides' presliding state is `effects.slide_presliding` on the joint kit's slides, the LuGre bristles on the single axis and the gantries. The trace cannot tell the guides' friction from the motor's or a screw nut's: both act as a sign of the speed, so the fit gives their sum. A rigid fit needs the axis to move both ways (above). The three rows are there only where the trace tells them, in the CLI, in Python's `fit` and in the app alike: the held force after a stretch at rest of at least 0.1 s past its first 0.1 s that follows a motion; the breakaway force on at least ten windows (110 rows at 1 ms) of slow stretches towards a stop or reversal; the presliding stiffness from at least two reversals the trace resolves, and only where its standard error is below its value. On a machine whose friction has no presliding state (a Coulomb step smoothed over speed, LuGre bristles) the presliding row still reads, as a Dahl σ, how far the axis travels while its friction turns, the drive train's give and the loops' lag included: a value to compare with the replay's, not one to set. Not fitted in the motors' coordinates (the delta, the SCARA, the arm).
 
@@ -1983,11 +1983,11 @@ $ sim-cli run single-axis --cycle --time 3 --out cycle.csv --set belt.stiffness_
 $ sim-cli fit single-axis --trace cycle.csv --stiffness --set effects.payload=false
 quantity,of,config,fitted,standard_error,units
 ...
-stiffness_factor,belt.stiffness_ea_n,1.000000e0,6.976264e-1,1.297e-3,
-ringing_rms_nm,belt.stiffness_ea_n,,6.463437e-3,,
-ringing_left_rms_nm,belt.stiffness_ea_n,,1.491646e-4,,
+stiffness_factor,belt.stiffness_ea_n,1.000000e0,6.890983e-1,5.773e-3,
+ringing_rms_nm,belt.stiffness_ea_n,,5.843467e-3,,
+ringing_left_rms_nm,belt.stiffness_ea_n,,1.036157e-4,,
 ...
-Stiffness between motor and load, from the moves: × 0.698 ± 0.001. ...
+Stiffness between motor and load, from the moves: × 0.689 ± 0.006. ...
 ```
 
 `--stiffness` replays the trace with the belts' stiffness (`belt.stiffness_ea_n`, or the key `--stiffness-key` names) times a factor and takes the factor whose motor torques ring as the trace's do: torques less their mean over ±10 ms, least squares over all motors and rows; nine replays from 0.25 to 4, then parabolas through seven replays twice (24 in all, about 1 s on the single axis). The replay has the config's loops, filters and friction, which damp the ringing as they do on the machine. The standard error comes from the curvature of the sum of squares and from how far the replays scatter about the parabola. The rows `ringing_rms_nm` and `ringing_left_rms_nm` are the ringing in the trace and what the fitted replay leaves of it. A trace whose moves do not ring the belt enough is refused, exit code 2: `No stiffness from this trace: its moves do not ring the load on its springs enough against the noise ...`, where the standard error is above a tenth of the factor or the best factor lies at an end of 0.25 to 4. On the single axis with noise a move of 2 mm at 1 m/s³ and 0.2 m/s² is refused; two moves of 0.8 m at the config's limits give 0.708 ± 0.015 for 0.7.
@@ -2010,15 +2010,15 @@ What the fit can and cannot recover:
 ```text
 $ sim-cli replay single-axis --trace measured.csv --set effects.payload=false --tolerance torque_rms_nm=0.005,torque_peak_nm=0.02
 motor,quantity,value,limit,result
-m,torque_rms_nm,2.262567e-2,5.000000e-3,FAIL
-m,torque_peak_nm,6.525419e-2,2.000000e-2,FAIL
+m,torque_rms_nm,2.250364e-2,5.000000e-3,FAIL
+m,torque_peak_nm,6.565693e-2,2.000000e-2,FAIL
 ```
 
 **Writing a fit back.** `fit ... --write FILE` writes the config (the file of `--config` with the `--set` values and parts of the command line, else the machine's default) to FILE with every fitted quantity that is exactly one key of it set to the fitted value, and `bounds.KEY = [value - K * error, value + K * error]` beside it, K from `--sigmas K` (2 by default: about 95 % of a normal error). A bound is pulled in where the machine would refuse it (a stiffness must stay above 0). Today that is the factor on the stiffness of `--stiffness` (value = the config's value times the factor, error likewise). The payload's factor of a joint fit (`payload_factor`) is not written: on a cycle that picks and places, the trace holds the payload part of the time and the factor is a share of that time as much as of the mass (the delta's cycle run with 4 kg against its 3 kg came out at 0.72 ± 0.28 times the config's). The other quantities are the trace's values of what several keys make up (the moved mass of an axis is carriage and payload and whatever else moves; a friction that the guide and the motor share), so no single key can take the difference without a guess of how it splits; each is listed on the error stream with that reason and not written. A key that a named part (`[parts]`) sets is not written either, because the part would overwrite it. Nothing is written where the fit failed or nothing can be written, and FILE is overwritten only where you name it (name the input config to update it in place). The comments of a written file are not kept, and its keys come in alphabetical order within their tables (the values are the same). `verdicts --bands` reads the written bounds like any others. Not for `fit --dataset`.
 
 Limits for this task:
 
-- **The gripper.** A trace does not say when a payload comes and goes, so a cycle trace is replayed with the payload as the config starts it. A cycle trace of a machine that grips, fitted against a config with the payload on, comes out wrong: the single axis's own default cycle fits as −0.839 kg. Record without payload, or switch it off as above.
+- **The gripper.** A trace does not say when a payload comes and goes, so a cycle trace is replayed with the payload as the config starts it. A cycle trace of a machine that grips, fitted against a config with the payload on, comes out wrong: the single axis's own default cycle fits as −0.842 kg. Record without payload, or switch it off as above.
 - `start.pose` of the config has to be where the trace starts.
 - An axis that the trace does not move in both directions is not fitted (`Axis x: not fitted. The trace has to move it in both directions.`). One direction cannot tell Coulomb friction from a constant force.
 - A wrong friction shows as a few percent of wrong mass and the other way round, because of gearbox losses. Change the config and fit again.

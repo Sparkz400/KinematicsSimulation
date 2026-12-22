@@ -103,6 +103,8 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - Friction feedforward from the machine's model: on a machine with pneumatic cylinders it was 0 (the cylinders' wrapper
   dropped it). After an axis was moved in velocity or torque mode, or with the feedforward switched off and on again
   between two moves, it held the friction of the last planned way, whichever way the axis had come since.
+- `fit`: rows next to a standstill counted by the chance sign of a motor's creep, which moved a fitted mass by a quarter of
+  its standard error between a run's own columns and the same through a mapping. A speed below 1e-4 of the top has no sign.
 - The winder judges its gearboxes' planet bearing life (`gearbox-life`): it rates n2B 695 r/min at 65 N m, an estimate
   from Siemens' NRB080 with ratio 7 (bounds 353 to 1600 r/min); both lives were "not judged" before.
 - Ball screw life (`screw-life`): the two nut halves' lives are now combined as ISO 3408-5:2006, 7.2.3, Eq. (39.1)

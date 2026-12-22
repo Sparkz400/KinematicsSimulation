@@ -5684,10 +5684,18 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
   N m by virtual work). The toggle press took its load from the simulator; now by hand (-0.071793 N m, the earlier
   comment had -0.07184). The cable robot's winches recomputed: right, and seen to fail on the code before.
 - **Fits and datasets.** The synthetic belt axis was recorded without the feedforward: its dataset now replays it without
-  (RMS 0.0080 against 0.0031 N m with it on). The mapped trace's fit differed by 0.0002 kg of 8.08 (error 0.0068) because
-  a mapping has no rate columns and one row of 2075 at a stop changed sides; the test compares like with like now.
+  (RMS 0.0080 against 0.0031 N m with it on). The mapped trace's fit differed from the run's own
+  (8.076395 against 8.076195 kg, error 0.0068) because `identify::steady` took a standing motor's sign, which is chance:
+  with the feedforward the motor stands on its setpoint, its replay creeps at 1e-3 rad/s either way, and one row of
+  2075 changed sides. Below 1e-4 of the top speed a row has no sign now: own columns, mapping, and the run without its
+  rate columns (8.074502 before) all fit 8.076527 kg, and the constant force, truly 0, 0.005 N instead of 0.021 N.
+  With the feedforward on or off the added 1.5 kg are found as 1.518 and 1.521 kg: the fit is not worse with it.
 - **Held up.** Restore from a snapshot bit for bit at 12 moments of the cycle on seven machines; the stops of category
   0, 1 and 2; half the base step; a fault that raises the friction leaves the feedforward's trace bit for bit alone unless
-  `fault_options.controller_knows`. The table's place figures reproduce on every default config and machine file.
+  `fault_options.controller_knows`. The table's place figures reproduce on every default config and machine file; its
+  motors' column does not (docs/validation.md).
 - **Open.** On a 20 um jog the feedforward doubles the single axis's motor error (1.6 against 0.9 mrad RMS): the guide's
   bristles are not where the plan has them after a stop.
+  The user guides' replay and fit examples on the single axis are rerun; the belt's stiffness from its moves now comes
+  out 0.689 ± 0.006 for a true 0.7 (0.698 ± 0.001 before), as the tighter axis rings less. The delta's fit example is
+  not rerun: its `swing.csv` is not in the repository.
