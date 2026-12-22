@@ -353,7 +353,7 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         Some("tune") => &["--phase-margin", "--gain-margin", "--no-notch"],
         Some("modes") => &["--axis-index", "--points", "--shapes"],
         Some("workspace") => &["--z", "--points"],
-        Some("faults") => &[],
+        Some("faults" | "diagnose") => &[],
         Some("replay") => &["--trace", "--map", "--tolerance"],
         Some("fit") => &[
             "--trace",
@@ -422,6 +422,7 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some("modes") => modes(args),
         Some("workspace") => workspace(args, tr),
         Some("faults") => faults(args),
+        Some("diagnose") => diagnose(args, tr),
         Some("replay") => replay(args, tr),
         Some("fit") => fit(args, tr),
         Some("identify") => identify(args, tr),
@@ -2629,6 +2630,17 @@ fn faults(args: &Args) -> Result<(), Failure> {
     for row in sim_components::inject::fault_table(entry, &cfg)? {
         let result = row.refused.map_or("ok".to_string(), |(key, detail)| format!("{key}: {detail}"));
         writeln!(out, "{}\t{}\t{result}", row.part, row.kind).map_err(io)?;
+    }
+    out.flush().map_err(io)
+}
+
+/// `diagnose <machine> --fault ...`: the signal that shows the config's faults best and where in it to look (`diagnose::diagnose`).
+fn diagnose(args: &Args, tr: &Translations) -> Result<(), Failure> {
+    let (entry, cfg) = machine_and_config(args)?;
+    let found = sim_components::diagnose::diagnose(entry, &cfg)?;
+    let mut out = output(args, "--out")?;
+    for line in found.lines(tr) {
+        writeln!(out, "{line}").map_err(io)?;
     }
     out.flush().map_err(io)
 }
