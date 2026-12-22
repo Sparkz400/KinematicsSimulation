@@ -6,7 +6,7 @@ use crate::runs::{Channel, History, Quantity, Run, RunKind, RunStore, Units, plo
 use crate::session::{Event, Request, Session, extend_trail};
 use sim_components::analysis::{
     Band, Cancelled, Comparison, CycleLoad, MotorLoad, OptimiseOptions, Optimised, Progress, Sensitivity, Verdict,
-    any_not_finite, compare_effect, with_progress,
+    any_not_finite, compare_effect, in_per_cent, with_progress,
 };
 use sim_components::analysis::{
     SWEEP_POINTS, StepResponse, SweepPoint, bandwidth, closed_loop_response, default_sweep_amplitude, frequency_sweep,
@@ -2648,7 +2648,15 @@ impl Model {
             let run = || -> Result<Report, Message> {
                 Ok(match kind {
                     Analysis::Cycle => {
-                        let (load, verdicts, run) = judged_cycle(entry, &config, &tr, &refused)?;
+                        let judge = || judged_cycle(entry, &config, &tr, &refused);
+                        // The bands' runs are counted; one cycle alone, a minute on some machines, by its time: two
+                        // passes to settle, the measured one and with a warm start mostly one more.
+                        let planned = crate::simple::planned(entry, &config).filter(|_| !inputs.bands);
+                        let passes = if config.bool("effects.thermal_warm_start").unwrap_or(false) { 4.0 } else { 3.0 };
+                        let (load, verdicts, run) = match planned {
+                            Some(time) => in_per_cent(passes * time, judge)?,
+                            None => judge()?,
+                        };
                         // Two more cycles per bounded value, or one per sample (always with the same seed, so
                         // that asking again gives the same bands).
                         let banded = |bounds: Vec<(String, f64, f64)>| match inputs.samples {

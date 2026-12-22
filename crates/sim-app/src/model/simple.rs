@@ -3,7 +3,7 @@
 //! the same undo.
 
 use super::*;
-use crate::simple::{Dial, Figures, Fix, Light, Offer, Room, Step, decimal, light, make_it_work, sentences};
+use crate::simple::{Dial, Figures, Fix, Light, Offer, Step, decimal, light, make_it_work, sentences, undone};
 
 /// What the simple mode shows of a config, worked out when the config changes (`Model::refresh_simple`).
 pub struct Shown {
@@ -244,16 +244,16 @@ impl Model {
             s.offer.faults.iter().zip(&s.broken).filter(|(_, on)| **on).map(|(fault, _)| fault.clone()).collect()
         });
         let at_bounds = marks.map_or(0, |m| m.counts.fail_within_bounds);
-        let light = light(verdicts, load.tripped, gaps, at_bounds, faulty);
-        let has = |kind: &str| shown.is_some_and(|s| s.dials.iter().any(|d| d.kind == kind));
-        let room = Room { lighter: has("weight"), slower: has("time"), pause: has("pause") };
+        let judged = light(verdicts, load.tripped, gaps, at_bounds, faulty);
+        let light = if broken.iter().any(undone) { Light::Red } else { judged };
+        let kinds: Vec<&str> = shown.iter().flat_map(|s| &s.dials).map(|d| d.kind.as_str()).collect();
         let technical = verdicts.iter().filter(|v| !v.ok).map(|v| {
             let (value, limit) = short_pair(v.value, v.limit, v.ok);
             format!("{}: {value} / {limit}", self.tr.tr(&self.check_key(v.check, v.motor)))
         });
         Outcome::Done(Verdicts {
             light,
-            sentences: sentences(&self.tr, light, verdicts, gaps, room, &broken, faulty),
+            sentences: sentences(&self.tr, light, verdicts, gaps, &kinds, &broken, faulty),
             technical: technical.collect(),
             estimates: marks.is_some_and(|m| {
                 m.sources.iter().any(|s| matches!(s, Source::NotStated | Source::Estimate | Source::Placeholder))

@@ -259,7 +259,7 @@ fn task(ui: &mut Ui, model: &Model, dials: &[Dial], actions: &mut Vec<Action>) {
         }
     }
     if model.simple.refused {
-        ui.add(Label::new(RichText::new(model.tr.tr("simple-not-taken")).color(NOTE)).wrap());
+        ui.add(Label::new(RichText::new(model.tr.tr("simple-not-taken")).color(ink(NOTE))).wrap());
     }
 }
 
@@ -482,7 +482,7 @@ fn faults_to_try(ui: &mut Ui, model: &Model, faults: &[(String, String)], broken
             if response.clicked() {
                 actions.push(Action::Broken(i, !broken));
             }
-            let text = RichText::new(name).color(if *broken { LIMIT } else { chalk() });
+            let text = RichText::new(name).color(if *broken { ink(LIMIT) } else { chalk() });
             ui.add(Label::new(text).selectable(false).wrap()).on_hover_text(hint);
         });
     }
@@ -523,7 +523,7 @@ pub fn panel(ui: &mut Ui, model: &Model, panels: PanelState, scroll: Option<f32>
                     0..=3 => first,
                     n => format!("{first}; {}", model.tr.tr_arg("simple-hidden-more", &(n - 3).to_string())),
                 };
-                let text = RichText::new(model.tr.tr_arg("simple-hidden", &text)).color(NOTE);
+                let text = RichText::new(model.tr.tr_arg("simple-hidden", &text)).color(ink(NOTE));
                 ui.add(Label::new(text).wrap()).on_hover_text(shown.hidden.join("\n"));
                 ui.add_space(8.0);
             }
