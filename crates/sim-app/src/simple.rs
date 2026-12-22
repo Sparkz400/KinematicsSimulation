@@ -744,8 +744,9 @@ pub struct Fix {
     pub steps: Vec<Step>,
 }
 
-/// A part of the search that would take longer than this is left out, s: nobody waits for it at a window.
-const SEARCH_S: f64 = 300.0;
+/// A part of the search that can be left out is, where the search would take longer with it, s: nobody waits for it at a
+/// window.
+const SEARCH_S: f64 = 120.0;
 
 /// The paces tried between the one asked for and the slowest the slider for the time allows.
 const PACES: usize = 8;
@@ -845,11 +846,14 @@ pub fn make_it_work(entry: &MachineEntry, cfg: &Config, offer: &Offer, progress:
     // Between the pace that passes and the next faster one that does not, in eighths.
     let (low, high) = (paces[i], if i == 0 { 1.0 } else { paces[i - 1] });
     let between: Vec<f64> = (1..8).rev().map(|k| low + (high - low) * f64::from(k) / 8.0).collect();
+    // What a run at about this pace takes on the machine as busy as it is: the optimiser's go one after another.
+    let batch = std::time::Instant::now();
     if let Ok((_, better)) = fastest(&between)? {
         slower = better;
     }
+    let one_run_s = batch.elapsed().as_secs_f64();
     let mut taken = time(&slower)?;
-    if one_run_s * TUNING_RUNS as f64 <= SEARCH_S {
+    if started.elapsed().as_secs_f64() + one_run_s * TUNING_RUNS as f64 <= SEARCH_S {
         let options = OptimiseOptions { max_runs: TUNING_RUNS, robust: false, pareto: false, worst: false };
         // The way stays as asked for: a result with other targets is not taken.
         if let Ok(found) = optimise_cycle_with(entry, &slower, &options)
