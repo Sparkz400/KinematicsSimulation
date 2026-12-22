@@ -51,13 +51,14 @@ and you read what it means.
 belt, bearings and so on. Then a traffic light tells you:
 
 - **Green:** it works, day in, day out. Every check was done, and every one passes.
-- **Yellow:** nothing is wrong so far, but something could not be checked. The text says so.
+- **Yellow:** nothing is wrong so far, but something could not be checked, or you broke a part. The text says which.
 - **Red:** it does not work like this. The text says what is wrong and what you can try, for example "The motor gets too
   hot. Try a lighter part, or start with 0.3 s more per cycle."
 
 Below it are the big figures: time per cycle, parts per hour, energy, power cost per year, and how far off target the
 machine is when it stops. Put in your own power price and running hours: 0.20 € a kWh and 4000 hours are only a guess.
-The figures count what the motors draw. Control, lights and compressed air come on top.
+The figures count what the motors draw. Control, lights and compressed air come on top. With a red light, do not count on
+the figures yet.
 
 When it is red, press **Make it work**. The app looks for a setting that passes: it repairs what you broke, then it tries
 stronger motors, then a slower pace. Your weight, your distance and your pauses stay as they are. It then says what it
