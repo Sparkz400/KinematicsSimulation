@@ -44,7 +44,7 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - `sim-cli margins` and `tune` measure only the points of a velocity loop's response that decide a margin, told by a
   short sweep beforehand; the margins are the same, in a fraction of the time.
 - Velocity loops retuned for 35 degrees and 6 dB with the friction off, at the cycle's poses and across the bounds: the
-  parallel SCARA's Z (0.0443 behind 1 ms -> 0.036 behind 0.7 ms), the T-gantry conveyor example (0.037 -> 0.033), the
+  parallel SCARA's Z (0.0443 behind 1 ms -> 0.042 behind 0.5 ms), the T-gantry conveyor example (0.037 -> 0.033), the
   hexapod (0.4 -> 0.36), the toggle press (0.25 -> 0.24), the delta D4's tool turn (0.05 -> 0.054) and the base turn and
   shoulder of the five- and seven-axis arms (as the six-axis arm's). Every verdict still passes.
 - The app redraws only a few times a second while paused and untouched, and every frame while anything moves, a job
