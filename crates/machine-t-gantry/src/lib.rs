@@ -305,6 +305,36 @@ const N_RIGID: usize = 8;
 const MAX_COORDINATES: usize = 5;
 
 impl TGantry {
+    /// The rigid model at a steady speed: the guides at their steady level (loads at rest), the idlers and the cable
+    /// chain give F_x and F_z against the motion; motor a's belt force carries (F_x + F_z) / 2 and b's (F_x - F_z) / 2,
+    /// each through its gearbox, r / (i loss) (F + W) - r W / i with W = ±W_z / 2 the weight on Z (`z_weight`) on that
+    /// belt force,
+    /// plus the motor shaft's friction (with the gearbox's drag) at its speed. The loss factor is the one of what the
+    /// gearbox passes, the weight with the friction, as in `rigid_solve`; the weight itself is the rigid feedforward's,
+    /// its loss is here.
+    /// `guide` gives a guide's force from its number, contact, speed and load scale: `steady_friction`'s or, with the
+    /// bristles' state, `planned_friction`'s.
+    fn friction_torques(
+        &self,
+        pos: &[f64],
+        vel: &[f64],
+        mut guide: impl FnMut(usize, &Lugre, f64, f64) -> f64,
+        out: &mut [f64],
+    ) {
+        let (r, ratio, (vx, vz)) = (self.r, self.gearbox.ratio, (vel[0], vel[1]));
+        let (scale_x, scale_z) = self.load_scales(pos[1], 0.0);
+        let (idler_x, idler_z) = self.idler_friction(vx, vz);
+        let fx = guide(0, &self.friction_x, vx, scale_x) + idler_x + self.chain_drag(vx);
+        let fz = guide(1, &self.friction_z, vz, scale_z) + idler_z;
+        let lift = self.z_weight() / 2.0;
+        let mut speed = [0.0; 2];
+        self.inverse(vel, &mut speed);
+        for (k, (force, weight)) in [((fx + fz) / 2.0, lift), ((fx - fz) / 2.0, -lift)].into_iter().enumerate() {
+            let loss = self.gears[k].loss_factor((force + weight) * r, speed[k] / ratio);
+            out[k] = self.shaft[k].torque(speed[k]) + r / ratio * ((force + weight) / loss - weight);
+        }
+    }
+
     pub fn new(cfg: &Config) -> Result<Self, ConfigError> {
         let axis = |id: &'static str, key: &'static str, stroke: f64| -> Result<AxisInfo, ConfigError> {
             Ok(AxisInfo {
@@ -1939,26 +1969,20 @@ impl Machine for TGantry {
         out[1] = k * (fx - fz);
     }
 
-    /// The rigid model at a steady speed: the guides at their steady level (loads at rest), the idlers and the cable
-    /// chain give F_x and F_z against the motion; motor a's belt force carries (F_x + F_z) / 2 and b's (F_x - F_z) / 2,
-    /// each through its gearbox, r / (i loss) (F + W) - r W / i with W = ±W_z / 2 the weight on Z (`z_weight`) on that
-    /// belt force,
-    /// plus the motor shaft's friction (with the gearbox's drag) at its speed. The loss factor is the one of what the
-    /// gearbox passes, the weight with the friction, as in `rigid_solve`; the weight itself is the rigid feedforward's,
-    /// its loss is here.
     fn steady_friction(&self, pos: &[f64], vel: &[f64], out: &mut [f64]) {
-        let (r, ratio, (vx, vz)) = (self.r, self.gearbox.ratio, (vel[0], vel[1]));
-        let (scale_x, scale_z) = self.load_scales(pos[1], 0.0);
-        let (idler_x, idler_z) = self.idler_friction(vx, vz);
-        let fx = self.friction_x.feedforward(vx, scale_x) + idler_x + self.chain_drag(vx);
-        let fz = self.friction_z.feedforward(vz, scale_z) + idler_z;
-        let lift = self.z_weight() / 2.0;
-        let mut speed = [0.0; 2];
-        self.inverse(vel, &mut speed);
-        for (k, (force, weight)) in [((fx + fz) / 2.0, lift), ((fx - fz) / 2.0, -lift)].into_iter().enumerate() {
-            let loss = self.gears[k].loss_factor((force + weight) * r, speed[k] / ratio);
-            out[k] = self.shaft[k].torque(speed[k]) + r / ratio * ((force + weight) / loss - weight);
-        }
+        self.friction_torques(pos, vel, |_, guide, v, scale| guide.steady(v, scale).iter().sum(), out);
+    }
+    fn planned_friction(
+        &self,
+        pos: &[f64],
+        vel: &[f64],
+        _acc: &[f64],
+        dt: f64,
+        bristles: &mut Vec<f64>,
+        out: &mut [f64],
+    ) {
+        bristles.resize(2, 0.0);
+        self.friction_torques(pos, vel, |i, guide, v, scale| guide.planned(v, &mut bristles[i], scale, dt), out);
     }
 
     /// F_x = T3 - T1 on the carriage and F_z = 2 T2 - T1 - T3 on the Z axis carry the moved masses (without the pulleys

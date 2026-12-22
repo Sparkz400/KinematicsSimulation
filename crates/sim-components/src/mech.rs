@@ -544,6 +544,16 @@ impl HoldingBrake {
 // ---------------------------------------------------------------------------------------------
 // Guide friction
 
+/// The force a contact holds after a `travel` that ran one way, from `held` before it: Dahl's law, the force settling to
+/// the sliding level along the motion over a presliding travel of level / stiffness. No travel leaves it as it is.
+fn presliding_on(held: f64, travel: f64, level: f64, stiffness: f64) -> f64 {
+    if travel == 0.0 || level <= 0.0 {
+        return if level <= 0.0 { 0.0 } else { held };
+    }
+    let slides = level.copysign(travel);
+    slides + (held - slides) * (-stiffness * travel.abs() / level).exp()
+}
+
 /// LuGre friction contact: Coulomb, viscous, stiction and the Stribeck drop between them,
 /// with one internal state s (the bristle deflection).
 #[derive(Debug, Clone)]
@@ -641,16 +651,17 @@ impl Lugre {
         [coulomb * sign, self.viscous * v, (self.level(v, load_scale) - coulomb) * sign]
     }
 
-    /// The steady sliding force for a feedforward at a planned speed v (`Machine::steady_friction`): `steady`'s sum, its
-    /// level g(v) faded in by tanh(v / v_s) over the Stribeck speed, g(v) tanh(v / v_s) + b v. Above a few v_s it is
-    /// `steady` (1 m/s on a 10 mm/s Stribeck speed: to 1e-86); towards rest it falls to 0 smoothly instead of stepping
-    /// from the breakaway level, so that a move's last micrometres and its stop put no torque step on the axis, as the
-    /// bristles that stick there take the force over without one.
-    pub fn feedforward(&self, v: f64, load_scale: f64) -> f64 {
+    /// The force along a plan (`Machine::planned_friction`): the bristles' force `held` taken on by `dt` seconds at the
+    /// planned speed v (`presliding_on`, `eval`'s law at a constant speed), with the bristles' damping and b v. At a steady
+    /// speed it is `steady`'s sum. At the plan's stop the bristles stay bent and hold the force the guide slid with, as the
+    /// guide's own do.
+    pub fn planned(&self, v: f64, held: &mut f64, load_scale: f64, dt: f64) -> f64 {
         if !self.on {
             return 0.0;
         }
-        self.level(v, load_scale) * (v / self.stribeck_v).tanh() + self.viscous * v
+        let before = *held;
+        *held = presliding_on(before, v * dt, self.level(v, load_scale), self.sigma0);
+        *held + self.damping(v) * (*held - before) / (self.sigma0 * dt) + self.viscous * v
     }
 
     /// The force of `eval` split into [Coulomb, viscous, stiction]: b v, and the bristle force (all the rest) shared
@@ -853,6 +864,16 @@ impl ShaftFriction {
             return self.torque(speed);
         }
         self.presliding_force(x, speed) + self.viscous * speed + self.drag.torque(speed, self.oil)
+    }
+
+    /// `torque` along a plan (`Machine::planned_friction`): with `presliding`, the force `held` taken on by `dt` seconds at
+    /// the planned speed in place of the smoothed level.
+    pub fn planned(&self, speed: f64, held: &mut f64, dt: f64) -> f64 {
+        if self.presliding == 0.0 {
+            return self.torque(speed);
+        }
+        *held = presliding_on(*held, speed * dt, self.level(speed), self.presliding);
+        *held + self.viscous * speed + self.drag.torque(speed, self.oil)
     }
 
     /// Ends a step: with `presliding`, the anchor moves to where the step ended (`Machine::after_step`).
@@ -1389,6 +1410,56 @@ impl Gearbox {
         if t >= 0.0 { self.efficiency.powf(t) } else { (self.efficiency * self.back_ratio).min(1.0).powf(t) }
     }
 
+    /// The torque at the rotor against `friction` at the output (along a positive speed) that a lossless gearbox carrying
+    /// `load` there does not have: the friction and the teeth's loss on all the gearbox passes, ((f + load) / loss - load)
+    /// / i. For a feedforward beside a rigid model's loss-free one, which carries load / i itself.
+    pub fn friction_at_rotor(&self, friction: f64, load: f64, output_speed: f64) -> f64 {
+        let passed = friction + load;
+        // As the gear itself (`torque_arm`): the mesh friction once its anchor is committed, else the faded efficiency.
+        if self.mesh_stiffness > 0.0 && !self.mesh_anchor.is_nan() {
+            let [lo, hi] = self.mesh_bounds(passed);
+            let mesh = if output_speed == 0.0 {
+                0.0
+            } else if output_speed > 0.0 {
+                hi
+            } else {
+                lo
+            };
+            return (friction + mesh) / self.ratio;
+        }
+        let loss = settled_loss([1.0], |&[loss]| [self.loss_factor(passed / loss, output_speed)])[0];
+        (passed / loss - load) / self.ratio
+    }
+
+    /// `friction_at_rotor` along a plan (`Machine::planned_friction`): with effects.gearbox_mesh_friction the bristle of the
+    /// mesh, whose friction `held` is taken on by `dt` at the output's speed within its bounds, stays bent when the plan
+    /// stops. The faded efficiency, without it or in a rigid model, which does not commit its gears, holds nothing.
+    pub fn planned_friction_at_rotor(&self, friction: f64, load: f64, speed: f64, held: &mut f64, dt: f64) -> f64 {
+        if self.mesh_stiffness == 0.0 || self.mesh_anchor.is_nan() {
+            return self.friction_at_rotor(friction, load, speed);
+        }
+        let [lo, hi] = self.mesh_bounds(friction + load);
+        *held = (*held + self.mesh_stiffness * speed * dt).clamp(lo, hi);
+        (friction + *held) / self.ratio
+    }
+
+    /// `mesh_friction`'s bounds by the torque T the gear gives the output, not the T + f that goes in: f = T (1 / eta - 1)
+    /// driving it, f = -T b / (1 + b) driven back with the back bound's share b.
+    fn mesh_bounds(&self, output: f64) -> [f64; 2] {
+        let back = self.back_share();
+        let (driving, back) = (output * (1.0 / self.efficiency - 1.0), -output * back / (1.0 + back));
+        [driving.min(back), driving.max(back)]
+    }
+
+    /// The mesh friction's bound driven back, as a share of the torque going in (`mesh_friction`).
+    fn back_share(&self) -> f64 {
+        if self.back_ratio == 1.0 {
+            1.0 - self.efficiency
+        } else {
+            (1.0 / (self.efficiency * self.back_ratio) - 1.0).max(0.0)
+        }
+    }
+
     /// The damper the efficiency's switch puts on the output's speed while the gear passes `output_torque` near zero
     /// power: the two flanks meet over tanh(T w / 0.5 W), so the factor changes with w by up to T^2 |ln eta| / 0.5 W
     /// (N m s/rad, or N s/m on a travel). 0 while the power `output_torque` times `output_speed` stands more than
@@ -1541,11 +1612,7 @@ impl Gearbox {
         }
         // The friction's sign against the held torque's: with it the output is driven (eta held), against it driven back.
         let driving = (1.0 - self.efficiency) * held.abs();
-        let back = if self.back_ratio == 1.0 {
-            driving
-        } else {
-            (1.0 / (self.efficiency * self.back_ratio) - 1.0).max(0.0) * held.abs()
-        };
+        let back = self.back_share() * held.abs();
         let (lo, hi) = if held >= 0.0 { (-back, driving) } else { (-driving, back) };
         (self.mesh_stiffness * (out_angle - self.mesh_anchor)).clamp(lo, hi)
     }
@@ -1844,15 +1911,25 @@ mod tests {
         }
     }
 
-    /// The feedforward's force by hand: at 0.5 m/s the steady 15 + 20 x 0.5 = 25 N (tanh(50) is 1 to 1e-43); at the
-    /// Stribeck speed 0.01 m/s, g = 15 + 5 / e = 16.8394 N times tanh(1) = 0.761594, plus 0.2 N: 13.0248 N; at rest 0.
+    /// The planned force by hand: slid far at 0.5 m/s it is the steady 15 + 20 x 0.5 = 25 N. The plan stops: the bristles
+    /// stay bent and hold 15 N (a function of the speed alone gives 0 there, which left the axis 35 um short of its
+    /// target until the integrator had wound up). Turning back at -0.03 m/s for 1 ms, 30 um: g = 15 + 5 exp(-9) =
+    /// 15.000617 N, sigma_0 30 um / g = 0.999959, so -g + (15 + g) exp(-0.999959) = -3.963553 N, less 20 x 0.03 = 0.6 N.
     #[test]
-    fn the_friction_feedforward_fades_the_level_in_over_the_stribeck_speed() {
-        let f = lugre();
-        assert!((f.feedforward(-0.5, 1.0) + 25.0).abs() < 1e-12);
-        let by_hand = (15.0 + 5.0 * (-1f64).exp()) * 1f64.tanh() + 0.2;
-        assert!((f.feedforward(0.01, 1.0) - by_hand).abs() < 1e-12 && (by_hand - 13.0248).abs() < 1e-4);
-        assert_eq!(f.feedforward(0.0, 1.0), 0.0);
+    fn the_planned_friction_holds_at_the_stop_what_the_guide_slid_with() {
+        let (f, mut held) = (lugre(), 0.0);
+        assert!(
+            (0..1000).map(|_| f.planned(0.5, &mut held, 1.0, 1e-3)).last().is_some_and(|x| (x - 25.0).abs() < 1e-9)
+        );
+        assert!((f.planned(0.0, &mut held, 1.0, 1e-3) - 15.0).abs() < 1e-9);
+        let back = f.planned(-0.03, &mut held, 1.0, 1e-3);
+        assert!((back + 3.963553 + 0.6).abs() < 1e-5, "{back} N");
+        // A slide's presliding state does the same; without one its smoothed level lets go.
+        let slide = ShaftFriction { coulomb: 15.0, smoothing: 1e-3, presliding: 5e5, ..ShaftFriction::NONE };
+        let mut held = 0.0;
+        slide.planned(0.5, &mut held, 1.0);
+        assert!((slide.planned(0.0, &mut held, 1e-3) - 15.0).abs() < 1e-9);
+        assert_eq!(ShaftFriction { presliding: 0.0, ..slide }.planned(0.0, &mut held, 1e-3), 0.0);
     }
 
     /// Stiff bristles on a light contact at speed. By hand: 1e6 N/m, a level of 12 N and 2.5 m/s make the
@@ -2771,6 +2848,27 @@ preload_n = 200.0
         // Off, as before: the faded efficiency.
         let faded = Gearbox { mesh_stiffness: 0.0, ..g.clone() };
         assert!((faded.torque(rotor(1.0), 0.0, 1.0, 1.0).output - 100.0 * faded.loss_factor(100.0, 1.0)).abs() < 1e-9);
+    }
+
+    /// The feedforward against the mesh friction, by hand, for a load of 100 N m and a joint friction of 20 N m at the
+    /// output of the gear of ratio 10 and efficiency 0.8. Forward the output takes 120 N m, so 120 / 0.8 = 150 go in, 50
+    /// more than the load's own 100: 5 N m at the rotor. Backward it takes 100 - 20 = 80, of which 80 / 1.2 = 66.667 go
+    /// in, 33.333 less than the load's: -3.3333 N m. At the plan's stop the mesh sticks: the output takes the load's 100,
+    /// and the friction holds what it can of its 30 N m, 100 / 0.8 - 100 = 25: 2.5 N m, where a function of the speed
+    /// gives 0. 10 urad back its bristle of 1e6 N m/rad has let 10 of the 25 go: 1.5 N m.
+    #[test]
+    fn the_planned_friction_holds_the_mesh_s_share_of_the_load_at_the_stop() {
+        let (g, mut held) = (meshing(), 0.0);
+        assert!((g.friction_at_rotor(20.0, 100.0, 1.0) - 5.0).abs() < 1e-12);
+        assert!((g.friction_at_rotor(-20.0, 100.0, -1.0) + 10.0 / 3.0).abs() < 1e-12);
+        assert_eq!(g.friction_at_rotor(0.0, 100.0, 0.0), 0.0);
+        assert!((g.planned_friction_at_rotor(20.0, 100.0, 1.0, &mut held, 1e-3) - 5.0).abs() < 1e-12);
+        assert!((g.planned_friction_at_rotor(0.0, 100.0, 0.0, &mut held, 1e-3) - 2.5).abs() < 1e-12);
+        assert!((g.planned_friction_at_rotor(0.0, 100.0, -0.01, &mut held, 1e-3) - 1.5).abs() < 1e-9);
+        // The faded efficiency, without the mesh friction, lets go at rest as the gear itself does.
+        let faded = Gearbox { mesh_stiffness: 0.0, ..g };
+        assert!((faded.planned_friction_at_rotor(20.0, 100.0, 1.0, &mut held, 1e-3) - 5.0).abs() < 1e-9);
+        assert_eq!(faded.planned_friction_at_rotor(0.0, 100.0, 0.0, &mut held, 1e-3), 0.0);
     }
 
     /// Where the mesh friction holds, the step is not cut for the efficiency's switch: the friction's bristle sticks and

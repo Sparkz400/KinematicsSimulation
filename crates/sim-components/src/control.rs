@@ -358,6 +358,9 @@ pub struct Controller {
     /// acceleration, torque feedforward and friction feedforward from the machine's model (`Drive::friction_ff`).
     fieldbus_delay: usize,
     fieldbus: std::collections::VecDeque<(usize, Vec<[f64; 5]>)>,
+    /// The planned friction's state per contact that sticks at rest (`Machine::planned_friction`).
+    #[serde(default)]
+    bristles: Vec<f64>,
     /// Frames pushed so far, and the number of the one the drives hold: a late frame leaves them the old one, whose
     /// setpoint the drive carries on from (`since_setpoint` runs on).
     fieldbus_pushed: u64,
@@ -563,6 +566,7 @@ impl Controller {
             spline_c2: true,
             fieldbus_delay: 0,
             fieldbus: Default::default(),
+            bristles: Vec::new(),
             fieldbus_pushed: 0,
             fieldbus_held: u64::MAX,
             fieldbus_jitter: 0,
@@ -612,6 +616,7 @@ impl Controller {
         self.history.clear();
         self.plans.clear();
         self.fieldbus.clear();
+        self.bristles.clear();
         self.watch = vec![Watch::default(); motors];
         // Start holding the load: the torque that keeps the pose, and the feedforward's share of it. At the tool's pose,
         // not the setpoint's: the setpoint is where the motors' angles put the tool without the gears' twist (4 mm from
@@ -2399,7 +2404,7 @@ impl Controller {
         let motor_acc: Vec<f64> = (0..motors).map(|k| (ahead[k] - 2.0 * here[k] + behind[k]) / (h * h)).collect();
         self.torque_feedforward(machine, &self.set_pos, &self.set_vel, &self.set_acc, &motor_acc, &mut ff);
         let hold = self.holding_torque(machine, &self.set_pos);
-        // The friction of the machine's own model at the planned speed, for the drives that take it and for the
+        // The friction of the machine's own model along the plan, for the drives that take it and for the
         // torque-band monitor of a machine that does not report its friction torque (`friction_signals`; one that does
         // has the monitor take it at its state every step, `update`), which expects it as it expects the held load.
         let mut friction = vec![0.0; motors];
@@ -2411,7 +2416,14 @@ impl Controller {
             })
             .collect();
         if self.motor_params.iter().any(|p| p.precontrol.machine_friction) || banded.contains(&true) {
-            machine.steady_friction(&self.set_pos, &self.set_vel, &mut friction);
+            machine.planned_friction(
+                &self.set_pos,
+                &self.set_vel,
+                &self.set_acc,
+                dt,
+                &mut self.bristles,
+                &mut friction,
+            );
         }
         for k in 0..motors {
             let p = &self.motor_params[k];

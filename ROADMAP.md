@@ -54,9 +54,9 @@ No dates. What to verify before the release is in [TODO.md](docs/development/TOD
 - Gearbox mesh friction (`effects.gearbox_mesh_friction`): on in the joint kit's and cable robots' configs; off on the
   T-gantry, whose energy budget misses its 0.1 % tolerance with it (0.163 %); not in the deltas' configs, and on the
   four-arm delta's arms it would not act (they do not commit their gearboxes, so the faded efficiency stays).
-- Friction feedforward from the machine's model: off on the single axis and the linear delta, whose settling got worse
-  with it (also with the single axis's recorded characteristic) for a reason not found; off where some axis follows
-  worse (four-arm delta, parallel SCARA, palletiser, arms) and in most machine files.
+- Friction feedforward from the machine's model: off on the four-arm delta, whose turn follows worse with it (its legs'
+  gearboxes wind up, which no rigid feedforward sees). It holds the plan's friction at the stop, so an axis with a soft
+  loop that runs past the stop settles worse with it (the EXCT-30 on the 1FK2104: docs/validation.md).
 - Steppers: open loop only, no closed-loop stepper; sinusoidal phases, no standstill current reduction.
 - Pneumatics: no proportional valve and no servo-pneumatic position loop; the cylinder is no tool axis and does not act
   back on the axis carrying it.
