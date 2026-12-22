@@ -24,7 +24,8 @@ pub const GROUPS: [&str; 5] = ["move", "pick", "heavy", "turn", "process"];
 pub const KINDS: [&str; 9] = ["weight", "distance", "height", "turn", "length", "force", "tension", "time", "pause"];
 
 /// The classes of advice (`remedy`, fitted to the sliders there are): the texts `simple-advice-<class>`.
-pub const ADVICE: [&str; 6] = ["lighter-slower", "slower", "lighter", "pause", "repair", "details"];
+pub const ADVICE: [&str; 9] =
+    ["lighter-slower", "slower", "lighter", "pause", "sliders", "repair", "unbreak", "details", "open-details"];
 
 /// A slider's unit and how much of the config's unit (m, rad, kg, N, s) one of it is.
 const UNITS: [(&str, f64); 8] = [
@@ -94,6 +95,9 @@ pub struct Offer {
     /// The faults of "Break something": part and kind, as `[[fault]]` names them.
     pub faults: Vec<(String, String)>,
     pub sliders: Vec<Slider>,
+    /// Config values the simple mode starts with in place of the shipped ones, by their dotted keys: where the shipped
+    /// cycle fails a check, so that the first press on Start shows a machine that does its task.
+    pub start: toml::Table,
 }
 
 fn number(v: &Value) -> Option<f64> {
@@ -127,7 +131,7 @@ impl Offer {
             let slider = |kind: &str, sets| Slider { kind: kind.into(), unit: "s".into(), min: 0.05, max: 2.0, sets };
             let time = slider("time", Sets::Time { slowest: PACE.0, fastest: PACE.1 });
             let sliders = vec![time, slider("pause", Sets::Pause)];
-            return Self { group: String::new(), parts: 0.0, faults: Vec::new(), sliders };
+            return Self { group: String::new(), parts: 0.0, faults: Vec::new(), sliders, start: toml::Table::new() };
         }
         Self::parse(entry.simple).expect("the simple mode's data of a registered machine must read")
     }
@@ -135,7 +139,7 @@ impl Offer {
     /// An offer from its text; the error names what is wrong with it.
     pub fn parse(text: &str) -> Result<Self, String> {
         let table: toml::Table = text.parse().map_err(|e: toml::de::Error| e.message().to_string())?;
-        let known = ["use", "parts_per_cycle", "faults", "slider"];
+        let known = ["use", "parts_per_cycle", "faults", "slider", "start"];
         if let Some(key) = table.keys().find(|k| !known.contains(&k.as_str())) {
             return Err(format!("{key}: not a key of simple.toml"));
         }
@@ -184,7 +188,24 @@ impl Offer {
             parts: table.get("parts_per_cycle").and_then(number).unwrap_or(0.0),
             faults: texts(table.get("faults")).iter().map(fault).collect::<Result<_, _>>()?,
             sliders: sliders.collect::<Result<_, _>>()?,
+            start: table.get("start").and_then(Value::as_table).cloned().unwrap_or_default(),
         })
+    }
+
+    /// The config the simple mode starts `entry` with: its own with the values of `start`.
+    pub fn start(&self, entry: &MachineEntry) -> Result<Config, ConfigError> {
+        let mut cfg = entry.config();
+        self.start.iter().try_for_each(|(path, value)| cfg.set(path, value.clone()))?;
+        Ok(cfg)
+    }
+
+    /// The slowest pace the slider for the time allows, against the pace of `cfg`; 1 where there is no such slider.
+    fn slowest(&self, entry: &MachineEntry, cfg: &Config) -> f64 {
+        let slowest = self.sliders.iter().find_map(|s| match s.sets {
+            Sets::Time { slowest, .. } => Some(slowest),
+            _ => None,
+        });
+        slowest.zip(pace(entry, cfg)).map_or(1.0, |(slowest, now)| (slowest / now).min(1.0))
     }
 
     /// The sliders `cfg` can be shown on, with their values there. One it has no place for (a cycle with a path of its
@@ -257,10 +278,10 @@ impl Offer {
         Ok(out)
     }
 
-    /// The config keys in which `cfg` differs from what the sliders and the faults offered can say: the machine's own
-    /// config with every slider where `cfg` has it. Empty: the simple mode shows all there is.
+    /// The config keys in which `cfg` differs from what the sliders and the faults offered can say: the config the
+    /// simple mode starts with and every slider where `cfg` has it. Empty: the simple mode shows all there is.
     pub fn hidden(&self, entry: &MachineEntry, cfg: &Config) -> Vec<String> {
-        let mut said = entry.config();
+        let mut said = self.start(entry).unwrap_or_else(|_| entry.config());
         for d in self.dials(entry, cfg) {
             if d.kind == "time" {
                 // The pace itself: found again from the time, one limit changed on its own would look like all three.
@@ -297,6 +318,11 @@ fn is_fault(entry: &Value, (part, kind): &(String, String)) -> bool {
 /// The text key of a fault: `simple-fault-<part without its number>-<kind>`; with "-hint" what it does.
 pub fn fault_key((part, kind): &(String, String)) -> String {
     format!("simple-fault-{}-{}", part.split('.').next().unwrap_or(part), kind.replace('_', "-"))
+}
+
+/// The text key of what a fault does, a sentence: `simple-effect-<part without its number>-<kind>`.
+fn effect_key(fault: &(String, String)) -> String {
+    fault_key(fault).replacen("simple-fault-", "simple-effect-", 1)
 }
 
 /// The dotted keys at which `a` and `b` differ, a list as one key. Numbers a slider moved there and back are the same
@@ -404,14 +430,11 @@ fn set_pace(cfg: &mut Config, pace: f64) -> Result<(), ConfigError> {
     limits(cfg).into_iter().try_for_each(|(path, x, power)| cfg.set(&path, Value::Float(x * pace.powi(power))))
 }
 
-/// The planned time of a pass of the cycle and how much of it the machine moves, s (`CyclePlan`).
-pub fn planned(entry: &MachineEntry, cfg: &Config) -> Option<(f64, f64)> {
+/// The planned time of a pass of the cycle, s (`CyclePlan`).
+fn planned(entry: &MachineEntry, cfg: &Config) -> Option<f64> {
     let resolved = catalog::resolve(entry, cfg).ok()?;
     let machine = (entry.build)(&resolved).ok()?;
-    let time = CyclePlan::of(&resolved, machine.as_ref()).ok()??.time(1.0);
-    let list = cfg.array("cycle.segment").ok()?;
-    let stands: f64 = list.iter().filter_map(|s| s.get("dwell_s").and_then(number)).sum();
-    Some((time, (time - stands).max(0.0)))
+    Some(CyclePlan::of(&resolved, machine.as_ref()).ok()??.time(1.0))
 }
 
 // ---------------------------------------------------------------------------------------
@@ -431,8 +454,8 @@ pub enum Light {
 
 /// The light for the checks of a cycle: `gaps` is how many checks could have been judged and were not
 /// (`marks::NotJudged::is_gap`), `None` where that cannot be told, which is no green either; `at_bounds` how many pass
-/// only as long as no uncertain value lies at its bound (`marks::Counts`); `broken` that a fault of "Break something" is
-/// on, which is no green even where every check still passes.
+/// only as long as no uncertain value lies at its bound (`marks::Counts`); `broken` that the config has a fault, of "Break
+/// something" or the expert's, which is no green even where every check still passes.
 pub fn light(verdicts: &[Verdict], tripped: bool, gaps: Option<usize>, at_bounds: usize, broken: bool) -> Light {
     if tripped || any_not_finite(verdicts) || verdicts.iter().any(|v| !v.ok) {
         Light::Red
@@ -458,10 +481,8 @@ pub fn explained(tr: &Translations, text: &str) -> Vec<String> {
     WORDS.iter().filter(used).map(|id| tr.tr(&format!("simple-word-{id}-hint")).to_string()).collect()
 }
 
-/// What helps against a failing check: the advice's class, and the power of the pace its value goes with: a speed with
-/// the pace, a force that speeds masses up with its square, the heat of a winding with that force's square, the wear of
-/// a bearing with its cube.
-fn remedy(check: &str) -> (&'static str, i32) {
+/// What helps against a failing check: the advice's class.
+fn remedy(check: &str) -> &'static str {
     match check {
         "motor-speed"
         | "cam-speed"
@@ -470,22 +491,18 @@ fn remedy(check: &str) -> (&'static str, i32) {
         | "gearbox-input-speed"
         | "gearbox-thermal-speed"
         | "speed-at-core"
-        | "tool-angular-speed" => ("slower", 1),
-        "cam-acceleration" | "tool-angular-acceleration" | "residual-sway" | "curve-holding" | "wafer-slip" => {
-            ("slower", 2)
-        }
-        "cam-jerk" => ("slower", 3),
-        "motor-thermal" | "drive-overload" | "gearbox-thermal" | "guide-thermal" | "segment-temperature" => {
-            ("lighter-slower", 4)
-        }
-        "guide-life"
-        | "screw-life"
-        | "pulley-bearing-life"
-        | "motor-bearing-life"
-        | "gearbox-life"
-        | "gearbox-gearing-life"
-        | "strain-wave-life" => ("lighter-slower", 6),
-        "settling" | "settling-angle" | "index-settling" | "station-settling" | "index-accuracy" => ("pause", 2),
+        | "tool-angular-speed"
+        | "cam-acceleration"
+        | "tool-angular-acceleration"
+        | "curve-holding"
+        | "wafer-slip"
+        | "cam-jerk"
+        | "tracking"
+        | "tracking-angle"
+        // Nothing damps a load on a rope: it swings on through any pause.
+        | "residual-sway"
+        | "thermal-cycle-repeat" => "slower",
+        "settling" | "settling-angle" | "index-settling" | "station-settling" | "index-accuracy" => "pause",
         "collision"
         | "self-collision"
         | "singularity"
@@ -498,11 +515,10 @@ fn remedy(check: &str) -> (&'static str, i32) {
         | "stopping-distance"
         | "stop-dc-link"
         | "thermal-warm-start"
-        | "thermal-cycle-repeat"
         | "inertia-ratio"
         | "effector-direction"
-        | "mover-gap" => ("details", 2),
-        _ => ("lighter-slower", 2),
+        | "mover-gap" => "details",
+        _ => "lighter-slower",
     }
 }
 
@@ -546,37 +562,54 @@ pub struct Room {
     pub lighter: bool,
     pub slower: bool,
     pub pause: bool,
-    /// A fault of "Break something" is on.
-    pub broken: bool,
-    /// How much of a cycle's time the machine moves, s: what a slower pace makes longer.
-    pub moving_s: f64,
 }
 
 /// The result as at most three sentences: what is wrong, the two worst first, and what to try; or that all is well, or
-/// what could not be judged. `simple-check-<check>` is a check's sentence.
+/// what could not be judged. `simple-check-<check>` is a check's sentence. With a fault on (`broken`: those of "Break
+/// something"; `elsewhere`: one that only the expert's panels show) what it does comes first: the checks only see what
+/// follows from it.
 pub fn sentences(
     tr: &Translations,
     light: Light,
     verdicts: &[Verdict],
     gaps: Option<usize>,
     room: Room,
+    broken: &[(String, String)],
+    elsewhere: bool,
 ) -> Vec<String> {
     let said = |key: &str| tr.tr(key).to_string();
+    let mut effects: Vec<String> = broken.iter().map(|f| said(&effect_key(f))).collect();
+    if effects.is_empty() && elsewhere {
+        effects.push(said("simple-broken-elsewhere"));
+    }
+    effects.truncate(2);
+    let unjudged = match gaps {
+        Some(0) => None,
+        Some(n) => Some(tr.tr_arg("simple-gaps", &n.to_string())),
+        None => Some(said("simple-gaps-unknown")),
+    };
     match light {
         Light::Green => return vec![said("simple-ok")],
-        Light::Amber if room.broken => return vec![said("simple-broken"), said("simple-advice-repair")],
-        Light::Amber => {
-            let why = match gaps {
-                Some(0) => said("simple-at-bounds"),
-                Some(n) => tr.tr_arg("simple-gaps", &n.to_string()),
-                None => said("simple-gaps-unknown"),
-            };
-            return vec![said("simple-amber"), why];
+        Light::Amber if !effects.is_empty() => {
+            effects.truncate(1);
+            effects.push(unjudged.unwrap_or_else(|| said("simple-broken")));
+            effects.push(said(if broken.is_empty() { "simple-advice-open-details" } else { "simple-advice-unbreak" }));
+            return effects;
         }
+        Light::Amber => return vec![said("simple-amber"), unjudged.unwrap_or_else(|| said("simple-at-bounds"))],
         Light::Red => {}
     }
     let failing = failing(verdicts);
-    let Some((first, over)) = failing.first().copied() else { return vec![said("simple-no-figures")] };
+    if !effects.is_empty() {
+        if effects.len() == 1 {
+            effects.extend(failing.first().map(|(check, _)| said(&format!("simple-check-{check}"))));
+        }
+        effects.push(said(if broken.is_empty() { "simple-advice-open-details" } else { "simple-advice-repair" }));
+        return effects;
+    }
+    let Some((first, _)) = failing.first().copied() else {
+        return vec![said("simple-no-figures"), said("simple-advice-details")];
+    };
     // Several checks of one part can have the same sentence: it is said once.
     let mut wrong: Vec<String> = Vec::new();
     for text in failing.iter().map(|(check, _)| said(&format!("simple-check-{check}"))) {
@@ -589,21 +622,14 @@ pub fn sentences(
         wrong[1] = tr.tr_arg("simple-more", &more.to_string());
     }
     wrong.truncate(2);
-    let (class, power) = remedy(first);
-    let class = match class {
-        _ if room.broken => "repair",
+    let class = match remedy(first) {
         "pause" if room.pause => "pause",
         "lighter-slower" if room.lighter && room.slower => "lighter-slower",
         "lighter-slower" if room.lighter => "lighter",
         "slower" | "lighter-slower" | "pause" if room.slower => "slower",
         _ => "details",
     };
-    // The moves have to take `over` to the power 1 / `power` times as long, for the part of the load that comes from
-    // speeding up: a first step to try, in tenths of a second, and never more than double.
-    let longer = over.clamp(1.0, 2f64.powi(power)).powf(1.0 / f64::from(power)) - 1.0;
-    let seconds = decimal(tr, (room.moving_s * longer * 10.0 - 1e-6).ceil().max(1.0) / 10.0, 1);
-    let arg = if ["lighter-slower", "slower"].contains(&class) { seconds.as_str() } else { "" };
-    wrong.push(tr.tr_arg(&format!("simple-advice-{class}"), arg));
+    wrong.push(said(&format!("simple-advice-{class}")));
     wrong
 }
 
@@ -627,13 +653,10 @@ impl Figures {
             [true, false] => Some((load.dwell_angle_error_peak, true)),
             [true, true] => None,
         };
-        // A cycle that repeats only every so many passes is measured over all of them (`WarmStart::period`).
-        let passes = load.warm_start.map_or(1.0, |w| w.period as f64);
-        let cycle_s = load.duration / passes;
         Self {
-            cycle_s,
-            per_hour: 3600.0 / cycle_s * if parts > 0.0 { parts } else { 1.0 },
-            energy_j: supply_energy(cfg, load) / passes,
+            cycle_s: load.duration,
+            per_hour: 3600.0 / load.duration * if parts > 0.0 { parts } else { 1.0 },
+            energy_j: supply_energy(cfg, load),
             off_target,
         }
     }
@@ -670,8 +693,8 @@ pub struct Fix {
 /// A part of the search that would take longer than this is left out, s: nobody waits for it at a window.
 const SEARCH_S: f64 = 300.0;
 
-/// The paces tried, against the one asked for.
-const PACES: [f64; 8] = [0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.25];
+/// The paces tried between the one asked for and the slowest the slider for the time allows.
+const PACES: usize = 8;
 
 /// The cycles the optimiser may run to win time back.
 const TUNING_RUNS: usize = 24;
@@ -692,7 +715,8 @@ fn passes(judged: &Judged) -> bool {
 /// A setting of `cfg` that passes every check: first with the faults of `offer` taken out; where only the drives fail,
 /// with a stronger motor from the catalogue at the config's supply (`catalog::search`); else slower, as little as it
 /// takes, and with the optimiser (`optimise_cycle_with`) to win time back. The task itself, its weight, way and pauses,
-/// stays. Every setting given back was run and judged as it is. "simple-fix-none" where none was found.
+/// stays. Every setting given back was run and judged as it is. "simple-fix-none" where none was found, with the check that
+/// fails furthest at the slowest pace; "simple-fix-not-possible" where even that one does not run.
 pub fn make_it_work(entry: &MachineEntry, cfg: &Config, offer: &Offer, progress: &Progress) -> Result<Fix, Message> {
     let refused = |e: ConfigError| (e.key(), e.detail().to_string());
     let run = |configs: &[Config]| {
@@ -715,7 +739,7 @@ pub fn make_it_work(entry: &MachineEntry, cfg: &Config, offer: &Offer, progress:
         return Ok(Fix { config, steps });
     }
 
-    let failing: Vec<&str> =
+    let failed: Vec<&str> =
         first.as_ref().map_or(Vec::new(), |(_, v)| v.iter().filter(|v| !v.ok).map(|v| v.check).collect());
     let of_drives = |check: &&str| {
         ["motor-", "drive-", "dc-link-", "braking-", "line-module-"].iter().any(|p| check.starts_with(p))
@@ -723,7 +747,7 @@ pub fn make_it_work(entry: &MachineEntry, cfg: &Config, offer: &Offer, progress:
     let supply = Parts::of(&config).map_err(refused)?.supply.to_string();
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
     let search_s = one_run_s * (catalog::motor_articles_for(&supply).len() / cores + 1) as f64;
-    if !failing.is_empty() && failing.iter().all(of_drives) && search_s < SEARCH_S {
+    if !failed.is_empty() && failed.iter().all(of_drives) && search_s < SEARCH_S {
         let found = catalog::search(entry, &config, &[supply.as_str()], &|_| true, &catalog::Options::default());
         // Ranked by weight, the lightest first; named in the config, the first of them are run again as they will be.
         let named: Vec<(String, Config)> = found
@@ -740,24 +764,34 @@ pub fn make_it_work(entry: &MachineEntry, cfg: &Config, offer: &Offer, progress:
         }
     }
 
-    let none = || ("simple-fix-none", String::new());
-    let time = |c: &Config| planned(entry, c).map(|(time, _)| time).ok_or_else(none);
+    let none = |judged: &Judged| match judged.as_ref().ok().and_then(|(_, v)| failing(v).first().copied()) {
+        Some((check, _)) => ("simple-fix-none", check.to_string()),
+        None => ("simple-fix-not-possible", String::new()),
+    };
+    // Without a time to set (a cam, a path) the pace is no way out.
+    let time = |c: &Config| planned(entry, c).ok_or_else(|| none(&first));
     let wanted = time(&config)?;
-    // The first of `paces`, given fastest first, that passes.
-    let fastest = |paces: &[f64]| -> Result<Option<(usize, Config)>, Message> {
+    let slowest = offer.slowest(entry, &config);
+    if slowest > 0.999 {
+        return Err(none(&first));
+    }
+    let paces: Vec<f64> = (1..=PACES).map(|i| slowest.powf(i as f64 / PACES as f64)).collect();
+    // The first of `paces`, given fastest first, that passes, or how the last of them fails.
+    let fastest = |paces: &[f64]| -> Result<Result<(usize, Config), Message>, Message> {
         let at = |pace: &f64| {
             let mut slower = config.clone();
             set_pace(&mut slower, *pace).map(|()| slower)
         };
         let configs: Vec<Config> = paces.iter().map(at).collect::<Result<_, _>>().map_err(refused)?;
         let judged = run(&configs)?;
-        Ok(configs.into_iter().enumerate().zip(&judged).find(|(_, judged)| passes(judged)).map(|(found, _)| found))
+        let found = configs.into_iter().enumerate().zip(&judged).find(|(_, judged)| passes(judged));
+        Ok(found.map(|(found, _)| found).ok_or_else(|| none(judged.last().expect("a pace was tried"))))
     };
-    let (i, mut slower) = fastest(&PACES)?.ok_or_else(none)?;
+    let (i, mut slower) = fastest(&paces)??;
     // Between the pace that passes and the next faster one that does not, in eighths.
-    let (low, high) = (PACES[i], if i == 0 { 1.0 } else { PACES[i - 1] });
+    let (low, high) = (paces[i], if i == 0 { 1.0 } else { paces[i - 1] });
     let between: Vec<f64> = (1..8).rev().map(|k| low + (high - low) * f64::from(k) / 8.0).collect();
-    if let Some((_, better)) = fastest(&between)? {
+    if let Ok((_, better)) = fastest(&between)? {
         slower = better;
     }
     let mut taken = time(&slower)?;
@@ -867,13 +901,6 @@ mod tests {
             let found = slow.f64(&format!("axis.x.{key}")).unwrap();
             assert!(close(found, wanted), "{key}: {found}");
         }
-        // Measured over two passes, as a cycle that repeats only every second one is, the figures are still those of one.
-        let (mut load, _) = judge(entry, &own).unwrap();
-        let one = Figures::of(&own, &load, 1.0);
-        load.warm_start = Some(sim_components::analysis::WarmStart { passes: 1, change: 0.0, period: 2, repeat: None });
-        let half = Figures::of(&own, &load, 1.0);
-        assert!(close(half.cycle_s, one.cycle_s / 2.0) && close(half.per_hour, one.per_hour * 2.0));
-        assert!(close(half.energy_j, one.energy_j / 2.0));
         // And the machine's own cycle, run, takes what the slider says.
         for (cfg, seconds) in [(&own, 2.2), (&short, 1.4), (&paused, 3.0)] {
             let (load, _) = judge(entry, cfg).unwrap();
@@ -943,8 +970,7 @@ mod tests {
                 assert_eq!(offer.broken(&cfg).iter().filter(|b| **b).count(), 1);
                 assert_eq!(offer.hidden(entry, &cfg), Vec::<String>::new(), "{}: {fault:?}", entry.id);
                 for lang in LANGUAGES {
-                    for end in ["", "-hint"] {
-                        let key = format!("{}{end}", fault_key(fault));
+                    for key in [fault_key(fault), format!("{}-hint", fault_key(fault)), effect_key(fault)] {
                         assert!(crate::model::texts(lang, entry).has(&key), "{lang}: {key}");
                     }
                 }
@@ -1015,37 +1041,43 @@ mod tests {
     }
 
     /// The sentences: the worst first, never more than three, each once, and the advice fitted to the sliders there are.
-    /// The seconds by hand: a motor at 1.4641 times its heat has to be loaded 1.4641^(1/4) = 1.1 times less in
-    /// acceleration's root, so 2 s of moves have to take 2.2: 0.2 s more.
     #[test]
     fn a_failing_cycle_is_said_in_three_sentences_with_what_to_try() {
         let tr = crate::model::texts("en", slide());
-        let room = Room { lighter: true, slower: true, pause: true, broken: false, moving_s: 2.0 };
-        let hot = [row("motor-peak", 1.0, 2.0), row("motor-thermal", 1.4641, 1.0)];
-        let said = sentences(&tr, Light::Red, &hot, Some(0), room);
-        assert_eq!(said, ["The motor gets too hot.", "Try a lighter part, or start with 0.2 s more per cycle."]);
-        let said = sentences(&tr, Light::Red, &hot, Some(0), Room { slower: false, ..room });
-        assert_eq!(said[1], "Try a lighter part.");
-        let said = sentences(&tr, Light::Red, &hot, Some(0), Room { broken: true, ..room });
-        assert_eq!(said[1], tr.tr("simple-advice-repair"));
-        // A speed goes with the pace itself: half as fast again over is 3 s for 2, and German has its comma.
-        let german = crate::model::texts("de", slide());
-        let said = sentences(&german, Light::Red, &[row("motor-speed", 1.5, 1.0)], Some(0), room);
-        assert!(said[1].contains("1,0 s"), "{said:?}");
+        let room = Room { lighter: true, slower: true, pause: true };
+        let red = |rows: &[Verdict], room: Room| sentences(&tr, Light::Red, rows, Some(0), room, &[], false);
+        let hot = [row("motor-peak", 1.0, 2.0), row("motor-thermal", 1.5, 1.0)];
+        assert_eq!(red(&hot, room), ["The motor gets too hot.", tr.tr("simple-advice-lighter-slower")]);
+        assert_eq!(red(&hot, Room { slower: false, ..room })[1], tr.tr("simple-advice-lighter"));
+        assert_eq!(red(&[row("motor-speed", 1.5, 1.0)], room)[1], tr.tr("simple-advice-slower"));
         let many = [
             row("motor-thermal", 1.5, 1.0),
             row("belt-tension", 3.0, 1.0),
             row("motor-peak", 1.2, 1.0),
             row("motor-s1", 1.4, 1.0),
         ];
-        let said = sentences(&tr, Light::Red, &many, Some(0), room);
+        let said = red(&many, room);
         assert_eq!(said.len(), 3);
         assert_eq!(said[0], tr.tr("simple-check-belt-tension"));
         assert_eq!(said[1], tr.tr_arg("simple-more", "2"), "the motor's heat, judged twice, is one problem");
-        assert_eq!(sentences(&tr, Light::Green, &[], Some(0), room), [tr.tr("simple-ok")]);
-        assert!(sentences(&tr, Light::Amber, &[], Some(3), room)[1].contains('3'));
-        let said = sentences(&tr, Light::Amber, &[], Some(0), Room { broken: true, ..room });
-        assert_eq!(said, [tr.tr("simple-broken"), tr.tr("simple-advice-repair")]);
+        assert_eq!(sentences(&tr, Light::Green, &[], Some(0), room, &[], false), [tr.tr("simple-ok")]);
+        assert!(sentences(&tr, Light::Amber, &[], Some(3), room, &[], false)[1].contains('3'));
+    }
+
+    /// With a fault on, the first sentence is what it does, not what the checks saw of it; a machine that still passes
+    /// says so, and one with a fault only the expert's panels show points there.
+    #[test]
+    fn a_fault_is_named_first() {
+        let (tr, belt) = (crate::model::texts("en", slide()), ("belt".to_string(), "cut".to_string()));
+        let slack = [row("belt-least-tension", 1.0, 0.0)];
+        let (room, broken) = (Room::default(), std::slice::from_ref(&belt));
+        let said = sentences(&tr, Light::Red, &slack, Some(0), room, broken, true);
+        let torn = tr.tr("simple-effect-belt-cut");
+        assert_eq!(said, [torn, tr.tr("simple-check-belt-least-tension"), tr.tr("simple-advice-repair")]);
+        let said = sentences(&tr, Light::Amber, &[], Some(0), room, broken, true);
+        assert_eq!(said, [torn, tr.tr("simple-broken"), tr.tr("simple-advice-unbreak")]);
+        let said = sentences(&tr, Light::Amber, &[], Some(0), room, &[], true);
+        assert_eq!(said[0], tr.tr("simple-broken-elsewhere"));
     }
 
     /// 36 kJ a cycle of 10 s: 0.01 kWh each, 360 an hour, so 3.6 kWh an hour; 1000 h at 0.25 are 900.

@@ -38,3 +38,8 @@ kind = "pause"
 unit = "s"
 min = 0.2
 max = 5.0
+
+# With the control against sway: without it the load is left swinging at the dwells and the shipped cycle fails its
+# check residual-sway, which is what the expert's config shows on purpose.
+[start]
+"effects.input_shaping" = true

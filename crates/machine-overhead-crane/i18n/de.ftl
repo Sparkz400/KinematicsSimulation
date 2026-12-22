@@ -83,8 +83,8 @@ quantity-bridge-torque = Motormoment eines Kopfträgers
 
 # Die Karte der Maschine im einfachen Modus der App.
 machine-overhead-crane-simple = Kran unter dem Hallendach
-machine-overhead-crane-simple-what = Eine Brücke fährt durch die Halle, darauf fährt eine Katze, und ein Seil hebt die Last.
-machine-overhead-crane-simple-for = Gut für schwere Lasten. Achten Sie auf das Pendeln der Last: Das ist hier die Schwierigkeit.
+machine-overhead-crane-simple-what = Eine Brücke fährt durch die Halle, darauf fährt ein kleiner Wagen quer, und ein Seil hebt die Last.
+machine-overhead-crane-simple-for = Gut für schwere Lasten. Achte darauf, wie die Last pendelt: Das ist hier das Schwierige.
 # Failing checks in the words of the app's simple mode.
 simple-check-rope-max-tension = Die Last ist zu schwer für das Seil.
 simple-check-rope-min-tension = Das Seil wird schlaff.

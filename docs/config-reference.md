@@ -1896,6 +1896,7 @@ the sliders for time and pause.
 | `use` | The group of the machine's card: `move`, `pick`, `heavy`, `turn` or `process`. |
 | `parts_per_cycle` | Parts one cycle handles, for the parts per hour; 0: it handles none, and cycles per hour are shown. |
 | `faults` | The faults of "Break something" as `"part/kind"` (see [`[[fault]]`](#fault-fault_options-and-fault_law)), put in at severity 1. |
+| `[start]` | Config values, by their dotted keys in quotes, the simple mode starts with in place of the shipped ones: for a machine whose shipped cycle fails a check, so that the first press on Start shows one that passes. The overhead crane switches its sway control on (`"effects.input_shaping" = true`). |
 | `[[slider]]` | One slider, in the order shown. |
 | `kind` | What it is, for its label and explanation: `weight`, `distance`, `height`, `turn`, `length`, `force`, `tension`, `time` or `pause`. |
 | `unit` | The unit shown: `m`, `mm`, `kg`, `g`, `s`, `°`, `N` or `kN`. |

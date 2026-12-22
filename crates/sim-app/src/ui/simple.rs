@@ -82,11 +82,6 @@ pub fn bar(ui: &mut Ui, model: &Model, panels: PanelState, recording: bool, acti
     });
 }
 
-/// What the app has to say, below the view.
-pub fn message_strip(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
-    messages(ui, model, actions);
-}
-
 /// The heading of a step: its number in a disc, and the question.
 fn step(ui: &mut Ui, number: usize, title: &str) {
     ui.horizontal(|ui| {
@@ -263,6 +258,9 @@ fn task(ui: &mut Ui, model: &Model, dials: &[Dial], actions: &mut Vec<Action>) {
             actions.push(Action::Dial(dial.slider, value));
         }
     }
+    if model.simple.refused {
+        ui.add(Label::new(RichText::new(model.tr.tr("simple-not-taken")).color(NOTE)).wrap());
+    }
 }
 
 /// The traffic light: three lamps, the one that is on in its colour; none is on without a result.
@@ -397,11 +395,20 @@ fn verdict(ui: &mut Ui, model: &Model, panels: PanelState, found: &Verdicts, act
             actions.push(Action::MakeItWork);
         }
     }
-    ui.add_space(4.0);
-    if found.light == Light::Red {
-        ui.add(Label::new(RichText::new(model.tr.tr("simple-figures-red")).color(LIMIT)).wrap());
+    if let Some(answer) = model.no_fix() {
+        Frame::new().fill(inset()).corner_radius(5).inner_margin(10).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            for line in answer {
+                ui.add(Label::new(line).wrap());
+            }
+        });
     }
-    figures(ui, model, panels, found.figures, actions);
+    ui.add_space(4.0);
+    let Some(shown) = found.figures else {
+        ui.add(Label::new(RichText::new(model.tr.tr("simple-figures-red")).color(dim())).wrap());
+        return;
+    };
+    figures(ui, model, panels, shown, actions);
     if found.estimates {
         let note = RichText::new(model.tr.tr("simple-estimates")).size(12.5).color(dim());
         ui.add(Label::new(note).wrap()).on_hover_text(model.tr.tr("simple-estimates-hint"));

@@ -265,6 +265,9 @@ fn main() {
     };
     app.world_mut().resource_mut::<State>().panels =
         ui::PanelState { light: stored.light.unwrap_or(false), simple, look, ..default() };
+    if simple {
+        app.world_mut().resource_mut::<State>().model.show_simple(true);
+    }
     app.run();
 }
 
@@ -1679,7 +1682,7 @@ fn panels(
     );
     // The bar on top and the scopes below span the window; setup and tools flank the view between them.
     let edge = egui::Frame::new().fill(ui::graphite()).inner_margin(egui::Margin::symmetric(10, 6));
-    // The simple mode has one panel, right of the view, and the messages below it.
+    // The simple mode has one panel, right of the view.
     let simple = state.panels.simple;
     if simple {
         state.model.refresh_simple();
@@ -1710,13 +1713,8 @@ fn panels(
             .rect
     });
     let bottom = if simple {
-        // Limits beyond the drive's rating are said by the traffic light, in plain words.
-        let to_say = state.model.messages.iter().any(|(key, _)| !key.starts_with("limit-"));
-        let messages = to_say.then(|| {
-            let strip = egui::Panel::bottom("steps-messages").frame(edge);
-            strip.show(&mut root, |ui| ui::simple::message_strip(ui, &state.model, &mut actions)).response.rect
-        });
-        messages.unwrap_or(egui::Rect::from_min_max(whole.left_bottom(), whole.right_bottom()))
+        // What the app has to say there is said in the panel, in plain words; the messages stay for the expert's.
+        egui::Rect::from_min_max(whole.left_bottom(), whole.right_bottom())
     } else {
         egui::Panel::bottom("scopes")
             .resizable(true)
@@ -2009,10 +2007,7 @@ fn panels(
     for action in actions {
         let model = &mut state.model;
         match action {
-            // In the simple mode the sliders' places are no work to save: only what they do not show is asked about.
-            Action::Machine(entry) if simple && model.simple.shown.as_ref().is_some_and(|s| s.hidden.is_empty()) => {
-                switch_machine(state, entry);
-            }
+            Action::Machine(entry) if simple && model.only_sliders() => switch_machine(state, entry),
             Action::Machine(entry) if model.dirty() => state.ask = Some(Ask::Machine(entry)),
             Action::Machine(entry) => switch_machine(state, entry),
             Action::NewMachine if model.dirty() => state.ask = Some(Ask::New),
@@ -2075,6 +2070,7 @@ fn panels(
                 // Another theme is put in place next frame.
                 state.themed &= panels.light == state.panels.light;
                 if panels.simple != state.panels.simple {
+                    model.show_simple(panels.simple);
                     // The view has another size, and the simple mode no switches for the timeline, the mode shown and
                     // the compared run.
                     state.fit = true;
@@ -2216,6 +2212,9 @@ fn panels(
 /// The machine `entry` in place of the one shown, with its default config.
 fn switch_machine(state: &mut State, entry: &'static sim_core::MachineEntry) {
     state.model.set_machine(entry);
+    if state.panels.simple {
+        state.model.show_simple(true);
+    }
     // Forget the drawn parts, so the camera frames the new machine; its scenes start anew, live.
     state.part_ids.clear();
     forget_run(state);
@@ -2281,7 +2280,7 @@ fn on_close_request(
     if requests.read().count() == 0 {
         return;
     }
-    if state.model.dirty() {
+    if state.model.dirty() && !(state.panels.simple && state.model.only_sliders()) {
         state.ask = Some(Ask::Close);
     } else {
         exit.write(AppExit::Success);
@@ -2573,6 +2572,7 @@ fn developer_hooks(
             if let Some(words) = asked("SIM_APP_SIMPLE") {
                 (state.panels.simple, state.panels.look.hint) = (true, None);
                 state.fit = true;
+                state.model.show_simple(true);
                 state.model.refresh_simple();
                 for word in words.split(',') {
                     let number = |prefix: &str| word.strip_prefix(prefix).and_then(|n| n.parse::<usize>().ok());
