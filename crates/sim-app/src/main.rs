@@ -2027,6 +2027,7 @@ fn panels(
             Action::RemoveObstacle(i) => model.remove_obstacle(i),
             Action::Faults(list) => model.set_faults(&list),
             Action::AddFault(part, kind) => model.add_fault(&part, &kind),
+            Action::DiagnoseFaults => model.diagnose_faults(),
             Action::RemoveFault(i) => model.remove_fault(i),
             Action::RemoveWaypoint(i) => model.remove_waypoint(i),
             Action::FindRoute => model.find_route(),

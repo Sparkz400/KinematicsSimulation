@@ -2012,6 +2012,37 @@ fn an_obstacle_added_in_the_parameter_panel_reaches_the_config_and_the_scene_and
     d.wait("the box gone", |d| d.state().model.obstacle_list().is_empty());
 }
 
+/// "Diagnose" in the fault panel runs the cycle with and without the fault and shows what tells it: a dent in the middle of the travel at
+/// a stretch that holds the middle.
+#[test]
+fn the_fault_panel_diagnoses_a_dent_to_its_place() {
+    let mut d = Driver::new();
+    d.tab("ui-parameters");
+    d.state_mut().model.add_fault("guide", "dent");
+    d.wait("the fault in the config", |d| d.state().model.fault_list().len() == 1);
+    let header = format!("{} (1)", d.tr("ui-faults"));
+    d.click(Role::Button, &header);
+    d.settle();
+    d.button_of("ui-fault-diagnose");
+    d.wait_result("the diagnosis", |d| d.state().model.insight.diagnosis.is_some());
+    d.settle();
+    let model = &d.state().model;
+    let found = &model.insight.diagnosis.as_ref().unwrap().1;
+    // (`guide` without an axis dents every guide: the stretch found has to be the dent of the axis it names.)
+    let sim_components::diagnose::Place::Along { axis: found_axis, from, to, .. } = found.place else {
+        panic!("{found:?}")
+    };
+    let dented = found.expected.iter().any(|e| {
+        matches!(e, sim_components::diagnose::Expected::Along { axis, at } if *axis == found_axis && (from..=to).contains(at))
+    });
+    assert!(dented, "{found:?}");
+    let lines = found.lines(&model.tr);
+    let shown = d.widgets();
+    for line in &lines {
+        assert!(shown.iter().any(|w| w.label == *line || w.value == *line), "{line} is not shown");
+    }
+}
+
 /// The fault panel under Parameters: a fault added there is in the config's `fault`, its severity and start edited as one step, an
 /// entry the machine refuses is said and leaves the config as it was, Remove takes it out, and each undo takes one step back.
 #[test]

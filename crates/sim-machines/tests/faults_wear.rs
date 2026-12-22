@@ -510,8 +510,12 @@ fn every_failure_builds_and_runs_where_the_machine_has_the_values() {
                 continue;
             }
             let cfg = with(entry, &base, &[fault(&rule.part, &rule.kind, 1.0)]);
-            let mut sim =
-                Sim::new(entry, &cfg).unwrap_or_else(|e| panic!("{}: {}/{}: {e:?}", entry.id, rule.part, rule.kind));
+            let mut sim = match Sim::new(entry, &cfg) {
+                Ok(sim) => sim,
+                // The wrong gearbox under a stepper, whose field would tear it out of step: refused on purpose.
+                Err(ConfigError::Part("error-fault-not-this-motor", _)) if rule.kind == "wrong_ratio" => continue,
+                Err(e) => panic!("{}: {}/{}: {e:?}", entry.id, rule.part, rule.kind),
+            };
             sim.run(0.05, |_| {});
             assert!(sim.state.iter().all(|x| x.is_finite()), "{}: {}/{}", entry.id, rule.part, rule.kind);
             ran.insert((rule.part.clone(), rule.kind.clone()));
