@@ -6117,3 +6117,16 @@ The [plan](ausbauplan.md)'s first two waves; what the four trials of wave 0 gave
 - The window test at 1280 x 720 failed since wave 1, only in the full run: the cycle's bars leave 69 % of the view free
   against the 80 % asked for. The test now asks for 65 %.
 - **Open.** The search moves the axes' limits as one pace; it does not look for a different shape of the cycle.
+
+## Design tool, wave 3 (ausbau-welle-2-7, 2026-12-22)
+
+- **A4, products.** `gripper.rs`: `[payload.product]`, checks `product-tip` and `product-slip`.
+- **A5, stands and beams.** `stand.rs`, `catalog/profiles.rs` (item, Rexroth), beam ratings, `sim-cli stand`.
+- **A1, balancers.** `sim_core::balance` holds the model, `sim_components::balance` reads it, `base::mount` puts it on
+  (`Machine::set_balance`). In the belt axis, the T-gantry, `JointMachine` and `ConfigMachine`; the last has a counterweight as one
+  more body. `sim-machines/tests/balance.rs`; crate and file agree to 1e-9 (`a_balanced_machine_file_is_its_crate`), which
+  found the counterweight missing in the file machine's guide load.
+- **B5, laws of size.** `design.toml` for five more machines, `[design]` in machine files. The four-arm delta's tube is a dimension
+  too. The SCARA has none: its lengths are in its URDF. On `examples/design-task.toml` all seven machines take 9.5 min, one with
+  `--quick` 60 to 100 s.
+- **Open.** Hexapods and crank drives take no balancer. The counterweight is not drawn on the T-gantry.

@@ -22,7 +22,14 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - `sim-cli order` and `sim-cli place`: the best order of a cycle's jobs and the best place of its task.
 - Checks `fits-space` (`[space]`) and `supply-power` (`ratings.max_mean_power_w`).
 - Task files take several jobs, a room, forbidden boxes, limits for accuracy, life and power, a mounting and fixed dimensions.
-- The single belt axis has laws of size (`design.toml`).
+- Laws of size (`design.toml`) for the single belt axis, the T-gantry, the linear, four-axis and four-arm deltas; a machine file
+  brings its own as `[design]`, as the XYZ portal does.
+- Counterweights, gas springs and springs on the axes (`[[balancer]]`, `effects.balancer`), with the checks `balancer-stroke`,
+  `balancer-rope` and `brake-holds-alone` and the faults `balancer/lost` and `balancer/weak`.
+- The stand under a machine out of profiles or tubes (`[stand]`), 165 profiles of item and Bosch Rexroth, `sim-cli stand`, the
+  app's section *Stand and beam*, `stand` and `profile_choices` in Python, `stand_and_profiles` over MCP.
+- The gantry's beam is judged by its deflection and stress; `parts.beam` names its profile.
+- `[payload.product]`: whether the product tips, slips or peels off its cup.
 
 ### Fixed
 

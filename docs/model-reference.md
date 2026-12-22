@@ -3288,3 +3288,43 @@ Not marked as shortcuts in the code, but worth knowing. Most are stated in the s
 | Brakes | A spring up to the brake torque, then slipping with it; no wear. Engagement and release delays one for all brakes of a machine (`effects.brake_delay`); during the release delay the drive holds against the brake (a drive's brake control would wait for it). In the rigid model the spring holds the whole machine with the damping meant for the rotor |
 | Cycle | The payload's mass switches as a step on arrival or, with `effects.gripper_time`, rises and falls linearly over the gripper's time (the crane's sling and the joint arm's swing still as a step when it is done), not by the jaws' or the support's own stiffness; the gripper's times are fixed or a first-order vacuum build-up, no gripper dynamics or compliance. The vacuum cup's hold is judged with its axis vertical and its vacuum at the switch level. A swinging payload only on the joint machines (`effects.payload_swing`) |
 | Feedforward | Rigid model with inertia and gravity, loss-free: the gearbox's efficiency on them is the friction feedforward's, or stays in the integrator with it off. The friction feedforward (a recorded characteristic, or the machine's own friction along the plan) is on where the tool follows better, off elsewhere ([validation](validation.md#friction-feedforward-in-the-shipped-configs)) |
+
+## Weight balancers
+
+`effects.balancer` with `[[balancer]]` (`sim_core::balance`). Each has a travel c that follows its axis q, the energy ∫F dc and the
+force −F dc/dq on the axis:
+
+| | c(q) | F(c) | carried by the drive too |
+| --- | --- | --- | --- |
+| Counterweight on a rope | −i q, its height against the axis | m g | m i² |
+| Counterweight on a lever l | l sin(q − q₀) | m g | m l² |
+| Gas spring | the way it is pushed in | F₁ (1 + (x − 1) c / s) (T / 293.15 K) | – |
+| Spring | the way it is drawn out | F₀ + k c | – |
+
+On a turning joint a gas spring or spring stands between two points at a and b from the joint, L² = a² + b² − 2 a b cos(q − q₀).
+Friction F_f tanh(ċ / 0.01 m/s) dc/dq is the loss row `power.balancer`. A counterweight that rides on another axis adds its mass to
+what that axis carries, and couples to a beam under it: the beam moves the slide by m_z and the counterweight by −i m. In the
+momentum the counterweight moves down by i per metre of the axis. By hand: 10 kg lifted, 8 kg against it, 1:1, 5 m/s²:
+2 · 9.80665 + 18 · 5 = 109.6 N instead of 148.1 N. A gas spring of 80 N, progression 1.3, over 0.2 m takes in 18.4 J.
+
+Left out: the springs' own mass, the rope's stretch and mass, a gas spring's end damping and the slow loss of its gas. A spring's
+rate is not in the modes the drives' tuning uses: some N/mm beside a drive's N/µm. On a compliant base a joint machine takes only
+a counterweight that hangs straight beside it. The faults `balancer/lost` and `balancer/weak` leave the drive with the weight.
+
+## Stands and beams of profiles
+
+`[stand]` (`stand.rs`): every member an Euler-Bernoulli beam in space, cut in two; its bending written by the end turns against the
+chord, with the flexibility L / (6 E I) [[2, −1], [−1, 2]] + diag(1/k₁, 1/k₂) of beam and corners. The structure is reduced to the
+machine's six coordinates by its static shapes (Guyan) and becomes the base's stiffness and mass; its damping has the ratio
+`stand.damping_ratio` in every mode. Exact for loads through the machine, the lowest frequency a little high. The stress is
+N/A + M/W at the ends and middles, the stand's own weight included. Left out: shear (members shorter than about ten times their
+depth) and buckling.
+
+The gantry's beam: deflection the quasi-static sag plus the mode, stress M/W of the moving load at the carriage plus the beam's own
+weight.
+
+## A product that tips or slips
+
+`[payload.product]` (`gripper.rs`): with F the force the product's mass asks for in its own frame, one that stands tips when
+|F_x| h > F_z b/2 and slips when |F_xy| > µ F_z; under a cup what the pull leaves of the hold has to carry the larger of |F_xy| / µ
+and |F_xy| h / r. The centre of mass takes a turning tool's own acceleration with it. The product's moment of inertia is left out.

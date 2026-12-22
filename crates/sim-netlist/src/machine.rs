@@ -69,8 +69,8 @@ use sim_components::mech::{
     ShaftFriction, ThermalFeedback, ToothJump, ToothMesh, drive_excitations, span_detuning, span_frequency,
 };
 use sim_components::transmission::{BallScrew, LinearMotor, RackPinion, StrainWave};
-use sim_core::scene::{MOTOR_PART, drive_unit, idler};
 use sim_core::balance::{Balance, Balancer};
+use sim_core::scene::{MOTOR_PART, drive_unit, idler};
 use sim_core::{
     AxisInfo, BeltSection, Config, ConfigError, ENERGY_PARTS, FRICTION_SIGNALS, FrictionContact, LOSS_PREFIX, Label,
     Machine, Mode, MotorInfo, Part, RatingCheck, Scene, Shape, SignalInfo, TORQUE_PARTS, ThermalPart,
@@ -1757,8 +1757,7 @@ impl ConfigMachine {
         let n = self.n();
         let mut out = vec![vec![0.0; n]; n];
         for (i, m) in self.mass().into_iter().enumerate() {
-            out[i][i] =
-                m + self.balance.inertia(i) + if self.chain_axes[i] { self.chain.mass(q[i]).0 } else { 0.0 };
+            out[i][i] = m + self.balance.inertia(i) + if self.chain_axes[i] { self.chain.mass(q[i]).0 } else { 0.0 };
         }
         self.general_mass(q, &mut out);
         for (row, idle) in out.iter_mut().zip(self.idler_mass()) {

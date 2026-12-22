@@ -767,6 +767,43 @@ async def best_order_and_place(
 
 
 @mcp.tool()
+async def stand_and_profiles(
+    session: str,
+    table_m: list[float] | None = None,
+    profile: str | None = None,
+    choose: str | None = None,
+    save_as: str | None = None,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    """The aluminium or steel stand under the machine: weight, lowest frequencies, stress. `table_m` [length, width, height]
+    with a `profile` such as "8 80x80" puts the machine on a table; `save_as` keeps it as a session. `choose` "stand" or
+    "beam" tries every catalogue profile there, lightest first."""
+    cfg = _config(session)
+    if table_m is not None and len(table_m) != 3:
+        raise ToolError("table_m is length, width and height in m")
+    if choose and not table_m:
+        r = await _call(ctx, "profiles", ks.profile_choices, cfg, what=choose)
+        return {
+            **_capped(_rows(r), 20),
+            "notes": "ok judges only the limits [ratings] gives (stand_min_frequency_hz, stand_max_stress_pa, "
+            "beam_max_deflection_m, beam_max_stress_pa). " + ESTIMATES,
+        }
+    r = await _call(ctx, "stand", ks.stand, cfg, table=table_m, profile=profile)
+    out: dict[str, Any] = {
+        "weight_kg": _plain(r["weight_kg"]), "first_modes_hz": _plain(r["first_modes_hz"]), **_capped(_rows(r["members"]), 20),
+        "notes": "Corners count as perfectly stiff unless stand.joint_stiffness_nm_rad says how stiff they are: a real "
+        "stand is softer. " + ESTIMATES,
+    }
+    if choose:
+        found = await _call(ctx, "profiles", ks.profile_choices, r["config"], what=choose)
+        out["profiles"] = _capped(_rows(found), 20)
+    if save_as:
+        out["saved_as"] = save_as
+        out["session_dropped"] = _store(save_as, r["config"])
+    return out
+
+
+@mcp.tool()
 async def design_machine(
     task_toml: str,
     machines: list[str] | None = None,

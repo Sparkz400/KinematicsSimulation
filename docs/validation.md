@@ -1261,6 +1261,16 @@ checked on functions whose indices are known in closed form; on the machines onl
 | T-gantry, Morris 10 trajectories: the slackest belt section's margin against the pretension (200 to 400 N) | The section's tension rises one to one with the pretension: μ* = 200 N, σ ≈ 0 (found 200.0 N, σ 0.002 N) | as found, shown in the user guide | run by hand, not a test |
 | Python against the command line | The same rows and μ* | 1e-3 relative | `test_global_sensitivity_matches_the_cli`, sim-py |
 
+## Hand calculations: balancers, products, stands and laws of size
+
+| What | By hand | Test |
+| --- | --- | --- |
+| Counterweight 8 kg against 10 kg, 1:1, at rest and at 5 m/s² | 19.61 N, 109.61 N | `the_counterweight_takes_its_weight_and_adds_its_mass` |
+| Gas spring 80 N × 1.3 over 0.2 m; at 50 °C | 104 N, 18.4 J; × 323.15/293.15 | `the_gas_spring_pushes_with_its_stroke` |
+| Balanced machines at rest, energy, losses, momentum | the standard suite's checks | `balanced_machines_pass_the_suites_checks` |
+| A gantry of 2 m × 0.75 m | beam 2.3 m, Z axis 5.875 kg, structure 17.925 kg | `a_resized_gantry_keeps_its_beam_on_its_posts` |
+| Beam deflection and stress under the gantry's carriage | F a² b² / (3 E I L), M / W | `the_beam_is_stressed_as_by_hand_and_judged` |
+
 ## What is not validated
 
 - **The delta picker D3's geometry, masses and stiffnesses.** Autonox keeps them behind a registration; the arm lengths are scaled from Williams' estimate of an ABB IRB 360, the masses estimated. Its cycle time is compared with ABB's and Omron's printed figures, not asserted (they round the corners and run faster). Its forearms are rigid rods (their spin about their own axis with an estimated inertia), its upper arms' bending stiffnesses (in and out of their planes) estimates for a carbon tube; neither is compared with a measured delta.

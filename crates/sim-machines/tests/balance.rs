@@ -111,7 +111,8 @@ fn the_gas_spring_pushes_with_its_stroke() {
 const GANTRY: &str = "{ axis = \"z\", kind = \"counterweight\", mass_kg = 5.0, carried_by = [\"x\"] }";
 const SPRUNG: &str = "{ axis = \"z\", kind = \"gas_spring\", force_n = 40.0, progression = 1.3, stroke_m = 0.6, \
                       released_at_m = 0.55 }";
-const PORTAL: &str = "{ axis = \"z\", kind = \"counterweight\", mass_kg = 2.0, ratio = 0.5, carried_by = [\"x\", \"y\"] }";
+const PORTAL: &str =
+    "{ axis = \"z\", kind = \"counterweight\", mass_kg = 2.0, ratio = 0.5, carried_by = [\"x\", \"y\"] }";
 /// The six-axis arm's shoulder: a counterweight on a lever, and a tension spring between arm and column.
 const LEVER: &str = "{ axis = \"2\", kind = \"counterweight\", mass_kg = 6.0, lever_m = 0.2, level_rad = 0.3 }";
 const STRUT: &str = "{ axis = \"2\", kind = \"spring\", force_n = 50.0, stiffness_n_m = 2000.0, lever_m = 0.15, \

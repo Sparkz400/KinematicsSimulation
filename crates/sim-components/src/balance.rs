@@ -99,7 +99,10 @@ fn balancer(raw: Raw, n: usize, g: f64) -> Result<Balancer, ConfigError> {
             released: positive(raw.released_length_m, "released_length_m")?,
             pulls: !gas,
         },
-        None => Place::Straight { ratio, released: check(need(raw.released_at_m, "released_at_m")?, true, "released_at_m")? },
+        None => Place::Straight {
+            ratio,
+            released: check(need(raw.released_at_m, "released_at_m")?, true, "released_at_m")?,
+        },
     };
     let friction = or(raw.friction_n, 0.0, "friction_n")?;
     Ok(Balancer { axis: raw.axis, carried_by: Vec::new(), place, mass: 0.0, force, rate, friction, stroke })

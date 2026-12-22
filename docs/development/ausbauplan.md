@@ -101,6 +101,9 @@ Diese Befunde bestimmen den Entwurf. Sie sind am Code gelesen, die mit „gemess
   ist darin nicht gemessen.
 - **S4:** Gestänge und Scheren stehen in einer Maschinendatei allein als eigene Maschine. Der Arm-Knoten macht es ebenso.
 
+**Stand:** Wellen 0 bis 3 sind gebaut ([PROGRESS.md](PROGRESS.md)). Abweichung in Welle 3: Das SCARA hat keine Größengesetze, weil
+seine Längen in der URDF stehen.
+
 **Abweichungen in Welle 1:** Die Armdämpfungen gehen mit L^0,5 und L^−1,5 (gleiches Dämpfungsmaß bei fester Ellbogenmasse), nicht mit L
 und 1/L. Die Knickprüfung der Unterarme ist nicht gebaut: In jeder erlaubten Größe bleibt mindestens die 2,5-fache Reserve. F1 hat
 die Pause als Zahlenfeld statt eines ziehbaren Rands. Was gebaut ist, steht in [PROGRESS.md](PROGRESS.md).
