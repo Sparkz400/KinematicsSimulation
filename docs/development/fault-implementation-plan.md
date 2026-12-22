@@ -224,6 +224,9 @@ self-locking lost, cam/toggle wear, Geneva follower wear.
 
 ### Phase 5: structural failures (L, riskiest), groups 7, 8, 9 (tier D, path C)
 
+Built on 22 December 2026, but for the D2, the tripod and the hexapods, whose rods are refused, and a crash that bends a link by
+itself (see the spikes' results below).
+
 Gated by spikes 3 and 4. Arm link break (mass beyond the break detaches and falls as a drawn part, lever shortened,
 energy booked), bent link (a fixed pose error, persistent after a crash), cracked link (stiffness down via `link_bending`
 first, then fracture), palletiser bar snapped (`Rocking` with `k` to about 0, `bar_rocking`). Delta D3 broken rod or arm
@@ -269,6 +272,29 @@ Left open here: a tuning analysis that should run on the pristine model when the
 shaper retune is a choice the user makes by running it). The memory the planning model mirrors (`Sim::mirror_model`) is not read by
 any planner today: `the_planning_model_follows_the_machines_memory_bit_for_bit` is a guard, it stays green without the mirror.
 
+### Spike 3 and 4 results (22 December 2026)
+
+**Spike 3, go.** The penalty model integrates at the shipped step. From the break on the D3's platform is a rigid body of its own
+(13 states: place, velocity, quaternion, spin) on the rods left, each a spring of 5e6 N/m with 200 N s/m along its line, in one
+mass matrix with the arms (`sim-components/src/loose.rs`, `sim-netlist/src/spatial/broken.rs`). The stiffest mode turns by about
+0.1 rad in a step of 15.6 µs. Measured on the shipped D3 with a rod broken 0.1 s into a 150 mm move, at 4 (shipped), 8 and 16
+sub-steps:
+
+| | 4 | 8 | 16 |
+| --- | --- | --- | --- |
+| tool x at 0.432 s, arms rigid, joints elastic | 0.2291630 m | 0.2291631 m | – |
+| the same, arms bending | 0.2288933 m | 0.2288933 m | 0.2288933 m |
+| budget not accounted for, arms bending, of 23.45 J | -2.1e-4 J | -2.1e-4 J | -2.1e-4 J |
+| an arm broken, tool x at 0.432 s | 0.3484361 m | 0.3484364 m | 0.3484362 m |
+
+No Lagrange model was needed. The states are there only where the config asks for a break, and zero until it comes, so a healthy
+run is bit for bit what it was. It carries on to the D4 (its arms are the D3's) and the linear delta. The H4 needs none: seven rods
+hold its plate level (its crate's doc has the argument). The D2, the tripod and the hexapods each need their own mass matrix with a
+platform in it and were left.
+
+**Spike 4, go**, without rebuilding the arm: the broken arm keeps its joints and states, the bodies beyond the break weigh nothing
+(`machine-joint-kit/src/arm/failures.rs`).
+
 ## Decisions taken
 
 - 2026-12-12, user: the delta's broken rod or arm is attempted in Phase 5 after spike 3. If neither the penalty nor the
@@ -294,7 +320,7 @@ about 45 catalogue rows, Phase 2 about 70, Phase 3 about 50, Phase 4 about 60, P
   is refused and only the sheared-arm fault ships.
 - Healthy results must not move: golden-trace test in every phase.
 - Scope: this is a long project. Phases 0, 0b and 1 deliver friction, the torn belt and a delta with a sheared arm.
-  The delta's **broken rod or arm** waits for spike 3 (Phase 5). Later phases can stop at any boundary.
+  The delta's **broken rod or arm** came with Phase 5 after spike 3. Later phases can stop at any boundary.
 
 ## Verification (every phase)
 
