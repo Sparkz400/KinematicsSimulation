@@ -20,7 +20,8 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - Faults: structural failures. A link of an arm bent, cracked or broken (`link.<n>`), the palletiser's rod snapped
   (`bar.2/bar_break`), a rod or an upper arm of a delta broken (`rod.<n>/rod_break`, `arm.<id>/arm_break`: D3, D4, linear,
   H4), a cable robot's pulley shifted or a cable wound on its own turns (`cable.<n>/anchor_shift`, `spooling`). What breaks off
-  falls and is drawn. An intermittent break is refused.
+  falls and is drawn. An intermittent break is refused. A fault put into the config of a running simulation (as the app does) is
+  booked in the energy budget's row `fault`; one injected keeps the friction's and the teeth's memory.
 - `optimise` finds a way round obstacles for a move the straight line of which does not keep `profile.min_clearance_m`
   (`sim-components::route`, RRT-connect, several candidates ranked by planned time, verified against the verdicts);
   the way is listed as `cycle.segment[n].via_m`. The app's Parameters tab has an Obstacles editor (add, remove, name,

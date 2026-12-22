@@ -186,6 +186,8 @@ pub struct Sim {
     pub fault_energy: f64,
     /// With a mass fault: what the plant is rebuilt from (`Sim::sync_plant`).
     rebuild: Option<Rebuild>,
+    /// The config without its faults (`sound`), to tell a fault set from any other change (`reconfigure`).
+    sound: Config,
     /// With faults and a controller that does not know of them: the machine built without them, which the controller
     /// plans with (feedforward, friction it expects, the torque it watches). Never stepped: it is given what the machine
     /// keeps between steps (`mirror_model`).
@@ -495,6 +497,11 @@ fn steps(injection: &crate::inject::Injection) -> Vec<i64> {
     injection.applied.iter().map(|s| (s * 20.0).round() as i64).collect()
 }
 
+/// The config without its faults: a change of what is left is a change of the machine or of its control.
+fn sound(cfg: &Config) -> Config {
+    cfg.without(&["fault", "fault_law", "fault_options", "maintenance"])
+}
+
 fn rebuild_of(entry: &MachineEntry, cfg: &Config, injection: &crate::inject::Injection) -> Option<Rebuild> {
     let edits = plant_edits(injection, cfg);
     (!edits.is_empty()).then(|| Rebuild {
@@ -634,6 +641,7 @@ impl Sim {
             injection,
             fault_energy: 0.0,
             rebuild,
+            sound: sound(cfg),
             model,
             pick_refused: None,
             limit_violations,
@@ -695,14 +703,25 @@ impl Sim {
         faults.push(toml::Value::Table(one));
         let mut next = cfg.clone();
         crate::set_config_text(entry, &mut next, &format!("fault = {}", toml::Value::Array(faults)))?;
-        self.reconfigure(entry, &next)?;
+        self.take_over(entry, &next)?;
         *cfg = next;
         Ok(())
     }
 
     /// Applies a changed config to the running simulation: parameters and effect switches take
-    /// effect from the next step, without a restart.
+    /// effect from the next step, without a restart. A config that differs in its faults alone is a fault set or cleared, and
+    /// what it changes in the machine's stored energy, with no work done, is booked (`fault_energy`).
     pub fn reconfigure(&mut self, entry: &MachineEntry, cfg: &Config) -> Result<(), ConfigError> {
+        let (before, was) = (self.machine.energy(&self.state), self.sound.clone());
+        self.take_over(entry, cfg)?;
+        if self.sound == was {
+            self.fault_energy += self.machine.energy(&self.state) - before;
+        }
+        Ok(())
+    }
+
+    /// `reconfigure` with the machine's energy not booked; the drives' (`Controller::fault_jump`) is.
+    fn take_over(&mut self, entry: &MachineEntry, cfg: &Config) -> Result<(), ConfigError> {
         let cfg = &crate::catalog::resolve(entry, cfg)?;
         let mut machine = (entry.build)(cfg)?;
         let (injection, model) = injection_of(entry, cfg, machine.as_ref())?;
@@ -734,39 +753,38 @@ impl Sim {
         // The machine as it stands without its faults (they are set again below), so that a bent or broken one is not taken for
         // one of other kinematics; a state the new machine cannot take over is refused with the rest.
         let breakage = self.machine.breakage();
-        self.clear_machine_faults();
         hand_payload(machine.as_mut(), self.payload_attached, self.payload_share);
-        let adopted = machine.adopt_state(self.machine.as_ref(), &self.state);
+        let motors = machine.motors().len();
+        let (mut before, mut after, mut speed) = (vec![0.0; motors], vec![0.0; motors], vec![0.0; motors]);
+        let adopted = self.as_built(|sim| {
+            sim.machine.motor_state(&sim.state, &mut before, &mut speed);
+            machine.adopt_state(sim.machine.as_ref(), &sim.state)
+        });
         // As built again for the controller, which reads the machine with its payload on.
         hand_payload(machine.as_mut(), true, 1.0);
         // (Arms that no longer close round a platform have finite states and an energy that is none.)
         let stands =
             |machine: &dyn Machine, s: &[f64]| s.iter().all(|x| x.is_finite()) && machine.energy(s).is_finite();
         if !stands(machine.as_ref(), &adopted) && stands(self.machine.as_ref(), &self.state) {
-            self.set_machine_faults();
-            self.machine.set_breakage(&breakage);
             return Err(ConfigError::Part("error-state-not-adopted", entry.id.to_string()));
         }
         // The last fallible step; it changes the controller only once it has checked all it reads.
         self.control.apply_config(cfg, machine.as_ref())?;
         // The controller outlives the reconfigure, the machine and the faults' bookkeeping do not: the faults it holds go
         // back to none, so that one the new config drops or sets to 0 is gone from it too (`apply_faults` puts the rest back).
+        self.control.fault_jump = 0.0;
         for (fault, &was) in self.injection.faults.iter().zip(&self.injection.applied) {
             if was != 0.0 {
                 set_controller_fault(&mut self.control, self.machine.as_ref(), fault, 0.0);
             }
         }
-        self.control.fault_jump = 0.0;
         own_parts.own = self.own_parts.own.take();
         self.own_parts = own_parts;
         hand_payload(machine.as_mut(), self.payload_attached, self.payload_share);
-        let motors = machine.motors().len();
         let mut model = model;
         if let Some(model) = &mut model {
             hand_payload(model.as_mut(), self.payload_attached, self.payload_share);
         }
-        let (mut before, mut after, mut speed) = (vec![0.0; motors], vec![0.0; motors], vec![0.0; motors]);
-        self.machine.motor_state(&self.state, &mut before, &mut speed);
         self.state = adopted;
         machine.motor_state(&self.state, &mut after, &mut speed);
         for k in 0..motors {
@@ -786,6 +804,12 @@ impl Sim {
         self.thermal_feedback = thermal_feedback;
         (self.warm_start, self.path) = (warm_start, path);
         (self.obstacles, self.crash, self.min_clearance) = (obstacles, crash, min_clearance);
+        // The same machine but for its faults goes on with what it keeps between steps (friction's anchors, teeth skipped).
+        let sound = sound(cfg);
+        if sound == self.sound {
+            machine.set_memory(&self.machine.memory());
+        }
+        self.sound = sound;
         self.machine = machine;
         // The faults of the new config, each at the severity it has now (what the rebuilt machine is not yet at).
         let old = std::mem::replace(&mut self.injection, injection);
@@ -800,6 +824,7 @@ impl Sim {
             }
         }
         self.feed_temperatures_back();
+        self.fault_energy += std::mem::take(&mut self.control.fault_jump);
         self.substeps = substeps;
         Ok(())
     }
@@ -1417,11 +1442,9 @@ impl Sim {
         }
         (r.last, r.steps_of) = (edits, moved);
         let before = self.machine.energy(&self.state);
-        let breakage = self.machine.breakage();
-        self.clear_machine_faults();
-        let adopted = machine.adopt_state(self.machine.as_ref(), &self.state);
-        self.state = adopted;
-        machine.set_memory(&self.machine.memory());
+        let (breakage, memory) = (self.machine.breakage(), self.machine.memory());
+        self.state = self.as_built(|sim| machine.adopt_state(sim.machine.as_ref(), &sim.state));
+        machine.set_memory(&memory);
         let dropped = self.injection.dropped();
         hand_payload(
             machine.as_mut(),
@@ -1443,13 +1466,20 @@ impl Sim {
         self.apply_faults_after(book, None);
     }
 
-    /// The machine's own faults at severity 0, with nothing booked: the machine as built, to hand its state to a rebuilt one.
-    fn clear_machine_faults(&mut self) {
+    /// `read` of the machine as built, without its faults (to hand its state to a rebuilt one); with nothing booked, and the
+    /// machine as it was afterwards.
+    fn as_built<T>(&mut self, read: impl FnOnce(&Self) -> T) -> T {
+        let (breakage, memory) = (self.machine.breakage(), self.machine.memory());
         for (fault, &severity) in self.injection.faults.iter().zip(&self.injection.applied) {
             if severity != 0.0 && !crate::inject::is_controller_part(self.machine.as_ref(), &fault.part) {
                 self.machine.set_fault(&fault.part, &fault.kind, 0.0);
             }
         }
+        let out = read(self);
+        self.set_machine_faults();
+        self.machine.set_memory(&memory);
+        self.machine.set_breakage(&breakage);
+        out
     }
 
     /// The machine's own faults at the severities applied, on a rebuilt machine.
@@ -1498,8 +1528,8 @@ impl Sim {
                     }
                 }
             }
-            let jump = std::mem::take(&mut self.control.fault_jump);
             if book {
+                let jump = std::mem::take(&mut self.control.fault_jump);
                 self.fault_energy += self.machine.energy(&self.state) - before + jump;
             }
             *applied = severity;

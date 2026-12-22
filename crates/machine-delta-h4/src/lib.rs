@@ -842,10 +842,14 @@ impl H4 {
             fallen: None,
         };
         h4.rest_slack = h4.rest_sag();
-        // One rod: a second one would let the plate go (see the crate's doc).
+        // One rod: a second one would let the plate go (see the crate's doc). One taken back (severity below 0.5) is whole.
         let broken: Vec<&str> = cfg.array("fault").map_or(Vec::new(), |all| {
             let breaks = all.iter().filter(|f| f.get("kind").and_then(|v| v.as_str()) == Some("rod_break"));
-            breaks.filter_map(|f| f.get("part").and_then(|v| v.as_str())).collect()
+            let broken = breaks.filter(|f| {
+                let severity = f.get("severity");
+                severity.is_none_or(|v| v.as_float().or(v.as_integer().map(|i| i as f64)).is_some_and(|s| s >= 0.5))
+            });
+            broken.filter_map(|f| f.get("part").and_then(|v| v.as_str())).collect()
         });
         if let Some(second) = broken.iter().find(|part| **part != broken[0]) {
             return Err(ConfigError::Part("error-fault-not-modelled", format!("{second}: rod_break")));
@@ -2191,7 +2195,7 @@ impl Machine for H4 {
         out
     }
     fn set_breakage(&mut self, mut breakage: &[f64]) {
-        self.fallen = Fallen::read(&mut breakage);
+        self.fallen = self.rod_lost.and_then(|_| Fallen::read(&mut breakage));
     }
 
     /// The gearboxes, in the order of `thermal_parts`.
@@ -2414,11 +2418,11 @@ impl Machine for H4 {
         let capsule = |(from, to): (V3, V3), width: f64| sim_core::Capsule { from, to, radius: width / 2.0 };
         let mut out: Vec<_> = self.plate_bars(x).into_iter().map(|bar| capsule(bar, PLATE_WIDTH)).collect();
         for k in 0..4 {
-            out.extend(
-                self.legs
-                    .rods_moved(k, t[k], y[k], x, self.plate_radius, self.rod_spacing)
-                    .map(|rod| capsule(rod, ROD_WIDTH)),
-            );
+            let rods = self.legs.rods_moved(k, t[k], y[k], x, self.plate_radius, self.rod_spacing);
+            // Of a broken rod (`rod_lost`) its joint on the plate is left, so that the others keep their places in the list.
+            out.extend((0..).zip(rods).map(|(r, (top, plate))| {
+                capsule((if self.rod_lost == Some(2 * k + r) { plate } else { top }, plate), ROD_WIDTH)
+            }));
             out.push(capsule(self.arm(k, t, y), ARM_WIDTH));
         }
         out.push(capsule(self.tool_bar([x[0], x[1], x[2]], self.turn(s).0), TOOL_BAR_WIDTH));
