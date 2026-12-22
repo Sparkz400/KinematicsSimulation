@@ -828,6 +828,7 @@ The faults of `[[fault]]` ([model reference](model-reference.md#fault-injection)
 | A screw 0.1 mm per metre long, 0.1 m beyond its middle | 0.01 mm further | within 0.2 µm, guide friction and gear efficiency off |
 | The wrong gearbox, 4 : 1 for 5 : 1 | 125 mm for 100 mm | 124.98 mm, following error 2e-6 rad |
 | A belt a tooth short | EA p / (2.2 travel) = 1136.4 N more | 1136.4 N |
+| A resolver of unequal amplitudes; a velocity loop with 0.3 of its gains | 1.5 mrad 8 times per revolution (4 pole pairs); a setpoint step jumps the torque by 0.3 Kp Δω | 1.51 mrad; 0.3000 Kp Δω, healthy 1.0000 |
 | Seven disturbances in one cycle | the budget closes | 1e-4 J of 123 J unaccounted |
 | A cable snapped on the planar cable robot | its tension 0 and its strain 1/2 T² l / EA is the row `fault`; the platform leaves its place | 2 % | `a_snapped_cable_holds_nothing_and_its_strain_is_the_fault_row` |
 | Every wear rule, severity 1, on every machine and machine file it applies to | the machine of the config with the values scaled by hand | 0 (bit for bit); and not the healthy one somewhere | `every_wear_rule_makes_the_plant_of_the_config_with_its_values_scaled` |

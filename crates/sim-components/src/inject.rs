@@ -390,8 +390,13 @@ impl Injection {
     }
 
     /// The faults of `cfg`: none where it has no `fault` key. Each is checked against `machine`: its part, its kind
-    /// for that part, and the effect switch the model of that failure needs (`cfg`'s `effects.<name>`).
-    pub fn from_config(cfg: &Config, machine: &dyn Machine) -> Result<Self, ConfigError> {
+    /// for that part, and the effect switch the model of that failure needs (`cfg`'s `effects.<name>`). `build` gives another machine of
+    /// `cfg`, to work a disturbance out on.
+    pub fn from_config(
+        cfg: &Config,
+        machine: &dyn Machine,
+        build: impl Fn() -> Result<Box<dyn Machine>, ConfigError>,
+    ) -> Result<Self, ConfigError> {
         let controller_knows = match cfg.get("fault_options.controller_knows") {
             Ok(v) => v.as_bool().ok_or_else(|| ConfigError::Type("fault_options.controller_knows".into()))?,
             Err(_) => false,
@@ -492,10 +497,11 @@ impl Injection {
             if place.is_some_and(|x| !x.is_finite()) {
                 return Err(ConfigError::Invalid(at("position_m")));
             }
-            let found = if machine_owns {
+            let found = if machine_owns || crate::disturb::resolve(&part, &kind).is_none() {
                 None
             } else {
-                crate::disturb::elements(cfg, machine, &part, &kind, place).map_err(|e| match e {
+                // On a machine of its own: an arm keeps its last inverse solution, and the plant has to start as the healthy one.
+                crate::disturb::elements(cfg, build()?.as_ref(), &part, &kind, place).map_err(|e| match e {
                     ConfigError::Invalid(_) => ConfigError::Invalid(at("position_m")),
                     other => other,
                 })?

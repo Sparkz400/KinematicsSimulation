@@ -589,7 +589,7 @@ fn injection_of(
     cfg: &Config,
     machine: &dyn Machine,
 ) -> Result<(crate::inject::Injection, Option<Box<dyn Machine>>), ConfigError> {
-    let injection = crate::inject::Injection::from_config(cfg, machine)?;
+    let injection = crate::inject::Injection::from_config(cfg, machine, || (entry.build)(cfg))?;
     if !injection.elements.is_empty() {
         // On a copy: whether the machine takes a transmission error at its carriage.
         let mut copy = (entry.build)(cfg)?;
