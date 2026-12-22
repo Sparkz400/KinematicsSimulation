@@ -2224,8 +2224,16 @@ fn a_path_is_planned_run_and_analysed_in_the_app(entry: &'static MachineEntry) {
         let reserve = cfg.f64("profile.torque_reserve").unwrap();
         let gears_bind =
             judged.iter().any(|v| matches!(v.check, "gearbox-peak" | "pulley-torque") && v.value > reserve * v.limit);
+        // Or where the limits over the whole path (profile.time_optimal_cycle_limits, since 22 December 2026) slow it.
+        let planned = |cfg: &Config| {
+            sim_components::Sim::new(entry, cfg).unwrap().plan_path(&pieces, true).unwrap().last().unwrap().0
+        };
+        let mut points_only = cfg.clone();
+        points_only.set_text("profile.time_optimal_cycle_limits = false").unwrap();
+        let free = planned(&points_only);
+        let cycle_binds = free < planned(&cfg) && free < slow;
         assert!(
-            (fast < slow || belts_bind || gears_bind) && model.outdated(Analysis::Path),
+            (fast < slow || belts_bind || gears_bind || cycle_binds) && model.outdated(Analysis::Path),
             "{}: {fast} s as fast as the motors allow, {slow} s within the axis limits",
             entry.id
         );
