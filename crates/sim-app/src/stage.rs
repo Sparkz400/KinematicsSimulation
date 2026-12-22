@@ -5,6 +5,7 @@ use crate::look::{smooth_noise, tiled};
 use crate::*;
 use bevy::anti_alias::fxaa::Fxaa;
 use bevy::anti_alias::smaa::{Smaa, SmaaPreset};
+use bevy::core_pipeline::tonemapping::DebandDither;
 use bevy::light::{CascadeShadowConfig, DirectionalLightShadowMap, EnvironmentMapLight, Skybox};
 use bevy::math::Affine2;
 use bevy::pbr::{
@@ -49,19 +50,34 @@ impl Quality {
         if self == Self::High { 4 } else { 1 }
     }
 
+    /// What to start with on a graphics card of this type (wgpu's name for it), until the user picks one: the processor's
+    /// own graphics took 59 ms a frame on medium at 1920 x 1080 and 15 ms on low (a Ryzen 9800X3D's, measured).
+    fn suited(card: &str) -> Self {
+        if matches!(card, "Cpu" | "IntegratedGpu") { Self::Low } else { Self::default() }
+    }
+
     /// How many times as wide and high as on screen the view is drawn, to be made smaller again with smooth edges.
     pub fn oversize(self) -> f32 {
         if self == Self::High { 2.0 } else { 1.0 }
     }
 }
 
-/// On a computer without a graphics card (a virtual machine, a remote desktop) the processor draws the view: it starts at
-/// low quality there, unless the user picked one.
+/// Where the processor or its built-in graphics draws the view (a laptop, a virtual machine, a remote desktop) it starts
+/// at low quality, unless the user picked one.
 pub fn suit_card(card: Option<Res<RenderAdapterInfo>>, mut state: ResMut<State>) {
-    // By its name: Bevy hands the type on without a way to name it.
-    if !state.quality_picked && card.is_some_and(|card| format!("{:?}", card.device_type) == "Cpu") {
-        state.overlays.quality = Quality::Low;
+    if let (Some(card), false) = (card, state.quality_picked) {
+        // By its name: Bevy hands the type on without a way to name it.
+        state.overlays.quality = Quality::suited(&format!("{:?}", card.device_type));
     }
+}
+
+/// Writes how long frames took, in ms, to the terminal (`developer_hooks`).
+pub fn print_times(mut times: Vec<f64>, quality: Quality) {
+    times.sort_by(f64::total_cmp);
+    let mean = times.iter().sum::<f64>() / times.len() as f64;
+    let at = |share: f64| times[((times.len() - 1) as f64 * share) as usize];
+    let quality = quality.id();
+    println!("frame time, {quality}: mean {mean:.2} ms, median {:.2} ms, 99 % {:.2} ms", at(0.5), at(0.99));
 }
 
 /// The background's colour, which the floor fades into.
@@ -241,7 +257,7 @@ impl Stage {
             Transform::default(),
             Hdr,
             Msaa::Off,
-            Tonemapping::None,
+            (Tonemapping::None, DebandDither::Disabled),
         ));
         Self {
             rooms: [false, true].map(|light| {
@@ -505,6 +521,10 @@ mod tests {
         }
         assert_eq!(Quality::from_id("ultra"), None);
         assert_eq!(Quality::default(), Quality::Medium);
+        assert_eq!(
+            ["Cpu", "IntegratedGpu", "DiscreteGpu", "Other"].map(Quality::suited),
+            [Quality::Low, Quality::Low, Quality::Medium, Quality::Medium]
+        );
     }
 
     /// By hand: a camera 2 m up looking 45 degrees down at the origin is mirrored by the ground 2 m below it, looking 45

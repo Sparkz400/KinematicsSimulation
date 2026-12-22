@@ -126,14 +126,14 @@ pub fn bevelled(size: Vec3, bevel: f32) -> Solid {
     let half = size.abs().max(Vec3::splat(1e-5)) / 2.0;
     let bevel = bevel.min(half.min_element() * 0.66);
     let inner = half - Vec3::splat(bevel);
-    let mut solid = Solid::new(Vec3::from(Vec3::AXES[longest(half)]));
+    let mut solid = Solid::new(Vec3::AXES[longest(half)]);
     // The corner towards `sign`, on the face that looks along `axis`.
     let corner = |sign: Vec3, axis: usize| {
         let mut p = inner * sign;
         p[axis] = half[axis] * sign[axis];
         p
     };
-    let normal = |sign: Vec3, axis: usize| Vec3::from(Vec3::AXES[axis]) * sign[axis];
+    let normal = |sign: Vec3, axis: usize| Vec3::AXES[axis] * sign[axis];
     for axis in 0..3 {
         let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
         for s in [1.0f32, -1.0] {
@@ -368,7 +368,7 @@ pub fn bolted(size: Vec3) -> Pieces {
     let mut pieces = vec![(Skin::Body, bevelled(size, bevel_of(size)))];
     if least > 0.03 {
         let thread = (0.09 * least).clamp(0.003, 0.012);
-        let axis = |i: usize| Vec3::from(Vec3::AXES[i]);
+        let axis = |i: usize| Vec3::AXES[i];
         let edge = 1.7 * thread;
         let (a, b) = (axis(u) * (size[u] / 2.0 - edge), axis(v) * (size[v] / 2.0 - edge));
         let mut all = Solid::new(axis(thin));
@@ -549,7 +549,7 @@ pub fn rail(size: Vec3) -> Pieces {
         [w / 2.0 - bevel, h / 2.0],
     ];
     let outline: Vec<Vec2> = half.into_iter().chain(half.map(|[x, y]| [-x, -y])).map(Vec2::from).collect();
-    let axes = [axis, wide].map(|i| Vec3::from(Vec3::AXES[i]));
+    let axes = [axis, wide].map(|i| Vec3::AXES[i]);
     // y to the rail's length and x to its wide side.
     let turn = Quat::from_mat3(&Mat3::from_cols(axes[1], axes[0], axes[1].cross(axes[0])));
     let every = (4.0 * w).clamp(0.04, 0.12).max(length / 40.0);
