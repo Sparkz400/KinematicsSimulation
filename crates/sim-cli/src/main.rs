@@ -1597,6 +1597,11 @@ fn search(args: &Args, tr: &Translations) -> Result<(), Failure> {
         let count = tried.filter(|c| c.gearbox.is_empty()).count();
         eprintln!("{}", tr.tr_arg("cli-search-own-gearbox", &count.to_string()));
     }
+    let slowed = found.iter().filter(|c| c.passes() && c.figures.as_ref().is_some_and(|f| f.unslowed_s.is_some()));
+    let slowed = slowed.count();
+    if slowed > 0 {
+        eprintln!("{}", tr.tr_arg("cli-search-slowed", &slowed.to_string()));
+    }
     eprintln!("{}", tr.tr_arg("cli-search-time", &format!("{threads}: {:.1} s", started.elapsed().as_secs_f64())));
     let mut out = output(args, "--out")?;
     // Every check of any candidate, one column of utilisation each, in the order they first come up.
@@ -1610,7 +1615,7 @@ fn search(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let robust_columns =
         if robust.is_some() { ",robust_rank,robust_result,robust_check,robust_utilisation" } else { "" };
     let price_header = if prices.is_some() { ",price" } else { "" };
-    writeln!(out, "axis,motor,gearbox,drive,vendor,supply,mass_kg,cost_kg{price_header},result,tightest_check,tightest_utilisation,peak_torque_nm,winding_rise_k,rank,front,cycle_s,energy_j,thermal_utilisation,drive_current_utilisation,following_error_m,settling_error_m,inertia_ratio,failing,estimated{robust_columns}{columns},torque_unit").map_err(io)?;
+    writeln!(out, "axis,motor,gearbox,drive,vendor,supply,mass_kg,cost_kg{price_header},result,tightest_check,tightest_utilisation,peak_torque_nm,winding_rise_k,rank,front,cycle_s,unslowed_cycle_s,energy_j,thermal_utilisation,drive_current_utilisation,following_error_m,settling_error_m,inertia_ratio,failing,estimated{robust_columns}{columns},torque_unit").map_err(io)?;
     // The unit of peak_torque_nm: N on a machine of linear motors (the first motor's kind), else N m.
     let torque_unit = if (entry.build)(&cfg).is_ok_and(|m| m.motor_linear(0)) { "N" } else { "N m" };
     for (rank, c) in found.iter().enumerate() {
@@ -1655,10 +1660,12 @@ fn search(args: &Args, tr: &Translations) -> Result<(), Failure> {
         });
         write!(
             out,
-            ",{},{},{:.4},{:.2},{:.4},{:.4},{:.4e},{:.4e},{:.3},{},{}",
+            ",{},{},{:.4},{},{:.2},{:.4},{:.4},{:.4e},{:.4e},{:.3},{},{}",
             rank + 1,
             on_front[rank],
             f.cycle_s,
+            // Empty where the cycle runs at its full speed.
+            f.unslowed_s.map_or(String::new(), |t| format!("{t:.4}")),
             f.energy_j,
             f.thermal,
             f.drive_current,

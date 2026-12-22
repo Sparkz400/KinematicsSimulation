@@ -32,6 +32,11 @@ Not extracted: the long slide GV/GQ (size 70 to 185: other basic weight, moving 
   clamping unit, mass moments of inertia (JO, JH, JL, JW, JF; the schema has no column), ATEX data, displacement
   encoder, graphs (acceleration over payload, support spacing, service life), dimensions, order codes.
 No misprints found.
+Checked on 22 December 2026 against the catalogue 2026/06 as downloaded from the url below (PDF 56 pages), by a second
+  reader (pypdf) that shares no code with the script: all 5 rows, 26 columns (the data sheet pages 11, 12 and 15 as
+  printed). The script's own output equals the CSV. No value was wrong. Two merged cells, seen
+  on the rendered page 11: max speed 3 m/s printed under size 50 and 5 under size 70 (taken for
+  70 to 185), repeatability +-0.08 mm under size 50 (taken for 50 to 120) and +-0.1 mm under size 185.
 '''
 
 [[sources]]

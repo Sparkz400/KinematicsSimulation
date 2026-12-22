@@ -3195,7 +3195,13 @@ impl Model {
                 c.axis.clone(),
                 mass(c.mass),
                 mass(c.cost),
-                self.result(c.passes()),
+                match c.figures.as_ref().and_then(|f| f.unslowed_s.map(|full| (f.cycle_s, full))) {
+                    Some((time, full)) => {
+                        let times = format!("{} / {}", short(time), short(full));
+                        format!("{}, {}", self.result(c.passes()), self.tr.tr_arg("ui-search-slowed", &times))
+                    }
+                    None => self.result(c.passes()),
+                },
                 check,
                 share,
                 // What the row's figures rest on that the catalogue does not print (`Figures::estimated`).

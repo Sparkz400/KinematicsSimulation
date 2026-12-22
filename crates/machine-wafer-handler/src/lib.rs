@@ -1307,13 +1307,15 @@ impl Machine for WaferHandler {
     }
 
     /// The rigid model at q'' = 0: per joint the motor shaft's friction (with the gearbox's drag) at i q' and the joint's
-    /// own friction (bearings, the Z guides and the nut's preload) through the gearbox: f(q') / (i loss).
+    /// own friction (bearings, the Z guides and the nut's preload) with the gearbox's loss on it and on the weight
+    /// (`Gearbox::friction_at_rotor`).
     fn steady_friction(&self, pos: &[f64], vel: &[f64], out: &mut [f64]) {
         let (_, qd, _) = self.joint_motion(pos, vel, &[0.0; 3]);
-        let joints = [(&self.joints[0], qd[0]), (&self.joints[1], qd[1]), (&self.lift.joint, vel[2])];
-        for (k, (joint, v)) in joints.into_iter().enumerate() {
-            let (i, friction) = (joint.ratio(), joint.friction.torque(v));
-            out[k] = joint.shaft.torque(i * v) + friction / (i * joint.gearbox.loss_factor(friction, v));
+        let weight = -self.lift.weight(self.payload_share);
+        let joints = [(&self.joints[0], qd[0], 0.0), (&self.joints[1], qd[1], 0.0), (&self.lift.joint, vel[2], weight)];
+        for (k, (joint, v, load)) in joints.into_iter().enumerate() {
+            out[k] = joint.shaft.torque(joint.ratio() * v)
+                + joint.gearbox.friction_at_rotor(joint.friction.torque(v), load, v);
         }
     }
 
@@ -1375,6 +1377,20 @@ impl Machine for WaferHandler {
         self.dwelling = dwelling;
     }
 
+    fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        let lift = (2, &self.lift.joint.gearbox.loose);
+        self.joints.iter().enumerate().map(|(k, j)| (k, &j.gearbox.loose)).chain([lift]).collect()
+    }
+    fn loose_mut(&mut self) -> Vec<&mut sim_core::Loose> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        self.joints.iter_mut().chain([&mut self.lift.joint]).map(|j| &mut j.gearbox.loose).collect()
+    }
+
     /// The joints' gearboxes' hysteresis states move on to where the step ended (`Gearbox::commit`).
     fn after_step(&mut self, s: &mut [f64], _dt: f64) {
         if self.elastic {
@@ -1383,7 +1399,8 @@ impl Machine for WaferHandler {
                 self.joints[k].gearbox.commit(s[2 * n + k], s[k]);
             }
             let x = self.planar_len();
-            self.lift.joint.gearbox.commit(s[x + 3], s[x]);
+            let u = self.lift.arm(&s[x..]);
+            self.lift.joint.gearbox.commit_with(s[x + 3], s[x], u);
         }
     }
 

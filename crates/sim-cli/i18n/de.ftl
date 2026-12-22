@@ -24,6 +24,7 @@ cli-error-parameters-unknown-drive = Parameternummern gibt es nur für SINAMICS 
 cli-error-parameters-not-servo = Nur ein rotatorischer Servomotor hat so eine Liste (kein Linear-, Schritt- oder Asynchronmotor): { $arg }
 cli-parameters-note = Eine Hilfe für die Inbetriebnahme, aus den Siemens-Dokumenten, die catalog/siemens/parameters_*.meta.toml nennt: jede Zahl an der Firmware-Version des Antriebs prüfen.
 cli-search-time = Dauer der Suche auf { $arg }
+cli-search-slowed = { $arg } der Motoren bestehen nur, weil der zeitoptimale Zyklus für sie verlangsamt wurde (cycle_s gegen unslowed_cycle_s; --rank-by time ordnet nach der Zykluszeit).
 cli-search-robust-changed = In den Fehlerbändern (ungünstigste Ecke der Grenzen jedes Kandidaten) ändert sich die Reihenfolge der besten Kandidaten: siehe die Spalten robust_*
 cli-search-robust-same = In den Fehlerbändern (ungünstigste Ecke der Grenzen jedes Kandidaten) bleibt die Reihenfolge der besten Kandidaten, wie sie ist
 cli-transmission-optimum = Klassisches Optimum (kleinstes Moment je Beschleunigung) und bester Wert für den Zyklus von { $arg }
@@ -165,7 +166,7 @@ cli-help-search-4 = --gearboxes SERIE  Probiert auch die passenden Getriebe dies
 cli-help-search-5 = --axes  Probiert auch jeden Motor an den Achsen des Katalogs (Riemenachsen, Spindeln, Führungen).
 cli-help-search-6 = --motor-id ID  Dimensioniert diesen Motor einer Maschine mit mehreren; nicht mit --axes.
 cli-help-search-7 = --drives paired|neighbours|all  Welche Antriebe mit jedem Motor probiert werden.
-cli-help-search-8 = --rank-by KEY  cost, margin, energy, error, thermal, inertia oder NAME=GEWICHT,...
+cli-help-search-8 = --rank-by KEY  cost, margin, energy, error, thermal, inertia, drive, time oder NAME=GEWICHT,...
 cli-help-search-9 = --weights W,W,...  Bei mehreren --config DATEI: das Gewicht jedes Lastfalls.
 cli-help-search-10 = --robust N  Beurteilt die besten N Kandidaten an der ungünstigsten Ecke ihrer Grenzen.
 cli-help-search-11 = --path DATEI  Sucht für eine Pfaddatei oder ein Programm (help paths).

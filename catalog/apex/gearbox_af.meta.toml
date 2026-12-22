@@ -36,6 +36,14 @@ Not extracted: noise, Z2 of the tilting moment formula, dimensions, the AFR seri
 Kept as printed, possibly misprints: AF180 has F2aB 19,500 N above its F2rB 18,000 N (the only size with axial above
   radial; the AFR table prints the same). The AFR specifications table of the same catalogue prints other axial loads for the same output
   sizes: 5,800 N for size 100 (AF: 5,820 N) and 16,300 N for size 220 (AF: 25,000 N); the AF table's values are here.
+Checked 2026-12-22 against the vendor's PDF at the source's url (document code APEX-2025-02-AF/AFR SERIES-1.0-TWN, file dated
+  2025-02-21): a fresh extraction gives the same 243 rows and all 4860 cells; no correction. Every value is printed in the document
+  except max_output_torque_nm and emergency_stop_output_torque_nm, which are 1.8 and 3 times T2N by the document's own rules (T2NOT
+  "3 times of Nominal Output Torque", footnote (2) T2B = 60 % of T2NOT).
+  Method and limit: the script was run again on the vendor's PDF as the source's url serves it today, and its output compared with
+  this table cell by cell; every number of the table was also looked for as a printed token in the document's text. The pages were not
+  looked at as images (no renderer on the machine), so a mistake that the text layer shares with the script (a shifted column that
+  keeps the count of values) would not show; the script's own checks (value counts per row, ratio lists) stand.
 '''
 
 [[sources]]

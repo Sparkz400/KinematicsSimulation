@@ -280,7 +280,7 @@ fn check_map(ui: &mut Ui, model: &Model, candidates: &[sim_components::catalog::
     }
     ui.horizontal(|ui| {
         scale_bar(ui, "0", "1", trail_color);
-        ui.colored_label(LIMIT, format!("■ {}", tr("ui-search-heatmap-over")));
+        ui.colored_label(ink(LIMIT), format!("■ {}", tr("ui-search-heatmap-over")));
     });
 }
 
@@ -377,7 +377,7 @@ fn failed(ui: &mut Ui, model: &Model, candidates: &[sim_components::catalog::Can
             ui,
             |ui| {
                 for v in failures(c) {
-                    ui.colored_label(LIMIT, failure_line(&model.tr, v, &keys, &model.session.motor_linear));
+                    ui.colored_label(ink(LIMIT), failure_line(&model.tr, v, &keys, &model.session.motor_linear));
                 }
             },
         );
@@ -482,7 +482,7 @@ fn view_button(ui: &mut Ui, model: &Model, kind: ViewJob, actions: &mut Vec<Acti
 /// The mark on a result of a config that has changed since.
 fn outdated_mark(ui: &mut Ui, model: &Model, config: &sim_core::Config) {
     if *config != model.config {
-        ui.colored_label(NOTE, model.tr.tr("ui-analysis-outdated"));
+        ui.colored_label(ink(NOTE), model.tr.tr("ui-analysis-outdated"));
     }
 }
 

@@ -1024,6 +1024,17 @@ impl Machine for MoverTrack {
     fn steady_friction(&self, tool_pos: &[f64], tool_vel: &[f64], out: &mut [f64]) {
         self.inner.steady_friction(tool_pos, tool_vel, out)
     }
+    fn planned_friction(
+        &self,
+        pos: &[f64],
+        vel: &[f64],
+        acc: &[f64],
+        dt: f64,
+        bristles: &mut Vec<f64>,
+        out: &mut [f64],
+    ) {
+        self.inner.planned_friction(pos, vel, acc, dt, bristles, out)
+    }
     fn rigid_friction(&self, tool_pos: &[f64], tool_dir: &[f64], out: &mut Vec<[f64; 2]>) {
         self.inner.rigid_friction(tool_pos, tool_dir, out)
     }
@@ -1092,6 +1103,24 @@ impl Machine for MoverTrack {
     }
     fn push_substeps(&self) -> u32 {
         self.inner.push_substeps()
+    }
+    fn loose_states(&self) -> Option<usize> {
+        self.inner.loose_states()
+    }
+    fn breakage(&self) -> Vec<f64> {
+        self.inner.breakage()
+    }
+    fn set_breakage(&mut self, breakage: &[f64]) {
+        self.inner.set_breakage(breakage)
+    }
+    fn take_fault_energy(&mut self) -> f64 {
+        self.inner.take_fault_energy()
+    }
+    fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
+        self.inner.loose()
+    }
+    fn loose_mut(&mut self) -> Vec<&mut sim_core::Loose> {
+        self.inner.loose_mut()
     }
     fn fault_event(&mut self, state: &mut [f64], part: &str, kind: &str, severity: f64) {
         self.inner.fault_event(state, part, kind, severity)

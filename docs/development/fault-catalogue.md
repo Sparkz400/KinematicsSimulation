@@ -52,15 +52,15 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Belt crowned wrongly, rides off the pulley | tracking away until it climbs the flange | NEW | sudden friction, jam | not built |
 | Belt contaminated (oil, dust, ice) | friction on idlers changes; tooth meshing noise | idler friction scale | torque up | built: `friction/lubrication_loss` (idler friction), `belt/foreign_body` (dirt in the teeth); not built: the tooth-meshing noise |
 | Belt foreign object between belt and pulley | tooth pitch error spike once per revolution | NEW pulse | position bump | built: `belt/foreign_body` (in the belt, at its place of the travel), `pulley/foreign_body` (stuck in the pulley, once per revolution) |
-| Pulley tooth wear (pulley, not belt) | backlash up, tooth-meshing effect worse | `tooth_meshing`, `belt_tooth_stiffness` | noise, lost accuracy | built: `belt/tooth_wear` (tooth stiffness and jump pull); not built: pulley backlash itself |
-| Pulley loose on shaft (set screw / clamp, key sheared) | the motor turns, the pulley slips or lags | NEW: shaft-hub stick-slip with a torque limit | torque limit hit, then position runs away | not built (Phase 4: slip element) |
-| Pulley bore wear (fretting) | lost motion at reversals | NEW backlash in the hub | reversal error | not built (Phase 4: play element) |
+| Pulley tooth wear (pulley, not belt) | backlash up, tooth-meshing effect worse | `tooth_meshing`, `belt_tooth_stiffness` | noise, lost accuracy | built: `belt/tooth_wear` (tooth stiffness and jump pull), `pulley/bore_wear` (the lost motion) |
+| Pulley loose on shaft (set screw / clamp, key sheared) | the motor turns, the pulley slips or lags | NEW: shaft-hub stick-slip with a torque limit | torque limit hit, then position runs away | built: `pulley/slip`, one drive `pulley.<motor>/slip` |
+| Pulley bore wear (fretting) | lost motion at reversals | NEW backlash in the hub | reversal error | built: `pulley/bore_wear` |
 | Idler seized | one idler stops turning, belt drags over it | `idlers` friction to a stuck value | heat, torque up, then belt wear | built: `idler/seized` |
 | Idler bearing worn / rough | friction up, once-per-revolution ripple | `idlers` friction + ripple | torque ripple | built: `friction/lubrication_loss` (idler friction), `idler/bearing` (the ripple at the outer race's frequency) |
 | Idler shaft bent / eccentric | belt length oscillates once per revolution | NEW | periodic position error | built as a torque once per revolution of the idler: `idler/eccentric`; not built: the belt length |
 | Tensioner spring fatigue or lost preload | tension falls | pretension scale | as slack belt | built: `belt/pretension_loss` |
 | Tensioner stuck (cannot follow thermal growth) | tension swings with temperature | `thermal_growth` + pretension | drift | built: `belt/tensioner_stuck` (the strain the tensioner did not follow, on the pretension) |
-| Belt clamp (carriage fixing) loosened | belt slips against the carriage, lost motion | NEW stick-slip clamp | position error, bangs at reversal | not built (Phase 4: slip element) |
+| Belt clamp (carriage fixing) loosened | belt slips against the carriage, lost motion | NEW stick-slip clamp | position error, bangs at reversal | built: `clamp/slip`, one section's end `clamp.<n>/slip`; not built: the bang of a loose clamp that slides both ways |
 | Belt clamp pulled out (one end) | one end of the belt free | = torn at one end | | built: T-gantry `belt.1`..`belt.3/cut` (the one end that lets go is a section torn) |
 | Wrong belt fitted (pitch, width, stiffness class) | different rate, capacity | belt article swap (catalogue exists) | verdicts | built as its stiffness: `belt/softening`, `belt/hardening`; a wrong pitch does not mesh at all: no kind |
 | Belt too short or too long by a tooth (build error) | pretension off, travel offset | pretension scale, offset | | built: `belt/tooth_short`, `belt/tooth_long` (the pretension; the axis is homed afterwards, so no travel offset) |
@@ -72,7 +72,7 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Winder: web slack / wrinkles | tension falls | `web_stretch`, `tension_taper` | | built: `web/slack` (the tension setpoint's share left); not built: wrinkles |
 | Winder: roll out of round, core eccentric | inertia and radius oscillate once per revolution | NEW | tension ripple | built: `roll/out_of_round` (a torque once per revolution of the roll); not built: the radius itself |
 | Winder: splice passing | a thick spot in the web | NEW pulse | tension spike | built: `roll/splice` (a jolt once per revolution of the roll it is wound on) |
-| Winder: web slips on a roller | web speed differs from roller speed | NEW slip | tension error | not built |
+| Winder: web slips on a roller | web speed differs from roller speed | NEW slip | tension error | built: `web/slip` (the dancer's roller; the winder's one roller with an inertia of its own) |
 
 ## 2. Gearboxes (planetary, strain wave, worm, cycloidal, belt-driven reduction)
 
@@ -85,7 +85,7 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Grease leaked, running dry | friction jumps, runaway wear | step in drag | heat, then seizure | built: `friction/lubrication_loss` and `gearbox/efficiency_loss` with `ramp_s` 0 (a step) |
 | Oil level low or overfilled | churning losses | drag scale | heat | built: `friction/lubrication_loss`, `gearbox/efficiency_loss` |
 | Tooth broken or chipped (one tooth) | a torque or position dip once per revolution of that gear | NEW periodic lost-motion pulse | position glitch, noise | built: `gearbox/broken_tooth` (sun), `gearbox/broken_ring_tooth` |
-| Several teeth stripped | gearbox slips under load | NEW: torque limit with slip | runaway | not built |
+| Several teeth stripped | gearbox slips under load | NEW: torque limit with slip | runaway | built: `gearbox/teeth_stripped` |
 | Gearbox seized (locked output) | output stops, motor stalls | = hard stop with the gear ratio | motor blocked, trip | built: `gearbox/seized` |
 | Gearbox half-seized (rises with time) | friction ramp to seizure | drag ramp | creeping torque rise | built: `friction/lubrication_loss` with `ramp_s` (up to 3 times); `gearbox/seized` is the whole seizure |
 | Flexspline fatigue crack (strain wave) | stiffness falls, then fracture | stiffness scale, then S | sudden loss | built: `gearbox/stiffness_loss` (the crack), `coupling/shear` (the fracture) |
@@ -98,7 +98,7 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Gearbox mounting loosened | the case rotates a little, the base compliance goes up | `base_compliance` scale | extra lost motion | built: `structure/loosening` (base stiffness) |
 | Output seal worn, contamination | friction up, ingress | drag scale | | built: `friction/lubrication_loss` |
 | Coupling between motor and gearbox: jaw or bellows damaged | stiffness down, backlash, ripple | NEW coupling stiffness | resonance moves, lost motion | built: `gearbox/stiffness_loss`, `gearbox/backlash_growth`, `coupling/misaligned` (twice per revolution) |
-| Coupling slips (clamp loose) | motor turns, shaft lags | NEW (as pulley loose on shaft) | | not built (Phase 4: slip element) |
+| Coupling slips (clamp loose) | motor turns, shaft lags | NEW (as pulley loose on shaft) | | built: `coupling/slip` |
 | Coupling sheared | motor free, load free | S: torque to zero | motor overspeed, load drops or coasts | built: `coupling/shear` |
 | Wrong gear ratio fitted | speed and torque scale wrong | ratio | whole run | built: `gearbox/wrong_ratio` (0.8 of the ratio the controller counts on; refused behind a stepper) |
 | Gearbox thermal runaway | efficiency drops with temperature, which heats more | `thermal_feedback` (exists) with fault | heat verdict | built: `cooling/fouling`, `ambient/rise` (the heat); the runaway itself is the existing `thermal_feedback` |
@@ -115,16 +115,16 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Ball nut seized | the nut locks on the screw | S: hard stop | blocked, trip | built: `screw/seized` |
 | Screw pitting (spalling) | drag ripple at ball pass frequency, rising | NEW ripple | torque ripple, life check | built: `screw/pitting` |
 | Screw bent | once-per-revolution lateral and axial error, critical speed down | NEW, critical speed scale | speed limit hit, vibration | built: `motor.<id>/eccentric_load` (the torque once per revolution); not built: the critical speed |
-| Screw support bearing worn | stiffness down, friction ripple, axial play | `screw_stiffness_with_position` scale, friction | | built: `screw/nut_wear` (bearing stiffness), `screw/support_bearing` (the ripple); not built (Phase 4): the axial play |
-| Fixed bearing loosened (axial play) | axial lost motion | NEW axial backlash | reversal error | not built (Phase 4: axial play) |
+| Screw support bearing worn | stiffness down, friction ripple, axial play | `screw_stiffness_with_position` scale, friction | | built: `screw/nut_wear` (bearing stiffness), `screw/support_bearing` (the ripple), `screw/bearing_play` (the axial play) |
+| Fixed bearing loosened (axial play) | axial lost motion | NEW axial backlash | reversal error | built: `screw/bearing_play` |
 | Screw shaft contaminated (chips) | drag spikes, wear | friction noise | | built: `screw/drag_up` |
 | Lubrication loss | friction up, then wear | `guide_friction`, drag scale | `screw-life` falls | built: `friction/lubrication_loss`, `screw/drag_up`, `guide/friction` |
-| Screw coupling loosened or sheared | = coupling faults above | | | built: `coupling/shear` (sheared); not built (Phase 4): loosened |
-| Screw nut loose in carriage | lost motion | NEW | | not built |
+| Screw coupling loosened or sheared | = coupling faults above | | | built: `coupling/shear`, `coupling/slip` |
+| Screw nut loose in carriage | lost motion | NEW | | built: `screw/nut_loose` |
 | Screw cover / bellows torn | contamination → wear | none directly | | no kind of its own: its effect is `screw/drag_up` and `friction/lubrication_loss` |
 | Rack: tooth wear, backlash up | lost motion | rack backlash scale | | built: `rack/backlash_onset`, `rack/stiffness_loss` |
 | Rack: tooth broken | position glitch at that place | NEW positional pulse | | built: `rack/broken_tooth` |
-| Rack: pinion loose | slip | NEW | | not built (Phase 4: slip element) |
+| Rack: pinion loose | slip | NEW | | built: `pinion/slip` |
 | Rack: segment joint misaligned | step in the pitch at a joint | NEW positional error | jolt at a position | built: `rack/segment_joint`; the pitch error along it: `rack/pitch_error` |
 | Rack: dirt on tooth flanks | friction and noise | drag | | built as friction at a place: `guide/dirt` |
 | Guide: friction up (no lube, dirt, rust) | Coulomb and breakaway up, more stick-slip | `guide_friction`, `slide_presliding` | following error, stick-slip | built: `guide/friction`, `friction/lubrication_loss` |
@@ -224,18 +224,18 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 
 | Fault | Physics | Enters via | Seen as | Status |
 | --- | --- | --- | --- | --- |
-| **Arm link broken** (fracture at a section) | link mass beyond the break detaches, lever lost | NEW: link split into two bodies | arm drops, drive blocked or runaway | refused: `error-fault-not-modelled` (`link_break`, `arm_break`, `arm_fall`) |
-| Link cracked (stiffness down before breaking) | link bending stiffness down | `link_bending`, `link_elasticity`, `arm_bending` scale | sag, vibration | built: `structure/loosening` (arm and tool stiffness keys); not built (Phase 5): the fracture |
-| Link bent (permanent deformation after a crash) | tool pose off by a fixed error | NEW: link offset | accuracy off | not built (Phase 5) |
+| **Arm link broken** (fracture at a section) | link mass beyond the break detaches, lever lost | NEW: link split into two bodies | arm drops, drive blocked or runaway | built: `link.<n>/link_break` on the joint kit's arms (six-axis arms, SCARA, palletiser, arm on track): what is beyond the break falls, the lever is shorter; an upper arm of the D3 and D4: `arm.<id>/arm_break` |
+| Link cracked (stiffness down before breaking) | link bending stiffness down | `link_bending`, `link_elasticity`, `arm_bending` scale | sag, vibration | built: `link.<n>/crack` (needs `link_bending`; breaks through above its strength), `structure/loosening` (arm and tool stiffness keys) |
+| Link bent (permanent deformation after a crash) | tool pose off by a fixed error | NEW: link offset | accuracy off | built: `link.<n>/bent` (a kink in the link's middle; the controller does not know). It comes on as a fault, not by itself out of a crash |
 | Link tube dented or hollow filled | mass, inertia change | `arm_tube_inertia` | | not built |
 | Link bolts loose | stiffness down, play, clicks | NEW joint stiffness / play | | built: `structure/loosening` (stiffness); not built (Phase 4): the play |
-| Joint bearing play (worn) | backlash at the joint | `joint_friction`, NEW play | | not built (Phase 4: play element) |
+| Joint bearing play (worn) | backlash at the joint | `joint_friction`, NEW play | | built: `joint/pin_wear` (parallel SCARA, D2); not built: a serial arm's own bearings (`gearbox/backlash_onset` is the nearest) |
 | Joint bearing seized | joint locked | S | | built: `joint/seized` |
 | Joint friction up | | `joint_friction` scale | | built: `friction/lubrication_loss` (joint friction) |
 | Joint hard stop moved, damaged | `hard_stops` | | | not built |
 | Joint cable (hose package) stiff or snagged | torque offset by angle, then snags | NEW joint torque map | | built on machines with a cable chain: `cable_chain/snag`; not built: the torque by joint angle |
-| Parallelogram bar broken (palletiser, SCARA-like, delta) | flange no longer kept level | `bar_elasticity` to zero for one bar | tilt | not built (Phase 5) |
-| Bar joint (ball joint) worn: play | rattle, lost motion | NEW | | not built (Phase 4: play element) |
+| Parallelogram bar broken (palletiser, SCARA-like, delta) | flange no longer kept level | `bar_elasticity` to zero for one bar | tilt | built: `bar.2/bar_break` on the palletiser (needs `bar_rocking`); deltas: `rod.<n>/rod_break`, section 8 |
+| Bar joint (ball joint) worn: play | rattle, lost motion | NEW | | built: `joint/pin_wear`, as play at the arm's or leg's drive; not built: the rod's rattle across itself |
 | Bar joint ball socket pulled out | S: the rod is free | NEW | platform collapses | not built |
 | Frame bolts loose, base not rigid | `base_compliance` scale | | | built: `structure/loosening` |
 | Frame cracked | stiffness down | `frame_compliance` scale | | built: `structure/loosening` |
@@ -249,15 +249,15 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Cable chain jams or breaks | force, then loss | `cable_chain` | | built: `cable_chain/stiffening`, `cable_chain/snag` (jam), `motor.<id>/encoder_freeze`, `supply/outage` (the break) |
 | Cable break in a moving harness (power, encoder, brake) | S per cable | NEW | specific faults above | built as its effects: `motor.<id>/encoder_freeze`, `supply/outage` |
 | Tool or gripper loose on flange | tool offset, rocking | `tool_flex` scale, NEW | | built: `structure/loosening` (tool flex stiffness); not built: the rocking play |
-| Tool collision (previous crash left damage) | persistent offset | `crash` + NEW persistent | | not built (Phase 5) |
+| Tool collision (previous crash left damage) | persistent offset | `crash` + NEW persistent | | built as the fault `link.<n>/bent`; not built: a crash that bends the link by itself |
 
 ## 8. Parallel kinematics (deltas D2, D3, D4, H4, linear delta, tripod, hexapod, hexapod-rotary, parallel SCARA, cable robots)
 
 | Fault | Physics | Enters via | Seen as | Status |
 | --- | --- | --- | --- | --- |
-| Rod broken (a delta forearm, hexapod leg) | platform loses a constraint, collapses to a mechanism | NEW: remove a kinematic link | platform sags, tilts, goes unstable | refused: `error-fault-not-modelled` (`rod_break`, `arm_break`): the D3's states are the three arm angles with rigid forearm pairs and no platform orientation, so a broken rod needs new platform states and a new constraint set (a different model, not a switch); built: `drive.<id>/shear` (the arm's drive train) |
-| Rod bent | rod length and stiffness change | `link_bending`, `bar_elasticity`, length error | platform pose error and parasitic motion | not built (Phase 5) |
-| Ball joint worn / loose | play, rattle, then loss | NEW play per joint | | not built (Phase 4: play element) |
+| Rod broken (a delta forearm, hexapod leg) | platform loses a constraint, collapses to a mechanism | NEW: remove a kinematic link | platform sags, tilts, goes unstable | built: `rod.<n>/rod_break` on the D3, D4 and linear delta (the platform a free body on the rods left) and on the H4 (one rod: its plate stays held by seven); refused (`error-fault-unknown-part`, no model): D2, tripod, hexapods; an H4 with a second broken rod (`error-fault-not-modelled`) |
+| Rod bent | rod length and stiffness change | `link_bending`, `bar_elasticity`, length error | platform pose error and parasitic motion | not built |
+| Ball joint worn / loose | play, rattle, then loss | NEW play per joint | | built: `joint/pin_wear` (D3, H4, D4), as play at the arm's drive; not built: the loss of the joint, the linear delta's rods |
 | Ball joint seized (stiff) | extra friction, binding, over-constrained | NEW | | not built |
 | Ball joint released (spring holding the rods fails) | rod pops off | NEW S | platform loose | not built |
 | Spring pair (holding the delta rods) broken or weak | rods rattle, clearance | NEW | | not built |
@@ -270,16 +270,16 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Arm length error (production) | | NEW | | not built |
 | Singularity trouble made worse by a play | | condition number | | no physics fault: a property of the pose (the condition number is reported) |
 | Hexapod cylinder: screw faults per cylinder | see section 3 | | | built: `screw/*` wear (all cylinders alike, not one) |
-| Hexapod crank: link and crank pins worn | | NEW play | | not built (Phase 4: play element) |
+| Hexapod crank: link and crank pins worn | | NEW play | | built: `joint/pin_wear` |
 | Tripod / delta-linear belts: per-axis belt faults | section 1 per belt | | | built: `belt/*` wear (all belts alike); not built (Phase 3): one belt cut on delta-linear |
 | Cable robot: **cable snapped** | one tension goes to zero, the platform loses control | `cable_stretch` stiffness to 0 | platform swings, other cables overloaded | built: `cable/snap` (all cables together), `cable.<n>/snap` (one cable, needs `cable_stretch`) |
 | Cable robot: cable slack (winch pays out too much) | tension 0 transiently | `cable_*` | | not built |
 | Cable robot: cable stretched / creep | length offset, stiffness down | `cable_stretch` scale | | not built |
 | Cable robot: cable frayed | strength down | NEW capacity | | built: `cable/frayed` (the strands' stiffness); not built: the breaking load. A crane's rope: `rope/frayed` |
-| Cable robot: winch drum spooling wrong (cable jumps groove) | length error | NEW | | not built (Phase 5) |
+| Cable robot: winch drum spooling wrong (cable jumps groove) | length error | NEW | | built: `cable.<n>/spooling` (needs `cable_stretch`) |
 | Cable robot: winch brake failed | cable pays out | brake faults | | built: `brake/stuck_open` |
 | Cable robot: pulley seized or detached | cable friction, direction wrong | `winch_friction` scale | | built: `winch/friction`; not built: the detached pulley |
-| Cable robot: anchor point moved (frame loose) | geometry changes | NEW anchor offset | | not built (Phase 5) |
+| Cable robot: anchor point moved (frame loose) | geometry changes | NEW anchor offset | | built: `cable.<n>/anchor_shift` (needs `cable_stretch`) |
 | Cable robot: cable catches on an obstacle | tension spikes | NEW | | not built |
 
 ## 9. Crane, winder, indexing, cam, special mechanisms

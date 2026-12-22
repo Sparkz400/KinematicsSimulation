@@ -230,6 +230,10 @@ pub struct CycleLoad {
     /// No sample of the pass fell in the second half of a dwell (a cycle without dwells, or one on a conveyor, whose
     /// grips follow the belt): the dwell errors are 0 without being measured, and "settling" is not judged.
     pub undwelt: bool,
+    /// Where `profile.time_optimal_cycle_limits` slowed a time-optimal cycle: how long it takes as fast as the motors
+    /// allow at each point of its path, s (`Controller::unslowed`, a config's path: `Sim::unslowed_path`); `None` for a
+    /// cycle that is not slowed.
+    pub unslowed: Option<f64>,
     /// The setpoint stood still the whole pass: the tracking errors are those of a tool at rest, and "tracking" is not
     /// judged.
     pub unmoved: bool,
@@ -582,21 +586,15 @@ pub struct Tally {
     radial_sums: Vec<(f64, f64)>,
     /// Per motor the highest radial load on its pulley shaft, sampled as `radial_peak`.
     radial_peaks: Vec<f64>,
-    /// Per motor with a gearbox output torque: the sum of |torque|^(10/3) |speed|, and its peak per speed band.
-    gear_life: Vec<f64>,
     /// Per motor: the sum of |speed|^(5/3) over the steps, for `MotorLoad::heat_speed`.
     heat_sums: Vec<f64>,
-    gear_bands: Vec<Vec<f64>>,
-    /// Per motor with a gearbox output torque: the sum of |speed| per torque band (`MotorLoad::gearbox_torque_spectrum`).
-    gear_spectrum: Vec<Vec<f64>>,
     /// The slack-time counter when the measurement began.
     slack_start: f64,
     /// Per motor: sums of |torque|^3 |speed| and of |speed|.
     cubic: Vec<(f64, f64)>,
     /// Per motor, where the machine reports the torque at the gearbox output: its place among the machine's
-    /// own signals, its peak and the sum of |torque|^3 |speed|. Looked at every step: a gear rings faster
-    /// than once per millisecond.
-    gear: Vec<Option<(usize, f64, f64)>>,
+    /// own signals and its sums. Looked at every step: a gear rings faster than once per millisecond.
+    gear: Vec<Option<(usize, GearSums)>>,
     machine_signals: Vec<f64>,
     /// Per motor, where the machine reports the parts of its torque: their places among the machine's own signals,
     /// and per part its peak and the sum of its square.
@@ -721,7 +719,7 @@ impl Tally {
         let guides = named("axis.", ".guide_load");
         let own = sim.machine.signal_infos();
         let gear = |motor: &sim_core::MotorInfo| {
-            Some((own.iter().position(|s| s.id == format!("gearbox.{}.output_torque", motor.id))?, 0.0, 0.0))
+            Some((own.iter().position(|s| s.id == format!("gearbox.{}.output_torque", motor.id))?, GearSums::default()))
         };
         let parts = |motor: &sim_core::MotorInfo| -> Option<[usize; 4]> {
             let found: Vec<usize> = TORQUE_PARTS
@@ -841,10 +839,7 @@ impl Tally {
                 .collect(),
             radial_sums: vec![(0.0, 0.0); motors],
             radial_peaks: vec![0.0; motors],
-            gear_life: vec![0.0; motors],
             heat_sums: vec![0.0; motors],
-            gear_bands: vec![Vec::new(); motors],
-            gear_spectrum: vec![Vec::new(); motors],
             guides,
             slack_start: 0.0,
             cubic: vec![(0.0, 0.0); motors],
@@ -1122,27 +1117,8 @@ impl Tally {
                 self.fault.1 = sim.fault_energy;
             }
         }
-        for (k, (i, peak, cubed)) in self.gear.iter_mut().enumerate().filter_map(|(k, gear)| Some((k, gear.as_mut()?)))
-        {
-            let (torque, speed) = (self.machine_signals[*i].abs(), self.speed[k].abs());
-            (*peak, *cubed) = (peak.max(torque), *cubed + torque.powi(3) * speed);
-            self.gear_life[k] += torque.powf(10.0 / 3.0) * speed;
-            // Capped, so that a run gone unstable cannot ask for a band per rad/s up to infinity.
-            let (bands, band) = (&mut self.gear_bands[k], ((speed / SPEED_BAND) as usize).min(4000));
-            if bands.len() <= band {
-                bands.resize(band + 1, 0.0);
-            }
-            bands[band] = bands[band].max(torque);
-            if torque >= TORQUE_FLOOR && speed > 0.0 {
-                let (spectrum, band) = (
-                    &mut self.gear_spectrum[k],
-                    (((torque / TORQUE_FLOOR).ln() / TORQUE_BAND.ln()) as usize).min(4000),
-                );
-                if spectrum.len() <= band {
-                    spectrum.resize(band + 1, 0.0);
-                }
-                spectrum[band] += speed;
-            }
+        for (k, (i, sums)) in self.gear.iter_mut().enumerate().filter_map(|(k, gear)| Some((k, gear.as_mut()?))) {
+            sums.add(self.machine_signals[*i].abs(), self.speed[k].abs(), 1.0);
         }
         for (k, load) in self.loads.iter_mut().enumerate() {
             let torque = sim.control.drives[k].torque;
@@ -1230,13 +1206,11 @@ impl Tally {
             load.thermal_current = (load.thermal_current / steps).sqrt();
             load.iron_loss /= steps;
             load.cubic_mean_torque = equivalent_load(self.cubic[k].0, self.cubic[k].1);
-            load.gearbox_torque = self.gear[k].map(|(_, peak, cubed)| (peak, equivalent_load(cubed, self.cubic[k].1)));
             load.mean_speed = self.cubic[k].1 / steps;
             load.heat_speed = (self.heat_sums[k] / steps).powf(0.6);
-            load.gearbox_life_torque = self.gear[k]
-                .map(|_| if self.cubic[k].1 > 0.0 { (self.gear_life[k] / self.cubic[k].1).powf(0.3) } else { 0.0 });
-            load.gearbox_torque_by_speed = std::mem::take(&mut self.gear_bands[k]);
-            load.gearbox_torque_spectrum = self.gear_spectrum[k].iter().map(|speed| speed / steps).collect();
+            if let Some((_, sums)) = self.gear[k].take() {
+                sums.into_load(steps, self.cubic[k].1, load);
+            }
             let (cubed, weight) = self.radial_sums[k];
             load.radial_load_equivalent = self.pulley_radial[k].map(|_| equivalent_load(cubed, weight));
             load.radial_load_peak = self.pulley_radial[k].map(|_| self.radial_peaks[k]);
@@ -1300,6 +1274,7 @@ impl Tally {
             dwell_error_peak: self.dwell_error[0],
             unmeasured: self.groups.each_ref().map(Vec::is_empty),
             undwelt: !self.dwelt,
+            unslowed: sim.control.unslowed().filter(|_| sim.path.is_none()),
             unmoved: !self.moved,
             // + 0.0: a machine without turning axes keeps the peaks' start of -0.0, which printed as "-0.000e0".
             path_angle_error_peak: self.path_error[1].0 + 0.0,
@@ -1458,7 +1433,9 @@ pub fn analyse_cycle_with(sim: &mut Sim, views: bool) -> Result<CycleLoad, Comma
     // Every sequential batch of cycles (searches, the sweeps below) goes through here: where a job is cancelled.
     check_cancelled();
     if let Some(points) = sim.plan_configured_path() {
-        return analyse_trajectory_with(sim, points?, views);
+        let points = points?;
+        let unslowed = sim.unslowed_path(&points).map(|end| end + TRAJECTORY_REST_S);
+        return analyse_trajectory_with(sim, points, views).map(|load| CycleLoad { unslowed, ..load });
     }
     sim.command(Command::StartCycle)?;
     let warm = sim.warm_start && !fed_back_rises(sim).is_empty();
@@ -1538,6 +1515,9 @@ pub fn analyse_cycle_with(sim: &mut Sim, views: bool) -> Result<CycleLoad, Comma
     Ok(CycleLoad { warm_start, ..tally.finish(sim, duration) })
 }
 
+/// The rest after a path's end that its analysis measures too (`analyse_trajectory`), s.
+pub(crate) const TRAJECTORY_REST_S: f64 = 0.3;
+
 /// Runs a path given as poses at times (see `Command::Trajectory`) and measures it, with 0.3 s of rest
 /// after its end so that the settling of the tool counts. With effects.thermal_warm_start as `analyse_cycle`: the
 /// path counts as a cycle that repeats, and every pass starts from a copy of the machine's start state
@@ -1552,7 +1532,7 @@ pub fn analyse_trajectory_with(
     points: Vec<(f64, Vec<f64>)>,
     views: bool,
 ) -> Result<CycleLoad, CommandError> {
-    let end = points.last().map_or(0.0, |p| p.0) + 0.3;
+    let end = points.last().map_or(0.0, |p| p.0) + TRAJECTORY_REST_S;
     let warm = sim.warm_start && !fed_back_rises(sim).is_empty();
     // Every pass starts from the machine's start state (a copy taken here), with the rises the previous one settled.
     let start_state = sim.snapshot();
@@ -1634,7 +1614,7 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
-pub const RATINGS_BEYOND_DEFAULT: [&str; 213] = [
+pub const RATINGS_BEYOND_DEFAULT: [&str; 229] = [
     // A guide's moment ratings (Mx, My, Mz), which its equivalent load takes where a machine gives the moments.
     "ratings.guide_moment_x_nm",
     "ratings.guide_moment_y_nm",
@@ -1871,6 +1851,24 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 213] = [
     "fault_law.winding_resistance_up_at_full",
     "fault_law.resolver_mismatch_at_full_rad",
     "fault_law.encoder_step_at_full_rad",
+    // What comes loose and slips or rattles (`inject::LOOSE_KINDS`).
+    "fault_law.clamp_torque_share_at_full",
+    "fault_law.teeth_torque_share_at_full",
+    "fault_law.pulley_play_at_full_rad",
+    "fault_law.nut_play_at_full_m",
+    "fault_law.bearing_play_at_full_m",
+    "fault_law.belt_clamp_share_at_full",
+    "fault_law.web_friction_at_full",
+    "fault_law.pin_clearance_at_full_m",
+    // Structural failures.
+    "fault_law.link_bend_angle_at_full_rad",
+    "fault_law.crack_stiffness_left_at_full",
+    "fault_law.crack_fracture_stress_at_full_pa",
+    "fault_law.link_break_at",
+    "fault_law.rod_axial_stiffness_n_m",
+    "fault_law.rod_axial_damping_n_s_m",
+    "fault_law.cable_anchor_shift_at_full_m",
+    "fault_law.drum_radius_added_at_full",
 ];
 
 fn at_most(check: &'static str, motor: Option<usize>, value: f64, limit: f64) -> Verdict {
@@ -2252,6 +2250,48 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
         out.push(at_most("drive-trip", None, 1.0, 0.0));
     }
     Ok(out)
+}
+
+/// A gearbox's output torque over a pass, summed up as its checks need it (`MotorLoad::gearbox_torque` and the three
+/// after it), whether from a run (`Tally`) or from a plan's rigid model (`control::cycle`).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct GearSums {
+    peak: f64,
+    /// Sums of |torque|^3 |speed| and of |torque|^(10/3) |speed|.
+    cubed: f64,
+    life: f64,
+    /// Its peak per speed band, and the sum of |speed| per torque band.
+    bands: Vec<f64>,
+    spectrum: Vec<f64>,
+}
+
+impl GearSums {
+    /// `count` steps at the output torque `torque` and the motor's speed `speed`, both as sizes.
+    pub(crate) fn add(&mut self, torque: f64, speed: f64, count: f64) {
+        (self.peak, self.cubed) = (self.peak.max(torque), self.cubed + torque.powi(3) * speed * count);
+        self.life += torque.powf(10.0 / 3.0) * speed * count;
+        // Capped, so that a run gone unstable cannot ask for a band per rad/s up to infinity.
+        let band = ((speed / SPEED_BAND) as usize).min(4000);
+        if self.bands.len() <= band {
+            self.bands.resize(band + 1, 0.0);
+        }
+        self.bands[band] = self.bands[band].max(torque);
+        if torque >= TORQUE_FLOOR && speed > 0.0 {
+            let band = (((torque / TORQUE_FLOOR).ln() / TORQUE_BAND.ln()) as usize).min(4000);
+            if self.spectrum.len() <= band {
+                self.spectrum.resize(band + 1, 0.0);
+            }
+            self.spectrum[band] += speed * count;
+        }
+    }
+
+    /// The figures over `steps` steps whose |speed| sums up to `speeds`.
+    pub(crate) fn into_load(self, steps: f64, speeds: f64, load: &mut MotorLoad) {
+        load.gearbox_torque = Some((self.peak, equivalent_load(self.cubed, speeds)));
+        load.gearbox_life_torque = Some(if speeds > 0.0 { (self.life / speeds).powf(0.3) } else { 0.0 });
+        load.gearbox_torque_by_speed = self.bands;
+        load.gearbox_torque_spectrum = self.spectrum.iter().map(|speed| speed / steps).collect();
+    }
 }
 
 /// The cubic mean cbrt(sum x^3 w / sum w) with the weight w: a guide's equivalent load (w the |speed|: over distance), a
@@ -6271,6 +6311,7 @@ line_module_efficiency = 0.9
             dwell_angle_error_peak: 0.0,
             unmeasured: [false; 2],
             undwelt: false,
+            unslowed: None,
             unmoved: false,
             path_error_series: Vec::new(),
             tripped: false,

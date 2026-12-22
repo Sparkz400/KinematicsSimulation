@@ -9,6 +9,23 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Added
 
+- Faults: parts that come loose. Slip at a torque or force limit (`pulley/slip`, `pinion/slip`, `coupling/slip`,
+  `gearbox/teeth_stripped`, `clamp/slip`, `web/slip`; the friction's heat is the budget's row `fault`) and play
+  (`pulley/bore_wear`, `screw/nut_loose`, `screw/bearing_play`, `joint/pin_wear`), on every machine with such a part and an
+  elastic model, one drive alone with `pulley.<motor>`. The serialized FMU state is format 9 (it carries what has slipped).
+- Faults: a connection that slides while its limit falls books the limit times the way (it was up to 30 % too much), the drive's
+  Maxwell arm counts towards what a loose connection holds, the winder's web damping follows the sliding web, and an injected or
+  cleared fault books the change of the machine's stored energy.
+
+- The 3D view is drawn anew: parts in the shape their id names (motors with ribs, flange and connectors, planetary
+  gearboxes, toothed belts and pulleys, slotted profiles, rails, bolted plates, rods with ball joints) in materials the
+  app makes itself, in a studio with image-based light, soft shadows and a floor that fades into the background. A
+  "Quality" setting (low, medium, high; kept; low to begin with on built-in graphics) decides what the graphics card is asked for. The camera glides, a double
+  click brings it to a part, "Turntable" turns it round the machine. "Forces" also shows the motors' torques; parts that
+  touch an obstacle or that a fault acts on are marked; in a cycle the tool's last seconds are drawn, by speed if wanted.
+  The machine starts large and whole in the view and is framed again when it or the window changes, until you move the
+  camera; its values are written beside it, not over it or each other; a machine that would hang in the air stands on a
+  plain stand that is no part of it; the view's controls start as one row, and the app keeps the choice.
 - Fault injection into a running simulation: `Sim::inject`, the Python `faults`, `fault_run`, `Sim.inject_fault` and
   `Sim.fault_report`, the MCP tools `list_faults`, `inject_fault`, `clear_faults` and `run_with_faults`, the OPC UA
   node `command.fault` and the FMU string input `command.fault` (`PART:KIND[:SEVERITY]`); `sim-cli faults MACHINE`
@@ -19,6 +36,11 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - Faults: `motor.<id>/eccentric_load` (a once-per-revolution load torque on the shaft, `eccentric_load_at_full` of the peak torque; its work is the budget's row `fault`) and `gearbox/tooth_skip` (the single axis; the input jumps one tooth, no energy booked). The panel keeps a fault's pattern when another one is removed.
 - Faults that come back: once per revolution, tooth mesh or ball pass (`bearing`, `gearbox`, `coupling`, `pulley`, `idler`, `screw`, `roll`, `brake/dragging`) and at one place of the travel (`guide/dent`, `dry_zone`, `dirt`, `rail_step`, `cable_chain/snag`, `belt/cord_break`, `belt/foreign_body`, `rack/*`, `screw/lead_error`, with `position_m`); wrong parameters (`gearbox/wrong_ratio`, `belt/tooth_short`, `tooth_long`, `tensioner_stuck`, `ambient/drop`, one belt section `cut` or slack on machines from files, and more) and drive and encoder faults (`phase_lost`, `commutation_offset`, `loop_gain_low`, `winding_resistance_up`, `resolver_mismatch`, `encoder_resolution_loss`).
 - Fault diagnosis: `sim-cli diagnose MACHINE --fault ...` and the button Diagnose in the app's Faults section name the signal that shows a fault best and the order, frequency or place where to look, or say that it is not clear or too small.
+- Faults: structural failures. A link of an arm bent, cracked or broken (`link.<n>`), the palletiser's rod snapped
+  (`bar.2/bar_break`), a rod or an upper arm of a delta broken (`rod.<n>/rod_break`, `arm.<id>/arm_break`: D3, D4, linear,
+  H4), a cable robot's pulley shifted or a cable wound on its own turns (`cable.<n>/anchor_shift`, `spooling`). What breaks off
+  falls and is drawn. An intermittent break is refused. A fault put into the config of a running simulation (as the app does) is
+  booked in the energy budget's row `fault`; one injected keeps the friction's and the teeth's memory.
 - `optimise` finds a way round obstacles for a move the straight line of which does not keep `profile.min_clearance_m`
   (`sim-components::route`, RRT-connect, several candidates ranked by planned time, verified against the verdicts);
   the way is listed as `cycle.segment[n].via_m`. The app's Parameters tab has an Obstacles editor (add, remove, name,
@@ -43,6 +65,22 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Changed
 
+- Catalogue: the Gates, Megadyne, HIWIN and Festo EGC / ELGA rows were compared with the vendors' PDFs value by value
+  (no value wrong; the HIWIN page references were one too high and are corrected); THK could not be checked (site down).
+
+- The friction feedforward from the machine's model is on in most shipped configs, where the tool follows better with
+  it: new on the single axis (following error 194 um to 66 um), linear delta (661 um to 343 um), parallel SCARA, arms,
+  palletiser, slider crank, toggle press, wafer handler and eight more machine files. The table for every config is in
+  docs/validation.md. The search no longer passes the 1FK2104-6AF on the EXCT-30 (settling 0.117 mm against 0.1 mm).
+  The peak distance off the path rises on some (parallel SCARA 0.71 mm to 1.04 mm).
+
+- The time-optimal cycle and path keep the limits judged over the whole cycle too: winding temperature, S1, RMS current,
+  gearbox torque and lives, mean braking power (`profile.time_optimal_cycle_limits`, on; false gives the plan as before).
+  Seven machines' cycles that failed one now pass and take longer: linear motor axis 0.628 → 0.771 s, flying saw 0.822 →
+  0.970 s, rack axis 1.174 → 1.326 s, rotary table 1.239 → 1.353 s, URDF arm 1.827 → 1.878 s, four-arm delta 0.677 →
+  0.698 s, parallel SCARA 0.785 → 0.791 s. A load no speed is slow enough for is refused (`error-cycle-limits`).
+- `search` says where a candidate passes a time-optimal cycle only by being slower: the column `unslowed_cycle_s` (CLI,
+  Python), the result column in the app. The cycle time counts for the front, and `--rank-by time` orders by it.
 - The app redraws only a few times a second while paused and untouched, and every frame while anything moves, a job
   runs or the window is used. Without CAD meshes, motors get a flange and shaft, long square bars a grooved profile.
 - `sim-cli tune` also measures with the motor and guide friction off, so the gains it suggests keep the margins in
@@ -94,6 +132,18 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 - `Machine::trains` of a machine from a file with a tool centre point took its screws' stiffness at the tool's height instead of the
   slide's (portal-c: 25 % too soft in Z at the start pose); only the time-optimal planner's jerk room reads it.
+- Catalogue: motors and drives of Beckhoff, B&R, Lenze, Mitsubishi, SEW, Yaskawa and Rexroth ctrlX checked row by row against the vendors' own documents (what, which edition and date in each file's `notes`); the Yaskawa SGM7A-10D (400 V) is now paired with the SGD7S-5R4D (was 3R5D), and the minimum external resistance of the SGD7S-210D/-260D (18 ohm) and -280D/-370D (14.25 ohm) is filled in. Kollmorgen and Rexroth MS2N could not be fetched and stay unchecked.
+
+- Friction feedforward from the machine's model: it let go of the friction when the plan stopped, which a guide does
+  not, so the axis stopped short (33 um on the single axis) and crept in over 100 ms. It now holds what the guide, the
+  gearbox's teeth and the joints hold at rest (`Machine::planned_friction`). It also left out the gearbox's loss on the
+  weight on the arms, the palletiser, SCARA, screw axis, H4, crane, parallel SCARA and wafer handler, and all friction
+  of the scissor lift.
+- Friction feedforward from the machine's model: on a machine with pneumatic cylinders it was 0 (the cylinders' wrapper
+  dropped it). After an axis was moved in velocity or torque mode, or with the feedforward switched off and on again
+  between two moves, it held the friction of the last planned way, whichever way the axis had come since.
+- `fit`: rows next to a standstill counted by the chance sign of a motor's creep, which moved a fitted mass by a quarter of
+  its standard error between a run's own columns and the same through a mapping. A speed below 1e-4 of the top has no sign.
 - The winder judges its gearboxes' planet bearing life (`gearbox-life`): it rates n2B 695 r/min at 65 N m, an estimate
   from Siemens' NRB080 with ratio 7 (bounds 353 to 1600 r/min); both lives were "not judged" before.
 - Ball screw life (`screw-life`): the two nut halves' lives are now combined as ISO 3408-5:2006, 7.2.3, Eq. (39.1)

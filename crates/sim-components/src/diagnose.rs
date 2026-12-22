@@ -312,7 +312,7 @@ pub fn diagnose(entry: &MachineEntry, cfg: &Config) -> Result<Diagnosis, ConfigE
             let difference = rms(a.iter().zip(&b).map(|(a, b)| b - a));
             let (low, high) = a.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| (l.min(*v), h.max(*v)));
             // A signal that stands still in the healthy run and moves in the faulty one shows it wholly.
-            let share = if high - low > 0.0 { difference / (high - low) } else { 1.0 };
+            let share = if high - low > 1e-3 * difference { difference / (high - low) } else { 1.0 };
             let (healthy, faulty) = (rms(a.into_iter()), rms(b.into_iter()));
             let finding = Finding { signal: signals[i].clone(), healthy, faulty, difference, share };
             (difference > 0.0 && difference.is_finite()).then_some((i, finding))

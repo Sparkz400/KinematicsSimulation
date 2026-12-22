@@ -160,6 +160,17 @@ impl Driver {
         });
     }
 
+    /// Where a point of the scene is seen in the window, once the camera has arrived.
+    fn on_screen(&mut self, point: Vec3) -> Vec2 {
+        self.camera_still();
+        self.frames(1);
+        let [left, top, ..] = self.state().view_rect;
+        let world = self.app.world_mut();
+        let (camera, transform) =
+            world.query_filtered::<(&Camera, &GlobalTransform), With<WorldCamera>>().single(world).unwrap();
+        camera.world_to_viewport(transform, point).expect("on screen") + Vec2::new(left, top)
+    }
+
     fn state(&self) -> &State {
         self.app.world().resource::<State>()
     }
@@ -435,7 +446,7 @@ fn camera(d: &mut Driver) -> Transform {
     *d.app.world_mut().query_filtered::<&Transform, With<WorldCamera>>().single(d.app.world()).unwrap()
 }
 
-/// The corners of the machine's box that the camera does not see: outside Bevy's default field of view (45 degrees
+/// The corners of the machine's parts (`State::outline`) that the camera does not see: outside Bevy's default field of view (45 degrees
 /// up and down, the view's width across) or behind it. Worked out here from the camera's transform alone.
 fn corners_out_of_sight(d: &mut Driver) -> Vec<Vec3> {
     corners_beyond(d, 0.0)
@@ -443,14 +454,15 @@ fn corners_out_of_sight(d: &mut Driver) -> Vec<Vec3> {
 
 /// `corners_out_of_sight` with `room` logical pixels at the top and the bottom of the view counted as out of sight.
 fn corners_beyond(d: &mut Driver, room: f32) -> Vec<Vec3> {
-    let (low, high) = d.state().bounds.expect("the machine's box");
+    let outline = d.state().outline.clone();
+    assert!(!outline.is_empty(), "the machine's corners");
     let [left, top, right, bottom] = d.state().view_rect;
     let aspect = (right - left) / (bottom - top);
     let free = (bottom - top - 2.0 * room) / (bottom - top);
     let camera = camera(d);
     let tan = (std::f32::consts::FRAC_PI_4 / 2.0).tan();
-    (0..8)
-        .map(|i| Vec3::new([low.x, high.x][i & 1], [low.y, high.y][(i >> 1) & 1], [low.z, high.z][i >> 2]))
+    outline
+        .into_iter()
         .filter(|corner| {
             let p = camera.rotation.inverse() * (*corner - camera.translation);
             let depth = -p.z;
@@ -476,11 +488,16 @@ fn a_drag_in_the_view_turns_the_camera_about_its_target() {
     assert_eq!((o.distance, o.target), (distance, target));
     // The camera stands `distance` from the target, looking at it.
     let (yaw, pitch) = (o.yaw, o.pitch);
+    // It glides there.
+    d.camera_still();
     let camera = camera(&mut d);
     assert!((camera.translation.distance(target) - distance).abs() < 1e-4);
     assert!(camera.forward().dot((target - camera.translation).normalize()) > 0.9999);
     let expected = Quat::from_euler(EulerRot::YXZ, yaw, -pitch, 0.0);
-    assert!(camera.rotation.angle_between(expected) < 1e-4);
+    // By its axes: the angle between two nearly equal turns is worked out no finer than some 5e-4 in single precision.
+    for axis in [Vec3::X, Vec3::Y] {
+        assert!((camera.rotation * axis).abs_diff_eq(expected * axis, 1e-4), "{:?}", camera.rotation);
+    }
     // The pitch stops short of straight up or down.
     d.drag(MouseButton::Left, from, Vec2::new(0.0, 500.0), 10);
     assert!((d.state().orbit.pitch - 1.55).abs() < 1e-6, "{}", d.state().orbit.pitch);
@@ -513,6 +530,8 @@ fn a_drag_that_starts_on_a_panel_does_not_turn_the_camera() {
     // Nor does one on the view's own controls (the deflections' slider sits there): the slider moves instead, the
     // sign that the drag was taken.
     // Found by its label: the timeline's slider lies over the view too.
+    d.state_mut().overlays.controls = true;
+    d.settle();
     let view = d.regions()[4];
     let label = d.tr("ui-view-exaggeration");
     let slider = d.find_where("the deflections' slider over the view", |w| {
@@ -634,6 +653,29 @@ fn a_window_resize_keeps_the_machine_in_view() {
         d.camera_still();
         assert_eq!(corners_out_of_sight(&mut d), Vec::<Vec3>::new(), "{width} x {height}");
     }
+}
+
+/// A camera the user has moved stays where it is when the window changes; the view presets, a double click on the empty
+/// floor or another machine frame the machine again.
+#[test]
+fn a_camera_the_user_moved_stays_through_a_resize() {
+    let mut d = Driver::new();
+    d.resize(1280.0, 720.0);
+    d.camera_still();
+    let at = d.in_view();
+    d.drag(MouseButton::Left, at, Vec2::new(60.0, 10.0), 4);
+    d.camera_still();
+    let before = camera(&mut d);
+    d.resize(1920.0, 1080.0);
+    d.wait("the wider view", |d| d.state().view_rect[2] - d.state().view_rect[0] > 1000.0);
+    d.camera_still();
+    let after = camera(&mut d);
+    assert!(before.translation.distance(after.translation) < 1e-3, "{before:?} then {after:?}");
+    d.button_of("ui-view-iso");
+    d.wait("framed again", |d| !d.state().moved && !d.state().fit);
+    d.camera_still();
+    assert!(corners_out_of_sight(&mut d).is_empty());
+    assert!(camera(&mut d).translation.distance(before.translation) > 0.1);
 }
 
 #[test]
@@ -1252,22 +1294,6 @@ fn a_value_at_rest_beside_a_part_reads_without_a_minus() {
     assert_eq!(text(1234.5678, 1), "1234.6");
 }
 
-/// Four motors on a plate seen nearly edge-on, as a four-arm delta shows them at 1600 x 900: their points in one row,
-/// the view's controls over the left one. Placed one above another only, the last found no room and its dot sat inside
-/// the first one's label; beside their points all four fit, none over another or over the controls.
-#[test]
-fn labels_whose_points_lie_in_a_row_all_find_room() {
-    let room = egui::Rect::from_min_max(egui::pos2(276.0, 58.0), egui::pos2(1164.0, 644.0)).shrink(4.0);
-    let mut taken = vec![egui::Rect::from_min_max(egui::pos2(276.0, 58.0), egui::pos2(675.6, 238.0)).expand(4.0)];
-    for (x, y, width) in [(737.3, 209.4, 136.7), (671.0, 209.6, 133.8), (771.8, 209.8, 131.4), (700.4, 210.1, 138.0)] {
-        let size = egui::vec2(width + 10.0, 24.0);
-        let frame = label_place(egui::pos2(x, y), size, room, &taken);
-        let frame = frame.unwrap_or_else(|| panic!("no room for the label at {x}, {y} beside {taken:?}"));
-        assert!(room.contains_rect(frame) && !taken.iter().any(|t| t.intersects(frame)));
-        taken.push(frame);
-    }
-}
-
 /// The camera frames the tool's whole travel, not only the parts where the machine starts: the shipped lift starts at
 /// its lowest, 0.6 m, and rises to 1.4 m, which was cut off at the top of the view.
 #[test]
@@ -1779,12 +1805,12 @@ fn a_belt_is_picked_from_the_catalogue_list() {
 #[test]
 fn the_views_aids_switch_on_from_its_controls() {
     let mut d = Driver::new();
-    d.state_mut().overlays.controls = Some(true);
+    d.state_mut().overlays.controls = true;
     d.settle();
     let projection = |d: &mut Driver| {
         let world = d.app.world_mut();
         let (projection, occlusion) = world
-            .query_filtered::<(&Projection, Has<ScreenSpaceAmbientOcclusion>), With<WorldCamera>>()
+            .query_filtered::<(&Projection, Has<bevy::pbr::ScreenSpaceAmbientOcclusion>), With<WorldCamera>>()
             .single(world)
             .unwrap();
         (matches!(projection, Projection::Orthographic(_)), occlusion)
@@ -1811,6 +1837,8 @@ fn the_views_aids_switch_on_from_its_controls() {
     d.state_mut().overlays.ortho = true;
     d.frames(3);
     assert_eq!(projection(&mut d), (true, false));
+    // The machine is framed anew for it, and the camera glides there.
+    d.camera_still();
     let distance = d.state().orbit.distance;
     let scaling =
         d.app.world_mut().query_filtered::<&Projection, With<WorldCamera>>().single(d.app.world()).map(|p| match p {
@@ -1852,47 +1880,198 @@ fn the_grids_cells_have_a_round_size() {
     }
 }
 
-/// A part's look comes from its shape alone: a motor-like cylinder gets a flange, a thin wheel stays plain, a long bar
-/// of nearly square section is a profile along its long axis (the scene's x, y and z are the mesh's x, z and y), a plate
-/// and a strip stay boxes.
+/// The view's quality is picked from its controls and kept in the settings; what is worked out from the picture comes and
+/// goes with it: at low neither the shade in corners nor the glow nor a mirror, at high all of them.
 #[test]
-fn a_part_without_a_cad_mesh_looks_as_its_shape_says() {
-    let bar = |size: [f64; 3]| look(&Shape::Box { size });
-    assert_eq!(look(&Shape::Cylinder { radius: 0.04, length: 0.1 }), Look::Flanged);
-    assert_eq!(look(&Shape::Cylinder { radius: 0.1, length: 0.03 }), Look::Cylinder);
-    assert_eq!(look(&Shape::Cylinder { radius: 0.01, length: 0.5 }), Look::Cylinder);
-    assert_eq!(bar([1.4, 0.04, 0.04]), Look::Profile(0));
-    assert_eq!(bar([0.04, 1.4, 0.05]), Look::Profile(2));
-    assert_eq!(bar([0.04, 0.05, 1.4]), Look::Profile(1));
-    assert_eq!(bar([1.0, 0.5, 0.01]), Look::Box);
-    assert_eq!(bar([2.0, 0.3, 0.01]), Look::Box);
-    assert_eq!(bar([0.1, 0.1, 0.1]), Look::Box);
-    assert_eq!(look(&Shape::Segment { to: [1.0, 0.0, 0.0], width: 0.02 }), Look::Box);
+fn the_views_quality_is_picked_kept_and_put_in_place() {
+    let mut d = Driver::new();
+    d.state_mut().overlays.controls = true;
+    d.settle();
+    let drawn = |d: &mut Driver| {
+        let world = d.app.world_mut();
+        let (shade, glow) = world
+            .query_filtered::<(Has<bevy::pbr::ScreenSpaceAmbientOcclusion>, Has<Bloom>), With<WorldCamera>>()
+            .single(world)
+            .unwrap();
+        let mirror = world.query_filtered::<&Camera, With<stage::Mirror>>().single(world).unwrap();
+        (shade, glow, mirror.is_active)
+    };
+    assert_eq!(settings_of(d.state()).quality.as_deref(), Some("medium"));
+    for (quality, expected) in [
+        (Quality::Low, (false, false, false)),
+        (Quality::High, (true, true, true)),
+        (Quality::Medium, (true, true, false)),
+    ] {
+        let label = d.tr(&format!("ui-view-quality-{}", quality.id()));
+        let picked = d.tr(&format!("ui-view-quality-{}", d.state().overlays.quality.id()));
+        let shown = format!("{}: {picked}", d.tr("ui-view-quality"));
+        pick(&mut d, &shown, &label);
+        d.wait(&format!("{label} picked"), |d| d.state().overlays.quality == quality);
+        d.frames(3);
+        assert_eq!(drawn(&mut d), expected, "{label}");
+        // On high the view is drawn at twice its size, and its lines twice as wide to look the same.
+        let twice = if quality == Quality::High { 2.0 } else { 1.0 };
+        let world = d.app.world_mut();
+        let RenderTarget::Image(picture) =
+            world.query_filtered::<&RenderTarget, With<WorldCamera>>().single(world).unwrap().clone()
+        else {
+            panic!("the view is drawn into the window")
+        };
+        assert_eq!(world.resource::<GizmoConfigStore>().config::<PathGizmos>().0.line.width, 5.0 * twice, "{label}");
+        let size = world.resource::<Assets<Image>>().get(&picture.handle).unwrap().size().as_vec2();
+        let [left, top, right, bottom] = d.state().view_rect;
+        assert!((size - twice * Vec2::new(right - left, bottom - top)).abs().max_element() < 1.0, "{label}: {size}");
+        assert_eq!(settings_of(d.state()).quality.as_deref(), Some(quality.id()));
+    }
 }
 
-/// Every face of the profile bars faces outwards: each vertex's normal points away from the middle of the bar, which
-/// the section surrounds (it is star-shaped about it). Made by hand, the faces would otherwise be drawn inside out. The
-/// flanged cylinder stays within the unit cylinder it replaces, so that the part's size is still its scale.
+/// The compared run is drawn part for part, see-through and behind the machine where the two stand in the same place.
 #[test]
-fn the_drawn_meshes_face_outwards_and_keep_their_size() {
-    let positions =
-        |mesh: &Mesh| mesh.attribute(Mesh::ATTRIBUTE_POSITION).and_then(|a| a.as_float3()).unwrap().to_vec();
-    for axis in 0..3 {
-        let bar = profile_bar(axis);
-        let normals = bar.attribute(Mesh::ATTRIBUTE_NORMAL).and_then(|a| a.as_float3()).unwrap().to_vec();
-        let points = positions(&bar);
-        assert!(!points.is_empty() && points.len() == normals.len(), "the profile along {axis}");
-        for (p, n) in points.iter().zip(&normals) {
-            assert!(Vec3::from(*p).dot(Vec3::from(*n)) > 1e-4, "the profile along {axis}: {p:?} faces {n:?}");
-            assert!(p.iter().all(|c| c.abs() <= 0.5 + 1e-6), "the profile along {axis}: {p:?} is outside the unit box");
-        }
-        // The long side of the bar is the axis it was asked for.
-        let reach = |c: usize| points.iter().map(|p| p[c].abs()).fold(0.0, f32::max);
-        assert!((reach(axis) - 0.5).abs() < 1e-6, "the profile along {axis}: {} {} {}", reach(0), reach(1), reach(2));
+fn the_compared_run_is_drawn_behind_the_machine() {
+    let mut d = Driver::new();
+    d.settle();
+    start_ghost(&mut d.state_mut(), "effects.belt_stretch".into());
+    d.wait("the ghost", |d| !d.state().ghost_parts.is_empty());
+    assert_eq!(d.state().ghost_parts.len(), d.state().ghost.as_ref().unwrap().scene.parts.len());
+    let world = d.app.world_mut();
+    let ghosts: Vec<_> = world
+        .query_filtered::<&MeshMaterial3d<StandardMaterial>, With<GhostPart>>()
+        .iter(world)
+        .map(|m| m.0.clone())
+        .collect();
+    let materials = world.resource::<Assets<StandardMaterial>>();
+    assert!(!ghosts.is_empty());
+    for ghost in ghosts.iter().map(|g| materials.get(g).unwrap()) {
+        assert!(ghost.depth_bias < 0.0 && ghost.alpha_mode == AlphaMode::Blend, "{ghost:?}");
     }
-    let motor = positions(&flanged_cylinder());
-    assert!(motor.iter().all(|p| p[1].abs() <= 0.5 + 1e-6 && p[0].hypot(p[2]) <= 0.5 + 1e-6));
-    assert!(motor.iter().any(|p| p[1] > 0.49) && motor.iter().any(|p| p[1] < -0.49));
+}
+
+/// The turntable turns the camera by itself, and keeps the window awake for it; off, the view comes to rest and the
+/// paused window goes idle, as it does once a view button's glide has ended.
+#[test]
+fn the_turntable_turns_and_the_view_comes_to_rest_without_it() {
+    let mut d = Driver::new();
+    d.state_mut().model.set_paused(true);
+    d.camera_still();
+    d.wait("the paused window at rest", |d| !moving(d.state()));
+    d.state_mut().overlays.controls = true;
+    d.settle();
+    let label = d.tr("ui-view-turntable");
+    d.click(Role::CheckBox, &label);
+    let (yaw, pitch) = (d.state().orbit.yaw, d.state().orbit.pitch);
+    d.wait("the camera turning", |d| (d.state().orbit.yaw - yaw).abs() > 0.02);
+    assert!(moving(d.state()));
+    assert_eq!(d.state().orbit.pitch, pitch);
+    d.click(Role::CheckBox, &label);
+    d.wait("the camera at rest", |d| !d.state().overlays.turntable && !moving(d.state()));
+    d.button_of("ui-view-side");
+    d.wait("the camera on its way", |d| d.state().orbit.yaw == 90f32.to_radians());
+    d.wait("the camera arrived", |d| !moving(d.state()) && d.state().seen == Some(d.state().orbit));
+}
+
+/// A double click on a part brings the camera to it, one on empty space back to the whole machine.
+#[test]
+fn a_double_click_brings_the_camera_to_a_part_and_back() {
+    let mut d = Driver::new();
+    d.state_mut().model.set_paused(true);
+    d.camera_still();
+    let (whole, far) = (d.state().orbit.target, d.state().orbit.distance);
+    // The payload's middle, or whichever part the view shows there.
+    let part = d.state().model.scene.parts.iter().find(|p| p.id == "payload").cloned().expect("the default's payload");
+    let at = d.on_screen(to_bevy(part.pos));
+    d.click_at(at);
+    d.click_at(at);
+    d.wait("the camera sent to a part", |d| d.state().orbit.distance < 0.7 * far);
+    let picked = d.state().panels.part.expect("a part picked");
+    let on = d.state().model.scene.parts.iter().filter(|p| p.id == picked.0).nth(picked.1).cloned().unwrap();
+    assert!(d.state().orbit.target.distance(part_transform(&on).translation) < 1e-3, "{picked:?}");
+    d.camera_still();
+    // The view's lower left corner is empty floor.
+    let [left, _, _, bottom] = d.state().view_rect;
+    let empty = Vec2::new(left + 12.0, bottom - 60.0);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    d.click_at(empty);
+    d.click_at(empty);
+    d.wait("the camera sent back", |d| d.state().orbit.target.distance(whole) < 1e-3);
+    d.camera_still();
+    assert!((d.state().orbit.distance / far - 1.0).abs() < 0.05, "{} from {far}", d.state().orbit.distance);
+}
+
+/// At a display scale of 125, 150 and 200 %, and after the window was made smaller at each: the view's picture has a
+/// pixel for each of the screen's, its lines are as wide as at 100 %, the machine is framed whole, and a double click
+/// finds the part drawn under the pointer.
+#[test]
+fn picking_and_framing_hold_at_every_display_scale_and_window_size() {
+    let mut d = Driver::new();
+    d.state_mut().model.set_paused(true);
+    for (scale, width, height) in [
+        (1.25, 1600.0, 900.0),
+        (1.25, 1280.0, 720.0),
+        (1.5, 1600.0, 900.0),
+        (1.5, 1200.0, 760.0),
+        (2.0, 1600.0, 900.0),
+        (2.0, 1280.0, 720.0),
+    ] {
+        let case = format!("{width} x {height} at {scale}");
+        let window = d.window;
+        d.app.world_mut().get_mut::<Window>(window).unwrap().resolution =
+            WindowResolution::new((width * scale) as u32, (height * scale) as u32).with_scale_factor_override(scale);
+        let resized = WindowResized { window, width, height };
+        d.send(WindowEvent::WindowResized(resized.clone()));
+        d.send(resized);
+        d.frames(3);
+        d.state_mut().fit = true;
+        d.camera_still();
+        assert_eq!(corners_out_of_sight(&mut d), Vec::<Vec3>::new(), "{case}");
+        let [left, top, right, bottom] = d.state().view_rect;
+        assert!((right - left - (width - 700.0)).abs() < 1.0, "{case}: the view is {}", right - left);
+        let world = d.app.world_mut();
+        let target = world.query_filtered::<&RenderTarget, With<WorldCamera>>().single(world).unwrap().clone();
+        let RenderTarget::Image(picture) = target else { panic!("the view is drawn into the window") };
+        let size = world.resource::<Assets<Image>>().get(&picture.handle).unwrap().size().as_vec2();
+        assert!((size - scale * Vec2::new(right - left, bottom - top)).abs().max_element() <= 1.0, "{case}: {size}");
+        assert_eq!(world.resource::<GizmoConfigStore>().config::<PathGizmos>().0.line.width, 5.0 * scale, "{case}");
+        let part = d.state().model.scene.parts.iter().find(|p| p.id == "payload").cloned().expect("the payload");
+        let at = d.on_screen(to_bevy(part.pos));
+        d.click_at(at);
+        d.click_at(at);
+        d.wait(&format!("{case}: the camera sent to the part"), |d| d.state().moved);
+        assert_eq!(d.state().panels.part.as_ref().map(|p| p.0), Some("payload"), "{case}");
+        let away = d.state().orbit.target.distance(to_bevy(part.pos));
+        assert!(away < 1e-3, "{case}: {away} m off");
+        // The next click is a first one again.
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+}
+
+/// Every machine's parts are drawn: each has a mesh of its own, or is a strip of a belt that one mesh draws; and no
+/// motor is drawn as a plain box.
+#[test]
+fn every_part_of_every_machine_is_drawn() {
+    for entry in MACHINES {
+        let session = Session::start(entry, &entry.config()).unwrap();
+        let mut scene = None;
+        for _ in 0..500 {
+            scene = session.drain().into_iter().find_map(|e| if let Event::Scene(s) = e { Some(s) } else { None });
+            if scene.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let parts = scene.unwrap_or_else(|| panic!("{}: no scene", entry.id)).parts;
+        let belts: usize = belt::runs(&parts).iter().map(Vec::len).sum();
+        let mut strips = 0;
+        for part in &parts {
+            let design = look::design(part, &parts);
+            let pieces = look::pieces(design, look::size_of(part));
+            strips += usize::from(pieces.is_none());
+            assert!(pieces.is_none_or(|p| p.iter().any(|(_, s)| !s.is_empty())), "{}: {}", entry.id, part.id);
+            if part.id == "motor" && matches!(part.shape, Shape::Cylinder { .. }) {
+                assert!(matches!(design, Design::RoundMotor(_)), "{}: {design:?}", entry.id);
+            }
+        }
+        assert_eq!(strips, belts, "{}", entry.id);
+    }
 }
 
 /// `scene.meshes_dir` is relative to the config or machine file; a part's mesh is `<id>.glb` there, and a part without
@@ -2116,22 +2295,12 @@ fn a_click_in_the_view_adds_a_target_where_it_looked_and_a_drag_adds_none() {
     d.wait("the switch on", |d| d.state().panels.place);
     let aim = [0.5, 0.2];
     let place = d.state().model.scene_place(&aim).expect("a scene point");
-    let at = {
-        let world = d.app.world_mut();
-        let (camera, transform) =
-            world.query_filtered::<(&Camera, &GlobalTransform), With<WorldCamera>>().single(world).unwrap();
-        camera.world_to_viewport(transform, to_bevy(place)).expect("on screen")
-    };
+    let at = d.on_screen(to_bevy(place));
     // A drag from there turns the camera and adds nothing.
     d.drag(MouseButton::Left, at, Vec2::new(30.0, 0.0), 4);
     d.frames(3);
     assert_eq!(d.state().model.waypoints().len(), before.len());
-    let at = {
-        let world = d.app.world_mut();
-        let (camera, transform) =
-            world.query_filtered::<(&Camera, &GlobalTransform), With<WorldCamera>>().single(world).unwrap();
-        camera.world_to_viewport(transform, to_bevy(place)).expect("on screen")
-    };
+    let at = d.on_screen(to_bevy(place));
     d.click_at(at);
     d.wait("a target added", |d| d.state().model.waypoints().len() == before.len() + 1);
     let added = d.state().model.waypoints().pop().unwrap();
@@ -2199,10 +2368,7 @@ fn a_target_is_dragged_by_its_sphere_and_a_click_adds_after_the_one_asked_for() 
     d.wait("the switch on", |d| d.state().panels.place);
     let screen = |d: &mut Driver, pose: &[f64]| {
         let place = d.state().model.scene_place(pose).expect("a scene point");
-        let world = d.app.world_mut();
-        let (camera, transform) =
-            world.query_filtered::<(&Camera, &GlobalTransform), With<WorldCamera>>().single(world).unwrap();
-        camera.world_to_viewport(transform, to_bevy(place)).expect("on screen")
+        d.on_screen(to_bevy(place))
     };
     let at = screen(&mut d, &before[0]);
     let yaw = d.state().orbit.yaw;

@@ -360,3 +360,73 @@ resolver_mismatch_at_full_rad = 0.0015
 
 # The step the encoder's reading falls back to at severity 1, rad: a revolution in 2048. [estimate], bounds 1e-4 to 1e-2.
 encoder_step_at_full_rad = 0.003068
+
+# What a connection that has come loose passes before it slips at severity 1, as a share of the motor's peak torque (at severity s:
+# this over s, so a slightly loose one still passes the peak): a pulley, a pinion or a coupling's hub whose clamping screw has worked
+# loose. Hubs are chosen to hold two to three times the peak, and what is left of the screw's preload holds in proportion: 0.05 is a
+# screw at 2 % of it. [estimate], bounds 0.01 to 1.
+clamp_torque_share_at_full = 0.05
+
+# The same for a gearbox with several teeth stripped: what is left of the flanks rides over at a fiftieth of the peak. [estimate],
+# bounds 0.01 to 0.5.
+teeth_torque_share_at_full = 0.02
+
+# The play of a belt pulley on its shaft at severity 1 (a worn bore, a hammered key), rad: 0.01, 0.1 mm at the hub of a 20 mm shaft.
+# [estimate], bounds 1e-3 to 5e-2.
+pulley_play_at_full_rad = 0.01
+
+# The play of a ball screw's nut in its carriage at severity 1 (loose flange screws), m: 0.2 mm. [estimate], bounds 2e-5 to 1e-3.
+nut_play_at_full_m = 0.0002
+
+# The axial play of a ball screw's fixed bearing at severity 1 (worn, its lock nut undone), m: 0.1 mm, against the 1 to 5 um of a
+# preloaded pair. [estimate], bounds 1e-5 to 5e-4.
+bearing_play_at_full_m = 0.0001
+
+# What a loosened belt clamp holds at severity 1, as a share of the belt's pretension: 0.5, a clamp so loose that the belt loses
+# half its pretension through it at rest; at severity 0.5 it just holds the belt at rest and lets it out as the drive pulls, at
+# 0.1 it holds five times the pretension. [estimate], bounds 0.3 to 5.
+belt_clamp_share_at_full = 0.5
+
+# The friction of a web on the roller it is wrapped half round at severity 1, as the coefficient in Euler's exp(mu pi): 0.005, a
+# web that floats on the air it drags along and touches at its roughest spots alone, against 0.2 to 0.4 in contact (0.01 at
+# severity 0.5). [estimate], bounds 1e-4 to 0.1.
+web_friction_at_full = 0.005
+
+# The clearance in the pins or ball joints behind an arm's drive at severity 1, m: 0.2 mm, against the 10 to 30 um of new ones.
+# [estimate], bounds 2e-5 to 1e-3.
+pin_clearance_at_full_m = 0.0002
+
+# --- Structural failures: links, rods, anchors ---
+
+# The kink a bent arm link has in its middle at severity 1, rad: 0.02 (1.1 degrees; an arm that ran into something and was driven on is
+# off by millimetres at the flange, 10 mm on a lever of 0.5 m here). [estimate], bounds 0.005 to 0.1.
+link_bend_angle_at_full_rad = 0.02
+
+# What a cracked arm link keeps of its bending stiffness at severity 1: 0.5 (a crack through half a tube's section). [estimate], bounds
+# 0.1 to 0.9.
+crack_stiffness_left_at_full = 0.5
+
+# The nominal bending stress at the link's root a crack of severity 1 holds before it runs through, Pa: 80 MPa. A crack of half length a
+# in cast aluminium (K_Ic some 20 MPa sqrt(m)) holds K_Ic / sqrt(pi a), 80 MPa at a = 20 mm; at severity s, a being in proportion,
+# 80 MPa / sqrt(s). [estimate], bounds 2e7 to 2e8.
+crack_fracture_stress_at_full_pa = 8e7
+
+# Where along its length a link breaks, 0 at its joint to 1 at the next: 0.5. [estimate], bounds 0.1 to 0.9.
+link_break_at = 0.5
+
+# A delta's forearm rod along its line, once a rod has broken and the others carry a platform that is loose, N/m: 5e6. E A / L of a
+# carbon tube 14 x 11 mm (59 mm^2 at 85 GPa along it) over 1 m. [estimate], bounds 1e6 to 2e7.
+rod_axial_stiffness_n_m = 5e6
+
+# And its damping along its line, ball joints included, N s/m: 200, some 2 % of critical for the 4 kg of a loaded
+# platform (2 sqrt(5e6 x 4.2) = 9165), 10 % for the 0.2 kg of a rod's end alone.
+# [estimate], bounds 20 to 1000.
+rod_axial_damping_n_s_m = 200.0
+
+# A cable's pulley on the frame, given way towards the frame's middle, at severity 1, m: 0.03. A bracket bent or slipped on its
+# clamp. [estimate], bounds 0.005 to 0.1.
+cable_anchor_shift_at_full_m = 0.03
+
+# How much larger a winch's drum is with the cable lying on its own turns, at severity 1: 0.08. One layer of a 2 mm rope adds its
+# diameter to a drum of 25 mm radius. [estimate], bounds 0.02 to 0.2.
+drum_radius_added_at_full = 0.08

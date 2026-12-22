@@ -605,29 +605,44 @@ mod tests {
         assert_eq!(outbox.drain().len(), 1);
     }
 
-    /// The same through a session whose reader sleeps: what it then reads is bounded and ends with the
-    /// newest state, and the simulation thread was never held up.
+    /// The same through a session whose reader sleeps until samples have been dropped: what it then reads is bounded and
+    /// ends with the newest state, and the simulation thread was never held up. Waited for by what waits in the queue and
+    /// not by the clock, so that a loaded machine only takes longer.
     #[test]
     fn a_session_whose_reader_sleeps_still_delivers_the_newest_state() {
         let entry = sim_machines::MACHINES[0];
         let session = Session::start(entry, &entry.config()).unwrap();
         session.send(Request::Speed(100.0));
-        std::thread::sleep(Duration::from_millis(1500));
+        let start = Instant::now();
+        let patience = || {
+            assert!(start.elapsed() < Duration::from_secs(120), "the simulation thread stands still");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        // Looked at, not read: the oldest sample waiting is of 0.5 s once the first 500 have been dropped.
+        let time = |e: &Event| if let Event::Sample(s) = e { Some(s[0]) } else { None };
+        while session.events.lock().unwrap().events.iter().find_map(time).is_none_or(|oldest| oldest < 0.5) {
+            assert!(session.events.lock().unwrap().events.len() <= BACKLOG + 2, "more waits than is kept");
+            patience();
+        }
+        session.send(Request::Speed(1.0));
         let events = session.drain();
-        let times: Vec<f64> =
-            events.iter().filter_map(|e| if let Event::Sample(s) = e { Some(s[0]) } else { None }).collect();
-        assert!(times.len() <= BACKLOG && events.len() <= BACKLOG + 2, "{} events waited", events.len());
+        let mut times: Vec<f64> = events.iter().filter_map(time).collect();
+        assert_eq!(times.len(), BACKLOG);
+        assert!(events.len() <= BACKLOG + 2, "{} events waited", events.len());
         assert_eq!(events.iter().filter(|e| matches!(e, Event::Scene(_))).count(), 1);
-        std::thread::sleep(Duration::from_millis(100));
-        let newer: Vec<f64> =
-            session.drain().iter().filter_map(|e| if let Event::Sample(s) = e { Some(s[0]) } else { None }).collect();
-        // What was read first reaches up to where the next read goes on: nothing newer was dropped.
-        assert!(
-            !newer.is_empty() && (newer[0] - times[times.len() - 1] - 1e-3).abs() < 1e-9,
-            "{:?} then {:?}",
-            times.last(),
-            newer.first()
-        );
+        // What was read first reaches up to where the next read goes on: nothing newer was dropped. (Unless this thread
+        // did not run for so long that the queue was full again: then the read after that one tells.)
+        let newer = loop {
+            let newer: Vec<f64> = session.drain().iter().filter_map(time).collect();
+            match newer.len() {
+                0 => {}
+                BACKLOG => times = newer,
+                _ => break newer,
+            }
+            patience();
+        };
+        let last = times[times.len() - 1];
+        assert!((newer[0] - last - 1e-3).abs() < 1e-9, "{last} then {}", newer[0]);
     }
 
     /// Dropping a session (switching machine) does not wait for the simulation thread. With steps that

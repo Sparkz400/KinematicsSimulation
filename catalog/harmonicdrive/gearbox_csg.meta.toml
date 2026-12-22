@@ -49,6 +49,21 @@ rated_life_h: the life Ln of the catalogue's life formula L10 = Ln (Tr / Tav)^3 
 Source: Harmonic Drive LLC, Component Sets CSG/CSF, Engineering Data (TI-26108 REV 1, 08/2026), rating table 038-1.
   Extracted by catalog/tools/extract_harmonicdrive.py; the numbers are Harmonic Drive's, the layout is ours. CSG sizes
   14 to 65, all ratios printed (44 rows).
+Checked 2026-12-22 (cross-document, see below), no correction:
+  TI-26108 itself could not be had on 2026-12-22: harmonicdrive.net serves only a "Website Update" page and every document URL, the source's
+  among them, answers 404. So this table is NOT checked against its source document. It was cross-checked against another document of the
+  Harmonic Drive group, harmonicdrive.de, "Harmonic Drive Gears" (EN, 1053522, created 2025-09-22; url
+  https://www.harmonicdrive.de/fileadmin/Downloads/Produkte/Kataloge/Harmonic_Drive_Gears_EN_1053522.pdf), chapter 1.1 CSG-2A/HFUC-2A:
+  rating Tables 1.1.4 and 1.1.5 (printed pages 34 and 35), accuracy Table 1.1.9 and torsional stiffness Table 1.1.11 (pages 40 and 41).
+  HFUC-2A is the SE catalogue's name of the component sets sold as CSF in the US. Method: a script of the checking session reads those
+  tables from `pdftotext -raw` and compares rated torque T_N, repeated peak T_R, momentary peak T_M, average and maximum input speed (grease),
+  inertia, mass, T1, T2 and K1 to K3 (relative 0.6 %, inertia 6 %).
+  Result for CSG: all 44 rows agree in every one of those columns (T_N, T_R, T_M, speeds, inertia, mass, T1, T2, K1 to K3, 11 values a row).
+  Hysteresis loss: the ratio 30 and the ratio 80 and up rows agree (3 and 1 arcmin; size 8: 3, 3, 2; size 11: 3, 2); the 7 rows of ratio 50
+  (sizes 14 to 45) have 2 arcmin (5.8e-4 rad) here and "< 1.0" arcmin in the SE table, whose ratio column groups "50 and up" for sizes
+  14 and up. The two documents differ; which one the LLC edition TI-26108 follows is open, so the value stays as extracted.
+  Not checked at all (not in the SE document in the same form): motor_frame, clamping_hub_diameter_m (the SE tables not compared), and
+  efficiency_full_load (read off graphs; reading error stated above). rated_life_h was checked on 2026-11 against the SE German catalogue.
 '''
 
 [[sources]]
