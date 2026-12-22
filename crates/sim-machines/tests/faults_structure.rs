@@ -637,11 +637,12 @@ fn a_mended_four_arm_delta_can_lose_another_rod() {
 /// A belt that has skipped a tooth does not skip again each time another fault rebuilds the plant (a payload ramped up).
 #[test]
 fn a_tooth_skips_once_while_another_fault_rebuilds_the_plant() {
-    let skip = fault("belt", "tooth_skip", 1.0, 0.02);
+    // The skip comes at half its ramp, 0.05 s, and its severity goes on growing.
+    let skip = fault("belt", "tooth_skip", 1.0, 0.0).replace(" }", ", ramp_s = 0.1 }");
     let ramp = fault("payload", "mass_error", 1.0, 0.03).replace(" }", ", ramp_s = 0.05 }");
     let booked = |faults: &str| {
         let mut sim = sim("single-axis", &["effects.belt_tooth_jump = true"], faults);
-        sim.run(0.1, |_| {});
+        sim.run(0.12, |_| {});
         sim.fault_energy
     };
     let (alone, both) = (booked(&skip), booked(&format!("{skip}, {ramp}")));
