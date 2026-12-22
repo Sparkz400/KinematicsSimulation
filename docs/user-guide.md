@@ -2153,6 +2153,21 @@ Fault: no drive monitor tripped on it
 
 `--fault PART:KIND[:SEVERITY[:START_S]]` (severity 1 and start 0 where left out; it may repeat) injects the fault. It is an entry of the config's `[[fault]]` list: faults of one part and kind there and those of `[maintenance]` all act together (two friction faults multiply), whatever their order. The report names, per fault, the monitor that caught it and how long after the start, or says none did. A fault the machine cannot take stops the run with the reason and changes nothing. The severity is 0 (healthy) to 1 (as bad as the kind goes) and the law that turns it into a change of the part is in [`faults.toml`](../crates/sim-components/faults.toml) and `wear.toml`, replaced per config by `[fault_law.NAME]`; the shipped laws are estimates, see [what is not validated](validation.md#what-is-not-validated).
 
+**What tells a fault.** `sim-cli diagnose MACHINE --fault ...` runs two passes of the cycle with the faults and without them and names the signal that differs most (each motor's torque, current, speed and following error, each axis's position; the RMS of the difference over the healthy signal's range), and where in it to look: a line so many times per motor revolution, with its frequency at the run's top speed, or the stretch of the travel that holds 80 % of the difference. Where the fault has a geometry of its own (a bearing's ball pass, a dent's place) the last lines give what it predicts, to compare. A sharp fault (a broken tooth) shows strongest at a multiple of its order. In the app the button Diagnose in the Faults section does the same.
+
+```text
+$ sim-cli diagnose single-axis --fault bearing:inner_race
+Shows it best (difference as a share of the healthy signal's range): motor.m.following_error (RMS: healthy 3.9624e-3 rad, faulty 8.5875e-3 rad, difference 6.3390e-3 rad; 10.9 %)
+Look for a line per revolution of the motor (order, frequency at the run's top speed, height, share of the difference's variance): 5.42 × m (216.0 Hz), 2.028e-3 rad, 31 %
+The fault's own geometry gives this order or a multiple of it: 5.415 × m (215.9 Hz)
+Next: motor.m.torque (RMS: healthy 2.0057e-1 N m, faulty 2.6801e-1 N m, difference 8.8942e-2 N m; 9.8 %)
+Next: motor.m.current (RMS: healthy 4.4593e-1 A, faulty 5.9604e-1 A, difference 1.9789e-1 A; 9.8 %)
+```
+
+If neither a line nor a place stands out it says so: a change of level (more friction, a weaker motor) has none. It compares a simulation with itself; on a real machine the healthy run is a measurement taken when it was new.
+
+**Faults at one place.** A dent in the rail, dirt, a broken belt cord, a rack tooth: `--set 'fault=[{part="guide", kind="dent", position_m=0.3}]'` says where along the axis; without `position_m` it is the middle of the travel.
+
 **Wear of the whole machine.** `maintenance.level` (0 well kept, 1 neglected) or `maintenance.hours` (the age; 20 000 h is a life) puts every kind of wear the machine has values for at that severity at once. A neglected machine draws more energy for the same cycle and ends up further from its setpoints.
 
 **Into a running simulation.** From Python `sim.inject_fault(part, kind, severity)` (the fault begins now; a refused one raises with the reason and changes nothing), `ks.faults(config)` lists the table and `ks.fault_run(config, ...)` returns the report; the MCP server has `list_faults`, `inject_fault` (an entry of the session's config list, as `--fault`: it layers, so a repeat compounds and severity 0 does not clear), `clear_faults` and `run_with_faults`. A PLC writes `PART:KIND[:SEVERITY[:START_S]]` to the OPC UA node `command.fault` (a refusal is in `status.refused`); an FMU has the string input `command.fault` (its START_S on the importer's clock; one before the experiment's start counts as that start). A fault injected so (Python, OPC UA, FMU) replaces the injected fault of its part and kind that started before it, from its start, so the same fault again does not compound and severity 0 clears it (one injected to start earlier does not cancel one still to come); the faults of the config and of `[maintenance]` stay and act together with it (`fault[].injected` in the [config reference](config-reference.md#fault-fault_options-and-fault_law)).

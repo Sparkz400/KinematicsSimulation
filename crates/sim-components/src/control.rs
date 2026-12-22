@@ -1949,6 +1949,12 @@ impl Controller {
             "encoder_noise" => drive.faults.noise = severity * full,
             "encoder_eccentricity" => drive.faults.eccentricity = severity * full,
             "eccentric_load" => drive.faults.eccentric_load = severity * full,
+            "phase_lost" => drive.faults.phase_lost = (severity * full).min(1.0),
+            "commutation_offset" => drive.faults.commutation = severity * full,
+            "loop_gain_low" => drive.faults.gain_loss = severity * (1.0 - full),
+            "winding_resistance_up" => drive.faults.resistance_gain = severity * (full - 1.0),
+            "resolver_mismatch" => drive.faults.resolver = severity * full,
+            "encoder_resolution_loss" => drive.faults.coarse_step = severity * full,
             _ => return false,
         }
         true
@@ -2015,6 +2021,12 @@ impl Controller {
                 setpoints[k][0] += by;
             }
         }
+    }
+
+    /// The motors stand `shift` from where they stood because another gearbox was fitted: the axis is homed with it where it stands, so
+    /// the encoders read on as they did and the setpoints stay. What the axis then travels wrong is the ratio's.
+    pub fn motors_rehomed(&mut self, shift: &[f64]) {
+        self.drives.iter_mut().zip(shift).for_each(|(drive, by)| drive.faults.homed -= by);
     }
 
     /// One base step: runs whichever loops are due and sets the voltages the windings get over the step. Enabled, the

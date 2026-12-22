@@ -17,6 +17,8 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - Faults: a forced tooth skip (`belt/tooth_skip`) and a snap of one cable (`cable.<n>/snap`); the FMU state (format 7) now carries the faults injected before it; the planning copy of the controller begins every step with the machine's memory (the palletiser's inverse-kinematics start), so a fault at severity 0 is bit for bit the healthy run; a fault run in Python is capped by its base steps.
 - Faults: `segment.<n>/force_loss` for the coil segments of the mover track, and a Faults section in the app's Parameters tab (add, edit severity, start and ramp, remove; refused faults are said and leave the config as it was).
 - Faults: `motor.<id>/eccentric_load` (a once-per-revolution load torque on the shaft, `eccentric_load_at_full` of the peak torque; its work is the budget's row `fault`) and `gearbox/tooth_skip` (the single axis; the input jumps one tooth, no energy booked). The panel keeps a fault's pattern when another one is removed.
+- Faults that come back: once per revolution, tooth mesh or ball pass (`bearing`, `gearbox`, `coupling`, `pulley`, `idler`, `screw`, `roll`, `brake/dragging`) and at one place of the travel (`guide/dent`, `dry_zone`, `dirt`, `rail_step`, `cable_chain/snag`, `belt/cord_break`, `belt/foreign_body`, `rack/*`, `screw/lead_error`, with `position_m`); wrong parameters (`gearbox/wrong_ratio`, `belt/tooth_short`, `tooth_long`, `tensioner_stuck`, `ambient/drop`, one belt section `cut` or slack on machines from files, and more) and drive and encoder faults (`phase_lost`, `commutation_offset`, `loop_gain_low`, `winding_resistance_up`, `resolver_mismatch`, `encoder_resolution_loss`).
+- Fault diagnosis: `sim-cli diagnose MACHINE --fault ...` and the button Diagnose in the app's Faults section name the signal that shows a fault best and the order, frequency or place where to look.
 - `optimise` finds a way round obstacles for a move the straight line of which does not keep `profile.min_clearance_m`
   (`sim-components::route`, RRT-connect, several candidates ranked by planned time, verified against the verdicts);
   the way is listed as `cycle.segment[n].via_m`. The app's Parameters tab has an Obstacles editor (add, remove, name,
@@ -90,6 +92,8 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Fixed
 
+- `Machine::trains` of a machine from a file with a tool centre point took its screws' stiffness at the tool's height instead of the
+  slide's (portal-c: 25 % too soft in Z at the start pose); only the time-optimal planner's jerk room reads it.
 - The winder judges its gearboxes' planet bearing life (`gearbox-life`): it rates n2B 695 r/min at 65 N m, an estimate
   from Siemens' NRB080 with ratio 7 (bounds 353 to 1600 r/min); both lives were "not judged" before.
 - Ball screw life (`screw-life`): the two nut halves' lives are now combined as ISO 3408-5:2006, 7.2.3, Eq. (39.1)

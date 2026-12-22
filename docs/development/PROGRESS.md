@@ -5645,3 +5645,20 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
   gearbox-gearing-life (motor 1, only at bounds, was 140516 h) has no row now: no bound takes the torque above T2N
   (255 N m the highest). Self-collision 28.0 mm unchanged. Modes (`sim-cli modes delta-h4`): 36.2 Hz twice at the
   centre, 55.5 and 61.6 Hz (were 30.5, 46.8, 51.9), 23.9 Hz at the rim (20.1).
+
+## Faults that come back, wrong parameters, and a diagnosis (block D2, December 2026)
+
+- **Two generic elements** (`sim-components/src/disturb.rs`, 33 rules in `disturb.toml`): a torque n times per motor revolution (tooth mesh,
+  ball pass, cage, screw, pulley, idler, roll) and a force or a transmission error at one place of the travel (`position_m`).
+  `motor.<id>/eccentric_load` runs through the same code. Both book their work in the budget's row `fault` (seven of them in one cycle:
+  1e-4 J of 123 J unaccounted). Severity 0 is the healthy run bit for bit on every machine (`faults_matrix`).
+- **Parameter faults**: eleven rules in `wear.toml`, the belt's build errors, colder air, six drive and encoder kinds, and one belt section of a
+  machine from a file cut or slack (one belt of a CoreXY goes to 0 N, the other stays at 300 N).
+- **Diagnosis** (`diagnose.rs`, `sim-cli diagnose`, the app's Faults section): on the single axis a cracked inner race is found at 5.42 per
+  revolution (by hand 5.415), a dent in the middle of the travel in the 64 mm round it.
+- **Found on the way**: `ConfigMachine::trains` read a screw's stiffness at the tool tip's height, not the slide's (portal-c's Z at the start pose
+  4.79e7 against 6.43e7 N/m measured by a force on the tool). A fault's law was looked up by its kind alone, so a second kind of one name
+  (`ambient/drop` beside `payload/drop`) had none; it goes by the part now.
+- **Catalogue**: 160 of 255 rows built (123 before), 78 not built (130 before), 2 refused, 15 marked as no physics fault or no kind of their own.
+- **Open**: the pull of the transmitted force on a transmission error's slope, the changing radius of a roll or pulley, impacts and
+  resonances of a damaged race (its ripple is a sine), all amplitudes (estimates).

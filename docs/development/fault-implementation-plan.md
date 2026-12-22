@@ -283,6 +283,9 @@ the slider-crank (a 2-DOF model), a servo's true three-phase fault (torque-level
 machine without the elastic effects are refused with a message naming what to switch on. Counts (estimate): Phase 1
 about 45 catalogue rows, Phase 2 about 70, Phase 3 about 50, Phase 4 about 60, Phase 5 about 25, not built about 20.
 
+Counted in the catalogue after the disturbances of Phase 4 (December 2026, before slip, play and broken rods): of 255 rows 160 are
+built (26 of them in part), 2 refused, 15 no physics fault or no kind of their own, 78 not built.
+
 ## Risks
 
 - Faults in the plant object reach feedforward and the torque monitor: handled by the pristine model; spike 1 decides.
