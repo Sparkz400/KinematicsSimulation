@@ -176,6 +176,8 @@ stroke_m = 0.7
 incline_deg = 90.0
 # Shortest free belt span between the carriage and either end.
 span_min_m = 0.15
+# What hangs on the strokes: each belt's length and free spans at zero, the far wheels' places ([design] below).
+belt_x_m = 1.85
 
 [mass]
 carriage_kg = 20.0
@@ -798,7 +800,7 @@ pos = [450, -80]
 # Pulley around the idler at the far end back to the carriage: 3 span_min_m + 2 stroke - x.
 [[machine.section]]
 id = "2"
-length_m = 1.85
+length_m = "geometry.belt_x_m"
 axes = { x = -1 }
 pulleys = { pulley = -1 }
 pos = [450, 80]
@@ -816,3 +818,31 @@ axis = "x"
 friction = "friction_x"
 carries = ["carriage"]
 pos = [600, 200]
+
+# This machine's sizes, and what of the config hangs on each, as a machine's design.toml says it (docs/config-reference.md,
+# "design.toml"): the New machine dialog and sim-cli resize take them from here. [estimate] every min and max.
+[design]
+stays = [
+    "geometry.incline_deg",
+    "geometry.span_min_m",
+]
+
+[[design.dimension]]
+key = "geometry.stroke_m"
+min = 0.14
+max = 3.5
+scales = [
+    { key = "geometry.belt_x_m", power = 1.0, share = 0.756756756757 },
+]
+
+[[design.dimension]]
+key = "geometry.pulley_radius_m"
+min = 0.02
+max = 0.1
+scales = [
+    { key = "pulley.inertia_kgm2", power = 4.0 },
+]
+
+[[design.weight]]
+key = "mass.carriage_kg"
+count = 1.0

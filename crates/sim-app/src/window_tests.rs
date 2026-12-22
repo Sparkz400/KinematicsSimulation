@@ -2487,7 +2487,7 @@ fn the_new_machine_dialog_makes_a_machine_that_runs_its_cycle() {
     d.button_of("ui-new-machine");
     let field = |d: &mut Driver, path: &str| {
         let family = &sim_app::model::FAMILIES[0];
-        let label = d.state().model.new_machine_label(family.fields.iter().find(|f| f.path == path).unwrap());
+        let label = d.state().model.new_machine_label(family.fields().iter().find(|f| f.path == path).unwrap());
         beside(d, &label)
     };
     let stroke = field(&mut d, "geometry.stroke_m");
