@@ -99,6 +99,62 @@ pub struct FaultPart {
     pub needs: Option<&'static str>,
 }
 
+/// What a connection of a drive train holds the next part by, which says the ways it can come loose (`Loose`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LooseEnd {
+    /// Motor, gearbox and the driven part itself: the clamps of the coupling, the gearbox's teeth.
+    #[default]
+    Shaft,
+    /// A belt pulley on the shaft.
+    Pulley,
+    /// The pinion of a rack.
+    Pinion,
+    /// A ball screw, its nut in the carriage and its fixed bearing.
+    Screw,
+    /// A belt's end in its clamp on the carriage.
+    Clamp,
+    /// The web on a roller it turns.
+    Web,
+}
+
+/// A connection that can slip at a limit and rattle in a play: a drive train (`mech::Gearbox::loose`), a belt's end in its
+/// clamp, a web on its roller. A sound one has an infinite limit and no play and changes nothing, to the bit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Loose {
+    pub end: LooseEnd,
+    /// A gearbox is in the train, whose teeth can strip.
+    pub geared: bool,
+    /// The lever (m) at which the joints behind the drive have their pins, where they have any: a clearance c there is
+    /// a play of c / lever of the drive's output.
+    pub pin_lever: Option<f64>,
+    /// What it passes before it slips: N m at the motor for a drive train, N for a clamp, ln(T2 / T1) for a web.
+    pub limit: f64,
+    /// Half the play it has beside the gearbox's own backlash, in the output's unit (rad or m).
+    pub half_play: f64,
+    /// How far it has slipped since the start, in the output's unit (a clamp: m of belt paid out).
+    pub slipped: f64,
+    /// The work its friction has taken since it was last collected, J (`Sim` books it as the budget's fault row).
+    pub heat: f64,
+    /// The limit it had before `limit` fell in the run, until the end of the step after (0: it did not fall): what it held
+    /// beyond the new one it lets go of, a store's fall, and only the way beyond the old one is slid at the new.
+    pub fell_from: f64,
+}
+
+impl Default for Loose {
+    fn default() -> Self {
+        Self {
+            end: LooseEnd::Shaft,
+            geared: false,
+            pin_lever: None,
+            limit: f64::INFINITY,
+            half_play: 0.0,
+            slipped: 0.0,
+            heat: 0.0,
+            fell_from: 0.0,
+        }
+    }
+}
+
 /// A rating of one of the machine's own parts that the cycle is judged against (`Machine::rating_checks`), beside the
 /// checks every machine gets from its motors, drives, gearbox, guides and belts. The analysis follows the signal `signal`
 /// (one of `signal_infos`, among the base signals) over the measured pass.
@@ -198,6 +254,14 @@ pub struct CamMaster {
     pub speed: f64,
     pub period: f64,
     pub ramp_s: f64,
+}
+
+/// The axes' own coordinates on their motors (`Machine::axis_drive`): each axis's travel per radian of each motor, and how far
+/// axis i gives way per newton along axis j with the motors held, m/N (all 0 where rigid).
+#[derive(Debug, Clone)]
+pub struct AxisDrive {
+    pub moves: Vec<Vec<f64>>,
+    pub compliance: Vec<Vec<f64>>,
 }
 
 pub trait Machine: Send {
@@ -348,6 +412,23 @@ pub trait Machine: Send {
     fn steady_friction(&self, _tool_pos: &[f64], _tool_vel: &[f64], out: &mut [f64]) {
         out.fill(0.0);
     }
+    /// `steady_friction` along a plan that starts and stops, for the friction feedforward: a contact that sticks at rest
+    /// (a guide's bristles) keeps the force it slid with when the plan stops, and turns it over within its presliding
+    /// travel when the plan moves off again. `bristles` holds each such contact's state between the calls (empty: none is
+    /// bent yet; the machine sizes it), taken on by `dt` seconds at `tool_vel`. The default, for a machine whose contacts
+    /// let go at rest: `steady_friction`. `acc`, the plan's acceleration, is for a gearbox whose teeth lose a share of the
+    /// torque that accelerates the load too.
+    fn planned_friction(
+        &self,
+        pos: &[f64],
+        vel: &[f64],
+        _acc: &[f64],
+        _dt: f64,
+        _bristles: &mut Vec<f64>,
+        out: &mut [f64],
+    ) {
+        self.steady_friction(pos, vel, out);
+    }
 
     /// What limits the time-optimal plan among the machine's own parts: per check of `rating_checks` (in its order) the
     /// value of its signal in the loss-free rigid model at a tool pose, speed and acceleration (a screw's speed, its
@@ -384,6 +465,23 @@ pub trait Machine: Send {
     /// that does not take it.
     fn set_tool_force(&mut self, _force: &[f64]) -> bool {
         false
+    }
+    /// A force along each axis (N, one per axis) between its carriage and what carries it: a spot on its rail, an error of its
+    /// drive. It acts on the axis's own coordinate (`axis_state`) alone, so not on the frame under the rail, on what leans on
+    /// the carriage or on a joint beyond it, as `set_tool_force` does, and beside that one's force. Held until changed. Returns whether
+    /// the machine takes it; by default `false`.
+    fn set_axis_force(&mut self, _force: &[f64]) -> bool {
+        false
+    }
+    /// The axes' own coordinates and rates, where `set_axis_force` acts: by default the tool's (`tool_state`); without a
+    /// frame's sway, a lean or a tool centre point where the machine has one.
+    fn axis_state(&self, s: &[f64], pos: &mut [f64], vel: &mut [f64]) {
+        self.tool_state(s, pos, vel)
+    }
+    /// How the axes' own coordinates hang on the motors at a tool pose (`AxisDrive`). `None` by default: worked out from
+    /// `forward` and `trains`, which is right where each motor's train stretches by itself.
+    fn axis_drive(&self, _tool_pose: &[f64]) -> Option<AxisDrive> {
+        None
     }
     /// How many contact coordinates an obstacle's push acts on (`set_tool_force`): by default the tool's axes. A machine
     /// whose parts that can touch do not move with its tool alone (a load swinging under it, a dancer the web holds)
@@ -469,6 +567,31 @@ pub trait Machine: Send {
     /// Not called when a snapshot is restored or the machine rebuilt, where the state is already as the fault left it. Nothing by
     /// default.
     fn fault_event(&mut self, _state: &mut [f64], _part: &str, _kind: &str, _severity: f64) {}
+    /// The connections that can come loose (`Loose`) in the elastic model: each drive train's with the motor's index, a
+    /// belt's end in its clamp with its section's, a web's with its roller's. The simulation sets their limits and plays from
+    /// the faults in force and carries what they have slipped; `after_step` slides them. The rigid model has none, since
+    /// nothing in it winds up to the limit. None by default.
+    fn loose(&self) -> Vec<(usize, &Loose)> {
+        Vec::new()
+    }
+    /// The same connections, in the order of `loose`.
+    fn loose_mut(&mut self) -> Vec<&mut Loose> {
+        Vec::new()
+    }
+
+    /// The energy (J) a part that broke of itself within the last step (a cracked link under its load) put into the machine
+    /// (negative: took with it), once: booked in the budget's row `fault`. 0 by default.
+    fn take_fault_energy(&mut self) -> f64 {
+        0.0
+    }
+    /// What has broken and where the pieces are, beyond what the severities say (a crack that ran through, a link in free
+    /// fall): kept by a snapshot and carried to a rebuilt machine, but unlike `memory` never given to the controller's
+    /// healthy copy. Empty by default, of any length.
+    fn breakage(&self) -> Vec<f64> {
+        Vec::new()
+    }
+    /// Sets back what `breakage` gave, after the faults were set (`set_fault`); what no fault in force explains is dropped.
+    fn set_breakage(&mut self, _breakage: &[f64]) {}
 
     /// Per motor at a tool pose its elastic drive train (`Train`), for the time-optimal plan to keep back the speed the
     /// train's twist adds to the motor's: `None`, or no entry, where the train is rigid (no allowance).
@@ -656,17 +779,20 @@ pub trait Machine: Send {
         None
     }
 
+    /// Where the 13 states of a platform that a broken rod or arm lets go start (`sim_components::loose`), on a machine whose
+    /// config asks for such a break; zero until it comes. `None`: it has none.
+    fn loose_states(&self) -> Option<usize> {
+        None
+    }
+
     /// Carries a running state over to a machine rebuilt from a changed config.
     fn adopt_state(&self, old: &dyn Machine, old_state: &[f64]) -> Vec<f64> {
+        if let Some(state) = adopt_as_it_is(self, old, old_state) {
+            return state;
+        }
         let (n, motors) = (self.axes().len(), self.motors().len());
         let (mut pos, mut vel) = (vec![0.0; n], vec![0.0; n]);
         old.tool_state(old_state, &mut pos, &mut vel);
-        let (mut before, mut after) = (vec![0.0; motors], vec![0.0; motors]);
-        old.inverse(&pos, &mut before);
-        self.inverse(&pos, &mut after);
-        if old.state_len() == self.state_len() && before == after {
-            return old_state.to_vec();
-        }
         // The model changed its states (rigid <-> elastic) or its kinematics (ratio, pulley radius), and the
         // old motor and pulley angles belong to another tool pose now: kept, they would tear the belt. So the
         // same tool pose and speed, with belts and gears as they are at rest there. The controller goes on
@@ -676,6 +802,36 @@ pub trait Machine: Send {
         self.set_tool_velocity(&mut state, &vel);
         state
     }
+}
+
+/// `old_state` as `new` has it, where the two have the same kinematics (the same motor angles for the tool's pose, or none for a
+/// pose no motors hold) and the same states, a loose platform's (`Machine::loose_states`) come or gone. `None` otherwise.
+pub fn adopt_as_it_is<M: Machine + ?Sized>(new: &M, old: &dyn Machine, old_state: &[f64]) -> Option<Vec<f64>> {
+    /// As `sim_components::loose::STATES`.
+    const LOOSE: usize = 13;
+    let (n, motors) = (new.axes().len(), new.motors().len());
+    let (mut pos, mut vel) = (vec![0.0; n], vec![0.0; n]);
+    old.tool_state(old_state, &mut pos, &mut vel);
+    let (mut before, mut after) = (vec![0.0; motors], vec![0.0; motors]);
+    old.inverse(&pos, &mut before);
+    new.inverse(&pos, &mut after);
+    let apart = |by: f64| before.iter().zip(&after).any(|(a, b)| (a - b).abs() > by || a.is_nan() != b.is_nan());
+    let loose = old.loose_states().is_some_and(|at| old_state[at..at + LOOSE].iter().any(|v| *v != 0.0));
+    if loose && apart(1e-2) {
+        // Rods of another length would throw a loose platform about: a state that is none, which the simulation refuses.
+        return Some(vec![f64::NAN; new.state_len()]);
+    }
+    // (An inverse found by iteration ends some 1e-12 rad beside itself, from another start.)
+    if !loose && apart(1e-8) {
+        return None;
+    }
+    let mut state = old_state.to_vec();
+    match (old.loose_states(), new.loose_states()) {
+        (None, Some(at)) if at <= state.len() => drop(state.splice(at..at, [0.0; LOOSE])),
+        (Some(at), None) => drop(state.drain(at..at + LOOSE)),
+        _ => {}
+    }
+    (state.len() == new.state_len()).then_some(state)
 }
 
 /// The generalised force of a force on the contact coordinates (`Machine::set_tool_force`, by default the tool's) on each of the

@@ -527,6 +527,8 @@ impl ParallelScara {
             motors,
             rest_slack: 0.0,
         };
+        // A clearance in the elbows' pins or ball joints is the arm's play over its length.
+        scara.joints.iter_mut().for_each(|j| j.gearbox.loose.pin_lever = Some(la));
         scara.rest_slack = scara.rest_sag();
         Ok(scara)
     }
@@ -1168,16 +1170,15 @@ impl Machine for ParallelScara {
 
     /// The rigid model at theta'' = 0: each arm at theta' = J^-1 p', the stroke and the turn at their own speeds; per
     /// joint the motor shaft's friction (with the gearbox's drag) at i q' and the joint's own friction (bearings, the
-    /// Z guides and the nut's preload) through the gearbox as `rigid_solve` and `Extra::solve` take it: f(q') / (i loss).
+    /// Z guides and the nut's preload) with the gearbox's loss on it and on the weight (`Gearbox::friction_at_rotor`).
     fn steady_friction(&self, pos: &[f64], vel: &[f64], out: &mut [f64]) {
         let t = self.legs.inverse([pos[0], pos[1]]).unwrap_or([f64::NAN; 2]);
         let (_, j) = self.pose(t);
         let w = inverse(&j).map_or([f64::NAN; 2], |inv| mul(&inv, [vel[0], vel[1]]));
-        let joints =
-            self.joints.iter().zip(w).chain(self.extras.iter().map(|x| &x.joint).zip(vel[2..].iter().copied()));
-        for (k, (joint, v)) in joints.enumerate() {
-            let (i, friction) = (joint.ratio(), joint.friction.torque(v));
-            out[k] = joint.shaft.torque(i * v) + friction / (i * joint.gearbox.loss_factor(friction, v));
+        let extras = self.extras.iter().zip(&vel[2..]).map(|(x, v)| (&x.joint, *v, -x.weight(self.payload_share)));
+        for (k, (joint, v, load)) in self.joints.iter().zip(w).map(|(j, w)| (j, w, 0.0)).chain(extras).enumerate() {
+            out[k] = joint.shaft.torque(joint.ratio() * v)
+                + joint.gearbox.friction_at_rotor(joint.friction.torque(v), load, v);
         }
     }
 
@@ -1211,6 +1212,21 @@ impl Machine for ParallelScara {
         true
     }
 
+    fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        let extras = self.extras.iter().map(|x| &x.joint);
+        self.joints.iter().chain(extras).enumerate().map(|(k, j)| (k, &j.gearbox.loose)).collect()
+    }
+    fn loose_mut(&mut self) -> Vec<&mut sim_core::Loose> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        let extras = self.extras.iter_mut().map(|x| &mut x.joint);
+        self.joints.iter_mut().chain(extras).map(|j| &mut j.gearbox.loose).collect()
+    }
+
     /// The arms' gearboxes' hysteresis states move on to where the step ended (`Gearbox::commit`).
     fn after_step(&mut self, s: &mut [f64], _dt: f64) {
         if self.elastic {
@@ -1219,7 +1235,8 @@ impl Machine for ParallelScara {
             }
             let (at, n) = (self.planar_len(), self.extra_len());
             for (e, x) in self.extras.iter_mut().enumerate() {
-                x.joint.gearbox.commit(s[at + n * e + 3], s[at + n * e]);
+                let u = x.arm(&s[at + n * e..]);
+                x.joint.gearbox.commit_with(s[at + n * e + 3], s[at + n * e], u);
             }
         }
     }

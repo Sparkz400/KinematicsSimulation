@@ -278,9 +278,37 @@ commanded acceleration.
 - **Checked row by row against the PDF, none wrong:** Bahr 23 rows, Festo DSBC 7, Harmonic Drive SHG
   44, Rexroth CKR 11, Siemens S210 8 (shaft height 40). The Rexroth extraction script reproduces the
   CSV from the vendor's PDF.
-- **Never checked against a PDF (none on this machine):** Apex, Beckhoff, B&R, Gates, HIWIN,
-  Kollmorgen, Lenze, Megadyne, Mitsubishi, Neugart, SEW, Wittenstein, Yaskawa; Festo EGC / ELGA;
-  Harmonic Drive CSF / CSG; Rexroth MS2N / ctrlX.
+- **Checked against the vendor's current PDF on 2026-12-22, none wrong (catalogue round of 1.2.0):**
+  Apex AF 243 and PEII 368 rows, Neugart PLE 108, PLN 75 and PLFE 64, WITTENSTEIN SP+ 304 and TP+ 351.
+  The extraction scripts were run again on the files the sources' urls serve today (editions unchanged:
+  Apex 2025-02 and 2025-06, Neugart 05.2026, WITTENSTEIN files of 2025-11-26 and 2026-05-29) and give
+  every cell of the shipped tables; every printed value was also found in the text. Only the PDF's text
+  layer was compared (no page images), so a column shift that keeps the value count would pass. Each
+  table's notes name this.
+- **Harmonic Drive CSF / CSG: not checked against TI-26108** (harmonicdrive.net serves only a "Website
+  Update" page, every document URL answers 404 on 2026-12-22). Cross-checked against Harmonic Drive
+  SE's "Harmonic Drive Gears" (EN, 1053522, 2025-09), CSG-2A/HFUC-2A tables: all 44 CSG rows agree in
+  torques, speeds, inertia, mass and stiffness; of the CSF rows 29 have an HFUC counterpart (agree) and
+  the stiffness of all 73 agrees; the torques of the other 44 CSF rows stay unchecked. One disagreement
+  between the two documents: hysteresis loss at ratio 50 (2 arcmin here, "< 1.0" in the SE table; 7 CSG
+  and 13 CSF rows), unresolved until TI-26108 is back.
+- **Checked on 22 December 2026 against the vendor's PDF by a second reader, none wrong:** Gates 46 rows
+  (catalog 20166, 2025), Megadyne 43 belt rows and 126 tooth-load rows (MEGALINEAR 02.2026), HIWIN 203
+  ball screws, 4 mountings and 22 guide carriages (S99TE22-2009, G99TE24-2410; the page numbers in the metadata were
+  one too high and are corrected), Festo EGC-TB 5 and ELGA-TB 16 rows (2026/06, 2026/02). The EGC's
+  merged cells (speed, repeatability) were looked at on the rendered page 11.
+- **Not checkable at the moment:** THK (59 rows): tech.thk.com answers 503 (maintenance) and the full catalogue
+  on www.thk.com needs a login; the rows come from the script alone.
+- **Motors and drives checked on 22 December 2026 against the vendors' own documents** (each file's
+  `notes` say which edition and what; the extraction scripts were run on fresh text and reproduce the
+  files): Beckhoff AM8000 300 rows and its 10 shafts (rendered drawings), AL8000 30, AX5000 16, AX8000 12; B&R 8LS 109, ACOPOS P3 34; Lenze
+  MCS 54, m850 15, i950 18; Mitsubishi J5 motors 57, amplifiers 44; SEW CMP 57, MOVIDRIVE 30, CMP
+  shafts 7; Yaskawa Sigma-7 motors 37, SERVOPACKs 25, shafts 22; Rexroth ctrlX 59. Found wrong and
+  corrected: the paired SERVOPACK of the SGM7A-10D (400 V) was SGD7S-3R5D, the catalogue says
+  SGD7S-5R4D; four SGD7S minimum external resistances (210D, 260D: 18 ohm; 280D, 370D: 14.25 ohm) were
+  empty; both seen on the rendered pages 9 and 109. Nothing else differed.
+- **Not checked, document not obtainable:** Kollmorgen AKM, AKM2G and AKD (kollmorgen.com answers
+  with a Cloudflare bot check), Rexroth MS2N (the manual is behind a Rexroth sign-in).
 - **Known disagreement inside Siemens' documents:** catalogue D 21.4 prints 5 pole pairs for all
   sixteen 1FT7 High Dynamic motors; the per-motor data sheets say 8 poles (6 for the smaller sizes).
   The catalogue code takes the data sheet's.

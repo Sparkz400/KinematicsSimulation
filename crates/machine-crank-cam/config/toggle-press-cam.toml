@@ -55,6 +55,9 @@ tension_reserve = 0.8
 tension_margin_n = 0.0
 # The share of every limit the time-optimal plan may use, on top of the reserves above (1: all; 0.9 plans at 90 %).
 time_optimal_margin = 1.0
+# true: a time-optimal cycle or path keeps the limits judged over the whole cycle too (winding temperature, S1, RMS
+# current, gearbox torque and life, mean braking power), slower where it has to be; false: only those at each point.
+time_optimal_cycle_limits = true
 path_tolerance_m = 0.0
 min_clearance_m = 0.0
 # How far a planned path may leave a corner between two lines to round it instead of stopping there (as a CNC's
@@ -142,8 +145,9 @@ torque_feedforward = true
 # as its speed feedforward runs on: a SINAMICS drive's fine interpolation, which a position loop at the speed loop's
 # cycle (DSC) needs once the profile cycle is longer than the position cycle. Changes nothing while they are equal.
 fine_interpolation = true
-# Friction feedforward from the characteristic drive.friction_feedforward_* (S120 p3820-p3839). On: the flying saw's
-# characteristic is its carriage's friction; the others have none recorded (0 N m), so it changes nothing there.
+# Friction feedforward (S120 p3820-p3839): with drive.friction_feedforward_model = "machine" the friction of the
+# machine's own model along the plan, else the characteristic drive.friction_feedforward_*. On: the
+# flying saw's characteristic is its carriage's friction; the others add their own model's friction.
 friction_feedforward = true
 # The position loop closes on a load-side scale (S120 direct measuring system, drive.load_encoder_step) instead of
 # the motor encoder, which stays for the speed loop.
@@ -389,11 +393,11 @@ current_delay_cycles = 1
 velocity_delay_cycles = 1
 # [estimate] Stiff loops: near the dead centre the press force pushes the knee out of line (-F x'' at the crank,
 # +288 N m/rad at 11.5 kN), which the position loop has to hold; with kv 50 and kp 0.15 the crank rang at 4 Hz for a
-# second under the force. Kp 0.25 (0.3 left 33.5 degrees with friction off at the softest gearbox damping of the bounds)
-# and kv 140: a long move into the forming zone comes to rest moving 9.8 urad in 0.2 s (kv 100: 31 urad).
+# second under the force. Kp 0.24 (0.3 left 33.5 degrees with friction off at the softest gearbox damping of the bounds,
+# 0.25 34.8 at the start pose there since the gear's stiffness curve) and kv 140: a long move into the forming zone comes to rest moving 9.8 urad in 0.2 s (kv 100: 31 urad).
 # `sim-cli margins toggle-press --bands`: at least 37.7 degrees and 8.32 dB with friction off, 48 and 8.73 with it.
 kv_1_s = 140.0
-velocity_kp_nm_s_rad = 0.25
+velocity_kp_nm_s_rad = 0.24
 # [estimate]
 velocity_tn_s = 0.01
 velocity_feedforward_factor = 1.0
@@ -408,7 +412,7 @@ friction_feedforward_speed_rad_s = [10.0]
 friction_feedforward_torque_nm = [0.0]
 # With effects.friction_feedforward: "characteristic" adds the characteristic above; "machine" adds in its place the
 # friction of the machine's own model at the planned speed (guides, motor shaft, gearbox drag, joints).
-friction_feedforward_model = "characteristic"
+friction_feedforward_model = "machine"
 # The position setpoint passes a first-order lag of this time constant before the position loop compares it, so that
 # it arrives with the motor the speed feedforward moves (S120 p2536 balancing). 0: off, as commissioned by default.
 precontrol_balance_s = 0.0

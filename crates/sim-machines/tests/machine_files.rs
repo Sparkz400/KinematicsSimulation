@@ -1158,7 +1158,8 @@ fn a_machine_files_motors_are_named_after_the_axis_they_drive() {
 /// comment says) is its own model's friction at each speed: the guide's (F_c + c_v w r / i) r / (i eta) and the motor's
 /// T_c + c w, within 1 %. Until 14 December 2026 the induction lift's and the stepper axis's files carried the single
 /// axis's 0.084 and 0.192 N m (theirs 0.1577 and 0.274 N m at 2.5 and 120 rad/s; 0.0875 and 0.1271 N m at 2.5 and
-/// 31.25 rad/s). A characteristic of zeros is none, and the machine's own friction (`"machine"`) has none to check.
+/// 31.25 rad/s). A characteristic of zeros is none; one that is not the
+/// shipped model (the single axis takes the machine's own friction, `"machine"`) still has to be right.
 #[test]
 fn a_belt_axis_friction_characteristic_is_its_own_models_friction() {
     let mut entries: Vec<&'static MachineEntry> = MACHINES.to_vec();
@@ -1171,15 +1172,13 @@ fn a_belt_axis_friction_characteristic_is_its_own_models_friction() {
     let mut checked = 0;
     for entry in entries {
         let cfg = entry.config();
-        let model = cfg.get("drive.friction_feedforward_model").ok().and_then(|v| v.as_str().map(str::to_string));
         let (Ok(torques), Ok(speeds)) =
             (cfg.f64s("drive.friction_feedforward_torque_nm"), cfg.f64s("drive.friction_feedforward_speed_rad_s"))
         else {
             continue;
         };
         let keys = ["geometry.pulley_radius_m", "friction_x.coulomb_n", "motor.friction_coulomb_nm"];
-        if model.as_deref() != Some("characteristic")
-            || torques.iter().all(|t| *t == 0.0)
+        if torques.iter().all(|t| *t == 0.0)
             || keys.iter().any(|k| cfg.get(k).is_err())
             || (entry.build)(&cfg).unwrap().motors().len() != 1
         {

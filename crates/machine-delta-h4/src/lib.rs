@@ -77,6 +77,17 @@
 //! the elbow at its tip (`beam::cantilever_first_frequency`) the arm's mode read 0.95 % low, and its sag under its own
 //! weight and the elbow's 2.3 % high; with the static shape +0.23 % and exact.
 
+//!
+//! A forearm rod broken (`Machine::set_fault`: `rod.1` to `rod.8`, `rod_break`, from severity 0.5; 2 k - 1 and 2 k hang on arm k)
+//! leaves the plate where the arms put it. Its seven rods hold what can move, the place p, the slide h and the plate's three turns:
+//! a whole pair k lets the plate turn only about an axis at right angles to n_k = u_k x a_k (both rods keep their length:
+//! u_k . (w x a_k) = 0), and the n_k of the three whole pairs span all directions as long as the rods lean (at the centre
+//! det = 2 u_v^2 u_h, u_v and u_h the forearm's upright and level part). So w = 0, and the rod left of the broken pair holds its arm's
+//! constraint alone. (The 3-axis delta has two whole pairs left, and its platform tilts.) What the fault does is the rod's mass, off
+//! the elbow, the plate part and between (`rod_lost`), and that rod's fall. A second rod, or an arm, would let the plate go; that is
+//! refused.
+
+use sim_components::fallen::Fallen;
 use sim_components::joint::RotaryJoint;
 use sim_components::mech::ThermalFeedback;
 use sim_core::{
@@ -634,6 +645,9 @@ pub struct H4 {
     motors: [MotorInfo; 4],
     /// `Machine::setpoint_slack`, worked out once (`rest_sag`).
     rest_slack: f64,
+    /// A broken forearm rod, 0 to 7, and where it has fallen to.
+    rod_lost: Option<usize>,
+    fallen: Option<Fallen>,
 }
 
 // Elastic state: [theta 1..4, omega 1..4, rotor angle 1..4, rotor speed 1..4, brake 1..4], then with
@@ -825,8 +839,24 @@ impl H4 {
                 MotorInfo { id: "4", key: "motor-arm-4" },
             ],
             rest_slack: 0.0,
+            rod_lost: None,
+            fallen: None,
         };
+        // A clearance in the elbows' pins or ball joints is the arm's play over its length.
+        h4.joints.iter_mut().for_each(|j| j.gearbox.loose.pin_lever = Some(la));
         h4.rest_slack = h4.rest_sag();
+        // One rod: a second one would let the plate go (see the crate's doc). One taken back (severity below 0.5) is whole.
+        let broken: Vec<&str> = cfg.array("fault").map_or(Vec::new(), |all| {
+            let breaks = all.iter().filter(|f| f.get("kind").and_then(|v| v.as_str()) == Some("rod_break"));
+            let broken = breaks.filter(|f| {
+                let severity = f.get("severity");
+                severity.is_none_or(|v| v.as_float().or(v.as_integer().map(|i| i as f64)).is_some_and(|s| s >= 0.5))
+            });
+            broken.filter_map(|f| f.get("part").and_then(|v| v.as_str())).collect()
+        });
+        if let Some(second) = broken.iter().find(|part| **part != broken[0]) {
+            return Err(ConfigError::Part("error-fault-not-modelled", format!("{second}: rod_break")));
+        }
         Ok(h4)
     }
 
@@ -1052,9 +1082,22 @@ impl H4 {
             }
             if self.weight_shift != 0.0 {
                 // The lumped forearms' weight at their middles: the split's excess at the elbow weighs on the plate end.
-                load.2[i] -= self.g * self.weight_shift * self.legs.la * t[i].cos();
+                let shift = self.weight_shift * self.rods_left(i);
+                load.2[i] -= self.g * shift * self.legs.la * t[i].cos();
                 let (jq, _) = point(SIDE[i]);
-                (0..N).for_each(|c| load.2[c] -= self.weight_shift * self.g * jq[2][c]);
+                (0..N).for_each(|c| load.2[c] -= shift * self.g * jq[2][c]);
+            }
+            // With a rod broken its pair is half of it: the share it put at the elbow and at the plate part comes off.
+            let left = self.rods_left(i);
+            if left < 1.0 {
+                let (la, [at_elbow, at_plate]) = (self.legs.la, self.rod_ends());
+                load.0[i][i] -= la * la * at_elbow;
+                load.2[i] -= self.g * la * at_elbow * t[i].cos();
+                if N == 8 {
+                    load.0[4 + i][4 + i] -= at_elbow;
+                }
+                let (jq, aq) = point(SIDE[i]);
+                add_point(&mut load, -at_plate, &jq, aq, self.g);
             }
             if self.m_rod_middle == 0.0 && self.rod_spin == 0.0 {
                 continue;
@@ -1076,13 +1119,14 @@ impl H4 {
             let ae = d2.map(|v| v * w[i] * w[i]);
             if self.m_rod_middle > 0.0 {
                 let jm = std::array::from_fn(|r| std::array::from_fn(|c| 0.5 * (jq[r][c] + je[r][c])));
-                add_point(&mut load, self.m_rod_middle, &jm, std::array::from_fn(|k| 0.5 * (aq[k] + ae[k])), self.g);
+                let mean = std::array::from_fn(|k| 0.5 * (aq[k] + ae[k]));
+                add_point(&mut load, left * self.m_rod_middle, &jm, mean, self.g);
             }
             if self.rod_spin > 0.0 {
                 let ju = std::array::from_fn(|r| std::array::from_fn(|c| jq[r][c] - je[r][c]));
                 let accel = std::array::from_fn(|k| aq[k] - ae[k]);
                 let moved: V3 = std::array::from_fn(|k| elbow[k] + y[i] * axis[k]);
-                self.add_spin(&mut load, axis, sub(self.legs.end(i, x), moved), &ju, &qv, accel);
+                self.add_spin(&mut load, left * self.rod_spin, axis, sub(self.legs.end(i, x), moved), &ju, &qv, accel);
             }
         }
         load
@@ -1094,7 +1138,17 @@ impl H4 {
     /// g = -sigma / (L (L^2 - sigma^2)) J_u^T (u x a); it adds I g g^T to the mass matrix and
     /// I (s0' g + s J_u^T (u' x u) / L^3) to the velocity term (s0' the spin's rate at no acceleration of the
     /// coordinates, u'' = `accel`).
-    fn add_spin<const N: usize>(&self, load: &mut LoadN<N>, a: V3, u: V3, ju: &[[f64; N]; 3], w: &[f64; N], accel: V3) {
+    #[allow(clippy::too_many_arguments)]
+    fn add_spin<const N: usize>(
+        &self,
+        load: &mut LoadN<N>,
+        inertia: f64,
+        a: V3,
+        u: V3,
+        ju: &[[f64; N]; 3],
+        w: &[f64; N],
+        accel: V3,
+    ) {
         let l = self.legs.lb;
         let du: V3 = std::array::from_fn(|r| (0..N).map(|c| ju[r][c] * w[c]).sum());
         let (sigma, n) = (dot(a, u), dot(a, cross(du, u)));
@@ -1107,10 +1161,33 @@ impl H4 {
         let turn = cross(du, u).map(|v| v / l.powi(3));
         for r in 0..N {
             for c in 0..N {
-                load.0[r][c] += self.rod_spin * g[r] * g[c];
+                load.0[r][c] += inertia * g[r] * g[c];
             }
-            load.1[r] += self.rod_spin * (ds * g[r] + s * (0..3).map(|k| ju[k][r] * turn[k]).sum::<f64>());
+            load.1[r] += inertia * (ds * g[r] + s * (0..3).map(|k| ju[k][r] * turn[k]).sum::<f64>());
         }
+    }
+
+    /// How much of arm i's pair of rods is there.
+    fn rods_left(&self, i: usize) -> f64 {
+        if self.rod_lost.is_some_and(|r| r / 2 == i) { 0.5 } else { 1.0 }
+    }
+
+    /// What one rod puts at its elbow and at its plate part, kg.
+    fn rod_ends(&self) -> [f64; 2] {
+        let elbow = 0.5 * self.forearm_share * self.m_forearms;
+        [elbow, 0.5 * (self.m_forearms - self.m_rod_middle) - elbow]
+    }
+
+    /// The broken rod as it was when it still hung there: its ends and their velocities.
+    fn rod_at(&self, s: &[f64], r: usize) -> [(V3, V3); 2] {
+        let ((e, ew), (y, yv), (x, j, jy), i) = (self.elbows(s), self.lateral(s), self.pose_at(s), r / 2);
+        let xv: V4 = std::array::from_fn(|r| dot4(j[r], ew) + dot4(jy[r], yv));
+        let (d1, a) = (self.legs.elbow(i, e[i])[1], self.legs.tangent(i));
+        let (from, to) = self.legs.rods_moved(i, e[i], y[i], x, self.plate_radius, self.rod_spacing)[r % 2];
+        [
+            (from, std::array::from_fn(|k| d1[k] * ew[i] + a[k] * yv[i])),
+            (to, std::array::from_fn(|k| xv[k] + SIDE[i] * xv[3] * self.legs.slide[k])),
+        ]
     }
 
     /// The rigid model's load: the tool turning with the slide.
@@ -1321,6 +1398,14 @@ impl H4 {
                     * ((2.0 * self.m_part + self.carried()) * x[2] + self.m_rod_middle * middles
                         - self.arm_moment * sines(t))
             };
+        // A broken rod's weight comes off where it hung, from its middle (its mass is out of the mass matrix already).
+        let potential = match self.rod_lost {
+            Some(r) => {
+                let [(from, _), (to, _)] = self.rod_at(s, r);
+                potential - self.g * 0.25 * self.m_forearms * (from[2] + to[2])
+            }
+            None => potential,
+        };
         let mut elastic: f64 = (0..4).map(|k| self.joints[k].stop_energy(t[k])).sum();
         if let Some(b) = self.bending {
             let (bend, _) = self.bend(s);
@@ -1791,12 +1876,20 @@ impl Machine for H4 {
                 add_point(&mut f, -at_elbow, std::array::from_fn(|k| elbow[k] + out[k]), elbow_v);
                 add_point(&mut f, -at_plate, end, end_v);
                 add_point(&mut f, 2.0 / 3.0 * m_fb, middle, std::array::from_fn(|k| 0.5 * (elbow_v[k] + end_v[k])));
+                if self.rods_left(i) < 1.0 {
+                    let [a, b] = self.rod_at(s, self.rod_lost.expect("a pair short of one"));
+                    let m = -0.5 * m_fb;
+                    add_point(&mut f, m / 6.0, a.0, a.1);
+                    add_point(&mut f, m / 6.0, b.0, b.1);
+                    let mean = |a: V3, b: V3| std::array::from_fn(|k| 0.5 * (a[k] + b[k]));
+                    add_point(&mut f, m * 2.0 / 3.0, mean(a.0, b.0), mean(a.1, b.1));
+                }
                 if self.rod_spin > 0.0 {
                     let (u, du) = (sub(end, elbow), std::array::from_fn(|k| end_v[k] - elbow_v[k]));
                     let (l, a) = (self.legs.lb, self.legs.tangent(i));
                     let sigma = dot(a, u);
                     let spin = -sigma * dot(a, cross(du, u)) / (l * (l * l - sigma * sigma));
-                    add_spin(&mut f, u.map(|v| v / l), self.rod_spin, spin);
+                    add_spin(&mut f, u.map(|v| v / l), self.rods_left(i) * self.rod_spin, spin);
                 }
             }
         }
@@ -1984,9 +2077,8 @@ impl Machine for H4 {
     }
 
     /// The rigid model at a steady speed, theta' = J^-1 (p', c' / kappa): per arm the joint's friction f(theta')
-    /// through the gearbox as `rigid_solve` takes it, f / (i loss), plus the motor shaft's friction (with the gearbox's
-    /// drag) at i theta'. The loss factor is the one of what the gearbox passes at rest, f - Q_g, as in `rigid_solve`;
-    /// the weight itself is the rigid feedforward's. The amplifier's damping does not work at a steady speed; the brake
+    /// with the gearbox's loss on it and on the weight -Q_g (`Gearbox::friction_at_rotor`), plus the motor shaft's
+    /// friction (with the gearbox's drag) at i theta'; the weight itself is the rigid feedforward's. The amplifier's damping does not work at a steady speed; the brake
     /// is released and the stops are not touched in a move.
     fn steady_friction(&self, pos: &[f64], vel: &[f64], out: &mut [f64]) {
         let x = self.coordinates(pos);
@@ -1997,8 +2089,8 @@ impl Machine for H4 {
         for k in 0..4 {
             let joint = &self.joints[k];
             let at_arm = joint.friction.torque(w[k]);
-            let loss = joint.gearbox.loss_factor(at_arm - gravity[k], w[k]);
-            out[k] = joint.shaft.torque(joint.ratio() * w[k]) + at_arm / (joint.ratio() * loss);
+            out[k] =
+                joint.shaft.torque(joint.ratio() * w[k]) + joint.gearbox.friction_at_rotor(at_arm, -gravity[k], w[k]);
         }
     }
 
@@ -2067,13 +2159,58 @@ impl Machine for H4 {
         true
     }
 
+    fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        self.joints.iter().enumerate().map(|(k, j)| (k, &j.gearbox.loose)).collect()
+    }
+    fn loose_mut(&mut self) -> Vec<&mut sim_core::Loose> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        self.joints.iter_mut().map(|j| &mut j.gearbox.loose).collect()
+    }
+
     /// The gearboxes' hysteresis states move on to where the step ended (`Gearbox::commit`).
-    fn after_step(&mut self, s: &mut [f64], _dt: f64) {
+    fn after_step(&mut self, s: &mut [f64], dt: f64) {
+        let g = self.g;
+        self.fallen.iter_mut().for_each(|piece| piece.advance(dt, g));
         if self.elastic {
             for k in 0..4 {
                 self.joints[k].gearbox.commit(s[8 + k], s[k]);
             }
         }
+    }
+
+    fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
+        sim_components::loose::Loose::rod_parts(8).collect()
+    }
+    /// One rod (see the crate's doc); a second one is refused.
+    fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
+        let rod = if kind == "rod_break" { sim_components::loose::Loose::rod_of(8, part) } else { None };
+        let Some(rod) = rod else { return false };
+        match (severity >= 0.5, self.rod_lost) {
+            (true, Some(other)) if other != rod => return false,
+            (true, _) => self.rod_lost = Some(rod),
+            (false, Some(other)) if other == rod => (self.rod_lost, self.fallen) = (None, None),
+            (false, _) => {}
+        }
+        true
+    }
+    fn fault_event(&mut self, state: &mut [f64], _part: &str, _kind: &str, _severity: f64) {
+        if let (Some(r), None) = (self.rod_lost, &self.fallen) {
+            let [a, b] = self.rod_at(state, r);
+            self.fallen = Some(Fallen::bar(a, b, self.axes[2].min));
+        }
+    }
+    fn breakage(&self) -> Vec<f64> {
+        let mut out = Vec::new();
+        self.fallen.iter().for_each(|piece| piece.write(&mut out));
+        out
+    }
+    fn set_breakage(&mut self, mut breakage: &[f64]) {
+        self.fallen = self.rod_lost.and_then(|_| Fallen::read(&mut breakage));
     }
 
     /// The gearboxes, in the order of `thermal_parts`.
@@ -2247,7 +2384,8 @@ impl Machine for H4 {
                 [0.2, 0.22, 0.26],
             ));
             // The two rods of the forearm pair, apart along the elbow's axis (tangential to the base).
-            for (from, to) in self.legs.rods_moved(k, t[k], y[k], x, self.plate_radius, self.rod_spacing) {
+            let rods = self.legs.rods_moved(k, t[k], y[k], x, self.plate_radius, self.rod_spacing);
+            for (_, (from, to)) in rods.into_iter().enumerate().filter(|(i, _)| self.rod_lost != Some(2 * k + i)) {
                 out.parts.push(Part::new("forearm", Shape::Segment { to, width: ROD_WIDTH }, from, [0.15, 0.15, 0.15]));
             }
             out.labels.push(Label {
@@ -2262,6 +2400,7 @@ impl Machine for H4 {
             out.parts.push(Part::new("plate-part", Shape::Segment { to, width: PLATE_WIDTH }, from, [0.55, 0.55, 0.6]));
         }
         out.parts.extend(self.on_carriage(p));
+        self.fallen.iter().for_each(|piece| piece.draw(ROD_WIDTH, &mut out.parts));
         // A bar under the carriage, turned with the tool.
         let (from, to) = self.tool_bar(p, c);
         out.parts.push(Part::new("tool", Shape::Segment { to, width: TOOL_BAR_WIDTH }, from, [0.85, 0.75, 0.2]));
@@ -2294,11 +2433,11 @@ impl Machine for H4 {
         let capsule = |(from, to): (V3, V3), width: f64| sim_core::Capsule { from, to, radius: width / 2.0 };
         let mut out: Vec<_> = self.plate_bars(x).into_iter().map(|bar| capsule(bar, PLATE_WIDTH)).collect();
         for k in 0..4 {
-            out.extend(
-                self.legs
-                    .rods_moved(k, t[k], y[k], x, self.plate_radius, self.rod_spacing)
-                    .map(|rod| capsule(rod, ROD_WIDTH)),
-            );
+            let rods = self.legs.rods_moved(k, t[k], y[k], x, self.plate_radius, self.rod_spacing);
+            // Of a broken rod (`rod_lost`) its joint on the plate is left, so that the others keep their places in the list.
+            out.extend((0..).zip(rods).map(|(r, (top, plate))| {
+                capsule((if self.rod_lost == Some(2 * k + r) { plate } else { top }, plate), ROD_WIDTH)
+            }));
             out.push(capsule(self.arm(k, t, y), ARM_WIDTH));
         }
         out.push(capsule(self.tool_bar([x[0], x[1], x[2]], self.turn(s).0), TOOL_BAR_WIDTH));

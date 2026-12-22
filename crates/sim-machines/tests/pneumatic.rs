@@ -14,6 +14,20 @@ fn entry() -> &'static MachineEntry {
     load_file(&path).unwrap_or_else(|e| panic!("{e}"))
 }
 
+/// The friction feedforward of the servo X passes through the cylinders' wrapper (which gave 0). By hand at 1 m/s with the
+/// 0.5 kg part held: the guide (15 N x (200 + 6 g) / (200 + 5.5 g) + 20 N s/m x 1 m/s) x 0.02 m / (5 x 0.95) = 0.148588 N m,
+/// the motor shaft at 250 rad/s 0.02 + 1e-4 x 250 = 0.045 N m.
+#[test]
+fn the_servo_x_s_friction_passes_through() {
+    let machine = (entry().build)(&entry().config()).unwrap();
+    let (mut steady, mut planned) = ([0.0], [0.0]);
+    machine.steady_friction(&[0.5], &[1.0], &mut steady);
+    machine.planned_friction(&[0.5], &[1.0], &[0.0], 1e-3, &mut Vec::new(), &mut planned);
+    for torque in [steady[0], planned[0]] {
+        assert!((torque - 0.193588).abs() < 1e-6, "{steady:?} {planned:?}");
+    }
+}
+
 /// Runs the cycle for `seconds` and records each named signal of `ids` every step.
 fn run(cfg: &Config, seconds: f64, ids: &[&str]) -> Vec<Vec<f64>> {
     let mut sim = Sim::new(entry(), cfg).unwrap();

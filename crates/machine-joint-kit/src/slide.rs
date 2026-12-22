@@ -75,6 +75,7 @@ pub fn build(cfg: &Config, kind: Kind) -> Result<Box<dyn Machine>, ConfigError> 
         Kind::Rack => {
             let rack = RackPinion::from_config(cfg)?;
             rack.converter().apply_to(cfg, &mut joint, carriage)?;
+            joint.gearbox.loose.end = sim_core::LooseEnd::Pinion;
             let lever = rack.radius();
             let efficiency = joint.extra_efficiency;
             (Drive::Rack(rack, efficiency), Some(lever))

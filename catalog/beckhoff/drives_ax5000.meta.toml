@@ -26,6 +26,7 @@ dc_link_capacitance: 235 uF printed once across the AX5101 to AX5106 and across 
 Empty because the document does not give them: the nominal DC link voltage, the resistance of the internal braking
   resistors, the chopper's switch-on voltage and the overvoltage trip level. The document gives a maximum DC link
   voltage of 875 V DC; it does not say whether that is the trip level, so it is not taken.
+Checked 2026-12-22 row by row against AX5000 system manual (hardware 2), version 3.2.3 (2023-09-29), the source's edition, sections 6.2.2 to 6.2.4 (pages 32 to 34): all 16 rows, every value found in the tables (rated and peak current, 7 s / 3 s, DC link capacitance, internal braking resistor power, peak braking power, minimum resistance). Where a cell spans several columns (the 14 kW of AX5101 to AX5106, 235 microfarad of AX5101 to AX5106, 900 microfarad of AX5160 and AX5172) its position on the page was read; AX5112 has no internal braking peak power in the table, so the field is empty.
 '''
 
 [[sources]]

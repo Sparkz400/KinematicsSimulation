@@ -124,6 +124,9 @@ ui-fault-start = Start s
 ui-fault-start-hint = When the fault begins, seconds of simulated time.
 ui-fault-ramp = Ramp s
 ui-fault-ramp-hint = How long it takes to rise from 0 to its severity.
+ui-fault-diagnose = Diagnose
+ui-fault-diagnose-hint = Runs two passes of the cycle with these faults and without them, and names the signal that differs most and where in it to look: an order per motor revolution with its frequency, or a stretch of the travel, or that it is not clear.
+ui-fault-diagnosis-old = The settings have changed since this diagnosis.
 ui-path = Path targets
 ui-path-hint = The cycle's targets in order; the way back from the last to the first is the cycle's own. Optimise finds the way round the obstacles between them.
 ui-path-place = Click in the view to add a target
@@ -314,6 +317,7 @@ ui-search-rank-error = following error
 ui-search-rank-thermal = thermal
 ui-search-rank-inertia = inertia ratio
 ui-search-rank-drive = drive
+ui-search-rank-time = cycle time
 ui-search-rank-price = price
 ui-search-duties-placeholder = light.toml=3; heavy.toml
 ui-search-run = Search
@@ -333,6 +337,7 @@ ui-search-axis-speed = Axis limits above the axis speed or acceleration
 ui-search-tightest = Tightest check
 ui-search-share = Value / limit
 ui-search-estimated = Estimated
+ui-search-slowed = slowed (cycle / at full speed [s]: { $arg })
 ui-estimate-motor-winding = winding resistance and inductance
 ui-estimate-motor-thermal-time = motor thermal time constant
 ui-estimate-motor-pole-pairs = pole pairs
@@ -358,7 +363,7 @@ ui-search-drives-paired = the paired one
 ui-search-drives-neighbours = and one size down and up
 ui-search-drives-all = every drive of the supply
 ui-search-rank-by = Rank by
-ui-search-rank-by-hint = cost, margin, energy, error, thermal, inertia or drive; or a weighted mix such as cost=1,energy=0.5
+ui-search-rank-by-hint = cost, margin, energy, error, thermal, inertia, drive or time; or a weighted mix such as cost=1,energy=0.5
 ui-search-motor-id = Motor
 ui-search-motor-all = every motor
 ui-search-duties = Duty mix

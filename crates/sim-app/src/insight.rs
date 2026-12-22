@@ -232,6 +232,9 @@ pub struct Insight {
     pub band_runs: Option<(Config, BandRuns)>,
     /// The job that runs them, answering with the config they are of.
     pub(crate) band_job: Option<crate::model::Job<(Config, BandRuns)>>,
+    /// The diagnosis of the config's faults (`diagnose::diagnose`) with the config it is of, and its job.
+    pub diagnosis: Option<(Config, sim_components::diagnose::Diagnosis)>,
+    pub(crate) diagnosis_job: Option<crate::model::Job<(Config, sim_components::diagnose::Diagnosis)>>,
 }
 
 /// The labels these views take from the model.

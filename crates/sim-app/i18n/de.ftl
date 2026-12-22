@@ -124,6 +124,9 @@ ui-fault-start = Start s
 ui-fault-start-hint = Wann der Fehler beginnt, in Sekunden simulierter Zeit.
 ui-fault-ramp = Anstieg s
 ui-fault-ramp-hint = Wie lange er braucht, von 0 auf seine Schwere zu steigen.
+ui-fault-diagnose = Diagnose
+ui-fault-diagnose-hint = Fährt zwei Durchgänge des Zyklus mit diesen Fehlern und ohne sie und nennt das Signal, das sich am meisten unterscheidet, und wo man darin sucht: eine Ordnung je Motorumdrehung mit ihrer Frequenz oder ein Stück des Wegs, oder dass es nicht eindeutig ist.
+ui-fault-diagnosis-old = Die Einstellungen haben sich seit dieser Diagnose geändert.
 ui-path = Bahnziele
 ui-path-hint = Die Ziele des Zyklus der Reihe nach; der Weg vom letzten zum ersten gehört zum Zyklus. Optimieren findet den Weg um die Hindernisse dazwischen.
 ui-path-place = Klick in die Ansicht fügt ein Ziel hinzu
@@ -314,6 +317,7 @@ ui-search-rank-error = Schleppfehler
 ui-search-rank-thermal = thermisch
 ui-search-rank-inertia = Trägheitsverhältnis
 ui-search-rank-drive = Antrieb
+ui-search-rank-time = Zykluszeit
 ui-search-rank-price = Preis
 ui-search-duties-placeholder = leicht.toml=3; schwer.toml
 ui-search-run = Suchen
@@ -333,6 +337,7 @@ ui-search-axis-speed = Achsgrenzwerte über Geschwindigkeit oder Beschleunigung 
 ui-search-tightest = Knappste Prüfung
 ui-search-share = Wert / Grenze
 ui-search-estimated = Geschätzt
+ui-search-slowed = verlangsamt (Zyklus / ungebremst [s]: { $arg })
 ui-estimate-motor-winding = Wicklungswiderstand und -induktivität
 ui-estimate-motor-thermal-time = thermische Zeitkonstante des Motors
 ui-estimate-motor-pole-pairs = Polpaarzahl
@@ -358,7 +363,7 @@ ui-search-drives-paired = der zugeordnete
 ui-search-drives-neighbours = und je eine Größe kleiner und größer
 ui-search-drives-all = jeder Antrieb der Netzspannung
 ui-search-rank-by = Rangfolge nach
-ui-search-rank-by-hint = cost, margin, energy, error, thermal, inertia oder drive; oder eine gewichtete Mischung wie cost=1,energy=0.5
+ui-search-rank-by-hint = cost, margin, energy, error, thermal, inertia, drive oder time; oder eine gewichtete Mischung wie cost=1,energy=0.5
 ui-search-motor-id = Motor
 ui-search-motor-all = jeder Motor
 ui-search-duties = Lastmix

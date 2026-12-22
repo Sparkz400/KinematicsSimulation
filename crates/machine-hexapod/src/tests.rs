@@ -265,15 +265,19 @@ fn the_dynamics_with_the_legs_parts_agree_with_the_lagrange_equations() {
 /// nut's preload, 0.05 / sqrt(tan b) Fpr l / 2 pi with tan b = 0.01 / (pi 0.025): 0.133809 N m at the screw, times
 /// 2 pi / 0.01 = 628.3185: 84.0749 N; plus 60 N s/m x 0.0877328: 109.3388 N. Through the screw's ratio and its 0.9 (the
 /// power, 9.6 W, far above the 0.5 W the efficiency fades in): 109.3388 / (628.3185 x 0.9) = 0.193354 N m. The motor
-/// shaft at 628.3185 x 0.0877328 = 55.1241 rad/s: 0.05 tanh(110.2) + 2e-4 x 55.1241 = 0.061025 N m. So 0.254378 N m at
-/// every motor.
+/// shaft at 628.3185 x 0.0877328 = 55.1241 rad/s: 0.05 tanh(110.2) + 2e-4 x 55.1241 = 0.061025 N m. So 0.254378 N m
+/// without the weight. The screw also loses on the weight the leg holds up. By virtual work, per leg and per metre of the
+/// platform's rise: (25 + 30) / 6 = 9.166667 kg of platform and payload; the rod part's 1.2 kg, 0.175 m along the leg from
+/// the platform joint, rises by 1 - 0.175 / L (1 - 0.48^2 / L^2) = 0.926338; the body part's 2.8 kg, 0.1 m from the base
+/// joint, by 0.1 / L (1 - 0.48^2 / L^2) = 0.042093. 10.396133 kg x 9.80665 over the leg's own 0.8773279 m are 116.2065 N,
+/// and 116.2065 / 628.3185 x (1 / 0.9 - 1) = 0.020550 N m: 0.274928 N m at every motor.
 #[test]
 fn the_steady_friction_of_a_rising_platform_is_the_hand_calculated_one() {
     let machine = (ENTRY.build)(&ENTRY.config()).unwrap();
     let mut out = [0.0; 6];
     machine.steady_friction(&[0.0, 0.0, 0.48, 0.0, 0.0, 0.0], &[0.0, 0.0, 0.1, 0.0, 0.0, 0.0], &mut out);
     for (k, torque) in out.iter().enumerate() {
-        assert!((torque - 0.254378).abs() < 1e-5, "motor {k}: {torque} N m");
+        assert!((torque - 0.274928).abs() < 1e-5, "motor {k}: {torque} N m");
     }
 }
 

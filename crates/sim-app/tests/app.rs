@@ -565,8 +565,12 @@ const UNREAD: [(usize, &str); 5] = [
 /// nor field weakening changed anything within a cycle (14 November 2026). A crane's (31) weak drive keeps 1.5
 /// times the hoist's holding torque, 7.8 N m, for its bridge and trolley too, which its short positioning cycle (0.2 m
 /// at 0.4 m/s2) asks some 0.6 N m of (16 November 2026). Its hook stays 2.85 m high or more in the cycle, its load
-/// never down on the floor (crane.floor_height_m 0.5).
-const CANNOT_ACT: [(usize, &str); 11] = [
+/// never down on the floor (crane.floor_height_m 0.5). On machine 30 a run with the voltage limit or field
+/// weakening off from its start is the same bit for bit; they passed here only because a reload set its coils' temperatures back to 0
+/// (22 December 2026).
+const CANNOT_ACT: [(usize, &str); 13] = [
+    (30, "effects.voltage_limit"),
+    (30, "effects.field_weakening"),
     (31, "effects.floor_contact"),
     (31, "effects.torque_limit"),
     (17, "effects.torque_limit"),

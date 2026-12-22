@@ -39403,7 +39403,7 @@ motor SGM7A-10D yaskawa-400v: motor.torque_constant_at_max_current_nm_a = Float(
 motor SGM7A-10D yaskawa-400v: motor.torque_constant_nm_a = Float(0.99375)
 motor SGM7A-10D yaskawa-400v: ratings.braking_threshold_v = Float(781.9957455037711)
 motor SGM7A-10D yaskawa-400v: ratings.dc_link_overvoltage_v = Float(896.6930961129376)
-motor SGM7A-10D yaskawa-400v: paired "SGD7S-3R5D", mass Some(3.2)
+motor SGM7A-10D yaskawa-400v: paired "SGD7S-5R4D", mass Some(3.2)
 motor SGM7A-10D yaskawa-400v: NRB []
 motor SGM7A-10D yaskawa-400v: NRK []
 motor SGM7A-10D yaskawa-400v: NLC []

@@ -6,7 +6,7 @@ use bevy_egui::egui::{Pos2, Rect, Vec2, vec2};
 use std::collections::HashMap;
 
 /// At most so many values are written at once: with more, the ranks that do not fit whole show as dots with their label
-/// under the pointer. A hexapod's six motors, six legs and height were a heap of thirteen that hid the machine.
+/// under the pointer. Six motors, six legs and a height were a heap of thirteen that hid the machine.
 pub const MOST: usize = 8;
 
 /// The rank from which labels were asked for by a switch of their own (forces, travel limits): those are always shown.

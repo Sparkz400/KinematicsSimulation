@@ -6,7 +6,7 @@
 //! the faulted values out from those it was built with. The controller does not know of a fault (it plans with a
 //! machine built without them) unless `fault_options.controller_knows` says so.
 
-use sim_core::{Config, ConfigError, FaultPart, Machine};
+use sim_core::{Config, ConfigError, FaultPart, Loose, LooseEnd, Machine};
 use toml::Value;
 
 /// The laws that turn a severity into a change of a part (`faults.toml`), each an [estimate].
@@ -102,6 +102,71 @@ fn maintenance(cfg: &Config) -> Result<Vec<Fault>, ConfigError> {
         .collect()
 }
 
+/// What a loose connection (`sim_core::Loose`) gets from a fault of severity s, `full` its law at severity 1.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Loosens {
+    /// It passes at most `full` / s of the motor's peak torque.
+    Torque,
+    /// It holds at most `full` / s of the belt's pretension (`Fault::full` is then the force).
+    Tension,
+    /// The web's friction on the roller is `full` / s, over the half turn it is wrapped.
+    Web,
+    /// It has a play of s `full` more, in the output's unit.
+    Play,
+    /// Its pins have a clearance of s `full` more, a play of the drive's output over their lever.
+    Pin,
+}
+
+/// Which connections a kind loosens.
+type Fits = fn(&Loose) -> bool;
+
+/// The kinds of what comes loose: part, kind, law, what it does and to which connections (`Machine::loose`). A machine lists
+/// those it has a connection for.
+const LOOSE_KINDS: [(&str, &str, &str, Loosens, Fits); 10] = [
+    ("pulley", "slip", "clamp_torque_share_at_full", Loosens::Torque, |l| l.end == LooseEnd::Pulley),
+    ("pulley", "bore_wear", "pulley_play_at_full_rad", Loosens::Play, |l| l.end == LooseEnd::Pulley),
+    ("pinion", "slip", "clamp_torque_share_at_full", Loosens::Torque, |l| l.end == LooseEnd::Pinion),
+    ("coupling", "slip", "clamp_torque_share_at_full", Loosens::Torque, on_a_shaft),
+    ("gearbox", "teeth_stripped", "teeth_torque_share_at_full", Loosens::Torque, |l| on_a_shaft(l) && l.geared),
+    ("screw", "nut_loose", "nut_play_at_full_m", Loosens::Play, |l| l.end == LooseEnd::Screw),
+    ("screw", "bearing_play", "bearing_play_at_full_m", Loosens::Play, |l| l.end == LooseEnd::Screw),
+    ("clamp", "slip", "belt_clamp_share_at_full", Loosens::Tension, |l| l.end == LooseEnd::Clamp),
+    ("web", "slip", "web_friction_at_full", Loosens::Web, |l| l.end == LooseEnd::Web),
+    ("joint", "pin_wear", "pin_clearance_at_full_m", Loosens::Pin, |l| l.pin_lever.is_some()),
+];
+
+/// The connection is in a drive train, not at a belt's end or under a web.
+fn on_a_shaft(l: &Loose) -> bool {
+    !matches!(l.end, LooseEnd::Clamp | LooseEnd::Web)
+}
+
+/// The row of `LOOSE_KINDS` a part and kind name, and the selector where the part is one of a kind (`pulley.x`).
+fn loose_kind<'a>(part: &'a str, kind: &str) -> Option<(usize, Option<&'a str>)> {
+    let (base, selector) = part.split_once('.').map_or((part, None), |(base, one)| (base, Some(one)));
+    LOOSE_KINDS.iter().position(|k| k.0 == base && k.1 == kind).map(|i| (i, selector))
+}
+
+/// The connections of `machine` (their places in `Machine::loose`) that row `row` of `LOOSE_KINDS` loosens: a drive's by its
+/// motor's id where a selector is given, a clamp's by its belt section's (`belt.2`: `2`). A linear motor has no shaft.
+fn loosened(machine: &dyn Machine, row: usize, selector: Option<&str>) -> Vec<usize> {
+    let sections = machine.belt_sections();
+    let named = |of: usize, l: &Loose| match (selector, l.end) {
+        (None, _) => true,
+        (Some(_), LooseEnd::Web) => false,
+        (Some(s), LooseEnd::Clamp) => sections.get(of).is_some_and(|b| b.id.rsplit('.').next() == Some(s)),
+        (Some(s), _) => machine.motors().get(of).is_some_and(|m| m.id == s),
+    };
+    let sound = machine.loose();
+    let fits = |&(_, (of, l)): &(usize, &(usize, &Loose))| {
+        LOOSE_KINDS[row].4(l) && named(*of, l) && !(on_a_shaft(l) && machine.motor_linear(*of))
+    };
+    sound.iter().enumerate().filter(fits).map(|(i, _)| i).collect()
+}
+
+/// The effect switches under which a drive train, a belt or a web is elastic, one of which each machine has: a connection
+/// slips when what it carries has wound up to its limit, which nothing in a rigid model does.
+const ELASTIC: [&str; 4] = ["belt_stretch", "joint_elasticity", "cable_stretch", "web_stretch"];
+
 /// The faults every machine's drives can have, from its motors: part `motor.<id>`, with the kinds of `Drive::faults`. They are
 /// the controller's, not the machine's (`Controller::set_drive_fault`): `magnet_loss`, `current_limit`, `encoder_offset`.
 ///
@@ -128,8 +193,25 @@ pub fn drive_parts(machine: &dyn Machine) -> Vec<FaultPart> {
     parts.push(FaultPart { id: "ambient".into(), kinds: names(&AMBIENT_KINDS), needs: Some("thermal_feedback") });
     parts.push(FaultPart { id: "process".into(), kinds: names(&PROCESS_KINDS), needs: Some("process_force") });
     parts.push(FaultPart { id: "cooling".into(), kinds: names(&COOLING_KINDS), needs: Some("part_heating") });
-    // The wear of the parts whose values a rule finds in the config (`wear.toml`); a machine with none refuses it.
-    parts.extend(crate::wear::parts().into_iter().map(|(id, kinds)| FaultPart { id: id.into(), kinds, needs: None }));
+    // The wear of the parts whose values a rule finds in the config (`wear.toml`), the disturbances (`disturb.toml`) and the belt's
+    // build errors; a machine with none of the values refuses them. A part of both files, or of the drives too, is one part.
+    let ruled = crate::wear::parts().into_iter();
+    let disturbed = crate::disturb::rules().iter().map(|r| (r.part.as_str(), vec![r.kind.as_str()]));
+    for (id, kinds) in ruled.chain(disturbed).chain([("belt", names(&BELT_KINDS))]) {
+        match parts.iter_mut().find(|p| p.id == id) {
+            Some(part) => part.kinds.extend(kinds),
+            None => parts.push(FaultPart { id: id.into(), kinds, needs: None }),
+        }
+    }
+    // What can come loose in it, beside the other kinds of the part.
+    for (row, (id, kind, ..)) in LOOSE_KINDS.iter().enumerate() {
+        if !loosened(machine, row, None).is_empty() {
+            match parts.iter_mut().find(|p| p.id == *id) {
+                Some(p) => p.kinds.push(kind),
+                None => parts.push(FaultPart { id: (*id).into(), kinds: vec![kind], needs: None }),
+            }
+        }
+    }
     parts
 }
 
@@ -142,7 +224,7 @@ pub fn faults_assignment(cfg: &Config) -> String {
 }
 
 /// The kinds a drive takes and the law each reads (`faults.toml`), if it has one.
-const DRIVE_KINDS: [(&str, Option<&str>); 9] = [
+const DRIVE_KINDS: [(&str, Option<&str>); 15] = [
     ("magnet_loss", Some("magnet_loss_at_full")),
     ("current_limit", Some("current_limit_at_full")),
     ("encoder_offset", Some("encoder_offset_at_full_rad")),
@@ -156,12 +238,27 @@ const DRIVE_KINDS: [(&str, Option<&str>); 9] = [
     // A phase of a stepper's winding (what steps it then misses is what torque it has left, `Stepper::control`) or of an
     // induction motor's (single-phasing, `Induction::reframe`).
     ("phase_open", None),
+    // A servo's phase open or weak, at the torque's level: its torque falls with the electrical angle (`Drive::phase_share`).
+    ("phase_lost", Some("phase_lost_at_full")),
+    // A servo's commutation off by an angle: the cosine of it is left of the torque.
+    ("commutation_offset", Some("commutation_offset_at_full_rad")),
+    ("loop_gain_low", Some("loop_gain_left_at_full")),
+    ("winding_resistance_up", Some("winding_resistance_up_at_full")),
+    ("resolver_mismatch", Some("resolver_mismatch_at_full_rad")),
+    ("encoder_resolution_loss", Some("encoder_step_at_full_rad")),
 ];
+/// The drive kinds that only a servo's model has a place for (its magnets' torque).
+const SERVO_KINDS: [&str; 3] = ["magnet_loss", "phase_lost", "commutation_offset"];
+/// Build errors of the belts: a tooth too few or too many in the loop, a tensioner that does not follow the frame's growth. Each changes
+/// the pretension by the belt's stiffness times a strain (`belt_strain`).
+const BELT_KINDS: [(&str, Option<&str>); 3] = [("tooth_short", None), ("tooth_long", None), ("tensioner_stuck", None)];
 /// The payload the plant carries is not the one the controller believes it does: heavier (or lighter), or gone.
 const PAYLOAD_KINDS: [(&str, Option<&str>); 3] =
     [("mass_error", Some("payload_mass_at_full")), ("drop", None), ("cog_shift", Some("cog_shift_at_full"))];
 /// The air round the machine is warmer than the config says (a cabinet whose fan failed, a hot summer).
-const AMBIENT_KINDS: [(&str, Option<&str>); 1] = [("rise", Some("ambient_rise_at_full_k"))];
+/// Or colder: the grease is thick (a start in an unheated hall).
+const AMBIENT_KINDS: [(&str, Option<&str>); 2] =
+    [("rise", Some("ambient_rise_at_full_k")), ("drop", Some("ambient_drop_at_full_k"))];
 /// The force the process puts on the tool (pressing, cutting, a jam) is more than the controller's feedforward counts on.
 const PROCESS_KINDS: [(&str, Option<&str>); 1] = [("force_spike", Some("process_force_at_full"))];
 /// One row of `fault_table`: a part and kind, and whether a fault of it at severity 1 is taken on the config or refused (with
@@ -195,10 +292,20 @@ pub fn fault_table(entry: &sim_core::MachineEntry, cfg: &Config) -> Result<Vec<F
     Ok(rows)
 }
 
-/// Kinds of failure that are asked for by name and refused with their own message (`error-fault-not-modelled`): a part that breaks off
-/// (a delta's forearm rod or arm, a joint arm's link) leaves the machine with a constraint fewer and a body free, which the machines'
-/// reduced coordinates cannot hold (spikes 3 and 4 of `docs/development/fault-implementation-plan.md`).
-const NOT_MODELLED: [&str; 4] = ["rod_break", "arm_break", "link_break", "arm_fall"];
+/// Kinds of failure where a part breaks off: on a machine without a model of itself broken that way they are refused with their own
+/// message (`error-fault-not-modelled`), not as an unknown kind. Which machines have one: `Machine::fault_parts`
+/// (`docs/development/fault-implementation-plan.md`, Phase 5).
+pub(crate) const BREAKS: [&str; 5] = ["rod_break", "arm_break", "link_break", "arm_fall", "bar_break"];
+
+/// Whether `cfg` lists a fault of kind `kind` with a severity above 0, for a machine whose broken state needs states of its own.
+pub fn asked_for(cfg: &Config, kind: &str) -> bool {
+    let severity = |f: &Value| match f.get("severity") {
+        None => 1.0,
+        Some(v) => v.as_float().or_else(|| v.as_integer().map(|n| n as f64)).unwrap_or(0.0),
+    };
+    cfg.array("fault")
+        .is_ok_and(|all| all.iter().any(|f| f.get("kind").and_then(Value::as_str) == Some(kind) && severity(f) > 0.0))
+}
 
 /// Fouled cooling paths (dust on the fins, a fan that turns slower): the thermal resistance of every part that warms is higher.
 const COOLING_KINDS: [(&str, Option<&str>); 1] = [("fouling", Some("cooling_resistance_at_full"))];
@@ -299,6 +406,31 @@ pub struct Injection {
     pub controller_knows: bool,
     /// The severity each fault has at the machine now (what `set_fault` was last given).
     pub applied: Vec<f64>,
+    /// The periodic and position-dependent disturbances of the faults (`disturb`), each with its fault's index.
+    pub elements: Vec<(usize, crate::disturb::Element)>,
+}
+
+/// The strain a build error puts on the belts, and the change of the pretension that makes, N: a tooth too few or too many over the
+/// loop's length (`belt_loop_per_travel` times the longest linear travel), or the growth the tensioner did not follow. A belt that
+/// is too long keeps a twentieth of its pretension: it hangs, it does not push.
+fn belt_change(cfg: &Config, machine: &dyn Machine, kind: &str) -> Result<f64, ConfigError> {
+    let lacks = |key: &str| ConfigError::Part("error-fault-needs-value", key.to_string());
+    let ea = cfg.f64("belt.stiffness_ea_n").map_err(|_| lacks("belt.stiffness_ea_n"))?;
+    let pretension = cfg.f64("belt.pretension_n").map_err(|_| lacks("belt.pretension_n"))?;
+    if !["belt_stretch", "belt_slack", "belt_damping"].iter().any(|e| cfg.bool(&format!("effects.{e}")) == Ok(true)) {
+        return Err(ConfigError::Part("error-fault-needs-effect", "effects.belt_stretch".into()));
+    }
+    if kind == "tensioner_stuck" {
+        return Ok(ea * law(cfg, "tensioner_stuck_strain")?);
+    }
+    let pitch = cfg.f64("belt.tooth_pitch_m").map_err(|_| lacks("belt.tooth_pitch_m"))?;
+    let travels = machine.axes().iter().filter(|a| a.unit == "m").map(|a| a.max - a.min);
+    let length = law(cfg, "belt_loop_per_travel")? * travels.fold(0.0, f64::max);
+    if !(length > 0.0) {
+        return Err(lacks("belt.tooth_pitch_m"));
+    }
+    let change = ea * pitch / length;
+    Ok(if kind == "tooth_short" { change } else { -change.min(0.95 * pretension) })
 }
 
 /// A fault as it is written on a command line, in a PLC variable or a Python call: `PART:KIND[:SEVERITY[:START_S]]`, severity 1
@@ -342,8 +474,13 @@ impl Injection {
     }
 
     /// The faults of `cfg`: none where it has no `fault` key. Each is checked against `machine`: its part, its kind
-    /// for that part, and the effect switch the model of that failure needs (`cfg`'s `effects.<name>`).
-    pub fn from_config(cfg: &Config, machine: &dyn Machine) -> Result<Self, ConfigError> {
+    /// for that part, and the effect switch the model of that failure needs (`cfg`'s `effects.<name>`). `build` gives another machine of
+    /// `cfg`, to work a disturbance out on.
+    pub fn from_config(
+        cfg: &Config,
+        machine: &dyn Machine,
+        build: impl Fn() -> Result<Box<dyn Machine>, ConfigError>,
+    ) -> Result<Self, ConfigError> {
         let controller_knows = match cfg.get("fault_options.controller_knows") {
             Ok(v) => v.as_bool().ok_or_else(|| ConfigError::Type("fault_options.controller_knows".into()))?,
             Err(_) => false,
@@ -358,6 +495,7 @@ impl Injection {
         let mut parts = machine_parts.clone();
         parts.extend(drive_parts(machine));
         let mut faults = Vec::with_capacity(entries.len());
+        let mut elements = Vec::new();
         for (i, entry) in entries.iter().enumerate() {
             let at = |key: &str| format!("fault[{i}].{key}");
             let text = |key: &str| -> Result<String, ConfigError> {
@@ -406,6 +544,10 @@ impl Injection {
                 }
                 Some(_) => return Err(ConfigError::Invalid(at("pattern"))),
             };
+            // What has broken off does not come back.
+            if BREAKS.contains(&kind.as_str()) && matches!(pattern, Pattern::Intermittent { .. }) {
+                return Err(ConfigError::Invalid(at("pattern")));
+            }
             // Wear and failures of the parts whose values a rule finds in the config (`wear.toml`), unless the machine has a part
             // of that name and kind itself (a belt section `belt.1`): refused where the config has no value for it, or where
             // the effect that makes the model read it is off.
@@ -421,6 +563,19 @@ impl Injection {
                     let keys: Vec<String> = rule.groups().iter().flat_map(|g| g.keys.clone()).collect();
                     return Err(ConfigError::Part("error-fault-needs-value", keys.join(", ")));
                 }
+                // A coupling (ratio 1) is no gearbox.
+                if kind == "wrong_ratio" {
+                    let ratios = |k: &String| cfg.f64(k).map(|v| vec![v]).or_else(|_| cfg.f64s(k)).unwrap_or_default();
+                    let keys = rule.keys_for(cfg, selector);
+                    if keys.iter().flat_map(ratios).all(|v| v == 1.0) {
+                        return Err(ConfigError::Part("error-fault-needs-value", keys.join(", ")));
+                    }
+                }
+                // A stepper's field stands with its rotor: another gearbox under it would tear it out of step where the motor is
+                // put elsewhere.
+                if kind == "wrong_ratio" && cfg.get("motor.kind").ok().and_then(|v| v.as_str()) == Some("stepper") {
+                    return Err(ConfigError::Part("error-fault-not-this-motor", format!("{part}: {kind}")));
+                }
                 faults.push(Fault {
                     part,
                     kind,
@@ -433,16 +588,72 @@ impl Injection {
                 });
                 continue;
             }
-            let Some(listed) = parts.iter().find(|p| p.id == part) else {
+            // A disturbance once per revolution or at one place (`disturb.toml`), its place the entry's `position_m`.
+            let place = entry.get("position_m").map(|_| number("position_m", None)).transpose()?;
+            if place.is_some_and(|x| !x.is_finite()) {
+                return Err(ConfigError::Invalid(at("position_m")));
+            }
+            let found = if machine_owns || crate::disturb::resolve(&part, &kind).is_none() {
+                None
+            } else {
+                // On a machine of its own: an arm keeps its last inverse solution, and the plant has to start as the healthy one.
+                crate::disturb::elements(cfg, build()?.as_ref(), &part, &kind, place).map_err(|e| match e {
+                    ConfigError::Invalid(_) => ConfigError::Invalid(at("position_m")),
+                    other => other,
+                })?
+            };
+            if let Some(found) = found {
+                elements.extend(found.into_iter().map(|e| (faults.len(), e)));
+                // (Its size is in the elements.)
+                faults.push(Fault { part, kind, severity, start_s, ramp_s, pattern, full: 0.0, injected });
+                continue;
+            }
+            // (`position_m` says where along an axis: nothing else has a place.)
+            if place.is_some() {
+                return Err(ConfigError::Invalid(at("position_m")));
+            }
+            if part == "belt" && !machine_owns && BELT_KINDS.iter().any(|(k, _)| *k == kind) {
+                let full = belt_change(cfg, machine, &kind)?;
+                faults.push(Fault { part, kind, severity, start_s, ramp_s, pattern, full, injected });
+                continue;
+            }
+            // Something loose: the machine has to have such a connection, and its elastic model on for it to slip or rattle.
+            if !machine_owns && let Some((row, selector)) = loose_kind(&part, &kind) {
+                if loosened(machine, row, selector).is_empty() {
+                    let rigid = |e: &&&str| cfg.bool(&format!("effects.{e}")) == Ok(false);
+                    return Err(match ELASTIC.iter().find(rigid).filter(|_| machine.loose().is_empty()) {
+                        Some(e) => ConfigError::Part("error-fault-needs-effect", format!("effects.{e}")),
+                        None => ConfigError::Part("error-fault-not-modelled", format!("{part}: {kind}")),
+                    });
+                }
+                let (_, _, law_name, loosens, _) = LOOSE_KINDS[row];
+                let mut full = law(cfg, law_name)?;
+                if loosens == Loosens::Tension {
+                    full *= cfg.f64("belt.pretension_n")?;
+                    if full == 0.0 {
+                        return Err(ConfigError::Part("error-fault-needs-value", "belt.pretension_n".into()));
+                    }
+                }
+                faults.push(Fault { part, kind, severity, start_s, ramp_s, pattern, full, injected });
+                continue;
+            }
+            // A part may be listed more than once, its kinds needing different effects.
+            let has = |p: &&FaultPart| p.id == part && p.kinds.contains(&kind.as_str());
+            let Some(listed) = parts.iter().find(has).or_else(|| parts.iter().find(|p| p.id == part)) else {
                 return Err(ConfigError::Part("error-fault-unknown-part", part));
             };
-            // A part that breaks off needs a model with the part's own states, which the reduced-coordinate machines do not have: said
-            // so where it is asked for, not an unknown kind.
-            if NOT_MODELLED.contains(&kind.as_str()) {
-                return Err(ConfigError::Part("error-fault-not-modelled", format!("{part}: {kind}")));
+            if !has(&listed) {
+                let key = if BREAKS.contains(&kind.as_str()) {
+                    "error-fault-not-modelled"
+                } else {
+                    "error-fault-unknown-kind"
+                };
+                return Err(ConfigError::Part(key, format!("{part}: {kind}")));
             }
-            if !listed.kinds.contains(&kind.as_str()) {
-                return Err(ConfigError::Part("error-fault-unknown-kind", format!("{part}: {kind}")));
+            // A controller told of a broken machine would have to plan with one that no longer reaches its poses. (A crack breaks
+            // through under load.)
+            if controller_knows && (BREAKS.contains(&kind.as_str()) || kind == "crack") {
+                return Err(ConfigError::Part("error-fault-cannot-plan", format!("{part}: {kind}")));
             }
             if let Some(needs) = listed.needs
                 && cfg.bool(&format!("effects.{needs}")) != Ok(true)
@@ -451,9 +662,18 @@ impl Injection {
             }
             // A stepper's and an induction motor's models have no magnet flux to lose: refused, not silently without effect.
             let motor_kind = cfg.get("motor.kind").ok().and_then(|v| v.as_str().map(str::to_owned));
-            if kind == "magnet_loss"
+            if SERVO_KINDS.contains(&kind.as_str())
                 && drive_of(machine, &part).is_some()
                 && motor_kind.as_deref().is_some_and(|k| k != "servo")
+            {
+                return Err(ConfigError::Part("error-fault-not-this-motor", format!("{part}: {kind}")));
+            }
+            // An open-loop drive (a stepper, V/f) has no velocity loop to lose its gain, and no reading to follow.
+            if ["loop_gain_low", "resolver_mismatch", "encoder_resolution_loss"].contains(&kind.as_str())
+                && drive_of(machine, &part).is_some()
+                && (motor_kind.as_deref() == Some("stepper")
+                    || (motor_kind.as_deref() == Some("induction")
+                        && cfg.get("drive.induction_control").ok().and_then(|v| v.as_str()) == Some("vf")))
             {
                 return Err(ConfigError::Part("error-fault-not-this-motor", format!("{part}: {kind}")));
             }
@@ -469,23 +689,21 @@ impl Injection {
             if kind == "cog_shift" && cfg.f64s("mass.payload_offset_m").is_err() {
                 return Err(ConfigError::Part("error-fault-needs-value", "mass.payload_offset_m".into()));
             }
-            let named = [
-                &DRIVE_KINDS[..],
-                &SUPPLY_KINDS[..],
-                &LINK_KINDS[..],
-                &BRAKE_KINDS[..],
-                &SCALE_KINDS[..],
-                &BUS_KINDS[..],
-                &PAYLOAD_KINDS[..],
-                &AMBIENT_KINDS[..],
-                &PROCESS_KINDS[..],
-                &COOLING_KINDS[..],
-            ]
-            .concat()
-            .into_iter()
-            .find(|(k, _)| *k == kind)
-            .and_then(|(_, name)| name)
-            .filter(|_| is_controller_part(machine, &part));
+            // (By the part: a kind's name is only its part's, `payload` and `ambient` both have a `drop`.)
+            let kinds = match part.as_str() {
+                "supply" => &SUPPLY_KINDS[..],
+                "dc_link" => &LINK_KINDS[..],
+                "brake" => &BRAKE_KINDS[..],
+                "load_encoder" => &SCALE_KINDS[..],
+                "fieldbus" => &BUS_KINDS[..],
+                "payload" => &PAYLOAD_KINDS[..],
+                "ambient" => &AMBIENT_KINDS[..],
+                "process" => &PROCESS_KINDS[..],
+                "cooling" => &COOLING_KINDS[..],
+                _ if drive_of(machine, &part).is_some() => &DRIVE_KINDS[..],
+                _ => &[],
+            };
+            let named = kinds.iter().find(|(k, _)| *k == kind).and_then(|(_, name)| *name);
             let full = match named {
                 Some(name) => law(cfg, name)?,
                 None => 0.0,
@@ -494,7 +712,7 @@ impl Injection {
         }
         faults.extend(maintenance(cfg)?);
         let applied = vec![0.0; faults.len()];
-        Ok(Self { faults, controller_knows, applied })
+        Ok(Self { faults, controller_knows, applied, elements })
     }
 
     /// The factor the cooling's fouling puts on the thermal resistance of the parts that warm, from the severities now (1 healthy).
@@ -521,6 +739,33 @@ impl Injection {
                 _ => None,
             },
         )
+    }
+
+    /// Sets the limits and plays of `machine`'s connections (`Machine::loose`) as the faults have them now: the least limit
+    /// and the sum of the plays where several act on one; sound ones without a fault. `peak` gives motor k's peak torque.
+    /// A limit that falls in the run (`book`, not where a state is set again) lets go of what stands beyond it.
+    pub fn loosen(&self, machine: &mut dyn Machine, book: bool, peak: impl Fn(usize) -> f64) {
+        let mut now: Vec<(usize, f64, f64)> = machine.loose().iter().map(|(of, _)| (*of, f64::INFINITY, 0.0)).collect();
+        let levers: Vec<f64> = machine.loose().iter().map(|(_, l)| l.pin_lever.unwrap_or(1.0)).collect();
+        for (f, &s) in self.faults.iter().zip(&self.applied).filter(|(_, s)| **s > 0.0) {
+            let Some((row, selector)) = loose_kind(&f.part, &f.kind) else { continue };
+            for i in loosened(machine, row, selector) {
+                let (of, limit, play) = &mut now[i];
+                match LOOSE_KINDS[row].3 {
+                    Loosens::Torque => *limit = limit.min(f.full * peak(*of) / s),
+                    Loosens::Tension => *limit = limit.min(f.full / s),
+                    Loosens::Web => *limit = limit.min(std::f64::consts::PI * f.full / s),
+                    Loosens::Play => *play += 0.5 * f.full * s,
+                    Loosens::Pin => *play += 0.5 * f.full * s / levers[i],
+                }
+            }
+        }
+        for (l, (_, limit, play)) in machine.loose_mut().into_iter().zip(now) {
+            if book && limit < l.limit {
+                l.fell_from = l.fell_from.max(l.limit);
+            }
+            (l.limit, l.half_play) = (limit, play);
+        }
     }
 
     /// The payload is gone from the plant (`payload`, `drop`, from severity 0.5), whatever the controller thinks.

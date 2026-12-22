@@ -33,6 +33,7 @@ paired_drive: the first AX8000 entry of "Recommended servo drive assignment" as 
   the AX5000 assignment are left out.
 Not in the document's text, so empty: thermal time constant (it gives a thermal resistance in K/W instead, not in
   the schema), magnet plate segment length (only in the drawings).
+Checked 2026-12-22: the document downloaded again (AL8000 operating instructions, version 1.10.2, 2026-06-10, the source's edition); tools/extract_beckhoff_al8000.py run on a fresh pdftotext -table text reproduces all 30 rows in every column without one difference.
 '''
 
 [[sources]]
