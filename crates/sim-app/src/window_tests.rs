@@ -402,7 +402,11 @@ impl Driver {
     /// still.
     fn tab(&mut self, key: &str) {
         let label = self.tr(key);
-        let is_tab = |w: &Widget| w.role == Role::Button && w.label == label && w.toggled.is_some();
+        // The bottom panel has a "Runs" of its own.
+        let bottom = self.regions()[3];
+        let is_tab = |w: &Widget| {
+            w.role == Role::Button && w.label == label && w.toggled.is_some() && !bottom.contains_rect(w.rect)
+        };
         let tab = self.find_where(&format!("the tab {label}"), is_tab);
         if tab.toggled != Some(true) {
             let at = tab.rect.center();
@@ -923,6 +927,7 @@ fn every_label(d: &mut Driver) -> std::collections::BTreeSet<String> {
         "ui-analysis",
         "ui-effect-views",
         "ui-search",
+        "ui-design",
         "ui-path",
         "ui-trace",
         "ui-sweep-tab",
@@ -958,8 +963,10 @@ fn every_label_changes_with_the_language() {
         ["400v", "cost", "N m", "m", "mm", "mrad/s", "µm", "µrad", "Position [m]", "Simulation", "Live", "Motor"];
     let alike =
         [&alike[..], &["Motor A", "Motor A [N m]", "Motor B", "Motor B [N m]", "Pause", "Plan", "Filter"]].concat();
-    // The cycle's bars, "Segment 1" and on.
-    let untranslated: Vec<_> = same.iter().filter(|l| !alike.contains(l) && !l.starts_with("Segment ")).collect();
+    // The cycle's bars, "Segment 1" and on, and a coordinate, "x -150".
+    let coordinate = |l: &str| l.split_once(' ').is_some_and(|(axis, v)| axis.len() == 1 && v.parse::<f64>().is_ok());
+    let numbered = |l: &str| l.starts_with("Segment ") || coordinate(l);
+    let untranslated: Vec<_> = same.iter().filter(|l| !alike.contains(l) && !numbered(l)).collect();
     assert!(untranslated.is_empty(), "{untranslated:?}");
     assert!(same.len() > 10 && de.len() > 50, "{} labels in German", de.len());
 }
@@ -1038,6 +1045,7 @@ fn nothing_is_cut_off_or_overlaps_in_either_language() {
             "ui-analysis",
             "ui-effect-views",
             "ui-search",
+            "ui-design",
             "ui-path",
             "ui-trace",
             "ui-sweep-tab",
@@ -1414,8 +1422,9 @@ fn view_free(d: &Driver) -> f32 {
 
 /// At 1280 x 720, in either language, with no result and with the cycle's: every tab of either panel leaves the panels
 /// at their widths (setup 270, tools 430 pixels; a tools tab widened its panel by up to 160 pixels), and the view's
-/// controls start folded to one row, so that what floats on the view (controls and timeline) leaves at least 80 % of
-/// it free. Opened, they take more; folded again, as little as before.
+/// controls start folded to one row, so that what floats on the view (controls and timeline) leaves at least 65 % of
+/// it free (80 % until the cycle's bars came onto the timeline: at this size they take 45 of the view's 418 pixels).
+/// Opened, they take more; folded again, as little as before.
 #[test]
 fn at_1280_by_720_the_panels_keep_their_widths_and_the_view_stays_free() {
     for lang in ["en", "de"] {
@@ -1432,6 +1441,7 @@ fn at_1280_by_720_the_panels_keep_their_widths_and_the_view_stays_free() {
             "ui-analysis",
             "ui-effect-views",
             "ui-search",
+            "ui-design",
             "ui-path",
             "ui-trace",
             "ui-sweep-tab",
@@ -1456,7 +1466,7 @@ fn at_1280_by_720_the_panels_keep_their_widths_and_the_view_stays_free() {
                 d.tab(t);
                 let [_, left, right, _, _] = d.regions();
                 let free = view_free(&d);
-                if (left.width() - 270.0).abs() > 0.5 || (right.width() - 430.0).abs() > 0.5 || free < 0.8 {
+                if (left.width() - 270.0).abs() > 0.5 || (right.width() - 430.0).abs() > 0.5 || free < 0.65 {
                     problems.push(format!(
                         "{lang} {s} {t} result {result}: setup {} tools {} free {free:.2}",
                         left.width(),
@@ -2792,4 +2802,66 @@ fn the_simple_panel_is_not_cut_off_in_either_language() {
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// "Why?" from the design tab: the answer names the causes and the levers, and "Take over" makes the change in the
+/// config, one step to undo.
+#[test]
+fn why_is_answered_and_a_change_taken_over() {
+    let mut d = Driver::new();
+    d.tab("ui-design");
+    let run = d.tr("ui-view-run");
+    let first = d.in_region(TOOLS, Role::Button).into_iter().find(|w| w.label == run).expect("why's button");
+    d.click_at(Vec2::new(first.rect.center().x, first.rect.center().y));
+    d.wait_result("the answer", |d| d.state().model.views.why.is_some());
+    let before = d.state().model.config.clone();
+    d.settle();
+    let take = d.tr("ui-take-over");
+    let button = d.in_region(TOOLS, Role::Button).into_iter().find(|w| w.label == take).expect("a change to take over");
+    d.click_at(Vec2::new(button.rect.center().x, button.rect.center().y));
+    d.wait("the change made", |d| d.state().model.config != before);
+    // Found for the config as it was: a second one is refused until it is asked again.
+    let changed = d.state().model.config.clone();
+    d.state_mut().model.take_over(TakeOver::Lever(1));
+    assert!(d.state().model.config == changed && d.messages().contains(&"ui-analysis-stale"));
+    d.state_mut().model.undo();
+    assert!(d.state().model.config == before);
+}
+
+/// A task in the simple mode: the form behind "I have a task", the search, and a proposal opened as the machine shown;
+/// a search stopped keeps the best of what it had.
+#[test]
+fn a_task_gives_a_machine_to_open() {
+    use sim_app::search_views::ViewJob;
+    let mut d = Driver::new();
+    d.state_mut().panels.simple = true;
+    d.frames(3);
+    d.settle();
+    d.button_of("simple-task-title");
+    d.settle();
+    d.state_mut().model.inputs.task.machines = vec![MACHINES[1].id];
+    d.state_mut().model.inputs.task.payload_kg = 5.0;
+    d.state_mut().model.inputs.task.per_min = 40.0;
+    // The single belt axis: along x.
+    d.state_mut().model.inputs.task.lift_m = 0.0;
+    d.button_of("ui-design-run");
+    d.wait("the search", |d| d.state().model.views.running(ViewJob::Design));
+    d.wait_result("something simulated", |d| d.state().model.views.seen.lock().unwrap().len() > 3);
+    d.state().model.cancel_job(JobRef::View(ViewJob::Design));
+    d.wait("the best of what was simulated", |d| d.state().model.views.design.is_some());
+    assert!(!d.state().model.views.design.as_ref().unwrap().found.all.is_empty());
+    d.button_of("ui-design-run");
+    d.wait_result("the proposals", |d| {
+        !d.state().model.views.running(ViewJob::Design)
+            && d.state().model.views.design.as_ref().is_some_and(|x| x.found.sets > 0)
+    });
+    let found = &d.state().model.views.design.as_ref().unwrap().found;
+    let [cheapest, ..] = found.proposals.expect("an axis does 40 parts of 5 kg a minute");
+    let config = found.all[cheapest].config.clone();
+    let open = d.tr("ui-design-open");
+    assert!(d.has(Role::Button, &open));
+    open_proposal(&mut d.state_mut(), cheapest);
+    assert_eq!(d.state().model.entry.id, MACHINES[1].id);
+    assert!(d.state().model.config == config && d.state().model.views.design.is_some());
+    d.frames(5);
 }

@@ -172,6 +172,24 @@ fn no_override() -> f64 {
     1.0
 }
 
+/// What the plan does at the moment, for saying what the time of a cycle goes to (`crate::why`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Phase {
+    /// Nothing under way, or waiting for a part or an end-position sensor.
+    Wait,
+    /// On its way: by the axes' limits, or with `torque` as fast as the motors allow (`profile.cycle_timing`).
+    Move {
+        torque: bool,
+    },
+    /// The plan has arrived and waits for the shaped setpoint.
+    Settle,
+    Dwell,
+    /// The gripper closes or opens (effects.gripper_time, or a grip on the belt).
+    Gripper,
+    /// Slaves on an electronic cam, their time the master's.
+    Master,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 enum Motion {
     Idle,
@@ -1833,6 +1851,38 @@ impl Controller {
         self.drive_params_of(k).torque_curve(speed)
     }
 
+    /// What the plan does at its last cycle.
+    pub fn phase(&self) -> Phase {
+        let since = |start: u64| if start == u64::MAX { 0.0 } else { (self.tick - start) as f64 * self.profile_cycle };
+        // At or past the end up to the rounding of a time counted in ticks.
+        let over = |start: u64, duration: f64| since(start) >= duration - 1e-9;
+        match &self.motion {
+            Motion::Idle => Phase::Wait,
+            Motion::Moving { mv, start_tick, tail } if tail.is_none() && over(*start_tick, mv.duration()) => {
+                Phase::Settle
+            }
+            Motion::Moving { .. } | Motion::Following { .. } | Motion::Halting { .. } => Phase::Move { torque: false },
+            Motion::Trajectory { points, start_tick, .. } => match points.last() {
+                Some(last) if over(*start_tick, last.0) => Phase::Settle,
+                _ => Phase::Move { torque: self.cycle_time_optimal },
+            },
+            Motion::Dwell { .. } if self.gripping.is_some() => Phase::Gripper,
+            Motion::Dwell { until_tick: u64::MAX } => Phase::Wait,
+            Motion::Dwell { .. } => Phase::Dwell,
+            Motion::Conveyor => match (&self.conveyor, &self.pass) {
+                (Some(_), Some(pass)) if self.clock < pass.start => Phase::Wait,
+                (Some(conveyor), Some(pass)) if conveyor.gripping(pass, self.clock).is_some() => Phase::Gripper,
+                _ => Phase::Move { torque: false },
+            },
+            Motion::Cam { .. } => Phase::Master,
+        }
+    }
+
+    /// The plan's speed and acceleration, before input shaping.
+    pub fn planned_rates(&self) -> (&[f64], &[f64]) {
+        (&self.raw_vel, &self.raw_acc)
+    }
+
     /// How far a dwell of the cycle has run, from 0 to 1; `None` outside a dwell.
     pub fn dwell_progress(&self) -> Option<f64> {
         let (Motion::Dwell { until_tick }, Some(_)) = (&self.motion, self.cycle) else { return None };
@@ -3356,7 +3406,7 @@ fn shaper_modes(cfg: &Config, machine: &dyn Machine, profile_cycle: f64) -> Resu
 /// The motion law of a config's moves (`profile.shape`, `deceleration_ratio`, and `vertical_axis` with
 /// `up_acceleration_ratio`: an axis id, "-" before it where up is its minus direction, "" for none). The ratios are
 /// shares of the axes' limits, above 0 and at most 1.
-fn motion_law(cfg: &Config, machine: &dyn Machine) -> Result<MotionLaw> {
+pub(crate) fn motion_law(cfg: &Config, machine: &dyn Machine) -> Result<MotionLaw> {
     let shape =
         Shape::from_name(text(cfg, "profile.shape")?).ok_or_else(|| ConfigError::Invalid("profile.shape".into()))?;
     let share = |path: &str| {
@@ -3390,6 +3440,17 @@ pub struct CyclePlan {
     segments: Vec<(Vec<f64>, f64, bool)>,
     /// Per segment how long its dwell or gripper waits for the shaped setpoint, s (`Controller::shaper_span`).
     waits: Vec<f64>,
+}
+
+/// One way of a cycle (`CyclePlan::legs`): its move, the rest after it (s), and whether the payload hangs on the tool on
+/// the way and after it.
+pub struct Leg {
+    pub from: Vec<f64>,
+    pub to: Vec<f64>,
+    pub mv: Move,
+    pub rest: f64,
+    pub carried: bool,
+    pub payload: bool,
 }
 
 impl CyclePlan {
@@ -3436,6 +3497,24 @@ impl CyclePlan {
             }
         }
         Ok(Some(Self { axes: machine.axes().to_vec(), law: motion_law(cfg, machine)?, blend_time, segments, waits }))
+    }
+
+    /// The ways of a pass, each from the segment before's target to its own.
+    pub fn legs(&self) -> Vec<Leg> {
+        let n = self.segments.len();
+        (0..n)
+            .map(|i| {
+                let (from, (to, dwell, payload)) = (&self.segments[(i + n - 1) % n], &self.segments[i]);
+                Leg {
+                    from: from.0.clone(),
+                    to: to.clone(),
+                    mv: Move::with_law(&from.0, to, &self.axes, &self.law),
+                    rest: self.waits[i] + dwell,
+                    carried: from.2,
+                    payload: *payload,
+                }
+            })
+            .collect()
     }
 
     /// The time of a pass in s, once it repeats, with every speed limit `pace` times, every acceleration limit

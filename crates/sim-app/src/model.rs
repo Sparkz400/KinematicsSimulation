@@ -2,6 +2,7 @@
 //! the config being edited, the scope history, tuning and analysis results. The window code only draws
 //! this and calls its methods.
 
+use crate::design::TakeOver;
 use crate::runs::{Channel, History, Quantity, Run, RunKind, RunStore, Units, plot_line};
 use crate::session::{Event, Request, Session, extend_trail};
 use sim_components::analysis::{
@@ -146,6 +147,8 @@ pub struct Inputs {
     pub axes: bool,
     /// The search's other options, the ratio sweep and the kinematics comparison (`search_views`).
     pub search: crate::search_views::SearchInputs,
+    /// The task of the design search (`design::TaskForm`).
+    pub task: crate::design::TaskForm,
     /// The path tab's maps of peak torque and following error (`search_views::move_map`).
     pub map: crate::search_views::MapInputs,
     /// Path: the file, whether it holds poses at times and not lines and arcs, and whether lines and arcs
@@ -717,7 +720,7 @@ const SENSITIVITY_KEYS: [&str; 6] = [
 ];
 const OPTIMISED_KEYS: [&str; 3] = ["ui-analysis-setting", "ui-analysis-before", "ui-analysis-after"];
 /// Every check a cycle can be judged by (`verdicts`); each has a label "check-<name>".
-pub const CHECKS: [&str; 58] = [
+pub const CHECKS: [&str; 60] = [
     "motor-peak",
     "motor-thermal",
     "stepper-synchronism",
@@ -770,6 +773,8 @@ pub const CHECKS: [&str; 58] = [
     "cam-jerk",
     "collision",
     "self-collision",
+    "fits-space",
+    "supply-power",
     "thermal-warm-start",
     "thermal-cycle-repeat",
     "pick-tracking",
@@ -1309,6 +1314,7 @@ impl Model {
                 axes: false,
                 search: Default::default(),
                 map: Default::default(),
+                task: Default::default(),
                 path_file: String::new(),
                 path_timed: false,
                 time_optimal: false,
@@ -3009,6 +3015,62 @@ impl Model {
         }
         self.record_edit(before, None);
         self.reconfigure();
+    }
+
+    /// Puts a found change into the running config, as an edit to undo; one found for a config changed since is refused.
+    /// A proposal is a machine of its own: `open_proposal`.
+    pub fn take_over(&mut self, what: TakeOver) {
+        let (found_for, config) = match what {
+            TakeOver::Lever(i) => {
+                let Some((config, answer)) = &self.views.why else { return };
+                let Some(lever) = answer.levers.get(i) else { return };
+                (config, lever.change.apply(self.entry, config))
+            }
+            TakeOver::Order => {
+                let Some((config, found)) = &self.views.order else { return };
+                (config, Ok(found.config.clone()))
+            }
+            TakeOver::Place => {
+                let Some((config, found)) = &self.views.place else { return };
+                (config, Ok(found.config.clone()))
+            }
+            TakeOver::Proposal(i) => {
+                self.open_proposal(i);
+                return;
+            }
+        };
+        if *found_for != self.config {
+            return self.say(("ui-analysis-stale", String::new()));
+        }
+        match config {
+            Ok(config) => {
+                let before = std::mem::replace(&mut self.config, config);
+                self.record_edit(before, None);
+                self.reconfigure();
+                self.show_parts();
+            }
+            Err(e) => self.say((e.key(), e.detail().into())),
+        }
+    }
+
+    /// Opens a proposal of the design search as the machine shown, not yet in a file. True where it opened.
+    pub fn open_proposal(&mut self, i: usize) -> bool {
+        let Some(proposal) = self.views.design.as_ref().and_then(|d| d.found.all.get(i)) else { return false };
+        let Some(entry) = MACHINES.iter().copied().find(|m| m.id == proposal.machine) else { return false };
+        match Self::with_config(entry, self.lang, proposal.config.clone(), entry.default_config.into()) {
+            Ok(mut fresh) => {
+                // The proposals stay, to open another of them.
+                fresh.views.design = self.views.design.take();
+                self.restart(fresh);
+                self.inputs.config_file = String::new();
+                self.say(("ui-design-opened", self.tr.tr(entry.key).to_string()));
+                true
+            }
+            Err(e) => {
+                self.say((e.key(), e.detail().into()));
+                false
+            }
+        }
     }
 
     fn header(&self, keys: &[&str]) -> Vec<String> {

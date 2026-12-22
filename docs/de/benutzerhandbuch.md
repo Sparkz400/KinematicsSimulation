@@ -645,6 +645,64 @@ Der leichteste Motor des Portals besteht, sein Zyklus dauert bei den eigenen Ach
 
 Die Python-Funktion `sizing` gibt dieselben Spalten aus ([Python](python.md)).
 
+## Von der Aufgabe zur Maschine, und warum ein Zyklus so lange dauert
+
+Vier Befehle legen aus, statt Vorhandenes zu prüfen. In der App stehen sie im Reiter **Auslegung**, im einfachen Modus als **Ich
+habe eine Aufgabe** über den Maschinenkarten und **Warum dauert das so lange?** unter einem Ergebnis.
+
+### Eine Maschine für eine Aufgabe
+
+`sim-cli design AUFGABE.toml` sucht Maße, Lage, Achsgrenzen, Motoren, Getriebe und Antriebe zusammen und schlägt drei Maschinen
+vor: die leichteste (mit `--prices DATEI` die günstigste), die schnellste und die sparsamste. Alle drei schaffen die Aufgabe und
+bestehen jede Prüfung. `--write PREFIX` schreibt sie als Konfigurationen.
+
+```text
+$ sim-cli design examples/design-task.toml --quick --series 1FK2 --write picker
+```
+
+Die Aufgabendatei ist die von `compare-kinematics` mit weiteren Schlüsseln:
+
+| Schlüssel | Bedeutung |
+| --- | --- |
+| `[[job]]` mit `pick`, `place` | Mehrere Aufträge nacheinander, statt `pick` und `place` |
+| `accuracy_m` | Wie nah am Ziel das Werkzeug sein muss, wenn eine Verweilzeit beginnt (`settling`) |
+| `life_h` | Die Lebensdauer, die Führungen, Getriebe und Lager erreichen müssen |
+| `max_power_w` | Die höchste mittlere Leistung aus dem Netz (`supply-power`) |
+| `[space]` mit `centre_m`, `size_m` | Der Raum, in dem die ganze Maschine über den Zyklus bleiben muss (`fits-space`) |
+| `[[forbidden]]` mit `name`, `centre_m`, `size_m` | Kästen, die sie meiden muss (`collision`) |
+| `mount = "free"` oder `[mount]` mit `at_m`, `turn_deg` | Wo die Maschine steht: gesucht; oder an einem Ort, in Vierteldrehungen um z gedreht. Ohne Angabe liegt die Aufgabe in der Mitte der Achsbereiche |
+| `[sizes]` | Maße, die eingehalten werden, nach Konfigurationsschlüssel: ein Wert oder `[kleinstes, größtes]` |
+
+So sucht es: Ein lateinischer Hyperwürfel aus `--sets` Sätzen von Maßen und Lagen (2000, mit `--quick` 400) wird an der starren
+Maschine gewogen, was keine Simulation kostet: Erreicht sie jeden Punkt, passt sie in den Raum, wie stark sind die Motoren
+belastet? Die besten `--simulated` (50, mit `--quick` 5) und einige zufällig gezogene werden mit jedem passenden Motor simuliert,
+danach die besten in kleinen Schritten verfeinert und so lange beschleunigt, bis eine Prüfung fällt. Alles Vorgeschlagene wurde
+simuliert und geprüft. Die volle Suche prüft die Vorschläge auch in den Fehlerbändern. Das Ergebnis ist das beste gefundene, nicht
+bewiesen das beste überhaupt; derselbe `--seed` gibt dasselbe Ergebnis. Schafft nichts die Aufgabe, sagt es, was am nächsten
+kommt und woran es scheitert, und endet mit Code 1.
+
+Welche Maße sich ändern dürfen, steht in der `design.toml` der Maschine
+([Konfigurationsreferenz](../config-reference.md#designtoml)). Ohne `--machines` wird jede Maschine probiert, die eine hat;
+`--machine-file` nimmt eine Maschinendatei dazu. Das Gewicht ist das der Motoren, Getriebe und bewegten Teile, ohne Gestell.
+`examples/design-task.toml` zeigt jeden Schlüssel.
+
+### Warum dauert der Zyklus so lange?
+
+`sim-cli why <maschine>` teilt die Zykluszeit nach Ursachen auf: eine Achse an ihrer Geschwindigkeits-, Beschleunigungs- oder
+Ruckgrenze, ein Motor an seinem Moment, Verweilzeiten, Greifer, Warten auf Sensor oder Teil, Ausschwingen. Dann probiert es
+einzelne Änderungen, jede in einem eigenen Lauf, und sagt, was sie an Zeit, Energie und Reserve bringt: eine Grenze 20 % höher,
+ein Maß 10 % größer oder kleiner, ein Zehntel weniger Verweilzeit, der nächste Motor, ein Schalter wie die Reibungsvorsteuerung.
+Fällt eine Prüfung, kommen zuerst die Änderungen, mit denen sie besteht oder näher herankommt. Zwei Änderungen zusammen addieren
+sich nicht; dafür gibt es `optimise` und `design`. In der App hat jede einen Knopf **Übernehmen**, den Rückgängig wieder
+zurücknimmt. Der Auslegungsbericht hat die Antwort vor den Prüfurteilen.
+
+### Beste Reihenfolge und beste Lage
+
+`sim-cli order <maschine>` bringt die Aufträge eines Zyklus in die Reihenfolge mit den kürzesten Wegen dazwischen: bis zwölf
+Aufträge bewiesen, darüber durch Tauschen. `sim-cli place <maschine> --goal cycle|energy|reserve` verschiebt und dreht die ganze
+Aufgabe im Arbeitsraum und simuliert die besten Lagen; die Tabelle hat jede probierte Lage, für eine Karte. `--write DATEI`
+schreibt die Konfiguration mit dem Gefundenen.
+
 ## Einfluss unsicherer Parameter erkennen und mit Fehlerbändern beurteilen
 
 Eine Konfiguration gibt jedem unsicheren Wert eine untere und eine obere Grenze. Sie stehen in `[bounds]`, einer Tabelle, die die Konfiguration spiegelt:
@@ -2493,6 +2551,7 @@ Das Fenster hat oben eine Leiste (Maschine, Sprache, Ablauf, Einheiten, Farbsche
 | Analyse: Empfindlichkeit | Die acht Parameter mit `[bounds]`, von denen der Zyklus am stärksten abhängt |
 | Analyse: Zyklus optimieren | Der Optimierer; mit angehakten „Fehlerbändern“ muss sein Ergebnis auch in den Bändern bestehen (die Zeilen unter den Einstellungen nennen, wie schnell er nach der Konfiguration, wie sie dasteht, wurde und woran das dort scheitert). Unter der Tabelle die Front der Energie je Zyklus über der Zykluszeit, das Ergebnis markiert. „Diese Einstellungen in die laufende Maschine übernehmen“ setzt sein Ergebnis in die Konfiguration ein |
 | Motorsuche | Netzspannung (230v, 400v, s120, s210new-230v/-400v oder die eines anderen Herstellers, z. B. beckhoff-400v), der Anfang der Artikelnummern (leer: jeder Motor des Katalogs) und wahlweise eine Getriebebaureihe wie `NRK` oder `NRK070`; angekreuzt probiert „Jede Achse des Katalogs“ jeden Motor zusätzlich auf jeder Achse des Katalogs, die zur Art der Maschine passt (`--axes`). „Suchen“ fährt jeden solchen Motor auf dem Zyklus und listet sie auf, bestandene zuerst, günstigste zuerst (die eingebaute Masse steht für den Preis), mit Getriebe, Achse, der Masse von Motor und Getriebe, der eingebauten Masse und der knappsten Prüfung oder dem Grund, aus dem ein Motor oder eine Achse nicht gefahren wurde. „Einsetzen“ in einer Zeile benennt diesen Motor, seine Netzspannung, sein Getriebe, seinen Antrieb und seine Achse in `[parts]` der laufenden Konfiguration. Dasselbe wie `sim-cli search` „Artikelnummer beginnt mit“ zeigt leer ein Beispiel; „Getriebebaureihe“ nimmt eine eingetippte Baureihe (auch einen Baugrößen-Anfang wie `NRK070`) oder eine aus der Liste daneben (die Hersteller des Katalogs und ihre Tabellen; leer behält das Getriebe der Konfiguration, die Liste des Übersetzungsdurchlaufs ebenso); „Rangfolge nach“ wählt ein Kriterium aus einer Liste, das Feld daneben nimmt eine gewichtete Mischung. |
+| Auslegung | „Warum dauert der Zyklus so lange?“, die beste Reihenfolge der Aufträge, die beste Lage der Aufgabe mit Karte, und eine Maschine für eine Aufgabe: die Aufgabe als Felder oder Aufgabendatei, die zu probierenden Maschinen und drei Vorschläge mit Maßen, Teilen und Prüfungen, die besten Kompromisse aus Gewicht und Zeit und „Als Maschine öffnen“. Abbrechen behält das Beste des schon Simulierten. Siehe [Von der Aufgabe zur Maschine](#von-der-aufgabe-zur-maschine-und-warum-ein-zyklus-so-lange-dauert) |
 | Bahn | Ein Dateiname, eingetippt. „Geraden, Kreisbögen und Splines“ ist eine Bahndatei, geplant innerhalb der Achsgrenzwerte oder, angekreuzt, „So schnell, wie die Motoren es erlauben“; „Posen mit Zeiten“ ist eine Datei mit einer zeitlich vorgegebenen Bahn. „Planen, fahren und analysieren“ plant die Bahn von dort, wo der Sollwert der Maschine steht (ihre erste Pose ist der laufende Sollwert: Die eigene Simulation stellt ihr Werkzeug um eine Ruhedurchbiegung daneben, so dass ihr Sollwert dort steht), analysiert sie mit einer eigenen Simulation (Dauer, Abweichung durch Übergangsbögen, Bahnfehler, Lagefehler des Werkzeugs, Belastungen, Prüfungen), zeichnet die geplante Bahn als Diagramm im Bedienfeld und als Linie in der 3D-Ansicht und lässt die Maschine in der 3D-Ansicht sie fahren. Dasselbe wie `sim-cli analyze --path` oder `--trajectory`. Unter den Tabellen die Betriebspunkte der Bahn über den Drehmoment-Drehzahl-Kennlinien, wie beim Zyklus (`--points` mit `--path`). Beim Delta die Arbeitsraumkarte: ein waagerechter Schnitt in der Höhe, die der Schieberegler einstellt, vom Verfahrbereich bis eine halbe Breite darüber hinaus nach jeder Seite, jeder Punkt gefärbt nach der Konditionszahl der Jacobi-Matrix (1 dunkel, die zulässige `ratings.max_condition_number` hell, rot darüber); blass, wo die Arme hinreichen, die Maschine aber nicht hinfährt (außerhalb des Arbeitsraums, hinter einem Gelenkanschlag, über `workspace.max_condition_number`), leer außer Reichweite; der Rahmen ist der Verfahrbereich, und der Mauszeiger zeigt die Konditionszahl unter ihm |
 | Aufzeichnung, Zuordnung | Ein Dateiname, eingetippt, und für den Export eines Herstellerwerkzeugs seine Zuordnungsdatei (wie `--map` sie nimmt; leer für eine Aufzeichnung in den Spalten des Simulators). „Nachfahren und anpassen“ fährt die Antriebsaufzeichnung nach und zeigt je Motor, wie weit die Simulation von ihr abweicht (Moment und Schleppfehler, Effektivwert und Spitze), je Achse die angepasste Masse, Reibung und konstante Kraft neben den Werten der Konfiguration (bei Delta, SCARA und Arm den Faktor der Nutzlast und je Motor zusätzliche Trägheit, Reibung und konstantes Moment), mit dem, was in der Konfiguration zu ändern ist; angekreuzt fügt „Riemensteifigkeit aus den Bewegungen“ den Faktor auf die Riemensteifigkeit hinzu (`fit --stiffness`, rund zwanzig Nachläufe mehr); und je Motor, was die Aufzeichnung für sich sagt: Trägheit, Reibung, die Verzögerungen der Regelkreise, jeweils mit Standardfehler und 95-%-Intervall, und wie gut jedes Modell die Aufzeichnung trifft. Dasselbe wie `sim-cli replay`, `fit --trace` und `identify --trace`. Die Startpose der Konfiguration muss dort liegen, wo die Aufzeichnung beginnt. Darunter „Aufzeichnung gegen Simulation“: Motormoment, Motordrehzahl und Schleppfehler am Motor über der Zeit, die Aufzeichnung durchgezogen und die Simulation gestrichelt, eine Farbe je Motor. „CSV exportieren“ dort schreibt sie in eine Datei, die der Dateidialog des Systems erfragt (anfangs `replay-overlay-<Datum>_<Uhrzeit>.csv`), dieselbe Datei wie `sim-cli replay --out` Unter der Überlagerung das Residuum: gemessen weniger simuliert, je Motor für Moment und Schleppfehler, auf der Zeitachse und dem Cursor der Überlagerung. |
 | Frequenzgang der Mechanik | Von, bis, Frequenzen und Momentamplitude, wie `sim-cli sweep` sie nimmt (anfangs 5 bis 500 Hz, 120, und 1,5 N m oder 40 % des Spitzenmoments des Antriebs, wo das weniger ist). „Jeden Motor messen“ misst den Frequenzgang im offenen Kreis vom Moment jedes Motors zu seiner Drehzahl, wie `sim-cli sweep --motor N` für einen: Betrag in dB und Phase über der Frequenz, eine Linie je Motor, und je Motor den Einbruch, bei dem die Last am Riemen schwingt (Resonanz und Dämpfungsgrad des Einbruchs mit der niedrigsten Frequenz; leer, wo der Bereich keinen Einbruch mit beiden Flanken enthält). Die Voreinstellungen zeigen ihn an jedem Motor der Standardmaschinen. Vorher taten sie das nicht: Die Amplitude war 0,05 N m, bei der die Haftreibung die Motoren hält, nicht der Bereich. Ein Wechsel der Maschine oder das Öffnen einer Konfiguration setzt die Amplitude auf die Voreinstellung dieser Konfiguration, sofern keine andere eingetippt wurde |

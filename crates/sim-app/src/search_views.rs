@@ -5,15 +5,19 @@
 //! kinematics on one task (`sim-cli compare-kinematics`); and for the path tab maps of peak torque and following error
 //! over a plane of the workspace, from a grid of short moves (`move_map`). The window draws them in `ui/search_views.rs`.
 
+use crate::design::Designed;
 use crate::model::{Curves, Inputs, Job, Message, Table, short};
 use sim_components::analysis::{Progress, Verdict, utilisation};
 use sim_components::catalog::{self, Candidate, Drives, Options, SUPPLIES, vendor_of};
+use sim_components::order::{Grid, Ordered, Placement, best_order, best_place};
 use sim_components::search::{self, KinematicsRow, Task, TransmissionSweep};
+use sim_components::synthesis::{Proposal, judge};
+use sim_components::why::{self, Answer};
 use sim_components::{Command, Sim};
 use sim_core::{Config, ConfigError, MachineEntry, Translations};
 use sim_machines::MACHINES;
-use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
+use std::sync::{Arc, Mutex};
 
 /// The search's options beyond those of `Inputs` (supply, series, gearbox series, axes), as `sim-cli search` takes them,
 /// and the inputs of the ratio sweep and of the kinematics comparison.
@@ -542,9 +546,20 @@ pub enum ViewJob {
     Sweep,
     Kinematics,
     Map,
+    /// Where the cycle's time goes and which single change helps (`why::answer`).
+    Why,
+    /// The cycle's jobs in the best order, and the best place of its task (`order`).
+    Order,
+    Place,
+    /// A machine for the task of `Inputs::task` (`design::design`).
+    Design,
 }
 
 enum Done {
+    Why(Answer),
+    Order(Ordered),
+    Place(Placement),
+    Design(Box<Designed>),
     Sweep(TransmissionSweep),
     Kinematics(Vec<KinematicsRow>),
     Map(MoveMap),
@@ -559,6 +574,13 @@ pub struct Views {
     /// With, per row, whether its machine's motors are linear (the unit of "motor-speed"), found once.
     pub kinematics: Option<(Config, Vec<KinematicsRow>, Vec<bool>)>,
     pub map: Option<(Config, MoveMap)>,
+    pub why: Option<(Config, Answer)>,
+    pub order: Option<(Config, Ordered)>,
+    pub place: Option<(Config, Placement)>,
+    pub design: Option<Designed>,
+    /// What the design search under way has simulated so far, and its task: a cancelled one is judged by it.
+    pub seen: Arc<Mutex<Vec<Proposal>>>,
+    task: Option<Task>,
     jobs: Vec<(ViewJob, Config, Job<Done>)>,
 }
 
@@ -567,10 +589,21 @@ impl Views {
     pub fn start(&mut self, kind: ViewJob, entry: &'static MachineEntry, config: &Config, inputs: &Inputs) {
         let (config, inputs) = (config.clone(), inputs.clone());
         let started = config.clone();
+        if kind == ViewJob::Design {
+            // An earlier search's thread may still be putting into the old list.
+            (self.seen, self.task) = (Arc::default(), inputs.task.task().ok());
+        }
+        let seen = self.seen.clone();
         let job = Job::spawn(move |progress| match kind {
             ViewJob::Sweep => ratio_sweep(entry, &config, &inputs.search).map(Done::Sweep),
             ViewJob::Kinematics => compare(entry, &config, &inputs).map(Done::Kinematics),
             ViewJob::Map => move_map(entry, &config, &inputs.map, progress).map(Done::Map),
+            ViewJob::Why => why::answer(entry, &config).map(Done::Why).map_err(refused),
+            ViewJob::Order => best_order(entry, &config).map(Done::Order).map_err(refused),
+            ViewJob::Place => {
+                best_place(entry, &config, inputs.task.goal, Grid::default()).map(Done::Place).map_err(refused)
+            }
+            ViewJob::Design => crate::design::design(&inputs, &seen).map(|found| Done::Design(Box::new(found))),
         });
         self.jobs.push((kind, started, job));
     }
@@ -593,12 +626,12 @@ impl Views {
     pub fn poll(&mut self) -> Vec<Message> {
         let mut said = Vec::new();
         let mut done = Vec::new();
-        self.jobs.retain(|(_, config, job)| {
+        self.jobs.retain(|(kind, config, job)| {
             let Some(answer) = crate::model::answer(job) else { return true };
-            done.push((config.clone(), answer));
+            done.push((*kind, config.clone(), answer));
             false
         });
-        for (config, answer) in done {
+        for (kind, config, answer) in done {
             match answer {
                 Ok(Done::Sweep(s)) => self.sweep = Some((config, s)),
                 Ok(Done::Kinematics(rows)) => {
@@ -613,7 +646,18 @@ impl Views {
                     self.kinematics = Some((config, rows, linear));
                 }
                 Ok(Done::Map(map)) => self.map = Some((config, map)),
-                Err(message) => said.push(message),
+                Ok(Done::Why(answer)) => self.why = Some((config, answer)),
+                Ok(Done::Order(found)) => self.order = Some((config, found)),
+                Ok(Done::Place(found)) => self.place = Some((config, found)),
+                Ok(Done::Design(found)) => self.design = Some(*found),
+                Err(message) => {
+                    said.push(message);
+                    // Stopped: the best of what it had simulated.
+                    let seen = std::mem::take(&mut *self.seen.lock().unwrap_or_else(|e| e.into_inner()));
+                    if let (ViewJob::Design, Some(task), false) = (kind, self.task.take(), seen.is_empty()) {
+                        self.design = Some(Designed { found: judge(&task, seen, false), task });
+                    }
+                }
             }
         }
         said

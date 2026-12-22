@@ -58,6 +58,7 @@ def test_the_tools_are_listed_with_descriptions():
         "list_machines", "describe_machine", "create_session", "list_sessions", "get_config", "set_config_values",
         "config_diff", "check_sizing", "analyze_cycle", "run_path", "find_motor", "optimise_cycle", "loop_margins",
         "positioning_accuracy", "sensitivity", "write_report", "export_fmu", "list_faults", "inject_fault", "clear_faults",
+        "why_this_cycle_time", "best_order_and_place", "design_machine",
         "run_with_faults",
     }
     assert all(len(d) > 40 for d in tools.values())
@@ -497,3 +498,18 @@ def test_the_counts_that_multiply_the_work_are_bounded():
     assert runs[0] and f"limit of {server.MAX_RUNS}" in runs[1]
     assert points[0] and f"limit of {server.MAX_POINTS}" in points[1]
     assert repeats[0] and f"limit of {server.MAX_REPEATS}" in repeats[1]
+
+
+def test_a_task_gives_a_machine_and_why_gives_a_change():
+    why = call("why_this_cycle_time", session=AXIS, apply=1, save_as="faster")
+    assert why["rows"] and why["saved_as"] == "faster" and "faster" in server._sessions
+    place = call("best_order_and_place", session=AXIS, goal="energy", save_as="placed")
+    assert place["best"]["cycle_s"] and "placed" in server._sessions
+    task = (
+        "pick = [-0.15, 0.0, 0.0]\nplace = [0.15, 0.0, 0.0]\ndwell_s = 0.05\npayload_kg = 5.0\nrate_per_min = 40\n"
+        'mount = "free"\n'
+    )
+    found = call("design_machine", task_toml=task, machines=[AXIS], series="1FK2104", save_as="axis")
+    assert found["proposals"]["lightest"]["passes"] and set(found["saved_as"]) <= set(server._sessions)
+    error, text = calls(("design_machine", {"task_toml": "pick = 3"}))[0]
+    assert error and "pick" in text

@@ -81,6 +81,9 @@ environment) and no `args` does the same.
 | `analyze_cycle` | Per motor peak and RMS torque, peak speed, utilisation of the torque-speed curve, thermal utilisation, winding rise, RMS current, energy in and regenerated; more columns on request |
 | `run_path` | A path given inline (lines, arcs, splines; the format of a [path file](user-guide.md#run-a-path-and-read-path-error)): duration, path error, tracking error, load per motor |
 | `find_motor` | The catalogue search: the top N motors with drive and gearbox, passing and cheapest first, with what each fails and which of its values are estimates |
+| `why_this_cycle_time` | Where the cycle's time goes and which single changes help, each simulated; `apply` keeps one as a session |
+| `best_order_and_place` | The jobs in the order with the shortest ways, or the best place of the whole task for time, energy or reserve |
+| `design_machine` | A machine for a task: dimensions, place, pace and motors searched together, three proposals to keep as sessions |
 | `optimise_cycle` | A shorter cycle that passes every check: cycle time before and after and the settings changed, as values `set_config_values` takes |
 | `loop_margins` | Per motor the velocity loop's crossover, phase and gain margin, peak sensitivity at each pose the cycle stops at; failing rows first, then the smallest phase margin; `top` caps the rows |
 | `positioning_accuracy` | ISO 230-2 per axis and ISO 9283 at the tool (simulated) |

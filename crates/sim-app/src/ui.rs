@@ -23,6 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use toml::Value;
 
 pub mod cycle;
+mod design;
 mod search_views;
 pub mod simple;
 
@@ -281,6 +282,8 @@ pub enum ToolTab {
     Cycle,
     EffectViews,
     Search,
+    /// "Why?", the best order and place, and a machine for a task (`design`).
+    Design,
     Path,
     Trace,
     Sweep,
@@ -395,6 +398,8 @@ pub enum Action {
     UseCandidate(usize),
     /// One of the search tab's other computations, or the path tab's move maps (`sim_app::search_views`).
     RunView(sim_app::search_views::ViewJob),
+    /// A change of "why?", the best order or place goes into the config; a proposal is opened as the machine shown.
+    TakeOver(sim_app::design::TakeOver),
     /// The config file field: open it, or save the config to it; with `true`, a file dialog asks for the file first.
     OpenConfig(bool),
     SaveConfig(bool),
@@ -1542,6 +1547,7 @@ pub fn tools(
         (ToolTab::Cycle, "ui-analysis"),
         (ToolTab::EffectViews, "ui-effect-views"),
         (ToolTab::Search, "ui-search"),
+        (ToolTab::Design, "ui-design"),
         (ToolTab::Path, "ui-path"),
         (ToolTab::Trace, "ui-trace"),
         (ToolTab::Sweep, "ui-sweep-tab"),
@@ -1570,6 +1576,7 @@ pub fn tools(
             }
             ToolTab::EffectViews => effects(ui, model, &mut inputs, actions),
             ToolTab::Search => search_views::search(ui, model, &mut inputs, actions),
+            ToolTab::Design => design::tab(ui, model, &mut inputs, actions),
             ToolTab::Path => path(ui, model, &mut inputs, actions),
             ToolTab::Trace => trace(ui, model, &mut inputs, actions),
             ToolTab::Sweep => sweep(ui, model, &mut inputs, actions),

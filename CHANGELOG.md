@@ -16,6 +16,14 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
   remove it, drag it to another place; the bars show the planned and then the measured times.
 - The four-axis and the Quattro-type delta's inverse dynamics are tested against independent Lagrangian derivations.
 
+- `sim-cli design TASK.toml`, the app's tab Design and its simple mode's "I have a task": dimensions, place, pace and motors
+  searched together; three proposals that do the task, to open as machines. Also `design` in Python and `design_machine` over MCP.
+- `sim-cli why`, in the app, the sizing report, Python and MCP: what the cycle's time goes to and which single change helps.
+- `sim-cli order` and `sim-cli place`: the best order of a cycle's jobs and the best place of its task.
+- Checks `fits-space` (`[space]`) and `supply-power` (`ratings.max_mean_power_w`).
+- Task files take several jobs, a room, forbidden boxes, limits for accuracy, life and power, a mounting and fixed dimensions.
+- The single belt axis has laws of size (`design.toml`).
+
 ### Fixed
 
 - The pick-and-place task example and both user guides named a key that does not exist, `cycle.timing`; it is

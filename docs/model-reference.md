@@ -2611,6 +2611,7 @@ Per motor:
 | `drive-trip` | A drive tripped on its monitoring (`effects.drive_monitoring`); the row exists only after a trip other than the DC link's overvoltage, and fails | none |
 | `line-module-continuous` | Line module energy / cycle time: its mean power either way; only with `effects.regenerative_supply` | `ratings.line_module_rated_power_w` |
 | `line-module-peak` | Line module peak power either way; only with `effects.regenerative_supply` | `ratings.line_module_max_power_w` |
+| `supply-power` | The energy from the supply over the cycle time: its mean power | `ratings.max_mean_power_w` |
 | `pulley-bearing-life` | Rating life of the pulley shaft bearing, h. Passes at or **above** the limit | `ratings.required_life_h` |
 | `gearbox-life` | Life of the gearbox's planet bearings, h; needs `gearbox_reference_speed_rpm` and the torque it is stated at, `gearbox_life_reference_torque_nm` or else `gearbox_rated_torque_nm`. Passes at or **above** the limit | `ratings.required_life_h` |
 | `gearbox-gearing-life` | Life of the gearbox's gearing, h (see the lives above); no row where the cycle never exceeds M2N. Passes at or **above** the limit | `ratings.required_life_h` |
@@ -2647,6 +2648,7 @@ For the machine:
 | `thermal-warm-start` | With `effects.thermal_warm_start`, where something that warms acts back on the run: the most a rise the measured pass started at lies from the one it settles at, K (see [thermal warm start](#thermal-warm-start)). No row: the pass started cold, or the change has no value (a run that stopped, a winding that does not settle), whose cause fails its own row (the trip's, `collision`, `motor-thermal`) | 0.1 K (`WARM_START_TOLERANCE_K`) |
 | `thermal-cycle-repeat` | Only where the warm start converged neither per pass nor over a period: how far apart two passes started at the same rises settle, K. Beyond the tolerance the cycle's motion does not repeat itself (motion left over from one pass, a load still swinging, carries into the next), which no start temperature settles | 0.1 K (`WARM_START_TOLERANCE_K`) |
 | `collision` | Where the config has obstacles: the least clearance to them over the run, m (see [obstacles and crash](#obstacles-and-crash)). Passes at or **above** the limit, never at a contact (clearance 0 or less). Without obstacles it is not judged, so it cannot fail | `profile.min_clearance_m` |
+| `fits-space` | Where the config has [`[space]`](config-reference.md#space): how far the machine's parts stay inside the room over the run, m. Passes at or **above** the limit | 0 (1 mm through a wall counts as touching) |
 | `self-collision` | Where the machine has two parts not joined at its start pose: the least clearance between such parts over the run, m (the machine's own parts, under [obstacles and crash](#obstacles-and-crash)). Passes at or **above** the limit, never at a contact. Where it has none it is not judged | `profile.min_clearance_m` |
 
 Without `effects.part_heating` (or `effects.thermal_feedback`, which warms the parts too) the two thermal checks are not judged, as a rating left out is not.

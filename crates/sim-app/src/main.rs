@@ -41,6 +41,7 @@ use bevy_egui::{
 };
 use look::{Design, Drawn, Solids, Textures};
 use orbit::Orbit;
+use sim_app::design::TakeOver;
 use sim_app::model::{Analysis, JobRef, Message, Model};
 use sim_app::runs::{History, Run, RunKind, Units, trail_until};
 use sim_app::session::{Event, Request, Session, TrailPoint};
@@ -125,6 +126,8 @@ enum Ask {
     Open(String),
     /// The machine of the "New machine" dialog, made when the question is answered.
     New,
+    /// A proposal of the design search, opened as the machine shown.
+    Proposal(usize),
     Close,
 }
 
@@ -1954,7 +1957,7 @@ fn panels(
     if let Some(ask) = &state.ask {
         let key = match ask {
             Ask::Machine(_) => "ui-unsaved-machine",
-            Ask::Open(_) | Ask::New => "ui-unsaved-open",
+            Ask::Open(_) | Ask::New | Ask::Proposal(_) => "ui-unsaved-open",
             Ask::Close => "ui-unsaved-close",
         };
         ui::unsaved(ctx, &state.model, key, &mut actions);
@@ -1970,6 +1973,11 @@ fn panels(
             Action::Machine(entry) => switch_machine(state, entry),
             Action::NewMachine if model.dirty() => state.ask = Some(Ask::New),
             Action::NewMachine => new_machine(state),
+            Action::TakeOver(TakeOver::Proposal(i)) if model.dirty() && !(simple && model.only_sliders()) => {
+                state.ask = Some(Ask::Proposal(i))
+            }
+            Action::TakeOver(TakeOver::Proposal(i)) => open_proposal(state, i),
+            Action::TakeOver(what) => model.take_over(what),
             Action::Undo => model.undo(),
             Action::Redo => model.redo(),
             Action::Answer(answer) => {
@@ -1988,6 +1996,7 @@ fn panels(
                         Ask::Machine(entry) => switch_machine(state, entry),
                         Ask::Open(path) => open_file(state, &path),
                         Ask::New => new_machine(state),
+                        Ask::Proposal(i) => open_proposal(state, i),
                         Ask::Close => {
                             exit.write(AppExit::Success);
                         }
@@ -2201,6 +2210,21 @@ fn new_machine(state: &mut State) {
     let Some(form) = state.model.inputs.new_machine.clone() else { return };
     if state.model.new_machine(&form) {
         state.model.inputs.new_machine = None;
+        state.part_ids.clear();
+        state.panels.part = None;
+        forget_run(state);
+        go_live(state);
+        state.recorded.clear();
+    }
+}
+
+/// Opens a proposal of the design search in place of the machine shown.
+fn open_proposal(state: &mut State, i: usize) {
+    if state.model.open_proposal(i) {
+        state.panels.look.task = false;
+        if state.panels.simple {
+            state.model.show_simple(true);
+        }
         state.part_ids.clear();
         state.panels.part = None;
         forget_run(state);
@@ -2535,6 +2559,7 @@ fn developer_hooks(
                 ("cycle", ui::ToolTab::Cycle),
                 ("effects", ui::ToolTab::EffectViews),
                 ("search", ui::ToolTab::Search),
+                ("design", ui::ToolTab::Design),
                 ("path", ui::ToolTab::Path),
                 ("trace", ui::ToolTab::Trace),
                 ("sweep", ui::ToolTab::Sweep),

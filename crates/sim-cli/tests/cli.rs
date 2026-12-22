@@ -3050,3 +3050,54 @@ fn resize_changes_a_dimension_with_what_hangs_on_it() {
         assert_eq!(cli(&args).status.code(), Some(2), "{args:?}");
     }
 }
+
+/// `why` splits the cycle's time without a rest, and its levers are runs of their own; `place --write` writes a config
+/// the machine takes; `order` says that a cycle of one job has nothing to order; `design` writes three configs that keep
+/// the task, and exits 1 with the reasons where nothing does it.
+#[test]
+fn the_design_commands_answer_and_write_configs() {
+    let entry = one_belt_axis();
+    let id = entry.id;
+    let rows = |out: &Output| -> Vec<Vec<String>> {
+        text(&out.stdout).lines().skip(1).map(|l| l.split(',').map(String::from).collect()).collect()
+    };
+    let out = cli(&["why", id]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let found = rows(&out);
+    let shares: f64 = found.iter().filter(|r| r[0] == "share").map(|r| r[6].parse::<f64>().unwrap()).sum();
+    let base: f64 = found.iter().find(|r| r[0] == "base").unwrap()[7].parse().unwrap();
+    assert!((shares - base).abs() < 2e-3 * base, "{shares} s of {base} s");
+    assert!(found.iter().filter(|r| r[0] == "lever").count() >= 3);
+    refused(&["order", id], "1");
+
+    let placed = scratch(entry, "placed.toml");
+    let out = cli(&["place", id, "--goal", "energy", "--write", &placed]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(rows(&out).iter().filter(|r| r.last().unwrap() == "true").count(), 1);
+    assert_judged(&cli(&["verdicts", id, "--config", &placed]));
+    refused(&["place", id, "--goal", "beauty"], "beauty");
+
+    let task = |rate: f64| {
+        let path = scratch(entry, &format!("task-{rate}.toml"));
+        let text = format!(
+            "pick = [-0.15, 0.0, 0.0]\nplace = [0.15, 0.0, 0.0]\ndwell_s = 0.05\npayload_kg = 5.0\n\
+             rate_per_min = {rate:?}\nmount = \"free\"\n"
+        );
+        std::fs::write(&path, text).unwrap();
+        path
+    };
+    let prefix = scratch(entry, "designed");
+    let of = |task: &str| {
+        cli(&["design", task, "--machines", id, "--quick", "--sets", "60", "--series", "1FK2104", "--write", &prefix])
+    };
+    let out = of(&task(40.0));
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    for name in ["cheapest", "fastest", "economical"] {
+        let judged = cli(&["verdicts", id, "--config", &format!("{prefix}-{name}.toml")]);
+        assert_eq!(judged.status.code(), Some(0), "{name}: {}", text(&judged.stdout));
+    }
+    // 60 cm there and back in 0.1 s.
+    let out = of(&task(600.0));
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(!text(&out.stderr).is_empty());
+}
