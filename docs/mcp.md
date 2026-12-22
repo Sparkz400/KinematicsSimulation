@@ -90,6 +90,7 @@ environment) and no `args` does the same.
 | `positioning_accuracy` | ISO 230-2 per axis and ISO 9283 at the tool (simulated) |
 | `sensitivity` | Which uncertain values move the results most (one at a time, or Morris / Sobol' over all bounds): what to measure first |
 | `list_faults` | Every fault the machine takes (part and kind), whether this config takes it, and if not why: the effect to switch on, the config values it lacks, or that the failure is not modelled |
+| `tool_capability` | What the motors can do at the tool in a pose: speed, acceleration, force and the drives' stiffness along x, y and z, the least and the most in any direction, and in words how the ways compare |
 | `inject_fault` | Adds a fault (part, kind, severity, start, ramp) to the session's config list, as `--fault`: faults there layer, so the same fault again compounds and severity 0 does not clear one (`clear_faults` does), unlike Python's `Sim.inject_fault`, which replaces; refused in words, with nothing changed, where the machine cannot take it |
 | `clear_faults` | Takes every fault out of a session |
 | `run_with_faults` | Runs the cycle (or a path) and says what each fault did: its severity now, whether the run reached its start, and whether a drive's monitoring tripped after it (which monitor, which motor, how long after) |

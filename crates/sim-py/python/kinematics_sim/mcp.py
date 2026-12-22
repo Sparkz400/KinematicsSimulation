@@ -804,6 +804,20 @@ async def stand_and_profiles(
 
 
 @mcp.tool()
+async def tool_capability(session: str, pose: list[float] | None = None, ctx: Context | None = None) -> dict[str, Any]:
+    """What the motors can do at the tool in a pose (default the start pose, axis units): the highest speed, acceleration
+    and force and the drives' stiffness along x, y and z, and the least and most in any direction. Low along one way means
+    a weak direction or a pose near a singularity."""
+    r = await _call(ctx, "capability", ks.capability, _config(session), pose=pose)
+    sentences = r.pop("sentences")
+    return {
+        **_capped(_rows(r), 4), "sentences": sentences,
+        "notes": "At the motors' peak torque and highest speed, each held load taken off; no belt, gearbox or time limit, so a "
+        "bound and not what a cycle reaches. No acceleration or force for cable robots. " + ESTIMATES,
+    }
+
+
+@mcp.tool()
 async def design_machine(
     task_toml: str,
     machines: list[str] | None = None,
