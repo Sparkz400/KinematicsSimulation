@@ -5654,8 +5654,9 @@ with the vendors' own documents downloaded again: the extraction scripts run on 
 files without a difference, and the hand-typed tables (brake inertia, weights, minimum resistances, paired drives) were
 read against their pages. Two findings: the SGM7A-10D (400 V) belongs to the SGD7S-5R4D, not the 3R5D (catalogue, golden
 and snapshot updated); the SGD7S-210D/-260D/-280D/-370D minimum external resistances are read from the centred cells
-(position based). Not checked: Kollmorgen AKM/AKM2G/AKD (Cloudflare bot check on kollmorgen.com, not bypassed), Rexroth
-MS2N (manual behind a sign-in), Beckhoff AM8000 shaft drawings (no renderer). Section 7 of the open-items list and the
+(seen on the rendered page 109). Not checked: Kollmorgen AKM/AKM2G/AKD (Cloudflare bot check on kollmorgen.com, not bypassed), Rexroth
+MS2N (manual behind a sign-in). The Beckhoff AM8000 shafts were read from the rendered
+drawings afterwards: all 10 rows agree. Section 7 of the open-items list and the
 TODO name them.
 
 ## Faults: the slip and the play element (Phase 4, block D1, 2026-12-22)
