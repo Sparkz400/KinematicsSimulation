@@ -5949,3 +5949,50 @@ A search now marks a candidate that passes only by being slower. The reserves of
 what they were checked on is in the model reference. Open: a path (`plan_path`) is still read once per plan (up to 2 s
 on the arms), the palletiser and the spatial cable robot build in 2.5 s, and the app sends every edit of a config to
 its worker as a job of its own.
+
+## The margin sweeps: every violation told, the cost cut, the loops retuned (2026-12-22)
+
+- **All violations in one panic.** `loops_keep_their_margins` collects them (config, friction, run, motor, both margins).
+- **Cost** (`sim-components::loop_search`). A margin is read between two or three points of a response, and 60 to 1000
+  were measured. One 0.4 s record (a 0.2 s sweep at the measurement's amplitude, then rest) estimates L over the band;
+  only the points that could set a margin are measured, on the same frequencies. Below the band the estimate's
+  error in the config as it is corrects the other runs' estimates. Loops whose torques in the sweep agree within 1e-4 are measured once. A loop
+  the estimate is no use for is measured whole. The tests leave the play's margin out (`judged_loop_margins`): it is told,
+  not judged, and takes both responses whole.
+- **Equal margins.** A first version against the old `sim-cli margins` at the cycle's poses, every machine: equal to the
+  printed digit but for the D3's motor 2 at [0.1525 0 -0.75] without payload (68.8 against 68.0 degrees: the new one
+  split a wide segment further) and 0.05 dB on the parallel SCARA. Across all bounds, against the old full measurement,
+  the search as it is now: within 0.25 degrees and 0.09 dB on seven machines (friction off: D3, SCARA, T-gantry; off and
+  on: D2, toggle press, single axis, linear motor axis). Comparing across the bounds found what the first one did not,
+  each a test now (`loop_search`'s own, `a_few_points_give_the_margins_of_*`):
+  - the linear delta's low crossover 4.4 degrees off: below the band both ends of the crossover are measured;
+  - estimates corrected in the band too missed the toggle press's second crossover with its gear at its softest and Kp
+    0.25 (55.0 degrees told, 45.1 so): corrected below the band only;
+  - without the points at the modes of the config as it is, which the full measurement takes for every bound, the
+    T-gantry's crossover at 201.6 Hz with a soft tool was missed (49.3 degrees told, 46.2 so);
+  - the estimate's phase was 12 degrees off at the D3's second crossover, 288 Hz (56.1 degrees told, 49.8 so): both ends
+    of every crossover are measured.
+- **Open.** The other machines were not compared across all bounds with the friction off. Measuring every crossover
+  costs up to 2.8 times the search before it (parallel SCARA without friction 231 -> 640 s of processor time on a busy
+  host); a sweep that comes to rest sooner would give a smoother estimate and fewer points.
+- **Violations** (friction off, all of them), before and after:
+
+  | Config | Run | Before | Gains | After |
+  |---|---|---|---|---|
+  | parallel-scara, Z | poses without payload | 26.65 deg, 6.61 dB | Kp 0.0443 -> 0.042, filter 1 -> 0.5 ms | 39.7 deg; 6.4 dB over the bounds |
+  | t-gantry-conveyor, B | `belt.damping_n_s_m` 50 | 32.75 deg | Kp 0.037 -> 0.033 | 35.7 deg, 8.6 dB |
+  | hexapod, all legs | `screw.axial_damping_ratio` 0.02 | 5.46 dB | Kp 0.4 -> 0.36 | 6.06 dB at the worst pose |
+  | toggle-press | `gearbox.damping_nm_s_rad` 2 | 34.76 deg | Kp 0.25 -> 0.24 | 35.7 deg, 8.9 dB |
+  | delta-d4, C | `tool.payload_inertia_kgm2` 0.01 | 34.95 deg | Kp 0.05 -> 0.054 | 36.1 deg, 8.8 dB |
+  | arm5-tool, 1 and 2 | nearly all | 23.4 and 34.2 deg | the six-axis arm's | 47.7 and 51.4 deg, 8.1 dB |
+  | arm7-tool, 1 and 2 | nearly all | 34.6 and 34.2 deg | the six-axis arm's | 47.4 and 51.4 deg, 8.0 dB |
+
+  A lower gain for the parallel SCARA's Z (0.036 behind 0.7 ms) passed there but not with friction, where it crosses
+  over at 1.7 Hz: 32.4 degrees with `motor.cogging_nm` 0.04.
+  The D4's crossover (21.5 Hz) lies near the integrator's corner, so it gains phase with more Kp, not less.
+- **What it costs** (`analyze`, `verdicts`: no FAIL row before or after). Settling: parallel SCARA 0.335 -> 0.322 mm (of
+  0.5), toggle press 0.169 -> 0.171 mrad (of 0.3), D4 turn 0.187 -> 0.173 mrad, hexapod 1.26 -> 1.37 um, arm5-tool 1.495
+  -> 1.476 mm, arm7-tool 1.521 -> 1.501 mm. Tracking peak: toggle press 11.9 -> 12.3 mrad, hexapod 11.0 -> 11.3 um, conveyor 0.663 -> 0.668
+  mm, arm5-tool 3.90 -> 3.64 mm, arm7-tool 3.71 -> 3.47 mm.
+- arm5-tool and arm7-tool are in the sweeps now. `default.toml` of the T-gantry has the conveyor's weakness at its right
+  end with that bound (the same loop); the sweeps judge the bounds at the start pose, which is at its left end.
