@@ -209,6 +209,7 @@ struct BeamMode {
     /// The belt's runs riding on w (kg): [in the kinetic energy, in the weight and first moment, of them moving along
     /// the vertical axis whole]. Constant: the riding runs keep their length together (checked when built).
     belt: [f64; 3],
+    ratings: sim_components::beam::BeamRatings,
 }
 
 /// How far a belt run rides down with the beam's mode w (`BeamMode::belt`): whole (1) where it moves along the vertical
@@ -1175,6 +1176,7 @@ impl ConfigMachine {
                 mass_per_m: cfg.positive("beam.mass_kg_m")?,
                 damping_ratio: cfg.non_negative("beam.damping_ratio")?,
                 belt: [0.0; 3],
+                ratings: sim_components::beam::BeamRatings::of(cfg)?,
             })
         } else {
             None
@@ -4232,8 +4234,11 @@ impl Machine for ConfigMachine {
                 "m",
             ));
         }
-        if self.beam.is_some() {
+        if let Some(b) = &self.beam {
             out.push(SignalInfo::new("beam.deflection", "group-beam", "quantity-deflection", "m"));
+            if b.ratings.modulus.is_some() {
+                out.push(SignalInfo::new("beam.stress", "group-beam", "quantity-bending-stress", "Pa"));
+            }
         }
         if let Some(g) = &self.gantry {
             for (name, quantity, unit) in [
@@ -4337,6 +4342,7 @@ impl Machine for ConfigMachine {
                 limit_keys: vec![g.tolerance_key.clone()],
             }));
         }
+        out.extend(self.beam.iter().flat_map(|b| b.ratings.checks()));
         for (kk, d) in self.direct.iter().enumerate() {
             let Some(d) = d else { continue };
             let id = self.motors[kk].id;
@@ -4459,8 +4465,12 @@ impl Machine for ConfigMachine {
         if self.lean_node.is_some() {
             out.push(self.tip(q) * self.leaning(s).0);
         }
-        if self.beam.is_some() {
-            out.push(self.deflection(s).0);
+        if let Some(b) = &self.beam {
+            let (w, x) = (self.deflection(s).0, q[b.axis]);
+            out.push(w);
+            let own = b.mass_per_m * sim_components::beam::G;
+            let moment = sim_components::beam::span_moment(b.stiffness(x) * w, own, b.span, b.at(x));
+            out.extend(b.ratings.modulus.map(|modulus| moment / modulus));
         }
         if let Some(g) = &self.gantry {
             let (yaw, rate) = (q[g.coord], vq[g.coord]);

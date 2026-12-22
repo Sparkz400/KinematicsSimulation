@@ -30,6 +30,9 @@ gearbox = ""
 drive = ""
 belt = ""
 axis = ""
+# The X beam's aluminium profile, standing on edge, e.g. "8 80x40" (item) or "45x90L" (Bosch Rexroth): it brings [beam]'s
+# stiffness, mass per metre and section modulus.
+beam = ""
 
 # One switch per effect. With belt_stretch off the machine falls back to the rigid reference model,
 # in which belt damping, slack, backlash, gear stiffness and the frame mode have no meaning.

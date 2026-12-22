@@ -12,3 +12,4 @@ error-config-part-axis = The catalogue has no such part: axis { $arg }
 error-catalog-read = The catalogue could not be read: { $arg }
 error-catalog-version = Unsupported catalogue schema version: { $arg }
 param-format_version = Format version
+error-config-part-beam = The catalogue has no such part: beam profile { $arg }

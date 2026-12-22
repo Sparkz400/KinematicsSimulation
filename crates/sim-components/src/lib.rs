@@ -55,6 +55,7 @@ pub mod shaper;
 pub mod shapes;
 pub mod sim;
 pub mod space;
+pub mod stand;
 pub mod stepper;
 pub mod stop;
 pub mod synthesis;

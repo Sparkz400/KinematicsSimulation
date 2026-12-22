@@ -4,18 +4,20 @@ use super::mechanics::{
     gearbox_name, guide_set, guide_weight, magnet_track_weight, mech_axis_parts, screw_row, screw_weight,
 };
 use super::{
-    Parts, PriceList, Row, TABLES, axis_data, axis_weight, gearbox_mass, motor_config, motor_mass_for, part_of, rows,
-    table,
+    Parts, PriceList, Row, TABLES, axis_data, axis_weight, gearbox_mass, motor_config, motor_mass_for, part_of,
+    profile, rows, table,
 };
 use sim_core::{Config, ConfigError, MachineEntry};
 
 /// One line of the parts list.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Part {
-    /// "motor", "gearbox", "drive", "axis" or "belt": what it is, as `[parts]` calls it.
+    /// "motor", "gearbox", "drive", "axis", "belt" or "beam": what it is, as `[parts]` calls it; "profile" for the stand's
+    /// members (`stand`).
     pub kind: &'static str,
     /// The part number, or the name the catalogue has it by (gearbox, axis, belt).
     pub name: String,
+    /// How many; of a beam and a stand's profile the metres.
     pub count: f64,
     /// The weight of all of them, kg; `None` where the catalogue has none (drives, a belt, whose length no config has).
     pub mass_kg: Option<f64>,
@@ -89,6 +91,16 @@ pub fn parts_list(entry: &MachineEntry, named: &Config, resolved: &Config) -> Re
         add("axis", shared.axis, 1.0, axis_data(shared.axis).map(|axis| axis_weight(resolved, &axis)), "");
     }
     add("belt", shared.belt, 1.0, None, "");
+    let metres = |length: f64| (length * 1e3).round() / 1e3;
+    if let Some(beam) = profile(shared.beam) {
+        let span = resolved.positive("beam.span_m")?;
+        add("beam", beam.name, metres(span), Some(beam.mass_per_m * span), "");
+    }
+    if let Some(stand) = crate::stand::Stand::of(resolved, [0.0; 3])? {
+        for (section, length) in &stand.members {
+            add("profile", &section.name, metres(*length), Some(section.mass_per_m * length), "");
+        }
+    }
     Ok(lines)
 }
 
@@ -118,6 +130,9 @@ fn table_of(kind: &str, name: &str, supply: &str) -> &'static str {
                 "axis" => {
                     starts(&["ball_screws.", "linear_guides."]) && any(&number)
                         || starts(&["belt_axes.", "belt_axes_"]) && any(&|r| size(r) == name)
+                }
+                "beam" | "profile" => {
+                    matches!(base, "profiles.csv" | "strut_profiles.csv") && any(&|r| r["profile"] == name)
                 }
                 // A width between the standard ones is interpolated: the profile is what the table has.
                 _ => *file == "megadyne/belts.csv" && any(&|r| name.starts_with(&format!("{}-", r["profile"]))),

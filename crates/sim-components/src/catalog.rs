@@ -18,6 +18,8 @@ pub use mechanics::{
 };
 mod parts;
 pub use parts::{Part, parts_list};
+mod profiles;
+pub use profiles::{ALUMINIUM_E, ALUMINIUM_G, Profile, profile, profiles};
 
 /// The catalogue's schema version this simulator reads. A catalogue of another version is refused.
 pub const SCHEMA_VERSION: i64 = 1;
@@ -54,6 +56,8 @@ const TABLES: &[(&str, &str)] = &tables![
     "siemens/gearbox_mass.csv",
     "megadyne/belts.csv",
     "megadyne/belt_tooth_load.csv",
+    "item/profiles.csv",
+    "rexroth/strut_profiles.csv",
     "festo/belt_axes.csv",
     "festo/belt_axis_torque_formula.csv",
     "bahr/belt_axes.csv",
@@ -286,13 +290,14 @@ fn number(row: &Row, column: &str) -> Option<f64> {
     row.get(column)?.parse().ok().filter(|v: &f64| v.is_finite())
 }
 
-/// `what` is "motor", "gearbox", "drive", "belt" or "axis": the kind of part, which the message names in the user's language.
+/// `what` is "motor", "gearbox", "drive", "belt", "beam" or "axis": the kind of part, which the message names in the user's language.
 fn unknown(what: &str, name: &str) -> ConfigError {
     let key = match what {
         "motor" => "error-config-part-motor",
         "gearbox" => "error-config-part-gearbox",
         "drive" => "error-config-part-drive",
         "belt" => "error-config-part-belt",
+        "beam" => "error-config-part-beam",
         _ => "error-config-part-axis",
     };
     ConfigError::Part(key, name.into())
@@ -2015,7 +2020,8 @@ fn festo_carriage(entry: &MachineEntry, cfg: &Config, target: f64) -> Result<f64
     }
 }
 
-/// The parts a config names in `[parts]`, "" for none: motor and its supply, gearbox, drive, belt and axis.
+/// The parts a config names in `[parts]`, "" for none: motor and its supply, gearbox, drive, belt, axis and the profile
+/// of its beam.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Parts<'a> {
     pub motor: &'a str,
@@ -2024,10 +2030,11 @@ pub struct Parts<'a> {
     pub drive: &'a str,
     pub belt: &'a str,
     pub axis: &'a str,
+    pub beam: &'a str,
 }
 
 /// The keys of `[parts]`, in the order of `Parts`.
-pub const PART_KEYS: [&str; 6] = ["motor", "motor_supply", "gearbox", "drive", "belt", "axis"];
+pub const PART_KEYS: [&str; 7] = ["motor", "motor_supply", "gearbox", "drive", "belt", "axis", "beam"];
 
 impl<'a> Parts<'a> {
     /// What `[parts]` names; "" where it names nothing or has no such key. A name that is not text (`motor = 5`)
@@ -2048,6 +2055,7 @@ impl<'a> Parts<'a> {
             drive: part("drive")?,
             belt: part("belt")?,
             axis: part("axis")?,
+            beam: part("beam")?,
         })
     }
 
@@ -2076,7 +2084,10 @@ fn apply_parts(cfg: &mut Config, parts: &Parts, entry: Option<&MachineEntry>) ->
     if !parts.drive.is_empty() {
         apply_drive(cfg, parts.drive, parts.supply)?;
     }
-    for key in ["motor", "gearbox", "drive", "belt", "axis"] {
+    if !parts.beam.is_empty() {
+        profiles::apply_beam(cfg, parts.beam)?;
+    }
+    for key in ["motor", "gearbox", "drive", "belt", "axis", "beam"] {
         let _ = cfg.set_text(&format!("parts.{key} = \"\""));
     }
     Ok(())
@@ -2127,8 +2138,10 @@ pub fn motor_config(cfg: &Config, id: &str) -> Result<Config, ConfigError> {
     }
     if named {
         let parts = Parts::of(&out)?;
-        if !parts.belt.is_empty() || !parts.axis.is_empty() {
-            return Err(ConfigError::Invalid(format!("parts.{id} (belt and axis are the machine's, not a motor's)")));
+        if !parts.belt.is_empty() || !parts.axis.is_empty() || !parts.beam.is_empty() {
+            return Err(ConfigError::Invalid(format!(
+                "parts.{id} (belt, axis and beam are the machine's, not a motor's)"
+            )));
         }
         let own = Parts {
             motor: parts.motor,
@@ -2137,6 +2150,7 @@ pub fn motor_config(cfg: &Config, id: &str) -> Result<Config, ConfigError> {
             drive: parts.drive,
             belt: "",
             axis: "",
+            beam: "",
         };
         let mut applied = out.clone();
         apply_parts(&mut applied, &own, None)?;
@@ -2160,7 +2174,7 @@ fn part_of(cfg: &Config, id: &str, key: &str, shared: &str) -> String {
 
 /// The config with the catalogue values of the parts it names: `[parts]` with `motor = "<article>"`,
 /// `motor_supply` (`SUPPLIES`), `gearbox = "<size-frame-ratio>"`, `drive = "<article>"`, `belt = "<profile-width>"`
-/// and `axis = "<name>"`, "" for none. A named part overwrites the numbers the config has for it, and the velocity
+/// `axis = "<name>"` and `beam = "<profile>"` (`profiles`), "" for none. A named part overwrites the numbers the config has for it, and the velocity
 /// gain is retuned for it (see `with_parts`). `Sim` does this with every config it is given, so every front end gets
 /// it; the functions that read a config beside a `Sim` do it too.
 pub fn resolve(entry: &MachineEntry, cfg: &Config) -> Result<Config, ConfigError> {

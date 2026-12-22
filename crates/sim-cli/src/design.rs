@@ -1,4 +1,5 @@
-//! From a task to a machine and to a better cycle: `design`, `why`, `order` and `place`.
+//! From a task to a machine and to a better cycle: `design`, `why`, `order` and `place`; and what the machine stands on,
+//! `stand`.
 
 use super::{
     Args, Failure, MOST, io, machine_and_config, no_resize, output, path_instead, price_list, read, search_supplies_of,
@@ -100,6 +101,75 @@ pub(super) fn place(args: &Args, tr: &Translations) -> Result<(), Failure> {
         }
     }
     write_config(args, &found.config)
+}
+
+/// `text` as three lengths in m split by `by`.
+fn three(option: &str, text: &str, by: char) -> Result<[f64; 3], Failure> {
+    let values: Option<Vec<f64>> = text.split(by).map(|v| v.trim().parse().ok()).collect();
+    values.and_then(|v| v.try_into().ok()).ok_or_else(|| Failure("cli-error-bad-argument", format!("{option} {text}")))
+}
+
+/// `stand <machine>`: the members of the machine's stand (`[stand]`) with their stress at rest, and its frequencies. With
+/// `--table LxWxH --profile NAME [--at X,Y,Z]` on a table made for it (`stand::Table`), with `--choose stand|beam` every
+/// profile of the catalogue in its place.
+pub(super) fn stand(args: &Args, tr: &Translations) -> Result<(), Failure> {
+    use sim_components::stand::{Stand, Table, beam_choices, own_frequencies, stand_choices};
+    let (entry, mut cfg) = machine_and_config(args)?;
+    if let Some(size) = args.option("--table") {
+        let profile = args.option("--profile").ok_or(Failure("cli-error-bad-argument", "--profile".into()))?;
+        let top = match args.option("--at") {
+            Some(at) => three("--at", at, ',')?,
+            None => Table::place((entry.build)(&cfg)?.as_ref()),
+        };
+        cfg = Table { size: three("--table", size, 'x')?, top, profile: profile.into() }.under(entry, &cfg)?;
+    }
+    write_config(args, &cfg)?;
+    let mut out = output(args, "--out")?;
+    match args.option("--choose") {
+        Some(what @ ("stand" | "beam")) => {
+            let found = if what == "stand" { stand_choices(entry, &cfg)? } else { beam_choices(entry, &cfg)? };
+            writeln!(out, "profile,weight_kg,first_mode_hz,deflection_m,stress_pa,result").map_err(io)?;
+            for c in &found {
+                let hz = c.hz.map_or(String::new(), |v| format!("{v:.3}"));
+                let deflection = c.deflection.map_or(String::new(), |v| format!("{v:.4e}"));
+                let result = if c.ok { "ok" } else { "FAIL" };
+                writeln!(out, "{},{:.3},{hz},{deflection},{:.4e},{result}", c.name, c.weight, c.stress).map_err(io)?;
+            }
+            out.flush().map_err(io)?;
+            let limits = match what {
+                "stand" => ["ratings.stand_min_frequency_hz", "ratings.stand_max_stress_pa"],
+                _ => ["ratings.beam_max_deflection_m", "ratings.beam_max_stress_pa"],
+            };
+            if limits.iter().all(|key| cfg.get(key).is_err()) {
+                eprintln!("{}", tr.tr_arg("cli-stand-no-limits", &limits.join(", ")));
+                return Ok(());
+            }
+            match found.iter().find(|c| c.ok) {
+                Some(c) => {
+                    eprintln!("{}", tr.tr_arg("cli-stand-lightest", &format!("{} ({:.1} kg)", c.name, c.weight)))
+                }
+                None => eprintln!("{}", tr.tr("cli-stand-none")),
+            }
+            return Ok(());
+        }
+        Some(other) => return Err(Failure("cli-error-bad-argument", format!("--choose {other}"))),
+        None => {}
+    }
+    let g = [0.0, 0.0, -sim_components::beam::G];
+    let stand = Stand::of(&cfg, g)?.ok_or(sim_core::ConfigError::Missing("stand.member".into()))?;
+    writeln!(out, "member,section,length_m,weight_kg,stress_at_rest_pa").map_err(io)?;
+    for (((section, length), name), stress) in stand.members.iter().zip(&stand.names).zip(stand.stresses(&[0.0; 6])) {
+        writeln!(out, "{name},{},{length:.4},{:.3},{stress:.4e}", section.name, section.mass_per_m * length)
+            .map_err(io)?;
+    }
+    out.flush().map_err(io)?;
+    let hz: Vec<String> = own_frequencies(&cfg, 6)?.iter().map(|f| format!("{f:.1}")).collect();
+    eprintln!("{}", tr.tr_arg("cli-stand-weight", &format!("{:.1} kg", stand.weight)));
+    eprintln!("{}", tr.tr_arg("cli-stand-modes", &format!("{} Hz", hz.join(", "))));
+    if cfg.get("stand.joint_stiffness_nm_rad").is_err() {
+        eprintln!("{}", tr.tr("cli-stand-stiff-corners"));
+    }
+    Ok(())
 }
 
 /// `design TASK.toml [--machines ID,ID,...]`: a machine for a task (`synthesis::design`): sizes, place, pace and motors

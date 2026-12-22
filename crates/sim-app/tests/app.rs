@@ -3016,9 +3016,9 @@ fn typed_part_names_give_the_config_of_the_search_button_and_the_command_line() 
     let entry = MACHINES[0];
     let motor = "1FK2104-5AK";
     let mut typed = Model::new(entry, "en");
-    assert_eq!(typed.inputs.parts, ["", "400v", "", "", "", ""].map(String::from));
+    assert_eq!(typed.inputs.parts, ["", "400v", "", "", "", "", ""].map(String::from));
     // With the converter the search pairs with this motor, which its button names too.
-    typed.inputs.parts = [motor, "400v", "", "6SL3210-5HE11-5UF0", "", ""].map(String::from);
+    typed.inputs.parts = [motor, "400v", "", "6SL3210-5HE11-5UF0", "", "", ""].map(String::from);
     typed.apply_parts();
     // The command line: `--motor 1FK2104-5AK --supply 400v`, the parts put in by `resolve`.
     let mut cli = entry.config();
@@ -3054,12 +3054,13 @@ fn typed_part_names_give_the_config_of_the_search_button_and_the_command_line() 
     // Names the catalogue does not have, and a supply it has no data for: refused, the config stays.
     let before = typed.config.clone();
     for (parts, (key, name)) in [
-        (["1FK9999-9XX", "400v", "", "", "", ""], ("error-config-part-motor", "1FK9999-9XX")),
-        ([motor, "400v", "NRK999-04-5", "", "", ""], ("error-config-part-gearbox", "NRK999-04-5")),
-        ([motor, "110v", "", "", "", ""], ("ui-search-bad-supply", "110v")),
-        ([motor, "400v", "", "6SL0000-0XX00-0XX0", "", ""], ("error-config-part-drive", "6SL0000-0XX00-0XX0")),
-        ([motor, "400v", "", "", "XT5-25", ""], ("error-config-part-belt", "XT5-25")),
-        ([motor, "400v", "", "", "", "EXCT-99"], ("error-config-part-axis", "EXCT-99")),
+        (["1FK9999-9XX", "400v", "", "", "", "", ""], ("error-config-part-motor", "1FK9999-9XX")),
+        ([motor, "400v", "NRK999-04-5", "", "", "", ""], ("error-config-part-gearbox", "NRK999-04-5")),
+        ([motor, "110v", "", "", "", "", ""], ("ui-search-bad-supply", "110v")),
+        ([motor, "400v", "", "6SL0000-0XX00-0XX0", "", "", ""], ("error-config-part-drive", "6SL0000-0XX00-0XX0")),
+        ([motor, "400v", "", "", "XT5-25", "", ""], ("error-config-part-belt", "XT5-25")),
+        ([motor, "400v", "", "", "", "EXCT-99", ""], ("error-config-part-axis", "EXCT-99")),
+        ([motor, "400v", "", "", "", "", "8 81x40"], ("error-config-part-beam", "8 81x40")),
     ] {
         typed.inputs.parts = parts.map(String::from);
         typed.apply_parts();
@@ -3072,7 +3073,7 @@ fn typed_part_names_give_the_config_of_the_search_button_and_the_command_line() 
     let file = temp_file(entry, "no-parts.toml");
     std::fs::write(&file, toml::to_string(&table).unwrap()).unwrap();
     typed.open_config(&file);
-    assert_eq!(typed.inputs.parts, ["", "", "", "", "", ""].map(String::from));
+    assert_eq!(typed.inputs.parts, ["", "", "", "", "", "", ""].map(String::from));
     let opened = typed.config.clone();
     typed.inputs.parts[0] = motor.into();
     typed.apply_parts();
@@ -3986,7 +3987,7 @@ fn drives_belts_and_axes_are_named_in_the_app_and_searched_over() {
     // The machine with a Z stroke, which the X/Z gantries of the catalogue fit.
     let entry = MACHINES.iter().copied().find(|e| e.config().get("geometry.stroke_z_m").is_ok()).unwrap();
     let mut typed = Model::new(entry, "en");
-    typed.inputs.parts = ["", "400v", "", "6SL3120-1TE15-0AD0", "MTD5-25", "EXCT-30"].map(String::from);
+    typed.inputs.parts = ["", "400v", "", "6SL3120-1TE15-0AD0", "MTD5-25", "EXCT-30", ""].map(String::from);
     typed.apply_parts();
     assert!(typed.messages.iter().all(|m| m.0.starts_with("limit-")), "{:?}", typed.messages);
     let mut cli = entry.config();

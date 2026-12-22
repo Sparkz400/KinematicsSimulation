@@ -1,0 +1,24 @@
+schema_version = 1
+class = "beam_profile"
+key = ["profile"]
+default_source = "r999001283"
+notes = '''
+Bosch Rexroth's strut profiles, one row per cross-section ("2N", "4NVS": that many closed or covered grooves). The wedges
+(45x30 deg and the like), tubes, plates and rails of the same table are not taken.
+Rexroth draws the long side along y as a rule, so i_x_m4 is the larger one (45x90L 82 cm4 against 23.6); for 45x90L 2N and
+45x90L 2NVS the document gives them the other way round, and the sides here follow the values. The L-shaped ones (45x90x90L)
+have their overall size.
+Kept as printed although they do not fit (the check skips exactly these): the section moduli of 45x90L 2N, 2NVS and 3NVS, which
+divide by the half of the other side (26.9 / 4.5 = 6.0 in place of 26.9 / 2.25 = 12).
+The section moduli of 45x45L R, 11x20, 15x22.5 and 22.5x180, whose centre of area is not in the middle, are above I over half the side.
+The mass is printed to 0.1 kg/m, coarse for the smallest.
+'''
+
+[[sources]]
+id = "r999001283"
+document = "Bosch Rexroth, Aluminum Structural Framing System 9.0, R999001283"
+date = "2020-09"
+locator = "Technical data - profiles, pages 2-3 to 2-6"
+method = "script:tools/extract_profiles.py"
+url = "https://apps.boschrexroth.com/DCUS/2023/08.25.AT_Uploads/R999001283_2020-09_media-1.pdf"
+retrieved = "2026-12-22"
