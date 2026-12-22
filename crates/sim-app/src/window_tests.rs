@@ -2183,17 +2183,13 @@ fn an_obstacle_added_in_the_parameter_panel_reaches_the_config_and_the_scene_and
     });
     let added = d.state().model.obstacle_list();
     assert_eq!(added[0].name, "obstacle-1");
-    assert_eq!(added[0].aabb.size, [0.1; 3]);
+    assert_eq!(added[0].size, [0.1; 3]);
     // An edge of 0: kept at the least size, the other two as they were.
     let mut flat = added.clone();
-    flat[0].aabb.size[0] = 0.0;
+    flat[0].size[0] = 0.0;
     d.state_mut().model.set_obstacles(&flat);
     d.wait("the edge kept above 0", |d| {
-        d.state()
-            .model
-            .obstacle_list()
-            .first()
-            .is_some_and(|o| o.aabb.size == [sim_app::model::MIN_OBSTACLE_M, 0.1, 0.1])
+        d.state().model.obstacle_list().first().is_some_and(|o| o.size == [sim_app::model::MIN_OBSTACLE_M, 0.1, 0.1])
     });
     d.settle();
     d.button_of("ui-obstacle-remove");
@@ -2202,9 +2198,43 @@ fn an_obstacle_added_in_the_parameter_panel_reaches_the_config_and_the_scene_and
     d.state_mut().model.undo();
     d.wait("the box back", |d| d.state().model.obstacle_list().len() == 1);
     d.state_mut().model.undo();
-    d.wait("the edge back", |d| d.state().model.obstacle_list().first().is_some_and(|o| o.aabb.size == [0.1; 3]));
+    d.wait("the edge back", |d| d.state().model.obstacle_list().first().is_some_and(|o| o.size == [0.1; 3]));
     d.state_mut().model.undo();
     d.wait("the box gone", |d| d.state().model.obstacle_list().is_empty());
+}
+
+/// An obstacle put on a belt in the panel becomes boxes that ride through the view and that the cycle may wait for; as
+/// one that goes from place to place it gets two of them, and closed for a repeat a third, back where it began. A motion
+/// the panel does not write is kept when the name is edited.
+#[test]
+fn an_obstacle_is_given_a_motion_in_the_panel() {
+    let mut d = Driver::new();
+    d.tab("ui-parameters");
+    let header = format!("{} (0)", d.tr("ui-obstacles"));
+    d.click(Role::Button, &header);
+    d.settle();
+    d.button_of("ui-obstacle-add");
+    d.wait("the box in the config", |d| d.state().model.obstacle_list().len() == 1);
+    let motion = |d: &Driver| d.state().model.obstacle_list()[0].rest.get("motion").cloned();
+    d.button_of("ui-obstacle-belt");
+    d.wait("a belt", |d| motion(d).is_some_and(|m| m.get("pitch_m").is_some()));
+    d.wait("its boxes in the view", |d| d.state().model.scene.obstacles.len() > 1);
+    d.button_of("ui-obstacle-goes");
+    d.wait("two places", |d| motion(d).and_then(|m| Some(m.get("at_s")?.as_array()?.len())) == Some(2));
+    let repeat = d.tr("ui-obstacle-repeat").to_string();
+    d.click(Role::CheckBox, &repeat);
+    d.wait("closed", |d| motion(d).and_then(|m| Some(m.get("at_s")?.as_array()?.len())) == Some(3));
+    let wait = d.tr("ui-obstacle-wait").to_string();
+    d.click(Role::CheckBox, &wait);
+    d.wait("waited for", |d| d.state().model.obstacle_list()[0].rest.get("wait").is_some());
+    let mut renamed = d.state().model.obstacle_list();
+    renamed[0].name = "cart".into();
+    let was = renamed[0].rest.clone();
+    d.state_mut().model.set_obstacles(&renamed);
+    d.wait("renamed", |d| d.state().model.obstacle_list()[0].name == "cart");
+    assert_eq!(d.state().model.obstacle_list()[0].rest, was);
+    d.button_of("ui-obstacle-stands");
+    d.wait("standing", |d| d.state().model.obstacle_list()[0].rest.is_empty());
 }
 
 /// "Diagnose" in the fault panel runs the cycle with and without the fault and shows what tells it: a dent in the middle of the travel at

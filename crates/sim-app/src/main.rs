@@ -757,7 +757,7 @@ fn draw_paths(state: Res<State>, mut gizmos: Gizmos, mut wide: Gizmos<PathGizmos
     }
     // The obstacles' edges, over their translucent faces (`fill_obstacles`), red while a part touches one, and the
     // clearance to the nearest as a line (its value is a label, `panels`).
-    for obstacle in &scene.obstacles {
+    for obstacle in scene.obstacles.iter().filter(|o| !o.away) {
         let (centre, size) = (to_bevy(obstacle.aabb.centre), to_bevy(obstacle.aabb.size).abs());
         let colour = palette(if obstacle.contact { ui::LIMIT } else { ui::dim() });
         gizmos.cube(Transform::from_translation(centre).with_scale(size), colour.with_alpha(0.6));
@@ -1279,8 +1279,10 @@ fn fill_obstacles(
     }
     for (obstacle, (entity, material)) in scene.obstacles.iter().zip(faces.iter()) {
         if let Ok(mut transform) = transforms.get_mut(*entity) {
+            // One off its belt is not there.
+            let there = if obstacle.away { 0.0 } else { 1.0 };
             *transform = Transform::from_translation(to_bevy(obstacle.aabb.centre))
-                .with_scale(to_bevy(obstacle.aabb.size).abs());
+                .with_scale(to_bevy(obstacle.aabb.size).abs() * there);
         }
         let color = palette(if obstacle.contact { ui::LIMIT } else { ui::dim() }).with_alpha(0.22);
         if materials.get(material).is_some_and(|m| m.base_color != color)

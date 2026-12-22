@@ -5,7 +5,7 @@
 //! is for the planned times; above, swaps from every start, which give a good order and no proof (`Ordered::proven`).
 
 use crate::analysis::{check_cancelled, on_all_cores};
-use crate::collision::{PlanCheck, check_path, obstacles};
+use crate::collision::{PlanCheck, check_path, obstacles, swept};
 use crate::control::motion_law;
 use crate::profile::Move;
 use crate::screen::{Screen, screen};
@@ -205,7 +205,7 @@ pub fn best_order(entry: &MachineEntry, cfg: &Config) -> Result<Ordered, ConfigE
     let jobs = jobs(cfg)?;
     let resolved = crate::catalog::resolve(entry, cfg)?;
     let machine = (entry.build)(&resolved)?;
-    let (law, obstacles) = (motion_law(&resolved, machine.as_ref())?, obstacles(&resolved)?);
+    let (law, obstacles) = (motion_law(&resolved, machine.as_ref())?, swept(&obstacles(&resolved)?, true).into_owned());
     let keep = resolved.non_negative("profile.min_clearance_m")?;
     let mut cost = vec![vec![0.0; jobs.len()]; jobs.len()];
     for (i, from) in jobs.iter().enumerate() {

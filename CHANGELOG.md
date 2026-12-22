@@ -9,6 +9,7 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Added
 
+- Obstacles that move: from place to place, or as boxes on a belt (`motion`), and a cycle that waits for them (`wait`).
 - `--resize key=value`: a dimension of a machine changed together with the masses, inertias, stiffnesses and dampings
   that hang on it, so far for the three-arm delta (`design.toml`).
 - A parts list: `sim-cli parts` (with `--prices` the price of each line and the total), in the sizing report and in the app.

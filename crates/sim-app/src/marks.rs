@@ -341,7 +341,7 @@ mod tests {
         let aabb = Aabb { centre: [1.0, 0.0, 0.0], size: [0.1; 3] };
         let mut scene = Scene {
             parts: vec![part("beam", [0.0; 3]), part("tool", [0.9, 0.0, 0.0])],
-            obstacles: vec![Obstacle { name: "wall".into(), aabb, contact: true, stiffness: 0.0, damping: 0.0 }],
+            obstacles: vec![Obstacle { name: "wall".into(), aabb, contact: true, ..Default::default() }],
             clearance: Some(([0.95, 0.0, 0.0], [0.95, 0.0, 0.0], 0.0)),
             ..Default::default()
         };

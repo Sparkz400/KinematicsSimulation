@@ -973,6 +973,16 @@ pub struct FaultEntry {
     pub rest: toml::Table,
 }
 
+/// One entry of the config's `obstacles` as the panel shows it (`Model::obstacle_list`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ObstacleEntry {
+    pub name: String,
+    pub centre: [f64; 3],
+    pub size: [f64; 3],
+    /// Its contact stiffness and damping, its motion and whether the cycle waits for it, as the config has them.
+    pub rest: toml::Table,
+}
+
 /// The least size of an obstacle's edge, m (the config refuses 0), and the edge of a new one.
 pub const MIN_OBSTACLE_M: f64 = 1e-3;
 const NEW_OBSTACLE_M: f64 = 0.1;
@@ -1629,12 +1639,28 @@ impl Model {
     }
 
     /// The obstacles of the config as the editor lists them: none where it has none or the list does not read.
-    pub fn obstacle_list(&self) -> Vec<sim_core::Obstacle> {
-        sim_components::collision::obstacles(&self.config).unwrap_or_default()
+    pub fn obstacle_list(&self) -> Vec<ObstacleEntry> {
+        if sim_components::collision::obstacles(&self.config).is_err() {
+            return Vec::new();
+        }
+        let number = |v: &Value| v.as_float().or_else(|| v.as_integer().map(|i| i as f64)).unwrap_or(0.0);
+        let list = self.config.array("obstacles").cloned().unwrap_or_default();
+        let entry = |item: Value| {
+            let Value::Table(mut rest) = item else { return ObstacleEntry::default() };
+            let mut three = |key: &str| {
+                let values =
+                    rest.remove(key).and_then(|v| v.as_array().map(|a| a.iter().map(number).collect::<Vec<_>>()));
+                values.and_then(|v| v.try_into().ok()).unwrap_or_default()
+            };
+            let (centre, size) = (three("centre_m"), three("size_m"));
+            let name = rest.remove("name").and_then(|n| n.as_str().map(String::from)).unwrap_or_default();
+            ObstacleEntry { name, centre, size, rest }
+        };
+        list.into_iter().map(entry).collect()
     }
 
     /// Writes `list` as the config's `obstacles`: the edits of a field close together (a drag) are one step to undo.
-    pub fn set_obstacles(&mut self, list: &[sim_core::Obstacle]) {
+    pub fn set_obstacles(&mut self, list: &[ObstacleEntry]) {
         self.write_obstacles(list, true);
     }
 
@@ -1648,22 +1674,14 @@ impl Model {
     }
 
     /// `list` as the config's `obstacles`, one edit: undo takes it back whole, and with `merge` the edits close
-    /// together are one step. A size is kept above `MIN_OBSTACLE_M` (the config refuses 0), and the contact stiffness and
-    /// damping are written only where they are not the defaults, so that the list stays what a person would write.
-    fn write_obstacles(&mut self, list: &[sim_core::Obstacle], merge: bool) {
-        use sim_components::collision::{CONTACT_DAMPING, CONTACT_STIFFNESS};
+    /// together are one step. A size is kept above `MIN_OBSTACLE_M` (the config refuses 0).
+    fn write_obstacles(&mut self, list: &[ObstacleEntry], merge: bool) {
         let triple = |v: [f64; 3]| Value::Array(v.iter().map(|x| Value::Float(*x)).collect());
         let entries = list.iter().map(|o| {
-            let mut table = toml::Table::new();
+            let mut table = o.rest.clone();
             table.insert("name".into(), Value::String(o.name.clone()));
-            table.insert("centre_m".into(), triple(o.aabb.centre));
-            table.insert("size_m".into(), triple(o.aabb.size.map(|s| s.max(MIN_OBSTACLE_M))));
-            if o.stiffness != CONTACT_STIFFNESS {
-                table.insert("stiffness_n_m".into(), Value::Float(o.stiffness));
-            }
-            if o.damping != CONTACT_DAMPING {
-                table.insert("damping_n_s_m".into(), Value::Float(o.damping));
-            }
+            table.insert("centre_m".into(), triple(o.centre));
+            table.insert("size_m".into(), triple(o.size.map(|s| s.max(MIN_OBSTACLE_M))));
             Value::Table(table)
         });
         let before = self.config.clone();
@@ -1972,12 +1990,11 @@ impl Model {
         let mut list = self.obstacle_list();
         let name = (list.len() + 1..).map(|n| format!("obstacle-{n}")).find(|n| list.iter().all(|o| &o.name != n));
         let tool = self.scene.tool.unwrap_or([0.0; 3]);
-        list.push(sim_core::Obstacle {
+        list.push(ObstacleEntry {
             name: name.unwrap_or_default(),
-            aabb: sim_core::Aabb { centre: [tool[0] + 0.3, tool[1], tool[2]], size: [NEW_OBSTACLE_M; 3] },
-            contact: false,
-            stiffness: sim_components::collision::CONTACT_STIFFNESS,
-            damping: sim_components::collision::CONTACT_DAMPING,
+            centre: [tool[0] + 0.3, tool[1], tool[2]],
+            size: [NEW_OBSTACLE_M; 3],
+            rest: Default::default(),
         });
         self.write_obstacles(&list, false);
     }
