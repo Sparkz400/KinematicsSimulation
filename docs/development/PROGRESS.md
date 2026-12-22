@@ -5655,15 +5655,21 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
   error in the config as it is corrects the other runs' estimates. Loops whose torques in the sweep agree within 1e-4 are measured once. A loop
   the estimate is no use for is measured whole. The tests leave the play's margin out (`judged_loop_margins`): it is told,
   not judged, and takes both responses whole.
-- **Equal margins.** Old `sim-cli margins` against the new at the cycle's poses, every machine: both margins equal to the
+- **Equal margins.** A first version against the old `sim-cli margins` at the cycle's poses, every machine: equal to the
   printed digit but for the D3's motor 2 at [0.1525 0 -0.75] without payload (68.8 against 68.0 degrees: the new one
-  split a wide segment further) and 0.05 dB on the parallel SCARA. A first version read the linear delta's low crossover
-  4.4 degrees off across the bounds; below the band both ends of the crossover are measured since. A second one corrected the
-  estimates in the band too and missed the toggle press's second crossover with its gear at its softest (55.0 degrees
-  told, 45.1 so): a test now. A third left out the points at the modes of the config as it is, which the full measurement
-  takes for every bound, and missed the T-gantry's crossover at 201.6 Hz with a soft tool (49.3 degrees told, 46.2 so):
-  a test too. A fourth trusted the estimate's phase at a crossover: 12 degrees off on the D3, whose second one at 288 Hz
-  it missed friction off (56.1 degrees told, 49.8 so). Both ends of every crossover are measured since; a test.
+  split a wide segment further) and 0.05 dB on the parallel SCARA. Across all bounds, against the old full measurement,
+  the search as it is now: the D3 within 0.12 degrees and 0.01 dB, the SCARA within 0.07 degrees and 0.08 dB (both
+  friction off). That comparison found what the first one did not, each a test now (`a_few_points_give_the_margins_of_*`):
+  - the linear delta's low crossover 4.4 degrees off: below the band both ends of the crossover are measured;
+  - estimates corrected in the band too missed the toggle press's second crossover with its gear at its softest and Kp
+    0.25 (55.0 degrees told, 45.1 so): corrected below the band only;
+  - without the points at the modes of the config as it is, which the full measurement takes for every bound, the
+    T-gantry's crossover at 201.6 Hz with a soft tool was missed (49.3 degrees told, 46.2 so);
+  - the estimate's phase was 12 degrees off at the D3's second crossover, 288 Hz (56.1 degrees told, 49.8 so): both ends
+    of every crossover are measured.
+- **Open.** The other machines were not compared across all bounds with the friction off. Measuring every crossover
+  costs up to 2.8 times the search before it (parallel SCARA without friction 231 -> 640 s of processor time on a busy
+  host); a sweep that comes to rest sooner would give a smoother estimate and fewer points.
 - **Violations** (friction off, all of them), before and after:
 
   | Config | Run | Before | Gains | After |
