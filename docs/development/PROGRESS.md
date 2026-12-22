@@ -5768,3 +5768,34 @@ Severity 0.49 breaks nothing, 0.5 does. The rods' damping is 2 % of critical on 
 
 Open: the self-collision check takes a loose platform for a level box, so a tilted one reads up to 15 mm into its own rods; the drive monitors as
 shipped rarely see a break (user guide).
+
+## Review of the friction feedforward along the plan (22 December 2026)
+
+- **Fixed.** The wrapper for pneumatic cylinders forwarded neither `steady_friction` nor `planned_friction`, so "changes
+  nothing" on `pneumatic-axis.toml` was the wrapper's zero: with the X's friction (0.193588 N m at 1 m/s) its following
+  peak goes 193 -> 85 um, but its RMS off the path 11.8 -> 14.5 um and its settling 21.8 -> 29.7 um; it stays off. The
+  held friction outlived its plan in two cases, 0.077 N m of the wrong sign on the single axis: back in position mode
+  after an outside controller moved the axis, and with the feedforward switched off and on again between moves.
+  Tests: `the_servo_x_s_friction_passes_through`, `the_held_friction_is_forgotten_where_the_plan_did_not_bend_it`.
+- **EXCT-30 with a light motor, not fixed.** Inherent in holding a friction the plan expects: figures, and what a fading
+  hold costs on 17 configs, in docs/validation.md. A hold that follows the measured motion would need the drive to
+  estimate the friction's state, which this feedforward is not to do.
+- **Hand values.** The hexapod's strut torque was missing the screw's loss on the weight (0.254378 + 0.020550 = 0.274928
+  N m by virtual work). The toggle press took its load from the simulator; now by hand (-0.071793 N m, the earlier
+  comment had -0.07184). The cable robot's winches recomputed: right, and seen to fail on the code before.
+- **Fits and datasets.** The synthetic belt axis was recorded without the feedforward: its dataset now replays it without
+  (RMS 0.0080 against 0.0031 N m with it on). The mapped trace's fit differed from the run's own
+  (8.076395 against 8.076195 kg, error 0.0068) because `identify::steady` took a standing motor's sign, which is chance:
+  with the feedforward the motor stands on its setpoint, its replay creeps at 1e-3 rad/s either way, and one row of
+  2075 changed sides. Below 1e-4 of the top speed a row has no sign now: own columns, mapping, and the run without its
+  rate columns (8.074502 before) all fit 8.076527 kg, and the constant force, truly 0, 0.005 N instead of 0.021 N.
+  With the feedforward on or off the added 1.5 kg are found as 1.518 and 1.521 kg: the fit is not worse with it.
+- **Held up.** Restore from a snapshot bit for bit at 12 moments of the cycle on seven machines; the stops of category
+  0, 1 and 2; half the base step; a fault that raises the friction leaves the feedforward's trace bit for bit alone unless
+  `fault_options.controller_knows`. The table's place figures reproduce on every default config and machine file; its
+  motors' column does not (docs/validation.md).
+- **Open.** On a 20 um jog the feedforward doubles the single axis's motor error (1.6 against 0.9 mrad RMS): the guide's
+  bristles are not where the plan has them after a stop.
+  The user guides' replay and fit examples on the single axis are rerun; the belt's stiffness from its moves now comes
+  out 0.689 ± 0.006 for a true 0.7 (0.698 ± 0.001 before), as the tighter axis rings less. The delta's fit example is
+  not rerun: its `swing.csv` is not in the repository.
