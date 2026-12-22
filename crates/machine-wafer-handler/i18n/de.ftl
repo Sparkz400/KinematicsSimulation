@@ -72,3 +72,13 @@ param-carriage_kg = Masse, die die Spindel außer dem Arm hebt
 param-direction_tolerance_rad = Richtungstoleranz des Effektors an einer Station
 param-wafer_slip_safety_factor = Sicherheitsfaktor des Waferhalts
 param-band_max_pretension_share = Größte Spannungsänderung über Vorspannung
+
+# Die Karte der Maschine im einfachen Modus der App.
+machine-wafer-handler-simple = Behutsamer Arm für dünne Scheiben
+machine-wafer-handler-simple-what = Ein flacher Arm fährt unter eine dünne Siliziumscheibe, hebt sie an und trägt sie hinüber.
+machine-wafer-handler-simple-for = Gut für Dinge, die nicht rutschen und nicht wackeln dürfen, wie die Scheiben, aus denen Computerchips werden.
+# Failing checks in the words of the app's simple mode.
+simple-check-wafer-slip = Die Scheibe rutscht auf dem Arm.
+simple-check-effector-direction = Der Arm zeigt nicht genau genug auf sein Ziel.
+simple-check-elbow-band-slack = Das Band zum Ellbogen wird schlaff.
+simple-check-wrist-band-slack = Das Band zur Hand wird schlaff.

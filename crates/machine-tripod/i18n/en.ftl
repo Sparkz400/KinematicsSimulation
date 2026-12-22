@@ -58,3 +58,14 @@ check-tripod-parasitic = Pose error against the pure tilt, largest, against the 
 error-tripod-revolute-angle = A leg would swing further at its base joint than the joint allows for the target.
 error-tripod-cone-angle = A leg would stand steeper at its platform joint than the joint's cone allows for the target.
 error-tripod-singularity = The target lies too near a singularity of the tripod's kinematics.
+
+# The machine's card in the app's simple mode.
+machine-tripod-simple = Tilting platform on three legs
+machine-tripod-simple-what = Three legs lift the platform and tilt it to any side.
+machine-tripod-simple-for = Good for tilting loads, or for following the sun or a signal.
+# Failing checks in the words of the app's simple mode.
+simple-check-tripod-leg-force = One of the legs has to push too hard.
+simple-check-tripod-leg-stroke = One of the legs is not long enough for this tilt.
+simple-check-tripod-revolute-angle = A joint at the foot of a leg is bent too far.
+simple-check-tripod-cone-angle = A joint under the platform is bent too far.
+simple-check-tripod-parasitic = The platform also moves sideways while it tilts.

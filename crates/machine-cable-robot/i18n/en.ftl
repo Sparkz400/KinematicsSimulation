@@ -81,3 +81,14 @@ cable-7 = Cable 7
 motor-winch-8 = Motor winch 8
 winch-8 = Winch 8
 cable-8 = Cable 8
+
+# The machine's card in the app's simple mode.
+machine-cable-planar-simple = Plate on four ropes
+machine-cable-planar-simple-what = Four ropes hold a plate and pull it up, down, left and right.
+machine-cable-planar-simple-for = Good for large walls and shelves: the ropes weigh almost nothing.
+machine-cable-spatial-simple = Platform on eight ropes
+machine-cable-spatial-simple-what = Eight ropes hold a platform in the middle of a room and move it in every direction.
+machine-cable-spatial-simple-for = Good for large rooms, like the camera that flies above a football pitch.
+# Failing checks in the words of the app's simple mode.
+simple-check-cable-max-tension = One of the ropes is pulled too hard.
+simple-check-cable-min-tension = One of the ropes goes slack.

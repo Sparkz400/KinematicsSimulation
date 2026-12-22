@@ -75,3 +75,17 @@ check-torque-at-core = Motor torque at the core, peak, against the peak torque [
 check-speed-at-core = Motor speed at the core, highest, against the motor's highest [rad/s]
 check-tension-torque-at-full-roll = Tension's torque at the full roll against the rated torque [N m]
 group-drive-unwind = Drive of the unwind
+
+# The machine's card in the app's simple mode.
+machine-winder-simple = Winding film from roll to roll
+machine-winder-simple-what = One roll lets the film go, the other takes it up. A roller in between keeps it tight.
+machine-winder-simple-for = Good for film, paper, foil and fabric.
+# Failing checks in the words of the app's simple mode.
+simple-check-web-tension = The material is pulled too hard and could tear.
+simple-check-web-slack = The material goes slack.
+simple-check-dancer-travel = The balance roller swings too far.
+simple-check-inertia-ratio = The full roll is too heavy for this motor to control well.
+simple-check-torque-at-full-roll = The motor is too weak for the full roll.
+simple-check-torque-at-core = The motor is too weak at the start of a roll.
+simple-check-speed-at-core = The motor cannot turn fast enough at the start of a roll.
+simple-check-tension-torque-at-full-roll = With a full roll, holding the material tight is too much for the motor.

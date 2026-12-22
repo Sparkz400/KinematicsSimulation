@@ -1,0 +1,35 @@
+# What the app's simple mode offers for this machine (docs/config-reference.md, "simple.toml"): the group of its card,
+# the parts one cycle handles (0: it handles none), the faults of "Break something" (part/kind, as [[fault]] takes them,
+# at severity 1), and the sliders with the config values they set. [estimate] every range: from a light task to one
+# the shipped drives cannot do any more, so that both sides of the limit can be seen.
+use = "turn"
+parts_per_cycle = 0
+faults = ["worm/self_locking_lost", "motor.1/current_limit", "joint/seized", "friction/lubrication_loss", "coupling/shear"]
+
+# The part as a flat disc of 0.6 m across: J = m r^2 / 2 = 0.045 kg m^2 for each kg.
+[[slider]]
+kind = "weight"
+unit = "kg"
+key = "table.payload_inertia_kgm2"
+per_unit = 0.045
+min = 5.0
+max = 100.0
+
+[[slider]]
+kind = "turn"
+unit = "°"
+axis = "c"
+min = 15.0
+max = 180.0
+
+[[slider]]
+kind = "time"
+unit = "s"
+slowest = 0.25
+fastest = 1.5
+
+[[slider]]
+kind = "pause"
+unit = "s"
+min = 0.05
+max = 1.0

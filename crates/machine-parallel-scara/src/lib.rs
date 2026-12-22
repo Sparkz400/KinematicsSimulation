@@ -53,6 +53,7 @@ pub static ENTRY: MachineEntry = MachineEntry {
     key: "machine-parallel-scara",
     default_config: include_str!("../default.toml"),
     i18n: I18N,
+    simple: include_str!("../simple.toml"),
     build,
     suite_configs,
 };

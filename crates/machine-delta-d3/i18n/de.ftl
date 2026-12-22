@@ -49,3 +49,8 @@ param-lateral_stiffness_n_m = Quersteifigkeit am Ellbogen, aus der Ebene des Arm
 param-lateral_damping_n_s_m = Querdämpfung am Ellbogen, aus der Ebene des Arms
 effect-arm_tube_inertia = Anteil des Armrohrs an den Biegeformen und Verdrehung des Ellbogenblocks (mit biegenden Armen)
 param-elbow_twist_inertia_kgm2 = Drehträgheit des Ellbogenblocks [kg m²]
+
+# Die Karte der Maschine im einfachen Modus der App.
+machine-delta-d3-simple = Schneller Greifer mit drei Armen
+machine-delta-d3-simple-what = Drei leichte Arme hängen von oben herab und bewegen eine kleine Platte.
+machine-delta-d3-simple-for = Gut, um leichte Teile sehr schnell vom Band zu greifen, zum Beispiel Pralinen in die Schachtel.

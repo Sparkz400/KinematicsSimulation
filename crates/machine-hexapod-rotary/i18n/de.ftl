@@ -74,3 +74,13 @@ error-rss-ball-joint = Eine Stange stünde für das Ziel an einem Kugelgelenk st
 error-rss-rods-cross = Zwei Stangen kämen sich für das Ziel zu nah.
 error-rss-rods-cross-body = Eine Stange käme für das Ziel der Plattform oder der Basis zu nah.
 error-rss-singularity = Das Ziel liegt zu nah an einer Singularität der Kinematik.
+
+# Die Karte der Maschine im einfachen Modus der App.
+machine-hexapod-rotary-simple = Bewegungsplattform auf sechs Kurbeln
+machine-hexapod-rotary-simple-what = Sechs Motoren mit Kurbeln schieben die Plattform nach oben, unten und zur Seite.
+machine-hexapod-rotary-simple-for = Gut für Bewegungssimulatoren: Fahren, Fliegen, Reiten.
+# Failing checks in the words of the app's simple mode.
+simple-check-crank-dead-centre = Eine Kurbel kommt der Stelle nahe, an der sie nicht mehr schieben kann.
+simple-check-rod-buckling = Eines der Beine wird so stark gedrückt, dass es sich verbiegen könnte.
+simple-check-crank-ball-joint = Ein Kugelgelenk an einer Kurbel wird zu weit gekippt.
+simple-check-platform-ball-joint = Ein Kugelgelenk an der Plattform wird zu weit gekippt.
