@@ -1157,6 +1157,7 @@ fn sync_scene(
     }
     let touching = marks::touching(scene);
     let faulty = marks::faults(state, scene);
+    let belt_cut = marks::belt_cut(state);
     for (index, (part, (entity, material))) in scene.parts.iter().zip(&state.parts).enumerate() {
         let (mut cad, mut design) = (false, None);
         if let Ok((mut transform, is_cad, drawn)) = transforms.get_mut(*entity) {
@@ -1171,6 +1172,10 @@ fn sync_scene(
                     solids.dress(&mut commands.entity(*entity), anew, material, &mut meshes, &textures);
                 }
                 transform.scale = size / made;
+            }
+            // The scene has a cut belt's tooth marks where they were; its ends hang elsewhere (`belt::sync_belts`).
+            if belt_cut && part.id == "belt-tooth" {
+                transform.scale = Vec3::ZERO;
             }
             (cad, design) = (is_cad, drawn.map(|d| d.design));
         }
@@ -2042,6 +2047,7 @@ fn panels(
             Action::RemoveObstacle(i) => model.remove_obstacle(i),
             Action::Faults(list) => model.set_faults(&list),
             Action::AddFault(part, kind) => model.add_fault(&part, &kind),
+            Action::DiagnoseFaults => model.diagnose_faults(),
             Action::RemoveFault(i) => model.remove_fault(i),
             Action::RemoveWaypoint(i) => model.remove_waypoint(i),
             Action::FindRoute => model.find_route(),

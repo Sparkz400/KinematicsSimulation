@@ -35,6 +35,11 @@ Kept as printed although they do not fit (the check trips on them otherwise and 
     AT10 100 mm value is 68.400 N).
 Not misprints but uneven: the specific stiffness per mm of width is lower for the narrow widths (fewer cords per
   mm), e.g. T10 16.4 kN/mm at 12 mm against 20.0 kN/mm at 150 mm.
+Checked on 22 December 2026 against Gates' catalog no. 20166, edition 2025 (supersedes 20166 (2014)), as downloaded from the
+  url below (PDF created 2025-04-15, 134 pages), by a second reader (pypdf) that shares no code with the script: all 46
+  rows, 9 values each (width, mass, allowable belt force open ended, breaking force, stiffness per width, Z MIN, D MIN,
+  thickness, pitch; 420 values with the tooth load rows), on the pages 11, 13, 16, 18, 22 and 23. The script's own output
+  equals the CSV byte for byte. No value was wrong; the HTD8 25 mm and 100 mm breaking forces are printed as the notes say.
 '''
 
 [[sources]]

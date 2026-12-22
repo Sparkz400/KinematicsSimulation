@@ -34,6 +34,13 @@ Left out: the MC (motor-mounted, and HIGH SPEED) tables, T2alpha, service life, 
 Misprints and oddities kept as printed: SP+ 100 MF 2-stage, ratio 64, hub 19: J1 0.38 kg cm2 (0.34 in the in lb s2
   row), where the neighbouring ratios have 0.54; SP+ 100 MF 1-stage: the 28 mm hub (H) has a lower J1 than the 24 mm
   hub (G), as printed.
+Checked 2026-12-22 against the vendor's PDF from the download centre (file id 3243, Last-Modified 2025-11-26, the source's date): a fresh
+  extraction gives the same 304 rows and all 6688 cells; no correction. The script's own cross-check of every torque, inertia and
+  other metric row against the document's imperial row (in.lb, lbf, lb s2) passed without a warning.
+  Method and limit: the script was run again on the vendor's PDF as the source's url serves it today, and its output compared with
+  this table cell by cell; every number of the table was also looked for as a printed token in the document's text. The pages were not
+  looked at as images (no renderer on the machine), so a mistake that the text layer shares with the script (a shifted column that
+  keeps the count of values) would not show; the script's own checks (value counts per row, ratio lists) stand.
 '''
 
 [[sources]]

@@ -792,10 +792,11 @@ fn top_speed(speed: &[f64]) -> f64 {
 }
 
 /// A motor's speed at row i smoothed by the triangle of half-width `h`, where that is above 5 % of its `top` speed and
-/// the speed keeps its sign across the window (sign q̇ smoothed over a reversal is no longer ±1); `None` elsewhere.
+/// the speed keeps its sign across the window (sign q̇ smoothed over a reversal is no longer ±1); `None` elsewhere. A
+/// standing motor's sign is chance (0 counts as +, 1e-3 rad/s of creep as either): it has none below 1e-4 of the top speed.
 fn steady(speed: &[f64], top: f64, h: usize, i: usize) -> Option<f64> {
     let v = triangle(&|r| speed[r], h, i);
-    (v.abs() > 0.05 * top && speed[i + 1 - h..i + h].iter().all(|s| s.signum() == v.signum())).then_some(v)
+    (v.abs() > 0.05 * top && speed[i + 1 - h..i + h].iter().all(|s| s * v.signum() > 1e-4 * top)).then_some(v)
 }
 
 /// Whether `fit_joints` can fit the machine's trace: every motor turns each way for at least ten windows' worth of rows

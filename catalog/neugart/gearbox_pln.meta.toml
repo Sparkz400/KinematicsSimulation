@@ -38,6 +38,15 @@ backlash_reduced: Reduced backlash (option R), one value per size printed for bo
   < 1 arcmin the others), taken for both stages as printed. Standard backlash < 3 arcmin one stage, < 5 two stages.
 Weight, idle torque, stiffness and inertia are printed as ranges for every PLN size and stage: all estimates.
 No misprints found.
+Checked 2026-12-22 against the chapter's PDF at the source's url (file dated 2026-05-05; the complete catalogue 05.2026 at the glossary's
+  url, last modified 2026-11-24, contains every technical-data line of the chapter unchanged): a fresh extraction gives the same 75
+  rows and all 1650 cells; no correction. The glossary of the complete catalogue prints the 3000 r/min of the idle torque ("determined at an
+  input speed of n1 = 3,000 rpm and a gearbox temperature of 20 degC"). The range estimates are, by their source, the conservative end of
+  printed ranges; that the end is the chapter's range end was checked by the same run.
+  Method and limit: the script was run again on the vendor's PDF as the source's url serves it today, and its output compared with
+  this table cell by cell; every number of the table was also looked for as a printed token in the document's text. The pages were not
+  looked at as images (no renderer on the machine), so a mistake that the text layer shares with the script (a shifted column that
+  keeps the count of values) would not show; the script's own checks (value counts per row, ratio lists) stand.
 '''
 
 [[sources]]

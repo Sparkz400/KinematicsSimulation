@@ -604,6 +604,17 @@ impl Machine for Based {
     fn steady_friction(&self, tool_pos: &[f64], tool_vel: &[f64], out: &mut [f64]) {
         self.inner.steady_friction(tool_pos, tool_vel, out)
     }
+    fn planned_friction(
+        &self,
+        pos: &[f64],
+        vel: &[f64],
+        acc: &[f64],
+        dt: f64,
+        bristles: &mut Vec<f64>,
+        out: &mut [f64],
+    ) {
+        self.inner.planned_friction(pos, vel, acc, dt, bristles, out)
+    }
     fn rigid_friction(&self, tool_pos: &[f64], tool_dir: &[f64], out: &mut Vec<[f64; 2]>) {
         self.inner.rigid_friction(tool_pos, tool_dir, out)
     }
@@ -658,6 +669,16 @@ impl Machine for Based {
         self.push.extend_from_slice(force);
         let k = self.inner.contact_axes();
         self.inner.set_tool_force(&force[..k.min(force.len())])
+    }
+    /// Between parts of the machine: the base feels it only as it moves them.
+    fn set_axis_force(&mut self, force: &[f64]) -> bool {
+        self.inner.set_axis_force(force)
+    }
+    fn axis_state(&self, state: &[f64], pos: &mut [f64], vel: &mut [f64]) {
+        self.inner.axis_state(&state[..self.n()], pos, vel)
+    }
+    fn axis_drive(&self, tool_pose: &[f64]) -> Option<sim_core::AxisDrive> {
+        self.inner.axis_drive(tool_pose)
     }
     /// The machine's contact coordinates, then the base's deflections (`dofs`): the clearance's slopes along these
     /// are those of whichever part touches, and the push's generalised forces on them act on the base directly
@@ -717,11 +738,29 @@ impl Machine for Based {
     fn set_part_temperatures(&mut self, rises: &[f64]) {
         self.inner.set_part_temperatures(rises)
     }
+    fn take_fault_energy(&mut self) -> f64 {
+        self.inner.take_fault_energy()
+    }
+    fn loose_states(&self) -> Option<usize> {
+        self.inner.loose_states()
+    }
+    fn breakage(&self) -> Vec<f64> {
+        self.inner.breakage()
+    }
+    fn set_breakage(&mut self, breakage: &[f64]) {
+        self.inner.set_breakage(breakage)
+    }
     fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
         self.inner.fault_parts()
     }
     fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
         self.inner.set_fault(part, kind, severity)
+    }
+    fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
+        self.inner.loose()
+    }
+    fn loose_mut(&mut self) -> Vec<&mut sim_core::Loose> {
+        self.inner.loose_mut()
     }
     /// The lower of the machine's resonance and the base's lowest mode that moves the tool along its first axis.
     fn resonance_hz(&self, tool_pose: &[f64]) -> Option<f64> {
@@ -757,6 +796,13 @@ impl Machine for Based {
     }
     fn modes(&self, tool_pose: &[f64]) -> Vec<Mode> {
         let mut modes = self.inner.modes(tool_pose);
+        modes.extend(self.base_modes().map(|(mode, _)| mode));
+        modes.sort_by(|a, b| a.hz.total_cmp(&b.hz));
+        modes
+    }
+    /// The machine's own with the base's, as `modes`.
+    fn modes_small_amplitude(&self, tool_pose: &[f64]) -> Vec<Mode> {
+        let mut modes = self.inner.modes_small_amplitude(tool_pose);
         modes.extend(self.base_modes().map(|(mode, _)| mode));
         modes.sort_by(|a, b| a.hz.total_cmp(&b.hz));
         modes

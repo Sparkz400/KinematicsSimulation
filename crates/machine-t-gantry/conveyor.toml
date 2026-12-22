@@ -1,6 +1,6 @@
 # T-gantry picking from a belt conveyor: default.toml with a [conveyor] table at its end, which replaces the
-# pick-and-place cycle by picks from the belt (conveyor.enabled = false runs that cycle again), and the start pose above
-# the place. Everything else, and where each value comes from, is as in default.toml.
+# pick-and-place cycle by picks from the belt (conveyor.enabled = false runs that cycle again), the start pose above
+# the place and a velocity gain for it (drive.velocity_kp_nm_s_rad). Everything else, and where each value comes from, is as in default.toml.
 #
 # T-gantry default configuration. Placeholder values for a mid-size catalogue-style machine;
 # see docs/development/PROGRESS.md for the assumptions. Units are in the field names.
@@ -471,7 +471,10 @@ kv_1_s = 45.0
 # Then 0.037 as default.toml (22 November 2026): at 0.04 the margins over the cycle's poses left 33.0 degrees friction off at
 # the left with Z down ([0.1, 0.05], motor A) and 34.0 degrees at the right (motor B); at 0.037 at least 35.5 degrees
 # and 7.7 dB over the poses friction off. The poses of this cycle are those of default.toml.
-velocity_kp_nm_s_rad = 0.037
+# 0.033, not default.toml's 0.037 (22 December 2026): the bounds are judged at the start pose, here at the right end
+# ([0.9, 0.15]), where motor B's loop with belt.damping_n_s_m at its low bound kept 32.7 degrees friction off; now 35.7
+# degrees and 8.6 dB. (default.toml has the same loop there; its own start pose is the middle of the left end.)
+velocity_kp_nm_s_rad = 0.033
 velocity_tn_s = 0.01
 velocity_feedforward_factor = 1.0
 torque_feedforward_factor = 1.0
@@ -721,6 +724,9 @@ tension_reserve = 0.5
 tension_margin_n = 31.0
 # The share of every limit the time-optimal plan may use, on top of the reserves above (1: all; 0.9 plans at 90 %).
 time_optimal_margin = 1.0
+# true: a time-optimal cycle or path keeps the limits judged over the whole cycle too (winding temperature, S1, RMS
+# current, gearbox torque and life, mean braking power), slower where it has to be; false: only those at each point.
+time_optimal_cycle_limits = true
 # For a path of lines and arcs: how far the planned path may leave them, so that transition curves
 # (clothoids) can take it from a line into an arc at speed. 0: the path as given, and a crawl into every arc.
 path_tolerance_m = 0.0

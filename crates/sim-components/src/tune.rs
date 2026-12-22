@@ -2,7 +2,7 @@
 //! (`sim-cli margins` at every pose of the cycle, the gain raised until 35 degrees and 6 dB are the least left, the notch
 //! put where a resonance holds the gain back), run by the program.
 
-use crate::analysis::{LoopMargins, check_cancelled, plan_steps, step_done, velocity_loop_margins};
+use crate::analysis::{LoopMargins, check_cancelled, judged_loop_margins, plan_steps, step_done};
 use crate::catalog::{motor_config, resolve};
 use sim_core::{Config, ConfigError, MachineEntry};
 use toml::Value;
@@ -26,7 +26,7 @@ impl Default for Targets {
 
 /// Per motor the gain is searched over a bracket of `BRACKET` doublings or halvings from the config's own (together: a
 /// start that fails is doubled once to see which way the slack grows), then by `BISECTIONS` bisections (in the
-/// logarithm): at most 1 + 8 + 6 = 15 evaluations (`velocity_loop_margins`, which
+/// logarithm): at most 1 + 8 + 6 = 15 evaluations (`judged_loop_margins`, which
 /// measures every motor at every pose), the last resolving the gain to 1.1 %.
 pub const BRACKET: usize = 8;
 pub const BISECTIONS: usize = 6;
@@ -140,14 +140,14 @@ pub struct Notch {
 /// The result of `velocity_loops`.
 #[derive(Debug, Clone)]
 pub struct Tuned {
-    /// The config with the new gains (and the notch), as verified by the last `velocity_loop_margins` call.
+    /// The config with the new gains (and the notch), as verified by the last `judged_loop_margins` call.
     pub config: Config,
     pub motors: Vec<MotorTuning>,
     /// The notches kept, one per motor at most; the other motors then have none (frequency 0).
     pub notches: Vec<Notch>,
     /// Every motor meets the targets at every pose in that last measurement.
     pub met: bool,
-    /// The calls of `velocity_loop_margins` made.
+    /// The calls of `judged_loop_margins` made.
     pub evaluations: usize,
 }
 
@@ -273,10 +273,10 @@ impl Tuner<'_> {
     fn measure(&mut self, cfg: &Config) -> Result<Vec<(String, Vec<LoopMargins>)>, ConfigError> {
         check_cancelled();
         plan_steps(1);
-        let mut runs = velocity_loop_margins(self.entry, cfg, &[])?;
+        let mut runs = judged_loop_margins(self.entry, cfg, &[])?;
         self.poses = runs.len();
         if let Some(off) = without_friction(cfg)? {
-            let more = velocity_loop_margins(self.entry, &off, &[])?;
+            let more = judged_loop_margins(self.entry, &off, &[])?;
             runs.extend(more.into_iter().map(|(name, m)| (format!("friction=off {name}").trim_end().to_string(), m)));
         }
         step_done();
@@ -402,7 +402,7 @@ impl Tuner<'_> {
 /// such) with `NOTCH_WIDTH` times its frequency as its width, the gain is searched again,
 /// and the notch stays only where the gain is `NOTCH_MIN_GAIN` times higher. The switch is the whole machine's: where a
 /// notch stays it is on, and every motor without one gets `notch_frequency_hz = 0` (no notch). A final call of
-/// `velocity_loop_margins` on the whole tuned config verifies all motors; a motor that fails there is lowered by
+/// `judged_loop_margins` on the whole tuned config verifies all motors; a motor that fails there is lowered by
 /// `JOINT_FACTOR`, at most `JOINT_ROUNDS` times, and says so (`lowered_in_joint_check`). The gains returned are those
 /// of the last verification. Every measurement is taken with friction as configured and with it off (`measure`).
 /// Where no gain meets the targets `met` is false and the gains are the best found.

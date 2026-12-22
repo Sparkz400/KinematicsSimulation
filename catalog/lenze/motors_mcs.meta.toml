@@ -38,6 +38,7 @@ Kept as printed although it does not fit: MCS19J brake motor inertia JMB 135 kg 
   brake's own 31.8 kg cm2. The brake table gives the 95 N m brake 3.9 kg, the additional weights table 4.3 kg;
   mass_with_brake uses 4.3 kg.
 Not in the document, so empty: pole pairs and the thermal time constant.
+Checked 2026-12-22: the document downloaded again from the URL of the source (project planning, MCS, version 7.0, 08/2024, the source's edition); tools/extract_lenze.py run on a fresh pdftotext -table text reproduces all 54 rows in every column without one difference. The values typed into the script were read against the pages: brake inertia JMB of the standard brake (P1; P2 for MCS19J and MCS19P) on pages 132 and 133 (MCS14L / MCS14P share cells there: MCS14L is 26.6 = 23.4 + 3.2 kg cm2, MCS14P 37.9 = 34.7 + 3.2), brake weights on page 117; all agree.
 '''
 
 [[sources]]

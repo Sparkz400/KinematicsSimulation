@@ -153,18 +153,25 @@ mod tests {
     /// a stand reaches the floor, and nothing the axes move ever passes through a post of it.
     #[test]
     fn only_a_machine_in_the_air_gets_a_stand_and_nothing_passes_through_it() {
+        let (mut hanging, mut standing) = (0, 0);
         for entry in MACHINES {
             let (beams, parts, floor) = of(entry.id);
             // Nothing is in the floor where the machine starts.
             assert!(parts.iter().all(|p| extent(p).0.y > floor - 1e-3), "{}", entry.id);
-            if ["delta-d3", "delta-d4", "delta-h4"].contains(&entry.id) {
-                assert!(!beams.is_empty(), "{} hangs in the air", entry.id);
-            }
-            if ["hexapod", "overhead-crane", "t-gantry", "scara", "urdf-arm"].contains(&entry.id) {
-                assert!(beams.is_empty(), "{} stands on the floor", entry.id);
-            }
             let runner = sim_app::session::Runner::new(entry, &entry.config()).unwrap();
             let reach = sim_app::session::reach_parts(runner.sim.machine.as_ref(), runner.sim.control.planned_pos());
+            // How high its lowest fixed part is over the floor, as a share of the whole height.
+            let (still, rooms) = fixed(&parts, &reach).unwrap();
+            let lowest = still.iter().map(|&i| extent(&parts[i]).0.y).fold(f32::MAX, f32::min);
+            let share = (lowest - floor) / (rooms.iter().map(|r| r.1.y).fold(f32::MIN, f32::max) - floor);
+            if !still.is_empty() && share > 0.3 {
+                hanging += 1;
+                assert!(!beams.is_empty(), "{} hangs in the air", entry.id);
+            }
+            if share < 0.01 {
+                standing += 1;
+                assert!(beams.is_empty(), "{} stands on the floor", entry.id);
+            }
             for (at, size) in beams.iter().filter(|(_, size)| size.y > size.x.max(size.z)) {
                 assert!((at.y - size.y / 2.0 - floor) < 0.1 * size.y, "{}: a post in the air", entry.id);
                 for part in &reach {
@@ -179,5 +186,6 @@ mod tests {
                 }
             }
         }
+        assert!(hanging >= 3 && standing >= 5, "{hanging} machines hang, {standing} stand");
     }
 }

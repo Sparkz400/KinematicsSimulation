@@ -42,8 +42,33 @@ fn pitch(length: f32) -> f32 {
     }
 }
 
-/// The band through `points` (Bevy's coordinates), `width` wide, each strip between two of them in its own colour.
-pub fn band(points: &[Vec3], width: f32, colours: &[Color]) -> Mesh {
+/// A cut belt: its longest strip, the lowest of those about as long, parted in the middle, with both ends hanging. (How
+/// they hang is drawn, not computed.) Its points and colours, and the strip between the two ends, where there is no belt.
+fn cut(points: &[Vec3], colours: &[Color]) -> (Vec<Vec3>, Vec<Color>, usize) {
+    const STEPS: usize = 6;
+    let length = |i: &usize| points[*i].distance(points[i + 1]);
+    let longest = (0..colours.len()).map(|i| length(&i)).fold(0.0, f32::max);
+    let height = |i: &usize| points[*i].y + points[i + 1].y;
+    let long = (0..colours.len()).filter(|i| length(i) >= 0.95 * longest);
+    let i = long.min_by(|a, b| height(a).total_cmp(&height(b))).unwrap_or(0);
+    let (a, b) = (points[i], points[i + 1]);
+    let end = |from: Vec3, to: Vec3, step: usize| {
+        let t = step as f32 / STEPS as f32;
+        from + (to - from) * (0.35 * t) - Vec3::Y * ((0.25 * longest).min(0.3) * t * t)
+    };
+    let mut hung = points[..=i].to_vec();
+    hung.extend((1..=STEPS).map(|s| end(a, b, s)));
+    hung.extend((1..=STEPS).rev().map(|s| end(b, a, s)));
+    hung.extend(&points[i + 1..]);
+    let mut tints = colours[..i].to_vec();
+    tints.extend([colours[i]; 2 * STEPS + 1]);
+    tints.extend(&colours[i + 1..]);
+    (hung, tints, i + STEPS)
+}
+
+/// The band through `points` (Bevy's coordinates), `width` wide, each strip between two of them in its own colour, none
+/// on the strip `gap`.
+pub fn band(points: &[Vec3], width: f32, colours: &[Color], gap: Option<usize>) -> Mesh {
     let strips: Vec<(Vec3, f32)> =
         points.windows(2).map(|p| ((p[1] - p[0]).normalize_or(Vec3::X), p[0].distance(p[1]))).collect();
     // The belt runs in a plane: the sum of its turns' axes stands on it, on the side that says which way it goes round,
@@ -71,6 +96,9 @@ pub fn band(points: &[Vec3], width: f32, colours: &[Color]) -> Mesh {
         let (na, nb) = (at_joint(i), if i + 1 < strips.len() { at_joint(i + 1) } else { inside(i) });
         let (ua, ub) = (along / pitch, (along + length) / pitch);
         along += length;
+        if gap == Some(i) {
+            continue;
+        }
         let tint = colours.get(i).copied().unwrap_or(Color::WHITE).to_linear().to_f32_array();
         // A face across the strip: from `from` to `to` (metres inwards of the line, share of half the width), its
         // normal at either end, and its texture's rows.
@@ -137,6 +165,7 @@ pub fn sync_belts(
             ..default()
         })
     });
+    let torn = crate::marks::belt_cut(&state);
     let kept = runs.len().min(drawn.len());
     for old in drawn.drain(kept..) {
         commands.entity(old.entity).despawn();
@@ -150,8 +179,13 @@ pub fn sync_belts(
                 (width, _) = (*w as f32, points.push(to_bevy(*to)));
             }
         }
-        let colours: Vec<Color> =
+        let mut colours: Vec<Color> =
             run.iter().map(|&k| load_color(&state, scene, k).unwrap_or_else(|| part_color(&scene.parts[k]))).collect();
+        let mut gap = None;
+        if torn {
+            let (hung, tints, between) = cut(&points, &colours);
+            (points, colours, gap) = (hung, tints, Some(between));
+        }
         match drawn.get_mut(i) {
             Some(old) => {
                 if let Ok(mut belt) = belts.get_mut(old.entity) {
@@ -159,14 +193,14 @@ pub fn sync_belts(
                 }
                 // Only what moved or changed colour is sent to the graphics card again.
                 if (&old.points, &old.colours) != (&points, &colours) {
-                    let _ = meshes.insert(&old.mesh, band(&points, width, &colours));
+                    let _ = meshes.insert(&old.mesh, band(&points, width, &colours, gap));
                     // Its box moved with it, by which the camera decides what it sees.
                     commands.entity(old.entity).remove::<bevy::camera::primitives::Aabb>();
                     (old.points, old.colours) = (points, colours);
                 }
             }
             None => {
-                let mesh = meshes.add(band(&points, width, &colours));
+                let mesh = meshes.add(band(&points, width, &colours, gap));
                 let entity = commands
                     .spawn((Belt(run), Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), Transform::default()))
                     .id();
@@ -212,13 +246,29 @@ mod tests {
         assert_eq!(nearest_strip(&Belt(runs[0].clone()), &parts, Vec3::new(0.61, 0.2, 0.0)), Some(runs[0][1]));
     }
 
+    /// By hand: a belt 1 m long and 0.1 m high is cut in its lower run. Each end keeps 0.35 m of it and hangs 0.25 m
+    /// below, and nothing is drawn in the 0.3 m between them; the upper run stays.
+    #[test]
+    fn a_cut_belt_hangs_from_both_sides_of_a_gap_in_its_lower_run() {
+        let loop_ = [[0.0, 0.1], [1.0, 0.1], [1.0, 0.0], [0.0, 0.0], [0.0, 0.1]];
+        let points = loop_.map(|[x, y]: [f32; 2]| Vec3::new(x, y, 0.0));
+        let (hung, tints, gap) = cut(&points, &[Color::BLACK; 4]);
+        assert_eq!(tints.len(), hung.len() - 1);
+        let near = |p: Vec3, x: f32, y: f32| assert!((p - Vec3::new(x, y, 0.0)).length() < 1e-6, "{p}");
+        near(hung[gap], 0.65, -0.25);
+        near(hung[gap + 1], 0.35, -0.25);
+        assert_eq!((&hung[..3], &hung[hung.len() - 2..]), (&points[..3], &points[3..]));
+        let faces = |gap| band(&hung, 0.02, &tints, gap).count_vertices();
+        assert_eq!(faces(None) - faces(Some(gap)), 20, "five faces of four corners");
+    }
+
     /// By hand: a belt round a square of 0.1 m, counter-clockwise, has its teeth towards the square's middle: the tops of
     /// the teeth (texture row `TEETH_TOP`) stand 1.6 mm inside the line, its back 1.6 mm outside. At 5 mm a tooth the
     /// 0.3 m of three sides are 60 teeth, the last texture coordinate along it.
     #[test]
     fn a_belts_teeth_face_inwards_and_count_from_its_start() {
         let corners = [[0.0, 0.0], [0.1, 0.0], [0.1, 0.1], [0.0, 0.1]].map(|[x, y]: [f32; 2]| Vec3::new(x, y, 0.0));
-        let mesh = band(&corners, 0.02, &[Color::BLACK; 3]);
+        let mesh = band(&corners, 0.02, &[Color::BLACK; 3], None);
         let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION).and_then(|a| a.as_float3()).unwrap();
         let Some(bevy::mesh::VertexAttributeValues::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else {
             panic!("no texture coordinates")
@@ -232,7 +282,7 @@ mod tests {
         assert!((last - 60.0).abs() < 1e-3, "{last}");
         // The other way round, the teeth change sides with the turn.
         let back: Vec<Vec3> = corners.iter().rev().copied().collect();
-        let mesh = band(&back, 0.02, &[Color::BLACK; 3]);
+        let mesh = band(&back, 0.02, &[Color::BLACK; 3], None);
         let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION).and_then(|a| a.as_float3()).unwrap();
         assert!(points.iter().all(|p| p[1] < 0.1 + BACK + 1e-6), "the back outside, the teeth inside");
     }

@@ -102,6 +102,7 @@ pub enum JobRef {
     Bands,
     /// "Make it work" of the simple mode.
     Fix,
+    Diagnosis,
 }
 
 /// What the analysis panel can compute. Each takes seconds, so each runs in a thread of its own.
@@ -1690,6 +1691,15 @@ impl Model {
         self.write_faults(&list, false);
     }
 
+    /// Looks in the background for the signal that shows the config's faults best (`diagnose::diagnose`); the answer comes with `poll`.
+    pub fn diagnose_faults(&mut self) {
+        let (entry, config) = (self.entry, self.config.clone());
+        self.insight.diagnosis_job = Some(Job::spawn(move |_| {
+            let found = sim_components::diagnose::diagnose(entry, &config);
+            found.map(|found| (config, found)).map_err(|e| (e.key(), e.detail().to_string()))
+        }));
+    }
+
     /// Takes fault `i` out of the config, a step of its own.
     pub fn remove_fault(&mut self, i: usize) {
         let mut list = self.fault_list();
@@ -2080,6 +2090,13 @@ impl Model {
             self.insight.band_job = None;
             match result {
                 Ok(runs) => self.insight.band_runs = Some(runs),
+                Err(message) => self.say(message),
+            }
+        }
+        if let Some(result) = self.insight.diagnosis_job.as_ref().and_then(answer) {
+            self.insight.diagnosis_job = None;
+            match result {
+                Ok(found) => self.insight.diagnosis = Some(found),
                 Err(message) => self.say(message),
             }
         }
@@ -2574,6 +2591,7 @@ impl Model {
             || self.analysis_running()
             || self.loop_response.running()
             || self.fix_progress().is_some()
+            || self.insight.diagnosis_job.is_some()
     }
 
     /// The progress (runs done and planned so far, the plan grows as the job goes) and the cancel switch of a
@@ -2586,6 +2604,7 @@ impl Model {
             JobRef::Report => self.report_job.as_ref().map(|j| j.progress.clone()),
             JobRef::Bands => self.insight.band_job.as_ref().map(|j| j.progress.clone()),
             JobRef::Fix => self.fix_progress(),
+            JobRef::Diagnosis => self.insight.diagnosis_job.as_ref().map(|j| j.progress.clone()),
         }
     }
 
@@ -3194,7 +3213,13 @@ impl Model {
                 c.axis.clone(),
                 mass(c.mass),
                 mass(c.cost),
-                self.result(c.passes()),
+                match c.figures.as_ref().and_then(|f| f.unslowed_s.map(|full| (f.cycle_s, full))) {
+                    Some((time, full)) => {
+                        let times = format!("{} / {}", short(time), short(full));
+                        format!("{}, {}", self.result(c.passes()), self.tr.tr_arg("ui-search-slowed", &times))
+                    }
+                    None => self.result(c.passes()),
+                },
                 check,
                 share,
                 // What the row's figures rest on that the catalogue does not print (`Figures::estimated`).

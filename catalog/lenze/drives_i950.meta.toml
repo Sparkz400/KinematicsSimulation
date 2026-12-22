@@ -23,6 +23,7 @@ The i950-C130/400-3 has a rated output current of 209 A, less than the i950-C110
 The Gen A manual (version 17.0, 01/2026, sizes up to i950-C110/400-3) gives the same currents and chopper data.
 Empty because the document does not give them: the nominal DC link voltage, the DC link capacitance, the overvoltage
   trip level and an internal braking resistor (the document lists only external brake resistors).
+Checked 2026-12-22: the document downloaded again from the URL of the source (project planning, i950 cabinet servo inverter Gen B, version 3.0, 08/2026, the source's edition); tools/extract_lenze.py reproduces all 18 rows in every column without one difference. The minimum brake resistance typed into the script agrees with pages 130 and 131 (390 ohm for C0.55 and C0.75, 150, 47, 27 for C7.5 and C11, 18, 15, 7.5 for C30 and C45, 4.7 for C55 and C75, 2.3, 2.8, 2.3, 1.8, 1.4).
 '''
 
 [[sources]]

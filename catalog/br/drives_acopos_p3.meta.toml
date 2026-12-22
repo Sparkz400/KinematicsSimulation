@@ -20,6 +20,7 @@ int./ext.": the internal braking resistor is an option chosen in the order code.
 these columns are empty for them. min_braking_resistance: "Minimum braking resistance (ext.)".
 Not in the manual and so empty: the internal braking resistor's resistance, the braking chopper's switch-on
 voltage, the DC bus overvoltage trip level, the peak current duration.
+Checked 2026-12-22: the manual downloaded again from the URL of the source (ACOPOS P3 user's manual V1.40, May 2025, MAACPP3-ENG, the source's edition); tools/extract_br.py run on a fresh pdftotext -table -fixed 2 -f 24 -l 134 text reproduces all 34 rows in every column without one difference.
 '''
 
 [[sources]]

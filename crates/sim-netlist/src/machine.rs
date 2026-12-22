@@ -109,10 +109,20 @@ struct Section {
     f: Vec<f64>,
     /// Unstretched belt at q = 0 with the pulleys at angle 0.
     mat0: f64,
+    /// The clamp a section ends at that has one driven pulley (the other kind runs between two): sound for the others.
+    clamp: sim_core::Loose,
+    clamped: bool,
     route: Vec<Waypoint>,
     /// The plane its belt runs in, [along, up, depth] of the scene (`machine.section.plane`); `None` for the default
     /// (`belt_plane`).
     plane: Option<[usize; 3]>,
+}
+
+impl Section {
+    /// `mat0` with the belt that has slid out of the clamp into the section.
+    fn held(&self) -> f64 {
+        self.mat0 + self.clamp.slipped
+    }
 }
 
 struct Body {
@@ -428,6 +438,10 @@ pub struct ConfigMachine {
     /// its material wound on and off, and no such sum.
     loops: Vec<Vec<usize>>,
     sections: Vec<Section>,
+    /// The sections a fault has torn (`set_fault`), which pull on nothing, and what is left of a belt's pretension when it has gone
+    /// slack at severity 1 (`fault_law.belt_pretension_left_at_full`).
+    cut: Vec<bool>,
+    pretension_left: f64,
     bodies: Vec<Body>,
     guides: Vec<Guide>,
     idlers: Vec<Idler>,
@@ -465,6 +479,8 @@ pub struct ConfigMachine {
     /// force, whether or not the cycle dwells. Its power is not in the machine's rows: the simulation books it as the
     /// crash's.
     tool_push: Vec<f64>,
+    /// The forces between the carriages and what carries them (`Machine::set_axis_force`), per coordinate.
+    axis_push: Vec<f64>,
     dwelling: bool,
     /// The netlist has a frame, and with effects.frame_compliance in the elastic model it sways.
     frame_node: bool,
@@ -638,6 +654,38 @@ fn closed_belts(sections: &[Section], motors: usize) -> Vec<Vec<usize>> {
 }
 
 impl ConfigMachine {
+    /// `rigid_solve` at a steady speed: the guides (`guide`, at their load at rest), idlers and cable chains
+    /// as forces on the axes, taken to the motors as the rigid forces are (`to_motors`), over each gearbox's loss factor
+    /// for what it passes at rest (that friction less the weight; the loss on the weight counts as friction), plus each
+    /// shaft's friction at its rotor's speed.
+    /// `guide` gives a guide's force from its number, contact, speed and load scale: `steady_friction`'s or, with the
+    /// bristles' state, `planned_friction`'s.
+    fn friction_torques(
+        &self,
+        pos: &[f64],
+        vel: &[f64],
+        mut guide: impl FnMut(usize, &Lugre, f64, f64) -> f64,
+        out: &mut [f64],
+    ) {
+        let (q, v, _) = self.joint_motion(pos, vel, &vec![0.0; pos.len()]);
+        let n = self.n();
+        let mut force = vec![0.0; n];
+        for (i, (g, scale)) in self.guides.iter().zip(self.load_scales_at(&q, &vec![0.0; self.n()])).enumerate() {
+            force[g.axis] += guide(i, &g.friction, v[g.axis], scale);
+        }
+        let ((idlers, _), drag, gravity) = (self.idler_friction(&v), self.chain_drag(&v), self.gravity(&q));
+        let friction: Vec<f64> = (0..n).map(|i| force[i] - idlers[i] + drag[i]).collect();
+        let held: Vec<f64> = (0..n).map(|i| friction[i] - gravity[i]).collect();
+        let (weight, passed) = (self.to_motors(&gravity), self.to_motors(&held));
+        for (kk, out) in out.iter_mut().enumerate() {
+            let pulley = self.pulley_angle(kk, &v);
+            let (output, rotor) = self.rigid_factors(kk, self.ratio[kk] * passed[kk], pulley);
+            // The loss factor acts on everything the gearbox passes, the weight included; the weight's own lossless torque
+            // (-weight) is not friction, so it comes off again.
+            *out = self.shafts[kk].torque(self.ratio[kk] * pulley) + passed[kk] * rotor / output + weight[kk];
+        }
+    }
+
     pub fn new(cfg: &Config, net: &Netlist) -> Result<Self, ConfigError> {
         let (n, m) = (net.axes.len(), net.motors.len());
         let elastic = cfg.bool("effects.belt_stretch")?;
@@ -707,6 +755,7 @@ impl ConfigMachine {
                     let rack = RackPinion::from_config(&values_config(own, cfg, "rack", values)?)
                         .map_err(|e| renamed(e, "rack", values))?;
                     rack.converter().apply_to(own, &mut joint, output)?;
+                    joint.gearbox.loose.end = sim_core::LooseEnd::Pinion;
                     let lever = rack.radius();
                     (DirectKind::Rack(rack), Some(lever))
                 }
@@ -774,6 +823,9 @@ impl ConfigMachine {
                 required_life: own.f64("ratings.required_life_h").ok(),
                 radial_limit: own.f64("ratings.shaft_max_radial_load_n").ok(),
             }));
+        }
+        for (gear, _) in gears.iter_mut().zip(&direct).filter(|(_, d)| d.is_none()) {
+            gear.loose.end = sim_core::LooseEnd::Pulley;
         }
         let worms = worm_stages(cfg, net, &mut gears, &extra_efficiency)?;
         // With a tcp the tool's range is where its tip can be whatever the head's angles: the strokes shifted by the tool
@@ -857,6 +909,8 @@ impl ConfigMachine {
                     c: s.axes.clone(),
                     f: s.pulleys.clone(),
                     mat0: belt.rest_length(length),
+                    clamp: sim_core::Loose { end: sim_core::LooseEnd::Clamp, ..Default::default() },
+                    clamped: s.pulleys.iter().filter(|f| **f != 0.0).count() < 2,
                     route: s.route.clone(),
                     plane: s.plane,
                 }
@@ -1214,6 +1268,7 @@ impl ConfigMachine {
             chain_fade,
             process,
             tool_push: Vec::new(),
+            axis_push: Vec::new(),
             dwelling: false,
             frame_node: net.frame.is_some(),
             frame,
@@ -1227,6 +1282,8 @@ impl ConfigMachine {
             run_mass: if runs { belt.mass_per_m } else { 0.0 },
             lump: belt_mass,
             belt,
+            cut: vec![false; sections.len()],
+            pretension_left: sim_components::inject::law(cfg, "belt_pretension_left_at_full")?,
             sections,
             guides,
             idlers,
@@ -1849,10 +1906,13 @@ impl ConfigMachine {
             .iter()
             .enumerate()
             .map(|(i, sec)| {
+                if self.cut[i] {
+                    return SectionForce::default();
+                }
                 let geo = sec.length + dot(&sec.c, &s[..n]) + longer[i];
-                let mat = sec.mat0 + (0..self.m()).map(|kk| sec.f[kk] * self.r_mat[kk] * angle[kk]).sum::<f64>();
+                let mat = sec.held() + (0..self.m()).map(|kk| sec.f[kk] * self.r_mat[kk] * angle[kk]).sum::<f64>();
                 let mat_rate: f64 = (0..self.m()).map(|kk| sec.f[kk] * self.r_mat[kk] * rate[kk]).sum();
-                self.belt.section(geo, mat, dot(&sec.c, &s[v..v + n]) + longer_rate[i], mat_rate)
+                self.belt.section_held(geo, mat, dot(&sec.c, &s[v..v + n]) + longer_rate[i], mat_rate, sec.clamp.limit)
             })
             .collect()
     }
@@ -1863,7 +1923,7 @@ impl ConfigMachine {
         let (angle, _) = self.fed(s);
         self.sections
             .iter()
-            .map(|sec| sec.mat0 + (0..self.m()).map(|kk| sec.f[kk] * self.r_mat[kk] * angle[kk]).sum::<f64>())
+            .map(|sec| sec.held() + (0..self.m()).map(|kk| sec.f[kk] * self.r_mat[kk] * angle[kk]).sum::<f64>())
             .collect()
     }
     /// The tension of each section: the belt's in the elastic model, pretension in the rigid one.
@@ -2181,7 +2241,7 @@ impl ConfigMachine {
         let on_q = self.on_coordinates(q, &process);
         let (runs, runs_on_frame) = self.runs_speed(q, vq, self.sway_direction(), du);
         for i in 0..n {
-            force[i] += chain[i] + on_q[i] + runs[i];
+            force[i] += chain[i] + on_q[i] + runs[i] + self.axis_push.get(i).unwrap_or(&0.0);
         }
         out[fa..fa + n].copy_from_slice(&rates[..n]);
         // Lagrange's equations over the axes (on the frame), the frame's sway and the lean, M a = F (`elastic_mass`). The
@@ -2316,6 +2376,7 @@ impl ConfigMachine {
                 mesh - friction[i] + self.stop_force(i, q[i], v[i]) + gravity[i] + idlers[i] - drag[i]
                     + chain[i]
                     + process[i]
+                    + self.axis_push.get(i).unwrap_or(&0.0)
                     + inertial[i]
                     + yaw[i]
                     + runs[i]
@@ -2545,7 +2606,8 @@ impl ConfigMachine {
                 0.5 * c * self.leaning(s).0.powi(2)
             });
         let (geo, mat, longer) = (self.geo(q), self.mat(s), self.lean_lengths(s).0);
-        let belt: f64 = (0..geo.len()).map(|i| self.belt.energy(geo[i] + longer[i], mat[i])).sum();
+        let whole = (0..geo.len()).filter(|&i| !self.cut[i]);
+        let belt: f64 = whole.map(|i| self.belt.energy(geo[i] + longer[i], mat[i])).sum();
         let gears: f64 =
             (0..m).map(|kk| self.gears[kk].energy_with(s[n + m + kk], self.output(s, kk).0, self.arm(s, kk))).sum();
         // The beam: the carried weight at w lower, the beam's own at -phi w (its first moment, -p0 w), and its spring,
@@ -2588,9 +2650,10 @@ impl ConfigMachine {
             }
             let (geo, mat, (_, rate)) = (self.geo(q), self.mat(s), self.fed(s));
             let (longer, longer_rate) = self.lean_lengths(s);
-            for (i, sec) in self.sections.iter().enumerate() {
+            for (i, sec) in self.sections.iter().enumerate().filter(|(i, _)| !self.cut[*i]) {
                 let mat_rate: f64 = (0..m).map(|kk| sec.f[kk] * self.r_mat[kk] * rate[kk]).sum();
-                belt += self.belt.loss_power(geo[i] + longer[i], mat[i], dot(&sec.c, vq) + longer_rate[i], mat_rate);
+                let geo_rate = dot(&sec.c, vq) + longer_rate[i];
+                belt += self.belt.loss_power_held(geo[i] + longer[i], mat[i], geo_rate, mat_rate, sec.clamp.limit);
             }
             if let Some(f) = &self.frame {
                 tool_v[f.axis] += self.sway(s).1;
@@ -2864,7 +2927,7 @@ impl ConfigMachine {
                 let mut held = 0.0;
                 for &s in belt {
                     let stretch = 1.0 + taut(tension[s]) / ea;
-                    held += geo[s] / stretch - self.sections[s].mat0;
+                    held += geo[s] / stretch - self.sections[s].held();
                     row[s] = if slack && tension[s] < 0.0 { 0.0 } else { -geo[s] / (ea * stretch * stretch) };
                 }
                 jac.push(row);
@@ -3694,7 +3757,7 @@ impl Machine for ConfigMachine {
         let belted: Vec<usize> = (0..m).filter(|&kk| self.direct[kk].is_none()).collect();
         let fed: Vec<Vec<f64>> =
             self.sections.iter().map(|s| belted.iter().map(|&kk| s.f[kk] * self.r_mat[kk]).collect()).collect();
-        let change: Vec<f64> = self.sections.iter().zip(&mat).map(|(s, l)| l - s.mat0).collect();
+        let change: Vec<f64> = self.sections.iter().zip(&mat).map(|(s, l)| l - s.held()).collect();
         let mut angles = vec![0.0; m];
         for (&kk, a) in belted.iter().zip(lstsq(&fed, &change).unwrap_or_else(|| vec![0.0; belted.len()])) {
             angles[kk] = a;
@@ -3879,27 +3942,20 @@ impl Machine for ConfigMachine {
         out.extend(rises);
     }
 
-    /// `rigid_solve` at a steady speed: the guides (`Lugre::feedforward`, at their load at rest), idlers and cable chains
-    /// as forces on the axes, taken to the motors as the rigid forces are (`to_motors`), over each gearbox's loss factor
-    /// for what it passes at rest (that friction less the weight; the loss on the weight counts as friction), plus each shaft's friction at its rotor's speed.
     fn steady_friction(&self, pos: &[f64], vel: &[f64], out: &mut [f64]) {
-        let (q, v, _) = self.joint_motion(pos, vel, &vec![0.0; pos.len()]);
-        let n = self.n();
-        let mut force = vec![0.0; n];
-        for (g, scale) in self.guides.iter().zip(self.load_scales_at(&q, &vec![0.0; self.n()])) {
-            force[g.axis] += g.friction.feedforward(v[g.axis], scale);
-        }
-        let ((idlers, _), drag, gravity) = (self.idler_friction(&v), self.chain_drag(&v), self.gravity(&q));
-        let friction: Vec<f64> = (0..n).map(|i| force[i] - idlers[i] + drag[i]).collect();
-        let held: Vec<f64> = (0..n).map(|i| friction[i] - gravity[i]).collect();
-        let (weight, passed) = (self.to_motors(&gravity), self.to_motors(&held));
-        for (kk, out) in out.iter_mut().enumerate() {
-            let pulley = self.pulley_angle(kk, &v);
-            let (output, rotor) = self.rigid_factors(kk, self.ratio[kk] * passed[kk], pulley);
-            // The loss factor acts on everything the gearbox passes, the weight included; the weight's own lossless torque
-            // (-weight) is not friction, so it comes off again.
-            *out = self.shafts[kk].torque(self.ratio[kk] * pulley) + passed[kk] * rotor / output + weight[kk];
-        }
+        self.friction_torques(pos, vel, |_, guide, v, scale| guide.steady(v, scale).iter().sum(), out);
+    }
+    fn planned_friction(
+        &self,
+        pos: &[f64],
+        vel: &[f64],
+        _acc: &[f64],
+        dt: f64,
+        bristles: &mut Vec<f64>,
+        out: &mut [f64],
+    ) {
+        bristles.resize(self.guides.len(), 0.0);
+        self.friction_torques(pos, vel, |i, guide, v, scale| guide.planned(v, &mut bristles[i], scale, dt), out);
     }
 
     fn rigid_guide_loads(&self, pos: &[f64], acc: &[f64], out: &mut Vec<[f64; 2]>) {
@@ -3926,13 +3982,14 @@ impl Machine for ConfigMachine {
         if !self.elastic {
             return Vec::new();
         }
-        let geo = self.geo(&self.joints(tool_pose));
+        let q = self.joints(tool_pose);
+        let geo = self.geo(&q);
         let whole = sim_components::control::rigid_inertias(self, tool_pose);
         (0..self.m())
             .map(|kk| {
                 let belt: f64 = self.sections.iter().zip(&geo).map(|(s, l)| s.f[kk] * s.f[kk] * self.belt.ea / l).sum();
                 let belt = if belt > 0.0 { 1.0 / (self.r[kk] * self.r_mat[kk] * belt) } else { 0.0 };
-                let gear = self.gears[kk].at(self.pulley_angle(kk, tool_pose));
+                let gear = self.gears[kk].at(self.pulley_angle(kk, &q));
                 let spring = 1.0 / (1.0 / gear.stiffness + belt);
                 sim_core::Train::of(spring / (self.ratio[kk] * self.ratio[kk]), self.j_rotor[kk], whole[kk])
             })
@@ -4022,6 +4079,48 @@ impl Machine for ConfigMachine {
         self.tool_push.extend_from_slice(force);
         true
     }
+    fn set_axis_force(&mut self, force: &[f64]) -> bool {
+        self.axis_push.clear();
+        self.axis_push.extend_from_slice(force);
+        true
+    }
+    /// The joint coordinates: each carriage on what carries it.
+    fn axis_state(&self, s: &[f64], pos: &mut [f64], vel: &mut [f64]) {
+        let (q, v) = self.positions(s);
+        pos.copy_from_slice(&q[..self.nt()]);
+        vel.copy_from_slice(&v[..self.nt()]);
+    }
+    /// The carriages on their belts with the pulleys held (`modes`: B = sum EA / l c c^T over the axes a belt holds), beside the twist of
+    /// the gearboxes, screws and racks: C = B^-1 + J G^-1 J^T. A belt round several motors couples its axes.
+    fn axis_drive(&self, tool_pose: &[f64]) -> Option<sim_core::AxisDrive> {
+        let (nt, q) = (self.nt(), self.joints(tool_pose));
+        let moves: Vec<Vec<f64>> =
+            (0..nt).map(|i| (0..self.m()).map(|kk| self.k_inv[i][kk] / self.ratio[kk]).collect()).collect();
+        let mut compliance = vec![vec![0.0; nt]; nt];
+        if self.elastic {
+            let geo = self.geo(&q);
+            let held: Vec<usize> = (0..nt).filter(|&i| self.sections.iter().any(|s| s.c[i] != 0.0)).collect();
+            let on = |i: usize, l: usize| -> f64 {
+                self.sections.iter().zip(&geo).map(|(s, length)| self.belt.ea / length * s.c[i] * s.c[l]).sum()
+            };
+            let b: Vec<f64> =
+                held.iter().flat_map(|&i| held.iter().map(move |&l| (i, l))).map(|(i, l)| on(i, l)).collect();
+            for (col, &l) in held.iter().enumerate() {
+                let unit: Vec<f64> = (0..held.len()).map(|r| f64::from(u8::from(r == col))).collect();
+                let give = sim_components::chain::solve(&b, &unit)?;
+                held.iter().zip(give).for_each(|(&i, c)| compliance[i][l] = c);
+            }
+            for (kk, gear) in self.gears.iter().enumerate() {
+                let twist = self.ratio[kk].powi(2) / gear.at(self.pulley_angle(kk, &q)).stiffness;
+                for i in 0..nt {
+                    for l in 0..nt {
+                        compliance[i][l] += twist * moves[i][kk] * moves[l][kk];
+                    }
+                }
+            }
+        }
+        Some(sim_core::AxisDrive { moves, compliance })
+    }
     fn set_brake_engaged(&mut self, engaged: bool) {
         self.brake_engaged = engaged;
     }
@@ -4029,6 +4128,21 @@ impl Machine for ConfigMachine {
     fn substeps_wanted(&self, s: &[f64], _torque: &[f64], dt: f64, _substeps: u32) -> u32 {
         let at = if self.elastic { self.vel() } else { self.n() };
         (0..self.nt()).map(|i| self.stops.substeps(s[i], s[at + i], self.stroke[i], dt)).max().unwrap_or(1)
+    }
+
+    fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        let clamps = self.sections.iter().enumerate().filter(|(_, s)| s.clamped).map(|(i, s)| (i, &s.clamp));
+        self.gears.iter().enumerate().map(|(k, g)| (k, &g.loose)).chain(clamps).collect()
+    }
+    fn loose_mut(&mut self) -> Vec<&mut sim_core::Loose> {
+        if !self.elastic {
+            return Vec::new();
+        }
+        let clamps = self.sections.iter_mut().filter(|s| s.clamped).map(|s| &mut s.clamp);
+        self.gears.iter_mut().map(|g| &mut g.loose).chain(clamps).collect()
     }
 
     fn memory(&self) -> Vec<f64> {
@@ -4046,7 +4160,12 @@ impl Machine for ConfigMachine {
             let (n, m) = (self.n(), self.m());
             for kk in 0..m {
                 let (phi, theta) = (s[n + m + kk], self.output(s, kk).0);
-                self.gears[kk].commit(phi, theta);
+                let u = self.arm(s, kk);
+                self.gears[kk].commit_with(phi, theta, u);
+            }
+            let (geo, mat, longer) = (self.geo(&s[..n]), self.mat(s), self.lean_lengths(s).0);
+            for (i, sec) in self.sections.iter_mut().enumerate() {
+                self.belt.pay_out(geo[i] + longer[i], mat[i], &mut sec.clamp);
             }
         }
         let v = self.vel() + self.n();
@@ -4249,6 +4368,29 @@ impl Machine for ConfigMachine {
     }
     fn friction_curve(&self, i: usize, speed: f64, load_scale: f64) -> [f64; 3] {
         self.guides.get(i).map_or([0.0; 3], |g| g.friction.steady(speed, load_scale))
+    }
+
+    /// The belts' sections, each by its id: torn, or its whole belt (the closed loop it is of) with less pretension than the others.
+    fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
+        let kinds = || vec!["cut", "pretension_loss"];
+        let part = |s: &Section| sim_core::FaultPart { id: s.id.into(), kinds: kinds(), needs: Some("belt_stretch") };
+        self.sections.iter().map(part).collect()
+    }
+    /// A tear has no half: from severity 0.5. A loss of pretension leaves the belt longer at rest: L / (1 + T / EA).
+    fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
+        let Some(i) = self.sections.iter().position(|s| s.id == part) else { return false };
+        match kind {
+            "cut" => self.cut[i] = severity >= 0.5,
+            "pretension_loss" => {
+                let left = self.belt.pretension * (1.0 - severity * (1.0 - self.pretension_left));
+                let of = self.loops.iter().find(|l| l.contains(&i)).cloned().unwrap_or_else(|| vec![i]);
+                for s in of {
+                    self.sections[s].mat0 = self.sections[s].length / (1.0 + left / self.belt.ea);
+                }
+            }
+            _ => return false,
+        }
+        true
     }
 
     fn belt_sections(&self) -> Vec<BeltSection> {

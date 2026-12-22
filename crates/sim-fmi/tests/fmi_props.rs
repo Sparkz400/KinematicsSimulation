@@ -30,7 +30,9 @@ fn unpacked(fmi: u8) -> &'static Unpacked {
     CELLS[(fmi - 2) as usize].get_or_init(|| {
         let entry: &'static MachineEntry = sim_machines::MACHINES[1];
         let model = Model::with_fmi(entry, &entry.config().to_text().unwrap(), "en", fmi).unwrap();
-        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("fmi{fmi}-props"));
+        // A folder per test: nextest runs each in its own process, and one would read a file another is just writing.
+        let test = std::thread::current().name().unwrap_or("main").replace("::", "-");
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("fmi{fmi}-props-{test}"));
         for (path, bytes) in model.files() {
             let file = dir.join(path);
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();

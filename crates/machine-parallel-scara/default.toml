@@ -75,9 +75,10 @@ torque_feedforward = true
 # as its speed feedforward runs on: a SINAMICS drive's fine interpolation, which a position loop at the speed loop's
 # cycle (DSC) needs once the profile cycle is longer than the position cycle. Changes nothing while they are equal.
 fine_interpolation = true
-# Friction feedforward from the characteristic drive.friction_feedforward_* (S120 p3820-p3839). Off: no shipped
-# config has a recorded characteristic.
-friction_feedforward = false
+# Friction feedforward (S120 p3820-p3839): with drive.friction_feedforward_model = "machine" the friction of the
+# machine's own model along the plan, else the characteristic drive.friction_feedforward_*. On: it cuts the
+# following error and holds the friction at the stop (docs/validation.md).
+friction_feedforward = true
 # The position loop closes on a load-side scale (S120 direct measuring system, drive.load_encoder_step) instead of
 # the motor encoder, which stays for the speed loop.
 load_encoder = false
@@ -505,7 +506,7 @@ friction_feedforward_speed_rad_s = [10.0]
 friction_feedforward_torque_nm = [0.0]
 # With effects.friction_feedforward: "characteristic" adds the characteristic above; "machine" adds in its place the
 # friction of the machine's own model at the planned speed (guides, motor shaft, gearbox drag, joints).
-friction_feedforward_model = "characteristic"
+friction_feedforward_model = "machine"
 # The position setpoint passes a first-order lag of this time constant before the position loop compares it, so that
 # it arrives with the motor the speed feedforward moves (S120 p2536 balancing). 0: off, as commissioned by default.
 precontrol_balance_s = 0.0
@@ -545,8 +546,13 @@ braking_module = false
 # the D4's tool motor. The velocity loops, checked with `sim-cli margins parallel-scara`: the Z motor's the D4's tool
 # motor's 0.0443 behind a speed filter of its own, 1 ms: the screw's axial mode (about 2.7 % damped through the nut,
 # `screw.axial_damping_ratio`) rang at the peak torque behind the shared 0.1 ms (motor 3 at 1.80 of its peak in
-# `sim-cli verdicts`); 1 ms takes 10.6 dB of gain margin at it without friction (0.5 ms 4.9 dB); the turn's 0.033
-# with 10 ms: with friction 18.8 dB, without it (a cruise, where friction adds no damping) 6.95 dB and 66.6 degrees at 23 Hz on the rotor in the gearbox's play, where 0.0443 left 4.0 dB.
+# `sim-cli verdicts`); 1 ms takes 10.6 dB of gain margin at it without friction (0.5 ms 4.9 dB); since 22
+# December 2026 0.042 behind 0.5 ms: without the payload the 1 ms lag left the loop 26.6 degrees and 6.6 dB friction off
+# at the cycle's poses (crossover 131.7 Hz; `margin_payloads`), now at least 39.7 degrees and, over the bounds, 6.4 dB
+# (0.0443: 5.9 with motor.3.inductance_h at its high bound), settling 0.322 mm for 0.335. A lower gain (0.036 behind
+# 0.7 ms) costs phase with friction, where the loop crosses over at 1.7 to 1.9 Hz: 32.4 degrees with motor.cogging_nm at
+# its high bound, 37.3 at 0.042. The turn's 0.033 with 10 ms: with friction 18.8 dB, without it (a cruise, where friction
+# adds no damping) 6.95 dB and 66.6 degrees at 23 Hz on the rotor in the gearbox's play, where 0.0443 left 4.0 dB.
 # 25.1 dB rigid at 0.0443. The shared 30 ms leaves the turn 1.4 mrad off for 0.15 s after it stops (the motor's friction,
 # 0.1 N m in a traverse, held by the integrator), and settling, which counts the turn's rad as m, fails at 0.75 mm. A
 # gain of 0.08 or more (0.1: 8.1 dB) lets the elastic turn hammer from flank to flank of its play at 710 Hz at the
@@ -585,8 +591,8 @@ rated_speed_rad_s = 471.239
 no_load_speed_rad_s = 1095.38
 # [catalogue] its own highest speed, not the arms': 8000 r/min (motors_s210.csv), below its no-load speed.
 max_speed_rad_s = 837.758
-velocity_kp_nm_s_rad = 0.0443
-velocity_filter_s = 1.0e-3
+velocity_kp_nm_s_rad = 0.042
+velocity_filter_s = 0.5e-3
 current_kp_v_a = 180.0
 
 [drive.4]
@@ -713,6 +719,9 @@ tension_reserve = 0.8
 tension_margin_n = 0.0
 # The share of every limit the time-optimal plan may use, on top of the reserves above (1: all; 0.9 plans at 90 %).
 time_optimal_margin = 1.0
+# true: a time-optimal cycle or path keeps the limits judged over the whole cycle too (winding temperature, S1, RMS
+# current, gearbox torque and life, mean braking power), slower where it has to be; false: only those at each point.
+time_optimal_cycle_limits = true
 # Not used on a nonlinear machine (see docs/user-guide.md): paths run as given.
 path_tolerance_m = 0.0
 # For `sim-cli optimise`: the cycle's own 25 mm lift; the same clearance is kept from every obstacle.

@@ -38,6 +38,15 @@ Single numbers per size and stage, taken as printed for every ratio: PLE040 idle
   stages), PLE060 0.10 N m (two and three stages; one stage is a range), masses PLE040 0.4 kg (one stage) and 0.5 kg
   (three stages), PLE060 0.9 kg (one stage).
 No misprints found.
+Checked 2026-12-22 against the chapter's PDF at the source's url (file dated 2026-05-05; the complete catalogue 05.2026 at the glossary's
+  url, last modified 2026-11-24, contains every technical-data line of the chapter unchanged): a fresh extraction gives the same 108
+  rows and all 2376 cells; no correction. The glossary of the complete catalogue prints the 3000 r/min of the idle torque ("determined at an
+  input speed of n1 = 3,000 rpm and a gearbox temperature of 20 degC"). The range estimates are, by their source, the conservative end of
+  printed ranges; that the end is the chapter's range end was checked by the same run.
+  Method and limit: the script was run again on the vendor's PDF as the source's url serves it today, and its output compared with
+  this table cell by cell; every number of the table was also looked for as a printed token in the document's text. The pages were not
+  looked at as images (no renderer on the machine), so a mistake that the text layer shares with the script (a shifted column that
+  keeps the count of values) would not show; the script's own checks (value counts per row, ratio lists) stand.
 '''
 
 [[sources]]
