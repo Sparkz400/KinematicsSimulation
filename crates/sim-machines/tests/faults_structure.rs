@@ -381,3 +381,98 @@ fn an_intermittent_break_is_refused() {
     let refused = Sim::new(find("delta-d3").unwrap(), &config("delta-d3", &[], &on_off));
     assert!(matches!(refused, Err(ConfigError::Invalid(at)) if at.contains("pattern")));
 }
+
+fn signal(sim: &Sim, id: &str) -> f64 {
+    let at = sim.machine.signal_infos().iter().position(|s| s.id == id).unwrap_or_else(|| panic!("no signal {id}"));
+    let mut out = Vec::new();
+    sim.machine.signals(&sim.state, &sim.torque, &mut out);
+    out[at]
+}
+
+/// The planar cable robot at rest at `target` (its start is x 0, z 0.8) with the law and the fault given.
+fn planar_at(target: [f64; 2], law: &str, faults: &str) -> Sim {
+    let mut edits = vec!["effects.cable_stretch = true", "cable.mass_per_m_kg = 0.0"];
+    edits.extend((!law.is_empty()).then_some(law));
+    let mut sim = sim("cable-planar", &edits, faults);
+    let points = sim.plan_path(&[Piece::Line(target.to_vec())], false).unwrap();
+    sim.command(sim_components::Command::Trajectory(points)).unwrap();
+    sim.run(2.0, |_| {});
+    sim
+}
+
+/// By hand: where the drums stand still and cable k is e_k longer than it has to be, the platform goes to where the cables' springs
+/// k_k = EA / l_k balance again: K d = sum of -k_k e_k u_k, K = sum of k_k u_k u_k^T, u_k from the platform to the pulley.
+fn platform_goes(sim: &Sim, e: [f64; 4]) -> [f64; 2] {
+    let at = tool(sim);
+    let (mut k, mut f) = ([[0.0; 2]; 2], [0.0; 2]);
+    for (i, exit) in [[-1.0, 1.6], [1.0, 1.6], [1.0, 0.0], [-1.0, 0.0]].iter().enumerate() {
+        let line = [exit[0] - at[0], exit[1] - at[1]];
+        let u = line.map(|v| v / line[0].hypot(line[1]));
+        let stiffness = 1e5 / signal(sim, &format!("cable.{}.length", i + 1));
+        for r in 0..2 {
+            f[r] -= stiffness * e[i] * u[r];
+            (0..2).for_each(|c| k[r][c] += stiffness * u[r] * u[c]);
+        }
+    }
+    let det = k[0][0] * k[1][1] - k[0][1] * k[1][0];
+    [(k[1][1] * f[0] - k[0][1] * f[1]) / det, (k[0][0] * f[1] - k[1][0] * f[0]) / det]
+}
+
+/// By hand: the first cable's pulley, at (-1, 1.6), has given way by 1 mm towards the middle (+x): the cable is longer than it has to
+/// be by the 1 mm's part along it, and the platform goes where the springs say (`platform_goes`), on both sides of the way.
+#[test]
+fn a_shifted_cable_anchor_moves_the_platform_as_its_springs_say() {
+    let law = "fault_law.cable_anchor_shift_at_full_m = 0.001";
+    let healthy = planar_at([0.1, 0.9], law, "");
+    let shifted = planar_at([0.1, 0.9], law, &fault("cable.1", "anchor_shift", 1.0, 0.0));
+    let (from, to) = (tool(&healthy), tool(&shifted));
+    let along = (from[0] + 1.0) / (from[0] + 1.0).hypot(1.6 - from[1]);
+    let by_hand = platform_goes(&healthy, [1e-3 * along, 0.0, 0.0, 0.0]);
+    let size = by_hand[0].hypot(by_hand[1]);
+    assert!(size > 2e-4, "{by_hand:?}");
+    for k in 0..2 {
+        assert!((to[k] - from[k] - by_hand[k]).abs() < 0.05 * size, "{k}: {from:?} to {to:?}, by hand {by_hand:?}");
+    }
+    assert!(shifted.control.fault.is_none());
+}
+
+/// By hand: the third cable lies on its own turns, its drum's radius 0.2 % larger. Wound right at the start, it is off by 0.2 % of
+/// what the drum has paid out since, and the platform goes where the springs say; at the start pose it is where it should be.
+#[test]
+fn a_cable_wound_on_its_own_turns_is_off_by_what_it_has_run() {
+    let law = "fault_law.drum_radius_added_at_full = 0.002";
+    let wound = fault("cable.3", "spooling", 1.0, 0.0);
+    let (home, start) = (planar_at([0.0, 0.8], law, ""), planar_at([0.0, 0.8], law, &wound));
+    let off = (0..2).map(|k| (tool(&home)[k] - tool(&start)[k]).abs()).fold(0.0, f64::max);
+    assert!(off < 5e-6, "{off} m at the start pose");
+    let (healthy, fouled) = (planar_at([-0.25, 1.0], law, ""), planar_at([-0.25, 1.0], law, &wound));
+    let run = signal(&healthy, "cable.3.length") - signal(&home, "cable.3.length");
+    let by_hand = platform_goes(&healthy, [0.0, 0.0, 0.002 * run, 0.0]);
+    let (from, to, size) = (tool(&healthy), tool(&fouled), by_hand[0].hypot(by_hand[1]));
+    assert!(size > 1e-4, "{by_hand:?}");
+    for k in 0..2 {
+        assert!((to[k] - from[k] - by_hand[k]).abs() < 0.05 * size, "{k}: {from:?} to {to:?}, by hand {by_hand:?}");
+    }
+}
+
+/// The budget closes with either cable fault coming on during a move, at full severity, on both cable robots.
+#[test]
+fn the_budget_closes_with_the_cable_faults() {
+    for id in ["cable-planar", "cable-spatial"] {
+        for kind in ["anchor_shift", "spooling"] {
+            for ramp in ["", ", ramp_s = 0.1"] {
+                let broken = fault("cable.2", kind, 1.0, 0.05).replace(" }", &format!("{ramp} }}"));
+                let mut sim = sim(id, &["effects.cable_stretch = true"], &broken);
+                let mut target = sim.control.set_pos.clone();
+                target[0] += 0.1;
+                let points = sim.plan_path(&[Piece::Line(target)], false).unwrap();
+                let budget = analyse_trajectory(&mut sim, points).unwrap().budget.unwrap();
+                let off = budget.unaccounted() / budget.supply;
+                println!("{id} {broken}: row {} J, unaccounted {off:e} of {} J", fault_row(&budget), budget.supply);
+                assert!(off.abs() < BUDGET_TOLERANCE, "{id} {kind}: {off} of {} J", budget.supply);
+                sim.run(0.5, |_| {});
+                assert!(sim.state.iter().all(|v| v.is_finite()), "{id} {kind}");
+            }
+        }
+    }
+}
