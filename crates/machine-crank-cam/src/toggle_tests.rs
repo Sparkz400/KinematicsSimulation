@@ -398,13 +398,18 @@ fn a_forming_stroke_takes_the_hand_worked_energy_from_the_motor() {
 
 /// Friction feedforward from the machine's own model (`steady_friction`), without gravity: at a crank speed of 2 rad/s
 /// the crank's bearings and the links' pins slide with 1 N m + 0.2 N m s/rad * 2 rad/s = 1.4 N m, through 10 and 0.97:
-/// 0.1443299 N m; the motor shaft at 20 rad/s 0.05 + 2e-4 * 20 = 0.054 N m. 0.1983299 N m in all, its negative backwards.
+/// 0.1443299 N m; the motor shaft at 20 rad/s 0.05 + 2e-4 * 20 = 0.054 N m: 0.1983299 N m, its negative backwards. The
+/// slide and the links speeding up at a steady crank take h = -0.07184 N m at the crank besides (the loss-free
+/// feedforward's), whose loss h (1 / 0.97 - 1) / 10 = -0.000222 N m comes on top, the same both ways: 0.1981077 forward.
 #[test]
 fn the_steady_friction_is_the_hand_calculated_one() {
     let m = (TOGGLE_PRESS.build)(&shipped(&["effects.gravity = false"])).unwrap();
-    let mut out = [0.0];
+    let (mut out, mut lossless) = ([0.0], [0.0]);
     for v in [2.0, -2.0] {
         m.steady_friction(&[-1.0], &[v], &mut out);
-        assert!((out[0] - 0.1983299 * v.signum()).abs() < 1e-6, "{v}: {out:?}");
+        m.feedforward_torque_moving(&[-1.0], &[v], &[0.0], &mut lossless);
+        assert!((10.0 * lossless[0] + 0.07184).abs() < 1e-4, "{v}: {lossless:?}");
+        let by_hand = 0.1983299 * v.signum() + lossless[0] * (1.0 / 0.97 - 1.0);
+        assert!((out[0] - by_hand).abs() < 1e-6, "{v}: {out:?} against {by_hand}");
     }
 }

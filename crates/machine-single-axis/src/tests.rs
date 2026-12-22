@@ -2620,6 +2620,32 @@ fn the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_ca
     assert!(ff == 0.0 && (integrator - expected).abs() < 0.02 * expected, "without: {integrator} N m");
 }
 
+/// The friction feedforward at the end of a move (`Machine::planned_friction`): the guide's bristles stay bent when the
+/// plan stops, and so does the feedforward. By hand, with the 2 kg payload's load scale 1.082012 and the gearbox's loss
+/// faded at rest, it holds between the Coulomb level's 15 x 1.082012 x 0.02 / 5 = 0.064921 N m and the stiction level's
+/// 20 x ... = 0.086561 N m. The motor stands within 10 um of its setpoint at the belt (10e-6 x 250 = 2.5 mrad) from the
+/// stop on. With the feedforward a function of the speed alone, 0 at rest, the integrator had nothing to hold the guide
+/// with: the motor stood 33 um to 35 um short and crept in over 100 ms, so the tool settled worse with the feedforward
+/// than without.
+#[test]
+fn the_friction_feedforward_holds_the_guide_at_the_end_of_a_move() {
+    let mut cfg = ENTRY.config();
+    cfg.set_text("effects.friction_feedforward = true").unwrap();
+    cfg.set_text("drive.friction_feedforward_model = \"machine\"").unwrap();
+    let mut sim = Sim::new(&ENTRY, &cfg).unwrap();
+    sim.command(sim_components::Command::MoveTo(vec![0.9])).unwrap();
+    let (mut worst, mut n) = (0.0f64, 0);
+    sim.run(1.1, |s| {
+        let (c, d) = (&s.control, &s.control.drives[0]);
+        if s.time() > 0.5 && c.set_vel[0] == 0.0 {
+            assert!((0.064921..0.086561).contains(&d.friction_ff), "{} N m at rest", d.friction_ff);
+            (worst, n) = (worst.max(d.following_error.abs()), n + 1);
+        }
+    });
+    assert!(n > 1000, "{n} samples at rest");
+    assert!(worst < 2.5e-3, "the motor stands {worst} rad off");
+}
+
 /// The default config with effects.gripper_time and a `[gripper]` table of `gripper` (TOML lines), and `edits`.
 fn with_gripper(gripper: &str, edits: &[&str]) -> Config {
     let text =

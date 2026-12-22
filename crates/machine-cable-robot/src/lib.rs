@@ -1583,6 +1583,28 @@ impl CableRobot {
         (xi, rate)
     }
 
+    /// The rigid model at a steady twist: per winch, at the cable's speed L' = -A^T xi, the motor shaft's friction (with
+    /// the gearbox's drag) at i L' and what `gear` gives for the drum's bearings f(L') and the gearbox's loss on them and
+    /// on the cable's tension at rest there (`torques_for`), from the winch's number, the winch, f, that load and the speed.
+    fn friction_torques(
+        &self,
+        pos: &[f64],
+        vel: &[f64],
+        out: &mut [f64],
+        mut gear: impl FnMut(usize, &RotaryJoint, f64, f64, f64) -> f64,
+    ) {
+        let n = self.n();
+        let xi = self.twist(pos, &vel[..n]);
+        let Some(spans) = self.spans(&pos[..n]) else { return out.fill(0.0) };
+        let rates = self.length_rates(&spans, &xi);
+        let mut held = vec![0.0; self.m()];
+        self.torques_for(pos, &vec![0.0; n], &vec![0.0; n], &mut held);
+        for (k, w) in self.winches.iter().enumerate() {
+            let (i, v) = (w.ratio(), rates[k]);
+            out[k] = w.shaft.torque(i * v) + gear(k, w, w.friction.torque(v), i * held[k], v);
+        }
+    }
+
     /// The motor torques of the rigid, loss-free model for a pose, twist and twist rate: the tensions of the
     /// distribution for the platform's wrench, and the winches' own inertia on the cables' length accelerations.
     fn torques_for(&self, pose: &[f64], xi: &[f64], xi_rate: &[f64], out: &mut [f64]) {
@@ -1998,32 +2020,23 @@ impl Machine for CableRobot {
         self.feedforward_torque_moving(pos, &vec![0.0; n], acc, out);
     }
 
-    /// The rigid model at a steady twist: per winch, at the cable's speed L' = -A^T xi, the motor shaft's friction (with
-    /// the gearbox's drag) at i L' and the drum's bearings f(L') through the gearbox as `rigid_solve` takes it,
-    /// f / (i loss). The loss factor at the power of the whole load on the gearbox (the cable's steady tension of
-    /// `torques_for` and f), as there: a cable paying out drives its gearbox back, which then takes eta off f, not on.
-    /// With effects.gearbox_mesh_friction also the mesh's friction on the tension at rest there, (1 - eta) of its torque
-    /// at the rotor, along the motion.
     fn steady_friction(&self, pos: &[f64], vel: &[f64], out: &mut [f64]) {
-        let n = self.n();
-        let xi = self.twist(pos, &vel[..n]);
-        let Some(spans) = self.spans(&pos[..n]) else { return out.fill(0.0) };
-        let rates = self.length_rates(&spans, &xi);
-        let mut held = vec![0.0; self.m()];
-        self.torques_for(pos, &xi, &vec![0.0; n], &mut held);
-        // The tension at rest there, which the mesh friction is in proportion to (no speed terms).
-        let mut resting = vec![0.0; self.m()];
-        self.torques_for(pos, &vec![0.0; n], &vec![0.0; n], &mut resting);
-        for (k, w) in self.winches.iter().enumerate() {
-            let (i, v) = (w.ratio(), rates[k]);
-            let friction = w.friction.torque(v);
-            out[k] = w.shaft.torque(i * v) + friction / (i * w.gearbox.loss_factor(i * held[k] + friction, v));
-            // The mesh friction on the torque the gear holds, the cable's tension (`Gearbox::mesh_friction`), against the
-            // motion: (1 - eta) of it, which the integrator carried and took past the target when the motion stopped.
-            if w.gearbox.mesh_stiffness > 0.0 && v != 0.0 {
-                out[k] += (1.0 - w.gearbox.efficiency) * resting[k].abs() * v.signum();
-            }
-        }
+        self.friction_torques(pos, vel, out, |_, w, f, load, v| w.gearbox.friction_at_rotor(f, load, v));
+    }
+    /// The winches' mesh friction sticks at rest.
+    fn planned_friction(
+        &self,
+        pos: &[f64],
+        vel: &[f64],
+        _acc: &[f64],
+        dt: f64,
+        bristles: &mut Vec<f64>,
+        out: &mut [f64],
+    ) {
+        bristles.resize(self.m(), 0.0);
+        self.friction_torques(pos, vel, out, |k, w, f, load, v| {
+            w.gearbox.planned_friction_at_rotor(f, load, v, &mut bristles[k], dt)
+        });
     }
 
     /// The twist and its rate from the pose's speed and acceleration (w' = J_l r'' + (d/dt J_l) r', the latter by

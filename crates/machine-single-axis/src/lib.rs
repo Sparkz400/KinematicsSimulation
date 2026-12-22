@@ -147,6 +147,27 @@ const N_RIGID: usize = 4;
 const JUMP: usize = N_ELASTIC;
 
 impl SingleAxis {
+    /// The rigid model at a = 0: shaft friction (with the gearbox's drag) at the rotor's speed i v / r, and the guide's
+    /// steady sliding force and the cable chain's drag at v, through the pulley and the gearbox as `rigid_solve` takes
+    /// them: r / (i loss) (F + W) - r W / i, F the guide and chain force and W the weight along the guide (the rigid
+    /// feedforward carries r W / i itself). The loss factor is the one of the whole torque the gearbox passes, as in
+    /// `rigid_solve`, so the weight's own loss is in it too.
+    /// `guide` gives a guide's force from its number, contact, speed and load scale: `steady_friction`'s or, with the
+    /// bristles' state, `planned_friction`'s.
+    fn friction_torques(
+        &self,
+        pos: &[f64],
+        vel: &[f64],
+        mut guide: impl FnMut(usize, &Lugre, f64, f64) -> f64,
+        out: &mut [f64],
+    ) {
+        let (r, ratio, v) = (self.r, self.gearbox.ratio, vel[0]);
+        let force = guide(0, &self.friction, v, self.load_scale()) + self.chain.drag(v, self.friction.stribeck_v);
+        let weight = (self.m() + self.chain.mass(pos[0]).0) * self.g_along;
+        let loss = self.gearbox.loss_factor((force + weight) * r, v / r);
+        out[0] = self.shaft.torque(ratio * v / r) + r / ratio * ((force + weight) / loss - weight);
+    }
+
     /// The carriage at `x`, the belt's clamp on it and the payload, as `scene` draws them.
     fn on_carriage(&self, x: f64) -> Vec<Part> {
         let (cx, part) = (self.span_min + x, Part::new);
@@ -673,17 +694,20 @@ impl Machine for SingleAxis {
         out.push([self.m() * self.g_normal, 0.0]);
     }
 
-    /// The rigid model at a = 0: shaft friction (with the gearbox's drag) at the rotor's speed i v / r, and the guide's
-    /// steady sliding force and the cable chain's drag at v, through the pulley and the gearbox as `rigid_solve` takes
-    /// them: r / (i loss) (F + W) - r W / i, F the guide and chain force and W the weight along the guide (the rigid
-    /// feedforward carries r W / i itself). The loss factor is the one of the whole torque the gearbox passes, as in
-    /// `rigid_solve`, so the weight's own loss is in it too.
     fn steady_friction(&self, pos: &[f64], vel: &[f64], out: &mut [f64]) {
-        let (r, ratio, v) = (self.r, self.gearbox.ratio, vel[0]);
-        let force = self.friction.feedforward(v, self.load_scale()) + self.chain.drag(v, self.friction.stribeck_v);
-        let weight = (self.m() + self.chain.mass(pos[0]).0) * self.g_along;
-        let loss = self.gearbox.loss_factor((force + weight) * r, v / r);
-        out[0] = self.shaft.torque(ratio * v / r) + r / ratio * ((force + weight) / loss - weight);
+        self.friction_torques(pos, vel, |_, guide, v, scale| guide.steady(v, scale).iter().sum(), out);
+    }
+    fn planned_friction(
+        &self,
+        pos: &[f64],
+        vel: &[f64],
+        _acc: &[f64],
+        dt: f64,
+        bristles: &mut Vec<f64>,
+        out: &mut [f64],
+    ) {
+        bristles.resize(1, 0.0);
+        self.friction_torques(pos, vel, |i, guide, v, scale| guide.planned(v, &mut bristles[i], scale, dt), out);
     }
 
     fn energy(&self, s: &[f64]) -> f64 {
