@@ -1883,7 +1883,7 @@ Ein Beispiel von Hand: mit `drive.kv_1_s` 50 1/s an einer S120 ist p2538 gleich 
 $ sim-cli run single-axis --cycle --time 2.5 --set effects.payload=false --set mass.carriage_kg=5.5 --out measured.csv
 $ sim-cli replay single-axis --trace measured.csv --set effects.payload=false --out overlay.csv
 motor,torque_rms_nm,torque_peak_nm,following_error_rms_rad,following_error_peak_rad
-m,2.262567e-2,6.525419e-2,6.285277e-4,4.242306e-3
+m,2.250364e-2,6.565693e-2,4.450553e-4,3.214068e-3
 ```
 
 Das Nachfahren beginnt im Zustand der Aufzeichnung, gleich, welche Startpose die Konfiguration nennt: in Ruhe an einer Pose vor der ersten Zeile fährt es auf deren Lagesollwert mit deren gemessener Geschwindigkeit hoch (glatt, 0,25 s oder länger, mit höchstens einem Viertel der Beschleunigungsgrenze jeder Achse), so dass eine Aufzeichnung, die aus einer längeren Bewegung geschnitten ist, ohne den Ruck eines Starts aus der Ruhe nachgefahren wird; hinter der letzten Zeile läuft die Bewegung weiter, sie wird nicht in die Ruhe gezwungen. Die Pose, an der das Hochfahren beginnt, muss in den Bereichen der Achsen liegen. Wo die Quelle ihren Sollwert im selben Takt aufzeichnet wie die Lage, mit der er verglichen wird (die Aufzeichnung des Simulators hält den Sollwert, mit dem der Antrieb bis zur Zeile gearbeitet hat, den des Takts davor), bekommt der Sollwert in der Zuordnung `time_offset_s` = ein Lagereglertakt, damit die Schleppfehler vergleichbar werden.
@@ -1899,18 +1899,18 @@ time,motor.m.torque_measured,motor.m.torque_simulated,motor.m.speed_measured,mot
 ```text
 $ sim-cli fit single-axis --trace measured.csv --set effects.payload=false --lang de
 quantity,of,config,fitted,standard_error,units
-moved_mass_kg,x,6.551676e0,8.072046e0,6.987e-3,kg
-viscous_friction_n_s_m,x,2.734540e1,2.674585e1,9.172e-2,N s/m
-coulomb_friction_n,x,2.082094e1,2.145799e1,8.114e-2,N
-constant_force_n,x,2.001275e-2,2.373566e-2,2.641e-2,N
-presliding_stiffness_n_m,x,6.780653e5,7.133195e5,2.504e5,
-Bewegte Masse, Achse x: +1.520 kg ± 0.007. Um diesen Betrag sind die mit der Achse bewegten Massen zu ändern. Lastmasse und die Trägheit von Rotor und Scheibe kann die Aufzeichnung nicht trennen.
-Viskose Reibung, Achse x: × 0.978 ± 0.003. Die viskose Reibung der Führung der Achse und der Motorwellen ist mit diesem Faktor zu multiplizieren; trennen kann die Aufzeichnung beide nicht.
-Coulomb-Reibung, Achse x: × 1.031 ± 0.004. Coulomb- und Haftreibung der Führung der Achse und der Motorwellen sind mit diesem Faktor zu multiplizieren; trennen kann die Aufzeichnung beide nicht.
-Konstante Kraft, Achse x: +0.004 N ± 0.026. So viel mehr braucht die gemessene Achse als die Konfiguration: ein Gewicht, eine Neigung oder ein Kabelzug, die der Konfiguration fehlen.
+moved_mass_kg,x,6.558209e0,8.076527e0,6.385e-3,kg
+viscous_friction_n_s_m,x,2.677421e1,2.607151e1,9.160e-2,N s/m
+coulomb_friction_n,x,2.135671e1,2.209061e1,8.209e-2,N
+constant_force_n,x,3.511466e-3,5.240430e-3,2.413e-2,N
+presliding_stiffness_n_m,x,6.240968e5,6.583902e5,1.200e5,
+Bewegte Masse, Achse x: +1.518 kg ± 0.006. Um diesen Betrag sind die mit der Achse bewegten Massen zu ändern. Lastmasse und die Trägheit von Rotor und Scheibe kann die Aufzeichnung nicht trennen.
+Viskose Reibung, Achse x: × 0.974 ± 0.003. Die viskose Reibung der Führung der Achse und der Motorwellen ist mit diesem Faktor zu multiplizieren; trennen kann die Aufzeichnung beide nicht.
+Coulomb-Reibung, Achse x: × 1.034 ± 0.004. Coulomb- und Haftreibung der Führung der Achse und der Motorwellen sind mit diesem Faktor zu multiplizieren; trennen kann die Aufzeichnung beide nicht.
+Konstante Kraft, Achse x: +0.002 N ± 0.024. So viel mehr braucht die gemessene Achse als die Konfiguration: ein Gewicht, eine Neigung oder ein Kabelzug, die der Konfiguration fehlen.
 ```
 
-Je Achse wird nach der Methode der kleinsten Quadrate angepasst: Kraft = Masse × Beschleunigung + viskose Reibung × Geschwindigkeit + Coulomb-Reibung × Vorzeichen(Geschwindigkeit) + Konstante. Dieselbe Schätzung läuft über die Aufzeichnung (`fitted`) und über die Simulation derselben Sollwerte mit der Konfiguration (`config`). Die Differenz der beiden ist das, worum die Konfiguration danebenliegt: hier +1,520 kg bei wahren 1,5 kg. Die letzte Spalte nennt die Einheit jeder Zeile (die der Achse: kg m², N m s/rad und N m an einer Drehachse). Die Hinweiszeilen gehen auf die Fehlerausgabe. Es wird keine Konfiguration geändert.
+Je Achse wird nach der Methode der kleinsten Quadrate angepasst: Kraft = Masse × Beschleunigung + viskose Reibung × Geschwindigkeit + Coulomb-Reibung × Vorzeichen(Geschwindigkeit) + Konstante. Dieselbe Schätzung läuft über die Aufzeichnung (`fitted`) und über die Simulation derselben Sollwerte mit der Konfiguration (`config`). Die Differenz der beiden ist das, worum die Konfiguration danebenliegt: hier +1,518 kg bei wahren 1,5 kg. Die letzte Spalte nennt die Einheit jeder Zeile (die der Achse: kg m², N m s/rad und N m an einer Drehachse). Die Hinweiszeilen gehen auf die Fehlerausgabe. Es wird keine Konfiguration geändert.
 
 Wo die Aufzeichnung sie zeigt, folgen drei Zeilen dazu, was die Reibung über ihren Gleitwert hinaus tut, jede gleich geschätzt auf der Aufzeichnung und auf dem Nachfahren: `held_force_n`, die Kraft, die die Achse nach ihrer letzten Bewegung im Stillstand hält (eine durch null geglättete Reibung hält keine, eine haftende hält, was die Regler beim Halt aufgezogen hatten); `breakaway_force_n`, die Reibung bei 1 bis 5 % der Höchstgeschwindigkeit, während die Geschwindigkeit zu einem Halt oder einer Umkehr fällt, gegen den Coulomb-Wert (darüber, wo die Reibung zur Ruhe hin steigt); `presliding_stiffness_n_m`, aus dem Weg, auf dem die Reibung an jeder Umkehr durch null dreht (Dahls Gesetz: Niveau · ln 2 / σ). Sie werden verglichen, nicht empfohlen: den Vorgleitzustand der Führungen gibt `effects.slide_presliding` an den Schlitten des Gelenkbaukastens, die LuGre-Borsten an der Einzelachse und den Portalen. Die Reibung der Führungen von der des Motors oder einer Spindelmutter trennen kann die Aufzeichnung nicht: beide wirken als Vorzeichen der Geschwindigkeit, die Anpassung gibt ihre Summe. Die drei Zeilen stehen nur da, wo die Aufzeichnung sie hergibt, im CLI, in Pythons `fit` und in der App gleich: die gehaltene Kraft nach einer Strecke im Stillstand von mindestens 0,1 s nach ihren ersten 0,1 s, die auf eine Bewegung folgt; die Losbrechkraft auf mindestens zehn Fenstern (110 Zeilen bei 1 ms) langsamer Strecken zu einem Halt oder einer Umkehr; die Vorgleitsteifigkeit aus mindestens zwei Umkehrungen, die die Aufzeichnung auflöst, und nur, wo ihr Standardfehler unter ihrem Wert liegt. An einer Maschine, deren Reibung keinen Vorgleitzustand hat (eine über die Geschwindigkeit geglättete Coulomb-Stufe, LuGre-Borsten), liest die Vorgleitzeile trotzdem als Dahl-σ ab, wie weit die Achse fährt, während ihre Reibung dreht, Nachgiebigkeit des Antriebsstrangs und Verzug der Regler eingeschlossen: ein Wert zum Vergleich mit dem Nachfahren, keiner zum Einstellen. Nicht bei der Anpassung in den Koordinaten der Motoren (Delta, SCARA, Arm).
 
@@ -1956,11 +1956,11 @@ $ sim-cli run single-axis --cycle --time 3 --out cycle.csv --set belt.stiffness_
 $ sim-cli fit single-axis --trace cycle.csv --stiffness --set effects.payload=false --lang de
 quantity,of,config,fitted,standard_error,units
 ...
-stiffness_factor,belt.stiffness_ea_n,1.000000e0,6.976264e-1,1.297e-3,
-ringing_rms_nm,belt.stiffness_ea_n,,6.463437e-3,,
-ringing_left_rms_nm,belt.stiffness_ea_n,,1.491646e-4,,
+stiffness_factor,belt.stiffness_ea_n,1.000000e0,6.890983e-1,5.773e-3,
+ringing_rms_nm,belt.stiffness_ea_n,,5.843467e-3,,
+ringing_left_rms_nm,belt.stiffness_ea_n,,1.036157e-4,,
 ...
-Steifigkeit zwischen Motor und Last, aus den Bewegungen: × 0.698 ± 0.001. ...
+Steifigkeit zwischen Motor und Last, aus den Bewegungen: × 0.689 ± 0.006. ...
 ```
 
 `--stiffness` fährt die Aufzeichnung mit der Riemensteifigkeit (`belt.stiffness_ea_n` oder dem Schlüssel, den `--stiffness-key` nennt) mal einem Faktor nach und nimmt den Faktor, mit dem die Motormomente so nachschwingen wie in der Aufzeichnung: die Momente abzüglich ihres Mittels über ±10 ms, kleinste Quadrate über alle Motoren und Zeilen; neun Nachläufe von 0,25 bis 4, dann zweimal Parabeln durch sieben Nachläufe (24 insgesamt, etwa 1 s bei der Einzelachse). Der Nachlauf hat die Regelkreise, Filter und Reibung der Konfiguration, die das Nachschwingen dämpfen wie an der Maschine. Der Standardfehler kommt aus der Krümmung der Quadratsumme und daraus, wie weit die Nachläufe um die Parabel streuen. Die Zeilen `ringing_rms_nm` und `ringing_left_rms_nm` sind das Nachschwingen in der Aufzeichnung und was der angepasste Nachlauf davon übrig lässt. Eine Aufzeichnung, deren Bewegungen den Riemen nicht genug anregen, wird mit Code 2 abgelehnt (`Keine Steifigkeit aus dieser Aufzeichnung: ...`), wenn der Standardfehler über einem Zehntel des Faktors liegt oder der beste Faktor am Rand von 0,25 bis 4. Bei der Einzelachse mit Rauschen wird eine Bewegung von 2 mm mit 1 m/s³ und 0,2 m/s² abgelehnt; zwei Bewegungen von 0,8 m an den Grenzen der Konfiguration ergeben 0,708 ± 0,015 für 0,7.
@@ -1983,15 +1983,15 @@ Was die Anpassung ermitteln kann und was nicht:
 ```text
 $ sim-cli replay single-axis --trace measured.csv --set effects.payload=false --tolerance torque_rms_nm=0.005,torque_peak_nm=0.02
 motor,quantity,value,limit,result
-m,torque_rms_nm,2.262567e-2,5.000000e-3,FAIL
-m,torque_peak_nm,6.525419e-2,2.000000e-2,FAIL
+m,torque_rms_nm,2.250364e-2,5.000000e-3,FAIL
+m,torque_peak_nm,6.565693e-2,2.000000e-2,FAIL
 ```
 
 **Eine Anpassung zurückschreiben.** `fit ... --write DATEI` schreibt die Konfiguration (die Datei von `--config` mit den `--set`-Werten und Bauteilen der Befehlszeile, sonst die Standardkonfiguration der Maschine) nach DATEI, wobei jede angepasste Größe, die genau ein Schlüssel von ihr ist, auf den angepassten Wert gesetzt wird, und daneben `bounds.SCHLÜSSEL = [Wert - K * Fehler, Wert + K * Fehler]`, mit K aus `--sigmas K` (standardmäßig 2: etwa 95 % bei normalverteiltem Fehler). Eine Grenze wird dorthin zurückgenommen, wo die Maschine sie annimmt (eine Steifigkeit muss über 0 bleiben). Heute ist das der Faktor auf die Steifigkeit von `--stiffness` (Wert = Wert der Konfiguration mal Faktor, ebenso der Fehler). Der Faktor der Last einer Gelenkanpassung (`payload_factor`) wird nicht geschrieben: auf einem Zyklus, der greift und ablegt, hält die Aufzeichnung die Last nur einen Teil der Zeit, und der Faktor ist ebenso ein Anteil dieser Zeit wie der Masse (der Zyklus des Deltas mit 4 kg gegen seine 3 kg ergab das 0,72 ± 0,28-fache der Konfiguration). Die anderen Größen sind die Werte der Aufzeichnung für das, was mehrere Schlüssel zusammen ausmachen (die bewegte Masse einer Achse ist Schlitten und Last und was sonst bewegt wird; eine Reibung, die Führung und Motor teilen), kein einzelner Schlüssel kann den Unterschied ohne eine Annahme über die Aufteilung aufnehmen; jede wird mit diesem Grund auf der Fehlerausgabe genannt und nicht geschrieben. Ein Schlüssel, den ein genanntes Bauteil (`[parts]`) setzt, wird auch nicht geschrieben, weil das Bauteil ihn überschriebe. Wo die Anpassung scheiterte oder nichts zu schreiben ist, wird nichts geschrieben; DATEI wird nur überschrieben, wo Sie sie nennen (nennen Sie die Eingabekonfiguration, um sie an Ort und Stelle zu aktualisieren). Die Kommentare einer geschriebenen Datei bleiben nicht erhalten, und ihre Schlüssel stehen in ihren Tabellen alphabetisch (die Werte sind dieselben). `verdicts --bands` liest die geschriebenen Grenzen wie alle anderen. Nicht bei `fit --dataset`.
 
 Grenzen bei dieser Aufgabe:
 
-- **Der Greifer.** Eine Aufzeichnung sagt nicht, wann eine Nutzlast kommt und geht. Die Aufzeichnung eines Zyklus wird deshalb mit der Nutzlast so nachgefahren, wie die Konfiguration sie am Start hat. Die Zyklusaufzeichnung einer Maschine, die greift, angepasst gegen eine Konfiguration mit eingeschalteter Nutzlast, liefert ein falsches Ergebnis: Der Standardzyklus der Einzelachse ergibt −0,839 kg. Zeichnen Sie ohne Nutzlast auf oder schalten Sie sie wie oben ab.
+- **Der Greifer.** Eine Aufzeichnung sagt nicht, wann eine Nutzlast kommt und geht. Die Aufzeichnung eines Zyklus wird deshalb mit der Nutzlast so nachgefahren, wie die Konfiguration sie am Start hat. Die Zyklusaufzeichnung einer Maschine, die greift, angepasst gegen eine Konfiguration mit eingeschalteter Nutzlast, liefert ein falsches Ergebnis: Der Standardzyklus der Einzelachse ergibt −0,842 kg. Zeichnen Sie ohne Nutzlast auf oder schalten Sie sie wie oben ab.
 - `start.pose` der Konfiguration muss dort liegen, wo die Aufzeichnung beginnt.
 - Eine Achse, die die Aufzeichnung nicht in beide Richtungen bewegt, wird nicht angepasst (`Achse x: nicht angepasst. Die Aufzeichnung muss sie in beide Richtungen bewegen.`). Eine Richtung allein kann Coulomb-Reibung nicht von einer konstanten Kraft trennen.
 - Eine falsche Reibung zeigt sich als einige Prozent falsche Masse und umgekehrt; das liegt an den Getriebeverlusten. Ändern Sie die Konfiguration und passen Sie erneut an.

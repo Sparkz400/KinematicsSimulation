@@ -2646,6 +2646,54 @@ fn the_friction_feedforward_holds_the_guide_at_the_end_of_a_move() {
     assert!(worst < 2.5e-3, "the motor stands {worst} rad off");
 }
 
+/// The held friction is that of the way the plan went last. Two ways the axis can come to stand without the plan having
+/// taken it there: an outside controller moved it in velocity mode, or the plan ran while the feedforward was switched off.
+/// Both come back at 0.9 m from the side the last planned move did not (a push of the wrong sign, 0.065 N m to 0.087 N m
+/// by hand as above, twice that off the guide's): the feedforward holds nothing until the next move bends the bristles,
+/// and going back to position mode takes the old push out without a jump of the torque.
+#[test]
+fn the_held_friction_is_forgotten_where_the_plan_did_not_bend_it() {
+    use sim_components::{Command, DriveMode};
+    let mut sim = Sim::new(&ENTRY, &ENTRY.config()).unwrap();
+    let go = |sim: &mut Sim, to: f64| {
+        sim.command(Command::MoveTo(vec![to])).unwrap();
+        sim.run(1.5, |_| {});
+        assert_eq!(sim.control.set_vel[0], 0.0);
+    };
+    let held = |sim: &Sim| sim.control.drives[0].friction_ff;
+    go(&mut sim, 0.9);
+    assert!((0.064921..0.086561).contains(&held(&sim)), "{} N m", held(&sim));
+    // An outside controller takes it back at 50 rad/s and stops it.
+    for speed in [-50.0, 0.0] {
+        sim.set_drive_mode(0, DriveMode::Velocity(speed)).unwrap();
+        sim.run(0.3, |_| {});
+    }
+    let before = sim.control.drives[0].torque_demand;
+    sim.set_drive_mode(0, DriveMode::Position).unwrap();
+    sim.step();
+    let after = sim.control.drives[0].torque_demand;
+    assert!((after - before).abs() < 1e-3, "{before} N m before, {after} N m after");
+    sim.run(0.1, |_| {});
+    assert_eq!(held(&sim), 0.0, "after velocity mode");
+
+    // The feedforward off while the plan goes back, and on again.
+    go(&mut sim, 0.9);
+    assert!(held(&sim) > 0.06);
+    let with = |on: bool| {
+        let mut cfg = ENTRY.config();
+        cfg.set_text(&format!("effects.friction_feedforward = {on}")).unwrap();
+        cfg
+    };
+    sim.reconfigure(&ENTRY, &with(false)).unwrap();
+    go(&mut sim, 0.5);
+    assert_eq!(held(&sim), 0.0);
+    sim.reconfigure(&ENTRY, &with(true)).unwrap();
+    sim.run(0.1, |_| {});
+    assert_eq!(held(&sim), 0.0, "after the switch");
+    go(&mut sim, 0.3);
+    assert!((-0.086561..-0.064921).contains(&held(&sim)), "{} N m", held(&sim));
+}
+
 /// The default config with effects.gripper_time and a `[gripper]` table of `gripper` (TOML lines), and `edits`.
 fn with_gripper(gripper: &str, edits: &[&str]) -> Config {
     let text =

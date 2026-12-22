@@ -60,6 +60,7 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
   it: new on the single axis (following error 194 um to 66 um), linear delta (661 um to 343 um), parallel SCARA, arms,
   palletiser, slider crank, toggle press, wafer handler and eight more machine files. The table for every config is in
   docs/validation.md. The search no longer passes the 1FK2104-6AF on the EXCT-30 (settling 0.117 mm against 0.1 mm).
+  The peak distance off the path rises on some (parallel SCARA 0.71 mm to 1.04 mm).
 - The app redraws only a few times a second while paused and untouched, and every frame while anything moves, a job
   runs or the window is used. Without CAD meshes, motors get a flange and shaft, long square bars a grooved profile.
 - `sim-cli tune` also measures with the motor and guide friction off, so the gains it suggests keep the margins in
@@ -116,6 +117,11 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
   gearbox's teeth and the joints hold at rest (`Machine::planned_friction`). It also left out the gearbox's loss on the
   weight on the arms, the palletiser, SCARA, screw axis, H4, crane, parallel SCARA and wafer handler, and all friction
   of the scissor lift.
+- Friction feedforward from the machine's model: on a machine with pneumatic cylinders it was 0 (the cylinders' wrapper
+  dropped it). After an axis was moved in velocity or torque mode, or with the feedforward switched off and on again
+  between two moves, it held the friction of the last planned way, whichever way the axis had come since.
+- `fit`: rows next to a standstill counted by the chance sign of a motor's creep, which moved a fitted mass by a quarter of
+  its standard error between a run's own columns and the same through a mapping. A speed below 1e-4 of the top has no sign.
 - The winder judges its gearboxes' planet bearing life (`gearbox-life`): it rates n2B 695 r/min at 65 N m, an estimate
   from Siemens' NRB080 with ratio 7 (bounds 353 to 1600 r/min); both lives were "not judged" before.
 - Ball screw life (`screw-life`): the two nut halves' lives are now combined as ISO 3408-5:2006, 7.2.3, Eq. (39.1)
