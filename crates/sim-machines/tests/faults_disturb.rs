@@ -841,6 +841,10 @@ fn the_diagnosis_names_no_place_it_is_not_sure_of() {
         let place = look("single-axis", &fault(part, kind));
         assert!(!matches!(place, Place::Along { .. } | Place::Turning { .. }), "{part}/{kind}: {place:?}");
     }
+    // (These two have most of the difference in one stretch, but at the end of the travel, where the axis turns round.)
+    for (part, kind) in [("gearbox", "stiffness_loss"), ("screw", "nut_wear")] {
+        assert_eq!(look("screw-axis", &fault(part, kind)), Place::Unclear, "{part}/{kind}");
+    }
     for (kind, hand) in [("pitting", 14.4), ("broken_tooth", 2.4)] {
         let Place::Turning { motor: 0, order, .. } = look("single-axis", &fault("gearbox", kind)) else {
             panic!("{kind}")
