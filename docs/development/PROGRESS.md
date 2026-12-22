@@ -5660,7 +5660,9 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
   split a wide segment further) and 0.05 dB on the parallel SCARA. A first version read the linear delta's low crossover
   4.4 degrees off across the bounds; below the band both ends of the crossover are measured since. A second one corrected the
   estimates in the band too and missed the toggle press's second crossover with its gear at its softest (55.0 degrees
-  told, 45.1 so): a test now.
+  told, 45.1 so): a test now. A third left out the points at the modes of the config as it is, which the full measurement
+  takes for every bound, and missed the T-gantry's crossover at 201.6 Hz with a soft tool (49.3 degrees told, 46.2 so):
+  a test too.
 - **Violations** (friction off, all of them), before and after:
 
   | Config | Run | Before | Gains | After |
