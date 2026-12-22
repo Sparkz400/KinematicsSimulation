@@ -17,11 +17,31 @@ fn field_name(model: &Model, field: &str) -> String {
     model.tr.tr(&key).to_string()
 }
 
-/// The window over the 3D view while the model has a drawing.
-pub fn window(ctx: &egui::Context, model: &Model, actions: &mut Vec<Action>) {
+/// The window over the 3D `view` while the model has a drawing.
+pub fn window(ctx: &egui::Context, model: &Model, view: Rect, actions: &mut Vec<Action>) {
     let Some(drawing) = &model.drawing else { return };
     let tr = |key: &str| model.tr.tr(key).to_string();
     let mut open = true;
+    if !drawing.canvas {
+        egui::Window::new(tr("schematic-build-title"))
+            .id("build".into())
+            .open(&mut open)
+            .default_width(430.0)
+            .resizable(false)
+            // In the view's lower corner, off the machine in its middle.
+            .pivot(egui::Align2::RIGHT_BOTTOM)
+            .default_pos(view.right_bottom() - vec2(10.0, 70.0))
+            .show(ctx, |ui| {
+                bar(ui, model, drawing, actions);
+                said(ui, model, drawing);
+                let picked = drawing.selected.as_ref().map(|id| model.tr.tr_arg("schematic-build-picked", id));
+                ui.label(picked.unwrap_or_else(|| tr("schematic-build-hint")));
+            });
+        if !open {
+            actions.push(Action::Draw(Draw::Close));
+        }
+        return;
+    }
     let screen = ctx.content_rect();
     egui::Window::new(tr("schematic-title"))
         .id("schematic".into())
@@ -61,12 +81,17 @@ fn bar(ui: &mut Ui, model: &Model, d: &Drawing, actions: &mut Vec<Action>) {
         if ui.add_enabled(d.can_redo(), egui::Button::new(tr("schematic-redo"))).clicked() {
             actions.push(Action::Draw(Draw::Redo));
         }
+        let other = if d.canvas { "schematic-in-view" } else { "schematic-as-boxes" };
+        if ui.button(tr(other)).clicked() {
+            actions.push(Action::Draw(Draw::Open(!d.canvas)));
+        }
         ui.menu_button(tr("schematic-add-axis"), |ui| {
             ui.set_width(300.0);
             // On the body picked, else on the last one: an axis more goes on top.
             let bodies: Vec<&Node> = d.nodes.iter().filter(|n| n.list == "body").collect();
-            let kept = ui.id().with("carrier");
             let picked = d.selected.clone().filter(|id| bodies.iter().any(|b| b.id == *id));
+            // Another body picked is the carrier in place of the one chosen here before.
+            let kept = ui.id().with(("carrier", &picked));
             let mut carrier: Option<String> = ui
                 .data_mut(|m| m.get_temp(kept))
                 .unwrap_or_else(|| picked.or_else(|| bodies.last().map(|b| b.id.clone())));
@@ -123,12 +148,18 @@ fn bar(ui: &mut Ui, model: &Model, d: &Drawing, actions: &mut Vec<Action>) {
         {
             actions.push(Action::Draw(Draw::Remove(vec![n.id.clone()])));
         }
-        if let Some(axis) = picked.filter(|n| n.list == "axis") {
+        // A body stands for the axis that carries it last.
+        let axis = picked.and_then(|n| match n.list {
+            "axis" => Some(n.id.clone()),
+            "body" => n.names().into_iter().filter(|(field, _)| *field == "axes").map(|(_, axis)| axis).next_back(),
+            _ => None,
+        });
+        if let Some(axis) = axis {
             if ui.button(tr("schematic-remove-axis")).on_hover_text(tr("schematic-remove-axis-hint")).clicked() {
-                actions.push(Action::Draw(Draw::RemoveAxis(axis.id.clone())));
+                actions.push(Action::Draw(Draw::RemoveAxis(axis.clone())));
             }
             if ui.button(tr("schematic-save-axis")).on_hover_text(tr("schematic-save-axis-hint")).clicked() {
-                actions.push(Action::SaveAssembly(axis.id.clone()));
+                actions.push(Action::SaveAssembly(axis));
             }
         }
     });

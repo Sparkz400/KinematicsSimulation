@@ -2963,6 +2963,40 @@ fn an_axis_is_put_on_in_the_schematic() {
     d.wait("the axis gone again", |d| motors(d) == 1);
 }
 
+/// Built on in the 3D view: the end of an axis pulled to a longer stroke, the camera staying; the carriage clicked is
+/// what the next axis goes on.
+#[test]
+fn a_machine_is_built_on_in_the_view() {
+    let mut d = Driver::new();
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../machines/xyz-portal.toml");
+    d.state_mut().model.open_config(file);
+    d.state_mut().model.paused = true;
+    show_anew(&mut d.state_mut());
+    d.settle();
+    d.tab("ui-config");
+    d.button_of("schematic-build");
+    d.wait("building", |d| d.state().model.stroke_handles().len() == 3);
+    d.settle();
+    d.camera_still();
+    let handle = d.state().model.stroke_handles()[0].clone();
+    let from = d.on_screen(to_bevy(handle.to));
+    let to = d.on_screen(to_bevy(handle.end(1.2 * handle.stroke)));
+    let before = camera(&mut d);
+    d.drag(MouseButton::Left, from, to - from, 8);
+    d.eventually("the longer stroke", |d| {
+        let m = &d.state().model;
+        let now = m.stroke_handles().first().map_or(0.0, |h| h.stroke);
+        if (now / handle.stroke - 1.2).abs() < 0.03 { Ok(()) } else { Err(format!("{now} {:?}", m.messages)) }
+    });
+    assert_eq!(before.rotation, camera(&mut d).rotation, "the view did not turn");
+    let carriage = |d: &Driver| d.state().model.drawing.as_ref().and_then(|s| s.selected.clone());
+    d.state_mut().model.draw(Draw::Select(Some("y_carriage".into())));
+    d.settle();
+    assert_eq!(carriage(&d).as_deref(), Some("y_carriage"));
+    let said = d.state().model.tr.tr_arg("schematic-build-picked", "y_carriage");
+    d.find_where("what is picked", |w| w.label == said || w.value == said);
+}
+
 /// What the tool can do, switched on in the view's controls: the body is there with its values and words, follows the
 /// quantity picked, and goes when switched off.
 #[test]

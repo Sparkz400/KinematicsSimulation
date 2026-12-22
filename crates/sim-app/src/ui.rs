@@ -1472,6 +1472,13 @@ fn inspector(
                 }
             });
         });
+        let body = model.body_of((id, nth)).filter(|_| model.drawing.is_none());
+        if let Some(body) = body
+            && ui.button(tr("schematic-build")).on_hover_text(tr("schematic-build-tip")).clicked()
+        {
+            use sim_app::model::Draw;
+            actions.extend([Draw::Open(false), Draw::Select(Some(body))].map(Action::Draw));
+        }
         // The labels drawn near the part are its live values.
         // shortcut: near is within 0.2 m of the part's middle, which fits drive units of a few hundred millimetres; upgrade to
         // labels naming their part when a machine puts them further away.
@@ -2563,7 +2570,10 @@ fn config(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Act
             inputs.new_machine = Some(sim_app::model::NewMachine::new(0));
         }
         if ui.button(tr("schematic-open")).on_hover_text(tr("schematic-open-hint")).clicked() {
-            actions.push(Action::Draw(sim_app::model::Draw::Open));
+            actions.push(Action::Draw(sim_app::model::Draw::Open(true)));
+        }
+        if ui.button(tr("schematic-build")).on_hover_text(tr("schematic-build-tip")).clicked() {
+            actions.push(Action::Draw(sim_app::model::Draw::Open(false)));
         }
         let report = ui
             .add_enabled(!model.report_running(), egui::Button::new(tr("ui-report-export")))
