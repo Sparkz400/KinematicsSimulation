@@ -6055,7 +6055,7 @@ its worker as a job of its own.
   | parallel-scara, Z | poses without payload | 26.65 deg, 6.61 dB | Kp 0.0443 -> 0.042, filter 1 -> 0.5 ms | 39.7 deg; 6.4 dB over the bounds |
   | t-gantry-conveyor, B | `belt.damping_n_s_m` 50 | 32.75 deg | Kp 0.037 -> 0.033 | 35.7 deg, 8.6 dB |
   | hexapod, all legs | `screw.axial_damping_ratio` 0.02 | 5.46 dB | Kp 0.4 -> 0.36 | 6.06 dB at the worst pose |
-  | toggle-press | `gearbox.damping_nm_s_rad` 2 | 34.76 deg | Kp 0.25 -> 0.24 | 35.7 deg, 8.9 dB |
+  | toggle-press | `gearbox.damping_nm_s_rad` 2 | 34.76 deg | Kp 0.25 -> 0.24 | 35.9 deg; 8.7 dB over the bounds |
   | delta-d4, C | `tool.payload_inertia_kgm2` 0.01 | 34.95 deg | Kp 0.05 -> 0.054 | 36.1 deg, 8.8 dB |
   | arm5-tool, 1 and 2 | nearly all | 23.4 and 34.2 deg | the six-axis arm's | 47.7 and 51.4 deg, 8.1 dB |
   | arm7-tool, 1 and 2 | nearly all | 34.6 and 34.2 deg | the six-axis arm's | 47.4 and 51.4 deg, 8.0 dB |
@@ -6069,3 +6069,9 @@ its worker as a job of its own.
   mm, arm5-tool 3.90 -> 3.64 mm, arm7-tool 3.71 -> 3.47 mm.
 - arm5-tool and arm7-tool are in the sweeps now. `default.toml` of the T-gantry has the conveyor's weakness at its right
   end with that bound (the same loop); the sweeps judge the bounds at the start pose, which is at its left end.
+- **Open: bounds at the cycle's other poses.** With `belt.damping_n_s_m` 50 and the friction off, `default.toml` (Kp
+  0.037) keeps 30.6 degrees at [0.1 0.05] (motor A), 31.9 at [0.9 0.05] without payload (B) and 32.7 at [0.9 0.15] (B); the
+  conveyor example (0.033) 33.5 at [0.1 0.05] (A). No sweep judges these runs.
+- **Open: a narrow dip that `Machine::modes` does not tell.** With the rotary table's base at 0.044 % of damping about its
+  axis (2 % shipped) the search tells 60.9 degrees at 109 Hz, the full measurement 53.0 at 15.8 Hz: the 0.4 s record reads the
+  dip beside the resonance too shallow for the 2 dB of room.
