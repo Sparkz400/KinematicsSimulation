@@ -9,6 +9,7 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Added
 
+- The 3D view draws a cut belt as cut: parted in its longest run, both ends hanging (drawn, not computed).
 - Faults: parts that come loose. Slip at a torque or force limit (`pulley/slip`, `pinion/slip`, `coupling/slip`,
   `gearbox/teeth_stripped`, `clamp/slip`, `web/slip`; the friction's heat is the budget's row `fault`) and play
   (`pulley/bore_wear`, `screw/nut_loose`, `screw/bearing_play`, `joint/pin_wear`), on every machine with such a part and an
