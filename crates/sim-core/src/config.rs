@@ -343,6 +343,13 @@ impl Config {
         out
     }
 
+    /// The config without the tables and values of these names at its top.
+    pub fn without(&self, names: &[&str]) -> Config {
+        Config(
+            self.0.iter().filter(|(k, _)| !names.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect(),
+        )
+    }
+
     /// Every scalar value with its dotted path, for the parameter panel and the translation check.
     pub fn leaves(&self) -> Vec<(String, Value)> {
         fn walk(prefix: &str, table: &Table, out: &mut Vec<(String, Value)>) {

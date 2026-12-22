@@ -73,7 +73,8 @@ impl Pose {
     /// Of the platform's 13 states; `None` while all its rods hold it.
     pub fn of(s: &[f64]) -> Option<Self> {
         let norm2: f64 = s[6..10].iter().map(|v| v * v).sum();
-        if norm2 == 0.0 {
+        // (An analysis shifts each state a little from there: `analysis::shapes`; a loose platform's quaternion has the norm 1.)
+        if norm2 < 0.25 {
             return None;
         }
         let k = norm2.sqrt().recip();
