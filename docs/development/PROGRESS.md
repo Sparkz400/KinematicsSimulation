@@ -5672,3 +5672,30 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
   On the RTX the processor sets the time, not the card. Built-in graphics and software rendering therefore start on low
   until the user picks a quality. The old view had no such hook and was not measured.
 - **Hooks** for pictures: `SIM_APP_QUALITY`, `SIM_APP_ZOOM`, `SIM_APP_FRAMES`, `SIM_APP_VIEW_ONLY`, overlay `turntable`.
+
+## The 3D view reviewed (2026-12-22)
+
+Looked at with every shipped machine and machine file, dark and light, before and after (49 pictures each).
+
+- **The start view.** `orbit::frame` fits the camera to the corners of all parts wherever the axes take them, exactly in
+  perspective, from 30 degrees aside and 20 above. It frames again when the machine, the window or the parallel view
+  changes, until the user moves the camera (`State::moved`). Before, it fitted the diagonal of one box round everything.
+- **The stand** (`stand.rs`): under a machine whose fixed parts end more than 8 % of its height above the lowest thing it
+  reaches. A part is fixed when `Session::reach` has it in the same place at every pose. The posts go straight under
+  what they hold if nothing passes there, else round everything the machine reaches. It is no part of the scene. An
+  arm on its base plate stands on the floor instead (`stand::floor`): its joints could reach below, its cycle does not.
+- **Labels** (`labels.rs`): off the machine where there is room, by a coarse map of what the parts cover; at most eight,
+  else the motors' only and dots for the rest; a label keeps its place unless another is clearly better.
+- **Guessed wrong** by `look::design`, now right: drawn as slotted aluminium profile were the parallel SCARA's quill, the
+  disc cam's follower, the rotary knife's blade, the flying saw's window mark, the crank arms of slider-crank and toggle
+  press, the rotary table's fixture, the crane's 200 mm columns, the toggle press's tie rods, all racks, the rotary
+  hexapod's cranks and the mover track's segments; as servo motors the movers; as a rod with ball joints a cylinder's rod.
+- **Built-in graphics.** What cost 59 ms a frame on medium was not a pass of the picture: Bevy filtered the light of both
+  rooms anew in every one of the first 600 frames, 16 ms each (`RenderDiagnosticsPlugin`). It now stops five frames
+  after the graphics card's programs for it are there (`stage::watch_rooms`). T-gantry in its cycle, 1920 x 1080, Radeon
+  graphics of the Ryzen 7 9800X3D, the first 600 frames, median (99 %): low 14.1 ms (19.0), medium 25.4 ms (34.2), high 145 ms (172). On
+  medium the parts and the floor take 8.4 ms, the shade in corners 3.5, the glow 1.4, the edges 0.9.
+- **Software rendering** (Microsoft Basic Render Driver) does not hang: 0.82 s a frame on low at 1100 x 700, so that the
+  screenshot hook's 540 frames take over seven minutes.
+- **Display scale**: at 200 % the path lines were half as wide as at 100 %; picking, framing and focus held.
+- **Light theme**: amber and cyan as text had 1.8 to 1 on the light panels, 1.4 on buttons; `ui::ink` darkens them to 4.5 to 1.
