@@ -797,9 +797,9 @@ neither is a real machine.
 
 ## Meshes for the 3D view
 
-The app draws every part a machine reports as a box, a cylinder (with a flange and a shaft stub where it is a little
-longer than wide), a grooved bar (a long box of nearly square section) or a strip. A part can be drawn from a CAD model
-instead. The config or machine file says where the models are, in an optional table `[scene]`:
+The app draws every part a machine reports as what its id says it is (a motor, a gearbox, a pulley, a rail, a rod, a
+belt), and any other as a bolted block, a slotted profile (a long box of nearly square section), a cylinder or a strip,
+each at the size the machine gives it. A part can be drawn from a CAD model instead. The config or machine file says where the models are, in an optional table `[scene]`:
 
 ```toml
 [scene]

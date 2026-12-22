@@ -1,0 +1,535 @@
+//! The studio the machine stands in: its light, the floor that runs into the background, and how much of it the graphics
+//! card is asked for (`Quality`). All of it is made here, nothing is loaded.
+
+use crate::look::{smooth_noise, tiled};
+use crate::*;
+use bevy::anti_alias::fxaa::Fxaa;
+use bevy::anti_alias::smaa::{Smaa, SmaaPreset};
+use bevy::light::{CascadeShadowConfig, DirectionalLightShadowMap, EnvironmentMapLight, Skybox};
+use bevy::math::Affine2;
+use bevy::pbr::{
+    ContactShadows, ExtendedMaterial, MaterialExtension, ScreenSpaceAmbientOcclusion,
+    ScreenSpaceAmbientOcclusionQualityLevel,
+};
+use bevy::post_process::bloom::Bloom;
+use bevy::render::render_resource::AsBindGroup;
+use bevy::render::renderer::RenderAdapterInfo;
+use bevy::shader::ShaderRef;
+
+/// How much the 3D view asks of the graphics card.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Quality {
+    /// For a laptop on its battery: one shadow map, smoothed edges, nothing that is worked out from the screen.
+    Low,
+    /// With the shade in corners and where parts meet, finer shadows and edges, and a glow on highlights.
+    #[default]
+    Medium,
+    /// With a lamp as wide as a softbox, so that shadows get softer with distance, and the machine mirrored in the floor.
+    High,
+}
+
+impl Quality {
+    pub const ALL: [Self; 3] = [Self::Low, Self::Medium, Self::High];
+
+    /// Its name in the settings file; its label is the translation key `ui-view-quality-<id>`.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|q| q.id() == id)
+    }
+
+    /// How many lamps make up the main light: several close together are one wide one.
+    fn lamps(self) -> usize {
+        if self == Self::High { 4 } else { 1 }
+    }
+
+    /// How many times as wide and high as on screen the view is drawn, to be made smaller again with smooth edges.
+    pub fn oversize(self) -> f32 {
+        if self == Self::High { 2.0 } else { 1.0 }
+    }
+}
+
+/// On a computer without a graphics card (a virtual machine, a remote desktop) the processor draws the view: it starts at
+/// low quality there, unless the user picked one.
+pub fn suit_card(card: Option<Res<RenderAdapterInfo>>, mut state: ResMut<State>) {
+    // By its name: Bevy hands the type on without a way to name it.
+    if !state.quality_picked && card.is_some_and(|card| format!("{:?}", card.device_type) == "Cpu") {
+        state.overlays.quality = Quality::Low;
+    }
+}
+
+/// The background's colour, which the floor fades into.
+pub fn backdrop(light: bool) -> Color {
+    if light { Color::linear_rgb(1.55, 1.61, 1.68) } else { Color::srgb_u8(27, 31, 37) }
+}
+
+/// The floor's material: Bevy's own, with the machine's mirror image over it.
+pub type FloorMaterial = ExtendedMaterial<StandardMaterial, Mirrored>;
+
+#[derive(Asset, AsBindGroup, TypePath, Clone)]
+pub struct Mirrored {
+    /// The share mirrored looking straight down (0: no mirror) and the blur, as `floor.wesl` has them.
+    #[uniform(100)]
+    strength: Vec4,
+    #[texture(101)]
+    #[sampler(102)]
+    picture: Handle<Image>,
+    /// The backdrop, linear, and the round it leaves of the floor: the middle's x and z, the radii where the fading
+    /// starts and ends.
+    #[uniform(103)]
+    backdrop: Vec4,
+    #[uniform(104)]
+    pool: Vec4,
+}
+
+/// The floor's shader, by a name of its own: it is compiled in, not loaded.
+const FLOOR_SHADER: Handle<Shader> = bevy::asset::uuid_handle!("6c1b8f0e-3f0a-4b52-9d6a-5f1c2c7f9e31");
+
+impl MaterialExtension for Mirrored {
+    fn fragment_shader() -> ShaderRef {
+        FLOOR_SHADER.into()
+    }
+}
+
+/// Takes the floor's shader and material into the app.
+pub fn add(app: &mut App) {
+    if let Some(mut shaders) = app.world_mut().get_resource_mut::<Assets<Shader>>() {
+        let _ = shaders.insert(&FLOOR_SHADER, Shader::from_wesl(include_str!("floor.wesl"), "floor.wesl"));
+    }
+    app.add_plugins(MaterialPlugin::<FloorMaterial>::default());
+}
+
+/// What the stage is built of, made once.
+#[derive(Resource)]
+pub struct Stage {
+    /// The room the parts mirror, for the dark and the light theme: entities whose light is worked out from the room's
+    /// picture (`light_rooms`) and then lent to the cameras.
+    rooms: [Entity; 2],
+    skies: [Handle<Image>; 2],
+    floor: Handle<FloorMaterial>,
+    slab: Handle<Mesh>,
+    /// What the camera below the floor sees.
+    mirror: Handle<Image>,
+}
+
+/// The camera below the floor that sees the machine as the floor mirrors it.
+#[derive(Component)]
+pub struct Mirror;
+
+/// A lamp of the main light.
+#[derive(Component)]
+pub struct Lamp;
+
+/// The floor reaches this far either way, in metres: past where it has faded into the background.
+const FLOOR: f32 = 120.0;
+/// The floor's slabs, in metres; its texture shows two by two of them.
+const SLAB: f32 = 1.0;
+
+/// The studio the parts mirror, as a cubemap: a dark room (a bright one in the light theme) with a floor that bounces a
+/// little light back, a large softbox overhead, a wide one low in front (faces turned to the viewer mirror what is
+/// behind the viewer, a little below the horizon) and two narrow strips behind the machine that its sides mirror. Soft
+/// edges, so that the reflections on flat faces do not cut off hard.
+pub fn studio(light: bool) -> Image {
+    // (where it faces, its width and height as tangents of the half angle, how bright)
+    let boxes = [
+        (Vec3::new(0.1, 1.0, 0.2), Vec2::new(0.8, 0.45), 6.0),
+        (Vec3::new(-0.35, 0.1, 1.0), Vec2::new(0.55, 0.35), 4.5),
+        (Vec3::new(0.45, 0.1, -1.0), Vec2::new(0.12, 0.7), 5.0),
+        (Vec3::new(-1.0, 0.15, -0.35), Vec2::new(0.1, 0.8), 5.0),
+        (Vec3::new(1.0, 0.25, 0.25), Vec2::new(0.16, 0.5), 3.0),
+    ];
+    let (room, bounce) = if light { (0.55, 0.35) } else { (0.06, 0.1) };
+    cubemap(128, |d| {
+        let mut bright = room * (1.0 + 0.5 * d.y) + bounce * (-d.y).max(0.0).sqrt();
+        for (towards, half, lamp) in boxes {
+            let normal = towards.normalize();
+            let across = normal.cross(Vec3::Y).normalize_or(Vec3::X);
+            let up = across.cross(normal);
+            let facing = d.dot(normal);
+            if facing > 0.0 {
+                let p = d / facing;
+                let edge = |at: f32, half: f32| 1.0 - ((at.abs() - half) / (0.25 * half)).clamp(0.0, 1.0);
+                bright += lamp * edge(p.dot(across), half.x) * edge(p.dot(up), half.y);
+            }
+        }
+        // The softboxes a hair cool, the room neutral.
+        [bright * 0.985, bright, bright * 1.02]
+    })
+}
+
+/// The background: the theme's colour at the horizon and below it, where the floor fades into it, a little lighter just
+/// above and darker towards the top.
+fn sky(light: bool) -> Image {
+    let base = backdrop(light).to_linear();
+    cubemap(32, |d| {
+        let up = d.y.max(0.0);
+        let glow = if light { 0.10 } else { 0.55 } * (-(up - 0.12).powi(2) / 0.03).exp() * (up / 0.12).min(1.0);
+        let shade = if light { 0.25 } else { 0.55 } * up.powf(0.8);
+        [base.red, base.green, base.blue].map(|c| c * (1.0 + glow - shade))
+    })
+}
+
+fn cubemap(size: u32, colour: impl Fn(Vec3) -> [f32; 3]) -> Image {
+    let mut image = Image::new_fill(
+        Extent3d { width: size, height: size, depth_or_array_layers: 6 },
+        TextureDimension::D2,
+        &[0; 8],
+        TextureFormat::Rgba16Float,
+        RenderAssetUsages::default(),
+    );
+    image.texture_view_descriptor =
+        Some(TextureViewDescriptor { dimension: Some(TextureViewDimension::Cube), ..default() });
+    for face in 0..6 {
+        for y in 0..size {
+            for x in 0..size {
+                let (u, v) = ((x as f32 + 0.5) / size as f32 * 2.0 - 1.0, (y as f32 + 0.5) / size as f32 * 2.0 - 1.0);
+                // The cube's faces in their GPU order: +x, -x, +y, -y, +z, -z.
+                let d = [
+                    Vec3::new(1.0, -v, -u),
+                    Vec3::new(-1.0, -v, u),
+                    Vec3::new(u, 1.0, v),
+                    Vec3::new(u, -1.0, -v),
+                    Vec3::new(u, -v, 1.0),
+                    Vec3::new(-u, -v, -1.0),
+                ][face as usize]
+                    .normalize();
+                let [r, g, b] = colour(d);
+                image.set_color_at_3d(x, y, face, Color::linear_rgb(r, g, b)).unwrap();
+            }
+        }
+    }
+    image
+}
+
+/// The floor's colour as a share of its material's: ground concrete, a joint between its slabs and a fine line every
+/// tenth of one, which give the eye a scale. Two by two slabs.
+fn concrete() -> Image {
+    tiled(1024, 1, true, |u, v| {
+        let cloud = 0.5 * smooth_noise(u, v, [5, 5], 11) + 0.3 * smooth_noise(u, v, [23, 23], 12);
+        let speck = smooth_noise(u, v, [300, 300], 13);
+        let mut shade = 0.86 + 0.1 * cloud + 0.05 * speck;
+        // How far from the nearest line of a grid of `cells`, in shares of the texture.
+        let line = |cells: f32| {
+            let off = |t: f32| ((t * cells + 0.5).fract() - 0.5).abs() / cells;
+            off(u).min(off(v))
+        };
+        shade *= 1.0 - 0.10 * (1.0 - line(20.0) / 0.0016).clamp(0.0, 1.0);
+        shade *= 1.0 - 0.45 * (1.0 - line(2.0) / 0.0026).clamp(0.0, 1.0);
+        [shade, shade, shade, 1.0]
+    })
+}
+
+impl Stage {
+    pub fn new(
+        commands: &mut Commands,
+        images: &mut Assets<Image>,
+        meshes: &mut Assets<Mesh>,
+        materials: &mut Assets<FloorMaterial>,
+    ) -> Self {
+        let mirror = images.add(Image::new_target_texture(16, 16, TextureFormat::Rgba16Float, None));
+        commands.spawn((
+            Mirror,
+            Camera3d::default(),
+            Camera { order: -2, is_active: false, clear_color: ClearColorConfig::Custom(Color::NONE), ..default() },
+            RenderTarget::Image(mirror.clone().into()),
+            Transform::default(),
+            Hdr,
+            Msaa::Off,
+            Tonemapping::None,
+        ));
+        Self {
+            rooms: [false, true].map(|light| {
+                let room = GeneratedEnvironmentMapLight {
+                    environment_map: images.add(studio(light)),
+                    intensity: if light { 1000.0 } else { 1400.0 },
+                    ..default()
+                };
+                commands.spawn(room).id()
+            }),
+            skies: [false, true].map(|light| images.add(sky(light))),
+            floor: materials.add(FloorMaterial {
+                base: StandardMaterial {
+                    base_color_texture: Some(images.add(concrete())),
+                    perceptual_roughness: 0.7,
+                    reflectance: 0.2,
+                    uv_transform: Affine2::from_scale(Vec2::splat(2.0 * FLOOR / (2.0 * SLAB))),
+                    ..default()
+                },
+                extension: Mirrored {
+                    strength: Vec4::ZERO,
+                    picture: mirror.clone(),
+                    backdrop: Vec4::ZERO,
+                    pool: Vec4::new(0.0, 0.0, 1.0, 2.0),
+                },
+            }),
+            slab: meshes.add(Plane3d::default().mesh().size(2.0 * FLOOR, 2.0 * FLOOR)),
+            mirror,
+        }
+    }
+
+    /// The floor under the machine, its joints crossing at `middle`.
+    pub fn floor(&self, middle: Vec3) -> impl Bundle + use<> {
+        (
+            Mesh3d(self.slab.clone()),
+            MeshMaterial3d(self.floor.clone()),
+            Transform::from_translation(middle),
+            NotShadowCaster,
+        )
+    }
+}
+
+/// Lends the light of the theme's room to the cameras, once it is worked out, and then stops working it out: Bevy filters
+/// a room's picture anew every frame for as long as it is there, for a sky that moves, which this one does not.
+pub fn light_rooms(
+    state: Res<State>,
+    stage: Res<Stage>,
+    mut commands: Commands,
+    rooms: Query<&EnvironmentMapLight, Without<Camera3d>>,
+    cameras: Query<(Entity, Option<&EnvironmentMapLight>), With<Camera3d>>,
+    mut frames: Local<u32>,
+) {
+    // Some seconds of frames: the graphics card first has its programs for it to compile.
+    *frames = frames.saturating_add(1);
+    if *frames == 600 {
+        for room in stage.rooms {
+            commands.entity(room).remove::<GeneratedEnvironmentMapLight>();
+        }
+    }
+    let Ok(room) = rooms.get(stage.rooms[usize::from(state.panels.light)]) else { return };
+    for (camera, lent) in &cameras {
+        if lent.is_none_or(|lent| lent.specular_map != room.specular_map) {
+            commands.entity(camera).insert(room.clone());
+        }
+    }
+}
+
+/// The 3D view's picture as large as the panels leave it room (`State::view_rect`), and the mirror's half as large.
+pub fn fit_picture(
+    state: Res<State>,
+    stage: Res<Stage>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    mut target: Single<&mut RenderTarget, With<WorldCamera>>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let [left, top, right, bottom] = state.view_rect;
+    let RenderTarget::Image(picture) = &mut **target else { return };
+    if right <= left || bottom <= top {
+        return;
+    }
+    // Within what every graphics card can draw at once.
+    let most = 8192.0;
+    let size = Vec2::new(right - left, bottom - top);
+    let scale = (window.scale_factor() * state.overlays.quality.oversize()).min(most / size.max_element());
+    if picture.scale_factor != scale {
+        picture.scale_factor = scale;
+    }
+    let mut fit = |image: &Handle<Image>, size: Vec2| {
+        let size = size.round().max(Vec2::ONE).as_uvec2();
+        if images.get(image).is_some_and(|i| i.size() != size)
+            && let Some(mut image) = images.get_mut(image)
+        {
+            image.resize(Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 });
+        }
+    };
+    fit(&picture.handle, size * scale);
+    fit(&stage.mirror, size * window.scale_factor() * 0.5);
+}
+
+/// Puts the mirror's camera as far below the floor as the view's is above it, looking up as steeply as that looks down.
+/// Its own left and right are swapped in the mirror (a camera cannot be a mirror image of one): the floor swaps them back.
+#[allow(clippy::type_complexity)]
+pub fn follow_mirror(
+    state: Res<State>,
+    view: Single<(&Transform, &Projection), With<WorldCamera>>,
+    mirror: Single<(&mut Transform, &mut Projection, &mut Camera), (With<Mirror>, Without<WorldCamera>)>,
+) {
+    let (from, lens) = view.into_inner();
+    let (mut transform, mut projection, mut camera) = mirror.into_inner();
+    let floor = state.floor.map(|(_, middle, _)| middle.y);
+    let on = state.overlays.quality == Quality::High && floor.is_some_and(|y| from.translation.y > y);
+    if camera.is_active != on {
+        camera.is_active = on;
+    }
+    if let Some(y) = floor.filter(|_| on) {
+        *transform = below(from, y);
+        *projection = lens.clone();
+    }
+}
+
+/// Where the camera that sees what a floor at height `y` mirrors stands.
+fn below(from: &Transform, y: f32) -> Transform {
+    let mirrored = |v: Vec3| v * Vec3::new(1.0, -1.0, 1.0);
+    let axes = Mat3::from_cols(-mirrored(*from.right()), mirrored(*from.up()), mirrored(*from.back()));
+    let at = from.translation;
+    Transform::from_xyz(at.x, 2.0 * y - at.y, at.z).with_rotation(Quat::from_mat3(&axes))
+}
+
+/// What the stage was last set up for: another, and the cameras, lamps and floor are set up again.
+#[derive(Clone, Copy, PartialEq)]
+pub struct SetFor {
+    quality: Quality,
+    light: bool,
+    ortho: bool,
+    /// How far shadows reach, in m, in steps of a quarter, so that a zoom does not set the lamps up again every frame.
+    reach: i32,
+    /// The round of floor that is lit (`Mirrored::pool`).
+    pool: [f32; 4],
+}
+
+/// Which way the main light shines from: over the viewer's right shoulder.
+const SUN: Vec3 = Vec3::new(2.2, 4.4, 4.2);
+
+/// Puts the quality and the theme in place, when either changes: what the cameras work out from the picture, the lamps
+/// and their shadows, the room and the background. And, as the camera moves, where the floor fades away.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub fn light_stage(
+    state: Res<State>,
+    stage: Res<Stage>,
+    mut commands: Commands,
+    camera: Single<Entity, With<WorldCamera>>,
+    lamps: Query<Entity, With<Lamp>>,
+    mut floors: ResMut<Assets<FloorMaterial>>,
+    mut clear: ResMut<ClearColor>,
+    mut last: Local<Option<SetFor>>,
+) {
+    let (quality, light, ortho) = (state.overlays.quality, state.panels.light, state.overlays.ortho);
+    let size = state.bounds.map_or(1.0, |(low, high)| (high - low).length());
+    let away =
+        state.seen.as_ref().unwrap_or(&state.orbit).distance + if ortho { ortho_back(state.bounds) } else { 0.0 };
+    let shadows = away + 1.2 * size;
+    let middle = state.floor.map_or(Vec3::ZERO, |(_, middle, _)| middle);
+    let now = SetFor {
+        quality,
+        light,
+        ortho,
+        reach: (shadows.max(0.1).ln() / 1.25f32.ln()).ceil() as i32,
+        pool: [middle.x, middle.z, 0.5 * size, 2.2 * size + 0.5],
+    };
+    if *last == Some(now) {
+        return;
+    }
+    *last = Some(now);
+    let far = 1.25f32.powi(now.reach);
+
+    // The lamps: a wide one is several, each a share of the light, set round a ring as wide as a softbox.
+    lamps.iter().for_each(|lamp| commands.entity(lamp).despawn());
+    let (map, cascades) = match quality {
+        Quality::Low => (1024, 1),
+        Quality::Medium => (2048, 2),
+        Quality::High => (2048, 2),
+    };
+    commands.insert_resource(DirectionalLightShadowMap { size: map });
+    let shadow: CascadeShadowConfig = CascadeShadowConfigBuilder {
+        num_cascades: cascades,
+        first_cascade_far_bound: 0.45 * far,
+        maximum_distance: far,
+        minimum_distance: 0.05,
+        ..default()
+    }
+    .build();
+    let (sun, fill) = if light { (8000.0, 1200.0) } else { (7500.0, 1600.0) };
+    let count = quality.lamps();
+    let (across, up) = (SUN.any_orthonormal_vector(), SUN.cross(SUN.any_orthonormal_vector()).normalize());
+    for i in 0..count {
+        let round = std::f32::consts::TAU * i as f32 / count as f32;
+        let aside =
+            if count == 1 { Vec3::ZERO } else { (across * round.cos() + up * round.sin()) * 0.045 * SUN.length() };
+        commands.spawn((
+            Lamp,
+            DirectionalLight {
+                illuminance: sun / count as f32,
+                shadow_maps_enabled: true,
+                contact_shadows_enabled: quality != Quality::Low && !ortho,
+                color: Color::srgb(1.0, 0.985, 0.96),
+                ..default()
+            },
+            shadow.clone(),
+            Transform::from_translation(SUN + aside).looking_at(Vec3::ZERO, Vec3::Y),
+        ));
+    }
+    // The room fills the shade; the back light only rims the edges.
+    commands.spawn((
+        Lamp,
+        DirectionalLight { illuminance: fill, color: Color::srgb(0.9, 0.95, 1.0), ..default() },
+        Transform::from_xyz(-3.0, 2.0, -4.0).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+
+    // What is worked out from the picture is made for perspective and goes without it.
+    let mut world = commands.entity(*camera);
+    world.remove::<(Smaa, Fxaa, Bloom, ScreenSpaceAmbientOcclusion, ContactShadows)>().insert(Skybox {
+        image: Some(stage.skies[usize::from(light)].clone()),
+        brightness: 998.0,
+        ..default()
+    });
+    match quality {
+        Quality::Low => world.insert(Fxaa::default()),
+        Quality::Medium => {
+            world.insert((Smaa { preset: SmaaPreset::High }, Bloom { intensity: 0.06, ..Bloom::NATURAL }))
+        }
+        Quality::High => {
+            world.insert((Smaa { preset: SmaaPreset::Ultra }, Bloom { intensity: 0.08, ..Bloom::NATURAL }))
+        }
+    };
+    if quality != Quality::Low && !ortho {
+        let quality_level = match quality {
+            Quality::High => ScreenSpaceAmbientOcclusionQualityLevel::High,
+            _ => ScreenSpaceAmbientOcclusionQualityLevel::Medium,
+        };
+        world.insert((
+            ScreenSpaceAmbientOcclusion { quality_level, ..default() },
+            ContactShadows { linear_steps: 12, thickness: 0.01 * size.min(3.0), length: 0.04 * size.min(3.0) },
+        ));
+    }
+    clear.0 = backdrop(light);
+    if let Some(mut floor) = floors.get_mut(&stage.floor) {
+        floor.base.base_color = if light { Color::srgb(0.77, 0.78, 0.80) } else { Color::srgb(0.115, 0.125, 0.145) };
+        (floor.extension.backdrop, floor.extension.pool) = (backdrop(light).to_linear().to_vec4(), now.pool.into());
+        floor.extension.strength = if quality == Quality::High { Vec4::new(0.16, 0.012, 0.0, 0.0) } else { Vec4::ZERO };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_quality_is_known_by_its_name() {
+        for quality in Quality::ALL {
+            assert_eq!(Quality::from_id(quality.id()), Some(quality));
+        }
+        assert_eq!(Quality::from_id("ultra"), None);
+        assert_eq!(Quality::default(), Quality::Medium);
+    }
+
+    /// By hand: a camera 2 m up looking 45 degrees down at the origin is mirrored by the ground 2 m below it, looking 45
+    /// degrees up at the same place; a point to the right of the machine's middle is on its left, as far out.
+    #[test]
+    fn the_mirrors_camera_looks_up_from_below_the_floor() {
+        let above = Transform::from_xyz(0.0, 2.0, 2.0).looking_at(Vec3::ZERO, Vec3::Y);
+        let under = below(&above, 0.0);
+        assert!(under.translation.abs_diff_eq(Vec3::new(0.0, -2.0, 2.0), 1e-6));
+        assert!(under.forward().abs_diff_eq(Vec3::new(0.0, 0.5f32.sqrt(), -0.5f32.sqrt()), 1e-6));
+        let seen = |camera: &Transform, p: Vec3| camera.rotation.inverse() * (p - camera.translation);
+        let (point, mirrored) = (Vec3::new(0.3, 0.4, 0.1), Vec3::new(0.3, -0.4, 0.1));
+        let (a, b) = (seen(&above, mirrored), seen(&under, point));
+        assert!(a.abs_diff_eq(b * Vec3::new(-1.0, 1.0, 1.0), 1e-6), "{a} {b}");
+    }
+
+    /// At the horizon and below it the background is the colour the floor fades into, so that no line shows between them.
+    #[test]
+    fn the_floor_meets_the_background_without_a_line() {
+        for light in [false, true] {
+            let image = sky(light);
+            // The +z face's lower half looks below the horizon.
+            let seen = image.get_color_at_3d(16, 20, 4).unwrap().to_linear();
+            let floor = backdrop(light).to_linear();
+            assert!((seen.red - floor.red).abs() < 1e-3 && (seen.blue - floor.blue).abs() < 1e-3, "{seen:?} {floor:?}");
+        }
+    }
+}
