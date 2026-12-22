@@ -337,6 +337,20 @@ def design(
     """A machine for a task (the text of a task file, `prices` that of a price list): proposals (each with its config), or
     near where nothing does it, ruled_out, failed, sets, simulated and sentences."""
 
+def stand(
+    config: Config,
+    *,
+    table: Sequence[float] | None = None,
+    profile: str | None = None,
+    at: Sequence[float] | None = None,
+) -> dict[str, Any]:
+    """The stand under the machine: members (columns), weight_kg, first_modes_hz, config. With `table` (length, width, height
+    in m) and `profile` ("8 80x80") the machine is put on such a table first."""
+
+def profile_choices(config: Config, *, what: Literal["stand", "beam"] = "stand") -> dict[str, Any]:
+    """Every catalogue profile in the stand or as the beam, lightest first: profile, weight_kg, first_mode_hz,
+    deflection_m, stress_pa, ok (columns)."""
+
 def report(config: Config, path: str | PathLike[str], *, bands: bool = False, lang: Literal["en", "de"] = "en") -> bool:
     """The sizing report as PDF (a path ending in .pdf) or HTML; True where no check failed. A check not judged is no
     failure, so True does not mean every check passed: `not_judged` lists those, as the report does."""

@@ -1351,8 +1351,7 @@ impl<M: Mechanism> JointMachine<M> {
         let all = q.len();
         let mut kinetic =
             0.5 * (0..all).map(|i| (0..all).map(|j| qd[i] * mass[i * all + j] * qd[j]).sum::<f64>()).sum::<f64>();
-        let mut potential =
-            self.mechanism.potential(&q) + (0..n).map(|k| self.balance.potential(k, q[k])).sum::<f64>();
+        let mut potential = self.mechanism.potential(&q) + (0..n).map(|k| self.balance.potential(k, q[k])).sum::<f64>();
         let mut elastic: f64 = (0..n).map(|k| self.joints[k].drive.stop_energy(q[k])).sum::<f64>()
             + self.passive.iter().zip(&q[n..]).map(|((k, _), q)| 0.5 * k * q * q).sum::<f64>();
         // Two-way modes (`FlexCoupling`): d'^T p + 1/2 d'^T M_d d', -d^T Q_g and their springs.
@@ -1446,7 +1445,9 @@ impl<M: Mechanism> JointMachine<M> {
             let parts = [
                 (moving + bias[k] - gravity[k] + j.reflected_inertia() * acc[k]) / i,
                 gravity[k] / i,
-                j.shaft.torque(rotor_speed[k]) + held + losses.gear_at_rotor[k]
+                j.shaft.torque(rotor_speed[k])
+                    + held
+                    + losses.gear_at_rotor[k]
                     + (j.friction.torque_at(q[k], qd[k]) + self.balance_drag(k, q, qd)) / i,
             ];
             out.extend(parts);

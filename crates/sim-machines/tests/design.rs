@@ -1,9 +1,9 @@
 //! `design::resize`: a machine in another size with everything that hangs on its dimensions, against its laws worked out
 //! by hand, and every machine's laws for completeness.
 
-use sim_components::design::{dimensions, resize};
 use sim_components::Sim;
 use sim_components::analysis::analyse_cycle;
+use sim_components::design::{dimensions, resize};
 use sim_core::{Config, ConfigError, MachineEntry};
 use sim_machines::{MACHINES, find, load_file};
 use std::path::Path;
@@ -169,4 +169,3 @@ fn a_machine_file_brings_its_own_laws() {
         assert!(format!("{error:?}").contains(key), "{error:?} without {key}");
     }
 }
-

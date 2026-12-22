@@ -1429,8 +1429,9 @@ impl TGantry {
         // One pass with the loss factors `loss`: the solution, and the factors of the torques it puts into the gearboxes.
         let pass = |loss: &[f64; 2]| -> ([f64; 10], [f64; 2]) {
             let bx = loss[0] * drive[0] + loss[1] * drive[1] + mesh[0] + mesh[1] - ffx + extra_x + belt_x;
-            let bz =
-                loss[0] * drive[0] - loss[1] * drive[1] + mesh[0] - mesh[1] - ffz - self.z_load(s[1]) + extra_z + belt_z;
+            let bz = loss[0] * drive[0] - loss[1] * drive[1] + mesh[0] - mesh[1] - ffz - self.z_load(s[1])
+                + extra_z
+                + belt_z;
             // (mx + p) ax + q az = bx,  q ax + (mz + p) az = bz
             let (p, q) = (rotor * (loss[0] + loss[1]), rotor * (loss[0] - loss[1]) + belt_xz);
             let det = (mx + p) * (mz + p) - q * q;
@@ -1941,7 +1942,11 @@ impl Machine for TGantry {
         // X balance: T1 = T3. Z balance: 2 T2 - T1 - T3 = W_z (`z_weight`). The belt total fixes the level.
         // The beam's sag lowers the tool under the Z axis's place on its belt: the belt holds the state's Z, not z.
         let geo = self.geo(x, z + self.sag(x).0);
-        let mat = self.belt.static_material(&geo, &[0.0, self.z_load(z + self.sag(x).0) / 2.0, 0.0], self.held().iter().sum());
+        let mat = self.belt.static_material(
+            &geo,
+            &[0.0, self.z_load(z + self.sag(x).0) / 2.0, 0.0],
+            self.held().iter().sum(),
+        );
         let (a, b) = ((mat[0] - self.held()[0]) / self.r_mat, (self.held()[2] - mat[2]) / self.r_mat);
         let m: [f64; 3] = std::array::from_fn(|i| self.belt.section(geo[i], mat[i], 0.0, 0.0).material);
         *state = vec![0.0; self.state_len()];

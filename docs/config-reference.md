@@ -719,6 +719,64 @@ One drive per motor, all with the same settings. The parameter numbers of a SINA
 | `torque_band` | T E S D | – | The drive trips when its torque is further from the torque the model expects (its torque feedforward, before its weight) than this share of its peak torque, as a robot controller detects a collision; 0 off. 0 in all files. With `drive.torque_feedforward_model = "inertia"` the feedforward has no gravity, so the expected torque also holds what the rigid model needs to hold the planned pose (its torque at rest there, worked out with the setpoints): a held load is expected and does not trip the band, a lasting extra load does. The expected torque also has the friction: what the machine's own friction model takes of the motor's torque at the machine's state (`motor.<id>.torque_friction`), so the guides' breakaway and presliding, the shaft's Stribeck curve and the gearbox's mesh friction count as they act through a start or a reversal; on a machine that does not report that signal, the friction at the planned speed (the friction feedforward's characteristic where the drive has one, else the machine's steady model) | choice | `drive_monitoring` |
 | `braking_module` | T E S D | on/off | The axes brake through one braking resistor for all, as an S120 line-up through its Braking Module: `verdicts` judges the sum of their braking power against `ratings.braking_resistor_continuous_w` (the mean of the sum) and `_peak_w` (the peak of the summed power, step by step), once for the machine. Off in all four files: each axis has a resistor of its own, as an S210, and is judged alone. A drive by name sets it: on for an S120 Motor Module, off for an S210. Optional in a config file (off) | choice | `verdicts` |
 
+## `[[balancer]]`
+
+Optional, with `effects.balancer = true`: counterweights, gas springs and springs that carry part of what an axis holds. The belt
+axis, the T-gantry's Z, the joint machines (screw, rack, linear motor, table, SCARA and arms) and machine files take them; a
+machine that cannot is refused by `effects.balancer`. The model: [model reference](model-reference.md#weight-balancers).
+
+| Key | Unit | Meaning |
+| --- | --- | --- |
+| `axis` | | The axis it helps by its id (`z`), on a joint machine the joint's (`2`). |
+| `kind` | | `counterweight`, `gas_spring` or `spring`. |
+| `mass_kg` | kg | The counterweight's mass. |
+| `ratio` | | How far it goes per metre of the axis, 1 where left out; negative where the axis's plus direction is down. |
+| `carried_by` | | The axes that carry the counterweight along; on the T-gantry `["x"]`. |
+| `force_n` | N | A gas spring's force pushed out (makers' F1, at 20 °C); a spring's preload. |
+| `progression` | | A gas spring's force pushed in over its force pushed out (makers' x, 1.2 to 1.5). |
+| `stiffness_n_m` | N/m | A spring's rate. |
+| `stroke_m` | m | Its travel: a gas spring needs it, a spring is judged by it (`balancer-stroke`). |
+| `released_at_m` | m | Where the axis stands with the spring fully out. |
+| `temperature_c` | °C | The gas's, 20 where left out: the force goes with the absolute temperature. |
+| `friction_n` | N | Of the rope's pulleys or the rod's seal, 0 where left out. |
+| `lever_m`, `level_rad` | m, rad | On a turning joint: the counterweight's lever, and the joint's position with the lever level. |
+| `lever_m`, `anchor_m`, `dead_centre_rad`, `released_length_m` | m, rad | On a turning joint: a spring between a point `lever_m` from the joint on the arm and one `anchor_m` from it on the frame; the position with both in line; its length fully out. A gas spring pushes, a spring pulls. |
+
+Checks: `balancer-stroke`, `balancer-rope` (the counterweight's acceleration against g: its rope goes slack), and
+`brake-holds-alone` (`motor.brake_torque_nm` against the torque at rest without the balancer, worst corner of the strokes).
+
+## `[stand]`
+
+Optional, with `effects.base_compliance = true`: the stand under the machine as members, in place of the stiffnesses and masses of
+`[base]`. `sim-cli stand` and the app write one.
+
+| Key | Unit | Meaning |
+| --- | --- | --- |
+| `carries` | | The nodes the machine is bolted to. |
+| `machine_centre_m`, `machine_mass_kg`, `machine_inertia_kgm2` | m, kg, kg m² | The machine's own fixed parts: centre of mass, mass, moments of inertia about it. |
+| `damping_ratio` | | Of every mode of the machine on its stand; `sim-cli stand` writes 0.02 [estimate]. |
+| `joint_stiffness_nm_rad` | N m/rad | How stiff a screwed corner is; left out: perfectly stiff, which real corners are not. |
+| `[[stand.node]]` | | `id`, `at_m`, and `fixed` (bolted down), `pinned` (on a foot) or `mass_kg` (something mounted there). |
+| `[[stand.member]]` | | `from`, `to`, and `profile` (a catalogue name such as `"8 80x80"`) or `tube_mm = [height, width, wall]` with `material` `"steel"` or `"aluminium"`; `turn_deg` turns it about its length. |
+
+Checks: `stand-first-mode` against `ratings.stand_min_frequency_hz` and `stand-stress` against `ratings.stand_max_stress_pa`. A
+beam by name (`parts.beam`, the same profiles) sets the T-gantry's bending stiffness and mass per metre; `beam-deflection` and
+`beam-stress` judge it against `ratings.beam_max_deflection_m` and `ratings.beam_max_stress_pa`.
+
+## `[payload.product]`
+
+Optional: what the payload is, so that a run tells whether it tips, slips or peels off its cup.
+
+| Key | Unit | Meaning |
+| --- | --- | --- |
+| `base_m` | m | Its base: `[width, depth]`, or one number, a round one's diameter. |
+| `centre_height_m` | m | Its centre of mass above the base. |
+| `support` | | `"stands"` (on a tray, a table, a mover) or `"suction"` (under a cup). |
+| `friction_coefficient` | | Between product and support, for one that stands. |
+
+Checks: `product-tip` and `product-slip`, times `ratings.product_safety_factor`; under a cup `gripper-hold` takes the tilting
+moment at `gripper.lever_m` too.
+
 ## `[space]`
 
 Optional: the room the machine has to fit into, a box with sides along x, y and z, by `centre_m` and `size_m` (m). Judged by
@@ -1978,7 +2036,10 @@ over its old value.
 | `[[dimension]]` | One dimension: `key`, its config value, and `min` and `max`, the range it may take [estimate]. |
 | `scales` | What hangs on it: `key`, `power` and `share`, the part of the value that follows (1 where left out). Its `[bounds]` follow in proportion. |
 | `[[range]]` | A value that bounds the working range and follows the reach: `key`, and `with`, the dimensions whose sum it goes in proportion to. |
-| `[[weight]]` | What the design search counts as the machine's structure: `key`, a mass in the config, and `count`, how many there are. |
+| `[[weight]]` | What the design search counts as the machine's structure: `key`, a mass in the config, and `count`, how many there are; `times` names a length for a mass per metre. |
+
+The T-gantry, the single axis and the delta machines (three arms, linear, four axes, four arms) have one. A machine file brings
+its own as `[design]`, `[[design.dimension]]` and so on (`machines/xyz-portal.toml`).
 
 ## `simple.toml`
 

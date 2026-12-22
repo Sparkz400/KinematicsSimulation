@@ -748,3 +748,17 @@ def test_why_order_place_and_design_match_the_cli(tmp_path):
         assert ks.analyze(mine["config"])["cycle_s"][0] == pytest.approx(mine["cycle_s"])
     with pytest.raises(ValueError):
         ks.design("pick = 3", machines=[axis])
+
+
+def test_a_stand_and_its_profiles_are_the_command_lines():
+    """The table under the belt axis and the profiles for it, as `sim-cli stand` works them out."""
+    axis = next(m["id"] for m in ks.machines() if m["id"].startswith("single"))
+    cfg = ks.config(axis)
+    with pytest.raises(ValueError):
+        ks.stand(cfg)  # no stand yet
+    mine = ks.stand(cfg, table=[1.4, 0.6, 0.8], profile="8 40x40")
+    rows = cli("stand", axis, "--table", "1.4x0.6x0.8", "--profile", "8 40x40")
+    np.testing.assert_allclose(mine["members"]["weight_kg"], floats(rows, "weight_kg"), atol=1e-3)
+    assert mine["weight_kg"] > 0 and mine["first_modes_hz"][0] > 0
+    found = ks.profile_choices(mine["config"])
+    assert list(found["weight_kg"]) == sorted(found["weight_kg"]) and all(found["ok"])

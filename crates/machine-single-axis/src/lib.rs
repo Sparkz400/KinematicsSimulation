@@ -352,7 +352,10 @@ impl SingleAxis {
     /// up chain costs (see `CableChain::mass`), and the process force while the cycle dwells.
     fn extra_force(&self, x: f64, v: f64) -> f64 {
         let process = if self.dwelling { self.process } else { 0.0 };
-        process - self.chain.drag(v, self.friction.stribeck_v) - self.balance.drag(0, x, v) - 0.5 * self.chain.mass(x).1 * v * v
+        process
+            - self.chain.drag(v, self.friction.stribeck_v)
+            - self.balance.drag(0, x, v)
+            - 0.5 * self.chain.mass(x).1 * v * v
     }
 
     /// The rotor angle the gearbox's flanks see: the rotor's less what it has skipped (`gear_offset`).
@@ -423,7 +426,8 @@ impl SingleAxis {
         // The chain's moving run weighs mass_per_m (length0 + x / 2): lifted from 0 to x, that integrates to this.
         let chain_height = self.chain.mass_per_m * (self.chain.length0 * s[0] + 0.25 * s[0] * s[0]);
         let potential = (self.m() * s[0] + chain_height) * self.g_along + self.balance.potential(0, s[0]);
-        let (chain, stops) = (self.chain.mass(s[0]).0 + self.balance.inertia(0), self.stops.energy(s[0], self.axes[0].max));
+        let (chain, stops) =
+            (self.chain.mass(s[0]).0 + self.balance.inertia(0), self.stops.energy(s[0], self.axes[0].max));
         if !self.elastic {
             return [0.5 * (self.m_total() + chain) * s[1] * s[1], potential, stops];
         }

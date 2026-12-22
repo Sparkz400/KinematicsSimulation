@@ -682,9 +682,33 @@ bewiesen das beste überhaupt; derselbe `--seed` gibt dasselbe Ergebnis. Schafft
 kommt und woran es scheitert, und endet mit Code 1.
 
 Welche Maße sich ändern dürfen, steht in der `design.toml` der Maschine
-([Konfigurationsreferenz](../config-reference.md#designtoml)). Ohne `--machines` wird jede Maschine probiert, die eine hat;
+([Konfigurationsreferenz](../config-reference.md#designtoml)). Ohne `--machines` wird jede Maschine probiert, die eine hat; das dauert einige Minuten (`--quick`: unter einer Minute je Maschine).
 `--machine-file` nimmt eine Maschinendatei dazu. Das Gewicht ist das der Motoren, Getriebe und bewegten Teile, ohne Gestell.
 `examples/design-task.toml` zeigt jeden Schlüssel.
+
+### Gestell, Träger und Gegengewicht
+
+`sim-cli stand <maschine> --table 1.4x0.6x0.8 --profile "8 80x80" --write aus.toml` stellt eine Maschine auf einen Tisch aus
+Aluminiumprofil; es gibt Gewicht und Spannung jedes Stabs und die tiefsten Eigenfrequenzen aus. `--choose stand` probiert dort
+jedes Profil von item und Bosch Rexroth, `--choose beam` als Träger des T-Portals, und nennt das leichteste, das die Grenzen in
+`[ratings]` hält. In der App: **Auslegung**, Abschnitt *Gestell und Träger*. Ohne `stand.joint_stiffness_nm_rad` gelten die Ecken
+als vollkommen steif; ein echtes Gestell ist also weicher.
+
+Ein Gegengewicht, eine Gasfeder oder eine Feder, die einer Hubachse hilft, ist ein `[[balancer]]` in der Konfiguration
+([Konfigurationsreferenz](../config-reference.md#balancer)), mit `effects.balancer = true`:
+
+```toml
+[[balancer]]
+axis = "z"
+kind = "counterweight"
+mass_kg = 5.0
+carried_by = ["x"]
+```
+
+Die Prüfurteile sagen dann auch, ob das Seil straff bleibt, ob der Hub der Feder reicht und ob die Bremse die Last allein hält, wenn
+der Ausgleich ausfällt.
+
+`[payload.product]` sagt, wie hoch und breit das Produkt ist; `product-tip` und `product-slip` sagen, ob es stehen bleibt.
 
 ### Warum dauert der Zyklus so lange?
 

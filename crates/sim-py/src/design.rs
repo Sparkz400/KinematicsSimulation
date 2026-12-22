@@ -127,6 +127,70 @@ pub(super) fn best_place(py: Python<'_>, config: &PyConfig, goal: &str) -> PyRes
     Ok(out.unbind())
 }
 
+/// The stand under the machine, as `sim-cli stand` works it out: its "members" (columns "name", "section", "length_m",
+/// "weight_kg", "stress_at_rest_pa"), "weight_kg", "first_modes_hz" and "config". With `table` (length, width, height in m)
+/// and `profile` the machine is put on such a table first, the middle of its top at `at` or under the working range.
+#[pyfunction]
+#[pyo3(signature = (config, *, table=None, profile=None, at=None))]
+pub(super) fn stand(
+    py: Python<'_>,
+    config: &PyConfig,
+    table: Option<[f64; 3]>,
+    profile: Option<String>,
+    at: Option<[f64; 3]>,
+) -> PyResult<Py<PyDict>> {
+    use sim_components::stand::{Stand, Table, own_frequencies};
+    let entry = config.entry;
+    let refused = |e| config_error(entry, e);
+    let mut cfg = config.cfg.clone();
+    if let Some(size) = table {
+        let profile = profile.ok_or_else(|| PyValueError::new_err("table needs a profile"))?;
+        let top = match at {
+            Some(at) => at,
+            None => Table::place((entry.build)(&cfg).map_err(refused)?.as_ref()),
+        };
+        cfg = Table { size, top, profile }.under(entry, &cfg).map_err(refused)?;
+    }
+    let g = [0.0, 0.0, -sim_components::beam::G];
+    let missing = || sim_core::ConfigError::Missing("stand.member".into());
+    let found = Stand::of(&cfg, g).and_then(|s| s.ok_or_else(missing)).map_err(refused)?;
+    let members = PyDict::new(py);
+    members.set_item("name", found.names.clone())?;
+    members.set_item("section", found.members.iter().map(|(s, _)| s.name.clone()).collect::<Vec<_>>())?;
+    members.set_item("length_m", super::column(py, found.members.iter().map(|(_, l)| *l)))?;
+    members.set_item("weight_kg", super::column(py, found.members.iter().map(|(s, l)| s.mass_per_m * l)))?;
+    members.set_item("stress_at_rest_pa", super::column(py, found.stresses(&[0.0; 6]).into_iter()))?;
+    let out = PyDict::new(py);
+    out.set_item("members", members)?;
+    out.set_item("weight_kg", found.weight)?;
+    out.set_item("first_modes_hz", super::column(py, own_frequencies(&cfg, 6).map_err(refused)?.into_iter()))?;
+    out.set_item("config", Py::new(py, made(entry, &cfg)?)?)?;
+    Ok(out.unbind())
+}
+
+/// Every profile of the catalogue in the machine's stand (`what` "stand") or as its beam ("beam"), lightest first:
+/// columns "profile", "weight_kg", "first_mode_hz", "deflection_m" (NaN where it has none), "stress_pa" and "ok",
+/// whether it keeps the limits `[ratings]` gives.
+#[pyfunction]
+#[pyo3(signature = (config, *, what="stand"))]
+pub(super) fn profile_choices(py: Python<'_>, config: &PyConfig, what: &str) -> PyResult<Py<PyDict>> {
+    let choices = match what {
+        "stand" => sim_components::stand::stand_choices,
+        "beam" => sim_components::stand::beam_choices,
+        _ => return Err(PyValueError::new_err(format!("what: {what}"))),
+    };
+    let (entry, cfg) = (config.entry, config.cfg.clone());
+    let found = py.detach(|| choices(entry, &cfg)).map_err(|e| config_error(entry, e))?;
+    let out = PyDict::new(py);
+    out.set_item("profile", found.iter().map(|c| c.name.clone()).collect::<Vec<_>>())?;
+    out.set_item("weight_kg", super::column(py, found.iter().map(|c| c.weight)))?;
+    out.set_item("first_mode_hz", super::column(py, found.iter().map(|c| c.hz.unwrap_or(f64::NAN))))?;
+    out.set_item("deflection_m", super::column(py, found.iter().map(|c| c.deflection.unwrap_or(f64::NAN))))?;
+    out.set_item("stress_pa", super::column(py, found.iter().map(|c| c.stress)))?;
+    out.set_item("ok", found.iter().map(|c| c.ok).collect::<Vec<_>>())?;
+    Ok(out.unbind())
+}
+
 fn proposal(py: Python<'_>, p: &Proposal, task: &Task) -> PyResult<Py<PyDict>> {
     let row = PyDict::new(py);
     row.set_item("machine", p.machine)?;

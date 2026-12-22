@@ -656,8 +656,32 @@ the proposals in the error bands. The result is the best found, not proven to be
 same result. Where nothing does the task it says what comes nearest and what fails there, and exits 1.
 
 Which dimensions a machine may change stands in its `design.toml` ([config reference](config-reference.md#designtoml)). Without
-`--machines` every machine that has one is tried; `--machine-file` adds a machine file. The weight is that of the motors,
+`--machines` every machine that has one is tried, which takes some minutes (`--quick`: under a minute each); `--machine-file` adds a machine file. The weight is that of the motors,
 gearboxes and moving structure, not of the frame. `examples/design-task.toml` has every key.
+
+### The stand, the beam and the counterweight
+
+`sim-cli stand <machine> --table 1.4x0.6x0.8 --profile "8 80x80" --write out.toml` puts a machine on a table of aluminium profile;
+it prints each member's weight and stress and the lowest frequencies. `--choose stand` tries every profile of item and Bosch
+Rexroth there, `--choose beam` as the T-gantry's beam, and names the lightest that keeps the limits in `[ratings]`. In the app:
+**Design**, section *Stand and beam*. Corners count as perfectly stiff unless `stand.joint_stiffness_nm_rad` says otherwise, so a
+real stand is softer.
+
+A counterweight, a gas spring or a spring that helps a lifting axis is a `[[balancer]]` in the config
+([config reference](config-reference.md#balancer)), with `effects.balancer = true`:
+
+```toml
+[[balancer]]
+axis = "z"
+kind = "counterweight"
+mass_kg = 5.0
+carried_by = ["x"]
+```
+
+The verdicts then also say whether the rope stays taut, whether the spring's stroke is enough and whether the brake holds the load
+alone if the balancer fails.
+
+A `[payload.product]` says how tall and wide the product is; the verdicts `product-tip` and `product-slip` say whether it stays put.
 
 ### Why does the cycle take this long?
 

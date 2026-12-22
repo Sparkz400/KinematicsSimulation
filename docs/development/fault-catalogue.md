@@ -244,8 +244,8 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Machine not levelled | gravity direction in the frame changes | `gravity` direction | | not built |
 | Gantry beam sag grows | `beam_sag` scale | | | not built |
 | Gantry crossbeam bolt loose | one side lags | `bridge_skew` | | not built |
-| Z axis counterbalance (spring, gas strut, weight) failed | gravity load jumps | NEW balance force | vertical axis load doubles or falls | not built |
-| Gas spring weaker | | | | not built |
+| Z axis counterbalance (spring, gas strut, weight) failed | gravity load jumps | `[[balancer]]` | vertical axis load doubles or falls | built: `balancer/lost` |
+| Gas spring weaker | | | | built: `balancer/weak` |
 | Cable chain jams or breaks | force, then loss | `cable_chain` | | built: `cable_chain/stiffening`, `cable_chain/snag` (jam), `motor.<id>/encoder_freeze`, `supply/outage` (the break) |
 | Cable break in a moving harness (power, encoder, brake) | S per cable | NEW | specific faults above | built as its effects: `motor.<id>/encoder_freeze`, `supply/outage` |
 | Tool or gripper loose on flange | tool offset, rocking | `tool_flex` scale, NEW | | built: `structure/loosening` (tool flex stiffness); not built: the rocking play |

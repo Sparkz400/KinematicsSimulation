@@ -972,6 +972,7 @@ fn form(r: &Request) -> Result<String, String> {
             "gearbox" if !motor.is_empty() => catalog::gearboxes_for_motor(&motor, ""),
             "drive" => catalog::drives_for(&supply).into_iter().map(|d| d.0.to_string()).collect(),
             "axis" => catalog::axis_names(),
+            "beam" => catalog::profiles().iter().map(|p| p.name.to_string()).collect(),
             _ => Vec::new(),
         };
         let options: Vec<String> = options.iter().map(|o| quote(o)).collect();
