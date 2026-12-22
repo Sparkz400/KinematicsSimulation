@@ -1375,13 +1375,14 @@ impl Machine for Winder {
         let set = self.tension_setpoint(e.r[1]).max(1.0);
         let shade = e.t.map(|t| ((t - set) / set).clamp(-1.0, 1.0) as f32);
         let spans = [([-x + e.r[0], 0.0], [-rd, -depth], shade[0]), ([rd, -depth], [x - e.r[1], 0.0], shade[1])];
+        // Of the same paper as the rolls.
         for (from, to, shade) in spans {
             out.parts.push(
                 Part::new(
                     "web",
                     Shape::Segment { to: [to[0], 0.0, to[1]], width },
                     [from[0], 0.0, from[1]],
-                    sim_core::scene::BELT_COLOR,
+                    [0.85, 0.82, 0.7],
                 )
                 .highlighted(shade),
             );

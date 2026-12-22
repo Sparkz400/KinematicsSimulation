@@ -16,6 +16,16 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - Faults: a connection that slides while its limit falls books the limit times the way (it was up to 30 % too much), the drive's
   Maxwell arm counts towards what a loose connection holds, the winder's web damping follows the sliding web, and an injected or
   cleared fault books the change of the machine's stored energy.
+
+- The 3D view is drawn anew: parts in the shape their id names (motors with ribs, flange and connectors, planetary
+  gearboxes, toothed belts and pulleys, slotted profiles, rails, bolted plates, rods with ball joints) in materials the
+  app makes itself, in a studio with image-based light, soft shadows and a floor that fades into the background. A
+  "Quality" setting (low, medium, high; kept; low to begin with on built-in graphics) decides what the graphics card is asked for. The camera glides, a double
+  click brings it to a part, "Turntable" turns it round the machine. "Forces" also shows the motors' torques; parts that
+  touch an obstacle or that a fault acts on are marked; in a cycle the tool's last seconds are drawn, by speed if wanted.
+  The machine starts large and whole in the view and is framed again when it or the window changes, until you move the
+  camera; its values are written beside it, not over it or each other; a machine that would hang in the air stands on a
+  plain stand that is no part of it; the view's controls start as one row, and the app keeps the choice.
 - Fault injection into a running simulation: `Sim::inject`, the Python `faults`, `fault_run`, `Sim.inject_fault` and
   `Sim.fault_report`, the MCP tools `list_faults`, `inject_fault`, `clear_faults` and `run_with_faults`, the OPC UA
   node `command.fault` and the FMU string input `command.fault` (`PART:KIND[:SEVERITY]`); `sim-cli faults MACHINE`
