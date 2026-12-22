@@ -22,6 +22,7 @@ use sim_components::catalog::motor_config;
 use sim_components::chain::{JOINT_KEYS, JointMachine, JointSpec, MOTOR_IDS, MOTOR_KEYS, Mechanism};
 use sim_components::joint::RotaryJoint;
 use sim_components::mech::{Gearbox, ThermalFeedback};
+use sim_components::rigid::Chain;
 use sim_core::{AxisInfo, Config, ConfigError, Machine, MachineEntry, MotorInfo};
 
 const I18N: &[(&str, &str)] = &[("en", include_str!("../i18n/en.ftl")), ("de", include_str!("../i18n/de.ftl"))];
@@ -53,6 +54,11 @@ entry!(URDF_ARM, "urdf-arm", "arm.toml", arm::build);
 entry!(SCARA, "scara", "scara.toml", arm::build);
 entry!(PALLETISER, "palletiser", "palletiser.toml", arm::build);
 entry!(ARM_ON_TRACK, "arm-on-track", "arm-on-track.toml", arm::build);
+
+/// The arm of a chain wired in a machine file, joint by joint, with its joints' gear ratios; `cfg` as the arms above.
+pub fn build_chain(cfg: &Config, chain: Chain, ratios: Vec<f64>) -> Result<Box<dyn Machine>, ConfigError> {
+    sim_components::base::mount(cfg, arm::build_chain(cfg, chain, ratios)?)
+}
 
 /// The full configs of the SCARA and the six-axis arm in tool space (`kinematics.tool_space = true`), with a cycle of
 /// straight lines of the tool: for `--config`.

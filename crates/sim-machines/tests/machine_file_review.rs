@@ -24,7 +24,7 @@ fn known() -> Vec<Config> {
     MACHINES.iter().map(|m| m.config()).collect()
 }
 fn load(text: &str) -> Result<&'static MachineEntry, (sim_core::ConfigError, Option<usize>)> {
-    sim_netlist::from_text(text, true, "review", &known())
+    sim_netlist::from_text(text, true, "review", &known(), sim_machines::build_arm)
 }
 
 const HEAD: &str = "[machine]\nversion = 1\n";

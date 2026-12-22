@@ -1,0 +1,897 @@
+# A SCARA arm wired joint by joint: the values of the joint kit's SCARA (crates/machine-joint-kit/config/scara.toml), its
+# chain in [[machine.joint]] nodes at the end instead of in a URDF file, so that its lengths and masses are values a
+# design can change (docs/machine-files.md). crates/sim-machines/tests/machine_file_joints.rs checks it against that one.
+# Two arms about vertical axes (325 and 275 mm), a quill that moves 200 mm down on a ball screw, a turning flange,
+# 3 kg payload. Joints 1, 2 and 4 behind strain wave gears, joint 3 coupled to its screw.
+#   [estimate]   all but the motor and drive.
+# The tool pose is the four joints: rad, rad, m (down), rad. With kinematics.tool_space it is the flange's x, y, z (m)
+# and its turn c (rad) instead.
+format_version = 1
+# Obstacles the machine must not touch, as for every machine (see docs/config-reference.md): a list of
+# { name, centre_m, size_m } boxes, or [[obstacles]] tables. None by default.
+obstacles = []
+
+# Parts by name from the catalogue in catalog/, as for every machine (see docs/config-reference.md). "" names none:
+# the numbers in this file are used as written.
+[parts]
+motor = ""
+motor_supply = "400v"
+# Motor options: the holding brake (its inertia and weight) and the encoder ("" keeps drive.encoder_counts_per_rev;
+# "AS22DQC", "AM22DQC", for a 1FT2 also the 26-bit "AS26DQC", "AM26DQC").
+motor_brake = false
+motor_encoder = ""
+gearbox = ""
+drive = ""
+belt = ""
+axis = ""
+
+# One switch per effect.
+[effects]
+# The frame or stand under the machine gives way on springs ([base]): it sways under the motors' reactions and the
+# moving masses and takes the tool with it. Off in the shipped configs: the stiffnesses are [estimate]s.
+base_compliance = false
+# With base_compliance, two-way: the machine feels its base's sway (its motors see it and hold against it) and
+# the base's energy is in the budget. Off: one-way, the base sways under the machine.
+base_reaction = false
+# The URDF arms' links bend, each in its first Euler-Bernoulli mode in the plane its joint turns it in ([link_bending]):
+# the tool rings with them. Not on the slides and the table, which have no links. Off in the shipped configs: the
+# sections are [estimate]s.
+link_bending = false
+# The links' bending acts back on the joints (with link_bending): joints, gearboxes and links one coupled system, the
+# bending's energy in the machine's. Off in the shipped configs.
+link_bending_reaction = false
+# A parallelogram's rod stretches under the torque it passes: its axial stiffness in series with the gearbox of the
+# joint it carries (arm.bars_axial_stiffness_n_m, bars_carries). Off as shipped: it moves the figures.
+bar_elasticity = false
+# The forearm a parallelogram's rod turns rocks on the rod's spring as a joint of its own (passive, its damper
+# arm.bars_axial_damping_n_s_m), where bar_elasticity puts the spring in series with the gearbox: with it on, that is
+# off. Off as shipped: it moves the figures.
+bar_rocking = false
+gravity = true
+payload = true
+# The arms' payload swings on a pivot at the flange (arm.payload_swing_*): two joints no motor drives. Off here; read
+# by the arms only.
+payload_swing = false
+# Gearbox, coupling, screw or rack twist and stretch under load: motor and load are two bodies per joint. Off, the
+# machine is the rigid reference model, in which the motor turns with the joint times the ratio.
+joint_elasticity = true
+# Friction in the joint: bearings, guides, the screw nut's preload.
+joint_friction = true
+motor_friction = true
+gearbox_backlash = true
+gearbox_efficiency = true
+# The ball screw's efficiency from its lead angle and its balls' friction (screw.friction_coefficient, THK's
+# formula) in place of screw.efficiency, a catalogue's figure that holds the nut's preload drag, which drags apart.
+# Off in the shipped configs: their sizing was done with screw.efficiency.
+screw_lead_efficiency = false
+# The screw's axial stiffness follows its nut: the shaft between the fixed bearing and the nut, E A / a (held at both
+# ends a (L - a) / (E A L)), with the nut a from the bearing at its travel (screw.fixed_bearing_at_m), in place of the
+# far end's for the whole stroke.
+screw_stiffness_with_position = true
+# The efficiency's loss as a friction in the gearbox's mesh: in proportion to the torque it passes, against the
+# motion at any speed, and sticking at rest inside its band (a gear holding a load stands for anything between the
+# torque that lowers it and the one that lifts it). Off: the loss fades in below 0.5 W, a gear at rest has none.
+gearbox_mesh_friction = true
+# The gearbox's no-load running torque at its input, over speed and its lubricant's temperature (gearbox.no_load_*):
+# gearbox.efficiency then holds at gearbox.efficiency_torque_nm and falls at part load. Off here: on in the delta
+# pickers D2 and D3, whose sizing was redone with them.
+gearbox_drag = false
+# The motor shaft's seals and bearings break away above their sliding level along a Stribeck curve
+# (motor.friction_breakaway_nm, friction_stribeck_rad_s).
+motor_stiction = false
+# A slide's guides hold a load at rest within their breakaway force without creeping and turn over a presliding travel
+# at a reversal: a presliding friction state (slide.presliding_stiffness_n_m, friction_breakaway_n, friction_stribeck_m_s)
+# in place of the smoothed Coulomb step. Read by the slides only (screw, rack, linear motor, the SCARA's screw).
+slide_presliding = false
+# The gearbox's flanks take the load over a band beyond the backlash, with a hysteresis (gearbox.lost_motion_band_rad,
+# hysteresis_rad).
+gearbox_lost_motion = false
+# A strain wave gear's three-segment stiffness, K1 to T1, K2 to T2, K3 beyond (gearbox.stiffness_*), as Harmonic Drive
+# gives it (Table 043-1, catalog/harmonicdrive/gearbox_csf.csv). On since 14 December 2026: with K1 alone a gear twisted
+# under its whole load at K1, though the size 32's K3 is 1.8 times its K1, and the arm on its track failed settling within
+# its bounds (config/arm-on-track.toml, [ratings]). A gear without a curve (a planetary gearbox, a screw's coupling, a
+# gear whose stiffness is an estimate of one figure) has K2 = K3 = K1 and changes nothing with it.
+gearbox_stiffness_curve = true
+torque_ripple = true
+hard_stops = true
+holding_brake = true
+# The holding brakes engage brake.engage_delay_s after they are asked to hold (the torque off) and release
+# brake.release_delay_s after they are asked to let go; a hanging axis sags while its brake engages. Off by default, so
+# that earlier results stay as they were.
+brake_delay = false
+velocity_feedforward = true
+torque_feedforward = true
+# The drive runs the position setpoint on between profile cycles from the last setpoints (pos + v t + a t^2 / 2),
+# as its speed feedforward runs on: a SINAMICS drive's fine interpolation, which a position loop at the speed loop's
+# cycle (DSC) needs once the profile cycle is longer than the position cycle. Changes nothing while they are equal.
+fine_interpolation = true
+# Friction feedforward (S120 p3820-p3839): with drive.friction_feedforward_model = "machine" the friction of the
+# machine's own model at the planned speed, else the characteristic drive.friction_feedforward_* (0 N m where none
+# is recorded). On: each machine's file says which; "machine" where it cuts the following error and the settling.
+friction_feedforward = true
+# The position loop closes on a load-side scale (S120 direct measuring system, drive.load_encoder_step) instead of
+# the motor encoder, which stays for the speed loop.
+load_encoder = false
+encoder_resolution = true
+velocity_filter = true
+torque_filter = true
+notch_filter = false
+torque_limit = true
+# The drive gives no more than its maximum output current, ratings.drive_max_current_a: the torque setpoint is held to
+# the torque of that current where it is below the motor's limit. Without the rating nothing is held.
+drive_current_limit = true
+# Off here (14 November 2026): the drive's overload over time by its thermal image (ratings.drive_base_load_current_a,
+# drive_overload_time_constant_s, drive_max_current_time_s) and the motor's three thermal nodes
+# (motor.winding_resistance_share, winding_time_constant_s). On: field weakening of the d-q motor model
+# (motor.pole_pairs, d_inductance_h).
+field_weakening = true
+drive_overload = false
+motor_thermal_nodes = false
+# Motor electrical and thermal model (14 November 2026). On here: field weakening above (the d-q voltage limit), the
+# stator's iron loss heating the motor (motor.stall_current_a) and the braking resistor's temperature
+# (ratings.braking_resistor_time_constant_s, braking_resistor_rated_rise_k; with dc_link only). Off: the magnets' flux
+# over temperature (motor.magnet_temperature_coefficient_1_k).
+iron_loss = true
+magnet_temperature = false
+braking_resistor_heating = true
+corner_blending = false
+input_shaping = false
+back_emf = true
+voltage_limit = true
+winding_heating = true
+part_heating = false
+thermal_feedback = false
+# The cycle analysis measures its pass with the windings (winding_heating) and, with thermal_feedback, the parts at the
+# rises they settle at on the cycle, iterated from cold to a fixed point, not from cold. Nothing to do where nothing
+# warms back on the run.
+thermal_warm_start = true
+torque_saturation = true
+drive_delay = true
+dc_link = true
+shared_dc_link = false
+regenerative_supply = false
+fieldbus_delay = false
+fieldbus_jitter = false
+sensor_noise = false
+shaper_follows_pose = false
+# Obstacles push back on a part that goes into them with their contact stiffness and damping, so that the axes in
+# contact are blocked (see docs/model-reference.md). Off by default; without obstacles it changes nothing.
+crash = false
+# The drives watch their following error, their standstill and their torque limit ([drive] fault_reaction and the
+# keys after it); one that trips stops all, each by its fault reaction. Off by default, so that earlier results
+# stay as they were.
+drive_monitoring = false
+
+# With effects.part_heating: each gearbox (with the screw or rack behind it) warms with its loss. [estimate] as for the
+# delta picker's planetary gearboxes.
+[thermal]
+gearbox_resistance_k_w = 1.5
+gearbox_time_constant_s = 1200.0
+gearbox_max_rise_k = 50.0
+
+# With effects.thermal_feedback (see mech::ThermalFeedback). [estimate] as for the other machines; the belt's
+# coefficient is read but not used, as these machines have no belt.
+[thermal_feedback]
+ambient_c = 20.0
+reference_c = 20.0
+viscosity_slope_k = 4000.0
+gearbox_viscous_loss_share = 0.5
+# With effects.thermal_feedback [estimate]: the motor shaft's seal friction (motor.friction_coulomb_nm and
+# friction_breakaway_nm) follows the gearbox's lubricant, (nu / nu_ref) to this power: a lip seal on its oil film.
+seal_viscosity_exponent = 0.33
+belt_stiffness_coefficient_1_k = 3.0e-4
+
+[profile]
+cycle_s = 1.0e-3
+fieldbus_delay_cycles = 1
+fieldbus_jitter_cycles = 1
+setpoint_interval_s = 10.0e-3
+blend_time_s = 0.05
+shaper_frequency_hz = 25.0
+shaper_damping = 0.03
+shaper2_frequency_hz = 0.0
+shaper2_damping = 0.03
+# The shape of moves (see docs/config-reference.md): "s-curve" (seven segments), "sin2" (Bestehorn), "poly345" or
+# "poly4567" (VDI 2143); a [[cycle.segment]] may name its own with shape = "...". Braking within deceleration_ratio of
+# the acceleration limits (1: as fast as speeding up). vertical_axis: the axis that lifts against gravity ("z", "-z"
+# where up is its minus direction, "" for none), which has up_acceleration_ratio of its acceleration limit upwards.
+shape = "s-curve"
+deceleration_ratio = 1.0
+vertical_axis = ""
+up_acceleration_ratio = 1.0
+# The curve a trajectory runs through its poses: "c2" (a cubic spline, the acceleration continuous) or "hermite" (the
+# slopes of the neighbours, as before 14 November 2026).
+trajectory_spline = "c2"
+# With effects.input_shaping: the shaper ("zv", "zvd", "zvdd", "ei", "ei2" the two-hump EI), the vibration the EI
+# shapers allow, the axes the first and the second shaper act on ([] for all), and further modes, each convolved:
+# { frequency_hz = 40.0, damping = 0.02, type = "ei", axes = ["z"] } (type and axes may be left out).
+shaper_type = "zvd"
+shaper_ei_tolerance = 0.05
+shaper_axes = []
+shaper_modes = []
+torque_reserve = 0.8
+# Read but not used: no belt.
+tension_reserve = 0.8
+tension_margin_n = 0.0
+# The share of every limit the time-optimal plan may use, on top of the reserves above (1: all; 0.9 plans at 90 %).
+time_optimal_margin = 1.0
+# true: a time-optimal cycle or path keeps the limits judged over the whole cycle too (winding temperature, S1, RMS
+# current, gearbox torque and life, mean braking power), slower where it has to be; false: only those at each point.
+time_optimal_cycle_limits = true
+path_tolerance_m = 0.0
+# How far a planned path may leave a corner between two lines to round it instead of stopping there (as a CNC's
+# G642 or a robot's zone): the corner curve starts and ends 16/3 of it from a right-angled corner. 0: stop.
+corner_tolerance_m = 0.0
+# How the cycle's segments are timed: "axis_limits" (the S-curves within the axis limits above) or "time_optimal"
+# (each segment as fast as the motors, the gearbox and belt ratings and the jerk limits allow, rest to rest).
+cycle_timing = "axis_limits"
+min_clearance_m = 0.0
+
+
+[sim]
+dt_s = 62.5e-6
+# Three sub-steps of the integrator, not the belt machines' four. Two (as on the six-axis arm) diverge at the high bound
+# of gearbox.damping_nm_s_rad: 2 N m s/rad on joint 3, whose screw leaves little inertia behind the damper.
+substeps = 3
+
+[arm]
+payload_kg = 3.0
+payload_offset_m = [0.0, 0.0, 0.0]
+# About its centre in the flange frame: xx, yy, zz, xy, xz, yz. [estimate] a 3 kg cylinder of 0.1 m diameter and 0.1 m
+# height about the flange's axis: m r^2 / 2 = 0.00375 about z, m (3 r^2 + h^2) / 12 = 0.004375 across.
+payload_inertia_kgm2 = [0.004375, 0.004375, 0.00375, 0.0, 0.0, 0.0]
+# The URDF's joints as sums of the motors' joints (see config/palletiser.toml); [] for one motor per joint.
+joint_coupling = []
+# The parallelogram's bars (or any rigid piece the URDF leaves out) as bodies of their own: bar i pinned on the link of
+# the URDF joint bars_on[i] (1-based) at bars_pin_m[3i..3i+3] of its frame (empty: its origin), staying parallel to the
+# link of bars_turns_with[i] and so turning with it (empty: with the link it is pinned on, a rigid piece of that link),
+# mass bars_mass_kg[i], its centre bars_com_m[3i..3i+3] from the pin and its inertia about its centre
+# bars_inertia_kgm2[6i..6i+6] (xx, yy, zz, xy, xz, yz; the array may stay empty: 0), both in the frame of the link it
+# turns with. Empty: no bars (the URDF's links as they are).
+bars_on = []
+bars_turns_with = []
+bars_pin_m = []
+bars_mass_kg = []
+bars_com_m = []
+bars_inertia_kgm2 = []
+# With effects.bar_elasticity: each bar's axial stiffness (0: rigid) and the motor joint (1-based, 0: none) whose turn
+# it carries on the lever of its pin's distance from its link's joint. Empty: none.
+bars_axial_stiffness_n_m = []
+bars_carries = []
+# With effects.bar_rocking: each bar's axial damper (N s/m), on the rocking with the lever's square. Empty: none.
+bars_axial_damping_n_s_m = []
+# A planar four-bar the URDF leaves out (`four_bar_*`): the follower's pivot on the link of URDF joint four_bar_ground_on
+# (1-based; 0: none) at four_bar_ground_pin_m of its frame, the crank point on the link of four_bar_crank_on at
+# four_bar_crank_pin_m, in the plane square to four_bar_normal (the ground's frame); the coupler (crank point to the
+# loop's point) and the follower (pivot to it) four_bar_lengths_m long, four_bar_masses_kg heavy (uniform rods), the
+# loop's point on the side four_bar_branch (+1: normal x (crank - pivot)) of the line from the pivot to the crank.
+four_bar_ground_on = 0
+four_bar_ground_pin_m = [0.0, 0.0, 0.0]
+four_bar_crank_on = 0
+four_bar_crank_pin_m = [0.0, 0.0, 0.0]
+four_bar_normal = [0.0, 0.0, 1.0]
+four_bar_lengths_m = [0.0, 0.0]
+four_bar_masses_kg = [0.0, 0.0]
+four_bar_branch = 1.0
+# With effects.payload_swing: the payload on a pivot payload_offset_m below the flange (it needs a length there), with
+# this spring and damper per axis. [estimate]
+payload_swing_stiffness_nm_rad = 20.0
+payload_swing_damping_nm_s_rad = 0.5
+
+# Off (as shipped): the axes are the joints, [axis.j1] to [axis.j4]. On: the axes are the flange's x, y, z (m) and its
+# turn c about the vertical (rad, joints 1 + 2 + 4), [axis.x] to [axis.c], each piece of a path a straight line of the
+# tool; the joints by the closed form, with the elbow "right" (joint 2 turned counter-clockwise from the stretched arm,
+# seen from above: the elbow lies to the right of the line from the base to the tool) or "left".
+[kinematics]
+tool_space = false
+elbow = "right"
+# The tool's axes in tool space: x, y, z and the turn about the vertical (rz, here c), in closed form on a SCARA.
+tool_axes = ["x", "y", "z", "rz"]
+
+# In tool space: the range of x, y, z (m) and c (rad); poses in it out of the arm's reach (600 mm, 50 mm inside) or
+# beyond a joint's stop are refused. Targets where the condition number of the arm's Jacobian in the plane
+# (d(x, y)/d(joint 1, joint 2)) is above max_condition_number are refused: near the stretched arm (25 at 11 degrees
+# of elbow, 9.6 at the default start pose's 29 degrees). [estimate] a design rule.
+[workspace]
+tool_min = [0.15, -0.45, 0.0, -3.0]
+tool_max = [0.6, 0.45, 0.2, 3.0]
+max_condition_number = 25.0
+
+# The tool's limits in tool space. [estimate] below what the joints' limits allow at the middle of the range.
+[axis.x]
+max_velocity_m_s = 1.0
+max_acceleration_m_s2 = 5.0
+max_jerk_m_s3 = 200.0
+
+[axis.y]
+max_velocity_m_s = 1.0
+max_acceleration_m_s2 = 5.0
+max_jerk_m_s3 = 200.0
+
+[axis.z]
+max_velocity_m_s = 0.8
+max_acceleration_m_s2 = 8.0
+max_jerk_m_s3 = 400.0
+
+[axis.c]
+max_velocity_rad_s = 4.0
+max_acceleration_rad_s2 = 30.0
+max_jerk_rad_s3 = 1000.0
+
+# Each joint's bearings and stops. [estimate]
+# The joints' limits ([estimate]; the quill in m): each below the motor's rated 314 rad/s behind its ratio.
+[axis.j1]
+max_velocity_rad_s = 3.0
+max_acceleration_rad_s2 = 15.0
+max_jerk_rad_s3 = 300.0
+
+[axis.j2]
+max_velocity_rad_s = 3.5
+max_acceleration_rad_s2 = 20.0
+max_jerk_rad_s3 = 400.0
+
+[axis.j3]
+max_velocity_m_s = 0.8
+max_acceleration_m_s2 = 8.0
+max_jerk_m_s3 = 400.0
+
+[axis.j4]
+max_velocity_rad_s = 6.0
+max_acceleration_rad_s2 = 60.0
+max_jerk_rad_s3 = 1500.0
+
+[joint]
+friction_coulomb_nm = 0.5
+friction_viscous_nm_s_rad = 0.2
+friction_smoothing_rad_s = 0.01
+# Where the URDF gives no limits (a continuous joint), and for the table.
+min_angle_deg = -360.0
+max_angle_deg = 360.0
+stop_stiffness_nm_rad = 100000.0
+stop_damping_nm_s_rad = 50.0
+
+# The quill's guide (a ball spline) and its stops; the stroke comes from the URDF.
+[slide]
+stroke_m = 0.2
+incline_deg = 90.0
+friction_coulomb_n = 10.0
+friction_viscous_n_s_m = 20.0
+friction_smoothing_m_s = 0.002
+# With effects.slide_presliding [estimate]: the guides' breakaway force, 1.5 times their Coulomb level (as the motor
+# shafts'), the speed over which it falls to that level, and the presliding stiffness: Dahl's sigma, the guides
+# turning over within a few micrometres of travel at a reversal.
+friction_breakaway_n = 15.0
+friction_stribeck_m_s = 0.001
+presliding_stiffness_n_m = 1.0e7
+stop_stiffness_n_m = 2.0e6
+stop_damping_n_s_m = 2000.0
+
+# The quill's ball screw spline. [estimate] 16 x 20.
+[screw]
+lead_m = 0.02
+nominal_diameter_m = 0.016
+root_diameter_m = 0.0135
+length_m = 0.3
+mounting = "fixed-free"
+# [estimate] The fixed bearing at the motor on the arm, 0.05 m above the nut with the quill up (joint 3 at 0; it
+# travels down): half the run-out of the 0.3 m shaft beyond the 0.2 m stroke. With effects.screw_stiffness_with_position.
+fixed_bearing_at_m = -0.05
+efficiency = 0.9
+# With effects.screw_lead_efficiency: the balls' rolling friction coefficient. [estimate] THK's general value for
+# ball screws, not this screw's.
+friction_coefficient = 0.003
+nut_stiffness_n_m = 2.0e8
+bearing_stiffness_n_m = 4.0e8
+# [estimate] The damping ratio of the mass behind the nut on the screw's axial spring (nut, bearings, guides; the
+# damper across the screw's spring alone, c = 2 zeta sqrt(k m)): 0.04, the axial mode of a ball screw drive
+# identified by Hosseinkhani (Control Methods for Improving Tracking Accuracy and Disturbance Rejection in Ball
+# Screw Feed Drives, PhD thesis, University of Waterloo, 2013, Table 3.5: 865 rad/s, zeta 0.04).
+axial_damping_ratio = 0.04
+# [estimate] The nut's preload and its load ratings Ca and C0a: no maker's nut.
+preload_n = 200.0
+dynamic_load_rating_n = 7000.0
+static_load_rating_n = 12000.0
+load_factor = 1.2
+static_safety_factor = 2.0
+critical_speed_factor = 0.8
+buckling_safety_factor = 2.0
+max_dn = 70000.0
+
+# [estimate] strain wave gears of size 25 (each joint has its own ratio). Joint 3 sees stiffness and damping
+# through its screw, over (lead / 2 pi)^2: 1 N m s/rad is 1e5 N s/m on the quill.
+[gearbox]
+ratio = 100.0
+efficiency = 0.75
+backlash_rad = 0.0
+stiffness_nm_rad = 40000.0
+damping_nm_s_rad = 1.0
+inertia_at_input_kgm2 = 4.1e-5
+# The torque at which `efficiency` holds: the strain wave gear's rated torque, as Harmonic Drive gives its efficiency
+# ([estimate] as strain_wave.rated_torque_nm).
+efficiency_torque_nm = 67.0
+# With effects.gearbox_drag: the no-load running torque at the input at no_load_speed_rpm and 20 degC. [catalogue] read
+# off Harmonic Drive's chart (CSF/CSG engineering data, "No Load Running Torque", housed unit, grease SK-1A/SK-2,
+# ratio 100, size 25, 2000 r/min, 20 degC): about 20 N cm, to about 20 %. The chart's fall from 20 to 40 degC (a
+# factor of about 0.54 for size 32) is what Palmgren's law with thermal_feedback.viscosity_slope_k gives (0.56).
+no_load_torque_nm = 0.2
+no_load_speed_rpm = 2000.0
+# With effects.gearbox_lost_motion: no backlash and no band (the flexspline's teeth are in mesh preloaded);
+# [catalogue] the hysteresis loss, Harmonic Drive's Table 44 (size 25, ratio 50 and up): 2.9e-4 rad (1 arcmin).
+lost_motion_band_rad = 0.0
+hysteresis_rad = 2.909e-4
+# With effects.gearbox_stiffness_curve: [catalogue] Harmonic Drive's Table 43 (ratio 80 and up, size 25): K1 is
+# stiffness_nm_rad up to T1, K2 up to T2, K3 beyond. Its K1 is 3.1e4 N m/rad; stiffness_nm_rad is an
+# estimate of its own. Ratio 50 (joint 4) has K2 3.4e4 and K3 4.4e4.
+stiffness_t1_nm = 14.0
+stiffness_t2_nm = 48.0
+stiffness_k2_nm_rad = 50000.0
+stiffness_k3_nm_rad = 57000.0
+
+[strain_wave]
+rated_torque_nm = 67.0
+rated_input_speed_rpm = 2000.0
+rated_life_h = 10000.0
+
+[motor]
+# [catalogue] 1FK2105-4AF, D 32: rotor 1.7 kg cm2 (as on the delta picker, as is everything in [motor] and [drive])
+rotor_inertia_kgm2 = 1.7e-4
+# [estimate]
+friction_coulomb_nm = 0.05
+friction_viscous_nm_s_rad = 2.0e-4
+friction_smoothing_rad_s = 0.5
+# With effects.motor_stiction [estimate]: the shaft's breakaway torque, 1.5 times its Coulomb level (lip seals and
+# bearings break away at about 1.3 to 2 times their running torque), and the speed over which it falls to that level.
+friction_breakaway_nm = 0.075
+friction_stribeck_rad_s = 2.0
+ripple_fraction = 0.02
+ripple_order = 24.0
+cogging_nm = 0.02
+cogging_order = 24.0
+# [catalogue] static torque 5 N m over stall current 4.65 A
+torque_constant_nm_a = 1.07527
+# [estimate] Siemens publishes neither for the 1FK2.
+resistance_ohm = 2.0
+inductance_h = 0.010
+# With effects.field_weakening [estimate]: pole pairs (not published for the 1FK2; the 1FK7 have 4) and the d-axis
+# inductance, as the winding has it, here that of the q axis above (surface magnets).
+pole_pairs = 4.0
+d_inductance_h = 0.01
+# With effects.motor_thermal_nodes [estimate]: the winding's share of the thermal resistance to the surroundings (the
+# rest is the stator and housing's), and its time constant against the housing.
+winding_resistance_share = 0.3
+winding_time_constant_s = 60.0
+# [catalogue] 1FK2105-4AF: static torque 5 N m at the stall current 4.65 A (motors_s210.csv), as a motor named in
+# [parts] brings it. With effects.iron_loss the copper loss at it brings the winding to its rated
+# rise, and the iron loss at the rated speed is the rest of that loss at the rated current; the S1 check ("motor-s1")
+# starts at kt times it.
+stall_current_a = 4.65
+# With effects.magnet_temperature [estimate]: NdFeB loses about 0.12 % of its remanence per kelvin.
+# [bounds] -0.0013 ... -0.0009
+magnet_temperature_coefficient_1_k = -0.0012
+# [catalogue] rated current 4.35 A at 400 V; thermal time constant 37 min; 15 N m at the maximum current of 18 A.
+rated_current_a = 4.35
+thermal_time_constant_s = 2220.0
+rated_temperature_rise_k = 100.0
+start_temperature_rise_k = 0.0
+max_current_a = 18.0
+torque_constant_at_max_current_nm_a = 0.83333
+# [estimate]
+brake_torque_nm = 8.0
+
+# One drive per motor, all with the same settings. Cycle times must be whole multiples of sim.dt_s.
+[drive]
+current_cycle_s = 62.5e-6
+velocity_cycle_s = 125.0e-6
+position_cycle_s = 1.0e-3
+current_delay_cycles = 1
+velocity_delay_cycles = 1
+kv_1_s = 50.0
+# [estimate] scaled from the delta picker's 0.25 by the inertia at the motors.
+velocity_kp_nm_s_rad = 0.12
+velocity_tn_s = 0.03
+velocity_feedforward_factor = 1.0
+torque_feedforward_factor = 1.0
+# Torque feedforward: "rigid", the rigid model's inverse dynamics (inertia, gravity, speed terms), or "inertia", one
+# moment of inertia per motor (the rigid model's at the start pose) times its acceleration setpoint, as a drive's
+# speed/torque precontrol with the load inertia set (S120 p1498): no gravity, no coupling.
+torque_feedforward_model = "rigid"
+# With effects.friction_feedforward: the friction characteristic, torque over speed at rising speeds, linear between
+# the points from 0 and held beyond the last (S120 p3820-p3839). [estimate] none recorded: no feedforward.
+friction_feedforward_speed_rad_s = [10.0]
+friction_feedforward_torque_nm = [0.0]
+# With effects.friction_feedforward: "characteristic" adds the characteristic above; "machine" adds in its place the
+# friction of the machine's own model at the planned speed (guides, motor shaft, gearbox drag, joints).
+friction_feedforward_model = "machine"
+# The position setpoint passes a first-order lag of this time constant before the position loop compares it, so that
+# it arrives with the motor the speed feedforward moves (S120 p2536 balancing). 0: off, as commissioned by default.
+precontrol_balance_s = 0.0
+# The winding's voltage limit the six-step wave's fundamental, 2 sqrt 3 / pi (4 / pi for a stepper) of the
+# sinusoidal one (harmonics and their loss not modelled). Off, as a drive comes.
+overmodulation = false
+# With effects.load_encoder: the step of the load-side scales, in the tool axes' units (m, rad). 1 um: a glass scale.
+load_encoder_step = 1.0e-6
+current_kp_v_a = 40.0
+current_tn_s = 5.0e-3
+# [catalogue] a 400 V line: 540 V DC link
+bus_voltage_v = 540.0
+# The back-EMF per speed of the one winding; 0: the torque constant. A catalogue motor by name sets its printed one.
+back_emf_constant_v_s_rad = 0.0
+# [catalogue] 1FK2105-4AF at 400 V: 15 N m maximum, 4.6 N m rated at 3000 r/min
+peak_torque_nm = 15.0
+rated_torque_nm = 4.6
+rated_speed_rad_s = 314.159
+# sqrt(3/2) * 540 V / 1.07527 N m/A
+no_load_speed_rad_s = 615.07
+# [estimate] The highest speed the motor may turn at (its datasheet's maximum speed); here the no-load speed, where the
+# torque-speed curve ends. The time-optimal plan turns the motor up to it along that curve; the verdict motor-speed
+# judges the cycle's peak speed against it. A motor by name sets the catalogue's.
+max_speed_rad_s = 615.07
+# [estimate] a 22-bit encoder
+encoder_counts_per_rev = 4194304.0
+velocity_filter_s = 0.1e-3
+torque_filter_s = 0.1e-3
+notch_frequency_hz = 60.0
+notch_bandwidth_hz = 20.0
+encoder_noise_counts = 4.0
+current_noise_a = 0.01
+noise_seed = 1
+# effects.drive_monitoring: how a drive stops when the drives trip. "off1" ramps the speed setpoint down in off1_ramp_s
+# from the rated speed (S120 p1121), "off3" in off3_ramp_s (p1135), "sto" takes the torque off at once (the motor
+# coasts), "current_limit" brakes at the torque limit; at standstill, below pulse_off_speed_rad_s (p1226), the pulses
+# go off. [estimate] OFF3 in 0.1 s, as commissioned for a fast stop; OFF1 1 s.
+fault_reaction = "off3"
+off1_ramp_s = 1.0
+off3_ramp_s = 0.1
+# A category 1 stop (sim-cli run --stop-category 1, sim-cli stop) takes the torque off after this time at the latest,
+# as SS1's timer (p9652) does. [estimate] as commissioned: five times the OFF3 ramp.
+ss1_time_s = 0.5
+pulse_off_speed_rad_s = 2.09
+# What trips it, at the motor (rad): the following error beyond its window (p2546); at standstill, after
+# standstill_time_s of a resting setpoint, beyond the standstill window (p2542, p2543); held at the torque limit below
+# blocked_speed_rad_s for blocked_time_s (F07900: p2175, p2177 3 s); the torque further from the model's expected
+# torque than torque_band times the peak torque (0: off), as a robot controller detects a collision. [estimate]
+following_error_window_rad = 1.0
+standstill_window_rad = 0.1
+standstill_time_s = 1.0
+blocked_speed_rad_s = 12.57
+blocked_time_s = 3.0
+torque_band = 0.0
+# Off: each axis brakes into a resistor of its own (an S210); on: one S120 Braking Module for all.
+braking_module = false
+
+# The quill's and the flange's joints 3 and 4 have smaller motors than the arms' 1 and 2, as a real SCARA has (their own
+# tables over the shared ones above, catalog::motor_config). [catalogue] 1FK2104-5AF, 2.4 N m static, 7.5 N m maximum,
+# rotor 0.56 kg cm2, on an S210 6SL3210-5HE10-8UF0 (2.3 A rated, 7.6 A maximum). [estimate] the brake, the flange's
+# strain wave gear of size 14 and the velocity gains scaled by the inertia at the motor.
+[parts.3]
+motor = "1FK2104-5AF"
+drive = "6SL3210-5HE10-8UF0"
+
+[parts.4]
+motor = "1FK2104-5AF"
+drive = "6SL3210-5HE10-8UF0"
+
+[motor.3]
+brake_torque_nm = 3.2
+
+[motor.4]
+brake_torque_nm = 3.2
+
+[drive.3]
+velocity_kp_nm_s_rad = 0.04
+
+[drive.4]
+velocity_kp_nm_s_rad = 0.04
+
+# The joints' ratios where they are not the shared [gearbox]'s, as the joints below have them (the gearbox
+# life, its drag and the drives' tuning read the gearbox's own; a screw sits on its motor without one).
+[gearbox.2]
+ratio = 80.0
+
+# With effects.gearbox_stiffness_curve: one stiffness each, K2 = K3 = K1: joint 3's is its screw's coupling, joint 4's
+# (7000 N m/rad) an estimate of its own (Harmonic Drive's CSF-14 at ratio 50: K1 3.4e3, K2 4.7e3, K3 5.7e3).
+[gearbox.3]
+ratio = 1.0
+stiffness_k2_nm_rad = 40000.0
+stiffness_k3_nm_rad = 40000.0
+
+[gearbox.4]
+ratio = 50.0
+stiffness_nm_rad = 7000.0
+inertia_at_input_kgm2 = 3.3e-6
+stiffness_k2_nm_rad = 7000.0
+stiffness_k3_nm_rad = 7000.0
+
+[strain_wave.4]
+rated_torque_nm = 7.8
+
+[ratings.4]
+gearbox_rated_torque_nm = 11.0
+gearbox_max_torque_nm = 23.0
+
+[ratings]
+# The quill (m) and the joints 1, 2 and 4 (rad) apart. [estimate] 0.5 mm, and 1 mrad: 0.6 mm at the arms' 0.6 m.
+settling_tolerance_m = 0.0005
+settling_tolerance_rad = 0.001
+gearbox_rated_torque_nm = 108.0
+gearbox_max_torque_nm = 172.0
+gearbox_max_input_speed_rpm = 7500.0
+# The DC link of the S210 converter. [estimate] as for the delta picker.
+dc_link_capacitance_uf = 66.0
+braking_threshold_v = 770.0
+# [catalogue] internal braking resistor and trip level of the S210 (catalog/siemens/braking_s210.csv)
+braking_resistor_continuous_w = 100.0
+braking_resistor_peak_w = 5700.0
+# With effects.braking_resistor_heating [estimate]: the braking resistor's time constant and its rise at its continuous
+# power. Siemens gives duty cycles (catalog/siemens/braking_s120.csv: peak power 1 s in 68 s), not these.
+# [bounds] time constant 20 ... 300 s, rise 100 ... 300 K
+braking_resistor_time_constant_s = 60.0
+braking_resistor_rated_rise_k = 200.0
+dc_link_overvoltage_v = 820.0  # [catalogue] the trip level of the S210 (400 V) and the S120
+dc_link_discharge_time_constant_s = 130.0
+# [catalogue] S120 Active Line Module 6SL3130-7TE21-6AA4, for effects.regenerative_supply; its efficiency [estimate].
+line_module_rated_power_w = 16000.0
+line_module_max_power_w = 35000.0
+line_module_efficiency = 0.98
+# [requirement] The life the parts are to last and the share of them to reach it: a choice, no datum.
+required_life_h = 20000.0
+bearing_reliability_percent = 90.0
+# [catalogue] S210 converter 6SL3210-5HE11-5UF0: 5 A rated, 19 A maximum
+drive_rated_current_a = 5.0
+drive_max_current_a = 19.0
+# With effects.drive_overload [estimate]: the base load current the drive falls back to when its thermal image trips
+# (0.85 of the rated current, as the S120 Motor Modules up to 30 A have it; a drive by name sets it), the time constant
+# of the image, and how long the drive gives its maximum current from the rated load.
+drive_base_load_current_a = 4.25
+# With effects.drive_overload [estimate]: the chips' share of the power unit's rise and their time constant, the fast
+# node of the two-node image (the slow one is the heat sink's above). Siemens publishes neither.
+# [bounds] share 0 ... 0.5, time constant 0.1 ... 5 s
+drive_chip_share = 0.3
+drive_chip_time_constant_s = 1.0
+drive_overload_time_constant_s = 10.0
+drive_max_current_time_s = 0.25
+
+[start]
+pose = [0.0, 0.5, 0.05, 0.0]
+
+[[cycle.segment]]
+target = [1.2, -0.5, 0.15, 1.5]
+dwell_s = 0.05
+payload = false
+
+[[cycle.segment]]
+target = [0.0, 0.5, 0.05, 0.0]
+dwell_s = 0.05
+payload = true
+
+# With effects.link_bending [estimate]: each link from its joint to the next as a round tube, outer diameter and
+# wall per joint (0: rigid; the quill and the tool flange do not bend), cast aluminium. Both arms bend in the
+# horizontal plane they turn in.
+[link_bending]
+outer_diameter_m = [0.12, 0.1, 0.0, 0.0]
+wall_m = [0.008, 0.006, 0.0, 0.0]
+youngs_modulus_pa = 7.0e10
+# [estimate] The directions each link deflects in: "in_plane" (the plane its joint turns it in), "out_of_plane"
+# (across it), "torsion" (twisted about its length, by shear_modulus_pa, cast aluminium).
+directions = ["in_plane"]
+shear_modulus_pa = 2.6e10
+damping_ratio = 0.02
+
+# With effects.base_compliance [estimate]: the SCARA's column and its table tilt about x and y at 30 Hz (30 kg m^2
+# about the floor: k = 30 (2 pi 30)^2 = 1.1e6 N m/rad) and twist about z at 40 Hz (5 kg m^2, 3.2e5 N m/rad);
+# typical, not measured.
+[base]
+# Where it tilts about, in the tool pose's frame (x, y, z), m.
+pivot_m = [0.0, 0.0, 0.0]
+# Everything that sways with it, the machine on it included: its natural frequency is sqrt(k / M) / 2 pi.
+mass_kg = 120.0
+inertia_x_kgm2 = 30.0
+inertia_y_kgm2 = 30.0
+inertia_z_kgm2 = 5.0
+# 0: rigid in that direction (no state).
+stiffness_x_n_m = 0.0
+stiffness_y_n_m = 0.0
+stiffness_z_n_m = 0.0
+tilt_stiffness_x_nm_rad = 1.1e6
+tilt_stiffness_y_nm_rad = 1.1e6
+tilt_stiffness_z_nm_rad = 3.2e5
+damping_ratio_x = 0.02
+damping_ratio_y = 0.02
+damping_ratio_z = 0.02
+damping_ratio_rx = 0.02
+damping_ratio_ry = 0.02
+damping_ratio_rz = 0.02
+
+# effects.brake_delay: how long the holding brakes take to engage once asked to hold, and to release once asked to let
+# go. [estimate] the Siemens motor data in catalog/ gives no brake times; a servo motor's spring-applied brake closes in
+# some 10 to 60 ms and opens in some 30 to 150 ms.
+[brake]
+engage_delay_s = 0.03
+release_delay_s = 0.06
+
+# Low and high bound of the values that are estimates (see docs/config-reference.md): error bands, sensitivity.
+[bounds]
+screw.friction_coefficient = [0.002, 0.01]
+brake.engage_delay_s = [0.01, 0.06]
+brake.release_delay_s = [0.03, 0.15]
+link_bending.youngs_modulus_pa = [6.5e10, 7.2e10]
+link_bending.shear_modulus_pa = [2.4e10, 2.7e10]
+link_bending.damping_ratio = [0.01, 0.05]
+base.mass_kg = [72.0, 192.0]
+base.tilt_stiffness_x_nm_rad = [4.4e5, 2.75e6]
+base.inertia_x_kgm2 = [18.0, 48.0]
+base.damping_ratio_rx = [0.01, 0.05]
+base.tilt_stiffness_y_nm_rad = [4.4e5, 2.75e6]
+base.inertia_y_kgm2 = [18.0, 48.0]
+base.damping_ratio_ry = [0.01, 0.05]
+base.tilt_stiffness_z_nm_rad = [1.28e5, 8.0e5]
+base.inertia_z_kgm2 = [3.0, 8.0]
+base.damping_ratio_rz = [0.01, 0.05]
+motor.pole_pairs = [3.0, 5.0]
+motor.magnet_temperature_coefficient_1_k = [-0.0013, -0.0009]
+ratings.drive_chip_share = [0.0, 0.5]
+ratings.drive_chip_time_constant_s = [0.1, 5.0]
+ratings.braking_resistor_time_constant_s = [20.0, 300.0]
+ratings.braking_resistor_rated_rise_k = [100.0, 300.0]
+motor.d_inductance_h = [0.008, 0.012]
+motor.winding_resistance_share = [0.2, 0.5]
+motor.winding_time_constant_s = [20.0, 120.0]
+ratings.drive_base_load_current_a = [4.0, 4.5]
+ratings.drive_overload_time_constant_s = [2.0, 60.0]
+ratings.drive_max_current_time_s = [0.1, 1.0]
+joint.friction_coulomb_nm = [0.25, 1.0]
+joint.friction_viscous_nm_s_rad = [0.1, 0.4]
+slide.friction_coulomb_n = [5.0, 20.0]
+slide.friction_breakaway_n = [10.0, 20.0]
+slide.friction_stribeck_m_s = [0.0002, 0.005]
+slide.presliding_stiffness_n_m = [2.0e6, 5.0e7]
+gearbox.efficiency = [0.65, 0.85]
+gearbox.stiffness_nm_rad = [30000.0, 50000.0]
+# The catalogue's K2 and K3 are reference values, the least about 80 % of them
+# (catalog/harmonicdrive/gearbox_csf.meta.toml); [estimate] as far above.
+gearbox.stiffness_k2_nm_rad = [40000.0, 60000.0]
+gearbox.stiffness_k3_nm_rad = [45600.0, 68400.0]
+gearbox.damping_nm_s_rad = [0.5, 2.0]
+gearbox.inertia_at_input_kgm2 = [3.0e-5, 5.0e-5]
+motor.friction_coulomb_nm = [0.025, 0.1]
+motor.friction_viscous_nm_s_rad = [1.0e-4, 4.0e-4]
+motor.ripple_fraction = [0.01, 0.04]
+motor.cogging_nm = [0.01, 0.04]
+motor.resistance_ohm = [1.5, 3.0]
+motor.inductance_h = [0.008, 0.012]
+strain_wave.rated_torque_nm = [60.0, 75.0]
+screw.preload_n = [100.0, 300.0]
+thermal.gearbox_resistance_k_w = [0.8, 3.0]
+thermal.gearbox_time_constant_s = [600.0, 2400.0]
+ratings.dc_link_discharge_time_constant_s = [30.0, 300.0]
+ratings.line_module_efficiency = [0.95, 0.99]
+thermal_feedback.ambient_c = [10.0, 40.0]
+thermal_feedback.viscosity_slope_k = [3470.0, 4730.0]
+thermal_feedback.gearbox_viscous_loss_share = [0.25, 0.75]
+motor.friction_breakaway_nm = [0.05, 0.1]
+motor.friction_stribeck_rad_s = [0.5, 10.0]
+gearbox.no_load_torque_nm = [0.16, 0.24]
+thermal_feedback.seal_viscosity_exponent = [0.0, 0.5]
+arm.payload_swing_stiffness_nm_rad = [10.0, 40.0]
+arm.payload_swing_damping_nm_s_rad = [0.2, 1.0]
+
+# The arms as the chain below has them. [estimate]
+[geometry]
+column_m = 0.4
+arm1_m = 0.325
+arm2_m = 0.275
+arm1_com_m = 0.16
+arm2_com_m = 0.14
+
+[mass]
+arm1_kg = 8.0
+arm2_kg = 5.0
+quill_kg = 1.5
+flange_kg = 1.0
+# About the link's centre of mass: along the arm, and across it.
+arm1_inertia_along_kgm2 = 0.02
+arm1_inertia_across_kgm2 = 0.1
+arm2_inertia_along_kgm2 = 0.01
+arm2_inertia_across_kgm2 = 0.05
+
+[machine]
+version = 1
+id = "scara-file"
+name = "SCARA of joints (machine file)"
+
+[[machine.joint]]
+id = "arm1"
+moves = "turns"
+at_m = [0.0, 0.0, "geometry.column_m"]
+min_rad = -2.6
+max_rad = 2.6
+ratio = "gearbox.ratio"
+mass_kg = "mass.arm1_kg"
+offset_m = ["geometry.arm1_com_m", 0.0, 0.0]
+inertias_kgm2 = ["mass.arm1_inertia_along_kgm2", "mass.arm1_inertia_across_kgm2", "mass.arm1_inertia_across_kgm2"]
+pos = [40, 40]
+
+[[machine.joint]]
+id = "arm2"
+moves = "turns"
+at_m = ["geometry.arm1_m", 0.0, 0.0]
+min_rad = -2.5
+max_rad = 2.5
+ratio = "gearbox.2.ratio"
+mass_kg = "mass.arm2_kg"
+offset_m = ["geometry.arm2_com_m", 0.0, 0.0]
+inertias_kgm2 = ["mass.arm2_inertia_along_kgm2", "mass.arm2_inertia_across_kgm2", "mass.arm2_inertia_across_kgm2"]
+pos = [240, 40]
+
+[[machine.joint]]
+id = "quill"
+moves = "slides"
+along = [0.0, 0.0, -1.0]
+at_m = ["geometry.arm2_m", 0.0, 0.0]
+min_m = 0.0
+max_m = 0.2
+ratio = "gearbox.3.ratio"
+mass_kg = "mass.quill_kg"
+offset_m = [0.0, 0.0, -0.1]
+inertias_kgm2 = [0.005, 0.005, 0.0005]
+pos = [440, 40]
+
+[[machine.joint]]
+id = "flange"
+moves = "turns"
+at_m = [0.0, 0.0, -0.2]
+min_rad = -6.28
+max_rad = 6.28
+ratio = "gearbox.4.ratio"
+mass_kg = "mass.flange_kg"
+offset_m = [0.0, 0.0, 0.0]
+inertias_kgm2 = [0.002, 0.002, 0.003]
+pos = [640, 40]
+
+# The laws of size (docs/machine-files.md): an arm twice as long of the same casting weighs twice as much, its centre of
+# mass twice as far out, its inertia across it eight times. [estimate] the same section, longer. The working range of
+# kinematics.tool_space (workspace.tool_min, tool_max) stays: it is the task's.
+[design]
+stays = [
+    "geometry.column_m",
+    "mass.quill_kg",
+    "mass.flange_kg",
+]
+
+[[design.dimension]]
+key = "geometry.arm1_m"
+min = 0.15
+max = 0.6
+scales = [
+    { key = "geometry.arm1_com_m", power = 1.0 },
+    { key = "mass.arm1_kg", power = 1.0 },
+    { key = "mass.arm1_inertia_along_kgm2", power = 1.0 },
+    { key = "mass.arm1_inertia_across_kgm2", power = 3.0 },
+]
+
+[[design.dimension]]
+key = "geometry.arm2_m"
+min = 0.12
+max = 0.5
+scales = [
+    { key = "geometry.arm2_com_m", power = 1.0 },
+    { key = "mass.arm2_kg", power = 1.0 },
+    { key = "mass.arm2_inertia_along_kgm2", power = 1.0 },
+    { key = "mass.arm2_inertia_across_kgm2", power = 3.0 },
+]
+
+[[design.weight]]
+key = "mass.arm1_kg"
+count = 1.0
+
+[[design.weight]]
+key = "mass.arm2_kg"
+count = 1.0
+
+[[design.weight]]
+key = "mass.quill_kg"
+count = 1.0
+
+[[design.weight]]
+key = "mass.flange_kg"
+count = 1.0

@@ -471,7 +471,7 @@ fn a_broken_linkage_is_refused_with_its_key_and_line() {
     let refused = |from: &str, to: &str| -> (ConfigError, Option<usize>) {
         let broken = text.replacen(from, to, 1);
         assert_ne!(broken, text, "the change applies");
-        match sim_netlist::from_text(&broken, true, "broken", &known) {
+        match sim_netlist::from_text(&broken, true, "broken", &known, sim_machines::build_arm) {
             Ok(_) => panic!("a broken file loaded: {to}"),
             Err(e) => e,
         }

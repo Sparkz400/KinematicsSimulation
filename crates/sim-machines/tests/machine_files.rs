@@ -447,7 +447,7 @@ fn refused(change: impl Fn(&str) -> String) -> (ConfigError, Option<usize>) {
     let broken = change(&text);
     assert_ne!(broken, text, "the change applies");
     let known: Vec<Config> = MACHINES.iter().map(|m| m.config()).collect();
-    match sim_netlist::from_text(&broken, true, "broken", &known) {
+    match sim_netlist::from_text(&broken, true, "broken", &known, sim_machines::build_arm) {
         Ok(_) => panic!("a broken file loaded"),
         Err((error, line)) => {
             if let Some(line) = line {
@@ -810,7 +810,8 @@ fn the_portal_moves_and_holds_as_worked_out_by_hand() {
 fn a_motors_own_tables_are_checked() {
     let text = std::fs::read_to_string(root().join("machines/xyz-portal.toml")).unwrap().replace("\r\n", "\n");
     let known: Vec<Config> = MACHINES.iter().map(|m| m.config()).collect();
-    let refused = |text: String| sim_netlist::from_text(&text, true, "x", &known).err().map(|(e, _)| e);
+    let refused =
+        |text: String| sim_netlist::from_text(&text, true, "x", &known, sim_machines::build_arm).err().map(|(e, _)| e);
     let typo = text.replacen("[motor.mz]\nrotor_inertia_kgm2", "[motor.mz]\nrotor_inertia_kg", 1);
     assert_eq!(refused(typo), Some(ConfigError::Unknown("motor.mz.rotor_inertia_kg".into())));
     let belt = text.replacen("[motor.mz]\n", "[parts.mz]\nbelt = \"AT5-25\"\n\n[motor.mz]\n", 1);

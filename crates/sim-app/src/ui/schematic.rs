@@ -198,6 +198,11 @@ fn canvas(ui: &mut Ui, model: &Model, d: &Drawing, actions: &mut Vec<Action>) {
                 }
             }
         }
+        // An arm's joints, one on the other.
+        let joints: Vec<usize> = (0..d.nodes.len()).filter(|&k| d.nodes[k].list == "joint").collect();
+        for pair in joints.windows(2) {
+            painter.line_segment([side(pair[0], true), side(pair[1], false)], Stroke::new(1.5, dim()));
+        }
         for (k, n) in d.nodes.iter().enumerate() {
             let rect = Rect::from_min_size(place(k), BOX);
             let response = ui.interact(rect, ui.id().with(("node", &n.id)), Sense::click_and_drag());
@@ -430,8 +435,12 @@ fn values(ui: &mut Ui, model: &Model, d: &Drawing, actions: &mut Vec<Action>) {
             }
         }
     }
-    if n.list == "motor" {
-        parts(ui, model, &config, &n.id, actions);
+    // A joint's motor has its number.
+    let joint = d.nodes.iter().filter(|o| o.list == "joint").position(|o| o.id == n.id);
+    match joint {
+        Some(k) => parts(ui, model, &config, &(k + 1).to_string(), actions),
+        None if n.list == "motor" => parts(ui, model, &config, &n.id, actions),
+        None => {}
     }
 }
 

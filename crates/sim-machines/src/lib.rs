@@ -1,10 +1,13 @@
 //! The registration list: the one place outside a machine crate that names a machine.
 //! App, CLI and PLC link pick every machine up from here.
 
-use sim_core::{Config, ConfigError, MachineEntry, Translations};
+use sim_core::{Config, ConfigError, Machine, MachineEntry, Translations};
 use std::path::Path;
 
 pub use sim_netlist::FileError;
+
+mod urdf;
+pub use urdf::machine_file as urdf_as_machine_file;
 
 pub static MACHINES: &[&MachineEntry] = &[
     &machine_t_gantry::ENTRY,
@@ -80,16 +83,29 @@ pub fn translations(lang: &str, machine: &MachineEntry) -> Translations {
 }
 
 /// A machine from a machine file (TOML, or JSON by its extension), checked in full against the tables the registered
-/// machines have; see docs/machine-files.md. Front ends take it like an entry of `MACHINES`. An error names the line
+/// machines have; see docs/machine-files.md. A URDF file (by its extension) is read as the machine file of its arm
+/// (`urdf_as_machine_file`). Front ends take it like an entry of `MACHINES`. An error names the line
 /// in a TOML file; in a JSON file the key alone.
 pub fn load_file(path: &Path) -> Result<&'static MachineEntry, FileError> {
     let fail = |error, line| FileError { file: path.into(), line, error };
     let text = std::fs::read_to_string(path).map_err(|e| fail(ConfigError::Parse(e.to_string()), None))?;
     let json = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json"));
-    let toml_text = if json { json_to_toml(&text).map_err(|e| fail(e, None))? } else { text };
-    let known = known_configs();
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("machine");
-    sim_netlist::from_text(&toml_text, !json, stem, known).map_err(|(error, line)| fail(error, line))
+    let urdf = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("urdf"));
+    let toml_text = match (json, urdf) {
+        (true, _) => json_to_toml(&text).map_err(|e| fail(e, None))?,
+        (_, true) => urdf_as_machine_file(&text, stem).map_err(|e| fail(e, None))?,
+        _ => text,
+    };
+    let known = known_configs();
+    sim_netlist::from_text(&toml_text, !json && !urdf, stem, known, build_arm)
+        .map_err(|(error, line)| fail(error, line))
+}
+
+/// The arm a machine file wires joint by joint (`sim_netlist::joint`): the joint kit's, its chain the file's.
+pub fn build_arm(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
+    let arm = sim_netlist::Netlist::parse(cfg)?.arm.ok_or_else(|| ConfigError::Missing("machine.joint".into()))?;
+    machine_joint_kit::build_chain(cfg, arm.chain, arm.ratios)
 }
 
 /// The default configs of the registered machines, parsed once: the keys a machine file may have.
@@ -101,7 +117,7 @@ fn known_configs() -> &'static [Config] {
 /// A machine file's TOML text, checked as `load_file` checks a file, with `id` where `machine.id` names none: for an
 /// FMU, which carries the file among its resources. The same text and id give the same entry, as `load_file` does.
 pub fn load_text(toml_text: &str, id: &str) -> Result<&'static MachineEntry, ConfigError> {
-    sim_netlist::from_text(toml_text, false, id, known_configs()).map_err(|(error, _)| error)
+    sim_netlist::from_text(toml_text, false, id, known_configs(), build_arm).map_err(|(error, _)| error)
 }
 
 /// A JSON machine file as the TOML text of the same config.

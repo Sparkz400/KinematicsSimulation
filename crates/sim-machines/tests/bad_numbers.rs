@@ -299,6 +299,7 @@ machine_file! {
     file_portal_c: "portal-c.toml";
     file_rack_gantry: "rack-gantry.toml";
     file_scissor_lift: "scissor-lift.toml";
+    file_scara: "scara.toml";
     file_screw_portal: "screw-portal.toml";
     file_single_axis: "single-axis.toml";
     file_stepper_axis: "stepper-axis.toml";
