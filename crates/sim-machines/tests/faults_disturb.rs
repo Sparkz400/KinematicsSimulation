@@ -148,6 +148,53 @@ fn a_dent_in_the_rail_takes_its_friction_work_and_the_budget_has_it() {
     assert!((sim.fault_energy + 1.5).abs() < 0.01, "{} J, by hand -1.5 J", sim.fault_energy);
 }
 
+/// A pitted race brakes whichever way the shaft turns: its drag swings between nothing and 0.04 of the motor's peak torque, on the mean by
+/// hand 0.02 of it, against the motion.
+#[test]
+fn a_damaged_bearing_brakes_both_ways() {
+    let (entry, cfg) = single(&[]);
+    let mean = |speed: f64, edits: &[&str]| {
+        let mut sim = Sim::new(entry, &with(entry, cfg.clone(), edits)).unwrap();
+        sim.set_drive_mode(0, DriveMode::Velocity(speed)).unwrap();
+        sim.run(0.3, |_| {});
+        let (mut sum, mut n) = (0.0, 0);
+        // Eight passes of the race.
+        sim.run(8.0 * TAU / (3.58478 * speed.abs()), |s| (sum, n) = (sum + s.torque[0], n + 1));
+        sum / n as f64
+    };
+    let drive = Sim::new(entry, &cfg).unwrap().control.drive_params_of(0).clone();
+    let hand = 0.02 * drive.torque_of(drive.max_current);
+    for speed in [60.0, -20.0] {
+        let more = mean(speed, &[&fault("bearing", "outer_race")]) - mean(speed, &[]);
+        println!("{speed} rad/s: {more} N m, by hand {hand} against the motion");
+        assert!((more - hand * speed.signum()).abs() < 0.02 * hand, "{speed} rad/s: {more} N m, by hand {hand}");
+    }
+}
+
+/// A step between two rails pushes the carriage back and then on, a sine over its length: at rest a quarter of the way in, by hand its whole
+/// force, 10 times the guide's 15 N, so the motor holds 150 N x 4 mm/rad = 0.6 N m, and none in the middle.
+#[test]
+fn a_rail_step_pushes_the_carriage_at_rest() {
+    let (entry, cfg) = single(&[]);
+    let start = pose(&Sim::new(entry, &cfg).unwrap())[0];
+    let width = sim_components::inject::law(&cfg, "rail_step_width_m").unwrap();
+    let held = |by: f64| {
+        let at = start + by * width;
+        let step = format!(r#"fault = [{{ part = "guide", kind = "rail_step", position_m = {at:?} }}]"#);
+        let mut sim = Sim::new(entry, &with(entry, cfg.clone(), &[&step])).unwrap();
+        sim.run(1.5, |_| {});
+        sim.torque[0]
+    };
+    // (In at a quarter: the step's middle is a quarter of its width further on.)
+    let (quarter, middle) = (held(0.25), held(0.0));
+    let hand = -150.0 * M_PER_RAD;
+    println!("{quarter} N m, in the middle {middle}");
+    assert!(
+        (quarter - hand).abs() < 0.01 * hand.abs() && middle.abs() < 1e-3,
+        "{quarter} N m, by hand {hand}, {middle}"
+    );
+}
+
 /// A place of the belt with broken cords, at rest over it: the carriage stands 0.2 mm (`cord_break_error_m`) off where the motor holds it,
 /// than with the spot elsewhere, whatever the belt's stiffness is.
 #[test]
@@ -781,7 +828,7 @@ fn a_roll_and_an_idler_come_as_often_as_they_turn() {
 /// and a fault no drive can read is too small. What it does name is right: the same tooth on the single axis, 14.4, and a broken one 2.4.
 #[test]
 fn the_diagnosis_names_no_place_it_is_not_sure_of() {
-    use sim_components::diagnose::{Place, diagnose};
+    use sim_components::diagnose::{Expected, Place, diagnose};
     let look = |id: &str, fault: &str| {
         let entry = find(id).unwrap();
         diagnose(entry, &with(entry, entry.config(), &[fault])).unwrap().place
@@ -789,12 +836,23 @@ fn the_diagnosis_names_no_place_it_is_not_sure_of() {
     assert_eq!(look("single-axis", &fault("friction", "lubrication_loss")), Place::Everywhere);
     assert_eq!(look("single-axis", &fault("belt", "over_tension")), Place::TooSmall);
     assert_eq!(look("single-axis", &fault("belt", "hardening")), Place::Unclear);
+    // (Each of these was given a stretch at the start of the travel, where the motion speeds up.)
+    for (part, kind) in [("motor.m", "encoder_offset"), ("gearbox", "tooth_skip"), ("belt", "tooth_long")] {
+        let place = look("single-axis", &fault(part, kind));
+        assert!(!matches!(place, Place::Along { .. } | Place::Turning { .. }), "{part}/{kind}: {place:?}");
+    }
     for (kind, hand) in [("pitting", 14.4), ("broken_tooth", 2.4)] {
         let Place::Turning { motor: 0, order, .. } = look("single-axis", &fault("gearbox", kind)) else {
             panic!("{kind}")
         };
         assert!((order - hand).abs() < 0.02, "{kind}: {order} per revolution, by hand {hand}");
     }
+    // On a portal whose head turns while X travels, the dent is in the axis whose motor feels it and not in the turn.
+    let (portal, cfg) = file("portal-c.toml");
+    let dent = diagnose(portal, &with(portal, cfg, &[&fault("guide.x", "dent")])).unwrap();
+    let Place::Along { axis: 0, from, to, .. } = dent.place else { panic!("{:?}", dent.place) };
+    let [Expected::Along { axis: 0, at }] = dent.expected[..] else { panic!("{:?}", dent.expected) };
+    assert!((from..=to).contains(&at), "{from} to {to} m, the dent at {at}");
     let delta = look("delta-d3", &fault("gearbox", "pitting"));
     let right = matches!(delta, Place::Turning { order, .. } if (order - 17.1).abs() < 0.2);
     assert!(right || delta == Place::Unclear, "{delta:?}");

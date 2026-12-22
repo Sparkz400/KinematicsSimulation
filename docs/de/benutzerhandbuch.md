@@ -2158,10 +2158,10 @@ Fehler: keine Antriebsüberwachung hat ausgelöst
 ```text
 $ sim-cli diagnose single-axis --fault bearing:inner_race --lang de
 Zeigt ihn am besten (Unterschied als Anteil der Spanne des gesunden Signals): motor.m.following_error (RMS: gesund 3.9624e-3 rad, mit Fehler 8.5875e-3 rad, Unterschied 6.3390e-3 rad; 10.9 %)
-Nach einer Linie je Motorumdrehung suchen (Ordnung, Frequenz bei der höchsten Drehzahl des Laufs, Höhe, Anteil an der Varianz des Unterschieds): 5.42 × m (216.0 Hz), 2.028e-3 rad, 31 %
-Die Geometrie des Fehlers gibt diese Ordnung oder ein Vielfaches davon: 5.415 × m (215.9 Hz)
-Danach: motor.m.torque (RMS: gesund 2.0057e-1 N m, mit Fehler 2.6801e-1 N m, Unterschied 8.8942e-2 N m; 9.8 %)
-Danach: motor.m.current (RMS: gesund 4.4593e-1 A, mit Fehler 5.9604e-1 A, Unterschied 1.9789e-1 A; 9.8 %)
+In der Last dieses Motors nach einem Muster suchen, das je Umdrehung wiederkehrt (Ordnung, Frequenz bei der höchsten Drehzahl des Laufs, Höhe an der Motorwelle, Anteil an dem, was Drehzahl und Beschleunigung nicht erklären): 5.42 × m (216.0 Hz), 3.224e-1 N m, 47 %
+Die Geometrie in [fault_law] gibt diese Ordnung oder ein Vielfaches davon (vorgegeben ist ein Beispiel, nicht das Teil dieser Maschine: ein Lager 6205, eine Planetenstufe mit 18 Zähnen am Sonnenrad; die eigene eintragen): 5.415 × m (215.9 Hz)
+Danach: motor.m.torque (RMS: gesund 2.0056e-1 N m, mit Fehler 2.6798e-1 N m, Unterschied 8.8856e-2 N m; 9.8 %)
+Danach: motor.m.current (RMS: gesund 4.4591e-1 A, mit Fehler 5.9596e-1 A, Unterschied 1.9770e-1 A; 9.8 %)
 ```
 
 Sticht weder ein Muster noch eine Stelle heraus, sagt sie das: Eine Änderung des Niveaus (mehr Reibung, ein schwächerer Motor) hat keine, eine Last, die sich anders ändert, heißt nicht eindeutig, und eine unter der Auflösung des Stroms im Antrieb zu klein. Ein Motor, der im Zyklus nur ein, zwei Umdrehungen macht (die Arme eines Deltas), zeigt selten ein Muster; eine längere oder gleichmäßige Fahrt zeigt es besser. Zwei Achsen, die zusammen fahren, lassen sich nach der Stelle nicht unterscheiden, und ein Zahn, der im ganzen Weg nur einmal herumkommt, sieht wie eine Stelle aus. Verglichen wird eine Simulation mit sich selbst; an einer echten Maschine ist der gesunde Lauf eine Messung aus der Zeit, als sie neu war.
