@@ -74,3 +74,13 @@ error-rss-ball-joint = A rod would stand steeper at a ball joint than the joint 
 error-rss-rods-cross = Two rods would come too near each other for the target.
 error-rss-rods-cross-body = A rod would come too near the platform or the base for the target.
 error-rss-singularity = The target lies too near a singularity of the kinematics.
+
+# The machine's card in the app's simple mode.
+machine-hexapod-rotary-simple = Moving platform on six cranks
+machine-hexapod-rotary-simple-what = Six motors with cranks push the platform up, down and sideways.
+machine-hexapod-rotary-simple-for = Good for motion simulators: driving, flying, riding.
+# Failing checks in the words of the app's simple mode.
+simple-check-crank-dead-centre = A crank comes close to the point where it can no longer push.
+simple-check-rod-buckling = One of the legs is pushed so hard that it could bend.
+simple-check-crank-ball-joint = A ball joint at a crank is tilted too far.
+simple-check-platform-ball-joint = A ball joint at the platform is tilted too far.

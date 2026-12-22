@@ -54,3 +54,8 @@ error-delta-out-of-reach = The rods cannot reach the target.
 error-delta-linear-rod-angle = A rod would stand steeper than its joints allow for the target.
 error-delta-linear-carriage-stop = A carriage would have to go beyond its stroke for the target.
 error-delta-singularity = The target lies too near a singularity of the kinematics.
+
+# The machine's card in the app's simple mode.
+machine-delta-linear-simple = Picker on three belts
+machine-delta-linear-simple-what = Three slides on belts pull and push the gripper through thin rods.
+machine-delta-linear-simple-for = Good for light parts over a wide area; also the way many 3D printers are built.

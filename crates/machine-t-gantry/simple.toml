@@ -1,0 +1,40 @@
+# What the app's simple mode offers for this machine (docs/config-reference.md, "simple.toml"): the group of its card,
+# the parts one cycle handles (0: it handles none), the faults of "Break something" (part/kind, as [[fault]] takes them,
+# at severity 1), and the sliders with the config values they set. [estimate] every range: from a light task to one
+# the shipped drives cannot do any more, so that both sides of the limit can be seen.
+use = "move"
+parts_per_cycle = 1
+faults = ["belt/cut", "guide/friction", "motor.a/current_limit", "payload/drop", "belt/pretension_loss"]
+
+[[slider]]
+kind = "weight"
+unit = "kg"
+key = "mass.payload_kg"
+min = 0.5
+max = 12.0
+
+[[slider]]
+kind = "distance"
+unit = "m"
+axis = "x"
+min = 0.1
+max = 0.9
+
+[[slider]]
+kind = "height"
+unit = "m"
+axis = "z"
+min = 0.05
+max = 0.45
+
+[[slider]]
+kind = "time"
+unit = "s"
+slowest = 0.25
+fastest = 1.5
+
+[[slider]]
+kind = "pause"
+unit = "s"
+min = 0.05
+max = 1.0

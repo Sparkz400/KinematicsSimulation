@@ -119,7 +119,15 @@ pub fn from_text(
     let name = text_of("machine.name").unwrap_or_else(|| id.clone());
     // Everything the simulation reads at its start, with the parts the file names from the catalogue. Checked on an
     // entry that is not kept (the simulation reads only its `build`), so a refused file leaks nothing.
-    let probe = MachineEntry { id: "", key: "", default_config: "", i18n: &[], build, suite_configs: no_suite_configs };
+    let probe = MachineEntry {
+        id: "",
+        key: "",
+        default_config: "",
+        i18n: &[],
+        simple: "",
+        build,
+        suite_configs: no_suite_configs,
+    };
     let names = motor_names(&net, sim_components::Sim::new(&probe, &cfg).map_err(located)?.machine.motors());
     let mut cache = cache();
     // Another thread may have kept the same text meanwhile: its entry stays the one.

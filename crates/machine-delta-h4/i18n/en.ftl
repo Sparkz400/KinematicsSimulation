@@ -72,3 +72,8 @@ error-delta-outside-envelope = The target lies outside the working range.
 error-delta-out-of-reach = The arms cannot reach the target.
 error-delta-joint-stop = An arm would have to go beyond its stop for the target.
 error-delta-singularity = The target lies too near a singularity of the kinematics.
+
+# The machine's card in the app's simple mode.
+machine-delta-h4-simple = Fast picker with four arms
+machine-delta-h4-simple-what = Four arms share the work and also turn the part.
+machine-delta-h4-simple-for = Good for quick picking when the parts weigh a few kilograms.

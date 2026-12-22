@@ -58,6 +58,7 @@ macro_rules! entry {
                 include_str!(concat!("../config/", $file))
             ),
             i18n: I18N,
+            simple: include_str!(concat!("../simple/", $id, ".toml")),
             build: |cfg| {
                 sim_components::refuse_unmodelled(cfg, $unmodelled)?;
                 $build(cfg)

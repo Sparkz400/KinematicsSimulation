@@ -54,3 +54,8 @@ param-carriage_at_zero_m = Schlitten von der linken Stütze bei x = 0 [m]
 param-bending_stiffness_nm2 = Biegesteifigkeit E I [N m²]
 param-z_axis_bending_stiffness_nm2 = Biegesteifigkeit E I der Z-Achse [N m²]
 param-belt_offset_m = Abstand der Riementrume von der Z-Achse an der Klemme [m]
+
+# Die Karte der Maschine im einfachen Modus der App.
+machine-t-gantry-simple = Heben und Tragen (zwei Richtungen)
+machine-t-gantry-simple-what = Ein Schlitten fährt nach links und rechts, ein Arm daran fährt auf und ab.
+machine-t-gantry-simple-for = Gut, um Teile über eine Kante zu heben: vom Band in die Kiste, von einer Maschine zur nächsten.

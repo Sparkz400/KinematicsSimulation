@@ -710,6 +710,11 @@ pub struct MachineEntry {
     pub default_config: &'static str,
     /// (language code, translation file contents)
     pub i18n: &'static [(&'static str, &'static str)],
+    /// What the app's simple mode offers for the machine, as TOML: the group of its card, the faults it lets the user
+    /// try and the sliders with the config values they set (`sim_app::simple::Offer`). Its card's texts are in `i18n`:
+    /// `<key>-simple` the plain name, `<key>-simple-what` and `<key>-simple-for` a sentence each. "" where there is none
+    /// (a machine file).
+    pub simple: &'static str,
     pub build: fn(&Config) -> Result<Box<dyn Machine>, ConfigError>,
     /// Configs without friction and other losses, on which the standard suite checks energy.
     pub suite_configs: fn() -> Vec<Config>,

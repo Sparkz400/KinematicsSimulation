@@ -14,3 +14,8 @@ param-stiffness_n_m = Steifigkeit [N/m]
 belt-span-1 = Riementrum, Motorscheibe bis Schlitten
 belt-span-2 = Riementrum, Motorscheibe bis Umlenkrolle
 belt-span-3 = Riementrum, Umlenkrolle bis Schlitten
+
+# Die Karte der Maschine im einfachen Modus der App.
+machine-single-axis-simple = Einfacher Schlitten mit Riemen
+machine-single-axis-simple-what = Ein Schlitten fährt hin und her, ein Zahnriemen zieht ihn. Die leichteste Maschine für den Anfang.
+machine-single-axis-simple-for = Gut, um leichte Teile auf einer geraden Strecke zu schieben oder zu tragen.

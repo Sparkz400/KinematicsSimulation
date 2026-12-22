@@ -105,3 +105,15 @@ segment-21 = Segment 21
 segment-22 = Segment 22
 segment-23 = Segment 23
 segment-24 = Segment 24
+
+# Die Karte der Maschine im einfachen Modus der App.
+machine-mover-track-simple = Viele kleine Wagen auf einer Bahn
+machine-mover-track-simple-what = Sechs kleine Wagen fahren auf einer Bahn. Magnete bewegen jeden für sich.
+machine-mover-track-simple-for = Gut, um viele Teile von Station zu Station zu bringen, jedes in seinem Takt.
+# Failing checks in the words of the app's simple mode.
+simple-check-mover-guide-load = Die Rollen eines Wagens werden zu stark belastet.
+simple-check-curve-holding = Ein Wagen ist in der Kurve so schnell, dass er sich lösen könnte.
+simple-check-station-settling = Ein Wagen wackelt noch, wenn er an seiner Station stehen soll.
+simple-check-mover-gap = Zwei Wagen kommen sich zu nahe.
+simple-check-segment-current = Ein Stück der Bahn braucht mehr Strom, als es verträgt.
+simple-check-segment-temperature = Ein Stück der Bahn wird zu heiß.

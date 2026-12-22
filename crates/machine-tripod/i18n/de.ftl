@@ -58,3 +58,14 @@ check-tripod-parasitic = Lagefehler gegen die reine Neigung, größter, gegen di
 error-tripod-revolute-angle = Ein Bein schwenkte für das Ziel an seinem Basisgelenk weiter, als das Gelenk zulässt.
 error-tripod-cone-angle = Ein Bein stünde für das Ziel an seinem Plattformgelenk steiler, als der Kegel des Gelenks zulässt.
 error-tripod-singularity = Das Ziel liegt zu nah an einer Singularität der Kinematik des Tripods.
+
+# Die Karte der Maschine im einfachen Modus der App.
+machine-tripod-simple = Kipp-Plattform auf drei Beinen
+machine-tripod-simple-what = Drei Beine heben die Plattform und neigen sie nach jeder Seite.
+machine-tripod-simple-for = Gut, um Lasten zu kippen oder um der Sonne oder einem Signal zu folgen.
+# Failing checks in the words of the app's simple mode.
+simple-check-tripod-leg-force = Eines der Beine muss zu stark drücken.
+simple-check-tripod-leg-stroke = Eines der Beine ist für diese Neigung nicht lang genug.
+simple-check-tripod-revolute-angle = Ein Gelenk am Fuß eines Beins wird zu weit geschwenkt.
+simple-check-tripod-cone-angle = Ein Gelenk unter der Plattform wird zu weit gekippt.
+simple-check-tripod-parasitic = Die Plattform verschiebt sich beim Kippen auch zur Seite.

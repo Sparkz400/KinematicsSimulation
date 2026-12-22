@@ -1139,6 +1139,7 @@ mod tests {
             key: "none",
             default_config: "",
             i18n: &[],
+            simple: "",
             build: |_| Err(ConfigError::Invalid("no machine".into())),
             suite_configs: Vec::new,
         };

@@ -54,3 +54,8 @@ error-delta-out-of-reach = Die Stäbe reichen nicht bis zum Ziel.
 error-delta-linear-rod-angle = Ein Stab müsste für das Ziel steiler stehen, als seine Gelenke erlauben.
 error-delta-linear-carriage-stop = Ein Schlitten müsste für das Ziel über seinen Hub hinaus.
 error-delta-singularity = Das Ziel liegt zu nahe an einer Singularität der Kinematik.
+
+# Die Karte der Maschine im einfachen Modus der App.
+machine-delta-linear-simple = Greifer an drei Riemen
+machine-delta-linear-simple-what = Drei Schlitten an Riemen ziehen und schieben den Greifer über dünne Stangen.
+machine-delta-linear-simple-for = Gut für leichte Teile auf breiter Fläche; so sind auch viele 3D-Drucker gebaut.

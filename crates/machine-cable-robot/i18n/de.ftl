@@ -81,3 +81,14 @@ cable-7 = Seil 7
 motor-winch-8 = Motor Winde 8
 winch-8 = Winde 8
 cable-8 = Seil 8
+
+# Die Karte der Maschine im einfachen Modus der App.
+machine-cable-planar-simple = Platte an vier Seilen
+machine-cable-planar-simple-what = Vier Seile halten eine Platte und ziehen sie nach oben, unten, links und rechts.
+machine-cable-planar-simple-for = Gut für große Wände und Regale: Die Seile wiegen fast nichts.
+machine-cable-spatial-simple = Plattform an acht Seilen
+machine-cable-spatial-simple-what = Acht Seile halten eine Plattform mitten im Raum und bewegen sie in jede Richtung.
+machine-cable-spatial-simple-for = Gut für große Räume, wie bei der Kamera, die über dem Fußballfeld schwebt.
+# Failing checks in the words of the app's simple mode.
+simple-check-cable-max-tension = An einem der Seile wird zu stark gezogen.
+simple-check-cable-min-tension = Eines der Seile wird schlaff.

@@ -5645,3 +5645,38 @@ stroke scaling was not seen yet), the i18n tests, `sim-machines` `no_machine_nam
   gearbox-gearing-life (motor 1, only at bounds, was 140516 h) has no row now: no bound takes the torque above T2N
   (255 N m the highest). Self-collision 28.0 mm unchanged. Modes (`sim-cli modes delta-h4`): 36.2 Hz twice at the
   centre, 55.5 and 61.6 Hz (were 30.5, 46.8, 51.9), 23.9 Hz at the rim (20.1).
+
+## A simple mode in the app (Block F, 2026-12-22)
+
+For people who know little about drives and kinematics. A switch Simple / Expert at the start of the top bar, kept in the
+settings (`simple`); without a settings file the app starts in Simple, a file from before without the key keeps Expert.
+
+- **What a machine supplies.** `MachineEntry::simple`: a `simple.toml` in the machine's crate (config reference, "simple.toml")
+  with the card's group, the parts of a cycle, three to six faults and two to five sliders, and the card's texts in its ftl
+  files. The app names no machine. A machine file has none and gets the sliders for time and pause. All 32 machines have one.
+- **The sliders** (`sim-app/src/simple.rs`) set config values: a value (with others in proportion), the way of the cycle
+  along an axis (stretched about its middle, kept in the travel), all pauses, or the time of a cycle. The time is a pace p
+  on every axis limit (speed p, acceleration p², jerk p³), found by bisection on `control::CyclePlan`, which times the
+  cycle's segments without running it. By hand on the belt slide (0.1 to 0.9 m and back, 1 m/s, 10 m/s², 100 m/s³, 0.1 s
+  pauses): 2 (0.8 + 0.1 + 0.1 + 0.1) = 2.2 s, run 2.202 s; 0.4 m 1.4 s; 0.5 s pauses 3.0 s; 4.2 s wanted: 0.5 m/s, 2.5 m/s²,
+  12.5 m/s³.
+- **The result** is the expert's cycle analysis (`Analysis::Cycle`, without error bands). Green only where every check there
+  is was judged and passes; a check not judged (`NotJudged::is_gap`), a check that fails with a value at its bound, or a part
+  broken on purpose is yellow; a failing check, a trip or a figure that is no number is red. At most three sentences: the
+  worst check, how many more, and what to try. The seconds advised come from the check's overrun by the power its value
+  goes with the pace (speed 1, force 2, heat 4, wear 6): a first step, not a promise. A red light says not to count on the
+  figures.
+- **"Make it work"** takes out the faults, then a stronger motor of the catalogue where only the drives fail (left out where
+  the search would take over 300 s), then a slower pace, then the optimiser to win time back. Weight, way and pauses
+  stay; what comes back was run and judged as it is. It is one step to undo.
+- **Planned against run**, the shipped cycles of 29 machines (the palletiser, tripod and wafer handler were not run): the plan
+  is 0.002 to 0.016 s below the run (deltas 0.707 against 0.720 s, T-gantry 6.067 against 6.080 s). The crane's analysis
+  covers two passes (`WarmStart::period`: its sway repeats only every second one), 14.09 s for a planned 7.04; the figures
+  are divided by the period, so its time, parts per hour and energy are those of one cycle. The expert's panels show
+  the time of the whole span as before.
+- **Found by the tests:** the winder's tension slider named a key its config has not (`web.wound_tension_n`, is
+  `roll.wound_tension_n`); the light theme's picked buttons were light cyan on light grey (now a dark teal, in the expert's
+  panels too).
+- **Not there:** the crane's shipped cycle fails its residual sway check and so is red at the first Start, which is right.
+  On the palletiser, the wafer handler, the tripod and the crane judging a cycle takes about a minute or more; it runs in
+  the background with progress and cancel. The seconds advised do not know the share of gravity or friction.

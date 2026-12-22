@@ -45,6 +45,8 @@ pub type Message = (&'static str, String);
 
 mod new_machine;
 pub use new_machine::{FAMILIES, NewMachine};
+mod simple;
+pub use simple::{Outcome, Verdicts};
 
 /// One group of the parameter panel: a config table and its scalar values.
 pub struct ParamGroup {
@@ -98,6 +100,8 @@ pub enum JobRef {
     Tuning,
     Report,
     Bands,
+    /// "Make it work" of the simple mode.
+    Fix,
 }
 
 /// What the analysis panel can compute. Each takes seconds, so each runs in a thread of its own.
@@ -708,7 +712,7 @@ const SENSITIVITY_KEYS: [&str; 6] = [
 ];
 const OPTIMISED_KEYS: [&str; 3] = ["ui-analysis-setting", "ui-analysis-before", "ui-analysis-after"];
 /// Every check a cycle can be judged by (`verdicts`); each has a label "check-<name>".
-const CHECKS: [&str; 58] = [
+pub const CHECKS: [&str; 58] = [
     "motor-peak",
     "motor-thermal",
     "stepper-synchronism",
@@ -1125,6 +1129,8 @@ pub struct Model {
     analysis_jobs: Vec<(Analysis, Config, Job<Report>)>,
     /// The mode list, the band runs over the cycle's traces and their job (`insight`).
     pub insight: crate::insight::Insight,
+    /// What the simple mode shows and has under way (`model/simple.rs`).
+    pub simple: simple::Simple,
 }
 
 /// A config without the names of its motor, gearbox and drive: what a motor search does not depend on, because it puts its
@@ -1178,7 +1184,7 @@ fn saved_text(config: &Config, text: &str) -> Result<String, Message> {
     Ok(if Config::parse(&kept).is_ok_and(|parsed| parsed.same_as(config)) { kept } else { plain })
 }
 
-fn texts(lang: &str, entry: &MachineEntry) -> Translations {
+pub(crate) fn texts(lang: &str, entry: &MachineEntry) -> Translations {
     let mut tr = translations(lang, entry);
     crate::I18N.iter().filter(|(l, _)| *l == lang).for_each(|(_, text)| tr.add(text));
     tr
@@ -1340,6 +1346,7 @@ impl Model {
             views: Default::default(),
             loop_response: Default::default(),
             insight: Default::default(),
+            simple: Default::default(),
         };
         model.target = model.config.f64s("start.pose").unwrap_or_default();
         model.show_parts();
@@ -2075,6 +2082,7 @@ impl Model {
                 Err(message) => self.say(message),
             }
         }
+        self.poll_simple();
         // A job stays until it has answered.
         let mut reports = Vec::new();
         self.analysis_jobs.retain(|(kind, config, job)| {
@@ -2565,6 +2573,7 @@ impl Model {
             || self.tuning_running()
             || self.analysis_running()
             || self.loop_response.running()
+            || self.fix_progress().is_some()
     }
 
     /// The progress (runs done and planned so far, the plan grows as the job goes) and the cancel switch of a
@@ -2576,6 +2585,7 @@ impl Model {
             JobRef::Tuning => self.tuning_job.as_ref().map(|j| j.progress.clone()),
             JobRef::Report => self.report_job.as_ref().map(|j| j.progress.clone()),
             JobRef::Bands => self.insight.band_job.as_ref().map(|j| j.progress.clone()),
+            JobRef::Fix => self.fix_progress(),
         }
     }
 

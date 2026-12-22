@@ -80,3 +80,13 @@ quantity-sling-angle = Sling angle from the vertical
 quantity-skew-angle = Skew angle of the bridge
 quantity-bridge-travel = Travel of one end carriage
 quantity-bridge-torque = Motor torque of one end carriage
+
+# The machine's card in the app's simple mode.
+machine-overhead-crane-simple = Crane under the hall roof
+machine-overhead-crane-simple-what = A bridge runs along the hall, a trolley runs across it, and a rope lifts the load.
+machine-overhead-crane-simple-for = Good for heavy loads. Watch how the load swings: that is the hard part here.
+# Failing checks in the words of the app's simple mode.
+simple-check-rope-max-tension = The load is too heavy for the rope.
+simple-check-rope-min-tension = The rope goes slack.
+simple-check-residual-sway = The load still swings when it should hang still.
+simple-check-hoist-brake = The brake is too weak to hold this load.
