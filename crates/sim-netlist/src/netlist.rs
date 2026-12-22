@@ -694,6 +694,85 @@ pub const NODES: &[(&str, &str, &[Field])] = &[
             POS,
         ],
     ),
+    (
+        "joint",
+        "A joint of a serial arm with the link it carries, in the order from the base to the tool; an arm has joints alone. The k-th joint is axis jk (its limits in [axis.jk]) and has motor k ([motor.k], [gearbox.k], ... over the shared tables, a sliding one on the [screw] or, where the file has one, the [rack]).",
+        &[
+            ID,
+            field("moves", Kind::Choice(&["turns", "slides"]), true, "Whether it turns its link or slides it."),
+            field(
+                "along",
+                Kind::Point,
+                false,
+                "The line it turns about or slides along, [x, y, z] in its own frame. Default [0, 0, 1].",
+            ),
+            field(
+                "at_m",
+                Kind::Point,
+                false,
+                "Where it sits on the link before it (the first: on the base), from that link's joint, [x, y, z], m. Default [0, 0, 0].",
+            ),
+            field(
+                "turned_rad",
+                Kind::Point,
+                false,
+                "How its frame is turned against the link before it: roll, pitch and yaw as in URDF, rad. Default [0, 0, 0].",
+            ),
+            field(
+                "min_rad",
+                Kind::Number,
+                false,
+                "Its lowest angle where it turns, rad; its stop. Without both ends the [joint]'s.",
+            ),
+            field("max_rad", Kind::Number, false, "Its highest angle where it turns, rad."),
+            field(
+                "min_m",
+                Kind::Number,
+                false,
+                "Its lowest place where it slides, m; its stop. Without both ends the [slide]'s.",
+            ),
+            field("max_m", Kind::Number, false, "Its highest place where it slides, m."),
+            field(
+                "ratio",
+                Kind::Number,
+                true,
+                "Its gear ratio, best its gearbox's by its path (\"gearbox.2.ratio\"); 1 on a screw.",
+            ),
+            field("mass_kg", Kind::Number, true, "The link's mass, kg."),
+            field(
+                "offset_m",
+                Kind::Point,
+                false,
+                "The link's centre of mass from the joint, [x, y, z], m. Default: halfway to the next joint (the last: to the tool).",
+            ),
+            field(
+                "inertias_kgm2",
+                Kind::Point,
+                false,
+                "The link's inertia about its centre of mass, [xx, yy, zz], kg m^2; or diameter_m.",
+            ),
+            field(
+                "products_kgm2",
+                Kind::Point,
+                false,
+                "Beside inertias_kgm2: its products [xy, xz, yz], kg m^2. Default 0.",
+            ),
+            field(
+                "diameter_m",
+                Kind::Number,
+                false,
+                "In place of inertias_kgm2: the inertia of a solid round bar of this diameter from the joint to the next one, m.",
+            ),
+            field("tool_m", Kind::Point, false, "On the last joint: the tool (the flange) from it, [x, y, z], m."),
+            field(
+                "tool_turned_rad",
+                Kind::Point,
+                false,
+                "On the last joint: how the tool is turned, roll, pitch and yaw, rad.",
+            ),
+            POS,
+        ],
+    ),
 ];
 
 /// The `[[machine.cylinder]]` nodes of a file (`Netlist::parse` has checked their fields), for `pneumatic::attach`.
@@ -908,7 +987,10 @@ pub struct GuideNode {
 }
 
 /// The `[machine]` part, read and checked; indices point into the node lists, motors in their order of the file.
+#[derive(Default)]
 pub struct Netlist {
+    /// The arm of a file of joints (`crate::joint`); its netlist has nothing else.
+    pub arm: Option<crate::joint::ArmNode>,
     pub axes: Vec<AxisNode>,
     pub motors: Vec<MotorNode>,
     pub sections: Vec<SectionNode>,
@@ -956,7 +1038,7 @@ impl Node<'_> {
         self.get(name).map_or(Ok(false), |v| v.as_bool().ok_or_else(|| ConfigError::Type(self.at(name))))
     }
     /// An optional [x, y, z], each a number or the path of one (as a number field).
-    fn point(&self, cfg: &Config, name: &str, refs: &mut Vec<String>) -> Result<Option<[f64; 3]>> {
+    pub(crate) fn point(&self, cfg: &Config, name: &str, refs: &mut Vec<String>) -> Result<Option<[f64; 3]>> {
         let Some(value) = self.get(name) else { return Ok(None) };
         let Some([x, y, z]) = value.as_array().map(Vec::as_slice) else {
             return Err(ConfigError::Type(self.at(name)));
@@ -1015,6 +1097,21 @@ pub(crate) fn number(cfg: &Config, value: &Value, at: &str, refs: &mut Vec<Strin
 
 fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// `machine.id` and `machine.name`, where given.
+fn machine_names(machine: &Table) -> Result<()> {
+    for (key, check) in [("id", true), ("name", false)] {
+        match machine.get(key) {
+            None => {}
+            Some(Value::String(text)) if !check || valid_id(text) => {}
+            Some(Value::String(_)) => {
+                return Err(ConfigError::Invalid(format!("machine.{key} (letters, digits, _ and - only)")));
+            }
+            Some(_) => return Err(ConfigError::Type(format!("machine.{key}"))),
+        }
+    }
+    Ok(())
 }
 
 impl Netlist {
@@ -1104,22 +1201,19 @@ impl Netlist {
         let (screws, racks, linears, rotaries) = (take("screw"), take("rack"), take("linear_motor"), take("rotary"));
         let (leans, worms, linkages, scissors) = (take("lean"), take("worm"), take("linkage"), take("scissor"));
         let (gantries, tcps) = (take("gantry"), take("tcp"));
+        let joints = take("joint");
+        if !joints.is_empty() {
+            machine_names(machine)?;
+            let others = NODES.iter().any(|(list, ..)| *list != "joint" && machine.contains_key(*list));
+            return crate::joint::read(cfg, &joints, others);
+        }
         // Pulleys, sections and bodies only where the motors drive belts and the axes move bodies: checked below.
         for (list, nodes) in [("axis", &axes), ("motor", &motors)] {
             if nodes.is_empty() {
                 return Err(ConfigError::Missing(format!("machine.{list}")));
             }
         }
-        for (key, check) in [("id", true), ("name", false)] {
-            match machine.get(key) {
-                None => {}
-                Some(Value::String(text)) if !check || valid_id(text) => {}
-                Some(Value::String(_)) => {
-                    return Err(ConfigError::Invalid(format!("machine.{key} (letters, digits, _ and - only)")));
-                }
-                Some(_) => return Err(ConfigError::Type(format!("machine.{key}"))),
-            }
-        }
+        machine_names(machine)?;
         if !scissors.is_empty() {
             let others = [
                 &pulleys, &sections, &bodies, &guides, &idlers, &frames, &spans, &screws, &racks, &linears, &rotaries,
@@ -1629,6 +1723,7 @@ impl Netlist {
             ));
         }
         Ok(Self {
+            arm: None,
             axes: axis_nodes,
             motors: motor_nodes,
             sections: section_nodes,

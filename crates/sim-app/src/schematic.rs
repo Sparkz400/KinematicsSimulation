@@ -234,11 +234,14 @@ fn free(taken: &[String], wanted: &str) -> String {
 /// The lists the editor offers: a linkage or a scissor stands alone in a file, so beside them nothing that needs a
 /// straight axis, and beside anything else neither of them.
 pub fn offered(all: &[Node]) -> Vec<&'static str> {
+    if all.iter().any(|n| n.list == "joint") {
+        return vec!["joint"];
+    }
     let alone = |list: &str| ["linkage", "scissor"].contains(&list);
     let shared = ["axis", "motor", "gearbox"];
     let has_alone = all.iter().any(|n| alone(n.list));
     let has_other = all.iter().any(|n| !alone(n.list) && !shared.contains(&n.list));
-    let lists = NODES.iter().map(|(list, ..)| *list);
+    let lists = NODES.iter().map(|(list, ..)| *list).filter(|l| *l != "joint");
     lists.filter(|l| shared.contains(l) || if alone(l) { !has_other && !has_alone } else { !has_alone }).collect()
 }
 
@@ -247,6 +250,9 @@ pub fn offered(all: &[Node]) -> Vec<&'static str> {
 /// value table the file lacks comes along.
 pub fn add(text: &str, list: &'static str, donors: &[&str]) -> Result<(String, String)> {
     let all = nodes(text)?;
+    if list == "joint" {
+        return add_joint(text, &all);
+    }
     let own = all.iter().find(|n| n.list == list).map(|n| (n.clone(), text));
     let donor =
         own.or_else(|| donors.iter().find_map(|d| Some((nodes(d).ok()?.into_iter().find(|n| n.list == list)?, *d))));
@@ -295,6 +301,52 @@ pub fn add(text: &str, list: &'static str, donors: &[&str]) -> Result<(String, S
         out = widen_poses(&out, 0.0)?;
     }
     Ok((add_block(&out, list, &values)?, id))
+}
+
+/// The lists of an arm with a number per joint, beside its poses.
+const PER_JOINT: [&str; 3] = ["kinematics.home_joints", "link_bending.outer_diameter_m", "link_bending.wall_m"];
+
+/// `text` with the lists of `PER_JOINT` changed.
+fn per_joint(text: &str, change: impl Fn(&mut Vec<Value>)) -> Result<String> {
+    let config = parse(text)?;
+    let mut out = text.to_string();
+    for path in PER_JOINT {
+        if let Some(mut list) = at(&config, path).and_then(Value::as_array).cloned().filter(|l| !l.is_empty()) {
+            change(&mut list);
+            out = set_path(&out, path, &Value::Array(list).to_string())?;
+        }
+    }
+    Ok(out)
+}
+
+/// An arm's `text` with one joint more at its end, where its tool was: like its last turning joint, with that one's limits.
+fn add_joint(text: &str, all: &[Node]) -> Result<(String, String)> {
+    let joints: Vec<&Node> = all.iter().filter(|n| n.list == "joint").collect();
+    let turns = |n: &&Node| n.values.get("moves").and_then(Value::as_str) == Some("turns");
+    let k = joints.iter().rposition(turns).ok_or(("schematic-no-node", "joint".to_string()))?;
+    let last = joints[joints.len() - 1];
+    let config = parse(text)?;
+    let sampled = |field: &str| joints[k].values.get(field).map(|v| resolved(&config, v));
+    let id = (1..).map(|n| format!("joint_{n}")).find(|id| all.iter().all(|n| n.id != *id)).unwrap_or_default();
+    let mut values = Table::from_iter([("id".to_string(), id.clone().into()), ("moves".to_string(), "turns".into())]);
+    for field in ["along", "min_rad", "max_rad", "mass_kg", "offset_m", "inertias_kgm2", "products_kgm2", "diameter_m"]
+    {
+        values.extend(sampled(field).map(|v| (field.to_string(), v)));
+    }
+    values.insert("ratio".into(), "gearbox.ratio".into());
+    let mut out = text.to_string();
+    for (field, to) in [("tool_m", "at_m"), ("tool_turned_rad", "turned_rad")] {
+        if let Some(v) = last.values.get(field) {
+            values.insert(to.into(), v.clone());
+            out = set_field(&out, &last.id, field, None)?;
+        }
+    }
+    let pos = last.pos().unwrap_or_default();
+    values.insert("pos".into(), whole([pos[0] + 200.0, pos[1]]));
+    let limits = at(&config, &format!("axis.j{}", k + 1)).and_then(Value::as_table);
+    out = copy_table(&out, limits, &format!("axis.j{}", joints.len() + 1))?;
+    out = per_joint(&widen_poses(&out, 0.0)?, |list| list.push(0.0.into()))?;
+    Ok((add_block(&out, "joint", &values)?, id))
 }
 
 fn whole(pos: [f32; 2]) -> Value {
@@ -359,6 +411,20 @@ fn poses(text: &str, change: impl Fn(&mut Vec<Value>)) -> Result<String> {
 pub fn remove(text: &str, gone: &[String]) -> Result<String> {
     let mut out = text.to_string();
     let all = nodes(text)?;
+    let joints: Vec<&Node> = all.iter().filter(|n| n.list == "joint").collect();
+    if let Some(k) = joints.iter().position(|j| gone.contains(&j.id)) {
+        // The others are told by their number: only the last one goes without renaming all after it.
+        if k + 1 < joints.len() || k == 0 {
+            return Err(("schematic-last-joint", joints[k].id.clone()));
+        }
+        out = per_joint(&poses(&out, |pose| pose.truncate(k))?, |list| list.truncate(k))?;
+        for b in blocks(&out).into_iter().rev() {
+            let own = PER_MOTOR_TABLES.iter().any(|t| b.name == format!("{t}.{}", k + 1));
+            if own || b.name == format!("axis.j{}", k + 1) {
+                out.replace_range(b.start..b.end, "");
+            }
+        }
+    }
     let axes: Vec<&Node> = all.iter().filter(|n| n.list == "axis").collect();
     for (k, axis) in axes.iter().enumerate().rev().filter(|(_, a)| gone.contains(&a.id)) {
         out = poses(&out, |pose| {
@@ -549,7 +615,7 @@ pub fn lacks(all: &[Node]) -> Vec<(String, Reason)> {
         let mut lack = |key: &'static str| out.push((n.id.clone(), (key, n.id.clone())));
         match n.list {
             "axis" if !names(&DRIVES, &n.id) => lack("schematic-axis-undriven"),
-            "axis" if !names(&["body", "linkage", "scissor", "joint"], &n.id) => lack("schematic-axis-empty"),
+            "axis" if !names(&["body", "linkage", "scissor"], &n.id) => lack("schematic-axis-empty"),
             "motor" if !names(&["gearbox", "linear_motor"], &n.id) => lack("schematic-motor-loose"),
             "gearbox" if !names(&["pulley", "screw", "rack", "rotary", "linkage", "scissor"], &n.id) => {
                 lack("schematic-gearbox-loose")
@@ -1140,7 +1206,7 @@ mod tests {
     #[test]
     fn every_file_opens_and_stays_byte_for_byte() {
         let all = files();
-        assert_eq!(all.len(), 17);
+        assert_eq!(all.len(), 18);
         for (name, text) in all {
             assert_eq!(tidy(&text).unwrap(), text, "{name}");
             let nodes = nodes(&text).unwrap();
@@ -1299,5 +1365,23 @@ mod tests {
         assert!(!renamed.contains("\"mx\"") && lacks(&nodes(&renamed).unwrap()).is_empty());
         assert_eq!(rename(&renamed, "left", "mx").unwrap(), text);
         assert_eq!(rename(&text, "mx", "my").unwrap_err().0, "schematic-bad-id");
+    }
+
+    /// An arm with a joint more and that joint away again is the arm it was; every arm on the way is a machine. A joint from
+    /// its middle stays.
+    #[test]
+    fn an_arm_grows_and_shrinks_at_its_end() {
+        let family = crate::model::FAMILIES.iter().find(|f| f.template().contains("[[machine.joint]]")).unwrap();
+        let text = tidy(family.template()).unwrap();
+        let (longer, id) = add(&text, "joint", &[]).unwrap();
+        let motors = |text: &str| {
+            let entry = sim_machines::load_text(text, "x").unwrap_or_else(|e| panic!("{e:?}"));
+            (entry.build)(&entry.config()).unwrap().motors().len()
+        };
+        assert_eq!((motors(&text), motors(&longer)), (4, 5));
+        let back = remove(&longer, &[id]).unwrap();
+        assert_eq!(parse(&back), parse(&text));
+        assert_eq!(remove(&text, &["arm2".into()]).unwrap_err().0, "schematic-last-joint");
+        assert_eq!(offered(&nodes(&text).unwrap()), ["joint"]);
     }
 }

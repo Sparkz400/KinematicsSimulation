@@ -164,6 +164,7 @@ fn shipped_motor_blocks_have_their_catalogue_motors_values() {
         "machines/delta-d3.toml",
         "machines/planar-delta.toml",
         "machines/scissor-lift.toml",
+        "machines/scara.toml",
     ] {
         blocks.push((file.to_string(), "", k, false));
     }

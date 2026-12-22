@@ -398,7 +398,11 @@ fn a_broken_gantry_or_tool_is_refused() {
     let refused = |text: &str, from: &str, to: &str| {
         let broken = text.replacen(from, to, 1);
         assert_ne!(broken, text, "the change applies");
-        match sim_netlist::from_text(&broken, true, "broken", &known).err().expect("a broken file loaded").0 {
+        match sim_netlist::from_text(&broken, true, "broken", &known, sim_machines::build_arm)
+            .err()
+            .expect("a broken file loaded")
+            .0
+        {
             ConfigError::Invalid(detail) => detail,
             other => panic!("{other:?}"),
         }
@@ -408,7 +412,8 @@ fn a_broken_gantry_or_tool_is_refused() {
     let raised = gantry.replacen("axes = [\"x\"]\npos = [750, 0]", "axes = [\"x\"]\noffset_m = [0.0, 0.0, 0.1]", 1);
     assert_ne!(raised, gantry, "the change applies");
     let build = |text: &str| {
-        let entry = sim_netlist::from_text(text, true, "offset", &known).unwrap_or_else(|e| panic!("{e:?}"));
+        let entry = sim_netlist::from_text(text, true, "offset", &known, sim_machines::build_arm)
+            .unwrap_or_else(|e| panic!("{e:?}"));
         (entry.build)(&entry.config()).unwrap()
     };
     let (plain, high) = (build(&gantry), build(&raised));
@@ -562,7 +567,8 @@ fn a_head_table_tcp_turns_the_tool_in_the_head_and_the_workpiece_on_the_table() 
         .replace("[0.45, 0.2, -0.12,", "[0.45, 0.2, -0.1,");
     assert_eq!(changed.matches("0.3, -0.1,").count() + changed.matches("0.2, -0.1,").count(), 5);
     let known: Vec<Config> = MACHINES.iter().map(|m| m.config()).collect();
-    let entry = sim_netlist::from_text(&changed, true, "head-table", &known).unwrap_or_else(|e| panic!("{:?}", e.0));
+    let entry = sim_netlist::from_text(&changed, true, "head-table", &known, sim_machines::build_arm)
+        .unwrap_or_else(|e| panic!("{:?}", e.0));
     let machine = (entry.build)(&entry.config()).unwrap();
     let z = &machine.axes()[2];
     assert!((z.min + 0.2 * 1f64.cos()).abs() < 1e-12, "Z under the C table from {}", z.min);

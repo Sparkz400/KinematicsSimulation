@@ -2435,7 +2435,7 @@ fn config_path(model: &Model, dialog: bool, save: bool, start: &str) -> Option<S
     let mut files = rfd::FileDialog::new().add_filter("toml", &["toml"]);
     // Machine files may be JSON (docs/machine-files.md); a config is saved as TOML.
     if !save {
-        files = files.add_filter("json", &["json"]);
+        files = files.add_filter("json", &["json"]).add_filter("urdf", &["urdf"]);
     }
     if let Some(folder) = typed.parent().filter(|folder| folder.is_dir()) {
         files = files.set_directory(folder);
