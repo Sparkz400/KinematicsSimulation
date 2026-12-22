@@ -1,0 +1,129 @@
+//! From a task to a machine, in the app: the task as a form (`TaskForm`), and what is taken over from the design search,
+//! from "why?" and from the searches for the best order and place (`TakeOver`). The computations are
+//! `sim_components::{synthesis, why, order}`; they run as jobs of `search_views::Views`.
+
+use crate::model::{Inputs, Message};
+use crate::search_views::supplies;
+use sim_components::order::Goal;
+use sim_components::synthesis::{self, Design, Effort, Parts, Proposal};
+use sim_components::task::Task;
+use sim_core::{Config, ConfigError, MachineEntry};
+use sim_machines::MACHINES;
+use std::sync::Mutex;
+
+/// A task as the form holds it, for `Task::parse`: millimetres where the panel shows millimetres are metres here.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaskForm {
+    pub pick: [f64; 3],
+    pub place: [f64; 3],
+    pub lift_m: f64,
+    pub dwell_s: f64,
+    pub payload_kg: f64,
+    pub per_min: f64,
+    /// How near the tool has to be when a dwell starts, m; 0: not judged.
+    pub accuracy_m: f64,
+    /// The room the machine has to fit into, by its middle and its size.
+    pub room: Option<[[f64; 3]; 2]>,
+    /// A task file in place of the fields; "" for the fields.
+    pub file: String,
+    /// The ids of the machines tried; none: every one that has laws of size.
+    pub machines: Vec<&'static str>,
+    /// The full search in place of the quick one.
+    pub thorough: bool,
+    pub goal: Goal,
+}
+
+impl Default for TaskForm {
+    fn default() -> Self {
+        Self {
+            pick: [-0.15, 0.0, 0.0],
+            place: [0.15, 0.0, 0.0],
+            lift_m: 0.025,
+            dwell_s: 0.035,
+            payload_kg: 1.0,
+            per_min: 90.0,
+            accuracy_m: 0.0,
+            room: None,
+            file: String::new(),
+            machines: Vec::new(),
+            thorough: false,
+            goal: Goal::Cycle,
+        }
+    }
+}
+
+/// The machines that can be designed: those with laws of size.
+pub fn designable() -> impl Iterator<Item = &'static MachineEntry> {
+    MACHINES.iter().copied().filter(|m| !m.design.is_empty())
+}
+
+fn refused(e: ConfigError) -> Message {
+    (e.key(), e.detail().to_string())
+}
+
+impl TaskForm {
+    /// The task file the form stands for.
+    pub fn text(&self) -> String {
+        let mut out = format!(
+            "pick = {:?}\nplace = {:?}\nlift_m = {:?}\ndwell_s = {:?}\npayload_kg = {:?}\nrate_per_min = {:?}\nmount = \"free\"\n",
+            self.pick, self.place, self.lift_m, self.dwell_s, self.payload_kg, self.per_min
+        );
+        if self.accuracy_m > 0.0 {
+            out += &format!("accuracy_m = {:?}\n", self.accuracy_m);
+        }
+        if let Some([centre, size]) = self.room {
+            out += &format!("[space]\ncentre_m = {centre:?}\nsize_m = {size:?}\n");
+        }
+        out
+    }
+
+    pub fn task(&self) -> Result<Task, Message> {
+        let file = self.file.trim();
+        if file.is_empty() {
+            return Task::parse(&self.text()).map_err(|e| ("ui-design-bad-task", e));
+        }
+        let bytes = std::fs::read(file).map_err(|e| ("ui-file-unreadable", format!("{file}: {e}")))?;
+        Task::parse(&sim_components::import::decode(&bytes)).map_err(|e| ("ui-file-line", format!("{file}: {e}")))
+    }
+}
+
+/// What a design search answered, with the task it was for.
+pub struct Designed {
+    pub task: Task,
+    pub found: Design,
+}
+
+/// The design search of the form, with the search tab's motors (supply, maker, series, gearboxes).
+pub fn design(inputs: &Inputs, seen: &Mutex<Vec<Proposal>>) -> Result<Designed, Message> {
+    let form = &inputs.task;
+    let task = form.task()?;
+    let machines: Vec<_> = designable()
+        .filter(|m| form.machines.is_empty() || form.machines.contains(&m.id))
+        .map(|m| (m, m.config()))
+        .collect();
+    let at = supplies(&inputs.search.vendor, &inputs.supply);
+    if at.is_empty() {
+        return Err(("ui-search-bad-supply", inputs.supply.clone()));
+    }
+    let series = inputs.series.trim();
+    let parts = Parts {
+        supplies: &|_: &Config| at.clone(),
+        wanted: &|article: &str| article.starts_with(series),
+        gearboxes: Some(inputs.gearboxes.trim()).filter(|g| !g.is_empty()),
+        prices: None,
+    };
+    let effort = if form.thorough { Effort::default() } else { Effort::quick() };
+    let found = synthesis::design(&task, &machines, &parts, effort, seen).map_err(refused)?;
+    Ok(Designed { task, found })
+}
+
+/// What of the found goes into the config or becomes the machine shown.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TakeOver {
+    /// A single change of "why?", by its place in the answer.
+    Lever(usize),
+    Order,
+    Place,
+    /// A proposal of the design search, by its place in `Design::all`: opened as the machine shown.
+    Proposal(usize),
+}

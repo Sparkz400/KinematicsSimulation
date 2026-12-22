@@ -10,6 +10,7 @@ __version__: str
 __all__ = [
     "Config", "Sim", "Job", "Cancelled", "machines", "signals", "label", "run", "analyze", "verdicts", "sizing", "sweep", "optimise", "fit", "identify",
     "step", "bode", "tuning", "margins", "modes", "sensitivity", "global_sensitivity", "replay", "compare", "report", "check_dataset", "fmu",
+    "why", "best_order", "best_place", "design",
     "accuracy", "__version__",
 ]
 
@@ -310,6 +311,31 @@ def replay(
 
 def compare(config: Config, *, effect: str, signals: Sequence[str] | None = None) -> dict[str, Any]:
     """The cycle with effects.<effect> on and off: time, <id>.on, <id>.off, and differences."""
+
+def why(config: Config, *, lang: Literal["en", "de"] = "en") -> dict[str, Any]:
+    """Where the cycle's time goes ("shares"), how it stands ("base"), the single changes that help most ("levers", each
+    with its "config"), and all of it in words ("sentences")."""
+
+def best_order(config: Config) -> dict[str, Any]:
+    """The cycle's jobs in the order with the shortest ways between them: order, ways_before_s, ways_after_s, proven, config."""
+
+def best_place(config: Config, *, goal: Literal["cycle", "energy", "reserve"] = "cycle") -> dict[str, Any]:
+    """Where in the working range the cycle's task runs best: places (columns), best (its row) and config."""
+
+def design(
+    task: str,
+    *,
+    machines: Sequence[str] | None = None,
+    supply: str = "400v",
+    series: str = "",
+    gearboxes: str | None = None,
+    prices: str | None = None,
+    quick: bool = False,
+    seed: int = 1,
+    lang: Literal["en", "de"] = "en",
+) -> dict[str, Any]:
+    """A machine for a task (the text of a task file, `prices` that of a price list): proposals (each with its config), or
+    near where nothing does it, ruled_out, failed, sets, simulated and sentences."""
 
 def report(config: Config, path: str | PathLike[str], *, bands: bool = False, lang: Literal["en", "de"] = "en") -> bool:
     """The sizing report as PDF (a path ending in .pdf) or HTML; True where no check failed. A check not judged is no

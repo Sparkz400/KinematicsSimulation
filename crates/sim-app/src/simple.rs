@@ -528,6 +528,7 @@ fn remedy(check: &str) -> &'static [&'static str] {
         // The way is what no pace and no weight changes.
         "collision"
         | "self-collision"
+        | "fits-space"
         | "singularity"
         | "crank-ball-joint"
         | "crank-dead-centre"

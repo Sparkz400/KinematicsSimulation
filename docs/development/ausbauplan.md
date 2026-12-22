@@ -1,6 +1,7 @@
 # Ausbauplan: vom Prüfwerkzeug zum Auslegungswerkzeug
 
-Stand 22. Dezember 2026, auf `main` e1bc8865 (Version 1.2.0). Nichts davon ist gebaut. Größen sind relativ
+Stand 22. Dezember 2026, auf `main` e1bc8865 (Version 1.2.0). Gebaut sind die Wellen 0 bis 2, was daraus wurde steht in
+[PROGRESS.md](PROGRESS.md). Größen sind relativ
 (S, M, L), keine Zeitangaben. Jede Zeile „Schnitt“ ist ein eigener Pull Request, der für sich nützlich ist.
 
 - [1. Ziel und Reihenfolge](#1-ziel-und-reihenfolge)

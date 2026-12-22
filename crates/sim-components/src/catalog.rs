@@ -915,6 +915,22 @@ pub fn drives_for(supply: &str) -> Vec<(&'static str, f64, f64)> {
     out
 }
 
+/// The motor of the supply `[parts]` names (400 V where it names none) with the least continuous torque above that of
+/// `cfg` (its parts put in), of those that turn as fast as `speed` (rad/s); of two alike the lighter. `None` for a linear
+/// motor and where there is no bigger one.
+pub(crate) fn next_motor(cfg: &Config, speed: f64) -> Option<(&'static str, &'static str)> {
+    let named = Parts::of(cfg).ok()?.supply;
+    let supply = *SUPPLIES.iter().find(|s| **s == named)?;
+    let rated = cfg.f64("drive.rated_torque_nm").ok().filter(|_| !is_linear_motor(cfg))?;
+    motor_articles_for(supply)
+        .into_iter()
+        .filter_map(|article| motor_data(article, supply).ok().map(|m| (article, m)))
+        // At least a twentieth more: the next winding of the same motor is no bigger motor.
+        .filter(|(_, m)| m.rated_torque > 1.05 * rated && m.max_speed >= speed)
+        .min_by(|(_, a), (_, b)| a.rated_torque.total_cmp(&b.rated_torque).then(a.mass.total_cmp(&b.mass)))
+        .map(|(article, _)| (article, supply))
+}
+
 /// The paired drive (`paired_drive`) and the next size down and up by rated output current among the supply's drives
 /// (`drives_for`): the largest with a lower rated current and the smallest with a higher one (of two alike, the higher
 /// maximum current). Smallest first; the paired one alone where it is not in the list, none where there is none.

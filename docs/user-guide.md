@@ -620,6 +620,61 @@ The gantry's lightest motor passes, but its cycle at the gantry's own axis limit
 
 The Python function `sizing` gives the same columns ([Python](python.md)).
 
+## From a task to a machine, and why a cycle takes as long as it does
+
+Four commands design instead of checking what is there. The app has them on the tab **Design**, its simple mode as **I have a
+task** above the machines' cards and **Why does it take this long?** under a result.
+
+### A machine for a task
+
+`sim-cli design TASK.toml` searches dimensions, place, speed limits, motors, gearboxes and drives together and proposes three
+machines: the lightest (with `--prices FILE` the cheapest), the fastest and the most economical, all of which do the task and
+pass every check. `--write PREFIX` writes them as configs.
+
+```text
+$ sim-cli design examples/design-task.toml --quick --series 1FK2 --write picker
+```
+
+The task file is the one of `compare-kinematics` with these keys more:
+
+| Key | Meaning |
+| --- | --- |
+| `[[job]]` with `pick`, `place` | Several jobs, done one after the other, in place of `pick` and `place` |
+| `accuracy_m` | How near to its target the tool has to be when a dwell starts (`settling`) |
+| `life_h` | The life the guides, gearboxes and bearings have to reach |
+| `max_power_w` | The most mean power from the supply (`supply-power`) |
+| `[space]` with `centre_m`, `size_m` | The room the whole machine has to stay in over its cycle (`fits-space`) |
+| `[[forbidden]]` with `name`, `centre_m`, `size_m` | Boxes it has to stay out of (`collision`) |
+| `mount = "free"`, or `[mount]` with `at_m`, `turn_deg` | Where the machine stands: searched; or at a place, turned by quarter turns about z. Left out: the task in the middle of the axes' ranges |
+| `[sizes]` | Dimensions kept to, by config key: a value or `[least, most]` |
+
+How it searches: a Latin hypercube of `--sets` sets of dimensions and places (2000, `--quick` 400) is weighed on the rigid
+machine, which costs no simulation: whether it reaches every point, fits the room and how its motors are strained. The best
+`--simulated` (50, `--quick` 5) and a few drawn at random are simulated with every motor that fits, then the best are refined
+in small steps and driven faster until a check fails. Everything proposed was simulated and judged. The full search also judges
+the proposals in the error bands. The result is the best found, not proven to be the best there is; the same `--seed` gives the
+same result. Where nothing does the task it says what comes nearest and what fails there, and exits 1.
+
+Which dimensions a machine may change stands in its `design.toml` ([config reference](config-reference.md#designtoml)). Without
+`--machines` every machine that has one is tried; `--machine-file` adds a machine file. The weight is that of the motors,
+gearboxes and moving structure, not of the frame. `examples/design-task.toml` has every key.
+
+### Why does the cycle take this long?
+
+`sim-cli why <machine>` splits the cycle time by its causes: an axis at its speed, acceleration or jerk limit, a motor at its
+torque, dwells, grippers, waiting for a sensor or a part, settling. Then it tries single changes, each in a run of its own, and
+says what each brings in time, energy and reserve: a limit 20 % higher, a dimension 10 % larger or smaller, a tenth less dwell,
+the next motor, a switch such as the friction feedforward. Where a check fails, the changes that make it pass or bring it nearer
+come first. Two changes together do not add up; for that there are `optimise` and `design`. In the app each has a button **Take
+over**, which one Undo takes back. The sizing report has the answer before its verdicts.
+
+### The best order and the best place
+
+`sim-cli order <machine>` puts the jobs of a cycle with several picks and places in the order with the shortest ways between
+them: up to twelve jobs proven, more by swapping. `sim-cli place <machine> --goal cycle|energy|reserve` moves and turns the
+whole task within the working range and simulates the best places; the table has every place tried, for a map. `--write FILE`
+writes the config with what was found.
+
 ## See which unknown parameters matter, and judge with error bands
 
 A config gives each uncertain value a low and a high bound in `[bounds]`, a table that mirrors the config:
@@ -2489,6 +2544,7 @@ The window has a bar on top (machine, language, run controls, units, theme and t
 | Analysis: Sensitivity | The eight parameters with `[bounds]` that the cycle depends on most |
 | Analysis: Optimise the cycle | The optimiser; with "error bands" ticked, its result has to pass in the bands too (the rows below the settings say how fast it got on the config as written and what that fails there). Below the table the front of energy per cycle against cycle time, the result marked. "Apply these settings to the running machine" puts its result into the config |
 | Motor search | Supply (230v, 400v, s120, s210new-230v/-400v or another maker's, e.g. beckhoff-400v), how the article numbers start (empty: every motor of the catalogue) and optionally a gearbox series such as `NRK` or `NRK070`; ticked, "Every axis of the catalogue" tries each motor on every catalogue axis of the machine's kind as well (`--axes`). "Search" runs every such motor on the cycle and lists them, passing ones first, cheapest first (installed mass stands in for the price), with gearbox, axis, the mass of motor and gearbox, the installed mass, and the check nearest to its limit or the reason a motor or an axis was not run. "Use" in a row names that motor, its supply, its gearbox, its drive and its axis in `[parts]` of the running config. The same as `sim-cli search` "Article number starts with" shows an example where empty; "Gearbox series" takes a series typed (a size prefix such as `NRK070` too) or picked from the list beside it (the catalogue's makers and their tables; empty keeps the config's gearbox, the ratio sweep's list likewise); "Rank by" picks one criterion from a list, and the field beside it takes a weighted mix. |
+| Design | "Why does the cycle take this long?", the best order of the jobs, the best place of the task with a map, and a machine for a task: the task as fields or a task file, the machines to try, and three proposals with their dimensions, parts and checks, the best compromises of weight against time, and "Open as machine". Cancel keeps the best of what was simulated. See [from a task to a machine](#from-a-task-to-a-machine-and-why-a-cycle-takes-as-long-as-it-does) |
 | Path | A file name, typed in. "Lines, arcs and splines" is a path file, planned within the axis limits or, ticked, "As fast as the motors allow"; "Poses at times" is a trajectory file. "Plan, run and analyse" plans the path from where the machine's setpoint stands (its first pose is the live setpoint: the simulation of its own stands its tool one rest sag off it, so that its setpoint is there), analyses it on a simulation of its own (duration, deviation by transition curves, path error, tool position error, loads, checks), draws the planned path as a plot in the panel and as a line in the 3D view, and has the machine in the 3D view run it. The same as `sim-cli analyze --path` or `--trajectory`. Below the tables, the path's operating points over the torque-speed curves, as for the cycle (`--points` with `--path`). On the delta, the workspace map: a horizontal slice at the height the slider sets, from the travel range to half its width beyond each side, each point coloured by the condition number of the Jacobian (1 dark, the rated `ratings.max_condition_number` light, red beyond it); faint where the arms reach but the machine does not go (outside the working envelope, beyond a joint's stop, above `workspace.max_condition_number`), empty out of reach; the frame is the travel range, and the pointer shows the condition number under it |
 | Trace, Mapping | A file name, typed in, and for a vendor's export its mapping file (as `--map` takes it; empty for a trace in the simulator's columns). "Replay and fit" replays the drive trace and shows per motor how far the simulation is from it (torque and following error, RMS and peak), per axis the fitted mass, friction and constant force next to the config's (on the delta, the SCARA and the arm the payload's factor and per motor added inertia, friction and constant torque), with what to change in the config; ticked, "Belt stiffness from the moves" adds the factor on the belts' stiffness (`fit --stiffness`, some twenty replays more); and per motor what the trace says by itself: inertia, friction, the loops' lags, each with its standard error and 95 % interval, and how well each model reproduces the trace. The same as `sim-cli replay`, `fit --trace` and `identify --trace`. The config's start pose has to be where the trace starts. Below, "Trace against replay": motor torque, motor speed and following error at the motor over the time, the trace solid and the simulation dashed, one colour per motor. "Export CSV" there writes them to a file the system's dialog asks for (`replay-overlay-<date>_<time>.csv` to start with), the same file as `sim-cli replay --out` Under the overlay, the residual: measured less simulated, per motor for the torque and the following error, on the overlay's time axis and cursor. |
 | Frequency response of the mechanics | From, to, frequencies and torque amplitude as `sim-cli sweep` takes them (5 to 500 Hz, 120, and 1.5 N m or 40 % of the drive's peak torque where that is less, at the start). "Measure every motor" measures the open-loop response from each motor's torque to its speed, as `sim-cli sweep --motor N` does for one: gain in dB and phase over the frequency, one line per motor, and per motor the dip where the load swings on the belt (resonance and damping ratio of the dip lowest in frequency; empty where the range does not hold a dip with both its flanks). The defaults show it on every motor of the default machines. Before, they did not: the amplitude was 0.05 N m, at which stiction holds the motors, not the range. Switching machine or opening a config sets the amplitude to that config's default unless another one was typed |

@@ -694,6 +694,99 @@ async def run_path(session: str, path: str, time_optimal: bool = False, ctx: Con
     }
 
 
+STANDING = ["cycle_s", "energy_j", "passes", "tightest_check", "tightest_utilisation", "failing"]
+
+
+@mcp.tool()
+async def why_this_cycle_time(
+    session: str, apply: int | None = None, save_as: str | None = None, ctx: Context | None = None
+) -> dict[str, Any]:
+    """Where the cycle's time goes (speed, acceleration, jerk or torque limit, dwell, gripper, settling) and which single
+    change helps most. `apply` (a lever's number, from 1) keeps the config with that change as session `save_as` (without
+    it, the session itself)."""
+    cfg = _config(session)
+    r = await _call(ctx, "why", ks.why, cfg)
+    levers = [
+        {"lever": i + 1, "what": lv["what"], "path": lv["path"], "from": _plain(lv["from"]), "to": _plain(lv["to"]),
+         **{k: _plain(lv[k]) for k in STANDING}}
+        for i, lv in enumerate(r["levers"])
+    ]
+    out: dict[str, Any] = {
+        "sentences": r["sentences"], "now": _plain(r["base"]), **_capped(levers, 10),
+        "notes": "Each lever is one change alone; two together do not add up. Shares come from the planned motion and the "
+        "simulated waits. " + ESTIMATES,
+    }
+    if apply is not None:
+        if not 1 <= apply <= len(r["levers"]):
+            raise ToolError(f"apply is {apply}; there are {len(r['levers'])} levers")
+        name = save_as or session
+        out["saved_as"] = name
+        out["session_dropped"] = _store(name, r["levers"][apply - 1]["config"])
+    return out
+
+
+@mcp.tool()
+async def best_order_and_place(
+    session: str, what: str = "place", goal: str = "cycle", save_as: str | None = None, ctx: Context | None = None
+) -> dict[str, Any]:
+    """`what` "order": the cycle's pick and place jobs in the order with the shortest ways between them. "place": where in
+    the working range the whole task runs best for `goal` ("cycle", "energy", "reserve"). `save_as` keeps the config with
+    it as a session."""
+    cfg = _config(session)
+    if what == "order":
+        r = await _call(ctx, "order", ks.best_order, cfg)
+        out: dict[str, Any] = {k: _plain(r[k]) for k in ("order", "ways_before_s", "ways_after_s", "proven")}
+        out["notes"] = "order numbers the jobs as they were. Ways come from the planned motion. " + ESTIMATES
+    elif what == "place":
+        r = await _call(ctx, "place", ks.best_place, cfg, goal=goal)
+        rows = _rows(r["places"])
+        out = {
+            "best": rows[r["best"]], "as_configured": rows[0], "places_tried": len(rows),
+            "places_not_reached": sum(1 for x in rows if x["refused"]),
+            "notes": "Best of the places tried on a grid; only the most promising were simulated. " + ESTIMATES,
+        }
+    else:
+        raise ToolError(f"what is {what!r}; give order or place")
+    if save_as:
+        out["saved_as"] = save_as
+        out["session_dropped"] = _store(save_as, r["config"])
+    return out
+
+
+@mcp.tool()
+async def design_machine(
+    task_toml: str,
+    machines: list[str] | None = None,
+    series: str = "",
+    supply: str = "400v",
+    thorough: bool = False,
+    save_as: str | None = None,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    """A machine for a task: sizes, place, pace and motors searched together, three proposals (lightest, fastest, most
+    economical). `task_toml` is a task file's text, positions in m, z up, e.g.
+    `pick = [-0.15, 0, 0]\nplace = [0.15, 0, 0]\nlift_m = 0.025\ndwell_s = 0.035\npayload_kg = 1.0\nrate_per_min = 90\nmount = "free"`;
+    also accuracy_m, life_h, max_power_w, [[job]], [space] and [[forbidden]] (centre_m, size_m), [sizes]. `machines` are
+    ids (default: every one that can be sized); a `series` such as "1FK2" makes it faster. `save_as` keeps the proposals as
+    sessions NAME-lightest, NAME-fastest and NAME-economical."""
+    r = await _call(
+        ctx, "design", ks.design, task_toml, machines=machines, series=series, supply=supply, quick=not thorough
+    )
+    keep = ["machine", "sizes", "origin", "turn_deg", "motor", "gearbox", "drive", "parts", "weight_kg", *STANDING]
+    of = lambda p: {k: _plain(p[k]) for k in keep}  # noqa: E731
+    out: dict[str, Any] = {
+        "proposals": {k: of(p) for k, p in r["proposals"].items()} if r["proposals"] else None,
+        "nearest": [of(p) for p in r["near"]],
+        "ruled_out": r["ruled_out"], "failed": r["failed"], "sets_weighed": r["sets"], "simulated": r["simulated"],
+        "notes": "The best found, not proven to be the best there is. weight_kg is without the frame. " + ESTIMATES,
+    }
+    if save_as and r["proposals"]:
+        out["saved_as"] = [f"{save_as}-{k}" for k in r["proposals"]]
+        for k, p in r["proposals"].items():
+            _store(f"{save_as}-{k}", p["config"])
+    return out
+
+
 @mcp.tool()
 async def find_motor(
     session: str,

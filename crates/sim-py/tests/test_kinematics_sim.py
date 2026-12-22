@@ -709,3 +709,42 @@ def test_a_value_that_never_ends_is_refused_not_a_crash():
     for endless in (loop, itertools.count()):
         with pytest.raises(ValueError):
             cfg["sim.dt_s"] = endless
+
+
+def test_why_order_place_and_design_match_the_cli(tmp_path):
+    axis = ks.machines()[1]["id"]  # the single belt axis
+    cfg = ks.Config(axis)
+    answer = ks.why(cfg)
+    rows = cli("why", axis)
+    shares = [r for r in rows if r["kind"] == "share"]
+    np.testing.assert_allclose([s["seconds"] for s in answer["shares"]], floats(shares, "seconds"), atol=1e-4)
+    levers = [r for r in rows if r["kind"] == "lever"]
+    assert [lv["path"] for lv in answer["levers"]] == [r["what"] for r in levers]
+    np.testing.assert_allclose([lv["cycle_s"] for lv in answer["levers"]], floats(levers, "cycle_s"), atol=1e-4)
+    # The config of a lever is the change made: it runs as the lever says.
+    lever = answer["levers"][0]
+    assert ks.analyze(lever["config"])["cycle_s"][0] == pytest.approx(lever["cycle_s"])
+    assert answer["sentences"] and ks.why(cfg, lang="de")["sentences"] != answer["sentences"]
+
+    with pytest.raises(ValueError):
+        ks.best_order(cfg)  # one job has no order
+    with pytest.raises(ValueError):
+        ks.best_place(cfg, goal="beauty")
+    found = ks.best_place(cfg, goal="energy")
+    rows = cli("place", axis, "--goal", "energy")
+    np.testing.assert_allclose(found["places"]["shift_x_m"], floats(rows, "shift_x_m"), atol=1e-4)
+    assert [r["best"] for r in rows].index("true") == found["best"]
+
+    task = 'pick = [-0.15, 0.0, 0.0]\nplace = [0.15, 0.0, 0.0]\ndwell_s = 0.05\npayload_kg = 5.0\nrate_per_min = 40\nmount = "free"\n'
+    file = tmp_path / "task.toml"
+    file.write_text(task, encoding="utf-8")
+    found = ks.design(task, machines=[axis], series="1FK2104", quick=True)
+    rows = cli("design", str(file), "--machines", axis, "--series", "1FK2104", "--quick")
+    for role in ("lightest", "fastest", "economical"):
+        row = next(r for r in rows if role in r["role"].split(";"))
+        mine = found["proposals"][role]
+        assert (mine["motor"], mine["meets"]) == (row["motor"], True)
+        assert mine["cycle_s"] == pytest.approx(float(row["cycle_s"]), abs=1e-4)
+        assert ks.analyze(mine["config"])["cycle_s"][0] == pytest.approx(mine["cycle_s"])
+    with pytest.raises(ValueError):
+        ks.design("pick = 3", machines=[axis])

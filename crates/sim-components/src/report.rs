@@ -316,6 +316,12 @@ pub fn make(
         }
     }
 
+    // A cycle that cannot be told apart (it waits longer than it lasts) has no such section.
+    if let Ok(answer) = crate::why::answer(entry, cfg) {
+        blocks.push(Block::Heading(t("report-why")));
+        blocks.extend(answer.sentences(sim.machine.axes(), 5, tr).into_iter().map(Block::Text));
+    }
+
     blocks.push(Block::Heading(t("report-verdicts")));
     blocks.push(Block::Text(t("report-verdicts-text")));
     let head = [

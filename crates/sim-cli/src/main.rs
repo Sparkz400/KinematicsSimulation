@@ -17,6 +17,7 @@ use sim_machines::{LANGUAGES, MACHINES, find, translations};
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod design;
 mod help;
 mod report;
 
@@ -71,7 +72,7 @@ const COMMON: [&str; 14] = [
     "--lang",
 ];
 /// Options without a value.
-const FLAGS: [&str; 10] = [
+const FLAGS: [&str; 11] = [
     "--cycle",
     "--time-optimal",
     "--bands",
@@ -81,6 +82,7 @@ const FLAGS: [&str; 10] = [
     "--stiffness",
     "--shapes",
     "--no-notch",
+    "--quick",
     "--help",
 ];
 /// The largest count any option takes: far more than a run could use, and exact as an f64.
@@ -385,6 +387,22 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         Some("fmu") => &["--binary", "--fmi"],
         Some("parameters") => &["--family"],
         Some("report") => &["--bands"],
+        Some("why") => &["--path", "--time-optimal"],
+        Some("order") => &["--write"],
+        Some("place") => &["--goal", "--write"],
+        Some("design") => &[
+            "--machines",
+            "--vendor",
+            "--series",
+            "--gearboxes",
+            "--prices",
+            "--sets",
+            "--simulated",
+            "--steps",
+            "--seed",
+            "--quick",
+            "--write",
+        ],
         Some("parts") => &["--prices"],
         _ => &[],
     }
@@ -434,6 +452,10 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some("parameters") => parameters(args, tr),
         Some("report") => report(args, tr),
         Some("parts") => parts(args, tr),
+        Some("why") => design::why(args, tr),
+        Some("order") => design::order(args, tr),
+        Some("place") => design::place(args, tr),
+        Some("design") => design::design(args),
         Some("stop") => stop(args, tr),
         Some("accuracy") => accuracy(args, tr),
         _ => Err(Failure("cli-usage", String::new())),

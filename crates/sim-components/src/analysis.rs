@@ -265,6 +265,9 @@ pub struct CycleLoad {
     /// first pass included (`Sim::least_clearance`), m; and the run's first contact with one.
     pub clearance: Option<f64>,
     pub contact: Option<crate::Contact>,
+    /// With `[space]`: the least distance from the machine to the walls of the room it is given over the cycle
+    /// (`space::margin`, every 10 ms), m; negative where it sticks out.
+    pub space_margin: Option<f64>,
     /// Where the machine has two parts not joined at its start pose: the least clearance between such parts over the
     /// whole run, as `clearance` (`Sim::own_parts`), m.
     pub own_clearance: Option<f64>,
@@ -610,6 +613,8 @@ pub struct Tally {
     /// The signal of the Jacobian's condition number, and its highest value.
     condition: Option<usize>,
     condition_peak: f64,
+    /// The least distance to the walls of `Sim::space` so far.
+    space_margin: f64,
     lowest_detuning: f64,
     /// The machine's rating checks, the places of their signal and `pair`, and per check the highest |signal| and the
     /// sums of the signal and its pair, one per sample.
@@ -870,6 +875,7 @@ impl Tally {
             lowest_detuning: 1.0,
             condition,
             condition_peak: 0.0,
+            space_margin: f64::INFINITY,
             checks,
             plan_checks,
             radial_peak: 0.0,
@@ -982,6 +988,13 @@ impl Tally {
             sim.machine.tool_state(&sim.state, &mut tool, &mut vel);
             let along: f64 = tool.iter().zip(&part).zip(&conveyor.direction).map(|((t, p), d)| (t - p) * d).sum();
             self.pick_tracking = self.pick_tracking.max(along.abs());
+        }
+        // The machine drawn for it: some hundred times a cycle, not every step.
+        if let Some(room) = &sim.space
+            && self.steps.is_multiple_of(10 * self.every)
+            && let Some(of) = crate::space::extent(sim.machine.as_ref(), &sim.state)
+        {
+            self.space_margin = self.space_margin.min(crate::space::margin(room, &of));
         }
         let sampled = self.steps.is_multiple_of(self.every);
         if sampled {
@@ -1354,6 +1367,7 @@ impl Tally {
                 .collect(),
             clearance: (!sim.obstacles.is_empty()).then_some(sim.least_clearance),
             contact: sim.contact.clone(),
+            space_margin: sim.space.is_some().then_some(self.space_margin),
             own_clearance: sim.own_parts.own.as_ref().map(|own| own.clearance),
             braking_power_peak: self.braking_peak,
             warm_start: None,
@@ -1668,7 +1682,11 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
-pub const RATINGS_BEYOND_DEFAULT: [&str; 229] = [
+pub const RATINGS_BEYOND_DEFAULT: [&str; 232] = [
+    // The room a machine is given (`space`), and the mean power it may take from the supply.
+    "space.centre_m",
+    "space.size_m",
+    "ratings.max_mean_power_w",
     // A guide's moment ratings (Mx, My, Mz), which its equivalent load takes where a machine gives the moments.
     "ratings.guide_moment_x_nm",
     "ratings.guide_moment_y_nm",
@@ -1935,7 +1953,7 @@ fn at_least(check: &'static str, motor: Option<usize>, value: f64, limit: f64) -
 
 /// The checks whose value has to stay at or above its limit ("belt-least-tension": above); every other check's value has to
 /// stay at or below it.
-pub const AT_LEAST: [&str; 11] = [
+pub const AT_LEAST: [&str; 12] = [
     "belt-least-tension",
     "pulley-bearing-life",
     "gearbox-life",
@@ -1947,12 +1965,17 @@ pub const AT_LEAST: [&str; 11] = [
     "strain-wave-life",
     "collision",
     "self-collision",
+    "fits-space",
 ];
 
 /// Above 1 it fails (but "belt-least-tension" at exactly 1). A check of `AT_LEAST` at or below zero (a contact, "collision" at no
 /// clearance; a belt section pushed, "belt-least-tension" with a negative tension) is infinitely far over: limit over value would
 /// be negative there, and read as a margin above 100 %.
 pub fn utilisation(v: &Verdict) -> f64 {
+    // A distance has no share of a limit of nothing: it fits or it does not.
+    if v.check == "fits-space" {
+        return if v.ok { 0.0 } else { f64::INFINITY };
+    }
     if AT_LEAST.contains(&v.check) && v.value <= 0.0 {
         return f64::INFINITY;
     }
@@ -1990,6 +2013,10 @@ pub fn utilisation(v: &Verdict) -> f64 {
 /// (`CycleLoad::condition_peak`, where the machine reports it) against `ratings.max_condition_number`: near a singularity
 /// the motors' torques and speeds for a tool force or speed grow without bound, and a tool force or speed for the motors'
 /// shrinks.
+///
+/// "fits-space" judges, with `[space]`, the least distance from the machine to the walls of the room it is given
+/// (`CycleLoad::space_margin`; less than a millimetre through one counts as touching it) against 0; "supply-power" the mean power the cycle takes from the supply
+/// (`supply_energy`) against `ratings.max_mean_power_w`.
 ///
 /// "belt-tooth-jump" judges, with effects.belt_tooth_jump, the jumps of the belt's teeth during the cycle against 0;
 /// "belt-span-resonance", with effects.belt_span_vibration, how close a span's first sideways mode came to an
@@ -2258,6 +2285,15 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
             limit,
             ok: clearance >= limit && clearance > 0.0,
         });
+    }
+    if let Some(margin) = load.space_margin {
+        // What stands on the room's floor sinks into it by the tenths of a millimetre its bearings give: that is no wall
+        // hit. [estimate] a millimetre is.
+        let margin = if margin > -1e-3 { margin.max(0.0) } else { margin };
+        out.push(at_least("fits-space", None, margin, 0.0));
+    }
+    if let Some(limit) = rating("max_mean_power_w") {
+        out.push(at_most("supply-power", None, supply_energy(cfg, load) / load.duration, limit));
     }
     if let (Some(value), Some(limit)) = (load.condition_peak, rating("max_condition_number")) {
         out.push(at_most("singularity", None, value, limit));
@@ -6583,6 +6619,7 @@ line_module_efficiency = 0.9
             belt_span_detuning: None,
             radial_load_peak: None,
             condition_peak: None,
+            space_margin: None,
             guide_load: Some((1500.0, 1000.0)),
             guide_speed: Some(0.25),
             guides: Vec::new(),

@@ -5,6 +5,8 @@
 //!
 //! Every long call releases the GIL, so Python threads can run several at once.
 
+mod design;
+
 use numpy::{PyArray1, PyArray2};
 use pyo3::exceptions::{PyKeyError, PyOverflowError, PyValueError};
 use pyo3::prelude::*;
@@ -2226,6 +2228,10 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(check_dataset, m)?)?;
     m.add_function(wrap_pyfunction!(fmu, m)?)?;
     m.add_function(wrap_pyfunction!(accuracy, m)?)?;
+    m.add_function(wrap_pyfunction!(design::why, m)?)?;
+    m.add_function(wrap_pyfunction!(design::best_order, m)?)?;
+    m.add_function(wrap_pyfunction!(design::best_place, m)?)?;
+    m.add_function(wrap_pyfunction!(design::design, m)?)?;
     m.add_function(wrap_pyfunction!(faults, m)?)?;
     m.add_function(wrap_pyfunction!(fault_run, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;

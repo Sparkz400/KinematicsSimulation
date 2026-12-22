@@ -196,6 +196,8 @@ pub struct Sim {
     pub warm_start: bool,
     /// The machine's loss powers, for the heated parts.
     losses: Vec<f64>,
+    /// The room the machine is given (`[space]`, `space::given`).
+    pub space: Option<sim_core::Aabb>,
     /// The obstacles of the config (`collision::obstacles`), each marked while a part of the machine touches it.
     pub obstacles: Vec<Obstacle>,
     /// effects.crash: an obstacle pushes back on a part that goes into it, with its contact stiffness and damping
@@ -752,6 +754,7 @@ impl Sim {
             thermal_feedback: cfg.bool("effects.thermal_feedback")?,
             warm_start: warm_start(cfg)?,
             losses: Vec::new(),
+            space: crate::space::given(cfg)?,
             obstacles: crate::collision::obstacles(cfg)?,
             crash: cfg.bool("effects.crash")?,
             min_clearance,
@@ -853,6 +856,7 @@ impl Sim {
         let warm_start = warm_start(cfg)?;
         let path = path_run(cfg)?;
         let loads = crate::disturb::Loads::new(cfg)?;
+        let space = crate::space::given(cfg)?;
         let (obstacles, crash, min_clearance) = (
             crate::collision::obstacles(cfg)?,
             cfg.bool("effects.crash")?,
@@ -955,7 +959,7 @@ impl Sim {
         (self.heated, self.part_heating) = (heated, part_heating);
         self.thermal_feedback = thermal_feedback;
         (self.warm_start, self.path) = (warm_start, path);
-        (self.obstacles, self.crash, self.min_clearance) = (obstacles, crash, min_clearance);
+        (self.space, self.obstacles, self.crash, self.min_clearance) = (space, obstacles, crash, min_clearance);
         let limits: Vec<f64> = self.machine.loose().iter().map(|(_, l)| l.limit).collect();
         self.sound = sound;
         machine.set_memory(&memory);
