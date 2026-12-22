@@ -1977,7 +1977,8 @@ impl<M: Mechanism> Machine for JointMachine<M> {
         let n = self.n();
         if self.elastic {
             for k in 0..n {
-                self.joints[k].drive.gearbox.commit(s[2 * n + k], s[k]);
+                let u = self.arm(s, k);
+                self.joints[k].drive.gearbox.commit_with(s[2 * n + k], s[k], u);
             }
         }
         // The joints' positions and speeds lead the state in both models (`arms`).

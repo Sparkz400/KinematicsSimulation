@@ -1388,7 +1388,8 @@ impl Machine for WaferHandler {
                 self.joints[k].gearbox.commit(s[2 * n + k], s[k]);
             }
             let x = self.planar_len();
-            self.lift.joint.gearbox.commit(s[x + 3], s[x]);
+            let u = self.lift.arm(&s[x..]);
+            self.lift.joint.gearbox.commit_with(s[x + 3], s[x], u);
         }
     }
 

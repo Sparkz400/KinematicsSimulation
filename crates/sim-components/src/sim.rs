@@ -598,8 +598,15 @@ fn slipped(machine: &dyn Machine) -> Vec<f64> {
     machine.loose().iter().map(|(_, l)| l.slipped).collect()
 }
 
-/// Gives the connections of a machine what those of another build of it have slipped (`slipped`), so that it stands where
-/// that one stands.
+/// Gives the connections of a machine all that those of another build of it have come to (limit, play, slip), so that it
+/// stands where that one stands and a limit that is still the same has not fallen.
+fn hand_loose(machine: &mut dyn Machine, old: &dyn Machine) {
+    for (l, (_, was)) in machine.loose_mut().into_iter().zip(old.loose()) {
+        *l = sim_core::Loose { end: l.end, geared: l.geared, pin_lever: l.pin_lever, ..*was };
+    }
+}
+
+/// Gives the connections of a machine what a snapshot's have slipped (`slipped`).
 fn hand_slipped(machine: &mut dyn Machine, slipped: &[f64]) {
     machine.loose_mut().into_iter().zip(slipped).for_each(|(l, s)| l.slipped = *s);
 }
@@ -706,7 +713,10 @@ impl Sim {
         faults.push(toml::Value::Table(one));
         let mut next = cfg.clone();
         crate::set_config_text(entry, &mut next, &format!("fault = {}", toml::Value::Array(faults)))?;
+        // A fault set or cleared in the run changes the machine's stored energy with no work done (`fault_energy`).
+        let before = self.machine.energy(&self.state);
         self.reconfigure(entry, &next)?;
+        self.fault_energy += self.machine.energy(&self.state) - before;
         *cfg = next;
         Ok(())
     }
@@ -782,11 +792,16 @@ impl Sim {
         self.thermal_feedback = thermal_feedback;
         (self.warm_start, self.path) = (warm_start, path);
         (self.obstacles, self.crash, self.min_clearance) = (obstacles, crash, min_clearance);
+        let limits: Vec<f64> = self.machine.loose().iter().map(|(_, l)| l.limit).collect();
         self.machine = machine;
         // The faults of the new config, each at the severity it has now (what the rebuilt machine is not yet at).
         (self.injection, self.model) = (injection, model);
         self.rebuild = rebuild_of(entry, cfg, &self.injection);
         self.apply_faults(false);
+        // The run goes on: a connection the new config loosens lets go of what stands beyond its limit.
+        for (l, was) in self.machine.loose_mut().into_iter().zip(limits).filter(|(l, was)| l.limit < *was) {
+            l.fell_from = was;
+        }
         self.feed_temperatures_back();
         self.substeps = substeps;
         Ok(())
@@ -1411,7 +1426,7 @@ impl Sim {
         }
         (r.last, r.steps_of) = (edits, moved);
         let before = self.machine.energy(&self.state);
-        hand_slipped(machine.as_mut(), &slipped(self.machine.as_ref()));
+        hand_loose(machine.as_mut(), self.machine.as_ref());
         self.state = machine.adopt_state(self.machine.as_ref(), &self.state);
         machine.set_memory(&self.machine.memory());
         let dropped = self.injection.dropped();
