@@ -183,13 +183,28 @@ pub fn faulty(parts: &[Part], motors: &[&str], fault: &str) -> Option<usize> {
     words.iter().find_map(of)
 }
 
+/// The time of the scene shown.
+fn shown_time(state: &State) -> f64 {
+    state.timeline.time.or_else(|| state.model.history.back().map(|row| row[0])).unwrap_or(0.0)
+}
+
+/// Whether the machine's belt is cut by the time shown (the config's fault "belt" / "cut", which acts from half on).
+pub fn belt_cut(state: &State) -> bool {
+    let now = shown_time(state);
+    state
+        .model
+        .fault_list()
+        .iter()
+        .any(|f| f.part == "belt" && f.kind == "cut" && f.severity >= 0.5 && f.start_s <= now)
+}
+
 /// The scene's parts the config's faults act on by the time shown, with what the faults panel calls each.
 pub fn faults(state: &State, scene: &Scene) -> Vec<(usize, String)> {
     let list = state.model.fault_list();
     if list.is_empty() {
         return Vec::new();
     }
-    let now = state.timeline.time.or_else(|| state.model.history.back().map(|row| row[0])).unwrap_or(0.0);
+    let now = shown_time(state);
     let motors: Vec<&str> = state.model.session.motors.iter().map(|m| m.id).collect();
     list.iter()
         .filter(|f| f.severity > 0.0 && f.start_s <= now)
