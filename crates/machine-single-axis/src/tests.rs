@@ -1970,6 +1970,62 @@ fn a_time_optimal_line_under_an_rms_limit_takes_the_hand_calculated_least_loss_t
     assert!(planned(&cfg, "line,0.9").1 < 0.8 * by_hand);
 }
 
+/// The shipped cycle timed time-optimal with the drive rated 0.16 A, too little for it at full speed: it runs slower,
+/// says so with the time at full speed (that of the plan without the limits), and keeps the rating. With the shipped
+/// rating nothing is slowed and nothing said. Without dwells, and with one move alone (the way out, and back at once
+/// with the same dwell), it passes as well. A config changed while the cycle runs is taken: the cycle goes on in its new time.
+#[test]
+fn a_cycle_slowed_for_its_motor_says_so_with_its_time_at_full_speed() {
+    use sim_components::analysis::{analyse_cycle_with, verdicts};
+    let mut quick = ideal_rigid_quick();
+    quick.set_text("profile.cycle_timing = \"time_optimal\"").unwrap();
+    let mut small = quick.clone();
+    small.set_text("ratings.drive_rated_current_a = 0.16").unwrap();
+    let run = |cfg: &Config| {
+        let mut sim = Sim::new(&ENTRY, cfg).unwrap();
+        let load = analyse_cycle_with(&mut sim, false).unwrap();
+        let current = verdicts(cfg, &load).unwrap().into_iter().find(|v| v.check == "drive-current").unwrap();
+        (load.duration, load.unslowed, current.ok, current.value)
+    };
+    let mut free = small.clone();
+    free.set_text("profile.time_optimal_cycle_limits = false").unwrap();
+    let (full, none, ok, _) = run(&free);
+    assert!(none.is_none() && !ok);
+    let (time, unslowed, ok, current) = run(&small);
+    assert!(ok && time > 1.1 * full, "{time} s, {current} A");
+    assert!((unslowed.unwrap() - full).abs() < 0.01, "{unslowed:?} against {full} s");
+    let (time_quick, none, ..) = run(&quick);
+    assert!(none.is_none() && (time_quick - full).abs() < 1e-9);
+
+    // No dwell at all: the RMS current has no rest to fall in, so the cycle is slower on the way.
+    let segments = |dwell: f64| {
+        let text = small.to_text().unwrap();
+        let lines =
+            text.lines().map(|l| if l.starts_with("dwell_s") { format!("dwell_s = {dwell:?}") } else { l.into() });
+        Config::parse(&lines.collect::<Vec<String>>().join("\n")).unwrap()
+    };
+    let (at_once, _, ok, _) = run(&segments(0.0));
+    assert!(ok && at_once > time - 0.2 && at_once < time, "{at_once} s without, {time} s with 0.1 s of dwell");
+
+    // Changed under way: the same figures as built with it.
+    let mut sim = Sim::new(&ENTRY, &quick).unwrap();
+    sim.command(sim_components::Command::StartCycle).unwrap();
+    while sim.time() < 0.3 {
+        sim.step();
+    }
+    sim.reconfigure(&ENTRY, &small).unwrap();
+    let mut passes = Vec::new();
+    while passes.len() < 4 {
+        let before = sim.control.cycle_passes();
+        sim.step();
+        if sim.control.cycle_passes() != before {
+            passes.push(sim.time());
+        }
+        assert!(sim.time() < 20.0 && sim.control.fault.is_none());
+    }
+    assert!((passes[3] - passes[2] - time).abs() < 2e-3, "{passes:?}, {time} s");
+}
+
 /// The motor of a hanging axis gives 39.227 N * 0.02 m / 5 = 0.1569 N m for the carriage's weight alone, 0.349 A at k_t =
 /// 0.45 N m/A: a drive rated at 0.3 A cannot even hold it, and no cycle and no path passes, however slow. Both are refused
 /// with a message of their own; a program with a feed on every move, which the limits could not slow, is planned.

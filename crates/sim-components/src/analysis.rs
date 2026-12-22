@@ -230,6 +230,10 @@ pub struct CycleLoad {
     /// No sample of the pass fell in the second half of a dwell (a cycle without dwells, or one on a conveyor, whose
     /// grips follow the belt): the dwell errors are 0 without being measured, and "settling" is not judged.
     pub undwelt: bool,
+    /// Where `profile.time_optimal_cycle_limits` slowed a time-optimal cycle: how long it takes as fast as the motors
+    /// allow at each point of its path, s (`Controller::unslowed`, a config's path: `Sim::unslowed_path`); `None` for a
+    /// cycle that is not slowed.
+    pub unslowed: Option<f64>,
     /// The setpoint stood still the whole pass: the tracking errors are those of a tool at rest, and "tracking" is not
     /// judged.
     pub unmoved: bool,
@@ -1270,6 +1274,7 @@ impl Tally {
             dwell_error_peak: self.dwell_error[0],
             unmeasured: self.groups.each_ref().map(Vec::is_empty),
             undwelt: !self.dwelt,
+            unslowed: sim.control.unslowed().filter(|_| sim.path.is_none()),
             unmoved: !self.moved,
             // + 0.0: a machine without turning axes keeps the peaks' start of -0.0, which printed as "-0.000e0".
             path_angle_error_peak: self.path_error[1].0 + 0.0,
@@ -1428,7 +1433,9 @@ pub fn analyse_cycle_with(sim: &mut Sim, views: bool) -> Result<CycleLoad, Comma
     // Every sequential batch of cycles (searches, the sweeps below) goes through here: where a job is cancelled.
     check_cancelled();
     if let Some(points) = sim.plan_configured_path() {
-        return analyse_trajectory_with(sim, points?, views);
+        let points = points?;
+        let unslowed = sim.unslowed_path(&points).map(|end| end + TRAJECTORY_REST_S);
+        return analyse_trajectory_with(sim, points, views).map(|load| CycleLoad { unslowed, ..load });
     }
     sim.command(Command::StartCycle)?;
     let warm = sim.warm_start && !fed_back_rises(sim).is_empty();
@@ -6233,6 +6240,7 @@ line_module_efficiency = 0.9
             dwell_angle_error_peak: 0.0,
             unmeasured: [false; 2],
             undwelt: false,
+            unslowed: None,
             unmoved: false,
             path_error_series: Vec::new(),
             tripped: false,

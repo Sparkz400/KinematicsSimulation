@@ -910,6 +910,15 @@ impl Sim {
         }))
     }
 
+    /// How long the config's path takes without the limits over the cycle, where they slowed it to `points`, s.
+    pub(crate) fn unslowed_path(&mut self, points: &[(f64, Vec<f64>)]) -> Option<f64> {
+        let limits = self.cycle_limits.take()?;
+        let without = self.plan_configured_path().and_then(Result::ok);
+        self.cycle_limits = Some(limits);
+        let (slowed, end) = (points.last()?.0, without?.last()?.0);
+        (end < slowed).then_some(end)
+    }
+
     /// `run` planned from where the machine stands (see `plan_configured_path`); a text that does not read is refused
     /// with the reader's error, which has the line.
     pub fn plan_run(&self, run: &PathRun) -> Result<Vec<(f64, Vec<f64>)>, PathRunError> {

@@ -266,6 +266,8 @@ pub struct Controller {
     /// own `tension_band`, less `profile.tension_margin_n` on both; unbounded where the config has none) and the share of the room to them
     /// (`profile.tension_reserve`), each gearbox's output torque rating and the guides' load rating (`path::PlanLimits`).
     plan_limits: path::PlanLimits,
+    /// The cycle's time without `plan_limits.cycle` where that slows it (`cycle_budgets`), s.
+    unslowed: Option<f64>,
     /// Each motor's DC link room above the bus, J (`dc_link_room`).
     #[serde(default)]
     dc_link_rooms: Vec<Option<f64>>,
@@ -526,6 +528,7 @@ impl Controller {
             setpoint_ticks: 1,
             blend_time: 0.0,
             plan_limits: path::PlanLimits::new(1.0, [f64::NEG_INFINITY, f64::INFINITY, 1.0]),
+            unslowed: None,
             dc_link_rooms: Vec::new(),
             friction_signals: Vec::new(),
             path_tolerance: path::Tolerance::default(),
@@ -1020,7 +1023,7 @@ impl Controller {
             let tolerance =
                 path::Tolerance { corner: segment.corner.unwrap_or(path_tolerance.corner), ..path_tolerance };
             let planned = path::plan(machine.axes(), from, pieces, profile_cycle, tolerance, path::ARC_SLACK);
-            if planned.map_or(true, |points| !points.iter().all(|(_, pose)| near_start(machine, from, pose))) {
+            if planned.map_or(true, |points| !all_near_start(machine, from, &points)) {
                 return Err(ConfigError::Invalid(format!("cycle.segment[{i}].via")));
             }
         }
@@ -1315,7 +1318,8 @@ impl Controller {
         if points.len() < 2
             || points[0].0 != 0.0
             || !rising
-            || !points.iter().all(|(t, pose)| t.is_finite() && near_start(machine, &points[0].1, pose))
+            || !points.iter().all(|(t, _)| t.is_finite())
+            || !all_near_start(machine, &points[0].1, &points)
         {
             return Err(CommandError { key: "error-trajectory" });
         }
@@ -1639,11 +1643,7 @@ impl Controller {
         // An arc or a spline can swing out of the range although every point given is inside. Said here,
         // because `Command::Trajectory` refuses such poses with a message about poses at times.
         let reachable = |points: &[(f64, Vec<f64>)]| {
-            if points.iter().all(|(_, pose)| near_start(machine, start, pose)) {
-                Ok(())
-            } else {
-                Err(CommandError { key: "error-path-range" })
-            }
+            if all_near_start(machine, start, points) { Ok(()) } else { Err(CommandError { key: "error-path-range" }) }
         };
         let within_axis_limits = || {
             let (cycle, slack) = (self.profile_cycle, machine.setpoint_slack());
@@ -1690,17 +1690,25 @@ impl Controller {
         )
     }
 
-    /// A cycle segment's plan as fast as the motors allow, its straight way where it has no via points.
-    fn plan_segment(
+    /// A cycle segment's path as the time-optimal plan reads it, its straight way where it has no via points.
+    fn read_segment(
         &self,
         machine: &dyn Machine,
         from: &[f64],
         segment: &Segment,
-        budgets: &cycle::Budgets,
-    ) -> std::result::Result<Vec<(f64, Vec<f64>)>, CommandError> {
+    ) -> std::result::Result<path::TimeOptimalPath, CommandError> {
         let straight = [Piece::Line(segment.target.clone())];
         let pieces = segment.path.as_deref().unwrap_or(&straight);
-        self.plan_time_optimal_from(machine, from, pieces, self.segment_tolerance(segment), budgets)
+        path::read_time_optimal(
+            machine,
+            &self.motor_drives(machine),
+            &self.plan_limits,
+            from,
+            pieces,
+            self.profile_cycle,
+            self.segment_tolerance(segment),
+            path::ARC_SLACK,
+        )
     }
 
     /// The tolerances a segment's path is planned within: the config's, or the segment's own at the corners.
@@ -2939,7 +2947,10 @@ impl Controller {
         let segment = &self.segments[next];
         let tolerance = self.segment_tolerance(segment);
         let time_optimal = (self.cycle_time_optimal && !at_target(&self.set_pos, &segment.target))
-            .then(|| self.plan_segment(machine, &self.set_pos, segment, &self.plan_limits.cycle))
+            .then(|| {
+                let path = self.read_segment(machine, &self.set_pos, segment)?;
+                path.timed(machine.axes(), &self.plan_limits.cycle, self.profile_cycle)
+            })
             .and_then(|planned| planned.ok());
         let planned = time_optimal.or_else(|| {
             self.segments[next].path.as_ref().and_then(|pieces| {
@@ -2949,9 +2960,7 @@ impl Controller {
             })
         });
         self.motion = match planned {
-            Some(points) if points.iter().all(|(_, pose)| near_start(machine, &self.set_pos, pose)) => {
-                trajectory(points, self.spline_c2)
-            }
+            Some(points) if all_near_start(machine, &self.set_pos, &points) => trajectory(points, self.spline_c2),
             _ => Motion::Moving {
                 mv: Move::with_law(
                     &self.set_pos,
@@ -3365,13 +3374,21 @@ fn range_error(machine: &dyn Machine, target: &[f64], path: String) -> ConfigErr
     }
 }
 
-/// A pose a path from `start` may go to. The setpoint at rest is where the motors stand, up to
+/// Whether every pose is one a path from `start` may go to. The setpoint at rest is where the motors stand, up to
 /// `Machine::setpoint_slack` from the tool (at an end of a stroke, beyond it), so a path may start that far outside
 /// the range or the envelope, and no further: a pose within the slack of the start is judged with the slack; any other
 /// within the range, except that on an axis whose start lies beyond an end it may stay as far beyond as the start is
 /// (a path along that end), and within the envelope, with the slack only if the start is outside it. Until 13 November 2026 every pose had the slack,
 /// which let a delta's path run 1.4 mm beyond its 0.6 m range where a move there was refused.
-fn near_start(machine: &dyn Machine, start: &[f64], pose: &[f64]) -> bool {
+fn all_near_start(machine: &dyn Machine, start: &[f64], points: &[(f64, Vec<f64>)]) -> bool {
+    // Solved once, not for every pose: an arm's inverse takes some 0.3 ms.
+    let from = std::cell::OnceCell::new();
+    let from =
+        || *from.get_or_init(|| if machine.unreachable(start, 0.0).is_some() { machine.setpoint_slack() } else { 0.0 });
+    points.iter().all(|(_, pose)| near_start(machine, start, &from, pose))
+}
+
+fn near_start(machine: &dyn Machine, start: &[f64], start_slack: &dyn Fn() -> f64, pose: &[f64]) -> bool {
     let slack = machine.setpoint_slack();
     if pose.len() == start.len() && pose.iter().zip(start).map(|(p, s)| (p - s) * (p - s)).sum::<f64>().sqrt() <= slack
     {
@@ -3384,9 +3401,7 @@ fn near_start(machine: &dyn Machine, start: &[f64], pose: &[f64]) -> bool {
         && pose.iter().zip(start).zip(axes).all(|((t, s), a)| {
             t.is_finite() && *t >= a.min - beyond(*s, a).0 - ROUNDING && *t <= a.max + beyond(*s, a).1 + ROUNDING
         })
-        && machine
-            .unreachable(pose, ROUNDING + if machine.unreachable(start, 0.0).is_some() { slack } else { 0.0 })
-            .is_none()
+        && machine.unreachable(pose, ROUNDING + start_slack()).is_none()
 }
 
 /// What a pose away from the start may be off the range by rounding alone: an arc along the rim of a cylindrical

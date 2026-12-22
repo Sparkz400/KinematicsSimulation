@@ -314,6 +314,7 @@ ui-search-rank-error = following error
 ui-search-rank-thermal = thermal
 ui-search-rank-inertia = inertia ratio
 ui-search-rank-drive = drive
+ui-search-rank-time = cycle time
 ui-search-rank-price = price
 ui-search-duties-placeholder = light.toml=3; heavy.toml
 ui-search-run = Search
@@ -333,6 +334,7 @@ ui-search-axis-speed = Axis limits above the axis speed or acceleration
 ui-search-tightest = Tightest check
 ui-search-share = Value / limit
 ui-search-estimated = Estimated
+ui-search-slowed = slowed (cycle / at full speed [s]: { $arg })
 ui-estimate-motor-winding = winding resistance and inductance
 ui-estimate-motor-thermal-time = motor thermal time constant
 ui-estimate-motor-pole-pairs = pole pairs
@@ -358,7 +360,7 @@ ui-search-drives-paired = the paired one
 ui-search-drives-neighbours = and one size down and up
 ui-search-drives-all = every drive of the supply
 ui-search-rank-by = Rank by
-ui-search-rank-by-hint = cost, margin, energy, error, thermal, inertia or drive; or a weighted mix such as cost=1,energy=0.5
+ui-search-rank-by-hint = cost, margin, energy, error, thermal, inertia, drive or time; or a weighted mix such as cost=1,energy=0.5
 ui-search-motor-id = Motor
 ui-search-motor-all = every motor
 ui-search-duties = Duty mix
