@@ -1388,6 +1388,17 @@ fn a_few_points_give_the_margins_of_a_loop_that_crosses_over_below_the_band() {
     a_few_points_give_the_margins_of_all(axis, cfg, &[("belt.damping_n_s_m".into(), 50.0, 400.0)]);
 }
 
+/// With its gear at its softest and a gain of 0.25 the press's loop crosses over twice, at 89.8 Hz (55.0 degrees) and at 228.5 Hz (45.1),
+/// where the config as it is does once: an estimate corrected by that one's error missed the second.
+#[test]
+fn a_few_points_give_the_margins_of_the_press_with_its_gear_at_its_softest() {
+    let press = sim_machines::find("toggle-press").unwrap();
+    let edits =
+        ["effects.motor_friction = false", "effects.joint_friction = false", "drive.velocity_kp_nm_s_rad = 0.25"];
+    let cfg = config_of(&press.config(), &edits);
+    a_few_points_give_the_margins_of_all(press, cfg, &[("gearbox.stiffness_nm_rad".into(), 25000.0, 25000.0)]);
+}
+
 /// Without friction the loop is all but linear, with a resonance beside each crossing.
 #[test]
 fn a_few_points_give_the_margins_of_the_gantry_at_a_pose_of_its_cycle() {
