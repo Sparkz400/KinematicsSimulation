@@ -747,6 +747,26 @@ impl Machine for Delta4 {
             self.tool.gearbox.commit(rotor, c);
         }
     }
+    /// The arms' and the rods' (the D3's); a loose platform's tilt leaves the tool's turn alone.
+    fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
+        self.arms.fault_parts()
+    }
+    fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
+        self.arms.set_fault(part, kind, severity)
+    }
+    fn fault_event(&mut self, state: &mut [f64], part: &str, kind: &str, severity: f64) {
+        self.arms.fault_event(&mut state[..self.n3], part, kind, severity);
+    }
+    fn breakage(&self) -> Vec<f64> {
+        self.arms.breakage()
+    }
+    fn set_breakage(&mut self, breakage: &[f64]) {
+        self.arms.set_breakage(breakage);
+    }
+    fn loose_states(&self) -> Option<usize> {
+        self.arms.loose_states()
+    }
+
     /// The arms' gearboxes, then the tool's.
     fn memory(&self) -> Vec<f64> {
         [self.arms.memory(), self.tool.gearbox.anchor.to_vec()].concat()
