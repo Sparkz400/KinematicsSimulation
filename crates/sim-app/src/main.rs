@@ -429,12 +429,10 @@ fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut floors: ResMut<Assets<stage::FloorMaterial>>,
 ) {
-    gizmo_configs.config_mut::<PathGizmos>().0.line.width = 5.0;
+    stage::line_widths(&mut gizmo_configs, 1.0);
     // The panels get a camera of their own: the 3D view is a picture among them (`ViewPicture`).
     egui_settings.auto_create_primary_context = false;
-    let (plan, _) = gizmo_configs.config_mut::<PlanLine>();
-    (plan.line.width, plan.depth_bias) = (7.0, PLAN_BEHIND);
-    gizmo_configs.config_mut::<DefaultGizmoConfigGroup>().0.line.width = 3.0;
+    gizmo_configs.config_mut::<PlanLine>().0.depth_bias = PLAN_BEHIND;
     commands.insert_resource(Shapes {
         cube: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
         cylinder: meshes.add(Cylinder::new(0.5, 1.0)),
