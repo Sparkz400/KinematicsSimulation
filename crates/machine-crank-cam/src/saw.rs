@@ -67,6 +67,7 @@ pub fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
     // The mesh friction's bristle capped by the lighter of the rotor and the carriage (`Converter::apply_to`).
     let carriage = cfg.positive("mass.carriage_kg")?;
     rack.converter().apply_to(cfg, &mut joint, carriage)?;
+    joint.gearbox.loose.end = sim_core::LooseEnd::Pinion;
     let lever = rack.radius();
     let (speed, acc) = (cfg.positive("material.speed_m_s")?, cfg.positive("saw.sync_acceleration_m_s2")?);
     let window = cfg.positive("saw.cut_window_m")?;

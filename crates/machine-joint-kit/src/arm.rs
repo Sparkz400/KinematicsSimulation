@@ -37,10 +37,15 @@ use sim_components::beam::{
 use sim_components::catalog::{GUIDE_CARRIAGES, motor_config};
 use sim_components::chain::{FlexCoupling, FlexKind, FlexMode, JOINT_KEYS, MOTOR_IDS, MOTOR_KEYS, Mechanism};
 use sim_components::joint::RotaryJoint;
-use sim_components::rigid::{Body, BodyState, Chain, Inertial, M3, V3, add, cross, dot, exp, matmul, mul, transpose};
+use sim_components::rigid::{
+    Body, BodyState, Chain, Inertial, M3, V3, about, add, cross, dot, exp, matmul, mul, transpose,
+};
 use sim_components::transmission::{BallScrew, RackPinion, StrainWave};
 use sim_core::{Config, ConfigError, Label, Machine, Part, RatingCheck, Scene, Shape, SignalInfo};
 use std::f64::consts::TAU;
+
+mod failures;
+use failures::Failures;
 
 const BUILTIN: [(&str, &str); 6] = [
     ("builtin:six-axis", include_str!("../urdf/six-axis.urdf")),
@@ -115,6 +120,8 @@ pub struct Arm {
     angular_limits: Option<[f64; 2]>,
     /// The config's limits behind `angular_limits`: the turn axes' `max_velocity_rad_s` and `max_acceleration_rad_s2`.
     angular_keys: [Vec<String>; 2],
+    /// What of it has failed (`failures`); set at the end of the build.
+    failures: Option<Box<Failures>>,
 }
 
 /// A link's mode (effects.link_bending) as a cantilever from its joint: from the joint's origin to the next joint (the
@@ -896,6 +903,7 @@ pub fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
                 joint.gearbox.ratio = ratios[k];
                 joint.coupled = ratios[k] == 1.0;
                 rack.converter().apply_to(own, &mut joint, beyond)?;
+                joint.gearbox.loose.end = sim_core::LooseEnd::Pinion;
                 racks[k] =
                     Some((rack.clone(), joint.extra_efficiency, own.f64("ratings.shaft_max_radial_load_n").ok()));
                 (joint, Some(rack.radius()))
@@ -1019,6 +1027,7 @@ pub fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
         rocking,
         angular_limits: None,
         angular_keys: [Vec::new(), Vec::new()],
+        failures: None,
     };
     arm.built = arm.chain.bodies.iter().map(|b| b.inertial).collect();
     // The bending modes' masses are taken at zero joints (`flex_modes`), where a four-bar on them must be regular: a
@@ -1033,6 +1042,7 @@ pub fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
         let exact = |l: &BentLink| l.shape.is_none() && l.kind != FlexKind::Twist;
         arm.statics = arm.bending.iter().enumerate().filter(|(_, l)| exact(l)).map(|(i, l)| Static::of(i, l)).collect();
     }
+    arm.failures = Some(Box::new(Failures::of(cfg, &arm)?));
     if cfg.bool("kinematics.tool_space")? {
         let refuse = || ConfigError::Invalid("kinematics.tool_space".into());
         let names = cfg.get("kinematics.tool_axes")?.as_array().ok_or_else(refuse)?.clone();
@@ -1149,6 +1159,9 @@ impl Arm {
 
     /// The payload fixed to the last body, the share of it carried; on the swing it is the swing's body instead.
     fn extra(&self) -> Option<Inertial> {
+        if self.cut().is_some() {
+            return None;
+        }
         let Inertial { mass, com, inertia } = self.payload;
         let share = self.payload_share;
         (share > 0.0 && mass > 0.0 && self.swing.is_none()).then(|| Inertial {
@@ -1294,6 +1307,9 @@ impl Arm {
 
     /// One mode's `field` on every body of `states` and bar after them (`fields`).
     fn fields_of(&self, l: &BentLink, states: &[BodyState]) -> Vec<(V3, V3)> {
+        if self.dead(l) {
+            return vec![([0.0; 3], [0.0; 3]); states.len()];
+        }
         let bodies = states.len() - self.bars.len();
         (0..states.len())
             .map(|k| match k {
@@ -1377,6 +1393,10 @@ impl Arm {
             }
         }
         for (i, link) in self.bending.iter().enumerate() {
+            if self.dead(link) {
+                mass[i * f + i] = self.dead_mass(i);
+                continue;
+            }
             for (j, other) in self.bending.iter().enumerate() {
                 if (link.body, link.kind) == (other.body, other.kind) {
                     mass[i * f + j] += own_extra(link, other, states);
@@ -1496,10 +1516,10 @@ impl Arm {
     /// `tool::Pose::condition`); `None` out of reach.
     fn solved(&self, tool: &[f64]) -> Option<(Vec<f64>, f64)> {
         let mut q = vec![0.0; self.ratios.len()];
-        let fk = |q: &[f64]| self.tip(q);
+        let fk = |q: &[f64]| self.whole_tip(q);
         match &self.tool {
             Tool::Joints => None,
-            Tool::Scara(s) => s.inverse(tool, &mut q).then(|| (q.clone(), s.condition(&q))),
+            Tool::Scara(s) => Mechanism::inverse(self, tool, &mut q).then(|| (q.clone(), s.condition(&q))),
             Tool::Pose(p) => p.inverse(&fk, tool, &mut q).then(|| (q.clone(), p.condition(&fk, &q))),
         }
     }
@@ -1733,6 +1753,10 @@ impl Mechanism for Arm {
                 mass[i * all + i] = 1.0;
             }
         }
+        // Beyond a break each joint turns what it turned, by itself (`failures`).
+        if let Some(f) = self.failures.as_ref().filter(|f| f.cut.is_some()) {
+            f.phantom.iter().take(all).enumerate().for_each(|(i, j)| mass[i * all + i] += j);
+        }
         // The rod's damper on the rocking (its row of the losses, `loss_power`).
         if let (Some(rock), Some(rate)) = (&self.rocking, qd.get(n)) {
             bias[n] += rock.damping * rate;
@@ -1803,7 +1827,8 @@ impl Mechanism for Arm {
     /// the swing hangs straight.
     fn passive_rest(&self, q: &[f64]) -> Vec<f64> {
         let mut rest = vec![0.0; self.passive_joints().len()];
-        let Some(rock) = &self.rocking else { return rest };
+        // (Without its rod the forearm rests nowhere.)
+        let Some(rock) = self.rocking.as_ref().filter(|r| r.stiffness > 0.0) else { return rest };
         let n = self.ratios.len();
         let mut all: Vec<f64> = q[..n].iter().chain(&rest).copied().collect();
         let size = all.len();
@@ -1826,15 +1851,48 @@ impl Mechanism for Arm {
         self.chain.bodies.iter().map(|b| b.name.clone()).collect()
     }
     fn set_link_change(&mut self, link: usize, factor: f64, moment: [f64; 3]) {
-        let changed = self.built[link].changed(factor, moment);
-        self.chain.bodies[link].inertial = changed;
-        self.moving.bodies[link].inertial = changed;
+        self.change_link(link, self.built[link].changed(factor, moment));
+    }
+    fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
+        self.failure_parts()
+    }
+    fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
+        self.fail(part, kind, severity)
+    }
+    fn fault_event(&mut self, q: &[f64], qd: &[f64], _part: &str, _severity: f64) {
+        self.drop_pieces(q, qd);
+    }
+    fn overloaded(&self, q: &[f64], d: &[f64]) -> bool {
+        self.giving_way(q, d).is_some()
+    }
+    fn break_through(&mut self, q: &[f64], qd: &[f64], d: &[f64]) {
+        if let Some(k) = self.giving_way(&q[..self.ratios.len()], d) {
+            self.run_through(k, q, qd);
+        }
+    }
+    fn dead_modes(&self) -> Vec<usize> {
+        (0..self.bending.len()).filter(|&i| self.dead(&self.bending[i])).collect()
+    }
+    fn fall(&mut self, dt: f64) {
+        let g = self.g;
+        self.failures.iter_mut().flat_map(|f| &mut f.fallen).for_each(|(_, piece)| piece.advance(dt, g));
+    }
+    fn breakage(&self) -> Vec<f64> {
+        self.failures_kept()
+    }
+    fn set_breakage(&mut self, breakage: &[f64]) {
+        self.keep_failures(breakage);
     }
 
     fn forward(&self, q: &[f64], tool: &mut [f64]) {
         match &self.tool {
             Tool::Joints => tool.copy_from_slice(&q[..tool.len()]),
-            Tool::Scara(s) => s.forward(q, tool),
+            Tool::Scara(s) => {
+                s.forward(q, tool);
+                if let Some(by) = self.off_built(q, false) {
+                    tool.iter_mut().zip(by).for_each(|(t, b)| *t += b);
+                }
+            }
             Tool::Pose(p) => p.forward(&|q: &[f64]| self.tip(q), q, tool),
         }
     }
@@ -1844,8 +1902,16 @@ impl Mechanism for Arm {
                 q.copy_from_slice(tool);
                 true
             }
-            Tool::Scara(s) => s.inverse(tool, q),
-            Tool::Pose(p) => p.inverse(&|q: &[f64]| self.tip(q), tool, q),
+            Tool::Scara(s) => {
+                // With a bent link by fixed point: each round leaves the kink's angle of the last one's error.
+                let mut found = s.inverse(tool, q);
+                for _ in 0..8 {
+                    let Some(by) = self.off_built(q, true).filter(|_| found) else { break };
+                    found = s.inverse(&std::array::from_fn::<f64, 4, _>(|i| tool[i] - by[i]), q);
+                }
+                found
+            }
+            Tool::Pose(p) => p.inverse(&|q: &[f64]| self.whole_tip(q), tool, q),
         }
     }
     fn memory(&self) -> Vec<f64> {
@@ -2030,12 +2096,14 @@ impl Mechanism for Arm {
                 [0.62, 0.64, 0.68],
             ));
         }
+        // Up to a break the links as they are, the stub the last; what broke off where it falls.
+        let standing = self.cut().map_or(frames.len(), |b| b + 1);
         let mut from = [0.0; 3];
-        for (_, at) in &frames {
+        for (_, at) in &frames[..standing] {
             out.parts.push(Part::new("link", Shape::Segment { to: *at, width: 0.05 }, from, [0.2, 0.22, 0.26]));
             from = *at;
         }
-        for k in 0..n {
+        for k in (0..n).filter(|&k| self.motor_body(k) < standing) {
             let at = frames[self.motor_body(k)].1;
             out.parts.push(Part::new(
                 sim_core::scene::MOTOR_PART,
@@ -2069,6 +2137,10 @@ impl Mechanism for Arm {
             });
         }
         out.parts.push(Part::new("link", Shape::Segment { to: tip, width: 0.03 }, from, [0.2, 0.22, 0.26]));
+        self.failures.iter().flat_map(|f| &f.fallen).for_each(|(_, piece)| piece.draw(0.05, &mut out.parts));
+        if self.cut().is_some() {
+            return;
+        }
         out.parts.push(Part::new("flange", Shape::Box { size: [0.06, 0.06, 0.06] }, tip, [0.3, 0.3, 0.32]));
         if self.attached && self.payload.mass > 0.0 {
             let centre = if self.swing.is_some() && q.len() > n + self.rocks() {

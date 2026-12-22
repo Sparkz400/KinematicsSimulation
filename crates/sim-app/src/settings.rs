@@ -14,12 +14,22 @@ const VERSION: i64 = 1;
 pub struct Settings {
     pub lang: Option<String>,
     pub light: Option<bool>,
+    /// How much the 3D view asks of the graphics card: low, medium or high.
+    pub quality: Option<String>,
+    /// All rows of the 3D view's controls shown.
+    pub view_controls: Option<bool>,
     pub rpm: Option<bool>,
     pub mm: Option<bool>,
     pub speed: Option<f64>,
     /// The config or machine file last opened or saved, and the id of the machine that was shown.
     pub config_file: Option<String>,
     pub machine: Option<String>,
+    /// The simple mode in place of the expert's panels (`starts_simple`), and its first-run hints seen or skipped.
+    pub simple: Option<bool>,
+    pub hints_seen: Option<bool>,
+    /// The simple mode's price of a kWh and hours a machine runs in a year.
+    pub kwh_price: Option<f64>,
+    pub hours_per_year: Option<f64>,
 }
 
 impl Settings {
@@ -31,33 +41,64 @@ impl Settings {
         }
         let text = |key: &str| table.get(key).and_then(toml::Value::as_str).map(str::to_string);
         let flag = |key: &str| table.get(key).and_then(toml::Value::as_bool);
+        let number = |key: &str| table.get(key).and_then(toml::Value::as_float).filter(|x| x.is_finite() && *x >= 0.0);
         Ok(Self {
             lang: text("language"),
             light: flag("light"),
+            quality: text("quality"),
+            view_controls: flag("view_controls"),
             rpm: flag("rpm"),
             mm: flag("mm"),
             speed: table.get("speed").and_then(toml::Value::as_float).filter(|s| s.is_finite() && *s > 0.0),
             config_file: text("config_file").filter(|f| !f.is_empty()),
             machine: text("machine"),
+            simple: flag("simple"),
+            hints_seen: flag("hints_seen"),
+            kwh_price: number("kwh_price"),
+            hours_per_year: number("hours_per_year"),
         })
+    }
+
+    /// Whether the window opens in the simple mode: as it was left; before the first choice, simple for a new user, who
+    /// has no settings file, and the expert's panels for whoever has one from before there was a simple mode, or one
+    /// that could not be read.
+    pub fn starts_simple(&self, has_file: bool) -> bool {
+        self.simple.unwrap_or(!has_file)
     }
 
     pub fn to_text(&self) -> String {
         let mut table = toml::Table::new();
         table.insert("version".into(), VERSION.into());
-        let strings = [("language", &self.lang), ("config_file", &self.config_file), ("machine", &self.machine)];
+        let strings = [
+            ("language", &self.lang),
+            ("quality", &self.quality),
+            ("config_file", &self.config_file),
+            ("machine", &self.machine),
+        ];
         for (key, value) in strings {
             if let Some(value) = value {
                 table.insert(key.into(), value.clone().into());
             }
         }
-        for (key, value) in [("light", self.light), ("rpm", self.rpm), ("mm", self.mm)] {
+        let flags = [
+            ("light", self.light),
+            ("view_controls", self.view_controls),
+            ("rpm", self.rpm),
+            ("mm", self.mm),
+            ("simple", self.simple),
+            ("hints_seen", self.hints_seen),
+        ];
+        for (key, value) in flags {
             if let Some(value) = value {
                 table.insert(key.into(), value.into());
             }
         }
-        if let Some(speed) = self.speed {
-            table.insert("speed".into(), speed.into());
+        for (key, value) in
+            [("speed", self.speed), ("kwh_price", self.kwh_price), ("hours_per_year", self.hours_per_year)]
+        {
+            if let Some(value) = value {
+                table.insert(key.into(), value.into());
+            }
         }
         table.to_string()
     }
@@ -153,11 +194,35 @@ mod tests {
         Settings {
             lang: Some("de".into()),
             light: Some(true),
+            quality: Some("high".into()),
+            view_controls: Some(true),
             rpm: Some(true),
             mm: Some(false),
             speed: Some(0.25),
             config_file: Some("my machine.toml".into()),
             machine: Some("some-machine".into()),
+            simple: Some(true),
+            hints_seen: Some(true),
+            kwh_price: Some(0.25),
+            hours_per_year: Some(6000.0),
+        }
+    }
+
+    /// A new user, who has no settings file, starts in the simple mode; a file from before there was one, or one that
+    /// cannot be read, keeps the expert's panels; and what was chosen stays.
+    #[test]
+    fn a_new_user_starts_simple_and_a_file_from_before_keeps_the_expert_panels() {
+        let file = temp("simple");
+        let starts = |file: &Path| load(file).0.starts_simple(file.exists());
+        assert!(starts(&file), "no file: a new user");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "version = 1\nlanguage = \"de\"\nspeed = 1.0\n").unwrap();
+        assert!(!starts(&file), "a file of the version before");
+        std::fs::write(&file, "version = [oops").unwrap();
+        assert!(!starts(&file), "a file that cannot be read is no new user");
+        for simple in [true, false] {
+            save(&file, &Settings { simple: Some(simple), ..stored() }).unwrap();
+            assert_eq!(starts(&file), simple, "as it was left");
         }
     }
 

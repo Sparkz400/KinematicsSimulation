@@ -396,7 +396,7 @@ The stop analysis (`sim-cli stop`, `stop::study`) reports a worst stop with fini
 | Time-optimal line-arc-line: torque of the rigid model, motor speed and axis jerk at every planned pose, by differences | Within the torque reserve, the rated speed and the jerk limits; one of them used to 97 % or more at over 60 % of the poses (65 %: jerk 58 %, speed 10 %; with a 0.6 N m motor and 2000 m/s³ 75 %: torque 33 %, speed 38 %, jerk 5 %); 1.397 s (1.395 s before 16 November) against 1.828 s within the axis limits (1.429 s with one limit per piece) | 0.1 %; below 0.8 | `the_time_optimal_plan_is_shorter_keeps_a_limit_active_and_stays_on_the_torque_speed_curve`, gantry |
 | The same plan on the full model | Utilisation below 0.6 (0.18); speed below 1.03 × rated; path error below 1 mm | As stated | the same test |
 | Limits that change within a piece: default T-gantry, line along X from x = 0.1 to 0.9 at 300 m/s³, belt rated 400 N | The belt allows 16.205 / max(2.6 − x, 1.6 + x) m/s² at x (by hand; 16.137 before the belt's vertical runs weighed on Z); one limit per piece takes 6.482 m/s² all along, 0.8583 s at the speed the plan keeps (0.8531 s at 1.2559 m/s and 6.455 m/s² before); point by point 6.455 to 6.73 m/s² along the ramp, 1.0 to 2.5 ms shorter (0.8517 s), no pose above its bound, one within 0.5 %, the sections' rigid change of tension within 1 % of the 42.26 N allowed, torque, speed and jerk within their limits; following the limit (14 November) faster than the plan of 13 November (0.851565 s against 0.851693 s; on a 125 µs profile cycle it ends before 0.851693 s); since the belt's own mass (16 November) 0.857 s against 0.8576 s with one limit per piece | 0.2 %; 0.1 % | `the_time_optimal_plan_takes_the_belt_limit_where_it_is_along_a_line`, gantry |
-| Limits that change within a piece on the delta: a line across the range, (0.5, 0, −0.85) to (−0.5, 0, −0.85) | The rated speed allows the tool 7.270 m/s where the motors turn fastest per tool speed (the line's end) and 13.31 m/s where slowest (inverse kinematics at 801 places); the plan goes above 1.1 times the slowest place's speed (8.1 m/s), keeps torque (with the speed's centripetal and Coriolis torque), motor speed and axis jerk within their limits, and takes under 0.419 s against 0.4290 s with one limit per piece (gearboxes' M2max lifted); with M2max 192 N m each gearbox's output torque, ratio · (motor torque − 2.106e-4 kg m² · the motor's angular acceleration), within 0.8 · 192 N m and up to it, and the line takes longer (0.434 s) | 1e-3 m/s; 0.1 % | `the_time_optimal_plan_takes_the_motor_limits_where_they_are_along_a_line`, delta |
+| Limits that change within a piece on the delta: a line across the range, (0.5, 0, −0.85) to (−0.5, 0, −0.85) | The rated speed allows the tool 7.270 m/s where the motors turn fastest per tool speed (the line's end) and 13.31 m/s where slowest (inverse kinematics at 801 places); the plan goes above 1.1 times the slowest place's speed (8.1 m/s), keeps torque (with the speed's centripetal and Coriolis torque), motor speed and axis jerk within their limits, and takes under 0.419 s against 0.4290 s with one limit per piece (gearboxes' M2max lifted); with M2max 192 N m each gearbox's output torque, ratio · (motor torque − 2.106e-4 kg m² · the motor's angular acceleration), within 0.8 · 192 N m and up to it, and the line takes longer (0.434 s); the limits over the cycle off | 1e-3 m/s; 0.1 % | `the_time_optimal_plan_takes_the_motor_limits_where_they_are_along_a_line`, delta |
 | The drive's maximum current as a limit of the time-optimal plan: rigid single axis, 30° incline, 2 A on a 0.45 N m/A motor (3.8 N m peak), 1e5 m/s³ | a = (0.8 · 0.9 N m · 5 / 0.02 m ∓ 19.613 N) / 6.125 kg = 26.186 m/s² up, 32.590 m/s² down; 0.8 / v + (v / a1 + a1 / j) / 2 + (v / a2 + a2 / j) / 2 = 0.68649 s at v = 1.2434 m/s, with `effects.drive_current_limit` and without it (the verdict judges the rating either way); with the rating lifted the motor's (0.8 · 3.8 · 250 − 19.613) / 6.125 | 1.5 ms; 0.1 % | `the_drive_current_limits_the_time_optimal_acceleration_to_the_hand_calculated_one`, axis |
 | The gearbox's M2max and the pulley's torque rating as limits of the time-optimal plan: rigid single axis, 1e5 m/s³ | The output drives carriage and pulley, 0.085 N m per m/s² (the motor's 0.0245 less the rotor's 0.0075, times 5): a = 0.8 · 10 / 0.085 = 94.118 m/s² at M2max 10 N m, 0.8 · 8 / 0.085 = 75.294 m/s² with the pulley rated 8 N m, both ways; 0.8 / v + v / a + a / j | 1.5 ms; 0.1 % | `a_gearbox_or_pulley_rating_that_binds_limits_the_time_optimal_acceleration`, axis |
 | A short time-optimal line, rest to rest: rigid single axis, 0.05 m, 0.8 · 0.5 N m, 1e5 m/s³ | T = τ + sqrt(τ² + 4 s / a), τ = a / j, a = 16.327 m/s² (the bang-bang 2 sqrt(s / a) = 0.11068 s with no jerk limit): 0.11084 s, peaking at 0.902 m/s | 1.5 ms; 1 % | `a_short_time_optimal_line_takes_the_hand_calculated_bang_bang_time`, axis |
@@ -404,9 +404,11 @@ The stop analysis (`sim-cli stop`, `stop::study`) reports a worst stop with fini
 | The braking resistor's peak power as a limit of the time-optimal plan: 50 W on the rigid single axis | Braking at no more than P / (m v) = 50 / (6.125 v): 6.565 m/s² at 1.2434 m/s; at 1.2, 1.0 and 0.8 m/s within 5 % below (the speed levels) and 1 % above; speeding up at the motor's 16.327 m/s² | 5 % / 1 %; 0.1 % | `the_braking_resistor_bounds_the_time_optimal_deceleration`, axis |
 | The gearbox's maximum input speed as a limit of the time-optimal plan: 2000 r/min on the single axis | Top speed 0.99 · 2000 · π / 30 · 0.02 / 5 = 0.82938 m/s | 0.1 % | `the_gearbox_input_speed_caps_the_time_optimal_top_speed`, axis |
 | `profile.time_optimal_margin` 0.9 on the single axis | Top speed and acceleration 0.9 of 1.2434 m/s and 16.327 m/s², 0.8 / v + v / a + a / j | 1.5 ms; 0.1 % | `the_time_optimal_margin_plans_at_its_share_of_the_limits`, axis |
+| The RMS current as a limit of the time-optimal plan: rigid loss-free single axis, 0.8 m and 0.3 s of rest, 0.13 A allowed (a rating of 1.05 · 0.13 A) | The least of ∫ a² dt from rest to rest is 12 d² / T³ (a parabola of speed): 12 (0.0245 · 0.8 / 0.45)² / T³ = 0.13² (T + 0.3) gives T = 1.0095 s; a trapezoid of thirds 1.0415 s. The plan takes 1.0190 s, and the run 0.13 A | never quicker; 1.5 % slower; 3 % of the current | `a_time_optimal_line_under_an_rms_limit_takes_the_hand_calculated_least_loss_time`, axis |
+| A load that alone is over a rating, time-optimal: the single axis upright, the drive rated 0.3 A | 39.227 N · 0.02 m / 5 / 0.45 N m/A = 0.349 A to hold it: cycle and path refused with `error-cycle-limits` | exact | `a_load_whose_holding_torque_is_over_the_rating_is_refused_for_its_cycle`, axis |
 | A screw's speed rating as a limit of the time-optimal plan: the 1.6 m screw of the screw axis | Whirling at 1250 r/min on the 20 mm lead: top speed 0.99 · 1250 / 60 · 0.02 = 0.41250 m/s | 0.1 % | `the_time_optimal_plan_keeps_the_screws_speed_rating`, joint kit |
 | A rack's feed force as a limit of the time-optimal plan: rated 500 N, service factor 1.25 | 0.8 · 400 N / 80 kg = 4 m/s² | 0.2 % | `the_time_optimal_plan_keeps_the_racks_feed_force`, joint kit |
-| Every machine's cycle timed time-optimal, run with the shipped config | Every verdict the plan keeps passes ("motor-peak", "motor-speed", "drive-peak-current", "gearbox-peak", "pulley-torque", "gearbox-input-speed", "guide-load", "belt-tension", "belt-least-tension", "braking-resistor-peak", the machine's own checks with a rigid value); where "motor-thermal" fails (linear motor axis, flying saw, parallel SCARA, four-arm delta), with the winding at its starting temperature | exact | `time_optimal::machine_NN`, sim-machines |
+| Every machine's cycle timed time-optimal, run with the shipped config | Every verdict the plan keeps passes ("motor-peak", "motor-speed", "drive-peak-current", "gearbox-peak", "pulley-torque", "gearbox-input-speed", "guide-load", "belt-tension", "belt-least-tension", "braking-resistor-peak", "motor-thermal", "motor-s1", "drive-current", "gearbox-continuous", "gearbox-life", "gearbox-gearing-life", "gearbox-thermal-speed", "braking-resistor-continuous", the machine's own checks with a rigid value, strain wave lives among them). With `profile.time_optimal_cycle_limits` off seven fail one: linear motor axis, flying saw, parallel SCARA, four-arm delta, rack axis, rotary table, URDF arm | exact | `time_optimal::machine_NN`, sim-machines |
 | The guides' load rating as a limit of the time-optimal plan: default T-gantry, line along X at z = 0.35 m, rated 150 N | X guide 11 kg · 9.80665 + 5.833 kg · a_x, Z guide 12.833 kg · a_x (`guide_loads`); a = (150 − 107.87) / 5.833 = 7.222 m/s², 0.8 / 1.2559 + 1.2559 / 7.222 + 7.222 / 100 = 0.8831 s; no pose's load above 150 N; torque, speed and jerk within their limits | 0.2 %; 1.5 ms; 0.05 % | `the_guide_load_rating_limits_the_time_optimal_acceleration`, gantry |
 | The speed curve a piece follows (`path::smoothed`): places at 1 m/s and one at 0.5 m/s, 10 m/s², 10 mm apart | x = v² rises 0.25, 0.43, 0.61, 0.79, 0.97, 1 m²/s² from the slow place (0.18 per place = 2 · 0.01 · 0.9 · 10); at 50 m/s³ also x'' within ± 2 · 0.5 · 50 · 0.01² / v, never above a top or below the slow place | 1e-12; 1e-4 | `the_speed_curve_comes_down_to_a_slow_place_within_its_acceleration_and_jerk`, path |
 | A piece under a speed curve that falls faster than the jerk can follow (tops 4 to 2 m/s over 0.4 m, 50 m/s², 20 m/s³), rest to rest | The jerk alone bounds it: four phases of T = (d / 2j)^(1/3) = 0.215443 s, 0.861774 s in all, 0.928 m/s at most. Before 15 November the run stayed at rest under the falling curve and the piece was refused as a crawl (a turn about z alone of the hexapod and the platform on cranks: `a_turn_about_one_rotary_axis_alone_is_timed_on_every_machine`, time_optimal) | 2 ms; 5 mm/s | `a_piece_under_a_steeply_falling_speed_curve_takes_the_hand_calculated_time`, path |
@@ -757,7 +759,7 @@ Pythagoras and central differences for the rates, not from the closed-form chain
 | A forming force early in the stroke | The 12 kN table 20 mm up asks about 380 N m of the crank's 145.5: `press-capacity` and `motor-peak` fail | – | `a_forming_force_early_in_the_stroke_overloads_the_drive` |
 | The dwell at the dead centre | The press force 11538 N held while the motor gives under a tenth of the 9.44 N m it would take 1 mm before the dead centre | 5 N; 10 % | `the_toggle_holds_the_press_force_at_the_dead_centre_with_little_motor_torque` |
 | Energy of a forming stroke | Into the part 22 J (the table's area) less 12000 u − 1e6 u² over the last u = 0.2308 mm, 19.284 J; into the frame F² / 2k = 1.331 J; 20.615 J; the motor's Σ τ Δφ from rest 5.5 mm above to rest at the dead centre, rigid and loss-free | 1 % | `a_forming_stroke_takes_the_hand_worked_energy_from_the_motor` |
-| Friction feedforward from the model | (1 N m + 0.2 · 2 rad/s) / (10 · 0.97) + 0.05 + 2e-4 · 20 = 0.1983299 N m | 1e-6 | `the_steady_friction_is_the_hand_calculated_one` |
+| Friction feedforward from the model | (1 N m + 0.2 · 2 rad/s) / (10 · 0.97) + 0.05 + 2e-4 · 20 = 0.1983299 N m, and the loss on the links' and ram's −0.071793 N m at a steady crank: 0.1981079 forward, −0.1985519 backward | 1e-6 | `the_steady_friction_is_the_hand_calculated_one` |
 | Standard suite, verdicts | The suite (with gravity: the middle of the crank's range lies where the ram's weight pulls towards the dead centre, stable); the shipped cycle and `toggle-press-cam.toml` pass every verdict | suite's | `toggle_press_passes_the_standard_suite`, `every_default_cycle_and_every_cam_passes_its_verdicts` |
 
 ## Hand calculations: indexing table
@@ -821,7 +823,27 @@ The faults of `[[fault]]` ([model reference](model-reference.md#fault-injection)
 | A coil segment of the mover track weakened | half the force constant lost under a mover's whole plate: twice the holding current (0.049 A); a plate over the border of two segments loses 0.5 · 0.5 + 0.5 · 0.3 = 0.4; the other movers are bit for bit unchanged | 1 %, 1e-12 | `a_mover_over_a_weakened_segment_takes_the_current_the_lost_force_constant_asks`, `a_plate_over_two_segments_loses_the_shares_of_each` |
 | The palletiser's Z joint with its brake stuck open, drives disabled | it falls, by more than 1 cm and less than free fall 1/2 g t² = 0.44 m in 0.3 s; the working brake holds it within 0.1 mm | bounds | `an_arm_with_its_brakes_stuck_open_falls_and_the_working_brake_holds_it` |
 | A once-per-revolution load on the shaft (`eccentric_load`, 0.25 of the peak torque) | the drive holding at rest takes −A sin θ at the angle it rests at (2 % of A); over a move the load does A (cos θ0 − cos θ1) of work, the row `fault` (a source, negative), and the budget closes | 2 % of A; 0.3 % of the supply | `a_once_per_revolution_load_is_held_against_and_its_work_is_the_fault_row` |
+| Ripples of a pitted race (3.585 and 5.415 per revolution), a shaft out of line (2), a pitted tooth face (14.4) | the strongest line of the motor's torque less J dω/dt at 60 rad/s | at 3.58, 5.42, 2.00, 14.40; heights 0.0763, 0.0762, 0.374, 0.0955 N m, by hand 0.0760, 0.0760, 0.380, 0.0950 |
+| A broken sun tooth, 2.4 passes per revolution | lines at its multiples only | strongest at 8 × 2.4 |
+| A dent of 10 × 15 N over 20 mm | work F w / 2 = 1.5 J | 1.500 J in the row `fault` |
+| A broken cord of the belt under the carriage at rest | 0.2 mm off, with EA of 200 kN as with the shipped one | 0.1998 and 0.1996 mm |
+| A screw 0.1 mm per metre long, 0.1 m beyond its middle | 0.01 mm further | within 0.2 µm, guide friction and gear efficiency off |
+| The wrong gearbox, 4 : 1 for 5 : 1 | 125 mm for 100 mm | 124.98 mm, following error 2e-6 rad |
+| A belt a tooth short | EA p / (2.2 travel) = 1136.4 N more | 1136.4 N |
+| A resolver of unequal amplitudes; a velocity loop with 0.3 of its gains | 1.5 mrad 8 times per revolution (4 pole pairs); a setpoint step jumps the torque by 0.3 Kp Δω | 1.51 mrad; 0.3000 Kp Δω, healthy 1.0000 |
+| Seven disturbances in one cycle | the budget closes | 1e-4 J of 123 J unaccounted |
 | A cable snapped on the planar cable robot | its tension 0 and its strain 1/2 T² l / EA is the row `fault`; the platform leaves its place | 2 % | `a_snapped_cable_holds_nothing_and_its_strain_is_the_fault_row` |
+| A link of the SCARA bent by 0.02 rad | the flange at 0.1625 (1 + e^(0.02 i)) and 0.275 turned by 0.02 more, 5 to 8.75 mm off | 0.02 mm | `a_bent_link_puts_the_flange_off_by_its_kink_times_the_lever` |
+| The six-axis arm's forearm broken in its middle | the masses beyond times g and their heights are the row `fault`; the piece falls g t² / 2 = 0.110 m in 0.15 s | 0.02 J, 1 mm | `a_broken_link_drops_what_it_carried_and_books_its_energy` |
+| A cracked link whose strength is a tenth above or below its stress M D / (2 I) | holds; breaks through | ±10 % | `a_cracked_link_holds_below_its_strength_and_breaks_above_it` |
+| The palletiser's rod snapped | forearm and carton turn about the elbow, 8.85 rad/s² cos | 8 % (over 50 ms) | `a_snapped_palletiser_bar_lets_the_forearm_fall_about_the_elbow` |
+| A delta's platform that lost a rod, first 30 ms | along the one motion ξ five rods leave it, with ξ·W / (ξ·M ξ) | 2 % | `a_platform_that_lost_a_rod_sets_off_along_the_motion_the_others_leave_it` |
+| The same, come to rest | the weight has no part along ξ; each rod's force from the five lines alone, its stretch that over k | 1e-3 N | `a_platform_comes_to_rest_where_five_rods_can_hold_it` |
+| A rod broken at rest (D3, linear, H4) | m g z of half a pair is the row `fault` | 1e-3 | `a_broken_rod_takes_its_weight_with_it` |
+| A break in the middle of a move: 7 cases on arms, 11 on deltas; the cable faults, 8 cases | the energy budget closes | 1e-3 of the supply (arms 1e-5, deltas 1.1e-4, cables 1.3e-4 found) | `the_budget_closes_across_*`, `the_budget_closes_with_the_planar_cable_faults`, `..._spatial_...` |
+| A break put into the config of a running simulation (D3 rod, H4 rod, a link of the six-axis arm and the palletiser, mid-cycle), then taken back | the row `fault` of the same break in the config from the start; 0 once whole again | 1e-6 J; 1 % | `a_break_put_into_a_running_simulation_is_booked_as_one_from_the_start` |
+| A cable's drum 8 % larger (`spooling`), told to the controller | the feedforward holds the same tension with 1.08 times the torque | 1e-9 | `a_controller_told_of_a_fouled_drum_holds_its_cable_with_the_larger_radius` |
+| A pulley of the planar cable robot 1 mm off; a drum 0.2 % larger | K d = Σ −k e u, k = EA / l | 5 % | `a_shifted_cable_anchor_moves_the_platform_as_its_springs_say`, `a_cable_wound_on_its_own_turns_is_off_by_what_it_has_run` |
 | Every wear rule, severity 1, on every machine and machine file it applies to | the machine of the config with the values scaled by hand | 0 (bit for bit); and not the healthy one somewhere | `every_wear_rule_makes_the_plant_of_the_config_with_its_values_scaled` |
 | Fouled cooling at 0.5, law 1.5 | thermal resistance 1.25 times (1.5 → 1.875 K/W), the time constant with it; the first step's rise (1 − exp(−dt/τ)) R P | 1e-12 (time constant 1e-9) | `fouled_cooling_raises_the_thermal_resistance_and_slows_the_warming_by_the_same_factor` |
 | A leak between two chambers | the laminar rate and the enthalpy of what passes (without the enthalpy term the test fails); the chambers equalise keeping air and energy | 1e-9 (air), 1e-3 (pressure gap) | `a_leak_passes_air_between_the_chambers_by_the_hand_calculated_rate_and_loses_no_energy`, `a_leak_equalises_the_chambers_and_keeps_their_air_and_energy` |
@@ -830,62 +852,96 @@ The faults of `[[fault]]` ([model reference](model-reference.md#fault-injection)
 
 ## Friction feedforward in the shipped configs
 
-`sim-cli analyze` of every shipped config with `effects.friction_feedforward = false` and with it on and `drive.friction_feedforward_model = "machine"` (15 November 2026, re-run 17 November after the stage of modelled effects, and on 21 November 2026 after the screw and rack damping, the screw stiffness that follows the nut, the T-gantry's belt runs' weight and the XYZ portal's Z belt loop, and on 26 November 2026 after the stops cut finer, the retuned gains and the margins measured without the encoders' rounding (the linear motor axis, the six-axis arm with its tool-space config and the palletiser again on 28 November, after the retuned gains and the gear cuts without mesh friction): `sim-cli analyze ID [--config FILE | --machine-file FILE] --set effects.friction_feedforward=false`, and `=true --set 'drive.friction_feedforward_model="machine"'`): the following error while moving (`tracking_error_peak`, the tool's distance from the setpoint; `_angle_` for the axes in rad) and the settling at pick and place (`dwell_error_peak`, the second half of the dwells). Place in um, turn in mrad; "–" where the machine has none (no dwell in a conveyor or cam cycle). **On** marks where it is switched on as shipped. The velocity loop's margins do not change with a feedforward (`sim-cli margins` gives the same figures with it on and off), so every config keeps the margins it was tuned to: `sim-cli margins MACHINE --bands` of every config switched on gives (26 November) the rotary knife 42.6° and 10.03 dB, the T-gantry 49.6° and 9.09 dB, the D4 45.9° and 8.92 dB (45.6° and 10.98 dB, 46.2° and 8.38 dB, 45.9° and 8.92 dB on 17 November; 35.8° and 8.0 dB, 48.9° and 8.63 dB, 40.4° and 8.92 dB on 15 November; the other configs not re-run).
+`sim-cli analyze ID [--config FILE | --machine-file FILE]` of every shipped config with `--set effects.friction_feedforward=false`, and with `=true --set 'drive.friction_feedforward_model="machine"'` (22 December 2026): the following error's peak (`tracking_error_peak`, the tool's distance from where its setpoint is at that moment; `_angle_` for the axes in rad), the RMS of the tool's distance from the path (`path_error_rms`, which leaves out the lag along the path, so it is not the following error's RMS), the settling at pick and place (`dwell_error_peak`, the second half of the dwells), and the RMS of the motors' own following errors over the second cycle. Place in um, turn in mrad; "–" where the machine has none (no dwell in a conveyor or cam cycle). **On** marks where it is switched on as shipped. The velocity loop's margins do not change with a feedforward (`sim-cli margins` gives the same figures with it on and off).
 
-| Config | Following off → on | Settling off → on | On |
-| --- | --- | --- | --- |
-| T-gantry | 201.5 → 181.2 | 48.8 → 43.0 | yes |
-| T-gantry conveyor | 679.0 → 666.5 | – | yes |
-| T-gantry EXCT-30 | 543.3 → 519.6 | 40.5 → 35.4 | yes |
-| Single axis | 201.1 → 126.3 (characteristic 118.5) | 20.8 → 42.5 (characteristic 38.8) | no |
-| D3 | 1460 → 1130 | 305.2 → 179.3 | yes |
-| D3 conveyor | 1428 → 1194 | – | yes |
-| D2 | 1061 → 1046 | 369.6 → 210.5 | yes |
-| D2 conveyor | 1119 → 1080 | – | yes |
-| D4 | 3655 → 3438; 5.831 → 5.371 mrad | 387.9 → 308.8; 0.192 → 0.187 mrad | yes |
-| D4 conveyor | 3156 → 3046; 3.320 → 2.860 mrad | – | yes |
-| H4 | 2477 → 2304; 24.51 → 26.54 mrad | 435.9 → 366.1; 3.589 → 3.043 mrad | no (turn follows worse) |
-| Linear delta | 700.4 → 334.0 | 73.5 → 109.8 | no |
-| Linear delta conveyor | 730.5 → 371.8 | – | yes |
-| Parallel SCARA | 1012 → 1039; 4.702 → 1.131 mrad | 334.7 → 239.5; 0.760 → 0.095 mrad | no (place follows worse) |
-| Screw axis | 79.9 → 31.1 | 45.2 → 7.4 | yes |
-| Rack axis | 118.4 → 50.3 | 61.7 → 7.9 | yes |
-| Linear motor axis | 56.5 → 45.0 | 29.5 → 8.0 | yes |
-| Rotary table | 2.584 → 2.506 mrad | 0.0341 → 0.0224 mrad | yes |
-| Six-axis arm (joints) | 4.286 → 4.291 mrad | 2.053 → 2.044 mrad | no (gain under 3 %; its tool-space configs follow worse) |
-| Arm, 5- and 7-axis arm in tool space | 5673 → 5665, 6154 → 6136, 5868 → 5855; 7.649 → 7.695, 7.940 → 7.988, 7.920 → 7.960 mrad | 2330 → 2315, 2301 → 2285, 2309 → 2283; 3.139 → 3.226, 2.892 → 3.004, 3.072 → 3.147 mrad | no |
-| SCARA | 166.5 → 28.6; 1.776 → 1.701 mrad | 70.9 → 8.3; 0.270 → 0.080 mrad | yes |
-| SCARA in tool space | 542.5 → 512.8; 1.566 → 1.264 mrad | 84.3 → 30.6; 0.0215 → 0.0020 mrad | yes |
-| Palletiser | 5794 → 5793; 2.636 → 2.527 mrad | 2185 → 2182; 0.0017 → 0.0016 mrad | no |
-| Slider crank (and cam) | 4.444 → 4.467 mrad (2.265 → 2.269) | 0.134 → 0.047 mrad | no |
-| Rotary knife | 11.15 → 10.89 mrad | 0.214 → 0.061 mrad | yes |
-| Rotary knife cam | 5.359 → 5.362 mrad | – | yes (as the rotary knife: the cam configs are the shipped one running its cam) |
-| Flying saw (and cam) | 381.4 → 369.6 (428.9 → 342.1) | 179.9 → 25.7 | characteristic, as before: 369.3 and 26.3 (341.9) |
-| Disc cam | 0.319 → 0.232 mrad | 0.228 → 0.024 mrad | yes |
-| Disc cam cam | 0.158 → 0.158 mrad | – | yes |
-| Hexapod | 25.4 → 11.0; 0.077 → 0.025 mrad | 15.5 → 1.3; 0.034 → 0.004 mrad | yes |
-| Planar cable robot | 714.2 → 649.9 | 157.7 → 148.5 | yes |
-| Spatial cable robot | 297.7 → 204.5; 1.441 → 1.672 mrad | 36.7 → 35.7; 0.722 → 1.030 mrad (the turn follows and settles worse with it) | yes |
+| Config | Following, peak | Off the path, RMS | Settling | Motors, RMS (mrad) | On |
+| --- | --- | --- | --- | --- | --- |
+| T-gantry | 198.4 → 169.1 | 34.73 → 35.35 | 49.3 → 43.9 | 2.192 → 2.828 | yes |
+| T-gantry conveyor | 681.9 → 667.7 | 83.22 → 81.63 | – | 2.78 → 3.035 | yes |
+| T-gantry EXCT-30 | 540.4 → 506.6 | 149.5 → 140.1 | 40.3 → 36.8 | 2.091 → 2.72 | yes |
+| Single axis | 193.6 → 65.6 | 5.99 → 1.86 | 19.2 → 29.8 | 6.005 → 3.735 | yes, new |
+| D3 | 1460 → 1130 | 268.5 → 218.1 | 305.2 → 179.3 | 7.66 → 5.63 | yes |
+| D3 conveyor | 1428 → 1194 | 396.8 → 353.3 | – | 7.87 → 5.74 | yes |
+| D2 | 1061 → 1046 | 257.1 → 257.1 | 369.6 → 210.5 | 11.21 → 9.128 | yes |
+| D2 conveyor | 1119 → 1080 | 303 → 312 | – | 9.413 → 7.913 | yes |
+| D4 | 3655 → 3438; 5.761 → 5.335 mrad | 449.8 → 472.8; 0.53 → 0.51 mrad | 387.9 → 308.8; 0.19 → 0.17 mrad | 11.13 → 9.986 | yes |
+| D4 conveyor | 3156 → 3046; 3.28 → 2.854 mrad | 895.9 → 890.3; 0.54 → 0.52 mrad | – | 10.75 → 10.29 | yes |
+| H4 | 1913 → 1697; 17.61 → 20.25 mrad | 334.7 → 373.3; 3.289 → 3.718 mrad | 363.6 → 269.7; 3.273 → 2.591 mrad | 7.068 → 6.658 | no: the turn follows worse |
+| Linear delta | 661.3 → 342.8 | 125.2 → 73.17 | 63.3 → 17.4 | 6.287 → 6.152 | yes, new |
+| Linear delta conveyor | 684.2 → 341.6 | 133.9 → 105.1 | – | 5.357 → 5.954 | yes |
+| Parallel SCARA | 1018 → 1038; 4.702 → 1.131 mrad | 253.3 → 270.2; 1.852 → 0.15 mrad | 321.5 → 194.4; 0.76 → 0.096 mrad | 28.16 → 11.38 | yes, new |
+| Screw axis | 65.5 → 29.5 | 10.43 → 4.25 | 40.2 → 6.8 | 5.291 → 3.104 | yes |
+| Rack axis | 118.4 → 37.8 | 18.57 → 3.1 | 61.7 → 5.6 | 8.954 → 2.904 | yes |
+| Linear motor axis | 56.5 → 45 | 7.67 → 6.98 | 29.5 → 8 | 0.013 → 0.016 | yes |
+| Rotary table | 1.813 → 1.562 mrad | 0.26 → 0.26 mrad | 0.034 → 0.013 mrad | 8.54 → 5.603 | yes |
+| SCARA (turn: joints) | 166.5 → 15.5; 1.504 → 1.318 mrad | 19.51 → 1.07; 0.54 → 0.55 mrad | 70.9 → 5.8; 0.27 → 0.053 mrad | 9.132 → 2.319 | yes |
+| SCARA in tool space | 493.2 → 430.9; 1.476 → 1.1 mrad | 95.33 → 88.73; 0.23 → 0.18 mrad | 84.3 → 22.5; 0.021 → 0.0008 mrad | 9.545 → 2.732 | yes |
+| Six-axis arm (joints) | 2.796 → 2.835 mrad | 1.613 → 1.608 mrad | 1.533 → 1.456 mrad | 4.42 → 2.727 | yes, new |
+| Six-axis arm in tool space | 3466 → 3214; 4.865 → 4.527 mrad | 1219 → 1224; 2.097 → 2.084 mrad | 1501 → 1465; 2.002 → 2.053 mrad | 5.469 → 2.191 | yes, new |
+| 5-axis arm in tool space | 3641 → 3254; 4.694 → 4.258 mrad | 1220 → 1226; 2.01 → 2.001 mrad | 1476 → 1437; 1.855 → 1.906 mrad | 5.936 → 2.359 | yes, new |
+| 7-axis arm in tool space | 3465 → 3212; 4.873 → 4.529 mrad | 1243 → 1248; 2.137 → 2.124 mrad | 1501 → 1466; 1.996 → 2.033 mrad | 5.967 → 2.6 | yes, new |
+| Arm on a track (joints) | 69.3 → 23.9; 3.104 → 3.006 mrad | 7.21 → 1.52; 1.592 → 1.587 mrad | 22.6 → 2.6; 1.857 → 1.831 mrad | 2.335 → 1.153 | yes, new |
+| Arm on a track in tool space | 3513 → 3240; 4.208 → 4.003 mrad | 1314 → 1314; 1.983 → 1.98 mrad | 1563 → 1557; 1.766 → 1.837 mrad | 3.489 → 1.467 | yes, new |
+| Palletiser | 5794 → 5647; 2.636 → 2.405 mrad | 1920 → 1920; 0.27 → 0.27 mrad | 2185 → 2179; 0.0017 → 0.0017 mrad | 3.067 → 2.131 | yes, new |
+| Slider crank | 4.444 → 4.475 mrad | 0.29 → 0.27 mrad | 0.13 → 0.047 mrad | 10.47 → 10.41 | yes, new |
+| Slider crank cam | 2.265 → 2.272 mrad | 0.18 → 0.18 mrad | – | 6.844 → 6.885 | yes, new |
+| Rotary knife | 11.15 → 10.83 mrad | 1.16 → 1.171 mrad | 0.21 → 0.054 mrad | 20.07 → 19.71 | yes |
+| Rotary knife cam | 5.359 → 5.357 mrad | 0.55 → 0.55 mrad | – | 8.256 → 8.271 | yes |
+| Flying saw | 381.4 → 381.2 | 97.88 → 62.47 | 179.9 → 30.6 | 24.06 → 14.32 | its characteristic, as before: 369.3, 63.1, 26.3 |
+| Flying saw cam | 428.9 → 349.9 | 60.05 → 50.44 | – | 19.1 → 11.03 | its characteristic, as before: 341.9, 51.8 |
+| Disc cam | 0.32 → 0.23 mrad | 0.076 → 0.031 mrad | 0.23 → 0.023 mrad | 1.066 → 0.98 | yes |
+| Disc cam cam | 0.16 → 0.15 mrad | 0.03 → 0.031 mrad | – | 0.098 → 0.047 | yes |
+| Geneva drive | 1.801 → 1.79 mrad | 0.3 → 0.29 mrad | 0.0007 → 0.0011 mrad | 1.726 → 1.774 | yes |
+| Geneva drive cam | 0.66 → 0.65 mrad | 0.13 → 0.13 mrad | – | 0.27 → 0.19 | yes |
+| Cam indexer | 1.075 → 1.044 mrad | 0.19 → 0.19 mrad | 0.0007 → 0.0011 mrad | 1.359 → 1.49 | yes |
+| Cam indexer cam | 0.43 → 0.42 mrad | 0.092 → 0.093 mrad | – | 0.12 → 0.074 | yes |
+| Toggle press | 12.33 → 12.37 mrad | 0.55 → 0.54 mrad | 0.17 → 0.17 mrad | 11.89 → 11.87 | yes, new |
+| Toggle press cam | 4.576 → 4.577 mrad | 0.17 → 0.17 mrad | – | 6.044 → 6.037 | yes, new |
+| Hexapod | 28.3 → 11.5; 0.086 → 0.025 mrad | 6.88 → 2.17; 0.018 → 0.0039 mrad | 17.5 → 1.1; 0.038 → 0.0042 mrad | 2.781 → 1.435 | yes |
+| Rotary hexapod | 1134 → 1099; 0.5 → 0.5 mrad | 268.2 → 263.4; 0.13 → 0.12 mrad | 421.7 → 437.4; 0.2 → 0.18 mrad | 13 → 11.88 | yes |
+| Tripod | 48.8 → 10.7; 0.62 → 0.084 mrad | 6.44 → 1.01; 0.16 → 0.015 mrad | 18.2 → 2.4; 0.34 → 0.027 mrad | 17.72 → 2.017 | yes |
+| Planar cable robot | 714.2 → 663.6 | 150.6 → 145.2 | 157.7 → 147.5 | 5.161 → 4.466 | yes |
+| Spatial cable robot | 297.7 → 215.1; 1.441 → 1.548 mrad | 68.91 → 66.08; 0.48 → 0.39 mrad | 36.7 → 33.7; 0.72 → 0.66 mrad | 2.432 → 2.253 | yes |
+| Wafer handler | 179.2 → 166.7; 0.4 → 0.3 mrad | 60.1 → 55; 0.085 → 0.08 mrad | 47.5 → 5.7; 0.11 → 0.022 mrad | 5.159 → 0.68 | yes, new |
+| Winder | 9.8 → 10.2 | 3.83 → 3.96 | 0.3 → 0.2 | 0.6 → 0.63 | no: slightly worse |
+| Mover track | 116.4 → 124.6 | 34.65 → 39.57 | 2.5 → 3.2 | 0.021 → 0.024 | yes, as before: off, the index cycle's stations settle to 15 um, over their 10 um |
+| Mover track, flying | 10.4 → 11.4 | 8.07 → 8.95 | – | 0.003 → 0.004 | yes, as the index cycle |
+| Overhead crane | 471.8 → 477 | 154.3 → 154 | 470.6 → 444 | 38.07 → 37.12 | yes |
 
-The machine files (`machines/*.toml`, `sim-cli analyze --machine-file`) by the same rule. The T-gantry, D3 and planar delta files are their crates' machines and follow their configs (on); the single axis's stays off as its crate's. The netlist machine tells the same steady friction as the crate it mirrors, to 1e-9 (`the_netlist_machines_are_their_crates`).
+The machine files (`machines/*.toml`) follow their crates (T-gantry, D3, planar delta, single axis). The netlist machine tells the same steady friction as the crate it mirrors, to 1e-9 (`the_netlist_machines_are_their_crates`).
 
-| Machine file | Following off → on | Settling off → on | On |
-| --- | --- | --- | --- |
-| `t-gantry.toml` (no frame, no leaning Z) | 119.1 → 106.7 | 47.5 → 41.7 | yes |
-| `delta-d3.toml`, `planar-delta.toml` | as the D3 and D2 above | | yes |
-| `screw-portal.toml` | 189.2 → 154.9 (143.5 → 99.5 before its X and Y belts were loops round their far idlers, 22 November) | 32.8 → 27.3 (31.3 → 22.1) | yes |
-| `xyz-portal.toml` | 189.0 → 159.4 (142.7 → 107.3 before its X and Y belts were loops, 141.9 → 104.4 before its Z belt was, 21 November) | 31.7 → 27.5 (30.6 → 22.7, 29.9 → 22.3) | yes |
-| `corexy.toml` | 77.0 → 49.1 | 15.6 → 22.0 | no |
-| `h-bot.toml` | 121.8 → 111.2 | 13.2 → 18.9 | no |
-| `dual-gantry.toml` | 169.6 → 112.4 (165.5 → 109.8 before its Y belt was a loop, 21 November) | 16.1 → 37.9 (10.2 → 31.7) | no |
-| `rack-gantry.toml` | 82.3 → 57.5 (81.6 → 56.8 before its Y belt was a loop) | 16.7 → 24.6 (14.6 → 22.2) | no |
-| `portal-c.toml` | 253.1 → 231.7; 0.590 → 0.601 mrad (177.4 → 144.9; 0.576 → 0.588 before its belts were loops) | 34.9 → 27.7; 8.0e-5 → 7.3e-5 mrad (34.0 → 23.6; 7.3e-5 → 8.0e-5) | no |
-| `five-axis.toml` | 231.9 → 152.7; 0.150 → 0.154 mrad (201.1 → 132.1; 0.151 → 0.155) | 35.3 → 36.3; 0.055 → 0.059 mrad (33.6 → 32.3) | no |
-| `five-axis-table.toml` | 211.9 → 130.4; 0.088 → 0.099 mrad (189.0 → 112.6) | 32.1 → 38.2; 0.022 → 0.010 mrad (30.3 → 34.3) | no |
-| `induction-lift.toml` | 284.6 → 291.5 | 217.9 → 202.8 | no |
-| `stepper-axis.toml`, `pneumatic-axis.toml`, `scissor-lift.toml` | unchanged (15.2 to 206.2) | unchanged | no |
+| Machine file | Following, peak | Off the path, RMS | Settling | Motors, RMS (mrad) | On |
+| --- | --- | --- | --- | --- | --- |
+| `corexy.toml` | 70 → 31.6 | 7.39 → 7.36 | 15 → 17.2 | 3.135 → 4.204 | yes, new |
+| `delta-d3.toml` | 1460 → 1130 | 268.5 → 218.1 | 305.2 → 179.3 | 7.66 → 5.63 | yes |
+| `dual-gantry.toml` | 162.6 → 51.3 | 19.97 → 16.83 | 16.7 → 24.3 | 2.681 → 2.167 | yes, new |
+| `five-axis-table.toml` | 204.1 → 76.5; 0.088 → 0.099 mrad | 47.04 → 31.06; 0.029 → 0.032 mrad | 32.3 → 31.4; 0.022 → 0.01 mrad | 6.112 → 2.135 | yes, new |
+| `five-axis.toml` | 225.8 → 108.1; 0.15 → 0.15 mrad | 47.47 → 36.84; 0.047 → 0.049 mrad | 35.4 → 31.4; 0.055 → 0.058 mrad | 4.185 → 1.963 | yes, new |
+| `h-bot.toml` | 122 → 110.7 | 8.63 → 7.52 | 13.5 → 15.9 | 1.986 → 2.52 | yes, new |
+| `induction-lift.toml` | 284.3 → 285.6 | 72.95 → 71.79 | 218.7 → 212 | 1.975 → 2.124 | no: the peak does not gain |
+| `planar-delta.toml` | 1061 → 1046 | 257.1 → 257.1 | 369.6 → 210.5 | 11.21 → 9.128 | yes |
+| `pneumatic-axis.toml` | 192.8 → 84.7 | 11.82 → 14.46 | 21.8 → 29.7 | 3.148 → 2.633 | no: off the path and settling worse |
+| `portal-c.toml` | 251.2 → 218.7; 0.59 → 0.6 mrad | 37.8 → 32.14; 0.06 → 0.065 mrad | 33.8 → 21.8 | 5.048 → 3.719 | yes, new |
+| `rack-gantry.toml` | 78.8 → 34.8 | 15.33 → 14.47 | 16.8 → 20.4 | 1.847 → 1.849 | yes, new |
+| `scissor-lift.toml` | 15.3 → 11.3 | 1.91 → 1.9 | 9.3 → 9.3 | 0.59 → 0.46 | yes, new |
+| `screw-portal.toml` | 176.3 → 140.4 | 17.53 → 17.47 | 31.1 → 21.2 | 4.213 → 3.114 | yes |
+| `single-axis.toml` | 193.6 → 65.6 | 5.99 → 1.86 | 19.2 → 29.8 | 6.005 → 3.735 | yes, new |
+| `stepper-axis.toml` | 198.9 → 198.9 | 6.49 → 6.49 | 3.9 → 3.9 | 3.906 → 3.906 | no: a stepper runs open loop |
+| `t-gantry.toml` | 119.2 → 100.3 | 33.28 → 34.25 | 47.4 → 41.8 | 2.182 → 2.816 | yes |
+| `xyz-portal.toml` | 176.2 → 144.4 | 24.91 → 27.58 | 31 → 25.8 | 3.024 → 2.486 | yes |
 
-Where it settles worse (the single axis, the linear delta: belt axes whose guides have a LuGre contact), the cause is not worked out; the single axis does the same with its shipped characteristic, so it is not the machine model's value. The guides' feedforward fades in over their Stribeck speed (`Lugre::feedforward`), so that a stop puts no torque step on the axis (the plain steady value changed the figures above by under 10 %). The arm's joints, the slider crank and the palletiser's place change by under 3 % (the palletiser's turn by 4 %).
+**The motors' column is not reproduced.** The other three columns came out the same to the digit in a second run (default configs and machine files). The motors' RMS over the second cycle, from `sim-cli run --cycle` on 20 of the rows, came out within 11 % of it, and the single axis's 4.91 → 3.75 where the table has 6.005 → 3.735; which side of each pair is lower is the same in all 20. Read that column for its direction only (the pneumatic axis's row is from the second run).
+
+**The rule.** It is on where the tool follows better and nothing gets materially worse, weighed by hand. The peak distance from the path (`path_error_peak`, not in the table) rises on some that have it on: parallel SCARA 711 → 1039 um, D2 848 → 1046 um, T-gantry file 53.8 → 64.5 um, linear motor axis 29.5 → 44.9 um, CoreXY 22.2 → 25.9 um. The parallel SCARA's place follows 3 % worse at the peak (9 % in the RMS and 46 % in the peak off the path: the gearboxes winding up, which the lagging motors hid in part), against a settling 29 % and a turn 76 % better: on for a pick-and-place machine, off would serve a path. The pneumatic axis's servo X gains at the peak (193 → 85 um) but runs 22 % further off its path and settles 36 % worse, so it stays off. The H4 stays off: its place gains 11 %, but its turn follows 15 % worse, for the same reason (the legs' gearboxes wind up at the peak acceleration of the turn; the motors' lag took part of it back). The movers of the track follow 7 % worse with it (14 % off the path), but without it their `station-settling` fails (15 um against 10 um), so it stays on.
+
+**Why settling got worse with it until 22 December 2026.** Two causes, found on traces of the end of a move:
+
+- *The feedforward was a function of the speed.* A guide's bristles stay bent when the axis stops: the single axis's guide holds some 17 N at rest. The feedforward, g(v) tanh(v / v_s) + b v, let go of that within the last 10 ms of the setpoint, and the integrator, which the feedforward had kept empty, had nothing to hold the guide with: the motor stood 32 um to 35 um short at the stop and crept in over 100 ms (a recorded characteristic does the same, as an S120's p3820-p3839 does by construction). Now the feedforward takes the bristles along the plan (`Lugre::planned`, `ShaftFriction::planned`, `Gearbox::planned_friction_at_rotor`): it holds at the stop what the plan slid with and turns over within the presliding travel at a reversal. The motor then stands within 7 um at the stop and 1.2 um at rest (`the_friction_feedforward_holds_the_guide_at_the_end_of_a_move`).
+- *The gearbox's loss on the weight was left out* on the joint machines (arms, palletiser, SCARA, screw axis), the H4, the crane's hoist and the strokes of the parallel SCARA and the wafer handler, and the scissor lift told no friction at all: at an efficiency of 0.75 a third of the arm's weight was missing (`the_steady_friction_leaves_the_rigid_model_no_acceleration`).
+
+**What is left on the belt axes.** The single axis's settling is 29.8 um with the feedforward and 19.2 um without, although its motor now stands on its setpoint: the belt stretched by the guide's held friction (18 N over its stiffness, 20 um), half the backlash (8.7 um) and the gearbox's twist (0.7 um) lie beyond the motor's encoder, 29.4 um by hand. Without the feedforward the integrator overshoots the motor by 6 um to 12 um and hides part of it. The CoreXY, H-bot, dual gantry and rack gantry files show the same few um. All are well inside their settling tolerance; a load-side encoder would take them out, a feedforward does not.
+
+**Its limit.** The feedforward holds the friction of the plan, not of the machine. Where a loop is so soft that the axis runs past the stop, the guide's friction turns round and the feedforward pushes the wrong way. The EXCT-30 on lighter motors than its own shows it: with the 1FK2104-6AF at its scaled gain the settling is 117 um with it, 108 um without and 58 um with the feedforward that let go at the stop, against 100 um allowed; `sim-cli search` ranks that motor as failing since (without a feedforward it fails too). It is not an odd case: over the bounds of the guides' friction, bristle stiffness and payload it settles at 71 um to 154 um with it and 48 um to 76 um with the one that let go. On a trace the X motors run 150 um past the stop, three times the guide's presliding travel, the guide's friction turns to -13 N and the feedforward still holds +27 N. Letting the held friction fade once the plan stands (time constants of 10, 20 and 50 ms tried on 17 configs) brings this motor to 43 um, 46 um and 55 um, but takes the gain from the stiff loops, which are the shipped ones: linear delta 17 → 79, 57 and 36 um, single axis 30 → 42, 42 and 39 um and its following peak 66 → 105, 104 and 94 um, five-axis file 31 → 43, 44 and 41 um. So it holds. With the shipped motor it is 36.8 um, 40.3 um and 35.4 um.
 
 ## Vendor formulas and vendor documents
 
@@ -1218,11 +1274,13 @@ checked on functions whose indices are known in closed form; on the machines onl
 **Faults and wear.**
 
 - The laws of `faults.toml` and `wear.toml` (how much friction a worn guide has, how much flux a motor loses, the share of the brake torque left) are estimates from the literature or judgement, not measurements of a machine; the tests above check that a law is applied as written, not that it is true.
+- The sizes and geometry of the disturbances (`bearing_*`, `gear_*`, `dent_*`, ... in `faults.toml`) are estimates: the frequencies follow exactly from the geometry given, but the geometry is that of a 6205 bearing and an 18-tooth sun, not of the machine's parts, and the amplitudes are not measured on damaged parts.
 - The service life of 20 000 h rests on ball-screw L10 lives and on planetary gearbox catalogues (more than 20 000 h under stated load, bearings' L10 above 5 000 h at a service factor of 1); belt makers publish service factors, not hours, so the belt's share of it is an assumption, and a real life falls with the cube of the load.
+- What comes loose (`pulley/slip`, `clamp/slip`, `web/slip`, the plays) is checked against hand calculations and the energy budget (`faults_loose.rs`), not against a loose hub on a machine. The friction is Coulomb's with one level: no difference between sticking and sliding, no wear as it slides. A loose belt clamp lets belt out and never takes it back. The clearance of a pin is play at the drive, not the rod's rattle across itself.
 - No fault has been compared with a real failure. The drive monitors' time to detection is that of the model's monitors, which are not a vendor's.
-- A forced tooth skip is one pitch of the belt at the step the fault begins (by hand: 1/2 EA p^2 (1/L1 + 1/L2), 27.7 J on the shipped single axis, tested to -7 % / +1 %), and the stiff belt then jumps on by itself (4 jumps in all in the measured run); the budget closes to 0.12 % of that energy. A snapped cable is cut from the platform's forces, the drum's and the energy at once; the planar robot's fault row is checked against 1/2 T^2 l / EA to 2 %. A snap of one cable of the rigid model is refused by design (`error-fault-needs-effect`: `cable_stretch`): the rigid model has no state for a winch that no longer holds a cable, and its motor work would have nowhere to go. A brake that fails on a vertical axis is `brake/stuck_open` (falls), `motor/brake_wear` (slides by the torque left) and `brake/stuck_closed`; there is no further kind. The slip and play elements, the strain-wave tooth skip are not built: each needs a state for what slips or plays, which the shipped machines' states do not have (the once-per-revolution load is built as a torque on the shaft, `motor.<id>/eccentric_load`, with its work booked in the row `fault`; the bent screw's critical speed and the belt length are not). A broken delta rod or arm is still refused.
+- A forced tooth skip is one pitch of the belt at the step the fault begins (by hand: 1/2 EA p^2 (1/L1 + 1/L2), 27.7 J on the shipped single axis, tested to -7 % / +1 %), and the stiff belt then jumps on by itself (4 jumps in all in the measured run); the budget closes to 0.12 % of that energy. A snapped cable is cut from the platform's forces, the drum's and the energy at once; the planar robot's fault row is checked against 1/2 T^2 l / EA to 2 %. A snap of one cable of the rigid model is refused by design (`error-fault-needs-effect`: `cable_stretch`): the rigid model has no state for a winch that no longer holds a cable, and its motor work would have nowhere to go. A brake that fails on a vertical axis is `brake/stuck_open` (falls), `motor/brake_wear` (slides by the torque left) and `brake/stuck_closed`; there is no further kind. The slip and play elements, the strain-wave tooth skip are not built: each needs a state for what slips or plays, which the shipped machines' states do not have (the once-per-revolution load is built as a torque on the shaft, `motor.<id>/eccentric_load`, with its work booked in the row `fault`; the bent screw's critical speed and the belt length are not).
 - The T-gantry's energy budget with a torn belt and the hard stops on is off by up to 1.5 % of the supply (0.9 % in the shipped run): the stop's damper switches on at the contact, a jump of 34 kW in the loss power, and the budget takes the losses at the end of each base step, so the jump costs up to its size times the step, of either sign by where the contact falls in a step (-0.43 J at 62.5 µs, +0.17 J at 31 µs, 0.0008 J at 15.6 µs; 0.013 J when the fall is integrated alone with the loss at every 2 µs, and nothing with the damper off). It is the budget's sampling, not the model; the budget does not refine at contacts. Without the stops a torn belt lets the carriage fall past its stroke, where the belt's geometry means nothing, and the gap grows with the time of that fall.
-- A broken delta rod or arm is not modelled and is refused (`error-fault-not-modelled`); the delta's sheared drive train is.
+- A broken delta's platform swings longer than a real one would: ball-joint friction, joints popping off at their end angle and rods, arms and platform meeting are not modelled, and the rods' stiffness and damping are estimates. What fell off pushes nothing. A broken rod of the D2, the tripod and the hexapods has no model.
 
 **Parameters.** These are estimates in every config, and nothing checks them:
 

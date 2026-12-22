@@ -2,6 +2,7 @@
 //! torque-speed curve, and the mechanical frequency response.
 
 use crate::control::{Command, CommandError};
+use crate::loop_search::{Loop, Trace};
 use crate::sim::Sim;
 use sim_core::{
     Config, ConfigError, LOSS_PREFIX, Machine, MachineEntry, Mode, RatingCheck, Rk4, SignalInfo, TORQUE_PARTS,
@@ -182,6 +183,8 @@ pub struct GuideLoad {
 
 #[derive(Debug, Clone, Default)]
 pub struct CycleLoad {
+    /// The time of a pass, s. Of a cycle that repeats only every few passes (`WarmStart::period`) the mean of them, and
+    /// so is everything else that adds up over a pass (`CycleLoad::per_pass`).
     pub duration: f64,
     /// Lowest and highest tension of any belt section during the cycle, for machines that report
     /// belt tensions. A lowest tension of zero means a section went slack.
@@ -230,6 +233,10 @@ pub struct CycleLoad {
     /// No sample of the pass fell in the second half of a dwell (a cycle without dwells, or one on a conveyor, whose
     /// grips follow the belt): the dwell errors are 0 without being measured, and "settling" is not judged.
     pub undwelt: bool,
+    /// Where `profile.time_optimal_cycle_limits` slowed a time-optimal cycle: how long it takes as fast as the motors
+    /// allow at each point of its path, s (`Controller::unslowed`, a config's path: `Sim::unslowed_path`); `None` for a
+    /// cycle that is not slowed.
+    pub unslowed: Option<f64>,
     /// The setpoint stood still the whole pass: the tracking errors are those of a tool at rest, and "tracking" is not
     /// judged.
     pub unmoved: bool,
@@ -274,6 +281,52 @@ pub struct CycleLoad {
     /// and sideways (|a_x, a_y|), m/s^2, once per millisecond from its speed a millisecond apart, for the verdict
     /// "gripper-hold" (`gripper::demand`). Empty on a machine without tool axes x, y or z in m.
     pub held_accelerations: Vec<[f64; 2]>,
+}
+
+impl CycleLoad {
+    /// How many passes were measured: the period of the cycle.
+    fn passes(&self) -> f64 {
+        self.warm_start.map_or(1.0, |w| w.period as f64)
+    }
+
+    /// What added up over a measured span of several passes (`WarmStart::period`), as the mean of them: the time, the
+    /// energies, the belt's slack time and tooth jumps. Peaks, means and lives are the span's. What was braked stays as
+    /// it came (`MotorLoad::regeneration_events`, `dc_link_account`), over the whole span. `belt`: with a conveyor the parts
+    /// it offers a minute, and the step in s.
+    fn per_pass(mut self, belt: Option<(f64, f64)>) -> Self {
+        let n = self.passes();
+        if n == 1.0 {
+            return self;
+        }
+        self.duration /= n;
+        for sum in [&mut self.belt_slack_time, &mut self.belt_tooth_jumps].into_iter().flatten() {
+            *sum /= n;
+        }
+        for m in &mut self.motors {
+            for energy in [
+                &mut m.energy_in,
+                &mut m.energy_regenerated,
+                &mut m.resistor_energy,
+                &mut m.mains_energy,
+                &mut m.line_module_energy,
+                &mut m.discharge_energy,
+            ] {
+                *energy /= n;
+            }
+        }
+        if let Some(budget) = &mut self.budget {
+            budget.supply /= n;
+            budget.shaft_work /= n;
+            budget.rows.iter_mut().for_each(|r| r.energy /= n);
+        }
+        if let (Some(c), Some((offered, dt))) = (&mut self.conveyor, belt) {
+            // One part per pass; the parts missed are those of the whole span.
+            let span = self.duration * n;
+            c.picks_per_minute = 60.0 / self.duration;
+            c.missed_per_minute = missed_per_minute(0, offered, self.duration, dt).max(c.missed as f64 * 60.0 / span);
+        }
+        self
+    }
 }
 
 /// With an electronic cam (`Machine::cam`): per slave axis what its cam asks at the master's steady speed against the
@@ -582,21 +635,15 @@ pub struct Tally {
     radial_sums: Vec<(f64, f64)>,
     /// Per motor the highest radial load on its pulley shaft, sampled as `radial_peak`.
     radial_peaks: Vec<f64>,
-    /// Per motor with a gearbox output torque: the sum of |torque|^(10/3) |speed|, and its peak per speed band.
-    gear_life: Vec<f64>,
     /// Per motor: the sum of |speed|^(5/3) over the steps, for `MotorLoad::heat_speed`.
     heat_sums: Vec<f64>,
-    gear_bands: Vec<Vec<f64>>,
-    /// Per motor with a gearbox output torque: the sum of |speed| per torque band (`MotorLoad::gearbox_torque_spectrum`).
-    gear_spectrum: Vec<Vec<f64>>,
     /// The slack-time counter when the measurement began.
     slack_start: f64,
     /// Per motor: sums of |torque|^3 |speed| and of |speed|.
     cubic: Vec<(f64, f64)>,
     /// Per motor, where the machine reports the torque at the gearbox output: its place among the machine's
-    /// own signals, its peak and the sum of |torque|^3 |speed|. Looked at every step: a gear rings faster
-    /// than once per millisecond.
-    gear: Vec<Option<(usize, f64, f64)>>,
+    /// own signals and its sums. Looked at every step: a gear rings faster than once per millisecond.
+    gear: Vec<Option<(usize, GearSums)>>,
     machine_signals: Vec<f64>,
     /// Per motor, where the machine reports the parts of its torque: their places among the machine's own signals,
     /// and per part its peak and the sum of its square.
@@ -721,7 +768,7 @@ impl Tally {
         let guides = named("axis.", ".guide_load");
         let own = sim.machine.signal_infos();
         let gear = |motor: &sim_core::MotorInfo| {
-            Some((own.iter().position(|s| s.id == format!("gearbox.{}.output_torque", motor.id))?, 0.0, 0.0))
+            Some((own.iter().position(|s| s.id == format!("gearbox.{}.output_torque", motor.id))?, GearSums::default()))
         };
         let parts = |motor: &sim_core::MotorInfo| -> Option<[usize; 4]> {
             let found: Vec<usize> = TORQUE_PARTS
@@ -841,10 +888,7 @@ impl Tally {
                 .collect(),
             radial_sums: vec![(0.0, 0.0); motors],
             radial_peaks: vec![0.0; motors],
-            gear_life: vec![0.0; motors],
             heat_sums: vec![0.0; motors],
-            gear_bands: vec![Vec::new(); motors],
-            gear_spectrum: vec![Vec::new(); motors],
             guides,
             slack_start: 0.0,
             cubic: vec![(0.0, 0.0); motors],
@@ -1122,27 +1166,8 @@ impl Tally {
                 self.fault.1 = sim.fault_energy;
             }
         }
-        for (k, (i, peak, cubed)) in self.gear.iter_mut().enumerate().filter_map(|(k, gear)| Some((k, gear.as_mut()?)))
-        {
-            let (torque, speed) = (self.machine_signals[*i].abs(), self.speed[k].abs());
-            (*peak, *cubed) = (peak.max(torque), *cubed + torque.powi(3) * speed);
-            self.gear_life[k] += torque.powf(10.0 / 3.0) * speed;
-            // Capped, so that a run gone unstable cannot ask for a band per rad/s up to infinity.
-            let (bands, band) = (&mut self.gear_bands[k], ((speed / SPEED_BAND) as usize).min(4000));
-            if bands.len() <= band {
-                bands.resize(band + 1, 0.0);
-            }
-            bands[band] = bands[band].max(torque);
-            if torque >= TORQUE_FLOOR && speed > 0.0 {
-                let (spectrum, band) = (
-                    &mut self.gear_spectrum[k],
-                    (((torque / TORQUE_FLOOR).ln() / TORQUE_BAND.ln()) as usize).min(4000),
-                );
-                if spectrum.len() <= band {
-                    spectrum.resize(band + 1, 0.0);
-                }
-                spectrum[band] += speed;
-            }
+        for (k, (i, sums)) in self.gear.iter_mut().enumerate().filter_map(|(k, gear)| Some((k, gear.as_mut()?))) {
+            sums.add(self.machine_signals[*i].abs(), self.speed[k].abs(), 1.0);
         }
         for (k, load) in self.loads.iter_mut().enumerate() {
             let torque = sim.control.drives[k].torque;
@@ -1230,13 +1255,11 @@ impl Tally {
             load.thermal_current = (load.thermal_current / steps).sqrt();
             load.iron_loss /= steps;
             load.cubic_mean_torque = equivalent_load(self.cubic[k].0, self.cubic[k].1);
-            load.gearbox_torque = self.gear[k].map(|(_, peak, cubed)| (peak, equivalent_load(cubed, self.cubic[k].1)));
             load.mean_speed = self.cubic[k].1 / steps;
             load.heat_speed = (self.heat_sums[k] / steps).powf(0.6);
-            load.gearbox_life_torque = self.gear[k]
-                .map(|_| if self.cubic[k].1 > 0.0 { (self.gear_life[k] / self.cubic[k].1).powf(0.3) } else { 0.0 });
-            load.gearbox_torque_by_speed = std::mem::take(&mut self.gear_bands[k]);
-            load.gearbox_torque_spectrum = self.gear_spectrum[k].iter().map(|speed| speed / steps).collect();
+            if let Some((_, sums)) = self.gear[k].take() {
+                sums.into_load(steps, self.cubic[k].1, load);
+            }
             let (cubed, weight) = self.radial_sums[k];
             load.radial_load_equivalent = self.pulley_radial[k].map(|_| equivalent_load(cubed, weight));
             load.radial_load_peak = self.pulley_radial[k].map(|_| self.radial_peaks[k]);
@@ -1300,6 +1323,7 @@ impl Tally {
             dwell_error_peak: self.dwell_error[0],
             unmeasured: self.groups.each_ref().map(Vec::is_empty),
             undwelt: !self.dwelt,
+            unslowed: sim.control.unslowed().filter(|_| sim.path.is_none()),
             unmoved: !self.moved,
             // + 0.0: a machine without turning axes keeps the peaks' start of -0.0, which printed as "-0.000e0".
             path_angle_error_peak: self.path_error[1].0 + 0.0,
@@ -1458,7 +1482,9 @@ pub fn analyse_cycle_with(sim: &mut Sim, views: bool) -> Result<CycleLoad, Comma
     // Every sequential batch of cycles (searches, the sweeps below) goes through here: where a job is cancelled.
     check_cancelled();
     if let Some(points) = sim.plan_configured_path() {
-        return analyse_trajectory_with(sim, points?, views);
+        let points = points?;
+        let unslowed = sim.unslowed_path(&points).map(|end| end + TRAJECTORY_REST_S);
+        return analyse_trajectory_with(sim, points, views).map(|load| CycleLoad { unslowed, ..load });
     }
     sim.command(Command::StartCycle)?;
     let warm = sim.warm_start && !fed_back_rises(sim).is_empty();
@@ -1470,6 +1496,10 @@ pub fn analyse_cycle_with(sim: &mut Sim, views: bool) -> Result<CycleLoad, Comma
     let (mut repeat, mut measured) = (None, None);
     loop {
         sim.step();
+        // One cycle can take a minute: a job cancelled meanwhile does not run it to its end.
+        if tally.steps.is_multiple_of(4096) {
+            check_cancelled();
+        }
         // The controller counts the passes: a cycle of one segment never changes its segment index.
         let now = sim.control.cycle_passes();
         if now != last {
@@ -1493,7 +1523,8 @@ pub fn analyse_cycle_with(sim: &mut Sim, views: bool) -> Result<CycleLoad, Comma
                     let _ = sim.command(Command::Stop);
                     // After the repeat span (`warm_pass`) the span before it is the measured one.
                     let load = if warm_start.repeat.is_some() { measured.take().unwrap_or(load) } else { load };
-                    return Ok(CycleLoad { warm_start: Some(warm_start), ..load });
+                    let belt = sim.control.conveyor().map(|(c, _)| (c.offered_per_minute(), sim.dt));
+                    return Ok(CycleLoad { warm_start: Some(warm_start), ..load }.per_pass(belt));
                 }
                 if repeat.is_some() {
                     measured = Some(load);
@@ -1538,6 +1569,9 @@ pub fn analyse_cycle_with(sim: &mut Sim, views: bool) -> Result<CycleLoad, Comma
     Ok(CycleLoad { warm_start, ..tally.finish(sim, duration) })
 }
 
+/// The rest after a path's end that its analysis measures too (`analyse_trajectory`), s.
+pub(crate) const TRAJECTORY_REST_S: f64 = 0.3;
+
 /// Runs a path given as poses at times (see `Command::Trajectory`) and measures it, with 0.3 s of rest
 /// after its end so that the settling of the tool counts. With effects.thermal_warm_start as `analyse_cycle`: the
 /// path counts as a cycle that repeats, and every pass starts from a copy of the machine's start state
@@ -1552,7 +1586,7 @@ pub fn analyse_trajectory_with(
     points: Vec<(f64, Vec<f64>)>,
     views: bool,
 ) -> Result<CycleLoad, CommandError> {
-    let end = points.last().map_or(0.0, |p| p.0) + 0.3;
+    let end = points.last().map_or(0.0, |p| p.0) + TRAJECTORY_REST_S;
     let warm = sim.warm_start && !fed_back_rises(sim).is_empty();
     // Every pass starts from the machine's start state (a copy taken here), with the rises the previous one settled.
     let start_state = sim.snapshot();
@@ -1634,7 +1668,7 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
-pub const RATINGS_BEYOND_DEFAULT: [&str; 161] = [
+pub const RATINGS_BEYOND_DEFAULT: [&str; 229] = [
     // A guide's moment ratings (Mx, My, Mz), which its equivalent load takes where a machine gives the moments.
     "ratings.guide_moment_x_nm",
     "ratings.guide_moment_y_nm",
@@ -1818,6 +1852,77 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 161] = [
     "maintenance.ramp_s",
     "fault_law.mains_sag_at_full",
     "fault_law.capacitance_left_at_full",
+    // Of the periodic and position-dependent disturbances (`disturb`) and the parameter faults beside them.
+    "fault_law.bearing_balls",
+    "fault_law.bearing_ball_diameter_m",
+    "fault_law.bearing_pitch_diameter_m",
+    "fault_law.bearing_ripple_at_full",
+    "fault_law.gear_planets",
+    "fault_law.gear_sun_teeth",
+    "fault_law.screw_ball_diameter_m",
+    "fault_law.broken_tooth_at_full",
+    "fault_law.disturbance_bump_share",
+    "fault_law.pitting_ripple_at_full",
+    "fault_law.misalignment_at_full",
+    "fault_law.flange_rub_at_full",
+    "fault_law.brake_drag_at_full",
+    "fault_law.disturbance_smoothing_rad_s",
+    "fault_law.disturbance_smoothing_m_s",
+    "fault_law.dent_friction_at_full",
+    "fault_law.dent_width_m",
+    "fault_law.dry_zone_friction_at_full",
+    "fault_law.dry_zone_width_m",
+    "fault_law.dirt_friction_at_full",
+    "fault_law.dirt_width_m",
+    "fault_law.rail_step_force_at_full",
+    "fault_law.rail_step_width_m",
+    "fault_law.snag_force_at_full",
+    "fault_law.snag_width_m",
+    "fault_law.cord_break_error_m",
+    "fault_law.cord_break_width_m",
+    "fault_law.belt_foreign_body_error_m",
+    "fault_law.belt_foreign_body_width_m",
+    "fault_law.rack_broken_tooth_error_m",
+    "fault_law.rack_joint_error_m",
+    "fault_law.rack_spot_width_m",
+    "fault_law.rack_pitch_error_m",
+    "fault_law.rack_pitch_error_period_m",
+    "fault_law.screw_lead_error_m_m",
+    "fault_law.wrong_ratio_factor",
+    "fault_law.ambient_drop_at_full_k",
+    "fault_law.belt_loop_per_travel",
+    "fault_law.tensioner_stuck_strain",
+    "fault_law.screw_preload_up_at_full",
+    "fault_law.block_seized_friction_at_full",
+    "fault_law.web_tension_left_at_full",
+    "fault_law.supply_pressure_left_at_full",
+    "fault_law.cushion_bleed_up_at_full",
+    "fault_law.strand_stiffness_left_at_full",
+    "fault_law.attraction_up_at_full",
+    "fault_law.commutation_offset_at_full_rad",
+    "fault_law.phase_lost_at_full",
+    "fault_law.loop_gain_left_at_full",
+    "fault_law.winding_resistance_up_at_full",
+    "fault_law.resolver_mismatch_at_full_rad",
+    "fault_law.encoder_step_at_full_rad",
+    // What comes loose and slips or rattles (`inject::LOOSE_KINDS`).
+    "fault_law.clamp_torque_share_at_full",
+    "fault_law.teeth_torque_share_at_full",
+    "fault_law.pulley_play_at_full_rad",
+    "fault_law.nut_play_at_full_m",
+    "fault_law.bearing_play_at_full_m",
+    "fault_law.belt_clamp_share_at_full",
+    "fault_law.web_friction_at_full",
+    "fault_law.pin_clearance_at_full_m",
+    // Structural failures.
+    "fault_law.link_bend_angle_at_full_rad",
+    "fault_law.crack_stiffness_left_at_full",
+    "fault_law.crack_fracture_stress_at_full_pa",
+    "fault_law.link_break_at",
+    "fault_law.rod_axial_stiffness_n_m",
+    "fault_law.rod_axial_damping_n_s_m",
+    "fault_law.cable_anchor_shift_at_full_m",
+    "fault_law.drum_radius_added_at_full",
 ];
 
 fn at_most(check: &'static str, motor: Option<usize>, value: f64, limit: f64) -> Verdict {
@@ -2015,6 +2120,8 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
                     Some(_) => (f64::NAN, f64::NAN),
                     None => resistor_excess(&m.regeneration_events, room),
                 };
+                // Of the whole span measured, the load's time is that of a pass.
+                let excess = excess / load.passes();
                 regenerated_excess += excess;
                 (fill, fill > room, excess / load.duration, m.peak_regenerated_power)
             };
@@ -2199,6 +2306,48 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
         out.push(at_most("drive-trip", None, 1.0, 0.0));
     }
     Ok(out)
+}
+
+/// A gearbox's output torque over a pass, summed up as its checks need it (`MotorLoad::gearbox_torque` and the three
+/// after it), whether from a run (`Tally`) or from a plan's rigid model (`control::cycle`).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct GearSums {
+    peak: f64,
+    /// Sums of |torque|^3 |speed| and of |torque|^(10/3) |speed|.
+    cubed: f64,
+    life: f64,
+    /// Its peak per speed band, and the sum of |speed| per torque band.
+    bands: Vec<f64>,
+    spectrum: Vec<f64>,
+}
+
+impl GearSums {
+    /// `count` steps at the output torque `torque` and the motor's speed `speed`, both as sizes.
+    pub(crate) fn add(&mut self, torque: f64, speed: f64, count: f64) {
+        (self.peak, self.cubed) = (self.peak.max(torque), self.cubed + torque.powi(3) * speed * count);
+        self.life += torque.powf(10.0 / 3.0) * speed * count;
+        // Capped, so that a run gone unstable cannot ask for a band per rad/s up to infinity.
+        let band = ((speed / SPEED_BAND) as usize).min(4000);
+        if self.bands.len() <= band {
+            self.bands.resize(band + 1, 0.0);
+        }
+        self.bands[band] = self.bands[band].max(torque);
+        if torque >= TORQUE_FLOOR && speed > 0.0 {
+            let band = (((torque / TORQUE_FLOOR).ln() / TORQUE_BAND.ln()) as usize).min(4000);
+            if self.spectrum.len() <= band {
+                self.spectrum.resize(band + 1, 0.0);
+            }
+            self.spectrum[band] += speed * count;
+        }
+    }
+
+    /// The figures over `steps` steps whose |speed| sums up to `speeds`.
+    pub(crate) fn into_load(self, steps: f64, speeds: f64, load: &mut MotorLoad) {
+        load.gearbox_torque = Some((self.peak, equivalent_load(self.cubed, speeds)));
+        load.gearbox_life_torque = Some(if speeds > 0.0 { (self.life / speeds).powf(0.3) } else { 0.0 });
+        load.gearbox_torque_by_speed = self.bands;
+        load.gearbox_torque_spectrum = self.spectrum.iter().map(|speed| speed / steps).collect();
+    }
 }
 
 /// The cubic mean cbrt(sum x^3 w / sum w) with the weight w: a guide's equivalent load (w the |speed|: over distance), a
@@ -2888,6 +3037,36 @@ pub(crate) fn stepped(dt: f64) {
     if let Some(hook) = ON_STEP.get() {
         hook(dt);
     }
+}
+
+/// Runs `work`, one long run on this thread, and counts the time it simulates in the current job as per cent of `whole`
+/// seconds. How many passes a warm start takes is not known beforehand: a run longer than thought stays at 99.
+pub fn in_per_cent<T>(whole: f64, work: impl FnOnce() -> T) -> T {
+    thread_local! {
+        /// The time simulated so far, and `whole`, s.
+        static TIME: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((0.0, 1.0)) };
+    }
+    fn count(dt: f64) {
+        let (time, whole) = TIME.get();
+        TIME.set((time + dt, whole));
+        let share = |time: f64| (100.0 * time / whole).min(99.0) as usize;
+        if share(time + dt) > share(time)
+            && let Some(job) = current_job()
+        {
+            job.done.store(share(time + dt), std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    struct Unhook(Option<fn(f64)>);
+    impl Drop for Unhook {
+        fn drop(&mut self) {
+            on_step(self.0);
+        }
+    }
+    let _before = Unhook(ON_STEP.get());
+    TIME.set((0.0, whole));
+    plan_steps(100);
+    on_step(Some(count));
+    work()
 }
 
 /// Ends the current job at once (an unwind to `with_progress`) where it was cancelled; does nothing outside a job. For
@@ -4911,7 +5090,10 @@ pub fn velocity_loop_response(
     check_frequencies(frequencies)?;
     check_sweep_steps(frequencies, crate::catalog::resolve(entry, cfg)?.positive("sim.dt_s")?, loop_steps, SETTLE_S)?;
     let cfg = &lossless(cfg)?;
-    frequencies.iter().map(|&frequency| loop_point(settled(entry, cfg, 0)?.0, motor, frequency, amplitude)).collect()
+    frequencies
+        .iter()
+        .map(|&frequency| loop_point(&mut settled(entry, cfg, 0)?.0, motor, frequency, amplitude))
+        .collect()
 }
 
 /// The config a velocity loop is measured with (`velocity_loop_response`): effects.gearbox_efficiency off.
@@ -4924,7 +5106,12 @@ fn lossless(cfg: &Config) -> Result<Config, ConfigError> {
 }
 
 /// One point of `velocity_loop_response`, measured on `sim` settled at its start pose.
-fn loop_point(mut sim: Sim, motor: usize, frequency: f64, amplitude: f64) -> Result<LoopPoint, ConfigError> {
+pub(crate) fn loop_point(
+    sim: &mut Sim,
+    motor: usize,
+    frequency: f64,
+    amplitude: f64,
+) -> Result<LoopPoint, ConfigError> {
     if motor >= sim.control.drives.len() {
         return Err(ConfigError::Invalid("motor".into()));
     }
@@ -5030,6 +5217,13 @@ impl LoopMargins {
 /// unwrapped phase. Points too far apart (more than 180 degrees of phase between them) can miss a sharp resonance.
 /// A point without a measurement (NaN) makes the margins not valid (and NaN).
 pub fn loop_margins(points: &[LoopPoint]) -> LoopMargins {
+    read_margins(points).0
+}
+
+/// `loop_margins`, and the points it was read between: the crossover's and the phase crossings' that set the margins (or
+/// are left beyond -1), each as the index of the later of its two points.
+pub(crate) fn read_margins(points: &[LoopPoint]) -> (LoopMargins, Vec<usize>) {
+    let mut read = Vec::new();
     let measured = |p: &&LoopPoint| p.re.is_finite() && p.im.is_finite();
     let mut m = LoopMargins {
         crossover_hz: f64::NAN,
@@ -5049,7 +5243,7 @@ pub fn loop_margins(points: &[LoopPoint]) -> LoopMargins {
     }
     if !m.valid {
         (m.phase_margin_deg, m.gain_margin_db) = (f64::NAN, f64::NAN);
-        return m;
+        return (m, read);
     }
     // Phase in degrees, unwrapped along the frequency axis, then shifted by whole turns (below).
     let mut phase: Vec<f64> = Vec::with_capacity(points.len());
@@ -5079,6 +5273,7 @@ pub fn loop_margins(points: &[LoopPoint]) -> LoopMargins {
         if !(margin >= m.phase_margin_deg) {
             (m.phase_margin_deg, m.crossover_hz) =
                 (margin, points[i - 1].frequency * (points[i].frequency / points[i - 1].frequency).powf(share));
+            read = vec![i];
         }
     }
     // Crossings of the negative real axis (the phase through an odd multiple of -180 degrees), in frequency order,
@@ -5093,7 +5288,7 @@ pub fn loop_margins(points: &[LoopPoint]) -> LoopMargins {
     // |L| 65 and 35: -30.8 dB for a loop that runs quiet). Further apart, or with another crossing between them, the
     // fall counts (a rise left over is no encirclement).
     const PAIRED: f64 = 1.05;
-    let (mut open, mut ahead, mut worst) = (Vec::new(), None::<f64>, f64::INFINITY);
+    let (mut open, mut ahead, mut worst) = (Vec::new(), None::<f64>, (f64::INFINITY, 0));
     let samples: Vec<(f64, f64, f64)> = points
         .first()
         .map(|p| (p.frequency, 0.0, gain[0]))
@@ -5106,16 +5301,19 @@ pub fn loop_margins(points: &[LoopPoint]) -> LoopMargins {
                 .map(|(f, (p, g))| (f, p, g)),
         )
         .collect();
-    for w in samples.windows(2) {
+    // The window's index is that of its later point among `points` (the first starts at the phase of 0 put before them).
+    for (i, w) in samples.windows(2).enumerate() {
         let ((_, pa, ga), (fb, pb, gb)) = (w[0], w[1]);
         let at = |level: f64| ga + (gb - ga) * (pa - level) / (pa - pb);
         let mut level = -180.0 + 360.0 * ((pa + 180.0) / 360.0).floor();
         while pb < level && level <= pa {
             let g = at(level);
             if g <= 0.0 {
-                worst = worst.min(-g);
+                if -g < worst.0 {
+                    worst = (-g, i);
+                }
             } else if !ahead.is_some_and(|rise| fb <= rise * PAIRED) {
-                open.push(g);
+                open.push((g, i));
             }
             ahead = None;
             level -= 360.0;
@@ -5126,11 +5324,12 @@ pub fn loop_margins(points: &[LoopPoint]) -> LoopMargins {
             level += 360.0;
         }
     }
-    m.gain_margin_db = open.iter().fold(worst, |w, g| w.min(-g)) * 20.0 / std::f64::consts::LN_10;
+    m.gain_margin_db = open.iter().fold(worst.0, |w, (g, _)| w.min(-g)) * 20.0 / std::f64::consts::LN_10;
     if m.gain_margin_db < 0.0 {
         m.phase_margin_deg = -m.phase_margin_deg;
     }
-    m
+    read.extend(open.iter().map(|(_, i)| *i).chain((worst.0 < f64::INFINITY).then_some(worst.1)));
+    (m, read)
 }
 
 /// The lowest frequency `velocity_loop_responses` follows a loop down to when its gain crossover lies below
@@ -5242,7 +5441,7 @@ pub fn velocity_loop_responses(
             check_frequencies(&[frequency])?;
             let mut sim = Sim::new(entry, &lossless[run])?;
             sim.restore(&starts[run])?;
-            let point = loop_point(sim, motor, frequency, amplitudes[motor]);
+            let point = loop_point(&mut sim, motor, frequency, amplitudes[motor]);
             if !counted {
                 progress.done.fetch_add(1, Relaxed);
             }
@@ -5352,12 +5551,32 @@ fn at_pose(cfg: &Config, pose: &[f64], payload: bool) -> Result<Config, ConfigEr
 /// first) in the payload state the cycle has there (`margin_payloads`), and with each value of `bounds` at its low and at
 /// its high bound, one at a time (as `verdict_bands`), at the start pose: per run its name ("" for the config as it is,
 /// "start.pose=[x y ...]" at another pose, with " effects.payload=false" where the payload is off there, "path=value"
-/// otherwise) and the margins per motor, from the refined responses of `velocity_loop_responses`. A hammering's `pose`
-/// is the run's.
+/// otherwise) and the margins per motor, read where the refined responses of `velocity_loop_responses` have them
+/// (`loop_search`). A hammering's `pose` is the run's.
 pub fn velocity_loop_margins(
     entry: &MachineEntry,
     cfg: &Config,
     bounds: &[(String, f64, f64)],
+) -> Result<Vec<(String, Vec<LoopMargins>)>, ConfigError> {
+    margins_of(entry, cfg, bounds, true)
+}
+
+/// `velocity_loop_margins` without the margin across the play (`play_margin_db` NaN), which is told and not judged and
+/// takes a second response of each loop with a play, measured whole: for what judges `LoopMargins::stable` and the two
+/// margins alone.
+pub fn judged_loop_margins(
+    entry: &MachineEntry,
+    cfg: &Config,
+    bounds: &[(String, f64, f64)],
+) -> Result<Vec<(String, Vec<LoopMargins>)>, ConfigError> {
+    margins_of(entry, cfg, bounds, false)
+}
+
+fn margins_of(
+    entry: &MachineEntry,
+    cfg: &Config,
+    bounds: &[(String, f64, f64)],
+    told: bool,
 ) -> Result<Vec<(String, Vec<LoopMargins>)>, ConfigError> {
     let resolved = &crate::catalog::resolve(entry, cfg)?;
     let (bounds, cfg) = (&followed(cfg, resolved, bounds), resolved);
@@ -5379,35 +5598,132 @@ pub fn velocity_loop_margins(
     // With the play: each run once more with the flanks held together, for the margin across the play.
     let count = configs.len();
     let play = cfg.bool("effects.gearbox_backlash").unwrap_or(false);
-    if play {
+    let told = told && play;
+    if told {
         for run in 0..count {
             let mut closed = configs[run].clone();
             closed.set_text("effects.gearbox_backlash = false")?;
             configs.push(closed);
         }
     }
-    let responses = velocity_loop_responses(entry, &configs, &Progress::default())?;
-    let motors = responses.first().map_or(0, Vec::len);
-    let pose_of = |run: usize| if run < poses.len() { run } else { 0 };
-    let hammering = on_all_cores(count * motors, |j| {
-        let found = hammering_at(entry, &configs[j / motors], j % motors)?;
-        Ok(found.map(|h| Hammering { pose: pose_of(j / motors), ..h }))
+    let first = &configs[0];
+    let frequencies = loop_frequencies(first)?;
+    let spacing = frequencies[1] / frequencies[0];
+    // The modes of the config as it is at each run's pose, which `velocity_loop_responses` takes for every run.
+    let machine = (entry.build)(first)?;
+    let nominal = configs
+        .iter()
+        .map(|c| Ok(machine.modes(&c.f64s("start.pose")?).iter().map(|m| m.hz).collect()))
+        .collect::<Result<Vec<Vec<f64>>, ConfigError>>()?;
+    let range = frequencies[0]..=frequencies[frequencies.len() - 1];
+    let configs = configs.iter().map(lossless).collect::<Result<Vec<_>, _>>()?;
+    // Per config, settled at its start pose: the frequencies to begin with (`velocity_loop_responses`), and per motor
+    // how its loop answers a sweep and whether it hammers.
+    struct Start {
+        settled: crate::sim::Snapshot,
+        band: Vec<f64>,
+        traces: Vec<Trace>,
+        hammering: Vec<Option<Hammering>>,
+        amplitudes: Vec<f64>,
+    }
+    let starts = on_all_cores(configs.len(), |c| -> Result<Start, ConfigError> {
+        let cfg = &configs[c];
+        let (mut sim, _) = settled(entry, cfg, 0)?;
+        let own = sim.machine.modes(&cfg.f64s("start.pose")?);
+        let modes = own.iter().map(|m| m.hz).chain(nominal[c].iter().copied()).filter(|f| range.contains(f));
+        let mut band: Vec<f64> = frequencies.iter().copied().chain(modes).collect();
+        band.sort_by(f64::total_cmp);
+        band.dedup();
+        let ids: Vec<&str> = sim.machine.motors().iter().map(|m| m.id).collect();
+        let amplitudes = ids.iter().map(|id| loop_amplitude(entry, cfg, id)).collect::<Result<Vec<_>, _>>()?;
+        let (settled, mut traces, mut hammering) = (sim.snapshot(), Vec::new(), Vec::new());
+        for (motor, &amplitude) in amplitudes.iter().enumerate() {
+            check_cancelled();
+            sim.restore(&settled)?;
+            traces.push(Trace::record(&mut sim, motor, amplitude));
+            if play && c < count {
+                sim.restore(&settled)?;
+                hammering.push(hammering_from(&mut sim, entry, cfg, motor)?);
+            }
+        }
+        Ok(Start { settled, band, traces, hammering, amplitudes })
     })
     .into_iter()
-    .collect::<Result<Vec<_>, ConfigError>>()?;
+    .collect::<Result<Vec<_>, _>>()?;
+    // Loops that answer alike are measured once: each (run, motor) with the first one like it.
+    let motors = starts[0].traces.len();
+    let same = |a: usize, b: usize| {
+        let of = |j: usize, c: usize| &starts[c + j / motors].traces[j % motors];
+        of(a, 0).same(of(b, 0)) && (!told || of(a, count).same(of(b, count)))
+    };
+    let (mut distinct, mut as_measured): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
+    for j in 0..count * motors {
+        as_measured.push(distinct.iter().position(|&d| same(d, j)).unwrap_or(distinct.len()));
+        if as_measured[j] == distinct.len() {
+            distinct.push(j);
+        }
+    }
+    // The config as it is first: what the estimates of its loops were off by serves the other runs.
+    let measure = |d: usize, known: &[Vec<LoopPoint>]| -> Result<(LoopMargins, Vec<LoopPoint>), ConfigError> {
+        let (run, motor) = (distinct[d] / motors, distinct[d] % motors);
+        let known =
+            known.get(as_measured[motor]).map(|points| (&starts[0].traces[distinct[as_measured[motor]]], &points[..]));
+        let start = &starts[run];
+        let of = |c: usize| -> Result<Loop, ConfigError> {
+            Ok(Loop {
+                sim: Sim::new(entry, &configs[c])?,
+                start: &starts[c].settled,
+                motor,
+                amplitude: start.amplitudes[motor],
+                band: &starts[c].band,
+                spacing,
+                measured: Vec::new(),
+            })
+        };
+        let mut lp = of(run)?;
+        let points = lp.response(&start.traces[motor], known)?;
+        let deciding = lp.measured.clone();
+        let play_margin_db = if told {
+            let held = &starts[count + run].traces[motor];
+            across_the_play(&mut lp, &mut of(count + run)?, [&start.traces[motor], held])?
+        } else {
+            f64::NAN
+        };
+        Ok((LoopMargins { play_margin_db, ..loop_margins(&points) }, deciding))
+    };
+    let own = distinct.partition_point(|&j| j < motors);
+    let mut measured = on_all_cores(own, |d| measure(d, &[])).into_iter().collect::<Result<Vec<_>, _>>()?;
+    let known: Vec<Vec<LoopPoint>> = measured.iter().map(|(_, points)| points.clone()).collect();
+    for m in on_all_cores(distinct.len() - own, |d| measure(own + d, &known)) {
+        measured.push(m?);
+    }
     Ok(runs
         .into_iter()
-        .zip(&responses)
         .enumerate()
-        .map(|(run, ((name, _), curves))| {
-            let margins = curves.iter().enumerate().map(|(motor, points)| LoopMargins {
-                hammering: hammering[run * motors + motor],
-                play_margin_db: if play { play_margin(points, &responses[count + run][motor]) } else { f64::NAN },
-                ..loop_margins(points)
+        .map(|(run, (name, _))| {
+            let pose = if run < poses.len() { run } else { 0 };
+            let margins = (0..motors).map(|motor| LoopMargins {
+                hammering: starts[run].hammering.get(motor).copied().flatten().map(|h| Hammering { pose, ..h }),
+                ..measured[as_measured[run * motors + motor]].0
             });
             (name, margins.collect())
         })
         .collect())
+}
+
+/// `play_margin` of a loop with the play (`play`, as far as its margins took it) and with the flanks held together
+/// (`closed`). Both are measured whole only where a few of the points or the sweep say that the play acts on the loop.
+fn across_the_play(play: &mut Loop, closed: &mut Loop, traces: [&Trace; 2]) -> Result<f64, ConfigError> {
+    const FEW: usize = 6;
+    let mut few = Vec::new();
+    for p in play.measured.iter().step_by(play.measured.len().div_ceil(FEW)) {
+        few.push(closed.measure(p.frequency)?);
+    }
+    if alike(&play.measured, &few) && traces[0].within(traces[1], 1e-3) {
+        return Ok(f64::NAN);
+    }
+    let whole = play.full()?;
+    Ok(least_over_the_swing(&whole[whole.len() / 2..], &closed.full()?))
 }
 
 /// The describing function's gain margin of a velocity loop across its gearbox's play, dB, from the loop measured with
@@ -5430,6 +5746,11 @@ pub fn velocity_loop_margins(
 /// out). NaN where the play does not change the loop (none on that motor: the two measurements within 1e-3 at every
 /// common frequency), where a measurement is not valid, or the inertias do not come out positive.
 pub fn play_margin(play: &[LoopPoint], closed: &[LoopPoint]) -> f64 {
+    if alike(play, closed) { f64::NAN } else { least_over_the_swing(&play[play.len() / 2..], closed) }
+}
+
+/// `play_margin` where the play acts, the rotor's inertia read from `upper`: the play's points in the upper half of the band.
+fn least_over_the_swing(upper: &[LoopPoint], closed: &[LoopPoint]) -> f64 {
     type Cx = [f64; 2];
     let mul = |a: Cx, b: Cx| [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]];
     let div = |a: Cx, b: Cx| {
@@ -5439,22 +5760,14 @@ pub fn play_margin(play: &[LoopPoint], closed: &[LoopPoint]) -> f64 {
     let add = |a: Cx, b: Cx| [a[0] + b[0], a[1] + b[1]];
     let sub = |a: Cx, b: Cx| [a[0] - b[0], a[1] - b[1]];
     let valid = |p: &LoopPoint| [p.re, p.im, p.plant[0], p.plant[1]].iter().all(|x| x.is_finite());
-    if play.len() < 2 || closed.len() < 2 || !play.iter().chain(closed).all(valid) {
-        return f64::NAN;
-    }
-    let same = closed.iter().all(|c| {
-        play.iter()
-            .find(|p| p.frequency == c.frequency)
-            .is_none_or(|p| (p.re - c.re).hypot(p.im - c.im) <= 1e-3 * c.re.hypot(c.im))
-    });
-    if same {
+    if upper.is_empty() || closed.len() < 2 || !upper.iter().chain(closed).all(valid) {
         return f64::NAN;
     }
     let tau = std::f64::consts::TAU;
     let s = |f: f64| [0.0, tau * f];
     // The impedance 1 / P = J s of an inertia: J = Im(1 / P) / w.
     let inertia = |p: &LoopPoint| div([1.0, 0.0], p.plant)[1] / (tau * p.frequency);
-    let mut upper: Vec<f64> = play[play.len() / 2..].iter().map(inertia).collect();
+    let mut upper: Vec<f64> = upper.iter().map(inertia).collect();
     upper.sort_by(f64::total_cmp);
     let rotor = upper[upper.len() / 2];
     let load = inertia(closed.iter().min_by(|a, b| a.frequency.total_cmp(&b.frequency)).unwrap()) - rotor;
@@ -5504,6 +5817,15 @@ pub fn play_margin(play: &[LoopPoint], closed: &[LoopPoint]) -> f64 {
         .fold(f64::INFINITY, f64::min)
 }
 
+/// The play does not change the loop: the two responses of `play_margin` within 1e-3 at every common frequency.
+fn alike(play: &[LoopPoint], closed: &[LoopPoint]) -> bool {
+    closed.iter().all(|c| {
+        play.iter()
+            .find(|p| p.frequency == c.frequency)
+            .is_none_or(|p| (p.re - c.re).hypot(p.im - c.im) <= 1e-3 * c.re.hypot(c.im))
+    })
+}
+
 /// A velocity loop that keeps oscillating on its own across a gearbox's play after a kick at rest
 /// (`backlash_hammering`): the frequency, the peak of the torque the loop asks for about its mean (N m), and the pose
 /// it hammers at, an index into `margin_poses` (0 the start pose).
@@ -5518,14 +5840,21 @@ pub struct Hammering {
 pub const HAMMER_SWEEP_S: f64 = 0.2;
 pub const HAMMER_WINDOW_S: f64 = 0.1;
 
+/// The phase at `t` of a sweep from 10 Hz to `top` Hz in `seconds`, its frequency rising logarithmically: the integral
+/// of f0 e^(k t / T).
+pub(crate) fn sweep_phase(t: f64, seconds: f64, top: f64) -> f64 {
+    let (f0, k) = (10.0, (top / 10.0).ln());
+    std::f64::consts::TAU * f0 * seconds / k * ((k * t / seconds).exp() - 1.0)
+}
+
 /// The torque one motor's loop asks for after a sweep at rest: a sine of `amplitude` (N m) added to it as the margin
 /// measurement adds its own, its frequency rising logarithmically over `loop_frequencies`' band (10 Hz to a quarter of
 /// the velocity loop's rate) in `HAMMER_SWEEP_S`, then taken off. Per window of `HAMMER_WINDOW_S` after it (three):
 /// the RMS about the window's mean, the number of times the torque crosses that mean, and its peak about it.
 fn after_a_sweep(sim: &mut Sim, motor: usize, amplitude: f64) -> [(f64, usize, f64); 3] {
     let every = (sim.control.drive_params().velocity_cycle / sim.dt).round() as u64;
-    let (f0, f1) = (10.0, 0.25 / sim.control.drive_params().velocity_cycle);
-    let (t0, k) = (sim.time(), (f1 / f0).ln());
+    let f1 = 0.25 / sim.control.drive_params().velocity_cycle;
+    let t0 = sim.time();
     let mut windows: [Vec<f64>; 3] = Default::default();
     loop {
         let t = sim.time() - t0;
@@ -5535,8 +5864,7 @@ fn after_a_sweep(sim: &mut Sim, motor: usize, amplitude: f64) -> [(f64, usize, f
         }
         let due = sim.step.is_multiple_of(every);
         if due {
-            // A logarithmic sweep: the phase is the integral of f0 e^(k t / T).
-            let phase = std::f64::consts::TAU * f0 * HAMMER_SWEEP_S / k * ((k * t / HAMMER_SWEEP_S).exp() - 1.0);
+            let phase = sweep_phase(t, HAMMER_SWEEP_S, f1);
             sim.control.drives[motor].torque_injection = if t < HAMMER_SWEEP_S { amplitude * phase.sin() } else { 0.0 };
         }
         sim.step();
@@ -5583,17 +5911,26 @@ fn hammering_at(entry: &MachineEntry, cfg: &Config, motor: usize) -> Result<Opti
         return Ok(None);
     }
     let cfg = lossless(&crate::catalog::resolve(entry, cfg)?)?;
-    let run = |cfg: &Config| -> Result<_, ConfigError> {
-        let (mut sim, _) = settled(entry, cfg, 0)?;
+    hammering_from(&mut settled(entry, &cfg, 0)?.0, entry, &cfg, motor)
+}
+
+/// `hammering_at` on `sim`, settled at its start pose, of the config `cfg` (`lossless`) with the play.
+fn hammering_from(
+    sim: &mut Sim,
+    entry: &MachineEntry,
+    cfg: &Config,
+    motor: usize,
+) -> Result<Option<Hammering>, ConfigError> {
+    let run = |sim: &mut Sim, cfg: &Config| -> Result<_, ConfigError> {
         let id = sim.machine.motors().get(motor).ok_or_else(|| ConfigError::Invalid("motor".into()))?.id;
         let rated = 10.0 * loop_amplitude(entry, cfg, id)?;
-        let [_, early, late] = after_a_sweep(&mut sim, motor, rated);
+        let [_, early, late] = after_a_sweep(sim, motor, rated);
         Ok((early.0 > 0.1 * rated && late.0 > 0.1 * rated && late.0 > 0.5 * early.0).then_some(late))
     };
-    let Some((_, crossings, peak)) = run(&cfg)? else { return Ok(None) };
-    let mut without = cfg;
+    let Some((_, crossings, peak)) = run(sim, cfg)? else { return Ok(None) };
+    let mut without = cfg.clone();
     without.set_text("effects.gearbox_backlash = false")?;
-    if run(&without)?.is_some() {
+    if run(&mut settled(entry, &without, 0)?.0, &without)?.is_some() {
         return Ok(None);
     }
     Ok(Some(Hammering { frequency_hz: crossings as f64 / (2.0 * HAMMER_WINDOW_S), torque_nm: peak, pose: 0 }))
@@ -5857,6 +6194,25 @@ mod tests {
         assert_eq!((progress.total.load(Relaxed), progress.done.load(Relaxed)), (40, 40));
     }
 
+    /// By hand: 1.5 s simulated of 4 s are 37 per cent, 5 s stay at 99; steps after it are not counted.
+    #[test]
+    fn a_long_run_is_counted_in_per_cent_of_its_time() {
+        let progress = job();
+        let done = || progress.done.load(Relaxed);
+        with_progress(&progress, || {
+            in_per_cent(4.0, || {
+                (0..3).for_each(|_| stepped(0.5));
+                assert_eq!((done(), progress.total.load(Relaxed)), (37, 100));
+                (0..7).for_each(|_| stepped(0.5));
+                assert_eq!(done(), 99);
+            });
+            progress.done.store(0, Relaxed);
+            stepped(4.0);
+        })
+        .unwrap();
+        assert_eq!(done(), 0);
+    }
+
     /// Without a job nothing is counted or cancelled, and the job context is gone after `with_progress`.
     #[test]
     fn without_a_job_runs_are_as_before() {
@@ -5991,6 +6347,28 @@ mod tests {
         let settled = MotorLoad { winding_rise: 60.0, housing_rise: 37.5, ..MotorLoad::default() };
         assert!((housing_at(&settled, 0.5, 60.0) - 37.5).abs() < 1e-12);
         assert!((housing_at(&settled, 0.5, 40.0) - 27.5).abs() < 1e-12);
+    }
+
+    /// A span of two passes of 5 s each, 300 J drawn and 70 J burned in the resistor: 5 s and 150 J a pass, the resistor's
+    /// mean power 70 J / 10 s = 35 J / 5 s = 7 W either way, a peak as it was. A belt that offers 12 parts a minute to a
+    /// pick every 5 s leaves none; per span it looked as if every second part were missed.
+    #[test]
+    fn a_span_of_two_passes_is_given_as_one_pass() {
+        let warm = WarmStart { passes: 1, change: 0.0, period: 2, repeat: None };
+        let motor = MotorLoad { energy_in: 300.0, resistor_energy: 70.0, peak_torque: 3.0, ..MotorLoad::default() };
+        let conveyor = ConveyorLoad { picks_per_minute: 6.0, tracking_peak: 0.0, missed: 0, missed_per_minute: 6.0 };
+        let span = CycleLoad {
+            duration: 10.0,
+            motors: vec![motor],
+            conveyor: Some(conveyor),
+            warm_start: Some(warm),
+            ..CycleLoad::default()
+        };
+        let pass = span.per_pass(Some((12.0, 1e-4)));
+        assert_eq!((pass.duration, pass.motors[0].energy_in, pass.motors[0].peak_torque), (5.0, 150.0, 3.0));
+        assert_eq!(pass.motors[0].resistor_energy / pass.duration, 7.0);
+        let belt = pass.conveyor.unwrap();
+        assert_eq!((belt.picks_per_minute, belt.missed_per_minute), (12.0, 0.0));
     }
 
     /// By hand: a winding that settles at 102 K on every odd pass and 92 K on every even one (a pick alternating between
@@ -6218,6 +6596,7 @@ line_module_efficiency = 0.9
             dwell_angle_error_peak: 0.0,
             unmeasured: [false; 2],
             undwelt: false,
+            unslowed: None,
             unmoved: false,
             path_error_series: Vec::new(),
             tripped: false,

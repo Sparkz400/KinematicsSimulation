@@ -177,7 +177,12 @@ def test_verdicts_and_bands_match_the_cli():
     assert plain["check"] == [r["check"] for r in rows]
     assert [("ok" if ok else "FAIL") for ok in plain["ok"]] == [r["result"] for r in rows]
     banded = ks.verdicts(cfg, bands=True)
-    assert np.all(banded["low"] <= banded["value"] + 1e-12) and np.all(banded["value"] <= banded["high"] + 1e-12)
+    # A check only a bound brings up (the braking resistor, once the DC link is full) has no value of the config as it is.
+    here = banded["nominal"]
+    low, value, high = (banded[key] for key in ("low", "value", "high"))
+    assert np.array_equal(np.isnan(value), ~here) and list(np.array(banded["check"])[here]) == plain["check"]
+    assert np.all(low[here] <= value[here] + 1e-12) and np.all(value[here] <= high[here] + 1e-12)
+    assert np.all(low <= high)
     with pytest.raises(ValueError):
         ks.verdicts(cfg, samples=3)
 
@@ -583,7 +588,8 @@ def test_a_job_counts_a_call_and_returns_what_the_plain_call_does():
     assert (job.done, job.total, job.cancelled) == (0, 0, False)
     counted = job.run(lambda: ks.verdicts(cfg, bands=True, samples=4))
     plain = ks.verdicts(cfg, bands=True, samples=4)
-    assert np.array_equal(counted["value"], plain["value"]) and np.array_equal(counted["high"], plain["high"])
+    assert np.array_equal(counted["value"], plain["value"], equal_nan=True)
+    assert np.array_equal(counted["high"], plain["high"])
     assert job.total > 0 and job.done == job.total and not job.cancelled
     with pytest.raises(ZeroDivisionError):  # what the callable raises comes out as it is
         job.run(lambda: 1 / 0)

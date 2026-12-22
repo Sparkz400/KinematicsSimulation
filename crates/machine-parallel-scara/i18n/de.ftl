@@ -55,3 +55,8 @@ param-near_y_m = Vordere Kante, y vor den Schulterachsen
 param-depth_edge_m = Tiefe am Rand
 param-depth_centre_m = Tiefe in der Mitte
 effect-hard_stops = Anschläge an den Enden des Winkelbereichs der Arme und des Z-Hubs
+
+# Die Karte der Maschine im einfachen Modus der App.
+machine-parallel-scara-simple = Zwei Arme, die sich die Hand geben
+machine-parallel-scara-simple-what = Zwei flach liegende Arme treffen sich am Greifer. Er fährt auch auf und ab und dreht sich.
+machine-parallel-scara-simple-for = Gut für schnelle und genaue Arbeit auf dem Tisch, zum Beispiel beim Zusammensetzen kleiner Teile.

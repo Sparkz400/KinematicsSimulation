@@ -1,39 +1,47 @@
 //! The app window: a 3D view built from the machine's scene description, next to the panels.
 //! It knows no machine; it draws whatever parts the selected machine describes.
 
+mod belt;
+mod labels;
+mod look;
 mod loop_view;
+mod marks;
+mod orbit;
+mod solid;
+mod stage;
+mod stand;
 mod ui;
 mod views;
 #[cfg(test)]
 mod window_tests;
 
-use bevy::anti_alias::smaa::Smaa;
 use bevy::asset::RenderAssetUsages;
 use bevy::asset::UnapprovedPathMode;
 use bevy::asset::io::file::FileAssetReader;
 use bevy::camera::visibility::RenderLayers;
-use bevy::camera::{CameraOutputMode, Hdr, OrthographicProjection, Projection, RenderTarget, ScalingMode, Viewport};
+use bevy::camera::{Hdr, OrthographicProjection, Projection, RenderTarget, ScalingMode};
 use bevy::gltf::GltfAssetLabel;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::light::{CascadeShadowConfigBuilder, NotShadowCaster};
 use bevy::mesh::PrimitiveTopology;
-use bevy::pbr::ScreenSpaceAmbientOcclusion;
 use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings};
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::render::render_resource::{
-    BlendState, Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
+    Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
 };
 use bevy::render::view::Tonemapping;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
-use bevy::window::PrimaryWindow;
+use bevy::window::{PresentMode, PrimaryWindow};
 use bevy::winit::{UpdateMode, WinitSettings};
 use bevy::world_serialization::{WorldAsset, WorldAssetRoot};
 use bevy_egui::{
     EguiContexts, EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass, EguiTextureHandle, EguiUserTextures,
     PrimaryEguiContext, egui,
 };
-use sim_app::model::{Analysis, Message, Model};
+use look::{Design, Drawn, Solids, Textures};
+use orbit::Orbit;
+use sim_app::model::{Analysis, JobRef, Message, Model};
 use sim_app::runs::{History, Run, RunKind, Units, trail_until};
 use sim_app::session::{Event, Request, Session, TrailPoint};
 use sim_app::settings::{self, Settings};
@@ -41,21 +49,17 @@ use sim_app::video;
 use sim_components::Command;
 use sim_core::{Config, Part, Scene, Shape};
 use sim_machines::{LANGUAGES, MACHINES};
+use stage::{Quality, Stage};
 use std::collections::VecDeque;
 use ui::Action;
-
-/// Orbit camera: angles in radians around a target point.
-struct Orbit {
-    yaw: f32,
-    pitch: f32,
-    distance: f32,
-    target: Vec3,
-}
 
 #[derive(Resource)]
 struct State {
     model: Model,
+    /// Where the camera is to be, which the mouse and the view buttons set, and where it is on its way there; `None` until
+    /// it is put there at once (a new machine).
     orbit: Orbit,
+    seen: Option<Orbit>,
     /// The entities drawing the scene's parts, in the scene's order, with the part ids they were made for.
     parts: Vec<(Entity, Handle<StandardMaterial>)>,
     part_ids: Vec<&'static str>,
@@ -64,9 +68,17 @@ struct State {
     floor: Option<(Entity, Vec3, f32)>,
     /// The box the machine's parts filled when its first scene arrived, which the camera frames.
     bounds: Option<(Vec3, Vec3)>,
+    /// The corners of all the parts wherever the axes take them, and of the stand's (`stand`): what the camera frames.
+    outline: Vec<Vec3>,
+    /// The stand's entity, where the machine has one.
+    stand: Option<Entity>,
     /// The camera is to frame the machine anew: a new machine, or a view preset was picked.
     fit: bool,
+    /// The user has moved the camera since it last framed the machine: a resized view leaves it where it is.
+    moved: bool,
     overlays: ui::Overlays,
+    /// The quality is the one the last run left: no weak graphics card lowers it (`stage::suit_card`).
+    quality_picked: bool,
     /// The tabs shown and the check picked.
     panels: ui::PanelState,
     /// The panels' look is set: once, on the first frame.
@@ -137,8 +149,16 @@ struct Ghost {
 /// The ghost's colour: a light neutral grey, see-through, none of the palette's meaning colours.
 const GHOST: Color = Color::srgba(0.86, 0.88, 0.92, 0.25);
 
+/// How far back the ghost is drawn (`StandardMaterial::depth_bias`), about a millimetre from a few metres away: where
+/// the two runs stand in the same place the machine is seen, not a flicker of both.
+const GHOST_BEHIND: f32 = -3000.0;
+
+/// Where the camera looks from at the start: over the machine's left shoulder and a little down on it.
+const START_YAW: f32 = 0.5;
+const START_PITCH: f32 = 0.3;
+
 /// The view's height in logical pixels the camera leaves free of the machine at the top and at the bottom when it
-/// frames it (`fit_distance`): the folded controls' row on top and the timeline below are each some 36 pixels tall and
+/// frames it (`orbit::frame`): the folded controls' row on top and the timeline below are each some 36 pixels tall and
 /// 10 from the edge. Framed in the whole height, a tall machine (the six-axis arm) had its top under the controls and
 /// its base under the timeline.
 const OVERLAY_ROOM: f32 = 56.0;
@@ -164,6 +184,12 @@ const TOOL_VIEW_FROM: Vec3 = Vec3::new(0.0, 0.07, 0.24);
 /// screens that scale.
 const TOOL_VIEW_SIZE: egui::Vec2 = egui::vec2(260.0, 180.0);
 
+/// The picture the 3D view's camera renders into, as large as the view (`stage::fit_picture`), and its id in the panels.
+/// Not the window itself, of which the view is only a part: Bevy's smoothing of the edges and its other passes over the
+/// picture take it for the whole.
+#[derive(Resource)]
+struct ViewPicture(egui::TextureId);
+
 /// The picture the tool view's camera renders into, and its id in the panels.
 #[derive(Resource)]
 struct ToolView(egui::TextureId);
@@ -179,14 +205,11 @@ struct GhostPart;
 /// 50 kB, so this holds the recording to about 50 MB however long the window.
 const RECORDED: usize = 1000;
 
+/// The unit box and cylinder (diameter and height 1), stretched to a part: the compared run's ghost and the obstacles.
 #[derive(Resource)]
 struct Shapes {
     cube: Handle<Mesh>,
     cylinder: Handle<Mesh>,
-    /// A cylinder with a flange and a shaft stub (`Look::Flanged`).
-    flanged: Handle<Mesh>,
-    /// A slotted bar along the mesh's x, y or z axis (`Look::Profile`).
-    profiles: [Handle<Mesh>; 3],
 }
 
 #[derive(Component)]
@@ -201,6 +224,7 @@ fn main() {
     // What the last run left (`settings`): under the values the environment and the arguments give.
     let settings_file = settings::path(env);
     let (stored, note) = settings_file.as_deref().map(settings::load).unwrap_or_default();
+    let simple = stored.starts_simple(settings_file.as_deref().is_some_and(std::path::Path::exists));
     let lang = settings::language(
         LANGUAGES,
         env("SIM_APP_LANG").as_deref(),
@@ -256,7 +280,20 @@ fn main() {
     if let Some(file) = settings_file {
         app.insert_resource(file);
     }
-    app.world_mut().resource_mut::<State>().panels.light = stored.light.unwrap_or(false);
+    let look = ui::simple::Look {
+        hint: (!stored.hints_seen.unwrap_or(false)).then_some(0),
+        price: stored.kwh_price,
+        hours: stored.hours_per_year,
+        ..default()
+    };
+    let mut state = app.world_mut().resource_mut::<State>();
+    state.panels = ui::PanelState { light: stored.light.unwrap_or(false), simple, look, ..default() };
+    let quality = stored.quality.as_deref().and_then(Quality::from_id);
+    (state.overlays.quality, state.quality_picked) = (quality.unwrap_or_default(), quality.is_some());
+    state.overlays.controls = stored.view_controls.unwrap_or(false);
+    if simple {
+        state.model.show_simple(true);
+    }
     app.run();
 }
 
@@ -301,6 +338,8 @@ fn settings_of(state: &State) -> Settings {
     Settings {
         lang: Some(model.lang.to_string()),
         light: Some(state.panels.light),
+        quality: Some(state.overlays.quality.id().to_string()),
+        view_controls: Some(state.overlays.controls),
         rpm: Some(model.units.rpm),
         mm: Some(model.units.mm),
         speed: Some(model.speed),
@@ -308,6 +347,10 @@ fn settings_of(state: &State) -> Settings {
         // opened is none.
         config_file: Some(model.file.clone()),
         machine: Some(model.entry.id.to_string()),
+        simple: Some(state.panels.simple),
+        hints_seen: Some(state.panels.look.hint.is_none()),
+        kwh_price: state.panels.look.price,
+        hours_per_year: state.panels.look.hours,
     }
 }
 
@@ -347,16 +390,21 @@ fn save_settings(
 /// The app's state, panels and systems, on top of Bevy's plugins (`main`'s, or the window tests' without a screen).
 fn add_app(app: &mut App, model: Model) {
     // The window idles while nothing moves (`update_mode`); in the real app the winit plugin finds this one and keeps it.
-    app.insert_resource(ClearColor(Color::srgb_u8(29, 32, 37)))
+    app.insert_resource(ClearColor(stage::backdrop(false)))
         .insert_resource(WinitSettings::game())
         .insert_resource(State {
             model,
-            orbit: Orbit { yaw: 0.35, pitch: 0.2, distance: 2.5, target: Vec3::ZERO },
+            orbit: Orbit { yaw: START_YAW, pitch: START_PITCH, distance: 2.5, target: Vec3::ZERO },
+            seen: None,
             parts: Vec::new(),
             floor: None,
             bounds: None,
+            outline: Vec::new(),
+            stand: None,
             fit: false,
+            moved: false,
             overlays: ui::Overlays::default(),
+            quality_picked: false,
             panels: ui::PanelState::default(),
             themed: false,
             meshes: MeshSource::default(),
@@ -382,17 +430,17 @@ fn add_app(app: &mut App, model: Model) {
         .add_plugins(EguiPlugin::default())
         .init_gizmo_group::<PathGizmos>()
         .init_gizmo_group::<PlanLine>()
-        .add_systems(Startup, setup)
+        .init_resource::<Solids>()
+        .add_plugins(stage::add)
+        .add_systems(Startup, (setup, stage::suit_card))
         .add_systems(
             Update,
             (
-                sync_scene,
-                fill_obstacles,
-                sync_ghost,
-                paint_cad_parts,
+                (sync_scene, belt::sync_belts, fill_obstacles, sync_ghost, paint_cad_parts, marks::draw_arrows).chain(),
                 draw_paths,
                 orbit_camera,
                 camera_projection,
+                (stage::light_stage, stage::light_rooms, stage::fit_picture, stage::follow_mirror).chain(),
                 follow_tool,
                 developer_hooks,
                 record,
@@ -413,137 +461,58 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
     mut egui_textures: ResMut<EguiUserTextures>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut floors: ResMut<Assets<stage::FloorMaterial>>,
 ) {
-    gizmo_configs.config_mut::<PathGizmos>().0.line.width = 5.0;
-    // The panels get their own camera on top, so the 3D camera can be confined to the free area.
+    stage::line_widths(&mut gizmo_configs, 1.0);
+    // The panels get a camera of their own: the 3D view is a picture among them (`ViewPicture`).
     egui_settings.auto_create_primary_context = false;
-    let (plan, _) = gizmo_configs.config_mut::<PlanLine>();
-    (plan.line.width, plan.depth_bias) = (5.0, PLAN_BEHIND);
+    gizmo_configs.config_mut::<PlanLine>().0.depth_bias = PLAN_BEHIND;
     commands.insert_resource(Shapes {
         cube: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
         cylinder: meshes.add(Cylinder::new(0.5, 1.0)),
-        flanged: meshes.add(flanged_cylinder()),
-        profiles: [0, 1, 2].map(|axis| meshes.add(profile_bar(axis))),
     });
-    // A studio look: a dark room with softboxes for the metal to reflect (a plain sky gives metal nothing to
-    // mirror, so it reads as grey plastic), contact shadows (SSAO, which needs MSAA off, so SMAA smooths the edges
-    // instead), film-like tone mapping and a faint glow on highlights. The room is filtered on the graphics card,
-    // since it is made here and not shipped prefiltered.
-    let sky = GeneratedEnvironmentMapLight { environment_map: images.add(studio()), intensity: 1500.0, ..default() };
+    commands.insert_resource(Textures::new(&mut images, &mut materials));
+    // The studio the machine stands in: a room with softboxes for the metal to mirror (a plain sky gives metal nothing
+    // to mirror, so it reads as grey plastic), filtered on the graphics card since it is made here and not shipped so.
+    // What the main camera adds to it depends on the quality, and so do the lamps (`stage::light_stage`).
+    let stage = Stage::new(&mut commands, &mut images, &mut meshes, &mut floors, &mut materials);
     // The tool view renders into a picture the panels show, not into the window: a camera with a viewport there
     // would clear or draw through the main view's picture under it. Only what the colours need is shared with the
     // main camera (HDR, the tone mapping, the sky light, the glow): without them the same parts look different.
-    let size = (TOOL_VIEW_SIZE * 2.0).round();
-    let picture = images.add(Image::new_target_texture(
-        size.x as u32,
-        size.y as u32,
-        TextureFormat::Rgba8Unorm,
-        Some(TextureFormat::Rgba8UnormSrgb),
-    ));
-    commands.insert_resource(ToolView(egui_textures.add_image(EguiTextureHandle::Strong(picture.clone()))));
+    let mut picture = |size: egui::Vec2| {
+        let (format, seen_as) = (TextureFormat::Rgba8Unorm, Some(TextureFormat::Rgba8UnormSrgb));
+        let picture = images.add(Image::new_target_texture(size.x as u32, size.y as u32, format, seen_as));
+        (picture.clone(), egui_textures.add_image(EguiTextureHandle::Strong(picture)))
+    };
+    let (view, id) = picture(egui::vec2(800.0, 600.0));
+    commands.insert_resource(ViewPicture(id));
+    let (picture, id) = picture((TOOL_VIEW_SIZE * 2.0).round());
+    commands.insert_resource(ToolView(id));
     commands.spawn((
         ToolCamera,
         Camera3d::default(),
-        Camera { order: -1, is_active: false, ..default() },
+        Camera { order: -3, is_active: false, ..default() },
         RenderTarget::Image(picture.into()),
         Transform::default(),
         Hdr,
         Tonemapping::TonyMcMapface,
         Bloom::NATURAL,
-        sky.clone(),
     ));
     commands.spawn((
         WorldCamera,
         Camera3d::default(),
+        // After the tool view's, which is as good before it: only two cameras of one order would be a riddle.
+        Camera { order: -1, ..default() },
+        RenderTarget::Image(view.into()),
         Transform::default(),
         Hdr,
+        // Off for the occlusion, which needs it so: the edges are smoothed afterwards (`light_stage`).
         Msaa::Off,
-        Smaa::default(),
-        ScreenSpaceAmbientOcclusion::default(),
         Tonemapping::TonyMcMapface,
-        Bloom::NATURAL,
-        sky,
     ));
-    commands.spawn((
-        PrimaryEguiContext,
-        Camera2d,
-        RenderLayers::none(),
-        Camera {
-            order: 1,
-            output_mode: CameraOutputMode::Write {
-                blend_state: Some(BlendState::ALPHA_BLENDING),
-                clear_color: ClearColorConfig::None,
-            },
-            clear_color: ClearColorConfig::Custom(Color::NONE),
-            ..default()
-        },
-    ));
-    commands.spawn((
-        DirectionalLight { illuminance: 9000.0, shadow_maps_enabled: true, ..default() },
-        Transform::from_xyz(2.0, 4.0, 5.0).looking_at(Vec3::ZERO, Vec3::Y),
-        // The machine is a few metres across: spend the shadow map's resolution there, for crisp shadows.
-        CascadeShadowConfigBuilder { first_cascade_far_bound: 3.0, maximum_distance: 15.0, ..default() }.build(),
-    ));
-    // The sky light fills the shade now, so the back light only rims the edges.
-    commands.spawn((
-        DirectionalLight { illuminance: 1500.0, ..default() },
-        Transform::from_xyz(-3.0, 2.0, -4.0).looking_at(Vec3::ZERO, Vec3::Y),
-    ));
-}
-
-/// The studio the parts reflect, as a cubemap: a dark grey room, a floor that bounces a little light back, a large
-/// softbox overhead, a wide one low in front (faces turned to
-/// the viewer mirror what is behind the viewer, a little below the horizon) and a narrow strip behind the machine
-/// that the side faces mirror. Soft edges, so that the
-/// reflections on the boxes' flat faces do not cut off hard.
-fn studio() -> Image {
-    const SIZE: u32 = 128;
-    let mut image = Image::new_fill(
-        Extent3d { width: SIZE, height: SIZE, depth_or_array_layers: 6 },
-        TextureDimension::D2,
-        &[0; 8],
-        TextureFormat::Rgba16Float,
-        RenderAssetUsages::default(),
-    );
-    image.texture_view_descriptor =
-        Some(TextureViewDescriptor { dimension: Some(TextureViewDimension::Cube), ..default() });
-    // (where it faces, its width and height as tangents of the half angle, how bright)
-    let boxes = [
-        (Vec3::new(0.1, 1.0, 0.2), Vec2::new(0.7, 0.4), 6.0),
-        (Vec3::new(-0.3, -0.05, 1.0), Vec2::new(0.6, 0.3), 5.0),
-        (Vec3::new(0.35, 0.0, -1.0), Vec2::new(0.15, 0.6), 4.0),
-    ];
-    for face in 0..6 {
-        for y in 0..SIZE {
-            for x in 0..SIZE {
-                let (u, v) = ((x as f32 + 0.5) / SIZE as f32 * 2.0 - 1.0, (y as f32 + 0.5) / SIZE as f32 * 2.0 - 1.0);
-                // The cube's faces in their GPU order: +x, -x, +y, -y, +z, -z.
-                let d = [
-                    Vec3::new(1.0, -v, -u),
-                    Vec3::new(-1.0, -v, u),
-                    Vec3::new(u, 1.0, v),
-                    Vec3::new(u, -1.0, -v),
-                    Vec3::new(u, -v, 1.0),
-                    Vec3::new(-u, -v, -1.0),
-                ][face]
-                    .normalize();
-                let mut light = 0.05 + 0.1 * (-d.y).max(0.0).sqrt();
-                for (towards, half, bright) in boxes {
-                    let normal = towards.normalize();
-                    let across = normal.any_orthonormal_vector();
-                    let up = normal.cross(across);
-                    let facing = d.dot(normal);
-                    if facing > 0.0 {
-                        let p = d / facing;
-                        let edge = |at: f32, half: f32| 1.0 - ((at.abs() - half) / (0.15 * half)).clamp(0.0, 1.0);
-                        light += bright * edge(p.dot(across), half.x) * edge(p.dot(up), half.y);
-                    }
-                }
-                image.set_color_at_3d(x, y, face as u32, Color::linear_rgb(light, light, light * 1.02)).unwrap();
-            }
-        }
-    }
-    image
+    commands.insert_resource(stage);
+    commands.spawn((PrimaryEguiContext, Camera2d, RenderLayers::none(), Msaa::Off));
 }
 
 /// Scene coordinates (x right, y into the depth, z up) to Bevy's (x right, y up, z towards the viewer).
@@ -566,12 +535,29 @@ fn part_transform(part: &Part) -> Transform {
         Shape::Segment { to, width } => {
             let along = to_bevy(*to) - at;
             let length = along.length().max(1e-6);
+            // A belt or a web is a strip, anything else as thick as it is wide.
+            let thin = matches!(look::design(part, &[]), Design::Belt | Design::Sheet);
             Transform::from_translation(at + along / 2.0)
                 .with_rotation(Quat::from_rotation_arc(Vec3::X, along / length))
-                .with_scale(Vec3::new(length, 0.004, *width as f32))
+                .with_scale(Vec3::new(length, if thin { 0.004 } else { *width as f32 }, *width as f32))
         }
     };
     transform.with_rotation(flat * transform.rotation)
+}
+
+/// The least and the greatest corner of a part as it stands in the scene.
+fn extent(part: &Part) -> (Vec3, Vec3) {
+    let t = part_transform(part);
+    // Half the box along each axis: what its turned edges reach together.
+    let (turned, half) = (Mat3::from_quat(t.rotation), t.scale.abs() / 2.0);
+    let reach = turned.x_axis.abs() * half.x + turned.y_axis.abs() * half.y + turned.z_axis.abs() * half.z;
+    (t.translation - reach, t.translation + reach)
+}
+
+/// The eight corners of a part's box, turned as the part is.
+fn corners(part: &Part) -> [Vec3; 8] {
+    let t = part_transform(part);
+    std::array::from_fn(|i| t * (Vec3::new([-1.0, 1.0][i & 1], [-1.0, 1.0][(i >> 1) & 1], [-1.0, 1.0][i >> 2]) / 2.0))
 }
 
 /// A part drawn from a vendor CAD mesh instead of a box: the index of its part in the scene.
@@ -637,95 +623,6 @@ fn load_mesh(asset_server: &AssetServer, mesh: CadFile) -> Handle<WorldAsset> {
     }
 }
 
-/// How a part without a CAD mesh is drawn, decided by its shape alone (no machine is named).
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Look {
-    Box,
-    Cylinder,
-    /// A cylinder a little longer than it is wide, a motor or a short shaft: with a flange and a shaft stub.
-    Flanged,
-    /// A long box with a nearly square section, an aluminium profile: grooved along its length, which is this axis of
-    /// the box as the transform has it (0 x, 1 y, 2 z of Bevy's, see `part_transform`).
-    Profile(usize),
-}
-
-fn look(shape: &Shape) -> Look {
-    match *shape {
-        Shape::Cylinder { radius, length } if (1.2 * radius..=4.0 * radius).contains(&length) => Look::Flanged,
-        Shape::Cylinder { .. } => Look::Cylinder,
-        Shape::Box { size } => {
-            let long = (0..3).fold(0, |best, i| if size[i] > size[best] { i } else { best });
-            let section = [size[(long + 1) % 3], size[(long + 2) % 3]];
-            let (thick, thin) = (section[0].max(section[1]), section[0].min(section[1]));
-            // The scene's x, y and z are the box mesh's x, z and y.
-            let bevy_axis = [0, 2, 1][long];
-            if thin > 0.0 && thick <= 2.5 * thin && thick <= 0.2 && size[long] >= 4.0 * thick {
-                Look::Profile(bevy_axis)
-            } else {
-                Look::Box
-            }
-        }
-        Shape::Segment { .. } => Look::Box,
-    }
-}
-
-/// The unit cylinder (radius 0.5, height 1, along y) as a motor: a body, a flange a little wider, a shaft stub.
-fn flanged_cylinder() -> Mesh {
-    let ring = |radius: f32, from: f32, to: f32| {
-        Mesh::from(Cylinder::new(radius, to - from)).translated_by(Vec3::Y * (from + to) / 2.0)
-    };
-    let mut mesh = ring(0.46, -0.5, 0.28);
-    for next in [ring(0.5, 0.28, 0.38), ring(0.14, 0.38, 0.5)] {
-        // Both are cylinders: the same attributes and topology, which is all a merge asks.
-        let _ = mesh.merge(&next);
-    }
-    mesh
-}
-
-/// The cross section of a profile in the unit square, counter-clockwise: each side has a groove and each corner a
-/// bevel, as an extruded aluminium profile does.
-fn profile_section() -> Vec<[f32; 2]> {
-    // One side, along the bottom from left to right; the others are this turned a quarter turn at a time.
-    let side = [[-0.44, -0.5], [-0.15, -0.5], [-0.07, -0.38], [0.07, -0.38], [0.15, -0.5], [0.44, -0.5]];
-    (0..4)
-        .flat_map(|turn| {
-            side.map(|[x, y]| match turn {
-                0 => [x, y],
-                1 => [-y, x],
-                2 => [-x, -y],
-                _ => [y, -x],
-            })
-        })
-        .collect()
-}
-
-/// A bar of unit length along `axis` (0 x, 1 y, 2 z of the mesh) with the section of `profile_section`, flat shaded;
-/// scaled to a box's size it keeps its grooves in proportion.
-fn profile_bar(axis: usize) -> Mesh {
-    let section = profile_section();
-    // The section's two coordinates and the length along the axis, turned cyclically so that faces keep facing out.
-    let at = |[u, v]: [f32; 2], t: f32| match axis {
-        0 => [t, u, v],
-        1 => [v, t, u],
-        _ => [u, v, t],
-    };
-    let mut positions = Vec::new();
-    for (i, &a) in section.iter().enumerate() {
-        let b = section[(i + 1) % section.len()];
-        // The side between two points of the section: a quad of two triangles facing outwards.
-        positions.extend([at(a, -0.5), at(b, -0.5), at(b, 0.5), at(a, -0.5), at(b, 0.5), at(a, 0.5)]);
-        // The section is star-shaped about its middle: each end is a fan from there.
-        positions.extend([at([0.0, 0.0], 0.5), at(a, 0.5), at(b, 0.5)]);
-        positions.extend([at([0.0, 0.0], -0.5), at(b, -0.5), at(a, -0.5)]);
-    }
-    let uv = vec![[0.0f32, 0.0]; positions.len()];
-    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
-    mesh.compute_flat_normals();
-    mesh
-}
-
 /// The scene the 3D view draws: the newest, or while the timeline is away from it the one recorded last at or
 /// before the timeline's time.
 fn shown<'a>(model: &'a Model, recorded: &'a VecDeque<(f64, Scene)>, timeline: ui::Timeline) -> &'a Scene {
@@ -789,28 +686,6 @@ fn part_color(part: &Part) -> Color {
     Color::srgb(r, g, b)
 }
 
-/// The painted finish: metallic, perceptual roughness and reflectance.
-const PAINTED: [f32; 3] = [0.3, 0.45, 0.5];
-
-/// A part's finish in its own colour (as `PAINTED`). Turned steel for round parts, matt rubber for the belt; by
-/// colour and size for the rest, so that no machine needs naming: long grey parts are aluminium profiles, small dark
-/// ones anodised, the others painted. Aluminium is not brushed (anisotropic): tried on 2026-11-13 with Bevy 0.20's
-/// pbr_anisotropy_texture feature and tangents on the box mesh, any strength from 0.25 up drew the long, thin boxes
-/// (a beam stretched 1.4 m by 0.09 m) burnt-out white with black faces, while 0 drew them as here. Brushing would
-/// need a mesh per part at its true size, or a fixed Bevy; a fairly smooth, mostly metallic finish stands in.
-fn finish(part: &Part) -> [f32; 3] {
-    let [r, g, b] = part.color;
-    let grey = r.max(g).max(b) - r.min(g).min(b) < 0.1;
-    let long = part_transform(part).scale.max_element() >= 0.15;
-    match part.shape {
-        Shape::Cylinder { .. } => [0.9, 0.3, 0.5],
-        _ if part.id.starts_with("belt") || part.id == "conveyor-belt" => [0.0, 0.9, 0.3],
-        _ if grey && long => [0.8, 0.35, 0.5],
-        _ if grey && r.max(g).max(b) < 0.35 => [0.4, 0.45, 0.5],
-        _ => PAINTED,
-    }
-}
-
 /// A colour of the panels' palette in the 3D view, so that amber, cyan and red mean the same in both.
 fn palette(color: egui::Color32) -> Color {
     Color::srgb_u8(color.r(), color.g(), color.b())
@@ -822,8 +697,8 @@ fn arrow_length(force: f32) -> f32 {
     0.1 * (1.0 + force / 10.0).log10()
 }
 
-/// The planned path as a line in the 3D view, and over it the path the tool has really travelled since; a grid on
-/// the floor; where they are switched on, the force arrows and where the plan has the tool; a box around the part
+/// The planned path as a line in the 3D view, and over it the path the tool has really travelled since; where they are
+/// switched on, a grid on the floor and where the plan has the tool and had it (`marks` draws the force arrows); a box around the part
 /// picked by a click; and the obstacles of the config with the clearance to the nearest.
 fn draw_paths(state: Res<State>, mut gizmos: Gizmos, mut wide: Gizmos<PathGizmos>, mut plan: Gizmos<PlanLine>) {
     if let Some((_, middle, width)) = state.floor {
@@ -833,8 +708,6 @@ fn draw_paths(state: Res<State>, mut gizmos: Gizmos, mut wide: Gizmos<PathGizmos
             let step = ui::nice_spacing(width);
             let cells = UVec2::splat((width / step).ceil() as u32);
             gizmos.grid(flat, cells, Vec2::splat(step), palette(ui::dim()).with_alpha(0.7));
-        } else {
-            gizmos.grid(flat, UVec2::splat((width / 0.1) as u32), Vec2::splat(0.1), Color::srgba(1.0, 1.0, 1.0, 0.05));
         }
     }
     // Where each axis takes the tool, from its lower to its upper limit.
@@ -856,15 +729,6 @@ fn draw_paths(state: Res<State>, mut gizmos: Gizmos, mut wide: Gizmos<PathGizmos
         around.scale = around.scale.abs() * 1.06 + Vec3::splat(0.006);
         // Cyan, as the panels mark what is picked.
         gizmos.cube(around, palette(ui::ACTUAL));
-    }
-    if state.overlays.forces {
-        for arrow in &scene.arrows {
-            let force = to_bevy(arrow.force);
-            if force.length() > 0.5 {
-                let at = to_bevy(arrow.pos);
-                gizmos.arrow(at, at + force.normalize() * arrow_length(force.length()), palette(ui::LIMIT));
-            }
-        }
     }
     if state.overlays.planned
         && let (Some(tool), Some(planned)) = (scene.tool, scene.planned)
@@ -920,7 +784,30 @@ fn draw_paths(state: Res<State>, mut gizmos: Gizmos, mut wide: Gizmos<PathGizmos
     // The travelled path up to the time the timeline shows: scrubbed back, the tool had not been further yet. The
     // points with their times are the window's (`trail_points`); the plain path has none, so scrubbed it is drawn
     // from those.
-    let Some(trail) = &state.model.trail else { return };
+    let Some(trail) = &state.model.trail else {
+        // No path is run: the tool's way of the last seconds, which fades towards its end.
+        let recent = marks::recent(&state.recorded);
+        let points = trail_until(&recent, state.timeline.time);
+        let by = Some(state.overlays.trail).filter(|by| *by == ui::TrailColor::Speed);
+        let range = by.and_then(|by| trail_range(&recent, by)).map(|range| ui::trail_scale(state.overlays, range));
+        let count = points.len().max(1) as f32;
+        gizmos.linestrip_gradient(points.iter().enumerate().map(|(i, p)| {
+            let color = range.map_or(palette(ui::ACTUAL), |(low, high)| {
+                let [r, g, b] = ui::trail_color(((p.speed - low) / (high - low).max(1e-12)) as f32);
+                Color::srgb(r, g, b)
+            });
+            (to_bevy(p.at), color.with_alpha((3.0 * i as f32 / count).min(1.0)))
+        }));
+        if state.overlays.planned {
+            plan.linestrip(points.iter().map(|p| to_bevy(p.planned)), palette(ui::PLAN).with_alpha(0.35));
+        }
+        return;
+    };
+    // Where the plan had the tool meanwhile, as a ghost of the travelled path.
+    if state.overlays.planned {
+        let planned = trail_until(&state.trail_points, state.timeline.time).iter().map(|p| to_bevy(p.planned));
+        plan.linestrip(planned, palette(ui::PLAN).with_alpha(0.35));
+    }
     let (by, tube, all) = (state.overlays.trail, state.overlays.tube, &state.trail_points);
     let points = trail_until(all, state.timeline.time);
     // Scrubbed: the tool's error at that moment as an arrow from the path to the tool, as many times longer as the
@@ -1086,7 +973,12 @@ fn sync_ghost(
     }
     let material = material
         .get_or_insert_with(|| {
-            materials.add(StandardMaterial { base_color: GHOST, alpha_mode: AlphaMode::Blend, ..default() })
+            materials.add(StandardMaterial {
+                base_color: GHOST,
+                alpha_mode: AlphaMode::Blend,
+                depth_bias: GHOST_BEHIND,
+                ..default()
+            })
         })
         .clone();
     let parts = &shown_ghost(ghost, state.timeline).parts;
@@ -1126,11 +1018,12 @@ fn sync_ghost(
 fn sync_scene(
     mut state: ResMut<State>,
     mut commands: Commands,
-    shapes: Res<Shapes>,
+    stage: Res<Stage>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     asset_server: Res<AssetServer>,
-    mut transforms: Query<(&mut Transform, Has<CadPart>), Without<WorldCamera>>,
+    mut transforms: Query<(&mut Transform, Has<CadPart>, Option<&Drawn>), Without<WorldCamera>>,
     clock: Res<Time>,
+    (mut solids, mut meshes, textures): (ResMut<Solids>, ResMut<Assets<Mesh>>, Res<Textures>),
 ) {
     let state = &mut *state;
     state.model.poll();
@@ -1181,14 +1074,14 @@ fn sync_scene(
     if state.view_rect[2] <= state.view_rect[0] {
         return;
     }
-    let meshes = MeshSource::of(&state.model);
-    if ids != state.part_ids || meshes != state.meshes {
+    let source = MeshSource::of(&state.model);
+    if ids != state.part_ids || source != state.meshes {
         // The parts changed order, or one came or went (the payload), or it is another machine or config file.
         // The drawn parts stay, matched again by id and by how many of that id came before (the second
         // "post"): the belt reorders its parts nearly every frame, and a CAD mesh spawned anew takes frames to
         // load. Another config file may bring other CAD meshes, so then everything is drawn anew.
         // Drawn parts that were forgotten (`part_ids` cleared for a new machine or config) are drawn anew too.
-        let same_config = meshes == state.meshes && state.part_ids.len() == state.parts.len();
+        let same_config = source == state.meshes && state.part_ids.len() == state.parts.len();
         let mut kept = std::collections::HashMap::new();
         let mut seen = std::collections::HashMap::new();
         for (old_index, (entity, material)) in state.parts.drain(..).enumerate() {
@@ -1198,11 +1091,11 @@ fn sync_scene(
                 commands.entity(entity).despawn();
             }
         }
-        state.meshes = meshes;
+        state.meshes = source;
         seen.clear();
         for (index, part) in scene.parts.iter().enumerate() {
             if let Some((entity, material)) = kept.remove(&occurrence(&mut seen, part.id)) {
-                if transforms.get(entity).is_ok_and(|(_, cad)| cad) {
+                if transforms.get(entity).is_ok_and(|(_, cad, _)| cad) {
                     commands.entity(entity).insert(CadPart(index));
                 }
                 state.parts.push((entity, material));
@@ -1216,13 +1109,11 @@ fn sync_scene(
                 state.parts.push((entity, material));
                 continue;
             }
-            let mesh = match look(&part.shape) {
-                Look::Box => shapes.cube.clone(),
-                Look::Cylinder => shapes.cylinder.clone(),
-                Look::Flanged => shapes.flanged.clone(),
-                Look::Profile(axis) => shapes.profiles[axis].clone(),
-            };
-            let entity = commands.spawn((Mesh3d(mesh), MeshMaterial3d(material.clone()), part_transform(part))).id();
+            let made = look::size_of(part);
+            let drawn = Drawn { design: look::design(part, &scene.parts), made };
+            let mut entity = commands.spawn((look::place(part), Visibility::default()));
+            solids.dress(&mut entity, drawn, &material, &mut meshes, &textures);
+            let entity = entity.id();
             state.parts.push((entity, material));
         }
         for (entity, _) in kept.into_values() {
@@ -1230,70 +1121,94 @@ fn sync_scene(
         }
         if state.part_ids.is_empty() && !scene.parts.is_empty() {
             // First scene of a machine: the box its parts fill, for the camera to frame, and a floor under it.
-            let corners = |p: &sim_core::Part| {
-                let t = part_transform(p);
-                // Half the box along each axis: what its turned edges reach together.
-                let (turned, half) = (Mat3::from_quat(t.rotation), t.scale.abs() / 2.0);
-                let reach = turned.x_axis.abs() * half.x + turned.y_axis.abs() * half.y + turned.z_axis.abs() * half.z;
-                [t.translation - reach, t.translation + reach]
-            };
             let wider = |(l, h): (Vec3, Vec3), c: Vec3| (l.min(c), h.max(c));
             let (low, high) =
                 scene.parts.iter().flat_map(corners).fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), wider);
             // The camera frames the parts wherever the axes take them (`Session::reach`): a lift that starts low rises
             // out of the start's box.
-            let reach = state.model.session.reach.iter().flat_map(corners).filter(|c| c.is_finite());
-            let (near, far) = reach.fold((low, high), wider);
+            let reach = &state.model.session.reach;
+            state.outline = scene.parts.iter().chain(reach).flat_map(corners).filter(|c| c.is_finite()).collect();
+            let floor = stand::floor(&scene.parts, reach);
+            // What the machine could reach below its own floor is not framed.
+            state.outline.iter_mut().for_each(|p| p.y = p.y.max(floor));
+            let (near, far) = state.outline.iter().copied().fold((low, high), wider);
             state.bounds = Some((near, far));
             state.orbit.target = (near + far) / 2.0;
-            state.fit = true;
+            if let Some(old) = state.stand.take() {
+                commands.entity(old).despawn();
+            }
+            let beams = stand::beams(&scene.parts, reach, floor);
+            if !beams.is_empty() {
+                state.outline.extend(beams.iter().flat_map(|(at, size)| [*at - *size / 2.0, *at + *size / 2.0]));
+                let bundle = (Mesh3d(meshes.add(stand::mesh(&beams))), MeshMaterial3d(stage.stand.clone()));
+                state.stand = Some(commands.spawn((bundle, marks::Annotation)).id());
+            }
+            (state.fit, state.seen) = (true, None);
             if let Some((old, ..)) = state.floor.take() {
                 commands.entity(old).despawn();
             }
-            // A floor some way around the machine, not to the horizon: under the dark sky it reads as a stage.
+            // The floor lies under all the machine reaches, a hair lower so that a foot on it does not flicker.
             let width = (high - low).x.max((high - low).z) * 2.2 + 0.6;
-            let middle = Vec3::new((low.x + high.x) / 2.0, low.y - 0.02, (low.z + high.z) / 2.0);
-            let ground = materials.add(StandardMaterial {
-                base_color: Color::srgb(0.17, 0.18, 0.2),
-                perceptual_roughness: 0.95,
-                ..default()
-            });
-            let place = Transform::from_translation(middle).with_scale(Vec3::new(width, 0.02, width));
-            let floor = commands.spawn((Mesh3d(shapes.cube.clone()), MeshMaterial3d(ground), place)).id();
-            state.floor = Some((floor, middle + Vec3::Y * 0.0105, width));
+            let middle = Vec3::new((low.x + high.x) / 2.0, near.y - 0.001, (low.z + high.z) / 2.0);
+            state.floor = Some((commands.spawn(stage.floor(middle)).id(), middle, width));
         }
         state.part_ids = ids;
         // On to the move below: the parts kept were drawn where the last scene had them.
     }
+    let touching = marks::touching(scene);
+    let faulty = marks::faults(state, scene);
+    let belt_cut = marks::belt_cut(state);
     for (index, (part, (entity, material))) in scene.parts.iter().zip(&state.parts).enumerate() {
-        let mut cad = false;
-        if let Ok((mut transform, is_cad)) = transforms.get_mut(*entity) {
-            // A CAD mesh is drawn at its true size; only the boxes are stretched to the part.
-            *transform = if is_cad { part_transform(part).with_scale(Vec3::ONE) } else { part_transform(part) };
-            cad = is_cad;
+        let (mut cad, mut design) = (false, None);
+        if let Ok((mut transform, is_cad, drawn)) = transforms.get_mut(*entity) {
+            // A CAD mesh is drawn at its true size, and so is a part's own, stretched only until it is made anew.
+            *transform = if is_cad { part_transform(part).with_scale(Vec3::ONE) } else { look::place(part) };
+            if let Some(drawn) = drawn.filter(|d| d.design != Design::Belt) {
+                let size = look::size_of(part);
+                let mut made = drawn.made;
+                if !drawn.fits(size) {
+                    made = size;
+                    let anew = Drawn { made, ..*drawn };
+                    solids.dress(&mut commands.entity(*entity), anew, material, &mut meshes, &textures);
+                }
+                transform.scale = size / made;
+            }
+            // The scene has a cut belt's tooth marks where they were; its ends hang elsewhere (`belt::sync_belts`).
+            if belt_cut && part.id == "belt-tooth" {
+                transform.scale = Vec3::ZERO;
+            }
+            (cad, design) = (is_cad, drawn.map(|d| d.design));
         }
         // The load view's colour in place of the part's own; x-ray: CAD parts see-through, to show the belt and pulleys they hide.
         let load = load_color(state, scene, index);
-        let own = load.unwrap_or_else(|| part_color(part));
+        // Red: the part that touches an obstacle, and in part one a fault acts on.
+        let bad = if touching == Some(index) {
+            Some(palette(ui::LIMIT))
+        } else {
+            faulty.iter().any(|(i, _)| *i == index).then(|| part_color(part).mix(&palette(ui::LIMIT), 0.7))
+        };
+        // A meaning colour (heat, load, belt tension) is drawn as matt paint on every part: on metal the same colour
+        // would read differently on a profile than on a motor.
+        let meaning = bad.or(load).or((part.heat.is_some() || part.highlight != 0.0).then(|| part_color(part)));
+        let finish = match meaning {
+            Some(_) => look::MEANING,
+            None => look::finish(part, design.unwrap_or_else(|| look::design(part, &[]))),
+        };
+        let own = meaning.unwrap_or_else(|| finish.tint(look::color(part)));
         let (color, mode) = if cad && state.overlays.xray {
             (own.with_alpha(0.18), AlphaMode::Blend)
         } else {
             (own, AlphaMode::Opaque)
         };
-        // A meaning colour (heat, load, belt tension) is drawn painted on every part: a metal finish darkens it, so
-        // the same colour would read differently on a profile than on a motor.
-        let meaning = load.is_some() || part.heat.is_some() || part.highlight != 0.0;
-        let [metallic, roughness, reflectance] = if meaning { PAINTED } else { finish(part) };
         // Only where something changed, so that the other materials are not sent to the graphics card again.
         if materials.get(material).is_some_and(|m| {
             m.base_color != color
                 || m.alpha_mode != mode
-                || [m.metallic, m.perceptual_roughness, m.reflectance] != [metallic, roughness, reflectance]
+                || [m.metallic, m.perceptual_roughness] != [finish.metallic, finish.roughness]
         }) && let Some(mut material) = materials.get_mut(material)
         {
             (material.base_color, material.alpha_mode) = (color, mode);
-            (material.metallic, material.perceptual_roughness, material.reflectance) =
-                (metallic, roughness, reflectance);
+            finish.apply(&mut material, &textures);
         }
     }
 }
@@ -1354,20 +1269,6 @@ fn fill_obstacles(
     }
 }
 
-/// How far back the camera must stand, looking along `rotation` at `target`, for the box from `low` to `high`
-/// to fill the view with a little room: each corner within the share `free` of the vertical field of view of 45
-/// degrees (`OVERLAY_ROOM`) and within the horizontal one the view's `aspect` gives.
-fn fit_distance(low: Vec3, high: Vec3, target: Vec3, rotation: Quat, aspect: f32, free: f32) -> f32 {
-    let tan_h = std::f32::consts::FRAC_PI_8.tan() * aspect;
-    let tan_v = std::f32::consts::FRAC_PI_8.tan() * free;
-    let into_camera = rotation.inverse();
-    let corners =
-        (0..8).map(|i| Vec3::new([low.x, high.x][i & 1], [low.y, high.y][(i >> 1) & 1], [low.z, high.z][i >> 2]));
-    // Seen from the camera, a corner at (x, y) and depth z towards it needs the camera at least that far back.
-    let needed = corners.map(|c| into_camera * (c - target)).map(|p| p.z + (p.x.abs() / tan_h).max(p.y.abs() / tan_v));
-    1.08 * needed.fold(0.1, f32::max)
-}
-
 /// A part's key across scenes: its id and how many parts of that id came before it.
 fn occurrence(seen: &mut std::collections::HashMap<&'static str, usize>, id: &'static str) -> (&'static str, usize) {
     let count = seen.entry(id).or_default();
@@ -1377,24 +1278,29 @@ fn occurrence(seen: &mut std::collections::HashMap<&'static str, usize>, id: &'s
 
 /// Orbit with the left mouse button, pan with the right or middle one, zoom with the wheel, while the pointer is over
 /// the 3D view. A click there without dragging picks the part under the pointer, or on empty space lets go of the one
-/// picked. A resize keeps the machine in view.
+/// picked; a double click brings the camera to the part, or on empty space back to the whole machine. A resize frames the
+/// machine anew unless the user has moved the camera. The camera glides to where all this wants it (`Orbit::towards`).
 #[allow(clippy::too_many_arguments)]
 fn orbit_camera(
     mut state: ResMut<State>,
     camera: Single<(&mut Transform, &Camera, &GlobalTransform), With<WorldCamera>>,
     window: Single<&Window, With<PrimaryWindow>>,
-    buttons: Res<ButtonInput<MouseButton>>,
-    motion: Res<AccumulatedMouseMotion>,
-    scroll: Res<AccumulatedMouseScroll>,
+    (buttons, motion, scroll): (
+        Res<ButtonInput<MouseButton>>,
+        Res<AccumulatedMouseMotion>,
+        Res<AccumulatedMouseScroll>,
+    ),
+    clock: Res<Time<Real>>,
     mut contexts: EguiContexts,
     mut ray_cast: MeshRayCast,
-    parents: Query<&ChildOf>,
-    cad: Query<(), With<CadPart>>,
-    ghosts: Query<(), Or<(With<GhostPart>, With<ObstacleFace>)>>,
+    (parents, cad, belts): (Query<&ChildOf>, Query<(), With<CadPart>>, Query<&belt::Belt>),
+    ghosts: Query<(), Or<(With<GhostPart>, With<ObstacleFace>, With<marks::Annotation>)>>,
     mut pressed_at: Local<Option<Vec2>>,
     mut panning: Local<bool>,
     mut grabbed: Local<Option<usize>>,
-    mut last_aspect: Local<f32>,
+    mut last_view: Local<(Vec2, bool)>,
+    // When and where the last click was, for a double click.
+    mut last_click: Local<Option<(f64, Vec2)>>,
 ) {
     let (mut camera, lens, seen_from) = camera.into_inner();
     let [left, top, right, bottom] = state.view_rect;
@@ -1419,7 +1325,7 @@ fn orbit_camera(
         && state.panels.place
         && let Some(at) = pressed_at.as_ref().copied()
     {
-        let seen = |p: [f64; 3]| lens.world_to_viewport(seen_from, to_bevy(p)).ok().map(|s| s.distance(at));
+        let seen = |p: [f64; 3]| on_screen(lens, seen_from, &state, to_bevy(p)).map(|s| s.distance(at));
         let nearest = state.model.waypoint_places().into_iter().enumerate().filter_map(|(i, p)| Some((i, seen(p)?)));
         *grabbed = nearest.min_by(|a, b| a.1.total_cmp(&b.1)).filter(|(_, d)| *d < 12.0).map(|(i, _)| i);
         if grabbed.is_some() {
@@ -1430,7 +1336,7 @@ fn orbit_camera(
         *grabbed = None;
     }
     if let (Some(i), Some(at)) = (*grabbed, window.cursor_position())
-        && let Ok(ray) = lens.viewport_to_world(seen_from, at)
+        && let Some(ray) = ray_at(lens, seen_from, &state, at)
     {
         let scene = |v: Vec3| [v.x as f64, -v.z as f64, v.y as f64];
         state.model.move_waypoint(i, scene(ray.origin), scene(*ray.direction));
@@ -1442,7 +1348,7 @@ fn orbit_camera(
     {
         // With the path switch on, a click adds a target to the cycle where the pointer looks, and picks nothing.
         if state.panels.place {
-            if let Ok(ray) = lens.viewport_to_world(seen_from, at) {
+            if let Some(ray) = ray_at(lens, seen_from, &state, at) {
                 // Bevy's (x, y, z) is the scene's (x, z, -y): back again.
                 let scene = |v: Vec3| [v.x as f64, -v.z as f64, v.y as f64];
                 let after = state.panels.place_after;
@@ -1452,7 +1358,7 @@ fn orbit_camera(
         }
         // On the coloured path (within 8 pixels of one of its points): that point is read out, nothing is picked.
         let on_path = state.model.path_colours().and_then(|colours| {
-            let seen = |p: &[f64; 3]| lens.world_to_viewport(seen_from, to_bevy(*p)).ok().map(|s| s.distance(at));
+            let seen = |p: &[f64; 3]| on_screen(lens, seen_from, &state, to_bevy(*p)).map(|s| s.distance(at));
             let nearest = colours.points.iter().enumerate().filter_map(|(i, p)| Some((i, seen(p)?)));
             nearest.min_by(|a, b| a.1.total_cmp(&b.1)).filter(|(_, d)| *d < 8.0).map(|(i, _)| i)
         });
@@ -1468,21 +1374,39 @@ fn orbit_camera(
                 && !(xray && std::iter::once(e).chain(parents.iter_ancestors(e)).any(|a| cad.contains(a)))
         };
         let settings = MeshRayCastSettings::default().with_filter(&through);
-        let hit = lens
-            .viewport_to_world(seen_from, at)
-            .ok()
-            .and_then(|ray| ray_cast.cast_ray(ray, &settings).first().map(|(entity, _)| *entity));
+        let hit = ray_at(lens, seen_from, &state, at)
+            .and_then(|ray| ray_cast.cast_ray(ray, &settings).first().map(|(entity, hit)| (*entity, hit.point)));
         // A CAD mesh's pieces are children of its part's entity, some levels down.
-        let index = hit.and_then(|hit| {
+        let scene = shown(&state.model, &state.recorded, state.timeline);
+        let index = hit.and_then(|(hit, point)| {
+            // A belt is one mesh for all its strips.
+            if let Ok(belt) = belts.get(hit) {
+                return belt::nearest_strip(belt, &scene.parts, point);
+            }
             std::iter::once(hit)
                 .chain(parents.iter_ancestors(hit))
                 .find_map(|e| state.parts.iter().position(|(part, _)| *part == e))
         });
+        let now = clock.elapsed_secs_f64();
+        let twice = last_click.is_some_and(|(t, p)| now - t < orbit::DOUBLE_CLICK_S && p.distance(at) < 6.0);
+        *last_click = (!twice).then_some((now, at));
+        let focus = twice.then(|| index.and_then(|i| scene.parts.get(i)).map(part_transform));
         let ids = &state.part_ids;
         let picked = index.map(|i| (ids[i], ids[..i].iter().filter(|id| **id == ids[i]).count()));
         state.panels.part = picked;
+        match focus {
+            Some(Some(part)) => {
+                state.orbit.target = part.translation;
+                state.orbit.distance = (2.2 * part.scale.length()).clamp(0.25, 20.0);
+                state.moved = true;
+            }
+            Some(None) => state.fit = true,
+            None => {}
+        }
     }
     let state = &mut *state;
+    let before = state.orbit;
+    let farthest = state.bounds.map_or(20.0, |(low, high)| (6.0 * (high - low).length()).max(20.0));
     let orbit = &mut state.orbit;
     // A drag turns or pans only where it started over the view: one from a panel or a control passing over the view
     // turned the camera.
@@ -1492,11 +1416,16 @@ fn orbit_camera(
     if !buttons.any_pressed([MouseButton::Right, MouseButton::Middle]) {
         *panning = false;
     }
-    if buttons.pressed(MouseButton::Left) && pressed_at.is_some() {
+    let turning = buttons.pressed(MouseButton::Left) && pressed_at.is_some();
+    // The presentation waits while the mouse turns the camera itself.
+    if state.overlays.turntable && !turning {
+        orbit.yaw = (orbit.yaw + orbit::TURNTABLE * clock.delta_secs()) % std::f32::consts::TAU;
+    }
+    if turning {
         orbit.yaw -= motion.delta.x * 0.005;
         orbit.pitch = (orbit.pitch + motion.delta.y * 0.005).clamp(-1.55, 1.55);
     }
-    let rotation = Quat::from_euler(EulerRot::YXZ, orbit.yaw, -orbit.pitch, 0.0);
+    let rotation = orbit.rotation();
     // Panned so that the point under the pointer at the target's depth stays under it: the 45 degree field of view
     // spans the view's height.
     if *panning && bottom > top {
@@ -1509,29 +1438,42 @@ fn orbit_camera(
             MouseScrollUnit::Line => scroll.delta.y,
             MouseScrollUnit::Pixel => scroll.delta.y / 50.0,
         };
-        orbit.distance = (orbit.distance * 0.9f32.powf(notches)).clamp(0.2, 20.0);
+        orbit.distance = (orbit.distance * 0.9f32.powf(notches)).clamp(0.2, farthest);
     }
-    let aspect = (right - left) / (bottom - top);
-    if let Some((low, high)) = state.bounds
-        && right > left
-        && bottom > top
-    {
-        let free = ((bottom - top - 2.0 * OVERLAY_ROOM) / (bottom - top)).max(0.5);
-        let fit = fit_distance(low, high, orbit.target, rotation, aspect, free);
-        if state.fit {
-            orbit.distance = fit;
-            state.fit = false;
-        } else if *last_aspect != aspect {
-            // The window or a panel was resized: back as far as the machine needs, never nearer than it was.
-            orbit.distance = orbit.distance.max(fit);
+    // The presentation turns the camera, but does not take it away from the machine.
+    state.moved |=
+        turning && motion.delta != Vec2::ZERO || orbit.target != before.target || orbit.distance != before.distance;
+    if right > left && bottom > top {
+        let (size, ortho) = (Vec2::new(right - left, bottom - top), state.overlays.ortho);
+        if state.fit || (!state.moved && *last_view != (size, ortho)) {
+            let free = ((size.y - 2.0 * OVERLAY_ROOM) / size.y).max(0.5);
+            if let Some(framed) = orbit::frame(&state.outline, rotation, size.x / size.y, free, ortho) {
+                (orbit.target, orbit.distance) = framed;
+                (state.fit, state.moved) = (false, false);
+            }
         }
-        *last_aspect = aspect;
+        *last_view = (size, ortho);
     }
     // Without perspective the distance only sets the scale (`camera_projection`): the camera stands back far enough
     // to have the whole machine in front of it, so that zooming in does not cut it off.
     let back = if state.overlays.ortho { ortho_back(state.bounds) } else { 0.0 };
-    camera.translation = orbit.target + rotation * Vec3::new(0.0, 0.0, orbit.distance + back);
-    camera.rotation = rotation;
+    let seen = state.seen.map_or(*orbit, |seen| seen.towards(orbit, clock.delta_secs()));
+    // Nothing to glide from before the machine is framed.
+    state.seen = state.bounds.map(|_| seen);
+    camera.rotation = seen.rotation();
+    camera.translation = seen.target + camera.rotation * Vec3::new(0.0, 0.0, seen.distance + back);
+}
+
+/// Where a point of the scene is seen in the window, in logical pixels.
+fn on_screen(lens: &Camera, seen_from: &GlobalTransform, state: &State, point: Vec3) -> Option<Vec2> {
+    let [left, top, ..] = state.view_rect;
+    lens.world_to_viewport(seen_from, point).ok().map(|at| at + Vec2::new(left, top))
+}
+
+/// What the camera sees at a place in the window.
+fn ray_at(lens: &Camera, seen_from: &GlobalTransform, state: &State, at: Vec2) -> Option<Ray3d> {
+    let [left, top, ..] = state.view_rect;
+    lens.viewport_to_world(seen_from, at - Vec2::new(left, top)).ok()
 }
 
 /// How many frames the window keeps drawing at full rate after the last input, and from the start: tooltips and
@@ -1548,6 +1490,8 @@ fn moving(state: &State) -> bool {
     !state.model.paused
         || state.mode_sent
         || state.timeline.playing
+        || state.overlays.turntable
+        || state.seen.is_some_and(|seen| seen != state.orbit)
         || state.recording.is_some()
         || !state.encodings.is_empty()
         || state.model.working()
@@ -1605,29 +1549,22 @@ fn ortho_back(bounds: Option<(Vec3, Vec3)>) -> f32 {
 }
 
 /// The camera's projection: perspective with a 45 degree field of view, or parallel with the same height of view at the
-/// target's depth (`Overlays::ortho`). Screen space ambient occlusion is made for perspective and goes while it is off.
-fn camera_projection(
-    state: Res<State>,
-    mut commands: Commands,
-    camera: Single<(Entity, &mut Projection, Has<ScreenSpaceAmbientOcclusion>), With<WorldCamera>>,
-) {
-    let (entity, mut projection, occlusion) = camera.into_inner();
+/// target's depth (`Overlays::ortho`).
+fn camera_projection(state: Res<State>, camera: Single<&mut Projection, With<WorldCamera>>) {
+    let mut projection = camera.into_inner();
     let ortho = matches!(*projection, Projection::Orthographic(_));
     if state.overlays.ortho {
         let back = ortho_back(state.bounds);
-        let height = 2.0 * state.orbit.distance * std::f32::consts::FRAC_PI_8.tan();
+        let distance = state.seen.as_ref().unwrap_or(&state.orbit).distance;
+        let height = 2.0 * distance * std::f32::consts::FRAC_PI_8.tan();
         // Reached every frame: only the scale changes with the zoom.
         *projection = Projection::Orthographic(OrthographicProjection {
             scaling_mode: ScalingMode::FixedVertical { viewport_height: height },
-            far: 2.0 * back + 2.0 * state.orbit.distance + 10.0,
+            far: 2.0 * back + 2.0 * distance + 10.0,
             ..OrthographicProjection::default_3d()
         });
-        if occlusion {
-            commands.entity(entity).remove::<ScreenSpaceAmbientOcclusion>();
-        }
     } else if ortho {
         *projection = Projection::default();
-        commands.entity(entity).insert(ScreenSpaceAmbientOcclusion::default());
     }
 }
 
@@ -1646,13 +1583,14 @@ fn in_width<R>(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui) -> R) -> 
 fn panels(
     mut contexts: EguiContexts,
     mut state: ResMut<State>,
-    camera: Single<(&mut Camera, &GlobalTransform), With<WorldCamera>>,
+    camera: Single<(&Camera, &GlobalTransform), With<WorldCamera>>,
     mut window: Single<&mut Window, With<PrimaryWindow>>,
-    tool_view: Res<ToolView>,
+    (view_picture, tool_view): (Res<ViewPicture>, Res<ToolView>),
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
+    mut label_places: Local<std::collections::HashMap<labels::Key, labels::Place>>,
 ) -> Result {
-    let (mut camera, camera_transform) = camera.into_inner();
+    let (camera, camera_transform) = camera.into_inner();
     let ctx = contexts.ctx_mut()?;
     let state = &mut *state;
     let mut actions = Vec::new();
@@ -1667,71 +1605,103 @@ fn panels(
     );
     // The bar on top and the scopes below span the window; setup and tools flank the view between them.
     let edge = egui::Frame::new().fill(ui::graphite()).inner_margin(egui::Margin::symmetric(10, 6));
+    // The simple mode has one panel, right of the view.
+    let simple = state.panels.simple;
+    if simple {
+        state.model.refresh_simple();
+        if state.model.simple.start_again {
+            actions.push(Action::StartSimple);
+        }
+    }
     let top = egui::Panel::top("bar")
         .exact_size(52.0)
         .frame(edge)
-        .show(&mut root, |ui| ui::top_bar(ui, &state.model, state.panels, state.recording.is_some(), &mut actions))
-        .response
-        .rect;
-    let bottom = egui::Panel::bottom("scopes")
-        .resizable(true)
-        .default_size(250.0)
-        .frame(edge)
         .show(&mut root, |ui| {
-            ui::scopes(ui, &state.model, state.timeline, state.panels, &mut actions);
-            // The panel keeps its height whatever it holds: with the kept runs (none yet, or plots that shrink to
-            // fit) it shrank to some 60 pixels and stayed so. Only where room is left: the scopes fill it, and an
-            // allocation past the end grew the panel by a gap each frame.
-            let room = ui.available_size();
-            if room.y > 1.0 {
-                ui.allocate_space(room);
-            }
+            let bar = if simple { ui::simple::bar } else { ui::top_bar };
+            bar(ui, &state.model, state.panels, state.recording.is_some(), &mut actions)
         })
         .response
         .rect;
     let side = egui::Frame::new().fill(ui::graphite()).inner_margin(egui::Margin::same(10));
-    let left = egui::Panel::left("setup")
-        .resizable(true)
-        .default_size(270.0)
-        .frame(side)
-        .show(&mut root, |ui| in_width(ui, |ui| ui::setup(ui, &state.model, state.panels, &mut actions)))
-        .response
-        .rect;
-    let scene = shown(&state.model, &state.recorded, state.timeline);
-    let right = egui::Panel::right("tools")
-        .resizable(true)
-        .default_size(430.0)
-        .frame(side)
-        .show(&mut root, |ui| {
-            in_width(ui, |ui| {
-                let ghost = state.ghost.is_some();
-                ui::tools(
-                    ui,
-                    &state.model,
-                    scene,
-                    state.panels,
-                    &mut actions,
-                    state.scroll,
-                    ghost,
-                    state.overlays.tolerance,
-                )
+    let whole = ctx.viewport_rect();
+    let steps = simple.then(|| {
+        egui::Panel::right("steps")
+            .resizable(false)
+            .exact_size(ui::simple::panel_width(whole.width()))
+            .frame(side)
+            .show(&mut root, |ui| {
+                in_width(ui, |ui| ui::simple::panel(ui, &state.model, state.panels, state.scroll, &mut actions))
             })
-        })
-        .response
-        .rect;
+            .response
+            .rect
+    });
+    let bottom = if simple {
+        // What the app has to say there is said in the panel, in plain words; the messages stay for the expert's.
+        egui::Rect::from_min_max(whole.left_bottom(), whole.right_bottom())
+    } else {
+        egui::Panel::bottom("scopes")
+            .resizable(true)
+            .default_size(250.0)
+            .frame(edge)
+            .show(&mut root, |ui| {
+                ui::scopes(ui, &state.model, state.timeline, state.panels, &mut actions);
+                // The panel keeps its height whatever it holds: with the kept runs (none yet, or plots that shrink to
+                // fit) it shrank to some 60 pixels and stayed so. Only where room is left: the scopes fill it, and an
+                // allocation past the end grew the panel by a gap each frame.
+                let room = ui.available_size();
+                if room.y > 1.0 {
+                    ui.allocate_space(room);
+                }
+            })
+            .response
+            .rect
+    };
+    let left = if simple {
+        egui::Rect::from_min_max(whole.left_top(), whole.left_bottom())
+    } else {
+        egui::Panel::left("setup")
+            .resizable(true)
+            .default_size(270.0)
+            .frame(side)
+            .show(&mut root, |ui| in_width(ui, |ui| ui::setup(ui, &state.model, state.panels, &mut actions)))
+            .response
+            .rect
+    };
+    let scene = shown(&state.model, &state.recorded, state.timeline);
+    let right = steps.unwrap_or_else(|| {
+        egui::Panel::right("tools")
+            .resizable(true)
+            .default_size(430.0)
+            .frame(side)
+            .show(&mut root, |ui| {
+                in_width(ui, |ui| {
+                    let ghost = state.ghost.is_some();
+                    ui::tools(
+                        ui,
+                        &state.model,
+                        scene,
+                        state.panels,
+                        &mut actions,
+                        state.scroll,
+                        ghost,
+                        state.overlays.tolerance,
+                    )
+                })
+            })
+            .response
+            .rect
+    });
 
-    // The 3D camera draws into what the panels leave free.
-    let scale = window.scale_factor();
-    let (view_top, view_bottom) = (top.bottom(), bottom.top());
-    let position = UVec2::new((left.right() * scale) as u32, (view_top * scale) as u32);
-    let size = UVec2::new(
-        ((right.left() - left.right()).max(0.0) * scale) as u32,
-        ((view_bottom - view_top).max(0.0) * scale) as u32,
-    );
-    if size.x > 0 && size.y > 0 {
-        camera.viewport = Some(Viewport { physical_position: position, physical_size: size, ..default() });
+    // The 3D view fills what the panels leave free, in whole pixels, so that its picture's meet the screen's.
+    let whole = |v: f32| (v * window.scale_factor()).round() / window.scale_factor();
+    let (view_top, view_bottom) = (whole(top.bottom()), whole(bottom.top()));
+    state.view_rect = [whole(left.right()), view_top, whole(right.left()), view_bottom];
+    let view =
+        egui::Rect::from_min_max(egui::pos2(state.view_rect[0], view_top), egui::pos2(state.view_rect[2], view_bottom));
+    if view.is_positive() {
+        let all = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+        root.painter().image(view_picture.0, view, all, egui::Color32::WHITE);
     }
-    state.view_rect = [left.right(), view_top, right.left(), view_bottom];
     // The view's own controls float over its top left corner. While recording, they, the timeline and the tool
     // view are hidden, so that the frames show the view alone; Stop is then in the top bar.
     let recording = state.recording.is_some();
@@ -1744,20 +1714,28 @@ fn panels(
                 }
                 let view = ui::ViewInfo {
                     has_mode: state.has_mode,
-                    range: trail_range(&state.trail_points, state.overlays.trail),
+                    range: match state.overlays.trail {
+                        // In a cycle the line shown is the last seconds' (`draw_paths`), which has the speed alone.
+                        by if state.model.trail.is_none() => (by == ui::TrailColor::Speed)
+                            .then(|| trail_range(&marks::recent(&state.recorded), by))
+                            .flatten(),
+                        by => trail_range(&state.trail_points, by),
+                    },
                     compare: (state.ghost.is_some(), &state.compare_effect),
                     recording: state.recording.is_some(),
-                    open: state.overlays.controls.unwrap_or(view_bottom - view_top >= ui::CONTROLS_OPEN_FROM),
                 };
                 // Within the view: in German in a narrow window its rows ran over the tools panel; now they wrap.
                 let room = egui::vec2((right.left() - left.right() - 36.0).max(100.0), ui.available_height());
-                ui.allocate_ui(room, |ui| ui::view_controls(ui, &state.model, state.overlays, view, &mut actions))
+                ui.allocate_ui(room, |ui| {
+                    ui::view_controls(ui, &state.model, state.overlays, view, simple, &mut actions)
+                })
             })
             .response
             .rect
     });
     // The timeline floats over the view's bottom edge, once there is a scene to go back to.
     let span = state.recorded.front().zip(state.recorded.back()).map(|((first, _), (last, _))| (*first, *last));
+    let span = span.filter(|_| !simple);
     let timeline = span.filter(|_| !recording).map(|span| {
         let width = (right.left() - left.right() - 36.0).max(100.0);
         let area = egui::Area::new("timeline".into())
@@ -1766,13 +1744,20 @@ fn panels(
         area.show(ctx, |ui| ui::timeline(ui, &state.model, state.timeline, span, width, &mut actions)).response.rect
     });
     // The tool view in the view's bottom right corner, above the timeline.
-    let tool_picture = (state.overlays.tool_view && !recording).then(|| {
+    let tool_picture = (state.overlays.tool_view && !recording && !simple).then(|| {
         let above = timeline.map_or(view_bottom, |t| t.top()) - 8.0;
         let area = egui::Area::new("tool-view".into())
             .pivot(egui::Align2::RIGHT_BOTTOM)
             .fixed_pos(egui::pos2(right.left() - 10.0, above));
         let frame = egui::Frame::new().stroke(egui::Stroke::new(1.0, ui::machined())).corner_radius(3);
         area.show(ctx, |ui| frame.show(ui, |ui| ui.image((tool_view.0, TOOL_VIEW_SIZE)))).response.rect
+    });
+    // The first-run hint, beside the part of the panel it is about.
+    let hint = (simple && !recording && state.panels.look.hint.is_some()).then(|| {
+        let area = egui::Area::new("first-hint".into())
+            .pivot(egui::Align2::RIGHT_TOP)
+            .fixed_pos(egui::pos2(right.left() - 16.0, view_top + 16.0));
+        area.show(ctx, |ui| ui::simple::hints(ui, &state.model, state.panels, &mut actions)).response.rect
     });
     // Space replays, the arrow keys step, while the pointer is over the view (or the timeline on it) and no field
     // takes the keys.
@@ -1814,12 +1799,23 @@ fn panels(
         let text = state.model.tr.tr_arg(if g.on { "ui-compare-ghost-on" } else { "ui-compare-ghost-off" }, &effect);
         Some((0, to_bevy(g.scene.tool?) - Vec3::Y * 0.12, text))
     });
+    let aid = marks::scale(state.bounds);
     // Each force's value just past the tip of its arrow.
     let forces = scene.arrows.iter().filter(|_| state.overlays.forces).filter_map(|arrow| {
         let force = to_bevy(arrow.force);
         let size = force.length();
         let text = format!("{}  {:.0} {}", state.model.tr.tr(arrow.owner_key), size, "N");
-        (size > 0.5).then(|| (2, to_bevy(arrow.pos) + force / size * (arrow_length(size) + 0.03), text))
+        (size > 0.5).then(|| (2, to_bevy(arrow.pos) + force / size * (arrow_length(size) * aid + 0.03), text))
+    });
+    // Each motor's torque beside its arrow, and what a fault does to the part it acts on.
+    let torques = if state.overlays.forces { marks::torques(state, scene) } else { Vec::new() };
+    let torques = torques.into_iter().map(|(part, torque)| {
+        let (place, reach) = marks::torque_place(&scene.parts[part], &scene.parts);
+        (2, place * (Vec3::X * reach), format!("{torque:.2} {}", marks::TORQUE_UNIT))
+    });
+    let faults = marks::faults(state, scene).into_iter().map(|(part, fault)| {
+        let place = part_transform(&scene.parts[part]);
+        (0, place.translation, state.model.tr.tr_arg("ui-view-faulty", &fault))
     });
     // The clearance to the nearest obstacle in mm, at the middle of its line (`draw_paths`).
     let clearance = scene.clearance.map(|(from, to, gap)| {
@@ -1837,21 +1833,25 @@ fn panels(
     let view = egui::Rect::from_min_max(egui::pos2(view_left, view_top), egui::pos2(view_right, view_bottom));
     let mut labels: Vec<_> = values
         .chain(forces)
+        .chain(torques)
+        .chain(faults)
         .chain(ghost)
         .chain(clearance)
         .chain(travel)
-        .filter_map(|(rank, pos, text)| {
-            let at = camera.world_to_viewport(camera_transform, pos).ok()?;
+        // The values are the expert's: no layperson's figures.
+        .filter(|_| !simple)
+        .enumerate()
+        .filter_map(|(i, (rank, pos, text))| {
+            let at = on_screen(camera, camera_transform, state, pos)?;
             let at = egui::pos2(at.x, at.y);
             view.contains(at).then(|| {
-                (rank, at, painter.layout_no_wrap(text, egui::FontId::proportional(14.0), egui::Color32::WHITE))
+                ((rank, i), at, painter.layout_no_wrap(text, egui::FontId::proportional(14.0), egui::Color32::WHITE))
             })
         })
         .collect();
-    // By rank, then top to bottom, each label where it is free of those placed before, of the view's controls and of
-    // the timeline.
-    labels.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.y.total_cmp(&b.1.y)));
-    state.covered = [controls, timeline, tool_picture].into_iter().flatten().collect();
+    // By rank, each label where it is free of those placed before, of the view's controls and of the timeline.
+    labels.sort_by_key(|l| l.0);
+    state.covered = [controls, timeline, tool_picture, hint].into_iter().flatten().collect();
     let mut taken: Vec<egui::Rect> = state.covered.iter().map(|r| r.expand(4.0)).collect();
     // The view's aids in its bottom left corner, over the timeline: the axes' triad, and by it the grid's cell size.
     let mut corner = egui::pos2(left.right() + 10.0, timeline.map_or(view_bottom, |t| t.top()) - 10.0);
@@ -1890,35 +1890,44 @@ fn panels(
             corner - egui::vec2(0.0, galley.size().y + 6.0),
             galley.size() + egui::vec2(10.0, 6.0),
         );
-        painter.rect_filled(frame, 3.0, egui::Color32::from_rgba_unmultiplied(36, 40, 45, 200));
+        painter.rect_filled(frame, 3.0, LABEL);
         painter.galley(frame.min + egui::vec2(5.0, 3.0), galley, egui::Color32::WHITE);
         taken.push(frame.expand(4.0));
     }
     let pointer = ctx.input(|i| i.pointer.hover_pos()).filter(|p| view.contains(*p));
     let mut hidden = None;
-    for (_, at, galley) in labels {
-        let size = galley.size() + egui::vec2(10.0, 6.0);
-        let Some(frame) = label_place(at, size, view.shrink(4.0), &taken) else {
-            // No room: a dot where it belongs, and the label over everything while the pointer is on the dot.
-            painter.circle_stroke(at, 3.5, egui::Stroke::new(1.5, egui::Color32::WHITE));
+    let written = labels::written(&labels.iter().map(|l| l.0.0).collect::<Vec<_>>());
+    let (shown, dots): (Vec<_>, Vec<_>) =
+        labels.into_iter().partition(|l| l.0.0 <= written || l.0.0 >= labels::ASKED_FOR);
+    let room_for = |galley: &std::sync::Arc<egui::Galley>| galley.size() + egui::vec2(10.0, 6.0);
+    let wishes: Vec<_> =
+        shown.iter().map(|(key, at, galley)| labels::Wish { key: *key, at: *at, size: room_for(galley) }).collect();
+    let cover = if wishes.is_empty() {
+        labels::Cover::new(view)
+    } else {
+        covered(scene, view, camera, camera_transform, state)
+    };
+    let frames = labels::place(&wishes, view.shrink(4.0), &mut taken, &cover, &mut label_places);
+    for ((_, at, galley), frame) in shown.into_iter().zip(frames).chain(dots.into_iter().map(|l| (l, None))) {
+        let Some(frame) = frame else {
+            // Not written: a dot where it belongs, and the label over everything while the pointer is on the dot.
+            painter.circle(at, 3.5, LABEL, egui::Stroke::new(1.5, egui::Color32::WHITE));
             if pointer.is_some_and(|p| p.distance(at) < HIDDEN_LABEL_RADIUS) {
+                let size = room_for(&galley);
                 hidden = Some((at, galley, size));
             }
             continue;
         };
-        taken.push(frame);
-        if !frame.contains(at) {
-            // A label moved off its point is tied to it by a thin line.
-            painter.line_segment([at, frame.clamp(at)], egui::Stroke::new(1.0, ui::dim()));
-            painter.circle_filled(at, 2.0, ui::dim());
-        }
-        painter.rect_filled(frame, 3.0, egui::Color32::from_rgba_unmultiplied(36, 40, 45, 200));
+        // A thin line ties a label to its point.
+        painter.line_segment([at, frame.clamp(at)], egui::Stroke::new(1.0, ui::dim()));
+        painter.circle(at, 2.5, egui::Color32::WHITE, egui::Stroke::new(1.0, LABEL));
+        painter.rect_filled(frame, 3.0, LABEL);
         painter.galley(frame.min + egui::vec2(5.0, 3.0), galley, egui::Color32::WHITE);
     }
     if let Some((at, galley, size)) = hidden {
         let front = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("hidden-label")));
         let frame = egui::Rect::from_min_size(at + egui::vec2(8.0, -size.y - 4.0), size);
-        front.rect_filled(frame, 3.0, egui::Color32::from_rgba_unmultiplied(36, 40, 45, 235));
+        front.rect_filled(frame, 3.0, LABEL);
         front.galley(frame.min + egui::vec2(5.0, 3.0), galley, egui::Color32::WHITE);
     }
 
@@ -1948,6 +1957,7 @@ fn panels(
     for action in actions {
         let model = &mut state.model;
         match action {
+            Action::Machine(entry) if simple && model.only_sliders() => switch_machine(state, entry),
             Action::Machine(entry) if model.dirty() => state.ask = Some(Ask::Machine(entry)),
             Action::Machine(entry) => switch_machine(state, entry),
             Action::NewMachine if model.dirty() => state.ask = Some(Ask::New),
@@ -2009,6 +2019,16 @@ fn panels(
             Action::Panels(panels) => {
                 // Another theme is put in place next frame.
                 state.themed &= panels.light == state.panels.light;
+                if panels.simple != state.panels.simple {
+                    model.show_simple(panels.simple);
+                    // The view has another size, and the simple mode no switches for the timeline, the mode shown and
+                    // the compared run.
+                    state.fit = true;
+                    if panels.simple {
+                        go_live(state);
+                        (state.overlays.mode, state.ghost) = (false, None);
+                    }
+                }
                 state.panels = panels;
             }
             Action::Exaggeration(factor) => model.set_exaggeration(factor),
@@ -2027,6 +2047,7 @@ fn panels(
             Action::RemoveObstacle(i) => model.remove_obstacle(i),
             Action::Faults(list) => model.set_faults(&list),
             Action::AddFault(part, kind) => model.add_fault(&part, &kind),
+            Action::DiagnoseFaults => model.diagnose_faults(),
             Action::RemoveFault(i) => model.remove_fault(i),
             Action::RemoveWaypoint(i) => model.remove_waypoint(i),
             Action::FindRoute => model.find_route(),
@@ -2125,6 +2146,15 @@ fn panels(
                 state.overlays.mode |= i.is_some();
             }
             Action::TraceBands => model.trace_bands(),
+            Action::Dial(i, value) => model.set_dial(i, value),
+            Action::Broken(i, broken) => model.set_broken(i, broken),
+            Action::StartSimple => {
+                forget_run(state);
+                go_live(state);
+                state.recorded.clear();
+                state.model.start_simple();
+            }
+            Action::MakeItWork => model.make_it_work(),
         }
     }
     Ok(())
@@ -2133,6 +2163,9 @@ fn panels(
 /// The machine `entry` in place of the one shown, with its default config.
 fn switch_machine(state: &mut State, entry: &'static sim_core::MachineEntry) {
     state.model.set_machine(entry);
+    if state.panels.simple {
+        state.model.show_simple(true);
+    }
     // Forget the drawn parts, so the camera frames the new machine; its scenes start anew, live.
     state.part_ids.clear();
     forget_run(state);
@@ -2198,7 +2231,7 @@ fn on_close_request(
     if requests.read().count() == 0 {
         return;
     }
-    if state.model.dirty() {
+    if state.model.dirty() && !(state.panels.simple && state.model.only_sliders()) {
         state.ask = Some(Ask::Close);
     } else {
         exit.write(AppExit::Success);
@@ -2343,22 +2376,46 @@ fn config_path(model: &Model, dialog: bool, save: bool, start: &str) -> Option<S
     picked.map(|path| path.display().to_string())
 }
 
+/// What a label over the 3D view stands on, white on it in either theme: nearly opaque, since what little shows through
+/// is white in the light theme (at 200 of 255 the text had a contrast of 3.7).
+const LABEL: egui::Color32 = egui::Color32::from_rgb(36, 40, 45);
+
+/// What the parts of `scene` cover of the view (`labels::Cover`): points spread over each part's box, a cell apart.
+fn covered(
+    scene: &Scene,
+    view: egui::Rect,
+    lens: &Camera,
+    seen_from: &GlobalTransform,
+    state: &State,
+) -> labels::Cover {
+    let mut cover = labels::Cover::new(view);
+    let tan = std::f32::consts::FRAC_PI_8.tan();
+    for part in &scene.parts {
+        let place = part_transform(part);
+        let away = if state.overlays.ortho {
+            state.orbit.distance
+        } else {
+            place.translation.distance(seen_from.translation())
+        };
+        let cells = view.height() / (2.0 * tan * away.max(0.1)) / labels::CELL;
+        // Along the part's shortest edge three points will do.
+        let short = (0..3).fold(0, |s, i| if place.scale[i] < place.scale[s] { i } else { s });
+        let counts: [usize; 3] = std::array::from_fn(|i| {
+            ((place.scale[i] * cells).ceil() as usize).clamp(1, if i == short { 3 } else { 40 })
+        });
+        for i in 0..counts.iter().product() {
+            let at = [i % counts[0], i / counts[0] % counts[1], i / counts[0] / counts[1]];
+            let share = Vec3::from_array(std::array::from_fn(|k| (at[k] as f32 + 0.5) / counts[k] as f32 - 0.5));
+            if let Some(p) = on_screen(lens, seen_from, state, place * share) {
+                cover.mark(egui::pos2(p.x, p.y));
+            }
+        }
+    }
+    cover
+}
+
 /// How near the pointer has to come to the dot of a label the 3D view had no room for to show it, pixels.
 const HIDDEN_LABEL_RADIUS: f32 = 10.0;
-
-/// Where a label of `size` for the point `at` goes within `room`, free of the frames `taken`: nearest first, `None`
-/// where there is no room.
-fn label_place(at: egui::Pos2, size: egui::Vec2, room: egui::Rect, taken: &[egui::Rect]) -> Option<egui::Rect> {
-    // Within the view across; then down or up by a label's height at a time, nearest first, at each height over the
-    // point and then right and left of it: points in a row (a plate seen edge-on) would all want the same column.
-    let x = |x: f32| x.clamp(room.left() + size.x / 2.0, (room.right() - size.x / 2.0).max(room.left() + size.x / 2.0));
-    // Three label heights away at most: further, a stack of labels with long leaders reads worse than a dot.
-    (0..7)
-        .map(|i| (if i % 2 == 0 { 1.0 } else { -1.0 }) * ((i + 1) / 2) as f32 * (size.y + 2.0))
-        .flat_map(|dy| [0.0, 1.0, -1.0].map(|side| egui::pos2(x(at.x + side * size.x / 2.0), at.y + dy)))
-        .map(|middle| egui::Rect::from_center_size(middle, size))
-        .find(|frame| room.contains_rect(*frame) && !taken.iter().any(|t| t.intersects(*frame)))
-}
 
 /// For checking the window without a person in front of it: with SIM_APP_SCREENSHOT=path set, the app
 /// starts the cycle, measures the tuning of the first axis, runs the three analyses (the cycle with its
@@ -2375,12 +2432,16 @@ fn label_place(at: egui::Pos2, size: egui::Vec2, room: egui::Rect, taken: &[egui
 /// of them, and "load"; "mode" for the mode, "toolview" for the tool view, "compare-<effect>" (its name in
 /// `[effects]`) for the run with that effect switched, "trail-speed" or "trail-error" for the travelled path's colour
 /// and "tube" for the deviation tube; "triad", "grid", "travel" and "ortho" for the view's aids) switches on what the 3D
-/// view draws besides the parts, SIM_APP_EXAGGERATION (a factor) draws
+/// view draws besides the parts, "turntable" the presentation; SIM_APP_QUALITY (low, medium or high) is its quality, and
+/// SIM_APP_FRAMES (a number) prints how long that many frames took on average, not held to the screen's rate.
+/// SIM_APP_VIEW_ONLY (anything) runs the cycle and no analysis. SIM_APP_EXAGGERATION (a factor) draws
 /// the deflections larger, and SIM_APP_VIEW ("yaw,pitch" in degrees) turns the camera and frames the machine.
+/// SIM_APP_ZOOM (a factor) goes that much nearer, to the part of SIM_APP_PART where one is given.
 /// SIM_APP_CHECK (a check's name, e.g. "motor-peak") opens that check in the tools panel; SIM_APP_TAB (cycle, effects,
 /// search, path, trace, sweep, tuning, runs (with the runs in the bottom panel) or views) opens that tab of it,
 /// SIM_APP_SETUP (motion, effects, parameters or config) that of the setup panel, SIM_APP_SIZE ("1280x720") sizes the
 /// window,
+/// SIM_APP_SIMPLE shows the simple mode in place of the panels, with what its words ask for (below).
 /// SIM_APP_THEME=light shows the light theme, and SIM_APP_WORKSPACE_Z (in the third axis's unit) sets
 /// the height of the workspace map in the path tab. SIM_APP_PART (a part's id,
 /// e.g. "motor", or "motor,1" for the second of them) picks that part as a click would. SIM_APP_SCRUB (seconds)
@@ -2392,6 +2453,9 @@ fn developer_hooks(
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
     mut record_for: Local<Option<f64>>,
+    clock: Res<Time<Real>>,
+    mut window: Single<&mut Window, With<PrimaryWindow>>,
+    mut frames: Local<Vec<f64>>,
 ) {
     let Ok(path) = std::env::var("SIM_APP_SCREENSHOT") else { return };
     state.frame += 1;
@@ -2436,11 +2500,15 @@ fn developer_hooks(
                 trail,
                 tube: has("tube"),
                 tool_view: has("toolview"),
-                controls: has("controls").then_some(true),
+                controls: has("controls"),
                 triad: has("triad"),
                 grid: has("grid"),
                 travel: has("travel"),
                 ortho: has("ortho"),
+                turntable: has("turntable"),
+                quality: asked("SIM_APP_QUALITY")
+                    .and_then(|id| Quality::from_id(&id))
+                    .unwrap_or(state.overlays.quality),
                 ..Default::default()
             };
             if let Some(effect) = words.iter().find_map(|w| w.strip_prefix("compare-")) {
@@ -2483,6 +2551,36 @@ fn developer_hooks(
             }
             state.panels.light = asked("SIM_APP_THEME").is_some_and(|theme| theme == "light");
             state.themed = false;
+            // SIM_APP_SIMPLE: the simple mode, as words: "start" (its cycle is run and judged), "fix" (and then made to
+            // work), "hint-1" to "hint-4", "cards-0" to "cards-4" (a group's machine cards), "break-0"... (a fault put
+            // in), "dial-0=2.5" (a slider's place and value).
+            if let Some(words) = asked("SIM_APP_SIMPLE") {
+                (state.panels.simple, state.panels.look.hint) = (true, None);
+                state.fit = true;
+                state.model.show_simple(true);
+                state.model.refresh_simple();
+                for word in words.split(',') {
+                    let number = |prefix: &str| word.strip_prefix(prefix).and_then(|n| n.parse::<usize>().ok());
+                    state.panels.look.hint = number("hint-").map(|i| i - 1).or(state.panels.look.hint);
+                    state.panels.look.group = number("cards-").or(state.panels.look.group);
+                    if let Some(i) = number("break-") {
+                        state.model.set_broken(i, true);
+                    }
+                    if let Some((i, value)) = word.strip_prefix("dial-").and_then(|w| w.split_once('='))
+                        && let (Ok(i), Ok(value)) = (i.parse(), value.parse())
+                    {
+                        state.model.set_dial(i, value);
+                    }
+                    state.model.refresh_simple();
+                }
+                if words.contains("start") {
+                    state.model.start_simple();
+                }
+                if words.contains("fix") {
+                    state.model.make_it_work();
+                }
+                return;
+            }
             if let Some(height) = asked("SIM_APP_WORKSPACE_Z").and_then(|z| z.parse().ok()) {
                 state.model.inputs.workspace_z = Some(height);
             }
@@ -2580,7 +2678,13 @@ fn developer_hooks(
                 model.inputs.compare_effect = effect;
                 kinds.push(Analysis::Compare);
             }
-            if kinds.is_empty() && views.is_empty() {
+            // The machine running and nothing else.
+            let bare = asked("SIM_APP_VIEW_ONLY").is_some();
+            if bare {
+                model.command(sim_components::Command::StartCycle);
+                cycle = true;
+            }
+            if kinds.is_empty() && views.is_empty() && !bare {
                 model.command(sim_components::Command::StartCycle);
                 cycle = true;
                 model.run_tuning(0);
@@ -2593,9 +2697,40 @@ fn developer_hooks(
                 ghost.session.send(Request::Command(Command::StartCycle));
             }
         }
+        // Nearer, to the picked part where there is one, in time for the camera to have come to rest.
+        440 => {
+            if let Some(factor) = std::env::var("SIM_APP_ZOOM").ok().and_then(|z| z.parse::<f32>().ok()) {
+                let scene = shown(&state.model, &state.recorded, state.timeline);
+                let place = state.panels.part.and_then(|(id, nth)| scene.parts.iter().filter(|p| p.id == id).nth(nth));
+                if let Some(place) = place.map(|p| to_bevy(p.pos)) {
+                    state.orbit.target = place;
+                }
+                state.orbit.distance /= factor.max(0.1);
+                state.panels.part = None;
+            }
+        }
         // Wait here until the background jobs have answered. The second after that is for the tables' new
         // letters: they reach the picture a frame after they are first drawn.
-        480 if state.model.tuning_running() || state.model.analysis_running() => state.frame -= 1,
+        480 if state.model.tuning_running()
+            || state.model.analysis_running()
+            || state.model.job_progress(JobRef::Fix).is_some() =>
+        {
+            state.frame -= 1;
+        }
+        499 => {
+            let wanted = std::env::var("SIM_APP_FRAMES").ok().and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
+            if frames.is_empty() {
+                // Not held to the screen's rate.
+                window.present_mode = if wanted > 0 { PresentMode::AutoNoVsync } else { window.present_mode };
+            }
+            // The first are of the switch.
+            if frames.len() < wanted + 30 && wanted > 0 {
+                frames.push(clock.delta_secs_f64() * 1e3);
+                state.frame -= 1;
+            } else if wanted > 0 {
+                stage::print_times(frames.split_off(30), state.overlays.quality);
+            }
+        }
         500 => {
             if let Some(back) = std::env::var("SIM_APP_SCRUB").ok().and_then(|s| s.parse::<f64>().ok())
                 && let Some((last, _)) = state.recorded.back()

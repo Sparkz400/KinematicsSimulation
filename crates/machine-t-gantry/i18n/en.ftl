@@ -54,3 +54,8 @@ param-carriage_at_zero_m = Carriage from the left post at x = 0 [m]
 param-bending_stiffness_nm2 = Bending stiffness E I [N m²]
 param-z_axis_bending_stiffness_nm2 = Z axis bending stiffness E I [N m²]
 param-belt_offset_m = Belt runs beside the Z axis's line at the clamp [m]
+
+# The machine's card in the app's simple mode.
+machine-t-gantry-simple = Lift and carry (two directions)
+machine-t-gantry-simple-what = A slide runs left and right, and an arm on it goes up and down.
+machine-t-gantry-simple-for = Good for lifting parts over an edge: from a belt into a box, from one machine to the next.

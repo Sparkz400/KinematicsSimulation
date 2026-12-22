@@ -75,3 +75,17 @@ check-torque-at-core = Motormoment am Kern, Spitze, gegen das Spitzenmoment [N m
 check-speed-at-core = Motordrehzahl am Kern, höchste, gegen die höchste des Motors [rad/s]
 check-tension-torque-at-full-roll = Moment des Bahnzugs beim vollen Wickel gegen das Bemessungsmoment [N m]
 group-drive-unwind = Antrieb des Abwicklers
+
+# Die Karte der Maschine im einfachen Modus der App.
+machine-winder-simple = Folie von Rolle zu Rolle wickeln
+machine-winder-simple-what = Eine Rolle gibt die Folie ab, die andere wickelt sie auf. Eine Walze dazwischen hält sie straff.
+machine-winder-simple-for = Gut für Folie, Papier, Metallfolie und Stoff.
+# Failing checks in the words of the app's simple mode.
+simple-check-web-tension = Am Material wird zu stark gezogen, es könnte reißen.
+simple-check-web-slack = Das Material wird schlaff.
+simple-check-dancer-travel = Die Ausgleichsrolle schlägt zu weit aus.
+simple-check-inertia-ratio = Die volle Rolle ist für diesen Motor zu schwer, um sie sauber zu führen.
+simple-check-torque-at-full-roll = Der Motor ist für die volle Rolle zu schwach.
+simple-check-torque-at-core = Der Motor ist am Anfang einer Rolle zu schwach.
+simple-check-speed-at-core = Am Anfang einer Rolle kann der Motor nicht schnell genug drehen.
+simple-check-tension-torque-at-full-roll = Bei voller Rolle ist es zu viel für den Motor, das Material straff zu halten.

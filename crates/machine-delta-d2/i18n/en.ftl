@@ -34,3 +34,8 @@ effect-hard_stops = Stops at the ends of the arms' angle range
 group-axis-x = X axis
 group-axis-z = Z axis
 param-half_width_m = Half width
+
+# The machine's card in the app's simple mode.
+machine-delta-d2-simple = Fast picker with two arms
+machine-delta-d2-simple-what = Two arms move the gripper left, right, up and down. It does not go forwards.
+machine-delta-d2-simple-for = Good for quick moves along one line, such as from belt to belt.

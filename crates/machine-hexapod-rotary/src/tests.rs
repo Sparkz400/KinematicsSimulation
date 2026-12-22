@@ -279,40 +279,42 @@ fn the_default_cycle_passes_its_verdicts() {
 /// the dynamics' forward kinematics started Newton from home moved by K (q - q_home) at every call. Now it starts from
 /// a grid point's pose (`warm_motion`) and stops within the same tolerance, a change at the rounding of the pose, which
 /// the closed loop amplifies, as on other parallel machines (where a rounding-level change of Newton's start moved the
-/// figures by up to 7e-5). Another platform's maths library moves them the same way. Hence 1e-3.
+/// figures by up to 7e-5). Another platform's maths library moves them the same way. Hence 1e-3. Re-recorded on 22
+/// December 2026 for the friction feedforward that holds the friction where the plan stops (motor 1's peak torque 2.499
+/// to 2.536 N m): with the feedforward off every figure is the former one.
 #[test]
 fn the_default_cycle_keeps_its_figures() {
     const BEFORE: [f64; 30] = [
-        2.498610348977951,
-        1.0394098022723743,
-        35.09639863990918,
-        20.04434080957894,
-        2.793429899724822,
-        0.9675981156413708,
-        40.727337819540416,
-        26.044144925299992,
-        2.7458258912214935,
-        0.992427834912653,
-        37.48768235761933,
-        17.712846050271413,
-        2.6361610353058,
-        0.9541349388656739,
-        33.33844720762749,
-        17.104951914533657,
-        2.131160903736745,
-        0.9239455727725213,
-        34.66958495406301,
-        19.312820969759663,
-        1.9829167819894136,
-        0.856060336399854,
-        30.93949682870313,
-        15.484992628109385,
-        0.0011215905058419321,
-        0.0002651256412623923,
-        0.0011215905058419321,
-        0.0005011392417459714,
-        0.00012334937662172933,
-        0.0005011392417459714,
+        2.535836331349601,
+        1.040109344145418,
+        35.123678967218694,
+        20.0599213230456,
+        2.76432124219364,
+        0.9670571865129739,
+        40.69054956007255,
+        26.037414607921914,
+        2.6988663611330157,
+        0.9903610081646339,
+        37.37267017538129,
+        17.643952410476885,
+        2.5959743055942766,
+        0.952445584196222,
+        33.237961162615946,
+        17.048734872234295,
+        2.0948615564589783,
+        0.9225805851103879,
+        34.59977121912255,
+        19.279794728656743,
+        1.9671426126431801,
+        0.8556729413153363,
+        30.90030930703655,
+        15.450042739434496,
+        0.0010991394782452024,
+        0.00026336766761862014,
+        0.0010991394782452024,
+        0.0004991883635452534,
+        0.00011652772461118195,
+        0.0004991883635452534,
     ];
     assert_figures("hexapod-rotary", &cycle_figures(&ENTRY), &BEFORE, 1e-3);
 }

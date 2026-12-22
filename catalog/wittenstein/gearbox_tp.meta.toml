@@ -35,6 +35,14 @@ Left out: the MC (motor-mounted, MA HIGH TORQUE 2- and 3-stage, TP+ 2000) tables
 Misprints kept as printed: TP+ 110 MF 2-stage, ratio 16: T012 7.0 Nm, but 52 in.lb (5.9 Nm, the value of ratio 20);
   the Nm value is kept. In the same table the text layer runs the in.lb row of T2N together, so that row is not
   compared (the Nm row reads cleanly).
+Checked 2026-12-22 against the vendor's PDF from the download centre (file id 3246, Last-Modified 2026-05-29, the source's date): a fresh
+  extraction gives the same 351 rows and all 7722 cells; no correction. The script's own cross-check of every torque, inertia and
+  other metric row against the document's imperial row (in.lb, lbf, lb s2) passed; the exceptions are two warnings, both for the TP+ 110 MF
+  2-stage table (in TP only): T2N's in.lb row is not readable, so not compared, and T012 prints 7.0 Nm against 52 in.lb = 5.9 Nm (kept above).
+  Method and limit: the script was run again on the vendor's PDF as the source's url serves it today, and its output compared with
+  this table cell by cell; every number of the table was also looked for as a printed token in the document's text. The pages were not
+  looked at as images (no renderer on the machine), so a mistake that the text layer shares with the script (a shifted column that
+  keeps the count of values) would not show; the script's own checks (value counts per row, ratio lists) stand.
 '''
 
 [[sources]]

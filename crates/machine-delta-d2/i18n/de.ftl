@@ -34,3 +34,8 @@ effect-hard_stops = Anschläge an den Enden des Winkelbereichs der Arme
 group-axis-x = X-Achse
 group-axis-z = Z-Achse
 param-half_width_m = Halbe Breite
+
+# Die Karte der Maschine im einfachen Modus der App.
+machine-delta-d2-simple = Schneller Greifer mit zwei Armen
+machine-delta-d2-simple-what = Zwei Arme bewegen den Greifer nach links, rechts, oben und unten. Nach vorn geht es nicht.
+machine-delta-d2-simple-for = Gut für schnelle Wege auf einer Linie, zum Beispiel von Band zu Band.

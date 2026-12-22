@@ -160,11 +160,11 @@ current_delay_cycles = 1
 velocity_delay_cycles = 1
 # [estimate] Stiff loops: near the dead centre the press force pushes the knee out of line (-F x'' at the crank,
 # +288 N m/rad at 11.5 kN), which the position loop has to hold; with kv 50 and kp 0.15 the crank rang at 4 Hz for a
-# second under the force. Kp 0.25 (0.3 left 33.5 degrees with friction off at the softest gearbox damping of the bounds)
-# and kv 140: a long move into the forming zone comes to rest moving 9.8 urad in 0.2 s (kv 100: 31 urad).
-# `sim-cli margins toggle-press --bands`: at least 37.7 degrees and 8.32 dB with friction off, 48 and 8.73 with it.
+# second under the force. Kp 0.24 (0.3 left 33.5 degrees with friction off at the softest gearbox damping of the bounds,
+# 0.25 34.8 at the start pose there since the gear's stiffness curve) and kv 140: a long move into the forming zone comes to rest moving 9.8 urad in 0.2 s (kv 100: 31 urad).
+# `sim-cli margins toggle-press --bands`: at least 35.9 degrees and 8.70 dB with friction off, 49.9 and 9.10 with it.
 kv_1_s = 140.0
-velocity_kp_nm_s_rad = 0.25
+velocity_kp_nm_s_rad = 0.24
 # [estimate]
 velocity_tn_s = 0.01
 velocity_feedforward_factor = 1.0
@@ -179,7 +179,7 @@ friction_feedforward_speed_rad_s = [10.0]
 friction_feedforward_torque_nm = [0.0]
 # With effects.friction_feedforward: "characteristic" adds the characteristic above; "machine" adds in its place the
 # friction of the machine's own model at the planned speed (guides, motor shaft, gearbox drag, joints).
-friction_feedforward_model = "characteristic"
+friction_feedforward_model = "machine"
 # The position setpoint passes a first-order lag of this time constant before the position loop compares it, so that
 # it arrives with the motor the speed feedforward moves (S120 p2536 balancing). 0: off, as commissioned by default.
 precontrol_balance_s = 0.0

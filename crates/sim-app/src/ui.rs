@@ -4,6 +4,7 @@
 //! view's own controls over the view. Everything shown comes from the model and the translation files; no text for
 //! the user is written here.
 
+use crate::stage::Quality;
 use bevy_egui::egui::{
     self, Align, Checkbox, Color32, ComboBox, CornerRadius, DragValue, FontData, FontDefinitions, FontFamily, FontId,
     Frame, Grid, Label, Layout, Margin, Rect, RichText, ScrollArea, Sense, Slider, Stroke, TextEdit, TextStyle,
@@ -22,6 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use toml::Value;
 
 mod search_views;
+pub mod simple;
 
 // The palette. Each colour stands for one thing, the same in the panels as in the 3D view: amber what is planned,
 // cyan what is measured or travelled, red what is over its limit. Green only marks a check that passes. The neutral
@@ -56,7 +58,25 @@ pub fn dim() -> Color32 {
 }
 /// A frame floating over the 3D view.
 fn floating() -> Color32 {
-    graphite().gamma_multiply(215.0 / 255.0)
+    graphite().gamma_multiply(neutral([215; 3], [245; 3]).r() as f32 / 255.0)
+}
+/// A meaning colour as text on the panels: itself in the dark theme; in the light one, where amber and cyan on near
+/// white are hard to read, as much darker as 4.5 to 1 against the buttons takes, in the same hue.
+pub fn ink(color: Color32) -> Color32 {
+    let mut ink = color;
+    while LIGHT.load(Ordering::Relaxed) && contrast(ink, machined()) < 4.5 {
+        ink = Color32::from_rgb(ink.r() - ink.r() / 16, ink.g() - ink.g() / 16, ink.b() - ink.b() / 16);
+    }
+    ink
+}
+
+/// How well one colour reads on another, 1 to 21 (WCAG 2): text needs 4.5.
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let bright = |c: Color32| {
+        let [r, g, b, _] = egui::Rgba::from(c).to_array();
+        0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+    };
+    bright(a).max(bright(b)) / bright(a).min(bright(b))
 }
 pub const PLAN: Color32 = Color32::from_rgb(227, 179, 65);
 pub const ACTUAL: Color32 = Color32::from_rgb(76, 201, 217);
@@ -106,15 +126,18 @@ pub fn apply_theme(ctx: &egui::Context, light: bool) {
     *v = if light { egui::Visuals::light() } else { egui::Visuals::dark() };
     (v.panel_fill, v.window_fill, v.extreme_bg_color, v.faint_bg_color) =
         (graphite(), graphite(), inset(), neutral([42, 46, 52], [234, 236, 239]));
-    (v.hyperlink_color, v.warn_fg_color, v.error_fg_color) = (PLAN, PLAN, LIMIT);
-    v.selection.bg_fill = Color32::from_rgba_unmultiplied(76, 201, 217, 70);
-    v.selection.stroke = Stroke::new(1.0, ACTUAL);
+    (v.hyperlink_color, v.warn_fg_color, v.error_fg_color) = (ink(PLAN), ink(PLAN), ink(LIMIT));
+    let selected = neutral([48, 84, 93], [190, 226, 232]);
+    v.selection.bg_fill = selected;
+    v.selection.stroke = Stroke::new(1.0, neutral([110, 214, 228], [0, 78, 92]));
     v.window_stroke = Stroke::new(1.0, machined());
     let w = &mut v.widgets;
     w.noninteractive.bg_stroke = Stroke::new(1.0, machined());
     w.noninteractive.fg_stroke = Stroke::new(1.0, chalk());
     (w.inactive.bg_fill, w.inactive.weak_bg_fill) = (machined(), machined());
     w.inactive.fg_stroke = Stroke::new(1.0, chalk());
+    // An empty check box on a light panel is told by its edge alone.
+    w.inactive.bg_stroke = if light { Stroke::new(1.0, Color32::from_rgb(122, 129, 137)) } else { Stroke::NONE };
     let hovered = neutral([74, 81, 90], [196, 201, 207]);
     (w.hovered.bg_fill, w.hovered.weak_bg_fill) = (hovered, hovered);
     w.hovered.bg_stroke = Stroke::new(1.0, dim());
@@ -152,9 +175,8 @@ pub struct Overlays {
     pub scale: Option<f64>,
     /// The error the path may have, in m: points further off the plan are drawn red, and the scale marks it.
     pub tolerance: Option<f64>,
-    /// The view's controls open (`true`) or folded to their first row; `None` until the user picks one: open where the
-    /// view is at least `CONTROLS_OPEN_FROM` tall, so that at 1280 x 720 they leave the machine in sight.
-    pub controls: Option<bool>,
+    /// All rows of the view's controls, not only the first; kept in the settings.
+    pub controls: bool,
     /// The machine's x, y and z axes (red, green, blue) in a corner of the view, as the camera sees them.
     pub triad: bool,
     /// A grid on the floor with its spacing written (`nice_spacing`): a scale to read sizes by.
@@ -163,6 +185,10 @@ pub struct Overlays {
     pub travel: bool,
     /// The camera without perspective: parallel lines stay parallel and sizes do not shrink with distance.
     pub ortho: bool,
+    /// The camera turns slowly round the machine by itself.
+    pub turntable: bool,
+    /// How much the view asks of the graphics card.
+    pub quality: Quality,
 }
 
 /// The grid's spacing in m: 1, 2 or 5 times a power of ten, the one that gives about ten cells across `width`.
@@ -172,10 +198,6 @@ pub fn nice_spacing(width: f32) -> f32 {
     let step = [1.0, 2.0, 5.0, 10.0].into_iter().find(|s| s * decade >= raw * 0.9).unwrap_or(10.0);
     step * decade
 }
-
-/// The view's height in logical pixels from which its controls start open (`Overlays::controls`): opened, their rows
-/// take some 200 pixels, half of the view at 1280 x 720 (418 pixels tall) and a third at 1600 x 900 (598).
-pub const CONTROLS_OPEN_FROM: f32 = 500.0;
 
 /// What the travelled path is coloured by: cyan as everything travelled, or by a value along it (`trail_color`).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -211,8 +233,6 @@ pub struct ViewInfo<'a> {
     pub compare: (bool, &'a str),
     /// The view is being recorded (`sim_app::video`).
     pub recording: bool,
-    /// The controls show all their rows, not only the first (`Overlays::controls`).
-    pub open: bool,
 }
 
 /// The timeline under the 3D view: which of the recorded scenes the view draws, and whether they replay.
@@ -289,6 +309,9 @@ pub struct PanelState {
     pub place_after: Option<usize>,
     /// The light theme in place of the dark one.
     pub light: bool,
+    /// The simple mode in place of the expert's panels, and what it keeps (`simple::Look`).
+    pub simple: bool,
+    pub look: simple::Look,
 }
 
 /// What the user did this frame. Collected while drawing, applied afterwards.
@@ -324,6 +347,7 @@ pub enum Action {
     /// The faults of the config, as the panel now has them; a new one of a part and kind; one taken out.
     Faults(Vec<sim_app::model::FaultEntry>),
     AddFault(String, String),
+    DiagnoseFaults,
     RemoveFault(usize),
     RemoveWaypoint(usize),
     /// Look for a way round the obstacles (`Model::find_route`), take it (`apply_route`) or drop what was found.
@@ -387,6 +411,12 @@ pub enum Action {
     PickMode(Option<usize>),
     /// The cycle is run with each bounded value at its bounds, for the bands over its traces (`Model::trace_bands`).
     TraceBands,
+    /// The simple mode: a slider of the machine's offer at a value, one of its faults put in (`true`) or taken out, the
+    /// machine started anew and judged, and the search for a setting that passes.
+    Dial(usize, f64),
+    Broken(usize, bool),
+    StartSimple,
+    MakeItWork,
 }
 
 /// How much of its limit a check uses (`analysis::utilisation`): 1 is at the limit, above 1 over it. `None` where
@@ -495,12 +525,36 @@ pub fn load_color(model: &Model, id: &str, nth: usize) -> Option<Color32> {
 /// limit chosen, not one measured.
 pub const SPEEDS: std::ops::RangeInclusive<f64> = 0.01..=10.0;
 
+/// The language of the window.
+fn language(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
+    let name = |lang: &str| model.tr.tr(&format!("lang-{lang}")).to_string();
+    ComboBox::from_id_salt("language").width(90.0).selected_text(name(model.lang)).show_ui(ui, |ui| {
+        for lang in LANGUAGES {
+            if ui.selectable_label(*lang == model.lang, name(lang)).clicked() {
+                actions.push(Action::Language(lang));
+            }
+        }
+    });
+}
+
+/// While the view is recorded, a sign of it and its Stop button.
+fn recording_sign(ui: &mut Ui, model: &Model, recording: bool, actions: &mut Vec<Action>) {
+    if recording {
+        ui.separator();
+        ui.label(RichText::new(model.tr.tr("ui-recording")).color(ink(LIMIT)).strong());
+        if ui.button(model.tr.tr("ui-recording-stop")).clicked() {
+            actions.push(Action::Record(false));
+        }
+    }
+}
+
 /// The bar on top: machine and language, run and speed, the open config file, and how close the analysed cycle
 /// runs each part to its limit, the tightest checks as gauges. A gauge opens its check in the tools panel. While the
 /// view is `recording`, a sign of it and its Stop button, out of the frames (the view's own controls are hidden then).
 pub fn top_bar(ui: &mut Ui, model: &Model, panels: PanelState, recording: bool, actions: &mut Vec<Action>) {
     let tr = |key: &str| model.tr.tr(key).to_string();
     ui.horizontal_centered(|ui| {
+        simple::mode_switch(ui, model, panels, actions);
         ComboBox::from_id_salt("machine").selected_text(RichText::new(tr(model.entry.key)).strong()).show_ui(
             ui,
             |ui| {
@@ -511,16 +565,7 @@ pub fn top_bar(ui: &mut Ui, model: &Model, panels: PanelState, recording: bool, 
                 }
             },
         );
-        ComboBox::from_id_salt("language").width(90.0).selected_text(tr(&format!("lang-{}", model.lang))).show_ui(
-            ui,
-            |ui| {
-                for lang in LANGUAGES {
-                    if ui.selectable_label(*lang == model.lang, tr(&format!("lang-{lang}"))).clicked() {
-                        actions.push(Action::Language(lang));
-                    }
-                }
-            },
-        );
+        language(ui, model, actions);
         ui.separator();
         if ui.button(tr(if model.paused { "ui-resume" } else { "ui-pause" })).clicked() {
             actions.push(Action::Pause(!model.paused));
@@ -542,13 +587,7 @@ pub fn top_bar(ui: &mut Ui, model: &Model, panels: PanelState, recording: bool, 
         if ui.checkbox(&mut light, tr("ui-theme-light")).changed() {
             actions.push(Action::Panels(PanelState { light, ..panels }));
         }
-        if recording {
-            ui.separator();
-            ui.label(RichText::new(tr("ui-recording")).color(LIMIT).strong());
-            if ui.button(tr("ui-recording-stop")).clicked() {
-                actions.push(Action::Record(false));
-            }
-        }
+        recording_sign(ui, model, recording, actions);
         if let Some(name) = std::path::Path::new(&model.file).file_name() {
             ui.separator();
             ui.label(RichText::new(name.to_string_lossy()).color(dim())).on_hover_text(&model.file);
@@ -587,13 +626,13 @@ pub fn top_bar(ui: &mut Ui, model: &Model, panels: PanelState, recording: bool, 
             _ => (count("ui-verdicts-fail", failed), LIMIT),
         };
         let all = ui
-            .add(egui::Button::new(RichText::new(summary).color(color).strong()).frame(false))
+            .add(egui::Button::new(RichText::new(summary).color(ink(color)).strong()).frame(false))
             .on_hover_text(tr("ui-verdicts-all-hint"));
         if all.clicked() {
             actions.push(Action::Panels(PanelState { tools: ToolTab::Cycle, check: None, ..panels }));
         }
         if model.outdated(Analysis::Cycle) {
-            ui.label(RichText::new(tr("ui-analysis-outdated")).color(NOTE));
+            ui.label(RichText::new(tr("ui-analysis-outdated")).color(ink(NOTE)));
         }
         // As many of the tightest checks as there is room for, each a name over its bar.
         let room = ((ui.available_width() - 8.0) / 178.0).floor().max(0.0) as usize;
@@ -622,7 +661,7 @@ pub fn top_bar(ui: &mut Ui, model: &Model, panels: PanelState, recording: bool, 
                             ui.label(
                                 RichText::new(share_text(model, used, passes))
                                     .small()
-                                    .color(margin_color(used, passes)),
+                                    .color(ink(margin_color(used, passes))),
                             );
                         });
                     });
@@ -641,7 +680,14 @@ pub fn top_bar(ui: &mut Ui, model: &Model, panels: PanelState, recording: bool, 
 /// The view's own controls, over the 3D view: camera presets, what is drawn besides the parts, and how much
 /// larger the deflections are drawn; the mode, the run compared, the tool's picture, and what the travelled path is
 /// coloured by.
-pub fn view_controls(ui: &mut Ui, model: &Model, overlays: Overlays, view: ViewInfo, actions: &mut Vec<Action>) {
+pub fn view_controls(
+    ui: &mut Ui,
+    model: &Model,
+    overlays: Overlays,
+    view: ViewInfo,
+    simple: bool,
+    actions: &mut Vec<Action>,
+) {
     let tr = |key: &str| model.tr.tr(key).to_string();
     Frame::new().fill(floating()).corner_radius(4).inner_margin(Margin::same(8)).show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
@@ -655,6 +701,9 @@ pub fn view_controls(ui: &mut Ui, model: &Model, overlays: Overlays, view: ViewI
                     actions.push(Action::View(yaw, pitch));
                 }
             }
+            if simple {
+                return;
+            }
             // A button like the presets beside it, shown pressed while recording.
             if ui
                 .add(egui::Button::new(tr("ui-view-record")).selected(view.recording))
@@ -663,13 +712,31 @@ pub fn view_controls(ui: &mut Ui, model: &Model, overlays: Overlays, view: ViewI
             {
                 actions.push(Action::Record(!view.recording));
             }
-            let fold = if view.open { "ui-view-less" } else { "ui-view-more" };
-            if ui.add(egui::Button::new(tr(fold)).selected(view.open)).on_hover_text(tr("ui-view-more-hint")).clicked()
-            {
-                actions.push(Action::Overlays(Overlays { controls: Some(!view.open), ..overlays }));
+            let mut shown = overlays;
+            let label = |quality: Quality| tr(&format!("ui-view-quality-{}", quality.id()));
+            // A list does not go to the next row by itself as a button does: in a narrow view it ran over the panel beside.
+            if ui.available_size_before_wrap().x < 150.0 {
+                ui.end_row();
+            }
+            // As wide as its words: the list's own least width is that of a field.
+            let list = ComboBox::from_id_salt("view-quality").width(0.0);
+            list.selected_text(format!("{}: {}", tr("ui-view-quality"), label(overlays.quality)))
+                .show_ui(ui, |ui| {
+                    for quality in Quality::ALL {
+                        ui.selectable_value(&mut shown.quality, quality, label(quality));
+                    }
+                })
+                .response
+                .on_hover_text(tr("ui-view-quality-hint"));
+            let (open, fold) = (shown.controls, if shown.controls { "ui-view-less" } else { "ui-view-more" });
+            if ui.add(egui::Button::new(tr(fold)).selected(open)).on_hover_text(tr("ui-view-more-hint")).clicked() {
+                shown.controls = !open;
+            }
+            if shown != overlays {
+                actions.push(Action::Overlays(shown));
             }
         });
-        if !view.open {
+        if simple || !overlays.controls {
             return;
         }
         ui.horizontal_wrapped(|ui| {
@@ -690,6 +757,7 @@ pub fn view_controls(ui: &mut Ui, model: &Model, overlays: Overlays, view: ViewI
             ui.checkbox(&mut shown.grid, tr("ui-view-grid")).on_hover_text(tr("ui-view-grid-hint"));
             ui.checkbox(&mut shown.travel, tr("ui-view-travel")).on_hover_text(tr("ui-view-travel-hint"));
             ui.checkbox(&mut shown.ortho, tr("ui-view-ortho")).on_hover_text(tr("ui-view-ortho-hint"));
+            ui.checkbox(&mut shown.turntable, tr("ui-view-turntable")).on_hover_text(tr("ui-view-turntable-hint"));
             if shown != overlays {
                 actions.push(Action::Overlays(shown));
             }
@@ -777,7 +845,7 @@ pub fn view_controls(ui: &mut Ui, model: &Model, overlays: Overlays, view: ViewI
                         {
                             *limit = (value / 1e3).max(0.0);
                         }
-                        ui.colored_label(LIMIT, format!("■ {}", tr("ui-view-trail-over")));
+                        ui.colored_label(ink(LIMIT), format!("■ {}", tr("ui-view-trail-over")));
                     }
                 }
                 if shown != overlays {
@@ -789,7 +857,7 @@ pub fn view_controls(ui: &mut Ui, model: &Model, overlays: Overlays, view: ViewI
             ui.horizontal(|ui| match model.cycle_report {
                 Some(_) => {
                     for (color, key) in [(PASS, "ui-load-room"), (PLAN, "ui-load-close"), (LIMIT, "ui-load-over")] {
-                        ui.label(RichText::new(format!("■ {}", tr(key))).color(color));
+                        ui.label(RichText::new(format!("■ {}", tr(key))).color(ink(color)));
                     }
                 }
                 None => drop(ui.label(RichText::new(tr("ui-verdicts-none")).small().color(dim()))),
@@ -876,7 +944,7 @@ fn history_row(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
             actions.push(Action::Redo);
         }
         if model.dirty() {
-            ui.label(RichText::new(tr("ui-modified")).small().color(NOTE)).on_hover_text(tr("ui-modified-hint"));
+            ui.label(RichText::new(tr("ui-modified")).small().color(ink(NOTE))).on_hover_text(tr("ui-modified-hint"));
         }
     });
 }
@@ -907,7 +975,7 @@ fn messages_strip(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
     });
     ScrollArea::vertical().id_salt("messages").max_height(96.0).show(ui, |ui| {
         for (key, detail) in model.messages.iter().rev() {
-            ui.colored_label(NOTE, model.tr.tr_arg(key, detail));
+            ui.colored_label(ink(NOTE), model.tr.tr_arg(key, detail));
         }
     });
     ui.separator();
@@ -1152,6 +1220,21 @@ fn faults(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
         } else if edited != list {
             actions.push(Action::Faults(edited));
         }
+        if model.job_progress(JobRef::Diagnosis).is_some() {
+            ui.horizontal(|ui| job_bar(ui, model, JobRef::Diagnosis, 50.0, actions));
+        } else if !list.is_empty()
+            && ui.button(tr("ui-fault-diagnose")).on_hover_text(tr("ui-fault-diagnose-hint")).clicked()
+        {
+            actions.push(Action::DiagnoseFaults);
+        }
+        if let Some((config, found)) = &model.insight.diagnosis {
+            if *config != model.config {
+                ui.label(RichText::new(tr("ui-fault-diagnosis-old")).small().color(dim()));
+            }
+            for line in found.lines(&model.tr) {
+                ui.label(RichText::new(line).small());
+            }
+        }
         let choices = model.fault_choices();
         if choices.is_empty() {
             return;
@@ -1287,7 +1370,7 @@ fn verdict_cells(ui: &mut Ui, model: &Model, v: &Verdict) {
     match usage(v) {
         Some(used) => drop(ui.horizontal(|ui| {
             gauge_bar(ui, 90.0, used, v.ok);
-            ui.label(RichText::new(share_text(model, used, v.ok)).color(margin_color(used, v.ok)));
+            ui.label(RichText::new(share_text(model, used, v.ok)).color(ink(margin_color(used, v.ok))));
         })),
         None => drop(ui.label(
             RichText::new(model.tr.tr(if v.ok { "ui-verdict-passes" } else { "ui-verdict-fails" })).color(if v.ok {
@@ -1337,7 +1420,7 @@ fn inspector(
                 l.pos.iter().zip(part.pos).map(|(a, b)| (a - b).powi(2)).sum::<f64>() < 0.2f64.powi(2)
             };
             for label in scene.labels.iter().filter(near) {
-                ui.label(RichText::new(label_text(model, label)).color(ACTUAL));
+                ui.label(RichText::new(label_text(model, label)).color(ink(ACTUAL)));
             }
         }
         let Some((_, verdicts, _)) = &model.cycle_report else {
@@ -1422,7 +1505,7 @@ pub fn timeline(
                     .on_hover_text(model.tr.tr_arg("ui-timeline-contact-hint", &format!("{contact:.3}")));
             }
             // The time shown, and how far back from the newest scene: the scopes' right edge.
-            let text = RichText::new(shown(time)).color(if live { chalk() } else { ACTUAL });
+            let text = RichText::new(shown(time)).color(if live { chalk() } else { ink(ACTUAL) });
             ui.add(Label::new(text).wrap_mode(TextWrapMode::Extend));
             for speed in [0.1, 0.25, 1.0] {
                 if ui
@@ -1718,7 +1801,7 @@ pub fn scopes(ui: &mut Ui, model: &Model, timeline: Timeline, panels: PanelState
                     for (line, stats) in scope.lines.iter().zip(&stats).filter(|(l, _)| !l.reference) {
                         let Some(s) = stats else { continue };
                         ui.horizontal_wrapped(|ui| {
-                            ui.colored_label(color(line.signal), tr(&signals[line.signal].owner_key));
+                            ui.colored_label(ink(color(line.signal)), tr(&signals[line.signal].owner_key));
                             let values = [
                                 ("ui-stat-min", s.min),
                                 ("ui-stat-max", s.max),
@@ -1896,7 +1979,7 @@ fn heading(ui: &mut Ui, model: &Model, key: &str, kind: Analysis) {
     ui.horizontal_wrapped(|ui| {
         ui.strong(model.tr.tr(key));
         if model.outdated(kind) {
-            ui.colored_label(NOTE, model.tr.tr("ui-analysis-outdated"));
+            ui.colored_label(ink(NOTE), model.tr.tr("ui-analysis-outdated"));
         }
     });
 }
@@ -2362,7 +2445,7 @@ fn compare(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Ac
     ui.horizontal_wrapped(|ui| {
         ui.label(format!("{} · {}", view.effect, view.title));
         if model.outdated(Analysis::Compare) {
-            ui.colored_label(NOTE, tr("ui-analysis-outdated"));
+            ui.colored_label(ink(NOTE), tr("ui-analysis-outdated"));
         }
     });
     let mut keys: Vec<_> = view
@@ -2506,8 +2589,11 @@ pub fn new_machine(ctx: &egui::Context, model: &Model, actions: &mut Vec<Action>
         Grid::new("new-values").num_columns(2).show(ui, |ui| {
             for (i, (field, text)) in family.fields.iter().zip(form.values.iter_mut()).enumerate() {
                 let label = model.new_machine_label(field);
-                let name =
-                    if wrong == Some(i) { ui.colored_label(LIMIT, label.as_str()) } else { ui.label(label.as_str()) };
+                let name = if wrong == Some(i) {
+                    ui.colored_label(ink(LIMIT), label.as_str())
+                } else {
+                    ui.label(label.as_str())
+                };
                 ui.add(TextEdit::singleline(text).desired_width(90.0)).labelled_by(name.id);
                 ui.end_row();
             }
@@ -2680,7 +2766,7 @@ fn workspace(ui: &mut Ui, model: &Model, inputs: &mut Inputs) {
             scale_bar(ui, &format!("{} {unit}", short(top)), &format!("0 {unit}"), trail_color);
         } else {
             scale_bar(ui, "1", &short(slice.limit), trail_color);
-            ui.colored_label(LIMIT, format!("■ {}", tr("ui-workspace-above")));
+            ui.colored_label(ink(LIMIT), format!("■ {}", tr("ui-workspace-above")));
         }
     });
     ui.weak(tr("ui-workspace-faint"));
@@ -2975,6 +3061,37 @@ fn modes_plot(ui: &mut Ui, model: &Model, result: &sim_app::model::Tuning) {
             );
         }
     });
+}
+
+#[cfg(test)]
+mod contrast_tests {
+    use super::*;
+
+    /// By hand: black on white is 21 to 1. In both themes every text the panels write, the meaning colours among them,
+    /// reads at 4.5 to 1 or better on the panel and on a button, a chosen entry too, and the edge of an empty check box
+    /// at 3 to 1 on the light panel (the limits of WCAG 2.2).
+    #[test]
+    fn every_text_can_be_read_in_both_themes() {
+        assert!((contrast(Color32::BLACK, Color32::WHITE) - 21.0).abs() < 1e-3);
+        for light in [false, true] {
+            let ctx = egui::Context::default();
+            apply_theme(&ctx, light);
+            let visuals = ctx.global_style().visuals.clone();
+            for (name, on) in [("panel", graphite()), ("button", machined())] {
+                let inks = [PLAN, ACTUAL, LIMIT, PASS, NOTE].map(ink);
+                // Buttons carry the plain text alone.
+                let others: Vec<_> = if name == "panel" { inks.into_iter().chain([dim()]).collect() } else { vec![] };
+                for (i, text) in [chalk()].into_iter().chain(others).enumerate() {
+                    let reads = contrast(text, on);
+                    assert!(reads >= 4.5, "{:?}", (light, i, name, reads));
+                }
+            }
+            assert!(contrast(visuals.selection.stroke.color, visuals.selection.bg_fill) >= 4.5, "{light}");
+            if light {
+                assert!(contrast(visuals.widgets.inactive.bg_stroke.color, graphite()) >= 3.0);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

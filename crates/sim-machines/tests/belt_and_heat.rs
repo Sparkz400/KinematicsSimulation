@@ -203,10 +203,10 @@ fn a_guide_settles_where_its_loss_and_heat_flow_balance() {
 /// effects.thermal_warm_start with a winding whose resistance rises with its temperature (effects.winding_heating,
 /// copper 0.39 %/K). Single axis, its shipped cycle, the motor's rated current set to 0.5 A so that the winding warms
 /// well, and its stall current with it (the shipped motor has the two equal: no iron loss, effects.iron_loss, and the
-/// copper loss referred to the rated current): the cycle's RMS current 0.4458 A (with the guides' bristle damping
-/// faded, effects.bristle_damping_fade; 0.4463 A unfaded) settles it at q / (1 - 0.0039 q),
-/// q = 100 K / (1 + 0.0039 * 100) * (0.4458 / 0.5)^2 = 57.19 K: at 73.61 K. Started warm, the measured pass's copper loss
-/// is R (1 + 0.0039 * 73.61) I^2 = 4 ohm * 1.28707 * 0.4458^2 A^2 = 1.0231 W; from cold 4 * 0.4458^2 = 0.7949 W, as if
+/// copper loss referred to the rated current): the cycle's RMS current 0.44604 A (with the machine's friction in the
+/// feedforward; 0.4458 A without) settles it at q / (1 - 0.0039 q),
+/// q = 100 K / (1 + 0.0039 * 100) * (0.44604 / 0.5)^2 = 57.25 K: at 73.71 K. Started warm, the measured pass's copper
+/// loss is R (1 + 0.0039 * 73.71) I^2 = 4 ohm * 1.28747 * 0.44604^2 A^2 = 1.0246 W; from cold 4 * 0.44604^2 = 0.7958 W, as if
 /// the winding stayed at ambient.
 #[test]
 fn a_winding_started_warm_loses_the_hand_calculated_copper_power_at_its_settled_rise() {
@@ -230,7 +230,7 @@ fn a_winding_started_warm_loses_the_hand_calculated_copper_power_at_its_settled_
     let (c, w) = (&cold.motors[0], &warm.motors[0]);
     assert!(cold.warm_start.is_none() && warm.warm_start.is_some_and(|s| s.converged()), "{:?}", warm.warm_start);
     assert!(
-        (w.rms_current - 0.4458).abs() < 5e-4 && (w.winding_rise - 73.61).abs() < 0.1,
+        (w.rms_current - 0.44604).abs() < 5e-4 && (w.winding_rise - 73.71).abs() < 0.1,
         "{} A, {} K",
         w.rms_current,
         w.winding_rise

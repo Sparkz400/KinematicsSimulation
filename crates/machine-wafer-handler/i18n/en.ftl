@@ -72,3 +72,13 @@ param-carriage_kg = Mass the screw lifts besides the arm
 param-direction_tolerance_rad = Effector direction tolerance at a station
 param-wafer_slip_safety_factor = Safety factor of the wafer's hold
 param-band_max_pretension_share = Highest tension swing over pretension
+
+# The machine's card in the app's simple mode.
+machine-wafer-handler-simple = Careful arm for thin discs
+machine-wafer-handler-simple-what = A flat arm slides under a thin silicon disc, lifts it and carries it over.
+machine-wafer-handler-simple-for = Good for things that must not slip or shake, such as the discs computer chips are made from.
+# Failing checks in the words of the app's simple mode.
+simple-check-wafer-slip = The disc slips on the arm.
+simple-check-effector-direction = The arm does not point exactly enough at its target.
+simple-check-elbow-band-slack = The band to the elbow goes slack.
+simple-check-wrist-band-slack = The band to the hand goes slack.

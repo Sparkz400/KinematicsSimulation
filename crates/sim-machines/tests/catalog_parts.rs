@@ -543,6 +543,7 @@ fn an_s120_line_up_is_judged_against_its_one_braking_module() {
         duration: 1.0,
         unmeasured: [false; 2],
         undwelt: false,
+        unslowed: None,
         unmoved: false,
         belt_tension: None,
         belt_slack_time: None,
@@ -743,6 +744,7 @@ fn the_s1_check_judges_the_rms_torque_at_the_mean_speed_by_hand() {
             duration: 1.0,
             unmeasured: [false; 2],
             undwelt: false,
+            unslowed: None,
             unmoved: false,
             belt_tension: None,
             belt_slack_time: None,
@@ -785,17 +787,17 @@ fn the_s1_check_judges_the_rms_torque_at_the_mean_speed_by_hand() {
     assert!(!speed.ok && (speed.limit - 628.3185).abs() < 1e-3, "{speed:?}");
 }
 
-/// Three passing motors on the EXCT-30, ranked by hand: two motors of 3.4, 5.2 and 6.3 kg (1FK2104-6AF,
-/// 1FK2205-4AF, 1FK2206-2AF, without gearbox), costs 6.8, 10.4 and 12.6 kg.
+/// Three passing motors on the EXCT-30, ranked by hand: two motors of 3.5, 5.2 and 6.3 kg (1FK2204-6AF,
+/// 1FK2205-4AF, 1FK2206-2AF, without gearbox), costs 7.0, 10.4 and 12.6 kg.
 #[test]
 fn the_search_ranks_three_passing_motors_by_their_hand_calculated_weight() {
-    let wanted = |a: &str| ["1FK2206-2AF", "1FK2205-4AF", "1FK2104-6AF"].contains(&a);
+    let wanted = |a: &str| ["1FK2206-2AF", "1FK2205-4AF", "1FK2204-6AF"].contains(&a);
     let found = search_motors(&machine_t_gantry::ENTRY, &exct_30(), "400v", &wanted, None);
     let order: Vec<(&str, f64, &str)> = found.iter().map(|c| (c.article, c.cost, c.drive)).collect();
     assert_eq!(
         order,
         [
-            ("1FK2104-6AF", 6.8, "6SL3210-5HE11-0UF0"),
+            ("1FK2204-6AF", 7.0, "6SL3210-5HE11-0UF0"),
             ("1FK2205-4AF", 10.4, "6SL3210-5HE11-5UF0"),
             ("1FK2206-2AF", 12.6, "6SL3210-5HE11-5UF0")
         ]
@@ -816,32 +818,32 @@ fn the_search_ranks_three_passing_motors_by_their_hand_calculated_weight() {
 }
 
 /// A price list reverses the weight order of the three motors above. By hand, two motors and two drives each (the
-/// 1FK2104-6AF with the 6SL3210-5HE11-0UF0, the other two with the 6SL3210-5HE11-5UF0): 2 * 900 + 2 * 200 = 2200,
+/// 1FK2204-6AF with the 6SL3210-5HE11-0UF0, the other two with the 6SL3210-5HE11-5UF0): 2 * 900 + 2 * 200 = 2200,
 /// 2 * 400 + 2 * 100 = 1000 and 2 * 300 + 2 * 100 = 800, so by price the 1FK2206-2AF comes first. A list without the
 /// 5HE11-5UF0 leaves two candidates unpriced: they follow the priced one, with no price, and the list's lack names it.
 #[test]
 fn a_price_list_reverses_the_weight_order_and_unpriced_candidates_follow() {
     use sim_components::catalog::{PriceList, apply_prices};
     use sim_components::search::{Criterion, rank_by};
-    let wanted = |a: &str| ["1FK2206-2AF", "1FK2205-4AF", "1FK2104-6AF"].contains(&a);
+    let wanted = |a: &str| ["1FK2206-2AF", "1FK2205-4AF", "1FK2204-6AF"].contains(&a);
     let list = |text: &str| PriceList::parse(text).unwrap();
     let mut found = search_motors(&machine_t_gantry::ENTRY, &exct_30(), "400v", &wanted, None);
-    let all = "part_number,price\n1FK2104-6AF,900\n1FK2205-4AF,400\n1FK2206-2AF,300\n\
+    let all = "part_number,price\n1FK2204-6AF,900\n1FK2205-4AF,400\n1FK2206-2AF,300\n\
                6SL3210-5HE11-0UF0,200\n# the same drive twice over\n6SL3210-5HE11-5UF0,100\n";
     assert!(apply_prices(&mut found, &list(all)).is_empty());
     rank_by(&mut found, &[(Criterion::Price, 1.0)]);
     let order: Vec<(&str, Option<f64>)> = found.iter().map(|c| (c.article, c.price)).collect();
-    assert_eq!(order, [("1FK2206-2AF", Some(800.0)), ("1FK2205-4AF", Some(1000.0)), ("1FK2104-6AF", Some(2200.0))]);
+    assert_eq!(order, [("1FK2206-2AF", Some(800.0)), ("1FK2205-4AF", Some(1000.0)), ("1FK2204-6AF", Some(2200.0))]);
     // By weight, as before: the lightest first, whatever it costs.
     rank_by(&mut found, &[(Criterion::Cost, 1.0)]);
-    assert_eq!(found[0].article, "1FK2104-6AF");
+    assert_eq!(found[0].article, "1FK2204-6AF");
 
     let lacking = all.replace("6SL3210-5HE11-5UF0,100\n", "");
     assert_eq!(apply_prices(&mut found, &list(&lacking)), ["6SL3210-5HE11-5UF0"]);
     rank_by(&mut found, &[(Criterion::Price, 1.0)]);
     let order: Vec<(&str, Option<f64>)> = found.iter().map(|c| (c.article, c.price)).collect();
     // The unpriced two keep the weight order among themselves.
-    assert_eq!(order, [("1FK2104-6AF", Some(2200.0)), ("1FK2205-4AF", None), ("1FK2206-2AF", None)]);
+    assert_eq!(order, [("1FK2204-6AF", Some(2200.0)), ("1FK2205-4AF", None), ("1FK2206-2AF", None)]);
 
     // A gearbox with no price leaves the candidate without one, and the list's lack names the gearbox.
     let single = &machine_single_axis::ENTRY;

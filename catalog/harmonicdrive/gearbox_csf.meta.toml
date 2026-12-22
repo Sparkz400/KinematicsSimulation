@@ -51,6 +51,22 @@ rated_life_h: the life Ln of the catalogue's life formula L10 = Ln (Tr / Tav)^3 
 Source: Harmonic Drive LLC, Component Sets CSG/CSF, Engineering Data (TI-26108 REV 1, 08/2026), rating tables 038-2
   and 039-1. Extracted by catalog/tools/extract_harmonicdrive.py; the numbers are Harmonic Drive's, the layout is ours.
   CSF sizes 8 to 100, all ratios printed (73 rows).
+Checked 2026-12-22 (cross-document, see below), no correction:
+  TI-26108 itself could not be had on 2026-12-22: harmonicdrive.net serves only a "Website Update" page and every document URL, the source's
+  among them, answers 404. So this table is NOT checked against its source document. It was cross-checked against another document of the
+  Harmonic Drive group, harmonicdrive.de, "Harmonic Drive Gears" (EN, 1053522, created 2025-09-22; url
+  https://www.harmonicdrive.de/fileadmin/Downloads/Produkte/Kataloge/Harmonic_Drive_Gears_EN_1053522.pdf), chapter 1.1 CSG-2A/HFUC-2A:
+  rating Tables 1.1.4 and 1.1.5 (printed pages 34 and 35), accuracy Table 1.1.9 and torsional stiffness Table 1.1.11 (pages 40 and 41).
+  HFUC-2A is the SE catalogue's name of the component sets sold as CSF in the US. Method: a script of the checking session reads those
+  tables from `pdftotext -raw` and compares rated torque T_N, repeated peak T_R, momentary peak T_M, average and maximum input speed (grease),
+  inertia, mass, T1, T2 and K1 to K3 (relative 0.6 %, inertia 6 %).
+  Result for CSF: the SE document has HFUC rows for 29 of the 73 rows (sizes 8 and 11 ratios 30, 50, 100; sizes 14 to 32 ratio 30; sizes 50 to
+  100 ratio 50, and sizes 80 to 100 ratios 80 to 160): all 29 agree in T_N, T_R, T_M, speeds, inertia and mass. The other 44 rows (sizes 14
+  to 65, ratios 50 to 160) are rated in the US catalogue only (CSF rows at lower torques than the CSG rows of the same size and ratio);
+  their torques stay unchecked. Stiffness: T1, T2 and K1 to K3 of all 73 rows agree with Table 1.1.11 (which is printed for the CSG/HFUC
+  component sets; the US catalogue's "common to CSG and CSF" stiffness tables are taken to be the same). Hysteresis loss: the 13 rows of
+  ratio 50 and sizes 14 to 100 have 2 arcmin here and "< 1.0" in the SE table (see the CSG notes); the other rows agree.
+  Not checked: motor_frame, clamping_hub_diameter_m, efficiency_full_load (graphs), rated_life_h (7000 h, SE German catalogue 2026-11).
 '''
 
 [[sources]]

@@ -7,16 +7,64 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-22
+
+A simple mode for people who are new to machines, a 3D view drawn anew, far more faults to simulate with a diagnosis of
+them, and time-optimal cycles that keep the thermal limits.
+
+What to know when coming from 1.1.0:
+
+- Cycle times, gains and following errors of shipped configs differ: velocity loops were retuned, the friction
+  feedforward is on in most of them, and seven time-optimal machines are slower because they now keep the limits judged
+  over the whole cycle.
+- An FMU state saved with 1.1.0 is refused: the format is 9.
+- Known limit: the margin sweeps judge the bounds at each machine's start pose. With `belt.damping_n_s_m` at its lower
+  bound of 50 and the friction off, the T-gantry keeps 30.6 degrees of phase margin at other poses of its cycle, its
+  conveyor config 33.5, against the 35 aimed for.
+- Known limit: the margin search can miss a resonance damped far less than any shipped machine's (seen at 0.044 %).
+
 ### Added
 
+- A simple mode in the desktop app for people who know little about machines: pick a machine by what it is for, set the
+  task with two to five sliders in everyday units, press Start, and a traffic light with at most three plain sentences says
+  whether it works, with time per round, parts per hour, energy, yearly power cost and accuracy (none at a red light). "Make it work" looks for a
+  setting that passes (repairs, a stronger motor, a slower pace, the optimiser) and can be undone; parts break and are
+  repaired by a click, and the result says first what the broken part does. New users start in it; a settings file from before keeps the expert's panels. Each machine supplies its card, sliders and faults (`simple.toml`,
+  `MachineEntry::simple`). `control::CyclePlan` gives a cycle's planned time without running it.
+
+- The 3D view draws a cut belt as cut: parted in its longest run, both ends hanging (drawn, not computed).
+- Faults: parts that come loose. Slip at a torque or force limit (`pulley/slip`, `pinion/slip`, `coupling/slip`,
+  `gearbox/teeth_stripped`, `clamp/slip`, `web/slip`; the friction's heat is the budget's row `fault`) and play
+  (`pulley/bore_wear`, `screw/nut_loose`, `screw/bearing_play`, `joint/pin_wear`), on every machine with such a part and an
+  elastic model, one drive alone with `pulley.<motor>`. The serialized FMU state is format 9 (it carries what has slipped).
+- Faults: a connection that slides while its limit falls books the limit times the way (it was up to 30 % too much), the drive's
+  Maxwell arm counts towards what a loose connection holds, the winder's web damping follows the sliding web, and an injected or
+  cleared fault books the change of the machine's stored energy.
+
+- The 3D view is drawn anew: parts in the shape their id names (motors with ribs, flange and connectors, planetary
+  gearboxes, toothed belts and pulleys, slotted profiles, rails, bolted plates, rods with ball joints) in materials the
+  app makes itself, in a studio with image-based light, soft shadows and a floor that fades into the background. A
+  "Quality" setting (low, medium, high; kept; low to begin with on built-in graphics) decides what the graphics card is asked for. The camera glides, a double
+  click brings it to a part, "Turntable" turns it round the machine. "Forces" also shows the motors' torques; parts that
+  touch an obstacle or that a fault acts on are marked; in a cycle the tool's last seconds are drawn, by speed if wanted.
+  The machine starts large and whole in the view and is framed again when it or the window changes, until you move the
+  camera; its values are written beside it, not over it or each other; a machine that would hang in the air stands on a
+  plain stand that is no part of it; the view's controls start as one row, and the app keeps the choice.
 - Fault injection into a running simulation: `Sim::inject`, the Python `faults`, `fault_run`, `Sim.inject_fault` and
   `Sim.fault_report`, the MCP tools `list_faults`, `inject_fault`, `clear_faults` and `run_with_faults`, the OPC UA
   node `command.fault` and the FMU string input `command.fault` (`PART:KIND[:SEVERITY]`); `sim-cli faults MACHINE`
   lists what a machine takes. New wear rules `belt/tooth_wear`, `belt/tooth_shear`, `motor/commutation_error`,
   `motor/cogging_up`, `motor/brake_wear` and `cylinder/seal_leak` (a piston seal leak between a cylinder's chambers).
-- Faults: a forced tooth skip (`belt/tooth_skip`) and a snap of one cable (`cable.<n>/snap`); the FMU state (format 7) now carries the faults injected before it; the planning copy of the controller begins every step with the machine's memory (the palletiser's inverse-kinematics start), so a fault at severity 0 is bit for bit the healthy run; a fault run in Python is capped by its base steps.
+- Faults: a forced tooth skip (`belt/tooth_skip`) and a snap of one cable (`cable.<n>/snap`); the FMU state now carries the faults injected before it; the planning copy of the controller begins every step with the machine's memory (the palletiser's inverse-kinematics start), so a fault at severity 0 is bit for bit the healthy run; a fault run in Python is capped by its base steps.
 - Faults: `segment.<n>/force_loss` for the coil segments of the mover track, and a Faults section in the app's Parameters tab (add, edit severity, start and ramp, remove; refused faults are said and leave the config as it was).
 - Faults: `motor.<id>/eccentric_load` (a once-per-revolution load torque on the shaft, `eccentric_load_at_full` of the peak torque; its work is the budget's row `fault`) and `gearbox/tooth_skip` (the single axis; the input jumps one tooth, no energy booked). The panel keeps a fault's pattern when another one is removed.
+- Faults that come back: once per revolution, tooth mesh or ball pass (`bearing`, `gearbox`, `coupling`, `pulley`, `idler`, `screw`, `roll`, `brake/dragging`) and at one place of the travel (`guide/dent`, `dry_zone`, `dirt`, `rail_step`, `cable_chain/snag`, `belt/cord_break`, `belt/foreign_body`, `rack/*`, `screw/lead_error`, with `position_m`); wrong parameters (`gearbox/wrong_ratio`, `belt/tooth_short`, `tooth_long`, `tensioner_stuck`, `ambient/drop`, one belt section `cut` or slack on machines from files, and more) and drive and encoder faults (`phase_lost`, `commutation_offset`, `loop_gain_low`, `winding_resistance_up`, `resolver_mismatch`, `encoder_resolution_loss`).
+- Fault diagnosis: `sim-cli diagnose MACHINE --fault ...` and the button Diagnose in the app's Faults section name the signal that shows a fault best and the order, frequency or place where to look, or say that it is not clear or too small.
+- Faults: structural failures. A link of an arm bent, cracked or broken (`link.<n>`), the palletiser's rod snapped
+  (`bar.2/bar_break`), a rod or an upper arm of a delta broken (`rod.<n>/rod_break`, `arm.<id>/arm_break`: D3, D4, linear,
+  H4), a cable robot's pulley shifted or a cable wound on its own turns (`cable.<n>/anchor_shift`, `spooling`). What breaks off
+  falls and is drawn. An intermittent break is refused. A fault put into the config of a running simulation (as the app does) is
+  booked in the energy budget's row `fault`; one injected keeps the friction's and the teeth's memory.
 - `optimise` finds a way round obstacles for a move the straight line of which does not keep `profile.min_clearance_m`
   (`sim-components::route`, RRT-connect, several candidates ranked by planned time, verified against the verdicts);
   the way is listed as `cycle.segment[n].via_m`. The app's Parameters tab has an Obstacles editor (add, remove, name,
@@ -41,6 +89,29 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Changed
 
+- Catalogue: the Gates, Megadyne, HIWIN and Festo EGC / ELGA rows were compared with the vendors' PDFs value by value
+  (no value wrong; the HIWIN page references were one too high and are corrected); THK could not be checked (site down).
+
+- The friction feedforward from the machine's model is on in most shipped configs, where the tool follows better with
+  it: new on the single axis (following error 194 um to 66 um), linear delta (661 um to 343 um), parallel SCARA, arms,
+  palletiser, slider crank, toggle press, wafer handler and eight more machine files. The table for every config is in
+  docs/validation.md. The search no longer passes the 1FK2104-6AF on the EXCT-30 (settling 0.117 mm against 0.1 mm).
+  The peak distance off the path rises on some (parallel SCARA 0.71 mm to 1.04 mm).
+
+- The time-optimal cycle and path keep the limits judged over the whole cycle too: winding temperature, S1, RMS current,
+  gearbox torque and lives, mean braking power (`profile.time_optimal_cycle_limits`, on; false gives the plan as before).
+  Seven machines' cycles that failed one now pass and take longer: linear motor axis 0.628 → 0.771 s, flying saw 0.822 →
+  0.970 s, rack axis 1.174 → 1.326 s, rotary table 1.239 → 1.353 s, URDF arm 1.827 → 1.872 s, four-arm delta 0.677 →
+  0.700 s, parallel SCARA 0.785 → 0.791 s. A load no speed is slow enough for is refused (`error-cycle-limits`).
+- `search` says where a candidate passes a time-optimal cycle only by being slower: the column `unslowed_cycle_s` (CLI,
+  Python), the result column in the app. The cycle time counts for the front, and `--rank-by time` orders by it.
+
+- `sim-cli margins` and `tune` measure only the points of a velocity loop's response that decide a margin, told by a
+  short sweep beforehand; the margins are the same, in a fraction of the time.
+- Velocity loops retuned for 35 degrees and 6 dB with the friction off, at the cycle's poses and across the bounds: the
+  parallel SCARA's Z (0.0443 behind 1 ms -> 0.042 behind 0.5 ms), the T-gantry conveyor example (0.037 -> 0.033), the
+  hexapod (0.4 -> 0.36), the toggle press (0.25 -> 0.24), the delta D4's tool turn (0.05 -> 0.054) and the base turn and
+  shoulder of the five- and seven-axis arms (as the six-axis arm's). Every verdict still passes.
 - The app redraws only a few times a second while paused and untouched, and every frame while anything moves, a job
   runs or the window is used. Without CAD meshes, motors get a flange and shaft, long square bars a grooved profile.
 - `sim-cli tune` also measures with the motor and guide friction off, so the gains it suggests keep the margins in
@@ -71,7 +142,7 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
   linear motor axis read the rounding (mover track now 13.2 to 17.3 dB gain margin, linear motor axis 23.90 dB with the
   payload at its new gain).
 - The planner's orientation rates on a turning slerp are exact (closed form), not difference quotients.
-- The FMU's saved state is format 5 and ends in a CRC-32; a state of format 4 or earlier is refused by name. A state is
+- The FMU's saved state is format 9 and ends in a CRC-32; an earlier format is refused by name. A state is
   checked whole (start and sample times finite, one output per signal, value types, every controller vector against
   the machine) before anything is replaced.
 - The cam table's periodic spline is solved in O(n) (cyclic tridiagonal), so a 9000-row table from the PLC builds in
@@ -90,6 +161,26 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Fixed
 
+- The cycle analysis gave the time and the energies of the whole measured span where a cycle repeats only every second or
+  third pass (the overhead crane: 14.09 s for a cycle of 7.04 s), in the app, `sim-cli analyze`, Python and the web page;
+  they are now those of one pass. The verdicts do not change. A cancelled analysis also ends within a cycle.
+
+- A switch flipped in the running simulation set what the machine remembers back to its start where nothing else of it changed (a mover
+  track's coil temperatures to 0 K, frictions' anchors).
+- `Machine::trains` of a machine from a file with a tool centre point took its screws' stiffness at the tool's height instead of the
+  slide's (portal-c: 25 % too soft in Z at the start pose); only the time-optimal planner's jerk room reads it.
+- Catalogue: motors and drives of Beckhoff, B&R, Lenze, Mitsubishi, SEW, Yaskawa and Rexroth ctrlX checked row by row against the vendors' own documents (what, which edition and date in each file's `notes`); the Yaskawa SGM7A-10D (400 V) is now paired with the SGD7S-5R4D (was 3R5D), and the minimum external resistance of the SGD7S-210D/-260D (18 ohm) and -280D/-370D (14.25 ohm) is filled in. Kollmorgen and Rexroth MS2N could not be fetched and stay unchecked.
+
+- Friction feedforward from the machine's model: it let go of the friction when the plan stopped, which a guide does
+  not, so the axis stopped short (33 um on the single axis) and crept in over 100 ms. It now holds what the guide, the
+  gearbox's teeth and the joints hold at rest (`Machine::planned_friction`). It also left out the gearbox's loss on the
+  weight on the arms, the palletiser, SCARA, screw axis, H4, crane, parallel SCARA and wafer handler, and all friction
+  of the scissor lift.
+- Friction feedforward from the machine's model: on a machine with pneumatic cylinders it was 0 (the cylinders' wrapper
+  dropped it). After an axis was moved in velocity or torque mode, or with the feedforward switched off and on again
+  between two moves, it held the friction of the last planned way, whichever way the axis had come since.
+- `fit`: rows next to a standstill counted by the chance sign of a motor's creep, which moved a fitted mass by a quarter of
+  its standard error between a run's own columns and the same through a mapping. A speed below 1e-4 of the top has no sign.
 - The winder judges its gearboxes' planet bearing life (`gearbox-life`): it rates n2B 695 r/min at 65 N m, an estimate
   from Siemens' NRB080 with ratio 7 (bounds 353 to 1600 r/min); both lives were "not judged" before.
 - Ball screw life (`screw-life`): the two nut halves' lives are now combined as ISO 3408-5:2006, 7.2.3, Eq. (39.1)
@@ -1339,6 +1430,7 @@ Phases 0 to 6 of the project plan.
 - **Phase 6:** PLC link as an OPC UA server (`sim-opcua`).
 - After phase 6: winding model, corner blending, tuning help, a reworked 3D view and scopes.
 
-[Unreleased]: https://github.com/Sparkz400/KinematicsSimulation/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/Sparkz400/KinematicsSimulation/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/Sparkz400/KinematicsSimulation/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Sparkz400/KinematicsSimulation/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Sparkz400/KinematicsSimulation/releases/tag/v1.0.0

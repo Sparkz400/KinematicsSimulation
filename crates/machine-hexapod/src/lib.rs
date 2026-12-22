@@ -60,6 +60,7 @@ pub static ENTRY: MachineEntry = MachineEntry {
     key: "machine-hexapod",
     default_config: include_str!("../default.toml"),
     i18n: &[("en", include_str!("../i18n/en.ftl")), ("de", include_str!("../i18n/de.ftl"))],
+    simple: include_str!("../simple.toml"),
     build,
     suite_configs,
 };
@@ -423,6 +424,8 @@ impl Hexapod {
         let i_min = diag.iter().copied().fold(f64::INFINITY, f64::min);
         let leg_output = 1.0 / (1.0 / cfg.positive("mass.platform_kg")? + r2 / i_min);
         screw.converter(screw.softest_position()).apply_to(cfg, &mut joint, leg_output)?;
+        // The clearance of the leg's two ball joints is a play along the leg itself.
+        joint.gearbox.loose.pin_lever = Some(1.0);
         // The nut's preload drags like friction in the rod's guide, as a force at the nut.
         if on {
             joint.friction.coulomb += screw.preload_torque() * screw.ratio();

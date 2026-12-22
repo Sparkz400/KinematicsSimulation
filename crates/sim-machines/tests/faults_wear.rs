@@ -146,12 +146,26 @@ fn every_wear_rule_makes_the_plant_of_the_config_with_its_values_scaled() {
                 for key in group.keys_in(&base, None) {
                     let was: Vec<f64> = base.f64s(&key).or_else(|_| base.f64(&key).map(|v| vec![v])).unwrap();
                     let list = base.get(&key).unwrap().is_array();
+                    // (A ratio of 1 is a coupling, no gearbox that could be a wrong one: it stays.)
+                    let coupling = |v: f64| rule.kind == "wrong_ratio" && v == 1.0;
                     let now: Vec<toml::Value> = was
                         .iter()
-                        .map(|v| toml::Value::Float(if group.mode == wear::Mode::Add { v + law } else { v * law }))
+                        .map(|v| {
+                            toml::Value::Float(if coupling(*v) {
+                                *v
+                            } else if group.mode == wear::Mode::Add {
+                                v + law
+                            } else {
+                                v * law
+                            })
+                        })
                         .collect();
                     by_hand.set(&key, if list { toml::Value::Array(now) } else { now[0].clone() }).unwrap();
                 }
+            }
+            // (Couplings alone: refused, nothing would change.)
+            if rule.kind == "wrong_ratio" && keys.iter().all(|k| by_hand.get(k) == base.get(k)) {
+                continue;
             }
             let Ok(mut expected) = Sim::new(entry, &by_hand) else { continue };
             let cfg = with(entry, &base, &[fault(&rule.part, &rule.kind, 1.0)]);
@@ -164,8 +178,9 @@ fn every_wear_rule_makes_the_plant_of_the_config_with_its_values_scaled() {
             let torque: Vec<f64> = (0..sim.torque.len()).map(|i| 0.1 * (i as f64 + 1.0)).collect();
             let healthy = Sim::new(entry, &base).unwrap();
             // A small shake and a large one: a dead band (the play of a rack or of a locking) shows only when the shake is wider
-            // than the band.
-            for amplitude in [1e-3, 0.05] {
+            // than the band. And one the other way: a cylinder pushed out of its end sucks air in, pushed into it lets it out
+            // through the cushion's bleed (by little: its chamber holds 9 mg of air).
+            for amplitude in [1e-3, -1e-6, 0.05] {
                 let state: Vec<f64> =
                     sim.state.iter().enumerate().map(|(i, x)| x + amplitude * ((i % 5) as f64 + 1.0)).collect();
                 let fingerprint = |m: &dyn Machine| {
@@ -510,8 +525,14 @@ fn every_failure_builds_and_runs_where_the_machine_has_the_values() {
                 continue;
             }
             let cfg = with(entry, &base, &[fault(&rule.part, &rule.kind, 1.0)]);
-            let mut sim =
-                Sim::new(entry, &cfg).unwrap_or_else(|e| panic!("{}: {}/{}: {e:?}", entry.id, rule.part, rule.kind));
+            let mut sim = match Sim::new(entry, &cfg) {
+                Ok(sim) => sim,
+                // The wrong gearbox under a stepper, whose field would tear it out of step: refused on purpose.
+                Err(ConfigError::Part("error-fault-not-this-motor", _)) if rule.kind == "wrong_ratio" => continue,
+                // Nor where every motor drives through a coupling, ratio 1.
+                Err(ConfigError::Part("error-fault-needs-value", _)) if rule.kind == "wrong_ratio" => continue,
+                Err(e) => panic!("{}: {}/{}: {e:?}", entry.id, rule.part, rule.kind),
+            };
             sim.run(0.05, |_| {});
             assert!(sim.state.iter().all(|x| x.is_finite()), "{}: {}/{}", entry.id, rule.part, rule.kind);
             ran.insert((rule.part.clone(), rule.kind.clone()));

@@ -154,3 +154,32 @@ param-four_bar_normal = Viergelenk: die Normale der Schleifenebene im Rahmen des
 param-four_bar_lengths_m = Viergelenk: Längen von Koppel und Schwinge [m]
 param-four_bar_masses_kg = Viergelenk: Massen von Koppel und Schwinge [kg]
 param-four_bar_branch = Viergelenk: der Ast der Schleife (+1 oder -1)
+
+# Die Karte der Maschine im einfachen Modus der App.
+machine-screw-axis-simple = Genauer Schlitten mit Spindel
+machine-screw-axis-simple-what = Eine drehende Gewindespindel schiebt den Schlitten. Langsamer als ein Riemen, dafür kräftig und genau.
+machine-screw-axis-simple-for = Gut, wenn ein Teil sehr genau stehen muss: beim Bohren, Einpressen, Messen.
+machine-rack-axis-simple = Langer Schlitten mit Zahnstange
+machine-rack-axis-simple-what = Ein Zahnrad rollt auf einer Zahnstange ab und nimmt den Schlitten mit.
+machine-rack-axis-simple-for = Gut für lange Wege und schwerere Teile, zum Beispiel um mehrere Maschinen zu beladen.
+machine-linear-motor-axis-simple = Sehr schneller Schlitten mit Magneten
+machine-linear-motor-axis-simple-what = Magnete schieben den Schlitten direkt. Dazwischen ist kein Riemen und kein Getriebe.
+machine-linear-motor-axis-simple-for = Gut für sehr schnelle und genaue Wege mit leichten Teilen.
+machine-scara-simple = Tischroboter mit Klapparm
+machine-scara-simple-what = Der Arm klappt wie ein Ellbogen über dem Tisch, seine Hand fährt auf und ab.
+machine-scara-simple-for = Gut, um kleine Teile auf dem Tisch zu greifen, zu stecken und zu schrauben.
+machine-urdf-arm-simple = Roboterarm mit sechs Gelenken
+machine-urdf-arm-simple-what = Der klassische Roboterarm. Er erreicht ein Teil von jeder Seite, wie ein menschlicher Arm.
+machine-urdf-arm-simple-for = Gut, wenn Teile vielfältig gedreht und abgelegt werden: beim Beladen, Kleben, Schweißen.
+machine-palletiser-simple = Starker Arm zum Stapeln
+machine-palletiser-simple-what = Ein starker Arm hebt Kisten und stapelt sie. Seine Hand bleibt immer waagerecht.
+machine-palletiser-simple-for = Gut, um am Ende einer Linie Kisten und Säcke auf eine Palette zu stapeln.
+machine-arm-on-track-simple = Roboterarm auf Schienen
+machine-arm-on-track-simple-what = Ein Roboterarm fährt auf einer langen Schiene und bedient mehrere Plätze.
+machine-arm-on-track-simple-for = Gut, wenn ein Roboter mehrere Maschinen versorgen soll.
+machine-rotary-table-simple = Drehtisch
+machine-rotary-table-simple-what = Ein runder Tisch dreht sich auf einen genauen Winkel und bleibt dort stehen.
+machine-rotary-table-simple-for = Gut, um ein Teil so zu drehen, dass ein Werkzeug die nächste Seite erreicht.
+# Failing checks in the words of the app's simple mode.
+simple-check-tool-angular-speed = Die Hand des Roboters dreht schneller, als sie darf.
+simple-check-tool-angular-acceleration = Die Hand des Roboters dreht zu ruckartig los.

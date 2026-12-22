@@ -568,8 +568,10 @@ braking_module = false
 # The speed and position loops tuned with `sim-cli margins delta-d4 --bands` and `verdicts`. Retuned from the shared
 # 0.25 as `catalog::with_motor_part` retunes a gain (the square root of the ratio of the torque per tool acceleration
 # times that of the rotors' inertia, 0.25 * sqrt(0.48974 * 0.21397) = 0.081) it would keep 34.6 degrees and 5.4 dB,
-# below the 35 and 6 every loop is tuned for: 0.05 keeps at least 37.7 degrees and 9.4 dB over the bounds (the payload's
-# inertia at its high bound the worst). A shorter integral time and a
+# below the 35 and 6 every loop is tuned for: 0.05 kept at least 37.7 degrees and 9.4 dB over the bounds (the payload's
+# inertia at its high bound the worst); 34.9 degrees there friction off, where the
+# crossover of 21.5 Hz lies near the integral's and the position loop's corners, so 0.054 (22 December 2026): 36.1
+# degrees and 8.8 dB there. A shorter integral time and a
 # higher position gain than the arms' hold the tool against its bearing's and motor's friction: it settles at 0.37 mm
 # (with the arms' 0.03 s and 50 1/s, 0.64 mm).
 [drive.4]
@@ -579,7 +581,7 @@ rated_speed_rad_s = 314.159
 no_load_speed_rad_s = 619.7016
 # Its own highest speed, not the arms': the no-load speed, below the catalogue's 7200 r/min.
 max_speed_rad_s = 619.7016
-velocity_kp_nm_s_rad = 0.05
+velocity_kp_nm_s_rad = 0.054
 velocity_tn_s = 0.02
 kv_1_s = 80.0
 current_kp_v_a = 120.0
@@ -692,6 +694,9 @@ tension_reserve = 0.8
 tension_margin_n = 0.0
 # The share of every limit the time-optimal plan may use, on top of the reserves above (1: all; 0.9 plans at 90 %).
 time_optimal_margin = 1.0
+# true: a time-optimal cycle or path keeps the limits judged over the whole cycle too (winding temperature, S1, RMS
+# current, gearbox torque and life, mean braking power), slower where it has to be; false: only those at each point.
+time_optimal_cycle_limits = true
 # Not used on three axes (see docs/user-guide.md): paths run as given.
 path_tolerance_m = 0.0
 # How far a planned path may leave a corner between two lines to round it instead of stopping there (as a CNC's

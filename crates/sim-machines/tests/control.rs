@@ -1167,12 +1167,14 @@ fn switching_the_model_at_speed_carries_the_motion_over() {
                 .collect();
             let after = tool(&sim);
             // To the last digits: the hexapod's forward kinematics is a Newton iteration to 1e-13 m of leg length, and its
-            // speeds pass through J^-1 at the new state, up to 1.7e-11 m/s (or rad/s) apart at 0.2 m/s.
+            // speeds pass through J^-1 at the new state, up to 1.7e-11 m/s (or rad/s) apart at 0.2 m/s. The rotary hexapod's
+            // Newton leaves the most, as a share of the speed 5.0e-10 on Windows and 1.3e-9 on Linux (22 December 2026),
+            // the poses within 4e-16.
             let fastest = before.1.iter().fold(0f64, |m, v| m.max(v.abs()));
             for i in 0..axes.len() {
                 assert!(
                     (after.0[i] - before.0[i]).abs() < 1e-12
-                        && (after.1[i] - before.1[i]).abs() < 1e-12 + 1e-9 * fastest,
+                        && (after.1[i] - before.1[i]).abs() < 1e-12 + 5e-9 * fastest,
                     "{}: {before:?} to {after:?}",
                     entry.id
                 );
@@ -1246,7 +1248,7 @@ fn a_shared_dc_link_is_one_voltage_for_all_drives_of_a_machine() {
     }
 }
 
-/// The configs whose velocity loops are checked: every registered machine's default config, and the EXCT-30.
+/// The configs whose velocity loops are checked: every registered machine's default config, and the others named here.
 fn shipped_configs() -> Vec<(String, Config, &'static MachineEntry)> {
     let mut configs: Vec<(String, Config, &'static MachineEntry)> =
         MACHINES.iter().map(|e| (e.id.to_string(), e.config(), *e)).collect();
@@ -1256,9 +1258,16 @@ fn shipped_configs() -> Vec<(String, Config, &'static MachineEntry)> {
         sim_components::load_config(exct, machine_t_gantry::EXCT_30_CONFIG).unwrap(),
         exct,
     ));
-    // The T-gantry's conveyor example: its gains are the default's (the same mechanics and poses), measured here.
+    // The T-gantry's conveyor example: the default's mechanics from another start pose.
     let conveyor = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../machine-t-gantry/conveyor.toml"));
     configs.push(("t-gantry-conveyor".into(), sim_components::load_config(exct, &conveyor.unwrap()).unwrap(), exct));
+    // The arms of five and seven joints: the URDF arm's drives on other joints and poses.
+    let arm = &machine_joint_kit::URDF_ARM;
+    for (name, text) in
+        [("arm5-tool", machine_joint_kit::ARM5_TOOL_CONFIG), ("arm7-tool", machine_joint_kit::ARM7_TOOL_CONFIG)]
+    {
+        configs.push((name.into(), sim_components::load_config(arm, text).unwrap(), arm));
+    }
     configs
 }
 
@@ -1269,14 +1278,7 @@ fn shipped_configs() -> Vec<(String, Config, &'static MachineEntry)> {
 /// EXCT-30 at 0.45 N m s/rad). Every measurement has to be valid and the loop stable (`LoopMargins::stable`). `across`
 /// sweeps the bounds in the pass with friction as configured (`Some(true)`) or the one without (`Some(false)`).
 fn loops_keep_their_margins(names: &[&str], across: Option<bool>) {
-    loops_keep_their_margins_at(names, across, None)
-}
-
-/// `loops_keep_their_margins` at one of the poses of `margin_poses` alone (`Some(k)`): the config started there without
-/// its cycle, which measures that pose's run as the whole measurement does (each pose's run is settled at its own start
-/// pose, with its own modes among the frequencies), so that a slow config's poses can be tests of their own.
-fn loops_keep_their_margins_at(names: &[&str], across: Option<bool>, pose: Option<usize>) {
-    use sim_components::analysis::{bounds, margin_payloads, margin_poses, velocity_loop_margins};
+    use sim_components::analysis::{bounds, judged_loop_margins};
     let configs: Vec<_> = shipped_configs().into_iter().filter(|(name, ..)| names.contains(&name.as_str())).collect();
     assert_eq!(configs.len(), names.len(), "{names:?}");
     let (phase, gain) = (35.0, 6.0);
@@ -1305,18 +1307,6 @@ fn loops_keep_their_margins_at(names: &[&str], across: Option<bool>, pose: Optio
             // to the bit (13 November 2026, on all four configs), so they are left out there. Not with the cable chain on:
             // its drag takes the guide's Stribeck speed (`friction_x.stribeck_m_s`) whether guide friction is on or not.
             let skip = !friction && !cfg.bool("effects.cable_chain").unwrap_or(false);
-            let cfg = match pose {
-                Some(k) => {
-                    let at = margin_poses(&cfg).unwrap().swap_remove(k);
-                    let mut edits = vec![format!("start.pose = {at:?}"), "cycle.segment = []".to_string()];
-                    // The payload the cycle has there (`margin_payloads`), as `velocity_loop_margins` takes it.
-                    if !margin_payloads(&cfg).unwrap()[k] {
-                        edits.push("effects.payload = false".into());
-                    }
-                    config_of(&cfg, &edits)
-                }
-                None => cfg,
-            };
             let mut bounded = if across.is_some() { bounds(&cfg).unwrap() } else { Vec::new() };
             bounded.retain(|(path, ..)| {
                 !skip
@@ -1332,20 +1322,109 @@ fn loops_keep_their_margins_at(names: &[&str], across: Option<bool>, pose: Optio
     std::thread::scope(|scope| {
         let workers: Vec<_> = passes
             .map(|(name, friction, cfg, entry, bounded)| {
-                scope.spawn(move || (name, friction, velocity_loop_margins(entry, &cfg, &bounded).unwrap()))
+                scope.spawn(move || (name, friction, judged_loop_margins(entry, &cfg, &bounded).unwrap()))
             })
             .collect();
+        // Every violation, not the first alone: a sweep takes minutes.
+        let mut broken = Vec::new();
         for (name, friction, runs) in workers.into_iter().map(|w| w.join().unwrap()) {
             for (run, margins) in runs {
                 for (k, m) in margins.iter().enumerate() {
-                    assert!(
-                        m.stable() && m.phase_margin_deg >= phase && m.gain_margin_db >= gain,
-                        "{name}, friction {friction}, run '{run}', motor {k}: {m:?}"
-                    );
+                    if !(m.stable() && m.phase_margin_deg >= phase && m.gain_margin_db >= gain) {
+                        broken.push(format!(
+                            "{name}, friction {friction}, run '{run}', motor {k}: {:.2} deg, {:.2} dB: {m:?}",
+                            m.phase_margin_deg, m.gain_margin_db
+                        ));
+                    }
                 }
             }
         }
+        assert!(broken.is_empty(), "{} below {phase} deg or {gain} dB:\n{}", broken.len(), broken.join("\n"));
     });
+}
+
+/// `velocity_loop_margins` measures the few points its estimate of the response says a margin is read between; the margins
+/// are those of the whole response (`velocity_loop_responses`). Where both read a margin between the same two points it is
+/// the same to the bit; within 1 degree and 0.1 dB where one of them split those further. `cfg` as configured and with
+/// each of `bounds`.
+fn a_few_points_give_the_margins_of_all(entry: &MachineEntry, cfg: Config, bounds: &[(String, f64, f64)]) {
+    use sim_components::analysis::{Progress, judged_loop_margins, loop_margins, velocity_loop_responses};
+    let runs = judged_loop_margins(entry, &cfg, bounds).unwrap();
+    // As configured the first, the bounds the last (the cycle's other poses are between them).
+    let found = std::iter::once(&runs[0]).chain(&runs[runs.len() - 2 * bounds.len()..]);
+    let at =
+        |(path, low, high): &(String, f64, f64)| [low, high].map(|v| config_of(&cfg, &[format!("{path} = {v:?}")]));
+    let configs: Vec<Config> = std::iter::once(cfg.clone()).chain(bounds.iter().flat_map(at)).collect();
+    let whole = velocity_loop_responses(entry, &configs, &Progress::default()).unwrap();
+    for ((run, found), whole) in found.zip(&whole) {
+        for (motor, (m, points)) in found.iter().zip(whole).enumerate() {
+            let w = loop_margins(points);
+            assert!(
+                m.valid
+                    && (m.phase_margin_deg - w.phase_margin_deg).abs() < 1.0
+                    && (m.gain_margin_db - w.gain_margin_db).abs() < 0.1
+                    && (m.crossover_hz / w.crossover_hz - 1.0).abs() < 0.01,
+                "{}, '{run}', motor {motor}: {m:?} against {w:?}",
+                entry.id
+            );
+        }
+    }
+}
+
+const FRICTIONLESS: [&str; 2] = ["effects.motor_friction = false", "effects.guide_friction = false"];
+
+/// With friction, which makes the estimate a poor one.
+#[test]
+fn a_few_points_give_the_margins_of_the_belt_axis() {
+    let axis = sim_machines::find("single-axis").unwrap();
+    a_few_points_give_the_margins_of_all(axis, axis.config(), &[("belt.damping_n_s_m".into(), 50.0, 400.0)]);
+}
+
+/// At a gain so low that the loop crosses over at some 4 Hz, below the band: at the bounds the search goes on down by what
+/// it found in the config as it is.
+#[test]
+fn a_few_points_give_the_margins_of_a_loop_that_crosses_over_below_the_band() {
+    let axis = sim_machines::find("single-axis").unwrap();
+    let slow = ["drive.velocity_kp_nm_s_rad = 0.003", "drive.velocity_tn_s = 0.2", "drive.kv_1_s = 3.0"];
+    let cfg = config_of(&config_of(&axis.config(), &FRICTIONLESS), &slow);
+    a_few_points_give_the_margins_of_all(axis, cfg, &[("belt.damping_n_s_m".into(), 50.0, 400.0)]);
+}
+
+/// The D3's motors 2 and 3 cross over at 16.9 Hz (56.1 degrees) and at 288 Hz (49.8), where the estimate is 12 degrees off.
+#[test]
+fn a_few_points_give_the_margins_of_the_delta_that_crosses_over_twice() {
+    let delta = sim_machines::find("delta-d3").unwrap();
+    let cfg = config_of(&delta.config(), &["effects.motor_friction = false", "effects.joint_friction = false"]);
+    a_few_points_give_the_margins_of_all(delta, cfg, &[]);
+}
+
+/// With the tool's flexure at its softest the gantry's loop crosses over once more in a narrow peak, at 201.6 Hz (46.2
+/// degrees, 49.3 at the crossover before it), which only the points at the modes of the config as it is find.
+#[test]
+fn a_few_points_give_the_margins_of_the_gantry_with_a_soft_tool() {
+    let gantry = sim_machines::find("t-gantry").unwrap();
+    let cfg = config_of(&gantry.config(), &["effects.motor_friction = false", "effects.guide_friction = false"]);
+    a_few_points_give_the_margins_of_all(gantry, cfg, &[("tool_flex.lateral_stiffness_n_m".into(), 1.0e7, 1.0e7)]);
+}
+
+/// With its gear at its softest and a gain of 0.25 the press's loop crosses over twice, at 89.8 Hz (55.0 degrees) and at
+/// 228.5 Hz (45.1), where the config as it is does once: an estimate corrected by that one's error missed the second.
+#[test]
+fn a_few_points_give_the_margins_of_the_press_with_its_gear_at_its_softest() {
+    let press = sim_machines::find("toggle-press").unwrap();
+    let edits =
+        ["effects.motor_friction = false", "effects.joint_friction = false", "drive.velocity_kp_nm_s_rad = 0.25"];
+    let cfg = config_of(&press.config(), &edits);
+    a_few_points_give_the_margins_of_all(press, cfg, &[("gearbox.stiffness_nm_rad".into(), 25000.0, 25000.0)]);
+}
+
+/// Without friction the loop is all but linear, with a resonance beside each crossing.
+#[test]
+fn a_few_points_give_the_margins_of_the_gantry_at_a_pose_of_its_cycle() {
+    let gantry = sim_machines::find("t-gantry").unwrap();
+    let pose = sim_components::analysis::margin_poses(&gantry.config()).unwrap().swap_remove(1);
+    let cfg = config_of(&config_of(&gantry.config(), &FRICTIONLESS), &[format!("start.pose = {pose:?}")]);
+    a_few_points_give_the_margins_of_all(gantry, cfg, &[]);
 }
 
 /// Each motor's loop is measured with a tenth of its own rated torque (`loop_amplitude`): the palletiser's motor 1 (a
@@ -1410,19 +1489,22 @@ fn the_loop_margins_do_not_read_the_encoder_counts() {
 }
 
 /// The shipped velocity loops keep their margins across the bounds (`loops_keep_their_margins`), a module per config
-/// with a test per pass, friction as configured and friction off: in all 8600 s of processor time in a full run, 10
-/// minutes alone on the 16 threads of the 8-core development machine. Split by pass since 17 November 2026: the platform
-/// on cables in space took 391 s with friction and 756 s without (its loops' sharp resonances refined to some 1000
-/// points a run against 590), more than the 15-minute limit together. The default filter of `.config/nextest.toml`
-/// leaves them out; CI runs them one at a time after the other tests.
+/// with a test per pass, friction as configured and friction off. Since 22 December 2026 only the points that decide a
+/// margin are measured (`sim_components::loop_search`): the SCARA's bounds without friction, 4900 s of processor time
+/// before, take a small fraction of it. The default filter of `.config/nextest.toml` leaves them out; CI runs them one at
+/// a time after the other tests.
 mod across_the_bounds {
     macro_rules! swept {
-        ($($test:ident: $name:literal $([$($pose:ident $k:literal),+])?),* $(,)?) => {
+        ($($test:ident: $name:literal),* $(,)?) => {
             /// The configs swept here, in the order of `shipped_configs`.
             pub const SWEPT: &[&str] = &[$($name),*];
             $(
                 mod $test {
-                    swept!(@configured $name $([$($pose $k),+])?);
+                    // Not over the bounds, so the default filter keeps it.
+                    #[test]
+                    fn as_configured() {
+                        super::super::loops_keep_their_margins(&[$name], None);
+                    }
                     #[test]
                     fn with_friction() {
                         super::super::loops_keep_their_margins(&[$name], Some(true));
@@ -1433,24 +1515,6 @@ mod across_the_bounds {
                     }
                 }
             )*
-        };
-        // The config as it is at each pose its cycle stops at, without friction and, the EXCT-30, with it
-        // (`loops_keep_their_margins`): a test per config since 22 November 2026, when the margins took the cycle's
-        // poses (all of them in one test ran past the 15-minute limit), and one per pose where a config's poses
-        // together do (`loops_keep_their_margins_at`). Not over the bounds, so the default filter keeps them.
-        (@configured $name:literal) => {
-            #[test]
-            fn as_configured() {
-                super::super::loops_keep_their_margins(&[$name], None);
-            }
-        };
-        (@configured $name:literal [$($pose:ident $k:literal),+]) => {
-            $(
-                #[test]
-                fn $pose() {
-                    super::super::loops_keep_their_margins_at(&[$name], None, Some($k));
-                }
-            )+
         };
     }
     swept!(
@@ -1474,7 +1538,7 @@ mod across_the_bounds {
         palletiser: "palletiser",
         hexapod: "hexapod",
         cable_planar: "cable-planar",
-        cable_spatial: "cable-spatial" [as_configured_at_start 0, as_configured_at_pose_1 1, as_configured_at_pose_2 2],
+        cable_spatial: "cable-spatial" ,
         disc_cam: "disc-cam",
         tripod: "tripod",
         wafer_handler: "wafer-handler",
@@ -1488,6 +1552,8 @@ mod across_the_bounds {
         overhead_crane: "overhead-crane",
         exct_30: "EXCT-30",
         t_gantry_conveyor: "t-gantry-conveyor",
+        arm5_tool: "arm5-tool",
+        arm7_tool: "arm7-tool",
     );
 }
 
@@ -1819,4 +1885,57 @@ fn the_margins_at_a_pose_follow_the_payload_the_cycle_has_there() {
     let run: Vec<_> = runs[1].1.iter().map(|m| (m.crossover_hz, m.phase_margin_deg, m.gain_margin_db)).collect();
     assert_eq!(run, unloaded);
     assert_ne!(run, loaded);
+}
+
+/// The friction feedforward (`Machine::steady_friction`) against the rigid model itself, the gearbox's loss on the weight
+/// in it: at a steady speed along each axis, both ways, the loss-free feedforward plus `steady_friction` leaves the tool
+/// no acceleration, to 1 % of what the loss-free one alone leaves (the loss on the speed's own torques, which some
+/// machines leave out and which grows with its square, is what remains: hence 5 % of the axis' top speed). With the loss left off the weight, as the joint
+/// machines, the crane and the strokes of the parallel SCARA and the wafer handler had it (the scissor lift had none), the six-axis arm's shoulder
+/// (efficiency 0.75) misses a third of the arm's weight. The gears' mesh friction off: a rigid model has the faded
+/// efficiency.
+#[test]
+fn the_steady_friction_leaves_the_rigid_model_no_acceleration() {
+    let lift = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines/scissor-lift.toml");
+    let lift = sim_machines::load_file(&lift).unwrap();
+    let ids = ["urdf-arm", "palletiser", "scara", "screw-axis", "parallel-scara", "wafer-handler", "overhead-crane"];
+    for entry in ids.iter().map(|id| *MACHINES.iter().find(|m| m.id == *id).unwrap()).chain([lift]) {
+        let id = entry.id;
+        let mut cfg = entry.config();
+        for key in [model_switch(&cfg), "effects.torque_ripple", "effects.gearbox_mesh_friction"] {
+            if cfg.bool(key).is_ok() {
+                cfg.set_text(&format!("{key} = false")).unwrap();
+            }
+        }
+        let machine = (entry.build)(&cfg).unwrap();
+        let axes = machine.axes().len();
+        let pose = cfg.f64s("start.pose").unwrap();
+        for axis in 0..axes {
+            for sign in [1.0, -1.0] {
+                let mut vel = vec![0.0; axes];
+                vel[axis] = sign * 0.05 * machine.axes()[axis].max_vel;
+                let (mut state, mut torque) = (Vec::new(), vec![0.0; machine.motors().len()]);
+                machine.equilibrium(&pose, &mut state, &mut torque);
+                machine.set_tool_velocity(&mut state, &vel);
+                let (mut ff, mut friction) = (torque.clone(), torque.clone());
+                machine.feedforward_torque_moving(&pose, &vel, &vec![0.0; axes], &mut ff);
+                machine.steady_friction(&pose, &vel, &mut friction);
+                let acc = |t: &[f64]| -> Vec<f64> {
+                    let mut rates = vec![0.0; machine.state_len()];
+                    machine.derivatives(&state, t, &mut rates);
+                    let velocity = |h: f64| {
+                        let s: Vec<f64> = state.iter().zip(&rates).map(|(s, r)| s + h * r).collect();
+                        let (mut p, mut v) = (vec![0.0; axes], vec![0.0; axes]);
+                        machine.tool_state(&s, &mut p, &mut v);
+                        v
+                    };
+                    velocity(1e-6).iter().zip(velocity(-1e-6)).map(|(a, b)| (a - b) / 2e-6).collect()
+                };
+                let whole: Vec<f64> = ff.iter().zip(&friction).map(|(a, b)| a + b).collect();
+                let (left, without) = (acc(&whole), acc(&ff));
+                let size = |a: &[f64]| a.iter().map(|x| x.abs()).fold(0.0, f64::max);
+                assert!(size(&left) < 1e-2 * size(&without), "{id}, axis {axis}, {sign}: {left:?} against {without:?}");
+            }
+        }
+    }
 }
