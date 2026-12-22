@@ -243,12 +243,12 @@ pub const GUIDE_STATIC_SAFETY: f64 = 2.0;
 /// L10 = (C / P)^3 50 km). A rating for 100 km is 2^(1/3) times smaller.
 const GUIDE_RATING_DISTANCE_M: f64 = 50e3;
 
-fn screw_row(name: &str) -> Option<Row> {
+pub(super) fn screw_row(name: &str) -> Option<Row> {
     rows_of("ball_screws.csv").into_iter().find(|r| r["part_number"] == name)
 }
 
 /// A guide set by name, "<part_number>x<carriages>" (e.g. "HGH25CAx4"): the row and the number of carriages.
-fn guide_set(name: &str) -> Option<(Row, f64)> {
+pub(super) fn guide_set(name: &str) -> Option<(Row, f64)> {
     let (part, count) = name.rsplit_once('x')?;
     let count: f64 = count.parse().ok().filter(|n: &f64| *n >= 1.0 && n.fract() == 0.0)?;
     Some((rows_of("linear_guides.csv").into_iter().find(|r| r["part_number"] == part)?, count))
@@ -447,7 +447,7 @@ fn stroke(cfg: &Config) -> f64 {
 
 /// The installed weight of a ball screw at a config's lengths, kg: shaft and nut. A shaft whose mass per metre the
 /// maker does not print is a steel cylinder of its nominal diameter, as `BallScrew::inertia` takes it.
-fn screw_weight(cfg: &Config, r: &Row) -> f64 {
+pub(super) fn screw_weight(cfg: &Config, r: &Row) -> f64 {
     let per_m = number(r, "mass_per_length_kg_m").unwrap_or_else(|| {
         let d = number(r, "nominal_diameter_m").unwrap_or(0.0);
         crate::transmission::STEEL_DENSITY * std::f64::consts::PI * d * d / 4.0

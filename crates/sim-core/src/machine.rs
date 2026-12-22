@@ -871,6 +871,9 @@ pub struct MachineEntry {
     /// `<key>-simple` the plain name, `<key>-simple-what` and `<key>-simple-for` a sentence each. "" where there is none
     /// (a machine file).
     pub simple: &'static str,
+    /// The dimensions a design may change and what hangs on each, as TOML (`sim_components::design`). "" where the machine
+    /// brings no laws of size.
+    pub design: &'static str,
     pub build: fn(&Config) -> Result<Box<dyn Machine>, ConfigError>,
     /// Configs without friction and other losses, on which the standard suite checks energy.
     pub suite_configs: fn() -> Vec<Config>,

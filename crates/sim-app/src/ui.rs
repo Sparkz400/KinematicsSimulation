@@ -22,6 +22,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use toml::Value;
 
+pub mod cycle;
 mod search_views;
 pub mod simple;
 
@@ -307,6 +308,8 @@ pub struct PanelState {
     pub place: bool,
     /// With `place`: the target the next click's is added after; `None`: at the end.
     pub place_after: Option<usize>,
+    /// The segment of the cycle whose values are open under its bars (`cycle::bars`).
+    pub segment: Option<usize>,
     /// The light theme in place of the dark one.
     pub light: bool,
     /// The simple mode in place of the expert's panels, and what it keeps (`simple::Look`).
@@ -350,6 +353,8 @@ pub enum Action {
     DiagnoseFaults,
     RemoveFault(usize),
     RemoveWaypoint(usize),
+    /// The cycle's segments, as its bars now have them; the edit a drag repeats (`Model::write_segments`).
+    Segments(Vec<Value>, Option<String>),
     /// Look for a way round the obstacles (`Model::find_route`), take it (`apply_route`) or drop what was found.
     FindRoute,
     ApplyRoute,
@@ -2511,6 +2516,13 @@ fn config(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Act
     parts_fields(ui, model, &mut inputs.parts);
     if ui.button(tr("ui-parts-apply")).clicked() {
         actions.push(Action::ApplyParts);
+    }
+    let list = model.parts();
+    if !list.is_empty()
+        && let sim_components::report::Block::Table(head, rows) = sim_components::report::parts_table(&list, &model.tr)
+    {
+        ui.label(tr("report-parts")).on_hover_text(tr("report-parts-text"));
+        table(ui, "parts-list", &std::iter::once(head).chain(rows.into_iter().map(|(row, _)| row)).collect(), None);
     }
 }
 

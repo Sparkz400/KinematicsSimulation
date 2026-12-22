@@ -54,7 +54,7 @@ fn texts(lang: &str, entry: &MachineEntry) -> Translations {
 struct Args(Vec<String>);
 
 /// Options every command takes, each with a value.
-const COMMON: [&str; 13] = [
+const COMMON: [&str; 14] = [
     "--machine-file",
     "--config",
     "--catalog",
@@ -65,6 +65,7 @@ const COMMON: [&str; 13] = [
     "--belt",
     "--axis",
     "--set",
+    "--resize",
     "--fault",
     "--out",
     "--lang",
@@ -384,6 +385,7 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         Some("fmu") => &["--binary", "--fmi"],
         Some("parameters") => &["--family"],
         Some("report") => &["--bands"],
+        Some("parts") => &["--prices"],
         _ => &[],
     }
 }
@@ -431,6 +433,7 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some("fmu") => fmu(args),
         Some("parameters") => parameters(args, tr),
         Some("report") => report(args, tr),
+        Some("parts") => parts(args, tr),
         Some("stop") => stop(args, tr),
         Some("accuracy") => accuracy(args, tr),
         _ => Err(Failure("cli-usage", String::new())),
@@ -452,7 +455,7 @@ fn machine(args: &Args) -> Result<&'static MachineEntry, Failure> {
 
 /// The machine named on the command line with its config: the default, or `--config FILE`, with the
 /// parts it names or `--motor`, `--supply`, `--gearbox`, `--drive`, `--belt` and `--axis` name put in from the catalogue, then every
-/// `--set path=value` applied on top.
+/// `--resize key=value` and `--set path=value` applied on top.
 fn machine_and_config(args: &Args) -> Result<(&'static MachineEntry, Config), Failure> {
     let (entry, mut cfg) = named_config(args)?;
     before_parts(args, entry, &mut cfg)?;
@@ -464,11 +467,30 @@ fn machine_and_config(args: &Args) -> Result<(&'static MachineEntry, Config), Fa
         return Err(Failure("error-drive-derating-none", key.to_string()));
     }
     // Parts by name from the catalogue, here and not only in the simulator, so that single values can be set on top.
-    let mut cfg = sim_components::catalog::resolve(entry, &cfg)?;
+    Ok((entry, resized_and_set(args, entry, &sim_components::catalog::resolve(entry, &cfg)?)?))
+}
+
+/// Refuses `--resize` where a command cannot take it.
+fn no_resize(args: &Args) -> Result<(), Failure> {
+    args.option("--resize").map_or(Ok(()), |text| Err(Failure("cli-error-bad-argument", format!("--resize {text}"))))
+}
+
+/// `--resize key=value`, all of them, then every `--set path=value` on top, on a config with its parts put in.
+fn resized_and_set(args: &Args, entry: &MachineEntry, cfg: &Config) -> Result<Config, Failure> {
+    let sizes: Vec<(String, f64)> = args
+        .options("--resize")
+        .into_iter()
+        .map(|text| {
+            let (key, value) = text.split_once('=')?;
+            Some((key.trim().to_string(), value.trim().parse().ok()?))
+        })
+        .collect::<Option<_>>()
+        .ok_or_else(|| Failure("cli-error-bad-argument", format!("--resize {}", args.options("--resize").join(" "))))?;
+    let mut cfg = sim_components::design::resize(entry, cfg, &sizes)?;
     for assignment in args.options("--set") {
         sim_components::set_config_text(entry, &mut cfg, assignment)?;
     }
-    Ok((entry, cfg))
+    Ok(cfg)
 }
 
 /// The `--set` assignments of a drive's installation conditions, which are read where its part is put in (it is derated
@@ -942,6 +964,8 @@ fn fit_rows(
 /// config's). Comments of the written file are not kept and its keys come in alphabetical order (`Config::to_text`).
 fn write_fit(args: &Args, tr: &Translations, rows: &[FitRow], path: &str, sigmas: f64) -> Result<(), Failure> {
     let (entry, resolved) = machine_and_config(args)?;
+    // The file would hold the dimensions as they were beside a stiffness fitted at another size.
+    no_resize(args)?;
     // What the file holds: the config before the parts it names are put in, so that those stay named.
     let (_, mut file) = named_config(args)?;
     for assignment in args.options("--set") {
@@ -1518,11 +1542,7 @@ fn duties(args: &Args, entry: &'static MachineEntry) -> Result<Vec<(Config, f64)
             }
         }
         before_parts(args, entry, &mut cfg)?;
-        let mut cfg = sim_components::catalog::resolve(entry, &cfg)?;
-        for assignment in args.options("--set") {
-            sim_components::set_config_text(entry, &mut cfg, assignment)?;
-        }
-        out.push((cfg, weight));
+        out.push((resized_and_set(args, entry, &sim_components::catalog::resolve(entry, &cfg)?)?, weight));
     }
     Ok(out)
 }
@@ -1763,6 +1783,8 @@ fn compare_kinematics(args: &Args, _tr: &Translations) -> Result<(), Failure> {
     let file = args.positional(1).ok_or(Failure("cli-usage", String::new()))?;
     let task = sim_components::search::Task::parse(&read(file)?)
         .map_err(|e| Failure("cli-error-bad-argument", format!("{file}: {e}")))?;
+    // Each machine has dimensions of its own.
+    no_resize(args)?;
     let mut machines: Vec<(&'static MachineEntry, Config)> = Vec::new();
     let ids = args.option("--machines").map(|m| m.split(',').map(str::trim).collect::<Vec<_>>()).unwrap_or_default();
     let entries: Vec<&'static MachineEntry> = ids
@@ -2897,6 +2919,35 @@ fn report(args: &Args, tr: &Translations) -> Result<(), Failure> {
     };
     eprintln!("{said}");
     Ok(())
+}
+
+/// `parts <machine>`: the catalogue parts the config names (`catalog::parts_list`) as CSV; with `--prices FILE` the price
+/// of each line, and on the error stream the total, or the parts the list lacks.
+fn parts(args: &Args, tr: &Translations) -> Result<(), Failure> {
+    let ((entry, named), (_, cfg)) = (named_config(args)?, machine_and_config(args)?);
+    let prices = price_list(args)?;
+    let list = sim_components::catalog::parts_list(entry, &named, &cfg)?;
+    let mut out = output(args, "--out")?;
+    writeln!(out, "part,part_number,count,maker,mass_kg,table{}", if prices.is_some() { ",price" } else { "" })
+        .map_err(io)?;
+    for p in &list {
+        let mass = p.mass_kg.map_or(String::new(), |m| format!("{m:.2}"));
+        let price = prices.as_ref().map(|l| l.of(p).map_or(String::new(), |v| format!("{v:.2}")));
+        let price = price.map_or(String::new(), |v| format!(",{v}"));
+        writeln!(out, "{},{},{},{},{mass},{}{price}", p.kind, p.name, p.count, p.maker(), p.table).map_err(io)?;
+    }
+    if list.is_empty() {
+        eprintln!("{}", tr.tr("cli-parts-none"));
+    } else if let Some(prices) = &prices {
+        let missing: Vec<&str> = list.iter().filter(|p| prices.of(p).is_none()).map(|p| p.name.as_str()).collect();
+        if missing.is_empty() {
+            let total: f64 = list.iter().filter_map(|p| prices.of(p)).sum();
+            eprintln!("{}", tr.tr_arg("cli-parts-total", &format!("{total:.2}")));
+        } else {
+            eprintln!("{}", tr.tr_arg("cli-parts-unpriced", &missing.join(", ")));
+        }
+    }
+    out.flush().map_err(io)
 }
 
 /// `compare <machine> --effect NAME`: the cycle run with `effects.NAME` on and with it off (`compare_effect`). Writes

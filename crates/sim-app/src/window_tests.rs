@@ -449,16 +449,16 @@ fn camera(d: &mut Driver) -> Transform {
 /// The corners of the machine's parts (`State::outline`) that the camera does not see: outside Bevy's default field of view (45 degrees
 /// up and down, the view's width across) or behind it. Worked out here from the camera's transform alone.
 fn corners_out_of_sight(d: &mut Driver) -> Vec<Vec3> {
-    corners_beyond(d, 0.0)
+    corners_beyond(d, [0.0; 2])
 }
 
-/// `corners_out_of_sight` with `room` logical pixels at the top and the bottom of the view counted as out of sight.
-fn corners_beyond(d: &mut Driver, room: f32) -> Vec<Vec3> {
+/// `corners_out_of_sight` with `room` logical pixels at the top and at the bottom of the view counted as out of sight.
+fn corners_beyond(d: &mut Driver, room: [f32; 2]) -> Vec<Vec3> {
     let outline = d.state().outline.clone();
     assert!(!outline.is_empty(), "the machine's corners");
     let [left, top, right, bottom] = d.state().view_rect;
     let aspect = (right - left) / (bottom - top);
-    let free = (bottom - top - 2.0 * room) / (bottom - top);
+    let [above, below] = room.map(|room| 1.0 - 2.0 * room / (bottom - top));
     let camera = camera(d);
     let tan = (std::f32::consts::FRAC_PI_4 / 2.0).tan();
     outline
@@ -466,7 +466,8 @@ fn corners_beyond(d: &mut Driver, room: f32) -> Vec<Vec3> {
         .filter(|corner| {
             let p = camera.rotation.inverse() * (*corner - camera.translation);
             let depth = -p.z;
-            !(depth > 0.0 && (p.x / depth).abs() <= tan * aspect + 1e-4 && (p.y / depth).abs() <= tan * free + 1e-4)
+            let (x, y) = (p.x / depth / tan, p.y / depth / tan);
+            !(depth > 0.0 && x.abs() <= aspect + 2e-4 && y <= above + 2e-4 && -y <= below + 2e-4)
         })
         .collect()
 }
@@ -957,7 +958,8 @@ fn every_label_changes_with_the_language() {
         ["400v", "cost", "N m", "m", "mm", "mrad/s", "µm", "µrad", "Position [m]", "Simulation", "Live", "Motor"];
     let alike =
         [&alike[..], &["Motor A", "Motor A [N m]", "Motor B", "Motor B [N m]", "Pause", "Plan", "Filter"]].concat();
-    let untranslated: Vec<_> = same.iter().filter(|l| !alike.contains(l)).collect();
+    // The cycle's bars, "Segment 1" and on.
+    let untranslated: Vec<_> = same.iter().filter(|l| !alike.contains(l) && !l.starts_with("Segment ")).collect();
     assert!(untranslated.is_empty(), "{untranslated:?}");
     assert!(same.len() > 10 && de.len() > 50, "{} labels in German", de.len());
 }
@@ -1421,6 +1423,10 @@ fn at_1280_by_720_the_panels_keep_their_widths_and_the_view_stays_free() {
         d.resize(1280.0, 720.0);
         d.button_of("ui-start-cycle");
         d.wait("the timeline on the view", |d| d.state().recorded.len() > 2 && d.state().covered.len() == 2);
+        // The machine is framed clear of the timeline with the cycle's bars (`OVERLAY_ROOM`).
+        let (view, timeline) = (d.regions()[4], d.state().covered[1]);
+        let room = view.bottom() - timeline.top();
+        assert!(room > 60.0 && room <= OVERLAY_ROOM[1], "{lang}: the timeline takes {room} px");
         let setup = ["ui-motion", "ui-effects", "ui-parameters", "ui-config"];
         let tools = [
             "ui-analysis",
@@ -1986,9 +1992,9 @@ fn a_double_click_brings_the_camera_to_a_part_and_back() {
     let on = d.state().model.scene.parts.iter().filter(|p| p.id == picked.0).nth(picked.1).cloned().unwrap();
     assert!(d.state().orbit.target.distance(part_transform(&on).translation) < 1e-3, "{picked:?}");
     d.camera_still();
-    // The view's lower left corner is empty floor.
+    // The view's lower left, above the cycle's bars, is empty floor.
     let [left, _, _, bottom] = d.state().view_rect;
-    let empty = Vec2::new(left + 12.0, bottom - 60.0);
+    let empty = Vec2::new(left + 12.0, bottom - 130.0);
     std::thread::sleep(std::time::Duration::from_millis(500));
     d.click_at(empty);
     d.click_at(empty);
@@ -2388,6 +2394,63 @@ fn a_target_is_dragged_by_its_sphere_and_a_click_adds_after_the_one_asked_for() 
     assert!((now[1][0] - aim[0]).abs() < 1e-3 && (now[1][1] - aim[1]).abs() < 1e-3, "{now:?}");
     assert_eq!(now[0], before[0]);
     assert_eq!(now[2], before[1]);
+}
+
+/// The cycle's bars over the replay bar: a click opens a segment, whose button doubles it and whose box switches the
+/// payload; a drag of a bar puts the segment in another place; each is one undo step. Run, the bars take the measured
+/// times: a pass of the default machine takes what the plan of its axis limits says, to a profile cycle or two of each
+/// segment (`CyclePlan` is worked out apart from the controller that runs it).
+#[test]
+fn the_cycle_is_edited_by_its_bars_and_they_take_the_time_it_took() {
+    let mut d = Driver::new();
+    let segments = |d: &Driver| d.state().model.config.array("cycle.segment").unwrap().clone();
+    let before = segments(&d);
+    assert!(before.len() > 2);
+    let bar = |d: &mut Driver, i: usize| {
+        let name = d.state().model.tr.tr_arg("ui-cycle-segment", &i.to_string());
+        d.find(Role::Button, &name).rect.center()
+    };
+    let at = bar(&mut d, 2);
+    d.click_at(Vec2::new(at.x, at.y));
+    d.wait("the second segment open", |d| d.state().panels.segment == Some(1));
+    d.settle();
+    d.button_of("ui-cycle-double");
+    d.wait("doubled", |d| segments(d).len() == before.len() + 1);
+    assert_eq!((&segments(&d)[1], &segments(&d)[2]), (&before[1], &before[1]));
+    assert_eq!(d.state().panels.segment, Some(2), "the copy is open");
+    d.state_mut().model.undo();
+    d.wait("one again", |d| segments(d) == before);
+
+    d.settle();
+    let label = d.tr("ui-cycle-payload");
+    d.click(Role::CheckBox, &label);
+    let holds = |s: &toml::Value| s.get("payload").unwrap().as_bool().unwrap();
+    d.wait("the payload switched", |d| holds(&segments(d)[2]) != holds(&before[2]));
+    d.state_mut().model.undo();
+    d.wait("and back", |d| segments(d) == before);
+
+    d.settle();
+    let (from, to) = (bar(&mut d, 1), bar(&mut d, 3));
+    d.drag(MouseButton::Left, Vec2::new(from.x, from.y), Vec2::new(to.x - from.x, 0.0), 6);
+    d.wait("the first segment third", |d| segments(d) != before);
+    let moved = segments(&d);
+    assert_eq!((&moved[0], &moved[1], &moved[2]), (&before[1], &before[2], &before[0]));
+    assert_eq!(moved[3..], before[3..]);
+    d.state_mut().model.undo();
+    d.wait("in order again", |d| segments(d) == before);
+
+    let (planned, measured) = d.state().model.segment_times().expect("the plan of a plain cycle");
+    assert!(!measured);
+    d.state_mut().model.command(Command::StartCycle);
+    d.wait_result("two passes", |d| d.state().model.segment_times().is_some_and(|t| t.1));
+    let (first, _) = d.state().model.segment_times().unwrap();
+    // The first pass started elsewhere; the next one runs as planned.
+    d.wait_result("the next pass", |d| d.state().model.segment_times().is_some_and(|t| t.0[0] != first[0]));
+    let (took, _) = d.state().model.segment_times().unwrap();
+    for (i, (took, planned)) in took.iter().zip(&planned).enumerate() {
+        assert!((took - planned).abs() < 0.005, "segment {}: {took} s, planned {planned} s", i + 1);
+    }
+    assert!(d.state().model.segment_now().is_some_and(|(i, along)| i < before.len() && along >= 0.0));
 }
 
 /// The text field beside the words `label` (on its row, or the row under it), once the window shows both.

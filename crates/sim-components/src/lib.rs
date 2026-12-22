@@ -20,6 +20,7 @@ pub mod collision;
 pub mod control;
 pub mod conveyor;
 pub mod dataset;
+pub mod design;
 pub mod diagnose;
 pub mod disturb;
 pub mod drive;

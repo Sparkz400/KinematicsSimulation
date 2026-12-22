@@ -479,6 +479,10 @@ struct Cache {
     machine: Option<(Config, Option<Box<dyn Machine>>)>,
     /// Each motor's highest rotor speed, for the config (`Model::motor_speeds`).
     motor_speed: Option<(Config, Vec<f64>)>,
+    /// The planned time of each segment of the cycle, for the config (`Model::segment_times`).
+    plan: Option<(Config, Option<Vec<f64>>)>,
+    /// The parts list, for the config (`Model::parts`).
+    parts: Option<(Config, Vec<sim_components::catalog::Part>)>,
     /// The workspace map, for the config, the height asked for and the grid.
     workspace: Option<((Config, Option<u64>, usize), Option<Arc<WorkspaceSlice>>)>,
     /// The coloured path, for the quantity and the path run (the address and length of its time column).
@@ -1070,6 +1074,10 @@ pub struct Model {
     /// The replayed trace's overlay, worked out once when the trace arrives.
     overlay: Overlay,
     cache: Mutex<Cache>,
+    /// The segment of the cycle under way and the simulated time it began, where that is known (`Model::segment_now`).
+    segment: Option<(usize, Option<f64>)>,
+    /// What each segment took when it last ran through under the config in force, s (`Model::segment_times`).
+    measured: Vec<Option<f64>>,
     /// Seconds of history the scopes show.
     pub window_s: f64,
     pub scene: Scene,
@@ -1278,6 +1286,8 @@ impl Model {
             export_jobs: Vec::new(),
             overlay: Vec::new(),
             cache: Mutex::default(),
+            segment: None,
+            measured: Vec::new(),
             window_s: 5.0,
             scene: Scene::default(),
             paused: false,
@@ -1746,6 +1756,45 @@ impl Model {
         segments.iter().filter_map(target).collect()
     }
 
+    /// The cycle's segments, where the machine runs them: not with an electronic cam or a conveyor in their place.
+    pub fn cycle_segments(&self) -> Option<Vec<Value>> {
+        let segments = self.config.array("cycle.segment").ok().filter(|s| !s.is_empty())?;
+        let replaced = self.config.bool("conveyor.enabled").unwrap_or(false)
+            || self.with_machine(|m| m.cam().is_some()).unwrap_or(true);
+        (!replaced).then(|| segments.clone())
+    }
+
+    /// How long each segment of the cycle takes, s, and whether that was measured: as the last pass ran them, once each
+    /// has run through under this config, before that as planned at the axis limits (`CyclePlan`). `None` where neither
+    /// is known (a cycle with via points or waits before its first pass).
+    pub fn segment_times(&self) -> Option<(Vec<f64>, bool)> {
+        let count = self.config.array("cycle.segment").map_or(0, |s| s.len());
+        if let Some(times) = self.measured.iter().copied().collect::<Option<Vec<f64>>>().filter(|t| t.len() == count) {
+            return Some((times, true));
+        }
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if cache.plan.as_ref().is_none_or(|(config, _)| *config != self.config) {
+            let times = sim_components::catalog::resolve(self.entry, &self.config).and_then(|cfg| {
+                let machine = (self.entry.build)(&cfg)?;
+                sim_components::control::CyclePlan::of(&cfg, machine.as_ref())
+            });
+            cache.plan = Some((self.config.clone(), times.ok().flatten().map(|plan| plan.times(1.0))));
+        }
+        cache.plan.as_ref().and_then(|(_, times)| times.clone()).map(|times| (times, false))
+    }
+
+    /// The segment of the cycle under way and for how long, s; `None` while the cycle stands or since when is not known
+    /// (the config changed meanwhile).
+    pub fn segment_now(&self) -> Option<(usize, f64)> {
+        let (i, since) = self.segment?;
+        Some((i, self.history.back()?.first()? - since?))
+    }
+
+    fn forget_times(&mut self) {
+        self.measured = vec![None; self.config.array("cycle.segment").map_or(0, |s| s.len())];
+        self.segment = self.segment.map(|(i, _)| (i, None));
+    }
+
     /// Where the scene draws the tool at `pose` (`Machine::scene_point`).
     pub fn scene_place(&self, pose: &[f64]) -> Option<[f64; 3]> {
         self.with_machine(|m| m.scene_point(pose)).flatten()
@@ -1872,7 +1921,8 @@ impl Model {
         }
     }
 
-    fn write_segments(&mut self, segments: Vec<Value>, same: Option<&str>) {
+    /// Makes `segments` the cycle's; `same` names the edit a drag repeats, which is then one step to undo.
+    pub fn write_segments(&mut self, segments: Vec<Value>, same: Option<&str>) {
         let before = self.config.clone();
         match sim_components::set_config(self.entry, &mut self.config, "cycle.segment", Value::Array(segments)) {
             Ok(()) => {
@@ -2015,6 +2065,15 @@ impl Model {
             match event {
                 Event::Sample(sample) => self.history.push(&sample),
                 Event::Scene(scene) => self.scene = scene,
+                Event::Segment(next, time) => {
+                    // The segment left has run from its start to its end only if one follows it.
+                    if let (Some((i, since)), Some(_)) = (self.segment, next)
+                        && let Some(took) = self.measured.get_mut(i)
+                    {
+                        *took = since.map(|since| time - since);
+                    }
+                    self.segment = next.map(|i| (i, Some(time)));
+                }
                 Event::TrailStart(at) => self.trail = at.map(|at| vec![at]),
                 // Not after `clear`: the result the trail belonged to is gone.
                 Event::Trail(points) => {
@@ -2028,6 +2087,8 @@ impl Model {
                     let config = self.sent.pop_front();
                     match answer {
                         Ok(violations) => {
+                            // What the segments took was with the config left, and the one under way is half of each.
+                            self.forget_times();
                             self.accepted = config.unwrap_or_else(|| self.accepted.clone());
                             self.say_limits(violations);
                         }
@@ -3616,6 +3677,18 @@ impl Model {
         self.with_machine(|machine| self.friction_of(machine, &motor_speed)).unwrap_or_default()
     }
 
+    /// The catalogue parts the config names (`catalog::parts_list`), once per config. Empty for one that names none or
+    /// does not build.
+    pub fn parts(&self) -> Vec<sim_components::catalog::Part> {
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if cache.parts.as_ref().is_none_or(|(config, _)| *config != self.config) {
+            let list = sim_components::catalog::resolve(self.entry, &self.config)
+                .and_then(|resolved| sim_components::catalog::parts_list(self.entry, &self.config, &resolved));
+            cache.parts = Some((self.config.clone(), list.unwrap_or_default()));
+        }
+        cache.parts.as_ref().map(|(_, list)| list.clone()).unwrap_or_default()
+    }
+
     /// Each motor's highest rotor speed from its own drive (`DriveParams::max_speed`), once per config: building the
     /// simulation takes longer than a frame. Empty for a config that does not start.
     fn motor_speeds(&self) -> Vec<f64> {
@@ -3679,7 +3752,7 @@ impl Model {
 
     /// `f` of the machine as the config builds it, for what it tells the views; `None` for a config it does not build.
     /// The machine is built once per config, not once per view and frame.
-    fn with_machine<T>(&self, f: impl FnOnce(&dyn Machine) -> T) -> Option<T> {
+    pub fn with_machine<T>(&self, f: impl FnOnce(&dyn Machine) -> T) -> Option<T> {
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         if cache.machine.as_ref().is_none_or(|(config, _)| *config != self.config) {
             let built =

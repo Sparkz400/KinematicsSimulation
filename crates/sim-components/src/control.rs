@@ -3442,6 +3442,11 @@ impl CyclePlan {
     /// `pace` squared and every jerk limit `pace` cubed times as high: each move is then run in its own time over
     /// `pace`. The dwells stay, and with input shaping their wait for the shaped setpoint; a rounded corner saves up to `profile.blend_time_s` as `blend_into_next` has it.
     pub fn time(&self, pace: f64) -> f64 {
+        self.times(pace).iter().sum()
+    }
+
+    /// The time of each segment of `time`, move and dwell.
+    pub fn times(&self, pace: f64) -> Vec<f64> {
         let axes: Vec<_> = self
             .axes
             .iter()
@@ -3466,7 +3471,7 @@ impl CyclePlan {
                 let saved = if rounded { self.blend_time.min(now.brake()).min(next.ramp()) } else { 0.0 };
                 now.duration() + self.waits[i] + dwell - saved
             })
-            .sum()
+            .collect()
     }
 
     /// The pace at which a pass takes `seconds`, within `slowest..=fastest`: the nearest of the two where it lies beyond.
