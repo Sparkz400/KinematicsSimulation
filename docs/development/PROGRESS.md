@@ -5762,7 +5762,9 @@ the advice followed on 16 red cases. No crash and no error; what was wrong and i
 - **"Make it work"** searched down to a quarter of the pace asked for, not to the slowest the slider allows; it now does. The
   T-gantry with 12 kg or more finds nothing at any pace because its tool rests 0.115 mm off target against 0.1 mm: the load
   stretches the lift's belt. With 10 kg it passes. The answer stands beside the button, with the check that still fails and
-  what else to change (`advice` without the time). Its result is only taken in while the simple mode is shown.
+  what else to change (`advice` without the time). Its result is only taken in while the simple mode is shown. The optimiser at its end, 24
+  cycles one after another to win time back, is left out where the search would pass two minutes with it: the wafer
+  handler's search took 20 minutes on a busy machine.
 - **Judging one cycle** counts its progress in per cent of the time it simulates, and ends within the pass when cancelled.
   A shorter run is not possible without another verdict: the passes before the measured one are what lets the machine and
   its temperatures settle.
