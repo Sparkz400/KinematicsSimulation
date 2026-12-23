@@ -61,7 +61,7 @@ pd.DataFrame(ks.sizing(cfg, series="1FK2"))             # jeder Katalogmotor auf
 | `label(cfg, key, lang="en")` | der Text eines Meldungsschlüssels für die Maschine, z. B. `"check-motor-thermal"` (was ein Urteil prüft, mit Einheit); ein Schlüssel ohne Text kommt unverändert zurück | die Texte von `sim-app` und dem Bericht |
 | `run(cfg, cycle=, move_to=, path=, path_file=, trajectory=, time_optimal=, time=2.0, every=16, disable_at=)` | `{Signal-ID: Array}` über `time` Sekunden, alle `every` Grundschritte abgetastet | `sim-cli run` |
 | `analyze(cfg, path=, path_file=, trajectory=, time_optimal=, points=False)` | die Last je Motor über einen Durchlauf des Zyklus oder über eine Bahn; `points=True` fügt je Motor die Arbeitspunkte als (n, 2)-Array aus Drehzahl (rad/s) und Moment (N m) hinzu | `sim-cli analyze` |
-| `path_notes(cfg, path, path_file=None)` | was über ein lesbares Programm zu wissen ist: ein genannter Werkstückrahmen ohne Lage, Konturen, offene Enden und nicht gelesene Elemente einer Zeichnung |
+| `path_notes(cfg, path, path_file=None)` | was über ein lesbares Programm zu wissen ist: ein genannter Werkstückrahmen ohne Lage, Konturen, offene Enden und nicht gelesene Elemente einer Zeichnung | die Hinweise von `sim-cli analyze --path` |
 | `verdicts(cfg, bands=False, samples=None, seed=1, worst=False, path=None, path_file=None, time_optimal=False)` | die Prüfungen; mit `bands` ihr kleinster und größter Wert über die `[bounds]` und ob der ungünstigste Fall besteht; mit `samples` N Läufe zwischen den Grenzen und der Anteil, der bestand; mit `bands=True, worst=True` die ungünstigste Ecke je Prüfung: `worst`, `limit`, `worst_ok`, `at_high_bound` und `at_low_bound` (Listen von Parametern) und `runs`; mit `path` (der Text einer Bahndatei oder Roboter-CSV, oder mit `path_file` ein Programm nach der Endung dieses Namens) wird statt des Zyklus der Lauf der Bahn beurteilt | `sim-cli verdicts [--bands] [--samples N --seed S] [--worst] [--path DATEI [--time-optimal]]` |
 | `sizing(cfg, supply=None, vendor=None, series="", gearboxes=None, axes=False, motor_id=None, drives="paired", rank_by="cost", duties=None, path=None, path_file=None, time_optimal=False)` | jeder Katalogmotor auf dem Zyklus der Konfiguration, bestandene und billigste zuerst; `supply` eine Netzspannung des Katalogs (ohne Angabe `"400v"`), `vendor` die eines Herstellers oder `"all"` aller, mit den Spalten `vendor` und `supply`; `drives` `"paired"`, `"neighbours"` oder `"all"`, `rank_by` wie `--rank-by` (`"energy"`, `"cost=1,energy=0.5"`, ...), `duties` ein Lastmix als Liste von `(Config, Gewicht)`, die erste die Konfiguration, auf der gesucht wird. Die Spalten der breiten Tabelle: `rank`, `front`, `cycle_s`, `energy_j`, `thermal_utilisation`, `drive_current_utilisation`, `following_error_m`, `settling_error_m`, `inertia_ratio`, `failing` und `estimated` (Listen), `u_<prüfung>` je Prüfung (NaN, wo ein Kandidat sie nicht hat); mit `path` fährt jeder Kandidat statt des Zyklus die Bahn | `sim-cli search [--drives] [--rank-by] [--config --config --weights] [--path DATEI [--time-optimal]]` |
 | `search_parts(cfg, kind)` | jedes Katalogteil einer Art (`coupling` Kupplung, `brake` Bremse, `pinion` Ritzel, `rack` Zahnstange, `valve` Ventil, `cup` Sauger, `ejector` Ejektor, `bearing` Lager, `chain` Kette) auf diesem Zyklus, die bestandenen zuerst | `sim-cli search --part` |
@@ -71,8 +71,8 @@ pd.DataFrame(ks.sizing(cfg, series="1FK2"))             # jeder Katalogmotor auf
 | `capability(cfg, pose=None, lang="en")` | was die Motoren dort am Werkzeug können: je `quantity` (`velocity`, `acceleration`, `force`, `stiffness`) wie weit entlang `x`, `y`, `z`, das Kleinste (`least`) und Größte (`most`) in irgendeiner Richtung, und `sentences` | `sim-cli capability` |
 | `cad(cfg, path, pose=None)` | die Körper der Maschine als STEP- oder GLB-Datei, je nach Endung; Hüllen, keine Fertigungszeichnung | `sim-cli cad` |
 | `linearise(cfg, pose=None, friction="none", path=None)` | die Mechanik als lineares Modell um die Ruhelage: `A`, `B`, `C`, `D` als Arrays, `states`, `inputs`, `outputs`, `drives`; `path` schreibt sie als .m oder .py | `sim-cli linearise` |
-| `error_budget(cfg)` | woraus der Fehler des Werkzeugs am schlechtesten Halt und im schlechtesten Moment einer Fahrt besteht, je ein dict mit `total`, `rest`, `scatter`, `geometry` (was `[tolerances]` dort ausmachen, eine Standardabweichung, oder `None`) und `bars` (Spalten `cause`, `random`, `value`, `calculated`, `lever`, `factor`, `change`) |
-| `learn(cfg, source="encoder", gain=0.7, cutoff_hz=100.0, passes=10, lang="en")` | der Fehler eines wiederholten Zyklus weggelernt: `passes` (Fehler aus Geber, Messsystem und Werkzeug), `best`, `floor`, `factor`, `table`, `verdicts` mit der Korrektur, `sentences` |
+| `error_budget(cfg)` | woraus der Fehler des Werkzeugs am schlechtesten Halt und im schlechtesten Moment einer Fahrt besteht, je ein dict mit `total`, `rest`, `scatter`, `geometry` (was `[tolerances]` dort ausmachen, eine Standardabweichung, oder `None`) und `bars` (Spalten `cause`, `random`, `value`, `calculated`, `lever`, `factor`, `change`) | `sim-cli error-budget` |
+| `learn(cfg, source="encoder", gain=0.7, cutoff_hz=100.0, passes=10, lang="en")` | der Fehler eines wiederholten Zyklus weggelernt: `passes` (Fehler aus Geber, Messsystem und Werkzeug), `best`, `floor`, `factor`, `table`, `verdicts` mit der Korrektur, `sentences` | `sim-cli learn` |
 | `aas(cfg, shell, path, binaries=, fmi=2, lang="en")` | die Maschine als Verwaltungsschale mit ihrer FMU; `shell` der Text einer Schalendatei | `sim-cli aas` |
 | `line(text, configs=None, folder=".", repeats=None, time_s=None, full_s=None, size=False, lang="en")` | mehrere Maschinen an denselben Bändern, aus dem Text einer Liniendatei: `loss`, `picks_per_min`, `made_per_min` (Mittelwert und die Enden seines 95-%-Bereichs, NaN bei nur einem Lauf), `quick` (`machines` mit ihren Zeitanteilen Arbeit, Störung, blockiert und wartend, Verfügbarkeit und OEE, `belts`, `buffers`, als Spalten), mit `full_s` auch `full` und `clearance_m`; mit `size` die probierten Linien `tried`, je mit `fits` (wahr, falsch oder `None`, wenn die Läufe es nicht entscheiden), und der Text der besten `line`. `configs` gibt Konfigurationen unter den Namen, die der Text als `machine` nennt | `sim-cli line` |
 | `urdf_as_machine_file(text, name)` | der Text einer URDF-Datei als der einer Maschinendatei | `sim-cli urdf` |
@@ -100,8 +100,8 @@ pd.DataFrame(ks.sizing(cfg, series="1FK2"))             # jeder Katalogmotor auf
 | `step(cfg, axis_index=0, size=0.001, time=0.5)` | die Antwort einer Achse auf einen Sollwertsprung: `time_s`, `setpoint`, `response` sowie `rise_time_s`, `overshoot`, `settling_time_s` | `sim-cli step` |
 | `bode(cfg, axis_index=0, from_hz=1.0, to_hz=200.0, count=40, amplitude=0.0005)` | der Frequenzgang des geschlossenen Lagekreises einer Achse: `frequency_hz`, `gain`, `gain_db`, `phase_deg` | `sim-cli bode` |
 | `tuning(cfg, size=0.001, amplitude=0.0005)` | je Achse `rise_time_s`, `overshoot`, `settling_time_s`, `bandwidth_hz` (NaN, wo die Antwort bis 200 Hz über -3 dB bleibt) | `sim-cli tuning` |
-| `margins(cfg, bands=False)` | je Lauf und Motor `crossover_hz`, `phase_margin_deg`, `gain_margin_db`, `peak_sensitivity`, `peak_frequency_hz`, `ok` des Drehzahlreglers | `sim-cli margins [--bands]` |
-| `modes(cfg, axis_index=0, points=21)` | die Eigenformen über den Hub einer Achse: `position`, `mode<i>_hz`, `mode<i>_damping` (NaN, wo eine Stelle keine hat) | `sim-cli modes` |
+| `margins(cfg, bands=False)` | je Lauf und Motor `crossover_hz`, `phase_margin_deg`, `gain_margin_db`, `peak_sensitivity`, `peak_frequency_hz`, `ok` des Drehzahlreglers; `crossover_hz` und `phase_margin_deg` sind NaN, wo der Kreis im Band keinen Durchtritt der Verstärkung hat (nicht messbar; die Befehlszeile lässt die Zellen leer), und `ok` ist dann nur das der Amplitudenreserve | `sim-cli margins [--bands]` |
+| `modes(cfg, axis_index=0, points=21)` | die Eigenformen über den Hub einer Achse: `position`, `mode<i>_hz`, `mode<i>_damping` (NaN, wo eine Stelle keine hat) und `mode<i>_small_hz`, wo die Eigenformen der Maschine bei kleiner Amplitude andere sind (die Hysteresesteifigkeit K1 + sigma eines Getriebes, das Delta mit 3 Achsen) | `sim-cli modes` |
 | `sensitivity(cfg, delta=0.2, groups=None)` | jeder Parameter an seinem unteren und oberen Wert, stärkster zuerst: `parameter`, `value`, `low`, `high`, die relativen Änderungen von Spitzen- und Effektivmoment und Zykluszeit, die kleinste Riemenspannung | `sim-cli sensitivity [--group G]` |
 | `global_sensitivity(cfg, method="morris", samples=None, seed=1, groups=None, results=None)` | alle Werte aus `[bounds]` zugleich, je Ergebnis nach Einfluss geordnet: `result`, `rank`, `parameter` und `mu_star`, `mu`, `sigma` (Morris) oder `first`, `first_low`, `first_high`, `total`, `total_low`, `total_high` (Sobol) | `sim-cli sensitivity --method morris\|sobol` |
 | `replay(cfg, trace_file=, map_file=None)` | die Sollwerte eines Traces durch den Simulator: je Motor Moment und Schleppfehler auseinander (Effektivwert, Spitze) und `overlay`, gemessen und simuliert nebeneinander | `sim-cli replay [--out DATEI]` |
@@ -202,7 +202,19 @@ Kaskade (0,172 gegen 0,174 N m) und bleibt ohne Integrator 0,05 rad vor dem Ziel
 ## Parameterstudien
 
 Jeder lange Aufruf gibt Pythons globale Interpretersperre frei, so dass ein Thread-Pool mehrere auf allen Prozessoren
-rechnet (Beispiel in der englischen Fassung, [python.md](../python.md#parameter-sweeps)).
+rechnet:
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+
+def peak(mass):
+    c = cfg.copy()
+    c["mass.payload_kg"] = mass
+    return ks.analyze(c)["peak_torque_nm"].max()
+
+with ThreadPoolExecutor() as pool:
+    peaks = list(pool.map(peak, [1.0, 2.0, 4.0, 8.0]))
+```
 
 `crates/sim-py/examples/parameter_sweep.ipynb` ist ein durchgerechnetes Beispiel: die Nutzlast des T-Portals von 0,5 kg
 bis 8 kg, Spitzen- und Effektivmoment, thermische Auslastung und die Prüfurteile je Masse, und die Signale eines Laufs
@@ -212,10 +224,19 @@ als DataFrame. Die Testsuite führt es von oben bis unten aus.
 
 Ein `Job` zählt die Läufe der Analysen, die in ihm aufgerufen werden, und stoppt sie von einem anderen Thread aus (der
 MCP-Server tut das, wenn ein Aufruf die Zeit überschreitet). `job.cancel()` startet keinen neuen Lauf; `job.run` löst
-`kinematics_sim.Cancelled` (eine `Exception`) aus, sobald die laufenden Läufe zu Ende sind (Beispiel in der englischen
-Fassung, [python.md](../python.md#cancel-a-long-call)). `job.done` und `job.total` geben die fertigen und die bisher
-geplanten Läufe an (spätere Stapel kommen dazu). Jede Funktion, die der Aufruf in diesem Thread aufruft, gehört zum Job;
-löst sie etwas anderes aus, bleibt ihr Fehler. Ein Job, der vor `run` abgebrochen wird, beendet den ersten Stapel
+`kinematics_sim.Cancelled` (eine `Exception`) aus, sobald die laufenden Läufe zu Ende sind:
+
+```python
+import threading
+
+job = ks.Job()
+t = threading.Thread(target=lambda: job.run(lambda: ks.verdicts(cfg, bands=True, samples=2000)))
+t.start()
+print(job.done, "of", job.total)  # fertige Läufe, bisher geplante Läufe (spätere Stapel kommen dazu)
+job.cancel(); t.join()            # job.run in diesem Thread hat ks.Cancelled ausgelöst
+```
+
+Jede Funktion, die der Aufruf in diesem Thread aufruft, gehört zum Job; löst sie etwas anderes aus, bleibt ihr Fehler. Ein Job, der vor `run` abgebrochen wird, beendet den ersten Stapel
 sofort. Aufrufe ohne Job laufen wie bisher zu Ende.
 
 ## Tests

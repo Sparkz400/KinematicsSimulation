@@ -25,8 +25,9 @@ below are about evidence first and code second.
    LGPL, AGPL or an unknown licence. Dependabot proposes new versions once a month, one pull request each for Cargo,
    pip and the actions; on the Cargo one run that script too. Bevy and egui are raised by hand.
 7. **Each effect has its own switch** (`effects.<name>`), so its contribution can be seen alone.
-8. **Docs move with the numbers.** When a shipped figure changes, update the user guide (both languages), the
-   config or model reference, `docs/validation.md` and `docs/development/PROGRESS.md` in the same change.
+8. **Docs move with the numbers.** When a shipped figure changes, update the user guide, the config or model
+   reference, `docs/validation.md` and `docs/development/PROGRESS.md` in the same change, and the German twin in
+   `docs/de/` of each. `python tools/check_docs.py` names what differs between the two languages.
 
 ## Before a pull request
 
