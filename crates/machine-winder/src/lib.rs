@@ -457,8 +457,12 @@ impl Winder {
     /// How far the web's line stands off each roll's shaft (m) at the angles `phi`: the radius, and what a core that sits `e` off the
     /// shaft's axis adds, e cos phi (`roll.unwind`/`eccentric`). The web's surface speed and its lever are both this.
     fn levers(&self, r: [f64; 2], phi: [f64; 2]) -> [f64; 2] {
-        std::array::from_fn(|k| if self.off_centre[k] == 0.0 { r[k] } else { r[k] + self.off_centre[k] * phi[k].cos() })
+        if self.off_centre == [0.0; 2] {
+            return r;
+        }
+        std::array::from_fn(|k| r[k] + self.off_centre[k] * phi[k].cos())
     }
+
     /// The roll angles at the line position `l` with the dancer in the middle: s = phi (r0 + r) / 2 solved for phi.
     pub fn angles_at(&self, l: f64) -> [f64; 2] {
         let [ru, rr] = self.radii_at(l);

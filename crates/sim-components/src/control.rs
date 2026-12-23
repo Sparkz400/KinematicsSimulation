@@ -2615,6 +2615,10 @@ impl Controller {
     /// What trips a drive whatever `effects.drive_monitoring` says: a short to the frame, which its own power stage switches off at once;
     /// the temperature of its motor, where the config gives the rise it trips at; an axis on its limit switch.
     fn watch_faults(&mut self, time: f64, machine: &dyn Machine, state: &[f64]) {
+        let mut each = self.drives.iter().zip(&self.fault_settings);
+        if !self.switches.has_limits() && !each.any(|(d, s)| d.faults.ground_short || s.temperature_trip.is_some()) {
+            return;
+        }
         let shorted = self.drives.iter().position(|d| d.faults.ground_short);
         let hot = |(d, s): (&Drive, &fault::Settings)| s.temperature_trip.is_some_and(|most| d.sensed_rise() > most);
         let tripped = if let Some(k) = shorted {

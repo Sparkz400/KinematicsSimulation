@@ -106,6 +106,11 @@ impl Drive {
         self.faults.swapped && !matches!(p.motor, Motor::Servo)
     }
 
+    /// Whether a fault of the winding itself is there (`seen`, `with_faults`).
+    pub(crate) fn winding_faulty(&self) -> bool {
+        self.faults.swapped || self.faults.turns_shorted != 0.0
+    }
+
     /// The rotor's angle and speed as the winding sees them.
     pub(crate) fn seen(&self, p: &DriveParams, angle: f64, speed: f64) -> (f64, f64) {
         // (About the angle the windings count from, so that a rotor on it stays.)
@@ -205,10 +210,10 @@ impl Drive {
     /// The step's voltage with a gate that fires by itself (`gate_glitch`): for `DriveFaults::glitch` seconds the bridge puts the whole DC
     /// link on the winding (on a servo's and an induction motor's q axis, where it does most).
     pub(crate) fn misfire(&mut self, p: &DriveParams) {
-        let share = (self.faults.glitch / p.current_cycle).min(1.0);
-        if share == 0.0 {
+        if self.faults.glitch == 0.0 {
             return;
         }
+        let share = (self.faults.glitch / p.current_cycle).min(1.0);
         self.faults.glitch -= share * p.current_cycle;
         let link = if p.dc_link { self.dc_voltage } else { p.bus_voltage };
         let fired = |u: f64, full: f64| u + share * (full - u);
@@ -221,8 +226,8 @@ impl Drive {
 
     /// The factor on the current limits: what the drive derates by, and what its heat sink has it take back.
     pub(crate) fn limit_scale(&self, p: &DriveParams) -> f64 {
-        let hot = (1.0 - (self.faults.sink - 1.0) / p.laws.sink_band).clamp(0.0, 1.0);
-        self.faults.limit_scale * if self.faults.fan > 0.0 { hot } else { 1.0 }
+        let hot = || (1.0 - (self.faults.sink - 1.0) / p.laws.sink_band).clamp(0.0, 1.0);
+        self.faults.limit_scale * if self.faults.fan > 0.0 { hot() } else { 1.0 }
     }
 
     /// The heat sink without its fan (`drive_fan_stopped`) over a step: in units of the temperature the drive derates from it goes towards

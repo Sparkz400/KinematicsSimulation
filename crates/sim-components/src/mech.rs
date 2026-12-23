@@ -1420,8 +1420,8 @@ impl Gearbox {
 
     /// The most the train passes at the output before something in it slips (`loose`), infinite where nothing is.
     fn slip_limit(&self) -> f64 {
-        let share = if self.loose.rides() { self.loose.ride } else { 1.0 };
-        share * self.loose.limit * self.ratio.abs()
+        let limit = if self.loose.rides() { self.loose.ride * self.loose.limit } else { self.loose.limit };
+        limit * self.ratio.abs()
     }
 
     /// The flanks' own K1, k_f = K1 / (1 - c K1) (K1 itself without a series spring), and the torque T_b = k_f b / 2 at

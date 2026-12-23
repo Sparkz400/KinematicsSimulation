@@ -199,11 +199,12 @@ impl Motor {
 pub const WINDING_STATES: usize = 7;
 
 /// What of a winding holds over a base step, as its temperature moves only at the step's end: `Drive::flux` and
-/// `Drive::winding_resistance`.
+/// `Drive::winding_resistance`; and whether a fault of the winding itself is there (`Drive::winding_faulty`).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Held {
     pub flux: f64,
     pub resistance: f64,
+    pub faulty: bool,
 }
 
 /// The state of a stepper's or an induction motor's windings and drive beside the servo's (`Motor`); unused for the servo.
@@ -1133,7 +1134,7 @@ impl DriveParams {
     /// moment of a base step, with the rotor at `angle` and `speed` at the motor, into `rates`; returns the motor torque.
     /// The servo's are `winding_rates` and `torque_with`. `held` is `Drive::held` at the step's start.
     pub fn motor_rates(&self, d: &Drive, held: Held, w: &[f64], angle: f64, speed: f64, rates: &mut [f64]) -> f64 {
-        let (angle, speed) = d.seen(self, angle, speed);
+        let (angle, speed) = if held.faulty { d.seen(self, angle, speed) } else { (angle, speed) };
         let torque = match &self.motor {
             Motor::Servo => {
                 let (i, flux) = (w[0], held.flux);
@@ -1151,7 +1152,7 @@ impl DriveParams {
             Motor::Stepper(s) => s.rates(self, d, held.resistance, w, angle, speed, rates),
             Motor::Induction(m) => m.rates(self, d, held.resistance, w, angle, speed, rates),
         };
-        d.with_faults(self, w, torque, angle, speed, rates)
+        if held.faulty { d.with_faults(self, w, torque, angle, speed, rates) } else { torque }
     }
 }
 
@@ -2024,7 +2025,7 @@ impl Drive {
 
     /// What of the winding holds over a base step (`Held`).
     pub fn held(&self, p: &DriveParams) -> Held {
-        Held { flux: self.flux(p), resistance: self.winding_resistance(p) }
+        Held { flux: self.flux(p), resistance: self.winding_resistance(p), faulty: self.winding_faulty() }
     }
 
     /// The winding's currents that relax at R / L over a base step (`Relaxing`; `entry` in `WINDING_STATES`): a
@@ -2063,7 +2064,9 @@ impl Drive {
             Motor::Stepper(s) => s.stepped(self, p),
             Motor::Induction(m) => m.stepped(self, p),
         }
-        self.torque_with_faults(p);
+        if self.winding_faulty() {
+            self.torque_with_faults(p);
+        }
         // A drive just enabled without the DC link simulated draws its winding's first L i^2 / 2 from the supply here.
         (self.power, self.copper_loss, self.shaft_power, self.discharge_power) =
             ((electrical + std::mem::take(&mut self.enable_energy)) / dt, copper / dt, work / dt, 0.0);

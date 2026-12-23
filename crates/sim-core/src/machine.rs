@@ -147,9 +147,10 @@ pub struct Loose {
 
 impl Loose {
     /// The teeth of a gear that ratchets stand between two meshes (each a whole `tooth` of slip from the others).
+    #[inline]
     pub fn rides(&self) -> bool {
-        let teeth = self.slipped / self.tooth;
-        self.ride > 0.0 && self.tooth > 0.0 && (teeth - teeth.round()).abs() > 1e-9
+        let between = |teeth: f64| (teeth - teeth.round()).abs() > 1e-9;
+        self.ride > 0.0 && self.tooth > 0.0 && between(self.slipped / self.tooth)
     }
 }
 
