@@ -14,13 +14,14 @@ const MOTORS: &str = "part_number,line_voltage_v,static_torque_nm,stall_current_
 const DRIVES: &str =
     "part_number,line_voltage_v,axes,rated_output_current_a,max_output_current_a\nHD-3,400,1,3.0,9.0\n";
 
-/// A table with the first row of the catalogue's `like`, its part number begun with "own-" and `changes` (column, value) made.
+/// A table with the first row of the catalogue's `like`, its part number begun with "own-", its maker "house" and `changes` (column, value) made.
 fn row_like(like: &str, changes: &[(&str, &str)]) -> String {
     let table = std::fs::read_to_string(format!("{}/../../catalog/{like}", env!("CARGO_MANIFEST_DIR"))).unwrap();
     let (header, first) = (table.lines().next().unwrap(), table.lines().nth(1).unwrap());
     let mut fields: Vec<String> = first.split(',').map(String::from).collect();
     let at = |column: &str| header.split(',').position(|c| c == column).unwrap_or_else(|| panic!("{like}: {column}"));
     fields[at("part_number")].insert_str(0, "own-");
+    fields[at("vendor")] = "house".into();
     changes.iter().for_each(|(column, value)| fields[at(column)] = value.to_string());
     format!("{header}\n{}\n", fields.join(","))
 }
@@ -38,7 +39,7 @@ const ELEMENTS: [(&str, &str, &str, &str); 11] = [
     ("deep_groove_bearings.csv", "schaeffler/deep_groove_bearings.csv", "bore_m", "5"),
     ("roller_chains.csv", "iwis/roller_chains.csv", "min_tensile_strength_n", ""),
     ("stepper_motors.csv", "festo/stepper_motors.csv", "phase_resistance_ohm", ""),
-    ("induction_motors_x.csv", "siemens/induction_motors_1le1003.csv", "rated_torque_nm", "1000"),
+    ("induction_motors_x.csv", "siemens/induction_motors_1le1003.csv", "rated_power_w", "75000"),
 ];
 
 /// Own rows are held to the catalogue's schema and plausibility, each refusal with its file and line; the accepted ones are

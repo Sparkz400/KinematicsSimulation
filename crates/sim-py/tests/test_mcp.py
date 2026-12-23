@@ -187,6 +187,13 @@ def test_run_path_gives_the_path_error_and_a_refusal_in_words():
     assert error and "travel range" in text
 
 
+def test_find_part_names_a_brake_the_session_takes():
+    found = call("find_part", session=AXIS, kind="brake", top=3)
+    assert found["candidates_searched"] == 22 and len(found["rows"]) == 3
+    (error, text), = calls(("find_part", {"session": AXIS, "kind": "wheel"}))
+    assert error and "wheel" in text
+
+
 @pytest.mark.slow
 def test_sizing_search_optimiser_and_sensitivity_on_the_axis():
     found = call("find_motor", session=AXIS, series="1FK2", top=2)
