@@ -48,6 +48,81 @@ fn the_stepper_axis_runs_its_cycle_in_step_and_a_heavy_payload_makes_it_lose_ste
     assert!(!sync.ok && sync.value > std::f64::consts::PI, "{sync:?}");
 }
 
+/// With effects.standstill_current_reduction the standing axis draws the copper loss of half the current after 0.1 s: 0.9 ohm *
+/// (3.5 A)^2 = 11.025 W before, 0.9 * 1.75^2 = 2.756 W after (cold winding), and the next move runs at the full current and
+/// arrives in step. The shipped cycle, which stands for little more than those 0.1 s, passes and runs a kelvin and more cooler.
+#[test]
+fn a_standing_stepper_with_reduced_current_heats_a_quarter_as_much_and_still_runs_its_cycle() {
+    let entry = file("stepper-axis.toml");
+    let mut cfg = entry.config();
+    cfg.set_text("effects.standstill_current_reduction = true").unwrap();
+    cfg.set_text("effects.winding_heating = false").unwrap();
+    let mut sim = sim_components::Sim::new(entry, &cfg).unwrap();
+    let steps = |s: f64, dt: f64| (s / dt).round() as usize;
+    for (seconds, watts) in [(0.09, 0.9 * 3.5 * 3.5), (0.5, 0.9 * 1.75 * 1.75)] {
+        for _ in 0..steps(seconds, sim.dt) {
+            sim.step();
+        }
+        let loss = sim.control.drives[0].copper_loss;
+        assert!((loss - watts).abs() < 1e-3 * watts, "{loss} W after {seconds} s, by hand {watts}");
+    }
+    sim.command(sim_components::Command::MoveTo(vec![0.2])).unwrap();
+    let mut most = 0f64;
+    for _ in 0..steps(1.5, sim.dt) {
+        sim.step();
+        most = most.max(sim.control.drives[0].phases.load_angle.abs());
+    }
+    assert!(most > 0.1 && most < std::f64::consts::FRAC_PI_2, "load angle {most}");
+    assert!((sim.control.drives[0].current - 1.75).abs() < 0.01, "{} A", sim.control.drives[0].current);
+
+    let mut cfg = entry.config();
+    let rise = |cfg: &sim_core::Config| check(&judged(entry, cfg), "motor-thermal").value;
+    let full = rise(&cfg);
+    cfg.set_text("effects.standstill_current_reduction = true").unwrap();
+    let v = judged(entry, &cfg);
+    let failed: Vec<_> = v.iter().filter(|v| !v.ok).collect();
+    assert!(failed.is_empty(), "{failed:?}");
+    let reduced = check(&v, "motor-thermal").value;
+    println!("{full} K at the full current, {reduced} K reduced");
+    assert!(reduced < full - 1.0);
+}
+
+/// The same axis with its motor under control (machines/stepper-servo-axis.toml: an EMMT-ST-57-M by name) runs three times
+/// as fast and passes every check, among them its torque reserve in place of the load angle. The torque by hand: the rotor's
+/// 3e-5 and the pulley's 1e-5 kg m^2 and 1.5 kg on the pulley's 0.016 m make 4.24e-4 kg m^2; at 15 m/s^2, 937.5 rad/s^2, 0.3975
+/// N m, and the friction of the feedforward's characteristic up to 0.127 N m more: 0.52 N m at 60 rad/s, of the
+/// curve's 1.1 N m a share of 0.48, a reserve of 0.52; what the belt's vibration adds takes some of it. The same load of 25 kg
+/// that pulls the open-loop motor out of step for good asks for more than there is: no reserve is left, the axis
+/// lags and arrives all the same. An axis thrown off its setpoint is a following error, as a servo's is.
+#[test]
+fn a_stepper_under_control_is_judged_by_its_torque_reserve_and_does_not_lose_its_position() {
+    let entry = file("stepper-servo-axis.toml");
+    let cfg = entry.config();
+    let v = judged(entry, &cfg);
+    let failed: Vec<_> = v.iter().filter(|v| !v.ok).collect();
+    assert!(failed.is_empty(), "{failed:?}");
+    let reserve = check(&v, "stepper-torque-reserve");
+    println!("{reserve:?}");
+    assert!(reserve.value > 0.3 && reserve.value < 0.52, "{reserve:?}");
+    assert!((reserve.value + check(&v, "motor-peak").value - 1.0).abs() < 1e-12);
+    assert!(v.iter().all(|v| v.check != "stepper-synchronism" && v.check != "motor-s1"));
+
+    let mut heavy = cfg.clone();
+    heavy.set_text("mass.payload_kg = 12.0").unwrap();
+    let mut sim = sim_components::Sim::new(entry, &heavy).unwrap();
+    let load = sim_components::analysis::analyse_cycle(&mut sim).unwrap();
+    let v = sim_components::analysis::verdicts(&heavy, &load).unwrap();
+    let reserve = check(&v, "stepper-torque-reserve");
+    assert!(!reserve.ok && reserve.value < 0.0, "{reserve:?}");
+    // It rests on the encoder's count, whatever happened: no electrical turn is lost (2 pi / 50 rad, 2 mm on the belt).
+    sim.command(sim_components::Command::Stop).unwrap();
+    for _ in 0..(3.0 / sim.dt) as usize {
+        sim.step();
+    }
+    let left = sim.control.drives[0].following_error;
+    assert!(left.abs() < 0.1 * std::f64::consts::TAU / 50.0, "{left} rad");
+}
+
 /// The induction motor lift (machines/induction-lift.toml), field-oriented under the drive's speed and position loops,
 /// runs its cycle and passes every check; Siemens' S1 check is not made. Holding the 50 kg at rest asks for
 /// 50 kg * 9.81 m/s^2 * 0.05 m / 10 = 2.45 N m at the motor (the gearbox's loss on top), a quarter of the rated torque.

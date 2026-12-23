@@ -511,6 +511,11 @@ pub trait Machine: Send {
     fn push_substeps(&self) -> u32 {
         1
     }
+    /// Told every step the tool axes' setpoint as [place, speed, acceleration], or none while the drives are disabled: for a
+    /// machine that moves an axis by a loop of its own and not by a motor (a servo-pneumatic cylinder). Nothing by default.
+    fn set_tool_setpoint(&mut self, _setpoint: Option<[&[f64]; 3]>) {}
+    /// Writes the following error of the axes it moves by a loop of its own into `out` (one per tool axis), leaving the others'.
+    fn own_errors(&self, _out: &mut [f64]) {}
     /// Told every step whether the drives are disabled, for machines with holding brakes.
     fn set_brake_engaged(&mut self, _engaged: bool) {}
     /// How many parts the coming base step `dt` (s), taken in `substeps` sub-steps, is to have each sub-step cut into,

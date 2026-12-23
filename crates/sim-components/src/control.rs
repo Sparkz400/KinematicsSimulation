@@ -2187,6 +2187,16 @@ impl Controller {
         self.gripping.is_some()
     }
 
+    /// Whether the gripper is told to close, or closed: from the start of a grip to the start of the release (on a belt to
+    /// its end).
+    pub fn gripper_closed(&self) -> bool {
+        match (&self.motion, &self.pass, self.gripping) {
+            (Motion::Conveyor, Some(pass), _) => pass.closed(self.clock - pass.start),
+            (.., Some((_, holds))) => holds,
+            _ => self.payload_attached,
+        }
+    }
+
     /// The share of the payload's mass the machine carries at the base step under way: 1 held, 0 not; while the gripper
     /// closes (effects.gripper_time) rising linearly from 0 to 1 over its time, while it opens falling from 1 to 0, as
     /// the jaws' grip takes the part's weight over from its support. `payload_attached` turns when it is done.
@@ -2459,6 +2469,7 @@ impl Controller {
             for i in 0..self.tool_error.len() {
                 self.tool_error[i] = tool_set[i] - tool_actual[i];
             }
+            machine.own_errors(&mut self.tool_error);
         }
         let dt = self.profile_cycle / self.n_profile as f64;
         for (k, drive) in self.drives.iter_mut().enumerate() {

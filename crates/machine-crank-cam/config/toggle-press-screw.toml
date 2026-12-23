@@ -1,0 +1,421 @@
+# Screw-driven toggle press: the links, the ram and the process of the toggle press (config/toggle-press.toml), the knee
+# on the nut of a ball screw 25 x 10 whose housing with motor and coupling swings on a trunnion of the frame. Near the
+# links' dead centre the ram moves very little for the nut's travel: at 1 mm above it the ratio is 0.16 and the screw's
+# 1.6 kN hold the 10 kN of the press; the motor's 15 N m give the rated 20 kN from 6.5 mm before the bottom dead centre
+# on. The shipped cycle approaches, forms into the dead centre, dwells there under force and returns; with cam.run =
+# true the same by the cam of
+# [[cam.segment]] at 30 strokes a minute.
+#   [catalogue]  read from a maker's document (Siemens D 32).
+#   [estimate]   ours: a small servo toggle press for joining and coining as the press makers' catalogues size them, and
+# a
+#                screw of this size as the screw makers' catalogues list them, not one maker's articles.
+
+# effects.notch_filter (see config/common.toml): the velocity loop's notch at drive.notch_frequency_hz. Off.
+notch_filter = false
+# The ball screw's efficiency from its lead angle and its balls' friction (screw.friction_coefficient, THK's formula) in
+# place of screw.efficiency, a catalogue's figure that holds the nut's preload drag, which drags apart. Off, as on the
+# screw axis.
+screw_lead_efficiency = false
+# The screw's axial stiffness follows its nut: the shaft between the fixed bearing and the nut, E A / a, with the nut a
+# from the bearing at its travel (screw.fixed_bearing_at_m), in place of the softest stiffness for the whole stroke.
+screw_stiffness_with_position = true
+
+[sim]
+dt_s = 62.5e-6
+substeps = 4
+
+# [estimate] the links between the crown's pivot and the ram, the knee between them, as the crank-driven press's. Each a
+# steel bar of 150 mm between its pins, 2 kg; the lower link's share at the knee, the rest moves with the ram.
+[toggle]
+upper_link_m = 0.15
+lower_link_m = 0.15
+upper_link_mass_kg = 2.0
+lower_link_mass_kg = 2.0
+lower_link_knee_share = 0.5
+# The trunnion lies level with the stretched knee, this far from it.
+trunnion_distance_m = 0.32
+# The nut's travel from its end stop where the links stand stretched; the stroke goes 10 mm beyond.
+travel_at_dead_centre_m = 0.095
+# The nut with its pin block, at the knee.
+nut_mass_kg = 1.5
+# What swings on the trunnion: motor (5 kg), coupling, housing and screw. Its centre along the screw, negative behind
+# the trunnion where the motor is, and its inertia about the trunnion.
+screw_swing_mass_kg = 12.0
+screw_swing_centre_m = -0.05
+screw_swing_inertia_kgm2 = 0.15
+# The master's speed with cam.run: strokes (master periods) per minute.
+strokes_per_min = 30.0
+
+# The ball screw (transmission::BallScrew). [estimate] a ground screw 25 x 10 with a preloaded nut.
+[screw]
+lead_m = 0.01
+nominal_diameter_m = 0.025
+root_diameter_m = 0.0212
+# From the fixed bearing at the trunnion to the free end: 0.33 m with the nut at the end of its stroke, and half the
+# nut.
+length_m = 0.36
+# The far end is free: the nut on its pin holds the shaft where it stands, which the checks of buckling and of the
+# critical speed leave out, on the safe side.
+mounting = "fixed-free"
+# The travel at which the nut would stand at the fixed bearing: travel_at_dead_centre_m less trunnion_distance_m. With
+# effects.screw_stiffness_with_position.
+fixed_bearing_at_m = -0.225
+efficiency = 0.9
+# With effects.screw_lead_efficiency: the balls' rolling friction coefficient. [estimate] THK's general value for
+# ball screws, not this screw's.
+friction_coefficient = 0.003
+# The nut's stiffness rises with the cube root of its preload: 4e8 N/m at 600 N gives 3.5e8 at the 390 N below.
+nut_stiffness_n_m = 3.5e8
+bearing_stiffness_n_m = 7.5e8
+# [estimate] The damping ratio of the mass behind the nut on the screw's axial spring (nut, bearings, guides; the
+# damper across the screw's spring alone, c = 2 zeta sqrt(k m)): 0.04, the axial mode of a ball screw drive
+# identified by Hosseinkhani (Control Methods for Improving Tracking Accuracy and Disturbance Rejection in Ball
+# Screw Feed Drives, PhD thesis, University of Waterloo, 2013, Table 3.5: 865 rad/s, zeta 0.04).
+axial_damping_ratio = 0.04
+# [estimate] a nut of light preload, 3 % of dynamic_load_rating_n, as the screw axis's.
+preload_n = 390.0
+# [estimate] Ca and C0a: no maker's nut ([bounds]).
+dynamic_load_rating_n = 13000.0
+static_load_rating_n = 26000.0
+# fw: smooth running without shocks, 1.0 to 1.2 in the makers' tables.
+load_factor = 1.2
+static_safety_factor = 2.0
+critical_speed_factor = 0.8
+buckling_safety_factor = 2.0
+# d n allowed for the nut's ball return; 0 judges none.
+max_dn = 70000.0
+
+# [estimate] the ram on its gibs.
+[ram]
+mass_kg = 20.0
+
+# The die on the ram (effects.payload). [estimate]
+[mass]
+payload_kg = 8.0
+
+# With effects.frame_stretch: the frame's stiffness between the crown's pivot and the bed under the press force.
+# [estimate] 50 kN/mm, a stiff small press: 0.4 mm at the rated force.
+[frame]
+stretch_stiffness_n_m = 5.0e7
+
+# With effects.process_force: the press force over the ram's distance from the bottom dead centre. [estimate] a joining
+# or coining force that builds up to 12 kN over the last 3 mm, a shape as a force-stroke curve of a press shows it.
+[process]
+distance_m = [0.0, 0.001, 0.002, 0.003]
+force_n = [12000.0, 10000.0, 6000.0, 0.0]
+# The force fades out over this ram speed upwards: the part springs back as soon as the ram rises.
+smoothing_m_s = 0.001
+
+# The nut's travel along the screw. The friction of the links' pins, the ram's gibs and the trunnion, felt at the nut;
+# the nut's preload drags beside it. [estimate]
+[slide]
+stroke_m = 0.105
+friction_coulomb_n = 40.0
+friction_viscous_n_s_m = 100.0
+friction_smoothing_m_s = 0.002
+# [estimate] a rubber buffer at each end.
+stop_stiffness_n_m = 2.0e6
+stop_damping_n_s_m = 2000.0
+
+# No gearbox: the ratio 1 is the coupling between motor and screw. [estimate] a bellows coupling of this size.
+# A catalogue coupling in its place: parts.coupling = "ROBA-DS-3" (mayr, disk pack, 35 N m: 17000 N m/rad, 4.8e-5 kg
+# m2).
+[gearbox]
+ratio = 1.0
+efficiency = 1.0
+backlash_rad = 0.0
+stiffness_nm_rad = 9000.0
+damping_nm_s_rad = 0.5
+inertia_at_input_kgm2 = 2.0e-5
+# A coupling (ratio 1): it has no no-load torque (effects.gearbox_drag leaves a coupling out), no lost motion and one
+# stiffness; these keys are there for a gearbox put in.
+efficiency_torque_nm = 1.0
+no_load_torque_nm = 0.0
+no_load_speed_rpm = 3000.0
+lost_motion_band_rad = 0.0
+hysteresis_rad = 0.0
+stiffness_t1_nm = 1.0
+stiffness_t2_nm = 1.0
+stiffness_k2_nm_rad = 9000.0
+stiffness_k3_nm_rad = 9000.0
+
+[motor]
+# [catalogue] 1FK2105-4AF, D 32: rotor 1.7 kg cm2 (as on the delta picker, as is everything in [motor] and [drive])
+rotor_inertia_kgm2 = 1.7e-4
+# [estimate]
+friction_coulomb_nm = 0.05
+friction_viscous_nm_s_rad = 2.0e-4
+friction_smoothing_rad_s = 0.5
+# With effects.motor_stiction [estimate]: the shaft's breakaway torque, 1.5 times its Coulomb level, and the speed over
+# which it falls to that level.
+friction_breakaway_nm = 0.075
+friction_stribeck_rad_s = 2.0
+ripple_fraction = 0.02
+ripple_order = 24.0
+cogging_nm = 0.02
+cogging_order = 24.0
+# [catalogue] static torque 5 N m over stall current 4.65 A
+torque_constant_nm_a = 1.07527
+# [estimate] Siemens publishes neither for the 1FK2.
+resistance_ohm = 2.0
+inductance_h = 0.010
+# With effects.field_weakening [estimate]: pole pairs (not published for the 1FK2; the 1FK7 have 4) and the d-axis
+# inductance, as the winding has it, here that of the q axis above (surface magnets).
+pole_pairs = 4.0
+d_inductance_h = 0.01
+# With effects.motor_thermal_nodes [estimate]: the winding's share of the thermal resistance to the surroundings (the
+# rest is the stator and housing's), and its time constant against the housing.
+winding_resistance_share = 0.3
+winding_time_constant_s = 60.0
+# [catalogue] rated current 4.35 A at 400 V; thermal time constant 37 min; 15 N m at the maximum current of 18 A.
+rated_current_a = 4.35
+thermal_time_constant_s = 2220.0
+rated_temperature_rise_k = 100.0
+start_temperature_rise_k = 0.0
+# [catalogue] 1FK2105-4AF: static torque 5 N m at the stall current 4.65 A (motors_s210.csv), as a motor named in
+# [parts] brings it; with effects.iron_loss the copper loss at it brings the winding to its rated rise, and the S1
+# check ("motor-s1") starts at kt times it.
+stall_current_a = 4.65
+# With effects.magnet_temperature [estimate]: NdFeB loses about 0.12 % of its remanence per kelvin.
+magnet_temperature_coefficient_1_k = -0.0012
+max_current_a = 18.0
+torque_constant_at_max_current_nm_a = 0.83333
+# [estimate]
+brake_torque_nm = 8.0
+
+# [estimate] 0.4 m/s is 2400 r/min of the screw, 60000 of the 70000 its nut takes as d n.
+[axis.nut]
+max_velocity_m_s = 0.4
+max_acceleration_m_s2 = 8.0
+max_jerk_m_s3 = 400.0
+
+[drive]
+current_cycle_s = 62.5e-6
+velocity_cycle_s = 125.0e-6
+position_cycle_s = 1.0e-3
+current_delay_cycles = 1
+velocity_delay_cycles = 1
+kv_1_s = 50.0
+velocity_kp_nm_s_rad = 0.15
+# [estimate]
+velocity_tn_s = 0.01
+velocity_feedforward_factor = 1.0
+torque_feedforward_factor = 1.0
+# Torque feedforward: "rigid", the rigid model's inverse dynamics (inertia, gravity, speed terms), or "inertia", one
+# moment of inertia per motor (the rigid model's at the start pose) times its acceleration setpoint, as a drive's
+# speed/torque precontrol with the load inertia set (S120 p1498): no gravity, no coupling.
+torque_feedforward_model = "rigid"
+# With effects.friction_feedforward: the friction characteristic, torque over speed at rising speeds, linear between
+# the points from 0 and held beyond the last (S120 p3820-p3839). [estimate] none recorded: no feedforward.
+friction_feedforward_speed_rad_s = [10.0]
+friction_feedforward_torque_nm = [0.0]
+# With effects.friction_feedforward: "characteristic" adds the characteristic above; "machine" adds in its place the
+# friction of the machine's own model at the planned speed (guides, motor shaft, gearbox drag, joints).
+friction_feedforward_model = "machine"
+# The position setpoint passes a first-order lag of this time constant before the position loop compares it, so that
+# it arrives with the motor the speed feedforward moves (S120 p2536 balancing). 0: off, as commissioned by default.
+precontrol_balance_s = 0.0
+# The winding's voltage limit the six-step wave's fundamental, 2 sqrt 3 / pi (4 / pi for a stepper) of the
+# sinusoidal one (harmonics and their loss not modelled). Off, as a drive comes.
+overmodulation = false
+# With effects.load_encoder: the step of the load-side scales, in the tool axes' units (m, rad). 1 um: a glass scale.
+load_encoder_step = 1.0e-6
+current_kp_v_a = 40.0
+current_tn_s = 5.0e-3
+# [catalogue] a 400 V line: 540 V DC link
+bus_voltage_v = 540.0
+# The back-EMF per speed of the one winding; 0: the torque constant. A catalogue motor by name sets its printed one.
+back_emf_constant_v_s_rad = 0.0
+# [catalogue] 1FK2105-4AF at 400 V: 15 N m maximum, 4.6 N m rated at 3000 r/min
+peak_torque_nm = 15.0
+rated_torque_nm = 4.6
+rated_speed_rad_s = 314.159
+# sqrt(3/2) * 540 V / 1.07527 N m/A
+no_load_speed_rad_s = 615.07
+# [estimate] a 22-bit encoder
+encoder_counts_per_rev = 4194304.0
+velocity_filter_s = 0.1e-3
+torque_filter_s = 0.1e-3
+notch_frequency_hz = 60.0
+notch_bandwidth_hz = 20.0
+encoder_noise_counts = 4.0
+current_noise_a = 0.01
+noise_seed = 1
+# Off: each axis brakes into a resistor of its own (an S210); on: one S120 Braking Module for all.
+braking_module = false
+blocked_speed_rad_s = 12.57
+blocked_time_s = 3.0
+# effects.drive_monitoring: how a drive stops when the drives trip. "off1" ramps the speed setpoint down in off1_ramp_s
+# from the rated speed (S120 p1121), "off3" in off3_ramp_s (p1135), "sto" takes the torque off at once (the motor
+# coasts), "current_limit" brakes at the torque limit; at standstill, below pulse_off_speed_rad_s (p1226), the pulses
+# go off. [estimate] OFF3 in 0.1 s, as commissioned for a fast stop; OFF1 1 s.
+fault_reaction = "off3"
+# What trips it, at the motor (rad): the following error beyond its window (p2546); at standstill, after
+# standstill_time_s of a resting setpoint, beyond the standstill window (p2542, p2543); held at the torque limit below
+# blocked_speed_rad_s for blocked_time_s (F07900: p2175, p2177 3 s); the torque further from the model's expected
+# torque than torque_band times the peak torque (0: off), as a robot controller detects a collision. [estimate]
+following_error_window_rad = 1.0
+# [estimate] The highest speed the motor may turn at: here its no-load speed, where the torque-speed
+# curve ends. A motor by name sets the catalogue's.
+max_speed_rad_s = 615.07
+off1_ramp_s = 1.0
+off3_ramp_s = 0.1
+# A category 1 stop (sim-cli run --stop-category 1, sim-cli stop) takes the torque off after this time at the latest,
+# as SS1's timer (p9652) does. [estimate] as commissioned: five times the OFF3 ramp.
+ss1_time_s = 0.5
+pulse_off_speed_rad_s = 2.09
+standstill_time_s = 1.0
+standstill_window_rad = 0.1
+torque_band = 0.0
+
+[ratings]
+# [estimate] of the nut's travel, nearly nothing of the ram's height at the dead centre.
+settling_tolerance_m = 0.00005
+# The DC link of the S210 converter. [estimate] as for the delta picker.
+dc_link_capacitance_uf = 66.0
+braking_threshold_v = 770.0
+# [catalogue] internal braking resistor and trip level of the S210 (catalog/siemens/braking_s210.csv)
+braking_resistor_continuous_w = 100.0
+braking_resistor_peak_w = 5700.0
+# With effects.braking_resistor_heating [estimate]: the braking resistor's time constant and its rise at its continuous
+# power. Siemens gives duty cycles (catalog/siemens/braking_s120.csv: peak power 1 s in 68 s), not these.
+braking_resistor_time_constant_s = 60.0
+braking_resistor_rated_rise_k = 200.0
+dc_link_overvoltage_v = 820.0  # [catalogue] the trip level of the S210 (400 V) and the S120
+dc_link_discharge_time_constant_s = 130.0
+# [catalogue] S120 Active Line Module 6SL3130-7TE21-6AA4, for effects.regenerative_supply; its efficiency [estimate].
+line_module_rated_power_w = 16000.0
+line_module_max_power_w = 35000.0
+line_module_efficiency = 0.98
+# [requirement] The life the parts are to last and the share of them to reach it: a choice, no datum.
+required_life_h = 20000.0
+bearing_reliability_percent = 90.0
+# [catalogue] S210 converter 6SL3210-5HE11-5UF0: 5 A rated, 19 A maximum
+drive_rated_current_a = 5.0
+drive_max_current_a = 19.0
+# With effects.drive_overload [estimate]: the base load current the drive falls back to when its thermal image trips
+# (0.85 of the rated current, as the S120 Motor Modules up to 30 A have it; a drive by name sets it), the time constant
+# of the image, and how long the drive gives its maximum current from the rated load.
+drive_base_load_current_a = 4.25
+# With effects.drive_overload [estimate]: the chips' share of the power unit's rise and their time constant, the fast
+# node of the two-node image (the slow one is the heat sink's above). Siemens publishes neither.
+drive_chip_share = 0.3
+drive_chip_time_constant_s = 1.0
+drive_overload_time_constant_s = 10.0
+drive_max_current_time_s = 0.25
+# [estimate] the press's rated force, what the frame and the links are built for ("press-capacity": the press force
+# within min(it, the nut's thrust over the ratio dx/dq) at every pose, the thrust what motor and screw give); the links
+# with their pins; the frame's stretch the parts' tolerance allows (the rated force stretches it by 0.4 mm). The screw's
+# own checks (speed, d n, buckling, static load, life) come from [screw] and required_life_h.
+rated_press_force_n = 20000.0
+link_max_force_n = 30000.0
+frame_max_deflection_m = 0.0004
+
+# The electronic cam (sim_components::cam). run: the controller runs it as the cycle instead of [[cycle.segment]]; the
+# master comes up to speed in ramp_s. table_file: a CSV of master, slave (and slopes) instead of the segments; "" none.
+[cam]
+run = false
+ramp_s = 0.5
+table_file = ""
+
+# A press stroke over one turn of a virtual master (rad) from 10 mm of the nut's travel (85 mm before the dead centre):
+# a fast approach to 25 mm before it (4.2 mm above the bottom dead centre), forming at a steady speed to 5 mm, into the
+# dead centre and a dwell there under force, a fast return. The slave's rises add up to 0. The 4-5-6-7 laws join the
+# steady forming without a step in the acceleration.
+[[cam.segment]]
+master = 1.4
+slave = 0.06
+law = "4-5-6-7"
+
+[[cam.segment]]
+master = 1.2
+slave = 0.02
+law = "linear"
+
+[[cam.segment]]
+master = 0.6
+slave = 0.005
+law = "4-5-6-7"
+
+[[cam.segment]]
+master = 0.8
+slave = 0.0
+law = "dwell"
+
+[[cam.segment]]
+master = 2.2831853
+slave = -0.085
+law = "4-5-6-7"
+
+# From 10 mm of the nut's travel (the ram 55.1 mm above its bottom dead centre) down into the links' dead centre in one
+# move (the toggle slows the ram over the last millimetres by itself: the ratio falls to 0), a dwell under force there,
+# back up.
+[start]
+pose = [0.01]
+
+[[cycle.segment]]
+target = [0.095]
+dwell_s = 0.3
+payload = true
+
+[[cycle.segment]]
+target = [0.01]
+dwell_s = 0.3
+payload = true
+
+# effects.brake_delay: how long the holding brakes take to engage once asked to hold, and to release once asked to let
+# go. [estimate] the Siemens motor data in catalog/ gives no brake times; a servo motor's spring-applied brake closes in
+# some 10 to 60 ms and opens in some 30 to 150 ms.
+[brake]
+engage_delay_s = 0.03
+release_delay_s = 0.06
+
+# Low and high bound of the values that are estimates (see docs/config-reference.md): error bands, sensitivity.
+[bounds]
+brake.engage_delay_s = [0.01, 0.06]
+brake.release_delay_s = [0.03, 0.15]
+motor.pole_pairs = [3.0, 5.0]
+motor.d_inductance_h = [0.008, 0.012]
+motor.winding_resistance_share = [0.2, 0.5]
+motor.winding_time_constant_s = [20.0, 120.0]
+ratings.drive_base_load_current_a = [4.0, 4.5]
+ratings.drive_overload_time_constant_s = [2.0, 60.0]
+ratings.drive_max_current_time_s = [0.1, 1.0]
+motor.friction_coulomb_nm = [0.025, 0.1]
+motor.friction_viscous_nm_s_rad = [1.0e-4, 4.0e-4]
+motor.ripple_fraction = [0.01, 0.04]
+motor.cogging_nm = [0.01, 0.04]
+motor.resistance_ohm = [1.5, 3.0]
+motor.inductance_h = [0.008, 0.012]
+ratings.dc_link_discharge_time_constant_s = [30.0, 300.0]
+ratings.line_module_efficiency = [0.95, 0.99]
+thermal_feedback.ambient_c = [10.0, 40.0]
+thermal_feedback.viscosity_slope_k = [3470.0, 4730.0]
+thermal_feedback.gearbox_viscous_loss_share = [0.25, 0.75]
+toggle.upper_link_mass_kg = [1.6, 2.4]
+toggle.lower_link_mass_kg = [1.6, 2.4]
+ram.mass_kg = [18.0, 22.0]
+mass.payload_kg = [6.0, 10.0]
+frame.stretch_stiffness_n_m = [3.0e7, 8.0e7]
+motor.friction_breakaway_nm = [0.05, 0.1]
+motor.friction_stribeck_rad_s = [0.5, 10.0]
+motor.magnet_temperature_coefficient_1_k = [-0.0013, -0.0009]
+ratings.drive_chip_share = [0.0, 0.5]
+ratings.drive_chip_time_constant_s = [0.1, 5.0]
+ratings.braking_resistor_time_constant_s = [20.0, 300.0]
+ratings.braking_resistor_rated_rise_k = [100.0, 300.0]
+toggle.nut_mass_kg = [1.0, 2.0]
+toggle.screw_swing_mass_kg = [9.0, 15.0]
+toggle.screw_swing_centre_m = [-0.08, 0.0]
+toggle.screw_swing_inertia_kgm2 = [0.11, 0.2]
+slide.friction_coulomb_n = [20.0, 80.0]
+slide.friction_viscous_n_s_m = [50.0, 200.0]
+screw.friction_coefficient = [0.002, 0.01]
+screw.efficiency = [0.85, 0.95]
+screw.nut_stiffness_n_m = [2.5e8, 6.0e8]
+screw.axial_damping_ratio = [0.02, 0.06]
+screw.bearing_stiffness_n_m = [5.0e8, 1.0e9]
+screw.preload_n = [270.0, 510.0]
+screw.dynamic_load_rating_n = [11000.0, 15000.0]
+gearbox.stiffness_nm_rad = [6000.0, 12000.0]
+gearbox.damping_nm_s_rad = [0.2, 1.0]

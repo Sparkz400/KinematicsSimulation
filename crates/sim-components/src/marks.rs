@@ -204,6 +204,7 @@ pub const LIMIT_KEYS: &[(&str, &[&str])] = &[
     ("motor-peak", &["drive.peak_torque_nm", "drive.no_load_speed_rad_s"]),
     ("motor-thermal", &["motor.rated_temperature_rise_k"]),
     ("stepper-synchronism", &[]),
+    ("stepper-torque-reserve", &["ratings.stepper_torque_reserve"]),
     (
         "motor-s1",
         &["drive.rated_torque_nm", "drive.rated_speed_rad_s", "motor.s1_curve_torque_nm", "motor.stall_current_a"],
@@ -265,6 +266,8 @@ pub const LIMIT_KEYS: &[(&str, &[&str])] = &[
             "gripper.friction_coefficient",
         ],
     ),
+    ("part-slip", &["ratings.part_slip_tolerance_m"]),
+    ("part-placed", &["ratings.part_place_tolerance_m"]),
     ("brake-holds-alone", &["motor.brake_torque_nm"]),
     ("stand-first-mode", &["ratings.stand_min_frequency_hz"]),
     ("strut-buckling", &["strength.strut"]),
@@ -312,6 +315,7 @@ pub const UNITS: &[(&str, &str)] = &[
     ("motor-peak", "1"),
     ("motor-thermal", "K"),
     ("stepper-synchronism", "rad"),
+    ("stepper-torque-reserve", "1"),
     ("motor-s1", "N m"),
     ("motor-speed", "rad/s"),
     ("drive-current", "A"),
@@ -340,6 +344,8 @@ pub const UNITS: &[(&str, &str)] = &[
     ("tracking", "m"),
     ("tracking-angle", "rad"),
     ("gripper-hold", "N"),
+    ("part-slip", "m"),
+    ("part-placed", "m"),
     ("brake-holds-alone", "N m"),
     ("stand-first-mode", "Hz"),
     ("strut-buckling", "1"),
@@ -533,6 +539,7 @@ const NEEDS: &[(&str, bool, &[&str], &[&str])] = &[
 ///   not the gearbox life of a strain wave gear, which "strain-wave-life" judges);
 /// - "gripper-hold" where the config has a vacuum gripper or a product hanging under a cup, but not all the hold needs
 ///   (`gripper::hold_lacks`);
+/// - "part-slip" and "part-placed" where the gripper is simulated (effects.gripper_dynamics) without their tolerance;
 /// - "settling" and "tracking" (and their "-angle" twins) on a machine with no axis in m (in rad): nothing to judge, so
 ///   `analysis::verdicts` makes no row; nor for "settling" where the pass never dwelt (`CycleLoad::undwelt`: a conveyor's
 ///   grips follow the belt), nor for "tracking" where its setpoint never moved (`CycleLoad::unmoved`);
@@ -580,6 +587,13 @@ pub fn not_judged<'a>(
     if !lacks.is_empty() && !has_row("gripper-hold", None) {
         let detail = lacks.join(", ");
         out.push(NotJudged { check: "gripper-hold", motor: None, reason: "not-judged-missing", detail });
+    }
+    for (check, key) in
+        [("part-slip", "ratings.part_slip_tolerance_m"), ("part-placed", "ratings.part_place_tolerance_m")]
+    {
+        if crate::grasp::on(cfg)? && cfg.get(key).is_err() {
+            out.push(NotJudged { check, motor: None, reason: "not-judged-missing", detail: key.into() });
+        }
     }
     let axes = machine.axes();
     for (rad, reason, checks) in [

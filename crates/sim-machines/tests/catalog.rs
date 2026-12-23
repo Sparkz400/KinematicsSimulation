@@ -131,6 +131,8 @@ fn shipped_motor_blocks_have_their_catalogue_motors_values() {
         "slider-crank-cam",
         "toggle-press",
         "toggle-press-cam",
+        "toggle-press-screw",
+        "toggle-press-screw-cam",
     ] {
         blocks.push((format!("crates/machine-crank-cam/config/{name}.toml"), "", k, false));
     }
@@ -839,6 +841,7 @@ fn the_tightest_check_leaves_out_a_dc_link_that_a_resistor_backs() {
         pressed: Vec::new(),
         press_margin: None,
         liquid_wave: None,
+        grip: None,
         guide_load: None,
         guide_speed: None,
         guides: Vec::new(),
@@ -971,6 +974,7 @@ fn the_tightest_check_of_a_one_motor_search_is_that_motors() {
         pressed: Vec::new(),
         press_margin: None,
         liquid_wave: None,
+        grip: None,
         guide_load: None,
         guide_speed: None,
         guides: Vec::new(),

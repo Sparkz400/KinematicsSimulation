@@ -115,7 +115,7 @@ fn a_pinion_makes_the_radius_and_a_rack_has_to_fit_it() {
 }
 
 /// Festo VUVS-L20 5/2 with a spring: C 2.9 l/(s bar), b 0.35, on 12 ms, off 44 ms: the slower. MPYE-5-1/8-HF: C 3.1, b 0.26,
-/// 95 Hz: 1 / (2 pi 95) = 1.675 ms [estimate]. A 3/2 valve feeds one port of the cylinder only and is refused.
+/// 95 Hz, 0.4 %: a proportional valve, whose spool's damping and overlap are ours. A 3/2 valve feeds one port of the cylinder only and is refused.
 #[test]
 fn a_valve_goes_onto_every_cylinder() {
     let entry = file("pneumatic-axis.toml");
@@ -130,9 +130,11 @@ fn a_valve_goes_onto_every_cylinder() {
     has(&cfg, &format!("{table}.valve_switch_time_s"), 0.044);
     let cfg = resolved(entry, &[("valve", "MPYE-5-1/8-HF-010-B")]);
     has(&cfg, &format!("{table}.valve_c_dm3_s_bar"), 3.1);
-    has(&cfg, &format!("{table}.valve_switch_time_s"), 1.0 / (2.0 * PI * 95.0));
-    assert_eq!(cfg.get(&format!("{table}.valve")).unwrap().as_str(), Some("5/3"));
-    assert_eq!(estimated_element_data("valve", "MPYE-5-1/8-HF-010-B"), ["valve-switch-time"]);
+    has(&cfg, &format!("{table}.valve_bandwidth_hz"), 95.0);
+    has(&cfg, &format!("{table}.valve_hysteresis"), 0.004);
+    has(&cfg, &format!("{table}.valve_overlap"), 0.1);
+    assert_eq!(cfg.get(&format!("{table}.valve")).unwrap().as_str(), Some("proportional"));
+    assert_eq!(estimated_element_data("valve", "MPYE-5-1/8-HF-010-B"), ["valve-spool"]);
     Sim::new(entry, &cfg).unwrap();
     assert!(refusal(entry, &[("valve", "VUVS-L20-M32C-MD-G18-F7")]).1.contains("3/2"));
 }
@@ -253,6 +255,27 @@ fn a_stepper_motor_of_the_catalogue_runs_the_belt_axis() {
     let list = parts_list(entry, &config, &cfg).unwrap();
     assert_eq!((list[0].table, list[0].mass_kg), ("festo/stepper_motors.csv", Some(1.1)));
     assert!(list[0].estimated.contains(&"motor-pull-out") && list[0].estimated.contains(&"motor-detent"));
+}
+
+/// The same motor behind a drive that closes its loops: up to its printed 1.1 N m (6.48 A of its 8 A), over the maker's curve
+/// without field weakening (0.47 N m at 1915 r/min, nothing past 2600) or with it (0.6 N m at 1999 r/min, 0.242 at 3782). The
+/// d-q model alone gives more at speed, as the open loop's circuit does.
+#[test]
+fn a_closed_loop_stepper_of_the_catalogue_has_the_makers_two_curves() {
+    let entry = file("stepper-servo-axis.toml");
+    let curve = |weakening: bool, rpm: f64| {
+        let mut config = entry.config();
+        config.set_text(&format!("effects.field_weakening = {weakening}")).unwrap();
+        let cfg = resolve(entry, &config).unwrap();
+        has(&cfg, "drive.peak_torque_nm", 1.1);
+        DriveParams::from_config(&cfg, 62.5e-6, 125.0e-6).unwrap().torque_curve(rpm * PI / 30.0).1
+    };
+    for (weakening, rpm, torque) in
+        [(false, 0.0, 1.1), (false, 1915.0, 0.47), (false, 2600.0, 0.0), (true, 0.0, 1.1), (true, 1999.0, 0.6), (true, 3782.0, 0.242)]
+    {
+        let found = curve(weakening, rpm);
+        assert!((found - torque).abs() < 2e-3, "{found} N m at {rpm} r/min, field weakening {weakening}");
+    }
 }
 
 /// Siemens 1LE1003-0EB4: 1.5 kW, 1445 r/min, 10 N m, 3.15 A, breakdown 3.6. At its rated slip the simulator's machine gives the

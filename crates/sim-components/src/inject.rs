@@ -661,17 +661,20 @@ impl Injection {
                 return Err(ConfigError::Part("error-fault-needs-effect", format!("effects.{needs}")));
             }
             // A stepper's and an induction motor's models have no magnet flux to lose: refused, not silently without effect.
+            // (A closed-loop stepper commutates, so it can do that wrong.)
+            let closed_stepper = crate::analysis::closed_loop_stepper(cfg);
             let motor_kind = cfg.get("motor.kind").ok().and_then(|v| v.as_str().map(str::to_owned));
             if SERVO_KINDS.contains(&kind.as_str())
+                && !(closed_stepper && kind == "commutation_offset")
                 && drive_of(machine, &part).is_some()
                 && motor_kind.as_deref().is_some_and(|k| k != "servo")
             {
                 return Err(ConfigError::Part("error-fault-not-this-motor", format!("{part}: {kind}")));
             }
-            // An open-loop drive (a stepper, V/f) has no velocity loop to lose its gain, and no reading to follow.
+            // An open-loop drive (a stepper's, V/f) has no velocity loop to lose its gain, and no reading to follow.
             if ["loop_gain_low", "resolver_mismatch", "encoder_resolution_loss"].contains(&kind.as_str())
                 && drive_of(machine, &part).is_some()
-                && (motor_kind.as_deref() == Some("stepper")
+                && ((motor_kind.as_deref() == Some("stepper") && !closed_stepper)
                     || (motor_kind.as_deref() == Some("induction")
                         && cfg.get("drive.induction_control").ok().and_then(|v| v.as_str()) == Some("vf")))
             {

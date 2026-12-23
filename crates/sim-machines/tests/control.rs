@@ -335,7 +335,16 @@ fn a_move_arrives_and_comes_to_rest() {
 /// The machines that work on a process (a press, a cross cutter, a flying saw, a disc cam's stroke) and carry their load
 /// through the whole cycle: their cycles keep the payload, and no gripper acts.
 const NO_GRIPPER: &[&str] =
-    &["slider-crank", "rotary-knife", "flying-saw", "disc-cam", "toggle-press", "geneva-drive", "cam-indexer"];
+    &[
+        "slider-crank",
+        "rotary-knife",
+        "flying-saw",
+        "disc-cam",
+        "toggle-press",
+        "toggle-press-screw",
+        "geneva-drive",
+        "cam-indexer",
+    ];
 
 #[test]
 fn the_cycle_visits_every_segment_and_switches_the_payload() {
@@ -792,7 +801,7 @@ const UNREAD: &[(&str, &str)] = &[
     ("delta-h4", "effects.arm_tube_inertia"),
     // The crank-cam crate's common switch: the disc cam works on no process.
     ("disc-cam", "effects.process_force"),
-    // The crank-cam crate's common switch: only the toggle press has a press frame to stretch.
+    // The crank-cam crate's common switch: only the toggle presses have a press frame to stretch.
     ("slider-crank", "effects.frame_stretch"),
     ("rotary-knife", "effects.frame_stretch"),
     ("flying-saw", "effects.frame_stretch"),
@@ -810,6 +819,7 @@ const UNREAD: &[(&str, &str)] = &[
     ("rotary-knife", "effects.follower_lift_off"),
     ("flying-saw", "effects.follower_lift_off"),
     ("toggle-press", "effects.follower_lift_off"),
+    ("toggle-press-screw", "effects.follower_lift_off"),
     ("geneva-drive", "effects.follower_lift_off"),
     ("cam-indexer", "effects.follower_lift_off"),
     ("disc-cam", "effects.table_twist"),
@@ -817,6 +827,7 @@ const UNREAD: &[(&str, &str)] = &[
     ("rotary-knife", "effects.table_twist"),
     ("flying-saw", "effects.table_twist"),
     ("toggle-press", "effects.table_twist"),
+    ("toggle-press-screw", "effects.table_twist"),
     // Read by machine files' gantries only, as its config says.
     ("t-gantry", "effects.gantry_yaw"),
 ];
@@ -1543,6 +1554,7 @@ mod across_the_bounds {
         tripod: "tripod",
         wafer_handler: "wafer-handler",
         toggle_press: "toggle-press",
+        toggle_press_screw: "toggle-press-screw",
         arm_on_track: "arm-on-track",
         winder: "winder",
         hexapod_rotary: "hexapod-rotary",

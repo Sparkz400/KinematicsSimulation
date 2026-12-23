@@ -9,9 +9,13 @@ use sim_core::{Config, MachineEntry};
 use sim_machines::load_file;
 use std::path::Path;
 
-fn entry() -> &'static MachineEntry {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines/pneumatic-axis.toml");
+fn file(name: &str) -> &'static MachineEntry {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines").join(name);
     load_file(&path).unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn entry() -> &'static MachineEntry {
+    file("pneumatic-axis.toml")
 }
 
 /// The friction feedforward of the servo X passes through the cylinders' wrapper (which gave 0). By hand at 1 m/s with the
@@ -163,17 +167,102 @@ fn a_cylinder_too_stiff_for_the_step_is_refused_in_a_file() {
     assert_eq!(error.key(), "error-cylinder-unstable", "{error:?}");
 }
 
-/// The cylinder rides on X without acting back on it: hanging down (-90 degrees) it pushes square to X, laid along X
-/// (0 degrees) it would push the carriage, and the file is refused.
+/// The cylinder laid along X (0 degrees), free of friction, the drives off and the brake open: what it pushes forwards the
+/// carriage gives way backwards. Along X the belt axis is rigid here (effects.belt_stretch off) and heavy: 5.5 kg of carriage
+/// (the 0.5 kg the rod moves among them), 0.26 kg of belt (2.6 m), and the rotor's 0.3e-4 kg m^2 through 5^2 and the pulley's
+/// 1e-4 kg m^2 over (0.02 m)^2 = 2.125 kg: 7.885 kg. The momentum stays 0, so when the rod has gone its 100 mm out the
+/// carriage has gone 100 * 0.5 / 7.885 = 6.341 mm back; without effects.cylinder_reaction it stands.
 #[test]
-fn a_cylinder_pushing_along_the_axis_that_carries_it_is_refused_in_a_file() {
-    let text =
-        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines/pneumatic-axis.toml"))
-            .unwrap();
-    let laid = text.replacen("incline_deg = -90.0", "incline_deg = 0.0", 1);
-    assert_ne!(laid, text);
-    let Err(error) = sim_machines::load_text(&laid, "laid") else { panic!("the cylinder along X was taken") };
-    assert!(format!("{error:?}").contains("pushes on the machine's axis x"), "{error:?}");
+fn a_cylinder_along_its_carriage_pushes_it_back() {
+    let moved = |reaction: bool| {
+        let mut cfg = entry().config();
+        for change in [
+            "cylinder_z.incline_deg = 0.0",
+            "start.pose = [0.5]",
+            &format!("effects.cylinder_reaction = {reaction}"),
+            "effects.belt_stretch = false",
+            "effects.guide_friction = false",
+            "effects.motor_friction = false",
+            "effects.gearbox_efficiency = false",
+            "effects.torque_ripple = false",
+            "effects.holding_brake = false",
+            "effects.iron_loss = false",
+        ] {
+            cfg.set_text(change).unwrap();
+        }
+        let mut sim = Sim::new(entry(), &cfg).unwrap();
+        let at = |sim: &Sim, id: &str| sim.signal_index(id).unwrap();
+        let (x, rod) = (at(&sim, "axis.x.position"), at(&sim, "cylinder.z.position"));
+        sim.command(Command::Disable).unwrap();
+        sim.machine.set_valve(0, 1.0);
+        sim.run(1.5, |_| {});
+        let mut now = Vec::new();
+        sim.sample(&mut now);
+        (now[x] - 0.5, now[rod])
+    };
+    let (back, rod) = moved(true);
+    println!("{back} m, rod {rod} m");
+    assert!((rod - 0.1).abs() < 1e-4 && (back / (-rod * 0.5 / 7.885) - 1.0).abs() < 2e-3, "{back} m, rod {rod} m");
+    assert!(moved(false).0.abs() < 1e-9);
+}
+
+/// What the cylinder's pushes take out of the carriage is a row of its energy budget, which closes with them.
+#[test]
+fn the_energy_budget_closes_with_a_cylinder_along_its_carriage() {
+    let mut cfg = entry().config();
+    cfg.set_text("cylinder_z.incline_deg = 0.0").unwrap();
+    let mut sim = Sim::new(entry(), &cfg).unwrap();
+    let budget = analyse_cycle(&mut sim).unwrap().budget.unwrap();
+    let row = budget.rows.iter().find(|r| r.id == "power.cylinder_reaction").unwrap().energy;
+    let open = budget.unaccounted().abs() / budget.supply;
+    println!("{row} J in the pushes, {open} of {} J open", budget.supply);
+    assert!(row.abs() > 1e-3 && open < sim_components::analysis::BUDGET_TOLERANCE, "{row} J, {open}");
+}
+
+/// The servo-pneumatic Z (machines/servo-pneumatic-axis.toml, an MPYE by name) is a tool axis: the cycle takes it to any
+/// place of its stroke with X, it passes every check, follows its setpoint and rests within its tolerance at 40 mm, where
+/// no stop holds it. A loop asked for more damping than the valve can follow is called unstable, and swings.
+#[test]
+fn a_servo_pneumatic_axis_follows_its_setpoint_and_its_margins_tell_when_it_cannot() {
+    let entry = file("servo-pneumatic-axis.toml");
+    let cfg = sim_components::catalog::resolve(entry, &entry.config()).unwrap();
+    let judged = |cfg: &Config| {
+        let load = analyse_cycle(&mut Sim::new(entry, cfg).unwrap()).unwrap();
+        verdicts(cfg, &load).unwrap()
+    };
+    let shipped = judged(&cfg);
+    let failed: Vec<_> = shipped.iter().filter(|v| !v.ok).collect();
+    assert!(failed.is_empty(), "{failed:?}");
+    let of = |v: &[sim_components::analysis::Verdict], check: &str| v.iter().find(|v| v.check == check).unwrap().value;
+    let names = ["cylinder-following", "cylinder-accuracy", "cylinder-valve", "cylinder-stability"];
+    println!("{:?}", names.map(|name| of(&shipped, name)));
+    assert!(of(&shipped, "cylinder-stability") > 1.0 && of(&shipped, "cylinder-following") < 0.005);
+
+    let mut sim = Sim::new(entry, &cfg).unwrap();
+    sim.command(Command::MoveTo(vec![0.3, 0.04])).unwrap();
+    sim.run(2.0, |_| {});
+    let mut pose = vec![0.0; 2];
+    sim.machine.tool_state(&sim.state, &mut pose, &mut [0.0; 2]);
+    assert!((pose[0] - 0.3).abs() < 1e-4 && (pose[1] - 0.04).abs() < 5e-4, "{pose:?}");
+
+    let mut hard = cfg.clone();
+    hard.set_text("cylinder_z.loop_damping = 1.5").unwrap();
+    let hard = judged(&hard);
+    println!("{:?}", names.map(|name| of(&hard, name)));
+    assert_eq!(of(&hard, "cylinder-stability"), sim_components::gripper::LIFTED);
+    assert!(of(&hard, "cylinder-valve") > 2.0 * of(&shipped, "cylinder-valve"));
+}
+
+/// A tool axis needs a valve that meters.
+#[test]
+fn a_cylinder_on_a_switching_valve_is_no_tool_axis() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines/servo-pneumatic-axis.toml");
+    let text = std::fs::read_to_string(path).unwrap();
+    let text = text.replace("valve = \"MPYE-5-1/8-LF-010-B\"", "valve = \"\"");
+    let switching = text.replace("valve = \"proportional\"", "valve = \"5/3\"");
+    assert_ne!(switching, text);
+    let Err(error) = sim_machines::load_text(&switching, "switching") else { panic!("the 5/3 valve was taken") };
+    assert_eq!(error.key(), "error-cylinder-valve", "{error:?}");
 }
 
 /// Every key the pneumatic Z brings has an English and a German entry: its signals' owner and quantity keys, its
@@ -181,7 +270,7 @@ fn a_cylinder_pushing_along_the_axis_that_carries_it_is_refused_in_a_file() {
 /// machine files).
 #[test]
 fn every_key_of_the_cylinder_has_an_entry_in_every_language() {
-    let entry = entry();
+    let entry = file("servo-pneumatic-axis.toml");
     let sim = Sim::new(entry, &entry.config()).unwrap();
     let mut keys: Vec<String> = sim
         .signal_infos()
@@ -191,9 +280,10 @@ fn every_key_of_the_cylinder_has_an_entry_in_every_language() {
         .collect();
     keys.extend(sim.machine.rating_checks().iter().map(|c| format!("check-{}", c.check)));
     keys.extend(sim_components::pneumatic::EFFECTS.map(|e| format!("effect-{e}")));
-    let table: toml::Table = sim_components::pneumatic::TABLE.parse().unwrap();
+    use sim_components::pneumatic::{TABLE, servo};
+    let table: toml::Table = [TABLE, servo::VALVE_TABLE, servo::LOOP_TABLE].concat().parse().unwrap();
     keys.extend(table.keys().map(|k| format!("param-{k}")));
-    keys.push("error-cylinder-unstable".into());
+    keys.extend(["error-cylinder-unstable", "error-cylinder-turned", "error-cylinder-valve"].map(String::from));
     for lang in sim_machines::LANGUAGES {
         let tr = sim_machines::translations(lang, entry);
         for key in &keys {

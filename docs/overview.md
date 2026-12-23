@@ -23,7 +23,7 @@ It can tell you, for a machine described in a config file:
 - from a drive trace: the payload's mass, per motor the added inertia, friction and constant torque (per link on the arms), and the belt's stiffness from its moves
 - what your own controller does with the machine: torque or velocity mode per motor from the FMU or Python's `ks.Sim`, judged by the same analysis and verdicts as the built-in drive
 
-The motors are permanent-magnet servo motors, two-phase hybrid steppers on an open-loop drive, or induction motors on a frequency converter (V/f or field-oriented); a machine file can put pneumatic cylinders with their valves beside the servo axes.
+The motors are permanent-magnet servo motors, two-phase hybrid steppers on an open-loop drive or under control on an encoder, or induction motors on a frequency converter (V/f or field-oriented); a machine file can put pneumatic cylinders with their valves beside the servo axes.
 
 What stands behind the numbers ([docs/validation.md](validation.md)):
 
@@ -88,6 +88,7 @@ disc-cam	Disc cam with roller follower
 tripod	Tripod (3-RPS, 3 electric cylinders)
 wafer-handler	Wafer handler (R-theta-Z arm with banded links)
 toggle-press	Toggle press (knuckle-joint press)
+toggle-press-screw	Toggle press driven by a ball screw
 arm-on-track	Six-axis arm on a linear track (URDF, rack and pinion)
 winder	Winder and unwinder with dancer
 hexapod-rotary	Six-axis platform on cranks (6-RSS, rotary actuators)

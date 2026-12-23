@@ -36,12 +36,14 @@ pub(super) fn mass(row: &Row, brake: bool) -> Option<f64> {
     number(row, if brake { "mass_with_brake_kg" } else { "mass_kg" })
 }
 
-/// The torque a stepper's maker prints over the speed (`stepper_torque_curves.csv`); empty where there is none.
-fn printed_curve(article: &str) -> Vec<(f64, f64)> {
+/// The torque a stepper's maker prints over the speed (`stepper_torque_curves.csv`), without or with field weakening; empty
+/// where there is none.
+pub fn printed_curve(article: &str, weakened: bool) -> Vec<(f64, f64)> {
+    let quantity = if weakened { "field_weakened_peak_torque_48v" } else { "peak_torque_48v" };
     table_names()
         .filter(|name| name.ends_with("/stepper_torque_curves.csv"))
         .flat_map(|name| rows(table(name)))
-        .filter(|r| r["part_number"] == article)
+        .filter(|r| r["part_number"] == article && r["quantity"] == quantity)
         .filter_map(|r| Some((number(&r, "speed_rad_s")?, number(&r, "torque_nm")?)))
         .collect()
 }
@@ -62,7 +64,7 @@ pub(super) fn estimated(kind: &str, row: &Row) -> Vec<&'static str> {
     if number(row, "thermal_time_constant_s").is_none() {
         out.push("motor-thermal-time");
     }
-    if printed_curve(row["part_number"]).is_empty() {
+    if printed_curve(row["part_number"], false).is_empty() {
         out.push("motor-pull-out");
     }
     out
@@ -99,6 +101,9 @@ type Need<'a> = &'a dyn Fn(&str) -> Result<f64, ConfigError>;
 /// A stepper motor. The drive is set to its rated current; the torque constant is its holding torque over the current it
 /// is held at (the stall current, where one is printed), the back-EMF constant sqrt(2) times the printed RMS constant of
 /// a phase. Its torque over speed is held to the maker's curve where there is one (`motor.pull_out_speed_rad_s`).
+///
+/// Behind a closed-loop drive (`drive.stepper_control = "closed_loop"`) the current follows the torque up to the motor's
+/// highest: the peak torque is the maker's, and with effects.field_weakening the curve is the one printed for it.
 fn stepper(cfg: &mut Config, row: &Row, brake: bool, need: Need) -> Result<(), ConfigError> {
     let get = |column: &str| number(row, column);
     let article = row["part_number"];
@@ -110,6 +115,9 @@ fn stepper(cfg: &mut Config, row: &Row, brake: bool, need: Need) -> Result<(), C
     let with_brake = |column: &str| need(column).map_err(|_| unknown("motor", &format!("{article} with brake")));
     let rotor = if brake { with_brake("rotor_inertia_with_brake_kgm2")? } else { need("rotor_inertia_kgm2")? };
     // The detent torque no maker's document gives: the config's own share of the holding torque.
+    let closed = crate::stepper::closed_loop(cfg)?;
+    let weakened = closed && cfg.bool("effects.field_weakening").unwrap_or(false);
+    let curve = printed_curve(article, weakened);
     let detent = match get("detent_torque_nm") {
         Some(detent) => detent,
         None => {
@@ -122,7 +130,11 @@ fn stepper(cfg: &mut Config, row: &Row, brake: bool, need: Need) -> Result<(), C
     set(cfg, "motor.rotor_teeth", need("pole_pairs")?)?;
     set_if_present(cfg, "motor.pole_pairs", need("pole_pairs")?)?;
     set(cfg, "motor.torque_constant_nm_a", kt)?;
-    set(cfg, "drive.stepper_current_a", rated)?;
+    if closed {
+        set_if_present(cfg, "drive.stepper_current_a", rated)?;
+    } else {
+        set(cfg, "drive.stepper_current_a", rated)?;
+    }
     set(cfg, "motor.rated_current_a", stall)?;
     set_if_present(cfg, "motor.stall_current_a", stall)?;
     let most = get("max_current_a").unwrap_or(stall);
@@ -144,15 +156,17 @@ fn stepper(cfg: &mut Config, row: &Row, brake: bool, need: Need) -> Result<(), C
             }
         }
     }
-    let top = need("max_speed_rad_s")?;
+    let printed_top = need("max_speed_rad_s")?;
+    let top = if weakened { curve.last().map_or(printed_top, |p| p.0) } else { printed_top };
     let speed = get("rated_speed_rad_s").unwrap_or(cfg.positive("drive.rated_speed_rad_s")?.min(top / 1.1));
-    set(cfg, "drive.peak_torque_nm", kt * rated)?;
+    let peak = if closed { get("max_torque_nm").unwrap_or(kt * most).min(kt * most) } else { kt * rated };
+    set(cfg, "drive.peak_torque_nm", peak)?;
     set(cfg, "drive.rated_torque_nm", get("rated_torque_nm").unwrap_or(kt * rated))?;
     set(cfg, "drive.rated_speed_rad_s", speed)?;
     set(cfg, "drive.no_load_speed_rad_s", top)?;
     set_if_present(cfg, "drive.max_speed_rad_s", top)?;
     set_if_present(cfg, "drive.back_emf_constant_v_s_rad", ke)?;
-    set_curve(cfg, "motor", ["pull_out_speed_rad_s", "pull_out_torque_nm"], &printed_curve(article))?;
+    set_curve(cfg, "motor", ["pull_out_speed_rad_s", "pull_out_torque_nm"], &curve)?;
     set_bus(cfg, bus)
 }
 

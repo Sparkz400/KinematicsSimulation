@@ -24,7 +24,7 @@ One TOML file per machine. Units are in the key names. The key list below was ge
 | OC | [`crates/machine-overhead-crane/config/crane.toml`](../crates/machine-overhead-crane/config/crane.toml) | Overhead crane of 250 kg: bridge, trolley and hoist on Siemens 1FK2104-6AF and 1FK2105-6AF with S210, the load swinging on an elastic rope. Each value marked `[catalogue]`, `[estimate]` or `[hand]` in the file. Its keys are in [their own section](#overhead-crane) |
 | MT | [`crates/machine-mover-track/default.toml`](../crates/machine-mover-track/default.toml), [`flying.toml`](../crates/machine-mover-track/flying.toml) | Six movers on a closed track of two 1 m straights and two 180° clothoid curves, sized as a Beckhoff XTS (AT2000 modules, AT9014 movers); `flying.toml` runs its flying-process cam. Each value marked `[catalogue]` or `[estimate]` in the file. Its keys are in [their own section](#movers-on-a-closed-track-machine-mover-track) |
 
-| ST, IL | [`machines/stepper-axis.toml`](../machines/stepper-axis.toml), [`machines/induction-lift.toml`](../machines/induction-lift.toml) | Machine files with a stepper motor (a NEMA 23 stepper on a small belt axis) and an induction motor (a 1.5 kW four-pole motor on a frequency converter, gearbox 10, vertical belt lift). [estimate] values. Their own keys are in [motor kinds](#motor-kinds) |
+| ST, IL | [`machines/stepper-axis.toml`](../machines/stepper-axis.toml) and [`stepper-servo-axis.toml`](../machines/stepper-servo-axis.toml), [`machines/induction-lift.toml`](../machines/induction-lift.toml) | Machine files with a stepper motor (a NEMA 23 stepper on a small belt axis, and a Festo EMMT-ST under control on the same axis) and an induction motor (a 1.5 kW four-pole motor on a frequency converter, gearbox 10, vertical belt lift). [estimate] values. Their own keys are in [motor kinds](#motor-kinds) |
 
 The **In** column says which configs have the key. "T E" means the key exists on the T-gantry only; "S" on the single axis only; "E" in the EXCT-30 config only. A key marked for one machine is not read by the other.
 
@@ -108,6 +108,7 @@ One switch per effect. "Default" is the value in T, E and S; where they differ i
 | `gravity` | T E S | on | Gravity on the Z axis and payload (T-gantry) or along an inclined axis (single axis) |
 | `payload` | T E S | on | The payload mass, attached and released by the cycle. Off: no payload at all |
 | `gripper_time` | none | off | The gripper takes its time to grip and let go (`[gripper]`): the dwell lasts at least that long, and the machine takes the payload's mass over linearly over that time, from none to all when gripping and back when letting go, where without it the mass comes or goes as a step on arrival. On in `scissor-lift.toml` (the load set down on and lifted off the platform); a config may add it with the table |
+| `gripper_dynamics` | `gripper-portal.toml` | on there; absent: off | The gripper as a moving body (`[gripper]`): jaws that run onto the part or cups that are evacuated, their force building up, the part swinging on their give and slipping where friction does not hold it, and all of it pushing the machine back. Needs `gripper_time`; the gripping times come from the model |
 | `payload_swing` | arms | off | The payload hangs on a pivot at the flange and swings (`arm.payload_swing_*`): two joints no motor drives, their damper's loss `power.payload_swing`, their angles `swing.1.angle`, `swing.2.angle` |
 | `bar_rocking` | arms with a parallelogram rod | off | The forearm the rod turns rocks on the rod's axial spring k c² as a joint of its own (`arm.bars_axial_stiffness_n_m`, `bars_carries`, `bars_axial_damping_n_s_m`): passive, after the motors' joints and before a swinging payload's, its angle `bar.rocking`, its damper's loss `power.bar_rocking`; `bar_elasticity`'s series spring is then off. A config without it has it off |
 | `belt_stretch` | T E S | on | The elastic model: belt sections as springs, pulleys and motor shafts as separate states. **Off selects the rigid reference model**, in which belt damping, slack, tooth stiffness, backlash, gear stiffness, the frame mode, the leaning Z axis and the holding brakes have no effect |
@@ -167,10 +168,10 @@ One switch per effect. "Default" is the value in T, E and S; where they differ i
 | `notch_filter` | T E S | off; on in the flying saw (360 Hz, 250 Hz wide) | A notch on the torque setpoint. In `machine-crank-cam` each machine's own: the first key of its file, which follows `config/common.toml`'s `[effects]` table |
 | `torque_limit` | T E S | on | The torque setpoint is limited to the peak torque and the torque-speed curve |
 | `drive_current_limit` | T E S D | on | The drive gives no more than its maximum output current `ratings.drive_max_current_a`: the torque setpoint is held to the torque of that current where it is below the motor's limit, with the velocity loop's anti-windup, so a cycle that asks more lags behind (see the [model reference](model-reference.md#drive-current-limit)). Nothing is held without the rating. On in the shipped configs (the joint machines' `common.toml` and the machine files too); it changes nothing there, as every shipped drive gives more than its motor takes. Off, the drive's maximum current is only judged (`drive-peak-current`) |
-| `field_weakening` | T E S D | on; off in the hexapod, the tripod, the hexapod with rotary actuators, the cable robots, the crane and the machine files `dual-gantry`, `five-axis`, `five-axis-table`, `portal-c`, `scissor-lift`, `stepper-axis`, `induction-lift`; absent: off | The motor as a permanent-magnet synchronous motor in d-q axes (`motor.pole_pairs`, `d_inductance_h`): above base speed the drive sets a negative d current within the voltage and current circles, and the torque-speed curve follows from the model instead of fading between rated and no-load speed (see the [model reference](model-reference.md#field-weakening)). On in most shipped configs since 14 November 2026 (a 1FK2 by name brings an inductance estimated from Siemens' short-circuit braking table; a 1FK7 or 1FT7 its data sheet's). Off, the curve fades linearly between rated and no-load speed, which on the shipped 1FK2205-4AF at 400 V leaves 1.6 N m at 500 rad/s where the d-q model gives 17.8 N m |
+| `field_weakening` | T E S D | on; off in the hexapod, the tripod, the hexapod with rotary actuators, the cable robots, the crane and the machine files `dual-gantry`, `five-axis`, `five-axis-table`, `portal-c`, `scissor-lift`, `stepper-axis`, `stepper-servo-axis`, `induction-lift`; absent: off | The motor as a permanent-magnet synchronous motor in d-q axes (`motor.pole_pairs`, `d_inductance_h`): above base speed the drive sets a negative d current within the voltage and current circles, and the torque-speed curve follows from the model instead of fading between rated and no-load speed (see the [model reference](model-reference.md#field-weakening)). On in most shipped configs since 14 November 2026 (a 1FK2 by name brings an inductance estimated from Siemens' short-circuit braking table; a 1FK7 or 1FT7 its data sheet's). Off, the curve fades linearly between rated and no-load speed, which on the shipped 1FK2205-4AF at 400 V leaves 1.6 N m at 500 rad/s where the d-q model gives 17.8 N m |
 | `drive_overload` | T E S D | off | The drive's thermal image (i²t, `ratings.drive_overload_time_constant_s`): once it reaches the level at which the drive has given its maximum current for `drive_max_current_time_s` from the rated load, the drive's current limit falls to its base load current `drive_base_load_current_a` until the image is back at the rated current's; in two nodes since 14 November 2026, the slow heat sink and the fast chips on it (`ratings.drive_chip_share`, `drive_chip_time_constant_s`; a share of 0 is the one node); judged by `drive-overload` (see the [model reference](model-reference.md#drive-overload)). Off in the shipped configs |
 | `motor_thermal_nodes` | T E S D | off | With `winding_heating`: the motor's heat in three nodes, winding, stator and housing, surroundings (`motor.winding_resistance_share`, `winding_time_constant_s`); the settled rise `motor-thermal` judges is the winding's and the same as the one node's (see the [model reference](model-reference.md#motor-thermal-nodes)). Off in the shipped configs |
-| `iron_loss` | T E S D | on; off in `machines/stepper-axis.toml` and `machines/induction-lift.toml`; absent: off | With `winding_heating`: the stator's iron loss, R (I_0² − I_N²) at the rated speed (what Siemens' rated data leave of the copper loss at the stall current `motor.stall_current_a`), with `motor_thermal_nodes` that over 1 − s (s `motor.winding_resistance_share`: the winding sees that share of the housing's heat), times (speed / rated speed)^1.5, heats the motor (the housing's node with `motor_thermal_nodes`); the copper loss then reaches the rated rise at the stall current, not the rated one. A servo's shaft is dragged against the motion by the speed losses, T_N (ω/ω_N)^0.5 with T_N what the printed rated point leaves, k_t I_N (with saturation) − `drive.rated_torque_nm` − the motor's own friction at the rated speed (at least 0), so the shaft gives the printed rated torque at the rated current and speed; also with the drive disabled (the shaft power is the air-gap power less the drag's; the budget books it in the `emf` row). The two are different numbers on purpose: on the 1FK7/1FT7 rows with a printed resistance the drag's power at the rated speed is a median 2.9 times R (I_0² − I_N²) (iron and bearings heat the winding less than its copper does). Signal `motor.<id>.iron_loss`, `MotorLoad::iron_loss` (with `motor_thermal_nodes` the 1 / (1 − s) heat). On in the shipped configs but the stepper and induction motor files (no change where a config's stall current is its rated current) |
+| `iron_loss` | T E S D | on; off in `machines/stepper-axis.toml`, `stepper-servo-axis.toml` and `induction-lift.toml`; absent: off | With `winding_heating`: the stator's iron loss, R (I_0² − I_N²) at the rated speed (what Siemens' rated data leave of the copper loss at the stall current `motor.stall_current_a`), with `motor_thermal_nodes` that over 1 − s (s `motor.winding_resistance_share`: the winding sees that share of the housing's heat), times (speed / rated speed)^1.5, heats the motor (the housing's node with `motor_thermal_nodes`); the copper loss then reaches the rated rise at the stall current, not the rated one. A servo's shaft is dragged against the motion by the speed losses, T_N (ω/ω_N)^0.5 with T_N what the printed rated point leaves, k_t I_N (with saturation) − `drive.rated_torque_nm` − the motor's own friction at the rated speed (at least 0), so the shaft gives the printed rated torque at the rated current and speed; also with the drive disabled (the shaft power is the air-gap power less the drag's; the budget books it in the `emf` row). The two are different numbers on purpose: on the 1FK7/1FT7 rows with a printed resistance the drag's power at the rated speed is a median 2.9 times R (I_0² − I_N²) (iron and bearings heat the winding less than its copper does). Signal `motor.<id>.iron_loss`, `MotorLoad::iron_loss` (with `motor_thermal_nodes` the 1 / (1 − s) heat). On in the shipped configs but the stepper and induction motor files (no change where a config's stall current is its rated current) |
 | `magnet_temperature` | T E S D | off | With `winding_heating`: the magnets' flux, and so torque constant and back-EMF, change with the motor's temperature by `motor.magnet_temperature_coefficient_1_k` per kelvin from the catalogue's value at the rated rise (a cold motor has about 12 % more). The drive's back-EMF feedforward keeps the catalogue's. Off in the shipped configs |
 | `braking_resistor_heating` | T E S D | on; absent: off | With `dc_link`: the braking resistor's temperature, one heat capacity with `ratings.braking_resistor_time_constant_s` that settles at `braking_resistor_rated_rise_k` at its continuous power; signal `motor.<id>.braking_resistor_temperature`. On in the shipped configs (a signal only; nothing trips on it) |
 | `back_emf` | T E S | on | Back-EMF of the turning rotor in the winding |
@@ -194,6 +195,7 @@ One switch per effect. "Default" is the value in T, E and S; where they differ i
 | `drive_monitoring` | T E S D | off | Each drive watches its following error, its following error at standstill, whether it is held at its torque limit at low speed, and optionally its torque against the model's (the `[drive]` keys from `fault_reaction` on); the first that trips stops all drives, each by its fault reaction. Changes nothing until a drive trips, which no shipped cycle does. Optional in a config file (off: a config written before 14 November 2026). Off by default, so that earlier results stay as they were |
 | `cylinder_friction` | files with cylinders | on | The pneumatic cylinders' seal friction, a Stribeck curve rising with the chambers' pressure (`friction_*` of the cylinder's table, see "A machine file's pneumatic cylinders") |
 | `cylinder_cushion` | files with cylinders | on | The cylinders' end-position cushions: within `cushion_length_m` of an end the chamber exhausts through the bleed screw alone. Off, the piston runs into its elastic end stops at the throttled speed |
+| `cylinder_reaction` | files with cylinders | on; absent: on | What a cylinder's stroke does to the machine: a cylinder that pushes along a linear axis that carries it, and every one on a compliant base (`base_compliance`), pushes its carrier back and feels the carrier's acceleration. Off, it rides without acting back |
 
 **Motion planning**
 
@@ -440,8 +442,13 @@ With `effects.process_force`: a force on the tool tip (single axis: on the carri
 | `motor.detent_torque_nm` | ST | N m | Stepper, with `effects.detent_torque`: the detent torque's amplitude, 4 N periods a turn | estimate (a few % of the holding torque), bounds |
 | `motor.pull_out_speed_rad_s`, `motor.pull_out_torque_nm` | in none | rad/s, N m | Stepper: the maker's torque curve, two lists of equal length with rising speeds. The verdict `motor-peak` then allows at most this torque at a speed, and at most what the circuit gives. A stepper by name with a printed curve sets them | datasheet |
 | `effects.detent_torque` | ST | – | Stepper: the detent torque on (`false` or absent: off) | choice |
-| `drive.microsteps` | ST | – | Stepper: microsteps per full step, a whole number up to 4096 | choice |
-| `drive.stepper_current_a` | ST | A | Stepper: the current vector's amplitude the drive sets, sqrt 2 times a phase's current in a full step. The holding torque is `torque_constant_nm_a` times it; `rated_current_a` (the same kind of amplitude) is where the winding settles at its rated rise. Every stepper rating here (`stepper_current_a`, `rated_current_a`, `max_current_a`, the drive's `ratings.drive_*_current_a`) is judged as that vector amplitude, a phase's peak current: phase peak, and a datasheet RMS value must be multiplied by √2 (the catalogue has no stepper maker, so nothing is converted for you); a datasheet that gives RMS amperes per phase needs them multiplied by sqrt 2 (a catalogue's A/phase of a sine-driven winding is RMS, a chopper's current setting often a peak). For a stepper `resistance_ohm`, `inductance_h` and `torque_constant_nm_a` are a phase's, the supply is `drive.bus_voltage_v` | datasheet's A/phase, choice |
+| `drive.stepper_control` | ST | – | Stepper: `"open_loop"` (default: a step and direction drive) or `"closed_loop"` (an encoder on the shaft, field-oriented under the speed and position loops; `current_kp_v_a` = L / T, `current_tn_s` = L / R; see [model reference](model-reference.md#closed-loop-stepper)). Closed loop reads neither `microsteps` nor `stepper_current_a` | choice |
+| `effects.standstill_current_reduction` | ST | – | Open-loop stepper: the drive lowers its current while the step generator stands (`false` or absent: off). Refused closed loop, where the current follows the torque anyway | choice |
+| `drive.standstill_current_share` | ST | – | With it: the share of `stepper_current_a` left at standstill, over 0 up to 1 | estimate (a drive's setting), bounds |
+| `drive.standstill_delay_s` | ST | s | With it: the time without a step before the current is lowered, at least 0 | estimate (a drive's setting), bounds |
+| `ratings.stepper_torque_reserve` | ST | – | Closed-loop stepper: the least share of its torque-speed curve the cycle has to leave free (check `stepper-torque-reserve`; no key: not judged) | estimate (0.2), bounds |
+| `drive.microsteps` | ST | – | Stepper, open loop: microsteps per full step, a whole number up to 4096 | choice |
+| `drive.stepper_current_a` | ST | A | Stepper, open loop: the current vector's amplitude the drive sets, sqrt 2 times a phase's current in a full step. The holding torque is `torque_constant_nm_a` times it; `rated_current_a` (the same kind of amplitude) is where the winding settles at its rated rise. Every stepper rating here (`stepper_current_a`, `rated_current_a`, `max_current_a`, the drive's `ratings.drive_*_current_a`) is judged as that vector amplitude, a phase's peak current: phase peak, and a datasheet RMS value must be multiplied by √2 (a motor by name comes converted); a datasheet that gives RMS amperes per phase needs them multiplied by sqrt 2 (a catalogue's A/phase of a sine-driven winding is RMS, a chopper's current setting often a peak). For a stepper `resistance_ohm`, `inductance_h` and `torque_constant_nm_a` are a phase's, the supply is `drive.bus_voltage_v` | datasheet's A/phase, choice |
 | `motor.rated_voltage_v`, `motor.rated_frequency_hz` | IL | V, Hz | Induction: the name plate's line-to-line voltage and frequency. Its rated speed is `drive.rated_speed_rad_s` (rated slip against the synchronous speed), its rated torque `drive.rated_torque_nm`, its pole pairs `motor.pole_pairs` | datasheet |
 | `motor.rotor_resistance_ohm`, `magnetizing_inductance_h`, `stator_leakage_inductance_h`, `rotor_leakage_inductance_h` | IL | Ω, H | Induction: the equivalent circuit per phase (star); the stator resistance is `resistance_ohm` | datasheet where the maker gives it, else estimate, bounds |
 | `drive.induction_control` | IL | – | Induction: `"foc"` (field-oriented, under the speed and position loops; `current_kp_v_a` = sigma L_s / T, `current_tn_s` = sigma L_s / R_sigma) or `"vf"` (open loop) | choice |
@@ -584,7 +591,8 @@ no bounds.
 
 Each `[[machine.cylinder]]` node names the table of its values by `values` (`[cylinder_z]` in
 `machines/pneumatic-axis.toml`); every key is required, and a file with cylinders has the effect switches
-`effects.cylinder_friction` (the seals' friction) and `effects.cylinder_cushion` (the end-position cushions). The model
+`effects.cylinder_friction` (the seals' friction), `effects.cylinder_cushion` (the end-position cushions) and
+`effects.cylinder_reaction` (its push on what carries it). The model
 is "Pneumatic cylinder" in [model-reference.md](model-reference.md). Shipped values: a Festo DSBC-32-100 PPV
 ([catalogue] from `catalog/festo/cylinders_dsbc.csv`), a VUVG-L10 valve whose C and b Festo does not print ([estimate]
 from its nominal flow), the rest [estimate] with `[bounds]`.
@@ -601,9 +609,9 @@ from its nominal flow), the rest [estimate] with `[bounds]`.
 | `ambient_pressure_pa`, `ambient_temperature_k` | Pa, K | The atmosphere; the supply and the walls are at this temperature | 101325, 293.15 |
 | `heat_transfer_w_k` | W/K | α A between each chamber's air and its wall; 0 adiabatic, large isothermal | 0.3 |
 | `seal_leak_c_dm3_s_bar` | l/(s bar) | Leak past the piston seal from the chamber of higher pressure to the other, laminar, ṁ = ρ0 C (p1 − p2); 0 a tight seal | 0 |
-| `valve` | – | `"5/2"` or `"5/3"` (closed centre) | "5/2" |
+| `valve` | – | `"5/2"`, `"5/3"` (closed centre) or `"proportional"` (a 5/3 valve that opens as far as it is told, with the keys below) | "5/2" |
 | `valve_c_dm3_s_bar`, `valve_b` | l/(s bar), – | The valve's ISO 6358 sonic conductance and critical pressure ratio (b below 0.95) | 0.87, 0.3 |
-| `valve_switch_time_s` | s | From a command to the spool's switch | 0.007 |
+| `valve_switch_time_s` | s | From a command to the spool's switch; not used by a proportional valve | 0.007 |
 | `tube_c_dm3_s_bar`, `tube_b` | l/(s bar), – | The tube and fittings between valve and cylinder | 1.0, 0.4 |
 | `throttle_extend_c_dm3_s_bar`, `throttle_retract_c_dm3_s_bar`, `throttle_b` | l/(s bar), – | Meter-out flow controls: the rod side's (sets the extend speed) and the cap side's (retract) | 0.15, 0.2, 0.3 |
 | `cushion_length_m` | m | Length of the end-position cushion at each end; at most half the stroke | 0.017 |
@@ -617,6 +625,31 @@ from its nominal flow), the rest [estimate] with `[bounds]`.
 | `rated_cushion_energy_j` | J | The cylinder's maximum impact energy (check `cushion-energy`) | 0.4 |
 | `load_factor_limit` | – | Check `load-factor` | 0.7 |
 | `compressor_energy_kwh_m3` | kWh/m³ | The compressor's electrical energy per m³ of air (ANR) | 0.12 |
+
+With `valve = "proportional"` the table also has these, and a cylinder that is a tool axis (`tool_axis = true` in its
+node) those of its position loop. The model is "Servo pneumatics" in [model-reference.md](model-reference.md); shipped in
+`machines/servo-pneumatic-axis.toml`. A Festo MPYE by name (`parts.valve`) brings C, b, bandwidth and hysteresis from the
+catalogue and the last two as estimates.
+
+| Key | Unit | Meaning | servo-pneumatic-axis |
+| --- | --- | --- | --- |
+| `valve_bandwidth_hz` | Hz | Where the spool follows with −3 dB, the data sheet's limit frequency | 95, catalogue |
+| `valve_damping_ratio` | – | The spool's damping ratio | 0.7, estimate |
+| `valve_hysteresis` | – | Width of the play between command and spool, as a share of the full travel, below 0.5 | 0.004, catalogue |
+| `valve_overlap` | – | How far the spool moves off its centre before an edge opens, as a share of the travel, −0.5 to 0.5; negative: an underlap, all four edges a little open at the centre | 0.1, read from the catalogue's curve |
+| `control_cycle_s` | s | Cycle of the position loop | 0.0005 |
+| `encoder_step_m` | m | Step of the piston's position encoder, 0: none | 1e-5 |
+| `loop_frequency_hz` | Hz | How fast the loop closes the position (its pole) | 10 |
+| `loop_damping` | – | The damping ratio the loop gives the piston on its air springs | 0.35 |
+| `velocity_filter_s` | s | Time constant of the filter behind the speed taken from the encoder | 0.003 |
+| `standstill_window_m` | m | Within this of a setpoint at rest the valve stays at its centre, until the piston is twice that away; 0: it always controls | 1e-4 |
+| `settle_time_s` | s | How long the setpoint has rested when the rest error counts (`cylinder-accuracy`) | 0.2 |
+| `position_tolerance_m`, `following_tolerance_m` | m | Limits of `cylinder-accuracy` and `cylinder-following` | 5e-4, 0.01 |
+| `valve_use_limit` | – | Limit of `cylinder-valve`: the largest opening the loop asks for, 1 the valve fully open | 0.9 |
+| `sensitivity_limit` | – | Limit of `cylinder-stability`, the peak of the loop's sensitivity over the stroke | 2 |
+
+A cylinder that is a tool axis has its travel from its stroke and its speed, acceleration and jerk from
+`[axis.<id>]`, as every other axis.
 
 `sim.dt_s / sim.substeps` must be small enough for the cylinder's stiffest rate (`error-cylinder-unstable` says which
 and how small): a dead volume below about 1 cm³ with these flows, or very stiff stops, ask for more sub-steps.
@@ -1391,11 +1424,11 @@ Beside each machine's config in `crates/machine-crank-cam/config/` lies `<id>-ca
 and the machine's file) with `cam.run = true` and nothing else changed (a test keeps it so): a whole config that runs
 the cam as its cycle, `sim-cli verdicts <id> --config crates/machine-crank-cam/config/<id>-cam.toml`.
 
-What the seven machines of `machine-crank-cam` (slider-crank, rotary knife, flying saw, disc cam, toggle press, Geneva
+What the eight machines of `machine-crank-cam` (slider-crank, rotary knife, flying saw, disc cam, toggle press with crank or screw, Geneva
 drive, cam indexer) read beside `[motor]`, `[gearbox]`, `[drive]`, `[ratings]` and the rest (the
 crank and the knife a `[joint]` as the rotary table's, the saw a `[slide]` and `[rack]` as the rack axis's). Formulas in
 [mechanisms](mechanisms.md#crank-and-cam-mechanisms-machine-crank-cam). `effects.process_force` switches the press force and the
-cuts (on in all three); `effects.frame_stretch` (in the crate's `common.toml`, read by the toggle press alone, on) the
+cuts (on in all three); `effects.frame_stretch` (in the crate's `common.toml`, read by the toggle presses alone, on) the
 press frame's stretch under the press force.
 
 | Key | Unit | Meaning | Mark |
@@ -1456,6 +1489,11 @@ press frame's stretch under the press force.
 | `ratings.disc_max_contact_force_n`, `ratings.disc_max_pressure_angle_deg` (disc cam) | N, ° | The verdicts `disc-contact-force` (the roller's load) and `disc-pressure-angle` (30° for a translating follower) | [estimate] |
 | `toggle.upper_link_m`, `toggle.lower_link_m` (toggle press) | m | The links between the top pivot and the knee, and the knee and the ram (lower ≥ upper) | [estimate] |
 | `toggle.upper_link_mass_kg`, `toggle.lower_link_mass_kg`, `toggle.lower_link_knee_share` (toggle press) | kg, kg, – | The links' masses (the upper a uniform bar about its pivot) and the share of the lower one at the knee; the rest moves with the ram | [estimate], masses [bounds] |
+| `toggle.trunnion_distance_m`, `toggle.travel_at_dead_centre_m` (`toggle-press-screw`) | m | The screw's trunnion from the stretched knee, level with it; the nut's travel from its end stop where the links stand stretched (≤ `slide.stroke_m`) | [estimate] |
+| `toggle.nut_mass_kg` (`toggle-press-screw`) | kg | The nut with its pin block, moving with the knee | [estimate], [bounds] |
+| `toggle.screw_swing_mass_kg`, `toggle.screw_swing_centre_m`, `toggle.screw_swing_inertia_kgm2` (`toggle-press-screw`) | kg, m, kg m² | What swings on the trunnion (motor, coupling, housing, screw): mass, centre along the screw (negative behind the trunnion), inertia about the trunnion (≥ mass · centre²) | [estimate], [bounds] |
+| `toggle.strokes_per_min` (`toggle-press-screw`) | 1/min | With `cam.run`: the master's speed, strokes per minute | choice |
+| `[screw]`, `[slide]`, `[axis.nut]` (`toggle-press-screw`) | – | The ball screw, the nut's travel with its friction and end stops, and its limits, as the screw axis's `[screw]`, `[slide]` and `[axis.x]`; the shaft must reach the nut at the end of its stroke | [estimate], [bounds] |
 | `crank.angle_at_dead_centre_deg` (toggle press) | ° | The crank's angle from the rod where the links stand stretched, the rod level there (0 to 180, 0 excluded): 90 across the rod, towards 180 in line with it | [estimate] |
 | `rod.mass_kg`, `rod.crank_end_share` (toggle press) | kg, – | As the slider-crank's; the rest moves with the knee | [estimate], [bounds] |
 | `ram.mass_kg` (toggle press) | kg | The ram on its gibs, the die apart (`mass.payload_kg`) | [estimate], [bounds] |
@@ -1942,7 +1980,7 @@ Built so far. **Every machine's drives** take faults on the part `motor.<id>` (t
 | `motor.<id>` | `encoder_eccentricity` | an error once per revolution of the motor, severity × `encoder_eccentricity_at_full_rad` × sin(angle) |
 | `motor.<id>` | `eccentric_load` | rotary motors: a torque on the shaft once per revolution, severity × `eccentric_load_at_full` (0.25) of the motor's peak torque × sin(angle) (an eccentric pulley or rotor, a bent screw, a worn seat); the drive has to work against it, and its work on the machine is the energy budget's row `fault` |
 | `motor.<id>` | `phase_lost` | a servo's phase weak or open, at the torque's level (one lumped current, no three-phase model): the torque for a current goes with 1 - s sin²(p θ), s severity × `phase_lost_at_full` (1), p the pole pairs. Refused on a stepper and an induction motor, which have `phase_open` |
-| `motor.<id>` | `commutation_offset` | the rotor angle the drive commutates by is off by severity × `commutation_offset_at_full_rad` (0.5 electrical): cos of it is left of the torque for a current. Servos only |
+| `motor.<id>` | `commutation_offset` | the rotor angle the drive commutates by is off by severity × `commutation_offset_at_full_rad` (0.5 electrical): cos of it is left of the torque for a current. Servos and closed-loop steppers |
 | `motor.<id>` | `loop_gain_low` | the velocity loop's gain falls to `loop_gain_left_at_full` (0.3). Not for open-loop drives |
 | `motor.<id>` | `winding_resistance_up` | the winding's resistance rises to `winding_resistance_up_at_full` (2) times: more copper loss and voltage for the same current |
 | `motor.<id>` | `resolver_mismatch` | the reading is off by severity × `resolver_mismatch_at_full_rad` (0.0015) × sin(2 p θ), twice per electrical revolution (sine and cosine of unequal amplitude on a resolver with the motor's pole pairs) |
@@ -2142,7 +2180,33 @@ On a gripper of kind `"vacuum"`, `parts.cup` and `parts.ejector` put a catalogue
 | `cup_area_m2` | m² | The cup's effective area (30 mm: 7.07e-4) | 7.07e-4 |
 | `friction_coefficient` | – | The cup's friction on the part sideways (rubber on dry sheet metal 0.5, on oily 0.1 to 0.2) | 0.5 |
 
-With the example the cup grips in 0.12 ln(80/20) = 0.166 s, lets go in 0.03 ln 8 = 0.062 s and holds 42.4 N. No vendor table of cups and generators is in `catalog/` yet: the example values are typical of vendors' catalogues (Festo, Schmalz, Piab) but not taken from one.
+With `effects.gripper_dynamics` the table also has the keys below (as shipped in `machines/gripper-portal.toml`, all of them
+[estimate]); `close_s` and `open_s` are then not read. The model is "The gripper as a moving body" in the
+[model reference](model-reference.md#the-gripper-as-a-moving-body).
+
+| Key | Unit | Meaning | gripper-portal |
+| --- | --- | --- | --- |
+| `jaw_drive` | – | Jaws: `"pneumatic"` or `"electric"` | "pneumatic" |
+| `jaw_mass_kg`, `jaw_travel_m`, `jaw_friction_n` | kg, m, N | Of each jaw: its mass with the finger, its way from open to the part, its dry friction | 0.08, 0.005, 3 |
+| `jaw_clearance_m` | m | Off the part by this the gripper counts as open; below the travel | 0.002 |
+| `finger_stiffness_n_m`, `finger_damping_ratio` | N/m, – | The give of a finger with its pad along the grip, and of the open end stop | 1e5, 0.3 |
+| `grip_force_n` | N | Force per jaw at which the grip counts as made and the move starts | 40 |
+| `piston_area_m2` | m² | Pneumatic: force on one jaw per pressure, the lever or wedge ratio in it | 1e-4 |
+| `chamber_dead_volume_m3` | m³ | Pneumatic: each chamber's dead volume with its tube | 3e-6 |
+| `supply_pressure_bar`, `valve_c_dm3_s_bar`, `valve_b` | bar, l/(s bar), – | Pneumatic: supply (gauge), and C and b of the valve with its tube | 6, 0.3, 0.3 |
+| `drive_speed_m_s`, `drive_force_n` | m/s, N | Electric: speed of a jaw and highest force on it | 0.05, 60 |
+| `leak_flow_m3_s` | m³/s | Vacuum: leak past the lips at the ejector's vacuum | 0 |
+| `friction_coefficient`, `lever_m` | –, m | Jaws and cups: friction on the part, and the lever that holds it against turning | 0.4, 0.01 |
+| `part_inertia_kgm2` | kg m² | The part's moments of inertia about its centre, x, y, z | 8.6e-4 each |
+| `part_centre_m` | m | How far its centre lies below the grip, at least 0 | 0.03 |
+| `stiffness_lateral_n_m`, `stiffness_axial_n_m` | N/m | Give of the grip as the part feels it, along x and y, and along z | 1e5, 1e5 |
+| `stiffness_tilt_nm_rad`, `stiffness_twist_nm_rad` | N m/rad | Tilting about x and y, turning about z | 200, 200 |
+| `compliance_damping_ratio` | – | Damping ratio of the part in each of these directions, at least 0 | 0.05 |
+| `lose_slip_m` | m | A part that has slipped this far is lost | 0.01 |
+
+The checks `part-slip` and `part-placed` need `ratings.part_slip_tolerance_m` and `ratings.part_place_tolerance_m` (m).
+
+With the example the cup grips in 0.12 ln(80/20) = 0.166 s, lets go in 0.03 ln 8 = 0.062 s and holds 42.4 N. The example values are typical of vendors' catalogues (Festo, Schmalz, Piab) but not taken from one.
 
 ## `[tolerances]`
 

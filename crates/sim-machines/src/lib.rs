@@ -38,6 +38,7 @@ pub static MACHINES: &[&MachineEntry] = &[
     &machine_tripod::ENTRY,
     &machine_wafer_handler::ENTRY,
     &machine_crank_cam::TOGGLE_PRESS,
+    &machine_crank_cam::TOGGLE_PRESS_SCREW,
     &machine_joint_kit::ARM_ON_TRACK,
     &machine_winder::ENTRY,
     &machine_hexapod_rotary::ENTRY,

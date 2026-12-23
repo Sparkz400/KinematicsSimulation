@@ -37,7 +37,7 @@ const fn family(key: &'static str, template: &'static str) -> Family {
 }
 
 /// The families the dialog offers: every machine file of `machines/`.
-pub static FAMILIES: [Family; 18] = [
+pub static FAMILIES: [Family; 20] = [
     family("ui-new-family-axis", include_str!("../../../../machines/single-axis.toml")),
     family("ui-new-family-gantry", include_str!("../../../../machines/t-gantry.toml")),
     family("ui-new-family-delta", include_str!("../../../../machines/delta-d3.toml")),
@@ -54,7 +54,9 @@ pub static FAMILIES: [Family; 18] = [
     family("ui-new-family-lift", include_str!("../../../../machines/induction-lift.toml")),
     family("ui-new-family-scissor", include_str!("../../../../machines/scissor-lift.toml")),
     family("ui-new-family-stepper", include_str!("../../../../machines/stepper-axis.toml")),
+    family("ui-new-family-stepper-servo", include_str!("../../../../machines/stepper-servo-axis.toml")),
     family("ui-new-family-pneumatic", include_str!("../../../../machines/pneumatic-axis.toml")),
+    family("ui-new-family-servo-pneumatic", include_str!("../../../../machines/servo-pneumatic-axis.toml")),
     family("ui-new-family-scara", include_str!("../../../../machines/scara.toml")),
 ];
 

@@ -771,6 +771,7 @@ pub const CHECKS: [&str; 86] = [
     "motor-peak",
     "motor-thermal",
     "stepper-synchronism",
+    "stepper-torque-reserve",
     "motor-s1",
     "motor-speed",
     "pulley-torque",
@@ -823,6 +824,8 @@ pub const CHECKS: [&str; 86] = [
     "fits-space",
     "supply-power",
     "gripper-hold",
+    "part-slip",
+    "part-placed",
     "product-tip",
     "product-slip",
     "liquid-spill",
@@ -836,6 +839,10 @@ pub const CHECKS: [&str; 86] = [
     "parts-missed",
     "cushion-energy",
     "load-factor",
+    "cylinder-following",
+    "cylinder-accuracy",
+    "cylinder-valve",
+    "cylinder-stability",
 ];
 /// The parts of a motor's torque in the effect view, in the order of `TORQUE_PARTS`, and the torque itself.
 const BREAKDOWN_KEYS: [&str; 5] = [

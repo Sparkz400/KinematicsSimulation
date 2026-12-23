@@ -314,6 +314,18 @@ Stepper (`motor.kind = "stepper"`), in stepper: N = 50, k_t = k_E = 0.5 N m/A, R
 | A load of 1.3 T_hold for 30 ms, detent 0.05 N m | The rotor settles a whole number of electrical turns behind: lost full steps a multiple of four, at least four | 1 % of four steps | `a_load_above_the_holding_torque_slips_by_whole_multiples_of_four_full_steps` |
 | Jerk-limited ramps on 0.01 kg m² to 20 rad/s and to 55 rad/s | 80 % of the pull-out torque keeps in step, 110 % falls out (load angle past π); at 55 rad/s the pull-out torque 0.793 N m by hand (the voltage disc's centre (−0.570, 3.917) A, radius 3.454 A on the 2 A circle: Re I = 1.586 A) | 1e-3 N m | `a_ramp_beyond_the_pull_out_torque_stalls_and_one_at_80_percent_does_not` |
 | The stepper belt axis (`machines/stepper-axis.toml`), its cycle; with a 25 kg payload | Every check passes, load angle 0.42 rad, 44 % of the pull-out curve, no `motor-s1`; 26 kg · 5 m/s² · 0.016 m = 2.08 N m over the holding 1.11 N m: `stepper-synchronism` fails above π; the energy budget closes | 1e-6 (electrical), 1e-3 | `the_stepper_axis_runs_its_cycle_in_step_and_a_heavy_payload_makes_it_lose_steps`, motor_kinds |
+| Standstill current reduction | A stepper's holding torque and stiffness fall with the share, slipping above it; on the belt axis R I² = 0.9 · 3.5² = 11.025 W standing before the delay, 0.9 · 1.75² = 2.756 W after | 1e-3 | `the_reduced_current_at_standstill_holds_its_share_of_the_torque`; `a_standing_stepper_with_reduced_current_heats_a_quarter_as_much_and_still_runs_its_cycle`, motor_kinds |
+
+Closed-loop stepper (`drive.stepper_control = "closed_loop"`), in stepper_foc: the same motor of round numbers on 24 V with an encoder, current loop T = 0.25 ms.
+
+| What is compared | Against | Tolerance | Test |
+| --- | --- | --- | --- |
+| A torque step at rest and at 20 rad/s | 1 − 0.7531⁴ = 0.6783 of the setpoint after T (four steps of the sampled loop); the electrical energy is copper loss, work and magnetic energy | 5e-3; 2e-7 J of 0.2 J | `the_torque_follows_its_setpoint_with_the_current_loops_time_constant` |
+| Torque over speed | 40 rad/s: 26 i² + 40 i − 176 = 0, 1.9439 A, 0.9719 N m; 60 rad/s: none without field weakening (back-EMF 30 V over 24 V), with it i_q = 1.4113 A at i_d = −1.4171 A, 0.7057 N m; the running drive delivers 0.70 N m there | 1e-4; 1 % | `field_weakening_gives_the_hand_calculated_torque_above_the_voltage_limit` |
+| 1.3 N m against 1 N m for 10 ms | Pushed off by more than 0.195 rad, 1.5 of the open loop's slips of 0.1257 rad, and back at its setpoint after | 1e-4 rad | `an_overloaded_closed_loop_stepper_comes_back_to_its_setpoint` |
+| A wrong rotor angle | cos 60° = half the torque at a commutation 60° off; none with the encoder slipped by 1.8° | 1e-3 N m | `a_wrong_rotor_angle_costs_the_cosine_of_its_electrical_angle` |
+| The EMMT-ST-57-M by name | Festo's printed curves at 48 V: 0.47 N m at 1915 rpm and none past 2600 without, 0.6 N m at 1999 and 0.242 N m at 3782 rpm with field weakening | 2e-3 N m | `a_closed_loop_stepper_of_the_catalogue_has_the_makers_two_curves`, catalog_elements |
+| The belt axis under control (`machines/stepper-servo-axis.toml`), its cycle; with a 25 kg payload | Every check passes; 4.24e-4 kg m² · 937.5 rad/s² + friction = 0.52 N m of 1.1 N m, reserve at most 0.52 (0.42 with the belt's vibration); 25 kg leave none, and the axis still arrives | 0.1 electrical turn | `a_stepper_under_control_is_judged_by_its_torque_reserve_and_does_not_lose_its_position`, motor_kinds |
 
 Induction motor (`motor.kind = "induction"`), in induction: four poles, 400 V, 50 Hz, 1440 rpm, R_s = 4.5 Ω, R_r = 3.5 Ω, L_m = 0.45 H, both leakages 0.02 H, 600 V DC link.
 
@@ -735,6 +747,11 @@ The cylinder of `sim_components::pneumatic` (unit tests there, a DSBC-32-like cy
 | Balance of the open cylinder over an extend and a retract stroke with seals, cushions and heat transfer | Δ(energy) = enthalpy from the supply − to the exhaust + heat from the wall − seal and damper work, each integrated as a state | 1e-6 of the enthalpy drawn | `the_enthalpy_flows_balance_the_energy_of_an_open_cylinder` |
 | Step convergence: stroke time at the sub-step 15.6 µs and half of it; the machine file's stroke times at 4 and 8 sub-steps | the same | 1 % | `the_stroke_time_converges_with_the_step`, `halving_the_step_leaves_the_stroke_time` |
 | Checks of the shipped cycle | Impact energy ½ · 1.0 kg · 0.2156² = 0.023 J (within 30 %: the piston still swings about its steady speed) against 0.4 J; load factor 9.807 N / 414.7 N = 0.0236 against 0.7; a rating of 0.01 J fails | as said | `the_cylinder_s_checks_are_judged` |
+| The spool's frequency for 95 Hz at −3 dB and ζ 0.7; an edge half open in series with the tube; the mass flow through it | ω = 596.90 / 1.01005 = 590.96 1/s; (0.825⁻³ + 3⁻³)^(−1/3) = 0.81936 l/(s bar); with b = 0.0663 at a ratio of 0.1445 6.78556e-3 kg/s | 1e-5 | `a_proportional_valve_meters_by_its_spool_s_place` |
+| The spool driven at its limit frequency by 1 % | amplitude 1 % / √2 | 0.2 % | the same |
+| Pressure behind a closed centre, and the piston's frequency on it, 0.5 kg in mid-stroke | 531 054 Pa; ω0² = κ (p1 A1²/V1 + p2 A2²/V2) / m = 39 025.7 1/s², 31.44 Hz | 1e-5; 1e-4; ringing 0.2 % | `the_piston_rings_at_the_frequency_the_loop_reckons_with` |
+| A rod of 0.5 kg that goes 100 mm out along a free carriage, 7.885 kg in all with belt and rotor | the carriage goes 100 · 0.5 / 7.885 = 6.341 mm back | 0.2 % | `a_cylinder_along_its_carriage_pushes_it_back` |
+| The servo-pneumatic Z sent to x 0.3 m, z 40 mm | there within 0.1 mm and 0.5 mm; every check passes; with `loop_damping = 1.5` the stability check says 1000 and the valve works more than twice as hard | as said | `a_servo_pneumatic_axis_follows_its_setpoint_and_its_margins_tell_when_it_cannot` |
 | A cylinder too stiff for the step | refused with `error-cylinder-unstable` (1e-9 m³ dead volume) | – | `a_cylinder_too_stiff_for_the_step_is_refused`, `..._in_a_file` |
 
 ## Hand calculations: winder with dancer
@@ -794,6 +811,20 @@ Pythagoras and central differences for the rates, not from the closed-form chain
 | Energy of a forming stroke | Into the part 22 J (the table's area) less 12000 u − 1e6 u² over the last u = 0.2308 mm, 19.284 J; into the frame F² / 2k = 1.331 J; 20.615 J; the motor's Σ τ Δφ from rest 5.5 mm above to rest at the dead centre, rigid and loss-free | 1 % | `a_forming_stroke_takes_the_hand_worked_energy_from_the_motor` |
 | Friction feedforward from the model | (1 N m + 0.2 · 2 rad/s) / (10 · 0.97) + 0.05 + 2e-4 · 20 = 0.1983299 N m, and the loss on the links' and ram's −0.071793 N m at a steady crank: 0.1981079 forward, −0.1985519 backward | 1e-6 | `the_steady_friction_is_the_hand_calculated_one` |
 | Standard suite, verdicts | The suite (with gravity: the middle of the crank's range lies where the ram's weight pulls towards the dead centre, stable); the shipped cycle and `toggle-press-cam.toml` pass every verdict | suite's | `toggle_press_passes_the_standard_suite`, `every_default_cycle_and_every_cam_passes_its_verdicts` |
+
+### Screw-driven form
+
+`toggle-press-screw` (tests in `src/toggle_screw_tests.rs`): the same links, the trunnion at (0.32, −0.15) m, the links
+stretched at 95 mm of the nut's travel. The independent numbers come from the triangle O-knee-trunnion, central
+differences, and the thrust worked out twice (forces on the bodies, work of the whole).
+
+| What is compared | Against | Tolerance | Test |
+| --- | --- | --- | --- |
+| Ram and ratio | 21 mm before the dead centre φ = 0.1404860, the ram 2.955582 mm up, x' = 0.2830365; 85 mm: 0.6156138, 55.07426 mm, 1.554132; at it φ' = −1/a = −6.666667, x' = 0, x'' = −(1/a + 1/b) = −13.333333 1/m, α'' = −1/(a e) = −20.833333 1/m²; every rate the difference of its position; the inverse | 1e-6 | `the_nut_moves_the_ram_as_the_hand_worked_triangle` |
+| Reflected mass, thrust | 2/3 + 1.5 + 1 = 3.166667 kg at the dead centre; the thrust from the forces on ram, links, knee and housing = M q̈ + h + F x' at five states | 1e-6 | `the_screw_s_thrust_by_the_forces_is_the_one_by_the_work` |
+| Holding the press force | 12.2 mm before the dead centre F = (10000 + 4e6 · (1 − 0.993979) · 1e-3) / 1.08 = 9281.56 N behind 185.6 µm of the frame's stretch, x' = 0.1632345: thrust 1515.07 N, motor 1515.07 · 0.01 / 2π = 2.41131 N m, in the running machine, where the screw's give costs 8 N at the ram | 1 N; 3e-3 N m | `the_motor_holds_the_press_force_through_the_screw_and_the_knee` |
+| Capacity, buckling, speed | 15 · 2π / 0.01 · 0.9 = 8482.30 N of thrust, 5457.9 N at the ram 55 mm up; buckling 0.25 π² E I / l² = 38.89 kN over 2; the free shaft's first critical speed 7034 r/min, 0.8 of it allowed; C0a / 2 = 13 kN | 0.1 N; 5 N; 1 r/min | `the_screw_is_checked_for_speed_and_buckling_and_bounds_the_press_force` |
+| Standard suite, verdicts | The suite; the shipped cycle and `toggle-press-screw-cam.toml` pass every verdict | suite's | `screw_toggle_press_passes_the_standard_suite`, `every_default_cycle_and_every_cam_passes_its_verdicts` |
 
 ## Hand calculations: indexing table
 
@@ -1305,6 +1336,23 @@ Tests in [`liquid.rs`](../crates/sim-components/src/liquid.rs) and [`sim-machine
 | The belt axis at 1.8 m/s² for one period, undamped, unshaped and shaped | 9.18 mm × 1.777 = 16.3 mm (40 modes), 9.2 mm | within 5 % |
 | A 2 kg cart without a drive under the cup, let go with the water at 0.05 rad | 3.02 Hz × √(1 + m₁/M) = 3.167 Hz, 0.24 mm from end to end | 3.167 Hz, within 2 % |
 | The belt axis carrying 1.70 kg of water, half a period after the start | m₁ a r / i = 2.22e-3 N m more than the same mass held fast | 2.33e-3 N m; the energy budget closes |
+
+## Hand calculations: the gripper as a moving body
+
+Tests in [`grasp.rs`](../crates/sim-components/src/grasp.rs) and [`sim-machines/tests/grasp.rs`](../crates/sim-machines/tests/grasp.rs).
+
+| Quantity | By hand | Simulated |
+| --- | --- | --- |
+| Cups of 10 cm² on 20 cm³, 1.6e-4 m³/s to 80 kPa, leak 0.4e-4 m³/s | 64 kPa in the end, 0.1 s: 40.456 N after 0.1 s; 60 kPa after 0.27726 s; let go at 10 kPa after 0.046408 s | within 1e-5 |
+| Electric jaws, 5 mm at 0.05 m/s, 60 N, fingers 1e5 N/m | 40 N after 108.28 ms, 60 N in the end | within 0.4 % |
+| Pneumatic jaws, 1 cm² at 6 bar, with 3 N of friction | 60 N, 57 N | within 0.1 %, 0.5 % |
+| Their chamber of 3 cm³ filling through 0.3 l/(s bar) while choked | 6.9935e7 Pa/s: 1.5596 ms | within 0.2 % |
+| 1 kg on 1e4 N/m at 5 m/s², undamped | furthest back 1 mm after 31.42 ms; +5 cos(100 t) N on the machine | within 0.1 %, 0.02 N |
+| Centre 50 mm below the grip, 20 N m/rad, 5 m/s² | 0.25 / 20.4903 = 0.0122009 rad, 1.110 mm off | within 1e-4 |
+| Cups that pull with twice the weight, μ 0.5, at 4 and 6 m/s² | stays; slips 5.48 mm in 0.1 s | 0; within 2 % |
+| Jaws at 60 N, μ 0.05, under 1 kg | falls with 3.807 m/s²: 4.76 mm in 50 ms | within 3 % |
+| A free carriage of 6.385 kg with 2 kg on 1e5 N/m | 24.520 ms (28.10 ms were the carriage held), as wide after 0.4 s | within 0.5 %, 2 % |
+| The portal with jaws and with cups | every check passes, the energy budget closes | |
 
 ## Hand calculations: pressing, fixed stops
 

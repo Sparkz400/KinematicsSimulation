@@ -192,6 +192,13 @@ fn of_motor(
                 label("Mmax", m.hardest[1], "N m", "term-have-torque"),
             ],
         ),
+        "stepper-torque-reserve" => formula(
+            "1 - M / Mmax",
+            vec![
+                label("M", m.hardest[0], "N m", "term-ask-torque"),
+                label("Mmax", m.hardest[1], "N m", "term-have-torque"),
+            ],
+        ),
         "motor-thermal" if v.value.is_finite() => {
             let p = DriveParams::from_config(own, 1.0, 1.0)?;
             let iron = p.iron_heating(m.iron_loss) * p.thermal_nodes.map_or(1.0, |n| 1.0 - n.winding_share);
@@ -395,6 +402,7 @@ fn section(check: &str) -> &'static str {
         "drive-current" | "drive-peak-current" => "drive-current-limit",
         "drive-overload" => "drive-overload",
         "stepper-synchronism" => "stepper-motor",
+        "stepper-torque-reserve" => "closed-loop-stepper",
         "dc-link-energy" | "dc-link-overvoltage" | "braking-resistor-continuous" | "braking-resistor-peak" => {
             "dc-link-and-braking-chopper"
         }
@@ -405,6 +413,7 @@ fn section(check: &str) -> &'static str {
         "collision" | "self-collision" | "fits-space" => "obstacles-and-crash",
         "press-force" | "press-overshoot" | "press-travel" | "press-margin" => "pressing-and-fixed-stops",
         "liquid-spill" => "liquids",
+        "part-slip" | "part-placed" => "the-gripper-as-a-moving-body",
         "product-tip" | "product-slip" | "gripper-hold" => "a-product-that-tips-or-slips",
         "balancer-stroke" | "balancer-rope" | "brake-holds-alone" => "weight-balancers",
         "beam-deflection" | "beam-stress" | "stand-first-mode" | "stand-stress" => "stands-and-beams-of-profiles",

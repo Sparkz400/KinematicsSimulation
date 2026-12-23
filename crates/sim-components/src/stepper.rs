@@ -18,12 +18,29 @@
 //! kept within the supply, the DC link voltage (`drive.bus_voltage_v`, the simulated link with effects.dc_link): a
 //! two-phase bridge gives a phase +-U. So the current falls short of its setpoint at speed, and the torque with it: the
 //! pull-out curve (`Stepper::pull_out`).
+//!
+//! effects.standstill_current_reduction: once the step generator has stood on one microstep for
+//! `drive.standstill_delay_s`, the drive sets `drive.standstill_current_share` of its current, and all of it again with the
+//! next microstep. Meanwhile the magnetic spring has that share of its stiffness and holding torque and the winding the
+//! share's square of its heat.
+//!
+//! With an encoder on the motor the drive can close its loops (`drive.stepper_control = "closed_loop"`): `stepper_foc`.
 
-use crate::drive::{Drive, DriveMode, DriveParams, WINDING_PER_DC_LINK, quantise};
+use crate::drive::{Drive, DriveMode, DriveParams, Phases, WINDING_PER_DC_LINK, quantise};
 use sim_core::{Config, ConfigError};
 use std::f64::consts::TAU;
 
+pub(crate) use crate::stepper_foc::closed_loop;
+
 type Result<T> = std::result::Result<T, ConfigError>;
+
+/// effects.standstill_current_reduction: the share of the current the open-loop drive leaves its motor once it has stood
+/// for `delay` seconds.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Standstill {
+    pub share: f64,
+    pub delay: f64,
+}
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Stepper {
@@ -37,21 +54,43 @@ pub struct Stepper {
     pub current: f64,
     /// The torque over speed (rad/s, N m) a named motor's maker prints; empty without one. It limits `torque_curve`.
     pub printed: Vec<[f64; 2]>,
+    /// `drive.stepper_control = "closed_loop"`: field-oriented on the encoder's angle (`stepper_foc`).
+    pub closed: bool,
+    /// Open loop: the current reduction at standstill, if it is on.
+    pub standstill: Option<Standstill>,
 }
 
 impl Stepper {
     pub fn from_config(cfg: &Config) -> Result<Self> {
         let teeth = cfg.positive("motor.rotor_teeth")?;
-        let microsteps = cfg.positive("drive.microsteps")?;
-        if microsteps.fract() != 0.0 || microsteps > 4096.0 {
-            return Err(ConfigError::Invalid("drive.microsteps".into()));
+        // A closed loop has no step count and no current of its own: the torque asks for it.
+        let closed = closed_loop(cfg)?;
+        let (mut microstep, mut current) = (0.0, 0.0);
+        if !closed {
+            let microsteps = cfg.positive("drive.microsteps")?;
+            if microsteps.fract() != 0.0 || microsteps > 4096.0 {
+                return Err(ConfigError::Invalid("drive.microsteps".into()));
+            }
+            (microstep, current) = (TAU / (4.0 * teeth * microsteps), cfg.positive("drive.stepper_current_a")?);
         }
+        let reduced = "effects.standstill_current_reduction";
+        let standstill = if cfg.get(reduced).is_ok() && cfg.bool(reduced)? {
+            if closed {
+                return Err(ConfigError::Part("error-effect-not-modelled", reduced.into()));
+            }
+            let share = cfg.positive("drive.standstill_current_share")?;
+            if share > 1.0 {
+                return Err(ConfigError::Invalid("drive.standstill_current_share".into()));
+            }
+            Some(Standstill { share, delay: cfg.non_negative("drive.standstill_delay_s")? })
+        } else {
+            None
+        };
         let detent = if cfg.get("effects.detent_torque").is_ok() && cfg.bool("effects.detent_torque")? {
             cfg.non_negative("motor.detent_torque_nm")?
         } else {
             0.0
         };
-        let current = cfg.positive("drive.stepper_current_a")?;
         let printed = match cfg.f64s("motor.pull_out_speed_rad_s") {
             Err(ConfigError::Missing(_)) => Vec::new(),
             speeds => {
@@ -62,7 +101,7 @@ impl Stepper {
                 speeds.into_iter().zip(torques).map(|(w, t)| [w, t]).collect()
             }
         };
-        Ok(Self { teeth, detent, microstep: TAU / (4.0 * teeth * microsteps), current, printed })
+        Ok(Self { teeth, detent, microstep, current, printed, closed, standstill })
     }
 
     /// The torque of phase currents at the rotor's electrical angle `e`.
@@ -78,6 +117,9 @@ impl Stepper {
 
     /// The drive enabled at `pos`: the windings count from there, a full step, and the current vector stands on it.
     pub(crate) fn at_rest(&self, d: &mut Drive, p: &DriveParams, pos: f64) {
+        if self.closed {
+            return self.holding(d, p, pos, pos, d.torque);
+        }
         // The first enable puts the electrical zero (and the detent's) where the rotor stands; later ones keep it
         // (`re_enabled`).
         let x = [self.current, 0.0, 0.0, 0.0];
@@ -93,6 +135,9 @@ impl Stepper {
     /// starts at `pos`). The rotor is not moved: the magnetic spring pulls it there by the model's dynamics, from its load
     /// angle (at most a half full step) on.
     pub(crate) fn re_enabled(&self, d: &mut Drive, p: &DriveParams, pos: f64, origin: f64) {
+        if self.closed {
+            return self.holding(d, p, pos, origin, d.torque);
+        }
         let full = TAU / (4.0 * self.teeth);
         let snapped = origin + ((pos - origin) / full).round() * full;
         let e = (self.teeth * (snapped - origin)).rem_euclid(TAU);
@@ -152,9 +197,13 @@ impl Stepper {
         };
         let (r, supply) = (d.winding_resistance(p), d.max_voltage(p) / WINDING_PER_DC_LINK);
         // The drive's amplitude less what an injected fault leaves of its current; an open phase takes none.
-        let (amplitude, open) = (self.current * d.faults.limit_scale, d.faults.phase_open);
+        let (limit_scale, open) = (d.faults.limit_scale, d.faults.phase_open);
         let ph = &mut d.phases;
-        ph.electrical = self.teeth * quantise(ph.command - ph.origin, self.microstep);
+        let before =
+            std::mem::replace(&mut ph.electrical, self.teeth * quantise(ph.command - ph.origin, self.microstep));
+        ph.stood = if ph.electrical == before { ph.stood + dt } else { 0.0 };
+        let amplitude = self.current * limit_scale * self.standstill_share(&d.phases);
+        let ph = &mut d.phases;
         let set = [if open { 0.0 } else { amplitude * ph.electrical.cos() }, amplitude * ph.electrical.sin()];
         // The voltage that takes i to its setpoint over the step, i(dt) = i_inf + (i - i_inf) a, a = exp(-R dt / L),
         // with i_inf = (u - emf) / R and the back-EMF of the step's start.
@@ -176,14 +225,22 @@ impl Stepper {
         d.iron_loss = 0.0;
     }
 
+    /// The share of its current the open-loop drive has set: `Standstill::share` once it has stood for the delay, else 1.
+    pub fn standstill_share(&self, ph: &Phases) -> f64 {
+        self.standstill.filter(|s| ph.stood >= s.delay).map_or(1.0, |s| s.share)
+    }
+
     /// The step done: the current vector's amplitude, the torque at the rotor's angle and the load angle.
     pub(crate) fn stepped(&self, d: &mut Drive, p: &DriveParams) {
         let ph = &mut d.phases;
         let e = self.teeth * (ph.angle - ph.origin);
         let i = [ph.x[0], ph.x[1]];
-        ph.load_angle = ph.electrical - e;
         d.current = i[0].hypot(i[1]);
         d.torque = self.torque(p, i, e);
+        if self.closed {
+            return;
+        }
+        ph.load_angle = ph.electrical - e;
         // Open loop nothing asks for a torque: what it gives is judged against the pull-out curve.
         (d.torque_demand, d.torque_command) = (d.torque, d.torque);
     }
@@ -194,27 +251,32 @@ impl Stepper {
     /// torque is kt Re(I) and V = Z I + E: Re(I) at its highest over the intersection of the disc |I| <= I and the disc
     /// |I + E / Z| <= U / |Z|. Without detent torque, cold winding.
     pub fn pull_out(&self, p: &DriveParams, speed: f64, supply: f64) -> f64 {
-        p.kt * most_in_phase(p, self, speed.abs(), supply, 1.0)
+        p.kt * most_in_phase(p, self.teeth, self.current, speed.abs(), supply, 1.0)
     }
 
     /// The braking counterpart of `pull_out`: the back-EMF helps the current.
     pub fn braking(&self, p: &DriveParams, speed: f64, supply: f64) -> f64 {
-        p.kt * most_in_phase(p, self, speed.abs(), supply, -1.0)
+        p.kt * most_in_phase(p, self.teeth, self.current, speed.abs(), supply, -1.0)
     }
 
     /// (lowest, highest) torque at a speed, as `DriveParams::torque_curve`: the pull-out curve and its braking side. Motoring
     /// it is the lower of `pull_out` and the maker's printed curve (`printed`): the circuit alone gives the full current up
-    /// to about twice the speed at which Festo's curves of the EMMT-ST begin to fall.
+    /// to about twice the speed at which Festo's curves of the EMMT-ST begin to fall. Closed loop `closed_loop_torque`
+    /// takes the place of the pull-out curve.
     pub fn torque_curve(&self, p: &DriveParams, speed: f64, supply: f64) -> (f64, f64) {
         let printed = crate::drive::interpolate_clamped(&self.printed, speed.abs()).unwrap_or(f64::INFINITY);
-        let (motoring, braking) = (self.pull_out(p, speed, supply).min(printed), self.braking(p, speed, supply));
+        let (motoring, braking) = if self.closed {
+            self.closed_loop_torque(p, speed.abs(), supply)
+        } else {
+            (self.pull_out(p, speed, supply), self.braking(p, speed, supply))
+        };
+        let motoring = motoring.min(printed);
         if speed >= 0.0 { (-braking, motoring) } else { (-motoring, braking) }
     }
 }
 
-/// The highest Re(I) over |I| <= I_max and |Z I + sign E| <= U (see `Stepper::pull_out`).
-fn most_in_phase(p: &DriveParams, s: &Stepper, speed: f64, supply: f64, sign: f64) -> f64 {
-    let (limit, teeth) = (s.current, s.teeth);
+/// The highest Re(I) over |I| <= `limit` and |Z I + sign E| <= U (see `Stepper::pull_out`).
+pub(crate) fn most_in_phase(p: &DriveParams, teeth: f64, limit: f64, speed: f64, supply: f64, sign: f64) -> f64 {
     if !supply.is_finite() {
         return limit;
     }
@@ -268,6 +330,8 @@ mod tests {
                 microstep: TAU / (4.0 * 50.0 * 16.0),
                 current: 2.0,
                 printed: Vec::new(),
+                closed: false,
+                standstill: None,
             }),
             ..crate::drive::tests::params()
         }
@@ -355,6 +419,30 @@ mod tests {
         assert!((load_angle - 0.99f64.asin()).abs() < 2e-3, "{load_angle}");
         assert!((angle + 0.99f64.asin() / 50.0).abs() < 1e-4, "{angle}");
         assert!((current - 2.0).abs() < 1e-6, "{current}");
+    }
+
+    /// effects.standstill_current_reduction by hand: half the current after 0.1 s at standstill holds half the torque,
+    /// 0.5 * 1 = 0.5 N m, so a load of 0.4 N m sits at asin(0.4 / 0.5) = 53.1 degrees instead of asin(0.4) = 23.6, and the
+    /// winding takes R (I / 2)^2 = 1 W instead of 4. A load of 0.6 N m, which the full current holds, pulls the rotor
+    /// out of step once the current is down. A step commanded brings the full current back.
+    #[test]
+    fn the_reduced_current_at_standstill_holds_its_share_of_the_torque() {
+        let mut p = params();
+        let Motor::Stepper(s) = &mut p.motor else { unreachable!() };
+        s.standstill = Some(Standstill { share: 0.5, delay: 0.1 });
+        let still = |load: f64| run(&p, 1e-4, 4e-3, move |t| load * (t / 0.05).min(1.0), |_| [0.0; 3], 0.6);
+        let trace = still(0.4);
+        let before = trace[(0.099 / 62.5e-6) as usize];
+        assert!((before[4] - 2.0).abs() < 1e-3 && (before[3] - 0.4f64.asin()).abs() < 0.05, "{before:?}");
+        let [_, _, _, load_angle, current] = *trace.last().unwrap();
+        assert!((current - 1.0).abs() < 1e-6 && (p.resistance * current * current - 1.0).abs() < 1e-5, "{current} A");
+        assert!((load_angle - 0.8f64.asin()).abs() < 2e-3, "{load_angle}");
+        let lost = still(0.6).last().unwrap()[1];
+        assert!(lost.abs() > TAU / 50.0, "still in step at {lost}");
+        // Moving again from 0.3 s on, slowly: the full current, on every microstep up to 0.1 s after the last.
+        let set = |t: f64| if t < 0.3 { [0.0; 3] } else { [0.5 * (t - 0.3), 0.5, 0.0] };
+        let moving = run(&p, 1e-4, 4e-3, |_| 0.4, set, 0.5);
+        assert!(moving[(0.32 / 62.5e-6) as usize..].iter().all(|r| (r[4] - 2.0).abs() < 1e-3));
     }
 
     /// The rotor on the magnetic spring: stiffness N T_hold = 50 N m/rad at small angles, so with J = 1e-4 kg m^2 it rings

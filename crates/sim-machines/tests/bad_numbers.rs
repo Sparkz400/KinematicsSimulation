@@ -257,6 +257,7 @@ default_config! {
     default_tripod: "tripod";
     default_wafer_handler: "wafer-handler";
     default_toggle_press: "toggle-press";
+    default_toggle_press_screw: "toggle-press-screw";
     default_arm_on_track: "arm-on-track";
     default_winder: "winder";
     default_hexapod_rotary: "hexapod-rotary";
@@ -281,6 +282,8 @@ shipped_config! {
     config_arm7_tool: "urdf-arm", "crates/machine-joint-kit/config/arm7-tool.toml";
     config_scara_tool: "scara", "crates/machine-joint-kit/config/scara-tool.toml";
     config_toggle_press_cam: "toggle-press", "crates/machine-crank-cam/config/toggle-press-cam.toml";
+    config_toggle_press_screw_cam: "toggle-press-screw",
+        "crates/machine-crank-cam/config/toggle-press-screw-cam.toml";
     config_arm_on_track_tool: "arm-on-track", "crates/machine-joint-kit/config/arm-on-track-tool.toml";
     config_geneva_drive_cam: "geneva-drive", "crates/machine-crank-cam/config/geneva-drive-cam.toml";
     config_cam_indexer_cam: "cam-indexer", "crates/machine-crank-cam/config/cam-indexer-cam.toml";
@@ -301,8 +304,10 @@ machine_file! {
     file_scissor_lift: "scissor-lift.toml";
     file_scara: "scara.toml";
     file_screw_portal: "screw-portal.toml";
+    file_servo_pneumatic_axis: "servo-pneumatic-axis.toml";
     file_single_axis: "single-axis.toml";
     file_stepper_axis: "stepper-axis.toml";
+    file_stepper_servo_axis: "stepper-servo-axis.toml";
     file_t_gantry: "t-gantry.toml";
     file_xyz_portal: "xyz-portal.toml";
 }
