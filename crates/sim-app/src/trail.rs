@@ -319,8 +319,8 @@ mod tests {
     use super::*;
 
     fn point(i: usize) -> TrailPoint {
-        // A path of straight runs and arcs of 3 cm radius, a point per 0.1 mm, up to 0.1 mm off the plan.
-        let s = i as f64 * 1e-4;
+        // A path of straight runs and arcs of 3 cm radius, a point per millimetre, up to 0.1 mm off the plan.
+        let s = i as f64 * 1e-3;
         let turn = s / 0.03;
         let at = if (i / 1500).is_multiple_of(2) { [s, 0.0, 0.0] } else { [s, 0.03 * turn.sin(), 0.03 * turn.cos()] };
         let speed = 0.5 + 0.5 * (s * 7.0).sin();
@@ -344,13 +344,22 @@ mod tests {
             |t: &Trail| -> Vec<TrailPoint> { t.pieces.iter().flat_map(|p| p.line(f64::INFINITY)).copied().collect() };
         assert_eq!(line(&trail), line(&at_once));
         let thinned = line(&trail);
-        assert!(thinned.len() < points.len() / 5, "{} points", thinned.len());
+        assert!(thinned.len() < points.len() / 3, "{} points", thinned.len());
         let (low, high) = trail.range().unwrap();
         assert_eq!(trail_range(&points, FORM.by), Some((low, high)));
         for p in &points {
             let after = thinned.partition_point(|k| k.time < p.time);
             let (a, b) = (&thinned[after.saturating_sub(1)], &thinned[after]);
-            assert!(FORM.stands_for(a, b, p, high - low), "at {} s", p.time);
+            // Measured here, not by what thins it: from the point to the line between its neighbours.
+            let off = |of: fn(&TrailPoint) -> [f64; 3]| {
+                let [a, b, p] = [a, b, p].map(|p| bevy::math::DVec3::from(of(p)));
+                let t = ((p - a).dot(b - a) / (b - a).length_squared().max(1e-30)).clamp(0.0, 1.0);
+                (a + (b - a) * t - p).length()
+            };
+            let (at, planned) = (off(|p| p.at), off(|p| p.planned));
+            assert!(at < 5.1e-5 && planned < 5.1e-5, "{at} and {planned} m off at {} s", p.time);
+            let near = 1.01 * (high - low) / 200.0;
+            assert!(p.speed > a.speed.min(b.speed) - near && p.speed < a.speed.max(b.speed) + near, "at {} s", p.time);
         }
     }
 
