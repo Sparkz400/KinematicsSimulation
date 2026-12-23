@@ -123,19 +123,21 @@ pub fn line_parts(
     set: &[String],
 ) -> Result<(&'static MachineEntry, Config), String> {
     let refused = |e: ConfigError| format!("{}: {}", e.key(), e.detail());
-    // A file one of these names (a cam's table, an arm's URDF) is held to the same rule, before anything opens it.
-    let near = |text: &str| -> Result<(), String> {
-        // What is no TOML or JSON names nothing; whoever reads it says what is wrong with it.
-        let text = json_to_toml(text).unwrap_or(text.into());
-        let files = text.parse().map_or(Vec::new(), |t: toml::Table| sim_core::config::named_files(&t));
-        files.iter().try_for_each(|(_, name)| beside(folder, name).map(|_| ()))
-    };
-    set.iter().try_for_each(|s| near(s))?;
+    // A file one of these names (a cam's table, an arm's URDF) is held to the same rule, before anything opens it: read
+    // off what the parsed config holds, so that no other reading of the text can miss one.
+    let near = |files: Vec<(String, String)>| files.iter().try_for_each(|(_, name)| beside(folder, name).map(|_| ()));
     let entry = match find(machine) {
         Some(entry) => entry,
         None if machine.contains('.') => {
             let path = beside(folder, machine)?;
-            near(&std::fs::read_to_string(&path).map_err(|e| format!("{machine}: {e}"))?)?;
+            // A URDF is no table and names no config's files; any other file has to parse before it is opened as one.
+            if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("urdf")) {
+                let text = std::fs::read_to_string(&path).map_err(|e| format!("{machine}: {e}"))?;
+                let json = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json"));
+                let text = if json { json_to_toml(&text).map_err(refused)? } else { text };
+                let table: toml::Table = text.parse().map_err(|e: toml::de::Error| format!("{machine}: {e}"))?;
+                near(sim_core::config::named_files(&table))?;
+            }
             load_file(&path).map_err(|e| e.to_string())?
         }
         None => return Err(format!("no machine {machine}")),
@@ -143,13 +145,15 @@ pub fn line_parts(
     let mut cfg = match config {
         Some(file) => {
             let text = std::fs::read_to_string(beside(folder, file)?).map_err(|e| format!("{file}: {e}"))?;
-            near(&text)?;
             Config::parse(&text).map_err(|e| format!("{file}: {}: {}", e.key(), e.detail()))?
         }
         None => entry.config(),
     };
+    near(cfg.named_files())?;
     for assignment in set {
         sim_components::set_config_text(entry, &mut cfg, assignment).map_err(refused)?;
+        // Each before the next, which may build the machine and so open the file.
+        near(cfg.named_files())?;
     }
     Ok((entry, cfg))
 }

@@ -155,10 +155,13 @@ fn a_project_names_only_files_reached_from_its_folder() {
         let text = format!("[project]\nname = \"P\"\n[offer]\nlogo = '{name}'\n");
         assert!(sim_machines::project_file(&text, folder).err().unwrap().contains("relative"), "{name}");
     }
-    // Nor through a value of the config.
-    let set = ["cam.table_file = '//host/share/a.csv'".to_string()];
-    let id = sim_machines::MACHINES[0].id;
-    assert!(sim_machines::line_parts(folder, id, None, &set).err().unwrap().contains("relative"));
+    // Nor through a value of the config, also where the assignment's own reader trims what TOML does not take as a space.
+    for around in ["", "\u{a0}", "\n"] {
+        let set = [format!("{around}cam.table_file{around} = '//host/share/a.csv'")];
+        let cam = |m: &&&sim_core::MachineEntry| m.config().get("cam.table_file").is_ok();
+        let id = sim_machines::MACHINES.iter().find(cam).unwrap().id;
+        assert!(sim_machines::line_parts(folder, id, None, &set).err().unwrap().contains("relative"), "{set:?}");
+    }
     #[cfg(windows)]
     assert!(sim_machines::beside(folder, "C:/a.png").is_err() && sim_machines::beside(folder, "C:a.png").is_err());
     assert_eq!(sim_machines::beside(folder, "../a.toml").unwrap(), folder.join("../a.toml"));
