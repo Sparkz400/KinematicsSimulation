@@ -56,7 +56,7 @@ fn texts(lang: &str, entry: &MachineEntry) -> Translations {
 struct Args(Vec<String>);
 
 /// Options every command takes, each with a value.
-const COMMON: [&str; 15] = [
+const COMMON: [&str; 16] = [
     "--machine-file",
     "--config",
     "--catalog",
@@ -70,6 +70,7 @@ const COMMON: [&str; 15] = [
     "--set",
     "--resize",
     "--fault",
+    "--frame",
     "--out",
     "--lang",
 ];
@@ -104,9 +105,9 @@ const PART_OPTIONS: [(&str, &str); 7] = [
 const MOTIONS: [&str; 4] = ["--cycle", "--move", "--trajectory", "--path"];
 
 /// `--fault PART:KIND[:SEVERITY[:START_S]]` (severity 1 and start 0 where left out), as the one `--set fault=[...]` that
-/// says the same (`[[fault]]` of the config): the words with the `--fault` pairs taken out and that `--set` last, and the
-/// first `--fault` word that does not read, if any.
-fn expand_faults(words: Vec<String>) -> (Vec<String>, Option<String>) {
+/// says the same (`[[fault]]` of the config), and `--frame` likewise: the words with those pairs taken out and the `--set`
+/// last, and the first such word that does not read, if any.
+fn expand_words(words: Vec<String>) -> (Vec<String>, Option<String>) {
     let (mut rest, mut faults, mut bad) = (Vec::new(), Vec::new(), None);
     let mut words = words.into_iter();
     while let Some(word) = words.next() {
@@ -127,6 +128,23 @@ fn expand_faults(words: Vec<String>) -> (Vec<String>, Option<String>) {
             }
             None => {
                 bad.get_or_insert(format!("--fault {value}"));
+            }
+        }
+    }
+    // `--frame X,Y,Z[,RX,RY,RZ]`: where the workpiece of `--path` lies, as the two config values that say the same.
+    while let Some(at) = rest.iter().position(|word| word == "--frame").filter(|at| at + 1 < rest.len()) {
+        let value = rest.drain(at..at + 2).next_back().unwrap_or_default();
+        let numbers: Option<Vec<f64>> =
+            value.split(',').map(|v| v.trim().parse().ok().filter(|v: &f64| v.is_finite())).collect();
+        match numbers {
+            Some(n) if n.len() == 3 || n.len() == 6 => {
+                rest.extend(["--set".to_string(), format!("program.frame_origin_m={:?}", &n[..3])]);
+                if n.len() == 6 {
+                    rest.extend(["--set".to_string(), format!("program.frame_turn_rad={:?}", &n[3..])]);
+                }
+            }
+            _ => {
+                bad.get_or_insert(format!("--frame {value}"));
             }
         }
     }
@@ -212,7 +230,7 @@ impl Args {
 }
 
 fn main() {
-    let (words, bad_fault) = expand_faults(std::env::args().skip(1).collect());
+    let (words, bad_word) = expand_words(std::env::args().skip(1).collect());
     let args = Args(words);
     if args.flag("--version") || args.flag("-V") {
         println!("sim-cli {}", env!("CARGO_PKG_VERSION"));
@@ -235,7 +253,7 @@ fn main() {
     }
     let entry = machine(&args).unwrap_or(MACHINES[0]);
     let tr = texts(lang, entry);
-    if let Some(arg) = bad_fault {
+    if let Some(arg) = bad_word {
         eprintln!("{}", tr.tr_arg("cli-error-bad-argument", &arg));
         std::process::exit(2);
     }
@@ -603,12 +621,19 @@ fn path_instead(args: &Args, entry: &MachineEntry, cfg: Config) -> Result<Config
     let Some(file) = args.option("--path") else { return Ok(cfg) };
     let text = read(file)?;
     let sim = Sim::new(entry, &cfg)?;
-    let speed = sim_components::program::orientation_speed_of(&cfg)?;
-    sim_components::program::read_with(file, &text, sim.machine.axes(), sim.control.planned_pos(), speed)
+    let reading = sim_components::program::Reading::of(&cfg)?;
+    sim_components::program::read_with(file, &text, sim.machine.axes(), sim.control.planned_pos(), &reading)
         .map_err(|e| Failure(e.key, format!("{file}:{}: {}", e.line, e.detail)))?;
+    tell_program(args, entry, &sim_components::program::notes(file, &text, &reading));
     let cfg = sim_components::sim::with_path(&cfg, file, &text, args.flag("--time-optimal"))?;
     Sim::new(entry, &cfg)?.plan_configured_path().transpose().map_err(|e| Failure(e.key, file.to_string()))?;
     Ok(cfg)
+}
+
+/// On the error stream: what is worth knowing about a program that reads (`program::notes`).
+fn tell_program(args: &Args, entry: &MachineEntry, notes: &[sim_components::program::Note]) {
+    let tr = texts(args.option("--lang").filter(|l| LANGUAGES.contains(l)).unwrap_or("en"), entry);
+    notes.iter().for_each(|(key, detail)| eprintln!("{}", tr.tr_arg(key, detail)));
 }
 
 /// The poses at times to run: those of `--trajectory FILE`, or the lines and arcs of `--path FILE` (format:
@@ -622,10 +647,12 @@ fn poses(args: &Args, sim: &Sim, cfg: &Config, tr: &Translations) -> Result<Opti
         return sim_components::path::parse_trajectory(&read(file)?).map(Some).map_err(|line| unreadable(file, line));
     }
     let Some(file) = args.option("--path") else { return Ok(None) };
-    let speed = sim_components::program::orientation_speed_of(cfg)?;
-    let runs =
-        sim_components::program::read_with(file, &read(file)?, sim.machine.axes(), sim.control.planned_pos(), speed)
-            .map_err(|e| Failure(e.key, format!("{file}:{}: {}", e.line, e.detail)))?;
+    let (text, reading) = (read(file)?, sim_components::program::Reading::of(cfg)?);
+    let runs = sim_components::program::read_with(file, &text, sim.machine.axes(), sim.control.planned_pos(), &reading)
+        .map_err(|e| Failure(e.key, format!("{file}:{}: {}", e.line, e.detail)))?;
+    for (key, detail) in sim_components::program::notes(file, &text, &reading) {
+        eprintln!("{}", tr.tr_arg(key, &detail));
+    }
     let refused = |e: sim_components::CommandError| Failure(e.key, String::new());
     // A program with feeds is planned run by run (`Sim::plan_program`); one run at the axes' limits as a path file is.
     let Some(pieces) = sim_components::program::as_path(&runs) else {

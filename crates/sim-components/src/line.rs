@@ -293,7 +293,11 @@ impl Line {
             belts.push(belt);
         }
         let mut machines: Vec<Station> = Vec::new();
-        for m in tables(&table, "machine")? {
+        let listed = tables(&table, "machine")?;
+        if listed.len() > MOST_MACHINES {
+            return Err(format!("machine: at most {MOST_MACHINES}"));
+        }
+        for m in listed {
             m.only(&["name", "machine", "config", "set", "belt", "at_m", "turned", "places"])?;
             let set = match m.table.get("set") {
                 None => Vec::new(),
@@ -366,6 +370,9 @@ impl Line {
                     speed: above("speed_m_s")?,
                     max_loss: s.at_least("max_loss", None, 0.0)?,
                 })
+                .filter(|s: &Sizing| (s.machines[1] - s.machines[0] + 1) * s.spacing.len() * s.speed.len() <= 1000)
+                .ok_or("size: more than 1000 lines to try")
+                .map(Some)?
             }
         };
         let whole = |key: &str, default: f64, least: f64| -> Result<f64, String> {
@@ -374,6 +381,13 @@ impl Line {
         };
         let (seed, repeats) = (whole("seed", 1.0, 0.0)? as u64, whole("repeats", 10.0, 1.0)? as usize);
         let time = top.above("time_s", Some(3600.0))?;
+        // Bounds of what is computed, far beyond any line's: a file may come from elsewhere.
+        if repeats > 1000 || time > 1e6 {
+            return Err("repeats and time_s: at most 1000 runs of 1e6 s".into());
+        }
+        if let Some(b) = belts.iter().find(|b| b.parts_per_min > 1e5) {
+            return Err(format!("{}.parts_per_min: at most 100000", b.name));
+        }
         Ok(Self { rule, seed, time, repeats, belts, machines, zones, sizing, table })
     }
 
@@ -483,6 +497,7 @@ impl Line {
             let spacings = if machines <= self.machines.len() { &sizing.spacing[..1] } else { &sizing.spacing[..] };
             for &spacing in spacings {
                 for &speed in &sizing.speed {
+                    crate::analysis::check_cancelled();
                     let line = self.with(machines, spacing, speed, resolve)?;
                     lines.push((Tried { machines, spacing, speed, loss: None, busy: 0.0 }, line));
                 }
@@ -721,6 +736,9 @@ pub struct Running {
 /// How often the machines look at each other's parts and are compared, s.
 const TICK: f64 = 1e-3;
 
+/// The most machines a line has.
+const MOST_MACHINES: usize = 50;
+
 impl Running {
     pub fn new(line: &Line, seed: u64) -> Result<Self, String> {
         let (mut placed, board) = line.set_up(seed)?;
@@ -745,6 +763,7 @@ impl Running {
 
     /// On by a millisecond, the machines in their order along the belts.
     pub fn step(&mut self) {
+        crate::analysis::check_cancelled();
         self.ticks += 1;
         let time = self.time();
         for (p, torque) in self.placed.iter_mut().zip(&mut self.torque) {

@@ -698,6 +698,15 @@ program-error-helix = An arc changes an axis outside its plane (a helix), which 
 program-error-arc = An arc cannot be laid out: its start and end are at different distances from its centre, its radius is too small for its ends, its three points lie on one line, or its numbers are too large to compute its centre with. { $arg }
 program-error-named = A move to a named position the program does not declare, or a move without a target: { $arg }
 program-error-p = G4 needs P (a dwell in seconds, 0 to 3600) alone in its block, and G64 takes P as a tolerance that is not negative: { $arg }
+program-error-frame = The workpiece's frame takes the path out of the directions this machine moves in, or its first axes are not x, y, z in metres. Its axes: { $arg }
+program-error-dxf = The drawing cannot be read here (a text DXF with a section ENTITIES is needed, with complete entities): { $arg }
+program-error-dxf-unit = The drawing does not say its unit ({ $arg }): set program.dxf_unit_m, 0.001 for millimetres.
+program-error-dxf-plane = This part of the drawing does not lie in its x-y plane: { $arg }
+program-error-dxf-empty = The drawing has no lines, arcs, polylines or splines outside its blocks. { $arg }
+program-note-frame = The program names a workpiece frame whose place this file does not give; it is read in the machine's coordinates until program.frame_origin_m says where it lies: { $arg }
+program-note-contours = Contours in the drawing: { $arg }
+program-note-open = Contours that do not close, with their two ends [mm]: { $arg }
+program-note-skipped = Not read in the drawing: { $arg }
 
 # Motor electrical and thermal model (14 November 2026)
 quantity-d-current = d current (field weakening)

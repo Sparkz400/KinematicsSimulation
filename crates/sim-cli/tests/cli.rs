@@ -3178,3 +3178,25 @@ fn a_line_is_worked_out_and_sized() {
     assert_eq!(cli(&["line", file, "--time", "0"]).status.code(), Some(2));
     assert_eq!(cli(&["line", "nowhere.toml"]).status.code(), Some(2));
 }
+
+/// A drawing runs where `--frame` puts it, and what the reader leaves out is said: contours, a frame a program only names.
+#[test]
+fn a_drawing_runs_in_its_frame() {
+    let upright =
+        |e: &&&sim_core::MachineEntry| (e.build)(&e.config()).unwrap().axes().iter().map(|a| a.id).eq(["x", "y", "z"]);
+    let id = MACHINES.iter().find(upright).unwrap().id;
+    let plate = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/plate.dxf");
+    let run = |extra: &[&str]| cli(&[&["analyze", id, "--path", plate], extra].concat());
+    let placed = run(&["--frame", "0,0,-0.85", "--set", "program.dxf_speed_m_s=0.2"]);
+    let said = String::from_utf8_lossy(&placed.stderr).into_owned();
+    assert!(placed.status.success() && said.contains("Contours in the drawing: 2"), "{said}");
+    assert!(!run(&["--frame", "9,0,-0.85"]).status.success());
+    let bad = run(&["--frame", "0,0"]);
+    assert!(!bad.status.success() && String::from_utf8_lossy(&bad.stderr).contains("--frame 0,0"));
+    let program = std::env::temp_dir().join(format!("sim-cli-workpiece-{}.nc", std::process::id()));
+    std::fs::write(&program, "G54\nG90 G1 X10 F600\n").unwrap();
+    let named = cli(&["analyze", id, "--path", program.to_str().unwrap()]);
+    let said = String::from_utf8_lossy(&named.stderr).into_owned();
+    std::fs::remove_file(&program).unwrap();
+    assert!(named.status.success() && said.contains("G54 (1)"), "{said}");
+}

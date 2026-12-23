@@ -116,6 +116,7 @@ impl Board {
         let belt = self.robots[me].belt;
         self.stays.retain(|(_, _, stay)| stay[1] > now - 1.0);
         loop {
+            crate::analysis::check_cancelled();
             let k = self.belts[belt].base;
             if let Some(source) = &mut conveyor.source {
                 source.ahead(k.saturating_sub(1000), k + 1);

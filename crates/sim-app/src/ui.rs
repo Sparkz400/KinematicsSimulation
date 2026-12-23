@@ -2876,6 +2876,38 @@ fn path(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Actio
             actions.push(Action::Clear(Analysis::Path));
         }
     });
+    if !inputs.path_timed {
+        ui.horizontal_wrapped(|ui| {
+            let mut own = inputs.path_frame.is_some();
+            if ui.checkbox(&mut own, tr("ui-path-frame")).on_hover_text(tr("ui-path-frame-hint")).changed() {
+                inputs.path_frame = own.then_some([0.0; 6]);
+            }
+            if let Some(frame) = &mut inputs.path_frame {
+                for (i, (value, name)) in frame.iter_mut().zip(["x", "y", "z", "rx", "ry", "rz"]).enumerate() {
+                    let (speed, unit) = if i < 3 { (0.001, " m") } else { (0.5, "°") };
+                    ui.label(name);
+                    ui.add(egui::DragValue::new(value).speed(speed).suffix(unit));
+                }
+            }
+        });
+        if inputs.path_file.to_ascii_lowercase().ends_with(".dxf") {
+            ui.horizontal_wrapped(|ui| {
+                let mut own = inputs.path_drawing.is_some();
+                if ui.checkbox(&mut own, tr("ui-path-drawing")).on_hover_text(tr("ui-path-drawing-hint")).changed() {
+                    inputs.path_drawing = own.then_some([0.1, 0.0]);
+                }
+                if let Some([speed, lift]) = &mut inputs.path_drawing {
+                    ui.label(tr("ui-path-drawing-speed"));
+                    ui.add(egui::DragValue::new(speed).speed(0.005).range(1e-4..=100.0).suffix(" m/s"));
+                    ui.label(tr("ui-path-drawing-lift"));
+                    ui.add(egui::DragValue::new(lift).speed(0.001).suffix(" m"));
+                }
+            });
+        }
+    }
+    for note in model.path_run.iter().flat_map(|run| &run.notes) {
+        ui.label(note);
+    }
     if let Some((across, up, points)) = model.path_plot() {
         heading(ui, model, "ui-path-planned", Analysis::Path);
         let plot = plot("path-planned").height(200.0).x_axis_label(&across).y_axis_label(up);

@@ -340,9 +340,8 @@ pub struct PathRun {
     pub file: String,
     pub program: String,
     pub time_optimal: bool,
-    /// `program.orientation_speed_rad_s`: how fast a robot program turns the tool (rad/s), 500 degrees per second where
-    /// the config has no key (`program::ORIENTATION_SPEED`).
-    pub orientation_speed: f64,
+    /// How the program is read: the config's `[program]`.
+    pub reading: crate::program::Reading,
 }
 
 /// Why `Sim::plan_run` refused a path: its text does not read, or the controller cannot plan it.
@@ -382,8 +381,8 @@ fn path_run(cfg: &Config) -> Result<Option<PathRun>, ConfigError> {
         return Ok(None);
     }
     let time_optimal = cfg.get("path.time_optimal").is_ok() && cfg.bool("path.time_optimal")?;
-    let orientation_speed = crate::program::orientation_speed_of(cfg)?;
-    Ok(Some(PathRun { file: text("file")?, program, time_optimal, orientation_speed }))
+    let reading = crate::program::Reading::of(cfg)?;
+    Ok(Some(PathRun { file: text("file")?, program, time_optimal, reading }))
 }
 
 /// Whether the parts warm with their losses: effects.part_heating, or effects.thermal_feedback, which needs their
@@ -1162,9 +1161,8 @@ impl Sim {
     /// with the reader's error, which has the line.
     pub fn plan_run(&self, run: &PathRun) -> Result<Vec<(f64, Vec<f64>)>, PathRunError> {
         let start = self.control.planned_pos();
-        let runs =
-            crate::program::read_with(&run.file, &run.program, self.machine.axes(), start, run.orientation_speed)
-                .map_err(PathRunError::Read)?;
+        let runs = crate::program::read_with(&run.file, &run.program, self.machine.axes(), start, &run.reading)
+            .map_err(PathRunError::Read)?;
         match crate::program::as_path(&runs) {
             Some(pieces) => self.plan_path(pieces, run.time_optimal),
             None => self.plan_program(&runs, run.time_optimal),

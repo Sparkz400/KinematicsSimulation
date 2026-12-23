@@ -345,10 +345,8 @@ fn poses(
     }
     let Some(text) = path else { return Ok(None) };
     let tr = texts(entry);
-    let orientation_speed =
-        sim_components::program::orientation_speed_of(cfg).map_err(|e| tr.tr_arg(e.key(), e.detail()))?;
-    let run =
-        PathRun { file: path_file.unwrap_or("path").into(), program: text.into(), time_optimal, orientation_speed };
+    let reading = sim_components::program::Reading::of(cfg).map_err(|e| tr.tr_arg(e.key(), e.detail()))?;
+    let run = PathRun { file: path_file.unwrap_or("path").into(), program: text.into(), time_optimal, reading };
     sim.plan_run(&run).map(Some).map_err(|e| match e {
         // Line 0: the error is of the whole path file, not of one line.
         PathRunError::Read(e) if e.line == 0 => format!("path: {}", tr.tr_arg(e.key, &e.detail)),
@@ -539,6 +537,18 @@ fn load_columns<'py>(
         out.set_item("points", list)?;
     }
     Ok(out)
+}
+
+/// What is worth knowing about a path or program that reads, as `sim-cli --path` says it on its error stream: a workpiece
+/// frame it names and nothing gives the place of (`program.frame_origin_m`), and of a drawing (`path_file` ending in
+/// `.dxf`) its contours, the ones that do not close and what is not read.
+#[pyfunction]
+#[pyo3(signature = (config, path, *, path_file=None))]
+fn path_notes(config: PyRef<PyConfig>, path: &str, path_file: Option<&str>) -> PyResult<Vec<String>> {
+    let entry = config.entry;
+    let reading = sim_components::program::Reading::of(&config.cfg).map_err(|e| config_error(entry, e))?;
+    let (tr, notes) = (texts(entry), sim_components::program::notes(path_file.unwrap_or("path"), path, &reading));
+    Ok(notes.iter().map(|(key, detail)| tr.tr_arg(key, detail)).collect())
 }
 
 /// The config with `path` (the text of a path file or of robot moves as CSV; with `path_file` a program by that file's
@@ -2208,6 +2218,7 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(label, m)?)?;
     m.add_function(wrap_pyfunction!(run, m)?)?;
     m.add_function(wrap_pyfunction!(analyze, m)?)?;
+    m.add_function(wrap_pyfunction!(path_notes, m)?)?;
     m.add_function(wrap_pyfunction!(verdicts, m)?)?;
     m.add_function(wrap_pyfunction!(not_judged, m)?)?;
     m.add_function(wrap_pyfunction!(sizing, m)?)?;

@@ -161,6 +161,10 @@ pub struct Inputs {
     pub path_file: String,
     pub path_timed: bool,
     pub time_optimal: bool,
+    /// Where the path's workpiece lies, m and degrees, in place of the config's (`program::Reading`); `None`: the config's.
+    pub path_frame: Option<[f64; 6]>,
+    /// How a drawing is run, in place of the config's: the speed (m/s) and the lift between contours (m).
+    pub path_drawing: Option<[f64; 2]>,
     pub trace_file: String,
     /// A mapping file for a vendor's trace export (`sim-cli --map`); "" for a trace in the simulator's columns.
     pub trace_map: String,
@@ -221,6 +225,8 @@ pub struct PathRun {
     pub deviation: f64,
     /// The deviation of each run of a program from its pieces (one value for a path of one run).
     pub deviations: Vec<f64>,
+    /// What is worth knowing about the program (`program::notes`).
+    pub notes: Vec<String>,
     /// The motors' torque-speed curves, for its operating points (`torque_speed_curves`).
     pub curves: Curves,
     /// The path as it was run, every signal once per millisecond, with the analysis's distance to the path
@@ -1352,6 +1358,8 @@ impl Model {
                 map: Default::default(),
                 task: Default::default(),
                 path_file: String::new(),
+                path_frame: None,
+                path_drawing: None,
                 path_timed: false,
                 time_optimal: false,
                 trace_file: String::new(),
@@ -2847,6 +2855,23 @@ impl Model {
                     Analysis::Path => {
                         let unreadable = |line: String| ("ui-file-line", format!("{}: {line}", inputs.path_file));
                         let text = read(&inputs.path_file)?;
+                        let mut config = config;
+                        let mut keys = Vec::new();
+                        if let Some(f) = inputs.path_frame {
+                            keys.push(format!("program.frame_origin_m = {:?}", &f[..3]));
+                            keys.push(format!(
+                                "program.frame_turn_rad = {:?}",
+                                [f[3], f[4], f[5]].map(f64::to_radians)
+                            ));
+                        }
+                        if let Some([speed, lift]) = inputs.path_drawing {
+                            keys.push(format!("program.dxf_speed_m_s = {speed:?}"));
+                            keys.push(format!("program.dxf_lift_m = {lift:?}"));
+                        }
+                        for key in &keys {
+                            sim_components::set_config_text(entry, &mut config, key).map_err(refused)?;
+                        }
+                        let mut said = Vec::new();
                         let (mut sim, from_here) = match &standing {
                             Some(pose) => start_at_setpoint(entry, &config, pose).map_err(refused)?,
                             None => (Sim::new(entry, &config).map_err(refused)?, config.clone()),
@@ -2855,16 +2880,17 @@ impl Model {
                             (path::parse_trajectory(&text).map_err(unreadable)?, vec![0.0])
                         } else {
                             // A path file, or a G-code or robot program (`program::read`, by the file's extension),
-                            // a robot's reorientation at the config's `program.orientation_speed_rad_s`.
-                            let speed = sim_components::program::orientation_speed_of(&config).map_err(refused)?;
+                            // as the config's `[program]` says.
+                            let reading = sim_components::program::Reading::of(&config).map_err(refused)?;
                             let runs = sim_components::program::read_with(
                                 &inputs.path_file,
                                 &text,
                                 sim.machine.axes(),
                                 sim.control.planned_pos(),
-                                speed,
+                                &reading,
                             )
                             .map_err(|e| ("ui-file-line", format!("{}:{}: {}", inputs.path_file, e.line, e.detail)))?;
+                            said = sim_components::program::notes(&inputs.path_file, &text, &reading);
                             match sim_components::program::as_path(&runs) {
                                 Some(pieces) => (
                                     sim.plan_path(pieces, inputs.time_optimal).map_err(command)?,
@@ -2897,6 +2923,7 @@ impl Model {
                                 verdicts,
                                 deviation,
                                 deviations,
+                                notes: said.iter().map(|(key, detail)| tr.tr_arg(key, detail)).collect(),
                                 curves: recorded.torque_speed(),
                                 run: recorded.clone(),
                             },

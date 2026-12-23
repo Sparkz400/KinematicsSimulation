@@ -1701,7 +1701,7 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
-pub const RATINGS_BEYOND_DEFAULT: [&str; 264] = [
+pub const RATINGS_BEYOND_DEFAULT: [&str; 270] = [
     // Counterweights and springs on the axes (`balance`).
     "effects.balancer",
     "balancer",
@@ -1790,6 +1790,13 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 264] = [
     // How fast a robot program turns the tool (`program::read_with`).
     "program",
     "program.orientation_speed_rad_s",
+    // Where the workpiece lies, and how a drawing is run (`frame`, `dxf`).
+    "program.frame_origin_m",
+    "program.frame_turn_rad",
+    "program.dxf_unit_m",
+    "program.dxf_join_m",
+    "program.dxf_speed_m_s",
+    "program.dxf_lift_m",
     // The factor on a program's programmed feeds, 1 without it (`control::Controller::feed_override`).
     "profile.feed_override",
     "ratings.settling_tolerance_rad",

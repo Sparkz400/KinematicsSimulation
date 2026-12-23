@@ -436,10 +436,11 @@ pub(super) fn line(
     let mut said = found.sentences(&line, &words);
     if let Some(seconds) = full_s {
         let mut full = Running::new(&line, line.seed).map_err(PyValueError::new_err)?;
-        while full.time() < seconds {
-            py.check_signals()?;
-            (0..100).for_each(|_| full.step());
-        }
+        py.detach(|| {
+            while full.time() < seconds {
+                full.step();
+            }
+        });
         out.set_item("full", table(&[full.outcome()])?)?;
         out.set_item("clearance_m", full.nearest.as_ref().map(|n| n.clearance))?;
         said.extend(full.sentences(&words));

@@ -1209,6 +1209,30 @@ fn a_path_from_a_file_is_planned_run_and_drawn_as_two_lines() {
     assert!(planned.depth_bias > travelled.depth_bias && planned.line.width > travelled.line.width);
 }
 
+/// The workpiece's frame of the Path tab puts a drawing where it says, and what the drawing holds is said.
+#[test]
+fn a_drawing_is_run_where_its_frame_puts_it() {
+    let mut d = Driver::new();
+    d.tab("ui-path");
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/plate.dxf");
+    d.state_mut().model.inputs.path_file = file.into();
+    d.settle();
+    for key in ["ui-path-frame", "ui-path-drawing"] {
+        let label = d.tr(key);
+        d.click(Role::CheckBox, &label);
+        d.settle();
+    }
+    assert_eq!(d.state().model.inputs.path_drawing, Some([0.1, 0.0]));
+    d.state_mut().model.inputs.path_frame = Some([0.4, 0.0, 0.2, 0.0, 0.0, 0.0]);
+    press(&mut d, "ui-path-run");
+    d.wait_result("the drawing's analysis", |d| d.state().model.path_run.is_some());
+    let state = d.state();
+    let run = state.model.path_run.as_ref().unwrap();
+    assert!(run.notes.len() == 1 && run.notes[0].ends_with('2'), "{:?}", run.notes);
+    let low = run.points.iter().map(|(_, p)| p[1]).fold(f64::INFINITY, f64::min);
+    assert!((low - 0.2).abs() < 1e-6, "{low}");
+}
+
 #[test]
 fn repeated_clicks_on_an_analysis_start_it_once() {
     let mut d = Driver::new();

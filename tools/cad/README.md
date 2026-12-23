@@ -27,7 +27,9 @@ Delta arm convention: model one upper arm with the shoulder axis on the CAD x-ax
 FreeCAD: run `SimSizing.FCMacro` from this folder (Macro > Macros..., or copy all of `tools/cad`). Select parts,
 tag them with role and material (stored as `SimRole`, `SimMaterial`, `SimDensity` in the document), then
 "Export and check": it writes the config (source = document name) and shows `sim-cli verdicts` in a table and
-the Report view. Settings are kept in FreeCAD's parameters (Macros/SimSizing).
+the Report view. "Save selected edges as path file" writes the edges selected in the 3D view (lines and arcs as they are,
+other curves through 24 points each) as a file for `sim-cli --path`, in the document's coordinates; `--frame` says where
+that lies in the machine. Settings are kept in FreeCAD's parameters (Macros/SimSizing).
 
 Margin: the CSV gives no direction, so if (value <= limit) agrees with ok the check is at-most and
 margin = (limit - value) / limit, else at-least and margin = (value - limit) / value; none for a zero divisor.

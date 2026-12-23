@@ -317,6 +317,14 @@ sim-cli analyze t-gantry --path examples/pocket.nc
 
 `cycle_s` follows from the feeds: F is the speed along the path, with a stop between moves at different feeds.
 
+## A drawing
+
+[`plate.dxf`](plate.dxf): a rounded square of 100 mm and a hole of 30 mm, in the workpiece's own coordinates; `--frame` puts it into the machine.
+
+```bash
+sim-cli analyze delta-d3 --path examples/plate.dxf --frame 0,0,-0.85 --set program.dxf_speed_m_s=0.2 --set program.dxf_lift_m=0.02
+```
+
 ## A trajectory file
 
 [`move.traj`](move.traj): poses at times on the single belt axis; the controller runs a cubic curve through them.

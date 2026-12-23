@@ -6154,3 +6154,10 @@ The [plan](ausbauplan.md)'s first two waves; what the four trials of wave 0 gave
 - **D1 to D5, the whole line.** `parts.rs` (where parts come and lie), `board.rs` (whose part it is, zones), `line.rs` (the file, the
   quick way, the full simulation, the sizing); `sim-machines/tests/line.rs`. The quick way needs no table of pass times: it calls the
   planner the controller calls, so the passes agree to microseconds. Eight hours of two deltas take 5 s, five seconds in full 2 s.
+
+## Design tool, wave 6 (ausbau-welle-2-7, 2026-12-23)
+
+- **F2, the workpiece's frame and drawings.** `frame.rs` places a program's pieces (`a_placed_path_is_the_path_moved_and_turned`, 70 arcs
+  against points moved by hand), `dxf.rs` reads a drawing (`a_rounded_square_keeps_its_length_and_its_arcs`). The plan named the crate
+  `dxf`; the seven entities read here take less code than its tree of dependencies would add. `tools/cad/cadpath.py` and the FreeCAD
+  macro write selected edges as a path file; run under FreeCAD 26.3's console, its dialog not (no offscreen Qt plugin there).

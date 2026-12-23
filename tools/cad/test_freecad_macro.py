@@ -62,6 +62,19 @@ def main():
     side = m * (3 * r * r + h * h) / 12
     check_tensor(got["payload"].inertia, [[side, 0, 0], [0, side, 0], [0, 0, m * r * r / 2]], "cylinder")
 
+    # The box's top edges and a circle, as a path: 100 x 50 mm at z = 50 mm, and three thirds of the circle.
+    class Selected:
+        def __init__(self, obj, names):
+            self.Object, self.SubElementNames = obj, names
+
+    top = [f"Edge{i + 1}" for i, e in enumerate(box.Shape.Edges) if all(abs(v.Z - 50) < 1e-6 for v in e.Vertexes)]
+    text = simsizing.cadpath.path_text(simsizing.edges([Selected(box, top)]), "xyz")
+    points = {tuple(float(x) for x in line.split(",")[1:]) for line in text.splitlines()[1:]}
+    assert points == {(0.01, 0.02, 0.05), (0.11, 0.02, 0.05), (0.11, 0.07, 0.05), (0.01, 0.07, 0.05)}, text
+    rim = next(f"Edge{i + 1}" for i, e in enumerate(cyl.Shape.Edges) if e.Curve.TypeId == "Part::GeomCircle")
+    text = simsizing.cadpath.path_text(simsizing.edges([Selected(cyl, [rim])]), "xy")
+    assert text.count("arc,") == 3 and "0.2,0,ccw" in text, text
+
     # The tags are document properties: they survive saving and loading.
     path = os.path.join(tempfile.mkdtemp(), "sizing.FCStd")
     doc.saveAs(path)
@@ -89,7 +102,12 @@ def main():
 
     # The dialog without a FreeCAD window: offscreen Qt, the macro loaded under another name.
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide import QtGui
+    from PySide import QtCore, QtGui
+    # Without the plugin Qt on Windows stops with an error window that waits for a click.
+    plugins = QtCore.QLibraryInfo.path(QtCore.QLibraryInfo.LibraryPath.PluginsPath)
+    if not any("offscreen" in f for _, _, files in os.walk(os.path.join(plugins, "platforms")) for f in files):
+        print("FREECAD MACRO TESTS PASSED" + skipped + " (dialog skipped: no offscreen Qt plugin)")
+        return
     app = QtGui.QApplication.instance() or QtGui.QApplication([])
     ns = {"__name__": "simsizing_macro", "__file__": os.path.join(HERE, "SimSizing.FCMacro")}
     with open(ns["__file__"], encoding="utf-8") as f:

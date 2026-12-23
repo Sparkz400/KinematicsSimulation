@@ -1755,6 +1755,7 @@ $ sim-cli run delta-d3 --path greifen.mod --time-optimal
 | `.nc`, `.ngc`, `.gcode`, `.g`, `.cnc`, `.tap` | G-Code (DIN 66025 / ISO 6983) | G0 Eilgang, G1 Gerade, G2/G3 Kreisbogen (Mittelpunkt I, J, K vom Anfang aus oder R; R < 0 der längere Bogen), F Vorschub je Minute, G17/G18/G19 Ebene, G20 Zoll / G21 mm (Vorgabe), G90 absolut (Vorgabe) / G91 inkrementell; X, Y, Z, A, B, C für die Achsen mit diesen Kennungen (A, B, C in Grad); G4 P (Verweilzeit in Sekunden), G61, G64 und G64 P (Eckenmodi, siehe unten). Ohne Wirkung angenommen: N-, O-, M-, S-, T-Wörter, G40, G49, G54, G80, G94, Kommentare `( )` und `;`, `%`-Zeilen; M2 und M30 beenden das Programm |
 | `.src` | KUKA KRL | `PTP {X 100, Y 0, Z 500}`, `LIN {...}`, `CIRC {Hilfspunkt}, {Ende}` in mm und Grad; weggelassene Komponenten bleiben vom Punkt davor; A, B, C, S, T und weitere bewegen Achsen dieses Namens, wo die Maschine sie hat, und entfallen sonst. Bei einem Arm im Werkzeugraum (Achsen x, y, z, rx, ry, rz) sind A, B, C die Orientierung (Rz(A) Ry(B) Rx(C)). `$VEL.CP = 0.2` (m/s) ist die Bahngeschwindigkeit der folgenden LIN- und CIRC-Bewegungen; PTP fährt mit den Grenzwerten der Achsen |
 | `.mod`, `.prg` | ABB RAPID | `MoveL`, `MoveJ`, `MoveC` zu Robtargets an Ort und Stelle (`[[x, y, z], [q1, q2, q3, q4], ...]`) oder vereinbart (`CONST robtarget p10 := [[...]];`), Positionen in mm; bei einem Arm im Werkzeugraum ist das Quaternion die Orientierung. Die Geschwindigkeit: `v100` (mm/s), `vmax` (die Grenzwerte der Achsen), an Ort und Stelle `[250, 500, 5000, 1000]` oder vereinbart (`VAR speeddata vfast := [...];`), ihre TCP-Geschwindigkeit; die Zone entfällt |
+| `.dxf` | Zeichnung (DXF als Text) | LINE, ARC, CIRCLE, LWPOLYLINE und POLYLINE mit ihren Bögen, SPLINE, aus dem Modellbereich. Siehe „Eine Zeichnung als Bahn“ unten |
 | jede andere, mit Zeilen `MoveL`, `MoveJ`, `MoveC` | Roboterbewegungen als CSV | `MoveL,x,y,z`, `MoveJ,x,y,z`, `MoveC,Hilfspunkt...,Ende...`: ein Wert je Achse in m (rad) |
 | jede andere | Bahndatei | wie oben |
 
@@ -1764,6 +1765,32 @@ $ sim-cli run delta-d3 --path greifen.mod --time-optimal
 - `profile.feed_override` (Vorgabe 1, über 0 und höchstens 2: die Grenze dieses Simulators, keine eines Herstellers; die Korrekturschalter von Sinumerik und LinuxCNC gehen bis 200 %) multipliziert den programmierten Vorschub jeder Bewegung, die einen hat (G1, G2, G3, die Geschwindigkeit einer RAPID-Bewegung, `$VEL.CP` eines KRL-LIN oder -CIRC); G0, `vmax`, PTP und Roboter-CSV haben keinen Vorschub und werden nicht skaliert, und die Grenzwerte der Achsen gelten weiter: 2 bei einem Vorschub über der halben Grenze fährt mit der Grenze. Es ist ein Planungswert, in der Konfiguration oder mit `--set` gesetzt; die laufende Simulation (OPC UA) ändert ihn nicht. Bei 1 ist der Plan der ohne den Schlüssel.
 - Ein PTP oder MoveJ ist eine Gerade in den Achsen der Maschine wie ein MoveL: Die Leser passen zu Maschinen, deren Achsen Positionen sind (Portale, Deltas), und zu Armen im Werkzeugraum.
 - Alles andere wird mit seiner Zeile abgelehnt: ein anderer G-Befehl (G41, G81, ...) oder Buchstabe, ein G4 ohne P oder mit einem P außerhalb von 0 bis 3600 oder mit einer Bewegung im Satz, ein negatives G64 P, ein G1 vor jedem F, eine Achse, die die Maschine nicht hat, ein Kreisbogen, der auch die dritte Achse der Ebene bewegt (eine Helix), ein Kreisbogen, dessen Anfang und Ende verschieden weit vom Mittelpunkt liegen, MoveAbsJ, PTP_REL, SPLINE, ein benannter KRL-Punkt, ein nicht vereinbartes Robtarget.
+
+### Wo das Werkstück liegt
+
+Eine Bahndatei, ein Programm oder eine Zeichnung gilt in den Koordinaten der Maschine, es sei denn, ein Rahmen sagt, wo ihr Nullpunkt liegt:
+
+```text
+$ sim-cli analyze delta-d3 --path tasche.nc --frame 0.05,0,-0.8,0,0,0.785
+```
+
+`--frame X,Y,Z[,RX,RY,RZ]` (m und rad) steht für `program.frame_origin_m` und `program.frame_turn_rad` der Konfiguration: der Nullpunkt der Datei in den Koordinaten der Maschine und eine Drehung um deren x-, dann y-, dann z-Achse. Kreisbögen bleiben Kreisbögen, auch wenn der Rahmen ihre Ebene kippt; die Orientierung eines Arms dreht sich mit dem Rahmen, ebenso die Werkzeugachse `c`, wenn der Rahmen nur um z dreht. Ein Portal mit den Achsen x und z nimmt einen Rahmen, der die Bahn in seiner Ebene lässt (Verschiebung in x und z, Drehung um y); jeder andere wird abgelehnt.
+
+G54, `\WObj` einer RAPID-Bewegung und `$BASE` in KRL nennen einen solchen Rahmen; seine Werte stehen in der Steuerung, nicht im Programm. Ohne Rahmen liest der Simulator das Programm in Maschinenkoordinaten und sagt das, mit dem Wort und seiner Zeile. In der App steht der Rahmen im Reiter „Bahn“ unter der Datei, in m und Grad.
+
+### Eine Zeichnung als Bahn
+
+```text
+$ sim-cli analyze delta-d3 --path platte.dxf --frame 0,0,-0.85 --set program.dxf_speed_m_s=0.2 --set program.dxf_lift_m=0.02 --lang de
+Konturen in der Zeichnung: 2
+```
+
+- Kanten, deren Enden höchstens `program.dxf_join_m` auseinanderliegen (0,01 mm, wenn nicht angegeben), werden eine Kontur. Die nächstgelegene Kontur kommt zuerst; dazwischen fährt die Maschine an den Grenzen der Achsen, um `program.dxf_lift_m` entlang der dritten Achse abgehoben, wo das gesetzt ist.
+- `program.dxf_speed_m_s` ist die Geschwindigkeit entlang der Konturen; ohne Angabe fahren auch sie an den Grenzen der Achsen.
+- x und y der Zeichnung sind die ersten beiden Achsen der Maschine (x und z bei einem Portal mit diesen beiden). Die dritte Achse steht auf 0 des Rahmens, ohne Rahmen dort, wo die Maschine steht.
+- Die Einheit nennt die Datei (`$INSUNITS`). Eine Datei ohne Einheit wird abgelehnt, bis `program.dxf_unit_m` sie angibt (0.001 für Millimeter).
+- Konturen, die sich nicht schließen, werden mit ihren beiden Enden in mm genannt, ebenso, was nicht gelesen wird: Blöcke (INSERT), Texte, Schraffuren, Ellipsen. Blöcke vor dem Export auflösen. Binäre DXF-Dateien und Elemente außerhalb der Zeichnungsebene werden abgelehnt.
+- Kanten eines 3D-Modells: Das FreeCAD-Makro in `tools/cad` speichert die ausgewählten Kanten als Bahndatei.
 
 ## Prüfurteile, Suche und Optimierung auf einer Bahn
 
