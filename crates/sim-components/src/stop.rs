@@ -63,6 +63,9 @@ pub struct Study {
 const SHORTEST_HORIZON_S: f64 = 3.0;
 /// A ramp at its current limit, friction or a load can make a stop longer than its ramp: three times it.
 const HORIZON_FACTOR: f64 = 3.0;
+/// How long a machine is followed that no longer travels but still swings by more than its standstill window, s: a soft
+/// tool turn with a large payload rings for several seconds.
+const RINGING_HORIZON_S: f64 = 30.0;
 /// How long every axis has to stay slow for the machine to count as stopped, s.
 const STANDING_S: f64 = 0.1;
 /// The longest pass of a cycle, s.
@@ -212,7 +215,8 @@ fn stops_at(
 /// One stop of `category` from `at`, followed until the machine stands, at most for its horizon: `HORIZON_FACTOR` times
 /// the longest of the drives' OFF3 ramps from their speeds plus the brakes' delay (`Control::stop_ramp_time`) and each
 /// tool axis's speed over its acceleration limit (a category 2 stop's), at least `SHORTEST_HORIZON_S`, plus the time
-/// it has to stand. A stop still moving then is not `ended`.
+/// it has to stand; and up to `RINGING_HORIZON_S` while every axis that moves has turned round and only swings. A stop
+/// still moving then is not `ended`.
 fn stop(sim: &mut Sim, at: &Snapshot, moment: Moment, category: StopCategory, slow: &[[f64; 2]]) -> Stop {
     sim.restore(at).expect("a snapshot of this simulation");
     let axes = sim.machine.axes().to_vec();
@@ -249,7 +253,9 @@ fn stop(sim: &mut Sim, at: &Snapshot, moment: Moment, category: StopCategory, sl
     let (from, mut last) = (pose.clone(), rate.clone());
     let (mut steps, mut still) = (0u64, 0.0);
     let mut stands: Vec<Standstill> = slow.iter().map(|[v, window]| Standstill::new(*v, *window)).collect();
-    while still < STANDING_S && (steps as f64) * sim.dt < horizon {
+    let mut swings = false;
+    while still < STANDING_S && (steps as f64) * sim.dt < if swings { horizon.max(RINGING_HORIZON_S) } else { horizon }
+    {
         sim.step();
         steps += 1;
         sim.machine.tool_state(&sim.state, &mut pose, &mut rate);
@@ -264,8 +270,14 @@ fn stop(sim: &mut Sim, at: &Snapshot, moment: Moment, category: StopCategory, sl
             last.clone_from(&rate);
         }
         // Every axis is looked at, also behind one that moves: each keeps where it turned.
-        let moving =
-            stands.iter_mut().zip(pose.iter().zip(&rate)).fold(false, |any, (s, (x, v))| s.moves(*x, *v) || any);
+        let mut moving = false;
+        swings = true;
+        for (stand, (x, v)) in stands.iter_mut().zip(pose.iter().zip(&rate)) {
+            if stand.moves(*x, *v) {
+                moving = true;
+                swings &= stand.turned.is_some();
+            }
+        }
         if moving {
             (result.time, still) = (steps as f64 * sim.dt, 0.0);
         } else {
