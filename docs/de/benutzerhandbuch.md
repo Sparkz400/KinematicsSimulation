@@ -817,7 +817,8 @@ Körper, `--faces` die wählbaren Achsen, und `--plan auswahl.toml --out roboter
 Gut zu wissen: nur serielle Ketten (Arme, Portale), keine Deltas oder andere geschlossene Ketten. Motoren, Getriebe und Reglerwerte der neuen
 Maschine sind Platzhalter, bis Sie sie wählen, und sie trägt keine Nutzlast, bis Sie eine eintragen (`arm.payload_kg`). Die Netze werden nur gezeichnet: Kollisionsprüfungen rechnen weiter mit den Gliedern als Linien. Ein Körper mit Lücken in der Oberfläche
 ist markiert und braucht eine eingegebene Masse. Gelesen wurden Dateien aus OpenCascade und von Hand gemachte; ein Export aus SolidWorks, NX oder
-Inventor wurde noch nicht probiert. Was nicht lesbar war, wird aufgelistet.
+Inventor wurde noch nicht probiert. Was nicht lesbar war, wird aufgelistet. Die Einheit ist die der Datei, auch Zoll; eine Datei ohne
+Längeneinheit wird als mm gelesen, und App, Kommandozeile und Python (als Warnung) sagen das: vor dem Weitermachen ein Maß nachprüfen.
 
 ### Warum dauert der Zyklus so lange?
 
@@ -1663,8 +1664,8 @@ shape_moves = true            # der Eingangsformer beruhigt die Flüssigkeit
 ```
 
 `verdicts` beurteilt dann die höchste Welle am Rand (`liquid-spill`). Ein Becher von 100 mm, 100 mm hoch mit Wasser gefüllt, schwingt mit
-3,0 Hz: Eine Fahrt, die mit 1,8 m/s² anläuft, treibt die Welle 17 mm hoch, dieselbe darauf geformte Fahrt 9 mm. Das kostet Zeit: Die
-geformte Fahrt dauert bis zu einer Schwingung länger. Die Nutzlast muss die Flüssigkeit enthalten. Wo das endet, steht unter
+3,0 Hz: Eine Fahrt, die mit 1,8 m/s² anläuft, treibt die Welle 16 mm hoch, dieselbe darauf geformte Fahrt 9 mm. Das kostet Zeit: Die
+geformte Fahrt dauert bis zu einer Schwingung länger. Die Nutzlast muss die Flüssigkeit enthalten. Die Flüssigkeit drückt auch auf die Maschine zurück; ihr Schwingen steckt in den Momenten der Motoren. Wo das endet, steht unter
 [Liquids](../model-reference.md#liquids): Wellen über einem Zehntel der Gefäßbreite gelten nie als sicher.
 
 ## Einen Wickler auslegen
@@ -1889,11 +1890,30 @@ Bewertung des Stopps: stop-dc-link: 224.0 / 257.6 ok
 `sim-cli safety delta-d3 --set 'safety.device="scanner"' --set safety.detection_capability_m=0.07 --lang de` hält den Zyklus an vielen Stellen an, nimmt den
 längsten Halt, zählt die Reaktionszeiten von Schutzeinrichtung, Sicherheitssteuerung und Antrieben dazu und nennt den Abstand nach
 ISO 13855:2010 für Lichtgitter, Scanner, Zweihandschaltung oder verriegelte Schutztür. Mit `safety.distance_m` prüft es einen Abstand, wie er
-eingebaut ist. Die Schlüssel stehen in [`[safety]`](../config-reference.md#safety-wiring-and-cabinet). In der App ist es der erste Teil des Reiters
+eingebaut ist. Die Schlüssel stehen in [`[safety]`](../config-reference.md#safety-wiring-and-cabinet). In der App steht es im Reiter
 Inbetriebnahme, in Python `safety`, über MCP `safety_distance`.
 
 **Das ist eine Schätzung für die Aufstellung, kein Sicherheitsnachweis.** Der Nachweis braucht die an der fertigen Maschine gemessene Nachlaufzeit und
 eine Risikobeurteilung, und die Ausgabe 2024 der Norm kennt weitere Zuschläge, die hier fehlen.
+
+### Wie genau die Maschine gebaut werden muss
+
+`sim-cli tolerances delta-linear --lang de` sagt, wie weit das Werkzeug danebensteht, weil keine Stange genau so lang ist wie auf der Zeichnung, kein Nullpunkt genau sitzt und keine Achse genau rechtwinklig steht. Der Befehl zieht 2000
+Maschinen innerhalb ihrer Toleranzen und nennt das Mittel und was 95 % und 99,7 % von ihnen einhalten: am Start des Zyklus, an 20 Posen und über den Arbeitsraum. Dann steht da, welche Toleranz den größten Anteil hat: Diese enger zu
+machen lohnt sich, die anderen nicht.
+
+```toml
+[tolerances]
+class = "f"                   # Längen ohne eigene Angabe: ISO 2768-1 fein
+zero_m = 5.0e-5               # wie genau die Schlitten auf null gestellt sind
+[[tolerances.of]]
+key = "geometry.rod_m"        # ein Maß mit eigener Toleranz
+plus_minus = 5.0e-5
+```
+
+Was fehlt, wird geschätzt und im Ergebnis genannt; alle Schlüssel stehen unter [`[tolerances]`](../config-reference.md#tolerances) (englisch). `--poses` und `--samples` ändern, wie viel probiert wird. Die Zahl gilt für die Maschine, wie sie montiert ist, ohne Last,
+Wärme und Spiel: Was die Teile unter Last nachgeben, steht in `verdicts` und `error-budget`, und mit einer Tabelle `[tolerances]` in der Konfiguration zeigt `error-budget` auch diesen Fehler daneben. Eine vermessene und
+[kalibrierte](#die-echten-armlängen-und-nullpunkte) Maschine ist besser. In der App: erster Teil des Reiters Inbetriebnahme; in Python und über MCP `tolerances`.
 
 ### Leitungen, Absicherung und Schaltschrank
 
@@ -2035,9 +2055,11 @@ Kleinster Abstand zweier Maschinen: first / second: 457 mm (1.85 s)
 
 - **Der schnelle Weg** springt mit der Bewegungsplanung der Maschinen selbst von Durchlauf zu Durchlauf: acht Läufe zu je einer Stunde in einigen Sekunden. Jeder Lauf hat andere Teile; genannt wird der Mittelwert mit seinem 95-%-Vertrauensbereich. `--repeats` und `--time` ändern Anzahl und Dauer.
 - **`--full S`** simuliert außerdem jede Maschine S Sekunden lang voll, alle im Gleichschritt: der kleinste Abstand zweier Maschinen, Effektivwert und Spitze jedes Motormoments. Die Durchläufe beider Wege stimmen auf 2 % überein.
-- **`--size`** probiert die Anzahlen, Abstände und Bandgeschwindigkeiten aus `[size]` der Datei und nennt die wenigsten Maschinen, die höchstens den Anteil `max_loss` der Teile verlieren; `--write DATEI` schreibt diese Linie. Verliert jede zu viel, ist der Rückgabewert 1.
+- **`--size`** probiert die Anzahlen, Abstände und Bandgeschwindigkeiten aus `[size]` der Datei und nennt die wenigsten Maschinen, die sicher (99 %) höchstens den Anteil `max_loss` der Teile verlieren; `--write DATEI` schreibt diese Linie. Jede Linie bekommt weitere Läufe, höchstens 48, bis ihr Bereich auf einer Seite von `max_loss` liegt; eine, die dann noch offen ist, wird als unentschieden genannt und nicht genommen. Passt keine, ist der Rückgabewert 1. Eine Linie mit Puffern wird nicht ausgelegt.
 - In der App hat der Reiter Auslegung den Abschnitt *Eine Linie aus mehreren Maschinen*: dieselben Zahlen, und *Voll simulieren* zeichnet die Linie auf und spielt sie in der 3D-Ansicht anstelle der Maschine ab. Das dauert länger als die gezeigte Zeit, deshalb eine Aufzeichnung und kein Livebild.
-- Nicht dabei: ein gemeinsamer Zwischenkreis, Puffer zwischen Bändern und Störzeiten.
+- **Puffer und Störungen**: Eine Maschine mit `into` legt in einen `[[buffer]]` ab und wartet, wenn er voll ist; eine mit `from` nimmt daraus und wartet, wenn er leer ist. Mit `mtbf_s` und `mttr_s` fällt eine Maschine zufällig aus: im Mittel nach so viel Laufzeit und für so lange. Die Spalten zeigen, womit jede Maschine ihre Zeit verbringt: Arbeit `busy`, Störung `down`, blockiert `blocked`, ohne Teile `starved`, dazu `oee`, ihre Griffe im Verhältnis zu denen einer Maschine, die nie steht. In [`examples/line-buffer.toml`](../../examples/line-buffer.toml) stehen zwei Deltas mit einem Puffer dazwischen. Wie oft Ihre Maschinen stehen, wissen nur Ihre eigenen Aufzeichnungen: Die Werte des Beispiels sind erfunden.
+- **Wie sicher das ist**: Hinter jedem Mittelwert steht der Bereich, in dem der wahre Wert mit 95 % Vertrauen liegt. Läufe ohne Verlust beweisen nicht, dass nie etwas verloren geht; der Bereich endet dann dort, was sie ausschließen können. Ein einzelner Lauf (`--repeats 1`) hat keinen Bereich, und der Text sagt es.
+- Nicht dabei: ein gemeinsamer Zwischenkreis, Ausschuss, geplante Pausen und Teams, die nur eine Maschine zugleich reparieren.
 
 Die Schlüssel der Datei stehen im [englischen Handbuch](../user-guide.md#a-line-of-several-machines).
 
@@ -2282,6 +2304,7 @@ mit Vorzeichen, sodass die Zeilen und die Zeile `rest` den Fehler ergeben. Die A
   verteilt. Ist der Rest groß, sagen die Hebel mehr als die Anteile.
 - Zeilen mit `random` (Geberstufen, Rauschen, Nachschwingen am Halt) haben kein Vorzeichen und werden quadratisch addiert.
 - Bei einem Arm ist der Fehler der Weg des Werkzeugpunkts im Raum, aus welchem Gelenk er auch kommt.
+- Mit einer Tabelle `[tolerances]` in der Konfiguration zeigt die Zeile `geometry`, wie weit [die gebaute Maschine](#wie-genau-die-maschine-gebaut-werden-muss) dort danebenstehen kann. Sie zählt nicht zur Summe: Die simulierte Maschine ist genau ihre Zeichnung.
 
 ### Den Fehler eines wiederholten Zyklus weglernen
 
@@ -2480,7 +2503,7 @@ sim-cli measure meine-maschine --trace fit.csv --check check.csv --write abgegli
 ```
 
 gleicht Reibung und Massen an der ersten Aufzeichnung ab und sagt, wie weit die Momente des Modells bei der zweiten danebenliegen, die es nicht kennt, vorher und
-nachher. `--map` liest den eigenen Export eines Antriebs, wie bei `fit`. Über 10 % des Spitzenmoments einer Aufzeichnung fällt
+nachher. `--map` liest den eigenen Export eines Antriebs, wie bei `fit`. Ein gleichbleibender Zug an einem Motor, durch ein Kabel oder eine Feder, wird gefunden und mit seiner Größe genannt. Über 10 % des Spitzenmoments einer Aufzeichnung fällt
 das Modell durch, und wo die Gegenprobe schlechter wurde, wird nichts übernommen. Wie die Achsen aufeinander wirken, prüft nur eine Aufzeichnung, die sie gemeinsam bewegt: den eigenen
 Zyklus, leer gefahren, als weiteres `--check` angeben. Am Ende steht, ob die Momentreserve im Zyklus das Doppelte dieses Fehlers
 deckt. In der App: Reiter Inbetriebnahme; in Python `measuring_runs` und `measure`. Wie man gut misst, steht in
