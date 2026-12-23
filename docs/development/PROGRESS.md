@@ -6075,3 +6075,26 @@ its worker as a job of its own.
 - **Open: a narrow dip that `Machine::modes` does not tell.** With the rotary table's base at 0.044 % of damping about its
   axis (2 % shipped) the search tells 60.9 degrees at 109 Hz, the full measurement 53.0 at 15.8 Hz: the 0.4 s record reads the
   dip beside the resonance too shallow for the 2 dB of room.
+
+## Design tool, waves 0 and 1 (worktree-ausbau-welle-1, 2026-12-22)
+
+The [plan](ausbauplan.md)'s first two waves; what the four trials of wave 0 gave is in its section 2.
+
+- **A6, references for D4 and H4.** `lagrange_reference.py` in each crate's `reference/`, 60 states, 1e-8 of the largest
+  torque; seen failing with the H4's tool inertia and the D4's shaft mass off by 0.1 %. The D4's lumped shaft costs the arms
+  at most 0.458 N m (5.8 %).
+- **G0, the Jacobian.** `disturb::jacobian` is public and checked on every machine against its own motor speeds
+  (`sim-machines/tests/jacobian.rs`). The cable robots first failed (up to 43 % on the yaw): with `effects.cable_stretch`
+  the platform hangs on stretched cables, the motor speeds are those of rigid ones. Compared with the stretch off.
+- **B1, laws of size.** `MachineEntry::design` (`machine-delta-d3/design.toml`), `design::resize`, `--resize`. By hand for
+  0.4 to 0.5 m: 1.125 kg, 0.09375 kg m^2, 52000 N m/rad, 204800 N/m (`sim-machines/tests/design.rs`). The arm's dampings
+  keep the damping ratio, so they go with L^0.5 and L^-1.5. Buckling of the forearm rods has no check: at least 2.5 times is
+  left at every allowed size.
+- **E1, parts list.** `catalog::parts_list`, used by `sim-cli parts`, the report and the app. The search counts with the same
+  `tally`. Prices only in `sim-cli parts`; the offer is package E4.
+- **F1, the cycle as bars.** `sim-app/src/ui/cycle.rs`; the session tells each new segment (`Event::Segment`), so that the bars
+  take the measured times. Not built from the plan: the rest by dragging a bar's edge (it is a number field), and the colour
+  by what limits a segment (G1). An unreachable target needs no mark: it is refused.
+  The bars make the timeline taller: the camera leaves 112 px free below and 56 above when it frames (`orbit::frame`).
+- **Open.** `--resize` and the parts list are not in Python or MCP. The bars were tested in the headless window tests, not
+  looked at by a person.

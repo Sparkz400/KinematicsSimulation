@@ -49,11 +49,12 @@ impl Orbit {
     }
 }
 
-/// The target and the distance from which a camera turned by `rotation` sees all of `points` as large as the share `free`
-/// of the view's height allows (what floats on it takes the rest, as much at the top as at the bottom) and in its middle.
+/// The target and the distance from which a camera turned by `rotation` sees all of `points` as large as the shares
+/// `free` of the view's upper and lower half allow (what floats on it at the top and at the bottom takes the rest) and in
+/// the middle of what is free.
 /// `aspect` is the view's, its field of view 45 degrees up and down. `flat`: without perspective, where the distance
 /// only sets the scale.
-pub fn frame(points: &[Vec3], rotation: Quat, aspect: f32, free: f32, flat: bool) -> Option<(Vec3, f32)> {
+pub fn frame(points: &[Vec3], rotation: Quat, aspect: f32, free: [f32; 2], flat: bool) -> Option<(Vec3, f32)> {
     let tan = std::f32::consts::FRAC_PI_8.tan();
     let into_camera = rotation.inverse();
     let seen = || points.iter().map(|p| into_camera * *p);
@@ -65,16 +66,17 @@ pub fn frame(points: &[Vec3], rotation: Quat, aspect: f32, free: f32, flat: bool
     // Seen from a camera at (x, z), a point is inside the edge with the slope t when p.x - x <= t (z - p.z): the edge is as
     // far out as the point that needs it most. Both edges together give the least z, and then the x with the same room
     // left on either side.
-    let across = |axis: usize, t: f32| {
-        let most = |sign: f32| seen().map(|p| sign * p[axis] + t * depth(p.z)).fold(f32::MIN, f32::max);
-        let (over, under) = (most(1.0), most(-1.0));
-        ((over - under) / 2.0, (over + under) / (2.0 * t))
+    let across = |axis: usize, [above, below]: [f32; 2]| {
+        let most = |sign: f32, t: f32| seen().map(|p| sign * p[axis] + t * depth(p.z)).fold(f32::MIN, f32::max);
+        let (over, under) = (most(1.0, above), most(-1.0, below));
+        (move |z: f32| (over - under + (below - above) * z) / 2.0, (over + under) / (above + below))
     };
-    let ((x, zx), (y, zy)) = (across(0, tan * aspect), across(1, tan * free));
+    let ((x, zx), (y, zy)) = (across(0, [tan * aspect; 2]), across(1, free.map(|free| tan * free)));
     let middle = (near + far) / 2.0;
     // A little room round it, and never nearer than the camera draws.
     let distance = 1.04 * (zx.max(zy) - depth(middle)).max(0.1);
-    Some((rotation * Vec3::new(x, y, middle), distance))
+    let z = depth(middle) + distance;
+    Some((rotation * Vec3::new(x(z), y(z), middle), distance))
 }
 
 #[cfg(test)]
@@ -89,16 +91,21 @@ mod tests {
     fn a_frame_fits_its_points_and_no_more() {
         let tan = std::f32::consts::FRAC_PI_8.tan();
         let points = [Vec3::new(1.0, 0.0, 0.0), Vec3::new(-1.0, 0.0, -1.0)];
-        let (target, distance) = frame(&points, Quat::IDENTITY, 1.0, 1.0, false).unwrap();
+        let (target, distance) = frame(&points, Quat::IDENTITY, 1.0, [1.0; 2], false).unwrap();
         assert!((target - Vec3::new(tan / 2.0, 0.0, -0.5)).length() < 1e-5, "{target}");
         assert!((distance / 1.04 - 1.0 / tan).abs() < 1e-5, "{distance}");
-        let (target, distance) = frame(&points, Quat::IDENTITY, 1.0, 1.0, true).unwrap();
+        let (target, distance) = frame(&points, Quat::IDENTITY, 1.0, [1.0; 2], true).unwrap();
         assert!(target.x.abs() < 1e-6 && (distance / 1.04 - 1.0 / tan).abs() < 1e-5, "{target} {distance}");
         // In a view of which half the height is free, a tall pair needs twice the distance.
         let tall = points.map(|p| Vec3::new(p.y, p.x, 0.0));
         let of = |free| frame(&tall, Quat::IDENTITY, 1.0, free, false).unwrap().1;
-        assert!((of(0.5) / of(1.0) - 2.0).abs() < 1e-5);
-        assert_eq!(frame(&[], Quat::IDENTITY, 1.0, 1.0, false), None);
+        assert!((of([0.5; 2]) / of([1.0; 2]) - 2.0).abs() < 1e-5);
+        // Half of the lower half free: the 2 m take 1.5 of the view's 2 halves, so z = 2 / (1.5 tan), and the target goes
+        // down to a quarter of a half below the pair's middle: -0.25 tan * 1.04 z = -0.3467 m.
+        let (target, distance) = frame(&tall, Quat::IDENTITY, 1.0, [1.0, 0.5], false).unwrap();
+        assert!((distance / 1.04 - 2.0 / (1.5 * tan)).abs() < 1e-5, "{distance}");
+        assert!((target.y + 0.25 * 1.04 * 2.0 / 1.5).abs() < 1e-5, "{target}");
+        assert_eq!(frame(&[], Quat::IDENTITY, 1.0, [1.0; 2], false), None);
     }
 
     /// By hand: after one `GLIDE_S` the camera has 1/e = 0.3679 of its way left, whether in one step or in many, and

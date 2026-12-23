@@ -132,8 +132,10 @@ pub enum Element {
 }
 
 /// How each axis's own coordinate follows the motors' angles at `angle` in the rigid kinematics, dx_i / d theta_k: the machine's
-/// (`Machine::axis_drive`), else by central differences.
-pub(crate) fn jacobian(machine: &dyn Machine, angle: &[f64]) -> Vec<Vec<f64>> {
+/// (`Machine::axis_drive`), else by central differences. One row per axis, one column per motor, in the axis's unit (m or
+/// rad, `AxisInfo::unit`) per radian of the motor (per metre of a linear motor): rows of different units must not be
+/// added up into one length. With `effects.cable_stretch` it is that of the platform hanging on its stretched cables.
+pub fn jacobian(machine: &dyn Machine, angle: &[f64]) -> Vec<Vec<f64>> {
     let (axes, motors) = (machine.axes().len(), machine.motors().len());
     let mut pose = vec![0.0; axes];
     machine.forward(angle, &mut pose);

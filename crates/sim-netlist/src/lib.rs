@@ -125,6 +125,7 @@ pub fn from_text(
         default_config: "",
         i18n: &[],
         simple: "",
+        design: "",
         build,
         suite_configs: no_suite_configs,
     };

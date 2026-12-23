@@ -179,6 +179,15 @@ pub fn make(
         .collect();
     blocks.push(Block::Table(vec![t("report-quantity"), t("report-value"), t("report-source")], described));
 
+    blocks.push(Block::Heading(t("report-parts")));
+    let list = catalog::parts_list(entry, named, &resolved)?;
+    if list.is_empty() {
+        blocks.push(Block::Text(t("report-parts-none")));
+    } else {
+        blocks.push(Block::Text(t("report-parts-text")));
+        blocks.push(parts_table(&list, tr));
+    }
+
     blocks.push(Block::Heading(t("report-cycle")));
     blocks.push(Block::Text(t("report-cycle-text")));
     let column = |id: String| signals.iter().position(|s| s.id == id);
@@ -405,6 +414,17 @@ pub fn make(
         passed,
         not_judged: unjudged.iter().filter(|n| n.is_gap()).count(),
     })
+}
+
+/// The parts list (`catalog::parts_list`) as a table: a weight the catalogue does not have is a dash.
+pub fn parts_table(list: &[catalog::Part], tr: &Translations) -> Block {
+    let head = ["part", "part-number", "count", "maker", "weight", "source"];
+    let rows = list.iter().map(|p| {
+        let kind = tr.tr(&format!("report-part-{}", p.kind)).to_string();
+        let mass = p.mass_kg.map_or("–".into(), number);
+        (vec![kind, p.name.clone(), p.count.to_string(), p.maker().into(), mass, p.table.into()], false)
+    });
+    Block::Table(head.map(|k| tr.tr(&format!("report-{k}")).to_string()).to_vec(), rows.collect())
 }
 
 /// Where each value the run used comes from: set on top of the file, brought by a part named in `[parts]`, or the

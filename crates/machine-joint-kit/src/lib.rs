@@ -38,6 +38,7 @@ macro_rules! entry {
             ),
             i18n: I18N,
             simple: include_str!(concat!("../simple/", $id, ".toml")),
+            design: "",
             build: |cfg| sim_components::base::mount(cfg, ($build)(cfg)?),
             suite_configs: || suite_configs(&$name),
         };

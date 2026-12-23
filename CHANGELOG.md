@@ -7,6 +7,20 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ## [Unreleased]
 
+### Added
+
+- `--resize key=value`: a dimension of a machine changed together with the masses, inertias, stiffnesses and dampings
+  that hang on it, so far for the three-arm delta (`design.toml`).
+- A parts list: `sim-cli parts` (with `--prices` the price of each line and the total), in the sizing report and in the app.
+- The cycle as bars over the app's replay bar: click a segment to edit its target, rest, payload and valves, duplicate or
+  remove it, drag it to another place; the bars show the planned and then the measured times.
+- The four-axis and the Quattro-type delta's inverse dynamics are tested against independent Lagrangian derivations.
+
+### Fixed
+
+- The pick-and-place task example and both user guides named a key that does not exist, `cycle.timing`; it is
+  `profile.cycle_timing`.
+
 ## [1.2.0] - 2026-12-22
 
 A simple mode for people who are new to machines, a 3D view drawn anew, far more faults to simulate with a diagnosis of
