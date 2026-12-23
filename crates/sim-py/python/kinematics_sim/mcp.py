@@ -1059,6 +1059,20 @@ async def export_fmu(session: str, file_name: str, fmi: int = 2, ctx: Context | 
     }
 
 
+@mcp.tool()
+async def export_shell(
+    session: str, shell_toml: str, file_name: str, fmi: int = 2, ctx: Context | None = None
+) -> dict[str, Any]:
+    """Writes the machine as an Asset Administration Shell (`file_name` ending in .aasx) into the server's output folder:
+    nameplate, technical data, parts and the FMU, after the IDTA's templates. `shell_toml` says who makes it:
+    `[shell]\nid = "https://..."\nmanufacturer = ""\nproduct = ""\nversion = ""\narticle_number = ""\norder_code = ""\npostal_code = ""\ncity = ""\ncountry = "DE"`;
+    also street, street_number, serial_number, date_of_manufacture, author, licence. Ask the user for these; invent none."""
+    cfg = _config(session)
+    p = _output_file(file_name, (".aasx",))
+    await _call(ctx, "shell", ks.aas, cfg, shell_toml, p, binaries=_fmi_binaries(), fmi=fmi)
+    return {"written": str(p), "notes": "The values come from a simulation. " + ESTIMATES}
+
+
 # --- resources and prompts -------------------------------------------------------------------------------------------
 
 

@@ -58,7 +58,7 @@ def test_the_tools_are_listed_with_descriptions():
         "list_machines", "describe_machine", "create_session", "list_sessions", "get_config", "set_config_values",
         "config_diff", "check_sizing", "analyze_cycle", "run_path", "find_motor", "optimise_cycle", "loop_margins",
         "positioning_accuracy", "sensitivity", "write_report", "export_fmu", "list_faults", "inject_fault", "clear_faults",
-        "why_this_cycle_time", "best_order_and_place", "design_machine", "line_of_machines", "check_project", "export_cad",
+        "why_this_cycle_time", "best_order_and_place", "design_machine", "line_of_machines", "check_project", "export_cad", "export_shell",
         "tool_capability", "stand_and_profiles",
         "run_with_faults",
     }
@@ -290,7 +290,7 @@ def test_over_stdio_as_a_client_starts_it():
             return tools, r
 
     tools, r = anyio.run(go)
-    assert len(tools.tools) == 29
+    assert len(tools.tools) == 30
     assert [m["id"] for m in r.structured_content["machines"]] == [m["id"] for m in ks.machines()]
     json.dumps(r.structured_content)
 

@@ -98,6 +98,7 @@ environment) and no `args` does the same.
 | `run_with_faults` | Runs the cycle (or a path) and says what each fault did: its severity now, whether the run reached its start, and whether a drive's monitoring tripped after it (which monitor, which motor, how long after) |
 | `write_report` | The sizing report as HTML or PDF, into the output folder under a file name ending in `.html` or `.pdf`; `no_check_failed` (until 14 December 2026 `every_check_passed`, which it never said: a check not judged is no failure) |
 | `export_cad` | The machine's bodies as STEP or GLB, into the output folder |
+| `export_shell` | The machine as an Asset Administration Shell with its FMU (`.aasx`), into the output folder |
 | `export_fmu` | An FMI 2.0 or 3.0 FMU, into the output folder under a file name ending in `.fmu`, carrying the sim-fmi library the operator set up |
 
 `session` takes a session's name or a machine id (its default config, not stored).

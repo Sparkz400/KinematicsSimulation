@@ -417,3 +417,11 @@ kinematics for a task"). It runs a motor search per machine, minutes in all, so 
 sim-cli project check examples/project
 sim-cli project offer examples/project "Belt axis" --out offer.html
 ```
+
+## An Asset Administration Shell
+
+[`shell.toml`](shell.toml): who makes the machine, for `sim-cli aas`. Every name in it is made up.
+
+```sh
+sim-cli aas single-axis --motor 1FK2104-5AK --shell examples/shell.toml --out axis.aasx
+```

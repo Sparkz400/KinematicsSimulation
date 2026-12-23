@@ -123,14 +123,27 @@ pub fn line_parts(
     set: &[String],
 ) -> Result<(&'static MachineEntry, Config), String> {
     let refused = |e: ConfigError| format!("{}: {}", e.key(), e.detail());
+    // A file one of these names (a cam's table, an arm's URDF) is held to the same rule, before anything opens it.
+    let near = |text: &str| -> Result<(), String> {
+        // What is no TOML or JSON names nothing; whoever reads it says what is wrong with it.
+        let text = json_to_toml(text).unwrap_or(text.into());
+        let files = text.parse().map_or(Vec::new(), |t: toml::Table| sim_core::config::named_files(&t));
+        files.iter().try_for_each(|(_, name)| beside(folder, name).map(|_| ()))
+    };
+    set.iter().try_for_each(|s| near(s))?;
     let entry = match find(machine) {
         Some(entry) => entry,
-        None if machine.contains('.') => load_file(&beside(folder, machine)?).map_err(|e| e.to_string())?,
+        None if machine.contains('.') => {
+            let path = beside(folder, machine)?;
+            near(&std::fs::read_to_string(&path).map_err(|e| format!("{machine}: {e}"))?)?;
+            load_file(&path).map_err(|e| e.to_string())?
+        }
         None => return Err(format!("no machine {machine}")),
     };
     let mut cfg = match config {
         Some(file) => {
             let text = std::fs::read_to_string(beside(folder, file)?).map_err(|e| format!("{file}: {e}"))?;
+            near(&text)?;
             Config::parse(&text).map_err(|e| format!("{file}: {}: {}", e.key(), e.detail()))?
         }
         None => entry.config(),

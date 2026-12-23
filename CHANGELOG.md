@@ -14,6 +14,10 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
   assumptions as PDF or HTML. A missing price stays open and the sum is called incomplete.
 - `sim-cli cad`, the app's button CAD file…, `cad` in Python and `export_cad` over MCP: the machine's bodies as a STEP assembly or
   a GLB, by name, in place and in colour, for planning the room it takes. Not a manufacturing drawing.
+- `sim-cli aas`, `aas` in Python, `export_shell` over MCP: the machine as an Asset Administration Shell (`.aasx`) with nameplate,
+  technical data, parts and FMU, after the IDTA's templates of December 2026.
+- FMUs carry the second they were written and, with `--author`, `--model-version` and `--licence`, who stands for them. Two exports of
+  one machine are therefore no longer the same byte for byte; their GUID is.
 - `--catalog-extra DIR`: your own motors, drives, gearboxes, axes and profiles over the catalogue, checked as the catalogue is
   and marked as own data in the parts list; `prices.csv` there, and a currency and a day in a price list.
 - `--frame`, `program.frame_origin_m` and `program.frame_turn_rad`: where the workpiece of a path, program or drawing lies.

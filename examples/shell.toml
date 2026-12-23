@@ -1,0 +1,20 @@
+# Who makes the machine: for its Asset Administration Shell (`sim-cli aas MACHINE --shell examples/shell.toml --out m.aasx`).
+# Every name and number here is made up; put your own. Nothing in the shell is invented for you.
+
+[shell]
+id = "https://example.com/machines/feeding-axis"  # an address of your own: every id of the shell starts with it
+manufacturer = "Example Machines Ltd"
+product = "Feeding axis"
+version = "1.0"                                   # of the simulation model
+article_number = "EM-100"
+order_code = "EM-100-A"
+postal_code = "12345"
+city = "Example City"
+country = "DE"                                    # two letters, ISO 3166-1
+# These may be left out:
+street = "Example Street"
+street_number = "1"
+# serial_number = "0001"                          # with it the shell is that of one machine, without of a type
+# date_of_manufacture = "2026-12-31"
+author = "Simulation group"
+licence = "For the buyer of the machine only"

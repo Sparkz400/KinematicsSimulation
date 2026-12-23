@@ -48,7 +48,7 @@ impl From<TraceError> for Failure {
 }
 
 fn texts(lang: &str, entry: &MachineEntry) -> Translations {
-    let mut tr = translations(lang, entry);
+    let mut tr = sim_fmi::texts(lang, entry);
     I18N.iter().filter(|(l, _)| *l == lang).for_each(|(_, text)| tr.add(text));
     tr
 }
@@ -408,7 +408,8 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
             "--overlay",
         ],
         Some("compare") => &["--effect", "--signal", "--differences"],
-        Some("fmu") => &["--binary", "--fmi"],
+        Some("fmu") => &["--binary", "--fmi", "--author", "--model-version", "--licence"],
+        Some("aas") => &["--shell", "--binary", "--fmi"],
         Some("parameters") => &["--family"],
         Some("report") => &["--bands"],
         Some("why") => &["--path", "--time-optimal"],
@@ -480,6 +481,7 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some("check-dataset") => check_dataset(args, tr),
         Some("compare") => compare(args),
         Some("fmu") => fmu(args),
+        Some("aas") => aas(args),
         Some("parameters") => parameters(args, tr),
         Some("report") => report(args, tr),
         Some("parts") => parts(args, tr),
@@ -2943,39 +2945,61 @@ fn accuracy(args: &Args, tr: &Translations) -> Result<(), Failure> {
 fn fmu(args: &Args) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
     let path = args.option("--out").ok_or(Failure("cli-error-missing-value", "--out".into()))?;
-    let fmi = match args.option("--fmi") {
-        None | Some("2") => 2,
-        Some("3") => 3,
-        Some(other) => return Err(Failure("cli-error-bad-argument", format!("--fmi {other}"))),
+    let by = sim_fmi::Signature {
+        author: args.option("--author").unwrap_or("").into(),
+        version: args.option("--model-version").unwrap_or("").into(),
+        licence: args.option("--licence").unwrap_or("").into(),
     };
-    let model = sim_fmi::Model::for_export(entry, &cfg.to_text()?, args.option("--lang").unwrap_or("en"), fmi)?;
+    let lang = args.option("--lang").unwrap_or("en");
+    let model = sim_fmi::Model::for_export(entry, &cfg.to_text()?, lang, fmi_version(args)?)?.signed(&by);
+    let file = model.archive(fmu_binaries(args)?).map_err(|(key, detail)| match key {
+        "fmi-error-binary-twice" => Failure(key, format!("--binary {}", args.options("--binary").join(" --binary "))),
+        _ => Failure(key, detail),
+    })?;
+    write_file(path, &file)
+}
+
+/// The binaries of `--binary` for an FMU, by default the one beside this program: file name and content.
+fn fmu_binaries(args: &Args) -> Result<Vec<(String, Vec<u8>)>, Failure> {
     let mut binaries: Vec<std::path::PathBuf> = args.options("--binary").into_iter().map(Into::into).collect();
     if binaries.is_empty() {
         let name =
             format!("{}{}{}", std::env::consts::DLL_PREFIX, sim_fmi::MODEL_IDENTIFIER, std::env::consts::DLL_SUFFIX);
-        let beside = std::env::current_exe().map_err(io)?.with_file_name(name);
-        binaries.push(beside);
+        binaries.push(std::env::current_exe().map_err(io)?.with_file_name(name));
     }
-    let mut files = model.files();
-    let mut platforms: Vec<(String, &std::path::PathBuf)> = Vec::new();
-    for binary in &binaries {
-        let file_name = binary.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        let bad = || Failure("cli-error-bad-argument", format!("--binary {}", binary.display()));
-        let inside = sim_fmi::binary_path(file_name).ok_or_else(bad)?;
-        let bytes =
-            std::fs::read(binary).map_err(|e| Failure("cli-error-fmu-binary", format!("{}: {e}", binary.display())))?;
-        let inside = if fmi == 3 { sim_fmi::binary_path3(file_name, &bytes).ok_or_else(bad)? } else { inside };
-        // Two binaries for one platform would be two entries of one name in the archive.
-        if let Some((_, other)) = platforms.iter().find(|(path, _)| *path == inside) {
-            return Err(Failure(
-                "cli-error-conflict",
-                format!("--binary {} --binary {}", other.display(), binary.display()),
-            ));
+    let read = |binary: &std::path::PathBuf| {
+        let name = binary.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+        if sim_fmi::binary_path(&name).is_none() {
+            return Err(Failure("fmi-error-binary", binary.display().to_string()));
         }
-        platforms.push((inside.clone(), binary));
-        files.push((inside, bytes));
+        let bytes = std::fs::read(binary);
+        Ok((name, bytes.map_err(|e| Failure("cli-error-fmu-binary", format!("{}: {e}", binary.display())))?))
+    };
+    binaries.iter().map(read).collect()
+}
+
+/// `aas <machine> --shell FILE.toml --out FILE.aasx`: the machine as an Asset Administration Shell
+/// (`sim_components::shell`) with its FMU inside.
+fn aas(args: &Args) -> Result<(), Failure> {
+    let ((entry, named), (_, cfg)) = (named_config(args)?, machine_and_config(args)?);
+    let need = |name| args.option(name).ok_or(Failure("cli-error-missing-value", String::from(name)));
+    let (path, file) = (need("--out")?, need("--shell")?);
+    let shell = sim_components::shell::Shell::parse(&read(file)?)
+        .map_err(|e| Failure("shell-error-file", format!("{file}: {e}")))?;
+    let text = args.option("--config").map(read).transpose()?.unwrap_or(entry.default_config.to_string());
+    let lang = args.option("--lang").unwrap_or("en");
+    let model = sim_fmi::Model::for_export(entry, &cfg.to_text()?, lang, fmi_version(args)?)?
+        .signed(&sim_fmi::shell::signature(&shell));
+    let package = sim_fmi::shell::package(&shell, &model, fmu_binaries(args)?, (&named, &cfg, &text));
+    write_file(path, &package.map_err(|(key, detail)| Failure(key, detail))?)
+}
+
+fn fmi_version(args: &Args) -> Result<u8, Failure> {
+    match args.option("--fmi") {
+        None | Some("2") => Ok(2),
+        Some("3") => Ok(3),
+        Some(other) => Err(Failure("cli-error-bad-argument", format!("--fmi {other}"))),
     }
-    write_file(path, &sim_fmi::zip(&files))
 }
 
 /// `cad <machine> --out FILE.step|.glb [--pose V1,V2,...]`: the machine as it is drawn (`sim_components::cad`), at the

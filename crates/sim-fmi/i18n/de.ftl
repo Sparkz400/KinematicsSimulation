@@ -43,3 +43,7 @@ fmi-stop-category = Stoppkategorie: wie command.enable auf false die Antriebe an
 fmi-error-stop-category = Unbekannte Stoppkategorie (0, 1 oder 2): { $arg }
 fmi-fault = Ab jetzt einzuspeisender Fehler als TEIL:ART[:SCHWERE[:START_S]] (Teile und Arten wie in sim-cli faults); ein neuer Text ist ein neuer Fehler. Ein eingespeister Fehler ersetzt den eingespeisten desselben Teils und derselben Art, der vor ihm begann (Schwere 0 hebt ihn auf); die eigenen Fehler der Konfiguration bleiben. START_S ist der Beginn in s auf der Uhr des Importeurs; einer vor dem Start des Experiments zählt als dieser Start.
 fmi-error-fault = Ein Fehler, den die Maschine nicht annehmen kann, nichts geändert: { $arg }
+fmi-error-binary = Keine sim_fmi-Bibliothek für eine bekannte Plattform (.dll, .so, .dylib): { $arg }
+fmi-error-binary-twice = Zwei Bibliotheken für eine Plattform: { $arg }
+shell-error-file = Die Datei zur Verwaltungsschale wird abgelehnt: { $arg }
+shell-error-run = Die Maschine kann nicht laufen: { $arg }

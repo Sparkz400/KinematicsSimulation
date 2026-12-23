@@ -772,6 +772,17 @@ als an den Start. Der Knopf CAD-Datei… der App (Reiter Konfigurationsdatei) sc
 MCP `export_cad`. Die Körper sind Hüllen für den Einbauraum, **keine Fertigungszeichnung**; das steht auch in der Datei. Zahnriemen und
 Bahnen sind Streifen von 4 mm Dicke, Seile und Stangen sind rund.
 
+### Die Maschine als Verwaltungsschale
+
+`sim-cli aas t-gantry --config meine.toml --shell shell.toml --out maschine.aasx --lang de` schreibt ein Paket, das andere Programme der
+Industrie 4.0 lesen (AASX Package Explorer, BaSyx): Typenschild, technische Daten, Stückliste und Simulationsmodell mit FMU, jeweils nach
+der Teilmodell-Vorlage der IDTA (02006 4.0, 02003 2.0, 02011 1.1, 02005 1.1). [`examples/shell.toml`](../../examples/shell.toml) zeigt, was von
+Ihnen kommt: eine eigene Adresse, mit der jede Kennung beginnt, wer die Maschine wo baut, Name und Nummern des Produkts und die Version des
+Modells. Nichts wird erfunden: Was fehlt, wird mit seinem Schlüssel abgelehnt oder bleibt weg. Die Stückliste hat, was `[parts]` nennt, und
+fehlt, wo die Konfiguration nichts nennt. Mit `serial_number` gilt die Schale einer einzelnen Maschine, ohne einem Typ. Die Werte sind die der
+Simulation, und die Schale sagt das. `tools/aas/check_shell.py` prüft ein Paket mit dem Testwerkzeug der IDTA und gegen die Vorlagen.
+Nicht abgedeckt: das Signieren des Pakets und ältere Fassungen der Vorlagen.
+
 ### Warum dauert der Zyklus so lange?
 
 `sim-cli why <maschine>` teilt die Zykluszeit nach Ursachen auf: eine Achse an ihrer Geschwindigkeits-, Beschleunigungs- oder

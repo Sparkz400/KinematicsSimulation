@@ -155,6 +155,10 @@ fn a_project_names_only_files_reached_from_its_folder() {
         let text = format!("[project]\nname = \"P\"\n[offer]\nlogo = '{name}'\n");
         assert!(sim_machines::project_file(&text, folder).err().unwrap().contains("relative"), "{name}");
     }
+    // Nor through a value of the config.
+    let set = ["cam.table_file = '//host/share/a.csv'".to_string()];
+    let id = sim_machines::MACHINES[0].id;
+    assert!(sim_machines::line_parts(folder, id, None, &set).err().unwrap().contains("relative"));
     #[cfg(windows)]
     assert!(sim_machines::beside(folder, "C:/a.png").is_err() && sim_machines::beside(folder, "C:a.png").is_err());
     assert_eq!(sim_machines::beside(folder, "../a.toml").unwrap(), folder.join("../a.toml"));

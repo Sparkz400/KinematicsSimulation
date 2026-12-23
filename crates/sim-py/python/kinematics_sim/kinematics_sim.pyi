@@ -10,7 +10,7 @@ __version__: str
 __all__ = [
     "Config", "Sim", "Job", "Cancelled", "machines", "signals", "label", "run", "analyze", "verdicts", "sizing", "sweep", "optimise", "fit", "identify",
     "step", "bode", "tuning", "margins", "modes", "sensitivity", "global_sensitivity", "replay", "compare", "report", "check_dataset", "fmu",
-    "why", "best_order", "best_place", "design", "line", "stand", "profile_choices", "capability", "cad", "urdf_as_machine_file", "use_catalog", "project_check",
+    "why", "best_order", "best_place", "design", "line", "stand", "profile_choices", "capability", "cad", "aas", "urdf_as_machine_file", "use_catalog", "project_check",
     "path_notes", "not_judged", "faults", "fault_run",
     "accuracy", "__version__",
 ]
@@ -415,5 +415,20 @@ def fmu(
     binaries: Sequence[str | PathLike[str]],
     fmi: Literal[2, 3] = 2,
     lang: Literal["en", "de"] = "en",
+    author: str = "",
+    model_version: str = "",
+    licence: str = "",
 ) -> None:
-    """The machine as an FMI 2.0 or 3.0 Co-Simulation FMU carrying the given sim-fmi binaries."""
+    """The machine as an FMI 2.0 or 3.0 Co-Simulation FMU carrying the given sim-fmi binaries; author, model_version and
+    licence go into its description."""
+
+def aas(
+    config: Config,
+    shell: str,
+    path: str | PathLike[str],
+    *,
+    binaries: Sequence[str | PathLike[str]],
+    fmi: Literal[2, 3] = 2,
+    lang: Literal["en", "de"] = "en",
+) -> None:
+    """The machine as an Asset Administration Shell (.aasx) with its FMU; `shell` is the text of a shell file."""
