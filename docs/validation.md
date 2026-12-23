@@ -1353,18 +1353,26 @@ Tests in [`sim-machines/tests/tolerances.rs`](../crates/sim-machines/tests/toler
 
 ## Hand calculations: safety distance, cabinet, calibration, measuring runs, CAD
 
-- Safety distance: twelve cases of ISO 13855:2010 by hand (`distances_are_the_standards_formulas`), and the distance from the longest stop of a shipped machine
-  (`the_safety_distance_takes_the_longest_stop`).
+- Safety distance: twelve cases of ISO 13855:2010 by hand (`distances_are_the_standards_formulas`), the example of DGUV FBHM-072 for the 2024 edition, 973 mm
+  (`the_newer_edition_has_its_own_supplements`), eight cells of the table for reaching over and two distances with them (`reaching_over_the_curtain_can_ask_for_more`), and the
+  distance from the longest stop of a shipped machine (`the_safety_distance_takes_the_longest_stop`).
+- Worst stop: the single axis on its brake alone, t = delay + v m / F, as configured and with 4 kg, 0.8 of the brake's torque and 60 ms, to 2 %
+  (`the_worst_stop_is_the_heaviest_with_the_weakest_and_slowest_brake`).
+- Brake reserve: the single axis upright, 24 kg · 9.81 · 0.02 m / 5 = 0.942 N m against 0.8 / 1.3 = 0.615 N m (`a_holding_brake_has_a_reserve_over_gravity`).
+- Performance level: the risk graph, rows of Table K.1, and a chain of three parts, 2 · 2.47e-8 + 6.62e-8 = 1.156e-7 per hour, PL d (`the_chain_adds_up`). The table was
+  copied from a maker's reprint and its column for categories B and 1 checked against 1 / (MTTFd · 8760 h).
+- Supply: two drives with a rectifier each take the sum of their positive powers, not the positive part of the sum (`a_rectifier_of_its_own_takes_nothing_back`); inrush, bimetal, short
+  circuit, disconnecting time and distortion by hand in `electrics.rs`.
 - Cable: 15.2 A at 1.5 mm² (way C, 40 °C), 8.72 A at 50 °C with three bundled; breaker with and without peaks; both cabinet surfaces; 50 m
   of 1.5 mm² on the single axis with its loss and what it leaves of the torque (`the_cable_and_the_cabinet_follow_from_the_cycle`).
 - Calibration: a linear delta with one rod 0.8 mm longer and one zero 3 mrad off, whose real poses come from formulas in the test and not from the simulator's kinematics
-  (`a_linear_delta_s_longer_rod_and_wrong_zero_are_found`); a wrong zero on a hexapod and a SCARA.
+  (`a_linear_delta_s_longer_rod_and_wrong_zero_are_found`); a wrong zero on a hexapod and a SCARA, and the zeros used as the note says leave no error (`the_zeros_used_as_the_note_says_leave_no_error`).
 - Match: a single axis 1.5 kg heavier with twice the friction, found to 1 %, the torque error on the other run down to less than a twentieth
   (`the_measured_runs_bring_the_model_to_the_machine`). A constant pull of 30 % of the peak torque is found to 1 %, alone and beside 5 % more friction, which is found to a tenth of the change
   (`a_constant_pull_is_found_and_hides_no_friction_error`). Tried by hand on a delta (upper arm 0.90 to 1.17 kg: 1.1698 found) and a SCARA (3.9 kg: 3.8997).
 - STEP: volume and inertia of thirteen files within 1e-4 of OpenCascade; a link from CAD holds the torque its density, volume and lever give, to 1e-3
   (`a_link_from_cad_weighs_what_its_volume_does`).
-- **Not checked:** all recordings and poses were simulated, without noise; no real machine has been matched or calibrated. Loss and warmth of a real cabinet were not
+- **Not checked:** the standards' own texts of 2024 and the makers' breaker curves were not read, only public reprints; no performance level was compared with SISTEMA; all recordings and poses were simulated; no real machine has been matched or calibrated. Loss and warmth of a real cabinet were not
   measured. No STEP export of SolidWorks, NX or Inventor was read.
 
 ## Hand calculations: strength

@@ -1,14 +1,16 @@
-//! The commissioning tab: the safety distance, cables and cabinet, the measuring runs with how exact the model is, the
-//! geometry from measured poses, the tolerances, all loops' stability together, the parts' strength and the cycle with full
-//! physics (`sim_components::{safety, electrics, measure, calibrate, tolerances, mimo, strength, full_physics}`). The
-//! computations are jobs of `search_views`; here are their inputs, their files and what goes to disk.
+//! The commissioning tab: stopping, the safety distance, the stop function's performance level, cables and cabinet, the
+//! positioning accuracy, the measuring runs with how exact the model is, the geometry from measured poses, the tolerances,
+//! all loops' stability together, the parts' strength and the cycle with full physics (`sim_components::{practice, measure,
+//! calibrate, tolerances, mimo, strength, full_physics}`). The computations are jobs of `search_views`; here are their
+//! inputs, their files and what goes to disk.
 
 use crate::model::{Message, Model};
 use crate::search_views::ViewJob;
 use sim_components::finding::Findings;
 use sim_components::import::{Mapping, decode, import};
+use sim_components::practice::{self, How, Study};
 use sim_components::trace::{Trace, TraceError};
-use sim_components::{calibrate, catalog, electrics, full_physics, measure, mimo, safety, strength, tolerances};
+use sim_components::{accuracy, calibrate, catalog, full_physics, measure, mimo, strength, tolerances};
 use sim_core::{Config, ConfigError, MachineEntry};
 use std::path::Path;
 
@@ -17,6 +19,10 @@ use std::path::Path;
 pub struct PracticeForm {
     /// Moments of the cycle the machine is stopped at.
     pub stops: usize,
+    /// Whether the worst stop within the bounds is looked for.
+    pub worst: bool,
+    /// Runs over what is uncertain that give each row its lowest and highest value; 0: none.
+    pub samples: usize,
     /// The recording the model is matched to, those it is only compared with (separated by ";"), and how a drive's own
     /// export is read (a mapping file; "" for the simulator's own columns).
     pub fit_file: String,
@@ -33,6 +39,8 @@ impl Default for PracticeForm {
     fn default() -> Self {
         Self {
             stops: 20,
+            worst: true,
+            samples: 0,
             fit_file: String::new(),
             check_files: String::new(),
             map_file: String::new(),
@@ -58,8 +66,11 @@ impl Studied {
     /// Whether it still answers what the tab asks: the same config and, of its own inputs, the same.
     pub fn current(&self, config: &Config, form: &PracticeForm) -> bool {
         let of = |f: &PracticeForm| match self.kind {
-            ViewJob::Safety => PracticeForm { stops: f.stops, ..PracticeForm::default() },
-            ViewJob::Electrics
+            ViewJob::Safety | ViewJob::Stop => {
+                PracticeForm { stops: f.stops, worst: f.worst, samples: f.samples, ..PracticeForm::default() }
+            }
+            ViewJob::Electrics | ViewJob::Accuracy => PracticeForm { samples: f.samples, ..PracticeForm::default() },
+            ViewJob::Performance
             | ViewJob::Tolerances
             | ViewJob::CoupledMargins
             | ViewJob::Strength
@@ -106,13 +117,24 @@ pub fn study(
     config: &Config,
     form: &PracticeForm,
 ) -> Result<(Findings, Option<Config>), Message> {
+    let what = match kind {
+        ViewJob::Safety => Some(Study::Safety),
+        ViewJob::Stop => Some(Study::Stop(None)),
+        ViewJob::Electrics => Some(Study::Electrics),
+        ViewJob::Accuracy => Some(Study::Accuracy(accuracy::Settings::default())),
+        ViewJob::Performance => Some(Study::Performance),
+        _ => None,
+    };
+    if let Some(what) = what {
+        let samples = if what == Study::Performance { 0 } else { form.samples };
+        let how = How { stops: form.stops, worst: form.worst, samples, ..How::default() };
+        return practice::study(entry, config, config, what, how).map(|found| (found, None)).map_err(refused);
+    }
     let cfg = catalog::resolve(entry, config).map_err(refused)?;
     match kind {
         ViewJob::Tolerances => {
             tolerances::study(entry, &cfg, tolerances::Settings::default()).map(|f| (f, None)).map_err(refused)
         }
-        ViewJob::Safety => safety::study(entry, &cfg, form.stops).map(|f| (f, None)).map_err(refused),
-        ViewJob::Electrics => electrics::study(entry, config, &cfg).map(|f| (f, None)).map_err(refused),
         ViewJob::CoupledMargins => mimo::study(entry, config).map(|f| (f, None)).map_err(refused),
         ViewJob::Strength => strength::study(entry, config).map(|f| (f, None)).map_err(refused),
         ViewJob::FullPhysics => {

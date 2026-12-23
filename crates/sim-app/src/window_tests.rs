@@ -3475,6 +3475,16 @@ fn the_commissioning_tab_judges_loops_strength_and_full_physics() {
 fn the_commissioning_tab_sizes_and_matches() {
     use toml::Value;
     let mut d = Driver::new();
+    // One motor and a carriage to weigh; few uncertain values, so the worst stop is found soon.
+    let entry = MACHINES
+        .iter()
+        .find(|m| {
+            let cfg = m.config();
+            cfg.f64("mass.carriage_kg").is_ok() && cfg.f64s("start.pose").is_ok_and(|p| p.len() == 1)
+        })
+        .unwrap();
+    switch_machine(&mut d.state_mut(), entry);
+    d.settle();
     d.tab("ui-practice");
     d.state_mut().model.set_param("safety.device", Value::String("scanner".into()));
     d.state_mut().model.set_param("safety.detection_capability_m", Value::Float(0.07));
@@ -3489,17 +3499,24 @@ fn the_commissioning_tab_sizes_and_matches() {
         study.findings.rows.iter().any(|r| r.quantity == "safety_distance" && r.of == "scanner" && r.value > 0.85)
     };
     assert!(shown(&d));
-
-    // One motor and a carriage to weigh.
-    let entry = MACHINES
-        .iter()
-        .find(|m| {
-            let cfg = m.config();
-            cfg.f64("mass.carriage_kg").is_ok() && cfg.f64s("start.pose").is_ok_and(|p| p.len() == 1)
-        })
-        .unwrap();
-    switch_machine(&mut d.state_mut(), entry);
+    // The other studies of the tab, the stops with a band of two runs.
+    d.state_mut().model.inputs.practice.samples = 2;
     d.settle();
+    for (key, kind, quantity) in [
+        ("ui-practice-stop-run", ViewJob::Stop, "stopping_time"),
+        ("ui-practice-performance-run", ViewJob::Performance, "performance_level"),
+        ("ui-practice-accuracy-run", ViewJob::Accuracy, "tool_accuracy"),
+    ] {
+        press(&mut d, key);
+        d.wait_result(key, |d| d.state().model.views.studied(kind).is_some() || !d.messages().is_empty());
+        assert!(d.messages().is_empty(), "{:?}", d.messages());
+        let state = d.state();
+        let rows = &state.model.views.studied(kind).unwrap().findings.rows;
+        let row = rows.iter().find(|r| r.quantity == quantity).unwrap();
+        assert_eq!(row.band.is_some(), kind != ViewJob::Performance, "{row:?}");
+    }
+    d.state_mut().model.inputs.practice.samples = 0;
+
     let folder = std::env::temp_dir().join(format!("sim-measure-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     d.state_mut().model.write_runs(&folder.display().to_string());

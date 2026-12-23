@@ -303,6 +303,7 @@ Die Namen der Prüfungen sind Bezeichner. In der App heißt jede Prüfung so, wi
 | `settling-angle` | Verdrehung gegen das Ziel beim Verweilen | `dwell_angle_error_peak_rad` | `ratings.settling_tolerance_rad` | rad |
 | `tracking` | Abstand vom Sollwert in der Bewegung | `tracking_error_peak_m` | `ratings.tracking_tolerance_m` (keine mitgelieferte Konfiguration setzt ihn) | m |
 | `tracking-angle` | Verdrehung gegen den Sollwert in der Bewegung | `tracking_angle_error_peak_rad` | `ratings.tracking_tolerance_rad` (keine mitgelieferte Konfiguration setzt ihn) | rad |
+| `brake-reserve` | Moment, das die Haltebremse gegen die Schwerkraft hält | Moment in Ruhe in der ungünstigsten Pose mit Nutzlast (mit `effects.holding_brake`) | das untere Ende des Bremsmoments durch `safety.brake_reserve` | N m |
 | `gripper-hold` | Kraft, die das gehaltene Teil vom Sauggreifer verlangt | das Meiste von m (a_z + g) + m |a_xy| / μ (mit einem Sauggreifer in `[gripper]`) | seine Haltekraft A p_hold durch `ratings.gripper_safety_factor` | N |
 | `belt-tension` | Größte Riemenkraft | größte Riemenkraft | `ratings.belt_max_tension_n` | N |
 | `belt-least-tension` | Kleinste Riemenkraft | kleinste Riemenkraft | `ratings.belt_min_tension_n` | N |
@@ -1584,7 +1585,8 @@ schlaff, während der Schlitten mit 10 m/s² nach rechts oben beschleunigte, was
 Seilkräfte im Band die Plattform mit Nutzlast halten, wird als außerhalb des kraftfähigen Arbeitsraums abgelehnt. Die
 Seile dehnen sich mit EA / l, daher ändern sich Steifigkeit und Eigenfrequenzen über den Arbeitsraum (`sim-cli modes`):
 24,6 Hz in der Mitte des ebenen Roboters. Die Seile des räumlichen laufen von Ecke zu Ecke und halten wenig Moment:
-schon Drehungen von 0,05 rad bringen einige nahe an die Obergrenze des Bands, und seine Plattform steht in den
+schon Drehungen von 0,04 rad bringen einige an die Obergrenze des Bands. Darum darf er sich um 0,035 rad drehen (an der
+Obergrenze hätten die Haltebremsen der Motoren keine Reserve, `brake-reserve`). Seine Plattform steht in den
 Verweilzeiten bis zu 1,03 mrad neben ihrer Orientierung (`settling-angle`, gegen 2 mrad; ihre Lage 0,04 mm daneben,
 gegen 1 mm).
 
@@ -1974,34 +1976,55 @@ Den Zyklus (oder eine Bahn, `--path DATEI`) an vielen Zeitpunkten anhalten und s
 $ sim-cli stop t-gantry --category 1 --points 3
 moment,trigger[s],tool_distance[m],stop_time[s],stood,peak_deceleration[m/s2],hard_stop,peak_dc_link[V],braking_resistor_energy[J],tripped,x_distance[m],z_distance[m]
 grid,0.0000,0.000001,0.0000,true,0.242,false,155.14,0.0000,false,0.000000,0.000001
-grid,2.0263,0.025459,0.6373,true,43.268,false,184.40,0.0000,false,0.025459,0.000118
-energy,2.0800,0.026013,0.6344,true,38.664,false,188.91,0.0000,false,0.026013,0.000128
-fastest_x,2.0860,0.026013,0.6148,true,38.169,false,189.43,0.0000,false,0.026013,0.000117
-grid,4.0527,0.000247,0.0358,true,18.033,false,224.03,0.0000,false,0.000057,0.000246
-fastest_z,4.3240,0.006421,0.0982,true,27.575,false,176.03,0.0000,false,0.000098,0.006420
-worst,2.0800,0.026013,0.6344,true,38.664,false,188.91,0.0000,false,0.026013,0.000128
-Ungünstigster Stopp: ausgelöst bei 2.0800 s (energy)
+grid,2.0263,0.025451,0.0679,true,41.153,false,184.25,0.0000,false,0.025450,0.000147
+fastest_x,2.0800,0.026015,0.0687,true,39.599,false,188.47,0.0000,false,0.026015,0.000155
+grid,4.0527,0.000246,0.0053,true,18.031,false,224.02,0.0000,false,0.000062,0.000246
+fastest_z,4.3240,0.006424,0.0308,true,27.401,false,175.76,0.0000,false,0.000115,0.006424
+worst,2.0800,0.026015,0.0687,true,39.599,false,188.47,0.0000,false,0.026015,0.000155
+Ungünstigster Stopp: ausgelöst bei 2.0800 s (fastest_x)
 Bewertung des Stopps: stop-dc-link: 224.0 / 257.6 ok
 ```
 
 - Die Stoppkategorien sind die der IEC 60204-1, wie ein Servoantrieb sie ausführt (`--category`, ohne Angabe 0): **0** nimmt das Moment sofort weg (STO, wie `--disable-at`): die Achsen trudeln aus, bis die Haltebremsen halten. **1** bremst jeden Antrieb an seiner Schnellhalterampe (`drive.off3_ramp_s`, die Zeit ab Nenndrehzahl) mit seinen Moment- und Stromgrenzen, Zwischenkreis und Bremschopper wirken wie bei jeder Fahrt; stehen alle, fallen die Bremsen ein und das Moment geht weg, oder wenn `drive.ss1_time_s` (0,5 s) vorher abläuft. **2** bremst die geplante Bewegung mit den Beschleunigungsgrenzen der Achsen in ihrer Fahrtrichtung ab und hält dort mit Moment.
 - Die Zeitpunkte: wo jede Achse am schnellsten ist (`fastest_x`), wo die kinetische plus potentielle Energie am größten ist (`energy`), und `--points` Zeitpunkte gleichmäßig über den Durchlauf (`grid`, ohne Angabe 20). Die letzte Zeile wiederholt den ungünstigsten, den Stopp, nach dem das Werkzeug am weitesten kam.
-- Je Stopp: wie weit das Werkzeug von dort kam, wo es beim Auslösen war (das Weiteste, über die Achsen in Metern), und jede Achse, die Zeit, bis jede Achse unter einem Hundertstel ihrer Höchstgeschwindigkeit bleibt, die größte Verzögerung über 1 ms, ob eine Achse in ihren Endanschlag fuhr, die höchste Zwischenkreisspannung, die Energie im Bremswiderstand und ob ein Antrieb auf Überspannung abschaltete (er trudelt dann aus wie in Kategorie 0).
+- Je Stopp: wie weit das Werkzeug von dort kam, wo es beim Auslösen war (das Weiteste, über die Achsen in Metern), und jede Achse, die Zeit, bis jede Achse unter 10 mm/s bleibt (eine drehende unter 0,01 rad/s; `safety.standstill_speed_m_s`, `_rad_s`) oder nur noch um weniger als 1 mm (1 mrad; `safety.standstill_window_m`, `_rad`) an Riemen und Bremse schwingt, die größte Verzögerung über 1 ms, ob eine Achse in ihren Endanschlag fuhr, die höchste Zwischenkreisspannung, die Energie im Bremswiderstand und ob ein Antrieb auf Überspannung abschaltete (er trudelt dann aus wie in Kategorie 0).
 - `stopping-distance` beurteilt den ungünstigsten gegen `ratings.max_stopping_distance_m`, das man in einer Konfigurationsdatei unter `[ratings]` ergänzt (`--config`), und fällt durch, wenn ein Stopp an den Endanschlag einer Achse fährt (der Weg wird dort verkürzt) oder innerhalb seines Horizonts (Spalte `stood`: dreimal das Längere aus der längsten AUS3-Rampe der Antriebe von ihren Drehzahlen beim Auslösen plus der Einfallverzögerung der Bremsen und der längsten Geschwindigkeit durch Beschleunigungsgrenze einer Achse, dem Bremsen eines Stopps der Kategorie 2; mindestens 3 s; dann 0,1 s mehr, die jede Achse langsam bleiben muss) nicht zum Stehen kommt; `stop-dc-link` (mit `effects.dc_link`) fällt durch, wenn ein Stopp einen Antrieb abschaltet oder nicht endet.
 - Eine hängende Achse fällt, solange ihre Bremse einfällt: mit `effects.brake_delay` (voreingestellt aus) brauchen die Bremsen `brake.engage_delay_s` (0,03 s, geschätzt) zum Halten und `brake.release_delay_s` (0,06 s) zum Lüften. Am T-Portal in Kategorie 0 (`sim-cli stop t-gantry --points 3 --set effects.brake_delay=true`) kommt das Werkzeug beim ungünstigsten Stopp dann 31,0 mm statt 9,5 mm weit, angehalten dort, wo Z am schnellsten ist, 8,6 mm statt 1,4 mm.
+- **Der schlimmste Stopp innerhalb der Grenzen** (`--worst`): die Nutzlast von null bis voll, dazu Reibung, Bremsmoment und Bremsverzögerung zwischen ihren `[bounds]`, jedes einzeln am unteren und am oberen Ende, dann alles Ungünstige zusammen. Eine Haltebremse ohne eigene Grenzen zählt bis hinunter zu 80 % ihres Moments (`safety.brake_torque_low_share`). Dann kommt eine Zeile je Größe statt einer je Stopp, und welche Werte den längsten und den weitesten Stopp ergaben (die fünf wichtigsten mit Namen). Eine Suche, kein Beweis. `--bands` zieht alles Unsichere `--samples`-mal (20) zwischen seinen Grenzen und nennt je Zeile den kleinsten und größten Wert; `--report DATEI` schreibt die Zeilen als .pdf oder .html.
 - Ein einzelner Stopp: `sim-cli run t-gantry --cycle --stop-at 5.076 --stop-category 1` schreibt alle Signale um ihn herum. Aus Python hält `ks.Sim(config).stop(1)` eine schrittweise Simulation an, `enable()` schaltet sie wieder ein; der FMU-Eingang `command.stop_category` sagt, wie `command.enable` auf false die Antriebe anhält; über OPC UA hält 0, 1 oder 2 in `command.stop_category` die Maschine an.
 - Was es nicht kennt: Kategorie 2 bremst in Fahrtrichtung, nicht entlang einer gekrümmten Bahn; keine Ruckbegrenzung im Stopp; eine Verzögerung für alle Bremsen; noch nichts ist mit einem gemessenen Stopp verglichen (siehe [Validierung](../validation.md#stops-and-brake-delays)).
 
 ### Wie weit muss das Lichtgitter weg sein?
 
 `sim-cli safety delta-d3 --set 'safety.device="scanner"' --set safety.detection_capability_m=0.07 --lang de` hält den Zyklus an vielen Stellen an, nimmt den
-längsten Halt, zählt die Reaktionszeiten von Schutzeinrichtung, Sicherheitssteuerung und Antrieben dazu und nennt den Abstand nach
-ISO 13855:2010 für Lichtgitter, Scanner, Zweihandschaltung oder verriegelte Schutztür. Mit `safety.distance_m` prüft es einen Abstand, wie er
-eingebaut ist. Die Schlüssel stehen in [`[safety]`](../config-reference.md#safety-wiring-and-cabinet). In der App steht es im Reiter
-Inbetriebnahme, in Python `safety`, über MCP `safety_distance`.
+längsten Halt innerhalb der Grenzen von Nutzlast, Reibung und Bremsen (wie `stop --worst`; `--nominal` nimmt die Konfiguration, wie sie ist), zählt die
+Reaktionszeiten von Schutzeinrichtung, Sicherheitssteuerung und Antrieben dazu und nennt den Abstand nach ISO 13855 für Lichtgitter, Scanner,
+Zweihandschaltung oder verriegelte Schutztür. `safety.edition` wählt die Ausgabe 2010 oder 2024, diese soweit öffentliche Quellen ihre Formeln
+nennen. Mit `safety.curtain_top_m` und `safety.hazard_height_m` beurteilt es auch das Übergreifen der Oberkante und nimmt den größeren Abstand;
+ohne sie sagt das Ergebnis, dass das offen ist. Ein Zaun ohne Angabe zu seinen Öffnungen zählt mit 0,85 m, einer Armlänge; hat er keine,
+schreiben Sie `safety.guard_reach_m = 0.0`. Mit `safety.distance_m` prüft es einen Abstand, wie er eingebaut ist. Zieht die Schwerkraft an einer
+Achse, vergleicht es auch die Haltebremse mit ihrer Last. Die Schlüssel stehen in [`[safety]`](../config-reference.md#safety-wiring-and-cabinet).
+
+Jede Einstellung, die Sie nicht angegeben haben, wird mit dem Wert genannt, der dafür gilt. `--bands` nennt dazu den kleinsten und größten Wert jeder Zeile. In
+der App ist es der erste Teil des Reiters Inbetriebnahme, in Python `safety` und `stopping`, über MCP `safety_distance` und `stopping_time`.
 
 **Das ist eine Schätzung für die Aufstellung, kein Sicherheitsnachweis.** Der Nachweis braucht die an der fertigen Maschine gemessene Nachlaufzeit und
-eine Risikobeurteilung, und die Ausgabe 2024 der Norm kennt weitere Zuschläge, die hier fehlen.
+eine Risikobeurteilung.
+
+### Hält die Haltebremse?
+
+`verdicts` beurteilt jede Haltebremse an einer Achse, an der die Schwerkraft zieht, mit `brake-reserve`: das Moment in Ruhe in der ungünstigsten Pose
+samt Nutzlast gegen das kleinste Bremsmoment (seine `[bounds]`, sonst 80 % davon) geteilt durch eine Reserve von 1,3, das Prüfmoment aus dem
+DGUV-Blatt FBHM-005 für vertikale Achsen. `safety.brake_reserve` und `safety.brake_torque_low_share` ändern beides.
+
+### Welchen Performance Level braucht der Stopp?
+
+`sim-cli performance delta-d3 --lang de` berechnet den Performance Level, den das Risiko von der Stoppfunktion verlangt (S, F und P der
+ISO 13849-1), und den, den ihre drei Teile hintereinander erreichen: Sensor, Logik und Abschalten. Jedes Teil hat die Ausfälle pro Stunde vom
+Hersteller (`pfh_per_h`) oder seine Kategorie, die mittlere Zeit bis zum gefährlichen Ausfall oder B10d-Zyklen, den Diagnosedeckungsgrad und die
+Punkte gegen gemeinsame Ursachen. Die Schlüssel stehen in [`[stop_function]` und den Teilen](../config-reference.md#stop-function). Es sagt auch, wann Verschleißteile zu tauschen sind.
+**Eine Schätzung für die Auslegung, kein Nachweis:** Software, systematische Ausfälle und die Validierung sind nicht betrachtet. In der App im Reiter
+Inbetriebnahme, in Python `performance_level`, über MCP `performance_level`.
 
 ### Wie genau die Maschine gebaut werden muss
 
@@ -2026,10 +2049,15 @@ Wärme und Spiel: Was die Teile unter Last nachgeben, steht in `verdicts` und `e
 
 `sim-cli electrics delta-d3 --lang de` geht mit den Strömen Ihres Zyklus von den Motoren zurück zum Netz: Querschnitt jeder Motorleitung,
 Spannungsabfall und was die Leitung vom Moment bei Drehzahl übrig lässt, Netzstrom, Sicherung, Zuleitung und wie warm der Schrank wird, mit dem nötigen
-Lüfter oder Kühlgerät, wo es zu warm ist. Längen, Verlegeart, Netz und Schrank stehen in
-[`[wiring]` und `[cabinet]`](../config-reference.md#safety-wiring-and-cabinet). Umrichter aus dem Katalog zählen mit ihrer gedruckten Verlustleistung, andere mit
-einem Anteil ihrer Leistung; das Ergebnis sagt das. Nicht abgedeckt: Kurzschlussstrom und Abschaltzeiten, EMV, Steuerleitungen. In der App im
-Reiter Inbetriebnahme, in Python `electrics`, über MCP `cables_and_cabinet`.
+Lüfter oder Kühlgerät, wo es zu warm ist. Der Netzstrom ist das, was die simulierten Gleichrichter ziehen; ohne simulierten Zwischenkreis zählt
+jeder Antrieb für sich, weil sein Gleichrichter nichts zurückgibt. Der Leitungsschutzschalter wird nach dem Effektivstrom, nach seiner Sofortauslösung
+und nach der Wärme seines Bimetalls über den Durchlauf gewählt. Beurteilt werden auch die Länge der Motorleitung gegen die Grenze des
+Antriebs, das Moment der Motoren in ihrer Luft und Höhe, der Strom beim Einschalten, der Kurzschluss am Schrank, wie schnell ein Erdschluss
+abgeschaltet ist und welche Leitung ihn übersteht. Die Verzerrung des Netzstroms steht mit und ohne Drossel da. Längen, Verlegeart, Netz und
+Schrank stehen in [`[wiring]` und `[cabinet]`](../config-reference.md#safety-wiring-and-cabinet). Umrichter aus dem Katalog zählen mit ihrer
+gedruckten Verlustleistung, andere mit 25 W und 10 W je Ampere, einer Schätzung, die das Ergebnis nennt, wie jede nicht angegebene Einstellung. `--bands`
+nennt dazu den kleinsten und größten Wert jeder Zeile. Nicht abgedeckt: EMV, Steuerleitungen und die eigenen Tabellen der Schalter- und Leitungshersteller. In
+der App im Reiter Inbetriebnahme, in Python `electrics`, über MCP `cables_and_cabinet`.
 
 ## Wie genau und wiederholbar ist eine Achse?
 
@@ -2049,6 +2077,7 @@ Accuracy along ISO 230-2, axis z [m]: B 1.360e-5, R 1.362e-5, E 1.473e-5, M 1.46
 Accuracy at the tool along ISO 9283, over the axes in metres: AP 5.625e-5, RP 1.565e-7, vAP 2.618e-5 (...)
 ```
 
+- `--bands` nennt dazu den kleinsten und größten Wert jeder Größe aus Läufen, in denen alles Unsichere zwischen seinen Grenzen liegt (`--samples`, 20), `--report DATEI` schreibt sie als .pdf oder .html; beide geben eine Zeile je Größe. In der App: Reiter Inbetriebnahme.
 - Der Ablauf (`sim_components::accuracy::study`): je Achse `--points` Ziele (5) gleichmäßig über die mittleren 80 % ihres Hubs, die anderen Achsen in der Startlage; der lineare Zyklus der ISO 230-2 `--repeats`-mal (5): aufwärts durch alle Ziele, jedes von unten angefahren, dann abwärts, jedes von oben, mit einem Überlauf von 5 % des Hubs vor dem ersten Ziel jedes Durchgangs. An jedem Ziel ruht die Maschine `--dwell` Sekunden (0,3); gemessen wird die wirkliche Lage des Werkzeugs, gemittelt über das letzte Zehntel davon. Nicht erreichbare Ziele fallen weg; der ganze Test läuft in einer Simulation, die Teile erwärmen sich also dabei.
 - Je Ziel die mittlere Abweichung (wirklich minus Ziel) und ihre Standardabweichung von unten (`up`) und von oben (`down`) und ihre Differenz, die Umkehrspanne. Je Achse die Kennwerte der ISO 230-2: B größte Umkehrspanne, R beidseitige Wiederholpräzision, E systematische Abweichung, M Spanne der mittleren beidseitigen Abweichung, A Positionsgenauigkeit. Am Werkzeug, über die Achsen in Metern, die der ISO 9283: AP Posegenauigkeit, RP Pose-Wiederholgenauigkeit, vAP Abstand der Schwerpunkte beider Anfahrrichtungen.
 - Was das Werkzeug versetzt: alles, was die Simulation hat: Spiel, Verdrehung des Getriebes und Dehnung des Riemens unter der Last in Ruhe, Nachgiebigkeit von Führung und Gestell, der Schritt des Gebers, Sensorrauschen (`effects.sensor_noise`, in den mitgelieferten Konfigurationen aus, die Wiederholpräzision dort ist also allein die Umkehrspanne), die Reibung dort, wo die Achse zur Ruhe kommt. Am T-Portal steht die Z-Achse unter ihrem eigenen Gewicht am Riemen 52 µm zu tief; an der Einzelachse geben die 3 Winkelminuten Spiel des Getriebes 17 µm der 29 bis 52 µm Umkehrspanne (`sim-cli accuracy single-axis --points 3 --repeats 2`).
@@ -2648,7 +2677,7 @@ sim-cli calibrate delta-linear --poses posen.csv --write kalibriert.toml --repor
 nennt die Länge jedes einzelnen Arms, die Gelenkorte und den Nullpunkt jedes Motors mit Standardfehler, dazu den Lagefehler vorher und nachher. Ein
 Fünftel der Posen bleibt aus dem Abgleich heraus und wird nur geprüft. Auch das Koordinatensystem des Messgeräts wird bestimmt; `--known-frame` sagt, dass es das der Maschine ist. Auch Arme werden in
 Werkzeugkoordinaten gemessen. Eine einzige schlechte Messung verfälscht alle Werte: Eine Pose weit neben den anderen wird genannt. Wurden die zurückgehaltenen Posen nicht besser, wird nichts übernommen. Ein Maß, das
-die Posen nicht von einem anderen trennen können, wird genannt und nicht geraten. Die Konfiguration hat ein Maß für alle Arme und bekommt den Mittelwert; die einzelnen Längen und die Nullpunkte gehören in Ihre Steuerung. Nicht gefunden werden schiefe Gelenke, Durchbiegung unter Last und Längen aus einer
+die Posen nicht von einem anderen trennen können, wird genannt und nicht geraten. Die Konfiguration hat ein Maß für alle Arme und bekommt den Mittelwert; die einzelnen Längen und die Nullpunkte gehören in Ihre Steuerung. Einen Nullpunkt **addiert** man zum Geberwinkel: wahrer Winkel = Geberwinkel + Nullpunkt. Eine Änderung, die kleiner ist als ihr eigener Standardfehler, wird genannt: Sie kann bloßes Messrauschen sein. Längen und Winkel zählen danach, wie genau jede Art gemessen wurde. Nicht gefunden werden schiefe Gelenke, Durchbiegung unter Last und Längen aus einer
 URDF-Datei (deren Nullpunkte schon). In der App: Reiter Inbetriebnahme; in Python `calibration_poses` und `calibrate`, über MCP
 `calibrate_geometry`.
 

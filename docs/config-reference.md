@@ -757,6 +757,7 @@ machine that cannot is refused by `effects.balancer`. The model: [model referenc
 
 Checks: `balancer-stroke`, `balancer-rope` (the counterweight's acceleration against g: its rope goes slack), and
 `brake-holds-alone` (`motor.brake_torque_nm` against the torque at rest without the balancer, worst corner of the strokes).
+With the balancer working, and on every other machine, `brake-reserve` judges the brake (`safety.brake_reserve`).
 
 ## `[stand]`
 
@@ -1627,7 +1628,7 @@ estimates, values planar / spatial; bounded where they are a part's property):
 | `winch.capacity_m` | m | The cable a drum holds: its stops at 0 and here | 5 |
 | `winch.friction_coulomb_n`, `friction_viscous_n_s_m`, `friction_smoothing_m_s` | N, N s/m, m/s | Bearings and pulley at the cable (`effects.winch_friction`) | 2, 1 / 3, 2; 0.002 |
 | `winch.stop_stiffness_n_m`, `stop_damping_n_s_m` | N/m, N s/m | The stops (`effects.hard_stops`) | 1e6, 1000 |
-| `workspace.tool_min`, `tool_max` | m, rad | The tool's box, the axes' ranges; poses in it outside the wrench-feasible workspace are refused (`error-cable-wrench-infeasible`) | −0.6, 0.3 to 0.6, 1.3 / −0.4, −0.3, 0.8, −0.05 (each turn) to 0.4, 0.3, 1.4, 0.05 |
+| `workspace.tool_min`, `tool_max` | m, rad | The tool's box, the axes' ranges; poses in it outside the wrench-feasible workspace are refused (`error-cable-wrench-infeasible`) | −0.6, 0.3 to 0.6, 1.3 / −0.4, −0.3, 0.8, −0.035 (each turn) to 0.4, 0.3, 1.4, 0.035 |
 
 ## Wafer handler
 
@@ -2164,18 +2165,27 @@ value below (`crates/sim-components/src/practice.toml`), an estimate that the re
 
 ## Safety, wiring and cabinet
 
-`[safety]`, `[wiring]` and `[cabinet]` are optional: `sim-cli safety` and `sim-cli electrics`, the app's tab Commissioning and Python read them, the simulation does
-not. A key left out has the value below (`crates/sim-components/src/practice.toml`), an estimate unless the row says otherwise.
+`[safety]`, `[wiring]` and `[cabinet]` are optional: `sim-cli safety`, `stop` and `electrics`, the app's tab Commissioning, Python and MCP read them, the
+simulation does not. A key left out has the value below (`crates/sim-components/src/practice.toml`), an estimate unless the row says otherwise, and the result
+names it with its value. `--bands` draws the estimates between the bounds of the same file, or those of the config's `[bounds]`.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `safety.device` | `"light-curtain"` | `"light-curtain"`, `"scanner"` (a level field), `"two-hand"` or `"guard"` (interlocked, without locking) |
-| `safety.detection_capability_m` | 0.014 | The smallest object the device sees (its resolution d); at most 0.07 |
+| `safety.edition` | `"2010"` | The edition of ISO 13855: `"2010"` or `"2024"` |
+| `safety.detection_capability_m` | 0.014 | The smallest object the device sees (its resolution d); at most 0.07, with the 2024 edition 0.12 |
 | `safety.field_height_m` | 0.3 | Height of a scanner's field over the floor, at most 1 m and at least 15 (d - 0.05 m) |
-| `safety.guard_reach_m` | 0.0 | How far a hand reaches through the guard's opening (ISO 13857) |
+| `safety.guard_reach_m` | 0.85 | How far a hand reaches through the guard's opening (ISO 13857); the default is an arm to the shoulder, for openings of 40 to 120 mm. 0: no openings |
+| `safety.curtain_top_m` | 0.0 | Height of a light curtain's upper edge over the floor, at least 0.9; 0: not given, reaching over it is not judged and the result says so |
+| `safety.hazard_height_m` | – | Height of the hazard zone's upper edge; left out, the height that asks for most |
+| `safety.supplement_z_m` | 0.0 | What the makers of the device and of the measuring instrument ask for on top |
 | `safety.device_response_s`, `safety.controller_response_s`, `safety.drive_response_s` | 0.015, 0.03, 0.01 | Response times, added to the machine's own stop |
 | `safety.stop_category` | 1 | 0, 1 or 2 (IEC 60204-1), as `sim-cli stop --category` |
 | `safety.distance_m` | 0.0 | The distance as mounted, which is then checked; 0: none |
+| `safety.standstill_speed_m_s`, `safety.standstill_speed_rad_s` | 0.01, 0.01 | The speed below which an axis stands: 10 mm/s, the safe low speed of presses, also for `sim-cli stop` |
+| `safety.standstill_window_m`, `safety.standstill_window_rad` | 0.001, 0.001 | How far an axis that has turned round may swing on its belt and brake and still stand, from one turning point to the next, as a drive's safe operating stop (SOS) watches a place (estimate). 0: it moves until its swing is slow too |
+| `safety.brake_reserve` | 1.3 | How many times gravity's torque a holding brake has to hold (`brake-reserve`; DGUV FBHM-005) |
+| `safety.brake_torque_low_share` | 0.8 | The share of its torque a holding brake is sure to have where `[bounds]` says nothing about it |
 | `wiring.motor_cable_length_m` | 10.0 | One value, or a list with one per motor |
 | `wiring.motor_cable_mm2` | 0.0 | The motor cable's cross-section, one or a list; 0: chosen |
 | `wiring.max_voltage_drop` | 0.05 | The supply cable's highest drop, as a share of the line voltage (IEC 60204-1 recommends at most 5 %) |
@@ -2184,6 +2194,12 @@ not. A key left out has the value below (`crates/sim-components/src/practice.tom
 | `wiring.line_voltage_v`, `wiring.phases` | 400.0, 3 | The supply between two lines, 1 or 3 phases |
 | `wiring.supply_cable_length_m`, `wiring.supply_cable_mm2` | 20.0, 0.0 | The supply cable; 0 mm²: chosen |
 | `wiring.power_factor` | 0.65 | Of the rectifier, without a choke |
+| `wiring.line_choke`, `wiring.power_factor_with_choke` | false, 0.9 | A line or DC link choke, and the power factor with it |
+| `wiring.precharge_ohm` | 50.0 | The resistor each drive charges its capacitors through at switching on |
+| `wiring.motor_cable_max_m` | 50.0 | The longest motor cable of a drive whose limit the catalogue does not have |
+| `wiring.supply_short_circuit_ka`, `wiring.breaker_capacity_ka` | 10.0, 10.0 | The short-circuit current where the supply cable begins, and what the breaker there can switch off |
+| `wiring.breaker_let_through_a2s` | 55000.0 | The heat the breaker lets through at a short circuit, A²s |
+| `wiring.motor_ambient_c`, `wiring.altitude_m` | 40.0, 1000.0 | The air around the motors (at most 55 °C) and the height above sea level (at most 4000 m) |
 | `wiring.other_power_w` | 200.0 | What else hangs on the supply |
 | `cabinet.width_m`, `cabinet.height_m`, `cabinet.depth_m` | 0.8, 1.0, 0.3 | The cabinet's size |
 | `cabinet.placement` | `"wall"` | `"free"` or `"wall"` |
@@ -2191,7 +2207,27 @@ not. A key left out has the value below (`crates/sim-components/src/practice.tom
 | `cabinet.ambient_c`, `cabinet.max_inside_c` | 30.0, 40.0 | The air around the cabinet, and the warmest its inside may get |
 | `cabinet.other_heat_w` | 50.0 | The heat of what is not a drive |
 | `cabinet.resistor_inside` | false | Whether the braking resistors are in the cabinet |
-| `cabinet.drive_loss_share` | 0.05 | The share of its mean power a drive without a printed loss turns into heat |
+| `cabinet.drive_loss_idle_w`, `cabinet.drive_loss_w_per_a` | 25.0, 10.0 | The heat of a drive without a printed loss: at rest, and per ampere of its RMS current |
+
+## Stop function
+
+`[stop_function]`, `[stop_input]`, `[stop_logic]` and `[stop_output]` are optional and read by `sim-cli performance`, the app's tab Commissioning, Python and
+MCP: the performance level of the stop (ISO 13849-1:2015). All defaults are estimates.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `stop_function.severity` | `"S2"` | `"S1"` slight, `"S2"` severe injury or death |
+| `stop_function.exposure` | `"F2"` | `"F1"` seldom or short, `"F2"` often or long |
+| `stop_function.avoidance` | `"P1"` | `"P1"` possible under conditions, `"P2"` hardly possible |
+| `stop_function.operations_per_hour`, `hours_per_day`, `days_per_year` | 10.0, 16.0, 250.0 | How often the function is asked for; with B10d it gives the mean time to a failure |
+| `stop_input.pfh_per_h` | 0.0 | The maker's dangerous failures per hour; 0: from the five keys below |
+| `stop_input.category` | `"4"` | `"B"`, `"1"`, `"2"`, `"3"` or `"4"`; output `"3"` |
+| `stop_input.mttfd_years` | 100.0 | Mean time to a dangerous failure of one channel's part, one or a list; 0: none |
+| `stop_input.b10d_cycles` | 0.0 | Cycles until 10 % of a wearing part failed dangerously, one or a list; 0: none; output 1.3e6, a contactor at nominal load |
+| `stop_input.dc_avg` | 0.99 | Diagnostic coverage, a share; output 0.9 |
+| `stop_input.ccf_points` | 65 | Points against a common cause (Annex F; 65 are needed from category 2 on) |
+
+`[stop_logic]` and `[stop_output]` have the same keys; their defaults are the input's except where a row says otherwise.
 
 ## `design.toml`
 
