@@ -56,7 +56,6 @@ param-spring_n_m = Steifigkeit der Rückholfeder [N/m]
 param-spring_preload_n = Vorspannung der Rückholfeder [N]
 param-disc_max_contact_force_n = Höchste Kontaktkraft der Rolle [N]
 param-disc_max_pressure_angle_deg = Größter Druckwinkel [°]
-quantity-contact-force = Kontaktkraft
 quantity-pressure-angle = Druckwinkel
 check-disc-contact-force = Kontaktkraft zwischen Scheibe und Rolle
 check-disc-pressure-angle = Druckwinkel des Stößels

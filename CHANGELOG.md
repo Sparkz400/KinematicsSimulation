@@ -9,6 +9,9 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Added
 
+- Pressing with a force and driving to a fixed stop: `[contact]`, `[force_control]`, and `press`, `torque_limit`, `until = "contact"` in
+  a cycle's segment, with the checks `press-force`, `press-overshoot`, `press-travel` and `press-margin` and the signal
+  `contact.force`. The FMU's state format is 10.
 - Projects: `sim-cli project`, the app's tab Project, `project_check` in Python and `check_project` over MCP: a folder with what the
   customer asked for and the variants tried, each held to each requirement, and the offer with logo, parts, prices and
   assumptions as PDF or HTML. A missing price stays open and the sum is called incomplete.

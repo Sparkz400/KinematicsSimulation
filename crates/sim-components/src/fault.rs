@@ -156,6 +156,10 @@ impl Watch {
     /// torque the machine's model takes of it now (`friction`, beside `Drive::torque_hold`): the monitor that trips it,
     /// the first in the order of `Monitor`.
     pub fn check(&mut self, s: &Settings, d: &Drive, friction: f64, peak: f64, dt: f64) -> Option<Monitor> {
+        if d.torque_window.is_some() {
+            (self.still, self.blocked) = (0.0, 0.0);
+            return None;
+        }
         let error = d.following_error.abs();
         self.still = if d.vel_set == 0.0 && d.acc_set == 0.0 { self.still + dt } else { 0.0 };
         self.blocked = if d.at_limit && d.measured_speed().abs() < s.blocked_speed { self.blocked + dt } else { 0.0 };

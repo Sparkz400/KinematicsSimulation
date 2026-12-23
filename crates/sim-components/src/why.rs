@@ -26,6 +26,8 @@ pub enum Cause {
     Wait,
     /// The master of an electronic cam.
     Master,
+    /// Pressing on the workpiece.
+    Press,
 }
 
 impl Cause {
@@ -41,6 +43,7 @@ impl Cause {
             Cause::Settle => "why-settle",
             Cause::Wait => "why-wait",
             Cause::Master => "why-master",
+            Cause::Press => "why-press",
         }
     }
 }
@@ -123,6 +126,7 @@ pub fn time_shares(entry: &MachineEntry, cfg: &Config) -> Result<Vec<Share>, Con
                 Phase::Dwell => (Cause::Dwell, None),
                 Phase::Gripper => (Cause::Gripper, None),
                 Phase::Master => (Cause::Master, None),
+                Phase::Press => (Cause::Press, None),
                 Phase::Move { torque } => limiting(&axes, vel, acc, &before, torque),
             };
             before.clone_from_slice(acc);
