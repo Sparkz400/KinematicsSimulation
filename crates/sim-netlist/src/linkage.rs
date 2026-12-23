@@ -957,6 +957,9 @@ impl LinkageMachine {
 const JOINT_CONTACTS: [&str; 2] = ["joint.1", "joint.2"];
 
 impl Machine for LinkageMachine {
+    fn own_legs(&self) -> bool {
+        true
+    }
     /// As the registered planar delta's: the plate at the tool, the arms turning about their joints at the base radius,
     /// the rotors about the joints' axes (+-y). The forearms are the rods they are, whatever share of their inertia the
     /// dynamics lump at the elbow: a rod's momentum, first moment and angular momentum (its turn in the plane included)

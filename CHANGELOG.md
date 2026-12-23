@@ -9,6 +9,13 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Added
 
+- A machine from a CAD file: the app's tab From CAD reads a STEP file, faces clicked in the 3D view become joints, the solids' volumes masses;
+  `sim-cli from-cad`, `cad_solids` and `from_cad` in Python do it from a file. Machines of the joint kit with `[scene] meshes_dir` are drawn with a mesh per link.
+- `sim-cli safety`, the app's tab Commissioning, `safety` in Python and `safety_distance` over MCP: the distance of a light curtain, scanner, two-hand control or guard from the
+  machine's own stopping time (ISO 13855:2010). An estimate for the layout, no safety proof.
+- `sim-cli electrics`, also in the app, Python and MCP: motor cables, voltage drop, supply, fuse and the cabinet's warmth over the cycle.
+- `sim-cli measure`, also in the app and Python: runs to drive on the real machine, friction and masses matched to the recording, and a report on how exact the model is.
+- `sim-cli calibrate`, also in the app, Python and MCP: each leg's real length, joint places and motor zeros from measured tool poses.
 - `sim-cli error-budget`, also in the app, Python and MCP: what the tool's error is made of, cause by cause, and what one change brings.
 - `sim-cli learn`, also in the app, Python and MCP: a repeated cycle's error corrected pass by pass (iterative learning control).
 - `sim-cli linearise`, also in the app, Python and MCP: the mechanics as a linear state-space model for MATLAB or Python.

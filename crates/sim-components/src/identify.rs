@@ -1064,7 +1064,7 @@ fn row_errors(samples: &[Sample], basis: &[usize], e: &[f64], per: f64) -> Vec<f
 }
 
 /// The inverse of the normal matrix `gram` on the columns `of`; `None` where it has none.
-fn inverse_of(gram: &[Vec<f64>], of: &[usize]) -> Option<Vec<Vec<f64>>> {
+pub(crate) fn inverse_of(gram: &[Vec<f64>], of: &[usize]) -> Option<Vec<Vec<f64>>> {
     let m = of.len();
     let normal: Vec<f64> = of.iter().flat_map(|&a| of.iter().map(move |&b| gram[a][b])).collect();
     let unit = |a: usize| (0..m).map(|b| if a == b { 1.0 } else { 0.0 }).collect::<Vec<f64>>();

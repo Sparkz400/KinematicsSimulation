@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 mod design;
 mod help;
 mod line;
+mod practice;
 mod precision;
 mod project;
 mod report;
@@ -78,7 +79,9 @@ const COMMON: [&str; 17] = [
     "--lang",
 ];
 /// Options without a value.
-const FLAGS: [&str; 14] = [
+const FLAGS: [&str; 16] = [
+    "--faces",
+    "--known-frame",
     "--curve",
     "--cycle",
     "--time-optimal",
@@ -422,6 +425,11 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         Some("capability" | "cad") => &["--pose"],
         Some("linearise") => &["--pose", "--friction"],
         Some("error-budget") => &[],
+        Some("safety") => &["--points", "--report"],
+        Some("electrics") => &["--report"],
+        Some("calibrate") => &["--plan", "--poses", "--known-frame", "--report", "--write"],
+        Some("measure") => &["--plan", "--trace", "--map", "--check", "--report", "--write"],
+        Some("from-cad") => &["--faces", "--plan"],
         Some("learn") => &["--source", "--gain", "--cutoff-hz", "--passes", "--curve", "--table"],
         Some("line") => &["--repeats", "--time", "--full", "--size", "--write"],
         Some("design") => &[
@@ -501,6 +509,11 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some("error-budget") => precision::error_budget(args, tr),
         Some("learn") => precision::learn(args, tr),
         Some("urdf") => design::urdf(args),
+        Some("from-cad") => practice::from_cad(args, tr),
+        Some("safety") => practice::safety(args, tr),
+        Some("electrics") => practice::electrics(args, tr),
+        Some("calibrate") => practice::calibrate(args, tr),
+        Some("measure") => practice::measure(args, tr),
         Some("line") => line::line(args, tr),
         Some("project") => project::project(args, tr),
         Some("design") => design::design(args),
@@ -817,7 +830,7 @@ fn replay(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
     let machine = (entry.build)(&cfg)?;
     let motors = machine.motors().to_vec();
-    let measured = load_trace(args, &motors, tr)?.trace;
+    let measured = load_trace(args, trace_file(args)?, &motors, tr)?.trace;
     let simulated = sim_components::trace::replay(entry, &cfg, &measured)?;
     match limits {
         None => {
@@ -967,7 +980,7 @@ fn fit_rows(
     let mut table = FitTable { out, within, rows: Vec::new() };
     table.header()?;
     if args.option("--trace").is_some() && !sim_components::trace::per_axis_fit(machine.as_ref()) {
-        let measured = load_trace(args, machine.motors(), tr)?.trace;
+        let measured = load_trace(args, trace_file(args)?, machine.motors(), tr)?.trace;
         match fit_joints(entry, &cfg, &measured)? {
             Some(fit) => {
                 for row in fit.rows() {
@@ -978,7 +991,7 @@ fn fit_rows(
             None => advice.push(tr.tr("fit-joints-skipped").to_string()),
         }
     } else if args.option("--trace").is_some() {
-        let measured = load_trace(args, machine.motors(), tr)?.trace;
+        let measured = load_trace(args, trace_file(args)?, machine.motors(), tr)?.trace;
         for (axis, fit) in machine.axes().iter().zip(fit_rigid(entry, &cfg, &measured)?) {
             let Some(fit) = fit else {
                 advice.push(tr.tr_arg("fit-axis-skipped", axis.id));
@@ -991,7 +1004,7 @@ fn fit_rows(
         }
     }
     if args.flag("--stiffness") {
-        let measured = load_trace(args, machine.motors(), tr)?.trace;
+        let measured = load_trace(args, trace_file(args)?, machine.motors(), tr)?.trace;
         let key = args.option("--stiffness-key").unwrap_or(BELT_STIFFNESS_KEY);
         match fit_move_stiffness(entry, &cfg, &measured, key) {
             Ok(fit) => {
@@ -1133,12 +1146,11 @@ fn fitted_band(
     Ok([value, taken(value - half), taken(value + half)])
 }
 
-/// The trace named by `--trace`: through the mapping file `--map` (a vendor export; see
+/// The trace of the file `path`: through the mapping file `--map` (a vendor export; see
 /// docs/measurement-procedure.md), or without one in the simulator's own columns for `motors`. Where a
 /// machine is replayed or fitted, the mapping's motors have to be the machine's, in its order. How the export was
 /// read other than it says (lines skipped, a time without unit taken as ms) goes to stderr.
-fn load_trace(args: &Args, motors: &[sim_core::MotorInfo], tr: &Translations) -> Result<Imported, Failure> {
-    let path = args.option("--trace").ok_or(Failure("cli-usage", String::new()))?;
+fn load_trace(args: &Args, path: &str, motors: &[sim_core::MotorInfo], tr: &Translations) -> Result<Imported, Failure> {
     let text = decode(&std::fs::read(path).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))?);
     let imported = match args.option("--map") {
         Some(map) => {
@@ -1167,6 +1179,11 @@ fn load_trace(args: &Args, motors: &[sim_core::MotorInfo], tr: &Translations) ->
         return Err(Failure("cli-error-empty-trace", path.into()));
     }
     Ok(imported)
+}
+
+/// The file `--trace` names.
+fn trace_file(args: &Args) -> Result<&str, Failure> {
+    args.option("--trace").ok_or(Failure("cli-usage", String::new()))
 }
 
 /// One line of the `identify` table: quantity, motor, value, standard error and the 95 % interval.
@@ -1220,7 +1237,7 @@ fn identify(args: &Args, tr: &Translations) -> Result<(), Failure> {
                 (entry.build)(&cfg)?.motors().to_vec()
             }
         };
-        let imported = load_trace(args, &motors, tr)?;
+        let imported = load_trace(args, trace_file(args)?, &motors, tr)?;
         let k = args.whole("--motor", 0, 0, MOST)?;
         let (Some(m), Some(id)) = (imported.trace.motors.get(k), imported.ids.get(k)) else {
             return Err(Failure("cli-error-bad-argument", format!("--motor {k}")));

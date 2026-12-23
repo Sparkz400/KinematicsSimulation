@@ -799,6 +799,26 @@ fehlt, wo die Konfiguration nichts nennt. Mit `serial_number` gilt die Schale ei
 Simulation, und die Schale sagt das. `tools/aas/check_shell.py` prüft ein Paket mit dem Testwerkzeug der IDTA und gegen die Vorlagen.
 Nicht abgedeckt: das Signieren des Pakets und ältere Fassungen der Vorlagen.
 
+### Eine Maschine aus einer CAD-Datei
+
+Der Reiter **Aus CAD** der App macht aus einer STEP-Datei eine Maschine, also der umgekehrte Weg zum Export oben:
+
+1. Datei einlesen. Die 3D-Ansicht zeigt ihre Körper statt der Maschine; angeben, welche Achse der Datei nach oben zeigt.
+2. Eine runde Fläche (Bohrung, Welle, Lagersitz) anklicken und zum Drehgelenk machen, oder eine ebene zum Schubgelenk, vom Gestell nach
+   außen. Grenzen setzen; der Schieber daneben bewegt, was das Gelenk trägt, eine falsche Achse fällt also sofort auf.
+3. Jeden Körper dem Gestell oder einem Gelenk zuordnen und das Material wählen. Masse, Schwerpunkt und Trägheit folgen aus Volumen und
+   Dichte. Ein Motor oder Kaufteil ist innen nicht voll: dort **Masse** wählen und das Gewicht eingeben.
+4. Eine Fläche für den Werkzeugpunkt anklicken, dann **Maschine erzeugen**: eine Maschinendatei mit einem Netz je Glied daneben, gleich geöffnet.
+
+**Auswahl speichern** hält Gelenke, Körper und Massen als kleine TOML-Datei fest, für eine geänderte CAD-Datei. `sim-cli from-cad roboter.step` listet die
+Körper, `--faces` die wählbaren Achsen, und `--plan auswahl.toml --out roboter.toml` schreibt die Maschine ohne die App; in Python sind es
+`cad_solids` und `from_cad`.
+
+Gut zu wissen: nur serielle Ketten (Arme, Portale), keine Deltas oder andere geschlossene Ketten. Motoren, Getriebe und Reglerwerte der neuen
+Maschine sind Platzhalter, bis Sie sie wählen, und sie trägt keine Nutzlast, bis Sie eine eintragen (`arm.payload_kg`). Die Netze werden nur gezeichnet: Kollisionsprüfungen rechnen weiter mit den Gliedern als Linien. Ein Körper mit Lücken in der Oberfläche
+ist markiert und braucht eine eingegebene Masse. Gelesen wurden Dateien aus OpenCascade und von Hand gemachte; ein Export aus SolidWorks, NX oder
+Inventor wurde noch nicht probiert. Was nicht lesbar war, wird aufgelistet.
+
 ### Warum dauert der Zyklus so lange?
 
 `sim-cli why <maschine>` teilt die Zykluszeit nach Ursachen auf: eine Achse an ihrer Geschwindigkeits-, Beschleunigungs- oder
@@ -1864,6 +1884,26 @@ Bewertung des Stopps: stop-dc-link: 224.0 / 257.6 ok
 - Ein einzelner Stopp: `sim-cli run t-gantry --cycle --stop-at 5.076 --stop-category 1` schreibt alle Signale um ihn herum. Aus Python hält `ks.Sim(config).stop(1)` eine schrittweise Simulation an, `enable()` schaltet sie wieder ein; der FMU-Eingang `command.stop_category` sagt, wie `command.enable` auf false die Antriebe anhält; über OPC UA hält 0, 1 oder 2 in `command.stop_category` die Maschine an.
 - Was es nicht kennt: Kategorie 2 bremst in Fahrtrichtung, nicht entlang einer gekrümmten Bahn; keine Ruckbegrenzung im Stopp; eine Verzögerung für alle Bremsen; noch nichts ist mit einem gemessenen Stopp verglichen (siehe [Validierung](../validation.md#stops-and-brake-delays)).
 
+### Wie weit muss das Lichtgitter weg sein?
+
+`sim-cli safety delta-d3 --set 'safety.device="scanner"' --set safety.detection_capability_m=0.07 --lang de` hält den Zyklus an vielen Stellen an, nimmt den
+längsten Halt, zählt die Reaktionszeiten von Schutzeinrichtung, Sicherheitssteuerung und Antrieben dazu und nennt den Abstand nach
+ISO 13855:2010 für Lichtgitter, Scanner, Zweihandschaltung oder verriegelte Schutztür. Mit `safety.distance_m` prüft es einen Abstand, wie er
+eingebaut ist. Die Schlüssel stehen in [`[safety]`](../config-reference.md#safety-wiring-and-cabinet). In der App ist es der erste Teil des Reiters
+Inbetriebnahme, in Python `safety`, über MCP `safety_distance`.
+
+**Das ist eine Schätzung für die Aufstellung, kein Sicherheitsnachweis.** Der Nachweis braucht die an der fertigen Maschine gemessene Nachlaufzeit und
+eine Risikobeurteilung, und die Ausgabe 2024 der Norm kennt weitere Zuschläge, die hier fehlen.
+
+### Leitungen, Absicherung und Schaltschrank
+
+`sim-cli electrics delta-d3 --lang de` geht mit den Strömen Ihres Zyklus von den Motoren zurück zum Netz: Querschnitt jeder Motorleitung,
+Spannungsabfall und was die Leitung vom Moment bei Drehzahl übrig lässt, Netzstrom, Sicherung, Zuleitung und wie warm der Schrank wird, mit dem nötigen
+Lüfter oder Kühlgerät, wo es zu warm ist. Längen, Verlegeart, Netz und Schrank stehen in
+[`[wiring]` und `[cabinet]`](../config-reference.md#safety-wiring-and-cabinet). Umrichter aus dem Katalog zählen mit ihrer gedruckten Verlustleistung, andere mit
+einem Anteil ihrer Leistung; das Ergebnis sagt das. Nicht abgedeckt: Kurzschlussstrom und Abschaltzeiten, EMV, Steuerleitungen. In der App im
+Reiter Inbetriebnahme, in Python `electrics`, über MCP `cables_and_cabinet`.
+
 ## Wie genau und wiederholbar ist eine Achse?
 
 Die Maschine fährt je Achse eine Reihe von Zielen an, wie bei einer Messung mit dem Laserinterferometer, und man sieht, wo das Werkzeug an jedem wirklich steht:
@@ -2428,6 +2468,43 @@ Jeder Wert steht mit seinem Standardfehler und seinem 95-%-Intervall in der Tabe
 Welche Testbewegungen aufzuzeichnen sind, mit welcher Abtastzeit, und wie das Ergebnis zu lesen ist, beschreibt [Measuring a drive train](../measurement-procedure.md) (englisch). Gemessene Datensätze werden in [datasets/](../../datasets/README.md) veröffentlicht und mit `sim-cli check-dataset ORDNER` geprüft, auch auf personenbezogene Angaben.
 
 Geprüft ist das an synthetischen Aufzeichnungen (LuGre-Reibung, Geberauflösung, Rauschen, Verzögerung des Stromregelkreises) und an Dateien, die nach dem Aufbau der Herstellerexporte gebaut sind. Eine Aufzeichnung eines realen Antriebs wurde noch nicht gelesen.
+
+### Wie genau ist mein Modell?
+
+`sim-cli measure meine-maschine --plan fahrten --lang de` schreibt zwei Messfahrten und eine Anleitung: `fit`, langsame und schnelle Bewegungen jeder Achse
+allein, und `check`, dieselben Achsen mit anderen Geschwindigkeiten. Beide an der echten Maschine ohne Nutzlast fahren und von jedem Motor Lagesollwert, Lage, Drehzahl und Moment
+aufzeichnen. Dann
+
+```bash
+sim-cli measure meine-maschine --trace fit.csv --check check.csv --write abgeglichen.toml --report genauigkeit.pdf --lang de
+```
+
+gleicht Reibung und Massen an der ersten Aufzeichnung ab und sagt, wie weit die Momente des Modells bei der zweiten danebenliegen, die es nicht kennt, vorher und
+nachher. `--map` liest den eigenen Export eines Antriebs, wie bei `fit`. Über 10 % des Spitzenmoments einer Aufzeichnung fällt
+das Modell durch, und wo die Gegenprobe schlechter wurde, wird nichts übernommen. Wie die Achsen aufeinander wirken, prüft nur eine Aufzeichnung, die sie gemeinsam bewegt: den eigenen
+Zyklus, leer gefahren, als weiteres `--check` angeben. Am Ende steht, ob die Momentreserve im Zyklus das Doppelte dieses Fehlers
+deckt. In der App: Reiter Inbetriebnahme; in Python `measuring_runs` und `measure`. Wie man gut misst, steht in
+[measurement-procedure.md](../measurement-procedure.md).
+
+Eine Aufzeichnung verrät nicht, welche von zwei gemeinsam bewegten Massen falsch ist: Die erste bekommt die Änderung, die anderen werden genannt. Federn
+werden nicht abgeglichen; für Resonanzen einen Frequenzgang messen. Bei einem Hexapod dauert die Auswertung viele Minuten. Erprobt ist das Verfahren an simulierten
+Aufzeichnungen absichtlich schwerer gemachter Maschinen, ohne Rauschen, und noch nicht an einer echten Maschine.
+
+### Die echten Armlängen und Nullpunkte
+
+Für Deltas, Hexapods und andere Maschinen, deren Genauigkeit an ihren Maßen hängt: `sim-cli calibrate delta-linear --plan 40 --out posen.csv` schreibt
+Werkzeugposen zum Anfahren. Jede mit Lasertracker oder Messarm messen, die Spalten measured ausfüllen, und
+
+```bash
+sim-cli calibrate delta-linear --poses posen.csv --write kalibriert.toml --report kalibrierung.pdf --lang de
+```
+
+nennt die Länge jedes einzelnen Arms, die Gelenkorte und den Nullpunkt jedes Motors mit Standardfehler, dazu den Lagefehler vorher und nachher. Ein
+Fünftel der Posen bleibt aus dem Abgleich heraus und wird nur geprüft. Auch das Koordinatensystem des Messgeräts wird bestimmt; `--known-frame` sagt, dass es das der Maschine ist. Auch Arme werden in
+Werkzeugkoordinaten gemessen. Eine einzige schlechte Messung verfälscht alle Werte: Eine Pose weit neben den anderen wird genannt. Wurden die zurückgehaltenen Posen nicht besser, wird nichts übernommen. Ein Maß, das
+die Posen nicht von einem anderen trennen können, wird genannt und nicht geraten. Die Konfiguration hat ein Maß für alle Arme und bekommt den Mittelwert; die einzelnen Längen und die Nullpunkte gehören in Ihre Steuerung. Nicht gefunden werden schiefe Gelenke, Durchbiegung unter Last und Längen aus einer
+URDF-Datei (deren Nullpunkte schon). In der App: Reiter Inbetriebnahme; in Python `calibration_poses` und `calibrate`, über MCP
+`calibrate_geometry`.
 
 ## Sehen, wohin Moment und Energie gehen
 

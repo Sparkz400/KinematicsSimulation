@@ -890,3 +890,58 @@ def test_the_error_budget_adds_up_and_the_cycle_is_learnt():
     assert len(r["table"]["time"]) == len(r["table"]["x"]) and r["sentences"]
     with pytest.raises(ks.ConfigError if hasattr(ks, "ConfigError") else ValueError):
         ks.learn(cfg, gain=2.5)
+
+
+def test_the_safety_distance_and_the_cabinet_are_findings(tmp_path):
+    config = ks.Config(FIRST)
+    config["safety.device"] = "scanner"
+    config["safety.detection_capability_m"] = 0.07
+    found = ks.safety(config, stops=2, report=str(tmp_path / "s.html"))
+    rows = {r["quantity"]: r for r in found["rows"]}
+    # ISO 13855: 1.6 m/s times the whole stopping time, and C = 1200 mm - 0.4 H for a level field H over the floor.
+    wanted = 1.6 * rows["total_stopping_time"]["value"] + 1.2 - 0.4 * 0.3
+    assert math.isclose(rows["safety_distance"]["value"], wanted, rel_tol=1e-9)
+    assert (tmp_path / "s.html").read_text(encoding="utf-8").count("<tr") > 5
+    cabinet = {r["quantity"]: r for r in ks.electrics(config, lang="de")["rows"]}
+    assert cabinet["fuse"]["ok"] and cabinet["motor_cable_section"]["unit"] == "mm²"
+
+
+def test_a_measuring_run_brings_the_model_to_the_machine(tmp_path):
+    # The first machine with one motor and a carriage to weigh.
+    configs = (ks.Config(m["id"]) for m in ks.machines())
+    config = next(c for c in configs if "mass.carriage_kg" in c.leaves() and len(c["start.pose"]) == 1)
+    names = ks.measuring_runs(config, tmp_path, lang="de")
+    assert "fit-tool.csv" in names and "anleitung.txt" in names
+    real = config.copy()
+    real["mass.carriage_kg"] = 5.0
+    real["effects.payload"] = False  # driven empty, as the instructions say
+    way = (tmp_path / "check-tool.csv").read_text(encoding="utf-8")
+    seen = ks.run(real, trajectory=way, time=float(way.split()[-1].split(",")[0]))
+    trace = tmp_path / "check.csv"
+    np.savetxt(trace, np.column_stack(list(seen.values())), delimiter=",", header=",".join(seen), comments="")
+    found = ks.measure(config, trace_file=trace, checks=[trace])
+    assert found["passed"] and abs(found["config"]["mass.carriage_kg"] - 5.0) < 0.05
+
+
+def test_a_step_file_becomes_a_machine(tmp_path):
+    step = ROOT / "crates/sim-components/tests/step/block.step"
+    (solid,) = ks.cad_solids(step)
+    bore = next(f for f in solid["faces"] if f["moves"] == "turns")
+    plan = f"""up = "z"
+[[joint]]
+name = "arm"
+moves = "turns"
+origin_m = {list(bore["origin_m"])}
+axis = {list(bore["axis"])}
+min_rad = -1.0
+max_rad = 1.0
+[[part]]
+solid = 0
+name = "{solid["name"]}"
+link = 1
+density_kgm3 = 7850.0
+"""
+    (mass,) = ks.from_cad(step, plan, tmp_path / "mine.toml")
+    assert math.isclose(mass, 7850.0 * solid["volume_m3"], rel_tol=1e-9)
+    assert (tmp_path / "mine-meshes" / "link-1.glb").exists()
+    assert ks.run(ks.Config(machine_file=tmp_path / "mine.toml"), time=0.1)["time"][-1] > 0.09

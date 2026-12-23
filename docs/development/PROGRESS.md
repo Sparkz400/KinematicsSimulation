@@ -6192,3 +6192,15 @@ The [plan](ausbauplan.md)'s first two waves; what the four trials of wave 0 gave
 - **Open.** On stiff parallel machines with play (the deltas) learning stops at a tenth to a half of the error; on the rotary table at
   four fifths. The hexapods, tripod and arms take 25 to 80 s for either command. The overhead crane fails its sway check with the encoder's
   correction, and the command says so.
+
+## From CAD, and to the built machine (cad-messung-elektrik, 2026-12-23)
+
+- **One shape for the results.** `finding.rs`: rows, notes and plots, which the command line, app, report, Python and MCP show alike. `practice.toml` has the defaults of
+  `[safety]`, `[wiring]`, `[cabinet]`.
+- **CAD.** `step.rs` reads STEP itself (no new dependency); `cad_machine.rs` in sim-machines makes the chain, the masses and a GLB per link; the scene has a frame per link
+  (`Scene::frames`), at which `cad_view.rs` draws the meshes. `a_step_file_becomes_a_machine` clicks a bore in the headless window and ends with the machine drawn.
+- **Safety, electrics.** `safety.rs` on top of `stop::study`, `electrics.rs` on top of the cycle analysis.
+- **Calibration.** `calibrate.rs`, with `Machine::own_legs` for parallel machines: a config has one length for all legs, a real machine has not.
+- **Measuring runs.** `measure.rs`. Matching the rotor's inertia alone left 2.7 % of error behind a belt; the masses themselves are matched. The window test recorded at every
+  simulation step and found nothing: setpoints held for several rows were read as jumps (`one_per_setpoint`).
+- **Open.** No recording of a real machine. Hexapods take minutes to evaluate. Closed chains from CAD. Collision bodies from the CAD meshes.

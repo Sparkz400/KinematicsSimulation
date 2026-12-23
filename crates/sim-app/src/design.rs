@@ -147,6 +147,8 @@ pub enum TakeOver {
     Profile(usize),
     /// A proposal of the design search, by its place in `Design::all`: opened as the machine shown.
     Proposal(usize),
+    /// What a study of the commissioning tab found (`practice`).
+    Study(crate::search_views::ViewJob),
     /// A variant of the project, by its place in the file: opened as the machine shown.
     Variant(usize),
 }

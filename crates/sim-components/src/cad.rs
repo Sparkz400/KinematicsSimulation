@@ -373,13 +373,33 @@ fn mesh(form: Form) -> (Vec<V3>, Vec<V3>, Vec<u32>) {
     (points, normals, corners)
 }
 
-/// The bodies as a binary glTF 2.0 file: a node per body under one called `name`, in m; y up, as glTF has it.
-pub fn glb(name: &str, bodies: &[Body]) -> Vec<u8> {
+/// Triangles of one colour, for `glb`: points and normals in the body's own axes, three corners a triangle.
+pub struct Shell {
+    pub name: String,
+    pub color: [f32; 3],
+    pub at: V3,
+    pub axes: [V3; 3],
+    pub points: Vec<V3>,
+    pub normals: Vec<V3>,
+    pub corners: Vec<u32>,
+}
+
+/// The bodies as a binary glTF 2.0 file (`glb`), saying that they are envelopes.
+fn bodies_glb(name: &str, bodies: &[Body]) -> Vec<u8> {
+    let shell = |b: &Body| {
+        let (points, normals, corners) = mesh(b.form);
+        Shell { name: b.name.clone(), color: b.color, at: b.at, axes: b.axes, points, normals, corners }
+    };
+    glb(name, NOTE, &bodies.iter().map(shell).collect::<Vec<Shell>>())
+}
+
+/// Shells as a binary glTF 2.0 file: a node per shell under one called `name`, in m; y up, as glTF has it.
+pub fn glb(name: &str, note: &str, bodies: &[Shell]) -> Vec<u8> {
     let mut bin: Vec<u8> = Vec::new();
     let (mut views, mut accessors, mut meshes, mut materials, mut nodes) = (vec![], vec![], vec![], vec![], vec![]);
     for (k, body) in bodies.iter().enumerate() {
-        let (points, normals, corners) = mesh(body.form);
-        for (list, target) in [(&points, true), (&normals, false)] {
+        let Shell { points, normals, corners, .. } = body;
+        for (list, target) in [(points, true), (normals, false)] {
             views.push(json!({"buffer": 0, "byteOffset": bin.len(), "byteLength": list.len() * 12, "target": 34962}));
             list.iter().flatten().for_each(|v| bin.extend((*v as f32).to_le_bytes()));
             let mut accessor =
@@ -415,7 +435,7 @@ pub fn glb(name: &str, bodies: &[Body]) -> Vec<u8> {
     // z up to y up: a quarter turn back about x.
     let half = std::f64::consts::FRAC_1_SQRT_2;
     let children: Vec<usize> = (0..nodes.len()).collect();
-    let mut root = json!({"name": name, "rotation": [-half, 0.0, 0.0, half], "extras": {"note": NOTE}});
+    let mut root = json!({"name": name, "rotation": [-half, 0.0, 0.0, half], "extras": {"note": note}});
     if !children.is_empty() {
         root["children"] = json!(children);
     }
@@ -452,7 +472,7 @@ pub fn glb(name: &str, bodies: &[Body]) -> Vec<u8> {
 pub fn file(path: &str, name: &str, scene: &sim_core::Scene) -> Option<Vec<u8>> {
     let (path, found) = (path.to_lowercase(), bodies(&scene.parts));
     if path.ends_with(".glb") {
-        Some(glb(name, &found))
+        Some(bodies_glb(name, &found))
     } else if path.ends_with(".step") || path.ends_with(".stp") {
         Some(step(name, &found).into_bytes())
     } else {

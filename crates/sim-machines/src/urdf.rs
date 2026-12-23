@@ -9,11 +9,15 @@ use toml::{Table, Value};
 /// the last joint's again for a seventh; a sliding joint has the SCARA's screw. Its cycle turns every joint a tenth of
 /// its range each way about the middle. All of that is for the user to replace: a URDF names no drives.
 pub fn machine_file(urdf: &str, id: &str) -> Result<String, ConfigError> {
-    let chain = Chain::from_urdf(urdf)?;
+    chain_as_machine_file(&Chain::from_urdf(urdf)?, id)
+}
+
+/// `machine_file` of a chain, wherever it comes from (`cad_machine`: a CAD file whose joints were picked).
+pub fn chain_as_machine_file(chain: &Chain, id: &str) -> Result<String, ConfigError> {
     let n = chain.bodies.len();
     if n > sim_components::chain::MOTOR_IDS.len() {
         return Err(ConfigError::Invalid(format!(
-            "urdf: {n} moving joints, at most {}",
+            "{n} moving joints, at most {}",
             sim_components::chain::MOTOR_IDS.len()
         )));
     }
@@ -115,6 +119,6 @@ pub fn machine_file(urdf: &str, id: &str) -> Result<String, ConfigError> {
     let machine = [("version", Value::Integer(sim_netlist::VERSION)), ("id", id.clone().into()), ("name", id.into())];
     cfg.insert("machine".into(), Value::Table(machine.map(|(k, v)| (k.to_string(), v)).into_iter().collect()));
     let text = toml::to_string(&cfg).map_err(|e| ConfigError::Parse(e.to_string()))?;
-    let nodes = sim_netlist::joint::nodes_of(&chain, |k| format!("\"gearbox.{}.ratio\"", k + 1));
+    let nodes = sim_netlist::joint::nodes_of(chain, |k| format!("\"gearbox.{}.ratio\"", k + 1));
     Ok(format!("{}\n{nodes}", text.trim_end()))
 }

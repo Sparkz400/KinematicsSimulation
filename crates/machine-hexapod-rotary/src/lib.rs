@@ -904,6 +904,9 @@ impl RotaryPlatform {
 }
 
 impl Mechanism for RotaryPlatform {
+    fn own_legs(&self) -> bool {
+        true
+    }
     fn dynamics(&self, q: &[f64], qd: &[f64], mass: &mut [f64], bias: &mut [f64]) {
         let Some(m) = self.warm_motion(q, qd) else {
             mass.fill(f64::NAN);

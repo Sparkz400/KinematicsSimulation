@@ -28,13 +28,13 @@ pub fn mul(m: &M3, v: V3) -> V3 {
     [dot(m[0], v), dot(m[1], v), dot(m[2], v)]
 }
 /// m^T v.
-fn tmul(m: &M3, v: V3) -> V3 {
+pub fn tmul(m: &M3, v: V3) -> V3 {
     std::array::from_fn(|i| m[0][i] * v[0] + m[1][i] * v[1] + m[2][i] * v[2])
 }
 pub fn matmul(a: &M3, b: &M3) -> M3 {
     std::array::from_fn(|r| std::array::from_fn(|c| a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c]))
 }
-const IDENTITY: M3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+pub const IDENTITY: M3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
 /// URDF's roll-pitch-yaw: R = Rz(yaw) Ry(pitch) Rx(roll).
 pub fn rpy(r: V3) -> M3 {

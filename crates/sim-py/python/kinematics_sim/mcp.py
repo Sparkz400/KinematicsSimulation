@@ -946,6 +946,52 @@ async def check_project(
 
 
 @mcp.tool()
+async def safety_distance(session: str, stops: int = 20, ctx: Context | None = None) -> dict[str, Any]:
+    """How far a light curtain, scanner, two-hand control or guard has to stand from the machine (ISO 13855), from its own
+    longest stop in the cycle. Set the device with [safety]: device ("light-curtain", "scanner", "two-hand", "guard"),
+    detection_capability_m, field_height_m, guard_reach_m, the response times and stop_category, and distance_m to check a
+    distance as mounted."""
+    _at_most("stops", stops, 200)
+    r = await _call(ctx, "safety", ks.safety, _config(session), stops=stops)
+    return {"rows": _plain(r["rows"]), "passed": r["passed"], "notes": " ".join([*r["notes"], ESTIMATES])}
+
+
+@mcp.tool()
+async def cables_and_cabinet(session: str, ctx: Context | None = None) -> dict[str, Any]:
+    """Motor cable cross-sections and voltage drop, supply current, fuse, supply cable and how warm the cabinet gets, from the
+    cycle's currents. Settings: [wiring] (motor_cable_length_m, method, ambient_c, line_voltage_v, phases,
+    supply_cable_length_m, other_power_w) and [cabinet] (width_m, height_m, depth_m, placement, ambient_c, max_inside_c,
+    other_heat_w, resistor_inside)."""
+    r = await _call(ctx, "electrics", ks.electrics, _config(session))
+    return {"rows": _plain(r["rows"]), "passed": r["passed"], "notes": " ".join([*r["notes"], ESTIMATES])}
+
+
+@mcp.tool()
+async def calibrate_geometry(
+    session: str,
+    table: str | None = None,
+    poses: int = 40,
+    known_frame: bool = False,
+    save_as: str | None = None,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    """The real leg lengths, joint places and motor zeros of a machine from measured tool poses. Without `table`: the CSV
+    table of `poses` to measure; with it filled in, the dimensions found with their standard errors. `save_as` keeps the
+    config found as a session. Do not invent measured values."""
+    _at_most("poses", poses, 500)
+    config = _config(session)
+    if table is None:
+        text = await _call(ctx, "poses", ks.calibration_poses, config, poses=poses)
+        return {"table": text, "notes": "The measured columns are for the user to fill in."}
+    r = await _call(ctx, "calibrate", ks.calibrate, config, table, known_frame=known_frame)
+    out = {"rows": _plain(r["rows"]), "passed": r["passed"], "notes": " ".join(r["notes"])}
+    if save_as:
+        out["saved_as"] = save_as
+        out["session_dropped"] = _store(save_as, r["config"])
+    return out
+
+
+@mcp.tool()
 async def design_machine(
     task_toml: str,
     machines: list[str] | None = None,

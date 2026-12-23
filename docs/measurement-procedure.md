@@ -11,6 +11,13 @@ observed export layouts. One real machine has been read, the ISW ball screw benc
 ([datasets/isw-ball-screw-axis](../datasets/isw-ball-screw-axis/)), converted to CSV from its dSPACE recordings;
 no vendor export of a real drive yet. Treat your machine as a test of this procedure, and report what did not fit.
 
+## The short way: planned runs and a report
+
+`sim-cli measure <machine> --plan DIR` writes two runs made for this machine, within its limits, and instructions: `fit` (each axis on its own,
+slow and fast) and `check` (the same axes at other speeds), both to be driven without a payload. Recorded as in section 2, `sim-cli measure <machine> --trace fit.csv --check check.csv --report FILE.pdf`
+matches friction and masses and says how exact the model is on the run it has not seen. A drive's export goes through a mapping file (`--map`, section 5).
+Record the position setpoint from the same cycle as the position. The rest of this page is for more than that: stiffness, delays, a dataset to publish.
+
 ## Contributing a measured machine, step by step
 
 Measured data is the only way to show that the simulator matches a real machine, and every dataset that comes in

@@ -27,6 +27,8 @@ pub enum Request {
     Quit,
 }
 
+// A scene goes through the channel at most once a frame: not worth a box of its own.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone)]
 pub enum Event {
     /// One row of every signal, in the order of the signal list.

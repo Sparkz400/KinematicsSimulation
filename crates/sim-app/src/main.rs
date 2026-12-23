@@ -2,6 +2,7 @@
 //! It knows no machine; it draws whatever parts the selected machine describes.
 
 mod belt;
+mod cad_view;
 mod labels;
 mod look;
 mod loop_view;
@@ -41,8 +42,10 @@ use bevy_egui::{
 };
 use look::{Design, Drawn, Solids, Textures};
 use orbit::Orbit;
+use sim_app::cad::CadAction;
 use sim_app::design::TakeOver;
 use sim_app::model::{Analysis, Draw, JobRef, Message, Model};
+use sim_app::practice::{File, PracticeAction};
 use sim_app::project::ProjectAction;
 use sim_app::runs::{History, Run, RunKind, Units, trail_until};
 use sim_app::search_views::ViewJob;
@@ -107,6 +110,8 @@ struct State {
     has_mode: bool,
     /// The drawn parts are the recorded line's (`line::Recorded`), not the machine's.
     line_drawn: bool,
+    /// The CAD file drawn in place of the machine, and which of its axes is up: another, and the view is framed anew.
+    cad_drawn: Option<(std::time::Instant, usize)>,
     mode_sent: bool,
     /// The effect (its config path) the compare switch picks, and the run with it switched while compared, drawn
     /// by `ghost_parts`.
@@ -431,6 +436,7 @@ fn add_app(app: &mut App, model: Model) {
             trail_points: Vec::new(),
             has_mode: false,
             line_drawn: false,
+            cad_drawn: None,
             mode_sent: false,
             compare_effect: String::new(),
             ghost: None,
@@ -445,6 +451,7 @@ fn add_app(app: &mut App, model: Model) {
         .init_gizmo_group::<PathGizmos>()
         .init_gizmo_group::<PlanLine>()
         .init_resource::<Solids>()
+        .init_resource::<cad_view::Dressed>()
         .add_plugins(stage::add)
         .add_systems(Startup, (setup, stage::suit_card))
         .add_systems(
@@ -452,6 +459,7 @@ fn add_app(app: &mut App, model: Model) {
             (
                 (sync_scene, belt::sync_belts, fill_obstacles, sync_ghost, paint_cad_parts, marks::draw_arrows).chain(),
                 marks::draw_ability,
+                (cad_view::draw_links, cad_view::draw_solids).chain(),
                 draw_paths,
                 orbit_camera,
                 camera_projection,
@@ -652,7 +660,7 @@ fn shown<'a>(model: &'a Model, recorded: &'a VecDeque<(f64, Scene)>, timeline: u
 /// The colour of the `index`-th part of `scene` in the load view (`ui::load_color`), where that is switched on.
 fn load_color(state: &State, scene: &Scene, index: usize) -> Option<Color> {
     let id = scene.parts[index].id;
-    if state.model.views.line_shown {
+    if state.model.views.machine_hidden() {
         return None;
     }
     let nth = scene.parts[..index].iter().filter(|p| p.id == id).count();
@@ -733,7 +741,7 @@ fn draw_paths(state: Res<State>, mut gizmos: Gizmos, mut wide: Gizmos<PathGizmos
         }
     }
     // The rest is the machine's, which a line shown hides.
-    let line = state.model.views.line_shown;
+    let line = state.model.views.machine_hidden();
     if state.overlays.travel && !line {
         for (_, line) in &state.model.session.travel {
             gizmos.linestrip(line.iter().map(|p| to_bevy(*p)), TRAVEL);
@@ -1057,7 +1065,12 @@ fn sync_scene(
     asset_server: Res<AssetServer>,
     mut transforms: Query<(&mut Transform, Has<CadPart>, Option<&Drawn>), Without<WorldCamera>>,
     clock: Res<Time>,
-    (mut solids, mut meshes, textures): (ResMut<Solids>, ResMut<Assets<Mesh>>, Res<Textures>),
+    (mut solids, mut meshes, textures, dressed): (
+        ResMut<Solids>,
+        ResMut<Assets<Mesh>>,
+        Res<Textures>,
+        Res<cad_view::Dressed>,
+    ),
 ) {
     let state = &mut *state;
     state.model.poll();
@@ -1111,6 +1124,12 @@ fn sync_scene(
         state.part_ids.clear();
         state.panels.part = None;
     }
+    let cad = state.model.views.cad.as_ref().filter(|_| state.model.views.cad_shown).map(|w| (w.read, w.plan.up));
+    if cad != state.cad_drawn {
+        state.cad_drawn = cad;
+        state.part_ids.clear();
+        state.panels.part = None;
+    }
     let scene = shown(&state.model, &state.recorded, state.timeline);
     let ids: Vec<&'static str> = scene.parts.iter().map(|p| p.id).collect();
     // Nothing is drawn before the panels have been laid out once: the camera is fitted to the view they leave.
@@ -1118,7 +1137,7 @@ fn sync_scene(
         return;
     }
     // A recorded line may be of several configs, so its parts are drawn as boxes, not as the machine's CAD meshes.
-    let line = state.model.views.line_shown;
+    let line = state.model.views.machine_hidden();
     let source = if line { MeshSource::default() } else { MeshSource::of(&state.model) };
     if ids != state.part_ids || source != state.meshes {
         // The parts changed order, or one came or went (the payload), or it is another machine or config file.
@@ -1219,7 +1238,8 @@ fn sync_scene(
                 transform.scale = size / made;
             }
             // The scene has a cut belt's tooth marks where they were; its ends hang elsewhere (`belt::sync_belts`).
-            if belt_cut && part.id == "belt-tooth" {
+            let hidden = part.id == sim_app::cad::ROOM || (dressed.0 && !line && cad_view::STICKS.contains(&part.id));
+            if hidden || (belt_cut && part.id == "belt-tooth") {
                 transform.scale = Vec3::ZERO;
             }
             (cad, design) = (is_cad, drawn.map(|d| d.design));
@@ -1422,6 +1442,15 @@ fn orbit_camera(
         && from.distance(at) < 4.0
         && !state.model.views.line_shown
     {
+        // A CAD file shown in place of the machine has its faces picked, the machine's parts not.
+        if state.model.views.cad_shown {
+            let ray = ray_at(lens, seen_from, &state, at);
+            if let (Some(ray), Some(work)) = (ray, &mut state.model.views.cad) {
+                let scene = |v: Vec3| [v.x as f64, -v.z as f64, v.y as f64];
+                work.pick(scene(ray.origin), scene(*ray.direction));
+            }
+            return;
+        }
         // With the path switch on, a click adds a target to the cycle where the pointer looks, and picks nothing.
         if state.panels.place {
             if let Some(ray) = ray_at(lens, seen_from, &state, at) {
@@ -1820,7 +1849,7 @@ fn panels(
     });
     // The timeline floats over the view's bottom edge, once there is a scene to go back to.
     let span = state.recorded.front().zip(state.recorded.back()).map(|((first, _), (last, _))| (*first, *last));
-    let line = state.model.views.line_shown;
+    let line = state.model.views.machine_hidden();
     let span = span.filter(|_| !simple && !line);
     let timeline = span.filter(|_| !recording).map(|span| {
         let width = (right.left() - left.right() - 36.0).max(100.0);
@@ -2095,6 +2124,35 @@ fn panels(
                 }
             }
             Action::Project(action) => project(model, action),
+            Action::Practice(action) => practice(model, action),
+            Action::Cad(CadAction::Pick) => {
+                if let Some(path) = rfd::FileDialog::new().add_filter("STEP", &["step", "stp"]).pick_file() {
+                    model.inputs.cad_file = path.display().to_string();
+                    model.views.start(ViewJob::Cad, model.entry, &model.config, &model.inputs);
+                }
+            }
+            Action::Cad(CadAction::LoadPlan) => {
+                if let Some(path) = rfd::FileDialog::new().add_filter("toml", &["toml"]).pick_file() {
+                    model.load_cad_plan(&path.display().to_string());
+                }
+            }
+            Action::Cad(CadAction::SavePlan) => {
+                if let Some(path) = save_path("toml", "toml", "cad-plan.toml") {
+                    model.save_cad_plan(&path.display().to_string());
+                }
+            }
+            Action::Cad(CadAction::Build) => {
+                if let Some(path) = save_path("toml", "toml", "machine.toml").map(|p| p.display().to_string())
+                    && model.build_cad(&path)
+                {
+                    if model.dirty() {
+                        state.ask = Some(Ask::Open(path));
+                    } else {
+                        open_file(state, &path);
+                    }
+                }
+            }
+            Action::Cad(action) => model.cad(action),
             Action::TakeOver(what) => model.take_over(what),
             Action::Undo => model.undo(),
             Action::Redo => model.redo(),
@@ -2276,7 +2334,10 @@ fn panels(
             Action::Cancel(job) => model.cancel_job(job),
             Action::ApplyOptimised => model.apply_optimised(),
             Action::UseCandidate(row) => model.use_candidate(row),
-            Action::ShowLine(shown) => model.views.line_shown = shown && model.views.recorded.is_some(),
+            Action::ShowLine(shown) => {
+                model.views.line_shown = shown && model.views.recorded.is_some();
+                model.views.cad_shown &= !shown;
+            }
             Action::PlayLine(time, playing) => {
                 if let Some(r) = &mut model.views.recorded {
                     (r.time, r.playing) = (time.clamp(0.0, r.length()), playing);
@@ -2347,7 +2408,7 @@ fn switch_machine(state: &mut State, entry: &'static sim_core::MachineEntry) {
 
 /// Another machine is shown: forgets the drawn parts, so that the camera frames it; its scenes start anew, live.
 fn show_anew(state: &mut State) {
-    state.model.views.line_shown = false;
+    (state.model.views.line_shown, state.model.views.cad_shown) = (false, false);
     state.part_ids.clear();
     forget_run(state);
     state.panels.part = None;
@@ -2420,6 +2481,41 @@ fn project(model: &mut Model, action: ProjectAction) {
             let dialog = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).add_filter("HTML", &["html"]);
             if let Some(path) = dialog.set_file_name("offer.pdf").save_file() {
                 model.write_offer(i, &path.display().to_string());
+            }
+        }
+    }
+}
+
+/// What the commissioning tab asks for besides its jobs; the system's dialogs hold up the window until they are closed.
+fn practice(model: &mut Model, action: PracticeAction) {
+    let text = |path: std::path::PathBuf| path.display().to_string();
+    match action {
+        PracticeAction::Pick(file) => {
+            let files = rfd::FileDialog::new();
+            let form = &mut model.inputs.practice;
+            match file {
+                File::Fit => files.pick_file().map(|p| form.fit_file = text(p)),
+                File::Check => files
+                    .pick_files()
+                    .map(|p| form.check_files = p.into_iter().map(text).collect::<Vec<_>>().join("; ")),
+                File::Map => files.pick_file().map(|p| form.map_file = text(p)),
+                File::Poses => files.pick_file().map(|p| form.poses_file = text(p)),
+            };
+        }
+        PracticeAction::WriteRuns => {
+            if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                model.write_runs(&text(folder));
+            }
+        }
+        PracticeAction::WritePoses => {
+            if let Some(path) = save_path("csv", "csv", "poses.csv") {
+                model.write_poses(&text(path));
+            }
+        }
+        PracticeAction::Report(kind) => {
+            let dialog = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).add_filter("HTML", &["html"]);
+            if let Some(path) = dialog.set_file_name("report.pdf").save_file() {
+                model.write_study(kind, &text(path));
             }
         }
     }
@@ -2766,6 +2862,8 @@ fn developer_hooks(
                 ("search", ui::ToolTab::Search),
                 ("design", ui::ToolTab::Design),
                 ("project", ui::ToolTab::Project),
+                ("commissioning", ui::ToolTab::Practice),
+                ("cad", ui::ToolTab::Cad),
                 ("path", ui::ToolTab::Path),
                 ("trace", ui::ToolTab::Trace),
                 ("sweep", ui::ToolTab::Sweep),
