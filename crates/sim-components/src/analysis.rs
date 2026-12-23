@@ -228,6 +228,9 @@ pub struct CycleLoad {
     /// The torque each motor holds without the balancers (`effects.balancer`), N m, the highest over the corners of the
     /// strokes: what its brake has to hold when one fails. Empty without them.
     pub held_alone: Vec<f64>,
+    /// The torque gravity asks of each motor at rest, N m, at the worst pose found (`torque_at_rest`), with the payload: what
+    /// its holding brake has to hold.
+    pub held: Vec<f64>,
     pub path_angle_error_peak: f64,
     pub path_angle_error_rms: f64,
     pub tracking_angle_error_peak: f64,
@@ -1331,6 +1334,7 @@ impl Tally {
             belt_tooth_jumps: (!self.jumps.is_empty())
                 .then(|| self.jumps.iter().map(|&i| self.sample[i]).sum::<f64>() - self.jumps_start),
             held_alone: Vec::new(),
+            held: Vec::new(),
             belt_span_detuning: self.detuning.map(|_| self.lowest_detuning),
             radial_load_peak: (!self.radial.is_empty()).then_some(self.radial_peak),
             condition_peak: self.condition.map(|_| self.condition_peak),
@@ -1506,6 +1510,54 @@ pub fn analyse_cycle(sim: &mut Sim) -> Result<CycleLoad, CommandError> {
     analyse_cycle_with(sim, true)
 }
 
+/// The highest torque each motor needs to hold the machine still against gravity: over the ends (and the middles, up to
+/// four axes) of the strokes, then from each motor's worst pose along one axis after the other. A pose out of reach has no
+/// torque (NaN) and is left out.
+pub(crate) fn torque_at_rest(machine: &dyn sim_core::Machine) -> Vec<f64> {
+    let ends: Vec<[f64; 2]> = machine.axes().iter().map(|a| [a.min, a.max]).collect();
+    let (n, motors) = (ends.len(), machine.motors().len());
+    let rest = vec![0.0; n];
+    let holds = |pose: &[f64]| {
+        let mut torque = vec![0.0; motors];
+        machine.feedforward_torque(pose, &rest, &mut torque);
+        torque
+    };
+    let at = |i: usize, share: f64| ends[i][0] + share * (ends[i][1] - ends[i][0]);
+    // Beyond twelve axes (movers on a track) only the middle: they do not carry each other.
+    let levels: &[f64] = match n {
+        0..=4 => &[0.0, 0.5, 1.0],
+        5..=12 => &[0.0, 1.0],
+        _ => &[0.5],
+    };
+    let mut worst = vec![(0.0_f64, (0..n).map(|i| at(i, 0.5)).collect::<Vec<f64>>()); motors];
+    let look = |pose: Vec<f64>, worst: &mut Vec<(f64, Vec<f64>)>| {
+        for (w, t) in worst.iter_mut().zip(holds(&pose)) {
+            if t.abs() > w.0 {
+                *w = (t.abs(), pose.clone());
+            }
+        }
+    };
+    look(worst.first().map_or(Vec::new(), |w| w.1.clone()), &mut worst);
+    for corner in 0..levels.len().pow(n as u32) {
+        let digit = |i: usize| levels[corner / levels.len().pow(i as u32) % levels.len()];
+        look((0..n).map(|i| at(i, digit(i))).collect(), &mut worst);
+    }
+    // A stretched arm is worst between its ends: an eighth of the stroke, then finer around the best.
+    for step in [0.125, 0.03] {
+        for k in 0..motors {
+            for i in 0..n {
+                let from = worst[k].1.clone();
+                for j in -8..=8 {
+                    let mut pose = from.clone();
+                    pose[i] = (pose[i] + f64::from(j) * step * (ends[i][1] - ends[i][0])).clamp(ends[i][0], ends[i][1]);
+                    look(pose, &mut worst);
+                }
+            }
+        }
+    }
+    worst.into_iter().map(|w| w.0).collect()
+}
+
 /// `CycleLoad::held_alone`.
 fn held_alone(sim: &mut Sim) -> Vec<f64> {
     if !sim.machine.set_fault("balancer", "lost", 1.0) {
@@ -1532,7 +1584,8 @@ pub fn analyse_cycle_with(sim: &mut Sim, views: bool) -> Result<CycleLoad, Comma
     // Every sequential batch of cycles (searches, the sweeps below) goes through here: where a job is cancelled.
     check_cancelled();
     let held_alone = held_alone(sim);
-    cycle_load(sim, views).map(|load| CycleLoad { held_alone, ..load })
+    let held = torque_at_rest(&*sim.machine);
+    cycle_load(sim, views).map(|load| CycleLoad { held_alone, held, ..load })
 }
 
 fn cycle_load(sim: &mut Sim, views: bool) -> Result<CycleLoad, CommandError> {
@@ -1723,7 +1776,7 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
-pub const RATINGS_BEYOND_DEFAULT: [&str; 328] = [
+pub const RATINGS_BEYOND_DEFAULT: [&str; 374] = [
     // The protective device, the wiring and the cabinet (`practice`).
     "safety",
     "safety.device",
@@ -1735,6 +1788,14 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 328] = [
     "safety.drive_response_s",
     "safety.stop_category",
     "safety.distance_m",
+    "safety.curtain_top_m",
+    "safety.hazard_height_m",
+    "safety.edition",
+    "safety.supplement_z_m",
+    "safety.standstill_speed_m_s",
+    "safety.standstill_speed_rad_s",
+    "safety.brake_reserve",
+    "safety.brake_torque_low_share",
     "wiring",
     "wiring.motor_cable_length_m",
     "wiring.motor_cable_mm2",
@@ -1748,6 +1809,15 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 328] = [
     "wiring.supply_cable_mm2",
     "wiring.power_factor",
     "wiring.other_power_w",
+    "wiring.line_choke",
+    "wiring.power_factor_with_choke",
+    "wiring.precharge_ohm",
+    "wiring.motor_cable_max_m",
+    "wiring.supply_short_circuit_ka",
+    "wiring.breaker_capacity_ka",
+    "wiring.breaker_let_through_a2s",
+    "wiring.motor_ambient_c",
+    "wiring.altitude_m",
     "cabinet",
     "cabinet.width_m",
     "cabinet.height_m",
@@ -1758,7 +1828,37 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 328] = [
     "cabinet.max_inside_c",
     "cabinet.other_heat_w",
     "cabinet.resistor_inside",
-    "cabinet.drive_loss_share",
+    "cabinet.drive_loss_idle_w",
+    "cabinet.drive_loss_w_per_a",
+    // The performance level of the stop function (`performance`).
+    "stop_function",
+    "stop_function.severity",
+    "stop_function.exposure",
+    "stop_function.avoidance",
+    "stop_function.operations_per_hour",
+    "stop_function.hours_per_day",
+    "stop_function.days_per_year",
+    "stop_input",
+    "stop_input.pfh_per_h",
+    "stop_input.category",
+    "stop_input.mttfd_years",
+    "stop_input.b10d_cycles",
+    "stop_input.dc_avg",
+    "stop_input.ccf_points",
+    "stop_logic",
+    "stop_logic.pfh_per_h",
+    "stop_logic.category",
+    "stop_logic.mttfd_years",
+    "stop_logic.b10d_cycles",
+    "stop_logic.dc_avg",
+    "stop_logic.ccf_points",
+    "stop_output",
+    "stop_output.pfh_per_h",
+    "stop_output.category",
+    "stop_output.mttfd_years",
+    "stop_output.b10d_cycles",
+    "stop_output.dc_avg",
+    "stop_output.ccf_points",
     // The workpiece and the force control (`press`).
     "contact",
     "contact.axis",
@@ -2095,6 +2195,21 @@ fn at_least(check: &'static str, motor: Option<usize>, value: f64, limit: f64) -
     Verdict { check, motor, value, limit, ok: value >= limit }
 }
 
+/// What a motor's holding brake may be asked to hold, N m: the lowest torque it is sure to have (the low bound of
+/// `motor.brake_torque_nm`, else `safety.brake_torque_low_share` of it) over the reserve `safety.brake_reserve`. `None`
+/// for a motor without a brake, and without effects.holding_brake.
+pub(crate) fn brake_limit(cfg: &Config, id: &str) -> Result<Option<f64>, ConfigError> {
+    let own = crate::catalog::motor_config(cfg, id)?;
+    let torque = own.f64("motor.brake_torque_nm").unwrap_or(0.0);
+    if torque <= 0.0 || !cfg.bool("effects.holding_brake").unwrap_or(false) {
+        return Ok(None);
+    }
+    let bound = [format!("bounds.motor.{id}.brake_torque_nm"), "bounds.motor.brake_torque_nm".into()];
+    let low = bound.iter().find_map(|key| cfg.f64s(key).ok()?.first().copied()).filter(|low| *low <= torque);
+    let share = crate::practice::number(cfg, "safety.brake_torque_low_share", 0.0)?.min(1.0);
+    Ok(Some(low.unwrap_or(share * torque) / crate::practice::positive(cfg, "safety.brake_reserve")?))
+}
+
 /// The checks whose value has to stay at or above its limit ("belt-least-tension": above); every other check's value has to
 /// stay at or below it.
 pub const AT_LEAST: [&str; 14] = [
@@ -2402,6 +2517,13 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
         let id = load.motors.get(k).map_or("", |m| &m.id);
         let brake = crate::catalog::motor_config(shared, id)?.f64("motor.brake_torque_nm").unwrap_or(0.0);
         out.push(at_most("brake-holds-alone", Some(k), torque, brake));
+    }
+    // And against what gravity asks of it at rest, with the reserve a brake needs. What gravity does not pull has no row.
+    for (k, &torque) in load.held.iter().enumerate() {
+        let id = load.motors.get(k).map_or("", |m| &m.id);
+        if let Some(limit) = brake_limit(shared, id)?.filter(|limit| torque > 1e-3 * limit) {
+            out.push(at_most("brake-reserve", Some(k), torque, limit));
+        }
     }
     // The machine on its stand against what the stand should sway at least at: a property of the two, not of the cycle.
     if let (Some(limit), Some(stand)) = (rating("stand_min_frequency_hz"), crate::stand::Stand::of(cfg, [0.0; 3])?) {
@@ -3038,6 +3160,11 @@ pub fn belt_tooth_worst(cfg: &Config, m: &MotorLoad) -> Result<Option<[f64; 3]>,
 /// discharge while disabled), is checked and left out.
 /// A part by name (`[parts]`, `--motor`, `--drive`, ...) re-centres the bounds of the values it puts in: they are/// scaled by the part's value over the config's own (`catalog::set`), so that a band written for the config's motor and/// drive keeps its relative width around the named part's value. A list taken from a config before its parts were/// applied is read anew from the resolved config by the functions that run the bounds (`followed`).
 pub fn bounds(cfg: &Config) -> Result<Vec<(String, f64, f64)>, ConfigError> {
+    bounds_and(cfg, |_| false)
+}
+
+/// `bounds`, with those that no cycle uses but `also` does (a stop its brakes).
+pub(crate) fn bounds_and(cfg: &Config, also: impl Fn(&str) -> bool) -> Result<Vec<(String, f64, f64)>, ConfigError> {
     fn walk(
         path: &str,
         value: &toml::Value,
@@ -3063,7 +3190,7 @@ pub fn bounds(cfg: &Config) -> Result<Vec<(String, f64, f64)>, ConfigError> {
     if let Ok(table) = cfg.get("bounds") {
         walk("", table, cfg, &mut out)?;
     }
-    out.retain(|(path, ..)| !effect_off(cfg, path));
+    out.retain(|(path, ..)| also(path) || !effect_off(cfg, path));
     Ok(out)
 }
 
@@ -3480,6 +3607,18 @@ pub fn verdict_bands_sampled(
     }
     let resolved = &crate::catalog::resolve(entry, cfg)?;
     let (bounds, cfg) = (&followed(cfg, resolved, bounds), resolved);
+    let rows = sampled(bounds, samples, seed);
+    envelope(entry, cfg, samples, |run| {
+        let mut changed = cfg.clone();
+        for ((path, ..), value) in bounds.iter().zip(&rows[run]) {
+            set_bounded(&mut changed, path, *value)?;
+        }
+        Ok(changed)
+    })
+}
+
+/// The Latin hypercube of `verdict_bands_sampled`: per run a value of each of `bounds`.
+pub(crate) fn sampled(bounds: &[(String, f64, f64)], samples: usize, seed: u64) -> Vec<Vec<f64>> {
     let mut random = sim_core::testkit::Noise(seed);
     let columns: Vec<Vec<f64>> = bounds
         .iter()
@@ -3493,13 +3632,7 @@ pub fn verdict_bands_sampled(
             values
         })
         .collect();
-    envelope(entry, cfg, samples, |run| {
-        let mut changed = cfg.clone();
-        for ((path, ..), values) in bounds.iter().zip(&columns) {
-            set_bounded(&mut changed, path, values[run])?;
-        }
-        Ok(changed)
-    })
+    (0..samples).map(|run| columns.iter().map(|values| values[run]).collect()).collect()
 }
 
 /// The worst combination of the bounds found for one verdict: the verdict as judged there, and per parameter of the
@@ -6826,6 +6959,7 @@ line_module_efficiency = 0.9
             belt_tooth_jumps: None,
             belt_span_detuning: None,
             held_alone: Vec::new(),
+            held: Vec::new(),
             radial_load_peak: None,
             condition_peak: None,
             space_margin: None,

@@ -574,7 +574,10 @@ pub enum ViewJob {
     Project,
     /// The commissioning tab's (`practice::study`).
     Safety,
+    Stop,
     Electrics,
+    Accuracy,
+    Performance,
     Measure,
     Calibrate,
     /// The STEP file of `Inputs::cad_file` (`cad::read`).
@@ -678,10 +681,14 @@ impl Views {
             ViewJob::StandProfiles | ViewJob::BeamProfiles => {
                 profiles(entry, &config, &inputs.stand, kind == ViewJob::BeamProfiles).map_err(refused)
             }
-            ViewJob::Safety | ViewJob::Electrics | ViewJob::Measure | ViewJob::Calibrate => {
-                crate::practice::study(kind, entry, &config, &inputs.practice)
-                    .map(|(findings, found)| Done::Studied(Box::new((findings, found, inputs.practice.clone()))))
-            }
+            ViewJob::Safety
+            | ViewJob::Stop
+            | ViewJob::Electrics
+            | ViewJob::Accuracy
+            | ViewJob::Performance
+            | ViewJob::Measure
+            | ViewJob::Calibrate => crate::practice::study(kind, entry, &config, &inputs.practice)
+                .map(|(findings, found)| Done::Studied(Box::new((findings, found, inputs.practice.clone())))),
             ViewJob::Cad => crate::cad::read(inputs.cad_file.trim()).map(|work| Done::Cad(Box::new(work))),
             ViewJob::Project => crate::project::check(&inputs.project).map(|found| Done::Project(Box::new(found))),
             ViewJob::Line => line::count(&inputs.line).map(|found| Done::Line(Box::new(found))),

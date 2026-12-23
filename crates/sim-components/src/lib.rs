@@ -58,6 +58,7 @@ pub mod parameters;
 pub mod parts;
 pub mod path;
 pub mod pattern;
+pub mod performance;
 pub mod pick;
 pub mod pneumatic;
 pub mod practice;

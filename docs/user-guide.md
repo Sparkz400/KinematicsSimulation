@@ -1874,31 +1874,58 @@ Stop verdict: stop-dc-link: 224.0 / 257.6 ok
 
 - The stop categories are those of IEC 60204-1 as a servo drive makes them (`--category`, 0 without it): **0** takes the torque off at once (STO, as `--disable-at`): the axes coast until the holding brakes hold. **1** brakes every drive on its quick-stop ramp (`drive.off3_ramp_s`, the time from the rated speed), with its torque and current limits and the DC link and braking chopper acting as in any move; once all stand the brakes engage and the torque goes off, or when `drive.ss1_time_s` (0.5 s) runs out first. **2** brakes the planned motion at the axes' acceleration limits along the direction it moves and holds there with the torque on.
 - The moments: where each axis is fastest (`fastest_x`), where the kinetic plus potential energy is largest (`energy`), and `--points` moments evenly over the pass (`grid`, 20 by default). The last row repeats the worst, the stop that took the tool farthest.
-- Per stop: how far the tool got from where it was at the trigger (the farthest, over the axes in metres) and each axis, the time until every axis is below a hundredth of its speed limit, the peak deceleration over 1 ms, whether an axis went into its hard stop, the DC link's peak voltage, the energy the braking resistor took, and whether a drive tripped on overvoltage (it then coasts, as in category 0).
+- Per stop: how far the tool got from where it was at the trigger (the farthest, over the axes in metres) and each axis, the time until every axis stays below 10 mm/s (a turning one below 0.01 rad/s; `safety.standstill_speed_m_s`, `_rad_s`), the peak deceleration over 1 ms, whether an axis went into its hard stop, the DC link's peak voltage, the energy the braking resistor took, and whether a drive tripped on overvoltage (it then coasts, as in category 0).
 - `stopping-distance` judges the worst against `ratings.max_stopping_distance_m`, which you add to `[ratings]` in a config file (`--config`), and fails when any stop runs into an axis's end stop (its distance is cut short there) or has not stood still within its horizon (column `stood`: three times the longer of its drives' longest OFF3 ramp from their speeds at the trigger plus the brakes' engagement delay, and the longest of its axes' speed over acceleration limit, a category 2 stop's braking; at least 3 s; then 0.1 s more, for which every axis has to stay slow); `stop-dc-link` (with `effects.dc_link`) fails when a stop trips a drive or has not ended.
 - A hanging axis falls while its brake engages: switch on `effects.brake_delay` (off by default) and the brakes take `brake.engage_delay_s` (0.03 s, an estimate) to hold and `brake.release_delay_s` (0.06 s) to let go. On the T-gantry in category 0 (`sim-cli stop t-gantry --points 3 --set effects.brake_delay=true`) the worst stop then takes the tool 31.0 mm instead of 9.5 mm, and stopped where Z is fastest it goes 8.6 mm instead of 1.4 mm.
+- **The worst stop within the bounds** (`--worst`): the payload from none to full, and friction, brake torque and brake delay between their `[bounds]`, each alone at its low and its high end, then all that made it worse together. A holding brake without bounds of its own counts down to 80 % of its torque (`safety.brake_torque_low_share`). One row per figure instead of one per stop, and which values gave the longest and the farthest stop. A search, no proof. `--bands` draws everything uncertain `--samples` times (20) between its bounds and adds each row's lowest and highest value; `--report FILE` writes the rows as .pdf or .html.
 - One stop at a time: `sim-cli run t-gantry --cycle --stop-at 5.076 --stop-category 1` writes every signal around it. From Python `ks.Sim(config).stop(1)` stops a stepped simulation, `enable()` switches it on again; the FMU's input `command.stop_category` says how `command.enable` turning false stops the drives; over OPC UA writing 0, 1 or 2 to `command.stop_category` stops the machine.
 - What it does not know: category 2 brakes along the direction of motion, not along a curved path; no jerk limit in a stop; the brakes have one delay for all; nothing has been compared with a measured stop yet (see [validation](validation.md#stops-and-brake-delays)).
 
 ### How far away does the light curtain have to be?
 
 `sim-cli safety delta-d3 --set 'safety.device="scanner"' --set safety.detection_capability_m=0.07` stops the cycle at many moments, takes the
-longest stop, adds the response times of the device, the safety controller and the drives, and gives the distance after ISO 13855:2010 for a
-light curtain, a scanner, a two-hand control or a guard with an interlock. With `safety.distance_m` it checks a distance as mounted. The keys are in
-[`[safety]`](config-reference.md#safety-wiring-and-cabinet). In the app it is the first part of the tab Commissioning, in Python `safety`, over MCP
-`safety_distance`.
+longest stop within the bounds of payload, friction and brakes (as `stop --worst`; `--nominal` takes the config as it is), adds the response
+times of the device, the safety controller and the drives, and gives the distance after ISO 13855 for a light curtain, a scanner, a two-hand
+control or a guard with an interlock. `safety.edition` chooses the 2010 edition or the 2024 one, as far as public sources give its formulas.
+With `safety.curtain_top_m` and `safety.hazard_height_m` it also judges reaching over a curtain's upper edge and takes the larger distance;
+without them the result says that this is open. A guard whose openings are not given counts with 0.85 m, an arm's length; without openings
+write `safety.guard_reach_m = 0.0`. With `safety.distance_m` it checks a distance as mounted. On an axis that gravity pulls it also
+compares the holding brake with its load. The keys are in [`[safety]`](config-reference.md#safety-wiring-and-cabinet).
+
+Every setting you did not give is named with the value taken for it. `--bands` adds the lowest and highest value of each row. In the app it is the
+first part of the tab Commissioning, in Python `safety` and `stopping`, over MCP `safety_distance` and `stopping_time`.
 
 **It is an estimate for the layout, not a safety proof.** The proof needs the stopping time measured on the finished machine and a risk
-assessment, and the 2024 edition of the standard has further allowances that are not in here.
+assessment.
+
+### Does the holding brake hold?
+
+`verdicts` judges every holding brake on an axis that gravity pulls with `brake-reserve`: the torque at rest at the worst pose, payload
+included, against the brake's lowest torque (its `[bounds]`, else 80 % of it) over a reserve of 1.3, the test torque of the DGUV leaflet
+FBHM-005 on vertical axes. `safety.brake_reserve` and `safety.brake_torque_low_share` change both.
+
+### Which performance level does the stop need?
+
+`sim-cli performance delta-d3` works out the performance level the risk asks of the stop function (S, F and P of ISO 13849-1), and the one its
+three parts reach in a row: the sensor, the logic, and what switches off. Each part has the maker's failures per hour (`pfh_per_h`), or
+its category, mean time to a dangerous failure or B10d cycles, diagnostic coverage and points against a common cause. The keys are in
+[`[stop_function]` and its parts](config-reference.md#stop-function). It also says how soon parts that wear have to be replaced.
+**An estimate for the layout, no proof:** software, systematic failures and the validation are not looked at. In the app it is in the tab
+Commissioning, in Python `performance_level`, over MCP `performance_level`.
 
 ### Cables, fuse and cabinet
 
 `sim-cli electrics delta-d3` goes from the motors back to the supply, with the currents of your cycle: the cross-section of each motor
 cable, its voltage drop and what the cable leaves of the motor's torque at speed, the supply's current, the fuse, the supply cable, and how
-warm the cabinet gets, with the fan or cooler it needs where that is too warm. Lengths, way of laying, supply and cabinet are in
-[`[wiring]` and `[cabinet]`](config-reference.md#safety-wiring-and-cabinet). Drives of the catalogue count with their printed loss, others with a share of their power, and
-the result says so. Not covered: short-circuit current and disconnection times, EMC, control cables. In the app it is in the tab
-Commissioning, in Python `electrics`, over MCP `cables_and_cabinet`.
+warm the cabinet gets, with the fan or cooler it needs where that is too warm. The line current is what the simulated rectifiers draw; without a
+simulated DC link each drive counts by itself, as its rectifier gives nothing back. The breaker is chosen for the RMS current, for its instant trip and
+for the warmth of its bimetal over the pass. Also judged: the motor cable's length against the drive's limit, the motors' torque in their air
+and altitude, the current at switching on, the short circuit at the cabinet, how soon a fault to earth is switched off, and the cable that
+survives it. The distortion of the line current is given with and without a choke. Lengths, way of laying, supply and cabinet are in
+[`[wiring]` and `[cabinet]`](config-reference.md#safety-wiring-and-cabinet). Drives of the catalogue count with their printed loss, others with
+25 W and 10 W per ampere, an estimate the result names, as it names every setting not given. `--bands` adds the lowest and highest value of each
+row. Not covered: EMC, control cables and the makers' own breaker and cable tables. In the app it is in the tab Commissioning, in Python
+`electrics`, over MCP `cables_and_cabinet`.
 
 ## How accurate and repeatable is an axis?
 
@@ -1918,6 +1945,7 @@ Accuracy along ISO 230-2, axis z [m]: B 1.360e-5, R 1.362e-5, E 1.473e-5, M 1.46
 Accuracy at the tool along ISO 9283, over the axes in metres: AP 5.625e-5, RP 1.565e-7, vAP 2.618e-5 (...)
 ```
 
+- `--bands` adds the lowest and highest value of each figure over runs with everything uncertain between its bounds (`--samples`, 20), `--report FILE` writes them as .pdf or .html; both give one row per figure. In the app: tab Commissioning.
 - The test (`sim_components::accuracy::study`): per axis `--points` targets (5) evenly over the middle 80 % of its stroke, the other axes at the start pose; ISO 230-2's linear cycle run `--repeats` times (5): up through all targets, each approached from below, then down, each approached from above, with an overrun of 5 % of the stroke before the first target of each pass. At each target the machine rests `--dwell` seconds (0.3) and the tool's real pose is averaged over the last tenth of that. Targets the machine cannot reach (with their overruns) are left out; one simulation runs the whole test, so the parts warm as it goes.
 - Per target the mean deviation (real less target) and its standard deviation from below (`up`) and from above (`down`), and their difference, the reversal. Per axis ISO 230-2's figures: B the largest reversal error, R the bidirectional repeatability (the largest of 2s↑ + 2s↓ + |B_j|, 4s↑ and 4s↓), E the systematic deviation (range of all means), M the range of the mean bidirectional deviation, A the accuracy (max(x̄ + 2s) − min(x̄ − 2s)). At the tool, over the axes in metres, ISO 9283's: AP the largest distance of a target's barycentre (per direction) from the target, RP the largest l̄ + 3 S_l, vAP the largest distance between the two directions' barycentres.
 - What puts the tool off: everything the simulation has, as configured: backlash, gearbox twist and belt stretch under the load the axis holds at rest, guide and frame compliance, the encoder's step, sensor noise (`effects.sensor_noise`, off in the shipped configs, so the repeatability there is the reversal alone), friction where the axis settles. On the T-gantry the Z axis stands 52 µm low under its own weight on the belt; on the single axis the gearbox's 3 arcmin of backlash give 17 µm of the 29 to 52 µm reversal (`sim-cli accuracy single-axis --points 3 --repeats 2`).
@@ -2508,7 +2536,7 @@ sim-cli calibrate delta-linear --poses poses.csv --write calibrated.toml --repor
 gives each leg's own length, the joints' places and every motor's zero with their standard errors, and the position error before and after. A
 fifth of the poses is kept out of the fit and only checked. The measuring device's own frame is found too; `--known-frame` says it is the machine's. Arms are measured in tool coordinates too. One bad
 reading spoils every value: a pose far off the others is named. Where the poses kept out did not get better, nothing is written. A dimension the
-poses cannot tell from another is named, not guessed. The config has one length for all legs and takes their mean; the single lengths and the zeros belong into your controller. Not found: skewed joints, deflection under load, and lengths from a URDF file (their zeros
+poses cannot tell from another is named, not guessed. The config has one length for all legs and takes their mean; the single lengths and the zeros belong into your controller. **Add** a zero to the encoder's angle: true angle = encoder's angle + zero. A change smaller than its own standard error is named: it may be nothing but noise. Lengths and angles count by how well each was measured. Not found: skewed joints, deflection under load, and lengths from a URDF file (their zeros
 are). In the app: tab Commissioning; in Python `calibration_poses` and `calibrate`, over MCP `calibrate_geometry`.
 
 ## See where torque and energy go

@@ -1,5 +1,5 @@
-//! What is needed to build and commission the machine, as `sim-cli` has it: the safety distance, cables and cabinet, the
-//! measuring runs with how exact the model is, the geometry from measured poses, and a machine from a CAD file.
+//! What is needed to build and commission the machine, as `sim-cli` has it: stopping, the safety distance, the stop
+//! function's performance level, cables and cabinet, the measuring runs with how exact the model is, the geometry from measured poses, and a machine from a CAD file.
 
 use super::design::{language, made};
 use super::{PyConfig, config_error, load_trace};
@@ -7,10 +7,11 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 use sim_components::finding::Findings;
+use sim_components::practice::{How, Study};
 use sim_components::step;
 use sim_components::trace::Trace;
 use sim_components::{
-    calibrate as calibration, catalog, electrics as wiring, measure as measuring, safety as guarding,
+    StopCategory, calibrate as calibration, catalog, measure as measuring, practice as commissioning,
 };
 use sim_core::{Config, MachineEntry};
 use sim_machines::cad_machine::{Plan, joint_of};
@@ -48,6 +49,8 @@ fn told(
         row.set_item("unit", r.unit)?;
         row.set_item("limit", r.limit)?;
         row.set_item("ok", r.ok)?;
+        row.set_item("low", r.band.map(|b| b[0]))?;
+        row.set_item("high", r.band.map(|b| b[1]))?;
         rows.append(row)?;
     }
     let out = PyDict::new(py);
@@ -71,30 +74,82 @@ fn told_with(
     Ok(out)
 }
 
-/// The distance a protective device needs from the machine's own stopping time, stopped at `stops` moments of its cycle.
-#[pyfunction]
-#[pyo3(signature = (config, *, stops=20, report=None, lang="en"))]
-pub(super) fn safety(
+/// One of `sim_components::practice`'s studies of the machine as it is configured, told.
+pub(super) fn studied(
     py: Python<'_>,
     config: &PyConfig,
-    stops: usize,
+    what: Study,
+    how: How,
     report: Option<&str>,
     lang: &str,
 ) -> PyResult<Py<PyDict>> {
     language(lang)?;
-    let (entry, cfg) = (config.entry, resolved(config)?);
-    let found = py.detach(|| guarding::study(entry, &cfg, stops)).map_err(|e| config_error(entry, e))?;
+    let (entry, named) = (config.entry, config.cfg.clone());
+    let found = py.detach(|| commissioning::study(entry, &named, what, how)).map_err(|e| config_error(entry, e))?;
     told(py, entry, &found, lang, report)
 }
 
-/// Motor cables, supply, fuse and the cabinet's warmth over the cycle.
+/// The distance a protective device needs from the machine's own stopping time, stopped at `stops` moments of its cycle;
+/// `worst`: the longest stop within the bounds; `bands`: over so many runs the lowest and highest value of each row.
+#[pyfunction]
+#[pyo3(signature = (config, *, stops=20, worst=true, bands=0, seed=1, report=None, lang="en"))]
+pub(super) fn safety(
+    py: Python<'_>,
+    config: &PyConfig,
+    stops: usize,
+    worst: bool,
+    bands: usize,
+    seed: u64,
+    report: Option<&str>,
+    lang: &str,
+) -> PyResult<Py<PyDict>> {
+    studied(py, config, Study::Safety, How { stops, worst, samples: bands, seed }, report, lang)
+}
+
+/// Time and way of the stops themselves, in `category` (without it `safety.stop_category`).
+#[pyfunction]
+#[pyo3(signature = (config, *, category=None, stops=20, worst=true, bands=0, seed=1, report=None, lang="en"))]
+pub(super) fn stopping(
+    py: Python<'_>,
+    config: &PyConfig,
+    category: Option<u8>,
+    stops: usize,
+    worst: bool,
+    bands: usize,
+    seed: u64,
+    report: Option<&str>,
+    lang: &str,
+) -> PyResult<Py<PyDict>> {
+    let category = category
+        .map(|n| StopCategory::from_number(n).ok_or_else(|| PyValueError::new_err("category must be 0, 1 or 2")))
+        .transpose()?;
+    studied(py, config, Study::Stop(category), How { stops, worst, samples: bands, seed }, report, lang)
+}
+
+/// Motor cables, supply, breaker and the cabinet's warmth over the cycle.
+#[pyfunction]
+#[pyo3(signature = (config, *, bands=0, seed=1, report=None, lang="en"))]
+pub(super) fn electrics(
+    py: Python<'_>,
+    config: &PyConfig,
+    bands: usize,
+    seed: u64,
+    report: Option<&str>,
+    lang: &str,
+) -> PyResult<Py<PyDict>> {
+    studied(py, config, Study::Electrics, How { samples: bands, seed, ..How::default() }, report, lang)
+}
+
+/// The performance level of the stop function: what the risk asks for and what its parts reach.
 #[pyfunction]
 #[pyo3(signature = (config, *, report=None, lang="en"))]
-pub(super) fn electrics(py: Python<'_>, config: &PyConfig, report: Option<&str>, lang: &str) -> PyResult<Py<PyDict>> {
-    language(lang)?;
-    let (entry, named, cfg) = (config.entry, config.cfg.clone(), resolved(config)?);
-    let found = py.detach(|| wiring::study(entry, &named, &cfg)).map_err(|e| config_error(entry, e))?;
-    told(py, entry, &found, lang, report)
+pub(super) fn performance_level(
+    py: Python<'_>,
+    config: &PyConfig,
+    report: Option<&str>,
+    lang: &str,
+) -> PyResult<Py<PyDict>> {
+    studied(py, config, Study::Performance, How::default(), report, lang)
 }
 
 /// The table of poses to measure, as CSV text with the measured columns empty.

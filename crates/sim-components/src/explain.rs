@@ -383,6 +383,7 @@ fn section(check: &str) -> &'static str {
         "liquid-spill" => "liquids",
         "product-tip" | "product-slip" | "gripper-hold" => "a-product-that-tips-or-slips",
         "balancer-stroke" | "balancer-rope" | "brake-holds-alone" => "weight-balancers",
+        "brake-reserve" => "does-the-holding-brake-hold",
         "beam-deflection" | "beam-stress" | "stand-first-mode" | "stand-stress" => "stands-and-beams-of-profiles",
         "pick-tracking" | "parts-missed" => "picking-from-a-conveyor",
         _ => "verdicts",

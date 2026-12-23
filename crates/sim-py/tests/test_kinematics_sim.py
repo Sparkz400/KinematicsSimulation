@@ -904,6 +904,19 @@ def test_the_safety_distance_and_the_cabinet_are_findings(tmp_path):
     assert (tmp_path / "s.html").read_text(encoding="utf-8").count("<tr") > 5
     cabinet = {r["quantity"]: r for r in ks.electrics(config, lang="de")["rows"]}
     assert cabinet["fuse"]["ok"] and cabinet["motor_cable_section"]["unit"] == "mm²"
+    # The worst stop within the bounds is no shorter than the one as configured, and a given setting is not called missing.
+    stops = {(r["quantity"], r["of"]): r for r in ks.stopping(config, category=1, stops=2, bands=2)["rows"]}
+    as_set = stops["stopping_time", ""]
+    assert as_set["low"] <= as_set["value"] <= as_set["high"]
+    assert stops["stopping_time", "worst-case"]["value"] >= as_set["value"]
+    missing = next(n for n in found["notes"] if n.startswith("Not given"))
+    assert "safety.device" not in missing and "safety.brake_reserve" in missing
+    with pytest.raises(ValueError):
+        ks.stopping(config, category=3)
+    levels = {r["quantity"]: r for r in ks.performance_level(config)["rows"]}
+    assert levels["performance_level"]["limit"] == levels["required_performance_level"]["value"]
+    rows = ks.accuracy(config, points=2, repeats=1, bands=2)["findings"]["rows"]
+    assert all(r["low"] <= r["value"] <= r["high"] for r in rows)
 
 
 def test_a_measuring_run_brings_the_model_to_the_machine(tmp_path):

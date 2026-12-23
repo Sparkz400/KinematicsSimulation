@@ -37,6 +37,7 @@ MAX_ROWS = 25
 MAX_SESSIONS = 32  # a 33rd drops the least recently used (there is no tool to delete one)
 MAX_RUNS = 200  # optimise_cycle `runs` (default 40)
 MAX_POINTS = 20  # positioning_accuracy `points` (default 5)
+MAX_BANDS = 200  # runs over what is uncertain, for low and high
 MAX_REPEATS = 20  # positioning_accuracy `repeats` (default 5)
 
 ESTIMATES = (
@@ -945,25 +946,56 @@ async def check_project(
     return {**_plain(r), **({"written": path} if path else {}), "notes": ESTIMATES}
 
 
+def _findings(r: dict[str, Any]) -> dict[str, Any]:
+    return {"rows": _plain(r["rows"]), "passed": r["passed"], "notes": " ".join([*r["notes"], ESTIMATES])}
+
+
 @mcp.tool()
-async def safety_distance(session: str, stops: int = 20, ctx: Context | None = None) -> dict[str, Any]:
+async def safety_distance(session: str, stops: int = 20, bands: int = 0, ctx: Context | None = None) -> dict[str, Any]:
     """How far a light curtain, scanner, two-hand control or guard has to stand from the machine (ISO 13855), from its own
-    longest stop in the cycle. Set the device with [safety]: device ("light-curtain", "scanner", "two-hand", "guard"),
-    detection_capability_m, field_height_m, guard_reach_m, the response times and stop_category, and distance_m to check a
-    distance as mounted."""
+    longest stop in the cycle, at the worst payload, friction and brakes within their bounds. Set the device with [safety]:
+    device ("light-curtain", "scanner", "two-hand", "guard"), edition ("2010", "2024"), detection_capability_m,
+    field_height_m, guard_reach_m, curtain_top_m and hazard_height_m (reaching over), the response times and stop_category,
+    and distance_m to check a distance as mounted. With `bands` runs each row gets low and high. The notes name every
+    setting that was not given: ask the user for those."""
     _at_most("stops", stops, 200)
-    r = await _call(ctx, "safety", ks.safety, _config(session), stops=stops)
-    return {"rows": _plain(r["rows"]), "passed": r["passed"], "notes": " ".join([*r["notes"], ESTIMATES])}
+    _at_most("bands", bands, MAX_BANDS)
+    return _findings(await _call(ctx, "safety", ks.safety, _config(session), stops=stops, bands=bands))
 
 
 @mcp.tool()
-async def cables_and_cabinet(session: str, ctx: Context | None = None) -> dict[str, Any]:
-    """Motor cable cross-sections and voltage drop, supply current, fuse, supply cable and how warm the cabinet gets, from the
-    cycle's currents. Settings: [wiring] (motor_cable_length_m, method, ambient_c, line_voltage_v, phases,
-    supply_cable_length_m, other_power_w) and [cabinet] (width_m, height_m, depth_m, placement, ambient_c, max_inside_c,
-    other_heat_w, resistor_inside)."""
-    r = await _call(ctx, "electrics", ks.electrics, _config(session))
-    return {"rows": _plain(r["rows"]), "passed": r["passed"], "notes": " ".join([*r["notes"], ESTIMATES])}
+async def stopping_time(
+    session: str, category: int | None = None, stops: int = 20, bands: int = 0, ctx: Context | None = None
+) -> dict[str, Any]:
+    """Time and way until the machine stands after a stop of `category` 0, 1 or 2 (without it safety.stop_category), as
+    configured and at the worst within the bounds: payload from none to full, friction, brake torque and delay. With `bands`
+    runs each row gets low and high."""
+    _at_most("stops", stops, 200)
+    _at_most("bands", bands, MAX_BANDS)
+    r = await _call(ctx, "stopping", ks.stopping, _config(session), category=category, stops=stops, bands=bands)
+    return _findings(r)
+
+
+@mcp.tool()
+async def performance_level(session: str) -> dict[str, Any]:
+    """The performance level the risk asks of the stop function and the one its parts reach (ISO 13849-1:2015), levels as
+    numbers 1 (a) to 5 (e). Settings: [stop_function] (severity "S1"/"S2", exposure "F1"/"F2", avoidance "P1"/"P2",
+    operations_per_hour, hours_per_day, days_per_year) and per part [stop_input], [stop_logic], [stop_output] (category "B",
+    "1" to "4", mttfd_years or b10d_cycles, dc_avg, ccf_points, or the maker's pfh_per_h). No safety proof. The notes name
+    every setting that was not given: ask the user for those, do not invent them."""
+    return _findings(ks.performance_level(_config(session)))
+
+
+@mcp.tool()
+async def cables_and_cabinet(session: str, bands: int = 0, ctx: Context | None = None) -> dict[str, Any]:
+    """Motor cable cross-sections, lengths and voltage drop, supply current, inrush, breaker, supply cable, short circuit and
+    disconnecting time, line harmonics and how warm the cabinet gets, from the cycle's currents. Settings: [wiring]
+    (motor_cable_length_m, method, ambient_c, motor_ambient_c, altitude_m, line_voltage_v, phases, line_choke,
+    supply_cable_length_m, supply_short_circuit_ka, other_power_w) and [cabinet] (width_m, height_m, depth_m, placement,
+    ambient_c, max_inside_c, other_heat_w, resistor_inside). With `bands` runs each row gets low and high. The notes name
+    every setting that was not given."""
+    _at_most("bands", bands, MAX_BANDS)
+    return _findings(await _call(ctx, "electrics", ks.electrics, _config(session), bands=bands))
 
 
 @mcp.tool()
@@ -1101,19 +1133,22 @@ async def loop_margins(
 
 @mcp.tool()
 async def positioning_accuracy(
-    session: str, points: int = 5, repeats: int = 5, ctx: Context | None = None
+    session: str, points: int = 5, repeats: int = 5, bands: int = 0, ctx: Context | None = None
 ) -> dict[str, Any]:
     """Static positioning accuracy and repeatability per axis (ISO 230-2: reversal, repeatability, systematic error,
     accuracy) and at the tool (ISO 9283), with their verdicts where the config rates them. At most 20 `points` and
-    20 `repeats` (the runs multiply)."""
+    20 `repeats` (the runs multiply). With `bands` runs over what is uncertain also "findings", each row with low and high."""
+    _at_most("bands", bands, MAX_BANDS)
     _at_most("points", points, MAX_POINTS)
     _at_most("repeats", repeats, MAX_REPEATS)
     cfg = _config(session)
-    r = await _call(ctx, "accuracy", ks.accuracy, cfg, points=points, repeats=repeats)
+    r = await _call(ctx, "accuracy", ks.accuracy, cfg, points=points, repeats=repeats, bands=bands)
     out = {k: _plain(v) for k, v in r.items() if not isinstance(v, (dict, np.ndarray, list))}
     for k in ("summary", "verdicts"):
         if isinstance(r.get(k), dict):
             out[k] = _rows(r[k])
+    if "findings" in r:
+        out["findings"] = {"rows": _plain(r["findings"]["rows"]), "notes": " ".join(r["findings"]["notes"])}
     out["notes"] = (
         "Lengths in m (angles in rad on a rotary axis). Simulated: backlash, friction, compliance, and thermal growth "
         "and lead error where switched on; encoder "

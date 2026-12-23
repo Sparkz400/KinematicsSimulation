@@ -3349,6 +3349,23 @@ fn the_commissioning_tab_sizes_and_matches() {
         study.findings.rows.iter().any(|r| r.quantity == "safety_distance" && r.of == "scanner" && r.value > 0.85)
     };
     assert!(shown(&d));
+    // The other studies of the tab, the stops with a band of two runs.
+    d.state_mut().model.inputs.practice.samples = 2;
+    d.settle();
+    for (key, kind, quantity) in [
+        ("ui-practice-stop-run", ViewJob::Stop, "stopping_time"),
+        ("ui-practice-performance-run", ViewJob::Performance, "performance_level"),
+        ("ui-practice-accuracy-run", ViewJob::Accuracy, "tool_accuracy"),
+    ] {
+        press(&mut d, key);
+        d.wait_result(key, |d| d.state().model.views.studied(kind).is_some() || !d.messages().is_empty());
+        assert!(d.messages().is_empty(), "{:?}", d.messages());
+        let state = d.state();
+        let rows = &state.model.views.studied(kind).unwrap().findings.rows;
+        let row = rows.iter().find(|r| r.quantity == quantity).unwrap();
+        assert_eq!(row.band.is_some(), kind != ViewJob::Performance, "{row:?}");
+    }
+    d.state_mut().model.inputs.practice.samples = 0;
 
     // One motor and a carriage to weigh.
     let entry = MACHINES

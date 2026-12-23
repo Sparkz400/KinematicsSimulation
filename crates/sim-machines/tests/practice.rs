@@ -1,7 +1,9 @@
 //! The studies around a real machine: geometric calibration, the protective device's distance, the wiring and the cabinet
-//! (`sim_components::{calibrate, safety, electrics}`), against hand calculations.
+//! (`sim_components::{calibrate, safety, electrics, practice}`), against hand calculations.
 
 use sim_components::calibrate::{Pose, fit, parse, plan};
+use sim_components::finding::Findings;
+use sim_components::practice::{How, Study, study};
 use sim_components::rigid::{exp, mul};
 use sim_components::{electrics, safety, set_config_text};
 use sim_core::{Config, MachineEntry};
@@ -119,6 +121,99 @@ fn a_wrong_zero_is_found_on_a_hexapod_and_a_scara() {
     }
 }
 
+/// What the note says to do with the zeros is done here, by its own words, on a SCARA whose second encoder reads 2 mrad too
+/// little: the true angle is the reading plus 2 mrad, so with +2 mrad added in the drive the tool stands where it was told
+/// to; with the sign turned round it would be off by twice the zero, 4 mrad times the forearm.
+#[test]
+fn the_zeros_used_as_the_note_says_leave_no_error() {
+    let entry = find("scara").unwrap();
+    let mut cfg = entry.config();
+    cfg.set("kinematics.tool_space", true.into()).unwrap();
+    let machine = (entry.build)(&cfg).unwrap();
+    let axes = machine.axes().len();
+    let off = 2e-3;
+    let real = |readings: &[f64]| {
+        let mut q = readings.to_vec();
+        q[1] += off;
+        let mut tool = vec![0.0; axes];
+        machine.forward(&q, &mut tool);
+        tool
+    };
+    let poses = measured(entry, &cfg, 40, |given| real(&given[axes..]));
+    let found = fit(entry, &cfg, &poses, true).unwrap().findings;
+    let zeros: Vec<f64> =
+        machine.motors().iter().map(|m| found.get("zero_offset", m.id).map_or(0.0, |f| f.value)).collect();
+    for (lang, add) in [("en", "add them to the encoder's angle"), ("de", "zum Geberwinkel addieren")] {
+        let text = sim_machines::translations(lang, entry).tr("calibrate-zero-use").to_string();
+        let sign = if text.contains(add) { 1.0 } else { -1.0 };
+        for pose in &poses {
+            // The drive holds the true angle the kinematics ask for; its encoder reads what the zero leaves of it.
+            let mut told = vec![0.0; axes];
+            machine.forward(&pose.motors, &mut told);
+            let readings: Vec<f64> = pose.motors.iter().zip(&zeros).map(|(q, z)| q - sign * z).collect();
+            let miss = real(&readings).iter().zip(&told).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+            assert!(miss < 1e-7, "{lang}: {miss} {zeros:?}");
+        }
+    }
+}
+
+/// A delta with a turning tool, measured to 10 um and, by a poor instrument, to 5 mrad: the tool's turn says nothing about the
+/// arms, so the angles beside the places leave the arms' zeros as certain as the places alone do (to a tenth for the
+/// estimated scatter). Counted alike, 5 mrad would weigh as 5 mm and make each some hundred times less certain.
+#[test]
+fn a_poor_angle_does_not_spoil_a_good_place() {
+    let entry = find("delta-d4").unwrap();
+    let cfg = entry.config();
+    let machine = (entry.build)(&cfg).unwrap();
+    let (axes, arms) = (machine.axes().to_vec(), machine.motors()[..3].iter().map(|m| m.id).collect::<Vec<_>>());
+    let errors = |with_angles: bool| -> Vec<f64> {
+        let noise = std::cell::RefCell::new(sim_core::testkit::Noise(7));
+        let real = |given: &[f64]| -> Vec<f64> {
+            let mut noise = noise.borrow_mut();
+            let of = given.iter().zip(&axes);
+            of.map(|(v, a)| v + (2.0 * noise.uniform() - 1.0) * if a.unit == "rad" { 5e-3 } else { 1e-5 }).collect()
+        };
+        let mut poses = measured(entry, &cfg, 60, real);
+        if !with_angles {
+            for pose in &mut poses {
+                pose.measured.iter_mut().zip(&axes).filter(|(_, a)| a.unit == "rad").for_each(|(m, _)| *m = None);
+            }
+        }
+        let found = fit(entry, &cfg, &poses, true).unwrap().findings;
+        arms.iter().map(|id| found.get("zero_offset", id).unwrap().error.unwrap()).collect()
+    };
+    let (both, places) = (errors(true), errors(false));
+    for (b, p) in both.iter().zip(&places) {
+        assert!((b / p - 1.0).abs() < 0.1, "{both:?}\n{places:?}");
+    }
+}
+
+/// The single dimension of a linear delta's rods, right in the config and measured with 50 um of noise: what the fit changes
+/// lies within its own error more often than not, and each such one is named in the note.
+#[test]
+fn a_change_below_its_own_error_is_named() {
+    let entry = find("delta-linear").unwrap();
+    let cfg = entry.config();
+    let noise = std::cell::RefCell::new(sim_core::testkit::Noise(3));
+    let real = |given: &[f64]| given[..3].iter().map(|v| v + 1e-4 * (noise.borrow_mut().uniform() - 0.5)).collect();
+    let done = fit(entry, &cfg, &measured(entry, &cfg, 60, real), true).unwrap();
+    let named = done.findings.notes.iter().find(|n| n.0 == "calibrate-within-error").map_or("", |n| &n.1).to_string();
+    let written = !done.findings.notes.iter().any(|n| n.0 == "calibrate-rejected");
+    let changed = |row: &&sim_components::finding::Finding| row.quantity == "dimension_change";
+    let mut keys: Vec<&str> =
+        done.findings.rows.iter().filter(changed).map(|r| r.of.split(' ').next().unwrap()).collect();
+    keys.dedup();
+    assert!(!keys.is_empty() && written, "{}", done.findings.csv());
+    for key in keys {
+        let of = |r: &&sim_components::finding::Finding| changed(r) && r.of.split(' ').next() == Some(key);
+        let rows: Vec<_> = done.findings.rows.iter().filter(of).collect();
+        let n = rows.len() as f64;
+        let mean = rows.iter().map(|r| r.value).sum::<f64>() / n;
+        let error = rows.iter().map(|r| r.error.unwrap().powi(2)).sum::<f64>().sqrt() / n;
+        assert_eq!(named.split(", ").any(|k| k == key), mean.abs() < error, "{key} {mean} {error}: {named}");
+    }
+}
+
 /// The device stands turned by 3 rad about the vertical (0.4 rad in a gantry's plane), and gives angles between -pi and
 /// pi; the machine itself is right, up to 30 um of alternating reading error. The turn is the frame's and no motor's: every
 /// zero found is 0 within four of its standard errors, none of them above 20 mrad before the gearbox, and the frame's
@@ -173,31 +268,40 @@ fn a_calibration_file_is_refused_by_name() {
     assert_eq!(fit(entry, &cfg, &poses, true).err().map(|e| e.key()), Some("error-calibrate-few"));
 }
 
-/// The distance is the formula's for the stop study's longest stop: at 14 mm and below 500 mm, S = 2 m/s (0.055 s + t).
-/// A device mounted nearer fails, and a config's wrong value is refused by its key.
+/// The distance is the formula's for the longest stop within the bounds, which is no shorter than the config's own: at 14 mm
+/// and below 500 mm, S = 2 m/s (0.055 s + t). A device mounted nearer fails, and a config's wrong value is refused by its
+/// key. What was not given is named, what was is not.
 #[test]
 fn the_safety_distance_takes_the_longest_stop() {
     let entry = find("single-axis").unwrap();
     let mut cfg = entry.config();
-    let found = safety::study(entry, &cfg, 5).unwrap();
-    let stops = sim_components::stop::study(entry, &cfg, sim_components::StopCategory::One, 5).unwrap();
-    let t = stops.stops.iter().map(|s| s.time).fold(0.0, f64::max);
+    let found = safety::study(entry, &cfg, 5, true).unwrap();
+    let one = sim_components::StopCategory::One;
+    let stops = sim_components::stop::study(entry, &cfg, one, 5).unwrap();
+    let t = sim_components::stop::worst_case(entry, &cfg, one, 5, &stops).unwrap().time;
     let value = |q: &str| found.get(q, "").unwrap().value;
-    assert_eq!(value("stopping_time"), t);
+    assert_eq!(value("stopping_time"), stops.stops.iter().map(|s| s.time).fold(0.0, f64::max));
+    assert!(t > value("stopping_time") && found.get("stopping_time", "worst-case").unwrap().value == t);
     assert!((value("total_stopping_time") - (0.055 + t)).abs() < 1e-12);
     let s = found.get("safety_distance", "light-curtain").unwrap().value;
     let near = 2.0 * (0.055 + t);
     let hand = if near > 0.5 { (1.6 * (0.055 + t)).max(0.5) } else { near.max(0.1) };
     assert!((s - hand).abs() < 1e-12, "{s} {hand}");
     set_config_text(entry, &mut cfg, &format!("safety.distance_m = {}", s - 0.01)).unwrap();
-    assert!(!safety::study(entry, &cfg, 0).unwrap().passed());
+    let near = safety::study(entry, &cfg, 5, true).unwrap();
+    assert!(!near.passed());
+    let missing = |f: &Findings| f.notes.iter().find(|n| n.0 == "practice-assumed").unwrap().1.to_string();
+    assert!(missing(&found).contains("safety.device = \"light-curtain\""), "{}", missing(&found));
+    set_config_text(entry, &mut cfg, "safety.device = \"light-curtain\"").unwrap();
+    assert!(!missing(&safety::study(entry, &cfg, 0, false).unwrap()).contains("safety.device ="));
     set_config_text(entry, &mut cfg, "safety.device = \"rope\"").unwrap();
-    assert_eq!(safety::study(entry, &cfg, 0).unwrap_err().detail(), "safety.device");
+    assert_eq!(safety::study(entry, &cfg, 0, false).unwrap_err().detail(), "safety.device");
 }
 
 /// The single axis with a cable of 50 m and 1.5 mm^2: 3 * 0.02063 * 50 / 1.5 = 2.063 ohm on the model's winding, whose loss
 /// is that times the RMS current squared; the voltage it leaves lowers the torque there is. The cabinet at 100 W of other
-/// heat and no drive in the catalogue: P = 5 % of the mean power + 100 W, settling at 30 + P / (5.5 A), A of
+/// heat and no drive in the catalogue: P = 25 W + 10 W/A * RMS current + 100 W and the line module's 2 % of the mean power
+/// (0.98 of efficiency), settling at 30 + P / (5.5 A), A of
 /// 0.8 x 1.0 x 0.3 m on a wall = 1.4 * 0.8 * 1.3 + 1.8 * 0.3 * 1 = 1.996 m^2.
 #[test]
 fn the_cable_and_the_cabinet_follow_from_the_cycle() {
@@ -217,11 +321,140 @@ fn the_cable_and_the_cabinet_follow_from_the_cycle() {
     let load = sim_components::analysis::analyse_cycle(&mut sim_components::Sim::new(entry, &with).unwrap()).unwrap();
     let rms = load.motors[0].rms_current;
     assert!((loss - 2.063 * rms * rms).abs() < 1e-3 * loss, "{loss} {rms}");
-    let mean = sim_components::analysis::supply_energy(&with, &load) / load.duration;
-    let heat = 0.05 * mean + 100.0;
-    assert!((value("cabinet_heat") - heat).abs() < 0.01 * heat, "{} {heat}\n{}", value("cabinet_heat"), found.csv());
+    let drives = 25.0 + 10.0 * rms;
+    let mean = value("supply_power") - drives - 200.0;
+    let heat = drives + 100.0 + 0.02 * mean;
+    assert!((value("cabinet_heat") - heat).abs() < 1e-3 * heat, "{} {heat}\n{}", value("cabinet_heat"), found.csv());
     assert!((value("cabinet_surface") - 1.996).abs() < 1e-9);
     assert!((value("cabinet_temperature") - (30.0 + value("cabinet_heat") / (5.5 * 1.996))).abs() < 1e-9);
+}
+
+/// The machine's config with one more line in its `[bounds]`.
+fn bounded(entry: &MachineEntry, line: &str) -> Config {
+    let text = entry.default_config.replacen("\n[bounds]\n", &format!("\n[bounds]\n{line}\n"), 1);
+    assert!(text.contains(line));
+    sim_components::load_config(entry, &text).unwrap()
+}
+
+/// The single axis stopped by its holding brake alone (category 0, every loss off): M = 1 N m on the motor is 1 * 5 / 0.02 =
+/// 250 N on the carriage. Moved: 4 kg + 2 kg + ((0.3e-4 + the belt's and pulleys' share) kg m^2) * (5 / 0.02)^2, taken here
+/// from the model's own inertia for the config's and for the heaviest payload. The worst within the bounds is the heaviest
+/// payload, 4 kg, with the brake at 0.8 of its torque and the longest delay, 60 ms in place of 30: t = delay + (v - 0.01) m / F.
+#[test]
+fn the_worst_stop_is_the_heaviest_with_the_weakest_and_slowest_brake() {
+    let entry = find("single-axis").unwrap();
+    let mut cfg = bounded(entry, "mass.payload_kg = [1.0, 4.0]");
+    let effects: Vec<String> = cfg.get("effects").unwrap().as_table().unwrap().keys().cloned().collect();
+    for effect in effects {
+        let on = ["payload", "holding_brake", "brake_delay", "velocity_feedforward", "torque_feedforward"];
+        cfg.set(&format!("effects.{effect}"), on.contains(&effect.as_str()).into()).unwrap();
+    }
+    let zero = sim_components::StopCategory::Zero;
+    let nominal = sim_components::stop::study(entry, &cfg, zero, 0).unwrap();
+    let case = sim_components::stop::worst_case(entry, &cfg, zero, 0, &nominal).unwrap();
+    // The force it takes to accelerate at 1 m/s^2 is the moved mass.
+    let mass = |payload: f64| {
+        let mut cfg = cfg.clone();
+        cfg.set("mass.payload_kg", payload.into()).unwrap();
+        let machine = (entry.build)(&cfg).unwrap();
+        let (mut still, mut moving) = ([0.0], [0.0]);
+        machine.feedforward_torque(&[0.5], &[0.0], &mut still);
+        machine.feedforward_torque(&[0.5], &[1.0], &mut moving);
+        (moving[0] - still[0]) * 250.0
+    };
+    assert!(mass(2.0) > 7.875 && mass(2.0) < 8.5 && (mass(4.0) - mass(2.0) - 2.0).abs() < 1e-9, "{}", mass(2.0));
+    let hand = |payload: f64, brake: f64, delay: f64| delay + 0.99 * mass(payload) / (250.0 * brake);
+    let as_it_is = nominal.stops.iter().map(|s| s.time).fold(0.0, f64::max);
+    assert!((as_it_is - hand(2.0, 1.0, 0.03)).abs() < 0.02 * as_it_is, "{as_it_is} {}", hand(2.0, 1.0, 0.03));
+    assert!((case.time - hand(4.0, 0.8, 0.06)).abs() < 0.02 * case.time, "{case:?} {}", hand(4.0, 0.8, 0.06));
+    for (path, value) in [("mass.payload_kg", 4.0), ("motor.brake_torque_nm", 0.8), ("brake.engage_delay_s", 0.06)] {
+        assert!(case.time_with.contains(&(path.to_string(), value)), "{case:?}");
+    }
+}
+
+/// The single axis standing upright: gravity asks (4 + 20) kg * 9.81 * 0.02 m / 5 = 0.942 N m of the brake at the motor, with
+/// a payload of 20 kg, and 0.235 N m with the config's 2 kg. Its brake of 1 N m is worn to 0.8 and has to hold 1.3 times the
+/// load: it may carry 0.8 / 1.3 = 0.615 N m. With bounds of its own, [0.3, 1.0], 0.3 / 1.3 = 0.231 N m. Lying, nothing pulls.
+#[test]
+fn a_holding_brake_has_a_reserve_over_gravity() {
+    let entry = find("single-axis").unwrap();
+    let judged = |mut cfg: Config, changes: &[&str]| {
+        changes.iter().for_each(|text| set_config_text(entry, &mut cfg, text).unwrap());
+        let load =
+            sim_components::analysis::analyse_cycle(&mut sim_components::Sim::new(entry, &cfg).unwrap()).unwrap();
+        let verdicts = sim_components::analysis::verdicts(&cfg, &load).unwrap();
+        verdicts.into_iter().find(|v| v.check == "brake-reserve")
+    };
+    assert_eq!(judged(entry.config(), &[]), None);
+    let up = "geometry.incline_deg = 90.0";
+    let light = judged(entry.config(), &[up]).unwrap();
+    assert!((light.value - 6.0 * 9.81 * 0.004).abs() < 1e-3 && (light.limit - 0.8 / 1.3).abs() < 1e-9 && light.ok);
+    let heavy = judged(entry.config(), &[up, "mass.payload_kg = 20.0"]).unwrap();
+    assert!((heavy.value - 24.0 * 9.81 * 0.004).abs() < 2e-3 && !heavy.ok, "{heavy:?}");
+    let weak = judged(bounded(entry, "motor.brake_torque_nm = [0.3, 1.0]"), &[up]).unwrap();
+    assert!((weak.limit - 0.3 / 1.3).abs() < 1e-9 && !weak.ok, "{weak:?}");
+}
+
+/// Two drives with a rectifier each: what one gives back while it brakes the other cannot use. Simulated without the DC
+/// link, the mean the line gives is that of each motor's own positive power, not of the two's sum; the check samples both
+/// itself over the study's pass. The T-gantry's two motors turn against each other in y alone.
+#[test]
+fn a_rectifier_of_its_own_takes_nothing_back() {
+    let entry = find("t-gantry").unwrap();
+    let mut cfg = entry.config();
+    cfg.set("effects.dc_link", false.into()).unwrap();
+    let found = electrics::study(entry, &cfg, &sim_components::catalog::resolve(entry, &cfg).unwrap()).unwrap();
+    let value = |q: &str| found.rows.iter().find(|r| r.quantity == q).unwrap_or_else(|| panic!("{q}")).value;
+    let resistances = found.rows.iter().filter(|r| r.quantity == "motor_cable_section");
+    let mut with = cfg.clone();
+    // The study's own cables, 10 m each: three conductors' resistance on the model's one winding.
+    let section = resistances.map(|r| r.value).fold(0.0, f64::max);
+    let ohm = with.f64("motor.resistance_ohm").unwrap() + 3.0 * 0.02063 * 10.0 / section;
+    with.set("motor.resistance_ohm", ohm.into()).unwrap();
+    let (mut each, mut sum, mut steps) = (0.0, 0.0, 0);
+    let mut sim = sim_components::Sim::new(entry, &with).unwrap();
+    sim.command(sim_components::Command::StartCycle).unwrap();
+    let first = sim.control.cycle_passes();
+    while sim.control.cycle_passes() - first < 3 {
+        let judged = sim.control.cycle_passes() - first == 2;
+        sim.step();
+        if judged {
+            let powers = sim.control.drives.iter().map(|d| d.power);
+            each += powers.clone().map(|p| p.max(0.0)).sum::<f64>();
+            sum += powers.sum::<f64>().max(0.0);
+            steps += 1;
+        }
+    }
+    let line = value("supply_power") - value("drive_loss") - 200.0;
+    let (each, sum) = (each / f64::from(steps), sum / f64::from(steps));
+    assert!(each > 1.03 * sum, "{each} {sum}");
+    assert!((line - each).abs() < 0.01 * each, "{line} {each} {sum}");
+}
+
+/// The rows of a study with bands: what the config has lies between the lowest and the highest, a time the config gives is
+/// not varied while one left to the defaults lies within their bounds (10 to 30 ms), and the same seed gives the same band.
+#[test]
+fn bands_hold_what_the_config_gives() {
+    let entry = find("single-axis").unwrap();
+    let mut cfg = bounded(entry, "mass.payload_kg = [1.0, 3.0]");
+    let how = How { stops: 0, worst: false, samples: 6, seed: 3 };
+    for what in [Study::Safety, Study::Stop(None), Study::Electrics] {
+        let found = study(entry, &cfg, what, how).unwrap();
+        let wide = found.rows.iter().filter(|r| r.band.is_some_and(|b| b[1] > b[0])).count();
+        assert!(wide > 2, "{what:?}: {}", found.csv());
+        for r in &found.rows {
+            let [low, high] = r.band.unwrap_or_else(|| panic!("{r:?}"));
+            assert!(low <= r.value && r.value <= high, "{r:?}");
+        }
+        assert_eq!(found, study(entry, &cfg, what, how).unwrap());
+        assert!(found.notes.iter().any(|n| n.0 == "practice-banded" && n.1 == "6"));
+    }
+    set_config_text(entry, &mut cfg, "safety.controller_response_s = 0.02").unwrap();
+    let safety = study(entry, &cfg, Study::Safety, how).unwrap();
+    let band = |quantity: &str| safety.get(quantity, "").unwrap().band.unwrap();
+    let [low, high] = band("device_response");
+    assert!((0.01..0.015).contains(&low) && high > 0.015 && high <= 0.03, "{low} {high}");
+    assert_eq!(band("controller_response"), [0.02, 0.02]);
 }
 
 /// Wiring and cabinet come out as numbers with one motor, with several alike, with motors of their own and with a motor
@@ -247,7 +480,7 @@ fn a_stop_that_does_not_end_gives_no_distance() {
     let entry = find("winder").unwrap();
     let mut cfg = entry.config();
     set_config_text(entry, &mut cfg, "safety.distance_m = 0.15").unwrap();
-    let found = safety::study(entry, &cfg, 3).unwrap();
+    let found = safety::study(entry, &cfg, 3, true).unwrap();
     assert_eq!(found.get("stop_ends", "").unwrap().ok, Some(false));
     assert!(found.get("safety_distance", "light-curtain").unwrap().value.is_nan());
     assert_eq!(found.get("mounted_distance", "").unwrap().ok, Some(false));

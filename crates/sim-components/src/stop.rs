@@ -2,9 +2,12 @@
 //! where each axis is fastest, where the kinetic plus potential energy is largest, and on a grid between. Per moment the
 //! distances the tool and each axis travel, the stopping time, the peak deceleration, whether an axis went beyond its
 //! stroke into a hard stop, and the DC link's peak voltage and the braking resistor's energy; the worst moment judged.
+//! `worst_case` looks for the longest stop within the bounds of what is uncertain: payload, friction, brakes.
 
 use crate::analysis::Verdict;
 use crate::control::{Command, StopCategory};
+use crate::finding::{Finding, Findings};
+use crate::practice;
 use crate::sim::{Sim, Snapshot};
 use sim_core::{Config, ConfigError, MachineEntry};
 
@@ -28,7 +31,7 @@ pub struct Stop {
     /// one), and each tool axis, in its unit: the farthest, not the path, so that ringing at the end does not add up.
     pub tool_distance: f64,
     pub axis_distance: Vec<f64>,
-    /// From the trigger until every axis stays below a hundredth of its speed limit, s.
+    /// From the trigger until every axis stays below the standstill speed (`Standstill`), s.
     pub time: f64,
     /// The machine stood within the stop's horizon (`horizon`). A stop that did not has its distance and time cut
     /// short by the horizon: they are what it had come to by then, not where it ends.
@@ -65,20 +68,58 @@ const STANDING_S: f64 = 0.1;
 /// The longest pass of a cycle, s.
 const LONGEST_PASS_S: f64 = 60.0;
 
+/// What an axis may ring by around where it came to rest and still count as standing: 1 mm, or 1 mrad.
+const RINGING: f64 = 1e-3;
+
+/// Whether one axis stands: slower than the safe low speed (`safety.standstill_speed_m_s`, `_rad_s`), an absolute one, as a
+/// share of the axis's own speed would call a fast axis standing at a speed that still hurts. An axis that has turned
+/// round is not travelling any more but swinging on its belt and brake: it moves again only where it gets further than
+/// `RINGING` from where it last turned.
+struct Standstill {
+    slow: f64,
+    way: f64,
+    turned: Option<f64>,
+}
+
+impl Standstill {
+    fn new(slow: f64) -> Self {
+        Self { slow, way: 0.0, turned: None }
+    }
+
+    /// The axis's place and speed after a step; whether it moves.
+    fn moves(&mut self, x: f64, v: f64) -> bool {
+        if v * self.way < 0.0 {
+            self.turned = Some(x);
+        }
+        if v != 0.0 {
+            self.way = v;
+        }
+        v.abs() >= self.slow && self.turned.is_none_or(|at| (x - at).abs() > RINGING)
+    }
+}
+
+/// The standstill speed of each axis, in its unit per second.
+fn standstill_speeds(cfg: &Config, axes: &[sim_core::AxisInfo]) -> Result<Vec<f64>, ConfigError> {
+    let of = |unit: &str| practice::positive(cfg, &format!("safety.standstill_speed_{unit}_s"));
+    axes.iter().map(|a| of(if a.unit == "m" { "m" } else { "rad" })).collect()
+}
+
+/// A run of the config's cycle or path, from its start.
+fn started(entry: &MachineEntry, cfg: &Config) -> Result<Sim, ConfigError> {
+    let mut sim = Sim::new(entry, cfg)?;
+    let command = match sim.plan_configured_path() {
+        Some(points) => Command::Trajectory(points.map_err(|e| ConfigError::Invalid(e.key.into()))?),
+        None => Command::StartCycle,
+    };
+    sim.command(command).map_err(|e| ConfigError::Invalid(e.key.into()))?;
+    Ok(sim)
+}
+
 /// The config's cycle, or its `[path]` (`sim::with_path`), run once; stops of `category` triggered at the moments where
 /// each tool axis is fastest, where the energy is largest, and at `grid` moments evenly over the pass (from its start).
 pub fn study(entry: &MachineEntry, cfg: &Config, category: StopCategory, grid: usize) -> Result<Study, ConfigError> {
-    let started = || -> Result<Sim, ConfigError> {
-        let mut sim = Sim::new(entry, cfg)?;
-        let command = match sim.plan_configured_path() {
-            Some(points) => Command::Trajectory(points.map_err(|e| ConfigError::Invalid(e.key.into()))?),
-            None => Command::StartCycle,
-        };
-        sim.command(command).map_err(|e| ConfigError::Invalid(e.key.into()))?;
-        Ok(sim)
-    };
     // The pass: until the cycle starts again, or the path has run.
-    let mut sim = started()?;
+    let mut sim = started(entry, cfg)?;
     let axes = sim.machine.axes().to_vec();
     let every = (1e-3 / sim.dt).round().max(1.0) as u64;
     let (mut pose, mut rate) = (vec![0.0; axes.len()], vec![0.0; axes.len()]);
@@ -107,29 +148,7 @@ pub fn study(entry: &MachineEntry, cfg: &Config, category: StopCategory, grid: u
     moments.push((energy.1, Moment::Energy));
     moments.sort_by_key(|m| m.0);
     moments.dedup_by_key(|m| m.0);
-    // The run again, kept at each moment.
-    let mut sim = started()?;
-    let mut kept: Vec<Snapshot> = Vec::new();
-    // Each moment: kept on the run again, then stopped from.
-    crate::analysis::plan_steps(2 * moments.len());
-    for (step, _) in &moments {
-        while sim.step < *step {
-            sim.step();
-        }
-        crate::analysis::check_cancelled();
-        kept.push(sim.snapshot());
-        crate::analysis::step_done();
-    }
-    let stops: Vec<Stop> = moments
-        .iter()
-        .zip(&kept)
-        .map(|((_, moment), at)| {
-            crate::analysis::check_cancelled();
-            let stopped = stop(&mut sim, at, *moment, category);
-            crate::analysis::step_done();
-            stopped
-        })
-        .collect();
+    let (stops, p) = stops_at(entry, cfg, category, &moments)?;
     let worst =
         (0..stops.len()).max_by(|&a, &b| stops[a].tool_distance.total_cmp(&stops[b].tool_distance)).unwrap_or(0);
     let mut verdicts = Vec::new();
@@ -146,7 +165,6 @@ pub fn study(entry: &MachineEntry, cfg: &Config, category: StopCategory, grid: u
         let ok = value <= limit && stops.iter().all(|s| !s.hard_stop && s.ended);
         verdicts.push(Verdict { check: "stopping-distance", motor: None, value, limit, ok });
     }
-    let p = sim.control.drive_params();
     if p.dc_link {
         let value = stops.iter().map(|s| s.peak_dc_voltage).fold(0.0, f64::max);
         let ok = stops.iter().all(|s| !s.tripped && s.ended);
@@ -155,11 +173,44 @@ pub fn study(entry: &MachineEntry, cfg: &Config, category: StopCategory, grid: u
     Ok(Study { stops, worst, verdicts })
 }
 
+/// The stops of `category` at `moments` (steps into the run, rising), and the first drive's settings.
+fn stops_at(
+    entry: &MachineEntry,
+    cfg: &Config,
+    category: StopCategory,
+    moments: &[(u64, Moment)],
+) -> Result<(Vec<Stop>, crate::drive::DriveParams), ConfigError> {
+    let mut sim = started(entry, cfg)?;
+    let slow = standstill_speeds(cfg, sim.machine.axes())?;
+    let mut kept: Vec<Snapshot> = Vec::new();
+    // Each moment: kept on the run again, then stopped from.
+    crate::analysis::plan_steps(2 * moments.len());
+    for (step, _) in moments {
+        while sim.step < *step {
+            sim.step();
+        }
+        crate::analysis::check_cancelled();
+        kept.push(sim.snapshot());
+        crate::analysis::step_done();
+    }
+    let stops: Vec<Stop> = moments
+        .iter()
+        .zip(&kept)
+        .map(|((_, moment), at)| {
+            crate::analysis::check_cancelled();
+            let stopped = stop(&mut sim, at, *moment, category, &slow);
+            crate::analysis::step_done();
+            stopped
+        })
+        .collect();
+    Ok((stops, sim.control.drive_params().clone()))
+}
+
 /// One stop of `category` from `at`, followed until the machine stands, at most for its horizon: `HORIZON_FACTOR` times
 /// the longest of the drives' OFF3 ramps from their speeds plus the brakes' delay (`Control::stop_ramp_time`) and each
 /// tool axis's speed over its acceleration limit (a category 2 stop's), at least `SHORTEST_HORIZON_S`, plus the time
 /// it has to stand. A stop still moving then is not `ended`.
-fn stop(sim: &mut Sim, at: &Snapshot, moment: Moment, category: StopCategory) -> Stop {
+fn stop(sim: &mut Sim, at: &Snapshot, moment: Moment, category: StopCategory, slow: &[f64]) -> Stop {
     sim.restore(at).expect("a snapshot of this simulation");
     let axes = sim.machine.axes().to_vec();
     let metres: Vec<bool> = if axes.iter().any(|a| a.unit == "m") {
@@ -194,6 +245,7 @@ fn stop(sim: &mut Sim, at: &Snapshot, moment: Moment, category: StopCategory) ->
     let every = (1e-3 / sim.dt).round().max(1.0) as u64;
     let (from, mut last) = (pose.clone(), rate.clone());
     let (mut steps, mut still) = (0u64, 0.0);
+    let mut stands: Vec<Standstill> = slow.iter().map(|v| Standstill::new(*v)).collect();
     while still < STANDING_S && (steps as f64) * sim.dt < horizon {
         sim.step();
         steps += 1;
@@ -208,8 +260,9 @@ fn stop(sim: &mut Sim, at: &Snapshot, moment: Moment, category: StopCategory) ->
             result.peak_deceleration = result.peak_deceleration.max(speed(&change) / (every as f64 * sim.dt));
             last.clone_from(&rate);
         }
-        // A hundredth: a carriage ringing on its belt and brake after the torque is off is not travelling any more.
-        let moving = rate.iter().zip(&axes).any(|(v, a)| v.abs() >= 1e-2 * a.max_vel);
+        // Every axis is looked at, also behind one that moves: each keeps where it turned.
+        let moving =
+            stands.iter_mut().zip(pose.iter().zip(&rate)).fold(false, |any, (s, (x, v))| s.moves(*x, *v) || any);
         if moving {
             (result.time, still) = (steps as f64 * sim.dt, 0.0);
         } else {
@@ -228,4 +281,185 @@ fn stop(sim: &mut Sim, at: &Snapshot, moment: Moment, category: StopCategory) ->
     }
     result.ended = still >= STANDING_S;
     result
+}
+
+/// The longest and the farthest stop found within the bounds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorstCase {
+    /// s, and in the unit of `Stop::tool_distance`.
+    pub time: f64,
+    pub distance: f64,
+    /// Every stop on the way ended, none in an end stop.
+    pub ended: bool,
+    /// What was not as configured at the longest and at the farthest stop, and its value there.
+    pub time_with: Vec<(String, f64)>,
+    pub distance_with: Vec<(String, f64)>,
+}
+
+/// What a stop depends on, with its bounds: the config's `[bounds]`, the brakes' delays among them where they are simulated
+/// (effects.brake_delay), the payload from none to its highest, and a holding brake's torque, where it has no bounds, from
+/// `safety.brake_torque_low_share` of it.
+fn stop_bounds(cfg: &Config, motors: &[sim_core::MotorInfo]) -> Result<Vec<(String, f64, f64)>, ConfigError> {
+    let on = |effect: &str| cfg.bool(&format!("effects.{effect}")).unwrap_or(false);
+    let mut all = crate::analysis::bounds_and(cfg, |path| path.starts_with("brake.") && on("brake_delay"))?;
+    let payload = "mass.payload_kg";
+    if let Ok(mass) = cfg.f64(payload)
+        && mass > 0.0
+    {
+        let most = all.iter().find(|b| b.0 == payload).map_or(mass, |b| b.2.max(mass));
+        all.retain(|b| b.0 != payload);
+        all.push((payload.into(), 0.0, most));
+    }
+    if on("holding_brake") {
+        let share = practice::number(cfg, "safety.brake_torque_low_share", 0.0)?;
+        let own = motors.iter().map(|m| format!("motor.{}.brake_torque_nm", m.id));
+        for path in std::iter::once("motor.brake_torque_nm".to_string()).chain(own) {
+            let given = all.iter().any(|b| b.0 == path);
+            if let (Ok(torque), false) = (cfg.f64(&path), given) {
+                all.push((path, share.min(1.0) * torque, torque));
+            }
+        }
+    }
+    Ok(all)
+}
+
+/// The worst stop within `stop_bounds`, searched as `analysis::verdict_worst` starts: each value alone at its low and its
+/// high bound, stopped at the two moments where `nominal` stops longest and farthest; then all that made it worse alone at
+/// once, for the time and for the distance, stopped at every moment of a study of its own. The worst of all those runs: a
+/// search, no proof.
+pub fn worst_case(
+    entry: &MachineEntry,
+    cfg: &Config,
+    category: StopCategory,
+    grid: usize,
+    nominal: &Study,
+) -> Result<WorstCase, ConfigError> {
+    let cfg = &crate::catalog::resolve(entry, cfg)?;
+    let sim = Sim::new(entry, cfg)?;
+    let bounds = stop_bounds(cfg, sim.machine.motors())?;
+    let figures = |stops: &[Stop]| -> ([f64; 2], bool) {
+        let most = |of: fn(&Stop) -> f64| stops.iter().map(of).fold(0.0, f64::max);
+        ([most(|s| s.time), most(|s| s.tool_distance)], stops.iter().all(|s| s.ended && !s.hard_stop))
+    };
+    let ([time, distance], ended) = figures(&nominal.stops);
+    let mut worst = WorstCase { time, distance, ended, time_with: Vec::new(), distance_with: Vec::new() };
+    let longest = nominal.stops.iter().max_by(|a, b| a.time.total_cmp(&b.time));
+    let (Some(longest), Some(farthest), true) = (longest, nominal.stops.get(nominal.worst), ended) else {
+        return Ok(worst);
+    };
+    let mut moments: Vec<(u64, Moment)> =
+        [longest, farthest].map(|s| ((s.at / sim.dt).round() as u64, s.moment)).to_vec();
+    moments.sort_by_key(|m| m.0);
+    moments.dedup_by_key(|m| m.0);
+    let with = |changed: &[(String, f64)]| -> Result<Config, ConfigError> {
+        let mut cfg = cfg.clone();
+        changed.iter().try_for_each(|(path, v)| crate::analysis::set_bounded(&mut cfg, path, *v))?;
+        Ok(cfg)
+    };
+    let mut take = |[time, distance]: [f64; 2], ended: bool, changed: &[(String, f64)]| {
+        worst.ended &= ended;
+        if time > worst.time {
+            (worst.time, worst.time_with) = (time, changed.to_vec());
+        }
+        if distance > worst.distance {
+            (worst.distance, worst.distance_with) = (distance, changed.to_vec());
+        }
+    };
+    let single = |run: usize| {
+        let (path, low, high) = &bounds[run / 2];
+        [(path.clone(), if run.is_multiple_of(2) { *low } else { *high })]
+    };
+    let alone = crate::analysis::on_all_cores(2 * bounds.len(), |run| {
+        stops_at(entry, &with(&single(run))?, category, &moments).map(|(stops, _)| figures(&stops))
+    });
+    let alone = alone.into_iter().collect::<Result<Vec<_>, ConfigError>>()?;
+    let mut corners: Vec<Vec<(String, f64)>> = Vec::new();
+    for (figure, as_it_is) in [time, distance].into_iter().enumerate() {
+        let corner: Vec<(String, f64)> = (0..bounds.len())
+            .filter_map(|i| {
+                let run = if alone[2 * i + 1].0[figure] > alone[2 * i].0[figure] { 2 * i + 1 } else { 2 * i };
+                (alone[run].0[figure] > as_it_is * (1.0 + 1e-9)).then(|| single(run)[0].clone())
+            })
+            .collect();
+        if !corner.is_empty() && !corners.contains(&corner) {
+            corners.push(corner);
+        }
+    }
+    for (run, (figures, ended)) in alone.into_iter().enumerate() {
+        take(figures, ended, &single(run));
+    }
+    let studies = crate::analysis::on_all_cores(corners.len(), |k| study(entry, &with(&corners[k])?, category, grid));
+    for (corner, study) in corners.iter().zip(studies) {
+        let (most, ended) = figures(&study?.stops);
+        take(most, ended, corner);
+    }
+    Ok(worst)
+}
+
+/// What the stops of one category come to, as rows; with `worst` also the worst case within the bounds.
+pub fn findings(
+    entry: &MachineEntry,
+    cfg: &Config,
+    category: StopCategory,
+    grid: usize,
+    worst: bool,
+) -> Result<Findings, ConfigError> {
+    let study = study(entry, cfg, category, grid)?;
+    let machine = (entry.build)(&crate::catalog::resolve(entry, cfg)?)?;
+    let axes = machine.axes();
+    let unit = if axes.iter().any(|a| a.unit == "m") { "m" } else { "rad" };
+    let deceleration = if unit == "m" { "m/s²" } else { "rad/s²" };
+    let most = |of: &dyn Fn(&Stop) -> f64| study.stops.iter().map(of).fold(0.0, f64::max);
+    let ended = study.stops.iter().all(|s| s.ended && !s.hard_stop);
+    let limit = study.verdicts.iter().find(|v| v.check == "stopping-distance").map(|v| v.limit);
+    let judged = |row: Finding, ended: bool| match limit {
+        Some(limit) if ended => row.at_most(limit),
+        Some(limit) => Finding { limit: Some(limit), ok: Some(false), ..row },
+        None => row,
+    };
+    let mut found = Findings::new("stop-title");
+    let time = if ended { most(&|s| s.time) } else { f64::NAN };
+    found.rows.push(Finding::new("stopping_time", "", time, "s"));
+    found.rows.push(judged(Finding::new("stopping_distance", "", most(&|s| s.tool_distance), unit), ended));
+    for (k, a) in axes.iter().enumerate() {
+        found.rows.push(Finding::new("axis_stopping_distance", a.id, most(&|s| s.axis_distance[k]), a.unit));
+    }
+    found.rows.push(Finding::new("stop_deceleration", "", most(&|s| s.peak_deceleration), deceleration));
+    if let Some(link) = study.verdicts.iter().find(|v| v.check == "stop-dc-link") {
+        let row = Finding::new("stop_dc_link", "", link.value, "V");
+        found.rows.push(Finding { limit: Some(link.limit), ok: Some(link.ok), ..row });
+        found.rows.push(Finding::new("stop_resistor_energy", "", most(&|s| s.resistor_energy), "J"));
+    }
+    if worst {
+        let case = worst_case(entry, cfg, category, grid, &study)?;
+        let time = if case.ended { case.time } else { f64::NAN };
+        found.rows.push(Finding::new("stopping_time", "worst-case", time, "s"));
+        found.rows.push(judged(Finding::new("stopping_distance", "worst-case", case.distance, unit), case.ended));
+        note_worst(&mut found, &case);
+    }
+    if !ended {
+        found.note("safety-not-stopped", "");
+    }
+    practice::assumed(&mut found, cfg, STANDSTILL);
+    Ok(found)
+}
+
+const STANDSTILL: [&str; 3] =
+    ["safety.standstill_speed_m_s", "safety.standstill_speed_rad_s", "safety.brake_torque_low_share"];
+
+/// Says what the worst case was found with.
+pub(crate) fn note_worst(found: &mut Findings, case: &WorstCase) {
+    let shown = |of: &[(String, f64)]| {
+        of.iter().map(|(path, v)| format!("{path} = {}", crate::finding::shown(*v))).collect::<Vec<_>>().join(", ")
+    };
+    if !case.time_with.is_empty() {
+        found.note("stop-worst-time", shown(&case.time_with));
+    }
+    if !case.distance_with.is_empty() && case.distance_with != case.time_with {
+        found.note("stop-worst-distance", shown(&case.distance_with));
+    }
+    if !case.ended {
+        found.note("stop-worst-not-ended", "");
+    }
+    found.note("stop-worst-search", "");
 }

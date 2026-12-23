@@ -2749,25 +2749,56 @@ table of additive setpoints is up to its controller.
 
 ## Safety distance
 
-T is the longest stop of `stop::study` over the cycle plus the three response times, d the detection capability, H the field's height (mm and
-s; ISO 13855:2010). Light curtain, d ≤ 40 mm: S = 2000 T + 8 (d - 14), at least 100; above 500 mm S = 1600 T + 8 (d - 14), at least 500. 40 < d ≤ 70 mm: S = 1600 T + 850. Scanner:
-S = 1600 T + max(1200 - 0.4 H, 850) with H ≥ 15 (d - 50). Two hands: S = 1600 T + 250. Guard: S = 1600 T + its reach. A
+T is the longest stop over the cycle plus the three response times, d the detection capability, H the field's height (mm and s). The longest
+stop is the worst found within the bounds (`stop::worst_case`): payload from 0 to its highest, everything with `[bounds]`, a holding brake's torque from 80 %;
+each alone at both ends, stopped where the config stops longest and farthest, then all that made it worse at once, stopped at every moment. A
+search, no proof. An axis stands once it stays below 10 mm/s or 0.01 rad/s for 0.1 s; after a reversal, motion within 1 mm or 1 mrad counts as ringing,
+not as motion.
+
+ISO 13855:2010. Light curtain, d ≤ 40 mm: S = 2000 T + 8 (d - 14), at least 100; above 500 mm S = 1600 T + 8 (d - 14), at least 500. 40 < d ≤ 70 mm:
+S = 1600 T + 850. Reaching over the upper edge: the same with C_RO of the standard's Table 1 as supplement, the next lower edge and the worse of the two
+neighbouring hazard heights; the larger S counts. Scanner: S = 1600 T + max(1200 - 0.4 H, 850) with H ≥ 15 (d - 50). Two hands: S = 1600 T + 250. Guard: S = 1600 T + its reach. A
 stop that does not end, or ends at an end stop, gives no distance.
+
+ISO 13855:2024, after DGUV FBHM-072 and dswerk.de: curtain 12 (d - 40) + 208 for 40 < d ≤ 55 mm, 850 up to 120 mm; scanner 1200 at any height; two hands 550; plus the makers'
+supplement. How that edition chooses between 1600 and 2000 mm/s was not found in a public source: it is taken as in 2010.
+
+## Holding brake reserve
+
+`brake-reserve`, per motor with a holding brake that gravity pulls: the torque at rest without friction, the highest over ends and middles of the
+strokes and then along each axis from the worst place, at most M_low / 1.3. M_low is the low end of the brake torque's `[bounds]`, else 0.8 M. Both numbers are settings
+(`[safety]`).
+
+## Performance level
+
+Per part MTTFd = 1 / (Σ 0.1 n / B10d + Σ 1 / MTTFd_i), n the operations a year; at most 100 years, in category 4 2500. Its dangerous failures per hour are the row at or below
+in ISO 13849-1:2015 Table K.1 (as Omron reprints it), for a diagnostic coverage of 60, 90 or 99 %; categories B and 1 are 1 / (MTTFd · 8760 h). A part whose category's demands on
+MTTFd, coverage or common cause are not met has no level. In a row the failures add up; the level is that of the sum, at most the weakest part's. Wearing parts are
+due after B10d / n, at most 20 years. Not looked at: software, systematic failures, how category 2 is tested.
 
 ## Cables and cabinet
 
 A cable's cross-section is the smallest whose current for the way it lies (IEC 60204-1), times the factors for the air's temperature and for bundling,
 is at least the motor's rated current, or the cycle's RMS where that is higher. One conductor has 0.02063 Ω mm²/m (copper at 70 °C) times length over cross-section; three times that goes onto the
 winding resistance of the model, whose loss is R i² with a phase's RMS current, and the cycle is run again. The line current is
-P / (√phases · U · power factor) each millisecond, P the drives' power, their losses and the rest. The fuse is the smallest breaker of characteristic C
-above the RMS current whose instant trip (5 times its rated current) lies above the peak. The cabinet settles at its air's temperature plus heat over k A, with A after IEC 60890:
+P / (√phases · U · power factor) each millisecond, P the drives' power, their losses and the rest. The drives' power is what the simulated rectifiers draw less what a line module
+feeds back (`effects.dc_link`); without the DC link it is Σ max(P_k, 0), as a rectifier gives nothing back. A drive without a printed loss is taken at 25 W + 10 W/A · I_RMS.
+
+The breaker is the smallest of characteristic C whose rated current I_n is above the RMS current, whose instant trip 5 I_n is above the peak and the inrush, and whose bimetal
+holds: one body with x' = (i² - x) / 4.574 s, repeated over the pass, below (1.13 I_n)². The time constant is the quickest IEC 60898-1 allows (2.55 I_n held for 1 s from cold). Inrush: √2 U / R
+of the precharge resistor, one per rectifier. Short circuit: the supply as a reactance, the cable cold for the highest current; line to earth, warm, for the lowest, without the
+standard's voltage factor c. From 10 I_n on the breaker switches off within 0.1 s; allowed are 0.4 s up to 32 A and 5 s beyond (IEC 60364-4-41, 230 V to earth). The cable survives
+with √(I²t) / 115 mm². The supply cable is the smallest that carries the breaker, keeps the voltage drop, is switched off in time and survives. Distortion: √((0.98 / λ)² - 1), λ the
+power factor. A motor keeps 0.67 to 1 of its torque by air and altitude (Siemens' table for 1FK7 and 1FT7, taken for every motor; what it gives above 1 is not used).
+
+The cabinet settles at its air's temperature plus heat over k A, with A after IEC 60890:
 free 1.8 h (w + d) + 1.4 w d, on a wall 1.4 w (h + d) + 1.8 d h. Where that is too warm: 3.1 P / ΔT m³/h of air, or a cooler for what the
 walls do not carry.
 
 ## Geometric calibration
 
 Least squares over measured minus computed tool pose, by Gauss-Newton with difference quotients of the machine's own `forward`, over the dimensions in the config, a zero offset per motor and the measuring
-device's frame (all six values, or two shifts and one turn for a machine in a plane). Angles count the short way round. On a machine whose motors each drive a leg of their own, each leg has its own dimensions and the pose is the one all legs agree on.
+device's frame (all six values, or two shifts and one turn for a machine in a plane). Angles count the short way round. Metres and radians are weighed by how far each kind misses after the fit, refitted until the ratio stands: a poor angle does not spoil a good place, and the standard errors are of each kind's own scatter. A motor's zero is what is added to the encoder's angle for the true one. On a machine whose motors each drive a leg of their own, each leg has its own dimensions and the pose is the one all legs agree on.
 Every fifth pose is held out and only checked. Values the poses cannot separate are left at the config's and named.
 
 ## Measuring runs and match
