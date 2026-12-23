@@ -83,6 +83,12 @@ pub(super) fn diagnose(py: Python<'_>, config: &PyConfig, report: Option<&str>, 
     for e in &found.expected {
         expected.append(match *e {
             Expected::Turning { motor, order, hz } => turning(motor, order, hz)?,
+            // A fault in the motor's winding or its inverter: the order goes by the pole pairs.
+            Expected::Winding { motor, order, hz } => {
+                let out = turning(motor, order, hz)?;
+                out.set_item("kind", "winding")?;
+                out
+            }
             Expected::Along { axis, at } => {
                 let out = along(axis)?;
                 out.set_item("at", at)?;

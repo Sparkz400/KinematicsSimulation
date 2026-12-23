@@ -793,8 +793,8 @@ impl Instance {
 
 /// The serialized state's format; a state of another one (format 2 replayed its steps, format 3 had the snapshot layout
 /// of before 25 November, format 4 had no checksum, format 5 had no fault state, format 6 not the faults themselves, format 7 not whether the set fault text had been injected,
-/// format 8 not what has slipped, format 9 not the workpiece and the force control) is refused by name.
-const STATE_MAGIC: &[u8] = b"sim-fmi state 10\0";
+/// format 8 not what has slipped, format 9 not the workpiece and the force control, format 10 not the faults of windings, inverters and switches) is refused by name.
+const STATE_MAGIC: &[u8] = b"sim-fmi state 11\0";
 
 impl FmuState {
     /// The state as bytes: the format, the FMU's version, then little-endian numbers, lengths as u64, texts as UTF-8,

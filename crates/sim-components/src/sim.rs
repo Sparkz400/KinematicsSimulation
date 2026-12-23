@@ -449,7 +449,7 @@ fn timing(cfg: &Config) -> Result<(f64, u32), ConfigError> {
 pub fn load_config(entry: &MachineEntry, text: &str) -> Result<Config, ConfigError> {
     let mut cfg = Config::parse(text)?;
     let schema = schema(entry, &cfg)?;
-    cfg.check_keys(&schema, &crate::analysis::RATINGS_BEYOND_DEFAULT)?;
+    cfg.check_keys(&schema, crate::analysis::RATINGS_BEYOND_DEFAULT)?;
     // Whether a key is a count comes from its type in the machine's own config, not from how the file wrote the number.
     cfg.floats_as_in(&schema);
     Ok(cfg)
@@ -475,7 +475,7 @@ fn added(
     cfg: &mut Config,
     add: impl Fn(&mut Config, &Config, &[&str]) -> Result<(), ConfigError>,
 ) -> Result<(), ConfigError> {
-    let optional = &crate::analysis::RATINGS_BEYOND_DEFAULT;
+    let optional = crate::analysis::RATINGS_BEYOND_DEFAULT;
     match add(cfg, &schema_with(entry, cfg, None)?, optional) {
         Err(ConfigError::Missing(_) | ConfigError::Unknown(_)) => add(cfg, &schema(entry, cfg)?, optional),
         done => done,
@@ -495,7 +495,7 @@ pub fn set_config(entry: &MachineEntry, cfg: &mut Config, path: &str, value: tom
 /// `Config::hint` with the keys `set_config_text` may add among those a misspelt one is near.
 pub fn config_hint(entry: &MachineEntry, cfg: &Config, error: &ConfigError) -> Option<sim_core::ConfigHint> {
     let schema = schema(entry, cfg).unwrap_or_else(|_| entry.config());
-    cfg.hint_within(error, &schema, &crate::analysis::RATINGS_BEYOND_DEFAULT)
+    cfg.hint_within(error, &schema, crate::analysis::RATINGS_BEYOND_DEFAULT)
 }
 
 /// The keys a config for `entry` may have: its default config's, and a motor's own table (`[motor.<id>]` and the rest
@@ -691,6 +691,14 @@ fn numbers(cfg: &Config, key: &str) -> Option<Vec<f64>> {
     cfg.f64(key).map(|v| vec![v]).or_else(|_| cfg.f64s(key)).ok()
 }
 
+/// The axes' switches (`Switches::from_config`), read off a machine of their own.
+fn switches_of(entry: &MachineEntry, cfg: &Config) -> Result<crate::switches::Switches, ConfigError> {
+    if crate::switches::Switches::unused(cfg) {
+        return Ok(Default::default());
+    }
+    crate::switches::Switches::from_config(cfg, (entry.build)(cfg)?.as_ref())
+}
+
 /// Sets a fault the controller holds (a drive's, the supply's, the DC link's, the load encoder's, the fieldbus's) to
 /// `severity`; false for a part the controller does not hold.
 fn set_controller_fault(
@@ -702,6 +710,22 @@ fn set_controller_fault(
     match (crate::inject::drive_of(machine, &fault.part), fault.part.as_str()) {
         (Some(k), _) => control.set_drive_fault(k, &fault.kind, severity, fault.full),
         (None, "supply" | "dc_link") => control.set_supply_fault(&fault.kind, severity, fault.full),
+        // (Its attraction on the guide is the plant's, `wear.toml`.)
+        (None, "linear_motor") if fault.kind.starts_with("gap_") => {
+            for k in (0..machine.motors().len()).filter(|&k| machine.motor_linear(k)) {
+                control.set_drive_fault(k, &fault.kind, severity, fault.full);
+            }
+            true
+        }
+        (None, "brake") if fault.kind.ends_with("_late") => {
+            control.brake_late[usize::from(fault.kind == "releases_late")] = severity * fault.full;
+            true
+        }
+        (None, part) if crate::switches::PARTS.iter().any(|p| part.starts_with(p)) => {
+            control.switches.set(part, &fault.kind, severity, fault.full)
+        }
+        // (A dirty scale is read where it lies: `Injection::scale_dirt`.)
+        (None, part) if part.starts_with("load_encoder.") => true,
         (None, "load_encoder" | "fieldbus") => control.set_bus_fault(&fault.kind, severity, fault.full),
         _ => return false,
     };
@@ -777,7 +801,7 @@ fn slipped(machine: &dyn Machine) -> Vec<f64> {
 /// stands where that one stands and a limit that is still the same has not fallen.
 fn hand_loose(machine: &mut dyn Machine, old: &dyn Machine) {
     for (l, (_, was)) in machine.loose_mut().into_iter().zip(old.loose()) {
-        *l = sim_core::Loose { end: l.end, geared: l.geared, pin_lever: l.pin_lever, ..*was };
+        *l = sim_core::Loose { end: l.end, geared: l.geared, pin_lever: l.pin_lever, tooth: l.tooth, ..*was };
     }
 }
 
@@ -820,7 +844,7 @@ impl Sim {
         let motors = torque.len();
         let strength = strength_of(cfg, machine.as_ref(), &state)?;
         let slosh = control.sloshes(cfg, machine.as_ref())?;
-        let sim = Self {
+        let mut sim = Self {
             strength,
             slosh,
             rk: Rk4::new(state.len()),
@@ -879,6 +903,15 @@ impl Sim {
             cuts: 1,
             refined_steps: 0,
         };
+        sim.control.switches = switches_of(entry, cfg)?;
+        // Homed on a bad switch from the start on, before the first command is planned from where the drives believe they stand.
+        for (i, fault) in sim.injection.faults.iter().enumerate() {
+            let severity = sim.injection.severity_at(i, 0.0);
+            if severity > 0.0 && fault.part.starts_with(crate::switches::PARTS[0]) {
+                sim.control.switches.set(&fault.part, &fault.kind, severity, fault.full);
+                sim.control.home(sim.model.as_deref().unwrap_or(sim.machine.as_ref()), &start);
+            }
+        }
         sim.strength.iter().try_for_each(|s| s.check_signals(&sim.signal_infos()))?;
         Ok(sim)
     }
@@ -961,7 +994,7 @@ impl Sim {
         let thermal_feedback = cfg.bool("effects.thermal_feedback")?;
         let warm_start = warm_start(cfg)?;
         let path = path_run(cfg)?;
-        let loads = crate::disturb::Loads::new(cfg)?;
+        let (loads, switches) = (crate::disturb::Loads::new(cfg)?, switches_of(entry, cfg)?);
         let space = crate::space::given(cfg)?;
         let workpiece = crate::press::Workpiece::from_config(cfg, machine.as_ref())?;
         let (obstacles, crash, min_clearance) = (
@@ -1026,13 +1059,16 @@ impl Sim {
         }
         // The last fallible step; it changes the controller only once it has checked all it reads.
         self.control.apply_config(cfg, machine.as_ref())?;
+        self.control.switches = switches;
         self.control.set_cycle_budgets(budgets);
         self.cycle_limits = cycle_limits;
         // The controller outlives the reconfigure, the machine and the faults' bookkeeping do not: the faults it holds go
         // back to none, so that one the new config drops or sets to 0 is gone from it too (`apply_faults` puts the rest back).
         self.control.fault_jump = 0.0;
         for (fault, &was) in self.injection.faults.iter().zip(&self.injection.applied) {
-            if was != 0.0 {
+            // (A gate that has fired does not fire again because something else has changed.)
+            let fired = fault.kind == "gate_glitch" && injection.faults.contains(fault);
+            if was != 0.0 && !fired {
                 set_controller_fault(&mut self.control, self.machine.as_ref(), fault, 0.0);
             }
         }
@@ -1365,8 +1401,7 @@ impl Sim {
         for (k, drive) in self.control.drives.iter_mut().enumerate() {
             drive.faults.segment_loss = place_loss.get(k).copied().unwrap_or(0.0);
         }
-        let weak = |d: &crate::drive::Drive| d.faults.phase_lost != 0.0 || d.faults.commutation != 0.0;
-        if self.control.drives.iter().any(weak) {
+        if self.control.drives.iter().any(crate::drive::Drive::weakened) {
             for (k, at) in self.motor_angles().into_iter().enumerate() {
                 let share = self.control.drives[k].phase_share(self.control.drive_params_of(k), at);
                 let faults = &mut self.control.drives[k].faults;
@@ -1811,14 +1846,14 @@ impl Sim {
         let mut spots = Vec::new();
         for (fault, element) in &self.injection.elements {
             let severity = self.injection.applied[*fault];
-            if severity == 0.0 {
+            if severity == 0.0 || element.read_only() {
                 continue;
             }
             match element {
-                &crate::disturb::Element::Turn { motor, order, shape, full, of_peak } => {
-                    let full = if of_peak { full * peak(&self.control, motor) } else { full };
-                    self.loads.turn(motor, order, shape, severity * full);
+                &crate::disturb::Element::Turn { motor, .. } => {
+                    self.loads.turning(element, severity, peak(&self.control, motor));
                 }
+                crate::disturb::Element::Gate { .. } => {}
                 spot => spots.push((severity, spot.clone())),
             }
         }
@@ -1965,8 +2000,8 @@ impl Sim {
 
     /// Sets what the faults in force have loosened in the plant (`Injection::loosen`).
     fn loosen(&mut self, book: bool) {
-        let control = &self.control;
-        self.injection.loosen(self.machine.as_mut(), book, |k| {
+        let (control, angle) = (&self.control, self.motor_angles());
+        self.injection.loosen(self.machine.as_mut(), book, &angle, |k| {
             let p = control.drive_params_of(k);
             p.torque_of(p.max_current)
         });
@@ -2045,6 +2080,9 @@ impl Sim {
             *applied = severity;
             moved = true;
         }
+        if moved {
+            self.control.scale_dirt = self.injection.scale_dirt();
+        }
         // Fouled cooling: the parts' thermal resistance, and their time constant with it (the heat capacity stays), by the change.
         let cooling = self.injection.cooling_factor() / cooling_before;
         if cooling != 1.0 {
@@ -2060,7 +2098,7 @@ impl Sim {
                 self.fault_energy += self.machine.energy(&self.state) - before;
             }
         }
-        if moved {
+        if moved || self.injection.gated() {
             // A play that opens lets go of what the spring held in it.
             let before = self.machine.energy(&self.state);
             self.loosen(book);

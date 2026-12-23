@@ -83,7 +83,7 @@ impl PyConfig {
                 .map_err(|e| config_error(self.entry, e))?;
         }
         let schema = sim_components::schema(self.entry, &cfg).map_err(|e| config_error(self.entry, e))?;
-        cfg.check_keys(&schema, &sim_components::analysis::RATINGS_BEYOND_DEFAULT)
+        cfg.check_keys(&schema, sim_components::analysis::RATINGS_BEYOND_DEFAULT)
             .map_err(|e| config_error(self.entry, e))?;
         self.cfg = cfg;
         Ok(())
