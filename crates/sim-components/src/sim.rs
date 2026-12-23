@@ -462,8 +462,22 @@ pub fn set_config_text(entry: &MachineEntry, cfg: &mut Config, assignment: &str)
     match cfg.set_text(assignment) {
         // `Unknown`: a key inside a table that is set as a whole, which the schema may still have.
         Err(ConfigError::Missing(_) | ConfigError::Unknown(_)) => {
-            cfg.set_text_within(assignment, &schema(entry, cfg)?, &crate::analysis::RATINGS_BEYOND_DEFAULT)
+            added(entry, cfg, |cfg, schema, optional| cfg.set_text_within(assignment, schema, optional))
         }
+        done => done,
+    }
+}
+
+/// Adds a key with `add`, given the keys a file may have. The motors' own tables are asked for only where the key is none
+/// of the others: they take the machine built (65 ms for the linkage of four arms), and a window's click waits for this.
+fn added(
+    entry: &MachineEntry,
+    cfg: &mut Config,
+    add: impl Fn(&mut Config, &Config, &[&str]) -> Result<(), ConfigError>,
+) -> Result<(), ConfigError> {
+    let optional = &crate::analysis::RATINGS_BEYOND_DEFAULT;
+    match add(cfg, &schema_with(entry, cfg, None)?, optional) {
+        Err(ConfigError::Missing(_) | ConfigError::Unknown(_)) => add(cfg, &schema(entry, cfg)?, optional),
         done => done,
     }
 }
@@ -472,7 +486,7 @@ pub fn set_config_text(entry: &MachineEntry, cfg: &mut Config, assignment: &str)
 pub fn set_config(entry: &MachineEntry, cfg: &mut Config, path: &str, value: toml::Value) -> Result<(), ConfigError> {
     match cfg.set(path, value.clone()) {
         Err(ConfigError::Missing(_) | ConfigError::Unknown(_)) => {
-            cfg.set_within(path, value, &schema(entry, cfg)?, &crate::analysis::RATINGS_BEYOND_DEFAULT)
+            added(entry, cfg, |cfg, schema, optional| cfg.set_within(path, value.clone(), schema, optional))
         }
         done => done,
     }
@@ -491,12 +505,17 @@ pub fn config_hint(entry: &MachineEntry, cfg: &Config, error: &ConfigError) -> O
 /// `<table>.<id>`), so a misspelt one is not silently unread. Where `cfg` does not build, the ids are not checked here:
 /// building it reports that error itself.
 pub fn schema(entry: &MachineEntry, cfg: &Config) -> Result<Config, ConfigError> {
-    let mut text = entry.default_config.to_string();
-    let default = entry.config();
-    let motors: Option<Vec<String>> = crate::catalog::resolve(entry, cfg)
+    let motors = crate::catalog::resolve(entry, cfg)
         .and_then(|resolved| (entry.build)(&resolved))
         .ok()
         .map(|machine| machine.motors().iter().map(|m| m.id.to_string()).collect());
+    schema_with(entry, cfg, motors)
+}
+
+/// `schema` for a machine with `motors`; where they are not known, with the tables `cfg` gives a motor, unchecked.
+fn schema_with(entry: &MachineEntry, cfg: &Config, motors: Option<Vec<String>>) -> Result<Config, ConfigError> {
+    let mut text = entry.default_config.to_string();
+    let default = entry.config();
     for table in crate::catalog::PER_MOTOR_TABLES {
         let Some(shared) = default.get(table).ok().and_then(|v| v.as_table()) else { continue };
         let own = cfg.get(table).ok().and_then(|v| v.as_table()).into_iter().flatten();
@@ -778,6 +797,7 @@ fn strength_of(
 impl Sim {
     /// The machine at rest at its configured start pose.
     pub fn new(entry: &MachineEntry, cfg: &Config) -> Result<Self, ConfigError> {
+        crate::analysis::heavy("Sim::new");
         // Parts the config names bring their catalogue values; the caller's config keeps the names.
         let cfg = &crate::catalog::resolve(entry, cfg)?;
         let mut machine = (entry.build)(cfg)?;

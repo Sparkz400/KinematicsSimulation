@@ -75,15 +75,6 @@ pub fn suit_card(card: Option<Res<RenderAdapterInfo>>, mut state: ResMut<State>)
     }
 }
 
-/// Writes how long frames took, in ms, to the terminal (`developer_hooks`).
-pub fn print_times(mut times: Vec<f64>, quality: Quality) {
-    times.sort_by(f64::total_cmp);
-    let mean = times.iter().sum::<f64>() / times.len() as f64;
-    let at = |share: f64| times[((times.len() - 1) as f64 * share) as usize];
-    let quality = quality.id();
-    println!("frame time, {quality}: mean {mean:.2} ms, median {:.2} ms, 99 % {:.2} ms", at(0.5), at(0.99));
-}
-
 /// The background's colour, which the floor fades into.
 pub fn backdrop(light: bool) -> Color {
     if light { Color::linear_rgb(0.98, 1.03, 1.10) } else { Color::srgb_u8(58, 67, 79) }

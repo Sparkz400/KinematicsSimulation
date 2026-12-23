@@ -3845,6 +3845,7 @@ impl CyclePlan {
     /// `None` where the cycle is not timed by the axis limits alone: a cam, a conveyor, a path, time-optimal timing, or a
     /// segment with more than a target, a dwell and the payload (via points, a corner, a shape of its own, waiting).
     pub fn of(cfg: &Config, machine: &dyn Machine) -> Result<Option<Self>> {
+        crate::analysis::heavy("CyclePlan::of");
         let list = cfg.array("cycle.segment").cloned().unwrap_or_default();
         let plain = |s: &toml::Value| {
             s.as_table().is_some_and(|t| t.keys().all(|k| ["target", "dwell_s", "payload"].contains(&k.as_str())))

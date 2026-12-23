@@ -17,6 +17,40 @@ struct Driver {
     app: App,
     window: Entity,
     cursor: Vec2,
+    /// The most the window's thread has worked for one frame or one click (`worked_ms`), ms.
+    longest_ms: f64,
+}
+
+/// How long this thread has worked, ms: its time on a processor, which a loaded machine does not lengthen as it does the
+/// time gone by.
+fn worked_ms() -> f64 {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentThread() -> *mut std::ffi::c_void;
+            fn GetThreadTimes(of: *mut std::ffi::c_void, a: *mut u64, b: *mut u64, c: *mut u64, d: *mut u64) -> i32;
+        }
+        let (mut started, mut ended, mut system, mut own) = (0, 0, 0, 0);
+        // SAFETY: the handle is this thread's own and always valid; the four times are written to locals of their size.
+        unsafe { GetThreadTimes(GetCurrentThread(), &mut started, &mut ended, &mut system, &mut own) };
+        (system + own) as f64 / 1e4
+    }
+    #[cfg(target_os = "linux")]
+    {
+        unsafe extern "C" {
+            fn clock_gettime(clock: i32, at: *mut [i64; 2]) -> i32;
+        }
+        let mut at = [0; 2];
+        // SAFETY: 3 is CLOCK_THREAD_CPUTIME_ID; seconds and nanoseconds are written to a local of their size.
+        unsafe { clock_gettime(3, &mut at) };
+        at[0] as f64 * 1e3 + at[1] as f64 / 1e6
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64() * 1e3
+    }
 }
 
 /// A widget as the accessibility tree has it: role, label, value, rectangle in logical pixels, ticked, and the nodes
@@ -58,7 +92,7 @@ impl Driver {
         app.finish();
         app.cleanup();
         let window = app.world_mut().query_filtered::<Entity, With<PrimaryWindow>>().single(app.world()).unwrap();
-        let mut driver = Self { app, window, cursor: Vec2::new(-1.0, -1.0) };
+        let mut driver = Self { app, window, cursor: Vec2::new(-1.0, -1.0), longest_ms: 0.0 };
         driver.frames(2);
         for mut context in driver.app.world_mut().query::<&mut EguiContext>().iter_mut(driver.app.world_mut()) {
             context.get_mut().enable_accesskit();
@@ -71,8 +105,23 @@ impl Driver {
 
     fn frames(&mut self, n: usize) {
         for _ in 0..n {
-            self.app.update();
+            self.update();
         }
+    }
+
+    /// A frame, as the window's thread draws it: nothing long may be done in it (`sim_components::analysis::heavy`
+    /// panics).
+    fn update(&mut self) {
+        self.on_window(|d| d.app.update());
+    }
+
+    /// What the window's own code does, on its thread.
+    fn on_window<T>(&mut self, work: impl FnOnce(&mut Self) -> T) -> T {
+        let (before, start) = (set_window(Mark::Guarded), worked_ms());
+        let done = work(self);
+        self.longest_ms = self.longest_ms.max(worked_ms() - start);
+        set_window(before);
+        done
     }
 
     /// The one way to wait for the app: frames until `look` finds what it looks for, for up to `PATIENCE` of wall-clock
@@ -96,7 +145,7 @@ impl Driver {
                 Ok(found) => return found,
                 Err(seen) if start.elapsed() > patience => panic!("{what}: not within {patience:?}; last seen: {seen}"),
                 Err(_) => {
-                    self.app.update();
+                    self.update();
                     std::thread::sleep(std::time::Duration::from_millis(2));
                 }
             }
@@ -115,7 +164,8 @@ impl Driver {
     }
 
     /// Until the panels' controls stand still: the same controls at the same places two frames running (a tab's rows
-    /// that wrap are laid out from the frame before, a group opens with an animation).
+    /// that wrap are laid out from the frame before, a group opens with an animation), and nothing they show still being
+    /// worked out in the background, which moves them when it comes.
     fn settle(&mut self) {
         let controls = |d: &mut Self| -> Vec<(Role, String, [i32; 4])> {
             let interactive = |r: Role| {
@@ -142,9 +192,10 @@ impl Driver {
         let mut last = controls(self);
         self.eventually("the panels standing still", |d| {
             let now = controls(d);
-            let still = now == last && !now.is_empty();
+            let caught_up = d.state().model.catching_up().is_none();
+            let still = now == last && !now.is_empty() && caught_up;
             last = now;
-            if still { Ok(()) } else { Err(format!("{} controls moving", last.len())) }
+            if still { Ok(()) } else { Err(format!("{} controls moving, caught up: {caught_up}", last.len())) }
         });
     }
 
@@ -1787,8 +1838,7 @@ fn a_json_machine_file_is_remembered_between_starts() {
     let stored = settings_of(d.state());
     assert_eq!(stored.config_file.as_deref(), Some(file.as_str()));
     // The next start: another machine shown, the file opened over it.
-    let mut again = Model::new(MACHINES[0], "en");
-    restore(&mut again, &stored);
+    let again = restore(&stored, "en");
     assert_eq!((again.entry.id, again.file.as_str()), ("h-bot", file.as_str()), "{:?}", again.messages);
     assert!(!again.dirty());
 }
@@ -2395,8 +2445,7 @@ fn a_fault_added_in_the_parameter_panel_reaches_the_config_and_undo_brings_it_ba
     });
     // A part the machine does not have is refused and the list stays.
     d.state_mut().model.add_fault("no-such-part", "wear");
-    d.settle();
-    assert_eq!(d.state().model.fault_list().len(), 1);
+    d.wait("the refusal", |d| d.state().model.fault_list().len() == 1 && !d.state().model.messages.is_empty());
     d.button_of("ui-fault-remove");
     d.wait("the fault removed", |d| d.state().model.fault_list().is_empty());
     d.state_mut().model.undo();
@@ -2610,13 +2659,22 @@ fn beside(d: &mut Driver, label: &str) -> egui::Rect {
     })
 }
 
+/// Opens the "New machine" dialog and waits for the family's values, which are read in the background, in their place.
+fn new_machine_dialog(d: &mut Driver) {
+    d.button_of("ui-new-machine");
+    d.wait("the family's values", |d| {
+        d.state().model.inputs.new_machine.as_ref().is_some_and(|form| form.numbers().is_ok_and(|n| !n.is_empty()))
+    });
+    d.settle();
+}
+
 /// The "New machine" dialog filled as a user would: the stroke and payload typed, a motor named, Create; the machine
 /// opens with those values and runs its cycle.
 #[test]
 fn the_new_machine_dialog_makes_a_machine_that_runs_its_cycle() {
     let mut d = Driver::new();
     d.tab("ui-config");
-    d.button_of("ui-new-machine");
+    new_machine_dialog(&mut d);
     let field = |d: &mut Driver, path: &str| {
         let family = &sim_app::model::FAMILIES[0];
         let label = d.state().model.new_machine_label(family.fields().iter().find(|f| f.path == path).unwrap());
@@ -2796,7 +2854,7 @@ fn no_stale_or_half_result_is_green() {
     let half = d.state().model.config.to_text().unwrap()
         + "\n[[fault]]\npart = \"friction\"\nkind = \"lubrication_loss\"\nseverity = 0.05\n";
     let half = sim_core::Config::parse(&half).unwrap();
-    d.state_mut().model.config = half;
+    *d.state_mut().model.config = half;
     d.frames(3);
     assert!(matches!(d.state().model.outcome(), Outcome::Changed));
     d.state_mut().model.start_simple();
@@ -2807,7 +2865,7 @@ fn no_stale_or_half_result_is_green() {
     assert!(found.figures.is_none());
     // The part on the floor: the slide without it passes every check, and does not do its task.
     let own = d.state().model.entry.config();
-    d.state_mut().model.config = own;
+    *d.state_mut().model.config = own;
     d.frames(3);
     let offer = sim_app::simple::Offer::of(d.state().model.entry);
     let drop = offer.faults.iter().position(|(_, kind)| kind == "drop").unwrap();
@@ -3041,7 +3099,7 @@ fn a_machine_is_put_on_a_table_and_its_profile_chosen() {
 fn an_axis_is_put_on_in_the_schematic() {
     let mut d = Driver::new();
     d.tab("ui-config");
-    d.button_of("ui-new-machine");
+    new_machine_dialog(&mut d);
     d.button_of("ui-new-create");
     d.wait("the belt axis", |d| d.state().model.entry.id == "new-axis");
     d.tab("ui-config");
@@ -3190,7 +3248,7 @@ fn a_lesson_is_taken_and_leaves_the_machine_as_it_was() {
     d.settle();
     d.button_of("lesson-finish");
     d.wait("the end", |d| step(d).is_none());
-    assert_eq!((d.state().model.entry.id, &d.state().model.config), (id, &edited));
+    assert_eq!((d.state().model.entry.id, &*d.state().model.config), (id, &edited));
     d.state_mut().model.undo();
     assert_eq!(d.state().model.config, before);
 }
@@ -3335,8 +3393,7 @@ fn a_step_file_becomes_a_machine() {
     let folder = std::env::temp_dir().join(format!("sim-cad-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let file = folder.join("mine.toml").display().to_string();
-    assert!(d.state_mut().model.build_cad(&file), "{:?}", d.messages());
-    open_file(&mut d.state_mut(), &file);
+    d.state_mut().model.build_cad(&file);
     d.eventually("the link's mesh in place of the stick", |d| {
         let world = d.app.world_mut();
         let drawn = world.query::<&cad_view::LinkMesh>().iter(world).count();
@@ -3468,4 +3525,127 @@ fn the_commissioning_tab_sizes_and_matches() {
         found.get("tolerance_95", "workspace").is_some() && found.notes.iter().any(|n| n.0 == "tolerances-assumed")
     };
     assert!(said(&d));
+}
+
+/// Picked, another machine is built while the one shown runs on. What is started meanwhile would be gone with that one
+/// and is refused aloud; what stops it still does, and the new machine takes the first start given to it.
+#[test]
+fn a_start_is_not_lost_while_another_machine_opens() {
+    let mut d = Driver::new();
+    d.on_window(|d| switch_machine(&mut d.state_mut(), MACHINES[1]));
+    // No frame since: the machine cannot have come yet.
+    let mut state = d.state_mut();
+    assert!(state.model.machine_leaves());
+    for (action, left) in [
+        (ui::Action::Command(Command::StartCycle), true),
+        (ui::Action::RunAnalysis(Analysis::Cycle), true),
+        (ui::Action::StartSimple, true),
+        (ui::Action::Command(Command::Stop), false),
+        (ui::Action::Command(Command::Disable), false),
+    ] {
+        state.model.messages.clear();
+        assert_eq!(left_behind(&mut state.model, &action), left);
+        assert_eq!(state.model.messages.iter().any(|m| m.0 == "ui-opening-start"), left);
+    }
+    d.wait("the other machine", |d| d.state().model.entry.id == MACHINES[1].id);
+    let start = ui::Action::Command(Command::StartCycle);
+    assert!(!left_behind(&mut d.state_mut().model, &start));
+    command(&mut d.state_mut(), Command::StartCycle);
+    d.wait("its cycle", |d| d.state().model.segment_now().is_some());
+}
+
+/// Whatever the user does, no frame of the window waits for it: the machines heaviest for it (the first in the list, the
+/// one with the most motors and the slowest to analyse), through what has held the window up before. The guard
+/// (`Driver::update`) panics where a simulation is built, a cycle analysed or a map worked out on the window's thread; the
+/// limit on the thread's work catches what no guard stands on, wide enough for a slow runner.
+mod no_frame_waits {
+    use super::*;
+
+    fn through_everything(entry: &'static sim_core::MachineEntry) {
+        let mut d = Driver::of(entry, "en");
+        d.longest_ms = 0.0;
+        // As the window's own code does it: what a click calls, called on the window's thread.
+        fn act<T>(d: &mut Driver, act: impl FnOnce(&mut State) -> T) -> T {
+            let done = d.on_window(|d| act(&mut d.state_mut()));
+            d.frames(1);
+            done
+        }
+        let there = |d: &mut Driver, what: &str| {
+            d.wait_result(what, |d| d.state().model.catching_up().is_none() && d.state().ghost_job.is_none())
+        };
+        // The cycle at speed under the longest window of the scopes, its path and the ghost beside it.
+        act(&mut d, |s| {
+            s.model.command(Command::StartCycle);
+            s.model.set_speed(8.0);
+            s.model.window_s = 60.0;
+            s.overlays = ui::Overlays { controls: true, frames: true, forces: true, load: true, ..s.overlays };
+            let effect = format!("effects.{}", s.model.inputs.compare_effect);
+            start_ghost(s, effect);
+        });
+        d.frames(60);
+        there(&mut d, "the compared run");
+        assert!(d.state().ghost.is_some(), "{:?}", d.state().model.messages);
+        // A target dragged, and then a fault's slider.
+        let segments = d.state().model.config.array("cycle.segment").cloned().unwrap_or_default();
+        for i in 0..20 {
+            let mut segments = segments.clone();
+            let target = segments.first_mut().and_then(|s| s.get_mut("target")).and_then(|t| t.as_array_mut());
+            if let Some(toml::Value::Float(x)) = target.and_then(|t| t.first_mut()) {
+                *x += 1e-5 * f64::from(i);
+                act(&mut d, |s| s.model.write_segments(segments, Some("drag")));
+            }
+        }
+        if let Some((part, kinds)) = d.state().model.fault_choices().into_iter().next() {
+            act(&mut d, |s| s.model.add_fault(&part, kinds[0]));
+            for i in 0..20 {
+                let mut list = d.state().model.fault_list();
+                list[0].severity = 0.01 + 1e-3 * f64::from(i);
+                act(&mut d, |s| s.model.set_faults(&list));
+            }
+        }
+        // The views worked out from the config: the workspace map, the friction and thermal views, the ability body.
+        for tools in [ui::ToolTab::Path, ui::ToolTab::EffectViews, ui::ToolTab::Views, ui::ToolTab::Search] {
+            act(&mut d, |s| s.panels.tools = tools);
+            d.frames(3);
+        }
+        act(&mut d, |s| s.overlays.ability = Some(sim_components::ability::Quantity::ALL[0]));
+        there(&mut d, "the views of the config");
+        act(&mut d, |s| s.model.find_modes());
+        act(&mut d, |s| s.model.keep_live());
+        act(&mut d, keep_ghost);
+        act(&mut d, |s| s.model.undo());
+        act(&mut d, |s| s.model.run_analysis(Analysis::Search));
+        d.frames(5);
+        act(&mut d, |s| s.model.cancel_job(JobRef::Analysis(Analysis::Search)));
+        // Another machine, and the simple mode with its sliders.
+        let other = if entry.id == MACHINES[0].id { MACHINES[1] } else { MACHINES[0] };
+        act(&mut d, |s| switch_machine(s, other));
+        d.wait("the other machine", |d| d.state().model.entry.id == other.id && d.state().bounds.is_some());
+        let panels = ui::PanelState { simple: true, ..d.state().panels };
+        act(&mut d, |s| (s.panels = panels, s.model.show_simple(true)).1);
+        d.wait("the sliders", |d| d.state().model.simple.shown.is_some());
+        act(&mut d, |s| s.model.start_simple());
+        d.wait("the start", |d| d.state().model.opening().is_none());
+        d.frames(5);
+
+        assert!(d.app.world().resource::<frames::FrameTimes>().table().is_some(), "no frame times recorded");
+        println!("{}: {:.0} ms at most", entry.id, d.longest_ms);
+        assert!(d.longest_ms < 400.0, "a frame's work or a click's took {:.0} ms", d.longest_ms);
+    }
+
+    #[test]
+    fn of_the_first_machine() {
+        through_everything(MACHINES[0]);
+    }
+
+    #[test]
+    fn of_the_machine_with_the_most_motors() {
+        let motors = |m: &sim_core::MachineEntry| (m.build)(&m.config()).map_or(0, |m| m.motors().len());
+        through_everything(MACHINES.iter().max_by_key(|m| motors(m)).unwrap());
+    }
+
+    #[test]
+    fn of_the_palletising_arm() {
+        through_everything(sim_machines::find("palletiser").unwrap());
+    }
 }

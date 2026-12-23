@@ -156,54 +156,54 @@ fn trace_of(file: &str, map: &str, motors: &[sim_core::MotorInfo]) -> Result<Tra
     Ok(trace)
 }
 
-impl Model {
-    fn practice_written(&mut self, path: &str, bytes: Result<Vec<u8>, Message>) {
-        let written = bytes.and_then(|bytes| {
-            sim_core::files::write_atomic(Path::new(path), bytes)
-                .map_err(|e| ("ui-report-failed", format!("{path}: {e}")))
-        });
-        self.messages.push(written.map_or_else(|e| e, |()| ("ui-project-written", path.to_string())));
-    }
+/// `bytes` written to `path`: what is said of it.
+pub(crate) fn written(path: &str, bytes: Result<Vec<u8>, Message>) -> Message {
+    let done = bytes.and_then(|bytes| {
+        sim_core::files::write_atomic(Path::new(path), bytes).map_err(|e| ("ui-report-failed", format!("{path}: {e}")))
+    });
+    done.map_or_else(|e| e, |()| ("ui-project-written", path.to_string()))
+}
 
+impl Model {
     /// Puts the keys that rest on estimates into the tab's inputs, for the full-physics study.
     pub fn assume(&mut self) {
-        let keys = self.made_with().map(|made| made.assumed.into_iter().map(|(key, ..)| key).collect());
+        let keys = self.made_with()().map(|made| made.assumed.into_iter().map(|(key, ..)| key).collect());
         self.inputs.practice.assumed = keys.unwrap_or_default();
     }
 
     /// The measuring runs and the instructions into `folder`.
     pub fn write_runs(&mut self, folder: &str) {
-        let files = catalog::resolve(self.entry, &self.config).and_then(|cfg| {
-            let runs = measure::plan(self.entry, &cfg)?;
-            Ok(measure::files((self.entry.build)(&cfg)?.as_ref(), &runs, &self.tr))
-        });
-        match files.map_err(refused) {
-            Ok(files) => {
-                for (name, bytes) in files {
-                    self.practice_written(&Path::new(folder).join(name).display().to_string(), Ok(bytes));
-                }
+        let (entry, config, tr, folder) = (self.entry, self.config.clone(), self.tr.clone(), folder.to_string());
+        self.write_soon(move || {
+            let files = catalog::resolve(entry, &config).and_then(|cfg| {
+                let runs = measure::plan(entry, &cfg)?;
+                Ok(measure::files((entry.build)(&cfg)?.as_ref(), &runs, &tr))
+            });
+            let path = |name: String| Path::new(&folder).join(name).display().to_string();
+            match files {
+                Ok(files) => files.into_iter().map(|(name, bytes)| written(&path(name), Ok(bytes))).collect(),
+                Err(e) => vec![refused(e)],
             }
-            Err(e) => self.messages.push(e),
-        }
+        });
     }
 
     /// The table of poses to measure into `path`.
     pub fn write_poses(&mut self, path: &str) {
-        let n = self.inputs.practice.poses;
-        let table = catalog::resolve(self.entry, &self.config).and_then(|cfg| calibrate::plan(self.entry, &cfg, n));
-        self.practice_written(path, table.map(String::into_bytes).map_err(refused));
+        let (entry, config, n) = (self.entry, self.config.clone(), self.inputs.practice.poses);
+        let path = path.to_string();
+        self.write_soon(move || {
+            let table = catalog::resolve(entry, &config).and_then(|cfg| calibrate::plan(entry, &cfg, n));
+            vec![written(&path, table.map(String::into_bytes).map_err(refused))]
+        });
     }
 
     pub fn write_study(&mut self, kind: ViewJob, path: &str) {
         let Some(study) = self.views.studied(kind) else { return };
-        let made = self.made_with().map_err(refused);
-        let file = made.and_then(|made| {
-            study
-                .findings
-                .report(self.tr.tr(self.entry.key), Some(&made), &self.tr)
-                .file(path, self.lang)
-                .map_err(refused)
+        let (made, tr, title) = (self.made_with(), self.tr.clone(), self.tr.tr(self.entry.key).to_string());
+        let (findings, path, lang) = (study.findings.clone(), path.to_string(), self.lang);
+        self.write_soon(move || {
+            let file = made().and_then(|made| findings.report(&title, Some(&made), &tr).file(&path, lang));
+            vec![written(&path, file.map_err(refused))]
         });
-        self.practice_written(path, file);
     }
 }
