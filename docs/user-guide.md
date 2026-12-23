@@ -1609,6 +1609,24 @@ the stiffest workpiece `[bounds]` allow. `sim-cli why` shows the time the pressi
 workpiece needs a small gain: the time constant is 1/(gain · stiffness), 50 ms here. See
 [Pressing and fixed stops](model-reference.md#pressing-and-fixed-stops) for what is left out.
 
+## Carry an open cup without spilling
+
+```toml
+[payload.liquid]
+shape = "cylinder"            # or "box" with size_m = [x, y]
+radius_m = 0.05
+fill_m = 0.1
+freeboard_m = 0.015           # from the liquid to the rim
+density_kg_m3 = 1000.0
+damping = 0.01                # [estimate]
+shape_moves = true            # let the input shaper calm the liquid
+```
+
+`verdicts` then judges the highest wave at the rim (`liquid-spill`). A 100 mm cup, 100 mm deep in water, swings at 3.0 Hz: a move that
+starts at 1.8 m/s² sends the wave up 17 mm, the same move shaped for it 9 mm. The price is time: the shaped move takes up to a
+period longer. The payload's mass has to include the liquid. See [Liquids](model-reference.md#liquids) for where this ends: waves
+above a tenth of the vessel's width are never called safe.
+
 ## Size a winder
 
 `winder` is a web line: an unwind roll, a dancer, a rewind roll, both rolls centre-driven (details in

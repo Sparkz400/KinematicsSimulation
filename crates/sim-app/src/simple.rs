@@ -521,6 +521,10 @@ fn remedy(check: &str) -> &'static [&'static str] {
         | "tracking-angle"
         // Nothing damps a load on a rope: it swings on through any pause.
         | "residual-sway"
+        // Neither does the liquid's or the product's weight change when it goes.
+        | "liquid-spill"
+        | "product-tip"
+        | "product-slip"
         | "thermal-cycle-repeat" => &["slower"],
         "settling" | "settling-angle" | "index-settling" | "station-settling" | "index-accuracy" => {
             &["lighter-pause", "pause", "slower"]

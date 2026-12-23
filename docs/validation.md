@@ -1287,6 +1287,17 @@ checked on functions whose indices are known in closed form; on the machines onl
 | A gantry of 2 m × 0.75 m | beam 2.3 m, Z axis 5.875 kg, structure 17.925 kg | `a_resized_gantry_keeps_its_beam_on_its_posts` |
 | Beam deflection and stress under the gantry's carriage | F a² b² / (3 E I L), M / W | `the_beam_is_stressed_as_by_hand_and_judged` |
 
+## Hand calculations: liquids
+
+Tests in [`liquid.rs`](../crates/sim-components/src/liquid.rs) and [`sim-machines/tests/liquid.rs`](../crates/sim-machines/tests/liquid.rs).
+
+| Quantity | By hand | Simulated |
+| --- | --- | --- |
+| Cup R 50 mm, 100 mm of water: mass, first mode, its share, pendulum | 0.785 kg, 3.02 Hz, 22.7 %, 27.2 mm | the same |
+| Tray 200 mm long, 100 mm deep | 1.89 Hz, 47.3 % | the same |
+| 2 m/s² put on at once, undamped | 10.2 mm × 1.837 | within 0.1 % |
+| The belt axis at 1.8 m/s² for one period, unshaped and shaped | 16.9 mm, 9.2 mm | 17.3 mm, within 5 % |
+
 ## Hand calculations: pressing, fixed stops
 
 Tests in [`sim-machines/tests/press.rs`](../crates/sim-machines/tests/press.rs), on the belt axis without friction and give.

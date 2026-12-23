@@ -1613,6 +1613,24 @@ Werkstück aus `[bounds]` vom Schwingen entfernt ist. `sim-cli why` zeigt die Ze
 `contact.force`. Ein steifes Werkstück braucht eine kleine Verstärkung: Die Zeitkonstante ist 1/(Verstärkung · Steifigkeit), hier
 50 ms. Was das Modell weglässt, steht unter [Pressing and fixed stops](../model-reference.md#pressing-and-fixed-stops).
 
+## Einen offenen Becher tragen, ohne zu verschütten
+
+```toml
+[payload.liquid]
+shape = "cylinder"            # oder "box" mit size_m = [x, y]
+radius_m = 0.05
+fill_m = 0.1
+freeboard_m = 0.015           # von der Flüssigkeit bis zum Rand
+density_kg_m3 = 1000.0
+damping = 0.01                # [estimate]
+shape_moves = true            # der Eingangsformer beruhigt die Flüssigkeit
+```
+
+`verdicts` beurteilt dann die höchste Welle am Rand (`liquid-spill`). Ein Becher von 100 mm, 100 mm hoch mit Wasser gefüllt, schwingt mit
+3,0 Hz: Eine Fahrt, die mit 1,8 m/s² anläuft, treibt die Welle 17 mm hoch, dieselbe darauf geformte Fahrt 9 mm. Das kostet Zeit: Die
+geformte Fahrt dauert bis zu einer Schwingung länger. Die Nutzlast muss die Flüssigkeit enthalten. Wo das endet, steht unter
+[Liquids](../model-reference.md#liquids): Wellen über einem Zehntel der Gefäßbreite gelten nie als sicher.
+
 ## Einen Wickler auslegen
 
 `winder` ist eine Bahnanlage: ein Abwickler, ein Tänzer, ein Aufwickler, beide Wickel zentral angetrieben (Einzelheiten

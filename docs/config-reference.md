@@ -777,6 +777,20 @@ Optional: what the payload is, so that a run tells whether it tips, slips or pee
 Checks: `product-tip` and `product-slip`, times `ratings.product_safety_factor`; under a cup `gripper-hold` takes the tilting
 moment at `gripper.lever_m` too.
 
+## `[payload.liquid]`
+
+Optional: the payload is an open vessel of liquid (see [Liquids](model-reference.md#liquids)).
+
+| Key | Unit | Meaning |
+| --- | --- | --- |
+| `shape` | – | `"cylinder"` with `radius_m`, or `"box"` with `size_m = [x, y]`, m |
+| `fill_m`, `freeboard_m` | m | How deep it is filled, and how far the rim is above that |
+| `density_kg_m3` | kg/m^3 | Of the liquid. Its mass has to fit into the payload's, which is what the motors carry |
+| `damping` | 1 | The first mode's damping ratio, from 0 to below 1. An estimate belongs into `[bounds]`: water in a bare cup hardly damps, 0.005 to 0.02 [estimate] |
+| `shape_moves` | true/false | The input shaper takes the liquid's frequency too, of the kind `profile.shaper_type`, on the axes x and y; also with `effects.input_shaping` off. The moves take up to a period longer. False where left out |
+
+Check: `liquid-spill`.
+
 ## `[space]`
 
 Optional: the room the machine has to fit into, a box with sides along x, y and z, by `centre_m` and `size_m` (m). Judged by

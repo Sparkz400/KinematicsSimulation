@@ -9,6 +9,8 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Added
 
+- `[payload.liquid]`: an open cup or tray in the gripper, the check `liquid-spill` for the wave at its rim, and `shape_moves`, which
+  lets the input shaper calm it.
 - Pressing with a force and driving to a fixed stop: `[contact]`, `[force_control]`, and `press`, `torque_limit`, `until = "contact"` in
   a cycle's segment, with the checks `press-force`, `press-overshoot`, `press-travel` and `press-margin` and the signal
   `contact.force`. The FMU's state format is 10.
