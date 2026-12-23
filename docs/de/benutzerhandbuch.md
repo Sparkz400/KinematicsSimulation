@@ -276,7 +276,7 @@ Die Namen der Prüfungen sind Bezeichner. In der App heißt jede Prüfung so, wi
 | `settling-angle` | Verdrehung gegen das Ziel beim Verweilen | `dwell_angle_error_peak_rad` | `ratings.settling_tolerance_rad` | rad |
 | `tracking` | Abstand vom Sollwert in der Bewegung | `tracking_error_peak_m` | `ratings.tracking_tolerance_m` (keine mitgelieferte Konfiguration setzt ihn) | m |
 | `tracking-angle` | Verdrehung gegen den Sollwert in der Bewegung | `tracking_angle_error_peak_rad` | `ratings.tracking_tolerance_rad` (keine mitgelieferte Konfiguration setzt ihn) | rad |
-| `gripper-hold` | Kraft, die das gehaltene Teil vom Sauggreifer verlangt | das Meiste von m (a_z + g) + m |a_xy| / μ (mit `effects.gripper_time`) | seine Haltekraft A p_hold durch `ratings.gripper_safety_factor` | N |
+| `gripper-hold` | Kraft, die das gehaltene Teil vom Sauggreifer verlangt | das Meiste von m (a_z + g) + m |a_xy| / μ (mit einem Sauggreifer in `[gripper]`) | seine Haltekraft A p_hold durch `ratings.gripper_safety_factor` | N |
 | `belt-tension` | Größte Riemenkraft | größte Riemenkraft | `ratings.belt_max_tension_n` | N |
 | `belt-least-tension` | Kleinste Riemenkraft | kleinste Riemenkraft | `ratings.belt_min_tension_n` | N |
 | `gearbox-radial-load` | Radialkraft auf eine Scheibenwelle, Spitze | `radial_load_peak_n` | `ratings.shaft_max_radial_load_n` | N |
@@ -2043,21 +2043,21 @@ parts-missed,,0,0,ok,1/min,fixed,
 
 ```text
 $ sim-cli line examples/line.toml --full 5 --lang de
-way,kind,name,parts,lost,picked,picks_per_min,busy,pass_s
-quick,belt,in,5397.0,5.2,,,,
-quick,machine,first,,,3769.6,62.83,0.9861,0.9418
-quick,machine,second,,,1622.6,27.04,0.4247,0.9426
-Teile, die niemand genommen hat (95 % Vertrauen): 0.10 % ± 0.05 %
-Griffe je Minute, alle Maschinen zusammen: 89.9 ± 0.8
+way,kind,name,parts,lost,picked,picks_per_min,busy,pass_s,down,blocked,starved,oee
+quick,belt,in,5397.0,5.2,,,,,,,,
+quick,machine,first,,,3769.6,62.83,0.9861,0.9418,0.0000,0.0000,0.0139,0.9513
+quick,machine,second,,,1622.6,27.04,0.4247,0.9426,0.0000,0.0000,0.5753,0.4095
+Teile, die niemand genommen hat (95 % Vertrauen): 0.10 % (0.05 bis 0.15 %)
+Griffe je Minute, alle Maschinen zusammen: 89.9 (89.1 bis 90.7)
 ...
 Kleinster Abstand zweier Maschinen: first / second: 457 mm (1.85 s)
 ```
 
 - **Der schnelle Weg** springt mit der Bewegungsplanung der Maschinen selbst von Durchlauf zu Durchlauf: acht Läufe zu je einer Stunde in einigen Sekunden. Jeder Lauf hat andere Teile; genannt wird der Mittelwert mit seinem 95-%-Vertrauensbereich. `--repeats` und `--time` ändern Anzahl und Dauer.
 - **`--full S`** simuliert außerdem jede Maschine S Sekunden lang voll, alle im Gleichschritt: der kleinste Abstand zweier Maschinen, Effektivwert und Spitze jedes Motormoments. Die Durchläufe beider Wege stimmen auf 2 % überein.
-- **`--size`** probiert die Anzahlen, Abstände und Bandgeschwindigkeiten aus `[size]` der Datei und nennt die wenigsten Maschinen, die sicher (99 %) höchstens den Anteil `max_loss` der Teile verlieren; `--write DATEI` schreibt diese Linie. Jede Linie bekommt weitere Läufe, höchstens 48, bis ihr Bereich auf einer Seite von `max_loss` liegt; eine, die dann noch offen ist, wird als unentschieden genannt und nicht genommen. Passt keine, ist der Rückgabewert 1. Eine Linie mit Puffern wird nicht ausgelegt.
+- **`--size`** probiert die Anzahlen, Abstände und Bandgeschwindigkeiten aus `[size]` der Datei und nennt die wenigsten Maschinen, die sicher (99 %) höchstens den Anteil `max_loss` der Teile verlieren; `--write DATEI` schreibt diese Linie. Jede Linie bekommt weitere Läufe, höchstens 48, bis ihr Bereich auf einer Seite von `max_loss` liegt; eine, die dann noch offen ist, wird als unentschieden genannt und nicht genommen. Passt keine, ist der Rückgabewert 1. Eine Linie mit Puffern wird nicht ausgelegt. Ein Lauf dauert zehn Minuten, mit Störungen fünf ihrer Abstände und höchstens 28 Stunden.
 - In der App hat der Reiter Auslegung den Abschnitt *Eine Linie aus mehreren Maschinen*: dieselben Zahlen, und *Voll simulieren* zeichnet die Linie auf und spielt sie in der 3D-Ansicht anstelle der Maschine ab. Das dauert länger als die gezeigte Zeit, deshalb eine Aufzeichnung und kein Livebild.
-- **Puffer und Störungen**: Eine Maschine mit `into` legt in einen `[[buffer]]` ab und wartet, wenn er voll ist; eine mit `from` nimmt daraus und wartet, wenn er leer ist. Mit `mtbf_s` und `mttr_s` fällt eine Maschine zufällig aus: im Mittel nach so viel Laufzeit und für so lange. Die Spalten zeigen, womit jede Maschine ihre Zeit verbringt: Arbeit `busy`, Störung `down`, blockiert `blocked`, ohne Teile `starved`, dazu `oee`, ihre Griffe im Verhältnis zu denen einer Maschine, die nie steht. In [`examples/line-buffer.toml`](../../examples/line-buffer.toml) stehen zwei Deltas mit einem Puffer dazwischen. Wie oft Ihre Maschinen stehen, wissen nur Ihre eigenen Aufzeichnungen: Die Werte des Beispiels sind erfunden.
+- **Puffer und Störungen**: Eine Maschine mit `into` legt in einen `[[buffer]]` ab und wartet, wenn er voll ist; eine mit `from` nimmt daraus und wartet, wenn er leer ist. Mit `mtbf_s` und `mttr_s` fällt eine Maschine zufällig aus: im Mittel nach so viel Laufzeit und für so lange (1 bis 1e9 s und 1 bis 1e6 s). Die Spalten zeigen, womit jede Maschine ihre Zeit verbringt: Arbeit `busy`, Störung `down`, blockiert `blocked`, ohne Teile `starved`, dazu `oee`, ihre Griffe im Verhältnis zu denen einer Maschine, die nie steht. In [`examples/line-buffer.toml`](../../examples/line-buffer.toml) stehen zwei Deltas mit einem Puffer dazwischen. Wie oft Ihre Maschinen stehen, wissen nur Ihre eigenen Aufzeichnungen: Die Werte des Beispiels sind erfunden.
 - **Wie sicher das ist**: Hinter jedem Mittelwert steht der Bereich, in dem der wahre Wert mit 95 % Vertrauen liegt. Läufe ohne Verlust beweisen nicht, dass nie etwas verloren geht; der Bereich endet dann dort, was sie ausschließen können. Ein einzelner Lauf (`--repeats 1`) hat keinen Bereich, und der Text sagt es.
 - Nicht dabei: ein gemeinsamer Zwischenkreis, Ausschuss, geplante Pausen und Teams, die nur eine Maschine zugleich reparieren.
 

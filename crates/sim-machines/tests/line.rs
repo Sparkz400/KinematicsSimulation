@@ -301,6 +301,14 @@ fn the_quick_line_with_a_buffer_and_breakdowns_is_the_full_one() {
     assert!(wrong("into = \"rack\"", "into = \"shelf\"").contains("into: no such buffer"));
     assert!(wrong("into = \"rack\"", "").contains("buffer rack"));
     assert!(wrong("mttr_s = 1.5", "").contains("mttr_s"));
+    // A breakdown every nanosecond would fill the memory within a pass; one in 1e300 s asks for a run without an end.
+    for (key, value) in
+        [("mtbf_s = 5", "1e-9"), ("mtbf_s = 5", "1e300"), ("mttr_s = 1.5", "1e-9"), ("mttr_s = 1.5", "1e300")]
+    {
+        let name = key.split(' ').next().unwrap();
+        let said = wrong(key, &format!("{name} = {value}"));
+        assert!(said.contains(&format!("{name}: a number, 1 to ")), "{said}");
+    }
     assert!(wrong("capacity = 2", "capacity = 0").contains("capacity"));
     let size = format!("{text}\n[size]\nmachines = [1, 2]\nspacing_m = [1.0]\nspeed_m_s = [0.3]\nmax_loss = 0.1\n");
     assert!(Line::parse(&size, &resolve).err().unwrap().contains("not for a line with buffers"));

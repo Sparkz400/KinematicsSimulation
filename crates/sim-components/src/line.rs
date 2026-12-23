@@ -312,6 +312,13 @@ pub fn best(tried: &[Tried]) -> Option<usize> {
     })
 }
 
+/// How long a run of the sizing lasts, s, where a machine breaks down every `seldom` s: some five breakdowns and more, but
+/// no longer than 28 hours. Rarer breakdowns than that may not happen in the runs; `Line::loss` then still counts one as
+/// possible.
+fn sizing_time(seldom: f64) -> f64 {
+    (5.0 * seldom).clamp(600.0, 1e5)
+}
+
 /// What `Line::size` found, in sentences: the best line, and those as small or smaller that the runs did not decide.
 pub fn sized(tried: &[Tried], tr: &sim_core::Translations) -> Vec<String> {
     let best = best(tried).map(|i| &tried[i]);
@@ -329,6 +336,11 @@ pub fn sized(tried: &[Tried], tr: &sim_core::Translations) -> Vec<String> {
     }
     out
 }
+
+/// The mean running time between two breakdowns and the mean repair that a line file may give, s. A pass brings one breakdown
+/// per `mtbf_s` of its time, so the least bounds that work; the most are 30 years, and the longest run.
+const MTBF: [f64; 2] = [1.0, 1e9];
+const MTTR: [f64; 2] = [1.0, 1e6];
 
 pub(crate) fn number(v: &toml::Value) -> Option<f64> {
     v.as_float().or_else(|| v.as_integer().map(|i| i as f64)).filter(|x| x.is_finite())
@@ -534,7 +546,13 @@ impl Line {
             };
             let breaks = match ["mtbf_s", "mttr_s"].map(|key| m.table.contains_key(key)) {
                 [false, false] => None,
-                _ => Some([m.above("mtbf_s", None)?, m.above("mttr_s", None)?]),
+                _ => {
+                    let within = |key: &str, [least, most]: [f64; 2]| {
+                        let v = m.at_least(key, None, least).ok().filter(|v| *v <= most);
+                        v.ok_or(format!("{}.{key}: a number, {least} to {most}", m.name))
+                    };
+                    Some([within("mtbf_s", MTBF)?, within("mttr_s", MTTR)?])
+                }
             };
             let places = match m.table.get("places") {
                 None => Vec::new(),
@@ -796,9 +814,8 @@ impl Line {
                 }
             }
         }
-        // Some five breakdowns a run and more.
         let seldom = self.machines.iter().filter_map(|m| m.breaks).map(|b| b[0] + b[1]).fold(0.0, f64::max);
-        let time = (5.0 * seldom).clamp(600.0, 1e6);
+        let time = sizing_time(seldom);
         let tried = crate::analysis::on_all_cores(lines.len(), |i| {
             let (mut tried, line) = (lines[i].0.clone(), &lines[i].1);
             let mut runs: Vec<Outcome> = Vec::new();
@@ -1216,5 +1233,17 @@ impl Running {
         let zone = |z: &Zone| Obstacle { name: z.name.clone(), aabb: z.room, ..Default::default() };
         all.obstacles = self.line.zones.iter().map(zone).collect();
         all
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Five breakdowns of a machine that fails every two hours are 36,000 s; one that fails every 30 years asks for no run
+    /// of 150 years, nor for the million seconds a file may ask for, but for 28 hours.
+    #[test]
+    fn rare_breakdowns_do_not_make_the_sizing_endless() {
+        assert_eq!([0.0, 7200.0, MTBF[1] + MTTR[1]].map(sizing_time), [600.0, 36_000.0, 1e5]);
     }
 }

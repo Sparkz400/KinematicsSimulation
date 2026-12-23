@@ -330,6 +330,7 @@ impl Board {
         robot.passes.push(duration);
         robot.free = robot.ends;
         while let Some([mtbf, mttr]) = robot.breaks.filter(|_| robot.busy >= robot.fails) {
+            crate::analysis::check_cancelled();
             let (n, channel) = (robot.down.len() as u64, BREAKS + 2 * me as u64);
             let repaired = robot.free + chance(self.seed, channel + 1, n, mttr);
             robot.down.push([robot.free, repaired]);
@@ -358,3 +359,26 @@ const ASK: f64 = 0.005;
 
 /// The first stream of random numbers (`parts::unit`) of the breakdowns: two for each robot.
 const BREAKS: u64 = 1000;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::analysis::{Cancelled, Progress, with_progress};
+
+    /// A robot that breaks down every 10 us of running does so some 100,000 times in a pass of a second: a cancelled job
+    /// stops there, one that is not goes through with it.
+    #[test]
+    fn the_breakdowns_of_a_pass_end_with_the_job() {
+        let take = |cancel: bool| {
+            let progress = Arc::new(Progress::default());
+            progress.cancel.store(cancel, std::sync::atomic::Ordering::Relaxed);
+            let robot = Robot { breaks: Some([1e-5, 1.0]), from: Some(0), ..Default::default() };
+            let mut board = Board::new(Rule::First, vec![robot], 0, vec![Buffer::new(1, 1)], 1);
+            let done = with_progress(&progress, || board.take(0, 0, 0.0, [0.0, 0.1, 0.2, 0.8, 1.0], 0.0, Vec::new()));
+            (done, board.robots[0].down.len())
+        };
+        assert_eq!(take(true), (Err(Cancelled), 0));
+        let (done, breakdowns) = take(false);
+        assert!(done == Ok(()) && (99_000..101_000).contains(&breakdowns), "{breakdowns}");
+    }
+}

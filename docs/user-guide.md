@@ -266,7 +266,7 @@ placeholder or a value no tag names, which a run with `--bands` tests at their b
 | `settling-angle` | `dwell_angle_error_peak_rad` | `ratings.settling_tolerance_rad` | rad |
 | `tracking` | `tracking_error_peak_m` | `ratings.tracking_tolerance_m` (no shipped config sets it) | m |
 | `tracking-angle` | `tracking_angle_error_peak_rad` | `ratings.tracking_tolerance_rad` (no shipped config sets it) | rad |
-| `gripper-hold` | the most the held part asks of a vacuum cup, m (a_z + g) + m |a_xy| / μ (with `effects.gripper_time`) | its hold A p_hold over `ratings.gripper_safety_factor` | N |
+| `gripper-hold` | the most the held part asks of a vacuum cup, m (a_z + g) + m |a_xy| / μ (with a vacuum `[gripper]`) | its hold A p_hold over `ratings.gripper_safety_factor` | N |
 | `belt-tension` | highest belt tension | `ratings.belt_max_tension_n` | N |
 | `belt-least-tension` | lowest belt tension | `ratings.belt_min_tension_n` | N |
 | `gearbox-radial-load` | `radial_load_peak_n` | `ratings.shaft_max_radial_load_n` | N |
@@ -2065,19 +2065,19 @@ Conveyor: picks, tracking error during the grip along the belt, parts missed 63.
 
 ```text
 $ sim-cli line examples/line.toml --full 5
-way,kind,name,parts,lost,picked,picks_per_min,busy,pass_s
-quick,belt,in,5397.0,5.2,,,,
-quick,machine,first,,,3769.6,62.83,0.9861,0.9418
-quick,machine,second,,,1622.6,27.04,0.4247,0.9426
-Parts nobody took (95 % confidence): 0.10 % ± 0.05 %
-Picks a minute, all machines together: 89.9 ± 0.8
+way,kind,name,parts,lost,picked,picks_per_min,busy,pass_s,down,blocked,starved,oee
+quick,belt,in,5397.0,5.2,,,,,,,,
+quick,machine,first,,,3769.6,62.83,0.9861,0.9418,0.0000,0.0000,0.0139,0.9513
+quick,machine,second,,,1622.6,27.04,0.4247,0.9426,0.0000,0.0000,0.5753,0.4095
+Parts nobody took (95 % confidence): 0.10 % (0.05 to 0.15 %)
+Picks a minute, all machines together: 89.9 (89.1 to 90.7)
 ...
 Least distance between two machines: first / second: 457 mm (1.85 s)
 ```
 
 - **The quick way** goes from pass to pass with the machines' own pass planner: eight runs of an hour in some seconds. Each run has other parts, and what is said is their mean with its 95 % confidence interval. `--repeats` and `--time` change how many and how long.
 - **`--full S`** also simulates every machine in full, all in step, for S seconds: the least distance between two machines, and each motor's effective and peak torque. The passes of the two ways agree within 2 %.
-- **`--size`** tries the numbers of machines, spacings and belt speeds of the file's `[size]` and names the fewest machines that surely (99 %) lose no more than `max_loss` of the parts; `--write FILE` keeps that line. A line gets more runs, up to 48, until its range lies on one side of `max_loss`; one that is still open then is named as undecided and not taken. Without a line that fits the exit code is 1. A line with buffers is not sized.
+- **`--size`** tries the numbers of machines, spacings and belt speeds of the file's `[size]` and names the fewest machines that surely (99 %) lose no more than `max_loss` of the parts; `--write FILE` keeps that line. A line gets more runs, up to 48, until its range lies on one side of `max_loss`; one that is still open then is named as undecided and not taken. Without a line that fits the exit code is 1. A line with buffers is not sized. A run lasts ten minutes, with breakdowns five of their intervals and at most 28 hours.
 - In the app the tab Design has a section *A line of several machines*: the same numbers, and *Simulate in full* records the line and plays it in the 3D view in place of the machine. It takes longer than the time it shows, so it is a recording and not live.
 - **Buffers and breakdowns**: a machine with `into` places into a `[[buffer]]` and waits where that is full, one with `from` takes from it and waits where it is empty. `mtbf_s` and `mttr_s` let a machine break down by chance, after that long of running and for that long on average. The columns say what each machine did with its time: `busy`, `down`, `blocked`, `starved`, and `oee`, its picks against those of a machine that never stands. [`examples/line-buffer.toml`](../examples/line-buffer.toml) has two deltas with a buffer between them. How often your machines stand is your own records' to say: the example's values are made up.
 - **How sure it is**: behind each mean stands the range the true value lies in with 95 % confidence. Runs that lost nothing do not prove that nothing is ever lost, so the range then ends at what they can rule out. A single run (`--repeats 1`) has no range, and the text says so.
@@ -2094,7 +2094,7 @@ A line file:
 | `lateral_m`, `turn_rad`, `camera_error_m`, `kinds` | How far beside the belt's middle and how turned a part lies at most, how far off the camera is, and the kinds with their shares (`{ a = 1, b = 3 }`) |
 | `[[machine]]` `name`, `machine`, `config`, `set`, `belt`, `at_m` | A machine id or machine file, its config (which needs a `[conveyor]`; files are looked for beside the line file), changes as with `--set`, its belt, and where the machine's zero stands along it. Belt speed, parts and where the belt runs come from the line |
 | `from`, `into` | On a machine: the buffer it takes from, in place of `belt` and `at_m`, and the one it places into |
-| `mtbf_s`, `mttr_s` | On a machine, both or none: how long it runs on average between two breakdowns, and how long a repair takes |
+| `mtbf_s`, `mttr_s` | On a machine, both or none: how long it runs on average between two breakdowns, and how long a repair takes (1 to 1e9 s, 1 to 1e6 s) |
 | `[[buffer]]` `name`, `capacity`, `start_parts`, `at_m` | A store between machines: how many parts it holds, how many are in it at the start (0), and where they are taken ([x, y, z]) |
 | `turned`, `places` | Stands on the other side of the belt (half a turn); which kinds it takes and where it puts each (`{ a = [0.1, -0.3, -0.8] }`), without it every kind |
 | `[[zone]]` `name`, `centre_m`, `size_m`, `machines` | A room only one of these machines may be in at a time; the others wait outside |
