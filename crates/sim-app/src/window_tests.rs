@@ -2484,7 +2484,7 @@ fn a_target_is_dragged_by_its_sphere_and_a_click_adds_after_the_one_asked_for() 
     let mut d = Driver::new();
     d.tab("ui-parameters");
     let before = d.state().model.waypoints();
-    let header = format!("{} ({})", d.tr("ui-path"), before.len());
+    let header = format!("{} ({})", d.tr("ui-path-targets"), before.len());
     d.click(Role::Button, &header);
     d.settle();
     let label = d.tr("ui-path-place");

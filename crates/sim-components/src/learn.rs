@@ -25,7 +25,7 @@
 //! Only a pass that repeats can be learnt: two passes without a correction must have the same setpoints to `SAME` and the
 //! same length. What still differs between their errors (`floor`) no learning takes away.
 
-use crate::analysis::{TRAJECTORY_REST_S, on_all_cores};
+use crate::analysis::{TRAJECTORY_REST_S, check_cancelled, on_all_cores};
 use crate::shapes::mul;
 use crate::sim::Sim;
 use crate::{Command, CommandError};
@@ -91,6 +91,8 @@ impl Default for Settings {
 pub const SAFE: f64 = 0.9;
 /// Below this corner nothing of a cycle is learnt: it is refused.
 pub const LOWEST_CUTOFF_HZ: f64 = 5.0;
+/// The highest corner that may be asked for, Hz: above any loop of a servo axis, and the work grows with it.
+pub const HIGHEST_CUTOFF_HZ: f64 = 500.0;
 /// At how many places of the pass the loop is measured.
 const PLACES: usize = 6;
 /// How far two setpoints of passes that repeat may lie apart, in the axis's unit.
@@ -219,6 +221,7 @@ fn spectrum(x: &[f64], bins: usize) -> Vec<C> {
     let turn: Vec<C> = (0..n).map(|k| (TAU * k as f64 / n as f64).sin_cos()).map(|(s, c)| [c, -s]).collect();
     (0..bins)
         .map(|m| {
+            check_cancelled();
             x.iter().enumerate().fold([0.0, 0.0], |sum, (k, v)| {
                 let t = turn[m * k % n];
                 [sum[0] + v * t[0], sum[1] + v * t[1]]
@@ -232,6 +235,7 @@ fn signal(s: &[C], n: usize) -> Vec<f64> {
     let turn: Vec<C> = (0..n).map(|k| (TAU * k as f64 / n as f64).sin_cos()).map(|(s, c)| [c, s]).collect();
     (0..n)
         .map(|k| {
+            check_cancelled();
             let sum: f64 = s
                 .iter()
                 .enumerate()
@@ -494,7 +498,7 @@ impl Runner {
     fn step(&mut self) -> Result<(), ConfigError> {
         self.sim.step();
         if self.sim.step.is_multiple_of(4096) {
-            crate::analysis::check_cancelled();
+            check_cancelled();
         }
         let failed = |key| Err(ConfigError::Part(key, String::new()));
         if !self.sim.control.enabled() {
@@ -551,7 +555,7 @@ pub fn learn(entry: &MachineEntry, cfg: &Config, settings: Settings) -> Result<L
     let cfg = &crate::catalog::resolve(entry, cfg)?;
     for (name, bad) in [
         ("gain", !(settings.gain > 0.0 && settings.gain.is_finite())),
-        ("cutoff_hz", !(settings.cutoff_hz >= LOWEST_CUTOFF_HZ && settings.cutoff_hz.is_finite())),
+        ("cutoff_hz", !(LOWEST_CUTOFF_HZ..=HIGHEST_CUTOFF_HZ).contains(&settings.cutoff_hz)),
         ("passes", settings.passes == 0 || settings.passes > 200),
     ] {
         if bad {
@@ -588,6 +592,7 @@ pub fn learn(entry: &MachineEntry, cfg: &Config, settings: Settings) -> Result<L
     // Per bin the loop at every place, and the inverse of their mean.
     let loops: Vec<(Vec<M>, M)> = (0..bins(n, cycle, settings.cutoff_hz))
         .map(|m| {
+            check_cancelled();
             let at = |p: &Vec<Vec<Answer>>| p.iter().map(|r| r.iter().map(|x| x.at(hz(m))).collect()).collect();
             let all: Vec<M> = places.iter().map(at).collect();
             let mean = |a: usize, b: usize| {
@@ -604,6 +609,7 @@ pub fn learn(entry: &MachineEntry, cfg: &Config, settings: Settings) -> Result<L
         ways.turning.iter().map(|turns| if *turns && !ways.angle { TURN_LEVER_M } else { 1.0 }).collect();
     let judged = |cutoff: f64| -> Vec<(f64, f64)> {
         let worst = |m: usize| {
+            check_cancelled();
             let (all, inverse) = &loops[m];
             all.iter()
                 .map(|real| factor(hz(m), cutoff, settings.gain, inverse, real, &size))
