@@ -4,6 +4,7 @@
 
 use crate::analysis::{LoopMargins, check_cancelled, judged_loop_margins, plan_steps, step_done};
 use crate::catalog::{motor_config, resolve};
+use crate::finding::{Finding, Findings};
 use sim_core::{Config, ConfigError, MachineEntry};
 use toml::Value;
 
@@ -137,6 +138,13 @@ pub struct Notch {
     pub gain_factor: f64,
 }
 
+impl Notch {
+    /// The argument of "tune-notch", for the motor `id`.
+    pub fn text(&self, id: &str) -> String {
+        format!("{id}: {:.1} Hz, {:.1} Hz, {:.2}", self.frequency_hz, self.bandwidth_hz, self.gain_factor)
+    }
+}
+
 /// The result of `velocity_loops`.
 #[derive(Debug, Clone)]
 pub struct Tuned {
@@ -173,6 +181,45 @@ impl Tuned {
                     None => out.push(format!("{}=0.0", key("notch_frequency_hz"))),
                 }
             }
+        }
+        out
+    }
+}
+
+impl Tuned {
+    /// What the tuning did, for the app and a report: per motor the gains and the least margins over the poses, before and
+    /// after, and the notches.
+    pub fn findings(&self, targets: &Targets) -> Findings {
+        let mut out = Findings::new("tune-title");
+        for m in &self.motors {
+            let mut row = |quantity, before: f64, after: f64, unit, least: Option<f64>| {
+                let row = Finding::new(quantity, &m.id, after, unit);
+                let row = Finding { before: Some(before), ..row };
+                out.rows.push(match least {
+                    // No gain crossover: there is no phase to judge.
+                    Some(least) if !after.is_nan() => row.at_least(least),
+                    _ => row,
+                });
+            };
+            let (before, after) = (&m.before_least, &m.after_least);
+            row("tune_kp", m.before.kp, m.after.kp, "N m s/rad", None);
+            if m.after.kv != m.before.kv {
+                row("tune_kv", m.before.kv, m.after.kv, "1/s", None);
+            }
+            row("tune_phase_margin", before.phase_deg, after.phase_deg, "deg", Some(targets.phase_margin_deg));
+            row("tune_gain_margin", before.gain_db, after.gain_db, "dB", Some(targets.gain_margin_db));
+            if m.lowered_in_joint_check {
+                out.note("tune-lowered", &m.id);
+            }
+        }
+        for n in &self.notches {
+            let id = &self.motors[n.motor].id;
+            out.rows.push(Finding::new("tune_notch", id, n.frequency_hz, "Hz"));
+            out.rows.push(Finding::new("tune_notch_width", id, n.bandwidth_hz, "Hz"));
+            out.note("tune-notch", n.text(id));
+        }
+        if !self.met {
+            out.note("tune-not-met", "");
         }
         out
     }

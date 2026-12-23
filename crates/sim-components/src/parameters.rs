@@ -94,6 +94,25 @@ pub struct Row {
     pub basis: Basis,
 }
 
+/// The list as a table to read, its head first: motor, setting, value, parameter with its name and value, and the basis.
+pub fn table_text(rows: &[Row], tr: &sim_core::Translations) -> Vec<Vec<String>> {
+    use crate::finding::shown;
+    let heads = ["motor", "setting", "value", "parameter", "value", "basis"];
+    let head = heads.map(|h| tr.tr(&format!("parameters-head-{h}")).to_string()).to_vec();
+    let with_unit = |value: f64, unit: &str| format!("{} {unit}", shown(value)).trim_end().to_string();
+    let row = |r: &Row| {
+        vec![
+            r.motor.clone(),
+            r.key.to_string(),
+            with_unit(r.value, r.unit),
+            format!("{} {}", r.parameter, r.name).trim().to_string(),
+            r.parameter_value.map_or(String::new(), |v| with_unit(v, &r.parameter_unit)),
+            tr.tr(&format!("parameters-basis-{}", r.basis.name())).to_string(),
+        ]
+    };
+    std::iter::once(head).chain(rows.iter().map(row)).collect()
+}
+
 /// Why a list could not be made.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Error {
@@ -104,6 +123,18 @@ pub enum Error {
     UnknownDrive(String),
     /// The motor is not a rotary servo motor (its id).
     NotRotaryServo(String),
+}
+
+impl Error {
+    /// The translation key of its sentence, and the argument.
+    pub fn message(&self) -> (&'static str, &str) {
+        match self {
+            Self::Config(e) => (e.key(), e.detail()),
+            Self::NoDrive(motor) => ("parameters-no-drive", motor),
+            Self::UnknownDrive(article) => ("parameters-unknown-drive", article),
+            Self::NotRotaryServo(motor) => ("parameters-not-servo", motor),
+        }
+    }
 }
 
 impl From<ConfigError> for Error {

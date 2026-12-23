@@ -5,9 +5,10 @@
 //! times per revolution, or a stretch of an axis's travel that shows it each time the axis goes through (`pattern`). What goes with the
 //! speeds and accelerations alone is a level. Where it is none of these, that is said: a wrong place costs more than none.
 
-use crate::analysis::check_cancelled;
+use crate::analysis::{check_cancelled, on_all_cores};
 use crate::disturb::Element;
 use crate::pattern;
+use crate::report::Block;
 use crate::sim::Sim;
 use crate::{Command, CommandError};
 use sim_core::i18n::Translations;
@@ -90,9 +91,10 @@ pub struct Diagnosis {
     pub compared_s: f64,
     /// When the faulty machine left the healthy one's motion, s: the place is looked for up to there.
     pub parted_s: Option<f64>,
-    axes: Vec<&'static str>,
-    units: Vec<&'static str>,
-    motors: Vec<&'static str>,
+    /// The ids of the axes and motors the places name by number, and the axes' units.
+    pub axes: Vec<&'static str>,
+    pub units: Vec<&'static str>,
+    pub motors: Vec<&'static str>,
 }
 
 struct Run {
@@ -282,16 +284,10 @@ pub fn diagnose(entry: &MachineEntry, cfg: &Config) -> Result<Diagnosis, ConfigE
     if Sim::new(entry, cfg)?.injection.faults.is_empty() {
         return Err(ConfigError::Part("diagnose-none", String::new()));
     }
-    let (faulty, healthy) = if std::thread::available_parallelism().is_err() {
-        (record(entry, cfg), record(entry, &sound))
-    } else {
-        std::thread::scope(|scope| {
-            let other = scope.spawn(|| record(entry, &sound));
-            let faulty = record(entry, cfg);
-            (faulty, other.join().expect("a run of the cycle panicked"))
-        })
-    };
-    let ((faulty, sim), (healthy, _)) = (faulty?, healthy?);
+    // Both on threads of the job, so that a cancel ends both.
+    let mut runs = on_all_cores(2, |i| record(entry, [cfg, &sound][i])).into_iter();
+    let mut next = || runs.next().expect("two runs");
+    let ((faulty, sim), (healthy, _)) = (next()?, next()?);
     let signals = sim.signal_infos();
     let n = faulty.rows.len().min(healthy.rows.len());
     let column = |run: &Run, i: usize| -> Vec<f64> { run.rows[..n].iter().map(|r| r[i]).collect() };
@@ -411,5 +407,18 @@ impl Diagnosis {
         }
         out.extend(self.findings[1..].iter().map(|f| tr.tr_arg("diagnose-next", &figures(f))));
         out
+    }
+
+    /// The diagnosis as a part of a report (`report::study`): the signals as a table, then its `lines`.
+    pub fn blocks(&self, tr: &Translations) -> Vec<Block> {
+        let titles =
+            ["diagnose-signal", "diagnose-healthy", "diagnose-faulty", "diagnose-difference", "diagnose-share"];
+        let rows = self.findings.iter().map(|f| {
+            let value = |v: f64| format!("{} {}", crate::finding::shown(v), f.signal.unit);
+            let share = format!("{:.1} %", 100.0 * f.share);
+            (vec![f.signal.id.clone(), value(f.healthy), value(f.faulty), value(f.difference), share], false)
+        });
+        let table = Block::Table(titles.map(|key| tr.tr(key).to_string()).to_vec(), rows.collect());
+        std::iter::once(table).chain(self.lines(tr).into_iter().map(Block::Text)).collect()
     }
 }

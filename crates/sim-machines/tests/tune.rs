@@ -51,6 +51,13 @@ fn a_gain_divided_by_four_is_raised_to_one_that_meets_the_targets() {
     assert_eq!(tuned.config.f64(KP).unwrap(), after);
     let (phase, gain, stable) = least(entry, &tuned.config);
     assert!(stable && phase >= 35.0 && gain >= 6.0, "{phase} degrees, {gain} dB");
+    // The findings the app and a report show: the gain before and after, the margins against the targets.
+    let found = tuned.findings(&Targets::default());
+    let row = |quantity: &str| found.rows.iter().find(|r| r.quantity == quantity).unwrap();
+    assert_eq!((row("tune_kp").before, row("tune_kp").value), (Some(shipped / 4.0), after));
+    assert_eq!(row("tune_phase_margin").value, tuned.motors[0].after_least.phase_deg);
+    assert!(found.passed(), "{:?}", found.rows);
+    assert!(!tuned.findings(&Targets { gain_margin_db: 80.0, ..Targets::default() }).passed());
     // The words that make the config say the same.
     assert!(tuned.settings().iter().any(|s| s.starts_with(&format!("{KP}="))), "{:?}", tuned.settings());
 }

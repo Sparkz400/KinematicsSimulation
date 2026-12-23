@@ -20,7 +20,7 @@ import kinematics_sim as ks
 # The tests name no machine (a rule of the architecture test): the first and the last of the registry.
 FIRST, LAST = ks.machines()[0]["id"], ks.machines()[-1]["id"]
 ROOT = Path(__file__).resolve().parents[3]
-CLI = ROOT / "target" / "release" / ("sim-cli.exe" if os.name == "nt" else "sim-cli")
+CLI = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "release" / ("sim-cli.exe" if os.name == "nt" else "sim-cli")
 
 
 def cli(*args: str) -> list[dict[str, str]]:
