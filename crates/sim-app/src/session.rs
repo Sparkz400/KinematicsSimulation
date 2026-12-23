@@ -37,6 +37,8 @@ pub enum Event {
     TrailStart(Option<[f64; 3]>),
     /// Where the tool has been since, in order: a point per 0.1 mm of travel, from every simulation step.
     Trail(Vec<[f64; 3]>),
+    /// The cycle has gone on to this segment (`None`: it stands), at this simulated time in s.
+    Segment(Option<usize>, f64),
     /// A refused command, as a translation key and a detail.
     Refused(&'static str, String),
     Limits(Vec<LimitViolation>),
@@ -205,6 +207,8 @@ pub struct Runner {
     /// newest is for: the path the plan has drawn, which the travelled path is measured against.
     drawn: VecDeque<Vec<f64>>,
     drawn_at: f64,
+    /// The pass and segment of the cycle last told (`Event::Segment`): with the pass, one segment alone changes too.
+    segment: Option<(u64, usize)>,
 }
 
 impl Runner {
@@ -224,6 +228,7 @@ impl Runner {
             trail_restarted: false,
             drawn: VecDeque::new(),
             drawn_at: 0.0,
+            segment: None,
         })
     }
 
@@ -317,6 +322,12 @@ impl Runner {
         let mut travelled = Vec::new();
         for _ in 0..(seconds / self.sim.dt).round() as u64 {
             self.sim.step();
+            let control = &self.sim.control;
+            let segment = control.cycle_segment().map(|i| (control.cycle_passes(), i));
+            if segment != self.segment {
+                self.segment = segment;
+                events.push(Event::Segment(segment.map(|s| s.1), self.sim.time()));
+            }
             // A new setpoint, for the time at the start of the step (the profile runs first in it).
             if self.recording && self.drawn.back() != Some(&self.sim.control.set_pos) {
                 if self.drawn.len() == DRAWN {

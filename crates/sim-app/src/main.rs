@@ -158,10 +158,10 @@ const START_YAW: f32 = 0.5;
 const START_PITCH: f32 = 0.3;
 
 /// The view's height in logical pixels the camera leaves free of the machine at the top and at the bottom when it
-/// frames it (`orbit::frame`): the folded controls' row on top and the timeline below are each some 36 pixels tall and
-/// 10 from the edge. Framed in the whole height, a tall machine (the six-axis arm) had its top under the controls and
+/// frames it (`orbit::frame`): the folded controls' row on top is some 36 pixels tall, the timeline below with the
+/// cycle's bars some 95, and both are 10 from the edge. Framed in the whole height, a tall machine (the six-axis arm) had its top under the controls and
 /// its base under the timeline.
-const OVERLAY_ROOM: f32 = 56.0;
+const OVERLAY_ROOM: [f32; 2] = [56.0, 112.0];
 
 /// The planned path's line (`draw_paths`): wider than the travelled one and a little behind it, so that both show
 /// where the tool follows the plan. Drawn as the other lines, at the same depth the travelled line lost the depth
@@ -759,6 +759,10 @@ fn draw_paths(state: Res<State>, mut gizmos: Gizmos, mut wide: Gizmos<PathGizmos
         for (i, place) in places.iter().enumerate() {
             gizmos.sphere(Isometry3d::from_translation(*place), if i == 0 { 0.016 } else { 0.011 }, palette(ui::PLAN));
         }
+    }
+    // The target of the segment open under the bars.
+    if let Some(at) = state.panels.segment.and_then(|i| state.model.waypoint_places().get(i).copied()) {
+        gizmos.sphere(Isometry3d::from_translation(to_bevy(at)), 0.02, palette(ui::chalk()));
     }
     if let Some((from, to, _)) = scene.clearance {
         gizmos.line(to_bevy(from), to_bevy(to), palette(ui::LIMIT));
@@ -1446,7 +1450,7 @@ fn orbit_camera(
     if right > left && bottom > top {
         let (size, ortho) = (Vec2::new(right - left, bottom - top), state.overlays.ortho);
         if state.fit || (!state.moved && *last_view != (size, ortho)) {
-            let free = ((size.y - 2.0 * OVERLAY_ROOM) / size.y).max(0.5);
+            let free = OVERLAY_ROOM.map(|room| (1.0 - 2.0 * room / size.y).max(0.4));
             if let Some(framed) = orbit::frame(&state.outline, rotation, size.x / size.y, free, ortho) {
                 (orbit.target, orbit.distance) = framed;
                 (state.fit, state.moved) = (false, false);
@@ -1741,7 +1745,11 @@ fn panels(
         let area = egui::Area::new("timeline".into())
             .pivot(egui::Align2::LEFT_BOTTOM)
             .fixed_pos(egui::pos2(left.right() + 10.0, view_bottom - 10.0));
-        area.show(ctx, |ui| ui::timeline(ui, &state.model, state.timeline, span, width, &mut actions)).response.rect
+        let shown = area.show(ctx, |ui| {
+            ui::cycle::bars(ui, &state.model, state.panels, state.timeline.time.is_none(), width, &mut actions);
+            ui::timeline(ui, &state.model, state.timeline, span, width, &mut actions)
+        });
+        shown.response.rect
     });
     // The tool view in the view's bottom right corner, above the timeline.
     let tool_picture = (state.overlays.tool_view && !recording && !simple).then(|| {
@@ -2050,6 +2058,7 @@ fn panels(
             Action::DiagnoseFaults => model.diagnose_faults(),
             Action::RemoveFault(i) => model.remove_fault(i),
             Action::RemoveWaypoint(i) => model.remove_waypoint(i),
+            Action::Segments(list, same) => model.write_segments(list, same.as_deref()),
             Action::FindRoute => model.find_route(),
             Action::ApplyRoute => model.apply_route(),
             Action::DiscardRoute => model.route = None,
@@ -2439,7 +2448,8 @@ const HIDDEN_LABEL_RADIUS: f32 = 10.0;
 /// SIM_APP_ZOOM (a factor) goes that much nearer, to the part of SIM_APP_PART where one is given.
 /// SIM_APP_CHECK (a check's name, e.g. "motor-peak") opens that check in the tools panel; SIM_APP_TAB (cycle, effects,
 /// search, path, trace, sweep, tuning, runs (with the runs in the bottom panel) or views) opens that tab of it,
-/// SIM_APP_SETUP (motion, effects, parameters or config) that of the setup panel, SIM_APP_SIZE ("1280x720") sizes the
+/// SIM_APP_SETUP (motion, effects, parameters or config) that of the setup panel, SIM_APP_SEGMENT (a number from 1)
+/// that segment of the cycle under its bars, SIM_APP_SIZE ("1280x720") sizes the
 /// window,
 /// SIM_APP_SIMPLE shows the simple mode in place of the panels, with what its words ask for (below).
 /// SIM_APP_THEME=light shows the light theme, and SIM_APP_WORKSPACE_Z (in the third axis's unit) sets
@@ -2549,6 +2559,7 @@ fn developer_hooks(
             {
                 state.panels.setup = tab;
             }
+            state.panels.segment = asked("SIM_APP_SEGMENT").and_then(|n| n.parse::<usize>().ok()?.checked_sub(1));
             state.panels.light = asked("SIM_APP_THEME").is_some_and(|theme| theme == "light");
             state.themed = false;
             // SIM_APP_SIMPLE: the simple mode, as words: "start" (its cycle is run and judged), "fix" (and then made to

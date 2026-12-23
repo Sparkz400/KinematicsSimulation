@@ -3004,3 +3004,49 @@ fn run_refuses_times_out_of_range() {
         assert!(text(&out.stderr).contains(bad[0]), "{bad:?}: {}", text(&out.stderr));
     }
 }
+
+/// `parts` on the second machine of the list (one motor) with the 1FK2104-5AK and a drive named: a line each, the motor's
+/// 2.85 kg from its row; priced at 700 and 120 the total 820 is on the error stream; a list without the drive leaves its
+/// price empty and names it in place of a total. A config that names no part has no line and says so.
+#[test]
+fn parts_lists_what_the_config_names_with_the_users_prices() {
+    let (id, drive) = (MACHINES[1].id, sim_components::catalog::paired_drive("1FK2104-5AK", "400v"));
+    let dir = std::env::temp_dir().join(format!("sim-cli-parts-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let list = |prices: &str| {
+        let path = dir.join("prices.csv");
+        std::fs::write(&path, format!("part_number,price\n{prices}")).unwrap();
+        let out = cli(&["parts", id, "--motor", "1FK2104-5AK", "--drive", drive, "--prices", &path.to_string_lossy()]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        (text(&out.stdout).lines().map(String::from).collect::<Vec<_>>(), text(&out.stderr))
+    };
+    let (lines, said) = list(&format!("1FK2104-5AK,700\n{drive},120\n"));
+    assert_eq!(lines[0], "part,part_number,count,maker,mass_kg,table,price");
+    assert_eq!(lines[1], "motor,1FK2104-5AK,1,siemens,2.85,siemens/motors_s210.csv,700.00");
+    assert_eq!(lines[2], format!("drive,{drive},1,siemens,,siemens/converters_s210.csv,120.00"));
+    assert!(lines.len() == 3 && said.contains("820.00"), "{lines:?} {said}");
+    let (lines, said) = list("1FK2104-5AK,700\n");
+    assert!(lines[2].ends_with(',') && said.contains(drive) && !said.contains("700"), "{lines:?} {said}");
+    std::fs::remove_dir_all(&dir).ok();
+    let none = cli(&["parts", id]);
+    assert_eq!(text(&none.stdout).lines().count(), 1);
+    assert!(text(&none.stderr).contains("[parts]"), "{}", text(&none.stderr));
+}
+
+/// `--resize` takes what hangs on a dimension along; a command for several machines, and a value that does not read, are
+/// refused. (The laws themselves: `sim-machines/tests/design.rs`.)
+#[test]
+fn resize_changes_a_dimension_with_what_hangs_on_it() {
+    let entry = MACHINES.iter().find(|e| !e.design.is_empty()).unwrap();
+    let dimension = sim_components::design::dimensions(entry).remove(0);
+    let value = entry.config().f64(&dimension.key).unwrap() * 1.1;
+    let peak = |option: &str| {
+        let out = cli(&["verdicts", entry.id, option, &format!("{}={value}", dimension.key)]);
+        assert_judged(&out);
+        text(&out.stdout).lines().find(|l| l.starts_with("motor-peak,")).unwrap().to_string()
+    };
+    assert_ne!(peak("--resize"), peak("--set"), "the masses do not follow");
+    for args in [["verdicts", entry.id, "--resize", "nonsense"], ["verdicts", entry.id, "--resize", "a=b"]] {
+        assert_eq!(cli(&args).status.code(), Some(2), "{args:?}");
+    }
+}

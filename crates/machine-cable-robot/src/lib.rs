@@ -86,6 +86,7 @@ pub static PLANAR: MachineEntry = MachineEntry {
     default_config: concat!(include_str!("../config/common.toml"), "\n", include_str!("../config/planar.toml")),
     i18n: I18N,
     simple: include_str!("../simple/cable-planar.toml"),
+    design: "",
     build,
     suite_configs: || suite_configs(&PLANAR),
 };
@@ -96,6 +97,7 @@ pub static SPATIAL: MachineEntry = MachineEntry {
     default_config: concat!(include_str!("../config/common.toml"), "\n", include_str!("../config/spatial.toml")),
     i18n: I18N,
     simple: include_str!("../simple/cable-spatial.toml"),
+    design: "",
     build,
     suite_configs: || suite_configs(&SPATIAL),
 };

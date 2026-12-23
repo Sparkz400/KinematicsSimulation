@@ -1960,6 +1960,18 @@ The gripper of the `[[cycle.segment]]` cycle, with `effects.gripper_time` (in `s
 
 With the example the cup grips in 0.12 ln(80/20) = 0.166 s, lets go in 0.03 ln 8 = 0.062 s and holds 42.4 N. No vendor table of cups and generators is in `catalog/` yet: the example values are typical of vendors' catalogues (Festo, Schmalz, Piab) but not taken from one.
 
+## `design.toml`
+
+Not part of a config: the dimensions `--resize` may change on a machine and what of its config hangs on each, next to its
+crate's config. Today the three-arm delta has one. A value is multiplied by 1 − share + share · r^power, r the dimension's new
+over its old value.
+
+| Key | Meaning |
+| --- | --- |
+| `stays` | The numbers beside the scaled ones that hang on no dimension; a test looks that none is forgotten. |
+| `[[dimension]]` | One dimension: `key`, its config value, and `min` and `max`, the range it may take [estimate]. |
+| `scales` | What hangs on it: `key`, `power` and `share`, the part of the value that follows (1 where left out). Its `[bounds]` follow in proportion. |
+
 ## `simple.toml`
 
 Not part of a config: what a machine built into the app offers the app's simple mode, next to its crate's config

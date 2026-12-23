@@ -114,7 +114,7 @@ pub struct Offer {
     pub start: toml::Table,
 }
 
-fn number(v: &Value) -> Option<f64> {
+pub fn number(v: &Value) -> Option<f64> {
     v.as_float().or_else(|| v.as_integer().map(|i| i as f64))
 }
 

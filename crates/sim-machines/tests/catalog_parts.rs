@@ -2,7 +2,7 @@
 //! catalogue rows or a hand calculation.
 
 use sim_components::catalog::{
-    Candidate, apply_belt, apply_drive, apply_motor, paired_drive, resolve, search_axes, search_motors,
+    Candidate, apply_belt, apply_drive, apply_motor, paired_drive, parts_list, resolve, search_axes, search_motors,
 };
 use sim_core::Config;
 use std::path::Path;
@@ -888,4 +888,63 @@ fn the_axis_search_rules_out_by_catalogue_numbers_and_adds_the_axis_weight() {
     assert!(!kept(&found, "EGC-TB-KF-70").contains(&"axis-mass"));
     let gantry = search_axes(&machine_t_gantry::ENTRY, &exct_30(), "400v", &|a| a == "1FK2205-4AF", None);
     assert!(kept(&gantry, "EXCT-30").contains(&"axis-friction") && !kept(&gantry, "EXCT-30").contains(&"axis-mass"));
+}
+
+/// The parts list of a T-gantry (two motors, 1 m by 0.5 m of stroke), by hand from the catalogue's rows:
+///
+/// ```text
+/// 2 x 1FK2104-5AK          2 x 2.85 kg = 5.7 kg; with its brake 2 x 3.7 = 7.4 kg
+/// 2 x NRK070-04-5          2 x 1.4 kg  = 2.8 kg
+/// 2 x 6SL3210-5HB10-8UF0   no weight in the table
+/// 1 x EXCT-30              25.38 + 14.8 x 1 + 3.7 x 0.5 = 42.03 kg
+/// 1 x AT5-28               no weight: no config has its length (28 mm is between the table's widths)
+/// ```
+///
+/// Motor B with a motor of its own takes one off the first line and brings one more; a config that names nothing has none.
+#[test]
+fn the_parts_list_counts_and_weighs_what_the_config_names() {
+    let entry = &machine_t_gantry::ENTRY;
+    let list = |lines: &[&str]| {
+        let mut cfg = entry.config();
+        for line in lines {
+            cfg.set_text(line).unwrap();
+        }
+        let resolved = resolve(entry, &cfg).unwrap();
+        parts_list(entry, &cfg, &resolved)
+            .unwrap()
+            .into_iter()
+            .map(|p| (p.kind, p.name.clone(), p.count, p.mass_kg.map(|m| (m * 1e6).round() / 1e6), p.maker(), p.table))
+            .collect::<Vec<_>>()
+    };
+    let named = [
+        "parts.motor = \"1FK2104-5AK\"",
+        "parts.gearbox = \"NRK070-04-5\"",
+        "parts.drive = \"6SL3210-5HB10-8UF0\"",
+        "parts.axis = \"EXCT-30\"",
+        "parts.belt = \"AT5-28\"",
+    ];
+    let line = |kind, name: &str, count, mass, table: &'static str| {
+        (kind, name.to_string(), count, mass, table.split('/').next().unwrap(), table)
+    };
+    let motor = |mass| line("motor", "1FK2104-5AK", 2.0, Some(mass), "siemens/motors_s210.csv");
+    let rest = [
+        line("gearbox", "NRK070-04-5", 2.0, Some(2.8), "siemens/gearbox_nrk.csv"),
+        line("drive", "6SL3210-5HB10-8UF0", 2.0, None, "siemens/converters_s210.csv"),
+        line("axis", "EXCT-30", 1.0, Some(42.03), "festo/belt_axes.csv"),
+        line("belt", "AT5-28", 1.0, None, "megadyne/belts.csv"),
+    ];
+    let with = |first| std::iter::once(first).chain(rest.iter().cloned()).collect::<Vec<_>>();
+    assert_eq!(list(&named), with(motor(5.7)));
+    let brake: Vec<&str> = named.iter().copied().chain(["parts.motor_brake = true"]).collect();
+    assert_eq!(list(&brake), with(motor(7.4)));
+    assert!(list(&[]).is_empty());
+
+    let second = (entry.build)(&entry.config()).unwrap().motors()[1].id;
+    let own = format!("{}\n[parts.{second}]\nmotor = \"1FK2205-4AF\"\n", entry.default_config);
+    let mut cfg = Config::parse(&own).unwrap();
+    cfg.set_text("parts.motor = \"1FK2104-5AK\"").unwrap();
+    let resolved = resolve(entry, &cfg).unwrap();
+    let found: Vec<(String, f64)> =
+        parts_list(entry, &cfg, &resolved).unwrap().into_iter().map(|p| (p.name, p.count)).collect();
+    assert_eq!(found, [("1FK2104-5AK".to_string(), 1.0), ("1FK2205-4AF".to_string(), 1.0)]);
 }

@@ -11,8 +11,8 @@ payload_kg = 1.0
 cycle_time_s = 1.5
 # Optional: points the way across passes through, here a rise in the middle (on each machine with an axis z).
 # via = [[0.0, 0.0, 0.0]]
-# Optional: settings made on every machine's config, e.g. the cycle timed at the motor limits once that exists:
-# set = ['cycle.timing = "time_optimal"']
+# Optional: settings made on every machine's config, e.g. the cycle timed at the motor limits:
+# set = ['profile.cycle_timing = "time_optimal"']
 # Optional: an origin of a machine's own, one value per axis of its tool coordinates (here x, z of the T gantry).
 # [origin]
 # t-gantry = [0.5, 0.2]
