@@ -581,7 +581,10 @@ pub enum ViewJob {
     /// The commissioning tab's (`practice::study`).
     Tolerances,
     Safety,
+    Stop,
     Electrics,
+    Accuracy,
+    Performance,
     Measure,
     Calibrate,
     CoupledMargins,
@@ -698,7 +701,10 @@ impl Views {
             }
             ViewJob::Tolerances
             | ViewJob::Safety
+            | ViewJob::Stop
             | ViewJob::Electrics
+            | ViewJob::Accuracy
+            | ViewJob::Performance
             | ViewJob::Measure
             | ViewJob::Calibrate
             | ViewJob::CoupledMargins

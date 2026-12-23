@@ -1,5 +1,5 @@
-//! The commissioning tab: safety distance, cables and cabinet, measuring runs with how exact the model is, the geometry from
-//! measured poses, and the tolerances (`sim_app::practice`).
+//! The commissioning tab: stopping, safety distance, performance level, cables and cabinet, accuracy, measuring runs with
+//! how exact the model is, the geometry from measured poses, and the tolerances (`sim_app::practice`).
 
 use super::*;
 use sim_app::design::TakeOver;
@@ -11,14 +11,33 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
     let tr = |key: &str| model.tr.tr(key).to_string();
     let form = &mut inputs.practice;
 
+    ui.horizontal_wrapped(|ui| {
+        let name = ui.label(tr("ui-practice-samples"));
+        ui.add(DragValue::new(&mut form.samples).range(0..=1000))
+            .labelled_by(name.id)
+            .on_hover_text(tr("ui-practice-samples-hint"));
+    });
+
+    ui.separator();
     head(ui, model, "safety-title", "ui-practice-safety-hint");
     settings(ui, model, "safety", actions);
     ui.horizontal_wrapped(|ui| {
         let name = ui.label(tr("ui-practice-stops"));
         ui.add(DragValue::new(&mut form.stops).range(2..=200)).labelled_by(name.id);
-        run(ui, model, ViewJob::Safety, "ui-practice-safety-run", actions);
+        ui.checkbox(&mut form.worst, tr("ui-practice-worst")).on_hover_text(tr("ui-practice-worst-hint"));
     });
+    run(ui, model, ViewJob::Safety, "ui-practice-safety-run", actions);
     result(ui, model, ViewJob::Safety, form, actions);
+    run(ui, model, ViewJob::Stop, "ui-practice-stop-run", actions);
+    result(ui, model, ViewJob::Stop, form, actions);
+
+    ui.separator();
+    head(ui, model, "performance-title", "ui-practice-performance-hint");
+    for table in ["stop_function", "stop_input", "stop_logic", "stop_output"] {
+        settings(ui, model, table, actions);
+    }
+    run(ui, model, ViewJob::Performance, "ui-practice-performance-run", actions);
+    result(ui, model, ViewJob::Performance, form, actions);
 
     ui.separator();
     head(ui, model, "electrics-title", "ui-practice-electrics-hint");
@@ -26,6 +45,11 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
     settings(ui, model, "cabinet", actions);
     run(ui, model, ViewJob::Electrics, "ui-practice-electrics-run", actions);
     result(ui, model, ViewJob::Electrics, form, actions);
+
+    ui.separator();
+    head(ui, model, "accuracy-title", "ui-practice-accuracy-hint");
+    run(ui, model, ViewJob::Accuracy, "ui-practice-accuracy-run", actions);
+    result(ui, model, ViewJob::Accuracy, form, actions);
 
     ui.separator();
     head(ui, model, "measure-title", "ui-practice-measure-hint");

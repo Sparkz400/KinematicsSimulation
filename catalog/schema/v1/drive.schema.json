@@ -244,6 +244,33 @@
       },
       "description": "DC link data measured on one real drive: not catalogue data. The metadata's notes give the method."
     },
+    "motor_cable": {
+      "type": "object",
+      "required": [
+        "part_number",
+        "motor_cable_shielded_max_m"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "motor_cable_shielded_max_m": {
+          "type": "number",
+          "minimum": 0,
+          "unit": "m",
+          "description": "Longest shielded motor cable."
+        },
+        "motor_cable_without_filter_max_m": {
+          "type": "number",
+          "minimum": 0,
+          "unit": "m",
+          "description": "Longest shielded motor cable without an additional line filter (EMC category C3)."
+        },
+        "part_number": {
+          "type": "string",
+          "description": "The maker's part number (order number), as printed."
+        }
+      },
+      "description": "The longest motor cable of a drive."
+    },
     "derating": {
       "type": "object",
       "required": [

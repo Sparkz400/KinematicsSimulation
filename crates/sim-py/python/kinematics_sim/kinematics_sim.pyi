@@ -306,10 +306,14 @@ def fault_run(
 ) -> dict[str, list[Any]]:
     """Run `time` s as `run` does and give what the injected faults did, the columns of `Sim.fault_report`."""
 
-def accuracy(config: Config, *, points: int = 5, repeats: int = 5, dwell: float = 0.3) -> dict[str, Any]:
+def accuracy(
+    config: Config, *, points: int = 5, repeats: int = 5, dwell: float = 0.3, bands: int = 0, seed: int = 1,
+    report: str | None = None, lang: Literal["en", "de"] = "en",
+) -> dict[str, Any]:
     """Static positioning accuracy along ISO 230-2 and ISO 9283: per axis and target axis, target, mean_up, mean_down,
     std_up, std_down; "summary" per axis (reversal, repeatability, systematic, mean_range, accuracy); tool_accuracy,
-    tool_repeatability, tool_direction_variation; "verdicts" (check, value, limit, ok)."""
+    tool_repeatability, tool_direction_variation; "verdicts" (check, value, limit, ok). With `bands` or `report` also
+    "findings", the figures as rows as `safety` gives them."""
 
 def modes(config: Config, *, axis_index: int = 0, points: int = 21) -> dict[str, FloatArray]:
     """The modes over one axis's stroke: position, mode<i>_hz, mode<i>_damping (NaN where a place lacks one), and
@@ -458,15 +462,31 @@ def tolerances(
     "tolerance_997" of "workspace" and of each pose, "tolerance_share_..." what each tolerance has of the variance, in %."""
 
 def safety(
-    config: Config, *, stops: int = 20, report: str | None = None, lang: Literal["en", "de"] = "en"
+    config: Config, *, stops: int = 20, worst: bool = True, bands: int = 0, seed: int = 1, report: str | None = None,
+    lang: Literal["en", "de"] = "en",
 ) -> dict[str, Any]:
     """The distance a protective device needs (ISO 13855), from stops at `stops` moments of the cycle; settings in the
-    config's [safety]. "rows" (quantity, of, value, standard_error, unit, limit, ok), "passed" and "notes"; `report` writes
+    config's [safety]. `worst`: from the longest stop within the config's bounds (payload, friction, brakes). `bands`: over
+    so many runs with everything uncertain between its bounds, "low" and "high" of each row. "rows" (quantity, of, value,
+    standard_error, unit, limit, ok, low, high), "passed" and "notes", which name the settings not given; `report` writes
     them as .pdf or .html. An estimate for the layout, not a safety proof."""
 
-def electrics(config: Config, *, report: str | None = None, lang: Literal["en", "de"] = "en") -> dict[str, Any]:
-    """Motor cables, voltage drop, supply, fuse and the cabinet's warmth over the cycle, as `safety` gives its findings;
-    settings in [wiring] and [cabinet]."""
+def stopping(
+    config: Config, *, category: int | None = None, stops: int = 20, worst: bool = True, bands: int = 0, seed: int = 1,
+    report: str | None = None, lang: Literal["en", "de"] = "en",
+) -> dict[str, Any]:
+    """Time and way of a stop in `category` (without it `safety.stop_category`), findings as `safety` gives them."""
+
+def electrics(
+    config: Config, *, bands: int = 0, seed: int = 1, report: str | None = None, lang: Literal["en", "de"] = "en"
+) -> dict[str, Any]:
+    """Motor cables, voltage drop, supply, breaker, short circuit, harmonics and the cabinet's warmth over the cycle, as
+    `safety` gives its findings; settings in [wiring] and [cabinet]."""
+
+def performance_level(config: Config, *, report: str | None = None, lang: Literal["en", "de"] = "en") -> dict[str, Any]:
+    """Performance level of the stop function (ISO 13849-1:2015): required and reached, findings as `safety` gives them, the
+    levels as numbers 1 (a) to 5 (e); settings in [stop_function], [stop_input], [stop_logic] and [stop_output]. An estimate
+    for the layout, no proof."""
 
 def coupled_margins(
     config: Config, *, report: str | None = None, lang: Literal["en", "de"] = "en"

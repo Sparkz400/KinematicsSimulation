@@ -1,5 +1,5 @@
 //! One shape for the results of the studies around commissioning a machine (`safety`, `electrics`, `calibrate`,
-//! `measure`): rows of a quantity with its value, unit and limit, and notes. The command line prints the rows as CSV, the
+//! `stop`, `accuracy`, `performance`, `measure`): rows of a quantity with its value, unit and limit, and notes. The command line prints the rows as CSV, the
 //! app and the report show them with the quantity's name (`finding-<quantity>`), so a new row needs no new code there.
 
 use crate::provenance::Provenance;
@@ -15,6 +15,8 @@ pub struct Finding {
     pub value: f64,
     /// The standard error, where the value was fitted.
     pub error: Option<f64>,
+    /// The lowest and the highest value within the bounds of what is uncertain (`practice::banded`).
+    pub band: Option<[f64; 2]>,
     pub unit: &'static str,
     /// What the value is judged against, and whether it passes.
     pub limit: Option<f64>,
@@ -30,7 +32,19 @@ pub struct Finding {
 impl Finding {
     pub fn new(quantity: &'static str, of: impl Into<String>, value: f64, unit: &'static str) -> Self {
         let of = of.into();
-        Self { quantity, of, value, error: None, unit, limit: None, ok: None, check: false, before: None, note: "" }
+        Self {
+            quantity,
+            of,
+            value,
+            error: None,
+            band: None,
+            unit,
+            limit: None,
+            ok: None,
+            check: false,
+            before: None,
+            note: "",
+        }
     }
 
     /// Judged: passes up to `limit`. A value that is no number fails.
@@ -100,19 +114,21 @@ impl Findings {
     }
 
     pub fn csv(&self) -> String {
-        let mut out = String::from("quantity,of,value,standard_error,unit,limit,result");
+        let mut out = String::from("quantity,of,value,standard_error,unit,limit,result,low,high");
         out += if self.compares() { ",before,note\n" } else { "\n" };
         for r in &self.rows {
             let number = |v: Option<f64>| v.map_or(String::new(), |v| format!("{v:.6e}"));
             let result = r.ok.map_or("", |ok| if ok { "ok" } else { "FAIL" });
             out += &format!(
-                "{},{},{},{},{},{},{result}",
+                "{},{},{},{},{},{},{result},{},{}",
                 r.quantity,
                 r.of,
                 number(Some(r.value)),
                 number(r.error),
                 r.unit,
-                number(r.limit)
+                number(r.limit),
+                number(r.band.map(|b| b[0])),
+                number(r.band.map(|b| b[1]))
             );
             if self.compares() {
                 out += &format!(",{},{}", number(r.before), r.note);
@@ -134,11 +150,12 @@ impl Findings {
         }
         let rows = self.rows.iter().map(|r| {
             let error = r.error.map_or(String::new(), |e| format!(" ± {}", shown(e)));
-            let of = if tr.has(&r.of) { t(&r.of) } else { crate::practice::choice_text(tr, &r.of) };
+            let band = r.band.map_or(String::new(), |[low, high]| format!(" ({} … {})", shown(low), shown(high)));
+            let of = if tr.has(&r.of) { t(&r.of) } else { crate::practice::of_text(tr, &r.of) };
             let mut cells = vec![
                 t(&r.label_key()),
                 of,
-                format!("{}{error} {}", shown(r.value), r.unit).trim_end().to_string(),
+                format!("{}{error}{band} {}", shown(r.value), r.unit).trim_end().to_string(),
                 r.limit.map_or(String::new(), |l| format!("{} {}", shown(l), r.unit)),
                 r.ok.map_or(String::new(), |ok| t(if ok { "finding-ok" } else { "finding-fails" })),
             ];

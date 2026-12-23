@@ -10,6 +10,7 @@ use sim_components::import::{Imported, Mapping, decode, import};
 use sim_components::motor_fit::{
     Estimate, Identified, TwoMass, frequency_response, ringing, two_mass, two_mass_from_ringing,
 };
+use sim_components::practice::Study;
 use sim_components::trace::{Trace, TraceError, differences, overlay_csv};
 use sim_components::{Command, Sim};
 use sim_core::upgrade::Kind;
@@ -387,8 +388,18 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
             "--stop-category",
             "--every",
         ],
-        Some("stop") => &["--category", "--points", "--path", "--time-optimal"],
-        Some("accuracy") => &["--points", "--repeats", "--dwell"],
+        Some("stop") => &[
+            "--category",
+            "--points",
+            "--path",
+            "--time-optimal",
+            "--worst",
+            "--bands",
+            "--samples",
+            "--seed",
+            "--report",
+        ],
+        Some("accuracy") => &["--points", "--repeats", "--dwell", "--bands", "--samples", "--seed", "--report"],
         Some("analyze") => &["--trajectory", "--path", "--time-optimal", "--points", "--breakdown", "--budget"],
         Some("sweep") => &["--from", "--to", "--count", "--amplitude"],
         Some("optimise") => &["--runs", "--nominal", "--pareto", "--worst", "--path", "--time-optimal"],
@@ -458,8 +469,10 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         Some("linearise") => &["--pose", "--friction"],
         Some("error-budget") => &[],
         Some("tolerances") => &["--poses", "--samples", "--seed", "--report"],
-        Some("safety") => &["--points", "--report"],
-        Some("electrics" | "coupled-margins" | "strength" | "full-physics") => &["--report"],
+        Some("safety") => &["--points", "--nominal", "--bands", "--samples", "--seed", "--report"],
+        Some("electrics") => &["--bands", "--samples", "--seed", "--report"],
+        Some("performance") => &["--report"],
+        Some("coupled-margins" | "strength" | "full-physics") => &["--report"],
         Some("calibrate") => &["--plan", "--poses", "--known-frame", "--report", "--write"],
         Some("measure") => &["--plan", "--trace", "--map", "--check", "--report", "--write"],
         Some("from-cad") => &["--faces", "--plan"],
@@ -586,8 +599,9 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some("urdf") => design::urdf(args),
         Some("from-cad") => practice::from_cad(args, tr),
         Some("tolerances") => practice::tolerances(args, tr),
-        Some("safety") => practice::safety(args, tr),
-        Some("electrics") => practice::electrics(args, tr),
+        Some("safety") => practice::study(args, Study::Safety, tr),
+        Some("electrics") => practice::study(args, Study::Electrics, tr),
+        Some("performance") => practice::study(args, Study::Performance, tr),
         Some("coupled-margins") => practice::coupled_margins(args, tr),
         Some("strength") => practice::strength(args, tr),
         Some("full-physics") => practice::full_physics(args, tr),
@@ -3035,9 +3049,13 @@ fn stop_category(args: &Args, option: &str) -> Result<sim_components::StopCatego
 /// `stop <machine> [--category N] [--points N]`: the stopping distance (`sim_components::stop::study`): the cycle, or the
 /// path of `--path FILE`, run once and stopped in category N (0 without it) at the moments each axis is fastest, the
 /// energy is largest, and at N moments evenly over the pass (20 without `--points`). One CSV line per stop, then the
-/// worst again; its moment and the verdicts on it to the error stream.
+/// worst again; its moment and the verdicts on it to the error stream. With `--worst`, `--bands` or `--report` one row per
+/// figure instead, the worst case within the bounds among them (`practice::study`).
 fn stop(args: &Args, tr: &Translations) -> Result<(), Failure> {
     use sim_components::stop::{Moment, Stop};
+    if args.flag("--worst") || args.flag("--bands") || args.option("--report").is_some() {
+        return practice::study(args, Study::Stop(Some(stop_category(args, "--category")?)), tr);
+    }
     let (entry, cfg) = machine_and_config(args)?;
     let cfg = path_instead(args, entry, cfg)?;
     let category = stop_category(args, "--category")?;
@@ -3096,7 +3114,7 @@ fn stop(args: &Args, tr: &Translations) -> Result<(), Failure> {
 /// (`sim_components::accuracy::study`), N targets per axis (5), each approached N times from each side (5), resting
 /// `--dwell` seconds at each (0.3). One CSV line per axis and target with the mean deviations and their standard
 /// deviations from below and above; per axis the ISO 230-2 figures, at the tool the ISO 9283 ones, and the verdicts to
-/// the error stream.
+/// the error stream. With `--bands` or `--report` one row per figure instead (`practice::study`).
 fn accuracy(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
     let defaults = sim_components::accuracy::Settings::default();
@@ -3111,6 +3129,9 @@ fn accuracy(args: &Args, tr: &Translations) -> Result<(), Failure> {
         repeats: count("--repeats", defaults.repeats, 1)?,
         dwell_s,
     };
+    if args.flag("--bands") || args.option("--report").is_some() {
+        return practice::study(args, Study::Accuracy(settings), tr);
+    }
     let study = sim_components::accuracy::study(entry, &cfg, settings)?;
     let axes = (entry.build)(&cfg)?.axes().to_vec();
     let mut out = output(args, "--out")?;
