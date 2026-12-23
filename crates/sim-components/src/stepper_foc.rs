@@ -203,7 +203,7 @@ mod tests {
                 |y, dy| {
                     let at = from + speed * dt * [0.0, 0.5, 0.5, 1.0][stage];
                     stage += 1;
-                    p.motor_rates(&d, d.held(&p), y, at, speed, dy);
+                    p.motor_rates(&d, d.held(p), y, at, speed, dy);
                 },
                 &mut y,
                 dt,

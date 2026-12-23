@@ -1545,8 +1545,8 @@ mod tests {
     }
 
     /// The level of the chambers behind a closed centre and the piston's frequency on it, by hand: with b = 0.3 the
-    /// edges let as much in as out where sqrt(1 - ((r - 0.3) / 0.7)^2) = r (the exhaust choked), r = p / ps: r^2 (1 + 0.49) - 0.6 r
-    /// - 0.4 = 0, r = 0.757216, 531054 Pa. At right angles to its weight the forces balance at p1 = (2 p A2 + pa Ar) /
+    /// edges let as much in as out where sqrt(1 - ((r - 0.3) / 0.7)^2) = r (the exhaust choked), r = p / ps: r^2 (1 + 0.49)
+    /// = 0.6 r + 0.4, r = 0.757216, 531054 Pa. At right angles to its weight the forces balance at p1 = (2 p A2 + pa Ar) /
     /// (A1 + A2) with the rod's Ar = 1.13097e-4 m^2: 498554 Pa, p2 = 563555 Pa. In mid-stroke V1 = 45.212e-6 and V2 = 39.558e-6 m^3:
     /// w0^2 = 1.4 (p1 A1^2 / V1 + p2 A2^2 / V2) / 0.5 kg = 39025.7 1/s^2, 31.44 Hz. Left to ring there on closed ports without
     /// friction and without heat to the walls, the piston keeps that time.
