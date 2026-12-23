@@ -110,7 +110,7 @@ Rules that are easy to trip over:
 - A config file may only have keys that the machine's default config has: a misspelt key is refused (`Configuration has a value this machine does not know: mass.cariage_kg`). The exceptions are `[bounds]`, which has its own check, and `ratings.pulley_max_torque_nm`.
 - Numbers are checked when a config is read. NaN and infinity are refused for every value, a negative number where the quantity cannot be negative (a payload, a damping, a backlash, the belt pretension), and a start pose outside the axis ranges. The message names the key: `Configuration value is out of range: gearbox.backlash_rad`.
 - A failure prints one line on the error stream and exits with code 2.
-- `sim-cli help` lists the commands, one to a line, in the language of `--lang`; `sim-cli help COMMAND` (or `sim-cli COMMAND --help`) prints the options of one command, `sim-cli help options` those every command takes, `sim-cli help paths` the path file formats and `sim-cli help units` the units of the columns. A call with wrong or missing arguments names the help of its command. `sim-cli --version` (or `-V`) prints the version.
+- `sim-cli help` lists the commands, one to a line, in the language of `--lang`; `sim-cli help COMMAND` (or `sim-cli COMMAND --help`) prints the options of one command, `sim-cli help options` those every command takes, `sim-cli help paths` the path file formats and `sim-cli help units` the units of the columns. A call with wrong or missing arguments names the help of its command. `sim-cli --version` (or `-V`) prints the version and the git commit.
 - Exit codes: 0 when the command ran and everything it judged passes, 1 when it ran and printed a failing row (`FAIL` in the result column of `verdicts`, `margins`, `report`'s checks, `replay --tolerance` and `fit --within`, or among the verdicts `stop` and `accuracy` print on the error stream), 2 for a usage or config error. The table is printed in full before the code is 1, so a script can read the rows and test the code. The overhead crane's default config fails `residual-sway` on purpose, so `verdicts` exits 1 on it.
 - A result that is not finite (an unstable loop gives `inf` or `nan`, and so does a winding that heats up without end) is named on the error stream after the table: run `sim-cli margins MACHINE` to measure the loops.
 - If the axis limits ask more of a motor than the drive data allows, commands that start a simulation directly (`run`) print a warning on the error stream and carry on:
@@ -122,6 +122,27 @@ Rules that are easy to trip over:
   ```
 
   The check compares the motor speed at the highest axis speeds with `drive.rated_speed_rad_s`, and the rigid-model torque at the highest axis accelerations with `drive.peak_torque_nm`, for every combination of axis directions.
+
+### Where does this result come from?
+
+Six months later nobody knows which config a table was made from. So the program writes it down:
+
+- Beside `--out result.csv` lies `result.csv.source.toml`: the program's version and git commit (`modified = true` if its source had been changed
+  since), the command, the SHA-256 of the config's values and of the catalogue, every value that is an estimate or a placeholder, and the
+  effects that were off. A report has the same on a page of its own.
+- `sim-cli --version` prints the commit. A program built without git says so.
+- `sim-cli bundle result.zip verdicts t-gantry --config mine.toml` runs a command and packs everything into one zip (or folder): the files it read, the config
+  with the catalogue's parts put in, the catalogue rows used, and the results.
+- `sim-cli rerun result.zip` runs it again and says for each result whether the figures are the same: exit code 1 if one differs, with how many
+  values and by how much at most. If the program or catalogue is another one than then, it says so. A bundle from someone else can neither read
+  nor write outside its own folder.
+
+### An older config file
+
+A file of an older version is read as this version writes it. Every change is named, for instance
+`An older file, a value has a new name: mine.toml: tool_gearbox -> gearbox.4`. Effects and values that did not exist yet are set so that the
+simulation does what it did before. `sim-cli upgrade mine.toml` writes the file in its new form with your comments, `--out OTHER` to another file.
+That holds for configs, machine files, tasks, projects, lines and the app's settings. A file from a newer version is refused: update the program.
 
 ## Size a motor for a cycle
 
@@ -721,6 +742,50 @@ alone if the balancer fails.
 
 A `[payload.product]` says how tall and wide the product is; the verdicts `product-tip` and `product-slip` say whether it stays put.
 
+### Do rods, welds and bolts hold?
+
+Say in the config which signal loads which part, and every run judges it:
+
+```toml
+[strength]
+fatigue_safety_factor = 1.35         # [estimate]
+
+[[strength.weld]]
+id = "bracket"
+force = "axis.x.guide_load"              # a signal of your machine
+area_m2 = 4.0e-4
+detail_category_pa = 40e6            # [estimate] from the table of your standard
+
+[[strength.bolt]]
+id = "gearbox flange"
+size = "M8"
+grade = "8.8"
+count = 4
+axial = "axis.x.guide_load"
+thread_friction = 0.12               # [estimate]
+tightening_factor = 1.6
+load_factor = 0.2                    # [estimate]
+settling_loss_n = 1500.0             # [estimate]
+```
+
+`sim-cli strength MACHINE --config FILE` lists every strut, weld and bolt and the members of a `[stand]`: buckling, yielding, fatigue
+over `ratings.required_life_h`, the joint opening or slipping. Each figure is the share of what the part bears; over 1 it fails. A share of 0
+for fatigue means that no swing of the cycle is large enough to count.
+
+```text
+$ sim-cli strength single-axis --config mine.toml
+quantity,of,value,standard_error,unit,limit,result
+weld-fatigue,bracket,0.000000e0,,,1.000000e0,ok
+bolt-stress,gearbox flange,8.226566e-1,,,1.000000e0,ok
+bolt-opening,gearbox flange,1.160313e-3,,,1.000000e0,ok
+bolt-fatigue,gearbox flange,2.471777e-4,,,1.000000e0,ok
+```
+
+`verdicts`, the report and the app's checks show the worst part of each. All keys are in the
+[config reference](config-reference.md#strength), the formulas and what they leave out in the [model reference](model-reference.md#strength).
+In the app: tab Commissioning; in Python `strength`, over MCP `strength_of_parts`. It is a layout check: the proof for a certificate has
+conditions a program cannot see, such as how the weld is made and tested.
+
 ### A customer's project, and the offer
 
 A project is a folder with a `project.toml`: what the customer asked for, the machines tried for it, how far each has got, and what
@@ -1026,6 +1091,23 @@ Limits for this task:
 - The bounds are themselves estimates. In the default configs only friction, damping, stiffness, pretension, ripple and gearbox efficiency are bounded, not the masses, inertias and backlash.
 - Where a bound changes a rating (the EXCT-30 config bounds its DC link ratings), the `limit` column still shows the nominal limit.
 - A bound on a key that the config does not have is refused. So is a pair where low is above high.
+
+### With everything the real machine does
+
+Many effects are off in the shipped configs, so that a first run is fast and simple: warm magnets, sensor noise, the bus's delay, a base that
+gives way, a brake that needs time. `sim-cli full-physics MACHINE` switches on every one the config has values for and shows the cycle before and
+after:
+
+- one row per verdict and main figure, `before` and `value`; `note` says which verdict fails now (`full-fails-now`) or passes now;
+- then one row per effect (`full_effect_share`), the strongest first (on the T-gantry, for one, the gearbox's drag, then the beam's sag; its
+  belt span's resonance is a check that then fails): how much of a limit it uses up alone, and which check moves most. The
+  shares do not add up to the whole change, since effects act on each other;
+- on the error stream what could not be switched on and why (another effect excludes it, a value is missing, the machine refuses it), and
+  which of the effects rest on estimates. Read those before you trust a verdict that has flipped.
+
+What is a choice and not physics stays as the config has it: input shaping, corner blending, notch filters, a load encoder, regenerative
+supply, drive monitoring, the crash check. `sim-cli report MACHINE --full-physics` puts the table into the report. In the app: tab
+Commissioning; in Python and over MCP `full_physics`.
 
 ## Shorten a cycle
 
@@ -2289,6 +2371,20 @@ The columns `motor,key,value,unit` are the config's; `parameter,name,parameter_v
 No direct parameter, listed as `none`, and why: `current_kp_v_a` (the simulator's gain is that of its one winding, three times a phase's, and Siemens prints no convention for p1715 to convert to; the S210 documents p1715 in an alarm remedy only, no entry), `torque_filter_s` (a first-order lag of the torque setpoint: the current setpoint filters take a PT2 or a general filter, no PT1, and the S210 lists none; p1414 to p1416 filter the speed setpoint, a different place in the loop), `torque_feedforward_factor` (a servo has no weighting parameter: p1402.4 switches the torque precontrol on and the inertia, p0341 and p0342 with p1498 for the load, sets it; p1496 is for vector control only), `following_error_window_rad` and `standstill_window_rad` (p2546 and p2542 are in the drive's length units, which depend on the axis's setting p2506), `ss1_time_s` (p9652 is a Safety Integrated parameter, not read here), and on an S210 every key it has no row for: the S210 holds no position controller (its Kv is read-only, r5276; the position loop is in the controller above it), no current controller or current setpoint filter parameters were found in its documents, and no jerk or acceleration limits. The friction characteristic (p3820 and on) is not listed: it is ten (speed, torque) pairs of an array, which the config holds as its own lists. Other parameter numbers the documentation names are not settings of the tuned loops and have no row: the motor's winding resistance and inductance (p0350, p0356), the function modules (p0108, for example bit 6, DSC with spline) and the sign-of-life tolerance of a cyclic fieldbus (p0925).
 
 An example by hand: with `drive.kv_1_s` 50 1/s on an S120, p2538 is 50 / 16.667 = 3.0; with a notch of 60 Hz and a bandwidth of 20 Hz, p1658 and p1660 are 60 Hz and p1659 is 20 / (2 × 60) = 0.167. `--set` goes on top of the resolved parts as in every command, so `--set drive.velocity_kp_nm_s_rad=0.3` shows 0.3 in the list, where a motor by name would have had its gain retuned.
+
+### All loops at once
+
+`margins` opens one loop and leaves the others closed. Where motors pull on the same thing, each loop can look good alone and the
+machine still be close to the edge. `sim-cli coupled-margins MACHINE` measures all loops together, at every pose of the cycle:
+
+- `mimo_stable`: 1 if the machine is stable with all loops closed.
+- `mimo_disk_margin`, and as gain and phase `mimo_gain_margin` and `mimo_phase_margin`: by how much every loop may change at once, each in its
+  own way, without the machine becoming unstable. Take these for a coupled machine.
+- `mimo_common_gain_margin`, `mimo_common_phase_margin`: the same if all loops change alike.
+- `mimo_sensitivity_peak`, `mimo_complementary_peak`: how much a disturbance is made larger at worst.
+
+`ratings.min_disk_margin` sets the least that passes (0.67 is 6 dB and 37° in every loop); without it only stable or not is judged. In the
+app: tab Commissioning; in Python `coupled_margins`, over MCP `stability_of_all_loops`. [How it is measured](model-reference.md#all-loops-together).
 
 ### Design your own controller on a linear model
 

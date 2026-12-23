@@ -114,7 +114,7 @@ Regeln, über die man leicht stolpert:
 - Eine Konfigurationsdatei darf nur Schlüssel enthalten, die die Standardkonfiguration der Maschine hat: Ein falsch geschriebener Schlüssel wird abgelehnt (`Die Konfiguration enthält einen Wert, den diese Maschine nicht kennt: mass.cariage_kg`). Ausgenommen sind `[bounds]`, das seine eigene Prüfung hat, und `ratings.pulley_max_torque_nm`.
 - Zahlen werden beim Lesen der Konfiguration geprüft. NaN und unendlich werden für jeden Wert abgelehnt, eine negative Zahl dort, wo die Größe nicht negativ sein kann (eine Nutzlast, eine Dämpfung, ein Spiel, die Vorspannung des Riemens), und eine Startpose außerhalb der Verfahrbereiche. Die Meldung nennt den Schlüssel: `Konfigurationswert liegt außerhalb des gültigen Bereichs: gearbox.backlash_rad`.
 - Ein Fehler gibt eine Zeile auf der Fehlerausgabe aus; der Befehl endet mit dem Code 2.
-- `sim-cli help` listet die Befehle, einen je Zeile, in der Sprache von `--lang`; `sim-cli help BEFEHL` (oder `sim-cli BEFEHL --help`) gibt die Optionen eines Befehls aus, `sim-cli help options` die, die jeder Befehl kennt, `sim-cli help paths` die Formate der Pfaddateien und `sim-cli help units` die Einheiten der Spalten. Ein Aufruf mit falschen oder fehlenden Argumenten nennt die Hilfe seines Befehls. `sim-cli --version` (oder `-V`) gibt die Version aus.
+- `sim-cli help` listet die Befehle, einen je Zeile, in der Sprache von `--lang`; `sim-cli help BEFEHL` (oder `sim-cli BEFEHL --help`) gibt die Optionen eines Befehls aus, `sim-cli help options` die, die jeder Befehl kennt, `sim-cli help paths` die Formate der Pfaddateien und `sim-cli help units` die Einheiten der Spalten. Ein Aufruf mit falschen oder fehlenden Argumenten nennt die Hilfe seines Befehls. `sim-cli --version` (oder `-V`) gibt die Version und den Git-Commit aus.
 - Beendigungscodes: 0, wenn der Befehl lief und alles besteht, was er beurteilt; 1, wenn er lief und eine durchgefallene Zeile ausgegeben hat (`FAIL` in der Ergebnisspalte von `verdicts`, `margins`, bei den Prüfungen von `report`, `replay --tolerance` und `fit --within`, oder unter den Urteilen, die `stop` und `accuracy` auf der Fehlerausgabe ausgeben); 2 bei einem Aufruf- oder Konfigurationsfehler. Die Tabelle wird vollständig ausgegeben, bevor der Code 1 ist; ein Skript kann also die Zeilen lesen und den Code prüfen. Die Standardkonfiguration des Brückenkrans fällt bei `residual-sway` absichtlich durch, `verdicts` endet bei ihr also mit 1.
 - Ein Ergebnis, das nicht endlich ist (eine instabile Regelung ergibt `inf` oder `nan`, ebenso eine Wicklung, die ohne Ende heißer wird), wird nach der Tabelle auf der Fehlerausgabe genannt: `sim-cli margins MASCHINE` misst die Regelkreise.
 - Verlangen die Achsgrenzwerte mehr von einem Motor, als die Antriebsdaten zulassen, geben Befehle, die unmittelbar eine Simulation starten (`run`), eine Warnung auf der Fehlerausgabe aus und laufen weiter:
@@ -126,6 +126,28 @@ Regeln, über die man leicht stolpert:
   ```
 
   Verglichen wird die Motordrehzahl bei den höchsten Achsgeschwindigkeiten mit `drive.rated_speed_rad_s` und das Drehmoment des Starrkörpermodells bei den höchsten Achsbeschleunigungen mit `drive.peak_torque_nm`, jeweils für jede Kombination der Achsrichtungen.
+
+### Woher kommt dieses Ergebnis?
+
+Nach einem halben Jahr weiß niemand mehr, aus welcher Konfiguration eine Tabelle stammt. Deshalb schreibt das Programm es auf:
+
+- Neben `--out ergebnis.csv` liegt `ergebnis.csv.source.toml`: Version und Git-Commit des Programms (`modified = true`, wenn der Quelltext seitdem
+  geändert war), der Befehl, die SHA-256-Prüfsumme der Konfigurationswerte und des Katalogs, jeder geschätzte oder nur vorläufige Wert und die
+  ausgeschalteten Effekte. Im Bericht steht dasselbe auf einer eigenen Seite.
+- `sim-cli --version` nennt den Commit. Ein ohne Git gebautes Programm sagt das.
+- `sim-cli bundle ergebnis.zip verdicts t-gantry --config meine.toml` führt einen Befehl aus und packt alles in eine Zip-Datei (oder einen Ordner): die gelesenen
+  Dateien, die Konfiguration mit den eingesetzten Katalogteilen, die benutzten Katalogzeilen und die Ergebnisse.
+- `sim-cli rerun ergebnis.zip` rechnet es noch einmal und sagt zu jedem Ergebnis, ob die Zahlen gleich sind: Beendigungscode 1, wenn eines abweicht,
+  dazu wie viele Werte und um wie viel höchstens. Ist das Programm oder der Katalog ein anderer als damals, sagt es das. Ein fremdes Paket kann
+  außerhalb seines eigenen Ordners weder lesen noch schreiben.
+
+### Eine ältere Konfigurationsdatei
+
+Eine Datei einer älteren Version wird so gelesen, wie die heutige sie schreiben würde. Jede Änderung wird genannt, zum Beispiel
+`Ältere Datei, ein Wert heißt jetzt anders: meine.toml: tool_gearbox -> gearbox.4`. Effekte und Werte, die es noch nicht gab, werden so gesetzt,
+dass die Simulation rechnet wie vorher. `sim-cli upgrade meine.toml` schreibt die Datei in der neuen Form mit deinen Kommentaren, `--out ANDERE` in eine
+andere Datei. Das gilt für Konfigurationen, Maschinendateien, Aufgaben, Projekte, Linien und die Einstellungen der App. Eine Datei aus einer
+neueren Version wird abgelehnt: Dann das Programm aktualisieren.
 
 ## Einen Motor für einen Zyklus auslegen
 
@@ -745,6 +767,51 @@ der Ausgleich ausfällt.
 
 `[payload.product]` sagt, wie hoch und breit das Produkt ist; `product-tip` und `product-slip` sagen, ob es stehen bleibt.
 
+### Halten Stäbe, Schweißnähte und Schrauben?
+
+In der Konfiguration steht, welches Signal welches Teil belastet; dann beurteilt jeder Lauf es mit:
+
+```toml
+[strength]
+fatigue_safety_factor = 1.35         # [estimate]
+
+[[strength.weld]]
+id = "Konsole"
+force = "axis.x.guide_load"              # ein Signal deiner Maschine
+area_m2 = 4.0e-4
+detail_category_pa = 40e6            # [estimate] aus der Tabelle deiner Norm
+
+[[strength.bolt]]
+id = "Getriebeflansch"
+size = "M8"
+grade = "8.8"
+count = 4
+axial = "axis.x.guide_load"
+thread_friction = 0.12               # [estimate]
+tightening_factor = 1.6
+load_factor = 0.2                    # [estimate]
+settling_loss_n = 1500.0             # [estimate]
+```
+
+`sim-cli strength MASCHINE --config DATEI` listet jeden Stab, jede Naht und Schraube und die Stäbe eines `[stand]`: Knicken, Fließen,
+Ermüdung über `ratings.required_life_h`, Klaffen und Rutschen der Verbindung. Jede Zahl ist der Anteil dessen, was das Teil aushält;
+über 1 ist es durchgefallen. Ein Anteil von 0 bei der Ermüdung heißt, dass keine Schwingung des Zyklus groß genug ist, um zu zählen.
+
+```text
+$ sim-cli strength single-axis --config meine.toml
+quantity,of,value,standard_error,unit,limit,result
+weld-fatigue,Konsole,0.000000e0,,,1.000000e0,ok
+bolt-stress,Getriebeflansch,8.226566e-1,,,1.000000e0,ok
+bolt-opening,Getriebeflansch,1.160313e-3,,,1.000000e0,ok
+bolt-fatigue,Getriebeflansch,2.471777e-4,,,1.000000e0,ok
+```
+
+`verdicts`, der Bericht und die Prüfungen der App zeigen jeweils das schlechteste Teil. Alle Schlüssel
+stehen in der [Konfigurationsreferenz](../config-reference.md#strength), die Formeln und was sie weglassen in der
+[Modellreferenz](../model-reference.md#strength). In der App: Reiter Inbetriebnahme; in Python `strength`, über MCP
+`strength_of_parts`. Es ist eine Auslegungsprüfung: Ein Nachweis hat Bedingungen, die ein Programm nicht sieht, etwa wie die Naht
+gemacht und geprüft wird.
+
 ### Ein Kundenprojekt und das Angebot
 
 Ein Projekt ist ein Ordner mit einer `project.toml`: was der Kunde fordert, die Maschinen, die dafür probiert wurden, wie weit jede ist, und was
@@ -1008,6 +1075,23 @@ Grenzen bei dieser Aufgabe:
 - Die Grenzen sind selbst Schätzungen. In den Standardkonfigurationen haben nur Reibung, Dämpfung, Steifigkeit, Vorspannung, Welligkeit und Getriebewirkungsgrad Grenzen, nicht aber Massen, Trägheiten und Spiel.
 - Wo eine Grenze einen Grenzwert der Bauteile ändert (die Konfiguration der EXCT-30 gibt ihren Zwischenkreis-Grenzwerten Grenzen), zeigt die Spalte `limit` weiterhin den Nennwert.
 - Eine Grenze für einen Schlüssel, den die Konfiguration nicht hat, wird abgelehnt. Ebenso ein Paar, dessen unterer Wert über dem oberen liegt.
+
+### Mit allem, was die echte Maschine tut
+
+Viele Effekte sind in den mitgelieferten Konfigurationen aus, damit ein erster Lauf schnell und einfach ist: warme Magnete, Rauschen der
+Geber, die Verzögerung des Busses, ein nachgiebiger Unterbau, eine Bremse, die Zeit braucht. `sim-cli full-physics MASCHINE` schaltet jeden
+ein, für den die Konfiguration Werte hat, und zeigt den Zyklus vorher und nachher:
+
+- eine Zeile je Prüfung und Hauptzahl, `before` und `value`; `note` sagt, welche Prüfung jetzt durchfällt (`full-fails-now`) oder besteht;
+- danach eine Zeile je Effekt (`full_effect_share`), der stärkste zuerst (am T-Portal etwa die Schleppverluste des Getriebes, dann der
+  Durchhang des Trägers; die Resonanz seines Riementrums ist eine Prüfung, die dann durchfällt): wie viel einer Grenze er allein verbraucht und welche Prüfung er am
+  meisten verschiebt. Die Anteile ergeben zusammen nicht die ganze Änderung, denn die Effekte wirken aufeinander;
+- auf der Fehlerausgabe, was sich nicht einschalten ließ und warum (ein anderer Effekt schließt es aus, ein Wert fehlt, die Maschine lehnt es
+  ab), und welche Effekte auf Schätzungen beruhen. Lies das, bevor du einem gekippten Urteil glaubst.
+
+Was eine Entscheidung ist und keine Physik, bleibt, wie es in der Konfiguration steht: Input Shaping, Eckenverschleifen, Kerbfilter,
+lastseitiger Geber, rückspeisende Versorgung, Antriebsüberwachung, Kollisionsprüfung. `sim-cli report MASCHINE --full-physics` nimmt die Tabelle in
+den Bericht auf. In der App: Reiter Inbetriebnahme; in Python und über MCP `full_physics`.
 
 ## Einen Zyklus verkürzen
 
@@ -2253,6 +2337,22 @@ Die Spalten `motor,key,value,unit` sind die der Konfiguration, `parameter,name,p
 Kein direkter Parameter, als `none` gelistet, und warum: `current_kp_v_a` (die Verstärkung des Simulators gehört zu seiner einen Wicklung, dem Dreifachen einer Phase, und Siemens druckt keine Konvention für p1715, auf die sich umrechnen ließe; die S210-Dokumente nennen p1715 nur in der Abhilfe eines Alarms, ohne Eintrag), `torque_filter_s` (ein Tiefpass erster Ordnung auf dem Momentensollwert: die Stromsollwertfilter nehmen ein PT2 oder ein allgemeines Filter, kein PT1, und die S210 listet keine; p1414 bis p1416 filtern den Drehzahlsollwert, an anderer Stelle der Schleife), `torque_feedforward_factor` (ein Servo hat keinen Wichtungsparameter: p1402.4 schaltet die Momentenvorsteuerung ein und das Trägheitsmoment, p0341 und p0342 mit p1498 für die Last, legt sie fest; p1496 gibt es nur bei der Vektorregelung), `following_error_window_rad` und `standstill_window_rad` (p2546 und p2542 stehen in den Längeneinheiten des Antriebs, die von der Einstellung p2506 der Achse abhängen), `ss1_time_s` (p9652 ist ein Safety-Integrated-Parameter, hier nicht gelesen) und bei einer S210 jeder Schlüssel, für den sie keine Zeile hat: die S210 hat keinen Lageregler (ihr Kv ist nur lesbar, r5276; die Lageschleife liegt in der übergeordneten Steuerung), in ihren Dokumenten wurden keine Parameter des Stromreglers oder der Stromsollwertfilter gefunden und keine Ruck- oder Beschleunigungsgrenzen. Die Reibkennlinie (p3820 ff.) wird nicht gelistet: sie besteht aus zehn Wertepaaren (Drehzahl, Moment), die die Konfiguration als eigene Listen hält. Weitere Parameternummern, die die Dokumentation nennt, sind keine Einstellungen der ausgelegten Regelkreise und haben keine Zeile: Widerstand und Induktivität der Motorwicklung (p0350, p0356), die Funktionsmodule (p0108, zum Beispiel Bit 6, DSC mit Spline) und die Lebenszeichen-Toleranz eines zyklischen Feldbusses (p0925).
 
 Ein Beispiel von Hand: mit `drive.kv_1_s` 50 1/s an einer S120 ist p2538 gleich 50 / 16,667 = 3,0; mit einer Kerbe von 60 Hz und einer Bandbreite von 20 Hz sind p1658 und p1660 gleich 60 Hz und p1659 gleich 20 / (2 × 60) = 0,167. `--set` gilt wie bei jedem Befehl über den aufgelösten Bauteilen: `--set drive.velocity_kp_nm_s_rad=0.3` zeigt 0,3 in der Liste, wo ein Motor per Name seine Verstärkung nachgeführt bekäme.
+
+### Alle Regelkreise zusammen
+
+`margins` öffnet einen Kreis und lässt die anderen geschlossen. Ziehen mehrere Motoren an derselben Sache, kann jeder Kreis allein gut
+aussehen und die Maschine trotzdem nah an der Grenze sein. `sim-cli coupled-margins MASCHINE` misst alle Kreise zusammen, in jeder Pose
+des Zyklus:
+
+- `mimo_stable`: 1, wenn die Maschine mit allen geschlossenen Kreisen stabil ist.
+- `mimo_disk_margin`, als Verstärkung und Phase `mimo_gain_margin` und `mimo_phase_margin`: um wie viel sich alle Kreise gleichzeitig ändern
+  dürfen, jeder auf seine Art, ohne dass die Maschine instabil wird. Bei einer gekoppelten Maschine zählen diese.
+- `mimo_common_gain_margin`, `mimo_common_phase_margin`: dasselbe, wenn sich alle Kreise gleich ändern.
+- `mimo_sensitivity_peak`, `mimo_complementary_peak`: um wie viel eine Störung schlimmstenfalls verstärkt wird.
+
+`ratings.min_disk_margin` setzt, was mindestens nötig ist (0,67 sind 6 dB und 37° in jedem Kreis); ohne diesen Wert wird nur stabil oder
+nicht beurteilt. In der App: Reiter Inbetriebnahme; in Python `coupled_margins`, über MCP `stability_of_all_loops`.
+[So wird gemessen](../model-reference.md#all-loops-together).
 
 ### Einen eigenen Regler am linearen Modell entwerfen
 

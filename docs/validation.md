@@ -1339,7 +1339,34 @@ Tests in [`linear.rs`](../crates/sim-machines/tests/linear.rs), [`learn.rs`](../
 - **Not checked:** all recordings and poses were simulated, without noise; no real machine has been matched or calibrated. Loss and warmth of a real cabinet were not
   measured. No STEP export of SolidWorks, NX or Inventor was read.
 
+## Hand calculations: strength
+
+Tests in [`strength.rs`](../crates/sim-components/src/strength.rs) and [`stand.rs`](../crates/sim-components/src/stand.rs).
+
+| Quantity | By hand or published | Simulated |
+| --- | --- | --- |
+| Rainflow of a repeating history | ASTM E1049-85, 5.4.5: ranges 3, 4, 7, 9 | the same |
+| Cycles endured, category 90, γ 1.15, 60 and 50 MPa; shear 100, 60 and 40 MPa | IDEA StatiCa's published example of EN 1993-1-9: 4 438 235, 10 200 230; 12 787 467, 97 104 831 | within 0.1 % |
+| Damage of its three blocks, normal and shear | 0.632, 0.148 | the same |
+| Johnson and Euler, aluminium 2024 | meet at a slenderness of 66.7 and half the yield stress (published); 5666.4 N, 97.2 kN by hand | within 0.1 % |
+| Preload of an M12 8.8, thread friction 0.14 | 41.9 kN (table of VDI 2230 as Bossard prints it) | 41.98 kN |
+| A strut, a seam and a flange over two samples of a load | each share worked out in the test | within 0.2 % |
+| A post in a frame | Euler's load | see `a_post_buckles_at_eulers_load` |
+
+## Hand calculations: all loops together
+
+Tests in [`mimo.rs`](../crates/sim-components/src/mimo.rs) and [`full_physics.rs`](../crates/sim-machines/tests/full_physics.rs) of sim-machines.
+
+| Quantity | By hand or published | Simulated |
+| --- | --- | --- |
+| Spinning satellite (each loop alone has endless gain margin) | α = 0.099751 | the same |
+| Two coupled loops | eigenvalues of L; peak of T 1.3416, 43.88°, 2.499 dB | the same |
+| Two loops that turn each other, each alone stable at any gain | unstable from a coupling of 1; at 0.9 all gains +1.830 dB | the same |
+| Belt axis, one motor | peak of S, phase and gain margin of its single loop, measured by `margins` | within 1 %, 0.5°, 0.2 dB |
+
 ## What is not validated
+
+- **Strength and margins of a real machine.** No part has been tested to failure and no loop's disk margin measured on a drive.
 
 - **The delta picker D3's geometry, masses and stiffnesses.** Autonox keeps them behind a registration; the arm lengths are scaled from Williams' estimate of an ABB IRB 360, the masses estimated. Its cycle time is compared with ABB's and Omron's printed figures, not asserted (they round the corners and run faster). Its forearms are rigid rods (their spin about their own axis with an estimated inertia), its upper arms' bending stiffnesses (in and out of their planes) estimates for a carbon tube; neither is compared with a measured delta.
 - **The overhead crane against a real crane.** No crane has been measured: its masses, the rope's EA and damping, the

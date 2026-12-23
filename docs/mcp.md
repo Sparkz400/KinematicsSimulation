@@ -90,9 +90,13 @@ environment) and no `args` does the same.
 | `check_project` | A customer's project: every variant held to every requirement, and with `offer` its offer written to the output folder |
 | `safety_distance` | How far a light curtain, scanner, two-hand control or guard has to stand from the machine, from its longest stop (ISO 13855:2010); no safety proof |
 | `cables_and_cabinet` | Motor cables, voltage drop, supply, fuse and the cabinet's warmth from the cycle's currents |
+| `strength_of_parts` | Buckling of struts, fatigue of welds, bolted joints and the stand's members on the cycle's forces, each as the share of what it bears; the parts are the config's `[strength]` |
+| `full_physics` | The cycle with every physical effect on, against the config as it is: which checks change, what each effect does alone, and what could not be switched on |
 | `calibrate_geometry` | The table of tool poses to measure, and from the filled one the real dimensions and motor zeros |
 | `optimise_cycle` | A shorter cycle that passes every check: cycle time before and after and the settings changed, as values `set_config_values` takes |
 | `loop_margins` | Per motor the velocity loop's crossover, phase and gain margin, peak sensitivity at each pose the cycle stops at; failing rows first, then the smallest phase margin; `top` caps the rows |
+| `stability_of_all_loops` | Stable or not with all loops closed, and by how much every gain and phase may change at once |
+| `made_with` | What a session's results rest on: commit of the program, hashes of config, catalogue and named files, every assumed value |
 | `positioning_accuracy` | ISO 230-2 per axis and ISO 9283 at the tool (simulated) |
 | `sensitivity` | Which uncertain values move the results most (one at a time, or Morris / Sobol' over all bounds): what to measure first |
 | `list_faults` | Every fault the machine takes (part and kind), whether this config takes it, and if not why: the effect to switch on, the config values it lacks, or that the failure is not modelled |
@@ -230,7 +234,7 @@ An agent with a shell (Claude Code, Cursor, Codex) can run `sim-cli` from a [rel
 - **Help:** `sim-cli help` (or `--help`) lists the commands, one to a line; `sim-cli help COMMAND` (or
   `sim-cli COMMAND --help`) prints the options of that command alone, `sim-cli help options` those every command takes,
   `help paths` the path file formats and `help units` the units of the columns; all exit 0. A wrong call names the help
-  of its command in one line and exits 2. `sim-cli --version` prints the version. The [user guide](user-guide.md) has
+  of its command in one line and exits 2. `sim-cli --version` prints the version and the git commit. The [user guide](user-guide.md) has
   the details.
 - **Keep the output small:** write long tables with `--out FILE` and read the head; pick columns with `cut -d, -f...`.
   `run` writes every signal (115 columns on the T-gantry) at every 16th base step: use `--every 160` or more, or

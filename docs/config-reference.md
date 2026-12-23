@@ -39,7 +39,9 @@ For the EXCT-30 config the file itself is the authority: its `[catalogue]` and `
 
 ## Rules
 
-- `format_version = 1` is required. Any other value is refused.
+- `format_version = 1` is required. An older file is read as this version writes it: values that got a new name are renamed, ones no longer
+  used left out, ones the machine has come to need set to what the simulation did before, and each change is named on the error stream.
+  `sim-cli upgrade FILE` writes the file in its new form, comments kept. A file of a newer version is refused: update the program.
 - A config has to be complete. There are no built-in defaults for a missing key: a key that the machine reads and the file lacks is refused (`Configuration value is missing: ...`). Only `[ratings]` entries, `[parts]`, `[bounds]`, `obstacles`, `[conveyor]` and `drive.braking_module` (off) may be left out, and `effects.thermal_warm_start` and `effects.drive_current_limit` (off: a config written before 13 November 2026), and `effects.field_weakening`, `drive_overload`, `motor_thermal_nodes`, `iron_loss`, `magnet_temperature` and `braking_resistor_heating` (off: a config written before 14 November 2026), whose keys are read only with them on, and `effects.drive_monitoring` (off) with the `[drive]` keys from `fault_reaction` to `torque_band` (the values of the shipped files).
 - A config file (`--config`) may not have a key that the machine's default config lacks: it is refused by name (`Configuration has a value this machine does not know: ...`), so a misspelt key cannot pass for the default's value. `[bounds]` has its own check, and `ratings.pulley_max_torque_nm` is the one rating no default config has, and `[conveyor]` the table none has. A name in `[parts]` has to be text.
 - `--set path=value` and the app's parameter panel can only change values that exist, and cannot change their type. An integer is accepted where a float is expected. Whether a key is a count or a float is the type it has in the machine's built-in config, not how the number was typed: `carriage_kg = 4` in a file is the float 4.0 (so `--set mass.carriage_kg=4.5` and bounds such as `[3.5, 5]` work), while counts (`sim.substeps`, delays in cycles) are integers and take whole numbers only. A table set as a whole (`--set "start={pose=[0.1]}"`, a Python `cfg["start"] = {...}`) has its keys checked like a file's: a key the config lacks is refused by name, with the nearest key named. A machine file (TOML or JSON) takes the type from the registered machines' tables, so a JSON file's `4` for a float key is 4.0.
@@ -56,7 +58,7 @@ For the EXCT-30 config the file itself is the authority: its `[catalogue]` and `
 
 | Key | In | Unit | Meaning |
 | --- | --- | --- | --- |
-| `format_version` | T E S | – | Format of the file. Must be 1 |
+| `format_version` | T E S | – | Format of the file: 1; an older one is upgraded as it is read |
 | `scene.meshes_dir` | every machine | – | Optional table `[scene]` with one key, read by the app's 3D view only: a directory, relative to the config or machine file (or absolute), in which `<part id>.glb` is the CAD mesh of the part with that id (glTF binary, textures embedded, sized and placed as the part is). A part without a file, and a config without the key, are drawn as boxes, cylinders and bars as before. In no shipped config; a file or the parameter field may add it (`scene.meshes_dir = "meshes"`). See [machine files](machine-files.md#meshes-for-the-3d-view) |
 | `obstacles` | T E S D | – | Obstacles in the work area: a list of boxes with their edges along the axes of the 3D view (scene coordinates, m: x right, y into the depth, z up), each a table with `name` (text), `centre_m` and `size_m` (three numbers each, the sizes above 0), and optionally its contact `stiffness_n_m` (above 0, [estimate] 1e7: a steel fixture on a machine bed, some 10 N/µm; [bounds] 1e6 to 1e8) and `damping_n_s_m` (not negative, [estimate] 1e4: near critical for a few kilograms), which push back on a part in it with `effects.crash`; `motion` makes it move from `centre_m`: `{ at_s, shift_m, repeat }`, places (three numbers each, m, from the centre) at rising times (s), straight between them, at rest before the first and after the last, or with `repeat = true` over and over (the last place is then the first); or `{ velocity_m_s, length_m, pitch_m, start_m }`, a belt it rides on: a box every `pitch_m`, each going `length_m` at that velocity and coming in again at the start, the first `start_m` (0) along at time 0. With `wait = true` each move of the cycle starts only when its way is free of it; another key in an entry is refused. `[]` in all four files: no obstacles, and nothing changes. Write `obstacles = [{ name = "fixture", centre_m = [...], size_m = [...] }]`, or `[[obstacles]]` tables at the end of a file without the `obstacles = []` line. A config without the key has none. The tool is where the 3D view draws it: T and E at (`geometry.span_min_m` + x, −0.05, z − `stroke_z_m` − `span_min_m` − 0.042), S at (`span_min_m` + x, −0.03, 0.06), D at (x, y, z). What can hit an obstacle, the clearance kept (`profile.min_clearance_m`) and the crash are in the [model reference](model-reference.md#obstacles-and-crash) |
 
@@ -762,6 +764,58 @@ Optional, with `effects.base_compliance = true`: the stand under the machine as 
 Checks: `stand-first-mode` against `ratings.stand_min_frequency_hz` and `stand-stress` against `ratings.stand_max_stress_pa`. A
 beam by name (`parts.beam`, the same profiles) sets the T-gantry's bending stiffness and mass per metre; `beam-deflection` and
 `beam-stress` judge it against `ratings.beam_max_deflection_m` and `ratings.beam_max_stress_pa`.
+
+## `[strength]`
+
+Optional: the parts that carry the machine's forces and what they bear. The simulation is not changed by it; every run is judged, and
+`sim-cli strength` lists every part. A part names the signals that load it (the header of `sim-cli run MACHINE --time 0.01` has them all), so any force a machine
+reports can be put on any part. Every value is the design's own: mark estimates `# [estimate]`. How it is worked out:
+[model reference](model-reference.md#strength).
+
+| Key | Unit | Meaning |
+| --- | --- | --- |
+| `[[strength.strut]]` | | A bar under a force along it: a rod, a post, a cylinder's rod, a screw. |
+| `id`, `force` | | Its name; the signal of the force along it, N. |
+| `compression` | | The sign of the force that presses it: `"positive"`, `"negative"`, or `"either"` (left out: either). |
+| `length_m`, `effective_length_factor` | m, – | Its length and how its ends are held: 1 hinged at both (left out), 0.7 one clamped, 0.5 both clamped, 2 one end free. |
+| `round_mm`, `tube_mm`, `profile` | mm | One of them: `[outer, inner]` diameter, `[height, width, wall]`, or a catalogue profile's name; `material` `"steel"` or `"aluminium"` with the first two, or `young_modulus_pa`. A screw: its core diameter. |
+| `yield_strength_pa`, `safety_factor` | Pa, – | Of the material; asked for against buckling and yielding. |
+| `[[strength.weld]]` | | A weld, a hole or a notch judged by its nominal stress: `force` / `area_m2` + `moment` / `modulus_m3` + `stress` (a signal that is a stress), and `shear` / `shear_area_m2`. |
+| `detail_category_pa`, `shear_category_pa` | Pa | The stress range it bears 2 million times: the detail category of EN 1993-1-9 (tables 8.1 to 8.10) or the FAT class of the IIW. |
+| `curve` | | `"en"` (left out) or `"iiw"`. |
+| `reversing` | | `true` where the signal is a size whose direction may turn round (a resultant force): every peak then swings to both sides. |
+| `max_stress_pa` | Pa | Optional: the highest √(σ² + 3 τ²) allowed at any moment. |
+| `[[strength.bolt]]` | | The bolts of a joint, all alike; the highest loaded one is judged. |
+| `size`, `grade`, `count` | | `"M8"` (coarse thread, M3 to M30), `"8.8"`, `"10.9"` or `"12.9"`, how many. |
+| `axial`, `tension` | | The signal of the force that pulls the joint apart, shared by all bolts, and its sign (`"positive"`, `"negative"`, `"either"`). |
+| `moment`, `moment_arm_m` | m | A signal that tilts the joint; the outermost bolt gets moment / arm. For n bolts on a circle of radius R the arm is n R / 2. |
+| `transverse`, `joint_friction`, `friction_faces`, `slip_safety_factor` | – | A signal of the force across the bolts, carried by friction: the coefficient of the faces, how many rub (1), the safety asked for. |
+| `thread_friction`, `tightening_factor` | – | Friction in the thread; highest over lowest preload of the way of tightening: with a torque wrench 1.4 to 2.0, the higher the less the friction is known (VDI 2230, as Bossard prints it). |
+| `load_factor`, `settling_loss_n` | –, N | The share of the working load the bolt takes, and the preload lost as the faces bed in. |
+| `max_preload_n` | N | Optional: tightened to less than 90 % of the proof stress. |
+| `strength.fatigue_safety_factor` | – | γ_Mf of EN 1993-1-9:2005, table 3.1 (recommended 1.0 to 1.35; national annexes set their own); needed where a detail category is given. |
+| `strength.stand_detail_category_pa` | Pa | Optional: the detail category of the stand's member ends. |
+
+Fatigue is judged over `ratings.required_life_h`. With a `[stand]`, `ratings.stand_min_buckling_factor` is the least factor on the loads
+before the stand buckles or a member gives way sideways (left out: 1, the limit itself).
+
+Checks, each a share of what the part bears: `strut-buckling`, `strut-tension`, `weld-static`, `weld-fatigue`, `bolt-stress`,
+`bolt-opening`, `bolt-slip`, `bolt-fatigue`, `stand-buckling`, `stand-lateral-buckling`, `stand-fatigue`. `verdicts` gives the worst part
+of each.
+
+```toml
+[strength]
+fatigue_safety_factor = 1.35 # [estimate]
+
+[[strength.strut]]
+id = "rod"
+force = "rod.1.force"        # a signal of your machine
+length_m = 0.8
+round_mm = [14.0, 10.0]
+young_modulus_pa = 70e9      # [estimate]
+yield_strength_pa = 250e6    # [estimate]
+safety_factor = 3.0
+```
 
 ## `[payload.product]`
 
