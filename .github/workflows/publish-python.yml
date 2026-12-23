@@ -16,7 +16,26 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # The same gate as release.yml's: for a tag, nothing is built, attested or uploaded before the dry run and CI passed.
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      checks: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Version, branch, tests and dry run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/release_gate.sh
+
   wheels:
+    needs: gate
     strategy:
       fail-fast: false
       matrix:
@@ -61,7 +80,9 @@ jobs:
           pip install --require-hashes --only-binary :all: -r tools/ci-requirements-smoke.txt
           pip install --no-deps crates/sim-py/dist/*.whl
           python -c "import kinematics_sim as ks; print(ks.analyze(ks.Config('single-axis')))"
+      # Of a tag only: what a run by hand built must never pass for a release's.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: startsWith(github.ref, 'refs/tags/v')
         with:
           subject-path: crates/sim-py/dist/*.whl
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -70,6 +91,7 @@ jobs:
           path: crates/sim-py/dist/*.whl
 
   sdist:
+    needs: gate
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -79,13 +101,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      # The package version is the workspace's: a tag that names another version is a mistake, not a release.
-      - name: Tag matches the version
-        if: startsWith(github.ref, 'refs/tags/')
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-          test "${GITHUB_REF_NAME}" = "v${version}" || { echo "tag ${GITHUB_REF_NAME} but Cargo.toml has ${version}"; exit 1; }
-          grep -qx "version: ${version}" CITATION.cff || { echo "CITATION.cff does not say version ${version}"; exit 1; }
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           maturin-version: "1.16.0"
@@ -110,7 +125,9 @@ jobs:
         run: |
           pip install --require-hashes --only-binary :all: -r tools/ci-requirements-maturin.txt
           pip wheel --no-deps --no-build-isolation -w sdist-check crates/sim-py/dist/*.tar.gz
+      # Of a tag only: what a run by hand built must never pass for a release's.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: startsWith(github.ref, 'refs/tags/v')
         with:
           subject-path: crates/sim-py/dist/*.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -127,24 +144,7 @@ jobs:
       url: https://pypi.org/project/kinematics-sim/
     permissions:
       id-token: write
-      checks: read
     steps:
-      # CI never runs on a tag, but the tagged commit was pushed to main, so its push run leaves a `ci-ok` check run on
-      # this very SHA: no green gate on the commit, no upload to PyPI. Pushed together with the tag, that run may still
-      # be going: wait for it (a push run, Windows and Linux, took 41 minutes on 13 December 2026; up to an hour here
-      # after the wheels).
-      - name: CI passed on this commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          for _ in $(seq 60); do
-            runs=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=ci-ok" -q '.check_runs')
-            test "$(jq '[.[]|select(.conclusion=="success")]|length' <<<"$runs")" -gt 0 && exit 0
-            # ci-ok waits for every other job: its check run is made only then, so none yet means wait too.
-            test "$(jq 'length == 0 or any(.[]; .status != "completed")' <<<"$runs")" = true || break
-            sleep 60
-          done
-          echo "no successful ci-ok check run on $GITHUB_SHA"; exit 1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: dist

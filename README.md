@@ -44,7 +44,7 @@ Drives: permanent-magnet servo motors, steppers, induction motors (V/f or field-
 
 ## Getting started
 
-**Desktop app and command line:** download the build for Windows, Linux or macOS from [Releases](https://github.com/Sparkz400/KinematicsSimulation/releases). The builds are not code-signed; [installing a release](docs/install.md) shows how to verify a download and open it on macOS.
+**Desktop app and command line:** download the build for Windows, Linux or macOS from [Releases](https://github.com/Sparkz400/KinematicsSimulation/releases). [Installing a release](docs/install.md) shows what each needs, how to verify a download, and how to open it on macOS: the builds are attested, but not code-signed yet.
 
 **Python:**
 

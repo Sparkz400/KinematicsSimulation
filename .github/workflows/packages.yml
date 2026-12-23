@@ -1,0 +1,305 @@
+name: Packages
+
+# Builds what a release ships and tries it on clean systems: the Windows zip and MSI, the Linux tarball and .deb, the
+# macOS tarball (universal: arm64 and x86_64), and the FMUs of the three example configs with win64, linux64 and darwin64
+# binaries. release.yml runs it before it drafts anything; it runs by hand and on a pull request labelled installers too.
+# Nothing is published here. What is signed, and with which secrets: docs/development/signing.md.
+on:
+  workflow_call:
+    inputs:
+      sign:
+        description: Use the signing secrets, where they exist
+        type: boolean
+        default: false
+    # The environment "signing" may hold them instead: a job that names it gets that one's.
+    secrets:
+      SIGNPATH_API_TOKEN: { required: false }
+      WINDOWS_CERTIFICATE: { required: false }
+      WINDOWS_CERTIFICATE_PASSWORD: { required: false }
+      MACOS_CERTIFICATE: { required: false }
+      MACOS_CERTIFICATE_PASSWORD: { required: false }
+      MACOS_NOTARY_KEY: { required: false }
+      MACOS_NOTARY_KEY_ID: { required: false }
+      MACOS_NOTARY_ISSUER: { required: false }
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+
+concurrency:
+  group: packages-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  package:
+    if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'installers') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+          # Not ubuntu-latest: the programs need at least the glibc they were built with. Built on 26.04 (glibc 2.43) the
+          # .deb of 1.2.0 installed on neither Debian 13 nor Ubuntu 24.04.
+          - os: ubuntu-24.04
+          - os: macos-latest
+            targets: aarch64-apple-darwin, x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    environment: ${{ inputs.sign && 'signing' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # Third-party actions pinned to a commit: their output ends up in the release. No build cache for the same reason.
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master as of 2026-11-13
+        with:
+          toolchain: "1.98.1"
+          targets: ${{ matrix.targets || '' }}
+
+      - name: Linux system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libasound2-dev libudev-dev \
+            libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxkbcommon-dev libxkbcommon-x11-0 \
+            libwayland-dev libvulkan-dev
+
+      # Compiled without the secrets in reach: a build script of any dependency runs here.
+      - name: Build
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then pwsh tools/package.ps1 -BuildOnly; else sh tools/package.sh build; fi
+
+      - name: Pack (Windows, with MSI)
+        if: runner.os == 'Windows'
+        env:
+          WINDOWS_CERTIFICATE: ${{ inputs.sign && secrets.WINDOWS_CERTIFICATE || '' }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ inputs.sign && secrets.WINDOWS_CERTIFICATE_PASSWORD || '' }}
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          pwsh tools/package.ps1
+
+      # On macOS the same script joins both architectures with lipo and signs them (tools/sign_macos.sh).
+      - name: Pack (Linux with .deb, macOS)
+        if: runner.os != 'Windows'
+        env:
+          MACOS_CERTIFICATE: ${{ inputs.sign && secrets.MACOS_CERTIFICATE || '' }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ inputs.sign && secrets.MACOS_CERTIFICATE_PASSWORD || '' }}
+          MACOS_NOTARY_KEY: ${{ inputs.sign && secrets.MACOS_NOTARY_KEY || '' }}
+          MACOS_NOTARY_KEY_ID: ${{ inputs.sign && secrets.MACOS_NOTARY_KEY_ID || '' }}
+          MACOS_NOTARY_ISSUER: ${{ inputs.sign && secrets.MACOS_NOTARY_ISSUER || '' }}
+        run: sh tools/package.sh
+
+      # SignPath signs what an artifact of this run holds: the programs in the zip and the MSI, and the MSI itself.
+      - name: Is SignPath set up?
+        id: signpath
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          TOKEN: ${{ inputs.sign && secrets.SIGNPATH_API_TOKEN || '' }}
+        run: |
+          if [ -n "$TOKEN" ]; then echo "on=true" >> "$GITHUB_OUTPUT"
+          else echo "::notice::no SIGNPATH_API_TOKEN: SignPath signs nothing"; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: unsigned
+        if: steps.signpath.outputs.on == 'true'
+        with:
+          name: unsigned-Windows
+          path: dist/*
+          retention-days: 7
+      # A tag's files wait for the approval SignPath asks of a person; a dry run takes the test certificate.
+      - uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        if: steps.signpath.outputs.on == 'true'
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ startsWith(github.ref, 'refs/tags/') && 'release-signing' || 'test-signing' }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed
+      - name: Take the signed files
+        if: steps.signpath.outputs.on == 'true'
+        shell: bash
+        run: |
+          for file in dist/*; do cp "signed/$(basename "$file")" "$file"; done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: package-${{ runner.os }}
+          path: dist/*
+          retention-days: 7
+          compression-level: 0
+
+  # On a runner that built nothing: installed over the published version, tried as a normal user, removed.
+  install-windows:
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: package-Windows
+          path: new
+      - name: Install, upgrade, run and remove the MSI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ startsWith(github.ref, 'refs/tags/') }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release download --repo $env:GITHUB_REPOSITORY --pattern '*.msi' --dir published
+          if ($LASTEXITCODE -ne 0) { throw 'no published MSI' }
+          $published = (Get-Item published/*.msi).FullName
+          gh attestation verify $published --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -ne 0) { throw 'the published MSI is not what the release workflow built' }
+          $new = @{ Msi = (Get-Item new/*.msi).FullName; Zip = (Get-Item new/*.zip).FullName; Trusted = $env:RELEASE -eq 'true' }
+          ./tools/test_msi.ps1 @new -Previous $published
+          ./tools/test_msi.ps1 @new
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() }}
+        with:
+          name: installed-Windows
+          path: ${{ runner.temp }}/sim-app.png
+          retention-days: 7
+          if-no-files-found: ignore
+
+  install-deb:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:13", "ubuntu:24.04", "ubuntu:26.04"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: package-Linux
+          path: new
+      - name: Install, upgrade, run and remove the .deb
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ matrix.image }}
+        run: |
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern '*.deb' --dir published
+          docker run --rm -v "$PWD:/work:ro" -w /work "$IMAGE" \
+            bash tools/test_package.sh deb "$(echo new/*.deb)" "$(echo published/*.deb)"
+
+  # The Linux tarball where it was built for, the macOS one on Apple silicon (and as x86_64 through Rosetta).
+  try-tarball:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            package: package-Linux
+          - os: macos-latest
+            package: package-macOS
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ matrix.package }}
+          path: new
+      - name: Rosetta, for the x86_64 half
+        if: runner.os == 'macOS'
+        run: sudo softwareupdate --install-rosetta --agree-to-license || true
+      - name: Unpack and run
+        run: bash tools/test_package.sh tarball "$(echo new/*.tar.gz)"
+      # The signing steps with a certificate made here and trusted by nobody, as long as there is no real one; never
+      # in the way of a release.
+      - name: Rehearse the macOS signing
+        if: ${{ runner.os == 'macOS' && !inputs.sign }}
+        run: |
+          cd "$RUNNER_TEMP"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=Rehearsal" -keyout key.pem -out cert.pem \
+            -addext "keyUsage=critical,digitalSignature" -addext "extendedKeyUsage=critical,codeSigning"
+          openssl pkcs12 -export -legacy -inkey key.pem -in cert.pem -passout pass:rehearsal -out cert.p12 ||
+            openssl pkcs12 -export -inkey key.pem -in cert.pem -passout pass:rehearsal -out cert.p12
+          tar -xzf "$GITHUB_WORKSPACE"/new/*.tar.gz
+          MACOS_CERTIFICATE=$(base64 < cert.p12) MACOS_CERTIFICATE_PASSWORD=rehearsal \
+            sh "$GITHUB_WORKSPACE/tools/sign_macos.sh" kinematics-simulation-*/bin/*
+          codesign --display --verbose=2 kinematics-simulation-*/bin/sim-cli 2>&1 | grep '^Authority=Rehearsal'
+
+  # The FMUs from the packed libraries, the signed ones where they are signed. Nothing from PyPI here.
+  fmu:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: packages
+      - name: FMUs with the three binaries
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          unzip -q packages/*-windows-x64.zip
+          for file in packages/*.tar.gz; do tar -xzf "$file"; done
+          bin() { echo "kinematics-simulation-$version-$1/bin/$2"; }
+          # The universal dylib serves both Mac architectures from darwin64 (FMI 2.0); it is not run here.
+          all=(--binary "$(bin windows-x64 sim_fmi.dll)" --binary "$(bin linux-x64 libsim_fmi.so)" --binary "$(bin macos-universal libsim_fmi.dylib)")
+          cli=$(bin linux-x64 sim-cli)
+          mkdir fmu
+          "$cli" fmu t-gantry "${all[@]}" --out "fmu/t-gantry-$version.fmu"
+          "$cli" fmu single-axis "${all[@]}" --out "fmu/single-axis-$version.fmu"
+          "$cli" fmu t-gantry --config crates/machine-t-gantry/exct-30.toml "${all[@]}" --out "fmu/exct-30-$version.fmu"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: package-fmu
+          path: fmu/*
+          retention-days: 7
+          compression-level: 0
+
+  # Runs the FMUs with fmpy. fmpy and all it pulls in are pinned by hash: code run here could still upload an artifact
+  # that release.yml copies and attests.
+  fmu-check:
+    needs: fmu
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: packages
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - name: Check the FMUs with fmpy
+        run: |
+          pip install --require-hashes --only-binary :all: -r tools/ci-requirements-fmpy.txt
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          tar -xzf "packages/kinematics-simulation-$version-linux-x64.tar.gz"
+          cli=kinematics-simulation-$version-linux-x64/bin/sim-cli
+          python tools/check_fmu.py "$cli" "packages/t-gantry-$version.fmu" t-gantry
+          python tools/check_fmu.py "$cli" "packages/single-axis-$version.fmu" single-axis
+          python tools/check_fmu.py "$cli" "packages/exct-30-$version.fmu" t-gantry --config crates/machine-t-gantry/exct-30.toml

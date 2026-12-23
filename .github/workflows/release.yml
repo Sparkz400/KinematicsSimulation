@@ -1,10 +1,13 @@
 name: Release
 
-# On a version tag (v1.0.0, v1.0.0-rc.2): the Windows zip and MSI, the Linux tarball and .deb, the macOS tarball
-# (universal: arm64 and x86_64), and FMUs of the three example configs with win64, linux64 and darwin64 binaries, each
-# checked with fmpy on Linux, attached to a draft GitHub release with SHA256SUMS over every file of it. Every file of
-# the release gets a GitHub build provenance attestation (`gh attestation verify FILE --repo OWNER/REPO`). Nothing is
-# code-signed or notarised: the README says how to open the macOS app.
+# On a version tag (v1.0.0, v1.0.0-rc.2): builds, signs and tries every package (packages.yml), attests them and attaches
+# them with SHA256SUMS to a draft GitHub release, which a person publishes. By hand (Actions, Release, "Run workflow", on
+# main) it is the dry run: the same but for the draft. A tag is refused without a dry run that passed on its commit, so
+# what can go wrong goes wrong before there is a tag; the refused run is started again when it has passed.
+#
+# The files of 1.2.0 came from a side branch, because the tag's own run had failed. That cannot happen again: only a tag
+# on main drafts, its files are built in that same run, their attestation names the tag, and release-verify.yml takes a
+# published release back whose files were not attested by its tag.
 on:
   push:
     tags: ["v*"]
@@ -14,159 +17,110 @@ on:
 permissions:
   contents: read
 
-env:
-  CARGO_TERM_COLOR: always
-
 jobs:
-  package:
-    strategy:
-      matrix:
-        include:
-          - os: windows-latest
-            fmi: sim_fmi.dll
-          - os: ubuntu-latest
-            fmi: libsim_fmi.so
-          # Built nowhere else (CI has no macOS runner): a failure here leaves macOS out of the release instead of
-          # holding it up, and the FMUs go without darwin64.
-          - os: macos-latest
-            fmi: libsim_fmi.dylib
-            targets: aarch64-apple-darwin, x86_64-apple-darwin
-            optional: true
-    runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.optional || false }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      # Third-party actions pinned to a commit: their output ends up in the release.
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master as of 2026-11-13
-        with:
-          toolchain: "1.98.1"
-          targets: ${{ matrix.targets || '' }}
-
-      - name: Linux system libraries
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libasound2-dev libudev-dev \
-            libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxkbcommon-dev libxkbcommon-x11-0 \
-            libwayland-dev libvulkan-dev
-
-      - name: Package (Windows, with MSI)
-        if: runner.os == 'Windows'
-        run: |
-          dotnet tool install --global wix --version 5.0.2
-          pwsh tools/package.ps1
-
-      # On macOS the same script builds both architectures and joins them with lipo.
-      - name: Package (Linux with .deb, macOS)
-        if: runner.os != 'Windows'
-        run: sh tools/package.sh
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: package-${{ runner.os }}
-          path: |
-            dist/*
-            target/release/${{ matrix.fmi }}
-            target/release/sim-cli
-
-  # Builds the FMUs from the packaged binaries. Nothing from PyPI here and no write permission; the FMUs are attested
-  # in the `release` job.
-  fmu:
-    needs: package
+  gate:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      checks: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          path: artifacts
+          fetch-depth: 0
+      - name: Version, branch, tests and dry run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/release_gate.sh
 
-      - name: FMUs with both binaries
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-          cli=artifacts/package-Linux/target/release/sim-cli
-          chmod +x $cli
-          both="--binary artifacts/package-Windows/target/release/sim_fmi.dll --binary artifacts/package-Linux/target/release/libsim_fmi.so"
-          # The universal dylib serves both Mac architectures from darwin64 (FMI 2.0); it is not run here.
-          mac=artifacts/package-macOS/target/release/libsim_fmi.dylib
-          if [ -f $mac ]; then both="$both --binary $mac"; else echo "::warning::no macOS build: FMUs without darwin64"; fi
-          mkdir -p fmu
-          $cli fmu t-gantry $both --out fmu/t-gantry-$version.fmu
-          $cli fmu single-axis $both --out fmu/single-axis-$version.fmu
-          $cli fmu t-gantry --config crates/machine-t-gantry/exct-30.toml $both --out fmu/exct-30-$version.fmu
+  packages:
+    needs: gate
+    permissions:
+      contents: read
+      attestations: read
+    uses: ./.github/workflows/packages.yml
+    with:
+      sign: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
+    secrets:
+      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+      MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+      MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+      MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+      MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+      MACOS_NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: fmu
-          path: fmu/*
-
-  # Runs the FMUs with fmpy, without write permission (it keeps nothing; `release` waits for it). fmpy and all it pulls
-  # in are pinned by hash: code run here could still upload an artifact that `release` copies and attests.
-  fmu-check:
-    needs: fmu
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          path: artifacts
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: "3.12"
-      - name: Check the FMUs with fmpy
-        run: |
-          pip install --require-hashes --only-binary :all: -r tools/ci-requirements-fmpy.txt
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-          cli=artifacts/package-Linux/target/release/sim-cli
-          chmod +x $cli
-          python tools/check_fmu.py $cli artifacts/fmu/t-gantry-$version.fmu t-gantry
-          python tools/check_fmu.py $cli artifacts/fmu/single-axis-$version.fmu single-axis
-          python tools/check_fmu.py $cli artifacts/fmu/exct-30-$version.fmu t-gantry --config crates/machine-t-gantry/exct-30.toml
-
-  # Hashes, attests and drafts what the jobs above built and checked; nothing from PyPI runs here.
-  release:
-    needs: [package, fmu, fmu-check]
+  # Hashes and attests what the jobs above built and tried: a Sigstore signature of every file, which needs no secret, by
+  # this workflow on this ref (`gh attestation verify FILE --repo OWNER/REPO --source-ref refs/tags/vX`). No checkout and
+  # nothing from PyPI here.
+  attest:
+    needs: packages
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      # The attestations: an OIDC token for the Sigstore certificate, and the right to store them.
+      contents: read
+      # An OIDC token for the Sigstore certificate, and the right to store the attestations.
       id-token: write
       attestations: write
     steps:
-      # The release is of the version in Cargo.toml: a tag that names another is a mistake, not a release.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Tag matches the version
-        if: startsWith(github.ref, 'refs/tags/')
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-          test "${GITHUB_REF_NAME}" = "v${version}" || { echo "tag ${GITHUB_REF_NAME} but Cargo.toml has ${version}"; exit 1; }
-          grep -qx "version: ${version}" CITATION.cff || { echo "CITATION.cff does not say version ${version}"; exit 1; }
+      # Everything of the release in one folder, with its checksums (`sha256sum -c SHA256SUMS` checks a download).
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          path: artifacts
-
-      # Every file of the release in one folder, with its checksums (`sha256sum -c SHA256SUMS` checks a download).
+          pattern: package-*
+          merge-multiple: true
+          path: release
       - name: SHA256SUMS
         run: |
-          mkdir release
-          cp artifacts/package-*/dist/* artifacts/fmu/* release/
-          (cd release && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
-
-      # One provenance attestation per file named in SHA256SUMS: the zip, MSI, tarballs, .deb and FMUs.
+          cd release
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+          # Windows zip and MSI, Linux tarball and .deb, macOS tarball, three FMUs.
+          test "$(wc -l < SHA256SUMS)" = 8 || { echo "8 files expected"; exit 1; }
+          echo "The dry run of $GITHUB_SHA. No file of it is a release." > ../DRY-RUN.txt
+      # A dry run signs a note instead: its files must never pass for a release's.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        id: attest
         with:
-          subject-checksums: release/SHA256SUMS
+          subject-path: ${{ startsWith(github.ref, 'refs/tags/v') && 'release/*' || 'DRY-RUN.txt' }}
+      # The signature beside the files, for a check without GitHub's API (`--bundle`).
+      - name: Bundle
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: cp "$BUNDLE" release/attestation.sigstore.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release
+          path: release/*
+          retention-days: 7
+          compression-level: 0
 
+  draft:
+    needs: attest
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    # Its rule in the repository's settings (tags v* only) keeps a branch's workflow out: docs/development/signing.md.
+    environment: release
+    permissions:
+      contents: write
+      attestations: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release
+          path: release
+      - name: Every file is attested by this tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd release
+          sha256sum -c SHA256SUMS
+          for file in SHA256SUMS $(cut -c67- SHA256SUMS); do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          done
       - name: Draft release
-        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           draft: true
