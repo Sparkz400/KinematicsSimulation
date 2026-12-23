@@ -3,7 +3,7 @@ class = "pinion"
 key = ["part_number"]
 default_source = "rack_2026"
 notes = '''
-Read by: parts.pinion (sim-components catalog/racks.rs); the check neugart_pinions_and_racks_agree_with_their_geometry.
+Read by: parts.pinion (sim-components catalog/elements.rs); the check neugart_pinions_and_racks_agree_with_their_geometry.
 The pinion PK1, on the toothed output shaft of a Neugart gearbox of the named frame. Neugart prints no order number for it;
 part_number is put together from type, module, teeth, helical (H) or straight (S) teeth, and gearbox frame.
 max_torque_nm, max_feed_force_n: the largest torque and feed force; an application factor is the user's.

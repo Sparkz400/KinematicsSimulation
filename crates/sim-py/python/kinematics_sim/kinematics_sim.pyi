@@ -8,7 +8,7 @@ import numpy.typing as npt
 
 __version__: str
 __all__ = [
-    "Config", "Sim", "Job", "Cancelled", "machines", "signals", "label", "run", "analyze", "verdicts", "sizing", "sweep", "optimise", "fit", "identify",
+    "Config", "Sim", "Job", "Cancelled", "machines", "signals", "label", "run", "analyze", "verdicts", "sizing", "search_parts", "sweep", "optimise", "fit", "identify",
     "step", "bode", "tuning", "margins", "modes", "sensitivity", "global_sensitivity", "replay", "compare", "report", "check_dataset", "fmu",
     "why", "explain", "best_order", "best_place", "design", "line", "stand", "profile_choices", "capability", "cad", "aas", "urdf_as_machine_file", "use_catalog", "project_check",
     "path_notes", "not_judged", "faults", "fault_run",
@@ -191,6 +191,13 @@ def sizing(
 ) -> dict[str, Any]:
     """Every catalogue motor on the config's cycle, passing first, ranked by `rank_by`; the columns of `sim-cli search`,
     with torque_unit the unit of peak_torque_nm ("N" on a machine of linear motors)."""
+
+def search_parts(
+    config: Config,
+    kind: Literal["coupling", "brake", "pinion", "rack", "valve", "cup", "ejector", "bearing", "chain"],
+) -> dict[str, Any]:
+    """Every catalogue part of a kind in place of the config's on its cycle, passing first, the lightest at the top:
+    part_number, maker, mass_kg, passes, tightest_check, tightest_utilisation, refused and estimated."""
 
 def sweep(
     config: Config,

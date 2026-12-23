@@ -3,7 +3,7 @@ class = "holding_brake"
 key = ["part_number"]
 default_source = "k891_v18"
 notes = '''
-Read by: parts.brake (sim-components catalog/brakes.rs); the check mayr_brakes_are_plausible.
+Read by: parts.brake (sim-components catalog/elements.rs); the check mayr_brakes_are_plausible.
 ROBA-stop-M: spring applied brakes, opened by current. Two kinds per size: 891.10 the holding brake, 891.01 the standard brake with its
 nominal torque. part_number is series, size and type.
 holding_torque_nm: nominal braking torque M_N; its tolerance is +40 % / -20 % (footnote 1.1).

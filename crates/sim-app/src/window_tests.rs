@@ -1893,6 +1893,29 @@ fn a_belt_is_picked_from_the_catalogue_list() {
     d.wait("the belt in the field", |d| d.state().model.inputs.parts[4] == belt);
 }
 
+/// The search tab's other parts: every pulley bearing of the catalogue tried on the cycle; the first of those that pass,
+/// taken over with its button, is named in the config, in its field and in the parts list. A part the machine has no
+/// place for has no field.
+#[test]
+fn a_bearing_is_searched_and_taken_over() {
+    use sim_app::search_views::ViewJob;
+    let mut d = Driver::new();
+    let at = |kind: &str| sim_app::model::PARTS.iter().position(|k| *k == kind).unwrap();
+    d.tab("ui-search");
+    let model = &mut d.state_mut().model;
+    model.views.start(ViewJob::Elements("bearing"), model.entry, &model.config, &model.inputs);
+    d.wait_result("the bearings", |d| d.state().model.views.elements.is_some());
+    let (_, kind, found) = d.state().model.views.elements.clone().unwrap();
+    assert!(kind == "bearing" && found[0].passes(), "{:?}", found[0].tightest());
+    d.settle();
+    press(&mut d, "ui-take-over");
+    d.wait("the bearing in the field", |d| d.state().model.inputs.parts[at("bearing")] == found[0].name);
+    assert!(d.state().model.parts().iter().any(|p| p.kind == "bearing" && p.name == found[0].name));
+    d.tab("ui-config");
+    let [bearing, valve] = ["ui-parts-bearing", "ui-parts-valve"].map(|key| d.tr(key));
+    assert!(d.has(Role::Label, &bearing) && !d.has(Role::Label, &valve));
+}
+
 /// The aids of the 3D view switch on from its controls, each to its own overlay: the triad, the grid, the travel limits
 /// and the parallel camera. The parallel camera is Bevy's orthographic projection with the occlusion pass off, and
 /// back to perspective with it on when switched off again; the travel limits have lines to draw on the default machine.

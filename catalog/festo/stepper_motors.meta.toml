@@ -3,7 +3,7 @@ class = "stepper_motor"
 key = ["part_number"]
 default_source = "emmt_2026"
 notes = '''
-Read by: parts.motor of a stepper axis (sim-components catalog/steppers.rs); the check stepper_motors_agree_with_their_own_physics.
+Read by: parts.motor of a stepper axis (sim-components catalog/other_motors.rs); the check stepper_motors_agree_with_their_own_physics.
 Festo's two-phase hybrid stepper motors, one row per size and length. part_number is the type without encoder, brake and
 plug (EMMT-ST-42-S-RMB is a row EMMT-ST-42-S with encoder and brake).
 Which current is meant: the documents do not say it. The numbers do: the speed at which the printed phase voltage constant

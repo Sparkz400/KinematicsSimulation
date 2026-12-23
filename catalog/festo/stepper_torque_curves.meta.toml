@@ -4,7 +4,7 @@ table = "torque_curve"
 key = ["part_number", "quantity", "speed_rad_s"]
 default_source = "emmt_2026"
 notes = '''
-Read by: the test that compares the stepper model's pull-out torque with the maker's (sim-components tests of catalog/steppers.rs);
+Read by: parts.motor of a stepper axis, as motor.pull_out_speed_rad_s and motor.pull_out_torque_nm (sim-components catalog/other_motors.rs);
 the check stepper_motors_agree_with_their_own_physics.
 The curve "[2] Peak torque at 48V DC" of each EMMT-ST: ten points, the corners of the line in the PDF's vector drawing, so
 the reading error is that of the drawing (the ends lie on the printed peak torque within 1 % and on the printed largest speed within 1 r/min).

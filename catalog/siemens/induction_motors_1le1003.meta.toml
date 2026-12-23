@@ -3,7 +3,7 @@ class = "induction_motor"
 key = ["part_number"]
 default_source = "d81_1_2018"
 notes = '''
-Read by: parts.motor of an axis with an induction motor (sim-components catalog/induction.rs); the check
+Read by: parts.motor of an axis with an induction motor (sim-components catalog/other_motors.rs); the check
 induction_motors_agree_with_their_own_physics.
 SIMOTICS GP 1LE1003: IE3, aluminium housing, self-ventilated (IC 411), 50 Hz, 2, 4, 6 and 8 poles, frame sizes 80 to 200.
 part_number is the article number up to the first blank; the rest chooses voltage, mounting and options. All values are at

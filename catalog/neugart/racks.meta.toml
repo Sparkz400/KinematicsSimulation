@@ -4,7 +4,7 @@ table = "rack"
 key = ["part_number"]
 default_source = "rack_2026"
 notes = '''
-Read by: parts.rack (sim-components catalog/racks.rs); the check neugart_pinions_and_racks_agree_with_their_geometry.
+Read by: parts.rack (sim-components catalog/elements.rs); the check neugart_pinions_and_racks_agree_with_their_geometry.
 The racks NRS in quality 6, hardened and ground: -R1 helical (19.5283 degrees, right-hand), -L0 straight. part_number is the product code,
 order_number the article number. Quality 6 is printed without a pitch error in micrometres.
 '''

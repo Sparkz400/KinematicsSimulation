@@ -286,7 +286,7 @@ commanded acceleration.
   layer was compared (no page images), so a column shift that keeps the value count would pass. Each
   table's notes name this.
 - **Harmonic Drive CSF / CSG: not checked against TI-26108** (harmonicdrive.net serves only a "Website
-  Update" page, every document URL answers 404 on 2026-12-22). Cross-checked against Harmonic Drive
+  Update" page, every document URL answers 404 on 2026-12-22 and again on 2026-12-23). Cross-checked against Harmonic Drive
   SE's "Harmonic Drive Gears" (EN, 1053522, 2025-09), CSG-2A/HFUC-2A tables: all 44 CSG rows agree in
   torques, speeds, inertia, mass and stiffness; of the CSF rows 29 have an HFUC counterpart (agree) and
   the stiffness of all 73 agrees; the torques of the other 44 CSF rows stay unchecked. One disagreement
@@ -297,7 +297,8 @@ commanded acceleration.
   ball screws, 4 mountings and 22 guide carriages (S99TE22-2009, G99TE24-2410; the page numbers in the metadata were
   one too high and are corrected), Festo EGC-TB 5 and ELGA-TB 16 rows (2026/06, 2026/02). The EGC's
   merged cells (speed, repeatability) were looked at on the rendered page 11.
-- **Not checkable at the moment:** THK (59 rows): tech.thk.com answers 503 (maintenance) and the full catalogue
+- **Not checkable at the moment:** THK (59 rows): tech.thk.com answers 503 (maintenance; on 2026-12-23 a
+  time-out or 503) and the full catalogue
   on www.thk.com needs a login; the rows come from the script alone.
 - **Motors and drives checked on 22 December 2026 against the vendors' own documents** (each file's
   `notes` say which edition and what; the extraction scripts were run on fresh text and reproduce the
@@ -308,7 +309,18 @@ commanded acceleration.
   SGD7S-5R4D; four SGD7S minimum external resistances (210D, 260D: 18 ohm; 280D, 370D: 14.25 ohm) were
   empty; both seen on the rendered pages 9 and 109. Nothing else differed.
 - **Not checked, document not obtainable:** Kollmorgen AKM, AKM2G and AKD (kollmorgen.com answers
-  with a Cloudflare bot check), Rexroth MS2N (the manual is behind a Rexroth sign-in).
+  with a Cloudflare bot check, again on 2026-12-23), Rexroth MS2N (the manual R911347583 is behind a
+  Rexroth sign-in, again on 2026-12-23). Of the MS2N the public product information (ctrlX DRIVE MS2N, EN,
+  05.2021) gives ranges per frame size: the standstill torques of our 155 rows lie in them, but for the
+  newer length A0 of the MS2N03; its maximum torques are about 9 % above ours throughout, a difference
+  between the 2021 and the 2026 edition that only the manual could settle.
+- **New on 23 December 2026, each compared with the text of its PDF a second time:** Festo EMMT-ST and
+  EMMS-ST stepper motors 14 rows with 7 torque curves, vacuum cups 53, ejectors 16, valves 35; mayr
+  ROBA-ES and ROBA-DS couplings 52, ROBA-stop brakes 22; Neugart PK1 pinions 28 and racks 16; Schaeffler
+  deep groove ball bearings 302; iwis roller chains 47; Siemens 1LE1003 induction motors 49. Misprints
+  that were found are kept and named in the tables' notes. Not used because their sites refuse
+  automated reading or have no edition of their own: Beckhoff, SMC, Kollmorgen (403), Nanotec (404),
+  Oriental Motor (a price list only), KTR ROTEX GS (a copy without an edition).
 - **Known disagreement inside Siemens' documents:** catalogue D 21.4 prints 5 pole pairs for all
   sixteen 1FT7 High Dynamic motors; the per-motor data sheets say 8 poles (6 for the smaller sizes).
   The catalogue code takes the data sheet's.

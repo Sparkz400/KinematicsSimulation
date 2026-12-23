@@ -561,7 +561,8 @@ pub fn transmission_sweep(
     (from, to, count): (f64, f64, usize),
     snap: Option<(&str, &str, &str)>,
 ) -> Result<TransmissionSweep, ConfigError> {
-    let cfg = &catalog::resolve(entry, cfg)?;
+    let named = &catalog::resolve_but(entry, cfg, "brake")?;
+    let cfg = &catalog::resolve(entry, named)?;
     if !(from > 0.0 && to > from && count >= 2) {
         return Err(ConfigError::Invalid(format!("{path} from {from} to {to}, {count} values")));
     }
@@ -591,9 +592,10 @@ pub fn transmission_sweep(
     let mut snapped = Vec::new();
     if let (Some((series, article, supply)), "gearbox.ratio") = (snap, path) {
         let names = catalog::fitting_gearboxes(article, series, best);
+        let own = catalog::Parts::of(named)?;
         snapped = crate::analysis::on_all_cores(names.len(), |i| {
-            let parts = catalog::Parts { motor: article, supply, gearbox: &names[i], ..catalog::Parts::default() };
-            let named = catalog::with_named(entry, cfg, &parts);
+            let parts = catalog::Parts { motor: article, supply, gearbox: &names[i], ..own };
+            let named = catalog::with_named(entry, named, &parts);
             let ratio = named.as_ref().ok().and_then(|c| c.f64("gearbox.ratio").ok()).unwrap_or(f64::NAN);
             SweepRow { gearbox: names[i].clone(), ..sweep_row(entry, named, ratio) }
         });

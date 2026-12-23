@@ -35,7 +35,7 @@ Kept as printed although it looks like a misprint:
   AKM64Q voltage_constant: Ke printed 0.64 Vrms/krpm (its Kt of 0.99 N m/A implies about 60); fails the Kt-Ke check.
   AKM44G max_torque 23.3 N m (its sister windings have 19.9 ... 20.5 N m; the quick guide has 20.2).
   AKM83T max_current 263.9 A (AKM82T 144 A, AKM84T 201 A; 299 N m / 2.17 N m/A is 138 A).
-NOT checked against the document (attempt 2026-12-22): the guide's URL (kollmorgen.com, AKM-KM_SG_000077_RevF_EN_0.pdf) answers an automated request with a Cloudflare bot check ("Attention Required", HTTP 403), which is not bypassed; no other Kollmorgen-own copy was found. Every value of this table is as the extraction script read it in November 2026 and is unchecked.
+NOT checked against the document (attempts 2026-12-22 and 2026-12-23): the guide's URL (kollmorgen.com, AKM-KM_SG_000077_RevF_EN_0.pdf) answers an automated request with a Cloudflare bot check ("Attention Required", HTTP 403), which is not bypassed; no other Kollmorgen-own copy was found. Every value of this table is as the extraction script read it in November 2026 and is unchecked.
 '''
 
 [[sources]]

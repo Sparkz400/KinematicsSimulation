@@ -3,7 +3,7 @@ class = "coupling"
 key = ["part_number"]
 default_source = "k950_v17"
 notes = '''
-Read by: parts.coupling (sim-components catalog/couplings.rs); the check mayr_couplings_agree_with_their_own_sums.
+Read by: parts.coupling (sim-components catalog/elements.rs); the check mayr_couplings_agree_with_their_own_sums.
 ROBA-DS: disk pack couplings, single-jointed, two hubs and one disk pack: sizes 3 to 15 with clamping hubs (type 950.440), sizes 16
   to 160 with disk pack HT and key hubs (type 952.000). ROBA-ES: jaw couplings with an elastomeric element, two clamping hubs
   (type 940._00._), one row per hardness of the element. part_number is put together from series, size and hardness; mayr's

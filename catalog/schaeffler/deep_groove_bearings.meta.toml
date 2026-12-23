@@ -3,7 +3,7 @@ class = "bearing"
 key = ["part_number"]
 default_source = "hr1_2025"
 notes = '''
-Read by: parts.bearing, the bearings of a belt's pulleys (sim-components catalog/bearings.rs); the check schaeffler_bearings_are_plausible.
+Read by: parts.bearing, the bearings of a belt's pulleys (sim-components catalog/elements.rs); the check schaeffler_bearings_are_plausible.
 Single row deep groove ball bearings (FAG) with a bore of 10 to 80 mm, open, with shields (2Z) and with seals (2RSR, 2HRS).
 Limiting speed n_G and thermal speed rating n_theta r with grease or oil as in the catalogue; a sealed bearing has no thermal rating.
 A mass the catalogue gives as a dash is empty. Kept as printed: C0 of the 61900-2Z, 1020 N, where the 61900 and 61900-2RSR of the same size have 1270 N.

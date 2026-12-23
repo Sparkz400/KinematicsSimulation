@@ -509,7 +509,7 @@ pub fn design(
         let mut subject = Subject {
             entry,
             fixed,
-            base: catalog::resolve(entry, cfg)?,
+            base: catalog::resolve_but(entry, cfg, "brake")?,
             task,
             dims,
             free: task.mount == Mount::Free,

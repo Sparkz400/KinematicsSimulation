@@ -205,6 +205,16 @@ def test_sizing_ranks_passing_motors_first():
     assert passes == sorted(passes, reverse=True)
 
 
+def test_search_parts_tries_every_part_of_a_kind():
+    # Every machine has a motor a brake can sit on.
+    found = ks.search_parts(ks.Config(LAST), "brake")
+    assert {len(c) for c in found.values()} == {22} and set(found["maker"]) == {"mayr"}
+    passes = list(found["passes"])
+    assert passes == sorted(passes, reverse=True)
+    with pytest.raises(ValueError):
+        ks.search_parts(ks.Config(LAST), "wheel")
+
+
 @pytest.mark.slow
 def test_sizing_gives_the_wide_table_and_ranks_by_energy():
     # The columns of `sim-cli search`: figures per candidate, one utilisation column per check, and the front.

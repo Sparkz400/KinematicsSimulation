@@ -3,7 +3,7 @@ class = "roller_chain"
 key = ["part_number"]
 default_source = "elite_bs_2021"
 notes = '''
-Read by: parts.chain, a chain in the place of the toothed belt (sim-components catalog/chains.rs); the check iwis_chains_are_plausible.
+Read by: parts.chain, a chain in the place of the toothed belt (sim-components catalog/elements.rs); the check iwis_chains_are_plausible.
 Roller chains to ISO 606 (DIN 8187, BS series) of iwis' ELITE line: simplex -1, duplex -2, triplex -3.
 min_tensile_strength_n F_U and mean_tensile_strength_n F_B are breaking forces. A permitted running force is not printed, nor a stiffness.
 06B has straight side plates. The mean strength of the 20B-3 is printed "276.2" with a point among decimal commas.

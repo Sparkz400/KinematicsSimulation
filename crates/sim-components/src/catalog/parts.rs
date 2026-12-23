@@ -1,19 +1,20 @@
 //! The parts list of a machine: what its config names from the catalogue, with how many, from which maker and how heavy.
 
+use super::elements;
 use super::mechanics::{
     gearbox_name, guide_set, guide_weight, magnet_track_weight, mech_axis_parts, screw_row, screw_weight,
 };
 use super::{
-    Parts, PriceList, Row, axis_data, axis_weight, gearbox_mass, motor_config, motor_mass_for, part_of, profile, rows,
-    table, table_names,
+    ELEMENTS, Parts, PriceList, Row, axis_data, axis_weight, gearbox_mass, motor_config, motor_mass_for, part_of,
+    profile, rows, table, table_names,
 };
 use sim_core::{Config, ConfigError, MachineEntry};
 
 /// One line of the parts list.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Part {
-    /// "motor", "gearbox", "drive", "axis", "belt" or "beam": what it is, as `[parts]` calls it; "profile" for the stand's
-    /// members (`stand`).
+    /// "motor", "gearbox", "drive", "axis", "belt", "beam" or one of `ELEMENTS`: what it is, as `[parts]` calls it;
+    /// "profile" for the stand's members (`stand`).
     pub kind: &'static str,
     /// The part number, or the name the catalogue has it by (gearbox, axis, belt).
     pub name: String,
@@ -25,6 +26,8 @@ pub struct Part {
     pub table: &'static str,
     /// The part is of the company's own rows (`use_directories`), not of the catalogue.
     pub own: bool,
+    /// What its row does not print and the run takes from an estimate or the config (`estimate-<name>`).
+    pub estimated: Vec<&'static str>,
 }
 
 impl Part {
@@ -59,7 +62,9 @@ pub(super) fn tally(names: impl IntoIterator<Item = (String, f64)>) -> Vec<(Stri
 }
 
 /// The parts `named` names (`[parts]` and each motor's `[parts.<id>]`, before `resolve` empties them): every motor's
-/// motor, gearbox and drive, then the axis, by its screws and guide carriages where it is made of those, and the belt.
+/// motor, gearbox, drive, coupling and brake, then the axis, by its screws and guide carriages where it is made of those,
+/// the belt and the other machine elements: a pinion per rack, as many pieces of rack as each axis with one needs, a
+/// valve per cylinder, the cups of the gripper, a pulley bearing per motor.
 /// Empty where the config names none, as the shipped ones with values set by hand. A drive for two axes is listed
 /// once per motor, as the search counts it. The weights are the search's: a motor with its brake and a linear motor
 /// with its magnet track, guides with both rails, at the strokes of `resolved`, the config the run uses.
@@ -77,11 +82,18 @@ pub fn parts_list(entry: &MachineEntry, named: &Config, resolved: &Config) -> Re
             }
             None => {
                 let (table, own) = table_of(kind, name, supply);
-                lines.push(Part { kind, name: name.into(), count, mass_kg, table, own });
+                let estimated = match kind {
+                    "motor" => super::estimated_data(name, supply, ""),
+                    "drive" => super::estimated_data("", supply, name),
+                    "gearbox" => super::estimated_gearbox_data(resolved, name),
+                    _ => elements::estimated_element_data(kind, name),
+                };
+                lines.push(Part { kind, name: name.into(), count, mass_kg, table, own, estimated });
             }
         }
     };
-    for m in (entry.build)(resolved)?.motors() {
+    let machine = (entry.build)(resolved)?;
+    for m in machine.motors() {
         let supply = part_of(named, m.id, "motor_supply", shared.supply);
         let motor = part_of(named, m.id, "motor", shared.motor);
         let track = magnet_track_weight(resolved, &motor, &supply);
@@ -90,6 +102,11 @@ pub fn parts_list(entry: &MachineEntry, named: &Config, resolved: &Config) -> Re
         let gearbox = part_of(named, m.id, "gearbox", shared.gearbox);
         add("gearbox", &gearbox, 1.0, gearbox_mass(&gearbox), &supply);
         add("drive", &part_of(named, m.id, "drive", shared.drive), 1.0, None, &supply);
+        for element in ELEMENTS.iter().filter(|e| e.per_motor) {
+            let name = part_of(named, m.id, element.key, shared.element(element.key));
+            let mass = elements::find(element.key, &name).and_then(|(row, _, _)| elements::mass(&row));
+            add(element.key, &name, 1.0, mass, "");
+        }
     }
     if let Some(pieces) = mech_axis_parts(shared.axis) {
         for ((name, count), written) in pieces.iter().zip(shared.axis.split('+')) {
@@ -101,6 +118,30 @@ pub fn parts_list(entry: &MachineEntry, named: &Config, resolved: &Config) -> Re
         add("axis", shared.axis, 1.0, axis_data(shared.axis).map(|axis| axis_weight(resolved, &axis)), "");
     }
     add("belt", shared.belt, 1.0, None, "");
+    let motors = machine.motors().len() as f64;
+    for element in ELEMENTS.iter().filter(|e| !e.per_motor) {
+        let Some((row, pieces, _)) = elements::find(element.key, shared.element(element.key)) else { continue };
+        let racks = super::mechanics::tables_with(resolved, &elements::RACK_KEYS);
+        let count = match element.key {
+            "pinion" => racks.len() as f64,
+            "rack" => {
+                let length = super::number(&row, "length_m").unwrap_or(f64::INFINITY);
+                // `[rack_x]` is the rack of the axis x; the one `[rack]` has the machine's longest travel in metres.
+                let travel = |rack: &String| {
+                    let axes = machine.axes().iter().filter(|a| match rack.strip_prefix("rack_") {
+                        Some(id) => a.id == id,
+                        None => a.unit == "m",
+                    });
+                    axes.map(|a| a.max - a.min).fold(0.0, f64::max)
+                };
+                racks.iter().map(|rack| (travel(rack) / length).ceil().max(1.0)).sum()
+            }
+            "valve" => super::mechanics::tables_with(resolved, &elements::VALVE_KEYS).len() as f64,
+            "bearing" => motors,
+            _ => pieces,
+        };
+        add(element.key, row["part_number"], count, elements::mass(&row).map(|mass| mass * count), "");
+    }
     let metres = |length: f64| (length * 1e3).round() / 1e3;
     if let Some(beam) = profile(shared.beam) {
         let span = resolved.positive("beam.span_m")?;
@@ -115,9 +156,15 @@ pub fn parts_list(entry: &MachineEntry, named: &Config, resolved: &Config) -> Re
 }
 
 /// The catalogue table a part is in, and whether its row there is of the company's own. The Siemens motors have a table for the S120 and one for the other supplies.
-fn table_of(kind: &str, name: &str, supply: &str) -> (&'static str, bool) {
+pub(super) fn table_of(kind: &str, name: &str, supply: &str) -> (&'static str, bool) {
     let size = |r: &Row| format!("{}-{}", r["series"], r["size"]);
     let number = |r: &Row| r["part_number"] == name;
+    if let Some((_, row, file)) = super::other_motors::find(name).filter(|_| kind == "motor") {
+        return (file, elements::is_own(&row));
+    }
+    if let Some((row, _, file)) = elements::find(kind, name) {
+        return (file, elements::is_own(&row));
+    }
     table_names()
         .find_map(|file| {
             let (maker, base) = file.split_once('/').unwrap_or_default();

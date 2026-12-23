@@ -3023,9 +3023,12 @@ fn parts_lists_what_the_config_names_with_the_users_prices() {
         (text(&out.stdout).lines().map(String::from).collect::<Vec<_>>(), text(&out.stderr))
     };
     let (lines, said) = list(&format!("1FK2104-5AK,700\n{drive},120\n"));
-    assert_eq!(lines[0], "part,part_number,count,maker,mass_kg,table,price");
-    assert_eq!(lines[1], "motor,1FK2104-5AK,1,siemens,2.85,siemens/motors_s210.csv,700.00");
-    assert_eq!(lines[2], format!("drive,{drive},1,siemens,,siemens/converters_s210.csv,120.00"));
+    assert_eq!(lines[0], "part,part_number,count,maker,mass_kg,table,estimated,price");
+    // What is estimated for each, as the search names it.
+    let motor = sim_components::catalog::estimated_data("1FK2104-5AK", "400v", "").join(";");
+    let of_drive = sim_components::catalog::estimated_data("", "400v", drive).join(";");
+    assert_eq!(lines[1], format!("motor,1FK2104-5AK,1,siemens,2.85,siemens/motors_s210.csv,{motor},700.00"));
+    assert_eq!(lines[2], format!("drive,{drive},1,siemens,,siemens/converters_s210.csv,{of_drive},120.00"));
     assert!(lines.len() == 3 && said.contains("820.00"), "{lines:?} {said}");
     let (lines, said) = list("1FK2104-5AK,700\n");
     assert!(lines[2].ends_with(',') && said.contains(drive) && !said.contains("700"), "{lines:?} {said}");
@@ -3033,6 +3036,29 @@ fn parts_lists_what_the_config_names_with_the_users_prices() {
     let none = cli(&["parts", id]);
     assert_eq!(text(&none.stdout).lines().count(), 1);
     assert!(text(&none.stderr).contains("[parts]"), "{}", text(&none.stderr));
+}
+
+/// `--coupling` and the like name a part as `--set parts.coupling` does; `search --part` tries every one of a kind, the
+/// passing ones first, and refuses an option of the motor search, a kind there is none of and a part with no place.
+#[test]
+fn other_parts_are_named_listed_and_searched() {
+    use sim_components::catalog::{element_names, has_place};
+    let screw = MACHINES.iter().find(|m| has_place(&m.config(), "coupling")).unwrap().id;
+    let name = "ROBA-ES-24-98ShA";
+    let parts = |named: &[&str]| text(&cli(&[&["parts", screw], named].concat()).stdout);
+    assert!(parts(&["--coupling", name]).contains(&format!("coupling,{name},")), "{}", parts(&["--coupling", name]));
+    assert_eq!(parts(&["--coupling", name]), parts(&["--set", &format!("parts.coupling=\"{name}\"")]));
+    let out = cli(&["search", screw, "--part", "coupling"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let found = text(&out.stdout);
+    let rows: Vec<&str> = found.lines().skip(1).collect();
+    assert_eq!(rows.len(), element_names("coupling").len());
+    let ok = rows.iter().take_while(|r| r.split(',').nth(4) == Some("ok")).count();
+    assert!(ok > 0 && rows[ok..].iter().all(|r| r.split(',').nth(4) == Some("FAIL")), "{found}");
+    assert!(rows.iter().all(|r| r.split(',').count() == 9), "{found}");
+    refused(&["search", screw, "--part", "wheel"], "wheel");
+    refused(&["search", screw, "--part", "coupling", "--axes"], "--axes");
+    refused(&["verdicts", screw, "--pinion", "PK1-2-22H-090"], "PK1-2-22H-090");
 }
 
 /// `--resize` takes what hangs on a dimension along; a command for several machines, and a value that does not read, are
