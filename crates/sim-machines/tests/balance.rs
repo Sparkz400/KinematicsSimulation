@@ -229,3 +229,19 @@ fn a_balancer_that_does_not_fit_is_refused_by_its_key() {
         assert!(error.contains(key), "{id}: {error} without {key}");
     }
 }
+
+/// The gantry's counterweight is drawn behind the beam and goes down by its ratio as the Z axis goes up.
+#[test]
+fn the_gantrys_counterweight_is_drawn_and_goes_the_other_way() {
+    let gantry = entry("t-gantry");
+    let m = build(gantry, &with(gantry, gantry.config(), GANTRY, &[]));
+    let height = |z: f64| {
+        let (mut s, mut torque) = (Vec::new(), vec![0.0; m.motors().len()]);
+        m.equilibrium(&[0.4, z], &mut s, &mut torque);
+        let mut scene = sim_core::Scene::default();
+        m.scene(&s, &mut scene);
+        scene.parts.iter().find(|p| p.id == "counterweight").expect("drawn").pos[2]
+    };
+    let fell = height(0.0) - height(0.1);
+    assert!((fell - 0.1).abs() < 1e-3, "{fell}");
+}

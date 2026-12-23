@@ -290,7 +290,7 @@ def test_over_stdio_as_a_client_starts_it():
             return tools, r
 
     tools, r = anyio.run(go)
-    assert len(tools.tools) == 30
+    assert len(tools.tools) == 34
     assert [m["id"] for m in r.structured_content["machines"]] == [m["id"] for m in ks.machines()]
     json.dumps(r.structured_content)
 
@@ -556,7 +556,8 @@ def test_a_project_is_checked_and_its_offer_written(tmp_path, monkeypatch):
     assert error
 
 
-def test_linear_model_writes_a_script_and_names_its_states():
+def test_linear_model_writes_a_script_and_names_its_states(tmp_path, monkeypatch):
+    monkeypatch.setenv("KINEMATICS_SIM_MCP_OUT_DIR", str(tmp_path))
     r = call("linear_model", session=AXIS, file_name="axis.m", friction="stuck")
     text = Path(r["written"]).read_text(encoding="utf-8")
     assert "Friction: stuck" in text and "sys = ss(A, B, C, D" in text and r["inputs"] == ["motor.m.torque"]
