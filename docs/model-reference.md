@@ -3511,8 +3511,8 @@ rested for `settle_time_s`), `cylinder-valve` (the largest opening the loop aske
 cycle's delay and hold (1.5 cycles) in it. A peak of 2 leaves at least 6 dB of gain margin and 29° of phase margin; a
 loop whose Nyquist curve encircles −1 is unstable and reported as 1000. The signals `gain_margin` and
 `phase_margin` are the worst over the stroke. On `machines/servo-pneumatic-axis.toml`: 3.1 mm of 10, 0.35 mm of 0.5, 0.16 of 0.9
-and 1.75 of 2. Asked for a damping of 1.5 the valve is too slow, the check says 1000 and the simulated piston swings
-(`a_servo_pneumatic_axis_follows_its_setpoint_and_its_margins_tell_when_it_cannot`).
+and 1.75 of 2. Asked for a damping of 1.5 the valve is too slow, the check says 1000 and the simulated piston follows
+5.5 mm behind and rests 0.78 mm off, outside the 0.5 mm (`a_servo_pneumatic_axis_follows_its_setpoint_and_its_margins_tell_when_it_cannot`).
 
 Not modelled: flow forces on the spool, a drift of the valve's zero, the pressure sensors' noise and the tubes' delay
 (at 0.5 m about 1.5 ms).

@@ -91,9 +91,9 @@ fn a_standing_stepper_with_reduced_current_heats_a_quarter_as_much_and_still_run
 /// as fast and passes every check, among them its torque reserve in place of the load angle. The torque by hand: the rotor's
 /// 3e-5 and the pulley's 1e-5 kg m^2 and 1.5 kg on the pulley's 0.016 m make 4.24e-4 kg m^2; at 15 m/s^2, 937.5 rad/s^2, 0.3975
 /// N m, and the friction of the feedforward's characteristic up to 0.127 N m more: 0.52 N m at 60 rad/s, of the
-/// curve's 1.1 N m a share of 0.48, a reserve of 0.52; what the belt's vibration adds takes some of it. The same load of 25 kg
-/// that pulls the open-loop motor out of step for good asks for more than there is: no reserve is left, the axis
-/// lags and arrives all the same. An axis thrown off its setpoint is a following error, as a servo's is.
+/// curve's 1.1 N m a share of 0.48, a reserve of 0.52; what the belt's vibration adds takes some of it. A load of 12 kg asks
+/// for more than there is: no reserve is left, the axis lags and arrives all the same, where an open-loop motor would have
+/// lost its steps. An axis thrown off its setpoint is a following error, as a servo's is.
 #[test]
 fn a_stepper_under_control_is_judged_by_its_torque_reserve_and_does_not_lose_its_position() {
     let entry = file("stepper-servo-axis.toml");

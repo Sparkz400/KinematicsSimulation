@@ -167,11 +167,12 @@ fn a_cylinder_too_stiff_for_the_step_is_refused_in_a_file() {
     assert_eq!(error.key(), "error-cylinder-unstable", "{error:?}");
 }
 
-/// The cylinder laid along X (0 degrees), free of friction, the drives off and the brake open: what it pushes forwards the
-/// carriage gives way backwards. Along X the belt axis is rigid here (effects.belt_stretch off) and heavy: 5.5 kg of carriage
-/// (the 0.5 kg the rod moves among them), 0.26 kg of belt (2.6 m), and the rotor's 0.3e-4 kg m^2 through 5^2 and the pulley's
-/// 1e-4 kg m^2 over (0.02 m)^2 = 2.125 kg: 7.885 kg. The momentum stays 0, so when the rod has gone its 100 mm out the
-/// carriage has gone 100 * 0.5 / 7.885 = 6.341 mm back; without effects.cylinder_reaction it stands.
+/// The cylinder laid along X (0 degrees), free of friction and of the part, the drives off and the brake open: what it
+/// pushes forwards the carriage gives way backwards. Along X the belt axis is rigid here (effects.belt_stretch off) and
+/// heavy: 5.5 kg of carriage (the 0.5 kg the rod moves among them), 0.26 kg of belt (2.6 m), and the rotor's 0.3e-4 kg
+/// m^2 through 5^2 and the pulley's 1e-4 kg m^2 over (0.02 m)^2 = 2.125 kg: 7.885 kg. The momentum stays 0, so when the
+/// rod has gone its 100 mm out the carriage has gone 100 * 0.5 / 7.885 = 6.341 mm back (in proportion to the 0.9 mm
+/// more that the end stops give way); without effects.cylinder_reaction it stands.
 #[test]
 fn a_cylinder_along_its_carriage_pushes_it_back() {
     let moved = |reaction: bool| {
@@ -180,11 +181,13 @@ fn a_cylinder_along_its_carriage_pushes_it_back() {
             "cylinder_z.incline_deg = 0.0",
             "start.pose = [0.5]",
             &format!("effects.cylinder_reaction = {reaction}"),
+            "effects.payload = false",
             "effects.belt_stretch = false",
             "effects.guide_friction = false",
             "effects.motor_friction = false",
             "effects.gearbox_efficiency = false",
             "effects.torque_ripple = false",
+            "effects.tooth_meshing = false",
             "effects.holding_brake = false",
             "effects.iron_loss = false",
         ] {
@@ -195,14 +198,15 @@ fn a_cylinder_along_its_carriage_pushes_it_back() {
         let (x, rod) = (at(&sim, "axis.x.position"), at(&sim, "cylinder.z.position"));
         sim.command(Command::Disable).unwrap();
         sim.control.valves = vec![1.0];
+        let (mut start, mut now) = (Vec::new(), Vec::new());
+        sim.sample(&mut start);
         sim.run(1.5, |_| {});
-        let mut now = Vec::new();
         sim.sample(&mut now);
-        (now[x] - 0.5, now[rod])
+        (now[x] - start[x], now[rod] - start[rod])
     };
     let (back, rod) = moved(true);
     println!("{back} m, rod {rod} m");
-    assert!((rod - 0.1).abs() < 1e-4 && (back / (-rod * 0.5 / 7.885) - 1.0).abs() < 2e-3, "{back} m, rod {rod} m");
+    assert!((rod - 0.1).abs() < 2e-3 && (back / (-rod * 0.5 / 7.885) - 1.0).abs() < 2e-3, "{back} m, rod {rod} m");
     assert!(moved(false).0.abs() < 1e-9);
 }
 
