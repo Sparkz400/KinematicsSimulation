@@ -12,7 +12,8 @@ use sim_components::{calibrate, catalog, electrics, full_physics, measure, mimo,
 use sim_core::{Config, ConfigError, MachineEntry};
 use std::path::Path;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct PracticeForm {
     /// Moments of the cycle the machine is stopped at.
     pub stops: usize,

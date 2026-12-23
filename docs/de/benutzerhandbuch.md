@@ -3062,6 +3062,83 @@ Das Fenster hat oben eine Leiste (Maschine, Sprache, Ablauf, Einheiten, Farbsche
 
 In den Ergebnistabellen der Analyse steht „in Ordnung“ für `ok` und „NICHT BESTANDEN“ für `FAIL`.
 
+### Einstellungen, Tasten und wohin Dateien kommen
+
+**Einstellungen** (das Zahnrad in der oberen Leiste oder Strg+,) hat die Schriftgröße von 85 % bis 250 %, eine zweite Farbpalette für Farbenblinde, das
+Dezimalkomma für andere Programme und die Ordner. Alles davon steht in `settings.toml`.
+
+**Dateien.** Aufnahmen kommen in den Ordner `Kinematics Simulation` in Ihrem Videoordner, Exporte und Berichte in den gleichnamigen in Ihren
+Dokumenten, so wie das System diese Ordner nennt. „Anderer Ordner…“ wählt einen eigenen für beides, „Zurück zu den üblichen Ordnern“ macht das rückgängig.
+Die Dateidialoge beginnen dort, und eine Meldung über eine geschriebene Datei hat einen Knopf „Ordner öffnen“. Ein Ordner, in den nicht geschrieben
+werden kann, wird gemeldet, und es wird nichts aufgenommen. Startet die App in ihrem eigenen Ordner, wie es die installierte Verknüpfung tut, meint ein
+Dateiname ohne Ordner Ihre Dokumente.
+
+**Zahlen.** Auf Deutsch zeigt das Fenster ein Dezimalkomma. Jedes Zahlenfeld nimmt in beiden Sprachen 1,5 und 1.5, Tausender mit Leerzeichen
+(1 234,5) sowie 1.234,5 und 1,234.5. Was zwei Zahlen bedeuten könnte, wird mit einer Meldung abgelehnt, und der alte Wert bleibt: 1.234 im
+deutschen Fenster, 1,234 im englischen. Konfigurations- und Maschinendateien und „Wert setzen“ mit einer Liste oder einem Text sind TOML und behalten den
+Punkt. „Dezimalkomma in CSV-Dateien und kopiertem Text“ ist für ein deutsches Excel: 1,5 und Semikolon zwischen den Spalten. Eine so geschriebene
+Aufzeichnung wird auch wieder gelesen.
+
+**Kopieren.** Strg+C, Strg+X und Strg+V gehen in jedem Textfeld. „Tabelle kopieren“ unter einer Tabelle, „Kopieren“ bei den Meldungen sowie „Alle Werte
+kopieren“ und „Werte an dieser Stelle kopieren“ (Rechtsklick auf ein Diagramm) kopieren Text mit Tabulatoren, den eine Tabellenkalkulation in ihre
+Zellen setzt.
+
+**Tasten.** F1 zeigt sie alle. In einem Textfeld gehören die Tasten dem Feld.
+
+| Taste | Wirkung |
+| --- | --- |
+| Strg+S, Strg+Umschalt+S | Konfiguration in ihre Datei speichern; in eine andere speichern |
+| Strg+O, Strg+N | Eine Datei öffnen; Neue Maschine… |
+| Strg+Z, Strg+Y oder Strg+Umschalt+Z | Rückgängig, Wiederholen |
+| Leertaste | Starten oder anhalten; solange die Zeitleiste die Vergangenheit zeigt: abspielen oder stoppen |
+| Esc | Einen Dialog schließen; sonst die Auswahl aufheben |
+| F1, Strg+, | Hilfe, Einstellungen |
+| Tab, Umschalt+Tab, Eingabe, Pfeile | Zum nächsten Bedienelement und zurück, es drücken, einen Regler ändern |
+| Links, rechts | Ein aufgenommenes Bild zurück oder weiter, mit der Maus über der 3D-Ansicht |
+
+**Ohne Farben zu unterscheiden.** Die Prüfurteile tragen neben ihrer Farbe ein Zeichen (✔ bestanden, ⚠ nahe an der Grenze oder anzusehen, ✖ über der
+Grenze), in den Feldern und in der 3D-Ansicht. „Farben für Farbenblinde“ nimmt zehn Farben, die auch mit Rot-, Grün- oder
+Blaublindheit verschieden bleiben, und setzt eine Form auf jede Linie der Diagramme und neben ihren Namen. Jedes Bedienelement hat einen Namen für einen Screenreader (geprüft
+im Zugänglichkeitsbaum der Felder; mit einem Screenreader noch nicht ausprobiert).
+
+**Nach einem Absturz.** Was Sie geändert und nicht gespeichert haben, wird als Entwurf gesichert: zwei Sekunden nach der letzten Änderung und alle 15 Sekunden,
+solange Sie weiter ändern. Ein richtiges Ende lässt keinen zurück. Nach einem Absturz bietet der nächste Start ihn an: „Wiederherstellen“ öffnet
+die Arbeit, wie sie war, noch nicht gespeichert; „Verwerfen“ löscht sie; „Später“ fragt beim nächsten Mal wieder. In Ihre eigene Datei wird nie
+geschrieben. Ein Absturz schreibt außerdem einen Bericht mit Version, System, Maschine, den letzten Aktionen und der Stelle. Namen Ihrer Ordner
+bleiben so weit wie möglich draußen, aber lesen Sie ihn, bevor Sie ihn jemandem schicken. Entwürfe und Berichte liegen im Ordner der Einstellungen, nicht in dem für Exporte
+(„Entwürfe und Absturzberichte“ in den Einstellungen öffnet ihn). Eine Berechnung, die im Hintergrund abstürzt, wird gemeldet und
+aufgeschrieben, und die App läuft weiter. Ein Absturz in einem Treiber des Systems hinterlässt keinen Bericht; der Entwurf ist trotzdem da.
+
+**Aus einem Terminal.** `sim-app --help` und `sim-app --version` geben Text aus und enden. Unter Windows öffnet die App kein Konsolenfenster; aus einem
+Terminal gestartet, schreibt sie in dieses. Kann sie nicht starten, sagt sie es dort, oder in einem Meldungsfenster, wo es kein Terminal gibt.
+
+### Messlinien, Formeln und ein Fenster für die Diagramme
+
+**Messlinien.** „Messlinien“ in der Leiste der Oszilloskope setzt zwei Linien, A und B, in jedes Diagramm. Ziehen Sie sie, tippen Sie ihre Zeiten ein,
+oder nehmen Sie mit einem Rechtsklick „Messlinie A hierher“. Unter jedem Diagramm stehen für jede Kurve der Wert bei A und bei B, der Unterschied, die
+Steigung und zwischen den beiden der kleinste und größte Wert, Mittelwert, Effektivwert und Integral („Tabelle kopieren“ neben den Zeiten nimmt die aller Kurven). Sie sind aus jedem Messwert berechnet, nicht aus den
+gezeichneten Punkten, mit geraden Linien von Wert zu Wert. Läuft die Simulation, bleiben die Messlinien an ihren Zeiten stehen; sind diese aus dem
+Fenster gewandert, steht dort „–“: Frieren Sie die Oszilloskope vorher ein.
+
+**Formeln.** „Formeln“ und „Formel hinzufügen“: ein Name und ein Text wie
+
+```text
+motor.a.torque * motor.a.speed
+mean(axis.x.following_error; 0,1) * 1000
+integral(max(motor.a.torque * motor.a.speed; 0))
+```
+
+„Einfügen“ listet die Funktionen und die Signale der Maschine auf. Es gibt `+ - * / ^`, Klammern, `pi` und `abs sqrt sin cos tan asin acos atan exp ln sign min max`,
+über die Zeit `derivative` (Ableitung) und `integral` (ab dem linken Rand des Fensters) und `mean(Wert; Sekunden)`, den Mittelwert über so viele
+Sekunden um jeden Zeitpunkt. Zwei Werte trennt ein Semikolon. Signale stehen in SI-Einheiten, was immer die Diagramme zeigen. Die Einheit wird
+mitgerechnet: Drehmoment mal Drehzahl ist W, das Integral davon J. Meter plus Newton oder eine Funktion, die es nicht gibt, ist ein Fehler, der mit seiner
+Stelle genannt und im Text markiert wird. Ein Zeitpunkt ohne Wert (die Wurzel einer negativen Zahl) fehlt in der Kurve. Formeln bleiben in den
+Einstellungen, für alle Maschinen; nennt eine ein Signal, das die gezeigte Maschine nicht hat, sagt sie das und zeichnet nichts. In „CSV exportieren“ sind sie die letzten
+Spalten.
+
+**Ein Fenster für die Diagramme.** „Eigenes Fenster“ in der Leiste der Oszilloskope bringt die Diagramme in ein zweites Fenster, etwa auf einem anderen
+Bildschirm. Darin geht alles wie zuvor. Wird es geschlossen, oder mit „Zurückholen“, stehen sie wieder unter der Ansicht. Geschlossen kostet es nichts.
+
 ### Eine Maschine ohne Text bauen
 
 Mit „Neue Maschine…“ beginnen und „Schaltplan…“ oder „In 3D weiterbauen“ öffnen. Beide ändern dieselbe Maschinendatei, und was in dem

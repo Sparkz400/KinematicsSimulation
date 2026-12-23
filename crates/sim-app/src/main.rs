@@ -1,14 +1,21 @@
 //! The app window: a 3D view built from the machine's scene description, next to the panels.
 //! It knows no machine; it draws whatever parts the selected machine describes.
 
+// A program with a window: no console opens beside it (`sim_app::terminal`). Built for developing it keeps its own.
+#![cfg_attr(all(windows, not(debug_assertions), not(test)), windows_subsystem = "windows")]
+
+mod access;
 mod belt;
 mod cad_view;
+mod desk;
 mod frames;
+mod keys;
 mod labels;
 mod look;
 mod loop_view;
 mod marks;
 mod orbit;
+mod plots_window;
 mod solid;
 mod stage;
 mod stand;
@@ -39,8 +46,8 @@ use bevy::window::{PresentMode, PrimaryWindow};
 use bevy::winit::{UpdateMode, WinitSettings};
 use bevy::world_serialization::{WorldAsset, WorldAssetRoot};
 use bevy_egui::{
-    EguiContexts, EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass, EguiTextureHandle, EguiUserTextures,
-    PrimaryEguiContext, egui,
+    EguiContexts, EguiGlobalSettings, EguiPlugin, EguiPreUpdateSet, EguiPrimaryContextPass, EguiTextureHandle,
+    EguiUserTextures, PrimaryEguiContext, egui,
 };
 use look::{Design, Drawn, Solids, Textures};
 use orbit::Orbit;
@@ -53,7 +60,7 @@ use sim_app::runs::{History, RunKind, Units, trail_until};
 use sim_app::search_views::ViewJob;
 use sim_app::session::{Event, Request, Session, TrailPoint};
 use sim_app::settings::{self, Settings};
-use sim_app::video;
+use sim_app::{crash, numbers, places, terminal, video};
 use sim_components::Command;
 use sim_components::analysis::{Window as Mark, set_window};
 use sim_core::{Config, Part, Scene, Shape};
@@ -134,6 +141,10 @@ struct State {
     covered: Vec<egui::Rect>,
     /// What waits for the answer to the question about unsaved edits.
     ask: Option<Ask>,
+    /// The folders the app writes to, and the drafts and logs of runs that crashed.
+    desk: desk::Desk,
+    /// The plots' own window and what was asked for there.
+    plots: plots_window::Plots,
 }
 
 /// What would drop the config's edits and so asks first.
@@ -242,6 +253,8 @@ struct WorldCamera;
 struct PathGizmos;
 
 fn main() {
+    // First of all: everything below may have something to say.
+    terminal::attach();
     sim_components::provenance::built_from(sim_build::COMMIT, sim_build::MODIFIED);
     let env = |name: &str| std::env::var(name).ok();
     // What the last run left (`settings`): under the values the environment and the arguments give.
@@ -255,11 +268,27 @@ fn main() {
         settings::system_language(env).as_deref(),
     );
     sim_app::threads::share();
+    let texts = sim_app::model::texts(lang, MACHINES[0]);
+    if std::env::args().skip(1).any(|arg| matches!(arg.as_str(), "--help" | "-h")) {
+        return println!("{}", terminal::help(&texts));
+    }
+    if std::env::args().skip(1).any(|arg| arg == "--version") {
+        return println!("{}", desk::version());
+    }
+    // Beside the settings, so that a test or the screenshot hook, which have none, leaves the user's alone.
+    let own = settings_file.as_deref().and_then(std::path::Path::parent).map(std::path::Path::to_path_buf);
+    if let Some(own) = &own {
+        let title = texts.tr("ui-window-title").to_string();
+        let (start, later) = (texts.tr("ui-crash-start").to_string(), texts.tr("ui-crash-window").to_string());
+        crash::watch(desk::logs(own), desk::version(), move |log, said| {
+            let what = if terminal::starting() { &start } else { &later };
+            terminal::tell(&title, &format!("{what}\n\n{said}\n\n{log}"));
+        });
+    }
     let settings_file = settings_file.map(|path| settings_file_of(path, &stored, note.as_ref()));
     let args: Vec<String> = std::env::args().collect();
-    let texts = sim_app::model::texts(lang, MACHINES[0]);
     let refuse = |(key, detail): Message| {
-        eprintln!("{}", texts.tr_arg(key, &detail));
+        terminal::tell(texts.tr("ui-window-title"), &texts.tr_arg(key, &detail));
         std::process::exit(2)
     };
     // `sim-app --catalog DIR`: the catalogue from a directory instead of the compiled-in one, `--catalog-extra DIR` the
@@ -276,8 +305,15 @@ fn main() {
     let file = args.windows(2).find(|w| w[0] == "--machine-file").map(|w| w[1].clone());
     // `sim-app --set path=value`, repeatable: any config value by its dotted path, as `sim-cli --set` takes it.
     let sets: Vec<String> = args.windows(2).filter(|w| w[0] == "--set").map(|w| w[1].clone()).collect();
+    // The names given above are from where the app was started; those typed in the window are from the user's folder.
+    let file = file.map(|file| std::path::absolute(&file).map_or(file, |path| path.display().to_string()));
+    if own.is_some() {
+        places::leave_program(stored.folder.as_deref());
+    }
     let as_left = |stored: &Settings, model: &mut Model| {
-        model.units = Units { rpm: stored.rpm.unwrap_or(false), mm: stored.mm.unwrap_or(false) };
+        let on = |unit: Option<bool>| unit.unwrap_or(false);
+        model.math.formulas = stored.formulas.clone().unwrap_or_default();
+        model.units = Units { rpm: on(stored.rpm), mm: on(stored.mm), comma: on(stored.comma) };
         model.set_speed(stored.speed.unwrap_or(1.0).clamp(*ui::SPEEDS.start(), *ui::SPEEDS.end()));
     };
     let patience = if sets.is_empty() { START_WAIT } else { std::time::Duration::MAX };
@@ -339,7 +375,19 @@ fn main() {
         ..default()
     };
     let mut state = app.world_mut().resource_mut::<State>();
-    state.panels = ui::PanelState { light: stored.light.unwrap_or(false), simple, look, ..default() };
+    state.panels = ui::PanelState {
+        light: stored.light.unwrap_or(false),
+        distinct: stored.distinct.unwrap_or(false),
+        text: stored.text_size.map(|size| size as f32),
+        simple,
+        look,
+        ..default()
+    };
+    state.desk.set_folder(stored.folder);
+    if let Some(own) = own {
+        let said = state.desk.start(&own);
+        state.model.messages.extend(said);
+    }
     let quality = stored.quality.as_deref().and_then(Quality::from_id);
     (state.overlays.quality, state.quality_picked) = (quality.unwrap_or_default(), quality.is_some());
     state.overlays.controls = stored.view_controls.unwrap_or(false);
@@ -397,6 +445,11 @@ fn settings_of(state: &State) -> Settings {
         view_controls: Some(state.overlays.controls),
         rpm: Some(model.units.rpm),
         mm: Some(model.units.mm),
+        comma: Some(model.units.comma),
+        text_size: state.panels.text.map(|size| (size as f64 * 100.0).round() / 100.0),
+        distinct: Some(state.panels.distinct),
+        folder: state.desk.folder.clone(),
+        formulas: Some(model.math.formulas.clone()).filter(|list| !list.is_empty()),
         speed: Some(model.speed),
         // The file opened or saved to, not the field: a JSON machine file is reopened too, and a path typed but not
         // opened is none.
@@ -490,6 +543,8 @@ fn add_app(app: &mut App, model: Model) {
             notes: Default::default(),
             covered: Vec::new(),
             ask: None,
+            desk: desk::Desk::default(),
+            plots: plots_window::Plots::default(),
         })
         .add_plugins(EguiPlugin::default())
         .init_gizmo_group::<PathGizmos>()
@@ -527,12 +582,15 @@ fn add_app(app: &mut App, model: Model) {
                 .in_set(SceneSystems),
         )
         // After the window is closed and the exit asked for, in the same frame: the runner exits right after it.
-        .add_systems(Last, (finish_videos, save_settings).after(bevy::window::ExitSystems))
+        .add_systems(Last, (finish_videos, save_settings, desk::keep).after(bevy::window::ExitSystems))
+        .add_systems(PreUpdate, desk::paste.after(EguiPreUpdateSet::ProcessInput).before(EguiPreUpdateSet::BeginPass))
         .add_systems(EguiPrimaryContextPass, panels);
     // All of it on the window's thread, whose mark (`set_window`) says that nothing long may be done there; on others'
     // the systems, each waiting for the one before, would gain nothing.
     app.edit_schedule(Update, single_threaded).edit_schedule(EguiPrimaryContextPass, single_threaded);
     frames::add(app);
+    plots_window::add(app);
+    access::add(app);
 }
 
 fn single_threaded(schedule: &mut Schedule) {
@@ -820,8 +878,8 @@ fn draw_paths(state: Res<State>, mut gizmos: Gizmos, mut plan: Gizmos<PlanLine>)
     for handle in state.model.stroke_handles().into_iter().filter(|_| !line) {
         let pulled = state.pull.as_ref().filter(|(h, _)| h.axis == handle.axis).map(|p| p.1);
         let end = to_bevy(handle.end(pulled.unwrap_or(handle.stroke)));
-        gizmos.line(to_bevy(handle.from), end, palette(ui::ACTUAL));
-        gizmos.sphere(Isometry3d::from_translation(end), 0.022, palette(ui::ACTUAL));
+        gizmos.line(to_bevy(handle.from), end, palette(ui::measured()));
+        gizmos.sphere(Isometry3d::from_translation(end), 0.022, palette(ui::measured()));
     }
     let scene = shown(&state.model, &state.recorded, state.timeline);
     // The part's own box, a little larger so that it shows around it. A CAD part's box is the size the scene gives
@@ -832,7 +890,7 @@ fn draw_paths(state: Res<State>, mut gizmos: Gizmos, mut plan: Gizmos<PlanLine>)
         let mut around = part_transform(part);
         around.scale = around.scale.abs() * 1.06 + Vec3::splat(0.006);
         // Cyan, as the panels mark what is picked.
-        gizmos.cube(around, palette(ui::ACTUAL));
+        gizmos.cube(around, palette(ui::measured()));
     }
     if state.overlays.planned
         && let (Some(tool), Some(planned)) = (scene.tool, scene.planned)
@@ -847,21 +905,25 @@ fn draw_paths(state: Res<State>, mut gizmos: Gizmos, mut plan: Gizmos<PlanLine>)
     // clearance to the nearest as a line (its value is a label, `panels`).
     for obstacle in scene.obstacles.iter().filter(|o| !o.away) {
         let (centre, size) = (to_bevy(obstacle.aabb.centre), to_bevy(obstacle.aabb.size).abs());
-        let colour = palette(if obstacle.contact { ui::LIMIT } else { ui::dim() });
+        let colour = palette(if obstacle.contact { ui::over_limit() } else { ui::dim() });
         gizmos.cube(Transform::from_translation(centre).with_scale(size), colour.with_alpha(0.6));
     }
     // The way round the obstacles that was found, before it is taken: the lines through its via points.
     if let Some(route) = &state.model.route {
         for line in &route.lines {
-            gizmos.linestrip(line.iter().map(|p| to_bevy(*p)), palette(ui::ACTUAL));
+            gizmos.linestrip(line.iter().map(|p| to_bevy(*p)), palette(ui::measured()));
         }
     }
     // The cycle's targets while clicks add them: numbered by their order along the line, which closes on the first.
     if state.panels.place {
         let places: Vec<Vec3> = state.model.waypoint_places().into_iter().map(to_bevy).collect();
-        gizmos.linestrip(places.iter().copied().chain(places.first().copied()), palette(ui::PLAN));
+        gizmos.linestrip(places.iter().copied().chain(places.first().copied()), palette(ui::planned()));
         for (i, place) in places.iter().enumerate() {
-            gizmos.sphere(Isometry3d::from_translation(*place), if i == 0 { 0.016 } else { 0.011 }, palette(ui::PLAN));
+            gizmos.sphere(
+                Isometry3d::from_translation(*place),
+                if i == 0 { 0.016 } else { 0.011 },
+                palette(ui::planned()),
+            );
         }
     }
     // The target of the segment open under the bars.
@@ -869,13 +931,17 @@ fn draw_paths(state: Res<State>, mut gizmos: Gizmos, mut plan: Gizmos<PlanLine>)
         gizmos.sphere(Isometry3d::from_translation(to_bevy(at)), 0.02, palette(ui::chalk()));
     }
     if let Some((from, to, _)) = scene.clearance {
-        gizmos.line(to_bevy(from), to_bevy(to), palette(ui::LIMIT));
+        gizmos.line(to_bevy(from), to_bevy(to), palette(ui::over_limit()));
     }
     // On the path that was run, coloured by what happened on it: its worst point red and the point read out there cyan.
     if let Some(colours) = state.model.path_colours() {
-        gizmos.sphere(Isometry3d::from_translation(to_bevy(colours.points[colours.worst])), 0.015, palette(ui::LIMIT));
+        gizmos.sphere(
+            Isometry3d::from_translation(to_bevy(colours.points[colours.worst])),
+            0.015,
+            palette(ui::over_limit()),
+        );
         if let Some(at) = state.model.inputs.path_probe.and_then(|i| colours.points.get(i)) {
-            gizmos.sphere(Isometry3d::from_translation(to_bevy(*at)), 0.012, palette(ui::ACTUAL));
+            gizmos.sphere(Isometry3d::from_translation(to_bevy(*at)), 0.012, palette(ui::measured()));
         }
         // The coloured path is the travelled one, as its analysis ran it: the live trail would only cover it.
         return;
@@ -888,14 +954,14 @@ fn draw_paths(state: Res<State>, mut gizmos: Gizmos, mut plan: Gizmos<PlanLine>)
         let range = by.and_then(|by| trail_range(&recent, by)).map(|range| ui::trail_scale(state.overlays, range));
         let count = points.len().max(1) as f32;
         gizmos.linestrip_gradient(points.iter().enumerate().map(|(i, p)| {
-            let color = range.map_or(palette(ui::ACTUAL), |(low, high)| {
+            let color = range.map_or(palette(ui::measured()), |(low, high)| {
                 let [r, g, b] = ui::trail_color(((p.speed - low) / (high - low).max(1e-12)) as f32);
                 Color::srgb(r, g, b)
             });
             (to_bevy(p.at), color.with_alpha((3.0 * i as f32 / count).min(1.0)))
         }));
         if state.overlays.planned {
-            plan.linestrip(points.iter().map(|p| to_bevy(p.planned)), palette(ui::PLAN).with_alpha(0.35));
+            plan.linestrip(points.iter().map(|p| to_bevy(p.planned)), palette(ui::planned()).with_alpha(0.35));
         }
         return;
     }
@@ -1305,14 +1371,14 @@ fn sync_scene(
         let load = load_color(state, scene, index);
         // Red: the part that touches an obstacle, and in part one a fault acts on.
         let bad = if touching == Some(index) {
-            Some(palette(ui::LIMIT))
+            Some(palette(ui::over_limit()))
         } else {
-            faulty.iter().any(|(i, _)| *i == index).then(|| part_color(part).mix(&palette(ui::LIMIT), 0.7))
+            faulty.iter().any(|(i, _)| *i == index).then(|| part_color(part).mix(&palette(ui::over_limit()), 0.7))
         };
         // A meaning colour (heat, load, belt tension) is drawn as matt paint on every part: on metal the same colour
         // would read differently on a profile than on a motor.
         // Cyan: what the lesson under way speaks of.
-        let lit = state.model.lit(part.id).then(|| part_color(part).mix(&palette(ui::ACTUAL), 0.7));
+        let lit = state.model.lit(part.id).then(|| part_color(part).mix(&palette(ui::measured()), 0.7));
         let meaning = bad.or(lit).or(load).or((part.heat.is_some() || part.highlight != 0.0).then(|| part_color(part)));
         let finish = match meaning {
             Some(_) => look::MEANING,
@@ -1386,7 +1452,7 @@ fn fill_obstacles(
             *transform = Transform::from_translation(to_bevy(obstacle.aabb.centre))
                 .with_scale(to_bevy(obstacle.aabb.size).abs() * there);
         }
-        let color = palette(if obstacle.contact { ui::LIMIT } else { ui::dim() }).with_alpha(0.22);
+        let color = palette(if obstacle.contact { ui::over_limit() } else { ui::dim() }).with_alpha(0.22);
         if materials.get(material).is_some_and(|m| m.base_color != color)
             && let Some(mut m) = materials.get_mut(material)
         {
@@ -1766,10 +1832,19 @@ fn panels(
     let (camera, camera_transform) = camera.into_inner();
     let ctx = contexts.ctx_mut()?;
     let state = &mut *state;
-    let mut actions = Vec::new();
+    let mut actions = std::mem::take(&mut state.plots.asked);
+    let from_plots = actions.len();
     if !state.themed {
-        ui::apply_theme(ctx, state.panels.light);
+        ui::apply_theme(ctx, state.panels);
         state.themed = true;
+    }
+    numbers::set_mark(state.model.tr.tr("decimal-mark"));
+    // A field that was left with what is no number has its old value again: said, or it would go unseen.
+    if !ctx.text_edit_focused()
+        && !state.plots.writing
+        && let Some(text) = numbers::refused()
+    {
+        state.model.say(("ui-number-refused", text));
     }
     let mut root = egui::Ui::new(
         ctx.clone(),
@@ -1788,7 +1863,7 @@ fn panels(
         }
     }
     let top = egui::Panel::top("bar")
-        .exact_size(52.0)
+        .exact_size(52.0f32.max(ui::sized(46.0)))
         .frame(edge)
         .show(&mut root, |ui| {
             let bar = if simple { ui::simple::bar } else { ui::top_bar };
@@ -1812,6 +1887,9 @@ fn panels(
     let bottom = if simple {
         // What the app has to say there is said in the panel, in plain words; the messages stay for the expert's.
         egui::Rect::from_min_max(whole.left_bottom(), whole.right_bottom())
+    } else if state.panels.apart {
+        let row = egui::Panel::bottom("scopes-apart").exact_size(ui::sized(34.0)).frame(edge);
+        row.show(&mut root, |ui| ui::scopes_apart(ui, &state.model, state.panels, &mut actions)).response.rect
     } else {
         egui::Panel::bottom("scopes")
             .resizable(true)
@@ -1943,22 +2021,13 @@ fn panels(
             .fixed_pos(egui::pos2(right.left() - 16.0, view_top + 16.0));
         area.show(ctx, |ui| ui::simple::hints(ui, &state.model, state.panels, &mut actions)).response.rect
     });
-    // Space replays, the arrow keys step, while the pointer is over the view (or the timeline on it) and no field
-    // takes the keys.
+    // The arrow keys step while the pointer is over the view (or the timeline on it) and no field takes the keys.
     let [view_left, view_top, view_right, view_bottom] = state.view_rect;
     let over_view = ctx
         .input(|i| i.pointer.hover_pos())
         .is_some_and(|p| p.x > view_left && p.x < view_right && p.y > view_top && p.y < view_bottom);
-    if let Some(span) = span
-        && over_view
-        && ctx.memory(|m| m.focused().is_none())
-    {
-        let (space, back, on) = ctx.input(|i| {
-            (i.key_pressed(egui::Key::Space), i.key_pressed(egui::Key::ArrowLeft), i.key_pressed(egui::Key::ArrowRight))
-        });
-        if space {
-            actions.push(Action::Timeline(state.timeline.toggled(span)));
-        }
+    if span.is_some() && over_view && ctx.memory(|m| m.focused().is_none()) {
+        let (back, on) = ctx.input(|i| (i.key_pressed(egui::Key::ArrowLeft), i.key_pressed(egui::Key::ArrowRight)));
         if back || on {
             actions.push(Action::Step(on));
         }
@@ -2001,6 +2070,7 @@ fn panels(
         let place = part_transform(&scene.parts[part]);
         (0, place.translation, state.model.tr.tr_arg("ui-view-faulty", &fault))
     });
+    let signs = marks::signs(state, scene).into_iter().map(|(place, text)| (0, place, text));
     // The clearance to the nearest obstacle in mm, at the middle of its line (`draw_paths`).
     let clearance = scene.clearance.map(|(from, to, gap)| {
         let middle = (to_bevy(from) + to_bevy(to)) / 2.0;
@@ -2024,6 +2094,7 @@ fn panels(
         .chain(forces)
         .chain(torques)
         .chain(faults)
+        .chain(signs)
         .chain(ghost)
         .chain(clearance)
         .chain(travel)
@@ -2035,7 +2106,15 @@ fn panels(
             let at = on_screen(camera, camera_transform, state, pos)?;
             let at = egui::pos2(at.x, at.y);
             view.contains(at).then(|| {
-                ((rank, i), at, painter.layout_no_wrap(text, egui::FontId::proportional(14.0), egui::Color32::WHITE))
+                (
+                    (rank, i),
+                    at,
+                    painter.layout_no_wrap(
+                        numbers::shown(&text),
+                        egui::FontId::proportional(ui::sized(14.0)),
+                        egui::Color32::WHITE,
+                    ),
+                )
             })
         })
         .collect();
@@ -2066,7 +2145,7 @@ fn panels(
             painter.line_segment([middle, tip], egui::Stroke::new(2.5, color));
             // The letter just past the tip, in the axis's direction (or above it, where the axis points at the eye).
             let away = if along.length() > 0.2 { along.normalized() } else { egui::vec2(0.0, -1.0) };
-            let font = egui::FontId::proportional(13.0);
+            let font = egui::FontId::proportional(ui::sized(13.0));
             painter.text(tip + away * 9.0, egui::Align2::CENTER_CENTER, state.model.tr.tr(key), font, color);
         }
         taken.push(frame.expand(4.0));
@@ -2075,7 +2154,7 @@ fn panels(
     // The size of one cell of the floor's grid (`draw_paths`), in mm.
     if let (true, Some((_, _, width))) = (state.overlays.grid, state.floor) {
         let text = state.model.tr.tr_arg("ui-view-grid-spacing", &format!("{:.0}", ui::nice_spacing(width) * 1e3));
-        let galley = painter.layout_no_wrap(text, egui::FontId::proportional(13.0), egui::Color32::WHITE);
+        let galley = painter.layout_no_wrap(text, egui::FontId::proportional(ui::sized(13.0)), egui::Color32::WHITE);
         let frame = egui::Rect::from_min_size(
             corner - egui::vec2(0.0, galley.size().y + 6.0),
             galley.size() + egui::vec2(10.0, 6.0),
@@ -2120,21 +2199,19 @@ fn panels(
         front.galley(frame.min + egui::vec2(5.0, 3.0), galley, egui::Color32::WHITE);
     }
 
-    // Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, where no field takes the keys (a field has its own undo).
-    if state.ask.is_none() && !ctx.text_edit_focused() {
-        let command = egui::Modifiers::COMMAND;
-        let redo = ctx.input_mut(|i| {
-            i.consume_key(command | egui::Modifiers::SHIFT, egui::Key::Z) || i.consume_key(command, egui::Key::Y)
-        });
-        // The schematic's own steps while it is open.
-        let drawing = state.model.drawing.is_some();
-        if redo {
-            actions.push(if drawing { Action::Draw(Draw::Redo) } else { Action::Redo });
-        } else if ctx.input_mut(|i| i.consume_key(command, egui::Key::Z)) {
-            actions.push(if drawing { Action::Draw(Draw::Undo) } else { Action::Undo });
-        }
+    if state.ask.is_none() && state.desk.left.is_empty() {
+        keys::pressed(ctx, &state.model, state.panels, state.timeline, span, &mut actions);
     }
-    if let Some(ask) = &state.ask {
+    if let Some(draft) = state.desk.left.first() {
+        ui::options::draft(ctx, &state.model, draft, state.desk.left.len() - 1, &mut actions);
+    } else if let Some(over) = state.panels.over.filter(|_| state.ask.is_none()) {
+        match over {
+            ui::Over::Options => {
+                ui::options::settings(ctx, &state.model, state.panels, state.desk.folder.as_deref(), &mut actions)
+            }
+            ui::Over::Help => ui::options::help(ctx, &state.model, state.panels, &mut actions),
+        }
+    } else if let Some(ask) = &state.ask {
         let key = match ask {
             Ask::Machine(_) => "ui-unsaved-machine",
             Ask::Open(_) | Ask::New | Ask::Proposal(_) => "ui-unsaved-open",
@@ -2148,7 +2225,8 @@ fn panels(
         ui::schematic::window(ctx, &state.model, view, &mut actions);
     }
 
-    for action in actions {
+    for (i, action) in actions.into_iter().enumerate() {
+        crash::note(&action);
         let model = &mut state.model;
         if left_behind(model, &action) {
             continue;
@@ -2161,7 +2239,7 @@ fn panels(
             Action::NewMachine => new_machine(state),
             Action::Draw(what) => draw(state, what),
             Action::OpenAssembly(carrier, upright) => {
-                let picked = rfd::FileDialog::new().add_filter("toml", &["toml"]).pick_file();
+                let picked = desk::dialog().add_filter("toml", &["toml"]).pick_file();
                 match picked.map(std::fs::read_to_string) {
                     Some(Ok(part)) => draw(state, Draw::Insert(part, carrier, upright)),
                     Some(Err(e)) => model.messages.push(("ui-file-unreadable", e.to_string())),
@@ -2193,13 +2271,13 @@ fn panels(
             Action::Project(action) => project(model, action),
             Action::Practice(action) => practice(model, action),
             Action::Cad(CadAction::Pick) => {
-                if let Some(path) = rfd::FileDialog::new().add_filter("STEP", &["step", "stp"]).pick_file() {
+                if let Some(path) = desk::dialog().add_filter("STEP", &["step", "stp"]).pick_file() {
                     model.inputs.cad_file = path.display().to_string();
                     model.views.start(ViewJob::Cad, model.entry, &model.config, &model.inputs);
                 }
             }
             Action::Cad(CadAction::LoadPlan) => {
-                if let Some(path) = rfd::FileDialog::new().add_filter("toml", &["toml"]).pick_file() {
+                if let Some(path) = desk::dialog().add_filter("toml", &["toml"]).pick_file() {
                     model.load_cad_plan(&path.display().to_string());
                 }
             }
@@ -2272,7 +2350,7 @@ fn panels(
             }
             Action::Panels(panels) => {
                 // Another theme is put in place next frame.
-                state.themed &= panels.light == state.panels.light;
+                state.themed &= panels.looks_like(state.panels);
                 if !panels.simple {
                     end_lesson(state);
                 }
@@ -2333,11 +2411,12 @@ fn panels(
                     continue;
                 };
                 if png {
-                    let scale = window.scale_factor();
+                    let main = (Screenshot::primary_window(), window.scale_factor());
+                    let (shot, scale) = state.plots.picture().filter(|_| i < from_plots).unwrap_or(main);
                     let area = [rect.left(), rect.top(), rect.width(), rect.height()]
                         .map(|v| (v * scale).round().max(0.0) as u32);
                     let saver = video::picture_saver(area, path, state.notes.clone());
-                    commands.spawn(Screenshot::primary_window()).observe(saver);
+                    commands.spawn(shot).observe(saver);
                 } else {
                     let message = match sim_core::files::write_atomic(&path, plot.svg()) {
                         Ok(()) => ("ui-plot-saved", path.display().to_string()),
@@ -2347,6 +2426,8 @@ fn panels(
                 }
             }
             Action::Units(units) => model.units = units,
+            Action::Cursors(cursors) => model.math.cursors = cursors,
+            Action::Formulas(formulas) => model.math.formulas = formulas,
             Action::KeepLive => model.keep_live(),
             Action::KeepGhost => keep_ghost(state),
             Action::RecordRun => {
@@ -2358,7 +2439,7 @@ fn panels(
             Action::RemoveRun(i) => model.runs.remove(i),
             Action::ExportReport => {
                 // The dialog holds up the window until it is closed, as the config's does.
-                let picked = rfd::FileDialog::new()
+                let picked = desk::dialog()
                     .add_filter("PDF", &["pdf"])
                     .add_filter("HTML", &["html"])
                     .set_file_name("sizing-report.pdf")
@@ -2368,7 +2449,7 @@ fn panels(
                 }
             }
             Action::ExportCad => {
-                let picked = rfd::FileDialog::new()
+                let picked = desk::dialog()
                     .add_filter("STEP", &["step", "stp"])
                     .add_filter("GLB", &["glb"])
                     .set_file_name(format!("{}.step", model.entry.id))
@@ -2378,7 +2459,7 @@ fn panels(
                 }
             }
             Action::ExportLinear(friction) => {
-                let picked = rfd::FileDialog::new()
+                let picked = desk::dialog()
                     .add_filter("MATLAB", &["m"])
                     .add_filter("py", &["py"])
                     .set_file_name("model.m")
@@ -2420,6 +2501,13 @@ fn panels(
                     }
                 }
             }
+            Action::Save => drop(save_first(state, true)),
+            Action::Folder(what) => {
+                if let Err(message) = state.desk.folders(what) {
+                    state.model.say(message);
+                }
+            }
+            Action::Draft(answer) => desk::answer(state, answer),
             Action::SaveConfig(dialog) => {
                 if let Some(path) = config_path(model, dialog, true, &model.inputs.config_file) {
                     model.save_config(&path);
@@ -2546,7 +2634,7 @@ fn draw(state: &mut State, what: Draw) {
 fn project(model: &mut Model, action: ProjectAction) {
     match action {
         ProjectAction::Pick => {
-            if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+            if let Some(folder) = desk::dialog().pick_folder() {
                 model.inputs.project.folder = folder.display().to_string();
             }
         }
@@ -2558,7 +2646,7 @@ fn project(model: &mut Model, action: ProjectAction) {
         }
         ProjectAction::Status(i, status) => model.set_variant_status(i, status),
         ProjectAction::Offer(i) => {
-            let dialog = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).add_filter("HTML", &["html"]);
+            let dialog = desk::dialog().add_filter("PDF", &["pdf"]).add_filter("HTML", &["html"]);
             if let Some(path) = dialog.set_file_name("offer.pdf").save_file() {
                 model.write_offer(i, &path.display().to_string());
             }
@@ -2571,7 +2659,7 @@ fn practice(model: &mut Model, action: PracticeAction) {
     let text = |path: std::path::PathBuf| path.display().to_string();
     match action {
         PracticeAction::Pick(file) => {
-            let files = rfd::FileDialog::new();
+            let files = desk::dialog();
             let form = &mut model.inputs.practice;
             match file {
                 File::Fit => files.pick_file().map(|p| form.fit_file = text(p)),
@@ -2583,7 +2671,7 @@ fn practice(model: &mut Model, action: PracticeAction) {
             };
         }
         PracticeAction::WriteRuns => {
-            if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+            if let Some(folder) = desk::dialog().pick_folder() {
                 model.write_runs(&text(folder));
             }
         }
@@ -2593,7 +2681,7 @@ fn practice(model: &mut Model, action: PracticeAction) {
             }
         }
         PracticeAction::Report(kind) => {
-            let dialog = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).add_filter("HTML", &["html"]);
+            let dialog = desk::dialog().add_filter("PDF", &["pdf"]).add_filter("HTML", &["html"]);
             if let Some(path) = dialog.set_file_name("report.pdf").save_file() {
                 model.write_study(kind, &text(path));
             }
@@ -2632,10 +2720,11 @@ fn save_first(state: &mut State, opening: bool) -> bool {
 /// (The window is not closed by the request itself: `main` turns that off.)
 fn on_close_request(
     mut requests: MessageReader<bevy::window::WindowCloseRequested>,
+    primary: Single<Entity, With<PrimaryWindow>>,
     mut state: ResMut<State>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    if requests.read().count() == 0 {
+    if !requests.read().any(|request| request.window == *primary) {
         return;
     }
     end_lesson(&mut state);
@@ -2675,7 +2764,9 @@ fn forget_run(state: &mut State) {
 /// Starts recording the view, or stops and has the video made.
 fn set_recording(state: &mut State, on: bool) {
     match (on, state.recording.take()) {
-        (true, None) => match video::Recording::start() {
+        (true, None) => match places::ready(state.desk.folder.as_deref(), places::Kind::Videos)
+            .and_then(|folder| video::Recording::start(&folder))
+        {
             Ok(recording) => state.recording = Some(recording),
             Err(message) => state.model.messages.push(message),
         },
@@ -2752,7 +2843,7 @@ fn keep_ghost(state: &mut State) {
 /// A file to save to, from the system's dialog, starting with `name`; `None` where it is cancelled. The dialog holds
 /// up the window until it is closed, as the config's does.
 fn save_path(kind: &str, extension: &str, name: &str) -> Option<std::path::PathBuf> {
-    rfd::FileDialog::new().add_filter(kind, &[extension]).set_file_name(name).save_file()
+    desk::picked(desk::dialog().add_filter(kind, &[extension]).set_file_name(name).save_file())
 }
 
 /// The file the config file field names, or with `dialog` the one the system's file dialog is given (starting at
@@ -2762,7 +2853,7 @@ fn config_path(model: &Model, dialog: bool, save: bool, start: &str) -> Option<S
     if !dialog {
         return Some(model.inputs.config_file.clone());
     }
-    let mut files = rfd::FileDialog::new().add_filter("toml", &["toml"]);
+    let mut files = desk::dialog().add_filter("toml", &["toml"]);
     // Machine files may be JSON (docs/machine-files.md); a config is saved as TOML.
     if !save {
         files = files.add_filter("json", &["json"]).add_filter("urdf", &["urdf"]);
@@ -2773,7 +2864,7 @@ fn config_path(model: &Model, dialog: bool, save: bool, start: &str) -> Option<S
     if let Some(name) = typed.file_name() {
         files = files.set_file_name(name.to_string_lossy());
     }
-    let picked = if save { files.save_file() } else { files.pick_file() };
+    let picked = desk::picked(if save { files.save_file() } else { files.pick_file() });
     picked.map(|path| path.display().to_string())
 }
 

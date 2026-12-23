@@ -6,12 +6,14 @@
 //! trace's residual (measured less simulated). No text for the user is written here.
 
 use crate::ui::{
-    ACTUAL, Action, LIMIT, PALETTE, PLAN, chalk, dim, ink, job_bar, key_row, plot, save_menu, scale_bar, trail_color,
+    Action, chalk, colours, copy_button, dim, ink, job_bar, key_row, measured, over_limit, planned, plot, save_menu,
+    scale_bar, shapes, short, slide, trail_color,
 };
 use bevy_egui::egui::{self, Color32, ComboBox, RichText, Ui};
 use egui_plot::{Bar, BarChart, HLine, Heatmap, Line, LineStyle, MarkerShape, PlotPoint, Points, Polygon, VLine};
 use sim_app::insight::PathQuantity;
 use sim_app::model::{Inputs, JobRef, Model, display_scale};
+use sim_app::numbers;
 use sim_app::runs::{Run, plot_line, scaled_speeds};
 use sim_components::charts::{self, TorqueSpeed};
 
@@ -83,8 +85,8 @@ pub fn torque_speed_grid(
         &[
             (tr("charts-peak"), Color32::GRAY, true),
             (tr("charts-s1"), chalk(), true),
-            (tr("charts-voltage-limit"), LIMIT, false),
-            (tr("charts-current-limit"), LIMIT, true),
+            (tr("charts-voltage-limit"), over_limit(), false),
+            (tr("charts-current-limit"), over_limit(), true),
             (tr("charts-rms-point"), chalk(), false),
         ],
     );
@@ -125,13 +127,15 @@ pub fn torque_speed_grid(
                             );
                         }
                         for line in &chart.voltage {
-                            plot.line(Line::new(tr("charts-voltage-limit"), line.clone()).color(LIMIT).width(1.2));
+                            plot.line(
+                                Line::new(tr("charts-voltage-limit"), line.clone()).color(over_limit()).width(1.2),
+                            );
                         }
                         if let Some(limit) = chart.current_limit {
                             for sign in [1.0, -1.0] {
                                 plot.hline(
                                     HLine::new(tr("charts-current-limit"), sign * limit)
-                                        .color(LIMIT)
+                                        .color(over_limit())
                                         .style(LineStyle::dashed_loose()),
                                 );
                             }
@@ -165,7 +169,7 @@ pub fn torque_speed_grid(
                         }
                     });
                 save_menu(
-                    &drawn.response,
+                    &drawn,
                     model,
                     &title,
                     &model.motor_speed_label(k),
@@ -321,14 +325,15 @@ fn time_plot(
         .x_axis_label(tr("ui-time"))
         .show(ui, |plot| {
             for (name, c, style, points) in lines {
+                shapes(plot, points, *c);
                 plot.line(Line::new(name, points.clone()).color(*c).style(*style).width(1.6));
             }
             for band in bands {
-                plot.hline(HLine::new("", *band).color(LIMIT).style(LineStyle::dashed_loose()));
+                plot.hline(HLine::new("", *band).color(over_limit()).style(LineStyle::dashed_loose()));
             }
         });
     save_menu(
-        &drawn.response,
+        &drawn,
         model,
         title,
         &tr("ui-time"),
@@ -352,8 +357,8 @@ fn tool_error(ui: &mut Ui, model: &Model, run: &Run, tolerance: Option<f64>, act
         let (scale, prefix) = display_scale(peak.max(tolerance.unwrap_or(0.0)), "m");
         let line = |values: &[f64]| plot_line(values.len(), |n| [time[n], values[n] * scale]);
         let mut lines = vec![
-            (tr("charts-normal"), ACTUAL, LineStyle::Solid, line(&error.normal)),
-            (tr("charts-tangential"), PLAN, LineStyle::Solid, line(&error.tangential)),
+            (tr("charts-normal"), measured(), LineStyle::Solid, line(&error.normal)),
+            (tr("charts-tangential"), planned(), LineStyle::Solid, line(&error.tangential)),
         ];
         if !run.off_path.is_empty() {
             let off: Vec<[f64; 2]> =
@@ -382,13 +387,13 @@ fn tool_error(ui: &mut Ui, model: &Model, run: &Run, tolerance: Option<f64>, act
             .height(110.0)
             .x_axis_label(format!("{} [{prefix}{}]", tr("charts-normal"), "m"))
             .show(ui, |plot| {
-                plot.bar_chart(BarChart::new(tr("charts-normal"), bars).color(ACTUAL));
+                plot.bar_chart(BarChart::new(tr("charts-normal"), bars).color(measured()));
                 if let Some(t) = tolerance {
-                    plot.vline(VLine::new("", t * scale).color(LIMIT).style(LineStyle::dashed_loose()));
+                    plot.vline(VLine::new("", t * scale).color(over_limit()).style(LineStyle::dashed_loose()));
                 }
             });
         save_menu(
-            &drawn.response,
+            &drawn,
             model,
             &title,
             &tr("charts-normal"),
@@ -407,7 +412,7 @@ fn tool_error(ui: &mut Ui, model: &Model, run: &Run, tolerance: Option<f64>, act
         let (scale, prefix) = display_scale(peak, "rad");
         let lines = [(
             tr("charts-angle-error"),
-            ACTUAL,
+            measured(),
             LineStyle::Solid,
             plot_line(time.len(), |n| [time[n], error.angle[n] * scale]),
         )];
@@ -447,7 +452,7 @@ fn torque_split(ui: &mut Ui, model: &Model, run: &Run, names: &[String], actions
                     } else {
                         format!("+ {}", tr(&format!("quantity-torque-{part}")))
                     };
-                    (label.clone(), PALETTE[i % PALETTE.len()], LineStyle::Solid, line(values))
+                    (label.clone(), colours()[i % colours().len()], LineStyle::Solid, line(values))
                 })
                 .collect();
             time_plot(
@@ -464,8 +469,8 @@ fn torque_split(ui: &mut Ui, model: &Model, run: &Run, names: &[String], actions
         if let (Some(ff), Some(fb), Some(torque)) = (get("torque_feedforward"), get("torque_feedback"), get("torque")) {
             none = false;
             let lines = [
-                (tr("charts-feedforward"), PLAN, LineStyle::Solid, line(ff)),
-                (tr("charts-feedback"), ACTUAL, LineStyle::Solid, line(fb)),
+                (tr("charts-feedforward"), planned(), LineStyle::Solid, line(ff)),
+                (tr("charts-feedback"), measured(), LineStyle::Solid, line(fb)),
                 (tr("quantity-torque"), chalk(), LineStyle::dashed_dense(), line(torque)),
             ];
             time_plot(
@@ -500,7 +505,7 @@ fn utilisation(ui: &mut Ui, model: &Model, run: &Run, names: &[String], actions:
             .enumerate()
             .map(|(i, (key, values))| {
                 let points = plot_line(values.len().min(time.len()), |n| [time[n], (values[n] * 100.0).min(1e4)]);
-                (tr(key), PALETTE[i % PALETTE.len()], LineStyle::Solid, points)
+                (tr(key), colours()[i % colours().len()], LineStyle::Solid, points)
             })
             .collect();
         let mut bands = vec![100.0];
@@ -550,7 +555,7 @@ fn spectrum(ui: &mut Ui, model: &Model, run: &Run, names: &[String], actions: &m
     let time = run.time();
     let dt = if time.len() > 1 { (time[time.len() - 1] - time[0]) / (time.len() - 1) as f64 } else { 1e-3 };
     if !run.modes.is_empty() {
-        key_row(ui, &[(tr("charts-modes"), PLAN, true)]);
+        key_row(ui, &[(tr("charts-modes"), planned(), true)]);
     }
     for (signal, key) in [("following_error", "quantity-following-error"), ("torque", "quantity-torque")] {
         let lines: Vec<(String, std::sync::Arc<Vec<[f64; 2]>>)> = run
@@ -577,14 +582,15 @@ fn spectrum(ui: &mut Ui, model: &Model, run: &Run, names: &[String], actions: &m
             .y_axis_label(tr("charts-log-amplitude"))
             .show(ui, |plot| {
                 for (k, (name, points)) in lines.iter().enumerate() {
-                    plot.line(Line::new(name, points.to_vec()).color(PALETTE[k % PALETTE.len()]).width(1.4));
+                    shapes(plot, points, colours()[k % colours().len()]);
+                    plot.line(Line::new(name, points.to_vec()).color(colours()[k % colours().len()]).width(1.4));
                 }
                 for hz in &run.modes {
-                    plot.vline(VLine::new(tr("charts-modes"), *hz).color(PLAN).style(LineStyle::dashed_dense()));
+                    plot.vline(VLine::new(tr("charts-modes"), *hz).color(planned()).style(LineStyle::dashed_dense()));
                 }
             });
         save_menu(
-            &drawn.response,
+            &drawn,
             model,
             &title,
             &tr("charts-frequency"),
@@ -630,7 +636,7 @@ fn spectrum(ui: &mut Ui, model: &Model, run: &Run, names: &[String], actions: &m
                     .custom_mapping(Box::new(move |v| color(trail_color(((v - top + 4.0) / 4.0) as f32))));
                 plot.heatmap(heat);
                 for hz in run.modes.iter().filter(|hz| **hz < rows as f64 * g.bin_hz) {
-                    plot.hline(HLine::new(tr("charts-modes"), *hz).color(PLAN).style(LineStyle::dashed_dense()));
+                    plot.hline(HLine::new(tr("charts-modes"), *hz).color(planned()).style(LineStyle::dashed_dense()));
                 }
             });
     }
@@ -679,7 +685,7 @@ pub fn trace_residual(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
                 let residual: Vec<f64> =
                     a.iter().take(n).enumerate().map(|(i, a)| a - value_at(&simulated.time, &b, time[i])).collect();
                 let points = plot_line(residual.len(), |i| [time[i], residual[i]]);
-                (tr(motor.key), PALETTE[k % PALETTE.len()], LineStyle::Solid, points)
+                (tr(motor.key), colours()[k % colours().len()], LineStyle::Solid, points)
             })
             .collect();
         let title = format!("{} · {} [{unit}]", tr(key), tr("charts-residual"));
@@ -691,12 +697,13 @@ pub fn trace_residual(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
             .x_axis_label(tr("ui-time"))
             .show(ui, |plot| {
                 for (name, c, _, points) in &lines {
+                    shapes(plot, points, *c);
                     plot.line(Line::new(name, points.clone()).color(*c).width(1.4));
                 }
                 plot.hline(HLine::new("", 0.0).color(dim()));
             });
         save_menu(
-            &drawn.response,
+            &drawn,
             model,
             &title,
             &tr("ui-time"),
@@ -714,7 +721,7 @@ pub fn mode_list(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
     ui.horizontal_wrapped(|ui| {
         ui.strong(tr("ui-modes"));
         if model.modes_outdated() {
-            ui.colored_label(ink(PLAN), tr("ui-analysis-outdated"));
+            ui.colored_label(ink(planned()), tr("ui-analysis-outdated"));
         }
         if ui.button(tr("ui-modes-find")).on_hover_text(tr("ui-modes-hint")).clicked() {
             actions.push(Action::FindModes);
@@ -725,6 +732,7 @@ pub fn mode_list(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
         ui.label(RichText::new(tr("ui-modes-none")).color(dim()));
         return;
     }
+    copy_button(ui, model, "ui-copy-table", || table.clone());
     egui::Grid::new("modes").striped(true).show(ui, |ui| {
         ui.label("");
         for cell in &table[0] {
@@ -737,7 +745,7 @@ pub fn mode_list(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
                 actions.push(Action::PickMode(if picked { None } else { Some(i) }));
             }
             for cell in row {
-                ui.label(cell);
+                ui.label(numbers::shown(cell));
             }
             ui.end_row();
         }
@@ -780,33 +788,29 @@ pub fn path_colouring(ui: &mut Ui, model: &Model, inputs: &mut Inputs) {
     let (factor, unit) = shown_in(model, colours.quantity);
     let low = colours.values.iter().copied().fold(f64::INFINITY, f64::min);
     let high = colours.values[colours.worst];
-    let shown = |v: f64| format!("{} {unit}", sim_app::model::short(v * factor));
+    let shown = |v: f64| format!("{} {unit}", short(v * factor));
     scale_bar(ui, &shown(low), &shown(high), trail_color);
     let worst = colours.worst;
-    let label = format!(
-        "■ {} {} · {} {}",
-        tr("ui-colour-worst"),
-        shown(high),
-        tr("ui-time"),
-        sim_app::model::short(colours.time[worst])
-    );
-    if ui.button(RichText::new(label).color(ink(LIMIT))).on_hover_text(tr("ui-colour-worst-hint")).clicked() {
+    let label =
+        format!("■ {} {} · {} {}", tr("ui-colour-worst"), shown(high), tr("ui-time"), short(colours.time[worst]));
+    if ui.button(RichText::new(label).color(ink(over_limit()))).on_hover_text(tr("ui-colour-worst-hint")).clicked() {
         inputs.path_probe = Some(worst);
     }
     let last = colours.values.len().saturating_sub(1);
     let mut at = inputs.path_probe.unwrap_or(worst).min(last);
-    let slider = egui::Slider::new(&mut at, 0..=last).show_value(false).text(tr("ui-colour-probe"));
+    let slider = slide(&mut at, 0..=last).show_value(false).text(tr("ui-colour-probe"));
     if ui.add(slider).on_hover_text(tr("ui-colour-probe-hint")).changed() {
         inputs.path_probe = Some(at);
     }
     egui::Grid::new("path-values").striped(true).show(ui, |ui| {
         for row in model.path_values_at(at) {
             for cell in row {
-                ui.label(cell);
+                ui.label(numbers::shown(&cell));
             }
             ui.end_row();
         }
     });
+    copy_button(ui, model, "ui-copy-table", || model.path_values_at(at));
 }
 
 /// The bounds runs drawn where their numbers are plotted (`Model::band_plots`): per traced signal of the cycle the
@@ -816,7 +820,7 @@ pub fn band_plots(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
     ui.horizontal_wrapped(|ui| {
         ui.strong(tr("ui-bands-traces"));
         if model.bands_outdated() {
-            ui.colored_label(ink(PLAN), tr("ui-analysis-outdated"));
+            ui.colored_label(ink(planned()), tr("ui-analysis-outdated"));
         }
         if model.bands_tracing() {
             job_bar(ui, model, JobRef::Bands, 110.0, actions);
@@ -842,7 +846,7 @@ pub fn band_plots(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
                 plot.line(Line::new(title, nominal.clone()).color(chalk()).width(1.4));
             });
         save_menu(
-            &drawn.response,
+            &drawn,
             model,
             title,
             &tr("ui-time"),

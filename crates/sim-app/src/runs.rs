@@ -775,6 +775,9 @@ pub fn owner_slot(owner_key: &str, signals: &[SignalInfo], axes: &[AxisInfo], mo
 pub struct Units {
     pub rpm: bool,
     pub mm: bool,
+    /// Copied tables and exported CSV files have a decimal comma (and a semicolon between the values), as an Excel set
+    /// to German reads them.
+    pub comma: bool,
 }
 
 impl Units {

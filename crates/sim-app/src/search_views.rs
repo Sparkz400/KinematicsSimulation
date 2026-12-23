@@ -28,7 +28,8 @@ use std::sync::{Arc, Mutex};
 
 /// The search's options beyond those of `Inputs` (supply, series, gearbox series, axes), as `sim-cli search` takes them,
 /// and the inputs of the ratio sweep and of the kinematics comparison.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct SearchInputs {
     /// A maker (`vendor_of`): every supply of that maker is searched, ranked together; "all" every supply of every
     /// maker; "" the supply of `Inputs` alone.
@@ -82,7 +83,8 @@ impl Default for SearchInputs {
 
 /// The workspace maps of the path tab: the plane (two axes), the axis the short move goes along, how far (in its
 /// unit), and the nodes per side of the grid.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct MapInputs {
     pub plane: [usize; 2],
     pub axis: usize,

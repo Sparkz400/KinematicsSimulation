@@ -3061,6 +3061,77 @@ The window has a bar on top (machine, language, run controls, units, theme and t
 | Loop response: Measure the velocity loops | Measures every motor's velocity loop as `sim-cli margins` does (the same measurement, refined around resonances), in the background on a copy of the machine: a progress bar counts the points measured of those planned (the refinement adds to them), and "Cancel" stops it. Per motor (picked at the top): crossover, phase margin, gain margin and peak sensitivity, green where the loop is stable and red where not; a Bode plot of magnitude and phase with the open loop L, the closed loop T = L / (1 + L) and the plant from the motor's air-gap torque to its speed (in dB of 1 rad/s per N m: the mechanics with friction, without current loop, filters and delays), the phase margin marked at the crossover and the gain margin where the phase crosses −180°, the machine's resonances at the start pose as grey dotted lines, and the input shaper's frequencies (amber) and the notch filter's (pink) dashed where they are on; under it the Nyquist plot of L where \|L\| is at most 4, with the critical point −1 and the unit circle. With friction on, the plant leads at low frequencies: at a tenth of the rated torque the friction's bristles hold the axis like a spring (the single axis +47° at 10 Hz); without friction it lags by 90°, an inertia |
 | Scope plots | One plot per quantity, one line per axis or motor; a motor has one colour in every plot of the app (the scopes, the operating points, the sweep, the runs). Setpoints are dashed in the colour of their actual value. Shared time axis and cursor; min, max, span and RMS per trace, the names in their colours below the plot (no legend over the lines); units switch to mm and µm by themselves unless rpm or mm is picked in the top bar. A long window is drawn with the lowest and highest sample of each of 3000 stretches, so a peak one sample wide still shows |
 
+### Settings, shortcuts and where files go
+
+**Settings** (the cog in the top bar, or Ctrl+,) has the text size from 85 % to 250 %, a second palette for colour blindness, the decimal
+comma for other programs, and the folders. All of it is kept in `settings.toml`.
+
+**Files.** Recordings go to `Kinematics Simulation` in your videos folder, exports and reports to the same name in your documents, as the
+system names these folders; "Other folder…" picks one of your own for both, and "Back to the usual folders" undoes that. The file dialogs
+start there, and a message about a written file has an "Open folder" button. A folder that cannot be written to is said, and nothing is
+recorded. If the app is started from its own folder, as the installed shortcut does, a file name typed without a folder means your documents.
+
+**Numbers.** In German the window shows a decimal comma. Every number field takes 1,5 and 1.5 in both languages, and thousands with a space
+(1 234.5), or 1.234,5 and 1,234.5. What could be two numbers is refused with a message, and the old value stays: 1.234 in the
+German window, 1,234 in the English one. Config and machine files, and "Set a value" with a list or a text, are TOML and keep the point. "Decimal
+comma in CSV files and copied text" is for an Excel set to German: 1,5 and semicolons between the columns. A trace written like that is read again.
+
+**Copying.** Ctrl+C, Ctrl+X and Ctrl+V work in every text field. "Copy table" under a table, "Copy" at the messages, and "Copy all values" and
+"Copy values here" (right click on a plot) copy text with tabs, which a spreadsheet puts into its cells.
+
+**Keys.** F1 lists them. In a text field the keys belong to the field.
+
+| Key | Does |
+| --- | --- |
+| Ctrl+S, Ctrl+Shift+S | Save the config to its file; save it to another one |
+| Ctrl+O, Ctrl+N | Open a file; New machine… |
+| Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z | Undo, redo |
+| Space | Run or pause; while the timeline shows the past: play or stop |
+| Esc | Close a dialog; else let go of what is picked |
+| F1, Ctrl+, | Help, settings |
+| Tab, Shift+Tab, Enter, arrows | To the next control and back, press it, change a slider |
+| Left, right | One recorded picture back or on, with the mouse over the 3D view |
+
+**Without telling colours apart.** The verdicts carry a sign beside their colour (✔ passes, ⚠ close to its limit or to be looked at,
+✖ over its limit), in the panels and in the 3D view. "Colours for colour blindness" picks ten colours that stay apart with red, green or blue
+blindness as well, and puts a shape on every line of the plots and beside its name. Every control has a name for a screen reader
+(tested in the panels' accessibility tree; not tried with a screen reader yet).
+
+**After a crash.** What you changed and did not save is kept as a draft two seconds after you stop changing it, and every 15 seconds while you
+go on. A proper end leaves none. After a crash the next start offers it: "Restore" opens the work as it was, not yet saved; "Discard" deletes
+it; "Later" asks again next time. Your own file is never written to. A crash also writes a log with version, system, machine, the last
+actions and where it happened; names of your folders are left out as far as possible, but read it before you send it to anybody. Drafts and logs are in the folder of the
+settings, not in the one for exports ("Drafts and crash logs" in the settings opens it). A calculation that crashes in the background is told and logged,
+and the app goes on. A crash inside a system driver leaves no log; the draft is there all the same.
+
+**From a terminal.** `sim-app --help` and `sim-app --version` print and end. On Windows the app opens no console window; started from a terminal it
+writes to that one. If it cannot start, it says so there, or in a message box where there is no terminal.
+
+### Cursors, formulas and a window for the plots
+
+**Cursors.** Tick "Cursors" in the scopes' bar: two lines, A and B, stand in every plot. Drag them, type their times, or right click a plot and take
+"Cursor A here". Under each plot stand for each line the value at A and at B, the difference, the slope, and between the two the lowest and highest value,
+mean, RMS and integral ("Copy table" beside the times takes those of all lines). They are worked out from every sample, not from the points drawn, with straight lines from sample to sample. While the
+simulation runs the cursors stay at their times, and once these have left the window the figures are "–": freeze the scopes first.
+
+**Formulas.** Tick "Formulas" and "Add a formula": a name and a text such as
+
+```text
+motor.a.torque * motor.a.speed
+mean(axis.x.following_error; 0.1) * 1000
+integral(max(motor.a.torque * motor.a.speed; 0))
+```
+
+"Insert" lists the functions and the machine's signals. There are `+ - * / ^`, brackets, `pi`, and `abs sqrt sin cos tan asin acos atan exp ln sign min max`,
+by time `derivative` and `integral` (from the left edge of the window), and `mean(value; seconds)`, the mean over so many seconds about each
+moment. Two values are parted by a semicolon. Signals are in SI units, whatever the plots show. The unit is worked out too: torque times
+speed is W, its integral J. Metres added to newtons, or a function that does not exist, is an error named with its place, and marked in the text. A moment
+without a value (the root of a negative number) is left out of the line. Formulas are kept in the settings for every machine; one that
+names a signal the machine shown does not have says so and draws nothing. They are the last columns of "Export CSV".
+
+**A window for the plots.** "Own window" in the scopes' bar moves the plots to a second window, for another screen. Everything in it works as
+before. Closing it, or "Bring them back", puts them under the view again. While it is closed it costs nothing.
+
 ### Build a machine without text
 
 Start with "New machine…" and open "Schematic…" or "Build on in 3D". Both change the same machine file, and what you change in one is

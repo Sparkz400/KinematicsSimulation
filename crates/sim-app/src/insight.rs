@@ -8,7 +8,7 @@ use sim_core::{Config, ConfigError, MachineEntry};
 use std::sync::atomic::Ordering::Relaxed;
 
 /// What the workspace map colours each place by.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub enum WorkspaceColour {
     /// The condition number of the kinematics (`Machine::condition`).
     #[default]
@@ -18,7 +18,7 @@ pub enum WorkspaceColour {
 }
 
 /// What the path in the 3D view is coloured by along its length (`Model::path_colours`).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum PathQuantity {
     /// The tool's distance to the path, as the path's analysis measured it (`Run::off_path`), m.
     PathError,
