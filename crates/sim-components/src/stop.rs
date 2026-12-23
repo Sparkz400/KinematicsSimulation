@@ -31,7 +31,7 @@ pub struct Stop {
     /// one), and each tool axis, in its unit: the farthest, not the path, so that ringing at the end does not add up.
     pub tool_distance: f64,
     pub axis_distance: Vec<f64>,
-    /// From the trigger until every axis stays below the standstill speed (`Standstill`), s.
+    /// From the trigger until every axis stays below the standstill speed (`standstill_speeds`), s.
     pub time: f64,
     /// The machine stood within the stop's horizon (`horizon`). A stop that did not has its distance and time cut
     /// short by the horizon: they are what it had come to by then, not where it ends.
@@ -68,37 +68,9 @@ const STANDING_S: f64 = 0.1;
 /// The longest pass of a cycle, s.
 const LONGEST_PASS_S: f64 = 60.0;
 
-/// What an axis may ring by around where it came to rest and still count as standing: 1 mm, or 1 mrad.
-const RINGING: f64 = 1e-3;
-
-/// Whether one axis stands: slower than the safe low speed (`safety.standstill_speed_m_s`, `_rad_s`), an absolute one, as a
-/// share of the axis's own speed would call a fast axis standing at a speed that still hurts. An axis that has turned
-/// round is not travelling any more but swinging on its belt and brake: it moves again only where it gets further than
-/// `RINGING` from where it last turned.
-struct Standstill {
-    slow: f64,
-    way: f64,
-    turned: Option<f64>,
-}
-
-impl Standstill {
-    fn new(slow: f64) -> Self {
-        Self { slow, way: 0.0, turned: None }
-    }
-
-    /// The axis's place and speed after a step; whether it moves.
-    fn moves(&mut self, x: f64, v: f64) -> bool {
-        if v * self.way < 0.0 {
-            self.turned = Some(x);
-        }
-        if v != 0.0 {
-            self.way = v;
-        }
-        v.abs() >= self.slow && self.turned.is_none_or(|at| (x - at).abs() > RINGING)
-    }
-}
-
-/// The standstill speed of each axis, in its unit per second.
+/// The speed below which each axis stands (`safety.standstill_speed_m_s`, `_rad_s`), in its unit per second: an absolute
+/// one, as a share of the axis's own speed limit would call a fast axis standing at a speed that still hurts. An axis that
+/// rings on its belt and brake moves until its swing is that slow too.
 fn standstill_speeds(cfg: &Config, axes: &[sim_core::AxisInfo]) -> Result<Vec<f64>, ConfigError> {
     let of = |unit: &str| practice::positive(cfg, &format!("safety.standstill_speed_{unit}_s"));
     axes.iter().map(|a| of(if a.unit == "m" { "m" } else { "rad" })).collect()
@@ -245,7 +217,6 @@ fn stop(sim: &mut Sim, at: &Snapshot, moment: Moment, category: StopCategory, sl
     let every = (1e-3 / sim.dt).round().max(1.0) as u64;
     let (from, mut last) = (pose.clone(), rate.clone());
     let (mut steps, mut still) = (0u64, 0.0);
-    let mut stands: Vec<Standstill> = slow.iter().map(|v| Standstill::new(*v)).collect();
     while still < STANDING_S && (steps as f64) * sim.dt < horizon {
         sim.step();
         steps += 1;
@@ -260,10 +231,7 @@ fn stop(sim: &mut Sim, at: &Snapshot, moment: Moment, category: StopCategory, sl
             result.peak_deceleration = result.peak_deceleration.max(speed(&change) / (every as f64 * sim.dt));
             last.clone_from(&rate);
         }
-        // Every axis is looked at, also behind one that moves: each keeps where it turned.
-        let moving =
-            stands.iter_mut().zip(pose.iter().zip(&rate)).fold(false, |any, (s, (x, v))| s.moves(*x, *v) || any);
-        if moving {
+        if rate.iter().zip(slow).any(|(v, slow)| v.abs() >= *slow) {
             (result.time, still) = (steps as f64 * sim.dt, 0.0);
         } else {
             still += sim.dt;
@@ -375,12 +343,14 @@ pub fn worst_case(
     let alone = alone.into_iter().collect::<Result<Vec<_>, ConfigError>>()?;
     let mut corners: Vec<Vec<(String, f64)>> = Vec::new();
     for (figure, as_it_is) in [time, distance].into_iter().enumerate() {
-        let corner: Vec<(String, f64)> = (0..bounds.len())
-            .filter_map(|i| {
-                let run = if alone[2 * i + 1].0[figure] > alone[2 * i].0[figure] { 2 * i + 1 } else { 2 * i };
-                (alone[run].0[figure] > as_it_is * (1.0 + 1e-9)).then(|| single(run)[0].clone())
-            })
+        let worse = |run: &usize| alone[*run].0[figure];
+        let mut runs: Vec<usize> = (0..bounds.len())
+            .map(|i| if worse(&(2 * i + 1)) > worse(&(2 * i)) { 2 * i + 1 } else { 2 * i })
+            .filter(|run| worse(run) > as_it_is * (1.0 + 1e-9))
             .collect();
+        // What matters most first, as the note names it.
+        runs.sort_by(|a, b| worse(b).total_cmp(&worse(a)));
+        let corner: Vec<(String, f64)> = runs.into_iter().map(|run| single(run)[0].clone()).collect();
         if !corner.is_empty() && !corners.contains(&corner) {
             corners.push(corner);
         }
@@ -447,10 +417,12 @@ pub fn findings(
 const STANDSTILL: [&str; 3] =
     ["safety.standstill_speed_m_s", "safety.standstill_speed_rad_s", "safety.brake_torque_low_share"];
 
-/// Says what the worst case was found with.
+/// Says what the worst case was found with, the five values that matter most by name.
 pub(crate) fn note_worst(found: &mut Findings, case: &WorstCase) {
     let shown = |of: &[(String, f64)]| {
-        of.iter().map(|(path, v)| format!("{path} = {}", crate::finding::shown(*v))).collect::<Vec<_>>().join(", ")
+        let first = of.iter().take(5).map(|(path, v)| format!("{path} = {}", crate::finding::shown(*v)));
+        let first = first.collect::<Vec<_>>().join(", ");
+        if of.len() > 5 { format!("{first}, … (+{})", of.len() - 5) } else { first }
     };
     if !case.time_with.is_empty() {
         found.note("stop-worst-time", shown(&case.time_with));

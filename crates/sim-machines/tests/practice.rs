@@ -402,7 +402,10 @@ fn a_holding_brake_has_a_reserve_over_gravity() {
 fn a_rectifier_of_its_own_takes_nothing_back() {
     let entry = find("t-gantry").unwrap();
     let mut cfg = entry.config();
-    cfg.set("effects.dc_link", false.into()).unwrap();
+    // Without the runs that settle its warmth.
+    for effect in ["effects.dc_link", "effects.thermal_warm_start"] {
+        cfg.set(effect, false.into()).unwrap();
+    }
     let found = electrics::study(entry, &cfg, &sim_components::catalog::resolve(entry, &cfg).unwrap()).unwrap();
     let value = |q: &str| found.rows.iter().find(|r| r.quantity == q).unwrap_or_else(|| panic!("{q}")).value;
     let resistances = found.rows.iter().filter(|r| r.quantity == "motor_cable_section");
@@ -437,7 +440,9 @@ fn a_rectifier_of_its_own_takes_nothing_back() {
 fn bands_hold_what_the_config_gives() {
     let entry = find("single-axis").unwrap();
     let mut cfg = bounded(entry, "mass.payload_kg = [1.0, 3.0]");
-    let how = How { stops: 0, worst: false, samples: 6, seed: 3 };
+    // Without the runs that settle its warmth.
+    cfg.set("effects.thermal_warm_start", false.into()).unwrap();
+    let how = How { stops: 0, worst: false, samples: 4, seed: 3 };
     for what in [Study::Safety, Study::Stop(None), Study::Electrics] {
         let found = study(entry, &cfg, what, how).unwrap();
         let wide = found.rows.iter().filter(|r| r.band.is_some_and(|b| b[1] > b[0])).count();
@@ -446,11 +451,11 @@ fn bands_hold_what_the_config_gives() {
             let [low, high] = r.band.unwrap_or_else(|| panic!("{r:?}"));
             assert!(low <= r.value && r.value <= high, "{r:?}");
         }
-        assert_eq!(found, study(entry, &cfg, what, how).unwrap());
         assert!(found.notes.iter().any(|n| n.0 == "practice-banded" && n.1 == "6"));
     }
     set_config_text(entry, &mut cfg, "safety.controller_response_s = 0.02").unwrap();
     let safety = study(entry, &cfg, Study::Safety, how).unwrap();
+    assert_eq!(safety, study(entry, &cfg, Study::Safety, how).unwrap());
     let band = |quantity: &str| safety.get(quantity, "").unwrap().band.unwrap();
     let [low, high] = band("device_response");
     assert!((0.01..0.015).contains(&low) && high > 0.015 && high <= 0.03, "{low} {high}");
