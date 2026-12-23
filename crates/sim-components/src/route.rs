@@ -8,7 +8,7 @@
 //! own parts against each other (`PlanCheck::own`) are looked at once the cycle is made, and a way that brings two of
 //! them too near is refused, not searched round.
 
-use crate::collision::{Bodies, PlanCheck, check_cycle, check_path, nearest, obstacles};
+use crate::collision::{Bodies, PlanCheck, check_cycle, check_path, nearest, obstacles, swept};
 use sim_core::{Config, ConfigError, Machine, MachineEntry, Obstacle};
 
 /// How far apart the poses are looked at along an edge, as a share of the axes' ranges (3 mm of a 1 m axis). The way
@@ -404,7 +404,8 @@ pub fn reroute_cycle(entry: &MachineEntry, cfg: &Config) -> Result<Option<(Confi
 /// or does not keep the clearance after all.
 pub fn reroute_candidates(entry: &MachineEntry, cfg: &Config) -> Result<Vec<(Config, Vec<Rerouted>)>, ConfigError> {
     let resolved = crate::catalog::resolve(entry, cfg)?;
-    let obstacles = obstacles(&resolved)?;
+    // Round the whole room a moving one sweeps; one the cycle waits for is not gone round.
+    let obstacles = swept(&obstacles(&resolved)?, true).into_owned();
     if obstacles.is_empty() || resolved.get("path").is_ok() {
         return Ok(Vec::new());
     }

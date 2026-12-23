@@ -4,23 +4,27 @@ use super::mechanics::{
     gearbox_name, guide_set, guide_weight, magnet_track_weight, mech_axis_parts, screw_row, screw_weight,
 };
 use super::{
-    Parts, PriceList, Row, TABLES, axis_data, axis_weight, gearbox_mass, motor_config, motor_mass_for, part_of, rows,
-    table,
+    Parts, PriceList, Row, axis_data, axis_weight, gearbox_mass, motor_config, motor_mass_for, part_of, profile, rows,
+    table, table_names,
 };
 use sim_core::{Config, ConfigError, MachineEntry};
 
 /// One line of the parts list.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Part {
-    /// "motor", "gearbox", "drive", "axis" or "belt": what it is, as `[parts]` calls it.
+    /// "motor", "gearbox", "drive", "axis", "belt" or "beam": what it is, as `[parts]` calls it; "profile" for the stand's
+    /// members (`stand`).
     pub kind: &'static str,
     /// The part number, or the name the catalogue has it by (gearbox, axis, belt).
     pub name: String,
+    /// How many; of a beam and a stand's profile the metres.
     pub count: f64,
     /// The weight of all of them, kg; `None` where the catalogue has none (drives, a belt, whose length no config has).
     pub mass_kg: Option<f64>,
     /// The table of the catalogue it is in, "siemens/motors_s210.csv"; "" where none has it.
     pub table: &'static str,
+    /// The part is of the company's own rows (`use_directories`), not of the catalogue.
+    pub own: bool,
 }
 
 impl Part {
@@ -28,12 +32,17 @@ impl Part {
     pub fn maker(&self) -> &'static str {
         self.table.split_once('/').map_or("", |(maker, _)| maker)
     }
+
+    /// Where its data is from: the table, "(own)" after it for a row of the company's own.
+    pub fn source(&self) -> String {
+        format!("{}{}", self.table, if self.own { " (own)" } else { "" })
+    }
 }
 
 impl PriceList {
     /// The price of all pieces of a line; `None` where the list lacks the part.
     pub fn of(&self, part: &Part) -> Option<f64> {
-        self.0.get(&part.name).map(|price| price * part.count)
+        self.prices.get(&part.name).map(|price| price * part.count)
     }
 }
 
@@ -66,7 +75,10 @@ pub fn parts_list(entry: &MachineEntry, named: &Config, resolved: &Config) -> Re
                 p.count += count;
                 p.mass_kg = p.mass_kg.zip(mass_kg).map(|(a, b)| a + b);
             }
-            None => lines.push(Part { kind, name: name.into(), count, mass_kg, table: table_of(kind, name, supply) }),
+            None => {
+                let (table, own) = table_of(kind, name, supply);
+                lines.push(Part { kind, name: name.into(), count, mass_kg, table, own });
+            }
         }
     };
     for m in (entry.build)(resolved)?.motors() {
@@ -89,39 +101,52 @@ pub fn parts_list(entry: &MachineEntry, named: &Config, resolved: &Config) -> Re
         add("axis", shared.axis, 1.0, axis_data(shared.axis).map(|axis| axis_weight(resolved, &axis)), "");
     }
     add("belt", shared.belt, 1.0, None, "");
+    let metres = |length: f64| (length * 1e3).round() / 1e3;
+    if let Some(beam) = profile(shared.beam) {
+        let span = resolved.positive("beam.span_m")?;
+        add("beam", beam.name, metres(span), Some(beam.mass_per_m * span), "");
+    }
+    if let Some(stand) = crate::stand::Stand::of(resolved, [0.0; 3])? {
+        for (section, length) in &stand.members {
+            add("profile", &section.name, metres(*length), Some(section.mass_per_m * length), "");
+        }
+    }
     Ok(lines)
 }
 
-/// The catalogue table a part is in. The Siemens motors have a table for the S120 and one for the other supplies.
-fn table_of(kind: &str, name: &str, supply: &str) -> &'static str {
+/// The catalogue table a part is in, and whether its row there is of the company's own. The Siemens motors have a table for the S120 and one for the other supplies.
+fn table_of(kind: &str, name: &str, supply: &str) -> (&'static str, bool) {
     let size = |r: &Row| format!("{}-{}", r["series"], r["size"]);
     let number = |r: &Row| r["part_number"] == name;
-    TABLES
-        .iter()
-        .map(|(file, _)| *file)
-        .find(|file| {
+    table_names()
+        .find_map(|file| {
             let (maker, base) = file.split_once('/').unwrap_or_default();
-            let any = |is: &dyn Fn(&Row) -> bool| rows(table(file)).iter().any(is);
+            let find = |is: &dyn Fn(&Row) -> bool| {
+                rows(table(file)).iter().find(|r| is(r)).map(|r| (file, r.get(super::own::OWN) == Some(&"1")))
+            };
             let starts = |prefixes: &[&str]| prefixes.iter().any(|p| base.starts_with(p));
             match kind {
-                "motor" => {
-                    starts(&["motors_", "linear_motors_"])
-                        && (maker != "siemens" || base.contains("_s120") == (supply == "s120") || starts(&["linear"]))
-                        && any(&number)
+                "motor"
+                    if starts(&["motors_", "linear_motors_"])
+                        && (maker != "siemens"
+                            || base.contains("_s120") == (supply == "s120")
+                            || starts(&["linear"])) =>
+                {
+                    find(&number)
                 }
-                "drive" => starts(&["drives_", "converters_", "motor_modules_"]) && any(&number),
-                "gearbox" => {
-                    starts(&["gearbox_"])
-                        && base != "gearbox_mass.csv"
-                        && any(&|r| gearbox_name(r) == name.strip_suffix("-r").unwrap_or(name))
+                "drive" if starts(&["drives_", "converters_", "motor_modules_"]) => find(&number),
+                "gearbox" if starts(&["gearbox_"]) && base != "gearbox_mass.csv" => {
+                    find(&|r| gearbox_name(r) == name.strip_suffix("-r").unwrap_or(name))
                 }
-                "axis" => {
-                    starts(&["ball_screws.", "linear_guides."]) && any(&number)
-                        || starts(&["belt_axes.", "belt_axes_"]) && any(&|r| size(r) == name)
+                "axis" if starts(&["ball_screws.", "linear_guides."]) => find(&number),
+                "axis" if starts(&["belt_axes.", "belt_axes_"]) => find(&|r| size(r) == name),
+                "beam" | "profile" if matches!(base, "profiles.csv" | "strut_profiles.csv") => {
+                    find(&|r| r["profile"] == name)
                 }
                 // A width between the standard ones is interpolated: the profile is what the table has.
-                _ => *file == "megadyne/belts.csv" && any(&|r| name.starts_with(&format!("{}-", r["profile"]))),
+                "belt" if file == "megadyne/belts.csv" => find(&|r| name.starts_with(&format!("{}-", r["profile"]))),
+                _ => None,
             }
         })
-        .unwrap_or("")
+        .unwrap_or_default()
 }

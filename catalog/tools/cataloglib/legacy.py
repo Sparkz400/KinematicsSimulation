@@ -218,6 +218,11 @@ TABLES = {
     "megadyne/belt_tooth_load.csv": ("megadyne/belt_tooth_load.csv", "belt", "tooth_load", [
         (c, c, "same") for c in ("profile", "speed_rad_s", "specific_tooth_load_n_m")
     ]),
+    # tools/extract_profiles.py writes schema columns in SI.
+    **{table: (table, "beam_profile", None, [
+        (c, c, "same") for c in ("profile", "article", "width_m", "height_m", "area_m2", "i_x_m4", "i_y_m4", "i_t_m4", "w_x_m3",
+                                 "w_y_m3", "w_t_m3", "mass_kg_m")
+    ]) for table in ("item/profiles.csv", "rexroth/strut_profiles.csv")},
     "bahr/belt_axes.csv": ("bahr/belt_axes.csv", "belt_axis", None, [
         ("series", "series", "same"),
         ("size", "size", "same"),

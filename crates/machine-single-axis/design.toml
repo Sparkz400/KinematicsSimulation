@@ -1,0 +1,16 @@
+# The belt axis's dimensions a design may change, and what of the config hangs on each (docs/config-reference.md,
+# "design.toml"). [estimate] every min and max: from half to two and a half times the shipped size.
+stays = ["geometry.incline_deg", "geometry.span_min_m", "geometry.stroke_m"]
+
+# Pulleys of the same width and material: solid discs, inertia m r^2 / 2 with m as r^2, so as r^4. The smallest takes a
+# 5 mm pitch belt with 12 teeth, 9.5 mm.
+[[dimension]]
+key = "geometry.pulley_radius_m"
+min = 0.0096
+max = 0.05
+scales = [{ key = "pulley.inertia_kgm2", power = 4.0 }]
+
+# What its own structure weighs beside the bought parts, and moves: the carriage.
+[[weight]]
+key = "mass.carriage_kg"
+count = 1.0

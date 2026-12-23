@@ -23,6 +23,8 @@ pub struct MotorLoad {
     /// Highest ratio of the torque the velocity loop asks for to the torque the drive has available at
     /// that speed. Above 1 the cycle asks for more than the torque-speed curve gives.
     pub utilisation: f64,
+    /// The moment of that ratio: the torque asked for and the torque there was, N m.
+    pub hardest: [f64; 2],
     /// RMS torque over the torque the motor can give continuously. Above 1 the motor overheats on this cycle.
     pub thermal_utilisation: f64,
     pub rms_current: f64,
@@ -223,6 +225,9 @@ pub struct CycleLoad {
     /// because that is when the gripper acts. Of the axes in m.
     pub dwell_error_peak: f64,
     /// The same four of the axes in rad, rad: 0 on a machine without one.
+    /// The torque each motor holds without the balancers (`effects.balancer`), N m, the highest over the corners of the
+    /// strokes: what its brake has to hold when one fails. Empty without them.
+    pub held_alone: Vec<f64>,
     pub path_angle_error_peak: f64,
     pub path_angle_error_rms: f64,
     pub tracking_angle_error_peak: f64,
@@ -265,6 +270,13 @@ pub struct CycleLoad {
     /// first pass included (`Sim::least_clearance`), m; and the run's first contact with one.
     pub clearance: Option<f64>,
     pub contact: Option<crate::Contact>,
+    /// With `[space]`: the least distance from the machine to the walls of the room it is given over the cycle
+    /// (`space::margin`, every 10 ms), m; negative where it sticks out.
+    pub space_margin: Option<f64>,
+    /// What each segment that presses or drives to a stop came to on the measured pass (`press`), and the phase margin
+    /// of the force control, degrees.
+    pub pressed: Vec<crate::press::Pressed>,
+    pub press_margin: Option<f64>,
     /// Where the machine has two parts not joined at its start pose: the least clearance between such parts over the
     /// whole run, as `clearance` (`Sim::own_parts`), m.
     pub own_clearance: Option<f64>,
@@ -277,10 +289,13 @@ pub struct CycleLoad {
     pub warm_start: Option<WarmStart>,
     /// With `[conveyor]`: what the measured pass, one pick, did on the belt.
     pub conveyor: Option<ConveyorLoad>,
-    /// While the gripper held the payload (and was not closing or opening): the tool's acceleration upwards (along z)
-    /// and sideways (|a_x, a_y|), m/s^2, once per millisecond from its speed a millisecond apart, for the verdict
-    /// "gripper-hold" (`gripper::demand`). Empty on a machine without tool axes x, y or z in m.
-    pub held_accelerations: Vec<[f64; 2]>,
+    /// While the gripper held the payload (and was not closing or opening): how it moved, once per millisecond from the
+    /// tool's speed a millisecond apart, for the verdicts "gripper-hold", "product-tip" and "product-slip"
+    /// (`gripper::Handling`). Empty on a machine without tool axes x, y or z in m.
+    pub held_accelerations: Vec<crate::gripper::Held>,
+    /// With `[payload.liquid]`: the highest wave at the vessel's rim while the tool held it, m ("liquid-spill",
+    /// `liquid::Watch`). `None` where it never did.
+    pub liquid_wave: Option<f64>,
 }
 
 impl CycleLoad {
@@ -610,6 +625,8 @@ pub struct Tally {
     /// The signal of the Jacobian's condition number, and its highest value.
     condition: Option<usize>,
     condition_peak: f64,
+    /// The least distance to the walls of `Sim::space` so far.
+    space_margin: f64,
     lowest_detuning: f64,
     /// The machine's rating checks, the places of their signal and `pair`, and per check the highest |signal| and the
     /// sums of the signal and its pair, one per sample.
@@ -662,6 +679,8 @@ pub struct Tally {
     end: (f64, f64, f64),
     /// `Sim::crash_energy` when the measurement began and after the last step counted.
     crash: (f64, f64),
+    /// `Sim::obstacle_energy` likewise.
+    pushed: (f64, f64),
     /// `Sim::fault_energy` when the measurement began and after the last step counted.
     fault: (f64, f64),
     supply: f64,
@@ -703,14 +722,13 @@ pub struct Tally {
     /// With `[conveyor]`: the most the tool was from the gripped part along the belt, and the parts missed before.
     pick_tracking: f64,
     missed_before: u64,
-    /// The tool axes x, y, z in m (by index; `None` where the machine lacks one), the tool's speed along them at the
-    /// last sample, and `CycleLoad::held_accelerations`.
-    cartesian: [Option<usize>; 3],
-    last_speed: Option<[f64; 3]>,
-    held: Vec<[f64; 2]>,
-    /// With `limit_plots`: the payload's mass, g and the cup's friction coefficient the gripper verdict judges `held` by
-    /// (`gripper::demand`), and the most a held sample has asked so far; `held` then keeps that sample alone.
-    worst_hold: Option<([f64; 3], f64)>,
+    /// How the held part moves, and `CycleLoad::held_accelerations`.
+    held_motion: crate::gripper::HeldMotion,
+    held: Vec<crate::gripper::Held>,
+    liquid: Option<crate::liquid::Watch>,
+    /// With `limit_plots`: what the held part is judged by, and per check the sample that has asked most so far; `held`
+    /// then gets those alone.
+    worst_hold: Option<(crate::gripper::Handling, [Option<(f64, crate::gripper::Held)>; 3])>,
     /// The most operating points per motor and path-error rows kept (`limit_plots`); `usize::MAX` keeps every sample.
     plot_limit: usize,
     /// The thinning of each motor's operating points, then of the path-error rows.
@@ -846,6 +864,7 @@ impl Tally {
             start: (energies.iter().map(|&i| machine_signals[i]).collect(), windings, capacitors, sim.payload_energy),
             end: (windings, capacitors, sim.payload_energy),
             crash: (sim.crash_energy, sim.crash_energy),
+            pushed: (sim.obstacle_energy, sim.obstacle_energy),
             fault: (sim.fault_energy, sim.fault_energy),
             losses,
             energies,
@@ -870,6 +889,7 @@ impl Tally {
             lowest_detuning: 1.0,
             condition,
             condition_peak: 0.0,
+            space_margin: f64::INFINITY,
             checks,
             plan_checks,
             radial_peak: 0.0,
@@ -936,9 +956,9 @@ impl Tally {
             }),
             pick_tracking: 0.0,
             missed_before: sim.control.conveyor().map_or(0, |(c, _)| c.missed),
-            cartesian: ["x", "y", "z"].map(|id| sim.machine.axes().iter().position(|a| a.id == id && a.unit == "m")),
-            last_speed: None,
+            held_motion: crate::gripper::HeldMotion::new(sim.machine.axes()),
             held: Vec::new(),
+            liquid: sim.control.liquid.map(|l| crate::liquid::Watch::new(l, sim.machine.axes())),
             worst_hold: None,
             plot_limit: usize::MAX,
             thinning: vec![Thinning { stride: 1, seen: 0 }; motors + 1],
@@ -951,24 +971,15 @@ impl Tally {
 
     /// Keeps at most `limit` operating points per motor and path-error rows (at least 2), thinned evenly over the run,
     /// first row kept: they are only plotted, so a run of any length stays in bounded memory. Of the gripper's held
-    /// samples it keeps the one that asks most of the cup in `cfg` (the verdict "gripper-hold" judges no other), none
-    /// without a vacuum cup. Every verdict and total is the same as without the limit. Call before the first step.
+    /// samples it keeps per check the one that asks most of the cup or the product in `cfg` (their verdicts judge no
+    /// other), none where nothing judges them. Every verdict and total is the same as without the limit. Call before the first step.
     ///
     /// The drive's overload samples (effects.drive_overload) are all kept: `repeating_peak` weighs each by how far the
     /// pass's end lies from its start, which is known only at `finish`, so any of them can be the peak.
     pub fn limit_plots(&mut self, limit: usize, cfg: &Config) {
-        use crate::gripper::{Gripper, gravity, payload_mass};
         self.plot_limit = limit.max(2);
-        self.worst_hold = match Gripper::from_config(cfg) {
-            Ok(Some(Gripper { hold: Some((_, mu)), .. })) => match (payload_mass(cfg), gravity(cfg)) {
-                (Ok(mass), Ok(g)) => Some(([mass, g, mu], f64::NEG_INFINITY)),
-                _ => None,
-            },
-            // No cup: the verdict reads no held sample, so none is kept (nothing asks more than infinity).
-            Ok(_) => Some(([0.0; 3], f64::INFINITY)),
-            // The verdict refuses the config as it is: every sample is kept as without the limit.
-            Err(_) => None,
-        };
+        // Where the verdicts refuse the config as it is, every sample is kept as without the limit.
+        self.worst_hold = crate::gripper::Handling::from_config(cfg).ok().map(|by| (by, [None; 3]));
     }
 
     /// Adds the step the simulation has just made.
@@ -982,6 +993,13 @@ impl Tally {
             sim.machine.tool_state(&sim.state, &mut tool, &mut vel);
             let along: f64 = tool.iter().zip(&part).zip(&conveyor.direction).map(|((t, p), d)| (t - p) * d).sum();
             self.pick_tracking = self.pick_tracking.max(along.abs());
+        }
+        // The machine drawn for it: some hundred times a cycle, not every step.
+        if let Some(room) = &sim.space
+            && self.steps.is_multiple_of(10 * self.every)
+            && let Some(of) = crate::space::extent(sim.machine.as_ref(), &sim.state)
+        {
+            self.space_margin = self.space_margin.min(crate::space::margin(room, &of));
         }
         let sampled = self.steps.is_multiple_of(self.every);
         if sampled {
@@ -1052,26 +1070,22 @@ impl Tally {
             for (axis, sum) in self.guide_axes.iter().zip(&mut self.guide_speeds) {
                 *sum += axis.map_or(0.0, |a| rate[a].abs());
             }
-            if self.cartesian.iter().any(Option::is_some) {
-                let speed = self.cartesian.map(|i| i.map_or(0.0, |i| rate[i]));
-                let held = sim.control.payload_attached && !sim.control.gripper_acting();
-                if let (true, Some(last)) = (held, self.last_speed) {
-                    let a: [f64; 3] = std::array::from_fn(|k| (speed[k] - last[k]) / (self.every as f64 * sim.dt));
-                    let sample = [a[2], a[0].hypot(a[1])];
-                    match &mut self.worst_hold {
-                        None => self.held.push(sample),
-                        // As the verdict asks it, so the sample kept is the one whose demand it takes.
-                        Some(([mass, g, mu], worst)) => {
-                            let asked = crate::gripper::demand(*mass, [sample[1], 0.0, sample[0]], *g, *mu);
-                            if asked > *worst {
-                                *worst = asked;
-                                self.held.clear();
-                                self.held.push(sample);
+            let held = sim.control.payload_attached && !sim.control.gripper_acting();
+            if let Some(liquid) = &mut self.liquid {
+                liquid.sample(&tool, &rate, held, self.every as f64 * sim.dt);
+            }
+            if let Some(sample) = self.held_motion.sample(&tool, &rate, held, self.every as f64 * sim.dt) {
+                match &mut self.worst_hold {
+                    None => self.held.push(sample),
+                    // As the verdicts ask it, so the samples kept are the ones whose demand they take.
+                    Some((by, worst)) => {
+                        for (worst, asked) in worst.iter_mut().zip(by.asks(&sample)) {
+                            if let Some(asked) = asked.filter(|a| worst.is_none_or(|(most, _)| *a > most)) {
+                                *worst = Some((asked, sample));
                             }
                         }
                     }
                 }
-                self.last_speed = Some(speed);
             }
             for (k, (signal, (cubed, weight))) in self.pulley_radial.iter().zip(&mut self.radial_sums).enumerate() {
                 if let Some(i) = *signal {
@@ -1095,7 +1109,9 @@ impl Tally {
             self.dwelt |= dwelling;
             self.moved |= sim.control.set_vel.iter().any(|v| v.abs() > 1e-9);
             let mut series = [sim.time(), 0.0, 0.0];
-            for (g, group) in self.groups.iter().enumerate() {
+            // While it presses or meets a stop the setpoint is not where the tool is to be.
+            let gives_way = sim.control.gives_way();
+            for (g, group) in self.groups.iter().enumerate().filter(|_| !gives_way) {
                 let mut off_path = distance_to_piece(&tool, now, now, group);
                 for (b, a) in self.path.iter().rev().zip(self.path.iter().rev().skip(1)) {
                     let beyond = group
@@ -1162,7 +1178,7 @@ impl Tally {
             if !self.losses.is_empty() {
                 let (windings, capacitors) = stored_electrically(sim);
                 self.end = (windings, capacitors, sim.payload_energy);
-                self.crash.1 = sim.crash_energy;
+                (self.crash.1, self.pushed.1) = (sim.crash_energy, sim.obstacle_energy);
                 self.fault.1 = sim.fault_energy;
             }
         }
@@ -1226,7 +1242,10 @@ impl Tally {
             let (low, high) = sim.control.motor_torque_curve(k, self.speed[k]);
             let demand = drive.torque_demand;
             let available = if demand >= 0.0 { high } else { -low };
-            load.utilisation = load.utilisation.max(demand.abs() / available.max(1e-9));
+            let used = demand.abs() / available.max(1e-9);
+            if used > load.utilisation {
+                (load.utilisation, load.hardest) = (used, [demand.abs(), available.max(1e-9)]);
+            }
             if sampled {
                 self.thinning[k].push(&mut load.points, self.plot_limit, (self.speed[k], torque));
                 if sim.control.drive_params_of(k).overload.is_some() {
@@ -1311,6 +1330,7 @@ impl Tally {
             belt_slack_time: self.slack.map(|i| self.sample[i] - self.slack_start),
             belt_tooth_jumps: (!self.jumps.is_empty())
                 .then(|| self.jumps.iter().map(|&i| self.sample[i]).sum::<f64>() - self.jumps_start),
+            held_alone: Vec::new(),
             belt_span_detuning: self.detuning.map(|_| self.lowest_detuning),
             radial_load_peak: (!self.radial.is_empty()).then_some(self.radial_peak),
             condition_peak: self.condition.map(|_| self.condition_peak),
@@ -1354,6 +1374,9 @@ impl Tally {
                 .collect(),
             clearance: (!sim.obstacles.is_empty()).then_some(sim.least_clearance),
             contact: sim.contact.clone(),
+            space_margin: sim.space.is_some().then_some(self.space_margin),
+            pressed: sim.control.pressed().to_vec(),
+            press_margin: sim.control.press_margin(sim.machine.as_ref()),
             own_clearance: sim.own_parts.own.as_ref().map(|own| own.clearance),
             braking_power_peak: self.braking_peak,
             warm_start: None,
@@ -1366,7 +1389,11 @@ impl Tally {
                     missed_per_minute: missed_per_minute(missed, c.offered_per_minute(), duration, sim.dt),
                 }
             }),
-            held_accelerations: self.held,
+            liquid_wave: self.liquid.and_then(|l| l.highest(self.every as f64 * sim.dt)),
+            held_accelerations: match self.worst_hold {
+                Some((_, worst)) => worst.into_iter().flatten().map(|(_, held)| held).collect(),
+                None => self.held,
+            },
         }
     }
 
@@ -1432,8 +1459,11 @@ impl Tally {
         // A payload picked up brings energy into the machine, one put down takes it away.
         rows.push(row("payload", "group-energy", "budget-payload", self.start.3 - payload));
         // What the stops at obstacles took out of the machine (effects.crash).
-        if sim.crash {
+        if sim.crash || sim.workpiece.is_some() {
             rows.push(row("crash", "group-energy", "budget-crash", self.crash.1 - self.crash.0));
+            if sim.obstacles.iter().any(|o| o.motion.is_some()) {
+                rows.push(row("obstacles", "group-energy", "budget-obstacles", self.pushed.0 - self.pushed.1));
+            }
         }
         // What setting a fault took out of the machine's stored energy (a belt torn with its elastic energy), or put in.
         if !sim.injection.is_empty() {
@@ -1476,11 +1506,36 @@ pub fn analyse_cycle(sim: &mut Sim) -> Result<CycleLoad, CommandError> {
     analyse_cycle_with(sim, true)
 }
 
+/// `CycleLoad::held_alone`.
+fn held_alone(sim: &mut Sim) -> Vec<f64> {
+    if !sim.machine.set_fault("balancer", "lost", 1.0) {
+        return Vec::new();
+    }
+    let ends: Vec<[f64; 2]> = sim.machine.axes().iter().map(|a| [a.min, a.max]).collect();
+    let motors = sim.machine.motors().len();
+    let (rest, mut worst) = (vec![0.0; ends.len()], vec![0.0_f64; motors]);
+    for corner in 0..1usize << ends.len() {
+        let pose: Vec<f64> = ends.iter().enumerate().map(|(i, e)| e[corner >> i & 1]).collect();
+        let mut torque = vec![0.0; motors];
+        sim.machine.feedforward_torque(&pose, &rest, &mut torque);
+        // A corner out of reach has no torque (NaN), which `max` leaves out.
+        worst.iter_mut().zip(&torque).for_each(|(w, t)| *w = w.max(t.abs()));
+    }
+    // One that a fault of the run has taken comes back only where the run puts it back: on this machine it is whole again.
+    sim.machine.set_fault("balancer", "lost", 0.0);
+    worst
+}
+
 /// `analyse_cycle`, with the effect views (`MotorLoad::torque_parts`, `CycleLoad::budget`) only where `views` asks
 /// for them: they cost one more evaluation of the machine per step, and no verdict needs them.
 pub fn analyse_cycle_with(sim: &mut Sim, views: bool) -> Result<CycleLoad, CommandError> {
     // Every sequential batch of cycles (searches, the sweeps below) goes through here: where a job is cancelled.
     check_cancelled();
+    let held_alone = held_alone(sim);
+    cycle_load(sim, views).map(|load| CycleLoad { held_alone, ..load })
+}
+
+fn cycle_load(sim: &mut Sim, views: bool) -> Result<CycleLoad, CommandError> {
     if let Some(points) = sim.plan_configured_path() {
         let points = points?;
         let unslowed = sim.unslowed_path(&points).map(|end| end + TRAJECTORY_REST_S);
@@ -1668,7 +1723,46 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
-pub const RATINGS_BEYOND_DEFAULT: [&str; 229] = [
+pub const RATINGS_BEYOND_DEFAULT: [&str; 294] = [
+    // The workpiece and the force control (`press`).
+    "contact",
+    "contact.axis",
+    "contact.direction",
+    "contact.position_m",
+    "contact.stiffness_n_per_m",
+    "contact.damping_ns_per_m",
+    "contact.curve",
+    "force_control",
+    "force_control.source",
+    "force_control.gain_m_per_ns",
+    "force_control.sensor_delay_s",
+    "force_control.sensor_noise_n",
+    "force_control.tolerance_n",
+    "ratings.press_max_overshoot",
+    "ratings.press_min_phase_margin_deg",
+    // Counterweights and springs on the axes (`balance`).
+    "effects.balancer",
+    "balancer",
+    // The machine's beam (`beam::BeamRatings`), its profile, and the stand under the machine (`stand::Stand`).
+    "parts.beam",
+    "beam.section_modulus_m3",
+    "ratings.beam_max_deflection_m",
+    "ratings.beam_max_stress_pa",
+    "stand",
+    "stand.node",
+    "stand.member",
+    "stand.carries",
+    "stand.machine_mass_kg",
+    "stand.machine_centre_m",
+    "stand.machine_inertia_kgm2",
+    "stand.joint_stiffness_nm_rad",
+    "stand.damping_ratio",
+    "ratings.stand_min_frequency_hz",
+    "ratings.stand_max_stress_pa",
+    // The room a machine is given (`space`), and the mean power it may take from the supply.
+    "space.centre_m",
+    "space.size_m",
+    "ratings.max_mean_power_w",
     // A guide's moment ratings (Mx, My, Mz), which its equivalent load takes where a machine gives the moments.
     "ratings.guide_moment_x_nm",
     "ratings.guide_moment_y_nm",
@@ -1716,6 +1810,25 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 229] = [
     "gripper.release_pressure_pa",
     "gripper.cup_area_m2",
     "gripper.friction_coefficient",
+    "gripper.lever_m",
+    // What the payload is (`gripper::Product`).
+    "payload",
+    "payload.product",
+    "payload.product.base_m",
+    "payload.product.centre_height_m",
+    "payload.product.support",
+    "payload.product.friction_coefficient",
+    // The liquid in it (`liquid::Liquid`).
+    "payload.liquid",
+    "payload.liquid.shape",
+    "payload.liquid.radius_m",
+    "payload.liquid.size_m",
+    "payload.liquid.fill_m",
+    "payload.liquid.freeboard_m",
+    "payload.liquid.density_kg_m3",
+    "payload.liquid.damping",
+    "payload.liquid.shape_moves",
+    "ratings.product_safety_factor",
     "ratings.gripper_safety_factor",
     // A path in place of the cycle (`sim::with_path`).
     "path",
@@ -1725,6 +1838,13 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 229] = [
     // How fast a robot program turns the tool (`program::read_with`).
     "program",
     "program.orientation_speed_rad_s",
+    // Where the workpiece lies, and how a drawing is run (`frame`, `dxf`).
+    "program.frame_origin_m",
+    "program.frame_turn_rad",
+    "program.dxf_unit_m",
+    "program.dxf_join_m",
+    "program.dxf_speed_m_s",
+    "program.dxf_lift_m",
     // The factor on a program's programmed feeds, 1 without it (`control::Controller::feed_override`).
     "profile.feed_override",
     "ratings.settling_tolerance_rad",
@@ -1753,6 +1873,13 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 229] = [
     "conveyor.place_direction",
     "conveyor.place_speed_m_s",
     "conveyor.tracking_tolerance_m",
+    "conveyor.source",
+    "conveyor.source.arrival",
+    "conveyor.source.min_gap_s",
+    "conveyor.source.seed",
+    "conveyor.source.spread",
+    "conveyor.source.camera_error",
+    "conveyor.source.kinds",
     "motor.kind",
     "motor.rotor_teeth",
     "motor.detent_torque_nm",
@@ -1935,7 +2062,7 @@ fn at_least(check: &'static str, motor: Option<usize>, value: f64, limit: f64) -
 
 /// The checks whose value has to stay at or above its limit ("belt-least-tension": above); every other check's value has to
 /// stay at or below it.
-pub const AT_LEAST: [&str; 11] = [
+pub const AT_LEAST: [&str; 14] = [
     "belt-least-tension",
     "pulley-bearing-life",
     "gearbox-life",
@@ -1947,12 +2074,23 @@ pub const AT_LEAST: [&str; 11] = [
     "strain-wave-life",
     "collision",
     "self-collision",
+    "fits-space",
+    "stand-first-mode",
+    "press-margin",
 ];
 
 /// Above 1 it fails (but "belt-least-tension" at exactly 1). A check of `AT_LEAST` at or below zero (a contact, "collision" at no
 /// clearance; a belt section pushed, "belt-least-tension" with a negative tension) is infinitely far over: limit over value would
 /// be negative there, and read as a margin above 100 %.
 pub fn utilisation(v: &Verdict) -> f64 {
+    // A distance has no share of a limit of nothing: it fits or it does not.
+    if v.check == "fits-space" {
+        return if v.ok { 0.0 } else { f64::INFINITY };
+    }
+    // A force or a stop not found, however short the way.
+    if v.check == "press-travel" && !v.ok {
+        return f64::INFINITY;
+    }
     if AT_LEAST.contains(&v.check) && v.value <= 0.0 {
         return f64::INFINITY;
     }
@@ -1990,6 +2128,15 @@ pub fn utilisation(v: &Verdict) -> f64 {
 /// (`CycleLoad::condition_peak`, where the machine reports it) against `ratings.max_condition_number`: near a singularity
 /// the motors' torques and speeds for a tool force or speed grow without bound, and a tool force or speed for the motors'
 /// shrinks.
+///
+/// "fits-space" judges, with `[space]`, the least distance from the machine to the walls of the room it is given
+/// (`CycleLoad::space_margin`; less than a millimetre through one counts as touching it) against 0; "supply-power" the mean power the cycle takes from the supply
+/// (`supply_energy`) against `ratings.max_mean_power_w`.
+///
+/// "press-force" judges how far the force on the workpiece is from the one asked for where a segment's `press` ends
+/// (`CycleLoad::pressed`) against `force_control.tolerance_n`, "press-overshoot" the share it went over it on the way,
+/// "press-travel" how far the setpoint had to go for the force, or the tool to its stop, against the most it may; it fails
+/// where neither was found. "press-margin" is the force loop's phase margin (`Controller::press_margin`).
 ///
 /// "belt-tooth-jump" judges, with effects.belt_tooth_jump, the jumps of the belt's teeth during the cycle against 0;
 /// "belt-span-resonance", with effects.belt_span_vibration, how close a span's first sideways mode came to an
@@ -2193,16 +2340,37 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
     }
     // A vacuum gripper (effects.gripper_time): the most the held part asked of the cup against its hold over the
     // safety factor (`gripper`).
-    if let (Some(crate::gripper::Gripper { hold: Some((hold, mu)), .. }), Some(factor)) =
-        (crate::gripper::Gripper::from_config(cfg)?, rating("gripper_safety_factor"))
-    {
-        let (mass, g) = (crate::gripper::payload_mass(cfg)?, crate::gripper::gravity(cfg)?);
-        let asked = load
-            .held_accelerations
-            .iter()
-            .map(|&[up, side]| crate::gripper::demand(mass, [side, 0.0, up], g, mu))
-            .fold(0.0, f64::max);
-        out.push(at_most("gripper-hold", None, asked, hold / factor));
+    let handling = crate::gripper::Handling::from_config(cfg)?;
+    if handling.judges() {
+        let mut most = [0.0f64; 3];
+        for held in &load.held_accelerations {
+            for (most, asked) in most.iter_mut().zip(handling.asks(held)) {
+                *most = most.max(asked.unwrap_or(0.0));
+            }
+        }
+        let stands = handling.product.is_some_and(|p| p.stands.is_some());
+        if let (Some((hold, ..)), Some(factor), false) = (handling.cup, rating("gripper_safety_factor"), stands) {
+            out.push(at_most("gripper-hold", None, most[0], hold / factor));
+        }
+        // Not where the run never held it: a row would pass on a product nobody moved.
+        if stands && !load.held_accelerations.is_empty() {
+            let limit = 1.0 / rating("product_safety_factor").unwrap_or(1.0);
+            out.push(at_most("product-tip", None, most[1], limit));
+            out.push(at_most("product-slip", None, most[2], limit));
+        }
+    }
+    if let (Some(wave), Some(liquid)) = (load.liquid_wave, crate::liquid::Liquid::from_config(cfg)?) {
+        out.push(at_most("liquid-spill", None, wave, liquid.limit()));
+    }
+    // Each motor's brake against what it holds when a balancer fails; one without a brake holds nothing.
+    for (k, &torque) in load.held_alone.iter().enumerate().filter(|(_, t)| **t > 1e-9) {
+        let id = load.motors.get(k).map_or("", |m| &m.id);
+        let brake = crate::catalog::motor_config(shared, id)?.f64("motor.brake_torque_nm").unwrap_or(0.0);
+        out.push(at_most("brake-holds-alone", Some(k), torque, brake));
+    }
+    // The machine on its stand against what the stand should sway at least at: a property of the two, not of the cycle.
+    if let (Some(limit), Some(stand)) = (rating("stand_min_frequency_hz"), crate::stand::Stand::of(cfg, [0.0; 3])?) {
+        out.push(at_least("stand-first-mode", None, stand.frequencies().first().copied().unwrap_or(0.0), limit));
     }
     if let Some((slackest, tightest)) = load.belt_tension {
         if let Some(limit) = rating("belt_max_tension_n") {
@@ -2258,6 +2426,34 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
             limit,
             ok: clearance >= limit && clearance > 0.0,
         });
+    }
+    if let Some(margin) = load.space_margin {
+        // What stands on the room's floor sinks into it by the tenths of a millimetre its bearings give: that is no wall
+        // hit. [estimate] a millimetre is.
+        let margin = if margin > -1e-3 { margin.max(0.0) } else { margin };
+        out.push(at_least("fits-space", None, margin, 0.0));
+    }
+    // The force control: the force at the end of the hold, the most it went over, how far it had to go for it (a stop
+    // that was not met fails whatever the way), and how far the loop is from swinging.
+    let presses = || load.pressed.iter().filter_map(|p| Some((p, p.force?)));
+    if let Some(off) = presses().map(|(p, force)| (p.end - force).abs()).reduce(f64::max) {
+        out.push(at_most("press-force", None, off, cfg.positive("force_control.tolerance_n")?));
+    }
+    if let (Some(over), Some(limit)) =
+        (presses().map(|(p, force)| p.peak / force - 1.0).reduce(f64::max), rating("press_max_overshoot"))
+    {
+        out.push(at_most("press-overshoot", None, over.max(0.0), limit));
+    }
+    let share = |p: &crate::press::Pressed| p.travel / p.max_travel + f64::from(u8::from(!p.found));
+    if let Some(p) = load.pressed.iter().max_by(|a, b| share(a).total_cmp(&share(b))) {
+        let ok = p.found && p.travel <= p.max_travel;
+        out.push(Verdict { check: "press-travel", motor: None, value: p.travel, limit: p.max_travel, ok });
+    }
+    if let (Some(margin), Some(limit)) = (load.press_margin, rating("press_min_phase_margin_deg")) {
+        out.push(at_least("press-margin", None, margin, limit));
+    }
+    if let Some(limit) = rating("max_mean_power_w") {
+        out.push(at_most("supply-power", None, supply_energy(cfg, load) / load.duration, limit));
     }
     if let (Some(value), Some(limit)) = (load.condition_peak, rating("max_condition_number")) {
         out.push(at_most("singularity", None, value, limit));
@@ -2486,11 +2682,18 @@ pub fn guide_life_km(cfg: &Config, load: &CycleLoad) -> Option<f64> {
 /// known.
 pub fn guide_life_h(cfg: &Config, load: &CycleLoad) -> Option<f64> {
     let rating = cfg.f64("ratings.guide_dynamic_load_rating_n").ok()?;
-    let a1 = reliability_factor(cfg)?;
-    let hours = |g: &GuideLoad| -> Option<f64> {
-        Some((rating / g.equivalent).powi(3) * 50.0 * 1e3 / (g.speed? * 3600.0) * a1)
-    };
-    guides_of(load).iter().filter_map(hours).reduce(f64::min)
+    let g = shortest_lived_guide(cfg, load)?;
+    Some((rating / g.equivalent).powi(3) * 50.0 * 1e3 / (g.speed? * 3600.0) * reliability_factor(cfg)?)
+}
+
+/// The guide whose life in hours is the shortest: the one with the highest F^3 v.
+pub fn shortest_lived_guide(cfg: &Config, load: &CycleLoad) -> Option<GuideLoad> {
+    cfg.f64("ratings.guide_dynamic_load_rating_n").ok()?;
+    let wear = |g: &GuideLoad| g.speed.map(|v| g.equivalent.powi(3) * v);
+    guides_of(load)
+        .into_iter()
+        .filter(|g| g.speed.is_some())
+        .max_by(|a, b| wear(a).unwrap_or(0.0).total_cmp(&wear(b).unwrap_or(0.0)))
 }
 
 /// The guides of a load: `CycleLoad::guides` with a load across them, or the one pair of `guide_load` and
@@ -2748,10 +2951,20 @@ pub fn motor_bearing_life_h(cfg: &Config, m: &MotorLoad) -> Option<f64> {
 /// machine file whose other motors drive belts). A rating, not a life: no belt maker publishes a life in hours or load
 /// cycles for these belts.
 pub fn belt_tooth_utilisation(cfg: &Config, m: &MotorLoad) -> Result<Option<f64>, ConfigError> {
+    let Some([torque, rating, teeth]) = belt_tooth_worst(cfg, m)? else { return Ok(None) };
+    let cfg = &own_config(cfg, m);
+    let get = |key: &str| cfg.f64(key);
+    let force = torque / get("geometry.pulley_radius_m")? * get("ratings.belt_service_factor")?;
+    Ok(Some(force / (rating * get("ratings.belt_width_mm")? / 10.0 * teeth.min(12.0))))
+}
+
+/// The speed at which `belt_tooth_utilisation` is highest: the torque there (N m), what a tooth carries there (N per cm of
+/// width) and the teeth in mesh.
+pub fn belt_tooth_worst(cfg: &Config, m: &MotorLoad) -> Result<Option<[f64; 3]>, ConfigError> {
     let cfg = &own_config(cfg, m);
     let Ok(rpm) = cfg.f64s("ratings.belt_tooth_load_rpm") else { return Ok(None) };
     let get = |key: &str| cfg.f64(key).ok();
-    let (Some(width), Some(teeth), Some(factor), Some(radius)) = (
+    let (Some(_), Some(teeth), Some(_), Some(radius)) = (
         get("ratings.belt_width_mm"),
         get("ratings.belt_teeth_in_mesh"),
         get("ratings.belt_service_factor"),
@@ -2773,15 +2986,10 @@ pub fn belt_tooth_utilisation(cfg: &Config, m: &MotorLoad) -> Result<Option<f64>
         Some(wrap) => wrap * radius / cfg.positive("belt.tooth_pitch_m")?,
         None => teeth,
     };
-    let capacity = |n: f64| allowed(n) * width / 10.0 * teeth.min(12.0);
     let band_rpm = |i: usize| (i + 1) as f64 * SPEED_BAND * 30.0 / std::f64::consts::PI / ratio;
-    Ok(Some(
-        m.gearbox_torque_by_speed
-            .iter()
-            .enumerate()
-            .map(|(i, torque)| torque / radius * factor / capacity(band_rpm(i)))
-            .fold(0.0, f64::max),
-    ))
+    let bands = m.gearbox_torque_by_speed.iter().enumerate().map(|(i, torque)| [*torque, allowed(band_rpm(i)), teeth]);
+    let worst = bands.max_by(|a, b| (a[0] / a[1]).total_cmp(&(b[0] / b[1])));
+    Ok(Some(worst.unwrap_or([0.0, allowed(0.0), teeth])))
 }
 
 /// The low and high bound of every uncertain parameter of a config, as (path, low, high).
@@ -3860,7 +4068,8 @@ pub fn lift_profiles(entry: &MachineEntry, cfg: &Config) -> Result<Vec<([usize; 
     let mut probe = Sim::new(entry, cfg)?;
     let clearance = cfg.non_negative("profile.min_clearance_m")?;
     let (cycle, tolerance) = (cfg.positive("profile.cycle_s")?, cfg.non_negative("profile.path_tolerance_m")?);
-    let (axes, obstacles) = (probe.machine.axes().to_vec(), probe.obstacles.clone());
+    let (axes, obstacles) =
+        (probe.machine.axes().to_vec(), crate::collision::swept(&probe.obstacles, true).into_owned());
     let mut out = Vec::new();
     for lift in lifts(cfg, clearance)?.iter().filter(|_| !obstacles.is_empty()) {
         let planned = (axes.as_slice(), cycle, tolerance);
@@ -4121,7 +4330,7 @@ fn optimise_from(
     let allowed = if probe.path.is_some() { cfg.non_negative("profile.path_tolerance_m")?.max(corner_s) } else { 0.0 };
     let (cycle_s, tolerance) = (cfg.positive("profile.cycle_s")?, cfg.non_negative("profile.path_tolerance_m")?);
     let axis_infos = probe.machine.axes().to_vec();
-    let obstacles = probe.obstacles.clone();
+    let obstacles = crate::collision::swept(&probe.obstacles, true).into_owned();
     if !obstacles.is_empty() {
         for lift in &mut lifts {
             let axis = &axis_infos[lift.from.len() - 1];
@@ -6581,8 +6790,12 @@ line_module_efficiency = 0.9
             belt_slack_time: None,
             belt_tooth_jumps: None,
             belt_span_detuning: None,
+            held_alone: Vec::new(),
             radial_load_peak: None,
             condition_peak: None,
+            space_margin: None,
+            pressed: Vec::new(),
+            press_margin: None,
             guide_load: Some((1500.0, 1000.0)),
             guide_speed: Some(0.25),
             guides: Vec::new(),
@@ -6612,6 +6825,7 @@ line_module_efficiency = 0.9
             warm_start: None,
             conveyor: None,
             held_accelerations: Vec::new(),
+            liquid_wave: None,
         };
         close(guide_life_km(&cfg, &load).unwrap(), 6250.0, "guide km");
         close(guide_life_h(&cfg, &load).unwrap(), 6944.444, "guide h");

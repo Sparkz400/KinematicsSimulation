@@ -1,10 +1,15 @@
 //! The app's logic without its window: the simulation session and the interface model.
 //! `main.rs` and `ui.rs` draw it with Bevy and egui.
 
+pub mod design;
 pub mod frequency;
 pub mod insight;
+pub mod lesson;
+pub mod line;
 pub mod model;
+pub mod project;
 pub mod runs;
+pub mod schematic;
 pub mod search_views;
 pub mod session;
 pub mod settings;

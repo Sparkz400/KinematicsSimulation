@@ -2270,7 +2270,9 @@ fn fmu_writes_an_fmi3_archive_with_a_folder_per_architecture() {
     assert_eq!(attribute(&root.1, "fmiVersion"), Some("3.0"));
     let model = sim_fmi::Model::with_fmi(MACHINES[0], &text(&files[2].1), "en", 3).unwrap();
     assert_eq!(attribute(&root.1, "instantiationToken"), Some(model.guid.as_str()));
-    assert_eq!(xml, model.xml);
+    // Signed with the second it was written, which the GUID does not count.
+    let (before, dated) = xml.split_once("generationDateAndTime=\"").unwrap();
+    assert_eq!(format!("{before}{}", dated.split_once("\" ").unwrap().1), model.xml);
     // A file that is no binary of a known architecture; a version that does not exist.
     let fake = dir.join("fake").join("sim_fmi.dll");
     std::fs::create_dir_all(fake.parent().unwrap()).unwrap();
@@ -3037,8 +3039,13 @@ fn parts_lists_what_the_config_names_with_the_users_prices() {
 /// refused. (The laws themselves: `sim-machines/tests/design.rs`.)
 #[test]
 fn resize_changes_a_dimension_with_what_hangs_on_it() {
-    let entry = MACHINES.iter().find(|e| !e.design.is_empty()).unwrap();
-    let dimension = sim_components::design::dimensions(entry).remove(0);
+    // The first dimension a mass hangs on: what the motors then feel.
+    let heavier = |e: &'static sim_core::MachineEntry| {
+        let all = sim_components::design::dimensions(e);
+        all.into_iter().find(|d| d.scales.iter().any(|s| s.key.starts_with("mass."))).map(|d| (e, d))
+    };
+    let designed = MACHINES.iter().copied().filter(|e| !e.design.is_empty());
+    let (entry, dimension) = designed.filter_map(heavier).next().unwrap();
     let value = entry.config().f64(&dimension.key).unwrap() * 1.1;
     let peak = |option: &str| {
         let out = cli(&["verdicts", entry.id, option, &format!("{}={value}", dimension.key)]);
@@ -3049,4 +3056,268 @@ fn resize_changes_a_dimension_with_what_hangs_on_it() {
     for args in [["verdicts", entry.id, "--resize", "nonsense"], ["verdicts", entry.id, "--resize", "a=b"]] {
         assert_eq!(cli(&args).status.code(), Some(2), "{args:?}");
     }
+}
+
+/// `stand --table` writes a config on a table whose members, weights and frequencies it lists; `--choose` finds the lightest
+/// profile that keeps a limit, and picks none without one; `--set parts.beam` and `--beam` put the same profile in.
+#[test]
+fn a_stand_is_built_weighed_and_its_profile_chosen() {
+    let entry = MACHINES[0];
+    let path = scratch(entry, "stand.toml");
+    let out = cli(&["stand", entry.id, "--table", "1.2x0.8x0.9", "--profile", "8 80x80", "--write", &path]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout).lines().count(), 17, "{}", text(&out.stdout));
+    let choose = |set: &[&str]| cli(&[&["stand", entry.id, "--config", &path, "--choose", "stand"], set].concat());
+    let limit = "ratings.stand_min_frequency_hz";
+    assert!(text(&choose(&[]).stderr).contains(limit));
+    let found = text(&choose(&["--set", &format!("{limit} = 15.0")]).stdout);
+    let first = found.lines().find(|l| l.ends_with(",ok")).unwrap();
+    assert!(first.split(',').nth(2).unwrap().parse::<f64>().unwrap() >= 15.0, "{first}");
+    let judged = cli(&["verdicts", entry.id, "--config", &path, "--set", &format!("{limit} = 500.0")]);
+    assert!(text(&judged.stdout).lines().any(|l| l.contains("stand-first-mode") && l.contains("FAIL")));
+    refused(&["stand", entry.id, "--choose", "chair"], "chair");
+    let parts = |named: &[&str]| text(&cli(&[&["parts", entry.id], named].concat()).stdout);
+    assert!(parts(&["--beam", "8 80x40"]).contains("beam,8 80x40,1.3,item"));
+    assert_eq!(parts(&["--beam", "8 80x40"]), parts(&["--set", "parts.beam=\"8 80x40\""]));
+}
+
+/// `why` splits the cycle's time without a rest, and its levers are runs of their own; `place --write` writes a config
+/// the machine takes; `order` says that a cycle of one job has nothing to order; `design` writes three configs that keep
+/// the task, and exits 1 with the reasons where nothing does it.
+#[test]
+fn the_design_commands_answer_and_write_configs() {
+    let entry = one_belt_axis();
+    let id = entry.id;
+    let rows = |out: &Output| -> Vec<Vec<String>> {
+        text(&out.stdout).lines().skip(1).map(|l| l.split(',').map(String::from).collect()).collect()
+    };
+    let out = cli(&["why", id]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let found = rows(&out);
+    let shares: f64 = found.iter().filter(|r| r[0] == "share").map(|r| r[6].parse::<f64>().unwrap()).sum();
+    let base: f64 = found.iter().find(|r| r[0] == "base").unwrap()[7].parse().unwrap();
+    assert!((shares - base).abs() < 2e-3 * base, "{shares} s of {base} s");
+    assert!(found.iter().filter(|r| r[0] == "lever").count() >= 3);
+    refused(&["order", id], "1");
+
+    let placed = scratch(entry, "placed.toml");
+    let out = cli(&["place", id, "--goal", "energy", "--write", &placed]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(rows(&out).iter().filter(|r| r.last().unwrap() == "true").count(), 1);
+    assert_judged(&cli(&["verdicts", id, "--config", &placed]));
+    refused(&["place", id, "--goal", "beauty"], "beauty");
+
+    let task = |rate: f64| {
+        let path = scratch(entry, &format!("task-{rate}.toml"));
+        let text = format!(
+            "pick = [-0.15, 0.0, 0.0]\nplace = [0.15, 0.0, 0.0]\ndwell_s = 0.05\npayload_kg = 5.0\n\
+             rate_per_min = {rate:?}\nmount = \"free\"\n"
+        );
+        std::fs::write(&path, text).unwrap();
+        path
+    };
+    let prefix = scratch(entry, "designed");
+    let of = |task: &str| {
+        cli(&["design", task, "--machines", id, "--quick", "--sets", "60", "--series", "1FK2104", "--write", &prefix])
+    };
+    let out = of(&task(40.0));
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    for name in ["cheapest", "fastest", "economical"] {
+        let judged = cli(&["verdicts", id, "--config", &format!("{prefix}-{name}.toml")]);
+        assert_eq!(judged.status.code(), Some(0), "{name}: {}", text(&judged.stdout));
+    }
+    // 60 cm there and back in 0.1 s.
+    let out = of(&task(600.0));
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(!text(&out.stderr).is_empty());
+}
+
+/// What the tool can do is told as a table and in words, in both languages, and a pose with too few values is refused.
+#[test]
+fn capability_is_a_table_and_words() {
+    let id = MACHINES[0].id;
+    let out = cli(&["capability", id, "--lang", "de"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let table = text(&out.stdout);
+    let rows: Vec<Vec<&str>> = table.lines().map(|l| l.split(',').collect()).collect();
+    assert_eq!(rows[0].join(","), "quantity,unit,x,y,z,least,most");
+    assert_eq!(rows[1..].iter().map(|r| r[0]).collect::<Vec<_>>(), ["velocity", "acceleration", "force", "stiffness"]);
+    assert!(rows.iter().all(|r| r.len() == 7));
+    // 154.67 over 113.86 m/s^2 is 1.36, in German with a comma.
+    assert!(text(&out.stderr).contains("1,4-mal"), "{}", text(&out.stderr));
+    assert_eq!(cli(&["capability", id, "--pose", "0.1"]).status.code(), Some(2));
+}
+
+/// An arm of a URDF file as a machine file that the simulator runs.
+#[test]
+fn a_urdf_file_becomes_a_machine_file() {
+    let at = |end: &str| std::env::temp_dir().join(format!("sim-cli-arm-{}.{end}", std::process::id()));
+    let (urdf, file) = (at("urdf"), at("toml"));
+    let arm = r#"<robot name="one"><link name="base"/><link name="tool"><inertial><origin xyz="0.2 0 0"/>
+        <mass value="3"/><inertia ixx="0.01" iyy="0.04" izz="0.04" ixy="0" ixz="0" iyz="0"/></inertial></link>
+        <joint name="turn" type="revolute"><parent link="base"/><child link="tool"/><axis xyz="0 0 1"/>
+        <limit lower="-2" upper="2" effort="50" velocity="3"/></joint></robot>"#;
+    std::fs::write(&urdf, arm).unwrap();
+    let made = cli(&["urdf", urdf.to_str().unwrap(), "--out", file.to_str().unwrap()]);
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    let run = cli(&["modes", "--machine-file", file.to_str().unwrap(), "--points", "2"]);
+    [&file, &urdf].iter().for_each(|f| std::fs::remove_file(f).unwrap());
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    assert_eq!(cli(&["urdf"]).status.code(), Some(2));
+}
+
+/// The example line: worked out quickly and in full, its rows and its sentences; the sizing's line opens again.
+#[test]
+fn a_line_is_worked_out_and_sized() {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/line.toml");
+    let out = cli(&["line", file, "--time", "120", "--repeats", "2", "--full", "0.5", "--lang", "de"]);
+    let (rows, said) = (String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap());
+    assert!(out.status.success(), "{said}");
+    assert!(rows.starts_with("way,kind,name,parts,lost,picked,picks_per_min,busy,pass_s\n"), "{rows}");
+    assert_eq!(rows.lines().filter(|l| l.starts_with("quick,machine,")).count(), 2, "{rows}");
+    assert_eq!(rows.lines().filter(|l| l.starts_with("full,")).count(), 3, "{rows}");
+    assert!(said.contains("Teile, die niemand genommen hat") && said.contains("Kleinster Abstand"), "{said}");
+    assert_eq!(cli(&["line", file, "--time", "0"]).status.code(), Some(2));
+    assert_eq!(cli(&["line", "nowhere.toml"]).status.code(), Some(2));
+}
+
+/// A drawing runs where `--frame` puts it, and what the reader leaves out is said: contours, a frame a program only names.
+#[test]
+fn a_drawing_runs_in_its_frame() {
+    let upright =
+        |e: &&&sim_core::MachineEntry| (e.build)(&e.config()).unwrap().axes().iter().map(|a| a.id).eq(["x", "y", "z"]);
+    let id = MACHINES.iter().find(upright).unwrap().id;
+    let plate = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/plate.dxf");
+    let run = |extra: &[&str]| cli(&[&["analyze", id, "--path", plate], extra].concat());
+    let placed = run(&["--frame", "0,0,-0.85", "--set", "program.dxf_speed_m_s=0.2"]);
+    let said = String::from_utf8_lossy(&placed.stderr).into_owned();
+    assert!(placed.status.success() && said.contains("Contours in the drawing: 2"), "{said}");
+    assert!(!run(&["--frame", "9,0,-0.85"]).status.success());
+    let bad = run(&["--frame", "0,0"]);
+    assert!(!bad.status.success() && String::from_utf8_lossy(&bad.stderr).contains("--frame 0,0"));
+    let program = std::env::temp_dir().join(format!("sim-cli-workpiece-{}.nc", std::process::id()));
+    std::fs::write(&program, "G54\nG90 G1 X10 F600\n").unwrap();
+    let named = cli(&["analyze", id, "--path", program.to_str().unwrap()]);
+    let said = String::from_utf8_lossy(&named.stderr).into_owned();
+    std::fs::remove_file(&program).unwrap();
+    assert!(named.status.success() && said.contains("G54 (1)"), "{said}");
+}
+
+/// `project`: a folder made, two variants put in, one chosen, checked (exit code 1 where none meets it all) and its offer
+/// written; a value on top of a part's own is refused.
+#[test]
+fn a_project_goes_from_the_folder_to_the_offer() {
+    let dir = std::env::temp_dir().join(format!("sim-cli-project-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (folder, id) = (dir.to_string_lossy().into_owned(), MACHINES[1].id);
+    let fine = |args: &[&str]| {
+        let out = cli(args);
+        assert!(out.status.success(), "{args:?}: {}", text(&out.stderr));
+        text(&out.stdout)
+    };
+    fine(&["project", "new", &folder, "--name", "Cell"]);
+    fine(&["project", "add", &folder, id, "--name", "Light, small"]);
+    fine(&["project", "add", &folder, id, "--name", "B", "--motor", "1FK2104-5AK", "--set", "mass.payload_kg=3.5"]);
+    let part = ["--motor", "1FK2104-5AK", "--set", "motor.rotor_inertia_kgm2=0.1"];
+    let refused = cli(&[&["project", "add", &folder, id, "--name", "C"][..], &part].concat());
+    assert!(refused.status.code() == Some(2) && text(&refused.stderr).contains("rotor_inertia"));
+    let file = dir.join("project.toml");
+    let asked = "\n[[requirement]]\nname = \"Load\"\nof = \"mass.payload_kg\"\nmin = 3.4\n";
+    std::fs::write(&file, std::fs::read_to_string(&file).unwrap() + asked).unwrap();
+    let out = cli(&["project", "check", &folder]);
+    let table = text(&out.stdout);
+    let lines: Vec<&str> = table.lines().collect();
+    assert_eq!(lines[0], "variant,status,machine,result,failing_checks,Load,Load ok");
+    assert!(lines[1].starts_with("\"Light, small\",proposed,") && lines[1].ends_with(",FAIL"), "{table}");
+    assert!(lines[2].starts_with("B,proposed,") && lines[2].ends_with(",3.500,ok"), "{table}");
+    assert_eq!(out.status.success(), lines[2].contains(",ok,"), "{table}");
+    let none = cli(&["project", "offer", &folder, "--out", &dir.join("o.html").to_string_lossy()]);
+    assert_eq!(none.status.code(), Some(2), "no variant is chosen");
+    fine(&["project", "status", &folder, "B", "chosen"]);
+    cli(&["project", "offer", &folder, "--out", &dir.join("o.html").to_string_lossy(), "--lang", "de"]);
+    let offer = std::fs::read_to_string(dir.join("o.html")).unwrap();
+    assert!(offer.contains("Angebot") && offer.contains("1FK2104-5AK") && offer.contains("unvollständig"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// `cad` writes the machine's bodies at the pose asked for: the belt axis's carriage, drawn at x + 0.15 m, moves with it.
+#[test]
+fn cad_writes_the_bodies_where_the_pose_has_them() {
+    let id = MACHINES[1].id;
+    let file = std::env::temp_dir().join(format!("sim-cli-cad-{}.step", std::process::id()));
+    let path = file.to_string_lossy().into_owned();
+    let at = |pose: &str| {
+        let out = cli(&["cad", id, "--out", &path, "--pose", pose]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        std::fs::read_to_string(&file).unwrap()
+    };
+    let (here, there) = (at("0.1"), at("0.2"));
+    let _ = std::fs::remove_file(&file);
+    assert!(here.starts_with("ISO-10303-21;") && here.contains("not a manufacturing drawing"));
+    let place = |s: &str, x: &str| s.lines().any(|l| l.contains(&format!("CARTESIAN_POINT('',({x},")));
+    assert!(place(&here, "250.") && !place(&here, "350.") && place(&there, "350."));
+    assert_eq!(cli(&["cad", id, "--out", "a.dwg"]).status.code(), Some(2));
+    assert_eq!(cli(&["cad", id, "--out", &path, "--pose", "0.1,0.2"]).status.code(), Some(2));
+}
+
+/// `linearise` writes a MATLAB script or a Python module by the ending, says which friction it holds, and refuses a pose the
+/// machine cannot stand at.
+#[test]
+fn linearise_writes_the_mechanics_for_matlab_and_python() {
+    let id = MACHINES[1].id;
+    let file = std::env::temp_dir().join(format!("sim-cli-linear-{}.py", std::process::id()));
+    let printed = cli(&["linearise", id, "--pose", "0.3"]);
+    assert!(printed.status.success(), "{}", text(&printed.stderr));
+    let script = text(&printed.stdout);
+    assert!(script.contains("[0.3]") && script.contains("Friction: none") && script.contains("sys = ss(A, B, C, D"));
+    let path = file.to_string_lossy().into_owned();
+    let out = cli(&["linearise", id, "--friction", "stuck", "--out", &path]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let module = std::fs::read_to_string(&file).unwrap();
+    let _ = std::fs::remove_file(&file);
+    assert!(module.contains("Friction: stuck") && module.contains("A = np.array(["));
+    for wrong in [["--pose", "7"], ["--friction", "wet"], ["--out", "model.xls"]] {
+        assert_eq!(cli(&["linearise", id, wrong[0], wrong[1]]).status.code(), Some(2), "{wrong:?}");
+    }
+}
+
+/// `aas` writes a package with the shell and the FMU: the nameplate the user's words, the parts the config's, the FMU
+/// signed with the licence of the file. `tools/aas/check_shell.py` holds the same file to the IDTA's own templates.
+#[test]
+fn aas_writes_a_shell_with_the_users_words_and_the_fmu() {
+    let dir = std::env::temp_dir().join(format!("sim-cli-aas-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (dll, path) = (dir.join("sim_fmi.dll"), dir.join("m.aasx"));
+    std::fs::write(&dll, b"MZ").unwrap();
+    let shell = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/shell.toml");
+    let (id, path_text) = (MACHINES[1].id, path.to_str().unwrap());
+    let args =
+        ["aas", id, "--motor", "1FK2104-5AK", "--shell", shell, "--binary", dll.to_str().unwrap(), "--out", path_text];
+    let out = cli(&args);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let files = unzip(&std::fs::read(&path).unwrap());
+    let file = |name: &str| &files.iter().find(|(n, _)| n == name).unwrap_or_else(|| panic!("{name}")).1;
+    assert!(text(file("aasx/_rels/aasx-origin.rels")).contains("Target=\"/aasx/machine.aas.json\""));
+    let json = text(file("aasx/machine.aas.json"));
+    for said in
+        ["Example Machines Ltd", "1FK2104-5AK", "https://example.com/machines/feeding-axis/asset", "\"OneDown\""]
+    {
+        assert!(json.contains(said), "{said}");
+    }
+    let fmu = unzip(file("aasx/files/machine.fmu"));
+    let model = text(&fmu.iter().find(|(n, _)| n == "modelDescription.xml").unwrap().1);
+    assert!(model.contains(r#" author="Simulation group" version="1.0" license="For the buyer of the machine only""#));
+    assert!(model.contains(r#"generationDateAndTime="20"#));
+    // Without a part named there is no list of parts.
+    let out = cli(&["aas", id, "--shell", shell, "--binary", dll.to_str().unwrap(), "--out", path_text]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let files = unzip(&std::fs::read(&path).unwrap());
+    let json = text(&files.iter().find(|(n, _)| n == "aasx/machine.aas.json").unwrap().1);
+    assert!(json.contains("TechnicalData") && !json.contains("HierarchicalStructures"));
+    let bad = dir.join("bad.toml");
+    std::fs::write(&bad, "[shell]\nid = \"x\"\n").unwrap();
+    let out =
+        cli(&["aas", id, "--shell", bad.to_str().unwrap(), "--binary", dll.to_str().unwrap(), "--out", path_text]);
+    assert!(!out.status.success() && text(&out.stderr).contains("shell.manufacturer"));
+    let _ = std::fs::remove_dir_all(&dir);
 }

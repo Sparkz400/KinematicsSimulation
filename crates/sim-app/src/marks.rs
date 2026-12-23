@@ -9,6 +9,9 @@ use bevy::camera::visibility::NoFrustumCulling;
 /// The motors' torques: a violet none of the palette's meaning colours is near.
 pub const TORQUE: egui::Color32 = egui::Color32::from_rgb(178, 140, 255);
 
+/// What the motors can do at the tool: a blue of its own.
+const ABILITY: egui::Color32 = egui::Color32::from_rgb(90, 160, 255);
+
 /// The unit the motors' torque signals are in.
 pub const TORQUE_UNIT: &str = "N m";
 
@@ -129,6 +132,80 @@ pub fn draw_arrows(
     }
 }
 
+/// What the motors can do at the tool (`Overlays::ability`): a see-through body of blue as far across as the machine's
+/// arrows are long, its edges, and the textbook's ellipse in it as a pale line.
+pub fn draw_ability(
+    state: Res<State>,
+    mut gizmos: Gizmos<PathGizmos>,
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut drawn: Local<Option<(Entity, Handle<Mesh>)>>,
+    mut visible: Query<&mut Visibility>,
+    mut last: Local<Option<(std::sync::Arc<sim_app::model::Ability>, f32)>>,
+) {
+    let ability = state.overlays.ability.and_then(|quantity| state.model.ability(state.timeline.time, quantity));
+    let hide = |drawn: &Option<(Entity, Handle<Mesh>)>, visible: &mut Query<&mut Visibility>, on: bool| {
+        if let Some(mut v) = drawn.as_ref().and_then(|(entity, _)| visible.get_mut(*entity).ok()) {
+            v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
+        }
+    };
+    let Some(ability) = ability.filter(|a| a.1.most > 0.0) else {
+        hide(&drawn, &mut visible, false);
+        *last = None;
+        return;
+    };
+    let (at, body) = (to_bevy(ability.0), &ability.1);
+    let size = 0.3 * scale(state.bounds) / body.most as f32;
+    let place = |p: [f64; 3]| at + to_bevy(p) * size;
+    let edge = palette(ABILITY).with_alpha(0.7);
+    // The stiffness is round: its many small faces have no edges to show.
+    if body.faces.len() < 100 {
+        body.faces.iter().for_each(|f| gizmos.linestrip(f.iter().chain(f.first()).map(|p| place(*p)), edge));
+    }
+    if let Some([a, b]) = body.line {
+        gizmos.line(place(a), place(b), edge);
+    }
+    let pale = Color::WHITE.with_alpha(0.45);
+    for (i, a) in body.ellipse.iter().enumerate() {
+        for b in &body.ellipse[i + 1..] {
+            let on = |k: i32| {
+                let (s, c) = (std::f64::consts::TAU * f64::from(k) / 48.0).sin_cos();
+                place(std::array::from_fn(|n| a[n] * c + b[n] * s))
+            };
+            gizmos.linestrip((0..=48).map(on), pale);
+        }
+    }
+    if last.as_ref().is_some_and(|(of, was)| std::sync::Arc::ptr_eq(of, &ability) && *was == size) {
+        return;
+    }
+    let mut solid = Solid::new(Vec3::Y);
+    body.faces.iter().for_each(|f| solid.face(&f.iter().map(|p| place(*p)).collect::<Vec<_>>()));
+    // A line alone has no faces, and Bevy warns of a mesh with nothing in it.
+    let any = !solid.is_empty();
+    if any {
+        match &*drawn {
+            Some((_, mesh)) => {
+                let _ = meshes.insert(mesh, solid.mesh());
+            }
+            None => {
+                let mesh = meshes.add(solid.mesh());
+                let material = materials.add(StandardMaterial {
+                    base_color: palette(ABILITY).with_alpha(0.22),
+                    alpha_mode: AlphaMode::Blend,
+                    unlit: true,
+                    cull_mode: None,
+                    ..default()
+                });
+                let look = (Mesh3d(mesh.clone()), MeshMaterial3d(material), NotShadowCaster, NoFrustumCulling);
+                *drawn = Some((commands.spawn((look, Visibility::Inherited, Annotation)).id(), mesh));
+            }
+        }
+    }
+    hide(&drawn, &mut visible, any);
+    *last = Some((ability, size));
+}
+
 /// Something drawn to be read: a click goes through it.
 #[derive(Component)]
 pub struct Annotation;
@@ -201,7 +278,7 @@ pub fn belt_cut(state: &State) -> bool {
 /// The scene's parts the config's faults act on by the time shown, with what the faults panel calls each.
 pub fn faults(state: &State, scene: &Scene) -> Vec<(usize, String)> {
     let list = state.model.fault_list();
-    if list.is_empty() {
+    if list.is_empty() || state.model.views.line_shown {
         return Vec::new();
     }
     let now = shown_time(state);
@@ -264,7 +341,7 @@ mod tests {
         let aabb = Aabb { centre: [1.0, 0.0, 0.0], size: [0.1; 3] };
         let mut scene = Scene {
             parts: vec![part("beam", [0.0; 3]), part("tool", [0.9, 0.0, 0.0])],
-            obstacles: vec![Obstacle { name: "wall".into(), aabb, contact: true, stiffness: 0.0, damping: 0.0 }],
+            obstacles: vec![Obstacle { name: "wall".into(), aabb, contact: true, ..Default::default() }],
             clearance: Some(([0.95, 0.0, 0.0], [0.95, 0.0, 0.0], 0.0)),
             ..Default::default()
         };

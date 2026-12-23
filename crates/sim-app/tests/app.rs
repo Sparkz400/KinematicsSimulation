@@ -148,9 +148,10 @@ fn string_literals(source: &str) -> Vec<String> {
 }
 
 fn window_sources() -> String {
-    ["src/main.rs", "src/ui.rs", "src/ui/search_views.rs", "src/ui/simple.rs", "src/model/simple.rs", "src/views.rs"]
-        .map(|f| std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(f)).unwrap())
-        .concat()
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files: Vec<_> = ["main.rs", "ui.rs", "model/simple.rs", "views.rs"].map(|f| src.join(f)).to_vec();
+    files.extend(std::fs::read_dir(src.join("ui")).unwrap().map(|f| f.unwrap().path()));
+    files.into_iter().map(|f| std::fs::read_to_string(f).unwrap()).collect()
 }
 
 /// No text for the user is written in the window code: every string there is a translation key,
@@ -171,10 +172,13 @@ fn window_code_holds_no_text_for_the_user() {
                 _ => {}
             }
         }
-        let key_like = rest.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "-._".contains(c));
+        let key_like = rest.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "-._/#".contains(c));
         let env_like = rest.chars().all(|c| c.is_ascii_uppercase() || c == '_');
         let no_letters = !rest.chars().any(char::is_alphabetic);
-        assert!(key_like || env_like || no_letters, "text in window code: {literal:?}");
+        // Units read the same in every language, as do an axis's letter and a line break's.
+        let units = ["m", "s", "mm", "µm", "µrad", "Hz", "MPa", "RMS", "x", "y", "z", "n", "u"];
+        let units = rest.split(|c: char| !c.is_alphanumeric()).all(|word| word.is_empty() || units.contains(&word));
+        assert!(key_like || env_like || no_letters || units, "text in window code: {literal:?}");
     }
 }
 
@@ -188,6 +192,14 @@ fn every_label_exists_in_every_language() {
         .filter(|l| !l.contains('{') && !l.ends_with('-'))
         .collect();
     assert!(ui_keys.len() >= 15);
+    // A label twice in a file: the later one stands in both places.
+    for text in [include_str!("../i18n/en.ftl"), include_str!("../i18n/de.ftl")] {
+        let mut keys: Vec<&str> = text.lines().filter_map(|l| l.split_once(" = ")).map(|(k, _)| k).collect();
+        let count = keys.len();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), count);
+    }
     let mut model = Model::new(MACHINES[0], "en");
     for entry in MACHINES {
         model.set_machine(entry);
@@ -3009,16 +3021,16 @@ fn switching_to_a_machine_with_fewer_motors_keeps_the_sweep_motor_in_range() {
 
 /// Parts typed by name, as `--motor`, `--supply` and `--gearbox` on the command line: the config they give
 /// is the one the command line runs, and the one the motor search's button gives for the same motor. Names
-/// the catalogue does not have are refused in words, and so is any name in a config without `[parts]`.
+/// the catalogue does not have are refused in words. A file without `[parts]` takes names too, as on the command line.
 #[test]
 fn typed_part_names_give_the_config_of_the_search_button_and_the_command_line() {
     use sim_components::catalog::resolve;
     let entry = MACHINES[0];
     let motor = "1FK2104-5AK";
     let mut typed = Model::new(entry, "en");
-    assert_eq!(typed.inputs.parts, ["", "400v", "", "", "", ""].map(String::from));
+    assert_eq!(typed.inputs.parts, ["", "400v", "", "", "", "", ""].map(String::from));
     // With the converter the search pairs with this motor, which its button names too.
-    typed.inputs.parts = [motor, "400v", "", "6SL3210-5HE11-5UF0", "", ""].map(String::from);
+    typed.inputs.parts = [motor, "400v", "", "6SL3210-5HE11-5UF0", "", "", ""].map(String::from);
     typed.apply_parts();
     // The command line: `--motor 1FK2104-5AK --supply 400v`, the parts put in by `resolve`.
     let mut cli = entry.config();
@@ -3054,30 +3066,36 @@ fn typed_part_names_give_the_config_of_the_search_button_and_the_command_line() 
     // Names the catalogue does not have, and a supply it has no data for: refused, the config stays.
     let before = typed.config.clone();
     for (parts, (key, name)) in [
-        (["1FK9999-9XX", "400v", "", "", "", ""], ("error-config-part-motor", "1FK9999-9XX")),
-        ([motor, "400v", "NRK999-04-5", "", "", ""], ("error-config-part-gearbox", "NRK999-04-5")),
-        ([motor, "110v", "", "", "", ""], ("ui-search-bad-supply", "110v")),
-        ([motor, "400v", "", "6SL0000-0XX00-0XX0", "", ""], ("error-config-part-drive", "6SL0000-0XX00-0XX0")),
-        ([motor, "400v", "", "", "XT5-25", ""], ("error-config-part-belt", "XT5-25")),
-        ([motor, "400v", "", "", "", "EXCT-99"], ("error-config-part-axis", "EXCT-99")),
+        (["1FK9999-9XX", "400v", "", "", "", "", ""], ("error-config-part-motor", "1FK9999-9XX")),
+        ([motor, "400v", "NRK999-04-5", "", "", "", ""], ("error-config-part-gearbox", "NRK999-04-5")),
+        ([motor, "110v", "", "", "", "", ""], ("ui-search-bad-supply", "110v")),
+        ([motor, "400v", "", "6SL0000-0XX00-0XX0", "", "", ""], ("error-config-part-drive", "6SL0000-0XX00-0XX0")),
+        ([motor, "400v", "", "", "XT5-25", "", ""], ("error-config-part-belt", "XT5-25")),
+        ([motor, "400v", "", "", "", "EXCT-99", ""], ("error-config-part-axis", "EXCT-99")),
+        ([motor, "400v", "", "", "", "", "8 81x40"], ("error-config-part-beam", "8 81x40")),
     ] {
         typed.inputs.parts = parts.map(String::from);
         typed.apply_parts();
         assert_eq!(typed.messages.last(), Some(&(key, name.to_string())));
         assert!(typed.config == before && typed.tr.tr_arg(key, name).contains(name));
     }
-    // A config without `[parts]` takes no names, as on the command line.
+    // A config without `[parts]` takes a name, as on the command line, and one the catalogue does not have is refused.
     let mut table: toml::Table = entry.default_config.parse().unwrap();
     table.remove("parts");
     let file = temp_file(entry, "no-parts.toml");
     std::fs::write(&file, toml::to_string(&table).unwrap()).unwrap();
     typed.open_config(&file);
-    assert_eq!(typed.inputs.parts, ["", "", "", "", "", ""].map(String::from));
+    assert_eq!(typed.inputs.parts, ["", "", "", "", "", "", ""].map(String::from));
     let opened = typed.config.clone();
+    typed.inputs.parts[0] = "1FK9999-9XX".into();
+    typed.apply_parts();
+    assert_eq!(typed.messages.last(), Some(&("error-config-part-motor", "1FK9999-9XX".to_string())));
+    assert!(typed.config == opened);
     typed.inputs.parts[0] = motor.into();
     typed.apply_parts();
-    assert_eq!(typed.messages.last(), Some(&("error-config-missing", "parts.motor".to_string())));
-    assert!(typed.config == opened);
+    let mut cli = sim_components::load_config(entry, &toml::to_string(&table).unwrap()).unwrap();
+    sim_components::set_config_text(entry, &mut cli, &format!("parts.motor = {motor:?}")).unwrap();
+    assert!(typed.config == cli && typed.config != opened, "{:?}", typed.messages.last());
 }
 
 /// The overlay of a replay in the app, as `sim-cli replay --out` writes it: per quantity and motor the trace and
@@ -3986,7 +4004,7 @@ fn drives_belts_and_axes_are_named_in_the_app_and_searched_over() {
     // The machine with a Z stroke, which the X/Z gantries of the catalogue fit.
     let entry = MACHINES.iter().copied().find(|e| e.config().get("geometry.stroke_z_m").is_ok()).unwrap();
     let mut typed = Model::new(entry, "en");
-    typed.inputs.parts = ["", "400v", "", "6SL3120-1TE15-0AD0", "MTD5-25", "EXCT-30"].map(String::from);
+    typed.inputs.parts = ["", "400v", "", "6SL3120-1TE15-0AD0", "MTD5-25", "EXCT-30", ""].map(String::from);
     typed.apply_parts();
     assert!(typed.messages.iter().all(|m| m.0.starts_with("limit-")), "{:?}", typed.messages);
     let mut cli = entry.config();

@@ -58,6 +58,8 @@ def test_the_tools_are_listed_with_descriptions():
         "list_machines", "describe_machine", "create_session", "list_sessions", "get_config", "set_config_values",
         "config_diff", "check_sizing", "analyze_cycle", "run_path", "find_motor", "optimise_cycle", "loop_margins",
         "positioning_accuracy", "sensitivity", "write_report", "export_fmu", "list_faults", "inject_fault", "clear_faults",
+        "explain_checks", "why_this_cycle_time", "best_order_and_place", "design_machine", "line_of_machines", "check_project", "export_cad", "linear_model", "error_budget", "learn_cycle", "export_shell",
+        "tool_capability", "stand_and_profiles",
         "run_with_faults",
     }
     assert all(len(d) > 40 for d in tools.values())
@@ -288,7 +290,7 @@ def test_over_stdio_as_a_client_starts_it():
             return tools, r
 
     tools, r = anyio.run(go)
-    assert len(tools.tools) == 21
+    assert len(tools.tools) == 34
     assert [m["id"] for m in r.structured_content["machines"]] == [m["id"] for m in ks.machines()]
     json.dumps(r.structured_content)
 
@@ -497,3 +499,80 @@ def test_the_counts_that_multiply_the_work_are_bounded():
     assert runs[0] and f"limit of {server.MAX_RUNS}" in runs[1]
     assert points[0] and f"limit of {server.MAX_POINTS}" in points[1]
     assert repeats[0] and f"limit of {server.MAX_REPEATS}" in repeats[1]
+
+
+def test_a_check_is_explained_by_its_formula():
+    (_, one), (refused, no_such) = calls(("explain_checks", {"session": AXIS, "check": "motor-s1"}), ("explain_checks", {"session": AXIS, "check": "nothing"}))
+    assert "sqrt(A / T)" in one["rows"][0]["lines"][0] and refused and "no check nothing" in no_such
+
+
+def test_a_task_gives_a_machine_and_why_gives_a_change():
+    why = call("why_this_cycle_time", session=AXIS, apply=1, save_as="faster")
+    assert why["rows"] and why["saved_as"] == "faster" and "faster" in server._sessions
+    place = call("best_order_and_place", session=AXIS, goal="energy", save_as="placed")
+    assert place["best"]["cycle_s"] and "placed" in server._sessions
+    task = (
+        "pick = [-0.15, 0.0, 0.0]\nplace = [0.15, 0.0, 0.0]\ndwell_s = 0.05\npayload_kg = 5.0\nrate_per_min = 40\n"
+        'mount = "free"\n'
+    )
+    found = call("design_machine", task_toml=task, machines=[AXIS], series="1FK2104", save_as="axis")
+    assert found["proposals"]["lightest"]["passes"] and set(found["saved_as"]) <= set(server._sessions)
+    error, text = calls(("design_machine", {"task_toml": "pick = 3"}))[0]
+    assert error and "pick" in text
+
+
+def test_a_tasks_set_lines_name_no_file_outside_the_folder(monkeypatch, tmp_path):
+    monkeypatch.setenv("KINEMATICS_SIM_MCP_IN_DIR", str(tmp_path / "in"))
+    secret = (tmp_path / "secret.csv").as_posix()
+    task = "pick = [-0.15, 0.0, 0.0]\nplace = [0.15, 0.0, 0.0]\npayload_kg = 1.0\nrate_per_min = 40\n"
+    for line in (f'arm.urdf_file = "{secret}"', f'arm = {{ urdf_file = "{secret}" }}', f'"arm"."urdf_file" = "{secret}"'):
+        error, text = calls(("design_machine", {"task_toml": f"{task}set = ['{line}']", "machines": [AXIS]}))[0]
+        assert error and "KINEMATICS_SIM_MCP_IN_DIR" in text and secret not in text
+
+
+def test_a_line_runs_from_sessions_and_opens_no_file():
+    text = '[[belt]]\nname = "in"\nlength_m = 3.0\nspeed_m_s = 0.3\nparts_per_min = 20\n[[machine]]\nname = "a"\nbelt = "in"\nat_m = 0.5\n'
+    error, said = calls(("line_of_machines", {"line_toml": text + f'machine = "{AXIS}"\n'}))[0]
+    assert error and "[conveyor]" in said
+    for line in (f'machine = "{AXIS}"\nconfig = "C:/secret.toml"\n', 'machine = "../secret.toml"\n'):
+        error, said = calls(("line_of_machines", {"line_toml": text + line}))[0]
+        assert error and "without config and set" in said
+
+
+def test_a_project_is_checked_and_its_offer_written(tmp_path, monkeypatch):
+    monkeypatch.setenv("KINEMATICS_SIM_MCP_OUT_DIR", str(tmp_path))
+    text = (
+        '[project]\nname = "Cell"\n[[requirement]]\nname = "Cycle"\nof = "cycle_time_s"\nmax = 1000\n'
+        f'[[variant]]\nname = "A"\nmachine = "{AXIS}"\n'
+    )
+    error, said = calls(("check_project", {"project_toml": text, "offer": "A", "file_name": "offer.html"}))[0]
+    assert not error, said
+    assert (tmp_path / "offer.html").exists()
+    # No file of the machine it runs on is opened.
+    for more in ('config = "secret.toml"', 'set = ["mass.payload_kg = 1"]'):
+        error, said = calls(("check_project", {"project_toml": text + more + "\n"}))[0]
+        assert error, said
+    error, _ = calls(("check_project", {"project_toml": text + '[offer]\nprices = "p.csv"\n'}))[0]
+    assert error
+
+
+def test_linear_model_writes_a_script_and_names_its_states(tmp_path, monkeypatch):
+    monkeypatch.setenv("KINEMATICS_SIM_MCP_OUT_DIR", str(tmp_path))
+    r = call("linear_model", session=AXIS, file_name="axis.m", friction="stuck")
+    text = Path(r["written"]).read_text(encoding="utf-8")
+    assert "Friction: stuck" in text and "sys = ss(A, B, C, D" in text and r["inputs"] == ["motor.m.torque"]
+    refused, why = calls(("linear_model", {"session": AXIS, "file_name": "axis.exe"}))[0]
+    assert refused and ".py" in str(why)
+
+
+def test_the_error_is_taken_apart_and_learnt_away():
+    (_, found), (_, learnt), (refused, why) = calls(
+        ("error_budget", {"session": AXIS}),
+        ("learn_cycle", {"session": AXIS, "passes": 4}),
+        ("learn_cycle", {"session": AXIS, "gain": 2.5}),
+    )
+    for m in found["moments"]:
+        signed = sum(b["um"] for b in m["bars"] if b["kind"] == "signed")
+        assert abs(signed + m["rest_um"] - m["total_um"]) < 0.01
+    assert learnt["source_rms_um"][-1] < 0.3 * learnt["source_rms_um"][0] and learnt["best_pass"] > 0
+    assert refused and "gain" in str(why)

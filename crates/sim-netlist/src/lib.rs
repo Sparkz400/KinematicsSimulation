@@ -6,6 +6,7 @@
 //! `sim_machines::load_file` reads the file (TOML, or JSON converted).
 
 pub mod geometry;
+pub mod joint;
 pub mod linkage;
 pub mod machine;
 pub mod netlist;
@@ -43,6 +44,9 @@ pub fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
 
 fn build_without_cylinders(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
     let net = Netlist::parse(cfg)?;
+    if net.arm.is_some() {
+        return Err(ConfigError::Invalid("machine.joint (an arm needs from_text)".into()));
+    }
     if let Some(scissor) = &net.scissor {
         return sim_components::base::mount(cfg, Box::new(scissor::ScissorMachine::from_node(cfg, &net, scissor)?));
     }
@@ -86,13 +90,15 @@ impl std::error::Error for FileError {}
 /// A machine file's TOML text, checked in full: the netlist, every key against `known` (the default configs of the
 /// registered machines, whose tables a machine file shares), and every value the machine and the simulation read.
 /// `fallback_id` names the machine where `machine.id` does not. `lines` says whether the text is the file as written,
-/// so that an error can name its line (a JSON file arrives here converted, and its lines are not these). The entry
+/// so that an error can name its line (a JSON file arrives here converted, and its lines are not these). `arm` builds
+/// the machine of a file of joints (`joint`). The entry
 /// lives as long as the program. Files are read, and JSON converted, by `sim_machines::load_file`.
 pub fn from_text(
     toml_text: &str,
     lines: bool,
     fallback_id: &str,
     known: &[Config],
+    arm: fn(&Config) -> Result<Box<dyn Machine>, ConfigError>,
 ) -> Result<&'static MachineEntry, (ConfigError, Option<usize>)> {
     // What decides the result: the text, whether its lines are the file's (the error's line), and the id taken where
     // the text has none. `known` is the registered machines' configs, fixed for the program; the catalogue is chosen
@@ -119,6 +125,7 @@ pub fn from_text(
     let name = text_of("machine.name").unwrap_or_else(|| id.clone());
     // Everything the simulation reads at its start, with the parts the file names from the catalogue. Checked on an
     // entry that is not kept (the simulation reads only its `build`), so a refused file leaks nothing.
+    let design = sim_components::design::of_file(&cfg).map_err(located)?;
     let probe = MachineEntry {
         id: "",
         key: "",
@@ -126,7 +133,7 @@ pub fn from_text(
         i18n: &[],
         simple: "",
         design: "",
-        build,
+        build: if net.arm.is_some() { arm } else { build },
         suite_configs: no_suite_configs,
     };
     let names = motor_names(&net, sim_components::Sim::new(&probe, &cfg).map_err(located)?.machine.motors());
@@ -138,6 +145,7 @@ pub fn from_text(
             key: intern(&name),
             default_config: Box::leak(default_config.into_boxed_str()),
             i18n: Box::leak(names.into_iter().map(|(lang, ftl)| (lang, &*Box::leak(ftl.into_boxed_str()))).collect()),
+            design: Box::leak(design.into_boxed_str()),
             ..probe
         }))
     });
@@ -237,14 +245,29 @@ fn schema(cfg: &Config, net: &Netlist, known: &[Config]) -> Config {
     for a in &net.axes {
         axes.insert(a.id.clone(), if a.rotary { turning.clone() } else { axis.clone() });
     }
+    let mut motor_ids: Vec<String> = net.motors.iter().map(|m| m.id.clone()).collect();
+    if let Some(arm) = &net.arm {
+        // Its tool's axes as the registered arms have them, its joints' j1, j2, ... each in its unit.
+        axes = all.get("axis").and_then(Value::as_table).cloned().unwrap_or_default();
+        axes.retain(|id, _| !id.strip_prefix('j').is_some_and(|n| n.parse::<usize>().is_ok()));
+        for (k, b) in arm.chain.bodies.iter().enumerate() {
+            axes.insert(format!("j{}", k + 1), if b.prismatic { axis.clone() } else { turning.clone() });
+            motor_ids.push(sim_components::chain::MOTOR_IDS[k].to_string());
+        }
+        // What the nodes say in their place.
+        if let Some(Value::Table(own)) = all.get_mut("arm") {
+            own.remove("urdf_file");
+            own.remove("gear_ratios");
+        }
+    }
     all.insert("axis".into(), Value::Table(axes));
     // A motor's own tables (`catalog::motor_config`), laid out as the shared ones; a process force per axis.
     for table in sim_components::catalog::PER_MOTOR_TABLES {
         if let Some(Value::Table(shared)) = all.get(table).cloned() {
             let plain: Table = shared.into_iter().filter(|(_, v)| !v.is_table()).collect();
             if let Some(Value::Table(t)) = all.get_mut(table) {
-                for m in &net.motors {
-                    t.insert(m.id.clone(), Value::Table(plain.clone()));
+                for id in &motor_ids {
+                    t.insert(id.clone(), Value::Table(plain.clone()));
                 }
             }
         }
@@ -303,8 +326,11 @@ fn schema(cfg: &Config, net: &Netlist, known: &[Config]) -> Config {
         }
         merge(&mut all, &Table::from_iter([("effects".to_string(), Value::Table(Table::from_iter(effects)))]));
     }
-    if let Ok(machine) = cfg.get("machine") {
-        all.insert("machine".into(), machine.clone());
+    // The nodes, and the laws of size the file may bring (`sim_components::design::of_file` checks them).
+    for own in ["machine", "design"] {
+        if let Ok(table) = cfg.get(own) {
+            all.insert(own.into(), table.clone());
+        }
     }
     all.insert("format_version".into(), Value::Integer(sim_core::config::FORMAT_VERSION));
     Config::parse(&toml::to_string(&all).unwrap_or_default()).unwrap_or_else(|_| cfg.clone())

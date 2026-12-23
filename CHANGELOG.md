@@ -9,12 +9,64 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Added
 
+- `sim-cli error-budget`, also in the app, Python and MCP: what the tool's error is made of, cause by cause, and what one change brings.
+- `sim-cli learn`, also in the app, Python and MCP: a repeated cycle's error corrected pass by pass (iterative learning control).
+- `sim-cli linearise`, also in the app, Python and MCP: the mechanics as a linear state-space model for MATLAB or Python.
+- `sim-cli verdicts --explain`, also in the app, the sizing report, Python and MCP: each check's formula with this cycle's numbers.
+- `[payload.liquid]`: an open cup or tray in the gripper, the check `liquid-spill` for the wave at its rim, and `shape_moves`, which
+  lets the input shaper calm it.
+- Pressing with a force and driving to a fixed stop: `[contact]`, `[force_control]`, and `press`, `torque_limit`, `until = "contact"` in
+  a cycle's segment, with the checks `press-force`, `press-overshoot`, `press-travel` and `press-margin` and the signal
+  `contact.force`. The FMU's state format is 10.
+- Projects: `sim-cli project`, the app's tab Project, `project_check` in Python and `check_project` over MCP: a folder with what the
+  customer asked for and the variants tried, each held to each requirement, and the offer with logo, parts, prices and
+  assumptions as PDF or HTML. A missing price stays open and the sum is called incomplete.
+- `sim-cli cad`, the app's button CAD file…, `cad` in Python and `export_cad` over MCP: the machine's bodies as a STEP assembly or
+  a GLB, by name, in place and in colour, for planning the room it takes. Not a manufacturing drawing.
+- `sim-cli aas`, `aas` in Python, `export_shell` over MCP: the machine as an Asset Administration Shell (`.aasx`) with nameplate,
+  technical data, parts and FMU, after the IDTA's templates of December 2026.
+- FMUs carry the second they were written and, with `--author`, `--model-version` and `--licence`, who stands for them. Two exports of
+  one machine are therefore no longer the same byte for byte; their GUID is.
+- `--catalog-extra DIR`: your own motors, drives, gearboxes, axes and profiles over the catalogue, checked as the catalogue is
+  and marked as own data in the parts list; `prices.csv` there, and a currency and a day in a price list.
+- `--frame`, `program.frame_origin_m` and `program.frame_turn_rad`: where the workpiece of a path, program or drawing lies.
+  G54, `\WObj` and `$BASE` without one are said and no longer passed over in silence.
+- Drawings (`.dxf`) as paths: lines, arcs, polylines and splines joined to contours, run nearest first, with open ends said.
+  The FreeCAD macro saves selected edges as a path file.
+- Obstacles that move: from place to place, or as boxes on a belt (`motion`), and a cycle that waits for them (`wait`).
+- `sim-cli line`, a section in the app's tab Design, `line` in Python and `line_of_machines` over MCP: several machines at the
+  same belts with parts at random: parts missed with a confidence interval, how busy each machine is, shared zones, the
+  distance between neighbours, and how many machines a stream needs.
+- `[conveyor.source]`: parts at random, beside the belt's middle, of several kinds, seen by a camera with an error.
 - `--resize key=value`: a dimension of a machine changed together with the masses, inertias, stiffnesses and dampings
   that hang on it, so far for the three-arm delta (`design.toml`).
 - A parts list: `sim-cli parts` (with `--prices` the price of each line and the total), in the sizing report and in the app.
 - The cycle as bars over the app's replay bar: click a segment to edit its target, rest, payload and valves, duplicate or
   remove it, drag it to another place; the bars show the planned and then the measured times.
 - The four-axis and the Quattro-type delta's inverse dynamics are tested against independent Lagrangian derivations.
+
+- `sim-cli design TASK.toml`, the app's tab Design and its simple mode's "I have a task": dimensions, place, pace and motors
+  searched together; three proposals that do the task, to open as machines. Also `design` in Python and `design_machine` over MCP.
+- `sim-cli why`, in the app, the sizing report, Python and MCP: what the cycle's time goes to and which single change helps.
+- `sim-cli order` and `sim-cli place`: the best order of a cycle's jobs and the best place of its task.
+- Checks `fits-space` (`[space]`) and `supply-power` (`ratings.max_mean_power_w`).
+- Task files take several jobs, a room, forbidden boxes, limits for accuracy, life and power, a mounting and fixed dimensions.
+- Laws of size (`design.toml`) for the single belt axis, the T-gantry, the linear, four-axis and four-arm deltas; a machine file
+  brings its own as `[design]`, as the XYZ portal does.
+- Counterweights, gas springs and springs on the axes (`[[balancer]]`, `effects.balancer`), with the checks `balancer-stroke`,
+  `balancer-rope` and `brake-holds-alone` and the faults `balancer/lost` and `balancer/weak`.
+- The stand under a machine out of profiles or tubes (`[stand]`), 165 profiles of item and Bosch Rexroth, `sim-cli stand`, the
+  app's section *Stand and beam*, `stand` and `profile_choices` in Python, `stand_and_profiles` over MCP.
+- The gantry's beam is judged by its deflection and stress; `parts.beam` names its profile.
+- `[payload.product]`: whether the product tips, slips or peels off its cup.
+- "New machine…" in the app starts from any of the 18 files in `machines/`, asking the dimensions their laws of size name.
+- A schematic of a machine file in the app: boxes and lines to change, whole axes to add, take off, save and put on another machine;
+  and building on in the 3D view, pulling the ends of the axes.
+- Serial arms joint by joint in a machine file (`[[machine.joint]]`), `machines/scara.toml`, and `sim-cli urdf`, which writes
+  such a file from a URDF.
+- What the motors can do at the tool, as a body in the 3D view, `sim-cli capability`, `capability` in Python and
+  `tool_capability` over MCP.
+- Ten guided lessons in the app.
 
 ### Fixed
 

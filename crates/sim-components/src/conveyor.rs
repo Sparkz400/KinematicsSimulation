@@ -20,6 +20,8 @@
 //! plans for the part that far ahead on each axis, and its grip and release are longer by the shaper's span; the grip
 //! as `Pass::holds` and `Conveyor::gripping` count it begins once the shaped setpoint is on the part.
 
+use crate::board::{Seat, Turn};
+use crate::parts::PartSource;
 use crate::profile::Move;
 use sim_core::{AxisInfo, Config, ConfigError};
 
@@ -51,8 +53,17 @@ pub struct Conveyor {
     pub place_velocity: Vec<f64>,
     /// The verdict `pick-tracking`: the most the tool may be from the part along the belt during a grip, m.
     pub tolerance: f64,
+    /// How far along its belt the origin lies, m: 0 for a belt of its own, where a robot stands on a line's belt.
+    #[serde(default)]
+    pub at: f64,
+    /// How the parts come and lie (`[conveyor.source]`); `None`: by `pitch` and `arrivals`, all on the grip pose.
+    #[serde(default)]
+    pub source: Option<PartSource>,
+    /// Its place on a line, whose robots share the parts of a belt.
+    #[serde(skip)]
+    pub seat: Option<Seat>,
     /// The next part not yet picked or missed, counted from 0.
-    next: u64,
+    pub(crate) next: u64,
     pub picked: u64,
     pub missed: u64,
 }
@@ -148,6 +159,25 @@ impl Pass {
     }
 }
 
+/// What `Conveyor::plan` found.
+pub enum Planned {
+    Pass(Pass),
+    /// Nothing to take before this time: on a line, whose robots before it have yet to decide, or whose next part is
+    /// far off.
+    Wait(f64),
+    /// No part can be picked.
+    Nothing,
+}
+
+impl Planned {
+    pub fn pass(self) -> Option<Pass> {
+        if let Self::Pass(pass) = self { Some(pass) } else { None }
+    }
+}
+
+/// On a line a robot looks at the parts that reach its window within this time, s.
+const LOOK_AHEAD: f64 = 5.0;
+
 fn number(v: &toml::Value) -> Option<f64> {
     v.as_float().or_else(|| v.as_integer().map(|i| i as f64))
 }
@@ -189,7 +219,8 @@ impl Conveyor {
         if arrivals.is_empty() || arrivals[0] < 0.0 || arrivals[arrivals.len() - 1] >= pitch {
             return Err(bad());
         }
-        Ok(Some(Self {
+        let source = PartSource::from_config(cfg, axes, pitch / arrivals.len() as f64)?;
+        let mut conveyor = Self {
             direction,
             speed: cfg.non_negative("conveyor.speed_m_s")?,
             ramp: cfg.non_negative("conveyor.ramp_s")?,
@@ -204,15 +235,30 @@ impl Conveyor {
             place: pose("place")?,
             place_velocity: place_direction.iter().map(|d| d * place_speed).collect(),
             tolerance: cfg.positive("conveyor.tracking_tolerance_m")?,
+            at: 0.0,
+            source,
+            seat: None,
             next: 0,
             picked: 0,
             missed: 0,
-        }))
+        };
+        conveyor.look_ahead();
+        Ok(Some(conveyor))
+    }
+
+    /// The times of the parts it may ask for next.
+    fn look_ahead(&mut self) {
+        let next = self.next;
+        if let Some(source) = &mut self.source {
+            source.ahead(next.saturating_sub(1), next + 65);
+        }
     }
 
     /// Goes on where `old` was: its next part, and the parts it picked and missed.
     pub fn carry_on(&mut self, old: &Self) {
         (self.next, self.picked, self.missed) = (old.next, old.picked, old.missed);
+        (self.at, self.seat) = (old.at, old.seat.clone());
+        self.look_ahead();
     }
 
     /// How far the belt has run since the start at time `t`.
@@ -232,8 +278,11 @@ impl Conveyor {
         }
     }
 
-    /// When part `k` passes the origin.
+    /// When part `k` passes the belt's start: the origin, but on a line.
     pub fn arrival(&self, k: u64) -> f64 {
+        if let Some(source) = self.source.as_ref().filter(|s| s.random()) {
+            return source.time(k);
+        }
         let n = self.arrivals.len() as u64;
         (k / n) as f64 * self.pitch + self.arrivals[(k % n) as usize]
     }
@@ -245,13 +294,38 @@ impl Conveyor {
 
     /// Where part `k` is along the belt at time `t`, from the origin (negative before it gets there).
     pub fn position(&self, k: u64, t: f64) -> f64 {
-        self.belt(t) - self.belt(self.arrival(k))
+        self.belt(t) - self.belt(self.arrival(k)) - self.at
+    }
+
+    /// When part `k` has come `s` metres along the belt from its start.
+    pub fn when(&self, k: u64, s: f64) -> f64 {
+        self.belt_time(self.belt(self.arrival(k)) + s)
+    }
+
+    /// When part `k` is there to be gripped: on a belt of its own as it passes the origin, also where the belt stands.
+    fn there(&self, k: u64) -> f64 {
+        if self.at == 0.0 { self.arrival(k) } else { self.when(k, self.at) }
+    }
+
+    /// Where part `k` is placed: where its kind goes, else `place`.
+    fn place_of(&self, k: u64) -> &[f64] {
+        let Some(kind) = self.source.as_ref().and_then(|s| s.kind(k)) else { return &self.place };
+        let own = self.seat.as_ref().and_then(|s| s.places.iter().find(|(name, _)| *name == kind.name));
+        match own {
+            Some((_, place)) => place,
+            None if !kind.place.is_empty() => &kind.place,
+            None => &self.place,
+        }
     }
 
     /// The pose that grips part `k` at time `t`.
     pub fn part_pose(&self, k: u64, t: f64) -> Vec<f64> {
         let s = self.position(k, t);
-        self.origin.iter().zip(&self.direction).map(|(o, d)| o + d * s).collect()
+        let on: Vec<f64> = self.origin.iter().zip(&self.direction).map(|(o, d)| o + d * s).collect();
+        match &self.source {
+            Some(source) => source.lies(k).iter().zip(on).map(|(l, p)| p + l).collect(),
+            None => on,
+        }
     }
 
     /// The parts on the belt at time `t` that are not in the gripper, with their positions along it: those not yet
@@ -260,7 +334,7 @@ impl Conveyor {
         let waiting = pass.filter(|p| t < p.start + p.grip.1).map(|p| p.part);
         waiting
             .into_iter()
-            .chain((self.next..).take_while(|k| self.arrival(*k) <= t).take(64))
+            .chain((self.next..).take_while(|k| self.there(*k) <= t).take(64))
             .map(|k| (k, self.position(k, t)))
             .filter(|(_, s)| (0.0..=self.length).contains(s))
             .collect()
@@ -269,7 +343,8 @@ impl Conveyor {
     /// The next pass from `from` at rest at time `now`: for the first part that can be gripped inside the window, the
     /// parts before it counted as missed. A part the tool would grip before the window waits for it (the pass starts
     /// later); one it would grip beyond the window, or whose pass leaves `reachable`, is missed. `None` where a
-    /// thousand parts in a row are missed: no part can be picked. Also while the belt is on its ramp.
+    /// thousand parts in a row are missed: no part can be picked. Also while the belt is on its ramp. On a line the parts
+    /// are shared (`plan_shared`); `within` says whether the machine at a pose reaches into the box of a zone.
     ///
     /// `shaping`, from the input shaper (`Controller::shaper_delays`): per axis how far its setpoint lags a plan at a
     /// constant speed, s, and how long after the plan it arrives, s; zeros without shaping. The pass is planned for the
@@ -281,32 +356,146 @@ impl Conveyor {
         now: f64,
         from: &[f64],
         reachable: &dyn Fn(&[f64]) -> bool,
+        within: &dyn Fn(&sim_core::Aabb, &[f64]) -> bool,
         shaping: &(Vec<f64>, f64),
-    ) -> Option<Pass> {
-        let earliest = now;
+    ) -> Planned {
+        if let Some(seat) = self.seat.clone() {
+            return self.plan_shared(&seat, axes, now, from, reachable, within, shaping);
+        }
         for _ in 0..1000 {
             let k = self.next;
             self.next += 1;
-            let Some(pass) = self.pass_for(axes, k, earliest, from, shaping) else {
+            self.look_ahead();
+            let Some(pass) = self.fitting(axes, k, now, from, reachable, shaping) else {
                 self.missed += 1;
                 continue;
             };
-            let gripped = self.position(k, pass.start + pass.grip.1);
-            let samples = (pass.duration() / 0.005).ceil() as usize;
-            let n = from.len();
-            let (mut pos, mut vel, mut acc) = (vec![0.0; n], vec![0.0; n], vec![0.0; n]);
-            let inside = (0..=samples).all(|i| {
-                pass.at(pass.duration() * i as f64 / samples.max(1) as f64, &mut pos, &mut vel, &mut acc);
-                reachable(&pos)
-            });
-            if gripped > self.window[1] + 1e-9 || !inside {
-                self.missed += 1;
+            self.picked += 1;
+            return Planned::Pass(pass);
+        }
+        Planned::Nothing
+    }
+
+    /// `plan` within the machine's range, against its bodies at rest at each pose.
+    pub fn plan_for(
+        &mut self,
+        machine: &dyn sim_core::Machine,
+        now: f64,
+        from: &[f64],
+        shaping: &(Vec<f64>, f64),
+    ) -> Planned {
+        let reachable = |pose: &[f64]| crate::control::in_range(machine, pose);
+        let within = |room: &sim_core::Aabb, pose: &[f64]| {
+            let (mut state, mut torque) = (Vec::new(), vec![0.0; machine.motors().len()]);
+            machine.equilibrium(pose, &mut state, &mut torque);
+            crate::collision::Bodies::of(machine, &state).gap(room).is_some_and(|g| g.2 < 0.0)
+        };
+        self.plan(machine.axes(), now, from, &reachable, &within, shaping)
+    }
+
+    /// `pass_for`, where it grips part `k` before the end of the window and stays within `reachable`.
+    fn fitting(
+        &self,
+        axes: &[AxisInfo],
+        k: u64,
+        earliest: f64,
+        from: &[f64],
+        reachable: &dyn Fn(&[f64]) -> bool,
+        shaping: &(Vec<f64>, f64),
+    ) -> Option<Pass> {
+        let pass = self.pass_for(axes, k, earliest, from, shaping)?;
+        let gripped = self.position(k, pass.start + pass.grip.1);
+        let inside = gripped <= self.window[1] + 1e-9 && self.samples(&pass, 0.005).all(|(_, pose)| reachable(&pose));
+        inside.then_some(pass)
+    }
+
+    /// The poses of a pass about every `every` seconds, with their times after its start.
+    fn samples<'a>(&self, pass: &'a Pass, every: f64) -> impl Iterator<Item = (f64, Vec<f64>)> + 'a {
+        let (samples, n) = ((pass.duration() / every).ceil() as usize, self.origin.len());
+        let (mut vel, mut acc) = (vec![0.0; n], vec![0.0; n]);
+        (0..=samples).map(move |i| {
+            let (t, mut pos) = (pass.duration() * i as f64 / samples.max(1) as f64, vec![0.0; n]);
+            pass.at(t, &mut pos, &mut vel, &mut acc);
+            (t, pos)
+        })
+    }
+
+    /// `plan` on a line: the first part this robot may take by the line's rule (`Board::turn`), of a kind it handles,
+    /// that it can grip inside its window; the parts it cannot are left to the robots after it. A pass that reaches into
+    /// a zone starts when the zone is free for as long as it is in there.
+    #[allow(clippy::too_many_arguments)]
+    fn plan_shared(
+        &mut self,
+        seat: &Seat,
+        axes: &[AxisInfo],
+        now: f64,
+        from: &[f64],
+        reachable: &dyn Fn(&[f64]) -> bool,
+        within: &dyn Fn(&sim_core::Aabb, &[f64]) -> bool,
+        shaping: &(Vec<f64>, f64),
+    ) -> Planned {
+        let mut board = seat.lock();
+        let base = board.settle(seat.me, now, self);
+        let mut wait = now + LOOK_AHEAD;
+        for k in base.. {
+            crate::analysis::check_cancelled();
+            if let Some(source) = &mut self.source {
+                // A part gripped now may have come long before the first that is still open.
+                source.ahead(base.saturating_sub(1000), k + 1);
+            }
+            let reaches = self.when(k, self.at + self.window[0]);
+            if reaches > now + LOOK_AHEAD {
+                wait = wait.min(reaches - LOOK_AHEAD);
+                break;
+            }
+            match board.turn(seat.me, k, now, self) {
+                Turn::Gone => continue,
+                Turn::Later(at) => {
+                    wait = wait.min(at);
+                    continue;
+                }
+                Turn::Mine => {}
+            }
+            let kind = self.source.as_ref().and_then(|s| s.kind(k));
+            let handled = kind.is_none_or(|k| seat.places.is_empty() || seat.places.iter().any(|(n, _)| *n == k.name));
+            let mut found = None;
+            let mut earliest = now;
+            // Each time a zone is taken the pass starts later, at most once for each stay in it that is booked.
+            for _ in 0..if handled { 100 } else { 0 } {
+                let Some(pass) = self.fitting(axes, k, earliest, from, reachable, shaping) else { break };
+                let stays: Vec<(usize, [f64; 2])> = seat
+                    .zones
+                    .iter()
+                    .filter_map(|(zone, room)| {
+                        let mut stay: Option<[f64; 2]> = None;
+                        for (t, _) in self.samples(&pass, 0.01).filter(|(_, pose)| within(room, pose)) {
+                            stay = Some([stay.map_or(t, |s| s[0]), t]);
+                        }
+                        // The machine lags its plan by some milliseconds, and the samples lie 10 ms apart.
+                        stay.map(|[a, b]| (*zone, [pass.start + a - 0.02, pass.start + b + 0.03]))
+                    })
+                    .collect();
+                match board.taken_until(seat.me, &stays) {
+                    None => {
+                        found = Some((pass, stays));
+                        break;
+                    }
+                    Some(later) => earliest = pass.start + later,
+                }
+            }
+            let Some((pass, stays)) = found else {
+                board.give_up(seat.me, k);
+                continue;
+            };
+            if let Some(at) = board.sooner(seat.me, k, pass.start + pass.grip.0, now, self) {
+                wait = wait.min(at);
                 continue;
             }
+            board.take(seat.me, k, now, [pass.start, pass.grip.0, pass.grip.1, pass.duration()], stays);
             self.picked += 1;
-            return Some(pass);
+            return Planned::Pass(pass);
         }
-        None
+        Planned::Wait(wait)
     }
 
     /// The pass for part `k`, starting no earlier than `earliest`, and later where the grip would begin before the
@@ -327,7 +516,7 @@ impl Conveyor {
                 return None;
             }
             // Wait: by the time the part reaches the window's start, a pass started then grips it inside.
-            let (mut lo, mut hi) = (earliest, self.belt_time(self.window[0] + self.belt(self.arrival(k))));
+            let (mut lo, mut hi) = (earliest, self.belt_time(self.window[0] + self.belt(self.arrival(k)) + self.at));
             let mut found = build(hi)?;
             for _ in 0..50 {
                 let mid = 0.5 * (lo + hi);
@@ -339,7 +528,7 @@ impl Conveyor {
             pass = found;
         }
         // On a belt that stands the part is gripped once it is there.
-        let early = self.arrival(k) - grip_at(&pass);
+        let early = self.there(k) - grip_at(&pass);
         if early > 0.0 {
             pass = build(pass.start + early)?;
         }
@@ -354,13 +543,17 @@ impl Conveyor {
         let n = from.len();
         let (lead, settle) = (&shaping.0, shaping.1);
         let (zero, placed) = (vec![0.0; n], self.place_velocity.clone());
+        let place = self.place_of(k);
+        // Where the camera has the part, which the pass goes to.
+        let seen = self.source.as_ref().map(|s| s.seen(k)).unwrap_or_default();
         let plus = |a: &[f64], b: &[f64]| -> Vec<f64> { a.iter().zip(b).map(|(x, y)| x + y).collect() };
         let minus = |a: &[f64], b: &[f64]| -> Vec<f64> { a.iter().zip(b).map(|(x, y)| x - y).collect() };
         let times = |s: f64| -> Vec<f64> { (0..n).map(|i| t0 + s + lead.get(i).copied().unwrap_or(0.0)).collect() };
         // The part's pose and velocity `s` seconds into the pass, each axis its lead ahead.
         let part = |s: f64| -> (Vec<f64>, Vec<f64>) {
             let at = times(s);
-            let pos = (0..n).map(|i| self.origin[i] + self.direction[i] * self.position(k, at[i])).collect();
+            let on = |i: usize| self.origin[i] + self.direction[i] * self.position(k, at[i]);
+            let pos = (0..n).map(|i| seen.get(i).map_or(on(i), |by| on(i) + by)).collect();
             let vel = (0..n).map(|i| self.direction[i] * belt_motion(self.speed, self.ramp, at[i])[1]).collect();
             (pos, vel)
         };
@@ -452,7 +645,7 @@ impl Conveyor {
         let grip_end = t;
         let up = plus(&at, &self.lift);
         let va = add(&mut at, &mut t, &va, &steady(up, va.clone()), None)?;
-        let va = add(&mut at, &mut t, &va, &steady(plus(&self.place, &self.lift), placed.clone()), None)?;
+        let va = add(&mut at, &mut t, &va, &steady(plus(place, &self.lift), placed.clone()), None)?;
         let down = minus(&at, &self.lift);
         let va = add(&mut at, &mut t, &va, &steady(down, placed.clone()), None)?;
         let va = add(&mut at, &mut t, &va, &steady(vec![], vec![]), Some((self.release + settle, None)))?;
@@ -460,7 +653,7 @@ impl Conveyor {
         let up = plus(&at, &self.lift);
         let va = add(&mut at, &mut t, &va, &steady(up, placed.clone()), None)?;
         if placed.iter().any(|v| *v != 0.0) {
-            add(&mut at, &mut t, &va, &steady(plus(&self.place, &self.lift), zero.clone()), None)?;
+            add(&mut at, &mut t, &va, &steady(plus(place, &self.lift), zero.clone()), None)?;
         }
         Some(Pass { start: t0, phases, grip: (grip_start + settle, grip_end), part: k, release_end })
     }
@@ -622,7 +815,7 @@ mod tests {
     #[test]
     fn during_the_grip_the_plan_moves_with_the_part() {
         let mut c = conveyor();
-        let pass = c.plan(&[axis(2.0, 20.0, 400.0)], 0.0, &[-0.5], &|_| true, &none()).unwrap();
+        let pass = c.plan(&[axis(2.0, 20.0, 400.0)], 0.0, &[-0.5], &|_| true, &|_, _| false, &none()).pass().unwrap();
         let (mut p, mut v, mut a) = ([0.0], [0.0], [0.0]);
         for i in 0..=10 {
             let t = pass.grip.0 + (pass.grip.1 - pass.grip.0) * i as f64 / 10.0;
@@ -645,7 +838,7 @@ mod tests {
     #[test]
     fn a_part_beyond_the_window_counts_as_missed() {
         let mut c = conveyor();
-        let pass = c.plan(&[axis(2.0, 20.0, 400.0)], 5.0, &[-0.5], &|_| true, &none()).unwrap();
+        let pass = c.plan(&[axis(2.0, 20.0, 400.0)], 5.0, &[-0.5], &|_| true, &|_, _| false, &none()).pass().unwrap();
         assert_eq!((pass.part, c.missed, c.picked), (3, 3, 1));
         let s = c.position(pass.part, pass.start + pass.grip.1);
         assert!((0.5..=1.0).contains(&s), "{s}");
@@ -658,7 +851,11 @@ mod tests {
         let mut c = conveyor();
         // Nothing at or behind -0.4 m is reachable, and the place at -0.5 m lies there: no part can be placed. Every
         // part is missed, and after a thousand in a row the planner gives up.
-        assert!(c.plan(&[axis(2.0, 20.0, 400.0)], 0.0, &[-0.5], &|p: &[f64]| p[0] > -0.4, &none()).is_none());
+        assert!(
+            c.plan(&[axis(2.0, 20.0, 400.0)], 0.0, &[-0.5], &|p: &[f64]| p[0] > -0.4, &|_, _| false, &none())
+                .pass()
+                .is_none()
+        );
         assert_eq!((c.picked, c.missed), (0, 1000));
     }
 
@@ -671,7 +868,7 @@ mod tests {
         let mut c = conveyor();
         c.ramp = 4.0;
         let ax = [axis(2.0, 20.0, 400.0)];
-        let pass = c.plan(&ax, 0.0, &[-0.5], &|_| true, &none()).unwrap();
+        let pass = c.plan(&ax, 0.0, &[-0.5], &|_| true, &|_, _| false, &none()).pass().unwrap();
         let grip = pass.start + pass.grip.0;
         assert!((grip - 8f64.sqrt()).abs() < 1e-6 && pass.start + pass.grip.1 < c.ramp, "{grip}");
         let (mut p, mut v, mut a) = ([0.0], [0.0], [0.0]);
@@ -709,13 +906,13 @@ mod tests {
         };
         let ax = [axis(2.0, 20.0, 400.0)];
         let mut plain = conveyor();
-        let pass = plain.plan(&ax, 0.0, &[-0.5], &|_| true, &none()).unwrap();
+        let pass = plain.plan(&ax, 0.0, &[-0.5], &|_| true, &|_, _| false, &none()).pass().unwrap();
         let t = pass.grip.1 - 0.01;
         let behind = plain.part_pose(pass.part, pass.start + t)[0] - shaped(&pass, t);
         assert!((behind - 0.01).abs() < 1e-9, "{behind}");
 
         let mut c = conveyor();
-        let pass = c.plan(&ax, 0.0, &[-0.5], &|_| true, &(vec![0.02], 0.04)).unwrap();
+        let pass = c.plan(&ax, 0.0, &[-0.5], &|_| true, &|_, _| false, &(vec![0.02], 0.04)).pass().unwrap();
         assert!((pass.grip.1 - pass.grip.0 - 0.1).abs() < 1e-12, "{:?}", pass.grip);
         for i in 0..=20 {
             let t = pass.grip.0 + (pass.grip.1 - pass.grip.0) * i as f64 / 20.0;

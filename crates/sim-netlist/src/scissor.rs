@@ -140,6 +140,7 @@ pub(crate) fn read(
     };
     let key = motor.text("key")?.map_or_else(|| format!("motor-{motor_id}"), str::to_string);
     Ok(Netlist {
+        arm: None,
         axes: vec![AxisNode {
             id: axis_id,
             key: axis_key,

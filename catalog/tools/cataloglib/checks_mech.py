@@ -791,7 +791,45 @@ def pneumatic_cylinder_forces_are_p_times_a(tables):
     return errors
 
 
+def aluminium_profiles_agree_with_their_section(tables):
+    """Construction profiles: the mass is the area's in aluminium (2.7 g/cm3), the section modulus the second moment over
+    half the side it bends across, the second moments below the solid rectangle's, the polar one not below the torsion
+    constant."""
+    errors = []
+    # As printed: three divide by half of the other side; the round and the flat ones lie off their middle.
+    misprints = {"45x90L 2N", "45x90L 2NVS", "45x90L 3NVS", "45x45L R", "11x20", "15x22.5", "22.5x180"}
+    # As printed: 8 % lighter than their area.
+    light = {"8 40x32 light", "8 80x32 light"}
+    for path in ("item/profiles.csv", "rexroth/strut_profiles.csv"):
+        if not have(tables, path):
+            continue
+        rows = tables[path]
+        if len(rows) < 70:
+            errors.append(f"{path}: only {len(rows)} profiles")
+        # Rexroth prints the mass to 0.1 kg/m and small values to one digit.
+        coarse = path.startswith("rexroth")
+        for r in rows:
+            name = r["profile"]
+            try:
+                a, ix, iy, b, h = (need(r, c) for c in ("area_m2", "i_x_m4", "i_y_m4", "width_m", "height_m"))
+                m = need(r, "mass_kg_m")
+                if name not in light and abs(m - 2700 * a) > 0.04 * m + (0.11 if coarse else 0.0):
+                    errors.append(f"{name}: mass_kg_m {m} against the area's {2700 * a:.3g}")
+                if ix > b * h ** 3 / 12 or iy > h * b ** 3 / 12:
+                    errors.append(f"{name}: stiffer than the solid rectangle")
+                if num(r["i_t_m4"]) and num(r["i_t_m4"]) > 1.02 * (ix + iy):
+                    errors.append(f"{name}: i_t_m4 above the polar second moment")
+                L = re.match(r"\d+x\d+x", name)
+                for i, w, side in ((ix, num(r["w_x_m3"]), h), (iy, num(r["w_y_m3"]), b)):
+                    if w and not L and name not in misprints and abs(w - 2 * i / side) > 0.15 * w + 6e-8:
+                        errors.append(f"{name}: section modulus {w} against {2 * i / side:.3g}")
+            except ValueError as e:
+                errors.append(f"{name}: {e}")
+    return errors
+
+
 MECH_CHECKS = [
+    aluminium_profiles_agree_with_their_section,
     pneumatic_cylinder_forces_are_p_times_a,
     wittenstein_gearboxes_are_plausible,
     neugart_planetary_gearboxes_are_plausible,

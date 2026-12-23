@@ -188,6 +188,15 @@ pulley_radius_m = 0.02
 stroke_x_m = 1.0
 stroke_y_m = 0.5
 stroke_z_m = 0.3
+# What hangs on the strokes: each belt's length and free spans at zero, the far wheels' places ([design] below).
+belt_x_m = 2.3
+span_x_far_m = 1.2
+span_x_back_m = 1.1
+idler_x_m = 1.1
+belt_y_m = 1.3
+span_y_far_m = 0.7
+span_y_back_m = 0.6
+idler_y_m = 0.63
 
 [mass]
 # The X carriage (the portal's bridge), the Y carriage on it, and the Z slide on that, which carries the payload.
@@ -955,7 +964,7 @@ pos = [450, -60]
 
 [[machine.section]]
 id = "x2"
-length_m = 2.3
+length_m = "geometry.belt_x_m"
 axes = { x = -1 }
 pulleys = { pulley_x = -1 }
 route = ["pulley_x", "far_x", "bridge"]
@@ -974,7 +983,7 @@ pos = [450, 240]
 
 [[machine.section]]
 id = "y2"
-length_m = 1.3
+length_m = "geometry.belt_y_m"
 axes = { y = -1 }
 pulleys = { pulley_y = -1 }
 route = ["pulley_y", "far_y", "y_carriage"]
@@ -993,7 +1002,7 @@ speed = { x = 1 }
 radius_m = 0.012
 inertia_kgm2 = 2.0e-6
 friction_nm = 0.002
-at_m = [1.1, -0.05, 0.06]
+at_m = ["geometry.idler_x_m", -0.05, 0.06]
 
 [[machine.idler]]
 id = "far_y"
@@ -1002,7 +1011,7 @@ radius_m = 0.012
 inertia_kgm2 = 2.0e-6
 friction_nm = 0.002
 body = "bridge"
-at_m = [0.0, 0.63, 0.0]
+at_m = [0.0, "geometry.idler_y_m", 0.0]
 
 # Z on its screw, on the Y carriage: the nut drives the slide.
 [[machine.screw]]
@@ -1036,13 +1045,13 @@ velocity_x = { x = 1 }
 [[machine.span]]
 id = "x_2"
 section = "x2"
-length_m = 1.2
+length_m = "geometry.span_x_far_m"
 velocity_x = { x = -1 }
 
 [[machine.span]]
 id = "x_3"
 section = "x2"
-length_m = 1.1
+length_m = "geometry.span_x_back_m"
 axes = { x = -1 }
 velocity_x = { x = 1 }
 
@@ -1057,14 +1066,14 @@ velocity_y = { y = 1 }
 [[machine.span]]
 id = "y_2"
 section = "y2"
-length_m = 0.7
+length_m = "geometry.span_y_far_m"
 velocity_x = { x = 1 }
 velocity_y = { y = -1 }
 
 [[machine.span]]
 id = "y_3"
 section = "y2"
-length_m = 0.6
+length_m = "geometry.span_y_back_m"
 axes = { y = -1 }
 velocity_x = { x = 1 }
 velocity_y = { y = 1 }
@@ -1108,3 +1117,83 @@ id = "guide_z"
 axis = "z"
 friction = "friction_z"
 pos = [900, 600]
+
+# This machine's sizes, and what of the config hangs on each, as a machine's design.toml says it (docs/config-reference.md,
+# "design.toml"): the New machine dialog and sim-cli resize take them from here. [estimate] every min and max.
+[design]
+stays = [
+    "mass.y_carriage_kg",
+    "mass.payload_kg",
+    "screw_z.lead_m",
+    "screw_z.nominal_diameter_m",
+    "screw_z.root_diameter_m",
+    "screw_z.efficiency",
+    "screw_z.friction_coefficient",
+    "screw_z.nut_stiffness_n_m",
+    "screw_z.bearing_stiffness_n_m",
+    "screw_z.axial_damping_ratio",
+    "screw_z.preload_n",
+    "screw_z.dynamic_load_rating_n",
+    "screw_z.static_load_rating_n",
+    "screw_z.load_factor",
+    "screw_z.static_safety_factor",
+    "screw_z.critical_speed_factor",
+    "screw_z.buckling_safety_factor",
+    "screw_z.max_dn",
+]
+
+[[design.dimension]]
+key = "geometry.stroke_x_m"
+min = 0.4
+max = 3.0
+scales = [
+    { key = "geometry.belt_x_m", power = 1.0, share = 0.869565217391 },
+    { key = "geometry.span_x_far_m", power = 1.0, share = 0.833333333333 },
+    { key = "geometry.span_x_back_m", power = 1.0, share = 0.909090909091 },
+    { key = "geometry.idler_x_m", power = 1.0, share = 0.909090909091 },
+]
+
+# [estimate] 2.0 of the bridge's 6 kg are the profile the Y carriage runs on, 0.5 of its 0.57 m along the stroke: 0.29.
+[[design.dimension]]
+key = "geometry.stroke_y_m"
+min = 0.2
+max = 1.5
+scales = [
+    { key = "geometry.belt_y_m", power = 1.0, share = 0.769230769231 },
+    { key = "geometry.span_y_far_m", power = 1.0, share = 0.714285714286 },
+    { key = "geometry.span_y_back_m", power = 1.0, share = 0.833333333333 },
+    { key = "geometry.idler_y_m", power = 1.0, share = 0.793650793651 },
+    { key = "mass.carriage_kg", power = 1.0, share = 0.29 },
+]
+
+# The screw between its bearings grows with the stroke; its critical speed and buckling are checked as ever.
+# [estimate] the Z slide's profile, 3.5 kg/m: 1.05 of its 2.5 kg along the stroke.
+[[design.dimension]]
+key = "geometry.stroke_z_m"
+min = 0.1
+max = 1.0
+scales = [
+    { key = "screw_z.length_m", power = 1.0, share = 0.666666666667 },
+    { key = "screw_z.fixed_bearing_at_m", power = 1.0, share = 0.8 },
+    { key = "mass.z_slide_kg", power = 1.0, share = 0.42 },
+]
+
+[[design.dimension]]
+key = "geometry.pulley_radius_m"
+min = 0.0096
+max = 0.05
+scales = [
+    { key = "pulley.inertia_kgm2", power = 4.0 },
+]
+
+[[design.weight]]
+key = "mass.carriage_kg"
+count = 1.0
+
+[[design.weight]]
+key = "mass.y_carriage_kg"
+count = 1.0
+
+[[design.weight]]
+key = "mass.z_slide_kg"
+count = 1.0

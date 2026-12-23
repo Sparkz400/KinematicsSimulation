@@ -1,0 +1,23 @@
+# Near a stretched arm no motor speed moves the tool along the arm, and a small torque pushes hard.
+machine = "scara"
+
+[[step]]
+ability = "velocity"
+camera = [0, 80]
+set = { "start.pose" = [0.0, 1.5708, 0.1, 0.0] }
+claim = [{ measure = "speed-y", least = 1.8, most = 2.3 }, { measure = "speed-x", least = 1.8, most = 2.3 }]
+show = ["speed-x"]
+
+[[step]]
+ability = "velocity"
+camera = [0, 80]
+set = { "start.pose" = [0.0, 0.2, 0.1, 0.0] }
+show = ["speed-x"]
+claim = [{ measure = "speed-x", against = 1, least = 0.08, most = 0.13 }, { measure = "speed-y", against = 1, least = 0.95, most = 1.05 }]
+
+[[step]]
+ability = "force"
+camera = [0, 80]
+set = { "start.pose" = [0.0, 0.2, 0.1, 0.0] }
+show = ["force-x"]
+claim = [{ measure = "force-x", against = 1, least = 4.5, most = 5.5 }]

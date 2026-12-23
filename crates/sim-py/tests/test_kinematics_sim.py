@@ -2,11 +2,14 @@
 
 import csv
 import io
+import math
 import os
+import re
 import subprocess
 import sys
 import threading
 import time
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -506,6 +509,13 @@ def test_check_dataset_matches_the_cli(tmp_path):
     assert ks.check_dataset(tmp_path), "an empty folder is no dataset"
 
 
+def contents(fmu):
+    """The files of an FMU, the second it was written taken out of its description."""
+    with zipfile.ZipFile(fmu) as z:
+        dated = rb'generationDateAndTime="[^"]*"'
+        return {n: re.sub(dated, b"", z.read(n)) if n.endswith(".xml") else z.read(n) for n in z.namelist()}
+
+
 def test_fmu_matches_the_cli(tmp_path):
     name = "sim_fmi.dll" if os.name == "nt" else "libsim_fmi.dylib" if sys.platform == "darwin" else "libsim_fmi.so"
     binary = CLI.with_name(name)
@@ -516,9 +526,16 @@ def test_fmu_matches_the_cli(tmp_path):
         ks.fmu(ks.Config(FIRST), mine, binaries=[binary], fmi=fmi)
         done = cli_run("fmu", FIRST, "--fmi", str(fmi), "--out", str(theirs))
         assert done.returncode == 0, done.stderr
-        assert mine.read_bytes() == theirs.read_bytes(), f"FMI {fmi}"
+        assert contents(mine) == contents(theirs), f"FMI {fmi}"
     with pytest.raises(ValueError):
         ks.fmu(ks.Config(FIRST), tmp_path / "none.fmu", binaries=[])
+    shell = ROOT / "examples" / "shell.toml"
+    ks.aas(ks.Config(FIRST), shell.read_text(encoding="utf-8"), tmp_path / "m.aasx", binaries=[binary])
+    assert cli_run("aas", FIRST, "--shell", str(shell), "--out", str(tmp_path / "c.aasx")).returncode == 0
+    mine, theirs = contents(tmp_path / "m.aasx"), contents(tmp_path / "c.aasx")
+    assert mine["aasx/machine.aas.json"] == theirs["aasx/machine.aas.json"] and mine.keys() == theirs.keys()
+    with pytest.raises(ValueError, match="shell.id"):
+        ks.aas(ks.Config(FIRST), "[shell]", tmp_path / "m.aasx", binaries=[binary])
     with pytest.raises(ValueError):
         ks.fmu(ks.Config(FIRST), tmp_path / "four.fmu", binaries=[binary], fmi=4)
 
@@ -691,6 +708,14 @@ def test_identify_with_step_from_on_a_trace_of_a_header_only_is_refused_not_a_pa
         pass  # a refusal is right; a PanicException (a BaseException) is not
 
 
+def test_a_drawing_runs_in_its_frame():
+    drawing = (ROOT / "examples" / "plate.dxf").read_text()
+    cfg = ks.Config(FIRST)
+    cfg.set("program.frame_origin_m = [0.4, 0.0, 0.2]")
+    assert ks.path_notes(cfg, drawing, path_file="plate.dxf") == ["Contours in the drawing: 2"]
+    assert ks.analyze(cfg, path=drawing, path_file="plate.dxf")["cycle_s"][0] > 0
+
+
 def test_run_takes_a_g_code_path_as_verdicts_do():
     program = (ROOT / "examples" / "pocket.nc").read_text()
     cfg = ks.Config(FIRST)
@@ -709,3 +734,159 @@ def test_a_value_that_never_ends_is_refused_not_a_crash():
     for endless in (loop, itertools.count()):
         with pytest.raises(ValueError):
             cfg["sim.dt_s"] = endless
+
+
+def test_a_verdicts_formula_gives_its_number():
+    rows = {(r["check"], r["motor"]): r for r in ks.explain(ks.Config(ks.machines()[1]["id"]))}
+    s1 = next(r for (check, _), r in rows.items() if check == "motor-s1")
+    a, t = (term["value"] for term in s1["formula"]["terms"])
+    assert s1["formula"]["text"] == "sqrt(A / T)" and math.isclose(math.sqrt(a / t), s1["value"], rel_tol=1e-12)
+    assert s1["lines"][0].startswith("Value: sqrt(A / T) = sqrt(")
+
+
+def test_why_order_place_and_design_match_the_cli(tmp_path):
+    axis = ks.machines()[1]["id"]  # the single belt axis
+    cfg = ks.Config(axis)
+    answer = ks.why(cfg)
+    rows = cli("why", axis)
+    shares = [r for r in rows if r["kind"] == "share"]
+    np.testing.assert_allclose([s["seconds"] for s in answer["shares"]], floats(shares, "seconds"), atol=1e-4)
+    levers = [r for r in rows if r["kind"] == "lever"]
+    assert [lv["path"] for lv in answer["levers"]] == [r["what"] for r in levers]
+    np.testing.assert_allclose([lv["cycle_s"] for lv in answer["levers"]], floats(levers, "cycle_s"), atol=1e-4)
+    # The config of a lever is the change made: it runs as the lever says.
+    lever = answer["levers"][0]
+    assert ks.analyze(lever["config"])["cycle_s"][0] == pytest.approx(lever["cycle_s"])
+    assert answer["sentences"] and ks.why(cfg, lang="de")["sentences"] != answer["sentences"]
+
+    with pytest.raises(ValueError):
+        ks.best_order(cfg)  # one job has no order
+    with pytest.raises(ValueError):
+        ks.best_place(cfg, goal="beauty")
+    found = ks.best_place(cfg, goal="energy")
+    rows = cli("place", axis, "--goal", "energy")
+    np.testing.assert_allclose(found["places"]["shift_x_m"], floats(rows, "shift_x_m"), atol=1e-4)
+    assert [r["best"] for r in rows].index("true") == found["best"]
+
+    task = 'pick = [-0.15, 0.0, 0.0]\nplace = [0.15, 0.0, 0.0]\ndwell_s = 0.05\npayload_kg = 5.0\nrate_per_min = 40\nmount = "free"\n'
+    file = tmp_path / "task.toml"
+    file.write_text(task, encoding="utf-8")
+    found = ks.design(task, machines=[axis], series="1FK2104", quick=True)
+    rows = cli("design", str(file), "--machines", axis, "--series", "1FK2104", "--quick")
+    for role in ("lightest", "fastest", "economical"):
+        row = next(r for r in rows if role in r["role"].split(";"))
+        mine = found["proposals"][role]
+        assert (mine["motor"], mine["meets"]) == (row["motor"], True)
+        assert mine["cycle_s"] == pytest.approx(float(row["cycle_s"]), abs=1e-4)
+        assert ks.analyze(mine["config"])["cycle_s"][0] == pytest.approx(mine["cycle_s"])
+    with pytest.raises(ValueError):
+        ks.design("pick = 3", machines=[axis])
+
+
+def test_a_stand_and_its_profiles_are_the_command_lines():
+    """The table under the belt axis and the profiles for it, as `sim-cli stand` works them out."""
+    axis = next(m["id"] for m in ks.machines() if m["id"].startswith("single"))
+    cfg = ks.Config(axis)
+    with pytest.raises(ValueError):
+        ks.stand(cfg)  # no stand yet
+    mine = ks.stand(cfg, table=[1.4, 0.6, 0.8], profile="8 40x40")
+    rows = cli("stand", axis, "--table", "1.4x0.6x0.8", "--profile", "8 40x40")
+    np.testing.assert_allclose(mine["members"]["weight_kg"], floats(rows, "weight_kg"), atol=1e-3)
+    assert mine["weight_kg"] > 0 and mine["first_modes_hz"][0] > 0
+    found = ks.profile_choices(mine["config"])
+    assert list(found["weight_kg"]) == sorted(found["weight_kg"]) and all(found["ok"])
+
+
+def test_what_the_tool_can_do_is_the_command_lines():
+    """The belt axis's tool at the start: speed, acceleration, force and stiffness, as `sim-cli capability` tells them."""
+    axis = next(m["id"] for m in ks.machines() if m["id"].startswith("single"))
+    mine, rows = ks.capability(ks.Config(axis)), cli("capability", axis)
+    assert mine["quantity"] == [r["quantity"] for r in rows] and mine["sentences"]
+    for column in ("x", "y", "z", "least", "most"):
+        np.testing.assert_allclose(mine[column], floats(rows, column), atol=1e-6)
+    assert mine["x"][0] > 0 and mine["y"][0] == 0
+    with pytest.raises(ValueError):
+        ks.capability(ks.Config(axis), pose=[0.1, 0.2])
+    with pytest.raises(ValueError):
+        ks.urdf_as_machine_file("<robot", "arm")
+
+
+def test_a_line_matches_the_cli_and_opens_no_file_without_a_folder():
+    file = ROOT / "examples" / "line.toml"
+    text = file.read_text(encoding="utf-8")
+    mine = ks.line(text, folder=str(file.parent), repeats=2, time_s=300.0, full_s=0.5)
+    rows = cli("line", str(file), "--repeats", "2", "--time", "300")
+    machines = [r for r in rows if r["kind"] == "machine"]
+    np.testing.assert_allclose(mine["quick"]["machines"]["picks_per_min"], floats(machines, "picks_per_min"), atol=0.01)
+    assert mine["full"]["machines"]["name"] == ["first", "second"] and mine["clearance_m"] > 0
+    assert len(mine["sentences"]) >= 6
+    with pytest.raises(ValueError, match="without config and set"):
+        ks.line(text, folder=None)
+
+
+def test_own_parts_stand_over_the_catalogue(tmp_path):
+    # In a process of its own: a catalogue holds for the whole process.
+    folder = tmp_path / "acme"
+    folder.mkdir()
+    (folder / "motors_xm.csv").write_text(
+        "part_number,line_voltage_v,static_torque_nm,stall_current_a,rated_speed_rad_s,max_torque_nm,max_current_a,"
+        "max_speed_rad_s,rotor_inertia_kgm2,mass_kg\nXM-1,400,2,2,300,6,6.5,500,0.00004,2.4\n"
+    )
+    code = (
+        "import sys, kinematics_sim as ks\n"
+        "ks.use_catalog(extra=sys.argv[1])\n"
+        "print(set(ks.sizing(ks.Config(ks.machines()[1]['id']), supply='acme-400v')['motor']))\n"
+        "try: ks.use_catalog(extra=sys.argv[1])\n"
+        "except ValueError as e: print(e)\n"
+    )
+    out = subprocess.run([sys.executable, "-c", code, str(tmp_path)], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.startswith("{'XM-1'}") and "already chosen" in out.stdout
+
+
+def test_a_project_holds_variants_to_requirements(tmp_path):
+    c = ks.Config(ks.machines()[1]["id"])
+    c["mass.payload_kg"] = 3.0
+    text = (
+        '[project]\nname = "Cell"\n'
+        '[[requirement]]\nname = "Payload"\nof = "mass.payload_kg"\nmin = 2.5\n'
+        '[[requirement]]\nname = "Price"\nof = "price"\nmax = 10\n'
+        '[[variant]]\nname = "Mine"\nmachine = "mine"\n'
+    )
+    path = tmp_path / "offer.pdf"
+    out = ks.project_check(text, configs={"mine": c}, folder=None, offer="Mine", path=str(path))
+    row = out["variants"][0]
+    assert row["requirements"]["Payload"] == {"value": 3.0, "ok": True}
+    assert row["requirements"]["Price"] == {"value": None, "ok": None} and row["meets"] is not True
+    assert path.read_bytes().startswith(b"%PDF")
+    with pytest.raises(ValueError, match="requirement"):
+        ks.project_check(text.replace("min = 2.5", ""), configs={"mine": c}, folder=None)
+
+
+def test_the_linear_model_is_the_machines_mechanics(tmp_path):
+    cfg = ks.Config(ks.machines()[1]["id"])
+    m = ks.linearise(cfg, path=str(tmp_path / "model.py"))
+    n, inputs, outputs = len(m["states"]), len(m["inputs"]), len(m["outputs"])
+    assert m["A"].shape == (n, n) and m["B"].shape == (n, inputs) and m["C"].shape == (outputs, n)
+    # The file, run, gives the same matrices.
+    space: dict = {}
+    exec((tmp_path / "model.py").read_text(encoding="utf-8"), space)  # noqa: S102
+    assert np.allclose(space["A"], m["A"]) and space["states"] == m["states"] and space["drives"] == m["drives"]
+    # Without friction the axis is free: one push, and it goes on: an eigenvalue at 0 twice.
+    assert sum(abs(np.linalg.eigvals(m["A"])) < 1.0) >= 1
+    with pytest.raises(ValueError):
+        ks.linearise(cfg, friction="some")
+
+
+def test_the_error_budget_adds_up_and_the_cycle_is_learnt():
+    cfg = ks.Config(ks.machines()[1]["id"])
+    for m in ks.error_budget(cfg):
+        bars = m["bars"]
+        signed = sum(v for v, r in zip(bars["value"], bars["random"]) if not r)
+        assert m["total"] > 0 and math.isclose(signed + m["rest"], m["total"], rel_tol=1e-9)
+    r = ks.learn(cfg, source="tool", passes=5)
+    rms = r["passes"]["tool_rms"]
+    assert len(rms) == 6 and rms[-1] < 0.1 * rms[0] and max(r["factor"]["factor"]) <= 0.9
+    assert len(r["table"]["time"]) == len(r["table"]["x"]) and r["sentences"]
+    with pytest.raises(ks.ConfigError if hasattr(ks, "ConfigError") else ValueError):
+        ks.learn(cfg, gain=2.5)

@@ -39,6 +39,9 @@ gearbox = ""
 drive = "6SL3210-5HE11-5UF0"
 belt = ""
 axis = ""
+# The X beam's aluminium profile, standing on edge, e.g. "8 80x40" (item) or "45x90L" (Bosch Rexroth): it brings [beam]'s
+# stiffness, mass per metre and section modulus.
+beam = ""
 
 [effects]
 # The frame or stand under the machine gives way on springs ([base]): it sways under the motors' reactions and the

@@ -1,0 +1,75 @@
+# The linear delta's dimensions a design may change, and what of the config hangs on each (docs/config-reference.md,
+# "design.toml"; the laws are the three-arm delta's, whose file says why). [estimate] every min and max: from half to at
+# most two and a half times the shipped size.
+stays = [
+    "geometry.rod_spacing_m",
+    "geometry.column_incline_deg",
+    "geometry.carriage_top_m",
+    "geometry.span_min_m",
+    "geometry.rod_joint_along_m",
+    "geometry.rod_joint_outward_m",
+    "geometry.rod_joint_tangent_m",
+    "mass.carriage_kg",
+    "mass.rod_carriage_share",
+    "mass.payload_kg",
+]
+
+# Longer rods of the same tube. [estimate] 0.2 of the pair's 0.35 kg are the two carbon tubes (as the three-arm delta's, 0.16 kg
+# per metre), the ball cups the rest: a share of 0.57.
+[[dimension]]
+key = "geometry.rod_m"
+min = 0.6
+max = 2.2
+scales = [{ key = "mass.rod_pair_kg", power = 1.0, share = 0.57 }]
+
+# [estimate] of the plate's 0.8 kg an aluminium disc 10 mm thick out to the ball joints, 2700 pi 0.07^2 0.01 = 0.42 kg, goes
+# with the radius squared; the flange and the joints stay.
+[[dimension]]
+key = "geometry.plate_radius_m"
+min = 0.035
+max = 0.14
+scales = [{ key = "mass.plate_kg", power = 2.0, share = 0.52 }]
+
+# The columns' distance from the middle and their length: nothing that moves gets heavier. The belt's length follows the
+# stroke in the machine itself.
+[[dimension]]
+key = "geometry.column_radius_m"
+min = 0.26
+max = 1.2
+
+[[dimension]]
+key = "geometry.stroke_m"
+min = 0.35
+max = 2.0
+
+# As the belt axis's: a solid disc of the same width, r^4.
+[[dimension]]
+key = "geometry.pulley_radius_m"
+min = 0.0096
+max = 0.035
+scales = [{ key = "pulley.inertia_kgm2", power = 4.0 }]
+
+[[range]]
+key = "workspace.radius_m"
+with = ["geometry.rod_m"]
+
+[[range]]
+key = "workspace.top_z_m"
+with = ["geometry.rod_m"]
+
+[[range]]
+key = "workspace.bottom_z_m"
+with = ["geometry.rod_m"]
+
+# What its own structure weighs beside the bought parts, without the columns.
+[[weight]]
+key = "mass.carriage_kg"
+count = 3.0
+
+[[weight]]
+key = "mass.rod_pair_kg"
+count = 3.0
+
+[[weight]]
+key = "mass.plate_kg"
+count = 1.0

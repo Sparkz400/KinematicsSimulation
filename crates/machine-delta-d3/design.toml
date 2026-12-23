@@ -60,3 +60,39 @@ scales = [{ key = "mass.platform_kg", power = 2.0, share = 0.18 }]
 key = "geometry.base_radius_m"
 min = 0.1
 max = 0.4
+
+# A machine of another size has a working range of another size: a design takes these with the arms' reach, the sum of
+# upper arm and forearm. (`--resize` leaves the range as it is: there the task is given.)
+[[range]]
+key = "workspace.radius_m"
+with = ["geometry.upper_arm_m", "geometry.forearm_m"]
+
+[[range]]
+key = "workspace.top_z_m"
+with = ["geometry.upper_arm_m", "geometry.forearm_m"]
+
+[[range]]
+key = "workspace.height_edge_m"
+with = ["geometry.upper_arm_m", "geometry.forearm_m"]
+
+[[range]]
+key = "workspace.height_centre_m"
+with = ["geometry.upper_arm_m", "geometry.forearm_m"]
+
+# What its own structure weighs beside the bought parts: three arms with their elbows and forearms, and the platform. The
+# frame it hangs on is not in it.
+[[weight]]
+key = "mass.upper_arm_kg"
+count = 3.0
+
+[[weight]]
+key = "mass.elbow_kg"
+count = 3.0
+
+[[weight]]
+key = "mass.forearm_pair_kg"
+count = 3.0
+
+[[weight]]
+key = "mass.platform_kg"
+count = 1.0

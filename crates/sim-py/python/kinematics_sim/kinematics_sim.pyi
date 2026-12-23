@@ -1,7 +1,7 @@
 """Type stubs of the native module kinematics_sim.kinematics_sim (crates/sim-py/src/lib.rs), re-exported by the package."""
 
 from os import PathLike
-from typing import Any, Callable, Literal, Sequence, TypeVar, TypedDict, final
+from typing import Any, Callable, Literal, Mapping, Sequence, TypeVar, TypedDict, final
 
 import numpy as np
 import numpy.typing as npt
@@ -10,6 +10,8 @@ __version__: str
 __all__ = [
     "Config", "Sim", "Job", "Cancelled", "machines", "signals", "label", "run", "analyze", "verdicts", "sizing", "sweep", "optimise", "fit", "identify",
     "step", "bode", "tuning", "margins", "modes", "sensitivity", "global_sensitivity", "replay", "compare", "report", "check_dataset", "fmu",
+    "why", "explain", "best_order", "best_place", "design", "line", "stand", "profile_choices", "capability", "cad", "aas", "urdf_as_machine_file", "use_catalog", "project_check",
+    "path_notes", "not_judged", "faults", "fault_run",
     "accuracy", "__version__",
 ]
 
@@ -145,6 +147,10 @@ def analyze(
 ) -> dict[str, Any]:
     """The load per motor over one pass of the cycle (or a path), one row per motor; torque_unit and speed_unit give
     each motor's units ("N" and "m/s" on a linear motor)."""
+
+def path_notes(config: Config, path: str, *, path_file: str | None = None) -> list[str]:
+    """What is worth knowing about a path or program that reads: a workpiece frame it names without its place, and of a
+    drawing (`path_file` ending in ".dxf") its contours, the open ones and what is not read."""
 
 def verdicts(
     config: Config,
@@ -311,6 +317,118 @@ def replay(
 def compare(config: Config, *, effect: str, signals: Sequence[str] | None = None) -> dict[str, Any]:
     """The cycle with effects.<effect> on and off: time, <id>.on, <id>.off, and differences."""
 
+def why(config: Config, *, lang: Literal["en", "de"] = "en") -> dict[str, Any]:
+    """Where the cycle's time goes ("shares"), how it stands ("base"), the single changes that help most ("levers", each
+    with its "config"), and all of it in words ("sentences")."""
+
+def explain(config: Config, *, lang: Literal["en", "de"] = "en") -> list[dict[str, Any]]:
+    """Each verdict's formulas with this cycle's numbers: check, motor, value, limit, formula and limit_formula (text,
+    numbers, terms; None where there is none), section of the model reference, and lines in words."""
+
+def best_order(config: Config) -> dict[str, Any]:
+    """The cycle's jobs in the order with the shortest ways between them: order, ways_before_s, ways_after_s, proven, config."""
+
+def best_place(config: Config, *, goal: Literal["cycle", "energy", "reserve"] = "cycle") -> dict[str, Any]:
+    """Where in the working range the cycle's task runs best: places (columns), best (its row) and config."""
+
+def design(
+    task: str,
+    *,
+    machines: Sequence[str] | None = None,
+    supply: str = "400v",
+    series: str = "",
+    gearboxes: str | None = None,
+    prices: str | None = None,
+    quick: bool = False,
+    seed: int = 1,
+    lang: Literal["en", "de"] = "en",
+) -> dict[str, Any]:
+    """A machine for a task (the text of a task file, `prices` that of a price list): proposals (each with its config), or
+    near where nothing does it, ruled_out, failed, sets, simulated and sentences."""
+
+def stand(
+    config: Config,
+    *,
+    table: Sequence[float] | None = None,
+    profile: str | None = None,
+    at: Sequence[float] | None = None,
+) -> dict[str, Any]:
+    """The stand under the machine: members (columns), weight_kg, first_modes_hz, config. With `table` (length, width, height
+    in m) and `profile` ("8 80x80") the machine is put on such a table first."""
+
+def profile_choices(config: Config, *, what: Literal["stand", "beam"] = "stand") -> dict[str, Any]:
+    """Every catalogue profile in the stand or as the beam, lightest first: profile, weight_kg, first_mode_hz,
+    deflection_m, stress_pa, ok (columns)."""
+
+def line(
+    text: str,
+    *,
+    configs: Mapping[str, Config] | None = None,
+    folder: str | None = ".",
+    repeats: int | None = None,
+    time_s: float | None = None,
+    full_s: float | None = None,
+    size: bool = False,
+    lang: Literal["en", "de"] = "en",
+) -> dict[str, Any]:
+    """Several machines at the same belts, from the text of a line file (its `machine` a name of `configs`, a machine id or a
+    file; files are looked for in `folder`, with None no file is opened):
+    loss and picks_per_min (mean and half its 95 % interval), quick (machines and belts as columns), sentences; with
+    `full_s` also full and clearance_m, from every machine simulated in full that long. With `size` instead tried (columns)
+    and line, the text of the line with the fewest machines, or None."""
+
+def cad(config: Config, path: str, *, pose: Sequence[float] | None = None) -> None:
+    """Writes the machine as it is drawn to a .step, .stp or .glb file: envelope bodies by name and in place, not a
+    manufacturing drawing."""
+
+def linearise(
+    config: Config, *, pose: Sequence[float] | None = None, friction: Literal["none", "stuck"] = "none",
+    path: str | None = None, lang: Literal["en", "de"] = "en",
+) -> dict[str, Any]:
+    """The mechanics as a linear model around rest at a pose (default the start pose), without the control loops: "A", "B",
+    "C", "D" as arrays, the names "states", "inputs", "outputs", "pose", "friction", and "drives" (gains and cycles).
+    `path` (.m or .py) writes the MATLAB script or Python module as well, its notes in `lang`."""
+
+def error_budget(config: Config) -> list[dict[str, Any]]:
+    """What the tool's error is made of at the cycle's worst stop and in the worst moment of a move, a dict each: moment,
+    time, pose, total, rest, scatter, and bars (columns cause, random, value, calculated, lever, factor, change)."""
+
+def learn(
+    config: Config,
+    *,
+    source: Literal["encoder", "scale", "tool"] = "encoder",
+    gain: float = 0.7,
+    cutoff_hz: float = 100.0,
+    passes: int = 10,
+    lang: Literal["en", "de"] = "en",
+) -> dict[str, Any]:
+    """Learns a repeated cycle's error away, pass by pass: passes (errors from each source), best, floor, cutoff_hz, factor
+    (what a pass leaves per frequency), table (the correction), verdicts judged with it, sentences."""
+
+def capability(config: Config, *, pose: Sequence[float] | None = None, lang: Literal["en", "de"] = "en") -> dict[str, Any]:
+    """What the motors can do at the tool there (default the start pose): columns quantity (velocity, acceleration, force,
+    stiffness), unit, x, y, z, least, most (in any direction), and sentences."""
+
+def project_check(
+    project: str,
+    *,
+    configs: Mapping[str, Config] | None = None,
+    folder: str | None = ".",
+    offer: str | None = None,
+    path: str | None = None,
+    lang: Literal["en", "de"] = "en",
+) -> dict[str, Any]:
+    """A project file's text: each variant held to each requirement (`variants`: variant, status, machine, meets, error,
+    failing_checks, requirements with value and ok, price, unpriced), and the offer for the variant `offer` written to `path`
+    (.pdf or .html). `configs` gives machines by the names the file uses; files are looked for in `folder` (None: none)."""
+
+def use_catalog(catalog: str | PathLike[str] | None = None, *, extra: str | PathLike[str] | None = None) -> None:
+    """The catalogue from a folder (a copy of `catalog/`) in place of the built-in one, and over it the company's own parts
+    from `extra`. For the whole process and once, before any part is looked up."""
+
+def urdf_as_machine_file(text: str, name: str) -> str:
+    """A URDF file's text as a machine file's, its joints as [[machine.joint]] nodes."""
+
 def report(config: Config, path: str | PathLike[str], *, bands: bool = False, lang: Literal["en", "de"] = "en") -> bool:
     """The sizing report as PDF (a path ending in .pdf) or HTML; True where no check failed. A check not judged is no
     failure, so True does not mean every check passed: `not_judged` lists those, as the report does."""
@@ -325,5 +443,20 @@ def fmu(
     binaries: Sequence[str | PathLike[str]],
     fmi: Literal[2, 3] = 2,
     lang: Literal["en", "de"] = "en",
+    author: str = "",
+    model_version: str = "",
+    licence: str = "",
 ) -> None:
-    """The machine as an FMI 2.0 or 3.0 Co-Simulation FMU carrying the given sim-fmi binaries."""
+    """The machine as an FMI 2.0 or 3.0 Co-Simulation FMU carrying the given sim-fmi binaries; author, model_version and
+    licence go into its description."""
+
+def aas(
+    config: Config,
+    shell: str,
+    path: str | PathLike[str],
+    *,
+    binaries: Sequence[str | PathLike[str]],
+    fmi: Literal[2, 3] = 2,
+    lang: Literal["en", "de"] = "en",
+) -> None:
+    """The machine as an Asset Administration Shell (.aasx) with its FMU; `shell` is the text of a shell file."""

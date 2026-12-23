@@ -580,3 +580,13 @@ Then:
 - `siemens/dc_link_trip_s120.csv`: the S120 DC link's overvoltage trip, 820 V, from the booksize equipment manual (formerly typed into the simulator).
 - Brake data (inertia and weight with brake) of `motors_s210.csv` and the S120 manuals now reach the config with `parts.motor_brake = true`; the maximum-speed columns set `drive.max_speed_rad_s`.
 - Winding resistance and inductance of the 1FK2 and 1FT2 are still published nowhere Siemens serves (checked: the S120 configuration manuals 02/2022, the S210 operating instructions 06/2020, the data sheet service for S210 and S120 variants). A 1FK2 by name gets an inductance estimated from its row of `dynamic_braking_1fk2.csv` (`catalog::apply_motor`); its resistance stays the config's estimate.
+
+## Aluminium profiles: item and Bosch Rexroth
+
+| Maker | File (rows) | Columns |
+| --- | --- | --- |
+| item | `item/profiles.csv` (77) | article, sizes, area, I_x, I_y, I_t, W_x, W_y, W_t, mass per metre |
+| Bosch Rexroth | `rexroth/strut_profiles.csv` (88) | the same without article numbers |
+
+Named in `parts.beam` and in `[[stand.member]]`. The sources with pages are in the `.meta.toml` beside each file. Rerun:
+`python catalog/tools/extract_profiles.py` with the makers' PDF beside it.

@@ -104,6 +104,12 @@ def _machine_ids() -> list[str]:
     return [m["id"] for m in ks.machines()]
 
 
+def _um(x: float) -> float | None:
+    """m as micrometres (rad as microradians), None for a figure that is not there."""
+    return None if x != x else round(1e6 * float(x), 4)
+
+
+
 def _at_most(name: str, value: int, limit: int) -> None:
     if value > limit:
         raise ToolError(f"{name} is {value}, more than the limit of {limit} this server allows; give {limit} or fewer")
@@ -325,6 +331,19 @@ def _toml_file_settings(text: str) -> dict[str, Any]:
         return found
 
     return walk(tree, "")
+
+
+def _task_file_settings(text: str) -> dict[str, Any]:
+    """The file settings of a task file's text: its own keys and those its `set` lines write ("a.b_file = ...")."""
+    found = _toml_file_settings(text)
+    try:
+        import tomllib
+    except ImportError:  # the text spells no file key (above), so its `set` lines do not either
+        return found
+    lines = tomllib.loads(text).get("set", [])
+    for line in lines if isinstance(lines, list) else [lines]:
+        found.update(_toml_file_settings(str(line)))
+    return found
 
 
 def _fmi_binaries() -> list[str]:
@@ -677,21 +696,289 @@ async def analyze_cycle(
 
 
 @mcp.tool()
-async def run_path(session: str, path: str, time_optimal: bool = False, ctx: Context | None = None) -> dict[str, Any]:
+async def run_path(
+    session: str, path: str, time_optimal: bool = False, path_file: str | None = None, ctx: Context | None = None
+) -> dict[str, Any]:
     """Run a path given inline and give the path error. One piece per line, positions in m per axis, from where the
     machine stands: `line,a,b`; `arc,a,b,ca,cb,cw|ccw` (end, centre); `spline,a,b` (via point); three numbers per
-    point on a 3-axis machine. `time_optimal` runs it as fast as the limits judged at a point allow."""
+    point on a 3-axis machine. `time_optimal` runs it as fast as the limits judged at a point allow. `path_file`: a
+    file name whose ending says what `path` is instead: G-code (.nc), KRL (.src), RAPID (.mod) or the text of a DXF drawing
+    (.dxf). The config's program.frame_origin_m and program.frame_turn_rad say where the workpiece lies."""
     cfg = _config(session)
-    r = await _call(ctx, "path", ks.analyze, cfg, path=path, time_optimal=time_optimal)
+    r = await _call(ctx, "path", ks.analyze, cfg, path=path, path_file=path_file, time_optimal=time_optimal)
     rows = _rows(r, ["motor", "peak_torque_nm", "rms_torque_nm", "peak_speed_rad_s", "utilisation"])
     first = _rows(r, ["cycle_s", *PATH_COLUMNS])[0] if rows else {}
     return {
         "duration_s": first.get("cycle_s"),
         **{k: v for k, v in first.items() if k != "cycle_s"},
         "motors": rows,
+        "of_the_program": await _call(ctx, "path notes", ks.path_notes, cfg, path, path_file=path_file),
         "notes": "path_error is the tool's distance from the line its setpoint drew (contour error); tracking_error "
         "is the lag along it. Frame and belt compliance are in; their stiffness values are estimates. " + ESTIMATES,
     }
+
+
+STANDING = ["cycle_s", "energy_j", "passes", "tightest_check", "tightest_utilisation", "failing"]
+
+
+@mcp.tool()
+async def explain_checks(session: str, check: str | None = None, ctx: Context | None = None) -> dict[str, Any]:
+    """How each check's value and limit are worked out: the formula, the numbers put in and what each of them is (a config
+    key or a figure of the simulated cycle). `check` keeps one (e.g. motor-s1); without it all of them, short."""
+    r = await _call(ctx, "explain", ks.explain, _config(session))
+    if check is not None and check not in {x["check"] for x in r}:
+        raise ToolError(f"no check {check} here; there are: {', '.join(sorted({x['check'] for x in r}))}")
+    rows = [
+        {"check": x["check"], "motor": x["motor"], "lines": x["lines"] if check else x["lines"][:1],
+         "section": f"docs/model-reference.md#{x['section']}"}
+        for x in r if check in (None, x["check"])
+    ]
+    return {**_capped(rows, MAX_ROWS), "notes": ESTIMATES}
+
+
+@mcp.tool()
+async def why_this_cycle_time(
+    session: str, apply: int | None = None, save_as: str | None = None, ctx: Context | None = None
+) -> dict[str, Any]:
+    """Where the cycle's time goes (speed, acceleration, jerk or torque limit, dwell, gripper, settling) and which single
+    change helps most. `apply` (a lever's number, from 1) keeps the config with that change as session `save_as` (without
+    it, the session itself)."""
+    cfg = _config(session)
+    r = await _call(ctx, "why", ks.why, cfg)
+    levers = [
+        {"lever": i + 1, "what": lv["what"], "path": lv["path"], "from": _plain(lv["from"]), "to": _plain(lv["to"]),
+         **{k: _plain(lv[k]) for k in STANDING}}
+        for i, lv in enumerate(r["levers"])
+    ]
+    out: dict[str, Any] = {
+        "sentences": r["sentences"], "now": _plain(r["base"]), **_capped(levers, 10),
+        "notes": "Each lever is one change alone; two together do not add up. Shares come from the planned motion and the "
+        "simulated waits. " + ESTIMATES,
+    }
+    if apply is not None:
+        if not 1 <= apply <= len(r["levers"]):
+            raise ToolError(f"apply is {apply}; there are {len(r['levers'])} levers")
+        name = save_as or session
+        out["saved_as"] = name
+        out["session_dropped"] = _store(name, r["levers"][apply - 1]["config"])
+    return out
+
+
+@mcp.tool()
+async def best_order_and_place(
+    session: str, what: str = "place", goal: str = "cycle", save_as: str | None = None, ctx: Context | None = None
+) -> dict[str, Any]:
+    """`what` "order": the cycle's pick and place jobs in the order with the shortest ways between them. "place": where in
+    the working range the whole task runs best for `goal` ("cycle", "energy", "reserve"). `save_as` keeps the config with
+    it as a session."""
+    cfg = _config(session)
+    if what == "order":
+        r = await _call(ctx, "order", ks.best_order, cfg)
+        out: dict[str, Any] = {k: _plain(r[k]) for k in ("order", "ways_before_s", "ways_after_s", "proven")}
+        out["notes"] = "order numbers the jobs as they were. Ways come from the planned motion. " + ESTIMATES
+    elif what == "place":
+        r = await _call(ctx, "place", ks.best_place, cfg, goal=goal)
+        rows = _rows(r["places"])
+        out = {
+            "best": rows[r["best"]], "as_configured": rows[0], "places_tried": len(rows),
+            "places_not_reached": sum(1 for x in rows if x["refused"]),
+            "notes": "Best of the places tried on a grid; only the most promising were simulated. " + ESTIMATES,
+        }
+    else:
+        raise ToolError(f"what is {what!r}; give order or place")
+    if save_as:
+        out["saved_as"] = save_as
+        out["session_dropped"] = _store(save_as, r["config"])
+    return out
+
+
+@mcp.tool()
+async def stand_and_profiles(
+    session: str,
+    table_m: list[float] | None = None,
+    profile: str | None = None,
+    choose: str | None = None,
+    save_as: str | None = None,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    """The aluminium or steel stand under the machine: weight, lowest frequencies, stress. `table_m` [length, width, height]
+    with a `profile` such as "8 80x80" puts the machine on a table; `save_as` keeps it as a session. `choose` "stand" or
+    "beam" tries every catalogue profile there, lightest first."""
+    cfg = _config(session)
+    if table_m is not None and len(table_m) != 3:
+        raise ToolError("table_m is length, width and height in m")
+    if choose and not table_m:
+        r = await _call(ctx, "profiles", ks.profile_choices, cfg, what=choose)
+        return {
+            **_capped(_rows(r), 20),
+            "notes": "ok judges only the limits [ratings] gives (stand_min_frequency_hz, stand_max_stress_pa, "
+            "beam_max_deflection_m, beam_max_stress_pa). " + ESTIMATES,
+        }
+    r = await _call(ctx, "stand", ks.stand, cfg, table=table_m, profile=profile)
+    out: dict[str, Any] = {
+        "weight_kg": _plain(r["weight_kg"]), "first_modes_hz": _plain(r["first_modes_hz"]), **_capped(_rows(r["members"]), 20),
+        "notes": "Corners count as perfectly stiff unless stand.joint_stiffness_nm_rad says how stiff they are: a real "
+        "stand is softer. " + ESTIMATES,
+    }
+    if choose:
+        found = await _call(ctx, "profiles", ks.profile_choices, r["config"], what=choose)
+        out["profiles"] = _capped(_rows(found), 20)
+    if save_as:
+        out["saved_as"] = save_as
+        out["session_dropped"] = _store(save_as, r["config"])
+    return out
+
+
+@mcp.tool()
+async def error_budget(session: str, ctx: Context | None = None) -> dict[str, Any]:
+    """What the tool's error is made of at the cycle's worst stop and in the worst moment of a move: each cause's share
+    (play, belt, friction, following error, heat ...) in micrometres with its sign, the same worked out without the run
+    where possible, and what changing one config value would bring."""
+    moments = []
+    for m in await _call(ctx, "error_budget", ks.error_budget, _config(session)):
+        bars = m["bars"]
+        rows = [
+            {"cause": c, "kind": "random" if bars["random"][i] else "signed", "um": _um(bars["value"][i]),
+             "calculated_um": _um(bars["calculated"][i]), "lever": bars["lever"][i][:2],
+             "factor": _plain(bars["factor"][i]), "change_um": _um(bars["change"][i])}
+            for i, c in enumerate(bars["cause"])
+        ]
+        moments.append({"moment": m["moment"], "time_s": m["time"], "total_um": _um(m["total"]),
+                        "rest_um": _um(m["rest"]), "scatter_um": _um(m["scatter"]), "bars": rows})
+    return {"moments": moments, "notes": "'rest' is what the causes do to each other; it is not shared out. " + ESTIMATES}
+
+
+@mcp.tool()
+async def learn_cycle(
+    session: str, source: str = "encoder", gain: float = 0.7, cutoff_hz: float = 100.0, passes: int = 10,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    """Iterative learning control: a repeated cycle's error corrected pass by pass (at most 30). `source` is what it learns
+    from: "encoder" (the motors; does not see the belt stretch), "scale" (a scale on the load) or "tool" (no machine can;
+    for comparison). The checks are judged with the correction."""
+    _at_most("passes", passes, 30)
+    r = await _call(ctx, "learn", ks.learn, _config(session), source=source, gain=gain, cutoff_hz=cutoff_hz, passes=passes)
+    p, v = r["passes"], r["verdicts"]
+    return {
+        "sentences": r["sentences"], "best_pass": r["best"], "floor_um": _um(r["floor"]), "cutoff_hz": r["cutoff_hz"],
+        "source_rms_um": [_um(x) for x in p[f"{source}_rms"]], "tool_rms_um": [_um(x) for x in p["tool_rms"]],
+        "failed_checks": sorted({c for c, ok in zip(v["check"], v["ok"]) if not ok}), "notes": ESTIMATES,
+    }
+
+
+@mcp.tool()
+async def linear_model(
+    session: str, file_name: str, friction: str = "none", pose: list[float] | None = None, ctx: Context | None = None
+) -> dict[str, Any]:
+    """Writes the machine's mechanics as a linear model (A, B, C, D around a pose at rest) for controller design into the
+    server's output folder, .m for MATLAB or .py for Python. `friction`: "none" for a machine that moves, "stuck" for
+    micrometres about rest. The control loops are not in it; their gains and cycles are."""
+    path = str(_output_file(file_name, (".m", ".py")))
+    r = await _call(ctx, "linearise", ks.linearise, _config(session), pose=pose, friction=friction, path=path)
+    return {"written": path, "states": r["states"], "inputs": r["inputs"], "outputs": r["outputs"], "pose": r["pose"],
+            "notes": "The mechanics alone, linear around rest." }
+
+
+@mcp.tool()
+async def export_cad(
+    session: str, file_name: str, pose: list[float] | None = None, ctx: Context | None = None
+) -> dict[str, Any]:
+    """Writes the machine as a STEP (.step) or GLB (.glb) file into the server's output folder, at a pose or at the start:
+    boxes and cylinders by name and in place, for planning the room it takes."""
+    path = str(_output_file(file_name, (".step", ".stp", ".glb")))
+    await _call(ctx, "cad", ks.cad, _config(session), path, pose=pose)
+    return {"written": path, "notes": "Envelope bodies, not a manufacturing drawing."}
+
+
+@mcp.tool()
+async def tool_capability(session: str, pose: list[float] | None = None, ctx: Context | None = None) -> dict[str, Any]:
+    """What the motors can do at the tool in a pose (default the start pose, axis units): the highest speed, acceleration
+    and force and the drives' stiffness along x, y and z, and the least and most in any direction. Low along one way means
+    a weak direction or a pose near a singularity."""
+    r = await _call(ctx, "capability", ks.capability, _config(session), pose=pose)
+    sentences = r.pop("sentences")
+    return {
+        **_capped(_rows(r), 4), "sentences": sentences,
+        "notes": "At the motors' peak torque and highest speed, each held load taken off; no belt, gearbox or time limit, so a "
+        "bound and not what a cycle reaches. No acceleration or force for a robot on cables. " + ESTIMATES,
+    }
+
+
+@mcp.tool()
+async def line_of_machines(line_toml: str, size: bool = False, full_s: float | None = None, ctx: Context | None = None) -> dict[str, Any]:
+    """Several machines at the same belts: how many parts nobody takes, picks a minute and how busy each machine is, over
+    hours of parts at random. `line_toml` is a line file's text, e.g.
+    `rule = "first"\n[[belt]]\nname = "in"\nlength_m = 3.0\nspeed_m_s = 0.3\nparts_per_min = 90\narrival = "random"\nmin_spacing_m = 0.08\n[[machine]]\nname = "a"\nmachine = "SESSION"\nbelt = "in"\nat_m = 0.5`;
+    `machine` is a session or a machine id, whose config needs a [conveyor]. Also lateral_m, turn_rad, camera_error_m and kinds of the belt, turned and
+    places of a machine, [[zone]] (centre_m, size_m, machines). `size` finds how many machines are needed, from
+    [size] (machines = [1, 4], spacing_m, speed_m_s, max_loss). `full_s` (at most 30) also simulates every machine in
+    full: the clearance between them and the motors' torques."""
+    if full_s is not None and full_s > 30:
+        raise ToolError("full_s: at most 30")
+    # Without a folder the line opens no file: its machines are the sessions, whose files were checked.
+    r = await _call(ctx, "line", ks.line, line_toml, configs=dict(_sessions), folder=None, size=size, full_s=full_s)
+    return {**_plain(r), "notes": ESTIMATES}
+
+
+@mcp.tool()
+async def check_project(
+    project_toml: str,
+    offer: str | None = None,
+    file_name: str | None = None,
+    lang: str = "en",
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    """A customer's project: every variant held to every requirement, and with `offer` (a variant's name) and `file_name`
+    (.html or .pdf) its offer in the server's output folder. `project_toml` is a project file's text, e.g.
+    `[project]\nname = "Cell 7"\ncustomer = "..."\n[[requirement]]\nname = "Cycle"\nof = "cycle_time_s"\nmax = 0.8\n[[variant]]\nname = "A"\nmachine = "SESSION"`;
+    `machine` is a session or a machine id. `of`: cycle_time_s, energy_j, power_w, path_error_m, tracking_error_m,
+    dwell_error_m, parts_mass_kg, price, checks, a check's name ("motor-thermal", alone or with a limit of its own) or a config
+    value ("mass.payload_kg"); `min` and/or `max`. [offer]: number, company (lines), valid_until, markup, notes and
+    [[offer.position]] (text, count, price). Do not invent prices: one that is missing stays open in the offer."""
+    if (offer is None) != (file_name is None):
+        raise ToolError("offer and file_name go together")
+    path = str(_output_file(file_name, (".html", ".htm", ".pdf"))) if file_name else None
+    # Without a folder no file is opened, as for a line.
+    r = await _call(
+        ctx, "project", ks.project_check, project_toml, configs=dict(_sessions), folder=None, offer=offer, path=path, lang=lang
+    )
+    return {**_plain(r), **({"written": path} if path else {}), "notes": ESTIMATES}
+
+
+@mcp.tool()
+async def design_machine(
+    task_toml: str,
+    machines: list[str] | None = None,
+    series: str = "",
+    supply: str = "400v",
+    thorough: bool = False,
+    save_as: str | None = None,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    """A machine for a task: sizes, place, pace and motors searched together, three proposals (lightest, fastest, most
+    economical). `task_toml` is a task file's text, positions in m, z up, e.g.
+    `pick = [-0.15, 0, 0]\nplace = [0.15, 0, 0]\nlift_m = 0.025\ndwell_s = 0.035\npayload_kg = 1.0\nrate_per_min = 90\nmount = "free"`;
+    also accuracy_m, life_h, max_power_w, [[job]], [space] and [[forbidden]] (centre_m, size_m), [sizes]. `machines` are
+    ids (default: every one that can be sized); a `series` such as "1FK2" makes it faster. `save_as` keeps the proposals as
+    sessions NAME-lightest, NAME-fastest and NAME-economical."""
+    _check_files(_task_file_settings(task_toml), "")  # `set` is written into every machine's config, which reads the file
+    r = await _call(
+        ctx, "design", ks.design, task_toml, machines=machines, series=series, supply=supply, quick=not thorough
+    )
+    keep = ["machine", "sizes", "origin", "turn_deg", "motor", "gearbox", "drive", "parts", "weight_kg", *STANDING]
+    of = lambda p: {k: _plain(p[k]) for k in keep}  # noqa: E731
+    out: dict[str, Any] = {
+        "proposals": {k: of(p) for k, p in r["proposals"].items()} if r["proposals"] else None,
+        "nearest": [of(p) for p in r["near"]],
+        "ruled_out": r["ruled_out"], "failed": r["failed"], "sets_weighed": r["sets"], "simulated": r["simulated"],
+        "notes": "The best found, not proven to be the best there is. weight_kg is without the frame. " + ESTIMATES,
+    }
+    if save_as and r["proposals"]:
+        out["saved_as"] = [f"{save_as}-{k}" for k in r["proposals"]]
+        for k, p in r["proposals"].items():
+            _check_files(_file_settings(p["config"].leaves()), p["config"].machine)
+            _store(f"{save_as}-{k}", p["config"])
+    return out
 
 
 @mcp.tool()
@@ -843,6 +1130,20 @@ async def export_fmu(session: str, file_name: str, fmi: int = 2, ctx: Context | 
     }
 
 
+@mcp.tool()
+async def export_shell(
+    session: str, shell_toml: str, file_name: str, fmi: int = 2, ctx: Context | None = None
+) -> dict[str, Any]:
+    """Writes the machine as an Asset Administration Shell (`file_name` ending in .aasx) into the server's output folder:
+    nameplate, technical data, parts and the FMU, after the IDTA's templates. `shell_toml` says who makes it:
+    `[shell]\nid = "https://..."\nmanufacturer = ""\nproduct = ""\nversion = ""\narticle_number = ""\norder_code = ""\npostal_code = ""\ncity = ""\ncountry = "DE"`;
+    also street, street_number, serial_number, date_of_manufacture, author, licence. Ask the user for these; invent none."""
+    cfg = _config(session)
+    p = _output_file(file_name, (".aasx",))
+    await _call(ctx, "shell", ks.aas, cfg, shell_toml, p, binaries=_fmi_binaries(), fmi=fmi)
+    return {"written": str(p), "notes": "The values come from a simulation. " + ESTIMATES}
+
+
 # --- resources and prompts -------------------------------------------------------------------------------------------
 
 
@@ -910,7 +1211,12 @@ def size_a_motor(machine_description: str) -> str:
 
 
 def main() -> None:
-    """The console script `kinematics-sim-mcp`: the server on stdio."""
+    """The console script `kinematics-sim-mcp`: the server on stdio. KINEMATICS_SIM_MCP_CATALOG and
+    KINEMATICS_SIM_MCP_CATALOG_EXTRA name folders for
+    `ks.use_catalog`: another catalogue, and the company's own parts over it."""
+    catalog, extra = os.environ.get("KINEMATICS_SIM_MCP_CATALOG"), os.environ.get("KINEMATICS_SIM_MCP_CATALOG_EXTRA")
+    if catalog or extra:
+        ks.use_catalog(catalog or None, extra=extra or None)
     mcp.run("stdio")
 
 

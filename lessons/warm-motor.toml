@@ -1,0 +1,22 @@
+# Heat grows with the square of the torque.
+machine = "single-axis"
+
+[[step]]
+highlight = ["motor"]
+cycle = true
+claim = [{ measure = "winding-rise", least = 0.0, most = 3.0 }]
+show = ["rms-torque", "winding-rise"]
+
+[[step]]
+highlight = ["motor"]
+cycle = true
+set = { "mass.payload_kg" = 20.0, "axis.x.max_acceleration_m_s2" = 20.0, "axis.x.max_jerk_m_s3" = 1000.0 }
+show = ["rms-torque", "winding-rise"]
+claim = [{ measure = "rms-torque", against = 1, least = 2.7, most = 3.3 }, { measure = "winding-rise", against = 1, least = 8.5, most = 11.5 }]
+
+[[step]]
+highlight = ["motor"]
+cycle = true
+set = { "mass.payload_kg" = 20.0, "axis.x.max_acceleration_m_s2" = 20.0, "axis.x.max_jerk_m_s3" = 1000.0 }
+show = ["rms-torque", "winding-rise", "cycle-time"]
+goal = { key = "axis.x.max_acceleration_m_s2", label = "param-max_acceleration_m_s2", unit = "", min = 2.0, max = 20.0, measure = "winding-rise", at_most = 6.0, solution = 5.0 }

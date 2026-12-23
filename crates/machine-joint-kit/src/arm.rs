@@ -814,7 +814,11 @@ fn frame_along(z: V3) -> M3 {
 }
 
 pub fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
-    let mut chain = chain(cfg)?;
+    build_chain(cfg, chain(cfg)?, cfg.f64s("arm.gear_ratios")?)
+}
+
+/// The arm of `chain`, its joints' gear ratios `ratios`: `build`'s from the URDF file, a machine file's from its joints.
+pub fn build_chain(cfg: &Config, mut chain: Chain, ratios: Vec<f64>) -> Result<Box<dyn Machine>, ConfigError> {
     let bars = bars(cfg, &mut chain)?;
     let u = chain.len();
     let coupling = coupling(cfg, u)?;
@@ -842,7 +846,6 @@ pub fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
             return Err(ConfigError::Invalid("arm.joint_coupling".into()));
         }
     }
-    let ratios = cfg.f64s("arm.gear_ratios")?;
     if ratios.len() != n || ratios.iter().any(|x| !(*x > 0.0)) {
         return Err(ConfigError::Invalid("arm.gear_ratios".into()));
     }

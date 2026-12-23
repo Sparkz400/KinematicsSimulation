@@ -81,15 +81,28 @@ environment) and no `args` does the same.
 | `analyze_cycle` | Per motor peak and RMS torque, peak speed, utilisation of the torque-speed curve, thermal utilisation, winding rise, RMS current, energy in and regenerated; more columns on request |
 | `run_path` | A path given inline (lines, arcs, splines; the format of a [path file](user-guide.md#run-a-path-and-read-path-error)): duration, path error, tracking error, load per motor |
 | `find_motor` | The catalogue search: the top N motors with drive and gearbox, passing and cheapest first, with what each fails and which of its values are estimates |
+| `stand_and_profiles` | The stand of profiles under the machine, its weight and lowest frequencies; every catalogue profile there or as the beam |
+| `why_this_cycle_time` | Where the cycle's time goes and which single changes help, each simulated; `apply` keeps one as a session |
+| `explain_checks` | How each check's value and limit are worked out: the formula, the numbers put in and what each of them is; `check` keeps one |
+| `best_order_and_place` | The jobs in the order with the shortest ways, or the best place of the whole task for time, energy or reserve |
+| `design_machine` | A machine for a task: dimensions, place, pace and motors searched together, three proposals to keep as sessions |
+| `line_of_machines` | Several machines at the same belts, from sessions: parts nobody takes, picks a minute, how busy each is; `size` finds how many are needed, `full_s` simulates them in full |
+| `check_project` | A customer's project: every variant held to every requirement, and with `offer` its offer written to the output folder |
 | `optimise_cycle` | A shorter cycle that passes every check: cycle time before and after and the settings changed, as values `set_config_values` takes |
 | `loop_margins` | Per motor the velocity loop's crossover, phase and gain margin, peak sensitivity at each pose the cycle stops at; failing rows first, then the smallest phase margin; `top` caps the rows |
 | `positioning_accuracy` | ISO 230-2 per axis and ISO 9283 at the tool (simulated) |
 | `sensitivity` | Which uncertain values move the results most (one at a time, or Morris / Sobol' over all bounds): what to measure first |
 | `list_faults` | Every fault the machine takes (part and kind), whether this config takes it, and if not why: the effect to switch on, the config values it lacks, or that the failure is not modelled |
+| `tool_capability` | What the motors can do at the tool in a pose: speed, acceleration, force and the drives' stiffness along x, y and z, the least and the most in any direction, and in words how the ways compare |
 | `inject_fault` | Adds a fault (part, kind, severity, start, ramp) to the session's config list, as `--fault`: faults there layer, so the same fault again compounds and severity 0 does not clear one (`clear_faults` does), unlike Python's `Sim.inject_fault`, which replaces; refused in words, with nothing changed, where the machine cannot take it |
 | `clear_faults` | Takes every fault out of a session |
 | `run_with_faults` | Runs the cycle (or a path) and says what each fault did: its severity now, whether the run reached its start, and whether a drive's monitoring tripped after it (which monitor, which motor, how long after) |
 | `write_report` | The sizing report as HTML or PDF, into the output folder under a file name ending in `.html` or `.pdf`; `no_check_failed` (until 14 December 2026 `every_check_passed`, which it never said: a check not judged is no failure) |
+| `export_cad` | The machine's bodies as STEP or GLB, into the output folder |
+| `linear_model` | The mechanics as a linear model for MATLAB (.m) or Python (.py), into the output folder |
+| `error_budget` | What the tool's error is made of at the worst stop and in the worst moment of a move, and what one change would bring |
+| `learn_cycle` | A repeated cycle's error learnt away pass by pass, the checks judged with the correction |
+| `export_shell` | The machine as an Asset Administration Shell with its FMU (`.aasx`), into the output folder |
 | `export_fmu` | An FMI 2.0 or 3.0 FMU, into the output folder under a file name ending in `.fmu`, carrying the sim-fmi library the operator set up |
 
 `session` takes a session's name or a machine id (its default config, not stored).
@@ -103,6 +116,8 @@ injection). So the two tools that write files write only where the operator, who
 | --- | --- |
 | `KINEMATICS_SIM_MCP_OUT_DIR` | The output folder (created if missing). Default: `kinematics-sim-output` in the server's working directory, which is wherever the client starts it: set it |
 | `KINEMATICS_SIM_MCP_IN_DIR` | The input folder: the only place a file named by a config value may be read from (see below). Unset, no file is readable |
+| `KINEMATICS_SIM_MCP_CATALOG` | A catalogue folder in place of the built-in one, as `sim-cli --catalog` |
+| `KINEMATICS_SIM_MCP_CATALOG_EXTRA` | A folder with your own parts over the catalogue, as `sim-cli --catalog-extra` |
 | `KINEMATICS_SIM_MCP_OVERWRITE` | `1` lets a tool replace an existing file; otherwise an existing name is refused |
 | `KINEMATICS_SIM_FMI_BINARIES` | The sim-fmi libraries an FMU carries (`sim_fmi.dll`, `libsim_fmi.so`, `libsim_fmi.dylib`), separated by `;` on Windows and `:` elsewhere. Without it, as `sim-cli fmu` does, this platform's library beside a `sim-cli` on `PATH` (a release ships them together; `cargo build -p sim-fmi --release` builds it) |
 | `KINEMATICS_SIM_MCP_TIMEOUT_S` | Seconds before a call is given up (default 900) |

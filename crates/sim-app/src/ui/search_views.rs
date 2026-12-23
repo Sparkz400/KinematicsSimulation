@@ -87,7 +87,7 @@ impl GridMap {
 }
 
 /// A colour of the trail's scale for `f` between 0 and 1.
-fn scale_color(f: f64) -> Color32 {
+pub(super) fn scale_color(f: f64) -> Color32 {
     let [r, g, b] = trail_color(f.clamp(0.0, 1.0) as f32).map(|c| (c.clamp(0.0, 1.0) * 255.0) as u8);
     Color32::from_rgb(r, g, b)
 }
@@ -107,7 +107,7 @@ pub(super) fn search(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &
         room_for_list(ui, 60.0);
         ui.label(tr("ui-search-supply"));
         ComboBox::from_id_salt("search-supply").selected_text(&inputs.supply).width(60.0).show_ui(ui, |ui| {
-            for &supply in SUPPLIES {
+            for &supply in sim_components::catalog::supplies() {
                 ui.selectable_value(&mut inputs.supply, supply.to_string(), supply);
             }
         });
@@ -471,7 +471,7 @@ fn kinematics(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec
 }
 
 /// The button that starts one of these views' computations, or a spinner while it runs.
-fn view_button(ui: &mut Ui, model: &Model, kind: ViewJob, actions: &mut Vec<Action>) {
+pub(super) fn view_button(ui: &mut Ui, model: &Model, kind: ViewJob, actions: &mut Vec<Action>) {
     if model.views.running(kind) {
         ui.spinner();
     } else if ui.button(model.tr.tr("ui-view-run")).clicked() {
@@ -480,7 +480,7 @@ fn view_button(ui: &mut Ui, model: &Model, kind: ViewJob, actions: &mut Vec<Acti
 }
 
 /// The mark on a result of a config that has changed since.
-fn outdated_mark(ui: &mut Ui, model: &Model, config: &sim_core::Config) {
+pub(super) fn outdated_mark(ui: &mut Ui, model: &Model, config: &sim_core::Config) {
     if *config != model.config {
         ui.colored_label(ink(NOTE), model.tr.tr("ui-analysis-outdated"));
     }

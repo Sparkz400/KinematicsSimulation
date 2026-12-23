@@ -58,6 +58,13 @@ class Dialog(QtGui.QDialog):
         form.addRow("Output config", self.out)
         form.addRow(run)
 
+        self.axes = QtGui.QComboBox()
+        self.axes.addItems(["xyz", "xz", "xy"])
+        edge = QtGui.QPushButton("Save selected edges as path file")
+        edge.clicked.connect(self.save_path)
+        form.addRow("Machine's axes", self.axes)
+        form.addRow(edge)
+
         self.status = QtGui.QLabel()
         self.table = QtGui.QTableWidget(0, len(COLUMNS))
         self.table.setHorizontalHeaderLabels(COLUMNS)
@@ -92,6 +99,20 @@ class Dialog(QtGui.QDialog):
         App.Console.PrintMessage("\n".join(lines) + "\n")
         self.status.setText(lines[-1].strip() + f" -> {out}")
         self.show_rows(rows)
+
+    def save_path(self):
+        import FreeCADGui
+
+        file, _ = QtGui.QFileDialog.getSaveFileName(self, "Path file", f"{App.ActiveDocument.Name}.path", "Path (*.path)")
+        if not file:
+            return
+        try:
+            text = simsizing.export_path(
+                App.ActiveDocument, FreeCADGui.Selection.getSelectionEx(), self.axes.currentText(), file)
+        except (ValueError, OSError) as e:
+            self.status.setText(f"Error: {e}")
+            return
+        self.status.setText(f"{len(text.splitlines()) - 2} pieces -> {file}")
 
     def show_rows(self, rows):
         self.table.setRowCount(len(rows))

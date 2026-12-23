@@ -4,6 +4,7 @@
 //! or, slanted, capsules.
 
 use crate::conveyor::Conveyor;
+use sim_core::scene::{Course, Motion};
 use sim_core::{Aabb, Capsule, Config, ConfigError, Machine, MachineEntry, Obstacle};
 
 /// An obstacle's contact stiffness and damping where its entry gives none (effects.crash): [estimate] a fixture of
@@ -16,40 +17,103 @@ pub const CONTACT_DAMPING: f64 = 1e4;
 /// The obstacles of the config: `obstacles`, a list of tables each with a `name`, the box's `centre_m` and `size_m`
 /// (three numbers each, in scene coordinates; the sizes above 0), and optionally its contact `stiffness_n_m` (above 0)
 /// and `damping_n_s_m` (not negative), by default `CONTACT_STIFFNESS` and `CONTACT_DAMPING`. A config without the
-/// list has none.
+/// list has none. With `motion` it moves (`motions`), here where it is at time 0; one entry on a belt gives as many
+/// obstacles as boxes ride on it.
 pub fn obstacles(cfg: &Config) -> Result<Vec<Obstacle>, ConfigError> {
     let Ok(list) = cfg.get("obstacles") else { return Ok(Vec::new()) };
     let list = list.as_array().ok_or_else(|| ConfigError::Type("obstacles".into()))?;
-    list.iter()
-        .enumerate()
-        .map(|(i, item)| {
-            let bad = || ConfigError::Invalid(format!("obstacles[{i}]"));
-            let three = |key: &str| -> Option<[f64; 3]> {
-                let values: Vec<f64> = item
-                    .get(key)?
-                    .as_array()?
-                    .iter()
-                    .map(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64)))
-                    .collect::<Option<_>>()?;
-                values.try_into().ok().filter(|v: &[f64; 3]| v.iter().all(|x| x.is_finite()))
+    let read = list.iter().enumerate().map(|(i, item)| {
+        let bad = || ConfigError::Invalid(format!("obstacles[{i}]"));
+        let three = |key: &str| -> Option<[f64; 3]> {
+            let values: Vec<f64> = item
+                .get(key)?
+                .as_array()?
+                .iter()
+                .map(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64)))
+                .collect::<Option<_>>()?;
+            values.try_into().ok().filter(|v: &[f64; 3]| v.iter().all(|x| x.is_finite()))
+        };
+        // A misspelt key in an entry would otherwise pass silently, as `Config::check_keys` leaves arrays out.
+        let keys = ["name", "centre_m", "size_m", "stiffness_n_m", "damping_n_s_m", "motion", "wait"];
+        if item.as_table().is_none_or(|t| t.keys().any(|k| !keys.contains(&k.as_str()))) {
+            return Err(bad());
+        }
+        let name = item.get("name").and_then(|n| n.as_str()).ok_or_else(bad)?;
+        let centre = three("centre_m").ok_or_else(bad)?;
+        let size = three("size_m").filter(|s| s.iter().all(|x| *x > 0.0)).ok_or_else(bad)?;
+        let number = |key: &str, default: f64| match item.get(key) {
+            None => Some(default),
+            Some(v) => v.as_float().or_else(|| v.as_integer().map(|i| i as f64)).filter(|x| x.is_finite()),
+        };
+        let stiffness = number("stiffness_n_m", CONTACT_STIFFNESS).filter(|k| *k > 0.0).ok_or_else(bad)?;
+        let damping = number("damping_n_s_m", CONTACT_DAMPING).filter(|c| *c >= 0.0).ok_or_else(bad)?;
+        let wait = item.get("wait").map_or(Some(false), |w| w.as_bool()).ok_or_else(bad)?;
+        let courses = match item.get("motion") {
+            None if wait => return Err(bad()),
+            None => vec![None],
+            Some(motion) => motions(motion).ok_or_else(bad)?.into_iter().map(Some).collect(),
+        };
+        let many = courses.len() > 1;
+        let each = courses.into_iter().enumerate().map(|(k, course)| {
+            let mut obstacle = Obstacle {
+                name: if many { format!("{name} {}", k + 1) } else { name.into() },
+                aabb: Aabb { centre, size },
+                contact: false,
+                stiffness,
+                damping,
+                motion: course.map(|course| Motion { home: centre, course, wait }),
+                velocity: [0.0; 3],
+                away: false,
             };
-            // A misspelt key in an entry would otherwise pass silently, as `Config::check_keys` leaves arrays out.
-            let keys = ["name", "centre_m", "size_m", "stiffness_n_m", "damping_n_s_m"];
-            if item.as_table().is_none_or(|t| t.keys().any(|k| !keys.contains(&k.as_str()))) {
-                return Err(bad());
-            }
-            let name = item.get("name").and_then(|n| n.as_str()).ok_or_else(bad)?;
-            let centre = three("centre_m").ok_or_else(bad)?;
-            let size = three("size_m").filter(|s| s.iter().all(|x| *x > 0.0)).ok_or_else(bad)?;
-            let number = |key: &str, default: f64| match item.get(key) {
-                None => Some(default),
-                Some(v) => v.as_float().or_else(|| v.as_integer().map(|i| i as f64)).filter(|x| x.is_finite()),
-            };
-            let stiffness = number("stiffness_n_m", CONTACT_STIFFNESS).filter(|k| *k > 0.0).ok_or_else(bad)?;
-            let damping = number("damping_n_s_m", CONTACT_DAMPING).filter(|c| *c >= 0.0).ok_or_else(bad)?;
-            Ok(Obstacle { name: name.into(), aabb: Aabb { centre, size }, contact: false, stiffness, damping })
-        })
-        .collect()
+            obstacle.move_to(0.0);
+            obstacle
+        });
+        Ok(each.collect::<Vec<_>>())
+    });
+    Ok(read.collect::<Result<Vec<_>, ConfigError>>()?.into_iter().flatten().collect())
+}
+
+/// The courses an obstacle's `motion` gives, one per box of it: `at_s` and `shift_m`, places from its centre at times
+/// (rising, at least two), with `repeat` over and over from the last to the first, which are then the same place; or
+/// `velocity_m_s`, a belt it rides on for `length_m`, a box every `pitch_m`, the first `start_m` in at time 0. `None`
+/// where it is neither.
+fn motions(motion: &toml::Value) -> Option<Vec<Course>> {
+    let table = motion.as_table()?;
+    let number = |v: &toml::Value| v.as_float().or_else(|| v.as_integer().map(|i| i as f64)).filter(|x| x.is_finite());
+    let three = |v: &toml::Value| -> Option<[f64; 3]> {
+        v.as_array()?.iter().map(number).collect::<Option<Vec<f64>>>()?.try_into().ok()
+    };
+    let only = |keys: &[&str]| table.keys().all(|k| keys.contains(&k.as_str()));
+    if let Some(at) = table.get("at_s") {
+        let at: Vec<f64> = at.as_array()?.iter().map(number).collect::<Option<_>>()?;
+        let shift: Vec<[f64; 3]> = table.get("shift_m")?.as_array()?.iter().map(three).collect::<Option<_>>()?;
+        let repeat = table.get("repeat").map_or(Some(false), |r| r.as_bool())?;
+        let rising = at.len() > 1 && at.windows(2).all(|w| w[0] < w[1]) && at[0] >= 0.0;
+        let closed = !repeat || shift.first() == shift.last();
+        let fits = only(&["at_s", "shift_m", "repeat"]) && at.len() == shift.len() && rising && closed;
+        return fits.then(|| vec![Course::Places { places: at.into_iter().zip(shift).collect(), repeat }]);
+    }
+    let velocity = three(table.get("velocity_m_s")?).filter(|v| v.iter().any(|x| *x != 0.0))?;
+    let length = number(table.get("length_m")?).filter(|l| *l > 0.0)?;
+    let pitch = number(table.get("pitch_m")?).filter(|p| *p > 0.0 && length / p < MOST_ON_A_BELT)?;
+    let start = table.get("start_m").map_or(Some(0.0), number)?;
+    // As many boxes as fit on the belt and one more, so that one enters as another leaves.
+    let boxes = (length / pitch).floor() + 1.0;
+    let one = |k: usize| Course::Belt { velocity, ahead: start - k as f64 * pitch, length, round: boxes * pitch };
+    only(&["velocity_m_s", "length_m", "pitch_m", "start_m"]).then(|| (0..boxes as usize).map(one).collect())
+}
+
+/// How many boxes one belt of obstacles may carry: each is looked at every base step.
+const MOST_ON_A_BELT: f64 = 100.0;
+
+/// The room the obstacles take over all time (`Obstacle::swept`): what a way that says no times is looked at against.
+/// Fixed obstacles alone are given as they are. With `waiting` those the cycle waits for (`wait = true`) are left out.
+pub fn swept(obstacles: &[Obstacle], waiting: bool) -> std::borrow::Cow<'_, [Obstacle]> {
+    if obstacles.iter().all(|o| o.motion.is_none()) {
+        return obstacles.into();
+    }
+    let waited = |o: &&Obstacle| waiting && o.motion.as_ref().is_some_and(|m| m.wait);
+    obstacles.iter().filter(|o| !waited(o)).flat_map(Obstacle::swept).collect::<Vec<_>>().into()
 }
 
 /// The parts of a machine that can hit an obstacle at a state: its boxes and its capsules.
@@ -78,6 +142,7 @@ pub fn nearest(bodies: &Bodies, obstacles: &[Obstacle]) -> Option<(usize, ([f64;
     obstacles
         .iter()
         .enumerate()
+        .filter(|(_, o)| !o.away)
         .filter_map(|(k, o)| Some((k, bodies.gap(&o.aabb)?)))
         .min_by(|a, b| a.1.2.total_cmp(&b.1.2))
 }
@@ -322,13 +387,38 @@ fn joined(named: Option<Vec<(usize, usize)>>, boxes: &[Aabb], capsules: &[Capsul
 }
 
 /// Adds the path through `poses` to `check`: straight from pose to pose, looked at every millimetre (every
-/// thousandth of an axis unit) or closer, the machine at rest at each pose with the payload as it is set.
+/// thousandth of an axis unit) or closer, the machine at rest at each pose with the payload as it is set. The poses say no
+/// times, so a moving obstacle counts as all the room it sweeps (`swept`); `check_timed` knows the times.
 pub fn check_path(machine: &dyn Machine, obstacles: &[Obstacle], poses: &[Vec<f64>], check: &mut PlanCheck) {
+    let points: Vec<(f64, Vec<f64>)> = poses.iter().map(|p| (0.0, p.clone())).collect();
+    check_timed(machine, &swept(obstacles, false), &points, 0.0, check);
+}
+
+/// `check_path` for poses at times (s, from `now` on): each moving obstacle where it is then, looked at every
+/// millimetre it goes too.
+pub fn check_timed(
+    machine: &dyn Machine,
+    obstacles: &[Obstacle],
+    points: &[(f64, Vec<f64>)],
+    now: f64,
+    check: &mut PlanCheck,
+) {
     let (mut state, mut torque) = (Vec::new(), vec![0.0; machine.motors().len()]);
-    let mut at = |pose: &[f64]| {
+    let mut obstacles = obstacles.to_vec();
+    let speed = |o: &Obstacle| match &o.motion {
+        None => 0.0,
+        Some(Motion { course: Course::Belt { velocity, .. }, .. }) => norm(*velocity),
+        Some(Motion { course: Course::Places { places, .. }, .. }) => {
+            let way = |w: &[(f64, [f64; 3])]| norm([0, 1, 2].map(|i| w[1].1[i] - w[0].1[i])) / (w[1].0 - w[0].0);
+            places.windows(2).map(way).fold(0.0, f64::max)
+        }
+    };
+    let fastest = obstacles.iter().map(speed).fold(0.0, f64::max);
+    let mut at = |t: f64, pose: &[f64]| {
         machine.equilibrium(pose, &mut state, &mut torque);
         let bodies = Bodies::of(machine, &state);
-        let gap = nearest(&bodies, obstacles).map_or(f64::INFINITY, |(_, (_, _, gap))| gap);
+        obstacles.iter_mut().for_each(|o| o.move_to(now + t));
+        let gap = nearest(&bodies, &obstacles).map_or(f64::INFINITY, |(_, (_, _, gap))| gap);
         check.look_at_own(machine, &state, &bodies.boxes, pose);
         if gap < check.clearance {
             (check.clearance, check.nearest) = (gap, Some(pose.to_vec()));
@@ -337,18 +427,23 @@ pub fn check_path(machine: &dyn Machine, obstacles: &[Obstacle], poses: &[Vec<f6
             check.contact = Some(pose.to_vec());
         }
     };
-    if let Some(first) = poses.first() {
-        at(first);
+    if let Some((t, first)) = points.first() {
+        at(*t, first);
     }
-    for pair in poses.windows(2) {
-        let length = pair[0].iter().zip(&pair[1]).map(|(a, b)| (b - a).powi(2)).sum::<f64>().sqrt();
-        let pieces = (length / 1e-3).ceil().max(1.0) as usize;
+    for pair in points.windows(2) {
+        let ((t0, from), (t1, to)) = (&pair[0], &pair[1]);
+        let length = from.iter().zip(to).map(|(a, b)| (b - a).powi(2)).sum::<f64>().sqrt();
+        let pieces = (length.max(fastest * (t1 - t0)) / 1e-3).ceil().max(1.0) as usize;
         for k in 1..=pieces {
             let f = k as f64 / pieces as f64;
-            let pose: Vec<f64> = pair[0].iter().zip(&pair[1]).map(|(a, b)| a + f * (b - a)).collect();
-            at(&pose);
+            let pose: Vec<f64> = from.iter().zip(to).map(|(a, b)| a + f * (b - a)).collect();
+            at(t0 + f * (t1 - t0), &pose);
         }
     }
+}
+
+fn norm(v: [f64; 3]) -> f64 {
+    v.iter().map(|x| x * x).sum::<f64>().sqrt()
 }
 
 /// The passes of a conveyor cycle checked as `check_path` does, before they run: planned as the controller plans them
@@ -368,7 +463,7 @@ fn check_passes(
     let (mut now, mut from) = (0.0, start.to_vec());
     let none = (vec![0.0; axes.len()], 0.0);
     while passes.len() < 2 * conveyor.arrivals.len()
-        && let Some(pass) = conveyor.plan(&axes, now, &from, &reachable, &none)
+        && let Some(pass) = conveyor.plan(&axes, now, &from, &reachable, &|_, _| false, &none).pass()
     {
         let n = from.len();
         let (mut pos, mut vel, mut acc) = (vec![0.0; n], vec![0.0; n], vec![0.0; n]);
@@ -407,7 +502,7 @@ fn check_passes(
 /// (`check_passes`).
 pub fn check_cycle(entry: &MachineEntry, cfg: &Config) -> Result<Option<PlanCheck>, ConfigError> {
     let cfg = &crate::catalog::resolve(entry, cfg)?;
-    let obstacles = obstacles(cfg)?;
+    let obstacles = swept(&obstacles(cfg)?, true).into_owned();
     match cycle_check(entry, cfg, &obstacles) {
         Ok(check) => Ok((!obstacles.is_empty() || check.own.is_some()).then_some(check)),
         Err(_) if obstacles.is_empty() => Ok(None),
