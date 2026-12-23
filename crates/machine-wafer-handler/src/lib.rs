@@ -259,12 +259,10 @@ impl Arm {
 
     /// The bodies with their link and centre: upper arm, forearm, effector, and the wafer while it is held.
     fn moving(&self, wafer: f64) -> impl Iterator<Item = (usize, Body)> + '_ {
-        let mut list = vec![(0, self.bodies[0]), (1, self.bodies[1]), (2, self.bodies[2])];
-        if wafer > 0.0 {
-            let Body { mass, inertia, .. } = self.wafer;
-            list.push((2, Body { centre: self.effector, mass: wafer * mass, inertia: wafer * inertia }));
-        }
-        list.into_iter()
+        let Body { mass, inertia, .. } = self.wafer;
+        let held = (2, Body { centre: self.effector, mass: wafer * mass, inertia: wafer * inertia });
+        let list = [(0, self.bodies[0]), (1, self.bodies[1]), (2, self.bodies[2]), held];
+        list.into_iter().take(if wafer > 0.0 { 4 } else { 3 })
     }
 
     /// The mass matrix M (column, links, effector, and the wafer while held) and the velocity term h = sum m J_v^T

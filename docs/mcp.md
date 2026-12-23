@@ -35,7 +35,7 @@ message says the runs finished of runs planned so far. A panic of the simulator'
 
 Limits, so that one call or a client's retries cannot use the machine for hours or the memory without end: at most 32
 sessions (a new one beyond that drops the least recently used; there is no tool to delete one), `optimise_cycle` at most
-200 `runs`, `positioning_accuracy` at most 20 `points` and 20 `repeats`. A call above a limit is refused with a message
+200 `runs`, `positioning_accuracy` at most 20 `points` and 20 `repeats`, and `bands` at most 200 runs. A call above a limit is refused with a message
 that names it. (The constants are at the top of `kinematics_sim/mcp.py`.)
 
 ### Client configuration
@@ -88,9 +88,11 @@ environment) and no `args` does the same.
 | `design_machine` | A machine for a task: dimensions, place, pace and motors searched together, three proposals to keep as sessions |
 | `line_of_machines` | Several machines at the same belts, from sessions: parts nobody takes, picks a minute, how busy each is; `size` finds how many are needed, `full_s` simulates them in full |
 | `check_project` | A customer's project: every variant held to every requirement, and with `offer` its offer written to the output folder |
-| `safety_distance` | How far a light curtain, scanner, two-hand control or guard has to stand from the machine, from its longest stop (ISO 13855:2010); no safety proof |
+| `safety_distance` | How far a light curtain, scanner, two-hand control or guard has to stand from the machine, from its longest stop within the bounds (ISO 13855, edition 2010 or 2024); no safety proof |
 | `tolerances` | How far the tool stands off by manufacturing and assembly tolerances, per pose and over the workspace, and which tolerance matters most |
-| `cables_and_cabinet` | Motor cables, voltage drop, supply, fuse and the cabinet's warmth from the cycle's currents |
+| `stopping_time` | Time and way of a stop, as configured and at the worst within the bounds |
+| `performance_level` | The performance level the stop function needs and reaches (ISO 13849-1:2015); no safety proof |
+| `cables_and_cabinet` | Motor cables, voltage drop, supply, breaker, short circuit, harmonics and the cabinet's warmth from the cycle's currents |
 | `strength_of_parts` | Buckling of struts, fatigue of welds, bolted joints and the stand's members on the cycle's forces, each as the share of what it bears; the parts are the config's `[strength]` |
 | `full_physics` | The cycle with every physical effect on, against the config as it is: which checks change, what each effect does alone, and what could not be switched on |
 | `calibrate_geometry` | The table of tool poses to measure, and from the filled one the real dimensions and motor zeros |
@@ -98,7 +100,7 @@ environment) and no `args` does the same.
 | `loop_margins` | Per motor the velocity loop's crossover, phase and gain margin, peak sensitivity at each pose the cycle stops at; failing rows first, then the smallest phase margin; `top` caps the rows |
 | `stability_of_all_loops` | Stable or not with all loops closed, and by how much every gain and phase may change at once |
 | `made_with` | What a session's results rest on: commit of the program, hashes of config, catalogue and named files, every assumed value |
-| `positioning_accuracy` | ISO 230-2 per axis and ISO 9283 at the tool (simulated) |
+| `positioning_accuracy` | ISO 230-2 per axis and ISO 9283 at the tool (simulated); with `bands` each figure's lowest and highest value |
 | `sensitivity` | Which uncertain values move the results most (one at a time, or Morris / Sobol' over all bounds): what to measure first |
 | `list_faults` | Every fault the machine takes (part and kind), whether this config takes it, and if not why: the effect to switch on, the config values it lacks, or that the failure is not modelled |
 | `tool_capability` | What the motors can do at the tool in a pose: speed, acceleration, force and the drives' stiffness along x, y and z, the least and the most in any direction, and in words how the ways compare |

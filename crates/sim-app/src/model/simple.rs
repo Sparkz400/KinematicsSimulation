@@ -9,7 +9,8 @@ use crate::simple::{
 
 /// What the simple mode shows of a config, worked out when the config changes (`Model::refresh_simple`).
 pub struct Shown {
-    config: Config,
+    /// The version of the config shown (`Edited::version`).
+    version: u64,
     pub offer: Offer,
     pub dials: Vec<Dial>,
     /// Per fault of `offer.faults`, whether the config has it.
@@ -24,8 +25,15 @@ pub struct Simple {
     job: Option<(Config, Job<Fix>)>,
     /// The last setting "Make it work" found, while the config is that setting.
     pub fixed: Option<Fix>,
-    /// The config changed by a slider, a fault button or "Make it work", which bring in nothing that is not shown.
-    own: bool,
+    /// What `Shown` is made of (the config's version, the sliders, what they do not show), and up to which version only a
+    /// slider, a fault button or "Make it work" changed the config, which bring in nothing that is not shown.
+    work: Kept<u64, (u64, Vec<Dial>, Vec<String>)>,
+    own: u64,
+    /// The slider moved last and its value, and the config with the one before being worked out, for which version of the
+    /// config, since when.
+    wanted: Option<(usize, f64)>,
+    #[allow(clippy::type_complexity)]
+    dial: Option<(u64, usize, Job<Config>, std::time::Instant)>,
     /// The config "Start" was last pressed for.
     started: Option<Config>,
     /// A setting was found and put into the config: the window starts the machine anew with it.
@@ -34,6 +42,13 @@ pub struct Simple {
     no_fix: Option<(Config, Message)>,
     /// The simulation refused the last change, and the config is back at what it was before.
     pub refused: bool,
+}
+
+impl Simple {
+    /// Since when the background has been at work for the sliders.
+    pub(super) fn since(&self) -> Option<std::time::Instant> {
+        self.work.since().into_iter().chain(self.dial.as_ref().map(|d| d.3)).min()
+    }
 }
 
 /// Where the result of the simple mode stands.
@@ -68,11 +83,9 @@ impl Model {
         if on && self.config == self.entry.config() {
             match Offer::of(self.entry).start(self.entry) {
                 Ok(start) if start != self.config => {
-                    let before = std::mem::replace(&mut self.config, start);
                     // Nothing of the user's: no work to save.
-                    self.clean = self.config.clone();
-                    self.record_edit(before, None);
-                    self.reconfigure();
+                    self.clean = start.clone();
+                    self.edit(start, None);
                 }
                 Ok(_) => {}
                 Err(e) => self.say((e.key(), e.detail().into())),
@@ -90,26 +103,42 @@ impl Model {
     /// only here, so that it never changes the config under the expert's panels.
     pub fn refresh_simple(&mut self) {
         self.poll_simple();
+        self.poll_dial();
         if self.simple.fixed.as_ref().is_some_and(|fix| fix.config != self.config) {
             self.simple.fixed = None;
         }
-        if self.simple.shown.as_ref().is_some_and(|shown| shown.config == self.config) {
-            self.simple.own = false;
+        let (entry, version) = (self.entry, self.config.version());
+        if self.simple.shown.as_ref().is_some_and(|shown| shown.version == version) {
             return;
         }
-        let offer = Offer::of(self.entry);
-        let own = std::mem::take(&mut self.simple.own);
-        let hidden = match self.simple.shown.take() {
-            Some(shown) if own => shown.hidden,
-            _ => offer.hidden(self.entry, &self.config).iter().map(|path| self.param_label(path)).collect(),
-        };
-        self.simple.shown = Some(Shown {
-            dials: offer.dials(self.entry, &self.config),
-            broken: offer.broken(&self.config),
-            config: self.config.clone(),
-            offer,
-            hidden,
+        let config = &self.config;
+        let work = self.simple.work.get(version, || {
+            let config = (**config).clone();
+            move || {
+                let offer = Offer::of(entry);
+                (version, offer.dials(entry, &config), offer.hidden(entry, &config))
+            }
         });
+        let Some((version, dials, hidden)) = work.cloned() else { return };
+        if self.simple.shown.as_ref().is_some_and(|shown| shown.version == version) {
+            return;
+        }
+        let offer = Offer::of(entry);
+        let hidden = match self.simple.shown.take() {
+            Some(shown) if version <= self.simple.own => shown.hidden,
+            _ => {
+                self.simple.own = version;
+                hidden.iter().map(|path| self.param_label(path)).collect()
+            }
+        };
+        self.simple.shown = Some(Shown { version, dials, broken: offer.broken(&self.config), offer, hidden });
+    }
+
+    /// The config was changed by the simple mode itself, from `before`.
+    fn own_edit(&mut self, before: u64) {
+        if before <= self.simple.own {
+            self.simple.own = self.config.version();
+        }
     }
 
     /// The config is no file's and differs from the machine's only by the sliders and faults shown: no work to save, only
@@ -120,16 +149,35 @@ impl Model {
 
     /// Slider `i` of the offer at `value`; a drag is one step to undo.
     pub fn set_dial(&mut self, i: usize, value: f64) {
-        let Some(shown) = &self.simple.shown else { return };
         self.simple.refused = false;
-        match shown.offer.set(self.entry, &self.config, i, value) {
-            Ok(next) => {
-                let before = std::mem::replace(&mut self.config, next);
-                self.simple.own = true;
-                self.record_edit(before, Some(&format!("simple.{i}")));
-                self.reconfigure();
+        self.simple.wanted = Some((i, value));
+        self.poll_dial();
+    }
+
+    /// Takes in the config with the slider moved, and works out the next where it has moved on. One worked out from a
+    /// config changed since is dropped.
+    fn poll_dial(&mut self) {
+        // No edit is taken while something is being opened (`edit`): the slider's waits.
+        while self.opening.is_none() {
+            let found = self.simple.dial.as_ref().and_then(|(of, i, job, _)| Some((*of, *i, answer(job)?)));
+            if let Some((of, i, found)) = found {
+                self.simple.dial = None;
+                match found {
+                    Ok(next) if of == self.config.version() => {
+                        self.edit(next, Some(&format!("simple.{i}")));
+                        self.own_edit(of);
+                    }
+                    Ok(_) => {}
+                    Err(_) => self.simple.refused = true,
+                }
             }
-            Err(_) => self.simple.refused = true,
+            if self.simple.dial.is_some() {
+                return;
+            }
+            let (Some((i, value)), Some(shown)) = (self.simple.wanted.take(), &self.simple.shown) else { return };
+            let (entry, config, offer) = (self.entry, self.config.clone(), shown.offer.clone());
+            let job = Job::soon(move |_| offer.set(entry, &config, i, value).map_err(refusal));
+            self.simple.dial = Some((self.config.version(), i, job, std::time::Instant::now()));
         }
     }
 
@@ -138,40 +186,55 @@ impl Model {
         let Some((part, kind)) = self.simple.shown.as_ref().and_then(|s| s.offer.faults.get(i).cloned()) else {
             return;
         };
-        (self.simple.own, self.simple.refused) = (true, false);
+        self.simple.refused = false;
+        let before = self.config.version();
         if broken {
             self.add_fault(&part, &kind);
         } else if let Some(at) = self.fault_list().iter().position(|f| f.part == part && f.kind == kind) {
             self.remove_fault(at);
         }
+        self.own_edit(before);
     }
 
     /// Starts the machine anew from its start position with the config as it is, runs its cycle, and judges it in the
     /// background. (An enable and a start on the running machine would not do: it is busy, or stands where a fault
     /// left it.)
     pub fn start_simple(&mut self) {
+        // Another machine on its way is the one to start, once it is there.
+        if self.machine_leaves() {
+            return;
+        }
         (self.simple.start_again, self.simple.refused) = (false, false);
         self.analysis_jobs.retain(|(kind, ..)| *kind != Analysis::Cycle);
         self.simple.started = Some(self.config.clone());
-        match Session::start(self.entry, &self.config) {
-            Ok(session) => {
-                if session.signals.len() != self.session.signals.len() {
-                    self.scopes = scopes_for(&session.signals);
+        let (entry, config) = (self.entry, self.config.clone());
+        let started = config.clone();
+        let start = move || Session::start(entry, &config).map_err(refusal);
+        self.open(Opened::Start, start, move |model, session| {
+            let session = match session {
+                Ok(session) => session,
+                Err(message) => {
+                    model.say(message);
+                    return false;
                 }
-                self.session = session;
+            };
+            if session.signals.len() != model.session.signals.len() {
+                model.scopes = scopes_for(&session.signals);
             }
-            Err(e) => return self.say((e.key(), e.detail().into())),
-        }
-        (self.accepted, self.ended) = (self.config.clone(), false);
-        self.sent.clear();
-        (self.history, self.frozen, self.trail) = (History::new(HISTORY), None, None);
-        self.set_paused(false);
-        self.pace_of_view(true);
-        self.command(Command::StartCycle);
-        // The error bands are the expert's: many more runs than a first look needs.
-        let bands = std::mem::take(&mut self.inputs.bands);
-        self.run_analysis(Analysis::Cycle);
-        self.inputs.bands = bands;
+            model.session = session;
+            model.config.replace(started.clone());
+            (model.accepted, model.ended) = (started, false);
+            model.sent.clear();
+            (model.history, model.frozen, model.trail) = (History::new(HISTORY), None, None);
+            model.set_paused(false);
+            model.pace_of_view(true);
+            model.command(Command::StartCycle);
+            // The error bands are the expert's: many more runs than a first look needs.
+            let bands = std::mem::take(&mut model.inputs.bands);
+            model.run_analysis(Analysis::Cycle);
+            model.inputs.bands = bands;
+            true
+        });
     }
 
     /// Looks for a setting that passes every check, in the background (`simple::make_it_work`).
@@ -189,18 +252,17 @@ impl Model {
 
     /// Takes in the setting "Make it work" found: one step to undo.
     fn poll_simple(&mut self) {
-        let Some((config, result)) = self.simple.job.as_ref().and_then(|(c, job)| Some((c.clone(), answer(job)?)))
-        else {
+        let job = self.simple.job.as_ref().filter(|_| self.opening.is_none());
+        let Some((config, result)) = job.and_then(|(c, job)| Some((c.clone(), answer(job)?))) else {
             return;
         };
         self.simple.job = None;
         let answer = match result {
             Ok(_) if config != self.config => ("simple-fix-stale", String::new()),
             Ok(fix) => {
-                let before = std::mem::replace(&mut self.config, fix.config.clone());
-                self.simple.own = true;
-                self.record_edit(before, None);
-                self.reconfigure();
+                let before = self.config.version();
+                self.edit(fix.config.clone(), None);
+                self.own_edit(before);
                 self.show_parts();
                 (self.simple.fixed, self.simple.start_again) = (Some(fix), true);
                 return;
@@ -233,7 +295,8 @@ impl Model {
 
     /// The result to show: only ever that of the config as it is.
     pub fn outcome(&self) -> Outcome {
-        if self.running(Analysis::Cycle) {
+        let starting = self.opening.as_ref().is_some_and(|o| o.kind == Opened::Start);
+        if starting || self.running(Analysis::Cycle) {
             return Outcome::Running;
         }
         let Some((load, verdicts, _)) = self.cycle_report.as_ref().filter(|_| !self.outdated(Analysis::Cycle)) else {
@@ -243,6 +306,10 @@ impl Model {
                 None => Outcome::None,
             };
         };
+        // The sliders and faults the sentences speak of are still being worked out for this config.
+        if self.simple.shown.as_ref().is_some_and(|shown| shown.version != self.config.version()) {
+            return Outcome::Running;
+        }
         use sim_components::marks::{NotJudged, Source};
         let marks = self.cycle_marks.as_ref();
         let gaps = marks.map(|m| m.not_judged.iter().filter(|n| NotJudged::is_gap(n)).count());

@@ -284,7 +284,7 @@ mod tests {
         let mean = |f: &dyn Fn(f64) -> f64| (0..n).map(|k| f(k as f64 * PI / 3.0 / n as f64)).sum::<f64>() / n as f64;
         let heat = mean(&|angle| {
             let mut rates = [0.0; 7];
-            let torque = p.motor_rates(&d, &[0.0; 7], angle, 100.0, &mut rates);
+            let torque = p.motor_rates(&d, d.held(&p), &[0.0; 7], angle, 100.0, &mut rates);
             assert!((rates[2] + rates[3]).abs() < 1e-12 && (torque * 100.0 - rates[3]).abs() < 1e-12);
             rates[2]
         });

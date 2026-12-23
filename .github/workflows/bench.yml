@@ -1,13 +1,23 @@
 name: Bench
 
 # The Criterion benchmarks of crates/sim-machines/benches, one step and one pass of the default cycle per registered
-# machine (the group "analysis" is left out: up to 40 s an iteration, minutes a machine), by hand (before a release,
-# or for a change to the step's speed), against the medians of the last run on main, kept in the Actions cache. Slower by more than 15 % with the 95 %
+# machine, building and changing a simulation, a time-optimal plan and a search on one and on all processors (the group
+# "analysis" is left out: up to 40 s an iteration, minutes a machine), on every push to main that touches the code and
+# by hand, against the medians of the last run on main, kept in the Actions cache. Slower by more than 15 % with the 95 %
 # intervals apart gives a warning and a table in the job summary; it never fails the run, since shared runners differ
-# by 10 to 20 % from one run to the next (tools/bench_compare.py). Not on pull requests: some 20 minutes. Only a run on
+# by 10 to 20 % from one run to the next (tools/bench_compare.py). Not on pull requests: some 25 minutes (they count
+# the work of a simulated second instead, crates/sim-machines/tests/work.rs). Only a run on
 # main moves the baseline, so a run by hand on a branch compares that branch with main.
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - "catalog/**"
+      - "Cargo.*"
+      - "tools/bench_compare.py"
+      - ".github/workflows/bench.yml"
 
 permissions:
   contents: read
@@ -41,7 +51,7 @@ jobs:
           restore-keys: bench-baseline-
 
       - name: Benchmarks
-        run: cargo bench -p sim-machines --bench simulate --locked -- 'step/|cycle/'
+        run: cargo bench -p sim-machines --bench simulate --locked -- 'step/|cycle/|new/|reconfigure/|plan/|search/'
 
       - name: Compare with the baseline
         run: python3 tools/bench_compare.py ${{ github.ref == 'refs/heads/main' && '--save' || '' }}

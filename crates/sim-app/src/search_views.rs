@@ -526,12 +526,13 @@ pub fn move_map(entry: &MachineEntry, config: &Config, m: &MapInputs, progress: 
 /// (no new run starts then).
 pub(crate) fn on_cores<T: Send>(count: usize, progress: &Progress, work: impl Fn(usize) -> T + Sync) -> Option<Vec<T>> {
     progress.total.fetch_add(count, Relaxed);
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(count.max(1));
+    let threads = sim_components::analysis::threads().min(count.max(1));
     let next = std::sync::atomic::AtomicUsize::new(0);
     let mut out: Vec<(usize, T)> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..threads)
             .map(|_| {
                 scope.spawn(|| {
+                    crate::threads::give_way();
                     let mut done = Vec::new();
                     loop {
                         let k = next.fetch_add(1, Relaxed);
@@ -580,7 +581,10 @@ pub enum ViewJob {
     /// The commissioning tab's (`practice::study`).
     Tolerances,
     Safety,
+    Stop,
     Electrics,
+    Accuracy,
+    Performance,
     Measure,
     Calibrate,
     CoupledMargins,
@@ -636,6 +640,8 @@ pub struct Views {
     /// The CAD file being made into a machine, and whether the 3D view shows it in place of the machine.
     pub cad: Option<CadWork>,
     pub cad_shown: bool,
+    /// The machine file being written from it (`Model::build_cad`).
+    pub cad_build: Option<Job<String>>,
     /// The profiles, true for the beam's, else the stand's.
     pub profiles: Option<(Config, bool, Vec<Choice>)>,
     /// The machine elements of a kind (`catalog::ELEMENTS`), tried on the cycle.
@@ -695,7 +701,10 @@ impl Views {
             }
             ViewJob::Tolerances
             | ViewJob::Safety
+            | ViewJob::Stop
             | ViewJob::Electrics
+            | ViewJob::Accuracy
+            | ViewJob::Performance
             | ViewJob::Measure
             | ViewJob::Calibrate
             | ViewJob::CoupledMargins

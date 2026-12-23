@@ -76,6 +76,7 @@ tables = [
     "siemens/line_modules_s120.csv",
     "siemens/linear_motors_1fn3.csv",
     "siemens/motor_bearings_1fk2.csv",
+    "siemens/motor_cable_lengths.csv",
     "siemens/motor_modules_s120.csv",
     "siemens/motor_shafts.csv",
     "siemens/motors_1fk2_s120.csv",

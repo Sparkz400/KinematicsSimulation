@@ -193,12 +193,16 @@ pub fn band_runs(entry: &MachineEntry, config: &Config, progress: &Progress) -> 
         })
         .collect();
     let mut points = vec![Vec::new(); motor_columns.len()];
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).max(1);
+    let threads = sim_components::analysis::threads();
     progress.total.store(configs.len(), Relaxed);
     for chunk in configs.chunks(threads) {
         sim_components::analysis::check_cancelled();
         let recorded: Vec<Result<Vec<Vec<f64>>, ConfigError>> = std::thread::scope(|scope| {
-            let runs: Vec<_> = chunk.iter().map(|cfg| scope.spawn(move || record_cycle(entry, cfg))).collect();
+            let run = |cfg| {
+                crate::threads::give_way();
+                record_cycle(entry, cfg)
+            };
+            let runs: Vec<_> = chunk.iter().map(|cfg| scope.spawn(move || run(cfg))).collect();
             runs.into_iter()
                 .map(|run| run.join().unwrap_or_else(|_| Err(ConfigError::Invalid("bounds".into()))))
                 .collect()
@@ -229,6 +233,9 @@ pub struct Insight {
     /// The small-amplitude frequencies of those modes (`Machine::modes_small_amplitude`), where they differ.
     pub small_modes: Option<Vec<f64>>,
     pub picked: Option<usize>,
+    /// The job that finds them, answering with the config they are of, and since when it has run.
+    #[allow(clippy::type_complexity)]
+    pub(crate) modes_job: Option<(crate::model::Job<(Config, Vec<ModeView>, Option<Vec<f64>>)>, std::time::Instant)>,
     pub band_runs: Option<(Config, BandRuns)>,
     /// The job that runs them, answering with the config they are of.
     pub(crate) band_job: Option<crate::model::Job<(Config, BandRuns)>>,

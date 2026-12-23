@@ -2,8 +2,8 @@
 
 use crate::control::{Command, CommandError, Controller, LimitViolation, check_limits, in_range};
 use sim_core::{
-    Config, ConfigError, LOSS_PREFIX, Machine, MachineEntry, Obstacle, Rk4, Scene, SignalInfo, TEMPERATURE_PREFIX,
-    ThermalPart, advance_refined,
+    Config, ConfigError, LOSS_PREFIX, Machine, MachineEntry, Obstacle, Relaxing, Rk4, Scene, SignalInfo,
+    TEMPERATURE_PREFIX, ThermalPart, advance_refined,
 };
 
 /// A part of the machine that warms with its loss power (`Machine::thermal_parts`, effects.part_heating): one thermal
@@ -178,7 +178,7 @@ const STEP_ENTRIES: usize = 4;
 
 // Per drive in the integrated state: winding current, and since the start of the step the electrical energy, the
 // copper loss and the work on the shaft; then a stepper's or an induction motor's further states.
-use crate::drive::WINDING_STATES;
+use crate::drive::{Held, WINDING_STATES};
 
 pub struct Sim {
     pub machine: Box<dyn Machine>,
@@ -195,6 +195,8 @@ pub struct Sim {
     rk_joint: Rk4,
     joint: Vec<f64>,
     motor_buffers: [Vec<f64>; 4],
+    /// Per drive what its winding holds over the step, and the currents that relax (`Drive::held`, `Drive::relaxing`).
+    windings: (Vec<Held>, Vec<Relaxing>),
     /// The periodic and position-dependent disturbances of the faults (`disturb`), set at the start of every step; their work is the
     /// budget's row `fault`.
     loads: crate::disturb::Loads,
@@ -460,8 +462,22 @@ pub fn set_config_text(entry: &MachineEntry, cfg: &mut Config, assignment: &str)
     match cfg.set_text(assignment) {
         // `Unknown`: a key inside a table that is set as a whole, which the schema may still have.
         Err(ConfigError::Missing(_) | ConfigError::Unknown(_)) => {
-            cfg.set_text_within(assignment, &schema(entry, cfg)?, crate::analysis::RATINGS_BEYOND_DEFAULT)
+            added(entry, cfg, |cfg, schema, optional| cfg.set_text_within(assignment, schema, optional))
         }
+        done => done,
+    }
+}
+
+/// Adds a key with `add`, given the keys a file may have. The motors' own tables are asked for only where the key is none
+/// of the others: they take the machine built (65 ms for the linkage of four arms), and a window's click waits for this.
+fn added(
+    entry: &MachineEntry,
+    cfg: &mut Config,
+    add: impl Fn(&mut Config, &Config, &[&str]) -> Result<(), ConfigError>,
+) -> Result<(), ConfigError> {
+    let optional = crate::analysis::RATINGS_BEYOND_DEFAULT;
+    match add(cfg, &schema_with(entry, cfg, None)?, optional) {
+        Err(ConfigError::Missing(_) | ConfigError::Unknown(_)) => add(cfg, &schema(entry, cfg)?, optional),
         done => done,
     }
 }
@@ -470,7 +486,7 @@ pub fn set_config_text(entry: &MachineEntry, cfg: &mut Config, assignment: &str)
 pub fn set_config(entry: &MachineEntry, cfg: &mut Config, path: &str, value: toml::Value) -> Result<(), ConfigError> {
     match cfg.set(path, value.clone()) {
         Err(ConfigError::Missing(_) | ConfigError::Unknown(_)) => {
-            cfg.set_within(path, value, &schema(entry, cfg)?, crate::analysis::RATINGS_BEYOND_DEFAULT)
+            added(entry, cfg, |cfg, schema, optional| cfg.set_within(path, value.clone(), schema, optional))
         }
         done => done,
     }
@@ -489,12 +505,17 @@ pub fn config_hint(entry: &MachineEntry, cfg: &Config, error: &ConfigError) -> O
 /// `<table>.<id>`), so a misspelt one is not silently unread. Where `cfg` does not build, the ids are not checked here:
 /// building it reports that error itself.
 pub fn schema(entry: &MachineEntry, cfg: &Config) -> Result<Config, ConfigError> {
-    let mut text = entry.default_config.to_string();
-    let default = entry.config();
-    let motors: Option<Vec<String>> = crate::catalog::resolve(entry, cfg)
+    let motors = crate::catalog::resolve(entry, cfg)
         .and_then(|resolved| (entry.build)(&resolved))
         .ok()
         .map(|machine| machine.motors().iter().map(|m| m.id.to_string()).collect());
+    schema_with(entry, cfg, motors)
+}
+
+/// `schema` for a machine with `motors`; where they are not known, with the tables `cfg` gives a motor, unchecked.
+fn schema_with(entry: &MachineEntry, cfg: &Config, motors: Option<Vec<String>>) -> Result<Config, ConfigError> {
+    let mut text = entry.default_config.to_string();
+    let default = entry.config();
     for table in crate::catalog::PER_MOTOR_TABLES {
         let Some(shared) = default.get(table).ok().and_then(|v| v.as_table()) else { continue };
         let own = cfg.get(table).ok().and_then(|v| v.as_table()).into_iter().flatten();
@@ -800,6 +821,7 @@ fn strength_of(
 impl Sim {
     /// The machine at rest at its configured start pose.
     pub fn new(entry: &MachineEntry, cfg: &Config) -> Result<Self, ConfigError> {
+        crate::analysis::heavy("Sim::new");
         // Parts the config names bring their catalogue values; the caller's config keeps the names.
         let cfg = &crate::catalog::resolve(entry, cfg)?;
         let mut machine = (entry.build)(cfg)?;
@@ -829,6 +851,7 @@ impl Sim {
             rk_joint: Rk4::new(state.len() + WINDING_STATES * motors + STEP_ENTRIES),
             joint: Vec::new(),
             motor_buffers: std::array::from_fn(|_| vec![0.0; motors]),
+            windings: Default::default(),
             loads: crate::disturb::Loads::new(cfg)?,
             tool_buffers: Default::default(),
             machine,
@@ -2162,6 +2185,7 @@ impl Sim {
             rk_joint,
             joint,
             motor_buffers: [angle, speed, stage_torque, push],
+            windings: (held, relaxing),
             dt,
             substeps,
             pushes,
@@ -2176,8 +2200,15 @@ impl Sim {
         let (n, drives) = (state.len(), &control.drives);
         joint.clear();
         joint.extend_from_slice(state);
+        held.clear();
+        relaxing.clear();
         for (k, d) in drives.iter().enumerate() {
-            joint.extend(d.winding_states(control.drive_params_of(k)));
+            let p = control.drive_params_of(k);
+            joint.extend(d.winding_states(p));
+            held.push(d.held(p));
+            let at = n + WINDING_STATES * k;
+            let own = d.relaxing(p, held[k]).into_iter().flatten();
+            relaxing.extend(own.map(|r| Relaxing { entry: at + r.entry, ..r }));
         }
         // The work the load torque of a fault takes out of the machine over the step, and the obstacles' pushes (`pushed`).
         joint.extend([0.0; STEP_ENTRIES]);
@@ -2189,7 +2220,7 @@ impl Sim {
         let substeps = *substeps * finer.max(*cuts);
         let h = *dt / substeps as f64;
         for _ in 0..substeps {
-            rk_joint.step(
+            rk_joint.step_relaxing(
                 |y, dy| {
                     let ((mech, windings), (dmech, dwindings)) = (y.split_at(n), dy.split_at_mut(n));
                     machine.motor_state(mech, angle, speed);
@@ -2212,6 +2243,7 @@ impl Sim {
                         let range = WINDING_STATES * k..WINDING_STATES * (k + 1);
                         stage_torque[k] = control.drive_params_of(k).motor_rates(
                             d,
+                            held[k],
                             &windings[range.clone()],
                             angle[k],
                             speed[k],
@@ -2240,6 +2272,7 @@ impl Sim {
                 },
                 joint,
                 h,
+                relaxing,
             );
         }
         state.copy_from_slice(&joint[..n]);
@@ -2347,8 +2380,8 @@ impl Sim {
 
     /// The current value of every signal, in the order of `signal_infos`.
     pub fn sample(&self, out: &mut Vec<f64>) {
-        self.sample_base(out);
-        self.machine.effect_signals(&self.state, &self.machine_torque(), out);
+        self.sample_common(out);
+        self.machine.signals(&self.state, &self.machine_torque(), out);
         out.extend(self.heated.iter().map(|h| h.rise));
         let (count, greatest) = self.injection.active();
         out.extend([count as f64, greatest, f64::from(u8::from(self.control.fault.is_some())), self.fault_energy]);
@@ -2358,6 +2391,12 @@ impl Sim {
     /// The signals of `sample` up to the end of the machine's `base_signals`, in the same places: without those of the
     /// effect views (which cost about one more evaluation of the machine) and the parts' temperatures after them.
     pub fn sample_base(&self, out: &mut Vec<f64>) {
+        self.sample_common(out);
+        self.machine.base_signals(&self.state, &self.machine_torque(), out);
+    }
+
+    /// The signals of `sample` that every machine has, before its own.
+    fn sample_common(&self, out: &mut Vec<f64>) {
         let (axes, motors) = (self.machine.axes().len(), self.machine.motors().len());
         let (mut pos, mut vel) = (vec![0.0; axes], vec![0.0; axes]);
         let (mut angle, mut speed) = (vec![0.0; motors], vec![0.0; motors]);
@@ -2395,7 +2434,6 @@ impl Sim {
                 d.resistor_rise,
             ]);
         }
-        self.machine.base_signals(&self.state, &self.machine_torque(), out);
     }
 
     /// Position of a signal in a sample.

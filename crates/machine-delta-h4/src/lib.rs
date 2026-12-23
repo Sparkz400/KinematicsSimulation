@@ -50,7 +50,7 @@
 //! youngs_modulus_pa: I = pi (D^4 - (D - 2 s)^4) / 64). The tube (I_arm, m_arm l_cg) stays with the root, at the joint's angle
 //! theta; the elbow block and the forearms' share, and all beyond, move with the elbow angle e = theta + delta and the
 //! moves y: the forearm constraint is |q_k - c_k - y_k a_k|^2 = L_b^2 (a_k the elbow's axis), so
-//! J_x x' = J_q e' + J_y y', J_y = diag(u_k . a_k), and w gains -|q' - c' e' - a y'|^2 (`Legs::velocity_term_moved`).
+//! J_x x' = J_q e' + J_y y', J_y = diag(u_k . a_k), and w gains -|q' - c' e' - a y'|^2 (`Legs::velocity_term_on`).
 //! The load beyond the tubes is 8 coordinates (e, y) with the same bodies as before on their Jacobian P (4 x 8):
 //! M_d q'' = Q_d - v_d - (k_b delta + c_b delta', k_l y + c_l y') - kappa P_h^T tau_a, and the joints carry the root
 //! alone: I_arm theta'' = tau_gear + g m_arm l_cg cos theta + k_b delta + c_b delta'. Energy: the root's and the
@@ -87,6 +87,7 @@
 //! the elbow, the plate part and between (`rod_lost`), and that rod's fall. A second rod, or an arm, would let the plate go; that is
 //! refused.
 
+use sim_components::chain::{Last, Lu};
 use sim_components::fallen::Fallen;
 use sim_components::joint::RotaryJoint;
 use sim_components::mech::ThermalFeedback;
@@ -223,32 +224,12 @@ fn mul4(m: &M4, v: V4) -> V4 {
 
 /// Solves m x = b by Gaussian elimination with partial pivoting; `None` where m is singular.
 fn solve4(m: &M4, b: V4) -> Option<V4> {
-    let (mut a, mut x) = (*m, b);
-    for c in 0..4 {
-        let p = (c..4).max_by(|&i, &j| a[i][c].abs().total_cmp(&a[j][c].abs()))?;
-        if !(a[p][c].abs() > 1e-300) {
-            return None;
-        }
-        a.swap(p, c);
-        x.swap(p, c);
-        for r in c + 1..4 {
-            let f = a[r][c] / a[c][c];
-            for k in c..4 {
-                a[r][k] -= f * a[c][k];
-            }
-            x[r] -= f * x[c];
-        }
-    }
-    for c in (0..4).rev() {
-        let s: f64 = (c + 1..4).map(|k| a[c][k] * x[k]).sum();
-        x[c] = (x[c] - s) / a[c][c];
-    }
-    x.iter().all(|v| v.is_finite()).then_some(x)
+    Lu::new(m)?.solve(b)
 }
 
 /// The inverse of a 4 x 4 matrix, column by column as `solve4` finds each, eliminated once; `None` where it is singular.
 fn inverse4(m: &M4) -> Option<M4> {
-    sim_components::chain::Lu::new(m)?.inverse()
+    Lu::new(m)?.inverse()
 }
 
 /// A point mass m into `load`: its Jacobian jm (3 x N), its acceleration am at no acceleration of the coordinates, its
@@ -333,6 +314,16 @@ pub fn condition_number(j: &M4) -> f64 {
     sim_components::chain::condition_number(j.as_flattened(), 4, 4)
 }
 
+/// An elbow at its arm's angle and its move y along its axis a (`Legs::elbows_at`): its place, its first and second
+/// derivative by the angle, and a.
+#[derive(Debug, Clone, Copy)]
+struct Elbow {
+    at: V3,
+    d1: V3,
+    d2: V3,
+    axis: V3,
+}
+
 /// Which side of the slide each leg's plate part is on: -1 for part A (arms 1 and 2), +1 for part B (arms 3 and 4).
 pub const SIDE: [f64; 4] = [-1.0, -1.0, 1.0, 1.0];
 
@@ -389,9 +380,14 @@ impl Legs {
 
     /// The elbows at arm angles t, each moved by y_i along its tangent (the arms bent out of their planes).
     pub fn elbows_moved(&self, t: V4, y: V4) -> [V3; 4] {
+        self.elbows_at(t, y).map(|e| e.at)
+    }
+
+    /// `elbows_moved` with their derivatives by the arm angles, which the kinematics at t and y share.
+    fn elbows_at(&self, t: V4, y: V4) -> [Elbow; 4] {
         std::array::from_fn(|i| {
-            let (c, tg) = (self.elbow(i, t[i])[0], self.tangent(i));
-            std::array::from_fn(|k| c[k] + y[i] * tg[k])
+            let ([c, d1, d2], axis) = (self.elbow(i, t[i]), self.tangent(i));
+            Elbow { at: std::array::from_fn(|k| c[k] + y[i] * axis[k]), d1, d2, axis }
         })
     }
 
@@ -430,57 +426,66 @@ impl Legs {
 
     /// `forward` with the elbows moved by y along their tangents.
     pub fn forward_moved(&self, t: V4, moves: V4) -> Option<V4> {
-        let moved = self.elbows_moved(t, moves);
-        let c: [V3; 3] = std::array::from_fn(|i| moved[i]);
+        self.forward_on(&self.elbows_at(t, moves)).map(|(x, _)| x)
+    }
+
+    /// `forward` from the elbows, and J_x there (`constraint_on`).
+    fn forward_on(&self, elbows: &[Elbow; 4]) -> Option<(V4, M4)> {
+        let c: [V3; 3] = std::array::from_fn(|i| elbows[i].at);
         // Short of reach at h = 0 the start is the three elbows' plane; Newton goes on from there.
         let start = sim_components::chain::lower_of_three_spheres(c, self.lb, true)?;
-        self.forward_from_moved(t, moves, [start[0], start[1], start[2], 0.0])
+        self.newton(elbows, [start[0], start[1], start[2], 0.0], None)
     }
 
     /// `forward` by Newton from `x`: J_x dx = -(|u_k|^2 - L_b^2) / 2.
     pub fn forward_from(&self, t: V4, x: V4) -> Option<V4> {
-        self.forward_from_moved(t, [0.0; 4], x)
+        self.newton(&self.elbows_at(t, [0.0; 4]), x, None).map(|(x, _)| x)
     }
 
-    /// `forward_from` with the elbows moved by y along their tangents.
-    pub fn forward_from_moved(&self, t: V4, y: V4, mut x: V4) -> Option<V4> {
+    /// `forward_from` from the elbows, and J_x there, by Newton. A step under 1e-8 m is the last: the next would be its
+    /// square over the legs' length, under 1e-15 m. With `chord`, J_x^-1 at a place about a millimetre off (`Anchor`), that
+    /// serves instead of J_x's own while each step is a hundredth of the one before, to a step under 1e-12 m.
+    fn newton(&self, elbows: &[Elbow; 4], mut x: V4, mut chord: Option<&M4>) -> Option<(V4, M4)> {
         let lb2 = self.lb * self.lb;
+        let mut jx = self.constraint_on(elbows, x);
+        let mut last = f64::INFINITY;
         for _ in 0..50 {
-            let (jx, ..) = self.constraint_moved(t, y, x);
             let r: V4 = std::array::from_fn(|k| {
                 let u = [jx[k][0], jx[k][1], jx[k][2]];
                 -0.5 * (dot(u, u) - lb2)
             });
-            let dx = solve4(&jx, r)?;
+            let dx = match chord {
+                Some(inverse) => inverse.map(|row| (0..4).map(|k| row[k] * r[k]).sum()),
+                None => solve4(&jx, r)?,
+            };
             for k in 0..4 {
                 x[k] += dx[k];
             }
-            if dx.iter().all(|v| v.abs() < 1e-14) {
+            jx = self.constraint_on(elbows, x);
+            let step = dx.iter().fold(0.0f64, |s, v| s.max(v.abs()));
+            if step < if chord.is_some() { 1e-12 } else { 1e-8 } {
                 break;
             }
+            if last.is_finite() && !(step < 1e-2 * last) {
+                chord = None;
+            }
+            last = step;
         }
-        let (jx, ..) = self.constraint_moved(t, y, x);
         (0..4)
             .all(|k| {
                 let u = [jx[k][0], jx[k][1], jx[k][2]];
                 (dot(u, u) - lb2).abs() < 1e-9 * lb2 && u[2] < 0.0
             })
-            .then_some(x)
+            .then_some((x, jx))
     }
 
-    /// J_x (rows: the forearm vectors u_k = q_k - c_k - y_k a_k and sigma_k u_k . d), the diagonal of J_q (u_k . dc_k/dt)
-    /// and that of the elbows' moves (u_k . a_k), the elbows moved by y along their axes a_k.
-    fn constraint_moved(&self, t: V4, y: V4, x: V4) -> (M4, V4, V4) {
-        let (mut jx, mut jq, mut jy) = ([[0.0; 4]; 4], [0.0; 4], [0.0; 4]);
-        for k in 0..4 {
-            let ([c, d1, _], a) = (self.elbow(k, t[k]), self.tangent(k));
-            let moved: V3 = std::array::from_fn(|i| c[i] + y[k] * a[i]);
-            let u = sub(self.end(k, x), moved);
-            jx[k] = [u[0], u[1], u[2], SIDE[k] * dot(u, self.slide)];
-            jq[k] = dot(u, d1);
-            jy[k] = dot(u, a);
-        }
-        (jx, jq, jy)
+    /// J_x (rows: the forearm vectors u_k = q_k - c_k - y_k a_k and sigma_k u_k . d) with the elbows moved by y along their
+    /// axes a_k.
+    fn constraint_on(&self, elbows: &[Elbow; 4], x: V4) -> M4 {
+        std::array::from_fn(|k| {
+            let u = sub(self.end(k, x), elbows[k].at);
+            [u[0], u[1], u[2], SIDE[k] * dot(u, self.slide)]
+        })
     }
 
     /// The Jacobian J[i][j] = dx_i / dtheta_j, x = (p, h), at arm angles t and x; `None` at a direct singularity.
@@ -491,23 +496,31 @@ impl Legs {
     /// x's Jacobians by the arm angles and by the elbows' moves y along their axes, with the elbows moved by y:
     /// J_x^-1 J_q and J_x^-1 diag(u_k . a_k).
     pub fn jacobians(&self, t: V4, y: V4, x: V4) -> Option<(M4, M4)> {
-        let (jx, jq, jy) = self.constraint_moved(t, y, x);
-        let inv = inverse4(&jx)?;
-        let scaled = |d: V4| -> M4 { std::array::from_fn(|i| std::array::from_fn(|j| inv[i][j] * d[j])) };
-        Some((scaled(jq), scaled(jy)))
+        let elbows = self.elbows_at(t, y);
+        Self::jacobians_on(&elbows, &self.constraint_on(&elbows, x))
+    }
+
+    /// `jacobians` from the elbows and J_x (`constraint_on`): J_q's diagonal is u_k . dc_k/dt.
+    fn jacobians_on(elbows: &[Elbow; 4], jx: &M4) -> Option<(M4, M4)> {
+        let inv = inverse4(jx)?;
+        let scaled = |along: fn(&Elbow) -> V3| -> M4 {
+            let d: V4 = std::array::from_fn(|k| dot([jx[k][0], jx[k][1], jx[k][2]], along(&elbows[k])));
+            std::array::from_fn(|i| std::array::from_fn(|j| inv[i][j] * d[j]))
+        };
+        Some((scaled(|e| e.d1), scaled(|e| e.axis)))
     }
 
     /// J' theta' = J_x^-1 w: the acceleration of x at arm speeds `wt` and no arm acceleration, x moving at `xv`.
     pub fn velocity_term(&self, t: V4, x: V4, wt: V4, xv: V4) -> Option<V4> {
-        self.velocity_term_moved(t, [0.0; 4], x, wt, [0.0; 4], xv)
+        self.velocity_term_on(&self.elbows_at(t, [0.0; 4]), x, wt, [0.0; 4], xv)
     }
 
     /// `velocity_term` with the elbows moved by y and moving at yv along their axes, which stay as they are:
     /// w_k = theta_k'^2 (u_k . c_k'') - |q_k' - c_k' theta_k' - a_k y_k'|^2.
-    pub fn velocity_term_moved(&self, t: V4, y: V4, x: V4, wt: V4, yv: V4, xv: V4) -> Option<V4> {
-        let (jx, ..) = self.constraint_moved(t, y, x);
+    fn velocity_term_on(&self, elbows: &[Elbow; 4], x: V4, wt: V4, yv: V4, xv: V4) -> Option<V4> {
+        let jx = self.constraint_on(elbows, x);
         let w: V4 = std::array::from_fn(|k| {
-            let ([_, d1, d2], a) = (self.elbow(k, t[k]), self.tangent(k));
+            let Elbow { d1, d2, axis: a, .. } = elbows[k];
             let rel: V3 =
                 std::array::from_fn(|i| xv[i] + SIDE[k] * xv[3] * self.slide[i] - d1[i] * wt[k] - a[i] * yv[k]);
             wt[k] * wt[k] * dot([jx[k][0], jx[k][1], jx[k][2]], d2) - dot(rel, rel)
@@ -581,6 +594,10 @@ struct Bending {
 
 pub struct H4 {
     legs: Legs,
+    /// The last pose found (`pose_moved`), by the elbows' angles and moves.
+    last: Last<8, Pose>,
+    /// The last grid point's place (`anchor`).
+    grid: Last<4, (V4, M4, M4, M4)>,
     /// The geometry as configured, for the scene: base and plate radius, the rods' spacing, and how far the carriage's
     /// centre hangs under the plate parts' plane.
     base_radius: f64,
@@ -778,6 +795,8 @@ impl H4 {
             tube_mass = m_tube;
         }
         let mut h4 = Self {
+            last: Last::default(),
+            grid: Last::default(),
             legs: Legs::new(base_radius - plate_radius, la, lb),
             root_inertia,
             root_moment,
@@ -976,13 +995,35 @@ impl H4 {
 
     /// `pose` with the elbows moved by y out of the arms' planes, and the Jacobian by those moves.
     fn pose_moved(&self, t: V4, y: V4) -> Pose {
-        self.legs
-            .forward_moved(t, y)
-            .and_then(|x| {
-                let (j, jy) = self.legs.jacobians(t, y, x)?;
+        let key = [t[0], t[1], t[2], t[3], y[0], y[1], y[2], y[3]];
+        self.last
+            .at(&key, || {
+                let elbows = self.legs.elbows_at(t, y);
+                let near = self.anchor(t).and_then(|(grid, (x, chord, jq, jy))| {
+                    let start = std::array::from_fn(|i| {
+                        x[i] + (0..4).map(|k| jq[i][k] * (t[k] - grid[k]) + jy[i][k] * y[k]).sum::<f64>()
+                    });
+                    self.legs.newton(&elbows, start, Some(&chord))
+                });
+                let (x, jx) = near.or_else(|| self.legs.forward_on(&elbows))?;
+                let (j, jy) = Legs::jacobians_on(&elbows, &jx)?;
                 Some((x, j, jy))
             })
             .unwrap_or(([f64::NAN; 4], [[f64::NAN; 4]; 4], [[f64::NAN; 4]; 4]))
+    }
+
+    /// The pose at the nearest point of a grid of 1 mrad of the elbows' angles, unmoved: that point, x there, J_x^-1 and
+    /// the Jacobians by the angles and by the elbows' moves. Newton starts from it, moved along those (`pose_moved`): from
+    /// the angles alone, whatever was asked before.
+    fn anchor(&self, t: V4) -> Option<(V4, (V4, M4, M4, M4))> {
+        let grid = t.map(|v| (v * 1e3).round() * 1e-3);
+        let at = self.grid.at(&grid, || {
+            let elbows = self.legs.elbows_at(grid, [0.0; 4]);
+            let (x, jx) = self.legs.forward_on(&elbows)?;
+            let (jq, jy) = Legs::jacobians_on(&elbows, &jx)?;
+            Some((x, inverse4(&jx)?, jq, jy))
+        })?;
+        Some((grid, at))
     }
 
     /// The pose at state s: of the elbows' angles (the arms' plus their bend) and moves.
@@ -1055,7 +1096,8 @@ impl H4 {
             std::array::from_fn(|r| std::array::from_fn(|c| if c < 4 { j[r][c] } else { jy[r][c - 4] }));
         let qv: [f64; N] = std::array::from_fn(|c| if c < 4 { w[c] } else { yv[c - 4] });
         let xv: V4 = std::array::from_fn(|r| (0..N).map(|c| jx[r][c] * qv[c]).sum());
-        let a0 = self.legs.velocity_term_moved(t, y, x, w, yv, xv).unwrap_or([f64::NAN; 4]);
+        let elbows = self.legs.elbows_at(t, y);
+        let a0 = self.legs.velocity_term_on(&elbows, x, w, yv, xv).unwrap_or([f64::NAN; 4]);
         let d = self.legs.slide;
         // A point at p + side h d: its Jacobian and its acceleration at no acceleration of the coordinates.
         let point = |side: f64| -> ([[f64; N]; 3], V3) {
@@ -1104,7 +1146,7 @@ impl H4 {
                 continue;
             }
             // The elbow's Jacobian: dc/dtheta on its own angle, its axis on its move; c'' = d2 w^2 at no acceleration.
-            let ([elbow, d1, d2], axis) = (self.legs.elbow(i, t[i]), self.legs.tangent(i));
+            let Elbow { at: elbow, d1, d2, axis } = elbows[i];
             let (jq, aq) = point(SIDE[i]);
             let je: [[f64; N]; 3] = std::array::from_fn(|r| {
                 std::array::from_fn(|c| {
@@ -1126,8 +1168,7 @@ impl H4 {
             if self.rod_spin > 0.0 {
                 let ju = std::array::from_fn(|r| std::array::from_fn(|c| jq[r][c] - je[r][c]));
                 let accel = std::array::from_fn(|k| aq[k] - ae[k]);
-                let moved: V3 = std::array::from_fn(|k| elbow[k] + y[i] * axis[k]);
-                self.add_spin(&mut load, left * self.rod_spin, axis, sub(self.legs.end(i, x), moved), &ju, &qv, accel);
+                self.add_spin(&mut load, left * self.rod_spin, axis, sub(self.legs.end(i, x), elbow), &ju, &qv, accel);
             }
         }
         load
@@ -1221,7 +1262,7 @@ impl H4 {
             if self.tube_coupling > 0.0 {
                 // The elbows' equation solved for them: (I_r - B^2 (M_d^-1)_ee) theta'' = f_r - B (M_d^-1 f_d)_e.
                 let (m, f) = self.distal(s, pose, b);
-                let inv = sim_components::chain::Lu::new(&m).and_then(|lu| lu.inverse()).unwrap_or([[f64::NAN; 8]; 8]);
+                let inv = Lu::new(&m).and_then(|lu| lu.inverse()).unwrap_or([[f64::NAN; 8]; 8]);
                 let bb = self.tube_coupling;
                 for r in 0..4 {
                     for c in 0..4 {
@@ -1253,7 +1294,7 @@ impl H4 {
         for i in 0..4 {
             rhs[i] -= self.tube_coupling * acc[i];
         }
-        let q = sim_components::chain::solve(mass.as_flattened(), &rhs).unwrap_or_else(|| vec![f64::NAN; 8]);
+        let q = Lu::new(&mass).and_then(|lu| lu.solve(rhs)).unwrap_or([f64::NAN; 8]);
         let at = self.bend_at();
         out[at..at + 4].copy_from_slice(&rate);
         for i in 0..4 {

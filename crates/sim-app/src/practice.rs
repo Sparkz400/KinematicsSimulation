@@ -1,14 +1,16 @@
-//! The commissioning tab: the safety distance, cables and cabinet, the measuring runs with how exact the model is, the
-//! geometry from measured poses, the tolerances, all loops' stability together, the parts' strength and the cycle with full
-//! physics (`sim_components::{safety, electrics, measure, calibrate, tolerances, mimo, strength, full_physics}`). The
-//! computations are jobs of `search_views`; here are their inputs, their files and what goes to disk.
+//! The commissioning tab: stopping, the safety distance, the stop function's performance level, cables and cabinet, the
+//! positioning accuracy, the measuring runs with how exact the model is, the geometry from measured poses, the tolerances,
+//! all loops' stability together, the parts' strength and the cycle with full physics (`sim_components::{practice, measure,
+//! calibrate, tolerances, mimo, strength, full_physics}`). The computations are jobs of `search_views`; here are their
+//! inputs, their files and what goes to disk.
 
 use crate::model::{Message, Model};
 use crate::search_views::ViewJob;
 use sim_components::finding::Findings;
 use sim_components::import::{Mapping, decode, import};
+use sim_components::practice::{self, How, Study};
 use sim_components::trace::{Trace, TraceError};
-use sim_components::{calibrate, catalog, electrics, full_physics, measure, mimo, safety, strength, tolerances};
+use sim_components::{accuracy, calibrate, catalog, full_physics, measure, mimo, strength, tolerances};
 use sim_core::{Config, ConfigError, MachineEntry};
 use std::path::Path;
 
@@ -16,6 +18,10 @@ use std::path::Path;
 pub struct PracticeForm {
     /// Moments of the cycle the machine is stopped at.
     pub stops: usize,
+    /// Whether the worst stop within the bounds is looked for.
+    pub worst: bool,
+    /// Runs over what is uncertain that give each row its lowest and highest value; 0: none.
+    pub samples: usize,
     /// The recording the model is matched to, those it is only compared with (separated by ";"), and how a drive's own
     /// export is read (a mapping file; "" for the simulator's own columns).
     pub fit_file: String,
@@ -32,6 +38,8 @@ impl Default for PracticeForm {
     fn default() -> Self {
         Self {
             stops: 20,
+            worst: true,
+            samples: 0,
             fit_file: String::new(),
             check_files: String::new(),
             map_file: String::new(),
@@ -57,8 +65,11 @@ impl Studied {
     /// Whether it still answers what the tab asks: the same config and, of its own inputs, the same.
     pub fn current(&self, config: &Config, form: &PracticeForm) -> bool {
         let of = |f: &PracticeForm| match self.kind {
-            ViewJob::Safety => PracticeForm { stops: f.stops, ..PracticeForm::default() },
-            ViewJob::Electrics
+            ViewJob::Safety | ViewJob::Stop => {
+                PracticeForm { stops: f.stops, worst: f.worst, samples: f.samples, ..PracticeForm::default() }
+            }
+            ViewJob::Electrics | ViewJob::Accuracy => PracticeForm { samples: f.samples, ..PracticeForm::default() },
+            ViewJob::Performance
             | ViewJob::Tolerances
             | ViewJob::CoupledMargins
             | ViewJob::Strength
@@ -105,13 +116,24 @@ pub fn study(
     config: &Config,
     form: &PracticeForm,
 ) -> Result<(Findings, Option<Config>), Message> {
+    let what = match kind {
+        ViewJob::Safety => Some(Study::Safety),
+        ViewJob::Stop => Some(Study::Stop(None)),
+        ViewJob::Electrics => Some(Study::Electrics),
+        ViewJob::Accuracy => Some(Study::Accuracy(accuracy::Settings::default())),
+        ViewJob::Performance => Some(Study::Performance),
+        _ => None,
+    };
+    if let Some(what) = what {
+        let samples = if what == Study::Performance { 0 } else { form.samples };
+        let how = How { stops: form.stops, worst: form.worst, samples, ..How::default() };
+        return practice::study(entry, config, config, what, how).map(|found| (found, None)).map_err(refused);
+    }
     let cfg = catalog::resolve(entry, config).map_err(refused)?;
     match kind {
         ViewJob::Tolerances => {
             tolerances::study(entry, &cfg, tolerances::Settings::default()).map(|f| (f, None)).map_err(refused)
         }
-        ViewJob::Safety => safety::study(entry, &cfg, form.stops).map(|f| (f, None)).map_err(refused),
-        ViewJob::Electrics => electrics::study(entry, config, &cfg).map(|f| (f, None)).map_err(refused),
         ViewJob::CoupledMargins => mimo::study(entry, config).map(|f| (f, None)).map_err(refused),
         ViewJob::Strength => strength::study(entry, config).map(|f| (f, None)).map_err(refused),
         ViewJob::FullPhysics => {
@@ -156,54 +178,54 @@ fn trace_of(file: &str, map: &str, motors: &[sim_core::MotorInfo]) -> Result<Tra
     Ok(trace)
 }
 
-impl Model {
-    fn practice_written(&mut self, path: &str, bytes: Result<Vec<u8>, Message>) {
-        let written = bytes.and_then(|bytes| {
-            sim_core::files::write_atomic(Path::new(path), bytes)
-                .map_err(|e| ("ui-report-failed", format!("{path}: {e}")))
-        });
-        self.messages.push(written.map_or_else(|e| e, |()| ("ui-project-written", path.to_string())));
-    }
+/// `bytes` written to `path`: what is said of it.
+pub(crate) fn written(path: &str, bytes: Result<Vec<u8>, Message>) -> Message {
+    let done = bytes.and_then(|bytes| {
+        sim_core::files::write_atomic(Path::new(path), bytes).map_err(|e| ("ui-report-failed", format!("{path}: {e}")))
+    });
+    done.map_or_else(|e| e, |()| ("ui-project-written", path.to_string()))
+}
 
+impl Model {
     /// Puts the keys that rest on estimates into the tab's inputs, for the full-physics study.
     pub fn assume(&mut self) {
-        let keys = self.made_with().map(|made| made.assumed.into_iter().map(|(key, ..)| key).collect());
+        let keys = self.made_with()().map(|made| made.assumed.into_iter().map(|(key, ..)| key).collect());
         self.inputs.practice.assumed = keys.unwrap_or_default();
     }
 
     /// The measuring runs and the instructions into `folder`.
     pub fn write_runs(&mut self, folder: &str) {
-        let files = catalog::resolve(self.entry, &self.config).and_then(|cfg| {
-            let runs = measure::plan(self.entry, &cfg)?;
-            Ok(measure::files((self.entry.build)(&cfg)?.as_ref(), &runs, &self.tr))
-        });
-        match files.map_err(refused) {
-            Ok(files) => {
-                for (name, bytes) in files {
-                    self.practice_written(&Path::new(folder).join(name).display().to_string(), Ok(bytes));
-                }
+        let (entry, config, tr, folder) = (self.entry, self.config.clone(), self.tr.clone(), folder.to_string());
+        self.write_soon(move || {
+            let files = catalog::resolve(entry, &config).and_then(|cfg| {
+                let runs = measure::plan(entry, &cfg)?;
+                Ok(measure::files((entry.build)(&cfg)?.as_ref(), &runs, &tr))
+            });
+            let path = |name: String| Path::new(&folder).join(name).display().to_string();
+            match files {
+                Ok(files) => files.into_iter().map(|(name, bytes)| written(&path(name), Ok(bytes))).collect(),
+                Err(e) => vec![refused(e)],
             }
-            Err(e) => self.messages.push(e),
-        }
+        });
     }
 
     /// The table of poses to measure into `path`.
     pub fn write_poses(&mut self, path: &str) {
-        let n = self.inputs.practice.poses;
-        let table = catalog::resolve(self.entry, &self.config).and_then(|cfg| calibrate::plan(self.entry, &cfg, n));
-        self.practice_written(path, table.map(String::into_bytes).map_err(refused));
+        let (entry, config, n) = (self.entry, self.config.clone(), self.inputs.practice.poses);
+        let path = path.to_string();
+        self.write_soon(move || {
+            let table = catalog::resolve(entry, &config).and_then(|cfg| calibrate::plan(entry, &cfg, n));
+            vec![written(&path, table.map(String::into_bytes).map_err(refused))]
+        });
     }
 
     pub fn write_study(&mut self, kind: ViewJob, path: &str) {
         let Some(study) = self.views.studied(kind) else { return };
-        let made = self.made_with().map_err(refused);
-        let file = made.and_then(|made| {
-            study
-                .findings
-                .report(self.tr.tr(self.entry.key), Some(&made), &self.tr)
-                .file(path, self.lang)
-                .map_err(refused)
+        let (made, tr, title) = (self.made_with(), self.tr.clone(), self.tr.tr(self.entry.key).to_string());
+        let (findings, path, lang) = (study.findings.clone(), path.to_string(), self.lang);
+        self.write_soon(move || {
+            let file = made().and_then(|made| findings.report(&title, Some(&made), &tr).file(&path, lang));
+            vec![written(&path, file.map_err(refused))]
         });
-        self.practice_written(path, file);
     }
 }

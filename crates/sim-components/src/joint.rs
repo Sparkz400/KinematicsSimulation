@@ -214,7 +214,7 @@ impl RotaryJoint {
     /// Stribeck rise to the breakaway, both under the same tanh, the viscous part is linear. For the friction view.
     pub fn friction_split(&self, speed: f64) -> [f64; 3] {
         let f = &self.friction;
-        let (s, seals) = ((speed / f.smoothing).tanh(), f.oil.powf(f.seal_exponent));
+        let (s, seals) = (crate::mech::smooth_sign(speed / f.smoothing), f.seals);
         [seals * f.coulomb * s, f.viscous * speed, (f.level(speed) - seals * f.coulomb) * s]
     }
 

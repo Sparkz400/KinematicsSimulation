@@ -1,14 +1,15 @@
-//! What is needed to build and commission the machine: `tolerances`, `safety`, `electrics`, `calibrate`, `measure` and `from-cad`; and what the
-//! machine bears: `coupled-margins`, `strength` and `full-physics`.
+//! What is needed to build and commission the machine: `tolerances`, `safety`, `stop`, `electrics`, `accuracy`, `performance`,
+//! `calibrate`, `measure` and `from-cad`; and what the machine bears: `coupled-margins`, `strength` and `full-physics`.
 
 use super::{
     Args, Failure, io, judged, load_trace, machine_and_config, named_config, output, read, text_and_configs, write_file,
 };
 use sim_components::finding::Findings;
+use sim_components::practice::{How, Study};
 use sim_components::provenance::Provenance;
 use sim_components::tolerances as fits;
 use sim_components::trace::{Trace, TraceError};
-use sim_components::{calibrate as calibration, electrics as wiring, measure as measuring, safety as guarding, step};
+use sim_components::{calibrate as calibration, measure as measuring, practice as commissioning, step};
 use sim_core::{Config, MachineEntry, Translations};
 use sim_machines::cad_machine::{Plan, joint_of};
 use std::io::Write;
@@ -54,13 +55,6 @@ pub(super) fn tolerances(args: &Args, tr: &Translations) -> Result<(), Failure> 
     tell(args, entry, &fits::study(entry, &cfg, settings)?, None, tr)
 }
 
-/// `safety <machine>`: the safety distance to the machine from its own stopping time (`sim_components::safety`).
-pub(super) fn safety(args: &Args, tr: &Translations) -> Result<(), Failure> {
-    let (entry, cfg) = machine_and_config(args)?;
-    let found = guarding::study(entry, &cfg, args.whole("--points", 20, 0, 10_000)?)?;
-    tell(args, entry, &found, None, tr)
-}
-
 /// `coupled-margins <machine>`: the stability of all motors' loops together at the cycle's poses (`sim_components::mimo`).
 pub(super) fn coupled_margins(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
@@ -90,10 +84,24 @@ pub(super) fn with_full_physics(
     Ok(sim_components::full_physics::study(entry, cfg, &assumed)?)
 }
 
-/// `electrics <machine>`: motor cables, supply, fuse and the cabinet's warmth over the cycle (`sim_components::electrics`).
-pub(super) fn electrics(args: &Args, tr: &Translations) -> Result<(), Failure> {
+/// `safety`, `stop --worst`, `electrics`, `accuracy --bands` and `performance <machine>`: one study of the machine as it is
+/// configured (`sim_components::practice::study`). `--points N` moments to stop at, `--nominal` without the worst case,
+/// `--bands` with the lowest and highest value of each row over `--samples N` (20) runs, from `--seed N`.
+pub(super) fn study(args: &Args, what: Study, tr: &Translations) -> Result<(), Failure> {
     let ((entry, named), (_, cfg)) = (named_config(args)?, machine_and_config(args)?);
-    tell(args, entry, &wiring::study(entry, &named, &cfg)?, None, tr)
+    if !args.flag("--bands")
+        && let Some(option) = ["--samples", "--seed"].into_iter().find(|o| args.option(o).is_some())
+    {
+        return Err(Failure("cli-error-bad-argument", option.into()));
+    }
+    let how = How {
+        stops: args.whole("--points", 20, 0, 10_000)?,
+        worst: !args.flag("--nominal"),
+        samples: if args.flag("--bands") { args.whole("--samples", 20, 1, 100_000)? } else { 0 },
+        seed: args.whole("--seed", 1, 0, super::MOST)? as u64,
+    };
+    let cfg = super::path_instead(args, entry, cfg)?;
+    tell(args, entry, &commissioning::study(entry, &named, &cfg, what, how)?, None, tr)
 }
 
 /// `calibrate <machine>`: `--plan N` poses to measure as a table, or with `--poses FILE` the arms' lengths and the motors'

@@ -1,5 +1,5 @@
-# What `tolerances`, `safety` and `electrics` take where a config does not say (`[tolerances]`, `[safety]`, `[wiring]`, `[cabinet]`). A config may set
-# every key; docs/config-reference.md says what each means.
+# What `tolerances`, `safety`, `stop`, `electrics` and `performance` take where a config does not say. A config may set
+# every key (a study names those it took from here); docs/config-reference.md says what each means.
 
 format_version = 1
 
@@ -26,12 +26,21 @@ straightness_m_per_m = 0.000015
 [safety]
 # [requirement] "light-curtain", "scanner", "two-hand" or "guard".
 device = "light-curtain"
+# [requirement] The edition of ISO 13855 that is calculated: "2010" or "2024".
+edition = "2010"
 # [estimate] A finger-safe curtain.
 detection_capability_m = 0.014
 # [estimate] The height of a scanner's field over the floor.
 field_height_m = 0.3
-# [estimate] A guard's opening: how far a hand gets through it (ISO 13857).
-guard_reach_m = 0.0
+# How far a hand gets through a guard's openings (ISO 13857); 0 for a guard without any. Where a config does not say, an arm up
+# to the shoulder, which openings from 40 to 120 mm let through (ISO 13857, reprinted by the BG ETEM).
+guard_reach_m = 0.85
+# A light curtain's upper edge over the floor; 0 for none given: reaching over it is then not judged. The upper edge of the
+# hazard zone over the floor; where only this one is missing, the height that asks for the largest distance is taken.
+curtain_top_m = 0.0
+hazard_height_m = 0.0
+# What the makers of the device and of the measuring instrument ask for on top (a scanner's tolerance, reflections).
+supplement_z_m = 0.0
 # [estimate] Response times: a type 4 curtain some 15 ms, a safety controller 20 to 50 ms, a drive's safe input some ms.
 device_response_s = 0.015
 controller_response_s = 0.03
@@ -40,6 +49,20 @@ drive_response_s = 0.01
 stop_category = 1
 # The distance the device is mounted at; 0 for none yet.
 distance_m = 0.0
+# The speed below which an axis counts as standing: 10 mm/s, the safe low speed of presses (EN 12622), and for a turning
+# axis the same at an arm of 1 m.
+standstill_speed_m_s = 0.01
+standstill_speed_rad_s = 0.01
+# [estimate] What an axis that has come to rest may still swing by on its belt and brake, from one turning point to the next:
+# 1 mm, and 1 mm at an arm of 1 m. A drive's safe operating stop (SOS) watches such a window while people are in the machine
+# (Siemens SINAMICS S120, Safety Integrated function manual). 0: it moves until its swing is slow too.
+standstill_window_m = 0.001
+standstill_window_rad = 0.001
+# How many times the torque gravity asks for a holding brake has to hold: the test torque of DGUV FBHM-005 (vertical axes).
+brake_reserve = 1.3
+# [estimate] What wear and oil leave of a brake's holding torque where the config has no [bounds] for it (DGUV FBHM-005 says that
+# it can fall below the nominal one, not by how much).
+brake_torque_low_share = 0.8
 
 [wiring]
 # [estimate] One value for every motor, or a list with one per motor. A cross-section of 0 is chosen by the study.
@@ -57,6 +80,21 @@ phases = 3
 supply_cable_length_m = 20.0
 supply_cable_mm2 = 0.0
 power_factor = 0.65
+# [estimate] A line or DC link choke, and the power factor with it (a current distortion of some 40 %, ABB Technical Note 060).
+line_choke = false
+power_factor_with_choke = 0.9
+# [estimate] The resistor that charges a drive's capacitors at switching on, for each drive of its own.
+precharge_ohm = 50.0
+# [estimate] The longest shielded motor cable of a drive whose maker's figure the catalogue does not have.
+motor_cable_max_m = 50.0
+# [estimate] The short-circuit current where the supply cable begins, what the breaker there can switch off, and the heat it lets
+# through at a short circuit (energy class 3; a B16 may let through 35 000 A^2 s at 6 kA, a C somewhat more).
+supply_short_circuit_ka = 10.0
+breaker_capacity_ka = 10.0
+breaker_let_through_a2s = 55000.0
+# [estimate] The air around the motors and the height above sea level, for the motors' torque.
+motor_ambient_c = 40.0
+altitude_m = 1000.0
 # [estimate] What else hangs on the supply: 24 V supplies, controller, fans.
 other_power_w = 200.0
 
@@ -75,5 +113,64 @@ max_inside_c = 40.0
 # [estimate] The heat of what is not a drive (24 V supplies, controller, contactors), and whether the braking resistors are inside.
 other_heat_w = 50.0
 resistor_inside = false
-# [estimate] A drive without a printed loss turns this share of its mean power into heat.
-drive_loss_share = 0.05
+# [estimate] The heat of a drive without a printed loss: what it takes at rest, and per ampere of its RMS current. Between Siemens'
+# S120 (50 W at 3 A to 310 W at 30 A) and S210 (69 W at 1.2 A to 204 W at 15 A).
+drive_loss_idle_w = 25.0
+drive_loss_w_per_a = 10.0
+
+# The stop function's performance level (ISO 13849-1).
+[stop_function]
+# [estimate] The risk: severity of the injury S1/S2, exposure F1/F2, whether it can be avoided P1/P2.
+severity = "S2"
+exposure = "F2"
+avoidance = "P1"
+# [estimate] How often the function is asked for, and how long the machine runs.
+operations_per_hour = 10.0
+hours_per_day = 16.0
+days_per_year = 250.0
+
+# Its three parts. `pfh_per_h` from the maker's data sheet; 0 calculates it from the architecture: the category, the mean time to a
+# dangerous failure of one channel in years (`mttfd_years`, one or a list, 0 for none), the cycles until a tenth of the parts
+# that wear failed dangerously (`b10d_cycles`, one or a list, 0 for none), the diagnostic coverage and the points
+# against failures of a common cause (Annex F).
+[stop_input]
+# [estimate] A type 4 light curtain.
+pfh_per_h = 0.0
+category = "4"
+mttfd_years = 100.0
+b10d_cycles = 0.0
+dc_avg = 0.99
+ccf_points = 65
+
+[stop_logic]
+# [estimate] A safety relay or controller.
+pfh_per_h = 0.0
+category = "4"
+mttfd_years = 100.0
+b10d_cycles = 0.0
+dc_avg = 0.99
+ccf_points = 65
+
+[stop_output]
+# [estimate] The drive's STO in series with a contactor at nominal load (B10d 1.3 million, ISO 13849-1 Table C.1), read back.
+pfh_per_h = 0.0
+category = "3"
+mttfd_years = 100.0
+b10d_cycles = 1.3e6
+dc_avg = 0.9
+ccf_points = 65
+
+[bounds]
+safety.device_response_s = [0.01, 0.03]
+safety.controller_response_s = [0.02, 0.05]
+safety.drive_response_s = [0.002, 0.02]
+wiring.power_factor = [0.55, 0.75]
+wiring.power_factor_with_choke = [0.85, 0.95]
+wiring.precharge_ohm = [20.0, 100.0]
+wiring.supply_short_circuit_ka = [3.0, 20.0]
+wiring.breaker_let_through_a2s = [35000.0, 110000.0]
+wiring.other_power_w = [100.0, 400.0]
+cabinet.heat_transfer_w_m2k = [5.0, 6.0]
+cabinet.other_heat_w = [30.0, 100.0]
+cabinet.drive_loss_idle_w = [5.0, 60.0]
+cabinet.drive_loss_w_per_a = [8.0, 16.0]

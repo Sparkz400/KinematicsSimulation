@@ -75,7 +75,7 @@ impl Key {
 pub(crate) enum Parameter {
     /// The measuring frame against the machine's: along x, y, z (m), then about them (rad).
     Frame(usize),
-    /// What a motor's reading lacks to its true angle.
+    /// What a motor's reading lacks to its true angle: true = reading + zero.
     Zero(usize),
     /// A dimension, of one leg or of the machine.
     Length(Key, Option<usize>),
@@ -83,8 +83,22 @@ pub(crate) enum Parameter {
 
 /// The tables whose lengths are no dimension of the kinematics; the search for those that move the tool
 /// (`dimensions`) would find that itself, only slower.
-const NOT_GEOMETRY: [&str; 10] =
-    ["ratings", "bounds", "start", "cycle", "effects", "safety", "wiring", "cabinet", "profile", "tolerances"];
+const NOT_GEOMETRY: [&str; 14] = [
+    "ratings",
+    "bounds",
+    "start",
+    "cycle",
+    "effects",
+    "safety",
+    "wiring",
+    "cabinet",
+    "profile",
+    "tolerances",
+    "stop_function",
+    "stop_input",
+    "stop_logic",
+    "stop_output",
+];
 /// A value that makes another's variance grow by more than this is not told apart from it and stays as the config has it.
 const TOLD_APART: f64 = 1e4;
 /// Every fifth pose is a check.
@@ -98,6 +112,8 @@ pub(crate) struct Model<'a> {
     /// The machine with the shared dimensions, or of the config where the legs have their own; then the legs' machines.
     pub(crate) machine: Box<dyn Machine>,
     pub(crate) legs: Vec<Box<dyn Machine>>,
+    /// How many metres of miss a radian counts as (`weigh`).
+    radian: f64,
 }
 
 impl<'a> Model<'a> {
@@ -105,7 +121,7 @@ impl<'a> Model<'a> {
         let machine = (entry.build)(cfg)?;
         let n = if machine.own_legs() { machine.motors().len() } else { 0 };
         let legs = (0..n).map(|_| (entry.build)(cfg)).collect::<Result<_, _>>()?;
-        Ok(Self { entry, cfg, parameters: Vec::new(), values: Vec::new(), machine, legs })
+        Ok(Self { entry, cfg, parameters: Vec::new(), values: Vec::new(), machine, legs, radian: 1.0 })
     }
 
     /// The machine with the dimensions of `leg` (`None`: the shared ones).
@@ -203,9 +219,33 @@ impl<'a> Model<'a> {
         out
     }
 
-    /// The misses of all poses in a row. Metres and radians count alike: a milliradian as a millimetre.
+    /// The misses of all poses in a row, in metres: an angle's times `radian`.
     fn residuals(&self, poses: &[&Pose]) -> Vec<f64> {
-        poses.iter().flat_map(|p| self.misses(p)).flatten().collect()
+        let axes = self.machine.axes();
+        let weighed = |p: &&Pose| -> Vec<f64> {
+            let of = self.misses(p).into_iter().zip(axes);
+            of.filter_map(|(v, a)| v.map(|v| if a.unit == "rad" { self.radian * v } else { v })).collect()
+        };
+        poses.iter().flat_map(weighed).collect()
+    }
+
+    /// Lets each kind count by its own scatter: a radian as many metres as the places' RMS miss has against the angles'.
+    /// Kept where one of them was not measured or fits to the last digit. Whether it changed by more than a hundredth.
+    fn weigh(&mut self, poses: &[&Pose]) -> bool {
+        let axes = self.machine.axes().to_vec();
+        let mut sums = [(0.0, 0usize); 2];
+        for (v, a) in poses.iter().flat_map(|p| self.misses(p).into_iter().zip(&axes)) {
+            if let Some(v) = v {
+                let sum = &mut sums[usize::from(a.unit == "rad")];
+                *sum = (sum.0 + v * v, sum.1 + 1);
+            }
+        }
+        let [place, angle] = sums.map(|(sum, n)| (sum / n.max(1) as f64).sqrt());
+        if place < 1e-11 || angle < 1e-11 {
+            return false;
+        }
+        let before = std::mem::replace(&mut self.radian, (place / angle).clamp(1e-3, 1e3));
+        (self.radian / before - 1.0).abs() > 0.01
     }
 }
 
@@ -568,7 +608,14 @@ pub fn fit(entry: &MachineEntry, cfg: &Config, poses: &[Pose], known_frame: bool
             add(Parameter::Length(key.clone(), *leg), key.get(&cfg).unwrap_or(0.0));
         }
     }
-    let errors = solve(&mut model, &fitted)?;
+    let mut errors = solve(&mut model, &fitted)?;
+    // Places and angles have scatters of their own: weighed by them and fitted again until the weight stays.
+    for _ in 0..10 {
+        if !model.weigh(&fitted) {
+            break;
+        }
+        errors = solve(&mut model, &fitted)?;
+    }
     let after = spreads(&model);
 
     let mut found = Findings::new("calibrate-title");
@@ -592,7 +639,7 @@ pub fn fit(entry: &MachineEntry, cfg: &Config, poses: &[Pose], known_frame: bool
     // Kept out of the fit and yet no better: the values found are not the machine's.
     let rejected = found.rows.iter().any(|r| r.ok == Some(false));
     let mut config = given.clone();
-    let mut means: Vec<(Key, f64, usize)> = Vec::new();
+    let mut means: Vec<(Key, f64, usize, f64)> = Vec::new();
     let mut unknown = [Vec::new(), Vec::new(), Vec::new()];
     for ((p, value), error) in model.parameters.iter().zip(&model.values).zip(&errors) {
         let (quantity, of, unit) = match p {
@@ -601,9 +648,11 @@ pub fn fit(entry: &MachineEntry, cfg: &Config, poses: &[Pose], known_frame: bool
             Parameter::Zero(k) => ("zero_offset", motors[*k].0.to_string(), if motors[*k].1 { "m" } else { "rad" }),
             Parameter::Length(key, leg) => {
                 let of = leg.map_or(key.name(), |k| format!("{} {}", key.name(), motors[k].0));
+                // One the poses do not show stays as the config has it, without an error.
+                let square = error.map_or(0.0, |e| e * e);
                 match means.iter_mut().find(|m| m.0 == *key) {
-                    Some(m) => (m.1, m.2) = (m.1 + value, m.2 + 1),
-                    None => means.push((key.clone(), *value, 1)),
+                    Some(m) => (m.1, m.2, m.3) = (m.1 + value, m.2 + 1, m.3 + square),
+                    None => means.push((key.clone(), *value, 1, square)),
                 }
                 ("dimension", of, key.unit())
             }
@@ -623,8 +672,14 @@ pub fn fit(entry: &MachineEntry, cfg: &Config, poses: &[Pose], known_frame: bool
             found.rows.push(Finding::new("dimension_change", of, change, unit).with_error(*error));
         }
     }
-    for (key, sum, n) in means.into_iter().filter(|_| !rejected) {
-        key.set(&mut config, sum / n as f64)?;
+    let mut within = Vec::new();
+    for (key, sum, n, squares) in means.into_iter().filter(|_| !rejected) {
+        let (mean, error) = (sum / n as f64, squares.sqrt() / n as f64);
+        // Written all the same: the values were fitted together, one of them left out would spoil the others.
+        if (mean - key.get(&cfg).unwrap_or(mean)).abs() < error {
+            within.push(key.name());
+        }
+        key.set(&mut config, mean)?;
     }
     (entry.build)(&config)?;
     let keys = ["calibrate-not-told-frame", "calibrate-not-told-zeros", "calibrate-not-told-apart"];
@@ -634,7 +689,7 @@ pub fn fit(entry: &MachineEntry, cfg: &Config, poses: &[Pose], known_frame: bool
     let mut misses: Vec<(f64, usize)> = poses
         .iter()
         .enumerate()
-        .map(|(i, p)| (model.misses(p).iter().flatten().map(|v| v * v).sum::<f64>().sqrt(), i + 1))
+        .map(|(i, p)| (model.residuals(&[p]).iter().map(|v| v * v).sum::<f64>().sqrt(), i + 1))
         .collect();
     misses.sort_by(|a, b| a.0.total_cmp(&b.0));
     // Of evenly noisy poses the worst of some hundred is about three times the middle one.
@@ -645,6 +700,9 @@ pub fn fit(entry: &MachineEntry, cfg: &Config, poses: &[Pose], known_frame: bool
     }
     if rejected {
         found.note("calibrate-rejected", "");
+    }
+    if !within.is_empty() {
+        found.note("calibrate-within-error", within.join(", "));
     }
     if !model.legs.is_empty() {
         found.note("calibrate-legs", "");

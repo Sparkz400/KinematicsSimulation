@@ -36,6 +36,17 @@ Source: [`integrate.rs`](../crates/sim-core/src/integrate.rs).
 
 Classical fourth-order Runge-Kutta with `sim.substeps` (4) sub-steps per base step, so the mechanical step is 15.6 µs. The integrator treats the state as one vector and does not know which entries are positions. The simulation (`Sim::step` in [`sim.rs`](../crates/sim-components/src/sim.rs)) hands it the machine's state with seven entries per drive appended (`WINDING_STATES`), and one more for the work of an obstacle's push (`effects.crash`). For the servo the first four are the winding current and, from zero at the start of the step, the electrical energy ∫ u i dt, the copper loss ∫ R i² dt and the shaft work ∫ τ ω dt; the other three rest. A stepper and an induction motor keep their phase currents or fluxes there. The machine and the core know nothing of the windings; the drive gives their rates (`DriveParams::winding_rates`).
 
+**The winding's own part is exact** (since 23 December 2026). A servo's current, and each of a stepper's two, settles with its winding's time constant L / R: i' = −λ i + n(t, x), λ = R / L, with the voltage held over the step and the back-EMF and the couplings in n. The sub-steps take −λ i out of the Runge-Kutta scheme by its integrating factor (Lawson's method, `Rk4::step_relaxing`), about the value the current would settle at under its rate at the start of the sub-step. With k₁ to k₄ the stages' whole rates, E = e^{−λ h / 2} and F(t) = (1 − e^{−λ t}) / λ, only what changes within the sub-step is left to the scheme, mᵢ = kᵢ − k₁ + λ (iᵢ − i₁):
+
+```text
+i₂  = i + F(h/2) k₁
+i₃  = i + F(h/2) k₁ + h/2 m₂
+i₄  = i + F(h) k₁ + h E m₃
+i⁺  = i + F(h) k₁ + h/6 (2 E (m₂ + m₃) + m₄)
+```
+
+At a constant speed the current is exact whatever h λ is, and the scheme keeps the fourth order in everything else, the energies ∫ u i dt, ∫ R i² dt and ∫ τ ω dt among them, which the plain stages integrate with the same currents. The reference point matters: about u / R, the back-EMF left to the scheme, the drive's trace was off the independent reference by 1e-8 of its peak, a hundred times the plain scheme's error (`the_drive_with_delays_filters_feedforward_and_limits_matches_the_python_reference`). Solving the winding exactly between two half steps of the rest (Strang's splitting) keeps only the second order and the energies apart by as much: the test `the_relaxing_step_keeps_the_order_and_the_energy_a_splitting_loses` halves the step of a motor on a winding and finds the error falling at least 16 times with the one and 4 times with the other. An induction motor's four fluxes, which the frame's turning couples, stay in the plain scheme.
+
 Assumptions: the winding voltages are held over a base step (zero-order hold), as an inverter would; the torque follows the current within the step. Friction, backlash and belt slack are not handled as events; they are integrated through with the fixed step. The step-size test (halving the step changes the travel by less than 1 %) is what justifies that.
 
 ## Belt sections
@@ -765,7 +776,7 @@ The stop's state (the SS1 timer, the brakes' timer) is the controller's and goes
 | `a_hanging_axis_sags_by_hand_while_its_brake_engages` | upright, 39.227 N weight less 10 N friction on 6.125 kg: 2.1473 mm in 0.03 s (480 steps) | within 2 % |
 | `a_category_1_stop_brings_the_hand_calculated_energy_to_the_dc_link` | 3.0625 J less 0.0593 J copper loss: 470 µF to 191.95 V; 4.7 µF: the resistor 2.9412 J | within 0.3 V and 2 % |
 
-**Stopping distance** (`sim-cli stop MACHINE [--category N] [--points N]`, `stop::study`): the cycle (or the `[path]`, or `--path FILE`) runs once; the moments where each tool axis is fastest, where the machine's kinetic plus potential energy (`Machine::energy`) is largest, and N moments evenly over the pass (20 by default) are kept as snapshots of a second, identical run, and from each the stop is run until every axis stays below a hundredth of its speed limit for 0.1 s (a carriage ringing on its belt and brake after the torque is off is not travelling any more), at most for its horizon: three times the longest of the drives' OFF3 ramps from the motors' speeds at the trigger (`drive.off3_ramp_s` counts from the rated speed) plus the brakes' engagement delay and each tool axis's speed over its acceleration limit, at least 3 s, plus the 0.1 s. A stop still moving then has not ended (`Stop::ended`, the CSV's `stood`): its distance and time are what it had come to, and both `stopping-distance` and `stop-dc-link` fail. Until 13 December 2026 every stop was cut at 3 s (the winder's category 1 stop on its 5 s OFF3 ramp read 3.0 s, its stop now 4.97 s; it also leaves the web's range, so it fails on that); the single axis on a 5 s ramp from 1 m/s 1.872 m (by hand 1.870 m at 3 s) and now 1.996 m in 3.93 s (by hand 1.990 m, 3.98 s; `a_stop_on_a_five_second_ramp_is_followed_until_it_stands`). A coast without friction or brake ends no stop and fails (`a_stop_that_does_not_end_is_flagged_and_fails_the_stopping_distance`). Per stop: how far the tool got from where it was at the trigger, over the axes in metres (over all axes on a machine without one), and how far each axis got, the farthest (not the path, so that ringing does not add up), the stopping time, the peak deceleration over 1 ms, whether an axis went beyond its range by more than `Machine::setpoint_slack` (a hard stop), the DC link's peak voltage and the braking resistors' energy, and whether a drive tripped (it then coasts, as a disabled drive). The worst is the stop with the longest tool distance; `stopping-distance` judges it against `ratings.max_stopping_distance_m` where the config has it (on a machine without an axis in m, where the distance is in rad, against `ratings.max_stopping_angle_rad`), and fails whenever any stop went into a hard stop, since the end stop cuts that stop's distance short, and `stop-dc-link` (with `effects.dc_link`) the stops' highest DC link voltage against the trip level, failed when a stop tripped a drive.
+**Stopping distance** (`sim-cli stop MACHINE [--category N] [--points N]`, `stop::study`): the cycle (or the `[path]`, or `--path FILE`) runs once; the moments where each tool axis is fastest, where the machine's kinetic plus potential energy (`Machine::energy`) is largest, and N moments evenly over the pass (20 by default) are kept as snapshots of a second, identical run, and from each the stop is run until every axis stays below 10 mm/s or 0.01 rad/s for 0.1 s (`safety.standstill_speed_m_s`, `_rad_s`: an absolute speed, as a share of the axis's own would call a fast axis standing that still hurts; an axis that has turned round and swings on its belt and brake stands while it stays within 1 mm or 1 mrad of where it last turned, `safety.standstill_window_m`, `_rad`, as a drive's safe operating stop watches a place), at most for its horizon: three times the longest of the drives' OFF3 ramps from the motors' speeds at the trigger (`drive.off3_ramp_s` counts from the rated speed) plus the brakes' engagement delay and each tool axis's speed over its acceleration limit, at least 3 s, plus the 0.1 s. A stop still moving then has not ended (`Stop::ended`, the CSV's `stood`): its distance and time are what it had come to, and both `stopping-distance` and `stop-dc-link` fail. Until 13 December 2026 every stop was cut at 3 s (the winder's category 1 stop on its 5 s OFF3 ramp read 3.0 s, its stop now 4.90 s; it also leaves the web's range, so it fails on that); the single axis on a 5 s ramp from 1 m/s 1.872 m (by hand 1.870 m at 3 s) and now 1.992 m in 3.93 s (by hand 1.990 m, 3.98 s; `a_stop_on_a_five_second_ramp_is_followed_until_it_stands`). A coast without friction or brake ends no stop and fails (`a_stop_that_does_not_end_is_flagged_and_fails_the_stopping_distance`). Per stop: how far the tool got from where it was at the trigger, over the axes in metres (over all axes on a machine without one), and how far each axis got, the farthest (not the path, so that ringing does not add up), the stopping time, the peak deceleration over 1 ms, whether an axis went beyond its range by more than `Machine::setpoint_slack` (a hard stop), the DC link's peak voltage and the braking resistors' energy, and whether a drive tripped (it then coasts, as a disabled drive). The worst is the stop with the longest tool distance; `stopping-distance` judges it against `ratings.max_stopping_distance_m` where the config has it (on a machine without an axis in m, where the distance is in rad, against `ratings.max_stopping_angle_rad`), and fails whenever any stop went into a hard stop, since the end stop cuts that stop's distance short, and `stop-dc-link` (with `effects.dc_link`) the stops' highest DC link voltage against the trip level, failed when a stop tripped a drive.
 
 ## T-gantry
 
@@ -2784,25 +2795,55 @@ table of additive setpoints is up to its controller.
 
 ## Safety distance
 
-T is the longest stop of `stop::study` over the cycle plus the three response times, d the detection capability, H the field's height (mm and
-s; ISO 13855:2010). Light curtain, d ≤ 40 mm: S = 2000 T + 8 (d - 14), at least 100; above 500 mm S = 1600 T + 8 (d - 14), at least 500. 40 < d ≤ 70 mm: S = 1600 T + 850. Scanner:
-S = 1600 T + max(1200 - 0.4 H, 850) with H ≥ 15 (d - 50). Two hands: S = 1600 T + 250. Guard: S = 1600 T + its reach. A
+T is the longest stop over the cycle plus the three response times, d the detection capability, H the field's height (mm and s). The longest
+stop is the worst found within the bounds (`stop::worst_case`): payload from 0 to its highest, everything with `[bounds]`, a holding brake's torque from 80 %;
+each alone at both ends, stopped where the config stops longest and farthest, then all that made it worse at once, stopped at every moment. A
+search, no proof. An axis stands once it stays below 10 mm/s or 0.01 rad/s for 0.1 s, or swings within the standstill window.
+
+ISO 13855:2010. Light curtain, d ≤ 40 mm: S = 2000 T + 8 (d - 14), at least 100; above 500 mm S = 1600 T + 8 (d - 14), at least 500. 40 < d ≤ 70 mm:
+S = 1600 T + 850. Reaching over the upper edge: the same with C_RO of the standard's Table 1 as supplement, the next lower edge and the worse of the two
+neighbouring hazard heights; the larger S counts. Scanner: S = 1600 T + max(1200 - 0.4 H, 850) with H ≥ 15 (d - 50). Two hands: S = 1600 T + 250. Guard: S = 1600 T + its reach. A
 stop that does not end, or ends at an end stop, gives no distance.
+
+ISO 13855:2024, after DGUV FBHM-072 and dswerk.de: curtain 12 (d - 40) + 208 for 40 < d ≤ 55 mm, 850 up to 120 mm; scanner 1200 at any height; two hands 550; plus the makers'
+supplement. How that edition chooses between 1600 and 2000 mm/s was not found in a public source: it is taken as in 2010.
+
+## Holding brake reserve
+
+`brake-reserve`, per motor with a holding brake that gravity pulls: the torque at rest without friction, the highest over ends and middles of the
+strokes and then along each axis from the worst place, at most M_low / 1.3. M_low is the low end of the brake torque's `[bounds]`, else 0.8 M. Both numbers are settings
+(`[safety]`).
+
+## Performance level
+
+Per part MTTFd = 1 / (Σ 0.1 n / B10d + Σ 1 / MTTFd_i), n the operations a year; at most 100 years, in category 4 2500. Its dangerous failures per hour are the row at or below
+in ISO 13849-1:2015 Table K.1 (as Omron reprints it), for a diagnostic coverage of 60, 90 or 99 %; categories B and 1 are 1 / (MTTFd · 8760 h). A part whose category's demands on
+MTTFd, coverage or common cause are not met has no level. In a row the failures add up; the level is that of the sum, at most the weakest part's. Wearing parts are
+due after B10d / n, at most 20 years. Not looked at: software, systematic failures, how category 2 is tested.
 
 ## Cables and cabinet
 
 A cable's cross-section is the smallest whose current for the way it lies (IEC 60204-1), times the factors for the air's temperature and for bundling,
 is at least the motor's rated current, or the cycle's RMS where that is higher. One conductor has 0.02063 Ω mm²/m (copper at 70 °C) times length over cross-section; three times that goes onto the
 winding resistance of the model, whose loss is R i² with a phase's RMS current, and the cycle is run again. The line current is
-P / (√phases · U · power factor) each millisecond, P the drives' power, their losses and the rest. The fuse is the smallest breaker of characteristic C
-above the RMS current whose instant trip (5 times its rated current) lies above the peak. The cabinet settles at its air's temperature plus heat over k A, with A after IEC 60890:
+P / (√phases · U · power factor) each millisecond, P the drives' power, their losses and the rest. The drives' power is what the simulated rectifiers draw less what a line module
+feeds back (`effects.dc_link`); without the DC link it is Σ max(P_k, 0), as a rectifier gives nothing back. A drive without a printed loss is taken at 25 W + 10 W/A · I_RMS.
+
+The breaker is the smallest of characteristic C whose rated current I_n is above the RMS current, whose instant trip 5 I_n is above the peak and the inrush, and whose bimetal
+holds: one body with x' = (i² - x) / 4.574 s, repeated over the pass, below (1.13 I_n)². The time constant is the quickest IEC 60898-1 allows (2.55 I_n held for 1 s from cold). Inrush: √2 U / R
+of the precharge resistor, one per rectifier. Short circuit: the supply as a reactance, the cable cold for the highest current; line to earth, warm, for the lowest, without the
+standard's voltage factor c. From 10 I_n on the breaker switches off within 0.1 s; allowed are 0.4 s up to 32 A and 5 s beyond (IEC 60364-4-41, 230 V to earth). The cable survives
+with √(I²t) / 115 mm². The supply cable is the smallest that carries the breaker, keeps the voltage drop, is switched off in time and survives. Distortion: √((0.98 / λ)² - 1), λ the
+power factor. A motor keeps 0.67 to 1 of its torque by air and altitude (Siemens' table for 1FK7 and 1FT7, taken for every motor; what it gives above 1 is not used).
+
+The cabinet settles at its air's temperature plus heat over k A, with A after IEC 60890:
 free 1.8 h (w + d) + 1.4 w d, on a wall 1.4 w (h + d) + 1.8 d h. Where that is too warm: 3.1 P / ΔT m³/h of air, or a cooler for what the
 walls do not carry.
 
 ## Geometric calibration
 
 Least squares over measured minus computed tool pose, by Gauss-Newton with difference quotients of the machine's own `forward`, over the dimensions in the config, a zero offset per motor and the measuring
-device's frame (all six values, or two shifts and one turn for a machine in a plane). Angles count the short way round. On a machine whose motors each drive a leg of their own, each leg has its own dimensions and the pose is the one all legs agree on.
+device's frame (all six values, or two shifts and one turn for a machine in a plane). Angles count the short way round. Metres and radians are weighed by how far each kind misses after the fit, refitted until the ratio stands: a poor angle does not spoil a good place, and the standard errors are of each kind's own scatter. A motor's zero is what is added to the encoder's angle for the true one. On a machine whose motors each drive a leg of their own, each leg has its own dimensions and the pose is the one all legs agree on.
 Every fifth pose is held out and only checked. Values the poses cannot separate are left at the config's and named.
 
 ## Manufacturing and assembly tolerances

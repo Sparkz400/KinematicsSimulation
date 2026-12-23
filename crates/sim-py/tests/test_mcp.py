@@ -59,7 +59,7 @@ def test_the_tools_are_listed_with_descriptions():
         "config_diff", "check_sizing", "analyze_cycle", "run_path", "find_motor", "find_part", "optimise_cycle", "loop_margins",
         "positioning_accuracy", "sensitivity", "write_report", "export_fmu", "list_faults", "inject_fault", "clear_faults",
         "explain_checks", "why_this_cycle_time", "best_order_and_place", "design_machine", "line_of_machines", "check_project", "export_cad", "linear_model", "error_budget", "learn_cycle", "export_shell",
-        "tolerances", "safety_distance", "cables_and_cabinet", "made_with", "stability_of_all_loops", "strength_of_parts", "full_physics", "calibrate_geometry",
+        "tolerances", "safety_distance", "stopping_time", "performance_level", "cables_and_cabinet", "made_with", "stability_of_all_loops", "strength_of_parts", "full_physics", "calibrate_geometry",
         "tool_capability", "stand_and_profiles",
         "run_with_faults",
     }
@@ -615,6 +615,8 @@ def test_safety_cabinet_and_calibration_answer():
         ("safety_distance", {"session": "p", "stops": 2}),
         ("cables_and_cabinet", {"session": "p"}),
         ("calibrate_geometry", {"session": "p", "poses": 6}),
+        ("stopping_time", {"session": "p", "stops": 2, "category": 1, "bands": 2}),
+        ("performance_level", {"session": "p"}),
         ("tolerances", {"session": "p", "poses": 2, "samples": 200}),
         ("error_budget", {"session": "p"}),
         ("set_config_values", {"session": "p", "values": {"tolerances.class": "f"}}),
@@ -623,9 +625,16 @@ def test_safety_cabinet_and_calibration_answer():
     values = {row["quantity"]: row["value"] for row in said[1]["rows"] + said[2]["rows"]}
     assert values["safety_distance"] > 0.1 and values["fuse"] >= 2 and values["cabinet_temperature"] > 30
     assert len(said[3]["table"].splitlines()) == 7 and "measured." in said[3]["table"].splitlines()[0]
-    built = {(row["quantity"], row["of"]): row["value"] for row in said[4]["rows"]}
+    # A stop's time lies in the band of its runs; what nobody gave is named, for the client to ask for.
+    time = next(r for r in said[4]["rows"] if r["quantity"] == "stopping_time" and not r["of"])
+    assert 0 < time["low"] <= time["value"] <= time["high"]
+    levels = {r["quantity"]: r for r in said[5]["rows"]}
+    assert levels["performance_level"]["limit"] == levels["required_performance_level"]["value"]
+    for r in (said[1], said[2], said[5]):
+        assert "Not given in the configuration" in r["notes"]
+    built = {(row["quantity"], row["of"]): row["value"] for row in said[6]["rows"]}
     assert 0 < built["tolerance_mean", "workspace"] < built["tolerance_95", "workspace"]
-    assert not any("geometry_um" in m for m in said[5]["moments"]) and all(m["geometry_um"] > 0 for m in said[7]["moments"])
+    assert not any("geometry_um" in m for m in said[7]["moments"]) and all(m["geometry_um"] > 0 for m in said[9]["moments"])
 
 
 def test_linear_model_writes_a_script_and_names_its_states(tmp_path, monkeypatch):

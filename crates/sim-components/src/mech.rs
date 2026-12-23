@@ -581,6 +581,19 @@ fn presliding_on(held: f64, travel: f64, level: f64, stiffness: f64) -> f64 {
     slides + (held - slides) * (-stiffness * travel.abs() / level).exp()
 }
 
+/// exp(-x^2), the fall of a Stribeck curve. Far out (the usual case of a moving axis) it is 0 without the library's
+/// exponential: beyond x^2 = 746 to the bit, as the smallest number is exp(-745.13).
+fn bell(x: f64) -> f64 {
+    let square = x.powi(2);
+    if square > 746.0 { 0.0 } else { (-square).exp() }
+}
+
+/// tanh, for the smoothed signs that are mostly far out: +-1 to the bit from 20 on, where 1 - tanh = 2 exp(-40) = 8.5e-18
+/// is less than half the last place below 1 (5.6e-17).
+pub fn smooth_sign(x: f64) -> f64 {
+    if x.abs() >= 20.0 { 1f64.copysign(x) } else { x.tanh() }
+}
+
 /// LuGre friction contact: Coulomb, viscous, stiction and the Stribeck drop between them,
 /// with one internal state s (the bristle deflection).
 #[derive(Debug, Clone)]
@@ -632,7 +645,7 @@ impl Lugre {
 
     /// Sliding level g(v) = Fc + (Fs - Fc) exp(-(v/vs)^2), times the load scale.
     pub fn level(&self, v: f64, load_scale: f64) -> f64 {
-        load_scale * (self.coulomb + (self.stiction - self.coulomb) * (-(v / self.stribeck_v).powi(2)).exp())
+        load_scale * (self.coulomb + (self.stiction - self.coulomb) * bell(v / self.stribeck_v))
     }
 
     /// The bristles' damping at a speed: sigma1, and with effects.bristle_damping_fade sigma1 exp(-(v / v_d)^2) with v_d a
@@ -646,7 +659,7 @@ impl Lugre {
         if !self.damping_fade {
             return self.sigma1;
         }
-        self.sigma1 * (-(v / (BRISTLE_DAMPING_SPEED * self.stribeck_v)).powi(2)).exp()
+        self.sigma1 * bell(v / (BRISTLE_DAMPING_SPEED * self.stribeck_v))
     }
 
     /// Returns (friction force opposing positive v, ds/dt).
@@ -803,6 +816,9 @@ pub struct ShaftFriction {
     pub oil: f64,
     /// The exponent of the seals' levels on `oil` (0 without effects.thermal_feedback).
     pub seal_exponent: f64,
+    /// `oil` to the power `seal_exponent`, the seals' factor on both levels, worked out where `oil` is set (`set_oil`):
+    /// the integrator asks for the level at every stage.
+    pub seals: f64,
     /// With a stiffness above 0 (a slide's effects.slide_presliding), the level is a presliding state of its own in
     /// place of the tanh: Dahl's law, the force over the travel since the last step's end (`presliding_force`). 0: none.
     pub presliding: f64,
@@ -821,6 +837,7 @@ impl ShaftFriction {
         drag: GearDrag::NONE,
         oil: 1.0,
         seal_exponent: 0.0,
+        seals: 1.0,
         presliding: 0.0,
         anchor: [f64::NAN, 0.0],
     };
@@ -830,6 +847,9 @@ impl ShaftFriction {
         let coulomb = if on { cfg.non_negative("motor.friction_coulomb_nm")? } else { 0.0 };
         let breakaway = cfg.non_negative("motor.friction_breakaway_nm")?;
         let feedback = ThermalFeedback::from_config(cfg)?;
+        // With the feedback, at ambient; the machine follows the gearbox's temperature (`set_oil`).
+        let oil = feedback.as_ref().map_or(1.0, |t| t.viscosity_factor(0.0));
+        let seal_exponent = feedback.map_or(0.0, |t| t.seal_exponent);
         Ok(Self {
             coulomb,
             viscous: if on { cfg.non_negative("motor.friction_viscous_nm_s_rad")? } else { 0.0 },
@@ -838,9 +858,9 @@ impl ShaftFriction {
             stiction: if on && cfg.bool("effects.motor_stiction")? { breakaway.max(coulomb) } else { coulomb },
             stribeck: cfg.positive("motor.friction_stribeck_rad_s")?,
             drag: GearDrag::from_config(cfg)?,
-            // With the feedback, at ambient; the machine follows the gearbox's temperature (`set_oil`).
-            oil: feedback.as_ref().map_or(1.0, |t| t.viscosity_factor(0.0)),
-            seal_exponent: feedback.map_or(0.0, |t| t.seal_exponent),
+            oil,
+            seal_exponent,
+            seals: oil.powf(seal_exponent),
             ..Self::NONE
         })
     }
@@ -848,20 +868,22 @@ impl ShaftFriction {
     /// With effects.thermal_feedback: the gearbox's lubricant at nu / nu_ref = `oil` (`ThermalFeedback::viscosity_factor`
     /// of the gearbox's rise).
     pub fn set_oil(&mut self, oil: f64) {
-        self.oil = oil;
+        (self.oil, self.seals) = (oil, oil.powf(self.seal_exponent));
     }
 
     /// The sliding level at `speed`: Fc + (Fs - Fc) exp(-(w / ws)^2), times the seals' temperature factor.
     pub fn level(&self, speed: f64) -> f64 {
-        let stribeck = (self.stiction.max(self.coulomb) - self.coulomb) * (-(speed / self.stribeck).powi(2)).exp();
-        self.oil.powf(self.seal_exponent) * (self.coulomb + stribeck)
+        let stribeck = (self.stiction.max(self.coulomb) - self.coulomb) * bell(speed / self.stribeck);
+        self.seals * (self.coulomb + stribeck)
     }
 
     /// Torque opposing a positive speed.
     /// The gearbox's drag acts on the rotor with the seals' friction (every machine has this one call on its rotor), but
     /// its loss is the gearbox's: the machines book `drag_power` in the gearbox's loss, which warms the gearbox.
     pub fn torque(&self, speed: f64) -> f64 {
-        self.level(speed) * (speed / self.smoothing).tanh() + self.viscous * speed + self.drag.torque(speed, self.oil)
+        self.level(speed) * smooth_sign(speed / self.smoothing)
+            + self.viscous * speed
+            + self.drag.torque(speed, self.oil)
     }
 
     /// The power the gearbox's drag (effects.gearbox_drag) takes at a rotor speed, W: the gearbox's loss, not the motor's.
@@ -938,6 +960,9 @@ impl Ripple {
 
     /// Torque at the shaft for a torque produced by the current.
     pub fn apply(&self, torque: f64, angle: f64) -> f64 {
+        if self.ripple == 0.0 && self.cogging == 0.0 {
+            return torque;
+        }
         torque * (1.0 + self.ripple * (self.ripple_order * angle).sin())
             + self.cogging * (self.cogging_order * angle).sin()
     }
@@ -1186,6 +1211,15 @@ pub fn settled_loss<T: AsRef<[f64]>>(start: T, mut next: impl FnMut(&T) -> T) ->
     loss
 }
 
+/// A gearbox at one place of the nut on its screw (`Gearbox::here`): its springs there (`Gearbox::at`), the shaft's
+/// compliance beyond the reference's and its slope along the travel, and `TravelCompliance::dampers` there.
+struct Here<'a> {
+    gear: std::borrow::Cow<'a, Gearbox>,
+    dc: f64,
+    slope: f64,
+    dampers: Option<[f64; 4]>,
+}
+
 impl Gearbox {
     pub fn from_config(cfg: &Config) -> Result<Self> {
         // A negative backlash would turn the dead zone inside out (and `clamp` panics on that).
@@ -1254,8 +1288,16 @@ impl Gearbox {
     /// does (`hysteresis_place`). The mesh friction's bristle, a stiffness of the gear's own flanks as the hysteresis's
     /// Dahl stiffness is, follows K1 as well: sigma_m r (its bound follows the spring's force there).
     pub fn at(&self, travel: f64) -> std::borrow::Cow<'_, Self> {
-        let Some(t) = self.travel else { return std::borrow::Cow::Borrowed(self) };
-        let dc = t.delta(travel).0;
+        self.here(travel).gear
+    }
+
+    /// `at` with the shaft's compliance and dampers it was worked out from, for the forces of one moment that all need
+    /// them: worked out once a call, as the integrator asks at every stage.
+    fn here(&self, travel: f64) -> Here<'_> {
+        let Some(t) = self.travel else {
+            return Here { gear: std::borrow::Cow::Borrowed(self), dc: 0.0, slope: 0.0, dampers: None };
+        };
+        let (dc, slope) = t.delta(travel);
         let series = |k: f64| 1.0 / (1.0 / k + dc);
         let r = series(self.stiffness) / self.stiffness;
         let mut here = Self {
@@ -1271,14 +1313,20 @@ impl Gearbox {
             ..self.clone()
         };
         // At the reference itself the build's dampers, to the bit.
-        if let Some([b, arm, tau, _]) = t.dampers(dc).filter(|_| dc != 0.0) {
+        let dampers = t.dampers(dc);
+        if let Some([b, arm, tau, _]) = dampers.filter(|_| dc != 0.0) {
             if self.relax_stiffness > 0.0 {
                 (here.damping, here.relax_stiffness, here.relax_time) = (b, arm, tau);
             } else {
                 here.damping = b + arm * tau;
             }
         }
-        std::borrow::Cow::Owned(here)
+        Here { gear: std::borrow::Cow::Owned(here), dc, slope, dampers }
+    }
+
+    /// `here` where the rotor has turned the nut to (`nut`).
+    fn here_at(&self, rotor_angle: f64) -> Here<'_> {
+        self.here(self.nut(rotor_angle))
     }
 
     /// The gear where the screw behind it is softest over the joint's travel `lo..=hi` (`at`): the shaft's compliance
@@ -1294,31 +1342,29 @@ impl Gearbox {
     /// F^2 K_m'(s) / (2 K_m^2): what the Maxwell arm's store K_m (x - u)^2 / 2 gains per unit of the nut's place s at a
     /// fixed x and u, F = K_m (x - u) the arm's force (`at`: K_m follows the screw's stiffness). As with the spring's
     /// `travel_force`, the rotor feels it. 0 without an arm or with the dampers not laid out along the stroke.
-    fn arm_place(&self, s: f64, force: f64) -> f64 {
-        let Some(t) = self.travel else { return 0.0 };
+    fn arm_place(&self, here: &Here, force: f64) -> f64 {
         if self.relax_stiffness == 0.0 || force == 0.0 {
             return 0.0;
         }
-        let (dc, slope) = t.delta(s);
-        let Some([_, arm, _, rate]) = t.dampers(dc) else { return 0.0 };
-        0.5 * force * force * rate * slope / (arm * arm)
+        let Some([_, arm, _, rate]) = here.dampers else { return 0.0 };
+        0.5 * force * force * rate * here.slope / (arm * arm)
     }
 
     /// z x r'(s) / r: the work per unit of the nut's place s on the hysteresis's state, whose twist y = r x (`at`) the place
     /// moves at a fixed x by x r'(s) against its torque z / r (z the torque in x at the place). As with the spring's
     /// `travel_force`, the rotor feels it. r'(s) / r = -K1(s) c'(s), c the shaft's compliance. 0 without hysteresis or
     /// `travel`.
-    fn hysteresis_place(&self, rotor_angle: f64, out_angle: f64, rate: f64) -> f64 {
-        let Some(t) = self.travel.filter(|_| self.hysteresis > 0.0) else { return 0.0 };
+    fn hysteresis_place(&self, here: &Here, rotor_angle: f64, out_angle: f64, rate: f64) -> f64 {
+        if self.travel.is_none() || !(self.hysteresis > 0.0) {
+            return 0.0;
+        }
         let (twist, e) = self.beyond(rotor_angle, out_angle);
         let x = Self::contact(twist, e);
         if x == 0.0 {
             return 0.0;
         }
-        let s = self.nut(rotor_angle);
-        let (dc, slope) = t.delta(s);
-        let z = self.at(s).hysteresis_torque(x, rate).0;
-        -z * x * slope / (1.0 / self.stiffness + dc)
+        let z = here.gear.hysteresis_torque(x, rate).0;
+        -z * x * here.slope / (1.0 / self.stiffness + here.dc)
     }
 
     /// The nut's place along the screw in the dynamics: the shaft's point the rotor has turned to it, s = phi / i.
@@ -1330,15 +1376,16 @@ impl Gearbox {
     /// force (`spring`): its complementary energy holds c T^2 / 2 of the compliance c(s) in series, so at a fixed twist
     /// dV / dc = -T^2 / 2. With s = phi / i the rotor feels it, not the nut: the shaft between the bearing and the nut
     /// grows by the material the rotor turns into it, and the nut passes the shaft's force T alone. 0 without `travel`.
-    fn travel_force(&self, rotor_angle: f64, out_angle: f64) -> f64 {
-        let Some(t) = self.travel else { return 0.0 };
+    fn travel_force(&self, here: &Here, rotor_angle: f64, out_angle: f64) -> f64 {
+        if self.travel.is_none() {
+            return 0.0;
+        }
         let (_, e) = self.beyond(rotor_angle, out_angle);
         if e == 0.0 {
             return 0.0;
         }
-        let s = self.nut(rotor_angle);
-        let spring = self.at(s).spring(e).0;
-        0.5 * spring * spring * t.delta(s).1
+        let spring = here.gear.spring(e).0;
+        0.5 * spring * spring * here.slope
     }
 
     /// An optional positive factor on K1 (1 where the key is absent, as the shipped files have it).
@@ -1451,10 +1498,11 @@ impl Gearbox {
         let (x, limit) = (Self::contact(twist, e), self.slip_limit());
         let fell_from = std::mem::take(&mut self.loose.fell_from) * self.ratio.abs();
         // A limit that fell: what stood up to the old one goes with the springs' energy (`Loose::fell_from`).
-        let mut end = self.holds(rotor_angle, x, u, limit);
-        let mut from = if fell_from > limit { self.holds(rotor_angle, x, u, fell_from) } else { end };
+        let here = self.at(self.nut(rotor_angle));
+        let mut end = self.holds(&here, x, u, limit);
+        let mut from = if fell_from > limit { self.holds(&here, x, u, fell_from) } else { end };
         let (pitch, was) = (self.loose.tooth, self.loose.slipped);
-        let mut left_mesh = false;
+        let (mut slipped, mut left_mesh) = (was, false);
         if self.loose.ride > 0.0 && pitch > 0.0 && x != end {
             // A gear that ratchets: its teeth part at the limit and catch again at the next ones, a whole tooth on.
             let (rides, teeth) = (self.loose.rides(), was / pitch);
@@ -1463,12 +1511,11 @@ impl Gearbox {
                 end = x - (next - was);
                 from = if from.abs() < end.abs() { end } else { from };
                 // (Exactly there, so that they are in mesh.)
-                self.loose.slipped = next - (x - end);
+                slipped = next - (x - end);
             } else {
                 left_mesh = !rides;
             }
         }
-        let here = self.at(self.nut(rotor_angle));
         let friction = |x: f64| here.hysteresis_torque(x, 0.0).0;
         let store = |x: f64, z: f64| {
             let friction = if z == 0.0 { 0.0 } else { z * z / (2.0 * here.dahl_stiffness) };
@@ -1487,7 +1534,7 @@ impl Gearbox {
             self.anchor = anchor;
         }
         self.loose.heat += heat;
-        self.loose.slipped += x - end;
+        self.loose.slipped = slipped + (x - end);
         if left_mesh {
             self.loose.fell_from = self.loose.limit;
         }
@@ -1495,11 +1542,10 @@ impl Gearbox {
 
     /// The contact twist at which springs, hysteresis and the Maxwell arm at its state `u` hold `limit` where they stand beyond
     /// it at `x`, else `x`.
-    fn holds(&self, rotor_angle: f64, x: f64, u: f64, limit: f64) -> f64 {
+    fn holds(&self, here: &Self, x: f64, u: f64, limit: f64) -> f64 {
         if limit == f64::INFINITY || (x == 0.0 && (self.has_play() || self.hysteresis == 0.0)) {
             return x;
         }
-        let here = self.at(self.nut(rotor_angle));
         let held = |at: f64| {
             here.spring(at.abs()).0.copysign(at) + here.hysteresis_torque(at, 0.0).0 + here.relax_stiffness * (at - u)
         };
@@ -1520,8 +1566,15 @@ impl Gearbox {
     /// Factor on a torque at the output: efficiency when driving, 1 / (back efficiency) when driven back, the back
     /// efficiency being the efficiency times `back_ratio` (the same, 1 / efficiency, for a gear that loses alike).
     pub fn loss_factor(&self, output_torque: f64, output_speed: f64) -> f64 {
-        let t = (output_torque * output_speed / EFFICIENCY_FADE_W).tanh();
-        if t >= 0.0 { self.efficiency.powf(t) } else { (self.efficiency * self.back_ratio).min(1.0).powf(t) }
+        let t = smooth_sign(output_torque * output_speed / EFFICIENCY_FADE_W);
+        let back = || (self.efficiency * self.back_ratio).min(1.0);
+        // Beyond the fade, where a moving axis mostly is, without the library's power.
+        match t {
+            1.0 => self.efficiency,
+            -1.0 => 1.0 / back(),
+            t if t >= 0.0 => self.efficiency.powf(t),
+            t => back().powf(t),
+        }
     }
 
     /// The torque at the rotor against `friction` at the output (along a positive speed) that a lossless gearbox carrying
@@ -1668,7 +1721,7 @@ impl Gearbox {
     /// The torques without the Maxwell arm (`arm`): a gear's whole torque where it has none.
     pub fn torque(&self, rotor_angle: f64, rotor_speed: f64, out_angle: f64, out_speed: f64) -> GearTorque {
         debug_assert!(self.relax_stiffness == 0.0, "a gear with a Maxwell arm takes its state: `torque_with`");
-        self.torque_arm(rotor_angle, rotor_speed, out_angle, out_speed, 0.0)
+        self.torque_arm(&self.here_at(rotor_angle), [rotor_angle, rotor_speed, out_angle, out_speed], 0.0)
     }
 
     /// `torque` with the Maxwell arm at its state `u` (`arm`).
@@ -1680,26 +1733,38 @@ impl Gearbox {
         out_speed: f64,
         u: f64,
     ) -> GearTorque {
-        let arm = self.arm(rotor_angle, out_angle, u).0;
-        self.torque_arm(rotor_angle, rotor_speed, out_angle, out_speed, arm)
+        self.torque_and_arm([rotor_angle, rotor_speed, out_angle, out_speed], u).0
+    }
+
+    /// `torque_with` at the motion [rotor angle, rotor speed, output angle, output speed], and the rate of the arm's state
+    /// (`arm`'s second), which the integrator wants with it.
+    pub fn torque_and_arm(&self, motion: [f64; 4], u: f64) -> (GearTorque, f64) {
+        let here = self.here_at(motion[0]);
+        let (arm, rate) = self.arm_at(&here, motion[0], motion[2], u);
+        (self.torque_arm(&here, motion, arm), rate)
     }
 
     /// `torque` with the arm's force `arm` beside the damping: the flanks pass it as they do the damping's, nothing
     /// within the dead zone.
-    fn torque_arm(&self, rotor_angle: f64, rotor_speed: f64, out_angle: f64, out_speed: f64, arm: f64) -> GearTorque {
+    fn torque_arm(&self, here: &Here, motion: [f64; 4], arm: f64) -> GearTorque {
+        let [rotor_angle, rotor_speed, out_angle, out_speed] = motion;
         if self.travel.is_some() {
             // The springs at the nut's place, and where the flanks pass a torque the rotor feels the place's own force:
             // its reaction is dV / dphi = (T - T^2 c' / 2 + F^2 K_m' / (2 K_m^2)) / i, the arm's store's too, and the
             // work the place does on the hysteresis's state (`hysteresis_place`).
-            let s = self.nut(rotor_angle);
-            let mut t = self.at(s).torque_arm(rotor_angle, rotor_speed, out_angle, out_speed, arm);
+            let mut t = here.gear.torque_here(motion, arm);
             if t.rotor != 0.0 {
                 let rate = rotor_speed / self.ratio - out_speed;
-                let place = self.arm_place(s, arm) + self.hysteresis_place(rotor_angle, out_angle, rate);
-                t.rotor -= (self.travel_force(rotor_angle, out_angle) - place) / self.ratio;
+                let place = self.arm_place(here, arm) + self.hysteresis_place(here, rotor_angle, out_angle, rate);
+                t.rotor -= (self.travel_force(here, rotor_angle, out_angle) - place) / self.ratio;
             }
             return t;
         }
+        self.torque_here(motion, arm)
+    }
+
+    /// `torque_arm` of a gear whose springs are those of the nut's place already (`at`), without the place's own force.
+    fn torque_here(&self, [rotor_angle, rotor_speed, out_angle, out_speed]: [f64; 4], arm: f64) -> GearTorque {
         let (twist, e) = self.beyond(rotor_angle, out_angle);
         // In the backlash the flanks are apart; without play they touch at zero twist too, where the hysteresis holds.
         if e == 0.0 && (self.has_play() || self.hysteresis == 0.0) {
@@ -1765,13 +1830,18 @@ impl Gearbox {
     /// there the arm stays the K1 line's. In the dead zone its force does not reach the flanks (`torque_with`) and it
     /// relaxes towards x = 0 by the same law.
     pub fn arm(&self, rotor_angle: f64, out_angle: f64, u: f64) -> (f64, f64) {
+        self.arm_at(&self.here_at(rotor_angle), rotor_angle, out_angle, u)
+    }
+
+    /// `arm` with the gear's springs at the nut's place known.
+    fn arm_at(&self, here: &Here, rotor_angle: f64, out_angle: f64, u: f64) -> (f64, f64) {
         if self.relax_stiffness == 0.0 {
             return (0.0, 0.0);
         }
-        let here = self.at(self.nut(rotor_angle));
+        let here = &here.gear;
         let (twist, e) = self.beyond(rotor_angle, out_angle);
         // The arm winds with the springs: on a loose connection that slides within the step, no further than they hold.
-        let d = self.holds(rotor_angle, Self::contact(twist, e), u, self.slip_limit()) - u;
+        let d = self.holds(here, Self::contact(twist, e), u, self.slip_limit()) - u;
         (here.relax_stiffness * d, d / here.relax_time)
     }
 
@@ -1853,32 +1923,33 @@ impl Gearbox {
     /// (dt / 4 the same), and 10.8 J at 3 sigma. Left out, what is not booked is the store itself, at most
     /// (mu |held|)^2 / (2 sigma) per gear: 4e-7 J there.
     pub fn loss_power(&self, rotor_angle: f64, rotor_speed: f64, out_angle: f64, out_speed: f64) -> f64 {
-        self.loss_arm(rotor_angle, rotor_speed, out_angle, out_speed, (0.0, 0.0))
+        self.loss_arm(&self.here_at(rotor_angle), [rotor_angle, rotor_speed, out_angle, out_speed], (0.0, 0.0))
     }
 
     /// `loss_power` with the arm at its state `u`: the arm's store (`energy_with`) is taken off too, so that its damper's
     /// power, K_m (x - u)^2 / tau, is in the loss.
     pub fn loss_power_with(&self, rotor_angle: f64, rotor_speed: f64, out_angle: f64, out_speed: f64, u: f64) -> f64 {
-        self.loss_arm(rotor_angle, rotor_speed, out_angle, out_speed, self.arm(rotor_angle, out_angle, u))
+        let here = self.here_at(rotor_angle);
+        let arm = self.arm_at(&here, rotor_angle, out_angle, u);
+        self.loss_arm(&here, [rotor_angle, rotor_speed, out_angle, out_speed], arm)
     }
 
-    fn loss_arm(&self, rotor_angle: f64, rotor_speed: f64, out_angle: f64, out_speed: f64, arm: (f64, f64)) -> f64 {
-        let (arm, arm_rate) = arm;
-        let t = self.torque_arm(rotor_angle, rotor_speed, out_angle, out_speed, arm);
+    fn loss_arm(&self, at: &Here, motion: [f64; 4], (arm, arm_rate): (f64, f64)) -> f64 {
+        let ([rotor_angle, rotor_speed, out_angle, out_speed], here) = (motion, &at.gear);
+        let t = self.torque_arm(at, motion, arm);
         let (twist, e) = self.beyond(rotor_angle, out_angle);
         // The arm's store's change with the nut's place (`arm_place`) is stored, not lost.
-        let place = self.arm_place(self.nut(rotor_angle), arm) * rotor_speed / self.ratio;
+        let place = self.arm_place(at, arm) * rotor_speed / self.ratio;
         if e == 0.0 && self.has_play() {
             // The contact twist stands at 0: the arm's store changes by -F du/dt and with its place alone.
             return t.rotor * rotor_speed - t.output * out_speed + arm * arm_rate - place;
         }
         let rate = rotor_speed / self.ratio - out_speed;
-        let here = self.at(self.nut(rotor_angle));
         let x = Self::contact(twist, e);
         // The hysteresis's twist y = r x moves with the nut's place too (`hysteresis_place`): its store follows y, and at
         // the anchor its branch goes by y' / r = x' + moved s', which a nut travelling at a standing twist turns alone.
         let z = here.hysteresis_torque(x, rate).0;
-        let moved = if z == 0.0 { 0.0 } else { self.hysteresis_place(rotor_angle, out_angle, rate) / z };
+        let moved = if z == 0.0 { 0.0 } else { self.hysteresis_place(at, rotor_angle, out_angle, rate) / z };
         let (z, slope) = here.hysteresis_torque(x, rate + moved * rotor_speed / self.ratio);
         let stored = if z == 0.0 { 0.0 } else { z * slope / here.dahl_stiffness };
         // While a loose connection slides, springs and hysteresis stand still and its friction takes the rest (`slide` books
@@ -1886,7 +1957,7 @@ impl Gearbox {
         let held = here.spring(e).0.copysign(twist) + z + arm;
         if held * rate > 0.0 && held.abs() >= self.slip_limit() * (1.0 - 1e-9) {
             return t.rotor * rotor_speed - t.output * out_speed - held * rate + arm * arm_rate - place
-                + self.travel_force(rotor_angle, out_angle) * rotor_speed / self.ratio
+                + self.travel_force(at, rotor_angle, out_angle) * rotor_speed / self.ratio
                 - stored * moved * rotor_speed / self.ratio;
         }
         // The store's change with the nut's place, -T^2 c' s' / 2 (`travel_force`), is not lost.
@@ -1896,7 +1967,7 @@ impl Gearbox {
             - stored * moved * rotor_speed / self.ratio
             - arm * (rate - arm_rate)
             - place
-            + self.travel_force(rotor_angle, out_angle) * rotor_speed / self.ratio
+            + self.travel_force(at, rotor_angle, out_angle) * rotor_speed / self.ratio
     }
 }
 
@@ -1914,6 +1985,25 @@ mod tests {
             mass_per_m: 0.0,
             tooth_length: 0.0,
         }
+    }
+
+    /// The shortcuts far out are the library's own answers to the bit: exp(-x^2) beyond x^2 = 746 (the smallest number is
+    /// exp(-745.13)), tanh from 20 on (1 - tanh = 2 exp(-40) = 8.5e-18, under half the last place below 1), and the
+    /// loss factor beyond its fade: eta driving, 1 / (eta b) driven back, here 0.9 and 1 / (0.9 x 0.8) = 1.3889 at 100 W
+    /// against the fade's 0.5 W.
+    #[test]
+    fn the_shortcuts_far_out_change_nothing() {
+        for k in 0..4000 {
+            let x = 0.01 * f64::from(k) - 5.0;
+            assert_eq!(bell(x), (-x.powi(2)).exp(), "bell at {x}");
+            assert_eq!(smooth_sign(x), x.tanh(), "tanh at {x}");
+            assert_eq!(smooth_sign(-x), (-x).tanh(), "tanh at -{x}");
+        }
+        let gear = Gearbox { efficiency: 0.9, back_ratio: 0.8, ..gearbox() };
+        assert_eq!(gear.loss_factor(100.0, 1.0), 0.9);
+        assert!((gear.loss_factor(100.0, -1.0) * 0.72 - 1.0).abs() < 1e-15);
+        // In the fade: eta^tanh(P / 0.5 W), at 0.25 W 0.9^0.46212 = 0.95247.
+        assert!((gear.loss_factor(0.25, 1.0) - 0.9f64.powf(0.5f64.tanh())).abs() < 1e-15);
     }
 
     /// By hand: a clamp that holds 200 N of a section at 300 N lets out L / (1 + 200 / EA) - L / (1 + 300 / EA) of belt, and

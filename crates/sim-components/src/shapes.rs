@@ -214,6 +214,7 @@ pub fn build(entry: &MachineEntry, config: &Config) -> Result<Box<dyn Machine>, 
 /// a held 694.28 Hz mode was paired with a roller friction pole, 101.8 Hz, until 21 November), scaled so
 /// that the tool moves by at most 1 m per unit (or, where it does not move, the largest entry is 1).
 pub fn mode_views(entry: &MachineEntry, config: &Config, pose: &[f64]) -> Result<Vec<ModeView>, ConfigError> {
+    crate::analysis::heavy("mode_views");
     let machine = build(entry, config)?;
     let modes = machine.modes(pose);
     if modes.is_empty() {
@@ -382,6 +383,7 @@ pub fn slice_pose(machine: &dyn Machine, z: f64) -> Option<Vec<f64>> {
 /// The slice at `z` with `n` nodes a side (see `Slice`); the axes beyond the third at the middle of their ranges
 /// (`slice_pose`, which also says when there is none).
 pub fn workspace_slice(machine: &dyn Machine, z: f64, n: usize, peak: &[f64]) -> Option<Slice> {
+    crate::analysis::heavy("workspace_slice");
     let mut pose = slice_pose(machine, z)?;
     let axes = machine.axes();
     let span = |a: &sim_core::AxisInfo| (a.min - (a.max - a.min) / 2.0, a.max + (a.max - a.min) / 2.0);

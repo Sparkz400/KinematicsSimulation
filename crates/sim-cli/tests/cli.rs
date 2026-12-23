@@ -3398,6 +3398,25 @@ fn the_commissioning_commands_do_their_work() {
     let electrics = cli(&["electrics", first]);
     assert_judged(&electrics);
     assert!(text(&electrics.stdout).lines().any(|l| l.starts_with("fuse,")), "{}", text(&electrics.stdout));
+    // The bands: the last two columns, around the value.
+    let few = ["--bands", "--samples", "2"];
+    for command in [&["electrics", first][..], &["accuracy", first, "--points", "2", "--repeats", "1"]] {
+        let banded = cli(&[command, &few].concat());
+        assert_judged(&banded);
+        let out = text(&banded.stdout);
+        assert!(out.starts_with("quantity,of,value,standard_error,unit,limit,result,low,high"), "{out}");
+        let row: Vec<&str> = out.lines().nth(1).unwrap().split(',').collect();
+        let number = |i: usize| row[i].parse::<f64>().unwrap();
+        assert!(number(7) <= number(2) && number(2) <= number(8), "{out}");
+    }
+    assert_eq!(cli(&["electrics", first, "--samples", "2"]).status.code(), Some(2));
+    let stop = cli(&["stop", first, "--category", "1", "--points", "2", "--worst"]);
+    assert_judged(&stop);
+    assert!(text(&stop.stdout).contains("stopping_time,worst-case,"), "{}", text(&stop.stdout));
+    // The default chain reaches PL d: enough for S2 F2 P1, not for P2 (PL e).
+    assert_eq!(cli(&["performance", first]).status.code(), Some(0));
+    let short = cli(&["performance", first, "--set", "stop_function.avoidance=\"P2\""]);
+    assert_eq!(short.status.code(), Some(1), "{}", text(&short.stdout));
     let poses = cli(&["calibrate", first, "--plan", "7"]);
     assert_eq!(text(&poses.stdout).lines().count(), 8, "{}", text(&poses.stderr));
 

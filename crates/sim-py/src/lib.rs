@@ -1573,10 +1573,21 @@ fn margins(py: Python<'_>, config: &PyConfig, bands: bool) -> PyResult<Py<PyDict
 /// target the columns "axis", "target", "mean_up", "mean_down", "std_up", "std_down"; per axis "summary", a dict of
 /// columns "axis", "reversal", "repeatability", "systematic", "mean_range", "accuracy" (ISO 230-2: B, R, E, M, A); at the
 /// tool "tool_accuracy", "tool_repeatability", "tool_direction_variation" (ISO 9283: AP, RP, vAP); and "verdicts", a
-/// dict of columns "check", "value", "limit", "ok" for the ratings the config has.
+/// dict of columns "check", "value", "limit", "ok" for the ratings the config has. With `bands` runs over what is
+/// uncertain, or with `report`, also "findings": the same figures as rows, as `safety` gives them.
 #[pyfunction]
-#[pyo3(signature = (config, *, points=5, repeats=5, dwell=0.3))]
-fn accuracy(py: Python<'_>, config: &PyConfig, points: usize, repeats: usize, dwell: f64) -> PyResult<Py<PyDict>> {
+#[pyo3(signature = (config, *, points=5, repeats=5, dwell=0.3, bands=0, seed=1, report=None, lang="en"))]
+fn accuracy(
+    py: Python<'_>,
+    config: &PyConfig,
+    points: usize,
+    repeats: usize,
+    dwell: f64,
+    bands: usize,
+    seed: u64,
+    report: Option<&str>,
+    lang: &str,
+) -> PyResult<Py<PyDict>> {
     if points < 2 || repeats < 1 || !(dwell > 0.0 && dwell.is_finite()) {
         return Err(PyValueError::new_err("points must be at least 2, repeats at least 1 and dwell above 0"));
     }
@@ -1611,6 +1622,11 @@ fn accuracy(py: Python<'_>, config: &PyConfig, points: usize, repeats: usize, dw
     verdicts.set_item("limit", column(py, study.verdicts.iter().map(|v| v.limit)))?;
     verdicts.set_item("ok", PyArray1::from_vec(py, study.verdicts.iter().map(|v| v.ok).collect()))?;
     out.set_item("verdicts", verdicts)?;
+    if bands > 0 || report.is_some() {
+        use sim_components::practice::{How, Study};
+        let how = How { samples: bands, seed, ..How::default() };
+        out.set_item("findings", practice::studied(py, config, Study::Accuracy(settings), how, report, lang)?)?;
+    }
     Ok(out.unbind())
 }
 
@@ -2375,7 +2391,9 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(design::project_check, m)?)?;
     m.add_function(wrap_pyfunction!(practice::tolerances, m)?)?;
     m.add_function(wrap_pyfunction!(practice::safety, m)?)?;
+    m.add_function(wrap_pyfunction!(practice::stopping, m)?)?;
     m.add_function(wrap_pyfunction!(practice::electrics, m)?)?;
+    m.add_function(wrap_pyfunction!(practice::performance_level, m)?)?;
     m.add_function(wrap_pyfunction!(practice::coupled_margins, m)?)?;
     m.add_function(wrap_pyfunction!(practice::strength, m)?)?;
     m.add_function(wrap_pyfunction!(practice::full_physics, m)?)?;
