@@ -1,13 +1,13 @@
-//! The commissioning tab: the safety distance, cables and cabinet, the measuring runs with how exact the model is, and the
-//! geometry from measured poses (`sim_components::{safety, electrics, measure, calibrate}`). The computations are jobs of
-//! `search_views`; here are their inputs, their files and what goes to disk.
+//! The commissioning tab: the safety distance, cables and cabinet, the measuring runs with how exact the model is, the
+//! geometry from measured poses, and the tolerances (`sim_components::{safety, electrics, measure, calibrate, tolerances}`).
+//! The computations are jobs of `search_views`; here are their inputs, their files and what goes to disk.
 
 use crate::model::{Message, Model};
 use crate::search_views::ViewJob;
 use sim_components::finding::Findings;
 use sim_components::import::{Mapping, decode, import};
 use sim_components::trace::{Trace, TraceError};
-use sim_components::{calibrate, catalog, electrics, measure, safety};
+use sim_components::{calibrate, catalog, electrics, measure, safety, tolerances};
 use sim_core::{Config, ConfigError, MachineEntry};
 use std::path::Path;
 
@@ -54,7 +54,7 @@ impl Studied {
     pub fn current(&self, config: &Config, form: &PracticeForm) -> bool {
         let of = |f: &PracticeForm| match self.kind {
             ViewJob::Safety => PracticeForm { stops: f.stops, ..PracticeForm::default() },
-            ViewJob::Electrics => PracticeForm::default(),
+            ViewJob::Electrics | ViewJob::Tolerances => PracticeForm::default(),
             ViewJob::Calibrate => {
                 PracticeForm { poses_file: f.poses_file.clone(), known_frame: f.known_frame, ..PracticeForm::default() }
             }
@@ -90,7 +90,7 @@ fn refused(e: ConfigError) -> Message {
     (e.key(), e.detail().to_string())
 }
 
-/// Runs the study `kind` (one of the four of this tab).
+/// Runs the study `kind` (one of the five of this tab).
 pub fn study(
     kind: ViewJob,
     entry: &'static MachineEntry,
@@ -99,6 +99,9 @@ pub fn study(
 ) -> Result<(Findings, Option<Config>), Message> {
     let cfg = catalog::resolve(entry, config).map_err(refused)?;
     match kind {
+        ViewJob::Tolerances => {
+            tolerances::study(entry, &cfg, tolerances::Settings::default()).map(|f| (f, None)).map_err(refused)
+        }
         ViewJob::Safety => safety::study(entry, &cfg, form.stops).map(|f| (f, None)).map_err(refused),
         ViewJob::Electrics => electrics::study(entry, config, &cfg).map(|f| (f, None)).map_err(refused),
         ViewJob::Calibrate => {

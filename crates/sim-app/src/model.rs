@@ -876,7 +876,7 @@ const NOTES: [&str; 33] = [
     "ui-analysis-figure",
 ];
 /// The names of `[parts]`; a motor of the search goes into the first three, its drive and axis into two more.
-pub const PARTS: [&str; 7] = sim_components::catalog::PART_KEYS;
+pub const PARTS: [&str; 16] = sim_components::catalog::PART_KEYS;
 const SENSITIVITY_KEYS: [&str; 6] = [
     "ui-analysis-parameter",
     "ui-analysis-low",
@@ -1394,19 +1394,24 @@ fn saved_text(config: &Config, text: &str) -> Result<String, Message> {
             Value::String(name) => toml_edit::Value::from(name),
             _ => return Ok(plain),
         };
+        let at = |path: &str| path.split('.').try_fold(doc.as_item(), |item, key| item.get(key));
         // The span is the value's own text: the comment behind it stays.
-        let span = path
-            .split('.')
-            .try_fold(doc.as_item(), |item, key| item.get(key))
-            .and_then(toml_edit::Item::as_value)
-            .and_then(toml_edit::Value::span);
-        let Some(span) = span else { return Ok(plain) };
-        edits.push((span, new.to_string()));
+        if let Some(span) = at(&path).and_then(toml_edit::Item::as_value).and_then(toml_edit::Value::span) {
+            edits.push((span, new.to_string().trim().to_string()));
+            continue;
+        }
+        // A key the file does not have (a kind of part none was named of): on a line below another value of its table.
+        let beside = path.rsplit_once('.').and_then(|(table, key)| {
+            let span = at(table)?.as_table()?.iter().find_map(|(_, item)| item.as_value()?.span())?;
+            Some((span.end + text[span.end..].find('\n')?, key))
+        });
+        let Some((end, key)) = beside else { return Ok(plain) };
+        edits.push((end..end, format!("\n{key} = {}", new.to_string().trim())));
     }
     edits.sort_by_key(|(span, _)| std::cmp::Reverse(span.start));
     let mut kept = text.to_string();
     for (span, new) in edits {
-        kept.replace_range(span, new.trim());
+        kept.replace_range(span, &new);
     }
     Ok(if Config::parse(&kept).is_ok_and(|parsed| parsed.same_as(config)) { kept } else { plain })
 }
@@ -3375,24 +3380,24 @@ impl Model {
             searched.config.get(&format!("parts.{key}")).ok().and_then(|name| name.as_str()).unwrap_or("").to_string()
         };
         let or_own = |name: &str, key: &str| if name.is_empty() { own(key) } else { name.to_string() };
-        let names = [
-            candidate.article.to_string(),
+        let names = PARTS.map(|key| match key {
+            "motor" => candidate.article.to_string(),
             // Searched at several supplies (a maker's), each candidate at its own.
-            if candidate.supply.is_empty() { supply.clone() } else { candidate.supply.to_string() },
-            or_own(&candidate.gearbox, "gearbox"),
-            or_own(candidate.drive, "drive"),
-            own("belt"),
-            or_own(&candidate.axis, "axis"),
-            own("beam"),
-        ];
+            "motor_supply" if candidate.supply.is_empty() => supply.clone(),
+            "motor_supply" => candidate.supply.to_string(),
+            "gearbox" => or_own(&candidate.gearbox, key),
+            "drive" => or_own(candidate.drive, key),
+            "axis" => or_own(&candidate.axis, key),
+            _ => own(key),
+        });
         self.name_parts(names.each_ref().map(String::as_str));
     }
 
-    /// Names motor, supply, gearbox, drive, belt, axis and beam in `[parts]` of the config and applies it to the running
-    /// simulation, which refuses names the catalogue does not have: then the config is as before.
+    /// Names the parts (in the order of `PARTS`) in `[parts]` of the config and applies it to the running simulation,
+    /// which refuses names the catalogue does not have: then the config is as before.
     fn name_parts(&mut self, names: [&str; PARTS.len()]) {
         let mut config = self.config.clone();
-        // A machine without a beam has no such name: only one typed is refused there.
+        // A config without a key (a machine without a beam, one written before a kind existed) gets it only where one is typed.
         let given = |key: &str, name: &str| !name.is_empty() || self.config.get(&format!("parts.{key}")).is_ok();
         let named = PARTS.iter().zip(names).filter(|(key, name)| given(key, name)).try_for_each(|(key, name)| {
             sim_components::set_config_text(self.entry, &mut config, &format!("parts.{key} = {name:?}"))
@@ -3464,6 +3469,13 @@ impl Model {
                     with_profile(self.entry, config, &choice.name)
                 };
                 (config, taken)
+            }
+            TakeOver::Element(i) => {
+                let Some((config, kind, found)) = &self.views.elements else { return };
+                let Some(choice) = found.get(i) else { return };
+                let mut taken = config.clone();
+                let named = set_config_text(self.entry, &mut taken, &format!("parts.{kind} = {:?}", choice.name));
+                (config, named.map(|()| taken))
             }
             TakeOver::Study(kind) => {
                 let Some(study) = self.views.studied(kind) else { return };
@@ -3786,7 +3798,7 @@ impl Model {
                 c.figures
                     .iter()
                     .flat_map(|f| &f.estimated)
-                    .map(|e| tr(&format!("ui-estimate-{e}")))
+                    .map(|e| tr(&format!("estimate-{e}")))
                     .collect::<Vec<_>>()
                     .join(", "),
             ]);
@@ -5047,6 +5059,10 @@ mod tests {
         assert_eq!(saved_text(&config, &text).unwrap(), text);
         config.set_text("mass.carriage_kg = 5.5").unwrap();
         assert_eq!(saved_text(&config, &text).unwrap(), text.replacen("carriage_kg = 4", "carriage_kg = 5.5", 1));
+        // A part of a kind the file names none of goes onto a line of its own in [parts]; every comment stays.
+        sim_components::set_config_text(entry, &mut config, "parts.bearing = \"6205-C\"").unwrap();
+        let saved = saved_text(&config, &text).unwrap();
+        assert!(saved.contains("\nbearing = \"6205-C\"\n") && saved.lines().count() == text.lines().count() + 1);
     }
 
     /// A TOML machine file with a float written whole is saved over itself as the user wrote it, comments and all
@@ -5123,6 +5139,19 @@ mod tests {
         until(&mut model, "the refusal", |m| m.sent.is_empty());
         assert_eq!((torque(&model.accepted), torque(&model.config)), (was - 0.1, was - 0.1));
         assert_eq!(model.messages.len(), told + 1, "{:?}", model.messages);
+    }
+
+    /// An edit does not build the machine, which takes a window several frames: not for a key the config has not got yet
+    /// either (a part of a kind it named none of, taken over from a search). A motor's own table asks the machine.
+    #[test]
+    fn a_key_is_added_without_building_the_machine() {
+        let entry = MachineEntry { build: |_| panic!("the machine is built"), ..*MACHINES[0] };
+        let mut config = entry.config();
+        for key in PARTS {
+            set_config_text(&entry, &mut config, &format!("parts.{key} = \"named\"")).unwrap();
+            assert_eq!(config.get(&format!("parts.{key}")).unwrap().as_str(), Some("named"));
+        }
+        sim_components::set_config(&entry, &mut config, "fault", Value::Array(Vec::new())).unwrap();
     }
 
     /// Where a window waits, another machine is built in the background: the one shown stays, takes no edits that would go

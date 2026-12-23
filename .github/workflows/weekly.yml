@@ -1,0 +1,38 @@
+name: Weekly full tests
+
+# Every Saturday night the full run of ci.yml (every test, the long sweeps, Windows and macOS), started as by hand, but
+# only where what it tests changed on main since the last one, by hand or by this: never twice on one commit.
+on:
+  schedule:
+    - cron: "0 1 * * 6"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  # To list ci.yml's runs and to start one.
+  actions: write
+
+jobs:
+  full:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: main
+          fetch-depth: 0
+      - name: Start the full run where main changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh run list --workflow ci.yml --event workflow_dispatch --branch main --limit 20 --json headSha,conclusion \
+            --jq 'map(select(.conclusion != "cancelled"))[0].headSha // ""')
+          if [ -n "$last" ] && git diff --quiet "$last" HEAD -- \
+            crates catalog datasets examples lessons machines schema tools Cargo.toml Cargo.lock .config .github/workflows/ci.yml
+          then
+            echo "nothing the tests cover changed since the full run on $last" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            gh workflow run ci.yml --ref main
+            echo "full run of ci.yml started on $(git rev-parse HEAD); the last was on ${last:-no commit}" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi

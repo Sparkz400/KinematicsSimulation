@@ -5,6 +5,7 @@
 
 use super::*;
 use egui_plot::MarkerShape;
+use sim_app::design::TakeOver;
 use sim_app::search_views::{ViewJob, failure_line, failures, heatmap, scatter, vendors};
 use sim_components::catalog::Drives;
 
@@ -197,6 +198,7 @@ pub(super) fn search(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &
         failed(ui, model, candidates);
     }
     ui.separator();
+    elements(ui, model, inputs, actions);
     ratio_sweep(ui, model, inputs, actions);
     ui.separator();
     kinematics(ui, model, inputs, actions);
@@ -382,6 +384,71 @@ fn failed(ui: &mut Ui, model: &Model, candidates: &[sim_components::catalog::Can
             },
         );
     }
+}
+
+/// Every coupling, brake, pinion, valve, ... of the catalogue tried on the cycle, those that pass each to be taken over;
+/// nothing on a machine that has no place for any.
+fn elements(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Action>) {
+    use sim_components::catalog::{ELEMENTS, has_place};
+    /// How many of the passing ones are listed, the lightest first.
+    const LISTED: usize = 10;
+    let tr = |key: &str| model.tr.tr(key).to_string();
+    let kinds: Vec<&'static str> = ELEMENTS.iter().map(|e| e.key).filter(|k| has_place(&model.config, k)).collect();
+    let Some(&first) = kinds.first() else { return };
+    ui.horizontal_wrapped(|ui| {
+        ui.strong(tr("ui-elements"));
+        ui.weak(tr("ui-elements-hint"));
+    });
+    let kind = kinds.iter().copied().find(|k| *k == inputs.search.element).unwrap_or(first);
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr("ui-elements-kind"));
+        let named = |kind: &str| tr(&format!("ui-parts-{kind}"));
+        ComboBox::from_id_salt("search-element").selected_text(named(kind)).width(150.0).show_ui(ui, |ui| {
+            for k in &kinds {
+                ui.selectable_value(&mut inputs.search.element, k.to_string(), named(k));
+            }
+        });
+        view_button(ui, model, ViewJob::Elements(kind), actions);
+    });
+    if let Some((config, kind, found)) = &model.views.elements {
+        outdated_mark(ui, model, config);
+        let passing = found.iter().filter(|c| c.passes()).count();
+        if passing == 0 {
+            ui.colored_label(ink(NOTE), tr("ui-elements-none"));
+        } else {
+            ui.label(model.tr.tr_arg("ui-elements-count", &format!("{passing} / {}", found.len())));
+        }
+        let listed = || found.iter().enumerate().filter(|(_, c)| c.passes()).take(LISTED);
+        Grid::new("search-elements").num_columns(6).striped(true).show(ui, |ui| {
+            // The button first: the panel may be narrower than the table.
+            ui.label("");
+            for key in
+                [&format!("ui-parts-{kind}"), "report-maker", "report-weight", "ui-search-tightest", "ui-search-share"]
+            {
+                ui.label(RichText::new(tr(key)).color(dim()));
+            }
+            ui.end_row();
+            for (i, c) in listed() {
+                let take = ui.push_id(("element", i), |ui| ui.small_button(tr("ui-take-over"))).inner;
+                if take.on_hover_text(tr("ui-take-over-hint")).clicked() {
+                    actions.push(Action::TakeOver(TakeOver::Element(i)));
+                }
+                ui.label(&c.name);
+                ui.label(c.maker);
+                ui.label(c.mass_kg.map_or("–".into(), |m| format!("{m:.3}")));
+                let (check, share) = c.tightest().unwrap_or(("", 0.0));
+                ui.label(tr(&model.check_key(check, None)));
+                ui.label(short(share));
+                ui.end_row();
+            }
+        });
+        let estimated: std::collections::BTreeSet<_> = listed().flat_map(|(_, c)| &c.estimated).collect();
+        if !estimated.is_empty() {
+            let names: Vec<String> = estimated.iter().map(|e| tr(&format!("estimate-{e}"))).collect();
+            ui.add(Label::new(format!("{}: {}", tr("ui-search-estimated"), names.join(", "))).wrap());
+        }
+    }
+    ui.separator();
 }
 
 /// The ratio sweep: the inertia ratio and the tightest check over the swept gear ratio or pulley radius, with the

@@ -13,12 +13,17 @@
 //! - Heat and pitch move the axis against its encoder without touching the dynamics (`accuracy::AxisErrors`): exact.
 //! - `rest`: what the causes do to each other, and what has no bar. It is shown, not shared out.
 //!
-//! What differs from pass to pass, or swings about the mean at a stop, has no sign and is added in squares (`random`).
+//! What differs from pass to pass, or swings about the mean at a stop, has no sign and is added in squares (`random`). The
+//! swing is that of a pass without the encoder's steps and the noise, whose bars have their part of it already.
 //!
 //! A second way to each bar where there is one, from the parts' data without the run: half the play times what the tool moves
 //! per turn of the motor; half a count's spread the same way; and for the compliances the deflection under weight
 //! (`Machine::equilibrium`) and inertia, the latter from the linear model: how much further than its motors the tool swings at
-//! low frequency, per acceleration. That leaves out friction and process forces, and says so.
+//! low frequency, per acceleration; for a screw the force on its nut times the compliance of shaft, nut and bearing where the
+//! nut stands. That leaves out friction and process forces, and says so.
+//!
+//! With `[tolerances]` in the config a bar of its own beside them, in neither sum: what manufacture and assembly make of the
+//! error there (`tolerances`).
 //!
 //! Beside each bar its lever: a run with the value behind it changed by a stated factor.
 
@@ -26,7 +31,8 @@ use crate::analysis::on_all_cores;
 use crate::learn::{Pass, Runner, Ways, length};
 use crate::linear::{Friction, in_motion, linearise, solve, switches};
 use crate::shapes::C;
-use sim_core::{Config, ConfigError, MachineEntry};
+use crate::transmission::{BallScrew, shaft_ea};
+use sim_core::{Config, ConfigError, Machine, MachineEntry};
 use std::f64::consts::TAU;
 
 /// How a cause is taken out of a run.
@@ -151,7 +157,9 @@ const CAUSES: [Cause; 10] = [
     Cause { key: "error-noise", without: Without::Off(&["sensor_noise"]), lever: &[], factor: 1.0, random: true },
 ];
 const GEARBOX: &[(&str, &str)] = &[("gearbox", "stiffness_nm_rad"), ("gearbox", "k2_nm_rad"), ("gearbox", "k3_nm_rad")];
-const SCREW: &[(&str, &str)] = &[("screw", "bearing_stiffness_n_m"), ("screw", "nut_stiffness_n_m")];
+/// The three springs in series; `budget` writes the shaft's into a config that has it by its diameter.
+const SCREW: &[(&str, &str)] =
+    &[("screw", "bearing_stiffness_n_m"), ("screw", "nut_stiffness_n_m"), ("screw", "stiffness_ea_n")];
 const COUNTS: &[(&str, &str)] = &[("drive", "encoder_counts_per_rev")];
 /// Tables that act only with one of these effects.
 const ONLY_WITH: [(&str, &[&str]); 7] = [
@@ -205,6 +213,9 @@ pub struct Moment {
     /// `total` less the bars.
     pub rest: f64,
     pub random: Vec<Bar>,
+    /// What the config's `[tolerances]` make of it, one standard deviation over the machines built to them; `None` without
+    /// them. It is the same in every pass, and the run, whose machine is exactly its drawing, has nothing of it.
+    pub geometry: Option<Bar>,
 }
 
 impl Moment {
@@ -283,6 +294,57 @@ fn without(cfg: &Config, cause: &Cause) -> Result<Option<Config>, ConfigError> {
             if paths.is_empty() || !on { Ok(None) } else { scaled(cfg, &paths, *factor).map(Some) }
         }
     }
+}
+
+/// `cfg` with the axial stiffness of every screw's shaft written out, as its root diameter gives it.
+fn with_shafts(cfg: &Config) -> Result<Config, ConfigError> {
+    let mut out = cfg.clone();
+    for table in screws(cfg) {
+        let path = format!("{table}.stiffness_ea_n");
+        if cfg.get(&path).is_err() {
+            let ea = shaft_ea(cfg.f64(&format!("{table}.root_diameter_m"))?);
+            out.set_within(&path, ea.into(), cfg, &[&path])?;
+        }
+    }
+    Ok(out)
+}
+
+/// The config's tables of a ball screw: `screw`, `screw_z`.
+fn screws(cfg: &Config) -> Vec<String> {
+    let keys = cfg.number_keys().into_iter();
+    keys.filter_map(|k| k.strip_suffix(".bearing_stiffness_n_m").filter(|t| t.starts_with("screw")).map(String::from))
+        .collect()
+}
+
+/// By how much each motor would have to turn further for its nut to stand where a stiff screw has it, rad, with the motors
+/// at `angle` and accelerated by `acc`: the force on the nut (the rigid model's torque without the rotor, the gearbox and the
+/// screw themselves) over the stiffness of shaft, nut and bearing there. 0 for a motor without a screw; `None` where two
+/// tables of the config may be its screw's.
+fn screw_turns(machine: &dyn Machine, cfg: &Config, angle: &[f64], acc: &[f64]) -> Option<Vec<f64>> {
+    let tables = screws(cfg).into_iter().map(|table| -> Option<BallScrew> {
+        let mut all: toml::Table = cfg.to_text().ok()?.parse().ok()?;
+        all.insert("screw".into(), cfg.get(&table).ok()?.clone());
+        BallScrew::from_config(&Config::parse(&toml::to_string(&all).ok()?).ok()?).ok()
+    });
+    let tables = tables.collect::<Option<Vec<BallScrew>>>()?;
+    let checks = machine.rating_checks();
+    let mut torque = vec![0.0; angle.len()];
+    machine.rigid_motor_torque(angle, &vec![0.0; angle.len()], acc, &mut torque);
+    let of = |k: usize| -> Option<f64> {
+        let limit = |name: &str| checks.iter().find(|c| c.check == name && c.motor == Some(k)).map(|c| c.limit);
+        let (Some(speed), Some(force)) = (limit("screw-speed"), limit("screw-static")) else { return Some(0.0) };
+        // The machine names no table: the one that gives the motor's limits is its screw's.
+        let mut fits = tables.iter().filter(|s| s.allowed_speed_rpm() == speed && s.allowed_static_force() == force);
+        let screw = fits.next().filter(|_| fits.next().is_none())?;
+        let own = crate::catalog::motor_config(cfg, machine.motors()[k].id).ok()?;
+        let (gear, input) = (own.f64("gearbox.ratio").unwrap_or(1.0), own.f64("gearbox.inertia_at_input_kgm2"));
+        let itself = own.f64("motor.rotor_inertia_kgm2").ok()? + input.unwrap_or(0.0) + screw.inertia() / (gear * gear);
+        let per_metre = gear * screw.ratio();
+        let from_bearing = screw.fixed_bearing_at.map(|at| (angle[k] / per_metre - at).abs());
+        let stiffness = screw.stiffness(from_bearing.unwrap_or(screw.softest_position()));
+        Some((torque[k] - itself * acc[k]) * per_metre * per_metre / stiffness)
+    };
+    (0..angle.len()).map(of).collect()
 }
 
 /// One repeated pass of `cfg`, its errors at the tool and at the motors, per profile cycle.
@@ -380,7 +442,7 @@ fn deflection(entry: &MachineEntry, cfg: &Config, pose: &[f64], acc: &[f64]) -> 
 
 /// The budget of `cfg`'s cycle, or its path.
 pub fn budget(entry: &MachineEntry, cfg: &Config) -> Result<Budget, ConfigError> {
-    let cfg = &crate::catalog::resolve(entry, cfg)?;
+    let cfg = &with_shafts(&crate::catalog::resolve(entry, cfg)?)?;
     let causes: Vec<(&Cause, Config)> =
         CAUSES.iter().filter_map(|c| Some(without(cfg, c).transpose()?.map(|w| (c, w)))).collect::<Result<_, _>>()?;
     // Every cause gone that has a switch: what is left at the motors is the loops' own lag.
@@ -401,12 +463,21 @@ pub fn budget(entry: &MachineEntry, cfg: &Config) -> Result<Budget, ConfigError>
             levers.push((key, paths, factor, changed));
         }
     }
-    let plans: Vec<&Config> =
-        [cfg, &ideal].into_iter().chain(causes.iter().map(|c| &c.1)).chain(levers.iter().map(|l| &l.3)).collect();
+    // Without what differs from pass to pass, whose swing is the machine's own.
+    let mut quiet = cfg.clone();
+    for cause in CAUSES.iter().filter(|c| c.random) {
+        quiet = without(&quiet, cause)?.unwrap_or(quiet);
+    }
+    let plans: Vec<&Config> = [cfg, &ideal, &quiet]
+        .into_iter()
+        .chain(causes.iter().map(|c| &c.1))
+        .chain(levers.iter().map(|l| &l.3))
+        .collect();
     // A run the machine cannot make without the cause, or with the lever, gives no bar.
     let mut runs = on_all_cores(plans.len(), |i| run(entry, plans[i])).into_iter();
     let ((full, cycle), ideal_run) = (runs.next().expect("the first plan")?, runs.next().and_then(Result::ok));
     let n = full.set.len();
+    let quiet_run = runs.next().and_then(Result::ok).filter(|(p, _)| p.set.len() == n);
     let mut others: Vec<Option<Pass>> =
         runs.map(|r| r.ok().map(|(pass, _)| pass).filter(|p| p.set.len() == n)).collect();
     let changed = others.split_off(causes.len());
@@ -424,6 +495,7 @@ pub fn budget(entry: &MachineEntry, cfg: &Config) -> Result<Budget, ConfigError>
     let others: Vec<Option<Pass>> = others.into_iter().map(|p| p.map(as_ways)).collect();
     let changed: Vec<Option<Pass>> = changed.into_iter().map(|p| p.map(as_ways)).collect();
     let ideal_run = ideal_run.filter(|(p, _)| p.set.len() == n).map(|(p, _)| as_ways(p));
+    let quiet_run = quiet_run.map(|(p, _)| as_ways(p));
     let errors: Vec<Vec<f64>> = full.errors[2].iter().zip(&full.set).map(|(e, set)| ways.of(set, e)).collect();
     // What heat and pitch move the axes by, at every sample; the error is the plan less the tool, so with a minus.
     let mapped = |cfg: &Config| -> Result<Vec<Vec<f64>>, ConfigError> {
@@ -454,6 +526,8 @@ pub fn budget(entry: &MachineEntry, cfg: &Config) -> Result<Budget, ConfigError>
         tool.iter_mut().zip(map).for_each(|(t, m)| t.iter_mut().zip(m).for_each(|(t, m)| *t += m));
     }
 
+    let given = crate::tolerances::given(cfg);
+    let geometry = given.then(|| crate::tolerances::Geometry::new(entry, cfg)).transpose()?;
     let motors = machine.motors().len();
     let moments = windows(&full.set, &tool).into_iter().map(|w| -> Result<Moment, ConfigError> {
         let mut direction = w.mean(&tool);
@@ -521,6 +595,9 @@ pub fn budget(entry: &MachineEntry, cfg: &Config) -> Result<Budget, ConfigError>
                 "error-encoder" => of_motors(&|_, k| Some(sim.control.drive_params_of(k).encoder_step / 12f64.sqrt()))
                     .map(|m| m.iter().map(|x| x * x).sum::<f64>().sqrt()),
                 "error-friction" | "error-ripple" => None,
+                "error-screw" => screw_turns(&**machine, cfg, &here, &acc)
+                    .and_then(|t| of_motors(&|_, k| Some(t[k])))
+                    .map(|m| m.iter().sum()),
                 _ => deflection(entry, off, pose, &acc)
                     .map(|d| ways.of(pose, &d))
                     .zip(given.as_ref())
@@ -547,13 +624,25 @@ pub fn budget(entry: &MachineEntry, cfg: &Config) -> Result<Budget, ConfigError>
             let lever = scale.then(|| Lever { paths, factor: f64::NAN, change: -of(map) });
             bars.push(Bar { cause: key, value: of(map), calculated: Some(of(map)), lever });
         }
-        if w.key == "error-at-rest" {
-            let value = w.spread(&tool, None, dir);
+        if let ("error-at-rest", Some(quiet)) = (w.key, &quiet_run) {
+            let value = w.spread(&quiet.errors[2], None, dir);
             random.push(Bar { cause: "error-swing", value, calculated: None, lever: None });
         }
         bars.sort_by(|a, b| b.value.abs().total_cmp(&a.value.abs()));
         let rest = total - bars.iter().map(|b| b.value).sum::<f64>();
-        Ok(Moment { key: w.key, time: middle as f64 * cycle, pose: pose.clone(), total, direction, bars, rest, random })
+        let geometry = geometry.as_ref().map(|g| g.spread(&**machine, pose, dir)).transpose()?;
+        let geometry = geometry.map(|value| Bar { cause: "error-geometry", value, calculated: None, lever: None });
+        Ok(Moment {
+            geometry,
+            key: w.key,
+            time: middle as f64 * cycle,
+            pose: pose.clone(),
+            total,
+            direction,
+            bars,
+            rest,
+            random,
+        })
     });
     Ok(Budget { angle: ways.angle, moments: moments.collect::<Result<_, _>>()? })
 }

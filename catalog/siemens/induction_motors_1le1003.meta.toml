@@ -1,0 +1,23 @@
+schema_version = 1
+class = "induction_motor"
+key = ["part_number"]
+default_source = "d81_1_2018"
+notes = '''
+Read by: parts.motor of an axis with an induction motor (sim-components catalog/other_motors.rs); the check
+induction_motors_agree_with_their_own_physics.
+SIMOTICS GP 1LE1003: IE3, aluminium housing, self-ventilated (IC 411), 50 Hz, 2, 4, 6 and 8 poles, frame sizes 80 to 200.
+part_number is the article number up to the first blank; the rest chooses voltage, mounting and options. All values are at
+400 V and 50 Hz and rated power. The 400 V are star or delta by the order code; the values per line are the same.
+Not printed: the equivalent circuit (resistances and inductances). The simulator works one out from the name plate and
+says so. Not here: the value at 60 Hz (only the power is printed), noise, the 1LE1003 with increased power (page 2/16).
+No misprints found: rated torque, efficiency and power factor agree with each other for all 49 motors.
+'''
+
+[[sources]]
+id = "d81_1_2018"
+document = 'Siemens, SIMOTICS GP, SD, XP, DP Low-Voltage Motors, catalogue D 81.1'
+date = "2018-05"
+locator = 'pages 2/13 (2 poles), 2/14 (4 poles), 2/15 (6 and 8 poles): "Selection and ordering data", 1LE1003'
+method = "script:tools/extract_siemens_d81_1.py"
+url = "https://cache.industry.siemens.com/dl/files/197/109749197/att_955119/v1/simotics-gp-sd-xp-dp-catalogue-d-81-1-en-2018.pdf"
+retrieved = "2026-12-23"

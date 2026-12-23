@@ -1902,6 +1902,13 @@ impl Controller {
         self.cycle
     }
 
+    /// The liquid as it swings in the payload and pushes the machine (`liquid::Slosh`); `None` without one, and with
+    /// effects.payload off, where nothing of the payload loads the machine.
+    pub(crate) fn sloshes(&self, cfg: &Config, machine: &dyn Machine) -> Result<Option<crate::liquid::Slosh>> {
+        let carried = self.liquid.is_some() && cfg.bool("effects.payload")?;
+        Ok(self.liquid.filter(|_| carried).map(|l| crate::liquid::Slosh::new(l, machine.axes())))
+    }
+
     /// Puts the conveyor on a line (`crate::line`).
     pub fn conveyor_mut(&mut self) -> Option<&mut Conveyor> {
         self.conveyor.as_mut()

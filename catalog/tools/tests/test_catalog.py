@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from cataloglib import legacy  # noqa: E402
+from cataloglib import checks, checks_parts, legacy  # noqa: E402,F401 (checks first: it loads checks_parts)
 from cataloglib.table import ROOT, read_rows  # noqa: E402
 from cataloglib.units import CONVERSIONS  # noqa: E402
 from cataloglib.validate import validate  # noqa: E402
@@ -131,6 +131,53 @@ class Catalogue(unittest.TestCase):
             f.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
         self.assertTrue(any("fields, the header has" in e for e in copy(short)))
+
+    def test_the_checks_of_the_part_kinds_find_a_wrong_value(self):
+        # Each check of checks_parts.py passes on the tables as they are and names the value broken here.
+        tables = {t: read_rows(ROOT / t) for t in legacy.TABLES if (ROOT / t).is_file()}
+
+        def broken(check, table, part, column, value, expected, **where):
+            self.assertEqual(check(tables), [])
+            rows = [dict(r) for r in tables[table]]
+            row = next(r for r in rows if r["part_number"] == part and all(r[k] == v for k, v in where.items()))
+            self.assertNotEqual(row[column], value)
+            row[column] = value
+            found = check({**tables, table: rows})
+            self.assertTrue(any(part in e and expected in e for e in found), f"expected '{expected}' in {found}")
+
+        c = checks_parts
+        steppers, curves = "festo/stepper_motors.csv", "festo/stepper_torque_curves.csv"
+        # The 42-L holds 0.162 x 3.7 = 0.60 N m; 6.3 is its 0.63 with a slipped point.
+        broken(c.stepper_motors_agree_with_their_own_physics, steppers, "EMMT-ST-42-L", "holding_torque_nm", "6.3", "holding torque")
+        broken(c.stepper_motors_agree_with_their_own_physics, steppers, "EMMT-ST-42-L", "phase_voltage_constant_v_s_rad", "0.0716", "sqrt(2) Ke")
+        broken(c.stepper_motors_agree_with_their_own_physics, steppers, "EMMT-ST-42-L", "phase_inductance_h", "0.00145", "is not Lq")
+        broken(c.stepper_motors_agree_with_their_own_physics, curves, "EMMT-ST-42-L", "torque_nm", "0.54", "starts at", speed_rad_s="0.0")
+        motors = "siemens/induction_motors_1le1003.csv"
+        # 1.1 kW at 2885 r/min is 3.64 N m; sqrt(3) x 400 V x 2.25 A x 0.85 x 0.827 = 1096 W.
+        broken(c.induction_motors_agree_with_their_own_physics, motors, "1LE1003-0DA3", "rated_torque_nm", "4.9", "P / omega")
+        broken(c.induction_motors_agree_with_their_own_physics, motors, "1LE1003-0DA3", "power_factor", "0.827", "sqrt(3) U I")
+        broken(c.induction_motors_agree_with_their_own_physics, motors, "1LE1003-0EA4", "rotor_inertia_kgm2", "0.0013", "below that of the smaller")
+        couplings = "mayr/couplings.csv"
+        broken(c.mayr_couplings_agree_with_their_own_sums, couplings, "ROBA-ES-24-98ShA", "torsional_stiffness_nm_rad", "820", "below that of the smaller")
+        broken(c.mayr_couplings_agree_with_their_own_sums, couplings, "ROBA-ES-24-98ShA", "max_torque_nm", "60", "not twice")
+        broken(c.mayr_couplings_agree_with_their_own_sums, couplings, "ROBA-ES-24-98ShA", "element_inertia_kgm2", "0.0001", "two hubs and the element")
+        broken(c.mayr_brakes_are_plausible, "mayr/holding_brakes.csv", "ROBA-stop-M-8-891.10", "holding_torque_nm", "8", "holds no more")
+        # Module 2, 18 teeth, 19.5283 degrees: 2 x 18 / cos = 38.197 mm; straight it would be 36 mm.
+        pinions, racks = "neugart/pinions_pk1.csv", "neugart/racks.csv"
+        broken(c.neugart_pinions_and_racks_agree_with_their_geometry, pinions, "PK1-2-18H-070", "pitch_diameter_m", "0.036", "m z / cos(beta)")
+        broken(c.neugart_pinions_and_racks_agree_with_their_geometry, pinions, "PK1-2-18H-070", "max_feed_force_n", "11080", "2 T / d")
+        broken(c.neugart_pinions_and_racks_agree_with_their_geometry, racks, tables[racks][0]["part_number"], "teeth", "77", "z pi m / cos(beta)")
+        # C 2.9 l/(s bar), b 0.35: 2.9 x 7 x sqrt(1 - ((6/7 - 0.35) / 0.65)^2) = 12.7 l/s = 762 l/min; printed 700.
+        broken(c.festo_valves_agree_with_iso_6358, "festo/valves.csv", "VUVS-L20-M52-MD-G18-F7", "sonic_conductance_m3_s_pa", "0.000000053", "C and b give")
+        broken(c.festo_valves_agree_with_iso_6358, "festo/valves.csv", "MPYE-5-1/4-010-B", "bandwidth_hz", "", "bandwidth_hz")
+        # 0.7 bar on 25 mm: 34.4 N, printed 34 N; on the whole 30 mm 49.5 N.
+        broken(c.festo_cups_and_ejectors_are_plausible, "festo/suction_cups.csv", "VAS-30-1/8-NBR", "holding_force_n", "56", "effective area")
+        broken(c.festo_cups_and_ejectors_are_plausible, "festo/suction_cups.csv", "VAS-30-1/8-SI-B", "holding_force_n", "56", "whole cup")
+        broken(c.festo_cups_and_ejectors_are_plausible, "festo/vacuum_generators.csv", "VN-07-H", "max_vacuum", "0.088", "vacuum 0.088")
+        broken(c.schaeffler_bearings_are_plausible, "schaeffler/deep_groove_bearings.csv", "6206-C", "bore_m", "0.035", "does not fit its number")
+        broken(c.schaeffler_bearings_are_plausible, "schaeffler/deep_groove_bearings.csv", "6206-C", "static_load_rating_n", "1130", "C0")
+        broken(c.iwis_chains_are_plausible, "iwis/roller_chains.csv", "08B-2", "pitch_m", "0.015875", "by its name")
+        broken(c.iwis_chains_are_plausible, "iwis/roller_chains.csv", "08B-2", "mass_kg_m", "0.69", "per strand")
 
     def test_a_column_without_a_map_is_refused(self):
         with self.assertRaises(SystemExit):

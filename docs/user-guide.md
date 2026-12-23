@@ -266,7 +266,7 @@ placeholder or a value no tag names, which a run with `--bands` tests at their b
 | `settling-angle` | `dwell_angle_error_peak_rad` | `ratings.settling_tolerance_rad` | rad |
 | `tracking` | `tracking_error_peak_m` | `ratings.tracking_tolerance_m` (no shipped config sets it) | m |
 | `tracking-angle` | `tracking_angle_error_peak_rad` | `ratings.tracking_tolerance_rad` (no shipped config sets it) | rad |
-| `gripper-hold` | the most the held part asks of a vacuum cup, m (a_z + g) + m |a_xy| / μ (with `effects.gripper_time`) | its hold A p_hold over `ratings.gripper_safety_factor` | N |
+| `gripper-hold` | the most the held part asks of a vacuum cup, m (a_z + g) + m |a_xy| / μ (with a vacuum `[gripper]`) | its hold A p_hold over `ratings.gripper_safety_factor` | N |
 | `belt-tension` | highest belt tension | `ratings.belt_max_tension_n` | N |
 | `belt-least-tension` | lowest belt tension | `ratings.belt_min_tension_n` | N |
 | `gearbox-radial-load` | `radial_load_peak_n` | `ratings.shaft_max_radial_load_n` | N |
@@ -354,6 +354,8 @@ dc-link-overvoltage,a,770.0,820.0,ok
 | Drive | An S210 converter ([`converters_s210.csv`](../catalog/siemens/converters_s210.csv)) or an S120 Motor Module ([`motor_modules_s120.csv`](../catalog/siemens/motor_modules_s120.csv)) by article number: `ratings.drive_rated_current_a` and `ratings.drive_max_current_a`, its rated and maximum output current (per axis for a Double Motor Module). Where the config gives the drive's installation conditions (`ratings.drive_ambient_c`, the cabinet's air, not the machine's `ambient_c`; `drive_altitude_m`; `drive_pulse_frequency_hz`; a config file may add them, absent means the rated 40 °C, 1000 m and the rated pulse frequency) the rated and the base load current are derated by Siemens' tables ([`derating_s210.csv`](../catalog/siemens/derating_s210.csv), [`derating_s120.csv`](../catalog/siemens/derating_s120.csv)), a condition beyond them is refused naming the key, and the factors of an S120 multiply (an assumption on the safe side: Siemens does not say how they combine). The maximum current is not derated (Siemens does not say whether it is); the search's `estimated` names `drive-derating`. A config that names no drive part has its drive by hand, which the conditions cannot derate: `sim-cli` refuses them there, naming the key (`search` excepted, whose candidates bring their drives). `verdicts` judges the cycle's RMS motor current against the first (`drive-current`) and its peak against the second (`drive-peak-current`). With `effects.drive_current_limit` (on in the shipped configs) the drive's maximum current also limits the simulated current: a cycle that asks more lags behind its plan, and `drive-peak-current` judges the current asked for. The DC link: an S210 converter brings its internal braking resistor and trip level ([`braking_s210.csv`](../catalog/siemens/braking_s210.csv)); an S120 Motor Module its DC link capacitance (half per axis for a Double) and, as it has no resistor of its own, the Braking Module's of [`braking_s120.csv`](../catalog/siemens/braking_s120.csv): `braking_resistor_continuous_w` 1.5 kW, `_peak_w` 100 kW, `braking_threshold_v` 770 V, and `dc_link_overvoltage_v` 820 V, the booksize units' trip. One Braking Module serves the whole line-up, so with an S120 Motor Module (`drive.braking_module` on) `verdicts` judges the axes' braking power together, once for the machine: the mean of their sum against 1.5 kW and the peak of their summed power against 100 kW. An S210, with a resistor of its own, is judged per axis |
 | Belt | As profile-width, e.g. `AT5-25`: a Megadyne MEGALINEAR belt with standard steel cords ([`megadyne/belts.csv`](../catalog/megadyne/belts.csv); T5, AT3, AT5, AT10 and the HTD-compatible MTD3, MTD5, MTD8). `belt.stiffness_ea_n` (the allowable pull over the stretch at it, 4 mm/m), `belt.mass_kg_m`, `belt.tooth_pitch_m`, and where the config has them `ratings.belt_max_tension_n` (the allowable pull, a quarter of the breaking strength), `ratings.belt_width_mm` and the tooth load table `ratings.belt_tooth_load_rpm` and `_n_cm`. A width between two standard widths is interpolated, one outside them taken in proportion to the nearest |
 | Axis | By name: `EXCT-15`, `EXCT-30`, `EXCT-100` (Festo, [`festo/belt_axes.csv`](../catalog/festo/belt_axes.csv)) and Bahr's axes and X/Z gantries as series-size, e.g. `ELZI-40` or `ELZ-60S` ([`bahr/belt_axes.csv`](../catalog/bahr/belt_axes.csv)). An X/Z gantry goes on a config with a Z stroke, a single axis on one with one stroke; the other way round, and a stroke the axis does not have, is refused. Sets `geometry.pulley_radius_m`, the belt (as above, for the axis's profile and width: Festo's EXCT as AT, Bahr's HTD as MTD; Festo's EA from its stated stretch), `ratings.belt_teeth_in_mesh` (half the pulley's teeth), `ratings.pulley_max_torque_nm` where the config has it (Festo's maximum torque; Bahr's peak feed force times the radius), and the moved masses: Bahr's gantry sheets give them per axis (Z axis, and the carriage as X less Z); Festo gives the Z mass of its torque formula, and the carriage is fitted so that the machine needs Festo's torque at 45 degrees, as `exct-30.toml` was written. The strokes stay; an EXCT gets the shortest Z stroke Festo offers that holds the config's. A single axis brings its moving mass as the carriage (Festo EGC and ELGA, Rexroth CKR; Bahr's single axes state none, so the config's carriage stays) and its no-load torque over the pulley radius as the guide's sliding friction, the breakaway level moved by as much; the viscous part, preload and load-dependent friction stay the config's. A gantry keeps the config's friction |
+| Stepper or induction motor | On a config with `motor.kind` `"stepper"` or `"induction"`, whatever the supply: Festo EMMT-ST and EMMS-ST (`EMMT-ST-57-M`), Siemens 1LE1003 (`1LE1003-0EB4`). The motor's own keys and, for an EMMT-ST, the maker's torque curve |
+| Coupling, brake, pinion, rack, valve, cup, ejector, bearing, chain | `--coupling ROBA-ES-24-98ShA`, `--brake ROBA-stop-M-8-891.10`, `--pinion PK1-2-22H-090`, `--rack NRS20-6B1000-R1`, `--valve VUVS-L20-M52-MD-G18-F7`, `--cup VAS-30-1/8-NBRx4` (four), `--ejector VN-07-H`, `--bearing 6205-C`, `--chain 08B-1`. What each sets, and which machine has a place for it: [the catalogue](catalogue.md#couplings-brakes-pinions-valves-and-the-rest) |
 | Any but the drive | `drive.velocity_kp_nm_s_rad`, retuned for the part (see below) |
 
 **Mechanics of other makers** (since 14 November 2026, see [the catalogue](catalogue.md#mechanics-gearboxes-screws-guides-linear-motors-belts-belt-axes)): a gearbox by name also from WITTENSTEIN (`SP+100MF-19-20`, size-hub-ratio), Neugart, Apex and Harmonic Drive, with `-r` after it for the reduced backlash (`SP100-05-20-r`); an axis by name also a ball screw of HIWIN (`25-20K4-FDC`, into the config's screw tables), a guide set of four carriages of HIWIN, Bosch Rexroth or THK (`HGH25CAx4`, `FNS25x4`, `SHS25Cx4`, the guide ratings, each on its maker's own basis of 50 or 100 km), both joined with `+`, and Festo's and Rexroth's single belt axes (`EGC-TB-KF-70`, `CKR-110`); a motor by name also a linear motor (`1FN3050-2WC00-0xAx` at `s120`, `AL8024-0G` at `beckhoff-400v`). `search --gearboxes` takes a maker or a maker's series (`wittenstein-sp`, `neugart-ple`), and `search --axes` on the screw, rack and linear motor axes tries the screws, guides and linear motors.
@@ -432,7 +434,7 @@ The search runs every motor of the catalogue that is offered at the supply on th
 
 **Cost.** No catalogue file has a price, and Siemens publishes no list prices on a server that can be read automatically (its Industry Mall refuses such access). The installed weight stands in for the price: `cost_kg` is motor and gearbox times the number of motors that take the candidate (not those with a motor of their own, `[motor.<id>]` or `[parts.<id>]`), plus the axis where one of the catalogue is tried (`--axes`). Passing candidates are ranked by it, then by `mass_kg`. For a motor search on a fixed machine the two give the same order.
 
-**Parts list.** `sim-cli parts MACHINE` lists what the config names from the catalogue, one line per part: `part,part_number,count,maker,mass_kg,table`. Weight and price are those of all pieces; the weight is empty where the catalogue has none (drives, and a belt, whose length no config has). `--prices FILE` adds the price of each line and says the total, or which parts your list lacks. The same table is in the sizing report and in the app under Config file (both without prices). A drive for two axes is counted once per motor. The shipped configs, but for the EXCT-30, name no part and have an empty list.
+**Parts list.** `sim-cli parts MACHINE` lists what the config names from the catalogue, one line per part: `part,part_number,count,maker,mass_kg,table,estimated`. `estimated` names what the maker does not print and the run takes from an estimate or the config. Weight and price are those of all pieces; the weight is empty where the catalogue has none (drives, and a belt, whose length no config has). `--prices FILE` adds the price of each line and says the total, or which parts your list lacks. The same table is in the sizing report and in the app under Config file (both without prices). A drive for two axes is counted once per motor. The shipped configs, but for the EXCT-30, name no part and have an empty list.
 
 **Your own parts.** Parts the catalogue does not have, or that you have better data of, go into a folder laid out as the catalogue is, with only the tables you add to:
 
@@ -445,7 +447,7 @@ parts/
 $ sim-cli search t-gantry --catalog-extra parts --supply acme-400v
 ```
 
-- A new table is of one of these kinds, told by its file name: `motors_*.csv`, `drives_*.csv`, `gearbox_*.csv`, `belt_axes_*.csv`, `linear_motors_*.csv`, `motor_shafts.csv`, `ball_screws.csv`, `linear_guides.csv`. The columns are the catalogue's ([schema](../catalog/README.md#schema-1), SI units); only those that name the row must be there, and a motor needs its inertia, mass, highest torque, current and speed too. Rows can also be added to any motor, drive, gearbox, belt, axis or profile table the catalogue has.
+- A new table is of one of these kinds, told by its file name: `motors_*.csv`, `drives_*.csv`, `gearbox_*.csv`, `belt_axes_*.csv`, `linear_motors_*.csv`, `motor_shafts.csv`, `ball_screws.csv`, `linear_guides.csv`, `couplings.csv`, `holding_brakes.csv`, `pinions_*.csv`, `racks.csv`, `valves.csv`, `suction_cups.csv`, `vacuum_generators.csv`, `deep_groove_bearings.csv`, `roller_chains.csv`, `stepper_motors.csv`, `induction_motors_*.csv`. The columns are the catalogue's ([schema](../catalog/README.md#schema-1), SI units); only those that name the row must be there, and a motor needs its inertia, mass, highest torque, current and speed too. Rows can also be added to any motor, drive, gearbox, belt, axis or profile table the catalogue has.
 - A row with the key of one of the catalogue's (part number and line voltage; size, frame and ratio of a gearbox) stands in its place.
 - A maker with motors is a supply of its own, `acme-400v`, wherever a supply is asked for.
 - Every row is held to the catalogue's schema and to its checks: a rated power that is not torque times speed, a maximum torque below the static one, a paired drive that no table has are refused with the file and the line.
@@ -604,6 +606,8 @@ motor,drive,cost_kg,result,tightest_check,tightest_utilisation,rank,front,cycle_
 1FK2204-6AF,6SL3210-5HE11-0UF0,7.00,ok,settling,0.5033,3,true,2.0480,173.59,0.3579,0.3745
 ...
 ```
+
+**Other parts than motors.** `search MACHINE --part KIND` tries every part of one kind instead of motors: `coupling`, `brake`, `pinion`, `rack`, `valve`, `cup`, `ejector`, `bearing` or `chain`. The motor and all else stay as they are. One row per part: `part,part_number,maker,mass_kg,result,tightest_check,tightest_utilisation,refused,estimated`, the passing ones first and the lightest at the top. `refused` says why the machine does not take a part, `estimated` what the maker does not print. Cups are tried as many as the config names (`parts.cup = "...x4"`), one without a name. A part that no check judges passes on every cycle: read `tightest_check` to see whether the part is what limits. The options of the motor search (`--gearboxes`, `--vendor`, ...) do not go with `--part`. In the app it is "Other parts" on the search tab, in Python `search_parts(config, kind)`, for an assistant the tool `find_part`.
 
 **Robust ranking.** `--robust N` judges the first N passing candidates once more, each at the worst corner of the bounds of its own config (`verdicts --bands --worst`; the bounds follow a part put in, as for `verdicts`), and adds the columns `robust_rank`, `robust_result`, `robust_check` and `robust_utilisation`; the error stream says whether the order of the N changes (those that pass at the worst corner first). It costs a worst-corner search per candidate, a few hundred cycles on a config with many bounds: on the EXCT-30 four candidates took 52 minutes on 16 cores that other jobs shared (11 minutes on 17 November 2026). There all four fail at their worst corner, on `thermal-warm-start` (utilisation 24.8, 9.08, 25.9 and 3.45: the rises the measured pass starts at lie far from those it settles at), and the order stays (26 November 2026; `search t-gantry --config crates/machine-t-gantry/exct-30.toml --series 1FK2 --robust 4`; on 14 November the four failed `pulley-bearing-life`, utilisation 2.0; since the catalogue motors' speed-loop gain is retuned within its bounds, 8ee76bb9, four warm passes no longer reach the fixed point at those corners). With a duty mix each config is judged at its own worst corner, and those verdicts are mixed as the search mixes the cycles (the heat over the mix).
 
@@ -793,7 +797,8 @@ solids, `--faces` the axes there are to choose from, and `--plan selection.toml 
 What to know: serial chains only (arms, gantries), not deltas or other closed loops. The motors, gearboxes and gains of the new
 machine are placeholders until you choose them, and it carries no payload until you enter one (`arm.payload_kg`). The meshes are only drawn: collision checks still use the links as lines. A solid whose surface has gaps is marked,
 and needs a typed mass. Read were files of OpenCascade and hand-made ones; an export of SolidWorks, NX or Inventor has not been tried
-yet. What could not be read is listed.
+yet. What could not be read is listed. Units are the file's own, inches too; a file that names no unit of length is read as mm, and the app, the
+command line and Python (as a warning) say so: compare one dimension before you go on.
 
 ### Why does the cycle take this long?
 
@@ -1570,6 +1575,17 @@ V/f has no position. The motor's data are the name plate (`rated_voltage_v`, `ra
 `magnetizing_inductance_h`, the two leakages); makers publish the circuit for some series, else it has to be estimated
 (the files say which and bound them).
 
+**A catalogue motor in either.** `--motor` names a Festo stepper or a Siemens induction motor there, and `search` tries
+all of them on the cycle (a stepper of 5.4 A needs a larger drive than the file's 4.2 A, or `drive-current` fails):
+
+```text
+$ sim-cli verdicts --machine-file machines/stepper-axis.toml --motor EMMT-ST-57-M --set ratings.drive_rated_current_a=6
+$ sim-cli search --machine-file machines/induction-lift.toml
+```
+
+For an EMMT-ST the pull-out check uses Festo's own torque curve. Siemens prints no equivalent circuit for the 1LE1003: it is
+worked out from the name plate and marked as an estimate (see [the catalogue](catalogue.md#couplings-brakes-pinions-valves-and-the-rest)).
+
 ## Size a pneumatic axis beside a servo axis
 
 Pick-and-place machines often lift with a pneumatic cylinder while servo axes travel. A machine file adds one with a
@@ -1604,7 +1620,8 @@ choked, the piston runs at C p0 / A2 (0.216 m/s here), whatever the load. Within
 speed the same way (0.05 l/(s bar): 0.072 m/s). A cylinder whose dead volume is too small for the step is refused with
 `error-cylinder-unstable`, which names the rate and the sub-step it needs (`sim.substeps`).
 
-Festo prints C and b for no VUVG valve; the shipped valve's are estimated from its nominal flow. The cylinder does not
+Festo prints C and b for no VUVG valve; the shipped valve's are estimated from its nominal flow. A VUVS-L or MPYE by name
+(`--valve VUVS-L20-M52-MD-G18-F7`) brings printed ones. The cylinder does not
 act back on the axis carrying it (its mass belongs in the carriage's), and there is no proportional valve yet.
 
 ## Press with a force, or drive to a stop
@@ -1662,8 +1679,8 @@ shape_moves = true            # let the input shaper calm the liquid
 ```
 
 `verdicts` then judges the highest wave at the rim (`liquid-spill`). A 100 mm cup, 100 mm deep in water, swings at 3.0 Hz: a move that
-starts at 1.8 m/s² sends the wave up 17 mm, the same move shaped for it 9 mm. The price is time: the shaped move takes up to a
-period longer. The payload's mass has to include the liquid. See [Liquids](model-reference.md#liquids) for where this ends: waves
+starts at 1.8 m/s² sends the wave up 16 mm, the same move shaped for it 9 mm. The price is time: the shaped move takes up to a
+period longer. The payload's mass has to include the liquid. The liquid also pushes back on the machine; its swing is in the motors' torques. See [Liquids](model-reference.md#liquids) for where this ends: waves
 above a tenth of the vessel's width are never called safe.
 
 ## Size a winder
@@ -1885,11 +1902,30 @@ Stop verdict: stop-dc-link: 224.0 / 257.6 ok
 `sim-cli safety delta-d3 --set 'safety.device="scanner"' --set safety.detection_capability_m=0.07` stops the cycle at many moments, takes the
 longest stop, adds the response times of the device, the safety controller and the drives, and gives the distance after ISO 13855:2010 for a
 light curtain, a scanner, a two-hand control or a guard with an interlock. With `safety.distance_m` it checks a distance as mounted. The keys are in
-[`[safety]`](config-reference.md#safety-wiring-and-cabinet). In the app it is the first part of the tab Commissioning, in Python `safety`, over MCP
+[`[safety]`](config-reference.md#safety-wiring-and-cabinet). In the app it is in the tab Commissioning, in Python `safety`, over MCP
 `safety_distance`.
 
 **It is an estimate for the layout, not a safety proof.** The proof needs the stopping time measured on the finished machine and a risk
 assessment, and the 2024 edition of the standard has further allowances that are not in here.
+
+### How exactly the machine has to be built
+
+`sim-cli tolerances delta-linear` answers how far the tool stands off because no rod is exactly as long as on the drawing, no zero is set exactly and no axis is exactly square. It draws 2000 machines within
+their tolerances and gives the mean, and what 95 % and 99.7 % of them keep, at the cycle's start, at 20 poses and over the workspace. Then it says which tolerance has the largest share: that one is worth
+tightening, the others are not.
+
+```toml
+[tolerances]
+class = "f"                   # lengths without their own: ISO 2768-1 fine
+zero_m = 5.0e-5               # how exactly the carriages are set to zero
+[[tolerances.of]]
+key = "geometry.rod_m"        # a dimension with a tolerance of its own
+plus_minus = 5.0e-5
+```
+
+What you leave out is estimated and named in the result; all keys are in [`[tolerances]`](config-reference.md#tolerances). `--poses` and `--samples` change how much is tried. The figure is that of a machine as assembled, without load, heat and play:
+what the parts give under load is in `verdicts` and `error-budget`, and with a `[tolerances]` table in the config `error-budget` shows this one beside them. A machine that was measured and
+[calibrated](#the-real-leg-lengths-and-zero-points) is better. In the app: last part of the tab Commissioning; in Python and over MCP `tolerances`.
 
 ### Cables, fuse and cabinet
 
@@ -2045,21 +2081,23 @@ Conveyor: picks, tracking error during the grip along the belt, parts missed 63.
 
 ```text
 $ sim-cli line examples/line.toml --full 5
-way,kind,name,parts,lost,picked,picks_per_min,busy,pass_s
-quick,belt,in,5397.0,5.2,,,,
-quick,machine,first,,,3769.6,62.83,0.9861,0.9418
-quick,machine,second,,,1622.6,27.04,0.4247,0.9426
-Parts nobody took (95 % confidence): 0.10 % ± 0.05 %
-Picks a minute, all machines together: 89.9 ± 0.8
+way,kind,name,parts,lost,picked,picks_per_min,busy,pass_s,down,blocked,starved,oee
+quick,belt,in,5397.0,5.2,,,,,,,,
+quick,machine,first,,,3769.6,62.83,0.9861,0.9418,0.0000,0.0000,0.0139,0.9513
+quick,machine,second,,,1622.6,27.04,0.4247,0.9426,0.0000,0.0000,0.5753,0.4095
+Parts nobody took (95 % confidence): 0.10 % (0.05 to 0.15 %)
+Picks a minute, all machines together: 89.9 (89.1 to 90.7)
 ...
 Least distance between two machines: first / second: 457 mm (1.85 s)
 ```
 
 - **The quick way** goes from pass to pass with the machines' own pass planner: eight runs of an hour in some seconds. Each run has other parts, and what is said is their mean with its 95 % confidence interval. `--repeats` and `--time` change how many and how long.
 - **`--full S`** also simulates every machine in full, all in step, for S seconds: the least distance between two machines, and each motor's effective and peak torque. The passes of the two ways agree within 2 %.
-- **`--size`** tries the numbers of machines, spacings and belt speeds of the file's `[size]` and names the fewest machines that lose no more than `max_loss` of the parts; `--write FILE` keeps that line. A line that loses too much gives exit code 1.
+- **`--size`** tries the numbers of machines, spacings and belt speeds of the file's `[size]` and names the fewest machines that surely (99 %) lose no more than `max_loss` of the parts; `--write FILE` keeps that line. A line gets more runs, up to 48, until its range lies on one side of `max_loss`; one that is still open then is named as undecided and not taken. Without a line that fits the exit code is 1. A line with buffers is not sized. A run lasts ten minutes, with breakdowns five of their intervals and at most 28 hours.
 - In the app the tab Design has a section *A line of several machines*: the same numbers, and *Simulate in full* records the line and plays it in the 3D view in place of the machine. It takes longer than the time it shows, so it is a recording and not live.
-- Not in it: a DC link shared by the machines, buffers between belts, and downtimes.
+- **Buffers and breakdowns**: a machine with `into` places into a `[[buffer]]` and waits where that is full, one with `from` takes from it and waits where it is empty. `mtbf_s` and `mttr_s` let a machine break down by chance, after that long of running and for that long on average. The columns say what each machine did with its time: `busy`, `down`, `blocked`, `starved`, and `oee`, its picks against those of a machine that never stands. [`examples/line-buffer.toml`](../examples/line-buffer.toml) has two deltas with a buffer between them. How often your machines stand is your own records' to say: the example's values are made up.
+- **How sure it is**: behind each mean stands the range the true value lies in with 95 % confidence. Runs that lost nothing do not prove that nothing is ever lost, so the range then ends at what they can rule out. A single run (`--repeats 1`) has no range, and the text says so.
+- Not in it: a DC link shared by the machines, rejects, planned stops and crews that repair one machine at a time.
 
 A line file:
 
@@ -2071,6 +2109,9 @@ A line file:
 | `parts_per_min`, `arrival`, `min_spacing_m` | How many parts, `"even"` (default) or `"random"`, and the least distance from one to the next |
 | `lateral_m`, `turn_rad`, `camera_error_m`, `kinds` | How far beside the belt's middle and how turned a part lies at most, how far off the camera is, and the kinds with their shares (`{ a = 1, b = 3 }`) |
 | `[[machine]]` `name`, `machine`, `config`, `set`, `belt`, `at_m` | A machine id or machine file, its config (which needs a `[conveyor]`; files are looked for beside the line file), changes as with `--set`, its belt, and where the machine's zero stands along it. Belt speed, parts and where the belt runs come from the line |
+| `from`, `into` | On a machine: the buffer it takes from, in place of `belt` and `at_m`, and the one it places into |
+| `mtbf_s`, `mttr_s` | On a machine, both or none: how long it runs on average between two breakdowns, and how long a repair takes (1 to 1e9 s, 1 to 1e6 s) |
+| `[[buffer]]` `name`, `capacity`, `start_parts`, `at_m` | A store between machines: how many parts it holds, how many are in it at the start (0), and where they are taken ([x, y, z]) |
 | `turned`, `places` | Stands on the other side of the belt (half a turn); which kinds it takes and where it puts each (`{ a = [0.1, -0.3, -0.8] }`), without it every kind |
 | `[[zone]]` `name`, `centre_m`, `size_m`, `machines` | A room only one of these machines may be in at a time; the others wait outside |
 | `[size]` `machines`, `spacing_m`, `speed_m_s`, `max_loss` | For `--size`: the least and the most machines, the spacings and belt speeds to try, and the share of parts that may be lost |
@@ -2317,6 +2358,7 @@ rows and the row `rest` add up to the error. The app shows the same as bars in t
   With a large rest, trust the levers more than the shares.
 - `random` rows (encoder steps, noise, swinging on at the stop) have no sign and are added in squares.
 - On an arm the error is the way of the tool's point in space, whichever joint it comes from.
+- With a `[tolerances]` table in the config the row `geometry` shows how far [the built machine](#how-exactly-the-machine-has-to-be-built) may stand off there. It is beside the sum: the simulated machine is exactly its drawing.
 
 ### Learn a repeated cycle's error away
 
@@ -2487,7 +2529,7 @@ sim-cli measure my-machine --trace fit.csv --check check.csv --write matched.tom
 ```
 
 matches friction and masses to the first recording and says how far the model's torques are off on the second, which it has not seen, before and
-after. `--map` reads a drive's own export, as for `fit`. Above 10 % of a recording's peak torque
+after. `--map` reads a drive's own export, as for `fit`. A constant pull on a motor, by a cable or a spring, is found and named with its size. Above 10 % of a recording's peak torque
 the model fails, and where the check got worse nothing is written. The report ends with whether the cycle's torque reserve covers twice that error. How the axes act on
 each other is only tried with a recording that moves them together: add your own cycle, driven empty, as another `--check`. In the app: tab
 Commissioning; in Python `measuring_runs` and `measure`. [measurement-procedure.md](measurement-procedure.md) says how to measure well.

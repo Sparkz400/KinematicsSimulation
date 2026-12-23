@@ -9,6 +9,7 @@
 use crate::path::Piece;
 use crate::program::{ProgramError, Run};
 use sim_core::{Config, ConfigError};
+use std::collections::HashMap;
 
 /// How a drawing is run.
 #[derive(Debug, Clone, PartialEq)]
@@ -296,6 +297,8 @@ fn edges(text: &str, drawing: &Drawing) -> Result<(Vec<Edge>, Vec<(String, usize
     let rest = &rest[..rest.iter().position(|p| p.1 == 0 && p.2 == "ENDSEC").unwrap_or(rest.len())];
     let starts: Vec<usize> = (0..rest.len()).filter(|i| rest[*i].1 == 0).collect();
     let (mut out, mut skipped): (Vec<Edge>, Vec<(String, usize)>) = (Vec::new(), Vec::new());
+    // Where each kind stands in `skipped`.
+    let mut kinds: HashMap<&str, usize> = HashMap::new();
     // An old POLYLINE under way: its vertices follow as entities of their own.
     let mut old: Option<(Vec<(P, f64)>, bool, f64)> = None;
     for (i, &start) in starts.iter().enumerate() {
@@ -374,10 +377,13 @@ fn edges(text: &str, drawing: &Drawing) -> Result<(Vec<Edge>, Vec<(String, usize
                 continue;
             }
             "SPLINE" => out.extend(spline(&e, scale)?),
-            _ => match skipped.iter_mut().find(|(kind, _)| kind == e.kind) {
-                Some((_, n)) => *n += 1,
-                None => skipped.push((e.kind.to_string(), 1)),
-            },
+            _ => {
+                let at = *kinds.entry(e.kind).or_insert(skipped.len());
+                if at == skipped.len() {
+                    skipped.push((e.kind.to_string(), 0));
+                }
+                skipped[at].1 += 1;
+            }
         }
         // Points and lines of no length make no edge.
         let long = |e: &Edge| {

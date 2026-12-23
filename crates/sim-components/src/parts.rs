@@ -58,6 +58,12 @@ fn ln(x: f64) -> f64 {
     2.0 * z * series + exponent as f64 * std::f64::consts::LN_2
 }
 
+/// The `n`th of a stream of random times with this mean, spread as those of things that happen by chance (exponentially):
+/// how long a machine runs to its next breakdown, how long its repair takes.
+pub fn chance(seed: u64, channel: u64, n: u64, mean: f64) -> f64 {
+    -mean * ln(1.0 - unit(seed, channel, n))
+}
+
 impl PartSource {
     /// `random`: the mean and the least time between two parts, s.
     pub fn new(seed: u64, random: Option<[f64; 2]>, spread: Vec<f64>, camera: Vec<f64>, kinds: Vec<Kind>) -> Self {

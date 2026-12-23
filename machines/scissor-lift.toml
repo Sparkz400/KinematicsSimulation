@@ -449,6 +449,7 @@ vertical_axis = ""
 # give a few millimetres under 2 kN, so the weight passes over in some 0.1 to 0.5 s; a crane driver setting down slowly
 # by hand may take longer. Not longer than the dwells of 1 s, it leaves the cycle's time as it was.
 # [bounds] 0.1 ... 1.0 s
+# A "vacuum" gripper takes catalogue parts: parts.cup = "VAS-30-1/8-NBRx4" (Festo, four cups), parts.ejector = "VN-07-H".
 [gripper]
 kind = "mechanical"
 close_s = 0.3

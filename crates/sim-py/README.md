@@ -19,6 +19,7 @@ cfg = ks.Config(first)                          # a machine's default config
 cfg["mass.payload_kg"] = 3.5                    # a value at a dotted path, as sim-cli --set
 pd.DataFrame(ks.analyze(cfg))                   # the load per motor over one cycle
 pd.DataFrame(ks.verdicts(cfg, bands=True))      # every check, with its band over the uncertain values
+pd.DataFrame(ks.search_parts(cfg, "coupling"))  # every catalogue coupling on it, or "pinion", "valve", ...
 pd.DataFrame(ks.sizing(cfg, series="1FK2"))     # every catalogue motor on this cycle, passing first
 ```
 

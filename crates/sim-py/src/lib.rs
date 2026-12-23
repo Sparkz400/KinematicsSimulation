@@ -876,6 +876,31 @@ fn sizing(
     Ok(out.unbind())
 }
 
+/// Every catalogue part of a kind ("coupling", "brake", "pinion", "rack", "valve", "cup", "ejector", "bearing" or "chain")
+/// in place of the config's on its cycle, all else as it is, as `sim-cli search --part` tries them: the passing ones first,
+/// the lightest at the top. Columns "part_number" (the name for `parts.<kind>`), "maker", "mass_kg", "passes",
+/// "tightest_check", "tightest_utilisation", "refused" (why the machine does not take the part or cannot run with it, else
+/// "") and "estimated" (lists).
+#[pyfunction]
+fn search_parts(py: Python<'_>, config: &PyConfig, kind: &str) -> PyResult<Py<PyDict>> {
+    let (entry, cfg) = (config.entry, config.cfg.clone());
+    let found = py
+        .detach(|| sim_components::catalog::search_elements(entry, &cfg, kind))
+        .map_err(|e| config_error(entry, e))?;
+    let out = PyDict::new(py);
+    out.set_item("part_number", found.iter().map(|c| c.name.clone()).collect::<Vec<_>>())?;
+    out.set_item("maker", found.iter().map(|c| c.maker).collect::<Vec<_>>())?;
+    let mass = found.iter().map(|c| c.mass_kg.unwrap_or(f64::NAN)).collect();
+    out.set_item("mass_kg", PyArray1::from_vec(py, mass))?;
+    out.set_item("passes", PyArray1::from_vec(py, found.iter().map(|c| c.passes()).collect()))?;
+    out.set_item("tightest_check", found.iter().map(|c| c.tightest().map_or("", |t| t.0)).collect::<Vec<_>>())?;
+    let share = found.iter().map(|c| c.tightest().map_or(f64::NAN, |t| t.1)).collect();
+    out.set_item("tightest_utilisation", PyArray1::from_vec(py, share))?;
+    out.set_item("refused", found.iter().map(|c| c.refused.clone()).collect::<Vec<_>>())?;
+    out.set_item("estimated", found.iter().map(|c| c.estimated.clone()).collect::<Vec<_>>())?;
+    Ok(out.unbind())
+}
+
 /// The mechanical frequency response from motor `motor`'s torque to its speed, as `sim-cli sweep` gives it: columns
 /// "frequency_hz", "gain_rad_s_per_nm", "phase_deg" at `count` frequencies spaced logarithmically from `from_hz` to
 /// `to_hz`, with a torque amplitude of `amplitude` N m (the default as the command line's). On a linear motor the
@@ -2252,6 +2277,7 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(verdicts, m)?)?;
     m.add_function(wrap_pyfunction!(not_judged, m)?)?;
     m.add_function(wrap_pyfunction!(sizing, m)?)?;
+    m.add_function(wrap_pyfunction!(search_parts, m)?)?;
     m.add_function(wrap_pyfunction!(sweep, m)?)?;
     m.add_function(wrap_pyfunction!(optimise, m)?)?;
     m.add_function(wrap_pyfunction!(fit, m)?)?;
@@ -2286,6 +2312,7 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(design::urdf_as_machine_file, m)?)?;
     m.add_function(wrap_pyfunction!(design::use_catalog, m)?)?;
     m.add_function(wrap_pyfunction!(design::project_check, m)?)?;
+    m.add_function(wrap_pyfunction!(practice::tolerances, m)?)?;
     m.add_function(wrap_pyfunction!(practice::safety, m)?)?;
     m.add_function(wrap_pyfunction!(practice::electrics, m)?)?;
     m.add_function(wrap_pyfunction!(practice::calibration_poses, m)?)?;

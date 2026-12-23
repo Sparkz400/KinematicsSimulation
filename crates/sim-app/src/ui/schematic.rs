@@ -487,7 +487,20 @@ fn parts(ui: &mut Ui, model: &Model, config: &toml::Table, motor: &str, actions:
     ui.separator();
     ui.strong(tr("ui-new-parts"));
     let supply = named("motor_supply").unwrap_or_default();
-    for (key, label) in [("motor", "ui-parts-motor"), ("gearbox", "ui-search-gearbox"), ("drive", "ui-parts-drive")] {
+    // The elements a motor can have of its own, where it has a place for them.
+    let config = catalog::motor_config(&model.config, motor).ok();
+    let place = |kind: &str| config.as_ref().is_some_and(|c| catalog::has_place(c, kind));
+    let shown = [
+        ("motor", "ui-parts-motor"),
+        ("gearbox", "ui-search-gearbox"),
+        ("drive", "ui-parts-drive"),
+        ("coupling", "ui-parts-coupling"),
+        ("brake", "ui-parts-brake"),
+    ];
+    for (key, label) in shown {
+        if ["coupling", "brake"].contains(&key) && !place(key) && named(key).is_none() {
+            continue;
+        }
         ui.label(tr(label));
         let now = named(key).unwrap_or_default();
         let mut article = now.clone();
@@ -497,8 +510,12 @@ fn parts(ui: &mut Ui, model: &Model, config: &toml::Table, motor: &str, actions:
                 article = new.trim().to_string();
             }
             catalogue_list(ui, model, key, &mut article, || match key {
-                "motor" => catalog::motor_articles_for(&supply).into_iter().map(String::from).collect(),
+                "motor" => {
+                    let articles = config.as_ref().map(|c| catalog::articles_for(c, &supply));
+                    articles.unwrap_or_default().into_iter().map(String::from).collect()
+                }
                 "gearbox" => catalog::gearboxes_for_motor(&named("motor").unwrap_or_default(), ""),
+                "coupling" | "brake" => catalog::element_names(key).into_iter().map(String::from).collect(),
                 _ => catalog::drives_for(&supply).into_iter().map(|(name, ..)| name.to_string()).collect(),
             });
         });

@@ -1,4 +1,4 @@
-//! The settings of `safety` and `electrics`: a config's `[safety]`, `[wiring]` and `[cabinet]`, and `practice.toml` for
+//! The settings of `tolerances`, `safety` and `electrics`: a config's `[tolerances]`, `[safety]`, `[wiring]` and `[cabinet]`, and `practice.toml` for
 //! what it leaves out.
 
 use sim_core::{Config, ConfigError};
@@ -50,6 +50,8 @@ pub(crate) fn set_motor_value(cfg: &mut Config, motors: usize, id: &str, key: &s
 /// What a key that is a word may be.
 pub fn choices(key: &str) -> &'static [&'static str] {
     match key {
+        "tolerances.class" => &crate::tolerances::CLASSES,
+        "tolerances.distribution" => &crate::tolerances::DISTRIBUTIONS,
         "safety.device" => &crate::safety::DEVICES,
         "wiring.method" => &crate::electrics::METHODS,
         "cabinet.placement" => &crate::electrics::PLACEMENTS,

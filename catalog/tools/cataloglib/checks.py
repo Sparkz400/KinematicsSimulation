@@ -956,3 +956,8 @@ CHECKS = [
 from .checks_mech import MECH_CHECKS  # noqa: E402
 
 CHECKS += MECH_CHECKS
+
+# The part kinds of 23 December 2026 have theirs in checks_parts.py.
+from .checks_parts import PART_CHECKS  # noqa: E402
+
+CHECKS += PART_CHECKS

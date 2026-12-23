@@ -548,12 +548,15 @@ pub fn make(
 
 /// The parts list (`catalog::parts_list`) as a table: a weight the catalogue does not have is a dash.
 pub fn parts_table(list: &[catalog::Part], tr: &Translations) -> Block {
-    let head = ["part", "part-number", "count", "maker", "weight", "source"];
+    let head = ["part", "part-number", "count", "maker", "weight", "source", "estimated"];
     let rows = list.iter().map(|p| {
         let kind = tr.tr(&format!("report-part-{}", p.kind)).to_string();
         let mass = p.mass_kg.map_or("–".into(), number);
         let own = if p.own { format!(" ({})", tr.tr("report-own-data")) } else { String::new() };
-        (vec![kind, p.name.clone(), p.count.to_string(), p.maker().into(), mass, format!("{}{own}", p.table)], false)
+        let estimated: Vec<String> = p.estimated.iter().map(|e| tr.tr(&format!("estimate-{e}")).to_string()).collect();
+        let source = format!("{}{own}", p.table);
+        let row = vec![kind, p.name.clone(), p.count.to_string(), p.maker().into(), mass, source, estimated.join(", ")];
+        (row, false)
     });
     Block::Table(head.map(|k| tr.tr(&format!("report-{k}")).to_string()).to_vec(), rows.collect())
 }

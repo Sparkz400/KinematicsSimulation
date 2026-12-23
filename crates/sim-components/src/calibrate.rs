@@ -28,37 +28,39 @@ pub struct Calibration {
     pub config: Config,
 }
 
-/// A dimension of the config: its key, and the place in its list where it has one.
+/// A dimension of the config: its key, and the place in its list, or in its list of points, where it has one.
 #[derive(Debug, Clone, PartialEq)]
-struct Key {
-    path: String,
-    at: Option<usize>,
+pub(crate) struct Key {
+    pub(crate) path: String,
+    at: Vec<usize>,
 }
 
 impl Key {
-    fn get(&self, cfg: &Config) -> Option<f64> {
-        match self.at {
-            None => cfg.f64(&self.path).ok(),
-            Some(i) => cfg.f64s(&self.path).ok()?.get(i).copied(),
+    pub(crate) fn get(&self, cfg: &Config) -> Option<f64> {
+        crate::line::number(self.at.iter().try_fold(cfg.get(&self.path).ok()?, |v, i| v.get(*i))?)
+    }
+
+    /// The size its tolerance goes by: a point's coordinates all have that of its distance.
+    pub(crate) fn size(&self, cfg: &Config) -> f64 {
+        let own = self.get(cfg).unwrap_or(0.0).abs();
+        let [row, _] = self.at[..] else { return own };
+        let of = |i: usize| Key { path: self.path.clone(), at: vec![row, i] }.get(cfg);
+        (0..3).filter_map(of).map(|v| v * v).sum::<f64>().sqrt()
+    }
+
+    pub(crate) fn set(&self, cfg: &mut Config, v: f64) -> Result<(), ConfigError> {
+        let mut value = cfg.get(&self.path)?.clone();
+        if let Some(place) = self.at.iter().try_fold(&mut value, |v, i| v.get_mut(*i)) {
+            *place = toml::Value::Float(v);
         }
+        cfg.set(&self.path, value)
     }
 
-    fn set(&self, cfg: &mut Config, v: f64) -> Result<(), ConfigError> {
-        match self.at {
-            None => cfg.set(&self.path, toml::Value::Float(v)),
-            Some(i) => {
-                let mut list = cfg.f64s(&self.path)?;
-                list[i] = v;
-                cfg.set(&self.path, toml::Value::Array(list.into_iter().map(toml::Value::Float).collect()))
-            }
-        }
+    pub(crate) fn name(&self) -> String {
+        self.path.clone() + &self.at.iter().map(|i| format!("[{i}]")).collect::<String>()
     }
 
-    fn name(&self) -> String {
-        self.at.map_or(self.path.clone(), |i| format!("{}[{i}]", self.path))
-    }
-
-    fn unit(&self) -> &'static str {
+    pub(crate) fn unit(&self) -> &'static str {
         if self.path.ends_with("_deg") {
             "°"
         } else if self.path.ends_with("_rad") {
@@ -70,7 +72,7 @@ impl Key {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-enum Parameter {
+pub(crate) enum Parameter {
     /// The measuring frame against the machine's: along x, y, z (m), then about them (rad).
     Frame(usize),
     /// What a motor's reading lacks to its true angle.
@@ -81,25 +83,25 @@ enum Parameter {
 
 /// The tables whose lengths are no dimension of the kinematics; the search for those that move the tool
 /// (`dimensions`) would find that itself, only slower.
-const NOT_GEOMETRY: [&str; 9] =
-    ["ratings", "bounds", "start", "cycle", "effects", "safety", "wiring", "cabinet", "profile"];
+const NOT_GEOMETRY: [&str; 10] =
+    ["ratings", "bounds", "start", "cycle", "effects", "safety", "wiring", "cabinet", "profile", "tolerances"];
 /// A value that makes another's variance grow by more than this is not told apart from it and stays as the config has it.
 const TOLD_APART: f64 = 1e4;
 /// Every fifth pose is a check.
 const CHECK_EVERY: usize = 5;
 
-struct Model<'a> {
+pub(crate) struct Model<'a> {
     entry: &'a MachineEntry,
     cfg: &'a Config,
-    parameters: Vec<Parameter>,
-    values: Vec<f64>,
+    pub(crate) parameters: Vec<Parameter>,
+    pub(crate) values: Vec<f64>,
     /// The machine with the shared dimensions, or of the config where the legs have their own; then the legs' machines.
-    machine: Box<dyn Machine>,
-    legs: Vec<Box<dyn Machine>>,
+    pub(crate) machine: Box<dyn Machine>,
+    pub(crate) legs: Vec<Box<dyn Machine>>,
 }
 
 impl<'a> Model<'a> {
-    fn new(entry: &'a MachineEntry, cfg: &'a Config) -> Result<Self, ConfigError> {
+    pub(crate) fn new(entry: &'a MachineEntry, cfg: &'a Config) -> Result<Self, ConfigError> {
         let machine = (entry.build)(cfg)?;
         let n = if machine.own_legs() { machine.motors().len() } else { 0 };
         let legs = (0..n).map(|_| (entry.build)(cfg)).collect::<Result<_, _>>()?;
@@ -119,8 +121,20 @@ impl<'a> Model<'a> {
         (self.entry.build)(&cfg)
     }
 
+    /// Sets all the values and builds every machine once.
+    pub(crate) fn set_all(&mut self, values: Vec<f64>) -> Result<(), ConfigError> {
+        self.values = values;
+        if self.legs.is_empty() {
+            self.machine = self.build(None)?;
+        }
+        for k in 0..self.legs.len() {
+            self.legs[k] = self.build(Some(k))?;
+        }
+        Ok(())
+    }
+
     /// Sets one value and builds again what hangs on it.
-    fn set(&mut self, i: usize, v: f64) -> Result<(), ConfigError> {
+    pub(crate) fn set(&mut self, i: usize, v: f64) -> Result<(), ConfigError> {
         self.values[i] = v;
         if let Parameter::Length(_, leg) = &self.parameters[i] {
             let built = self.build(*leg)?;
@@ -173,7 +187,7 @@ impl<'a> Model<'a> {
 
     /// Measured less modelled at each axis of a pose, `None` where it was not measured. Angles are taken the short way
     /// round: the device may count its turns from elsewhere, and a rotation vector near a half turn has two signs.
-    fn misses(&self, p: &Pose) -> Vec<Option<f64>> {
+    pub(crate) fn misses(&self, p: &Pose) -> Vec<Option<f64>> {
         use crate::rigid::{exp, log, matmul, transpose};
         let (axes, seen) = (self.machine.axes(), self.seen(&p.motors));
         let mut out: Vec<Option<f64>> = p.measured.iter().zip(&seen).map(|(m, s)| m.map(|m| m - s)).collect();
@@ -209,7 +223,7 @@ fn frame_parameters(axes: &[AxisInfo]) -> Vec<usize> {
 
 /// The config with an arm's axes in tool coordinates (`kinematics.tool_space`), which is what a measuring device sees;
 /// as it was where the machine has no such switch.
-fn seen_from_outside(entry: &MachineEntry, cfg: &Config) -> Config {
+pub(crate) fn seen_from_outside(entry: &MachineEntry, cfg: &Config) -> Config {
     let mut tool = cfg.clone();
     let switched = cfg.bool("kinematics.tool_space") == Ok(false)
         && tool.set("kinematics.tool_space", true.into()).is_ok()
@@ -218,7 +232,7 @@ fn seen_from_outside(entry: &MachineEntry, cfg: &Config) -> Config {
 }
 
 /// d tool / d motor, row by row.
-fn forward_slopes(machine: &dyn Machine, q: &[f64]) -> Vec<Vec<f64>> {
+pub(crate) fn forward_slopes(machine: &dyn Machine, q: &[f64]) -> Vec<Vec<f64>> {
     const H: f64 = 1e-6;
     let n = machine.axes().len();
     let mut slopes = vec![vec![0.0; q.len()]; n];
@@ -238,7 +252,7 @@ fn forward_slopes(machine: &dyn Machine, q: &[f64]) -> Vec<Vec<f64>> {
 }
 
 /// The places of the axes `ids` among the machine's, where it has them in `unit`.
-fn places(axes: &[AxisInfo], ids: [&str; 3], unit: &str) -> [Option<usize>; 3] {
+pub(crate) fn places(axes: &[AxisInfo], ids: [&str; 3], unit: &str) -> [Option<usize>; 3] {
     ids.map(|id| axes.iter().position(|a| a.id == id && a.unit == unit))
 }
 
@@ -266,8 +280,14 @@ fn into_frame(axes: &[AxisInfo], frame: &[f64; 6], tool: &[f64]) -> Vec<f64> {
     out
 }
 
-/// The config's dimensions that move the tool at any of `readings`, each found by changing it a little.
-fn dimensions(entry: &MachineEntry, cfg: &Config, readings: &[&[f64]]) -> Result<Vec<Key>, ConfigError> {
+/// The config's dimensions that move the tool at any of `readings`, each found by changing it a little; those in the lists
+/// `points` of points too.
+pub(crate) fn dimensions(
+    entry: &MachineEntry,
+    cfg: &Config,
+    readings: &[&[f64]],
+    points: &[String],
+) -> Result<Vec<Key>, ConfigError> {
     let machine = (entry.build)(cfg)?;
     let at = |m: &dyn Machine| -> Vec<f64> {
         let of = |q: &&[f64]| {
@@ -279,15 +299,21 @@ fn dimensions(entry: &MachineEntry, cfg: &Config, readings: &[&[f64]]) -> Result
     };
     let before = at(&*machine);
     let mut found = Vec::new();
-    for path in cfg.number_keys() {
+    for path in cfg.number_keys().into_iter().chain(points.iter().cloned()) {
         let table = path.split('.').next().unwrap_or("");
         let length = ["_m", "_deg", "_rad"].iter().any(|u| path.ends_with(u));
         if !length || NOT_GEOMETRY.contains(&table) {
             continue;
         }
-        let places = match cfg.f64s(&path) {
-            Ok(list) => (0..list.len()).map(Some).collect(),
-            Err(_) => vec![None],
+        let places: Vec<Vec<usize>> = match cfg.get(&path)?.as_array() {
+            Some(list) => {
+                let of = |(i, v): (usize, &toml::Value)| match v.as_array() {
+                    Some(point) => (0..point.len()).map(|j| vec![i, j]).collect(),
+                    None => vec![vec![i]],
+                };
+                list.iter().enumerate().flat_map(of).collect()
+            }
+            None => vec![Vec::new()],
         };
         for at_place in places {
             crate::analysis::check_cancelled();
@@ -369,9 +395,27 @@ pub fn parse(entry: &MachineEntry, cfg: &Config, text: &str) -> Result<Vec<Pose>
 /// `n` poses spread evenly over what the machine reaches (Halton's sequence over the axes' ranges, 5 % off their ends),
 /// for the measurement: a CSV that `parse` reads once its `measured` columns are filled in.
 pub fn plan(entry: &MachineEntry, cfg: &Config, n: usize) -> Result<String, ConfigError> {
-    const PRIMES: [u32; 10] = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29];
     let machine = (entry.build)(&seen_from_outside(entry, cfg))?;
     let (axes, motors) = (machine.axes(), machine.motors());
+    let names = |kind: &str, ids: Vec<(&str, &str)>| -> Vec<String> {
+        ids.iter().map(|(id, unit)| format!("{kind}.{id}[{unit}]")).collect()
+    };
+    let ids: Vec<(&str, &str)> = axes.iter().map(|a| (a.id, a.unit)).collect();
+    let motor_ids = motors.iter().enumerate();
+    let motor_ids = motor_ids.map(|(k, m)| (m.id, if machine.motor_linear(k) { "m" } else { "rad" })).collect();
+    let columns = [names("command", ids.clone()), names("motor", motor_ids), names("measured", ids)].concat();
+    let mut out = columns.join(",") + "\n";
+    for (pose, q) in sampled(&*machine, n)? {
+        let cells: Vec<String> = pose.iter().chain(&q).map(|v| format!("{v:.9}")).collect();
+        out += &format!("{}{}\n", cells.join(","), ",".repeat(axes.len()));
+    }
+    Ok(out)
+}
+
+/// `n` poses spread evenly over the workspace, each with its motor readings: those of a Halton sequence the machine reaches,
+/// 5 % of an axis's range off its ends.
+pub(crate) fn sampled(machine: &dyn Machine, n: usize) -> Result<Vec<(Vec<f64>, Vec<f64>)>, ConfigError> {
+    const PRIMES: [u32; 10] = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29];
     let halton = |mut i: u32, base: u32| {
         let (mut f, mut r) = (1.0, 0.0);
         while i > 0 {
@@ -381,38 +425,25 @@ pub fn plan(entry: &MachineEntry, cfg: &Config, n: usize) -> Result<String, Conf
         }
         r
     };
-    let names = |kind: &str, ids: Vec<(&str, &str)>| -> Vec<String> {
-        ids.iter().map(|(id, unit)| format!("{kind}.{id}[{unit}]")).collect()
-    };
-    let ids: Vec<(&str, &str)> = axes.iter().map(|a| (a.id, a.unit)).collect();
-    let motor_ids = motors.iter().enumerate();
-    let motor_ids = motor_ids.map(|(k, m)| (m.id, if machine.motor_linear(k) { "m" } else { "rad" })).collect();
-    let columns = [names("command", ids.clone()), names("motor", motor_ids), names("measured", ids)].concat();
-    let mut out = columns.join(",") + "\n";
-    let mut kept = 0;
+    let mut kept = Vec::new();
     // An axis past the tenth stays in the middle.
     for i in 1..=(400 * n as u32) {
-        let pose: Vec<f64> = axes
-            .iter()
-            .enumerate()
-            .map(|(k, a)| {
-                let share = PRIMES.get(k).map_or(0.5, |p| halton(i, *p));
-                a.min + (a.max - a.min) * (0.05 + 0.9 * share)
-            })
-            .collect();
-        let mut q = vec![0.0; motors.len()];
+        let at = |(k, a): (usize, &AxisInfo)| {
+            let share = PRIMES.get(k).map_or(0.5, |p| halton(i, *p));
+            a.min + (a.max - a.min) * (0.05 + 0.9 * share)
+        };
+        let pose: Vec<f64> = machine.axes().iter().enumerate().map(at).collect();
+        let mut q = vec![0.0; machine.motors().len()];
         machine.inverse(&pose, &mut q);
         if machine.unreachable(&pose, 0.0).is_some() || q.iter().any(|v| !v.is_finite()) {
             continue;
         }
-        let cells: Vec<String> = pose.iter().chain(&q).map(|v| format!("{v:.9}")).collect();
-        out += &format!("{}{}\n", cells.join(","), ",".repeat(axes.len()));
-        kept += 1;
-        if kept == n {
-            return Ok(out);
+        kept.push((pose, q));
+        if kept.len() == n {
+            return Ok(kept);
         }
     }
-    Err(ConfigError::Part("error-calibrate-reach", format!("{kept} / {n}")))
+    Err(ConfigError::Part("error-calibrate-reach", format!("{} / {n}", kept.len())))
 }
 
 /// The RMS and the largest of the poses' errors over the axes in `unit`.
@@ -522,7 +553,7 @@ pub fn fit(entry: &MachineEntry, cfg: &Config, poses: &[Pose], known_frame: bool
     let before = spreads(&model);
 
     let readings: Vec<&[f64]> = fitted.iter().take(3).map(|p| &p.motors[..]).collect();
-    let keys = dimensions(entry, &cfg, &readings)?;
+    let keys = dimensions(entry, &cfg, &readings, &[])?;
     let motors: Vec<(&'static str, bool)> =
         model.machine.motors().iter().enumerate().map(|(k, m)| (m.id, model.machine.motor_linear(k))).collect();
     let mut add = |parameter, value| {

@@ -881,6 +881,11 @@ fn latest(model: &Model, id: &str) -> f64 {
         [model.session.signals.iter().position(|s| s.id == id).unwrap_or_else(|| panic!("no signal {id}"))]
 }
 
+/// The part fields with the first of them filled.
+fn parts_of(first: &[&str]) -> [String; sim_app::model::PARTS.len()] {
+    std::array::from_fn(|i| first.get(i).copied().unwrap_or_default().to_string())
+}
+
 fn temp_file(entry: &MachineEntry, name: &str) -> String {
     std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("{}-app-{name}", entry.id))
@@ -3035,9 +3040,9 @@ fn typed_part_names_give_the_config_of_the_search_button_and_the_command_line() 
     let entry = MACHINES[0];
     let motor = "1FK2104-5AK";
     let mut typed = Model::new(entry, "en");
-    assert_eq!(typed.inputs.parts, ["", "400v", "", "", "", "", ""].map(String::from));
+    assert_eq!(typed.inputs.parts, parts_of(&["", "400v"]));
     // With the converter the search pairs with this motor, which its button names too.
-    typed.inputs.parts = [motor, "400v", "", "6SL3210-5HE11-5UF0", "", "", ""].map(String::from);
+    typed.inputs.parts = parts_of(&[motor, "400v", "", "6SL3210-5HE11-5UF0"]);
     typed.apply_parts();
     // The command line: `--motor 1FK2104-5AK --supply 400v`, the parts put in by `resolve`.
     let mut cli = entry.config();
@@ -3081,7 +3086,7 @@ fn typed_part_names_give_the_config_of_the_search_button_and_the_command_line() 
         ([motor, "400v", "", "", "", "EXCT-99", ""], ("error-config-part-axis", "EXCT-99")),
         ([motor, "400v", "", "", "", "", "8 81x40"], ("error-config-part-beam", "8 81x40")),
     ] {
-        typed.inputs.parts = parts.map(String::from);
+        typed.inputs.parts = parts_of(&parts);
         typed.apply_parts();
         assert_eq!(typed.messages.last(), Some(&(key, name.to_string())));
         assert!(typed.config == before && typed.tr.tr_arg(key, name).contains(name));
@@ -3092,7 +3097,7 @@ fn typed_part_names_give_the_config_of_the_search_button_and_the_command_line() 
     let file = temp_file(entry, "no-parts.toml");
     std::fs::write(&file, toml::to_string(&table).unwrap()).unwrap();
     typed.open_config(&file);
-    assert_eq!(typed.inputs.parts, ["", "", "", "", "", "", ""].map(String::from));
+    assert_eq!(typed.inputs.parts, parts_of(&[]));
     let opened = typed.config.clone();
     typed.inputs.parts[0] = "1FK9999-9XX".into();
     typed.apply_parts();
@@ -4011,7 +4016,7 @@ fn drives_belts_and_axes_are_named_in_the_app_and_searched_over() {
     // The machine with a Z stroke, which the X/Z gantries of the catalogue fit.
     let entry = MACHINES.iter().copied().find(|e| e.config().get("geometry.stroke_z_m").is_ok()).unwrap();
     let mut typed = Model::new(entry, "en");
-    typed.inputs.parts = ["", "400v", "", "6SL3120-1TE15-0AD0", "MTD5-25", "EXCT-30", ""].map(String::from);
+    typed.inputs.parts = parts_of(&["", "400v", "", "6SL3120-1TE15-0AD0", "MTD5-25", "EXCT-30"]);
     typed.apply_parts();
     assert!(typed.messages.iter().all(|m| m.0.starts_with("limit-")), "{:?}", typed.messages);
     let mut cli = entry.config();
