@@ -124,7 +124,8 @@ fn a_dirty_belt_ripples_with_the_teeth_of_its_pulley() {
 #[test]
 fn a_bent_idler_moves_the_carriage_by_its_share_of_the_belt() {
     let entry = find("t-gantry").unwrap();
-    let off = ["effects.guide_friction = false", "effects.gearbox_efficiency = false", "effects.gearbox_backlash = false"];
+    let off =
+        ["effects.guide_friction = false", "effects.gearbox_efficiency = false", "effects.gearbox_backlash = false"];
     let mut base = with(entry, entry.config(), &off);
     let axis = Sim::new(entry, &base).unwrap().machine.axes()[0].clone();
     let middle = 0.5 * (axis.min + axis.max);
@@ -232,7 +233,8 @@ fn a_wrinkled_web_carries_on_half_its_width() {
 fn a_roll_off_its_axis_swings_the_dancer_by_half_its_throw() {
     let entry = find("winder").unwrap();
     let swing = |edits: &[&str]| {
-        let still = ["dancer.position_loop = false", "axis.web.max_velocity_m_s = 1.0", "effects.dancer_friction = false"];
+        let still =
+            ["dancer.position_loop = false", "axis.web.max_velocity_m_s = 1.0", "effects.dancer_friction = false"];
         let mut sim = Sim::new(entry, &with(entry, entry.config(), &[&still[..], edits].concat())).unwrap();
         sim.command(Command::MoveTo(vec![5.0])).unwrap();
         sim.run(1.0, |_| {});

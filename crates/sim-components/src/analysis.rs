@@ -1746,6 +1746,12 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "ratings.stand_min_buckling_factor",
     // The disk margin all loops together are to keep (`mimo`).
     "ratings.min_disk_margin",
+    // At which temperature rise of its winding, by its sensor, a drive switches off (`fault::Settings`).
+    "drive.motor_temperature_trip_rise_k",
+    // The limit switches beyond the travel (`switches`).
+    "limit_switch",
+    "limit_switch.overtravel_m",
+    "limit_switch.overtravel_rad",
     // What manufacture and assembly leave of the dimensions (`tolerances`).
     "tolerances",
     "tolerances.class",
@@ -2154,6 +2160,35 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "fault_law.chips_drag_at_full",
     "fault_law.chips_width_m",
     "fault_law.attraction_left_at_full",
+    "fault_law.turns_shorted_at_full",
+    "fault_law.rotor_bar_resistance_at_full",
+    "fault_law.brake_late_at_full_s",
+    "fault_law.drive_sink_resistance_added",
+    "fault_law.drive_sink_share",
+    "fault_law.drive_sink_derating_band",
+    "fault_law.drive_sink_time_constant_s",
+    "fault_law.transistor_open_at_full",
+    "fault_law.loop_gain_up_at_full",
+    "fault_law.current_gain_left_at_full",
+    "fault_law.current_gain_up_at_full",
+    "fault_law.gate_glitch_at_full_s",
+    "fault_law.overload_room_left_at_full",
+    "fault_law.mains_high_at_full",
+    "fault_law.mains_frequency_hz",
+    "fault_law.resistor_cooling_left_at_full",
+    "fault_law.resistor_size_left_at_full",
+    "fault_law.current_offset_at_full",
+    "fault_law.current_sensor_gain_at_full",
+    "fault_law.temperature_sensor_off_at_full_k",
+    "fault_law.scale_dirt_lost_at_full",
+    "fault_law.scale_dirt_width",
+    "fault_law.reference_switch_moved_at_full_m",
+    "fault_law.reference_switch_moved_at_full_rad",
+    "fault_law.limit_switch_moved_at_full_m",
+    "fault_law.limit_switch_moved_at_full_rad",
+    "fault_law.plc_slow_cycles_at_full",
+    "fault_law.clock_drift_at_full",
+    "fault_law.dancer_sensor_offset_at_full_m",
 ];
 
 fn at_most(check: &'static str, motor: Option<usize>, value: f64, limit: f64) -> Verdict {

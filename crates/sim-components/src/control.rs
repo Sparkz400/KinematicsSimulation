@@ -277,6 +277,12 @@ struct BusFaults {
     load_offset: f64,
     frame_loss: f64,
     extra_cycles: usize,
+    /// A controller that computes a frame only every so many cycles (0 and 1: every one).
+    #[serde(default)]
+    slow: usize,
+    /// How much of a cycle the controller's clock gains on every drive's in each.
+    #[serde(default)]
+    drift: f64,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -295,6 +301,17 @@ pub struct Controller {
     pub fault_jump: f64,
     #[serde(default)]
     supply_built: Vec<[f64; 4]>,
+    #[serde(default)]
+    heat_built: Vec<[f64; 3]>,
+    /// How much longer than `brake_delays` a fault makes the brakes take to engage and to release, s.
+    #[serde(default)]
+    pub brake_late: [f64; 2],
+    /// Where the load-side scale is dirty: the axis, the middle and the length of the place, and what it loses there.
+    #[serde(default)]
+    pub scale_dirt: Vec<(usize, [f64; 3])>,
+    /// The axes' reference and limit switches (`Switches::from_config`, set by the simulation).
+    #[serde(default)]
+    pub switches: crate::switches::Switches,
     params: DriveParams,
     /// Each motor's drive: `params` with that motor's own values (`catalog::motor_config`).
     motor_params: Vec<DriveParams>,
@@ -584,6 +601,10 @@ impl Controller {
             fieldbus_lost: Vec::new(),
             fault_jump: 0.0,
             supply_built: Vec::new(),
+            heat_built: Vec::new(),
+            brake_late: [0.0; 2],
+            scale_dirt: Vec::new(),
+            switches: Default::default(),
             motor_params: Vec::new(),
             n_velocity: 1,
             n_position: 1,
@@ -674,6 +695,14 @@ impl Controller {
         Ok(c)
     }
 
+    /// Homes the axes anew on their switches (`switches`) before the first step, the load held at the tool pose `at`.
+    pub fn home(&mut self, machine: &dyn Machine, at: &[f64]) {
+        self.hold_here(machine, Some(at));
+        if self.switches.never_homed() {
+            self.disable();
+        }
+    }
+
     /// Setpoints and drives at rest where the motors stand; holding the load at the tool pose `at` where it is known
     /// (the start), else at the setpoint (`Command::Enable`).
     fn hold_here(&mut self, machine: &dyn Machine, at: Option<&[f64]>) {
@@ -742,6 +771,18 @@ impl Controller {
             } else {
                 drive.enable_energy = stored;
             }
+        }
+        // The drives take the places they were homed at (`switches`) for the true ones, and the setpoint with them.
+        let homed = self.switches.home(machine, &self.motor_pos, &self.set_pos);
+        for (drive, by) in self.drives.iter_mut().zip(&homed) {
+            drive.faults.reference = *by;
+            drive.shift_encoder(*by);
+            drive.shift_setpoint(*by);
+        }
+        if homed.iter().any(|by| *by != 0.0) {
+            let believed: Vec<f64> = self.motor_pos.iter().zip(&homed).map(|(at, by)| at + by).collect();
+            machine.forward(&believed, &mut self.set_pos);
+            self.raw_pos.clone_from(&self.set_pos);
         }
         // Every drive has noise of its own; the multiplier spreads neighbouring seeds over the generator's cycle.
         for (k, drive) in self.drives.iter_mut().enumerate() {
@@ -1175,6 +1216,7 @@ impl Controller {
         self.motor_params = motor_params;
         // A rebuilt supply is the healthy one: the faults in force are put on it again.
         self.supply_built.clear();
+        self.heat_built.clear();
         self.refresh_supply();
         (self.fault_settings, self.monitoring) = (fault_settings, monitoring);
         (self.brake_delays, self.ss1_time) = (brake_delays, ss1_time);
@@ -1335,6 +1377,10 @@ impl Controller {
                 if !self.enabled || self.reacting.is_some() {
                     (self.enabled, self.reacting, self.fault, self.halt) = (true, None, None, None);
                     self.hold_here(machine, None);
+                    // An axis whose reference never comes is not released.
+                    if self.switches.never_homed() {
+                        self.disable();
+                    }
                 }
             }
             Command::MoveTo(target) => {
@@ -1512,7 +1558,8 @@ impl Controller {
         }
         self.brake_timer += dt;
         // To the nearest step: the summed steps come a rounding short of a delay of whole steps.
-        if self.brake_timer >= self.brake_delays[usize::from(!wanted)] - 0.5 * dt {
+        let way = usize::from(!wanted);
+        if self.brake_timer >= self.brake_delays[way] + self.brake_late[way] - 0.5 * dt {
             (self.brake_on, self.brake_timer) = (wanted, 0.0);
         }
     }
@@ -2223,7 +2270,9 @@ impl Controller {
                 c.raw_acc.len(),
             ]
         };
-        lens(self) == lens(other)
+        // (A snapshot has the switches and the dirty places as they were; both name axes and motors.)
+        let dirt = other.scale_dirt.iter().all(|&(axis, _)| axis < self.set_pos.len());
+        lens(self) == lens(other) && dirt && self.switches.same_places(&other.switches)
     }
 
     /// The setpoint as planned, before input shaping: during a dwell, the target.
@@ -2296,6 +2345,30 @@ impl Controller {
             "phase_lost" => drive.faults.phase_lost = (severity * full).min(1.0),
             "commutation_offset" => drive.faults.commutation = severity * full,
             "loop_gain_low" => drive.faults.gain_loss = severity * (1.0 - full),
+            "loop_gain_high" => drive.faults.gain_up = severity * (full - 1.0),
+            "current_gain_low" => drive.faults.current_gain_loss = severity * (1.0 - full),
+            "current_gain_high" => drive.faults.current_gain_up = severity * (full - 1.0),
+            "turn_short" => drive.faults.turns_shorted = severity * full,
+            "ground_short" => drive.faults.ground_short = severity >= 0.5,
+            "rotor_bar_broken" => drive.faults.rotor_bar = severity * full,
+            "phases_swapped" => drive.faults.swapped = severity >= 0.5,
+            "transistor_open" => drive.faults.transistor_open = (severity * full).min(1.0),
+            "drive_fan_stopped" => drive.faults.fan = severity * full,
+            "overload_early" => drive.faults.overload_early = severity * (1.0 - full),
+            "hall_steps" => drive.faults.hall_steps = severity >= 0.5,
+            "hall_stuck" => drive.faults.hall_stuck = severity >= 0.5,
+            "temperature_sensor_high" => drive.faults.temperature_high = severity * full,
+            "temperature_sensor_low" => drive.faults.temperature_low = severity * full,
+            "current_offset" => drive.faults.current_offset = severity * full * self.motor_params[k].rated_current,
+            "current_gain" => drive.faults.current_gain = severity * full,
+            "sync_lost" => drive.faults.drift = severity * full,
+            "gate_glitch" => {
+                // Once as it comes: a drive that keeps misfiring is the pattern "intermittent".
+                if severity > drive.faults.glitch_set {
+                    drive.faults.glitch += (severity - drive.faults.glitch_set) * full;
+                }
+                drive.faults.glitch_set = severity;
+            }
             "winding_resistance_up" => drive.faults.resistance_gain = severity * (full - 1.0),
             "resolver_mismatch" => drive.faults.resolver = severity * full,
             "encoder_resolution_loss" => drive.faults.coarse_step = severity * full,
@@ -2314,6 +2387,11 @@ impl Controller {
             "capacitor_ageing" => self.supply_faults.capacitance = 1.0 - severity * (1.0 - full),
             "resistor_open" => self.supply_faults.resistor_open = severity >= 0.5,
             "outage" => {}
+            "mains_high" => self.supply_faults.swell = 1.0 + severity * (full - 1.0),
+            "phase_loss" => self.supply_faults.phase_lost = severity >= 0.5,
+            "regen_failed" => self.supply_faults.feedback_lost = severity >= 0.5,
+            "resistor_fouled" => self.supply_faults.resistor_cooling = 1.0 - severity * (1.0 - full),
+            "resistor_undersized" => self.supply_faults.resistor_size = 1.0 - severity * (1.0 - full),
             _ => return false,
         }
         self.refresh_supply();
@@ -2322,12 +2400,15 @@ impl Controller {
 
     /// Sets a fault of the load-side scale (`load_encoder`, `offset`: severity × `full`, in tool units added to every axis it
     /// reads) or of the fieldbus (`frame_loss`: each frame is lost with the probability severity × `full`, and the drives
-    /// keep the frame before; `latency`: severity × `full` cycles more in every frame). `false` for another kind.
+    /// keep the frame before; `latency`: severity × `full` cycles more in every frame; `plc_slow`: a new frame every `full` cycles;
+    /// `clock_drift`: the drives' clock loses severity × `full` of a cycle in each). `false` for another kind.
     pub fn set_bus_fault(&mut self, kind: &str, severity: f64, full: f64) -> bool {
         match kind {
             "offset" => self.bus_faults.load_offset = severity * full,
             "frame_loss" => self.bus_faults.frame_loss = severity * full,
             "latency" => self.bus_faults.extra_cycles = (severity * full).round() as usize,
+            "plc_slow" => self.bus_faults.slow = 1 + (severity * (full - 1.0)).round() as usize,
+            "clock_drift" => self.bus_faults.drift = severity * full,
             _ => return false,
         }
         true
@@ -2345,6 +2426,14 @@ impl Controller {
         let faults = self.supply_faults;
         for (p, built) in std::iter::once(&mut self.params).chain(&mut self.motor_params).zip(&self.supply_built) {
             p.set_supply_values(faults.apply(*built));
+        }
+        if self.heat_built.is_empty() {
+            self.heat_built =
+                std::iter::once(&self.params).chain(&self.motor_params).map(DriveParams::heat_values).collect();
+        }
+        for (p, built) in std::iter::once(&mut self.params).chain(&mut self.motor_params).zip(&self.heat_built) {
+            p.set_heat_values(faults.apply_heat(*built));
+            p.rectifier = 1.0;
         }
     }
 
@@ -2380,6 +2469,12 @@ impl Controller {
     pub fn update(&mut self, step: u64, machine: &dyn Machine, state: &[f64], torque: &mut [f64]) {
         self.base_step = step;
         machine.motor_state(state, &mut self.motor_pos, &mut self.motor_vel);
+        if self.supply_faults.phase_lost {
+            let time = step as f64 * self.params.current_cycle;
+            for p in std::iter::once(&mut self.params).chain(&mut self.motor_params) {
+                p.rectifier = self.supply_faults.rectified(p.laws.mains, time);
+            }
+        }
         if !self.enabled {
             for (k, (drive, torque)) in self.drives.iter_mut().zip(torque).enumerate() {
                 drive.disabled_step(&self.motor_params[k], self.motor_vel[k]);
@@ -2419,8 +2514,14 @@ impl Controller {
                 let axes = self.set_pos.len();
                 let (mut tool, mut rate, mut motors) = (vec![0.0; axes], vec![0.0; axes], vec![0.0; self.drives.len()]);
                 machine.scale_state(state, &mut tool, &mut rate);
+                for &(axis, [at, width, lost]) in &self.scale_dirt {
+                    // Lines it does not see on the way in are missing until it comes back over them.
+                    tool[axis] -= lost * ((tool[axis] - at) / width + 0.5).clamp(0.0, 1.0);
+                }
                 tool.iter_mut().for_each(|x| *x = quantise(*x + self.bus_faults.load_offset, scale));
                 machine.inverse(&tool, &mut motors);
+                // (Homed on the same switches as the motors.)
+                motors.iter_mut().zip(&self.drives).for_each(|(at, d)| *at += d.faults.reference);
                 motors
             });
             let cycle = self.n_position as f64 * self.profile_cycle / self.n_profile as f64;
@@ -2471,7 +2572,8 @@ impl Controller {
             drive.current_control(&self.motor_params[k], speed);
             drive.since_setpoint += dt;
         }
-        if self.monitoring {
+        self.watch_faults(step as f64 * dt, machine, state);
+        if self.monitoring && self.reacting.is_none() {
             // The friction the torque-band monitor expects: what the machine's own friction model takes of each motor's
             // torque at the machine's state (`friction_signals`), so with the guides' bristles and breakaway, the motor's
             // Stribeck curve and the gearbox's mesh friction as they act through a start or a reversal.
@@ -2493,6 +2595,34 @@ impl Controller {
             });
             if let Some((monitor, k)) = tripped {
                 self.trip(monitor, k, step as f64 * dt, machine, state);
+            }
+        }
+    }
+
+    /// What trips a drive whatever `effects.drive_monitoring` says: a short to the frame, which its own power stage switches off at once;
+    /// the temperature of its motor, where the config gives the rise it trips at; an axis on its limit switch.
+    fn watch_faults(&mut self, time: f64, machine: &dyn Machine, state: &[f64]) {
+        let shorted = self.drives.iter().position(|d| d.faults.ground_short);
+        let hot = |(d, s): (&Drive, &fault::Settings)| s.temperature_trip.is_some_and(|most| d.sensed_rise() > most);
+        let tripped = if let Some(k) = shorted {
+            Some((Monitor::GroundFault, k))
+        } else if let Some(k) = self.drives.iter().zip(&self.fault_settings).position(hot) {
+            Some((Monitor::MotorTemperature, k))
+        } else if self.switches.has_limits() {
+            let (mut pose, mut rate) = (self.set_pos.clone(), self.set_pos.clone());
+            machine.tool_state(state, &mut pose, &mut rate);
+            let standing = |k: usize| self.fault_settings[k].pulse_off_speed;
+            let on = self.switches.limit(&pose, &self.motor_pos, &self.motor_vel, standing);
+            on.map(|k| (Monitor::LimitSwitch, k))
+        } else {
+            None
+        };
+        let Some((monitor, k)) = tripped else { return };
+        self.trip(monitor, k, time, machine, state);
+        if monitor == Monitor::GroundFault {
+            self.drives[k].pulses_off = true;
+            if let Some(ramps) = &mut self.reacting {
+                ramps[k] = None;
             }
         }
     }
@@ -2821,6 +2951,11 @@ impl Controller {
         let lost = self.bus_faults.frame_loss > 0.0
             && !self.fieldbus.is_empty()
             && self.jitter.uniform() < self.bus_faults.frame_loss;
+        // A controller too slow for the cycle leaves the frames between two of its own out.
+        let lost = lost
+            || (self.bus_faults.slow > 1
+                && !self.fieldbus.is_empty()
+                && !tick.is_multiple_of(self.bus_faults.slow as u64));
         // A lost frame is the one before again, so that it changes nothing when it arrives (`fieldbus_lost`).
         let setpoints = if lost { self.fieldbus.back().map_or(setpoints, |f| f.1.clone()) } else { setpoints };
         self.fieldbus.push_back((self.fieldbus_delay + self.bus_faults.extra_cycles + late, setpoints));
@@ -2845,6 +2980,14 @@ impl Controller {
             drive.friction_ff = friction;
             if fresh {
                 drive.since_setpoint = 0.0;
+            }
+            // Clocks that run apart: the drive takes the setpoint up to a cycle late, until it has fallen a whole one behind.
+            let drift = drive.faults.drift + self.bus_faults.drift;
+            if drift != 0.0 {
+                drive.faults.behind = (drive.faults.behind + drift).fract();
+                let late = drive.faults.behind * self.profile_cycle;
+                drive.pos_set -= (drive.vel_set - 0.5 * drive.acc_set * late) * late;
+                drive.vel_set -= drive.acc_set * late;
             }
         }
     }

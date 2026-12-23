@@ -192,13 +192,30 @@ pub fn drive_parts(machine: &dyn Machine) -> Vec<FaultPart> {
         .iter()
         .enumerate()
         .map(|(k, m)| {
-            let mut kinds: Vec<&'static str> = names(&DRIVE_KINDS);
+            let mut kinds: Vec<&'static str> = names(DRIVE_KINDS);
             kinds.retain(|kind| !(*kind == "eccentric_load" && machine.motor_linear(k)));
             FaultPart { id: format!("motor.{}", m.id), kinds, needs: None }
         })
         .collect();
+    for (kinds, needs) in [(&OVERLOAD_KINDS[..], "drive_overload"), (&WARM_KINDS[..], "winding_heating")] {
+        let of = |m: &sim_core::MotorInfo| FaultPart {
+            id: format!("motor.{}", m.id),
+            kinds: names(kinds),
+            needs: Some(needs),
+        };
+        parts.extend(machine.motors().iter().map(of));
+    }
+    for (place, _) in crate::switches::places(machine) {
+        let [reference, limit] = crate::switches::PARTS;
+        parts.push(FaultPart { id: format!("{reference}.{place}"), kinds: names(&SWITCH_KINDS), needs: None });
+        parts.push(FaultPart { id: format!("{limit}.{place}"), kinds: names(&SWITCH_KINDS), needs: None });
+    }
     parts.push(FaultPart { id: "supply".into(), kinds: names(&SUPPLY_KINDS), needs: None });
+    parts.push(FaultPart { id: "supply".into(), kinds: names(&RECTIFIER_KINDS), needs: Some("dc_link") });
+    parts.push(FaultPart { id: "supply".into(), kinds: names(&FEEDBACK_KINDS), needs: Some("regenerative_supply") });
     parts.push(FaultPart { id: "dc_link".into(), kinds: names(&LINK_KINDS), needs: Some("dc_link") });
+    let heating = Some("braking_resistor_heating");
+    parts.push(FaultPart { id: "dc_link".into(), kinds: names(&RESISTOR_KINDS), needs: heating });
     parts.push(FaultPart { id: "brake".into(), kinds: names(&BRAKE_KINDS), needs: Some("holding_brake") });
     parts.push(FaultPart { id: "load_encoder".into(), kinds: names(&SCALE_KINDS), needs: Some("load_encoder") });
     parts.push(FaultPart { id: "fieldbus".into(), kinds: names(&BUS_KINDS), needs: None });
@@ -237,7 +254,7 @@ pub fn faults_assignment(cfg: &Config) -> String {
 }
 
 /// The kinds a drive takes and the law each reads (`faults.toml`), if it has one.
-const DRIVE_KINDS: [(&str, Option<&str>); 15] = [
+const DRIVE_KINDS: &[(&str, Option<&str>)] = &[
     ("magnet_loss", Some("magnet_loss_at_full")),
     ("current_limit", Some("current_limit_at_full")),
     ("encoder_offset", Some("encoder_offset_at_full_rad")),
@@ -259,9 +276,40 @@ const DRIVE_KINDS: [(&str, Option<&str>); 15] = [
     ("winding_resistance_up", Some("winding_resistance_up_at_full")),
     ("resolver_mismatch", Some("resolver_mismatch_at_full_rad")),
     ("encoder_resolution_loss", Some("encoder_step_at_full_rad")),
+    // Inside the motor and its drive (`motor_faults`).
+    ("turn_short", Some("turns_shorted_at_full")),
+    ("ground_short", None),
+    ("rotor_bar_broken", Some("rotor_bar_resistance_at_full")),
+    ("phases_swapped", None),
+    ("transistor_open", Some("transistor_open_at_full")),
+    ("drive_fan_stopped", Some("drive_sink_resistance_added")),
+    ("loop_gain_high", Some("loop_gain_up_at_full")),
+    ("current_gain_low", Some("current_gain_left_at_full")),
+    ("current_gain_high", Some("current_gain_up_at_full")),
+    ("gate_glitch", Some("gate_glitch_at_full_s")),
+    ("current_offset", Some("current_offset_at_full")),
+    ("current_gain", Some("current_sensor_gain_at_full")),
+    ("hall_steps", None),
+    ("hall_stuck", None),
+    // The drive's clock against the controller's, whose setpoints it takes.
+    ("sync_lost", Some("clock_drift_at_full")),
+];
+/// Those that need an effect to show in: a second part of the same name each.
+const OVERLOAD_KINDS: [(&str, Option<&str>); 1] = [("overload_early", Some("overload_room_left_at_full"))];
+const WARM_KINDS: [(&str, Option<&str>); 2] = [
+    ("temperature_sensor_high", Some("temperature_sensor_off_at_full_k")),
+    ("temperature_sensor_low", Some("temperature_sensor_off_at_full_k")),
 ];
 /// The drive kinds that only a servo's model has a place for (its magnets' torque).
-const SERVO_KINDS: [&str; 3] = ["magnet_loss", "phase_lost", "commutation_offset"];
+const SERVO_KINDS: [&str; 6] =
+    ["magnet_loss", "phase_lost", "commutation_offset", "transistor_open", "hall_steps", "hall_stuck"];
+/// Those of one phase of a servo, which need to know where it lies (`motor.pole_pairs`).
+const PHASE_KINDS: [&str; 7] =
+    ["transistor_open", "turn_short", "phases_swapped", "hall_steps", "hall_stuck", "current_offset", "current_gain"];
+/// Those of a velocity loop and of the reading it follows, which an open-loop drive (a stepper, V/f) does not have, and those of a current
+/// loop, which V/f does not have.
+const SPEED_LOOP_KINDS: [&str; 4] = ["loop_gain_low", "loop_gain_high", "resolver_mismatch", "encoder_resolution_loss"];
+const CURRENT_LOOP_KINDS: [&str; 4] = ["current_gain_low", "current_gain_high", "current_offset", "current_gain"];
 /// Build errors of the belts: a tooth too few or too many in the loop, a tensioner that does not follow the frame's growth. Each changes
 /// the pretension by the belt's stiffness times a strain (`belt_strain`).
 const BELT_KINDS: [(&str, Option<&str>); 3] = [("tooth_short", None), ("tooth_long", None), ("tensioner_stuck", None)];
@@ -323,20 +371,41 @@ pub fn asked_for(cfg: &Config, kind: &str) -> bool {
 /// Fouled cooling paths (dust on the fins, a fan that turns slower): the thermal resistance of every part that warms is higher.
 const COOLING_KINDS: [(&str, Option<&str>); 1] = [("fouling", Some("cooling_resistance_at_full"))];
 const SCALE_KINDS: [(&str, Option<&str>); 1] = [("offset", Some("load_encoder_offset_at_full"))];
-const BUS_KINDS: [(&str, Option<&str>); 2] =
-    [("frame_loss", Some("frame_loss_at_full")), ("latency", Some("latency_cycles_at_full"))];
-const SUPPLY_KINDS: [(&str, Option<&str>); 2] = [("mains_sag", Some("mains_sag_at_full")), ("outage", None)];
+const BUS_KINDS: [(&str, Option<&str>); 4] = [
+    ("frame_loss", Some("frame_loss_at_full")),
+    ("latency", Some("latency_cycles_at_full")),
+    ("plc_slow", Some("plc_slow_cycles_at_full")),
+    ("clock_drift", Some("clock_drift_at_full")),
+];
+/// The size of `moved` goes by the switch's unit (`switches::full`).
+const SWITCH_KINDS: [(&str, Option<&str>); 3] = [("moved", None), ("stuck", None), ("lost", None)];
+const SUPPLY_KINDS: [(&str, Option<&str>); 3] =
+    [("mains_sag", Some("mains_sag_at_full")), ("outage", None), ("mains_high", Some("mains_high_at_full"))];
+const RECTIFIER_KINDS: [(&str, Option<&str>); 1] = [("phase_loss", None)];
+const FEEDBACK_KINDS: [(&str, Option<&str>); 1] = [("regen_failed", None)];
 /// A brake that stays open never holds; one that stays shut drags on the shaft with the drives on.
-const BRAKE_KINDS: [(&str, Option<&str>); 2] = [("stuck_open", None), ("stuck_closed", None)];
-const LINK_KINDS: [(&str, Option<&str>); 2] =
-    [("capacitor_ageing", Some("capacitance_left_at_full")), ("resistor_open", None)];
+/// One whose coil or relay is slow holds and lets go late.
+const BRAKE_KINDS: [(&str, Option<&str>); 4] = [
+    ("stuck_open", None),
+    ("stuck_closed", None),
+    ("engages_late", Some("brake_late_at_full_s")),
+    ("releases_late", Some("brake_late_at_full_s")),
+];
+const LINK_KINDS: [(&str, Option<&str>); 3] = [
+    ("capacitor_ageing", Some("capacitance_left_at_full")),
+    ("resistor_open", None),
+    ("resistor_undersized", Some("resistor_size_left_at_full")),
+];
+const RESISTOR_KINDS: [(&str, Option<&str>); 1] = [("resistor_fouled", Some("resistor_cooling_left_at_full"))];
 
 /// Whether `part` is one of the controller's (`drive_parts`), not the machine's.
 pub fn is_controller_part(machine: &dyn Machine, part: &str) -> bool {
     matches!(
         part,
         "supply" | "dc_link" | "brake" | "load_encoder" | "fieldbus" | "payload" | "ambient" | "process" | "cooling"
-    ) || drive_of(machine, part).is_some()
+    ) || part.starts_with("load_encoder.")
+        || crate::switches::PARTS.iter().any(|p| part.strip_prefix(p).is_some_and(|rest| rest.starts_with('.')))
+        || drive_of(machine, part).is_some()
 }
 
 /// The drive of a part `motor.<id>` of `machine`, as the index of its motor.
@@ -651,7 +720,8 @@ impl Injection {
                     full /= cfg.positive(radius).map_err(lacks)?;
                 }
                 if kind == GATED {
-                    let of: Vec<usize> = loosened(machine, row, selector).iter().map(|&i| machine.loose()[i].0).collect();
+                    let of: Vec<usize> =
+                        loosened(machine, row, selector).iter().map(|&i| machine.loose()[i].0).collect();
                     let other = build()?;
                     for k in of {
                         let gate = crate::disturb::gate(cfg, other.as_ref(), k, place, "bald_spot_width_m");
@@ -689,10 +759,11 @@ impl Injection {
             if controller_knows && (BREAKS.contains(&kind.as_str()) || kind == "crack") {
                 return Err(ConfigError::Part("error-fault-cannot-plan", format!("{part}: {kind}")));
             }
-            if let Some(needs) = listed.needs
-                && cfg.bool(&format!("effects.{needs}")) != Ok(true)
-            {
-                return Err(ConfigError::Part("error-fault-needs-effect", format!("effects.{needs}")));
+            if let Some(needs) = listed.needs {
+                let switch = if needs.contains('.') { needs.to_string() } else { format!("effects.{needs}") };
+                if cfg.bool(&switch) != Ok(true) {
+                    return Err(ConfigError::Part("error-fault-needs-effect", switch));
+                }
             }
             // A stepper's and an induction motor's models have no magnet flux to lose: refused, not silently without effect.
             let motor_kind = cfg.get("motor.kind").ok().and_then(|v| v.as_str().map(str::to_owned));
@@ -702,14 +773,26 @@ impl Injection {
             {
                 return Err(ConfigError::Part("error-fault-not-this-motor", format!("{part}: {kind}")));
             }
-            // An open-loop drive (a stepper, V/f) has no velocity loop to lose its gain, and no reading to follow.
-            if ["loop_gain_low", "resolver_mismatch", "encoder_resolution_loss"].contains(&kind.as_str())
-                && drive_of(machine, &part).is_some()
-                && (motor_kind.as_deref() == Some("stepper")
-                    || (motor_kind.as_deref() == Some("induction")
-                        && cfg.get("drive.induction_control").ok().and_then(|v| v.as_str()) == Some("vf")))
+            let voltage = motor_kind.as_deref() == Some("induction")
+                && cfg.get("drive.induction_control").ok().and_then(|v| v.as_str()) == Some("vf");
+            let stepper = motor_kind.as_deref() == Some("stepper");
+            if drive_of(machine, &part).is_some()
+                && ((SPEED_LOOP_KINDS.contains(&kind.as_str()) && (stepper || voltage))
+                    || (CURRENT_LOOP_KINDS.contains(&kind.as_str()) && voltage)
+                    || (kind == "rotor_bar_broken" && motor_kind.as_deref() != Some("induction")))
             {
                 return Err(ConfigError::Part("error-fault-not-this-motor", format!("{part}: {kind}")));
+            }
+            if let Some(k) = drive_of(machine, &part) {
+                let own = crate::catalog::motor_config(cfg, machine.motors()[k].id)?;
+                let servo = !matches!(motor_kind.as_deref(), Some("stepper" | "induction"));
+                let needed = [
+                    (servo && PHASE_KINDS.contains(&kind.as_str()), "motor.pole_pairs"),
+                    (kind.starts_with("temperature_sensor"), "drive.motor_temperature_trip_rise_k"),
+                ];
+                if let Some((_, key)) = needed.iter().find(|(asked, key)| *asked && own.positive(key).is_err()) {
+                    return Err(ConfigError::Part("error-fault-needs-value", key.to_string()));
+                }
             }
             // A servo's winding is one lumped current (no phases to open); a stepper's two phases and an induction motor's three
             // each have their model of it (`Stepper::control`, `Induction::reframe`).
@@ -724,22 +807,26 @@ impl Injection {
                 return Err(ConfigError::Part("error-fault-needs-value", "mass.payload_offset_m".into()));
             }
             // (By the part: a kind's name is only its part's, `payload` and `ambient` both have a `drop`.)
-            let kinds = match part.as_str() {
-                "supply" => &SUPPLY_KINDS[..],
-                "dc_link" => &LINK_KINDS[..],
-                "brake" => &BRAKE_KINDS[..],
-                "load_encoder" => &SCALE_KINDS[..],
-                "fieldbus" => &BUS_KINDS[..],
-                "payload" => &PAYLOAD_KINDS[..],
-                "ambient" => &AMBIENT_KINDS[..],
-                "process" => &PROCESS_KINDS[..],
-                "cooling" => &COOLING_KINDS[..],
-                _ if drive_of(machine, &part).is_some() => &DRIVE_KINDS[..],
-                _ => &[],
+            let of = |tables: &[&[(&'static str, Option<&'static str>)]]| {
+                tables.iter().flat_map(|t| t.iter()).find(|(k, _)| *k == kind).and_then(|(_, name)| *name)
             };
-            let named = kinds.iter().find(|(k, _)| *k == kind).and_then(|(_, name)| *name);
+            let named = match part.as_str() {
+                "supply" => of(&[&SUPPLY_KINDS]),
+                "dc_link" => of(&[&LINK_KINDS, &RESISTOR_KINDS]),
+                "brake" => of(&[&BRAKE_KINDS]),
+                "load_encoder" => of(&[&SCALE_KINDS]),
+                "fieldbus" => of(&[&BUS_KINDS]),
+                "payload" => of(&[&PAYLOAD_KINDS]),
+                "ambient" => of(&[&AMBIENT_KINDS]),
+                "process" => of(&[&PROCESS_KINDS]),
+                "cooling" => of(&[&COOLING_KINDS]),
+                _ if drive_of(machine, &part).is_some() => of(&[DRIVE_KINDS, &OVERLOAD_KINDS, &WARM_KINDS]),
+                _ => None,
+            };
+            let switch = crate::switches::PARTS.iter().any(|p| part.split('.').next() == Some(p));
             let full = match named {
                 Some(name) => law(cfg, name)?,
+                None if switch => crate::switches::full(cfg, machine, &part, &kind)?,
                 None => 0.0,
             };
             faults.push(Fault { part, kind, severity, start_s, ramp_s, pattern, full, injected });
@@ -817,6 +904,17 @@ impl Injection {
             }
             (l.limit, l.half_play, l.ride) = (limit, play, ride);
         }
+    }
+
+    /// The places the load-side scale reads wrong now (`load_encoder`, `dirt`): the axis, the place's middle and length, and what is lost.
+    pub fn scale_dirt(&self) -> Vec<(usize, [f64; 3])> {
+        let lost = |(fault, element): &(usize, crate::disturb::Element)| match *element {
+            crate::disturb::Element::Spot { axis, at, width, shape: crate::disturb::Shape::Reading, full, .. } => {
+                Some((axis, [at, width, full * self.applied[*fault]])).filter(|(_, [.., lost])| *lost != 0.0)
+            }
+            _ => None,
+        };
+        self.elements.iter().filter_map(lost).collect()
     }
 
     /// Whether a connection is loose at one place only, so that `loosen` has to look every step.

@@ -73,8 +73,21 @@ pub struct Finding {
 /// What a fault of the config is known to do (`disturb`): so often per revolution, or at a place.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expected {
-    Turning { motor: usize, order: f64, hz: f64 },
-    Along { axis: usize, at: f64 },
+    Turning {
+        motor: usize,
+        order: f64,
+        hz: f64,
+    },
+    /// The same of a fault in the motor's winding or its inverter: the order goes by the pole pairs (`motor_faults::order`).
+    Winding {
+        motor: usize,
+        order: f64,
+        hz: f64,
+    },
+    Along {
+        axis: usize,
+        at: f64,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -343,13 +356,18 @@ pub fn diagnose(entry: &MachineEntry, cfg: &Config) -> Result<Diagnosis, ConfigE
         Element::Turn { motor, order, .. } => Some(Expected::Turning { motor, order, hz: order * top_hz(motor) }),
         Element::Gate { .. } => None,
         // (Along the whole travel, or by the load: no place.)
-        Element::Spot { shape: Shape::Bow | Shape::Play | Shape::Climb | Shape::Runout, .. } => None,
+        Element::Spot { shape: Shape::Reading | Shape::Bow | Shape::Play | Shape::Climb | Shape::Runout, .. } => None,
         Element::Spot { axis, at, .. } => Some(Expected::Along { axis, at }),
+    });
+    let windings = sim.injection.faults.iter().filter_map(|f| {
+        let motor = motors.iter().position(|m| f.part == format!("motor.{}", m.id))?;
+        let order = crate::motor_faults::order(&f.kind, sim.control.drive_params_of(motor))?;
+        Some(Expected::Winding { motor, order, hz: order * top_hz(motor) })
     });
     Ok(Diagnosis {
         findings: findings.into_iter().map(|(_, f)| f).collect(),
         place,
-        expected: expected.collect(),
+        expected: expected.chain(windings).collect(),
         tripped_s: faulty.tripped_s,
         compared_s: n as f64 * SAMPLE_S,
         parted_s: parted.map(|i| i as f64 * SAMPLE_S),
@@ -404,6 +422,10 @@ impl Diagnosis {
         });
         for expected in &self.expected {
             out.push(match expected {
+                Expected::Winding { motor, order, hz } => {
+                    let line = format!("{order:.3} × {} ({hz:.1} Hz)", self.motors[*motor]);
+                    tr.tr_arg("diagnose-expected-winding", &line)
+                }
                 Expected::Turning { motor, order, hz } => {
                     let line = format!("{order:.3} × {} ({hz:.1} Hz)", self.motors[*motor]);
                     tr.tr_arg("diagnose-expected-turning", &line)

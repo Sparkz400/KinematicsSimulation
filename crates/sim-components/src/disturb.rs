@@ -37,6 +37,7 @@ pub enum Shape {
     Runout,
     Bow,
     Play,
+    Reading,
 }
 
 impl Shape {
@@ -44,12 +45,13 @@ impl Shape {
     fn on_travel(self) -> bool {
         !matches!(self, Self::Wave | Self::Bump | Self::Drag | Self::Whirl)
     }
+    /// What a scale loses along its place: nothing of the machine's.
+    fn read_only(self) -> bool {
+        self == Self::Reading
+    }
     /// An error of the transmission, m (else a force, N).
     fn is_error(self) -> bool {
-        matches!(
-            self,
-            Self::Pulse | Self::Step | Self::Cyclic | Self::Slope | Self::Runout | Self::Bow | Self::Play
-        )
+        matches!(self, Self::Pulse | Self::Step | Self::Cyclic | Self::Slope | Self::Runout | Self::Bow | Self::Play)
     }
 }
 
@@ -159,6 +161,13 @@ pub enum Element {
     },
 }
 
+impl Element {
+    /// It is the scale's reading that is off (`Injection::scale_dirt`), not the machine.
+    pub fn read_only(&self) -> bool {
+        matches!(self, Self::Spot { shape, .. } if shape.read_only())
+    }
+}
+
 /// How each axis's own coordinate follows the motors' angles at `angle` in the rigid kinematics, dx_i / d theta_k: the machine's
 /// (`Machine::axis_drive`), else by central differences. One row per axis, one column per motor, in the axis's unit (m or
 /// rad, `AxisInfo::unit`) per radian of the motor (per metre of a linear motor): rows of different units must not be
@@ -193,7 +202,7 @@ pub(crate) fn drives(row: &[f64]) -> impl Iterator<Item = usize> + '_ {
 }
 
 /// The value of `<table>.<motor>.<key>` or `<table>.<key>`, a joint machine's motors by their number (`gearbox.4.ratio`).
-fn of_motor(cfg: &Config, table: &str, motor: &str, key: &str) -> Option<f64> {
+pub(crate) fn of_motor(cfg: &Config, table: &str, motor: &str, key: &str) -> Option<f64> {
     let number = motor.trim_start_matches(|c: char| !c.is_ascii_digit());
     [format!("{table}.{motor}.{key}"), format!("{table}.{number}.{key}"), format!("{table}.{key}")]
         .iter()
@@ -356,6 +365,9 @@ pub fn elements(
     if !rule.needs.is_empty() && value(&rule.needs, None).is_none() {
         return Err(lacking(&rule.needs));
     }
+    if rule.shape.read_only() && cfg.bool("effects.load_encoder") != Ok(true) {
+        return Err(ConfigError::Part("error-fault-needs-effect", "effects.load_encoder".into()));
+    }
     let law = crate::inject::law(cfg, &rule.law)?;
     let (axes, motors) = (machine.axes(), machine.motors());
     // Which motor moves which axis, in the middle of the travels.
@@ -369,6 +381,10 @@ pub fn elements(
     if rule.shape.on_travel() {
         let table = if rule.part == "guide" { "friction" } else { rule.part.as_str() };
         let mut places = axes_of(cfg, machine, table, &moves);
+        if rule.shape.read_only() {
+            // A scale lies along every axis, the turning ones too.
+            places = (0..axes.len()).collect();
+        }
         // One chain on a gantry: the first axis's.
         if rule.part == "cable_chain" && selector.is_none() {
             places.truncate(1);
@@ -528,7 +544,9 @@ pub fn check(machine: &mut dyn Machine, state: &[f64], part: &str, elements: &[E
     let (mut angle, mut speed) = (vec![0.0; motors], vec![0.0; motors]);
     machine.motor_state(state, &mut angle, &mut speed);
     for element in elements {
-        if let &Element::Spot { axis, shape, .. } = element {
+        if let &Element::Spot { axis, shape, .. } = element
+            && !element.read_only()
+        {
             let mut unit = vec![0.0; machine.axes().len()];
             unit[axis] = 1.0;
             let taken = machine.set_axis_force(&unit);

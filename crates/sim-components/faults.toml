@@ -507,3 +507,90 @@ chips_width_m = 0.03
 # the field and the force constant with the field, so the motor keeps the root of it (as it gains the root of `attraction_up_at_full`).
 # [estimate], bounds 0.4 to 0.95.
 attraction_left_at_full = 0.7
+
+# --- Motors and windings (`src/motor_faults.rs`) ---
+
+# The share of a phase's turns that is short-circuited at severity 1. [estimate], bounds 0.005 to 0.3 (a single turn of some hundred up to
+# a coil).
+turns_shorted_at_full = 0.05
+
+# What an induction motor's rotor resistance gains along one axis of the rotor with bars broken, at severity 1, as a share of it.
+# [estimate], bounds 0.02 to 1.
+rotor_bar_resistance_at_full = 0.3
+
+# How much longer the holding brake takes to engage or to let go at severity 1, s: a worn lining's wider air gap, a slow relay, a missing
+# suppressor over its coil. [estimate], bounds 0.01 to 1.
+brake_late_at_full_s = 0.1
+
+# The drive's heat sink. What its thermal resistance gains without its fan at severity 1, as a share of it (three times as much in still
+# air) [estimate], bounds 0.5 to 6; its temperature rise at the rated current with the fan, as a share of the rise the drive derates from
+# [estimate], bounds 0.3 to 0.9; the band above that within which it takes the current to nothing, likewise [estimate], bounds 0.05 to 0.5;
+# and its time constant with the fan, s [estimate], bounds 30 to 1800.
+drive_sink_resistance_added = 2.0
+drive_sink_share = 0.6
+drive_sink_derating_band = 0.2
+drive_sink_time_constant_s = 300.0
+
+# --- Drives, supply, DC link ---
+
+# The share of its phase's half waves a transistor that does not switch on takes at severity 1: all. [estimate], bounds 0.05 to 1.
+transistor_open_at_full = 1.0
+
+# The velocity loop's gains at severity 1, times those set (its integrator with them). [estimate], bounds 1.2 to 20.
+loop_gain_up_at_full = 3.0
+
+# The current loop's gains at severity 1 where they are too low and too high, times those set. [estimate], bounds 0.02 to 0.9 and 1.2 to 10.
+current_gain_left_at_full = 0.3
+current_gain_up_at_full = 4.0
+
+# How long a gate that fires by itself puts the whole DC link on the winding at severity 1, s: half a period of 10 kHz. [estimate], bounds
+# 1e-6 to 2e-3.
+gate_glitch_at_full_s = 5e-5
+
+# What the drive's overload protection keeps of its room between the rated load and the trip at severity 1. [estimate], bounds 0.05 to 0.95.
+overload_room_left_at_full = 0.5
+
+# A mains that is too high, times the nominal one, at severity 1. [estimate], bounds 1.02 to 1.3.
+mains_high_at_full = 1.15
+
+# The mains' frequency, Hz (60 in America).
+mains_frequency_hz = 50.0
+
+# What a braking resistor with its cooling fouled still gives off, and what one that is too small has of the powers of the right one, at
+# severity 1. [estimate], bounds 0.1 to 0.95 both.
+resistor_cooling_left_at_full = 0.4
+resistor_size_left_at_full = 0.4
+
+# --- Sensors, switches, the control's clock ---
+
+# Phase a's current sensor at severity 1: its offset as a share of the motor's rated current, and its gain's error. [estimate], bounds
+# 0.002 to 0.3 and 0.005 to 0.5.
+current_offset_at_full = 0.05
+current_sensor_gain_at_full = 0.1
+
+# What the winding's temperature sensor reads too much or too little at severity 1, K. [estimate], bounds 5 to 150.
+temperature_sensor_off_at_full_k = 40.0
+
+# What a dirty place of the load-side scale loses at severity 1, and how long it is, in the axis's unit (m, rad). [estimate], bounds 1e-6 to
+# 1e-2 and 1e-3 to 0.5.
+scale_dirt_lost_at_full = 0.0002
+scale_dirt_width = 0.02
+
+# How much further on a reference switch sits than it should at severity 1, m and rad (at the gearbox's output): it has been knocked or
+# mounted again. [estimate], bounds 1e-5 to 0.05 and 1e-4 to 0.5.
+reference_switch_moved_at_full_m = 0.001
+reference_switch_moved_at_full_rad = 0.005
+
+# How much further in the limit switches sit than they should at severity 1. [estimate], bounds 1e-3 to 0.5 and 5e-3 to 2.
+limit_switch_moved_at_full_m = 0.05
+limit_switch_moved_at_full_rad = 0.2
+
+# Every how many cycles a controller that is too slow has a new setpoint at severity 1. [estimate], bounds 2 to 100.
+plc_slow_cycles_at_full = 4.0
+
+# How much of a cycle the drive's clock and the controller's run apart in each cycle at severity 1, once nothing holds them together: two
+# quartz clocks of 50 ppm each. [estimate], bounds 1e-6 to 1e-2.
+clock_drift_at_full = 1e-4
+
+# How far a dancer's position sensor is off at severity 1, m. [estimate], bounds 5e-4 to 0.05.
+dancer_sensor_offset_at_full_m = 0.005

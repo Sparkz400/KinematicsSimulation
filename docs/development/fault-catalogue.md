@@ -147,9 +147,9 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | --- | --- | --- | --- | --- |
 | Torque constant lower (magnet demagnetisation from heat or overcurrent) | torque per amp down, back-EMF down | `torque constant` scale, `magnet_temperature` (exists) | tracking error, current up | built: `motor.<id>/magnet_loss` |
 | One phase open (broken winding or cable) | torque ripple at electrical frequency, torque down by ~sqrt(3)/... | NEW: phase mask in the winding model | big ripple, current limit | built: `motor.<id>/phase_open` (stepper and induction motor), `motor.<id>/phase_lost` (a servo's, at the torque's level) |
-| One phase shorted to another (turn-to-turn short) | local heating, unbalanced torque, ripple | NEW | heat, trip | not built |
+| One phase shorted to another (turn-to-turn short) | local heating, unbalanced torque, ripple | NEW | heat, trip | built: `motor.<id>/turn_short` (the shorted turns' drag and heat; two phases shorted in the drive's own protection: `ground_short`) |
 | Winding resistance up (bad solder joint, hot) | voltage drop, power loss | winding R scale (`winding_heating` exists) | limits earlier | built: `motor.<id>/winding_resistance_up` |
-| Winding to ground short | drive trips, torque lost | S | ground fault trip | not built |
+| Winding to ground short | drive trips, torque lost | S | ground fault trip | built: `motor.<id>/ground_short` |
 | Insulation ageing | not visible in dynamics; failure later | none until S | | no physics fault before it fails: no dynamic effect |
 | Cooling failed (no airflow, blocked fins, fan stopped) | thermal resistance up | `motor_thermal_nodes` scale | overheating, derating | built: `cooling/fouling` |
 | Ambient too high | thermal margin falls | `temperature` ambient | | built: `ambient/rise` |
@@ -161,14 +161,14 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Brake not releasing (holding brake stuck on) | brake drag against motor | `holding_brake` NEW state | motor blocked, heat | built: `brake/stuck_closed` |
 | Brake not engaging (worn, oil on pads) | load falls when drive is off | `holding_brake` torque scale to 0 | **vertical axis falls**, big case for Z axes and arms | built: `brake/stuck_open` |
 | Brake dragging partly | extra friction | brake drag | | built: `brake/dragging` |
-| Brake engage / release delay changed | falls a little before it holds | `brake_delay` exists | stopping distance | not built |
+| Brake engage / release delay changed | falls a little before it holds | `brake_delay` exists | stopping distance | built: `brake/engages_late`, `brake/releases_late` |
 | Stepper: missed steps | open loop loses sync under overload | `stepper` (exists), NEW fault inject | position error with no sensor | built: `motor.<id>/phase_open`, `motor.<id>/current_limit` (a load beyond the holding torque makes it miss steps) |
 | Stepper: resonance band, wrong current setting | stall in a band | `stepper` current scale | stall | built: `motor.<id>/current_limit` |
-| Stepper: driver overheat reduces current | torque falls | NEW | | built: `motor.<id>/current_limit`; not built: the thermal link |
-| Induction motor: broken rotor bar | slip-frequency ripple | NEW | | not built |
+| Stepper: driver overheat reduces current | torque falls | NEW | | built: `motor.<id>/drive_fan_stopped` (the drive's heat sink warms and takes the current back), `motor.<id>/current_limit` |
+| Induction motor: broken rotor bar | slip-frequency ripple | NEW | | built: `motor.<id>/rotor_bar_broken` |
 | Induction motor: supply phase loss | single-phasing | `motor.<id>` / `phase_open` (built) | | built: `motor.<id>/phase_open` (induction motor) |
 | Motor connector loose (intermittent) | I: torque drops out | NEW intermittent mask | jerks | built: `motor.<id>/current_limit` or `magnet_loss` with `pattern = "intermittent"` |
-| Wrong motor phase order | motor runs backward, or wrong direction | NEW sign flip | reversed axis | not built |
+| Wrong motor phase order | motor runs backward, or wrong direction | NEW sign flip | reversed axis | built: `motor.<id>/phases_swapped` (a stepper and an induction motor run backwards, a servo shakes) |
 | Motor and encoder offset wrong (commutation angle error) | torque drop and ripple, current up | NEW commutation offset | inefficient, ripple, could run away | built: `motor/commutation_error` (the ripple), `motor.<id>/commutation_offset` (the torque lost) |
 
 ## 5. Drives, power supply, DC link, braking
@@ -176,24 +176,24 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Fault | Physics | Enters via | Seen as | Status |
 | --- | --- | --- | --- | --- |
 | Mains sag (brown-out) | DC link voltage drops, voltage limit lowers, speed ceiling falls | `dc_link`, `voltage_limit` | speed limited, lag | built: `supply/mains_sag` |
-| Phase loss on the supply | DC link ripple, power limit down | NEW | power limit | not built |
-| Mains over-voltage | braking chopper active, trips | `dc_link` | | not built |
+| Phase loss on the supply | DC link ripple, power limit down | NEW | power limit | built: `supply/phase_loss` |
+| Mains over-voltage | braking chopper active, trips | `dc_link` | | built: `supply/mains_high` |
 | Braking resistor failed (open) | regen energy cannot go, DC link rises, trips | `braking_resistor_heating`, `dc_link` NEW | overvoltage trip on decel | built: `dc_link/resistor_open` |
-| Braking resistor too small / fouled | resistor overheats | resistor scale | thermal | not built |
+| Braking resistor too small / fouled | resistor overheats | resistor scale | thermal | built: `dc_link/resistor_undersized`, `dc_link/resistor_fouled` |
 | DC link capacitors aged (capacity down, ESR up) | ripple, higher bus swing | `dc_link` capacitance scale | | built: `dc_link/capacitor_ageing` |
 | Shared DC link: another drive pulls power | `shared_dc_link` | | | no physics fault: an operating state, `effects.shared_dc_link` has it |
-| Regen supply failure | = no regen path | `regenerative_supply` off mid-run | | not built |
+| Regen supply failure | = no regen path | `regenerative_supply` off mid-run | | built: `supply/regen_failed` |
 | Drive current limit reduced (thermal derating, wrong parameter) | torque ceiling down | `drive_current_limit` scale | accel too high for the drive, trips | built: `motor.<id>/current_limit` |
-| Drive overload (I²t) early | `drive_overload` reduced | | | not built |
-| Drive output transistor failure (one leg) | = open phase | motor phase fault | | built: `motor.<id>/phase_open` (stepper and induction motor only) |
-| Drive amplifier gain drifts | current loop gain off | current-loop gain scale | | not built (Phase 1: gain scale) |
+| Drive overload (I²t) early | `drive_overload` reduced | | | built: `motor.<id>/overload_early` |
+| Drive output transistor failure (one leg) | = open phase | motor phase fault | | built: `motor.<id>/transistor_open` (a servo's: the half waves of one sign), `motor.<id>/phase_open` (both transistors of a leg, stepper and induction motor) |
+| Drive amplifier gain drifts | current loop gain off | current-loop gain scale | | built: `motor.<id>/current_gain_low`, `current_gain_high` |
 | Amplifier dead band / backlash grows | crossover distortion | `amplifier_backlash` scale | small-signal ripple | built: `motor.<id>/amplifier_dead_band` |
-| Gate driver glitch | torque spike | NEW | | not built |
-| Controller gains wrong (bad parameter set loaded) | velocity or position loop too soft or too stiff | velocity/position gain scale | ringing or sag | built: `motor.<id>/loop_gain_low` (too soft); too stiff is `sim-cli margins`' question |
-| Cooling fan of the drive stopped | drive thermal runaway | NEW | | not built |
+| Gate driver glitch | torque spike | NEW | | built: `motor.<id>/gate_glitch` |
+| Controller gains wrong (bad parameter set loaded) | velocity or position loop too soft or too stiff | velocity/position gain scale | ringing or sag | built: `motor.<id>/loop_gain_low` (too soft), `loop_gain_high` (too stiff) |
+| Cooling fan of the drive stopped | drive thermal runaway | NEW | | built: `motor.<id>/drive_fan_stopped` |
 | Safety relay (STO) triggers | STO mid-run, coasting | `fault_reaction = sto` forced | the stop | built: `supply/outage` (drives disabled, brake engages) |
 | Fault reaction misconfigured (OFF3 time too long) | stopping distance too long | existing, a user setting | | no physics fault: a config setting |
-| Drive-to-drive sync lost (one drive drifts) | different delays | `drive_delay` per axis | path error | not built (`fieldbus/latency` delays all drives alike) |
+| Drive-to-drive sync lost (one drive drifts) | different delays | `drive_delay` per axis | path error | built: `motor.<id>/sync_lost` |
 
 ## 6. Sensors and measurement (the control sees something else than the mechanics)
 
@@ -207,18 +207,18 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Encoder disc cracked or dirty | glitches | NEW | | built: `motor.<id>/encoder_noise` (glitches as noise) |
 | Encoder cable cut | position freezes or flies, drive trips | S | | built: `motor.<id>/encoder_freeze` (from severity 0.5 the reading holds) |
 | Encoder drops out and back (cable, connector) | I: dropouts | NEW | | built: `motor.<id>/encoder_freeze` with `pattern = "intermittent"` |
-| Linear scale (second encoder) dirt | load-side measurement off, `load_encoder` | NEW | | built: `load_encoder/offset` (an offset only) |
+| Linear scale (second encoder) dirt | load-side measurement off, `load_encoder` | NEW | | built: `load_encoder/dirt` (lines lost at one place), `load_encoder/offset` |
 | Resolver / sin-cos errors (amplitude, phase) | interpolation error, periodic | NEW | | built: `motor.<id>/resolver_mismatch` (twice per electrical revolution) |
-| Hall sensor wrong (commutation) | torque ripple | NEW | | built as the commutation angle: `motor.<id>/commutation_offset`; not built: the six steps |
-| Temperature sensor wrong | thermal protection too late or too early | NEW | | not built |
-| Limit or reference switch stuck, lost, or moved | homing wrong, over-travel | NEW | position origin wrong | not built (Phase 1: switch faults) |
-| End-stop switch fails | crash (we have `hard_stops` and `crash`) | link to `crash` | | not built (Phase 1: switch faults) |
-| Current sensor offset or gain error | torque error, ripple | NEW | | not built |
-| Force or tension sensor (winder) drifts | tension control off | NEW | | not built |
+| Hall sensor wrong (commutation) | torque ripple | NEW | | built: `motor.<id>/hall_stuck` (one of three sensors), `hall_steps` (the six steps of sound ones), `commutation_offset` (all of them turned) |
+| Temperature sensor wrong | thermal protection too late or too early | NEW | | built: `motor.<id>/temperature_sensor_high`, `temperature_sensor_low` |
+| Limit or reference switch stuck, lost, or moved | homing wrong, over-travel | NEW | position origin wrong | built: `reference_switch.<axis>` and `limit_switch.<axis>`, each `moved`, `stuck`, `lost` |
+| End-stop switch fails | crash (we have `hard_stops` and `crash`) | link to `crash` | | built: `limit_switch.<axis>/lost` (the axis runs on, into its stop with `effects.hard_stops`) |
+| Current sensor offset or gain error | torque error, ripple | NEW | | built: `motor.<id>/current_offset`, `current_gain` |
+| Force or tension sensor (winder) drifts | tension control off | NEW | | built: `dancer/sensor_drift` |
 | Fieldbus delay up or jitter up | `fieldbus_delay`, `fieldbus_jitter` exist, scale up | | lag | built: `fieldbus/latency` |
 | Fieldbus frames lost | NEW | | stale setpoints | built: `fieldbus/frame_loss` |
-| PLC cycle time too slow | | | | not built |
-| Clock drift between controller and drive | | | | not built |
+| PLC cycle time too slow | | | | built: `fieldbus/plc_slow` |
+| Clock drift between controller and drive | | | | built: `fieldbus/clock_drift` |
 
 ## 7. Structure, frame, base, joints (serial arms, SCARA, palletiser, gantries)
 

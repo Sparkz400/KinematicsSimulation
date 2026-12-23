@@ -20,6 +20,7 @@
 #                     to one side until it rides up the flange
 #   shape = "runout"  2 E sin(2 pi (x - x0) / width) times the share of the belt's loop between the motor's pulley and the carriage
 #   shape = "bow"     E sin(pi u) ahead over the whole travel
+#   shape = "reading" the load-side scale loses E (in the axis's unit) over the spot and has it back on the way back
 #   shape = "play"    the drive train's deflection d itself within +- E, and E beyond: a clearance
 # `turn_of` is a radius whose circumference is the `width`. `across = true`: the place is the axis's own, and what stands off is every
 # other linear axis (a guide that is not straight, or has clearance, shows across its travel).
@@ -330,3 +331,10 @@ law = "chips_drag_at_full"
 shape = "spot"
 width = "chips_width_m"
 base = ["linear_motor.attraction_force_n"]
+
+[[disturbance]]
+part = "load_encoder"
+kind = "dirt"
+law = "scale_dirt_lost_at_full"
+shape = "reading"
+width = "scale_dirt_width"
