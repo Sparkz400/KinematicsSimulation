@@ -75,12 +75,22 @@ impl Model {
     /// Starts lesson `i` of `lessons`; `ability` is what the view draws at the tool now.
     pub fn start_lesson(&mut self, i: usize, ability: Option<Quantity>) {
         let (Some(lesson), None) = (lessons().get(i), &self.course) else { return };
-        match self.step_model(lesson, 0) {
-            Ok(fresh) => {
-                let was_paused = self.paused;
-                self.set_paused(true);
-                let back = Box::new(std::mem::replace(self, fresh));
-                self.course = Some(Course {
+        let (lang, units) = (self.lang, self.units);
+        self.open(
+            Opened::Lesson,
+            move || Self::step_model(lesson, 0, lang, units),
+            move |model, fresh| {
+                let fresh = match fresh {
+                    Ok(fresh) => fresh,
+                    Err(message) => {
+                        model.say(message);
+                        return false;
+                    }
+                };
+                let was_paused = model.paused;
+                model.set_paused(true);
+                let back = Box::new(std::mem::replace(model, fresh));
+                model.course = Some(Course {
                     back,
                     was_paused,
                     ability_before: ability,
@@ -91,35 +101,45 @@ impl Model {
                     reached: None,
                     jobs: Vec::new(),
                 });
-                self.begin_step();
-            }
-            Err(e) => self.say((e.key(), e.detail().into())),
-        }
+                model.begin_step();
+                true
+            },
+        );
     }
 
-    /// A model of its own with the machine as step `i` has it, in this one's language and units.
-    fn step_model(&self, lesson: &Lesson, i: usize) -> Result<Self, ConfigError> {
-        let (entry, cfg) = lesson.setting(i)?;
-        let text = cfg.to_text()?;
-        let mut fresh = Self::with_config(entry, self.lang, cfg, text)?;
-        fresh.units = self.units;
+    /// A model of its own with the machine as step `i` has it, in the language and units of the one shown.
+    fn step_model(lesson: &Lesson, i: usize, lang: &'static str, units: Units) -> Result<Self, Message> {
+        let (entry, cfg) = lesson.setting(i).map_err(refusal)?;
+        let text = cfg.to_text().map_err(refusal)?;
+        let mut fresh = Self::with_config(entry, lang, cfg, text).map_err(refusal)?;
+        fresh.units = units;
         Ok(fresh)
     }
 
     /// Shows step `i` of the lesson under way.
     pub fn lesson_step(&mut self, i: usize) {
         let Some(lesson) = self.course.as_ref().map(|c| c.lesson).filter(|l| i < l.step.len()) else { return };
-        match self.step_model(lesson, i) {
-            Ok(mut fresh) => {
-                fresh.course = self.course.take();
-                *self = fresh;
-                if let Some(course) = &mut self.course {
+        let (lang, units) = (self.lang, self.units);
+        self.open(
+            Opened::Lesson,
+            move || Self::step_model(lesson, i, lang, units),
+            move |model, fresh| {
+                let mut fresh = match fresh {
+                    Ok(fresh) => fresh,
+                    Err(message) => {
+                        model.say(message);
+                        return false;
+                    }
+                };
+                fresh.course = model.course.take();
+                *model = fresh;
+                if let Some(course) = &mut model.course {
                     course.step = i;
                 }
-                self.begin_step();
-            }
-            Err(e) => self.say((e.key(), e.detail().into())),
-        }
+                model.begin_step();
+                true
+            },
+        );
     }
 
     /// The step's cycle started, its values asked for, and the goal's slider where the setting has it.
@@ -155,6 +175,8 @@ impl Model {
 
     /// Ends the lesson: the machine is the one from before, as it was.
     pub fn end_lesson(&mut self) {
+        // A step still on its way does not come any more.
+        self.opening.take_if(|o| o.kind == Opened::Lesson);
         let Some(course) = self.course.take() else { return };
         let (lang, was_paused) = (self.lang, course.was_paused);
         *self = *course.back;

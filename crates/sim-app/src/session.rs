@@ -44,9 +44,11 @@ pub enum Event {
     /// A refused command, as a translation key and a detail.
     Refused(&'static str, String),
     Limits(Vec<LimitViolation>),
-    /// The answer to `Request::Reconfigure`, one for each: the config was taken, with the axis limits that
-    /// ask too much of the motors under it, or it was refused, with a translation key and a detail.
+    /// The answer to `Request::Reconfigure`, one for each, in their order: the config was taken, with the axis limits
+    /// that ask too much of the motors under it, or it was refused, with a translation key and a detail.
     Configured(Result<Vec<LimitViolation>, (&'static str, String)>),
+    /// The answer to a `Request::Reconfigure` a newer one overtook: it was never applied.
+    Superseded,
 }
 
 /// Samples the interface may be behind by: ten seconds at real time. Beyond that the oldest are dropped.
@@ -249,16 +251,7 @@ impl Runner {
                     Ok(()) => self.recording &= self.sim.control.busy(),
                 }
             }
-            Request::Reconfigure(cfg) => {
-                let answer = self.sim.reconfigure(self.entry, &cfg);
-                if answer.is_ok() {
-                    self.start_trail(None, events);
-                }
-                events.push(Event::Configured(match answer {
-                    Ok(()) => Ok(self.sim.limit_violations.clone()),
-                    Err(e) => Err((e.key(), e.detail().into())),
-                }));
-            }
+            Request::Reconfigure(cfg) => self.reconfigure(&mut vec![cfg], events),
             Request::Pause(_)
             | Request::Speed(_)
             | Request::Exaggeration(_)
@@ -266,6 +259,23 @@ impl Runner {
             | Request::ModeShape(_)
             | Request::Quit => {}
         }
+    }
+
+    /// Applies the configs asked for since the last call, oldest first: the newest that is not refused, and of the ones
+    /// before it none. An edit takes a machine some hundredths of a second, and a drag sends one a frame.
+    pub fn reconfigure(&mut self, waiting: &mut Vec<Config>, events: &mut Vec<Event>) {
+        let mut refused = Vec::new();
+        while let Some(cfg) = waiting.pop() {
+            match self.sim.reconfigure(self.entry, &cfg) {
+                Ok(()) => {
+                    self.start_trail(None, events);
+                    events.extend(waiting.drain(..).map(|_| Event::Superseded));
+                    events.push(Event::Configured(Ok(self.sim.limit_violations.clone())));
+                }
+                Err(e) => refused.push(Event::Configured(Err((e.key(), e.detail().into())))),
+            }
+        }
+        events.extend(refused.into_iter().rev());
     }
 
     fn start_trail(&mut self, at: Option<[f64; 3]>, events: &mut Vec<Event>) {
@@ -482,10 +492,15 @@ impl Session {
             let mut mode: Option<Instant> = None;
             let mut picked: Option<crate::insight::ShownMode> = None;
             let (mut last, mut last_scene) = (Instant::now(), Instant::now() - Duration::from_secs(1));
-            let mut batch = Vec::new();
+            let (mut batch, mut configs) = (Vec::new(), Vec::new());
             loop {
                 loop {
-                    match inbox.try_recv() {
+                    let request = inbox.try_recv();
+                    // Commands stay in their place among the configs.
+                    if !configs.is_empty() && matches!(request, Ok(Request::Command(_)) | Err(TryRecvError::Empty)) {
+                        runner.reconfigure(&mut configs, &mut batch);
+                    }
+                    match request {
                         // Asked to end, or nobody is left to ask.
                         Ok(Request::Quit) | Err(TryRecvError::Disconnected) => return,
                         Ok(Request::Pause(on)) => paused = on,
@@ -493,6 +508,7 @@ impl Session {
                         Ok(Request::Exaggeration(factor)) => exaggeration = factor.clamp(1.0, 1.0e4),
                         Ok(Request::Mode(on)) => mode = if on { mode.or(Some(Instant::now())) } else { None },
                         Ok(Request::ModeShape(shape)) => picked = shape,
+                        Ok(Request::Reconfigure(cfg)) => configs.push(cfg),
                         Ok(other) => runner.handle(other, &mut batch),
                         Err(TryRecvError::Empty) => break,
                     }
@@ -656,6 +672,30 @@ mod tests {
         };
         let last = times[times.len() - 1];
         assert!((newer[0] - last - 1e-3).abs() < 1e-9, "{last} then {}", newer[0]);
+    }
+
+    /// Edits that pile up, as a drag sends them: only the newest that is not refused is applied, and each has its answer in
+    /// its place, which is how the model tells which config the simulation has (`Model::sent`).
+    #[test]
+    fn of_edits_that_wait_only_the_newest_is_applied() {
+        let entry = sim_machines::MACHINES[0];
+        let with = |torque: f64| {
+            let mut config = entry.config();
+            config.set("drive.peak_torque_nm", toml::Value::Float(torque)).unwrap();
+            config
+        };
+        let mut runner = Runner::new(entry, &entry.config()).unwrap();
+        let mut events = Vec::new();
+        runner.reconfigure(&mut vec![with(3.6), with(0.0), with(3.5), with(0.0)], &mut events);
+        assert!(
+            matches!(
+                events[..],
+                [Event::Superseded, Event::Superseded, Event::Configured(Ok(_)), Event::Configured(Err(_))]
+            ),
+            "{} answers",
+            events.len()
+        );
+        assert_eq!(runner.sim.control.drive_params_of(0).peak_torque, 3.5);
     }
 
     /// Dropping a session (switching machine) does not wait for the simulation thread. With steps that

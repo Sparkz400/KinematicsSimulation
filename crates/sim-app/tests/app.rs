@@ -3045,7 +3045,7 @@ fn typed_part_names_give_the_config_of_the_search_button_and_the_command_line() 
     wait_for_analysis(&mut searched);
     assert_eq!(searched.search_table().unwrap()[1][0], motor);
     searched.use_candidate(0);
-    assert!(searched.config == typed.config, "{:?}", searched.messages);
+    assert!(searched.config == *typed.config, "{:?}", searched.messages);
     assert_eq!(searched.inputs.parts, typed.inputs.parts);
     // The running simulation takes it.
     let start = Instant::now();

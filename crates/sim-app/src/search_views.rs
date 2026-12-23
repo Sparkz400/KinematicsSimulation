@@ -523,12 +523,13 @@ pub fn move_map(entry: &MachineEntry, config: &Config, m: &MapInputs, progress: 
 /// (no new run starts then).
 pub(crate) fn on_cores<T: Send>(count: usize, progress: &Progress, work: impl Fn(usize) -> T + Sync) -> Option<Vec<T>> {
     progress.total.fetch_add(count, Relaxed);
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(count.max(1));
+    let threads = sim_components::analysis::threads().min(count.max(1));
     let next = std::sync::atomic::AtomicUsize::new(0);
     let mut out: Vec<(usize, T)> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..threads)
             .map(|_| {
                 scope.spawn(|| {
+                    crate::threads::give_way();
                     let mut done = Vec::new();
                     loop {
                         let k = next.fetch_add(1, Relaxed);
@@ -626,6 +627,8 @@ pub struct Views {
     /// The CAD file being made into a machine, and whether the 3D view shows it in place of the machine.
     pub cad: Option<CadWork>,
     pub cad_shown: bool,
+    /// The machine file being written from it (`Model::build_cad`).
+    pub cad_build: Option<Job<String>>,
     /// The profiles, true for the beam's, else the stand's.
     pub profiles: Option<(Config, bool, Vec<Choice>)>,
     /// What the design search under way has simulated so far, and its task: a cancelled one is judged by it.
