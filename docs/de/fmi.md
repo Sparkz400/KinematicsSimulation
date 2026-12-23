@@ -47,6 +47,8 @@ Eine FMU einer Maschinendatei (`sim-cli fmu --machine-file DATEI`) trägt die Da
 
 Eine FMU liest eine Datei, die eine Konfiguration nennt (`arm.urdf_file`, `cam.table_file`), dort, wo ihr Importeur läuft, nicht aus ihren Ressourcen; `sim-cli fmu` weist daher eine Konfiguration ab, die eine andere als eine eingebaute (`builtin:...`) oder keine nennt.
 
+Jede Variable vom Typ Real / Float64 nennt ihre Einheit, und die Modellbeschreibung führt sie als Einheitendefinitionen auf. Ein Ausgang trägt die Einheit seines Signals; `command.setpoint.<Achs-ID>` und `command.target.<Achs-ID>` die der Achse (m oder rad); `command.torque.<Motor-ID>` und `command.velocity.<Motor-ID>` die der eigenen Signale `motor.<id>.torque` und `motor.<id>.speed` des Motors: N m und rad/s an einem rotatorischen Motor, N und m/s an einem Linearmotor (der Linearmotorachse, der Moverstrecke), wo auch die Signale für Moment und Drehzahl des Motors in N und m/s sind.
+
 Die Ausgänge sind alle Signale der Simulation (`Sim::signal_infos`), erzeugt, nie je Maschine aufgezählt: Ein Signal, das der Simulator hinzubekommt (das Überlastabbild der Antriebe oder die Gehäusetemperatur eines Motors, sobald sie Signale sind), ist ein Ausgang jeder danach exportierten FMU, ohne Änderung hier.
 
 ### Zyklus, Fahrten und Bahnen

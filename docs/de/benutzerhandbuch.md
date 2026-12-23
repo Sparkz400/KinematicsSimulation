@@ -1366,18 +1366,27 @@ heraus: die Motoren der Arme halten im Stillstand nichts, der Z-Motor hält Schl
 unten, hoch, 305 mm hinüber mit 90° Werkzeugdrehung, hinunter, hoch und zurück, die Aufnahme 20 mm über der Ablage, so
 dass sich auf jedem Querweg jede Achse bewegt: 0,906 s.
 
-    $ sim-cli verdicts parallel-scara
-    motor-peak,1,0.4959,1.000,ok
-    gearbox-peak,1,137.4,347.0,ok
-    ...
-    settling,,0.0003347,0.0005000,ok
-    screw-speed,3,1513,5160,ok
+```text
+$ sim-cli verdicts parallel-scara
+motor-peak,1,0.4959,1.000,ok
+gearbox-peak,1,137.4,347.0,ok
+motor-peak,3,0.4585,1.000,ok
+...
+settling,,0.0003347,0.0005000,ok
+screw-speed,3,1513,5160,ok
+singularity,,1.135,5.000,ok
+```
 
 Alle Prüfungen bestehen, auch mit `--bands`. Die Platte trägt 12,8 kg (beide Einheiten, Schlitten und Nutzlast) statt
 6,4 kg beim D2, deshalb beschleunigen die Achsen mit 30 m/s² statt 50. Ihre Getriebe sind inzwischen die SP100 des D2,
 und bei 50 (`--set axis.x.max_acceleration_m_s2=50 --set axis.y.max_acceleration_m_s2=50`) besteht weiter jede Prüfung:
-die Armgetriebe bei 225 N m ihres T2B von 347 N m, Motor 1 bei 0,83 seiner Spitze. Eine Achse schaltet `--set z_axis.enabled=false` oder `--set tool_turn.enabled=false` ab; dann brauchen
-die Ziele des Zyklus und `start.pose` entsprechend weniger Werte.
+die Armgetriebe bei 225 N m ihres T2B von 347 N m, Motor 1 bei 0,83 seiner Spitze. Eine Achse schaltet `--set z_axis.enabled=false` oder `--set tool_turn.enabled=false` ab; geben Sie dann den
+Zielen des Zyklus und `start.pose` ebenso viele Werte, z. B.
+
+```text
+$ sim-cli verdicts parallel-scara --set tool_turn.enabled=false --set 'start.pose=[0.1525,-0.5,0.075]' \
+    --set 'cycle.segment=[{target=[0.1525,-0.5,0.05],dwell_s=0.035,payload=false}, ...]'
+```
 
 ### Der Wafer-Handler
 
@@ -1391,16 +1400,18 @@ der Hub. Der Zyklus tauscht einen 300-mm-Wafer zwischen einem Load Port und eine
 beim Zurückdrehen senken, unter den nächsten Wafer ausfahren und einschwingen, ihn anheben, auf r = 0,05 m
 zurückziehen: 7,76 s.
 
-    $ sim-cli verdicts wafer-handler
-    motor-peak,1,0.06877,1.000,ok
-    ...
-    settling,,0.00004754,0.0001500,ok
-    settling-angle,,0.0001133,0.0002000,ok
-    wafer-slip,,1.830,2.452,ok
-    effector-direction,,0.00001268,0.0005000,ok
-    elbow-band-slack,,0.06467,0.5000,ok
-    wrist-band-slack,,0.01172,0.5000,ok
-    singularity,,1.226,4.000,ok
+```text
+$ sim-cli verdicts wafer-handler
+motor-peak,1,0.06877,1.000,ok
+...
+settling,,0.00004754,0.0001500,ok
+settling-angle,,0.0001133,0.0002000,ok
+wafer-slip,,1.830,2.452,ok
+effector-direction,,0.00001268,0.0005000,ok
+elbow-band-slack,,0.06467,0.5000,ok
+wrist-band-slack,,0.01172,0.5000,ok
+singularity,,1.226,4.000,ok
+```
 
 Die Motoren sind wenig belastet: Was den Zyklus begrenzt, ist der Wafer auf seinen Reibpads (`wafer.hold = "pads"`,
 μ 0,3), `wafer-slip`, seine Beschleunigung in der Ebene gegen μ g über den Sicherheitsfaktor 1,2. Schnelles Drehen drückt
