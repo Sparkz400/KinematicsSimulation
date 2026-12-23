@@ -239,6 +239,8 @@ pub struct Sim {
     pub warm_start: bool,
     /// The machine's loss powers, for the heated parts.
     losses: Vec<f64>,
+    /// `[strength]`: the parts whose strength the cycle's forces are judged on.
+    pub strength: Option<crate::strength::Strength>,
     /// The room the machine is given (`[space]`, `space::given`).
     pub space: Option<sim_core::Aabb>,
     /// The obstacles of the config (`collision::obstacles`), each marked while a part of the machine touches it.
@@ -753,6 +755,14 @@ fn hand_slipped(machine: &mut dyn Machine, slipped: &[f64]) {
     machine.loose_mut().into_iter().zip(slipped).for_each(|(l, s)| l.slipped = *s);
 }
 
+fn strength_of(
+    cfg: &Config,
+    machine: &dyn Machine,
+    state: &[f64],
+) -> Result<Option<crate::strength::Strength>, ConfigError> {
+    crate::strength::Strength::new(cfg, machine.frame_momentum(state).map_or([0.0, 0.0, -9.80665], |f| f.gravity))
+}
+
 impl Sim {
     /// The machine at rest at its configured start pose.
     pub fn new(entry: &MachineEntry, cfg: &Config) -> Result<Self, ConfigError> {
@@ -776,7 +786,9 @@ impl Sim {
         let workpiece = crate::press::Workpiece::from_config(cfg, machine.as_ref())?;
         let (heated, part_heating) = (heated_parts(cfg, machine.as_ref())?, heats(cfg)?);
         let motors = torque.len();
-        Ok(Self {
+        let strength = strength_of(cfg, machine.as_ref(), &state)?;
+        let sim = Self {
+            strength,
             rk: Rk4::new(state.len()),
             rk_joint: Rk4::new(state.len() + WINDING_STATES * motors + STEP_ENTRIES),
             joint: Vec::new(),
@@ -831,7 +843,9 @@ impl Sim {
             absorbed: 0.0,
             cuts: 1,
             refined_steps: 0,
-        })
+        };
+        sim.strength.iter().try_for_each(|s| s.check_signals(&sim.signal_infos()))?;
+        Ok(sim)
     }
 
     /// Injects a fault into the running simulation: `spec` is `PART:KIND[:SEVERITY[:START_S]]` as `--fault` takes it (severity 1
@@ -925,6 +939,7 @@ impl Sim {
         let (mut at, mut torque) = (Vec::new(), vec![0.0; spare.motors().len()]);
         spare.equilibrium(&start, &mut at, &mut torque);
         let build = || (entry.build)(cfg);
+        let strength = strength_of(cfg, spare.as_ref(), &at)?;
         let mut own_parts = crate::collision::PlanCheck::at_start(min_clearance, spare.as_ref(), &at, &start, build)?;
         // A time-optimal cycle is timed anew, by a controller of its own.
         // The same one where the config differs in its faults alone: the controller plans on the machine without them.
@@ -1018,6 +1033,7 @@ impl Sim {
         self.thermal_feedback = thermal_feedback;
         (self.warm_start, self.path) = (warm_start, path);
         (self.space, self.obstacles, self.crash, self.min_clearance) = (space, obstacles, crash, min_clearance);
+        self.strength = strength;
         self.workpiece = workpiece;
         let now = self.time();
         self.obstacles.iter_mut().for_each(|o| o.move_to(now));

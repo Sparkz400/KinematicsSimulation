@@ -1,5 +1,6 @@
-//! The commissioning tab: the safety distance, cables and cabinet, the measuring runs with how exact the model is, and the
-//! geometry from measured poses (`sim_components::{safety, electrics, measure, calibrate}`). The computations are jobs of
+//! The commissioning tab: the safety distance, cables and cabinet, the measuring runs with how exact the model is, the
+//! geometry from measured poses, all loops' stability together, the parts' strength and the cycle with full physics
+//! (`sim_components::{safety, electrics, measure, calibrate, mimo, strength, full_physics}`). The computations are jobs of
 //! `search_views`; here are their inputs, their files and what goes to disk.
 
 use crate::model::{Message, Model};
@@ -7,7 +8,7 @@ use crate::search_views::ViewJob;
 use sim_components::finding::Findings;
 use sim_components::import::{Mapping, decode, import};
 use sim_components::trace::{Trace, TraceError};
-use sim_components::{calibrate, catalog, electrics, measure, safety};
+use sim_components::{calibrate, catalog, electrics, full_physics, measure, mimo, safety, strength};
 use sim_core::{Config, ConfigError, MachineEntry};
 use std::path::Path;
 
@@ -23,6 +24,8 @@ pub struct PracticeForm {
     pub poses: usize,
     pub poses_file: String,
     pub known_frame: bool,
+    /// The config's keys that rest on estimates, as the full-physics study names them (`Model::assume`).
+    pub assumed: Vec<String>,
 }
 
 impl Default for PracticeForm {
@@ -35,6 +38,7 @@ impl Default for PracticeForm {
             poses: 40,
             poses_file: String::new(),
             known_frame: false,
+            assumed: Vec::new(),
         }
     }
 }
@@ -54,7 +58,9 @@ impl Studied {
     pub fn current(&self, config: &Config, form: &PracticeForm) -> bool {
         let of = |f: &PracticeForm| match self.kind {
             ViewJob::Safety => PracticeForm { stops: f.stops, ..PracticeForm::default() },
-            ViewJob::Electrics => PracticeForm::default(),
+            ViewJob::Electrics | ViewJob::CoupledMargins | ViewJob::Strength | ViewJob::FullPhysics => {
+                PracticeForm::default()
+            }
             ViewJob::Calibrate => {
                 PracticeForm { poses_file: f.poses_file.clone(), known_frame: f.known_frame, ..PracticeForm::default() }
             }
@@ -90,7 +96,7 @@ fn refused(e: ConfigError) -> Message {
     (e.key(), e.detail().to_string())
 }
 
-/// Runs the study `kind` (one of the four of this tab).
+/// Runs the study `kind` (one of this tab's).
 pub fn study(
     kind: ViewJob,
     entry: &'static MachineEntry,
@@ -101,6 +107,12 @@ pub fn study(
     match kind {
         ViewJob::Safety => safety::study(entry, &cfg, form.stops).map(|f| (f, None)).map_err(refused),
         ViewJob::Electrics => electrics::study(entry, config, &cfg).map(|f| (f, None)).map_err(refused),
+        ViewJob::CoupledMargins => mimo::study(entry, config).map(|f| (f, None)).map_err(refused),
+        ViewJob::Strength => strength::study(entry, config).map(|f| (f, None)).map_err(refused),
+        ViewJob::FullPhysics => {
+            let assumed: Vec<&str> = form.assumed.iter().map(String::as_str).collect();
+            full_physics::study(entry, config, &assumed).map(|f| (f, None)).map_err(refused)
+        }
         ViewJob::Calibrate => {
             let text = text_of(&form.poses_file)?;
             let poses = calibrate::parse(entry, &cfg, &text).map_err(refused)?;
@@ -148,6 +160,12 @@ impl Model {
         self.messages.push(written.map_or_else(|e| e, |()| ("ui-project-written", path.to_string())));
     }
 
+    /// Puts the keys that rest on estimates into the tab's inputs, for the full-physics study.
+    pub fn assume(&mut self) {
+        let keys = self.made_with().map(|made| made.assumed.into_iter().map(|(key, ..)| key).collect());
+        self.inputs.practice.assumed = keys.unwrap_or_default();
+    }
+
     /// The measuring runs and the instructions into `folder`.
     pub fn write_runs(&mut self, folder: &str) {
         let files = catalog::resolve(self.entry, &self.config).and_then(|cfg| {
@@ -173,7 +191,14 @@ impl Model {
 
     pub fn write_study(&mut self, kind: ViewJob, path: &str) {
         let Some(study) = self.views.studied(kind) else { return };
-        let report = study.findings.report(self.tr.tr(self.entry.key), &self.tr);
-        self.practice_written(path, report.file(path, self.lang).map_err(refused));
+        let made = self.made_with().map_err(refused);
+        let file = made.and_then(|made| {
+            study
+                .findings
+                .report(self.tr.tr(self.entry.key), Some(&made), &self.tr)
+                .file(path, self.lang)
+                .map_err(refused)
+        });
+        self.practice_written(path, file);
     }
 }

@@ -3328,6 +3328,38 @@ fn a_step_file_becomes_a_machine() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
+/// All loops together, the strength of the config's parts and the cycle with every physical effect, each at its button.
+#[test]
+fn the_commissioning_tab_judges_loops_strength_and_full_physics() {
+    let mut d = Driver::new();
+    let entry = MACHINES
+        .iter()
+        .find(|m| {
+            let cfg = m.config();
+            cfg.f64("mass.carriage_kg").is_ok() && cfg.f64s("start.pose").is_ok_and(|p| p.len() == 1)
+        })
+        .unwrap();
+    switch_machine(&mut d.state_mut(), entry);
+    d.tab("ui-practice");
+    d.settle();
+    // Nothing to judge: said, and no table.
+    press(&mut d, "ui-practice-strength-run");
+    d.wait_result("the refusal", |d| !d.messages().is_empty());
+    assert!(d.state().model.views.studied(ViewJob::Strength).is_none());
+    d.state_mut().model.messages.clear();
+    for (button, job, quantity) in [
+        ("ui-practice-mimo-run", ViewJob::CoupledMargins, "mimo_disk_margin"),
+        ("ui-practice-full-run", ViewJob::FullPhysics, "full_effect_share"),
+    ] {
+        press(&mut d, button);
+        d.wait_result(button, |d| d.state().model.views.studied(job).is_some());
+        let state = d.state();
+        let study = state.model.views.studied(job).unwrap();
+        assert!(study.findings.rows.iter().any(|r| r.quantity == quantity), "{button}");
+    }
+    assert!(d.messages().is_empty(), "{:?}", d.messages());
+}
+
 /// The commissioning tab: a setting goes into the config, the distance follows from it, and a recording of a machine with a
 /// heavier carriage gives its mass, which is taken over. It is recorded at every step of the simulation, several to each
 /// setpoint, as a drive may: without `one_per_setpoint` the match found nothing (4.00 kg, 1.9 rad of difference left).

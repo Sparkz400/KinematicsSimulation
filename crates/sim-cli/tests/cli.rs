@@ -231,7 +231,12 @@ fn version_prints_the_name_and_the_version() {
     for flag in ["--version", "-V"] {
         let out = cli(&[flag]);
         assert_eq!(out.status.code(), Some(0), "{flag}");
-        assert_eq!(text(&out.stdout).trim(), format!("sim-cli {}", env!("CARGO_PKG_VERSION")), "{flag}");
+        // The version, and of a build in the repository its commit.
+        let (said, version) = (text(&out.stdout), concat!("sim-cli ", env!("CARGO_PKG_VERSION"), " ("));
+        assert!(
+            said.starts_with(version) && (said.contains("commit ") || said.contains("without git")),
+            "{flag}: {said}"
+        );
     }
 }
 
@@ -3379,4 +3384,133 @@ fn the_commissioning_commands_do_their_work() {
     let ran = cli(&["run", "--machine-file", &file("mine.toml"), "--time", "0.1"]);
     assert!(ran.status.success(), "{}", text(&ran.stderr));
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// A machine of one motor and a carriage.
+fn one_motor() -> &'static sim_core::MachineEntry {
+    let one = |m: &&&sim_core::MachineEntry| {
+        let cfg = m.config();
+        cfg.f64("mass.carriage_kg").is_ok() && cfg.f64s("start.pose").is_ok_and(|p| p.len() == 1)
+    };
+    MACHINES.iter().find(one).unwrap()
+}
+
+fn own_folder(name: &str) -> std::path::PathBuf {
+    let folder = std::env::temp_dir().join(format!("sim-cli-{name}-{}", std::process::id()));
+    std::fs::remove_dir_all(&folder).ok();
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+/// A result says what it was made with; a bundle of it, as a zip and as a folder, gives the same figures again; one
+/// figure changed in it is found; and a bundle that reaches out of itself is refused.
+#[test]
+fn a_bundle_runs_again_and_a_changed_figure_is_found() {
+    let folder = own_folder("bundle");
+    let file = |name: &str| folder.join(name).display().to_string();
+    let entry = one_motor();
+    std::fs::write(file("mine.toml"), entry.default_config).unwrap();
+    let load = "mass.payload_kg=1.5";
+    let told = ["verdicts", entry.id, "--config", &file("mine.toml"), "--set", load, "--out", &file("v.csv")];
+    assert!(cli(&told).status.code().unwrap() < 2);
+    let side: toml::Table = std::fs::read_to_string(file("v.csv.source.toml")).unwrap().parse().unwrap();
+    assert_eq!(side["version"].as_str(), Some(env!("CARGO_PKG_VERSION")));
+    assert_eq!(side["config_sha256"].as_str().map(str::len), Some(64));
+    assert!(!side["assumed"].as_array().unwrap().is_empty());
+
+    for out in ["b.zip", "b"] {
+        let made = cli(&[&["bundle", &file(out)], &told[..]].concat());
+        assert_eq!(made.status.code(), Some(0), "{}", text(&made.stderr));
+        let again = cli(&["rerun", &file(out)]);
+        assert_eq!(again.status.code(), Some(0), "{}{}", text(&again.stdout), text(&again.stderr));
+        assert!(text(&again.stdout).contains("v.csv,same,0,"), "{}", text(&again.stdout));
+    }
+    let kept: toml::Table = std::fs::read_to_string(folder.join("b/bundle.toml")).unwrap().parse().unwrap();
+    assert_eq!(kept["config_sha256"], side["config_sha256"]);
+    assert!(folder.join("b/config.toml").is_file() && folder.join("b/files/mine.toml").is_file());
+
+    let result = folder.join("b/results/v.csv");
+    let was = std::fs::read_to_string(&result).unwrap();
+    let place = was.find(",0.").unwrap() + 3;
+    let other = if was.as_bytes()[place] == b'9' { "8" } else { "9" };
+    std::fs::write(&result, format!("{}{other}{}", &was[..place], &was[place + 1..])).unwrap();
+    let again = cli(&["rerun", &file("b")]);
+    assert_eq!(again.status.code(), Some(1));
+    assert!(text(&again.stdout).contains("v.csv,different,1,"), "{}", text(&again.stdout));
+
+    let mut table = kept.clone();
+    let words = table["command"].as_array_mut().unwrap();
+    *words.last_mut().unwrap() = "../../out.csv".into();
+    std::fs::write(folder.join("b/bundle.toml"), table.to_string()).unwrap();
+    assert_eq!(cli(&["rerun", &file("b")]).status.code(), Some(2));
+    // A folder with something in it is not written over.
+    assert_eq!(cli(&[&["bundle", &file("b")], &told[..]].concat()).status.code(), Some(2));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// An older config runs and its changes are said; `upgrade` writes it with its comments; a newer one is refused.
+#[test]
+fn an_older_file_runs_and_is_upgraded_and_a_newer_one_is_refused() {
+    let folder = own_folder("upgrade");
+    let file = |name: &str| folder.join(name).display().to_string();
+    let entry = one_motor();
+    let old = entry.default_config.replace("format_version = 1", "format_version = 0 # mine");
+    std::fs::write(file("old.toml"), &old).unwrap();
+    let ran = cli(&["verdicts", entry.id, "--config", &file("old.toml")]);
+    assert_judged(&ran);
+    assert!(text(&ran.stderr).contains("0 -> 1"), "{}", text(&ran.stderr));
+    assert_eq!(ran.stdout, cli(&["verdicts", entry.id]).stdout);
+
+    let upgraded = cli(&["upgrade", &file("old.toml"), "--out", &file("new.toml")]);
+    assert_eq!(upgraded.status.code(), Some(0), "{}", text(&upgraded.stderr));
+    let new = std::fs::read_to_string(file("new.toml")).unwrap();
+    assert!(
+        new.contains("format_version = 1") && new.matches('#').count() >= entry.default_config.matches('#').count()
+    );
+    assert_eq!(std::fs::read_to_string(file("old.toml")).unwrap(), old);
+    let quiet = cli(&["verdicts", entry.id, "--config", &file("new.toml")]);
+    assert!(!text(&quiet.stderr).contains("->"), "{}", text(&quiet.stderr));
+
+    std::fs::write(file("next.toml"), entry.default_config.replace("format_version = 1", "format_version = 99"))
+        .unwrap();
+    for command in [&["verdicts", entry.id, "--config"][..], &["upgrade"]] {
+        let refused = cli(&[command, &[&file("next.toml")]].concat());
+        assert_eq!(refused.status.code(), Some(2));
+        assert!(text(&refused.stderr).contains("99"), "{}", text(&refused.stderr));
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// All loops together, the buckling of a slender rod under the machine's force (Euler's load falls with the square of the
+/// length: four times the share at twice the length), and full physics.
+#[test]
+fn loops_strength_and_full_physics_are_judged() {
+    let entry = one_motor();
+    let loops = cli(&["coupled-margins", entry.id]);
+    assert_judged(&loops);
+    assert!(text(&loops.stdout).lines().any(|l| l.starts_with("mimo_disk_margin,")), "{}", text(&loops.stdout));
+
+    let sim = sim_components::Sim::new(entry, &entry.config()).unwrap();
+    let force = sim.signal_infos().iter().find(|s| s.unit == "N").unwrap().id.clone();
+    let rod = |length: f64| {
+        format!(
+            "strength.strut=[{{id=\"rod\",force=\"{force}\",length_m={length:?},round_mm=[10.0,0.0],\
+             material=\"steel\",yield_strength_pa=355e6,safety_factor=1.0}}]"
+        )
+    };
+    let judged = |length| {
+        let out = cli(&["strength", entry.id, "--set", &rod(length)]);
+        assert_judged(&out);
+        let table = text(&out.stdout);
+        let row = table.lines().find(|l| l.starts_with("strut-buckling,rod,")).unwrap();
+        row.split(',').nth(2).unwrap().parse::<f64>().unwrap()
+    };
+    assert!((judged(2.0) / judged(1.0) / 4.0 - 1.0).abs() < 1e-3);
+    assert_eq!(cli(&["strength", entry.id]).status.code(), Some(2));
+
+    let full = cli(&["full-physics", entry.id]);
+    assert_judged(&full);
+    let table = text(&full.stdout);
+    assert!(table.starts_with("quantity,") && table.lines().next().unwrap().contains(",before,note"), "{table}");
+    assert!(table.lines().any(|l| l.starts_with("full_effect_share,")), "{table}");
 }

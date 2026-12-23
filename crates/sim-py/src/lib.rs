@@ -32,6 +32,16 @@ fn texts(entry: &MachineEntry) -> Translations {
     translations("en", entry)
 }
 
+/// Python warnings on what was changed in older files read since the last call.
+fn warn_upgrades(py: Python<'_>) -> PyResult<()> {
+    let tr = texts(MACHINES[0]);
+    for (key, detail) in sim_core::upgrade::noted() {
+        let text = std::ffi::CString::new(tr.tr_arg(key, &detail)).unwrap_or_default();
+        PyErr::warn(py, &py.get_type::<pyo3::exceptions::PyUserWarning>(), &text, 1)?;
+    }
+    Ok(())
+}
+
 fn config_error(entry: &MachineEntry, e: ConfigError) -> PyErr {
     PyValueError::new_err(texts(entry).tr_arg(e.key(), e.detail()))
 }
@@ -111,6 +121,7 @@ impl PyConfig {
     #[new]
     #[pyo3(signature = (machine=None, text=None, path=None, *, machine_file=None))]
     fn new(
+        py: Python<'_>,
         machine: Option<&str>,
         text: Option<&str>,
         path: Option<std::path::PathBuf>,
@@ -142,6 +153,9 @@ impl PyConfig {
             ),
             (None, None) => (None, None),
         };
+        let named = source.clone().unwrap_or_default();
+        let text = text.map(|text| sim_core::upgrade::read(sim_core::upgrade::Kind::Config, text, &named));
+        warn_upgrades(py)?;
         let cfg = match &text {
             Some(text) => load_config(entry, text).map_err(|e| config_error(entry, e))?,
             None => entry.config(),
@@ -183,6 +197,17 @@ impl PyConfig {
     /// A copy, for a sweep that changes it.
     fn copy(&self) -> Self {
         self.clone()
+    }
+
+    /// What a result of this config is made with (docs/python.md): the program's version and commit, the SHA-256 of
+    /// the config's values with the parts put in, of the catalogue and of the files the config names, the values that are
+    /// estimates or placeholders, those without a stated source, and the effects switched off.
+    fn made_with(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        use sim_components::provenance::{Provenance, table};
+        let refused = |e| config_error(self.entry, e);
+        let resolved = sim_components::catalog::resolve(self.entry, &self.cfg).map_err(refused)?;
+        let made = Provenance::of(self.entry, &self.text, &self.base, &resolved).map_err(refused)?;
+        from_toml(py, &toml::Value::Table(table(Some(&made), &[])))
     }
 
     /// Every value with its dotted path.
@@ -2237,8 +2262,19 @@ impl PyJob {
     }
 }
 
+/// The program itself: `version`, `commit` ("" for a build without git), `modified` (the source was changed since that
+/// commit) and `catalogue_sha256`.
+#[pyfunction]
+fn build(py: Python<'_>) -> PyResult<Py<PyAny>> {
+    let mut table = sim_components::provenance::table(None, &[]);
+    table.remove("date");
+    from_toml(py, &toml::Value::Table(table))
+}
+
 #[pymodule]
 fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    sim_components::provenance::built_from(sim_build::COMMIT, sim_build::MODIFIED);
+    m.add_function(wrap_pyfunction!(build, m)?)?;
     m.add_class::<PyJob>()?;
     m.add("Cancelled", m.py().get_type::<Cancelled>())?;
     m.add_class::<PyConfig>()?;
@@ -2288,6 +2324,9 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(design::project_check, m)?)?;
     m.add_function(wrap_pyfunction!(practice::safety, m)?)?;
     m.add_function(wrap_pyfunction!(practice::electrics, m)?)?;
+    m.add_function(wrap_pyfunction!(practice::coupled_margins, m)?)?;
+    m.add_function(wrap_pyfunction!(practice::strength, m)?)?;
+    m.add_function(wrap_pyfunction!(practice::full_physics, m)?)?;
     m.add_function(wrap_pyfunction!(practice::calibration_poses, m)?)?;
     m.add_function(wrap_pyfunction!(practice::calibrate, m)?)?;
     m.add_function(wrap_pyfunction!(practice::measuring_runs, m)?)?;

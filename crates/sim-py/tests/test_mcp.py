@@ -59,7 +59,7 @@ def test_the_tools_are_listed_with_descriptions():
         "config_diff", "check_sizing", "analyze_cycle", "run_path", "find_motor", "optimise_cycle", "loop_margins",
         "positioning_accuracy", "sensitivity", "write_report", "export_fmu", "list_faults", "inject_fault", "clear_faults",
         "explain_checks", "why_this_cycle_time", "best_order_and_place", "design_machine", "line_of_machines", "check_project", "export_cad", "linear_model", "error_budget", "learn_cycle", "export_shell",
-        "safety_distance", "cables_and_cabinet", "calibrate_geometry",
+        "safety_distance", "cables_and_cabinet", "made_with", "stability_of_all_loops", "strength_of_parts", "full_physics", "calibrate_geometry",
         "tool_capability", "stand_and_profiles",
         "run_with_faults",
     }
@@ -281,6 +281,22 @@ def test_resource_and_prompt():
     assert "2 kg pick and place" in prompt.messages[0].content.text and "check_sizing" in prompt.messages[0].content.text
 
 
+def test_every_result_says_what_it_was_made_with():
+    session = call("create_session", machine=AXIS)["session"]
+    listed, made = call("list_machines")["made_with"], call("made_with", session=session)["made_with"]
+    checked = call("check_sizing", session=session)["made_with"]
+    assert listed["version"] == ks.__version__ and "config_sha256" not in listed
+    assert checked["config_sha256"] == made["config_sha256"] and checked["assumed_values"] == len(made["assumed"]) > 0
+
+
+def test_all_loops_together_over_mcp():
+    session = call("create_session", machine=AXIS)["session"]
+    r = call("stability_of_all_loops", session=session)
+    assert {"mimo_disk_margin", "mimo_stable"} <= {row["quantity"] for row in r["rows"]} and r["passed"] in (True, False)
+    error, said = calls(("create_session", {"machine": AXIS, "name": "b"}), ("strength_of_parts", {"session": "b"}))[1]
+    assert error and "strength" in said
+
+
 def test_over_stdio_as_a_client_starts_it():
     params = mcp_sdk.StdioServerParameters(command=sys.executable, args=["-m", "kinematics_sim.mcp"])
 
@@ -291,7 +307,7 @@ def test_over_stdio_as_a_client_starts_it():
             return tools, r
 
     tools, r = anyio.run(go)
-    assert len(tools.tools) == 37
+    assert len(tools.tools) == 41
     assert [m["id"] for m in r.structured_content["machines"]] == [m["id"] for m in ks.machines()]
     json.dumps(r.structured_content)
 

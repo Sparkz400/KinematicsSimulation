@@ -28,6 +28,7 @@ use sim_components::motor_fit::{Identified, QUANTITIES};
 use sim_components::stand::{Table as StandTable, with_profile};
 use sim_components::trace::{Trace, TraceError, differences, overlay_csv, per_axis_fit, replay};
 use sim_components::{Command, CommandError, Sim, path, set_config_text};
+use sim_core::upgrade;
 use sim_core::{
     Config, ConfigError, Machine, MachineEntry, Mode, MotorInfo, Scene, SignalInfo, TEMPERATURE_PREFIX, TORQUE_PARTS,
     Translations,
@@ -748,13 +749,24 @@ const SENSITIVITY_KEYS: [&str; 6] = [
 ];
 const OPTIMISED_KEYS: [&str; 3] = ["ui-analysis-setting", "ui-analysis-before", "ui-analysis-after"];
 /// Every check a cycle can be judged by (`verdicts`); each has a label "check-<name>".
-pub const CHECKS: [&str; 75] = [
+pub const CHECKS: [&str; 86] = [
     "balancer-stroke",
     "balancer-rope",
     "brake-holds-alone",
     "beam-deflection",
     "beam-stress",
     "stand-first-mode",
+    "strut-buckling",
+    "strut-tension",
+    "weld-static",
+    "weld-fatigue",
+    "bolt-stress",
+    "bolt-opening",
+    "bolt-slip",
+    "bolt-fatigue",
+    "stand-buckling",
+    "stand-lateral-buckling",
+    "stand-fatigue",
     "stand-stress",
     "motor-peak",
     "motor-thermal",
@@ -1514,6 +1526,8 @@ impl Model {
     pub fn open_config(&mut self, path: &str) {
         let json = path.to_ascii_lowercase().ends_with(".json");
         let text = std::fs::read(path).map(|b| decode(&b)).map_err(|e| ("ui-file-unreadable", format!("{path}: {e}")));
+        // The editor has an older file as this version writes it; Save then writes that.
+        let text = if json { text } else { text.map(|text| upgrade::read(upgrade::Kind::Config, text, path)) };
         if is_machine_file(path, text.as_deref().ok()) {
             let opened = sim_machines::load_file(std::path::Path::new(path))
                 .map_err(|e| {
@@ -2152,6 +2166,8 @@ impl Model {
 
     /// Takes in what the simulation and a running tuning job have produced since the last frame.
     pub fn poll(&mut self) {
+        // What was changed in older files that were opened, here or by a job.
+        upgrade::noted().into_iter().for_each(|message| self.say(message));
         for event in self.session.drain() {
             match event {
                 Event::Sample(sample) => self.history.push(&sample),
@@ -2431,8 +2447,25 @@ impl Model {
     }
 
     /// Runs `write` in a thread of its own; what it says comes with `poll`.
+    /// Beside the file it wrote, whose name its message ends with, what that was made with (`provenance::table`), as the
+    /// command line does.
     fn write_in_background(&mut self, write: impl FnOnce() -> Result<Message, Message> + Send + 'static) {
-        self.export_jobs.push(Job::spawn(move |_| write()));
+        let made = self.made_with();
+        self.export_jobs.push(Job::spawn(move |_| {
+            let done = write()?;
+            let (path, made) =
+                (format!("{}.source.toml", done.1), made.map_err(|e| (e.key(), e.detail().to_string()))?);
+            let text = sim_components::provenance::table(Some(&made), &[]).to_string();
+            sim_core::files::write_atomic(std::path::Path::new(&path), text)
+                .map_err(|e| ("ui-export-failed", format!("{path}: {e}")))?;
+            Ok(done)
+        }));
+    }
+
+    /// What a result of the config as it is now is made with.
+    pub fn made_with(&self) -> Result<sim_components::provenance::Provenance, ConfigError> {
+        let resolved = sim_components::catalog::resolve(self.entry, &self.config)?;
+        sim_components::provenance::Provenance::of(self.entry, &self.config_text, &self.config, &resolved)
     }
 
     /// CSV files still being written.
@@ -2501,6 +2534,7 @@ impl Model {
     fn config_of(&self, path: &str) -> Result<(&'static MachineEntry, Config), Message> {
         let text =
             std::fs::read(path).map(|b| decode(&b)).map_err(|e| ("ui-file-unreadable", format!("{path}: {e}")))?;
+        let text = upgrade::read(upgrade::Kind::Config, text, path);
         if is_machine_file(path, Some(&text)) {
             let entry = sim_machines::load_file(std::path::Path::new(path))
                 .map_err(|e| (e.error.key(), format!("{path}: {}", e.error.detail())))?;

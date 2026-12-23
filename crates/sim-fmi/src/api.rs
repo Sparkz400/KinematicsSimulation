@@ -428,8 +428,12 @@ impl Instance {
         let text = if file.is_empty() {
             self.model.config_text.clone()
         } else {
-            std::fs::read_to_string(&file).map_err(|e| ("fmi-error-config", format!("{file}: {e}")))?
+            let text = std::fs::read_to_string(&file).map_err(|e| ("fmi-error-config", format!("{file}: {e}")))?;
+            sim_core::upgrade::read(sim_core::upgrade::Kind::Config, text, &file)
         };
+        for (key, detail) in sim_core::upgrade::noted() {
+            self.note(WARNINGS, fmi2Warning, &self.tr.tr_arg(key, &detail));
+        }
         let refused = |e: sim_core::ConfigError| ("fmi-error-config", self.tr.tr_arg(e.key(), e.detail()));
         let mut cfg = load_config(entry, &text).map_err(refused)?;
         for (index, v) in self.model.variables.iter().enumerate() {

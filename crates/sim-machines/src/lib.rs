@@ -1,6 +1,7 @@
 //! The registration list: the one place outside a machine crate that names a machine.
 //! App, CLI and PLC link pick every machine up from here.
 
+use sim_core::upgrade::{self, Kind};
 use sim_core::{Config, ConfigError, Machine, MachineEntry, Translations};
 use std::path::Path;
 
@@ -99,6 +100,8 @@ pub fn load_file(path: &Path) -> Result<&'static MachineEntry, FileError> {
         (_, true) => urdf_as_machine_file(&text, stem).map_err(|e| fail(e, None))?,
         _ => text,
     };
+    // `from_text` upgrades an older file itself; here it is noted with its name.
+    upgrade::read(Kind::Config, toml_text.clone(), &path.display().to_string());
     let known = known_configs();
     sim_netlist::from_text(&toml_text, !json && !urdf, stem, known, build_arm)
         .map_err(|(error, line)| fail(error, line))
@@ -146,7 +149,8 @@ pub fn line_parts(
     let mut cfg = match config {
         Some(file) => {
             let text = std::fs::read_to_string(beside(folder, file)?).map_err(|e| format!("{file}: {e}"))?;
-            Config::parse(&text).map_err(|e| format!("{file}: {}: {}", e.key(), e.detail()))?
+            Config::parse(&upgrade::read(Kind::Config, text, file))
+                .map_err(|e| format!("{file}: {}: {}", e.key(), e.detail()))?
         }
         None => entry.config(),
     };
@@ -162,6 +166,7 @@ pub fn line_parts(
 /// A line file (`sim_components::line::Line::parse`), the files it names beside it.
 pub fn load_line(path: &Path) -> Result<sim_components::line::Line, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let text = upgrade::read(Kind::Line, text, &path.display().to_string());
     let folder = path.parent().unwrap_or(Path::new("."));
     sim_components::line::Line::parse(&text, &|m, c, s| line_parts(folder, m, c, s))
         .map_err(|e| format!("{}: {e}", path.display()))

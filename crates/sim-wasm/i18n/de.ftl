@@ -134,6 +134,7 @@ web-share-upload = Eine hier geöffnete Maschinendatei lässt sich nicht per Lin
 web-share-changed = { $arg } Wert(e) gegenüber der Vorgabe geändert
 web-verdicts = Urteile (wie sim-cli verdicts)
 web-verdicts-csv = Als CSV speichern
+web-verdicts-source = Speichern, womit gerechnet wurde
 web-margin = Reserve
 web-source = Grenze aus
 web-note = Hinweis

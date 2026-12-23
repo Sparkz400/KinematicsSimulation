@@ -18,7 +18,7 @@ pub use mechanics::{
 };
 mod own;
 mod parts;
-pub use parts::{Part, parts_list};
+pub use parts::{Part, parts_list, used_rows};
 mod profiles;
 pub use profiles::{ALUMINIUM_E, ALUMINIUM_G, Profile, profile, profiles};
 
@@ -130,6 +130,11 @@ pub(crate) fn table(name: &str) -> &'static str {
 /// The names of every table: the catalogue's and the company's own.
 fn table_names() -> impl Iterator<Item = &'static str> {
     TABLES.iter().map(|(name, _)| *name).chain(LOADED.get().map_or(&[][..], |l| &l.more).iter().copied())
+}
+
+/// Every table with its text, the manifest with them.
+pub fn texts() -> impl Iterator<Item = (&'static str, &'static str)> {
+    table_names().map(|name| (name, table(name)))
 }
 
 /// The supplies a motor can be named for: `SUPPLIES`, and those of the company's own makers.

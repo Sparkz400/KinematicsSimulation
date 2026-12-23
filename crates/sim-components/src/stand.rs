@@ -17,8 +17,13 @@
 //! q the machine's move and turn at its centre of mass. The stiffness is exact for loads through the machine, the lowest
 //! frequency comes out a little high (the whole structure's is at least as low): `own_frequencies` has that.
 //!
-//! shortcut: shear of the members and buckling are left out; for members shorter than about ten times their depth use a
-//! finite element program.
+//! Shear lets a member give way further (Timoshenko): it turns both ends against the chord alike by 1 / (G A_v L) per
+//! moment, added to all four entries of that flexibility, with the shear area of a rectangular hollow section, A h / (b + h)
+//! (EN 1993-1-1, 6.2.6(3)), which for an aluminium profile with its many webs is an estimate.
+//!
+//! Buckling (`critical_factor`): the least factor on the members' compressions P at which the frame gives way, from
+//! det(K - a K_g) = 0 with the geometric stiffness K_g of the cubic shape, P / 30 L [[36, 3 L, -36, 3 L], ...]: the whole
+//! frame, whether it sways or its members bow.
 
 use crate::catalog::{ALUMINIUM_E, ALUMINIUM_G, profile};
 use crate::chain::{generalized_eigen, solve_in_place};
@@ -123,6 +128,57 @@ impl Section {
             mass_per_m: density * area,
         })
     }
+
+    /// A round bar or tube of outer and inner diameter `mm` (0: solid).
+    fn of_round(mm: [f64; 2], steel: bool) -> Option<Self> {
+        let [d, i] = mm.map(|v| v * 1e-3);
+        if !(d > 0.0 && i >= 0.0 && i < d) {
+            return None;
+        }
+        let (e, g, density) = if steel { STEEL } else { (ALUMINIUM_E, ALUMINIUM_G, ALUMINIUM_DENSITY) };
+        let area = std::f64::consts::PI / 4.0 * (d * d - i * i);
+        let second_moment = std::f64::consts::PI / 64.0 * (d.powi(4) - i.powi(4));
+        Some(Self {
+            name: format!("{}/{} {}", mm[0], mm[1], if steel { "steel" } else { "aluminium" }),
+            e,
+            g,
+            area,
+            second_moment: [second_moment; 2],
+            modulus: [2.0 * second_moment / d; 2],
+            torsion: 2.0 * second_moment,
+            size: [d; 2],
+            mass_per_m: density * area,
+        })
+    }
+
+    /// The section a table of the config names in one of the three ways; `whose` is the table's path.
+    pub(crate) fn given(
+        name: Option<&str>,
+        tube_mm: Option<[f64; 3]>,
+        round_mm: Option<[f64; 2]>,
+        material: Option<&str>,
+        whose: &str,
+    ) -> Result<Self, ConfigError> {
+        let invalid = |what: &str| ConfigError::Invalid(format!("{whose} ({what})"));
+        let steel = match material {
+            None | Some("steel") => true,
+            Some("aluminium") => false,
+            Some(other) => return Err(invalid(&format!("material \"{other}\""))),
+        };
+        match (name, tube_mm, round_mm) {
+            (Some(name), None, None) if material.is_none() => {
+                Self::of_profile(name).ok_or_else(|| ConfigError::Part("error-config-part-beam", name.into()))
+            }
+            (None, Some(mm), None) => Self::of_tube(mm, steel).ok_or_else(|| invalid("tube_mm")),
+            (None, None, Some(mm)) => Self::of_round(mm, steel).ok_or_else(|| invalid("round_mm")),
+            _ => Err(invalid("either profile or tube_mm")),
+        }
+    }
+
+    /// What the shear in a plane works against: G times the walls that stand in that plane's direction.
+    fn shear(&self, plane: usize) -> f64 {
+        self.g * self.area * self.size[plane] / (self.size[0] + self.size[1])
+    }
 }
 
 /// Half a member: between two nodes of the mesh.
@@ -211,11 +267,14 @@ fn rigid(at: [f64; 3], centre: [f64; 3]) -> [[f64; SIX]; SIX] {
 }
 
 impl Element {
-    /// The turning stiffness [k11, k12, k22] against the chord in a plane of bending stiffness `ei` (see the module).
-    fn turning(&self, ei: f64) -> [f64; 3] {
-        let l = self.length;
+    /// The turning stiffness [k11, k12, k22] against the chord in a plane of the section (0: up, 1: sideways; see the
+    /// module).
+    fn turning(&self, s: &Section, plane: usize) -> [f64; 3] {
+        let (l, ei) = (self.length, s.e * s.second_moment[plane]);
+        let slip = 1.0 / (s.shear(plane) * l);
         let give = |k: Option<f64>| k.map_or(0.0, |k| 1.0 / k);
-        let (a, b, d) = (l / (3.0 * ei) + give(self.joints[0]), -l / (6.0 * ei), l / (3.0 * ei) + give(self.joints[1]));
+        let end = |k| l / (3.0 * ei) + slip + give(k);
+        let (a, b, d) = (end(self.joints[0]), slip - l / (6.0 * ei), end(self.joints[1]));
         let det = a * d - b * b;
         [d / det, -b / det, a / det]
     }
@@ -244,7 +303,7 @@ impl Element {
     /// nodal coordinates.
     fn forces(&self, s: &Section) -> [[f64; 12]; 6] {
         let (l, b) = (self.length, self.strains());
-        let (up, side) = (self.turning(s.e * s.second_moment[0]), self.turning(s.e * s.second_moment[1]));
+        let (up, side) = (self.turning(s, 0), self.turning(s, 1));
         std::array::from_fn(|r| {
             std::array::from_fn(|c| match r {
                 0 => s.e * s.area / l * b[0][c],
@@ -255,6 +314,28 @@ impl Element {
                 _ => side[1] * b[4][c] + side[2] * b[5][c],
             })
         })
+    }
+
+    /// What a compression of 1 N takes from the element's stiffness: with v' the chord's slope c plus the bending against
+    /// it, whose end turns are r, the work of the force is half of L c^2 + L / 30 (4 r1^2 - 2 r1 r2 + 4 r2^2). The end turns
+    /// are the member's own, not its joints': r = L / (6 E I) [[2, -1], [-1, 2]] M.
+    fn pressed(&self, s: &Section) -> [[f64; 12]; 12] {
+        let (l, b, f) = (self.length, self.strains(), self.forces(s));
+        let mut out = [[0.0; 12]; 12];
+        for plane in 0..2 {
+            let (row, give) = (2 + 2 * plane, l / (6.0 * s.e * s.second_moment[plane]));
+            // The chord's slope: the moves in the bending's rows.
+            let slope: [f64; 12] = std::array::from_fn(|k| if k % SIX < 3 { b[row][k] } else { 0.0 });
+            let turns: [[f64; 12]; 2] =
+                std::array::from_fn(|e| std::array::from_fn(|k| give * (2.0 * f[row + e][k] - f[row + 1 - e][k])));
+            for i in 0..12 {
+                for j in 0..12 {
+                    let bent: f64 = (0..2).map(|e| turns[e][i] * (4.0 * turns[e][j] - turns[1 - e][j])).sum();
+                    out[i][j] += l * slope[i] * slope[j] + l / 30.0 * bent;
+                }
+            }
+        }
+        out
     }
 
     /// The consistent mass matrix: the cubic shape's 156, 22 L, 54, 13 L over 420 in both planes, the linear shape's
@@ -370,17 +451,7 @@ impl Mesh {
         for (i, m) in members.iter().enumerate() {
             let whose = format!("stand.member[{i}]");
             let (a, b) = (find(&m.from, &whose)?, find(&m.to, &whose)?);
-            let steel = match m.material.as_deref() {
-                None | Some("steel") => true,
-                Some("aluminium") => false,
-                Some(other) => return Err(invalid(format!("{whose} (material \"{other}\")"))),
-            };
-            let section = match (&m.profile, m.tube_mm) {
-                (Some(name), None) if m.material.is_none() => Section::of_profile(name)
-                    .ok_or_else(|| ConfigError::Part("error-config-part-beam", name.clone()))?,
-                (None, Some(mm)) => Section::of_tube(mm, steel).ok_or_else(|| invalid(format!("{whose} (tube_mm)")))?,
-                _ => return Err(invalid(format!("{whose} (either profile or tube_mm)"))),
-            };
+            let section = Section::given(m.profile.as_deref(), m.tube_mm, None, m.material.as_deref(), &whose)?;
             if a == b || !m.turn_deg.is_finite() {
                 return Err(invalid(whose));
             }
@@ -437,6 +508,52 @@ impl Mesh {
             }
         }
         (stiffness, mass, load)
+    }
+
+    /// What the elements' compressions `force` take from the stiffness.
+    fn pressed(&self, force: &[f64]) -> Vec<f64> {
+        let n = SIX * self.at.len();
+        let mut out = vec![0.0; n * n];
+        for (e, p) in self.elements.iter().zip(force).filter(|(_, p)| **p > 0.0) {
+            let g = e.pressed(&self.sections[e.member]);
+            let place = |k: usize| SIX * e.nodes[k / SIX] + k % SIX;
+            for r in 0..12 {
+                (0..12).for_each(|c| out[place(r) * n + place(c)] += p * g[r][c]);
+            }
+        }
+        out
+    }
+
+    /// How many coordinates the structure has with the machine on it as a rigid body about `centre` (its six, then the
+    /// free ones), and a matrix over all nodal coordinates brought onto them.
+    fn with_machine(&self, centre: [f64; 3]) -> (usize, impl Fn(&[f64]) -> Vec<f64>) {
+        let n = SIX * self.at.len();
+        let free: Vec<usize> =
+            (0..n).filter(|&i| !self.held[i / SIX][i % SIX] && !self.carries.contains(&(i / SIX))).collect();
+        let m = SIX + free.len();
+        let mut t = vec![0.0; n * m];
+        for &c in &self.carries {
+            for (k, row) in rigid(self.at[c], centre).iter().enumerate() {
+                t[(SIX * c + k) * m..(SIX * c + k) * m + SIX].copy_from_slice(row);
+            }
+        }
+        free.iter().enumerate().for_each(|(j, &i)| t[i * m + SIX + j] = 1.0);
+        let onto = move |a: &[f64]| {
+            let mut half = vec![0.0; n * m];
+            for r in 0..n {
+                for k in (0..n).filter(|k| a[r * n + k] != 0.0) {
+                    (0..m).for_each(|c| half[r * m + c] += a[r * n + k] * t[k * m + c]);
+                }
+            }
+            let mut out = vec![0.0; m * m];
+            for k in 0..n {
+                for r in (0..m).filter(|r| t[k * m + r] != 0.0) {
+                    (0..m).for_each(|c| out[r * m + c] += t[k * m + r] * half[k * m + c]);
+                }
+            }
+            out
+        };
+        (m, onto)
     }
 }
 
@@ -609,6 +726,17 @@ impl Stand {
         }))
     }
 
+    /// The load at both ends of every element, the machine moved by `d` from where it rests: its member, the axial force (a
+    /// pull positive) and the moments bending it up and sideways.
+    pub fn ends(&self, d: &[f64; SIX]) -> Vec<(usize, f64, [f64; 2])> {
+        let load = |at: &StressAt| {
+            let s = &self.members[at.member].0;
+            let of = |k: usize| at.rest[k] + at.rows[k].iter().zip(d).map(|(a, b)| a * b).sum::<f64>();
+            (at.member, of(0) * s.area, [of(1) * s.modulus[0], of(2) * s.modulus[1]])
+        };
+        self.stress.iter().map(load).collect()
+    }
+
     /// The highest stress in each member, Pa, with the machine moved by `d` from where it rests: |N| / A + |M_up| / W_up
     /// + |M_side| / W_side, the corner that all three load alike, at both ends and in the middle.
     pub fn stresses(&self, d: &[f64; SIX]) -> Vec<f64> {
@@ -658,33 +786,7 @@ pub fn own_frequencies(cfg: &Config, count: usize) -> Result<Vec<f64>, ConfigErr
     let (stiffness, mass, _) = mesh.assemble([0.0; 3]);
     let centre = three(cfg, "stand.machine_centre_m")?;
     let inertia = three(cfg, "stand.machine_inertia_kgm2")?;
-    let n = SIX * mesh.at.len();
-    let free: Vec<usize> =
-        (0..n).filter(|&i| !mesh.held[i / SIX][i % SIX] && !mesh.carries.contains(&(i / SIX))).collect();
-    // Coordinates: the machine's six, then the free ones.
-    let m = SIX + free.len();
-    let mut t = vec![0.0; n * m];
-    for &c in &mesh.carries {
-        for (k, row) in rigid(mesh.at[c], centre).iter().enumerate() {
-            t[(SIX * c + k) * m..(SIX * c + k) * m + SIX].copy_from_slice(row);
-        }
-    }
-    free.iter().enumerate().for_each(|(j, &i)| t[i * m + SIX + j] = 1.0);
-    let onto = |a: &[f64]| {
-        let mut half = vec![0.0; n * m];
-        for r in 0..n {
-            for k in (0..n).filter(|k| a[r * n + k] != 0.0) {
-                (0..m).for_each(|c| half[r * m + c] += a[r * n + k] * t[k * m + c]);
-            }
-        }
-        let mut out = vec![0.0; m * m];
-        for k in 0..n {
-            for r in (0..m).filter(|r| t[k * m + r] != 0.0) {
-                (0..m).for_each(|c| out[r * m + c] += t[k * m + r] * half[k * m + c]);
-            }
-        }
-        out
-    };
+    let (m, onto) = mesh.with_machine(centre);
     let (k, mut mass) = (onto(&stiffness), onto(&mass));
     let machine = cfg.positive("stand.machine_mass_kg")?;
     (0..SIX).for_each(|i| mass[i * (m + 1)] += if i < 3 { machine } else { inertia[i - 3] });
@@ -693,6 +795,58 @@ pub fn own_frequencies(cfg: &Config, count: usize) -> Result<Vec<f64>, ConfigErr
     hz.sort_by(f64::total_cmp);
     hz.truncate(count);
     Ok(hz)
+}
+
+/// The least factor on the elements' compressions `force` (N, two elements a member, in their order) at which the frame
+/// buckles, the machine on it as a rigid body: infinite without any. The largest root 1 / a of K_g x = 1 / a K x by the
+/// power method, which finds it for a positive definite K and a K_g without a negative root.
+pub fn critical_factor(cfg: &Config, force: &[f64]) -> Result<f64, ConfigError> {
+    if force.iter().any(|f| f.is_nan()) {
+        return Ok(f64::NAN);
+    }
+    if force.iter().all(|f| *f <= 0.0) {
+        return Ok(f64::INFINITY);
+    }
+    let mesh = Mesh::read(cfg)?;
+    let (n, onto) = mesh.with_machine(three(cfg, "stand.machine_centre_m")?);
+    let (mut l, pressed) = (onto(&mesh.assemble([0.0; 3]).0), onto(&mesh.pressed(force)));
+    let mechanism = || ConfigError::Invalid("stand.member".into());
+    // K = L L^T in place.
+    for i in 0..n {
+        for j in 0..=i {
+            let s = l[i * n + j] - (0..j).map(|p| l[i * n + p] * l[j * n + p]).sum::<f64>();
+            if i == j && !(s > 0.0) {
+                return Err(mechanism());
+            }
+            l[i * n + j] = if i == j { s.sqrt() } else { s / l[j * n + j] };
+        }
+    }
+    // Every shape is in the start: no two entries alike.
+    let mut x: Vec<f64> = (0..n).map(|i| 1.0 + (i as f64 * 1.618).fract()).collect();
+    let mut root = 0.0;
+    for _ in 0..2000 {
+        // y = L^-T x, z = L^-1 K_g y: one step of the symmetric problem, whose Rayleigh quotient is x . z / x . x.
+        let mut y = x.clone();
+        for i in (0..n).rev() {
+            y[i] = (y[i] - (i + 1..n).map(|k| l[k * n + i] * y[k]).sum::<f64>()) / l[i * n + i];
+        }
+        let mut z: Vec<f64> = (0..n).map(|r| (0..n).map(|c| pressed[r * n + c] * y[c]).sum()).collect();
+        for i in 0..n {
+            z[i] = (z[i] - (0..i).map(|k| l[i * n + k] * z[k]).sum::<f64>()) / l[i * n + i];
+        }
+        let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+        let (next, size) = (dot(&x, &z) / dot(&x, &x), dot(&z, &z).sqrt());
+        if !(size > 0.0) {
+            return Ok(f64::INFINITY);
+        }
+        x = z.iter().map(|v| v / size).collect();
+        let settled = (next - root).abs() <= 1e-9 * next;
+        root = next;
+        if settled {
+            break;
+        }
+    }
+    Ok(1.0 / root)
 }
 
 /// A table under a machine: four legs and a ring of rails at the top and one at the feet's knee height, all of one
@@ -887,29 +1041,56 @@ member = [{{ from = "floor", to = "top", tube_mm = [60.0, 60.0, 4.0] }}]
     /// The steel tube 60 x 60 x 4 of 1.2 m by hand: A = 60^2 - 52^2 = 896 mm2, I = (60^4 - 52^4) / 12 = 470698.67 mm4,
     /// so EI = 98846.7 N m2 and 3 EI / L^3 = 171609 N/m sideways at the top held from nothing, 12 EI / L^3 at the top held
     /// from turning; EA / L = 1.568e8 N/m along it; Bredt's torsion constant 2 (56 x 56)^2 x 4 / 112 = 702464 mm4. A joint
-    /// of k turns the top by F L / k more: 1 / K = L^3 / (3 EI) + L^2 / k.
+    /// of k turns the top by F L / k more: 1 / K = L^3 / (3 EI) + L^2 / k. The shear of A / 2 = 448 mm2 adds L / (G A_v) =
+    /// 1.2 / (8.1e10 * 4.48e-4) = 3.307e-8 m/N, half a per cent of the bending's 5.827e-6.
     #[test]
     fn a_post_gives_way_as_the_cantilever_by_hand() {
         let (l, ei) = (1.2_f64, 2.1e11 * 4.7069866667e-7);
         let f = stand(&post("", "[0.0, 0.0, 1.2]")).unwrap();
         let k = |i: usize, j: usize| f.stiffness[i * 6 + j];
         let close = |a: f64, b: f64| (a / b - 1.0).abs() < 1e-8;
-        assert!(close(k(0, 0), 12.0 * ei / l.powi(3)) && close(k(1, 1), 12.0 * ei / l.powi(3)), "{}", k(0, 0));
+        let shear = l / (8.1e10 * 4.48e-4);
+        let held = 1.0 / (l.powi(3) / (12.0 * ei) + shear);
+        assert!(close(k(0, 0), held) && close(k(1, 1), held), "{}", k(0, 0));
         assert!(close(k(2, 2), 2.1e11 * 8.96e-4 / l), "{}", k(2, 2));
-        assert!(close(k(3, 3), 4.0 * ei / l) && close(k(5, 5), 8.1e10 * 7.02464e-7 / l), "{} {}", k(3, 3), k(5, 5));
+        assert!(
+            close(k(3, 3), ei / l + held * l * l / 4.0) && close(k(5, 5), 8.1e10 * 7.02464e-7 / l),
+            "{} {}",
+            k(3, 3),
+            k(5, 5)
+        );
         let give = |f: &Stand| {
             let mut x = vec![1.0, 0.0, 0.0, 0.0, 0.0, 0.0];
             assert!(solve_in_place(&mut f.stiffness.clone(), &mut x));
             x[0]
         };
-        assert!(close(give(&f), l.powi(3) / (3.0 * ei)), "{}", 1.0 / give(&f));
+        assert!(close(give(&f), l.powi(3) / (3.0 * ei) + shear), "{}", 1.0 / give(&f));
         // With both ends' joints, of which the top's carries no moment under a force there.
         let soft = stand(&post("joint_stiffness_nm_rad = 2e4", "[0.0, 0.0, 1.2]")).unwrap();
-        assert!(close(give(&soft), l.powi(3) / (3.0 * ei) + l * l / 2e4), "{}", 1.0 / give(&soft));
+        assert!(close(give(&soft), l.powi(3) / (3.0 * ei) + shear + l * l / 2e4), "{}", 1.0 / give(&soft));
     }
 
-    /// With 20 kg on top, near the exact cantilever's with a tip mass (`beam::cantilever_first_frequency`), from above, and
-    /// the whole structure's own frequency nearer still.
+    /// The same post pressed by 1000 N, its top free to sway: pi^2 EI / (4 L^2) = 169.4 kN, a factor of 169.4 (the two
+    /// elements are 0.05 % above it, the shear 1 / (1 + 169.4 / 36288) = 0.5 % below). With a joint of 2e4 N m/rad at the foot
+    /// u tan u = k L / EI = 0.24280, u = 0.4735, P = u^2 EI / L^2 = 15.39 kN.
+    #[test]
+    fn a_post_buckles_at_eulers_load() {
+        let factor = |more: &str| {
+            critical_factor(&Config::parse(&post(more, "[0.0, 0.0, 1.2]")).unwrap(), &[1000.0, 1000.0]).unwrap()
+        };
+        assert!((factor("") / 169.4 - 1.0).abs() < 6e-3, "{}", factor(""));
+        let soft = factor("joint_stiffness_nm_rad = 2e4");
+        assert!((soft / 15.39 - 1.0).abs() < 3e-3, "{soft}");
+        let cfg = Config::parse(&post("", "[0.0, 0.0, 1.2]")).unwrap();
+        assert_eq!(critical_factor(&cfg, &[0.0, 0.0]).unwrap(), f64::INFINITY);
+        // Under its own weight and 20 kg the lower element carries 20 + 3/4 * 8.44 kg: pressed, not pulled.
+        let f = stand(&post("", "[0.0, 0.0, 1.2]")).unwrap();
+        let foot = f.ends(&[0.0; 6])[0].1;
+        assert!(foot < 0.0 && (-foot / (9.80665 * (20.0 + 0.75 * 8.4403)) - 1.0).abs() < 1e-3, "{foot}");
+    }
+
+    /// With 20 kg on top, near the exact cantilever's with a tip mass (`beam::cantilever_first_frequency`) with the shear
+    /// that the tip mass alone causes, and the whole structure's own frequency nearer still.
     #[test]
     fn a_post_with_a_machine_on_top_sways_at_the_textbook_frequency() {
         let text = post("", "[0.0, 0.0, 1.2]");
@@ -918,12 +1099,14 @@ member = [{{ from = "floor", to = "top", tube_mm = [60.0, 60.0, 4.0] }}]
         let exact = crate::beam::cantilever_first_frequency(ei, f.weight, 20.0, 0.0, 1.2) / std::f64::consts::TAU;
         let (reduced, own) = (f.frequencies()[0], own_frequencies(&Config::parse(&text).unwrap(), 2).unwrap());
         assert!((f.weight - 7850.0 * 8.96e-4 * 1.2).abs() < 1e-9);
-        assert!((0.0..2e-3).contains(&(reduced / exact - 1.0)), "{reduced} {exact}");
-        assert!((-1e-6..2e-4).contains(&(own[0] / exact - 1.0)), "{own:?} {exact}");
+        // Shear makes the top 3 EI / (G A_v L^2) = 0.5675 % softer, the frequency half of that lower.
+        let exact = exact / (1.0 + 3.0 * ei / (8.1e10 * 4.48e-4 * 1.44)).sqrt();
+        assert!((-2e-4..2e-3).contains(&(reduced / exact - 1.0)), "{reduced} {exact}");
+        assert!((-2e-4..4e-4).contains(&(own[0] / exact - 1.0)), "{own:?} {exact}");
     }
 
     /// A lying arm with 20 kg at its end and its own 8.44 kg over 1.2 m: at the clamp M = m g L + q L^2 / 2, W = 2 I / h =
-    /// 15689.96 mm3; the machine pushed down by d more adds 3 EI / L^2 d (its end free to turn).
+    /// 15689.96 mm3; the machine pushed down by d more adds 3 EI / L^2 d (its end free to turn), less for the shear.
     #[test]
     fn a_lying_arm_is_stressed_as_by_hand() {
         let f = stand(&post("", "[1.2, 0.0, 0.0]")).unwrap();
@@ -932,9 +1115,11 @@ member = [{{ from = "floor", to = "top", tube_mm = [60.0, 60.0, 4.0] }}]
         let still = f.highest_stress(&[0.0; 6]);
         assert!((still / rest - 1.0).abs() < 1e-6, "{still} {rest}");
         let ei = 2.1e11 * 4.7069866667e-7;
-        // The end turns by 3/2 d / L about y (down along -z is a positive turn about y).
-        let pushed = f.highest_stress(&[0.0, 0.0, -1e-3, 0.0, 1.5e-3 / l, 0.0]);
-        assert!((pushed / (rest + 3.0 * ei / (l * l) * 1e-3 / w) - 1.0).abs() < 1e-6, "{pushed}");
+        // The force for it: d = F (L^3 / (3 EI) + L / (G A_v)); its end turns by F L^2 / (2 EI) about y (down along -z is a
+        // positive turn about y).
+        let force = 1e-3 / (l * l * l / (3.0 * ei) + l / (8.1e10 * 4.48e-4));
+        let pushed = f.highest_stress(&[0.0, 0.0, -1e-3, 0.0, force * l * l / (2.0 * ei), 0.0]);
+        assert!((pushed / (rest + force * l / w) - 1.0).abs() < 1e-6, "{pushed}");
     }
 
     /// A beam of item 8 80x40 (101.19 cm4 on edge, 25.29 cm3, 2.53 kg/m or so) on two feet: flat it bends as its other
@@ -964,11 +1149,15 @@ member = [
             ))
         };
         let p = profile("8 80x40").unwrap();
-        let along = |i: f64| 2.0 * 12.0 * ALUMINIUM_E * i / 0.65_f64.powi(3);
+        // Each half gives L^3 / (12 EI) + L / (G A_v), A_v the walls along the bending.
+        let along = |i: f64, h: f64| {
+            let walls = ALUMINIUM_G * p.area * h / (p.size[0] + p.size[1]);
+            2.0 / (0.65_f64.powi(3) / (12.0 * ALUMINIUM_E * i) + 0.65 / walls)
+        };
         let edge = beam("", "fixed = true").unwrap();
-        assert!((edge.stiffness[14] / along(p.second_moment[0].max(p.second_moment[1])) - 1.0).abs() < 1e-9);
+        assert!((edge.stiffness[14] / along(p.second_moment[0].max(p.second_moment[1]), 0.08) - 1.0).abs() < 1e-9);
         let flat = beam(", turn_deg = 90.0", "fixed = true").unwrap();
-        assert!((flat.stiffness[14] / along(p.second_moment[0].min(p.second_moment[1])) - 1.0).abs() < 1e-9);
+        assert!((flat.stiffness[14] / along(p.second_moment[0].min(p.second_moment[1]), 0.04) - 1.0).abs() < 1e-9);
         assert!(beam("", "pinned = true").is_ok() && beam(", turn = 3.0", "fixed = true").is_err());
         // Nothing holds the frame of posts without a floor.
         let loose = post("", "[0.0, 0.0, 1.2]").replace(", fixed = true", "");

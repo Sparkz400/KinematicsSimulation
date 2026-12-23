@@ -234,6 +234,7 @@ struct WorldCamera;
 struct PathGizmos;
 
 fn main() {
+    sim_components::provenance::built_from(sim_build::COMMIT, sim_build::MODIFIED);
     let env = |name: &str| std::env::var(name).ok();
     // What the last run left (`settings`): under the values the environment and the arguments give.
     let settings_file = settings::path(env);
@@ -2343,7 +2344,12 @@ fn panels(
                     (r.time, r.playing) = (time.clamp(0.0, r.length()), playing);
                 }
             }
-            Action::RunView(kind) => model.views.start(kind, model.entry, &model.config, &model.inputs),
+            Action::RunView(kind) => {
+                if kind == ViewJob::FullPhysics {
+                    model.assume();
+                }
+                model.views.start(kind, model.entry, &model.config, &model.inputs);
+            }
             Action::OpenConfig(dialog) => {
                 if let Some(path) = config_path(model, dialog, false, &model.inputs.config_file) {
                     if model.dirty() {

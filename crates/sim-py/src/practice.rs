@@ -7,12 +7,14 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 use sim_components::finding::Findings;
+use sim_components::provenance::Provenance;
 use sim_components::step;
 use sim_components::trace::Trace;
 use sim_components::{
-    calibrate as calibration, catalog, electrics as wiring, measure as measuring, safety as guarding,
+    calibrate as calibration, catalog, electrics as wiring, full_physics as physics, measure as measuring, mimo,
+    safety as guarding, strength as parts,
 };
-use sim_core::{Config, MachineEntry};
+use sim_core::Config;
 use sim_machines::cad_machine::{Plan, joint_of};
 use sim_machines::translations;
 use std::path::{Path, PathBuf};
@@ -26,16 +28,14 @@ fn resolved(config: &PyConfig) -> PyResult<Config> {
 }
 
 /// The findings as a dict; with `report` also written as PDF or HTML.
-fn told(
-    py: Python<'_>,
-    entry: &MachineEntry,
-    found: &Findings,
-    lang: &str,
-    report: Option<&str>,
-) -> PyResult<Py<PyDict>> {
+fn told(py: Python<'_>, config: &PyConfig, found: &Findings, lang: &str, report: Option<&str>) -> PyResult<Py<PyDict>> {
+    let entry = config.entry;
     let tr = translations(lang, entry);
     if let Some(path) = report {
-        let file = found.report(tr.tr(entry.key), &tr).file(path, lang).map_err(|e| config_error(entry, e))?;
+        let made = Provenance::of(entry, &config.text, &config.base, &resolved(config)?);
+        let made = made.map_err(|e| config_error(entry, e))?;
+        let file =
+            found.report(tr.tr(entry.key), Some(&made), &tr).file(path, lang).map_err(|e| config_error(entry, e))?;
         sim_core::files::write_atomic(Path::new(path), file).map_err(wrong)?;
     }
     let rows = PyList::empty(py);
@@ -45,6 +45,8 @@ fn told(
         row.set_item("of", &r.of)?;
         row.set_item("value", r.value)?;
         row.set_item("standard_error", r.error)?;
+        row.set_item("before", r.before)?;
+        row.set_item("note", r.note)?;
         row.set_item("unit", r.unit)?;
         row.set_item("limit", r.limit)?;
         row.set_item("ok", r.ok)?;
@@ -65,7 +67,7 @@ fn told_with(
     lang: &str,
     report: Option<&str>,
 ) -> PyResult<Py<PyDict>> {
-    let out = told(py, config.entry, found.0, lang, report)?;
+    let out = told(py, config, found.0, lang, report)?;
     let cfg = catalog::with_found(config.entry, &config.cfg, found.1).map_err(|e| config_error(config.entry, e))?;
     out.bind(py).set_item("config", Py::new(py, made(config.entry, &cfg)?)?)?;
     Ok(out)
@@ -84,7 +86,7 @@ pub(super) fn safety(
     language(lang)?;
     let (entry, cfg) = (config.entry, resolved(config)?);
     let found = py.detach(|| guarding::study(entry, &cfg, stops)).map_err(|e| config_error(entry, e))?;
-    told(py, entry, &found, lang, report)
+    told(py, config, &found, lang, report)
 }
 
 /// Motor cables, supply, fuse and the cabinet's warmth over the cycle.
@@ -94,7 +96,50 @@ pub(super) fn electrics(py: Python<'_>, config: &PyConfig, report: Option<&str>,
     language(lang)?;
     let (entry, named, cfg) = (config.entry, config.cfg.clone(), resolved(config)?);
     let found = py.detach(|| wiring::study(entry, &named, &cfg)).map_err(|e| config_error(entry, e))?;
-    told(py, entry, &found, lang, report)
+    told(py, config, &found, lang, report)
+}
+
+/// The stability of all motors' loops together, at each pose of the cycle.
+#[pyfunction]
+#[pyo3(signature = (config, *, report=None, lang="en"))]
+pub(super) fn coupled_margins(
+    py: Python<'_>,
+    config: &PyConfig,
+    report: Option<&str>,
+    lang: &str,
+) -> PyResult<Py<PyDict>> {
+    language(lang)?;
+    let (entry, cfg) = (config.entry, config.cfg.clone());
+    let found = py.detach(|| mimo::study(entry, &cfg)).map_err(|e| config_error(entry, e))?;
+    told(py, config, &found, lang, report)
+}
+
+/// Struts, welds, bolts and the stand, judged on the cycle's forces.
+#[pyfunction]
+#[pyo3(signature = (config, *, report=None, lang="en"))]
+pub(super) fn strength(py: Python<'_>, config: &PyConfig, report: Option<&str>, lang: &str) -> PyResult<Py<PyDict>> {
+    language(lang)?;
+    let (entry, cfg) = (config.entry, config.cfg.clone());
+    let found = py.detach(|| parts::study(entry, &cfg)).map_err(|e| config_error(entry, e))?;
+    told(py, config, &found, lang, report)
+}
+
+/// The cycle with every physical effect on against the config as it is.
+#[pyfunction]
+#[pyo3(signature = (config, *, report=None, lang="en"))]
+pub(super) fn full_physics(
+    py: Python<'_>,
+    config: &PyConfig,
+    report: Option<&str>,
+    lang: &str,
+) -> PyResult<Py<PyDict>> {
+    language(lang)?;
+    let (entry, cfg) = (config.entry, config.cfg.clone());
+    let made = Provenance::of(entry, &config.text, &config.base, &resolved(config)?);
+    let made = made.map_err(|e| config_error(entry, e))?;
+    let assumed: Vec<&str> = made.assumed.iter().map(|(key, ..)| key.as_str()).collect();
+    let found = py.detach(|| physics::study(entry, &cfg, &assumed)).map_err(|e| config_error(entry, e))?;
+    told(py, config, &found, lang, report)
 }
 
 /// The table of poses to measure, as CSV text with the measured columns empty.

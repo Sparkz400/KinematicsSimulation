@@ -397,7 +397,12 @@ fn description(
 ) -> Result<String, ConfigError> {
     let v3 = fmi == 3;
     let mut x = String::new();
-    let tool = format!("sim-fmi {}", env!("CARGO_PKG_VERSION"));
+    let tool = match sim_components::provenance::commit() {
+        ("", _) => format!("sim-fmi {}", env!("CARGO_PKG_VERSION")),
+        (commit, modified) => {
+            format!("sim-fmi {} ({commit}{})", env!("CARGO_PKG_VERSION"), if modified { ", modified" } else { "" })
+        }
+    };
     let (name, about) = (escape(entry.id), escape(tr.tr(entry.key)));
     let _ = writeln!(x, r#"<?xml version="1.0" encoding="UTF-8"?>"#);
     if v3 {
@@ -616,8 +621,38 @@ pub fn zip(files: &[(String, Vec<u8>)]) -> Vec<u8> {
     out
 }
 
+/// The files of an archive `zip` wrote; `None` for anything else, a compressed one too.
+pub fn unzip(bytes: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
+    let u16_at = |at: usize| Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?) as usize);
+    let u32_at = |at: usize| Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
+    let (mut out, mut at) = (Vec::new(), 0);
+    while u32_at(at)? == 0x0403_4b50 {
+        let (method, crc, size) = (u16_at(at + 8)?, u32_at(at + 14)?, u32_at(at + 18)? as usize);
+        let (name, more) = (u16_at(at + 26)?, u16_at(at + 28)?);
+        let start = at + 30 + name + more;
+        let data = bytes.get(start..start.checked_add(size)?)?;
+        if method != 0 || crc32(data) != crc {
+            return None;
+        }
+        out.push((String::from_utf8(bytes.get(at + 30..at + 30 + name)?.to_vec()).ok()?, data.to_vec()));
+        at = start + size;
+    }
+    (u32_at(at)? == 0x0201_4b50).then_some(out)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unzip_reads_what_zip_wrote_and_nothing_damaged() {
+        let files = vec![("a.txt".to_string(), b"one".to_vec()), ("b/c.bin".to_string(), vec![0, 255, 7])];
+        let mut bytes = super::zip(&files);
+        assert_eq!(super::unzip(&bytes), Some(files));
+        assert_eq!(super::unzip(&bytes[..40]), None);
+        // The first file's data starts behind its header of 30 bytes and its name of 5.
+        bytes[35] ^= 1;
+        assert_eq!(super::unzip(&bytes), None);
+    }
+
     #[test]
     fn crc32_of_the_standard_check_string() {
         assert_eq!(super::crc32(b"123456789"), 0xcbf4_3926);

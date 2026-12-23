@@ -1,5 +1,10 @@
 error-config-parse = Konfiguration konnte nicht gelesen werden: { $arg }
 error-config-version = Nicht unterstützte Formatversion der Konfiguration: { $arg }
+error-config-newer = Die Datei stammt von einer neueren Version dieses Programms; zum Lesen das Programm aktualisieren: { $arg }
+upgrade-version = Ältere Datei, gelesen im heutigen Format: { $arg }
+upgrade-renamed = Ältere Datei, ein Wert heißt jetzt anders: { $arg }
+upgrade-added = Ältere Datei, ein neu dazugekommener Wert wurde so gesetzt, wie die Simulation vorher rechnete: { $arg }
+upgrade-dropped = Ältere Datei, ein nicht mehr verwendeter Wert wurde weggelassen; in Klammern, was an seine Stelle tritt: { $arg }
 error-config-missing = Konfigurationswert fehlt: { $arg }
 error-config-type = Konfigurationswert hat den falschen Typ: { $arg }
 error-config-invalid = Konfigurationswert liegt außerhalb des gültigen Bereichs: { $arg }

@@ -9,7 +9,7 @@ const WIDTH: usize = 100;
 const COLUMN: usize = 30;
 
 /// The commands, in the order of the overview.
-pub(super) const COMMANDS: [&str; 49] = [
+pub(super) const COMMANDS: [&str; 55] = [
     "list",
     "run",
     "analyze",
@@ -32,6 +32,9 @@ pub(super) const COMMANDS: [&str; 49] = [
     "bode",
     "tuning",
     "margins",
+    "coupled-margins",
+    "strength",
+    "full-physics",
     "tune",
     "modes",
     "linearise",
@@ -59,6 +62,9 @@ pub(super) const COMMANDS: [&str; 49] = [
     "electrics",
     "calibrate",
     "measure",
+    "upgrade",
+    "bundle",
+    "rerun",
 ];
 
 /// The topics beside the commands: the options every command takes, the path formats and the units.

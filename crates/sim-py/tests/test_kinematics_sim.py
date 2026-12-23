@@ -945,3 +945,48 @@ density_kgm3 = 7850.0
     assert math.isclose(mass, 7850.0 * solid["volume_m3"], rel_tol=1e-9)
     assert (tmp_path / "mine-meshes" / "link-1.glb").exists()
     assert ks.run(ks.Config(machine_file=tmp_path / "mine.toml"), time=0.1)["time"][-1] > 0.09
+
+
+def test_a_result_says_what_it_was_made_with():
+    config = ks.Config(FIRST)
+    result = ks.analyze(config)
+    made = result.made_with
+    assert made["version"] == ks.__version__ == ks.build()["version"]
+    assert re.fullmatch("[0-9a-f]{64}", made["config_sha256"]) and re.fullmatch("[0-9a-f]{64}", made["catalogue_sha256"])
+    assert made["assumed"] and {"key", "value", "source"} <= made["assumed"][0].keys()
+    # The same values give the same hash, another value another one.
+    assert ks.Config(FIRST, text=config.to_toml()).made_with()["config_sha256"] == made["config_sha256"]
+    config["mass.payload_kg"] = config["mass.payload_kg"] + 0.5
+    assert config.made_with()["config_sha256"] != made["config_sha256"]
+
+
+def test_an_older_config_is_read_with_a_warning():
+    text = ks.Config(FIRST).to_toml().replace("format_version = 1", "format_version = 0")
+    with pytest.warns(UserWarning, match="0 -> 1"):
+        old = ks.Config(FIRST, text=text)
+    assert old["format_version"] == 1
+    with pytest.raises(ValueError, match="99"):
+        ks.Config(FIRST, text=text.replace("format_version = 0", "format_version = 99"))
+
+
+def test_all_loops_strength_and_full_physics_are_findings():
+    config = ks.Config(ks.machines()[1]["id"])
+    config["effects.gearbox_backlash"] = False
+    rows = {r["quantity"]: r for r in ks.coupled_margins(config)["rows"]}
+    alone = ks.margins(config)
+    # One motor: all loops together are that loop.
+    assert math.isclose(rows["mimo_sensitivity_peak"]["value"], max(alone["peak_sensitivity"]), rel_tol=0.02)
+    with pytest.raises(ValueError, match="strength"):
+        ks.strength(config)
+    config["ratings.required_life_h"] = 1000.0
+    force = next(s["id"] for s in ks.signals(ks.machines()[1]["id"]) if s["unit"] == "N")
+    config["strength.strut"] = [
+        {"id": "rod", "force": force, "length_m": 1.0, "round_mm": [20.0, 0.0], "young_modulus_pa": 73.1e9,
+         "yield_strength_pa": 324e6, "safety_factor": 1.0}
+    ]
+    judged = {r["quantity"]: r for r in ks.strength(config)["rows"]}
+    # Euler's load of that bar is 5666.4 N by hand (strength.rs); the force is the run's own highest.
+    peak = np.abs(ks.run(config, cycle=True)[force]).max()
+    assert math.isclose(judged["strut-buckling"]["value"], peak / 5666.4, rel_tol=0.02)
+    full = ks.full_physics(config)
+    assert any(r["before"] is not None and r["before"] != r["value"] for r in full["rows"]) and full["notes"]

@@ -3,6 +3,7 @@
 
 use crate::{line_parts, project_file};
 use sim_components::project::{Project, new_file, with_status, with_variant};
+use sim_core::upgrade::{self, Kind};
 use sim_core::{Config, MachineEntry};
 use std::path::{Path, PathBuf};
 
@@ -23,7 +24,8 @@ fn write(path: &Path, text: &str) -> Result<(), String> {
 pub fn load(path: &Path) -> Result<Project, String> {
     let path = file(path);
     let folder = path.parent().unwrap_or(Path::new("."));
-    project_file(&read(&path)?, folder).map_err(|e| format!("{}: {e}", path.display()))
+    let text = upgrade::read(Kind::Project, read(&path)?, &path.display().to_string());
+    project_file(&text, folder).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Makes the folder with an empty project in it; a project that is there stays and is an error.
@@ -106,7 +108,7 @@ pub fn variant(
     let (entry, cfg) = line_parts(folder, machine, config, set)?;
     let own = (crate::find(machine).is_none() && !machine.to_ascii_lowercase().ends_with(".urdf")).then_some(machine);
     let text = match config.or(own) {
-        Some(file) => read(&crate::beside(folder, file)?)?,
+        Some(file) => upgrade::read(Kind::Config, read(&crate::beside(folder, file)?)?, file),
         None => entry.default_config.to_string(),
     };
     Ok((entry, cfg, text))

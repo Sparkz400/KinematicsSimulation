@@ -205,7 +205,7 @@ impl Project {
     /// `[offer]` with `number`, `company`, `logo`, `valid_until`, `markup`, `prices`, `notes` and `[[offer.position]]` with
     /// `text`, `count`, `price`. The error names the key.
     pub fn parse(text: &str, resolve: Resolve, file: File) -> Result<Self, String> {
-        let table: toml::Table = text.parse().map_err(|e: toml::de::Error| e.message().to_string())?;
+        let table = sim_core::upgrade::table(sim_core::upgrade::Kind::Project, text)?;
         let top = Read { name: "file".into(), table: &table };
         top.only(&["project", "requirement", "variant", "change", "offer"])?;
         let empty = toml::Table::new();
@@ -498,6 +498,7 @@ impl Project {
             }
             blocks.push(Block::Text(tr.tr_arg("offer-not-judged", &names.join("; "))));
         }
+        blocks.extend(crate::provenance::blocks(None, tr));
         let roles = ["offer-offered", "report-accepted"].map(t).to_vec();
         let fields = ["report-name", "report-company", "report-date", "report-signature"].map(t).to_vec();
         blocks.push(Block::SignOff(roles, fields));

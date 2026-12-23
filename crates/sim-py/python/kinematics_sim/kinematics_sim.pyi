@@ -23,6 +23,10 @@ class MachineRow(TypedDict):
     id: str
     name: str
 
+def build() -> dict[str, Any]:
+    """The program itself: `version`, `commit` ("" for a build without git), `modified` (the source was changed since that
+    commit) and `catalogue_sha256`."""
+
 class Cancelled(Exception):
     """A `Job` was cancelled while its callable ran."""
 
@@ -67,6 +71,10 @@ class Config:
     def copy(self) -> Config: ...
     def leaves(self) -> dict[str, Any]: ...
     def to_toml(self) -> str: ...
+    def made_with(self) -> dict[str, Any]:
+        """What a result of this config is made with: `version`, `commit` and `modified` of the program, `catalogue_sha256`,
+        `config_sha256` (of the values, whatever the file's layout), `file` (the files it names with their hashes), `assumed`
+        (every estimate and placeholder with its value), `not_stated` and `effects_off`."""
 
 @final
 class Sim:
@@ -436,6 +444,21 @@ def safety(
 def electrics(config: Config, *, report: str | None = None, lang: Literal["en", "de"] = "en") -> dict[str, Any]:
     """Motor cables, voltage drop, supply, fuse and the cabinet's warmth over the cycle, as `safety` gives its findings;
     settings in [wiring] and [cabinet]."""
+
+def coupled_margins(
+    config: Config, *, report: str | None = None, lang: Literal["en", "de"] = "en"
+) -> dict[str, Any]:
+    """The stability of all motors' loops together at each pose of the cycle: stable or not, the disk margin with the gain and
+    phase every loop may change by at once, the sensitivity peaks. As `safety` gives its findings."""
+
+def strength(config: Config, *, report: str | None = None, lang: Literal["en", "de"] = "en") -> dict[str, Any]:
+    """The struts, welds and bolts of the config's [strength] and the stand's members on the cycle's forces, each as the share
+    of what it bears (at most 1). As `safety` gives its findings."""
+
+def full_physics(config: Config, *, report: str | None = None, lang: Literal["en", "de"] = "en") -> dict[str, Any]:
+    """The cycle with every physical effect on that the config has a switch and values for, against the config as it is:
+    "before" and "value" of each verdict and main figure, "note" where a verdict changes, and what each effect does alone,
+    the strongest first. The notes name the effects that could not be switched on and those that rest on estimates."""
 
 def calibration_poses(config: Config, *, poses: int = 40) -> str:
     """A CSV table of tool poses to measure, the measured columns empty."""

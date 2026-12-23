@@ -229,7 +229,7 @@ impl Line {
     /// `set`, `belt`, `at_m`, `turned`, `places` (kind = tool pose); `[[zone]]` with `name`, `centre_m`, `size_m`,
     /// `machines`; `[size]` with `machines` (least and most), `spacing_m`, `speed_m_s`, `max_loss`. The error names the key.
     pub fn parse(text: &str, resolve: Resolve) -> Result<Self, String> {
-        let table: toml::Table = text.parse().map_err(|e: toml::de::Error| e.message().to_string())?;
+        let table = sim_core::upgrade::table(sim_core::upgrade::Kind::Line, text)?;
         Self::read(table, resolve)
     }
 

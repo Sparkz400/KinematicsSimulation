@@ -20,6 +20,8 @@ pub enum Bound {
 pub enum ConfigError {
     Parse(String),
     Version(String),
+    /// A file of a later version than this build reads.
+    Newer(String),
     Missing(String),
     Type(String),
     Invalid(String),
@@ -38,6 +40,7 @@ impl ConfigError {
         match self {
             Self::Parse(_) => "error-config-parse",
             Self::Version(_) => "error-config-version",
+            Self::Newer(_) => "error-config-newer",
             Self::Missing(_) => "error-config-missing",
             Self::Type(_) => "error-config-type",
             Self::Invalid(_) | Self::Bounded(..) => "error-config-invalid",
@@ -49,6 +52,7 @@ impl ConfigError {
         match self {
             Self::Parse(d)
             | Self::Version(d)
+            | Self::Newer(d)
             | Self::Missing(d)
             | Self::Type(d)
             | Self::Invalid(d)
@@ -100,9 +104,10 @@ pub struct Config(Table);
 impl Config {
     pub fn parse(text: &str) -> Result<Self> {
         let table: Table = text.parse().map_err(|e: toml::de::Error| ConfigError::Parse(e.to_string()))?;
-        match table.get("format_version").and_then(Value::as_integer) {
-            Some(FORMAT_VERSION) => Ok(Self(table)),
-            other => Err(ConfigError::Version(format!("{other:?}"))),
+        // An older file is read as `upgrade` brings it up to date; a front end that reads one says what changed.
+        match crate::upgrade::upgrade_parsed(crate::upgrade::Kind::Config, text, &table)? {
+            None => Ok(Self(table)),
+            Some((text, _)) => text.parse().map(Self).map_err(|e: toml::de::Error| ConfigError::Parse(e.to_string())),
         }
     }
 
@@ -230,6 +235,10 @@ impl Config {
             }
         }
         walk("", &mut self.0, schema);
+    }
+
+    pub fn table(&self) -> &Table {
+        &self.0
     }
 
     /// Whether the two configs hold the same numbers, an integer and a float of the same value counting as one: what a
@@ -519,7 +528,7 @@ mod tests {
 
     #[test]
     fn rejects_wrong_format_version() {
-        assert!(matches!(Config::parse("format_version = 2"), Err(ConfigError::Version(_))));
+        assert!(matches!(Config::parse("format_version = 2"), Err(ConfigError::Newer(_))));
         assert!(matches!(Config::parse("x = 1"), Err(ConfigError::Version(_))));
         let mut cfg = Config::parse("format_version = 1").unwrap();
         assert!(matches!(cfg.set_text("format_version = 2"), Err(ConfigError::Version(_))));

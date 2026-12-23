@@ -55,6 +55,17 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
     ui.checkbox(&mut form.known_frame, tr("ui-practice-known-frame"));
     run(ui, model, ViewJob::Calibrate, "ui-practice-calibrate-run", actions);
     result(ui, model, ViewJob::Calibrate, form, actions);
+
+    for (kind, title, name) in [
+        (ViewJob::CoupledMargins, "mimo-title", "mimo"),
+        (ViewJob::Strength, "strength-title", "strength"),
+        (ViewJob::FullPhysics, "full-title", "full"),
+    ] {
+        ui.separator();
+        head(ui, model, title, &format!("ui-practice-{name}-hint"));
+        run(ui, model, kind, &format!("ui-practice-{name}-run"), actions);
+        result(ui, model, kind, form, actions);
+    }
 }
 
 fn head(ui: &mut Ui, model: &Model, title: &str, hint: &str) {

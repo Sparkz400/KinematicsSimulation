@@ -461,7 +461,11 @@ pub fn configured(
     };
     let config_error = |e: sim_core::ConfigError| LinkError(e.key(), e.detail().into());
     let mut cfg = match config {
-        Some(path) => sim_components::load_config(entry, &read(path)?).map_err(config_error)?,
+        Some(path) => {
+            let text =
+                sim_core::upgrade::read(sim_core::upgrade::Kind::Config, read(path)?, &path.display().to_string());
+            sim_components::load_config(entry, &text).map_err(config_error)?
+        }
         None => entry.config(),
     };
     for assignment in sets {

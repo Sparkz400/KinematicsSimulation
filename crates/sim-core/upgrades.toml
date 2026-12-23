@@ -1,0 +1,49 @@
+# What changed in the files between their versions, oldest first (`upgrade`). A change of keys is an entry here; no code.
+# `to`: the version the step leads to. A step whose keys were changed while the number stayed runs on files of `to` as
+# well (`unnumbered = true`): the old names mean nothing else there.
+# `add`: values a machine has since come to need, set to what the simulation did before there was a choice; for a file
+# that has all the keys of `with` and none of `values`.
+# `rename`: a key or a whole table, [old, new], in [bounds] too. `drop`: keys that are read no more, with what to look at.
+
+[[step]]
+file = "config"
+to = 1
+unnumbered = true
+rename = [
+    # 14 November 2026: the fourth motor's own values over the shared tables, as on every machine.
+    ["tool_gearbox", "gearbox.4"],
+    ["ratings.tool_gearbox_max_torque_nm", "ratings.4.gearbox_max_torque_nm"],
+    # 17 November 2026: a share of the gearbox's inertia, a body of the tool's side.
+    ["gearbox.4.output_inertia_kgm2", "tool.gearbox_output_inertia_kgm2"],
+]
+drop = [
+    # 11 November 2026: the current loop came as its own gain and time.
+    ["drive.current_time_constant_s", "drive.current_kp_v_a, drive.current_tn_s"],
+    # 17 November 2026: the contact's stiffness follows from the roller's width.
+    ["follower.contact_stiffness_n_m", "follower.roller_width_m"],
+    # 22 November 2026: each cable's run from its own drum.
+    ["winch.drop_m", "frame.run_lengths_m"],
+]
+
+# 14 to 16 November 2026: each leg's two parts swing about their joints; before, they were point masses at them.
+[[step.add]]
+with = ["leg.platform_share"]
+values = { "leg.base_part_centre_m" = 0.0, "leg.base_part_inertia_kgm2" = 0.0, "leg.platform_part_centre_m" = 0.0, "leg.platform_part_inertia_kgm2" = 0.0 }
+
+# With it the payload got moments of inertia; before, it was a point.
+[[step.add]]
+with = ["leg.platform_share", "mass.platform_inertia_kgm2"]
+values = { "mass.payload_inertia_kgm2" = [0.0, 0.0, 0.0] }
+
+# Effects that a machine did not know yet: off.
+[[step.add]]
+with = ["effects.beam_sag", "effects.tool_flex"]
+values = { "effects.belt_run_offset" = false }
+
+[[step.add]]
+with = ["effects.beam_sag", "effects.tool_flex"]
+values = { "effects.beam_vertical_mode" = false }
+
+[[step.add]]
+with = ["effects.shaft_torsion", "effects.joint_elasticity"]
+values = { "effects.tool_gearbox_body" = false }

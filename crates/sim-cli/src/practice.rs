@@ -1,7 +1,11 @@
-//! What is needed to build and commission the machine: `safety`, `electrics`, `calibrate`, `measure` and `from-cad`.
+//! What is needed to build and commission the machine: `safety`, `electrics`, `calibrate`, `measure` and `from-cad`; and what the
+//! machine bears: `coupled-margins`, `strength` and `full-physics`.
 
-use super::{Args, Failure, io, judged, load_trace, machine_and_config, named_config, output, read, write_file};
+use super::{
+    Args, Failure, io, judged, load_trace, machine_and_config, named_config, output, read, text_and_configs, write_file,
+};
 use sim_components::finding::Findings;
+use sim_components::provenance::Provenance;
 use sim_components::trace::{Trace, TraceError};
 use sim_components::{calibrate as calibration, electrics as wiring, measure as measuring, safety as guarding, step};
 use sim_core::{Config, MachineEntry, Translations};
@@ -22,7 +26,10 @@ fn tell(
     out.write_all(found.csv().as_bytes()).and_then(|()| out.flush()).map_err(io)?;
     found.note_texts(tr).iter().for_each(|line| eprintln!("{line}"));
     if let Some(path) = args.option("--report") {
-        let report = found.report(tr.tr(entry.key), tr);
+        let (_, text, _, named, cfg) = text_and_configs(args)?;
+        let resolved = sim_components::catalog::resolve(entry, &cfg)?;
+        let made = Provenance::of(entry, &text, &named, &resolved)?;
+        let report = found.report(tr.tr(entry.key), Some(&made), tr);
         write_file(path, &report.file(path, args.option("--lang").unwrap_or("en"))?)?;
     }
     if let (Some(path), Some(config)) = (args.option("--write"), config) {
@@ -39,6 +46,35 @@ pub(super) fn safety(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
     let found = guarding::study(entry, &cfg, args.whole("--points", 20, 0, 10_000)?)?;
     tell(args, entry, &found, None, tr)
+}
+
+/// `coupled-margins <machine>`: the stability of all motors' loops together at the cycle's poses (`sim_components::mimo`).
+pub(super) fn coupled_margins(args: &Args, tr: &Translations) -> Result<(), Failure> {
+    let (entry, cfg) = machine_and_config(args)?;
+    tell(args, entry, &sim_components::mimo::study(entry, &cfg)?, None, tr)
+}
+
+/// `strength <machine>`: struts, welds, bolts and the stand on the cycle's forces (`sim_components::strength`).
+pub(super) fn strength(args: &Args, tr: &Translations) -> Result<(), Failure> {
+    let (entry, cfg) = machine_and_config(args)?;
+    tell(args, entry, &sim_components::strength::study(entry, &cfg)?, None, tr)
+}
+
+/// `full-physics <machine>`: the cycle with every physical effect on against the config (`sim_components::full_physics`).
+pub(super) fn full_physics(args: &Args, tr: &Translations) -> Result<(), Failure> {
+    let (entry, text, _, named, cfg) = text_and_configs(args)?;
+    tell(args, entry, &with_full_physics(entry, &text, &named, &cfg)?, None, tr)
+}
+
+pub(super) fn with_full_physics(
+    entry: &MachineEntry,
+    text: &str,
+    named: &Config,
+    cfg: &Config,
+) -> Result<Findings, Failure> {
+    let made = Provenance::of(entry, text, named, &sim_components::catalog::resolve(entry, cfg)?)?;
+    let assumed: Vec<&str> = made.assumed.iter().map(|(key, ..)| key.as_str()).collect();
+    Ok(sim_components::full_physics::study(entry, cfg, &assumed)?)
 }
 
 /// `electrics <machine>`: motor cables, supply, fuse and the cabinet's warmth over the cycle (`sim_components::electrics`).

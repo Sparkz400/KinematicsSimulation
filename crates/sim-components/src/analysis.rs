@@ -266,6 +266,8 @@ pub struct CycleLoad {
     /// |signal|, or for a life check the life in hours, 1 / the mean damage rate (infinite where nothing wore), of a
     /// check with a `pair` the two halves' lives combined (`paired_life`).
     pub checks: Vec<(RatingCheck, f64)>,
+    /// What the parts of `[strength]` were judged by, each on its own (`strength::Watch`).
+    pub strength: Vec<crate::strength::Judged>,
     /// Where the config has obstacles: the least clearance to them over the whole run, the way to the cycle and its
     /// first pass included (`Sim::least_clearance`), m; and the run's first contact with one.
     pub clearance: Option<f64>,
@@ -631,6 +633,7 @@ pub struct Tally {
     /// The machine's rating checks, the places of their signal and `pair`, and per check the highest |signal| and the
     /// sums of the signal and its pair, one per sample.
     checks: Vec<(RatingCheck, usize, Option<usize>, f64, [f64; 2])>,
+    strength: Option<crate::strength::Watch>,
     /// The checks on `plan.<signal>` (a limit the plan keeps: an arm's flange spin), their places among
     /// `Machine::rating_checks` (and so in `Machine::rigid_checks`), and the highest |value| on the setpoint's rigid
     /// motion, once per sample.
@@ -846,6 +849,8 @@ impl Tally {
             .filter(|(_, c)| c.signal.starts_with("plan.") && !c.life)
             .map(|(i, c)| (c, i, 0.0))
             .collect();
+        let strength = sim.strength.as_ref().map(|s| crate::strength::Watch::new(s, &infos));
+        let strength_places: Vec<usize> = strength.iter().flat_map(|s| s.places()).collect();
         let base_only = tensions
             .iter()
             .chain(&radial)
@@ -855,6 +860,7 @@ impl Tally {
             .chain(&detuning)
             .chain(&condition)
             .chain(&check_places)
+            .chain(&strength_places)
             .all(|&i| i < base.len());
         Self {
             gear: sim.machine.motors().iter().map(gear).collect(),
@@ -891,6 +897,7 @@ impl Tally {
             condition_peak: 0.0,
             space_margin: f64::INFINITY,
             checks,
+            strength,
             plan_checks,
             radial_peak: 0.0,
             guide_loads: vec![(0.0, 0.0); guides.len()],
@@ -1032,6 +1039,9 @@ impl Tally {
                 if let Some(j) = pair {
                     sums[1] += self.sample[*j];
                 }
+            }
+            if let Some(strength) = &mut self.strength {
+                strength.sample(&self.sample);
             }
             // A limit of the plan on the setpoint as the rigid model moves along it: the simulated machine's own
             // signal counts what the plan cannot hold (the gears' ringing, the servo's steps).
@@ -1359,6 +1369,7 @@ impl Tally {
             motors: self.loads,
             budget,
             part_rises,
+            strength: self.strength.take().map(|s| s.finish(duration)).unwrap_or_default(),
             checks: std::mem::take(&mut self.checks)
                 .into_iter()
                 .map(|(c, _, _, peak, [sum, pair])| {
@@ -1723,7 +1734,17 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
-pub const RATINGS_BEYOND_DEFAULT: [&str; 328] = [
+pub const RATINGS_BEYOND_DEFAULT: [&str; 336] = [
+    // The strength of struts, welds, bolts and the stand (`strength`).
+    "strength",
+    "strength.strut",
+    "strength.weld",
+    "strength.bolt",
+    "strength.fatigue_safety_factor",
+    "strength.stand_detail_category_pa",
+    "ratings.stand_min_buckling_factor",
+    // The disk margin all loops together are to keep (`mimo`).
+    "ratings.min_disk_margin",
     // The protective device, the wiring and the cabinet (`practice`).
     "safety",
     "safety.device",
@@ -2159,6 +2180,9 @@ pub fn utilisation(v: &Verdict) -> f64 {
 /// `pulley_bearing_life_h`, `gearbox_life_h`, `gearbox_gearing_life_h`, `motor_bearing_life_h` and `guide_life_h` against
 /// `ratings.required_life_h` (they pass at or above it); "belt-tooth-load" judges `belt_tooth_utilisation` against 1.
 ///
+/// The checks of `strength::CHECKS` judge the parts of `[strength]` and the stand's buckling, each by the part that uses the
+/// most of what it bears, against 1.
+///
 /// "singularity" judges the highest condition number of the kinematics' Jacobian in the cycle
 /// (`CycleLoad::condition_peak`, where the machine reports it) against `ratings.max_condition_number`: near a singularity
 /// the motors' torques and speeds for a tool force or speed grow without bound, and a tool force or speed for the motors'
@@ -2441,6 +2465,7 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
             at_most(check.check, check.motor, *value, check.limit)
         });
     }
+    out.extend(crate::strength::worst(&load.strength).map(|j| at_most(j.check, None, j.value, 1.0)));
     // The least clearance to the obstacles against `profile.min_clearance_m`; a contact fails whatever the limit.
     if let Some(clearance) = load.clearance {
         let limit = cfg.non_negative("profile.min_clearance_m")?;
@@ -5133,7 +5158,7 @@ fn closed_loop_steps(frequency: f64, dt: f64) -> (u64, u64) {
 }
 
 /// (settle, measure) steps of one frequency of `velocity_loop_response` (`loop_point`): at least 0.1 s and 5 periods each.
-fn loop_steps(frequency: f64, dt: f64) -> (u64, u64) {
+pub(crate) fn loop_steps(frequency: f64, dt: f64) -> (u64, u64) {
     (whole_periods(frequency, dt, 0.1, 5.0), whole_periods(frequency, dt, 0.1, 5.0))
 }
 
@@ -5210,7 +5235,7 @@ pub struct StepResponse {
 }
 
 /// Tool position of one axis, after letting the machine come to rest at its start pose.
-fn settled(entry: &MachineEntry, cfg: &Config, axis: usize) -> Result<(Sim, f64), ConfigError> {
+pub(crate) fn settled(entry: &MachineEntry, cfg: &Config, axis: usize) -> Result<(Sim, f64), ConfigError> {
     check_cancelled();
     let mut sim = Sim::new(entry, cfg)?;
     if axis >= sim.machine.axes().len() {
@@ -5341,7 +5366,7 @@ pub fn velocity_loop_response(
 }
 
 /// The config a velocity loop is measured with (`velocity_loop_response`): effects.gearbox_efficiency off.
-fn lossless(cfg: &Config) -> Result<Config, ConfigError> {
+pub(crate) fn lossless(cfg: &Config) -> Result<Config, ConfigError> {
     let mut lossless = cfg.clone();
     if lossless.get("effects.gearbox_efficiency").is_ok() {
         lossless.set_text("effects.gearbox_efficiency = false")?;
@@ -5782,7 +5807,7 @@ fn margin_states(cfg: &Config) -> Result<Vec<(Vec<f64>, bool)>, ConfigError> {
 
 /// `cfg` with the machine starting at `pose`, with the payload gone (`effects.payload` off: its mass is 0) where it is
 /// not `payload`.
-fn at_pose(cfg: &Config, pose: &[f64], payload: bool) -> Result<Config, ConfigError> {
+pub(crate) fn at_pose(cfg: &Config, pose: &[f64], payload: bool) -> Result<Config, ConfigError> {
     let mut at = cfg.clone();
     at.set_text(&format!("start.pose = {pose:?}"))?;
     if !payload {
@@ -6853,6 +6878,7 @@ line_module_efficiency = 0.9
             budget: None,
             part_rises: Vec::new(),
             checks: Vec::new(),
+            strength: Vec::new(),
             clearance: None,
             contact: None,
             own_clearance: None,

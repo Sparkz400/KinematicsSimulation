@@ -18,6 +18,7 @@ pub use machine::ConfigMachine;
 pub use netlist::{Netlist, VERSION, json_schema};
 
 use machine::intern;
+use sim_core::upgrade::Kind;
 use sim_core::{Config, ConfigError, Machine, MachineEntry};
 use std::collections::HashMap;
 use std::fmt;
@@ -107,10 +108,15 @@ pub fn from_text(
     if let Some(&entry) = cache().get(&key) {
         return Ok(entry);
     }
+    let upgraded = sim_core::upgrade::upgrade(Kind::Config, toml_text).map_err(|e| (e, None))?;
+    // The lines of an older file that was changed for this are no longer the file's.
+    let lines = lines && upgraded.is_none();
     let located = |e: ConfigError| {
         let line = if lines { line_of(toml_text, e.detail()) } else { None };
         (e, line)
     };
+    // The entry's own text is the file as this build reads it: the places its values come from are looked up in it.
+    let toml_text = upgraded.as_ref().map_or(toml_text, |(text, _)| text);
     let mut cfg = Config::parse(toml_text).map_err(|e| (e, None))?;
     let net = Netlist::parse(&cfg).map_err(located)?;
     let schema = schema(&cfg, &net, known);
