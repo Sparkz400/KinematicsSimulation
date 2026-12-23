@@ -70,6 +70,7 @@ pd.DataFrame(ks.sizing(cfg, series="1FK2"))             # every catalogue motor 
 | `capability(cfg, pose=None, lang="en")` | what the motors can do at the tool there: per `quantity` (`velocity`, `acceleration`, `force`, `stiffness`) how far along `x`, `y`, `z`, the `least` and the `most` in any direction, and `sentences` | `sim-cli capability` |
 | `line(text, configs=None, folder=".", repeats=None, time_s=None, full_s=None, size=False, lang="en")` | several machines at the same belts, from a line file's text: `loss`, `picks_per_min` (mean and half its 95 % interval), `quick` (`machines`, `belts` as columns), with `full_s` also `full` and `clearance_m`; with `size` the lines `tried` and the text of the best `line`. `configs` gives configs by the names the text uses as `machine` | `sim-cli line` |
 | `urdf_as_machine_file(text, name)` | a URDF file's text as a machine file's | `sim-cli urdf` |
+| `use_catalog(catalog=None, *, extra=None)` | another catalogue folder, and your own parts over it; once, before any part is looked up | `sim-cli --catalog`, `--catalog-extra` |
 | `best_order(cfg)`, `best_place(cfg, goal="cycle")` | the jobs' best `order` with `ways_before_s`, `ways_after_s` and `proven`; the `places` tried as columns and the `best` one's row; each with its `config` | `sim-cli order`, `sim-cli place` |
 | `design(task, machines=None, supply="400v", series="", gearboxes=None, prices=None, quick=False, seed=1, lang="en")` | a machine for a task (the text of a task file): `proposals` (`lightest` or with prices `cheapest`, `fastest`, `economical`, each with its `config`; None where nothing does it), `near`, `ruled_out`, `failed`, `sentences` | `sim-cli design` |
 | `sweep(cfg, motor=0, from_hz=5.0, to_hz=500.0, count=120, amplitude=None)` | the frequency response from a motor's torque to its speed: `frequency_hz`, `gain_rad_s_per_nm`, `phase_deg`, and `left_out_hz`, the frequencies left out where the machine drifted to where its model has no answer or never settled | `sim-cli sweep` |
@@ -235,6 +236,6 @@ Windows with CPython 3.14 in 19 minutes, most of it the worst-corner search and 
 What the command line writes to the error stream beside its table (the clearance of a planned path to obstacles, the
 thermal start of the measured pass, the conveyor's picks, the search's timing and screened count, the deviation of a
 planned path) has no place in the results. `analyze`'s `--breakdown` and `--budget` tables, `optimise`'s TOML of the new
-cycle, and `--catalog DIR` (another catalogue folder) have no argument. `path=` takes the text of a path file only, not
+cycle have no argument. `path=` takes the text of a path file only, not
 a G-code, KRL, RAPID or robot CSV program as `--path FILE` does. `fmu` needs the sim-fmi binaries named. `sim-cli
 search --robust`, `transmission` and `compare-kinematics` have no function yet. Messages are in English only.

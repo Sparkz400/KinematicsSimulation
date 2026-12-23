@@ -9,6 +9,8 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Added
 
+- `--catalog-extra DIR`: your own motors, drives, gearboxes, axes and profiles over the catalogue, checked as the catalogue is
+  and marked as own data in the parts list; `prices.csv` there, and a currency and a day in a price list.
 - `--frame`, `program.frame_origin_m` and `program.frame_turn_rad`: where the workpiece of a path, program or drawing lies.
   G54, `\WObj` and `$BASE` without one are said and no longer passed over in silence.
 - Drawings (`.dxf`) as paths: lines, arcs, polylines and splines joined to contours, run nearest first, with open ends said.

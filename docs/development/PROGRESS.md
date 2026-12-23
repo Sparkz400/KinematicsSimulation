@@ -6161,3 +6161,7 @@ The [plan](ausbauplan.md)'s first two waves; what the four trials of wave 0 gave
   against points moved by hand), `dxf.rs` reads a drawing (`a_rounded_square_keeps_its_length_and_its_arcs`). The plan named the crate
   `dxf`; the seven entities read here take less code than its tree of dependencies would add. `tools/cad/cadpath.py` and the FreeCAD
   macro write selected edges as a path file; run under FreeCAD 26.3's console, its dialog not (no offscreen Qt plugin there).
+- **E2, a company's own parts.** `--catalog-extra` (`catalog/own.rs`): a folder with only the tables added to, rows over the catalogue's,
+  held to the catalogue's schema (compiled in) and to the plausibility checks of `checks.py`, refused with file and line
+  (`own_parts_are_checked_and_stand_over_the_catalogues`). `SUPPLIES` in the front ends became `supplies()`. A price list may
+  name a currency and the day of each price.

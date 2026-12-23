@@ -3,7 +3,7 @@
 //! the motors' shafts, ball screws, profile rail guides and linear motors, and the axes a screw, rack or linear motor
 //! machine can be built from (`mech_axes`).
 
-use super::{Row, TABLES, number, rows, set, set_if_present, table, unknown, vendor_supply};
+use super::{Row, number, rows, set, set_if_present, table, table_names, unknown, vendor_supply};
 use crate::transmission::BallScrew;
 use sim_core::{Config, ConfigError};
 use std::collections::HashMap;
@@ -18,10 +18,10 @@ pub(super) struct Gearbox {
 /// The gearbox tables, `<maker>/gearbox_<series>.csv`, as (maker, series, path); Siemens' `gearbox_mass.csv` holds
 /// masses, not gearboxes.
 fn gearbox_tables() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
-    TABLES.iter().filter_map(|(name, _)| {
+    table_names().filter_map(|name| {
         let (maker, file) = name.split_once('/')?;
         let series = file.strip_prefix("gearbox_")?.strip_suffix(".csv")?;
-        (series != "mass").then_some((maker, series, *name))
+        (series != "mass").then_some((maker, series, name))
     })
 }
 
@@ -59,10 +59,9 @@ pub(super) fn find_gearbox(name: &str) -> Option<(Gearbox, bool)> {
 /// The shaft diameter of a motor in m: the row of the `<maker>/motor_shafts.csv` tables with the longest
 /// `part_number_prefix` the article starts with; `None` where no table has it.
 pub fn motor_shaft_diameter(article: &str) -> Option<f64> {
-    TABLES
-        .iter()
-        .filter(|(name, _)| name.ends_with("/motor_shafts.csv"))
-        .flat_map(|(name, _)| rows(table(name)))
+    table_names()
+        .filter(|name| name.ends_with("/motor_shafts.csv"))
+        .flat_map(|name| rows(table(name)))
         .filter(|r| !r["part_number_prefix"].is_empty() && article.starts_with(r["part_number_prefix"]))
         .max_by_key(|r| r["part_number_prefix"].len())
         .and_then(|r| number(&r, "shaft_diameter_m"))
@@ -138,11 +137,7 @@ pub(super) fn own_mass(name: &str) -> Option<f64> {
 
 /// The tables of a part class over every maker: `<maker>/<file>` for the given file name.
 fn rows_of(file: &str) -> Vec<Row> {
-    TABLES
-        .iter()
-        .filter(|(name, _)| name.ends_with(&format!("/{file}")))
-        .flat_map(|(name, _)| rows(table(name)))
-        .collect()
+    table_names().filter(|name| name.ends_with(&format!("/{file}"))).flat_map(|name| rows(table(name))).collect()
 }
 
 /// The linear motors a supply runs (`SUPPLIES`): the Siemens 1FN3 on "s120" (their Motor Modules), another maker's on
@@ -153,12 +148,9 @@ fn linear_rows(supply: &str) -> Vec<Row> {
         (_, Some((maker, line))) => (maker, Some(line)),
         _ => return Vec::new(),
     };
-    TABLES
-        .iter()
-        .filter(|(name, _)| {
-            name.split_once('/').is_some_and(|(m, file)| m == maker && file.starts_with("linear_motors_"))
-        })
-        .flat_map(|(name, _)| rows(table(name)))
+    table_names()
+        .filter(|name| name.split_once('/').is_some_and(|(m, file)| m == maker && file.starts_with("linear_motors_")))
+        .flat_map(|name| rows(table(name)))
         .filter(|r| line.is_none() || number(r, "line_voltage_v").is_none_or(|v| Some(v) == line))
         .collect()
 }

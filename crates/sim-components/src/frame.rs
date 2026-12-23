@@ -34,7 +34,8 @@ impl Frame {
             if cfg.get(key).is_err() {
                 return Ok(None);
             }
-            <V3>::try_from(cfg.f64s(key)?).map(Some).map_err(|_| ConfigError::Invalid(key.into()))
+            let found = <V3>::try_from(cfg.f64s(key)?).ok().filter(|v| v.iter().all(|x| x.is_finite()));
+            found.map(Some).ok_or(ConfigError::Invalid(key.into()))
         };
         let (origin, turn) = (three("program.frame_origin_m")?, three("program.frame_turn_rad")?);
         Ok((origin.is_some() || turn.is_some())
@@ -83,9 +84,17 @@ impl Frame {
         })
     }
 
-    /// `runs`, read from `start` in the workpiece's coordinates, in the machine's.
+    /// `runs`, read from `start` in the workpiece's coordinates, in the machine's. A piece with another number of positions
+    /// than the machine has axes stays as it is, for the planner to refuse.
     pub fn place(&self, axes: &[AxisInfo], start: &[f64], runs: &mut [Run]) {
         let Some(placing) = self.on(axes) else { return };
+        let fits = |p: &Piece| {
+            crate::path::piece_end(p).len() == start.len()
+                && !matches!(p, Piece::Arc { centre, .. } if centre.len() != start.len() && centre.len() != 3)
+        };
+        if !runs.iter().flat_map(|run| &run.pieces).all(fits) {
+            return;
+        }
         let mut from = start.to_vec();
         for run in runs {
             for (i, piece) in run.pieces.iter_mut().enumerate() {

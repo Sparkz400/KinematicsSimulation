@@ -706,7 +706,7 @@ async def run_path(
         "duration_s": first.get("cycle_s"),
         **{k: v for k, v in first.items() if k != "cycle_s"},
         "motors": rows,
-        "of_the_program": ks.path_notes(cfg, path, path_file=path_file),
+        "of_the_program": await _call(ctx, "path notes", ks.path_notes, cfg, path, path_file=path_file),
         "notes": "path_error is the tool's distance from the line its setpoint drew (contour error); tracking_error "
         "is the lag along it. Frame and belt compliance are in; their stiffness values are estimates. " + ESTIMATES,
     }
@@ -1090,7 +1090,12 @@ def size_a_motor(machine_description: str) -> str:
 
 
 def main() -> None:
-    """The console script `kinematics-sim-mcp`: the server on stdio."""
+    """The console script `kinematics-sim-mcp`: the server on stdio. KINEMATICS_SIM_MCP_CATALOG and
+    KINEMATICS_SIM_MCP_CATALOG_EXTRA name folders for
+    `ks.use_catalog`: another catalogue, and the company's own parts over it."""
+    catalog, extra = os.environ.get("KINEMATICS_SIM_MCP_CATALOG"), os.environ.get("KINEMATICS_SIM_MCP_CATALOG_EXTRA")
+    if catalog or extra:
+        ks.use_catalog(catalog or None, extra=extra or None)
     mcp.run("stdio")
 
 

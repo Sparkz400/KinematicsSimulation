@@ -428,7 +428,8 @@ pub fn parts_table(list: &[catalog::Part], tr: &Translations) -> Block {
     let rows = list.iter().map(|p| {
         let kind = tr.tr(&format!("report-part-{}", p.kind)).to_string();
         let mass = p.mass_kg.map_or("–".into(), number);
-        (vec![kind, p.name.clone(), p.count.to_string(), p.maker().into(), mass, p.table.into()], false)
+        let own = if p.own { format!(" ({})", tr.tr("report-own-data")) } else { String::new() };
+        (vec![kind, p.name.clone(), p.count.to_string(), p.maker().into(), mass, format!("{}{own}", p.table)], false)
     });
     Block::Table(head.map(|k| tr.tr(&format!("report-{k}")).to_string()).to_vec(), rows.collect())
 }

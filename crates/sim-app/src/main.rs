@@ -244,10 +244,12 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     model.units = Units { rpm: stored.rpm.unwrap_or(false), mm: stored.mm.unwrap_or(false) };
     model.set_speed(stored.speed.unwrap_or(1.0).clamp(*ui::SPEEDS.start(), *ui::SPEEDS.end()));
-    // `sim-app --catalog DIR`: the catalogue from a directory instead of the compiled-in one. Before a machine file is
-    // opened, which may name parts.
-    if let Some(dir) = args.windows(2).find(|w| w[0] == "--catalog").map(|w| &w[1])
-        && let Err(e) = sim_components::catalog::use_directory(std::path::Path::new(dir))
+    // `sim-app --catalog DIR`: the catalogue from a directory instead of the compiled-in one, `--catalog-extra DIR` the
+    // company's own parts over it. Before a machine file is opened, which may name parts.
+    let folder = |option: &str| args.windows(2).find(|w| w[0] == option).map(|w| std::path::Path::new(&w[1]));
+    if let (dir, own) = (folder("--catalog"), folder("--catalog-extra"))
+        && (dir.is_some() || own.is_some())
+        && let Err(e) = sim_components::catalog::use_directories(dir, own)
     {
         eprintln!("{}", model.tr.tr_arg(e.key(), e.detail()));
         std::process::exit(2);

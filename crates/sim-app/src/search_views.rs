@@ -9,7 +9,7 @@ use crate::design::{Designed, StandForm};
 use crate::line;
 use crate::model::{Curves, Inputs, Job, Message, Table, short};
 use sim_components::analysis::{Progress, Verdict, utilisation};
-use sim_components::catalog::{self, Candidate, Drives, Options, SUPPLIES, vendor_of};
+use sim_components::catalog::{self, Candidate, Drives, Options, vendor_of};
 use sim_components::order::{Grid, Ordered, Placement, best_order, best_place};
 use sim_components::search::{self, KinematicsRow, Task, TransmissionSweep};
 use sim_components::stand::{Choice, beam_choices, stand_choices};
@@ -88,10 +88,10 @@ impl Default for MapInputs {
     }
 }
 
-/// The makers of the supplies, each once, in the order of `SUPPLIES`.
+/// The makers of the supplies, each once, in the order of `catalog::supplies`.
 pub fn vendors() -> Vec<&'static str> {
     let mut out: Vec<&'static str> = Vec::new();
-    for supply in SUPPLIES {
+    for supply in catalog::supplies() {
         let vendor = vendor_of(supply);
         if !out.contains(&vendor) {
             out.push(vendor);
@@ -101,9 +101,9 @@ pub fn vendors() -> Vec<&'static str> {
 }
 
 /// The supplies a search runs at: with a maker every one of that maker's ("all": every one), else `supply` alone.
-/// Empty where neither names one of `SUPPLIES`.
+/// Empty where neither names one of `catalog::supplies`.
 pub fn supplies(vendor: &str, supply: &str) -> Vec<&'static str> {
-    SUPPLIES
+    catalog::supplies()
         .iter()
         .copied()
         .filter(|s| match vendor {
