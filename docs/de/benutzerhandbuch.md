@@ -2251,7 +2251,7 @@ Takt um das, was in ihm falsch war (iterativ lernende Regelung), und gibt den Fe
 - `--source encoder` (Standard) lernt aus den Gebern der Motoren, die jede Maschine hat. Sie sehen die Riemendehnung nicht: Das Werkzeug kann
   so weit daneben bleiben wie vorher oder schlechter werden; die Spalten `tool_…` zeigen es. `--source scale` lernt aus einem Messsystem an
   der Last, `--source tool` am Werkzeug selbst, was keine Maschine kann: das Beste, was ginge.
-- `--gain`, `--cutoff-hz` und `--passes`: wie viel des Fehlers ein Takt wegnimmt, bis zu welcher Frequenz und wie viele Takte lang. Das
+- `--gain`, `--cutoff-hz` und `--passes`: wie viel des Fehlers ein Takt wegnimmt, bis zu welcher Frequenz (höchstens 500 Hz) und wie viele Takte lang. Das
   Programm misst zuerst den Regelkreis und senkt die Frequenz, bis jeder Takt den Fehler verkleinern muss; eine Verstärkung, bei der das nie
   gelingt, wird abgelehnt. `--curve` gibt je Frequenz aus, was ein Takt übrig lässt.
 - Trotzdem kann ein Takt schlechter sein als der davor, wo ein Antrieb an seine Momentengrenze kommt oder Spiel schlägt. Dann wird vom bisher

@@ -2286,7 +2286,7 @@ what was wrong in it (iterative learning control) and prints the error after eve
 - `--source encoder` (default) learns from the motors' encoders, which every machine has. They do not see the belt stretch, so the tool
   may stay as far off as before, or get worse; the columns `tool_…` show it. `--source scale` learns from a scale on the load, `--source
   tool` from the tool itself, which no machine can: the best there would be.
-- `--gain`, `--cutoff-hz` and `--passes` set how much of the error a pass takes away, up to which frequency, and for how many passes. The
+- `--gain`, `--cutoff-hz` and `--passes` set how much of the error a pass takes away, up to which frequency (500 Hz at most), and for how many passes. The
   program measures the loop first and lowers the frequency until every pass must shrink the error; a gain for which nothing does is
   refused. `--curve` prints what a pass leaves per frequency.
 - A pass may still be worse than the one before, where a drive reaches its torque limit or play knocks. Then it learns lower from the best

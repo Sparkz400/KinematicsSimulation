@@ -5,7 +5,7 @@ use super::search_views::{outdated_mark, view_button};
 use super::*;
 use egui::{Sense, pos2};
 use sim_app::search_views::ViewJob;
-use sim_components::learn::{LOWEST_CUTOFF_HZ, SAFE, Source};
+use sim_components::learn::{HIGHEST_CUTOFF_HZ, LOWEST_CUTOFF_HZ, SAFE, Source};
 
 pub(super) fn views(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Action>) {
     let tr = |key: &str| model.tr.tr(key).to_string();
@@ -28,7 +28,12 @@ pub(super) fn views(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &m
         ui.label(tr("ui-learn-gain"));
         ui.add(DragValue::new(&mut inputs.learn.gain).range(0.05..=3.0).speed(0.01));
         ui.label(tr("ui-learn-cutoff"));
-        ui.add(DragValue::new(&mut inputs.learn.cutoff_hz).range(LOWEST_CUTOFF_HZ..=500.0).speed(1.0).suffix(" Hz"));
+        ui.add(
+            DragValue::new(&mut inputs.learn.cutoff_hz)
+                .range(LOWEST_CUTOFF_HZ..=HIGHEST_CUTOFF_HZ)
+                .speed(1.0)
+                .suffix(" Hz"),
+        );
         ui.label(tr("ui-learn-passes"));
         ui.add(DragValue::new(&mut inputs.learn.passes).range(1..=50));
         view_button(ui, model, ViewJob::Learn, actions);
