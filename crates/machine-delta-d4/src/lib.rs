@@ -964,7 +964,11 @@ impl Machine for Delta4 {
         let (down, foot) = (draw::facing([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]), [0.0, 0.0, 0.04]);
         draw::motor(&mut out.parts, motor, &down, foot);
         let plug = motor.plug(&down, foot);
-        draw::motor_cable(&mut out.parts, &[plug[0], plug[1], [0.12, 0.03, 0.24], [0.14, 0.05, 0.3]]);
+        // To the box the arms' motors have, beside theirs.
+        let end = draw::add(self.arms.cable_box(), [0.0, 0.0, 0.02]);
+        let mut way = plug.to_vec();
+        way.extend(draw::led_round([1.2 * plug[1][0], 1.2 * plug[1][1], 0.15], end));
+        draw::motor_cable(&mut out.parts, &way);
         // The telescope turns by the first joint's angle and hands the second joint the tool's turn again.
         let u = draw::unit(draw::sub(lower, upper));
         let (_, beta, azimuth) = self.shaft.geometry(p);

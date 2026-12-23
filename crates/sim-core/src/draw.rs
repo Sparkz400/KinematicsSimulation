@@ -205,6 +205,21 @@ pub fn hanging(a: V3, b: V3, length: f64, pieces: usize) -> Vec<V3> {
     (0..=pieces.max(1)).map(|i| at(low, i as f64 / pieces.max(1) as f64)).collect()
 }
 
+/// From `a` to `b` round the vertical axis through the origin, the shorter way, in steps of at most an eighth of a turn: a
+/// cable led round what stands in the middle of a plate.
+pub fn led_round(a: V3, b: V3) -> Vec<V3> {
+    let turn = (a[0] * b[1] - a[1] * b[0]).atan2(a[0] * b[0] + a[1] * b[1]);
+    let steps = (turn.abs() / (0.25 * PI)).ceil().max(1.0) as usize;
+    let (from, [ra, rb]) = (a[1].atan2(a[0]), [a, b].map(|p| p[0].hypot(p[1])));
+    let at = |k: usize| {
+        let f = k as f64 / steps as f64;
+        let (sin, cos) = (from + f * turn).sin_cos();
+        let r = ra + f * (rb - ra);
+        [r * cos, r * sin, a[2] + f * (b[2] - a[2])]
+    };
+    (0..=steps).map(at).collect()
+}
+
 /// A smooth line through `points` (Catmull and Rom's), `pieces` from each to the next.
 pub fn smooth(points: &[V3], pieces: usize) -> Vec<V3> {
     let Some(last) = points.last() else { return Vec::new() };
@@ -539,6 +554,20 @@ mod tests {
     fn a_drives_give_is_drawn_larger_and_a_slip_is_not() {
         assert!((give(0.5, 0.49998, 100.0) - 0.498).abs() < 1e-12 && give(0.5, 0.49998, 1.0) == 0.49998);
         assert!((give(0.5, 0.495, 100.0) - (0.495 - 0.099)).abs() < 1e-12);
+    }
+
+    /// From the x axis to 170 degrees at 1 m, by hand in steps of 42.5 degrees: every point 1 m from the middle, rising
+    /// evenly, the last where it should end; to 190 degrees it goes round the other side.
+    #[test]
+    fn a_cable_is_led_round_the_middle() {
+        let at = |deg: f64, z: f64| [deg.to_radians().cos(), deg.to_radians().sin(), z];
+        for (deg, by_hand) in [(170.0, 42.5), (190.0, -42.5)] {
+            let way = led_round([1.0, 0.0, 0.0], at(deg, 0.4));
+            assert_eq!(way.len(), 5);
+            for (k, p) in way.iter().enumerate() {
+                assert!(norm(sub(*p, at(k as f64 * by_hand, 0.1 * k as f64))) < 1e-12, "{deg}, {k}: {p:?}");
+            }
+        }
     }
 
     /// A chain of 1 m and a radius of 0.05 m: its runs are 1 - 0.05 pi = 0.842920 m. With the moving end 0.3 m on, the loop

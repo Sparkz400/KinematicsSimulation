@@ -1363,7 +1363,7 @@ impl Machine for LinkageMachine {
             };
             let from = 0.5 * self.rod_spacing + 0.02;
             let plug = draw::swing_drive(&mut out.parts, shoulder, [0.0, -1.0, 0.0], up, 2.0 * from, 0.08, motor);
-            draw::motor_cable(&mut out.parts, &[plug[0], plug[1], [0.5 * plug[1][0], 0.12, 0.15], [0.0, 0.05, 0.12]]);
+            draw::motor_cable(&mut out.parts, &[plug[0], plug[1], [0.5 * plug[1][0], 0.12, 0.15], [0.0, 0.05, 0.13]]);
             out.parts.push(Part::new("arm", Shape::Segment { to: arm_end, width: 0.04 }, shoulder, [0.2, 0.22, 0.26]));
             let platform_end = [p[0] + side * self.platform_radius, 0.0, p[1]];
             let rot = draw::facing(tangent, up);

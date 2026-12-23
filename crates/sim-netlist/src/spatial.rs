@@ -491,7 +491,10 @@ impl Delta {
                 color,
             };
             let plug = draw::swing_drive(&mut out.parts, shoulder, tangent, up, 1.2 * ARM_WIDTH, 0.08, motor);
-            draw::motor_cable(&mut out.parts, &[plug[0], plug[1], at(0.75 * self.base_radius, 0.15), [0.0, 0.0, 0.16]]);
+            // Up through the plate and round its middle, where a fourth motor may stand, to a box on it.
+            let mut way = plug.to_vec();
+            way.extend(draw::led_round(at(0.75 * self.base_radius, 0.13), self.cable_box()));
+            draw::motor_cable(&mut out.parts, &way);
             let bent = draw::bent_bar(shoulder, straight, arm_end, if self.bending.is_some() { 6 } else { 1 });
             draw::line(&mut out.parts, "arm", &bent, ARM_WIDTH, [0.2, 0.22, 0.26]);
             let pair = &rods[2 * k..2 * k + 2];
@@ -563,6 +566,13 @@ impl Delta {
     /// The height of the floor that what breaks off falls to: under the platform and its payload at its lowest.
     fn ground(&self) -> f64 {
         sim_core::scene::lowest(&self.on_platform([0.0, 0.0, self.axes[2].min]))
+    }
+
+    /// Where the motors' cables end: on the plate, between the first two arms.
+    pub fn cable_box(&self) -> V3 {
+        let ((c, sn), r) = (self.legs.azimuth[0], 0.9 * self.base_radius);
+        let (sin, cos) = (std::f64::consts::PI / 3.0).sin_cos();
+        [r * (c * cos - sn * sin), r * (sn * cos + c * sin), 0.13]
     }
 
     /// Upper arm k from its shoulder to its end, as `scene` draws it: the legs' elbow is at e, the arm's end at the base

@@ -101,8 +101,9 @@ impl Arm {
     }
 
     /// The motor of joint k and its gear: the gear at the joint, the motor on the link before it. A joint that turns across
-    /// its links has the motor beside them, on its axis; one that turns along them, or slides, has it beside the link.
-    fn joint_drive(&self, k: usize, full: &[f64], rotor: f64, bend: &[Move], out: &mut Vec<Part>) -> [V3; 2] {
+    /// its links has the motor beside them, on its axis; one that turns along them, or slides, has it beside the link. Gives
+    /// that link and the motor's plug.
+    fn joint_drive(&self, k: usize, full: &[f64], rotor: f64, bend: &[Move], out: &mut Vec<Part>) -> (usize, [V3; 2]) {
         let b = self.motor_body(k);
         let frames = self.chain.frames(full);
         let ends = self.link_ends(full);
@@ -183,7 +184,7 @@ impl Arm {
             p.pos = moved(&by, p.pos);
             p.rot = compose(&by.0, &p.rot);
         });
-        plug.map(|p| moved(&by, p))
+        (seat, plug.map(|p| moved(&by, p)))
     }
 
     /// The arm at the joints `q`, its links bent by `d`; without `rotors` it is drawn without its drives and cables, all that
@@ -242,8 +243,8 @@ impl Arm {
         self.failures.iter().flat_map(|f| &f.fallen).for_each(|(_, piece)| piece.draw(&mut out.parts));
         let mut plugs = Vec::new();
         for m in (0..rotors.len()).filter(|&m| self.motor_body(m) < standing) {
-            let plug = self.joint_drive(m, &full, rotors[m], &bend, &mut out.parts);
-            plugs.push((self.motor_body(m), plug));
+            let (on, plug) = self.joint_drive(m, &full, rotors[m], &bend, &mut out.parts);
+            plugs.push((on, plug));
             out.labels.push(Label {
                 pos: add(plug[1], [0.0, 0.0, 0.04]),
                 owner_key: MOTOR_KEYS[m],
@@ -298,7 +299,7 @@ impl Arm {
     /// The foot the arm stands on, or the rails its carriage runs on with their rack.
     fn ground(&self, frames: &[(M3, V3)], out: &mut Scene) {
         let (Some((blocks, rails, side, lever)), Some((low, high))) = (self.track, self.chain.bodies[0].limits) else {
-            let foot = 0.05 + 1.8 * self.link_width(0).max(0.13);
+            let foot = self.foot();
             let shape = Shape::Box { size: [foot, foot, 0.05] };
             out.parts.push(Part::new("base", shape, [0.0, 0.0, -0.025], FRAME));
             return;
@@ -357,6 +358,32 @@ impl Arm {
         }
     }
 
+    /// The way of the cables from the floor to the first link: over the foot, or on a track along a cable chain beside the bed
+    /// to the carriage.
+    fn cable_foot(&self, at: V3, out: &mut Vec<Part>) -> Vec<V3> {
+        let (Some((_, rails, side, _)), Some((low, high))) = (self.track, self.chain.bodies[0].limits) else {
+            let foot = 0.5 * self.foot();
+            return vec![[-foot - 0.1, 0.0, -0.04], [-foot - 0.02, 0.0, -0.01], [0.02 - foot, 0.0, 0.015]];
+        };
+        // On the side the motor is not.
+        let (start, radius) = (self.chain.bodies[0].origin_pos, 0.045);
+        let (y, bed) = (-side.signum() * (0.5 * rails + 0.13), start[2] - 0.1);
+        let fixed = [start[0] + 0.5 * (low + high), start[1] + y, bed + 0.02];
+        let (along, length) = ([1.0, 0.0, 0.0], 0.5 * (high - low) + std::f64::consts::PI * radius + 0.1);
+        let end = draw::cable_chain(out, fixed, [at[0], fixed[1], 0.0], along, [0.0, 0.0, 1.0], radius, length);
+        let arm = Shape::Box { size: [0.04, 0.12, 0.012] };
+        let middle = [at[0], at[1] + 0.93 * y, end[2] + 0.018];
+        out.push(Part::new("chain-arm", arm, middle, [0.45, 0.45, 0.48]).seen());
+        let out_by = |x: f64, by: f64| [fixed[0] + x, fixed[1] - side.signum() * by, bed + 0.01];
+        draw::motor_cable(out, &[fixed, out_by(-0.08, 0.02), out_by(-0.12, 0.08)]);
+        vec![end, add(at, [0.0, 0.8 * y, 0.05])]
+    }
+
+    /// How wide the foot is that an arm without a track stands on, m.
+    fn foot(&self) -> f64 {
+        0.05 + 1.8 * self.link_width(0).max(0.13)
+    }
+
     /// The motors' cables together along the links, round each joint with room to turn, down to the foot; the hose of the
     /// gripper with them to the flange.
     fn dress_pack(&self, full: &[f64], bend: &[Move], plugs: &[(usize, [V3; 2])], flange: V3, out: &mut Vec<Part>) {
@@ -376,15 +403,15 @@ impl Arm {
             [0.25, 0.75].map(|f| moved(&on, add(mix(ends[i][0], ends[i][1], f), off)))
         };
         let long = |i: usize| draw::norm(sub(ends[i][1], ends[i][0])) > 0.12;
-        let edge = if self.track.is_some() { add(frames[0].1, [-0.2, 0.0, 0.05]) } else { [-0.18, 0.0, 0.0] };
+        let edge = self.cable_foot(frames[0].1, out);
         let trunk = |to: usize, gap: f64| -> Vec<V3> {
             let links = (0..=to).filter(|&i| long(i) && !(self.track.is_some() && i == 0));
-            std::iter::once(edge).chain(links.flat_map(|i| beside(i, gap))).collect()
+            edge.iter().copied().chain(links.flat_map(|i| beside(i, gap))).collect()
         };
-        for (m, (body, [plug, out_of])) in plugs.iter().enumerate() {
-            let mut way = trunk(*body, 0.02 + 0.004 * m as f64);
+        for (m, (on, [plug, out_of])) in plugs.iter().enumerate() {
+            let mut way = trunk(*on, 0.02 + 0.004 * m as f64);
             // The way past the motor's own plug is left out.
-            while way.len() > 2
+            while way.len() > edge.len().max(2)
                 && draw::norm(sub(way[way.len() - 1], way[way.len() - 2]))
                     > draw::norm(sub(*out_of, way[way.len() - 2]))
             {

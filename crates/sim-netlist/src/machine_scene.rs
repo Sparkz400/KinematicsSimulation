@@ -157,8 +157,10 @@ impl ConfigMachine {
         }
     }
 
-    /// The guides: a beam under each axis nothing carries, a bar the slider rides on along each that others carry.
-    fn guides(&self, q: &[f64], out: &mut Scene) {
+    /// The guides: a beam under each axis nothing carries, a bar the slider rides on along each that others carry. Gives a
+    /// place on the back of the first beam, off its end where a drive sits, for the cables to end at.
+    fn guides(&self, q: &[f64], out: &mut Scene) -> Option<V3> {
+        let mut edge = None;
         let mut beams: Vec<(V3, V3)> = Vec::new();
         for i in 0..self.stroke.len() {
             let e = self.dirs[i];
@@ -188,6 +190,7 @@ impl ConfigMachine {
                 continue;
             }
             beams.push((at, e));
+            edge = edge.or(Some(put([0.15 - 0.5 * stroke, 0.122, -0.06])));
             if let Some(b) = self.beam.as_ref().filter(|b| b.axis == i) {
                 // Bent as under the carriage's weight alone (`BeamMode`), its drop there as the scene asks for it: a simple
                 // span's line under a load a from one end and c from the other, y(x) ~ c x (l^2 - c^2 - x^2) up to it.
@@ -217,6 +220,7 @@ impl ConfigMachine {
             let rail = Shape::Box { size: [stroke + 0.2, 0.018, 0.02] };
             out.parts.push(Part::new("rail", rail, put([0.0, 0.032, -0.022]), STEEL).facing(frame).seen());
         }
+        edge
     }
 
     pub(super) fn draw(&self, s: &[f64], out: &mut Scene) {
@@ -235,7 +239,8 @@ impl ConfigMachine {
             let to = add(from, self.turned_by(&t.rotaries, q, t.tool));
             out.parts.push(Part::new("tool", Shape::Segment { to, width: 0.015 }, from, [0.85, 0.2, 0.2]));
         }
-        self.guides(q, out);
+        // The cables end in a box on the beam; without one beside the machine.
+        let edge = self.guides(q, out).unwrap_or([-0.2, 0.25, -0.12]);
         for (b, body) in self.bodies.iter().enumerate() {
             let (at, shade) = (self.body_scene_at(body, q), 0.2 + 0.1 * b as f32);
             let slider = Shape::Box { size: [0.16, 0.05, 0.03] };
@@ -250,8 +255,6 @@ impl ConfigMachine {
             }
             out.parts.push(Part::new("carriage", slider, at, color).facing(rot));
         }
-        // The cables end in a box at the machine's edge.
-        let edge = [-0.2, 0.25, -0.12];
         for kk in 0..m {
             let before = out.parts.len();
             let at = match &self.direct[kk] {

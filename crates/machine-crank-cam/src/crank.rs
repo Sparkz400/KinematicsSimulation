@@ -334,11 +334,11 @@ impl Mechanism for SliderCrank {
             let load = Shape::Box { size: [0.06, 0.08, 0.1] };
             parts.push(Part::new("payload", load, [x + 0.09, 0.0, 0.0], LOAD));
         }
-        let edge = [[-0.02, 0.3, -bed], [0.0, 0.34, -bed - 0.04]];
-        motor_behind(&mut parts, [0.0, 0.09, 0.0], rotors[0], &edge);
+        motor_behind(&mut parts, [0.0, 0.09, 0.0], rotors[0], &[]);
         let tilt = sim_core::draw::inclined(self.beta);
         let at = |a: f64, b: f64| sim_core::draw::apply(&tilt, [a, 0.0, b]);
         out.parts.extend(parts.into_iter().map(|p| p.carried(&tilt, [0.0; 3])));
+        cable_to_floor(&mut out.parts, &tilt, [0.0, 0.09, 0.0]);
         out.labels.push(Label {
             pos: at(0.0, web + 0.08),
             owner_key: "motor-joint-1",
