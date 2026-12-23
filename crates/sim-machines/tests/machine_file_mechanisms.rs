@@ -520,8 +520,7 @@ fn a_broken_mechanism_is_refused_with_its_key_and_line() {
         let broken = text.replacen(from, to, 1);
         assert_ne!(broken, text, "the change applies");
         sim_netlist::from_text(&broken, true, "broken", &known, sim_machines::build_arm)
-            .err()
-            .expect("a broken file loaded")
+            .expect_err("a broken file loaded")
     };
     let (e, line) = refused("values = \"screw_z\"", "valeus = \"screw_z\"");
     assert_eq!(
