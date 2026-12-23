@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:open-drive-catalogue:schema:1:holding_brake",
+  "$comment": "Schema 1 of the catalogue. Every value in SI units, given in each number's \"unit\"; an empty CSV field is a value the source does not give.",
+  "title": "holding_brake",
+  "description": "A spring applied brake, open when energised.",
+  "type": "object",
+  "required": [
+    "part_number"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "part_number": {
+      "type": "string"
+    },
+    "vendor": {
+      "type": "string"
+    },
+    "series": {
+      "type": "string"
+    },
+    "type": {
+      "type": "string"
+    },
+    "size": {
+      "type": "string"
+    },
+    "kind": {
+      "type": "string"
+    },
+    "holding_torque_nm": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N m",
+      "description": "Nominal braking torque."
+    },
+    "torque_tolerance_low": {
+      "type": "number",
+      "unit": "1",
+      "description": "Lowest torque over the nominal one, less 1."
+    },
+    "torque_tolerance_high": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "1",
+      "description": "Highest torque over the nominal one, less 1."
+    },
+    "power_w": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "W"
+    },
+    "max_speed_rad_s": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "rad/s"
+    },
+    "inertia_kgm2": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg m2",
+      "description": "What turns with the shaft: rotor and hub."
+    },
+    "mass_kg": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg"
+    },
+    "engage_delay_s": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "s",
+      "description": "From current off to the nominal torque, switched on the DC side."
+    },
+    "release_delay_s": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "s",
+      "description": "From current on to open."
+    },
+    "source": {
+      "type": "string"
+    }
+  }
+}

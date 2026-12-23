@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:open-drive-catalogue:schema:1:roller_chain",
+  "$comment": "Schema 1 of the catalogue. Every value in SI units, given in each number's \"unit\"; an empty CSV field is a value the source does not give.",
+  "title": "roller_chain",
+  "description": "A roller chain to ISO 606.",
+  "type": "object",
+  "required": [
+    "part_number"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "part_number": {
+      "type": "string"
+    },
+    "vendor": {
+      "type": "string"
+    },
+    "series": {
+      "type": "string"
+    },
+    "strands": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "1"
+    },
+    "pitch_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m"
+    },
+    "inner_width_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m"
+    },
+    "roller_diameter_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m"
+    },
+    "pin_diameter_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m"
+    },
+    "plate_height_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m"
+    },
+    "transverse_pitch_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m",
+      "description": "Between the strands of a multiple chain."
+    },
+    "min_tensile_strength_n": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N",
+      "description": "Breaking load at least; not a load for running."
+    },
+    "mean_tensile_strength_n": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N"
+    },
+    "mass_kg_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg/m"
+    },
+    "bearing_area_m2": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m2",
+      "description": "Pin times bush: the joint's area."
+    },
+    "source": {
+      "type": "string"
+    }
+  }
+}

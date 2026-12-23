@@ -1,0 +1,23 @@
+schema_version = 1
+class = "stepper_motor"
+table = "torque_curve"
+key = ["part_number", "quantity", "speed_rad_s"]
+default_source = "emmt_2026"
+notes = '''
+Read by: the test that compares the stepper model's pull-out torque with the maker's (sim-components tests of catalog/steppers.rs);
+the check stepper_motors_agree_with_their_own_physics.
+The curve "[2] Peak torque at 48V DC" of each EMMT-ST: ten points, the corners of the line in the PDF's vector drawing, so
+the reading error is that of the drawing (the ends lie on the printed peak torque within 1 % and on the printed largest speed within 1 r/min).
+Festo calls it "typical motor characteristic curve with nominal voltage and optimal motor controller", without field
+weakening. The other curves of the graphs (24 V, field weakened, nominal torque) are not here. The EMMS-ST has curves on a
+logarithmic speed axis; they are not here either.
+'''
+
+[[sources]]
+id = "emmt_2026"
+document = 'Festo, catalogue "Stepper motors EMMT-ST", English'
+date = "2026-09"
+locator = 'pages 11 to 13: torque M as a function of rotational speed n, curve [2]'
+method = "script:tools/extract_festo_steppers.py"
+url = "https://ftp.festo.com/Public/PNEUMATIC/SOFTWARE_SERVICE/Documentation/2026/EN/EMMT-ST_EN.PDF"
+retrieved = "2026-12-23"

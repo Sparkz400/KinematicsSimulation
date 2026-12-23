@@ -1,0 +1,24 @@
+schema_version = 1
+class = "holding_brake"
+key = ["part_number"]
+default_source = "k891_v18"
+notes = '''
+Read by: parts.brake (sim-components catalog/brakes.rs); the check mayr_brakes_are_plausible.
+ROBA-stop-M: spring applied brakes, opened by current. Two kinds per size: 891.10 the holding brake, 891.01 the standard brake with its
+nominal torque. part_number is series, size and type.
+holding_torque_nm: nominal braking torque M_N; its tolerance is +40 % / -20 % (footnote 1.1).
+inertia_kgm2: rotor and hub at the largest bore (metal rotor), table 5. mass_kg: the table prints one weight per size.
+engage_delay_s: connection time t1, switched on the DC side; printed for the standard brake only and empty for the holding
+  brake. Switched on the AC side it is about ten times as long. release_delay_s: separation time t2; for the holding brake
+  1.4 times the standard brake's, by footnote 2 of table 6. Size 1000: with overexcitation (footnote 3).
+Kept out: the torque adjustments of table 3 (the size 250 row of type 891._8 is printed as 30 Nm, a lost digit).
+'''
+
+[[sources]]
+id = "k891_v18"
+document = 'Chr. Mayr, ROBA-stop-M, K.891.V18.EN'
+date = "2021-04-14"
+locator = 'page 4 (technical data), page 8 table 5 (moment of inertia), page 12 table 6 (switching times)'
+method = "script:tools/extract_mayr.py"
+url = "https://www.mayr.com/produkte/dokumentationen/bremsen/roba-stop-m/k_891_v18_en_14_04_2021.pdf"
+retrieved = "2026-12-23"

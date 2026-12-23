@@ -1,0 +1,48 @@
+schema_version = 1
+class = "stepper_motor"
+key = ["part_number"]
+default_source = "emmt_2026"
+notes = '''
+Read by: parts.motor of a stepper axis (sim-components catalog/steppers.rs); the check stepper_motors_agree_with_their_own_physics.
+Festo's two-phase hybrid stepper motors, one row per size and length. part_number is the type without encoder, brake and
+plug (EMMT-ST-42-S-RMB is a row EMMT-ST-42-S with encoder and brake).
+Which current is meant: the documents do not say it. The numbers do: the speed at which the printed phase voltage constant
+takes up the voltage is the printed largest speed when the constant is an RMS value, max. speed x Ke = 48 V / sqrt(2) =
+33.9 V (EMMT-ST-42-L: 335.1 rad/s x 0.1012 V s/rad = 33.9 V), and the motor constant is then about sqrt(2) Ke per ampere of
+the current vector's amplitude. So the currents are amplitudes.
+rated_current_a: "Nominal motor current". stall_current_a: "Continuous stall current" (EMMS-ST: not printed).
+holding_torque_nm: "Motor holding torque". The motor constant times the stall current gives it within 13 %.
+Looks odd: the holding torque of the EMMS-ST-87-M, 5.9 Nm, is two thirds of sqrt(2) Ke times the rated current; the other six are within 25 %.
+max_speed_rad_s: "Max. rotational speed" at 48 V without load. phase_inductance_h: "Phase winding inductance".
+detent_torque_nm: empty. Festo prints no detent torque for either series. pole_pairs of the EMMS-ST: 50, from the step
+  angle of 1.8 degrees (2 phases x 2 polarities x 50 teeth = 200 steps), as printed for the EMMT-ST.
+brake_release_delay_s: "Brake separation time". brake_engage_delay_s: "Brake closing time"; for the EMMS-ST only "Response
+  delay 2/6 ms" is printed, whose two values are not named, and the field is empty.
+Looks wrong, kept as printed: the phase winding inductance of the EMMT-ST-42-S, 0.3 mH. Its cross inductance Lq is 3 mH and
+  its electrical time constant 1.4 ms x 2.1 ohm = 2.9 mH; for the other six motors the winding inductance is Lq. The
+  simulator reads Lq where it is printed.
+The voltage constant of the EMMS-ST-57-M (25.5 mV min) puts its largest speed at 1331 r/min, not the printed 1940.
+'''
+
+[[sources]]
+id = "emmt_2026"
+document = 'Festo, catalogue "Stepper motors EMMT-ST", English'
+date = "2026-09"
+locator = 'pages 4 to 8: general technical data per flange size, brakes, moment of inertia, weight'
+method = "script:tools/extract_festo_steppers.py"
+url = "https://ftp.festo.com/Public/PNEUMATIC/SOFTWARE_SERVICE/Documentation/2026/EN/EMMT-ST_EN.PDF"
+retrieved = "2026-12-23"
+
+[[sources]]
+id = "emms_2023"
+document = 'Festo, catalogue "Stepper motors EMMS-ST", English'
+date = "2023-06"
+locator = 'pages 4 and 5: general technical data, weights'
+method = "script:tools/extract_festo_steppers.py"
+url = "https://ftp.festo.com/Public/PNEUMATIC/SOFTWARE_SERVICE/Documentation/2026/EN/EMMS-ST_EN.PDF"
+retrieved = "2026-12-23"
+
+[[provenance]]
+rows = ["EMMS-ST-28-L", "EMMS-ST-42-S", "EMMS-ST-57-S", "EMMS-ST-57-M", "EMMS-ST-87-S", "EMMS-ST-87-M", "EMMS-ST-87-L"]
+fields = ["vendor", "series", "flange_m", "pole_pairs", "step_angle_rad", "dc_link_voltage_v", "holding_torque_nm", "rated_current_a", "max_speed_rad_s", "phase_voltage_constant_v_s_rad", "phase_resistance_ohm", "phase_inductance_h", "rotor_inertia_kgm2", "rotor_inertia_with_brake_kgm2", "mass_kg", "mass_with_brake_kg", "brake_torque_nm", "brake_release_delay_s"]
+source = "emms_2023"

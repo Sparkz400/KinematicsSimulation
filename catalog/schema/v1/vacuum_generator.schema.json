@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:open-drive-catalogue:schema:1:vacuum_generator",
+  "$comment": "Schema 1 of the catalogue. Every value in SI units, given in each number's \"unit\"; an empty CSV field is a value the source does not give.",
+  "title": "vacuum_generator",
+  "description": "A vacuum ejector.",
+  "type": "object",
+  "required": [
+    "part_number"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "part_number": {
+      "type": "string"
+    },
+    "vendor": {
+      "type": "string"
+    },
+    "series": {
+      "type": "string"
+    },
+    "characteristic": {
+      "type": "string"
+    },
+    "nozzle_diameter_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m"
+    },
+    "max_vacuum": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "1",
+      "description": "Best vacuum as a part of the ambient pressure."
+    },
+    "max_vacuum_at_supply_pa": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "Pa",
+      "description": "Gauge supply pressure of max_vacuum."
+    },
+    "max_suction_flow_m3_s": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m3/s",
+      "description": "Free air drawn in at no vacuum."
+    },
+    "max_suction_flow_at_supply_pa": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "Pa",
+      "description": "Gauge supply pressure of max_suction_flow_m3_s."
+    },
+    "vent_time_1_litre_s": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "s",
+      "description": "Time to bring 1 litre from the working vacuum down to vent_residual_vacuum_pa after the supply is switched off."
+    },
+    "vent_residual_vacuum_pa": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "Pa"
+    },
+    "source": {
+      "type": "string"
+    }
+  }
+}

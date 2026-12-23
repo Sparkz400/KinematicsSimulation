@@ -1,0 +1,207 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:open-drive-catalogue:schema:1:stepper_motor",
+  "$comment": "Schema 1 of the catalogue. Every value in SI units, given in each number's \"unit\"; an empty CSV field is a value the source does not give.",
+  "title": "stepper_motor",
+  "description": "A two-phase hybrid stepper motor. Currents are the amplitude of the current vector (what the maker's drive is set to); the phase's peak in microstepping. Table torque_curve: torque over speed.",
+  "type": "object",
+  "required": [
+    "part_number"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "part_number": {
+      "type": "string"
+    },
+    "vendor": {
+      "type": "string"
+    },
+    "series": {
+      "type": "string"
+    },
+    "flange_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m"
+    },
+    "pole_pairs": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "1",
+      "description": "Rotor teeth: 50 for a 1.8 degree motor."
+    },
+    "step_angle_rad": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "rad"
+    },
+    "dc_link_voltage_v": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "V"
+    },
+    "holding_torque_nm": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N m",
+      "description": "Torque the energised motor holds at standstill, at the stall current where one is printed, else at the rated current."
+    },
+    "rated_current_a": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "A"
+    },
+    "stall_current_a": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "A"
+    },
+    "max_current_a": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "A"
+    },
+    "rated_torque_nm": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N m"
+    },
+    "rated_speed_rad_s": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "rad/s"
+    },
+    "max_torque_nm": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N m"
+    },
+    "max_speed_rad_s": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "rad/s",
+      "description": "Speed where the back-EMF takes the whole DC voltage."
+    },
+    "max_speed_mechanical_rad_s": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "rad/s"
+    },
+    "detent_torque_nm": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N m",
+      "description": "Torque of the motor without current."
+    },
+    "torque_constant_nm_a": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N m/A",
+      "description": "The maker's motor constant: torque over the current vector's amplitude."
+    },
+    "phase_voltage_constant_v_s_rad": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "V s/rad",
+      "description": "RMS voltage of one phase over the shaft speed; its peak, times sqrt(2), is about the torque constant."
+    },
+    "phase_resistance_ohm": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "ohm"
+    },
+    "phase_inductance_h": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "H"
+    },
+    "phase_inductance_d_h": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "H",
+      "description": "Along the magnet (longitudinal)."
+    },
+    "phase_inductance_q_h": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "H",
+      "description": "Across the magnet."
+    },
+    "thermal_time_constant_s": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "s"
+    },
+    "rotor_inertia_kgm2": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg m2"
+    },
+    "rotor_inertia_with_brake_kgm2": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg m2"
+    },
+    "mass_kg": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg"
+    },
+    "mass_with_brake_kg": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg"
+    },
+    "brake_torque_nm": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N m"
+    },
+    "brake_engage_delay_s": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "s"
+    },
+    "brake_release_delay_s": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "s"
+    },
+    "source": {
+      "type": "string"
+    }
+  },
+  "$defs": {
+    "torque_curve": {
+      "type": "object",
+      "required": [
+        "part_number",
+        "speed_rad_s"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "part_number": {
+          "type": "string"
+        },
+        "quantity": {
+          "type": "string",
+          "description": "What the curve is: peak_torque_48v, the peak torque at 48 V DC without field weakening."
+        },
+        "speed_rad_s": {
+          "type": "number",
+          "minimum": 0,
+          "unit": "rad/s"
+        },
+        "torque_nm": {
+          "type": "number",
+          "minimum": 0,
+          "unit": "N m"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "description": "Torque over speed as the maker's graph has it."
+    }
+  }
+}

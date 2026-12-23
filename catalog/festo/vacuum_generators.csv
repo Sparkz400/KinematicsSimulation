@@ -1,0 +1,17 @@
+part_number,vendor,series,characteristic,nozzle_diameter_m,max_vacuum,max_vacuum_at_supply_pa,max_suction_flow_m3_s,max_suction_flow_at_supply_pa,vent_time_1_litre_s,vent_residual_vacuum_pa
+VN-05-H,festo,VN,high vacuum standard,0.00045,0.88,450000,0.00010333333333333334,210000,4.8,5000
+VN-07-H,festo,VN,high vacuum standard,0.0007,0.88,470000,0.0002666666666666667,210000,1.9,5000
+VN-10-H,festo,VN,high vacuum standard,0.00095,0.89,450000,0.0004166666666666667,310000,1.1,5000
+VN-14-H,festo,VN,high vacuum standard,0.0014,0.88,500000,0.0008600000000000001,510000,0.5,5000
+VN-20-H,festo,VN,high vacuum standard,0.002,0.92,350000,0.0016333333333333334,200000,0.2,5000
+VN-30-H,festo,VN,high vacuum standard,0.003,0.93,370000,0.0031000000000000003,300000,0.1,5000
+VN-05-M,festo,VN,high vacuum inline,0.00045,0.86,600000,0.00010166666666666667,630000,4.7,5000
+VN-07-M,festo,VN,high vacuum inline,0.0007,0.86,580000,0.00022500000000000002,700000,2.1,5000
+VN-10-M,festo,VN,high vacuum inline,0.00095,0.86,580000,0.00046666666666666666,500000,0.96,5000
+VN-05-L,festo,VN,high suction rate standard,0.00045,,,0.00026166666666666667,500000,1.7,5000
+VN-07-L,festo,VN,high suction rate standard,0.0007,,,0.0006466666666666667,620000,0.5,5000
+VN-10-L,festo,VN,high suction rate standard,0.00095,,,0.0010450000000000001,400000,0.46,5000
+VN-14-L,festo,VN,high suction rate standard,0.0014,,,0.0015,800000,0.25,5000
+VN-20-L,festo,VN,high suction rate standard,0.002,,,0.0031333333333333335,300000,0.15,5000
+VN-30-L,festo,VN,high suction rate standard,0.003,,,0.0056500000000000005,600000,0.1,5000
+VN-05-N,festo,VN,high suction rate inline,0.00045,,,0.0002,600000,1.57,5000

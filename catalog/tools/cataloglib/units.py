@@ -1,7 +1,7 @@
 """Unit conversions from the units vendor documents print to SI, and back, for the column maps of `legacy.py`.
 
 A conversion by a power of ten is done in decimal, so that 0.093 kg cm2 becomes 0.0000093 kg m2 and not
-9.300000000000001e-06. A conversion through pi (r/min, arcmin) is done in binary and written with 17 significant
+9.300000000000001e-06. A conversion through pi (r/min, arcmin) or a third (l/min) is done in binary and written with 17 significant
 digits, which reads back to the same double.
 """
 
@@ -20,6 +20,12 @@ CONVERSIONS = {
     "minute": (Decimal("60"), True),       # min -> s
     "per_100_mm": (Decimal("10"), True),   # kg per 100 mm -> kg/m
     "ten": (Decimal("10"), True),          # Festo's motor factor per kg cm2, times 1e-3 -> per kg m2
+    "square_centi": (Decimal("1e-4"), True),  # cm2 -> m2
+    "cubic_centi": (Decimal("1e-6"), True),   # cm3 -> m3
+    "dm3_s_bar": (Decimal("1e-8"), True),  # sonic conductance: dm3/(s bar) -> m3/(s Pa)
+    "bar": (Decimal("1e5"), True),         # bar -> Pa
+    "litre_minute": (1 / 60000, False),    # l/min -> m3/s
+    "degree": (math.pi / 180, False),      # degree -> rad
     "rpm": (math.pi / 30, False),          # r/min -> rad/s
     "arcmin": (math.pi / 10800, False),    # arcmin -> rad
     "per_arcmin": (10800 / math.pi, False),  # N m/arcmin -> N m/rad

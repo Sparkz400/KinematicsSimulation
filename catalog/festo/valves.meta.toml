@@ -1,0 +1,25 @@
+schema_version = 1
+class = "pneumatic_valve"
+key = ["part_number"]
+default_source = "datasheets_2026"
+notes = '''
+Read by: parts.valve (sim-components catalog/pneumatics.rs); the check festo_valves_agree_with_iso_6358.
+Solenoid valves VUVS-L20 (G1/8) and VUVS-L25 (G1/4) without plug, and the proportional directional control valves MPYE
+with a 0 to 10 V set value (those with 4 to 20 mA have the same flow). One data sheet per part number; the printed "C value" [l/sbar] is
+the sonic conductance dm3/(s bar) and "b value" the critical pressure ratio of ISO 6358.
+nominal_flow_m3_s: "Standard nominal flow rate", 6 bar to 5 bar; for the VUVS it is up to a third below what C and b give.
+switch_on_time_s, switch_off_time_s of a valve with a spring; switchover_time_s ("Switching time reversal") of a valve with two coils.
+MPYE: "Limit frequency" and "Max. hysteresis"; they have no switching time. The sheets carry the day they are fetched, not an edition.
+Kept as printed: VUVS-L25-P53C-MD-G14-F8 weighs 430 g, its twin with the other manual override 324 g; 430 g is the weight of the
+  valve with plug.
+Not here: the VUVS-L30, whose part numbers are in no document on Festo's file server; the valve terminals VTUG.
+'''
+
+[[sources]]
+id = "datasheets_2026"
+document = 'Festo, data sheets of the part numbers in the column order_number, English'
+date = "2026-12-23"
+locator = '"C value", "b value", "Switching time on / off / reversal", "Limit frequency", "Product weight"'
+method = "script:tools/fetch_festo_valves.py"
+url = "https://ftp.festo.com/public/PNEUMATIC/SOFTWARE_SERVICE/DataSheet/EN_GB/575250.pdf"
+retrieved = "2026-12-23"

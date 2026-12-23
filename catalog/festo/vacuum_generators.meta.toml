@@ -1,0 +1,21 @@
+schema_version = 1
+class = "vacuum_generator"
+key = ["part_number"]
+default_source = "vn_2025"
+notes = '''
+Read by: parts.ejector (sim-components catalog/pneumatics.rs); the check festo_cups_and_ejectors_are_plausible.
+Vacuum generators VN by nozzle and ejector characteristic; housing and connections do not change the values. part_number is the type up to there.
+max_vacuum: "Max. vacuum" [%] of the high vacuum kinds H and M. For L and N (high suction rate) the text gives none, only a graph: empty.
+vent_time_1_litre_s: "Pressurisation time at nominal operating pressure 6 bar (for 1 l volume)", the time to bring the vacuum down to
+  0.05 bar after the supply is switched off. The evacuation time is printed as a graph only.
+max_suction_flow_m3_s: against atmosphere, at the supply pressure of the next column.
+'''
+
+[[sources]]
+id = "vn_2025"
+document = 'Festo, catalogue "Vacuum generators VN", English'
+date = "2025-09"
+locator = 'page 15: performance data, high vacuum and high suction rate'
+method = "script:tools/extract_festo_vacuum.py"
+url = "https://ftp.festo.com/Public/PNEUMATIC/SOFTWARE_SERVICE/Documentation/2025/EN/VN_EN.PDF"
+retrieved = "2026-12-23"

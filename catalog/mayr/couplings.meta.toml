@@ -1,0 +1,49 @@
+schema_version = 1
+class = "coupling"
+key = ["part_number"]
+default_source = "k950_v17"
+notes = '''
+Read by: parts.coupling (sim-components catalog/couplings.rs); the check mayr_couplings_agree_with_their_own_sums.
+ROBA-DS: disk pack couplings, single-jointed, two hubs and one disk pack: sizes 3 to 15 with clamping hubs (type 950.440), sizes 16
+  to 160 with disk pack HT and key hubs (type 952.000). ROBA-ES: jaw couplings with an elastomeric element, two clamping hubs
+  (type 940._00._), one row per hardness of the element. part_number is put together from series, size and hardness; mayr's
+  order number also has the bores.
+max_torque_nm: ROBA-DS peak torque T_KS (at most 10^5 load cycles in one direction), ROBA-ES T_K max.
+torsional_stiffness_nm_rad: C_T of the disk pack (one pack: the whole single-jointed coupling); ROBA-ES the static C_T.
+  A double-jointed coupling with connection plate has half of it.
+inertia and mass: per hub at its largest bore and per disk pack or element, as printed. ROBA-ES also prints the whole
+  coupling ("Single-joint short"), which is two hubs and the element for every size to the rounding.
+Kept as printed: the dynamic stiffness of the 72 Sh D element is below that of 64 Sh D for the sizes 19 and 24, while
+  the static one is above.
+Not here: disk pack HF, shrink disk hubs, double-jointed couplings, sizes above 160 of ROBA-DS; the key hubs of ROBA-ES.
+'''
+
+[[sources]]
+id = "k950_v17"
+document = 'Chr. Mayr, ROBA-DS, K.950.V17.EN'
+date = "2021-06-30"
+locator = 'pages 8 (type 950.440) and 14 (type 952.000): technical data, moments of inertia, weights'
+method = "script:tools/extract_mayr.py"
+url = "https://www.mayr.com/produkte/dokumentationen/kupplungen/roba-ds/k_950_v17_en_30_06_2021.pdf"
+retrieved = "2026-12-23"
+
+[[sources]]
+id = "k940_v19"
+document = 'Chr. Mayr, ROBA-ES, K.940.V19.EN'
+date = "2022-04-28"
+locator = 'pages 10 (clamping hubs) and 24 (torques, spring rigidity)'
+method = "script:tools/extract_mayr.py"
+url = "https://www.mayr.com/produkte/dokumentationen/kupplungen/roba-es/k_940_v19_en_28-04-2022.pdf"
+retrieved = "2026-12-23"
+
+[[provenance]]
+rows = [
+    "ROBA-ES-14-80ShA", "ROBA-ES-14-92ShA", "ROBA-ES-14-98ShA", "ROBA-ES-14-64ShD", "ROBA-ES-19-80ShA", "ROBA-ES-19-92ShA", "ROBA-ES-19-98ShA",
+    "ROBA-ES-19-64ShD", "ROBA-ES-19-72ShD", "ROBA-ES-24-80ShA", "ROBA-ES-24-92ShA", "ROBA-ES-24-98ShA", "ROBA-ES-24-64ShD", "ROBA-ES-24-72ShD",
+    "ROBA-ES-28-80ShA", "ROBA-ES-28-92ShA", "ROBA-ES-28-98ShA", "ROBA-ES-28-64ShD", "ROBA-ES-28-72ShD", "ROBA-ES-38-80ShA", "ROBA-ES-38-92ShA",
+    "ROBA-ES-38-98ShA", "ROBA-ES-38-64ShD", "ROBA-ES-38-72ShD", "ROBA-ES-42-80ShA", "ROBA-ES-42-92ShA", "ROBA-ES-42-98ShA", "ROBA-ES-42-64ShD",
+    "ROBA-ES-42-72ShD", "ROBA-ES-48-80ShA", "ROBA-ES-48-92ShA", "ROBA-ES-48-98ShA", "ROBA-ES-48-64ShD", "ROBA-ES-48-72ShD", "ROBA-ES-55-80ShA",
+    "ROBA-ES-55-92ShA", "ROBA-ES-55-98ShA", "ROBA-ES-55-64ShD", "ROBA-ES-65-80ShA", "ROBA-ES-65-92ShA", "ROBA-ES-65-98ShA", "ROBA-ES-65-64ShD",
+]
+fields = ["vendor", "series", "type", "size", "element", "rated_torque_nm", "max_torque_nm", "torsional_stiffness_nm_rad", "dynamic_torsional_stiffness_nm_rad", "hub_inertia_kgm2", "element_inertia_kgm2", "inertia_kgm2", "hub_mass_kg", "element_mass_kg", "mass_kg", "max_speed_rad_s", "bore_min_m", "bore_max_m"]
+source = "k940_v19"

@@ -1,0 +1,19 @@
+schema_version = 1
+class = "pinion"
+table = "rack"
+key = ["part_number"]
+default_source = "rack_2026"
+notes = '''
+Read by: parts.rack (sim-components catalog/racks.rs); the check neugart_pinions_and_racks_agree_with_their_geometry.
+The racks NRS in quality 6, hardened and ground: -R1 helical (19.5283 degrees, right-hand), -L0 straight. part_number is the product code,
+order_number the article number. Quality 6 is printed without a pitch error in micrometres.
+'''
+
+[[sources]]
+id = "rack_2026"
+document = 'Neugart, catalogue chapter "Rack and pinion", Neugart Rack System, English'
+date = "2026-05"
+locator = 'pages 160 (helical) and 161 (straight): dimensions, article numbers and weights'
+method = "script:tools/extract_neugart_rack.py"
+url = "https://cdn.neugart.com/fileadmin/user_upload/Downloads/Catalog_Chapters/05_2026/Ritzel/Neugart-Rack-System_2026_05_EN.pdf"
+retrieved = "2026-12-23"
