@@ -266,7 +266,7 @@ placeholder or a value no tag names, which a run with `--bands` tests at their b
 | `settling-angle` | `dwell_angle_error_peak_rad` | `ratings.settling_tolerance_rad` | rad |
 | `tracking` | `tracking_error_peak_m` | `ratings.tracking_tolerance_m` (no shipped config sets it) | m |
 | `tracking-angle` | `tracking_angle_error_peak_rad` | `ratings.tracking_tolerance_rad` (no shipped config sets it) | rad |
-| `gripper-hold` | the most the held part asks of a vacuum cup, m (a_z + g) + m |a_xy| / μ (with `effects.gripper_time`) | its hold A p_hold over `ratings.gripper_safety_factor` | N |
+| `gripper-hold` | the most the held part asks of a vacuum cup, m (a_z + g) + m |a_xy| / μ (with a vacuum `[gripper]`) | its hold A p_hold over `ratings.gripper_safety_factor` | N |
 | `belt-tension` | highest belt tension | `ratings.belt_max_tension_n` | N |
 | `belt-least-tension` | lowest belt tension | `ratings.belt_min_tension_n` | N |
 | `gearbox-radial-load` | `radial_load_peak_n` | `ratings.shaft_max_radial_load_n` | N |
@@ -797,7 +797,8 @@ solids, `--faces` the axes there are to choose from, and `--plan selection.toml 
 What to know: serial chains only (arms, gantries), not deltas or other closed loops. The motors, gearboxes and gains of the new
 machine are placeholders until you choose them, and it carries no payload until you enter one (`arm.payload_kg`). The meshes are only drawn: collision checks still use the links as lines. A solid whose surface has gaps is marked,
 and needs a typed mass. Read were files of OpenCascade and hand-made ones; an export of SolidWorks, NX or Inventor has not been tried
-yet. What could not be read is listed.
+yet. What could not be read is listed. Units are the file's own, inches too; a file that names no unit of length is read as mm, and the app, the
+command line and Python (as a warning) say so: compare one dimension before you go on.
 
 ### Why does the cycle take this long?
 
@@ -1678,8 +1679,8 @@ shape_moves = true            # let the input shaper calm the liquid
 ```
 
 `verdicts` then judges the highest wave at the rim (`liquid-spill`). A 100 mm cup, 100 mm deep in water, swings at 3.0 Hz: a move that
-starts at 1.8 m/s² sends the wave up 17 mm, the same move shaped for it 9 mm. The price is time: the shaped move takes up to a
-period longer. The payload's mass has to include the liquid. See [Liquids](model-reference.md#liquids) for where this ends: waves
+starts at 1.8 m/s² sends the wave up 16 mm, the same move shaped for it 9 mm. The price is time: the shaped move takes up to a
+period longer. The payload's mass has to include the liquid. The liquid also pushes back on the machine; its swing is in the motors' torques. See [Liquids](model-reference.md#liquids) for where this ends: waves
 above a tenth of the vessel's width are never called safe.
 
 ## Size a winder
@@ -1901,11 +1902,30 @@ Stop verdict: stop-dc-link: 224.0 / 257.6 ok
 `sim-cli safety delta-d3 --set 'safety.device="scanner"' --set safety.detection_capability_m=0.07` stops the cycle at many moments, takes the
 longest stop, adds the response times of the device, the safety controller and the drives, and gives the distance after ISO 13855:2010 for a
 light curtain, a scanner, a two-hand control or a guard with an interlock. With `safety.distance_m` it checks a distance as mounted. The keys are in
-[`[safety]`](config-reference.md#safety-wiring-and-cabinet). In the app it is the first part of the tab Commissioning, in Python `safety`, over MCP
+[`[safety]`](config-reference.md#safety-wiring-and-cabinet). In the app it is in the tab Commissioning, in Python `safety`, over MCP
 `safety_distance`.
 
 **It is an estimate for the layout, not a safety proof.** The proof needs the stopping time measured on the finished machine and a risk
 assessment, and the 2024 edition of the standard has further allowances that are not in here.
+
+### How exactly the machine has to be built
+
+`sim-cli tolerances delta-linear` answers how far the tool stands off because no rod is exactly as long as on the drawing, no zero is set exactly and no axis is exactly square. It draws 2000 machines within
+their tolerances and gives the mean, and what 95 % and 99.7 % of them keep, at the cycle's start, at 20 poses and over the workspace. Then it says which tolerance has the largest share: that one is worth
+tightening, the others are not.
+
+```toml
+[tolerances]
+class = "f"                   # lengths without their own: ISO 2768-1 fine
+zero_m = 5.0e-5               # how exactly the carriages are set to zero
+[[tolerances.of]]
+key = "geometry.rod_m"        # a dimension with a tolerance of its own
+plus_minus = 5.0e-5
+```
+
+What you leave out is estimated and named in the result; all keys are in [`[tolerances]`](config-reference.md#tolerances). `--poses` and `--samples` change how much is tried. The figure is that of a machine as assembled, without load, heat and play:
+what the parts give under load is in `verdicts` and `error-budget`, and with a `[tolerances]` table in the config `error-budget` shows this one beside them. A machine that was measured and
+[calibrated](#the-real-leg-lengths-and-zero-points) is better. In the app: last part of the tab Commissioning; in Python and over MCP `tolerances`.
 
 ### Cables, fuse and cabinet
 
@@ -2061,21 +2081,23 @@ Conveyor: picks, tracking error during the grip along the belt, parts missed 63.
 
 ```text
 $ sim-cli line examples/line.toml --full 5
-way,kind,name,parts,lost,picked,picks_per_min,busy,pass_s
-quick,belt,in,5397.0,5.2,,,,
-quick,machine,first,,,3769.6,62.83,0.9861,0.9418
-quick,machine,second,,,1622.6,27.04,0.4247,0.9426
-Parts nobody took (95 % confidence): 0.10 % ± 0.05 %
-Picks a minute, all machines together: 89.9 ± 0.8
+way,kind,name,parts,lost,picked,picks_per_min,busy,pass_s,down,blocked,starved,oee
+quick,belt,in,5397.0,5.2,,,,,,,,
+quick,machine,first,,,3769.6,62.83,0.9861,0.9418,0.0000,0.0000,0.0139,0.9513
+quick,machine,second,,,1622.6,27.04,0.4247,0.9426,0.0000,0.0000,0.5753,0.4095
+Parts nobody took (95 % confidence): 0.10 % (0.05 to 0.15 %)
+Picks a minute, all machines together: 89.9 (89.1 to 90.7)
 ...
 Least distance between two machines: first / second: 457 mm (1.85 s)
 ```
 
 - **The quick way** goes from pass to pass with the machines' own pass planner: eight runs of an hour in some seconds. Each run has other parts, and what is said is their mean with its 95 % confidence interval. `--repeats` and `--time` change how many and how long.
 - **`--full S`** also simulates every machine in full, all in step, for S seconds: the least distance between two machines, and each motor's effective and peak torque. The passes of the two ways agree within 2 %.
-- **`--size`** tries the numbers of machines, spacings and belt speeds of the file's `[size]` and names the fewest machines that lose no more than `max_loss` of the parts; `--write FILE` keeps that line. A line that loses too much gives exit code 1.
+- **`--size`** tries the numbers of machines, spacings and belt speeds of the file's `[size]` and names the fewest machines that surely (99 %) lose no more than `max_loss` of the parts; `--write FILE` keeps that line. A line gets more runs, up to 48, until its range lies on one side of `max_loss`; one that is still open then is named as undecided and not taken. Without a line that fits the exit code is 1. A line with buffers is not sized. A run lasts ten minutes, with breakdowns five of their intervals and at most 28 hours.
 - In the app the tab Design has a section *A line of several machines*: the same numbers, and *Simulate in full* records the line and plays it in the 3D view in place of the machine. It takes longer than the time it shows, so it is a recording and not live.
-- Not in it: a DC link shared by the machines, buffers between belts, and downtimes.
+- **Buffers and breakdowns**: a machine with `into` places into a `[[buffer]]` and waits where that is full, one with `from` takes from it and waits where it is empty. `mtbf_s` and `mttr_s` let a machine break down by chance, after that long of running and for that long on average. The columns say what each machine did with its time: `busy`, `down`, `blocked`, `starved`, and `oee`, its picks against those of a machine that never stands. [`examples/line-buffer.toml`](../examples/line-buffer.toml) has two deltas with a buffer between them. How often your machines stand is your own records' to say: the example's values are made up.
+- **How sure it is**: behind each mean stands the range the true value lies in with 95 % confidence. Runs that lost nothing do not prove that nothing is ever lost, so the range then ends at what they can rule out. A single run (`--repeats 1`) has no range, and the text says so.
+- Not in it: a DC link shared by the machines, rejects, planned stops and crews that repair one machine at a time.
 
 A line file:
 
@@ -2087,6 +2109,9 @@ A line file:
 | `parts_per_min`, `arrival`, `min_spacing_m` | How many parts, `"even"` (default) or `"random"`, and the least distance from one to the next |
 | `lateral_m`, `turn_rad`, `camera_error_m`, `kinds` | How far beside the belt's middle and how turned a part lies at most, how far off the camera is, and the kinds with their shares (`{ a = 1, b = 3 }`) |
 | `[[machine]]` `name`, `machine`, `config`, `set`, `belt`, `at_m` | A machine id or machine file, its config (which needs a `[conveyor]`; files are looked for beside the line file), changes as with `--set`, its belt, and where the machine's zero stands along it. Belt speed, parts and where the belt runs come from the line |
+| `from`, `into` | On a machine: the buffer it takes from, in place of `belt` and `at_m`, and the one it places into |
+| `mtbf_s`, `mttr_s` | On a machine, both or none: how long it runs on average between two breakdowns, and how long a repair takes (1 to 1e9 s, 1 to 1e6 s) |
+| `[[buffer]]` `name`, `capacity`, `start_parts`, `at_m` | A store between machines: how many parts it holds, how many are in it at the start (0), and where they are taken ([x, y, z]) |
 | `turned`, `places` | Stands on the other side of the belt (half a turn); which kinds it takes and where it puts each (`{ a = [0.1, -0.3, -0.8] }`), without it every kind |
 | `[[zone]]` `name`, `centre_m`, `size_m`, `machines` | A room only one of these machines may be in at a time; the others wait outside |
 | `[size]` `machines`, `spacing_m`, `speed_m_s`, `max_loss` | For `--size`: the least and the most machines, the spacings and belt speeds to try, and the share of parts that may be lost |
@@ -2333,6 +2358,7 @@ rows and the row `rest` add up to the error. The app shows the same as bars in t
   With a large rest, trust the levers more than the shares.
 - `random` rows (encoder steps, noise, swinging on at the stop) have no sign and are added in squares.
 - On an arm the error is the way of the tool's point in space, whichever joint it comes from.
+- With a `[tolerances]` table in the config the row `geometry` shows how far [the built machine](#how-exactly-the-machine-has-to-be-built) may stand off there. It is beside the sum: the simulated machine is exactly its drawing.
 
 ### Learn a repeated cycle's error away
 
@@ -2503,7 +2529,7 @@ sim-cli measure my-machine --trace fit.csv --check check.csv --write matched.tom
 ```
 
 matches friction and masses to the first recording and says how far the model's torques are off on the second, which it has not seen, before and
-after. `--map` reads a drive's own export, as for `fit`. Above 10 % of a recording's peak torque
+after. `--map` reads a drive's own export, as for `fit`. A constant pull on a motor, by a cable or a spring, is found and named with its size. Above 10 % of a recording's peak torque
 the model fails, and where the check got worse nothing is written. The report ends with whether the cycle's torque reserve covers twice that error. How the axes act on
 each other is only tried with a recording that moves them together: add your own cycle, driven empty, as another `--check`. In the app: tab
 Commissioning; in Python `measuring_runs` and `measure`. [measurement-procedure.md](measurement-procedure.md) says how to measure well.

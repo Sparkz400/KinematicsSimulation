@@ -89,6 +89,7 @@ environment) and no `args` does the same.
 | `line_of_machines` | Several machines at the same belts, from sessions: parts nobody takes, picks a minute, how busy each is; `size` finds how many are needed, `full_s` simulates them in full |
 | `check_project` | A customer's project: every variant held to every requirement, and with `offer` its offer written to the output folder |
 | `safety_distance` | How far a light curtain, scanner, two-hand control or guard has to stand from the machine, from its longest stop (ISO 13855:2010); no safety proof |
+| `tolerances` | How far the tool stands off by manufacturing and assembly tolerances, per pose and over the workspace, and which tolerance matters most |
 | `cables_and_cabinet` | Motor cables, voltage drop, supply, fuse and the cabinet's warmth from the cycle's currents |
 | `calibrate_geometry` | The table of tool poses to measure, and from the filled one the real dimensions and motor zeros |
 | `optimise_cycle` | A shorter cycle that passes every check: cycle time before and after and the settings changed, as values `set_config_values` takes |

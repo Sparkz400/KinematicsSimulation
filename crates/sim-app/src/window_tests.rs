@@ -2682,7 +2682,8 @@ fn in_sight(d: &mut Driver, role: Role, key: &str) -> egui::Rect {
         let Some(found) = found else { return Err("no such widget".into()) };
         // Still, and not on its way there: a wheel's scroll runs on for some frames.
         let still = std::mem::replace(&mut before, found.rect) == found.rect;
-        if panel.shrink2(egui::vec2(4.0, 12.0)).contains_rect(found.rect) {
+        // The panel's own margin: the last widget of a tab scrolled to its end stands right above it.
+        if panel.shrink2(egui::vec2(4.0, 8.0)).contains_rect(found.rect) {
             d.frames(2);
             return if still { Ok(found.rect) } else { Err("still scrolling".into()) };
         }
@@ -3426,4 +3427,13 @@ fn the_commissioning_tab_sizes_and_matches() {
     d.state_mut().model.write_study(ViewJob::Measure, &file("report.html"));
     assert!(std::fs::read_to_string(file("report.html")).unwrap().contains("mass.carriage_kg"));
     std::fs::remove_dir_all(folder).unwrap();
+
+    press(&mut d, "ui-practice-tolerances-run");
+    d.wait_result("the tolerances", |d| d.state().model.views.studied(ViewJob::Tolerances).is_some());
+    let said = |d: &Driver| {
+        let state = d.state();
+        let found = &state.model.views.studied(ViewJob::Tolerances).unwrap().findings;
+        found.get("tolerance_95", "workspace").is_some() && found.notes.iter().any(|n| n.0 == "tolerances-assumed")
+    };
+    assert!(said(&d));
 }

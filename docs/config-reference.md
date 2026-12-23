@@ -501,6 +501,7 @@ and d n ([catalogue]) and the measured screw's nominal diameter and length (its 
 | `friction_coefficient` | – | With `effects.screw_lead_efficiency` (read only then): the balls' rolling friction μ, η = (1 − μ tan β) / (1 + μ / tan β); a screw that locks itself driven back is refused. THK's general value | 0.003 (not in the machine files); bounds 0.002 to 0.01 |
 | `nut_stiffness_n_m` | N/m | The nut's axial stiffness, in series with the shaft and the bearings | 4e8 / 2e8 / 4e8 / 4.118793e8 / 2e8 / 2e8 / 1e9; bounds 2.5e8 to 6e8 (screw axis, hexapod), 1.2e8 to 3e8 (machine files), 5e8 to 2e9 (measured) |
 | `bearing_stiffness_n_m` | N/m | The fixed bearing's axial stiffness, in the same series | 7.5e8 / 4e8 / 7.5e8 / 5e8 / 4e8 / 3e8 / 1e9; bounds 5e8 to 1e9 (screw axis, hexapod), 3e8 to 8e8 (tripod), 2e8 to 4.5e8 (machine files), 5e8 to 2e9 (measured) |
+| `stiffness_ea_n` | N | Optional: the shaft's stiffness E A in tension, which over the length between nut and bearing is the third spring of the series. Without it E = 206 GPa times the area at `root_diameter_m` | none shipped |
 | `fixed_bearing_at_m` | m | With `effects.screw_stiffness_with_position` (read only then): the joint's travel at which the fixed bearing stands; the nut is \|q − it\| from the bearing. [estimate] at the motor, half the run-out (`length_m` less the stroke) before the stroke's start | −0.1 / −0.05 (SCARA, quill travelling down), 0.25 (parallel SCARA, motor on the plate above) / −0.075 / −0.075 / −0.05 / 0.375 (motor above the Z stroke) / −0.54 |
 | `axial_damping_ratio` | – | Optional, 0 where absent, below 1: the damping ratio ζ of the mass behind the nut on the screw's axial spring k (nut, bearings, guides), a damper c = 2ζ √(k m) across the screw's spring alone, k at the softest place (with `effects.screw_stiffness_with_position` the ratio holds wherever the nut is: c follows √k, and the gear's damper in series is laid out anew there), m the mass the screw moves without the payload; the gearbox's damper bridges its own spring, the two in series (`transmission::Converter`) | 0.04 in all; bounds 0.02 to 0.06 (where the stiffnesses have bounds). [estimate] Hosseinkhani, PhD thesis, University of Waterloo 2013, Table 3.5: the axial mode of a ball screw drive at 865 rad/s, ζ 0.04 |
 | `preload_n` | N | The nut's preload, at least 0: its drag torque K F l / (2π), K = 0.05 / sqrt(tan β) (THK), with `effects.guide_friction` or `joint_friction`, and the loads on the nut's two halves the life is reckoned from (ISO 3408-5:2006, 7.1.3 with the operating preload 0.6 F; the halves' lives combined by 7.2.3, Eq. (39.1)) | 390 / 200 / 600 / 400 / 200 / 150 / 1953; bounds 270 to 510 (screw axis), 300 to 900 (hexapod), 100 to 300 (SCARA, parallel SCARA, wafer handler), 200 to 600 (tripod), 75 to 225 (machine files), 1000 to 4000 (measured) |
@@ -795,11 +796,11 @@ Optional: the payload is an open vessel of liquid (see [Liquids](model-reference
 | --- | --- | --- |
 | `shape` | – | `"cylinder"` with `radius_m`, or `"box"` with `size_m = [x, y]`, m |
 | `fill_m`, `freeboard_m` | m | How deep it is filled, and how far the rim is above that |
-| `density_kg_m3` | kg/m^3 | Of the liquid. Its mass has to fit into the payload's, which is what the motors carry |
-| `damping` | 1 | The first mode's damping ratio, from 0 to below 1. An estimate belongs into `[bounds]`: water in a bare cup hardly damps, 0.005 to 0.02 [estimate] |
+| `density_kg_m3` | kg/m^3 | Of the liquid. Its mass has to fit into `mass.payload_kg`, which is what the motors carry: a payload lighter than its liquid, one of 0 kg too, is refused |
+| `damping` | 1 | The damping ratio of every mode, from 0 to below 1. An estimate belongs into `[bounds]`: water in a bare cup hardly damps, 0.005 to 0.02 [estimate] |
 | `shape_moves` | true/false | The input shaper takes the liquid's frequency too, of the kind `profile.shaper_type`, on the axes x and y; also with `effects.input_shaping` off. The moves take up to a period longer. False where left out |
 
-Check: `liquid-spill`.
+Check: `liquid-spill`. The liquid swings against the machine that carries it, as long as `effects.payload` is on; with it off only the wave is worked out.
 
 ## `[space]`
 
@@ -838,7 +839,7 @@ What the parts allow. `sim-cli verdicts` judges a cycle against these. **A ratin
 | `max_repeatability_m` / `max_repeatability_rad` | none | m / rad | The largest repeatability R, chosen as the positioning limit above | `positioning-repeatability` | – |
 | `settling_tolerance_rad` | arms, table, D4, cable-spatial | rad | How far the tool's turn (its axes in rad: an arm's joints or orientation, the SCARA's and the D4's c, the table) may be from its target then, apart from the place: metres and radians are not added. Any config may add it | `settling-angle` | arm 3 mrad in joints, 5 mrad in tool space; SCARA 1 mrad (2 in tool space); table 0.2 mrad; palletiser and D4 5 mrad; cable-spatial 2 mrad; estimates |
 | `tracking_tolerance_m`, `tracking_tolerance_rad` | none | m, rad | How far the tool may be from where its setpoint is at the same moment while it moves (lagging along the path counts), its place and its turn each on its own. Any config may add them; without, the tracking is reported, not judged | `tracking`, `tracking-angle` | none shipped: a limit is the process's |
-| `gripper_safety_factor` | any | 1 | With `effects.gripper_time` and a vacuum gripper: the cup's hold A p_hold is divided by this before the most the held part asks is judged against it. Any config may add it; without it the hold is not judged | `gripper-hold` | none shipped; vacuum makers ask 2 for vertical lifts and 4 for sideways moves, estimate |
+| `gripper_safety_factor` | any | 1 | With a vacuum gripper in `[gripper]`: the cup's hold A p_hold is divided by this before the most the held part asks is judged against it. Any config may add it; without it the hold is not judged | `gripper-hold` | none shipped; vacuum makers ask 2 for vertical lifts and 4 for sideways moves, estimate |
 | `pulley_max_torque_nm` | E | N m | Allowable torque at the pulley. Also caps the peak torque of a motor by name, and the time-optimal plan keeps `profile.torque_reserve` of it at the gearbox output | `pulley-torque` | datasheet (Festo: 12.5 N m) |
 | `gearbox_rated_torque_nm` | T S | N m | Gearbox rated (continuous) torque at the output. A gearbox by name sets it | `gearbox-continuous` | catalogue (T S: Siemens NRB120, ratio 5, 195 N m; the D2, D3, H4 and parallel SCARA 259 N m, the hexapod on cranks 277 N m: WITTENSTEIN SP+ 100 MF's T2N) |
 | `gearbox_max_torque_nm` | T S | N m | Gearbox maximum torque at the output. A gearbox by name sets it. The time-optimal plan keeps `profile.torque_reserve` of it at the output (where the machine reports `gearbox.<motor>.output_torque`) | `gearbox-peak` | catalogue (T S: NRB120, ratio 5, 312 N m; SP+ 100 MF: T2B 347 N m) |
@@ -2070,7 +2071,7 @@ The results: `analyze` says the picks a minute (60 / the measured pass's time, o
 
 ## `[gripper]`
 
-The gripper of the `[[cycle.segment]]` cycle, with `effects.gripper_time` (in `scissor-lift.toml`; any config may add the switch and the table, and a config without them grips and lets go at once on arrival, the payload's mass a step). Where a segment changes the gripper's state, its dwell lasts at least the gripper's time (rounded up to whole profile cycles), and over that time the machine carries a share of the payload's mass that rises linearly from 0 to 1 while it grips and falls from 1 to 0 while it lets go; the gripper counts as holding once it is done. The machines whose payload is a mass take the share (the machine files, the joint kit's arm, slide and table, the deltas, the hexapods, the tripod, the SCARA, the cable robots, the movers, the wafer handler, the winder, the crank and cam mechanisms); the overhead crane's sling and a joint arm's swinging payload (`effects.payload_swing`) come and go as a step when the gripper is done. No default time is assumed: without the table the mass is a step. A conveyor's pass keeps its own `grip_s` and `release_s`. The model is in the [model reference](model-reference.md); the verdict `gripper-hold` needs `ratings.gripper_safety_factor` as well.
+The gripper of the `[[cycle.segment]]` cycle, with `effects.gripper_time` (in `scissor-lift.toml`; any config may add the switch and the table, and a config without them grips and lets go at once on arrival, the payload's mass a step). Where a segment changes the gripper's state, its dwell lasts at least the gripper's time (rounded up to whole profile cycles), and over that time the machine carries a share of the payload's mass that rises linearly from 0 to 1 while it grips and falls from 1 to 0 while it lets go; the gripper counts as holding once it is done. The machines whose payload is a mass take the share (the machine files, the joint kit's arm, slide and table, the deltas, the hexapods, the tripod, the SCARA, the cable robots, the movers, the wafer handler, the winder, the crank and cam mechanisms); the overhead crane's sling and a joint arm's swinging payload (`effects.payload_swing`) come and go as a step when the gripper is done. No default time is assumed: without the table the mass is a step. A conveyor's pass keeps its own `grip_s` and `release_s`. The model is in the [model reference](model-reference.md); the verdict `gripper-hold` needs `kind = "vacuum"` with the cup's keys and `ratings.gripper_safety_factor`, and is given without `effects.gripper_time` too. Where a product hangs under a cup (`[payload.product]`) and one of them is missing, the checks that were not judged name it.
 
 On a gripper of kind `"vacuum"`, `parts.cup` and `parts.ejector` put a catalogue cup (`"VAS-30-1/8-NBRx4"`: four of them) and ejector (`"VN-07-H"`) in: the cup's area and volume, the ejector's flow, vacuum and venting flow. The hose's volume is not in the cup's: add it with `--set gripper.cup_volume_m3`.
 
@@ -2088,6 +2089,24 @@ On a gripper of kind `"vacuum"`, `parts.cup` and `parts.ejector` put a catalogue
 | `friction_coefficient` | – | The cup's friction on the part sideways (rubber on dry sheet metal 0.5, on oily 0.1 to 0.2) | 0.5 |
 
 With the example the cup grips in 0.12 ln(80/20) = 0.166 s, lets go in 0.03 ln 8 = 0.062 s and holds 42.4 N. No vendor table of cups and generators is in `catalog/` yet: the example values are typical of vendors' catalogues (Festo, Schmalz, Piab) but not taken from one.
+
+## `[tolerances]`
+
+Optional: how exactly the machine is made and fitted, for `sim-cli tolerances`, the app's tab Commissioning, Python, MCP, and a bar in the
+[error budget](model-reference.md#error-budget), which only a config with this table has. The simulation itself stays the machine of the drawing. A key left out has the
+value below (`crates/sim-components/src/practice.toml`), an estimate that the result names as such.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `class` | `"m"` | Lengths without a tolerance of their own: the class `"f"`, `"m"`, `"c"` or `"v"` of ISO 2768-1 for the length's size (0.2, 0.5, 1.2, 2.5 mm from 120 to 400 mm) |
+| `distribution` | `"normal"` | `"normal"`: the tolerance is three standard deviations. `"uniform"`: every value between its ends is as likely |
+| `angle_rad` | 0.0029 | Angles of the config, ± |
+| `joint_place_m` | 0.0005 | A robot's joint against the one before, ± along x, y and z, where the config has no lengths because a URDF file has them |
+| `zero_m`, `zero_rad` | 0.0001, 0.0003 | How exactly an axis is set to its zero, ±: a slide, and a joint at its output side |
+| `pitch_m_per_m` | 0.000167 | Pitch error of screw, rack, belt or scale per travel from zero, ±. The default is a rolled screw of class C7, 0.05 mm in 300 mm; a ground C3 has 0.008 mm |
+| `squareness_rad` | 0.0002 | Straight axes out of square with each other, and a robot's joint axis out of its direction, ± |
+| `straightness_m_per_m` | 0.000015 | How far an axis runs out of a straight line, from peak to peak per length of its travel. The default is the rail alone, class Normal |
+| `[[tolerances.of]]` | none | A dimension's own tolerance: `key`, its path in the config (`"geometry.rod_m"`, one of a list as `"geometry.offset_m[2]"`), and `plus_minus` in the unit of that key. A key that moves no tool is refused |
 
 ## Safety, wiring and cabinet
 

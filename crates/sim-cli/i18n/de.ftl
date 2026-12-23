@@ -463,6 +463,13 @@ cli-help-from-cad-2 = Ohne Plan: die Körper der Datei mit Volumen und Schwerpun
 cli-help-from-cad-3 = --faces  Stattdessen jede runde oder ebene Fläche mit der Gelenkachse, die sie ergibt.
 cli-help-from-cad-4 = --plan DATEI  Gelenke, und welcher Körper mit welcher Dichte oder Masse zu welchem Glied gehört (TOML; auch die App schreibt sie).
 cli-help-from-cad-5 = --out DATEI  Mit --plan: die Maschinendatei; die Netze der Glieder kommen in einen Ordner daneben.
+cli-help-brief-tolerances = Wie weit das Werkzeug durch Fertigungs- und Montagetoleranzen danebensteht.
+cli-help-tolerances-1 = sim-cli tolerances MASCHINE [OPTIONEN]
+cli-help-tolerances-2 = Die Toleranzen stehen in [tolerances] der Konfiguration oder kommen mit --set tolerances.class='"f"'; was fehlt, wird angenommen und genannt.
+cli-help-tolerances-3 = --poses N  Posen über den Arbeitsraum, üblich 20.
+cli-help-tolerances-4 = --samples N  Zufällig gezogene Maschinen, üblich 2000.
+cli-help-tolerances-5 = --seed N  Eine andere Ziehung der Maschinen, üblich 1.
+cli-help-tolerances-6 = --report DATEI  Auch als Bericht (.pdf oder .html).
 cli-help-brief-safety = Sicherheitsabstand aus dem Anhalteweg der Maschine (ISO 13855); eine Schätzung, kein Nachweis.
 cli-help-safety-1 = sim-cli safety MASCHINE [OPTIONEN]
 cli-help-safety-2 = Schutzeinrichtung und Reaktionszeiten stehen in [safety] der Konfiguration oder kommen mit --set safety.stop_category=0.

@@ -83,6 +83,7 @@ pub mod stepper;
 pub mod stop;
 pub mod synthesis;
 pub mod task;
+pub mod tolerances;
 pub mod trace;
 pub mod transmission;
 pub mod tune;
