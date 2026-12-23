@@ -90,6 +90,33 @@ fn sequential_work_in_a_cancelled_job_ends_with_cancelled() {
     assert!(step().is_ok());
 }
 
+/// The diagnosis runs the cycle with the faults and without them side by side: cancelled, both runs end. The one without them
+/// went on to its end before 23 December 2026, and the job with it.
+#[test]
+fn a_cancelled_diagnosis_ends_both_its_runs() {
+    use sim_components::analysis::{Cancelled, Progress, with_progress};
+    use std::sync::{Arc, atomic::Ordering::Relaxed};
+    use std::time::Instant;
+    let entry = MACHINES.iter().find(|e| e.id == "single-axis").unwrap();
+    let mut cfg = entry.config();
+    // Long passes, so that a run takes much longer than building the machine for it.
+    let mut segments = cfg.get("cycle.segment").unwrap().as_array().unwrap().clone();
+    segments[0].as_table_mut().unwrap().insert("dwell_s".into(), 5.0.into());
+    cfg.set("cycle.segment", segments.into()).unwrap();
+    sim_components::set_config_text(entry, &mut cfg, r#"fault = [{ part = "guide", kind = "dent" }]"#).unwrap();
+    let look = || sim_components::diagnose::diagnose(entry, &cfg).map(|_| ());
+    // What a run that is not ended takes: two passes, 10 s of dwell among them.
+    let start = Instant::now();
+    sim_components::Sim::new(entry, &cfg).unwrap().run(10.0, |_| {});
+    let one_run = start.elapsed();
+    let job = Arc::new(Progress::default());
+    job.cancel.store(true, Relaxed);
+    let start = Instant::now();
+    assert_eq!(with_progress(&job, look).err(), Some(Cancelled));
+    let cancelled = start.elapsed();
+    assert!(4 * cancelled < one_run, "{cancelled:?}, a run takes {one_run:?}");
+}
+
 /// The verdicts, the bands, the report and the rest all start from the cycle of the config as it is: it runs once
 /// (`analysis::configured_cycle` gives the same run back, not one like it). A changed value runs anew, and so does the
 /// same config when the file it names has changed.

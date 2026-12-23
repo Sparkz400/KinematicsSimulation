@@ -115,6 +115,21 @@ environment) and no `args` does the same.
 | `learn_cycle` | A repeated cycle's error learnt away pass by pass, the checks judged with the correction |
 | `export_shell` | The machine as an Asset Administration Shell with its FMU (`.aasx`), into the output folder |
 | `export_fmu` | An FMI 2.0 or 3.0 FMU, into the output folder under a file name ending in `.fmu`, carrying the sim-fmi library the operator set up |
+| `diagnose_faults` | Which signal shows the session's faults best and where in it to look, from the cycle with them and without them; it reads no recording |
+| `signals_of_run` | The course of up to 10 signals over a cycle, a path or a move: at most 200 samples each, with least, greatest and RMS value |
+| `effect_on_and_off` | What one physical effect does to every signal of the cycle |
+| `parts_list` | The catalogue parts a session names: count, maker, mass, what is an estimate, and with your price list what they cost |
+| `workspace_map` | Where a parallel machine reaches and how well it moves there: condition number and acceleration, at most 41 nodes a side |
+| `gear_ratio` | The gear ratio or pulley radius that suits the cycle, each value simulated |
+| `compare_machines` | One task on several machines, the motors searched on each |
+| `tune_loops` | The largest velocity gains that keep the margins at every pose, with notches; `save_as` keeps the tuned config |
+| `loop_response` | Rise time, overshoot and bandwidth per axis, a step's course, or a frequency response |
+| `resonances` | Natural frequencies and dampings over an axis's stroke |
+| `drive_parameters` | The drive settings with the SINAMICS parameter that takes each |
+| `replay_recording` | A drive trace's setpoints through the simulator: how far the model is from the real machine. The file lies in the input folder |
+| `fit_recording` | Inertia, friction and stiffness from a trace or a measured sweep in the input folder |
+| `identify_drive_train` | One motor's inertia, friction and resonance from its own trace in the input folder, without a model |
+| `measure_machine` | The runs to drive on a real machine, and from their recordings how exact the matched model is |
 
 `session` takes a session's name or a machine id (its default config, not stored).
 
@@ -126,7 +141,7 @@ injection). So the two tools that write files write only where the operator, who
 | Variable | Effect |
 | --- | --- |
 | `KINEMATICS_SIM_MCP_OUT_DIR` | The output folder (created if missing). Default: `kinematics-sim-output` in the server's working directory, which is wherever the client starts it: set it |
-| `KINEMATICS_SIM_MCP_IN_DIR` | The input folder: the only place a file named by a config value may be read from (see below). Unset, no file is readable |
+| `KINEMATICS_SIM_MCP_IN_DIR` | The input folder: the only place a recording, or a file named by a config value, may be read from (see below). Unset, no file is readable |
 | `KINEMATICS_SIM_MCP_CATALOG` | A catalogue folder in place of the built-in one, as `sim-cli --catalog` |
 | `KINEMATICS_SIM_MCP_CATALOG_EXTRA` | A folder with your own parts over the catalogue, as `sim-cli --catalog-extra` |
 | `KINEMATICS_SIM_MCP_OVERWRITE` | `1` lets a tool replace an existing file; otherwise an existing name is refused |
@@ -148,6 +163,10 @@ refused path is never opened; `..` and links out of the folder are refused, and 
 relative path is the server's working directory's. File settings inside tables, lists of any depth and a task's `set`
 lines count too: the simulator's own reader lists them, and the finished config is asked again before it becomes a
 session. Anything else gets one fixed refusal that does not say whether the file exists. The CLI and the app read any path.
+
+The recordings of a real machine (`replay_recording`, `fit_recording`, `identify_drive_train`, `measure_machine`) come from
+the same folder, named relative to it, with the same limit and the same refusal. Without the folder these tools read nothing.
+Which command of `sim-cli` each tool stands for is in the [table of the front ends](integrations.md#which-front-end-has-what).
 
 The resource `kinematics-sim://limits` is a summary of [what it can and cannot tell you](overview.md#what-it-can-and-cannot-tell-you);
 the prompt `size_a_motor` (argument: a description of the machine) walks a model through describe, configure,

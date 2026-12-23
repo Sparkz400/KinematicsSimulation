@@ -178,6 +178,86 @@ Inhalt:
 Das PDF schreibt der Simulator selbst (`sim_components::report`), mit den Standardschriften Helvetica und ohne fremde
 Bibliothek; Zeichen außerhalb von Latin-1 erscheinen als „?“.
 
+## Welche Oberfläche was hat
+
+Befehlszeile, App, Python-Modul und MCP-Server arbeiten auf demselben Kern, eine Zahl ist also überall dieselbe. Die Tabelle
+nennt jeden Befehl von `sim-cli` und wo ihn die anderen haben: in der App die Beschriftung, unter der er steht, in Python die
+Funktion, bei MCP das Werkzeug. Ein Strich nennt den Grund, warum es kein Gegenstück gibt. Ein Test hält die Tabelle am Code
+(`parity` in `crates/sim-cli/src/help.rs` und `crates/sim-app/src/search_views.rs`): Ein neuer Befehl, eine neue Funktion, ein
+neues Werkzeug oder eine neue Untersuchung lässt ihn scheitern, bis sie hier steht.
+
+| `sim-cli` | App | Python | MCP |
+|---|---|---|---|
+| `list` | „Maschine“ | `machines` | `list_machines`, `describe_machine` |
+| `run` | „Bewegung“, „Zyklus aufzeichnen“ | `run`, `signals`, `fault_run` | `signals_of_run`, `run_with_faults` |
+| `analyze` | „Zyklus prüfen“ | `analyze`, `path_notes` | `analyze_cycle`, `run_path` |
+| `sweep` | „Jeden Motor messen“ | `sweep` | `loop_response` |
+| `optimise` | „Zyklus optimieren“ | `optimise` | `optimise_cycle` |
+| `search` | „Suchen“, „Andere Bauteile“ | `sizing`, `search_parts` | `find_motor`, `find_part` |
+| `transmission` | „Übersetzungsvariation“ | `transmission` | `gear_ratio` |
+| `compare-kinematics` | „Kinematikvergleich“ | `compare_kinematics` | `compare_machines` |
+| `design` | „Maschine suchen“ | `design` | `design_machine` |
+| `why` | „Warum dauert der Zyklus so lange?“ | `why` | `why_this_cycle_time` |
+| `order` | „Beste Reihenfolge der Aufträge“ | `best_order` | `best_order_and_place` |
+| `place` | „Beste Lage der Aufgabe“ | `best_place` | `best_order_and_place` |
+| `stand` | „Gestell und Träger“ | `stand`, `profile_choices` | `stand_and_profiles` |
+| `capability` | „Werkzeug kann“ | `capability` | `tool_capability` |
+| `cad` | „CAD-Datei…“ | `cad` | `export_cad` |
+| `line` | „Eine Linie aus mehreren Maschinen“ | `line` | `line_of_machines` |
+| `verdicts` | „Zyklus prüfen“ | `verdicts`, `not_judged`, `explain` | `check_sizing`, `explain_checks` |
+| `sensitivity` | „Empfindlichkeit“ | `sensitivity`, `global_sensitivity` | `sensitivity` |
+| `step` | „Sprungantwort und Frequenzgang messen“ | `step` | `loop_response` |
+| `bode` | „Sprungantwort und Frequenzgang messen“ | `bode` | `loop_response` |
+| `tuning` | „Sprungantwort und Frequenzgang messen“ | `tuning` | `loop_response` |
+| `margins` | „Drehzahlregelkreise messen“ | `margins` | `loop_margins` |
+| `coupled-margins` | „Alle Kreise zusammen messen“ | `coupled_margins` | `stability_of_all_loops` |
+| `strength` | „Festigkeit berechnen“ | `strength` | `strength_of_parts` |
+| `full-physics` | „Mit voller Physik rechnen“ | `full_physics` | `full_physics` |
+| `tune` | „Regler abstimmen“ | `tune` | `tune_loops` |
+| `modes` | „Eigenfrequenzen über dem Hub“, „Eigenformen in der Lage“ | `modes` | `resonances` |
+| `linearise` | „Lineares Modell…“ | `linearise` | `linear_model` |
+| `workspace` | „Arbeitsraumkarte“ | `workspace` | `workspace_map` |
+| `faults` | „Fehler“ | `faults` | `list_faults`, `inject_fault`, `clear_faults` |
+| `diagnose` | „Diagnose“ | `diagnose` | `diagnose_faults` |
+| `replay` | „Nachfahren und anpassen“ | `replay` | `replay_recording` |
+| `fit` | „Nachfahren und anpassen“, „Riemensteifigkeit anpassen“ | `fit` | `fit_recording` |
+| `identify` | „Was der Trace für sich sagt, je Motor“ | `identify` | `identify_drive_train` |
+| `check-dataset` | — prüft einen Ordner mit Messungen vor der Veröffentlichung, ein Schritt für ein Skript | `check_dataset` | — wie bei der App; ein Server liest einzelne freigegebene Dateien, keine Ordner |
+| `compare` | „Effekt ein und aus“ | `compare` | `effect_on_and_off` |
+| `stop` | „Anhaltezeiten berechnen“ | `stopping` | `stopping_time` |
+| `accuracy` | „Genauigkeit berechnen“ | `accuracy` | `positioning_accuracy` |
+| `error-budget` | „Woher der Fehler kommt“ | `error_budget` | `error_budget` |
+| `learn` | „Den Zyklus lernen“ | `learn` | `learn_cycle` |
+| `report` | „Auslegungsbericht…“ | `report` | `write_report` |
+| `parts` | „Stückliste“ | `parts` | `parts_list` |
+| `project` | „Alle Varianten prüfen“ | `project_check` | `check_project` |
+| `fmu` | „FMU…“ | `fmu` | `export_fmu` |
+| `aas` | „Verwaltungsschale schreiben…“ | `aas` | `export_shell` |
+| `parameters` | „Antriebsparameter für die Inbetriebnahme“ | `parameters` | `drive_parameters` |
+| `urdf` | „Öffnen…“ | `urdf_as_machine_file` | — macht eine Maschinendatei, und eine Sitzung hält eine der Maschinen von `list_machines` |
+| `from-cad` | „Maschine aus einer CAD-Datei“ | `from_cad`, `cad_solids` | — wie bei `urdf`; welche Fläche ein Gelenk ist, wird mit dem Auge gewählt |
+| `tolerances` | „Posenfehler berechnen“ | `tolerances` | `tolerances` |
+| `safety` | „Abstand berechnen“ | `safety` | `safety_distance` |
+| `electrics` | „Leitungen und Schrank berechnen“ | `electrics` | `cables_and_cabinet` |
+| `performance` | „Performance Level berechnen“ | `performance_level` | `performance_level` |
+| `calibrate` | „Geometrie bestimmen“ | `calibrate`, `calibration_poses` | `calibrate_geometry` |
+| `measure` | „Abgleichen und prüfen“ | `measure`, `measuring_runs` | `measure_machine` |
+| `upgrade` | „Öffnen…“ | `upgrade_text` | `create_session` |
+| `bundle` | — hält eine Befehlszeile mit ihren Dateien fest, und ein Fenster hat keine | — ein Skript hält sich selbst fest; es kann sim-cli aufrufen | — ein Gespräch hat keine Befehlszeile; `made_with` sagt, worauf ein Ergebnis beruht |
+| `rerun` | — wie bei `bundle` | — wie bei `bundle` | — wie bei `bundle` |
+
+Was kein eigener Befehl ist:
+
+| Was | App | Python | MCP | `sim-cli` |
+|---|---|---|---|---|
+| Konfigurationen im Speicher des Programms | „Konfigurationsdatei“ | `Config`, `label`, `named_files`, `use_catalog` | `get_config`, `set_config_values`, `config_diff`, `list_sessions` | — liest eine Konfigurationsdatei und nimmt `--set` |
+| Womit ein Ergebnis entstand | „Auslegungsbericht…“ | `build` | `made_with` | — steht im Kopf jedes Berichts |
+| Eine Simulation Schritt für Schritt, mit eigenem Regler | — ihre Antriebe haben den eingebauten Regler; die FMU nimmt einen von außen | `Sim` | — ein Schritt dauert Mikrosekunden, ein Aufruf Millisekunden | — die FMU von `fmu` nimmt einen |
+| Eine lange Rechnung gezählt und abgebrochen | „Abbrechen“ | `Job` | — der Client bricht einen Aufruf ab, und der Fortschritt kommt von selbst | — Strg+C |
+| Karten von Moment und Schleppfehler über kurze Bewegungen | „Karten von Drehmoment und Schleppfehler“ | — ein Bild zum Ansehen; jeder Knoten ist ein `run` mit `move_to` | — wie bei Python, mit `signals_of_run` | — wie bei Python, mit `run --move-to` |
+| Ein Weg um die Hindernisse, für sich | „Weg drumherum suchen“ | — `optimise` sucht zuerst einen, wo eine Bewegung ihn braucht | — wie bei Python, mit `optimise_cycle` | — wie bei Python |
+| Neue Maschine per Dialog, gezeichnete Maschinen, Lektionen, der einfache Modus, Filme und Bilder | „Neue Maschine…“, „Schaltplan…“ | — nur in einem Fenster sinnvoll; eine Maschinendatei ist Text | — wie bei Python | — wie bei Python |
+
 ## Tests
 
 ```bash

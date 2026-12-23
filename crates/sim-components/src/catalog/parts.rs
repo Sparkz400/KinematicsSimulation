@@ -47,6 +47,20 @@ impl PriceList {
     pub fn of(&self, part: &Part) -> Option<f64> {
         self.prices.get(&part.name).map(|price| price * part.count)
     }
+
+    /// The price of the whole list, or the parts it lacks.
+    pub fn total(&self, list: &[Part]) -> Result<f64, Vec<String>> {
+        let missing: Vec<String> = list.iter().filter(|p| self.of(p).is_none()).map(|p| p.name.clone()).collect();
+        if missing.is_empty() { Ok(list.iter().filter_map(|p| self.of(p)).sum()) } else { Err(missing) }
+    }
+
+    /// `total` in words.
+    pub fn total_text(&self, list: &[Part], tr: &sim_core::Translations) -> String {
+        match self.total(list) {
+            Ok(total) => tr.tr_arg("parts-total", format!("{total:.2} {}", self.currency).trim_end()),
+            Err(missing) => tr.tr_arg("parts-unpriced", &missing.join(", ")),
+        }
+    }
 }
 
 /// Names with how many, each name once, in the order they first come up; "" is no part.

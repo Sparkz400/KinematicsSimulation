@@ -2201,7 +2201,7 @@ fn fmu_writes_an_archive_with_the_fmi_layout_and_every_signal() {
         assert_eq!(outputs.len(), sim.signal_infos().len() - 1);
         assert!(outputs.iter().all(|i| variables[i - 1].2 == "output"));
     }
-    // Without --binary, the library built next to the program, or a message that says how to build it.
+    // Without --binary, the library built with the program, or a message that says how to build it.
     let path = dir.join("default.fmu");
     let out = cli(&["fmu", MACHINES[0].id, "--out", path.to_str().unwrap()]);
     let beside = std::path::Path::new(env!("CARGO_BIN_EXE_sim-cli")).with_file_name(format!(
@@ -2209,7 +2209,7 @@ fn fmu_writes_an_archive_with_the_fmi_layout_and_every_signal() {
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_SUFFIX
     ));
-    assert_eq!(out.status.success(), beside.exists(), "{}", text(&out.stderr));
+    assert!(out.status.success() || !beside.exists(), "{}", text(&out.stderr));
     assert!(out.status.success() || text(&out.stderr).contains("-p sim-fmi"));
     // A binary of no known platform, and no output file.
     refused(&["fmu", MACHINES[0].id, "--binary", "sim_fmi.txt", "--out", path.to_str().unwrap()], "sim_fmi.txt");
@@ -3049,6 +3049,50 @@ fn parts_lists_what_the_config_names_with_the_users_prices() {
     let none = cli(&["parts", id]);
     assert_eq!(text(&none.stdout).lines().count(), 1);
     assert!(text(&none.stderr).contains("[parts]"), "{}", text(&none.stderr));
+}
+
+/// `--report` writes the diagnosis, the parts list and the workspace map to a file, with their own title and figures, beside
+/// the table; a PDF begins as one does.
+#[test]
+fn the_diagnosis_the_parts_and_the_workspace_write_a_report() {
+    let dir = std::env::temp_dir().join(format!("sim-cli-reports-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mapped = MACHINES
+        .iter()
+        .find(|e| {
+            let sim = sim_components::Sim::new(e, &e.config()).unwrap();
+            let axes = sim.machine.axes();
+            axes.len() >= 3
+                && sim_components::shapes::slice_pose(sim.machine.as_ref(), (axes[2].min + axes[2].max) / 2.0).is_some()
+        })
+        .unwrap();
+    for (name, args, title, figure) in [
+        (
+            "diagnose",
+            ["diagnose", MACHINES[1].id, "--fault", "friction:lubrication_loss"],
+            "diagnose-title",
+            "following_error".to_string(),
+        ),
+        ("parts", ["parts", MACHINES[1].id, "--motor", "1FK2104-5AK"], "report-parts", "1FK2104-5AK".to_string()),
+        ("workspace", ["workspace", mapped.id, "--points", "5"], "workspace-title", "%".to_string()),
+    ] {
+        for ending in ["html", "pdf"] {
+            let file = dir.join(format!("{name}.{ending}"));
+            let out = cli(&[&args[..], &["--report", &file.to_string_lossy()]].concat());
+            assert!(out.status.success(), "{name}: {}", text(&out.stderr));
+            assert!(!out.stdout.is_empty(), "{name}: the table as well");
+            let written = std::fs::read(&file).unwrap();
+            if ending == "pdf" {
+                assert!(written.starts_with(b"%PDF"), "{name}");
+                continue;
+            }
+            let page = String::from_utf8(written).unwrap();
+            let title = sim_machines::translations("en", MACHINES[1]).tr(title).to_string();
+            assert!(page.contains(&title) && page.contains(&figure), "{name}: no {title} or {figure}");
+            assert!(page.contains("<table"), "{name}: no table");
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// `--coupling` and the like name a part as `--set parts.coupling` does; `search --part` tries every one of a kind, the

@@ -9,6 +9,7 @@ use pyo3::types::{PyDict, PyList};
 use sim_components::finding::Findings;
 use sim_components::practice::{How, Study};
 use sim_components::provenance::Provenance;
+use sim_components::report::{Block, Report, study};
 use sim_components::step;
 use sim_components::trace::Trace;
 use sim_components::{
@@ -24,21 +25,31 @@ fn wrong(e: impl std::fmt::Display) -> PyErr {
     PyValueError::new_err(e.to_string())
 }
 
-fn resolved(config: &PyConfig) -> PyResult<Config> {
+pub(super) fn resolved(config: &PyConfig) -> PyResult<Config> {
     catalog::resolve(config.entry, &config.cfg).map_err(|e| config_error(config.entry, e))
+}
+
+/// A study's `blocks` as a report of their own at `path`, PDF or HTML, with what they were made with; nothing without one.
+pub(super) fn save(
+    config: &PyConfig,
+    title: &str,
+    blocks: Vec<Block>,
+    passed: bool,
+    lang: &str,
+    path: Option<&str>,
+) -> PyResult<()> {
+    let Some(path) = path else { return Ok(()) };
+    let refused = |e| config_error(config.entry, e);
+    let made = Provenance::of(config.entry, &config.text, &config.base, &resolved(config)?).map_err(refused)?;
+    let tr = translations(lang, config.entry);
+    let report = Report { passed, ..study(title, tr.tr(config.entry.key), blocks, Some(&made), &tr) };
+    sim_core::files::write_atomic(Path::new(path), report.file(path, lang).map_err(refused)?).map_err(wrong)
 }
 
 /// The findings as a dict; with `report` also written as PDF or HTML.
 fn told(py: Python<'_>, config: &PyConfig, found: &Findings, lang: &str, report: Option<&str>) -> PyResult<Py<PyDict>> {
-    let entry = config.entry;
-    let tr = translations(lang, entry);
-    if let Some(path) = report {
-        let made = Provenance::of(entry, &config.text, &config.base, &resolved(config)?);
-        let made = made.map_err(|e| config_error(entry, e))?;
-        let file =
-            found.report(tr.tr(entry.key), Some(&made), &tr).file(path, lang).map_err(|e| config_error(entry, e))?;
-        sim_core::files::write_atomic(Path::new(path), file).map_err(wrong)?;
-    }
+    let tr = translations(lang, config.entry);
+    save(config, found.title, found.blocks(&tr), found.passed(), lang, report)?;
     let rows = PyList::empty(py);
     for r in &found.rows {
         let row = PyDict::new(py);
