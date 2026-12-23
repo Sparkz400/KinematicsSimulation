@@ -61,6 +61,7 @@ pub mod parts;
 pub mod path;
 pub mod pattern;
 pub mod pick;
+pub mod platform;
 pub mod pneumatic;
 pub mod practice;
 pub mod press;

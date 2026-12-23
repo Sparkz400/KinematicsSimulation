@@ -12,7 +12,7 @@ pub mod upgrade;
 
 pub use config::{Bound, Config, ConfigError, ConfigHint};
 pub use i18n::Translations;
-pub use integrate::{MOST_CUTS, MOST_RUN_STEPS, Rk4, advance, advance_refined};
+pub use integrate::{MOST_CUTS, MOST_RUN_STEPS, Relaxing, Rk4, advance, advance_refined};
 pub use machine::{
     AxisDrive, AxisInfo, BASE_AXES, BeltSection, CamCurve, CamMaster, ENERGY_PARTS, FRICTION_SIGNALS, FaultPart,
     FrameMomentum, FrictionContact, LOSS_PREFIX, Loose, LooseEnd, Machine, MachineEntry, Mode, MotorInfo, RatingCheck,

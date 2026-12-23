@@ -57,12 +57,18 @@ opt-level = 3
 inherits = "release"
 incremental = true
 
-# The browser module (crates/sim-wasm): one codegen unit and link-time optimisation make it some 5 % faster and 10 %
-# smaller than the release build (14 November 2026); `cargo build -p sim-wasm --profile wasm`.
-[profile.wasm]
+# What is shipped (tools/package.*, the wheels, the FMUs' libraries): link-time optimisation over all crates with one
+# codegen unit, 5 % faster on average over the machines than the release build (0.86 to 1.05 of its time, 23 December
+# 2026) and minutes longer to build, so the tests and the pull requests' CI keep `release`; `cargo build --profile ship`.
+[profile.ship]
 inherits = "release"
 lto = "fat"
 codegen-units = 1
+
+# The browser module (crates/sim-wasm), the same: some 5 % faster and 10 % smaller than the release build (14 November
+# 2026); `cargo build -p sim-wasm --profile wasm`.
+[profile.wasm]
+inherits = "ship"
 
 # Lints every crate takes (each crate's Cargo.toml has `[lints] workspace = true`). Allowed on purpose:
 # - neg_cmp_op_on_partial_ord: `!(a < b)` is how the physics code lets a NaN through to the check that refuses it.
@@ -74,3 +80,7 @@ neg_cmp_op_on_partial_ord = "allow"
 needless_range_loop = "allow"
 type_complexity = "allow"
 too_many_arguments = "allow"
+
+# `ks_work`: the build that counts the work of a simulated second (tools/work.sh).
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(ks_work)"] }

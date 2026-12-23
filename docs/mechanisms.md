@@ -571,7 +571,8 @@ centre, on a carriage the parts guide between them, stays at the tool's point), 
 tool: c = kappa h, kappa = i_p / r_p (30 rad/m shipped: +-180 degrees are h = +-104.7 mm).
 
 The kinematics are the D3's per leg at the forearm's end p -+ h d (closed-form inverse; forward by Newton on the four
-constraints from the D3's trilateration), the dynamics the D3's by virtual work with each body's Jacobian: the two parts,
+constraints from the D3's trilateration; in the dynamics from the pose at the nearest point of a 1 mrad grid of the arm
+angles, with the inverse kept from there), the dynamics the D3's by virtual work with each body's Jacobian: the two parts,
 the carriage and payload at p, and the tool's turn I_t c'^2 / 2 = I_t kappa^2 h'^2 / 2. That last term is the
 machine's character: the tool's inertia counts in the slide times kappa squared (the shipped tool and payload's
 0.013 kg m^2 as 11.7 kg), and the arms' gearbox twist and backlash count in the tool's turn times kappa. With
@@ -643,20 +644,24 @@ and the motor are those of the ball screw axis above. The mechanism gives the pl
   `leg.closed_length_m` + q_i. The joints sit in pairs: base pairs at 120 k ± `hexapod.base_half_angle_deg`, platform
   pairs at 120 k ± (60 − `platform_half_angle_deg`), each leg to the neighbouring pair.
 - Forward kinematics by Newton's method on the platform's twist, from the centre of the tool's box: xi = J^-1 (q −
-  q(x)), p += v, R = exp(w) R, until the legs miss by less than 1e-13 m; legs that no pose fits (no convergence within 40
+  q(x)), p += v, R = exp(w) R, one step past the first miss below 1e-11 m; legs that no pose fits (no convergence within 40
   steps) give NaN, which every caller refuses. The dynamics, four times an integration step, starts Newton instead from
   the pose at the nearest point of a 1 mm grid of leg extensions (found from the box's centre, kept until the legs leave
-  its cell) moved by J^-1 (q − q_grid): two steps instead of about five. That pose differs from the one from the box's
+  its cell) moved by J^-1 (q − q_grid), and steps with that point's J^-1 as long as each shrinks the miss a hundredfold,
+  else with J of the first place it does not: two evaluations of the legs instead of about six. That pose differs from the one from the box's
   centre by Newton's tolerance, and depends on q alone, not on what was called before (a run, its replay and a fit's
-  perturbed runs give the same numbers); the default cycle's figures move with it as much as a change at the rounding of
-  the pose moves them anyway.
+  perturbed runs give the same numbers); the last pose found is kept for a second question at the same q to the bit (the
+  signals and the next step's first stage). The default cycle's figures move with it as much as a change at the rounding
+  of the pose moves them anyway.
 - J's rows are (u_i, b_i × u_i), u_i the leg's direction and b_i = R a_i. Dynamics by the platform's twist: M_xi xi' +
   c + g = J^T f, so in leg space M_q = J^-T M_xi J^-1 and h = J^-T (c + g − M_xi J^-1 a0), a0 the legs' length
   acceleration at the twist (checked against the Lagrange equations of M_q by differences: equal to 1e-9). Each leg is
   two bodies swinging with its direction: the rod part (`leg.platform_share` of `leg.mass_kg`, centre
   `leg.platform_part_centre_m` from the platform joint) and the body part (the rest, centre `leg.base_part_centre_m`
   from the base joint), each with its inertia about its centre across the leg; their kinetic energy enters M_xi and c,
-  their weight g. The payload may have an inertia of its own (`mass.payload_inertia_kgm2`, 0: a point mass).
+  their weight g. The dynamics solve for the platform's acceleration, M_xi xi' = J^T f − c − g, and take the legs' from
+  it, q'' = J xi' + a0: no 6 x 6 joint matrix is built. The payload may have an inertia of its own
+  (`mass.payload_inertia_kgm2`, 0: a point mass).
 - Refused: a leg beyond its stroke (`error-joint-beyond-stop`), a leg steeper against the base's or the platform's
   normal than `workspace.max_joint_angle_deg` (`error-hexapod-joint-angle`), a pose whose Jacobian has a condition
   number above `workspace.max_condition_number`, the turns weighed by the platform radius
@@ -697,7 +702,7 @@ hexapod; the mechanism gives:
   On a grid of 17³ points there kappa is at most 0.595 and changes by less than 0.07 between neighbours, so kappa < 0.7:
   the iterations converge from the centre to every pose of the box (test
   `the_chord_iteration_contracts_over_the_grown_working_range`); the faster steps cannot stop that, as each must halve
-  the miss or hand back to the chord.
+  the miss or hand back to the chord. The dynamics starts from a 1 mm grid of leg extensions as the hexapod's does.
 - Dynamics by the twist with the constraint forces projected out: G xi' = (q'' − a0, −c0) gives xi' = A q'' + beta; the
   platform M_xi xi' + c + g = J^T f + C^T lambda, M_xi with the first moment s = R s_b of a payload off centre; A^T takes
   lambda out (C A = 0) and A^T J^T = 1, so M_q = A^T M_xi A, h = A^T (M_xi beta + c + g). The payload is a body of its own
@@ -735,7 +740,8 @@ pickers. See the [model reference](model-reference.md#hexapod-with-rotary-actuat
   c = (|e|² + r² − L²) / 2r; θ = atan2(b, a) ∓ acos(c / √(a² + b²)), the branch fixed once by `crank.branch` ("out":
   the tip away from the pair's partner; "in" the other); no solution where |c| > √(a² + b²).
 - Forward kinematics by Newton's method on the platform's twist from the centre of the tool's box, as on the hexapod;
-  the dynamics too starts from the pose at the nearest point of a 1 mrad grid of crank angles, moved by K (q − q_grid).
+  the dynamics too starts from the pose at the nearest point of a 1 mrad grid of crank angles, moved by K (q − q_grid),
+  steps with that point's inverse, and solves for the platform's acceleration.
 - Jacobian: A ξ = diag(u_i · t_i) θ', A's rows (u_i, b_i × u_i), u_i the rod's direction and t_i the crank tip's
   tangent; u_i · t_i is the motor's torque arm. The condition number of the inverse Jacobian (turns weighed by the
   platform radius) is the workspace map's and the signal `kinematics.condition`; it grows without bound as one crank nears its dead centre (all six there at once
@@ -826,11 +832,9 @@ arc r beta plus the tangent l_f = sqrt(m² − r²), and dL/dP = −u, u the uni
   torque feedforward (the distribution's tensions for the platform's wrench, plus the winches' inertia) ask the same
   pretension of the cables. The forward kinematics is Gauss-Newton on these lengths; the controller uses it twice a
   position cycle (the following error in tool space), so it takes cheap steps first and the numerical Jacobian only near
-  the workspace's edge. With stretching cables it then finds the platform's rest on them by Newton, from the pose at
-  the nearest point of a 1 mm grid of free lengths (found as before, kept until the lengths leave its cell) with its
-  Jacobian (a chord method, the Jacobian recomputed where a step fails), which saves
-  the Gauss-Newton and most residuals. The pose differs by Newton's tolerance (1e-12 m) and depends on the motor angles
-  alone; the default cycles' figures move by up to 1.5e-5 with it.
+  the workspace's edge. With stretching cables it stops within 0.1 mm of that pose and goes on by Newton to the
+  platform's rest on the cables, the slope of the cables' wrench over the pose in closed form (`wrench_slope`; checked
+  against differences). The pose is settled to 1e-12 m and depends on the motor angles alone.
 - Signals per cable: `cable.<k>.tension`, `cable.<k>.shortfall` (how far it is below the least tension), `cable.<k>.length`;
   `platform.condition`, the structure matrix's condition number. Verdicts: `cable-max-tension` (highest tension against
   the rating) and `cable-min-tension` (any shortfall fails), the motors and drives as on every machine.

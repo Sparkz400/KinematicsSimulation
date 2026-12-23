@@ -118,12 +118,22 @@ impl Stepper {
         -self.detent * (4.0 * self.teeth * (angle - origin)).sin()
     }
 
-    /// The rates of the windings (`DriveParams::motor_rates`): i_a in slot 0, i_b in slot 4.
-    pub(crate) fn rates(&self, p: &DriveParams, d: &Drive, w: &[f64], angle: f64, speed: f64, out: &mut [f64]) -> f64 {
+    /// The rates of the windings (`DriveParams::motor_rates`), their resistance `r`: i_a in slot 0, i_b in slot 4.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn rates(
+        &self,
+        p: &DriveParams,
+        d: &Drive,
+        r: f64,
+        w: &[f64],
+        angle: f64,
+        speed: f64,
+        out: &mut [f64],
+    ) -> f64 {
         let ([ia, ib], [ua, ub]) = ([w[0], w[4]], d.phases.u);
         let e = self.teeth * (angle - d.phases.origin);
         let (s, c) = e.sin_cos();
-        let (r, emf) = (d.winding_resistance(p), p.ke * speed);
+        let emf = p.ke * speed;
         let electromagnetic = p.kt * (ib * c - ia * s);
         out[0] = (ua - r * ia + emf * s) / p.inductance;
         out[4] = (ub - r * ib - emf * c) / p.inductance;
@@ -323,7 +333,7 @@ mod tests {
             let tl = load(t);
             rk.step(
                 |y, dy| {
-                    let torque = p.motor_rates(&d, &y[2..], y[0], y[1], &mut dy[2..]);
+                    let torque = p.motor_rates(&d, d.held(p), &y[2..], y[0], y[1], &mut dy[2..]);
                     dy[0] = y[1];
                     dy[1] = (torque - b * y[1] - tl) / j;
                 },
@@ -538,7 +548,7 @@ mod tests {
             y.extend(d.winding_states(&p));
             rk.step(
                 |y, dy| {
-                    let torque = p.motor_rates(&d, &y[2..], y[0], y[1], &mut dy[2..]);
+                    let torque = p.motor_rates(&d, d.held(&p), &y[2..], y[0], y[1], &mut dy[2..]);
                     (dy[0], dy[1]) = (y[1], (torque - b * y[1]) / j);
                 },
                 &mut y,
@@ -579,7 +589,7 @@ mod tests {
         y.extend(d.winding_states(&p));
         rk.step(
             |y, dy| {
-                let torque = p.motor_rates(&d, &y[2..], y[0], y[1], &mut dy[2..]);
+                let torque = p.motor_rates(&d, d.held(&p), &y[2..], y[0], y[1], &mut dy[2..]);
                 (dy[0], dy[1]) = (y[1], torque / j);
             },
             &mut y,

@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Builds the release binaries (the profile `release` as Cargo.toml has it) and packs them into
+# Builds the binaries (Cargo.toml's profile `ship`) and packs them into
 # dist/kinematics-simulation-<version>-linux-x64.tar.gz with README, licences, docs, the three example configs and
 # THIRD-PARTY-LICENSES.md (see tools/package.ps1).
 # On macOS: kinematics-simulation-<version>-macos-universal.tar.gz, each binary built for arm64 and x86_64 and joined
@@ -7,7 +7,7 @@
 # signed and notarised where tools/sign_macos.sh finds a certificate.
 # Run from anywhere: sh tools/package.sh [build|sign|pack]. Honours CARGO_TARGET_DIR. One step alone, for the release
 # workflow, which signs on a machine that compiled nothing (docs/development/signing.md): build leaves the programs in the
-# target folder's release/, sign signs them there (macOS), pack packs them. Without a word: all three.
+# target folder's ship/, sign signs them there (macOS), pack packs them. Without a word: all three.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -27,21 +27,21 @@ fi
 
 if [ "$step" = all ] || [ "$step" = build ]; then
   if [ "$platform" = macos-universal ]; then
-    mkdir -p "$target/release"
+    mkdir -p "$target/ship"
     for triple in aarch64-apple-darwin x86_64-apple-darwin; do
       # shellcheck disable=SC2086
-      cargo build --release --locked --target "$triple" $packages
+      cargo build --profile ship --locked --target "$triple" $packages
     done
     for file in sim-app sim-cli sim-opcua $fmi; do
-      lipo -create -output "$target/release/$file"       "$target/aarch64-apple-darwin/release/$file" "$target/x86_64-apple-darwin/release/$file"
+      lipo -create -output "$target/ship/$file"       "$target/aarch64-apple-darwin/ship/$file" "$target/x86_64-apple-darwin/ship/$file"
     done
   else
     # shellcheck disable=SC2086
-    cargo build --release --locked $packages
+    cargo build --profile ship --locked $packages
   fi
 fi
 if [ "$platform" = macos-universal ] && { [ "$step" = all ] || [ "$step" = sign ]; }; then
-  (cd "$target/release" && sh "$root/tools/sign_macos.sh" sim-app sim-cli sim-opcua "$fmi")
+  (cd "$target/ship" && sh "$root/tools/sign_macos.sh" sim-app sim-cli sim-opcua "$fmi")
 fi
 case "$step" in build | sign) exit 0 ;; esac
 
@@ -51,7 +51,7 @@ rm -rf "$stage"
 mkdir -p "$stage/bin" "$stage/configs/t-gantry" "$stage/configs/single-axis"
 
 for file in sim-app sim-cli sim-opcua $fmi; do
-  cp "$target/release/$file" "$stage/bin/"
+  cp "$target/ship/$file" "$stage/bin/"
 done
 # An artifact between two jobs loses the mode.
 chmod 755 "$stage"/bin/*

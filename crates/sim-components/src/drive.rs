@@ -13,7 +13,7 @@
 //! U / sqrt(3), that is U / sqrt(6) RMS: the winding gets sqrt(3/2) U at most (`WINDING_PER_DC_LINK`).
 
 use sim_core::testkit::Noise;
-use sim_core::{Config, ConfigError};
+use sim_core::{Config, ConfigError, Relaxing};
 use std::collections::VecDeque;
 use std::f64::consts::TAU;
 
@@ -190,6 +190,14 @@ impl Motor {
 /// electrical energy, the copper loss and the work on the shaft, then three more. The servo's one winding has its current
 /// first and the last three at rest; the other motors keep theirs in `Phases::x`.
 pub const WINDING_STATES: usize = 7;
+
+/// What of a winding holds over a base step, as its temperature moves only at the step's end: `Drive::flux` and
+/// `Drive::winding_resistance`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Held {
+    pub flux: f64,
+    pub resistance: f64,
+}
 
 /// The state of a stepper's or an induction motor's windings and drive beside the servo's (`Motor`); unused for the servo.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -894,8 +902,16 @@ impl DriveParams {
     /// current circle of the motor's maximum current and the voltage circle of `max_voltage`, over every d current
     /// from 0 to minus the maximum current (golden section; the torque rises to one top and falls).
     /// `imax` is the radius of the current circle, the phase current's: the motor's maximum current, or the drive's where
-    /// that is lower (`torque_curve_at`).
-    fn field_weakened_torque(&self, fw: &FieldWeakening, speed: f64, umax: f64, motoring: bool, imax: f64) -> f64 {
+    /// that is lower (`torque_curve_at`). No more than `most`, which the search stops at.
+    fn field_weakened_torque(
+        &self,
+        fw: &FieldWeakening,
+        speed: f64,
+        umax: f64,
+        motoring: bool,
+        imax: f64,
+        most: f64,
+    ) -> f64 {
         let r = self.resistance;
         let w = fw.pole_pairs * speed;
         let (a, b) = (w * fw.d_inductance, w * self.inductance);
@@ -921,11 +937,19 @@ impl DriveParams {
             let t = self.torque_with(q, d, 1.0);
             (if motoring { t } else { -t }).max(0.0)
         };
+        // Below the speed where the voltage counts the current circle alone gives it, without a d current.
+        let plain = torque(0.0);
+        if plain >= most {
+            return most;
+        }
         let (mut lo, mut hi) = (-imax, 0.0);
         let g = 0.5 * (5f64.sqrt() - 1.0);
         let (mut x1, mut x2) = (hi - g * (hi - lo), lo + g * (hi - lo));
         let (mut f1, mut f2) = (torque(x1), torque(x2));
         for _ in 0..40 {
+            if f1.max(f2) >= most {
+                return most;
+            }
             if f1 < f2 {
                 (lo, x1, f1) = (x1, x2, f2);
                 x2 = lo + g * (hi - lo);
@@ -936,7 +960,7 @@ impl DriveParams {
                 f1 = torque(x1);
             }
         }
-        f1.max(f2).max(torque(0.0))
+        f1.max(f2).max(plain).min(most)
     }
 
     /// Without field weakening: the largest current magnitude the voltage `umax` leaves at a speed of at least 0, within the
@@ -1021,8 +1045,8 @@ impl DriveParams {
         if let Some(fw) = &self.field_weakening {
             let imax = self.max_current.min(self.drive_max_current);
             let (motoring, braking) = (
-                self.field_weakened_torque(fw, speed.abs(), max_voltage, true, imax).min(self.peak_torque),
-                self.field_weakened_torque(fw, speed.abs(), max_voltage, false, imax).min(self.peak_torque),
+                self.field_weakened_torque(fw, speed.abs(), max_voltage, true, imax, self.peak_torque),
+                self.field_weakened_torque(fw, speed.abs(), max_voltage, false, imax, self.peak_torque),
             );
             return if speed >= 0.0 { (-braking, motoring) } else { (-motoring, braking) };
         }
@@ -1085,8 +1109,8 @@ impl DriveParams {
         let umax = self.dc_gain() * dc_voltage;
         let (motoring, braking) = match &self.field_weakening {
             Some(fw) => (
-                self.field_weakened_torque(fw, speed.abs(), umax, true, self.max_current),
-                self.field_weakened_torque(fw, speed.abs(), umax, false, self.max_current),
+                self.field_weakened_torque(fw, speed.abs(), umax, true, self.max_current, f64::INFINITY),
+                self.field_weakened_torque(fw, speed.abs(), umax, false, self.max_current, f64::INFINITY),
             ),
             None => (
                 self.torque_of(self.voltage_limited_current(speed.abs(), umax, true)),
@@ -1098,14 +1122,14 @@ impl DriveParams {
 
     /// The rates of drive `d`'s electrical states `w` (`WINDING_STATES`, as `Drive::winding_states` gives them) at a
     /// moment of a base step, with the rotor at `angle` and `speed` at the motor, into `rates`; returns the motor torque.
-    /// The servo's are `winding_rates` and `torque_with`.
-    pub fn motor_rates(&self, d: &Drive, w: &[f64], angle: f64, speed: f64, rates: &mut [f64]) -> f64 {
+    /// The servo's are `winding_rates` and `torque_with`. `held` is `Drive::held` at the step's start.
+    pub fn motor_rates(&self, d: &Drive, held: Held, w: &[f64], angle: f64, speed: f64, rates: &mut [f64]) -> f64 {
         match &self.motor {
             Motor::Servo => {
-                let (i, flux) = (w[0], d.flux(self));
+                let (i, flux) = (w[0], held.flux);
                 rates[..4].copy_from_slice(&self.winding_rates(
                     d.voltage,
-                    d.winding_resistance(self),
+                    held.resistance,
                     i,
                     speed,
                     d.d_current,
@@ -1114,8 +1138,8 @@ impl DriveParams {
                 rates[4..].fill(0.0);
                 self.torque_with(i, d.d_current, flux) - self.iron_drag(speed)
             }
-            Motor::Stepper(s) => s.rates(self, d, w, angle, speed, rates),
-            Motor::Induction(m) => m.rates(self, d, w, speed, rates),
+            Motor::Stepper(s) => s.rates(self, d, held.resistance, w, angle, speed, rates),
+            Motor::Induction(m) => m.rates(d, held.resistance, w, speed, rates),
         }
     }
 }
@@ -1870,6 +1894,26 @@ impl Drive {
     pub fn winding_resistance(&self, p: &DriveParams) -> f64 {
         (1.0 + self.faults.resistance_gain)
             * if p.heating { p.resistance_at(self.temperature_rise) } else { p.resistance }
+    }
+
+    /// What of the winding holds over a base step (`Held`).
+    pub fn held(&self, p: &DriveParams) -> Held {
+        Held { flux: self.flux(p), resistance: self.winding_resistance(p) }
+    }
+
+    /// The winding's currents that relax at R / L over a base step (`Relaxing`; `entry` in `WINDING_STATES`): a
+    /// servo's, a stepper's two. None for an induction motor, whose four fluxes the frame's turning couples (the scheme
+    /// takes them whole), nor where nothing flows or resists.
+    pub fn relaxing(&self, p: &DriveParams, held: Held) -> [Option<Relaxing>; 2] {
+        let at = |entry: usize| {
+            (held.resistance > 0.0 && !self.pulses_off)
+                .then(|| Relaxing { entry, rate: held.resistance / p.inductance })
+        };
+        match &p.motor {
+            Motor::Servo => [at(0), None],
+            Motor::Stepper(_) => [at(0), at(4)],
+            Motor::Induction(_) => [None, None],
+        }
     }
 
     /// The base step done: the integrator has taken the winding through it (`DriveParams::winding_rates`) and left
@@ -2790,6 +2834,22 @@ pub(crate) mod tests {
         }
     }
 
+    /// The torque curve stops its search at the peak torque: it is the curve without that end (`voltage_limited_torque`)
+    /// cut off at the peak torque, to the bit, below, through and above the speeds where the voltage counts.
+    #[test]
+    fn the_torque_curve_is_the_voltages_cut_off_at_the_peak_torque() {
+        let p = weakening();
+        let (mut at_peak, mut below) = (0, 0);
+        for k in 0..60 {
+            let speed = 12.5 * f64::from(k);
+            let (low, high) = p.voltage_limited_torque(speed, p.max_voltage / p.dc_gain());
+            let (least, most) = p.torque_curve_at(speed, p.dc_gain() * (p.max_voltage / p.dc_gain()));
+            assert_eq!((least, most), (low.max(-p.peak_torque), high.min(p.peak_torque)), "at {speed} rad/s");
+            if most == p.peak_torque { at_peak += 1 } else { below += 1 }
+        }
+        assert!(at_peak > 10 && below > 10, "{at_peak} speeds at the peak torque, {below} below");
+    }
+
     /// effects.field_weakening against a hand calculation. At 500 rad/s the back-EMF is 0.45 * 500 = 225 V, above the
     /// 190 V the winding gets: without field weakening there is no torque (the fade ends at 420 rad/s). With it, w L =
     /// 4 * 500 * 0.010 = 20 Ohm on both axes, and R = 0, the voltage circle is (225 + 20 i_d)^2 + (20 i_q)^2 <= 190^2,
@@ -3460,7 +3520,7 @@ pub(crate) mod tests {
         assert_eq!((p.iron_drag(-314.0), p.iron_drag(0.0)), (-p.iron_drag(314.0), 0.0));
         let mut rates = [0.0; WINDING_STATES];
         let drive = Drive { voltage: 30.0, ..Drive::default() };
-        let shaft = p.motor_rates(&drive, &[2.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 0.0, 314.0, &mut rates);
+        let shaft = p.motor_rates(&drive, drive.held(&p), &[2.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 0.0, 314.0, &mut rates);
         assert!((shaft - 1.025).abs() < 1e-9, "{shaft} N m");
         // The same instant's rates: u i - R i^2 - L i di/dt - shaft power = the drag's power.
         let r = p.winding_rates(30.0, 4.0, 2.5, 314.0, 0.0, 1.0);

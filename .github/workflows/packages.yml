@@ -78,15 +78,15 @@ jobs:
         with:
           name: programs-${{ runner.os }}
           path: |
-            target/release/sim-app
-            target/release/sim-cli
-            target/release/sim-opcua
-            target/release/libsim_fmi.so
-            target/release/libsim_fmi.dylib
-            target/release/sim-app.exe
-            target/release/sim-cli.exe
-            target/release/sim-opcua.exe
-            target/release/sim_fmi.dll
+            target/ship/sim-app
+            target/ship/sim-cli
+            target/ship/sim-opcua
+            target/ship/libsim_fmi.so
+            target/ship/libsim_fmi.dylib
+            target/ship/sim-app.exe
+            target/ship/sim-cli.exe
+            target/ship/sim-opcua.exe
+            target/ship/sim_fmi.dll
           retention-days: 7
 
   # Signs and packs on a fresh runner, the only job in the environment with the secrets. No cargo here, and each secret is
@@ -113,7 +113,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: programs-${{ runner.os }}
-          path: target/release
+          path: target/ship
       - name: Sign the programs (Windows)
         if: runner.os == 'Windows'
         env:

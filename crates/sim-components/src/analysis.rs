@@ -8,6 +8,8 @@ use sim_core::{
     Config, ConfigError, LOSS_PREFIX, Machine, MachineEntry, Mode, RatingCheck, Rk4, SignalInfo, TORQUE_PARTS,
     ThermalPart, advance,
 };
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 
 /// The load on one motor over one pass of the cycle.
 #[derive(Debug, Clone, Default)]
@@ -3241,20 +3243,53 @@ impl Band {
     }
 }
 
-/// The cycle of a config, judged.
-fn judged(entry: &MachineEntry, cfg: &Config) -> Result<Vec<Verdict>, ConfigError> {
+/// How many cycles `configured_cycle` keeps.
+const KEPT_CYCLES: usize = 8;
+
+/// The cycle of a config as it is configured (its parts in), measured without the effect views, as `analyse_cycle_with`
+/// on a new `Sim` gives it. The last few are kept, by machine, config and the contents of the files it names: the
+/// verdicts, the error bands, the worst case, the sensitivities, the report and what helps the cycle each start from
+/// this run, and a run is the same whenever it is made (docs/validation.md). The changed configs of a search are not
+/// kept: each is run once.
+pub fn configured_cycle(entry: &MachineEntry, cfg: &Config) -> Result<Arc<CycleLoad>, ConfigError> {
+    static KEPT: Mutex<VecDeque<(Vec<u8>, Arc<CycleLoad>)>> = Mutex::new(VecDeque::new());
+    // A run that panicked did so outside the lock.
+    let kept = || KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    check_cancelled();
+    let mut key = format!("{}\n{}", entry.id, cfg.to_text()?).into_bytes();
+    for (_, file) in cfg.named_files() {
+        key.push(0);
+        key.extend(std::fs::read(&file).unwrap_or_default());
+    }
+    if let Some((_, load)) = kept().iter().find(|(k, _)| *k == key) {
+        return Ok(load.clone());
+    }
+    let load = analyse_cycle_with(&mut Sim::new(entry, cfg)?, false).map_err(|e| ConfigError::Invalid(e.key.into()))?;
+    let load = Arc::new(load);
+    let mut kept = kept();
+    kept.truncate(KEPT_CYCLES - 1);
+    kept.push_front((key, load.clone()));
+    Ok(load)
+}
+
+/// The cycle of a config, judged; `configured`: the config as it is, not one a search changed (`configured_cycle`).
+fn judged(entry: &MachineEntry, cfg: &Config, configured: bool) -> Result<Vec<Verdict>, ConfigError> {
+    if configured {
+        return verdicts(cfg, &*configured_cycle(entry, cfg)?);
+    }
     let load = analyse_cycle_with(&mut Sim::new(entry, cfg)?, false).map_err(|e| ConfigError::Invalid(e.key.into()))?;
     verdicts(cfg, &load)
 }
 
 /// The cycle of each config `make(0..count)` makes, judged; the runs are independent, so they share the processors.
-/// In the order of `make`.
+/// In the order of `make`. `configured`: run 0 is the config as it is.
 fn judge_each(
     entry: &MachineEntry,
+    configured: bool,
     count: usize,
     make: impl Fn(usize) -> Result<Config, ConfigError> + Sync,
 ) -> Vec<Result<Vec<Verdict>, ConfigError>> {
-    on_all_cores(count, |run| make(run).and_then(|cfg| judged(entry, &cfg)))
+    on_all_cores(count, |run| make(run).and_then(|cfg| judged(entry, &cfg, configured && run == 0)))
 }
 
 /// The most threads `on_all_cores` starts; 0: one per processor.
@@ -3446,7 +3481,7 @@ fn envelope(
     changed: impl Fn(usize) -> Result<Config, ConfigError> + Sync,
 ) -> Result<Vec<Band>, ConfigError> {
     // Run 0 is the config as it is.
-    bands_of(judge_each(entry, count + 1, |run| if run == 0 { Ok(cfg.clone()) } else { changed(run - 1) }))
+    bands_of(judge_each(entry, true, count + 1, |run| if run == 0 { Ok(cfg.clone()) } else { changed(run - 1) }))
 }
 
 /// The bands of these judged runs: per check the envelope, whether every run passed, and the share that did.
@@ -3641,7 +3676,7 @@ fn worst_search(
         set_bounded(cfg, &bounds[i].0, if high { bounds[i].2 } else { bounds[i].1 })
     };
     // Run 0 is the config as it is, then each parameter at its low and at its high bound.
-    let alone = judge_each(entry, 2 * n + 1, |run| {
+    let alone = judge_each(entry, true, 2 * n + 1, |run| {
         let mut changed = cfg.clone();
         if run > 0 {
             set(&mut changed, (run - 1) / 2, run % 2 == 0)?;
@@ -3692,7 +3727,7 @@ fn worst_search(
                 new.push(corner);
             }
         }
-        let judged = judge_each(entry, new.len(), |k| {
+        let judged = judge_each(entry, false, new.len(), |k| {
             let mut changed = cfg.clone();
             for (i, high) in new[k].iter().enumerate() {
                 set(&mut changed, i, *high)?;
@@ -4970,7 +5005,7 @@ pub fn sensitivity(
     // Run 0 is the config as it is, then each parameter at its low and at its high value.
     let mut runs = on_all_cores(2 * varied.len() + 1, |k| {
         if k == 0 {
-            return run(cfg);
+            return configured_cycle(entry, cfg).ok().map(|load| (*load).clone());
         }
         let (path, _, bounds) = varied[(k - 1) / 2];
         let mut changed = cfg.clone();
