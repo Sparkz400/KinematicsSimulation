@@ -782,6 +782,23 @@ moment at `gripper.lever_m` too.
 Optional: the room the machine has to fit into, a box with sides along x, y and z, by `centre_m` and `size_m` (m). Judged by
 `fits-space` over the whole cycle, on the machine's drawn parts. Less than 1 mm beyond a wall counts as touching it [estimate].
 
+## `[contact]` and `[force_control]`
+
+Optional: a workpiece the tool pushes on, and the control of the force (see [Pressing and fixed stops](model-reference.md#pressing-and-fixed-stops)).
+
+| Key | Unit | Meaning |
+| --- | --- | --- |
+| `contact.axis`, `contact.direction` | –, 1 or -1 | The axis in m it stands on, and which way the tool moves into it |
+| `contact.position_m` | m | Where its face is on that axis |
+| `contact.stiffness_n_per_m`, `contact.damping_ns_per_m` | N/m, N s/m | How it pushes back. An estimate belongs into `[bounds]`: the control's margin is judged at the high end |
+| `contact.curve` | m, N | In place of the stiffness: points `[travel, force]`, rising, from (0, 0) on, joined by lines. It pushes back along the same curve: no permanent deformation |
+| `force_control.source` | – | `"sensor"`, or `"current"`: from the motors' torque less the weight's, so with the friction's error |
+| `force_control.gain_m_per_ns` | m/(N s) | K_f: the speed per newton the force is short |
+| `force_control.sensor_delay_s`, `force_control.sensor_noise_n` | s, N | With a sensor: how late it reads, and the standard deviation of its noise |
+| `force_control.tolerance_n` | N | How near the force has to come for the hold to begin, and to be at its end (`press-force`) |
+
+Checks: `press-force`, `press-travel`, and with their ratings `press-overshoot` and `press-margin`.
+
 ## `[ratings]`
 
 What the parts allow. `sim-cli verdicts` judges a cycle against these. **A rating that is left out is not judged.** With `effects.dc_link` the capacitance, the braking threshold, the resistor's peak power, the trip level and the discharge time constant are required, because the simulated DC link is built from them (with `effects.regenerative_supply` also the line module's maximum power and efficiency), and the threshold has to lie between `drive.bus_voltage_v` and `dc_link_overvoltage_v`. `verdicts` refuses a threshold at or below `drive.bus_voltage_v` with the effect off as well: it would leave the capacitors a negative room.
@@ -846,6 +863,8 @@ What the parts allow. `sim-cli verdicts` judges a cycle against these. **A ratin
 | `line_module_rated_power_w` | T E S | W | With `effects.regenerative_supply`: rated power of the line module. 16 kW, the smallest S120 Active Line Module 6SL3130-7TE21-6AA4 in [`line_modules_s120.csv`](../catalog/siemens/line_modules_s120.csv) | `line-module-continuous`: the mean power through it, drawn and fed back | catalogue |
 | `line_module_max_power_w` | T E S | W | With `effects.regenerative_supply`: the most it feeds back; the simulated line module never feeds back more. 35 kW, the same module's maximum power. Required with the effect | `line-module-peak`: the highest power through it either way | catalogue |
 | `max_mean_power_w` | any | W | Optional. The most mean power the machine may draw from the supply over the cycle | `supply-power` | the task (`max_power_w` of a task file) |
+| `press_max_overshoot` | any | share | Optional. How far the pressing force may go over its setpoint | `press-overshoot` | – |
+| `press_min_phase_margin_deg` | any | deg | Optional. The least phase margin of the force control on the stiffest workpiece its `[bounds]` allow; 45 is usual | `press-margin` | – |
 | `line_module_efficiency` | T E S | fraction | With `effects.dc_link`: the line module's (or an S210's rectifier's) efficiency both ways: of what it draws from the line that share arrives in the DC link, of what it feeds back (`effects.regenerative_supply`) that share arrives in the mains; the rest is its loss (budget row `line_module`). Above 0, at most 1. 0.98 from the catalogue's 0.28 kW loss at 16 kW; at the small powers of these machines a guess. Required with `dc_link` since 14 November 2026; its bounds get runs only with it | none | estimate, bounds 0.95 to 0.99 |
 | `housing_max_rise_k` | T E S | K | Optional. The housing's highest rise that the utilisation chart (`charts-housing`) holds its rise against, with `effects.motor_thermal_nodes`. Absent: the winding's rated rise `motor.rated_temperature_rise_k`, as before | none | |
 
@@ -1755,6 +1774,9 @@ The cycle is a list of segments, run in order and repeated. All three configs ha
 | `corners_m` | m | Optional, in no shipped file; with `via`. The via points are then joined by lines (to the first, between them and from the last to `target`), and their corners rounded within this tolerance in place of `profile.corner_tolerance_m`: the optimiser writes it for a lift whose two corners it rounds, and for a way round obstacles that the router found (`route.rs`: via points on straight lines through the free axes, the tolerance the largest of corner, corner/2, corner/4, 0 that keeps the clearance and the machine's own parts apart) (via points the two corners at the lift's height, the tolerance 3/16 of the height above the lowest the clearance allows, so that the curves start there). At least 0 |
 | `valves` | – | Optional; a machine with pneumatic cylinders (`machines/pneumatic-axis.toml`). Commands to cylinders' valves by the cylinder's id, given once the segment has arrived, as the gripper acts: `{ z = "extend" }`, `"retract"` or `"centre"` (the closed centre of a 5/3 valve; a 5/2 valve stays where it is). The valve switches after its own delay. An unknown id or command is refused (`cycle.segment[i].valves`) |
 | `wait` | – | Optional, with cylinders. End-position sensors the segment's dwell waits for, `["z.extended"]` or `"z.retracted"`: the dwell counts from when all of them report (each after its sensor delay), so the next segment, an X move say, starts only with the cylinder there. A sensor that never reports holds the cycle there |
+| `torque_limit` | share, 0 to 1 | Optional. Each drive gives at most this share of its peak torque on the way and in the dwell, counted about the torque that holds the weight there. While it is in force the drive's own monitoring (following error, standstill, blocked, torque band) waits |
+| `until`, `contact_error_m` | –, the axis's unit | Optional, with `torque_limit`: `until = "contact"` ends the segment at a fixed stop, once the tool lags its setpoint by more than `contact_error_m` on an axis and has stood for 10 ms [estimate]. The dwell counts from there, still pushing with the limited torque; the next segment starts from where the tool stands. A target reached without a stop fails `press-travel` |
+| `press` | table | Optional, needs [`[force_control]`](#contact-and-force_control). Once the segment has arrived it presses: `{ force_n, approach_m_s, max_travel_m, hold_s }`: the force, the highest speed it is approached with, how far the setpoint may go on from the target, and how long the force is held from when it is first within `force_control.tolerance_n`. The dwell counts after that |
 
 T and E: lower, dwell (grip), lift, traverse, lower, dwell (release), lift, traverse back; six segments. S: a shuttle between x = 0.9 and x = 0.1 with a dwell of 0.1 s at each end; two segments.
 

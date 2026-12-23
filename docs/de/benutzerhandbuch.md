@@ -1572,6 +1572,47 @@ Festo druckt für kein VUVG-Ventil C und b; die des ausgelieferten Ventils sind 
 geschätzt. Der Zylinder wirkt nicht auf die Achse zurück, die ihn trägt (seine Masse gehört in die des Schlittens), und
 ein Proportionalventil gibt es noch nicht.
 
+## Mit einer Kraft pressen oder auf einen Anschlag fahren
+
+Ein Werkstück auf einer Achse ist ein `[contact]`, die Regelung der Kraft `[force_control]`. Ein Abschnitt presst dann nach seiner
+Ankunft, oder er endet dort, wo er auf einen Anschlag trifft:
+
+```toml
+[contact]
+axis = "x"
+direction = 1                 # das Werkzeug fährt zu größerem x hinein
+position_m = 0.5
+stiffness_n_per_m = 1.0e6     # [estimate]
+damping_ns_per_m = 1000.0     # [estimate]
+
+[force_control]
+source = "sensor"             # oder "current": ohne Sensor, mit dem Fehler der Reibung
+gain_m_per_ns = 2.0e-5
+sensor_delay_s = 0.002
+sensor_noise_n = 0.5
+tolerance_n = 5.0
+
+[[cycle.segment]]
+target = [0.499]
+dwell_s = 0.0
+payload = true
+press = { force_n = 200.0, approach_m_s = 0.02, max_travel_m = 0.01, hold_s = 0.5 }
+
+[[cycle.segment]]             # mit 20 % des Spitzenmoments auf den Anschlag
+target = [0.6]
+dwell_s = 0.3
+payload = true
+torque_limit = 0.2
+until = "contact"
+contact_error_m = 0.002
+```
+
+`verdicts` beurteilt dann die Kraft am Ende (`press-force`), den Weg bis dahin oder bis zum Anschlag (`press-travel`) und, mit
+`ratings.press_max_overshoot` und `ratings.press_min_phase_margin_deg`, das Überschwingen und wie weit die Regelung am steifsten
+Werkstück aus `[bounds]` vom Schwingen entfernt ist. `sim-cli why` zeigt die Zeit, die das Pressen braucht. Das Signal heißt
+`contact.force`. Ein steifes Werkstück braucht eine kleine Verstärkung: Die Zeitkonstante ist 1/(Verstärkung · Steifigkeit), hier
+50 ms. Was das Modell weglässt, steht unter [Pressing and fixed stops](../model-reference.md#pressing-and-fixed-stops).
+
 ## Einen Wickler auslegen
 
 `winder` ist eine Bahnanlage: ein Abwickler, ein Tänzer, ein Aufwickler, beide Wickel zentral angetrieben (Einzelheiten

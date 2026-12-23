@@ -1568,6 +1568,47 @@ speed the same way (0.05 l/(s bar): 0.072 m/s). A cylinder whose dead volume is 
 Festo prints C and b for no VUVG valve; the shipped valve's are estimated from its nominal flow. The cylinder does not
 act back on the axis carrying it (its mass belongs in the carriage's), and there is no proportional valve yet.
 
+## Press with a force, or drive to a stop
+
+A workpiece on an axis is a `[contact]`; how the force is controlled is `[force_control]`. A segment then presses after it has
+arrived, or ends where it meets a stop:
+
+```toml
+[contact]
+axis = "x"
+direction = 1                 # the tool moves into it towards larger x
+position_m = 0.5
+stiffness_n_per_m = 1.0e6     # [estimate]
+damping_ns_per_m = 1000.0     # [estimate]
+
+[force_control]
+source = "sensor"             # or "current": no sensor, with the friction's error
+gain_m_per_ns = 2.0e-5
+sensor_delay_s = 0.002
+sensor_noise_n = 0.5
+tolerance_n = 5.0
+
+[[cycle.segment]]
+target = [0.499]
+dwell_s = 0.0
+payload = true
+press = { force_n = 200.0, approach_m_s = 0.02, max_travel_m = 0.01, hold_s = 0.5 }
+
+[[cycle.segment]]             # drive to a stop with 20 % of the peak torque
+target = [0.6]
+dwell_s = 0.3
+payload = true
+torque_limit = 0.2
+until = "contact"
+contact_error_m = 0.002
+```
+
+`verdicts` then judges the force at the end (`press-force`), the way to it or to the stop (`press-travel`) and, with
+`ratings.press_max_overshoot` and `ratings.press_min_phase_margin_deg`, the overshoot and how far the control is from swinging on
+the stiffest workpiece `[bounds]` allow. `sim-cli why` shows the time the pressing takes. The signal is `contact.force`. A stiff
+workpiece needs a small gain: the time constant is 1/(gain · stiffness), 50 ms here. See
+[Pressing and fixed stops](model-reference.md#pressing-and-fixed-stops) for what is left out.
+
 ## Size a winder
 
 `winder` is a web line: an unwind roll, a dancer, a rewind roll, both rolls centre-driven (details in

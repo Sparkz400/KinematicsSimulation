@@ -51,6 +51,7 @@ pub mod path;
 pub mod pattern;
 pub mod pick;
 pub mod pneumatic;
+pub mod press;
 pub mod profile;
 pub mod program;
 pub mod project;

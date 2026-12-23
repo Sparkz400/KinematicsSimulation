@@ -1287,6 +1287,17 @@ checked on functions whose indices are known in closed form; on the machines onl
 | A gantry of 2 m × 0.75 m | beam 2.3 m, Z axis 5.875 kg, structure 17.925 kg | `a_resized_gantry_keeps_its_beam_on_its_posts` |
 | Beam deflection and stress under the gantry's carriage | F a² b² / (3 E I L), M / W | `the_beam_is_stressed_as_by_hand_and_judged` |
 
+## Hand calculations: pressing, fixed stops
+
+Tests in [`sim-machines/tests/press.rs`](../crates/sim-machines/tests/press.rs), on the belt axis without friction and give.
+
+| Quantity | By hand | Simulated |
+| --- | --- | --- |
+| Time constant of the force at K_f = 5e-4 m/(N s) on 1e4 N/m | 1/(K_f k) = 200 ms | within 5 ms |
+| Force at a stop with 20 % of 3.8 N m, ratio 5, radius 20 mm | 190 N | 190.0 N |
+| Gain at which the swing of the force starts to grow on 1e6 N/m | where the margin is 0 | dies away at +10°, grows at −10° |
+| Dead time 4 ms at 20 rad/s | 90° − 4.58° | 85.4° |
+
 ## What is not validated
 
 - **The delta picker D3's geometry, masses and stiffnesses.** Autonox keeps them behind a registration; the arm lengths are scaled from Williams' estimate of an ABB IRB 360, the masses estimated. Its cycle time is compared with ABB's and Omron's printed figures, not asserted (they round the corners and run faster). Its forearms are rigid rods (their spin about their own axis with an estimated inertia), its upper arms' bending stiffnesses (in and out of their planes) estimates for a carbon tube; neither is compared with a measured delta.

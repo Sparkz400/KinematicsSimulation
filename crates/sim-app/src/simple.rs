@@ -551,7 +551,12 @@ fn remedy(check: &str) -> &'static [&'static str] {
         | "effector-direction"
         | "disc-pressure-angle"
         | "web-slack"
-        | "mover-gap" => &[],
+        | "mover-gap"
+        // The force control's own values, which no slider sets.
+        | "press-force"
+        | "press-overshoot"
+        | "press-travel"
+        | "press-margin" => &[],
         c if c.ends_with("-parasitic") => &[],
         _ => &["gentler-slower", "lighter-slower", "lighter", "slower"],
     }

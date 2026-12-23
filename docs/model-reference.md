@@ -2615,6 +2615,10 @@ Per motor:
 | `line-module-continuous` | Line module energy / cycle time: its mean power either way; only with `effects.regenerative_supply` | `ratings.line_module_rated_power_w` |
 | `line-module-peak` | Line module peak power either way; only with `effects.regenerative_supply` | `ratings.line_module_max_power_w` |
 | `supply-power` | The energy from the supply over the cycle time: its mean power | `ratings.max_mean_power_w` |
+| `press-force` | With a segment's `press`: how far the force is from its setpoint at the end of the hold, the worst of the cycle, N | `force_control.tolerance_n` |
+| `press-overshoot` | The most the force went over its setpoint, as a share of it | `ratings.press_max_overshoot` |
+| `press-travel` | How far the setpoint went on for the force, or the tool to its stop, m. Fails wherever the force or the stop was not found | the segment's `max_travel_m`, or its way |
+| `press-margin` | The force loop's phase margin, degrees. Passes at or **above** the limit | `ratings.press_min_phase_margin_deg` |
 | `pulley-bearing-life` | Rating life of the pulley shaft bearing, h. Passes at or **above** the limit | `ratings.required_life_h` |
 | `gearbox-life` | Life of the gearbox's planet bearings, h; needs `gearbox_reference_speed_rpm` and the torque it is stated at, `gearbox_life_reference_torque_nm` or else `gearbox_rated_torque_nm`. Passes at or **above** the limit | `ratings.required_life_h` |
 | `gearbox-gearing-life` | Life of the gearbox's gearing, h (see the lives above); no row where the cycle never exceeds M2N. Passes at or **above** the limit | `ratings.required_life_h` |
@@ -2675,6 +2679,18 @@ Source: [`collision.rs`](../crates/sim-components/src/collision.rs), `Sim::check
 A box crossing the resting axis at 0.5 m/s meets it after 0.86 s and leaves it after 1.26 s; a cart pushing the carriage along loses nothing in the contact; a move waits 0.80 s for a gate that opens (`a_move_of_the_cycle_waits_until_the_obstacle_is_out_of_its_way`).
 
 Hand calculations in [`sim-machines/tests/collision.rs`](../crates/sim-machines/tests/collision.rs), [`sim-core/src/scene.rs`](../crates/sim-core/src/scene.rs), [`fault.rs`](../crates/sim-components/src/fault.rs) and [`machine-delta-d3/src/tests.rs`](../crates/machine-delta-d3/src/tests.rs): a box beside a straight move of the single axis keeps 0.13 m, planned and run; a move into a box at 1 m/s is blocked at its face at x = 0.47 with an impact speed of 1 m/s and trips on the following error 4 to 6 ms after the contact; unmonitored, it pushes the box with 950 N at its current limit; the xyz portal's X axis stops on OFF3 and OFF1 within v² / (2a) while its Z axis is blocked on a slab; a capsule slanted at 45 degrees keeps (0.2 − 0.1) / √2 − 0.006 = 64.711 mm from a cube; a D3 rod is no wider than its 6 mm radius plus 0.1 mm; a point inside a cube is as deep as its way out; each monitor trips at the step counted by hand; a box under the T-gantry's traverse keeps 0.048 m, which fails at the default 0.3 m and passes at 0.04 m.
+
+## Pressing and fixed stops
+
+Source: [`press.rs`](../crates/sim-components/src/press.rs), `Controller::press_on`, `at_stop` and `press_margin` in [`control.rs`](../crates/sim-components/src/control.rs), `Sim::pushes` in [`sim.rs`](../crates/sim-components/src/sim.rs)
+
+- **The workpiece** (`[contact]`) is a face on one axis in m. Once the tool is δ into it, it pushes back with F = k δ + c δ̇ (or its force-travel curve in place of k δ), never pulling. The push acts where an obstacle's does: at the tool on a machine that takes a force there, else at the motors through the kinematics. Its work is the budget's row "contact". The signal `contact.force` is the obstacles' force and the workpiece's, always there, 0 without.
+- **Fixed stop**: the drives run to the target with their torque held to hold ± `torque_limit` · peak torque. The stop is where an axis lags its setpoint by more than `contact_error_m` and the tool has moved less than a tenth of that for 10 ms. At the stop the axis pushes with F = `torque_limit` · M_peak · i / r less its friction.
+- **Force control**: v = K_f (F_set − F), at most `approach_m_s` and changed by at most the axis's acceleration, integrated to the position setpoint. The drives' loops stay as they are, so the change from position to force has no step: the pressing starts at the speed 0 of the arrival. On a workpiece far softer than the servo the force is a first-order lag, T = 1/(K_f k).
+- **Phase margin**: L(jω) = K_f e^(−jωT_d) / (jω C(jω)), with C all that gives one after the other: 1/k at the stiffest value in `[bounds]`, the drive trains, and per motor (∂x/∂θ)² / ((K_p + K_i/jω)(K_v + jω) − J ω²), the servo itself. T_d is the sensor's delay, one and a half profile cycles, the fieldbus's cycles, (1 − speed feedforward)/K_v and the input shaper's mean delay. On the belt axis at 1e6 N/m the servo is no stiffer than the workpiece: 90° − ω T_d alone would promise 85° where the force already swings.
+- **Limits**: one axis in m, one force at a time; the workpiece is elastic; the dead times inside the velocity loop are not in the margin; the first touch is an impact on k and c like any other, so an approach with a stiff workpiece and no damping bounces. The time-optimal timing judges the moves of the cycle without the pressing.
+
+Hand calculations in [`sim-machines/tests/press.rs`](../crates/sim-machines/tests/press.rs): the time constant, the force at a stop, the gain at which the swing starts to grow against the one the margin names.
 
 ## Fault injection
 

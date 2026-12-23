@@ -271,6 +271,10 @@ pub struct CycleLoad {
     /// With `[space]`: the least distance from the machine to the walls of the room it is given over the cycle
     /// (`space::margin`, every 10 ms), m; negative where it sticks out.
     pub space_margin: Option<f64>,
+    /// What each segment that presses or drives to a stop came to on the measured pass (`press`), and the phase margin
+    /// of the force control, degrees.
+    pub pressed: Vec<crate::press::Pressed>,
+    pub press_margin: Option<f64>,
     /// Where the machine has two parts not joined at its start pose: the least clearance between such parts over the
     /// whole run, as `clearance` (`Sim::own_parts`), m.
     pub own_clearance: Option<f64>,
@@ -1095,7 +1099,9 @@ impl Tally {
             self.dwelt |= dwelling;
             self.moved |= sim.control.set_vel.iter().any(|v| v.abs() > 1e-9);
             let mut series = [sim.time(), 0.0, 0.0];
-            for (g, group) in self.groups.iter().enumerate() {
+            // While it presses or meets a stop the setpoint is not where the tool is to be.
+            let gives_way = sim.control.gives_way();
+            for (g, group) in self.groups.iter().enumerate().filter(|_| !gives_way) {
                 let mut off_path = distance_to_piece(&tool, now, now, group);
                 for (b, a) in self.path.iter().rev().zip(self.path.iter().rev().skip(1)) {
                     let beyond = group
@@ -1356,6 +1362,8 @@ impl Tally {
             clearance: (!sim.obstacles.is_empty()).then_some(sim.least_clearance),
             contact: sim.contact.clone(),
             space_margin: sim.space.is_some().then_some(self.space_margin),
+            pressed: sim.control.pressed().to_vec(),
+            press_margin: sim.control.press_margin(sim.machine.as_ref()),
             own_clearance: sim.own_parts.own.as_ref().map(|own| own.clearance),
             braking_power_peak: self.braking_peak,
             warm_start: None,
@@ -1437,7 +1445,7 @@ impl Tally {
         // A payload picked up brings energy into the machine, one put down takes it away.
         rows.push(row("payload", "group-energy", "budget-payload", self.start.3 - payload));
         // What the stops at obstacles took out of the machine (effects.crash).
-        if sim.crash {
+        if sim.crash || sim.workpiece.is_some() {
             rows.push(row("crash", "group-energy", "budget-crash", self.crash.1 - self.crash.0));
             if sim.obstacles.iter().any(|o| o.motion.is_some()) {
                 rows.push(row("obstacles", "group-energy", "budget-obstacles", self.pushed.0 - self.pushed.1));
@@ -1701,7 +1709,23 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
-pub const RATINGS_BEYOND_DEFAULT: [&str; 270] = [
+pub const RATINGS_BEYOND_DEFAULT: [&str; 285] = [
+    // The workpiece and the force control (`press`).
+    "contact",
+    "contact.axis",
+    "contact.direction",
+    "contact.position_m",
+    "contact.stiffness_n_per_m",
+    "contact.damping_ns_per_m",
+    "contact.curve",
+    "force_control",
+    "force_control.source",
+    "force_control.gain_m_per_ns",
+    "force_control.sensor_delay_s",
+    "force_control.sensor_noise_n",
+    "force_control.tolerance_n",
+    "ratings.press_max_overshoot",
+    "ratings.press_min_phase_margin_deg",
     // Counterweights and springs on the axes (`balance`).
     "effects.balancer",
     "balancer",
@@ -2014,7 +2038,7 @@ fn at_least(check: &'static str, motor: Option<usize>, value: f64, limit: f64) -
 
 /// The checks whose value has to stay at or above its limit ("belt-least-tension": above); every other check's value has to
 /// stay at or below it.
-pub const AT_LEAST: [&str; 13] = [
+pub const AT_LEAST: [&str; 14] = [
     "belt-least-tension",
     "pulley-bearing-life",
     "gearbox-life",
@@ -2028,6 +2052,7 @@ pub const AT_LEAST: [&str; 13] = [
     "self-collision",
     "fits-space",
     "stand-first-mode",
+    "press-margin",
 ];
 
 /// Above 1 it fails (but "belt-least-tension" at exactly 1). A check of `AT_LEAST` at or below zero (a contact, "collision" at no
@@ -2037,6 +2062,10 @@ pub fn utilisation(v: &Verdict) -> f64 {
     // A distance has no share of a limit of nothing: it fits or it does not.
     if v.check == "fits-space" {
         return if v.ok { 0.0 } else { f64::INFINITY };
+    }
+    // A force or a stop not found, however short the way.
+    if v.check == "press-travel" && !v.ok {
+        return f64::INFINITY;
     }
     if AT_LEAST.contains(&v.check) && v.value <= 0.0 {
         return f64::INFINITY;
@@ -2079,6 +2108,11 @@ pub fn utilisation(v: &Verdict) -> f64 {
 /// "fits-space" judges, with `[space]`, the least distance from the machine to the walls of the room it is given
 /// (`CycleLoad::space_margin`; less than a millimetre through one counts as touching it) against 0; "supply-power" the mean power the cycle takes from the supply
 /// (`supply_energy`) against `ratings.max_mean_power_w`.
+///
+/// "press-force" judges how far the force on the workpiece is from the one asked for where a segment's `press` ends
+/// (`CycleLoad::pressed`) against `force_control.tolerance_n`, "press-overshoot" the share it went over it on the way,
+/// "press-travel" how far the setpoint had to go for the force, or the tool to its stop, against the most it may; it fails
+/// where neither was found. "press-margin" is the force loop's phase margin (`Controller::press_margin`).
 ///
 /// "belt-tooth-jump" judges, with effects.belt_tooth_jump, the jumps of the belt's teeth during the cycle against 0;
 /// "belt-span-resonance", with effects.belt_span_vibration, how close a span's first sideways mode came to an
@@ -2371,6 +2405,25 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
         // hit. [estimate] a millimetre is.
         let margin = if margin > -1e-3 { margin.max(0.0) } else { margin };
         out.push(at_least("fits-space", None, margin, 0.0));
+    }
+    // The force control: the force at the end of the hold, the most it went over, how far it had to go for it (a stop
+    // that was not met fails whatever the way), and how far the loop is from swinging.
+    let presses = || load.pressed.iter().filter_map(|p| Some((p, p.force?)));
+    if let Some(off) = presses().map(|(p, force)| (p.end - force).abs()).reduce(f64::max) {
+        out.push(at_most("press-force", None, off, cfg.positive("force_control.tolerance_n")?));
+    }
+    if let (Some(over), Some(limit)) =
+        (presses().map(|(p, force)| p.peak / force - 1.0).reduce(f64::max), rating("press_max_overshoot"))
+    {
+        out.push(at_most("press-overshoot", None, over.max(0.0), limit));
+    }
+    let share = |p: &crate::press::Pressed| p.travel / p.max_travel + f64::from(u8::from(!p.found));
+    if let Some(p) = load.pressed.iter().max_by(|a, b| share(a).total_cmp(&share(b))) {
+        let ok = p.found && p.travel <= p.max_travel;
+        out.push(Verdict { check: "press-travel", motor: None, value: p.travel, limit: p.max_travel, ok });
+    }
+    if let (Some(margin), Some(limit)) = (load.press_margin, rating("press_min_phase_margin_deg")) {
+        out.push(at_least("press-margin", None, margin, limit));
     }
     if let Some(limit) = rating("max_mean_power_w") {
         out.push(at_most("supply-power", None, supply_energy(cfg, load) / load.duration, limit));
@@ -6702,6 +6755,8 @@ line_module_efficiency = 0.9
             radial_load_peak: None,
             condition_peak: None,
             space_margin: None,
+            pressed: Vec::new(),
+            press_margin: None,
             guide_load: Some((1500.0, 1000.0)),
             guide_speed: Some(0.25),
             guides: Vec::new(),
