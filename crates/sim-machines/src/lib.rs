@@ -6,6 +6,7 @@ use std::path::Path;
 
 pub use sim_netlist::FileError;
 
+pub mod project;
 mod urdf;
 pub use urdf::machine_file as urdf_as_machine_file;
 
@@ -135,6 +136,12 @@ pub fn load_line(path: &Path) -> Result<sim_components::line::Line, String> {
     let folder = path.parent().unwrap_or(Path::new("."));
     sim_components::line::Line::parse(&text, &|m, c, s| line_parts(folder, m, c, s))
         .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// A project file's text (`sim_components::project::Project::parse`), the files it names in `folder`.
+pub fn project_file(text: &str, folder: &Path) -> Result<sim_components::project::Project, String> {
+    let file = |name: &str| std::fs::read(folder.join(name)).map_err(|e| format!("{name}: {e}"));
+    sim_components::project::Project::parse(text, &|m, c, s| project::variant(folder, m, c, s), &file)
 }
 
 /// The arm a machine file wires joint by joint (`sim_netlist::joint`): the joint kit's, its chain the file's.

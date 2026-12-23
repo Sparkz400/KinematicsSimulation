@@ -729,6 +729,41 @@ der Ausgleich ausfällt.
 
 `[payload.product]` sagt, wie hoch und breit das Produkt ist; `product-tip` und `product-slip` sagen, ob es stehen bleibt.
 
+### Ein Kundenprojekt und das Angebot
+
+Ein Projekt ist ein Ordner mit einer `project.toml`: was der Kunde fordert, die Maschinen, die dafür probiert wurden, wie weit jede ist, und was
+das Angebot braucht. [`examples/project`](../../examples/project/project.toml) ist eines.
+
+```text
+$ sim-cli project new zelle-7 --name "Zelle 7"
+$ sim-cli project add zelle-7 t-gantry --config meine.toml --motor 1FK2205-4AF --name "Portal"
+$ sim-cli project check zelle-7
+$ sim-cli project status zelle-7 "Portal" chosen
+$ sim-cli project offer zelle-7 --out angebot.pdf --lang de
+```
+
+`add` kopiert die Konfigurationsdatei mit ihren Kommentaren in den Ordner und schreibt, was die Kommandozeile darüber setzt, als `set` der
+Variante. `check` lässt jede Variante laufen und gibt eine Tabelle aus, eine Zeile je Variante, mit Wert und Ergebnis zu jeder Anforderung; der
+Rückgabewert ist 1, wenn keine Variante alle erfüllt. Eine Anforderung betrifft eine dieser Größen (`of`), zwischen `min` und `max`:
+
+| `of` | Was |
+| --- | --- |
+| `cycle_time_s`, `energy_j`, `power_w` | Eines Durchlaufs: Zeit, Energie aus dem Netz, eins durchs andere |
+| `path_error_m`, `tracking_error_m`, `dwell_error_m` | Wie weit das Werkzeug von seiner Bahn, von seinem Sollwert und beim Verweilen vom Ziel war |
+| `parts_mass_kg`, `price` | Die in `[parts]` genannten Bauteile, beim Preis samt den eigenen Positionen des Angebots; offen, wo Katalog oder Preisliste eines nicht haben |
+| `checks` | Wie viele Prüfungen der Simulation durchfallen (ohne Grenze `max = 0`) |
+| eine Prüfung, `motor-thermal` | Ihr Wert am Motor, der seiner Grenze am nächsten ist; ohne `min` und `max` gilt ihre eigene Grenze |
+| ein Konfigurationswert, `mass.payload_kg` | Der Wert selbst |
+
+Das Angebot hat das Logo (PNG, JPEG oder SVG; ein PDF nimmt ein JPEG oder ein PNG ohne Transparenz), die Firma, die Leistungsdaten gegen
+das Geforderte, die Bauteile mit Preisen und die Annahmen: eigene Hinweise, die Prüfungen, die auf Schätzungen beruhen, und die nicht
+beurteilten. `markup = 0.25` verkauft die Bauteile zum 1,25-Fachen der Listenpreise; das Angebot sagt das nicht. Ein Bauteil ohne Preis bleibt
+im Angebot sichtbar offen, und die Summe heißt dann unvollständig.
+
+In der App steht das alles im Reiter Projekt: die Varianten nebeneinander, die gezeigte Maschine per Knopf hinzugefügt, eine Variante geöffnet,
+das Angebot geschrieben. In Python ist es `project_check`, über MCP `check_project`. Kundennamen und Preise bleiben in Ihrem Ordner: Keine
+Fehlermeldung wiederholt sie.
+
 ### Warum dauert der Zyklus so lange?
 
 `sim-cli why <maschine>` teilt die Zykluszeit nach Ursachen auf: eine Achse an ihrer Geschwindigkeits-, Beschleunigungs- oder

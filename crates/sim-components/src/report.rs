@@ -39,8 +39,119 @@ pub enum Block {
     /// Column titles, and rows with whether the row reports a failed check.
     Table(Vec<String>, Vec<(Vec<String>, bool)>),
     Plot(Plot),
+    /// A company's logo, at most 60 points high.
+    Picture(Picture),
     /// The roles that sign, each with the lines to fill in.
     SignOff(Vec<String>, Vec<String>),
+}
+
+/// A picture file as it is read, for the head of an offer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picture {
+    bytes: Vec<u8>,
+    mime: &'static str,
+}
+
+impl Picture {
+    /// A PNG, JPEG or SVG file; `None` for anything else.
+    pub fn read(bytes: Vec<u8>) -> Option<Self> {
+        let svg = || std::str::from_utf8(&bytes).is_ok_and(|t| t.contains("<svg"));
+        let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            "image/png"
+        } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+            "image/jpeg"
+        } else if svg() {
+            "image/svg+xml"
+        } else {
+            return None;
+        };
+        Some(Self { bytes, mime })
+    }
+
+    /// The picture as a PDF image object with its width and height, or `None` for what a PDF cannot take as it is: an
+    /// SVG, an interlaced PNG or one with transparency, a JPEG in CMYK.
+    pub fn pdf(&self) -> Option<(Vec<u8>, [f64; 2])> {
+        let b = &self.bytes;
+        let word = |at: usize| b.get(at..at + 2).map(|w| usize::from(u16::from_be_bytes([w[0], w[1]])));
+        let long = |at: usize| b.get(at..at + 4).map(|w| u32::from_be_bytes([w[0], w[1], w[2], w[3]]) as usize);
+        let (size, colours, bits, filter, data);
+        if self.mime == "image/jpeg" {
+            // The frame header (SOF0 to SOF2) after the segments before it.
+            let mut at = 2;
+            while !(b.get(at) == Some(&0xff) && matches!(b.get(at + 1), Some(0xc0..=0xc2))) {
+                at += 2 + word(at + 2).filter(|_| b[at] == 0xff)?;
+            }
+            size = [word(at + 7)?, word(at + 5)?];
+            colours = match b.get(at + 9)? {
+                1 => "/DeviceGray".to_string(),
+                3 => "/DeviceRGB".to_string(),
+                _ => return None,
+            };
+            bits = 8;
+            (filter, data) = ("/Filter /DCTDecode".to_string(), b.clone());
+        } else if self.mime == "image/png" {
+            let (mut at, mut palette, mut packed) = (8, Vec::new(), Vec::new());
+            size = [long(16)?, long(20)?];
+            let head = b.get(24..29)?;
+            bits = head[0];
+            if bits > 8 || head[4] != 0 {
+                return None;
+            }
+            while let Some(length) = long(at) {
+                let (kind, body) = (b.get(at + 4..at + 8)?, b.get(at + 8..at.checked_add(8)?.checked_add(length)?)?);
+                match kind {
+                    b"PLTE" => palette = body.to_vec(),
+                    b"IDAT" => packed.extend(body),
+                    b"tRNS" => return None,
+                    _ => {}
+                }
+                at += 12 + length;
+            }
+            let channels;
+            (colours, channels) = match head[1] {
+                0 => ("/DeviceGray".to_string(), 1),
+                2 => ("/DeviceRGB".to_string(), 3),
+                3 if !palette.is_empty() && palette.len() % 3 == 0 => {
+                    let hex: String = palette.iter().map(|v| format!("{v:02x}")).collect();
+                    (format!("[/Indexed /DeviceRGB {} <{hex}>]", palette.len() / 3 - 1), 1)
+                }
+                _ => return None,
+            };
+            filter = format!(
+                "/Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors {channels} /BitsPerComponent {bits} /Columns {} >>",
+                size[0]
+            );
+            data = packed;
+        } else {
+            return None;
+        }
+        if size.contains(&0) || data.is_empty() {
+            return None;
+        }
+        let mut object = format!(
+            "<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace {colours} /BitsPerComponent {bits} {filter} /Length {} >>\nstream\n",
+            size[0],
+            size[1],
+            data.len()
+        )
+        .into_bytes();
+        object.extend(data);
+        object.extend(b"\nendstream");
+        Some((object, size.map(|v| v as f64)))
+    }
+
+    fn html(&self) -> String {
+        const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut data = String::with_capacity(self.bytes.len() * 4 / 3 + 4);
+        for three in self.bytes.chunks(3) {
+            let n = three.iter().fold(0u32, |n, b| n << 8 | u32::from(*b)) << (8 * (3 - three.len()));
+            for i in 0..4 {
+                let letter = LETTERS[(n >> (18 - 6 * i)) as usize & 63];
+                data.push(if i > three.len() { '=' } else { letter as char });
+            }
+        }
+        format!("<img alt=\"\" style=\"max-height:80px;max-width:320px\" src=\"data:{};base64,{data}\">", self.mime)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -457,7 +568,7 @@ fn shown(value: &toml::Value) -> String {
 }
 
 /// Four significant digits, as `sim-cli verdicts` prints them.
-fn number(value: f64) -> String {
+pub(crate) fn number(value: f64) -> String {
     let decimals = if value == 0.0 || !value.is_finite() { 0 } else { (3 - value.abs().log10().floor() as i32).max(0) };
     format!("{value:.*}", decimals as usize)
 }
@@ -467,7 +578,7 @@ fn margin(share: f64) -> String {
 }
 
 /// Today's date (UTC) as YYYY-MM-DD, from the days since 1970 (H. Hinnant's civil-from-days).
-fn today() -> String {
+pub fn today() -> String {
     let days =
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86_400) as i64;
     let z = days + 719_468;
@@ -654,6 +765,17 @@ fn rgb(c: (f64, f64, f64)) -> String {
 }
 
 impl Report {
+    /// The file `path` is to hold: a PDF by its ending, else HTML. A logo a PDF cannot take is refused.
+    pub fn file(&self, path: &str, lang: &str) -> Result<Vec<u8>, ConfigError> {
+        if !path.to_lowercase().ends_with(".pdf") {
+            return Ok(self.html(lang).into_bytes());
+        }
+        if self.blocks.iter().any(|b| matches!(b, Block::Picture(p) if p.pdf().is_none())) {
+            return Err(ConfigError::Part("error-report-logo", "offer.logo".into()));
+        }
+        Ok(self.pdf())
+    }
+
     /// One HTML file with no outside references, for a browser or for printing.
     pub fn html(&self, lang: &str) -> String {
         let mut out = format!(
@@ -682,6 +804,7 @@ impl Report {
                     out += "</table>\n";
                 }
                 Block::Plot(plot) => out += &(plot.svg() + "\n"),
+                Block::Picture(picture) => out += &(picture.html() + "\n"),
                 Block::SignOff(roles, fields) => {
                     out += "<div class=\"sign\">";
                     for role in roles {
@@ -718,6 +841,16 @@ impl Report {
                     pdf.y += 4.0;
                 }
                 Block::Table(head, rows) => pdf.table(head, rows),
+                Block::Picture(picture) => {
+                    let Some((object, [w, h])) = picture.pdf() else { continue };
+                    let scale = (60.0 / h).min(240.0 / w);
+                    pdf.room(h * scale + 8.0);
+                    pdf.images.push(object);
+                    let (n, y) = (pdf.images.len(), PAGE.1 - pdf.y - h * scale);
+                    let (w, h) = (w * scale, h * scale);
+                    _ = writeln!(Bytes(pdf.page()), "q {w:.2} 0 0 {h:.2} {MARGIN} {y:.2} cm /I{n} Do Q");
+                    pdf.y += h + 8.0;
+                }
                 Block::Plot(plot) => {
                     let (w, h) = (WIDTH, 230.0);
                     pdf.room(h + 6.0);
@@ -842,11 +975,13 @@ fn pdf_string(text: &str) -> Vec<u8> {
 struct Pdf {
     pages: Vec<Vec<u8>>,
     y: f64,
+    /// The pictures, "/I1" and on.
+    images: Vec<Vec<u8>>,
 }
 
 impl Pdf {
     fn new() -> Self {
-        Pdf { pages: vec![Vec::new()], y: MARGIN }
+        Pdf { pages: vec![Vec::new()], y: MARGIN, images: Vec::new() }
     }
 
     /// A new page unless `height` still fits on this one.
@@ -970,9 +1105,12 @@ impl Pdf {
             b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_vec(),
             b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>".to_vec(),
         ];
+        // The pictures follow the pages.
+        let images: String =
+            (0..self.images.len()).map(|n| format!("/I{} {} 0 R ", n + 1, 5 + 2 * count + n)).collect();
         for (n, content) in self.pages.into_iter().enumerate() {
             let page = format!(
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {} 0 R >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject << {images}>> >> /Contents {} 0 R >>",
                 PAGE.0,
                 PAGE.1,
                 6 + 2 * n
@@ -983,6 +1121,7 @@ impl Pdf {
             stream.extend(b"\nendstream");
             objects.push(stream);
         }
+        objects.extend(self.images);
         let mut out = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".to_vec();
         let mut offsets = Vec::new();
         for (i, object) in objects.iter().enumerate() {

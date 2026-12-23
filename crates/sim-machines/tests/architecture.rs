@@ -64,9 +64,13 @@ fn dependencies_point_downwards() {
                 assert!(layer(&dep) < layer(name) || built_on, "{name} must not depend on {dep}");
             } else if layer(name) < 3 {
                 // Core, components and machines are plain Rust: no graphics, interface or network libraries. serde
-                // derives the running simulation's snapshot (sim-fmi's FMU state, sim-py's snapshots); proptest is
-                // a dev-dependency of the property tests.
-                assert!(["toml", "serde", "proptest"].contains(&dep.as_str()), "{name} must not depend on {dep}");
+                // derives the running simulation's snapshot (sim-fmi's FMU state, sim-py's snapshots);
+                // serde_json reads the catalogue's schemas, which a company's own parts are held to; proptest is a
+                // dev-dependency of the property tests.
+                assert!(
+                    ["toml", "serde", "serde_json", "proptest"].contains(&dep.as_str()),
+                    "{name} must not depend on {dep}"
+                );
             }
         }
     }

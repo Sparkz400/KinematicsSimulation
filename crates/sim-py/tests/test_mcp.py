@@ -58,7 +58,7 @@ def test_the_tools_are_listed_with_descriptions():
         "list_machines", "describe_machine", "create_session", "list_sessions", "get_config", "set_config_values",
         "config_diff", "check_sizing", "analyze_cycle", "run_path", "find_motor", "optimise_cycle", "loop_margins",
         "positioning_accuracy", "sensitivity", "write_report", "export_fmu", "list_faults", "inject_fault", "clear_faults",
-        "why_this_cycle_time", "best_order_and_place", "design_machine", "line_of_machines", "tool_capability", "stand_and_profiles",
+        "why_this_cycle_time", "best_order_and_place", "design_machine", "line_of_machines", "check_project", "tool_capability", "stand_and_profiles",
         "run_with_faults",
     }
     assert all(len(d) > 40 for d in tools.values())
@@ -289,7 +289,7 @@ def test_over_stdio_as_a_client_starts_it():
             return tools, r
 
     tools, r = anyio.run(go)
-    assert len(tools.tools) == 27
+    assert len(tools.tools) == 28
     assert [m["id"] for m in r.structured_content["machines"]] == [m["id"] for m in ks.machines()]
     json.dumps(r.structured_content)
 
@@ -531,3 +531,20 @@ def test_a_line_runs_from_sessions_and_opens_no_file():
     for line in (f'machine = "{AXIS}"\nconfig = "C:/secret.toml"\n', 'machine = "../secret.toml"\n'):
         error, said = calls(("line_of_machines", {"line_toml": text + line}))[0]
         assert error and "without config and set" in said
+
+
+def test_a_project_is_checked_and_its_offer_written(tmp_path, monkeypatch):
+    monkeypatch.setenv("KINEMATICS_SIM_MCP_OUT_DIR", str(tmp_path))
+    text = (
+        '[project]\nname = "Cell"\n[[requirement]]\nname = "Cycle"\nof = "cycle_time_s"\nmax = 1000\n'
+        f'[[variant]]\nname = "A"\nmachine = "{AXIS}"\n'
+    )
+    error, said = calls(("check_project", {"project_toml": text, "offer": "A", "file_name": "offer.html"}))[0]
+    assert not error, said
+    assert (tmp_path / "offer.html").exists()
+    # No file of the machine it runs on is opened.
+    for more in ('config = "secret.toml"', 'set = ["mass.payload_kg = 1"]'):
+        error, said = calls(("check_project", {"project_toml": text + more + "\n"}))[0]
+        assert error, said
+    error, _ = calls(("check_project", {"project_toml": text + '[offer]\nprices = "p.csv"\n'}))[0]
+    assert error

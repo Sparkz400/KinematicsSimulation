@@ -839,6 +839,31 @@ async def line_of_machines(line_toml: str, size: bool = False, full_s: float | N
 
 
 @mcp.tool()
+async def check_project(
+    project_toml: str,
+    offer: str | None = None,
+    file_name: str | None = None,
+    lang: str = "en",
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    """A customer's project: every variant held to every requirement, and with `offer` (a variant's name) and `file_name`
+    (.html or .pdf) its offer in the server's output folder. `project_toml` is a project file's text, e.g.
+    `[project]\nname = "Cell 7"\ncustomer = "..."\n[[requirement]]\nname = "Cycle"\nof = "cycle_time_s"\nmax = 0.8\n[[variant]]\nname = "A"\nmachine = "SESSION"`;
+    `machine` is a session or a machine id. `of`: cycle_time_s, energy_j, power_w, path_error_m, tracking_error_m,
+    dwell_error_m, parts_mass_kg, price, checks, a check's name ("motor-thermal", alone or with a limit of its own) or a config
+    value ("mass.payload_kg"); `min` and/or `max`. [offer]: number, company (lines), valid_until, markup, notes and
+    [[offer.position]] (text, count, price). Do not invent prices: one that is missing stays open in the offer."""
+    if (offer is None) != (file_name is None):
+        raise ToolError("offer and file_name go together")
+    path = str(_output_file(file_name, (".html", ".htm", ".pdf"))) if file_name else None
+    # Without a folder no file is opened, as for a line.
+    r = await _call(
+        ctx, "project", ks.project_check, project_toml, configs=dict(_sessions), folder=None, offer=offer, path=path, lang=lang
+    )
+    return {**_plain(r), **({"written": path} if path else {}), "notes": ESTIMATES}
+
+
+@mcp.tool()
 async def design_machine(
     task_toml: str,
     machines: list[str] | None = None,

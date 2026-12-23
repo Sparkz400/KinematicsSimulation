@@ -7,6 +7,7 @@ pub mod insight;
 pub mod lesson;
 pub mod line;
 pub mod model;
+pub mod project;
 pub mod runs;
 pub mod schematic;
 pub mod search_views;

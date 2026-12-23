@@ -1398,3 +1398,27 @@ ui-line-loss = Missed [%]
 ui-line-written = The line found was written to { $arg }.
 ui-line-wrong = The line file is not usable: { $arg }
 ui-line-stopped = The simulation of the line was stopped.
+
+# The project tab (ui/project.rs)
+ui-project-tab = Project
+ui-project = A customer's project
+ui-project-hint = A folder with project.toml: what the customer asked for, and the machines tried for it.
+ui-project-folder = Folder
+ui-project-pick = Browse…
+ui-project-run = Check every variant
+ui-project-new = New project
+ui-project-new-hint = Makes the folder with an empty project.toml; requirements and the offer are written into it.
+ui-project-name = Name of the variant
+ui-project-add = Add this machine
+ui-project-add-hint = The machine as it is shown goes into the folder as a further variant.
+ui-project-empty = No variant yet: show a machine and add it.
+ui-project-status = Status
+ui-project-checks = Checks of the simulation
+ui-project-not-run = does not run
+ui-project-incomplete = incomplete
+ui-project-open = Open
+ui-project-offer = Offer…
+ui-project-changes = Changes
+ui-project-wrong = The project cannot be used: { $arg }
+ui-project-written = Written: { $arg }
+ui-project-no-folder = Name a folder for the project.

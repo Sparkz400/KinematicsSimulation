@@ -562,9 +562,12 @@ pub enum ViewJob {
     Line,
     LineSize,
     LineRecord,
+    /// The project of `Inputs::project`, every variant checked (`project`).
+    Project,
 }
 
 enum Done {
+    Project(Box<crate::project::Opened>),
     Line(Box<line::Counted>),
     LineSize(line::Sized),
     LineRecord(Box<line::Recorded>),
@@ -591,6 +594,7 @@ pub struct Views {
     pub order: Option<(Config, Ordered)>,
     pub place: Option<(Config, Placement)>,
     pub design: Option<Designed>,
+    pub project: Option<crate::project::Opened>,
     pub line: Option<line::Counted>,
     pub line_size: Option<line::Sized>,
     /// The recorded line, and whether the 3D view plays it in place of the machine.
@@ -641,6 +645,7 @@ impl Views {
             ViewJob::StandProfiles | ViewJob::BeamProfiles => {
                 profiles(entry, &config, &inputs.stand, kind == ViewJob::BeamProfiles).map_err(refused)
             }
+            ViewJob::Project => crate::project::check(&inputs.project).map(|found| Done::Project(Box::new(found))),
             ViewJob::Line => line::count(&inputs.line).map(|found| Done::Line(Box::new(found))),
             ViewJob::LineSize => line::size(&inputs.line).map(Done::LineSize),
             ViewJob::LineRecord => line::record(&inputs.line, progress).map(|r| Done::LineRecord(Box::new(r))),
@@ -696,6 +701,7 @@ impl Views {
                 Ok(Done::Order(found)) => self.order = Some((config, found)),
                 Ok(Done::Place(found)) => self.place = Some((config, found)),
                 Ok(Done::Profiles(beam, found)) => self.profiles = Some((config, beam, found)),
+                Ok(Done::Project(found)) => self.project = Some(*found),
                 Ok(Done::Line(found)) => self.line = Some(*found),
                 Ok(Done::LineSize(found)) => self.line_size = Some(found),
                 Ok(Done::LineRecord(found)) => (self.recorded, self.line_shown) = (Some(*found), true),

@@ -1398,3 +1398,27 @@ ui-line-loss = Verpasst [%]
 ui-line-written = Die gefundene Linie steht in { $arg }.
 ui-line-wrong = Die Liniendatei ist nicht brauchbar: { $arg }
 ui-line-stopped = Die Simulation der Linie wurde abgebrochen.
+
+# The project tab (ui/project.rs)
+ui-project-tab = Projekt
+ui-project = Ein Kundenprojekt
+ui-project-hint = Ein Ordner mit project.toml: was der Kunde fordert und die Maschinen, die dafür probiert wurden.
+ui-project-folder = Ordner
+ui-project-pick = Durchsuchen…
+ui-project-run = Alle Varianten prüfen
+ui-project-new = Neues Projekt
+ui-project-new-hint = Legt den Ordner mit leerer project.toml an; Anforderungen und Angebot werden dort eingetragen.
+ui-project-name = Name der Variante
+ui-project-add = Diese Maschine hinzufügen
+ui-project-add-hint = Die Maschine, wie sie gezeigt wird, kommt als weitere Variante in den Ordner.
+ui-project-empty = Noch keine Variante: eine Maschine zeigen und hinzufügen.
+ui-project-status = Status
+ui-project-checks = Prüfungen der Simulation
+ui-project-not-run = läuft nicht
+ui-project-incomplete = unvollständig
+ui-project-open = Öffnen
+ui-project-offer = Angebot…
+ui-project-changes = Änderungen
+ui-project-wrong = Das Projekt lässt sich nicht verwenden: { $arg }
+ui-project-written = Geschrieben: { $arg }
+ui-project-no-folder = Einen Ordner für das Projekt nennen.

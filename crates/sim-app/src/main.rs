@@ -43,7 +43,9 @@ use look::{Design, Drawn, Solids, Textures};
 use orbit::Orbit;
 use sim_app::design::TakeOver;
 use sim_app::model::{Analysis, Draw, JobRef, Message, Model};
+use sim_app::project::ProjectAction;
 use sim_app::runs::{History, Run, RunKind, Units, trail_until};
+use sim_app::search_views::ViewJob;
 use sim_app::session::{Event, Request, Session, TrailPoint};
 use sim_app::settings::{self, Settings};
 use sim_app::video;
@@ -130,8 +132,8 @@ enum Ask {
     Open(String),
     /// The machine of the "New machine" dialog, made when the question is answered.
     New,
-    /// A proposal of the design search, opened as the machine shown.
-    Proposal(usize),
+    /// A proposal of the design search or a variant of the project, opened as the machine shown.
+    Proposal(TakeOver),
     Close,
 }
 
@@ -2085,10 +2087,14 @@ fn panels(
                     None => {}
                 }
             }
-            Action::TakeOver(TakeOver::Proposal(i)) if model.dirty() && !(simple && model.only_sliders()) => {
-                state.ask = Some(Ask::Proposal(i))
+            Action::TakeOver(what @ (TakeOver::Proposal(_) | TakeOver::Variant(_))) => {
+                if model.dirty() && !(simple && model.only_sliders()) {
+                    state.ask = Some(Ask::Proposal(what));
+                } else {
+                    open_proposal(state, what);
+                }
             }
-            Action::TakeOver(TakeOver::Proposal(i)) => open_proposal(state, i),
+            Action::Project(action) => project(model, action),
             Action::TakeOver(what) => model.take_over(what),
             Action::Undo => model.undo(),
             Action::Redo => model.redo(),
@@ -2108,7 +2114,7 @@ fn panels(
                         Ask::Machine(entry) => switch_machine(state, entry),
                         Ask::Open(path) => open_file(state, &path),
                         Ask::New => new_machine(state),
-                        Ask::Proposal(i) => open_proposal(state, i),
+                        Ask::Proposal(what) => open_proposal(state, what),
                         Ask::Close => {
                             exit.write(AppExit::Success);
                         }
@@ -2375,9 +2381,33 @@ fn draw(state: &mut State, what: Draw) {
     }
 }
 
-/// Opens a proposal of the design search in place of the machine shown.
-fn open_proposal(state: &mut State, i: usize) {
-    if state.model.open_proposal(i) {
+/// What the project tab asks for (`sim_app::project`); the system's dialogs hold up the window until they are closed.
+fn project(model: &mut Model, action: ProjectAction) {
+    match action {
+        ProjectAction::Pick => {
+            if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                model.inputs.project.folder = folder.display().to_string();
+            }
+        }
+        ProjectAction::New => model.new_project(),
+        ProjectAction::Add => {
+            if model.add_to_project() {
+                model.views.start(ViewJob::Project, model.entry, &model.config, &model.inputs);
+            }
+        }
+        ProjectAction::Status(i, status) => model.set_variant_status(i, status),
+        ProjectAction::Offer(i) => {
+            let dialog = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).add_filter("HTML", &["html"]);
+            if let Some(path) = dialog.set_file_name("offer.pdf").save_file() {
+                model.write_offer(i, &path.display().to_string());
+            }
+        }
+    }
+}
+
+/// Opens a proposal of the design search or a variant of the project in place of the machine shown.
+fn open_proposal(state: &mut State, what: TakeOver) {
+    if state.model.open_proposal(what) {
         state.panels.look.task = false;
         if state.panels.simple {
             state.model.show_simple(true);
@@ -2715,6 +2745,7 @@ fn developer_hooks(
                 ("effects", ui::ToolTab::EffectViews),
                 ("search", ui::ToolTab::Search),
                 ("design", ui::ToolTab::Design),
+                ("project", ui::ToolTab::Project),
                 ("path", ui::ToolTab::Path),
                 ("trace", ui::ToolTab::Trace),
                 ("sweep", ui::ToolTab::Sweep),
@@ -2843,7 +2874,6 @@ fn developer_hooks(
                 kinds.push(Analysis::Cycle);
             }
             // The search tab's ratio sweep and kinematics comparison (of a task file), the path tab's move maps.
-            use sim_app::search_views::ViewJob;
             let mut views = Vec::new();
             if asked("SIM_APP_RATIO").is_some() {
                 views.push(ViewJob::Sweep);
