@@ -1606,8 +1606,8 @@ impl Model {
     }
 
     /// Names the parts typed in `inputs.parts` in the config and applies it to the running simulation, as
-    /// the motor search's button does. A name the catalogue does not have is refused, and so is any name in a
-    /// config without `[parts]`, as on the command line.
+    /// the motor search's button does. A name the catalogue does not have is refused; a config without
+    /// `[parts]` gets the table, as on the command line.
     pub fn apply_parts(&mut self) {
         let names = self.inputs.parts.clone().map(|name| name.trim().to_string());
         if !names[1].is_empty() && !supplies().contains(&names[1].as_str()) {
