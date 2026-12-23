@@ -1,0 +1,1741 @@
+# Modellreferenz
+
+Die Gleichungen, die der Simulator löst, aus dem Code und seinen Kommentaren entnommen. Jeder Abschnitt nennt die Quelldatei. Konfigurationsschlüssel stehen als `table.key`; ihre Einheiten stehen in der [Konfigurationsreferenz](../config-reference.md).
+
+- [Aufbau eines Zeitschritts](#structure-of-one-time-step)
+- [Integrator](#integrator)
+- Bauteile: [Riemen](#belt-sections), [Führungsreibung](#guide-friction-lugre), [Motorwelle](#motor-shaft-friction-ripple-cogging), [Vorgleiten des Schlittens](#slide-presliding-friction), [Zahneingriff](#tooth-meshing), [Getriebe](#gearbox), [Endanschläge](#hard-stops), [Antrieb und Motor](#drive-and-motor)
+- Maschinen: [T-Portal](#t-gantry), [Einzelachse](#single-axis), [Delta-Picker D3](#delta-picker-d3), [Linear-Delta](#linear-delta), [Kniehebelpresse](#toggle-press)
+- Bewegung: [Steuerung](#motion-controller), [Profilgenerator](#profile-generator), [Überschleifen](#corner-blending), [Bahnplaner](#path-planners), [Input Shaper](#input-shaper)
+- [Größen der Analyse](#analysis-quantities), [Prüfurteile](#verdicts), [weitere Analysen](#other-analyses), [Effektansichten](#effect-views), [Anpassung](#fit)
+- [Bekannte Abkürzungen](#known-shortcuts), [weitere Vereinfachungen](#other-simplifications)
+
+Schreibweise: x, z Werkzeugachsen; a, b Winkel der Riemenscheiben (hinter dem Getriebe); φ Winkel der Motorwelle; r Scheibenradius; i Übersetzung; T Riemenspannung; τ Moment; ω Drehzahl; g = 9,80665 m/s².
+
+## Aufbau eines Zeitschritts
+
+Quelle: [`sim.rs`](../../crates/sim-components/src/sim.rs), [`control.rs`](../../crates/sim-components/src/control.rs).
+
+Ein Grundschritt `sim.dt_s` (62,5 µs):
+
+1. Der Regler liest Winkel und Drehzahlen der Motoren aus dem Zustand am Anfang des Schritts und rechnet die Regelkreise, die an der Reihe sind:
+   - Profilgenerator, alle `profile.cycle_s` (1 ms): neue Werkzeugsollwerte, Input Shaping, Rücktransformation, Feldbusverzögerung
+   - Lageregler, alle `drive.position_cycle_s` (1 ms)
+   - Drehzahlregler, alle `drive.velocity_cycle_s` (125 µs)
+   - Stromregler, in jedem Grundschritt: die Spannung, die jede Wicklung über den Schritt bekommt
+2. Der Maschine wird mitgeteilt, ob die Nutzlast angehängt ist, ob der Zyklus verweilt und ob die Antriebe abgeschaltet sind.
+3. Die Mechanik und die Wicklungsströme werden zusammen über den Grundschritt integriert, mit konstant gehaltenen Spannungen (Halteglied nullter Ordnung, wie ein Umrichter seine Spannung über eine PWM-Periode hält); das Motormoment folgt dem Strom innerhalb des Schritts. Bei abgeschalteten Antrieben die Mechanik allein, ohne Moment aus dem Strom; ein Servorotor, der sich dreht, behält das Schleppmoment seiner Eisenverluste (`effects.iron_loss`), über den Schritt bei der Drehzahl des Schrittanfangs gehalten ([Eisenverluste](#motor-model-additions-of-14-november-2026)).
+4. Die Antriebe übernehmen das Ende des Schritts: Strom, elektrische Energie, Kupferverluste und Wellenarbeit; dann die Zwischenkreise (ein gemeinsamer nach allen Antrieben), die Abschaltung und die Erwärmung der Wicklung.
+5. Die Maschine beendet den Schritt (`Machine::after_step`: Zahnsprünge, die Reibungsanker von Getrieben und Schlitten), und mit `effects.part_heating` erwärmen sich die Teile um die Verluste am Ende des Schritts.
+
+Die Simulation sieht nie auf die Uhr. Dieselbe Konfiguration und dieselben Befehle geben bitgleiche Ergebnisse.
+
+## Integrator
+
+Quelle: [`integrate.rs`](../../crates/sim-core/src/integrate.rs).
+
+Klassisches Runge-Kutta-Verfahren vierter Ordnung mit `sim.substeps` (4) Teilschritten je Grundschritt, der mechanische Schritt ist also 15,6 µs lang. Der Integrator behandelt den Zustand als einen Vektor und weiß nicht, welche Einträge Lagen sind. Die Simulation (`Sim::step` in [`sim.rs`](../../crates/sim-components/src/sim.rs)) übergibt ihm den Zustand der Maschine mit sieben angehängten Einträgen je Antrieb (`WINDING_STATES`) und einem weiteren für die Arbeit beim Anstoßen eines Hindernisses (`effects.crash`). Beim Servoantrieb sind die ersten vier der Wicklungsstrom und, von null am Anfang des Schritts an, die elektrische Energie ∫ u i dt, die Kupferverluste ∫ R i² dt und die Wellenarbeit ∫ τ ω dt; die anderen drei ruhen. Ein Schrittmotor und ein Asynchronmotor führen dort ihre Strangströme oder Flüsse. Maschine und Kern wissen nichts von den Wicklungen; der Antrieb gibt deren Ableitungen (`DriveParams::winding_rates`).
+
+**Der eigene Anteil der Wicklung ist exakt** (seit dem 23. Dezember 2026). Der Strom eines Servomotors und jeder der beiden eines Schrittmotors stellt sich mit der Zeitkonstante L / R seiner Wicklung ein: i' = −λ i + n(t, x), λ = R / L, mit der über den Schritt gehaltenen Spannung und der Gegen-EMK und den Kopplungen in n. Die Teilschritte nehmen −λ i mit seinem integrierenden Faktor aus dem Runge-Kutta-Verfahren heraus (Verfahren von Lawson, `Rk4::step_relaxing`), bezogen auf den Wert, auf den sich der Strom mit seiner Ableitung am Anfang des Teilschritts einstellen würde. Mit k₁ bis k₄, den vollen Ableitungen der Stufen, E = e^{−λ h / 2} und F(t) = (1 − e^{−λ t}) / λ bleibt dem Verfahren nur, was sich innerhalb des Teilschritts ändert, mᵢ = kᵢ − k₁ + λ (iᵢ − i₁):
+
+```text
+i₂  = i + F(h/2) k₁
+i₃  = i + F(h/2) k₁ + h/2 m₂
+i₄  = i + F(h) k₁ + h E m₃
+i⁺  = i + F(h) k₁ + h/6 (2 E (m₂ + m₃) + m₄)
+```
+
+Bei konstanter Drehzahl ist der Strom exakt, wie groß h λ auch ist, und in allem anderen behält das Verfahren die vierte Ordnung, auch bei den Energien ∫ u i dt, ∫ R i² dt und ∫ τ ω dt, die die einfachen Stufen mit denselben Strömen integrieren. Der Bezugspunkt ist wichtig: Um u / R herum, mit der dem Verfahren überlassenen Gegen-EMK, lag der Verlauf des Antriebs 1e-8 seiner Spitze neben der unabhängigen Referenz, das Hundertfache des Fehlers des einfachen Verfahrens (`the_drive_with_delays_filters_feedforward_and_limits_matches_the_python_reference`). Die Wicklung zwischen zwei halben Schritten des Rests exakt zu lösen (Aufspaltung nach Strang) behält nur die zweite Ordnung und lässt die Energien ebenso weit auseinanderlaufen: Der Test `the_relaxing_step_keeps_the_order_and_the_energy_a_splitting_loses` halbiert den Schritt eines Motors an einer Wicklung und findet, dass der Fehler mit dem einen mindestens auf ein 16tel und mit dem anderen auf ein 4tel fällt. Die vier Flüsse eines Asynchronmotors, die die Drehung des Koordinatensystems koppelt, bleiben im einfachen Verfahren.
+
+Annahmen: Die Wicklungsspannungen werden über einen Grundschritt gehalten (Halteglied nullter Ordnung), wie es ein Umrichter täte; das Moment folgt dem Strom innerhalb des Schritts. Reibung, Spiel und schlaffer Riemen werden nicht als Ereignisse behandelt; über sie wird mit dem festen Schritt hinwegintegriert. Der Schrittweitentest (den Schritt zu halbieren ändert den Weg um weniger als 1 %) rechtfertigt das.
+
+## Riemenabschnitte
+
+Quelle: `Belt` in [`mech.rs`](../../crates/sim-components/src/mech.rs).
+
+Ein *Abschnitt* ist der Riemen zwischen zwei Punkten, die ihn halten: einer angetriebenen Riemenscheibe oder einer Klemmung. Umlenkrollen dazwischen drehen frei, die Spannung ist also über den ganzen Abschnitt gleich. Ein Abschnitt hat eine geometrische Länge `geo` (durch die Lage gegeben) und enthält `mat` an ungedehntem Riemen (geändert durch die Scheiben, die Riemen hinein- oder herausfördern).
+
+```text
+e        = geo − mat                                   Dehnung
+k        = EA / mat                                    Steifigkeit
+T_el     = EA · e / mat                                elastische Spannung
+T        = T_el + c_s · (d geo/dt − d mat/dt)          mit Dämpfung
+tension  = max(0, T)                                   mit effects.belt_slack
+```
+
+**Varianten der Dämpfung.** `c_s` ist eines von:
+
+| Schalter | c_s |
+| --- | --- |
+| `belt_damping` an, `belt_material_damping` aus | `belt.damping_n_s_m`, für jeden Abschnitt gleich, wie lang er auch ist |
+| beide an | `belt.damping_time_s` · EA / mat: im Verhältnis zur Steifigkeit des Abschnitts, ein kurzer Abschnitt dämpft also mehr |
+| `belt_damping` aus | 0 |
+
+**Schlaffer Riemen.** Mit `effects.belt_slack` kann die Spannung nicht unter null fallen. Ist der Schalter aus, kann der Riemen drücken. Jede Maschine zählt die Sekunden, in denen irgendein Abschnitt eine Spannung von null oder weniger hat (Signal `belt.slack_time`). Das Überspringen der Zähne an einer Scheibe ist ein eigener Effekt ([Zahnsprung des Riemens](#belt-tooth-jump)).
+
+**Energieerhaltende Form.** Die Kraft, die an den Klemmungen und der Last zieht, ist `tension`. Die Kraft auf das Riemenmaterial, das eine Scheibe in den Abschnitt fördert, ist größer:
+
+```text
+material = tension + T_el · e / (2 · mat)  =  tension + T_el · strain / 2
+V        = ½ · EA · e² / mat                           gespeicherte Energie
+```
+
+Gedehnter Riemen nimmt seine Dehnungsenergie mit, wenn er über eine Scheibe läuft, und `material` ist −∂V/∂mat. Die Scheiben werden mit `material` angetrieben, die Last mit `tension`. Der Faktor beträgt etwa 1,0003 und lässt das Modell die Energie genau erhalten. Ein schlaffer Abschnitt (e < 0) hat als Spannung und als Materialkraft beide Male max(0, T) und keine gespeicherte Energie.
+
+**Vorspannung und Scheibenradius.** Ein Abschnitt der Länge `geo` bei Vorspannung T₀ enthält geo / (1 + T₀/EA) ungedehnten Riemen. Der Scheibenradius soll bei Vorspannung gelten, eine Scheibe fördert also je Radiant `r_mat = r / (1 + T₀/EA)` ungedehnten Riemen. Das macht die Kinematik eines gleichmäßig gespannten Riemens exakt.
+
+**Zahnsteifigkeit** (`effects.belt_tooth_stiffness`). Die Zähne im Eingriff an einer angetriebenen Scheibe sind eine Feder `belt.tooth_mesh_stiffness_n_m` in Reihe mit dem Abschnitt. Modelliert ist sie als zusätzliche Riemenlänge EA / k_tooth, die zur geometrischen Länge einmal je angetriebener Scheibe hinzukommt, an der der Abschnitt endet. Dann ist k = EA / mat Riemen und Zähne in Reihe: 1/k = L/EA + 1/k_tooth.
+
+**Riemenmasse** (`effects.belt_mass`). Als Trägheit auf den Scheiben zusammengefasst, nicht über den Riemen verteilt: siehe jede Maschine.
+
+**Temperatur** (`effects.temperature`). EA wird mit `temperature.belt_stiffness_scale` multipliziert; mit `effects.thermal_feedback` auch mit dem Steifigkeitsfaktor des Riemens bei seiner Temperatur (`ThermalFeedback::belt_stiffness_factor`, siehe [thermische Rückwirkung](#temperature-feedback)). Ein Produkt, das EA auf null oder darunter bringt, wird abgelehnt.
+
+**In Ruhe.** Der ungedehnte Riemen je Abschnitt im Gleichgewicht wird durch Bisektion aus zwei Bedingungen gefunden: den Spannungsunterschieden, die die Last braucht, und der gesamten Riemenmenge, die fest ist.
+
+Nicht modelliert: der Kontakt der Zähne über ihre Steifigkeit und den Sprung unten hinaus, Verschleiß, eine Riemenmasse, die sich mit der Last bewegt. Die Querschwingung der Trume wird nur als Frequenz angegeben ([unten](#sideways-vibration-of-the-belt-spans)).
+
+## Zahnsprung des Riemens
+
+Quelle: `ToothJump` in [`mech.rs`](../../crates/sim-components/src/mech.rs); `effects.belt_tooth_jump`, als Vorgabe aus, nur im elastischen Modell (das starre hat keine Spannungen). Braucht `effects.belt_mass`: Was rutscht, ist die Masse des Riemens.
+
+**Heraussteigen.** An einer angetriebenen Scheibe mit den Abschnitten a und b auf beiden Seiten (Spannungen T_a, T_b) steigen die Zähne aus den Lücken, wenn
+
+```text
+|T_a − T_b| > c · max(0, min(T_a, T_b))        c = k · z_m · p / r
+```
+
+Jeder der z_m Zähne im Eingriff (`ratings.belt_teeth_in_mesh`) wird vom radialen Zug der Spannung über eine Teilung, T · p / r, in seiner Lücke gehalten und von seinem Anteil an der Umfangskraft mal dem Tangens eines wirksamen Flankenwinkels herausgedrückt; k = 1 / diesen Tangens ist `belt.tooth_jump_factor` (eine Schätzung, 2,4, Grenzen 1,2 bis 4,8: Flanke, Reibung und Nachgeben des Zahns zusammen, nicht aus dem Zahnprofil hergeleitet). Über die Zähne summiert ist die Umfangskraft, die die Scheibe aufnimmt, proportional zur Spannung des Leertrums, so wie das Moment, bei dem Zahnriemen überspringen, mit der Montagespannung steigen soll (für den Faktor wurde kein Herstellerdiagramm gelesen). An einem Riementrieb mit beiden Seiten bei P ± F/2 springen die Zähne bei F = c P / (1 + c/2): mit 10 von 25 Zähnen im Eingriff ist c = 2,4 · 10 · 5 mm / 20 mm = 6 und F = 1,5 P, zwischen der Herstellerregel einer Vorspannung von mindestens der Umfangskraft (Leertrum bei P/2) und dem Schlaffwerden des Leertrums bei 2 P. Mit den 10 von 20 Zähnen der EXCT-30 ist c = 7,54 und F = 1,58 P.
+
+**Der Sprung.** Je angetriebener Scheibe trägt der elastische Zustand sechs weitere Einträge (`JUMP_STATES`): den Schlupf u des Riemens über die Scheibe (m Riemen), seine Geschwindigkeit w, die Richtung eines laufenden Sprungs (0 im Eingriff), u an seinem Anfang, die gezählten Sprünge und die Rückenkraft F_s. Die Abschnitte sehen den Scheibenwinkel plus u / r, ein Schlupf u fördert also u · r_mat / r an Material aus einem Abschnitt in den anderen. Solange die Zähne draußen sind (entschieden nach jedem Grundschritt, `Machine::after_step`):
+
+```text
+m · (r · d²a/dt² + d²u/dt²) = F − F_s · sin(2π d / p)     Riemen, F = Riemenmoment / r, sein Zug nach +u, d = u − u_start
+J' · d²a/dt² = gear + r · F_s · sin(2π d / p) + mesh       Scheibe, J' = J_pulley − m r²
+F_s = c · min(T_a, T_b) im Augenblick des Heraussteigens, über den Sprung gehalten
+```
+
+m ist die Riemenmasse, die die Maschine auf dieser Scheibe zusammenfasst (Einzelachse: der ganze Riemen; T-Portal: auf jeder die Hälfte). Der Riemen bewegt sich für sich, und die Scheibe hält ihn mit einer Rückenkraft zurück, dem Potential F_s p / (2π) (1 − cos(2π d / p)); mit seiner kinetischen Energie ½ m ((v + w)² − v²) zusätzlich zu dem, was die zusammengefasste Trägheit der Scheibe zählt (v = r da/dt), ist die Energie exakt. Wo der Riemen die nächste Lücke überquert (|d| = p), fallen die Zähne ein: u wird auf u_start ± p gesetzt, der Sprung wird gezählt (`pulley.<motor>.tooth_jumps`), und Riemen und Scheibe laufen mit der Geschwindigkeit weiter, die ihren Impuls erhält (ein plastischer Stoß). Wo er über die Lücke zurückrutscht, die er verlassen hat, fällt er dort ein, ungezählt. Wo sich der Zug unter dem Rücken einstellt, bleibt der Riemen halb draußen und trägt die Last über den Rücken. Was die Energie auf einmal ändert (der Anfang, das Einfallen), wird über diesen Grundschritt als `power.tooth_jump` angegeben, so dass die Energiebilanz schließt; ein Sprung wird am Ende eines Schritts gefunden und landet bis zu einen Schritt zu spät, in einem Lauf, der ratscht, wächst deshalb der Rest der Bilanz (die Einzelachse mit 90 N Vorspannung, `sim-cli analyze single-axis --set effects.belt_tooth_jump=true --set belt.pretension_n=90 --budget FILE`: 11,18 J, 15 % der 74,59 J Einspeisung, in den Sprüngen und 0,37 % nicht zugeordnet beim Grundschritt; der Test `jumping_teeth_fail_the_check_and_close_the_energy_budget` nennt 0,21 % bei halbem und 0,14 % bei einem Viertel des Schritts und hält ihn innerhalb von 1 %).
+
+Signale: `pulley.<motor>.tooth_jumps` (Anzahl) und `pulley.<motor>.tooth_slip` (u, m), `power.tooth_jump` (W). Prüfurteil `belt-tooth-jump`: die Sprünge während des gemessenen Durchlaufs, die 0 sein müssen.
+
+Annahmen: ein Sprunggesetz je Scheibe, mit den konfigurierten Zähnen im Eingriff oder, mit `effects.belt_wrap`, denen der Umschlingung in der Lage ([Umschlingung](#belt-wrap)); keine radiale Bewegung des Riemens, die Energie, mit der die Spannung einen Zahn in seine Lücke zurückdrückt, ist also nicht modelliert (ein Zahn, der heraussteigt und zurückfällt, nimmt nichts auf); die Zähne selbst nehmen keinen Schaden (ihre Belastung ist `belt-tooth-load`).
+
+## Umschlingung
+
+Quelle: `wrap_angle` in [`mech.rs`](../../crates/sim-components/src/mech.rs), `Machine::belt_wraps`; `effects.belt_wrap`, als Vorgabe aus (damit frühere Ergebnisse bleiben, wie sie waren). Die Zähne im Eingriff an einer angetriebenen Scheibe werden aus dem Winkel φ gezählt, um den der Riemen sie in der Lage umschlingt, anstelle von `ratings.belt_teeth_in_mesh`:
+
+```text
+z_m  = φ / (2π) · 2π r / p = φ · r / p                    Zähne im Eingriff
+lean = atan2(h, d) − asin((r + r₂) / sqrt(d² + h²))       je Trum, zum nächsten Rad bei (d, h), Radius r₂
+φ    = π − lean_upper − lean_lower
+```
+
+r₂ ist positiv, wo Scheibe und Rad auf verschiedenen Seiten des Riemens liegen, negativ, wo auf derselben, 0 bei einer Klemmung; ein Trum, das waagerecht abgeht, neigt sich um 0. Damit wird das c = k · z_m · p / r des Sprunggesetzes zu **c = k · φ**, gleich welche Teilung und welcher Radius, und die Zahnbelastung des Riemens (`belt-tooth-load`) zählt φ · r / p Zähne (höchstens 12) bei der kleinsten Umschlingung des gemessenen Durchlaufs.
+
+Beide Maschinen-Crates geben ihre Geometrie an: das T-Portal die Umlenkrollen seines Schlittens (`idler.radius_m`) neben dem Schlitten in den Höhen ±(r + r_i), die Einzelachse die Klemmung in der Höhe der Scheibe und die Umlenkrolle, so groß wie die Scheibe, am anderen Ende. In beiden gehen die Trume in jeder Lage waagerecht von den Motorscheiben ab: **φ = π, wo der Schlitten auch steht**, 12,6 Zähne an der Scheibe der Standardkonfigurationen (r = 20 mm, p = 5 mm, gegen die konfigurierten 10), 10 der 20 der EXCT-30. Die Sprunggrenze liegt dann beim 2,4 π = 7,54-Fachen des Leertrums, gegen das 6-Fache mit den konfigurierten 10 Zähnen.
+
+Annahmen: Die Räder stehen, wo die Szene sie zeichnet; der Durchhang des Riemens und das Nachgeben der Zähne ändern die Umschlingung nicht.
+
+Eine Maschinendatei rechnet die Umschlingung für jede Anordnung aus (`geometry::wrap` in [`sim-netlist`](../../crates/sim-netlist/src/geometry.rs)): Jedes Rad hat einen Radius mit dem Vorzeichen der Richtung, in der der Riemen darum läuft (+ gegen den Uhrzeigersinn, − im Uhrzeigersinn, 0 eine Klemmung), das gerade Stück von Rad a zu Rad b geht in der Richtung t = cos α e + sin α e⊥ ab, mit e, dem Einheitsvektor zwischen den Mittelpunkten, D, ihrem Abstand, und sin α = −(ρ_b − ρ_a) / D, und die Umschlingung ist, wie weit sich t in ihrem Umlaufsinn um die Scheibe dreht, von 0 bis 2π. Für die Anordnungen der Crates ist das das φ oben ([Maschinendateien](maschinendateien.md#the-belts-wrap-and-a-leaning-axis)).
+
+## Querschwingung der Riementrume
+
+Quelle: `span_frequency`, `span_detuning`, `drive_excitations` in [`mech.rs`](../../crates/sim-components/src/mech.rs); `span_signals` jeder Maschine; `effects.belt_span_vibration`, als Vorgabe aus. Nur Signale und eine Prüfung: Nichts wirkt auf die Bewegung zurück.
+
+Jedes freie Trum zwischen zwei der Punkte, die den Riemen führen (Scheiben, Umlenkrollen, Klemmungen), ist eine Saite unter der augenblicklichen Spannung seines Abschnitts:
+
+```text
+f1 = sqrt(T / μ) / (2 L)          μ = belt.mass_kg_m, L die Länge des Trums, T die Spannung seines Abschnitts; 0, wenn schlaff
+```
+
+Die eigene Geschwindigkeit des Riemens würde sie um 1 − v² / c² senken (c = sqrt(T / μ), 55 m/s bei 300 N und 0,1 kg/m), hier unter 0,2 %, weggelassen. Die Antriebe regen den Riemen im Zahneingriff |v_pulley| / p an und, mit `effects.torque_ripple`, in den Ordnungen von Welligkeit und Rastmoment der Motoren mal ihren Umdrehungen je Sekunde. `belt.span_detuning` ist das kleinste min |f1 − f_e| / f1 über Trume und Anregungen, auf 1 begrenzt (ein Trum weit weg von jeder Anregung, ein schlaffes Trum oder eine stehende Maschine). Trume: Einzelachse 3 (Motorscheibe zum Schlitten, Motorscheibe zur Umlenkrolle, Umlenkrolle zum Schlitten), T-Portal 8 (Klemmung zur Umlenkrolle am Schlitten, Umlenkrolle am Schlitten zu Motor A, Motor A zur unteren linken Umlenkrolle am Schlitten, hinunter zur unteren Z-Umlenkrolle und wieder hinauf, zu Motor B, Motor B zur Umlenkrolle am Schlitten, Umlenkrolle am Schlitten zur Klemmung), ihre Längen die der Geometrie der Abschnitte ohne die Zähne im Eingriff.
+
+Prüfurteil `belt-span-resonance`: Die kleinste `belt.span_detuning`, während die Achsen mit konstanter Geschwindigkeit fahren (jeder Beschleunigungssollwert 0, irgendein Geschwindigkeitssollwert nicht), einmal je Millisekunde abgetastet, muss bei oder über `ratings.belt_span_resonance_band` (0,1) bleiben. Ein Durchlauf durch eine Resonanz beim Beschleunigen ist in Augenblicken vorbei; eine Konstantfahrt auf ihr nicht. An einer Linearachse ändern sich die Längen der Trume während der Konstantfahrt, ihre Frequenzen gleiten also, und ein Durchlauf durch eine Anregung bei Konstantfahrt besteht die Prüfung ebenfalls nicht: Er ist langsam, das Band von ±10 % eines 200-Hz-Trums von 0,5 m Länge braucht bei 1 m/s 0,2 L / v = 0,1 s, 20 Perioden, genug, damit sich ein schwach gedämpftes Trum aufschaukelt. Das T-Portal in der Standardkonfiguration besteht sie deshalb nicht (`sim-cli verdicts t-gantry --set effects.belt_span_vibration=true`: Abstand 6,44e-6; seine Z-Achse fährt mit 0,4 m/s: Der Zahneingriff mit 0,4 m / 5 mm = 80 Hz trifft auf die Trume 4 und 5, hinunter zur unteren Z-Umlenkrolle und hinauf, deren Frequenz sich mit z ändert). Die Riemenhersteller verlangen, die Eigenfrequenz eines Trums von den Anregungen des Antriebs fernzuhalten, ohne eine Zahl zu nennen; 10 % ist der Abstand, der üblicherweise von einer Resonanz gehalten wird (eine Schätzung).
+
+Nicht gebaut: die Amplitude. Ein konzentrierter Schwinger erster Ordnung, von der Schwankung der Spannung angetrieben, brauchte eine Dämpfung der Querbewegung, die niemand veröffentlicht, und ein Anregungsglied (Spannung mal Krümmung des Trums), für das es keine Messung zum Vergleich gibt; Frequenz und Prüfung brauchen keins von beiden. Nur die erste Eigenform; ihre Oberschwingungen n f1 werden nicht geprüft.
+
+## Führungsreibung (LuGre)
+
+Quelle: `Lugre` in [`mech.rs`](../../crates/sim-components/src/mech.rs).
+
+Ein innerer Zustand s je Kontakt, die Auslenkung der Borsten:
+
+```text
+g(v)   = λ · ( F_c + (F_s − F_c) · exp(−(v / v_s)²) )
+ds/dt  = v − σ₀ · |v| · s / g(v)
+F_f    = σ₀ · s + σ₁ · ds/dt + b · v
+```
+
+F_c `coulomb_n`, F_s `stiction_n`, v_s `stribeck_m_s`, σ₀ `bristle_stiffness_n_m`, σ₁ `bristle_damping_n_s_m`, b `viscous_n_s_m`. Bei stationärem Gleiten ist F_f = g(v)·sign(v) + b·v.
+
+**Mit der Geschwindigkeit ausgeblendete Dämpfung der Borsten** (`effects.bristle_damping_fade`, im Auslieferungszustand an, aus, wo eine Konfiguration den Schalter nicht hat): σ₁(v) = σ₁ exp(−(v / v_d)²), v_d = v_s / 10 (Olsson, „Control Systems with Friction“, Lund 1996, Gl. (3.8); v_d ein Zehntel von v_s wie in seinem Abschnitt 3.6). Ein konstantes σ₁ lässt den Kontakt Energie zurückgeben, wo er mit bis zum Haftwert gebogenen Borsten losbricht, sobald σ₁ > b F_c / (F_s − F_c) ist: die Bedingung, unter der die LuGre-Abbildung v → F passiv ist (Barabanov und Ortega 2000, wie Koopman, Jeltsema und Verhaegen sie wiedergeben, CDC 2008, Proposition 4.1, Gl. (21); sie hat keinen Faktor 4, der gehört zu Olssons hinreichender Schranke σ₁(v) |v| ≤ 4 g(v) seiner Eigenschaft 3.3). Die Führung der Einzelachse (b 20 N s/m, F_c 15 N, F_s 20 N) lässt 60 N s/m zu gegen ihre 1500; jede mitgelieferte Führung hat 1500 N s/m gegen eine Schranke von 10 (Schrittmotorachse) bis 120 N s/m (Hubwerk mit Asynchronmotor). Im Versuch, der Kontakt allein mit vorgegebener Geschwindigkeit angetrieben (Euler, 1 bis 2 ns): Eine Umkehr von −0,1 auf 0,1 m/s mit 1, 10 oder 100 m/s² gibt mit keiner der beiden Dämpfungen Energie zurück, aber das konstante σ₁ setzt bei 100 m/s² 23,5 mJ um gegen 17,7 mJ (34,4 gegen 32,4 mJ bei 10 m/s²); ein Losbrechen aus den gebogenen Borsten auf 1 m/s gibt bei 100 m/s² keine zurück, bei 1e4 m/s² 5,8 mJ (gegen 99 mJ, über 3 ms umgesetzt), bei 1e6 m/s² 10,7 mJ; mit der Ausblendung in keinem Fall. Die Ausblendung behält σ₁, wo die Borsten halten (Vorgleiten, µm/s), und nimmt es weg, wo sie gleiten. Sie ist seit dem 13. Dezember 2026 in jeder mitgelieferten Konfiguration an, damit die mitgelieferte Reibung passiv ist (anfangs war sie aus: σ₁ = 1500 N s/m war für die konstante Dämpfung gewählt, und der Versuch zeigt bei den mitgelieferten Beschleunigungen keine zurückgegebene Energie). Eine Konfiguration ohne den Schlüssel, wie jede vorher geschriebene, behält das konstante σ₁, damit ihre Ergebnisse bleiben. Das Einschalten hat die Prüfurteile der 20 Konfigurationen mit LuGre-Führungen um bis zu 2,5 % in Momenten, Strömen und Temperaturen verschoben und keines bestehen oder durchfallen lassen, das es vorher nicht tat (Einzelachse: Einschwingen 20,76 → 19,18 µm, motor-thermal 1,812 → 1,808 K; T-Portal: motor-s1 0,1690 → 0,1684 N m, gearbox-peak 2,207 → 2,193 N m); mehr, wo das konstante σ₁ ein Schwingen beim Gleiten gedämpft hatte: Einschwingen der Schrittmotorachse 10,86 → 3,88 µm, ihr motor-peak 0,436 → 0,474 und stepper-synchronism 0,422 → 0,467 rad, Einschwingen des Linear-Deltas 73,5 → 63,3 µm, und die kleinen Leistungen am Bremswiderstand des T-Portals (Spitze von Motor A 4,67 → 1,21 W). Test: `the_bristle_damping_fades_so_that_a_breakaway_gives_no_energy_back` (1500 / e = 551,82 N s/m bei v_d; das Losbrechen mit 1e4 m/s² gibt mit konstantem σ₁ 5,7 mJ zurück und mit der Ausblendung nichts). Die SciPy-Referenz des T-Portals (`reference/scipy_reference.py`) folgt dem Schalter. Ein `stiction_n` unter `coulomb_n` zählt als `coulomb_n` (F_s = max(F_s, F_c)): Losbrechen braucht nie weniger als Gleiten. Das zählt, wo sich die Unsicherheitsgrenzen der beiden überlappen, wie bei der X-Führung in `exct-30.toml`. Mit `effects.temperature` werden F_c, F_s und b mit `temperature.friction_scale` multipliziert.
+
+**Lastabhängigkeit** (`effects.load_dependent_friction`). Der Faktor λ skaliert Coulomb- und Haftwert mit der Führungslast:
+
+```text
+λ = (preload + |load|) / (preload + |nominal load|)
+```
+
+Die Nennlast ist die Last, für die die Werte angegeben sind. Was die Last ist, je Maschine:
+
+| Führung | Last | Nennlast |
+| --- | --- | --- |
+| Einzelachse | m · g · cos(incline), m mit der Nutzlast, wenn angehängt | der Schlitten allein |
+| T-Portal X | (Schlitten + Z-Achse + Nutzlast) · g + \|tilt\| | (Schlitten + Z-Achse) · g |
+| T-Portal Z | \|side\| + \|tilt\| | 0 |
+
+Der Borstenzustand stellt sich mit der Rate σ₀ |v| / (λ g(v)) ein. Steife Borsten an einem leichten Kontakt bei Geschwindigkeit treiben sie über das hinaus, dem der Integrator folgt (1e6 N/m, 12 N, 2,5 m/s: 2,1e5 1/s, gegen 1,8e5 1/s für RK4 beim Standardschritt), und die Reibkraft wuchs dann unbegrenzt. Über 1e5 1/s stellen sich die Borsten deshalb mit 1e5 1/s ein, ihre Kraft mit 1e5 / Rate skaliert, so dass Gleiten weiterhin den Wert aufnimmt. Keine mitgelieferte Konfiguration erreicht das mit ihren eigenen Werten; die Grenzen der EXCT-30 tun es, wenn der Coulomb-Wert der X-Führung niedrig und zugleich ihre Borstensteifigkeit hoch ist.
+
+mit, am T-Portal, side = m_z · a_x und tilt = 2 · side · (z_com_drop − z) / guide_spacing. Das viskose Glied wird nicht skaliert.
+
+**Vereinfachung.** a_x ist hier nicht die wahre Beschleunigung. Es ist die X-Beschleunigung, die die geforderten Motormomente einer verlustfreien starren Maschine in der Lage geben würden, über die Massenmatrix des starren Modells (`commanded_ax` im Crate des T-Portals):
+
+```text
+F_x = i (τ_A + τ_B) / r          F_z = i (τ_A − τ_B) / r − W_z
+a_x = (F_x · M_z − M_xz · F_z) / (M_x · M_z − M_xz²)
+```
+
+M_x die Massen, die X bewegt (Schlitten, Z-Achse, Nutzlast, die Ersatzmassen von Motoren und Umlenkrollen, die Energiekette, die Riementrume), M_z die, die Z bewegt, M_xz die Kopplung von X und Z durch die Riementrume. Das Gewicht der Z-Achse steckt in F_z, wie das starre Modell es hat (M a = F + Schwerkraft): Ohne das zählte das Moment, das die Z-Achse oben hält, über die Kopplung als X-Beschleunigung. Die wahre Beschleunigung machte die Reibung von sich selbst abhängig, und ihr Betrag verwandelte jede Riemenschwingung in zusätzliche Reibung. Dieselben Lasten geben die Signale `axis.<id>.guide_load` an.
+
+**Vorsteuerung und Planer.** Die Reibungsvorsteuerung (`Lugre::planned`, siehe [Feininterpolation und Vorsteuerung](#fine-interpolation-and-precontrol)) biegt eine Borste um den geplanten Weg und nimmt ihre Kraft, g(v) + b · v, sobald sie gleitet, bei der Last in Ruhe. Der zeitoptimale Planer nimmt den Coulomb- und den viskosen Anteil jeder Führung als c + b v an den Motoren (`Machine::rigid_friction`) und ihren Stribeck-Anstieg für sich, je Führung (`Machine::rigid_friction_rise`): λ (F_s − F_c) · exp(−(v_p / v_s,p)²) bei der Bahngeschwindigkeit v_p, mit v_s,p, der Stribeck-Geschwindigkeit der Führung durch die Rate ihrer Achse längs der Bahn, so dass der Planer Raum für das Meiste hält, was sie bei den Geschwindigkeiten bis v_p aufnimmt. Die Maschinendateien geben ihn an ([Bahnplaner](#as-fast-as-the-motors-allow---time-optimal)).
+
+## Motorwelle: Reibung, Welligkeit, Rastmoment
+
+Quelle: `ShaftFriction`, `Ripple` in [`mech.rs`](../../crates/sim-components/src/mech.rs).
+
+```text
+g(ω)    = s_seal · (T_c + (T_s − T_c) · exp(−(ω / ω_st)²))            Gleitwert, vom Losbrechen bis Coulomb
+τ_shaft = g(ω) · tanh(ω / ω_s) + b · ω + T_0(ω, ν)                     Reibung gegen die Drehzahl
+τ_out   = τ · (1 + ρ · sin(n_r · φ)) + T_cog · sin(n_c · φ)           Moment an der Welle für ein Moment τ aus dem Strom
+```
+
+T_c `friction_coulomb_nm`, b `friction_viscous_nm_s_rad`, ω_s `friction_smoothing_rad_s`; ρ `ripple_fraction`, n_r `ripple_order`, T_cog `cogging_nm`, n_c `cogging_order`. Die Coulomb-Stufe ist mit tanh geglättet, damit eine ruhende Welle kein ratterndes Moment sieht. Welligkeit und Rastmoment sind je eine Harmonische.
+
+- **Losbrechen** (`effects.motor_stiction`). Der Wert fällt vom Losbrechmoment T_s `friction_breakaway_nm` in Ruhe längs einer Stribeck-Kurve über ω_st `friction_stribeck_rad_s` auf T_c. Ein Losbrechen unter T_c zählt als T_c, wie bei den Führungen; ausgeschaltet ist T_s = T_c. Mit der tanh-Glättung hält die Welle nahe der Ruhe bis T_s als steile viskose Steigung, nicht als haftender Zustand: Ein Antrieb, der unter T_s drückt, kriecht mit einem Bruchteil von ω_s.
+- **Das Leerlaufmoment des Getriebes** T_0 (`effects.gearbox_drag`, siehe [Getriebe](#gearbox)) wirkt ebenfalls auf die Welle: Der Motor dreht den Eintrieb des Getriebes.
+- **Dichtungen über der Temperatur** (`effects.thermal_feedback`). An einem Getriebemotor ist die Wellendichtung die Eintriebsdichtung des Getriebes und läuft in dessen Schmierstoff: s_seal = (ν / ν_ref)^m mit m `thermal_feedback.seal_viscosity_exponent` und ν, dem Schmierstoff des Getriebes bei seiner Temperatur (siehe [thermische Rückwirkung](#temperature-feedback)); 1 ohne die Rückwirkung.
+
+Annahmen: Die tanh-Glättung steht für die Borsten eines Reibungszustands (kein Weg des Vorgleitens, kein Anwachsen des Losbrechens mit der Haltezeit); der Exponent der Dichtung ist eine Schätzung (0,33, Grenzen 0 bis 0,5): Es wurde keine Kurve eines Dichtungsherstellers für das Losbrechen über der Temperatur gelesen.
+
+## Schlitten: Vorgleiten
+
+Quelle: `ShaftFriction::presliding_force`, `torque_at`, `commit` in [`mech.rs`](../../crates/sim-components/src/mech.rs); gelesen von `RotaryJoint::linear_from_config` in [`joint.rs`](../../crates/sim-components/src/joint.rs), übernommen von `JointMachine::after_step` in [`chain.rs`](../../crates/sim-components/src/chain.rs).
+
+Die Schlitten des Gelenkbaukastens (Spindel-, Zahnstangen- und Linearmotorachse, die Pinole des SCARA) glätten die Coulomb-Stufe ihrer Führungen mit tanh, wie es die Motorwellen tun. Eine Last unter dem Wert lässt den Schlitten dann mit v_s · atanh(F / g) kriechen (0,49 mm/s bei einem Fünftel des Werts und v_s = 2 mm/s), und ein ruhender Antrieb hält keine Kraft dagegen: Sein Integrator läuft leer, während der Schlitten kriecht. Mit `effects.slide_presliding` ist der Wert ein eigener Zustand, Dahls Gesetz über dem Weg x:
+
+```text
+g(v)   = F_c + (F_s − F_c) · exp(−(v / v_st)²)                      Wert, vom Losbrechen bis Coulomb
+z(x)   = s g − (s g − z0) · exp(−σ |x − x0| / g)                     ab dem Anker [x0, z0], s = sign(x − x0)
+F_f    = z(x) + b v                                                  Reibung gegen die Bewegung
+```
+
+F_c ist der Coulomb-Wert aus `[slide]` mit dem Reibmoment der Muttervorspannung (Spindel) oder der Reibung aus der Anziehungskraft (Linearmotor), F_s `friction_breakaway_n` plus dasselbe, v_st `friction_stribeck_m_s`, σ `presliding_stiffness_n_m`, b die viskose Reibung. Nach jedem Grundschritt wandert der Anker dorthin, wo der Schritt endete, [x, z(x)] (`Machine::after_step`; `Machine::memory` trägt ihn, eine Momentaufnahme stellt ihn also wieder her). Beim Gleiten in einer Richtung geht die Kraft innerhalb weniger g / σ auf ±g; in Ruhe bleibt sie, wo sie ist, wie lange auch immer, denn der Weg bewegt sie und nicht die Zeit; bei einer Umkehr wendet sie über einen Vorgleitweg, durch null nach g ln 2 / σ von einem Gleitwert aus. Vor dem ersten Schritt ist sie 0. Ausgeschaltet ist die Reibung die geglättete Stufe wie zuvor, aufs Bit.
+
+Annahmen und Abkürzungen: Dahls Gesetz schließt keine kleine Schleife, ein Schlitten, der auf seiner Spindel schwingt, während eine Last an ihm zieht, rückt also mit jeder Schwingung ein wenig weiter, bis das Schwingen abgeklungen ist (12 µm an der um 5° geneigten Spindelachse mit abgeschaltetem Antrieb, `a_presliding_slide_holds_its_load_without_creeping`); keine Dämpfung der Borsten (σ₁ von LuGre), kein Anwachsen des Losbrechens mit der Haltezeit; der Wert wird bei der Geschwindigkeit innerhalb des Schritts ausgewertet; die eigene Reibung der Motorwelle bleibt geglättet. Ein Neuladen (`Sim::reconfigure`) beginnt den Zustand wieder bei 0.
+
+## Zahneingriff
+
+Quelle: `ToothMesh` in [`mech.rs`](../../crates/sim-components/src/mech.rs).
+
+Eine Kraft längs des Riemens an jeder angetriebenen Scheibe, periodisch im Riemenweg:
+
+```text
+F_mesh = F_t · sin(2π · travel / pitch)
+```
+
+F_t `belt.tooth_force_n` (0, wenn `effects.tooth_meshing` aus ist), pitch `belt.tooth_pitch_m`. Sie wirkt auf die Scheibe als Moment r · F_mesh(r · Winkel).
+
+## Getriebe
+
+Quelle: `Gearbox` in [`mech.rs`](../../crates/sim-components/src/mech.rs).
+
+Zwischen Motorwelle (Winkel φ) und Riemenscheibe (Winkel θ). Steifigkeit, Dämpfung und Spiel gelten an der Abtriebsseite.
+
+```text
+twist    = φ / i − θ
+e        = max(|twist| − β/2, 0)                       Verdrehung über die Totzone hinaus; β = backlash_rad
+ẇ        = dφ/dt / i − dθ/dt                           Geschwindigkeit der Verdrehung
+τ        = sign(twist) · f(e) + z(x) + c_g · ẇ         solange e > 0, sonst 0; z die Hysterese (unten), x = sign(twist) · e
+τ_out    = τ · η^t                    t = tanh(τ · ω_out / 0.5 W) ≥ 0, treibend
+τ_out    = τ · (η · r_b)^t            t < 0, zurückgetrieben (η · r_b höchstens 1)
+τ_rotor  = τ / i                                       Rückwirkung auf die Motorwelle
+```
+
+r_b (`Gearbox::back_ratio`) ist der Wirkungsgrad beim Zurücktreiben durch den beim Treiben: 1 bei einem Getriebe, das in beiden Richtungen gleich verliert, so dass die zurücktreibende Last τ / η bekommt; eine Spindel setzt es aus ihrem Steigungswinkel ([Spindeln und Schnecken](#screws-and-worms-driven-back)). Ohne Spiel (weder Zahnspiel noch ein Band der Lose) berühren sich die Flanken auch bei der Verdrehung null, wo die Hysterese hält.
+
+Die Feder f(e), wie Getriebehersteller die Verdrehkennlinie bei festgehaltenem Eintrieb messen:
+
+```text
+f(e) = K1 · e² / (2 b)                                 e < b: das Band der Lose, die Flanken kommen voll zum Tragen
+f(e) = F(e − b/2)                                      darüber
+F(x) = K1 · x                                          x ≤ T1 / K1
+F(x) = T1 + K2 · (x − T1 / K1)                         bis T2
+F(x) = T2 + K3 · (x − T1 / K1 − (T2 − T1) / K2)        darüber
+```
+
+**Das Band hinter einem Wandler.** Hinter einer Spindel, Zahnstange oder Trommel (`Converter::apply_back` in [`transmission.rs`](../../crates/sim-components/src/transmission.rs)) liegt die Feder des Wandlers (Nachgiebigkeit c, in m/N) in Reihe mit den Flanken, und über das Band werden die Flanken steifer, die Feder des Wandlers nicht (`Gearbox::band_compliance`). Mit der eigenen Steifigkeit der Flanken k_f = K1 / (1 − c K1) und T_b = k_f b / 2, dem Moment, bei dem sie das Band verlassen:
+
+```text
+e = sqrt(2 b T / k_f) + c T                              T < T_b: im Band, quadratisch in sqrt(T)
+e = b/2 + T / K1  (und die Abschnitte oben)               darüber; 1 / K1 = 1 / k_f + c
+```
+
+Das Band selbst ist der Winkel des Getriebes mal dem Hebel; die Gerade jenseits des Bands behält ihren Versatz b/2. Die Reibung der Hysterese wird so skaliert, dass ihre Schleife am Gelenk so breit ist wie die des Getriebes, 2 · Hebel · T_h / K1, und ihre Umkehrsteifigkeit wird series(K1 + σ) − series(K1). Ohne den Wandler ist c = 0 und f(e) = K1 e² / (2 b) wie oben. Test: `the_gear_behind_a_converter_is_in_series_with_its_spring_over_the_band_and_the_hysteresis` (transmission.rs).
+
+b `lost_motion_band_rad` und T_h = K1 · w / 2 mit w `hysteresis_rad` (`effects.gearbox_lost_motion`, sonst beide 0); T1, T2, K2, K3 `stiffness_t1_nm`, `stiffness_t2_nm`, `stiffness_k2_nm_rad`, `stiffness_k3_nm_rad` (`effects.gearbox_stiffness_curve`, sonst T1 = T2 = ∞: eine Steifigkeit K1 = `stiffness_nm_rad`). Die Verdrehung bei einem Moment T ist dann die von Harmonic Drive: T / K1, T1 / K1 + (T − T1) / K2 oder T1 / K1 + (T2 − T1) / K2 + (T − T2) / K3 (hinter dem Band plus b/2). T_h ist eine Reibung in Flanken und Lagern: Belasten und Entlasten laufen auf Kurven, die im Winkel um 2 T_h / K1 = w auseinanderliegen, der „Hystereseverlust“ von Harmonic Drive (1 Winkelminute bei den Größen 25 und 32 ab Übersetzung 50). Sie ist ein Zustand, Dahls Reibungsmodell über der Kontaktverdrehung x (der Verdrehung jenseits des Spiels, mit Vorzeichen), parallel zur Feder:
+
+```text
+dz/dx = σ · (1 − sign(ẋ) · z / T_h)        |z| < T_h, σ = gearbox.hysteresis_stiffness_factor · K1 (1, wo der Schlüssel fehlt)
+τ     = f(e) · sign(twist) + c · ẋ + z
+```
+
+Jedes Getriebe behält den Anker (x₀, z₀), wo der letzte Grundschritt endete (`Gearbox::commit` aus `after_step` jeder Maschine); innerhalb eines Schritts ist z = s T_h − (s T_h − z₀) exp(−σ |x − x₀| / T_h), s das Vorzeichen von x − x₀, das ist Dahls Gesetz, exakt gelöst für eine Verdrehung, die in einer Richtung läuft. Weit in einer Richtung belastet erreicht z ±T_h, und die Schleife ist beim Moment null w breit; in Ruhe hält das Getriebe das z, mit dem es stehen blieb; bei den kleinen Amplituden eines Frequenzgangs ist z eine Feder σ neben K1 (das Getriebe ist dort K1 + σ steif, nicht blockiert). Die Energie ist die der Feder plus z² / (2σ), die Hysterese nimmt s · ẋ · z² / T_h auf, die Energiebilanz stimmt also mit allem davon. Tests: `the_hysteresis_loop_is_as_wide_as_given_and_holds_its_torque_at_rest` (T_h = 1,4545 N m bei K1 = σ = 1e4 N m/rad: Moment null bei ±1,4545e-4 rad nach Belastung auf ±0,01 rad, −1,4545 N m bei der Verdrehung null gehalten, z = T_h (1 − 1/e) = 0,919419 N m bei x = T_h / σ, 0,290592 W Verlust bei 0,5 rad/s in beiden Richtungen), `a_gear_with_hysteresis_answers_small_signals_as_its_stiffness` (1e-7 rad bei 100 Hz: (K1 + σ) in Phase auf 1 %, fast nichts in Quadratur; die alte, nach der Geschwindigkeit geschaltete Reibung gab in Quadratur das 45-Fache des Federmoments).
+
+Leerlaufmoment (`GearDrag`, `effects.gearbox_drag`), am Eintrieb, zur Reibung der Motorwelle addiert:
+
+```text
+T_0(ω, ν)    = T_0,ref · (ν / ν_ref · |ω| / ω_ref)^(2/3) · sign(ω)
+η_teeth      = 1 / (1 / η − i · T_0,ref / T_η)                höchstens 1
+η(T2, ω, ν)  = T2 / (i · (T2 / (i · η_teeth) + T_0(ω, ν)))    das Wirkungsgradkennfeld des Getriebes
+```
+
+T_0,ref `no_load_torque_nm` bei ω_ref `no_load_speed_rpm` und 20 °C (`thermal_feedback.reference_c`), wie die Hersteller es angeben (Neugart: „mittleres Leerlaufdrehmoment“; WITTENSTEIN: T012 „bei n1 = 3000 1/min und 20 °C Getriebetemperatur“; Harmonic Drive: Diagramme über Drehzahl und Temperatur). Der Exponent 2/3 ist Palmgrens Gesetz für das Reibmoment von Wälzlagern in Öl, M0 ∝ (ν n)^(2/3) (Wälzlagerkatalog von SKF), das Drehzahl und Viskosität zugleich trägt. Harmonic Drives Diagramm eines Getriebes der Größe 32 bei 2000 1/min fällt von 20 auf 40 °C von etwa 50 auf 27 N cm, ein Faktor 0,54; das Gesetz mit B = 4000 K gibt 0,56. Mit dem Leerlaufmoment gilt der konfigurierte Wirkungsgrad η (`gearbox.efficiency`) beim Abtriebsmoment T_η `efficiency_torque_nm` bei ω_ref und 20 °C: Der eigene Wirkungsgrad der Zähne η_teeth ist, was davon übrig bleibt. Unter T_η, bei hoher Drehzahl und in der Kälte nimmt das Leerlaufmoment einen größeren Anteil, der Wirkungsgrad fällt also, wie es die Diagramme der Hersteller zeigen (Getriebehandbuch von Siemens: Im Teillastbereich, besonders kalt, ist der Wirkungsgrad stets niedriger). Dieses eine Kennfeld dient Planeten-, Well- und Schneckengetrieben; seine Punkte prüft `the_efficiency_map_falls_at_part_load_slow_speed_and_in_the_cold_as_calculated`. Mit eingeschaltetem Leerlaufmoment nimmt die [thermische Rückwirkung](#temperature-feedback) den viskosen Anteil am Wirkungsgrad als 0: Das Leerlaufmoment ist dieser Anteil.
+
+- **Steifigkeit und Spiel.** Innerhalb der Totzone wird nichts übertragen. Ist `effects.gearbox_backlash` aus, gilt β = 0.
+- **Flanken können nicht ziehen.** Mit eingeschaltetem Spiel ist das Moment null, wenn das Dämpfungsglied das Moment umkehren würde, während sich die Flanken trennen (τ · engaged < 0). Mit ausgeschaltetem Spiel ist die Verbindung ein einfaches Feder-Dämpfer-Glied und kann ziehen, wie es eine Kupplung tut.
+- **Wirkungsgrad.** Der Verlust liegt auf dem Abtriebsmoment. Treibt das Getriebe die Last (Leistung positiv), bekommt der Abtrieb τ · η; treibt die Last zurück, bekommt er τ / (η · r_b), also τ / η bei einem Getriebe, das in beiden Richtungen gleich verliert. Der Exponent wird unter 0,5 W übertragener Leistung mit tanh ausgeblendet, ein ruhendes Getriebe hat also keinen Momentensprung. Nahe der Leistung null ist diese Ausblendung ein Dämpfer von bis zu τ² |ln η| / 0,5 W auf der Abtriebsdrehzahl; unter einem großen Moment gehalten ist er steifer, als ein Teilschritt h es an der Trägheit J auflöst, die das Getriebe dort treibt, deshalb teilt die Simulation die Teilschritte dieses Grundschritts in ⌈c h / (κ J)⌉, κ = 1 (0,5 gibt bei doppelt so vielen Teilungen dieselben Haltekräfte auf 1e-11, 2 hält ein Hubwerk auf nachgiebigem Grund 3 N daneben), höchstens 256 (`Machine::substeps_wanted`, vom Anfang des Schritts, für ein Getriebe innerhalb von 40 Breiten um die Leistung null; die Gelenkmaschinen und die Datei des Scherenhubtischs geben es an): Das Modell ist dasselbe, und die Ergebnisse konvergieren darauf hin. Ein Hubwerk, das mit 27 kN gegen eine Decke gehalten wird: 28 225,43 N (28 242,9 N bei den einfachen 4 Teilschritten, 28 225,43 N bei 64), Bilanz 4,2e-8 der Einspeisung (vorher 2,3e-4); auf nachgiebigem Grund 5,3e-8 (1,9e-4); eine Plattform auf sechs Beinen bei 52,95 kN gegen eine Platte die Kraft des Laufs mit 64 Teilschritten auf 2e-7 (53,4 kN bei den einfachen 4), Bilanz 2,7e-7, ihr Halten von 1,5 s 187 s statt 40 s. Kein Standardzyklus erreicht das. Ist `effects.gearbox_efficiency` aus, gilt η = 1.
+- **Reibung im Zahneingriff** (`effects.gearbox_mesh_friction`, anstelle des ausgeblendeten Faktors). Der Verlust des Wirkungsgrads ist eine Reibung im Eingriff, am Abtrieb gegen das Gehäuse, proportional zum Moment, das das Getriebe überträgt, bei jeder Drehzahl gegen die Bewegung des Abtriebs, und sie haftet in Ruhe:
+
+  ```text
+  τ_s     = sign(twist) · f(e) + z                          was Feder und Hysterese übertragen (ohne die Dämpfung)
+  μ       = 1 − η                                           η der Wirkungsgrad der Zähne (mit Leerlaufmoment: η_teeth)
+  μ_b     = μ                    für r_b = 1;    μ_b = max(0, 1 / (η · r_b) − 1)   für ein Getriebe mit eigenem Rückwirkungsgrad
+  F       = clamp(σ_m · (θ − a), lower, upper)              [−μ_b |τ_s|, μ |τ_s|] für τ_s ≥ 0, darunter [−μ |τ_s|, μ_b |τ_s|]
+  τ_out   = τ − F
+  a      ← θ − F / σ_m                                       am Ende jedes Schritts (`Gearbox::commit`)
+  ```
+
+  σ_m ist `gearbox.mesh_stiffness_factor` mal K1 (1, wo der Schlüssel fehlt), a der Anker, wo der letzte Schritt endete. Vorwärts gleitend bekommt der Abtrieb τ_s (1 − μ) = η τ_s, wie mit dem Wirkungsgrad; zurückgetrieben nimmt er τ_s (1 + μ), der Wirkungsgrad beim Zurücktreiben folgt also als 1 / (1 + μ) = 1 / (2 − η): 0,833 bei η = 0,8, wo der ausgeblendete Faktor in beiden Richtungen η gibt. Ein Getriebe mit r_b ≠ 1 (Steigungswinkel einer Spindel oder Schnecke) wird mit genau η r_b zurückgetrieben, wie es der ausgeblendete Faktor hat (`the_mesh_friction_is_bounded_by_the_back_efficiency_when_driven_back`). In Ruhe steht ein Getriebe, das eine Last L hält, solange τ_s zwischen L / (2 − η) und L / η liegt: Es hält alles dazwischen und bricht hebend bei L / (i η) am Motor los und senkend bei L / (i (2 − η)) (`a_held_gear_stands_inside_its_friction_band_and_breaks_away_at_its_ends`). Um die Last null nimmt die Reibung μ K |x| von einem Umkehrpunkt A₁ zum nächsten μ K (A₁² + A₂²) / 2 der K (A₁² − A₂²) / 2 der Feder: Das Reibungsgesetz allein behält (1 − μ) / (1 + μ) der Amplitude je Periode, ζ = ln((1 + μ) / (1 − μ)) / 2π = 6,45 % bei η = 0,8 (`a_ring_around_zero_load_decays_by_the_hand_calculated_damping`, mit einer steifen Borste). Mit der Borste K1 wendet die Reibung zuerst, indem sie auf 2 K haftet, von der Schranke bei A bis zur anderen bei x₁ = A (1 − μ) / (1 + μ), und gleitet dann auf K (1 − μ) und K (1 + μ): A₂² / A² = ((1 + μ²)(1 − r²) + (1 − μ) r²) / (1 + μ) mit r = (1 − μ) / (1 + μ), 7/9 je Halbperiode bei η = 0,8, eine Periode behält also 7/9, und ζ = ln(9/7) / 2π = 4,0 % (`the_shipped_bristle_rings_down_by_its_hand_calculated_ratio`), wo der ausgeblendete Faktor einem kleinen Schwingen (unter seinen 0,5 W) etwa 1 % lässt. Mit dem Leerlaufmoment (`effects.gearbox_drag`) ergeben die beiden das Wirkungsgradkennfeld oben: das η des Katalogs am Bemessungspunkt, weniger bei Teillast (`mesh_friction_and_drag_give_the_catalogue_efficiency_and_less_at_part_load`: 0,9 bei 50 N m, 0,774527 bei 5 N m). Die Leistung F ω der Reibung wird als ihr Verlust gebucht, dort, wohin der Verlust des Getriebes geht (seine Verlustzeile, `part_heating`, `thermal_feedback`, das η und damit μ setzt); der Speicher F² / (2 σ_m) der Borste, höchstens (μ τ)² / (2 σ_m) (4e-7 J an den Winden des ebenen Seilroboters), zählt dabei mit und nicht in `Gearbox::energy`. Stattdessen die Rate des Speichers zu buchen, haftend oder gleitend, wie am Ende eines Schritts entschieden, verfehlte 1,80 J der 38,17 J des ebenen Seilroboters: Innerhalb eines Schritts steht der Anker, und die Reibung gleitet durchgehend an ihrer Schranke, auch wo die Enden sagen, dass sie haftet. Abkürzungen: σ_m ist K1, solange der Faktor nicht gesetzt ist, wie die Dahl-Steifigkeit der Hysterese (das Vorgleiten nimmt μ der Verdrehung). Die Energiebilanz wählt ihn nicht: Ist die Reibung mit ihrer ganzen Leistung gebucht, schließen die Riemenachsen, deren leichte Scheiben zuerst am Gehäuse haften, ihre Durchläufe bei K1, 3 K1 und 10 K1 gleichermaßen (die Einzelachse mit unter 1e-6 ihres Durchlaufs nicht zugeordnet, das T-Portal mit 4e-6, wie bei ausgeschalteter Reibung; Getriebeverlust je Durchlauf 3,04659 J an der Einzelachse bei allen dreien, 8,70004, 8,70027 und 8,70029 J am T-Portal, gegen 3,04944 und 8,82445 J bei ausgeschalteter Reibung); die 1,4 und 2,0 %, die sie bei 10 K1 verfehlten, waren die der früheren Buchung. An den Riemenmaschinen ist sie im Auslieferungszustand aus, an den Robotern, den Seilrobotern und dem Mover an. Hinter einer Spindel, Zahnstange oder Trommel (`Converter::apply_to`) wird σ_m begrenzt, wo sich die Borste an der leichteren aus der Rotorträgheit, an der Last gesehen, und der eigenen des Abtriebs schneller einstellen würde als mit einem Viertel der Grenzrate der Borsten (2e8 N/m bei den 0,32-kg-Trommeln der Seilroboter; kein mitgeliefertes Getriebe erreicht sie); vor dem ersten Schritt eines Getriebes und in einer Maschine, die ihre Getriebe nicht nach jedem Schritt übernimmt (die Arme des Deltas mit vier Armen, die Getriebe eines starren Modells), bleibt der ausgeblendete Faktor; die Getriebe der starren Modelle behalten ihn.
+- **In Ruhe** unter einem Abtriebsmoment ist die Verdrehung τ / k_g + β/2 auf der passenden Seite; ohne eines ist sie 0, die Mitte des Spiels (`Gearbox::static_twist`).
+
+Annahmen: Die Steifigkeit σ der Hysterese bei einer Umkehr ist K1, wo `gearbox.hysteresis_stiffness_factor` fehlt, wie in jeder mitgelieferten Datei (kein Hersteller veröffentlicht die Form der Schleife bei einer Umkehr), die Getriebe von D3 und D2 (eine halbe Winkelminute) sind bei kleinen Amplituden also doppelt so steif: Der Drehzahlregler des D3 hat damit seinen Durchtritt bei 305 Hz und ohne sie bei 259 Hz (die alte, nach der Geschwindigkeit geschaltete Reibung hielt ihn bei 19 Hz fest). Innerhalb eines Grundschritts folgt eine Verdrehung, die umkehrt, der Kurve vom Anfang des Schritts, nicht der Umkehr nach Dahl (die Schritte sind 62,5 µs lang). Der Zustandsvektor der Maschine enthält z nicht: Ein von außen gesetzter Zustand (das Anhalten bei einem Zusammenstoß, `adopt_state`) behält den Anker des Getriebes von vorher. Das Band der Lose steht im Winkel des Getriebes; hinter einer Spindel oder Zahnstange ist seine Dehnung durch die Feder des Wandlers weggelassen. Das Leerlaufmoment wirkt mit ihrer Reibung auf die Motorwelle, sein Verlust ist aber der des Getriebes (`ShaftFriction::drag_power`): Er steht in dessen Verlustzeile, und mit `part_heating` erwärmt er das Getriebe (`the_gearbox_drag_warms_the_gearbox_to_its_resistance_times_the_drag_power`: die Einzelachse in Konstantfahrt mit 250 rad/s am Motor, 0,107342 N m Leerlaufmoment, 26,8355 W, 53,671 K bei 2 K/W). Der Zahnwirkungsgrad einer Schnecke fällt nicht mit der Gleitgeschwindigkeit. Der Zahnwirkungsgrad ist höchstens 1: Wo das Leerlaufmoment des Katalogs bei seiner Bezugsdrehzahl mehr ist als sein ganzer Verlust (die SP+ 100: 0,93 N m bei 3000 1/min, wo 6 % von 259 N m bei Übersetzung 20 0,78 N m sind), erreicht das Getriebe 93,3 % statt 94 % bei T2N und 20 °C. Die eigene Trägheit des Getriebes (`gearbox.inertia_at_input_kgm2`) dreht mit dem Rotor: J_rotor in den Gleichungen ist `motor.rotor_inertia_kgm2` plus sie.
+
+### Zurückgetriebene Spindeln und Schnecken
+
+Quelle: `BallScrew`, `WormGear`, `Converter::apply_back` in [`transmission.rs`](../../crates/sim-components/src/transmission.rs); [`sim-netlist/src/worm.rs`](../../crates/sim-netlist/src/worm.rs).
+
+Ein Gewinde mit Steigungswinkel β (γ bei einer Schnecke) und Reibungswinkel ρ verliert treibend anders als zurückgetrieben. Das Getriebe trägt den Unterschied als sein Rückverhältnis r_b = η_back / η (oben): Ein dahinter angesetzter Wandler multipliziert den Wirkungsgrad des Getriebes mit seinem eigenen η und r_b mit η_back / η (`Converter::apply_back`, mit `effects.gearbox_efficiency`).
+
+```text
+Kugelgewinde (THK), tan β = Steigung / (π d):   η      = (1 − μ tan β) / (1 + μ / tan β)      die Mutter treibend
+                                                 η_back = (1 − μ / tan β) / (1 + μ tan β)      die Last treibt die Spindel
+Schnecke, ρ' = atan(μ / cos α_n):               η      = tan γ / tan(γ + ρ')                  die Schnecke treibt
+                                                 η_back = tan(γ − ρ') / tan γ                  das Rad treibt
+```
+
+- **Spindel** (`effects.screw_lead_efficiency`; eine Konfiguration ohne den Schalter hat ihn aus). μ ist `screw.friction_coefficient`, d `screw.nominal_diameter_m`; die beiden Wirkungsgrade ersetzen `screw.efficiency`, eine zusammengefasste Zahl des Katalogs (das Reibmoment der Muttervorspannung steht für sich). Ausgeschaltet sind beide `screw.efficiency`. Eine Spindel, deren η_back 0 oder kleiner ist (tan β ≤ μ), hemmt sich selbst und wird abgelehnt. Test: `the_screw_driven_back_loses_by_thks_back_efficiency_and_a_locking_one_is_refused` (μ = 0,003, tan β = 0,318310: 0,9896302 zurück gegen 0,9897172 treibend).
+- **Schnecke im Rundtisch des Gelenkbaukastens** (`table.gear = "worm"`, `[worm]` `lead_angle_deg`, `friction_coefficient`, `pressure_angle_deg`, beide Winkel unter 45°): Das Getriebe bekommt η und r_b = η_back / η. Eine Schnecke mit η_back ≤ 0 wird abgelehnt. Test: `a_worm_gear_has_the_hand_calculated_efficiencies` (γ = 5°, μ = 0,05, α_n = 20°: η_back = 0,38997; bei 2° unter 0).
+- **Schneckenstufe in einer Maschinendatei** (`machine.worm`, mit `effects.gearbox_efficiency` gezählt; das Getriebe des Motors behält dann nur, was eine Spindel oder Zahnstange dahinter verliert). Eine Schnecke, die sich zurücktreiben lässt, multipliziert das Abtriebsmoment des Getriebes treibend mit η^t und zurückgetrieben mit η_back^t, t = tanh(τ ω / 0,5 W) wie die Ausblendung des Getriebes (`worm::factors`). Mit `effects.thermal_feedback` erwärmen sich beide Wirkungsgrade nach dem Gesetz des Getriebes, 1 − η → (1 − η) f, vorwärts mindestens 0,01; eine selbsthemmende Schnecke bleibt selbsthemmend.
+- **Selbsthemmende Schnecke** (η_back ≤ 0, nur Maschinendateien). Das Coulombsche Gesetz am Eingriff ohne Ausblendung. Mit o, dem Moment, das das Rad aufnimmt, und s, dem Vorzeichen der Drehzahl, bremst der Eingriff mit
+
+  ```text
+  D = (1 / η − 1) · s o            auf der treibenden Flanke, s o > 0
+  D = (1 − η_back) · (−s o)        auf der durchziehenden Flanke, s o < 0
+  ```
+
+  also ist immer D ω ≥ 0: Zurückgetrieben muss der Motor drücken, mit −η_back des Lastmoments durch i. Elastisches Modell (`worm_drag`): Die Bremskraft wirkt auf den Rotor, auf den Werten, die das Moment der Getriebefeder gibt (`worm::levels`), nie längs der Bewegung; wo der Wert den Rotor innerhalb von `STICK_TIME_S` (1 ms) anhalten würde, nimmt sie die Drehzahl des Rotors über diese Zeit heraus, in Ruhe hält sie also alles zwischen den beiden Werten: Eine selbsthemmende Schnecke hält ihre Last ohne Motormoment. Starres Modell (`rigid_locking`): o ist eine Unbekannte neben den Beschleunigungen; die durchziehende Flanke nimmt ihre Last aus dem Moment, das das Rad in Ruhe hält (`overhauling_drag`), weil ein schweres Rad auf dieser Flanke keine eindeutige starre Lösung hat (Painlevé-Paradoxon); unter einer Raddrehzahl von `STICK_SPEED` (1e-3 rad/s) haftet sie und verzögert mit −v / `STICK_TIME_S`.
+
+### Steifigkeit der Spindel über den Hub
+
+Quelle: `BallScrew::travel`, `TravelCompliance`, `Gearbox::at`, `Gearbox::travel_force` in [`transmission.rs`](../../crates/sim-components/src/transmission.rs) und [`mech.rs`](../../crates/sim-components/src/mech.rs).
+
+Die axiale Steifigkeit eines Kugelgewindetriebs ist die Welle zwischen Festlager und Mutter in Reihe mit der Mutter und den Stützlagern (THK, Hiwin):
+
+```text
+1 / K_screw(a) = c_shaft(a) + 1 / K_nut + 1 / K_bearing
+c_shaft(a)     = a / (E A)                    fest-frei, fest-gestützt, gestützt-gestützt (ein Ende hält sie axial)
+               = a (L − a) / (E A L)          fest-fest
+a              = |s − q_b|                    begrenzt auf [L/1000, L]
+```
+
+mit A, dem Kernquerschnitt, E = 2,06e11 Pa, q dem Weg des Gelenks und q_b `screw.fixed_bearing_at_m`, dem Weg, bei dem das Festlager steht. Ohne `effects.screw_stiffness_with_position` (aus, wo es fehlt; an in den mitgelieferten Konfigurationen mit Spindel und den Maschinendateien, aus im Datensatz der vermessenen Spindel, deren Anpassung mit dem Wert des fernen Endes gemacht wurde) bekommt das Getriebe für den ganzen Hub K_screw an der weichsten Stelle (`BallScrew::softest_position`: a = L, oder L/2 bei fest-fest). Mit ihm wird das Getriebe weiterhin dort gebaut, und mit der Mutter bei s liegen seine Federn K1, K2, K3 je in Reihe mit dc = c_shaft(a) − c_shaft(softest), und die Reihenfeder des Bands ist c + dc (`Gearbox::at`; das eigene k_f der Flanken bleibt).
+
+**Die Hysterese über den Hub.** Die Hysterese (`gearbox.hysteresis_rad`, ihre Dahl-Steifigkeit `gearbox.hysteresis_stiffness_factor` mal K1) ist eine Reibung über die eigenen Flanken des Getriebes, sie wirkt also auf die eigene Verdrehung des Getriebes, die die Kraft der Feder angibt (F / K_g), nicht auf die Verdrehung x durch Getriebe und Spindel, die bei gleicher Kraft mit der Welle wächst. `Converter::apply_back` rechnet sie an der weichsten Stelle auf x um: eine Reibung T_h K1 l / K_g am Gelenk, eine Schleife, die in x 2 T_h / K1 breit ist, σ′ = series(K1 + σ) − K1. Mit der Mutter bei s lebt ihr Zustand auf y = r x, r = K1(s) / K1 (K1 x an der weichsten Stelle und K1(s) x sind dieselbe Kraft), mit T_h und σ der weichsten Stelle; in x sind das r T_h, r² σ und der Anker (y₀ / r, r z₀) (`Gearbox::at`, `commit`). Die Verdrehung des Ankers bleibt y₀ mit r daneben (`Gearbox::twist_scale`): Die Verzweigung vergleicht x r mit y₀, dem Produkt, das `commit` gespeichert hat, so dass sie am Anker nicht an der Rundung hängt, und dort richtet sie sich nach der Rate der eigenen Verdrehung des Getriebes y′ / r = x′ + x (r′ / r) s′, die eine Mutter, die bei stehender Verdrehung fährt, allein umkehrt. Die Reibung folgt K1, wie der Aufbau es hat, die Schleife behält ihre Breite in x, und eine längs des Hubs getragene Last lässt den Zustand, wo er war: Auf der Verdrehung x mit den Werten des fernen Endes zog eine konstante Kraft ihn auf, denn die Verdrehung änderte sich um F dc (1 − e^{-2} = 0,865 der Reibung am fernen Ende rutschten an einer 4/3 so steifen Stelle auf 0,131 zurück, gegen die 1,153, die sie dort jetzt hält). Die Umkehrsteifigkeit r² σ′ ist der Reihenwert der weichsten Stelle, anderswo in zweiter Ordnung von σ / K1 neben series(K1 + σ) − K1(s) (beides eigene Schätzungen des Getriebes: kein Hersteller veröffentlicht die Form der Schleife bei einer Umkehr). Der Speicher z² / (2σ′) ist der der weichsten Stelle in y; die Lage verschiebt y um x r′(s) gegen die Reibung z / r, Arbeit, die der Rotor leistet: Der Rotor spürt z x r′ / r je Einheit von s (r′ / r = −K1(s) c′(s)), und `loss_power` bucht die Änderung des Speichers längs y als gespeichert (`Gearbox::hysteresis_place`), verloren geht also z (z / T_h) y′ / r und nichts unter 0. Keine mitgelieferte Konfiguration hat eine Hysterese hinter einer Spindel, deren Steifigkeit der Mutter folgt (dort ist `effects.gearbox_lost_motion` aus oder `hysteresis_rad` 0), es verschiebt sich also keine mitgelieferte Zahl.
+
+Die Borste der Reibung im Zahneingriff (`gearbox.mesh_stiffness_factor` mal K1) ist eine Steifigkeit der eigenen Flanken des Getriebes, wie es die Dahl-Steifigkeit der Hysterese ist, und folgt seit dem 21. November 2026 wie diese K1 über den Hub: σ_m r mit der Mutter bei s (`Gearbox::at`), und `commit` setzt ihren Anker nach der Borste dort (`the_mesh_bristle_behind_a_screw_follows_the_nut`: nach dem Gleiten um 1,5e-6 m zurückgezogen 0,186667 N, wo der Anker des fernen Endes 0,315556 las). Ihre Schranke μ |held| folgt der Mutter über die Kraft der Feder. Ihr Speicher F² / (2σ_m) bleibt aus der Bilanz (`loss_power`: die ganze Leistung F w der Reibung wird als Verlust gebucht; als Rate gebucht verfehlte der Speicher an einem in Seilen hängenden Schlitten 1,80 J von 38,17 J, weil am Ende eines Schritts nicht bekannt ist, ob er haftete oder glitt), höchstens (μ |held|)² / (2σ_m) je Getriebe. Ein Bilanzlauf mit eingeschalteter Reibung im Zahneingriff des Gelenkbaukastens (Spindelachse, SCARA; ihre Spindeln folgen der Mutter): nicht zugeordnet −8,97e-6 J vorher, −8,80e-6 J nachher von 215,3 J im Zyklus der Spindelachse, −1,73e-7 und −1,78e-7 J von 89,5 J in dem des SCARA; ihre Getriebeverluste gleich auf 1e-6 (die Spindel des SCARA 0,8233404 auf 0,8233412 J), denn die Borste ist ein Faktor, den kein Hersteller veröffentlicht und dessen Zehntel bis Zehnfaches sie gleich lassen.
+
+**Der Dämpfer über den Hub.** `screw.axial_damping_ratio` ζ ist der Dämpfungsgrad der Masse m hinter der Mutter an der eigenen axialen Feder K_screw der Spindel, wo die Mutter auch steht: c_c = 2ζ √(K_screw(a) m). Das ist der Grad, den ein Verlustfaktor η = 2ζ der Spindel (Mutter, Lager, Werkstoff der Welle) bei dieser Eigenschwingung ebenso gibt, η K / ω mit ω = √(K / m), ein struktureller Verlust und ein auf seinem Grad gehaltener viskoser Dämpfer stimmen also überein; ein konstant gehaltener Dämpfer c ließe den Grad mit √(K_far / K) fallen, wo die Spindel steifer ist. Mit der Mutter bei s ist c_c = c_c(softest) √(K_screw(a) / K_screw(softest)), und der Dämpfer des Getriebes und der der Spindel in Reihe werden für K_screw(a) neu ausgelegt (`TravelCompliance::dampers`, mit den Formeln von `Converter::apply_back`, `mech::series_dampers`): der Dämpfer b, K_m und τ des Maxwell-Arms. Ein Arm, den der Aufbau in den Dämpfer eingefaltet hat (τ unter 10 µs an der weichsten Stelle), bleibt eingefaltet, sein K_m τ an der Stelle. Der Speicher K_m (x − u)² / 2 des Arms ändert sich bei festem Zustand u mit s wie der der Feder, um (x − u)² K_m′(s) / 2: Der Rotor spürt es, und `loss_power` bucht es als gespeichert (`Gearbox::arm_place`), verloren geht also die eigene Leistung der Dämpfer. Die Säule des Wafer-Handlers (mit dem Dämpfer der Kupplung in Reihe) schwingt mit 0,0421, 0,0410, 0,0404 bei der Mutter 0,1, 0,2, 0,3 m vom Lager und mit 0,0401 am fernen Ende; mit den festgehaltenen Dämpfern des fernen Endes waren es 0,0293, 0,0333, 0,0368.
+
+**Wo die Mutter steht, und ihre Energie.** Die Mutter sitzt auf dem Punkt der Welle, den der Rotor zu ihr gedreht hat, s = φ / i (der Weg q des Gelenks plus die Verdrehung): Die Welle zwischen Lager und Mutter ist das Material, das der Rotor eingedreht hat, ihre Länge folgt also dem Rotor, nicht der Last. Bei gehaltenem Moment T der Feder und gehaltener Verdrehung e ändert sich ihre Energie mit s um ∂V/∂s = −T² c′(s) / 2 (ihre Ergänzungsenergie hält c T² / 2 der Nachgiebigkeit des Wandlers, für jede Kennlinie des Getriebes in Reihe). Die Mutter gibt also allein die Kraft T der Welle weiter, wie sie eine freigeschnittene Mutter hat, und die Rückwirkung auf den Rotor ist (T − T² c′ / 2) / i (`Gearbox::travel_force`): Neue Welle in die belastete Länge zu drehen nimmt oder gibt diese Energie. Das Glied wird in `loss_power` als gespeichert gebucht, nicht als verloren. In Ruhe trägt die Feder die Last F, verdreht wie bei s = q plus der Verdrehung (`static_twist_at`), und der Rotor hält F − F² c′ / 2 (`Gearbox::held_at`): die Säule des Wafer-Handlers (110 N) um 2e-4 N weniger, 1,9e-6 ihres Gewichts.
+
+Die Eigenformen, das Gleichgewicht und der Strang des Planers (`RotaryJoint::train_at`, `Machine::trains` von `chain.rs`, des Wafer-Handlers und der Maschinendateien) nehmen die Steifigkeit in der Lage (`chain.rs`, der Wafer-Handler, der Hub des Parallel-SCARA, die Antriebe der Maschinendateien). Die Lagetoleranz von `chain.rs` (`rest_sag`) nimmt die Verdrehung an der Mutter in jeder ihrer Lagen (`static_twist_at`); die des Wafer-Handlers und des Parallel-SCARA (ihr eigenes `rest_sag`, eine Zugabe ohne Lage) nehmen die Spindel, wo sie auf dem Hub am weichsten ist (`Gearbox::softest`: ein Ende des Wegs oder die Mitte der Welle, wo beide Enden gehalten sind und der Weg sie erreicht), nicht das ferne Ende der Welle jenseits des Hubs (`the_rest_sag_takes_the_screw_where_it_is_softest_on_the_stroke` in beiden Crates); im Auslieferungszustand bestimmen andere Glieder beide Zugaben, unverändert (beim Wafer-Handler die Untergrenze von 0,1 mm, beim Parallel-SCARA das Spiel der Arme, 0,2596 mm). Die Stabilitätsreserven (`sim-cli margins`) werden in der Startlage und in jeder Lage gemessen, an der der Zyklus hält (unten, Klappern über ein Spiel). Die Verdrehung eines Strangs in der Anpassung (`identify::fit_joints`) nimmt die Feder, wo die Mutter ist, beim Motorwinkel der Aufzeichnung durch die Übersetzung (`Machine::twist_at`, die von `JointMachine`; als Vorgabe `twist`, dessen Steifigkeit über den Hub gleich bleibt): Die Spindelachse verdreht sich bei 1 N m mit der Mutter bei 0,3 m um 2,7146e-4 rad mehr als bei 0,1 m, von Hand i² T Δs / (E A) (`the_fits_twist_behind_a_screw_is_the_springs_at_the_nut`); `twist` allein behält den Wert des fernen Endes. In der Startlage mit eingeschaltetem Schalter bei der Steifigkeit dort, nicht der weichsten: An den mitgelieferten Konfigurationen bleiben alle in Ordnung, die Amplitudenreserven verschieben sich um −0,7 bis +3,4 dB (Tripod 18,90 auf 18,20 dB, Spindelachse 17,62 auf 17,15 dB, Pinole des SCARA 15,66 auf 19,10 dB; 26. November 2026).
+
+Tests: `the_screw_compliance_along_the_travel_is_the_stiffness_at_the_nut` (dc und seine Steigung gegen `BallScrew::stiffness`, beide Lagerungen), `a_gear_behind_a_screw_takes_the_nuts_travel_force_from_its_energy` (die Kraft am Abtrieb und die Rückwirkung auf den Rotor sind die Steigungen der Energie durch das Band und die drei Abschnitte; die des Rotors liegt ohne T² c′ / 2 um bis zu 1,2e-4 daneben), `the_column_rings_stiffer_with_the_nut_near_its_bearing` (die Säule des Wafer-Handlers 438,4518, 386,1882, 349,0392, 320,8907 Hz mit der Mutter 0,1 bis 0,4 m vom Lager, von Hand; in Ruhe bewegt sich nichts), `the_energy_closes_with_the_screw_stiffness_following_the_nut` (verlustfreie Energie und die Verlustbilanz mit eingeschaltetem Schalter), `the_hysteresis_behind_a_screw_acts_on_the_gears_own_twist` (die Reibung, die Breite der Schleife, der unter einer Kraft über den Hub getragene Zustand, der Verlust gegen die hineingesteckte Leistung abzüglich der Rate des Speichers), `the_budget_closes_with_a_hysteresis_behind_the_screw` (der Zyklus des Wafer-Handlers mit einer Hysterese von 1e-3 rad: 6,4e-6 J von 48,13 J nicht zugeordnet, ohne sie 4,7e-6 J).
+
+## Endanschläge
+
+Quelle: `HardStop` in [`mech.rs`](../../crates/sim-components/src/mech.rs).
+
+Für eine Achse, deren Hub von 0 bis S läuft:
+
+```text
+beyond = pos − clamp(pos, 0, S)
+F      = −k_s · beyond − c_s · v        nur solange F zurück in den Hub drückt, sonst 0
+```
+
+Ein Anschlag hält nie fest. Ist `effects.hard_stops` aus, gibt es keinen.
+
+Der Dämpfer greift sofort, wenn die Achse berührt, ein Sprung in der Kraft, den ein Teilschritt darüber hinweg bei jedem Kontakt mit einem Fehler integriert (etwa in der dritten Potenz des Teilschritts). Ein Grundschritt, in dem eine Achse die Fläche eines Anschlags überqueren kann (die Fläche, die näher als zwei Schritte bei der Geschwindigkeit der Achse liegt: von außen die, auf die sie zufährt, von innen die, hinter der sie steht, `HardStop::met_within`), bekommt 16-mal feinere Teilschritte (`mech::STOP_SUBSTEPS`, `Machine::substeps_wanted`), an jeder Maschine mit Anschlägen: Gelenke, Schlitten, Wagen, die Fahrwerke und das Hubwerk des Krans, die Winden der Seilroboter, Pneumatikzylinder. Eine Achse, die in einem Anschlag ruht, wird nicht feiner geteilt: Die 10 s lang oben in ihren gehaltenen Wagen des Linear-Deltas brauchten 5,9 s Rechenzeit, gegen 68,5 s, als jeder Schritt in einem Anschlag geteilt wurde, die Energie dabei gleich auf 6e-8 J von 32,6 J. Der Oberarm des Palettierers, der in seinen Anschlag schwingt, behält seine Energie über 10 s auf 5,3e-9 J von 2,8 mJ (vorher 1,3e-5 J); jede Maschine und Maschinendatei, aus der Ruhe nahe einem Achsende in einen Anschlag gedrückt, behält sie auf höchstens 6e-7 der Arbeit des Drückens (`a_machine_driven_into_a_stop_keeps_its_energy`; ohne die Teilung bis 2e-4, die Kniehebelpresse). Von den Standardzyklen trifft nur der der Pneumatikachse auf Anschläge (ihre Zylinder enden daran): Seine Ergebnisse verschieben sich um etwa 1e-10; die anderen werden nicht geteilt und sind wie zuvor.
+
+## Antrieb und Motor
+
+Quelle: [`drive.rs`](../../crates/sim-components/src/drive.rs). Ein Antrieb je Motor; alle haben dieselben Einstellungen. Die Regelkreise schließen über den eigenen Geber des Motors.
+
+### Wicklung
+
+Der Motor ist eine einzige Ersatzwicklung mit Widerstand R, Induktivität L und der Gegen-EMK des drehenden Rotors:
+
+```text
+L · di/dt = u − R · i − k_e · ω
+τ         = k_t · i − T_Fe(ω)
+```
+
+k_e = k_t in SI-Einheiten (`effects.back_emf` aus: k_e = 0). T_Fe ist das Schleppmoment der Eisenverluste an der Welle, 0 ohne `effects.iron_loss` ([Eisenverluste](#motor-model-additions-of-14-november-2026)); mit Feldschwächung kommt zu k_t i das Reluktanzmoment, mit `effects.magnet_temperature` skalieren beide Konstanten mit dem Fluss der Magnete. In jedem Grundschritt wird die Spannung u (und der Widerstand R bei der Temperatur, mit der der Schritt beginnt) gehalten, und der Strom wird zusammen mit der Mechanik integriert (siehe [Integrator](#integrator)), mit ω, der Motordrehzahl in jeder Stufe der Integration:
+
+```text
+di/dt = (u − R · i − k_e · ω) / L           im integrierten Zustand, mit dem Moment k_t · i(t) an der Welle
+E_el  = ∫ u · i dt                           elektrische Energie des Schritts; P = E_el / dt, negativ, solange der Motor zurückspeist
+E_cu  = ∫ R · i² dt,   W = ∫ τ · ω dt         Kupferverluste und Wellenarbeit des Schritts
+```
+
+Mit eingeschalteter Gegen-EMK ist in jedem Augenblick u · i = R i² + d(½ L i²)/dt + τ · ω + T_Fe ω (auch bei Sättigung, siehe unten), elektrische Energie, Kupferverluste, gespeicherte Energie der Wicklung und Arbeit an der Welle schließen sich also bis auf den Fehler der Integration (die [Energiebilanz](#energy-budget) prüft es). Vor dem 12. November wurde der Strom über einen Grundschritt exakt mit der Drehzahl an dessen Anfang gerechnet, seine Leistung nach der Trapezregel genommen, und die Mechanik drehte unter dem Moment des Stroms am Ende des Schritts. Dieses gehaltene Moment war ein numerischer Phasenvorsprung von einem halben Schritt: An ungedämpften elastischen Konfigurationen brachte er 3 bis 5 % der Einspeisung in die Mechanik, und an gedämpften verdeckte er einen Teil des Schwingens (Spitzenmoment des Motors am T-Portal in der Standardkonfiguration 3 % niedriger, an der Einzelachse 8 %; siehe [PROGRESS](../development/PROGRESS.md)).
+
+Annahmen: keine drei Phasen, keine PWM, keine Totzeit des Umrichters. Feldschwächung (die Wicklung als q-Achse eines d-q-Modells) und Eisenverluste sind eigene Effekte, unten ([Feldschwächung](#field-weakening)). Unterhalb des Stromregelkreises gibt es nichts.
+
+### Sättigung des Moments
+
+`effects.torque_saturation`: Die Drehmomentkonstante fällt mit dem Quadrat des Stroms auf `torque_constant_at_max_current_nm_a` bei `max_current_a`:
+
+```text
+τ = k_t · i · (1 − s · min(1, (i / i_max)²)),      s = 1 − k_t,max / k_t
+```
+
+Der Stromsollwert ist die Umkehrung dieser Kurve, auf `max_current_a` begrenzt (Newton-Verfahren von unten; exakt bis auf die Rundung). Der Motor gibt also das geforderte Moment, bis zu seinem Maximalmoment bei seinem Maximalstrom. Eine Kurve, die mehr als ein Drittel ihrer Drehmomentkonstante verliert (s > 1/3), fällt schon vor dem Maximalstrom wieder ab; der Sollwert bleibt dann am Scheitel der Kurve stehen, i_max / sqrt(3 s).
+
+Die Konstante der Gegen-EMK fällt mit der Drehmomentkonstante: e = k_e · ω · (1 − s · min(1, (i / i_max)²)). Die elektrische Leistung u · i ist dann Kupferverlust plus Wellenleistung, mit Sättigung wie ohne.
+
+**Eine eigene Konstante der Gegen-EMK.** `drive.back_emf_constant_v_s_rad` (optional; fehlend oder 0: gleich der Drehmomentkonstante, das Verhalten der mitgelieferten Konfigurationen) ist die gedruckte Spannungskonstante des Herstellers im Maßstab der einen Wicklung (√3 mal die Konstante des Effektivwerts der Leiterspannung, wie `catalog` sie umrechnet). Die Servowicklung hat dann k_e ≠ k_t: Die Wicklungsgleichung, die Vorsteuerung der Gegen-EMK im Stromregelkreis, die Spannungsgrenzen (`voltage_limited_current`, `d_current_for` und `field_weakened_torque` der Feldschwächung) und die Leistung u · i des Zwischenkreises nehmen k_e, das Moment bleibt k_t i. Die elektrische Leistung ist dann Kupferverlust plus Wellenleistung plus (k_e − k_t) · i · ω (mal den Faktoren für Sättigung und Magnete, die beide Konstanten teilen). Ein wirklicher Motor hat eine Flussverkettung: Die beiden gedruckten Konstanten unterscheiden sich, weil sie getrennt gemessen werden, die Spannungskonstante im Leerlauf mit kalten Magneten (etwa 20 °C), die Drehmomentkonstante am Bemessungspunkt mit warmen Magneten (ihr Fluss fällt um etwa 0,1 % je Kelvin) und mit den von der Welle abgezogenen Eisenverlusten und der Sättigung der Last. (k_e − k_t) · i · ω ist deshalb kein Verlust, den der Motor hat, sondern die Buchführung des Modells, beide Konstanten zugleich zu nehmen: die Spannungsseite (vorsichtig für die Spannungsgrenzen) und die Momentenseite, jede wie gedruckt. Der Antrieb bucht es als `Drive::emf_loss` (die Energien der Wicklung je Schritt abzüglich Kupfer, Welle und gespeicherter Energie, exakt), und die Energiebilanz zeigt es als Zeile `emf.<motor>` neben den Kupferverlusten, wo eine Konstante getrennt von k_t gesetzt ist oder die Eisenverluste die Welle bremsen (die Leistung dieses Schleppmoments steht in derselben Zeile); der Anteil der Konstanten hat das Vorzeichen von i ω: treibend positiv (er steht dann grob für die Eisenverluste), bremsend negativ, die Wicklung gibt (k_e − k_t) |i| ω mehr zurück, als die Welle gibt, was kein wirklicher Motor tut; über einen Zyklus ist dieser Anteil (k_e / k_t − 1) mal die Nettoarbeit der Welle (`sim-cli analyze single-axis --set drive.back_emf_constant_v_s_rad=0.5175 --set effects.iron_loss=false`, k_e 15 % über k_t: 11,34 J von 90,50 J Einspeisung, die Bilanz schließt auf 2e-9 davon). Das Wicklungsmodell erwärmt es nicht (die Bemessungsübertemperatur des Katalogs enthält die wirklichen Verluste schon). Ein Schrittmotor behält eine Konstante für beides, und ein Asynchronmotor hat keine: Der Schlüssel wird nur für den Servomotor gelesen. Test: `drive::tests::a_back_emf_constant_apart_from_the_torque_constant_costs_voltage_and_books_the_difference` (k_e 0,5, k_t 0,45, R 4 Ω: 2,25 N m bei 340 rad/s an 190 V, wo gleiche Konstanten 4,1625 N m geben; 100 rad/s bei 2 A nehmen 116 W auf = 16 W Kupfer + 90 W Welle + 10 W Verlust).
+
+### Erwärmung der Wicklung
+
+`effects.winding_heating`: eine thermische Masse. ϑ ist die Übertemperatur der Wicklung über ihrer Umgebung.
+
+```text
+R(ϑ)     = R · (1 + 0.0039 · ϑ)                          Kupfer
+I_rated  = motor.rated_current_a
+P_rated  = R(ϑ_rated) · I_rated²                              mit effects.iron_loss: R(ϑ_rated) · I_0², I_0 = motor.stall_current_a
+dϑ/dt    = ( ϑ_rated · (P_cu + P_Fe) / P_rated − ϑ ) / τ_th     P_cu = E_cu / dt, das mittlere R(ϑ) · i² des Schritts
+```
+
+P_Fe ist die Wärme der Eisenverluste ([Eisenverluste](#motor-model-additions-of-14-november-2026), ohne sie 0). Beim Bemessungsstrom stellt sich die Wicklung auf `rated_temperature_rise_k` ein; mit den Eisenverlusten im Stillstand beim Stillstandsstrom und bei Bemessungsdrehzahl beim Bemessungsstrom. Der wärmere Widerstand gilt in der Wicklungsgleichung oben. Ein abgeschalteter Antrieb hat keinen Strom, seine Wicklung kühlt also nach derselben Gleichung mit P_cu = 0 ab: ϑ fällt alle τ_th um den Faktor e (`a_disabled_winding_cools_by_the_exponential`). Einmal je Grundschritt gerechnet (explizites Euler-Verfahren; mit dt / τ_th von 3,5e-8 ist sein Fehler weit unter allem, was sich zeigt). Die thermische Zeitkonstante beträgt eine halbe Stunde, ein simulierter Zyklus erwärmt die Wicklung also kaum; die Analyse gibt deshalb die Übertemperatur an, auf die sich die Wicklung *einstellen* würde (siehe [Größen der Analyse](#analysis-quantities)).
+
+Annahmen: Wärme aus Kupferverlusten und, mit `effects.iron_loss`, aus Eisenverlusten; die Umgebung hat eine feste Temperatur; kein Gehäuse, keine zweite thermische Masse (siehe aber die drei Knoten unten); die Drehmomentkonstante ändert sich nicht mit der Temperatur (siehe aber die Magnettemperatur unten).
+
+### Thermische Knoten des Motors
+
+`effects.motor_thermal_nodes` (in den mitgelieferten Konfigurationen aus; als aus gelesen, wo eine Konfiguration keinen Schalter hat): drei Knoten, die Wicklung ϑ_w, Ständer und Gehäuse ϑ_h und die Umgebung, als zwei Wärmekapazitäten in einer Kette. Die Widerstände ergeben zusammen den des Modells mit einem Knoten, R = ϑ_rated / P_rated, und die Wärmekapazitäten auch, C = τ_th / R; die Wicklung hat den Anteil s = `motor.winding_resistance_share` des Widerstands und die Zeitkonstante τ_w = `motor.winding_time_constant_s` gegen das Gehäuse (beide `[estimate]`: Siemens veröffentlicht je Motor eine thermische Zeitkonstante, das τ_th des Katalogs):
+
+```text
+R_w = s · R            C_w = τ_w / R_w
+R_h = (1 − s) · R      C_h = C − C_w = (τ_th − τ_w / s) / R          τ_w < s · τ_th, sonst wird die Konfiguration abgelehnt
+τ_w · dϑ_w/dt               = s · P_cu · R − (ϑ_w − ϑ_h)
+(τ_th − τ_w / s) · dϑ_h/dt  = (ϑ_w − ϑ_h) / s − ϑ_h / (1 − s)
+```
+
+Der stationäre Zustand ist ϑ_w = P · (R_w + R_h), der des Modells mit einem Knoten, und ϑ_h = P · R_h: Die eingeschwungene Übertemperatur, die die Analyse angibt und `motor-thermal` beurteilt, ist die der Wicklung und ändert sich nicht; die Analyse gibt daneben die eingeschwungene Übertemperatur des Gehäuses an (`MotorLoad::housing_rise`). Unterwegs erwärmt sich die Wicklung viel schneller als der eine Knoten: Mit s = 0,25, τ_w = 60 s, τ_th = 1800 s steht sie bei einem Verlust, der sich auf 100 K einstellt, nach 60 s bei 16,2 K (ein Knoten: 3,3 K) und nach 1800 s bei 78,3 K (ein Knoten: 63,2 K). Eine warm gestartete Wicklung (`start_temperature_rise_k`, der Warmstart) beginnt mit ihrem Gehäuse dort, wo diese Übertemperatur es einstellt. Das Modell mit einem Knoten bleibt der Ersatz bei ausgeschaltetem Schalter.
+
+Test: `three_thermal_nodes_settle_at_the_sum_of_the_resistances_and_step_as_by_hand` (drive.rs; die Sprungantwort aus ihren beiden Eigenwerten, −7,36e-4 und −1,935e-2 1/s, bei 60 s und 1800 s, und der stationäre Zustand 100 K / 75 K).
+
+### Stromregler
+
+In jedem Grundschritt:
+
+```text
+i_meas   = i + noise
+e_i      = i(τ_cmd) − i_meas                       i(τ): τ / k_t, oder die Umkehrung der Sättigungskurve
+u_wanted = K_pi · e_i + I_i + e                    der Antrieb addiert die Gegen-EMK e, die er bei seiner gemessenen Drehzahl ω_f erwartet:
+                                                   e = k_e · ω_f · (1 − s · min(1, (i / i_max)²)), gesättigt (unten) beim
+                                                   Strom i der Wicklung am Schrittanfang, nicht dem gemessenen
+u        = clamp(u_wanted, −U_q, +U_q)             U_q = sqrt(U_max² − u_d²): die q-Achse bekommt, was die d-Achse vom Spannungskreis lässt
+u_applied = u, `drive.current_delay_cycles` Grundschritte später    (effects.drive_delay; ohne 0)
+I_i     += (K_pi / T_ni) · e_i · dt                nur solange u nicht begrenzt ist (Anti-Windup)
+```
+
+Die d-Achse kommt zuerst. Ihre stationäre Spannung ist u_d = R · i_d − p · ω · L · i, die Reaktanz des q-Stroms mit der Polpaarzahl p (`motor.pole_pairs`; keine Reaktanz, wo die Konfiguration keine angibt) und, mit `effects.field_weakening`, der d-Strom i_d des eigenen Modells der Wicklung (unten). Ohne Feldschwächung ist i_d = 0, und die Wicklung erfüllt höchstens (R i + k_E ω)² + (p ω L i)² ≤ U_max² (die Spannungsgrenze des Drehmoment-Drehzahl-Diagramms, `DriveParams::voltage_limited_current`; die Testwicklung mit kt = kE = 0,45, R = 4 Ω, L = 10 mH, 4 Polpaaren und 190 V hat 3,474 N m bei 300 rad/s, 2,709 bei 330 und 1,956 bei 360, wo das reaktanzfreie R i + k_E ω ≤ U bei 300 die 4,275 der Stromgrenze gab), und das Bremsen mit Spitzenmoment wird auf dem Strom gehalten, den dieser Kreis zulässt (darüber kann die q-Spannung der Gegen-EMK nicht entgegenwirken, und der Strom läuft davon). Über der Drehzahl, bei der k_E ω allein U übersteigt, lässt der Kreis (k_E ω − R i)² + (p ω L i)² ≤ U² ein Intervall von Bremsströmen; sein kleineres Ende ist der Strom, den die Dioden des Umrichters erzwingen (`forced_braking_current`) und den der Antrieb mit `effects.torque_limit` nicht unterschreitet; wo der Kreis keinen lässt, der nächste Strom R k_E ω / (R² + (p ω L)²) (Test `braking_above_the_back_emf_equal_to_the_voltage_solves_the_voltage_circle`: 3,9743 bis 12,7267 A bei 450 rad/s, der Stromregler schwingt sich auf den kleineren ein). Mit Feldschwächung folgt der d-Strom seinem Sollwert mit der Spannung, die ihn bewegt und die zuerst im Kreis gehalten wird (d-Achse zuerst), und der q-Sollwert bleibt auf den Sollwerten innerhalb des Kreises des Strangstroms, i_q,ref² + i_d,ref² ≤ min(Motor, Maximalstrom des Antriebs)², mit dem d-Sollwert und nicht dem vorhandenen d-Strom, wie ein Antrieb seinen Stromsollwertzeiger begrenzt (Test `the_current_circle_holds_the_q_reference_with_the_d_reference`: Antrieb mit 5 A, d-Strom −2 A, q-Sollwert 5 A im Stillstand, wo der d-Sollwert 0 ist, und 4,1922 A bei 500 rad/s, wo er −2,725 A ist; aus dem d-Strom nach dem Verzugsanteil des Zyklus waren es 4,7512 und 4,5092 A). Die Ströme selbst folgen über den Stromregler und können über dem Kreis stehen, während der Antrieb bei vollem Strom in die Feldschwächung geht: Die Einzelachse mit dem 1FK2205-4AF bei 200 m/s² auf 2 m/s (`sim-cli run single-axis --motor 1FK2205-4AF --set axis.x.max_acceleration_m_s2=200 --set axis.x.max_velocity_m_s=2 --set axis.x.max_jerk_m_s3=1e6 --move 0.9`, der Fall des Audits) erreicht 10,944 A gegen die 10,9 A des Antriebs, 0,41 %, 8,75 ms lang darüber zwischen 0,0226 und 0,0332 s (439 bis 645 rad/s); mit dem Kreis aus dem d-Strom erreichte sie 10,980 A, 0,74 %. Was bleibt, ist der Nachlauf des q-Reglers hinter seinem fallenden Sollwert (der d-Sollwert wächst mit der Drehzahl, der q-Sollwert fällt mit bis zu 270 A/s): mit doppelter Stromverstärkung (`drive.current_kp_v_a` 80) 10,926 A, 0,24 %. Ohne Feldschwächung steht der q-Sollwert auf dem Kreis still, und der q-Strom überschwingt ihn beim Beschleunigen um höchstens 0,03 % und beim Bremsen um 0,2 %. `motor.<id>.voltage` ist für jede Motorart die Amplitude des Raumzeigers der Strangspannung: Die Zeiger des Asynchron- und des Schrittmotors sind Strangamplituden, der des Servomotors (u, u_d), in den Einheiten der Wicklung vom Dreifachen des Effektivwerts der Strangspannung, wird mit sqrt(2) / 3 multipliziert (ein Zwischenkreis U gibt höchstens sqrt(3/2) · U, das ist U / sqrt(3) am Strang).
+
+U_max ist sqrt(3/2) mal `drive.bus_voltage_v`, mit `effects.dc_link` sqrt(3/2) mal die augenblickliche Zwischenkreisspannung, mit ausgeschaltetem `effects.voltage_limit` unbegrenzt; mit `drive.overmodulation` beides mal dem Faktor für Blockbetrieb unten. Der Faktor: Die eine Wicklung führt den Effektivwert I des Strangstroms, und u · i ist die Leistung aller drei Stränge, 3 · U_phase · I, u ist also das Dreifache des Effektivwerts der Strangspannung. Ein Zwischenkreis U gibt eine Strangamplitude von U / sqrt(3), das ist als Effektivwert U / sqrt(6), und 3 / sqrt(6) = sqrt(3/2). `drive.bus_voltage_v` ist die Zwischenkreisspannung selbst, und die Energiebuchführung des Zwischenkreises unten arbeitet unskaliert mit ihr. Mit K_pi = L / T und T_ni = L / R folgt der Strom seinem Sollwert mit der Zeitkonstante T (0,25 ms in den Standardkonfigurationen).
+
+**Übermodulation** (`drive.overmodulation`, ein Schlüssel des Antriebs, in den mitgelieferten Konfigurationen aus und auch, wo er fehlt). Der Umrichter geht in den Blockbetrieb (Rechteckbetrieb), und das Modell hebt die Spannungsgrenze auf die Grundschwingung des Rechtecks an, ohne seine Oberschwingungen:
+
+```text
+U_max = g · sqrt(3/2) · U_dc       g = 2 sqrt(3) / π = 1.10266   Drehstrombrücke (Servo, Asynchron): 2 U / π des Blockbetriebs durch U / sqrt(3)
+                                   g = 4 / π                     die H-Brücken eines Schrittmotors: das Rechteck ±U durch U
+```
+
+Sie wirkt überall, wo die Spannungsgrenze wirkt: im Stromregler, im d-Strom der Feldschwächung, in der Spannungsgrenzkurve des Drehmoment-Drehzahl-Diagramms. Der lineare Abfall der [Drehmoment-Drehzahl-Kennlinie](#torque-speed-curve) gilt an der sinusförmigen Grenze, U_max / g; bei der angehobenen Spannung verschieben sich seine beiden Drehzahlen wie bei jeder anderen Spannung. Test: `overmodulation_raises_the_voltage_limit_to_the_six_step_fundamental` (440 rad/s, e = 198 V, R = 4 Ω an 190 V Wicklungsspannung: (190 · 1,10266 − 198) / 4 = 2,87625 A, 1,29431 N m, wo die sinusförmige Grenze keinen lässt).
+
+**Erzwungener Bremsstrom.** Ohne Feldschwächung und mit `effects.torque_limit` fordert der Antrieb beim Bremsen über der Drehzahl, bei der k_E ω allein U_max übersteigt, nicht weniger als den Strom, den die Dioden des Umrichters erzwingen (`forced_braking_current`):
+
+```text
+i_forced = (R e − sqrt(a U² − x² e²)) / a,     e = k_E |ω|, x = p |ω| L, a = R² + x²     0, solange e ≤ U
+i_forced = R e / a                              wo a U² < x² e² (der Kreis lässt keinen Strom)
+```
+
+höchstens den Maximalstrom des Motors; ein Sollwert, der weniger bremst oder treibt, wird in Richtung der Drehzahl auf −i_forced gesetzt.
+
+### Drehzahlregler
+
+In jedem Drehzahlreglertakt T_v:
+
+```text
+ω_raw    = (encoder − encoder_before) / T_v        oder die wahre Drehzahl bei idealem Geber
+ω_f     += α_v · (ω_raw − ω_f)                     α_v = 1 − exp(−T_v / velocity_filter_s); 1 bei ausgeschaltetem Filter
+ω_cmd    = K_v · e_pos + w_v · (ω_set + α_set · t) Drehzahlsollwert, zwischen den Profiltakten interpoliert
+e_ω      = ω_cmd − ω_f
+τ_wanted = K_p · e_ω + I_ω + w_τ · τ_ff + τ_fr(ω_set + α_set · t)
+                                                   PI-Anteil und Vorsteueranteil sind die Signale
+                                                   motor.<id>.torque_feedback und .torque_feedforward
+τ_filt  += α_τ · (τ_wanted − τ_filt)               Filter des Momentensollwerts
+τ_notch  = notch(τ_filt)                           mit effects.notch_filter
+τ_cmd    = clamp(τ_notch + τ_inj, Momentenbereich bei ω_f), `drive.velocity_delay_cycles` Drehzahlreglertakte später
+                                                   (effects.drive_delay; τ_inj ist die Testaufschaltung der Analyse, sonst 0)
+I_ω     += (K_p / T_n) · e_ω · T_v                 außer wo das weiter in die Grenze drückt (Anti-Windup)
+```
+
+### Stromgrenze des Antriebs
+
+`effects.drive_current_limit` (in den mitgelieferten Konfigurationen an): Der Antrieb gibt nicht mehr als seinen maximalen Ausgangsstrom `ratings.drive_max_current_a` (ein mit Namen genannter Antrieb setzt ihn). Der Momentenbereich des Drehzahlreglers oben wird auf das Moment dieses Stroms eingeengt, wo es unter dem des Motors liegt:
+
+```text
+torque range = [low, high] ∩ [−τ(I_drive), +τ(I_drive)]      τ(i) = k_t · i · (1 − s · min(1, (i / i_max)²)), die Sättigungskurve
+```
+
+Der Stromsollwert i(τ_cmd) bleibt so innerhalb von min(Motor, Maximalstrom des Antriebs), und der Integrator des Drehzahlreglers hält an, solange der Sollwert auf der Grenze liegt, dasselbe Anti-Windup wie an der Grenze des Motors; ebenso bei ausgeschaltetem `effects.torque_limit`. Ein Zyklus, der mehr verlangt, als der Antrieb gibt, zeigt es dann: Die Achse beschleunigt mit dem, was der Strom des Antriebs hergibt, a = (k_t · I_drive · i / r − F_friction) / m_total, bleibt hinter ihrem Plan zurück und holt später auf. `drive-peak-current` beurteilt den Strom, den der Drehzahlregler verlangt (i(τ_demand), unter Sättigung höchstens der Maximalstrom des Motors), ein an der Grenze des Antriebs gehaltener Zyklus besteht sie also nicht, wie einer an der Grenze des Motors `motor-peak` nicht besteht. Die Forderung, die ein Schleppfehler aufgebaut hat, kann dann auch `motor-peak` durchfallen lassen. Ohne den Grenzwert oder bei ausgeschaltetem Effekt wird nichts gehalten, und der Maximalstrom des Antriebs wird nur beurteilt. `check_limits` (die Warnung, dass die Achsgrenzen mehr von einem Motor verlangen, als er hat) nimmt ebenfalls das Moment dieses Stroms, wo es unter der Kennlinie liegt.
+
+Tests: `the_drive_current_limit_holds_the_torque_to_the_lower_of_motor_and_drive` (drive.rs: 5 A bei 0,45 N m/A halten 3,8 N m auf 2,25 N m; 10,9 A lassen die 3,8 des Motors), `a_move_held_at_the_drive_current_limit_accelerates_at_the_hand_calculated_rate` (Einzelachse, 0,5 A: a = (0,225 · 250 − 15) / 6,125 = 6,735 m/s²; mit dem Motor bei 0,18 N m, unter dem Antrieb, 4,898 m/s²; der mitgelieferte Zyklus besteht bei 70 % seines Spitzenstroms `drive-peak-current` nicht und bleibt weiter zurück).
+
+### Überlast des Antriebs
+
+`effects.drive_overload` (in den mitgelieferten Konfigurationen aus; als aus gelesen, wo eine Konfiguration keinen Schalter hat): SINAMICS-Antriebe geben ihren Maximalstrom nur kurze Zeit und gehen dann auf ihren Grundlaststrom zurück. Seit dem 14. November 2026 hat das Abbild zwei Knoten, wie die Leistungsteile von SINAMICS einen langsamen Kühlkörper und die schnellen Chips darauf modellieren: x = x_s + x_c, x_s' = ((1 − w) q − x_s) / τ_drive, x_c' = (w q − x_c) / τ_c, q = (i / I_rated)², w = `ratings.drive_chip_share` und τ_c = `drive_chip_time_constant_s` (`[estimate]`, 0,3 und 1 s; w = 0 ist der eine Knoten unten). Die Abschaltschwelle wird r² − (r² − 1) ((1 − w) exp(−t_max / τ_drive) + w exp(−t_max / τ_c)); `repeating_peak` wiederholt jeden Knoten für sich. Handrechnung: `the_two_node_overload_image_trips_after_the_hand_calculated_time` (3-A-Modul, 9 A für 0,25 s: Schwelle 1,66914, bei 6 A aus der Bemessungslast nach 0,8203 s, wo ein Knoten 0,6811 s braucht). Der Antrieb führt ein thermisches Abbild seines Leistungsteils (i²t), in jedem Grundschritt exakt gerechnet mit dem Effektivwert i des Strangstroms (mit Feldschwächung die Hypotenuse aus q- und d-Strom):
+
+```text
+x' = ((i / I_rated)² − x) / τ_drive            x = 1 bei gehaltenem Bemessungsstrom
+trip = r² − (r² − 1) · exp(−t_max / τ_drive)   r = I_max / I_rated: der Maximalstrom aus der Bemessungslast für t_max
+x ≥ trip  → limit = I_base, bis wieder x ≤ 1
+```
+
+I_rated, I_max und I_base sind `ratings.drive_rated_current_a`, `drive_max_current_a` und `drive_base_load_current_a` (ein mit Namen genannter Antrieb setzt sie: Der Grundlaststrom eines S120 Motor Module ist der des Katalogs, etwa das 0,85-Fache seines Bemessungsstroms; Siemens veröffentlicht für den S210 keinen, darum wird das 0,85-Fache seines Bemessungsstroms genommen, `[estimate]`); τ_drive = `drive_overload_time_constant_s` und t_max = `drive_max_current_time_s` sind `[estimate]` (10 s und 0,25 s in den mitgelieferten Konfigurationen: Die Lastspiele von Siemens stehen nicht in den Katalogdateien). Solange er abgeregelt ist, wird der Momentenbereich des Drehzahlreglers auf das Moment von I_base eingeengt, wie bei der Stromgrenze des Antriebs oben.
+
+`drive-overload` beurteilt die Spitze des Abbilds, wenn sich der Zyklus lange wiederholt, gegen die Abschaltschwelle. Das Abbild ist linear in seinem Anfang: Eines, das bei x₀ beginnt, liegt zu jedem t um (x₀ − x_start) · exp(−t / τ) über dem des gemessenen Durchlaufs, und der Anfang, zu dem ein sich wiederholender Durchlauf zurückkehrt, ist x₀ = f / (1 − exp(−T / τ)), mit f = x_end − x_start · exp(−T / τ), dem, was der Durchlauf hinzugefügt hat (`analysis::repeating_peak`; einmal je Millisekunde abgetastet). Wo das Abbild im Durchlauf abgeregelt hat, war der Antrieb nicht mehr linear; die Prüfung besteht dort ohnehin nicht.
+
+Tests: `a_step_at_twice_the_rated_current_clamps_after_the_hand_calculated_time` (drive.rs: 3 A Bemessung, 2,6 A Grundlast, 9 A für 0,25 s, τ = 10 s: Schwelle 1,19752; 6 A aus dem kalten Zustand werden nach −10 s · ln(1 − 1,19752 / 4) = 3,558 s auf 2,6 A begrenzt, und das Abbild ist nach weiteren 5,842 s wieder bei 1), `the_overload_image_of_a_repeated_cycle_peaks_at_the_hand_calculated_level` (1,5 I_rated gehalten: 2,25; 2 I_rated für 0,5 s von 1 s: 2,04999).
+
+w_v und w_τ sind die Faktoren der Vorsteuerung (0 bei ausgeschaltetem Schalter). Das Kerbfilter ist ein Biquad mit der Mittenfrequenz `notch_frequency_hz` und Q = Frequenz / Bandbreite.
+
+**Stabilitätsreserven.** `Drive::torque_injection` ist ein Testmoment d, das vor der Grenze zu τ_notch addiert wird; die Messfunktion eines Antriebs arbeitet ebenso. Während die Maschine eine Lage hält (die Startlage und jede Lage, an der der Zyklus hält, unten), gibt ein Sinus d an einem Motor die Antwort u = τ_notch des Reglers und das wirkende Moment e = u + d, beide über ganze Perioden mit Sinus und Kosinus im Drehzahlreglertakt korreliert (mindestens 0,1 s Einschwingen, 0,1 s Messen). Dann ist L = −U / E der Frequenzgang des offenen Kreises an diesem Motor, mit allem darin: Drehzahlfilter, PI, Momentenfilter, Verzögerungen, Stromregler, die elastische Mechanik (die Regelkreise der anderen Motoren geschlossen) und der Lageregler darum herum; und |S| = |E| / |D| = 1 / |1 + L|. `analysis::loop_margins` folgt der Phase von L längs der Frequenzachse ohne Sprünge und verschiebt sie um ganze Umdrehungen, so dass sie beim ersten Durchtritt der Verstärkung zwischen −360° und 0° liegt (ohne Durchtritt: beim niedrigsten Punkt zwischen −270° und 90°). Daraus liest sie, in log |L| und Phase zwischen den Punkten interpoliert, die Phasenreserve 180° + ∠L bei jedem Durchtritt der Verstärkung (die kleinste zählt; negativ: instabil) und die Spitze von |S|. Die Stabilität ist eine Nyquist-Zählung der Durchtritte durch die negative reelle Achse (die Phase durch −180° oder ein ungerades Vielfaches) jenseits von −1, |L| > 1: Ein fallender ist ein Umlauf um −1, ein späterer steigender hebt den letzten noch nicht aufgehobenen fallenden auf. Die Zählung beginnt mit der Phase 0 bei der Verstärkung des niedrigsten Punkts, wie der kleine Kreis der Nyquist-Kurve um s = 0 die Phase je Integrator um −90° dreht, ein Kreis, dessen Integratoren unterhalb des gemessenen Bereichs über −180° hinaus nacheilen, zählt diesen Durchtritt also auch. Der Kreis ist stabil, wenn kein fallender Durchtritt übrig bleibt. Die Amplitudenreserve ist −20 log |L| am ungünstigsten nicht aufgehobenen fallenden Durchtritt: Die mit |L| < 1 (in der Praxis über dem Durchtritt der Verstärkung) geben eine positive Reserve, ein mit |L| > 1 übrig gebliebener eine negative (L umläuft −1, instabil). Ein fallender Durchtritt jenseits von −1, den ein steigender aufhebt (die Phase unter dem Durchtritt der Verstärkung über −180° hinaus und zurück gedreht), ist die bedingt stabile Art: Gefährlich wäre dort eine sinkende Verstärkung, und die Reserve dafür wird nicht angegeben. Ein Punkt, an dem die Momentengrenze erreicht wurde oder an dem sich der Kreis von selbst bewegte (was an e weder der aufgeschaltete Sinus noch eine Konstante ist, ist im Effektivwert größer als die Aufschaltung), ist keine Messung von L: Er ist NaN, die Reserven sind ungültig und NaN (`LoopMargins::valid`, `stable`); `sim-cli margins` sagt `FAIL` bei einem ungültigen oder instabilen Kreis. Tests: `margins_are_signed_and_say_an_unstable_loop_is_unstable` (L = ωc e^(−jωτ) / (jω): 100 Hz, 0,5 ms: 72°, 13,979 dB; 200 Hz, 0,5 ms: 54°, 7,959 dB; 300 Hz, 1 ms: −18°, −1,584 dB; 400 Hz, 1 ms: −54°, −4,082 dB), `a_conditionally_stable_loop_is_stable` (L = K (1 + s/a)² / (s (1 + s/b)² (1 + s/c)), a, b, c = 2π · 300, 30, 3000 Hz: stabil bei K = 3e5, 6,1e5, 1,2e6 mit 30,7°, 41,6°, 42,4°), `a_lead_with_positive_phase_at_the_first_point_keeps_its_phase_margin` (ein voreilender Kreis vom Typ 0: 24,0° bei 1516 Hz, nicht −336°), analysis; `an_unstable_velocity_loop_is_reported_unstable` (Einzelachse mit 0,3 N m s/rad), axis. `velocity_loop_margins` tut das für jeden Motor an 60 Punkten von 10 Hz bis zu einem Viertel des Drehzahlreglertakts (2 kHz), und wo bei 10 Hz |L| < 1 ist (der Durchtritt der Verstärkung unter dem Band: ein Kreis mit weichem Getriebe von wenigen Hertz), im selben Abstand weiter nach unten, bis |L| > 1 ist, bis 1 Hz, dazu die Resonanzen der Maschine in der Startlage (`Machine::modes`) in diesem Band, dazu, in bis zu 8 Runden, die geometrische Mitte je zweier Nachbarn, deren Antwort sich um mehr als 30° dreht oder um mehr als 3 dB ändert und die mehr als 0,1 % auseinanderliegen (`refinement`), jeden Punkt in einer eigenen Simulation aus einer eingeschwungenen Momentaufnahme, mit einem Zehntel des eigenen Bemessungsmoments jedes Motors, für die Konfiguration und für jeden Wert aus `[bounds]` an seiner unteren und an seiner oberen Grenze (`sim-cli margins MACHINE [--bands]`). Nicht jeder dieser Punkte wird gemessen (seit dem 22. Dezember 2026, `loop_search`): Eine Reserve liest sich zwischen zweien oder dreien von ihnen ab, darum schätzt zuerst ein Gleitsinus von 0,2 s mit derselben Amplitude die ganze Antwort (das Verhältnis der Fourier-Integrale von −u und e über die Aufzeichnung; unter dem Band berichtigt um das, was die Schätzung der Konfiguration, wie sie ist, danebenlag), und nur die Punkte werden gemessen, von denen die Schätzung mit mindestens 2 dB und 15° Raum für ihren Fehler sagt, dass sie eine Reserve bestimmen könnten, darunter beide Enden jedes Durchtritts der Verstärkung, bei denselben Frequenzen; wo die gemessenen Punkte einen größeren Fehler zeigen, wächst der Raum auf das 1,5-Fache davon, und über 6 dB oder 40° wird der Kreis ganz gemessen. Zwei Kreise, deren Momente in diesem Gleitsinus nie um mehr als 1e-4 seiner Amplitude auseinanderliegen, werden einmal gemessen (eine Grenze, die ein Motor nicht spürt, durch Symmetrie gleiche Motoren). Die Reserven sind die der ganzen Antwort (`a_few_points_give_the_margins_of_*`, control). Der Frequenzgang der Regelkreise in der App und `velocity_loop_responses` messen jeden Punkt. Die Drehzahlverstärkungen aller drei Konfigurationen wurden damit gewählt (siehe das [Benutzerhandbuch](benutzerhandbuch.md#tune-gains-and-use-input-shaping)). Die Messung läuft mit ausgeschaltetem `effects.gearbox_efficiency`: Im Stillstand wirkt die Ausblendung des Wirkungsgrads mit der übertragenen Leistung (η^tanh(P / 0,5 W)) als großer Dämpfer auf das kleine Testmoment und würde den Kreis verdecken. Und sie läuft mit ungerundeten und rauschfreien Motorgebern (`Controller::unrounded_encoders`), die Drehzahl weiterhin deren Differenz je Drehzahlreglertakt: Über einigen hundert Hertz bewegt das Testmoment den Motor um weniger als ein Inkrement (die 3 N der Moverstrecke ihre 1,05 kg bei 1,6 kHz um 0,03 µm gegen Inkremente von 1 µm), und gelesen wurde die Rundung, nicht der Kreis: Die sechs Mover der Moverstrecke gaben mit der Nutzlast 16,3 bis 32,9 dB über die Lagen (13,4 bis 34,7 dB mit ausgeschalteter Kraftwelligkeit, 21,0 bis 26,8 in der Startlage), jeder so, wie er in seinem Inkrement stand, wo der Kreis 17,13 dB hat (16,96 bis 17,29 dB mit der Kraftwelligkeit, ±2 % der Kraft mit dem Ort des Movers in seiner Polteilung, ±0,17 dB), die Linearmotorachse 24,03 dB, 35,07 dB bei ausgeschalteter Welligkeit, wo sie 22,10 dB hat (`the_loop_margins_do_not_read_the_encoder_counts`, control). Ein idealer Geber (`effects.encoder_resolution` aus) täte es nicht: Seine Drehzahl ist die wahre, ohne den Verzug der Differenz um einen halben Takt, und die Moverstrecke läse 11,39 dB. Ohne Durchtritt der Verstärkung im gemessenen Band ist die Phasenreserve NaN (nicht messbar) und die Amplitudenreserve unendlich. Die Reibung nahe dem Stillstand dämpft den Kreis bei dieser Amplitude (die Coulomb-Reibung des Motors ist über 0,5 rad/s geglättet), die Reserven sind bei ausgeschalteter Reibung, wie in einer Konstantfahrt, also niedriger.
+
+**Klappern über ein Spiel.** Innerhalb des Spiels eines Getriebes sieht die Messung den Rotor allein, ohne die Last: Ein dort stabiler Kreis kann mit anliegenden Flanken instabil sein. Dazwischen steigt die Beschreibungsfunktion des Spiels (die Federkraft einer Totzone der halben Breite δ unter einer sinusförmigen Verdrehung der Amplitude A, k (1 − (2/π)(asin(δ/A) + (δ/A)√(1 − (δ/A)²))) für A > δ) von 0 auf die Steifigkeit k der Flanken; wo der Kreis mit anliegender Last bei irgendeiner wirksamen Steifigkeit −1 erreicht, gibt es also eine Amplitude, bei der der Rotor in einem Grenzzyklus von Flanke zu Flanke schwingt: Er klappert. Ob dieser Grenzzyklus erreicht wird und ob er bleibt, ist eine Frage großer Signale, darum entscheidet `analysis::backlash_hammering` sie durch einen Zeitlauf, mit eingeschaltetem `effects.gearbox_backlash`, an der Konfiguration der Messung (Getriebewirkungsgrad aus): Aus der eingeschwungenen Startlage wird zu dem, was der Regler verlangt, ein Sinus vom eigenen Bemessungsmoment des Motors addiert, dessen Frequenz in 0,2 s logarithmisch von 10 Hz bis zu einem Viertel des Drehzahlreglertakts steigt (er führt den Rotor bei jeder Frequenz nacheinander über das Spiel), und dann weggenommen. Der Kreis klappert, wenn in beiden Fenstern von 0,1 s zwischen 0,1 und 0,3 s nach dem Gleitsinus das verlangte Moment im Effektivwert um mehr als das Testmoment der Reservenmessung um sein Mittel schwingt (ein Zehntel des Bemessungsmoments, die Größe, über der ein Punkt als von selbst bewegt zählt), das spätere Fenster mindestens halb so stark wie das frühere (kein abklingendes Schwingen), und wenn derselbe Lauf mit ausgeschaltetem Spiel darunter bleibt (sonst ist das Spiel nicht die Ursache). Angegeben werden die Frequenz (Durchgänge durch das Mittel im späteren Fenster) und die Spitze des verlangten Moments um sein Mittel. `velocity_loop_margins` rechnet das je Motor und Lauf, und `LoopMargins::stable` ist falsch für einen Kreis, der klappert, wie auch immer seine Kleinsignalreserven sind; `sim-cli margins` sagt dann `FAIL` und nennt den Motor auf dem Fehlerstrom („hammers across the backlash at 650 Hz, 0.77 N m“), der Reiter für die Regelkreise in der App in Rot. Ein fallender Gleitsinus löste es nicht zuverlässig aus (er endet bei niedriger Frequenz, wo der Kreis den Rotor hält), ein einzelner Momentenpuls nur manchmal; der steigende löste es in allen acht Varianten aus, die bei 0,08 und 0,1 versucht wurden (Bemessungs- oder Spitzenmoment, ab 10 oder 100 Hz, in 0,05 oder 0,2 s). Test: `the_tool_turn_hammering_across_its_play_is_found_by_the_margins`, Fünfgelenk: Der Kreis seiner Werkzeugdrehung liest bei 0,08 N m s/rad innerhalb des Spiels 78,2° und 10,54 dB und klappert bei 650 Hz mit 0,77 N m (0,1: 705 Hz, die 710 Hz, die die Anmerkung der Konfiguration in einer Verfahrbewegung fand); bei den mitgelieferten 0,033 und bei 0,06 nicht. **Die Reserve über das Spiel** (`analysis::play_margin`, `LoopMargins::play_margin_db`, die letzte Spalte von `sim-cli margins`): wie weit ein Kreis, der nicht klappert, davon entfernt ist. Mit eingeschaltetem Spiel misst `velocity_loop_margins` jeden Lauf ein zweites Mal mit ausgeschaltetem (die Flanken zusammengehalten). Die Kräfte von Feder und Dämpfer gehen nur bei Kontakt über, über eine Schwingung werden also beide mit der Beschreibungsfunktion der Totzone κ(A) ∈ [0, 1] skaliert; die Reibung am Rotor, die die Kleinsignalmessung dämpft (Re(1/P) an der Werkzeugdrehung etwa 0,2 N m s/rad, das Dreifache ihres J ω bei 650 Hz), ist eine Coulomb-Kraft, deren erste Harmonische 4F / (πAω) mit wachsender Schwingung verblasst, und wird als verblasst genommen. Der Kreis ist L(κ) = C P(κ), 1 / P(κ) = J_m s + κ y J_L s / (κ y + J_L s): J_m die Trägheit des Rotors aus der Strecke mit dem Spiel (der Median von Im(1/P)/ω über die obere Hälfte ihres Bands), J_m + J_L aus der geschlossenen Strecke bei ihrer niedrigsten Frequenz, y bei jeder Frequenz und C = L / P aus der geschlossenen Messung. Die Reserve ist die kleinste Amplitudenreserve über κ von 1e-3 bis 1 (301 Werte) bei 3000 Frequenzen über das Band; die vorhergesagte Verstärkung, bei der es klappert, ist kv · 10^(margin/20). Die Werkzeugdrehung des Fünfgelenks: −4,18 dB bei 0,08, +3,56 dB bei den mitgelieferten 0,033, beide legen den Einsatz auf 0,0494 bis 0,0497 N m s/rad; der Zeitlauf mit ausgeschalteter Reibung (durch Bisektion) klappert ab 0,04758 bis 0,04797, auf 4 % genau (ruhig beim 0,95-Fachen und klappernd beim 1,05-Fachen der Vorhersage, `the_margin_across_the_play_says_where_the_tool_turn_hammers`); mit eingeschalteter Reibung ab 0,0782 (durch Bisektion: 0,07813 ruhig, 0,07828 klappernd), weil die Reibung eine Schwingung von einigen rad/s am Rotor noch dämpft. Eine Schar nur in κ mit der gemessenen Reibung des Rotors sagte es gar nicht voraus: Das Schließen des Spiels stabilisiert diesen Kreis nur (10,53 dB innerhalb des Spiels, 12,86 dB geschlossen). Die Arme lesen 7,46 und 7,68 dB (im Kleinsignal 8,59 und 8,84). Leer, wo das Spiel den Kleinsignalkreis nicht ändert (die von T-Portal und Einzelachse bleiben unter dem Testmoment geschlossen). Die Zahl wird genannt, nicht beurteilt: Das Urteil gibt der Zeitlauf. **Über die Lagen des Zyklus** (`analysis::margin_poses`): Die Reserven, die Reserve über das Spiel und die Anstöße werden in der Startlage und in jeder anderen Lage gemessen, an der der Zyklus hält (die Ziele von `cycle.segment`, jedes einmal; ohne Zyklus die Startlage allein), jede Lage ein eigener Lauf, in `sim-cli margins` `start.pose=[...]` genannt (der Lauf der Startlage bleibt ""), mit den Resonanzen der Maschine in dieser Lage unter seinen Punkten; `--bands` ändert die Grenzen nur in der Startlage (Werte der Konfiguration, nicht Lagen: Grenzen mal Lagen vervielfachten die 8600 s des mitgelieferten Durchlaufs). `LoopMargins::stable` wird je Lauf beurteilt, ein Kreis, der in irgendeiner Lage nicht besteht, sagt also `FAIL`; auf dem Fehlerstrom nennt `sim-cli margins` je Motor die kleinste Phasenreserve, Amplitudenreserve und Reserve über das Spiel über die Lagen mit der Lage. `backlash_hammering` stößt den Kreis in jeder Lage an und gibt das stärkste Klappern mit seiner Lage an (`Hammering::pose`, ein Index in `margin_poses`). Die Werkzeugdrehung des Fünfgelenks klappert mit 0,1 N m s/rad am stärksten über der Aufnahme (2,63 N m bei [−0,1525, −0,5, 0,095, π/2]); ihre Reserve über das Spiel ist in allen vier Lagen gleich die kleinste der Startlage (3,56 dB). Die niedrigsten Reserven des T-Portals liegen nicht in der Startlage: Motor A 51,1° und 9,18 dB bei [0,1, 0,05] (|S| 1,93), Motor B 55,9° und 9,57 dB bei [0,9, 0,35], gegen 57,7° und 9,93 / 9,84 dB am Start (26. November 2026). Laufzeit von `sim-cli margins` auf 4 Kernen: das Fünfgelenk 26,8 s nur in der Startlage, 99,4 s über seine vier Lagen; das T-Portal 8,6 s und 31,8 s.
+
+### Lageregler
+
+In jedem Lagereglertakt T_p, mit t, der Zeit, seit der Profiltakt die Sollwerte geschrieben hat:
+
+```text
+φ_target = φ_set + ω_set · t + α_set · t² / 2      effects.fine_interpolation; ohne sie bleibt φ_set stehen
+φ_cmd   += β · (φ_target − φ_cmd)                  β = 1 − exp(−T_p / precontrol_balance_s); 1, wenn sie 0 ist
+e_pos    = φ_cmd − φ_measured                      Motorgeber oder der lastseitige Maßstab (effects.load_encoder)
+K_v · e_pos wird bis zum nächsten Lagereglertakt gehalten  Signal motor.<id>.speed_from_position
+```
+
+Ein Geberwert je Grundschritt dient beiden Reglern: Lageregler und Drehzahlregler desselben Schritts sehen denselben Messwert mit demselben Rauschen.
+
+#### Feininterpolation und Vorsteuerung
+
+Ein SINAMICS S120 oder S210 in DSC (Dynamic Servo Control) schließt den Lageregelkreis im Antrieb im Takt des Drehzahlreglers, mit Kv, dem Lagesollwert der Steuerung und deren Drehzahlvorsteuerung, während der Interpolator der Steuerung (IPO) sie alle 2 bis 8 ms schickt. Zwischen zwei Sollwerten interpoliert der Antrieb. `effects.fine_interpolation` tut das hier: Der Lagesollwert läuft aus dem letzten Telegramm als pos + v t + a t²/2 weiter, und dessen Ableitung ist die Drehzahlvorsteuerung, auf der der Drehzahlregler schon als v + a t weiterlief, die beiden stimmen also überein, und der Schleppfehler sieht die Stufen des Sollwerts nicht. Beim nächsten Telegramm liegt die Extrapolation um j T³/6 des Rucks daneben (4 ms, 1000 rad/s³: 11 µrad), gegen v T eines gehaltenen Sollwerts (100 rad/s: 0,4 rad). Der kubische Feininterpolator von Siemens braucht das nächste Telegramm und verzögert um einen IPO-Takt; dieser hier braucht keines und ist, wo die Beschleunigung stetig ist, ebenso glatt. `drive.position_cycle_s` darf gleich `velocity_cycle_s` sein. Ohne den Schalter (ein Lageregler in der Steuerung, im IPO-Takt) bleibt der Sollwert stehen, und seine Stufen v T gehen über Kv ins Moment (Messungen vom 14. November in PROGRESS).
+
+Die Sollwerte von Drehzahl und Beschleunigung der Motoren kommen aus der inversen Kinematik in der Solllage, um einen Augenblick h = 1 ms längs des Plans verschoben, x ± v h + a h²/2: Die erste Differenz ist die Drehzahl, die zweite die ganze Beschleunigung, J⁻¹ a plus das Glied d(J⁻¹)/dt · v, das eine nichtlineare Kinematik (die Deltas, die Arme) bei Geschwindigkeit hinzufügt.
+
+Die Momentenvorsteuerung (`effects.torque_feedforward`, Gewicht `drive.torque_feedforward_factor`) ist je nach `drive.torque_feedforward_model`:
+
+- `rigid`: die inverse Dynamik des starren Modells bei Lage, Geschwindigkeit und Beschleunigung des Sollwerts, mit Schwerkraft und zwischen den Motoren gekoppelt. Was eine Steuerung mit Dynamikmodell als Momentenvorsteuerung schickt. Die mitgelieferten Konfigurationen nehmen es.
+- `inertia`: J_k · α_set,k je Motor, J_k das Moment, das das starre Modell für eine Einheitsbeschleunigung des Motors k allein bei `start.pose` braucht, abzüglich dessen, was es in Ruhe braucht. Was die eigene Drehzahl-/Momentenvorsteuerung eines Antriebs mit eingetragenem Lastträgheitsmoment tut (S120 p1498), wie es die Inbetriebnahme einer Riemenachse oder eines Portals gewöhnlich hinterlässt: keine Schwerkraft (die nimmt der Integrator des Drehzahlreglers; an einer senkrechten Achse gibt die Steuerung sie oft als Zusatzmoment), keine Geschwindigkeitsglieder, keine Kopplung, eine Trägheit für den ganzen Arbeitsraum.
+- aus (`effects.torque_feedforward = false`): der Drehzahlregler allein.
+
+`effects.friction_feedforward` addiert die Reibkennlinie τ_fr beim Drehzahlsollwert, S120 p3820-p3839: Punkte (ω_i, τ_i) bei steigenden Drehzahlen, dazwischen und von (0, 0) zum ersten linear, hinter dem letzten gehalten, mit dem Vorzeichen der Drehzahl. Ein wirklicher Antrieb nimmt sie bei zehn konstanten Drehzahlen auf (p3845); eine Konfiguration nimmt die aufgenommenen Punkte. Mit `drive.friction_feedforward_model = "machine"` addiert sie anstelle der Kennlinie die Reibung aus dem eigenen Modell der Maschine längs des Plans (`Machine::planned_friction`), von der Steuerung in jedem Profiltakt ausgerechnet und mit den Sollwerten geschickt: die Führungen unter der Last in Ruhe mit ihren um den geplanten Weg gebogenen Borsten (σ₀ dz = v dt innerhalb von g(v), ihr exakter Schritt über den Takt, plus b v; `Lugre::planned`), so dass sie bei einer Umkehr innerhalb des Vorgleitwegs wenden und gebogen bleiben, wenn der Plan hält, wie die der Führung selbst (bis zum 22. Dezember 2026 eine Funktion der Geschwindigkeit, g(v) tanh(v / v_s) + b v, die beim Halten losließ, [Validierung](validierung.md#friction-feedforward-in-the-shipped-configs)); die Reibung im Zahneingriff des Getriebes und das Vorgleiten der Gelenke ebenso, wo diese Effekte an sind (`Gearbox::planned_friction_at_rotor`, `ShaftFriction::planned`), die Reibung der Motorwelle mit dem Leerlaufmoment des Getriebes, die Reibung der Gelenke, Umlenkrollen, die Energiekette und die Trommeln, jede bei ihrer eigenen Geschwindigkeit über die Jacobi-Matrix der Kinematik und über die Übersetzungen zum Motor getragen, und durch den Wirkungsgrad des Getriebes in der Richtung dessen, was das Getriebe in Ruhe überträgt (Reibung plus das Gewicht, das es hält, oder die Spannung eines Seils). Bei konstanter Geschwindigkeit ist das `Machine::steady_friction`. Der Verlust des Getriebes auf dem Gewicht ist darin, an den Gelenkmaschinen auch der Verlust auf den Trägheits- und Geschwindigkeitsmomenten; ausgelassen ist: dieser Verlust an den anderen Maschinen, zusätzliche Führungslast durch Beschleunigung, die Bremse und die Anschläge, und die Dämpfung, die bei konstanter Geschwindigkeit keine Arbeit leistet. Jede eingebaute Maschine gibt sie an, ebenso die Riemen-, Spindel- und Zahnstangenmaschinen, Koppelgetriebe und Deltas der Maschinendateien (ohne das Bremsen einer selbsthemmenden Schnecke) und der Scherenhubtisch. Bei konstanter Geschwindigkeit trägt der Integrator des Drehzahlreglers dann nichts (`the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_carries_nothing`, Einzelachse: 0,197548 N m bei 1 m/s von Hand; ein solcher Test je Maschinen-Crate). Wo sie in den mitgelieferten Konfigurationen an ist und was sie dort bewirkt, steht in der [Validierung](validierung.md#friction-feedforward-in-the-shipped-configs).
+
+`drive.precontrol_balance_s` symmetriert die Drehzahlvorsteuerung (S120 p2536, das PT1 der Drehzahlvorsteuerung des Lagereglers): Der Lagesollwert geht durch ein Verzögerungsglied erster Ordnung, bevor der Lageregler ihn vergleicht. Die Drehzahlvorsteuerung bewegt den Motor über den geschlossenen Drehzahlregelkreis, der um etwa seine Ersatzzeitkonstante nacheilt; den Sollwert um ebenso viel zu verzögern lässt dem Lageregler weniger zu korrigieren. Der Schleppfehler ist dann der gegen den symmetrierten Sollwert. Die Totzeit p2535 ist nicht modelliert. In den mitgelieferten Konfigurationen aus (0), wie ein Antrieb in Betrieb genommen kommt.
+
+`effects.load_encoder` schließt den Lageregelkreis über ein lastseitiges Messsystem (direktes Messsystem des S120): die Werkzeugachsen, wie das elastische Modell sie hat, in Schritten von `drive.load_encoder_step`, durch die inverse Kinematik in Motorwinkel umgerechnet. Der Drehzahlregler bleibt am Motorgeber. Riemendehnung, Verdrehung des Getriebes und Spiel liegen dann innerhalb des Lageregelkreises, und der Schleppfehler ist der der Last.
+
+Tests: `fine_interpolation_runs_the_setpoint_on_between_profile_cycles`, `the_friction_feedforward_is_the_characteristic_at_the_speed_setpoint`, `balancing_lags_the_position_setpoint_by_its_time_constant` (drive.rs); `the_constant_inertia_feedforward_is_j_times_the_motor_acceleration`, `a_load_side_encoder_measures_the_following_error_at_the_load`, `both_loops_read_one_encoder_sample_per_step`, `a_long_profile_cycle_with_fine_interpolation_keeps_the_peak_torque` (Regelungstests von sim-machines).
+
+### Elektronische Kurvenscheibe
+
+Eine Maschine mit einer Kurvenscheibe (`Machine::cam`, die Kurbel- und Kurvenmaschinen von `machine-crank-cam` mit
+`cam.run = true`) fährt sie als ihren Zyklus: Die Steuerung bringt einen Leitwert m mit einer sin²-Rampe von `cam.ramp_s`
+aus der Ruhe auf seine Geschwindigkeit V (m' = V sin²(π t / 2T), m'' = V π / (2T) sin(π t / T)), danach konstant, und
+nach einem Halt mit der gespiegelten Rampe herunter. Der Sollwert der Folgeachse ist s(m) + Versatz, ihre
+Geschwindigkeit s'(m) m' und ihre Beschleunigung s''(m) m'² + s'(m) m'' (`cam::slave_motion`), s aus
+`sim_components::cam` (Abschnitte nach VDI 2143 oder ein kubischer Spline durch eine Tabelle). Der Versatz hält die
+Folgeachse, wo sie beim Anlaufen der Kurvenscheibe steht; der Leitwert behält seine Lage zwischen den Läufen. Diese
+Sollwerte gehen wie die jeder anderen Bewegung durch die inverse Kinematik, die Momentenvorsteuerung und die Antriebe.
+Ein Durchlauf des Zyklus ist eine Periode des Leitwerts, sobald der Leitwert seine Geschwindigkeit hat, die Analyse misst
+also die zweite stationäre Periode. Die Spitzen der Kurvenscheibe bei der Geschwindigkeit V, |s'| V, |s''| V² und
+|s'''| V³, werden gegen die Achsgrenzen geprüft (`limit-cam-*`). Die Prozesskraft eines Mechanismus
+(`Mechanism::process_torque`: eine Presskraft, ein Schnitt) ist eine generalisierte Kraft am Gelenk außerhalb des starren
+Modells: in der Dynamik, nicht in der Vorsteuerung, in der Aufteilung des Moments unter dem Rest, und ihre an den Prozess
+abgegebene Leistung ist `power.process`.
+
+### Drehmoment-Drehzahl-Kennlinie
+
+```text
+fade     = clamp( (ω₀ − |ω|) / (ω₀ − ω_rated), 0, 1 )
+treibend : |τ| ≤ peak_torque · fade        in Drehrichtung
+bremsend : |τ| ≤ min(peak_torque, τ(i_brake))   i_brake der Bremsstrom, den der Spannungskreis zulässt (`voltage_limited_current`)
+```
+
+ω₀ `no_load_speed_rad_s`. Volles Moment bis zur Bemessungsdrehzahl, linear fallend auf null bei der Leerlaufdrehzahl. Das Bremsen wird nur auf dem Spitzenmoment gehalten, ohne den Kreis, wo die Konfiguration kein `motor.pole_pairs` hat oder die Spannung unbegrenzt ist. Mit ausgeschaltetem `effects.torque_limit` ist der Momentensollwert nicht begrenzt; die Analyse urteilt trotzdem gegen die Kennlinie. Beurteilt wird der Ausgang des Drehzahlreglers vor dieser Grenze (`torque_demand`), ein Antrieb, der auf der Grenze sitzt, zeigt sich also als Auslastung über 1. Diese Kennlinie ist eine eigene, konfigurierte Grenze; die Spannungsgrenze der Wicklung wirkt zusätzlich. Sie gilt bei der Spannung der Konfiguration (der sinusförmigen Grenze von `drive.bus_voltage_v`); bei einer anderen (ein einbrechender Zwischenkreis, `drive.overmodulation`) verschieben sich ω_rated und ω₀ je um das Verhältnis der Drehzahlen, bei denen der Spannungskreis (R i + k_E ω)² + (p ω L i)² = U² den Strom des jeweiligen Punkts (`voltage_limited_current` bei der gedruckten Spannung) bei der neuen und bei der gedruckten Spannung gerade noch lässt, geschlossen nach ω aufgelöst, so dass R, L und k_E eingehen; ohne R skalieren die Drehzahlen mit der Spannung (Test `the_linear_fade_follows_r_and_ke_at_another_voltage`: 314 und 420 rad/s bei 190 V werden bei 152 V zu 235,5 und 335,6 rad/s, 1,3504 N m bei 300 rad/s). Mit Feldschwächung folgt die Kennlinie stattdessen aus dem d-q-Modell (unten).
+
+### Feldschwächung
+
+`effects.field_weakening` (in den mitgelieferten Konfigurationen seit dem 14. November 2026 an; als aus gelesen, wo eine Konfiguration keinen Schalter hat): der permanenterregte Synchronmotor in d-q-Achsen. Die eine Wicklung oben ist die q-Achse, in ihrem Maßstab (Strom der Effektivwert des Strangstroms, Spannung das Dreifache des Effektivwerts der Strangspannung, R, L und U_max sind also die der Wicklung: das Dreifache der Strangwerte des Datenblatts); die d-Achse hat denselben Maßstab. Die Flussverkettung ist ψ = k_e / p, aus der Drehmomentkonstante; p = `motor.pole_pairs`, L_q = `motor.inductance_h`, L_d = `motor.d_inductance_h`. Mit der elektrischen Drehzahl ω_e = p · ω:
+
+```text
+u_q = R · i_q + L_q · di_q/dt + k_e · ω + ω_e · L_d · i_d
+u_d = R · i_d − ω_e · L_q · i_q
+u_q² + u_d² ≤ U_max²                    Spannungskreis (der Zwischenkreis über die Modulation, wie oben)
+i_q² + i_d² ≤ I_max²                    Stromkreis (der Maximalstrom des Motors; der Antrieb hält den q-Sollwert mit dem d-Sollwert darin, i_q,ref² + i_d,ref² ≤ I_max², der Stromregler folgt)
+τ = k_t · i_q + p · (L_d − L_q) · i_d · i_q
+```
+
+Über der Eckdrehzahl setzt der Antrieb einen negativen d-Strom: den kleinsten, der die stationäre Spannung für den q-Sollwert in den Kreis bringt, aus (c₀ + a · i_d)² + (R · i_d − b · i_q)² = U_max² mit c₀ = R · i_q + k_e · ω, a = ω_e · L_d, b = ω_e · L_q (`DriveParams::d_current_for`). Der Stromregler der q-Achse addiert ω_e · L_d · i_d zu der Gegen-EMK, die er erwartet, und bekommt, was u_d von der Spannung lässt, sqrt(U_max² − u_d²). Der d-Strom wird wie die Spannung über den Grundschritt gehalten: u_d · i_d kommt zur elektrischen Leistung, R · i_d² zu den Kupferverlusten (und damit zur Erwärmung), das Reluktanzmoment zur Welle, so dass u_q · i_q + u_d · i_d = R (i_q² + i_d²) + L_q · i_q · di_q/dt + τ · ω weiterhin schließt. Das thermische Abbild des Antriebs, der Effektivstrom der Analyse und `drive-current` sehen den Strangstrom sqrt(i_q² + i_d²).
+
+Die Drehmoment-Drehzahl-Kennlinie ist dann das größte Moment innerhalb beider Kreise bei jeder Drehzahl, über d-Ströme von 0 bis −I_max (Goldener Schnitt), bis `drive.peak_torque_nm`, treibend und bremsend getrennt; `motor-peak`, die Kurve des Berichts und das Diagramm der App nehmen sie. Zu hohen Drehzahlen hin geht der beste d-Strom gegen den charakteristischen Strom −ψ / L_d.
+
+Katalog: Siemens veröffentlicht R, L, k_E und die Polpaare der 1FK7 und 1FT7 (`motors_s120_electrical.csv`, `motors_s120.csv`); ein mit Namen genannter Motor setzt `pole_pairs` und nimmt L_d = L_q (Oberflächenmagnete, `[estimate]`). Für die 1FK2 und 1FT2 ist nichts davon veröffentlicht (nicht in den Projektierungshandbüchern des S120 02/2022, den Betriebsanleitungen des S210 06/2020 und 09/2022 noch im Datenblatt je Artikel des Konfigurators); es bleiben die `[estimate]`-Werte der Konfiguration.
+
+Tests: `field_weakening_gives_the_hand_calculated_torque_above_the_voltage_limit` (drive.rs: 0,45 N m/A, 190 V, 9,5 A, 4 Polpaare, 10 mH, R → 0, bei 500 rad/s: Die Kreise schneiden sich bei i_d = −5,625 A, i_q = 7,6557 A, 3,4451 N m, wo die abfallende Kennlinie keines hat; der Stromregler schwingt sich dort mit |u| = 190 V ein, und die Leistungsbilanz schließt), `the_d_q_model_holds_the_published_points_of_a_1fk7` (1FK7042-2AF7 an 600 V: die Bemessungswerte 2,6 N m bei 2,0 A und 314,16 rad/s auf 6 % und innerhalb der Kennlinie ohne d-Strom; bei n_max,inv = 670,2 rad/s bleibt Moment, wo die abfallende Kennlinie bei 538,9 rad/s endet; der beste d-Strom bei 942,5 rad/s auf 1 % bei −ψ / L_d = −3,247 A). Die Drehmoment-Drehzahl-Kennlinien von Siemens selbst sind nur als Diagramme gedruckt und stehen nicht in den Katalogdateien, das Modell ist also nicht gegen Kennlinienpunkte geprüft.
+
+Annahmen: Der d-Strom folgt seinem Sollwert sofort (kein Zustand der Wicklung in der d-Achse; aber siehe die [Dynamik der d-Achse](#motor-model-additions-of-14-november-2026)); die Gegen-EMK in der Wahl des d-Stroms und in der Kennlinie ist ungesättigt, das eigene Modell des Antriebs vom Motor, während die der Wicklung gesättigt ist: Der d-Strom lässt eine Spannungsreserve von bis zum Anteil der Sättigung an der Gegen-EMK. Gesättigt genommen liegt der stationäre Punkt auf dem Spannungskreis, wo das Bremsen jenseits der Kennlinie instabil ist (die q-Spannung, die der Kreis lässt, fällt mit steigendem Bremsstrom schneller, als R und der Rückgang der Gegen-EMK ihn halten): Die Testwicklung mit 11 % Sättigung lief bei 400 rad/s auf 18,8 A ihrer 9,5 A davon; die Reserve kostet sie bei 380 rad/s 3,6 % des Moments (3,3255 gegen 3,4514 N m); die Momentengrenze des Drehzahlreglers und der Stromregler nehmen die augenblickliche Zwischenkreisspannung (`Drive::max_voltage`), die Kennlinien des Planers und der Analyse die Nennspannung; keine MTPA unter der Eckdrehzahl für L_d < L_q über das hinaus, was die Suche der Kennlinie findet; `check_limits` beurteilt die Achsgrenzen gegen die Maximaldrehzahl und die Kennlinie bei dieser Drehzahl, nur als Warnung (siehe [die Prüfung der Achsgrenzen](#axis-limits-and-the-motors)).
+
+### Achsgrenzen und Motoren
+
+`check_limits` (`Sim::limit_violations`, die Warnung beim Start) beurteilt jeden Motor nach seinem eigenen Antrieb und Motor (`[drive.<id>]`, `[motor.<id>]`, `[parts.<id>]`): die Motordrehzahl mit jeder Achse bei ihrer höchsten Geschwindigkeit, in jeder Kombination der Richtungen, in der mittleren Lage, gegen seine Maximaldrehzahl (`drive.max_speed_rad_s`), und das starre Moment mit jeder Achse bei ihrer höchsten Beschleunigung gegen seine Drehmoment-Drehzahl-Kennlinie bei dieser Drehzahl (und das Moment des Maximalstroms des Antriebs, wo es niedriger ist). Es ist eine Warnung, kein Prüfurteil: Sie nimmt alle Achsen zugleich an ihren Grenzen, was ein Zyklus nicht verlangen muss. Die Katalogsuche und die Optimierung nahmen sie vor dem 14. November als Vorauswahl, gegen die gemeinsame Bemessungsdrehzahl und das gemeinsame Spitzenmoment, und schlossen damit Motoren aus, die jedes Prüfurteil bestanden (am EXCT-30 an 400 V 32 von 84, darunter der 1FT2205-2AC, der 157 seiner 209 rad/s Bemessungsdrehzahl dreht). Jetzt simulieren sie jeden Kandidaten, und die Prüfurteile beurteilen, was der Zyklus verlangt: `motor-peak` gegen die Kennlinie, `motor-speed` gegen die Maximaldrehzahl.
+
+### Messeffekte
+
+| Effekt | Modell |
+| --- | --- |
+| `encoder_resolution` | Die Lage wird auf ganze Inkremente von 2π / `encoder_counts_per_rev` gerundet. Die Drehzahl ist die Differenz zweier Lagen je Drehzahlreglertakt |
+| `sensor_noise` | Gaußsches Rauschen (die Summe von zwölf gleichverteilten Zahlen) auf der Lage, `encoder_noise_counts` Inkremente Standardabweichung, vor dem Runden; und auf dem gemessenen Strom, `current_noise_a`. Pseudozufällig aus `noise_seed`, ein Strom je Motor, Läufe wiederholen sich also |
+| `velocity_filter`, `torque_filter` | Tiefpässe erster Ordnung, einmal je Drehzahlreglertakt gerechnet |
+| `drive_delay` | Die Spannung wirkt `current_delay_cycles` Stromreglertakte nach ihrer Berechnung, der Momentensollwert `velocity_delay_cycles` Drehzahlreglertakte danach. Ganze Takte |
+
+### Zwischenkreis und Bremschopper
+
+`effects.dc_link`: ein Zwischenkreis je Antrieb, aus `[ratings]` aufgebaut.
+
+```text
+E      = ½ · C · U² − P · dt                            die Kondensatoren geben, was der Motor aufnimmt, und nehmen, was er zurückspeist
+fed    = clamp( E − ½ · C · U_bus², 0, P_line · dt )    mit effects.regenerative_supply: die Einspeisung speist zurück
+burned = clamp( E − fed − ½ · C · U_th², 0, P_peak · dt )   der Chopper schaltet über der Schwelle den Widerstand ein
+U      = sqrt( 2 · (E − fed − burned) / C )             aber nie unter die Zwischenkreis-Nennspannung: der Gleichrichter speist aus dem Netz
+drawn  = ½ · C · U_bus² − (E − fed − burned)            was der Gleichrichter in den Kreis gibt, wo es positiv ist
+line   = drawn / η_line                                 was er dem Netz entnimmt; η_line = ratings.line_module_efficiency
+mains  = η_line · fed                                   was eine rückspeisefähige Einspeisung dem Netz gibt
+loss   = (1 / η_line − 1) · drawn + (1 − η_line) · fed  der Verlust der Einspeisung (oder des Gleichrichters eines S210), Bilanzzeile line_module
+trip   : U > dc_link_overvoltage_v
+```
+
+`ratings.line_module_efficiency` (höchstens 1) wird mit `effects.dc_link` gelesen; die mitgelieferten Konfigurationen haben 0,98. Ohne simulierten Zwischenkreis gibt die Versorgung verlustfrei, was die Motoren aufnehmen.
+
+Die Energie statt der Spannung zu rechnen ist für jede Schrittweite exakt. P ist die elektrische Energie E_el des Schritts durch dt (siehe [Wicklung](#winding)). Schaltet ein Antrieb ab, gehen alle Antriebe aus wie bei einem Disable-Befehl und bleiben aus bis Enable. Ohne den Effekt bleibt die Zwischenkreisspannung auf `drive.bus_voltage_v`.
+
+
+### Ergänzungen des Motormodells vom 14. November 2026
+
+**Dynamik der d-Achse und warmer Widerstand.** Mit Feldschwächung springt der d-Strom nicht mehr auf seinen Sollwert: Er folgt ihm, wie es der eingestellte Stromregler tut, mit der Zeitkonstante L_d / K_p (das T_n = L / R des Reglers kürzt die der Wicklung), exakt je Grundschritt, soweit es der Spannungskreis zulässt: Die d-Spannung, die ihn bewegt, wird innerhalb von U_max gehalten (d-Achse zuerst), und die q-Achse bekommt den Rest. Ein q-Sollwert jenseits dessen, was die beiden Kreise zusammen lassen (über der Kennlinie), bekommt den d-Strom des größten q-Stroms, der hineinpasst, nicht einen, der den Stromkreis füllt und kein Moment lässt. Der Sollwert des d-Stroms und u_d nehmen den Widerstand der Wicklung bei ihrer Temperatur, wie es die Integration der Wicklung tut. Tests: `the_d_current_follows_its_setpoint_with_the_current_loop_time_constant` (0,25 ms: −3,5289 A von −5,625 A nach vier Takten, die 199 V des ersten Takts auf dem Kreis von 190 V gehalten; −3,5557 A unbegrenzt), `the_d_current_takes_the_warm_resistance`, `braking_at_the_voltage_limit_does_not_run_away` (die −19,1 N m bei 42,5 A und 400 rad/s des Audits im alten Code, jetzt innerhalb von 3,8 N m, 9,5 A und 190 V bei 380 bis 450 rad/s, treibend und bremsend, mit und ohne Sättigung).
+
+**Spannungsgrenze aus R, L und dem Zwischenkreis.** `the_voltage_limit_gives_the_hand_calculated_torque_from_r_l_and_the_dc_link`: Der 1FK2205-4AF an 540 V (R = 2 Ω, L = 15,67 mH aus der Tabelle von Siemens zur Ankerkurzschlussbremsung, 4 Polpaare) hat nach einer Handsuche über den d-Strom 15,614 N m bei 600 rad/s und 17,818 N m bei 500 rad/s, wo der alte lineare Abfall keines und 1,595 N m gab. Der Stromregler und die Momentengrenze des Drehzahlreglers nehmen in jedem Augenblick die Spannung des Zwischenkreises (`DriveParams::torque_range_at`), ein einbrechender Zwischenkreis begrenzt also das Moment bei hoher Drehzahl: `a_dc_link_ten_percent_low_lowers_the_velocity_loops_torque_limit_at_speed` (der Motor des Feldschwächungstests bei 500 rad/s, 171 V von 190: i_d = −6,38711 A, i_q = 7,03241 A, 3,16459 N m gegen 3,4451 N m; ohne Feldschwächung skalieren die Drehzahlen des Abfalls mit der Spannung, 1,91195 gegen 3,22642 N m bei 330 rad/s). Die Kennlinie des Planers nimmt die Nennspannung.
+
+**Eisenverluste.** `effects.iron_loss` (in den mitgelieferten Konfigurationen an): Die statischen Daten von Siemens (M_0 bei I_0) und die Bemessungsdaten (M_N bei I_N, n_N) gelten beide für die Bemessungsübertemperatur von 100 K, bei Bemessungsdrehzahl nehmen Eisen- und die anderen drehzahlabhängigen Verluste also P_Fe,N = R(ϑ_rated) (I_0² − I_N²). Über der Drehzahl P_Fe = P_Fe,N (n / n_N)^1,5 (Hysterese mit der Frequenz, Wirbelströme mit ihrem Quadrat; ein Exponent steht für beide, weil kein Hersteller die Aufteilung druckt). Die Kupferverluste werden dann auf den Stillstandsstrom bezogen, bei dem sie allein die Wicklung auf ihre Bemessungsübertemperatur bringen. Die Eisenverluste erwärmen den einen Knoten oder mit `motor_thermal_nodes` den des Gehäuses. Mit zwei Knoten sieht die Wicklung die Übertemperatur des Gehäuses, (1 − s) R des ganzen Widerstands R (s `motor.winding_resistance_share`), es braucht also P_Fe,N = R(ϑ_rated) (I_0² − I_N²) / (1 − s), um den Bemessungspunkt auf die Bemessungsübertemperatur zu bringen: Die Wicklung stellt sich auf R_th (P_Cu + (1 − s) P_Fe) = R_th P_Cu(I_0) ein. Das Signal `motor.<id>.iron_loss` und `MotorLoad::iron_loss` sind diese Wärme, mit zwei Knoten lesen sie also das 1 / (1 − s)-Fache des einen Knotens (das 1,43-Fache bei s = 0,3): die Wärme, die in diesem Modell die Wicklung über das Gehäuse auf die Bemessungsübertemperatur bringt, kein zweites Maß der Verluste des Motors. Bis zum 13. Dezember 2026 hatte das Modell mit zwei Knoten das P_Fe,N des einen, und der Bemessungspunkt stellte sich unter der Bemessungsübertemperatur ein: 88,7 K bei s = 0,3 und 81,1 K bei s = 0,5 statt 100 K am 1FK2103-4AH. Das Gehäuse stellt sich dann am Bemessungspunkt auf (1 − s) (Bemessungsübertemperatur + s R_th P_Fe,N) ein, über dem (1 − s)-Fachen der Bemessungsübertemperatur, das es beim Stillstandsstrom hat (79,17 K gegen 70 K bei s = 0,3 mit R 4 Ω, I_0 3 A, I_N 2,5 A): Mit `magnet_temperature`, dessen Bezug das Gehäuse am Stillstandspunkt ist (die Drehmomentkonstante ist M_0 / I_0), ist der Fluss am Bemessungspunkt 1 + α 9,17 K, 1,1 % weniger bei −0,12 %/K, wo der eine Knoten ihn bei 1 hat. Tests: `iron_loss_at_a_speed_is_the_hand_calculated_share_of_the_rated_loss` (R 4 Ω, I_0 3 A, I_N 2,5 A: 15,29 W bei Bemessungsdrehzahl, 1,911 W bei einem Viertel; eingeschwungen 100 K bei Bemessungsstrom und -drehzahl und beim Stillstandsstrom im Stillstand), `two_thermal_nodes_with_the_iron_loss_settle_the_rated_point_at_the_rated_rise` (s = 0,3: 21,843 W, die Wicklung bei 100 K, das Gehäuse bei 79,167 K), `the_rated_point_settles_at_the_rated_rise_with_one_and_two_thermal_nodes` (der 1FK2103-4AH an 400 V mit einem Knoten und mit s = 0,3 und 0,5).
+
+Dieselben Verluste bremsen die Welle eines Servomotors. Auch der gedruckte Bemessungspunkt enthält sie: Die Welle gibt M_N bei I_N und n_N, k_t I_N (mit der Sättigung des Modells) − M_N ist also, was Eisen und Reibung dort nehmen. Das Schleppmoment bei Bemessungsdrehzahl ist T_N = k_t I_N − M_N − die eigene Reibung des Motors bei n_N (`motor.friction_*` mit `motor_friction`), mindestens 0, und über der Drehzahl T_N ω / √(|ω| ω_N), seine Leistung folgt also demselben (n / n_N)^1,5; glatt durch den Stillstand. Die Welle bekommt das Luftspaltmoment abzüglich davon, die Bilanz bucht seine Leistung in der Zeile `emf.<motor>`, und auch der drehende Rotor eines abgeschalteten Antriebs hat es (seine Arbeit über den Schritt ist die integrierte: das über den Schritt gehaltene Moment mal dem gedrehten Winkel oder, nach einem Abschalten mit gesperrten Impulsen, das mit den Stufen des Schritts integrierte Schleppmoment). Diese Leistung und P_Fe,N oben sind absichtlich zwei Zahlen: P_Fe,N ist die Wärme, wie die Wicklung sie spürt, in Watt Kupferverlust, die Leistung des Schleppmoments das, was die Welle verliert. Über die 144 Zeilen der 1FK7/1FT7 in `motors_s120.csv` mit gedrucktem Wicklungswiderstand ist die Leistung der Momentenlücke (k_t I_N − M_N) ω_N im Median das 2,9-Fache von R (I_0² − I_N²), und die Verluste jenseits des Kupfers aus dem gedruckten Wirkungsgrad stehen auf der Seite der Lücke (im Median das 0,75-Fache davon, das 2,3-Fache der thermischen Aufteilung): Eisen und Lager sitzen näher am Gehäuse und erwärmen die Wicklung weniger als ihr eigenes Kupfer. Die thermische Aufteilung als Schleppmoment zu nehmen, wie zuerst geschrieben, ließ die Welle um den Rest der Lücke (im Median zwei Drittel davon) über dem gedruckten Bemessungsmoment; die Lücke als Wärme zu nehmen brächte den Bemessungspunkt über seine Bemessungsübertemperatur. Im Katalog des S210 haben 97 der Zeilen, die die Konfiguration der Einzelachse nehmen kann, ein Schleppmoment; bei den anderen gibt die Sättigungskurve des Modells bei I_N höchstens 2,91 % weniger als M_N (der 1FT2108-5SB an 230 V), was kein Schleppmoment beheben kann. Tests: `the_iron_loss_drags_the_shaft_and_the_budget_closes_with_it` (T_N 0,1 N m: 0,05 N m bei einem Viertel der Bemessungsdrehzahl, die Bilanzzeile 31,4 W bei Bemessungsdrehzahl, die Wärme 15,29 W), `every_catalogue_motor_reaches_its_rated_point_inside_the_voltage_limit` (die Welle bei I_N und n_N ist auf den 97 Zeilen M_N auf 1e-9).
+
+**Magnettemperatur.** `effects.magnet_temperature` (aus): k_t und k_e skalieren mit 1 + α (ϑ − ϑ_rated), α = `motor.magnet_temperature_coefficient_1_k` (−0,0012/K), ϑ die Übertemperatur der Wicklung (mit `motor_thermal_nodes` die des Gehäuses). Das k_t des Katalogs gilt bei der Bemessungsübertemperatur; ein kalter Motor hat 12 % mehr. Mit `motor_thermal_nodes` haben die Magnete die Übertemperatur des Gehäuses, die im Bemessungszustand das (1 − s)-Fache der Bemessungsübertemperatur ist, und der Fluss wird damit verglichen: 1 im Bemessungszustand (vorher wurde die Übertemperatur des Gehäuses mit der Bemessungsübertemperatur der Wicklung verglichen, 1,03 bei s = 0,25). Test: `cold_magnets_give_the_hand_calculated_torque_per_amp`.
+
+**S1-Prüfung.** `motor-s1` (nur Servomotoren) beurteilt das effektive Moment bei der mittleren Drehzahl gegen die S1-Kennlinie:
+
+```text
+gedruckte Kennlinie (ω_k, T_k):  T_S1(ω) = T_k−1 + (T_k − T_k−1) (|ω| − ω_k−1) / (ω_k − ω_k−1)    T_1 unter ω_1, das letzte T hinter dem letzten ω
+Gerade:                          T_S1(ω) = max(0, k_t I_0 + (M_N − k_t I_0) |ω| / ω_N)                   über die Bemessungsdrehzahl hinaus fortgesetzt
+```
+
+Die gedruckte Kennlinie ist `motor.s1_curve_speed_rad_s` und `motor.s1_curve_torque_nm`: gleich viele Punkte, mindestens zwei, Drehzahlen ab 0 oder darüber steigend, Momente nicht negativ, sonst wird die Konfiguration abgelehnt; beide fehlend oder leer: die Gerade (`drive::s1_curve_of`, `s1_interpolated`). Ein in `[parts]` genannter Motor des S210 bringt die Kennlinie mit, die `catalog/siemens/s1_curves_s210.csv` für ihn hat, aus dem Diagramm von Siemens digitalisiert: 88 der 96 Motoren, jeder an einer Versorgung (400 V, wo er einen Bemessungspunkt bei 400 V hat, sonst 230 V), und nur, wenn der Motor an dieser Versorgung genannt ist; an einer anderen Versorgung oder bei einem Motor ohne Kennlinie werden die Schlüssel herausgenommen, und es gilt die Gerade (`catalog::set_s1_curve`). Die Gerade braucht `motor.stall_current_a` (I_0, gelesen, ob `effects.iron_loss` an ist oder nicht); ohne ihn gibt es kein Prüfurteil `motor-s1`, und das Diagramm zeichnet das Bemessungsmoment waagerecht. `motor-speed` beurteilt die Spitzendrehzahl gegen `drive.max_speed_rad_s`. Test: `the_s1_check_judges_the_rms_torque_at_the_mean_speed_by_hand` (1FK2205-4AF: 5,4832 N m bei 157,08 rad/s auf der Kennlinie des Diagramms, 5,3 N m auf der Geraden), `the_printed_s1_curve_is_read_linearly`.
+
+**Erwärmung des Bremswiderstands.** `effects.braking_resistor_heating` (mit `dc_link`): ϑ' = (ϑ_rated P / P_continuous − ϑ) / τ_R, exakt gerechnet. Test: `the_braking_resistor_warms_by_the_hand_calculated_rise_in_a_pulse` (100 kW für 1 s am Widerstand von 1,5 kW, τ_R 60 s, 200 K: 220,38 K, 72,15 K am Ende seines Zyklus von 68 s).
+
+**Verlust der Einspeisung beim Bezug.** Mit simuliertem Zwischenkreis bezieht die Einspeisung (ebenso der Gleichrichter eines S210, mit oder ohne `effects.regenerative_supply`) für P in den Zwischenkreis P / η aus dem Netz; die Differenz ist ihr Verlust (`Drive::line_loss`, Bilanzzeile `line_module`; bei η = 0,98 sind es 1 / 0,98 − 1 = 2,04 % dessen, was der Gleichrichter in den Kreis gibt). Test: `a_regenerative_supply_feeds_back_into_the_mains_up_to_its_power` (49 W treibend: 50 W bezogen, 0,1 J in 0,1 s verloren; η = 1 bezieht die 4,9 J, die der Motor nimmt, wie vor dem 14. November 2026).
+
+**Enable ohne Zwischenkreis.** Ein Antrieb, der beim Halten einer Last eingeschaltet wird, nimmt die L i² / 2 seiner Wicklung in seinem ersten Schritt aus der Versorgung (`Drive::enable_energy`); mit simuliertem Zwischenkreis kommt sie wie zuvor aus dem Kreis.
+
+Signale je Motor: `d_current`, `housing_temperature`, `drive_overload_image`, `drive_overload_chip`, `iron_loss`, `braking_resistor_temperature` (0, wo ihr Effekt aus ist).
+
+**Rückspeisefähige Einspeisung.** `effects.regenerative_supply` (mit `effects.dc_link`, als Vorgabe aus): Die Einspeisung, ein Active Line Module wie an einem SINAMICS S120, hält den Zwischenkreis von oben auf der Nennspannung, wie der Gleichrichter es von unten tut. Was die Motoren zurückspeisen, geht bis `ratings.line_module_max_power_w` ins Netz; davon kommt `line_module_efficiency` dort an (`Drive::mains_power`), und der Rest ist der Verlust der Einspeisung (`Drive::line_loss`). Nur was über ihre Leistung hinausgeht, lädt die Kondensatoren und erreicht den Chopper. Die mitgelieferten Werte sind das kleinste Active Line Module des S120 im Katalog (16 kW Bemessung, 35 kW maximal) und ein Wirkungsgrad von 0,98 aus seinen 0,28 kW Verlust bei Bemessungsleistung. Handrechnung: `a_regenerative_supply_feeds_back_into_the_mains_up_to_its_power` (41 W zurückgespeist: in 0,1 s bei 190 V 4,018 J ins Netz und 0,082 J verloren; auf 20 W begrenzt laden die anderen 21 W 470 µF auf 212,217 V); an jeder Konfiguration ist die zurückgespeiste Energie der Wirkungsgrad mal dem, was die Motoren generatorisch gaben (`the_regenerative_supply_feeds_back_what_the_motors_regenerate`).
+
+**Abgeschaltet.** Der Zwischenkreis eines abgeschalteten Antriebs entlädt sich über seinen Entladewiderstand und den Eigenverbrauch des Antriebs, C dU/dt = −U / R_b: In jedem Schritt U ← U · exp(−dt / τ) mit τ = `ratings.dc_link_discharge_time_constant_s`, exakt für jeden Schritt, dann der Schritt oben mit P = 0, so dass ihn der Gleichrichter auf der Nennspannung abfängt und eine rückspeisefähige Einspeisung sofort nimmt, was darüber liegt (`a_disabled_drives_dc_link_discharges_by_the_rc_exponential`: 220 V sind mit τ = 0,2 s nach 0,05 s 171,336 V und nach 69,9 ms die Nennspannung).
+
+Annahmen: Der Gleichrichter hält die Zwischenkreisspannung als Quelle mit einem Wirkungsgrad bei jeder Leistung; keine Welligkeit; der Chopper ist ein idealer Leistungsbegrenzer bis `braking_resistor_peak_w`, kein geschalteter Widerstand; der Widerstand erwärmt sich nur mit `effects.braking_resistor_heating` (oben), sonst wird seine Dauerleistung gegen die mittlere Leistung des Zyklus beurteilt; die Einspeisung ist ein idealer Leistungsbegrenzer mit einem Wirkungsgrad bei jeder Leistung, in beiden Richtungen; der Entladewiderstand nimmt nur auf, solange der Antrieb abgeschaltet ist (eingeschaltet ist seine Leistung, U² / R_b ≈ 0,1 W bei 155 V, weggelassen).
+
+**Gemeinsamer Zwischenkreis.** `effects.shared_dc_link` (mit `effects.dc_link`): Die Antriebe einer Maschine haben einen Zwischenkreis, wie mit einem Line Module an einem SINAMICS S120. Nach den Stromreglern aller Antriebe läuft ein Schritt derselben Energiebilanz mit der Summe ihrer Leistungen:
+
+```text
+E = Σ ½ C U_k² − Σ P_k · dt        C_link = n · C
+```
+
+danach Chopper, Gleichrichter und Abschaltung wie oben, einmal, mit einem Widerstand von `braking_resistor_peak_w`. Jeder Antrieb hat dann die Spannung des Kreises und meldet die Leistung des Widerstands und die Abschaltung als seine eigene, die Bremsprüfungen zeigen also für jeden Motor dieselben gemeinsamen Werte; `dc-link-energy` vergleicht den Anteil eines Antriebs an der gespeicherten Energie mit dem Anteil eines Antriebs am freien Raum, das ist dasselbe Verhältnis wie für den ganzen Kreis. Was ein bremsender Motor zurückspeist, nimmt ein treibender auf: Nur die Nettoleistung lädt die Kondensatoren. Bei laufender Maschine eingeschaltet legt die Summe oben die Energien von Kreisen verschiedener Spannung zusammen (die Spannungen springen auf die gemeinsame; es entsteht und verschwindet keine Energie). Weitere Annahmen über die obigen hinaus: Die Kapazität ist die Summe der Antriebe (die eigene eines Line Module zählt nicht), und die Stromschienen haben keinen Widerstand.
+
+### Schrittmotor
+
+`motor.kind = "stepper"`. Quelle: [`stepper.rs`](../../crates/sim-components/src/stepper.rs). Ein zweiphasiger Hybridschrittmotor in seiner üblichen sinusförmigen Form hinter einem gesteuerten Takt-Richtungs-Antrieb. Mit N Rotorzähnen (`motor.rotor_teeth`, 50 für 1,8°) und dem elektrischen Winkel des Rotors e = N (θ − θ₀), gezählt von dort, wo der Antrieb eingeschaltet wurde:
+
+```text
+τ         = k_t (i_b cos e − i_a sin e) − T_d sin 4e        T_d: effects.detent_torque, motor.detent_torque_nm (4 N Perioden je Umdrehung)
+L di_a/dt = u_a − R i_a + k_e ω sin e
+L di_b/dt = u_b − R i_b − k_e ω cos e
+```
+
+R, L und k_t sind die einer Phase (`resistance_ohm`, `inductance_h`, `torque_constant_nm_a`), k_e = k_t (0 mit ausgeschaltetem `effects.back_emf`). Beide Phasenströme werden mit der Mechanik integriert wie die Wicklung des Servomotors; die elektrische Leistung ist u_a i_a + u_b i_b, die Kupferverluste R (i_a² + i_b²), die Wellenarbeit die des ganzen Moments, das Rastmoment eingeschlossen (diesen Anteil geben die Magnete: siehe „Enable und Rastmoment“).
+
+**Antrieb.** Der Schrittgeber führt den Lagesollwert zwischen den Profiltakten weiter (pos + v t + a t²/2; im Drehzahlbetrieb oder in der Halterampe eines Fehlers integriert er den Drehzahlsollwert) und zählt ihn in Mikroschritten von 2π / (4 N `drive.microsteps`). Der Stromzeiger der Amplitude I = `drive.stepper_current_a` steht auf dem vorgegebenen elektrischen Winkel e_c: i_a = I cos e_c, i_b = I sin e_c, also τ = k_t I sin(e_c − e): Der Rotor sitzt auf der magnetischen Feder des Haltemoments T_hold = k_t I, beim Lastwinkel δ = e_c − e. Die Steifigkeit bei kleinen Winkeln ist N T_hold, die Resonanz sqrt(N T_hold / J) / 2π. Hinter dem Kippwinkel δ = π/2 wird die Feder schwächer; hinter π fällt der Rotor in das nächste Gleichgewicht, vier Vollschritte (eine elektrische Umdrehung) weiter, und der gesteuerte Antrieb zählt weiter: Die Lage ist endgültig verloren. Es gibt keinen Drehzahlregler: Der Antrieb nimmt keinen Momentensollwert an (der Momentenbetrieb wird abgelehnt, `error-open-loop`).
+
+Der Chopper stellt in jedem Grundschritt die Spannungen, die beide Ströme bis zum Ende des Schritts gegen die Gegen-EMK vom Anfang des Schritts auf ihre Sollwerte bringen (die exakte Lösung über den Schritt, wie es ein stromgeregelter Chopper über seine PWM-Perioden tut), den Spannungszeiger innerhalb der Versorgung U gehalten (`drive.bus_voltage_v`, mit `effects.dc_link` der simulierte Zwischenkreis). Bei hoher Drehzahl bleibt der Strom also zurück und mit ihm das Moment.
+
+**Kippmomentkurve.** Im stationären Zustand bei der elektrischen Frequenz N ω, mit Zeigern (die Gegen-EMK E = k_e ω als reelle Achse, Z = R + j N ω L): τ = k_t Re(I) und V = Z I + E. Das Kippmoment ist k_t mal dem größten Re(I) innerhalb von |I| ≤ I und |Z I + E| ≤ U, dem am weitesten rechts liegenden Punkt der Schnittmenge zweier Kreisscheiben (bremsend: E mit dem anderen Vorzeichen). Es ist das Haltemoment bis (R I + k_e ω)² + (N ω L I)² = U² und fällt darüber. Es ist die Drehmoment-Drehzahl-Kennlinie des Schrittmotors: „motor-peak“ beurteilt das abgegebene Moment dagegen (gesteuert fordert nichts ein Moment), und das Diagramm zeigt sie.
+
+**Enable und Rastmoment.** Das elektrische Raster (die elektrische Null und die des Rastmoments) gehört dem Rotor: Das erste Enable legt es dorthin, wo der Rotor steht, spätere behalten es, und die Zählung des Antriebs beginnt auf dem Vollschritt des Rasters, der dem Rotor am nächsten liegt, wohin ihn die magnetische Feder dann durch die Dynamik des Modells zieht (kein Sprung des Zustands); die Zählung bleibt um so viel neben dem Sollwert der Steuerung, wie die eines gesteuerten Antriebs (`Stepper::re_enabled`, `Phases::offset`; Test `an_enable_keeps_the_grid_and_pulls_the_rotor_to_the_nearest_full_step`). Das Rastmoment ist das der Magnete und wirkt bei ein- wie bei ausgeschaltetem Antrieb (seit dem 22. November; vorher gab ein abgeschalteter Antrieb keines): Abgeschaltet addiert die Steuerung −T_d sin 4e beim Winkel am Schrittanfang zum Schleppmoment des Eisens und hält es über den Schritt, wie sie es mit dem Schleppmoment tut (`Controller::update`). Es ist konservativ, sein Potential U = −T_d cos(4e) / (4N) (`Stepper::detent_potential`). Seine Arbeit ist Teil der Wellenarbeit, und was die Magnete dafür geben, die Änderung von U im Schritt vom Winkel des Rotors am Anfang bis zu dem am Ende, wird als `emf_loss` des Antriebs gebucht (die Bilanzzeile „emf“, `Drive::detent_moved`; abgeschaltet die Arbeit des gehaltenen Moments wie beim Schleppmoment): U wird nie gespeichert, bei Enable oder Disable entsteht und verschwindet also nichts, und die Bilanz schließt innerhalb eines Schritts (`the_budget_closes_inside_one_step_with_the_detents_potential`, 1e-9 J, und das U des Schritts von Hand auf 1e-15 J). Vor dem 22. November war U nur bei eingeschaltetem Antrieb gespeichert, bei jedem Schalten kamen also bis zu T_d / (4N) ungebucht in die Bücher oder verließen sie: an der Schrittmotorachse ohne ihre Verluste, verfahren, 50 ms abgeschaltet und wieder eingeschaltet, 9,8e-5 J offen, jetzt 2,3e-6 J, dieselben Bewegungen mit ausgeschaltetem Rastmoment 2,1e-6 J (`the_steppers_detent_neither_appears_nor_vanishes_at_a_disable_or_an_enable`, sim-machines). Ausgelassen: Ein Antrieb, dessen Impulse eine Abschaltung weggenommen hat, läuft allein mit dem Schleppmoment des Eisens aus, ohne das Rastmoment (`Sim::advance_with_windings`; die Bücher bleiben geschlossen, das Moment der Rastung fehlt dort).
+
+Annahmen: sinusförmige Phasen (keine Stromformen für Voll- oder Halbschritt); `drive.overmodulation` hebt die Grenze der H-Brücken auf die Grundschwingung des Rechtecks, 4/π der sinusförmigen, ohne die Oberschwingungen; keine Stromabsenkung im Stillstand; nach der Impulssperre einer Abschaltung ist das Rastmoment ausgelassen (oben); keine Eisenverluste; die Form des Rastmoments ist seine erste Harmonische. Tests (`stepper::tests`): Haltemoment k_t I und der Lastwinkel asin(0,99) unter dem 0,99-Fachen davon; die Resonanz 112,5 Hz bei N = 50, T_hold = 1 N m, J = 1e-4 kg m² auf 1 %; die Eckdrehzahlen 31,89 rad/s (Strom, unbelastet) und 39,70 rad/s (Moment); eine Last von 1,3 T_hold rutscht um ganze Vielfache von vier Vollschritten; ruckbegrenzte Rampen mit 80 % des Kippmoments bleiben im Tritt und fallen mit 110 % heraus, unter der Eckdrehzahl und bei 55 rad/s (0,793 N m von Hand).
+
+### Asynchronmotor
+
+`motor.kind = "induction"`. Quelle: [`induction.rs`](../../crates/sim-components/src/induction.rs). Das übliche d-q-Modell mit Ständer- und Läuferfluss als Zuständen, in dem Koordinatensystem, das der Umrichter mit der elektrischen Kreisfrequenz ω_k dreht, amplitudeninvariant (die Länge eines Zeigers ist die Amplitude eines Strangs), p Polpaare, ω_r = p ω:
+
+```text
+dψ_s/dt = u_s − R_s i_s − j ω_k ψ_s           ψ_s = L_s i_s + L_m i_r,   L_s = L_m + L_σs
+dψ_r/dt = −R_r i_r − j (ω_k − ω_r) ψ_r         ψ_r = L_m i_s + L_r i_r,   L_r = L_m + L_σr
+τ       = 3/2 p (ψ_s × i_s)                    P = 3/2 u_s · i_s,   Kupferverluste 3/2 (R_s |i_s|² + R_r |i_r|²)
+```
+
+R_s ist `motor.resistance_ohm` (mit `effects.winding_heating` erwärmt), R_r, L_m, L_σs, L_σr sind `motor.rotor_resistance_ohm`, `magnetizing_inductance_h`, `stator_leakage_inductance_h`, `rotor_leakage_inductance_h`. Die vier Flüsse werden mit der Mechanik integriert; die Energie schließt mit der magnetischen Energie 3/4 (ψ_s · i_s + ψ_r · i_r). Der Strom des Antriebs ist der Effektivwert des Strangstroms |i_s| / √2; die Amplitude der Strangspannung ist höchstens U_dc / √3.
+
+**U/f** (`drive.induction_control = "vf"`): gesteuert, die Frequenz folgt dem Drehzahlsollwert, ω_k = p ω_set, und die Spannung steigt von der Anhebung (`drive.vf_boost_v`, Volt zwischen den Leitern bei 0 Hz) auf die Bemessungsspannung bei Bemessungsfrequenz (`motor.rated_voltage_v`, `rated_frequency_hz`) und bleibt darüber dort. Mit `drive.vf_slip_compensation` wird die Frequenz um den Bemessungsschlupf (aus der Drehzahl des Typenschilds `drive.rated_speed_rad_s`) mal dem geschätzten durch das Bemessungsmoment angehoben; der Umrichter schätzt das Moment aus seiner eigenen Luftspaltleistung, 3/2 u · i abzüglich der Kupferverluste des Ständers, durch die synchrone Drehzahl, in erster Ordnung mit `drive.slip_compensation_filter_s` gefiltert (fehlend: L_r / R_r des Läufers; ungefiltert schwingt die Kompensation mit einigen Hertz). Der Läufer bleibt auf der Moment-Schlupf-Kurve des Ersatzschaltbilds zurück; die Kloss'sche Formel τ = 2 τ_b / (s / s_b + s_b / s) gilt bei vernachlässigtem R_s.
+
+**Feldorientiert** (`"foc"`): Der Antrieb modelliert den Läuferfluss, dψ̂/dt = (R_r / L_r)(L_m i_sd − ψ̂), dreht sein Koordinatensystem mit ihm um den Schlupf, den das Modell gibt, ω_k = ω_r + R_r L_m i_sq / (L_r ψ̂), und regelt i_sd für den Fluss (den Bemessungsfluss bis zur Bemessungsfrequenz, darüber mit 1/ω fallend: Feldschwächung, und schwächer nur, wo Spannungs- und Stromkreis bei diesem Fluss keinen Raum für das verlangte Moment lassen: der größte Fluss, der ihn lässt, `control_flux`) und i_sq für das Moment τ = 3/2 p (L_m / L_r) ψ i_sq, beide innerhalb der Stromgrenze (die kleinere aus `motor.max_current_a` und der des Antriebs). PI-Stromregler mit der Entkopplung, die das Modell gibt: σ L_s di/dt = u − R_σ i + Kopplung, σ L_s = L_s − L_m² / L_r, R_σ = R_s + (L_m / L_r)² R_r; `drive.current_kp_v_a` = σ L_s / T und `current_tn_s` = σ L_s / R_σ geben dem Stromregelkreis die Zeitkonstante T. Darüber laufen Drehzahl- und Lageregler des Servoantriebs.
+
+**Momentenkennlinie.** Die Kippkurve: die Thevenin-Form des Ersatzschaltbilds mit R_s, τ_b = 3/2 p / ω_e · U_th² / (2 (R_th + |R_th + j (X_th + X_σr)|)), bei der Spannung der U/f-Kennlinie (U/f) oder der des Umrichters (feldorientiert, dann auch die Stromgrenze beim Flusssollwert), und das Spitzenmoment `drive.peak_torque_nm`. U/f nimmt das Maximum über den Schlupf: Die Ständerfrequenz läuft dem Läufer um ihn voraus, die Spannung ist also die des U/f-Gesetzes bei ω_r + Schlupf, und die Kurve ist das beste Moment der Schaltung über diesen Schlupf, treibend und generatorisch getrennt (bei 10 rad/s 17,95 N m treibend, wo das Kippmoment bei der Frequenz des Läufers selbst 7,79 gab; generatorisch bei Bemessungsspannung und -frequenz −52,0 N m gegen −27,1). Feldorientiert nimmt die Kurve den Fluss des größten Moments (`flux_setpoint`): den Bemessungsfluss bis zur Bemessungsfrequenz und darüber mit 1/ω fallend, und schwächer, wo der Spannungskreis U_dc / sqrt(3) des Umrichters und der Stromkreis bei schwächerem Fluss mehr Moment lassen, der Scheitel von ψ · i_q(ψ) (i_q das Größte, das beide Kreise bei ψ lassen, i_d = ψ / L_m, treibend; ein Goldener Schnitt findet den Scheitel, und gesucht wird nicht, wo es der Bemessungsfluss ist: die Spannung bindet nicht, und i_d ist höchstens die Stromamplitude durch √2). Die Regelung behält den Bemessungsfluss (über der Bemessungsfrequenz seine Grenze 1/ω), solange die Kreise bei ihm Raum für das verlangte Moment lassen, und schwächt ihn nur so weit, wie dieses Moment es braucht, auf den größten Fluss, der ihn lässt (`control_flux`, ein eingeschlossenes Sekantenverfahren, Illinois, zwischen der Grenze und dem Fluss des größten Moments: eine Handvoll Auswertungen, wo eine Bisektion 30 brauchte); nach dem Moment der Kurve gefragt setzt sie den Fluss der Kurve, und der q-Strom wird auf dem gehalten, was die Kreise beim gesetzten Fluss lassen, Kurve und abgegebenes Moment stimmen also überein (in einem Lauf auf 1 % bei 110 bis 150 rad/s am Zwischenkreis von 540 V, `asked_for_the_curves_torque_the_field_oriented_control_delivers_it`). An einem Zwischenkreis von 540 V lässt der Bemessungsfluss 0,995 Wb bei 115 rad/s 23,05 N m und 0,774 Wb 27,29 N m, den die Regelung setzt, wenn dieses Moment verlangt wird (vorher sagte die Kurve 25 N m, und ein mit 0,9 der Spannung auf der d-Achse gehaltener Fluss gab kein rundes Moment); bei 140 rad/s 7,24 N m gegen 20,68 N m bei 0,650 Wb; bei 60 rad/s bindet der Stromkreis, und der Bemessungsfluss bleibt. Der U/f-Durchlauf ist gegen das Kippmoment nach Thevenin bei fester Frequenz und gegen einen dichten Durchlauf geprüft (`the_v_f_scan_agrees_with_the_thevenin_breakdown_and_a_dense_sweep`). Der Maximalstrom des Antriebs begrenzt die Kurve über die Ströme, nicht über die Drehmomentkonstante des Servomotors. **Wärme**: Die Kupferverluste von Ständer und Läufer erwärmen die eine Wicklung; Bezug sind die Kupferverluste am Punkt des Typenschilds (Bemessungsspannung, -frequenz und -schlupf) aus dem Ersatzschaltbild, die sie auf ihre Bemessungsübertemperatur bringen (`Drive::thermal_current`).
+
+Annahmen: keine Sättigung von L_m, keine Eisenverluste, keine Stromverdrängung in den Läuferstäben (R_r konstant); U/f ohne Stromgrenzregler; der feldorientierte Antrieb kennt die Parameter des Motors genau (keine Verstimmung, außer die Werte der Konfiguration unterscheiden sich von denen des Motors, was sie hier nicht können). Tests (`induction::tests`, ein vierpoliger Motor von 1,5 kW mit runden Zahlen): synchrone Drehzahl 1500 1/min und Bemessungsschlupf 4 % vom Typenschild; Kloss mit R_s = 0 bei drei Schlüpfen auf 0,2 % (τ_b = 37,96 N m bei s_b = 0,2846) und das Kippmoment mit R_s, 27,10 N m, gegen den Scheitel der Kurve; der Anlaufstrom 22,385 A Amplitude (15,83 A effektiv); ein Lastsprung von 5 N m kostet unter U/f von Hand 2,947 rad/s Schlupf (auf 6 %) und kompensiert weniger als 0,4 rad/s; der Fluss baut sich mit L_r / R_r = 134 ms auf (63,2 % nach einer, 95 % nach drei); ein Momentensprung antwortet mit den 0,5 ms des Stromregelkreises.
+
+**Maschinendateien und Prüfurteile.** [`machines/stepper-axis.toml`](../../machines/stepper-axis.toml) (ein NEMA-23-Schrittmotor an einer kleinen Riemenachse, 48 V, 16 Mikroschritte) und [`machines/induction-lift.toml`](../../machines/induction-lift.toml) (ein vierpoliger Motor von 1,5 kW, Getriebe 10, senkrechtes Riemenhubwerk, feldorientiert), beide mit `[estimate]`-Werten. Die S1-Prüfung von Siemens („motor-s1“) gilt einem Servomotor und wird für die anderen Arten nicht gemacht; „stepper-synchronism“ beurteilt den höchsten Lastwinkel eines Schrittmotors über den Durchlauf gegen den Kippwinkel π/2 (über π hat er Schritte verloren). Tests: `crates/sim-machines/tests/motor_kinds.rs`.
+### Start, Disable, Enable
+
+Ein Antrieb beginnt in Ruhe und gibt schon das Moment, das die Last hält, eine hängende Achse sackt also nicht ab: Der Integrator des Drehzahlreglers, das Momentenfilter und die Verzögerung halten dieses Moment, Integrator, Ausgang und Verzögerung des Stromreglers die Spannung R(ϑ) · i, die seinen Strom hält, mit dem Widerstand der Wicklung bei ihrer Starttemperatur (vor dem 14. November 2026 dem kalten: Eine warm gestartete oder eingeschaltete Wicklung begann mit einem Sprung von (R(ϑ) − R) i). Beim Start ist das Haltemoment das Gleichgewicht der Maschine in der Lage, in der das Werkzeug steht (seit dem 15. November 2026; vorher in der Lage, die die Motorgeber lesen, der Vorwärtstransformation der Motorwinkel, die durch die Verdrehung des Getriebes oder die Dehnung eines Riemens einige Mikrometer daneben liegt: an der Einzelachse mit ihrem Spiel 8,7 µm, 5,3e-4 N m gegen 0,8e-4 N m Rastmoment und Zahneingriff). Ein Enable hat keinen Maschinenzustand und hält in der Lage, die die Geber lesen. Beim Start hat der Zwischenkreis die Nennspannung: Die ½ L i² des Haltestroms wird ihm nur bei einem Enable entnommen (unten). Abgeschaltete Antriebe haben kein Moment, keinen Strom und keine Spannung; ihre Wicklungen kühlen ab (mit `effects.winding_heating`), und ihre Zwischenkreise entladen sich (mit `effects.dc_link`). Der Strom in einer Wicklung läuft, wenn die Impulse aufhören, binnen Mikrosekunden über die Dioden des Umrichters in den Zwischenkreis frei, im ersten abgeschalteten Schritt wird also seine Energie ½ L i² zurückgespeist (die Leistung des Antriebs ist in diesem Schritt −½ L i² / dt; ohne simulierten Zwischenkreis geht sie in die Versorgung zurück). Enable startet die Regler neu, haltend, wo die Motoren stehen; eine Wicklung behält ihre Temperatur und ein Zwischenkreis seine Ladung, abzüglich der ½ L i² des Stroms, der die Last hält (unter der Nennspannung gleicht der Gleichrichter das im nächsten Schritt aus). Ein Antrieb, der abgeschaltet hat und wieder eingeschaltet wird, während sein Kreis noch über der Abschaltschwelle liegt, schaltet wieder ab, wenn ihn der Chopper nicht innerhalb des Schritts darunter bringt. Test: `disable_and_enable_conserve_the_electrical_energy` (Wicklungen plus Kondensatoren über Disable und Enable, auf 1e-9 relativ).
+
+## Halte
+
+`Command::Halt(category)` hält die Maschine an, wie es ein Servoantrieb tut, nach den Stoppkategorien der IEC 60204-1 (`sim-cli run --stop-at SECONDS --stop-category N`, `sim-cli stop`, `command.stop_category` der FMU, `ks.Sim.stop`, der OPC-UA-Knoten `command.stop_category`). Eine laufende Bewegung, Bahn oder ein laufender Zyklus wird in jeder verworfen.
+
+- **Kategorie 0** (SINAMICS STO / OFF2): das Moment sofort weg, wie `Command::Disable`. Die Motoren laufen gegen das aus, was sie hält (Reibung, Schwerkraft, der Prozess), bis die Haltebremsen einfallen.
+- **Kategorie 1** (OFF3, dann aus; wie SS1): Der Drehzahlsollwert jedes Antriebs fährt von der Drehzahl, die er misst, an seiner OFF3-Rampe herunter, ω_rated / `drive.off3_ramp_s` (dieselbe Rampe wie die Fehlerreaktion `"off3"`, wie auch immer `drive.fault_reaction` ist), Drehzahl- und Stromregler folgen ihr mit ihren Momenten- und Stromgrenzen, Zwischenkreis und Bremschopper wie in jeder Bewegung (der Lageregelkreis offen). Ist jede Rampe bei null und jeder Motor unter `drive.pulse_off_speed_rad_s`, sollen die Bremsen halten, während das Moment noch anliegt; nach `brake.engage_delay_s` geht das Moment weg. Läuft vorher `drive.ss1_time_s` ab, geht das Moment dann weg, und die Bremsen sollen im selben Augenblick halten, wie es der Zeitgeber von SS1 tut.
+- **Kategorie 2**: Die Steuerung bremst den Plan ab, die Antriebe bleiben an. Von dort, wo der Plan mit seiner Geschwindigkeit v steht, verzögert jede Achse gleichmäßig in T = max_i |v_i| / a_max,i zur Ruhe (die Achsgrenzen `axis.*.max_acceleration_*`), das Werkzeug behält also seine Richtung und hält |v| T / 2 weiter; dann bleibt es dort mit anliegendem Moment stehen. Ein Halt, der außerhalb des Bereichs der Achsen enden würde, endet in T, halbiert, bis er innerhalb liegt (höchstens 8-mal). Die Verzögerung setzt sprunghaft ein und aus (keine Ruckgrenze).
+
+```text
+Kategorie 1: s = v² / (2 a) + Nachlauf   t = v / a + Nachlauf   a = ω_rated / off3_ramp_s · (Last je Motorwinkel)
+Kategorie 2: s = v T / 2               T = max_i |v_i| / a_max,i
+Kategorie 0: s = v t_d − F t_d² / (2 m) + m v₁² / (2 (F + F_b))      v₁ = v − F t_d / m
+```
+
+mit F, dem, was die Achse hält (Reibung), F_b, dem Moment der Bremse am Schlitten, und t_d, der Einfallverzögerung der Bremse. Der Drehzahlregler folgt einer Rampe etwas verzögert, die Spitzenverzögerung über 1 ms überschwingt die der Rampe an ihrem Anfang also (6,0 gegen 5 m/s² an der Einzelachse unten); in Kategorie 2 folgt der Lageregler den Sprüngen der Verzögerung im Plan auf dieselbe Weise (13,3 gegen 10 m/s²).
+
+**Verzögerungen der Bremse** (`effects.brake_delay`, als Vorgabe aus): Die Bremsen fallen `brake.engage_delay_s` ein, nachdem sie halten sollen (die Antriebe aus oder das Ende eines Halts der Kategorie 1), und lösen sich `brake.release_delay_s`, nachdem sie loslassen sollen (die Antriebe wieder an), auf den nächsten Grundschritt; das Bremsenmodell unter [Haltebremsen](#holding-brakes) ist unverändert. Inzwischen fällt eine abgeschaltete hängende Achse: g_eff t_d² / 2, g_eff das Gewicht abzüglich dessen, was die Reibung hält, durch die bewegte Masse; ein wieder eingeschalteter Antrieb hält gegen die Bremse, bis sie loslässt. Ausgeschaltet oder mit beiden Verzögerungen 0 folgen die Bremsen den Antrieben wie zuvor innerhalb des Schritts.
+
+Der Zustand des Halts (der Zeitgeber von SS1, der der Bremsen) gehört der Steuerung und geht mit ihrer Momentaufnahme. Tests an der starren, verlustfreien Einzelachse (`ideal_rigid`: 6,125 kg reduzierte Masse, 4 kg Schlitten), jeder mit herausgenommenem Teil durchgefallen gesehen:
+
+| Test | Von Hand | Simuliert |
+| --- | --- | --- |
+| `the_stops_travel_the_hand_calculated_distance_in_the_hand_calculated_time` | Kategorie 1 bei 1 m/s, Rampe 0,2512 s von 314 rad/s = 5 m/s²: 0,1 m in 0,2 s; Kategorie 2 mit 10 m/s²: 0,05 m in 0,1 s | auf 3 %; der letzte 1 mm/s des Werkzeugs in Kategorie 2 auf 20 % der Zeit (der Nachlauf des Lagereglers) |
+| `a_category_0_stop_coasts_the_hand_calculated_distance_with_the_brake_delay` | 10 N Reibung, 50 N Bremse, 0,03 s Verzögerung: 0,075435 m; ohne Verzögerung 0,051042 m | auf 1 % |
+| `a_hanging_axis_sags_by_hand_while_its_brake_engages` | senkrecht, 39,227 N Gewicht abzüglich 10 N Reibung auf 6,125 kg: 2,1473 mm in 0,03 s (480 Schritte) | auf 2 % |
+| `a_category_1_stop_brings_the_hand_calculated_energy_to_the_dc_link` | 3,0625 J abzüglich 0,0593 J Kupferverluste: 470 µF auf 191,95 V; 4,7 µF: der Widerstand 2,9412 J | auf 0,3 V und 2 % |
+
+**Anhalteweg** (`sim-cli stop MACHINE [--category N] [--points N]`, `stop::study`): Der Zyklus (oder der `[path]`, oder `--path FILE`) läuft einmal; die Augenblicke, in denen jede Werkzeugachse am schnellsten ist, in denen kinetische plus potentielle Energie der Maschine (`Machine::energy`) am größten ist, und N gleichmäßig über den Durchlauf verteilte Augenblicke (als Vorgabe 20) werden als Momentaufnahmen eines zweiten, gleichen Laufs behalten, und aus jeder läuft der Halt, bis jede Achse 0,1 s lang unter 10 mm/s oder 0,01 rad/s bleibt (`safety.standstill_speed_m_s`, `_rad_s`: eine absolute Geschwindigkeit, denn als Anteil der eigenen der Achse gölte eine schnelle Achse als stehend, die noch verletzt; eine Achse, die umgekehrt ist und an ihrem Riemen und ihrer Bremse schwingt, steht, solange sie innerhalb von 1 mm oder 1 mrad um ihre letzte Umkehr bleibt, `safety.standstill_window_m`, `_rad`, wie der sichere Betriebshalt eines Antriebs einen Ort überwacht), höchstens für seinen Horizont: das Dreifache der längsten OFF3-Rampe der Antriebe aus den Drehzahlen der Motoren beim Auslösen (`drive.off3_ramp_s` zählt von der Bemessungsdrehzahl) plus der Einfallverzögerung der Bremsen und der Geschwindigkeit jeder Werkzeugachse durch ihre Beschleunigungsgrenze, mindestens 3 s, plus die 0,1 s. Ein Halt, der sich dann noch bewegt, ist nicht zu Ende (`Stop::ended`, `stood` der CSV): Sein Weg und seine Zeit sind, wozu er gekommen war, und sowohl `stopping-distance` als auch `stop-dc-link` bestehen nicht. Bis zum 13. Dezember 2026 wurde jeder Halt nach 3 s abgeschnitten (der Halt der Kategorie 1 des Wicklers an seiner OFF3-Rampe von 5 s las 3,0 s, jetzt 4,90 s; er verlässt auch den Bereich der Bahn, besteht also deswegen nicht); die Einzelachse an einer Rampe von 5 s aus 1 m/s 1,872 m (von Hand 1,870 m nach 3 s) und jetzt 1,992 m in 3,93 s (von Hand 1,990 m, 3,98 s; `a_stop_on_a_five_second_ramp_is_followed_until_it_stands`). Ein Auslaufen ohne Reibung oder Bremse beendet keinen Halt und besteht nicht (`a_stop_that_does_not_end_is_flagged_and_fails_the_stopping_distance`). Je Halt: wie weit das Werkzeug von dort kam, wo es beim Auslösen war, über die Achsen in Metern (an einer Maschine ohne eine solche über alle Achsen), und wie weit jede Achse kam, der größte Abstand (nicht der Weg, damit sich Schwingen nicht aufaddiert), die Anhaltezeit, die Spitzenverzögerung über 1 ms, ob eine Achse um mehr als `Machine::setpoint_slack` über ihren Bereich hinausging (ein Endanschlag), die Spitzenspannung des Zwischenkreises und die Energie der Bremswiderstände, und ob ein Antrieb abgeschaltet hat (er läuft dann aus wie ein abgeschalteter Antrieb). Der ungünstigste ist der Halt mit dem längsten Weg des Werkzeugs; `stopping-distance` beurteilt ihn gegen `ratings.max_stopping_distance_m`, wo die Konfiguration es hat (an einer Maschine ohne Achse in m, wo der Weg in rad steht, gegen `ratings.max_stopping_angle_rad`), und besteht nicht, sobald irgendein Halt in einen Endanschlag ging, weil der Anschlag den Weg dieses Halts abschneidet, und `stop-dc-link` (mit `effects.dc_link`) die höchste Zwischenkreisspannung der Halte gegen die Abschaltschwelle, nicht bestanden, wenn ein Halt einen Antrieb abgeschaltet hat.
+
+## T-Portal
+
+Quelle: [`machine-t-gantry/src/lib.rs`](../../crates/machine-t-gantry/src/lib.rs).
+
+Zwei feste Motoren A (links) und B (rechts) an den Enden des X-Trägers treiben einen Riemen. Die Riemenenden sind oben an der Z-Achse geklemmt, und unten an der Z-Achse läuft er um eine Umlenkrolle:
+
+```text
+Klemmung → Schlittenrolle → Motor A → Schlittenrolle → untere Z-Rolle → Schlittenrolle → Motor B → Schlittenrolle → Klemmung
+```
+
+### Kinematik
+
+Mit den Winkeln a und b der Riemenscheiben hinter dem Getriebe:
+
+```text
+x = r/2 · (a + b)          z = r/2 · (a − b)
+φ_A = i/r · (x + z)        φ_B = i/r · (x − z)         Winkel der Motorwellen
+```
+
+Beide Motoren in dieselbe Richtung bewegen X, gegeneinander bewegen sie Z. Mit einem dehnbaren Riemen gilt das nur im Mittel: Motorwinkel, Scheibenwinkel und Lagen der Last sind getrennte Zustände.
+
+### Die drei Riemenabschnitte
+
+Die beiden Motorscheiben teilen den Riemen in drei Abschnitte gleicher Spannung. Mit s = `span_min_m`, S_x und S_z den Hüben:
+
+| Abschnitt | Von → nach | Geometrische Länge | Eingelaufener Riemen |
+| --- | --- | --- | --- |
+| 1 | Klemmung → Motor A | 2s + x + z | + r_mat · a |
+| 2 | Motor A → Motor B | 4s + S_x + 2 S_z − 2z | − r_mat · a + r_mat · b |
+| 3 | Motor B → Klemmung | 2s + S_x − x + z | − r_mat · b |
+
+Die Gesamtlänge hängt nicht von der Lage ab. Mit der Zahnsteifigkeit bekommen die Abschnitte 1 und 3 eine Zahnlänge und Abschnitt 2 zwei.
+
+```text
+F_x = T₃ − T₁                          Riemenkraft am Schlitten
+F_z = 2 T₂ − T₁ − T₃                   Riemenkraft an der Z-Achse
+τ_A = r_mat · (M₁ − M₂)                Riemenmoment an Scheibe A (M: Materialkraft)
+τ_B = r_mat · (M₂ − M₃)                Riemenmoment an Scheibe B
+```
+
+Riemenmasse: Die Hälfte des freien Riemens ist auf jeder Motorscheibe zusammengefasst, J_pulley += ½ · ρ · L_total · r², was für die Trume exakt ist, die sich mit der Geschwindigkeit der Scheibe bewegen. Trum für Trum längs des Riemenwegs summiert (`belt_mass`), bewegen sich die Trume an der Klemmung mit ihr, (v_x, v_z), die oberen mit den Umfangsgeschwindigkeiten der Scheiben v_x ± v_z und die unteren mit −(v_x ± v_z) zurück, und die Trume an der Z-Achse hinunter, die an den unteren Schlittenrollen mit 2v_x ± v_z vorbeilaufen, mit (v_x, 2v_x + v_z) und (v_x, −(2v_x − v_z)): 2T / ρ = L_total (v_x² + v_z²) + 8 (s + s_z − z) v_x² + 4 (2x − s_x) v_x v_z (s das freie Trum an jedem Ende, s_x, s_z die Hübe). Über das Zusammengefasste hinaus ist das T = ½ m_xx v_x² + m_xz v_x v_z mit m_xx = 8ρ (s + s_z − z) und m_xz = 2ρ (2x − s_x): der X-Koeffizient insgesamt ρ (L_total + 8 (s + s_z − z)) und das gemischte Glied 2ρ (2x − s_x) v_x v_z. Die Lagrange-Gleichungen geben die Geschwindigkeitsglieder 8ρ v_x v_z auf X und −8ρ v_x² auf Z. Wo das Gestell mit q' schwankt, schwankt der ganze Riemen mit, was ρ (4s + 2s_z) q' v_x (die senkrechten Trume; die waagerechten heben sich auf) und ½ ρ L_total q'² hinzufügt. Beide Modelle, die Energie, die Eigenformen, der Impuls des Gestells (für einen [nachgiebigen Grund](#compliant-base)) und die Vorsteuerung bei Geschwindigkeit (`feedforward_torque_moving`) haben das alles; die Maschinendatei summiert es ebenso aus den Geschwindigkeiten ihrer Trume über dem Boden ([Maschinendateien](maschinendateien.md)).
+
+Riemengewicht: Die senkrechten Trume hängen von der Klemmung, s + z lang bis zu den oberen Schlittenrollen, und von den unteren Rollen bis zum unteren Ende von Z, s + s_z − z lang; die waagerechten behalten ihre Höhe. Das Potential des Riemens ist ρ g ((s + z)² − (s + s_z − z)²) + const = ρ g (2s + s_z)(2z − s_z) + const, der Riemen trägt also W_z = (m_z + ρ (4s + 2s_z)) g, das Gewicht der Z-Achse und das der mit ihr bewegten Trume (0,16 kg am Standardportal, `z_weight`): Ein Trum hinauf wächst die Spannung um ρ g je Meter, in Ruhe ist also 2T₂ − T₁ − T₃ = W_z (70,216 N, nicht m_z g = 68,647 N) in der Spannung der Abschnitte, wo sie die Scheiben verlassen. Die potentielle Energie ist W_z z, das erste Moment des Gestellimpulses hat ρ (4s + 2s_z) z der Trume, und V + g · c bleibt längs jeder Bewegung gleich (`the_belts_weight_is_at_its_first_moment`; bis zum 21. November bewegten sich die Trume im Impuls ohne ihr Gewicht: V + g · c driftete über den Standardzyklus um 0,4708 J = 0,16 kg · g · 0,3 m). Die Maschinendatei wiegt ihre Trume dort, wo ihr Gestellimpuls sie hat, aus den senkrechten Geschwindigkeiten ihrer Trume (`runs_height`), was auf ihrem Z dieselben 0,16 kg gibt.
+
+### Zustände des elastischen Modells
+
+23 Zustände: die Lagen x, z, a, b, φ_A, φ_B, q, u, w; ihre neun Raten; die beiden LuGre-Zustände der Führungen; der Zähler der schlaffen Zeit; die beiden Bremszustände. Mit `effects.belt_tooth_jump` sechs weitere je Motorscheibe.
+
+- x ist der Schlitten gegen das Gestell. q ist die Auslenkung des Gestells in X.
+- u ist der Schwerpunkt der Z-Achse in X gegen den Schlitten.
+- w ist die Durchbiegung des Trägers unter dem Schlitten ([senkrechte Eigenschwingung des Trägers](#beam-sag)).
+
+q, u und w bleiben 0, wenn ihre Effekte aus sind.
+
+### Bewegungsgleichungen
+
+Massen: m_z = Z-Achse + Nutzlast (wenn aufgenommen); m_car der Schlitten; m_c = m_car + bewegte Masse der Energiekette m(x); m_idler,x und m_idler,z die [Umlenkrollen](#idlers).
+
+Schlitten, Z-Achse, Gestell, neigende Z-Achse und Trägerschwingung, die Lagrange-Gleichungen gemeinsam über (x, z, q, u, w) gelöst, jede Koordinate nur mit ihrem Effekt:
+
+```text
+T = ½ m_c v² + ½ m_z (v + u')² + ½ m_idler,x x'² + ½ (m_z + m_idler,z) z'² + ½ m_f q'²      v = x' + q'
+  + ½ m_xx x'² + m_xz x' z' + ρ (4s + 2s_z) q' x' + ½ ρ L_total q'²                        die Trume des Riemens (oben)
+  + ½ (m_car + m_z + m_b + M_b(x)) w'² − (m_z + m_v) z' w'                                   die Trägerschwingung
+M · (x'', z'', q'', u'', w'') = (F_x, F_z, F_q, F_u, F_w)                                    M die Massenmatrix von T
+F_x = T₃ − T₁ − F_f,x − F_idler,x − F_chain drag + F_stop,x + F_p,x + m′ v (½ v − x') + 8ρ x' z'
+      + ½ M_b′ w'² − ½ k_b′ w²
+F_z = 2T₂ − T₁ − T₃ − F_f,z − ½ u² (dk/dz + dc_g/dz) − ½ u² Σ T_i c_i′ − F_idler,z
+      + F_p,z (1 + a′ u²) + F_p,x tip′ u + F_stop,z − W_z − 8ρ x'²
+F_q = −k_f q − c_f q' + F_p,x − m′ x' v
+F_u = tip · F_p,x + 2 a F_p,z u − Σ T_i c_i u − (k(z) + c_g(z)) u − c_u u'
+F_w = (m_car + m_z + m_g) g − F_p,z − k_b(x) w − c_b w' − M_b′ x' w'
+```
+
+Die Prozesskraft wirkt an der Werkzeugspitze, bei x + q + tip · u, also auf jede davon; die Feder der Neigung wirkt zwischen Schlitten und Z-Achse, nur auf u. Die Umlenkrollen drehen mit der Geschwindigkeit des Riemens am Schlitten vorbei, in der sich das Schwanken des Gestells aufhebt, sie hängen also nur an x'. Ohne `effects.tool_flex` (und `effects.z_axis_bending`) sitzt m_z auf v, und u bleibt 0; ohne `effects.frame_compliance` bleibt q 0. c_g ist die [Pendelsteifigkeit](#leaning-z-axis) der Neigung, c_i und a die geometrische Steifigkeit der Riementrume und das Anheben der Spitze, k_b, M_b und c_b die [Trägerschwingung](#beam-sag), m_b, m_v und m_g die auf ihr mitgehenden Massen des Riemens.
+
+Riemenscheiben und Motorwellen, für k = A, B:
+
+```text
+J_pulley · d²θ_k/dt² = τ_gear,out + τ_belt,k + r · F_mesh(r · θ_k)
+J_rotor  · d²φ_k/dt² = ripple(τ_motor,k, φ_k) − τ_gear,rotor − τ_shaft(dφ_k/dt) − τ_brake,k
+```
+
+### Gestellschwingung
+
+`effects.frame_compliance`: Der Träger und seine Befestigung sind eine Masse `frame.mass_kg` an einer Feder `frame.stiffness_n_m` mit Dämpfung, nur in X. Riemen, Führung, Umlenkrollen, Energiekette und Endanschlag drücken mit der Kraft, die sie auf den Schlitten geben, auf den Träger zurück. Das ist das eigene Schwanken des Portals, in beiden Richtungen mit dem Riemen gekoppelt. Worauf das ganze Portal steht, ist der [nachgiebige Grund](#compliant-base) (`effects.base_compliance`), in Reihe damit.
+
+### Neigende Z-Achse
+
+`effects.tool_flex`: Die Führung der Z-Achse gibt seitlich und im Kippen nach. Eine Kraft im Abstand h vom Schlitten kippt mit dem Hebel h, die Nachgiebigkeit im Schwerpunkt ist also die Summe aus beiden:
+
+```text
+h      = z_com_drop_m − z                 Schwerpunkt unter dem Schlitten
+h_tool = z_tool_drop_m − z                Werkzeugspitze unter dem Schlitten
+k(z)   = 1 / ( 1/k_lat + h²/k_tilt )
+tip    = k · ( 1/k_lat + h · h_tool / k_tilt )           Weg der Werkzeugspitze je u
+f_z,flex = −½ · u² · dk/dz,     dk/dz = 2 · k² · h / k_tilt
+```
+
+Die Achse ist umso weicher, je weiter sie unter dem Schlitten hängt. Die Feder wird steifer, wenn die Z-Achse steigt, was auf Z zurückdrückt (die letzte Zeile; sie hält die Energiebilanz exakt).
+
+Die Z-Achse hängt auch wie ein Pendel: Von der Kraft F = k u der Feder hinausgehalten, steigt ihr Schwerpunkt um F² r(h), r(d) = ½ ∫₀^d θ(s)² ds die Verkürzung des geneigten Stabs (θ(s)/F = h/k_tilt + (h s' − s'²/2)/E I mit s' = min(s, h), mit der 3-Punkt-Regel nach Gauß integriert, dafür exakt). Ihr Gewicht fügt der Neigung neben k die Steifigkeit
+
+```text
+c_g(z) = 2 k² m_z g r(h)          (k² m_z g h³ / k_tilt² für eine Führung, die nur kippt)
+```
+
+hinzu und −½ u² dc_g/dz auf Z (`lean_weight_stiffness`). Ohne Schwerkraft ist sie 0. **Die X-Lage, die der Simulator angibt, ist die Werkzeugspitze über dem Boden: x + q + tip · u**, und ihre Geschwindigkeit ebenso. Das Werkstück steht auf dem Boden, nicht auf dem Gestell, das Schwanken des Gestells ist also Teil von Bahnfehler, Schleppfehler und Einschwingurteil. q und tip · u sind auch eigene Signale. Die Prozesskraft wirkt an der Werkzeugspitze: Der Anteil `tip` davon biegt die Z-Achse, der Rest schiebt den Schlitten.
+
+Der Knoten `machine.lean` einer Maschinendatei ist dasselbe für jeden Körper, der sich längs einer waagerechten Achse neigt, seine Neigung w neben den Achsen, mit der Masse des Körpers, die sie an seine Achse koppelt, [[M, m e_a], [m e_a^T, m]] · [a; ẅ] = [F; tip · F_p,a − k w − c ẇ] ([Maschinendateien](maschinendateien.md#the-belts-wrap-and-a-leaning-axis)); die Datei des T-Portals gibt die Zahlen dieser Crate auf 1e-9.
+
+`effects.z_axis_bending`: Die Z-Achse biegt sich auch, ein Kragarm vom Schlitten mit der Biegesteifigkeit E I (`tool_flex.z_axis_bending_stiffness_nm2`), in Reihe mit der Nachgiebigkeit der Führung (allein bei ausgeschaltetem `tool_flex`, dessen Steifigkeiten dann unendlich sind):
+
+```text
+k(z)   = 1 / ( 1/k_lat + h²/k_tilt + h³/(3 E I) )
+tip    = k · ( 1/k_lat + h · h_tool / k_tilt + h² (3 h_tool − h) / (6 E I) )
+dk/dz  = k² · ( 2 h / k_tilt + h² / (E I) )
+```
+
+Die Z-Achse allein bei z = 0: k = 3 · 1,4e4 / 0,3³ = 1,556e6 N/m, das Werkzeug bewegt sich (3 h_t − h)/(2 h) = 3-mal so weit wie der Schwerpunkt; mit der Führung 1,2206e5 N/m gegen 1,3333e5 ohne die Biegung.
+
+Annahmen: Die Z-Achse ist ein starrer Körper auf einer nachgiebigen Führung (mit `z_axis_bending` ein biegender Kragarm, im Schwerpunkt zusammengefasst, derselbe Zustand u). Nur ihre Neigung in X ist ein Freiheitsgrad, nicht die in Y und keine Drehung als eigener Zustand. Die Nutzlast sitzt in dem für h verwendeten Schwerpunkt.
+
+### Durchbiegung des Trägers
+
+`effects.beam_sag` (elastisches Modell): Der X-Träger ist ein einfeldriger Balken `beam.span_m` zwischen den Stützen, E I `beam.bending_stiffness_nm2`, der Schlitten bei x = 0 `beam.carriage_at_zero_m` von der linken Stütze. Schlitten, Z-Achse, Nutzlast und die daran hängenden Trume des Riemens biegen ihn unter dem Schlitten durch, und um so viel liegt das Werkzeug tiefer:
+
+```text
+a = carriage_at_zero + x,  b = L − a
+sag(x) = (m_car + m_z + m_g) g · a² b² / (3 E I L)    (L³ / (48 E I) je Newton in der Mitte; m_g der Anteil des Riemens, unten)
+z_tool = z − sag(x),   ż_tool = ż − sag'(x) ẋ
+```
+
+In Ruhe steht die Z-Achse um sag(x) höher an ihrem Riemen, so dass das Werkzeug in seiner Lage ist. Mit den Standardwerten: 110,72 N, L = 1,3 m, E I = 8,4e4 N m²: 60,33 µm in der Mitte, 10,1 µm an den Enden des Hubs. Das ist quasistatisch.
+
+Mit `effects.beam_vertical_mode` (elastisches Modell; es nimmt die Schlüssel aus `[beam]` oben auch bei ausgeschaltetem `beam_sag`) ist die erste senkrechte Eigenform des Trägers mit dem Schlitten darauf eine Koordinate w, die Durchbiegung des Trägers unter dem Schlitten (nach unten), und das z der Z-Achse gilt gegen den Schlitten. Ihre Schlüssel: `beam.mass_kg_m` μ (3,5, ein `[estimate]`) und `beam.damping_ratio` ζ (0,01). Der Schlitten wird um 0,1 % der Spannweite von den Stützen ferngehalten, wo die Steifigkeit unendlich wäre.
+
+```text
+Form φ: die statische Biegelinie des Balkens unter einer Einzellast am Schlitten, dort φ = 1
+k(x) = 1 / span_compliance = 3 E I L / (a² b²),   M(x) = μ ∫ φ² ds   (17 μ L / 35 in der Mitte)
+T = ½ (m_car + m_z + m_b + M(x)) w'² − (m_z + m_v) z' w' + …,   V = ½ k(x) w² − (m_car + m_z + m_g) g w,   c = 2 ζ √(k (m_car + m_z + m_b + M))
+m_v = μ (4 s + 2 s_z) die senkrechten Trume des Riemens,  m_b = m_v + μ (4 s + 2 s_x) / 3,  m_g = m_v + μ (4 s + 2 s_x) / 2
+z_tool = z − w (+ das Anheben durch die Neigung)
+```
+
+Die Beschleunigung der Z-Achse treibt den Träger also über −m_z, und das Gewicht des Schlittens, der am Träger entlangfährt, über k(x) (eine Kraft −½ k' w² auf x, und ½ M' w'² aus der modalen Masse). In Ruhe ist w die quasistatische Durchbiegung. Von Hand in der Mitte (k = 1,835e6 N/m, M = 2,21 kg, m_car + m_z = 11 kg, die 0,247 kg des Riemens weiter unten): 58,78 Hz mit der Z-Achse auf einem steifen Riemen gehalten (59,32 Hz ohne den auf w mitgehenden Riemen, vor dem 21. November); am Standardriemen geht die eigene Schwingung der Z-Achse dort (83 Hz) über −m_z und die senkrechten Trume auf w mit, und die beiden koppeln mit denselben zwei Massen auf 51,0 und 142,2 Hz (M = [[13,457, −7,16], [−7,16, 7]] kg, K = diag(1,835·10⁶, 1,92·10⁶) N/m; 51,5 und 140,0 Hz ohne den Riemen auf w) (die frühere Schätzung von etwa 100 Hz ließ Schlitten und Z-Achse weg). Die Lagrange-Funktion lässt weg, was die Änderung der Form mit x zur kinetischen Energie beiträgt: eine Kopplung ½ M′ w ẋ ẇ und ½ ∫ μ φₓ² w² ẋ², bei der Durchbiegung von 59 µm von der relativen Größe w / L ≈ 5·10⁻⁵ und 10⁻⁹ der behaltenen Glieder. Der Riemen geht auf w mit (seit dem 21. November 2026, `belt_on_beam`): Seine senkrechten Trume (μ (4 s + 2 s_z) = 0,16 kg) gehen ganz mit dem Schlitten hinunter, in Z mit z' − w' wie die Z-Achse (−0,16 kg mehr zwischen z und w), und seine waagerechten Trume, von den Scheiben an den Stützen zu den Rollen des Schlittens, neigen sich mit ihm, ein Punkt beim Anteil ξ des Wegs geht um ξ w hinunter: ein Drittel von μ (4 s + 2 s_x) = 0,087 kg in der kinetischen Energie, die Hälfte (0,13 kg) im Gewicht auf w, im ersten Moment und im senkrechten Impuls; um y die senkrechten Trume beim x des Schlittens (die Paare ihrer Rollen beiderseits davon), die geneigten Trume μ ẇ Σ len (x_post / 6 + x_idler / 3), ihr schlittenseitiges Ende an der Rolle des Schlittens x_c ∓ d (d = 0,03 m und der Radius der Rolle, wie gezeichnet; bis zum 22. November bei x_c), und ihre Impulse längs X um w tiefer. Das Gewicht auf dem Träger, Schlitten, Z-Achse und diese 0,29 kg, biegt ihn auch quasistatisch durch (`effects.beam_sag`: 60,33 µm in der Mitte, vorher 58,78 µm). Die Schwingung fällt um 0,93 % (59,32 auf 58,78 Hz); die Längen der Trume ändern sich mit w nur in zweiter Ordnung, weggelassen (`the_belt_riding_on_the_beam_is_in_its_momentum`, `the_beams_vertical_mode_is_where_the_hand_value_has_it`). Die eigene Masse des Trägers bewegt sich mit der Eigenform im Gestellimpuls (senkrechter Impuls −(p₀ ẇ + p₀′ ẋ w), p₀ = μ ∫ φ, 5 μ L / 8 = 2,84 kg in der Mitte, neben den 11 kg, die er trägt); ihr Gewicht an diesen Punkten, −g p₀ w, steht in der potentiellen Energie, und die Feder des Trägers hält die Spannung aus der eigenen Durchbiegung des Trägers, deren gemischtes Glied mit der Eigenform +g p₀ w ist (virtuelle Arbeit, EI u'''' = μ g): Die beiden heben sich auf, V oben und die Dynamik gelten also, und das Potential ändert sich bei jedem x mit −g · dc/dt. ζ ist der Dämpfungsgrad der Eigenform mit Schlitten und Z-Achse auf dem Träger. Die Dämpfung ist die Verlustzeile `power.beam`; das Signal `beam.deflection` ist w.
+
+Die senkrechten Trume des Riemens halten die neigende Z-Achse mit ihrer geometrischen Steifigkeit zurück. Ein Trum geht von einer Schlittenrolle, am Schlitten, wo die Führung kippt, zu einem Punkt der Z-Achse d unter dem Schlitten: der Klemmung (d = −(s + z)) oder der unteren Z-Rolle (d = s + sz − z). Unter der Kraft F = k u der Feder steht dieser Punkt um δ = F g(d) seitlich (g die Nachgiebigkeit der Führung, Kippen und Biegung in diesem Abstand) und ist längs der Z-Achse um F² ρ(d) gestiegen (ρ = ½ ∫ θ² des geneigten Stabs), das Trum ist also um δ²/(2|d|) − sign(d) F² ρ(d) länger, und K_uu gewinnt Σ T_i c_i über die Trume. Eine Führung, die nur kippt, dreht das Ende um die Rolle und lässt das Trum so lang, wie es war; es bleiben die seitliche Nachgiebigkeit der Führung und ihr Produkt mit dem Kippen, c = k² (1/(lateral² |d|) + 2 sign(d) h / (lateral · tilt)) je Trum ohne Biegung: etwa 5 N/m am Standardportal bei z = 0,05 m, 3·10⁻⁵ der Feder der Neigung. Mit `effects.belt_run_offset` (im Auslieferungszustand aus; seit dem 21. November 2026) erreichen die oberen Trume der Abschnitte 1 und 3 die Klemmung e = `tool_flex.belt_offset_m` (0,04 m, der Durchmesser der Scheiben) beiderseits der Linie der Z-Achse. Die Klemmung, über dem Schlitten, dreht mit dem Kippen θ = k u h / tilt der Führung, sie hebt also das Ende des rechten Trums um e θ und senkt das des linken: Abschnitt 3 ist um e k h u / tilt länger und Abschnitt 1 kürzer, in erster Ordnung in u (`lean_offset`; bei z = 0,1 m 0,19704 u). Damit in den Längen folgt der Rest: Die Spannungen geben (T₁ − T₃) e k h / tilt auf die Neigung (und deren Änderung mit z auf Z), die eigene Steifigkeit EA / l der Abschnitte hält die Neigung mit (k₁ + k₃)(e k h / tilt)² und koppelt sie über K_xu = −(k₁ + k₃) e k h / tilt an X, und Dämpfung und Energie gehen mit (`the_belt_runs_offset_puts_their_tension_difference_on_the_lean`). Klein ist das nicht: Die niedrigste Schwingung der Neigung am verlustfreien Portal fällt bei x = 0,9, z = 0,05 m von 18,75 auf 17,55 Hz, darum hat es seinen eigenen Schalter. Ohne ihn liegen die Trume auf der Linie. Der senkrechte Teil der Prozesskraft leistet Arbeit am Anheben a(z) u² der Spitze (der geneigte Stab verkürzt sich um θ² d / 2): Er steht in den Gleichungen der Neigung und der Z-Achse, in den Eigenformen und in der Prozesszeile der Bilanz, und `tool_state` hat das Anheben in der Höhe des Werkzeugs.
+
+Die Eigenformen, die die Maschine angibt (`modes`; die niedrigste ist `resonance_hz`, die des Input Shapers), sind die verallgemeinerten Eigenwerte K v = ω² M v über die elastischen Koordinaten, die das Modell in dieser Lage hat (die Scheiben als gehalten genommen): der Schlitten x auf dem Gestell, das z der Z-Achse an ihrem Riemen, mit `effects.frame_compliance` das Schwanken q des Gestells, mit der neigenden Z-Achse ihre Neigung u:
+
+```text
+T wie in den Bewegungsgleichungen, mit den Trumen des Riemens; die Scheiben und der auf ihnen zusammengefasste Riemen stehen
+K = Σ k_i g_i g_iᵀ + k_f e_q e_qᵀ + k_u e_u e_uᵀ,  k_i = EA / l_i (l_i der ungedehnte Riemen des Abschnitts in Ruhe)
+g₁ = (1, 1), g₂ = (0, −2), g₃ = (−1, 1)          in (x, z): die Längen der Abschnitte ändern sich mit x + z, −2z, −x + z
+K_xx = k₁ + k₃,  K_xz = k₁ − k₃,  K_zz = k₁ + 4k₂ + k₃
+ζ = vᵀ C v / (2 ω vᵀ M v)
+```
+
+Angegeben werden nur Eigenformen, die das Werkzeug bewegen (längs X um x + q + tip · u, oder längs Z), so dass der Input Shaper auf die niedrigste zielt, die das tut, und der zweite Shaper auf die nächste. Mit dem Standardgestell und der neigenden Z-Achse sind das vier: das Gestell, das mit dem Schlitten darauf schwankt, der Schlitten, der gegen das Gestell schwankt, während sich die Z-Achse neigt, die Z-Achse an ihrem Riemen, die Neigung der Z-Achse gegen den Schlitten. Von Hand ohne die Neigung bei x = 0,5 m, z = 0,25 m, in (x, q): M = [[11,32, 11,16], [11,16, 41,42]] kg (11 kg, die Trume des Riemens 0,32 kg auf x, die 0,42 kg des ganzen schwankenden Riemens, die Kopplung seiner 1,6 m senkrechten Trume), K = diag(k_b, 7,4·10⁵) mit k_b = 2 · 5·10⁵ / l, l = 1,05 / (1 + 282,84 / 5·10⁵) m: 20,60 Hz und 55,64 Hz (die Schwingung der Z-Achse am Riemen darüber). Gegen die eigenen linearisierten Gleichungen des Modells in Ruhe (`the_modes_are_those_of_the_linearised_derivatives_with_the_pulleys_held`), verlustfrei mit ausgeschaltetem Spiel: 18,75 / 30,68 / 76,05 / 116,30 Hz bei x = 0,9 m, z = 0,05 m und 20,53 / 53,23 / 83,05 / 201,02 Hz bei (0,5; 0,25); ohne die Masse des Riemens 18,81 / 30,79 / 78,52 / 119,47 und 20,64 / 53,91 / 83,05 / 206,56 Hz, wie sie eine unabhängige Referenz hat (`crates/machine-t-gantry/reference/modes_reference.py`, auf 1e-5 Hz). C enthält die Dämpfung der beiden Abschnitte auf denselben g_i (`belt.damping_n_s_m` je Abschnitt, oder mit Materialdämpfung `belt.damping_time_s` · k_i mehr), `frame.damping_n_s_m` auf q und `tool_flex.damping_n_s_m` auf u; die gemischten Glieder einer nicht proportionalen Dämpfung sind weggelassen. Die Steifigkeit der Regelkreise steckt nicht darin: Unter dem Servo ist das Schwingen etwas schneller (etwa 36 Hz, wo 34,59 Hz angegeben werden, Gestell aus, x = 0,9 m, z = 0,15 m).
+
+Die Einzelachse gibt eine Eigenform an, ihren Schlitten am Riemen bei gehaltener Scheibe: f = sqrt(k / m) / (2π), k = EA/l₁ + EA/l₂ (dT/dL des Riemenabschnitts, l sein ungedehnter Riemen dort in Ruhe: um 1 + T/EA kürzer als die geometrische Länge, 0,06 % bei 300 N auf 5·10⁵ N), m der Schlitten mit Nutzlast und Energiekette, ζ = c / (2 m ω) (65,82 Hz bei x = 0,5 m). Die Maschinendatei nimmt dasselbe l (`rest_tensions` in sim-netlist), Datei und Crate stimmen also bis auf die Rundung überein. Im starren Modell keine.
+
+### Umlenkrollen
+
+`effects.idlers`: Die vier Rollen am Schlitten und die am unteren Ende der Z-Achse, alle gleich, drehen mit dem Riemen, der an ihnen vorbeiläuft. An den beiden oberen Schlittenrollen läuft der Riemen mit v_z vorbei, an den unteren mit 2v_x + v_z (links) und 2v_x − v_z (rechts), an der unteren Z-Rolle mit 2v_x. Mit m = J_idler / r_idler² je Rolle ist das
+
+```text
+½ · m · ( 2 v_z² + (2v_x + v_z)² + (2v_x − v_z)² + (2v_x)² ) = ½ · (12 m) · v_x² + ½ · (4 m) · v_z²
+```
+
+also 12 Rollenmassen auf X und 4 auf Z. In Z fügen sie Trägheit hinzu, aber kein Gewicht. Lagerreibung: Jede Rolle hält den vorbeilaufenden Riemen mit der Kraft `friction_nm` / `radius_m` zurück, um den Stillstand mit tanh geglättet:
+
+```text
+F_idler,x = 2 d · ( sg(2v_x + v_z) + sg(2v_x − v_z) + sg(2v_x) )
+F_idler,z = d · ( 2 sg(v_z) + sg(2v_x + v_z) − sg(2v_x − v_z) )
+```
+
+### Energiekette
+
+`effects.cable_chain`: Die Kette ist am Ende x = 0 befestigt, von jedem Meter, den der Schlitten fährt, kommt also die Hälfte zu dem Trum hinzu, das sich mit ihm bewegt.
+
+```text
+m_chain(x) = mass_kg_m · ( length_at_zero_m + x/2 ),      m′ = mass_kg_m / 2
+drag       = drag_n · tanh( v_x / friction_x.stribeck_m_s )
+```
+
+Die Masse wächst mit dem Fahren des Schlittens, die Bewegungsgleichung ist also d/dt(m · w) − ½ · m′ · w² = Kraft. In der Gleichung des Schlittens erscheint das als chain_x = m′ · w · (w/2 − v_x), und das Gestell spürt −½ · m′ · w².
+
+### Prozesskraft
+
+`effects.process_force`: Die Kraft (`force_x_n`, `force_z_n`) wirkt auf die Werkzeugspitze, solange der Zyklus an einem Ziel verweilt, sonst nicht. Sie ist konstant.
+
+### Endanschläge
+
+Einer je Achse, bei 0 und am Hub, wie [oben](#hard-stops).
+
+### Haltebremsen
+
+`effects.holding_brake`: Solange die Antriebe abgeschaltet sind, hält eine Bremse an jeder Motorwelle bis zu `motor.brake_torque_nm` und rutscht darüber mit diesem Moment. Jede Bremse hat einen Zustand, ihre Auslenkung s:
+
+```text
+ds/dt   = ω − (s − clamp(s, −s_max, +s_max)) / T_slip        s_max = 1 mrad, T_slip = 50 µs
+τ_brake = clamp( (τ_max / s_max) · s + c · ds/dt, −τ_max, +τ_max )
+```
+
+Gehalten sitzt die Welle auf einer Feder, die bei 1 mrad das Bremsmoment erreicht, mit der für den Rotor an dieser Steifigkeit kritischen Dämpfung c. Das Moment übersteigt nie das Bremsmoment: Darüber rutscht die Bremse, und was s über 1 mrad hinaus ausgelenkt ist, ist binnen 50 µs vergessen. Eine Bremse, die bei Drehzahl einfällt, verzögert den Rotor also mit Bremsmoment durch Trägheit, bis er steht, bei jeder Drehzahl. (Vorher war die Bremse ein LuGre-Kontakt; seine Borstendämpfung gab beim Einfallen bei Drehzahl ein Vielfaches des Bremsmoments, und über 178 rad/s war sein Zustand für den Integrationsschritt zu steif.) Eine gelöste Bremse vergisst ihre Auslenkung binnen 1 ms. Mit `effects.brake_delay` fällt eine Bremse um ihre Verzögerung später ein und löst sich um sie später, als sie es soll (siehe [Halte](#stops)). Bremsen gibt es im elastischen und im starren Modell, und an beiden Motoren (es gibt keine eigene „Bremse an Z“; Z zu halten braucht beide).
+
+### Starres Referenzmodell
+
+`effects.belt_stretch = false`. Acht Zustände: x, z, ihre Raten, die beiden LuGre-Zustände, die beiden Auslenkungen der Bremsen. Mit der Riemenkraft F_k = i · (ripple(τ_k) − τ_shaft − τ_brake,k) / r je Motor (τ_brake,k die [Haltebremse](#holding-brakes) bei der Rotordrehzahl i (v_x ± v_z) / r), der reduzierten Rotormasse m_r = i² J_rotor / r² und den Verlustfaktoren λ_A, λ_B der Getriebe:
+
+```text
+( m_X + (λ_A + λ_B) m_r ) · a_x + ((λ_A − λ_B) m_r + m_xz) · a_z = λ_A F_A + λ_B F_B + mesh − F_f,x + 8ρ v_x v_z + extras_x
+((λ_A − λ_B) m_r + m_xz) · a_x + ( m_Z + (λ_A + λ_B) m_r ) · a_z = λ_A F_A − λ_B F_B + mesh − F_f,z − W_z − 8ρ v_x² + extras_z
+```
+
+m_X enthält beide Scheiben (2 J_pulley / r²), die Umlenkrollen, die Energiekette und die Trume des Riemens m_xx; m_Z die Scheiben und die Umlenkrollen; extras_x enthält die Prozesskraft, den Endanschlag, die Reibung der Rollen und der Kette und das −½ m′ v_x² der Kette. Das Getriebe verliert Moment nur auf dem, was es überträgt, das ist das Motormoment abzüglich dessen, was den Rotor selbst beschleunigt; das hängt von der gesuchten Beschleunigung ab, und die Verlustfaktoren werden bis zu ihrem Fixpunkt iteriert (`mech::settled_loss`; drei Durchgänge ließen bis zu 1,5e-4 der Beschleunigung). Mit einem verlustfreien Getriebe und einem masselosen Riemen fällt das auf zwei unabhängige Achsen zusammen:
+
+```text
+( m_x + 2J/r² ) · a_x = F_x − F_f,x          ( m_z + 2J/r² ) · a_z = F_z − W_z − F_f,z
+```
+
+Das starre Modell hat keine Riemendehnung, kein Schlaffwerden, keine Dämpfung, keine Zahnsteifigkeit, kein Spiel, keine Getriebesteifigkeit, keine Gestellschwingung und keine neigende Z-Achse. Seine Bremsen halten die ganze Maschine auf ihrer Feder (die Dämpfung ist nur für den Rotor kritisch, gehalten schwingt sie also ein wenig, bevor sie steht). Als Riemenspannung gibt es die Vorspannung an und als Radiallast die doppelte Vorspannung.
+
+### Momentenvorsteuerung und statisches Halten
+
+Die Momentenvorsteuerung und die Prüfung der Motorgrenzen nehmen das verlustfreie starre Modell, mit den Trumen des Riemens und ihren Geschwindigkeitsgliedern bei der Geschwindigkeit des Werkzeugs (`feedforward_torque_moving`; J = J_pulley + i² J_rotor):
+
+```text
+f_x = ( m_x + 2J/r² + m_idler,x + m_chain(x) + m_xx ) · a_x + m_xz a_z + ½ m′ v_x² − 8ρ v_x v_z
+f_z = ( m_z + 2J/r² + m_idler,z ) · a_z + m_xz a_x + W_z + 8ρ v_x²
+τ_A = r/(2i) · (f_x + f_z)         τ_B = r/(2i) · (f_x − f_z)
+```
+
+Reibung ist nicht darin (die Reibungsvorsteuerung ist `steady_friction`: Führungen unter ihrer Last in Ruhe, Umlenkrollen, Kette, der Verlust des Getriebes auf Kraft und Gewicht, die Reibung der Welle). In Ruhe hält jeder Motor W_z r / (2i), mit entgegengesetzten Vorzeichen.
+
+### Signale
+
+Neben den Signalen, die jede Maschine bekommt: `belt.1/2/3.tension`, `axis.x/z.belt_stretch` (Werkzeuglage minus r/2 (a ± b)), `axis.x/z.friction`, `frame.deflection` (q), `axis.x.tool_deflection` (tip · u), `beam.deflection` (w), `belt.slack_time`, `belt.span_detuning` (mit `effects.belt_span_vibration`), `pulley.a/b.radial_load`, `axis.x/z.guide_load`, `gearbox.a/b.output_torque`. Und die der [Effektansichten](#effect-views): Momentenanteile, Verlustleistungen, Energieanteile, die Aufteilung der Reibung je Führung und `belt.1/2/3.stretch`; die Simulation fügt `temperature.gearbox_a/b` und `temperature.guide_x/z` hinzu.
+
+Das Abtriebsmoment des Getriebes ist das Moment, das die Scheibe dreht, vorwärts positiv. Elastisches Modell: τ_gear,out, was Feder und Dämpfer des Getriebes weitergeben, mal dem Verlustfaktor. Starres Modell: λ_k · (F_drive,k − m_r · (a_x ± a_z)) · r aus dem letzten Durchgang des Lösers, die Kraft des Motors abzüglich dessen, was sein eigener Rotor nimmt, mal dem Verlustfaktor.
+
+**Szene.** `Machine::scene_point` bildet eine Werkzeuglage auf die Stelle ab, wo die Szene das Werkzeug zeichnet, damit eine Oberfläche dort eine Bahn zeichnen kann: (span + x, −0,05, z − stroke_z − span − 0,042), der Flansch unter der Z-Achse. Die Szene selbst zeichnet den Flansch an der Stelle des Schlittens auf dem Träger, in Ruhe fallen die beiden also zusammen; in Bewegung liegt die Werkzeugspitze um die Auslenkung des Gestells und die Neigung der Z-Achse neben dem gezeichneten Flansch.
+
+Der Riemen umschlingt jede Motorscheibe um eine halbe Umdrehung, die beiden Abschnitte, die dort enden, ziehen ihre Welle also in dieselbe Richtung: Radiallast A = T₁ + T₂, B = T₂ + T₃. Die Führungslasten sind die des [Reibmodells](#guide-friction-lugre): Gewicht, Seitenkraft und Kippmoment aus der kommandierten Beschleunigung, ohne Momente auf einzelne Wagen. Die X-Führung trägt m_x g + |tilt|, die Z-Führung |m_z a_x| + |tilt|, tilt = 2 m_z a_x (z_com_drop − z) / guide_spacing. a_x ist, was die Motormomente dem verlustfreien starren Modell geben würden (`commanded_ax`), über dessen Massenmatrix mit den Trumen des Riemens und mit dem Gewicht der Z-Achse in der Z-Zeile: Über die Kopplung m_xz der Trume zählte das Moment, das die Z-Achse hält, sonst als X-Beschleunigung.
+
+## Einzelachse
+
+Quelle: [`machine-single-axis/src/lib.rs`](../../crates/machine-single-axis/src/lib.rs).
+
+Ein Motor am linken Ende treibt einen Schlitten über eine Riemenschleife um eine Umlenkrolle am rechten Ende. x = r · a. Die Achse kann geneigt sein (`geometry.incline_deg`).
+
+| Abschnitt | Von → nach | Geometrische Länge | Eingelaufener Riemen |
+| --- | --- | --- | --- |
+| 1 | Scheibe → Schlitten, gerade | s + x | + r_mat · a |
+| 2 | Scheibe → Umlenkrolle → Schlitten | 3s + 2S − x | − r_mat · a |
+
+Elastisches Modell, 9 Zustände (x, a, φ, ihre Raten, der LuGre-Zustand, der Zähler der schlaffen Zeit, die Auslenkung der Haltebremse):
+
+```text
+m · d²x/dt²        = T₂ − T₁ − F_f + F_stop + F_extra − m · g · sin(incline)
+J_pulley · d²a/dt² = τ_gear,out + r_mat · (M₁ − M₂) + r · F_mesh(r · a)
+J_rotor · d²φ/dt²  = ripple(τ_motor, φ) − τ_gear,rotor − τ_shaft(dφ/dt) − τ_brake
+F_extra            = F_process (im Verweilen) − drag − ½ · m′ · v²
+```
+
+m ist der Schlitten plus die Nutzlast, wenn aufgenommen, plus das bewegte Trum der [Energiekette](#cable-chain) m_chain(x) mit `effects.cable_chain`; drag und m′ sind die der Kette, mit der Stribeck-Geschwindigkeit von `friction_x`. Das Trum der Kette hat an einer geneigten Achse Gewicht wie der Schlitten (es von 0 auf x zu heben braucht mass_kg_m · (length_at_zero_m · x + x²/4) · g · sin(incline)) und belastet die Führung nicht. F_process ist `process.force_x_n` mit `effects.process_force`. τ_brake ist die [Haltebremse](#holding-brakes) des T-Portals, dasselbe Bauteil (`HoldingBrake` in `mech.rs`, wie `CableChain`), an der einen Motorwelle; im starren Modell (Zustände x, v, der LuGre-Zustand und die Auslenkung der Bremse) nimmt sie i · τ_brake / r von der Antriebskraft weg. Der ganze Riemen läuft mit der Geschwindigkeit des Schlittens, seine ganze Masse sitzt also auf der Scheibe: J_pulley += ρ · (L₁ + L₂ − 2 l_tooth) · r², der Riemen ohne die Zähne im Eingriff. Die Umlenkrolle am fernen Ende ist frei und hat keine Trägheit.
+
+Starres Modell, 4 Zustände (x, v, LuGre-Zustand, Auslenkung der Bremse), mit m_r = i² J_rotor / r²:
+
+```text
+a = ( λ · F_drive + F_mesh − F_f − m g sin(incline) + F_stop + F_extra ) / ( m + J_pulley/r² + λ · m_r )
+```
+
+λ ist der Verlustfaktor des Getriebes auf der übertragenen Kraft, an seinem Fixpunkt genommen (`mech::settled_loss`).
+
+Signale: `belt.1/2.tension`, `axis.x.belt_stretch` (x − r · a), `axis.x.friction`, `belt.slack_time`, `pulley.m.radial_load` (T₁ + T₂), `axis.x.guide_load` (m · g · cos(incline), ohne die Kette), `gearbox.m.output_torque` (elastisch: τ_gear,out; starr: λ · (F_drive − m_r · a) · r). Und die der [Effektansichten](#effect-views), mit `belt.1/2.stretch`; die Simulation fügt `temperature.gearbox_m` und `temperature.guide_x` hinzu.
+
+`Machine::scene_point` bildet x auf die Stelle ab, wo die Szene den Schlitten zeichnet: (span + x, −0,03, 0,06).
+
+Nicht an der Einzelachse: Gestellschwingung, neigendes Werkzeug, Trägheit und Reibung von Umlenkrollen. Ihre eine Eigenform, der Schlitten am Riemen, ist unter den [Eigenformen des T-Portals](#beam-sag) beschrieben; im starren Modell keine. Im starren wie im elastischen Modell überlassen abgeschaltete Antriebe sie der Haltebremse.
+
+## Delta-Picker D3
+
+Quelle: [`sim-netlist/src/spatial.rs`](../../crates/sim-netlist/src/spatial.rs) (die Crate liest ihre Tabellen dort hinein; der Koppelknoten einer Maschinendatei mit drei Armen baut dieselbe Maschine), mit dem Gelenk aus [`joint.rs`](../../crates/sim-components/src/joint.rs). Gleichungen nach der Recherchenotiz vom 13. November 2026: Williams, „The Delta Parallel Robot: Kinematics Solutions“ (Ohio University, 2016), für die Kinematik; Codourey (IJRR 17(12), 1998), wie von Olsson verwendet („Modeling and control of a Delta-3 robot“, Lund 2009), für die Dynamik.
+
+Drei Arme bei den Azimuten φ_i = 0°, 120°, 240° drehen um waagerechte Achsen am Basisradius R; jeder trägt ein Parallelogramm aus zwei Unterarmen bis zu einer Plattform vom Radius r, die waagerecht bleibt. Das Werkzeug ist die Mitte p = (x, y, z) der Plattform, in einem Koordinatensystem mit dem Ursprung in der Mitte der Schulterebene und z nach oben (die Plattform arbeitet unter 0). θ_i ist der Armwinkel, 0 waagerecht und nach unten positiv. Weil sich die Plattform nie dreht, geht ihr Versatz in die Basis ein: e = R − r.
+
+### Kinematik
+
+```text
+Ellbogen    c_i(θ) = R_z(φ_i) · (e + L_a cos θ, 0, −L_a sin θ)
+Bedingung   |p − c_i|² = L_b²                                  (die Mittellinie des Parallelogramms)
+invers      (x′, y′, z) = R_z(−φ_i) p,   A = −2 L_a (x′ − e),   B = 2 L_a z,   C = (x′ − e)² + y′² + z² + L_a² − L_b²
+            A cos θ + B sin θ + C = 0  →  θ = 2 atan( (−B − sqrt(A² + B² − C²)) / (C − A) )     (Ellbogen außen)
+direkt      der Punkt im Abstand L_b von allen drei Ellbogen (Trilateration), der untere der beiden
+Jacobi      J_x ṗ = J_q θ̇,   J_x Zeilen u_i = p − c_i,   J_q = diag(u_i · ∂c_i/∂θ_i),   ṗ = J θ̇,   J = J_x⁻¹ J_q
+            J_x p̈ = J_q θ̈ + w,   w_i = θ̇_i² (u_i · ∂²c_i/∂θ²) − |ṗ − ∂c_i/∂θ θ̇_i|²
+```
+
+Keine Lösung der inversen Kinematik (A² + B² < C²): außer Reichweite. Die direkte Kinematik versagt, wo die Ellbogen nicht zusammenzubringen sind (z² < 0), und an einer direkten Singularität (J_x singulär). Die Konditionszahl von J (2-Norm: die Quadratwurzel aus dem größten durch den kleinsten Eigenwert von JᵀJ, nach der geschlossenen Formel für eine symmetrische 3 × 3-Matrix) ist das Signal `kinematics.condition`, und die Prüfung `singularity` beurteilt ihren höchsten Wert im Zyklus gegen `ratings.max_condition_number`. `Machine::condition` gibt sie in jeder Lage an (unendlich außer Reichweite), für die Arbeitsraumkarte der App; eine Maschine ohne eine solche Zahl (ein Portal, das D2) gibt keine an.
+
+**Arbeitsbereich** (`Machine::unreachable`): ein Zylinder vom Radius `workspace.radius_m` unter `workspace.top_z_m`, sein Boden eine Kugel durch den Rand `height_edge_m` und die Mitte `height_centre_m` unter der Oberkante (Zeichnung von Autonox: R 1060,74 mm = (600² + 186²) / (2 · 186)). Die Achsbereiche sind der Quader darum. Ein Ziel außerhalb des Zylinders oder der Kugel, außer Reichweite, mit einem Arm jenseits von `joint.min_angle_deg` / `max_angle_deg` oder mit einer Konditionszahl über `workspace.max_condition_number` wird mit seinem Grund abgelehnt (`error-delta-outside-envelope`, `-out-of-reach`, `-joint-stop`, `-singularity`). Die Steuerung prüft Bewegungen, Sollwerte, Zyklusziele und jede Lage einer geplanten Bahn dagegen; eine gerade Bewegung zwischen zwei Lagen im Bereich bleibt darin (der Bereich ist konvex). Die Hin- und Rückrechnung der Standardprüfungen läuft über die Lagen ihres Rasters, die im Bereich liegen.
+
+### Dynamik
+
+Zusammengefasst (`effects.forearm_inertia` aus) wird die Masse m_fb jedes Unterarmpaars geteilt: Ein Anteil s (`mass.forearm_elbow_share`, als Vorgabe 2/3, was der Trägheit des Stabs um sein Ende entspricht, m L²/3) dreht am Ellbogen mit dem Arm, der Rest bewegt sich mit der Plattform. Die eigene Drehträgheit der Unterarme ist weggelassen. Der Anteil gilt der Trägheit; das Gewicht eines Stabs wirkt in seiner Mitte, zur Hälfte an jedem Ende (exakt mit den Stäben, `effects.forearm_inertia`). Die kinetische Energie ist die der Aufteilung, ½ m_fb (s v_E² + (1 − s) v_P²) mit v_E, v_P, den Geschwindigkeiten der Stabenden, gegen die exakte des Stabs (m_fb / 6)(v_E² + v_E · v_P + v_P²): Keine Aufteilung auf zwei Punkte hat das gemischte Glied. Mit s = 2/3 ist der Unterschied (m_fb / 6) v_E · (v_P − v_E), null, wo der Ellbogen steht oder der Stab nur parallel verschoben wird; mit s = 1/2 ist er −(m_fb / 12)|v_P − v_E|², die Drehung des Stabs fehlt immer. Die Aufteilung gehört zum Modell, Energie, Massenmatrix und Energiebilanz behalten sie also; die exakte haben die Stäbe. Der Gestellimpuls (für einen [Grund](#compliant-base)) nimmt die Unterarme in beiden Modellen als die Stäbe, die sie sind: ein Sechstel an jedem Ende und zwei Drittel in der Mitte, was den Impuls eines Stabs m_fb (v_E + v_P) / 2, sein erstes Moment in seiner Mitte, wo sein Gewicht ist, und seinen Drehimpuls in der Ebene des Arms gibt (`frame_momentum`; bis zum 21. November hatte das zusammengefasste Modell den Impuls an der Aufteilung, so dass das Potential V des Gewichts und das erste Moment c längs eines Zyklus auseinanderliefen: V + g · c um 0,060 N s Impuls und 2,6 N senkrechte Reaktion am D2, 0,076 N s / 3,0 N am D3 und 0,077 N s / 3,2 N am D4, `testkit::weight_is_at_the_first_moment`). Das ebene Delta und der Parallel-SCARA, die nur das zusammengefasste Modell haben, tun dasselbe. Dann ist die Maschine drei Arme um ihre Gelenke und eine Punktmasse an der Plattform:
+
+```text
+m_nt = m_platform + m_payload + 3 (1 − s) m_fb
+I_b  = I_arm + L_a² (m_elbow + s m_fb)             (I_arm um das Gelenk; ohne Rotor und Getriebe)
+m_LG = m_arm l_cg + L_a (m_elbow + ½ m_fb)
+M(θ) θ̈ = τ_out + Q_g − m_nt Jᵀ J_x⁻¹ w + τ_joint
+M = I_b · 1 + m_nt JᵀJ,   Q_g,i = g m_LG cos θ_i − (m_nt + 3 (s − ½) m_fb) g J_zi
+```
+
+Das ist für die kinetische Energie des zusammengefassten Modells exakt: Die kinetische Energie ½ m_nt |J θ̇|² der Plattform ist, was M enthält, das Geschwindigkeitsglied ist m_nt p̈ der Plattform über Jᵀ mit p̈ = J θ̈ + J_x⁻¹ w, und Q_g = −∂V/∂θ mit V = (m_nt + 3 (s − ½) m_fb) g z − g m_LG Σ sin θ_i. Das Gewicht folgt nicht dem Anteil: (s − ½) m_fb vom Gewicht jedes Paars wandert vom Ellbogen zur Plattform (`weight_shift`), so dass es wie das des D2 zur Hälfte an jedem Ende wirkt. τ_joint ist die Reibung des Gelenks (Coulomb, mit tanh über `joint.friction_smoothing_rad_s` geglättet, und viskos; `effects.joint_friction`) und seine Anschläge (Federn und Dämpfer jenseits der Anschlagwinkel, `effects.hard_stops`).
+
+**Elastisches Modell** (`effects.joint_elasticity`), 15 Zustände: θ, θ̇, Rotorwinkel φ, Rotordrehzahlen, Auslenkungen der Bremsen. Jedes Gelenk ist ein `RotaryJoint`: Feder, Dämpfer, Spiel und Wirkungsgrad des Getriebes (das [Getriebe](#gearbox)) geben τ_out an den Arm, und
+
+```text
+J_rotor φ̈_i = ripple(τ_motor,i, φ_i) − τ_gear,rotor,i − τ_shaft(φ̇_i) − τ_brake,i
+```
+
+mit J_rotor, dem Rotor des Motors und der Trägheit des Getriebes am Eintrieb. **Starres Modell**, 9 Zustände (θ, θ̇, Bremsen): φ = i θ, und mit dem Moment, das der Motor über ein verlustfreies Getriebe mit masselosem Rotor auf seinen Arm gibt, d_i = i (ripple(τ_motor) − τ_shaft − τ_brake),
+
+```text
+(M + diag(λ_i i² J_rotor)) θ̈ = λ ⊙ d + Q_g − m_nt Jᵀ J_x⁻¹ w + τ_joint
+```
+
+λ_i der Verlustfaktor des Getriebes auf dem, was hindurchgeht (d_i − i² J_rotor θ̈_i), wie an den anderen Maschinen an seinem Fixpunkt genommen (`mech::settled_loss`). Vorsteuerung: das starre, verlustfreie Modell, τ_motor = (I_b θ̈ + m_nt Jᵀ p̈ − Q_g) / i + J_rotor i θ̈ mit θ̈ = J⁻¹ (p̈ − J_x⁻¹ w) und θ̇ = J⁻¹ ṗ (`feedforward_torque_moving`, das die Steuerung nimmt; `feedforward_torque` ist dasselbe in Ruhe). Die Federn der Getriebe sind nicht darin.
+
+**Statisches Halten und Stabilität.** In Ruhe hält jedes Getriebe −Q_g,i (im elastischen Modell mit der Verdrehung τ / k plus dem halben Spiel). Von konstanten Motormomenten gehalten, wie ihn die Standardprüfungen nach einem Puls halten, ist der D3 im oberen Teil seines Bereichs in seiner senkrechten Bewegungsform instabil: Die Steifigkeit von V − τ θ in der symmetrischen Form ist −1,68 N m/rad in der Mitte des Standardbereichs (868 mm unter den Schultern) und +2,64 N m/rad bei 1000 mm (`the_vertical_mode_under_constant_torques_is_unstable_high_up`). Die Lageregelkreise der Antriebe halten ihn; die verlustfreien Konfigurationen der Prüfungen legen Bereich, Startlage und Zyklus 175 mm tiefer, wo er stabil ist, damit die Energieprüfung über 10 s die Integration misst und nicht das. Ihre Anschläge behalten ihre Federn und verlieren ihre Dämpfung. Verdrehung und Spiel der Getriebe unter dem Gewicht legen die Lage der Motoren (den Sollwert der ruhenden Maschine) neben das Werkzeug: 0,66 mm am unteren Rand zwischen zwei Armen mit den mitgelieferten 2,25 Winkelminuten (`the_setpoint_slack_covers_the_sag_at_rest`, nach 0,5 s Ruhe). Daraus folgt `Machine::setpoint_slack`: Das Delta rechnet ihn beim Aufbau aus (`rest_sag`) als das Meiste, was die Verdrehung jedes Getriebes unter seinem Haltemoment plus sein halbes Spiel in beiden Richtungen, alle acht Kombinationen, die direkte Kinematik über ein Raster des Bereichs verschiebt (5 Radien, 24 Richtungen, 9 Höhen und der Boden, mit und ohne Nutzlast), plus ein Zehntel: 0,73 mm an der mitgelieferten Konfiguration, nach dem Kommentar desselben Tests (0,1 mm an den Riemenmaschinen und im starren Modell). Die Steuerung lässt eine Bahn oder Trajektorie so weit vom Werkzeug und jenseits des Bereichs oder der Hüllform beginnen, und nicht weiter: Eine Lage, die weiter als dieser Spielraum vom Start liegt, muss im Bereich liegen (`near_start`).
+
+**Trägheit der Unterarme** (`effects.forearm_inertia`, in der mitgelieferten Konfiguration an). Jedes Unterarmpaar ist ein starrer schlanker Stab vom Ellbogen c_i zur Plattform p (die beiden Stäbe eines Paars bewegen sich gleich, weil sich die Plattform nie dreht; ihre Drehung um die eigene Achse unten). Seine kinetische Energie (m/6)(|ċ|² + ċ·ṗ + |ṗ|²) ist genau die von m/6 an jedem Ende und 2m/3 in seiner Mitte, und sein Gewicht ebenso (sein Schwerpunkt ist die Mitte). Das Modell oben gilt also mit s = 1/6 und m_nt = m_platform + m_payload + 3 m_fb / 6, dazu je Bein eine Punktmasse m_mid = 2 m_fb / 3 bei (c_i + p) / 2:
+
+```text
+J_m,i = (J + ∂c_i/∂θ_i e_iᵀ) / 2                 (die Jacobi-Matrix der Mitte; e_i der Einheitsvektor des Arms i)
+M    += Σ_i m_mid J_m,iᵀ J_m,i
+v    += Σ_i m_mid J_m,iᵀ (J_x⁻¹ w + ∂²c_i/∂θ² θ̇_i²) / 2
+Q_g  −= Σ_i m_mid g (J_m,i)_z
+```
+
+(`Delta::load_n`, das den Anteil jeder Punktmasse aus ihrer Jacobi-Matrix aufbaut). Mit waagerechten Armen in der Mitte verschieben sich die Stäbe nur, und beide Modelle geben für eine senkrechte Beschleunigung dasselbe Moment; seitlich mit 1 m/s ist die kinetische Energie der Stäbe 0,313 J gegen 0,376 J zusammengefasst. Im mitgelieferten Adept-Zyklus (`sim-cli analyze delta-d3`) gibt das zusammengefasste Modell 2,5 % mehr effektives Moment auf Motor 1 (2,570 gegen 2,508 N m; Spitze 7,170 gegen 7,055 N m) und 1,8 % mehr auf die Motoren 2 und 3 (1,549 gegen 1,522 N m).
+
+**Die Eigendrehung der Stäbe** (mit `effects.forearm_inertia`: der Rest der Trägheit desselben starren Körpers, darum kein eigener Schalter). Das Parallelogramm hält die Ebene eines Paars durch die Achse a_i des Ellbogens (fest, längs der Tangente der Basis) und den Unterarm u_i = p − c_i, jeder Stab dreht sich also um seine eigene Achse wie diese Ebene. Mit σ = a_i · u_i, n = a_i · (u̇_i × u_i) und L = L_b ist die Eigendrehung
+
+```text
+s_i = −σ n / (L (L² − σ²)) = g_i · q̇,   g_i = −σ / (L (L² − σ²)) J_u,iᵀ (u_i × a_i)     (J_u,i = J − ∂c_i/∂q)
+M += Σ_i I_s g_i g_iᵀ,   v += Σ_i I_s (ṡ_i,0 g_i + s_i J_u,iᵀ (u̇_i × u_i) / L³)
+```
+
+nach Kanes Gleichungen mit der Winkelgeschwindigkeit e × ė + s e des Stabs (e = u / L) und seinem Drehimpuls I s e um seine Achse; ṡ_i,0 ist die Rate der Eigendrehung ohne Beschleunigung der Koordinaten. I_s ist das Doppelte von `mass.forearm_rod_spin_inertia_kgm2` (der Schlüssel gilt einem Stab), die kinetische Energie I_s s² / 2 (`Delta::add_spin`, `rod_spin`). Wo ein Unterarm rechtwinklig zur Achse seines Ellbogens liegt (σ = 0: in der Mitte, oder ein Bein, dessen Ebene die Plattform enthält), drehen sich seine Stäbe nicht um sich. Bei (0; 0,1; −0,8) mit 1 m/s rechtwinklig zum Unterarm des Beins 1 drehen sich die Stäbe des Beins 1 mit 0,1114 rad/s. Im Adept-Zyklus (auf y = 0, die Stäbe des Beins 1 drehen sich also nie) ändern die 1,3e-5 kg m² je Stab das Spitzenmoment des Motors 1 um 3e-4 N m (7,0553 gegen 7,0549 N m) und die effektiven Momente um weniger als 1e-6 N m: vernachlässigbar, wie von einem schlanken Stab zu erwarten.
+
+**Biegende Arme** (`effects.link_elasticity`, in der mitgelieferten Konfiguration aus), 12 weitere Zustände nach den Bremsen: die Biegung δ_i und ihre Rate, dann der Versatz y_i und seine Rate. Jeder Oberarm biegt sich in der Ebene, in der er dreht; der Winkel des Ellbogens ist θ_i + δ_i, und eine Feder k_b = 3 E I / L_a (die Spitzendurchbiegung F L³ / (3 E I) eines Kragarms als Drehung um die Schulter) mit einem Dämpfer c_b (`[upper_arm]`) verbindet ihn mit der Wurzel des Arms. Das Rohr des Arms bleibt bei der Wurzel, der Ellbogen und alles dahinter bewegt sich mit dem Winkel des Ellbogens:
+
+```text
+I_arm θ̈_i = τ_out,i + g m_arm l_cg cos θ_i + k_b δ_i + c_b δ̇_i + τ_joint,i
+M_d(θ + δ, y) (θ̈ + δ̈, ÿ) = Q_d − v_d − (k_b δ + c_b δ̇, k_l y + c_l ẏ)   (der Ellbogen und alles dahinter, bei Winkeln und Versätzen der Ellbogen)
+```
+
+und aus dieser Ebene heraus bewegt sich der Ellbogen um y_i längs seiner Achse a_i, auf der seitlichen Steifigkeit k_l = 3 E I / L_a³ des Rohrs mit einem Dämpfer c_l (`upper_arm.lateral_stiffness_n_m`, `lateral_damping_n_s_m`). Der Ellbogen ist dann c_i + y_i a_i: Die Kinematik nimmt das mit (direkte und inverse Kinematik mit den versetzten Ellbogen, `Legs::forward_moved`, `inverse_moved`), und die Jacobi-Matrix der Plattform nach den Versätzen ist J_x⁻¹ diag(u_i · a_i) (`Legs::jacobians`), ein Versatz schiebt die Plattform also nur, wo der Unterarm nicht rechtwinklig zur Achse steht. M_d ist 6 × 6: jede Punktmasse (Plattform, Mitten der Stäbe, die Ellbogenmasse auf den Versätzen) mit ihrer Jacobi-Matrix in (θ + δ, y), dazu die Eigendrehung der Stäbe. Die Kinematik (Werkzeug, Konditionszahl, Szene, Kollisionskörper) nimmt Winkel und Versätze der Ellbogen; das Signal des Armwinkels, die Anschläge und das Getriebe die des Gelenks. In Ruhe ist δ = Q_d / k_b und y = Q_y / k_l (drei Runden ab y = 0; Q_y ändert sich mit y kaum). Der Verlust beider Dämpfer ist `power.arm_bending`, die Energie beider Federn elastische Energie. Die Vorsteuerung bleibt die des starren Modells. Im Adept-Zyklus wächst der Schleppfehler von 1,13 auf 2,28 mm, der Fehler im Verweilen von 0,18 auf 0,23 mm, das effektive Moment des Motors 1 von 2,508 auf 2,534 N m. Die Versätze aus der Ebene heraus tragen wenig bei: Mit einer von 4e5 auf 1e8 N/m erhöhten seitlichen Steifigkeit bleiben die Zahlen auf 0,5 % (Fehler im Verweilen 0,228 gegen 0,229 mm; der Zyklus läuft auf y = 0, wo der Unterarm des Beins 1 rechtwinklig zu seiner Achse steht).
+
+**Der eigene Anteil des Rohrs und die Verdrillung am Ellbogen** (`effects.arm_tube_inertia`, mit `link_elasticity`; im Auslieferungszustand aus). Das Rohr biegt sich in der statischen Form eines Kragarms unter einer Spitzenlast, ψ(ξ) = (3ξ² − ξ³)/2, ψ(L) = 1 am Ellbogen, der einen Eigenform, die zu den 3 E I der Federn passt (Rayleigh; `beam::STATIC_SHAPE_MASS`): 33/140 seiner Masse (∫ψ²) bewegen sich mit der Biegung des Ellbogens, also gehen 33/140 m L_a² seiner Trägheit um die Schulter und 3/8 m L_a seines ersten Moments (womit sein Gewicht die Form antreibt, ∫ψ) von der Wurzel an den Ellbogen. Vom Arm gehört so viel zum Rohr, wie seine Trägheit einem gleichmäßigen Rohr zulässt, m = min(m_arm, 3 I_arm / L_a²), der Rest ist eine Nabe auf der Achse der Schulter. Seine kinetische Energie, seine Querschnitte bei s θ' + ψ(s) L_a δ', ist m L_a² (θ'²/3 + 2 · 11/40 θ'δ' + 33/140 δ'²) / 2: In θ und dem Winkel e = θ + δ des Ellbogens behält die Wurzel I_arm − 33/140 m L_a² − 2B und ist durch B θ' e', B = (11/40 − 33/140) m L_a², mit dem Ellbogen verbunden, was die Gleichungen der Gelenke und der Ellbogen gemeinsam lösen; der als Ganzes gedrehte Arm behält beide Summen. (Nur den Anteil der Eigenform an der Trägheit ohne B zu verschieben, wie zuvor, legt die Eigenschwingungen der Getriebe etwa 40 % zu niedrig.) Aus der Ebene heraus bewegen sich 33/140 seiner Masse mit dem Versatz y des Ellbogens, und der Ellbogenblock dreht mit der Spitzenneigung 3/2 y / L_a des Rohrs um die Normale des Arms: Seine Trägheit der Verdrillung (`mass.elbow_twist_inertia_kgm2`, plus der Anteil der Unterarme an den Stabenden, s m_fb (spacing/2)²) zählt auf y als J (1,5 / L_a)². Standardarm (ganz ein gleichmäßiges Rohr, 0,9 kg): 0,03394 kg m² und 0,135 kg m an den Ellbogen, B = 0,005657 kg m² (die Wurzel behält 0,002743 und 0,045), die seitliche Masse 0,383 + 0,212 + 0,0064 = 0,602 kg, was die seitliche Eigenschwingung der Ellbogen von sqrt(4e5 / 0,383) / 2π = 162,6 Hz auf 129,7 Hz senkt. Die Verdrillung dreht die Stabenden am Ellbogen gegensinnig längs des Arms; ihr Mittel, dem die Plattform folgt, bleibt (in erster Ordnung bewegt sich die Plattform nicht). Im Adept-Zyklus mit den biegenden Armen hebt der Anteil des Rohrs den Schleppfehler von 2,28 auf 2,32 mm und den Fehler im Verweilen von 0,229 auf 0,235 mm (beides auf diese Stellen wie mit der früheren Form).
+
+*Die Form gegen den exakten Balken.* Bis zum 22. November nahm das Rohr die Form der ersten exakten Eigenform (∫φ² = 1/4, ∫φ = 0,3915, ∫ξφ = 0,2844, Spitzenneigung 1,3765) mit der statischen Steifigkeit 3 E I / L, ein Paar, das nicht zusammenpasst. Gegen den exakten Kragarm nach Euler-Bernoulli mit dem Ellbogen (und aus der Ebene heraus dessen Trägheit der Verdrillung) an der Spitze, an der Wurzel eingespannt (`beam::cantilever_first_frequency`, die charakteristische Gleichung; 1,247917 für eine Spitzenmasse gleich der des Balkens, wie bei Blevins), las es die Eigenfrequenzen des Arms an D3 und D4 um 0,88 % (in der Ebene) und 0,82 % (daraus heraus) zu niedrig, am H4 um 0,98 und 0,95 %, und die Durchbiegung des Arms unter seinem eigenen Gewicht und dem des Ellbogens um 2,1 % (D3, D4) und 2,3 % (H4) zu hoch: Das Gewicht trieb die Form mit 0,3915 m, wo der statische Balken 3/8 hat. Die statische Form liest die Eigenfrequenzen um +0,19 / +0,15 % (D3, D4) und +0,25 / +0,235 % (H4, seine Stäbe seit dem 14. Dezember 2026 im Abstand von 60 mm) von oben, wie es Rayleigh tut, und die Durchbiegung exakt (Tests `the_tubes_mode_and_sag_are_the_exact_cantilevers`, D3 und H4; `the_exact_cantilever_with_a_tip_mass_has_the_textbook_frequency`). Die Armbiegung des Gelenkbaukastens behält die exakte Eigenform mit ihrer eigenen modalen Steifigkeit (βL)⁴/4 E I / L³, was ebenfalls zusammenpasst.
+
+**Resonanz** (`Machine::modes`, `resonance_hz`, `mode_shape`; worauf `effects.shaper_follows_pose` den Input Shaper stellt). Die Eigenformen mit den von ihren Lageregelkreisen gehaltenen Motoren: je Arm die Feder k_g des Getriebes (mit `joint_elasticity`) vom gehaltenen Rotor zur Wurzel des Arms, die Biegefeder k_b (mit `link_elasticity`) von der Wurzel zum Ellbogen, die seitliche Feder k_l auf dem Versatz des Ellbogens, die Wurzel I_arm und alles dahinter die Massenmatrix M_d bei Winkeln (und Versätzen) der Ellbogen. Die Koordinaten (Wurzeln, Winkel der Ellbogen, Versätze) mit der Nachgiebigkeit je Arm K⁻¹ = [[1/k_g, 1/k_g], [1/k_g, 1/k_g + 1/k_b]] und 1/k_l (eine starre Feder 0): mit M = L Lᵀ (Cholesky) die Eigenwerte μ = 1/ω² des symmetrischen Lᵀ K⁻¹ L durch Jacobi-Rotationen, das μ = 0 einer starren Verbindung weggelassen (`arm_modes`). Der Dämpfungsgrad jeder Eigenform ist vᵀCv / (2 ω vᵀMv) mit C, den Dämpfern der Getriebe, der Biegung und des seitlichen Versatzes (die gemischten Glieder einer nicht proportionalen Dämpfung weggelassen). 3 Eigenformen nur mit den Getrieben, 6 nur mit der Biegung, 9 mit beiden; `resonance_hz` ist die niedrigste. Die Steifigkeit der Schwerkraft (einige N m/rad) und das Spiel sind weggelassen. Mit starren Getrieben und Armen gibt es keine. Das k_g des Getriebes ist K1, seine Steifigkeit für die Bewegungen, die die Eigenform anregen (Verdrehungen über etwa 1e-3 rad); mit `gearbox_lost_motion` und einem `hysteresis_rad` ungleich null ist seine Steifigkeit bei kleinen Amplituden K1 + σ = 2 K1 ([Getriebe](#gearbox)), eine kleine Schwingung liegt also etwa 41 % höher: Am mitgelieferten D3 (der die Hysterese hat) werden bei (0; 0; −0,75) m aus 51,24 / 51,24 / 84,74 Hz 72,46 / 72,46 / 119,84 Hz (`sim-cli modes delta-d3`). `Machine::modes` gibt K1 der großen Amplituden an (was ein Shaper für das eigene Schwingen der Bewegung nimmt), `Machine::modes_small_amplitude` dieselben Eigenformen mit K1 + σ (was ein Shaper für das Nachschwingen unter etwa 1e-4 rad am Gelenk nimmt; das Delta H4 mit vier Armen tut dasselbe für die vier Eigenformen seiner Arme, die seines Verstärkers unverändert, wird aber ohne Hysterese ausgeliefert, `the_small_amplitude_modes_stand_sqrt_two_above_the_large_ones_with_hysteresis` in seiner Crate; die anderen Maschinen geben `modes` zurück). In der Mitte mit waagerechten Armen ist die niedrigste die seitliche Eigenform der Plattform (zweimal): die Unterarme zusammengefasst, 38,76 Hz allein auf der Biegung (senkrecht: 68,39 Hz), 28,14 Hz allein auf Getrieben von 35 752,6 N m/rad (der Steifigkeit, die die Konfiguration bis zum 14. November 2026 hatte und die der Test für seine Handrechnung behält). Dort steht jeder Unterarm rechtwinklig zu seiner Achse, die Versätze der Ellbogen schwingen also für sich: zusammengefasst sqrt(k_l / (m_elbow + s m_fb)) / 2π = 126,48 Hz dreimal; mit den Stäben, deren Mitten sich auch mit der Plattform bewegen, 147,35 Hz für alle drei Ellbogen in derselben Umlaufrichtung und bis zu 0,3 % mehr für die beiden, die an die seitlichen Eigenformen koppeln.
+
+### Signale
+
+`arm.<k>.angle` (rad), `gearbox.<k>.output_torque` (N m; elastisch: das Moment der Feder am Arm, starr: λ (d − i² J_rotor θ̈)), `kinematics.condition`. Effektansichten: die [Aufteilung des Moments](#torque-breakdown) je Motor mit Trägheit = ((M θ̈ + Geschwindigkeitsglied)_k + i² J_rotor θ̈_k) / i, Schwerkraft = −Q_g,k / i, Reibung = Welle + Bremse + Getriebeverlust am Rotor + Gelenkreibung / i; die Verlustleistungen `power.joint_<k>`, `power.shaft_<k>`, `power.gearbox_<k>`, `power.hard_stops`, `power.other` (Welligkeit), mit biegenden Armen `power.arm_bending`; die Energien. Mit biegenden Armen trägt das Gelenk das Rohr und die Feder: Schwerkraft = −(g m_arm l_cg cos θ + Q_d) / i, Trägheit der Rest des Federmoments. Die Gelenke werden als drehende Reibkontakte `joint.<k>` angeboten (Signale `joint.<k>.friction_speed` in rad/s am Arm, `_coulomb`, `_viscous`, `_stiction` in N m, `_load_scale` 1): Die Reibungsansicht zeichnet ihr Moment über der Winkelgeschwindigkeit bis zur Höchstdrehzahl des Motors durch die Getriebeübersetzung. Jedes Getriebe erwärmt sich mit `effects.part_heating` (`temperature.gearbox_<k>`) und folgt mit `effects.thermal_feedback` seiner Temperatur.
+
+`Machine::scene_point` ist die Mitte der Plattform: Das Koordinatensystem der Maschine ist das der Szene. Die Szene: Grundplatte, je Arm ein Quader für Motor und Getriebe mit einem vom Rotorwinkel gedrehten Balken, der Arm (bis zu seinem Ellbogen, gebogen oder nicht) und die beiden Stäbe seines Unterarmpaars als Strecken, die Plattform als Quader, die Nutzlast darunter. Die Kollisionskörper sind Plattform und Nutzlast als Quader und jeder Unterarmstab und jeder Oberarm als Kapsel längs seiner gezeichneten Strecke, mit der halben gezeichneten Breite (6 mm bei einem Stab, 20 mm bei einem Arm). Ein Hindernis, in das ein Oberarm läuft, ist ein Zusammenstoß wie jeder andere.
+
+Nicht modelliert: der Anteil des Rohrs an den Biegeformen über seine erste Kragarmform und seine statische Steifigkeit 3 E I / L hinaus (eine Form für beides), die Elastizität von Stäben und Kugelgelenken (für kein Produkt sind Zahlen veröffentlicht), Reibung in den Kugelgelenken (in der Gelenkreibung zusammengefasst), die Kegelwinkel der Kugelgelenke (dafür stehen die Anschläge und der Arbeitsbereich), Kollisionen zwischen den Gliedern, eine vierte Achse (siehe den [D4](#delta-picker-d4)).
+
+## Delta-Picker D2
+
+Quelle: [`sim-netlist/src/linkage.rs`](../../crates/sim-netlist/src/linkage.rs) (die Crate liest ihre Tabellen dort hinein; der Koppelknoten einer Maschinendatei mit zwei Armen baut dieselbe Maschine). Das ebene Delta: zwei Arme in der senkrechten x-z-Ebene, ihre Schulterachsen längs y bei x = ±R, jeder mit einem Unterarmpaar bis zu einer Platte, die ihre Orientierung behält (ein Fünfgelenk, dessen untere Glieder Parallelogramme sind, wie der D2 von Codian oder der zweiachsige FlexPicker von ABB). Das Werkzeug ist die Mitte p = (x, z) der Platte, z von den Schulterachsen nach oben. Die Gleichungen sind die des [D3](#delta-picker-d3) mit zwei Beinen bei φ = 0° und 180° und y = 0; Bein i zeigt längs s_i x (s_1 = +1, s_2 = −1):
+
+```text
+Ellbogen    c_i(θ) = (s_i (e + L_a cos θ), −L_a sin θ)
+invers      x′ = s_i x,  A = −2 L_a (x′ − e),  B = 2 L_a z,  C = (x′ − e)² + z² + L_a² − L_b²,  θ = 2 atan((−B − sqrt(A² + B² − C²)) / (C − A))
+direkt      der untere der beiden Punkte im Abstand L_b von beiden Ellbogen (zwei Kreise)
+Jacobi      2 × 2: J_x Zeilen u_i = p − c_i, J_q = diag(u_i · ∂c_i/∂θ_i), J = J_x⁻¹ J_q; Konditionszahl aus den Eigenwerten von JᵀJ in geschlossener Form
+Dynamik     m_nt = m_plate + m_payload + 2 (1 − s) m_fb,  M = I_b · 1 + m_nt JᵀJ   (I_b wie beim D3)
+            Gewicht: Q_g,i = g m_LG,w cos θ_i − m_w g J_zi,  m_LG,w = m_arm l_cg + L_a (m_elbow + m_fb / 2),  m_w = m_plate + m_payload + m_fb
+```
+
+Die Gelenke, das elastische und das starre Modell (10 und 6 Zustände), die Vorsteuerung, die Signale (`arm.1/2.angle`, `gearbox.1/2.output_torque`, `kinematics.condition`), die Effektansichten, die Erwärmung der Bauteile und die Ablehnungen (`error-delta-*`) sind die des D3. **Arbeitsbereich**: das Band |x| ≤ `workspace.half_width_m` unter `top_z_m`, sein Boden ein Bogen durch beide Ränder `height_edge_m` und die Mitte `height_centre_m` unter der Oberkante. **Statisches Halten und Stabilität**: Von konstanten Motormomenten gehalten ist die senkrechte Form der Platte im oberen Teil des Bereichs instabil, −3,778 N m/rad in der Mitte des Standardbereichs (638,5 mm unter den Schultern), +7,428 N m/rad bei 788,5 mm; die seitliche Form ist stabil (13,714 und 19,125 N m/rad; das Gewicht der Unterarme zur Hälfte an jedem Ende). Die verlustfreien Konfigurationen der Standardprüfungen legen Bereich, Start und Zyklus 150 mm tiefer. `Machine::setpoint_slack` ist `rest_sag` über 41 Spalten des Bereichs: 0,340 mm mit dem mitgelieferten SP+ 100 und seinen 2,25 Winkelminuten Spiel (in der Simulation in Ruhe in sechs Lagen höchstens 0,287 mm gefunden, `the_setpoint_slack_covers_the_sag_at_rest`). Das D2 gibt keine Eigenformen an.
+
+Das Modell nimmt die Platte als waagerecht gehalten. Die 3D-Ansicht zeichnet jedes Unterarmpaar als zwei Stäbe im Abstand längs y, wie beim D3; in der Ebene braucht eine Platte auf zwei Beinen ein Parallelogramm in der x-z-Ebene (oder ein drittes Glied), das sie am Drehen um y hindert, was wirkliche D2 haben. Die Szene: ein Grundträger, je Arm ein Quader für Motor und Getriebe mit dem Rotorbalken, der Arm, die beiden Stäbe, die Platte und die Nutzlast; die Kollisionskörper sind die Platte und die Nutzlast. Nicht modelliert: die Drehträgheit der Unterarme (die Stäbe des D3 haben sie, `effects.forearm_inertia`), elastische Glieder, Reibung in den Kugelgelenken, Kollisionen zwischen den Gliedern.
+
+## Linear-Delta
+
+Quelle: [`machine-delta-linear/src/lib.rs`](../../crates/machine-delta-linear/src/lib.rs), mit den Bauteilen Riemen, Führung, Kupplung und Motor der Einzelachse. Die Parallelkinematik ist die des D3, die Arme durch Wagen auf senkrechten Säulen ersetzt (wie der Tripod EXPT von Festo und die Kossel-Drucker); die Dynamik steht auf der Stufe des D3 (Codourey 1998, Olsson 2009).
+
+Drei Säulen stehen bei den Azimuten φ_i = 0°, 120°, 240° am Säulenradius R. Jede trägt einen Wagen an einer Zahnriemenachse; ein Parallelogramm aus zwei Stäben der Länge L verbindet ihn mit einer Platte vom Radius r, die waagerecht bleibt. Die Säulen stehen aufrecht oder neigen sich um α = `geometry.column_incline_deg`, positiv mit den oberen Enden zur Achse der Maschine (ein Tripod, dessen Säulen sich darüber treffen), negativ von ihr weg. Das Werkzeug ist die Mitte p = (x, y, z) der Platte, in einem Koordinatensystem mit dem Ursprung auf der Säulenachse bei z = 0 und z nach oben (die Platte arbeitet unter 0). h_i ist der Weg des Wagens i längs seiner Säule ab z = 0 (aufrecht: die Höhe seines Gelenks), x_i = h_i − h_min seine Stelle im Hub. Weil sich die Platte nie dreht, ist e = R − r, beide bei z = 0 gemessen.
+
+### Kinematik
+
+```text
+Säule       d_i = (−sin α cos φ_i, −sin α sin φ_i, cos α)
+Gelenk      c_i = (e cos φ_i, e sin φ_i, 0) + h_i d_i
+Bedingung   |p − c_i|² = L²
+invers      h_i = q_i · d_i + sqrt(L² − ρ_i²),   q_i = p − c_i(0),   ρ_i = |q_i − (q_i · d_i) d_i|   (Wagen über der Platte)
+direkt      der Punkt im Abstand L von allen drei Gelenken (Trilateration), der untere der beiden
+Jacobi      J_x ṗ = J_q ḣ,   J_x Zeilen u_i = p − c_i,   J_q = diag(u_i · d_i),   ṗ = J ḣ,   J = J_x⁻¹ J_q
+            J_x p̈ = J_q ḧ + w,   w_i = −|ṗ − d_i ḣ_i|²
+```
+
+ρ_i ist der Abstand der Platte von der Gelenklinie der Säule i; aufrecht (α = 0, d_i = e_z) ist es der waagerechte Abstand sqrt((x − e cos φ_i)² + (y − e sin φ_i)²) und h_i = z + sqrt(L² − ρ_i²), die Formeln der senkrechten Maschine auf das Bit (ein Test vergleicht sie).
+
+Aufrecht hebt das gleiche Heben aller drei Wagen die Platte ebenso: Die z-Zeile von J hat die Summe 1, die x- und y-Zeilen 0 (geneigt nicht: Die Gelenke bewegen sich dann auch zur Achse hin oder von ihr weg). Die Konditionszahl von J ist das Signal `kinematics.condition`, wie beim D3 von `singularity` beurteilt; der Standardbereich hat bis 3,98 (am unteren Rand, einer Säule gegenüber), die Mitte 3,15: Ein Meter Wagenweg bewegt die Platte weiter zur Seite als nach oben.
+
+**Arbeitsbereich** (`Machine::unreachable`): ein Zylinder vom Radius `workspace.radius_m` von `workspace.bottom_z_m` bis `top_z_m`; die Achsbereiche sind der Quader darum. Ein Ziel außerhalb (`error-delta-outside-envelope`), außer Reichweite der Stäbe (`-out-of-reach`), wo ein Stab in einem größeren Winkel zu seiner Säule stünde als `workspace.max_rod_angle_deg` (`error-delta-linear-rod-angle`: ρ_i > L mal dem Sinus davon; aufrecht der Winkel zur Senkrechten), wo ein Wagen seinen Hub von `geometry.carriage_top_m` − `stroke_m` bis `carriage_top_m` verließe (`error-delta-linear-carriage-stop`), oder mit einer Konditionszahl über `workspace.max_condition_number` (`-singularity`) wird mit seinem Grund abgelehnt.
+
+### Dynamik
+
+Die Masse m_rod jedes Stabpaars wird geteilt: Ein Anteil s (`mass.rod_carriage_share`, als Vorgabe 1/2) bewegt sich mit seinem Wagen, der Rest mit der Platte. Die Drehträgheit der Stäbe ist weggelassen. Dann ist
+
+```text
+m_c  = m_carriage + s m_rod,   m_nt = m_plate + m_payload + 3 (1 − s) m_rod
+M(h) ḧ = F_belt + Q_g − m_nt Jᵀ J_x⁻¹ w − F_guide + F_stop
+M = m_c · 1 + m_nt JᵀJ,   Q_g,i = −g m_c cos α − m_nt g J_zi
+```
+
+exakt für das zusammengefasste Modell wie beim D3 (V = g (m_nt z + m_c cos α Σ h_i)): Das Gewicht des Wagens wirkt mit m_c g cos α auf seinen Riemen, der Rest, m_c g sin α, auf seine Führung. Jede Säule ist eine Riemenachse wie an der [Einzelachse](#single-axis), aufrecht mit ihrem Motor oben: Abschnitt 1 läuft von der Motorscheibe gerade hinunter zum Wagen (Länge span + stroke − x), Abschnitt 2 von der Motorscheibe hinunter um eine Umlenkrolle und hinauf zum Wagen (3 span + stroke + x); der Riemen zieht den Wagen mit T₁ − T₂ hinauf und dreht die Scheibe mit r (m₂ − m₁), den Materialkräften der [Riemenabschnitte](#belt-sections). Die Führung jedes Wagens ist ein [LuGre-Kontakt](#guide-friction-lugre). Ihre Last quer zur Schiene ist, was der Zug der Stäbe und das Gewicht des Wagens rechtwinklig zur Säule haben:
+
+```text
+Platte          m_nt p̈ = −m_nt g e_z − J_xᵀ λ        (Kraft des Stabpaars i auf seinen Wagen: λ_i u_i)
+Führungslast    G_i = |f_i − (f_i · d_i) d_i|,   f_i = λ_i u_i − m_c g e_z
+```
+
+mit p̈ = J ḧ + J_x⁻¹ w aus der Beschleunigung der Wagen im Zustand (`carriage.<i>.guide_load`, damit die Prüfurteile die höchste Last des Zyklus beurteilen). Der Wagen bewegt sich nur längs seiner Säule: Seine eigene Beschleunigung belastet den Riemen, nicht die Führung. Aufrecht in Ruhe ist G_i = |λ_i| ρ_i.
+
+**Momente auf die Führung.** Wo die Gelenke des Stabpaars um o = a d_i + b e_r + c e_t neben der Mitte der Führung stehen (`geometry.rod_joint_along_m`, `rod_joint_outward_m`, `rod_joint_tangent_m`; e_t die Tangente der Säule, e_r = e_t × d_i), hat der Zug darum das Moment M = o × λ_i u_i, Mx = M · d_i, My = M · e_t, Mz = M · e_r (die Achsen von Festo; Signale `carriage.<k>.guide_moment_x/y/z`, nur mit einem Versatz angeboten). Die Kombination des Katalogs F/F_max + Σ M_j/M_j,max ≤ 1 ergibt die äquivalente Last
+
+```text
+P_i = G_i + F_max Σ_j |M_j| / M_j,max          F_max = ratings.guide_max_load_n, M_j,max = ratings.guide_moment_x/y/z_nm
+```
+
+über die Momente, die einen Grenzwert haben. P_i ist die Führungslast und die Last der Reibung. Die mitgelieferten Versätze sind 0 (ein `[estimate]`: der Zug durch die Mitte).
+
+**Reibung mit der Last.** Mit `effects.load_dependent_friction` folgt der Faktor x_i der LuGre-Kraft jeder Führung P_i, während die Platte beschleunigt. Diese Last enthält die Beschleunigung, die die Reibung selbst ändert, x wird also an seinem Fixpunkt x = G(x) genommen (`scales_at`, `mech::settled_loss`, ab den Faktoren in Ruhe): Die Faktoren geben die Reibung, die Reibung die Beschleunigung der Wagen (elastisch: das Gleichgewicht der Wagen mit den Riemenkräften, wie sie sind; starr: das starre Modell neu gelöst, mit den Getriebeverlusten), diese das p̈ der Platte und die Last der Führungen, die Last die Faktoren. Der Faktor skaliert die Kraft der Borsten, F = x (σ₀ s + σ₁ ṡ) + b v mit dem ṡ der Werte ohne Last, das viskose b v unskaliert; bei stetigem Gleiten sind das x g(v) + b v. Die Werte gelten für die Führung unter ihrer Vorspannung allein. Die Anschläge sind Federn und Dämpfer jenseits des Hubs.
+
+**Elastisches Modell** (`effects.belt_stretch`), 25 Zustände: h, Scheibenwinkel, Rotorwinkel, ihre Geschwindigkeiten, die Reibzustände der Führungen, die Bremsen und die Zeit, die ein Riemenabschnitt ohne Spannung war (`belt.slack_time`, wie an der Einzelachse). Die Scheibe: J_pulley ä = τ_gear,out + r (m₂ − m₁); der Rotor wie an der Einzelachse, hinter der Kupplung (oder dem Getriebe). **Starres Modell**, 12 Zustände (h, ḣ, Reibung, Bremsen): x = r a, Rotor = i a, und
+
+```text
+(M + diag(J_pulley / r² + λ_i i² J_rotor / r²)) ḧ = λ ⊙ d + Q_g − m_nt Jᵀ J_x⁻¹ w − F_guide + F_stop,   d_i = i (ripple(τ_i) − τ_shaft − τ_brake) / r
+```
+
+λ_i der Verlustfaktor des Getriebes, wie an den anderen Maschinen an seinem Fixpunkt genommen (`mech::settled_loss`). Vorsteuerung: das starre, verlustfreie Modell, τ_k = ((m_c + J_pulley / r²) ḧ_k + m_nt (Jᵀ p̈)_k − Q_g,k) r / i + J_rotor i ḧ_k / r mit ḧ = J⁻¹ (p̈ − J_x⁻¹ w) (`feedforward_torque_moving`). `rigid_tensions` teilt die Kraft F = m_c ḧ_k + m_nt (Jᵀ p̈)_k − Q_g,k jedes Wagens so auf seine beiden Abschnitte auf, dass der Riemen seine Länge behält: T₁ = P + F L₂ / (L₁ + L₂), T₂ = P − F L₁ / (L₁ + L₂).
+
+**Statisches Halten.** In Ruhe hält jeder Riemen −Q_g,i: in der Mitte das Gewicht des Wagens und ein Drittel dessen der Platte, 22,07 N mit den Standardmassen (`the_belts_hold_the_carriages_and_the_plates_weight_through_the_jacobian`). Von konstanten Motormomenten gehalten ist die hängende Platte seitlich stabil (sie steigt in zweiter Ordnung, wenn sich zwei Wagen auseinanderbewegen) und in der senkrechten Form indifferent, die verlustfreien Konfigurationen der Standardprüfungen behalten also den Standardbereich. Die Dehnung der Riemen und die Verdrehung der Kupplungen legen die Lage der Motoren in Ruhe 0,01 bis 0,02 mm neben das Werkzeug; `setpoint_slack` wird wie beim D3 über ein Raster des Bereichs ausgerechnet (`rest_sag`) und bleibt bei der Vorgabe 0,1 mm.
+
+**Grenzwerte der Führung** (`Machine::rating_checks`): `guide-load` je Wagen, das höchste `carriage.<i>.guide_load` gegen `ratings.guide_max_load_n`, und `guide-life`, aus der Schädigungsrate `carriage.<i>.guide_damage_rate` = 3600 |ḣ_i| (G_i / C)³ / 50 km je Stunde (die Lebensdauer des Katalogs L10 = (C / G)³ 50 km, mit der Geschwindigkeit des Wagens verbraucht, C `ratings.guide_dynamic_load_rating_n`), die Lebensdauer 1 / ihr Mittel über den Durchlauf, gegen `ratings.required_life_h`. Die allgemeinen Führungsprüfungen folgen einer Werkzeugachse (`axis.<id>.guide_load`), was ein Wagen nicht ist. Das Lager der Scheibenwelle (`pulley-bearing-life`) und die Zähne des Riemens (`belt-tooth-load`) beurteilen die allgemeinen Prüfungen aus `pulley.<i>.radial_load` und dem Abtriebsmoment der Kupplung.
+
+**Erwärmung der Bauteile** (effects.part_heating): Jede Führung erwärmt sich mit ihrem Reibverlust `power.guide_<i>`, jeder Riemen mit seinem Dämpfungsverlust `power.belt_<i>` und jedes Getriebe, wo eine Konfiguration eines anstelle der Kupplungen hat, mit `power.gearbox_<i>` (`thermal_parts`); die 3D-Ansicht färbt den Wagen, den Riemen (und das Getriebe) nach seiner Übertemperatur. Ein Riemen ist ein Knoten: Wärmewiderstand zur Luft R = 1 / (h · 2 w L) über beide Seiten (h `belt.convection_w_m2_k`, w `ratings.belt_width_mm`, L die Länge der Schleife ohne die Zähne im Eingriff), Kapazität C = ρ L c_p (`belt.specific_heat_j_kg_k`), Zeitkonstante R C. Mit effects.thermal_feedback folgt die viskose Reibung jeder Führung ihrer eigenen Temperatur, der Wirkungsgrad jedes Getriebes der seinen (je Säule ein `Lugre` und ein `Gearbox`); das Erwärmen der Riemen ändert nichts. Mit effects.belt_pulley_conduction (im Auslieferungszustand an) gibt der Riemen auch Wärme an seine beiden Scheiben ab, über die halbe Umschlingung π r, mit der er auf jeder liegt, aus seiner Mitte durch seine halbe Dicke: G = 2π r w k / (t/2) parallel zur Luft, R = 1 / (h · 2 w L + G) (`belt.thickness_m`, `belt.thermal_conductivity_w_m_k`); im Auslieferungszustand 0,2316 W/K neben den 1,0422 W/K der Luft (22 %), R = 0,785 statt 0,960 K/W und τ = 148 statt 181 s, der Riemen stellt sich bei gleichem Verlust also 18 % kühler ein (Test `a_belt_gives_heat_to_its_pulleys_through_the_wrap`). Der Wärmeweg ist quasistationär: Die eigene Leitungszeit des Riemens durch seine halbe Dicke, (t/2)² ρ c_p / k ≈ 20 s, ist lang gegen einen Umlauf der Schleife, die Oberfläche jedes Abschnitts behält also den mittleren Gradienten des Riemens. Die Scheiben erwärmen sich nicht: Sie sitzen in den Endgehäusen der Achse bei Lufttemperatur; der Widerstand des Kontakts selbst (PU auf Aluminium, einige kW/(m² K) gegen 133 W/(m² K) durch die halbe Dicke) ist weggelassen.
+
+### Signale
+
+Je Säule k: `carriage.<k>.height` (m), `belt.<2k−1>.tension` und `belt.<2k>.tension` (N; starr: die Vorspannung), `pulley.<k>.radial_load` (T₁ + T₂, beurteilt von `gearbox-radial-load`), `carriage.<k>.guide_load` (N), `gearbox.<k>.output_torque` (N m, beurteilt von `pulley-torque`); `kinematics.condition`; `belt.slack_time` (s, elastisches Modell). Effektansichten: die [Aufteilung des Moments](#torque-breakdown) je Motor mit Trägheit = r / i ((M ḧ + Geschwindigkeitsglied)_k + (J_pulley + i² J_rotor) / r² ḧ_k), Schwerkraft = −r / i Q_g,k, Reibung = Welle + Bremse + Getriebeverlust am Rotor + r / i Führungsreibung; die Verlustleistungen `power.guide_<k>`, `power.shaft_<k>`, `power.gearbox_<k>`, `power.belt_<k>`, `power.hard_stops`, `power.other`; die Energien; die Reibkontakte `carriage.<k>` mit ihren Signalen `friction_*`; `belt.<i>.stretch`. Die sechs Riemenabschnitte stehen der Riemenansicht zur Verfügung.
+
+`Machine::scene_point` ist die Mitte der Platte. Die Szene: eine Gestellplatte, je Säule eine Säule, ihre Riemenschleife mit Motor, Scheibe und Umlenkrolle (in der zu x–z parallelen Ebene durch die Säule gezeichnet), der Wagen und die beiden Stäbe seines Paars, die Platte und die Nutzlast darunter. Die Riemenschleife einer geneigten Säule wird in ihrer x-z-Ebene aufrecht gezeichnet, mit z als Weg längs der Säule, und dann auf die Säule geschert, (x, y, z) → (x, y, 0) + z d_i: Scheiben, Riemen, Wagen und Beschriftung folgen der Säule, die Achsen der Scheiben bleiben längs y; die Säule ist ein Streifen vom Fuß bis zum Kopf. Die Kollisionskörper (Platte, Nutzlast) folgen der Platte.
+
+Nicht modelliert: die Drehträgheit der Stäbe; die Elastizität von Gestell, Säulen, Stäben und Kugelgelenken; Reibung in den Kugelgelenken; Kollisionen zwischen den Gliedern; eine vierte Achse; das Erwärmen der Scheiben und die Wärme vom Riemen in die Scheibe hinein; Zahneingriff, Zahnsprung und Querschwingung der Riementrume.
+
+## Delta-Picker D4
+
+Quelle: [`machine-delta-d4/src/lib.rs`](../../crates/machine-delta-d4/src/lib.rs). Der [D3](#delta-picker-d3) mit einer vierten Achse, die das Werkzeug um die Senkrechte dreht, wie am IRB 360 von ABB mit seiner vierten Achse: Ein vierter Motor mit seinem Getriebe in der Mitte der Basis treibt über ein Kardangelenk eine Teleskopwelle, und die Welle treibt über ein zweites Kardangelenk die Welle des Werkzeugs in einem Lager der Plattform. Die Werkzeuglage ist (x, y, z, c), c die Drehung des Werkzeugs um +z ab +x (rad). Die Arme sind das `Delta` des D3, aus der Konfiguration des D4 gebaut, mit dem Massenanteil der Welle zu `mass.platform_kg` addiert: Kinematik, Jacobi-Matrix, Dynamik, Unterarmstäbe und ihre Eigendrehung, biegende Arme (in ihren Ebenen und daraus heraus), Eigenformen, Nachgeben in Ruhe, Ablehnungen und Kollisionskörper von Stäben und Armen sind die des D3, unverändert. Der D3 bekam dafür einen öffentlichen Anschluss, `PlatformDrag` (`Delta::set_platform_drag`): eine Kraft auf die Plattform längs der Linie von einem festen Punkt, gegen deren Verlängern, als Jᵀ F zum Geschwindigkeitsglied von `load_at` addiert (also zur Dynamik und zu der der biegenden Arme; die Vorsteuerung, das starre verlustfreie Modell, lässt sie weg, damit ihre Geschwindigkeitsglieder quadratisch in der Geschwindigkeit bleiben, wie der zeitoptimale Planer sie liest) und in der Aufteilung des Moments in den Reibungsanteil verschoben; der D3 selbst hat keine.
+
+```text
+Welle       d = p + (0, 0, h) − (0, 0, z_u)     oberes Gelenk auf der Achse der Basis bei z_u = shaft.upper_joint_z_m, unteres h = lower_joint_offset_m über der Plattform
+            L = |d|,  β = angle(d, −z),  ψ = atan2(d_y, d_x)            Länge, Beugung beider Gelenke, Azimut der Beugungsebene
+Kardan      tan χ = tan φ / cos β,  χ′/φ′ = cos β / (1 − sin²β cos²φ)   ein Gelenk, φ und χ ab der Beugungsebene (bei φ = 0 der Zapfen der Eingangsgabel darin)
+Paar        tan φ_out = cos β tan χ = tan φ                            das zweite Gelenk, Gabeln der Zwischenwelle in Phase: hebt das erste auf
+Werkzeug    J_c c̈ = τ_gear + τ_bearing,  J_c = J_tool + J_payload + J_s
+Arme        die des D3, mit m_platform + r_s m_s an der Plattform, und Jᵀ F, F = −f(L̇) u, u = d / L, L̇ = u · ṗ (die Reibung des Teleskops)
+```
+
+**Warum sich das Paar aufhebt.** Ein einzelnes um β gebeugtes Kardangelenk dreht seinen Abtrieb ungleichmäßig, zwischen dem cos β- und dem 1/cos β-Fachen der Drehzahl am Eintrieb, zweimal je Umdrehung. Motorwelle und Werkzeugwelle des D4 stehen beide senkrecht (die Parallelogramme halten die Plattform waagerecht), die beiden Gelenke sind also in derselben Ebene um dasselbe β gebeugt: die Z-Anordnung. Stehen die Gabeln der Zwischenwelle in Phase, hebt das zweite Gelenk das erste auf, und das Werkzeug dreht genau wie der Abtrieb des Getriebes, c = θ_out, in jeder Lage und während sich die Plattform bewegt. Nur die Welle zwischen den Gelenken dreht ungleichmäßig: Das Signal `shaft.speed` ist die Drehzahl des Werkzeugs mal cos β / (1 − sin²β cos²(c − ψ)) (die eigene Bewegung der Plattform fügt ihm einen Teil hinzu, der weggelassen ist). Ihre Drehträgheit J_s zählt mit der Drehzahl des Werkzeugs: Ihr Mittel über eine Umdrehung wäre J_s (1 + cos²β) / (2 cos β), bei 30° 1 % mehr, und das von einem Teil, der 1 % von J_c ist. Gabeln außer Phase (um 90°) würden die Ungleichmäßigkeit am Werkzeug verdoppeln; das ist ein Montagefehler, nicht modelliert.
+
+**Das Gelenk des Werkzeugs** ist ein `RotaryJoint` ([`joint.rs`](../../crates/sim-components/src/joint.rs)): `[motor.4]` und `[gearbox.4]` des Motors 4 über den gemeinsamen Tabellen (`catalog::motor_config`, wie sein Antrieb und seine Prüfurteile sie lesen: ein 1FK2104-4AF an einem NRB060-04-8), Bremse und Welligkeit wie an den Armen, die Reibung des Werkzeuglagers (`[tool]`, effects.joint_friction), keine Anschläge (die Drehung ist endlos; `axis.c.min_angle_deg`/`max_angle_deg` sind der Bereich der Steuerung). Starr (effects.joint_elasticity aus) dreht der Rotor mit dem Werkzeug mal der Übersetzung, mit dem Wirkungsgrad des Getriebes wie an den Armen; elastisch sind Rotor und Werkzeug zwei Körper hinter der Feder des Getriebes, und mit effects.shaft_torsion liegt die Torsionssteifigkeit der Welle in Reihe damit, 1 / (1/k_gear + 1/k_shaft), mit `torsional_damping_nm_s_rad` der Welle gedämpft (die Welle ist bei weitem weicher: 500 gegen 8251 N m/rad), in Reihe mit dem ganzen Getriebe als Wandler mit Hebel 1 (`transmission::Converter`): Mit effects.gearbox_lost_motion dehnt sie sich auch über das Band, und die Hysterese ist die der Reihenfeder. **Der Abtrieb des Getriebes als Körper** (effects.tool_gearbox_body, im Auslieferungszustand aus; braucht `joint_elasticity` und `shaft_torsion`): Planetenträger und Abtriebsflansch J_o (`tool.gearbox_output_inertia_kgm2`, 1e-4 kg m², ein `[estimate]`) sitzen zwischen der Feder des Getriebes und der der Welle. Die Trägheit des Katalogs am Eintrieb enthält ihn als J_o / i², so viel geht also vom Rotor ab (ein J_o / i², das nicht unter `gearbox.inertia_at_input_kgm2` liegt, wird abgelehnt), und die Trägheit der Kette ist mit dem Körper dieselbe wie ohne ihn:
+
+```text
+J_o θ̈_o = τ_gear(rotor, θ_o) − τ_s          τ_s = k_s (θ_o − c) + c_s (θ̇_o − ċ)     das Moment der Welle
+J_c c̈   = τ_s + τ_bearing                    das Getriebe behält eigene Steifigkeit, Dämpfung, Band und Hysterese
+Rotor gehalten: J_o J_c λ² − (J_c (k_g + k_s) + J_o k_s) λ + k_g k_s = 0
+```
+
+Zwei Eigenformen: die des Werkzeugs (für J_o → 0 die der Reihenfeder) und die des Getriebes gegen die Feder der Welle. Wie ausgeliefert mit eingeschaltetem Schalter (`sim-cli modes delta-d4`): 41,07 Hz mit 2,27 % Dämpfung und 1488,8 Hz mit dem Dämpfungsgrad 2,71, überdämpft. Die Feder der Welle und die kinetische Energie von J_o werden gespeichert, die Dämpfung der Welle wird mit dem Verlust des Getriebes gebucht.
+
+Die Torsionseigenform des Werkzeugs bei gehaltenem Motor, √(k/J_c), steht unter `Machine::modes`: 41,07 Hz mit der Nutzlast (2,1 % Dämpfung), 75,77 Hz ohne (3,8 %). `resonance_hz` und `mode_shape` bleiben die der Arme (wofür ein Input Shaper auf der Bahn da ist). Zustände: die des D3, dann c, ċ, (Winkel und Drehzahl des Rotors, elastisch), Bremse: 3 oder 5 mehr, und Winkel und Drehzahl des Körpers mit effects.tool_gearbox_body.
+
+**Der eigene Antrieb jedes Arms.** Jeder Arm liest seine eigenen `[motor.<id>]`, `[gearbox.<id>]` und `[parts.<id>]` (ids 1 bis 3) über den gemeinsamen Tabellen (`catalog::motor_config`); ohne sie teilen sich die drei `[motor]` und `[gearbox]`. Die Eigenformen jedes Arms nehmen sein eigenes Getriebe.
+
+**Kopplung an die Arme.** Nichts dreht die Parallelogramme, die Welle wirkt auf die Arme also nur mit ihrem Gewicht (effects.shaft_mass: `shaft.platform_share` von `shaft.mass_kg` an der Plattform, die Innenwelle und das untere Gelenk; das Außenrohr hängt am oberen Gelenk) und mit der Gleitreibung des Teleskops (effects.telescope_friction, `shaft.slide_friction_n` Coulomb, über `slide_friction_smoothing_m_s` geglättet, und ein viskoser Teil), einer Kraft längs der Welle gegen deren Verlängern, die die Arme über Jᵀ aufnehmen. Das Moment, das die Welle überträgt, und die Biegemomente der Gelenke auf die Plattform leisten an den Armen keine Arbeit: Die Plattform kann weder kippen noch drehen. Das eigene Schwenken der Welle um das obere Gelenk zählt nicht (wie der D3 im zusammengefassten Modell die Drehung der Unterarme weglässt).
+
+**Signale** über die des D3 hinaus: `tool.angle`, `gearbox.4.output_torque` (beurteilt von den gemeinsamen Prüfungen `gearbox-*` des Motors 4 gegen `[ratings.4]`), `shaft.length`, `shaft.cardan_angle`, `shaft.speed`, und in den Effektansichten `motor.4.torque_*`, `power.joint_4` (Werkzeuglager), `power.shaft_4`, `power.gearbox_4`, `power.telescope`, `power.other_4`; die Energien enthalten die des Werkzeugs. Das Getriebe des Werkzeugs erwärmt sich als viertes, `gearbox_4`. **Ablehnungen** über die des D3 hinaus: `error-delta-shaft-stroke` (das Teleskop kürzer als `min_length_m` oder länger als `max_length_m`), `error-delta-cardan-angle` (ein Gelenk über `max_cardan_angle_deg` gebeugt); mit den Vorgaben erreicht die Welle jede Lage, die die Arme erreichen (0,625 m oben in der Mitte, 1,020 m am unteren Rand, höchstens 43,8° am oberen Rand). **Szene**: die des D3, dann der vierte Motor, Getriebe und Rotorbalken in der Mitte der Basis, das Teleskop als Außenrohr vom oberen und Innenwelle vom unteren Gelenk, die beiden Gelenke und ein mit dem Werkzeug gedrehter Balken unter der Plattform. **Kollisionskörper**: die des D3 und das Rohr und die Innenwelle als Kapseln längs davon, mit ihren halben gezeichneten Breiten (15 und 8 mm).
+
+**Bahnen mit Drehung**: `line,x,y,z,c` (Geraden gehen auf beliebig vielen Achsen); Bögen und Splines gibt es nur auf zwei und drei Achsen, am D4 werden sie also abgelehnt. Nicht modelliert: Gabeln außer Phase, Reibung und Spiel der Kardangelenke, Biegung und Schwenken der Welle. Die Trägheit des Schwenkens ist, was das Zusammenfassen weglässt: Gegen eine Welle aus zwei Körpern zwischen den Gelenken liegen die Momente der Arme höchstens 0,458 N m daneben, 5,8 % des größten des Zustands ([unabhängige Referenz](validierung.md#independent-reference)).
+
+## Arme im Werkzeugraum (SCARA, sechsachsiger Arm)
+
+Quelle: [`machine-joint-kit/src/tool.rs`](../../crates/machine-joint-kit/src/tool.rs), eingebunden in `arm.rs`; die Seite der Gelenkmaschine in [`chain.rs`](../../crates/sim-components/src/chain.rs). Mit `kinematics.tool_space` sind die Achsen von `scara` und `urdf-arm` die Lage des Flanschs; die Dynamik der Gelenke (Newton-Euler auf der URDF-Kette), Antriebe, Verluste und Signale sind unverändert, in Gelenkkoordinaten. Einzelheiten, Ablehnungen und der von der sechsachsigen inversen Kinematik behaltene Zweig: [Mechanismen](mechanismen.md#tool-space).
+
+```text
+SCARA       x = x1 + L1 cos(q1 + φ1) + L2 cos(q1 + q2 + φ2),  y ebenso mit sin,  z = z0 + s q3,  c = c0 + q1 + q2 + q4
+            cos β = (r² − L1² − L2²) / (2 L1 L2),  β = ±acos (Ellbogen),  q1 = atan2(y, x) − atan2(L2 sin β, L1 + L2 cos β) − φ1,  q2 = β − φ2 + φ1
+sechs Gel.  (x, y, z) = p_tip(q),  r = (rx, ry, rz) = log(R_tip(q) R_0ᵀ);  Δq = Jᵀ (J Jᵀ + λ² I)⁻¹ e,  e = (p* − p, ℓ (r* − r)), J = ∂(p, ℓ r)/∂q,  λ = 1 mm,  ℓ = |p_tip − p_joint2| in der Grundstellung
+Geschw.     q̇ = J⁻¹ v,  q̈ = J⁻¹ (a − J̇ q̇),  J̇ q̇ = [f(q + h q̇) − 2 f(q) + f(q − h q̇)] / h²,  h |q̇| = 1e-4,  J = ∂f/∂q mit zentralen Differenzen
+Vorsteuer.  τ = (M q̈ + h(q, q̇)) / i + J_rotor i q̈   je Motor (im Gelenkraum bleiben die Geschwindigkeitsglieder wie zuvor weg)
+Kondition   κ = √(λ_max / λ_min) von Jᵀ J (Jacobi-Rotationen): SCARA von ∂(x, y)/∂(q1, q2), sechs Gelenke der geometrischen 6 × 6 (Drehzeilen die Winkelgeschwindigkeit, × ℓ, nicht die Rate des Rotationsvektors)
+```
+
+Ein redundanter Arm (weniger Achsen als Gelenke) nimmt q̇ und q̈ aus zentralen Differenzen seiner inversen Kinematik über 1e-3 der Einheiten des Werkzeugs, den Nullraum durch Newton-Schritte auf 1e-13 rad eingestellt (auf die Rundung von J, wo das nicht erreicht wird), damit die Vorsteuerung nicht vom vorigen Aufruf abhängt.
+
+Die Grenzen von `rx`, `ry`, `rz` (`max_velocity_rad_s` und die übrigen) wirken auf die Raten des Rotationsvektors, nicht auf die Winkelgeschwindigkeit: Sie unterscheiden sich um (θ/2) / sin(θ/2) um die eigene Achse des Vektors und quer dazu um mehr, in der Grundstellung (θ = π/2) lässt eine Grenze von 1,5 rad/s auf `rz` also eine Drehung mit 1,91 rad/s zu. Die eigenen Prüfungen der Maschine `tool-angular-speed` und `tool-angular-acceleration` halten deshalb im zeitoptimalen Plan die Winkelgeschwindigkeit |ω| und -beschleunigung |dω/dt| des Flanschs (aus der geometrischen Jacobi-Matrix, `Pose::angular_motion`; Signale `tool.angular_speed`, `tool.angular_acceleration`) auf der kleinsten der gewählten Geschwindigkeits- und Beschleunigungsgrenzen von `rx`, `ry`, `rz`, wobei der Plan sie als c·a + b·v + d·v² des starren Modells anpasst (exakt auf einer Geraden, deren Slerp um eine Achse dreht: |ω| = |J_ω p′| v, |dω/dt| = |J_ω p′| |a|); die Prüfungen nennen die Signale `plan.tool.angular_speed` und `plan.tool.angular_acceleration`, und die Prüfurteile beurteilen sie an der starren Bewegung des Sollwerts (Lage, Geschwindigkeit und Beschleunigung des Plans durch `rigid_checks`, einmal je Millisekunde), nicht am simulierten Durchlauf (dort gab allein das Schwingen der Getriebe 22 rad/s² im Werkzeugzyklus des Arms, dessen Plan die Orientierung hält): Ein innerhalb davon geplanter Zyklus besteht, ein schneller geplanter besteht nicht (`the_flanges_angular_limits_are_judged_on_the_planned_motion`). Die Signale zeigen die simulierten Werte. Auch ein nach `axis_limits` getakteter Zyklus hält sie ein (`MotionLaw::spin`, `profile::spin_rates`): Eine im Rotationsvektor gerade Bewegung begrenzt ihre Geschwindigkeit durch |ω| ≤ g₁ ṡ und ihre Beschleunigung durch |dω/dt| ≤ g₁ |s̈| + g₂ ṡ² (g₁, g₂ das größte |J ṙ| und |d(J ṙ)/ds| längs davon, an 65 Stellen abgetastet; höchstens die halbe Beschleunigungsgrenze für g₂ ṡ²), dann wird die Beschleunigung angehoben, solange das eigene |dω/dt| = |J ṙ s̈ + d(J ṙ)/ds ṡ²| der Bewegung (die beiden als Vektoren, zu 1024 Zeiten des Profils) innerhalb der Grenze bleibt, ein Slerp von `path::plan_within` (auch am Arm auf einer Fahrachse, dessen Rotationsvektor seiner Fahrachse folgt) durch den Winkel über seine Länge. In der Grundstellung dreht eine reine Drehung um 0,5 rad auf rz mit 1,351 rad/s: Dort bindet die Grenze von rz, weil der Flansch mit |J e_z| = 2√2/π = 0,900 der Rate quer zu seinem Rotationsvektor dreht; 0,5 rad auf rx und rz zugleich drehten ohne die Grenzen des Flanschs mit 1,91 rad/s und halten mit ihnen 1,499 rad/s und 7,99 rad/s² ein (`the_flanges_spin_on_a_move_uses_its_limits`); Bewegungen nur des Orts werden getaktet wie zuvor (`a_reorientation_timed_by_the_axis_limits_keeps_the_flanges_angular_limits`).
+
+**Biegung der Glieder** (`effects.link_bending`, nur an den Armen; im Auslieferungszustand aus). Jedes Glied mit einem Querschnitt in `[link_bending]` biegt sich als Kragarm von seinem Gelenk bis zum nächsten (nach dem letzten bis zum Flansch) in seiner ersten Eigenform nach Euler-Bernoulli, in der Ebene, in der sein Gelenk es dreht (quer = Achse × längs), je Glied ein Zustand d (die Durchbiegung seiner Spitze) und dessen Rate, nach den Zuständen der Gelenkmaschine (`chain::Mechanism::flex_modes`, `beam::cantilever_mode`):
+
+```text
+E I = E π (D⁴ − d⁴) / 64,   L die Länge des Glieds,   m seine URDF-Masse (gleichmäßig verteilt)
+k_mod = 1.875104⁴ / 4 · E I / L³ = 3.0906 E I / L³,   c = 2 ζ sqrt(k_mod m_mod)
+m_mod d̈ + c ḋ + k_mod d = Q_g − ṗ                   (einseitig; m_mod, Q_g und p unten)
+```
+
+Drehachse = längs × quer. Die Körper hinter dem Glied sitzen ganz auf seiner Spitze, mit ihrer Drehträgheit (`field`; unten; die, die die Stange eines Parallelogramms hält, bewegen sich mit der Spitze, ohne zu drehen, siehe „Biegende Glieder mit Stangen“), und m_mod ist die Diagonale von M_d bei Gelenkwinkeln null (m / 4 und alles dahinter, eine schwingende Nutzlast als wäre sie fest, wo sie hängt). Ein Glied allein schwingt also mit der Frequenz nach Euler-Bernoulli 1,875104² / 2π · sqrt(E I / (m L³)) (ein Stahlrohr 60 × 4 mm von 0,8 m und 4,5 kg: 88,96 Hz), und eine Spitzenlast F biegt es um F L³ / (3,09 E I), die des statischen Kragarms auf 3 %. Die Beschleunigungen der Körper kommen aus denen der Gelenke (zentrale Differenzen über ±1 µs längs q̇ und q̈ von `Chain::body_states`). Einseitig, wie der [nachgiebige Grund](#compliant-base): Die Gelenke spüren die Biegung der Glieder nicht (beidseitig mit `effects.link_bending_reaction`, unten). Im Werkzeugraum bewegt sich der Flansch mit der Spitze jedes Glieds und dreht mit dessen Neigung, d · quer + 1,3765 d / L · Drehachse × (Flansch − Spitze), seine Drehung über exp und log zum Rotationsvektor addiert; im Gelenkraum sind die Gelenke die Werkzeuglage, die die Biegung nicht bewegt (ihre Signale `link.<n>.bend` zeigen sie). Ein Glied längs der Achse seines Gelenks (die Grundsäule) hat keine Biegung (Abkürzung in `arm.rs`). Biegung der Glieder und Parallelogrammstangen, die eigene Körper sind (`arm.bars_turns_with`), werden zusammen abgelehnt: Eine Stange schließt eine Schleife, die die Kragarmformen der Glieder nicht haben. Gegen den exakten Balken liegt das Verfahren mit einer Eigenform mit einer Spitzenmasse um 1,2 bis 2,6 % zu hoch und mit einer Drehträgheit an der Spitze um bis zu 15,7 % (das Rohr von 4,5 kg mit J = 0,3 m L² an der Spitze), weshalb es einseitig nicht mehr verwendet wird (unten); beidseitig wird es das noch, mit der statischen Koordinate aus dem Abschnitt „Beidseitig“ unten für die Durchbiegung und eine statische Spitzenlast.
+
+**Einseitig: ein Ritz-Paar je Biegung** (seit dem 22. November). Einseitig (ohne `effects.link_bending_reaction`) hat jede Biegung zwei Formen, w = a ξ² + b ξ³ (ξ = x / L): ein Ritz-Paar über die statischen Biegelinien des Kragarms unter einer Spitzenkraft und unter einem Spitzenmoment. Seine Steifigkeit K = E I / L³ [[4, 6], [6, 12]] (∫ w″ v″) und M aus `modal` bei Gelenkwinkeln null in den rohen Formen (der eigene Körper m ∫ w v: [[1/5, 1/6], [1/6, 1/7]]; die Spitze bewegt sich um a + b und dreht um (2a + 3b) / L; der eigene Anteil des Körpers ∫ w = a/3 + b/4) geben det(K − ω² M) = 0, und die beiden Eigenvektoren werden die Formen (`Arm::ritz`), bei Gelenkwinkeln null in Masse und Steifigkeit entkoppelt, jede läuft einseitig also für sich: die niedrigere auf eine Spitzendurchbiegung von 1 skaliert (`link.<n>.bend`), die höhere auf ∫ w² = 33/140 (`link.<n>.bend_2`; quer zur Ebene `bend_across`, `bend_across_2`). Das Paar spannt die statischen Formen auf, eine Spitzenkraft, ein Spitzenmoment oder das eigene Gewicht des Glieds biegen seine Spitze also wie der exakte Balken (das Rohr 60 × 4 mm unter seinem Gewicht: 48,506 µm, die Summe der Spitzen beider Formen; die exakte Eigenform allein gab 49,16 µm), und die niedrigste Frequenz ist mit dem, was das Glied trägt, auf 0,48 % die des exakten Balkens: +0,475 % ohne Last (89,381 Hz gegen 88,958 Hz; die Ritz-Schranke für x², x³), höchstens +0,11 % mit irgendetwas an der Spitze, über Spitzenmassen von 0 bis 3 m und Drehträgheiten von 0 bis 0,3 m L² (`the_bend_modes_lowest_is_the_exact_beams_over_tip_masses_and_inertias`). Die zweite ist eine obere Schranke, nicht die zweite Eigenform des Balkens (880,6 Hz beim nackten Rohr, dessen zweite bei 557,5 Hz liegt). Die exakte erste Eigenform mit der statischen Form (das zuerst erwogene Paar) läge bei einer Drehträgheit von 0,1 m L² um 1,4 % zu hoch und bei 1 m L² um 3,9 %. `link.<n>.bend` ist jetzt die Koordinate der ersten Form, der Anteil ihrer Spitze an der Durchbiegung; die Durchbiegung der Spitze sind die beiden Koordinaten, mit ihren Spitzen gewichtet. Beidseitig wird das Paar nicht verwendet: Neben ihrem Gelenk lassen zwei Formen das Gelenk drehen, ohne zu bewegen, was das Glied trägt, und auf dieser kleinen Trägheit wirkt der Wirkungsgrad des Getriebes (sein geglätteter Übergang zwischen treibend und getrieben unter Last) als für den Integrator zu steifer Dämpfer: Am sechsachsigen Arm mit Schwerkraft, elastischen Getrieben und den Gliedern beidseitig in ihren Ebenen wuchs der größte Eigenwert der Zustandsraten von 5,0e4 auf 3,4e5 1/s (RK4 hält beim Schritt von 15,6 µs etwa 1,8e5; 2,1e4 mit ausgeschaltetem `gearbox_efficiency`), und der Arm driftete in Ruhe in einer Sekunde um 5,9e-6 rad.
+
+**Richtungen** (`link_bending.directions`, im Auslieferungszustand `["in_plane"]`, das Modell oben). `out_of_plane` fügt die Biegung quer zu dieser Ebene hinzu (quer' = längs × quer, mit der Drehung um längs × quer' = −quer), `torsion` die Verdrillung um die Länge des Glieds: je Glied je eine weitere erste Eigenform, die Zustände nach den anderen in der Reihenfolge der Liste. Die Verdrillung ist eine Welle ab dem Gelenk, deren Spitze um d (rad) um die Linie des Glieds dreht, Steifigkeit k = G I_p / L, I_p = 2 I = π (D⁴ − d⁴) / 32 (`link_bending.shear_modulus_pa`), ihre Form wächst gleichmäßig längs des Glieds. Signale `link.<n>.bend_across` (m) und `link.<n>.twist` (rad).
+
+Jede Form, auch die einseitige Biegung in der Ebene des Gelenks, nimmt die Körper hinter ihrem Glied ganz: Jeder sitzt auf der Spitze, sein Schwerpunkt bewegt sich je Einheit von d um t_k = u + r × (c_k − Spitze), und er dreht um r (eine Biegung: u = quer, r = 1,3765 / L · Drehachse; eine Verdrillung: u = 0, r = längs), seine Drehträgheit zählt mit. Der eigene Körper des Glieds nimmt seinen Anteil: eine Biegung 0,3915 u (seine Drehung weggelassen), eine Verdrillung die Hälfte von r und von r × (c − Ursprung). Je Form
+
+```text
+p_i   = Σ_k m_k t_ik · v_k + r_ik · I_k ω_k            der Impuls der Form (B q̇: Spalte j von B ist p bei Einheitsgeschwindigkeit des Gelenks j)
+Q_g,i = Σ_k m_k t_ik · g                               ihre Last durch die Schwerkraft
+M_d   = Σ_k m_k t_i · t_j + r_i · I_k r_j  + own       own: eine Biegung m (1/4 − 0.3915²), eine Verdrillung J_line / 12 (J_line um die Linie des Glieds)
+```
+
+so dass die modale Masse des eigenen Körpers die der Form ist (m / 4, J_line / 3) und M_d mit den Gelenken positiv definit bleibt. Einseitig ist die Last Q_g − ṗ (ṗ mit zentralen Differenzen längs q̇ und q̈) und die modale Masse die Diagonale von M_d bei Gelenkwinkeln null. Ein Rohr mit einer Drehträgheit J an der Spitze verdrillt sich mit sqrt(G I_p / (L (J + J_own / 3))) / 2π: Stahl 60 × 4 mm (G 8,1e10 Pa), 0,8 m, J = 0,5 kg m², J_own = 3,546e-3 kg m²: 53,2699 Hz, ohne den Anteil des Rohrs 53,3328 Hz, die exakte Wurzel von β tan β = J_own / J 53,26988 Hz; ein rundes Rohr biegt sich in beiden Ebenen gleich.
+
+**Beidseitig** (`effects.link_bending_reaction`; im Auslieferungszustand aus, dann ist alles oben auf das Bit unverändert). Die Formen sind eigene Koordinaten neben den Gelenken, eine Massenmatrix für beide (`chain::FlexCoupling`, `Mechanism::flex_coupling`):
+
+```text
+T = ½ q̇ᵀ M q̇ + ḋᵀ B q̇ + ½ ḋᵀ M_d ḋ,   V = V(q) − dᵀ Q_g(q) + ½ dᵀ K d
+M q̈ + Bᵀ d̈ = τ − h + G                 G_j = ∂(dᵀ Q_g) / ∂q_j = Σ_i d_i Σ_k m_k g · ∂t_ik/∂q_j   (die Gewichtsverlagerung der gebogenen Glieder)
+B q̈ + M_d d̈ = Q_g − Ḃ q̇ − ½ Ṁ_d ḋ − K d − C ḋ
+```
+
+gemeinsam gelöst (im starren Modell mit der reduzierten Trägheit der Rotoren, im elastischen hinter den Federn der Getriebe). Ḃ q̇ und Ṁ_d mit zentralen Differenzen über ±1 µs längs q̇; ∂t/∂q_j aus den Geschwindigkeiten der Körper bei Einheitsgeschwindigkeit des Gelenks j. Mit diesen Gliedern ändert sich T + V allein um die Arbeit der Gelenke abzüglich der Dämpfung C ḋ² der Glieder, die die Maschine als `power.link_bending` angibt; T, V und ½ dᵀ K d stehen in `energy.*`. (Die Glieder zweiter Ordnung von Lagrange in den kleinen d, ḋ — die Fliehkraftversteifung und die Kreiselglieder in ḋ q̇ — sind weggelassen; auch das ½ Ṁ_d ḋ und G wegzulassen ließe eine Drift.) In Ruhe halten die Getriebe das Gewicht abzüglich G. Die Gelenke spüren die Biegung: Die Federkraft des biegenden Glieds erreicht das Gelenk über B, die Motoren sehen sie in ihrem Schleppfehler und regen sie über den Regelkreis an.
+
+**Beidseitige statische Koordinate** (`arm::Static`). Neben der exakten ersten Eigenform jeder Biegung sitzt eine Koordinate ohne Trägheit: die Form w₂ = p − c w₁ der Spitzenkraftform p = (3ξ² − ξ³) / 2 abzüglich ihres Teils längs der ersten Eigenform, c = K(p, w₁) / K(w₁, w₁) = 3 / (1,875104⁴ / 4) = 0,97069 (K(p, w₁) / (E I / L³) = 1,37651 (2a + 6b) − 6b durch partielle Integration, = 3 für (a, b) = (3/2, −1/2)), so dass w₂ zu w₁ K-orthogonal ist und sich keine Frequenz der Eigenformen verschiebt. Sie hat keine kinetische Energie, ist also kein Zustand: Ihre Amplitude s = Q₂ / K₂₂, Q₂ = Q_p − c Q₁ die Last der Gewichte darauf (die Last von `modal` auf den Formen), K₂₂ = K(p, p) − c K(p, w₁) = 0,0879 E I / L³, wird beim q der Gelenke ausgerechnet, wann immer sie gebraucht wird. Sie fügt dem Potential V_s = −Q₂² / (2 K₂₂) hinzu und der Last der Gelenke G_j = s ∂Q₂/∂q_j (wie d die seine), die Energie schließt also, und sie bewegt im Werkzeugraum das Werkzeug um Spitze und Neigung von s w₂ (`Mechanism::static_shift`; ihre Rate ist weggelassen). Der von w₁ und p aufgespannte Raum enthält die statische Form des Kragarms unter einer Spitzenkraft, und unter dem eigenen Gewicht des Glieds ist seine Spitzendurchbiegung die des exakten Balkens (Ritz: Die Spitze ist exakt, wo die Spitzenkraftform im Raum liegt): Das waagerecht liegende Rohr 60 × 4 mm biegt sich um 48,506 µm durch, die erste Eigenform allein um 49,16 µm (1,3 % zu viel); `link.<n>.bend` ist die Koordinate von w₁ (der Anteil der ersten Eigenform), `link.<n>.bend_static` die Spitze des statischen Teils (−0,64 µm; quer zur Ebene des Gelenks `link.<n>.bend_across_static`). Nicht behoben: die Frequenzen, die die der ersten Eigenform bleiben (mit einer Spitzenmasse 1,2 % zu hoch, mit einer Drehträgheit an der Spitze bis 15,7 %), denn sie brauchen die getragene Trägheit auf der zweiten Form (eine Koordinate mit Trägheit ist das Ritz-Paar, das RK4 neben einem Gelenk bei 15,6 µs nicht halten kann, größter Eigenwert der Raten 3,4e5 1/s gegen 5,0e4), und eine masselose Koordinate, die sie verschöbe, verschöbe auch die des nackten Balkens (`a_level_link_sags_under_its_weight_as_a_cantilever_does_two_way`).
+
+`modes` führt beidseitig die Eigenformen von Gelenken und Gliedern zusammen bei gehaltenen Motoren auf: K x = ω² M x über die Gelenke (elastisch auf der Steifigkeit ihrer Getriebe; starr gehalten; passive Gelenke gehalten) und die Formen, M das der Last (`chain::generalized_modes`: Cholesky, Jacobi-Rotationen), jede mit ihrem Dämpfungsgrad aus dem gedämpften Problem (C die Dämpfer der Getriebe und der Glieder): der Eigenwert λ von M λ² + C λ + K, der zu der Eigenform gehört (der der Begleitmatrix [[0, I], [−M⁻¹K, −M⁻¹C]], der −ζ₀ω + iω√(1 − ζ₀²) am nächsten liegt, ζ₀ = xᵀ C x / 2ω an der ungedämpften Form, `shapes::eigen_near`), C(ω) eines Maxwell-Arms bei |λ| neu genommen, bis es stimmt, ζ = −Re λ / |λ| (`chain::matrix_modes_at`; auch `matrix_modes` des Krans und des Seilroboters). Das `hz` einer Eigenform bleibt das ungedämpfte ω / 2π von K x = ω² M x, die Frequenz, die ein ihr folgender Shaper nimmt; |λ| unterscheidet sich davon, wo C nahe beieinander liegende Eigenformen koppelt (das Gliederpaar des SCARA mit beidseitig biegenden Gliedern: 680,11 und 737,46 Hz ungedämpft, |λ| 687,36 und 729,68 Hz). An der ungedämpften Form genommen war dieses Paar mit 0,0756 und 0,0844 gedämpft gegen 0,0741 und 0,0860 der linearisierten Maschine; aus dem gedämpften Problem 0,074087 und 0,085952, die der linearisierten Maschine auf 3e-7 (`the_modes_are_damped_as_the_linearised_machine_at_the_nut`, jede Eigenform; `coupled_modes_are_damped_as_the_damped_problems_roots`: zwei Gelenke mit nicht proportionalem C, gegen die Wurzeln von det(M λ² + C λ + K) nach dem Newton-Verfahren, 0,10338, wo die Schätzung an der Form 0,10636 gab). Eine überdämpfte Eigenform (ζ₀ ≥ 1) oder eine, deren Eigenwert näher am Start einer anderen liegt als an ihrem eigenen, behält die Schätzung. `resonance_hz` nimmt nur die Frequenzen. Ein Rohr von 0,45 kg mit 20 kg an der Spitze an einem Getriebe von k_g = 2e5 N m/rad, sein Motor gehalten: Gelenk und Glied sind für die Spitze zwei Federn in Reihe, L² / k_g + 1 / k_b, k_s = 165420 N/m; die gekoppelte Eigenform 14,43363 Hz, die Reihenfeder auf der modalen Masse sqrt(k_s / M_d) / 2π 14,43276 Hz (einseitig schwingt das Gelenk allein mit 19,82 Hz und das eingespannte Rohr mit 21,04 Hz); aus der Geraden losgelassen schwingt die Spitze mit dieser Frequenz um ihre statische Durchbiegung L τ / k_g + Q_g / k_b = 1,1976 mm.
+
+Ohne beidseitige Glieder führt ein Arm (mehr als ein Gelenk, elastisch) die Eigenformen seiner Gelenke ebenso bei gehaltenen Motoren auf, K x = ω² M x über die Gelenke allein auf den Steifigkeiten ihrer Getriebe mit den Dämpfern der Getriebe (`JointMachine::held_modes`), neben den eigenen Biegeformen seiner Glieder; `resonance_hz`, worauf `effects.shaper_follows_pose` den Input Shaper stellt, ist die niedrigste (mit beidseitigen Gliedern die niedrigste der gekoppelten). Vor dem 15. November 2026 gab ein Arm keine Resonanz an: Die Zweimassenformel, Motor und Last am Getriebe mit freiem Motor, gilt einem Gelenk und bleibt dabei. Prüfungen: Zwei Gelenke auf 100 und 50 N m/rad mit M = [[2, 0,5], [0,5, 1]] kg m² schwingen mit 0,967314 und 1,399712 Hz, ungekoppelt jedes mit √(k / J) / 2π (`held_joint_modes_are_the_hand_solved_eigenvalues`). Der Turm des Palettierers gibt bei voller Reichweite seines Arms 5,95 Hz an (8,30 Hz am Start der langen Bewegung); nach der Bewegung schwingt er mit 5,30 Hz nach. Der Motor ist nicht starr gehalten: Seine Kaskade hält den Rotor mit Z = Kp (1 + 1 / (jω Tn)) (Kv + jω) − ω² J, i² Z am Gelenk in Reihe mit dem k des Getriebes, was die Eigenform auf 5,36 Hz senkt, 1,0 % neben dem Schwingen (`the_palletisers_turret_rings_at_its_held_mode_softened_by_the_velocity_loop`): Die angegebene Eigenform ist die obere Schranke, der sich ein steifer Regelkreis nähert. Mit der Reibung im Zahneingriff der Getriebe steigt das Schwingen beim Abklingen wieder (5,60 Hz über seine ersten 3 s), weil der Turm in jeder Periode länger am Gehäuse haftet.
+
+Ein einzelnes Gelenk (`JointMachine::single_joint_modes`) führt die Verdrehung x = q − r des Getriebes zwischen dem freien Rotor (J i² am Gelenk) und dem Gelenk auf, neben jedem passiven Gelenk auf seiner eigenen Feder (die Verdrehung des Tischs eines Schrittgetriebes), über die Masse der Last gekoppelt, die starre Bewegung des Gelenks herausgenommen (das Schur-Komplement M_ss − M_sq M_qs / M_qq über s = (x, p)); ein passives Gelenk ohne eigene Feder (der Spalt am Stößel der Kurvenscheibe) ist gehalten. Ohne passive Gelenke ist das die Zweimassenform, ζ = c / (2 √(k μ)), μ = M J i² / (M + J i²) (vor dem 21. November 2026 wurde ihre Dämpfung als 0 angegeben, und die Verdrehung des Tischs fehlte). Mit `effects.table_twist` führt das Kurvenschrittgetriebe in seiner Rast 98,704 Hz auf, ζ 0,030 (√(2e5 / 0,52) / 2π, `the_table_twist_is_among_the_modes_with_its_damping`), und `resonance_hz` ist diese niedrigste. `sim-cli modes --shapes` zeigt daneben die nächstliegende Eigenform des mit freien Motoren linearisierten Modells; im Stillstand enthält dieses Modell die Steigung der geglätteten Coulomb-Reibung, μ F / v_s, als Dämpfer, was an der Kurvenscheibe 247 Hz bei ζ 0,40 für die angegebenen 364,24 Hz gibt (ζ 0,16 vom Dämpfer des Getriebes): mit ausgeschalteter Reibung des Gelenks 362,50 Hz bei ζ 0,033, dazu mit ausgeschalteter Reibung des Motors und ausgeschaltetem Wirkungsgrad des Getriebes 364,21 Hz. Mitten im Schritt koppelt die Verdrehung des Kurvenschrittgetriebes an den Antrieb: 102,76 Hz bei θ = 0, gegen die 98,70 Hz der Rast, wo der Tisch nach einem Schritt schwingt.
+
+
+Der Zyklus des sechsachsigen Arms im Werkzeugraum (`arm-tool.toml`, die mitgelieferten Schätzungen in `[link_bending]`, `sim-cli analyze`), m und rad:
+
+| Biegung | Bahnfehler Spitze | Bahnfehler effektiv | Schleppfehler Spitze | Spitze im Verweilen (Einschwingen) | Winkel im Verweilen, Spitze |
+| --- | --- | --- | --- | --- | --- |
+| aus (Auslieferungszustand) | 3,782e-3 | 1,717e-3 | 5,673e-3 | 2,330e-3 | 3,139e-3 |
+| einseitig, in_plane | 3,923e-3 | 1,798e-3 | 5,875e-3 | 2,454e-3 | 3,329e-3 |
+| beidseitig, in_plane | 3,927e-3 | 1,795e-3 | 5,775e-3 | 2,501e-3 | 3,393e-3 |
+| beidseitig, alle drei Richtungen | 3,933e-3 | 1,798e-3 | 5,775e-3 | 2,501e-3 | 3,393e-3 |
+
+Die eigenen Eigenformen der Glieder (45,3, 78,7, 210,8, 428,5, 1014,8 und 3890 Hz bei 2 % Dämpfung, zwei je Glied, `sim-cli modes` mit einseitig eingeschalteter Biegung) liegen über den niedrigsten Eigenformen des Arms (8 bis 28 Hz) und den Lageregelkreisen, die Biegung fügt den Fehlern des Werkzeugs also 3 bis 6 % hinzu, und die Rückwirkung ändert sie gegen einseitig um weniger als 2 % (neu gerechnet am 28. November 2026), die anderen Richtungen noch weniger: Die Vorgabe im Auslieferungszustand bleibt, wie sie war (Biegung aus, eingeschaltet einseitig); beidseitig ist für Glieder, die weich genug sind, um in die Nähe der Frequenzen der Getriebe oder der Regelkreise zu kommen, und wo die Energie der Biegung oder ihre Last auf die Motoren zählt.
+
+Die Einheiten der Gelenke sind ihre eigenen (`JointSpec::unit`), nicht mehr die der Achsen: Das Lagesignal eines Gelenks, die Einheit seiner Kraft und ob es ein Abtriebsmoment des Getriebes hat, folgen dem Gelenk. Der zeitoptimale Planer liest die Grenzen der Motoren über `feedforward_torque_moving`, längs einer Geraden des Werkzeugs wird er also langsamer, wo ein Motor seine Bemessungsdrehzahl erreicht. Bevor eine Bahn so schnell getaktet wird, wie die Motoren es zulassen, prüft `Controller::plan_path` die Bahn, wie sie innerhalb der Achsgrenzen geplant ist: Eine Lage darauf, in die die Maschine nicht fahren kann (eine Singularität, wo die Motoren unendlich schnell drehen müssten), wird sofort mit `error-path-range` abgelehnt, wo der zeitoptimale Plan dort bis zum Stillstand langsamer würde.
+
+## Tripod
+
+Quelle: [`machine-tripod/src/lib.rs`](../../crates/machine-tripod/src/lib.rs). Eine 3-RPS-Plattform: drei Elektrozylinder,
+jeder mit einem Drehgelenk an der Basis (um die Tangente des Basiskreises, Radius rb), einem Bein als Kugelgewindetrieb
+der Länge L_i = L_closed + q_i und einem Kugelgelenk an der Plattform (Radius rp), die Gelenke bei t_i = 0, 120, 240 Grad.
+Jedes Bein ist ein Gelenk von `chain::JointMachine` (Spindel, Kupplung, Reibung, Anschläge, Motor; starr und elastisch wie
+dort). Die Werkzeuglage ist x = (z, rx, ry); der Ort der Plattform folgt in geschlossener Form:
+
+```text
+Lage        R = Rx(rx) Ry(ry) Rz(g),  p = (p_x, p_y, z)
+Bedingungen e_i . (p + R a_i) = 0   (e_i = (−sin t_i, cos t_i, 0), jedes Plattformgelenk in der Ebene seines Beins)
+            ⇔ R12 = R21,  p_x = rp (R11 − R22) / 2,  p_y = −rp R21
+geschlossen tan g = −sin rx sin ry / (cos rx + cos ry),  p_x = rp (cos ry cos g + sin rx sin ry sin g − cos rx cos g) / 2,
+            p_y = rp cos ry sin g      (zweite Ordnung: p_x ≈ rp (rx² − ry²)/4,  p_y ≈ −rp rx ry / 2,  g ≈ −rx ry / 2)
+invers      d_i = p + R a_i − B_i,  L_i = |d_i|,  u_i = d_i / L_i,  b_i = R a_i
+Dyname      G xi = (q', 0),  G = [u_i, b_i × u_i ; e_i, b_i × e_i],  A = G⁻¹[:, 0..3],  xi = A q'
+Raten       z' = v_z,  rx' = w_x + tan ry (sin rx w_y − cos rx w_z),  ry' = cos rx w_y + sin rx w_z;  K⁻¹ = S A
+direkt      Sehne x += K(home)⁻¹ (q − q(x)), dann K(x1)⁻¹, solange jeder Schritt den Fehler halbiert; auf 1e-13 m
+Beschleun.  G xi' = (q'' − a0, −c0),  a0_i = (|w_i|² − (u_i · w_i)²) / L_i + u_i · (w × (w × b_i)),  w_i = v + w × b_i,
+            c0_i = e_i · (w × (w × b_i));  xi' = A q'' + β,  β = G⁻¹ (−a0, −c0)
+Plattform   M_xi = [[m 1, −[s]×], [[s]×, I_p]],  s = R s_b,  I_p = R I_b Rᵀ   (um die Mitte der Plattform)
+            c = (w × (w × s), w × I_p w),  g = (0, 0, m g, g s_y, −g s_x, 0)
+Gelenke     M_q = Aᵀ M_xi A,  h = Aᵀ (M_xi β + c + g),  M_q q'' + h = f      (Aᵀ Cᵀ = 0, Aᵀ Jᵀ = 1)
+Potential   V = g (m p_z + s_z)
+Impuls      L = m v + w × s,  H_O = s × v + I_p w + p × L,  erstes Moment m p + s
+```
+
+m, s_b und I_b (im Plattformsystem, um die Mitte) summieren die Plattform (`mass.platform_kg`, `platform_inertia_kgm2`)
+und, wenn aufgenommen, die Nutzlast (`mass.payload_kg` bei `payload_offset_m` mit ihrer eigenen
+`payload_inertia_kgm2`, nach dem Satz von Steiner). Jedes Bein sind zwei weitere Körper, die mit seiner Richtung u
+schwenken, nach d'Alembert zu M_xi und c + g addiert: der Teil der Kolbenstange (`leg.platform_share` von `leg.mass_kg`,
+Schwerpunkt `leg.platform_part_centre_m` vom Plattformgelenk) bei X = P − c u und der Teil des Gehäuses (der Rest,
+Schwerpunkt `leg.base_part_centre_m` vom Basisgelenk) bei X = B + c u, jeder mit seiner Trägheit I_t um seinen Schwerpunkt
+quer zum Bein (`leg.*_part_inertia_kgm2`, 0 eine Punktmasse; u' = (1 − u uᵀ) d' / L, d' die Geschwindigkeit des
+Plattformgelenks): m A_pᵀ A_p + I_t A_uᵀ A_u auf M_xi und m A_pᵀ (a0 + g e_z) + I_t A_uᵀ u'' auf c + g, mit
+A_u = (1 − u uᵀ) [1, −[b]×] / L, A_p = c A_u (Gehäuseteil) oder [1, −[b]×] − c A_u (Stangenteil), a0 die Beschleunigung
+des Teils bei ξ' = 0. Ein `leg.platform_share` außerhalb von 0 bis 1 wird abgelehnt. Die Drehung jedes Teils um die eigene
+Achse des Beins ist zwischen den beiden Gelenken frei, und nichts regt sie an. Die
+Zwangskräfte an den Basisgelenken (längs e_i) leisten längs der zulässigen Bewegungen der Plattform keine Arbeit, das
+Projizieren der Newton-Euler-Gleichungen mit Aᵀ entfernt sie also; in Ruhe ist f = Aᵀ g. Waagerecht mit mittiger Last trägt
+jedes Bein m g / (3 u_z); um c außermittig sind die senkrechten Anteile m g (1/3 + 2 c · â_i / (3 rp)).
+
+**Signale**: die der Spindeln je Bein; `leg.<i>.from_middle` (q_i − Hub/2), `leg.<i>.swing` (atan2(u_i · r̂_i, u_iz), der
+Winkel des Drehgelenks gegen die Normale der Basis), `leg.<i>.cone` (acos(u_i · R e_z)); `platform.condition` (von diag(1,
+rp, rp) K⁻¹, die K teilt), `platform.x`, `platform.y`, `platform.turn` (p_x, p_y, g) und `platform.pose_error`, der
+größte Abstand eines Punkts des Gelenkkreises vom Ort der reinen Neigung, sqrt(|d|² + c² + 2 c |(R0ᵀ d)_xy|), d = (p_x,
+p_y, 0), c = 2 rp |sin(g/2)|. **Prüfurteile**: `tripod-leg-force`, `tripod-leg-stroke`, `tripod-revolute-angle`,
+`tripod-cone-angle` je Bein und `tripod-parasitic` (mit `ratings.parasitic_tolerance_m`). **Ablehnungen**:
+`error-tripod-revolute-angle`, `error-tripod-cone-angle`, `error-tripod-singularity` und das
+`error-joint-beyond-stop` der Gelenkmaschine. **Grund**: `frame_momentum` wie oben mit dem Drall der Rotoren längs u_i, für `base::mount`.
+
+Das Kreiselmoment h u' der Rotoren braucht kein Glied: Ein Bein schwenkt in seiner Ebene, u' und das Moment liegen also
+rechtwinklig zur Achse e_i des Schwenkzapfens, die dessen Lager aufnimmt (an die Plattform weitergegeben wäre es eine Kraft
+längs e_i, eine Zwangskraft, mit A^T davon gleich 0: `the_rotors_turning_with_their_legs_do_not_push_the_platform`); es steht im Impuls des Gestells.
+Nicht modelliert: die Flächen der Stangen gegen Plattform und Basis (keine Platten oder Gehäuse in der Konfiguration; die
+Prüfurteile für Drehgelenk- und Kegelwinkel begrenzen die Schräglage der Beine), Reibung und Spiel in den Dreh- und
+Kugelgelenken, die Elastizität der Gelenke und der Plattform (die Spindeln der Beine sind die einzigen Federn).
+
+## Wafer-Handler
+
+Quelle: [`machine-wafer-handler/src/lib.rs`](../../crates/machine-wafer-handler/src/lib.rs). Der R-θ-Z-Arm der Halbleiter- und Flachbildschirm-Handhabung: Eine Säule hebt (z, Motor 3, ein Kugelgewindetrieb hinter einer Kupplung) und dreht (θ, Motor 1) einen Arm aus zwei Gliedern gleicher Länge L in der waagerechten Ebene. Motor 2 fährt auf der Säule mit und dreht den Oberarm; ein Band im Oberarm von einer an der Säule festen Scheibe (Radius 2 r₁) zu einer am Unterarm (r₁) dreht den Unterarm gegen den Oberarm mit 2:1, ein Band im Unterarm von einer am Oberarm festen Scheibe (r₂ / 2) zu einer am Effektor (r₂) dreht den Effektor gegen den Unterarm mit 1:2. Ein Motor führt das Handgelenk längs der radialen Linie, und der Effektor zeigt weiter nach außen. Die Werkzeuglage ist (r, θ, z): r der Abstand der Wafermitte von der Achse der Säule längs des Effektors, θ die Richtung des Effektors, z der Hub.
+
+```text
+Koordinaten  q = [θ, φ, β, γ]: θ die Säule, φ der Oberarm ab der radialen Linie, β und γ die Dehnung der Bänder (0, wenn starr)
+Winkel       a₁ = θ + φ,  a₂ = θ − φ + β,  a₃ = θ + γ                    Oberarm, Unterarm, Effektor
+Wafer        C = L u(a₁) + L u(a₂) + e u(a₃) = (2 L cos φ + e) u(θ)       β = γ = 0; e die Länge des Effektors bis zur Wafermitte
+Reichweite   r = 2 L cos φ + e,  dr/dφ = −2 L sin φ,  Kondition 1 / sin φ  (1 mit dem Handgelenk über der Säule, ∞ voll ausgestreckt)
+invers       φ = acos((r − e) / 2 L),  Motoren i₁ θ, i₂ φ, i₃ z
+Dynamik      M(q) q̈ + h(q, q̇) = Q,  M = J_c e₀e₀ᵀ + Σ m J_vᵀ J_v + I a_k a_kᵀ,  h = Σ m J_vᵀ (J̇_v q̇)
+             J_v = Σ über die Abschnitte bis zum Schwerpunkt eines Körpers l n(a_j) a_jᵀ,  J̇_v q̇ = −Σ l (a_j · q̇)² u(a_j)
+Bänder       s₁ = −r₁ β,  s₂ = r₂ (β / 2 − γ);  Spannungen der Trume T₀ ± k s + c ṡ (0, sobald ein Trum schlaff ist)
+             Q_β = r₁ ΔT₁ − r₂ ΔT₂ / 2,  Q_γ = r₂ ΔT₂;  gespeichert ∫ T über beide Trume: k s², solange beide straff sind
+```
+
+Die Körper sind der Oberarm, der Unterarm, der Effektor und der Wafer, solange er gehalten wird (jeder mit seiner Masse, seiner Trägheit um seinen Schwerpunkt und seinem Schwerpunkt auf der Linie seines Glieds, `[mass]`), und die Trägheit J_c der Säule (`mass.column_inertia_kgm2`: der Kopf der Säule, Motor 2, die Schulterscheibe) auf θ. h enthält die Kopplung der beiden Motoren: Das Drehen mit θ̇ zieht den Arm nach außen, h_φ = −½ ∂M_θθ/∂φ θ̇² (M_θφ ist in jeder Lage gleich, in Ruhe also kein weiteres Glied), was Motor 2 hält; das Ausfahren während einer Drehung gibt dem Wafer die Coriolis-Beschleunigung 2 ṙ θ̇ quer zu seiner Linie, die Motor 1 aufnimmt. M_θθ wächst mit r² (das m r² des Wafers, das m (2 L cos φ + c₃)² des Effektors); M_φφ, längs r gesehen, M_φφ / (dr/dφ)², wächst zur vollen Streckung hin unbegrenzt. Die Schwerkraft wirkt längs −z auf die Lager der Gelenke: Die Motoren der Ebene halten in Ruhe nichts, der Z-Motor alles, was er hebt (Säule, Motoren 1 und 2, Glieder, Effektor und Wafer: m g Steigung / 2π).
+
+Die Motoren 1 und 2 treiben θ und φ über `RotaryJoint`s (`[joint]`, und `[joint.2]` darüber für die Anschläge des Oberarms), elastisch mit `effects.joint_elasticity` (Rotor und Glied zwei Körper an der Feder des Getriebes) oder starr (der Rotor bei i q, seine Trägheit i² J_rotor auf der Diagonale von M), mit Reibung, Wirkungsgrad, Bremse und Welligkeit wie an jedem Gelenk. Mit `effects.band_elasticity` sind β und γ Zustände auf den Federn der Bänder (`[elbow_band]`, `[wrist_band]`: der Radius der fernen Scheibe, Steifigkeit und Dämpfung eines Trums, die Vorspannung); ausgeschaltet sind die Bänder starr, und der Arm hat nur θ und φ. Der Hub ist ein `RotaryJoint` auf dem gemeinsamen `BallScrew` (`[slide]`, `[screw]`, die Kupplung `[gearbox.3]` des Motors 3), elastisch oder starr nach demselben `effects.joint_elasticity`: elastisch ist die Reihe aus der Steifigkeit der Kupplung und der der Spindel, K = 1 / (1/K_coupling + 1/K_screw) in N/m, eine Feder zwischen dem Rotor (J_rotor, ein eigener Körper) und der Säule (m, was er hebt): m z̈ = F_gear + Anschläge und Reibung + Gewicht, J_rotor ω̇ = τ_motor − τ_gear. Die Steifigkeit der Spindel wird an ihrer weichsten Stelle im Hub genommen (`BallScrew::softest_position`, die Mutter am fernen Ende) oder mit `effects.screw_stiffness_with_position` an der Stelle der Mutter ([Steifigkeit der Spindel über den Hub](#screw-stiffness-along-the-stroke)); eine `screw.length_m` kürzer als der Hub wird abgelehnt. Zustände: θ, φ (β, γ) und ihre Raten; mit elastischen Getrieben Winkel und Drehzahlen der beiden Rotoren; die beiden Bremsen; dann z, ż und die Z-Bremse, und mit elastischen Getrieben Winkel und Drehzahl des Z-Rotors.
+
+**Signale**: `arm.1.angle` (θ), `arm.2.angle` (φ), `gearbox.1.output_torque`, `gearbox.2.output_torque`, `kinematics.condition`, `effector.direction_error` (der Winkel a₃ des Effektors abzüglich des Polarwinkels der Wafermitte: seine Drehung aus der radialen Linie durch seinen Wafer, aus der Dehnung der Bänder; 0 mit starren Bändern), `effector.direction_error_at_station` (dasselbe, solange der Zyklus verweilt, sonst 0), `wafer.acceleration` (die Beschleunigung des Wafers in der Ebene aus den Beschleunigungen des Arms, als die Beschleunigung in der Ebene, die denselben Anteil des Halts in Ruhe verlangt: |a_xy| (g + F/m) / (g + a_z + F/m) auf Auflagen und Vakuum, |a_xy| am Kantengreifer), `band.elbow.pretension_share` und `band.wrist.pretension_share` (k s / T₀ eines Trums aus der Dehnung; mit starren Bändern ΔT / 2T₀ aus den Kräften G = M q̈ + h, die das starre Modell auf β und γ verlangt: ΔT₂ = G_γ / r₂, ΔT₁ = (G_β + G_γ / 2) / r₁), `joint.z.force` und die der Spindel; in den Effektansichten die Momentenanteile, Verluste (`power.band_elbow`, `power.band_wrist`: die Dämpfer der Trume) und Energien.
+
+**Prüfurteile** über die gemeinsamen und die der Spindel hinaus: `wafer-slip` (das höchste `wafer.acceleration` gegen den Halt in Ruhe durch `ratings.wafer_slip_safety_factor`: μ g auf Reibauflagen, μ (g + A p / m) auf Vakuumauflagen, `wafer.edge_grip_acceleration_m_s2` am Kantengreifer; `[wafer]`), `effector-direction` (`effector.direction_error_at_station` gegen `ratings.direction_tolerance_rad`), `elbow-band-slack` und `wrist-band-slack` (die Schwankung der Spannung gegen den Anteil `ratings.band_max_pretension_share` der Vorspannung). Die Einschwingurteile gelten r und z (`settling`) und θ (`settling-angle`) der Wafermitte. Das Prüfurteil `gripper-hold` aus `gripper.rs` beurteilt einen Sauger über seinem Teil, den die Schwerkraft abzieht; ein Wafer liegt auf seinen Auflagen, auf die ihn die Schwerkraft drückt, der Halt gehört also der Maschine selbst (sie nimmt `gripper::gravity` und die Masse des Wafers aus `mass.payload_kg`). `rigid_checks` gibt dem zeitoptimalen Plan die Zeilen der Spindel und die Schwankungen der Bänder (linear in der Beschleunigung); `wafer-slip` ist keine Zeile davon: Die Beschleunigung des Wafers ist die Länge eines Vektors, und die Zeilen des Plans sind linear in der Beschleunigung und im Quadrat der Geschwindigkeit längs der Bahn. Der mitgelieferte Zyklus ist innerhalb von Achsgrenzen getaktet, die für den Halt bemessen sind, und `sim-cli optimise` beurteilt ihn mit jedem Prüfurteil.
+
+**Eigenformen**: bei gehaltenen Motoren die verallgemeinerten Eigenwerte von K und M über die beweglichen Koordinaten (Cholesky, Jacobi-Rotationen): das K = [[K₁ + K₂/4, −K₂/2], [−K₂/2, K₂]] der Bänder auf β, γ (K = 2 k r²), die Steifigkeit der Getriebe auf θ und φ, wenn sie elastisch sind; und die Säule an ihrer Spindel, sqrt(K / m) / 2π bei gehaltenem Z-Rotor. Im Auslieferungszustand (`sim-cli modes wafer-handler`): 18,2, 51,6, 70,1, 186,3 Hz bei r = 0,114 m, 16,8, 41,4, 83,5, 175,3 Hz bei r = 0,743 m, und die 432,3 Hz der Säule bei jedem r (beim Hub der Startlage; sie folgt mit `effects.screw_stiffness_with_position`, im Auslieferungszustand an, der Mutter; 320,9 Hz mit der Steifigkeit des fernen Endes).
+
+**Abkürzungen**: Der Rotor des Motors 2 zählt mit seiner Drehzahl gegen die Säule (seine eigene Drehung mit der Säule, J_rotor θ̈, 1,0e-3 N m bei den 36 rad/s² der Drehung, ist weggelassen); die Verdrehung in der Anpassung (`Machine::twist_at`, `identify::fit_joints`) nimmt die Feder der Getriebe unter dem Moment des Motors, die des Hubs, wo seine Mutter ist (`Machine::twist`: das ferne Ende der Spindel; der Strang des Planers, `Machine::trains`, nimmt die der Lage, je Motor die anderen Gelenke gehalten und die Bänder starr; die Dynamik und die Eigenformen folgen der Mutter mit `effects.screw_stiffness_with_position`, in der mitgelieferten Konfiguration an: Die Säule schwingt mit der Mutter 0,1 m vom Lager mit 438 Hz gegen 321 Hz am fernen Ende); der Wafer ist fest am Effektor (sein Rutschen wird beurteilt, nicht simuliert); die Schwerpunkte der Glieder liegen auf ihren Linien; die eigene Masse der Bänder steckt in der der Glieder.
+
+## Kniehebelpresse
+
+Quelle: [`toggle.rs`](../../crates/machine-crank-cam/src/toggle.rs); der Mechanismus unter
+[Mechanismen](mechanismen.md#crank-and-cam-mechanisms-machine-crank-cam). Ein motorgetriebenes Gelenk (`chain::JointMachine`,
+wie jede Maschine der Crate): Der Kurbelwinkel q ab dem Totpunkt der Glieder ist das Gelenk und die Werkzeugachse, Motor,
+Getriebe (Verdrehung und Spiel im elastischen Modell), Antrieb und Prüfungen sind also die gemeinsamen, und die
+Reibungsvorsteuerung (`steady_friction`), Reibung und Prüfungen des zeitoptimalen Plans (`rigid_friction`,
+`rigid_checks`) und die Zweimassenform (`resonance_hz`, `modes`) kommen aus der Gelenkmaschine. Keine Konditionszahl: Das Werkzeug ist das Gelenk.
+
+**Kinematik.** Oberer Drehpunkt O im Ursprung, x quer, z nach oben. Zapfen P(q) = C + r (cos t, sin t), t = t0 + q; Knie
+K = (a sin φ, −a cos φ) mit φ = atan2(P_z, P_x) − acos((a² + |P|² − c²) / (2 a |P|)) + π/2 (der Zweig unter O-P);
+Stößel x = a cos φ + √(b² − a² sin² φ) unter O. Raten aus |K − P| = c: φ' = D·P_q / D·K_φ,
+φ'' = −(E·E + D·(K_φφ φ'² − P_qq)) / D·K_φ, D = K − P, E = K_φ φ' − P_q; x' = x_φ φ', x'' = x_φφ φ'² + x_φ φ''. Der
+Aufbau lehnt eine Geometrie ab, deren Viergelenk sich über den Bereich des Gelenks nicht schließt oder seinem eigenen
+Totpunkt nahe kommt (|φ'| ≥ 50). Die inverse Kinematik aus dem Abstand d des Stößels über dem unteren Totpunkt:
+cos φ = (a² + x² − b²) / (2 a x), φ = ±acos (vor, nach dem Totpunkt), dann die Kurbel auf dem Kreis vom Radius c um K, in
+der Einbaulage, die sie bei gestreckten Gliedern nach t0 legt.
+
+**Dynamik.** Zusammengefasste Massen: das kurbelseitige Ende der Stange m_pin bei P, das obere Glied ein gleichmäßiger
+Stab (J = m_up a² / 3 um O, erstes Moment bei a / 2), das Knie m_knee (das andere Ende der Stange und der Anteil
+`toggle.lower_link_knee_share` des unteren Glieds), der Stößel m_x (Stößel, Werkzeug, der Rest des unteren Glieds).
+M(q) = J_crank + m_pin r² + (m_up / 3 + m_knee) a² φ'² + m_x x'²,
+h = ((m_up / 3 + m_knee) a² φ' φ'' + m_x x' x'') q'² + g (m_pin r cos t + (m_knee + m_up / 2) a sin φ φ' − m_x x').
+`frame_momentum` gibt dieselben Körper (Zapfen, Knie, Schwerpunkt des Stabs und seine Drehung um −y, Stößel, Kurbel,
+Rotor) und die Presskraft auf den Stößel an, die Maschine steht also auf dem nachgiebigen Grund wie die anderen der Crate.
+
+**Prozesskraft und Gestell.** d = a + b − x. Ohne `effects.frame_stretch` ist F = table(d); damit ist das Gestell
+(Steifigkeit k) eine masselose Feder in Reihe und F die Wurzel von F = table(d + F / k): auf dem Abschnitt i der Tabelle
+(ab d_i, F_i, Steigung s_i) F = (F_i + s_i (d − d_i)) / (1 − s_i / k), auf dem ersten Abschnitt, in den d + F / k fällt.
+Die Kraft wirkt, solange der Stößel abwärts fährt oder steht, mal clamp(1 + v / v_s, 0, 1) mit v = x' q', der
+Geschwindigkeit des Stößels abwärts, und v_s = `process.smoothing_m_s`: Ein Verweilen hält sie, und sie ist weg, sobald der Stößel mit v_s steigt (das Teil federt zurück). Ihr Moment
+an der Kurbel −F x' (`process_torque`, außerhalb der Vorsteuerung); die Dehnung F / k des Gestells ist das Signal
+`frame.deflection`, und die Höhe des Stößels über dem unteren Totpunkt `ram.height` = d + F / k; `ram.speed` und `ram.acceleration` sind ihre erste und zweite Ableitung, die der Dehnung eingeschlossen (mit Differenzen von F / k über Winkel und Drehzahl der Kurbel; wo die Kraft beim Steigen des Stößels ausgeblendet wird, folgt die Dehnung auch der Drehzahl der Kurbel, die Beschleunigung des Stößels nimmt also den Ruck der Kurbel, s_w q⃛, den die Maschine mit einer Prozesskraft und eingeschaltetem Gestell liest, `reads_jerk`). Die Energie, die das Gestell
+auf dem Weg nach unten aufnimmt, geht verloren, wenn die Kraft auf dem Weg nach oben verschwindet (kein Rückfedern in den Antrieb).
+
+**Lasten.** Stößel längs z: C_b w / b = m_x (ẍ − g) + F, w = x − a cos φ, C_b die Druckkraft im unteren Glied. Oberes
+Glied um O: quer dazu am Knie T = (−m_up g a sin φ / 2 − J φ̈) / a. Knie: m_knee K̈ = C_a u_a + T n_a − C_b u_b + C_rod u_rod +
+m_knee g, u_a = K / a, n_a = K_φ / a, u_b = (R − K) / b, u_rod = (K − P) / c, nach C_a und C_rod aufgelöst. Die Glieder
+und die Stange sind Pendelstützen, ihre Bolzen tragen also dasselbe. Presskraft bei q: min(F_rated, τ_max / |x'|),
+τ_max = Spitzenmoment · Übersetzung · Wirkungsgrad, höchstens das Maximalmoment des Getriebes.
+
+**Grenzen.** Nur die kurbelgetriebene Form (der spindelgetriebene Kniehebel sind dieselben Glieder mit einem linearen
+Gelenk am Knie, nicht gebaut); Glieder, Bolzen und Kurbel sind starr (nur Getriebe und Gestell geben nach); die Dehnung des
+Gestells ist quasistatisch (keine Eigenform des Gestells); das Rückfedern des Teils ist ein Ausblenden über eine Geschwindigkeit, keine Steifigkeit.
+
+## Arm auf einer Fahrachse
+
+Quelle: [`machine-joint-kit/src/arm.rs`](../../crates/machine-joint-kit/src/arm.rs) (`Arm::guide_load`, die Zahnstange in `build`), die Werkzeugachse in [`tool.rs`](../../crates/machine-joint-kit/src/tool.rs); die Maschine `arm-on-track`, [`urdf/arm-on-track.urdf`](../../crates/machine-joint-kit/urdf/arm-on-track.urdf), [`config/arm-on-track.toml`](../../crates/machine-joint-kit/config/arm-on-track.toml). Der sechsachsige Arm auf einem Wagen, dessen Schubgelenk längs x in der URDF-Kette zuerst kommt: Die Fahrachse ist wie die Gelenke des Arms ein Gelenk des Newton-Euler-Modells, M(q) koppelt sie also in beiden Richtungen (das Schwingen des Arms in der Kraft der Fahrachse, die Beschleunigung der Fahrachse im Moment jedes Armgelenks), ohne dass etwas hinzukommt. Das Gelenk der Fahrachse läuft auf Ritzel und Zahnstange hinter seinem Getriebe (`[rack]`, das `transmission::RackPinion` der Zahnstangenachse als Wandler), seine Zahnkraft `rack.1.feed_force` und die Radiallast des Ritzels auf die Getriebewelle `rack.1.radial_load` = |F| √(1 + (tan 20° / cos β)²) (`RackPinion::radial_load`, wie die Zahnstangen der Maschinendateien).
+
+**Führungswagen** (`[track]`: `block_spacing_m` l, `rail_spacing_m` w; vier Wagen bei (±l/2, ±w/2) im System des ersten Gelenks, dessen Ursprung zwischen ihnen liegt):
+
+```text
+F   = dP/dt + Σ_k m_k g ẑ                    die Kraft der Basis auf die Kette (P ihr Impuls; Nutzlast beim letzten Körper)
+M_O = dH_O/dt + Σ_k c_k × m_k g ẑ            ihr Moment um den Ursprung der Basis (H_O der Drehimpuls darum)
+M   = M_O − o × F,   (F, M) in das System des Wagens (o, R dessen Ursprung und Drehung)
+F_y += s F_sep,  M_z += s λ F_x               s = `rack_side` (±1), λ = `rack_lever_m`, F_sep die Trennkraft des schrägverzahnten Ritzels
+R_i = F_z/4 + s_y M_x/(2w) − s_x M_y/(2l)     auf die Schiene, Wagen bei (s_x l/2, s_y w/2)
+T_i = F_y/4 + s_x M_z/(2l)                    quer dazu
+P_i = |R_i| + |T_i|,   axis.j1.guide_load = 4 max_i P_i
+```
+
+dP/dt und dH/dt mit zentralen Differenzen über ±1 µs längs q̇ und q̈ (wie die Lasten der Biegung der Glieder); F_x gehört der Zahnstange. Die Rotoren der Motoren gehören zu dem, was der Wagen trägt: Jeder dreht mit seiner Übersetzung mal der Geschwindigkeit seines Gelenks um dessen Achse, sein Drehimpuls J i q̇ längs dieser Achse steht in H_O, dH_O/dt enthält also das Kreiselmoment (die Achse dreht mit ihrem Körper) und die Rückwirkung der eigenen Beschleunigung des Rotors. Die Zahnstange auf der Seite s am Hebel λ: Die Trennkraft F_x tan α / cos β des schrägverzahnten Ritzels schiebt den Wagen von der Zahnstange weg, das F_y der Wagen ist also das der Kette plus s davon, und der Schub der Zahnstange bei y = s λ dreht den Wagen mit −s λ F_x um z, was die Führungswagen tragen. Viermal der am stärksten belastete Führungswagen, weil die Prüfurteile der Führung eine Last gleichmäßig auf einen Satz von `catalog::GUIDE_CARRIAGES` = 4 verteilen und den Satz beurteilen (`guide-load` gegen `ratings.guide_max_load_n`, `guide-life` (C/P)³ 50 km über die mittlere Geschwindigkeit der Fahrachse). Abkürzungen: der Schub der Zahnstange längs x durch den Ursprung des Wagens bis auf ihren Hebel λ, die Führungswagen starr und statisch belastet; `rigid_guide_loads` wird nicht angegeben, der zeitoptimale Plan hält den Grenzwert der Führung also nicht ein.
+
+**Werkzeugraum mit der Fahrachse** (`kinematics.tool_axes = ["j1", "x", …, "rz"]`, `tool::FIRST_JOINT`): Die Lage des ersten Gelenks ist eine eigene Werkzeugachse vor denen der Lage, ihre Zeile der Jacobi-Matrix (1, 0, …, 0) ungewichtet, also sieben Achsen für sieben Gelenke: nicht redundant, die Fahrachse gegeben und der Arm mit ihr, wo sie steht, nach den gedämpften kleinsten Quadraten oben gelöst. Eine Gerade bewegt Fahrachse und Flansch zusammen gerade.
+
+## Wickler mit Tänzer
+
+Quelle: [`machine-winder/src/lib.rs`](../../crates/machine-winder/src/lib.rs). Eine Bahn läuft von einer Abwickelrolle hinunter um eine
+Tänzerwalze und hinauf zu einer Aufwickelrolle; beide Rollen werden von einem Servomotor über ein Getriebe der Übersetzung i
+im Zentrum getrieben; der Tänzer ist eine Walze auf einem senkrechten Schlitten, den ein Pneumatikzylinder hinunterdrückt.
+Die Werkzeugachse ist die Linienlage L (m), die seit der leeren Rolle auf den Aufwickler gewickelte Bahn, das ist die Bahn,
+die der Abwickler seit der vollen Rolle abgegeben hat, wenn der Tänzer in der Mitte steht: Bei 0 ist der Abwickler voll und
+der Aufwickler auf seinem Kern, bei der Kapazität der Rolle π (r_f² − r_c²) / h umgekehrt. Die Achse läuft über ein Stück
+der Rolle (`roll.run_from_m`, `run_m`; im Auslieferungszustand die ersten 6 m). In einem Zustand ist die Linienlage das
+Mittel aus denen der beiden Rollen, ½ (s_u − trim + s_r) (die Korrektur des Tänzers unten); im starren Modell der Weg der Bahn an der Tänzerwalze.
+
+**Rollen.** Eine Rolle aus Bahn der Dicke h gewinnt h je Umdrehung, eine archimedische Spirale: r = r_c + h φ / 2π (Aufwickler,
+vom Kern gewickelt), r = r_f − h φ / 2π (Abwickler, von der vollen Rolle abgegeben), und r² = r_c² + h s / π mit der Bahn s
+darauf, s(φ) = φ (r_0 + r) / 2. Ihre Trägheit ist die der Bahn als dickwandiger Zylinder plus Kern und Welle,
+J(r) = ½ ρ w π (r⁴ − r_c⁴) + J_core; Rotor des Motors und Getriebeeintrieb fügen i² J_m hinzu. Eine Rolle, die Bahn dort
+gewinnt oder verliert, wo sich die Bahn mit ihrer Oberfläche bewegt, bekommt vom Massenstrom kein Moment, also
+
+```text
+Abwickler   (J_u + λ_u i² J_m) ω_u' = λ_u i (τ_u − τ_f) + T1 r_u        (ω_u im Sinn des Abgebens)
+Aufwickler  (J_r + λ_r i² J_m) ω_r' = λ_r i (τ_r − τ_f) − T2 r_r
+```
+
+nicht d(J ω)/dt: Die kinetische Energie ½ λ v³ je Sekunde, die die Bahn von Rolle zu Rolle trägt (λ = ρ w h), wird unten mit dem
+Transport der Bahn gebucht. λ_k ist der Faktor des Getriebes, η^tanh(P / 0,5 W) auf der übertragenen Leistung P
+(`effects.gearbox_efficiency`, wie das Getriebe jeder Maschine; mit `effects.thermal_feedback` η und das Leerlaufmoment bei
+der Temperatur des Getriebes), τ_f die Reibung der Welle, das Leerlaufmoment des Getriebes (`effects.gearbox_drag`, als
+Verlust des Getriebes gebucht) und bei ausgeschalteten Antrieben die Haltebremse (`mech::HoldingBrake`, je Motor ein
+Zustand der Auslenkung). Das Moment, das jedes Getriebe weitergibt, λ i τ_in, ist das Signal `gearbox.<motor>.output_torque`.
+
+**Bahn** (`effects.web_stretch`). Zwei freie Längen, Abwickler zum Tänzer und Tänzer zum Aufwickler, jede senkrecht, von der
+Länge L_k0 + y (y der Weg des Tänzers aus der Mitte nach unten), jede mit M_k ungedehnter Bahn; T = EA (L / M − 1) + EA τ_d ε̇,
+solange L > M, 0, solange schlaff (`web.slack_time` zählt die Sekunden). Die Bahn trägt ihre Dehnung mit: Was eine Grenze
+überquert, überquert sie mit der Dehnung der Seite, von der es kommt,
+
+```text
+dM1/dt = v_u / (1 + ε_0) − v_d / (1 + ε_1),     dM2/dt = v_d / (1 + ε_1) − v_r / (1 + ε_2)
+```
+
+ε_0 = `roll.wound_tension_n` / EA die Dehnung, mit der die Abwickelrolle gewickelt wurde, v_d die Umfangsgeschwindigkeit der
+Walze; rückwärts ist die Seite stromauf die andere (der Aufwickler gibt Bahn mit der Dehnung des Zugsollwerts ab). In erster
+Ordnung ist das die Gleichung der freien Länge L dT2/dt = EA (v2 − v1) + v1 T1 − v2 T2 (+ EA dL/dt); die Form in M behält die
+Länge der Bahn exakt. Die freien Längen ändern sich nicht mit den Radien der Rollen (die Bahn verlässt jede Rolle über eine
+feste Umlenkwalze, nicht modelliert), und die eigene Masse der Bahn in den freien Längen ist weggelassen.
+
+**Tänzer.** Die Walze dreht mit der Bahn, J_d ω_d' = R (T2 − T1) − Reibmoment; der Schlitten trägt sie, m y'' = F_cyl − k_air y + m g
+− T1 − T2 − Reibung + Anschläge, m Schlitten und Walze (`mass.dancer_kg`) und ein Gewicht, das ein `payload` eines
+Zyklusabschnitts daran hängt (`mass.payload_kg`). Die Kraft des Zylinders ist so eingestellt, dass sie den Zugsollwert hält,
+F_cyl = 2 T_set − m g, das Gewicht des Tänzers (mit dem Gewicht daran) abgezogen, mit dem Taper T_set = T0 (1 − k (1 − r_c / r_rewind))
+(`effects.tension_taper`). Ihr Potential ist −(F_cyl + m g) y + ½ k_air y²; während der Taper F_cyl ändert, bucht die Verlustzeile
+`power.cylinder` = dF_cyl/dt · y die Energie, die das hineinsteckt.
+
+**Starres Modell** (`effects.web_stretch` aus): Die Bahn dehnt sich nicht, der Tänzer steht bei y = (s_u − s_r) / 2, und die
+Walze dreht mit (v_u + v_r) / 2R. Mit a_k = b_k ± k_k T_k, den Beschleunigungen der Oberflächen (b vom Antrieb, k = r² / J),
+geben y'' = (a_u − a_r) / 2 und R ω_d' = (a_u + a_r) / 2 in den Bilanzen von Tänzer und Walze zwei lineare Gleichungen in T1
+und T2, verlustfrei gelöst und noch einmal mit den Faktoren der Getriebe.
+
+**Energie.** `energy.*`: die Rollen mit ihren Rotoren, der Tänzer und seine Walze; das Gewicht des Tänzers und der Zylinder;
+das EA (L − M)² / 2M der freien Längen und die Anschläge. Die Verlustzeilen: jede Welle, jedes Getriebe, der Tänzer
+(Schlitten und Walze), die Dämpfung der Bahn, die Anschläge, `power.web_transport` (die Bilanz aus dem, was die Zugkräfte an
+den Körpern leisten, was die freien Längen speichern und was deren Dämpfung nimmt, plus die kinetische Energie, die die Bahn
+von Rolle zu Rolle trägt: ½ λ (v_u³ − v_r³), und die Dehnungsenergie, die die Bahn in die freien Längen hinein- und
+herausbringt, in erster Ordnung T v (ε_in − ε)) und `power.cylinder`.
+
+**Regelung.** Beide Motoren folgen der Linienlage durch elektronisches Getriebe: `inverse` gibt den Winkel jeder Rolle beim
+Radius ihrer gewickelten Länge (2 s / (r_0 + r)), der Drehzahlsollwert ist also i v / r, und der Lageregler hält die Rolle auf
+der Linie. Die Momentenvorsteuerung (`feedforward_torque_moving`) ist das Moment des Bahnzugs und die Trägheitskompensation bei diesem Radius,
+
+```text
+τ = (J(r) ω' ∓ T r) / i,   ω' = (a ± h ω² / 2π) / r      (Abwickler −T r und +; Aufwickler +T r und −)
+T1, T2 = T_set ∓ J_d a / (2 R²)                            (die Trägheit der Walze zwischen den freien Längen)
+```
+
+Der Lageregler des Tänzers (`dancer.position_loop`), ein PI, wie ihn der Technologieregler eines Wicklers rechnet, korrigiert
+den Abwickler: trim = −(Kp y + Kp / Tn ∫ y dt), innerhalb von ± `trim_max_m_s`, in jedem Grundschritt, solange die Antriebe an
+sind (`after_step`). Das Integral der Korrektur, die Bahn, die er den Abwickler über die Linie hinaus hat abgeben lassen, geht
+in `inverse` in die gewickelte Länge des Abwicklers ein: Der Abwickler läuft mit der Liniengeschwindigkeit durch seinen Radius
+plus der Korrektur, und sein Radius folgt der abgegebenen Bahn. Ohne den Regler lässt eine Rolle, die mit einem anderen Zug
+gewickelt wurde, als die Bahn läuft, den Tänzer mit v (ε − ε_0) / 2 driften (der Verzug).
+
+**Signale.** Die Zugkräfte der freien Längen `web.span.<k>.tension`, die höchste `web.tension_peak`, `web.slack_ratio` (der
+kleinste Zug durch den der niedrigeren freien Länge), `web.tension_setpoint`, `web.slack_time`; `dancer.position`, `speed`,
+`load_force`, `trim_speed`; `rewind.radius_from_speeds` (r_u ω_u / ω_r, wie ein Antrieb den Radius ausrechnet); je Rolle ihr
+Radius, das Trägheitsverhältnis jetzt und bei voller Rolle und die Zahlen der Auslegung an beiden Enden der Rolle.
+
+**Eigene Prüfurteile.** `web-tension` (höchster Zug einer freien Länge, `ratings.web_max_tension_n`), `web-slack` (der kleinste
+durch den niedrigsten, höchstens 1), `dancer-travel` (`ratings.dancer_max_travel_m`), und je Motor: `inertia-ratio` (das
+J / (i² J_m) der vollen Rolle, `ratings.max_inertia_ratio`), `torque-at-full-roll` und `torque-at-core` (das Moment der Formel
+oben bei voller Rolle und am Kern, bei Geschwindigkeit und Beschleunigung der Linie in diesem Augenblick und dem Zug, den die
+freie Länge dort hätte: dem Sollwert an diesem Ende der Rolle plus dem, was die freie Länge jetzt neben ihrem Sollwert liegt;
+gegen `drive.peak_torque_nm`), `speed-at-core` (i v / r_c, `drive.max_speed_rad_s`) und `tension-torque-at-full-roll` (T r_f / i, `drive.rated_torque_nm`).
+Ein Lauf nimmt Meter einer Rolle von Hunderten; diese tragen Liniengeschwindigkeit, Beschleunigung und Zug des Zyklus an beide
+Enden, wo die Drehzahl am Kern und das Moment bei voller Rolle am höchsten ist. `rigid_checks` gibt sie dem zeitoptimalen Plan
+(den Weg des Tänzers nicht: im starren Modell gibt es keinen).
+
+**Eigenformen.** Der Tänzer an den freien Längen bei gehaltenen Rollen, k = EA / L1 + EA / L2 + k_air auf dem Tänzer und dem,
+was er trägt; die Walze, die an den freien Längen dreht, R² (EA / L1 + EA / L2) auf J_d.
+
+**Halte.** Ein Halt der Kategorie 2 bremst die Linie längs ihrer Bahn und behält den Bahnzug bei jedem Radius. Ein Halt der
+Kategorie 1 bremst jeden Motor an seiner eigenen OFF3-Rampe, mit derselben Winkelverzögerung: Die Oberflächen werden im
+Verhältnis ihrer Radien langsamer, wo sich die Radien unterscheiden, laufen die Rollen also auseinander, und die Bahn wird überlastet oder schlaff (Tests
+`an_emergency_stop_along_the_line_keeps_the_web_within_its_limits`,
+`a_stop_on_each_drives_own_ramp_overloads_the_web_where_the_radii_differ`). Ein Halt der Kategorie 0 nimmt das Moment weg, und die Haltebremsen übernehmen die Rollen binnen etwa 50 ms, während die Tänzerwalze weiterläuft und die Bahn ihren Zug verliert: in der Mitte der Rolle bis mindestens 0,068 N ihrer 30 N hinunter (derselbe Test; er verlangt unter 0,1 N). Was die Bahn dort vor dem Schlaffwerden bewahrt, ist das Schleppmoment der auslaufenden Rotoren aus den Eisenverlusten des Ständers (`effects.iron_loss`, im Auslieferungszustand an: 0,0057 N m je Motor bei Bemessungsdrehzahl, aus dem gedruckten Bemessungspunkt des mitgelieferten Motors; das Gesetz steht unter [Antrieb](#drive-and-motor)); ohne es wurde die Bahn eine Zeit lang schlaff, schlaff oder nicht ist also kein robustes Ergebnis dieses Halts. Sind die Antriebe aus, halten die Haltebremsen
+die Rollen und mit ihnen den Zug; inzwischen nimmt die Korrektur auf, was der Abwickler mehr abgegeben als der Aufwickler
+aufgenommen hat (den Weg des Tänzers), so dass wieder eingeschaltet jeder Motor hält, wo er steht, und der Regler des Tänzers den Tänzer
+zurückbringt.
+
+**Antriebe.** Die mitgelieferte Konfiguration hat die zwei Motor Modules eines S120-Verbands mit einem Braking Module (`drive.braking_module`),
+jedes mit seinen eigenen 110 µF Zwischenkreis; mit `effects.shared_dc_link` (im Auslieferungszustand aus, wie an jeder Maschine)
+teilen sich die beiden einen Kreis, und was der Abwickler bremst, nimmt der Aufwickler. An S210-Umrichtern von 66 µF schaltete der
+Zwischenkreis des Abwicklers unter einem Strom von Sollwerten an der Geschwindigkeitsgrenze wegen Überspannung ab, weil die Trägheit seiner Rolle in Stufen gebremst wurde.
+
+## Hexapod mit Drehantrieben (6-RSS)
+
+`machine-hexapod-rotary` (id `hexapod-rotary`): sechs Kurbeln auf der Basis, jede von ihrem Motor über ein Getriebe gedreht
+(`joint::RotaryJoint` in `chain::JointMachine`, wie die Arme), die Spitze jeder Kurbel über eine Stange mit einem
+Kugelgelenk an beiden Enden mit der Plattform verbunden. Die Gelenke sind die Kurbelwinkel θ_i; die Werkzeuglage ist die
+Mitte p der Plattform und ihr Rotationsvektor.
+
+### Kinematik
+
+Kurbel i dreht um die waagerechte Achse k_i = d_i × z durch B_i, d_i ihre Nullrichtung (waagerecht, in ihrer Ebene):
+
+```text
+Spitze   C_i = B_i + r (cos θ d_i + sin θ z),  t_i = dC/dθ,  t2_i = d²C/dθ²
+Stange   |P_i − C_i| = L,  P_i = p + b_i,  b_i = R a_i,  u_i = (P_i − C_i) / L
+invers   e = P_i − B_i:  a cos θ + b sin θ = c,  a = e · d_i,  b = e_z,  c = (|e|² + r² − L²) / 2r
+         θ = atan2(b, a) ∓ acos(c / √(a² + b²))   ("out" −, "in" +; abgelehnt, wo |c| > √(a² + b²))
+Raten    A ξ = diag(m) θ',  A Zeile i = (u_i, b_i × u_i),  m_i = u_i · t_i  (der Momentenhebel),  ξ = K θ',  K = A⁻¹ diag(m)
+         A ξ' = diag(m) θ'' + s,  s_i = u_i · t2_i θ_i'² − |v + w × b_i − t_i θ_i'|² / L − u_i · (w × (w × b_i))
+direkt   Newton auf dem Geschwindigkeitswinder ab der Mitte des Werkzeugquaders: ξ = A⁻¹ (L − |P_i − C_i|), p += v, R = exp(w) R
+```
+
+Der Momentenhebel ist m_i = e · t_i / L = r √(a² + b²) sin δ / L, δ der acos der geschlossenen Form: null an den Totpunkten
+δ = 0 und π, wo die Stange in der Ebene aus der Kurbel und ihrer Achse liegt. `condition` ist die Konditionszahl von
+diag(m)⁻¹ A mit den Drehspalten durch den Plattformradius.
+
+### Dynamik
+
+Durch virtuelle Arbeit in θ (M θ'' + h = τ an den Kurbeln):
+
+- die Plattform mit der Nutzlast, ein starrer Körper: Masse m, erstes Moment S = R s und Trägheit I = R I_p R^T um p, s und
+  I_p aus den Schwerpunkten beider Körper (`mass.platform_cg_m`, `payload_cg_m`) und ihren Trägheiten; M_ξ = [m 1, −[S]×; [S]×,
+  I], c = (w × (w × S), w × I w), G = (m g, S × g): M += K^T M_ξ K, h += K^T (M_ξ A⁻¹ s + c − G);
+- jede Stange ein gleichmäßiger schlanker Stab als drei Punkte, m/6 bei C_i und bei P_i und 2m/3 in der Mitte (exakt in
+  Masse, Schwerpunkt und Querträgheit; die Drehung um die eigene Achse, zwischen zwei Kugelgelenken frei, ist weggelassen),
+  jeder mit seiner Jacobi-Matrix P in θ und seiner Beschleunigung a0 bei θ'' = 0: M += m P^T P, h += m P^T (a0 − g);
+- jede Kurbel ihre Trägheit um ihre Achse und ihr Gewicht bei `crank.cg_m`: h_i += m_c g r_cg cos θ_i.
+
+Die Kräfte der Stangen (Signal `rod.<i>.force`, Druck positiv): A^T f = W, W die für den Körper nötige Dyname plus das
+obere Sechstel und die halbe Mitte jeder Stange bei P_i; der Test `the_virtual_work_agrees_with_the_forces_along_the_rods`
+prüft, dass das Moment jeder Kurbel aus M und h gleich ihrer eigenen Newton-Euler-Bilanz mit f_i m_i ist (auf 1e-9).
+
+### Signale und Prüfurteile
+
+Je Bein `crank.<i>.dead_centre_angle` (acos(|m_i| / r), 90° am Totpunkt), `rod.<i>.force`, `rod.<i>.compression`
+(ihr positiver Teil), `crank.<i>.ball_joint_angle` (asin |u_i · k_i|) und `platform.<i>.ball_joint_angle` (acos(u_i ·
+R z)); `kinematics.condition`. Die Prüfurteile `crank-dead-centre`, `rod-buckling` (π² E I / L² des Rohrs durch
+`ratings.rod_buckling_safety_factor`), `crank-ball-joint` und `platform-ball-joint` beurteilen ihre Spitzen; das
+Abtriebsmoment der Getriebe (`gearbox.<i>.output_torque`) beurteilen die gemeinsamen Prüfurteile für Getriebe.
+
+## Delta H4 mit vier Armen
+
+Quelle: [`machine-delta-h4/src/lib.rs`](../../crates/machine-delta-h4/src/lib.rs) (id `delta-h4`); die Platte und ihr
+Verstärker unter [Mechanismen](mechanismen.md#two-part-plate-with-a-rack-and-pinion-amplifier-delta-h4). Vier Arme bei 90°,
+die Arme 1 und 2 tragen den Plattenteil A, die Arme 3 und 4 den Teil B. Die Teile gleiten längs d = (1, −1, 0)/√2 um je den
+halben Schub h gegeneinander, A bei p − h d und B bei p + h d; ein Ritzel zwischen Zahnstangen an den Teilen dreht über eine
+Zahnradstufe das Werkzeug, c = κ h, κ = i_p / r_p. Das Werkzeug ist (x, y, z, c).
+
+```text
+Kinematik   je Bein die des D3 bei q_k = p + σ_k h d (σ = −1 an A, +1 an B);  J_x Zeile k = (u_k, σ_k u_k · d)
+Dynamik     M(θ) θ̈ = τ_gear + Q_g − v + τ_joint      jeder Körper ein Punkt mit seiner Jacobi-Matrix P in θ: m Pᵀ P, m Pᵀ a0, −m g P_z
+            die Teile je m_part + 2 (1 − s) m_fb (P = J_p ∓ d J_h), Träger und Nutzlast bei p, das Werkzeug I_t κ² ḣ² / 2
+```
+
+Mit `effects.forearm_inertia` sind die Unterarme Stäbe wie beim D3 (ein Sechstel an jedem Ende, zwei Drittel in der Mitte,
+und ihre Eigendrehung). Zusammengefasst (aus) gilt die Aufteilung s nur der Trägheit, wie beim D3: Das Gewicht eines Stabs
+wirkt in seiner Mitte, es nimmt also (s − ½) m_fb jedes Paars vom Ellbogen an sein plattenseitiges Ende (in Q_g und im
+Potential), und der Gestellimpuls nimmt die Unterarme als Stäbe (ein Sechstel an jedem Ende, zwei Drittel in der Mitte); die
+kinetische Energie bleibt die der Aufteilung. Bis zum 21. November hatte der zusammengefasste H4 Gewicht und Impuls beide an
+der Aufteilung, 2/3 am Ellbogen (Test
+`the_holding_torque_at_the_centre_is_a_quarter_of_the_plates_weight_and_the_arms_own`: −18,58980 N m an jedem Getriebe
+in der Mitte 850 mm tief, vorher −18,60312; `the_forearms_weight_is_at_their_middles`: V + g · c längs des Standardzyklus
+auf 1e-6 J). `effects.amplifier_compliance`: Das Werkzeug ist ein eigener Körper an der Feder des Verstärkers, τ_a = k (κ h − φ) +
+c (κ ḣ − φ̇), I_t φ̈ = τ_a, die Arme spüren −κ J_hᵀ τ_a; mit `effects.amplifier_backlash` eine Totzone darin.
+
+**Biegung der Arme** (`effects.arm_bending`, im Auslieferungszustand aus): Jeder Oberarm biegt sich wie die des
+[D3](#delta-picker-d3) mit `link_elasticity`, in seiner Ebene auf k_b = 3 E I / L_a mit einem Dämpfer und daraus heraus auf
+k_l = 3 E I / L_a³ mit einem Dämpfer, E I aus den Maßen des Armrohrs selbst (`[upper_arm]` `tube_outer_diameter_m` D, `tube_wall_m` s, `youngs_modulus_pa`;
+I = π (D⁴ − (D − 2s)⁴) / 64). Das Rohr bleibt bei der Wurzel mit θ; der Ellbogenblock, der Anteil der Unterarme und alles
+dahinter bewegen sich mit dem Winkel e = θ + δ des Ellbogens und den Versätzen y längs der Achsen a_k der Ellbogen:
+
+```text
+|q_k − c_k − y_k a_k|² = L_b²,   J_x ẋ = J_q ė + J_y ẏ,   J_y = diag(u_k · a_k)
+M_d (ë, ÿ) = Q_d − v_d − (k_b δ + c_b δ̇, k_l y + c_l ẏ) − κ P_hᵀ τ_a            (8 Koordinaten hinter den Rohren)
+I_arm θ̈ = τ_gear + g m_arm l_cg cos θ + k_b δ + c_b δ̇
+```
+
+Die Energie (k_b δ² + k_l y²)/2 der Federn ist elastische Energie, die Leistung der Dämpfer der Verlust `arm_bending`. Mit
+`effects.arm_tube_inertia` dazu nimmt das Rohr seinen Anteil der Biegung in der statischen Form des Kragarms, mit der
+Kopplung B und der Verdrillung des Ellbogenblocks, genau wie beim [D3](#delta-picker-d3) (`joint_load_at`, `bend_rates`).
+
+Die Eigenformen (`Machine::modes`): die Arme an ihren Getrieben, Biegefedern und seitlichen Federn bei gehaltenen Motoren, wie
+beim D3, dazu die des Verstärkers; `modes_small_amplitude` mit der Steifigkeit der Hysterese für die Arme. Die Eigendrehung
+der Stäbe steht im Impuls des Gestells.
+
+## Fünfgelenk in der waagerechten Ebene (Parallel-SCARA)
+
+Quelle: [`machine-parallel-scara/src/lib.rs`](../../crates/machine-parallel-scara/src/lib.rs) (id `parallel-scara`). Das
+Fünfgelenk des [D2](#delta-picker-d2), flach in die x-y-Ebene gelegt: zwei Arme um senkrechte Achsen, jeder mit einem
+Unterarmpaar zu einer Platte, die ihre Orientierung behält; dieselbe Kinematik mit y für z, die direkte Lösung ist der von den
+Schultern weiter entfernte Punkt. Wahlweise an der Platte: ein Z-Hub auf einem Kugelgewindetrieb (`[z_axis]`, Motor 3) und
+die Drehung des Werkzeugs (`[tool_turn]`, Motor 4); Werkzeug (x, y[, z][, c]).
+
+```text
+M(θ) θ̈ = τ_gear − m_nt Jᵀ J_x⁻¹ w + τ_joint,   M = I_b 1 + m_nt JᵀJ,   I_b = I_arm + L_a² (m_elbow + s m_fb)
+m_nt = Platte + Nutzlast + 2 (1 − s) m_fb + was die Platte trägt (Z- und C-Einheit, Schlitten)
+```
+
+Die Schwerkraft wirkt längs −z auf die Lager der Gelenke und gibt den Armen kein Moment; der Hub hebt seinen Schlitten, m_z q̈ = F −
+m_z g, die Drehung dreht das Werkzeug, J_c c̈ = T, beide spüren die Motoren der Ebene nur über ihre Massen in m_nt. Mit
+`effects.joint_elasticity` sind Hub und Drehung elastisch wie die Gelenke der Arme: der Rotor ein eigener Körper und die
+Feder des Getriebes zwischen Rotor und Schlitten (beim Hub die Reihe aus der Steifigkeit der Spindel und der Kupplung, N/m) oder
+Werkzeug. Das erste Moment des Arms ist m c aus `mass.upper_arm_kg` und `upper_arm_cg_m`.
+
+**Eigenformen** (mit elastischen Getrieben): die zwei der Ebene, die Arme auf K = diag(k_1, k_2) gegen die Massenmatrix der
+Last in der Lage, det M λ² − (k_1 M_22 + k_2 M_11) λ + k_1 k_2 = 0, Dämpfung vᵀCv / (2 ω vᵀMv); der Schlitten des Hubs und das
+Werkzeug an ihren Getrieben bei gehaltenen Rotoren, √(K / m) / 2π, Dämpfung c / (2 √(K m)); die niedrigste zuerst. `resonance_hz`
+ist die niedrigste der Ebene (wofür ein Shaper auf der Bahn da ist). Im Auslieferungszustand bei x = −0,04 m auf der Linie der Startlage: 45,60 und 47,27 Hz in der Ebene, 142,24 Hz
+und 501,11 Hz (die Spindel des Hubs in der Höhe der Startlage, `effects.screw_stiffness_with_position`) (`sim-cli modes parallel-scara`).

@@ -132,7 +132,7 @@ lean = atan2(h, d) − asin((r + r₂) / sqrt(d² + h²))       per span, to the
 
 r₂ is positive where pulley and wheel lie on either side of the belt, negative where on the same side, 0 for a clamp; a span that leaves level leans by 0. With it the tooth-jump law's c = k · z_m · p / r becomes **c = k · φ**, whatever the pitch and radius, and the belt's tooth load (`belt-tooth-load`) counts φ · r / p teeth (at most 12) at the smallest wrap of the measured pass.
 
-Both machine crates give their geometry: the T-gantry its carriage idlers (`idler.radius_m`) beside the carriage at the heights ±(r + r_i), the single axis the clamp at the pulley's height and the idler as large as the pulley at the far end. In both the spans leave the motor pulleys level at every pose: **φ = π wherever the carriage is**, 12.6 teeth on the default configs' pulley (r = 20 mm, p = 5 mm, against the 10 configured), 10 of the EXCT-30's 20. The tooth-jump limit is then 2.4 π = 7.54 times the slack side, against 6 with the configured 10 teeth. Machine files give no geometry and keep the configured value.
+Both machine crates give their geometry: the T-gantry its carriage idlers (`idler.radius_m`) beside the carriage at the heights ±(r + r_i), the single axis the clamp at the pulley's height and the idler as large as the pulley at the far end. In both the spans leave the motor pulleys level at every pose: **φ = π wherever the carriage is**, 12.6 teeth on the default configs' pulley (r = 20 mm, p = 5 mm, against the 10 configured), 10 of the EXCT-30's 20. The tooth-jump limit is then 2.4 π = 7.54 times the slack side, against 6 with the configured 10 teeth.
 
 Assumptions: the wheels stand where the scene draws them; the belt's sag and the teeth's give do not change the wrap.
 
@@ -841,7 +841,7 @@ Carriage, Z axis, frame, leaning Z axis and beam mode, Lagrange's equations solv
 ```text
 T = ½ m_c v² + ½ m_z (v + u')² + ½ m_idler,x x'² + ½ (m_z + m_idler,z) z'² + ½ m_f q'²      v = x' + q'
   + ½ m_xx x'² + m_xz x' z' + ρ (4s + 2s_z) q' x' + ½ ρ L_total q'²                        the belt's runs (above)
-  + ½ (m_car + m_z + M_b(x)) w'² − m_z z' w'                                                 the beam mode
+  + ½ (m_car + m_z + m_b + M_b(x)) w'² − (m_z + m_v) z' w'                                   the beam mode
 M · (x'', z'', q'', u'', w'') = (F_x, F_z, F_q, F_u, F_w)                                    M the mass matrix of T
 F_x = T₃ − T₁ − F_f,x − F_idler,x − F_chain drag + F_stop,x + F_p,x + m′ v (½ v − x') + 8ρ x' z'
       + ½ M_b′ w'² − ½ k_b′ w²
@@ -849,10 +849,10 @@ F_z = 2T₂ − T₁ − T₃ − F_f,z − ½ u² (dk/dz + dc_g/dz) − ½ u² 
       + F_p,z (1 + a′ u²) + F_p,x tip′ u + F_stop,z − W_z − 8ρ x'²
 F_q = −k_f q − c_f q' + F_p,x − m′ x' v
 F_u = tip · F_p,x + 2 a F_p,z u − Σ T_i c_i u − (k(z) + c_g(z)) u − c_u u'
-F_w = (m_car + m_z) g − F_p,z − k_b(x) w − c_b w' − M_b′ x' w'
+F_w = (m_car + m_z + m_g) g − F_p,z − k_b(x) w − c_b w' − M_b′ x' w'
 ```
 
-The process force acts at the tool tip, at x + q + tip · u, so on each of them; the lean's spring acts between carriage and Z axis, on u alone. The idlers spin with the belt's speed past the carriage, in which the frame's sway cancels, so they ride on x' alone. Without `effects.tool_flex` (and `effects.z_axis_bending`) m_z rides on v and u stays 0; without `effects.frame_compliance` q stays 0. c_g is the lean's [pendulum stiffness](#leaning-z-axis), c_i and a the belt runs' geometric stiffness and the tip's rise, k_b, M_b and c_b the [beam mode](#beam-sag).
+The process force acts at the tool tip, at x + q + tip · u, so on each of them; the lean's spring acts between carriage and Z axis, on u alone. The idlers spin with the belt's speed past the carriage, in which the frame's sway cancels, so they ride on x' alone. Without `effects.tool_flex` (and `effects.z_axis_bending`) m_z rides on v and u stays 0; without `effects.frame_compliance` q stays 0. c_g is the lean's [pendulum stiffness](#leaning-z-axis), c_i and a the belt runs' geometric stiffness and the tip's rise, k_b, M_b and c_b the [beam mode](#beam-sag), m_b, m_v and m_g the belt's masses riding on it.
 
 Pulleys and motor shafts, for k = A, B:
 
@@ -903,15 +903,15 @@ Assumptions: the Z axis is a rigid body on a compliant guide (with `z_axis_bendi
 
 ### Beam sag
 
-`effects.beam_sag` (elastic model): the X beam is a simple span `beam.span_m` between the posts, E I `beam.bending_stiffness_nm2`, the carriage `beam.carriage_at_zero_m` from the left post at x = 0. Carriage, Z axis and payload sag it under the carriage, and the tool is that much lower:
+`effects.beam_sag` (elastic model): the X beam is a simple span `beam.span_m` between the posts, E I `beam.bending_stiffness_nm2`, the carriage `beam.carriage_at_zero_m` from the left post at x = 0. Carriage, Z axis, payload and the belt's runs that hang on them sag it under the carriage, and the tool is that much lower:
 
 ```text
 a = carriage_at_zero + x,  b = L − a
-sag(x) = (m_car + m_z) g · a² b² / (3 E I L)          (L³ / (48 E I) per newton in the middle)
+sag(x) = (m_car + m_z + m_g) g · a² b² / (3 E I L)    (L³ / (48 E I) per newton in the middle; m_g the belt's share, below)
 z_tool = z − sag(x),   ż_tool = ż − sag'(x) ẋ
 ```
 
-At rest the Z axis stands sag(x) higher on its belt so that the tool is at its pose. With the default values: 107.87 N, L = 1.3 m, E I = 8.4e4 N m²: 58.8 µm in the middle, 9.8 µm at the ends of the stroke. This is quasi-static.
+At rest the Z axis stands sag(x) higher on its belt so that the tool is at its pose. With the default values: 110.72 N, L = 1.3 m, E I = 8.4e4 N m²: 60.33 µm in the middle, 10.1 µm at the ends of the stroke. This is quasi-static.
 
 With `effects.beam_vertical_mode` (elastic model; it takes the `[beam]` keys above even with `beam_sag` off) the beam's first vertical mode with the carriage on it is a coordinate w, the beam's deflection under the carriage (down), and the Z axis's z is relative to the carriage. Its keys: `beam.mass_kg_m` μ (3.5, an [estimate]) and `beam.damping_ratio` ζ (0.01). The carriage is kept 0.1 % of the span off the posts, where the stiffness would be infinite.
 
@@ -1079,7 +1079,7 @@ Jacobian    J_x ṗ = J_q θ̇,   J_x rows u_i = p − c_i,   J_q = diag(u_i · 
             J_x p̈ = J_q θ̈ + w,   w_i = θ̇_i² (u_i · ∂²c_i/∂θ²) − |ṗ − ∂c_i/∂θ θ̇_i|²
 ```
 
-No solution of the inverse (A² + B² < C²): out of reach. The forward kinematics fails where the elbows cannot be joined (z² < 0) and at a direct singularity (J_x singular). The condition number of J (2-norm: the square root of the largest over the smallest eigenvalue of JᵀJ, by the closed form for a symmetric 3 × 3) is the signal `kinematics.condition`, and the check `singularity` judges its highest value in the cycle against `ratings.max_condition_number`. `Machine::condition` gives it at any pose (infinite out of reach) for the app's workspace map; the other machines have none to give.
+No solution of the inverse (A² + B² < C²): out of reach. The forward kinematics fails where the elbows cannot be joined (z² < 0) and at a direct singularity (J_x singular). The condition number of J (2-norm: the square root of the largest over the smallest eigenvalue of JᵀJ, by the closed form for a symmetric 3 × 3) is the signal `kinematics.condition`, and the check `singularity` judges its highest value in the cycle against `ratings.max_condition_number`. `Machine::condition` gives it at any pose (infinite out of reach) for the app's workspace map; a machine without such a number (a gantry, the D2) gives none.
 
 **Working range** (`Machine::unreachable`): a cylinder of `workspace.radius_m` below `workspace.top_z_m`, its bottom a sphere through the edge at `height_edge_m` and the centre at `height_centre_m` below the top (Autonox's drawing: R 1060.74 mm = (600² + 186²) / (2 · 186)). The axis ranges are the box around it. A target outside the cylinder or the sphere, out of reach, with an arm beyond `joint.min_angle_deg` / `max_angle_deg`, or with a condition number above `workspace.max_condition_number` is refused with its reason (`error-delta-outside-envelope`, `-out-of-reach`, `-joint-stop`, `-singularity`). The controller checks moves, setpoints, cycle targets and every pose of a planned path against it; a straight move between two poses in the range stays in it (the range is convex). The standard suite's round trip runs over the poses of its grid that are in the range.
 
@@ -1207,7 +1207,7 @@ M(h) ḧ = F_belt + Q_g − m_nt Jᵀ J_x⁻¹ w − F_guide + F_stop
 M = m_c · 1 + m_nt JᵀJ,   Q_g,i = −g m_c cos α − m_nt g J_zi
 ```
 
-exact for the lumped model as on the D3 (V = g (m_nt z + m_c cos α Σ h_i)): the carriage's weight acts on its belt with m_c g cos α, the rest, m_c g sin α, on its guide.Each column is a belt axis as on the [single axis](#single-axis), upright with its motor at the top: section 1 runs from the motor pulley straight down to the carriage (length span + stroke − x), section 2 from the motor pulley down round an idler and up to the carriage (3 span + stroke + x); the belt pulls the carriage up with T₁ − T₂ and turns the pulley with r (m₂ − m₁), the material forces of the [belt sections](#belt-sections). The guide of each carriage is a [LuGre contact](#guide-friction-lugre). Its load across the rail is what the rods' pull and the carriage's weight have at right angles to the column:
+exact for the lumped model as on the D3 (V = g (m_nt z + m_c cos α Σ h_i)): the carriage's weight acts on its belt with m_c g cos α, the rest, m_c g sin α, on its guide. Each column is a belt axis as on the [single axis](#single-axis), upright with its motor at the top: section 1 runs from the motor pulley straight down to the carriage (length span + stroke − x), section 2 from the motor pulley down round an idler and up to the carriage (3 span + stroke + x); the belt pulls the carriage up with T₁ − T₂ and turns the pulley with r (m₂ − m₁), the material forces of the [belt sections](#belt-sections). The guide of each carriage is a [LuGre contact](#guide-friction-lugre). Its load across the rail is what the rods' pull and the carriage's weight have at right angles to the column:
 
 ```text
 plate        m_nt p̈ = −m_nt g e_z − J_xᵀ λ        (force of rod pair i on its carriage: λ_i u_i)
@@ -1277,7 +1277,7 @@ The tool's torsional mode with the motor held, √(k/J_c), is among `Machine::mo
 
 **Each arm's own drive.** Each arm reads its own `[motor.<id>]`, `[gearbox.<id>]` and `[parts.<id>]` (ids 1 to 3) over the shared tables (`catalog::motor_config`); without them the three share `[motor]` and `[gearbox]`. Each arm's modes take its own gearbox.
 
-**Coupling to the arms.** Nothing turns the parallelograms, so the shaft acts on the arms only through its weight (effects.shaft_mass: `shaft.platform_share` of `shaft.mass_kg` at the platform, the inner shaft and the lower joint; the outer tube hangs from the upper joint) and through the telescope's sliding friction (effects.telescope_friction, `shaft.slide_friction_n` Coulomb, smoothed over `slide_friction_smoothing_m_s`, and a viscous part), a force along the shaft against its lengthening which the arms take through Jᵀ. The torque the shaft passes and the joints' bending moments on the platform do no work on the arms: the platform cannot tilt or turn. The shaft's own swing about the upper joint is not counted (as the D3 leaves out the forearms' spin).
+**Coupling to the arms.** Nothing turns the parallelograms, so the shaft acts on the arms only through its weight (effects.shaft_mass: `shaft.platform_share` of `shaft.mass_kg` at the platform, the inner shaft and the lower joint; the outer tube hangs from the upper joint) and through the telescope's sliding friction (effects.telescope_friction, `shaft.slide_friction_n` Coulomb, smoothed over `slide_friction_smoothing_m_s`, and a viscous part), a force along the shaft against its lengthening which the arms take through Jᵀ. The torque the shaft passes and the joints' bending moments on the platform do no work on the arms: the platform cannot tilt or turn. The shaft's own swing about the upper joint is not counted (as the D3's lumped model leaves out the forearms' turning).
 
 **Signals** beyond the D3's: `tool.angle`, `gearbox.4.output_torque` (judged by the common `gearbox-*` checks of motor 4 against `[ratings.4]`), `shaft.length`, `shaft.cardan_angle`, `shaft.speed`, and in the effect views `motor.4.torque_*`, `power.joint_4` (tool bearing), `power.shaft_4`, `power.gearbox_4`, `power.telescope`, `power.other_4`; the energies include the tool's. The tool's gearbox warms as a fourth `gearbox_4`. **Refusals** beyond the D3's: `error-delta-shaft-stroke` (the telescope shorter than `min_length_m` or longer than `max_length_m`), `error-delta-cardan-angle` (a joint bent beyond `max_cardan_angle_deg`); with the defaults every pose the arms reach the shaft reaches too (0.625 m at the top of the centre, 1.020 m at the edge's bottom, at most 43.8° at the top of the edge). **Scene**: the D3's, then the fourth motor, gearbox and rotor bar in the base's centre, the telescope as an outer tube from the upper joint and an inner shaft from the lower one, the two joints, and a bar under the platform turned with the tool. **Collision bodies**: the D3's and the tube and the inner shaft as capsules along them, of half their drawn widths (15 and 8 mm).
 
