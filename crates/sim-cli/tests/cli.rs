@@ -2837,6 +2837,7 @@ fn parameters_lists_the_drive_parameters_and_refuses_a_machine_without_a_catalog
     // `--out` holds what standard output shows (the file is moved into place by the command's last flush).
     let file = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("parameters.csv");
     let _ = std::fs::remove_file(&file);
+    let _ = std::fs::remove_file(format!("{}.source.toml", file.display()));
     let written = cli(&[&["parameters", machine, "--out", file.to_str().unwrap()][..], &s210].concat());
     assert_eq!(written.status.code(), Some(0), "{}", text(&written.stderr));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), stdout);
@@ -3265,6 +3266,7 @@ fn cad_writes_the_bodies_where_the_pose_has_them() {
     };
     let (here, there) = (at("0.1"), at("0.2"));
     let _ = std::fs::remove_file(&file);
+    let _ = std::fs::remove_file(format!("{}.source.toml", file.display()));
     assert!(here.starts_with("ISO-10303-21;") && here.contains("not a manufacturing drawing"));
     let place = |s: &str, x: &str| s.lines().any(|l| l.contains(&format!("CARTESIAN_POINT('',({x},")));
     assert!(place(&here, "250.") && !place(&here, "350.") && place(&there, "350."));
@@ -3287,6 +3289,7 @@ fn linearise_writes_the_mechanics_for_matlab_and_python() {
     assert!(out.status.success(), "{}", text(&out.stderr));
     let module = std::fs::read_to_string(&file).unwrap();
     let _ = std::fs::remove_file(&file);
+    let _ = std::fs::remove_file(format!("{}.source.toml", file.display()));
     assert!(module.contains("Friction: stuck") && module.contains("A = np.array(["));
     for wrong in [["--pose", "7"], ["--friction", "wet"], ["--out", "model.xls"]] {
         assert_eq!(cli(&["linearise", id, wrong[0], wrong[1]]).status.code(), Some(2), "{wrong:?}");
