@@ -1112,6 +1112,7 @@ offer-price-open = open
 offer-sum = Sum
 offer-sum-incomplete = Sum, incomplete: prices are open
 offer-position = No
+cad-written = Written: { $arg }. Envelope bodies for planning the room, not a manufacturing drawing.
 offer-text = Item
 offer-unit-price = Unit price
 offer-price = Price

@@ -1112,6 +1112,7 @@ offer-price-open = offen
 offer-sum = Summe
 offer-sum-incomplete = Summe, unvollständig: Preise sind offen
 offer-position = Pos
+cad-written = Geschrieben: { $arg }. Hüllkörper für den Einbauraum, keine Fertigungszeichnung.
 offer-text = Artikel
 offer-unit-price = Einzelpreis
 offer-price = Preis

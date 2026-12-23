@@ -3187,6 +3187,9 @@ fn a_project_takes_the_machine_shown_and_writes_its_offer() {
         let project = &state.model.views.project.as_ref().unwrap().project;
         assert!(project.variants[0].status == "chosen" && project.changes.last().unwrap().text.contains("First: "));
     }
+    let step = folder.join("machine.step");
+    d.state_mut().model.export_cad(&step.display().to_string());
+    assert!(std::fs::read_to_string(&step).unwrap().contains("not a manufacturing drawing"));
     let offer = folder.join("offer.html");
     d.state_mut().model.write_offer(0, &offer.display().to_string());
     assert!(std::fs::read_to_string(offer).unwrap().contains("First"));

@@ -764,6 +764,14 @@ In der App steht das alles im Reiter Projekt: die Varianten nebeneinander, die g
 das Angebot geschrieben. In Python ist es `project_check`, über MCP `check_project`. Kundennamen und Preise bleiben in Ihrem Ordner: Keine
 Fehlermeldung wiederholt sie.
 
+### Die Maschine als CAD-Datei
+
+`sim-cli cad delta-d3 --out delta.step` schreibt die Körper, die die 3D-Ansicht zeichnet: Quader und Zylinder mit Namen, Lage und Farbe, als
+STEP-Baugruppe in mm (AP214, z nach oben); `--out delta.glb` schreibt dasselbe als GLB in m. `--pose 0,0.1,-0.8` stellt das Werkzeug woanders hin
+als an den Start. Der Knopf CAD-Datei… der App (Reiter Konfigurationsdatei) schreibt die Maschine, wie sie auf dem Schirm steht; in Python ist es `cad`, über
+MCP `export_cad`. Die Körper sind Hüllen für den Einbauraum, **keine Fertigungszeichnung**; das steht auch in der Datei. Zahnriemen und
+Bahnen sind Streifen von 4 mm Dicke, Seile und Stangen sind rund.
+
 ### Warum dauert der Zyklus so lange?
 
 `sim-cli why <maschine>` teilt die Zykluszeit nach Ursachen auf: eine Achse an ihrer Geschwindigkeits-, Beschleunigungs- oder

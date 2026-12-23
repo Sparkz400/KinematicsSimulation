@@ -199,6 +199,17 @@ pub(super) fn profile_choices(py: Python<'_>, config: &PyConfig, what: &str) -> 
     Ok(out.unbind())
 }
 
+/// Writes the machine as it is drawn to `path`, as `sim-cli cad`: STEP or GLB by the ending.
+#[pyfunction]
+#[pyo3(signature = (config, path, *, pose=None))]
+pub(super) fn cad(config: &PyConfig, path: &str, pose: Option<Vec<f64>>) -> PyResult<()> {
+    let entry = config.entry;
+    let scene = sim_components::cad::drawn(entry, &config.cfg, pose.as_deref()).map_err(|e| config_error(entry, e))?;
+    let file = sim_components::cad::file(path, entry.id, &scene)
+        .ok_or_else(|| PyValueError::new_err(format!("{path}: .step, .stp or .glb")))?;
+    sim_core::files::write_atomic(std::path::Path::new(path), file).map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
 /// What the motors can do at the tool, as `sim-cli capability` tells it: rows of the columns "quantity", "unit", "x", "y",
 /// "z", "least", "most", and "sentences" in `lang`. `pose` in the axes' units, by default the start pose.
 #[pyfunction]
@@ -389,7 +400,9 @@ pub(super) fn project_check(
         }
     };
     let file = |name: &str| match folder {
-        Some(folder) => std::fs::read(std::path::Path::new(folder).join(name)).map_err(|e| format!("{name}: {e}")),
+        Some(folder) => {
+            std::fs::read(sim_machines::beside(std::path::Path::new(folder), name)?).map_err(|e| format!("{name}: {e}"))
+        }
         None => Err("no file is read here".to_string()),
     };
     let found = Project::parse(project, &resolve, &file).map_err(PyValueError::new_err)?;

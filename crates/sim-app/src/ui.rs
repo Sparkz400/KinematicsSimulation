@@ -430,6 +430,7 @@ pub enum Action {
     ExportOverlay,
     /// The sizing report goes to a file the system's dialog asks for.
     ExportReport,
+    ExportCad,
     TuningAxis(usize),
     RunTuning,
     CloseTuning,
@@ -2708,6 +2709,9 @@ fn config(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Act
             actions.push(Action::ExportReport);
         }
         job_bar(ui, model, JobRef::Report, 110.0, actions);
+        if ui.button(tr("ui-cad-export")).on_hover_text(tr("ui-cad-export-hint")).clicked() {
+            actions.push(Action::ExportCad);
+        }
     });
     parts_fields(ui, model, &mut inputs.parts);
     if ui.button(tr("ui-parts-apply")).clicked() {

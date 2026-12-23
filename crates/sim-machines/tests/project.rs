@@ -145,3 +145,17 @@ fn the_example_project_is_checked() {
     let priced = found.priced(facts);
     assert!(!priced.complete && priced.sum == 1500.0 && facts.parts[0].name == "1FK2104-5AK");
 }
+
+/// A project from someone else opens no file by its full path, drive or share; one reached from its folder is read.
+#[test]
+fn a_project_names_only_files_reached_from_its_folder() {
+    let folder = std::path::Path::new("here");
+    for name in ["/etc/a.png", "//host/share/a.png", r"\\host\share\a.png", "\\a.png"] {
+        assert!(sim_machines::beside(folder, name).is_err(), "{name}");
+        let text = format!("[project]\nname = \"P\"\n[offer]\nlogo = '{name}'\n");
+        assert!(sim_machines::project_file(&text, folder).err().unwrap().contains("relative"), "{name}");
+    }
+    #[cfg(windows)]
+    assert!(sim_machines::beside(folder, "C:/a.png").is_err() && sim_machines::beside(folder, "C:a.png").is_err());
+    assert_eq!(sim_machines::beside(folder, "../a.toml").unwrap(), folder.join("../a.toml"));
+}

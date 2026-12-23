@@ -3237,3 +3237,23 @@ fn a_project_goes_from_the_folder_to_the_offer() {
     assert!(offer.contains("Angebot") && offer.contains("1FK2104-5AK") && offer.contains("unvollständig"));
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// `cad` writes the machine's bodies at the pose asked for: the belt axis's carriage, drawn at x + 0.15 m, moves with it.
+#[test]
+fn cad_writes_the_bodies_where_the_pose_has_them() {
+    let id = MACHINES[1].id;
+    let file = std::env::temp_dir().join(format!("sim-cli-cad-{}.step", std::process::id()));
+    let path = file.to_string_lossy().into_owned();
+    let at = |pose: &str| {
+        let out = cli(&["cad", id, "--out", &path, "--pose", pose]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        std::fs::read_to_string(&file).unwrap()
+    };
+    let (here, there) = (at("0.1"), at("0.2"));
+    let _ = std::fs::remove_file(&file);
+    assert!(here.starts_with("ISO-10303-21;") && here.contains("not a manufacturing drawing"));
+    let place = |s: &str, x: &str| s.lines().any(|l| l.contains(&format!("CARTESIAN_POINT('',({x},")));
+    assert!(place(&here, "250.") && !place(&here, "350.") && place(&there, "350."));
+    assert_eq!(cli(&["cad", id, "--out", "a.dwg"]).status.code(), Some(2));
+    assert_eq!(cli(&["cad", id, "--out", &path, "--pose", "0.1,0.2"]).status.code(), Some(2));
+}
