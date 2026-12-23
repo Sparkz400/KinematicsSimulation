@@ -3255,7 +3255,7 @@ Fenster gewandert, steht dort „–“: Frieren Sie die Oszilloskope vorher ein
 
 ```text
 motor.a.torque * motor.a.speed
-mean(axis.x.following_error; 0,1) * 1000
+mean(axis.x.following_error; 1) * 1000
 integral(max(motor.a.torque * motor.a.speed; 0))
 ```
 

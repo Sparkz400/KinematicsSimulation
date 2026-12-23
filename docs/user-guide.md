@@ -3183,7 +3183,7 @@ simulation runs the cursors stay at their times, and once these have left the wi
 
 ```text
 motor.a.torque * motor.a.speed
-mean(axis.x.following_error; 0.1) * 1000
+mean(axis.x.following_error; 1) * 1000
 integral(max(motor.a.torque * motor.a.speed; 0))
 ```
 
