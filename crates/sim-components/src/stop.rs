@@ -490,7 +490,8 @@ mod tests {
             let (w, dt) = (2.0 * std::f64::consts::PI * 25.0, 1e-4);
             let mut axis = Standstill::new(0.01, window);
             let swing = |t: f64| (0.1 + amplitude * (w * t).sin(), amplitude * w * (w * t).cos());
-            (1..2000).map(|i| swing(i as f64 * dt)).map(|(x, v)| axis.moves(x, v)).rposition(|m| m).unwrap() as f64 * dt
+            let moved: Vec<bool> = (0..2000).map(|i| swing(i as f64 * dt)).map(|(x, v)| axis.moves(x, v)).collect();
+            moved.iter().rposition(|m| *m).unwrap() as f64 * dt
         };
         assert!((last(3e-4, 1e-3) - 0.01).abs() < 1e-3, "{}", last(3e-4, 1e-3));
         assert!(last(8e-4, 1e-3) > 0.18 && last(3e-4, 0.0) > 0.18);
