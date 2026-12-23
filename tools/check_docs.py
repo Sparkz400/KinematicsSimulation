@@ -1,0 +1,185 @@
+"""Checks the documents under docs/ (CI job `catalogue`, tools/prepr.ps1; needs only Python):
+
+- every relative link and anchor in docs/*.md and docs/de/*.md leads somewhere;
+- each German document (docs/de/) has the build of its English one: the same headings (level by level), the same code
+  blocks, the same tables with the same rows, and the same numbers in each row.
+
+    python tools/check_docs.py          -> prints what differs, exit code 1
+    python tools/check_docs.py test     -> its own tests
+"""
+
+import difflib
+import re
+import sys
+from collections import Counter
+from pathlib import Path
+
+DOCS = Path(__file__).resolve().parent.parent / "docs"
+PAIRS = {
+    "fieldbus-emulation": "feldbus-emulation",
+    "fmi": "fmi",
+    "install": "installation",
+    "integrations": "integrationen",
+    "machine-files": "maschinendateien",
+    "measurement-procedure": "messanleitung",
+    "mechanisms": "mechanismen",
+    "model-reference": "modellreferenz",
+    "overview": "ueberblick",
+    "plc": "sps",
+    "python": "python",
+    "quick-start": "schnellstart",
+    "user-guide": "benutzerhandbuch",
+    "validation": "validierung",
+    "web": "web",
+}
+# English only: reference tables of keys and names, and pages for developers.
+ENGLISH_ONLY = {"SUMMARY", "catalogue", "config-reference", "dashboard", "mcp"}
+
+LINK = re.compile(r"\]\((?![a-z][a-z0-9+.-]*:)([^)#\s]*)(?:#([^)\s]+))?\)")
+NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
+
+
+def parse(text):
+    """(headings [(level, title, line)], code blocks [(language, lines, line)], tables [[(cells, line)]], prose [(line, text)])"""
+    headings, blocks, tables, prose = [], [], [], []
+    fence, row_before = None, False
+    for n, line in enumerate(text.splitlines(), 1):
+        mark = re.match(r"\s*(`{3,}|~{3,})(.*)", line)
+        if fence:
+            if mark and mark[1].startswith(fence) and not mark[2].strip():
+                fence = None
+            else:
+                blocks[-1][1].append(line.strip())
+            continue
+        if mark:
+            fence, row_before = mark[1], False
+            blocks.append((mark[2].strip(), [], n))
+            continue
+        prose.append((n, line))
+        heading = re.match(r"(#{1,6})\s+(.*?)\s*$", line)
+        if heading:
+            headings.append((len(heading[1]), heading[2], n))
+        row = line.strip().startswith("|")
+        if row:
+            if not row_before:
+                tables.append([])
+            tables[-1].append((re.split(r"(?<!\\)\|", line.strip().strip("|")), n))
+        row_before = row
+    return headings, blocks, tables, prose
+
+
+def slug(title):
+    """The anchor GitHub (and mdBook) gives a heading."""
+    title = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", title)
+    return re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-")
+
+
+def anchors(text):
+    seen, out = Counter(), set()
+    for _, title, _ in parse(text)[0]:
+        s = slug(title)
+        out.add(f"{s}-{seen[s]}" if seen[s] else s)
+        seen[s] += 1
+    return out | set(re.findall(r'<a (?:id|name)="([^"]+)"', text))
+
+
+def numbers(cells):
+    """A row's numbers without the code in it; a decimal comma counts as a point."""
+    text = re.sub(r"`[^`]*`|\]\([^)]*\)", " ", " | ".join(cells))
+    return Counter(n.replace(",", ".") for n in NUMBER.findall(text))
+
+
+def code(lines):
+    """The lines of a code block without comments, which are translated."""
+    bare = (re.sub(r"(^|\s)(#|//|<!--).*", "", line).rstrip() for line in lines)
+    return [line for line in bare if line]
+
+
+def section(items, start, end):
+    """The code blocks or tables between two lines."""
+    return [i for i in items if start <= (i[2] if isinstance(i, tuple) else i[0][1]) < end]
+
+
+def compare(en, de):
+    """What the German text lacks or has too much, as (German line, message)."""
+    (h_en, b_en, t_en, _), (h_de, b_de, t_de, _) = parse(en), parse(de)
+    out = []
+    matcher = difflib.SequenceMatcher(None, [h[0] for h in h_en], [h[0] for h in h_de], autojunk=False)
+    for op, a, b, c, d in matcher.get_opcodes():
+        if op != "equal":
+            line = h_de[min(c, len(h_de) - 1)][2] if h_de else 0
+            out.append((line, f"headings: English {[h[1] for h in h_en[a:b]]}, German {[h[1] for h in h_de[c:d]]}"))
+    if out:
+        return out  # without the same headings there are no sections to compare
+    ends_en, ends_de = ([h[2] for h in hs[1:]] + [10**9] for hs in (h_en, h_de))
+    for (_, title, from_en), to_en, (_, _, from_de), to_de in zip(h_en, ends_en, h_de, ends_de):
+        blocks = section(b_en, from_en, to_en), section(b_de, from_de, to_de)
+        if len(blocks[0]) != len(blocks[1]):
+            out.append((from_de, f"{title}: code blocks: English {len(blocks[0])}, German {len(blocks[1])}"))
+        else:
+            for (lang_en, lines_en, n_en), (lang_de, lines_de, n_de) in zip(*blocks):
+                if lang_en != lang_de or code(lines_en) != code(lines_de):
+                    out.append((n_de, f"code block differs from the English one at line {n_en}"))
+        tables = section(t_en, from_en, to_en), section(t_de, from_de, to_de)
+        if len(tables[0]) != len(tables[1]):
+            out.append((from_de, f"{title}: tables: English {len(tables[0])}, German {len(tables[1])}"))
+            continue
+        for table_en, table_de in zip(*tables):
+            n_en, n_de = table_en[0][1], table_de[0][1]
+            if len(table_en) != len(table_de):
+                out.append((n_de, f"table: English {len(table_en)} rows (line {n_en}), German {len(table_de)}"))
+                continue
+            for (cells_en, n_en), (cells_de, n_de) in zip(table_en, table_de):
+                if len(cells_en) != len(cells_de):
+                    out.append((n_de, f"columns: English {len(cells_en)} (line {n_en}), German {len(cells_de)}"))
+                elif (in_en := numbers(cells_en)) != (in_de := numbers(cells_de)):
+                    out.append((n_de, f"numbers: only English (line {n_en}) {sorted((in_en - in_de).elements())}, "
+                                f"only German {sorted((in_de - in_en).elements())}"))
+    return out
+
+
+def broken_links(path):
+    out = []
+    for n, line in parse(path.read_text(encoding="utf-8"))[3]:
+        for target, anchor in LINK.findall(re.sub(r"`[^`]*`", "", line)):
+            file = (path.parent / target).resolve() if target else path
+            if not file.exists():
+                out.append((n, f"no such file: {target}"))
+            elif anchor and file.suffix == ".md" and anchor not in anchors(file.read_text(encoding="utf-8")):
+                out.append((n, f"no such heading: {target}#{anchor}"))
+    return out
+
+
+def main():
+    found = []
+    for path in sorted(DOCS.glob("*.md")) + sorted((DOCS / "de").glob("*.md")):
+        found += [(path, n, m) for n, m in broken_links(path)]
+    for stem in sorted({p.stem for p in DOCS.glob("*.md")} - ENGLISH_ONLY - PAIRS.keys()):
+        found.append((DOCS / f"{stem}.md", 0, "neither a German twin (PAIRS) nor in ENGLISH_ONLY of tools/check_docs.py"))
+    for en, de in PAIRS.items():
+        twin = DOCS / "de" / f"{de}.md"
+        if not twin.exists():
+            found.append((twin, 0, f"missing: the German docs/{en}.md"))
+            continue
+        texts = [p.read_text(encoding="utf-8") for p in (DOCS / f"{en}.md", twin)]
+        found += [(twin, n, m) for n, m in compare(*texts)]
+    for path, n, message in found:
+        print(f"{path.relative_to(DOCS.parent).as_posix()}:{n}: {message}")
+    sys.exit(bool(found))
+
+
+def test():
+    en = "# A\n\n| x | y |\n| --- | --- |\n| 1.5 `k = 2` | a |\n\n```toml\nk = 1  # why\n```\n\n## B (c)\n"
+    de = "# Ä\n\n| x | y |\n| --- | --- |\n| 1,5 `k = 2` | b |\n\n```toml\nk = 1  # warum\n```\n\n## Ü (c)\n"
+    assert compare(en, de) == []
+    assert "numbers" in compare(en, de.replace("1,5", "1,6"))[0][1]
+    assert "code block" in compare(en, de.replace("k = 1", "k = 2"))[0][1]
+    assert "headings" in compare(en, de.replace("## Ü", "### Ü"))[0][1]
+    assert "rows" in compare(en, de.replace("| 1,5 `k = 2` | b |\n", ""))[0][1]
+    assert anchors(de + "## Ü (c)\n") == {"ä", "ü-c", "ü-c-1"}
+    print("ok")
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    test() if sys.argv[1:] == ["test"] else main()
