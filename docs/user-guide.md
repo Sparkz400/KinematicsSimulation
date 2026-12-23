@@ -702,6 +702,41 @@ alone if the balancer fails.
 
 A `[payload.product]` says how tall and wide the product is; the verdicts `product-tip` and `product-slip` say whether it stays put.
 
+### A customer's project, and the offer
+
+A project is a folder with a `project.toml`: what the customer asked for, the machines tried for it, how far each has got, and what
+the offer needs. [`examples/project`](../examples/project/project.toml) is one.
+
+```text
+$ sim-cli project new cell-7 --name "Cell 7"
+$ sim-cli project add cell-7 t-gantry --config my.toml --motor 1FK2205-4AF --name "Gantry"
+$ sim-cli project check cell-7
+$ sim-cli project status cell-7 "Gantry" chosen
+$ sim-cli project offer cell-7 --out offer.pdf
+```
+
+`add` copies the config file into the folder, with its comments, and writes what the command line sets on top as the variant's `set`.
+`check` runs every variant and prints a table, one line per variant, with the value and the result of every requirement; the exit code is
+1 where no variant meets them all. A requirement is about one of these (`of`), within `min` and `max`:
+
+| `of` | What |
+| --- | --- |
+| `cycle_time_s`, `energy_j`, `power_w` | Of one pass: its time, the energy from the supply, the two divided |
+| `path_error_m`, `tracking_error_m`, `dwell_error_m` | How far the tool was from its path, from its setpoint, and from its target in a dwell |
+| `parts_mass_kg`, `price` | The parts named in `[parts]`, with the offer's own positions in the price; open where the catalogue or the price list lacks one |
+| `checks` | How many of the simulation's checks fail (`max = 0` without a limit) |
+| a check, `motor-thermal` | Its value, on the motor nearest its limit; without `min` and `max` its own limit counts |
+| a config value, `mass.payload_kg` | The value itself |
+
+The offer has the logo (PNG, JPEG or SVG; a PDF takes a JPEG or a PNG without transparency), the company, the performance against
+what was asked, the parts with prices and the assumptions: your notes, the checks that rest on estimates, and the ones not
+judged. `markup = 0.25` sells the parts at 1.25 times the prices of the list; the offer does not say it. A part without a price stays
+in the offer as open, and the sum is then called incomplete.
+
+The app has all of it in its tab Project: the variants side by side, the machine shown added with a button, a variant opened, the offer
+written. In Python it is `project_check`, over MCP `check_project`. Customers' names and prices stay in your folder: no error
+message repeats them.
+
 ### Why does the cycle take this long?
 
 `sim-cli why <machine>` splits the cycle time by its causes: an axis at its speed, acceleration or jerk limit, a motor at its

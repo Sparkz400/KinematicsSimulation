@@ -10,7 +10,7 @@ __version__: str
 __all__ = [
     "Config", "Sim", "Job", "Cancelled", "machines", "signals", "label", "run", "analyze", "verdicts", "sizing", "sweep", "optimise", "fit", "identify",
     "step", "bode", "tuning", "margins", "modes", "sensitivity", "global_sensitivity", "replay", "compare", "report", "check_dataset", "fmu",
-    "why", "best_order", "best_place", "design", "line", "stand", "profile_choices", "capability", "urdf_as_machine_file", "use_catalog",
+    "why", "best_order", "best_place", "design", "line", "stand", "profile_choices", "capability", "urdf_as_machine_file", "use_catalog", "project_check",
     "path_notes", "not_judged", "faults", "fault_run",
     "accuracy", "__version__",
 ]
@@ -376,6 +376,19 @@ def line(
 def capability(config: Config, *, pose: Sequence[float] | None = None, lang: Literal["en", "de"] = "en") -> dict[str, Any]:
     """What the motors can do at the tool there (default the start pose): columns quantity (velocity, acceleration, force,
     stiffness), unit, x, y, z, least, most (in any direction), and sentences."""
+
+def project_check(
+    project: str,
+    *,
+    configs: Mapping[str, Config] | None = None,
+    folder: str | None = ".",
+    offer: str | None = None,
+    path: str | None = None,
+    lang: Literal["en", "de"] = "en",
+) -> dict[str, Any]:
+    """A project file's text: each variant held to each requirement (`variants`: variant, status, machine, meets, error,
+    failing_checks, requirements with value and ok, price, unpriced), and the offer for the variant `offer` written to `path`
+    (.pdf or .html). `configs` gives machines by the names the file uses; files are looked for in `folder` (None: none)."""
 
 def use_catalog(catalog: str | PathLike[str] | None = None, *, extra: str | PathLike[str] | None = None) -> None:
     """The catalogue from a folder (a copy of `catalog/`) in place of the built-in one, and over it the company's own parts

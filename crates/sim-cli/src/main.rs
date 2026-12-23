@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 mod design;
 mod help;
 mod line;
+mod project;
 mod report;
 
 static I18N: &[(&str, &str)] = &[("en", include_str!("../i18n/en.ftl")), ("de", include_str!("../i18n/de.ftl"))];
@@ -430,6 +431,7 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
             "--write",
         ],
         Some("parts") => &["--prices"],
+        Some("project") => &["--name"],
         _ => &[],
     }
 }
@@ -488,6 +490,7 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some("capability") => design::capability(args, tr),
         Some("urdf") => design::urdf(args),
         Some("line") => line::line(args, tr),
+        Some("project") => project::project(args, tr),
         Some("design") => design::design(args),
         Some("stop") => stop(args, tr),
         Some("accuracy") => accuracy(args, tr),
@@ -2986,12 +2989,7 @@ fn report(args: &Args, tr: &Translations) -> Result<(), Failure> {
         None => (entry.default_config.to_string(), tr.tr("report-default-config").to_string()),
     };
     let report = sim_components::report::make(entry, &text, &source, &named, &cfg, args.flag("--bands"), tr)?;
-    let bytes = if path.to_lowercase().ends_with(".pdf") {
-        report.pdf()
-    } else {
-        report.html(args.option("--lang").unwrap_or("en")).into_bytes()
-    };
-    write_file(path, &bytes)?;
+    write_file(path, &report.file(path, args.option("--lang").unwrap_or("en"))?)?;
     let said = match (judged(report.passed), report.not_judged) {
         ("ok", 0) => tr.tr_arg("cli-report-pass", path),
         ("ok", n) => tr.tr_arg(

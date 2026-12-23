@@ -25,6 +25,7 @@ use toml::Value;
 pub mod cycle;
 mod design;
 pub mod lesson;
+mod project;
 pub mod schematic;
 mod search_views;
 pub mod simple;
@@ -321,6 +322,8 @@ pub enum ToolTab {
     Search,
     /// "Why?", the best order and place, and a machine for a task (`design`).
     Design,
+    /// A customer's project: variants beside requirements, and the offer (`project`).
+    Project,
     Path,
     Trace,
     Sweep,
@@ -443,6 +446,7 @@ pub enum Action {
     RunView(sim_app::search_views::ViewJob),
     /// A change of "why?", the best order or place goes into the config; a proposal is opened as the machine shown.
     TakeOver(sim_app::design::TakeOver),
+    Project(sim_app::project::ProjectAction),
     /// The 3D view plays the recorded line, or shows the machine again.
     ShowLine(bool),
     /// Where the recorded line's replay stands, and whether it plays.
@@ -1725,6 +1729,7 @@ pub fn tools(
         (ToolTab::EffectViews, "ui-effect-views"),
         (ToolTab::Search, "ui-search"),
         (ToolTab::Design, "ui-design"),
+        (ToolTab::Project, "ui-project-tab"),
         (ToolTab::Path, "ui-path"),
         (ToolTab::Trace, "ui-trace"),
         (ToolTab::Sweep, "ui-sweep-tab"),
@@ -1754,6 +1759,7 @@ pub fn tools(
             ToolTab::EffectViews => effects(ui, model, &mut inputs, actions),
             ToolTab::Search => search_views::search(ui, model, &mut inputs, actions),
             ToolTab::Design => design::tab(ui, model, &mut inputs, actions),
+            ToolTab::Project => project::tab(ui, model, &mut inputs, actions),
             ToolTab::Path => path(ui, model, &mut inputs, actions),
             ToolTab::Trace => trace(ui, model, &mut inputs, actions),
             ToolTab::Sweep => sweep(ui, model, &mut inputs, actions),

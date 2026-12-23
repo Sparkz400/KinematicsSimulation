@@ -2917,7 +2917,7 @@ fn a_task_gives_a_machine_to_open() {
     let config = found.all[cheapest].config.clone();
     let open = d.tr("ui-design-open");
     assert!(d.has(Role::Button, &open));
-    open_proposal(&mut d.state_mut(), cheapest);
+    open_proposal(&mut d.state_mut(), TakeOver::Proposal(cheapest));
     assert_eq!(d.state().model.entry.id, MACHINES[1].id);
     assert!(d.state().model.config == config && d.state().model.views.design.is_some());
     d.frames(5);
@@ -3152,5 +3152,47 @@ fn a_line_is_worked_out_and_played_in_the_view() {
     let show = in_sight(&mut d, Role::CheckBox, "ui-line-show").center();
     d.click_at(Vec2::new(show.x, show.y));
     d.wait("the machine again", |d| !d.state().line_drawn && d.state().parts.len() == alone);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// The project tab: the machine shown goes into a folder as a variant, is checked beside the requirements, chosen, its offer
+/// written; and a variant opens as the machine shown with the project still there.
+#[test]
+fn a_project_takes_the_machine_shown_and_writes_its_offer() {
+    let mut d = Driver::new();
+    let folder = std::env::temp_dir().join(format!("sim-project-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    d.tab("ui-project-tab");
+    d.state_mut().model.inputs.project.folder = folder.display().to_string();
+    d.settle();
+    press(&mut d, "ui-project-new");
+    let file = folder.join("project.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, text + "\n[[requirement]]\nname = \"Quick\"\nof = \"cycle_time_s\"\nmax = 1000.0\n").unwrap();
+    d.state_mut().model.inputs.project.name = "First".into();
+    d.settle();
+    let shown = d.state().model.config.clone();
+    press(&mut d, "ui-project-add");
+    d.wait_result("the check", |d| d.state().model.views.project.is_some());
+    {
+        let state = d.state();
+        let opened = state.model.views.project.as_ref().unwrap();
+        assert!(opened.project.variants[0].config.same_as(&shown));
+        assert_eq!(opened.checked[0].held[0].ok, Some(true));
+    }
+    d.state_mut().model.set_variant_status(0, "chosen");
+    d.settle();
+    {
+        let state = d.state();
+        let project = &state.model.views.project.as_ref().unwrap().project;
+        assert!(project.variants[0].status == "chosen" && project.changes.last().unwrap().text.contains("First: "));
+    }
+    let offer = folder.join("offer.html");
+    d.state_mut().model.write_offer(0, &offer.display().to_string());
+    assert!(std::fs::read_to_string(offer).unwrap().contains("First"));
+    let edited = d.state().model.config.clone();
+    open_proposal(&mut d.state_mut(), TakeOver::Variant(0));
+    d.frames(5);
+    assert!(d.state().model.config.same_as(&edited) && d.state().model.views.project.is_some());
     std::fs::remove_dir_all(folder).unwrap();
 }

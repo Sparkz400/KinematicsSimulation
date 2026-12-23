@@ -351,6 +351,86 @@ pub(super) fn design(
     Ok(out.unbind())
 }
 
+/// A project (`sim_components::project`): each variant held to each requirement, and with `offer` (a variant's name) and
+/// `path` its offer written there, as PDF or HTML. `project` is the text of a project file; the machines of its variants are
+/// those of `configs` by their name there, or ids and files looked for in `folder`; without a folder no file is opened.
+#[pyfunction]
+#[pyo3(signature = (project, *, configs=None, folder=Some("."), offer=None, path=None, lang="en"))]
+pub(super) fn project_check(
+    py: Python<'_>,
+    project: &str,
+    configs: Option<std::collections::HashMap<String, PyRef<'_, PyConfig>>>,
+    folder: Option<&str>,
+    offer: Option<&str>,
+    path: Option<&str>,
+    lang: &str,
+) -> PyResult<Py<PyDict>> {
+    use sim_components::project::Project;
+    language(lang)?;
+    if offer.is_some() != path.is_some() {
+        return Err(PyValueError::new_err("offer and path go together"));
+    }
+    let configs = configs.unwrap_or_default();
+    let configs: Vec<_> = configs.iter().map(|(name, c)| (name.clone(), c.entry, c.cfg.clone())).collect();
+    let resolve = |m: &str, c: Option<&str>, s: &[String]| {
+        let given = configs.iter().find(|(name, ..)| name == m).filter(|_| c.is_none() && s.is_empty());
+        match (given, folder) {
+            (Some((_, entry, cfg)), _) => {
+                let text = cfg.to_text().map_err(|e| e.detail().to_string())?;
+                Ok((*entry, cfg.clone(), text))
+            }
+            (None, Some(folder)) => sim_machines::project::variant(std::path::Path::new(folder), m, c, s),
+            (None, None) if c.is_none() && s.is_empty() && sim_machines::find(m).is_some() => {
+                sim_machines::project::variant(std::path::Path::new(""), m, None, &[])
+            }
+            (None, None) => {
+                Err(format!("machine = {m:?} must be one of the configs given or a machine id, without config and set"))
+            }
+        }
+    };
+    let file = |name: &str| match folder {
+        Some(folder) => std::fs::read(std::path::Path::new(folder).join(name)).map_err(|e| format!("{name}: {e}")),
+        None => Err("no file is read here".to_string()),
+    };
+    let found = Project::parse(project, &resolve, &file).map_err(PyValueError::new_err)?;
+    let checked = py.detach(|| found.check());
+    let rows = pyo3::types::PyList::empty(py);
+    for (v, c) in found.variants.iter().zip(&checked) {
+        let row = PyDict::new(py);
+        row.set_item("variant", &v.name)?;
+        row.set_item("status", &v.status)?;
+        row.set_item("machine", v.entry.id)?;
+        row.set_item("meets", c.meets())?;
+        row.set_item("error", c.facts.as_ref().err())?;
+        row.set_item("failing_checks", c.facts.as_ref().map(|f| f.failing()).unwrap_or_default())?;
+        let held = PyDict::new(py);
+        for (r, h) in found.requirements.iter().zip(&c.held) {
+            let one = PyDict::new(py);
+            one.set_item("value", h.value)?;
+            one.set_item("ok", h.ok)?;
+            held.set_item(&r.name, one)?;
+        }
+        row.set_item("requirements", held)?;
+        let priced = c.facts.as_ref().map(|f| found.priced(f)).unwrap_or_default();
+        row.set_item("price", priced.complete.then_some(priced.sum))?;
+        let open = priced.rows.iter().filter(|row| row.3.is_none()).map(|row| row.0.as_str());
+        row.set_item("unpriced", open.collect::<Vec<_>>())?;
+        rows.append(row)?;
+    }
+    if let (Some(name), Some(path)) = (offer, path) {
+        let at = found.variants.iter().position(|v| v.name == name);
+        let at = at.ok_or_else(|| PyValueError::new_err("offer: no such variant"))?;
+        let entry = found.variants[at].entry;
+        let report = found.offer(at, &checked[at], lang, &translations(lang, entry)).map_err(PyValueError::new_err)?;
+        let bytes = report.file(path, lang).map_err(|e| config_error(entry, e))?;
+        sim_core::files::write_atomic(std::path::Path::new(path), bytes)?;
+    }
+    let out = PyDict::new(py);
+    out.set_item("currency", found.prices.as_ref().map(|p| p.currency.clone()))?;
+    out.set_item("variants", rows)?;
+    Ok(out.unbind())
+}
+
 /// A line of several machines (`sim_components::line`), from the text of a line file: its machines are those of `configs`
 /// by their name there, or ids and files looked for in `folder`; without a folder no file is opened and nothing is set. Its
 /// runs, with `size` how many machines it needs instead, and with `full_s` the full simulation for that long as well.

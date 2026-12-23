@@ -12,5 +12,6 @@ error-config-part-axis = Der Katalog kennt dieses Bauteil nicht: Achse { $arg }
 error-catalog-read = Der Katalog konnte nicht gelesen werden: { $arg }
 error-catalog-version = Nicht unterstützte Schemaversion des Katalogs: { $arg }
 error-catalog-own = Der eigene Katalog wird abgelehnt: { $arg }
+error-report-logo = Ein PDF nimmt ein JPEG oder ein PNG ohne Transparenz; so eines verwenden oder HTML schreiben: { $arg }
 param-format_version = Formatversion
 error-config-part-beam = Der Katalog kennt dieses Bauteil nicht: Trägerprofil { $arg }

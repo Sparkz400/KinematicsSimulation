@@ -810,10 +810,29 @@ def test_own_parts_stand_over_the_catalogue(tmp_path):
     code = (
         "import sys, kinematics_sim as ks\n"
         "ks.use_catalog(extra=sys.argv[1])\n"
-        "print(ks.design.__name__, len(ks.search(ks.Config('single-axis'), supply='acme-400v')['motor']))\n"
+        "print(ks.design.__name__, len(ks.search(ks.Config(ks.machines()[1]['id']), supply='acme-400v')['motor']))\n"
         "try: ks.use_catalog(extra=sys.argv[1])\n"
         "except ValueError as e: print(e)\n"
     )
     out = subprocess.run([sys.executable, "-c", code, str(tmp_path)], capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
     assert out.stdout.startswith("4e-05") and "already chosen" in out.stdout
+
+
+def test_a_project_holds_variants_to_requirements(tmp_path):
+    c = ks.Config(ks.machines()[1]["id"])
+    c["mass.payload_kg"] = 3.0
+    text = (
+        '[project]\nname = "Cell"\n'
+        '[[requirement]]\nname = "Payload"\nof = "mass.payload_kg"\nmin = 2.5\n'
+        '[[requirement]]\nname = "Price"\nof = "price"\nmax = 10\n'
+        '[[variant]]\nname = "Mine"\nmachine = "mine"\n'
+    )
+    path = tmp_path / "offer.pdf"
+    out = ks.project_check(text, configs={"mine": c}, folder=None, offer="Mine", path=str(path))
+    row = out["variants"][0]
+    assert row["requirements"]["Payload"] == {"value": 3.0, "ok": True}
+    assert row["requirements"]["Price"] == {"value": None, "ok": None} and row["meets"] is not True
+    assert path.read_bytes().startswith(b"%PDF")
+    with pytest.raises(ValueError, match="requirement"):
+        ks.project_check(text.replace("min = 2.5", ""), configs={"mine": c}, folder=None)

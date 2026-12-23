@@ -9,6 +9,9 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Added
 
+- Projects: `sim-cli project`, the app's tab Project, `project_check` in Python and `check_project` over MCP: a folder with what the
+  customer asked for and the variants tried, each held to each requirement, and the offer with logo, parts, prices and
+  assumptions as PDF or HTML. A missing price stays open and the sum is called incomplete.
 - `--catalog-extra DIR`: your own motors, drives, gearboxes, axes and profiles over the catalogue, checked as the catalogue is
   and marked as own data in the parts list; `prices.csv` there, and a currency and a day in a price list.
 - `--frame`, `program.frame_origin_m` and `program.frame_turn_rad`: where the workpiece of a path, program or drawing lies.

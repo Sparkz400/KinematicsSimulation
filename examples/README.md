@@ -408,3 +408,12 @@ One CSV row per payload: peak and RMS torque rise with it, and `all_checks_pass`
 
 [`pick-place-task.toml`](pick-place-task.toml) is the task file of `sim-cli compare-kinematics` (user guide, "Which
 kinematics for a task"). It runs a motor search per machine, minutes in all, so the test leaves it out.
+
+## A project
+
+[`project/project.toml`](project/project.toml): two machines held to what a customer asked for, and the offer for one of them.
+
+```sh
+sim-cli project check examples/project
+sim-cli project offer examples/project "Belt axis" --out offer.html
+```

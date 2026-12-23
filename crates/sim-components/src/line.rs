@@ -151,7 +151,7 @@ pub struct Tried {
     pub busy: f64,
 }
 
-fn number(v: &toml::Value) -> Option<f64> {
+pub(crate) fn number(v: &toml::Value) -> Option<f64> {
     v.as_float().or_else(|| v.as_integer().map(|i| i as f64)).filter(|x| x.is_finite())
 }
 
@@ -160,28 +160,28 @@ fn numbers(v: &toml::Value) -> Option<Vec<f64>> {
 }
 
 /// A table of the file, read key by key; what is wrong names the key.
-struct Read<'a> {
-    name: String,
-    table: &'a toml::Table,
+pub(crate) struct Read<'a> {
+    pub(crate) name: String,
+    pub(crate) table: &'a toml::Table,
 }
 
 impl Read<'_> {
-    fn only(&self, known: &[&str]) -> Result<(), String> {
+    pub(crate) fn only(&self, known: &[&str]) -> Result<(), String> {
         match self.table.keys().find(|k| !known.contains(&k.as_str())) {
-            Some(other) => Err(format!("{}.{other}: not a key of a line", self.name)),
+            Some(other) => Err(format!("{}.{other}: no such key", self.name)),
             None => Ok(()),
         }
     }
 
-    fn text(&self, key: &str) -> Result<&str, String> {
+    pub(crate) fn text(&self, key: &str) -> Result<&str, String> {
         self.table.get(key).and_then(|v| v.as_str()).ok_or(format!("{}.{key}: a text", self.name))
     }
 
-    fn text_or<'b>(&'b self, key: &str, default: &'b str) -> Result<&'b str, String> {
+    pub(crate) fn text_or<'b>(&'b self, key: &str, default: &'b str) -> Result<&'b str, String> {
         if self.table.contains_key(key) { self.text(key) } else { Ok(default) }
     }
 
-    fn at_least(&self, key: &str, default: Option<f64>, least: f64) -> Result<f64, String> {
+    pub(crate) fn at_least(&self, key: &str, default: Option<f64>, least: f64) -> Result<f64, String> {
         let value = match self.table.get(key) {
             None => default,
             Some(v) => number(v),
@@ -189,7 +189,7 @@ impl Read<'_> {
         value.filter(|x| *x >= least).ok_or(format!("{}.{key}: a number, at least {least}", self.name))
     }
 
-    fn above(&self, key: &str, default: Option<f64>) -> Result<f64, String> {
+    pub(crate) fn above(&self, key: &str, default: Option<f64>) -> Result<f64, String> {
         self.at_least(key, default, f64::MIN_POSITIVE).map_err(|_| format!("{}.{key}: a number above 0", self.name))
     }
 
@@ -206,7 +206,7 @@ impl Read<'_> {
     }
 }
 
-fn tables<'a>(table: &'a toml::Table, key: &str) -> Result<Vec<Read<'a>>, String> {
+pub(crate) fn tables<'a>(table: &'a toml::Table, key: &str) -> Result<Vec<Read<'a>>, String> {
     let Some(list) = table.get(key) else { return Ok(Vec::new()) };
     let list = list.as_array().ok_or(format!("{key}: a list of tables"))?;
     list.iter()

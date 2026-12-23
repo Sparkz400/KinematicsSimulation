@@ -177,6 +177,7 @@ pub struct Inputs {
     pub parts: [String; PARTS.len()],
     pub stand: StandForm,
     pub line: crate::line::LineForm,
+    pub project: crate::project::ProjectForm,
     /// The "New machine" dialog while it is open (`new_machine::NewMachine`).
     pub new_machine: Option<NewMachine>,
     /// Frequency response: lowest and highest frequency in Hz, number of frequencies and torque amplitude in
@@ -1078,7 +1079,7 @@ pub struct Model {
     pub config: Config,
     /// The text the config was read from (the machine's default or a file), whose comments and layout a
     /// saved file keeps.
-    config_text: String,
+    pub(crate) config_text: String,
     /// The file the config was last opened from or saved to ("" for none): apart from the field a path is typed
     /// into, which may name a file about to be opened. A JSON machine file is held here too (to be reopened at the
     /// next start), though Save does not write over it (`save_target`).
@@ -1368,6 +1369,7 @@ impl Model {
                 parts: Default::default(),
                 stand: StandForm::default(),
                 line: Default::default(),
+                project: Default::default(),
                 new_machine: None,
                 sweep_from: 5.0,
                 sweep_to: 500.0,
@@ -2654,8 +2656,7 @@ impl Model {
             let write = || -> Result<Message, Message> {
                 let report = sim_components::report::make(entry, &text, &source, &config, &config, bands, &tr)
                     .map_err(|e| (e.key(), e.detail().to_string()))?;
-                let bytes =
-                    if path.to_lowercase().ends_with(".pdf") { report.pdf() } else { report.html(lang).into_bytes() };
+                let bytes = report.file(&path, lang).map_err(|e| (e.key(), e.detail().to_string()))?;
                 sim_core::files::write_atomic(std::path::Path::new(&path), bytes)
                     .map_err(|e| ("ui-report-failed", format!("{path}: {e}")))?;
                 Ok(("ui-report-written", path.clone()))
@@ -3134,8 +3135,8 @@ impl Model {
                 };
                 (config, taken)
             }
-            TakeOver::Proposal(i) => {
-                self.open_proposal(i);
+            TakeOver::Proposal(_) | TakeOver::Variant(_) => {
+                self.open_proposal(what);
                 return;
             }
         };
@@ -3153,14 +3154,28 @@ impl Model {
         }
     }
 
-    /// Opens a proposal of the design search as the machine shown, not yet in a file. True where it opened.
-    pub fn open_proposal(&mut self, i: usize) -> bool {
-        let Some(proposal) = self.views.design.as_ref().and_then(|d| d.found.all.get(i)) else { return false };
-        let Some(entry) = MACHINES.iter().copied().find(|m| m.id == proposal.machine) else { return false };
-        match Self::with_config(entry, self.lang, proposal.config.clone(), entry.default_config.into()) {
+    /// Opens a proposal of the design search, or a variant of the project, as the machine shown, not yet in a file. True
+    /// where it opened.
+    pub fn open_proposal(&mut self, what: TakeOver) -> bool {
+        let found = match what {
+            TakeOver::Proposal(i) => self.views.design.as_ref().and_then(|d| d.found.all.get(i)).and_then(|p| {
+                let entry = MACHINES.iter().copied().find(|m| m.id == p.machine)?;
+                Some((entry, p.config.clone(), entry.default_config.to_string()))
+            }),
+            TakeOver::Variant(i) => self
+                .views
+                .project
+                .as_ref()
+                .and_then(|p| p.project.variants.get(i))
+                .map(|v| (v.entry, v.config.clone(), v.text.clone())),
+            _ => None,
+        };
+        let Some((entry, config, text)) = found else { return false };
+        match Self::with_config(entry, self.lang, config, text) {
             Ok(mut fresh) => {
-                // The proposals stay, to open another of them.
+                // The proposals and variants stay, to open another of them.
                 fresh.views.design = self.views.design.take();
+                fresh.views.project = self.views.project.take();
                 self.restart(fresh);
                 self.inputs.config_file = String::new();
                 self.say(("ui-design-opened", self.tr.tr(entry.key).to_string()));

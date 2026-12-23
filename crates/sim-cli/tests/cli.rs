@@ -3200,3 +3200,40 @@ fn a_drawing_runs_in_its_frame() {
     std::fs::remove_file(&program).unwrap();
     assert!(named.status.success() && said.contains("G54 (1)"), "{said}");
 }
+
+/// `project`: a folder made, two variants put in, one chosen, checked (exit code 1 where none meets it all) and its offer
+/// written; a value on top of a part's own is refused.
+#[test]
+fn a_project_goes_from_the_folder_to_the_offer() {
+    let dir = std::env::temp_dir().join(format!("sim-cli-project-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (folder, id) = (dir.to_string_lossy().into_owned(), MACHINES[1].id);
+    let fine = |args: &[&str]| {
+        let out = cli(args);
+        assert!(out.status.success(), "{args:?}: {}", text(&out.stderr));
+        text(&out.stdout)
+    };
+    fine(&["project", "new", &folder, "--name", "Cell"]);
+    fine(&["project", "add", &folder, id, "--name", "Light, small"]);
+    fine(&["project", "add", &folder, id, "--name", "B", "--motor", "1FK2104-5AK", "--set", "mass.payload_kg=3.5"]);
+    let part = ["--motor", "1FK2104-5AK", "--set", "motor.rotor_inertia_kgm2=0.1"];
+    let refused = cli(&[&["project", "add", &folder, id, "--name", "C"][..], &part].concat());
+    assert!(refused.status.code() == Some(2) && text(&refused.stderr).contains("rotor_inertia"));
+    let file = dir.join("project.toml");
+    let asked = "\n[[requirement]]\nname = \"Load\"\nof = \"mass.payload_kg\"\nmin = 3.4\n";
+    std::fs::write(&file, std::fs::read_to_string(&file).unwrap() + asked).unwrap();
+    let out = cli(&["project", "check", &folder]);
+    let table = text(&out.stdout);
+    let lines: Vec<&str> = table.lines().collect();
+    assert_eq!(lines[0], "variant,status,machine,result,failing_checks,Load,Load ok");
+    assert!(lines[1].starts_with("\"Light, small\",proposed,") && lines[1].ends_with(",FAIL"), "{table}");
+    assert!(lines[2].starts_with("B,proposed,") && lines[2].ends_with(",3.500,ok"), "{table}");
+    assert_eq!(out.status.success(), lines[2].contains(",ok,"), "{table}");
+    let none = cli(&["project", "offer", &folder, "--out", &dir.join("o.html").to_string_lossy()]);
+    assert_eq!(none.status.code(), Some(2), "no variant is chosen");
+    fine(&["project", "status", &folder, "B", "chosen"]);
+    cli(&["project", "offer", &folder, "--out", &dir.join("o.html").to_string_lossy(), "--lang", "de"]);
+    let offer = std::fs::read_to_string(dir.join("o.html")).unwrap();
+    assert!(offer.contains("Angebot") && offer.contains("1FK2104-5AK") && offer.contains("unvollständig"));
+    std::fs::remove_dir_all(&dir).ok();
+}
