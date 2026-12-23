@@ -33,7 +33,7 @@ What stands behind the numbers ([docs/validation.md](validation.md)):
 | Independent implementations | The T-gantry's open-loop move against SciPy (0.2 % of the travel); the arms' rigid-body dynamics and flange pose against MuJoCo 4.0.1 (six URDF files, 60 states each, asserted to 1e-9 relative, the largest difference seen 2e-14); the D3's dynamics against a Lagrangian in SymPy and its mass split against a MuJoCo multibody model; the D2's, the linear delta's, the D4's and the H4's inverse dynamics against Lagrangians; the drive's closed loop on the single axis against a Python implementation written from the model reference (four stages, 5e-10 to 1.1e-4 of each signal's peak) | [independent reference](validation.md#independent-reference) |
 | Measured data | One ball screw bench of ISW, University of Stuttgart (public recordings), replayed and fitted; what matched and what did not is below. One row per dataset, generated from each one's `fit --dataset --report`: [datasets/RESULTS.md](../datasets/RESULTS.md); to add a machine: [contributing a measured machine](measurement-procedure.md#contributing-a-measured-machine-step-by-step) | [against measured data](validation.md#against-measured-data), [results per dataset](../datasets/RESULTS.md) |
 | Vendor formulas and documents | Festo's own torque formula for the EXCT-30 within 2 %; the same Siemens motors read from two documents by two scripts must agree; catalogue values must fit their own physics | [catalogue](catalogue.md) |
-| Bad input | Property tests of configs, machine files, programs, traces, URDF and the FMU's C functions; every number of every shipped config set to bad values; fuzz targets for the readers of untrusted input | [validation](validation.md) |
+| Bad input | Property tests of configs, machine files, programs, traces, URDF, CAD files (STEP, DXF) and the FMU's C functions; every number of every shipped config set to bad values; fuzz targets for the readers of untrusted input | [validation](validation.md) |
 
 These checks show that the equations are solved as documented and that the catalogue data was read correctly; MuJoCo, an implementation by other people, can also catch a wrong equation in the arms' chain. They do not show that the parameters describe a real machine.
 
@@ -51,7 +51,7 @@ Other limits that matter:
 - The browser's numbers agree with the command line's to four or five significant digits, not bit for bit ([docs/web.md](web.md)).
 - The app's window is tested by synthetic mouse, keyboard and resize input and its pictures were read; its file dialogs were not tested, how the motion looks over time was not watched, and at 1280 x 720 the view's controls cover much of the machine ([validation](validation.md#what-is-not-validated)).
 - Trace import and the fit were tested on traces the simulator made and on the one bench's recordings, converted to CSV by a script; no drive's own export (Startdrive, TwinCAT, CODESYS) has been read.
-- The hexapods and the spatial cable robot run only 1.35 to 2 times faster than real time on one core (processor time); on a slow or busy computer they can fall behind.
+- The hexapods and the spatial cable robot run only about 1.5 times faster than real time on one core (processor time of `sim-cli run --cycle`); on a slow or busy computer they can fall behind.
 
 What is not built yet: [ROADMAP.md](../ROADMAP.md).
 

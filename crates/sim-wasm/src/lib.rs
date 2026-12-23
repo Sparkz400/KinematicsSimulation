@@ -122,6 +122,7 @@ pub extern "C" fn out_len() -> usize {
 /// `ptr` comes from `alloc(len)` and holds `len` bytes written by the caller; it is not used afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn call(kind: u32, ptr: *mut u8, len: usize) -> u32 {
+    sim_components::provenance::built_from(sim_build::COMMIT, sim_build::MODIFIED);
     let request = unsafe { Vec::from_raw_parts(ptr, len, len.max(1)) };
     SIMULATED.set((0.0, 0.0));
     sim_components::analysis::on_step(Some(stepped));
@@ -181,6 +182,7 @@ pub fn handle(kind: u32, request: &str) -> Result<String, String> {
         8 => form(&r),
         9 => apply(&r),
         10 => scopes(&r),
+        11 => Ok(upgraded(&r)),
         _ => Err(format!("unknown request kind: {kind}")),
     }
 }
@@ -279,6 +281,15 @@ fn upload(name: &str, lang: &str, text: &str) -> Result<String, String> {
         quote(translations(lang, entry).tr(entry.key)),
         quote(entry.default_config)
     ))
+}
+
+/// A config or machine file the page opens, `id` its name, as this build reads it, and the lines on what was changed for
+/// it (`sim_core::upgrade`); a text that is not read here comes back as it is, and the request it goes to refuses it.
+fn upgraded(r: &Request) -> String {
+    let text = sim_core::upgrade::read(sim_core::upgrade::Kind::Config, r.config.to_string(), r.id);
+    let tr = translations(r.lang, MACHINES[0]);
+    let notes: Vec<String> = sim_core::upgrade::noted().iter().map(|(key, d)| tr.tr_arg(key, d)).collect();
+    format!("{{\"text\":{},\"notes\":{}}}", quote(&text), quote(&notes.join("\n")))
 }
 
 /// The machine, its translations with the checks' labels, and the config of the request, read and resolved.
@@ -663,8 +674,15 @@ fn size(r: &Request) -> Result<String, String> {
     ];
     let machine_wide: Vec<String> = machine_wide.iter().map(|(k, v)| format!("{}:{}", quote(k), or_null(*v))).collect();
     let warnings: Vec<String> = warnings.iter().map(|w| quote(w)).collect();
+    let refused = |e: sim_core::ConfigError| tr.tr_arg(e.key(), e.detail());
+    let named =
+        if r.config.trim().is_empty() { entry.config() } else { load_config(entry, r.config).map_err(refused)? };
+    let text = if r.config.trim().is_empty() { entry.default_config } else { r.config };
+    let made = sim_components::provenance::Provenance::of(entry, text, &named, &cfg).map_err(refused)?;
+    let made = sim_components::provenance::table(Some(&made), &[]).to_string();
     let mut json = format!(
-        "{{\"machine\":{},\"cycle_s\":{},\"tripped\":{},\"warnings\":[{}],{},\"motors\":[",
+        "{{\"made_with\":{},\"machine\":{},\"cycle_s\":{},\"tripped\":{},\"warnings\":[{}],{},\"motors\":[",
+        quote(&made),
         quote(entry.id),
         number(load.duration),
         load.tripped,
@@ -728,9 +746,6 @@ fn size(r: &Request) -> Result<String, String> {
         );
     }
     // What each verdict rests on and what was not judged (`marks`), as `sim-cli verdicts` gives it.
-    let named =
-        if r.config.trim().is_empty() { entry.config() } else { load_config(entry, r.config).map_err(refused)? };
-    let text = if r.config.trim().is_empty() { entry.default_config } else { r.config };
     let origins = sim_components::marks::Origins::new(entry, text, &named, &cfg).map_err(refused)?;
     let ids: Vec<&str> = motors.iter().map(|m| m.id).collect();
     let unjudged =
@@ -974,17 +989,18 @@ fn form(r: &Request) -> Result<String, String> {
     let (supply, motor) = (named("motor_supply"), named("motor"));
     let mut parts = Vec::new();
     for key in PART_KEYS {
-        if cfg.get(&format!("parts.{key}")).is_err() {
+        if cfg.get(&format!("parts.{key}")).is_err() && !catalog::has_place(&cfg, key) {
             continue;
         }
         let options: Vec<String> = match key {
             "motor_supply" => SUPPLIES.iter().map(|s| s.to_string()).collect(),
-            "motor" => catalog::motor_articles_for(&supply).into_iter().map(String::from).collect(),
+            "motor" => catalog::articles_for(&cfg, &supply).into_iter().map(String::from).collect(),
             "gearbox" if !motor.is_empty() => catalog::gearboxes_for_motor(&motor, ""),
             "drive" => catalog::drives_for(&supply).into_iter().map(|d| d.0.to_string()).collect(),
             "axis" => catalog::axis_names(),
             "beam" => catalog::profiles().iter().map(|p| p.name.to_string()).collect(),
-            _ => Vec::new(),
+            "belt" => catalog::belt_names(),
+            _ => catalog::element_names(key).into_iter().map(String::from).collect(),
         };
         let options: Vec<String> = options.iter().map(|o| quote(o)).collect();
         parts.push(format!(
@@ -1044,19 +1060,24 @@ fn edited(text: &str, cfg: &Config) -> Result<String, sim_core::ConfigError> {
             Value::String(name) => toml_edit::Value::from(name),
             _ => return Ok(plain),
         };
+        let at = |path: &str| path.split('.').try_fold(doc.as_item(), |item, key| item.get(key));
         // The span is the value's own text: the comment behind it stays.
-        let span = path
-            .split('.')
-            .try_fold(doc.as_item(), |item, key| item.get(key))
-            .and_then(toml_edit::Item::as_value)
-            .and_then(toml_edit::Value::span);
-        let Some(span) = span else { return Ok(plain) };
-        edits.push((span, new.to_string()));
+        if let Some(span) = at(&path).and_then(toml_edit::Item::as_value).and_then(toml_edit::Value::span) {
+            edits.push((span, new.to_string().trim().to_string()));
+            continue;
+        }
+        // A key the file does not have (a kind of part none was named of): on a line below another value of its table.
+        let beside = path.rsplit_once('.').and_then(|(table, key)| {
+            let span = at(table)?.as_table()?.iter().find_map(|(_, item)| item.as_value()?.span())?;
+            Some((span.end + text[span.end..].find('\n')?, key))
+        });
+        let Some((end, key)) = beside else { return Ok(plain) };
+        edits.push((end..end, format!("\n{key} = {}", new.to_string().trim())));
     }
     edits.sort_by_key(|(span, _)| std::cmp::Reverse(span.start));
     let mut kept = text.to_string();
     for (span, new) in edits {
-        kept.replace_range(span, new.trim());
+        kept.replace_range(span, &new);
     }
     Ok(if Config::parse(&kept).is_ok_and(|parsed| parsed.same_as(cfg)) { kept } else { plain })
 }

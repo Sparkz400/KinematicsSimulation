@@ -20,6 +20,8 @@ pub enum Bound {
 pub enum ConfigError {
     Parse(String),
     Version(String),
+    /// A file of a later version than this build reads.
+    Newer(String),
     Missing(String),
     Type(String),
     Invalid(String),
@@ -38,6 +40,7 @@ impl ConfigError {
         match self {
             Self::Parse(_) => "error-config-parse",
             Self::Version(_) => "error-config-version",
+            Self::Newer(_) => "error-config-newer",
             Self::Missing(_) => "error-config-missing",
             Self::Type(_) => "error-config-type",
             Self::Invalid(_) | Self::Bounded(..) => "error-config-invalid",
@@ -49,6 +52,7 @@ impl ConfigError {
         match self {
             Self::Parse(d)
             | Self::Version(d)
+            | Self::Newer(d)
             | Self::Missing(d)
             | Self::Type(d)
             | Self::Invalid(d)
@@ -100,9 +104,10 @@ pub struct Config(Table);
 impl Config {
     pub fn parse(text: &str) -> Result<Self> {
         let table: Table = text.parse().map_err(|e: toml::de::Error| ConfigError::Parse(e.to_string()))?;
-        match table.get("format_version").and_then(Value::as_integer) {
-            Some(FORMAT_VERSION) => Ok(Self(table)),
-            other => Err(ConfigError::Version(format!("{other:?}"))),
+        // An older file is read as `upgrade` brings it up to date; a front end that reads one says what changed.
+        match crate::upgrade::upgrade_parsed(crate::upgrade::Kind::Config, text, &table)? {
+            None => Ok(Self(table)),
+            Some((text, _)) => text.parse().map(Self).map_err(|e: toml::de::Error| ConfigError::Parse(e.to_string())),
         }
     }
 
@@ -232,6 +237,10 @@ impl Config {
         walk("", &mut self.0, schema);
     }
 
+    pub fn table(&self) -> &Table {
+        &self.0
+    }
+
     /// Whether the two configs hold the same numbers, an integer and a float of the same value counting as one: what a
     /// config is to the file it was read from after `floats_as_in` (`carriage_kg = 4` in the file, 4.0 in the config).
     pub fn same_as(&self, other: &Config) -> bool {
@@ -352,7 +361,7 @@ impl Config {
 
     /// The files the config names (`arm.urdf_file`, `cam.table_file`), key and name; not an empty name or one built in.
     pub fn named_files(&self) -> Vec<(String, String)> {
-        named_files(&self.0)
+        named_files(&self.0, false)
     }
 
     /// Every scalar value with its dotted path, for the parameter panel and the translation check.
@@ -373,21 +382,33 @@ impl Config {
     }
 }
 
-/// `Config::named_files` of a table, in arrays of tables too.
-pub fn named_files(table: &Table) -> Vec<(String, String)> {
-    fn walk(prefix: &str, value: &Value, out: &mut Vec<(String, String)>) {
+/// `Config::named_files` of a table, in arrays of any depth too; with `assigned` also what the assignments among its
+/// texts name (`set = ["arm.urdf_file = 'a.urdf'"]` of a task, line or project file), read as `set_text` reads them.
+pub fn named_files(table: &Table, assigned: bool) -> Vec<(String, String)> {
+    fn walk(prefix: &str, value: &Value, assigned: bool, out: &mut Vec<(String, String)>) {
         match value {
-            Value::Table(t) => t.iter().for_each(|(key, v)| walk(&format!("{prefix}.{key}"), v, out)),
-            Value::Array(a) => a.iter().for_each(|v| walk(prefix, v, out)),
+            Value::Table(t) => t.iter().for_each(|(key, v)| walk(&format!("{prefix}.{key}"), v, assigned, out)),
+            Value::Array(a) => a.iter().for_each(|v| walk(prefix, v, assigned, out)),
             Value::String(name) if prefix.ends_with("_file") && !name.is_empty() && !name.starts_with("builtin:") => {
                 out.push((prefix.trim_start_matches('.').to_string(), name.clone()));
+            }
+            Value::String(text) if assigned => {
+                // No key has quotes: a reader that took `"a"."b_file"` for `a.b_file` would find a file here all the same.
+                if let Ok((path, value)) = assignment_of(text) {
+                    walk(&path.replace(['"', '\''], ""), &value, assigned, out);
+                }
             }
             _ => {}
         }
     }
     let mut out = Vec::new();
-    table.iter().for_each(|(key, v)| walk(key, v, &mut out));
+    table.iter().for_each(|(key, v)| walk(key, v, assigned, &mut out));
     out
+}
+
+/// `named_files` of one assignment (`--set`); none of a text that is no assignment.
+pub fn assigned_files(assignment: &str) -> Vec<(String, String)> {
+    named_files(&Table::from_iter([("set".to_string(), Value::String(assignment.into()))]), true)
 }
 
 /// The largest and the smallest non-zero size of a number a config may hold, in its SI unit. The shipped configs and the
@@ -472,6 +493,19 @@ mod tests {
 
     const TEXT: &str = "format_version = 1\n[a]\nmass_kg = 2.0\non = true\n[a.b]\nlist = [1, 2.5]\n";
 
+    /// A file's name is found in lists of any depth, and with `assigned` in the assignments a list holds, however they
+    /// are quoted; the plain walk takes those for texts.
+    #[test]
+    fn the_files_a_table_names_are_found_wherever_they_stand() {
+        let text = "set = [\"a.b_file = 'x'\", 'a = { b_file = \"y\" }', 'c = 1', 'words']\n\
+                    d_file = ['z', ['zz']]\n[[e]]\nf_file = 'g'\nh_file = 'builtin:i'\nj_file = ''\n";
+        let table: Table = text.parse().unwrap();
+        let names = |assigned| -> Vec<String> { named_files(&table, assigned).into_iter().map(|(_, n)| n).collect() };
+        assert_eq!(names(false), ["z", "zz", "g"]);
+        assert_eq!(names(true), ["z", "zz", "g", "x", "y"]);
+        assert_eq!(assigned_files("a.b_file=[\n'x']"), [("a.b_file".to_string(), "x".to_string())]);
+    }
+
     /// A typo of one letter finds the path it was meant for (also one missing from the config altogether, `Unknown`), a
     /// name far off finds none, a path of the config itself is no typo of itself, and a refused value is shown.
     #[test]
@@ -519,7 +553,7 @@ mod tests {
 
     #[test]
     fn rejects_wrong_format_version() {
-        assert!(matches!(Config::parse("format_version = 2"), Err(ConfigError::Version(_))));
+        assert!(matches!(Config::parse("format_version = 2"), Err(ConfigError::Newer(_))));
         assert!(matches!(Config::parse("x = 1"), Err(ConfigError::Version(_))));
         let mut cfg = Config::parse("format_version = 1").unwrap();
         assert!(matches!(cfg.set_text("format_version = 2"), Err(ConfigError::Version(_))));

@@ -40,6 +40,10 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
             ui.radio_value(&mut plan.up, i, axis);
         }
     });
+    // Not among the parts left out, which are folded away: with another unit every figure below is wrong.
+    if let Some((key, what)) = work.model.skipped.iter().find(|(key, _)| *key == "step-no-unit") {
+        ui.colored_label(ink(NOTE), format!("{}: {what}", tr(key)));
+    }
     if !work.model.skipped.is_empty() {
         egui::CollapsingHeader::new(format!("{} ({})", tr("ui-cad-skipped"), work.model.skipped.len())).show(
             ui,
@@ -67,8 +71,12 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
     // What still keeps the machine from being made, said before the button is pressed.
     let refused = plan.chain(&work.model).err();
     ui.horizontal_wrapped(|ui| {
-        if ui.add_enabled(refused.is_none(), egui::Button::new(tr("ui-cad-build"))).clicked() {
+        let building = model.views.cad_build.is_some();
+        if ui.add_enabled(refused.is_none() && !building, egui::Button::new(tr("ui-cad-build"))).clicked() {
             actions.push(Action::Cad(CadAction::Build));
+        }
+        if building {
+            ui.spinner();
         }
         if ui.button(tr("ui-cad-plan-save")).on_hover_text(tr("ui-cad-plan-hint")).clicked() {
             actions.push(Action::Cad(CadAction::SavePlan));

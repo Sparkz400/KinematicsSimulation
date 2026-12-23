@@ -4,7 +4,7 @@ What the simulator has been compared with, and what it has not.
 
 **The short version.** Every check below proves one of two things: that the equations are solved as documented, or that the catalogue data was read correctly. The independent implementations by other people (MuJoCo for the arms and the D3's mass split) can also catch a wrong equation for the model as documented. None proves that the parameters describe a real machine. The project has measured no machine of its own; one public measurement of a ball screw axis, made by ISW Stuttgart, is compared [below](#against-measured-data), and it is the only measured machine.
 
-All checks are automated tests. Run them with `cargo test --workspace`, or as [CONTRIBUTING.md](../CONTRIBUTING.md) does with cargo-nextest (the Python tests with pytest, see the CI workflow). The workspace has **3411 tests** (22 December 2026; the 2510 of the default run passed that day, the 901 slow and by-hand ones were not run then). At 1979 tests, in the final full run of 16 November 2026 (`cargo nextest run --workspace --cargo-profile quick --exclude sim-py --profile full`) 1920 of 1920 passed, the 29 OPC UA tests against the wall clock passed run one at a time, and the 30 long sweeps passed (see CONTRIBUTING.md); the Python tests are counted apart. Beside them: property tests (proptest) of every reader of untrusted input, fuzz targets in [`fuzz/`](../fuzz) run weekly by a workflow, and benchmarks per machine (`crates/sim-machines/benches/simulate.rs`, not run in CI).
+All checks are automated tests. Run them with `cargo test --workspace`, or as [CONTRIBUTING.md](../CONTRIBUTING.md) does with cargo-nextest (the Python tests with pytest, see the CI workflow). The workspace has **3411 tests** (22 December 2026; the 2510 of the default run passed that day, the 901 slow and by-hand ones were not run then). At 1979 tests, in the final full run of 16 November 2026 (`cargo nextest run --workspace --cargo-profile quick --exclude sim-py --profile full`) 1920 of 1920 passed, the 29 OPC UA tests against the wall clock passed run one at a time, and the 30 long sweeps passed (see CONTRIBUTING.md); the Python tests are counted apart. Beside them: property tests (proptest) of every reader of untrusted input, fuzz targets in [`fuzz/`](../fuzz) run weekly by a workflow, and benchmarks per machine (`crates/sim-machines/benches/simulate.rs`, run on main, which only warn) and a count of the work a simulated second of each machine takes (`crates/sim-machines/tests/work.rs`, on every pull request, which fails where it grows by more than a tenth).
 
 Test files, abbreviated in the tables:
 
@@ -707,6 +707,11 @@ Tests in `sim-machines/tests/line.rs`, unless said otherwise.
 | The quick way against the full simulation, two machines | The same passes and picks | 2 %; one pick | `the_quick_line_is_the_full_one` |
 | Two machines across the belt from each other, with and without a shared zone | Apart by more than 20 mm; overlapping | – | `a_shared_zone_keeps_two_machines_apart` |
 | Machines needed for 1.2 times what one can do | 2 | – | `the_sizing_finds_how_many_machines_a_stream_needs` |
+| Two machines that lose nothing, parts at random, 4 runs of 10 min | The loss is at most −ln 0.05 × 1.67 parts on the belt at once / 403 parts = 1.24 % | 1e-9 | `runs_without_a_loss_bound_it_and_one_run_has_no_interval` |
+| The line of the first row, allowed 50 % and 40 %; one allowed exactly its mean | Fits; does not, both after 3 runs; undecided after 48 | – | `the_sizing_decides_by_the_interval_or_says_that_it_cannot` |
+| One machine that never lacks parts, MTBF 20 s, MTTR 5 s, 8 runs of 12,000 s | Available MTBF / (MTBF + MTTR) = 80 %, picks 0.8 of those without breakdowns | 1 % | `a_machine_that_breaks_down_is_available_for_mtbf_over_mtbf_and_mttr` |
+| Two such machines with a buffer of 10 s of work between them | The Markov chain solved by hand: each works 4.5 / 6.125 = 73.5 % of the time, 8.2 % blocked or starved (66.7 % without a buffer, Buzacott; 80 % with an endless one) | 1 % of the time | `a_buffer_between_two_machines_carries_them_over_breakdowns_as_the_markov_chain_says` |
+| A buffer and breakdowns, the quick way against the full simulation | The same picks and breakdowns | one | `the_quick_line_with_a_buffer_and_breakdowns_is_the_full_one` |
 | Kinds with shares 1/4, 1/4, 1/2, the last taken by nobody | Lost: 1/2; picked 1/4 each | 5 %; 4 % | `kinds_go_where_they_are_taken_and_a_wrong_file_says_what` |
 | `[conveyor.source]` with the pattern and no spread | The conveyor without it, bit for bit | 0 | `a_source_of_its_own_moves_the_parts_and_a_plain_one_changes_nothing` |
 | Mean and variance of the random gaps; three draws | m and (m − g)²; written down | 4 standard errors; 0 | `a_random_stream_has_its_mean_its_least_gap_and_its_shares`, sim-components |
@@ -1295,8 +1300,11 @@ Tests in [`liquid.rs`](../crates/sim-components/src/liquid.rs) and [`sim-machine
 | --- | --- | --- |
 | Cup R 50 mm, 100 mm of water: mass, first mode, its share, pendulum | 0.785 kg, 3.02 Hz, 22.7 %, 27.2 mm | the same |
 | Tray 200 mm long, 100 mm deep | 1.89 Hz, 47.3 % | the same |
-| 2 m/s² put on at once, undamped | 10.2 mm × 1.837 | within 0.1 % |
-| The belt axis at 1.8 m/s² for one period, unshaped and shaped | 16.9 mm, 9.2 mm | 17.3 mm, within 5 % |
+| 2 m/s² put on at once, undamped, 100 mm tray 100 mm deep | 10.2 mm × 1.939, the sum over 2000 modes | × 1.944; with the first mode alone × 1.811 |
+| The same on the cup | × 1.864 (five modes) to 1.941 (what is left of the slope at twice its size) | × 1.905 |
+| The belt axis at 1.8 m/s² for one period, undamped, unshaped and shaped | 9.18 mm × 1.777 = 16.3 mm (40 modes), 9.2 mm | within 5 % |
+| A 2 kg cart without a drive under the cup, let go with the water at 0.05 rad | 3.02 Hz × √(1 + m₁/M) = 3.167 Hz, 0.24 mm from end to end | 3.167 Hz, within 2 % |
+| The belt axis carrying 1.70 kg of water, half a period after the start | m₁ a r / i = 2.22e-3 N m more than the same mass held fast | 2.33e-3 N m; the energy budget closes |
 
 ## Hand calculations: pressing, fixed stops
 
@@ -1323,23 +1331,78 @@ Tests in [`linear.rs`](../crates/sim-machines/tests/linear.rs), [`learn.rs`](../
 | Gearbox twist, 6 kg at 20 mm on 1e4 N m/rad | 2.4 µm | within 8 % |
 | Play 8.7e-4 rad at 20 mm | 8.7 µm | within 1 % |
 | Screw 10 K warm, 20 µm/m pitch error, at the stop | 11.5e-6 · 10 · x, 20e-6 · x | 1 nm |
+| A screw on end, 15 kg at rest: shaft, nut and bearing in series | m g ((x + 0.1) / EA + 1/3.5e8 + 1/7.5e8), 2.23 µm at 0.7 m; a third less with all three half as stiff again | bar, second way and lever within 1 % |
+| Encoder steps and noise at a stop beside the machine's own swing | the root of the sum of the three squares, the swing without the other two | swing 0.03 µm beside 0.40 µm |
+
+## Hand calculations: tolerances
+
+Tests in [`sim-machines/tests/tolerances.rs`](../crates/sim-machines/tests/tolerances.rs), 6000 machines each, one cause at a time.
+
+| Quantity | By hand | Tolerance |
+| --- | --- | --- |
+| Portal, zeros ±0.3 mm on three axes: mean and 95 % | √(8/π) · 0.1 = 0.1596 mm, 0.2795 mm | 2 %, 3 % |
+| Portal, rails 6e-4 out of straight | half the band over three, on each axis towards the two others | 1.5 % |
+| SCARA, first arm ±0.3 mm: mean, 95 %, 99.7 % | 0.0798, 0.196, 0.297 mm in every pose | 6 % |
+| SCARA, shoulder and elbow leaning by ±3e-4 rad | 1e-4 · √(r₁² + r₂²), straight up | 3 % |
+| Linear delta, each of the three rods ±0.3 mm on its own, in the middle | 63 µm along z, 200 µm along x and y, 289 µm together (as one error for all three: 110 µm) | mean within the bounds of two and three like directions, 2 % |
+| Six-joint arm out of a URDF file, joints' places ±0.3 mm | √18 · 0.1 = 0.424 mm | 1.5 % |
+| The bar in the error budget, a zero of ±0.3 mm | 0.1 mm; the other figures as without `[tolerances]` | 1 nm |
+| Every machine as shipped: Monte Carlo against the linear sum | equal | 11 % (400 machines) |
+
+**Not checked:** against a measured series of machines; the default tolerances are estimates.
 
 ## Hand calculations: safety distance, cabinet, calibration, measuring runs, CAD
 
-- Safety distance: twelve cases of ISO 13855:2010 by hand (`distances_are_the_standards_formulas`), and the distance from the longest stop of a shipped machine
-  (`the_safety_distance_takes_the_longest_stop`).
+- Safety distance: twelve cases of ISO 13855:2010 by hand (`distances_are_the_standards_formulas`), the example of DGUV FBHM-072 for the 2024 edition, 973 mm
+  (`the_newer_edition_has_its_own_supplements`), eight cells of the table for reaching over and two distances with them (`reaching_over_the_curtain_can_ask_for_more`), and the
+  distance from the longest stop of a shipped machine (`the_safety_distance_takes_the_longest_stop`).
+- Worst stop: the single axis on its brake alone, t = delay + v m / F, as configured and with 4 kg, 0.8 of the brake's torque and 60 ms, to 2 %
+  (`the_worst_stop_is_the_heaviest_with_the_weakest_and_slowest_brake`).
+- Brake reserve: the single axis upright, 24 kg · 9.81 · 0.02 m / 5 = 0.942 N m against 0.8 / 1.3 = 0.615 N m (`a_holding_brake_has_a_reserve_over_gravity`).
+- Performance level: the risk graph, rows of Table K.1, and a chain of three parts, 2 · 2.47e-8 + 6.62e-8 = 1.156e-7 per hour, PL d (`the_chain_adds_up`). The table was
+  copied from a maker's reprint and its column for categories B and 1 checked against 1 / (MTTFd · 8760 h).
+- Supply: two drives with a rectifier each take the sum of their positive powers, not the positive part of the sum (`a_rectifier_of_its_own_takes_nothing_back`); inrush, bimetal, short
+  circuit, disconnecting time and distortion by hand in `electrics.rs`.
 - Cable: 15.2 A at 1.5 mm² (way C, 40 °C), 8.72 A at 50 °C with three bundled; breaker with and without peaks; both cabinet surfaces; 50 m
   of 1.5 mm² on the single axis with its loss and what it leaves of the torque (`the_cable_and_the_cabinet_follow_from_the_cycle`).
 - Calibration: a linear delta with one rod 0.8 mm longer and one zero 3 mrad off, whose real poses come from formulas in the test and not from the simulator's kinematics
-  (`a_linear_delta_s_longer_rod_and_wrong_zero_are_found`); a wrong zero on a hexapod and a SCARA.
+  (`a_linear_delta_s_longer_rod_and_wrong_zero_are_found`); a wrong zero on a hexapod and a SCARA, and the zeros used as the note says leave no error (`the_zeros_used_as_the_note_says_leave_no_error`).
 - Match: a single axis 1.5 kg heavier with twice the friction, found to 1 %, the torque error on the other run down to less than a twentieth
-  (`the_measured_runs_bring_the_model_to_the_machine`). Tried by hand on a delta (upper arm 0.90 to 1.17 kg: 1.1698 found) and a SCARA (3.9 kg: 3.8997).
+  (`the_measured_runs_bring_the_model_to_the_machine`). A constant pull of 30 % of the peak torque is found to 1 %, alone and beside 5 % more friction, which is found to a tenth of the change
+  (`a_constant_pull_is_found_and_hides_no_friction_error`). Tried by hand on a delta (upper arm 0.90 to 1.17 kg: 1.1698 found) and a SCARA (3.9 kg: 3.8997).
 - STEP: volume and inertia of thirteen files within 1e-4 of OpenCascade; a link from CAD holds the torque its density, volume and lever give, to 1e-3
   (`a_link_from_cad_weighs_what_its_volume_does`).
-- **Not checked:** all recordings and poses were simulated, without noise; no real machine has been matched or calibrated. Loss and warmth of a real cabinet were not
+- **Not checked:** the standards' own texts of 2024 and the makers' breaker curves were not read, only public reprints; no performance level was compared with SISTEMA; all recordings and poses were simulated; no real machine has been matched or calibrated. Loss and warmth of a real cabinet were not
   measured. No STEP export of SolidWorks, NX or Inventor was read.
 
+## Hand calculations: strength
+
+Tests in [`strength.rs`](../crates/sim-components/src/strength.rs) and [`stand.rs`](../crates/sim-components/src/stand.rs).
+
+| Quantity | By hand or published | Simulated |
+| --- | --- | --- |
+| Rainflow of a repeating history | ASTM E1049-85, 5.4.5: ranges 3, 4, 7, 9 | the same |
+| Cycles endured, category 90, γ 1.15, 60 and 50 MPa; shear 100, 60 and 40 MPa | IDEA StatiCa's published example of EN 1993-1-9: 4 438 235, 10 200 230; 12 787 467, 97 104 831 | within 0.1 % |
+| Damage of its three blocks, normal and shear | 0.632, 0.148 | the same |
+| Johnson and Euler, aluminium 2024 | meet at a slenderness of 66.7 and half the yield stress (published); 5666.4 N, 97.2 kN by hand | within 0.1 % |
+| Preload of an M12 8.8, thread friction 0.14 | 41.9 kN (table of VDI 2230 as Bossard prints it) | 41.98 kN |
+| A strut, a seam and a flange over two samples of a load | each share worked out in the test | within 0.2 % |
+| A post in a frame | Euler's load | see `a_post_buckles_at_eulers_load` |
+
+## Hand calculations: all loops together
+
+Tests in [`mimo.rs`](../crates/sim-components/src/mimo.rs) and [`full_physics.rs`](../crates/sim-machines/tests/full_physics.rs) of sim-machines.
+
+| Quantity | By hand or published | Simulated |
+| --- | --- | --- |
+| Spinning satellite (each loop alone has endless gain margin) | α = 0.099751 | the same |
+| Two coupled loops | eigenvalues of L; peak of T 1.3416, 43.88°, 2.499 dB | the same |
+| Two loops that turn each other, each alone stable at any gain | unstable from a coupling of 1; at 0.9 all gains +1.830 dB | the same |
+| Belt axis, one motor | peak of S, phase and gain margin of its single loop, measured by `margins` | within 1 %, 0.5°, 0.2 dB |
+
 ## What is not validated
+
+- **Strength and margins of a real machine.** No part has been tested to failure and no loop's disk margin measured on a drive.
 
 - **The delta picker D3's geometry, masses and stiffnesses.** Autonox keeps them behind a registration; the arm lengths are scaled from Williams' estimate of an ABB IRB 360, the masses estimated. Its cycle time is compared with ABB's and Omron's printed figures, not asserted (they round the corners and run faster). Its forearms are rigid rods (their spin about their own axis with an estimated inertia), its upper arms' bending stiffnesses (in and out of their planes) estimates for a carbon tube; neither is compared with a measured delta.
 - **The overhead crane against a real crane.** No crane has been measured: its masses, the rope's EA and damping, the
@@ -1427,7 +1490,7 @@ does not say whether a fit lies inside them. The model's first mode is taken at 
 the position of each frequency response. The contribution form and guide have not been used by anyone outside the
 project yet. The report's texts are in English only.
 
-**Warm-started kinematics (16 November 2026).** The hexapod's and the platform on cranks' dynamics start Newton's forward kinematics from the pose at the nearest point of a grid of joint positions (1 mm of leg, 1 mrad of crank), and the cable robots' elastic `forward` from the pose and Jacobian at the nearest point of a 1 mm grid of free lengths, for speed; the pose is a function of the joints alone, not of what was called before (an earlier version started from the last call's pose, which made a run, its replay and an analysis with and without its effect views differ at the rounding, and a fit of a trace onto its own run diverge) (see the [mechanisms](mechanisms.md)). The tests `the_default_cycle_keeps_its_figures` (hexapod, platform on cranks) and `the_default_cycles_keep_their_figures` (both cable robots) compare each motor's peak and RMS torque, the energy it drew and fed back, and the tool's path, tracking and angle errors over the default cycle with the figures recorded before. The cable robots' moved by up to 1.5e-5. The hexapods' moved by up to 1.1e-4, about as far as moving only Newton's start by 1e-9 to 1e-7 m in the old code moved them (up to 7e-5): the closed loop amplifies rounding-level changes of the pose that far. The tests allow 1e-3, also for other platforms, whose maths library rounds sine and arc tangent differently in the last bit; that difference was not measured (no Linux run here). Not checked: that the warm start converges to the same pose far from the default cycle (it falls back to the old start where it does not converge).
+**Warm-started kinematics (16 November 2026; 23 December 2026).** The dynamics of the hexapod, the platform on cranks and the tripod start Newton's forward kinematics from the pose at the nearest point of a grid of joint positions (1 mm of leg, 1 mrad of crank), that of the four-arm delta from a grid of 1 mrad of its arms, and step with the inverse kept from there while each step shrinks the miss a hundredfold; the cable robots' `forward` starts from the box's centre at every call. Beside that every one of them keeps the last pose found and gives it again for the same joints to the bit. Both are functions of the joints alone, not of what was called before (an earlier version started from the last call's pose, which made a run, its replay and an analysis with and without its effect views differ at the rounding, and a fit of a trace onto its own run diverge) (see the [mechanisms](mechanisms.md); `the_pose_does_not_depend_on_what_was_asked_before` on both hexapods, `the_pose_depends_on_the_elbows_alone_not_on_what_was_asked_before` on the four-arm delta). The tests `the_default_cycle_keeps_its_figures` (hexapod, platform on cranks) and `the_default_cycles_keep_their_figures` (both cable robots) compare each motor's peak and RMS torque, the energy it drew and fed back, and the tool's path, tracking and angle errors over the default cycle with the figures recorded before the grid. On 16 November the hexapods' moved by up to 1.1e-4, about as far as moving only Newton's start by 1e-9 to 1e-7 m in the old code moved them (up to 7e-5): the closed loop amplifies rounding-level changes of the pose that far. The tests allow 1e-3, also for other platforms, whose maths library rounds sine and arc tangent differently in the last bit; that difference was not measured (no Linux run here). Not checked: that the warm start converges to the same pose far from the default cycle (where the start from the grid does not converge, the one from the centre is taken, on the four-arm delta that from the trilateration).
 
 **Catalogue data.** Cross-checks find values in the wrong row or column. They cannot find a number misread into another plausible number where nothing ties it to a second value. The misprints found are listed in the [catalogue](catalogue.md#misprints-and-inconsistencies-found-in-the-vendor-documents) document; there may be more.
 
@@ -1449,7 +1512,9 @@ the grid's.
 runner and was never run on a Mac; its FMU binary is not run by `check_fmu.py`, which runs on Linux. The attestations
 and `SHA256SUMS` were not produced by a real release before 1.0.0 was tagged. The benchmark check
 (`.github/workflows/bench.yml`) compares each run on main with the one before, on shared runners that differ by 10 to
-20 % between runs: it warns only, and a slowdown spread over several pushes of under 15 % each is never warned about.
+20 % between runs: it warns only, and a slowdown spread over several pushes of under 15 % each is never warned about there. The count of
+work on every pull request (`crates/sim-machines/tests/work.rs`) does see it, but not what costs time without running
+more code or allocating more: slower instructions, cache misses, a library's own work.
 
 **Indexing tables** (`geneva-drive`, `cam-indexer`). The Geneva and modified-sine kinematics are checked against the
 textbook formulas, not against a measured indexer; every mass, inertia, stiffness, play and rating is an estimate. The

@@ -33,7 +33,7 @@ fn deps(manifest: &Table) -> Vec<(String, Value)> {
 /// files build (`sim-netlist`) is a machine like the others, but names none.
 fn layer(name: &str) -> u32 {
     match name {
-        "sim-core" => 0,
+        "sim-core" | "sim-build" => 0,
         "sim-components" => 1,
         n if n.starts_with("machine-") || n == "sim-netlist" => 2,
         "sim-machines" => 3,
@@ -67,8 +67,12 @@ fn dependencies_point_downwards() {
                 // derives the running simulation's snapshot (sim-fmi's FMU state, sim-py's snapshots);
                 // serde_json reads the catalogue's schemas, which a company's own parts are held to; proptest is a
                 // dev-dependency of the property tests.
+                // toml_edit in the core alone: it brings older files up to date with their comments kept (`upgrade`);
+                // sha2 in the components alone: the hashes of what a result was made with (`provenance`).
                 assert!(
-                    ["toml", "serde", "serde_json", "proptest"].contains(&dep.as_str()),
+                    ["toml", "serde", "serde_json", "proptest"].contains(&dep.as_str())
+                        || (name == "sim-core" && dep == "toml_edit")
+                        || (name == "sim-components" && dep == "sha2"),
                     "{name} must not depend on {dep}"
                 );
             }

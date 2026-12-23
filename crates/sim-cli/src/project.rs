@@ -1,11 +1,12 @@
 //! `project`: a customer's project from its requirements to the offer (`sim_components::project`).
 
 use super::{
-    Args, Failure, before_parts, io, judged, machine_and_config, named_config, names_part, output, read,
+    Args, Failure, before_parts, io, judged, machine_and_config, named_config, names_part, output, read_as,
     resized_and_set, write_file,
 };
 use sim_components::project::{QUANTITIES, VARIANT_STATUS, met_key};
 use sim_core::Translations;
+use sim_core::upgrade::Kind;
 use sim_machines::project;
 use std::path::Path;
 
@@ -45,7 +46,7 @@ pub(super) fn project(args: &Args, tr: &Translations) -> Result<(), Failure> {
                 }
             }
             let text = match args.option("--config") {
-                Some(file) => read(file)?,
+                Some(file) => read_as(Kind::Config, file)?,
                 None => entry.default_config.to_string(),
             };
             let name = args.option("--name").unwrap_or(entry.id);

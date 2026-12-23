@@ -3,8 +3,9 @@
 //! this and calls its methods.
 
 use crate::design::{StandForm, TakeOver};
-use crate::runs::{Channel, History, Quantity, Run, RunKind, RunStore, Units, plot_line};
+use crate::runs::{Channel, History, Quantity, Run, RunKind, RunStore, Thinned, Trace as ScopeTrace, Units, plot_line};
 use crate::session::{Event, Request, Session, extend_trail};
+use sim_components::analysis::on_window;
 use sim_components::analysis::{
     Band, Cancelled, Comparison, CycleLoad, MotorLoad, OptimiseOptions, Optimised, Progress, Sensitivity, Verdict,
     any_not_finite, compare_effect, in_per_cent, with_progress,
@@ -28,14 +29,15 @@ use sim_components::motor_fit::{Identified, QUANTITIES};
 use sim_components::stand::{Table as StandTable, with_profile};
 use sim_components::trace::{Trace, TraceError, differences, overlay_csv, per_axis_fit, replay};
 use sim_components::{Command, CommandError, Sim, path, set_config_text};
+use sim_core::upgrade;
 use sim_core::{
     Config, ConfigError, Machine, MachineEntry, Mode, MotorInfo, Scene, SignalInfo, TEMPERATURE_PREFIX, TORQUE_PARTS,
     Translations,
 };
 use sim_machines::{MACHINES, translations};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use toml::Value;
 
@@ -45,8 +47,11 @@ pub const HISTORY: usize = 60_000;
 /// A message for the user, as a translation key and its argument.
 pub type Message = (&'static str, String);
 
+mod kept;
 mod new_machine;
 mod schematic;
+pub use kept::Edited;
+use kept::Kept;
 pub use new_machine::{FAMILIES, NewMachine};
 pub use schematic::{AXES, Draw, Drawing, Handle};
 mod lesson;
@@ -109,6 +114,8 @@ pub enum JobRef {
     /// "Make it work" of the simple mode.
     Fix,
     Diagnosis,
+    /// The machine being opened.
+    Opening,
 }
 
 /// What the analysis panel can compute. Each takes seconds, so each runs in a thread of its own.
@@ -264,8 +271,17 @@ enum Report {
     /// With the error bands, where they were asked for, and the number of samples they are of (0: each
     /// bounded value alone at its bounds).
     /// And the worst corners, where they were searched, with the paths of the bounds they name; and the cycle as a
-    /// run for the run store.
-    Cycle(CycleLoad, Vec<Verdict>, Option<Vec<Band>>, usize, Curves, Option<(Vec<Worst>, Vec<String>)>, Run),
+    /// run for the run store; and what the verdicts rest on.
+    Cycle(
+        CycleLoad,
+        Vec<Verdict>,
+        Option<Vec<Band>>,
+        usize,
+        Curves,
+        Option<(Vec<Worst>, Vec<String>)>,
+        Run,
+        Option<CycleMarks>,
+    ),
     Sensitivity(CycleLoad, Vec<Sensitivity>),
     Optimised(Optimised),
     /// With the supply that was searched.
@@ -285,7 +301,7 @@ enum Report {
 /// A background computation: its thread runs as a job (`with_progress`), so the analyses count its runs in `progress`
 /// and stop at its `cancel`. Dropping a `Job` cancels it: its result has nowhere to go any more (the machine switched,
 /// a file opened, the window closed).
-pub(crate) struct Job<T> {
+pub struct Job<T> {
     answer: Mutex<Receiver<Result<T, Message>>>,
     pub(crate) progress: Arc<Progress>,
 }
@@ -295,16 +311,34 @@ fn cancelled_message() -> Message {
     ("ui-job-cancelled", String::new())
 }
 
+/// What a refused config says.
+fn refusal(e: ConfigError) -> Message {
+    (e.key(), e.detail().to_string())
+}
+
 impl<T: Send + 'static> Job<T> {
     /// Runs `work` in a thread of its own, given the job's progress for work that counts by itself.
-    pub(crate) fn spawn(work: impl FnOnce(&Progress) -> Result<T, Message> + Send + 'static) -> Self {
+    pub fn spawn(work: impl FnOnce(&Progress) -> Result<T, Message> + Send + 'static) -> Self {
         let (send, receive) = channel();
         let progress = Arc::new(Progress::default());
         let watch = progress.clone();
         std::thread::spawn(move || {
+            crate::threads::give_way();
             let _ =
                 send.send(with_progress(&watch, || work(&watch)).unwrap_or_else(|Cancelled| Err(cancelled_message())));
         });
+        Job { answer: Mutex::new(receive), progress }
+    }
+
+    /// `spawn` for work the user's click waits for: a caller no window waits for (a test, the start) has its answer
+    /// as soon as the job is there.
+    pub fn soon(work: impl FnOnce(&Progress) -> Result<T, Message> + Send + 'static) -> Self {
+        if on_window() {
+            return Self::spawn(work);
+        }
+        let (send, receive) = channel();
+        let progress = Arc::new(Progress::default());
+        let _ = send.send(work(&progress));
         Job { answer: Mutex::new(receive), progress }
     }
 }
@@ -313,6 +347,16 @@ impl<T> Job<T> {
     /// Stops the job: its runs not yet started are not started, and what it answers is not taken in.
     pub(crate) fn cancel(&self) {
         self.progress.cancel.store(true, Relaxed);
+    }
+
+    /// The answer, waited for no longer than `patience`.
+    pub fn wait(&self, patience: std::time::Duration) -> Option<Result<T, Message>> {
+        let found = self.answer.lock().map(|job| job.recv_timeout(patience));
+        match found {
+            Ok(Err(RecvTimeoutError::Timeout)) => None,
+            Ok(Ok(answer)) => Some(answer),
+            _ => Some(Err(("ui-job-ended", String::new()))),
+        }
     }
 
     /// A job over a channel somebody else answers on (a test's).
@@ -331,7 +375,7 @@ impl<T> Drop for Job<T> {
 /// What a background job has answered, if it has. A job whose thread is gone without an answer (it
 /// panicked) answers with a message, so that it does not leave a spinner turning for ever. A cancelled job answers
 /// at once; its thread ends with the runs under way, and what it finds is dropped.
-pub(crate) fn answer<T>(job: &Job<T>) -> Option<Result<T, Message>> {
+pub fn answer<T>(job: &Job<T>) -> Option<Result<T, Message>> {
     if job.progress.cancel.load(Relaxed) {
         return Some(Err(cancelled_message()));
     }
@@ -495,26 +539,83 @@ pub type Overlay = Vec<(&'static str, Vec<[Vec<[f64; 2]>; 2]>)>;
 /// asks for them some sixty times a second, and building the machine from the config takes milliseconds.
 #[derive(Default)]
 struct Cache {
-    /// The statistics of every signal over the scopes' window (`Model::stats`), for the view they were taken of
-    /// (`Model::view_key`).
-    stats: Option<((u64, u64, u64), Arc<Vec<Option<Stats>>>)>,
-    /// The machine the config builds, for the views that ask it (friction, thermal parts, belt sections, workspace).
-    machine: Option<(Config, Option<Box<dyn Machine>>)>,
-    /// Each motor's highest rotor speed, for the config (`Model::motor_speeds`).
-    motor_speed: Option<(Config, Vec<f64>)>,
-    /// Each motor's limits, for the config, and the body last asked for with what it is of (`Model::ability`).
-    ability_limits: Option<(Config, Vec<sim_components::ability::Limit>)>,
-    ability: Option<(sim_components::ability::Quantity, Vec<f64>, Option<Arc<Ability>>)>,
+    /// Per signal shown its trace over the scopes' window (`Model::trace`), for the view it was taken of
+    /// (`Model::view_key`), and what works it out.
+    traces: HashMap<usize, (ViewKey, Arc<ScopeTrace>, Thinned)>,
+    /// The machine the config builds, for the views that ask it (friction, thermal parts, belt sections).
+    machine: Kept<u64, Option<Box<dyn Machine>>>,
+    /// What the motors' drives give, for the config (`Model::drives`).
+    drives: Kept<u64, Option<Arc<Drives>>>,
+    /// The body last asked for with what it is of, and by which drives (`Model::ability`).
+    ability: Option<(sim_components::ability::Quantity, Arc<Drives>, Vec<f64>, Option<Arc<Ability>>)>,
     /// The planned time of each segment of the cycle, for the config (`Model::segment_times`).
-    plan: Option<(Config, Option<Vec<f64>>)>,
+    plan: Kept<u64, Option<Vec<f64>>>,
     /// The parts list, for the config (`Model::parts`).
-    parts: Option<(Config, Vec<sim_components::catalog::Part>)>,
+    parts: Kept<u64, Vec<sim_components::catalog::Part>>,
     /// The workspace map, for the config, the height asked for and the grid.
-    workspace: Option<((Config, Option<u64>, usize), Option<Arc<WorkspaceSlice>>)>,
+    workspace: Kept<(u64, Option<u64>, usize), Option<Arc<WorkspaceSlice>>>,
+    /// Per kind of analysis whether its result is outdated, for the config and the result.
+    outdated: [Option<(u64, u64, bool)>; 9],
     /// The coloured path, for the quantity and the path run (the address and length of its time column).
     path: Option<((crate::insight::PathQuantity, usize, usize), Option<Arc<crate::insight::PathColours>>)>,
     /// The run comparison's plots (`Model::run_plots`), for the runs' version, the units and the language.
     run_plots: Option<((u64, Units, &'static str), Arc<Vec<RunPlot>>)>,
+}
+
+impl Cache {
+    /// Takes in what the background has worked out, and tells since when something is still being worked out.
+    fn settle(&mut self) -> Option<std::time::Instant> {
+        self.machine.settle();
+        self.drives.settle();
+        self.plan.settle();
+        self.parts.settle();
+        self.workspace.settle();
+        let since =
+            [self.machine.since(), self.drives.since(), self.plan.since(), self.parts.since(), self.workspace.since()];
+        since.into_iter().flatten().min()
+    }
+}
+
+/// What the scopes show: which history, how much of it had come, whether it is the frozen one and how long the window
+/// is (`Model::view_key`).
+type ViewKey = (u64, u64, u64, u64);
+
+/// Per motor its drive's highest speed and torque (`DriveParams`), and its limits (`ability::limits`).
+struct Drives {
+    max_speed: Vec<f64>,
+    limits: Vec<sim_components::ability::Limit>,
+}
+
+/// The config a result was computed for, resolved too where the result's tables read the parts' ratings; its version
+/// tells one result from the next.
+struct Computed {
+    config: Config,
+    resolved: Option<Config>,
+    version: u64,
+}
+
+/// Another machine, or the one shown anew, is being built and started in the background, to take the place of the one
+/// shown (`Model::open`).
+struct Opening {
+    kind: Opened,
+    since: std::time::Instant,
+    progress: Arc<Progress>,
+    /// Puts it in place once it is ready, or says why it cannot be: whether it is in place; `None` before.
+    #[allow(clippy::type_complexity)]
+    take: Box<dyn FnMut(&mut Model) -> Option<bool> + Send + Sync>,
+}
+
+/// What `Model::opened` tells the window to follow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opened {
+    Machine,
+    File,
+    New,
+    Proposal,
+    Drawing,
+    Lesson,
+    /// The same machine, started anew by the simple mode's "Start".
+    Start,
 }
 
 /// The tool's point in the scene and what the motors can do there (`Model::ability`).
@@ -648,6 +749,46 @@ fn is_machine_file(path: &str, text: Option<&str>) -> bool {
         || text.and_then(|t| Config::parse(t).ok()).is_some_and(|c| c.get("machine").is_ok_and(|m| m.is_table()))
 }
 
+/// The machine and config of a config or machine file, as `Model::open_config` reads it with the machine `shown`,
+/// without opening it.
+fn config_of(shown: &'static MachineEntry, path: &str) -> Result<(&'static MachineEntry, Config), Message> {
+    let text = std::fs::read(path).map(|b| decode(&b)).map_err(|e| ("ui-file-unreadable", format!("{path}: {e}")))?;
+    let text = upgrade::read(upgrade::Kind::Config, text, path);
+    if is_machine_file(path, Some(&text)) {
+        let entry = sim_machines::load_file(std::path::Path::new(path))
+            .map_err(|e| (e.error.key(), format!("{path}: {}", e.error.detail())))?;
+        return Ok((entry, entry.config()));
+    }
+    let refused = |e: ConfigError| (e.key(), format!("{path}: {}", e.detail()));
+    let entry = std::iter::once(shown)
+        .chain(MACHINES.iter().copied())
+        .find(|m| sim_components::load_config(m, &text).is_ok())
+        .ok_or_else(|| sim_components::load_config(shown, &text).err().map(refused).unwrap_or_default())?;
+    Ok((entry, sim_components::load_config(entry, &text).map_err(refused)?))
+}
+
+/// `Model::workspace_slice` at the height `z`.
+fn workspace_of(
+    entry: &MachineEntry,
+    config: &Config,
+    machine: &dyn Machine,
+    z: Option<f64>,
+    n: usize,
+) -> Option<WorkspaceSlice> {
+    let axes = machine.axes();
+    let heights = (axes.get(2)?.min, axes[2].max);
+    let z = z.unwrap_or((heights.0 + heights.1) / 2.0).clamp(heights.0, heights.1);
+    crate::insight::slice_pose(machine, z)?;
+    // Each motor's peak torque, from its own drive (`Run::rated` takes it so too).
+    let sim = Sim::new(entry, config).ok()?;
+    let peak: Vec<f64> = (0..machine.motors().len()).map(|k| sim.control.drive_params_of(k).peak_torque).collect();
+    let slice = crate::insight::workspace_slice(machine, z, n, &peak)?;
+    let nodes = slice.condition.iter().copied().zip(slice.goes.iter().copied()).collect();
+    let (x, y, acceleration) = (slice.x, slice.y, slice.acceleration);
+    let limit = config.f64("ratings.max_condition_number").unwrap_or(10.0);
+    Some(WorkspaceSlice { x, y, z, n, nodes, limit, heights, acceleration })
+}
+
 /// A simulation of `config` whose planned setpoint stands at `pose` (a running machine's setpoint), and the config it
 /// starts from. The planning model puts the tool at `start.pose` and its setpoint one rest sag off it (0.26 mm on the
 /// planar delta): the tool is moved by what is left until the setpoint is `pose`. A `pose` the machine cannot start
@@ -737,7 +878,7 @@ const NOTES: [&str; 33] = [
     "ui-analysis-figure",
 ];
 /// The names of `[parts]`; a motor of the search goes into the first three, its drive and axis into two more.
-pub const PARTS: [&str; 7] = sim_components::catalog::PART_KEYS;
+pub const PARTS: [&str; 16] = sim_components::catalog::PART_KEYS;
 const SENSITIVITY_KEYS: [&str; 6] = [
     "ui-analysis-parameter",
     "ui-analysis-low",
@@ -748,13 +889,25 @@ const SENSITIVITY_KEYS: [&str; 6] = [
 ];
 const OPTIMISED_KEYS: [&str; 3] = ["ui-analysis-setting", "ui-analysis-before", "ui-analysis-after"];
 /// Every check a cycle can be judged by (`verdicts`); each has a label "check-<name>".
-pub const CHECKS: [&str; 75] = [
+pub const CHECKS: [&str; 87] = [
     "balancer-stroke",
     "balancer-rope",
     "brake-holds-alone",
+    "brake-reserve",
     "beam-deflection",
     "beam-stress",
     "stand-first-mode",
+    "strut-buckling",
+    "strut-tension",
+    "weld-static",
+    "weld-fatigue",
+    "bolt-stress",
+    "bolt-opening",
+    "bolt-slip",
+    "bolt-fatigue",
+    "stand-buckling",
+    "stand-lateral-buckling",
+    "stand-fatigue",
     "stand-stress",
     "motor-peak",
     "motor-thermal",
@@ -1065,33 +1218,33 @@ pub struct CycleMarks {
 impl CycleMarks {
     /// `None` where the config cannot be resolved or built: the verdicts are then shown without marks.
     fn new(
-        model: &Model,
-        config: &Config,
+        entry: &MachineEntry,
+        (config, config_text, resolved): (&Config, &str, &Config),
         load: &CycleLoad,
         verdicts: &[Verdict],
         bands: Option<&[Band]>,
+        tr: &Translations,
     ) -> Option<Self> {
         use sim_components::explain::explain;
         use sim_components::marks::{Counts, Origins, not_judged, notes, unit};
-        let resolved = sim_components::catalog::resolve(model.entry, config).ok()?;
-        let machine = (model.entry.build)(&resolved).ok()?;
-        let origins = Origins::new(model.entry, &model.config_text, config, &resolved).ok()?;
-        let ids: Vec<&str> = model.session.motors.iter().map(|m| m.id).collect();
+        let machine = (entry.build)(resolved).ok()?;
+        let origins = Origins::new(entry, config_text, config, resolved).ok()?;
+        let ids: Vec<&str> = machine.motors().iter().map(|m| m.id).collect();
         let band = |v: &Verdict| {
             bands
                 .and_then(|b| b.iter().find(|b| b.verdict.check == v.check && b.verdict.motor == v.motor))
                 .cloned()
                 .unwrap_or_else(|| Band::of(v.clone()))
         };
-        let not_judged = not_judged(model.entry, &resolved, verdicts.iter().map(|v| (v.check, v.motor))).ok()?;
+        let not_judged = not_judged(entry, resolved, verdicts.iter().map(|v| (v.check, v.motor))).ok()?;
         let all: Vec<Band> = match bands {
             Some(b) => b.to_vec(),
             None => verdicts.iter().cloned().map(Band::of).collect(),
         };
         Some(CycleMarks {
             sources: verdicts.iter().map(|v| origins.verdict(v, &ids)).collect(),
-            notes: verdicts.iter().map(|v| notes(&band(v), bands.is_some(), &model.tr)).collect(),
-            explained: verdicts.iter().map(|v| Some((explain(&resolved, load, v).ok()?, unit(&*machine, v)))).collect(),
+            notes: verdicts.iter().map(|v| notes(&band(v), bands.is_some(), tr)).collect(),
+            explained: verdicts.iter().map(|v| Some((explain(resolved, load, v).ok()?, unit(&*machine, v)))).collect(),
             counts: Counts::of(&all, bands.is_some(), not_judged.len()),
             not_judged,
         })
@@ -1103,7 +1256,7 @@ pub struct Model {
     pub lang: &'static str,
     pub tr: Translations,
     /// The config as edited. The simulation may yet refuse the last edits.
-    pub config: Config,
+    pub config: Edited,
     /// The text the config was read from (the machine's default or a file), whose comments and layout a
     /// saved file keeps.
     pub(crate) config_text: String,
@@ -1115,6 +1268,11 @@ pub struct Model {
     /// that it has not answered yet, oldest first.
     accepted: Config,
     sent: VecDeque<Config>,
+    /// What is being opened, and what was since the window last asked (`take_opened`).
+    opening: Option<Opening>,
+    pub opened: Option<Opened>,
+    /// How long the last `poll` took.
+    pub polled: std::time::Duration,
     /// The config as last opened, saved or taken from the machine's default: `dirty` is a difference from it.
     clean: Config,
     /// The machine's default config, which `changed_params` compares with.
@@ -1141,7 +1299,7 @@ pub struct Model {
     pub units: Units,
     /// Runs being recorded (`record_run`), and CSV files being written (`export_traces`, `export_overlay`).
     run_jobs: Vec<Job<Run>>,
-    export_jobs: Vec<Job<Message>>,
+    export_jobs: Vec<Job<Vec<Message>>>,
     /// The replayed trace's overlay, worked out once when the trace arrives.
     overlay: Overlay,
     cache: Mutex<Cache>,
@@ -1206,9 +1364,10 @@ pub struct Model {
     pub loop_response: crate::frequency::LoopResponse,
     /// Per kind of analysis (`Analysis as usize`) the config its result was computed for. A result says
     /// nothing about another config: it is marked (`outdated`), and nothing of it is applied to one.
-    computed_for: [Option<Config>; 9],
-    /// The jobs under way, each with the config it was started with.
-    analysis_jobs: Vec<(Analysis, Config, Job<Report>)>,
+    computed_for: [Option<Computed>; 9],
+    /// The jobs under way, each with the config it was started with. They answer with that config resolved too, where
+    /// the result's tables need it.
+    analysis_jobs: Vec<(Analysis, Config, Job<(Report, Option<Config>)>)>,
     /// The mode list, the band runs over the cycle's traces and their job (`insight`).
     pub insight: crate::insight::Insight,
     /// What the simple mode shows and has under way (`model/simple.rs`).
@@ -1251,24 +1410,29 @@ fn saved_text(config: &Config, text: &str) -> Result<String, Message> {
             Value::String(name) => toml_edit::Value::from(name),
             _ => return Ok(plain),
         };
+        let at = |path: &str| path.split('.').try_fold(doc.as_item(), |item, key| item.get(key));
         // The span is the value's own text: the comment behind it stays.
-        let span = path
-            .split('.')
-            .try_fold(doc.as_item(), |item, key| item.get(key))
-            .and_then(toml_edit::Item::as_value)
-            .and_then(toml_edit::Value::span);
-        let Some(span) = span else { return Ok(plain) };
-        edits.push((span, new.to_string()));
+        if let Some(span) = at(&path).and_then(toml_edit::Item::as_value).and_then(toml_edit::Value::span) {
+            edits.push((span, new.to_string().trim().to_string()));
+            continue;
+        }
+        // A key the file does not have (a kind of part none was named of): on a line below another value of its table.
+        let beside = path.rsplit_once('.').and_then(|(table, key)| {
+            let span = at(table)?.as_table()?.iter().find_map(|(_, item)| item.as_value()?.span())?;
+            Some((span.end + text[span.end..].find('\n')?, key))
+        });
+        let Some((end, key)) = beside else { return Ok(plain) };
+        edits.push((end..end, format!("\n{key} = {}", new.to_string().trim())));
     }
     edits.sort_by_key(|(span, _)| std::cmp::Reverse(span.start));
     let mut kept = text.to_string();
     for (span, new) in edits {
-        kept.replace_range(span, new.trim());
+        kept.replace_range(span, &new);
     }
     Ok(if Config::parse(&kept).is_ok_and(|parsed| parsed.same_as(config)) { kept } else { plain })
 }
 
-pub(crate) fn texts(lang: &str, entry: &MachineEntry) -> Translations {
+pub fn texts(lang: &str, entry: &MachineEntry) -> Translations {
     let mut tr = translations(lang, entry);
     crate::I18N.iter().filter(|(l, _)| *l == lang).for_each(|(_, text)| tr.add(text));
     tr
@@ -1342,13 +1506,16 @@ impl Model {
             scopes: scopes_for(&session.signals),
             accepted: config.clone(),
             sent: VecDeque::new(),
+            opening: None,
+            opened: None,
+            polled: Default::default(),
             clean: config.clone(),
             default: entry.config(),
             undone: Vec::new(),
             redone: Vec::new(),
             drawing: None,
             last_edit: None,
-            config,
+            config: Edited::new(config),
             config_text: text,
             file: String::new(),
             session,
@@ -1453,29 +1620,121 @@ impl Model {
             model.effects().into_iter().map(|(path, ..)| path["effects.".len()..].to_string()).collect();
         model.inputs.compare_effect =
             effects.iter().find(|e| *e == "guide_friction").or(effects.first()).cloned().unwrap_or_default();
+        // Here, where no window waits for it: the views ask for it from the first frame on.
+        model.with_machine(|_| ());
         Ok(model)
+    }
+
+    /// Has `work` done, in the background where a window waits, and the model take what it gives by `then`, which tells
+    /// whether it is in place; what is shown stays and runs on meanwhile. Of two, the newer counts. Whether it is in
+    /// place already.
+    fn open<T: Send + 'static>(
+        &mut self,
+        kind: Opened,
+        work: impl FnOnce() -> Result<T, Message> + Send + 'static,
+        then: impl FnOnce(&mut Self, Result<T, Message>) -> bool + Send + Sync + 'static,
+    ) -> bool {
+        let job = Job::soon(move |_| work());
+        let progress = job.progress.clone();
+        let mut then = Some(then);
+        let take = move |model: &mut Self| answer(&job).and_then(|found| Some(then.take()?(model, found)));
+        self.opening = Some(Opening { kind, since: std::time::Instant::now(), progress, take: Box::new(take) });
+        self.take_opened()
+    }
+
+    /// Puts what was being opened in place, once it is ready (`opened` tells the window so): whether it now is. Every
+    /// frame.
+    pub fn take_opened(&mut self) -> bool {
+        let Some(mut opening) = self.opening.take() else { return false };
+        let lang = self.lang;
+        let Some(done) = (opening.take)(self) else {
+            self.opening = Some(opening);
+            return false;
+        };
+        if done {
+            self.opened = Some(opening.kind);
+            // Another language was picked meanwhile.
+            if self.lang != lang {
+                self.set_language(lang);
+            }
+        }
+        done
+    }
+
+    /// `open` for a machine of its own, started by `start`, in place of the one shown (`restart`); then `then`, which is
+    /// given the one left too.
+    fn open_machine(
+        &mut self,
+        kind: Opened,
+        start: impl FnOnce() -> Result<Self, Message> + Send + 'static,
+        then: impl FnOnce(&mut Self, &mut Self) + Send + Sync + 'static,
+    ) -> bool {
+        let (entry, config) = (self.entry, self.config.clone());
+        let work = move || Ok((start()?, default_sweep_amplitude(entry, &config).ok()));
+        self.open(kind, work, |model, opened| match opened {
+            Ok((fresh, amplitude)) => {
+                let mut left = model.restart(fresh, amplitude);
+                then(model, &mut left);
+                // A minute of samples takes a while to give back; the rest goes here, and its jobs stop with it.
+                let samples = (std::mem::replace(&mut left.history, History::new(1)), left.frozen.take());
+                std::thread::spawn(move || drop(samples));
+                true
+            }
+            Err(message) => {
+                model.say(message);
+                false
+            }
+        })
+    }
+
+    /// The model the app starts with: of the config or machine file `path`, or of the first machine where that is refused,
+    /// which is said.
+    pub fn of_start_file(path: &str, lang: &'static str) -> Self {
+        match Self::of_file(MACHINES[0], lang, path) {
+            Ok(model) => model,
+            Err(message) => {
+                let mut model = Self::new(MACHINES[0], lang);
+                model.say(message);
+                model
+            }
+        }
+    }
+
+    /// Opens the model `job` makes in place of this one, once it is there.
+    pub fn open_later(&mut self, job: Job<Self>) {
+        let start = move || job.wait(std::time::Duration::MAX).unwrap_or_else(|| Err(cancelled_message()));
+        self.open_machine(Opened::File, start, |_, _| ());
+    }
+
+    /// What is being opened (the machine shown stays until it is there), and since when.
+    /// Another machine is being opened in place of the one shown.
+    pub fn machine_leaves(&self) -> bool {
+        self.opening.as_ref().is_some_and(|o| o.kind != Opened::Start)
+    }
+
+    pub fn opening(&self) -> Option<(Opened, std::time::Instant)> {
+        self.opening.as_ref().map(|o| (o.kind, o.since))
     }
 
     /// Switching machine restarts the simulation with that machine's default config.
     pub fn set_machine(&mut self, entry: &'static MachineEntry) {
-        let fresh = Self::new(entry, self.lang);
-        self.restart(fresh);
+        let lang = self.lang;
+        self.open_machine(Opened::Machine, move || Ok(Self::new(entry, lang)), |_, _| ());
     }
 
     /// Puts a freshly started model in place of this one, keeping how the window is set up and the fields as
     /// typed, except those that belong to the machine and config left: the config file (Save would write the
     /// new config over it), a motor number the new machine may not have, and the sweep amplitude where it is
-    /// still the default for the old motors.
-    fn restart(&mut self, fresh: Self) {
+    /// still the default for the old motors (`old_amplitude`). The model left is given back.
+    fn restart(&mut self, fresh: Self, old_amplitude: Option<f64>) -> Self {
         let (paused, speed, exaggeration, window, inputs) =
             (self.paused, self.speed, self.exaggeration, self.window_s, self.inputs.clone());
-        let old_amplitude = default_sweep_amplitude(self.entry, &self.config).ok();
         // The runs kept are compared across machines and configs: they stay, as do the units.
         // So are the jobs that report on them and what was said (a refusal at start-up).
         let (runs, units, run_jobs) = (std::mem::take(&mut self.runs), self.units, std::mem::take(&mut self.run_jobs));
         let (report_job, export_jobs, mut messages) =
             (self.report_job.take(), std::mem::take(&mut self.export_jobs), std::mem::take(&mut self.messages));
-        *self = fresh;
+        let left = std::mem::replace(self, fresh);
         (self.runs, self.units, self.run_jobs) = (runs, units, run_jobs);
         // The limits said are those of the config left.
         messages.retain(|(key, _)| !key.starts_with("limit-"));
@@ -1488,7 +1747,8 @@ impl Model {
         } else {
             inputs.sweep_amplitude
         };
-        let config_file = String::new();
+        // The new one's own, where it is of a file.
+        let config_file = std::mem::take(&mut self.inputs.config_file);
         let compare_effect = if self.config.bool(&format!("effects.{}", inputs.compare_effect)).is_ok() {
             inputs.compare_effect.clone()
         } else {
@@ -1499,6 +1759,7 @@ impl Model {
         self.set_paused(paused);
         self.set_speed(speed);
         self.set_exaggeration(exaggeration);
+        left
     }
 
     /// The part fields show the parts the config names.
@@ -1515,54 +1776,42 @@ impl Model {
     /// A machine file (one with a `[machine]` table, or any `.json`; see docs/machine-files.md) brings its own
     /// machine and replaces the machine shown too.
     pub fn open_config(&mut self, path: &str) {
+        let (entry, lang, path) = (self.entry, self.lang, path.to_string());
+        self.open_machine(Opened::File, move || Self::of_file(entry, lang, &path), |_, _| ());
+    }
+
+    /// The machine and config of the file `path` started; `entry` is the machine shown.
+    fn of_file(entry: &'static MachineEntry, lang: &'static str, path: &str) -> Result<Self, Message> {
         let json = path.to_ascii_lowercase().ends_with(".json");
         let text = std::fs::read(path).map(|b| decode(&b)).map_err(|e| ("ui-file-unreadable", format!("{path}: {e}")));
-        if is_machine_file(path, text.as_deref().ok()) {
-            let opened = sim_machines::load_file(std::path::Path::new(path))
-                .map_err(|e| {
-                    (
-                        e.error.key(),
-                        format!("{}{}: {}", path, e.line.map_or(String::new(), |l| format!(":{l}")), e.error.detail()),
-                    )
-                })
-                .and_then(|entry| {
-                    // Save writes over a TOML file's own text, comments and all: the entry's text is the file's with a
-                    // float key written whole as a float (`Config::floats_as_in`) and without comments then.
-                    let text = if json { entry.default_config.to_string() } else { text? };
-                    Self::with_config(entry, self.lang, entry.config(), text)
-                        .map_err(|e| (e.key(), e.detail().to_string()))
-                });
-            return match opened {
-                Ok(fresh) => {
-                    self.restart(fresh);
-                    // A JSON file is held as TOML: Save does not write that over it.
-                    self.inputs.config_file = if json { String::new() } else { path.into() };
-                    self.file = path.into();
-                    self.say(("ui-machine-file-opened", path.into()));
-                }
-                Err(message) => self.say(message),
-            };
-        }
-        let opened = text.and_then(|text| {
-            let entry = match sim_components::load_config(self.entry, &text) {
-                Ok(_) => self.entry,
+        // The editor has an older file as this version writes it; Save then writes that.
+        let text = if json { text } else { text.map(|text| upgrade::read(upgrade::Kind::Config, text, path)) };
+        let (mut fresh, said) = if is_machine_file(path, text.as_deref().ok()) {
+            let entry = sim_machines::load_file(std::path::Path::new(path)).map_err(|e| {
+                let line = e.line.map_or(String::new(), |l| format!(":{l}"));
+                (e.error.key(), format!("{path}{line}: {}", e.error.detail()))
+            })?;
+            // Save writes over a TOML file's own text, comments and all: the entry's text is the file's with a
+            // float key written whole as a float (`Config::floats_as_in`) and without comments then.
+            let text = if json { entry.default_config.to_string() } else { text? };
+            (Self::with_config(entry, lang, entry.config(), text).map_err(refusal)?, "ui-machine-file-opened")
+        } else {
+            let text = text?;
+            let entry = match sim_components::load_config(entry, &text) {
+                Ok(_) => entry,
                 Err(e) => *MACHINES
                     .iter()
                     .find(|m| sim_components::load_config(m, &text).is_ok())
                     .ok_or_else(|| (e.key(), e.detail().to_string()))?,
             };
-            let config = sim_components::load_config(entry, &text).map_err(|e| (e.key(), e.detail().to_string()))?;
-            Self::with_config(entry, self.lang, config, text).map_err(|e| (e.key(), e.detail().to_string()))
-        });
-        match opened {
-            Ok(fresh) => {
-                self.restart(fresh);
-                self.inputs.config_file = path.into();
-                self.file = path.into();
-                self.say(("ui-config-opened", path.into()));
-            }
-            Err(message) => self.say(message),
-        }
+            let config = sim_components::load_config(entry, &text).map_err(refusal)?;
+            (Self::with_config(entry, lang, config, text).map_err(refusal)?, "ui-config-opened")
+        };
+        // A JSON file is held as TOML: Save does not write that over it.
+        fresh.inputs.config_file = if json { String::new() } else { path.to_string() };
+        fresh.file = path.to_string();
+        fresh.messages.push((said, path.to_string()));
+        Ok(fresh)
     }
 
     /// Writes the config as edited to a file: over the text it was read from, so that the comments and layout
@@ -1647,7 +1896,7 @@ impl Model {
 
     /// Adds a message, unless it only repeats the last one: a refusal that comes back with every edit
     /// would otherwise bury everything else.
-    fn say(&mut self, message: Message) {
+    pub fn say(&mut self, message: Message) {
         if self.messages.last() != Some(&message) {
             self.messages.push(message);
         }
@@ -1670,16 +1919,37 @@ impl Model {
         self.session.send(Request::Reconfigure(self.config.clone()));
     }
 
+    /// Makes `next` the config, an edit to undo (`same` as `record_edit` has it), and applies it to the running
+    /// simulation; one that changes nothing asks nothing of it. None is taken while another machine is on its way in
+    /// place of this one: it would go with it.
+    fn edit(&mut self, next: Config, same: Option<&str>) {
+        if self.opening.is_some() {
+            return self.say(("ui-opening-edit", String::new()));
+        }
+        let version = self.config.version();
+        let before = self.config.replace(next);
+        self.record_edit(before, same);
+        if self.config.version() != version {
+            self.reconfigure();
+        }
+    }
+
+    /// `edit` by `change`; what that refuses is said, and changes nothing.
+    fn change(
+        &mut self,
+        same: Option<&str>,
+        change: impl FnOnce(&'static MachineEntry, &mut Config) -> Result<(), ConfigError>,
+    ) {
+        let mut next = self.config.clone();
+        match change(self.entry, &mut next) {
+            Ok(()) => self.edit(next, same),
+            Err(e) => self.say(refusal(e)),
+        }
+    }
+
     /// Edits one config value and applies the config to the running simulation.
     pub fn set_param(&mut self, path: &str, value: Value) {
-        let before = self.config.clone();
-        match sim_components::set_config(self.entry, &mut self.config, path, value) {
-            Ok(()) => {
-                self.record_edit(before, Some(path));
-                self.reconfigure();
-            }
-            Err(e) => self.say((e.key(), e.detail().into())),
-        }
+        self.change(Some(path), |entry, config| sim_components::set_config(entry, config, path, value));
     }
 
     /// The obstacles of the config as the editor lists them: none where it has none or the list does not read.
@@ -1728,14 +1998,10 @@ impl Model {
             table.insert("size_m".into(), triple(o.size.map(|s| s.max(MIN_OBSTACLE_M))));
             Value::Table(table)
         });
-        let before = self.config.clone();
-        match sim_components::set_config(self.entry, &mut self.config, "obstacles", Value::Array(entries.collect())) {
-            Ok(()) => {
-                self.record_edit(before, merge.then_some("obstacles"));
-                self.reconfigure();
-            }
-            Err(e) => self.say((e.key(), e.detail().into())),
-        }
+        let entries = Value::Array(entries.collect());
+        self.change(merge.then_some("obstacles"), |entry, config| {
+            sim_components::set_config(entry, config, "obstacles", entries)
+        });
     }
 
     /// The faults of the config as the panel lists them: part, kind, severity and the times (none where it has none or the list does not read).
@@ -1829,19 +2095,11 @@ impl Model {
             }
             Value::Table(table)
         });
-        // The machine's own refusals (`error-fault-*`) come when the simulation is built, so it is built on a copy first.
-        let mut next = self.config.clone();
-        let taken = sim_components::set_config(self.entry, &mut next, "fault", Value::Array(entries.collect()))
-            .and_then(|()| sim_components::catalog::resolve(self.entry, &next))
-            .and_then(|cfg| sim_components::Sim::new(self.entry, &cfg).map(drop));
-        match taken {
-            Ok(()) => {
-                let before = std::mem::replace(&mut self.config, next);
-                self.record_edit(before, merge.then_some("fault"));
-                self.reconfigure();
-            }
-            Err(e) => self.say((e.key(), e.detail().into())),
-        }
+        // The machine's own refusals (`error-fault-*`) come when the simulation takes the config, with `poll`.
+        let entries = Value::Array(entries.collect());
+        self.change(merge.then_some("fault"), |entry, config| {
+            sim_components::set_config(entry, config, "fault", entries)
+        });
     }
 
     /// The targets of the cycle's segments, in order (none where the config has no `cycle.segment`).
@@ -1867,15 +2125,14 @@ impl Model {
         if let Some(times) = self.measured.iter().copied().collect::<Option<Vec<f64>>>().filter(|t| t.len() == count) {
             return Some((times, true));
         }
-        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-        if cache.plan.as_ref().is_none_or(|(config, _)| *config != self.config) {
-            let times = sim_components::catalog::resolve(self.entry, &self.config).and_then(|cfg| {
-                let machine = (self.entry.build)(&cfg)?;
-                sim_components::control::CyclePlan::of(&cfg, machine.as_ref())
-            });
-            cache.plan = Some((self.config.clone(), times.ok().flatten().map(|plan| plan.times(1.0))));
-        }
-        cache.plan.as_ref().and_then(|(_, times)| times.clone()).map(|times| (times, false))
+        let plan = |entry: &'static MachineEntry, config: Config| {
+            let cfg = sim_components::catalog::resolve(entry, &config).ok()?;
+            let machine = (entry.build)(&cfg).ok()?;
+            Some(sim_components::control::CyclePlan::of(&cfg, machine.as_ref()).ok()??.times(1.0))
+        };
+        let mut cache = self.cache();
+        let times = cache.plan.get(self.config.version(), || self.with_config_of(plan));
+        times.cloned().flatten().map(|times| (times, false))
     }
 
     /// The segment of the cycle under way and for how long, s; `None` while the cycle stands or since when is not known
@@ -2018,14 +2275,8 @@ impl Model {
 
     /// Makes `segments` the cycle's; `same` names the edit a drag repeats, which is then one step to undo.
     pub fn write_segments(&mut self, segments: Vec<Value>, same: Option<&str>) {
-        let before = self.config.clone();
-        match sim_components::set_config(self.entry, &mut self.config, "cycle.segment", Value::Array(segments)) {
-            Ok(()) => {
-                self.record_edit(before, same);
-                self.reconfigure();
-            }
-            Err(e) => self.say((e.key(), e.detail().into())),
-        }
+        let segments = Value::Array(segments);
+        self.change(same, |entry, config| sim_components::set_config(entry, config, "cycle.segment", segments));
     }
 
     /// A new obstacle, a cube of `NEW_OBSTACLE_M` beside where the tool is now (0.3 m along the view's x), named after
@@ -2101,12 +2352,15 @@ impl Model {
     }
 
     fn step_history(&mut self, back: bool) {
+        if self.opening.is_some() {
+            return self.say(("ui-opening-edit", String::new()));
+        }
         // A state equal to the present one (an edit the simulation refused and rolled back) is no step.
         while let Some(state) = if back { self.undone.pop() } else { self.redone.pop() } {
             if state == self.config {
                 continue;
             }
-            let from = std::mem::replace(&mut self.config, state);
+            let from = self.config.replace(state);
             let to = if back { &mut self.redone } else { &mut self.undone };
             to.push(from);
             self.last_edit = None;
@@ -2120,14 +2374,7 @@ impl Model {
     /// a key the config does not have, a value of another type or text that is no assignment is refused with the
     /// CLI's message; a value the simulation refuses (outside a bound) comes back with `poll`, as with any edit.
     pub fn set_value(&mut self, assignment: &str) {
-        let before = self.config.clone();
-        match sim_components::set_config_text(self.entry, &mut self.config, assignment) {
-            Ok(()) => {
-                self.record_edit(before, None);
-                self.reconfigure();
-            }
-            Err(e) => self.say((e.key(), e.detail().into())),
-        }
+        self.change(None, |entry, config| sim_components::set_config_text(entry, config, assignment));
     }
 
     /// `sim-app --set path=value`, each in turn, before the window opens: the machine restarts with them, and a
@@ -2144,7 +2391,8 @@ impl Model {
         }
         let fresh = Self::with_config(self.entry, self.lang, config, self.config_text.clone()).map_err(refused)?;
         let (file, opened) = (self.inputs.config_file.clone(), self.file.clone());
-        self.restart(fresh);
+        let amplitude = default_sweep_amplitude(self.entry, &self.config).ok();
+        self.restart(fresh, amplitude);
         (self.inputs.config_file, self.file) = (file, opened);
         Ok(())
     }
@@ -2155,6 +2403,16 @@ impl Model {
 
     /// Takes in what the simulation and a running tuning job have produced since the last frame.
     pub fn poll(&mut self) {
+        let started = std::time::Instant::now();
+        // What was changed in older files that were opened, here or by a job.
+        upgrade::noted().into_iter().for_each(|message| self.say(message));
+        self.take_events();
+        self.take_answers();
+        self.cache().settle();
+        self.polled = started.elapsed();
+    }
+
+    fn take_events(&mut self) {
         for event in self.session.drain() {
             match event {
                 Event::Sample(sample) => self.history.push(&sample),
@@ -2182,6 +2440,7 @@ impl Model {
                 }
                 Event::Refused(key, detail) => self.say((key, detail)),
                 Event::Limits(violations) => self.say_limits(violations),
+                Event::Superseded => drop(self.sent.pop_front()),
                 Event::Configured(answer) => {
                     let config = self.sent.pop_front();
                     match answer {
@@ -2194,14 +2453,14 @@ impl Model {
                         // The refused value goes, or it would stay in the config and have every later edit
                         // refused with it.
                         Err(message) => {
-                            self.config = self.accepted.clone();
+                            self.config.replace(self.accepted.clone());
                             self.simple.refused = true;
                             self.say(message);
                         }
                     }
                     // With every answer in, the config shown is the one the simulation runs.
                     if self.sent.is_empty() {
-                        self.config = self.accepted.clone();
+                        self.config.replace(self.accepted.clone());
                     }
                 }
             }
@@ -2210,6 +2469,27 @@ impl Model {
             self.ended = true;
             self.say(("ui-simulation-ended", String::new()));
         }
+    }
+
+    /// Takes in the runs recorded and the files written.
+    fn take_written(&mut self) {
+        let mut said = Vec::new();
+        self.export_jobs.retain(|job| answer(job).map(|r| said.extend(r.unwrap_or_else(|m| vec![m]))).is_none());
+        let mut recorded = Vec::new();
+        self.run_jobs.retain(|job| answer(job).map(|r| recorded.push(r)).is_none());
+        for result in recorded {
+            match result {
+                Ok(run) => self.runs.add(run),
+                Err(message) => said.push(message),
+            }
+        }
+        said.into_iter().for_each(|message| self.say(message));
+    }
+
+    /// Takes in what the background jobs have answered.
+    fn take_answers(&mut self) {
+        self.take_written();
+        self.take_modes();
         if let Some(result) = self.route_job.as_ref().and_then(answer) {
             self.route_job = None;
             match result {
@@ -2222,17 +2502,6 @@ impl Model {
             self.report_job = None;
             self.say(result.unwrap_or_else(|message| message));
         }
-        let mut said = Vec::new();
-        self.export_jobs.retain(|job| answer(job).map(|r| said.push(r.unwrap_or_else(|m| m))).is_none());
-        let mut recorded = Vec::new();
-        self.run_jobs.retain(|job| answer(job).map(|r| recorded.push(r)).is_none());
-        for result in recorded {
-            match result {
-                Ok(run) => self.runs.add(run),
-                Err(message) => said.push(message),
-            }
-        }
-        said.into_iter().for_each(|message| self.say(message));
         if let Some(result) = self.tuning_job.as_ref().and_then(answer) {
             self.tuning_job = None;
             match result {
@@ -2266,7 +2535,7 @@ impl Model {
             answer(job).map(|report| reports.push((*kind, config.clone(), report))).is_none()
         });
         for (kind, config, report) in reports {
-            let report = match report {
+            let (report, resolved) = match report {
                 Ok(report) => report,
                 Err(message) => {
                     self.say(message);
@@ -2275,7 +2544,7 @@ impl Model {
             };
             let tripped = |load: &CycleLoad| load.tripped.then_some(("ui-analysis-tripped", String::new()));
             let note = match report {
-                Report::Cycle(load, verdicts, bands, samples, curve, worst, run) => {
+                Report::Cycle(load, verdicts, bands, samples, curve, worst, run, marks) => {
                     self.runs.add(run);
                     let banded = bands.iter().flatten().map(|b| &b.verdict);
                     let unstable = any_not_finite(verdicts.iter().chain(banded));
@@ -2284,7 +2553,7 @@ impl Model {
                         self.say(("verdict-not-finite", String::new()));
                     }
                     let note = tripped(&load);
-                    self.cycle_marks = CycleMarks::new(self, &config, &load, &verdicts, bands.as_deref());
+                    self.cycle_marks = marks;
                     (self.cycle_report, self.bands, self.band_samples, self.worst) =
                         (Some((load, verdicts, curve)), bands, samples, worst);
                     note
@@ -2337,7 +2606,7 @@ impl Model {
                     None
                 }
             };
-            self.computed_for[kind as usize] = Some(config);
+            self.computed_for[kind as usize] = Some(Computed { config, resolved, version: kept::new_version() });
             if let Some(note) = note {
                 self.say(note);
             }
@@ -2375,56 +2644,58 @@ impl Model {
 
     /// What the scopes show, as a key for caches: the frozen window or the live history's newest sample, and the
     /// window's length.
-    fn view_key(&self) -> (u64, u64, u64) {
+    fn view_key(&self) -> ViewKey {
         let rows = self.frozen.as_ref().unwrap_or(&self.history);
-        (self.freezes, rows.pushed(), self.window_s.to_bits())
+        (rows.id(), rows.pushed(), self.freezes, self.window_s.to_bits())
     }
 
-    /// What a trace did in the scopes' window. All signals' are worked out in one pass over the window and kept while
-    /// the scopes show the same, so a frame with many lines does not go over the window once per line.
-    pub fn stats(&self, signal: usize) -> Option<Stats> {
-        self.all_stats().get(signal).copied().flatten()
-    }
-
-    fn all_stats(&self) -> Arc<Vec<Option<Stats>>> {
+    /// A signal over the scopes' window: its points for a plot and what it did there, worked out from what has come
+    /// since the last frame (`Thinned`) and only for the signals asked for.
+    pub fn trace(&self, signal: usize) -> Arc<ScopeTrace> {
         let key = self.view_key();
-        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((kept, stats)) = &cache.stats
-            && *kept == key
-        {
-            return stats.clone();
+        let mut cache = self.cache();
+        let (kept, trace, thinned) = cache.traces.entry(signal).or_default();
+        if *kept != key {
+            let rows = self.frozen.as_ref().unwrap_or(&self.history);
+            *trace = match signal < self.session.signals.len() {
+                true => Arc::new(thinned.trace(rows, signal, self.window_start(rows))),
+                false => Arc::default(),
+            };
+            *kept = key;
         }
-        let width = self.session.signals.len();
-        let (mut min, mut max, mut sum, mut n) =
-            (vec![f64::INFINITY; width], vec![f64::NEG_INFINITY; width], vec![0.0; width], 0);
-        for row in self.visible_rows() {
-            for (i, &v) in row.iter().enumerate().take(width) {
-                (min[i], max[i], sum[i]) = (min[i].min(v), max[i].max(v), sum[i] + v * v);
-            }
-            n += 1;
-        }
-        let stats: Arc<Vec<_>> = Arc::new(
-            (0..width)
-                .map(|i| (n > 0).then(|| Stats { min: min[i], max: max[i], rms: (sum[i] / n as f64).sqrt() }))
-                .collect(),
-        );
-        cache.stats = Some((key, stats.clone()));
-        stats
+        trace.clone()
+    }
+
+    /// What a signal did in the scopes' window.
+    pub fn stats(&self, signal: usize) -> Option<Stats> {
+        self.trace(signal).stats
+    }
+
+    fn cache(&self) -> std::sync::MutexGuard<'_, Cache> {
+        self.cache.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `work` on the machine and its config as they are now, for the background.
+    fn with_config_of<T, W>(&self, work: W) -> impl FnOnce() -> T + use<T, W>
+    where
+        W: FnOnce(&'static MachineEntry, Config) -> T,
+    {
+        let (entry, config) = (self.entry, self.config.clone());
+        move || work(entry, config)
     }
 
     /// Writes what the scopes show (every signal, the visible time window) as CSV, in the background: a minute of the
     /// six-axis arm is some hundred megabytes of text. The message comes with `poll`.
     pub fn export_traces(&mut self, path: &std::path::Path) {
         let header: Vec<String> = self.session.signals.iter().map(|s| format!("{}[{}]", s.id, s.unit)).collect();
-        let rows: Vec<f64> = self.visible_rows().flatten().copied().collect();
-        let (path, width) = (path.to_path_buf(), header.len().max(1));
+        let (path, rows) = (path.to_path_buf(), self.shown_rows());
         self.write_in_background(move || {
             use std::io::Write;
             let write = || -> std::io::Result<()> {
                 sim_core::files::write_atomic_with(&path, |file| {
                     let mut file = std::io::BufWriter::new(file);
                     writeln!(file, "{}", header.join(","))?;
-                    for row in rows.chunks(width) {
+                    for row in rows.iter() {
                         let cells: Vec<String> = row.iter().map(|v| format!("{v:.9e}")).collect();
                         writeln!(file, "{}", cells.join(","))?;
                     }
@@ -2439,8 +2710,33 @@ impl Model {
     }
 
     /// Runs `write` in a thread of its own; what it says comes with `poll`.
+    /// Beside the file it wrote, whose name its message ends with, what that was made with (`provenance::table`), as the
+    /// command line does.
     fn write_in_background(&mut self, write: impl FnOnce() -> Result<Message, Message> + Send + 'static) {
-        self.export_jobs.push(Job::spawn(move |_| write()));
+        let made = self.made_with();
+        self.export_jobs.push(Job::spawn(move |_| {
+            let done = write()?;
+            let (path, made) = (format!("{}.source.toml", done.1), made().map_err(refusal)?);
+            let text = sim_components::provenance::table(Some(&made), &[]).to_string();
+            sim_core::files::write_atomic(std::path::Path::new(&path), text)
+                .map_err(|e| ("ui-export-failed", format!("{path}: {e}")))?;
+            Ok(vec![done])
+        }));
+    }
+
+    /// Works out, off the window's thread, what a result of the config as it is now is made with.
+    pub fn made_with(&self) -> impl FnOnce() -> Result<sim_components::provenance::Provenance, ConfigError> + use<> {
+        let (entry, config, text) = (self.entry, self.config.clone(), self.config_text.clone());
+        move || {
+            let resolved = sim_components::catalog::resolve(entry, &config)?;
+            sim_components::provenance::Provenance::of(entry, &text, &config, &resolved)
+        }
+    }
+
+    /// As `write_in_background`, for a file that is there at once where no window waits.
+    pub(crate) fn write_soon(&mut self, write: impl FnOnce() -> Vec<Message> + Send + 'static) {
+        self.export_jobs.push(Job::soon(move |_| Ok(write())));
+        self.take_written();
     }
 
     /// CSV files still being written.
@@ -2451,31 +2747,45 @@ impl Model {
     // ---------------------------------------------------------------------------------------
     // Runs
 
-    /// `run` with what the config's machine says about its motors and resonances (`Run::rated`).
-    pub fn rated(&self, run: Run) -> Run {
-        self.rated_with(run, &self.config)
-    }
-
-    /// `rated` for a run made with another config of this machine (the compared ghost's).
-    pub fn rated_with(&self, run: Run, config: &Config) -> Run {
-        match Sim::new(self.entry, config) {
-            Ok(mut sim) => run.rated(&mut sim),
-            Err(_) => run,
-        }
+    /// The rows of the scopes' window (live or frozen), to keep or to write.
+    fn shown_rows(&self) -> History {
+        let rows = self.frozen.as_ref().unwrap_or(&self.history);
+        rows.tail(self.window_start(rows))
     }
 
     /// Keeps what the scopes show (the live or frozen window) as a run.
     pub fn keep_live(&mut self) {
-        let end = self.visible_rows().last().map_or(0.0, |row| row[0]);
+        let rows = self.shown_rows();
+        let end = rows.back().map_or(0.0, |row| row[0]);
         let label = format!(
-            "{} · {} · {:.1} s",
+            "{} · {} · {end:.1} s",
             self.tr.tr(RunKind::Live.key()),
             config_label(self.entry, &self.config, &self.tr),
-            end
         );
-        let (signals, motors) = (self.session.signals.clone(), &self.session.motors);
-        let run = Run::from_rows(label, RunKind::Live, self.entry.id, signals, motors, self.visible_rows());
-        self.runs.add(self.rated(run));
+        let of = (self.session.signals.clone(), self.session.motors.clone());
+        self.keep_run(label, RunKind::Live, rows, of, self.config.clone());
+    }
+
+    /// Keeps `rows` of a session of this machine, with its signals and motors, as a run named `label`, with what the
+    /// machine of `config` says about its motors and resonances (`Run::rated`): in the background, a minute of every
+    /// signal is a hundred megabytes.
+    pub fn keep_run(
+        &mut self,
+        label: String,
+        kind: RunKind,
+        rows: History,
+        (signals, motors): (Vec<SignalInfo>, Vec<MotorInfo>),
+        config: Config,
+    ) {
+        let entry = self.entry;
+        self.run_jobs.push(Job::soon(move |_| {
+            let run = Run::from_rows(label, kind, entry.id, signals, &motors, rows.iter());
+            Ok(match Sim::new(entry, &config) {
+                Ok(mut sim) => run.rated(&mut sim),
+                Err(_) => run,
+            })
+        }));
+        self.take_written();
     }
 
     /// Records the configured cycle of another config as a run, in the background: the config shown, or the config or
@@ -2483,21 +2793,15 @@ impl Model {
     /// `;` or new lines), e.g. another motor through `parts.motor = "1FK2208-4AF"` or another gain. A file or an
     /// assignment that is refused is said, and nothing runs.
     pub fn record_run(&mut self, assignments: &str, file: &str) {
-        let base =
-            if file.trim().is_empty() { Ok((self.entry, self.config.clone())) } else { self.config_of(file.trim()) };
-        let made = base.and_then(|(entry, mut config)| {
+        let (shown, config, tr) = (self.entry, self.config.clone(), self.tr.clone());
+        let (assignments, file) = (assignments.to_string(), file.trim().to_string());
+        self.run_jobs.push(Job::spawn(move |_| {
+            let (entry, mut config) = if file.is_empty() { (shown, config) } else { config_of(shown, &file)? };
             for assignment in assignments.split([';', '\n']).map(str::trim).filter(|a| !a.is_empty()) {
-                sim_components::set_config_text(entry, &mut config, assignment)
-                    .map_err(|e| (e.key(), e.detail().to_string()))?;
+                sim_components::set_config_text(entry, &mut config, assignment).map_err(refusal)?;
             }
-            Ok((entry, config))
-        });
-        let (entry, config) = match made {
-            Ok(made) => made,
-            Err(message) => return self.say(message),
-        };
-        let tr = self.tr.clone();
-        self.run_jobs.push(Job::spawn(move |_| cycle_run(entry, &config, &tr)));
+            cycle_run(entry, &config, &tr)
+        }));
     }
 
     /// Runs still being recorded.
@@ -2505,27 +2809,10 @@ impl Model {
         !self.run_jobs.is_empty()
     }
 
-    /// The machine and config of a config or machine file, as `open_config` reads it, without opening it.
-    fn config_of(&self, path: &str) -> Result<(&'static MachineEntry, Config), Message> {
-        let text =
-            std::fs::read(path).map(|b| decode(&b)).map_err(|e| ("ui-file-unreadable", format!("{path}: {e}")))?;
-        if is_machine_file(path, Some(&text)) {
-            let entry = sim_machines::load_file(std::path::Path::new(path))
-                .map_err(|e| (e.error.key(), format!("{path}: {}", e.error.detail())))?;
-            return Ok((entry, entry.config()));
-        }
-        let refused = |e: ConfigError| (e.key(), format!("{path}: {}", e.detail()));
-        let entry = std::iter::once(self.entry)
-            .chain(MACHINES.iter().copied())
-            .find(|m| sim_components::load_config(m, &text).is_ok())
-            .ok_or_else(|| sim_components::load_config(self.entry, &text).err().map(refused).unwrap_or_default())?;
-        Ok((entry, sim_components::load_config(entry, &text).map_err(refused)?))
-    }
-
     /// The shown runs per quantity of `Quantity::ALL` that one of them has (see `RunPlot`), in the chosen units.
     pub fn run_plots(&self) -> Arc<Vec<RunPlot>> {
         let key = (self.runs.version(), self.units, self.lang);
-        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cache = self.cache();
         if let Some((kept, plots)) = &cache.run_plots
             && *kept == key
         {
@@ -2684,28 +2971,33 @@ impl Model {
 
     /// Writes the machine as it stands now for a CAD program (`sim_components::cad`), STEP or GLB by the ending.
     pub fn export_cad(&mut self, path: &str) {
-        let written = match sim_components::cad::file(path, self.entry.id, &self.scene) {
-            Some(file) => {
-                sim_core::files::write_atomic(std::path::Path::new(path), file).map_err(|e| format!("{path}: {e}"))
-            }
-            None => Err(path.to_string()),
-        };
-        self.say(written.map_or_else(|e| ("ui-cad-failed", e), |()| ("cad-written", path.to_string())));
+        let (path, id, scene) = (path.to_string(), self.entry.id, self.scene.clone());
+        self.write_soon(move || {
+            let written = match sim_components::cad::file(&path, id, &scene) {
+                Some(file) => {
+                    sim_core::files::write_atomic(std::path::Path::new(&path), file).map_err(|e| format!("{path}: {e}"))
+                }
+                None => Err(path.clone()),
+            };
+            vec![written.map_or_else(|e| ("ui-cad-failed", e), |()| ("cad-written", path))]
+        });
     }
 
     /// Writes the mechanics as a linear model at the start pose (`sim_components::linear`), MATLAB or Python by the ending.
     pub fn export_linear(&mut self, path: &str, friction: sim_components::linear::Friction) {
-        let said = match sim_components::linear::linearise(self.entry, &self.config, None, friction) {
-            Err(e) => (e.key(), e.detail().to_string()),
-            Ok(model) => match model.file(path, self.entry.id, &self.tr) {
-                None => ("ui-linear-failed", path.to_string()),
-                Some(text) => match sim_core::files::write_atomic(std::path::Path::new(path), text) {
-                    Ok(()) => ("ui-linear-written", path.to_string()),
-                    Err(e) => ("ui-linear-failed", format!("{path}: {e}")),
+        let (entry, config, tr, path) = (self.entry, self.config.clone(), self.tr.clone(), path.to_string());
+        self.write_soon(move || {
+            vec![match sim_components::linear::linearise(entry, &config, None, friction) {
+                Err(e) => refusal(e),
+                Ok(model) => match model.file(&path, entry.id, &tr) {
+                    None => ("ui-linear-failed", path),
+                    Some(text) => match sim_core::files::write_atomic(std::path::Path::new(&path), text) {
+                        Ok(()) => ("ui-linear-written", path),
+                        Err(e) => ("ui-linear-failed", format!("{path}: {e}")),
+                    },
                 },
-            },
-        };
-        self.say(said);
+            }]
+        });
     }
 
     /// Writes the sizing report of the config as it is now (`sim_components::report`) to `path`, as PDF for a name
@@ -2777,6 +3069,17 @@ impl Model {
             || self.loop_response.running()
             || self.fix_progress().is_some()
             || self.insight.diagnosis_job.is_some()
+            || self.views.cad_build.is_some()
+            || self.catching_up().is_some()
+            || self.inputs.new_machine.as_ref().is_some_and(|form| form.values.is_empty())
+    }
+
+    /// Since when the background has been working out what a view shows of the config as it is now (the last it had is
+    /// shown meanwhile), or getting a machine ready to be shown.
+    pub fn catching_up(&self) -> Option<std::time::Instant> {
+        let modes = self.insight.modes_job.as_ref().map(|(_, since)| *since);
+        let opening = self.opening.as_ref().map(|o| o.since);
+        [opening, self.cache().settle(), self.simple.since(), modes].into_iter().flatten().min()
     }
 
     /// The progress (runs done and planned so far, the plan grows as the job goes) and the cancel switch of a
@@ -2789,6 +3092,7 @@ impl Model {
             JobRef::Report => self.report_job.as_ref().map(|j| j.progress.clone()),
             JobRef::Bands => self.insight.band_job.as_ref().map(|j| j.progress.clone()),
             JobRef::Fix => self.fix_progress(),
+            JobRef::Opening => self.opening.as_ref().map(|o| o.progress.clone()),
             JobRef::Diagnosis => self.insight.diagnosis_job.as_ref().map(|j| j.progress.clone()),
         }
     }
@@ -2813,10 +3117,19 @@ impl Model {
     /// The result of this kind was computed for a config that has been changed since. A motor search does
     /// not depend on the parts the config names, so naming one of its motors does not outdate it.
     pub fn outdated(&self, kind: Analysis) -> bool {
-        self.computed_for[kind as usize].as_ref().is_some_and(|config| match kind {
-            Analysis::Search => without_parts(config) != without_parts(&self.config),
-            _ => *config != self.config,
-        })
+        let Some(of) = &self.computed_for[kind as usize] else { return false };
+        let (shown, mut cache) = (self.config.version(), self.cache());
+        if let Some((config, result, outdated)) = cache.outdated[kind as usize]
+            && (config, result) == (shown, of.version)
+        {
+            return outdated;
+        }
+        let outdated = match kind {
+            Analysis::Search => without_parts(&of.config) != without_parts(&self.config),
+            _ => of.config != self.config,
+        };
+        cache.outdated[kind as usize] = Some((shown, of.version, outdated));
+        outdated
     }
 
     /// Starts one computation of the analysis panel with the config as it is now, in the background on
@@ -2831,7 +3144,7 @@ impl Model {
         }
         let (standing, motors, tr) = (self.standing(), self.session.motors.clone(), self.tr.clone());
         let linear = self.session.motor_linear.first().copied().unwrap_or(false);
-        let started = self.config.clone();
+        let (started, asked, config_text) = (self.config.clone(), self.config.clone(), self.config_text.clone());
         let job = Job::spawn(move |_| {
             // The failing checks of `error-cycle-fails-already` come as ids: said by their labels.
             let refused = |e: ConfigError| match e.key() {
@@ -2889,7 +3202,11 @@ impl Model {
                                 None,
                             )
                         };
-                        Report::Cycle(load, verdicts, bands, inputs.samples, run.torque_speed(), worst, run)
+                        let marks = sim_components::catalog::resolve(entry, &config).ok().and_then(|resolved| {
+                            let of = (&config, config_text.as_str(), &resolved);
+                            CycleMarks::new(entry, of, &load, &verdicts, bands.as_deref(), &tr)
+                        });
+                        Report::Cycle(load, verdicts, bands, inputs.samples, run.torque_speed(), worst, run, marks)
                     }
                     Analysis::Sensitivity => {
                         // The values the config calls uncertain: those it gives bounds. Two cycles each.
@@ -3059,7 +3376,9 @@ impl Model {
                     ),
                 })
             };
-            run()
+            let report = run()?;
+            let tables = matches!(kind, Analysis::Cycle | Analysis::Path);
+            Ok((report, tables.then(|| sim_components::catalog::resolve(entry, &asked).ok()).flatten()))
         });
         self.analysis_jobs.push((kind, started, job));
     }
@@ -3103,39 +3422,37 @@ impl Model {
         // A candidate without a gearbox of its own ran with the one the searched config names.
         // Where it has none of its own (gearbox, drive, axis), it ran with the one the searched config names.
         let own = |key: &str| {
-            searched.get(&format!("parts.{key}")).ok().and_then(|name| name.as_str()).unwrap_or("").to_string()
+            searched.config.get(&format!("parts.{key}")).ok().and_then(|name| name.as_str()).unwrap_or("").to_string()
         };
         let or_own = |name: &str, key: &str| if name.is_empty() { own(key) } else { name.to_string() };
-        let names = [
-            candidate.article.to_string(),
+        let names = PARTS.map(|key| match key {
+            "motor" => candidate.article.to_string(),
             // Searched at several supplies (a maker's), each candidate at its own.
-            if candidate.supply.is_empty() { supply.clone() } else { candidate.supply.to_string() },
-            or_own(&candidate.gearbox, "gearbox"),
-            or_own(candidate.drive, "drive"),
-            own("belt"),
-            or_own(&candidate.axis, "axis"),
-            own("beam"),
-        ];
+            "motor_supply" if candidate.supply.is_empty() => supply.clone(),
+            "motor_supply" => candidate.supply.to_string(),
+            "gearbox" => or_own(&candidate.gearbox, key),
+            "drive" => or_own(candidate.drive, key),
+            "axis" => or_own(&candidate.axis, key),
+            _ => own(key),
+        });
         self.name_parts(names.each_ref().map(String::as_str));
     }
 
-    /// Names motor, supply, gearbox, drive, belt, axis and beam in `[parts]` of the config and applies it to the running
-    /// simulation. Names the catalogue does not have are refused here, before the config changes.
+    /// Names the parts (in the order of `PARTS`) in `[parts]` of the config and applies it to the running simulation,
+    /// which refuses names the catalogue does not have: then the config is as before.
     fn name_parts(&mut self, names: [&str; PARTS.len()]) {
         let mut config = self.config.clone();
-        // A machine without a beam has no such name: only one typed is refused there.
+        // A config without a key (a machine without a beam, one written before a kind existed) gets it only where one is typed.
         let given = |key: &str, name: &str| !name.is_empty() || self.config.get(&format!("parts.{key}")).is_ok();
         let named = PARTS.iter().zip(names).filter(|(key, name)| given(key, name)).try_for_each(|(key, name)| {
             sim_components::set_config_text(self.entry, &mut config, &format!("parts.{key} = {name:?}"))
         });
-        match named.and_then(|()| sim_components::catalog::resolve(self.entry, &config)) {
-            Ok(_) => {
-                let before = std::mem::replace(&mut self.config, config);
-                self.record_edit(before, None);
-                self.reconfigure();
+        match named {
+            Ok(()) => {
+                self.edit(config, None);
                 self.show_parts();
             }
-            Err(e) => self.say((e.key(), e.detail().into())),
+            Err(e) => self.say(refusal(e)),
         }
     }
 
@@ -3148,14 +3465,13 @@ impl Model {
             return self.say(("ui-analysis-stale", String::new()));
         }
         let Some(found) = self.optimised.take() else { return };
-        let before = self.config.clone();
+        let mut next = self.config.clone();
         for (path, _, after) in &found.changes {
-            if let Err(e) = self.config.set_text(&format!("{path} = {after}")) {
-                self.say((e.key(), e.detail().into()));
+            if let Err(e) = next.set_text(&format!("{path} = {after}")) {
+                self.say(refusal(e));
             }
         }
-        self.record_edit(before, None);
-        self.reconfigure();
+        self.edit(next, None);
     }
 
     /// Puts a found change into the running config, as an edit to undo; one found for a config changed since is refused.
@@ -3183,7 +3499,7 @@ impl Model {
                     profile: form.profile.trim().into(),
                 });
                 match table {
-                    Some(table) => (&self.config, table.under(self.entry, &self.config)),
+                    Some(table) => (&*self.config, table.under(self.entry, &self.config)),
                     None => return,
                 }
             }
@@ -3198,6 +3514,13 @@ impl Model {
                     with_profile(self.entry, config, &choice.name)
                 };
                 (config, taken)
+            }
+            TakeOver::Element(i) => {
+                let Some((config, kind, found)) = &self.views.elements else { return };
+                let Some(choice) = found.get(i) else { return };
+                let mut taken = config.clone();
+                let named = set_config_text(self.entry, &mut taken, &format!("parts.{kind} = {:?}", choice.name));
+                (config, named.map(|()| taken))
             }
             TakeOver::Study(kind) => {
                 let Some(study) = self.views.studied(kind) else { return };
@@ -3214,9 +3537,7 @@ impl Model {
         }
         match config {
             Ok(config) => {
-                let before = std::mem::replace(&mut self.config, config);
-                self.record_edit(before, None);
-                self.reconfigure();
+                self.edit(config, None);
                 self.show_parts();
             }
             Err(e) => self.say((e.key(), e.detail().into())),
@@ -3240,21 +3561,13 @@ impl Model {
             _ => None,
         };
         let Some((entry, config, text)) = found else { return false };
-        match Self::with_config(entry, self.lang, config, text) {
-            Ok(mut fresh) => {
-                // The proposals and variants stay, to open another of them.
-                fresh.views.design = self.views.design.take();
-                fresh.views.project = self.views.project.take();
-                self.restart(fresh);
-                self.inputs.config_file = String::new();
-                self.say(("ui-design-opened", self.tr.tr(entry.key).to_string()));
-                true
-            }
-            Err(e) => {
-                self.say((e.key(), e.detail().into()));
-                false
-            }
-        }
+        let lang = self.lang;
+        let start = move || Self::with_config(entry, lang, config, text).map_err(refusal);
+        self.open_machine(Opened::Proposal, start, |model, left| {
+            // The proposals and variants stay, to open another of them.
+            (model.views.design, model.views.project) = (left.views.design.take(), left.views.project.take());
+            model.say(("ui-design-opened", model.tr.tr(model.entry.key).to_string()));
+        })
     }
 
     fn header(&self, keys: &[&str]) -> Vec<String> {
@@ -3305,12 +3618,9 @@ impl Model {
         let tr = |key: &str| self.tr.tr(key).to_string();
         let path = deviation.is_some();
         // The lives read the ratings of the parts the config names, as the verdicts do.
-        let resolved = sim_components::catalog::resolve(
-            self.entry,
-            self.computed_for[kind as usize].as_ref().unwrap_or(&self.config),
-        )
-        .ok();
-        let life = resolved.as_ref().and_then(|cfg| guide_life_km(cfg, load));
+        let of = self.computed_for[kind as usize].as_ref();
+        let resolved = of.and_then(|of| of.resolved.as_ref());
+        let life = resolved.and_then(|cfg| guide_life_km(cfg, load));
         // In the order of `CYCLE_KEYS`; lengths in mm, angles in mrad (where the tool has axes in rad: else all 0).
         let turns = load.path_angle_error_peak > 0.0 || load.dwell_angle_error_peak > 0.0;
         let figures = [
@@ -3328,7 +3638,7 @@ impl Model {
             load.radial_load_peak,
             load.guide_load.map(|(peak, _)| peak),
             life,
-            resolved.as_ref().and_then(|cfg| guide_life_h(cfg, load)),
+            resolved.and_then(|cfg| guide_life_h(cfg, load)),
         ];
         let mut summary = vec![self.header(&["ui-analysis-figure", "ui-analysis-value"])];
         // Guides the model puts no load across have no load or life worked out: "–" and why, not "0" and "inf".
@@ -3362,7 +3672,7 @@ impl Model {
             ]
         };
         // A figure whose effect is off reads 0 without being worked out: "–", the switch it needs on hover (`OFF_CELL`).
-        let cfg = self.computed_for[kind as usize].as_ref().unwrap_or(&self.config);
+        let cfg = of.map_or(&*self.config, |of| &of.config);
         let on = |effect: &str| cfg.bool(&format!("effects.{effect}")).unwrap_or(false);
         let needs = |effects: &[&str]| {
             effects
@@ -3392,7 +3702,7 @@ impl Model {
         }
         // In the order of `LIFE_KEYS`; a row only where some motor has the figure.
         let lives = |m: &MotorLoad| -> [Option<f64>; 5] {
-            let Some(cfg) = &resolved else { return [None; 5] };
+            let Some(cfg) = resolved else { return [None; 5] };
             [
                 pulley_bearing_life_h(cfg, m),
                 gearbox_life_h(cfg, m),
@@ -3533,7 +3843,7 @@ impl Model {
                 c.figures
                     .iter()
                     .flat_map(|f| &f.estimated)
-                    .map(|e| tr(&format!("ui-estimate-{e}")))
+                    .map(|e| tr(&format!("estimate-{e}")))
                     .collect::<Vec<_>>()
                     .join(", "),
             ]);
@@ -3783,7 +4093,6 @@ impl Model {
     /// that does not report the parts.
     pub fn breakdown_lines(&self) -> Vec<(String, Vec<(String, Vec<[f64; 2]>)>)> {
         let signals = &self.session.signals;
-        let rows: Vec<&[f64]> = self.visible_rows().collect();
         let lines = |motor: &sim_core::MotorInfo| -> Option<(String, Vec<(String, Vec<[f64; 2]>)>)> {
             let ids = TORQUE_PARTS
                 .iter()
@@ -3796,7 +4105,7 @@ impl Model {
                 places
                     .iter()
                     .zip(BREAKDOWN_KEYS)
-                    .map(|(&i, key)| (self.tr.tr(key).to_string(), plot_line(rows.len(), |n| [rows[n][0], rows[n][i]])))
+                    .map(|(&i, key)| (self.tr.tr(key).to_string(), self.trace(i).points.clone()))
                     .collect(),
             ))
         };
@@ -3889,64 +4198,54 @@ impl Model {
     /// machine with fewer than three axes or no condition to tell, and for a config it does not build.
     /// Worked out once per config, height and grid: 3721 nodes each frame cost the path tab its frame rate.
     pub fn workspace_slice(&self, n: usize) -> Option<Arc<WorkspaceSlice>> {
-        let key = (self.config.clone(), self.inputs.workspace_z.map(f64::to_bits), n);
-        if let Some((kept, slice)) = &self.cache.lock().unwrap_or_else(|e| e.into_inner()).workspace
-            && *kept == key
-        {
-            return slice.clone();
-        }
-        let slice = self.with_machine(|machine| self.workspace_of(machine, n)).flatten().map(Arc::new);
-        self.cache.lock().unwrap_or_else(|e| e.into_inner()).workspace = Some((key, slice.clone()));
-        slice
-    }
-
-    fn workspace_of(&self, machine: &dyn Machine, n: usize) -> Option<WorkspaceSlice> {
-        let axes = machine.axes();
-        let heights = (axes.get(2)?.min, axes[2].max);
-        let z = self.inputs.workspace_z.unwrap_or((heights.0 + heights.1) / 2.0).clamp(heights.0, heights.1);
-        crate::insight::slice_pose(machine, z)?;
-        // Each motor's peak torque, from its own drive (`Run::rated` takes it so too).
-        let sim = Sim::new(self.entry, &self.config).ok()?;
-        let peak: Vec<f64> = (0..machine.motors().len()).map(|k| sim.control.drive_params_of(k).peak_torque).collect();
-        let slice = crate::insight::workspace_slice(machine, z, n, &peak)?;
-        let nodes = slice.condition.iter().copied().zip(slice.goes.iter().copied()).collect();
-        let (x, y, acceleration) = (slice.x, slice.y, slice.acceleration);
-        let limit = self.config.f64("ratings.max_condition_number").unwrap_or(10.0);
-        Some(WorkspaceSlice { x, y, z, n, nodes, limit, heights, acceleration })
+        let (z, version) = (self.inputs.workspace_z, self.config.version());
+        let work = move |entry: &'static MachineEntry, config: Config| {
+            crate::insight::build(entry, &config).ok().and_then(|m| workspace_of(entry, &config, m.as_ref(), z, n))
+        };
+        let mut cache = self.cache();
+        let slice = cache.workspace.get((version, z.map(f64::to_bits), n), || {
+            let work = self.with_config_of(work);
+            move || work().map(Arc::new)
+        });
+        slice.cloned().flatten()
     }
 
     /// Per friction contact of the machine its curve of steady sliding and where it is now (see `FrictionView`). The
     /// curve runs over the axis's speed limit both ways, with its points closer together near standstill, where the
     /// Stribeck drop is. Empty for a machine that tells no contacts, or a config it does not build.
     pub fn friction_views(&self) -> Vec<FrictionView> {
-        let motor_speed = self.motor_speeds();
-        self.with_machine(|machine| self.friction_of(machine, &motor_speed)).unwrap_or_default()
+        let Some(drives) = self.drives() else { return Vec::new() };
+        self.with_machine(|machine| self.friction_of(machine, &drives.max_speed)).unwrap_or_default()
     }
 
     /// The catalogue parts the config names (`catalog::parts_list`), once per config. Empty for one that names none or
     /// does not build.
     pub fn parts(&self) -> Vec<sim_components::catalog::Part> {
-        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-        if cache.parts.as_ref().is_none_or(|(config, _)| *config != self.config) {
-            let list = sim_components::catalog::resolve(self.entry, &self.config)
-                .and_then(|resolved| sim_components::catalog::parts_list(self.entry, &self.config, &resolved));
-            cache.parts = Some((self.config.clone(), list.unwrap_or_default()));
-        }
-        cache.parts.as_ref().map(|(_, list)| list.clone()).unwrap_or_default()
+        let list = |entry: &'static MachineEntry, config: Config| {
+            let resolved = sim_components::catalog::resolve(entry, &config)?;
+            sim_components::catalog::parts_list(entry, &config, &resolved)
+        };
+        let mut cache = self.cache();
+        let parts = cache.parts.get(self.config.version(), || {
+            let list = self.with_config_of(list);
+            move || list().unwrap_or_default()
+        });
+        parts.cloned().unwrap_or_default()
     }
 
-    /// Each motor's highest rotor speed from its own drive (`DriveParams::max_speed`), once per config: building the
-    /// simulation takes longer than a frame. Empty for a config that does not start.
-    fn motor_speeds(&self) -> Vec<f64> {
-        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-        if cache.motor_speed.as_ref().is_none_or(|(config, _)| *config != self.config) {
-            let speeds = Sim::new(self.entry, &self.config).map_or_else(
-                |_| Vec::new(),
-                |sim| (0..sim.machine.motors().len()).map(|k| sim.control.drive_params_of(k).max_speed).collect(),
-            );
-            cache.motor_speed = Some((self.config.clone(), speeds));
-        }
-        cache.motor_speed.as_ref().map(|(_, speeds)| speeds.clone()).unwrap_or_default()
+    /// What the motors' drives give, once per config: the simulation is built for it, which takes longer than a frame.
+    /// `None` for a config that does not start.
+    fn drives(&self) -> Option<Arc<Drives>> {
+        let of = |entry: &'static MachineEntry, config: Config| {
+            let sim = Sim::new(entry, &config).ok()?;
+            let motors = 0..sim.machine.motors().len();
+            Some(Arc::new(Drives {
+                max_speed: motors.map(|k| sim.control.drive_params_of(k).max_speed).collect(),
+                limits: sim_components::ability::limits(&sim),
+            }))
+        };
+        let mut cache = self.cache();
+        cache.drives.get(self.config.version(), || self.with_config_of(of)).cloned().flatten()
     }
 
     /// What the motors can do at the tool where it is at `time` (the newest sample at `None`): the tool's point in the
@@ -3957,28 +4256,24 @@ impl Model {
         let row = self.history.get(time.map_or(last, |t| self.history.first_at(t).min(last)))?;
         let at = |id: &str| self.session.signals.iter().position(|s| s.id == format!("axis.{id}.position"));
         let pose: Vec<f64> = self.session.axes.iter().map(|a| Some(row[at(a.id)?])).collect::<Option<_>>()?;
+        let drives = self.drives()?;
         {
-            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-            if cache.ability_limits.as_ref().is_none_or(|(config, _)| *config != self.config) {
-                let limits = Sim::new(self.entry, &self.config).map(|sim| sim_components::ability::limits(&sim));
-                cache.ability_limits = Some((self.config.clone(), limits.unwrap_or_default()));
-                cache.ability = None;
-            }
-            if let Some((of, kept, body)) = &cache.ability
+            let cache = self.cache();
+            if let Some((of, by, kept, body)) = &cache.ability
                 && *of == quantity
+                && Arc::ptr_eq(by, &drives)
                 && kept.len() == pose.len()
                 && kept.iter().zip(&pose).all(|(a, b)| (a - b).abs() < 1e-3)
             {
                 return body.clone();
             }
         }
-        let limits = self.cache.lock().unwrap_or_else(|e| e.into_inner()).ability_limits.clone()?.1;
         let body = self.with_machine(|machine| {
-            let body = sim_components::ability::body(machine, &pose, &limits, quantity)?;
+            let body = sim_components::ability::body(machine, &pose, &drives.limits, quantity)?;
             Some(Arc::new((machine.scene_point(&pose)?, body)))
         });
         let body = body.flatten();
-        self.cache.lock().unwrap_or_else(|e| e.into_inner()).ability = Some((quantity, pose, body.clone()));
+        self.cache().ability = Some((quantity, drives, pose, body.clone()));
         body
     }
 
@@ -4030,16 +4325,14 @@ impl Model {
     }
 
     /// `f` of the machine as the config builds it, for what it tells the views; `None` for a config it does not build.
-    /// The machine is built once per config, not once per view and frame.
+    /// The machine is built once per config, not once per view and frame; where a window waits, in the background, and
+    /// the one from before answers meanwhile.
     pub fn with_machine<T>(&self, f: impl FnOnce(&dyn Machine) -> T) -> Option<T> {
-        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-        if cache.machine.as_ref().is_none_or(|(config, _)| *config != self.config) {
-            let built =
-                sim_components::catalog::resolve(self.entry, &self.config).and_then(|cfg| (self.entry.build)(&cfg));
-            cache.machine = Some((self.config.clone(), built.ok()));
-        }
-        let machine = cache.machine.as_ref().and_then(|(_, m)| m.as_deref())?;
-        Some(f(machine))
+        let mut cache = self.cache();
+        let built = cache.machine.get(self.config.version(), || {
+            self.with_config_of(|entry, config| crate::insight::build(entry, &config).ok())
+        });
+        built?.as_deref().map(f)
     }
 
     /// The ids of the machine's belt sections, for the path's quantities.
@@ -4055,8 +4348,7 @@ impl Model {
     /// The points (time, value times `scale`) of a signal over the scopes' window, its peaks kept (`plot_line`).
     fn line_of(&self, id: &str, scale: f64) -> Vec<[f64; 2]> {
         let Some(i) = self.session.signals.iter().position(|s| s.id == id) else { return Vec::new() };
-        let rows: Vec<&[f64]> = self.visible_rows().collect();
-        plot_line(rows.len(), |n| [rows[n][0], rows[n][i] * scale])
+        self.trace(i).points.iter().map(|[t, v]| [*t, v * scale]).collect()
     }
 
     /// The thermal view (see `ThermalView`). The windings are rated for `motor.rated_temperature_rise_k`, the parts
@@ -4411,16 +4703,29 @@ impl Model {
     /// own mode.
     pub fn find_modes(&mut self) {
         let pose = self.standing().or_else(|| self.config.f64s("start.pose").ok()).unwrap_or_default();
-        match crate::insight::mode_views(self.entry, &self.config, &pose) {
-            Ok(views) => {
-                let small = crate::insight::build(self.entry, &self.config)
-                    .map(|m| m.modes_small_amplitude(&pose).iter().map(|m| m.hz).collect::<Vec<_>>())
-                    .ok();
+        let (entry, config) = (self.entry, self.config.clone());
+        let job = Job::soon(move |_| {
+            let views = crate::insight::mode_views(entry, &config, &pose).map_err(refusal)?;
+            let small = crate::insight::build(entry, &config)
+                .map(|m| m.modes_small_amplitude(&pose).iter().map(|m| m.hz).collect::<Vec<_>>())
+                .ok();
+            Ok((config, views, small))
+        });
+        self.insight.modes_job = Some((job, std::time::Instant::now()));
+        self.take_modes();
+    }
+
+    /// Takes in the modes found.
+    fn take_modes(&mut self) {
+        let Some(found) = self.insight.modes_job.as_ref().and_then(|(job, _)| answer(job)) else { return };
+        self.insight.modes_job = None;
+        match found {
+            Ok((config, views, small)) => {
                 let views_hz: Vec<f64> = views.iter().map(|v| v.hz).collect();
                 self.insight.small_modes = small.filter(|s| *s != views_hz);
-                self.insight.modes = Some((self.config.clone(), views));
+                self.insight.modes = Some((config, views));
             }
-            Err(e) => self.say((e.key(), e.detail().to_string())),
+            Err(message) => self.say(message),
         }
         self.pick_mode(None);
     }
@@ -4499,7 +4804,7 @@ impl Model {
         let quantity = self.inputs.path_colour?;
         let run = &self.path_run.as_ref()?.run;
         let key = (quantity, run.time().as_ptr() as usize, run.time().len());
-        if let Some((kept, colours)) = &self.cache.lock().unwrap_or_else(|e| e.into_inner()).path
+        if let Some((kept, colours)) = &self.cache().path
             && *kept == key
         {
             return colours.clone();
@@ -4528,7 +4833,7 @@ impl Model {
                 }))
             })
             .flatten();
-        self.cache.lock().unwrap_or_else(|e| e.into_inner()).path = Some((key, colours.clone()));
+        self.cache().path = Some((key, colours.clone()));
         colours
     }
 
@@ -4799,6 +5104,10 @@ mod tests {
         assert_eq!(saved_text(&config, &text).unwrap(), text);
         config.set_text("mass.carriage_kg = 5.5").unwrap();
         assert_eq!(saved_text(&config, &text).unwrap(), text.replacen("carriage_kg = 4", "carriage_kg = 5.5", 1));
+        // A part of a kind the file names none of goes onto a line of its own in [parts]; every comment stays.
+        sim_components::set_config_text(entry, &mut config, "parts.bearing = \"6205-C\"").unwrap();
+        let saved = saved_text(&config, &text).unwrap();
+        assert!(saved.contains("\nbearing = \"6205-C\"\n") && saved.lines().count() == text.lines().count() + 1);
     }
 
     /// A TOML machine file with a float written whole is saved over itself as the user wrote it, comments and all
@@ -4842,6 +5151,77 @@ mod tests {
         model.analysis_jobs.push((Analysis::Cycle, model.config.clone(), Job::of(job)));
         model.poll();
         assert_eq!((model.analysis_running(), model.messages.last().unwrap().0), (false, "error-busy"));
+    }
+
+    fn until(model: &mut Model, what: &str, done: impl Fn(&Model) -> bool) {
+        let start = Instant::now();
+        while !done(model) {
+            assert!(start.elapsed() < Duration::from_secs(120), "{what}: {:?}", model.messages);
+            model.poll();
+            model.take_opened();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// A drag sends an edit a frame, and the simulation applies the newest of those that wait: the model still knows which
+    /// config it has, an edit that changes nothing asks nothing of it, and one refused leaves the last one taken.
+    #[test]
+    fn a_drags_edits_end_in_the_newest_and_a_refused_one_goes_back_to_it() {
+        let mut model = Model::new(MACHINES[0], "en");
+        let path = "drive.peak_torque_nm";
+        let torque = |config: &Config| config.f64(path).unwrap();
+        let was = torque(&model.config);
+        model.set_param(path, Value::Float(was));
+        assert!(model.sent.is_empty() && !model.can_undo(), "nothing changed");
+        for i in 1..=50 {
+            model.set_param(path, Value::Float(was - 0.001 * f64::from(i)));
+        }
+        until(&mut model, "the drag taken", |m| m.sent.is_empty());
+        assert_eq!((torque(&model.accepted), torque(&model.config)), (was - 0.05, was - 0.05), "{:?}", model.messages);
+        let told = model.messages.len();
+        model.set_param(path, Value::Float(was - 0.1));
+        model.set_param(path, Value::Float(-1.0));
+        until(&mut model, "the refusal", |m| m.sent.is_empty());
+        assert_eq!((torque(&model.accepted), torque(&model.config)), (was - 0.1, was - 0.1));
+        assert_eq!(model.messages.len(), told + 1, "{:?}", model.messages);
+    }
+
+    /// An edit does not build the machine, which takes a window several frames: not for a key the config has not got yet
+    /// either (a part of a kind it named none of, taken over from a search). A motor's own table asks the machine.
+    #[test]
+    fn a_key_is_added_without_building_the_machine() {
+        let entry = MachineEntry { build: |_| panic!("the machine is built"), ..*MACHINES[0] };
+        let mut config = entry.config();
+        for key in PARTS {
+            set_config_text(&entry, &mut config, &format!("parts.{key} = \"named\"")).unwrap();
+            assert_eq!(config.get(&format!("parts.{key}")).unwrap().as_str(), Some("named"));
+        }
+        sim_components::set_config(&entry, &mut config, "fault", Value::Array(Vec::new())).unwrap();
+    }
+
+    /// Where a window waits, another machine is built in the background: the one shown stays, takes no edits that would go
+    /// with it, and of two picked the newer one comes; called off, neither does.
+    #[test]
+    fn another_machine_is_built_behind_the_one_shown() {
+        let mut model = Model::new(MACHINES[0], "en");
+        let before = sim_components::analysis::set_window(sim_components::analysis::Window::Guarded);
+        model.set_machine(MACHINES[1]);
+        assert_eq!((model.entry.id, model.opened), (MACHINES[0].id, None));
+        assert!(model.opening().is_some() && model.catching_up().is_some() && model.working());
+        let version = model.config.version();
+        model.set_param("drive.peak_torque_nm", Value::Float(1.0));
+        assert_eq!((model.config.version(), model.messages.last().unwrap().0), (version, "ui-opening-edit"));
+        model.set_machine(MACHINES[2]);
+        model.set_language("de");
+        until(&mut model, "the machine picked last", |m| m.opened.is_some());
+        assert_eq!((model.entry.id, model.lang, model.opened.take()), (MACHINES[2].id, "de", Some(Opened::Machine)));
+        assert!(model.opening().is_none());
+        model.set_machine(MACHINES[0]);
+        model.cancel_job(JobRef::Opening);
+        until(&mut model, "the end of it", |m| m.opening().is_none());
+        assert_eq!((model.entry.id, model.opened), (MACHINES[2].id, None));
+        assert_eq!(model.messages.last().unwrap().0, "ui-job-cancelled");
+        sim_components::analysis::set_window(before);
     }
 
     /// A simulation thread that is gone (it panicked) left a frozen view and no message. It is reported, once.

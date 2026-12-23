@@ -39,7 +39,9 @@ For the EXCT-30 config the file itself is the authority: its `[catalogue]` and `
 
 ## Rules
 
-- `format_version = 1` is required. Any other value is refused.
+- `format_version = 1` is required. An older file is read as this version writes it: values that got a new name are renamed, ones no longer
+  used left out, ones the machine has come to need set to what the simulation did before, and each change is named on the error stream.
+  `sim-cli upgrade FILE` writes the file in its new form, comments kept. A file of a newer version is refused: update the program.
 - A config has to be complete. There are no built-in defaults for a missing key: a key that the machine reads and the file lacks is refused (`Configuration value is missing: ...`). Only `[ratings]` entries, `[parts]`, `[bounds]`, `obstacles`, `[conveyor]` and `drive.braking_module` (off) may be left out, and `effects.thermal_warm_start` and `effects.drive_current_limit` (off: a config written before 13 November 2026), and `effects.field_weakening`, `drive_overload`, `motor_thermal_nodes`, `iron_loss`, `magnet_temperature` and `braking_resistor_heating` (off: a config written before 14 November 2026), whose keys are read only with them on, and `effects.drive_monitoring` (off) with the `[drive]` keys from `fault_reaction` to `torque_band` (the values of the shipped files).
 - A config file (`--config`) may not have a key that the machine's default config lacks: it is refused by name (`Configuration has a value this machine does not know: ...`), so a misspelt key cannot pass for the default's value. `[bounds]` has its own check, and `ratings.pulley_max_torque_nm` is the one rating no default config has, and `[conveyor]` the table none has. A name in `[parts]` has to be text.
 - `--set path=value` and the app's parameter panel can only change values that exist, and cannot change their type. An integer is accepted where a float is expected. Whether a key is a count or a float is the type it has in the machine's built-in config, not how the number was typed: `carriage_kg = 4` in a file is the float 4.0 (so `--set mass.carriage_kg=4.5` and bounds such as `[3.5, 5]` work), while counts (`sim.substeps`, delays in cycles) are integers and take whole numbers only. A table set as a whole (`--set "start={pose=[0.1]}"`, a Python `cfg["start"] = {...}`) has its keys checked like a file's: a key the config lacks is refused by name, with the nearest key named. A machine file (TOML or JSON) takes the type from the registered machines' tables, so a JSON file's `4` for a float key is 4.0.
@@ -56,7 +58,7 @@ For the EXCT-30 config the file itself is the authority: its `[catalogue]` and `
 
 | Key | In | Unit | Meaning |
 | --- | --- | --- | --- |
-| `format_version` | T E S | – | Format of the file. Must be 1 |
+| `format_version` | T E S | – | Format of the file: 1; an older one is upgraded as it is read |
 | `scene.meshes_dir` | every machine | – | Optional table `[scene]` with one key, read by the app's 3D view only: a directory, relative to the config or machine file (or absolute), in which `<part id>.glb` is the CAD mesh of the part with that id (glTF binary, textures embedded, sized and placed as the part is). A part without a file, and a config without the key, are drawn as boxes, cylinders and bars as before. In no shipped config; a file or the parameter field may add it (`scene.meshes_dir = "meshes"`). See [machine files](machine-files.md#meshes-for-the-3d-view) |
 | `obstacles` | T E S D | – | Obstacles in the work area: a list of boxes with their edges along the axes of the 3D view (scene coordinates, m: x right, y into the depth, z up), each a table with `name` (text), `centre_m` and `size_m` (three numbers each, the sizes above 0), and optionally its contact `stiffness_n_m` (above 0, [estimate] 1e7: a steel fixture on a machine bed, some 10 N/µm; [bounds] 1e6 to 1e8) and `damping_n_s_m` (not negative, [estimate] 1e4: near critical for a few kilograms), which push back on a part in it with `effects.crash`; `motion` makes it move from `centre_m`: `{ at_s, shift_m, repeat }`, places (three numbers each, m, from the centre) at rising times (s), straight between them, at rest before the first and after the last, or with `repeat = true` over and over (the last place is then the first); or `{ velocity_m_s, length_m, pitch_m, start_m }`, a belt it rides on: a box every `pitch_m`, each going `length_m` at that velocity and coming in again at the start, the first `start_m` (0) along at time 0. With `wait = true` each move of the cycle starts only when its way is free of it; another key in an entry is refused. `[]` in all four files: no obstacles, and nothing changes. Write `obstacles = [{ name = "fixture", centre_m = [...], size_m = [...] }]`, or `[[obstacles]]` tables at the end of a file without the `obstacles = []` line. A config without the key has none. The tool is where the 3D view draws it: T and E at (`geometry.span_min_m` + x, −0.05, z − `stroke_z_m` − `span_min_m` − 0.042), S at (`span_min_m` + x, −0.03, 0.06), D at (x, y, z). What can hit an obstacle, the clearance kept (`profile.min_clearance_m`) and the crash are in the [model reference](model-reference.md#obstacles-and-crash) |
 
@@ -81,8 +83,17 @@ Parts by name from the catalogue. The catalogue values of a named part replace t
 | `drive` | T E S | Article number of an S210 converter ([`converters_s210.csv`](../catalog/siemens/converters_s210.csv)) or an S120 Motor Module ([`motor_modules_s120.csv`](../catalog/siemens/motor_modules_s120.csv)). Sets `ratings.drive_rated_current_a` and `drive_max_current_a`. An S210 converter also sets `dc_link_overvoltage_v` and, unless it is a 3 AC converter on the `"230v"` supply (external resistor required), `braking_resistor_continuous_w` and `_peak_w` ([`braking_s210.csv`](../catalog/siemens/braking_s210.csv)); a `braking_threshold_v` at or above its trip level becomes the midpoint between its highest line peak and the trip. An S120 Motor Module sets `dc_link_capacitance_uf` (half per axis for a Double). E names its converter, `"6SL3210-5HE11-5UF0"`; T and S name none |
 | `belt` | T E S | A belt as profile-width, e.g. `"AT5-25"`, from [`megadyne/belts.csv`](../catalog/megadyne/belts.csv) (T5, AT3, AT5, AT10, MTD3, MTD5, MTD8; a width between the standard ones is interpolated). Sets `belt.stiffness_ea_n`, `belt.mass_kg_m`, `belt.tooth_pitch_m` and, where the config has them, `ratings.belt_max_tension_n`, `belt_width_mm` and the tooth load table. None named in any config |
 | `axis` | T E S | An axis by name: `"EXCT-15"`, `"EXCT-30"`, `"EXCT-100"` ([`festo/belt_axes.csv`](../catalog/festo/belt_axes.csv)) or a Bahr axis as series-size, e.g. `"ELZI-40"`, `"ELZ-60S"` ([`bahr/belt_axes.csv`](../catalog/bahr/belt_axes.csv); not the XY gantries ELZU and not the DLZPVI). An X/Z gantry needs a config with `geometry.stroke_z_m`, a single axis one with `geometry.stroke_m`. Sets pulley radius, belt, teeth in mesh, the pulley's torque rating and the moved masses, and for a single axis its no-load torque over the pulley radius as the guide's sliding and (moved by as much) breakaway friction, and on a single axis the guide's share of the drive's friction characteristic (`drive.friction_feedforward_torque_nm`, where `friction_feedforward_model` is `"characteristic"` and the characteristic is not all zeros) moved with it: at each speed w of the characteristic (F_c + c_v w r / i) r / (i η) of the new sliding level and pulley less that of the old (c_v the guide's `viscous_n_s_m`, i and η the gearbox's), as the shipped characteristics are worked out, with the config's gearbox (a gearbox named in `parts.gearbox` too then moves it to its own ratio and efficiency; until 14 December 2026 it stayed at the config's); an X/Z gantry's two motors share the X guide and keep theirs; keeps the strokes (an EXCT takes the shortest Z stroke offered that holds the config's) and refuses a stroke the axis does not have. None named in any config: E's numbers are those `"EXCT-30"` gives |
+| `coupling` | in none | A coupling between a motor without a gearbox and what it turns (`gearbox.ratio` 1), e.g. `"ROBA-ES-24-98ShA"` ([`mayr/couplings.csv`](../catalog/mayr/couplings.csv)): stiffness, inertia, torque and speed limits; also a motor's own (`[parts.<id>]`) |
+| `brake` | in none | A holding brake on the motor, e.g. `"ROBA-stop-M-8-891.10"` ([`mayr/holding_brakes.csv`](../catalog/mayr/holding_brakes.csv)): least holding torque, delays, its rotor's inertia on the motor's; also a motor's own, then with the motor named there too |
+| `pinion`, `rack` | in none | Pinion and rack of `[rack]`, e.g. `"PK1-2-22H-090"` and `"NRS20-6B1000-R1"` ([`neugart/`](../catalog/neugart)); a rack that does not fit the pinion is refused |
+| `valve` | in none | The valve of every pneumatic cylinder, e.g. `"VUVS-L20-M52-MD-G18-F7"` ([`festo/valves.csv`](../catalog/festo/valves.csv)) |
+| `cup`, `ejector` | in none | Suction cups (`"VAS-30-1/8-NBRx4"`: four) and ejector (`"VN-07-H"`) of a gripper of `kind = "vacuum"` ([`festo/`](../catalog/festo)) |
+| `bearing` | in none | The bearing of the belt pulleys, e.g. `"6205-C"` ([`schaeffler/deep_groove_bearings.csv`](../catalog/schaeffler/deep_groove_bearings.csv)) |
+| `chain` | in none | A roller chain in the belt's place, e.g. `"08B-1"` ([`iwis/roller_chains.csv`](../catalog/iwis/roller_chains.csv)) |
 
-The parts go in in the order axis, belt, gearbox, motor, drive. A part by name other than the drive also retunes `drive.velocity_kp_nm_s_rad`: the gain is scaled by the square root of (ratio of the inertia the motors turn) × (ratio of the rotor inertias, the gearbox's own included), new over old. The reference is the config's own numbers as the file has them before the part goes in, so a config states its gain for the rotor, gearbox and masses it has as numbers, whichever part it names. A motor by name sets `drive.bus_voltage_v` to the DC link voltage of its supply and scales `ratings.braking_threshold_v` and `ratings.dc_link_overvoltage_v` with it. The gearbox is put in before the motor, so the motor's peak torque is capped with the ratio in effect.
+With `motor.kind` `"stepper"` or `"induction"`, `motor` names one of [`festo/stepper_motors.csv`](../catalog/festo/stepper_motors.csv) or [`siemens/induction_motors_1le1003.csv`](../catalog/siemens/induction_motors_1le1003.csv), whatever `motor_supply` says; a motor of another kind is refused. What each part sets and what it leaves to an estimate: [the catalogue](catalogue.md#couplings-brakes-pinions-valves-and-the-rest).
+
+The parts go in in the order axis, belt, gearbox, motor, drive, then coupling, brake, pinion, rack, valve, cup, ejector, bearing, chain. A part by name other than the drive also retunes `drive.velocity_kp_nm_s_rad`: the gain is scaled by the square root of (ratio of the inertia the motors turn) × (ratio of the rotor inertias, the gearbox's own included), new over old. The reference is the config's own numbers as the file has them before the part goes in, so a config states its gain for the rotor, gearbox and masses it has as numbers, whichever part it names. A motor by name sets `drive.bus_voltage_v` to the DC link voltage of its supply and scales `ratings.braking_threshold_v` and `ratings.dc_link_overvoltage_v` with it. The gearbox is put in before the motor, so the motor's peak torque is capped with the ratio in effect.
 
 `[parts]` is not shown in the app's parameter panel, which shows numbers only; the app's part fields and the "Use" button of a row of its motor search set it. A gain edited there is the gain for the config's own numbers; with a part named, the simulation runs with the retuned value.
 
@@ -427,6 +438,7 @@ With `effects.process_force`: a force on the tool tip (single axis: on the carri
 | `motor.kind` | ST IL | – | `"servo"` (default), `"stepper"` or `"induction"` | choice |
 | `motor.rotor_teeth` | ST | – | Stepper: rotor teeth N, 50 for a 1.8° motor (4 N full steps a turn) | datasheet |
 | `motor.detent_torque_nm` | ST | N m | Stepper, with `effects.detent_torque`: the detent torque's amplitude, 4 N periods a turn | estimate (a few % of the holding torque), bounds |
+| `motor.pull_out_speed_rad_s`, `motor.pull_out_torque_nm` | in none | rad/s, N m | Stepper: the maker's torque curve, two lists of equal length with rising speeds. The verdict `motor-peak` then allows at most this torque at a speed, and at most what the circuit gives. A stepper by name with a printed curve sets them | datasheet |
 | `effects.detent_torque` | ST | – | Stepper: the detent torque on (`false` or absent: off) | choice |
 | `drive.microsteps` | ST | – | Stepper: microsteps per full step, a whole number up to 4096 | choice |
 | `drive.stepper_current_a` | ST | A | Stepper: the current vector's amplitude the drive sets, sqrt 2 times a phase's current in a full step. The holding torque is `torque_constant_nm_a` times it; `rated_current_a` (the same kind of amplitude) is where the winding settles at its rated rise. Every stepper rating here (`stepper_current_a`, `rated_current_a`, `max_current_a`, the drive's `ratings.drive_*_current_a`) is judged as that vector amplitude, a phase's peak current: phase peak, and a datasheet RMS value must be multiplied by √2 (the catalogue has no stepper maker, so nothing is converted for you); a datasheet that gives RMS amperes per phase needs them multiplied by sqrt 2 (a catalogue's A/phase of a sine-driven winding is RMS, a chopper's current setting often a peak). For a stepper `resistance_ohm`, `inductance_h` and `torque_constant_nm_a` are a phase's, the supply is `drive.bus_voltage_v` | datasheet's A/phase, choice |
@@ -491,6 +503,7 @@ and d n ([catalogue]) and the measured screw's nominal diameter and length (its 
 | `friction_coefficient` | – | With `effects.screw_lead_efficiency` (read only then): the balls' rolling friction μ, η = (1 − μ tan β) / (1 + μ / tan β); a screw that locks itself driven back is refused. THK's general value | 0.003 (not in the machine files); bounds 0.002 to 0.01 |
 | `nut_stiffness_n_m` | N/m | The nut's axial stiffness, in series with the shaft and the bearings | 4e8 / 2e8 / 4e8 / 4.118793e8 / 2e8 / 2e8 / 1e9; bounds 2.5e8 to 6e8 (screw axis, hexapod), 1.2e8 to 3e8 (machine files), 5e8 to 2e9 (measured) |
 | `bearing_stiffness_n_m` | N/m | The fixed bearing's axial stiffness, in the same series | 7.5e8 / 4e8 / 7.5e8 / 5e8 / 4e8 / 3e8 / 1e9; bounds 5e8 to 1e9 (screw axis, hexapod), 3e8 to 8e8 (tripod), 2e8 to 4.5e8 (machine files), 5e8 to 2e9 (measured) |
+| `stiffness_ea_n` | N | Optional: the shaft's stiffness E A in tension, which over the length between nut and bearing is the third spring of the series. Without it E = 206 GPa times the area at `root_diameter_m` | none shipped |
 | `fixed_bearing_at_m` | m | With `effects.screw_stiffness_with_position` (read only then): the joint's travel at which the fixed bearing stands; the nut is \|q − it\| from the bearing. [estimate] at the motor, half the run-out (`length_m` less the stroke) before the stroke's start | −0.1 / −0.05 (SCARA, quill travelling down), 0.25 (parallel SCARA, motor on the plate above) / −0.075 / −0.075 / −0.05 / 0.375 (motor above the Z stroke) / −0.54 |
 | `axial_damping_ratio` | – | Optional, 0 where absent, below 1: the damping ratio ζ of the mass behind the nut on the screw's axial spring k (nut, bearings, guides), a damper c = 2ζ √(k m) across the screw's spring alone, k at the softest place (with `effects.screw_stiffness_with_position` the ratio holds wherever the nut is: c follows √k, and the gear's damper in series is laid out anew there), m the mass the screw moves without the payload; the gearbox's damper bridges its own spring, the two in series (`transmission::Converter`) | 0.04 in all; bounds 0.02 to 0.06 (where the stiffnesses have bounds). [estimate] Hosseinkhani, PhD thesis, University of Waterloo 2013, Table 3.5: the axial mode of a ball screw drive at 865 rad/s, ζ 0.04 |
 | `preload_n` | N | The nut's preload, at least 0: its drag torque K F l / (2π), K = 0.05 / sqrt(tan β) (THK), with `effects.guide_friction` or `joint_friction`, and the loads on the nut's two halves the life is reckoned from (ISO 3408-5:2006, 7.1.3 with the operating preload 0.6 F; the halves' lives combined by 7.2.3, Eq. (39.1)) | 390 / 200 / 600 / 400 / 200 / 150 / 1953; bounds 270 to 510 (screw axis), 300 to 900 (hexapod), 100 to 300 (SCARA, parallel SCARA, wafer handler), 200 to 600 (tripod), 75 to 225 (machine files), 1000 to 4000 (measured) |
@@ -744,6 +757,7 @@ machine that cannot is refused by `effects.balancer`. The model: [model referenc
 
 Checks: `balancer-stroke`, `balancer-rope` (the counterweight's acceleration against g: its rope goes slack), and
 `brake-holds-alone` (`motor.brake_torque_nm` against the torque at rest without the balancer, worst corner of the strokes).
+With the balancer working, and on every other machine, `brake-reserve` judges the brake (`safety.brake_reserve`).
 
 ## `[stand]`
 
@@ -762,6 +776,58 @@ Optional, with `effects.base_compliance = true`: the stand under the machine as 
 Checks: `stand-first-mode` against `ratings.stand_min_frequency_hz` and `stand-stress` against `ratings.stand_max_stress_pa`. A
 beam by name (`parts.beam`, the same profiles) sets the T-gantry's bending stiffness and mass per metre; `beam-deflection` and
 `beam-stress` judge it against `ratings.beam_max_deflection_m` and `ratings.beam_max_stress_pa`.
+
+## `[strength]`
+
+Optional: the parts that carry the machine's forces and what they bear. The simulation is not changed by it; every run is judged, and
+`sim-cli strength` lists every part. A part names the signals that load it (the header of `sim-cli run MACHINE --time 0.01` has them all), so any force a machine
+reports can be put on any part. Every value is the design's own: mark estimates `# [estimate]`. How it is worked out:
+[model reference](model-reference.md#strength).
+
+| Key | Unit | Meaning |
+| --- | --- | --- |
+| `[[strength.strut]]` | | A bar under a force along it: a rod, a post, a cylinder's rod, a screw. |
+| `id`, `force` | | Its name; the signal of the force along it, N. |
+| `compression` | | The sign of the force that presses it: `"positive"`, `"negative"`, or `"either"` (left out: either). |
+| `length_m`, `effective_length_factor` | m, – | Its length and how its ends are held: 1 hinged at both (left out), 0.7 one clamped, 0.5 both clamped, 2 one end free. |
+| `round_mm`, `tube_mm`, `profile` | mm | One of them: `[outer, inner]` diameter, `[height, width, wall]`, or a catalogue profile's name; `material` `"steel"` or `"aluminium"` with the first two, or `young_modulus_pa`. A screw: its core diameter. |
+| `yield_strength_pa`, `safety_factor` | Pa, – | Of the material; asked for against buckling and yielding. |
+| `[[strength.weld]]` | | A weld, a hole or a notch judged by its nominal stress: `force` / `area_m2` + `moment` / `modulus_m3` + `stress` (a signal that is a stress), and `shear` / `shear_area_m2`. |
+| `detail_category_pa`, `shear_category_pa` | Pa | The stress range it bears 2 million times: the detail category of EN 1993-1-9 (tables 8.1 to 8.10) or the FAT class of the IIW. |
+| `curve` | | `"en"` (left out) or `"iiw"`. |
+| `reversing` | | `true` where the signal is a size whose direction may turn round (a resultant force): every peak then swings to both sides. |
+| `max_stress_pa` | Pa | Optional: the highest √(σ² + 3 τ²) allowed at any moment. |
+| `[[strength.bolt]]` | | The bolts of a joint, all alike; the highest loaded one is judged. |
+| `size`, `grade`, `count` | | `"M8"` (coarse thread, M3 to M30), `"8.8"`, `"10.9"` or `"12.9"`, how many. |
+| `axial`, `tension` | | The signal of the force that pulls the joint apart, shared by all bolts, and its sign (`"positive"`, `"negative"`, `"either"`). |
+| `moment`, `moment_arm_m` | m | A signal that tilts the joint; the outermost bolt gets moment / arm. For n bolts on a circle of radius R the arm is n R / 2. |
+| `transverse`, `joint_friction`, `friction_faces`, `slip_safety_factor` | – | A signal of the force across the bolts, carried by friction: the coefficient of the faces, how many rub (1), the safety asked for. |
+| `thread_friction`, `tightening_factor` | – | Friction in the thread; highest over lowest preload of the way of tightening: with a torque wrench 1.4 to 2.0, the higher the less the friction is known (VDI 2230, as Bossard prints it). |
+| `load_factor`, `settling_loss_n` | –, N | The share of the working load the bolt takes, and the preload lost as the faces bed in. |
+| `max_preload_n` | N | Optional: tightened to less than 90 % of the proof stress. |
+| `strength.fatigue_safety_factor` | – | γ_Mf of EN 1993-1-9:2005, table 3.1 (recommended 1.0 to 1.35; national annexes set their own); needed where a detail category is given. |
+| `strength.stand_detail_category_pa` | Pa | Optional: the detail category of the stand's member ends. |
+
+Fatigue is judged over `ratings.required_life_h`. With a `[stand]`, `ratings.stand_min_buckling_factor` is the least factor on the loads
+before the stand buckles or a member gives way sideways (left out: 1, the limit itself).
+
+Checks, each a share of what the part bears: `strut-buckling`, `strut-tension`, `weld-static`, `weld-fatigue`, `bolt-stress`,
+`bolt-opening`, `bolt-slip`, `bolt-fatigue`, `stand-buckling`, `stand-lateral-buckling`, `stand-fatigue`. `verdicts` gives the worst part
+of each.
+
+```toml
+[strength]
+fatigue_safety_factor = 1.35 # [estimate]
+
+[[strength.strut]]
+id = "rod"
+force = "rod.1.force"        # a signal of your machine
+length_m = 0.8
+round_mm = [14.0, 10.0]
+young_modulus_pa = 70e9      # [estimate]
+yield_strength_pa = 250e6    # [estimate]
+safety_factor = 3.0
+```
 
 ## `[payload.product]`
 
@@ -785,11 +851,11 @@ Optional: the payload is an open vessel of liquid (see [Liquids](model-reference
 | --- | --- | --- |
 | `shape` | – | `"cylinder"` with `radius_m`, or `"box"` with `size_m = [x, y]`, m |
 | `fill_m`, `freeboard_m` | m | How deep it is filled, and how far the rim is above that |
-| `density_kg_m3` | kg/m^3 | Of the liquid. Its mass has to fit into the payload's, which is what the motors carry |
-| `damping` | 1 | The first mode's damping ratio, from 0 to below 1. An estimate belongs into `[bounds]`: water in a bare cup hardly damps, 0.005 to 0.02 [estimate] |
+| `density_kg_m3` | kg/m^3 | Of the liquid. Its mass has to fit into `mass.payload_kg`, which is what the motors carry: a payload lighter than its liquid, one of 0 kg too, is refused |
+| `damping` | 1 | The damping ratio of every mode, from 0 to below 1. An estimate belongs into `[bounds]`: water in a bare cup hardly damps, 0.005 to 0.02 [estimate] |
 | `shape_moves` | true/false | The input shaper takes the liquid's frequency too, of the kind `profile.shaper_type`, on the axes x and y; also with `effects.input_shaping` off. The moves take up to a period longer. False where left out |
 
-Check: `liquid-spill`.
+Check: `liquid-spill`. The liquid swings against the machine that carries it, as long as `effects.payload` is on; with it off only the wave is worked out.
 
 ## `[space]`
 
@@ -828,7 +894,7 @@ What the parts allow. `sim-cli verdicts` judges a cycle against these. **A ratin
 | `max_repeatability_m` / `max_repeatability_rad` | none | m / rad | The largest repeatability R, chosen as the positioning limit above | `positioning-repeatability` | – |
 | `settling_tolerance_rad` | arms, table, D4, cable-spatial | rad | How far the tool's turn (its axes in rad: an arm's joints or orientation, the SCARA's and the D4's c, the table) may be from its target then, apart from the place: metres and radians are not added. Any config may add it | `settling-angle` | arm 3 mrad in joints, 5 mrad in tool space; SCARA 1 mrad (2 in tool space); table 0.2 mrad; palletiser and D4 5 mrad; cable-spatial 2 mrad; estimates |
 | `tracking_tolerance_m`, `tracking_tolerance_rad` | none | m, rad | How far the tool may be from where its setpoint is at the same moment while it moves (lagging along the path counts), its place and its turn each on its own. Any config may add them; without, the tracking is reported, not judged | `tracking`, `tracking-angle` | none shipped: a limit is the process's |
-| `gripper_safety_factor` | any | 1 | With `effects.gripper_time` and a vacuum gripper: the cup's hold A p_hold is divided by this before the most the held part asks is judged against it. Any config may add it; without it the hold is not judged | `gripper-hold` | none shipped; vacuum makers ask 2 for vertical lifts and 4 for sideways moves, estimate |
+| `gripper_safety_factor` | any | 1 | With a vacuum gripper in `[gripper]`: the cup's hold A p_hold is divided by this before the most the held part asks is judged against it. Any config may add it; without it the hold is not judged | `gripper-hold` | none shipped; vacuum makers ask 2 for vertical lifts and 4 for sideways moves, estimate |
 | `pulley_max_torque_nm` | E | N m | Allowable torque at the pulley. Also caps the peak torque of a motor by name, and the time-optimal plan keeps `profile.torque_reserve` of it at the gearbox output | `pulley-torque` | datasheet (Festo: 12.5 N m) |
 | `gearbox_rated_torque_nm` | T S | N m | Gearbox rated (continuous) torque at the output. A gearbox by name sets it | `gearbox-continuous` | catalogue (T S: Siemens NRB120, ratio 5, 195 N m; the D2, D3, H4 and parallel SCARA 259 N m, the hexapod on cranks 277 N m: WITTENSTEIN SP+ 100 MF's T2N) |
 | `gearbox_max_torque_nm` | T S | N m | Gearbox maximum torque at the output. A gearbox by name sets it. The time-optimal plan keeps `profile.torque_reserve` of it at the output (where the machine reports `gearbox.<motor>.output_torque`) | `gearbox-peak` | catalogue (T S: NRB120, ratio 5, 312 N m; SP+ 100 MF: T2B 347 N m) |
@@ -1562,7 +1628,7 @@ estimates, values planar / spatial; bounded where they are a part's property):
 | `winch.capacity_m` | m | The cable a drum holds: its stops at 0 and here | 5 |
 | `winch.friction_coulomb_n`, `friction_viscous_n_s_m`, `friction_smoothing_m_s` | N, N s/m, m/s | Bearings and pulley at the cable (`effects.winch_friction`) | 2, 1 / 3, 2; 0.002 |
 | `winch.stop_stiffness_n_m`, `stop_damping_n_s_m` | N/m, N s/m | The stops (`effects.hard_stops`) | 1e6, 1000 |
-| `workspace.tool_min`, `tool_max` | m, rad | The tool's box, the axes' ranges; poses in it outside the wrench-feasible workspace are refused (`error-cable-wrench-infeasible`) | −0.6, 0.3 to 0.6, 1.3 / −0.4, −0.3, 0.8, −0.05 (each turn) to 0.4, 0.3, 1.4, 0.05 |
+| `workspace.tool_min`, `tool_max` | m, rad | The tool's box, the axes' ranges; poses in it outside the wrench-feasible workspace are refused (`error-cable-wrench-infeasible`) | −0.6, 0.3 to 0.6, 1.3 / −0.4, −0.3, 0.8, −0.035 (each turn) to 0.4, 0.3, 1.4, 0.035 |
 
 ## Wafer handler
 
@@ -2060,7 +2126,9 @@ The results: `analyze` says the picks a minute (60 / the measured pass's time, o
 
 ## `[gripper]`
 
-The gripper of the `[[cycle.segment]]` cycle, with `effects.gripper_time` (in `scissor-lift.toml`; any config may add the switch and the table, and a config without them grips and lets go at once on arrival, the payload's mass a step). Where a segment changes the gripper's state, its dwell lasts at least the gripper's time (rounded up to whole profile cycles), and over that time the machine carries a share of the payload's mass that rises linearly from 0 to 1 while it grips and falls from 1 to 0 while it lets go; the gripper counts as holding once it is done. The machines whose payload is a mass take the share (the machine files, the joint kit's arm, slide and table, the deltas, the hexapods, the tripod, the SCARA, the cable robots, the movers, the wafer handler, the winder, the crank and cam mechanisms); the overhead crane's sling and a joint arm's swinging payload (`effects.payload_swing`) come and go as a step when the gripper is done. No default time is assumed: without the table the mass is a step. A conveyor's pass keeps its own `grip_s` and `release_s`. The model is in the [model reference](model-reference.md); the verdict `gripper-hold` needs `ratings.gripper_safety_factor` as well.
+The gripper of the `[[cycle.segment]]` cycle, with `effects.gripper_time` (in `scissor-lift.toml`; any config may add the switch and the table, and a config without them grips and lets go at once on arrival, the payload's mass a step). Where a segment changes the gripper's state, its dwell lasts at least the gripper's time (rounded up to whole profile cycles), and over that time the machine carries a share of the payload's mass that rises linearly from 0 to 1 while it grips and falls from 1 to 0 while it lets go; the gripper counts as holding once it is done. The machines whose payload is a mass take the share (the machine files, the joint kit's arm, slide and table, the deltas, the hexapods, the tripod, the SCARA, the cable robots, the movers, the wafer handler, the winder, the crank and cam mechanisms); the overhead crane's sling and a joint arm's swinging payload (`effects.payload_swing`) come and go as a step when the gripper is done. No default time is assumed: without the table the mass is a step. A conveyor's pass keeps its own `grip_s` and `release_s`. The model is in the [model reference](model-reference.md); the verdict `gripper-hold` needs `kind = "vacuum"` with the cup's keys and `ratings.gripper_safety_factor`, and is given without `effects.gripper_time` too. Where a product hangs under a cup (`[payload.product]`) and one of them is missing, the checks that were not judged name it.
+
+On a gripper of kind `"vacuum"`, `parts.cup` and `parts.ejector` put a catalogue cup (`"VAS-30-1/8-NBRx4"`: four of them) and ejector (`"VN-07-H"`) in: the cup's area and volume, the ejector's flow, vacuum and venting flow. The hose's volume is not in the cup's: add it with `--set gripper.cup_volume_m3`.
 
 | Key | Unit | Meaning | Example (estimate) |
 | --- | --- | --- | --- |
@@ -2077,20 +2145,47 @@ The gripper of the `[[cycle.segment]]` cycle, with `effects.gripper_time` (in `s
 
 With the example the cup grips in 0.12 ln(80/20) = 0.166 s, lets go in 0.03 ln 8 = 0.062 s and holds 42.4 N. No vendor table of cups and generators is in `catalog/` yet: the example values are typical of vendors' catalogues (Festo, Schmalz, Piab) but not taken from one.
 
+## `[tolerances]`
+
+Optional: how exactly the machine is made and fitted, for `sim-cli tolerances`, the app's tab Commissioning, Python, MCP, and a bar in the
+[error budget](model-reference.md#error-budget), which only a config with this table has. The simulation itself stays the machine of the drawing. A key left out has the
+value below (`crates/sim-components/src/practice.toml`), an estimate that the result names as such.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `class` | `"m"` | Lengths without a tolerance of their own: the class `"f"`, `"m"`, `"c"` or `"v"` of ISO 2768-1 for the length's size (0.2, 0.5, 1.2, 2.5 mm from 120 to 400 mm) |
+| `distribution` | `"normal"` | `"normal"`: the tolerance is three standard deviations. `"uniform"`: every value between its ends is as likely |
+| `angle_rad` | 0.0029 | Angles of the config, ± |
+| `joint_place_m` | 0.0005 | A robot's joint against the one before, ± along x, y and z, where the config has no lengths because a URDF file has them |
+| `zero_m`, `zero_rad` | 0.0001, 0.0003 | How exactly an axis is set to its zero, ±: a slide, and a joint at its output side |
+| `pitch_m_per_m` | 0.000167 | Pitch error of screw, rack, belt or scale per travel from zero, ±. The default is a rolled screw of class C7, 0.05 mm in 300 mm; a ground C3 has 0.008 mm |
+| `squareness_rad` | 0.0002 | Straight axes out of square with each other, and a robot's joint axis out of its direction, ± |
+| `straightness_m_per_m` | 0.000015 | How far an axis runs out of a straight line, from peak to peak per length of its travel. The default is the rail alone, class Normal |
+| `[[tolerances.of]]` | none | A dimension's own tolerance: `key`, its path in the config (`"geometry.rod_m"`, one of a list as `"geometry.offset_m[2]"`), and `plus_minus` in the unit of that key. A key that moves no tool is refused |
+
 ## Safety, wiring and cabinet
 
-`[safety]`, `[wiring]` and `[cabinet]` are optional: `sim-cli safety` and `sim-cli electrics`, the app's tab Commissioning and Python read them, the simulation does
-not. A key left out has the value below (`crates/sim-components/src/practice.toml`), an estimate unless the row says otherwise.
+`[safety]`, `[wiring]` and `[cabinet]` are optional: `sim-cli safety`, `stop` and `electrics`, the app's tab Commissioning, Python and MCP read them, the
+simulation does not. A key left out has the value below (`crates/sim-components/src/practice.toml`), an estimate unless the row says otherwise, and the result
+names it with its value. `--bands` draws the estimates between the bounds of the same file, or those of the config's `[bounds]`.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `safety.device` | `"light-curtain"` | `"light-curtain"`, `"scanner"` (a level field), `"two-hand"` or `"guard"` (interlocked, without locking) |
-| `safety.detection_capability_m` | 0.014 | The smallest object the device sees (its resolution d); at most 0.07 |
+| `safety.edition` | `"2010"` | The edition of ISO 13855: `"2010"` or `"2024"` |
+| `safety.detection_capability_m` | 0.014 | The smallest object the device sees (its resolution d); at most 0.07, with the 2024 edition 0.12 |
 | `safety.field_height_m` | 0.3 | Height of a scanner's field over the floor, at most 1 m and at least 15 (d - 0.05 m) |
-| `safety.guard_reach_m` | 0.0 | How far a hand reaches through the guard's opening (ISO 13857) |
+| `safety.guard_reach_m` | 0.85 | How far a hand reaches through the guard's opening (ISO 13857); the default is an arm to the shoulder, for openings of 40 to 120 mm. 0: no openings |
+| `safety.curtain_top_m` | 0.0 | Height of a light curtain's upper edge over the floor, at least 0.9; 0: not given, reaching over it is not judged and the result says so |
+| `safety.hazard_height_m` | – | Height of the hazard zone's upper edge; left out, the height that asks for most |
+| `safety.supplement_z_m` | 0.0 | What the makers of the device and of the measuring instrument ask for on top |
 | `safety.device_response_s`, `safety.controller_response_s`, `safety.drive_response_s` | 0.015, 0.03, 0.01 | Response times, added to the machine's own stop |
 | `safety.stop_category` | 1 | 0, 1 or 2 (IEC 60204-1), as `sim-cli stop --category` |
 | `safety.distance_m` | 0.0 | The distance as mounted, which is then checked; 0: none |
+| `safety.standstill_speed_m_s`, `safety.standstill_speed_rad_s` | 0.01, 0.01 | The speed below which an axis stands: 10 mm/s, the safe low speed of presses, also for `sim-cli stop` |
+| `safety.standstill_window_m`, `safety.standstill_window_rad` | 0.001, 0.001 | How far an axis that has turned round may swing on its belt and brake and still stand, from one turning point to the next, as a drive's safe operating stop (SOS) watches a place (estimate). 0: it moves until its swing is slow too |
+| `safety.brake_reserve` | 1.3 | How many times gravity's torque a holding brake has to hold (`brake-reserve`; DGUV FBHM-005) |
+| `safety.brake_torque_low_share` | 0.8 | The share of its torque a holding brake is sure to have where `[bounds]` says nothing about it |
 | `wiring.motor_cable_length_m` | 10.0 | One value, or a list with one per motor |
 | `wiring.motor_cable_mm2` | 0.0 | The motor cable's cross-section, one or a list; 0: chosen |
 | `wiring.max_voltage_drop` | 0.05 | The supply cable's highest drop, as a share of the line voltage (IEC 60204-1 recommends at most 5 %) |
@@ -2099,6 +2194,12 @@ not. A key left out has the value below (`crates/sim-components/src/practice.tom
 | `wiring.line_voltage_v`, `wiring.phases` | 400.0, 3 | The supply between two lines, 1 or 3 phases |
 | `wiring.supply_cable_length_m`, `wiring.supply_cable_mm2` | 20.0, 0.0 | The supply cable; 0 mm²: chosen |
 | `wiring.power_factor` | 0.65 | Of the rectifier, without a choke |
+| `wiring.line_choke`, `wiring.power_factor_with_choke` | false, 0.9 | A line or DC link choke, and the power factor with it |
+| `wiring.precharge_ohm` | 50.0 | The resistor each drive charges its capacitors through at switching on |
+| `wiring.motor_cable_max_m` | 50.0 | The longest motor cable of a drive whose limit the catalogue does not have |
+| `wiring.supply_short_circuit_ka`, `wiring.breaker_capacity_ka` | 10.0, 10.0 | The short-circuit current where the supply cable begins, and what the breaker there can switch off |
+| `wiring.breaker_let_through_a2s` | 55000.0 | The heat the breaker lets through at a short circuit, A²s |
+| `wiring.motor_ambient_c`, `wiring.altitude_m` | 40.0, 1000.0 | The air around the motors (at most 55 °C) and the height above sea level (at most 4000 m) |
 | `wiring.other_power_w` | 200.0 | What else hangs on the supply |
 | `cabinet.width_m`, `cabinet.height_m`, `cabinet.depth_m` | 0.8, 1.0, 0.3 | The cabinet's size |
 | `cabinet.placement` | `"wall"` | `"free"` or `"wall"` |
@@ -2106,7 +2207,27 @@ not. A key left out has the value below (`crates/sim-components/src/practice.tom
 | `cabinet.ambient_c`, `cabinet.max_inside_c` | 30.0, 40.0 | The air around the cabinet, and the warmest its inside may get |
 | `cabinet.other_heat_w` | 50.0 | The heat of what is not a drive |
 | `cabinet.resistor_inside` | false | Whether the braking resistors are in the cabinet |
-| `cabinet.drive_loss_share` | 0.05 | The share of its mean power a drive without a printed loss turns into heat |
+| `cabinet.drive_loss_idle_w`, `cabinet.drive_loss_w_per_a` | 25.0, 10.0 | The heat of a drive without a printed loss: at rest, and per ampere of its RMS current |
+
+## Stop function
+
+`[stop_function]`, `[stop_input]`, `[stop_logic]` and `[stop_output]` are optional and read by `sim-cli performance`, the app's tab Commissioning, Python and
+MCP: the performance level of the stop (ISO 13849-1:2015). All defaults are estimates.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `stop_function.severity` | `"S2"` | `"S1"` slight, `"S2"` severe injury or death |
+| `stop_function.exposure` | `"F2"` | `"F1"` seldom or short, `"F2"` often or long |
+| `stop_function.avoidance` | `"P1"` | `"P1"` possible under conditions, `"P2"` hardly possible |
+| `stop_function.operations_per_hour`, `hours_per_day`, `days_per_year` | 10.0, 16.0, 250.0 | How often the function is asked for; with B10d it gives the mean time to a failure |
+| `stop_input.pfh_per_h` | 0.0 | The maker's dangerous failures per hour; 0: from the five keys below |
+| `stop_input.category` | `"4"` | `"B"`, `"1"`, `"2"`, `"3"` or `"4"`; output `"3"` |
+| `stop_input.mttfd_years` | 100.0 | Mean time to a dangerous failure of one channel's part, one or a list; 0: none |
+| `stop_input.b10d_cycles` | 0.0 | Cycles until 10 % of a wearing part failed dangerously, one or a list; 0: none; output 1.3e6, a contactor at nominal load |
+| `stop_input.dc_avg` | 0.99 | Diagnostic coverage, a share; output 0.9 |
+| `stop_input.ccf_points` | 65 | Points against a common cause (Annex F; 65 are needed from category 2 on) |
+
+`[stop_logic]` and `[stop_output]` have the same keys; their defaults are the input's except where a row says otherwise.
 
 ## `design.toml`
 

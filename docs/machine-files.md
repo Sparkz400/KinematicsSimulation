@@ -623,7 +623,9 @@ diameter_m = 0.09                     # its inertia as a round bar's; or inertia
 | `tool_m`, `tool_turned_rad` | on the last joint: the flange from it, and how it is turned |
 
 `sim-cli urdf arm.urdf --out arm.toml` writes such a file from a URDF file: its fixed joints are folded in, each motor, gearbox
-and limit is an [estimate] to replace. A URDF's meshes are not taken over. Joints do not mix with belts or bodies in one file.
+and limit is an [estimate] to replace. A URDF's meshes are not taken over. A link that a joint moves needs a mass
+(`<inertial><mass value="..."/>`): without one, or with 0 kg and nothing heavy fixed to it, the file is refused and the link named, here and
+wherever a config names a URDF (`arm.urdf_file`). A frame on a fixed joint needs none. Joints do not mix with belts or bodies in one file.
 
 ## Laws of size
 

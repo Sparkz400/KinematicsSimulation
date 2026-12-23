@@ -226,8 +226,9 @@ impl Model {
         Ok(Self { entry, config_text: config_text.into(), lang: lang.into(), variables, guid, xml, fmi })
     }
 
-    /// The model description with who made the FMU, under which licence, which version of the model it is and when it was
-    /// written: what is given, nothing made up. The GUID stays: it stands for the variables, not for the paper.
+    /// The model description with who made the FMU, under which licence, which version of the model it is, when it was
+    /// written and by which commit of the program: what is given, nothing made up. The GUID stays: it stands for the
+    /// variables, not for the paper, and the FMU's binary, which works it out again, knows no commit.
     pub fn signed(mut self, by: &Signature) -> Self {
         let mut said = format!(r#"generationDateAndTime="{}""#, sim_components::report::now());
         for (name, value) in [("author", &by.author), ("version", &by.version), ("license", &by.licence)] {
@@ -236,6 +237,12 @@ impl Model {
             }
         }
         self.xml = self.xml.replacen("generationTool=", &format!("{said} generationTool="), 1);
+        let (commit, modified) = sim_components::provenance::commit();
+        if !commit.is_empty() {
+            let tool = format!("generationTool=\"sim-fmi {}", env!("CARGO_PKG_VERSION"));
+            let build = format!("{tool} ({commit}{})", if modified { ", modified" } else { "" });
+            self.xml = self.xml.replacen(&tool, &build, 1);
+        }
         self
     }
 
@@ -616,8 +623,38 @@ pub fn zip(files: &[(String, Vec<u8>)]) -> Vec<u8> {
     out
 }
 
+/// The files of an archive `zip` wrote; `None` for anything else, a compressed one too.
+pub fn unzip(bytes: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
+    let u16_at = |at: usize| Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?) as usize);
+    let u32_at = |at: usize| Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
+    let (mut out, mut at) = (Vec::new(), 0);
+    while u32_at(at)? == 0x0403_4b50 {
+        let (method, crc, size) = (u16_at(at + 8)?, u32_at(at + 14)?, u32_at(at + 18)? as usize);
+        let (name, more) = (u16_at(at + 26)?, u16_at(at + 28)?);
+        let start = at + 30 + name + more;
+        let data = bytes.get(start..start.checked_add(size)?)?;
+        if method != 0 || crc32(data) != crc {
+            return None;
+        }
+        out.push((String::from_utf8(bytes.get(at + 30..at + 30 + name)?.to_vec()).ok()?, data.to_vec()));
+        at = start + size;
+    }
+    (u32_at(at)? == 0x0201_4b50).then_some(out)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unzip_reads_what_zip_wrote_and_nothing_damaged() {
+        let files = vec![("a.txt".to_string(), b"one".to_vec()), ("b/c.bin".to_string(), vec![0, 255, 7])];
+        let mut bytes = super::zip(&files);
+        assert_eq!(super::unzip(&bytes), Some(files));
+        assert_eq!(super::unzip(&bytes[..40]), None);
+        // The first file's data starts behind its header of 30 bytes and its name of 5.
+        bytes[35] ^= 1;
+        assert_eq!(super::unzip(&bytes), None);
+    }
+
     #[test]
     fn crc32_of_the_standard_check_string() {
         assert_eq!(super::crc32(b"123456789"), 0xcbf4_3926);

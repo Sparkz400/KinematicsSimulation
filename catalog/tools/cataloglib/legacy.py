@@ -46,6 +46,12 @@ _GEARBOX = [
     ("inertia_at_input_kgcm2", "inertia_at_input_kgm2", "kgcm2"),
 ]
 
+
+def _written(*columns):
+    """The map of a table whose script writes the catalogue's own columns."""
+    return [(c, c, "same") for c in columns]
+
+
 # file of the extraction script -> (file in the catalogue, part class, table of the class or None, columns)
 # columns: (column of the script, column of the catalogue, conversion of units.CONVERSIONS)
 TABLES = {
@@ -223,6 +229,54 @@ TABLES = {
         (c, c, "same") for c in ("profile", "article", "width_m", "height_m", "area_m2", "i_x_m4", "i_y_m4", "i_t_m4", "w_x_m3",
                                  "w_y_m3", "w_t_m3", "mass_kg_m")
     ]) for table in ("item/profiles.csv", "rexroth/strut_profiles.csv")},
+    # The scripts of 23 December 2026 write schema columns in SI.
+    "festo/stepper_motors.csv": ("festo/stepper_motors.csv", "stepper_motor", None, _written(
+        "part_number", "vendor", "series", "flange_m", "pole_pairs", "step_angle_rad", "dc_link_voltage_v",
+        "holding_torque_nm", "rated_current_a", "stall_current_a", "max_current_a", "rated_torque_nm", "rated_speed_rad_s",
+        "max_torque_nm", "max_speed_rad_s", "max_speed_mechanical_rad_s", "detent_torque_nm", "torque_constant_nm_a",
+        "phase_voltage_constant_v_s_rad", "phase_resistance_ohm", "phase_inductance_h", "phase_inductance_d_h",
+        "phase_inductance_q_h", "thermal_time_constant_s", "rotor_inertia_kgm2", "rotor_inertia_with_brake_kgm2", "mass_kg",
+        "mass_with_brake_kg", "brake_torque_nm", "brake_engage_delay_s", "brake_release_delay_s")),
+    "festo/stepper_torque_curves.csv": ("festo/stepper_torque_curves.csv", "stepper_motor", "torque_curve", _written(
+        "part_number", "quantity", "speed_rad_s", "torque_nm")),
+    "siemens/induction_motors_1le1003.csv": ("siemens/induction_motors_1le1003.csv", "induction_motor", None, _written(
+        "part_number", "vendor", "series", "efficiency_class", "frame", "pole_pairs", "line_voltage_v", "rated_frequency_hz",
+        "rated_power_w", "rated_speed_rad_s", "rated_torque_nm", "efficiency_full_load", "efficiency_three_quarter_load",
+        "efficiency_half_load", "power_factor", "rated_current_a", "starting_torque_ratio", "starting_current_ratio",
+        "breakdown_torque_ratio", "rotor_inertia_kgm2", "mass_kg")),
+    "mayr/couplings.csv": ("mayr/couplings.csv", "coupling", None, _written(
+        "part_number", "vendor", "series", "type", "size", "element", "rated_torque_nm", "max_torque_nm",
+        "alternating_torque_nm", "torsional_stiffness_nm_rad", "dynamic_torsional_stiffness_nm_rad", "hub_inertia_kgm2",
+        "element_inertia_kgm2", "inertia_kgm2", "hub_mass_kg", "element_mass_kg", "mass_kg", "max_speed_rad_s", "bore_min_m",
+        "bore_max_m", "outside_diameter_m")),
+    "neugart/pinions_pk1.csv": ("neugart/pinions_pk1.csv", "pinion", None, _written(
+        "part_number", "vendor", "series", "module_m", "teeth", "helix_angle_rad", "gearbox_frame", "pitch_diameter_m",
+        "profile_shift_factor", "feed_per_rev_m", "max_torque_nm", "max_feed_force_n", "tip_diameter_m", "width_m", "quality",
+        "mass_kg")),
+    "neugart/racks.csv": ("neugart/racks.csv", "pinion", "rack", _written(
+        "part_number", "vendor", "series", "order_number", "module_m", "helix_angle_rad", "length_m", "teeth", "width_m",
+        "pitch_line_height_m", "quality", "mass_kg")),
+    "festo/valves.csv": ("festo/valves.csv", "pneumatic_valve", None, _written(
+        "part_number", "vendor", "series", "order_number", "function", "actuation", "sonic_conductance_m3_s_pa",
+        "critical_pressure_ratio", "nominal_flow_m3_s", "switch_on_time_s", "switch_off_time_s", "switchover_time_s",
+        "bandwidth_hz", "hysteresis", "mass_kg")),
+    "festo/suction_cups.csv": ("festo/suction_cups.csv", "suction_cup", None, _written(
+        "part_number", "vendor", "series", "order_number", "shape", "material", "connection", "diameter_m",
+        "effective_diameter_m", "force_vacuum_pa", "holding_force_n", "volume_m3", "height_compensation_m", "mass_kg")),
+    "festo/vacuum_generators.csv": ("festo/vacuum_generators.csv", "vacuum_generator", None, _written(
+        "part_number", "vendor", "series", "characteristic", "nozzle_diameter_m", "max_vacuum", "max_vacuum_at_supply_pa",
+        "max_suction_flow_m3_s", "max_suction_flow_at_supply_pa", "vent_time_1_litre_s", "vent_residual_vacuum_pa")),
+    "mayr/holding_brakes.csv": ("mayr/holding_brakes.csv", "holding_brake", None, _written(
+        "part_number", "vendor", "series", "type", "size", "kind", "holding_torque_nm", "torque_tolerance_low",
+        "torque_tolerance_high", "power_w", "max_speed_rad_s", "inertia_kgm2", "mass_kg", "engage_delay_s", "release_delay_s")),
+    "schaeffler/deep_groove_bearings.csv": ("schaeffler/deep_groove_bearings.csv", "bearing", None, _written(
+        "part_number", "vendor", "kind", "bore_m", "outside_diameter_m", "width_m", "dynamic_load_rating_n",
+        "static_load_rating_n", "fatigue_load_limit_n", "limiting_speed_rad_s", "reference_speed_rad_s",
+        "calculation_factor_f0", "mass_kg")),
+    "iwis/roller_chains.csv": ("iwis/roller_chains.csv", "roller_chain", None, _written(
+        "part_number", "vendor", "series", "strands", "pitch_m", "inner_width_m", "roller_diameter_m", "pin_diameter_m",
+        "plate_height_m", "transverse_pitch_m", "min_tensile_strength_n", "mean_tensile_strength_n", "mass_kg_m",
+        "bearing_area_m2")),
     "bahr/belt_axes.csv": ("bahr/belt_axes.csv", "belt_axis", None, [
         ("series", "series", "same"),
         ("size", "size", "same"),

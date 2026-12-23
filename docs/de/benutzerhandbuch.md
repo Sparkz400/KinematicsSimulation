@@ -114,7 +114,7 @@ Regeln, über die man leicht stolpert:
 - Eine Konfigurationsdatei darf nur Schlüssel enthalten, die die Standardkonfiguration der Maschine hat: Ein falsch geschriebener Schlüssel wird abgelehnt (`Die Konfiguration enthält einen Wert, den diese Maschine nicht kennt: mass.cariage_kg`). Ausgenommen sind `[bounds]`, das seine eigene Prüfung hat, und `ratings.pulley_max_torque_nm`.
 - Zahlen werden beim Lesen der Konfiguration geprüft. NaN und unendlich werden für jeden Wert abgelehnt, eine negative Zahl dort, wo die Größe nicht negativ sein kann (eine Nutzlast, eine Dämpfung, ein Spiel, die Vorspannung des Riemens), und eine Startpose außerhalb der Verfahrbereiche. Die Meldung nennt den Schlüssel: `Konfigurationswert liegt außerhalb des gültigen Bereichs: gearbox.backlash_rad`.
 - Ein Fehler gibt eine Zeile auf der Fehlerausgabe aus; der Befehl endet mit dem Code 2.
-- `sim-cli help` listet die Befehle, einen je Zeile, in der Sprache von `--lang`; `sim-cli help BEFEHL` (oder `sim-cli BEFEHL --help`) gibt die Optionen eines Befehls aus, `sim-cli help options` die, die jeder Befehl kennt, `sim-cli help paths` die Formate der Pfaddateien und `sim-cli help units` die Einheiten der Spalten. Ein Aufruf mit falschen oder fehlenden Argumenten nennt die Hilfe seines Befehls. `sim-cli --version` (oder `-V`) gibt die Version aus.
+- `sim-cli help` listet die Befehle, einen je Zeile, in der Sprache von `--lang`; `sim-cli help BEFEHL` (oder `sim-cli BEFEHL --help`) gibt die Optionen eines Befehls aus, `sim-cli help options` die, die jeder Befehl kennt, `sim-cli help paths` die Formate der Pfaddateien und `sim-cli help units` die Einheiten der Spalten. Ein Aufruf mit falschen oder fehlenden Argumenten nennt die Hilfe seines Befehls. `sim-cli --version` (oder `-V`) gibt die Version und den Git-Commit aus.
 - Beendigungscodes: 0, wenn der Befehl lief und alles besteht, was er beurteilt; 1, wenn er lief und eine durchgefallene Zeile ausgegeben hat (`FAIL` in der Ergebnisspalte von `verdicts`, `margins`, bei den Prüfungen von `report`, `replay --tolerance` und `fit --within`, oder unter den Urteilen, die `stop` und `accuracy` auf der Fehlerausgabe ausgeben); 2 bei einem Aufruf- oder Konfigurationsfehler. Die Tabelle wird vollständig ausgegeben, bevor der Code 1 ist; ein Skript kann also die Zeilen lesen und den Code prüfen. Die Standardkonfiguration des Brückenkrans fällt bei `residual-sway` absichtlich durch, `verdicts` endet bei ihr also mit 1.
 - Ein Ergebnis, das nicht endlich ist (eine instabile Regelung ergibt `inf` oder `nan`, ebenso eine Wicklung, die ohne Ende heißer wird), wird nach der Tabelle auf der Fehlerausgabe genannt: `sim-cli margins MASCHINE` misst die Regelkreise.
 - Verlangen die Achsgrenzwerte mehr von einem Motor, als die Antriebsdaten zulassen, geben Befehle, die unmittelbar eine Simulation starten (`run`), eine Warnung auf der Fehlerausgabe aus und laufen weiter:
@@ -126,6 +126,33 @@ Regeln, über die man leicht stolpert:
   ```
 
   Verglichen wird die Motordrehzahl bei den höchsten Achsgeschwindigkeiten mit `drive.rated_speed_rad_s` und das Drehmoment des Starrkörpermodells bei den höchsten Achsbeschleunigungen mit `drive.peak_torque_nm`, jeweils für jede Kombination der Achsrichtungen.
+
+### Woher kommt dieses Ergebnis?
+
+Nach einem halben Jahr weiß niemand mehr, aus welcher Konfiguration eine Tabelle stammt. Deshalb schreibt das Programm es auf:
+
+- Neben `--out ergebnis.csv` liegt `ergebnis.csv.source.toml`: Version und Git-Commit des Programms (`modified = true`, wenn der Quelltext seitdem
+  geändert war), der Befehl, die SHA-256-Prüfsumme der Konfigurationswerte und des Katalogs, jeder geschätzte oder nur vorläufige Wert und die
+  ausgeschalteten Effekte. Im Bericht steht dasselbe auf einer eigenen Seite.
+- `sim-cli --version` nennt den Commit. Ein ohne Git gebautes Programm sagt das.
+- `sim-cli bundle ergebnis.zip verdicts t-gantry --config meine.toml` führt einen Befehl aus und packt alles in eine Zip-Datei (oder einen Ordner): die gelesenen
+  Dateien, die Konfiguration mit den eingesetzten Katalogteilen, die benutzten Katalogzeilen und die Ergebnisse.
+- `sim-cli rerun ergebnis.zip` rechnet es noch einmal und sagt zu jedem Ergebnis, ob die Zahlen gleich sind: Beendigungscode 1, wenn eines abweicht,
+  dazu wie viele Werte und um wie viel höchstens. Ist das Programm oder der Katalog ein anderer als damals, sagt es das. Der Lauf
+  bleibt im Ordner des Pakets: Ein vollständiger Pfad, ein Laufwerk, ein Netzwerkpfad, ein `..` nach draußen oder eine Verknüpfung wird abgelehnt,
+  bevor etwas geöffnet wird, egal wo der Name steht. Ebenso ein Paket mit einer `.toml`- oder `.json`-Datei, die sich nicht lesen lässt.
+- `bundle` nennt jede Datei, die es aufnimmt. Sehen Sie die Liste durch, bevor Sie das Paket weitergeben, vor allem bei einer fremden Konfiguration:
+  Eine Datei, die sie nennt, geht mit.
+- Eine von der Konfiguration genannte Datei über 100 MB, oder etwas anderes als eine gewöhnliche Datei, bekommt keine Prüfsumme; das Ergebnis sagt es
+  (`not_hashed`).
+
+### Eine ältere Konfigurationsdatei
+
+Eine Datei einer älteren Version wird so gelesen, wie die heutige sie schreiben würde. Jede Änderung wird genannt, zum Beispiel
+`Ältere Datei, ein Wert heißt jetzt anders: meine.toml: tool_gearbox -> gearbox.4`. Effekte und Werte, die es noch nicht gab, werden so gesetzt,
+dass die Simulation rechnet wie vorher. `sim-cli upgrade meine.toml` schreibt die Datei in der neuen Form mit deinen Kommentaren, `--out ANDERE` in eine
+andere Datei. Das gilt für Konfigurationen, Maschinendateien, Aufgaben, Projekte, Linien und die Einstellungen der App. Eine Datei aus einer
+neueren Version wird abgelehnt: Dann das Programm aktualisieren.
 
 ## Einen Motor für einen Zyklus auslegen
 
@@ -276,7 +303,8 @@ Die Namen der Prüfungen sind Bezeichner. In der App heißt jede Prüfung so, wi
 | `settling-angle` | Verdrehung gegen das Ziel beim Verweilen | `dwell_angle_error_peak_rad` | `ratings.settling_tolerance_rad` | rad |
 | `tracking` | Abstand vom Sollwert in der Bewegung | `tracking_error_peak_m` | `ratings.tracking_tolerance_m` (keine mitgelieferte Konfiguration setzt ihn) | m |
 | `tracking-angle` | Verdrehung gegen den Sollwert in der Bewegung | `tracking_angle_error_peak_rad` | `ratings.tracking_tolerance_rad` (keine mitgelieferte Konfiguration setzt ihn) | rad |
-| `gripper-hold` | Kraft, die das gehaltene Teil vom Sauggreifer verlangt | das Meiste von m (a_z + g) + m |a_xy| / μ (mit `effects.gripper_time`) | seine Haltekraft A p_hold durch `ratings.gripper_safety_factor` | N |
+| `brake-reserve` | Moment, das die Haltebremse gegen die Schwerkraft hält | Moment in Ruhe in der ungünstigsten Pose mit Nutzlast (mit `effects.holding_brake`) | das untere Ende des Bremsmoments durch `safety.brake_reserve` | N m |
+| `gripper-hold` | Kraft, die das gehaltene Teil vom Sauggreifer verlangt | das Meiste von m (a_z + g) + m |a_xy| / μ (mit einem Sauggreifer in `[gripper]`) | seine Haltekraft A p_hold durch `ratings.gripper_safety_factor` | N |
 | `belt-tension` | Größte Riemenkraft | größte Riemenkraft | `ratings.belt_max_tension_n` | N |
 | `belt-least-tension` | Kleinste Riemenkraft | kleinste Riemenkraft | `ratings.belt_min_tension_n` | N |
 | `gearbox-radial-load` | Radialkraft auf eine Scheibenwelle, Spitze | `radial_load_peak_n` | `ratings.shaft_max_radial_load_n` | N |
@@ -364,6 +392,8 @@ dc-link-overvoltage,a,770.0,820.0,ok
 | Antrieb | Ein S210-Umrichter ([`converters_s210.csv`](../../catalog/siemens/converters_s210.csv)) oder ein S120 Motor Module ([`motor_modules_s120.csv`](../../catalog/siemens/motor_modules_s120.csv)) mit seiner Artikelnummer: `ratings.drive_rated_current_a` und `ratings.drive_max_current_a`, sein Bemessungs- und sein Maximalausgangsstrom (bei einem Double Motor Module je Achse). Gibt die Konfiguration die Einbaubedingungen des Antriebs an (`ratings.drive_ambient_c`, die Luft im Schaltschrank, nicht das `ambient_c` der Maschine; `drive_altitude_m`; `drive_pulse_frequency_hz`; eine Konfigurationsdatei darf sie ergänzen, fehlend heißt die Bemessungsbedingung 40 °C, 1000 m und die Bemessungs-Pulsfrequenz), werden Bemessungs- und Grundlaststrom nach Siemens' Tabellen gemindert ([`derating_s210.csv`](../../catalog/siemens/derating_s210.csv), [`derating_s120.csv`](../../catalog/siemens/derating_s120.csv)); eine Bedingung außerhalb wird mit dem Namen des Schlüssels abgelehnt, und beim S120 werden die Faktoren multipliziert (eine Annahme auf der sicheren Seite: Siemens sagt nicht, wie sie zusammenwirken). Der Maximalstrom wird nicht gemindert (Siemens sagt nicht, ob er es wird); die Suche nennt `drive-derating` unter `estimated`. Eine Konfiguration, die kein Antriebsteil nennt, hat ihren Antrieb von Hand, den die Bedingungen nicht mindern können: `sim-cli` lehnt sie dort mit dem Namen des Schlüssels ab (außer bei `search`, deren Kandidaten ihre Antriebe mitbringen). `verdicts` beurteilt den Effektivwert des Motorstroms im Zyklus gegen den ersten (`drive-current`) und seine Spitze gegen den zweiten (`drive-peak-current`). Mit `effects.drive_current_limit` (in den mitgelieferten Konfigurationen an) begrenzt der Maximalstrom des Antriebs auch den simulierten Strom: Ein Zyklus, der mehr verlangt, bleibt hinter seiner Planung zurück, und `drive-peak-current` beurteilt den verlangten Strom. Der Zwischenkreis: Ein S210-Umrichter bringt seinen internen Bremswiderstand und seine Abschaltschwelle mit ([`braking_s210.csv`](../../catalog/siemens/braking_s210.csv)); ein S120 Motor Module seine Zwischenkreiskapazität (bei einem Double die Hälfte je Achse) und, da es keinen eigenen Widerstand hat, die des Braking Module aus [`braking_s120.csv`](../../catalog/siemens/braking_s120.csv): `braking_resistor_continuous_w` 1,5 kW, `_peak_w` 100 kW, `braking_threshold_v` 770 V, und `dc_link_overvoltage_v` 820 V, die Abschaltschwelle der Booksize-Geräte. Ein Braking Module dient dem ganzen Verband, deshalb beurteilt `verdicts` mit einem S120 Motor Module (`drive.braking_module` an) die Bremsleistung der Achsen zusammen, einmal für die Maschine: den Mittelwert ihrer Summe gegen 1,5 kW und die Spitze ihrer summierten Leistung gegen 100 kW. Ein S210 mit eigenem Widerstand wird je Achse beurteilt |
 | Riemen | Als Profil-Breite, z. B. `AT5-25`: ein Riemen MEGALINEAR von Megadyne mit Standard-Stahlcord ([`megadyne/belts.csv`](../../catalog/megadyne/belts.csv); T5, AT3, AT5, AT10 und die HTD-kompatiblen MTD3, MTD5, MTD8). `belt.stiffness_ea_n` (die zulässige Zugkraft geteilt durch die Dehnung bei ihr, 4 mm/m), `belt.mass_kg_m`, `belt.tooth_pitch_m` und, wo die Konfiguration sie hat, `ratings.belt_max_tension_n` (die zulässige Zugkraft, ein Viertel der Bruchkraft), `ratings.belt_width_mm` und die Zahnbelastungstabelle `ratings.belt_tooth_load_rpm` und `_n_cm`. Eine Breite zwischen zwei Standardbreiten wird interpoliert, eine außerhalb im Verhältnis zur nächsten genommen |
 | Achse | Mit Namen: `EXCT-15`, `EXCT-30`, `EXCT-100` (Festo, [`festo/belt_axes.csv`](../../catalog/festo/belt_axes.csv)) und die Achsen und X/Z-Portale von Bahr als Baureihe-Größe, z. B. `ELZI-40` oder `ELZ-60S` ([`bahr/belt_axes.csv`](../../catalog/bahr/belt_axes.csv)). Ein X/Z-Portal gehört zu einer Konfiguration mit Z-Hub, eine Einzelachse zu einer mit einem Hub; umgekehrt, und ein Hub, den die Achse nicht hat, wird abgelehnt. Setzt `geometry.pulley_radius_m`, den Riemen (wie oben, für Profil und Breite der Achse: die EXCT von Festo als AT, die HTD-Riemen von Bahr als MTD; die Dehnsteifigkeit der EXCT aus Festos angegebener Dehnung), `ratings.belt_teeth_in_mesh` (die Hälfte der Zähne der Scheibe), `ratings.pulley_max_torque_nm`, wo die Konfiguration es hat (Festos Maximalmoment; Bahrs Spitzenvorschubkraft mal Radius), und die bewegten Massen: Die Portal-Datenblätter von Bahr nennen sie je Achse (Z-Achse, und der Schlitten als X weniger Z); Festo nennt die Z-Masse seiner Momentformel, und der Schlitten wird so angepasst, dass die Maschine bei 45 Grad Festos Moment braucht, wie `exct-30.toml` geschrieben wurde. Die Hübe bleiben; eine EXCT erhält den kürzesten Z-Hub, den Festo anbietet und der den der Konfiguration fasst. Eine Einzelachse bringt ihre bewegte Masse als Schlitten (Festo EGC und ELGA, Rexroth CKR; die Einzelachsen von Bahr nennen keine, also bleibt der Schlitten der Konfiguration) und ihr Leerlaufdrehmoment über dem Radius der Scheibe als Gleitreibung der Führung, die Losbrechreibung um ebenso viel verschoben; viskoser Anteil, Vorspannung und lastabhängige Reibung bleiben die der Konfiguration. Ein Portal behält die Reibung der Konfiguration |
+| Schritt- oder Asynchronmotor | In einer Konfiguration mit `motor.kind` `"stepper"` oder `"induction"`, gleich bei welcher Netzspannung: Festo EMMT-ST und EMMS-ST (`EMMT-ST-57-M`), Siemens 1LE1003 (`1LE1003-0EB4`). Die Werte des Motors und beim EMMT-ST die Drehmomentkurve des Herstellers |
+| Kupplung, Bremse, Ritzel, Zahnstange, Ventil, Sauger, Ejektor, Lager, Kette | `--coupling ROBA-ES-24-98ShA`, `--brake ROBA-stop-M-8-891.10`, `--pinion PK1-2-22H-090`, `--rack NRS20-6B1000-R1`, `--valve VUVS-L20-M52-MD-G18-F7`, `--cup VAS-30-1/8-NBRx4` (vier Stück), `--ejector VN-07-H`, `--bearing 6205-C`, `--chain 08B-1`. Was jedes setzt und welche Maschine einen Platz dafür hat: [der Katalog](../catalogue.md#couplings-brakes-pinions-valves-and-the-rest) (englisch) |
 | Alle außer dem Antrieb | `drive.velocity_kp_nm_s_rad`, für das Bauteil nachgeführt (siehe unten) |
 
 **Mechanik anderer Hersteller** (seit 14. November 2026, siehe [den Katalog](../catalogue.md#mechanics-gearboxes-screws-guides-linear-motors-belts-belt-axes)): ein Getriebe mit Namen auch von WITTENSTEIN (`SP+100MF-19-20`, Baugröße-Klemmnabe-Übersetzung), Neugart, Apex und Harmonic Drive, mit `-r` dahinter für das reduzierte Verdrehspiel (`SP100-05-20-r`); eine Achse mit Namen auch ein Kugelgewindetrieb von HIWIN (`25-20K4-FDC`, in die Spindeltabellen der Konfiguration), ein Führungssatz aus vier Wagen von HIWIN, Bosch Rexroth oder THK (`HGH25CAx4`, `FNS25x4`, `SHS25Cx4`, die Führungs-Grenzwerte, jede auf der Bezugsstrecke ihres Herstellers von 50 oder 100 km), beide mit `+` verbunden, und die Zahnriemen-Einzelachsen von Festo und Rexroth (`EGC-TB-KF-70`, `CKR-110`); ein Motor mit Namen auch ein Linearmotor (`1FN3050-2WC00-0xAx` an `s120`, `AL8024-0G` an `beckhoff-400v`). `search --gearboxes` nimmt einen Hersteller oder eine Baureihe (`wittenstein-sp`, `neugart-ple`), und `search --axes` probiert an Spindel-, Zahnstangen- und Linearmotorachse die Spindeln, Führungen und Linearmotoren.
@@ -439,7 +469,7 @@ Die Suche fährt den Zyklus der Konfiguration mit jedem Motor des Katalogs, der 
 
 **Kosten.** Keine Katalogdatei enthält einen Preis, und Siemens veröffentlicht keine Listenpreise auf einem Server, der sich automatisch lesen lässt (die Industry Mall lehnt solche Zugriffe ab). Für den Preis steht die eingebaute Masse: `cost_kg` ist Motor und Getriebe mal der Zahl der Motoren, die den Kandidaten bekommen (nicht die mit einem eigenen Motor, `[motor.<id>]` oder `[parts.<id>]`), dazu die Achse, wo eine des Katalogs probiert wird (`--axes`). Bestandene Kandidaten werden danach geordnet, dann nach `mass_kg`. Bei einer Motorsuche an einer festen Maschine ergeben beide dieselbe Reihenfolge.
 
-**Stückliste.** `sim-cli parts MASCHINE` listet, was die Konfiguration aus dem Katalog nennt, eine Zeile je Bauteil: `part,part_number,count,maker,mass_kg,table`. Gewicht und Preis gelten für alle Stück zusammen; das Gewicht ist leer, wo der Katalog keines hat (Antriebe, und Riemen, deren Länge keine Konfiguration kennt). `--prices DATEI` fügt den Preis jeder Zeile hinzu und nennt die Summe oder die Bauteile, die in Ihrer Liste fehlen. Dieselbe Tabelle steht im Auslegungsbericht und in der App unter Konfigurationsdatei (beide ohne Preise). Ein Antrieb für zwei Achsen zählt je Motor einmal. Die ausgelieferten Konfigurationen außer der EXCT-30 nennen kein Bauteil, ihre Liste ist leer.
+**Stückliste.** `sim-cli parts MASCHINE` listet, was die Konfiguration aus dem Katalog nennt, eine Zeile je Bauteil: `part,part_number,count,maker,mass_kg,table,estimated`. `estimated` nennt, was der Hersteller nicht angibt und der Lauf aus einer Schätzung oder der Konfiguration nimmt. Gewicht und Preis gelten für alle Stück zusammen; das Gewicht ist leer, wo der Katalog keines hat (Antriebe, und Riemen, deren Länge keine Konfiguration kennt). `--prices DATEI` fügt den Preis jeder Zeile hinzu und nennt die Summe oder die Bauteile, die in Ihrer Liste fehlen. Dieselbe Tabelle steht im Auslegungsbericht und in der App unter Konfigurationsdatei (beide ohne Preise). Ein Antrieb für zwei Achsen zählt je Motor einmal. Die ausgelieferten Konfigurationen außer der EXCT-30 nennen kein Bauteil, ihre Liste ist leer.
 
 **Eigene Bauteile.** Bauteile, die der Katalog nicht hat oder zu denen Sie bessere Daten haben, kommen in einen Ordner, der wie der Katalog aufgebaut ist und nur die Tabellen enthält, die Sie ergänzen:
 
@@ -452,7 +482,7 @@ teile/
 $ sim-cli search t-gantry --catalog-extra teile --supply acme-400v
 ```
 
-- Eine neue Tabelle ist von einer dieser Arten, erkennbar am Dateinamen: `motors_*.csv`, `drives_*.csv`, `gearbox_*.csv`, `belt_axes_*.csv`, `linear_motors_*.csv`, `motor_shafts.csv`, `ball_screws.csv`, `linear_guides.csv`. Die Spalten sind die des Katalogs ([Schema](../../catalog/README.md#schema-1), SI-Einheiten); nötig sind nur die, die die Zeile benennen, bei einem Motor außerdem Trägheit, Masse, höchstes Moment, höchster Strom und höchste Drehzahl. Zeilen lassen sich auch zu jeder Motor-, Umrichter-, Getriebe-, Riemen-, Achs- oder Profiltabelle des Katalogs ergänzen.
+- Eine neue Tabelle ist von einer dieser Arten, erkennbar am Dateinamen: `motors_*.csv`, `drives_*.csv`, `gearbox_*.csv`, `belt_axes_*.csv`, `linear_motors_*.csv`, `motor_shafts.csv`, `ball_screws.csv`, `linear_guides.csv`, `couplings.csv`, `holding_brakes.csv`, `pinions_*.csv`, `racks.csv`, `valves.csv`, `suction_cups.csv`, `vacuum_generators.csv`, `deep_groove_bearings.csv`, `roller_chains.csv`, `stepper_motors.csv`, `induction_motors_*.csv`. Die Spalten sind die des Katalogs ([Schema](../../catalog/README.md#schema-1), SI-Einheiten); nötig sind nur die, die die Zeile benennen, bei einem Motor außerdem Trägheit, Masse, höchstes Moment, höchster Strom und höchste Drehzahl. Zeilen lassen sich auch zu jeder Motor-, Umrichter-, Getriebe-, Riemen-, Achs- oder Profiltabelle des Katalogs ergänzen.
 - Eine Zeile mit dem Schlüssel einer Katalogzeile (Artikelnummer und Netzspannung; Größe, Flansch und Übersetzung eines Getriebes) tritt an deren Stelle.
 - Ein Hersteller mit Motoren ist ein eigener Anschluss, `acme-400v`, überall, wo nach einem gefragt wird.
 - Jede Zeile wird am Schema des Katalogs und an dessen Prüfungen gemessen: Eine Nennleistung, die nicht Moment mal Drehzahl ist, ein Maximalmoment unter dem Stillstandsmoment oder ein zugeordneter Umrichter, den keine Tabelle hat, wird mit Datei und Zeile abgelehnt.
@@ -627,6 +657,8 @@ motor,drive,cost_kg,result,tightest_check,tightest_utilisation,rank,front,cycle_
 ...
 ```
 
+**Andere Bauteile als Motoren.** `search MASCHINE --part ART` probiert statt der Motoren jedes Bauteil einer Art: `coupling` (Kupplung), `brake` (Bremse), `pinion` (Ritzel), `rack` (Zahnstange), `valve` (Ventil), `cup` (Sauger), `ejector` (Ejektor), `bearing` (Lager) oder `chain` (Kette). Der Motor und alles andere bleiben, wie sie sind. Eine Zeile je Bauteil: `part,part_number,maker,mass_kg,result,tightest_check,tightest_utilisation,refused,estimated`, zuerst die bestandenen, das leichteste oben. `refused` sagt, warum die Maschine ein Bauteil nicht nimmt, `estimated`, was der Hersteller nicht angibt. Sauger werden in der Stückzahl der Konfiguration probiert (`parts.cup = "...x4"`), ohne Namen einer. Ein Bauteil, das keine Prüfung beurteilt, besteht bei jedem Zyklus: `tightest_check` zeigt, ob das Bauteil überhaupt die Grenze setzt. Die Optionen der Motorsuche (`--gearboxes`, `--vendor`, ...) gehen nicht zusammen mit `--part`. In der App steht das unter „Andere Bauteile“ auf der Seite der Suche, in Python heißt es `search_parts(config, kind)`, für einen Assistenten ist es das Werkzeug `find_part`.
+
 **Robuste Rangfolge.** `--robust N` beurteilt die ersten N bestandenen Kandidaten noch einmal, jeden an der ungünstigsten Ecke der Grenzen seiner eigenen Konfiguration (`verdicts --bands --worst`; die Grenzen folgen einem eingesetzten Teil wie bei `verdicts`), und fügt die Spalten `robust_rank`, `robust_result`, `robust_check` und `robust_utilisation` hinzu; die Fehlerausgabe sagt, ob sich die Reihenfolge der N ändert (wer an der ungünstigsten Ecke besteht, zuerst). Das kostet je Kandidat eine Suche nach der ungünstigsten Ecke, einige hundert Zyklen bei einer Konfiguration mit vielen Grenzen: am EXCT-30 brauchten vier Kandidaten 52 Minuten auf 16 Kernen, die sich andere Aufträge teilten (11 Minuten am 17. November 2026). Dort fallen alle vier an ihrer ungünstigsten Ecke durch, an `thermal-warm-start` (Auslastung 24,8, 9,08, 25,9 und 3,45: die Übertemperaturen, mit denen der gemessene Durchgang beginnt, liegen weit von denen entfernt, bei denen er einschwingt), und die Reihenfolge bleibt (26. November 2026; `search t-gantry --config crates/machine-t-gantry/exct-30.toml --series 1FK2 --robust 4`; am 14. November fielen die vier an `pulley-bearing-life` durch, Auslastung 2,0; seit die Drehzahlreglerverstärkung der Katalogmotoren innerhalb ihrer Grenzen neu eingestellt wird, 8ee76bb9, erreichen vier warme Durchgänge an diesen Ecken den Fixpunkt nicht mehr). Mit Lastmix wird jede Konfiguration an ihrer eigenen ungünstigsten Ecke beurteilt, und diese Urteile werden gemischt, wie die Suche die Zyklen mischt (die Wärme über den Mix).
 
 **Übersetzung und Riemenscheibenradius.** `sim-cli transmission MASCHINE` fährt die Getriebeübersetzung (`--key gearbox.ratio`, Vorgabe) oder den Riemenscheibenradius (`--key geometry.pulley_radius_m`) von `--from` bis `--to` in `--count` logarithmisch gleich verteilten Werten durch (ohne Angabe die Hälfte bis das Doppelte des Werts der Konfiguration, 9 Werte), jeden auf dem Zyklus mit dafür nachgestellter Drehzahlverstärkung, und fügt das klassische Optimum hinzu: den Wert, bei dem die Motoren das kleinste Moment je Beschleunigung brauchen (bei reiner Trägheit ist J_m i + J_L / i bei i = sqrt(J_L / J_m) am kleinsten). Ein durchfahrener Riemenscheibenradius nimmt die Trägheit der Scheibe `pulley.inertia_kgm2` als Scheibe gleicher Breite und gleichen Werkstoffs mit, mit r⁴. Jede Zeile hat das Moment je Beschleunigung (jeder Achse nacheinander, summiert), das Trägheitsverhältnis, die Zykluszeit und das Ergebnis mit der knappsten Prüfung; die Fehlerausgabe nennt das klassische Optimum und den besten Wert für den Zyklus (die bestandene Zeile mit der meisten Reserve). Mit `--gearboxes BAUREIHE` und einem Motor (`--motor` oder `[parts] motor` der Konfiguration) laufen zusätzlich die Getriebe der Baureihe, die zwischen der Hälfte und dem Doppelten der besten Übersetzung an den Motor passen, als Zeilen `catalogue`. Das EXCT-30 ist ein Direktantrieb (Übersetzung 1):
@@ -745,6 +777,51 @@ der Ausgleich ausfällt.
 
 `[payload.product]` sagt, wie hoch und breit das Produkt ist; `product-tip` und `product-slip` sagen, ob es stehen bleibt.
 
+### Halten Stäbe, Schweißnähte und Schrauben?
+
+In der Konfiguration steht, welches Signal welches Teil belastet; dann beurteilt jeder Lauf es mit:
+
+```toml
+[strength]
+fatigue_safety_factor = 1.35         # [estimate]
+
+[[strength.weld]]
+id = "Konsole"
+force = "axis.x.guide_load"              # ein Signal deiner Maschine
+area_m2 = 4.0e-4
+detail_category_pa = 40e6            # [estimate] aus der Tabelle deiner Norm
+
+[[strength.bolt]]
+id = "Getriebeflansch"
+size = "M8"
+grade = "8.8"
+count = 4
+axial = "axis.x.guide_load"
+thread_friction = 0.12               # [estimate]
+tightening_factor = 1.6
+load_factor = 0.2                    # [estimate]
+settling_loss_n = 1500.0             # [estimate]
+```
+
+`sim-cli strength MASCHINE --config DATEI` listet jeden Stab, jede Naht und Schraube und die Stäbe eines `[stand]`: Knicken, Fließen,
+Ermüdung über `ratings.required_life_h`, Klaffen und Rutschen der Verbindung. Jede Zahl ist der Anteil dessen, was das Teil aushält;
+über 1 ist es durchgefallen. Ein Anteil von 0 bei der Ermüdung heißt, dass keine Schwingung des Zyklus groß genug ist, um zu zählen.
+
+```text
+$ sim-cli strength single-axis --config meine.toml
+quantity,of,value,standard_error,unit,limit,result
+weld-fatigue,Konsole,0.000000e0,,,1.000000e0,ok
+bolt-stress,Getriebeflansch,8.226566e-1,,,1.000000e0,ok
+bolt-opening,Getriebeflansch,1.160313e-3,,,1.000000e0,ok
+bolt-fatigue,Getriebeflansch,2.471777e-4,,,1.000000e0,ok
+```
+
+`verdicts`, der Bericht und die Prüfungen der App zeigen jeweils das schlechteste Teil. Alle Schlüssel
+stehen in der [Konfigurationsreferenz](../config-reference.md#strength), die Formeln und was sie weglassen in der
+[Modellreferenz](../model-reference.md#strength). In der App: Reiter Inbetriebnahme; in Python `strength`, über MCP
+`strength_of_parts`. Es ist eine Auslegungsprüfung: Ein Nachweis hat Bedingungen, die ein Programm nicht sieht, etwa wie die Naht
+gemacht und geprüft wird.
+
 ### Ein Kundenprojekt und das Angebot
 
 Ein Projekt ist ein Ordner mit einer `project.toml`: was der Kunde fordert, die Maschinen, die dafür probiert wurden, wie weit jede ist, und was
@@ -817,7 +894,8 @@ Körper, `--faces` die wählbaren Achsen, und `--plan auswahl.toml --out roboter
 Gut zu wissen: nur serielle Ketten (Arme, Portale), keine Deltas oder andere geschlossene Ketten. Motoren, Getriebe und Reglerwerte der neuen
 Maschine sind Platzhalter, bis Sie sie wählen, und sie trägt keine Nutzlast, bis Sie eine eintragen (`arm.payload_kg`). Die Netze werden nur gezeichnet: Kollisionsprüfungen rechnen weiter mit den Gliedern als Linien. Ein Körper mit Lücken in der Oberfläche
 ist markiert und braucht eine eingegebene Masse. Gelesen wurden Dateien aus OpenCascade und von Hand gemachte; ein Export aus SolidWorks, NX oder
-Inventor wurde noch nicht probiert. Was nicht lesbar war, wird aufgelistet.
+Inventor wurde noch nicht probiert. Was nicht lesbar war, wird aufgelistet. Die Einheit ist die der Datei, auch Zoll; eine Datei ohne
+Längeneinheit wird als mm gelesen, und App, Kommandozeile und Python (als Warnung) sagen das: vor dem Weitermachen ein Maß nachprüfen.
 
 ### Warum dauert der Zyklus so lange?
 
@@ -1008,6 +1086,23 @@ Grenzen bei dieser Aufgabe:
 - Die Grenzen sind selbst Schätzungen. In den Standardkonfigurationen haben nur Reibung, Dämpfung, Steifigkeit, Vorspannung, Welligkeit und Getriebewirkungsgrad Grenzen, nicht aber Massen, Trägheiten und Spiel.
 - Wo eine Grenze einen Grenzwert der Bauteile ändert (die Konfiguration der EXCT-30 gibt ihren Zwischenkreis-Grenzwerten Grenzen), zeigt die Spalte `limit` weiterhin den Nennwert.
 - Eine Grenze für einen Schlüssel, den die Konfiguration nicht hat, wird abgelehnt. Ebenso ein Paar, dessen unterer Wert über dem oberen liegt.
+
+### Mit allem, was die echte Maschine tut
+
+Viele Effekte sind in den mitgelieferten Konfigurationen aus, damit ein erster Lauf schnell und einfach ist: warme Magnete, Rauschen der
+Geber, die Verzögerung des Busses, ein nachgiebiger Unterbau, eine Bremse, die Zeit braucht. `sim-cli full-physics MASCHINE` schaltet jeden
+ein, für den die Konfiguration Werte hat, und zeigt den Zyklus vorher und nachher:
+
+- eine Zeile je Prüfung und Hauptzahl, `before` und `value`; `note` sagt, welche Prüfung jetzt durchfällt (`full-fails-now`) oder besteht;
+- danach eine Zeile je Effekt (`full_effect_share`), der stärkste zuerst (am T-Portal etwa die Schleppverluste des Getriebes, dann der
+  Durchhang des Trägers; die Resonanz seines Riementrums ist eine Prüfung, die dann durchfällt): wie viel einer Grenze er allein verbraucht und welche Prüfung er am
+  meisten verschiebt. Die Anteile ergeben zusammen nicht die ganze Änderung, denn die Effekte wirken aufeinander;
+- auf der Fehlerausgabe, was sich nicht einschalten ließ und warum (ein anderer Effekt schließt es aus, ein Wert fehlt, die Maschine lehnt es
+  ab), und welche Effekte auf Schätzungen beruhen. Lies das, bevor du einem gekippten Urteil glaubst.
+
+Was eine Entscheidung ist und keine Physik, bleibt, wie es in der Konfiguration steht: Input Shaping, Eckenverschleifen, Kerbfilter,
+lastseitiger Geber, rückspeisende Versorgung, Antriebsüberwachung, Kollisionsprüfung. `sim-cli report MASCHINE --full-physics` nimmt die Tabelle in
+den Bericht auf. In der App: Reiter Inbetriebnahme; in Python und über MCP `full_physics`.
 
 ## Einen Zyklus verkürzen
 
@@ -1490,7 +1585,8 @@ schlaff, während der Schlitten mit 10 m/s² nach rechts oben beschleunigte, was
 Seilkräfte im Band die Plattform mit Nutzlast halten, wird als außerhalb des kraftfähigen Arbeitsraums abgelehnt. Die
 Seile dehnen sich mit EA / l, daher ändern sich Steifigkeit und Eigenfrequenzen über den Arbeitsraum (`sim-cli modes`):
 24,6 Hz in der Mitte des ebenen Roboters. Die Seile des räumlichen laufen von Ecke zu Ecke und halten wenig Moment:
-schon Drehungen von 0,05 rad bringen einige nahe an die Obergrenze des Bands, und seine Plattform steht in den
+schon Drehungen von 0,04 rad bringen einige an die Obergrenze des Bands. Darum darf er sich um 0,035 rad drehen (an der
+Obergrenze hätten die Haltebremsen der Motoren keine Reserve, `brake-reserve`). Seine Plattform steht in den
 Verweilzeiten bis zu 1,03 mrad neben ihrer Orientierung (`settling-angle`, gegen 2 mrad; ihre Lage 0,04 mm daneben,
 gegen 1 mm).
 
@@ -1568,6 +1664,19 @@ das Ersatzschaltbild (`resistance_ohm`, `rotor_resistance_ohm`, `magnetizing_ind
 manche Hersteller veröffentlichen es für eine Baureihe, sonst muss es geschätzt werden (die Dateien sagen, welche Werte,
 und begrenzen sie).
 
+**Ein Katalogmotor in beiden.** `--motor` benennt dort einen Schrittmotor von Festo oder einen Asynchronmotor von Siemens,
+und `search` probiert alle an dem Zyklus (ein Schrittmotor mit 5,4 A braucht einen größeren Antrieb als die 4,2 A der
+Datei, sonst fällt `drive-current` durch):
+
+```text
+$ sim-cli verdicts --machine-file machines/stepper-axis.toml --motor EMMT-ST-57-M --set ratings.drive_rated_current_a=6
+$ sim-cli search --machine-file machines/induction-lift.toml
+```
+
+Beim EMMT-ST nimmt die Prüfung des Kippmoments die Drehmomentkurve von Festo. Für den 1LE1003 druckt Siemens kein
+Ersatzschaltbild: Es ist aus dem Typenschild berechnet und als Schätzung gekennzeichnet (siehe
+[den Katalog](../catalogue.md#couplings-brakes-pinions-valves-and-the-rest), englisch).
+
 ## Eine pneumatische Achse neben einer Servoachse auslegen
 
 Bestückautomaten heben oft mit einem Pneumatikzylinder, während Servoachsen verfahren. Eine Maschinendatei fügt ihn mit
@@ -1605,7 +1714,8 @@ Schritt zu klein ist, wird mit `error-cylinder-unstable` abgelehnt; die Meldung 
 er braucht (`sim.substeps`).
 
 Festo druckt für kein VUVG-Ventil C und b; die des ausgelieferten Ventils sind aus seinem Normalnenndurchfluss
-geschätzt. Der Zylinder wirkt nicht auf die Achse zurück, die ihn trägt (seine Masse gehört in die des Schlittens), und
+geschätzt. Ein VUVS-L oder MPYE mit Namen (`--valve VUVS-L20-M52-MD-G18-F7`) bringt gedruckte Werte mit. Der Zylinder
+wirkt nicht auf die Achse zurück, die ihn trägt (seine Masse gehört in die des Schlittens), und
 ein Proportionalventil gibt es noch nicht.
 
 ## Mit einer Kraft pressen oder auf einen Anschlag fahren
@@ -1663,8 +1773,8 @@ shape_moves = true            # der Eingangsformer beruhigt die Flüssigkeit
 ```
 
 `verdicts` beurteilt dann die höchste Welle am Rand (`liquid-spill`). Ein Becher von 100 mm, 100 mm hoch mit Wasser gefüllt, schwingt mit
-3,0 Hz: Eine Fahrt, die mit 1,8 m/s² anläuft, treibt die Welle 17 mm hoch, dieselbe darauf geformte Fahrt 9 mm. Das kostet Zeit: Die
-geformte Fahrt dauert bis zu einer Schwingung länger. Die Nutzlast muss die Flüssigkeit enthalten. Wo das endet, steht unter
+3,0 Hz: Eine Fahrt, die mit 1,8 m/s² anläuft, treibt die Welle 16 mm hoch, dieselbe darauf geformte Fahrt 9 mm. Das kostet Zeit: Die
+geformte Fahrt dauert bis zu einer Schwingung länger. Die Nutzlast muss die Flüssigkeit enthalten. Die Flüssigkeit drückt auch auf die Maschine zurück; ihr Schwingen steckt in den Momenten der Motoren. Wo das endet, steht unter
 [Liquids](../model-reference.md#liquids): Wellen über einem Zehntel der Gefäßbreite gelten nie als sicher.
 
 ## Einen Wickler auslegen
@@ -1866,43 +1976,88 @@ Den Zyklus (oder eine Bahn, `--path DATEI`) an vielen Zeitpunkten anhalten und s
 $ sim-cli stop t-gantry --category 1 --points 3
 moment,trigger[s],tool_distance[m],stop_time[s],stood,peak_deceleration[m/s2],hard_stop,peak_dc_link[V],braking_resistor_energy[J],tripped,x_distance[m],z_distance[m]
 grid,0.0000,0.000001,0.0000,true,0.242,false,155.14,0.0000,false,0.000000,0.000001
-grid,2.0263,0.025459,0.6373,true,43.268,false,184.40,0.0000,false,0.025459,0.000118
-energy,2.0800,0.026013,0.6344,true,38.664,false,188.91,0.0000,false,0.026013,0.000128
-fastest_x,2.0860,0.026013,0.6148,true,38.169,false,189.43,0.0000,false,0.026013,0.000117
-grid,4.0527,0.000247,0.0358,true,18.033,false,224.03,0.0000,false,0.000057,0.000246
-fastest_z,4.3240,0.006421,0.0982,true,27.575,false,176.03,0.0000,false,0.000098,0.006420
-worst,2.0800,0.026013,0.6344,true,38.664,false,188.91,0.0000,false,0.026013,0.000128
-Ungünstigster Stopp: ausgelöst bei 2.0800 s (energy)
+grid,2.0263,0.025451,0.0679,true,41.153,false,184.25,0.0000,false,0.025450,0.000147
+fastest_x,2.0800,0.026015,0.0687,true,39.599,false,188.47,0.0000,false,0.026015,0.000155
+grid,4.0527,0.000246,0.0053,true,18.031,false,224.02,0.0000,false,0.000062,0.000246
+fastest_z,4.3240,0.006424,0.0308,true,27.401,false,175.76,0.0000,false,0.000115,0.006424
+worst,2.0800,0.026015,0.0687,true,39.599,false,188.47,0.0000,false,0.026015,0.000155
+Ungünstigster Stopp: ausgelöst bei 2.0800 s (fastest_x)
 Bewertung des Stopps: stop-dc-link: 224.0 / 257.6 ok
 ```
 
 - Die Stoppkategorien sind die der IEC 60204-1, wie ein Servoantrieb sie ausführt (`--category`, ohne Angabe 0): **0** nimmt das Moment sofort weg (STO, wie `--disable-at`): die Achsen trudeln aus, bis die Haltebremsen halten. **1** bremst jeden Antrieb an seiner Schnellhalterampe (`drive.off3_ramp_s`, die Zeit ab Nenndrehzahl) mit seinen Moment- und Stromgrenzen, Zwischenkreis und Bremschopper wirken wie bei jeder Fahrt; stehen alle, fallen die Bremsen ein und das Moment geht weg, oder wenn `drive.ss1_time_s` (0,5 s) vorher abläuft. **2** bremst die geplante Bewegung mit den Beschleunigungsgrenzen der Achsen in ihrer Fahrtrichtung ab und hält dort mit Moment.
 - Die Zeitpunkte: wo jede Achse am schnellsten ist (`fastest_x`), wo die kinetische plus potentielle Energie am größten ist (`energy`), und `--points` Zeitpunkte gleichmäßig über den Durchlauf (`grid`, ohne Angabe 20). Die letzte Zeile wiederholt den ungünstigsten, den Stopp, nach dem das Werkzeug am weitesten kam.
-- Je Stopp: wie weit das Werkzeug von dort kam, wo es beim Auslösen war (das Weiteste, über die Achsen in Metern), und jede Achse, die Zeit, bis jede Achse unter einem Hundertstel ihrer Höchstgeschwindigkeit bleibt, die größte Verzögerung über 1 ms, ob eine Achse in ihren Endanschlag fuhr, die höchste Zwischenkreisspannung, die Energie im Bremswiderstand und ob ein Antrieb auf Überspannung abschaltete (er trudelt dann aus wie in Kategorie 0).
+- Je Stopp: wie weit das Werkzeug von dort kam, wo es beim Auslösen war (das Weiteste, über die Achsen in Metern), und jede Achse, die Zeit, bis jede Achse unter 10 mm/s bleibt (eine drehende unter 0,01 rad/s; `safety.standstill_speed_m_s`, `_rad_s`) oder nur noch um weniger als 1 mm (1 mrad; `safety.standstill_window_m`, `_rad`) an Riemen und Bremse schwingt, die größte Verzögerung über 1 ms, ob eine Achse in ihren Endanschlag fuhr, die höchste Zwischenkreisspannung, die Energie im Bremswiderstand und ob ein Antrieb auf Überspannung abschaltete (er trudelt dann aus wie in Kategorie 0).
 - `stopping-distance` beurteilt den ungünstigsten gegen `ratings.max_stopping_distance_m`, das man in einer Konfigurationsdatei unter `[ratings]` ergänzt (`--config`), und fällt durch, wenn ein Stopp an den Endanschlag einer Achse fährt (der Weg wird dort verkürzt) oder innerhalb seines Horizonts (Spalte `stood`: dreimal das Längere aus der längsten AUS3-Rampe der Antriebe von ihren Drehzahlen beim Auslösen plus der Einfallverzögerung der Bremsen und der längsten Geschwindigkeit durch Beschleunigungsgrenze einer Achse, dem Bremsen eines Stopps der Kategorie 2; mindestens 3 s; dann 0,1 s mehr, die jede Achse langsam bleiben muss) nicht zum Stehen kommt; `stop-dc-link` (mit `effects.dc_link`) fällt durch, wenn ein Stopp einen Antrieb abschaltet oder nicht endet.
 - Eine hängende Achse fällt, solange ihre Bremse einfällt: mit `effects.brake_delay` (voreingestellt aus) brauchen die Bremsen `brake.engage_delay_s` (0,03 s, geschätzt) zum Halten und `brake.release_delay_s` (0,06 s) zum Lüften. Am T-Portal in Kategorie 0 (`sim-cli stop t-gantry --points 3 --set effects.brake_delay=true`) kommt das Werkzeug beim ungünstigsten Stopp dann 31,0 mm statt 9,5 mm weit, angehalten dort, wo Z am schnellsten ist, 8,6 mm statt 1,4 mm.
+- **Der schlimmste Stopp innerhalb der Grenzen** (`--worst`): die Nutzlast von null bis voll, dazu Reibung, Bremsmoment und Bremsverzögerung zwischen ihren `[bounds]`, jedes einzeln am unteren und am oberen Ende, dann alles Ungünstige zusammen. Eine Haltebremse ohne eigene Grenzen zählt bis hinunter zu 80 % ihres Moments (`safety.brake_torque_low_share`). Dann kommt eine Zeile je Größe statt einer je Stopp, und welche Werte den längsten und den weitesten Stopp ergaben (die fünf wichtigsten mit Namen). Eine Suche, kein Beweis. `--bands` zieht alles Unsichere `--samples`-mal (20) zwischen seinen Grenzen und nennt je Zeile den kleinsten und größten Wert; `--report DATEI` schreibt die Zeilen als .pdf oder .html.
 - Ein einzelner Stopp: `sim-cli run t-gantry --cycle --stop-at 5.076 --stop-category 1` schreibt alle Signale um ihn herum. Aus Python hält `ks.Sim(config).stop(1)` eine schrittweise Simulation an, `enable()` schaltet sie wieder ein; der FMU-Eingang `command.stop_category` sagt, wie `command.enable` auf false die Antriebe anhält; über OPC UA hält 0, 1 oder 2 in `command.stop_category` die Maschine an.
 - Was es nicht kennt: Kategorie 2 bremst in Fahrtrichtung, nicht entlang einer gekrümmten Bahn; keine Ruckbegrenzung im Stopp; eine Verzögerung für alle Bremsen; noch nichts ist mit einem gemessenen Stopp verglichen (siehe [Validierung](../validation.md#stops-and-brake-delays)).
 
 ### Wie weit muss das Lichtgitter weg sein?
 
 `sim-cli safety delta-d3 --set 'safety.device="scanner"' --set safety.detection_capability_m=0.07 --lang de` hält den Zyklus an vielen Stellen an, nimmt den
-längsten Halt, zählt die Reaktionszeiten von Schutzeinrichtung, Sicherheitssteuerung und Antrieben dazu und nennt den Abstand nach
-ISO 13855:2010 für Lichtgitter, Scanner, Zweihandschaltung oder verriegelte Schutztür. Mit `safety.distance_m` prüft es einen Abstand, wie er
-eingebaut ist. Die Schlüssel stehen in [`[safety]`](../config-reference.md#safety-wiring-and-cabinet). In der App ist es der erste Teil des Reiters
-Inbetriebnahme, in Python `safety`, über MCP `safety_distance`.
+längsten Halt innerhalb der Grenzen von Nutzlast, Reibung und Bremsen (wie `stop --worst`; `--nominal` nimmt die Konfiguration, wie sie ist), zählt die
+Reaktionszeiten von Schutzeinrichtung, Sicherheitssteuerung und Antrieben dazu und nennt den Abstand nach ISO 13855 für Lichtgitter, Scanner,
+Zweihandschaltung oder verriegelte Schutztür. `safety.edition` wählt die Ausgabe 2010 oder 2024, diese soweit öffentliche Quellen ihre Formeln
+nennen. Mit `safety.curtain_top_m` und `safety.hazard_height_m` beurteilt es auch das Übergreifen der Oberkante und nimmt den größeren Abstand;
+ohne sie sagt das Ergebnis, dass das offen ist. Ein Zaun ohne Angabe zu seinen Öffnungen zählt mit 0,85 m, einer Armlänge; hat er keine,
+schreiben Sie `safety.guard_reach_m = 0.0`. Mit `safety.distance_m` prüft es einen Abstand, wie er eingebaut ist. Zieht die Schwerkraft an einer
+Achse, vergleicht es auch die Haltebremse mit ihrer Last. Die Schlüssel stehen in [`[safety]`](../config-reference.md#safety-wiring-and-cabinet).
+
+Jede Einstellung, die Sie nicht angegeben haben, wird mit dem Wert genannt, der dafür gilt. `--bands` nennt dazu den kleinsten und größten Wert jeder Zeile. In
+der App ist es der erste Teil des Reiters Inbetriebnahme, in Python `safety` und `stopping`, über MCP `safety_distance` und `stopping_time`.
 
 **Das ist eine Schätzung für die Aufstellung, kein Sicherheitsnachweis.** Der Nachweis braucht die an der fertigen Maschine gemessene Nachlaufzeit und
-eine Risikobeurteilung, und die Ausgabe 2024 der Norm kennt weitere Zuschläge, die hier fehlen.
+eine Risikobeurteilung.
+
+### Hält die Haltebremse?
+
+`verdicts` beurteilt jede Haltebremse an einer Achse, an der die Schwerkraft zieht, mit `brake-reserve`: das Moment in Ruhe in der ungünstigsten Pose
+samt Nutzlast gegen das kleinste Bremsmoment (seine `[bounds]`, sonst 80 % davon) geteilt durch eine Reserve von 1,3, das Prüfmoment aus dem
+DGUV-Blatt FBHM-005 für vertikale Achsen. `safety.brake_reserve` und `safety.brake_torque_low_share` ändern beides.
+
+### Welchen Performance Level braucht der Stopp?
+
+`sim-cli performance delta-d3 --lang de` berechnet den Performance Level, den das Risiko von der Stoppfunktion verlangt (S, F und P der
+ISO 13849-1), und den, den ihre drei Teile hintereinander erreichen: Sensor, Logik und Abschalten. Jedes Teil hat die Ausfälle pro Stunde vom
+Hersteller (`pfh_per_h`) oder seine Kategorie, die mittlere Zeit bis zum gefährlichen Ausfall oder B10d-Zyklen, den Diagnosedeckungsgrad und die
+Punkte gegen gemeinsame Ursachen. Die Schlüssel stehen in [`[stop_function]` und den Teilen](../config-reference.md#stop-function). Es sagt auch, wann Verschleißteile zu tauschen sind.
+**Eine Schätzung für die Auslegung, kein Nachweis:** Software, systematische Ausfälle und die Validierung sind nicht betrachtet. In der App im Reiter
+Inbetriebnahme, in Python `performance_level`, über MCP `performance_level`.
+
+### Wie genau die Maschine gebaut werden muss
+
+`sim-cli tolerances delta-linear --lang de` sagt, wie weit das Werkzeug danebensteht, weil keine Stange genau so lang ist wie auf der Zeichnung, kein Nullpunkt genau sitzt und keine Achse genau rechtwinklig steht. Der Befehl zieht 2000
+Maschinen innerhalb ihrer Toleranzen und nennt das Mittel und was 95 % und 99,7 % von ihnen einhalten: am Start des Zyklus, an 20 Posen und über den Arbeitsraum. Dann steht da, welche Toleranz den größten Anteil hat: Diese enger zu
+machen lohnt sich, die anderen nicht.
+
+```toml
+[tolerances]
+class = "f"                   # Längen ohne eigene Angabe: ISO 2768-1 fein
+zero_m = 5.0e-5               # wie genau die Schlitten auf null gestellt sind
+[[tolerances.of]]
+key = "geometry.rod_m"        # ein Maß mit eigener Toleranz
+plus_minus = 5.0e-5
+```
+
+Was fehlt, wird geschätzt und im Ergebnis genannt; alle Schlüssel stehen unter [`[tolerances]`](../config-reference.md#tolerances) (englisch). `--poses` und `--samples` ändern, wie viel probiert wird. Die Zahl gilt für die Maschine, wie sie montiert ist, ohne Last,
+Wärme und Spiel: Was die Teile unter Last nachgeben, steht in `verdicts` und `error-budget`, und mit einer Tabelle `[tolerances]` in der Konfiguration zeigt `error-budget` auch diesen Fehler daneben. Eine vermessene und
+[kalibrierte](#die-echten-armlängen-und-nullpunkte) Maschine ist besser. In der App: letzter Teil des Reiters Inbetriebnahme; in Python und über MCP `tolerances`.
 
 ### Leitungen, Absicherung und Schaltschrank
 
 `sim-cli electrics delta-d3 --lang de` geht mit den Strömen Ihres Zyklus von den Motoren zurück zum Netz: Querschnitt jeder Motorleitung,
 Spannungsabfall und was die Leitung vom Moment bei Drehzahl übrig lässt, Netzstrom, Sicherung, Zuleitung und wie warm der Schrank wird, mit dem nötigen
-Lüfter oder Kühlgerät, wo es zu warm ist. Längen, Verlegeart, Netz und Schrank stehen in
-[`[wiring]` und `[cabinet]`](../config-reference.md#safety-wiring-and-cabinet). Umrichter aus dem Katalog zählen mit ihrer gedruckten Verlustleistung, andere mit
-einem Anteil ihrer Leistung; das Ergebnis sagt das. Nicht abgedeckt: Kurzschlussstrom und Abschaltzeiten, EMV, Steuerleitungen. In der App im
-Reiter Inbetriebnahme, in Python `electrics`, über MCP `cables_and_cabinet`.
+Lüfter oder Kühlgerät, wo es zu warm ist. Der Netzstrom ist das, was die simulierten Gleichrichter ziehen; ohne simulierten Zwischenkreis zählt
+jeder Antrieb für sich, weil sein Gleichrichter nichts zurückgibt. Der Leitungsschutzschalter wird nach dem Effektivstrom, nach seiner Sofortauslösung
+und nach der Wärme seines Bimetalls über den Durchlauf gewählt. Beurteilt werden auch die Länge der Motorleitung gegen die Grenze des
+Antriebs, das Moment der Motoren in ihrer Luft und Höhe, der Strom beim Einschalten, der Kurzschluss am Schrank, wie schnell ein Erdschluss
+abgeschaltet ist und welche Leitung ihn übersteht. Die Verzerrung des Netzstroms steht mit und ohne Drossel da. Längen, Verlegeart, Netz und
+Schrank stehen in [`[wiring]` und `[cabinet]`](../config-reference.md#safety-wiring-and-cabinet). Umrichter aus dem Katalog zählen mit ihrer
+gedruckten Verlustleistung, andere mit 25 W und 10 W je Ampere, einer Schätzung, die das Ergebnis nennt, wie jede nicht angegebene Einstellung. `--bands`
+nennt dazu den kleinsten und größten Wert jeder Zeile. Nicht abgedeckt: EMV, Steuerleitungen und die eigenen Tabellen der Schalter- und Leitungshersteller. In
+der App im Reiter Inbetriebnahme, in Python `electrics`, über MCP `cables_and_cabinet`.
 
 ## Wie genau und wiederholbar ist eine Achse?
 
@@ -1922,6 +2077,7 @@ Accuracy along ISO 230-2, axis z [m]: B 1.360e-5, R 1.362e-5, E 1.473e-5, M 1.46
 Accuracy at the tool along ISO 9283, over the axes in metres: AP 5.625e-5, RP 1.565e-7, vAP 2.618e-5 (...)
 ```
 
+- `--bands` nennt dazu den kleinsten und größten Wert jeder Größe aus Läufen, in denen alles Unsichere zwischen seinen Grenzen liegt (`--samples`, 20), `--report DATEI` schreibt sie als .pdf oder .html; beide geben eine Zeile je Größe. In der App: Reiter Inbetriebnahme.
 - Der Ablauf (`sim_components::accuracy::study`): je Achse `--points` Ziele (5) gleichmäßig über die mittleren 80 % ihres Hubs, die anderen Achsen in der Startlage; der lineare Zyklus der ISO 230-2 `--repeats`-mal (5): aufwärts durch alle Ziele, jedes von unten angefahren, dann abwärts, jedes von oben, mit einem Überlauf von 5 % des Hubs vor dem ersten Ziel jedes Durchgangs. An jedem Ziel ruht die Maschine `--dwell` Sekunden (0,3); gemessen wird die wirkliche Lage des Werkzeugs, gemittelt über das letzte Zehntel davon. Nicht erreichbare Ziele fallen weg; der ganze Test läuft in einer Simulation, die Teile erwärmen sich also dabei.
 - Je Ziel die mittlere Abweichung (wirklich minus Ziel) und ihre Standardabweichung von unten (`up`) und von oben (`down`) und ihre Differenz, die Umkehrspanne. Je Achse die Kennwerte der ISO 230-2: B größte Umkehrspanne, R beidseitige Wiederholpräzision, E systematische Abweichung, M Spanne der mittleren beidseitigen Abweichung, A Positionsgenauigkeit. Am Werkzeug, über die Achsen in Metern, die der ISO 9283: AP Posegenauigkeit, RP Pose-Wiederholgenauigkeit, vAP Abstand der Schwerpunkte beider Anfahrrichtungen.
 - Was das Werkzeug versetzt: alles, was die Simulation hat: Spiel, Verdrehung des Getriebes und Dehnung des Riemens unter der Last in Ruhe, Nachgiebigkeit von Führung und Gestell, der Schritt des Gebers, Sensorrauschen (`effects.sensor_noise`, in den mitgelieferten Konfigurationen aus, die Wiederholpräzision dort ist also allein die Umkehrspanne), die Reibung dort, wo die Achse zur Ruhe kommt. Am T-Portal steht die Z-Achse unter ihrem eigenen Gewicht am Riemen 52 µm zu tief; an der Einzelachse geben die 3 Winkelminuten Spiel des Getriebes 17 µm der 29 bis 52 µm Umkehrspanne (`sim-cli accuracy single-axis --points 3 --repeats 2`).
@@ -2023,21 +2179,23 @@ parts-missed,,0,0,ok,1/min,fixed,
 
 ```text
 $ sim-cli line examples/line.toml --full 5 --lang de
-way,kind,name,parts,lost,picked,picks_per_min,busy,pass_s
-quick,belt,in,5397.0,5.2,,,,
-quick,machine,first,,,3769.6,62.83,0.9861,0.9418
-quick,machine,second,,,1622.6,27.04,0.4247,0.9426
-Teile, die niemand genommen hat (95 % Vertrauen): 0.10 % ± 0.05 %
-Griffe je Minute, alle Maschinen zusammen: 89.9 ± 0.8
+way,kind,name,parts,lost,picked,picks_per_min,busy,pass_s,down,blocked,starved,oee
+quick,belt,in,5397.0,5.2,,,,,,,,
+quick,machine,first,,,3769.6,62.83,0.9861,0.9418,0.0000,0.0000,0.0139,0.9513
+quick,machine,second,,,1622.6,27.04,0.4247,0.9426,0.0000,0.0000,0.5753,0.4095
+Teile, die niemand genommen hat (95 % Vertrauen): 0.10 % (0.05 bis 0.15 %)
+Griffe je Minute, alle Maschinen zusammen: 89.9 (89.1 bis 90.7)
 ...
 Kleinster Abstand zweier Maschinen: first / second: 457 mm (1.85 s)
 ```
 
 - **Der schnelle Weg** springt mit der Bewegungsplanung der Maschinen selbst von Durchlauf zu Durchlauf: acht Läufe zu je einer Stunde in einigen Sekunden. Jeder Lauf hat andere Teile; genannt wird der Mittelwert mit seinem 95-%-Vertrauensbereich. `--repeats` und `--time` ändern Anzahl und Dauer.
 - **`--full S`** simuliert außerdem jede Maschine S Sekunden lang voll, alle im Gleichschritt: der kleinste Abstand zweier Maschinen, Effektivwert und Spitze jedes Motormoments. Die Durchläufe beider Wege stimmen auf 2 % überein.
-- **`--size`** probiert die Anzahlen, Abstände und Bandgeschwindigkeiten aus `[size]` der Datei und nennt die wenigsten Maschinen, die höchstens den Anteil `max_loss` der Teile verlieren; `--write DATEI` schreibt diese Linie. Verliert jede zu viel, ist der Rückgabewert 1.
+- **`--size`** probiert die Anzahlen, Abstände und Bandgeschwindigkeiten aus `[size]` der Datei und nennt die wenigsten Maschinen, die sicher (99 %) höchstens den Anteil `max_loss` der Teile verlieren; `--write DATEI` schreibt diese Linie. Jede Linie bekommt weitere Läufe, höchstens 48, bis ihr Bereich auf einer Seite von `max_loss` liegt; eine, die dann noch offen ist, wird als unentschieden genannt und nicht genommen. Passt keine, ist der Rückgabewert 1. Eine Linie mit Puffern wird nicht ausgelegt. Ein Lauf dauert zehn Minuten, mit Störungen fünf ihrer Abstände und höchstens 28 Stunden.
 - In der App hat der Reiter Auslegung den Abschnitt *Eine Linie aus mehreren Maschinen*: dieselben Zahlen, und *Voll simulieren* zeichnet die Linie auf und spielt sie in der 3D-Ansicht anstelle der Maschine ab. Das dauert länger als die gezeigte Zeit, deshalb eine Aufzeichnung und kein Livebild.
-- Nicht dabei: ein gemeinsamer Zwischenkreis, Puffer zwischen Bändern und Störzeiten.
+- **Puffer und Störungen**: Eine Maschine mit `into` legt in einen `[[buffer]]` ab und wartet, wenn er voll ist; eine mit `from` nimmt daraus und wartet, wenn er leer ist. Mit `mtbf_s` und `mttr_s` fällt eine Maschine zufällig aus: im Mittel nach so viel Laufzeit und für so lange (1 bis 1e9 s und 1 bis 1e6 s). Die Spalten zeigen, womit jede Maschine ihre Zeit verbringt: Arbeit `busy`, Störung `down`, blockiert `blocked`, ohne Teile `starved`, dazu `oee`, ihre Griffe im Verhältnis zu denen einer Maschine, die nie steht. In [`examples/line-buffer.toml`](../../examples/line-buffer.toml) stehen zwei Deltas mit einem Puffer dazwischen. Wie oft Ihre Maschinen stehen, wissen nur Ihre eigenen Aufzeichnungen: Die Werte des Beispiels sind erfunden.
+- **Wie sicher das ist**: Hinter jedem Mittelwert steht der Bereich, in dem der wahre Wert mit 95 % Vertrauen liegt. Läufe ohne Verlust beweisen nicht, dass nie etwas verloren geht; der Bereich endet dann dort, was sie ausschließen können. Ein einzelner Lauf (`--repeats 1`) hat keinen Bereich, und der Text sagt es.
+- Nicht dabei: ein gemeinsamer Zwischenkreis, Ausschuss, geplante Pausen und Teams, die nur eine Maschine zugleich reparieren.
 
 Die Schlüssel der Datei stehen im [englischen Handbuch](../user-guide.md#a-line-of-several-machines).
 
@@ -2254,6 +2412,22 @@ Kein direkter Parameter, als `none` gelistet, und warum: `current_kp_v_a` (die V
 
 Ein Beispiel von Hand: mit `drive.kv_1_s` 50 1/s an einer S120 ist p2538 gleich 50 / 16,667 = 3,0; mit einer Kerbe von 60 Hz und einer Bandbreite von 20 Hz sind p1658 und p1660 gleich 60 Hz und p1659 gleich 20 / (2 × 60) = 0,167. `--set` gilt wie bei jedem Befehl über den aufgelösten Bauteilen: `--set drive.velocity_kp_nm_s_rad=0.3` zeigt 0,3 in der Liste, wo ein Motor per Name seine Verstärkung nachgeführt bekäme.
 
+### Alle Regelkreise zusammen
+
+`margins` öffnet einen Kreis und lässt die anderen geschlossen. Ziehen mehrere Motoren an derselben Sache, kann jeder Kreis allein gut
+aussehen und die Maschine trotzdem nah an der Grenze sein. `sim-cli coupled-margins MASCHINE` misst alle Kreise zusammen, in jeder Pose
+des Zyklus:
+
+- `mimo_stable`: 1, wenn die Maschine mit allen geschlossenen Kreisen stabil ist.
+- `mimo_disk_margin`, als Verstärkung und Phase `mimo_gain_margin` und `mimo_phase_margin`: um wie viel sich alle Kreise gleichzeitig ändern
+  dürfen, jeder auf seine Art, ohne dass die Maschine instabil wird. Bei einer gekoppelten Maschine zählen diese.
+- `mimo_common_gain_margin`, `mimo_common_phase_margin`: dasselbe, wenn sich alle Kreise gleich ändern.
+- `mimo_sensitivity_peak`, `mimo_complementary_peak`: um wie viel eine Störung schlimmstenfalls verstärkt wird.
+
+`ratings.min_disk_margin` setzt, was mindestens nötig ist (0,67 sind 6 dB und 37° in jedem Kreis); ohne diesen Wert wird nur stabil oder
+nicht beurteilt. In der App: Reiter Inbetriebnahme; in Python `coupled_margins`, über MCP `stability_of_all_loops`.
+[So wird gemessen](../model-reference.md#all-loops-together).
+
 ### Einen eigenen Regler am linearen Modell entwerfen
 
 `sim-cli linearise single-axis --out achse.m` schreibt die Mechanik der Maschine um die Ruhelage als ẋ = A x + B u, y = C x + D u: hinein gehen
@@ -2282,6 +2456,7 @@ mit Vorzeichen, sodass die Zeilen und die Zeile `rest` den Fehler ergeben. Die A
   verteilt. Ist der Rest groß, sagen die Hebel mehr als die Anteile.
 - Zeilen mit `random` (Geberstufen, Rauschen, Nachschwingen am Halt) haben kein Vorzeichen und werden quadratisch addiert.
 - Bei einem Arm ist der Fehler der Weg des Werkzeugpunkts im Raum, aus welchem Gelenk er auch kommt.
+- Mit einer Tabelle `[tolerances]` in der Konfiguration zeigt die Zeile `geometry`, wie weit [die gebaute Maschine](#wie-genau-die-maschine-gebaut-werden-muss) dort danebenstehen kann. Sie zählt nicht zur Summe: Die simulierte Maschine ist genau ihre Zeichnung.
 
 ### Den Fehler eines wiederholten Zyklus weglernen
 
@@ -2480,7 +2655,7 @@ sim-cli measure meine-maschine --trace fit.csv --check check.csv --write abgegli
 ```
 
 gleicht Reibung und Massen an der ersten Aufzeichnung ab und sagt, wie weit die Momente des Modells bei der zweiten danebenliegen, die es nicht kennt, vorher und
-nachher. `--map` liest den eigenen Export eines Antriebs, wie bei `fit`. Über 10 % des Spitzenmoments einer Aufzeichnung fällt
+nachher. `--map` liest den eigenen Export eines Antriebs, wie bei `fit`. Ein gleichbleibender Zug an einem Motor, durch ein Kabel oder eine Feder, wird gefunden und mit seiner Größe genannt. Über 10 % des Spitzenmoments einer Aufzeichnung fällt
 das Modell durch, und wo die Gegenprobe schlechter wurde, wird nichts übernommen. Wie die Achsen aufeinander wirken, prüft nur eine Aufzeichnung, die sie gemeinsam bewegt: den eigenen
 Zyklus, leer gefahren, als weiteres `--check` angeben. Am Ende steht, ob die Momentreserve im Zyklus das Doppelte dieses Fehlers
 deckt. In der App: Reiter Inbetriebnahme; in Python `measuring_runs` und `measure`. Wie man gut misst, steht in
@@ -2502,7 +2677,7 @@ sim-cli calibrate delta-linear --poses posen.csv --write kalibriert.toml --repor
 nennt die Länge jedes einzelnen Arms, die Gelenkorte und den Nullpunkt jedes Motors mit Standardfehler, dazu den Lagefehler vorher und nachher. Ein
 Fünftel der Posen bleibt aus dem Abgleich heraus und wird nur geprüft. Auch das Koordinatensystem des Messgeräts wird bestimmt; `--known-frame` sagt, dass es das der Maschine ist. Auch Arme werden in
 Werkzeugkoordinaten gemessen. Eine einzige schlechte Messung verfälscht alle Werte: Eine Pose weit neben den anderen wird genannt. Wurden die zurückgehaltenen Posen nicht besser, wird nichts übernommen. Ein Maß, das
-die Posen nicht von einem anderen trennen können, wird genannt und nicht geraten. Die Konfiguration hat ein Maß für alle Arme und bekommt den Mittelwert; die einzelnen Längen und die Nullpunkte gehören in Ihre Steuerung. Nicht gefunden werden schiefe Gelenke, Durchbiegung unter Last und Längen aus einer
+die Posen nicht von einem anderen trennen können, wird genannt und nicht geraten. Die Konfiguration hat ein Maß für alle Arme und bekommt den Mittelwert; die einzelnen Längen und die Nullpunkte gehören in Ihre Steuerung. Einen Nullpunkt **addiert** man zum Geberwinkel: wahrer Winkel = Geberwinkel + Nullpunkt. Eine Änderung, die kleiner ist als ihr eigener Standardfehler, wird genannt: Sie kann bloßes Messrauschen sein. Längen und Winkel zählen danach, wie genau jede Art gemessen wurde. Nicht gefunden werden schiefe Gelenke, Durchbiegung unter Last und Längen aus einer
 URDF-Datei (deren Nullpunkte schon). In der App: Reiter Inbetriebnahme; in Python `calibration_poses` und `calibrate`, über MCP
 `calibrate_geometry`.
 
@@ -2862,6 +3037,8 @@ Das Fenster hat oben eine Leiste (Maschine, Sprache, Ablauf, Einheiten, Farbsche
 **Verformungen.** Der Faktor, um den Verformungen größer gezeichnet werden, gilt für alles, was sich im Modell der Maschine biegt, dehnt, verdreht oder durchhängt, und ebenso für die Marke des Werkzeugs, seinen Weg und die Pfeile.
 
 **Was nur gezeichnet ist.** Motorkabel, Schläuche, Energieketten, Kupplungen, Lagerböcke, Halter und Endanschläge zeigen, wie eine echte Maschine aussieht; das Modell kennt sie nicht. Sie sind im CAD-Export enthalten, aber keine Prüfung von Hindernissen, Abständen oder Eigenkollision zählt sie mit. Wo die Konfiguration keine Maße nennt, richten sie sich nach den Teilen daneben.
+
+**Worauf das Fenster wartet.** Der Teil der App, der das Fenster zeichnet, rechnet nichts Längeres selbst. Eine gewählte Maschine oder Datei, eine Lektion, ein Vorschlag und eine Änderung im Schema werden im Hintergrund vorbereitet: Die gezeigte Maschine läuft weiter, bis die andere ihren Platz einnimmt, ein drehendes Zeichen in der oberen Leiste sagt das, und „Abbrechen“ daneben behält die gezeigte Maschine. Änderungen und Starts in dieser Zeit werden nicht angenommen, denn sie gingen mit ihr verloren; eine Meldung sagt das. Anhalten wirkt weiterhin sofort. Tabellen und Bilder, die aus der Konfiguration berechnet werden (die Karte des Arbeitsraums, die Reibkurven, die Teileliste, der Körper dessen, was die Motoren können, die geplanten Zeiten der Segmente), zeigen nach einer Änderung die Werte von vorher, bis die neuen da sind, mit demselben Zeichen. Während Sie ein Ziel, einen Fehler oder einen Schieber ziehen, zählt nur die neueste Stellung: Die übersprungenen dazwischen werden nicht simuliert. Die Analysen nutzen alle Prozessoren bis auf drei (bei weniger als sechs die Hälfte) und lassen dem Fenster, dem Zeichnen und der Simulation den Vortritt. „Bildzeiten“ unter den Schaltern der Ansicht zeigt, wie lange die letzten 600 Bilder gedauert haben: den Median, die Zeit, in der 95 % und 99 % von ihnen blieben, und das längste, für das ganze Bild, die Arbeit des Fensters mit ihren drei Teilen (Simulationsdaten, Bedienfelder, 3D-Szene) und das Zeichnen.
 
 **Linkes Bedienfeld, von oben nach unten:**
 

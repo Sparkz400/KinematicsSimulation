@@ -11,12 +11,14 @@ cannot claim.
 from __future__ import annotations
 
 import difflib
+import inspect
 import json
 import math
 import os
 import shutil
 import sys
-from functools import partial
+import warnings
+from functools import partial, wraps
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +39,7 @@ MAX_ROWS = 25
 MAX_SESSIONS = 32  # a 33rd drops the least recently used (there is no tool to delete one)
 MAX_RUNS = 200  # optimise_cycle `runs` (default 40)
 MAX_POINTS = 20  # positioning_accuracy `points` (default 5)
+MAX_BANDS = 200  # runs over what is uncertain, for low and high
 MAX_REPEATS = 20  # positioning_accuracy `repeats` (default 5)
 
 ESTIMATES = (
@@ -59,6 +62,38 @@ mcp = MCPServer(
 )
 
 _sessions: dict[str, ks.Config] = {}
+
+
+def _tool(function: Any) -> Any:
+    """`mcp.tool()` for a function whose result also says what it was made with: the program's version and commit, the
+    catalogue's hash, and of a session's config its hash and how many of its values are assumed (tool made_with)."""
+
+    def traced(out: Any, arguments: dict[str, Any]) -> Any:
+        if not isinstance(out, dict) or "made_with" in out:
+            return out
+        made = ks.build()
+        if arguments.get("session") is not None:
+            of = _config(arguments["session"]).made_with()
+            made["config_sha256"] = of["config_sha256"]
+            made["assumed_values"] = len(of["assumed"])
+        return {**out, "made_with": made}
+
+    signature = inspect.signature(function)
+
+    if inspect.iscoroutinefunction(function):
+
+        @wraps(function)
+        async def call(*args: Any, **kwargs: Any) -> Any:
+            return traced(await function(*args, **kwargs), signature.bind(*args, **kwargs).arguments)
+
+    else:
+
+        @wraps(function)
+        def call(*args: Any, **kwargs: Any) -> Any:
+            return traced(function(*args, **kwargs), signature.bind(*args, **kwargs).arguments)
+
+    mcp.tool()(call)
+    return call
 
 
 # --- plain JSON ------------------------------------------------------------------------------------------------------
@@ -116,7 +151,9 @@ def _at_most(name: str, value: int, limit: int) -> None:
 
 
 def _store(name: str, cfg: ks.Config) -> str | None:
-    """Keeps `cfg` as session `name`, the most recently used; the session dropped to stay within MAX_SESSIONS, or None."""
+    """Keeps `cfg` as session `name`, the most recently used; the session dropped to stay within MAX_SESSIONS, or None.
+    Whatever way the config came about, the files it names are checked: every result of the session reads them."""
+    _check_files(cfg.named_files(), cfg.machine)
     _sessions.pop(name, None)
     dropped = next(iter(_sessions)) if len(_sessions) >= MAX_SESSIONS else None
     if dropped is not None:
@@ -264,7 +301,12 @@ def _file_allowed(value: str) -> bool:
     folder = os.environ.get("KINEMATICS_SIM_MCP_IN_DIR")
     if not folder:
         return False
-    try:  # a relative path is the server's working directory's, as the core opens it
+    try:
+        # A share or another drive is refused by its name: resolving it makes Windows sign in to the computer it names.
+        drive = lambda p: os.path.splitdrive(os.path.abspath(p))[0].casefold()  # noqa: E731
+        if drive(value) not in (drive(folder), drive(Path(folder).resolve())):
+            return False
+        # A relative path is the server's working directory's, as the core opens it.
         target = Path(value).resolve()  # follows links, so one pointing out of the folder is caught
         inside = target.is_relative_to(Path(folder).resolve())
         return inside and target.is_file() and target.stat().st_size <= MAX_INPUT_BYTES
@@ -272,78 +314,34 @@ def _file_allowed(value: str) -> bool:
         return False
 
 
-def _check_files(files: dict[str, Any], machine: str) -> None:
-    """Refuses (one fixed message) any file setting of `files` (key: value) that is not allowed."""
+def _check_files(files: list[tuple[str, str]], machine: str) -> None:
+    """Refuses (one fixed message) any file setting of `files` (key, value) that is not allowed."""
     try:
-        default = ks.Config(machine).leaves()
+        default = ks.Config(machine).named_files()
     except (KeyError, ValueError):  # a machine file's machine has no registered default
-        default = {}
-    for key, value in files.items():
-        if isinstance(value, str) and value and value != default.get(key) and not _file_allowed(value):
-            raise ToolError(FILE_REFUSED)
+        default = []
+    if any(value and (key, value) not in default and not _file_allowed(value) for key, value in files):
+        raise ToolError(FILE_REFUSED)
 
 
-def _file_settings(leaves: dict[str, Any]) -> dict[str, Any]:
-    return {k: v for k, v in leaves.items() if k.rsplit(".", 1)[-1].endswith("_file")}
+def _value_file_settings(value: Any, key: str = "") -> list[tuple[str, str]]:
+    """The file settings in a value for `key`, through tables and lists of any depth, as the core's `named_files` finds
+    them in the finished config: this runs before the value is assigned, which opens what it names."""
+    if isinstance(value, dict):
+        return [f for k, v in value.items() for f in _value_file_settings(v, f"{key}.{k}" if key else k)]
+    if isinstance(value, (list, tuple)):
+        return [f for item in value for f in _value_file_settings(item, key)]
+    named = isinstance(value, str) and key.endswith("_file") and not value.startswith("builtin:")
+    return [(key, value)] if named else []
 
 
-def _value_file_settings(values: dict[str, Any], prefix: str = "") -> dict[str, Any]:
-    """The file settings among `values` (dotted key: value), found through nested tables before anything assigns them."""
-    out: dict[str, Any] = {}
-    for k, v in values.items():
-        key = f"{prefix}{k}"
-        if isinstance(v, dict):
-            out.update(_value_file_settings(v, key + "."))
-        elif isinstance(v, list):  # an array of tables: the tables' keys are under the array's key
-            for item in v:
-                if isinstance(item, dict):
-                    out.update(_value_file_settings(item, key + "."))
-        elif key.rsplit(".", 1)[-1].endswith("_file"):
-            out[key] = v
-    return out
-
-
-def _toml_file_settings(text: str) -> dict[str, Any]:
-    """The file settings of TOML text, found before the core would open them while it reads the text."""
+def _toml_file_settings(text: str) -> list[tuple[str, str]]:
+    """The file settings of TOML text (a config, a task), also those its `set` lines write, as the core's own parser reads
+    them: taken before the core opens them while it reads the text."""
     try:
-        import tomllib
-    except ImportError:  # Python 3.10: no parser at hand, so any text that could spell a file key is refused
-        lower = text.lower()
-        if "_file" in lower or "\\u" in lower or "\\x" in lower:
-            raise ToolError(FILE_REFUSED) from None
-        return {}
-    try:
-        tree = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as e:
-        # Refused here: the core's parser may read what this one does not, and would then open what it names.
+        return ks.named_files(text)
+    except ValueError as e:
         raise ToolError(f"the TOML text could not be read: {e}") from None
-
-    def walk(node: Any, path: str) -> dict[str, Any]:
-        found: dict[str, Any] = {}
-        for k, v in (node.items() if isinstance(node, dict) else []):
-            here = f"{path}.{k}" if path else k
-            if isinstance(v, list):
-                found.update({a: b for item in v for a, b in walk(item, here).items()})
-            elif isinstance(v, dict):
-                found.update(walk(v, here))
-            elif k.endswith("_file"):
-                found[here] = v
-        return found
-
-    return walk(tree, "")
-
-
-def _task_file_settings(text: str) -> dict[str, Any]:
-    """The file settings of a task file's text: its own keys and those its `set` lines write ("a.b_file = ...")."""
-    found = _toml_file_settings(text)
-    try:
-        import tomllib
-    except ImportError:  # the text spells no file key (above), so its `set` lines do not either
-        return found
-    lines = tomllib.loads(text).get("set", [])
-    for line in lines if isinstance(lines, list) else [lines]:
-        found.update(_toml_file_settings(str(line)))
-    return found
 
 
 def _fmi_binaries() -> list[str]:
@@ -365,7 +363,7 @@ def _fmi_binaries() -> list[str]:
 # --- tools: machines and configs ------------------------------------------------------------------------------------
 
 
-@mcp.tool()
+@_tool
 def list_machines() -> dict[str, Any]:
     """Every machine the simulator has: id and name. Use the id in create_session or as `session` directly."""
     return {"machines": ks.machines(), "notes": ESTIMATES}
@@ -387,7 +385,7 @@ def _bounds(cfg: ks.Config) -> dict[str, list[float]]:
     return flat("", table)
 
 
-@mcp.tool()
+@_tool
 def describe_machine(session: str) -> dict[str, Any]:
     """What a machine (id) or a session's config is: name, motors, axes, parts, the settings that matter with units,
     and which values are estimates with their low and high bounds. Call it before changing a config."""
@@ -425,13 +423,14 @@ def describe_machine(session: str) -> dict[str, Any]:
     }
 
 
-@mcp.tool()
+@_tool
 def create_session(
     name: str, machine: str | None = None, toml: str | None = None, copy_of: str | None = None
 ) -> dict[str, Any]:
     """A named config kept in memory for this conversation: a machine's default (`machine`), TOML text of a config
     for `machine`, or a copy of another session (`copy_of`). An existing session of that name is replaced. At most
     32 sessions are kept: one more drops the least recently used."""
+    notes: list[str] = []
     if copy_of is not None:
         cfg = _config(copy_of).copy()
     elif machine is not None:
@@ -440,20 +439,33 @@ def create_session(
         if toml:  # before the core reads the text, which opens the files it names
             _check_files(_toml_file_settings(toml), machine)
         try:
-            cfg = ks.Config(machine, text=toml) if toml else ks.Config(machine)
+            with warnings.catch_warnings(record=True) as upgraded:  # what an older file was changed in
+                warnings.simplefilter("always")
+                cfg = ks.Config(machine, text=toml) if toml else ks.Config(machine)
         except (ValueError, KeyError) as e:
             raise ToolError(f"the TOML was refused: {e}") from None
+        notes += [str(w.message) for w in upgraded]
     else:
         raise ToolError("give `machine` (with optional `toml`) or `copy_of`")
     dropped = _store(name, cfg)
     out: dict[str, Any] = {"session": name, "machine": cfg.machine, "sessions": list(_sessions)}
     if dropped:
         out["dropped_session"] = dropped
-        out["notes"] = f"At most {MAX_SESSIONS} sessions are kept: {dropped!r}, the least recently used, is gone."
+        notes.append(f"At most {MAX_SESSIONS} sessions are kept: {dropped!r}, the least recently used, is gone.")
+    if notes:
+        out["notes"] = " ".join(notes)
     return out
 
 
-@mcp.tool()
+@_tool
+def made_with(session: str) -> dict[str, Any]:
+    """What a result of this session is made with, to trace and repeat it: the program's version and commit, the SHA-256
+    of the config's values, of the catalogue and of the files the config names, every assumed value (estimates and
+    placeholders), the values without a stated source, and the effects switched off."""
+    return {"made_with": _config(session).made_with(), "notes": ESTIMATES}
+
+
+@_tool
 def list_sessions() -> dict[str, Any]:
     """The sessions of this conversation, each with its machine and how many values differ from its default."""
     out = []
@@ -463,7 +475,7 @@ def list_sessions() -> dict[str, Any]:
     return {"sessions": out}
 
 
-@mcp.tool()
+@_tool
 def get_config(
     session: str, keys: list[str] | None = None, prefix: str | None = None, as_toml: bool = False
 ) -> dict[str, Any]:
@@ -491,7 +503,7 @@ def get_config(
     return {"values": values, **({"errors": errors} if errors else {})}
 
 
-@mcp.tool()
+@_tool
 def set_config_values(session: str, values: dict[str, Any]) -> dict[str, Any]:
     """Set values in a session by dotted path, e.g. {"mass.payload_kg": 3.5, "parts.motor": "1FK2104-5AK"}. All or
     nothing: if any key or value is refused, nothing changes and each refusal is listed with a suggestion."""
@@ -507,8 +519,6 @@ def set_config_values(session: str, values: dict[str, Any]) -> dict[str, Any]:
             errors.append(_key_error(trial, k, e))
     if errors:
         raise ToolError("nothing was changed. " + "; ".join(errors))
-    # After the values are in: a value may be a table with a file setting inside, which only the leaves show.
-    _check_files(_file_settings(trial.leaves()), trial.machine)
     _store(session, trial)
     return {"session": session, "set": {k: _plain(trial[k]) for k in values}}
 
@@ -524,7 +534,7 @@ def _diff(cfg: ks.Config, base: dict[str, Any] | None) -> dict[str, Any] | None:
     }
 
 
-@mcp.tool()
+@_tool
 def config_diff(session: str, against: str | None = None) -> dict[str, Any]:
     """What differs in a session from its machine's default config, or from another session (`against`)."""
     cfg = _config(session)
@@ -538,7 +548,7 @@ def config_diff(session: str, against: str | None = None) -> dict[str, Any]:
 # --- tools: faults ---------------------------------------------------------------------------------------------------
 
 
-@mcp.tool()
+@_tool
 def list_faults(session: str, top: int = 500) -> dict[str, Any]:
     """Every fault the machine takes: part and kind, whether this config takes it (`ok`), and if not why (an effect to
     switch on, config values it lacks, or a failure that is not modelled). Inject one with inject_fault."""
@@ -556,7 +566,7 @@ def _faults_of(cfg: ks.Config) -> list[dict[str, Any]]:
         return []
 
 
-@mcp.tool()
+@_tool
 def inject_fault(
     session: str, part: str, kind: str, severity: float = 1.0, start_s: float = 0.0, ramp_s: float = 0.0
 ) -> dict[str, Any]:
@@ -579,7 +589,7 @@ def inject_fault(
     return {"session": session, "faults": _plain(_faults_of(trial))}
 
 
-@mcp.tool()
+@_tool
 def clear_faults(session: str) -> dict[str, Any]:
     """Take every fault out of a session, leaving the rest of its config as it is."""
     if session not in _sessions:
@@ -593,7 +603,7 @@ def clear_faults(session: str) -> dict[str, Any]:
     return {"session": session, "faults": []}
 
 
-@mcp.tool()
+@_tool
 async def run_with_faults(
     session: str, seconds: float = 2.0, path: str | None = None, ctx: Context | None = None
 ) -> dict[str, Any]:
@@ -618,7 +628,7 @@ def _margin(value: Any, limit: Any, ok: Any) -> float | None:
     return _plain(abs(lim - v) / abs(lim) * (1 if ok else -1))
 
 
-@mcp.tool()
+@_tool
 async def check_sizing(
     session: str, bands: bool = False, path: str | None = None, top: int = MAX_ROWS, ctx: Context | None = None
 ) -> dict[str, Any]:
@@ -678,7 +688,7 @@ ANALYZE_COLUMNS = [
 PATH_COLUMNS = ["path_error_peak_m", "path_error_rms_m", "tracking_error_peak_m", "dwell_error_peak_m"]
 
 
-@mcp.tool()
+@_tool
 async def analyze_cycle(
     session: str, path: str | None = None, extra_columns: list[str] | None = None, ctx: Context | None = None
 ) -> dict[str, Any]:
@@ -695,7 +705,7 @@ async def analyze_cycle(
     }
 
 
-@mcp.tool()
+@_tool
 async def run_path(
     session: str, path: str, time_optimal: bool = False, path_file: str | None = None, ctx: Context | None = None
 ) -> dict[str, Any]:
@@ -721,7 +731,7 @@ async def run_path(
 STANDING = ["cycle_s", "energy_j", "passes", "tightest_check", "tightest_utilisation", "failing"]
 
 
-@mcp.tool()
+@_tool
 async def explain_checks(session: str, check: str | None = None, ctx: Context | None = None) -> dict[str, Any]:
     """How each check's value and limit are worked out: the formula, the numbers put in and what each of them is (a config
     key or a figure of the simulated cycle). `check` keeps one (e.g. motor-s1); without it all of them, short."""
@@ -736,7 +746,7 @@ async def explain_checks(session: str, check: str | None = None, ctx: Context | 
     return {**_capped(rows, MAX_ROWS), "notes": ESTIMATES}
 
 
-@mcp.tool()
+@_tool
 async def why_this_cycle_time(
     session: str, apply: int | None = None, save_as: str | None = None, ctx: Context | None = None
 ) -> dict[str, Any]:
@@ -764,7 +774,7 @@ async def why_this_cycle_time(
     return out
 
 
-@mcp.tool()
+@_tool
 async def best_order_and_place(
     session: str, what: str = "place", goal: str = "cycle", save_as: str | None = None, ctx: Context | None = None
 ) -> dict[str, Any]:
@@ -792,7 +802,7 @@ async def best_order_and_place(
     return out
 
 
-@mcp.tool()
+@_tool
 async def stand_and_profiles(
     session: str,
     table_m: list[float] | None = None,
@@ -829,11 +839,12 @@ async def stand_and_profiles(
     return out
 
 
-@mcp.tool()
+@_tool
 async def error_budget(session: str, ctx: Context | None = None) -> dict[str, Any]:
     """What the tool's error is made of at the cycle's worst stop and in the worst moment of a move: each cause's share
     (play, belt, friction, following error, heat ...) in micrometres with its sign, the same worked out without the run
-    where possible, and what changing one config value would bring."""
+    where possible, and what changing one config value would bring. `geometry_um`, only with a [tolerances] table: what
+    manufacturing and assembly leave the tool off by there (95 %), beside the sum."""
     moments = []
     for m in await _call(ctx, "error_budget", ks.error_budget, _config(session)):
         bars = m["bars"]
@@ -845,10 +856,12 @@ async def error_budget(session: str, ctx: Context | None = None) -> dict[str, An
         ]
         moments.append({"moment": m["moment"], "time_s": m["time"], "total_um": _um(m["total"]),
                         "rest_um": _um(m["rest"]), "scatter_um": _um(m["scatter"]), "bars": rows})
+        if m["geometry"] is not None:
+            moments[-1]["geometry_um"] = _um(m["geometry"])
     return {"moments": moments, "notes": "'rest' is what the causes do to each other; it is not shared out. " + ESTIMATES}
 
 
-@mcp.tool()
+@_tool
 async def learn_cycle(
     session: str, source: str = "encoder", gain: float = 0.7, cutoff_hz: float = 100.0, passes: int = 10,
     ctx: Context | None = None,
@@ -866,7 +879,7 @@ async def learn_cycle(
     }
 
 
-@mcp.tool()
+@_tool
 async def linear_model(
     session: str, file_name: str, friction: str = "none", pose: list[float] | None = None, ctx: Context | None = None
 ) -> dict[str, Any]:
@@ -879,7 +892,7 @@ async def linear_model(
             "notes": "The mechanics alone, linear around rest." }
 
 
-@mcp.tool()
+@_tool
 async def export_cad(
     session: str, file_name: str, pose: list[float] | None = None, ctx: Context | None = None
 ) -> dict[str, Any]:
@@ -890,7 +903,7 @@ async def export_cad(
     return {"written": path, "notes": "Envelope bodies, not a manufacturing drawing."}
 
 
-@mcp.tool()
+@_tool
 async def tool_capability(session: str, pose: list[float] | None = None, ctx: Context | None = None) -> dict[str, Any]:
     """What the motors can do at the tool in a pose (default the start pose, axis units): the highest speed, acceleration
     and force and the drives' stiffness along x, y and z, and the least and most in any direction. Low along one way means
@@ -904,13 +917,16 @@ async def tool_capability(session: str, pose: list[float] | None = None, ctx: Co
     }
 
 
-@mcp.tool()
+@_tool
 async def line_of_machines(line_toml: str, size: bool = False, full_s: float | None = None, ctx: Context | None = None) -> dict[str, Any]:
     """Several machines at the same belts: how many parts nobody takes, picks a minute and how busy each machine is, over
     hours of parts at random. `line_toml` is a line file's text, e.g.
     `rule = "first"\n[[belt]]\nname = "in"\nlength_m = 3.0\nspeed_m_s = 0.3\nparts_per_min = 90\narrival = "random"\nmin_spacing_m = 0.08\n[[machine]]\nname = "a"\nmachine = "SESSION"\nbelt = "in"\nat_m = 0.5`;
     `machine` is a session or a machine id, whose config needs a [conveyor]. Also lateral_m, turn_rad, camera_error_m and kinds of the belt, turned and
-    places of a machine, [[zone]] (centre_m, size_m, machines). `size` finds how many machines are needed, from
+    places of a machine, [[zone]] (centre_m, size_m, machines). A machine may break down (mtbf_s, mttr_s), place into a
+    buffer (`into = "b"`) or take from one (`from = "b"` in place of belt and at_m): [[buffer]] with name, capacity,
+    start_parts and at_m = [x, y, z]; the answer then has each machine's share of time under repair, blocked and starved,
+    its availability and OEE without rejects. loss and picks_per_min are [mean, low, high] of a 95 % interval. `size` finds how many machines are needed, from
     [size] (machines = [1, 4], spacing_m, speed_m_s, max_loss). `full_s` (at most 30) also simulates every machine in
     full: the clearance between them and the motors' torques."""
     if full_s is not None and full_s > 30:
@@ -920,7 +936,7 @@ async def line_of_machines(line_toml: str, size: bool = False, full_s: float | N
     return {**_plain(r), "notes": ESTIMATES}
 
 
-@mcp.tool()
+@_tool
 async def check_project(
     project_toml: str,
     offer: str | None = None,
@@ -945,28 +961,97 @@ async def check_project(
     return {**_plain(r), **({"written": path} if path else {}), "notes": ESTIMATES}
 
 
-@mcp.tool()
-async def safety_distance(session: str, stops: int = 20, ctx: Context | None = None) -> dict[str, Any]:
+def _findings(r: dict[str, Any]) -> dict[str, Any]:
+    return {"rows": _plain(r["rows"]), "passed": r["passed"], "notes": " ".join([*r["notes"], ESTIMATES])}
+
+
+@_tool
+async def tolerances(
+    session: str, poses: int = 20, samples: int = 2000, ctx: Context | None = None
+) -> dict[str, Any]:
+    """How far the tool stands off by manufacturing and assembly tolerances: mean, 95 % and 99.7 % per pose and over the
+    workspace, and which tolerance has the largest share. Settings in [tolerances]: class ("f", "m", "c", "v", ISO 2768-1
+    lengths), distribution ("normal", "uniform"), angle_rad, joint_place_m, zero_m, zero_rad, pitch_m_per_m, squareness_rad,
+    straightness_m_per_m. What is not set is assumed; the notes name it: tell the user."""
+    _at_most("poses", poses, 200)
+    _at_most("samples", samples, 20_000)
+    r = await _call(ctx, "tolerances", ks.tolerances, _config(session), poses=poses, samples=samples)
+    return _findings(r)
+
+
+@_tool
+async def safety_distance(session: str, stops: int = 20, bands: int = 0, ctx: Context | None = None) -> dict[str, Any]:
     """How far a light curtain, scanner, two-hand control or guard has to stand from the machine (ISO 13855), from its own
-    longest stop in the cycle. Set the device with [safety]: device ("light-curtain", "scanner", "two-hand", "guard"),
-    detection_capability_m, field_height_m, guard_reach_m, the response times and stop_category, and distance_m to check a
-    distance as mounted."""
+    longest stop in the cycle, at the worst payload, friction and brakes within their bounds. Set the device with [safety]:
+    device ("light-curtain", "scanner", "two-hand", "guard"), edition ("2010", "2024"), detection_capability_m,
+    field_height_m, guard_reach_m, curtain_top_m and hazard_height_m (reaching over), the response times and stop_category,
+    and distance_m to check a distance as mounted. With `bands` runs each row gets low and high. The notes name every
+    setting that was not given: ask the user for those."""
     _at_most("stops", stops, 200)
-    r = await _call(ctx, "safety", ks.safety, _config(session), stops=stops)
-    return {"rows": _plain(r["rows"]), "passed": r["passed"], "notes": " ".join([*r["notes"], ESTIMATES])}
+    _at_most("bands", bands, MAX_BANDS)
+    return _findings(await _call(ctx, "safety", ks.safety, _config(session), stops=stops, bands=bands))
 
 
-@mcp.tool()
-async def cables_and_cabinet(session: str, ctx: Context | None = None) -> dict[str, Any]:
-    """Motor cable cross-sections and voltage drop, supply current, fuse, supply cable and how warm the cabinet gets, from the
-    cycle's currents. Settings: [wiring] (motor_cable_length_m, method, ambient_c, line_voltage_v, phases,
-    supply_cable_length_m, other_power_w) and [cabinet] (width_m, height_m, depth_m, placement, ambient_c, max_inside_c,
-    other_heat_w, resistor_inside)."""
-    r = await _call(ctx, "electrics", ks.electrics, _config(session))
-    return {"rows": _plain(r["rows"]), "passed": r["passed"], "notes": " ".join([*r["notes"], ESTIMATES])}
+@_tool
+async def stopping_time(
+    session: str, category: int | None = None, stops: int = 20, bands: int = 0, ctx: Context | None = None
+) -> dict[str, Any]:
+    """Time and way until the machine stands after a stop of `category` 0, 1 or 2 (without it safety.stop_category), as
+    configured and at the worst within the bounds: payload from none to full, friction, brake torque and delay. With `bands`
+    runs each row gets low and high."""
+    _at_most("stops", stops, 200)
+    _at_most("bands", bands, MAX_BANDS)
+    r = await _call(ctx, "stopping", ks.stopping, _config(session), category=category, stops=stops, bands=bands)
+    return _findings(r)
 
 
-@mcp.tool()
+@_tool
+async def performance_level(session: str) -> dict[str, Any]:
+    """The performance level the risk asks of the stop function and the one its parts reach (ISO 13849-1:2015), levels as
+    numbers 1 (a) to 5 (e). Settings: [stop_function] (severity "S1"/"S2", exposure "F1"/"F2", avoidance "P1"/"P2",
+    operations_per_hour, hours_per_day, days_per_year) and per part [stop_input], [stop_logic], [stop_output] (category "B",
+    "1" to "4", mttfd_years or b10d_cycles, dc_avg, ccf_points, or the maker's pfh_per_h). No safety proof. The notes name
+    every setting that was not given: ask the user for those, do not invent them."""
+    return _findings(ks.performance_level(_config(session)))
+
+
+@_tool
+async def cables_and_cabinet(session: str, bands: int = 0, ctx: Context | None = None) -> dict[str, Any]:
+    """Motor cable cross-sections, lengths and voltage drop, supply current, inrush, breaker, supply cable, short circuit and
+    disconnecting time, line harmonics and how warm the cabinet gets, from the cycle's currents. Settings: [wiring]
+    (motor_cable_length_m, method, ambient_c, motor_ambient_c, altitude_m, line_voltage_v, phases, line_choke,
+    supply_cable_length_m, supply_short_circuit_ka, other_power_w) and [cabinet] (width_m, height_m, depth_m, placement,
+    ambient_c, max_inside_c, other_heat_w, resistor_inside). With `bands` runs each row gets low and high. The notes name
+    every setting that was not given."""
+    _at_most("bands", bands, MAX_BANDS)
+    return _findings(await _call(ctx, "electrics", ks.electrics, _config(session), bands=bands))
+
+
+@_tool
+async def stability_of_all_loops(session: str, ctx: Context | None = None) -> dict[str, Any]:
+    """Whether the machine is stable with all control loops closed, and by how much every loop's gain and phase may change at
+    once (disk margin), at each pose of the cycle. One loop at a time can look good where the motors are coupled and the
+    machine is not. ratings.min_disk_margin sets the least that passes."""
+    return _findings(await _call(ctx, "coupled_margins", ks.coupled_margins, _config(session)))
+
+
+@_tool
+async def strength_of_parts(session: str, ctx: Context | None = None) -> dict[str, Any]:
+    """Buckling of struts, fatigue of welds, bolted joints and the stand's members on the cycle's forces, each as the share of
+    what the part bears (at most 1). The parts are [[strength.strut]], [[strength.weld]] and [[strength.bolt]] of the config;
+    their dimensions are for the user to give, do not invent them."""
+    return _findings(await _call(ctx, "strength", ks.strength, _config(session)))
+
+
+@_tool
+async def full_physics(session: str, ctx: Context | None = None) -> dict[str, Any]:
+    """Switches on every physical effect the config has values for and compares the cycle with the config as it is: each
+    verdict before and after, which change, and what each effect does alone, the strongest first. The notes say which could
+    not be switched on and why, and which rest on estimates."""
+    return _findings(await _call(ctx, "full_physics", ks.full_physics, _config(session)))
+
+
+@_tool
 async def calibrate_geometry(
     session: str,
     table: str | None = None,
@@ -991,7 +1076,7 @@ async def calibrate_geometry(
     return out
 
 
-@mcp.tool()
+@_tool
 async def design_machine(
     task_toml: str,
     machines: list[str] | None = None,
@@ -1007,7 +1092,7 @@ async def design_machine(
     also accuracy_m, life_h, max_power_w, [[job]], [space] and [[forbidden]] (centre_m, size_m), [sizes]. `machines` are
     ids (default: every one that can be sized); a `series` such as "1FK2" makes it faster. `save_as` keeps the proposals as
     sessions NAME-lightest, NAME-fastest and NAME-economical."""
-    _check_files(_task_file_settings(task_toml), "")  # `set` is written into every machine's config, which reads the file
+    _check_files(_toml_file_settings(task_toml), "")  # `set` is written into every machine's config, which reads the file
     r = await _call(
         ctx, "design", ks.design, task_toml, machines=machines, series=series, supply=supply, quick=not thorough
     )
@@ -1022,12 +1107,11 @@ async def design_machine(
     if save_as and r["proposals"]:
         out["saved_as"] = [f"{save_as}-{k}" for k in r["proposals"]]
         for k, p in r["proposals"].items():
-            _check_files(_file_settings(p["config"].leaves()), p["config"].machine)
             _store(f"{save_as}-{k}", p["config"])
     return out
 
 
-@mcp.tool()
+@_tool
 async def find_motor(
     session: str,
     top: int = 5,
@@ -1053,6 +1137,21 @@ async def find_motor(
     }
 
 
+@_tool
+async def find_part(session: str, kind: str, top: int = 5, ctx: Context | None = None) -> dict[str, Any]:
+    """Every catalogue part of a `kind` (coupling, brake, pinion, rack, valve, cup, ejector, bearing, chain) in place of the
+    session's on its cycle, motor and all else as they are; the passing ones first, the lightest at the top; the top N."""
+    r = await _call(ctx, "search_parts", ks.search_parts, _config(session), kind)
+    rows = _rows(r)
+    return {
+        "candidates_searched": len(rows),
+        "candidates_passing": sum(1 for x in rows if x["passes"]),
+        **_capped(rows, top),
+        "notes": "refused: why the machine does not take the part. estimated: what the maker does not print and the run "
+        f"estimates or keeps from the config. Apply one with set_config_values on parts.{kind} (part_number). " + ESTIMATES,
+    }
+
+
 def _toml_value(text: Any) -> Any:
     """A TOML number, bool or string as its value (their TOML and JSON spellings agree; tomllib needs 3.11)."""
     try:
@@ -1061,7 +1160,7 @@ def _toml_value(text: Any) -> Any:
         return text
 
 
-@mcp.tool()
+@_tool
 async def optimise_cycle(
     session: str, runs: int = 40, robust: bool = False, ctx: Context | None = None
 ) -> dict[str, Any]:
@@ -1081,7 +1180,7 @@ async def optimise_cycle(
     return out
 
 
-@mcp.tool()
+@_tool
 async def loop_margins(
     session: str, bands: bool = False, top: int = MAX_ROWS, ctx: Context | None = None
 ) -> dict[str, Any]:
@@ -1099,21 +1198,24 @@ async def loop_margins(
     }
 
 
-@mcp.tool()
+@_tool
 async def positioning_accuracy(
-    session: str, points: int = 5, repeats: int = 5, ctx: Context | None = None
+    session: str, points: int = 5, repeats: int = 5, bands: int = 0, ctx: Context | None = None
 ) -> dict[str, Any]:
     """Static positioning accuracy and repeatability per axis (ISO 230-2: reversal, repeatability, systematic error,
     accuracy) and at the tool (ISO 9283), with their verdicts where the config rates them. At most 20 `points` and
-    20 `repeats` (the runs multiply)."""
+    20 `repeats` (the runs multiply). With `bands` runs over what is uncertain also "findings", each row with low and high."""
+    _at_most("bands", bands, MAX_BANDS)
     _at_most("points", points, MAX_POINTS)
     _at_most("repeats", repeats, MAX_REPEATS)
     cfg = _config(session)
-    r = await _call(ctx, "accuracy", ks.accuracy, cfg, points=points, repeats=repeats)
+    r = await _call(ctx, "accuracy", ks.accuracy, cfg, points=points, repeats=repeats, bands=bands)
     out = {k: _plain(v) for k, v in r.items() if not isinstance(v, (dict, np.ndarray, list))}
     for k in ("summary", "verdicts"):
         if isinstance(r.get(k), dict):
             out[k] = _rows(r[k])
+    if "findings" in r:
+        out["findings"] = {"rows": _plain(r["findings"]["rows"]), "notes": " ".join(r["findings"]["notes"])}
     out["notes"] = (
         "Lengths in m (angles in rad on a rotary axis). Simulated: backlash, friction, compliance, and thermal growth "
         "and lead error where switched on; encoder "
@@ -1122,7 +1224,7 @@ async def positioning_accuracy(
     return out
 
 
-@mcp.tool()
+@_tool
 async def sensitivity(
     session: str, top: int = 10, method: str = "one-at-a-time", ctx: Context | None = None
 ) -> dict[str, Any]:
@@ -1149,7 +1251,7 @@ async def sensitivity(
     }
 
 
-@mcp.tool()
+@_tool
 async def write_report(
     session: str, file_name: str, bands: bool = False, lang: str = "en", ctx: Context | None = None
 ) -> dict[str, Any]:
@@ -1163,7 +1265,7 @@ async def write_report(
     return {"written": str(p), "no_check_failed": passed, "notes": ESTIMATES}
 
 
-@mcp.tool()
+@_tool
 async def export_fmu(session: str, file_name: str, fmi: int = 2, ctx: Context | None = None) -> dict[str, Any]:
     """Export the session's machine as an FMI 2.0 or 3.0 Co-Simulation FMU into the server's output folder:
     `file_name` ending in .fmu. The result gives the full path to show the user."""
@@ -1176,7 +1278,7 @@ async def export_fmu(session: str, file_name: str, fmi: int = 2, ctx: Context | 
     }
 
 
-@mcp.tool()
+@_tool
 async def export_shell(
     session: str, shell_toml: str, file_name: str, fmi: int = 2, ctx: Context | None = None
 ) -> dict[str, Any]:

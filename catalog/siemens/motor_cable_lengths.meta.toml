@@ -1,0 +1,48 @@
+schema_version = 1
+class = "drive"
+table = "motor_cable"
+key = ["part_number"]
+default_source = "d21"
+notes = '''
+The longest shielded motor cable of a drive, typed in from the makers' tables; the numbers are the documents', the layout is ours.
+S120 Motor Modules in booksize format: "Motor cable length, max., shielded" of the technical data (the unshielded one is 1.5 times it).
+S210 converters: section 5.4.1 allows 10 m (EMC category C2) and 25 m (C3) without an additional line filter, 25 m and 50 m with an
+external one. Here the C3 values. That edition has the converters for 200 ... 240 V 1 AC only (6SL3210-5HB); the ones for
+400 V are left out, as no document read prints theirs.
+An empty field means the document does not state the value.
+'''
+
+[[sources]]
+id = "d21"
+document = "Siemens, Catalog D 21.4 N, SINAMICS S120 drive system"
+date = "2017-10"
+locator = "chapter 7, Motor Modules in booksize format, technical specifications, Motor cable length, max."
+method = "manual: typed in from the catalogue"
+
+[[sources]]
+id = "s210-oi"
+document = "Siemens, SINAMICS S210 servo drive system, Operating Instructions, S210_1FK2_op_instr_011217_eng"
+date = "2017-12-01"
+locator = "section 5.4.1 \"Cable lengths\""
+method = "manual: typed in from the manual"
+url = "https://cache.industry.siemens.com/dl/files/800/109753800/att_937523/v1/S210_1FK2_op_instr_011217_eng.pdf"
+
+[[provenance]]
+rows = ["6SL3210-5HB10-1UF0"]
+fields = ["motor_cable_shielded_max_m", "motor_cable_without_filter_max_m"]
+source = "s210-oi"
+
+[[provenance]]
+rows = ["6SL3210-5HB10-2UF0"]
+fields = ["motor_cable_shielded_max_m", "motor_cable_without_filter_max_m"]
+source = "s210-oi"
+
+[[provenance]]
+rows = ["6SL3210-5HB10-4UF0"]
+fields = ["motor_cable_shielded_max_m", "motor_cable_without_filter_max_m"]
+source = "s210-oi"
+
+[[provenance]]
+rows = ["6SL3210-5HB10-8UF0"]
+fields = ["motor_cable_shielded_max_m", "motor_cable_without_filter_max_m"]
+source = "s210-oi"

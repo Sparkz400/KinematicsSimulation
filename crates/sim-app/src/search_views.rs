@@ -21,7 +21,7 @@ use sim_components::stand::{Choice, beam_choices, stand_choices};
 use sim_components::synthesis::{Proposal, judge};
 use sim_components::why::{self, Answer};
 use sim_components::{Command, Sim};
-use sim_core::{Config, ConfigError, MachineEntry, Translations};
+use sim_core::{Config, ConfigError, MachineEntry, Translations, upgrade};
 use sim_machines::MACHINES;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
@@ -51,6 +51,8 @@ pub struct SearchInputs {
     pub sweep_to: f64,
     pub sweep_count: usize,
     pub sweep_snap: String,
+    /// The kind of machine element to try (`catalog::ELEMENTS`); one the machine has no place for: the first it has.
+    pub element: String,
     /// Kinematics comparison: the task file (`search::Task`) and the machines' ids, separated by ","; "" for the
     /// machine shown.
     pub task_file: String,
@@ -71,6 +73,7 @@ impl Default for SearchInputs {
             sweep_to: 0.0,
             sweep_count: 9,
             sweep_snap: String::new(),
+            element: String::new(),
             task_file: String::new(),
             machines: String::new(),
         }
@@ -146,7 +149,7 @@ fn duty_mix(entry: &MachineEntry, config: &Config, text: &str) -> Result<Vec<(Co
             .filter(|w: &f64| *w > 0.0 && w.is_finite())
             .ok_or_else(|| ("ui-search-bad-duty", part.to_string()))?;
         let bytes = std::fs::read(file).map_err(|e| ("ui-file-unreadable", format!("{file}: {e}")))?;
-        let text = sim_components::import::decode(&bytes);
+        let text = upgrade::read(upgrade::Kind::Config, sim_components::import::decode(&bytes), file);
         let cfg = sim_components::load_config(entry, &text).map_err(refused)?;
         out.push((catalog::resolve(entry, &cfg).map_err(refused)?, weight));
     }
@@ -174,7 +177,7 @@ pub fn run_search(entry: &MachineEntry, config: &Config, inputs: &Inputs) -> Res
     let wanted = |article: &str| article.starts_with(series);
     let options = Options { gearboxes, axes: inputs.axes, motor, drives: s.drives, duties: &duties };
     let motors: Vec<&str> =
-        at.iter().flat_map(|supply| catalog::motor_articles_for(supply)).filter(|a| wanted(a)).collect();
+        at.iter().flat_map(|supply| catalog::articles_for(config, supply)).filter(|a| wanted(a)).collect();
     // A gearbox series with nothing for any of them: the search would try each with the config's own gearbox instead
     // (`catalog::search` since 14 November 2026), which is not what was asked.
     let fits_none =
@@ -315,8 +318,8 @@ pub fn compare(entry: &'static MachineEntry, config: &Config, inputs: &Inputs) -
     let s = &inputs.search;
     let file = s.task_file.trim();
     let bytes = std::fs::read(file).map_err(|e| ("ui-file-unreadable", format!("{file}: {e}")))?;
-    let task =
-        Task::parse(&sim_components::import::decode(&bytes)).map_err(|e| ("ui-file-line", format!("{file}: {e}")))?;
+    let text = upgrade::read(upgrade::Kind::Task, sim_components::import::decode(&bytes), file);
+    let task = Task::parse(&text).map_err(|e| ("ui-file-line", format!("{file}: {e}")))?;
     let ids: Vec<&str> = s.machines.split(',').map(str::trim).filter(|id| !id.is_empty()).collect();
     let machines: Vec<(&MachineEntry, Config)> = if ids.is_empty() {
         vec![(entry, config.clone())]
@@ -523,12 +526,13 @@ pub fn move_map(entry: &MachineEntry, config: &Config, m: &MapInputs, progress: 
 /// (no new run starts then).
 pub(crate) fn on_cores<T: Send>(count: usize, progress: &Progress, work: impl Fn(usize) -> T + Sync) -> Option<Vec<T>> {
     progress.total.fetch_add(count, Relaxed);
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(count.max(1));
+    let threads = sim_components::analysis::threads().min(count.max(1));
     let next = std::sync::atomic::AtomicUsize::new(0);
     let mut out: Vec<(usize, T)> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..threads)
             .map(|_| {
                 scope.spawn(|| {
+                    crate::threads::give_way();
                     let mut done = Vec::new();
                     loop {
                         let k = next.fetch_add(1, Relaxed);
@@ -566,6 +570,8 @@ pub enum ViewJob {
     /// Every profile of the catalogue in the stand, or as the beam (`stand`).
     StandProfiles,
     BeamProfiles,
+    /// Every machine element of a kind on the cycle (`catalog::search_elements`).
+    Elements(&'static str),
     /// The line of `Inputs::line`: its numbers, how many machines it needs, and a recording of it (`line`).
     Line,
     LineSize,
@@ -573,10 +579,17 @@ pub enum ViewJob {
     /// The project of `Inputs::project`, every variant checked (`project`).
     Project,
     /// The commissioning tab's (`practice::study`).
+    Tolerances,
     Safety,
+    Stop,
     Electrics,
+    Accuracy,
+    Performance,
     Measure,
     Calibrate,
+    CoupledMargins,
+    Strength,
+    FullPhysics,
     /// The STEP file of `Inputs::cad_file` (`cad::read`).
     Cad,
 }
@@ -589,6 +602,7 @@ enum Done {
     LineSize(line::Sized),
     LineRecord(Box<line::Recorded>),
     Profiles(bool, Vec<Choice>),
+    Elements(&'static str, Vec<catalog::ElementCandidate>),
     Why(Answer),
     ErrorBudget(Budget),
     Learn(Box<(Learned, Vec<Verdict>)>),
@@ -626,8 +640,12 @@ pub struct Views {
     /// The CAD file being made into a machine, and whether the 3D view shows it in place of the machine.
     pub cad: Option<CadWork>,
     pub cad_shown: bool,
+    /// The machine file being written from it (`Model::build_cad`).
+    pub cad_build: Option<Job<String>>,
     /// The profiles, true for the beam's, else the stand's.
     pub profiles: Option<(Config, bool, Vec<Choice>)>,
+    /// The machine elements of a kind (`catalog::ELEMENTS`), tried on the cycle.
+    pub elements: Option<(Config, &'static str, Vec<catalog::ElementCandidate>)>,
     /// What the design search under way has simulated so far, and its task: a cancelled one is judged by it.
     pub seen: Arc<Mutex<Vec<Proposal>>>,
     task: Option<Task>,
@@ -678,10 +696,21 @@ impl Views {
             ViewJob::StandProfiles | ViewJob::BeamProfiles => {
                 profiles(entry, &config, &inputs.stand, kind == ViewJob::BeamProfiles).map_err(refused)
             }
-            ViewJob::Safety | ViewJob::Electrics | ViewJob::Measure | ViewJob::Calibrate => {
-                crate::practice::study(kind, entry, &config, &inputs.practice)
-                    .map(|(findings, found)| Done::Studied(Box::new((findings, found, inputs.practice.clone()))))
+            ViewJob::Elements(kind) => {
+                catalog::search_elements(entry, &config, kind).map(|found| Done::Elements(kind, found)).map_err(refused)
             }
+            ViewJob::Tolerances
+            | ViewJob::Safety
+            | ViewJob::Stop
+            | ViewJob::Electrics
+            | ViewJob::Accuracy
+            | ViewJob::Performance
+            | ViewJob::Measure
+            | ViewJob::Calibrate
+            | ViewJob::CoupledMargins
+            | ViewJob::Strength
+            | ViewJob::FullPhysics => crate::practice::study(kind, entry, &config, &inputs.practice)
+                .map(|(findings, found)| Done::Studied(Box::new((findings, found, inputs.practice.clone())))),
             ViewJob::Cad => crate::cad::read(inputs.cad_file.trim()).map(|work| Done::Cad(Box::new(work))),
             ViewJob::Project => crate::project::check(&inputs.project).map(|found| Done::Project(Box::new(found))),
             ViewJob::Line => line::count(&inputs.line).map(|found| Done::Line(Box::new(found))),
@@ -754,6 +783,7 @@ impl Views {
                 Ok(Done::Order(found)) => self.order = Some((config, found)),
                 Ok(Done::Place(found)) => self.place = Some((config, found)),
                 Ok(Done::Profiles(beam, found)) => self.profiles = Some((config, beam, found)),
+                Ok(Done::Elements(part, found)) => self.elements = Some((config, part, found)),
                 Ok(Done::Studied(study)) => {
                     let (findings, found, form) = *study;
                     self.practice.retain(|s| s.kind != kind);

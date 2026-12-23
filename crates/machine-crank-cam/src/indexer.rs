@@ -72,6 +72,7 @@ use sim_components::chain::Mechanism;
 use sim_components::joint::RotaryJoint;
 use sim_core::{CamMaster, Config, ConfigError, Label, Machine, Part, RatingCheck, Scene, Shape, SignalInfo};
 use std::f64::consts::{PI, TAU};
+use std::sync::OnceLock;
 
 /// The modified sine over u in [0, 1]: its lift s, ds/du and d2s/du2 (VDI 2143; peak d2s/du2 4 pi^2 / (4 + pi) =
 /// 5.528 at u = 1/8 and 7/8, peak ds/du 4 pi / (4 + pi) = 1.760 at u = 1/2): a quarter sine of acceleration over the
@@ -125,6 +126,8 @@ pub struct Indexer {
     pub cam: Cam,
     pub master: Option<CamMaster>,
     limits: [f64; 3],
+    /// phi'' at the middles of `ring`'s steps, worked out at its first call.
+    curve: OnceLock<Vec<f64>>,
 }
 
 pub fn build_geneva(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
@@ -201,6 +204,7 @@ impl Indexer {
                 cfg.f64("ratings.index_max_error_m").unwrap_or(f64::INFINITY),
                 cfg.f64("ratings.index_max_settling_s").unwrap_or(f64::INFINITY),
             ],
+            curve: OnceLock::new(),
         })
     }
 
@@ -299,83 +303,136 @@ impl Indexer {
         let (e, sh) = ((-sigma * dt).exp(), if q < 1e-9 * w { dt } else { (q * dt).sinh() / q });
         let (c, s) = if zeta < 1.0 { ((q * dt).cos(), (q * dt).sin() / q) } else { ((q * dt).cosh(), sh) };
         let phi = [[e * (c + sigma * s), e * s], [-e * w * w * s, e * (c - sigma * s)]];
+        let curve = self.curve.get_or_init(|| {
+            let theta = |i: usize| -self.half + (i as f64 + 0.5) * 2.0 * self.half / STEPS as f64;
+            (0..STEPS).map(|i| self.motion(theta(i))[2]).collect()
+        });
         let (mut x, mut v) = (0.0, 0.0);
-        for i in 0..STEPS {
-            let theta = -self.half + (i as f64 + 0.5) * 2.0 * self.half / STEPS as f64;
-            let rest = -self.motion(theta)[2] * speed * speed / (w * w);
+        for bend in curve {
+            let rest = -bend * speed * speed / (w * w);
             let y = x - rest;
             (x, v) = (rest + phi[0][0] * y + phi[0][1] * v, phi[1][0] * y + phi[1][1] * v);
         }
         Some((x, v))
     }
 
-    /// The largest twist and the time after which it stays within the tolerance, of the free decay from the twist `x`
-    /// and rate `v`: x(t) = e^(-sigma t) (x cosh qt + (v + sigma x) sinh(qt) / q), q = w sqrt(zeta^2 - 1), damped
-    /// critically or over; below zeta 1 cos and sin of q = w_d = w sqrt(1 - zeta^2); sinh(qt) / q = t at zeta = 1. Read
-    /// off at least 4000 points (64 a period of w_d, 2e5 at most) up to where a bound on |x(t)| is under the tolerance
-    /// and under the largest twist.
-    pub(crate) fn decay(&self, x: f64, v: f64) -> (f64, f64) {
+    /// The free decay from the twist `x` and rate `v`.
+    fn free(&self, x: f64, v: f64) -> Free {
         let (w, zeta) = self.mode;
         let (sigma, q) = (zeta * w, w * (zeta * zeta - 1.0).abs().sqrt());
-        let b = v + sigma * x;
-        // The two exponentials apart: cosh and sinh of a large qt alone would overflow. Below zeta 1 cos and sin.
-        let at = |t: f64, (x, b): (f64, f64)| {
-            if q < 1e-9 * w {
-                return (x + b * t) * (-sigma * t).exp();
-            }
-            if zeta < 1.0 {
-                return (-sigma * t).exp() * (x * (q * t).cos() + b * (q * t).sin() / q);
-            }
-            let (e1, e2) = ((-(sigma - q) * t).exp(), (-(sigma + q) * t).exp());
-            0.5 * x * (e1 + e2) + b * 0.5 * (e1 - e2) / q
-        };
-        // A bound on |x(t)|: with |x|, |b| over zeta 1; below it the envelope sqrt(x^2 + (b / q)^2) e^(-sigma t), or
-        // (|x| + |b| t) e^(-sigma t) where that is less (|sin qt| / q <= t), as near zeta 1.
-        let bound = |t: f64| {
-            if zeta < 1.0 && q >= 1e-9 * w {
-                (-sigma * t).exp() * x.hypot(b / q).min(x.abs() + b.abs() * t)
-            } else {
-                at(t, (x.abs(), b.abs()))
-            }
-        };
-        // On until the bound is under the tolerance and under the largest twist too, which is at least the start's and,
-        // below zeta 1, the envelope's half a period on (|x| reaches it within each half period).
-        let mut least = x.abs();
-        if zeta < 1.0 && q >= 1e-9 * w {
-            least = least.max(x.hypot(b / q) * (-sigma * PI / q).exp());
-        }
-        let mut hi = 1.0 / w;
-        while bound(hi) > self.tolerance.min(least) && hi < 1e6 / w {
-            hi *= 2.0;
-        }
-        let points = if zeta < 1.0 { (hi * q / TAU * 64.0).clamp(4000.0, 2e5) as usize } else { 4000 };
-        let (mut peak, mut last) = (x.abs(), 0);
-        for i in 1..=points {
-            let a = at(hi * i as f64 / points as f64, (x, b)).abs();
-            peak = peak.max(a);
-            if a > self.tolerance {
-                last = i;
-            }
-        }
-        (peak, if last == 0 && x.abs() <= self.tolerance { 0.0 } else { hi * (last + 1) as f64 / points as f64 })
+        Free::new(Free { x, b: v + sigma * x, w, sigma, q, light: zeta < 1.0, hi: 0.0, points: 0 }, self.tolerance)
+    }
+
+    /// The largest twist and the time after which it stays within the tolerance, of the free decay from the twist `x`
+    /// and rate `v` (`Free`).
+    #[cfg(test)]
+    pub(crate) fn decay(&self, x: f64, v: f64) -> (f64, f64) {
+        let free = self.free(x, v);
+        (free.peak(), free.settled(self.tolerance))
     }
 
     /// The ring left at the end of an index run at the driver's speed `speed` throughout, from rest at the index's
-    /// start: the twist's own largest value after it, rad, and its last time beyond the tolerance, s (`decay`). The
-    /// settling time steps where one more peak of a light ring crosses the tolerance band.
-    fn ring_figures(&self, speed: f64) -> (f64, f64) {
-        self.ring(speed).map_or((0.0, 0.0), |(x, v)| self.decay(x, v))
+    /// start (`ring`): the table's own free decay after it.
+    fn left(&self, speed: f64) -> Option<Free> {
+        self.ring(speed).map(|(x, v)| self.free(x, v))
     }
 
-    /// The table's twist ring left at the end of an index run at the driver's speed `speed` throughout, rad
-    /// (`ring_figures`).
+    /// The table's twist ring left at the end of an index run at the driver's speed `speed` throughout, rad: the
+    /// twist's own largest value after it.
     pub fn residual(&self, speed: f64) -> f64 {
-        self.ring_figures(speed).0
+        self.left(speed).map_or(0.0, |free| free.peak())
     }
 
-    /// How long the table rings beyond the tolerance after an index at the driver's speed, s (`ring_figures`).
+    /// How long the table rings beyond the tolerance after an index at the driver's speed, s: the twist's last time beyond
+    /// it, which steps where one more peak of a light ring crosses the tolerance band.
     pub fn settling_time(&self, speed: f64) -> f64 {
-        self.ring_figures(speed).1
+        self.left(speed).map_or(0.0, |free| free.settled(self.tolerance))
+    }
+}
+
+/// A free decay x(t) = e^(-sigma t) (x cosh qt + b sinh(qt) / q), b = v + sigma x, q = w sqrt(zeta^2 - 1), damped critically
+/// or over; below zeta 1 (`light`) cos and sin of q = w_d = w sqrt(1 - zeta^2); sinh(qt) / q = t at zeta = 1. Read off at
+/// least 4000 `points` (64 a period of w_d, 2e5 at most) up to `hi`, where a bound on |x(t)| is under the tolerance and
+/// under the largest twist.
+struct Free {
+    x: f64,
+    b: f64,
+    w: f64,
+    sigma: f64,
+    q: f64,
+    light: bool,
+    hi: f64,
+    points: usize,
+}
+
+impl Free {
+    /// `free` with its points up to where it has decayed below `tolerance`.
+    fn new(free: Free, tolerance: f64) -> Free {
+        // On until the bound is under the tolerance and under the largest twist too, which is at least the start's and,
+        // below zeta 1, the envelope's half a period on (|x| reaches it within each half period).
+        let mut least = free.x.abs();
+        if free.rings() {
+            least = least.max(free.envelope() * (-free.sigma * PI / free.q).exp());
+        }
+        let mut hi = 1.0 / free.w;
+        while free.bound(hi) > tolerance.min(least) && hi < 1e6 / free.w {
+            hi *= 2.0;
+        }
+        let points = if free.light { (hi * free.q / TAU * 64.0).clamp(4000.0, 2e5) as usize } else { 4000 };
+        Free { hi, points, ..free }
+    }
+
+    /// Whether it has periods (light damping, clear of the critical).
+    fn rings(&self) -> bool {
+        self.light && self.q >= 1e-9 * self.w
+    }
+
+    /// The envelope of a ringing decay at its start.
+    fn envelope(&self) -> f64 {
+        self.x.hypot(self.b / self.q)
+    }
+
+    /// x(t) of the start `x`, `b`.
+    fn value(&self, t: f64, (x, b): (f64, f64)) -> f64 {
+        let (sigma, q) = (self.sigma, self.q);
+        if q < 1e-9 * self.w {
+            return (x + b * t) * (-sigma * t).exp();
+        }
+        if self.light {
+            return (-sigma * t).exp() * (x * (q * t).cos() + b * (q * t).sin() / q);
+        }
+        // The two exponentials apart: cosh and sinh of a large qt alone would overflow.
+        let (e1, e2) = ((-(sigma - q) * t).exp(), (-(sigma + q) * t).exp());
+        0.5 * x * (e1 + e2) + b * 0.5 * (e1 - e2) / q
+    }
+
+    /// |x| at point `i`.
+    fn at(&self, i: usize) -> f64 {
+        self.value(self.hi * i as f64 / self.points as f64, (self.x, self.b)).abs()
+    }
+
+    /// A bound on |x(t)|: with |x|, |b| over zeta 1; below it the envelope sqrt(x^2 + (b / q)^2) e^(-sigma t), or
+    /// (|x| + |b| t) e^(-sigma t) where that is less (|sin qt| / q <= t), as near zeta 1.
+    fn bound(&self, t: f64) -> f64 {
+        let (x, b) = (self.x.abs(), self.b.abs());
+        if self.rings() { (-self.sigma * t).exp() * self.envelope().min(x + b * t) } else { self.value(t, (x, b)) }
+    }
+
+    /// The largest twist.
+    fn peak(&self) -> f64 {
+        (1..=self.points).fold(self.x.abs(), |peak, i| peak.max(self.at(i)))
+    }
+
+    /// The time after which it stays within the tolerance: looked for from the end, a ringing one's from where its
+    /// envelope comes under the tolerance, A e^(-sigma t) = tolerance.
+    fn settled(&self, tolerance: f64) -> f64 {
+        let mut from = self.points;
+        if self.rings() && self.sigma > 0.0 {
+            let t = (self.envelope() / tolerance).ln() / self.sigma;
+            from = from.min((t / self.hi * self.points as f64).max(0.0) as usize + 2);
+        }
+        let last = (1..=from).rev().find(|&i| self.at(i) > tolerance).unwrap_or(0);
+        if last == 0 && self.x.abs() <= tolerance { 0.0 } else { self.hi * (last + 1) as f64 / self.points as f64 }
     }
 }
 

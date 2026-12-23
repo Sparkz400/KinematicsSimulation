@@ -5,7 +5,7 @@
 
 use super::{TABLES, compiled};
 use serde_json::Value;
-use sim_core::ConfigError;
+use sim_core::{ConfigError, files};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -25,7 +25,10 @@ struct Kind {
     key: &'static [&'static str],
 }
 
-const KINDS: [Kind; 12] = [
+/// How many of `KINDS`, the first ones, a maker the catalogue does not have can bring.
+const NEW_KINDS: usize = 19;
+
+const KINDS: [Kind; 23] = [
     Kind {
         begins: "motors_",
         like: "beckhoff/motors_am8000.csv",
@@ -83,6 +86,83 @@ const KINDS: [Kind; 12] = [
         key: &["part_number"],
     },
     Kind {
+        begins: "couplings.csv",
+        like: "mayr/couplings.csv",
+        schema: schema!("coupling"),
+        part: None,
+        key: &["part_number"],
+    },
+    Kind {
+        begins: "holding_brakes.csv",
+        like: "mayr/holding_brakes.csv",
+        schema: schema!("holding_brake"),
+        part: None,
+        key: &["part_number"],
+    },
+    Kind {
+        begins: "pinions_",
+        like: "neugart/pinions_pk1.csv",
+        schema: schema!("pinion"),
+        part: None,
+        key: &["part_number"],
+    },
+    Kind {
+        begins: "racks.csv",
+        like: "neugart/racks.csv",
+        schema: schema!("pinion"),
+        part: Some("rack"),
+        key: &["part_number"],
+    },
+    Kind {
+        begins: "valves.csv",
+        like: "festo/valves.csv",
+        schema: schema!("pneumatic_valve"),
+        part: None,
+        key: &["part_number"],
+    },
+    Kind {
+        begins: "suction_cups.csv",
+        like: "festo/suction_cups.csv",
+        schema: schema!("suction_cup"),
+        part: None,
+        key: &["part_number"],
+    },
+    Kind {
+        begins: "vacuum_generators.csv",
+        like: "festo/vacuum_generators.csv",
+        schema: schema!("vacuum_generator"),
+        part: None,
+        key: &["part_number"],
+    },
+    Kind {
+        begins: "deep_groove_bearings.csv",
+        like: "schaeffler/deep_groove_bearings.csv",
+        schema: schema!("bearing"),
+        part: None,
+        key: &["part_number"],
+    },
+    Kind {
+        begins: "roller_chains.csv",
+        like: "iwis/roller_chains.csv",
+        schema: schema!("roller_chain"),
+        part: None,
+        key: &["part_number"],
+    },
+    Kind {
+        begins: "stepper_motors.csv",
+        like: "festo/stepper_motors.csv",
+        schema: schema!("stepper_motor"),
+        part: None,
+        key: &["part_number"],
+    },
+    Kind {
+        begins: "induction_motors_",
+        like: "siemens/induction_motors_1le1003.csv",
+        schema: schema!("induction_motor"),
+        part: None,
+        key: &["part_number"],
+    },
+    Kind {
         begins: "belt_axes.csv",
         like: "bahr/belt_axes.csv",
         schema: schema!("belt_axis"),
@@ -134,26 +214,26 @@ pub(super) struct Own {
 pub(super) fn read(dir: &Path, base: &dyn Fn(&str) -> Option<String>) -> Result<Own, ConfigError> {
     let unread =
         |path: &Path, e: std::io::Error| ConfigError::Part("error-catalog-read", format!("{}: {e}", path.display()));
-    let mut files: Vec<(String, std::path::PathBuf)> = Vec::new();
-    for maker in std::fs::read_dir(dir).map_err(|e| unread(dir, e))? {
-        let maker = maker.map_err(|e| unread(dir, e))?.path();
-        if !maker.is_dir() {
+    let mut found: Vec<(String, std::path::PathBuf)> = Vec::new();
+    for maker in files::entries(dir).map_err(|e| unread(dir, e))? {
+        if !files::place(&maker).is_ok_and(|m| m.is_dir()) {
             continue;
         }
         let name = maker.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        for file in std::fs::read_dir(&maker).map_err(|e| unread(&maker, e))? {
-            let path = file.map_err(|e| unread(&maker, e))?.path();
+        for path in files::entries(&maker).map_err(|e| unread(&maker, e))? {
             if path.extension().is_some_and(|e| e == "csv") {
-                files.push((format!("{name}/{}", path.file_name().unwrap_or_default().to_string_lossy()), path));
+                found.push((format!("{name}/{}", path.file_name().unwrap_or_default().to_string_lossy()), path));
             }
         }
     }
-    files.sort();
+    found.sort();
     let prices = dir.join("prices.csv");
-    let prices = prices.is_file().then(|| std::fs::read_to_string(&prices).map_err(|e| unread(&prices, e)));
+    let prices = files::place(&prices)
+        .is_ok_and(|p| p.is_file())
+        .then(|| files::read_to_string(&prices).map_err(|e| unread(&prices, e)));
     let mut own = Vec::new();
-    for (name, path) in files {
-        let text = std::fs::read_to_string(&path).map_err(|e| unread(&path, e))?;
+    for (name, path) in found {
+        let text = files::read_to_string(&path).map_err(|e| unread(&path, e))?;
         let (kind, rows) = checked(&name, &text)?;
         own.push((name, kind, rows));
     }
@@ -188,10 +268,11 @@ fn checked(name: &str, text: &str) -> Result<(&'static Kind, Table), ConfigError
     }
     // A new table must be of a kind that is looked up by its name; Siemens' tables each are read under their own.
     let kind = KINDS.iter().enumerate().find(|(_, k)| file.starts_with(k.begins));
-    let kind =
-        kind.filter(|(i, k)| known || (*i < 8 && (maker != "siemens" || k.begins == "gearbox_"))).map(|(_, k)| k);
+    let kind = kind
+        .filter(|(i, k)| known || (*i < NEW_KINDS && (maker != "siemens" || k.begins == "gearbox_" || *i >= 8)))
+        .map(|(_, k)| k);
     let Some(kind) = kind.filter(|_| file != "gearbox_mass.csv") else {
-        let kinds: Vec<&str> = KINDS[..8].iter().map(|k| k.begins).collect();
+        let kinds: Vec<&str> = KINDS[..NEW_KINDS].iter().map(|k| k.begins).collect();
         return Err(fail(kinds.join(", ")));
     };
     let schema: Value = serde_json::from_str(kind.schema).map_err(|e| fail(e.to_string()))?;
@@ -334,6 +415,87 @@ fn plausible(kind: &Kind, maker: &str, row: &HashMap<String, String>) -> Result<
             if let Some(efficiency) = get("efficiency") {
                 say(efficiency <= 1.0, format!("efficiency = {efficiency}"))?;
             }
+        }
+        "couplings.csv" => {
+            let (rated, most) = (need("rated_torque_nm")?, need("max_torque_nm")?);
+            say(most >= rated, format!("max_torque_nm = {most}, rated_torque_nm = {rated}"))?;
+            need("torsional_stiffness_nm_rad")?;
+            need("max_speed_rad_s")?;
+            if get("inertia_kgm2").is_none() {
+                need("hub_inertia_kgm2")?;
+                need("element_inertia_kgm2")?;
+            }
+        }
+        "holding_brakes.csv" => {
+            need("holding_torque_nm")?;
+            need("inertia_kgm2")?;
+        }
+        "pinions_" => {
+            let (d, m, z) = (need("pitch_diameter_m")?, need("module_m")?, need("teeth")?);
+            let by_teeth = m * z / need("helix_angle_rad")?.cos();
+            say(close(d, by_teeth, 5e-3), format!("pitch_diameter_m = {d}, m z / cos = {by_teeth}"))?;
+            need("max_feed_force_n")?;
+        }
+        "racks.csv" => {
+            need("module_m")?;
+            need("helix_angle_rad")?;
+            need("length_m")?;
+        }
+        "valves.csv" => {
+            let (b, c) = (need("critical_pressure_ratio")?, need("sonic_conductance_m3_s_pa")?);
+            say((0.0..0.95).contains(&b), format!("critical_pressure_ratio = {b}"))?;
+            say((1e-10..1e-6).contains(&c), format!("sonic_conductance_m3_s_pa = {c}"))?;
+            if ["switch_on_time_s", "switch_off_time_s", "switchover_time_s"].iter().all(|c| get(c).is_none()) {
+                need("bandwidth_hz")?;
+            }
+        }
+        "suction_cups.csv" => {
+            let (force, d) = (need("holding_force_n")?, need("diameter_m")?);
+            let most = need("force_vacuum_pa")? * std::f64::consts::PI / 4.0 * d * d;
+            say(force <= most, format!("holding_force_n = {force}, p A = {most:.1}"))?;
+            need("volume_m3")?;
+        }
+        "vacuum_generators.csv" => {
+            need("max_suction_flow_m3_s")?;
+            need("vent_time_1_litre_s")?;
+            need("vent_residual_vacuum_pa")?;
+            say(get("max_vacuum").is_none_or(|v| v < 1.0), format!("max_vacuum = {}", row["max_vacuum"]))?;
+        }
+        "deep_groove_bearings.csv" => {
+            let (d, outer) = (need("bore_m")?, need("outside_diameter_m")?);
+            say(d < outer, format!("bore_m = {d}, outside_diameter_m = {outer}"))?;
+            need("dynamic_load_rating_n")?;
+        }
+        "roller_chains.csv" => {
+            need("pitch_m")?;
+            need("mass_kg_m")?;
+            need("min_tensile_strength_n")?;
+        }
+        "stepper_motors.csv" => {
+            for column in ["phase_resistance_ohm", "phase_inductance_h", "rotor_inertia_kgm2", "pole_pairs"] {
+                need(column)?;
+            }
+            let ke = 2f64.sqrt() * need("phase_voltage_constant_v_s_rad")?;
+            let (holding, bus) = (need("holding_torque_nm")?, need("dc_link_voltage_v")?);
+            let held = holding / get("stall_current_a").map_or_else(|| need("rated_current_a"), Ok)?;
+            say(
+                (0.5..=1.6).contains(&(held / ke)),
+                format!("holding_torque_nm = {holding}, {held:.3} N m/A, {ke:.3} V s"),
+            )?;
+            let top = need("max_speed_rad_s")? * ke / bus;
+            say((0.6..=1.6).contains(&top), format!("max_speed_rad_s: {top:.2} of {bus} V"))?;
+        }
+        "induction_motors_" => {
+            let (power, torque, speed) = (need("rated_power_w")?, need("rated_torque_nm")?, need("rated_speed_rad_s")?);
+            say(close(power, torque * speed, 0.03), format!("rated_power_w = {power}, {torque} x {speed}"))?;
+            let taken = 3f64.sqrt() * need("line_voltage_v")? * need("rated_current_a")? * need("power_factor")?;
+            say(taken > power, format!("rated_power_w = {power}, sqrt(3) U I cos = {taken:.0}"))?;
+            for column in
+                ["breakdown_torque_ratio", "starting_current_ratio", "rotor_inertia_kgm2", "rated_frequency_hz"]
+            {
+                need(column)?;
+            }
+            need("pole_pairs")?;
         }
         _ => {}
     }

@@ -3,16 +3,18 @@
 
 use crate::{line_parts, project_file};
 use sim_components::project::{Project, new_file, with_status, with_variant};
+use sim_core::upgrade::{self, Kind};
 use sim_core::{Config, MachineEntry};
 use std::path::{Path, PathBuf};
 
 /// `project.toml` of a folder, or the file itself.
 fn file(path: &Path) -> PathBuf {
-    if path.is_dir() { path.join("project.toml") } else { path.into() }
+    let folder = sim_core::files::place(path).is_ok_and(|p| p.is_dir());
+    if folder { path.join("project.toml") } else { path.into() }
 }
 
 fn read(path: &Path) -> Result<String, String> {
-    std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
+    sim_core::files::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn write(path: &Path, text: &str) -> Result<(), String> {
@@ -23,7 +25,8 @@ fn write(path: &Path, text: &str) -> Result<(), String> {
 pub fn load(path: &Path) -> Result<Project, String> {
     let path = file(path);
     let folder = path.parent().unwrap_or(Path::new("."));
-    project_file(&read(&path)?, folder).map_err(|e| format!("{}: {e}", path.display()))
+    let text = upgrade::read(Kind::Project, read(&path)?, &path.display().to_string());
+    project_file(&text, folder).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Makes the folder with an empty project in it; a project that is there stays and is an error.
@@ -32,7 +35,7 @@ pub fn new(folder: &Path, name: &str) -> Result<PathBuf, String> {
     if path.exists() {
         return Err(format!("{}: exists", path.display()));
     }
-    std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    sim_core::files::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     write(&path, &new_file(name))?;
     Ok(path)
 }
@@ -106,7 +109,7 @@ pub fn variant(
     let (entry, cfg) = line_parts(folder, machine, config, set)?;
     let own = (crate::find(machine).is_none() && !machine.to_ascii_lowercase().ends_with(".urdf")).then_some(machine);
     let text = match config.or(own) {
-        Some(file) => read(&crate::beside(folder, file)?)?,
+        Some(file) => upgrade::read(Kind::Config, read(&crate::beside(folder, file)?)?, file),
         None => entry.default_config.to_string(),
     };
     Ok((entry, cfg, text))

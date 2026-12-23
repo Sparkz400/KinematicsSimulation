@@ -76,6 +76,24 @@ fn the_kinematics_round_trip_at_any_turn_and_the_jacobian_is_the_derivative_of_t
     assert!(tried > 1000, "{tried} poses");
 }
 
+/// The pose of the elbows' angles and moves is theirs alone: a machine asked for ten others before gives it to the bit as
+/// a new one does, and it is the full Newton's from the spheres (`Legs::forward_moved`) within 1e-12 m and rad.
+#[test]
+fn the_pose_depends_on_the_elbows_alone_not_on_what_was_asked_before() {
+    let asked = h4(&[]);
+    for k in 0..40 {
+        let v = f64::from(k);
+        let t: V4 = std::array::from_fn(|i| 0.1 + 0.25 * (1.3 * v + 0.8 * i as f64).sin());
+        let y: V4 = std::array::from_fn(|i| 2e-4 * (0.7 * v + i as f64).cos());
+        let (pose, new) = (asked.pose_moved(t, y), h4(&[]).pose_moved(t, y));
+        assert_eq!(pose, new, "{t:?} {y:?}");
+        let full = asked.legs.forward_moved(t, y).unwrap();
+        for i in 0..4 {
+            assert!((pose.0[i] - full[i]).abs() < 1e-12, "{t:?} {y:?}: {:?} against {full:?}", pose.0);
+        }
+    }
+}
+
 /// The plate's ratio. At the centre, 850 mm down, the parts slid by h = 10 mm each (20 mm against each other): leg 1's
 /// forearm ends at p - h d = (-h / sqrt 2, h / sqrt 2, z), in its own frame 7.07 mm in and 7.07 mm aside; leg 3's at
 /// p + h d, in its frame (turned by 180 degrees) the same; legs 2 and 4 end 7.07 mm out and 7.07 mm aside. By hand

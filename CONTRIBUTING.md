@@ -22,7 +22,8 @@ below are about evidence first and code second.
    checks this and the direction of dependencies (a crate depends only on crates below it).
 6. **Dependencies are pinned with `=`** in the root `Cargo.toml` and upgraded deliberately. After adding or upgrading
    one, run `python tools/third_party_licenses.py` and commit the new `THIRD-PARTY-LICENSES.md`; it fails on GPL,
-   LGPL, AGPL or an unknown licence.
+   LGPL, AGPL or an unknown licence. Dependabot proposes new versions once a month, one pull request each for Cargo,
+   pip and the actions; on the Cargo one run that script too. Bevy and egui are raised by hand.
 7. **Each effect has its own switch** (`effects.<name>`), so its contribution can be seen alone.
 8. **Docs move with the numbers.** When a shipped figure changes, update the user guide (both languages), the
    config or model reference, `docs/validation.md` and `docs/development/PROGRESS.md` in the same change.
@@ -46,9 +47,9 @@ release built incrementally: after a change only what changed is compiled again.
 
 Its default profile runs the fast tests: it leaves out every test that takes over 20 s, written into its filter by
 `tools/slow_tests.py` from the timings of a full run. A pull request and a push to main run fewer in CI (profile `ci`:
-none that took over 5 s on a runner either), so that they end within 10 minutes. Every test runs by hand only (the
-profile `full` locally, `ci-full` in CI: Actions, CI, "Run workflow"; hours) and on a pull request with the label
-`full-tests`: before a release, and for a change to the physics before its merge. The full run in CI runs the long sweeps too: the velocity loops' margins across the bounds (`across_the_bounds::*` in the control tests
+none that took over 5 s on a runner either). Every test (the profile `full` locally, `ci-full` in CI; hours) runs in
+CI every Saturday where main changed since the last time (`weekly.yml`), by hand (Actions, CI, "Run workflow") and on a
+pull request with the label `full-tests`: before a release, and for a change to the physics before its merge. The full run in CI runs the long sweeps too: the velocity loops' margins across the bounds (`across_the_bounds::*` in the control tests
 of sim-machines) and the EXCT-30's search for the worst corner of its bounds, which no profile runs by itself. The
 filter names each slow test exactly, so a new or renamed test (or a check split into one test per machine,
 `<check>::machine_06`) runs in the default profile until the list is written again.
@@ -82,36 +83,53 @@ pulleys' faces, and that rods end on their joints.
 ### CI
 
 `.github/workflows/ci.yml` runs on every pull request and every push to main, each check a job of its own, so that a
-red one hides none of the others, on Linux, within 10 minutes with a warm cache. The label `windows` adds Windows (job `plan`); set it
-for a change to what differs there (`sim-app`, `sim-fmi`, `sim-opcua`, the file writer `crates/sim-core/src/files.rs`)
-that was not tested on Windows before. On Mondays the job `deny` runs alone, for new advisories. The one check main requires is `ci-ok`, green when every job passed or was left out on purpose.
+red one hides none of the others, within some 20 minutes with a warm cache. Linux always; Windows builds and runs the
+fast tests where the change touches what is compiled or tested (job `plan`), and on main; macOS (arm64) on main. The
+label `macos` adds macOS to a pull request, the label `windows` the clippy, doctests and Python tests on Windows; set
+that one for a change to what differs there (`sim-app`, `sim-fmi`, `sim-opcua`, the file writer
+`crates/sim-core/src/files.rs`). On Mondays the job `deny` runs alone, for new advisories. The one check main requires is `ci-ok`, green when every job passed or was left out on purpose.
 The tests run on Windows before the pull request: `pwsh tools/prepr.ps1` (see above).
 
 - `lint`: `cargo fmt --check` and clippy, without waiting for any test; red in the first minutes.
 - `build`: every test binary, built once and packed with `cargo nextest archive`.
-- `test`: the archive run in partitions, each on a runner of its own (2 in the fast run; 12 on Linux in the full run,
-  with the fast tests on Windows), with the profile `ci` (fast tests) or `ci-full` (all). In the full run every partition
+- `test`: the archive run in partitions, each on a runner of its own (in the fast run 2 on Linux and macOS, 3 on
+  Windows; in the full run 12 on Linux, with the fast tests on the others), with the profile `ci` (fast tests) or `ci-full` (all). In the full run every partition
   keeps its `junit.xml` as an artifact `junit-<os>-<k>`; `python tools/slow_tests.py --ci junit-*/junit.xml` writes the
   pull requests' list from them (the tests over 5 s on a runner, CI's runners have 4 cores), and without `--ci` the
   default's list as from a local full run.
-- `plc`: the OPC UA tests that run against the wall clock, one at a time.
+- `plc`: the OPC UA tests that run against the wall clock, one at a time (not on macOS, whose runners are too slow).
 - `sweeps` (the full run only): the long sweeps in fifteen groups (the slowest machines each alone), the
   last taking every sweep the others do not name; a group may take up to GitHub's 6 hours.
 - `doctests`, `python` (wheel, clippy of sim-py, pytest with one worker per core, the FMU check with fmpy,
   CAD mass tests; the tests marked slow only in the full run), `deny`, `wasm`.
+- `work`: the work of a simulated second of every machine, counted, not timed (`crates/sim-machines/tests/work.rs`:
+  allocations, and the code regions run as the compiler's coverage counters have them), against `tests/work.txt` beside
+  it; more than a tenth above it fails, on any runner. `sh tools/work.sh` does the same locally. A change that needs more
+  work on purpose, or saves some, writes the file anew with `UPDATE_WORK=1 sh tools/work.sh`; the pull request says why.
 
 The jobs that run the archive wait for `build`, but run even when the other platform's build failed.
 
 `.github/workflows/bench.yml` runs the Criterion benchmarks of `crates/sim-machines/benches` (one step and one pass of
-the default cycle, per machine; not the analysis, minutes a machine) by hand, some 12 minutes.
-It compares each median with the last run by hand on main (`tools/bench_compare.py`, the baseline kept in the Actions cache) and
+the default cycle per machine, building and changing a simulation, a time-optimal plan, a search on one and on all
+processors; not the analysis, minutes a machine) on every push to main that touches the code, and by hand.
+It compares each median with the last run on main (`tools/bench_compare.py`, the baseline kept in the Actions cache) and
 warns, in the job summary, about every bench more than 15 % slower whose 95 % interval lies wholly above the baseline's.
 It never fails: shared runners differ by 10 to 20 % between runs. Since each run on main becomes the next baseline, a
-slowdown in steps of under 15 % passes unwarned; compare against an older commit by hand on a quiet machine (`cargo
+slowdown in steps of under 15 % passes unwarned here (the job `work` holds the total); compare against an older commit by hand on a quiet machine (`cargo
 bench -p sim-machines --bench simulate -- --save-baseline before`, then `-- --baseline before` after the change).
 
 `.github/workflows/pages.yml` (docs, API docs, sizing page, validation dashboard) runs by hand too, at a release: the
 dashboard's tests take hours.
+
+Others run by the clock or by hand only:
+
+- `fuzz.yml` (Mondays): cargo-fuzz on every reader of untrusted files, seeded from the repository's own.
+- `coverage.yml` (monthly): the lines the fast tests run, per crate in the summary, line by line in the artifact.
+- `mutants.yml` (by hand): changes the code of the files named and lists the changes no test notices.
+- `packages.yml` (by hand, on the label `installers`, and in every release): builds the MSI, zip, .deb and tarballs,
+  installs, upgrades, runs and removes them on clean systems.
+- `release.yml`: on main by hand the dry run of a release, on a tag the draft. How to release, and what must hold
+  before: [docs/development/signing.md](docs/development/signing.md#a-release).
 
 ### Not on crates.io
 

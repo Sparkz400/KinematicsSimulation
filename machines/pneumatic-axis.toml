@@ -221,6 +221,7 @@ seal_leak_c_dm3_s_bar = 0.0
 # 2010/02, p. 14). Festo prints no ISO 6358 values for it; [estimate] C from its standard nominal flow, 220 l/min
 # (same page), which ISO 6358 gives at 6 to 5 bar gauge with C = 0.87 l/(s bar) for b = 0.3.
 # [bounds] C 0.6 ... 1.2, b 0.2 ... 0.45
+# A catalogue valve with printed ISO 6358 values: parts.valve = "VUVS-L20-M52-MD-G18-F7" (Festo, C 2.9, b 0.35, 44 ms).
 valve = "5/2"
 valve_c_dm3_s_bar = 0.87
 valve_b = 0.3

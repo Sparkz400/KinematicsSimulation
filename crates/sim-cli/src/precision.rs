@@ -29,6 +29,7 @@ pub(super) fn error_budget(args: &Args, tr: &Translations) -> Result<(), Failure
         };
         m.bars.iter().try_for_each(|b| row(b, "systematic"))?;
         m.random.iter().try_for_each(|b| row(b, "random"))?;
+        m.geometry.iter().try_for_each(|b| row(b, "tolerance"))?;
         writeln!(out, "{at},rest,rest,{:.4},,,,", per * m.rest).map_err(io)?;
         writeln!(out, "{at},total,total,{:.4},,,,", per * m.total).map_err(io)?;
         eprintln!("{}: {:.2} {unit}", tr.tr(m.key), per * m.total);
@@ -38,6 +39,9 @@ pub(super) fn error_budget(args: &Args, tr: &Translations) -> Result<(), Failure
         }
         eprintln!("  {}: {:+.2} {unit}", tr.tr("error-rest"), per * m.rest);
         eprintln!("  {}: ±{:.2} {unit}", tr.tr("error-scatter"), per * m.scatter());
+        if let Some(b) = &m.geometry {
+            eprintln!("  {}: ±{:.2} {unit}", tr.tr(b.cause), per * b.value);
+        }
     }
     out.flush().map_err(io)
 }

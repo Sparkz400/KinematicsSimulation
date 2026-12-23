@@ -2,12 +2,13 @@
 //! `stand`.
 
 use super::{
-    Args, Failure, MOST, io, machine_and_config, no_resize, output, path_instead, price_list, read, search_supplies_of,
-    write_file,
+    Args, Failure, MOST, io, machine_and_config, no_resize, output, path_instead, price_list, read, read_as,
+    search_supplies_of, write_file,
 };
 use sim_components::order::{Goal, Grid, best_order, best_place};
 use sim_components::synthesis::{Design, Effort, Parts, design as find_design};
 use sim_components::why::{self, Standing};
+use sim_core::upgrade::Kind;
 use sim_core::{Config, MachineEntry, Translations};
 use sim_machines::{MACHINES, find};
 use std::io::Write;
@@ -177,7 +178,7 @@ pub(super) fn stand(args: &Args, tr: &Translations) -> Result<(), Failure> {
 /// those that have laws of size. `--write PREFIX` writes the three as configs, PREFIX-cheapest.toml and so on.
 pub(super) fn design(args: &Args) -> Result<(), Failure> {
     let file = args.positional(1).ok_or(Failure("cli-usage", String::new()))?;
-    let task = sim_components::task::Task::parse(&read(file)?)
+    let task = sim_components::task::Task::parse(&read_as(Kind::Task, file)?)
         .map_err(|e| Failure("cli-error-bad-argument", format!("{file}: {e}")))?;
     no_resize(args)?;
     let mut entries: Vec<&'static MachineEntry> = match args.option("--machines") {

@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:open-drive-catalogue:schema:1:coupling",
+  "$comment": "Schema 1 of the catalogue. Every value in SI units, given in each number's \"unit\"; an empty CSV field is a value the source does not give.",
+  "title": "coupling",
+  "description": "A shaft coupling of two hubs and what joins them.",
+  "type": "object",
+  "required": [
+    "part_number"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "part_number": {
+      "type": "string"
+    },
+    "vendor": {
+      "type": "string"
+    },
+    "series": {
+      "type": "string"
+    },
+    "type": {
+      "type": "string"
+    },
+    "size": {
+      "type": "string"
+    },
+    "element": {
+      "type": "string",
+      "description": "What joins the hubs: a disk pack, or the hardness of the elastomer."
+    },
+    "rated_torque_nm": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N m"
+    },
+    "max_torque_nm": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N m"
+    },
+    "alternating_torque_nm": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N m"
+    },
+    "torsional_stiffness_nm_rad": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N m/rad",
+      "description": "Of the whole coupling between its hubs, static."
+    },
+    "dynamic_torsional_stiffness_nm_rad": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N m/rad",
+      "description": "For vibration, where the maker prints one of its own (elastomers)."
+    },
+    "hub_inertia_kgm2": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg m2",
+      "description": "Of one hub at its largest bore."
+    },
+    "element_inertia_kgm2": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg m2",
+      "description": "Of the disk pack or the elastomeric element."
+    },
+    "inertia_kgm2": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg m2",
+      "description": "Of the whole coupling, where printed; else two hubs and the element."
+    },
+    "hub_mass_kg": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg",
+      "description": "Of one hub."
+    },
+    "element_mass_kg": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg"
+    },
+    "mass_kg": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg",
+      "description": "Of the whole coupling, where printed; else two hubs and the element."
+    },
+    "max_speed_rad_s": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "rad/s"
+    },
+    "bore_min_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m"
+    },
+    "bore_max_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m"
+    },
+    "outside_diameter_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m"
+    },
+    "source": {
+      "type": "string"
+    }
+  }
+}

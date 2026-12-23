@@ -23,7 +23,7 @@ min_braking_resistance: empty; the manual gives one "External regen resistor" va
 the minimum.
 braking_threshold: "Switch-on threshold of regen circuit"; dc_link_overvoltage: "Overvoltage limit".
 AKD2G: not in this table; its documents were not read for these values.
-NOT checked against the document (attempt 2026-12-22): the installation manual's URL (kollmorgen.com, 903-200003-00 AKD_Installation_en Rev AG.pdf) answers an automated request with a Cloudflare bot check ("Attention Required", HTTP 403), which is not bypassed. Every value of this table is as typed in November 2026 and is unchecked.
+NOT checked against the document (attempts 2026-12-22 and 2026-12-23): the installation manual's URL (kollmorgen.com, 903-200003-00 AKD_Installation_en Rev AG.pdf) answers an automated request with a Cloudflare bot check ("Attention Required", HTTP 403), which is not bypassed. Every value of this table is as typed in November 2026 and is unchecked.
 '''
 
 [[sources]]

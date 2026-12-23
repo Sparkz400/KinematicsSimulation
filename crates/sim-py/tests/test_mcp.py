@@ -56,10 +56,10 @@ def test_the_tools_are_listed_with_descriptions():
     tools = {t.name: t.description for t in anyio.run(go).tools}
     assert set(tools) == {
         "list_machines", "describe_machine", "create_session", "list_sessions", "get_config", "set_config_values",
-        "config_diff", "check_sizing", "analyze_cycle", "run_path", "find_motor", "optimise_cycle", "loop_margins",
+        "config_diff", "check_sizing", "analyze_cycle", "run_path", "find_motor", "find_part", "optimise_cycle", "loop_margins",
         "positioning_accuracy", "sensitivity", "write_report", "export_fmu", "list_faults", "inject_fault", "clear_faults",
         "explain_checks", "why_this_cycle_time", "best_order_and_place", "design_machine", "line_of_machines", "check_project", "export_cad", "linear_model", "error_budget", "learn_cycle", "export_shell",
-        "safety_distance", "cables_and_cabinet", "calibrate_geometry",
+        "tolerances", "safety_distance", "stopping_time", "performance_level", "cables_and_cabinet", "made_with", "stability_of_all_loops", "strength_of_parts", "full_physics", "calibrate_geometry",
         "tool_capability", "stand_and_profiles",
         "run_with_faults",
     }
@@ -82,7 +82,8 @@ def test_sessions_config_and_a_misspelt_key():
         ("get_config", {"session": "no-such-session", "prefix": "mass."}),
     )
     assert not create[0] and create[1]["machine"] == GANTRY
-    assert set_ok == (False, {"session": "base", "set": {"mass.payload_kg": 3.5}})
+    assert not set_ok[0] and set_ok[1].pop("made_with")
+    assert set_ok[1] == {"session": "base", "set": {"mass.payload_kg": 3.5}}
     # A misspelt key: refused by name with the key meant, and all or nothing (the carriage mass stays).
     assert misspelt[0]
     assert "mass.paylod_kg" in misspelt[1] and "did you mean mass.payload_kg" in misspelt[1]
@@ -187,6 +188,13 @@ def test_run_path_gives_the_path_error_and_a_refusal_in_words():
     assert error and "travel range" in text
 
 
+def test_find_part_names_a_brake_the_session_takes():
+    found = call("find_part", session=AXIS, kind="brake", top=3)
+    assert found["candidates_searched"] == 22 and len(found["rows"]) == 3
+    (error, text), = calls(("find_part", {"session": AXIS, "kind": "wheel"}))
+    assert error and "wheel" in text
+
+
 @pytest.mark.slow
 def test_sizing_search_optimiser_and_sensitivity_on_the_axis():
     found = call("find_motor", session=AXIS, series="1FK2", top=2)
@@ -281,6 +289,22 @@ def test_resource_and_prompt():
     assert "2 kg pick and place" in prompt.messages[0].content.text and "check_sizing" in prompt.messages[0].content.text
 
 
+def test_every_result_says_what_it_was_made_with():
+    session = call("create_session", name="made", machine=AXIS)["session"]
+    listed, made = call("list_machines")["made_with"], call("made_with", session=session)["made_with"]
+    checked = call("check_sizing", session=session)["made_with"]
+    assert listed["version"] == ks.__version__ and "config_sha256" not in listed
+    assert checked["config_sha256"] == made["config_sha256"] and checked["assumed_values"] == len(made["assumed"]) > 0
+
+
+def test_all_loops_together_over_mcp():
+    session = call("create_session", name="made", machine=AXIS)["session"]
+    r = call("stability_of_all_loops", session=session)
+    assert {"mimo_disk_margin", "mimo_stable"} <= {row["quantity"] for row in r["rows"]} and r["passed"] in (True, False)
+    error, said = calls(("create_session", {"machine": AXIS, "name": "b"}), ("strength_of_parts", {"session": "b"}))[1]
+    assert error and "strength" in said
+
+
 def test_over_stdio_as_a_client_starts_it():
     params = mcp_sdk.StdioServerParameters(command=sys.executable, args=["-m", "kinematics_sim.mcp"])
 
@@ -291,7 +315,7 @@ def test_over_stdio_as_a_client_starts_it():
             return tools, r
 
     tools, r = anyio.run(go)
-    assert len(tools.tools) == 37
+    assert len(tools.tools) == 41
     assert [m["id"] for m in r.structured_content["machines"]] == [m["id"] for m in ks.machines()]
     json.dumps(r.structured_content)
 
@@ -341,17 +365,22 @@ def test_file_settings_are_refused_outside_the_input_folder(tmp_path, monkeypatc
         before = server._sessions["s"][key]
         steps = [("create_session", {"name": "t", "machine": machine, "toml": _toml_with(machine, key, p)}) for p in paths]
         steps += [("set_config_values", {"session": "s", "values": {key: p}}) for p in paths]
+        # Also in lists of any depth, which the core reads too (`made_with` hashed what they named).
+        for value in ([paths[0]], [["", [paths[1]]]], [{leaf: [paths[0]]}]):
+            steps += [("set_config_values", {"session": "s", "values": {v: w}}) for v, w in
+                      ((key, value), (section, {leaf: value}))]
+            line = f"{leaf} = {json.dumps(value).replace(': ', ' = ')}"
+            text = re.sub(rf"^{leaf} = .*$", lambda _, line=line: line, ks.Config(machine).to_toml(), flags=re.M)
+            steps += [("create_session", {"name": "t", "machine": machine, "toml": text})]
         steps += [("set_config_values", {"session": "s", "values": {section: {leaf: paths[0]}}})]
         text = _refusals(*steps)
         assert "KINEMATICS_SIM_MCP_IN_DIR" in text and not any(p in text for p in paths)
         assert server._sessions["s"][key] == before and "t" not in server._sessions  # nothing was changed or made
 
-    # Text the server's own TOML parser cannot read is refused before the core sees it (the core's parser might read
-    # it and open what it names): no session is made, and the path is not in the answer.
-    if sys.version_info >= (3, 11):
-        unread = _toml_with(arm, "arm.urdf_file", paths[0]) + "\nbroken = [1, 2\n"
-        text = _refusals(("create_session", {"name": "u", "machine": arm, "toml": unread}))
-        assert "the TOML text could not be read" in text and paths[0] not in text and "u" not in server._sessions
+    # Text that cannot be read is refused before a config is made of it: no session, and the path is not in the answer.
+    unread = _toml_with(arm, "arm.urdf_file", paths[0]) + "\nbroken = [1, 2\n"
+    text = _refusals(("create_session", {"name": "u", "machine": arm, "toml": unread}))
+    assert "the TOML text could not be read" in text and paths[0] not in text and "u" not in server._sessions
 
     # Allowed: the built-in name and the empty value (the defaults), and a file inside the folder, on both paths.
     for machine, key, name in ((arm, "arm.urdf_file", "arm.urdf"), (cam, "cam.table_file", "cam.csv")):
@@ -363,6 +392,29 @@ def test_file_settings_are_refused_outside_the_input_folder(tmp_path, monkeypatc
     # Without the variable nothing but the defaults is allowed.
     monkeypatch.delenv("KINEMATICS_SIM_MCP_IN_DIR")
     _refusals(("set_config_values", {"session": "d", "values": {"cam.table_file": str(inside / "cam.csv")}}))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows signs in to a share")
+def test_a_share_is_refused_without_asking_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("KINEMATICS_SIM_MCP_IN_DIR", str(tmp_path))
+    real, asked = Path.resolve, []
+    monkeypatch.setattr(Path, "resolve", lambda p, *a: asked.append(str(p)) or real(p, *a) if "host" not in str(p)
+                        else pytest.fail("the share was asked"))
+    for name in (r"\\host.invalid\share\x", "//host.invalid/share/x", r"\\?\UNC\host.invalid\share\x"):
+        assert not server._file_allowed(name)
+    assert asked
+
+
+def test_no_config_with_a_file_outside_the_folder_becomes_a_session(tmp_path, monkeypatch):
+    # Shows: the last check asks the core itself which files the finished config names, whatever way it came about.
+    monkeypatch.setenv("KINEMATICS_SIM_MCP_IN_DIR", str(tmp_path / "in"))
+    (tmp_path / "cam.csv").write_text((ROOT / "examples/press-cam.csv").read_text())
+    cfg = ks.Config(_machine_with("cam.table_file"))
+    cfg["cam.table_file"] = str(tmp_path / "cam.csv")
+    assert cfg.named_files() == [("cam.table_file", str(tmp_path / "cam.csv"))]
+    with pytest.raises(server.ToolError):
+        server._store("x", cfg)
+    assert "x" not in server._sessions
 
 
 def test_a_link_out_of_the_input_folder_is_refused(tmp_path, monkeypatch):
@@ -563,10 +615,26 @@ def test_safety_cabinet_and_calibration_answer():
         ("safety_distance", {"session": "p", "stops": 2}),
         ("cables_and_cabinet", {"session": "p"}),
         ("calibrate_geometry", {"session": "p", "poses": 6}),
+        ("stopping_time", {"session": "p", "stops": 2, "category": 1, "bands": 2}),
+        ("performance_level", {"session": "p"}),
+        ("tolerances", {"session": "p", "poses": 2, "samples": 200}),
+        ("error_budget", {"session": "p"}),
+        ("set_config_values", {"session": "p", "values": {"tolerances.class": "f"}}),
+        ("error_budget", {"session": "p"}),
     ) if not error or pytest.fail(text)]
     values = {row["quantity"]: row["value"] for row in said[1]["rows"] + said[2]["rows"]}
     assert values["safety_distance"] > 0.1 and values["fuse"] >= 2 and values["cabinet_temperature"] > 30
     assert len(said[3]["table"].splitlines()) == 7 and "measured." in said[3]["table"].splitlines()[0]
+    # A stop's time lies in the band of its runs; what nobody gave is named, for the client to ask for.
+    time = next(r for r in said[4]["rows"] if r["quantity"] == "stopping_time" and not r["of"])
+    assert 0 < time["low"] <= time["value"] <= time["high"]
+    levels = {r["quantity"]: r for r in said[5]["rows"]}
+    assert levels["performance_level"]["limit"] == levels["required_performance_level"]["value"]
+    for r in (said[1], said[2], said[5]):
+        assert "Not given in the configuration" in r["notes"]
+    built = {(row["quantity"], row["of"]): row["value"] for row in said[6]["rows"]}
+    assert 0 < built["tolerance_mean", "workspace"] < built["tolerance_95", "workspace"]
+    assert not any("geometry_um" in m for m in said[7]["moments"]) and all(m["geometry_um"] > 0 for m in said[9]["moments"])
 
 
 def test_linear_model_writes_a_script_and_names_its_states(tmp_path, monkeypatch):

@@ -9,6 +9,7 @@ use sim_components::order::{self, Goal, Grid};
 use sim_components::synthesis::{self, Effort, Parts, Proposal, roles};
 use sim_components::task::Task;
 use sim_components::why::{Change, Standing, answer as why_answer};
+use sim_core::upgrade::{self, Kind};
 use sim_core::{Config, ConfigError, MachineEntry};
 use sim_machines::{LANGUAGES, MACHINES, translations};
 use std::sync::Mutex;
@@ -314,7 +315,7 @@ pub(super) fn linearise(
 }
 
 /// What the tool's error is made of (`sim_components::error_budget`), as `sim-cli error-budget`: one dict per moment (the
-/// worst stop, the worst moment of a move) with "moment", "time", "pose", "total", "rest", "scatter", and "bars" as
+/// worst stop, the worst moment of a move) with "moment", "time", "pose", "total", "rest", "scatter", "geometry" and "bars" as
 /// columns: "cause", "random", "value", "calculated", "lever", "factor", "change". m, or rad without an axis in m.
 #[pyfunction]
 pub(super) fn error_budget(py: Python<'_>, config: &PyConfig) -> PyResult<Py<PyList>> {
@@ -330,6 +331,7 @@ pub(super) fn error_budget(py: Python<'_>, config: &PyConfig) -> PyResult<Py<PyL
         row.set_item("total", m.total)?;
         row.set_item("rest", m.rest)?;
         row.set_item("scatter", m.scatter())?;
+        row.set_item("geometry", m.geometry.as_ref().map(|b| b.value))?;
         let bars: Vec<&Bar> = m.bars.iter().chain(&m.random).collect();
         let lever = |f: fn(&sim_components::error_budget::Lever) -> f64| {
             super::column(py, bars.iter().map(|b| b.lever.as_ref().map_or(f64::NAN, f)))
@@ -513,7 +515,9 @@ pub(super) fn design(
     lang: &str,
 ) -> PyResult<Py<PyDict>> {
     language(lang)?;
-    let task = Task::parse(task).map_err(PyValueError::new_err)?;
+    let task = upgrade::read(Kind::Task, task.to_string(), "task");
+    let task = Task::parse(&task).map_err(PyValueError::new_err)?;
+    super::warn_upgrades(py)?;
     let supply = *supplies().iter().find(|s| **s == supply).ok_or_else(|| {
         PyValueError::new_err(format!("no supply of the catalogue: {supply}; known: {}", supplies().join(", ")))
     })?;
@@ -612,7 +616,9 @@ pub(super) fn project_check(
         }
         None => Err("no file is read here".to_string()),
     };
-    let found = Project::parse(project, &resolve, &file).map_err(PyValueError::new_err)?;
+    let project = upgrade::read(Kind::Project, project.to_string(), "project");
+    let found = Project::parse(&project, &resolve, &file).map_err(PyValueError::new_err)?;
+    super::warn_upgrades(py)?;
     let checked = py.detach(|| found.check());
     let rows = pyo3::types::PyList::empty(py);
     for (v, c) in found.variants.iter().zip(&checked) {
@@ -668,7 +674,7 @@ pub(super) fn line(
     size: bool,
     lang: &str,
 ) -> PyResult<Py<PyDict>> {
-    use sim_components::line::{Line, Outcome, Running};
+    use sim_components::line::{Line, Outcome, Running, StationResult, sized};
     language(lang)?;
     let above = |v: Option<f64>| v.is_none_or(|v| v.is_finite() && v > 0.0);
     if repeats == Some(0) || !above(time_s) || !above(full_s) {
@@ -699,19 +705,25 @@ pub(super) fn line(
         }
     };
     let out = PyDict::new(py);
-    let mut line = Line::parse(text, &resolve).map_err(PyValueError::new_err)?;
+    let text = upgrade::read(Kind::Line, text.to_string(), "line");
+    let mut line = Line::parse(&text, &resolve).map_err(PyValueError::new_err)?;
+    super::warn_upgrades(py)?;
     if size {
         let (tried, best) = py.detach(|| line.size(&resolve)).map_err(PyValueError::new_err)?;
         let rows = PyDict::new(py);
         rows.set_item("machines", tried.iter().map(|t| t.machines).collect::<Vec<_>>())?;
         rows.set_item("spacing_m", tried.iter().map(|t| t.spacing).collect::<Vec<_>>())?;
         rows.set_item("speed_m_s", tried.iter().map(|t| t.speed).collect::<Vec<_>>())?;
-        let loss = |i: usize| tried.iter().map(|t| t.loss.map_or(f64::NAN, |l| l[i])).collect::<Vec<_>>();
+        let loss = |i: usize| tried.iter().map(|t| t.loss.map_or(f64::NAN, |l| l.columns()[i])).collect::<Vec<_>>();
         rows.set_item("loss", loss(0))?;
-        rows.set_item("loss_half_width", loss(1))?;
+        rows.set_item("loss_low", loss(1))?;
+        rows.set_item("loss_high", loss(2))?;
+        rows.set_item("runs", tried.iter().map(|t| t.runs).collect::<Vec<_>>())?;
+        rows.set_item("fits", tried.iter().map(|t| t.fits).collect::<Vec<_>>())?;
         rows.set_item("busy", tried.iter().map(|t| t.busy).collect::<Vec<_>>())?;
         out.set_item("tried", rows)?;
         out.set_item("line", best)?;
+        out.set_item("sentences", sized(&tried, &words))?;
         return Ok(out.unbind());
     }
     line.repeats = repeats.unwrap_or(line.repeats);
@@ -727,6 +739,16 @@ pub(super) fn line(
         machines.set_item("picks_per_min", each(&|r, m| 60.0 * r.machines[m].picked as f64 / r.time))?;
         machines.set_item("busy", each(&|r, m| r.machines[m].busy))?;
         machines.set_item("pass_s", each(&|r, m| r.machines[m].pass))?;
+        let shares: [(&str, fn(&StationResult) -> f64); 5] = [
+            ("down", |m| m.down),
+            ("blocked", |m| m.blocked),
+            ("starved", StationResult::starved),
+            ("availability", StationResult::availability),
+            ("oee", |m| m.oee),
+        ];
+        for (name, of) in shares {
+            machines.set_item(name, each(&|r, m| of(&r.machines[m])))?;
+        }
         let belts = PyDict::new(py);
         belts.set_item("name", line.belts.iter().map(|b| b.name.clone()).collect::<Vec<_>>())?;
         let of = |f: &dyn Fn(&(u64, u64)) -> u64| -> Vec<f64> {
@@ -737,11 +759,17 @@ pub(super) fn line(
         let out = PyDict::new(py);
         out.set_item("machines", machines)?;
         out.set_item("belts", belts)?;
+        let buffers = PyDict::new(py);
+        buffers.set_item("name", line.buffers.iter().map(|b| b.name.clone()).collect::<Vec<_>>())?;
+        let held = (0..line.buffers.len()).map(|b| mean(&|r| r.buffers[b]));
+        buffers.set_item("parts", held.collect::<Vec<_>>())?;
+        out.set_item("buffers", buffers)?;
         Ok(out.unbind())
     };
     let found = py.detach(|| line.repeated()).map_err(PyValueError::new_err)?;
-    out.set_item("loss", found.loss)?;
-    out.set_item("picks_per_min", found.picks_per_min)?;
+    out.set_item("loss", found.loss.columns())?;
+    out.set_item("picks_per_min", found.picks_per_min.columns())?;
+    out.set_item("made_per_min", found.made_per_min.columns())?;
     out.set_item("quick", table(&found.runs)?)?;
     let mut said = found.sentences(&line, &words);
     if let Some(seconds) = full_s {

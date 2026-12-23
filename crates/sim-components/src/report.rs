@@ -265,7 +265,7 @@ pub fn make(
         ("report-machine-name", tr.tr(entry.key).to_string()),
         ("report-config", source.to_string()),
         ("report-date", today()),
-        ("report-version", env!("CARGO_PKG_VERSION").to_string()),
+        ("report-version", crate::provenance::build_text(tr)),
         ("report-cycle-time", format!("{duration:.3} s")),
         ("report-result", summary),
     ];
@@ -473,7 +473,7 @@ pub fn make(
     });
     blocks.push(Block::Table(head, verdict_rows.collect()));
     // The formulas, of a run of their own: the verdicts' keeps no figures.
-    let load = crate::analysis::analyse_cycle_with(&mut Sim::new(entry, &resolved)?, false);
+    let load = crate::analysis::configured_cycle(entry, &resolved);
     if let Ok(load) = load {
         let rows = crate::explain::blocks(&*sim.machine, &resolved, &load, &nominal, tr)?;
         blocks.push(Block::Heading(t("report-formulas")));
@@ -531,6 +531,9 @@ pub fn make(
         .map(|(path, v)| (vec![path.clone(), value(&path, v), source_of(&path)], false));
     blocks.push(Block::Table(vec![t("report-parameter"), t("report-value"), t("report-source")], inputs.collect()));
 
+    let made = crate::provenance::Provenance::of(entry, text, named, &resolved)?;
+    blocks.extend(crate::provenance::blocks(Some(&made), tr));
+
     blocks.push(Block::Heading(t("report-sign-off")));
     blocks.push(Block::Text(t("report-sign-off-text")));
     let roles = ["report-prepared", "report-checked", "report-accepted"].map(t).to_vec();
@@ -548,12 +551,15 @@ pub fn make(
 
 /// The parts list (`catalog::parts_list`) as a table: a weight the catalogue does not have is a dash.
 pub fn parts_table(list: &[catalog::Part], tr: &Translations) -> Block {
-    let head = ["part", "part-number", "count", "maker", "weight", "source"];
+    let head = ["part", "part-number", "count", "maker", "weight", "source", "estimated"];
     let rows = list.iter().map(|p| {
         let kind = tr.tr(&format!("report-part-{}", p.kind)).to_string();
         let mass = p.mass_kg.map_or("–".into(), number);
         let own = if p.own { format!(" ({})", tr.tr("report-own-data")) } else { String::new() };
-        (vec![kind, p.name.clone(), p.count.to_string(), p.maker().into(), mass, format!("{}{own}", p.table)], false)
+        let estimated: Vec<String> = p.estimated.iter().map(|e| tr.tr(&format!("estimate-{e}")).to_string()).collect();
+        let source = format!("{}{own}", p.table);
+        let row = vec![kind, p.name.clone(), p.count.to_string(), p.maker().into(), mass, source, estimated.join(", ")];
+        (row, false)
     });
     Block::Table(head.map(|k| tr.tr(&format!("report-{k}")).to_string()).to_vec(), rows.collect())
 }

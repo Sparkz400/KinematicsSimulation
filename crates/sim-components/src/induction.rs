@@ -437,14 +437,15 @@ impl Induction {
         [-w_k * sl * iq - k * self.rotor_resistance / self.rotor * flux, w_k * sl * id + k * w_r * flux]
     }
 
-    /// The rates of the fluxes (`DriveParams::motor_rates`), [psi_sd, psi_sq, psi_rd, psi_rq] in slots 0, 4, 5, 6.
-    pub(crate) fn rates(&self, p: &DriveParams, d: &Drive, w: &[f64], speed: f64, out: &mut [f64]) -> f64 {
+    /// The rates of the fluxes (`DriveParams::motor_rates`), [psi_sd, psi_sq, psi_rd, psi_rq] in slots 0, 4, 5, 6, with
+    /// the stator's resistance `rs`.
+    pub(crate) fn rates(&self, d: &Drive, rs: f64, w: &[f64], speed: f64, out: &mut [f64]) -> f64 {
         let x = [w[0], w[4], w[5], w[6]];
         let (is, ir) = self.currents(&x);
         let open = d.faults.phase_open;
         // Open: the stator's frame (w_k = 0), `u` is what the converter puts across b and c.
         let w_k = if open { 0.0 } else { d.phases.frame_speed };
-        let (u, rs, rr) = (d.phases.u, d.winding_resistance(p), self.rotor_resistance);
+        let (u, rr) = (d.phases.u, self.rotor_resistance);
         let slip = w_k - self.pole_pairs * speed;
         out[0] = u[0] - rs * is[0] + w_k * x[1];
         out[4] = u[1] - rs * is[1] - w_k * x[0];
@@ -650,7 +651,7 @@ mod tests {
             let tl = load(t);
             rk.step(
                 |y, dy| {
-                    let torque = p.motor_rates(d, &y[2..], y[0], y[1], &mut dy[2..]);
+                    let torque = p.motor_rates(d, d.held(p), &y[2..], y[0], y[1], &mut dy[2..]);
                     dy[0] = y[1];
                     dy[1] = if j.is_finite() { (torque - tl) / j } else { 0.0 };
                 },

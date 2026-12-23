@@ -10,9 +10,13 @@ use bevy_egui::egui::{
     Frame, Grid, Label, Layout, Margin, Rect, RichText, ScrollArea, Sense, Slider, Stroke, TextEdit, TextStyle,
     TextWrapMode, Ui, vec2,
 };
-use egui_plot::{AxisHints, GridInput, GridMark, HLine, Line, LineStyle, Plot, Points, VLine, log_grid_spacer};
-use sim_app::model::{Analysis, Inputs, JobRef, Model, PARTS, Table, display_scale, heat_color, part_color, short};
-use sim_app::runs::{owner_slot, plot_line};
+use egui_plot::{
+    AxisHints, GridInput, GridMark, HLine, Line, LineStyle, Plot, PlotPoints, Points, VLine, log_grid_spacer,
+};
+use sim_app::model::{
+    Analysis, Inputs, JobRef, Model, PARTS, ScopeLine, Table, display_scale, heat_color, part_color, short,
+};
+use sim_app::runs::{Trace, owner_slot, plot_line};
 use sim_components::Command;
 use sim_components::analysis::{AT_LEAST, Verdict, utilisation};
 use sim_components::linear::Friction;
@@ -198,6 +202,8 @@ pub struct Overlays {
     pub ortho: bool,
     /// The camera turns slowly round the machine by itself.
     pub turntable: bool,
+    /// How long the window's frames take, as a table under the view's controls (`frames::show`).
+    pub frames: bool,
     /// How much the view asks of the graphics card.
     pub quality: Quality,
 }
@@ -242,6 +248,8 @@ pub struct ViewInfo<'a> {
     pub range: Option<(f64, f64)>,
     /// The run compared beside the machine's: whether it runs, and the effect (its config path) switched in it.
     pub compare: (bool, &'a str),
+    /// That run is being started.
+    pub starting: bool,
     /// The view is being recorded (`sim_app::video`).
     pub recording: bool,
     /// The time shown, `None` live (`Timeline::time`).
@@ -497,6 +505,31 @@ pub enum Action {
     LessonValue(f64),
 }
 
+impl Action {
+    /// Whether it sets the machine shown, or a computation about it, going. A stop does not.
+    pub fn starts(&self) -> bool {
+        use sim_app::cad::CadAction;
+        match self {
+            Action::Command(command) => !matches!(command, Command::Stop | Command::Disable | Command::Halt(_)),
+            Action::Target(..)
+            | Action::Compare(true, _)
+            | Action::FindRoute
+            | Action::DiagnoseFaults
+            | Action::RunTuning
+            | Action::RunAnalysis(_)
+            | Action::RunView(_)
+            | Action::FindModes
+            | Action::TraceBands
+            | Action::Loop(crate::loop_view::LoopAction::Run)
+            | Action::Project(_)
+            | Action::Cad(CadAction::Pick | CadAction::Build)
+            | Action::StartSimple
+            | Action::MakeItWork => true,
+            _ => false,
+        }
+    }
+}
+
 /// How much of its limit a check uses (`analysis::utilisation`): 1 is at the limit, above 1 over it. `None` where
 /// the share says nothing: a limit of 0 (a failing check is then simply over, `INFINITY`; a passing one has used
 /// none of it), or a check whose result is not its value against its limit (the DC link's energy passes as long as
@@ -666,6 +699,7 @@ pub fn top_bar(ui: &mut Ui, model: &Model, panels: PanelState, recording: bool, 
             actions.push(Action::Panels(PanelState { light, ..panels }));
         }
         recording_sign(ui, model, recording, actions);
+        catching_up(ui, model, actions);
         if let Some(name) = std::path::Path::new(&model.file).file_name() {
             ui.separator();
             ui.label(RichText::new(name.to_string_lossy()).color(dim())).on_hover_text(&model.file);
@@ -836,6 +870,7 @@ pub fn view_controls(
             ui.checkbox(&mut shown.travel, tr("ui-view-travel")).on_hover_text(tr("ui-view-travel-hint"));
             ui.checkbox(&mut shown.ortho, tr("ui-view-ortho")).on_hover_text(tr("ui-view-ortho-hint"));
             ui.checkbox(&mut shown.turntable, tr("ui-view-turntable")).on_hover_text(tr("ui-view-turntable-hint"));
+            ui.checkbox(&mut shown.frames, tr("ui-view-frames")).on_hover_text(tr("ui-view-frames-hint"));
             if shown != overlays {
                 actions.push(Action::Overlays(shown));
             }
@@ -851,6 +886,9 @@ pub fn view_controls(
             let (mut on, effect) = view.compare;
             if ui.checkbox(&mut on, tr("ui-view-compare")).on_hover_text(tr("ui-view-compare-hint")).changed() {
                 actions.push(Action::Compare(on, effect.to_string()));
+            }
+            if view.starting {
+                ui.spinner();
             }
             let name = |path: &str| tr(&format!("effect-{}", path.strip_prefix("effects.").unwrap_or(path)));
             // A wrapped row does not wrap a combo box (it is a row of its own inside): it goes on the next row here.
@@ -1971,15 +2009,15 @@ pub fn scopes(ui: &mut Ui, model: &Model, timeline: Timeline, panels: PanelState
     let tr = |key: &str| model.tr.tr(key).to_string();
     let signals = &model.session.signals;
     let color = |signal: usize| owner_color(model, &signals[signal].owner_key);
-    let rows: Vec<&[f64]> = model.visible_rows().collect();
     let shown: Vec<_> = model.scopes.iter().filter(|s| s.visible).collect();
     let per_row = ((ui.available_width() / 420.0).floor() as usize).clamp(1, 4);
     ScrollArea::vertical().id_salt("scopes").show(ui, |ui| {
         for chunk in shown.chunks(per_row) {
             ui.columns(per_row, |columns| {
                 for (scope, ui) in chunk.iter().zip(columns.iter_mut()) {
-                    let stats: Vec<_> = scope.lines.iter().map(|l| model.stats(l.signal)).collect();
-                    let peak = stats.iter().flatten().fold(0f64, |p, s| p.max(s.min.abs()).max(s.max.abs()));
+                    let traces: Vec<_> = scope.lines.iter().map(|l| model.trace(l.signal)).collect();
+                    let stats = traces.iter().map(|t| &t.stats);
+                    let peak = stats.clone().flatten().fold(0f64, |p, s| p.max(s.min.abs()).max(s.max.abs()));
                     // The unit picked in the top bar (rpm, mm), else the SI unit with a prefix that reads well.
                     let (scale, unit) = model.units.of(&scope.unit).unwrap_or_else(|| {
                         let (scale, prefix) = display_scale(peak, &scope.unit);
@@ -1987,13 +2025,7 @@ pub fn scopes(ui: &mut Ui, model: &Model, timeline: Timeline, panels: PanelState
                     });
                     let title = format!("{} [{unit}]", tr(&scope.quantity_key));
                     ui.label(RichText::new(&title).strong());
-                    let lines: Vec<(usize, Vec<[f64; 2]>)> = scope
-                        .lines
-                        .iter()
-                        .map(|line| {
-                            (line.signal, plot_line(rows.len(), |n| [rows[n][0], rows[n][line.signal] * scale]))
-                        })
-                        .collect();
+                    let lines = || scope.lines.iter().zip(&traces);
                     // No legend over the traces: the lines below name each in its colour.
                     let drawn = plot((&scope.quantity_key, &scope.unit))
                         .height(150.0)
@@ -2001,9 +2033,10 @@ pub fn scopes(ui: &mut Ui, model: &Model, timeline: Timeline, panels: PanelState
                         .link_cursor("scopes", [true, false])
                         .x_axis_label(tr("ui-time"))
                         .show(ui, |plot| {
-                            for (line, (signal, points)) in scope.lines.iter().zip(&lines) {
-                                let drawn =
-                                    Line::new(tr(&signals[*signal].owner_key), points.clone()).color(color(*signal));
+                            for (line, trace) in lines() {
+                                let points: PlotPoints = trace.points.iter().map(|[t, v]| [*t, v * scale]).collect();
+                                let name = tr(&signals[line.signal].owner_key);
+                                let drawn = Line::new(name, points).color(color(line.signal));
                                 plot.line(if line.reference {
                                     drawn.style(LineStyle::dashed_dense()).width(1.2)
                                 } else {
@@ -2027,13 +2060,16 @@ pub fn scopes(ui: &mut Ui, model: &Model, timeline: Timeline, panels: PanelState
                         &title,
                         &tr("ui-time"),
                         || {
-                            let named = |signal: usize| tr(&signals[signal].owner_key);
-                            lines.iter().map(|(signal, points)| (named(*signal), points.clone(), false)).collect()
+                            let of = |(line, trace): (&ScopeLine, &Arc<Trace>)| {
+                                let points = trace.points.iter().map(|[t, v]| [*t, v * scale]).collect();
+                                (tr(&signals[line.signal].owner_key), points, false)
+                            };
+                            lines().map(of).collect()
                         },
                         actions,
                     );
                     // What each actual trace did in the window.
-                    for (line, stats) in scope.lines.iter().zip(&stats).filter(|(l, _)| !l.reference) {
+                    for (line, stats) in scope.lines.iter().zip(stats).filter(|(l, _)| !l.reference) {
                         let Some(s) = stats else { continue };
                         ui.horizontal_wrapped(|ui| {
                             ui.colored_label(ink(color(line.signal)), tr(&signals[line.signal].owner_key));
@@ -2055,6 +2091,20 @@ pub fn scopes(ui: &mut Ui, model: &Model, timeline: Timeline, panels: PanelState
             ui.add_space(4.0);
         }
     });
+}
+
+/// The mark of what the background is still working out for what is shown, or for the machine that is to be shown (which
+/// can be called off); not for what is there at once.
+pub(crate) fn catching_up(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
+    if model.catching_up().is_none_or(|since| since.elapsed().as_millis() < 200) {
+        return;
+    }
+    let opening = model.opening().is_some();
+    let hint = model.tr.tr(if opening { "ui-opening" } else { "ui-catching-up" }).to_string();
+    ui.spinner().on_hover_text(&hint);
+    if opening && ui.button(model.tr.tr("ui-job-cancel")).on_hover_text(hint).clicked() {
+        actions.push(Action::Cancel(JobRef::Opening));
+    }
 }
 
 /// How a kept run's lines are drawn, by its place in the store: the motors keep their colours, the runs differ in
@@ -2100,7 +2150,7 @@ fn runs_view(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
                                     let (style, width) = run_style(line.run);
                                     let color = PALETTE[line.motor % PALETTE.len()];
                                     plot.line(
-                                        Line::new(&line.name, line.points.clone())
+                                        Line::new(&line.name, line.points.iter().copied().collect::<PlotPoints>())
                                             .color(color)
                                             .style(style)
                                             .width(width),
@@ -2762,7 +2812,7 @@ fn config(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Act
         .response
         .on_hover_text(tr("ui-linear-export-hint"));
     });
-    parts_fields(ui, model, &mut inputs.parts);
+    parts_fields(ui, model, Some(&model.config), &mut inputs.parts);
     if ui.button(tr("ui-parts-apply")).clicked() {
         actions.push(Action::ApplyParts);
     }
@@ -2775,48 +2825,82 @@ fn config(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Act
     }
 }
 
-/// The parts by name, as `[parts]` has them (motor, supply, gearbox, drive, belt, axis, the beam's profile where the
-/// machine has one), each also picked from the
-/// catalogue.
-fn parts_fields(ui: &mut Ui, model: &Model, parts: &mut [String; PARTS.len()]) {
+/// The parts by name, as `[parts]` has them (the first of `PARTS`, as many as `parts` has), each also picked from the
+/// catalogue. Of the kinds after the axis those `config` has a place for or names; `None` for a machine not yet made.
+fn parts_fields(ui: &mut Ui, model: &Model, config: Option<&sim_core::Config>, parts: &mut [String]) {
+    use sim_components::catalog;
     let tr = |key: &str| model.tr.tr(key).to_string();
     // Each name over its field: flowed in a row, a label wrapped to the end of the line before its field and read as
     // the name of the field before it.
     // Each also from the catalogue's articles that fit what is named before it: the supply's motors and drives, the
     // motor's gearboxes. Typing stays; a belt of another width than the list's is typed (it is interpolated).
     let (motor_name, supply_name) = (parts[0].clone(), parts[1].clone());
-    let keys = [
-        "ui-parts-motor",
-        "ui-search-supply",
-        "ui-search-gearbox",
-        "ui-parts-drive",
-        "ui-parts-belt",
-        "ui-search-axis",
-        "ui-parts-beam",
-    ];
-    for (i, (key, field)) in keys.into_iter().zip(parts.iter_mut()).enumerate() {
-        if PARTS[i] == "beam" && model.config.get("beam.bending_stiffness_nm2").is_err() {
+    for (kind, field) in PARTS.into_iter().zip(parts.iter_mut()) {
+        let has_place = |kind: &str| match kind {
+            "beam" => config.is_some_and(|c| c.get("beam.bending_stiffness_nm2").is_ok()),
+            _ => config.is_some_and(|c| catalog::has_place(c, kind)),
+        };
+        if !["motor", "motor_supply", "gearbox", "drive", "belt", "axis"].contains(&kind)
+            && !has_place(kind)
+            && field.is_empty()
+        {
             continue;
         }
-        let name = ui.label(tr(key));
+        let key = match kind {
+            "motor_supply" => "ui-search-supply".to_string(),
+            "gearbox" | "axis" => format!("ui-search-{kind}"),
+            _ => format!("ui-parts-{kind}"),
+        };
+        let name = ui.label(tr(&key));
         let articles = || -> Vec<String> {
-            use sim_components::catalog;
-            match i {
-                0 => catalog::motor_articles_for(&supply_name).into_iter().map(String::from).collect(),
-                1 => sim_components::catalog::supplies().iter().map(|s| s.to_string()).collect(),
-                2 => catalog::gearboxes_for_motor(&motor_name, ""),
-                3 => catalog::drives_for(&supply_name).into_iter().map(|(name, ..)| name.to_string()).collect(),
-                4 => catalog::belt_names(),
-                6 => catalog::profiles().iter().map(|p| p.name.to_string()).collect(),
-                _ => catalog::axis_names(),
+            let strings = |names: Vec<&'static str>| names.into_iter().map(String::from).collect();
+            match kind {
+                "motor" => strings(match config {
+                    Some(config) => catalog::articles_for(config, &supply_name),
+                    None => catalog::motor_articles_for(&supply_name),
+                }),
+                "motor_supply" => strings(catalog::supplies().to_vec()),
+                "gearbox" => catalog::gearboxes_for_motor(&motor_name, ""),
+                "drive" => strings(catalog::drives_for(&supply_name).into_iter().map(|(name, ..)| name).collect()),
+                "belt" => catalog::belt_names(),
+                "axis" => catalog::axis_names(),
+                "beam" => catalog::profiles().iter().map(|p| p.name.to_string()).collect(),
+                _ => strings(catalog::element_names(kind)),
             }
         };
         ui.horizontal(|ui| {
             ui.add(TextEdit::singleline(&mut *field).desired_width((ui.available_width() - 110.0).max(60.0)))
                 .labelled_by(name.id);
-            catalogue_list(ui, model, key, field, articles);
+            catalogue_list(ui, model, &key, field, articles);
         });
     }
+}
+
+/// The dialog's values and parts, of a family whose template is read.
+fn new_machine_fields(ui: &mut Ui, model: &Model, form: &mut sim_app::model::NewMachine) {
+    let tr = |key: &str| model.tr.tr(key).to_string();
+    ui.strong(tr("ui-new-values"));
+    let wrong = form.numbers().err();
+    let family = &sim_app::model::FAMILIES[form.family];
+    let height = 0.4 * ui.ctx().content_rect().height();
+    ScrollArea::vertical().id_salt("new-scroll").max_height(height).show(ui, |ui| {
+        Grid::new("new-values").num_columns(2).show(ui, |ui| {
+            for (i, (field, text)) in family.fields().iter().zip(form.values.iter_mut()).enumerate() {
+                let label = model.new_machine_label(field);
+                let name = if wrong == Some(i) {
+                    ui.colored_label(ink(LIMIT), label.as_str())
+                } else {
+                    ui.label(label.as_str())
+                };
+                ui.add(TextEdit::singleline(text).desired_width(90.0)).labelled_by(name.id);
+                ui.end_row();
+            }
+        });
+    });
+    ui.strong(tr("ui-new-parts"));
+    // A delta has no belt: its belt and belt axis stay the template's.
+    let shown = if family.belt() { 6 } else { 4 };
+    parts_fields(ui, model, None, &mut form.parts[..shown]);
 }
 
 /// The "New machine" dialog over everything else while `inputs.new_machine` holds it: a family, its main values (each
@@ -2849,33 +2933,16 @@ pub fn new_machine(ctx: &egui::Context, model: &Model, actions: &mut Vec<Action>
             ui.label(tr("ui-new-name"));
             ui.add(TextEdit::singleline(&mut form.name).hint_text(tr("ui-new-name-hint")).desired_width(330.0));
         });
-        ui.strong(tr("ui-new-values"));
-        let wrong = form.numbers().err();
-        let family = &FAMILIES[form.family];
-        let height = 0.4 * ctx.content_rect().height();
-        egui::ScrollArea::vertical().id_salt("new-scroll").max_height(height).show(ui, |ui| {
-            Grid::new("new-values").num_columns(2).show(ui, |ui| {
-                for (i, (field, text)) in family.fields().iter().zip(form.values.iter_mut()).enumerate() {
-                    let label = model.new_machine_label(field);
-                    let name = if wrong == Some(i) {
-                        ui.colored_label(ink(LIMIT), label.as_str())
-                    } else {
-                        ui.label(label.as_str())
-                    };
-                    ui.add(TextEdit::singleline(text).desired_width(90.0)).labelled_by(name.id);
-                    ui.end_row();
-                }
-            });
-        });
-        ui.strong(tr("ui-new-parts"));
-        // A delta has no belt: its belt and belt axis stay the template's.
-        let shown = if family.belt() { 6 } else { 4 };
-        let mut parts: [String; PARTS.len()] = std::array::from_fn(|i| form.parts.get(i).cloned().unwrap_or_default());
-        parts_fields(ui, model, &mut parts);
-        form.parts[..shown].clone_from_slice(&parts[..shown]);
+        let filled = form.fill();
+        if !filled {
+            ui.spinner();
+        }
+        if filled {
+            new_machine_fields(ui, model, &mut form);
+        }
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if ui.add_enabled(wrong.is_none(), egui::Button::new(tr("ui-new-create"))).clicked() {
+            if ui.add_enabled(filled && form.numbers().is_ok(), egui::Button::new(tr("ui-new-create"))).clicked() {
                 actions.push(Action::NewMachine);
             }
             close |= ui.button(tr("ui-new-cancel")).clicked();

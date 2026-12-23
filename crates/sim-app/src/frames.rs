@@ -1,0 +1,169 @@
+//! How long the window's frames take, and what for: recorded all the time, shown by a switch of the view's controls and
+//! written to the terminal by the screenshot hook (`SIM_APP_FRAMES`).
+
+use crate::*;
+use bevy::render::{Render, RenderApp, RenderSystems};
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::time::Instant;
+
+/// How many of the newest frames are kept: ten seconds at 60 a second.
+pub const KEPT: usize = 600;
+
+/// What a frame's time is split into, by the text key of each: from one frame's start to the next one's; the work on the
+/// window's thread, and of that taking in what the simulation sent, the panels, and moving and drawing the scene; and
+/// the renderer's thread, which works on the frame before meanwhile and waits there for the screen.
+pub const PARTS: [&str; 6] = [
+    "ui-frames-whole",
+    "ui-frames-window",
+    "ui-frames-news",
+    "ui-frames-panels",
+    "ui-frames-scene",
+    "ui-frames-render",
+];
+
+/// The shares of the frames that took no longer than the columns' values, and those columns' text keys.
+pub const SHARES: [(f64, &str); 4] =
+    [(0.5, "ui-frames-median"), (0.95, "ui-frames-95"), (0.99, "ui-frames-99"), (1.0, "ui-frames-worst")];
+
+/// The newest frames' times per part (`PARTS`), ms.
+#[derive(Resource, Default)]
+pub struct FrameTimes {
+    rows: VecDeque<[f64; 6]>,
+    now: [f64; 6],
+    started: Option<Instant>,
+    mark: Option<Instant>,
+    /// The renderer's last frame, in µs, written by its thread; it stays 0 without one.
+    render: Arc<AtomicU64>,
+}
+
+impl FrameTimes {
+    /// Forgets the frames so far.
+    pub fn clear(&mut self) {
+        self.rows.clear();
+    }
+
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// Per part the times of `SHARES`; `None` without a frame.
+    pub fn table(&self) -> Option<[[f64; 4]; 6]> {
+        (!self.rows.is_empty()).then(|| {
+            std::array::from_fn(|part| {
+                let mut times: Vec<f64> = self.rows.iter().map(|row| row[part]).collect();
+                times.sort_by(f64::total_cmp);
+                SHARES.map(|(share, _)| times[((times.len() - 1) as f64 * share).ceil() as usize])
+            })
+        })
+    }
+
+    fn since_mark(&mut self) -> f64 {
+        self.mark.take().map_or(0.0, |at| at.elapsed().as_secs_f64() * 1e3)
+    }
+}
+
+/// A frame begins: the one before is complete.
+fn begin(mut times: ResMut<FrameTimes>) {
+    let times = &mut *times;
+    let now = Instant::now();
+    if let Some(started) = times.started.replace(now) {
+        times.now[0] = now.duration_since(started).as_secs_f64() * 1e3;
+        times.now[5] = times.render.load(Relaxed) as f64 / 1e3;
+        times.rows.push_back(times.now);
+        let over = times.rows.len().saturating_sub(KEPT);
+        times.rows.drain(..over);
+    }
+    times.now = [0.0; 6];
+}
+
+fn mark(mut times: ResMut<FrameTimes>) {
+    times.mark = Some(Instant::now());
+}
+
+/// The scene's systems are through: what the simulation sent was taken in among them.
+fn scene_done(mut times: ResMut<FrameTimes>, state: Res<State>) {
+    let news = state.model.polled.as_secs_f64() * 1e3;
+    times.now[2] = news;
+    times.now[4] = (times.since_mark() - news).max(0.0);
+}
+
+fn panels_done(mut times: ResMut<FrameTimes>) {
+    times.now[3] = times.since_mark();
+}
+
+fn end(mut times: ResMut<FrameTimes>) {
+    times.now[1] = times.started.map_or(0.0, |at| at.elapsed().as_secs_f64() * 1e3);
+}
+
+/// Has the frames recorded; `scene` and `panels` are the app's systems.
+pub fn add(app: &mut App) {
+    let times = FrameTimes::default();
+    let render = times.render.clone();
+    app.insert_resource(times)
+        .add_systems(First, begin.before(bevy::time::TimeSystems))
+        .add_systems(Update, (mark.before(SceneSystems), scene_done.after(SceneSystems)))
+        .add_systems(EguiPrimaryContextPass, (mark.before(panels), panels_done.after(panels)))
+        .add_systems(Last, end.after(save_settings));
+    // Without a graphics card there is no renderer (the window tests).
+    if let Some(app) = app.get_sub_app_mut(RenderApp) {
+        let started = Arc::new(std::sync::Mutex::new(None::<Instant>));
+        let begun = started.clone();
+        app.add_systems(
+            Render,
+            (
+                (move || drop(begun.lock().map(|mut at| *at = Some(Instant::now()))))
+                    .before(RenderSystems::ExtractCommands),
+                (move || {
+                    let took = started.lock().ok().and_then(|at| Some(at.as_ref()?.elapsed().as_micros() as u64));
+                    render.store(took.unwrap_or(0), Relaxed);
+                })
+                .after(RenderSystems::PostCleanup),
+            ),
+        );
+    }
+}
+
+/// The table of the newest frames, over the view.
+pub fn show(ui: &mut egui::Ui, times: &FrameTimes, tr: &dyn Fn(&str) -> String) {
+    let Some(table) = times.table() else { return };
+    egui::Grid::new("frame-times").striped(true).show(ui, |ui| {
+        ui.label("");
+        SHARES.iter().for_each(|(_, key)| drop(ui.weak(tr(key))));
+        ui.end_row();
+        for (key, row) in PARTS.iter().zip(table) {
+            ui.label(tr(key)).on_hover_text(tr(&format!("{key}-hint")));
+            row.iter().for_each(|ms| drop(ui.monospace(format!("{ms:.1}"))));
+            ui.end_row();
+        }
+    });
+}
+
+/// The same table for the terminal.
+pub fn text(times: &FrameTimes, title: &str, tr: &dyn Fn(&str) -> String) -> String {
+    let mut out = format!("{title}\n{:40}", "");
+    SHARES.iter().for_each(|(_, key)| out += &format!("{:>14}", tr(key)));
+    for (key, row) in PARTS.iter().zip(times.table().unwrap_or_default()) {
+        out += &format!("\n{:40}", tr(key));
+        row.iter().for_each(|ms| out += &format!("{ms:14.2}"));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// By hand: of 1 to 100 ms half took up to 51 (the first at or past the middle), 95 % up to 96, 99 % up to 100 and
+    /// the worst 100.
+    #[test]
+    fn the_shares_are_of_the_sorted_times() {
+        let mut times = FrameTimes::default();
+        assert!(times.table().is_none());
+        times.rows.extend((1..=100).rev().map(|ms| [f64::from(ms); 6]));
+        assert_eq!(times.table().unwrap()[0], [51.0, 96.0, 100.0, 100.0]);
+        times.clear();
+        assert_eq!(times.len(), 0);
+    }
+}

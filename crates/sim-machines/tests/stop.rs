@@ -80,7 +80,8 @@ fn a_stop_into_an_end_stop_fails_the_stopping_distance() {
 /// either way, stopped by category 1 on an OFF3 ramp
 /// of 5 s (SS1's timer out of its way) from 1 m/s, its cruise (250 rad/s at the motor): the ramp brakes the motor at
 /// 314 / 5 = 62.8 rad/s^2, the carriage at 62.8 * 0.02 / 5 = 0.2512 m/s^2, so it stands after 1 / 0.2512 = 3.981 s and
-/// 1 / (2 * 0.2512) = 1.990 m (the stop time ends where it is below a hundredth of 1 m/s, 0.04 s earlier). Followed for
+/// 1 / (2 * 0.2512) = 1.990 m (the stop time ends where it is below 10 mm/s, 0.04 s earlier; with
+/// `safety.standstill_speed_m_s` at 0.1 m/s it ends another 0.09 / 0.2512 = 0.358 s earlier). Followed for
 /// 3 s at most, as before, it had come 1 * 3 - 0.2512 * 9 / 2 = 1.870 m.
 #[test]
 fn a_stop_on_a_five_second_ramp_is_followed_until_it_stands() {
@@ -98,6 +99,11 @@ fn a_stop_on_a_five_second_ramp_is_followed_until_it_stands() {
     assert!((worst.tool_distance - 1.990).abs() < 0.01 * 1.990, "{worst:?}");
     assert!((worst.time - 3.981).abs() < 0.02 * 3.981, "{worst:?}");
     assert!(found.verdicts.iter().find(|v| v.check == "stopping-distance").unwrap().ok, "{:?}", found.verdicts);
+    let slowest = worst.time;
+    sim_components::set_config_text(entry, &mut cfg, "safety.standstill_speed_m_s = 0.1").unwrap();
+    let sooner = study(entry, &cfg, StopCategory::One, 0).unwrap();
+    let earlier = slowest - sooner.stops[sooner.worst].time;
+    assert!((earlier - 0.358).abs() < 0.05 * 0.358, "{earlier}");
 }
 
 /// A stop that does not end within its horizon is flagged and fails `stopping-distance`, never passes on the distance
@@ -119,4 +125,34 @@ fn a_stop_that_does_not_end_is_flagged_and_fails_the_stopping_distance() {
     assert!(judged.value < judged.limit && !judged.ok, "{judged:?}");
     let link = found.verdicts.iter().find(|v| v.check == "stop-dc-link").unwrap();
     assert!(found.stops.iter().all(|s| !s.tripped) && link.value < link.limit && !link.ok, "{link:?}");
+}
+
+/// A machine that no longer travels but rings is followed until its swing stays within the standstill window, beyond the
+/// time a travelling one gets (3.1 s here): the Delta H4 with twice its largest payload inertia and its least friction and
+/// damping turns its tool to and fro by more than 1 mrad for 3.7 s. It was `ended: false`, as at the machine's worst corner
+/// (3.004 s), where `safety` gave no distance.
+#[test]
+fn a_ringing_tool_is_followed_until_it_stands() {
+    let entry = sim_machines::find("delta-h4").unwrap();
+    let mut cfg = entry.config();
+    for edit in [
+        "tool.payload_inertia_kgm2 = 0.04",
+        "tool.inertia_kgm2 = 0.006",
+        "joint.friction_coulomb_nm = 0.15",
+        "joint.friction_viscous_nm_s_rad = 0.03",
+        "gearbox.damping_nm_s_rad = 4.0",
+        "plate.amplifier_stiffness_nm_rad = 1500.0",
+        "plate.amplifier_damping_nm_s_rad = 0.1",
+        "motor.friction_coulomb_nm = 0.03",
+        "motor.friction_viscous_nm_s_rad = 1.2e-4",
+        "motor.friction_breakaway_nm = 0.05",
+        "gearbox.no_load_torque_nm = 0.7",
+    ] {
+        cfg.set_text(edit).unwrap();
+    }
+    let found = study(entry, &cfg, StopCategory::One, 5).unwrap();
+    let longest = found.stops.iter().map(|s| s.time).fold(0.0, f64::max);
+    println!("longest {longest} s");
+    assert!(found.stops.iter().all(|s| s.ended && !s.hard_stop), "{:?}", found.stops);
+    assert!(longest > 3.1, "{longest}");
 }

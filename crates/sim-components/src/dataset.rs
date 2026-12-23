@@ -4,6 +4,7 @@
 
 use crate::identify::parse_sweep;
 use crate::import::{Mapping, decode, import};
+use sim_core::files;
 use std::path::Path;
 use toml::{Table, Value};
 
@@ -153,7 +154,7 @@ pub struct Contents {
 /// The folder's `dataset.toml` as `Contents`; its problems are `check`'s business, here only what cannot be read and a
 /// file, map or config that is not a plain name in the folder.
 pub fn contents(dir: &Path) -> Result<Contents, String> {
-    let text = std::fs::read(dir.join("dataset.toml")).map_err(|e| format!("dataset.toml: {e}"))?;
+    let text = files::read(dir.join("dataset.toml")).map_err(|e| format!("dataset.toml: {e}"))?;
     let table: Table = decode(&text).parse().map_err(|e| format!("dataset.toml: {e}"))?;
     let get = |t: &Table, k: &str| t.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     let empty = Table::new();
@@ -189,11 +190,11 @@ pub fn contents(dir: &Path) -> Result<Contents, String> {
 /// Everything that keeps the folder `dir` from being published; empty when it is fine.
 pub fn check(dir: &Path) -> Vec<String> {
     let mut problems = Vec::new();
+    let read = |name: &str| files::read(dir.join(name)).map(|b| decode(&b));
+    let Ok(text) = read("dataset.toml") else { return vec!["dataset.toml is missing".into()] };
     // `.` or `..` has no name of its own: the folder's is that of its full path.
     let full = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
     let folder = full.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
-    let read = |name: &str| std::fs::read(dir.join(name)).map(|b| decode(&b));
-    let Ok(text) = read("dataset.toml") else { return vec!["dataset.toml is missing".into()] };
     if read("README.md").is_err() {
         problems.push("README.md is missing".into());
     }
@@ -312,14 +313,13 @@ pub fn check(dir: &Path) -> Vec<String> {
         }
     }
     // Every file is listed (nothing published by accident) and none gives anyone away.
-    let entries = std::fs::read_dir(dir).map(|d| d.flatten().collect::<Vec<_>>()).unwrap_or_default();
-    for entry in entries {
-        let name = entry.file_name().to_string_lossy().into_owned();
+    for entry in files::entries(dir).unwrap_or_default() {
+        let name = entry.file_name().unwrap_or_default().to_string_lossy().into_owned();
         if !listed.contains(&name) {
             problems.push(format!("{name} is not part of any recording; remove it or list it"));
             continue;
         }
-        if let Ok(bytes) = std::fs::read(entry.path()) {
+        if let Ok(bytes) = files::read(&entry) {
             problems.extend(personal_data(&name, &decode(&bytes)));
         }
     }

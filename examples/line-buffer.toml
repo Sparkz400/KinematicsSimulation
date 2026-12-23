@@ -1,0 +1,37 @@
+# Two deltas with a buffer between them, both of which break down now and then (sim-cli line examples/line-buffer.toml).
+# Every value here is ours, to be replaced by yours: the breakdowns by your own records. [estimate]
+rule = "first"
+seed = 1
+time_s = 36000.0
+repeats = 8
+
+[[belt]]
+name = "in"
+length_m = 2.0
+speed_m_s = 0.3
+parts_per_min = 50.0
+arrival = "random"
+min_spacing_m = 0.08
+
+[[machine]]
+name = "picker"
+machine = "delta-d3"
+config = "../crates/machine-delta-d3/conveyor.toml"
+belt = "in"
+at_m = 0.5
+into = "rack"             # it places into this buffer, and waits where the buffer is full
+mtbf_s = 3600.0           # on average it runs this long between two breakdowns, and a repair takes this long
+mttr_s = 180.0
+
+[[buffer]]
+name = "rack"
+capacity = 100            # parts
+at_m = [2.5, 0.0, 0.0]    # where the machines after it take their parts
+
+[[machine]]
+name = "packer"
+machine = "delta-d3"
+config = "../crates/machine-delta-d3/conveyor.toml"
+from = "rack"             # it takes from the buffer, in place of belt and at_m
+mtbf_s = 7200.0
+mttr_s = 300.0

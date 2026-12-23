@@ -1,0 +1,23 @@
+part_number,vendor,series,type,size,kind,holding_torque_nm,torque_tolerance_low,torque_tolerance_high,power_w,max_speed_rad_s,inertia_kgm2,mass_kg,engage_delay_s,release_delay_s
+ROBA-stop-M-2-891.10,mayr,ROBA-stop-M,891.10,2,holding brake,4,-0.2,0.4,19,628.3185307179587,0.000012,0.76,,0.0462
+ROBA-stop-M-4-891.10,mayr,ROBA-stop-M,891.10,4,holding brake,8,-0.2,0.4,25,523.5987755982989,0.000021,1.1,,0.0504
+ROBA-stop-M-8-891.10,mayr,ROBA-stop-M,891.10,8,holding brake,16,-0.2,0.4,29,418.87902047863906,0.000067,1.8,,0.0756
+ROBA-stop-M-16-891.10,mayr,ROBA-stop-M,891.10,16,holding brake,32,-0.2,0.4,38,366.51914291880917,0.000174,3.4,,0.1176
+ROBA-stop-M-32-891.10,mayr,ROBA-stop-M,891.10,32,holding brake,64,-0.2,0.4,46,314.1592653589793,0.000448,4.5,,0.168
+ROBA-stop-M-60-891.10,mayr,ROBA-stop-M,891.10,60,holding brake,100,-0.2,0.4,69,314.1592653589793,0.000674,7.4,,0.252
+ROBA-stop-M-100-891.10,mayr,ROBA-stop-M,891.10,100,holding brake,180,-0.2,0.4,88,314.1592653589793,0.001654,13.6,,0.3024
+ROBA-stop-M-150-891.10,mayr,ROBA-stop-M,891.10,150,holding brake,280,-0.2,0.4,98,314.1592653589793,0.003168,19.2,,0.3696
+ROBA-stop-M-250-891.10,mayr,ROBA-stop-M,891.10,250,holding brake,460,-0.2,0.4,120,261.79938779914943,0.006182,33.3,,0.4872
+ROBA-stop-M-500-891.10,mayr,ROBA-stop-M,891.10,500,holding brake,900,-0.2,0.4,152,209.43951023931953,0.02226,38,,0.672
+ROBA-stop-M-1000-891.10,mayr,ROBA-stop-M,891.10,1000,holding brake,1800,-0.2,0.4,160,157.07963267948966,0.0424,79,,0.4704
+ROBA-stop-M-2-891.01,mayr,ROBA-stop-M,891.01,2,standard brake,2,-0.2,0.4,19,628.3185307179587,0.000012,0.76,0.01,0.033
+ROBA-stop-M-4-891.01,mayr,ROBA-stop-M,891.01,4,standard brake,4,-0.2,0.4,25,523.5987755982989,0.000021,1.1,0.018,0.036
+ROBA-stop-M-8-891.01,mayr,ROBA-stop-M,891.01,8,standard brake,8,-0.2,0.4,29,418.87902047863906,0.000067,1.8,0.02,0.054
+ROBA-stop-M-16-891.01,mayr,ROBA-stop-M,891.01,16,standard brake,16,-0.2,0.4,38,366.51914291880917,0.000174,3.4,0.03,0.084
+ROBA-stop-M-32-891.01,mayr,ROBA-stop-M,891.01,32,standard brake,32,-0.2,0.4,46,314.1592653589793,0.000448,4.5,0.05,0.12
+ROBA-stop-M-60-891.01,mayr,ROBA-stop-M,891.01,60,standard brake,60,-0.2,0.4,69,314.1592653589793,0.000674,7.4,0.055,0.18
+ROBA-stop-M-100-891.01,mayr,ROBA-stop-M,891.01,100,standard brake,100,-0.2,0.4,88,314.1592653589793,0.001654,13.6,0.068,0.216
+ROBA-stop-M-150-891.01,mayr,ROBA-stop-M,891.01,150,standard brake,150,-0.2,0.4,98,439.822971502571,0.003168,19.2,0.08,0.264
+ROBA-stop-M-250-891.01,mayr,ROBA-stop-M,891.01,250,standard brake,250,-0.2,0.4,120,376.99111843077515,0.006182,33.3,0.1,0.348
+ROBA-stop-M-500-891.01,mayr,ROBA-stop-M,891.01,500,standard brake,500,-0.2,0.4,152,314.1592653589793,0.02226,38,0.1,0.48
+ROBA-stop-M-1000-891.01,mayr,ROBA-stop-M,891.01,1000,standard brake,1000,-0.2,0.4,160,261.79938779914943,0.0424,79,0.18,0.336

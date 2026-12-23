@@ -7,7 +7,7 @@ use crate::urdf::chain_as_machine_file;
 use sim_components::cad::{Shell, glb};
 use sim_components::rigid::{Body, Chain, IDENTITY, Inertial, M3, V3, about, add, cross, dot, matmul, mul, transpose};
 use sim_components::step::{Face, Model, Solid, Surface};
-use sim_core::ConfigError;
+use sim_core::{ConfigError, files};
 use toml::{Table, Value};
 
 /// kg/m^3, by the key of the material's name [catalogue: Tabellenbuch Metall, rounded].
@@ -78,11 +78,11 @@ impl Built {
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
         let failed = |p: &std::path::Path, e: std::io::Error| format!("{}: {e}", p.display());
         let folder = path.parent().unwrap_or(std::path::Path::new("")).join(&self.meshes_dir);
-        std::fs::create_dir_all(&folder).map_err(|e| failed(&folder, e))?;
+        files::create_dir_all(&folder).map_err(|e| failed(&folder, e))?;
         for (name, bytes) in &self.meshes {
-            std::fs::write(folder.join(name), bytes).map_err(|e| failed(&folder.join(name), e))?;
+            files::write_atomic(&folder.join(name), bytes).map_err(|e| failed(&folder.join(name), e))?;
         }
-        std::fs::write(path, &self.machine).map_err(|e| failed(path, e))
+        files::write_atomic(path, &self.machine).map_err(|e| failed(path, e))
     }
 }
 

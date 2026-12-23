@@ -3,7 +3,7 @@
 //! requirement, `Project::offer` makes the offer for one as a `report::Report`. What is wrong in the file is said by its key,
 //! never by the customer's name or a price.
 
-use crate::analysis::{Band, analyse_cycle_with, on_all_cores, supply_energy, utilisation};
+use crate::analysis::{Band, configured_cycle, on_all_cores, supply_energy, utilisation};
 use crate::catalog::{self, Part, PriceList};
 use crate::line::{Read, number, tables};
 use crate::report::{Block, Picture, Report, check_key};
@@ -136,8 +136,8 @@ impl Facts {
     /// config run), `text` the file it came from, for where each value comes from.
     pub fn of(entry: &'static MachineEntry, named: &Config, cfg: &Config, text: &str) -> Result<Self, String> {
         let wrong = |e: sim_core::ConfigError| format!("{}: {}", e.key(), e.detail());
-        let mut sim = Sim::new(entry, cfg).map_err(wrong)?;
-        let load = analyse_cycle_with(&mut sim, false).map_err(|e| e.key.to_string())?;
+        let sim = Sim::new(entry, cfg).map_err(wrong)?;
+        let load = configured_cycle(entry, cfg).map_err(|e| e.detail().to_string())?;
         let verdicts = crate::analysis::verdicts(cfg, &load).map_err(wrong)?;
         let ids: Vec<&str> = sim.machine.motors().iter().map(|m| m.id).collect();
         let origins = marks::Origins::new(entry, text, named, cfg).map_err(wrong)?;
@@ -205,7 +205,7 @@ impl Project {
     /// `[offer]` with `number`, `company`, `logo`, `valid_until`, `markup`, `prices`, `notes` and `[[offer.position]]` with
     /// `text`, `count`, `price`. The error names the key.
     pub fn parse(text: &str, resolve: Resolve, file: File) -> Result<Self, String> {
-        let table: toml::Table = text.parse().map_err(|e: toml::de::Error| e.message().to_string())?;
+        let table = sim_core::upgrade::table(sim_core::upgrade::Kind::Project, text)?;
         let top = Read { name: "file".into(), table: &table };
         top.only(&["project", "requirement", "variant", "change", "offer"])?;
         let empty = toml::Table::new();
@@ -498,6 +498,7 @@ impl Project {
             }
             blocks.push(Block::Text(tr.tr_arg("offer-not-judged", &names.join("; "))));
         }
+        blocks.extend(crate::provenance::blocks(None, tr));
         let roles = ["offer-offered", "report-accepted"].map(t).to_vec();
         let fields = ["report-name", "report-company", "report-date", "report-signature"].map(t).to_vec();
         blocks.push(Block::SignOff(roles, fields));

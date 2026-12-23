@@ -761,6 +761,11 @@ fn changes_keep_the_comments_and_make_the_share_link() {
     let from_link =
         json(&handle(9, &format!("{}\nen\n\n---\ndrive.kv_1_s = 40.0\nmass.payload_kg = 3.5", first())).unwrap());
     assert_eq!(from_link["config"], answer["config"]);
+    // A part of a kind the config names none of gets a line of its own.
+    let named = json(&handle(9, &format!("{}\nen\n\n---\nparts.bearing = \"6205-C\"", first())).unwrap());
+    let text = named["config"].as_str().unwrap();
+    assert!(text.contains("\nbearing = \"6205-C\"\n"));
+    assert_eq!(text.lines().count(), entry.default_config.lines().count() + 1);
     // An unknown key and a value of another type are refused by name.
     assert!(handle(9, &format!("{}\nen\n\n---\nmass.no_such_kg = 1", first())).unwrap_err().contains("no_such_kg"));
     assert!(

@@ -47,7 +47,7 @@ pub struct Explained {
 }
 
 /// Every label a term may have, for the texts' test.
-pub const LABELS: [&str; 31] = [
+pub const LABELS: [&str; 52] = [
     "term-run",
     "term-ask-torque",
     "term-have-torque",
@@ -79,6 +79,27 @@ pub const LABELS: [&str; 31] = [
     "term-teeth",
     "term-force-end",
     "term-vessel",
+    "term-safety",
+    "term-buckling-load",
+    "term-yield-load",
+    "term-allowed-stress",
+    "term-cycles",
+    "term-damage-normal",
+    "term-damage-shear",
+    "term-bolt-tension",
+    "term-bolt-torsion",
+    "term-proof-stress",
+    "term-load-factor",
+    "term-bolt-load",
+    "term-least-preload",
+    "term-bolt-shear",
+    "term-friction-faces",
+    "term-joint-friction",
+    "term-bolt-range",
+    "term-stress-area",
+    "term-endurance",
+    "term-asked-factor",
+    "term-critical-factor",
 ];
 
 fn label(symbol: &'static str, value: f64, unit: &'static str, key: &'static str) -> Term {
@@ -303,7 +324,10 @@ fn of_cycle(cfg: &Config, load: &CycleLoad, v: &Verdict) -> Result<Option<Formul
                 formula("max(F / F0 - 1, 0)", vec![label("F", p.peak, "N", "term-run"), asked(force)])
             })
         }
-        _ => read_off(v),
+        check => match crate::strength::worst(&load.strength).find(|j| j.check == check) {
+            Some(part) => Some(part.formula.clone()),
+            None => read_off(v),
+        },
     })
 }
 
@@ -383,7 +407,9 @@ fn section(check: &str) -> &'static str {
         "liquid-spill" => "liquids",
         "product-tip" | "product-slip" | "gripper-hold" => "a-product-that-tips-or-slips",
         "balancer-stroke" | "balancer-rope" | "brake-holds-alone" => "weight-balancers",
+        "brake-reserve" => "holding-brake-reserve",
         "beam-deflection" | "beam-stress" | "stand-first-mode" | "stand-stress" => "stands-and-beams-of-profiles",
+        check if crate::strength::CHECKS.contains(&check) => "strength",
         "pick-tracking" | "parts-missed" => "picking-from-a-conveyor",
         _ => "verdicts",
     }

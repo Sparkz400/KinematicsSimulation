@@ -127,6 +127,8 @@ async fn main() {
             std::process::exit(2);
         });
     let tr = all(lang, entry);
+    // What was changed in older files for this version.
+    sim_core::upgrade::noted().iter().for_each(|(key, detail)| eprintln!("{}", tr.tr_arg(key, detail)));
     let fail = |key: &str, detail: &str| -> ! {
         eprintln!("{}", tr.tr_arg(key, detail));
         std::process::exit(2);

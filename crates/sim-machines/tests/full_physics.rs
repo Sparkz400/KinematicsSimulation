@@ -1,0 +1,140 @@
+//! The cycle with every physical effect on (`sim_components::full_physics`), and the stability of all loops together
+//! (`sim_components::mimo`) on whole machines.
+
+use sim_components::analysis::{Progress, analyse_cycle, velocity_loop_margins, velocity_loop_responses, verdicts};
+use sim_components::full_physics::{Kind, Off, full, kind, study};
+use sim_components::{Sim, mimo};
+use sim_core::Config;
+use sim_machines::{MACHINES, find};
+use std::path::{Path, PathBuf};
+
+fn configs(dir: &Path, out: &mut Vec<PathBuf>) {
+    for path in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
+        if path.is_dir() {
+            configs(&path, out);
+        } else if path.extension().is_some_and(|e| e == "toml") {
+            out.push(path);
+        }
+    }
+}
+
+/// A switch that a new effect brings has to be put into `effects.toml`: left out it would never be tried and nobody told.
+#[test]
+fn every_switch_of_every_config_is_physics_or_a_choice() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = Vec::new();
+    for dir in ["crates", "machines", "datasets"] {
+        configs(&root.join(dir), &mut files);
+    }
+    let mut seen = 0;
+    for file in files {
+        let Ok(table) = std::fs::read_to_string(&file).unwrap().parse::<toml::Table>() else { continue };
+        // A fault or a wear table names switches it sets; a config has a format version.
+        if !table.contains_key("format_version") {
+            continue;
+        }
+        for switch in table.get("effects").and_then(|e| e.as_table()).into_iter().flat_map(|t| t.keys()) {
+            assert!(kind(switch).is_some(), "{switch} in {}", file.display());
+            seen += 1;
+        }
+    }
+    assert!(seen > 1000, "{seen}");
+}
+
+/// One motor on one belt: S is one number, so its peak and the margins of its one eigenvalue are the single loop's own,
+/// measured there with another set of frequencies.
+#[test]
+fn one_loop_together_is_the_loop_alone() {
+    let entry = find("single-axis").unwrap();
+    let mut cfg = entry.config();
+    cfg.set_text("effects.gearbox_backlash = false").unwrap();
+    let together = mimo::margins(entry, &cfg).unwrap();
+    let alone = velocity_loop_margins(entry, &cfg, &[]).unwrap();
+    assert_eq!(together.len(), alone.len());
+    for ((_, _, all), (_, one)) in together.iter().zip(&alone) {
+        let (locus, one) = (&all.loci[0], &one[0]);
+        assert!(all.stable() && one.stable() && all.loci.len() == 1);
+        assert!((all.sensitivity.0 / one.peak_sensitivity - 1.0).abs() < 0.01, "{all:?} {one:?}");
+        assert!((locus.phase_margin_deg - one.phase_margin_deg).abs() < 0.5, "{locus:?} {one:?}");
+        assert!((locus.gain_margin_db - one.gain_margin_db).abs() < 0.2, "{locus:?} {one:?}");
+        // The disk of a change to both sides lies inside each of the two alone.
+        assert!(all.gain_db() <= one.gain_margin_db + 0.1 && all.phase_deg() <= one.phase_margin_deg + 0.3);
+    }
+}
+
+/// Every shipped machine: each effect that could not be switched on has a reason that is true. Without the one it excludes
+/// it goes on, and a refused one is refused with the rest on.
+#[test]
+fn what_stays_off_stays_off_for_the_reason_told() {
+    let builds = |entry, cfg: &Config| Sim::new(entry, cfg).is_ok();
+    let mut excluded = 0;
+    for entry in MACHINES.iter().copied() {
+        let cfg = entry.config();
+        let all = full(entry, &cfg).unwrap();
+        assert!(builds(entry, &all.config), "{}", entry.id);
+        assert!(all.on.iter().all(|e| all.config.bool(&format!("effects.{e}")) == Ok(true)), "{}", entry.id);
+        for (name, why) in &all.off {
+            let mut trial = all.config.clone();
+            trial.set(&format!("effects.{name}"), true.into()).unwrap();
+            assert!(!builds(entry, &trial), "{}: {name}", entry.id);
+            if let Off::Excluded(other) = why {
+                trial.set(&format!("effects.{other}"), false.into()).unwrap();
+                assert!(builds(entry, &trial), "{}: {name} / {other}", entry.id);
+                excluded += 1;
+            }
+        }
+    }
+    assert!(excluded > 0);
+}
+
+/// The study's two columns are the verdicts of the config and of the full one, run here on their own; the effects come
+/// ranked; a value that is missing is named, and what is a choice stays as it was.
+#[test]
+fn the_study_sets_the_cycle_against_the_full_one() {
+    let entry = find("single-axis").unwrap();
+    let cfg = entry.config();
+    let found = study(entry, &cfg, &["belt.damping_time_s"]).unwrap();
+    let all = full(entry, &cfg).unwrap();
+    let judged = |cfg: &Config| {
+        let mut sim = Sim::new(entry, cfg).unwrap();
+        let load = analyse_cycle(&mut sim).unwrap();
+        verdicts(cfg, &load).unwrap()
+    };
+    let (before, after) = (judged(&cfg), judged(&all.config));
+    assert!(before.iter().zip(&after).any(|(a, b)| a.value != b.value));
+    for v in &after {
+        let row = found.rows.iter().find(|r| r.check && r.quantity == v.check).unwrap();
+        assert!(row.value == v.value && row.ok == Some(v.ok), "{}", v.check);
+        assert_eq!(row.before, before.iter().find(|b| b.check == v.check).map(|b| b.value), "{}", v.check);
+    }
+    let shares: Vec<f64> = found.rows.iter().filter(|r| r.quantity == "full_effect_share").map(|r| r.value).collect();
+    assert_eq!(shares.len(), all.on.len());
+    assert!(shares.windows(2).all(|w| w[0].abs() >= w[1].abs()) && shares[0] != 0.0, "{shares:?}");
+    for (path, value) in cfg.leaves().iter().filter(|(p, _)| p.starts_with("effects.")) {
+        if kind(&path["effects.".len()..]) == Some(Kind::Choice) {
+            assert_eq!(all.config.get(path), Ok(value), "{path}");
+        }
+    }
+    let told = |key: &str, part: &str| found.notes.iter().any(|(k, detail)| *k == key && detail.contains(part));
+    let on = all.on.contains(&"belt_material_damping");
+    assert_eq!(told("full-note-estimates", "belt.damping_time_s"), on, "{:?}", found.notes);
+}
+
+/// Coupled motors: a change in one loop alone is one of the changes the disk margin covers, so it is never larger than
+/// 1 / max |S_jj - 1/2| of any loop alone.
+#[test]
+fn coupled_loops_have_no_more_margin_than_each_alone() {
+    let entry = find("t-gantry").unwrap();
+    let cfg = entry.config();
+    let alone = velocity_loop_responses(entry, std::slice::from_ref(&cfg), &Progress::default()).unwrap();
+    let least = alone.iter().flatten().flatten().filter(|p| p.sensitivity.is_finite()).map(|p| {
+        // S - 1/2 = (1 - L) / (2 (1 + L)).
+        let size = |re: f64, im: f64| re.hypot(im);
+        2.0 * size(1.0 + p.re, p.im) / size(1.0 - p.re, p.im)
+    });
+    let least = least.fold(f64::INFINITY, f64::min);
+    let together = mimo::margins(entry, &cfg).unwrap();
+    assert!(together.iter().all(|(_, _, t)| t.stable() && t.loci.len() == 2));
+    let disk = together.iter().map(|(_, _, t)| t.disk.0).fold(f64::INFINITY, f64::min);
+    assert!(disk > 0.0 && disk <= least * 1.02, "{disk} {least}");
+}
