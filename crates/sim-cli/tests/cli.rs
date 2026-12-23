@@ -62,7 +62,7 @@ macro_rules! per_machine {
     };
 }
 
-const PER_MACHINE_TESTS: usize = 32;
+const PER_MACHINE_TESTS: usize = 33;
 
 #[test]
 fn every_machine_has_its_test() {
