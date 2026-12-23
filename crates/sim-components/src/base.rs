@@ -388,14 +388,12 @@ pub fn mount(cfg: &Config, mut machine: Box<dyn Machine>) -> Result<Box<dyn Mach
         reaction,
         push: Vec::new(),
     };
-    // What sways must be heavier than what the machine moves on it along each direction: M_B - A M^-1 A^T > 0.
+    // What sways is the machine and what it stands on: along each direction more than the machine's own at its start pose.
     if let Some(r) = &based.reaction {
-        let Coupled { taken: g, .. } = based.coupling(r, &state);
-        let (dofs, m) = (&based.springs.dofs, based.springs.len());
-        let light = (0..m).find(|&k| !(based.springs.mass[k * (m + 1)] - g[dofs[k]][dofs[k]] > 0.0));
-        if let Some(k) = light {
-            let axis = ["x", "y", "z"][dofs[k] % 3];
-            return Err(ConfigError::Invalid(match (&based.stand, dofs[k] < 3) {
+        let light = based.springs.dofs.iter().find(|&&d| !(based.springs.whole[d][d] > r.at_rest[d][d]));
+        if let Some(&dof) = light {
+            let axis = ["x", "y", "z"][dof % 3];
+            return Err(ConfigError::Invalid(match (&based.stand, dof < 3) {
                 (Some(_), true) => "stand.machine_mass_kg".into(),
                 (Some(_), false) => "stand.machine_inertia_kgm2".into(),
                 (None, true) => "base.mass_kg".into(),

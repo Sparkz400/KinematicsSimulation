@@ -3,7 +3,7 @@
 use crate::control::{Command, CommandError, Controller, LimitViolation, check_limits, in_range};
 use sim_core::{
     Config, ConfigError, LOSS_PREFIX, Machine, MachineEntry, Obstacle, Relaxing, Rk4, Scene, SignalInfo,
-    TEMPERATURE_PREFIX, ThermalPart, advance_refined,
+    TEMPERATURE_PREFIX, ThermalPart,
 };
 
 /// A part of the machine that warms with its loss power (`Machine::thermal_parts`, effects.part_heating): one thermal
@@ -304,6 +304,56 @@ pub struct Sim {
     cuts: u32,
     /// How many base steps were cut finer for the machine (`cuts` above 1) since the start.
     pub refined_steps: u64,
+    pub(crate) stop_loss: StopLoss,
+}
+
+/// What the axes' end stops take over a step cut finer for them (`power.hard_stops`), summed over its sub-steps: their
+/// dampers' power jumps where an axis meets one, and its value at the step's end, taken for the whole step, misses up to
+/// all of it (the rotary hexapod's platform fallen on its cranks' stops: 0.5 J of 71 J).
+#[derive(Default)]
+pub(crate) struct StopLoss {
+    /// The row in the machine's signals, where it has one.
+    row: Option<usize>,
+    /// Its power at the last sub-step's end, W.
+    power: f64,
+    /// What the stops took over the last base step, J; `None` where it was not cut.
+    pub(crate) taken: Option<f64>,
+    signals: Vec<f64>,
+}
+
+impl StopLoss {
+    fn of(machine: &dyn Machine) -> Self {
+        let id = format!("{LOSS_PREFIX}hard_stops");
+        Self { row: machine.signal_infos().iter().position(|s| s.id == id), ..Default::default() }
+    }
+
+    fn power_at(&mut self, machine: &dyn Machine, state: &[f64], torque: &[f64]) -> f64 {
+        let Some(row) = self.row else { return 0.0 };
+        self.signals.clear();
+        machine.signals(state, torque, &mut self.signals);
+        self.signals[row]
+    }
+
+    pub(crate) fn is_at(&self, signal: usize) -> bool {
+        self.row == Some(signal)
+    }
+
+    /// A base step in `cuts` parts begins at `state`.
+    fn begin(&mut self, machine: &dyn Machine, state: &[f64], torque: &[f64], cuts: u32) {
+        self.taken = (cuts > 1 && self.row.is_some()).then_some(0.0);
+        if self.taken.is_some() {
+            self.power = self.power_at(machine, state, torque);
+        }
+    }
+
+    /// A sub-step of `h` seconds ended at `state`.
+    fn add(&mut self, machine: &dyn Machine, state: &[f64], torque: &[f64], h: f64) {
+        if let Some(taken) = self.taken {
+            let now = self.power_at(machine, state, torque);
+            self.taken = Some(taken + 0.5 * h * (self.power + now));
+            self.power = now;
+        }
+    }
 }
 
 /// The first contact of a run with an obstacle: when (the end of the base step that found it, s), at which tool pose,
@@ -821,7 +871,7 @@ impl Sim {
         let motors = torque.len();
         let strength = strength_of(cfg, machine.as_ref(), &state)?;
         let slosh = control.sloshes(cfg, machine.as_ref())?;
-        let sim = Self {
+        let mut sim = Self {
             strength,
             slosh,
             rk: Rk4::new(state.len()),
@@ -879,7 +929,9 @@ impl Sim {
             absorbed: 0.0,
             cuts: 1,
             refined_steps: 0,
+            stop_loss: StopLoss::default(),
         };
+        sim.stop_loss = StopLoss::of(sim.machine.as_ref());
         sim.strength.iter().try_for_each(|s| s.check_signals(&sim.signal_infos()))?;
         Ok(sim)
     }
@@ -1081,6 +1133,7 @@ impl Sim {
         self.sound = sound;
         machine.set_memory(&memory);
         self.machine = machine;
+        self.stop_loss = StopLoss::of(self.machine.as_ref());
         // The faults of the new config, each at the severity it has now (what the rebuilt machine is not yet at).
         let old = std::mem::replace(&mut self.injection, injection);
         self.model = model;
@@ -1447,7 +1500,7 @@ impl Sim {
             vel.iter().map(|v| v * v).sum::<f64>().sqrt()
         });
         self.pushes();
-        // The plain advance of a disabled machine cuts its own steps (`advance_refined`); the others need the cuts first.
+        // The plain advance of a disabled machine cuts its own steps; the others need the cuts first.
         let disturbed = !self.loads.is_empty();
         let plain = !self.control.enabled() && self.pushes.is_empty() && !disturbed;
         if !plain {
@@ -1465,14 +1518,14 @@ impl Sim {
                 angle.clone()
             });
             if plain {
-                self.cuts = advance_refined(
-                    self.machine.as_ref(),
-                    &mut self.rk,
-                    &mut self.state,
-                    &self.torque,
-                    self.dt,
-                    self.substeps,
-                );
+                let (machine, state, torque) = (self.machine.as_ref(), &mut self.state, &self.torque);
+                self.cuts = machine.substeps_wanted(state, torque, self.dt, self.substeps).clamp(1, sim_core::MOST_CUTS);
+                self.stop_loss.begin(machine, state, torque, self.cuts);
+                let h = self.dt / f64::from(self.cuts);
+                for _ in 0..self.cuts {
+                    sim_core::advance(machine, &mut self.rk, state, torque, h, self.substeps);
+                    self.stop_loss.add(machine, state, torque, h);
+                }
             } else {
                 self.advance_pushed();
             }
@@ -1849,6 +1902,7 @@ impl Sim {
             push_from,
             tool_push,
             cuts,
+            stop_loss,
             tool_buffers,
             motor_buffers: [angle, speed, stage, push],
             loads,
@@ -1869,6 +1923,7 @@ impl Sim {
         let substeps = *substeps * finer.max(*cuts);
         let h = *dt / substeps as f64;
         let [pos, vel, force] = tool_buffers;
+        stop_loss.begin(machine.as_ref(), state, torque, *cuts);
         for _ in 0..substeps {
             rk_joint.step(
                 |y, dy| {
@@ -1897,6 +1952,7 @@ impl Sim {
                 joint,
                 h,
             );
+            stop_loss.add(machine.as_ref(), &joint[..n], torque, h);
         }
         state.copy_from_slice(&joint[..n]);
     }
@@ -1947,6 +2003,7 @@ impl Sim {
         machine.set_dwelling(self.control.dwell_progress().is_some());
         machine.set_brake_engaged(self.plant_brake());
         self.machine = machine;
+        self.stop_loss = StopLoss::of(self.machine.as_ref());
         if geared {
             let shift: Vec<f64> = self.motor_angles().iter().zip(&stood).map(|(now, then)| now - then).collect();
             self.control.motors_rehomed(&shift);
@@ -2158,6 +2215,7 @@ impl Sim {
             push_from,
             tool_push,
             cuts,
+            stop_loss,
             tool_buffers: [pos, vel, force],
             loads,
             ..
@@ -2185,6 +2243,7 @@ impl Sim {
         };
         let substeps = *substeps * finer.max(*cuts);
         let h = *dt / substeps as f64;
+        stop_loss.begin(machine.as_ref(), state, torque, *cuts);
         for _ in 0..substeps {
             rk_joint.step_relaxing(
                 |y, dy| {
@@ -2240,6 +2299,7 @@ impl Sim {
                 h,
                 relaxing,
             );
+            stop_loss.add(machine.as_ref(), &joint[..n], stage_torque, h);
         }
         state.copy_from_slice(&joint[..n]);
         // The rotors where the step leaves them, for a stepper's torque at its end.

@@ -540,6 +540,8 @@ const NEEDS: &[(&str, bool, &[&str], &[&str])] = &[
 ///   grips follow the belt), nor for "tracking" where its setpoint never moved (`CycleLoad::unmoved`);
 /// - "guide-load" and "guide-life" where the machine reports guide loads but the model puts no load across any guide
 ///   (an axis along the weight without an overhang: the vertical lift), so that neither is worked out;
+/// - "guide-load" again, beside its row, where rods pull off their guide's centre (`geometry.rod_joint_*_m`) and the
+///   guide's moment ratings are missing: the row is then of the force alone;
 /// - "self-collision" where the machine has no two parts not joined at its start pose and the config has its limit,
 ///   `profile.min_clearance_m` (which every config that runs has);
 /// - "stopping-distance" and, with the DC link simulated, "stop-dc-link" where the config rates the stop: they are
@@ -620,6 +622,16 @@ pub fn not_judged<'a>(
                 out.push(NotJudged { check, motor: None, reason, detail: String::new() });
             }
         }
+    }
+    // Rods that pull beside their guide's centre, whose moments the guide has no rating for: its row is of the force alone.
+    let off_centre = ["along", "outward", "tangent"]
+        .iter()
+        .any(|k| cfg.f64(&format!("geometry.rod_joint_{k}_m")).is_ok_and(|offset| offset != 0.0));
+    let unrated = ["x", "y", "z"].map(|k| format!("ratings.guide_moment_{k}_nm"));
+    let unrated: Vec<String> = unrated.into_iter().filter(|k| cfg.get(k).is_err()).collect();
+    if off_centre && !unrated.is_empty() {
+        let detail = unrated.join(", ");
+        out.push(NotJudged { check: "guide-load", motor: None, reason: "not-judged-missing", detail });
     }
     if cfg.get("profile.min_clearance_m").is_ok() && !has_row("self-collision", None) {
         out.push(NotJudged {

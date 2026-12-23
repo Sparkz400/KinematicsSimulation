@@ -1327,12 +1327,13 @@ fn the_parallelogram_holds_the_forearm_against_the_upper_arms_bend() {
     // energy holds over the suite's run with gravity (`testkit::energy_conservation`): 1.8e-8 J of the 2.8 mJ put in over
     // 10 s with the joints' stops off, the arm without its bars 6.9e-9 J of 3.2 mJ (the integrator's level). With the
     // bars the swinging upper arm reaches its stop at 0.9 rad: the steps that meet it cut 16 times finer
-    // (`mech::STOP_SUBSTEPS`), 5.3e-9 J. Before 22 November 1.3e-5 J, in steps at each contact (1.3e-6 J at half the
-    // step): the stop's damper taking hold within a step, integrated across.
+    // (`mech::STOP_SUBSTEPS`), 5.1e-8 J (5.3e-9 J with the first mode alone, before 23 December), in steps at each contact
+    // that fall with the step (4.7e-9 J at half of it): the integrator's. Before 22 November 1.3e-5 J: the stop's
+    // damper taking hold within a step, integrated across.
     let cfg = bent_config(true, true);
     let (drift, injected) = sim_core::testkit::energy_drift((PALLETISER.build)(&cfg).unwrap().as_ref());
     println!("with the stops: {drift} J of {injected} J");
-    assert!(injected > 0.0 && drift < 1e-5 * injected, "{drift} J of {injected} J");
+    assert!(injected > 0.0 && drift < 1e-4 * injected, "{drift} J of {injected} J");
 }
 
 /// The palletiser rigid and loss-free in joint space, its upper arm bending in its plane (a steel tube 150 x 10 mm,
@@ -2099,7 +2100,7 @@ fn the_palletisers_turret_rings_at_its_held_mode_softened_by_the_velocity_loop()
             speed *= (-drain * 1e-3).exp();
         }
         println!("{gains:?}: with the rotor's friction {sum} Hz against {rung}, linear {f}; swing {swing:?}, {speed} left");
-        assert!((sum / rung - 1.0).abs() < 0.02, "{gains:?}: {sum} Hz with the friction against the ring {rung} Hz");
+        assert!((sum / rung - 1.0).abs() < 0.005, "{gains:?}: {sum} Hz with the friction against the ring {rung} Hz");
     }
 }
 

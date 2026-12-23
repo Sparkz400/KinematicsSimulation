@@ -53,7 +53,7 @@ matter most, and the ones added in November 2026:
 | Crane's gains: velocity gain 0.15 N m s/rad for bridge and trolley, integral time 0.1 s, position gain 10 1/s on all three drives | — | Chosen from measured sweeps so the loops are stable with the elastic drives on and off: the bridge's rotor drives 38 times its own inertia through the gearbox, and the old gain of 2.0 crossed at about 2.4 kHz on the rotor alone and ran away. Lowest phase margin across the bounds without friction 45.7° (40.3° at a position gain of 15, 28° at 30). The rigid bridge loop now crosses at 4.5 Hz; settling is 0.57 mm (was 0.036) against a 50 mm limit. |
 | Five-bar tool turn's velocity gain | 0.033 N m s/rad | Chosen for the loop's margin with the rotor inside the gear's play and no friction: 6.95 dB and 66.6° (18.8 dB with friction). At 0.0443 the margin without friction was 4.0 dB; 0.08 hammers across the play (`sim-cli margins` says so since 21 November 2026: 650 Hz, 0.77 N m). |
 | Linear delta belt | 1500 J/(kg K), 15 W/(m² K), 60 K allowed rise | Polyurethane with steel cords; a moving belt in still air. |
-| Linear delta rod-joint offsets from the slide | 0 | Festo's moment ratings are not shipped; the guide moments are therefore not judged. |
+| Linear delta rod-joint offsets from the slide | 0 | The ball studs' standoff is not in the sources; given one, the guide moments are judged against Festo's ratings (shipped since 23 December, My and Mz at the lower end of the data sheet's 97 to 228 N m). |
 | T-gantry beam | 3.5 kg/m, damping 1 % | A light 80 × 80 mm aluminium profile, a bolted structure. |
 | Cam indexer's cam radius | 0.10 m | Gives a pressure angle of 35° at the fastest point (peak contact force +2.1 %). |
 | Disc cam follower: roller width, contact damping, guide friction | 14 mm, 0.5, 5 N | A KR 30 track roller. |
@@ -522,7 +522,8 @@ Fixed (after the second audit, 21 November):
   arm's two Kv 26: x 7.7 % (4.2 Hz), y 5.3 % (9.8 Hz). Settling 2.232 -> 2.185 mm of 4 mm, every verdict passing. The
   turret ring test's loop model now runs against a ring with the rotor linear (motor and joint friction and the gear's
   efficiency off): 5.636 against 5.628 Hz at the shipped Kp 1.2, Kv 20 and 5.351 against 5.345 at Kp 0.4, Kv 50; with
-  the friction on the rotor sticks part of each swing and rings stiffer (5.774 and 5.340 Hz). Not run since: the
+  the friction on the rotor and the joint and the gear's efficiency it rings stiffer (5.774 and 5.340 Hz); since 23
+  December the rotor's own friction is in the model by its describing function (5.638 against 5.635 Hz). Not run since: the
   palletiser's bounds sweeps (`across_the_bounds::palletiser::with(out)_friction`). `sim-cli margins` on 28 November
   (the least over the poses the cycle stops at, as shipped / friction off), after the URDF arm's [drive.2] and the arm
   on a track's [drive.3] velocity gains went 0.15 -> 0.3: URDF arm 55.8 / 39.7 degrees, 8.82 / 8.25 dB; arm on a track

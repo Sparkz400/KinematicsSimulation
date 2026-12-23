@@ -420,6 +420,8 @@ pub const WARM_START_TOLERANCE_K: f64 = 0.1;
 /// The most warm passes of a warm start (`analyse_cycle_with`) before the last is measured, converged or not; as many
 /// again of periods, where the passes it took repeat every few (`period_of`).
 pub const WARM_START_PASSES: usize = 4;
+/// Spans that started so near each other show one place of the settled rises' course (`balance`), K.
+const WARM_START_NEAR_K: f64 = 1.0;
 
 /// The most passes a cycle's period may span for the warm start to find it (`period_of`).
 pub const WARM_START_PERIOD_MOST: usize = 3;
@@ -496,20 +498,20 @@ fn set_rises(sim: &mut Sim, rises: &[f64], load: &CycleLoad) {
 
 /// The warm start's next move after a measured span (one period of `period` passes) that began at `started_at` and
 /// settles where `load` says: `None` to measure another span from the next rises (already set), or the result.
-/// `before` is the span before's start and settled rises, which this one replaces; `settled` the settled rises of every
+/// `before` is the start and settled rises of the spans so far; `history` the settled rises of every
 /// span so far of one pass, from which, where the passes do not converge, `period_of` finds a period of a few passes:
 /// the spans then cover it, from the mean of its passes' settled rises, again up to `WARM_START_PASSES` of them.
 ///
-/// The next start is a secant step per rise: s(r), the rise a pass settles at for the rise it starts at, falls with r
-/// where the warmth thins a lubricant (a warmer guide loses less), so plain substitution r = s oscillates and converges
-/// slowly (about -0.4 on the EXCT-30's guide: still 0.3 K off after four passes). With the slope m of the last two passes the
-/// fixed point lies at r + (s - r) / (1 - m); m is clamped to [-20, 0.5], and taken as 0 (substitution) on the first
-/// warm pass and where the start did not move. A winding's settled rise depends on its current alone: m = 0.
+/// The next start: s(r), the rise a pass settles at for the rise it starts at, falls with r where the warmth thins a
+/// lubricant (a warmer guide loses less), so plain substitution r = s oscillates and converges slowly (about -0.4 on the
+/// EXCT-30's guide: still 0.3 K off after four passes); `next_start` steps to the fixed point the spans' slopes show, and
+/// where the spans near by lie on both sides of it, `balance` takes the place between them.
 ///
 /// Where the spans converge neither per pass nor over a period, and `repeat` is given (a cycle that runs on from pass to
 /// pass), one more span is measured from the rises the last one started at (`repeat` holds the last one's settled rises
 /// and result meanwhile): the result is the last one's, with `WarmStart::repeat` how far apart the two settle, the
-/// temperatures alike, what differs being the motion. The caller keeps the last span's load as the measured one.
+/// temperatures alike, what differs being the motion. Where they settle alike but s(r) jumps at the rises the last one
+/// started at, the start is the one the machine stays at (`balance`), and the change what is left there. The caller keeps the last span's load as the measured one.
 #[allow(clippy::too_many_arguments)]
 fn warm_pass(
     sim: &mut Sim,
@@ -519,13 +521,14 @@ fn warm_pass(
     before: &mut Vec<(Vec<f64>, Vec<f64>)>,
     period: &mut usize,
     history: &mut Vec<Vec<f64>>,
-    mut repeat: Option<&mut Option<(Vec<f64>, WarmStart)>>,
+    mut repeat: Option<&mut Option<(Vec<f64>, WarmStart, Option<f64>)>>,
 ) -> Option<WarmStart> {
     let settled = settled_rises(sim, load);
-    if let Some((first, done)) = repeat.as_mut().and_then(|r| r.take()) {
+    if let Some((first, done, between)) = repeat.as_mut().and_then(|r| r.take()) {
         // This span started where the one before did: how far apart the two settle.
-        let apart = settled.iter().zip(&first).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
-        return Some(WarmStart { repeat: Some(apart), ..done });
+        let apart = furthest(&settled, &first);
+        let change = between.filter(|_| apart <= WARM_START_TOLERANCE_K).unwrap_or(done.change);
+        return Some(WarmStart { repeat: Some(apart), change, ..done });
     }
     let change = settled
         .iter()
@@ -543,9 +546,16 @@ fn warm_pass(
     if passes == WARM_START_PASSES {
         let found = (*period == 1).then(|| period_of(history)).flatten();
         let Some(p) = found else {
-            let Some(r) = repeat else { return Some(done) };
+            // Whether this span started where the spans on either side of a jump balance: they, with it or without.
+            let off = |spans: &[_]| balance(spans).map(|(at, off)| off + furthest(&at, started_at));
+            let others = off(before);
+            before.push((started_at.to_vec(), settled.clone()));
+            let between = others.into_iter().chain(off(before)).reduce(f64::min).filter(|c| *c <= WARM_START_TOLERANCE_K);
+            let Some(r) = repeat else {
+                return Some(WarmStart { change: between.unwrap_or(change), ..done });
+            };
             // No period: one more span from the same rises tells whether the passes repeat at all.
-            *r = Some((settled, done));
+            *r = Some((settled, done, between));
             set_rises(sim, started_at, load);
             return None;
         };
@@ -558,21 +568,98 @@ fn warm_pass(
         return None;
     }
     before.push((started_at.to_vec(), settled));
-    set_rises(sim, &next_start(before), load);
+    let next = balance(before).map_or_else(|| next_start(before), |(at, _)| at);
+    set_rises(sim, &next, load);
     None
 }
 
+/// The most two lists of rises lie apart, K.
+fn furthest(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0.0, f64::max)
+}
+
+/// The rises at which the spans' warming and cooling balance: r = sum l_k r_k with sum l_k (s_k - r_k) = 0 (l_k >= 0, sum 1)
+/// over the spans that started within `WARM_START_NEAR_K` of the last, and what is left of that sum, K. `None` where
+/// it is more than the tolerance, or fewer than two spans are so near.
+///
+/// The settled rise can jump: a loop near its limit rings a little longer or shorter for a start 0.05 K higher, and the
+/// windings settle 0.7 K apart. Then no rise settles at itself, and no step finds one. The machine, whose rises move
+/// by a thousandth of the difference in a pass, stays at the jump, some passes on this side of it and some on the other,
+/// l_k of each: there its mean loss holds the rise. Where s does not jump, r is the fixed point of the line through the spans.
+fn balance(spans: &[(Vec<f64>, Vec<f64>)]) -> Option<(Vec<f64>, f64)> {
+    let (last, _) = spans.last()?;
+    let near: Vec<_> = spans.iter().filter(|(r, _)| furthest(r, last) <= WARM_START_NEAR_K).collect();
+    if near.len() < 2 {
+        return None;
+    }
+    let gaps: Vec<Vec<f64>> = near.iter().map(|(r, s)| s.iter().zip(r).map(|(s, r)| s - r).collect()).collect();
+    // The shortest of the gaps' means: shares moved between two spans at a time, each move the best for that pair.
+    let mut share = vec![1.0 / near.len() as f64; near.len()];
+    let mean = |of: &dyn Fn(usize) -> f64, share: &[f64]| share.iter().enumerate().map(|(k, l)| l * of(k)).sum::<f64>();
+    let mut left: Vec<f64> = (0..last.len()).map(|i| mean(&|k| gaps[k][i], &share)).collect();
+    for _ in 0..200 {
+        for (a, b) in (0..near.len()).flat_map(|a| (0..a).map(move |b| (a, b))) {
+            let way: Vec<f64> = gaps[a].iter().zip(&gaps[b]).map(|(a, b)| a - b).collect();
+            let length: f64 = way.iter().map(|x| x * x).sum();
+            if length > 1e-18 {
+                let by = -left.iter().zip(&way).map(|(l, w)| l * w).sum::<f64>() / length;
+                let by = by.clamp(-share[a], share[b]);
+                (share[a], share[b]) = (share[a] + by, share[b] - by);
+                left.iter_mut().zip(&way).for_each(|(l, w)| *l += by * w);
+            }
+        }
+    }
+    let off = left.iter().fold(0.0, |m: f64, l| m.max(l.abs()));
+    let at = (0..last.len()).map(|i| mean(&|k| near[k].0[i], &share)).collect();
+    (off <= WARM_START_TOLERANCE_K).then_some((at, off))
+}
+
+/// The rises the next span starts at: the fixed point of s(r) as the `spans` so far (start and settled rises) let it be
+/// seen, s(r) taken as linear with slopes B, r + (I - B)^-1 (s - r) from the last span.
+///
+/// B is each rise's own slope over the last two spans (clamped to [-20, 0.5]; 0, plain substitution, after the first and
+/// where the start did not move), corrected so that it explains every span before too (Broyden's update, along the part of each
+/// step square to the newer ones): the rises act on one another (a warmer guide loads the winding less, its loss warms
+/// the gearbox), which a slope per rise takes for its own.
 fn next_start(spans: &[(Vec<f64>, Vec<f64>)]) -> Vec<f64> {
-    let (started_at, settled) = spans.last().expect("a span was measured");
-    (0..settled.len())
+    let ((r, s), before) = spans.split_last().expect("a span was measured");
+    let n = r.len();
+    let less = |a: &[f64], b: &[f64]| -> Vec<f64> { a.iter().zip(b).map(|(a, b)| a - b).collect() };
+    let dot = |a: &[f64], b: &[f64]| -> f64 { a.iter().zip(b).map(|(a, b)| a * b).sum() };
+    // The steps from the spans before to the last, the newest first.
+    let steps: Vec<_> = before.iter().rev().map(|(r0, s0)| (less(r, r0), less(s, s0))).collect();
+    let own: Vec<f64> = (0..n)
         .map(|i| {
-            let (r, s) = (started_at[i], settled[i]);
-            let slope = (spans.len() > 1).then(|| &spans[spans.len() - 2])
-                .filter(|(r0, _)| (r - r0[i]).abs() > 1e-9)
-                .map_or(0.0, |(r0, s0)| ((s - s0[i]) / (r - r0[i])).clamp(-20.0, 0.5));
-            (r + (s - r) / (1.0 - slope)).max(0.0)
+            let moved = steps.first().filter(|(dr, _)| dr[i].abs() > 1e-9);
+            moved.map_or(0.0, |(dr, ds)| (ds[i] / dr[i]).clamp(-20.0, 0.5))
         })
-        .collect()
+        .collect();
+    let mut slopes: Vec<f64> = (0..n * n).map(|k| if k / n == k % n { own[k / n] } else { 0.0 }).collect();
+    let mut seen: Vec<Vec<f64>> = Vec::new();
+    for (dr, ds) in &steps {
+        let mut new = dr.clone();
+        for v in &seen {
+            let along = dot(&new, v) / dot(v, v);
+            new.iter_mut().zip(v).for_each(|(x, v)| *x -= along * v);
+        }
+        // A step the newer ones hold but for a tenth tells nothing sure of its own direction.
+        if dot(&new, &new) < 0.01 * dot(dr, dr) || dot(dr, dr) < 1e-18 {
+            continue;
+        }
+        let over = dot(&new, dr);
+        for i in 0..n {
+            let missed = ds[i] - dot(&slopes[i * n..(i + 1) * n], dr);
+            (0..n).for_each(|j| slopes[i * n + j] += missed * new[j] / over);
+        }
+        seen.push(new);
+    }
+    let step = |m: &[f64]| {
+        let left: Vec<f64> = (0..n * n).map(|k| f64::from(u8::from(k / n == k % n)) - m[k]).collect();
+        crate::chain::solve(&left, &less(s, r))
+    };
+    let alone: Vec<f64> = (0..n).map(|i| (s[i] - r[i]) / (1.0 - own[i])).collect();
+    let next = step(&slopes).unwrap_or(alone);
+    r.iter().zip(next).map(|(r, d)| (r + d).max(0.0)).collect()
 }
 
 /// The period, in passes, of a warm start whose passes do not converge: from the settled rises of its passes in order
@@ -1168,7 +1255,8 @@ impl Tally {
         }
         if self.steps >= self.budget_skip {
             for (&i, lost) in self.losses.iter().zip(&mut self.lost) {
-                *lost += self.machine_signals[i] * sim.dt;
+                let at_stops = sim.stop_loss.taken.filter(|_| sim.stop_loss.is_at(i));
+                *lost += at_stops.unwrap_or(self.machine_signals[i] * sim.dt);
             }
             // `Sim::step` has worked out the parts' losses of this step already.
             for (part, heat) in sim.heated.iter().zip(&mut self.heat) {
@@ -1692,7 +1780,7 @@ fn cycle_load(sim: &mut Sim, views: bool) -> Result<CycleLoad, CommandError> {
     }
     let _ = sim.command(Command::Stop);
     // Stopped in the repeat span: the span before it stays the measured one, the repeat not told.
-    if let (Some((_, done)), Some(load)) = (repeat, measured) {
+    if let (Some((_, done, _)), Some(load)) = (repeat, measured) {
         return Ok(CycleLoad { warm_start: Some(done), ..load });
     }
     let duration = sim.time() - start;
@@ -6908,6 +6996,36 @@ mod tests {
         assert_eq!(period_of(&rises(&[60.0, 110.0, 100.0, 92.5, 96.25])), None);
         // Too few warm passes to tell a period of 3 from the cold one's.
         assert_eq!(period_of(&rises(&[100.0, 90.0, 80.0, 100.0])), None);
+    }
+
+    /// A winding that settles at 30 K started up to 25 K and at 24 K above it: no rise settles at itself. The spans from
+    /// 24.9 K (+5.1) and 25.1 K (-1.1) balance at shares 1.1 / 6.2 and 5.1 / 6.2: 24.9 + 0.2 x 5.1 / 6.2 = 25.0645 K. Where
+    /// the settled rise falls smoothly, 14 - 0.4 r, two spans give its fixed point 10 K; two on one side of it none.
+    #[test]
+    fn the_warm_start_stays_at_the_jump_of_a_settled_rise() {
+        let spans = |rises: &[[f64; 2]]| -> Vec<_> { rises.iter().map(|[r, s]| (vec![*r], vec![*s])).collect() };
+        let (at, off) = super::balance(&spans(&[[2.0, 30.0], [24.9, 30.0], [25.1, 24.0]])).unwrap();
+        assert!((at[0] - (24.9 + 0.2 * 5.1 / 6.2)).abs() < 1e-9 && off < 1e-9, "{at:?} {off}");
+        let (at, off) = super::balance(&spans(&[[9.6, 10.16], [10.3, 9.88]])).unwrap();
+        assert!((at[0] - 10.0).abs() < 1e-9 && off < 1e-9, "{at:?} {off}");
+        assert_eq!(super::balance(&spans(&[[9.2, 10.32], [9.5, 10.2]])), None);
+    }
+
+    /// Two rises that act on each other: a guide that settles at 14 - 0.4 g and a gearbox at 20 - 0.6 g - 0.5 h, by hand
+    /// g = 14 / 1.4 = 10 K and h = (20 - 6) / 1.5 = 9.3333 K. Three spans (two steps apart, as many as rises) show both
+    /// slopes of each, so the next starts at the fixed point; a slope per rise takes the guide's part of the gearbox's
+    /// change for the gearbox's own and is still 0.06 K off (as before 23 December 2026).
+    #[test]
+    fn the_warm_start_finds_the_fixed_point_of_rises_that_act_on_each_other() {
+        let settle = |r: &[f64]| vec![14.0 - 0.4 * r[0], 20.0 - 0.6 * r[0] - 0.5 * r[1]];
+        let mut spans: Vec<(Vec<f64>, Vec<f64>)> = Vec::new();
+        let mut start = vec![4.0, 1.0];
+        for _ in 0..3 {
+            let settled = settle(&start);
+            spans.push((start, settled));
+            start = super::next_start(&spans);
+        }
+        assert!((start[0] - 10.0).abs() < 1e-9 && (start[1] - 28.0 / 3.0).abs() < 1e-9, "{start:?}");
     }
 
     /// Steps 1 to 5 where 5, 4 and 2 fail and 3 and 1 pass: the fastest that passes is 3, after judging 5, 4 and 3 (a

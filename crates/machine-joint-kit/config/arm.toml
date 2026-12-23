@@ -517,23 +517,24 @@ shear_modulus_pa = 2.6e10
 damping_ratio = 0.02
 
 # With effects.base_compliance [estimate]: the pedestal the arm stands on tilts about x and y at 25 Hz with the arm
-# on it (60 kg m^2 about the floor: k = 60 (2 pi 25)^2 = 1.5e6 N m/rad) and twists about z at 40 Hz (10 kg m^2,
-# 6.3e5 N m/rad); typical for a floor-bolted pedestal, not measured.
+# on it (100 kg m^2 about the floor, 79 of them the arm's own at its start pose: k = 100 (2 pi 25)^2 = 2.5e6 N m/rad)
+# and twists about z at 40 Hz (12 kg m^2, 7 of them the arm's: 7.6e5 N m/rad); typical for a floor-bolted pedestal, not
+# measured.
 [base]
 # Where it tilts about, in the tool pose's frame (x, y, z), m.
 pivot_m = [0.0, 0.0, 0.0]
 # Everything that sways with it, the machine on it included: its natural frequency is sqrt(k / M) / 2 pi.
 mass_kg = 250.0
-inertia_x_kgm2 = 60.0
-inertia_y_kgm2 = 60.0
-inertia_z_kgm2 = 10.0
+inertia_x_kgm2 = 100.0
+inertia_y_kgm2 = 100.0
+inertia_z_kgm2 = 12.0
 # 0: rigid in that direction (no state).
 stiffness_x_n_m = 0.0
 stiffness_y_n_m = 0.0
 stiffness_z_n_m = 0.0
-tilt_stiffness_x_nm_rad = 1.5e6
-tilt_stiffness_y_nm_rad = 1.5e6
-tilt_stiffness_z_nm_rad = 6.3e5
+tilt_stiffness_x_nm_rad = 2.5e6
+tilt_stiffness_y_nm_rad = 2.5e6
+tilt_stiffness_z_nm_rad = 7.6e5
 damping_ratio_x = 0.02
 damping_ratio_y = 0.02
 damping_ratio_z = 0.02
@@ -556,14 +557,14 @@ link_bending.youngs_modulus_pa = [6.5e10, 7.2e10]
 link_bending.shear_modulus_pa = [2.4e10, 2.7e10]
 link_bending.damping_ratio = [0.01, 0.05]
 base.mass_kg = [150.0, 400.0]
-base.tilt_stiffness_x_nm_rad = [6.0e5, 3.75e6]
-base.inertia_x_kgm2 = [36.0, 96.0]
+base.tilt_stiffness_x_nm_rad = [1.0e6, 6.25e6]
+base.inertia_x_kgm2 = [90.0, 160.0]
 base.damping_ratio_rx = [0.01, 0.05]
-base.tilt_stiffness_y_nm_rad = [6.0e5, 3.75e6]
-base.inertia_y_kgm2 = [36.0, 96.0]
+base.tilt_stiffness_y_nm_rad = [1.0e6, 6.25e6]
+base.inertia_y_kgm2 = [90.0, 160.0]
 base.damping_ratio_ry = [0.01, 0.05]
-base.tilt_stiffness_z_nm_rad = [2.52e5, 1.575e6]
-base.inertia_z_kgm2 = [6.0, 16.0]
+base.tilt_stiffness_z_nm_rad = [3.0e5, 1.9e6]
+base.inertia_z_kgm2 = [9.0, 19.0]
 base.damping_ratio_rz = [0.01, 0.05]
 motor.pole_pairs = [3.0, 5.0]
 motor.magnet_temperature_coefficient_1_k = [-0.0013, -0.0009]
