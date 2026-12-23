@@ -31,10 +31,11 @@
 //!
 //!   T = 1/2 nu^T M_L(q) nu + nu^T A(q) v + 1/2 v^T M(q) v,   M_L(q) = M_B + I(q) - I(q0)
 //!
-//! M_B what sways at the start pose q0, as configured, and I(q) the machine's mass, first moment and inertia about the
-//! pivot (`FrameMomentum::inertia`) as a 6 x 6 matrix, so that the base turns with the inertia the machine has where it
-//! is. M is the Hessian of the machine's kinetic energy (`Machine::energy` at the state with v set to unit speeds, by
-//! polarisation: exact, E being quadratic in v). Newton's and Euler's equations in the turning axes and Lagrange's for
+//! M_B what sways at the start pose q0, as configured, with the machine's products of inertia there, and I(q) the
+//! machine's mass, first moment and inertia about the pivot (`FrameMomentum::inertia`) as a 6 x 6 matrix, so that the
+//! base turns with the inertia the machine has where it is. M is the Hessian of the machine's kinetic energy
+//! (`Machine::energy` at the state with v set to unit speeds, by polarisation: exact, E being quadratic in v). Newton's
+//! and Euler's equations in the turning axes and Lagrange's for
 //! the machine, with (p, L) = M_L nu + A v and v0' the machine's own accelerations (its derivatives, which do not know
 //! the base):
 //!
@@ -174,7 +175,9 @@ struct Reaction {
     speeds: Vec<usize>,
     /// Per speed the states a unit of it moves, and how fast.
     ways: Vec<Vec<(usize, f64)>>,
-    /// Gravity in the machine's frame, and its mass matrix about the pivot at the start pose (`frame_mass`).
+    /// Gravity in the machine's frame, and its mass matrix about the pivot at the start pose (`frame_mass`) as far as the
+    /// configured whole has it: without its products of inertia, which come on top (`base.inertia_*` are the whole's about
+    /// the axes, and what the machine stands on has none of its own).
     gravity: [f64; 3],
     at_rest: M6,
     /// Where `energy.<ENERGY_PARTS>` sit among the machine's effect signals.
@@ -222,13 +225,15 @@ impl Reaction {
         let infos = m.signal_infos();
         let mut own = Vec::new();
         m.base_signals(state, torque, &mut own);
+        let mut own_mass = frame_mass(at_rest, pivot);
+        (3..6).for_each(|i| (3..6).filter(|&j| j != i).for_each(|j| own_mass[i][j] = 0.0));
         let parts =
             ENERGY_PARTS.map(|part| infos.iter().position(|s| s.id == format!("energy.{part}")).map(|i| i - own.len()));
         Self {
             speeds,
             ways,
             gravity: at_rest.gravity,
-            at_rest: frame_mass(at_rest, pivot),
+            at_rest: own_mass,
             parts: parts.iter().all(Option::is_some).then(|| parts.map(Option::unwrap)),
         }
     }
@@ -388,10 +393,10 @@ pub fn mount(cfg: &Config, mut machine: Box<dyn Machine>) -> Result<Box<dyn Mach
         reaction,
         push: Vec::new(),
     };
-    // What sways is the machine and what it stands on: along each direction more than the machine's own at its start pose.
+    // What sways is the machine and what it stands on: what is left for that body has a mass matrix of its own.
     if let Some(r) = &based.reaction {
-        let light = based.springs.dofs.iter().find(|&&d| !(based.springs.whole[d][d] > r.at_rest[d][d]));
-        if let Some(&dof) = light {
+        let whole = &based.springs.whole;
+        if let Some(dof) = not_positive(&based.springs.dofs, |i, j| whole[i][j] - r.at_rest[i][j]) {
             let axis = ["x", "y", "z"][dof % 3];
             return Err(ConfigError::Invalid(match (&based.stand, dof < 3) {
                 (Some(_), true) => "stand.machine_mass_kg".into(),
@@ -402,6 +407,21 @@ pub fn mount(cfg: &Config, mut machine: Box<dyn Machine>) -> Result<Box<dyn Mach
         }
     }
     Ok(Box::new(based))
+}
+
+/// The first of `dofs` along which the symmetric matrix `at` over them is not positive definite (Cholesky's pivots).
+fn not_positive(dofs: &[usize], at: impl Fn(usize, usize) -> f64) -> Option<usize> {
+    let mut a: Vec<Vec<f64>> = dofs.iter().map(|&i| dofs.iter().map(|&j| at(i, j)).collect()).collect();
+    for k in 0..dofs.len() {
+        if !(a[k][k] > 0.0) {
+            return Some(dofs[k]);
+        }
+        for i in k + 1..dofs.len() {
+            let f = a[i][k] / a[k][k];
+            (k..dofs.len()).for_each(|j| a[i][j] -= f * a[k][j]);
+        }
+    }
+    None
 }
 
 /// Adds a point mass `m` at `r` moving at `v` to a machine's `FrameMomentum`.
@@ -1449,6 +1469,7 @@ mod tests {
             let mut f = FrameMomentum { gravity: [0.0, 0.0, -self.g], ..Default::default() };
             let (dir, ddir) = ([cos, 0.0, sin], [-sin, 0.0, cos]);
             let (l, m) = (self.length, self.mass);
+            f.mass += m;
             add_turning(&mut f, [0.0; 3], dir, ddir, s[1], m * l * l, m * l);
             add_spin(&mut f, [0.0, -1.0, 0.0], self.rotor, s[1]);
             Some(f)
@@ -1675,10 +1696,11 @@ mod tests {
         let place = |a: f64| [0.4 * f64::cos(a) - pivot[0], -pivot[1], 0.4 * f64::sin(a) - pivot[2]];
         let (r0, own) = (place(start), 17.0);
         let cb = r0.map(|r| -3.0 * r / own);
-        // The base body about its own centre: the whole less the arm's mass, the base's at c_b, and the rotor about y.
+        // The base body about its own centre: the whole about the axes less the arm's mass, the base's at c_b, and the
+        // rotor about y.
         let (arm0, there) = (point_inertia(3.0, r0), point_inertia(own, cb));
         let body: M3 = std::array::from_fn(|i| {
-            std::array::from_fn(|j| (if i == j { whole[3 + i] } else { 0.0 }) - arm0[i][j] - there[i][j])
+            std::array::from_fn(|j| (if i == j { whole[3 + i] - arm0[i][i] } else { 0.0 }) - there[i][j])
         });
         let at = |s: &[f64]| {
             let r = exp([s[5], s[6], s[7]]);

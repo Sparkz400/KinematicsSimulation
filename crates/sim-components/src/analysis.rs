@@ -620,7 +620,8 @@ fn balance(spans: &[(Vec<f64>, Vec<f64>)]) -> Option<(Vec<f64>, f64)> {
 /// B is each rise's own slope over the last two spans (clamped to [-20, 0.5]; 0, plain substitution, after the first and
 /// where the start did not move), corrected so that it explains every span before too (Broyden's update, along the part of each
 /// step square to the newer ones): the rises act on one another (a warmer guide loads the winding less, its loss warms
-/// the gearbox), which a slope per rise takes for its own.
+/// the gearbox), which a slope per rise takes for its own. Where that step is longer than a slope of 0.5 lets one be, twice
+/// the largest s - r, the slopes came from spans on both sides of a jump and each rise's own slope is taken instead.
 fn next_start(spans: &[(Vec<f64>, Vec<f64>)]) -> Vec<f64> {
     let ((r, s), before) = spans.split_last().expect("a span was measured");
     let n = r.len();
@@ -658,7 +659,8 @@ fn next_start(spans: &[(Vec<f64>, Vec<f64>)]) -> Vec<f64> {
         crate::chain::solve(&left, &less(s, r))
     };
     let alone: Vec<f64> = (0..n).map(|i| (s[i] - r[i]) / (1.0 - own[i])).collect();
-    let next = step(&slopes).unwrap_or(alone);
+    let furthest_step = 2.0 * furthest(s, r);
+    let next = step(&slopes).filter(|d| d.iter().all(|d| d.abs() <= furthest_step)).unwrap_or(alone);
     r.iter().zip(next).map(|(r, d)| (r + d).max(0.0)).collect()
 }
 
@@ -7026,6 +7028,15 @@ mod tests {
             start = super::next_start(&spans);
         }
         assert!((start[0] - 10.0).abs() < 1e-9 && (start[1] - 28.0 / 3.0).abs() < 1e-9, "{start:?}");
+    }
+
+    /// Spans on both sides of a jump whose slopes together send the next start 25 K off (to 64.9 and 41.1 K) for a gap of
+    /// 0.6 K: each rise's own slope, 0.875 and 1 clamped to 0.5, moves it by twice its gap, -2 x 0.6 and 2 x 0.4 K.
+    #[test]
+    fn the_warm_start_steps_no_further_than_twice_the_gap() {
+        let spans = [([40.0, 30.0], [40.3, 30.3]), ([40.5, 29.6], [39.8, 30.0]), ([39.7, 29.3], [39.1, 29.7])];
+        let start = super::next_start(&spans.map(|(r, s)| (r.to_vec(), s.to_vec())));
+        assert!((start[0] - 38.5).abs() < 1e-9 && (start[1] - 30.1).abs() < 1e-9, "{start:?}");
     }
 
     /// Steps 1 to 5 where 5, 4 and 2 fail and 3 and 1 pass: the fastest that passes is 3, after judging 5, 4 and 3 (a
