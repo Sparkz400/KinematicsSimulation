@@ -833,7 +833,8 @@ async def stand_and_profiles(
 async def error_budget(session: str, ctx: Context | None = None) -> dict[str, Any]:
     """What the tool's error is made of at the cycle's worst stop and in the worst moment of a move: each cause's share
     (play, belt, friction, following error, heat ...) in micrometres with its sign, the same worked out without the run
-    where possible, and what changing one config value would bring."""
+    where possible, and what changing one config value would bring. `geometry_um`, only with a [tolerances] table: what
+    manufacturing and assembly leave the tool off by there (95 %), beside the sum."""
     moments = []
     for m in await _call(ctx, "error_budget", ks.error_budget, _config(session)):
         bars = m["bars"]
@@ -845,6 +846,8 @@ async def error_budget(session: str, ctx: Context | None = None) -> dict[str, An
         ]
         moments.append({"moment": m["moment"], "time_s": m["time"], "total_um": _um(m["total"]),
                         "rest_um": _um(m["rest"]), "scatter_um": _um(m["scatter"]), "bars": rows})
+        if m["geometry"] is not None:
+            moments[-1]["geometry_um"] = _um(m["geometry"])
     return {"moments": moments, "notes": "'rest' is what the causes do to each other; it is not shared out. " + ESTIMATES}
 
 
