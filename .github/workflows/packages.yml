@@ -36,7 +36,8 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  package:
+  # Compiles, with no secret anywhere in the job: a build script of any dependency runs here.
+  build:
     if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'installers') }}
     strategy:
       fail-fast: false
@@ -50,7 +51,6 @@ jobs:
             targets: aarch64-apple-darwin, x86_64-apple-darwin
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
-    environment: ${{ inputs.sign && 'signing' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -70,33 +70,81 @@ jobs:
             libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxkbcommon-dev libxkbcommon-x11-0 \
             libwayland-dev libvulkan-dev
 
-      # Compiled without the secrets in reach: a build script of any dependency runs here.
       - name: Build
         shell: bash
         run: |
-          if [ "$RUNNER_OS" = Windows ]; then pwsh tools/package.ps1 -BuildOnly; else sh tools/package.sh build; fi
+          if [ "$RUNNER_OS" = Windows ]; then pwsh tools/package.ps1 build; else sh tools/package.sh build; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: programs-${{ runner.os }}
+          path: |
+            target/release/sim-app
+            target/release/sim-cli
+            target/release/sim-opcua
+            target/release/libsim_fmi.so
+            target/release/libsim_fmi.dylib
+            target/release/sim-app.exe
+            target/release/sim-cli.exe
+            target/release/sim-opcua.exe
+            target/release/sim_fmi.dll
+          retention-days: 7
 
-      - name: Pack (Windows, with MSI)
+  # Signs and packs on a fresh runner, the only job in the environment with the secrets. No cargo here, and each secret is
+  # in the one step that needs it: those run signtool, or codesign and notarytool, or SignPath's action, and nothing else.
+  package:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            environment: signing
+          # Built and packed on the same one: the .deb asks for the packing system's glibc.
+          - os: ubuntu-24.04
+          - os: macos-latest
+            environment: signing
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    environment: ${{ inputs.sign && matrix.environment || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: programs-${{ runner.os }}
+          path: target/release
+      - name: Sign the programs (Windows)
         if: runner.os == 'Windows'
         env:
           WINDOWS_CERTIFICATE: ${{ inputs.sign && secrets.WINDOWS_CERTIFICATE || '' }}
           WINDOWS_CERTIFICATE_PASSWORD: ${{ inputs.sign && secrets.WINDOWS_CERTIFICATE_PASSWORD || '' }}
-        run: |
-          dotnet tool install --global wix --version 5.0.2
-          pwsh tools/package.ps1
-
-      # On macOS the same script joins both architectures with lipo and signs them (tools/sign_macos.sh).
-      - name: Pack (Linux with .deb, macOS)
-        if: runner.os != 'Windows'
+        run: ./tools/package.ps1 sign
+      - name: Sign and notarise the programs (macOS)
+        if: runner.os == 'macOS'
         env:
           MACOS_CERTIFICATE: ${{ inputs.sign && secrets.MACOS_CERTIFICATE || '' }}
           MACOS_CERTIFICATE_PASSWORD: ${{ inputs.sign && secrets.MACOS_CERTIFICATE_PASSWORD || '' }}
           MACOS_NOTARY_KEY: ${{ inputs.sign && secrets.MACOS_NOTARY_KEY || '' }}
           MACOS_NOTARY_KEY_ID: ${{ inputs.sign && secrets.MACOS_NOTARY_KEY_ID || '' }}
           MACOS_NOTARY_ISSUER: ${{ inputs.sign && secrets.MACOS_NOTARY_ISSUER || '' }}
-        run: sh tools/package.sh
+        run: sh tools/package.sh sign
+      - name: WiX
+        if: runner.os == 'Windows'
+        run: dotnet tool install --global wix --version 5.0.2
+      - name: Pack
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then pwsh tools/package.ps1 pack; else sh tools/package.sh pack; fi
+      - name: Sign the MSI
+        if: runner.os == 'Windows'
+        env:
+          WINDOWS_CERTIFICATE: ${{ inputs.sign && secrets.WINDOWS_CERTIFICATE || '' }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ inputs.sign && secrets.WINDOWS_CERTIFICATE_PASSWORD || '' }}
+        run: ./tools/package.ps1 sign-msi
 
-      # SignPath signs what an artifact of this run holds: the programs in the zip and the MSI, and the MSI itself.
+      # SignPath signs what an artifact of this run holds, from the inside out: the programs in the zip and in the MSI, then
+      # the MSI.
       - name: Is SignPath set up?
         id: signpath
         if: runner.os == 'Windows'

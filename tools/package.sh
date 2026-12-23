@@ -5,8 +5,9 @@
 # On macOS: kinematics-simulation-<version>-macos-universal.tar.gz, each binary built for arm64 and x86_64 and joined
 # with lipo (needs `rustup target add aarch64-apple-darwin x86_64-apple-darwin`),
 # signed and notarised where tools/sign_macos.sh finds a certificate.
-# Run from anywhere: sh tools/package.sh. Honours CARGO_TARGET_DIR. `sh tools/package.sh build` stops after the build, so
-# that the release workflow gives the certificate to a second run, which compiles no more.
+# Run from anywhere: sh tools/package.sh [build|sign|pack]. Honours CARGO_TARGET_DIR. One step alone, for the release
+# workflow, which signs on a machine that compiled nothing (docs/development/signing.md): build leaves the programs in the
+# target folder's release/, sign signs them there (macOS), pack packs them. Without a word: all three.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -14,24 +15,35 @@ cd "$root"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
 target=${CARGO_TARGET_DIR:-$root/target}
 packages="-p sim-app -p sim-cli -p sim-opcua -p sim-fmi"
+step=${1:-all}
+case "$step" in all | build | sign | pack) ;; *) echo "build, sign or pack" >&2; exit 2 ;; esac
 if [ "$(uname -s)" = Darwin ]; then
   platform=macos-universal
   fmi=libsim_fmi.dylib
-  mkdir -p "$target/release"
-  for triple in aarch64-apple-darwin x86_64-apple-darwin; do
-    # shellcheck disable=SC2086
-    cargo build --release --locked --target "$triple" $packages
-  done
-  for file in sim-app sim-cli sim-opcua $fmi; do
-    lipo -create -output "$target/release/$file"       "$target/aarch64-apple-darwin/release/$file" "$target/x86_64-apple-darwin/release/$file"
-  done
 else
   platform=linux-x64
   fmi=libsim_fmi.so
-  # shellcheck disable=SC2086
-  cargo build --release --locked $packages
 fi
-[ "${1:-}" != build ] || exit 0
+
+if [ "$step" = all ] || [ "$step" = build ]; then
+  if [ "$platform" = macos-universal ]; then
+    mkdir -p "$target/release"
+    for triple in aarch64-apple-darwin x86_64-apple-darwin; do
+      # shellcheck disable=SC2086
+      cargo build --release --locked --target "$triple" $packages
+    done
+    for file in sim-app sim-cli sim-opcua $fmi; do
+      lipo -create -output "$target/release/$file"       "$target/aarch64-apple-darwin/release/$file" "$target/x86_64-apple-darwin/release/$file"
+    done
+  else
+    # shellcheck disable=SC2086
+    cargo build --release --locked $packages
+  fi
+fi
+if [ "$platform" = macos-universal ] && { [ "$step" = all ] || [ "$step" = sign ]; }; then
+  (cd "$target/release" && sh "$root/tools/sign_macos.sh" sim-app sim-cli sim-opcua "$fmi")
+fi
+case "$step" in build | sign) exit 0 ;; esac
 
 name="kinematics-simulation-$version-$platform"
 stage="$root/dist/$name"
@@ -41,7 +53,8 @@ mkdir -p "$stage/bin" "$stage/configs/t-gantry" "$stage/configs/single-axis"
 for file in sim-app sim-cli sim-opcua $fmi; do
   cp "$target/release/$file" "$stage/bin/"
 done
-[ "$platform" != macos-universal ] || sh tools/sign_macos.sh "$stage"/bin/*
+# An artifact between two jobs loses the mode.
+chmod 755 "$stage"/bin/*
 cp README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.md "$stage/"
 cp -R docs "$stage/docs"
 # File names kept: the app picks CAD meshes by config file name. The meshes (vendor CAD) are not packed.

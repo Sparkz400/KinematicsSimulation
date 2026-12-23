@@ -9,8 +9,9 @@ Everything here is built into the workflows; without the secrets below a run say
 2. Actions, **Release**, "Run workflow" on main: the dry run. It builds, signs and tries every package on clean systems
    (`packages.yml`) and stops before the draft. Its files are kept for seven days in the run, attested by nothing.
 3. Tag that same commit `v<version>` and push the tag. `release.yml` and `publish-python.yml` start with
-   `tools/release_gate.sh`: tag, `Cargo.toml` and `CITATION.cff` agree, the commit is on main, its `ci-ok` is green, the dry
-   run passed on this very commit. Then everything is built once more, attested with the tag's name, and drafted.
+   `tools/release_gate.sh`: tag, `Cargo.toml` and `CITATION.cff` agree, the commit is on main, and on this very commit a run
+   of `ci.yml` on main passed, by push or by hand (the Monday run of `deny` does not count), and so did a dry run on main
+   (one on a side branch or a tag does not count). Then everything is built once more, attested with the tag's name, and drafted.
 4. Read the draft and publish it. `release-verify.yml` then checks every file's attestation against the tag; a file that
    was not built by that tag's run turns the release into a draft again.
 
@@ -41,6 +42,14 @@ The workflows run without these; each closes a way around them.
 | `sim-app.exe`, `sim-cli.exe`, `sim-opcua.exe`, `sim_fmi.dll`, the MSI | Authenticode with a timestamp | SignPath, or a certificate |
 | The macOS programs and library | Developer ID with the hardened runtime and a timestamp, notarised | Apple Developer Program |
 | .deb, Linux tarball | Sigstore only: apt checks signatures of repositories, not of single files | done |
+
+### Where the secrets are
+
+`packages.yml` compiles in the job `build`, which has no secret: a build script of any dependency runs there. The job
+`package` starts on a fresh runner from the compiled programs, runs no cargo, and is the only one in the environment
+`signing`. Its order: sign the programs, install WiX, pack zip and MSI, sign the MSI, so the MSI holds signed programs
+and is signed itself. A secret is set only in the step that uses it: `package.ps1 sign` and `sign-msi` (signtool),
+`package.sh sign` (codesign, notarytool), the action of SignPath. WiX is installed and run in steps without one.
 
 Checking a download: [docs/install.md](../install.md).
 
@@ -101,8 +110,7 @@ A signature alone does not silence SmartScreen at once: its reputation grows wit
 ### Steps: a certificate as PFX
 
 In the environment `signing`: `WINDOWS_CERTIFICATE` (`base64 -w0 cert.pfx`) and `WINDOWS_CERTIFICATE_PASSWORD`.
-`tools/package.ps1` signs with `signtool` (SHA-256, timestamp from DigiCert), the programs before they are packed, the MSI
-after. Leave `SIGNPATH_API_TOKEN` out then.
+`signtool` signs (SHA-256, timestamp from DigiCert). Leave `SIGNPATH_API_TOKEN` out then.
 
 ### Steps: macOS
 
@@ -115,7 +123,7 @@ after. Leave `SIGNPATH_API_TOKEN` out then.
 4. In the environment `signing`: `MACOS_CERTIFICATE` (`base64` of `cert.p12`), `MACOS_CERTIFICATE_PASSWORD`,
    `MACOS_NOTARY_KEY` (the text of the `.p8` file), `MACOS_NOTARY_KEY_ID`, `MACOS_NOTARY_ISSUER`.
 
-`tools/sign_macos.sh` signs the universal programs and has them notarised. A ticket cannot be stapled to a bare program,
+`tools/sign_macos.sh` signs the universal programs before they are packed and has them notarised. A ticket cannot be stapled to a bare program,
 so Gatekeeper asks Apple at the first start. While there is no certificate, `packages.yml` rehearses the signing on
 the runner with one it makes itself.
 
@@ -124,5 +132,5 @@ After the first signed release: change the sentences on signing in README.md and
 ## Without a workflow
 
 `pwsh tools/package.ps1` (Windows; WiX 5 for the MSI) and `sh tools/package.sh` (Linux, macOS) build the same files
-locally into `dist/`. The tests of the installers change the system they run on, so `tools/test_msi.ps1` runs on a
+locally into `dist/`, signed where the variables above are set. The tests of the installers change the system they run on, so `tools/test_msi.ps1` runs on a
 GitHub runner only, and `tools/test_package.sh deb` in a container.

@@ -2,10 +2,12 @@
 # dist/kinematics-simulation-<version>-windows-x64.zip with README, licences, docs, the three example configs and
 # THIRD-PARTY-LICENSES.md, and the MSI from the same folder (tools/installer.wxs), when WiX 5 is installed:
 # dotnet tool install --global wix --version 5.0.2
-# Run from anywhere: pwsh tools/package.ps1. Honours CARGO_TARGET_DIR. -BuildOnly stops after the build, so that the
-# release workflow gives the certificate to a second run, which compiles no more (docs/development/signing.md).
-# Signed with WINDOWS_CERTIFICATE (a PFX in base64) and WINDOWS_CERTIFICATE_PASSWORD, where they are set; else unsigned.
-param([switch]$BuildOnly)
+# Run from anywhere: pwsh tools/package.ps1 [build|sign|pack|sign-msi]. Honours CARGO_TARGET_DIR. One step alone, for the
+# release workflow, which signs on a machine that compiled nothing (docs/development/signing.md): build leaves the
+# programs in the target folder's release\, sign signs them there, pack packs them, sign-msi signs the MSI in dist. Without
+# a word: all four. The two that sign take WINDOWS_CERTIFICATE (a PFX in base64) and WINDOWS_CERTIFICATE_PASSWORD, and
+# start signtool alone; where they are not set, the files stay unsigned.
+param([ValidateSet('all', 'build', 'sign', 'pack', 'sign-msi')][string]$Step = 'all')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
@@ -28,15 +30,36 @@ $programs = [ordered]@{
     'sim-opcua' = '--bin sim-opcua', 'sim-opcua.exe', 'Kinematics Simulation, OPC UA server'
     'sim-fmi' = '--lib --crate-type cdylib', 'sim_fmi.dll', 'Kinematics Simulation, FMI library'
 }
-$rc = Get-SdkTool rc.exe
-$resources = New-Item -ItemType Directory -Force (Join-Path $target 'version-resources')
-$flags = $env:RUSTFLAGS
-$env:RUSTFLAGS = "$flags -C target-feature=+crt-static".Trim()
-try {
-    foreach ($package in $programs.Keys) {
-        $what, $file, $description = $programs[$package]
-        $numeric = ($numbers -replace '\.', ',') + ',0'
-        Set-Content -Encoding ascii "$resources/$package.rc" @"
+$name = "kinematics-simulation-$version-windows-x64"
+$msi = Join-Path $root "dist/$name.msi"
+
+# Signs with a timestamp, so that the signature outlives the certificate.
+function Add-Signature([string[]]$files) {
+    if (-not $env:WINDOWS_CERTIFICATE) {
+        Write-Output "$($env:GITHUB_ACTIONS ? '::notice::' : '')no WINDOWS_CERTIFICATE: signtool leaves these unsigned: $($files | Split-Path -Leaf)"
+        return
+    }
+    $pfx = New-TemporaryFile
+    try {
+        [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+        & (Get-SdkTool signtool.exe) sign /q /fd sha256 /f $pfx /p $env:WINDOWS_CERTIFICATE_PASSWORD `
+            /tr http://timestamp.digicert.com /td sha256 /d 'Kinematics Simulation' $files
+        if ($LASTEXITCODE -ne 0) { throw "signtool failed" }
+    } finally {
+        Remove-Item -Force $pfx
+    }
+}
+
+if ($Step -in 'all', 'build') {
+    $rc = Get-SdkTool rc.exe
+    $resources = New-Item -ItemType Directory -Force (Join-Path $target 'version-resources')
+    $flags = $env:RUSTFLAGS
+    $env:RUSTFLAGS = "$flags -C target-feature=+crt-static".Trim()
+    try {
+        foreach ($package in $programs.Keys) {
+            $what, $file, $description = $programs[$package]
+            $numeric = ($numbers -replace '\.', ',') + ',0'
+            Set-Content -Encoding ascii "$resources/$package.rc" @"
 1 VERSIONINFO
 FILEVERSION $numeric
 PRODUCTVERSION $numeric
@@ -54,32 +77,19 @@ FILETYPE $(if ($file -like '*.dll') { 2 } else { 1 })
   BLOCK "VarFileInfo" { VALUE "Translation", 0x0409, 1200 }
 }
 "@
-        & $rc /nologo /fo "$resources/$package.res" "$resources/$package.rc"
-        if ($LASTEXITCODE -ne 0) { throw "rc failed for $package" }
-        cargo rustc --release --locked -p $package @($what -split ' ') -- -C "link-arg=$resources\$package.res"
-        if ($LASTEXITCODE -ne 0) { throw "cargo build failed for $package" }
-    }
-} finally {
-    $env:RUSTFLAGS = $flags
-}
-if ($BuildOnly) { return }
-
-# Signs with a timestamp, so that the signature outlives the certificate.
-function Add-Signature([string[]]$files) {
-    if (-not $env:WINDOWS_CERTIFICATE) { return }
-    $pfx = New-TemporaryFile
-    try {
-        [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
-        & (Get-SdkTool signtool.exe) sign /q /fd sha256 /f $pfx /p $env:WINDOWS_CERTIFICATE_PASSWORD `
-            /tr http://timestamp.digicert.com /td sha256 /d 'Kinematics Simulation' $files
-        if ($LASTEXITCODE -ne 0) { throw "signtool failed" }
+            & $rc /nologo /fo "$resources/$package.res" "$resources/$package.rc"
+            if ($LASTEXITCODE -ne 0) { throw "rc failed for $package" }
+            cargo rustc --release --locked -p $package @($what -split ' ') -- -C "link-arg=$resources\$package.res"
+            if ($LASTEXITCODE -ne 0) { throw "cargo build failed for $package" }
+        }
     } finally {
-        Remove-Item -Force $pfx
+        $env:RUSTFLAGS = $flags
     }
 }
-if (-not $env:WINDOWS_CERTIFICATE) { Write-Output "$($env:GITHUB_ACTIONS ? '::notice::' : '')no WINDOWS_CERTIFICATE: this script leaves the Windows files unsigned" }
+if ($Step -in 'all', 'sign') { Add-Signature ($programs.Values | ForEach-Object { Join-Path $target "release/$($_[1])" }) }
+if ($Step -eq 'sign-msi') { Add-Signature $msi }
+if ($Step -notin 'all', 'pack') { return }
 
-$name = "kinematics-simulation-$version-windows-x64"
 $stage = Join-Path $root "dist/$name"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force "$stage/bin", "$stage/configs/t-gantry", "$stage/configs/single-axis" | Out-Null
@@ -87,7 +97,6 @@ New-Item -ItemType Directory -Force "$stage/bin", "$stage/configs/t-gantry", "$s
 foreach ($package in $programs.Keys) {
     Copy-Item (Join-Path $target "release/$($programs[$package][1])") "$stage/bin/"
 }
-Add-Signature (Get-ChildItem "$stage/bin" -File).FullName
 Copy-Item README.md, CHANGELOG.md, LICENSE-MIT, LICENSE-APACHE, THIRD-PARTY-LICENSES.md $stage
 Copy-Item -Recurse docs "$stage/docs"
 # File names kept: the app picks CAD meshes by config file name. The meshes themselves (vendor CAD, not in the
@@ -103,12 +112,11 @@ Write-Output $zip
 # The stage folder goes in any case, also when the MSI step throws.
 try {
     if (Get-Command wix -ErrorAction SilentlyContinue) {
-        $msi = Join-Path $root "dist/$name.msi"
         # An MSI version is numbers only: 1.0.0-rc.1 installs as 1.0.0.
         wix build tools/installer.wxs -arch x64 -d "Version=$numbers" -d "Stage=$stage" -o $msi
         if ($LASTEXITCODE -ne 0) { throw "wix build failed" }
         Remove-Item (Join-Path $root "dist/$name.wixpdb") -ErrorAction SilentlyContinue
-        Add-Signature $msi
+        if ($Step -eq 'all') { Add-Signature $msi }
         Write-Output $msi
     } else {
         # A release must not ship without its MSI: on CI (GitHub sets CI=true) a missing wix is an error, locally a warning.

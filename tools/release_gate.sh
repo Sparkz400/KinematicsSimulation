@@ -20,25 +20,32 @@ grep -qx "version: $version" CITATION.cff || refuse "CITATION.cff does not say v
 grep -qF "## [$version]" CHANGELOG.md || refuse "CHANGELOG.md has no section for $version"
 git merge-base --is-ancestor "$GITHUB_SHA" origin/main || refuse "the commit is not on main"
 
-# main's push run leaves a check "ci-ok" on the commit. Its run may still be going (Windows and macOS too, up to an hour
-# with a cold cache): ci-ok is made only when the other jobs are done, so none yet means wait too.
+# The state of a workflow's runs for this commit on main, started by one of the events named: passed, pending (none yet
+# counts as that) or failed. Asked of the runs themselves, not of a check called ci-ok: ci.yml's Monday run (schedule)
+# leaves a green ci-ok without a test. On main, and only there and on a tag, this script is strict, so a dry run found on
+# main passed it as such; a side branch's or a tag's run by hand is not on main.
+state_of() {
+  gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$1/runs?head_sha=$GITHUB_SHA&branch=main&per_page=100" --jq '
+    [.workflow_runs[] | select(.head_branch == "main" and (.event | IN('"$2"')))]
+    | if any(.[]; .conclusion == "success") then "passed"
+    elif length == 0 or any(.[]; .status != "completed") then "pending" else "failed" end'
+}
+
+# main's push run may still be going (Windows and macOS too, up to an hour with a cold cache).
 state=pending
 for _ in $(seq "$($strict && echo 90 || echo 1)"); do
-  state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=ci-ok" --jq '
-    .check_runs | if any(.[]; .conclusion == "success") then "passed"
-    elif length == 0 or any(.[]; .status != "completed") then "pending" else "failed" end')
+  state=$(state_of ci.yml '"push", "workflow_dispatch"')
   if [ "$state" != pending ] || ! $strict; then break; fi
   sleep 60
 done
-[ "$state" = passed ] || refuse "ci-ok on $GITHUB_SHA: $state"
+[ "$state" = passed ] || refuse "the tests (ci.yml, by push or by hand on main) on $GITHUB_SHA: $state"
 
-runs_of() {
-  gh run list --repo "$GITHUB_REPOSITORY" --workflow "$1" --event workflow_dispatch --commit "$GITHUB_SHA" --status success --json databaseId --jq length
-}
 case "$GITHUB_REF" in
   refs/tags/*)
-    [ "$(runs_of release.yml)" -gt 0 ] ||
-      refuse "no dry run passed on this commit: run the workflow Release by hand on main, then start this run again" ;;
+    state=$(state_of release.yml '"workflow_dispatch"')
+    [ "$state" = passed ] ||
+      refuse "the dry run on this commit: $state. Run the workflow Release by hand on main, then start this run again" ;;
 esac
-[ "$(runs_of ci.yml)" -gt 0 ] || echo "::warning::the full tests did not run by hand or on a Saturday on this very commit"
+[ "$(state_of ci.yml '"workflow_dispatch"')" = passed ] ||
+  echo "::warning::the full tests did not pass by hand or on a Saturday on this very commit"
 echo "all that must hold holds, or is said above"
