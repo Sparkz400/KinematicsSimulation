@@ -1014,7 +1014,17 @@ fn every_label_changes_with_the_language() {
         ["400v", "cost", "N m", "m", "mm", "mrad/s", "µm", "µrad", "Position [m]", "Simulation", "Live", "Motor"];
     let alike = [
         &alike[..],
-        &["Motor A", "Motor A [N m]", "Motor B", "Motor B [N m]", "Pause", "Plan", "Filter", "examples/line.toml"],
+        &[
+            "Motor A",
+            "Motor A [N m]",
+            "Motor B",
+            "Motor B [N m]",
+            "Pause",
+            "Plan",
+            "Filter",
+            "FMU…",
+            "examples/line.toml",
+        ],
     ]
     .concat();
     // The cycle's bars, "Segment 1" and on, and a coordinate, "x -150".
@@ -2727,17 +2737,18 @@ fn simple_mode(lang: &'static str) -> Driver {
     d
 }
 
-/// Scrolls the simple mode's panel until the widget labelled by `key` stands in sight; where it is then.
+/// Scrolls the side panel the widget labelled by `key` is in until it stands in sight; where it is then.
 fn in_sight(d: &mut Driver, role: Role, key: &str) -> egui::Rect {
     let label = d.tr(key);
     let mut before = egui::Rect::NOTHING;
     d.eventually(&format!("{label} in sight"), |d| {
-        let panel = d.regions()[TOOLS];
-        let middle = panel.center();
         // The topmost, where a list has several.
         let named = d.widgets().into_iter().filter(|w| w.role == role && w.label == label);
         let found = named.min_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
         let Some(found) = found else { return Err("no such widget".into()) };
+        let regions = d.regions();
+        let panel = regions[if found.rect.left() < regions[SETUP].right() { SETUP } else { TOOLS }];
+        let middle = panel.center();
         // Still, and not on its way there: a wheel's scroll runs on for some frames.
         let still = std::mem::replace(&mut before, found.rect) == found.rect;
         // The panel's own margin: the last widget of a tab scrolled to its end stands right above it.
@@ -2752,7 +2763,7 @@ fn in_sight(d: &mut Driver, role: Role, key: &str) -> egui::Rect {
     })
 }
 
-/// Clicks the button labelled by `key` in the simple mode's panel, wherever it has to be scrolled to.
+/// Clicks the button labelled by `key` in a side panel, wherever it has to be scrolled to.
 fn press(d: &mut Driver, key: &str) {
     let at = in_sight(d, Role::Button, key).center();
     d.click_at(Vec2::new(at.x, at.y));
@@ -3442,14 +3453,21 @@ fn the_commissioning_tab_judges_loops_strength_and_full_physics() {
     assert!(d.messages().is_empty(), "{:?}", d.messages());
 }
 
-/// The loops tuned at their button on a gain divided by four: the raised gain is shown and taken into the config.
+/// The loops tuned at their button on a gain divided by four: the raised gain is shown and taken into the config. One motor,
+/// one pose and no notch, which is the least work.
 #[test]
 fn the_commissioning_tab_tunes_the_loops() {
     const KP: &str = "drive.velocity_kp_nm_s_rad";
     let mut d = Driver::new();
-    switch_machine(&mut d.state_mut(), MACHINES.iter().find(|m| m.config().f64(KP).is_ok()).unwrap());
+    let one_motor = |m: &&&sim_core::MachineEntry| {
+        let cfg = m.config();
+        cfg.f64(KP).is_ok() && cfg.f64s("start.pose").is_ok_and(|p| p.len() == 1)
+    };
+    switch_machine(&mut d.state_mut(), MACHINES.iter().find(one_motor).unwrap());
     d.settle();
     d.tab("ui-practice");
+    d.state_mut().model.set_param("cycle.segment", toml::Value::Array(Vec::new()));
+    d.state_mut().model.inputs.practice.tune.notch = false;
     let start = d.state().model.config.f64(KP).unwrap() / 4.0;
     d.state_mut().model.set_param(KP, start.into());
     d.settle();
@@ -3510,7 +3528,8 @@ fn the_fmu_dialog_writes_what_it_shows() {
     };
     let head = d.state().model.tr.tr_arg("ui-fmu-inputs", &inputs.to_string());
     assert!(inputs > 0 && d.has(Role::Button, &head), "{head}");
-    d.click(Role::RadioButton, "FMI 3.0");
+    let fmi3 = d.tr("ui-fmu-fmi3");
+    d.click(Role::RadioButton, &fmi3);
     d.settle();
     let form = d.state().model.inputs.fmu.clone().unwrap();
     assert!(form.fmi3);

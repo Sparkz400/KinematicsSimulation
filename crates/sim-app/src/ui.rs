@@ -2842,8 +2842,8 @@ fn drive_parameters(ui: &mut Ui, model: &Model, inputs: &mut Inputs) {
         ui.horizontal(|ui| {
             ui.label(tr("ui-parameters-family"));
             ui.radio_value(&mut inputs.family, None, tr("ui-parameters-own"));
-            ui.radio_value(&mut inputs.family, Some(Family::S120), "SINAMICS S120");
-            ui.radio_value(&mut inputs.family, Some(Family::S210), "SINAMICS S210");
+            ui.radio_value(&mut inputs.family, Some(Family::S120), tr("ui-parameters-s120"));
+            ui.radio_value(&mut inputs.family, Some(Family::S210), tr("ui-parameters-s210"));
         });
         match model.drive_parameters() {
             None => drop(ui.spinner()),

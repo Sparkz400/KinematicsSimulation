@@ -18,8 +18,8 @@ pub fn window(ctx: &egui::Context, model: &Model, actions: &mut Vec<Action>) {
         ui.label(format!("{} · {config}", tr(model.entry.key)));
         ui.horizontal(|ui| {
             ui.label(tr("ui-fmu-version"));
-            ui.radio_value(&mut form.fmi3, false, "FMI 2.0");
-            ui.radio_value(&mut form.fmi3, true, "FMI 3.0");
+            ui.radio_value(&mut form.fmi3, false, tr("ui-fmu-fmi2"));
+            ui.radio_value(&mut form.fmi3, true, tr("ui-fmu-fmi3"));
         });
         Grid::new("fmu-signature").num_columns(2).show(ui, |ui| {
             for (key, text) in [
