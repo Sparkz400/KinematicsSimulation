@@ -961,8 +961,11 @@ fn every_label_changes_with_the_language() {
         .collect();
     let alike =
         ["400v", "cost", "N m", "m", "mm", "mrad/s", "µm", "µrad", "Position [m]", "Simulation", "Live", "Motor"];
-    let alike =
-        [&alike[..], &["Motor A", "Motor A [N m]", "Motor B", "Motor B [N m]", "Pause", "Plan", "Filter"]].concat();
+    let alike = [
+        &alike[..],
+        &["Motor A", "Motor A [N m]", "Motor B", "Motor B [N m]", "Pause", "Plan", "Filter", "examples/line.toml"],
+    ]
+    .concat();
     // The cycle's bars, "Segment 1" and on, and a coordinate, "x -150".
     let coordinate = |l: &str| l.split_once(' ').is_some_and(|(axis, v)| axis.len() == 1 && v.parse::<f64>().is_ok());
     let numbered = |l: &str| l.starts_with("Segment ") || coordinate(l);
@@ -2580,14 +2583,14 @@ fn in_sight(d: &mut Driver, role: Role, key: &str) -> egui::Rect {
         let Some(found) = found else { return Err("no such widget".into()) };
         // Still, and not on its way there: a wheel's scroll runs on for some frames.
         let still = std::mem::replace(&mut before, found.rect) == found.rect;
-        if panel.shrink(12.0).contains_rect(found.rect) {
+        if panel.shrink2(egui::vec2(4.0, 12.0)).contains_rect(found.rect) {
             d.frames(2);
             return if still { Ok(found.rect) } else { Err("still scrolling".into()) };
         }
         d.move_to(Vec2::new(middle.x, middle.y));
         d.wheel(if found.rect.center().y > middle.y { -80.0 } else { 80.0 }, MouseScrollUnit::Pixel);
         d.frames(20);
-        Err(format!("{:?}", found.rect))
+        Err(format!("{:?} in {panel:?}", found.rect))
     })
 }
 
@@ -3090,4 +3093,40 @@ fn a_lesson_is_taken_and_leaves_the_machine_as_it_was() {
     assert_eq!((d.state().model.entry.id, &d.state().model.config), (id, &edited));
     d.state_mut().model.undo();
     assert_eq!(d.state().model.config, before);
+}
+
+/// A line file's numbers, and its full simulation as a recording that the 3D view plays in place of the machine: more
+/// parts than the machine has, framed anew, back to the machine at the switch.
+#[test]
+fn a_line_is_worked_out_and_played_in_the_view() {
+    let mut d = Driver::new();
+    let folder = std::env::temp_dir().join(format!("sim-line-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let id = MACHINES[0].id;
+    let config = format!("{}/../machine-{id}/conveyor.toml", env!("CARGO_MANIFEST_DIR")).replace('\\', "/");
+    let machine = |name: &str, at: f64| {
+        format!(
+            "[[machine]]\nname = \"{name}\"\nmachine = \"{id}\"\nconfig = \"{config}\"\nbelt = \"in\"\nat_m = {at}\n"
+        )
+    };
+    let belt = "[[belt]]\nname = \"in\"\nlength_m = 4.0\nspeed_m_s = 0.2\nparts_per_min = 20.0\n";
+    let file = folder.join("two.toml");
+    let text = format!("time_s = 60.0\nrepeats = 2\n{belt}{}{}", machine("a", 0.8), machine("b", 2.5));
+    std::fs::write(&file, text).unwrap();
+    d.tab("ui-design");
+    d.state_mut().model.inputs.line.file = file.display().to_string();
+    d.state_mut().model.inputs.line.seconds = 1.0;
+    d.settle();
+    let alone = d.state().parts.len();
+    press(&mut d, "ui-line-run");
+    d.wait_result("the line's numbers", |d| d.state().model.views.line.is_some() || !d.messages().is_empty());
+    assert!(d.state().model.views.line.is_some(), "{:?}", d.messages());
+    press(&mut d, "ui-line-record");
+    d.wait_result("the recording", |d| d.state().model.views.line_shown);
+    d.wait("the line drawn", |d| d.state().line_drawn && d.state().parts.len() > alone);
+    d.wait("it plays", |d| d.state().model.views.recorded.as_ref().is_some_and(|r| r.time > 0.1));
+    let show = in_sight(&mut d, Role::CheckBox, "ui-line-show").center();
+    d.click_at(Vec2::new(show.x, show.y));
+    d.wait("the machine again", |d| !d.state().line_drawn && d.state().parts.len() == alone);
+    std::fs::remove_dir_all(folder).unwrap();
 }

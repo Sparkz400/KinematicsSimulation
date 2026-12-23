@@ -1070,3 +1070,14 @@ ability-stiffness-compared = Hier ist es entlang { $best } { $times }-mal so ste
 ability-shut = Geradeaus entlang { $arg } kommt es hier nicht.
 ability-none = Für diese Lage gibt es nichts zu sagen: Die Maschine kommt nicht hin, dreht nur oder steht im Totpunkt.
 decimal-mark = ,
+
+# Eine Linie aus mehreren Maschinen (line.rs).
+line-loss = Teile, die niemand genommen hat (95 % Vertrauen): { $arg }
+line-picks = Griffe je Minute, alle Maschinen zusammen: { $arg }
+line-busy = Ausgelastet: { $arg }
+line-size-best = Wenigste Maschinen, die nicht mehr als erlaubt verlieren, und ihre Bandgeschwindigkeit: { $arg }
+line-size-none = Keine der probierten Linien verliert so wenig wie erlaubt.
+line-clearance = Kleinster Abstand zweier Maschinen: { $arg }
+line-contact = Zwei Maschinen berühren sich: { $arg }. Stelle sie weiter auseinander oder gib ihnen eine gemeinsame Zone.
+line-torque = Motormoment, Effektivwert und Spitze in N m: { $arg }
+line-tripped = Ein Antrieb hat ausgelöst: { $arg }

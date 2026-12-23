@@ -278,7 +278,7 @@ pub fn belt_cut(state: &State) -> bool {
 /// The scene's parts the config's faults act on by the time shown, with what the faults panel calls each.
 pub fn faults(state: &State, scene: &Scene) -> Vec<(usize, String)> {
     let list = state.model.fault_list();
-    if list.is_empty() {
+    if list.is_empty() || state.model.views.line_shown {
         return Vec::new();
     }
     let now = shown_time(state);

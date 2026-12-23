@@ -6151,3 +6151,6 @@ The [plan](ausbauplan.md)'s first two waves; what the four trials of wave 0 gave
 - **F4, moving obstacles.** `sim_core::scene::{Motion, Course}`, the contact with the relative speed in `Sim::pushes`, the waiting in
   `Controller::ticks_until_free`; `sim-machines/tests/collision.rs`. There is no search for a way in space and time: a move waits, or
   goes round the whole room the obstacle sweeps.
+- **D1 to D5, the whole line.** `parts.rs` (where parts come and lie), `board.rs` (whose part it is, zones), `line.rs` (the file, the
+  quick way, the full simulation, the sizing); `sim-machines/tests/line.rs`. The quick way needs no table of pass times: it calls the
+  planner the controller calls, so the passes agree to microseconds. Eight hours of two deltas take 5 s, five seconds in full 2 s.

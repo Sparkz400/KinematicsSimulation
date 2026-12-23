@@ -1819,6 +1819,43 @@ Conveyor: picks, tracking error during the grip along the belt, parts missed 63.
 - The T-gantry, the D2, the D4 and the linear delta have a conveyor example next to their default config (`crates/machine-t-gantry/conveyor.toml` and likewise): the deltas pick a part a second from a belt at 0.3 m/s (the D4 turns each by 90 degrees to the place), the T-gantry a part every 5 s from a belt at 0.1 m/s, its pass taking about 3.7 s.
 - With `conveyor.ramp_s` the belt speeds up first; parts are picked during the ramp too, met where they are with their speed then.
 - With input shaping the passes are planned for the shaped setpoint: the part a mean shaper delay ahead and grip and release longer by the shaper, so the gripper closes while the shaped setpoint is on the part.
+- With a [`[conveyor.source]`](config-reference.md#conveyor) table the parts come at random, lie anywhere across the belt, are of several kinds that go to different places, and are seen by a camera that is off by a little.
+
+### A line of several machines
+
+`sim-cli line LINE.toml` works out several machines at the same belts. [`examples/line.toml`](../examples/line.toml) has two deltas picking 90 parts a minute that come at random:
+
+```text
+$ sim-cli line examples/line.toml --full 5
+way,kind,name,parts,lost,picked,picks_per_min,busy,pass_s
+quick,belt,in,5397.0,5.2,,,,
+quick,machine,first,,,3769.6,62.83,0.9861,0.9418
+quick,machine,second,,,1622.6,27.04,0.4247,0.9426
+Parts nobody took (95 % confidence): 0.10 % ± 0.05 %
+Picks a minute, all machines together: 89.9 ± 0.8
+...
+Least distance between two machines: first / second: 457 mm (1.85 s)
+```
+
+- **The quick way** goes from pass to pass with the machines' own pass planner: eight runs of an hour in some seconds. Each run has other parts, and what is said is their mean with its 95 % confidence interval. `--repeats` and `--time` change how many and how long.
+- **`--full S`** also simulates every machine in full, all in step, for S seconds: the least distance between two machines, and each motor's effective and peak torque. The passes of the two ways agree within 2 %.
+- **`--size`** tries the numbers of machines, spacings and belt speeds of the file's `[size]` and names the fewest machines that lose no more than `max_loss` of the parts; `--write FILE` keeps that line. A line that loses too much gives exit code 1.
+- In the app the tab Design has a section *A line of several machines*: the same numbers, and *Simulate in full* records the line and plays it in the 3D view in place of the machine. It takes longer than the time it shows, so it is a recording and not live.
+- Not in it: a DC link shared by the machines, buffers between belts, and downtimes.
+
+A line file:
+
+| Key | Meaning |
+| --- | --- |
+| `rule` | Who takes a part: `"first"` (default) the first along the belt that can, `"share"` each in turn, `"nearest"` whoever grips it first |
+| `seed`, `time_s`, `repeats` | The parts' seed (1), how long a run lasts (3600 s) and how many runs (10) |
+| `[[belt]]` `name`, `start_m`, `length_m`, `speed_m_s`, `ramp_s` | A belt along +x of the 3D view from `start_m` ([0, 0, 0]) |
+| `parts_per_min`, `arrival`, `min_spacing_m` | How many parts, `"even"` (default) or `"random"`, and the least distance from one to the next |
+| `lateral_m`, `turn_rad`, `camera_error_m`, `kinds` | How far beside the belt's middle and how turned a part lies at most, how far off the camera is, and the kinds with their shares (`{ a = 1, b = 3 }`) |
+| `[[machine]]` `name`, `machine`, `config`, `set`, `belt`, `at_m` | A machine id or machine file, its config (which needs a `[conveyor]`; files are looked for beside the line file), changes as with `--set`, its belt, and where the machine's zero stands along it. Belt speed, parts and where the belt runs come from the line |
+| `turned`, `places` | Stands on the other side of the belt (half a turn); which kinds it takes and where it puts each (`{ a = [0.1, -0.3, -0.8] }`), without it every kind |
+| `[[zone]]` `name`, `centre_m`, `size_m`, `machines` | A room only one of these machines may be in at a time; the others wait outside |
+| `[size]` `machines`, `spacing_m`, `speed_m_s`, `max_loss` | For `--size`: the least and the most machines, the spacings and belt speeds to try, and the share of parts that may be lost |
 
 ## Shape the moves
 

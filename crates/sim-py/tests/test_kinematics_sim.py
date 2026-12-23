@@ -776,3 +776,16 @@ def test_what_the_tool_can_do_is_the_command_lines():
         ks.capability(ks.Config(axis), pose=[0.1, 0.2])
     with pytest.raises(ValueError):
         ks.urdf_as_machine_file("<robot", "arm")
+
+
+def test_a_line_matches_the_cli_and_opens_no_file_without_a_folder():
+    file = ROOT / "examples" / "line.toml"
+    text = file.read_text(encoding="utf-8")
+    mine = ks.line(text, folder=str(file.parent), repeats=2, time_s=300.0, full_s=0.5)
+    rows = cli("line", str(file), "--repeats", "2", "--time", "300")
+    machines = [r for r in rows if r["kind"] == "machine"]
+    np.testing.assert_allclose(mine["quick"]["machines"]["picks_per_min"], floats(machines, "picks_per_min"), atol=0.01)
+    assert mine["full"]["machines"]["name"] == ["first", "second"] and mine["clearance_m"] > 0
+    assert len(mine["sentences"]) >= 6
+    with pytest.raises(ValueError, match="without config and set"):
+        ks.line(text, folder=None)

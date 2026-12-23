@@ -85,6 +85,7 @@ environment) and no `args` does the same.
 | `why_this_cycle_time` | Where the cycle's time goes and which single changes help, each simulated; `apply` keeps one as a session |
 | `best_order_and_place` | The jobs in the order with the shortest ways, or the best place of the whole task for time, energy or reserve |
 | `design_machine` | A machine for a task: dimensions, place, pace and motors searched together, three proposals to keep as sessions |
+| `line_of_machines` | Several machines at the same belts, from sessions: parts nobody takes, picks a minute, how busy each is; `size` finds how many are needed, `full_s` simulates them in full |
 | `optimise_cycle` | A shorter cycle that passes every check: cycle time before and after and the settings changed, as values `set_config_values` takes |
 | `loop_margins` | Per motor the velocity loop's crossover, phase and gain margin, peak sensitivity at each pose the cycle stops at; failing rows first, then the smallest phase margin; `top` caps the rows |
 | `positioning_accuracy` | ISO 230-2 per axis and ISO 9283 at the tool (simulated) |

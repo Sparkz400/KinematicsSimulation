@@ -48,6 +48,7 @@ Test files, abbreviated in the tables:
 - [Hand calculations: tripod](#hand-calculations-tripod)
 - [Hand calculations: arm on a track](#hand-calculations-arm-on-a-track)
 - [Hand calculations: picking from a conveyor](#hand-calculations-picking-from-a-conveyor)
+- [Hand calculations: a line of several machines](#hand-calculations-a-line-of-several-machines)
 - [Hand calculations: pneumatic cylinder](#hand-calculations-pneumatic-cylinder)
 - [Hand calculations: toggle press](#hand-calculations-toggle-press)
 - [Hand calculations: winder with dancer](#hand-calculations-winder-with-dancer)
@@ -694,6 +695,21 @@ on its default config; leg 1 at the level pose (0, 0, 0.4 m): B at 0.5 m and −
 | The four-arm delta's own parts, joined by its joints, over the whole turn | The carriage, hung 60 mm under the rods' plate ends, under a rod's end: 60 − 25 − 7 = 28 mm at ±180°, the plate radius's bounds (60 to 80 mm) and across the working range; at rest two arms' rods at the plate's corner √2 (60 − 30) − 14 = 28.43 mm at a plate radius of 60 mm; in the plate's plane (the design until 14 December 2026) a rod's end 20 mm inside two of the carriage's faces, −27 mm | 1e-9; 1e-3 | `the_carriage_hangs_under_the_rods_ends_which_the_tool_s_turn_moves_over_it`, machine-delta-h4 |
 | RMS torque of a belt pick at 0.3 m/s against a stationary pick, single axis with inertia alone | sqrt of the ratio of ∫a² dt of the bang-bang moves with the reduced acceleration plus 1.2 v² / T per blend: 0.8876 (measured 0.8877) | 0.02 | `a_belt_pick_changes_the_rms_torque_by_the_hand_estimated_share`, conveyor |
 | Belt, slats and parts in the scene; an obstacle at the place | 1 band, 10 slats, part 0 at 0.15 m at 0.5 s; `collision` fails | 1e-9 m | `the_scene_draws_the_belt_its_slats_and_its_parts`, `an_obstacle_at_the_place_fails_the_collision_check`, conveyor |
+
+## Hand calculations: a line of several machines
+
+Tests in `sim-machines/tests/line.rs`, unless said otherwise.
+
+| What is compared | Against | Tolerance | Test |
+| --- | --- | --- | --- |
+| Loss of one machine that can only grip at one spot (no part can wait), parts at random, load ρ = 0.8, 8 runs of 1 h | Erlang's loss for one server without a queue, ρ / (1 + ρ) = 44.4 %, whatever the pass times; busy 44.4 % | 1 % of the parts | `parts_at_random_past_one_machine_without_a_waiting_place_are_lost_by_erlangs_formula` |
+| Even parts 1.1 passes apart; twice as many past two machines, by each rule | No loss; no loss, and half each with `share` | 1 %; 2 % | `even_parts_are_taken_as_long_as_there_is_time_for_them` |
+| The quick way against the full simulation, two machines | The same passes and picks | 2 %; one pick | `the_quick_line_is_the_full_one` |
+| Two machines across the belt from each other, with and without a shared zone | Apart by more than 20 mm; overlapping | – | `a_shared_zone_keeps_two_machines_apart` |
+| Machines needed for 1.2 times what one can do | 2 | – | `the_sizing_finds_how_many_machines_a_stream_needs` |
+| Kinds with shares 1/4, 1/4, 1/2, the last taken by nobody | Lost: 1/2; picked 1/4 each | 5 %; 4 % | `kinds_go_where_they_are_taken_and_a_wrong_file_says_what` |
+| `[conveyor.source]` with the pattern and no spread | The conveyor without it, bit for bit | 0 | `a_source_of_its_own_moves_the_parts_and_a_plain_one_changes_nothing` |
+| Mean and variance of the random gaps; three draws | m and (m − g)²; written down | 4 standard errors; 0 | `a_random_stream_has_its_mean_its_least_gap_and_its_shares`, sim-components |
 
 ## Hand calculations: pneumatic cylinder
 

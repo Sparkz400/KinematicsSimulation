@@ -2003,6 +2003,17 @@ Picking from a moving belt conveyor (goal 3), for every machine whose tool axes 
 | `place_direction`, `place_speed_m_s` | –, m/s | A second belt the place lies on, as `direction` and `speed_m_s`; speed 0: a fixed place | [1, 0, 0], 0 |
 | `tracking_tolerance_m` | m | The verdict `pick-tracking`: the most the tool may be from the part along the belt during a grip, above 0 | 0.001 |
 
+**`[conveyor.source]`** (optional; every key of it is needed where it is there): where the parts come and how they lie. Without it they come by `pitch_s` and `arrivals_s`, all in the same place.
+
+| Key | Unit | Meaning |
+| --- | --- | --- |
+| `arrival` | – | `"pattern"`: by `pitch_s` and `arrivals_s`; `"random"`: at random (Poisson) with the pattern's mean gap, `pitch_s` / the number of `arrivals_s` |
+| `min_gap_s` | s | With `"random"`: the least time between two parts, below the mean gap; the rest of the gap is exponentially distributed |
+| `seed` | – | A whole number; the same seed gives the same parts on every computer |
+| `spread` | m, rad | One value per axis: a part lies anywhere within ± this of the grip pose, evenly |
+| `camera_error` | m, rad | One value per axis: the tool goes to where the camera sees the part, within ± this of where it lies; `pick-tracking` counts only along the belt |
+| `kinds` | – | Kinds of parts, `[{ name = "a", share = 3.0, place = [0.1, -0.3, -0.8] }]`: how often each comes beside the others, and where it is placed (`place = []`: at `conveyor.place`); `[]`: one kind |
+
 The results: `analyze` says the picks a minute (60 / the measured pass's time, one part per pass), the tracking error and the parts missed a minute on its error stream; `verdicts` judges `pick-tracking` against `tracking_tolerance_m` and `parts-missed` (parts a minute that pass the window unpicked) against 0.
 
 ## `[gripper]`

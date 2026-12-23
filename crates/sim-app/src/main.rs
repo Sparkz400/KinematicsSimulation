@@ -103,6 +103,8 @@ struct State {
     trail_points: Vec<TrailPoint>,
     /// The machine tells a mode to show, and whether the session was last asked to show it.
     has_mode: bool,
+    /// The drawn parts are the recorded line's (`line::Recorded`), not the machine's.
+    line_drawn: bool,
     mode_sent: bool,
     /// The effect (its config path) the compare switch picks, and the run with it switched while compared, drawn
     /// by `ghost_parts`.
@@ -424,6 +426,7 @@ fn add_app(app: &mut App, model: Model) {
             was_paused: false,
             trail_points: Vec::new(),
             has_mode: false,
+            line_drawn: false,
             mode_sent: false,
             compare_effect: String::new(),
             ghost: None,
@@ -634,6 +637,9 @@ fn load_mesh(asset_server: &AssetServer, mesh: CadFile) -> Handle<WorldAsset> {
 /// The scene the 3D view draws: the newest, or while the timeline is away from it the one recorded last at or
 /// before the timeline's time.
 fn shown<'a>(model: &'a Model, recorded: &'a VecDeque<(f64, Scene)>, timeline: ui::Timeline) -> &'a Scene {
+    if let Some(line) = model.views.line_scene() {
+        return line;
+    }
     let Some(time) = timeline.time else { return &model.scene };
     let after = recorded.partition_point(|(t, _)| *t <= time);
     recorded.get(after.saturating_sub(1)).map_or(&model.scene, |(_, scene)| scene)
@@ -642,6 +648,9 @@ fn shown<'a>(model: &'a Model, recorded: &'a VecDeque<(f64, Scene)>, timeline: u
 /// The colour of the `index`-th part of `scene` in the load view (`ui::load_color`), where that is switched on.
 fn load_color(state: &State, scene: &Scene, index: usize) -> Option<Color> {
     let id = scene.parts[index].id;
+    if state.model.views.line_shown {
+        return None;
+    }
     let nth = scene.parts[..index].iter().filter(|p| p.id == id).count();
     state.overlays.load.then(|| ui::load_color(&state.model, id, nth)).flatten().map(palette)
 }
@@ -719,8 +728,9 @@ fn draw_paths(state: Res<State>, mut gizmos: Gizmos, mut wide: Gizmos<PathGizmos
             gizmos.grid(flat, cells, Vec2::splat(step), palette(ui::dim()).with_alpha(0.7));
         }
     }
-    // Where each axis takes the tool, from its lower to its upper limit.
-    if state.overlays.travel {
+    // The rest is the machine's, which a line shown hides.
+    let line = state.model.views.line_shown;
+    if state.overlays.travel && !line {
         for (_, line) in &state.model.session.travel {
             gizmos.linestrip(line.iter().map(|p| to_bevy(*p)), TRAVEL);
             for end in [line[0], line[line.len() - 1]] {
@@ -729,7 +739,7 @@ fn draw_paths(state: Res<State>, mut gizmos: Gizmos, mut wide: Gizmos<PathGizmos
         }
     }
     // The ends of the axes to pull their strokes by, and how far the one pulled goes.
-    for handle in state.model.stroke_handles() {
+    for handle in state.model.stroke_handles().into_iter().filter(|_| !line) {
         let pulled = state.pull.as_ref().filter(|(h, _)| h.axis == handle.axis).map(|p| p.1);
         let end = to_bevy(handle.end(pulled.unwrap_or(handle.stroke)));
         gizmos.line(to_bevy(handle.from), end, palette(ui::ACTUAL));
@@ -1088,13 +1098,24 @@ fn sync_scene(
         let next = time + clock.delta_secs_f64() * timeline.speed;
         (timeline.time, timeline.playing) = (Some(next.min(*end)), next < *end);
     }
+    if state.model.views.line_shown {
+        state.model.views.recorded.iter_mut().for_each(|r| r.play(clock.delta_secs_f64()));
+    }
+    if state.model.views.line_shown != state.line_drawn {
+        // The machine or the line in its place: drawn and framed anew.
+        state.line_drawn = !state.line_drawn;
+        state.part_ids.clear();
+        state.panels.part = None;
+    }
     let scene = shown(&state.model, &state.recorded, state.timeline);
     let ids: Vec<&'static str> = scene.parts.iter().map(|p| p.id).collect();
     // Nothing is drawn before the panels have been laid out once: the camera is fitted to the view they leave.
     if state.view_rect[2] <= state.view_rect[0] {
         return;
     }
-    let source = MeshSource::of(&state.model);
+    // A recorded line may be of several configs, so its parts are drawn as boxes, not as the machine's CAD meshes.
+    let line = state.model.views.line_shown;
+    let source = if line { MeshSource::default() } else { MeshSource::of(&state.model) };
     if ids != state.part_ids || source != state.meshes {
         // The parts changed order, or one came or went (the payload), or it is another machine or config file.
         // The drawn parts stay, matched again by id and by how many of that id came before (the second
@@ -1146,7 +1167,7 @@ fn sync_scene(
                 scene.parts.iter().flat_map(corners).fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), wider);
             // The camera frames the parts wherever the axes take them (`Session::reach`): a lift that starts low rises
             // out of the start's box.
-            let reach = &state.model.session.reach;
+            let reach = if line { &Vec::new() } else { &state.model.session.reach };
             state.outline = scene.parts.iter().chain(reach).flat_map(corners).filter(|c| c.is_finite()).collect();
             let floor = stand::floor(&scene.parts, reach);
             // What the machine could reach below its own floor is not framed.
@@ -1157,7 +1178,7 @@ fn sync_scene(
             if let Some(old) = state.stand.take() {
                 commands.entity(old).despawn();
             }
-            let beams = stand::beams(&scene.parts, reach, floor);
+            let beams = if line { Vec::new() } else { stand::beams(&scene.parts, reach, floor) };
             if !beams.is_empty() {
                 state.outline.extend(beams.iter().flat_map(|(at, size)| [*at - *size / 2.0, *at + *size / 2.0]));
                 let bundle = (Mesh3d(meshes.add(stand::mesh(&beams))), MeshMaterial3d(stage.stand.clone()));
@@ -1395,6 +1416,7 @@ fn orbit_camera(
     if buttons.just_released(MouseButton::Left)
         && let (Some(from), Some(at)) = (pressed_at.take(), window.cursor_position())
         && from.distance(at) < 4.0
+        && !state.model.views.line_shown
     {
         // With the path switch on, a click adds a target to the cycle where the pointer looks, and picks nothing.
         if state.panels.place {
@@ -1551,6 +1573,7 @@ fn moving(state: &State) -> bool {
         || state.recording.is_some()
         || !state.encodings.is_empty()
         || state.model.working()
+        || (state.model.views.line_shown && state.model.views.recorded.as_ref().is_some_and(|r| r.playing))
 }
 
 /// The window's update rate: every frame while it is `busy` (something moves, or input came a moment ago), otherwise
@@ -1793,7 +1816,8 @@ fn panels(
     });
     // The timeline floats over the view's bottom edge, once there is a scene to go back to.
     let span = state.recorded.front().zip(state.recorded.back()).map(|((first, _), (last, _))| (*first, *last));
-    let span = span.filter(|_| !simple);
+    let line = state.model.views.line_shown;
+    let span = span.filter(|_| !simple && !line);
     let timeline = span.filter(|_| !recording).map(|span| {
         let width = (right.left() - left.right() - 36.0).max(100.0);
         let area = egui::Area::new("timeline".into())
@@ -1885,14 +1909,14 @@ fn panels(
         (0, middle, state.model.tr.tr_arg("ui-clearance", &format!("{:.1}", gap * 1e3)))
     });
     // Each axis's limits at the ends of its travel (`draw_paths`), with the axis's name and unit.
-    let travel = state.model.session.travel.iter().filter(|_| state.overlays.travel).flat_map(|(i, line)| {
+    let travel = state.model.session.travel.iter().filter(|_| state.overlays.travel && !line).flat_map(|(i, line)| {
         let axis = &state.model.session.axes[*i];
         let name = state.model.tr.tr(axis.key);
         [(line[0], axis.min), (line[line.len() - 1], axis.max)]
             .map(|(end, limit)| (2, to_bevy(end), format!("{name} {limit:.3} {}", axis.unit)))
     });
     // Each stroke that can be pulled, the one pulled as it would be.
-    let strokes = state.model.stroke_handles().into_iter().map(|h| {
+    let strokes = state.model.stroke_handles().into_iter().filter(|_| !line).map(|h| {
         let stroke = state.pull.as_ref().filter(|(p, _)| p.axis == h.axis).map_or(h.stroke, |p| p.1);
         (0, to_bevy(h.end(stroke)), format!("{} {stroke:.3} m", h.axis))
     });
@@ -2224,6 +2248,12 @@ fn panels(
             Action::Cancel(job) => model.cancel_job(job),
             Action::ApplyOptimised => model.apply_optimised(),
             Action::UseCandidate(row) => model.use_candidate(row),
+            Action::ShowLine(shown) => model.views.line_shown = shown && model.views.recorded.is_some(),
+            Action::PlayLine(time, playing) => {
+                if let Some(r) = &mut model.views.recorded {
+                    (r.time, r.playing) = (time.clamp(0.0, r.length()), playing);
+                }
+            }
             Action::RunView(kind) => model.views.start(kind, model.entry, &model.config, &model.inputs),
             Action::OpenConfig(dialog) => {
                 if let Some(path) = config_path(model, dialog, false, &model.inputs.config_file) {
@@ -2289,6 +2319,7 @@ fn switch_machine(state: &mut State, entry: &'static sim_core::MachineEntry) {
 
 /// Another machine is shown: forgets the drawn parts, so that the camera frames it; its scenes start anew, live.
 fn show_anew(state: &mut State) {
+    state.model.views.line_shown = false;
     state.part_ids.clear();
     forget_run(state);
     state.panels.part = None;

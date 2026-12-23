@@ -6,6 +6,7 @@
 //! over a plane of the workspace, from a grid of short moves (`move_map`). The window draws them in `ui/search_views.rs`.
 
 use crate::design::{Designed, StandForm};
+use crate::line;
 use crate::model::{Curves, Inputs, Job, Message, Table, short};
 use sim_components::analysis::{Progress, Verdict, utilisation};
 use sim_components::catalog::{self, Candidate, Drives, Options, SUPPLIES, vendor_of};
@@ -557,9 +558,16 @@ pub enum ViewJob {
     /// Every profile of the catalogue in the stand, or as the beam (`stand`).
     StandProfiles,
     BeamProfiles,
+    /// The line of `Inputs::line`: its numbers, how many machines it needs, and a recording of it (`line`).
+    Line,
+    LineSize,
+    LineRecord,
 }
 
 enum Done {
+    Line(Box<line::Counted>),
+    LineSize(line::Sized),
+    LineRecord(Box<line::Recorded>),
     Profiles(bool, Vec<Choice>),
     Why(Answer),
     Order(Ordered),
@@ -583,6 +591,11 @@ pub struct Views {
     pub order: Option<(Config, Ordered)>,
     pub place: Option<(Config, Placement)>,
     pub design: Option<Designed>,
+    pub line: Option<line::Counted>,
+    pub line_size: Option<line::Sized>,
+    /// The recorded line, and whether the 3D view plays it in place of the machine.
+    pub recorded: Option<line::Recorded>,
+    pub line_shown: bool,
     /// The profiles, true for the beam's, else the stand's.
     pub profiles: Option<(Config, bool, Vec<Choice>)>,
     /// What the design search under way has simulated so far, and its task: a cancelled one is judged by it.
@@ -628,6 +641,9 @@ impl Views {
             ViewJob::StandProfiles | ViewJob::BeamProfiles => {
                 profiles(entry, &config, &inputs.stand, kind == ViewJob::BeamProfiles).map_err(refused)
             }
+            ViewJob::Line => line::count(&inputs.line).map(|found| Done::Line(Box::new(found))),
+            ViewJob::LineSize => line::size(&inputs.line).map(Done::LineSize),
+            ViewJob::LineRecord => line::record(&inputs.line, progress).map(|r| Done::LineRecord(Box::new(r))),
             ViewJob::Design => crate::design::design(&inputs, &seen).map(|found| Done::Design(Box::new(found))),
         });
         self.jobs.push((kind, started, job));
@@ -640,6 +656,11 @@ impl Views {
 
     pub fn running(&self, kind: ViewJob) -> bool {
         self.jobs.iter().any(|job| job.0 == kind)
+    }
+
+    /// The recorded line while the 3D view shows it.
+    pub fn line_scene(&self) -> Option<&sim_core::Scene> {
+        self.recorded.as_ref().filter(|_| self.line_shown).map(line::Recorded::scene)
     }
 
     pub fn any_running(&self) -> bool {
@@ -675,6 +696,9 @@ impl Views {
                 Ok(Done::Order(found)) => self.order = Some((config, found)),
                 Ok(Done::Place(found)) => self.place = Some((config, found)),
                 Ok(Done::Profiles(beam, found)) => self.profiles = Some((config, beam, found)),
+                Ok(Done::Line(found)) => self.line = Some(*found),
+                Ok(Done::LineSize(found)) => self.line_size = Some(found),
+                Ok(Done::LineRecord(found)) => (self.recorded, self.line_shown) = (Some(*found), true),
                 Ok(Done::Design(found)) => self.design = Some(*found),
                 Err(message) => {
                     said.push(message);

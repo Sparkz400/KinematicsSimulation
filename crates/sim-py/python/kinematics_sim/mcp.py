@@ -813,8 +813,24 @@ async def tool_capability(session: str, pose: list[float] | None = None, ctx: Co
     return {
         **_capped(_rows(r), 4), "sentences": sentences,
         "notes": "At the motors' peak torque and highest speed, each held load taken off; no belt, gearbox or time limit, so a "
-        "bound and not what a cycle reaches. No acceleration or force for cable robots. " + ESTIMATES,
+        "bound and not what a cycle reaches. No acceleration or force for a robot on cables. " + ESTIMATES,
     }
+
+
+@mcp.tool()
+async def line_of_machines(line_toml: str, size: bool = False, full_s: float | None = None, ctx: Context | None = None) -> dict[str, Any]:
+    """Several machines at the same belts: how many parts nobody takes, picks a minute and how busy each machine is, over
+    hours of parts at random. `line_toml` is a line file's text, e.g.
+    `rule = "first"\n[[belt]]\nname = "in"\nlength_m = 3.0\nspeed_m_s = 0.3\nparts_per_min = 90\narrival = "random"\nmin_spacing_m = 0.08\n[[machine]]\nname = "a"\nmachine = "SESSION"\nbelt = "in"\nat_m = 0.5`;
+    `machine` is a session or a machine id, whose config needs a [conveyor]. Also lateral_m, turn_rad, camera_error_m and kinds of the belt, turned and
+    places of a machine, [[zone]] (centre_m, size_m, machines). `size` finds how many machines are needed, from
+    [size] (machines = [1, 4], spacing_m, speed_m_s, max_loss). `full_s` (at most 30) also simulates every machine in
+    full: the clearance between them and the motors' torques."""
+    if full_s is not None and full_s > 30:
+        raise ToolError("full_s: at most 30")
+    # Without a folder the line opens no file: its machines are the sessions, whose files were checked.
+    r = await _call(ctx, "line", ks.line, line_toml, configs=dict(_sessions), folder=None, size=size, full_s=full_s)
+    return {**_plain(r), "notes": ESTIMATES}
 
 
 @mcp.tool()

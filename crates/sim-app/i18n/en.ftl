@@ -1374,3 +1374,21 @@ lesson-warm-motor-2 = Heavy load, hard starts: the average torque is three times
 lesson-warm-motor-3 = Your turn: accelerate more gently until the winding is at most 6 degrees warmer than the room. Watch how little time that costs.
 lesson-warm-motor-3-done = Right. For a motor that gets too warm, accelerating a little more gently helps far more than one would think.
 lesson-measure-speed-y = Top speed along y
+
+# A line of several machines (line.rs).
+ui-line = A line of several machines
+ui-line-hint = Several machines at the same belts, from a line file: how many parts they miss, how busy they are, and how many you need.
+ui-line-file = Line file
+ui-line-run = Work out the line
+ui-line-size = How many machines?
+ui-line-record = Simulate in full
+ui-line-seconds = How long the full simulation runs. It takes longer than the time it shows.
+ui-line-show = Show the line in 3D
+ui-line-play = Play
+ui-line-machines = Machines
+ui-line-spacing = Spacing [m]
+ui-line-speed = Belt [m/s]
+ui-line-loss = Missed [%]
+ui-line-written = The line found was written to { $arg }.
+ui-line-wrong = The line file is not usable: { $arg }
+ui-line-stopped = The simulation of the line was stopped.

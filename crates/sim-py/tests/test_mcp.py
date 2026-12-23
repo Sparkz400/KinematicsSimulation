@@ -58,7 +58,7 @@ def test_the_tools_are_listed_with_descriptions():
         "list_machines", "describe_machine", "create_session", "list_sessions", "get_config", "set_config_values",
         "config_diff", "check_sizing", "analyze_cycle", "run_path", "find_motor", "optimise_cycle", "loop_margins",
         "positioning_accuracy", "sensitivity", "write_report", "export_fmu", "list_faults", "inject_fault", "clear_faults",
-        "why_this_cycle_time", "best_order_and_place", "design_machine",
+        "why_this_cycle_time", "best_order_and_place", "design_machine", "line_of_machines", "tool_capability", "stand_and_profiles",
         "run_with_faults",
     }
     assert all(len(d) > 40 for d in tools.values())
@@ -522,3 +522,12 @@ def test_a_tasks_set_lines_name_no_file_outside_the_folder(monkeypatch, tmp_path
     for line in (f'arm.urdf_file = "{secret}"', f'arm = {{ urdf_file = "{secret}" }}', f'"arm"."urdf_file" = "{secret}"'):
         error, text = calls(("design_machine", {"task_toml": f"{task}set = ['{line}']", "machines": [AXIS]}))[0]
         assert error and "KINEMATICS_SIM_MCP_IN_DIR" in text and secret not in text
+
+
+def test_a_line_runs_from_sessions_and_opens_no_file():
+    text = '[[belt]]\nname = "in"\nlength_m = 3.0\nspeed_m_s = 0.3\nparts_per_min = 20\n[[machine]]\nname = "a"\nbelt = "in"\nat_m = 0.5\n'
+    error, said = calls(("line_of_machines", {"line_toml": text + f'machine = "{AXIS}"\n'}))[0]
+    assert error and "[conveyor]" in said
+    for line in (f'machine = "{AXIS}"\nconfig = "C:/secret.toml"\n', 'machine = "../secret.toml"\n'):
+        error, said = calls(("line_of_machines", {"line_toml": text + line}))[0]
+        assert error and "without config and set" in said
