@@ -100,7 +100,7 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
                     ("ui-practice-tune-gain", &mut form.tune.gain_margin_db, " dB"),
                 ] {
                     let name = ui.label(tr(key));
-                    ui.add(DragValue::new(value).range(1.0..=80.0).speed(0.5).suffix(unit)).labelled_by(name.id);
+                    ui.add(drag(value).range(1.0..=80.0).speed(0.5).suffix(unit)).labelled_by(name.id);
                 }
                 ui.checkbox(&mut form.tune.notch, tr("ui-practice-tune-notch"));
             });
