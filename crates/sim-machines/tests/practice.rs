@@ -627,3 +627,20 @@ fn every_machine_has_measuring_runs() {
         }
     }
 }
+
+/// Every value the worst stop is searched with builds its machine, no payload among them, and it is none or next to none.
+#[test]
+fn every_machine_builds_at_the_bounds_of_its_worst_stop() {
+    for entry in sim_machines::MACHINES {
+        let cfg = entry.config();
+        for (path, low, high) in sim_components::stop::stop_bounds(entry, &cfg).unwrap() {
+            for value in [low, high] {
+                let mut cfg = cfg.clone();
+                sim_components::analysis::set_bounded(&mut cfg, &path, value).unwrap();
+                let built = (entry.build)(&cfg);
+                assert!(built.is_ok(), "{}: {path} = {value}: {:?}", entry.id, built.err());
+            }
+            assert!(path != "mass.payload_kg" || low <= 1e-3 * cfg.f64(&path).unwrap(), "{}: {low}", entry.id);
+        }
+    }
+}

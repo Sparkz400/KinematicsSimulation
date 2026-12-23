@@ -300,9 +300,10 @@ pub struct WorstCase {
 }
 
 /// What a stop depends on, with its bounds: the config's `[bounds]`, the brakes' delays among them where they are simulated
-/// (effects.brake_delay), the payload from none to its highest, and a holding brake's torque, where it has no bounds, from
-/// `safety.brake_torque_low_share` of it.
-fn stop_bounds(cfg: &Config, motors: &[sim_core::MotorInfo]) -> Result<Vec<(String, f64, f64)>, ConfigError> {
+/// (effects.brake_delay), the payload from none (a thousandth, on a machine that takes no 0) to its highest, and a holding
+/// brake's torque, where it has no bounds, from `safety.brake_torque_low_share` of it.
+pub fn stop_bounds(entry: &MachineEntry, cfg: &Config) -> Result<Vec<(String, f64, f64)>, ConfigError> {
+    let machine = (entry.build)(cfg)?;
     let on = |effect: &str| cfg.bool(&format!("effects.{effect}")).unwrap_or(false);
     let mut all = crate::analysis::bounds_and(cfg, |path| path.starts_with("brake.") && on("brake_delay"))?;
     let payload = "mass.payload_kg";
@@ -311,11 +312,14 @@ fn stop_bounds(cfg: &Config, motors: &[sim_core::MotorInfo]) -> Result<Vec<(Stri
     {
         let most = all.iter().find(|b| b.0 == payload).map_or(mass, |b| b.2.max(mass));
         all.retain(|b| b.0 != payload);
-        all.push((payload.into(), 0.0, most));
+        let mut empty = cfg.clone();
+        crate::analysis::set_bounded(&mut empty, payload, 0.0)?;
+        let least = if (entry.build)(&empty).is_ok() { 0.0 } else { 1e-3 * mass };
+        all.push((payload.into(), least, most));
     }
     if on("holding_brake") {
         let share = practice::number(cfg, "safety.brake_torque_low_share", 0.0)?;
-        let own = motors.iter().map(|m| format!("motor.{}.brake_torque_nm", m.id));
+        let own = machine.motors().iter().map(|m| format!("motor.{}.brake_torque_nm", m.id));
         for path in std::iter::once("motor.brake_torque_nm".to_string()).chain(own) {
             let given = all.iter().any(|b| b.0 == path);
             if let (Ok(torque), false) = (cfg.f64(&path), given) {
@@ -339,7 +343,7 @@ pub fn worst_case(
 ) -> Result<WorstCase, ConfigError> {
     let cfg = &crate::catalog::resolve(entry, cfg)?;
     let sim = Sim::new(entry, cfg)?;
-    let bounds = stop_bounds(cfg, sim.machine.motors())?;
+    let bounds = stop_bounds(entry, cfg)?;
     let figures = |stops: &[Stop]| -> ([f64; 2], bool) {
         let most = |of: fn(&Stop) -> f64| stops.iter().map(of).fold(0.0, f64::max);
         ([most(|s| s.time), most(|s| s.tool_distance)], stops.iter().all(|s| s.ended && !s.hard_stop))
