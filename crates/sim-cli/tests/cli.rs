@@ -3173,10 +3173,13 @@ fn a_line_is_worked_out_and_sized() {
     let out = cli(&["line", file, "--time", "120", "--repeats", "2", "--full", "0.5", "--lang", "de"]);
     let (rows, said) = (String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap());
     assert!(out.status.success(), "{said}");
-    assert!(rows.starts_with("way,kind,name,parts,lost,picked,picks_per_min,busy,pass_s\n"), "{rows}");
+    assert!(
+        rows.starts_with("way,kind,name,parts,lost,picked,picks_per_min,busy,pass_s,down,blocked,starved,oee\n"),
+        "{rows}"
+    );
     assert_eq!(rows.lines().filter(|l| l.starts_with("quick,machine,")).count(), 2, "{rows}");
     assert_eq!(rows.lines().filter(|l| l.starts_with("full,")).count(), 3, "{rows}");
-    assert!(said.contains("Teile, die niemand genommen hat") && said.contains("Kleinster Abstand"), "{said}");
+    assert!(said.contains("wurde kein Teil verpasst") && said.contains("Kleinster Abstand"), "{said}");
     assert_eq!(cli(&["line", file, "--time", "0"]).status.code(), Some(2));
     assert_eq!(cli(&["line", "nowhere.toml"]).status.code(), Some(2));
 }
@@ -3344,6 +3347,13 @@ fn the_commissioning_commands_do_their_work() {
     assert_judged(&safety);
     assert!(text(&safety.stdout).contains("FAIL"), "{}", text(&safety.stdout));
     assert!(std::fs::read(file("s.pdf")).unwrap().starts_with(b"%PDF"));
+    let exact = ["--set", "tolerances.zero_m=0.0003", "--poses", "2", "--samples", "200", "--lang", "de"];
+    let built = cli(&[&["tolerances", first], &exact[..], &["--report", &file("t.pdf")]].concat());
+    assert_judged(&built);
+    let rows = text(&built.stdout);
+    assert!(rows.lines().any(|l| l.starts_with("tolerance_95,workspace,")), "{rows}");
+    assert!(std::fs::read(file("t.pdf")).unwrap().starts_with(b"%PDF"));
+    assert_eq!(cli(&["tolerances", first, "--samples", "5"]).status.code(), Some(2));
     let electrics = cli(&["electrics", first]);
     assert_judged(&electrics);
     assert!(text(&electrics.stdout).lines().any(|l| l.starts_with("fuse,")), "{}", text(&electrics.stdout));

@@ -910,7 +910,10 @@ async def line_of_machines(line_toml: str, size: bool = False, full_s: float | N
     hours of parts at random. `line_toml` is a line file's text, e.g.
     `rule = "first"\n[[belt]]\nname = "in"\nlength_m = 3.0\nspeed_m_s = 0.3\nparts_per_min = 90\narrival = "random"\nmin_spacing_m = 0.08\n[[machine]]\nname = "a"\nmachine = "SESSION"\nbelt = "in"\nat_m = 0.5`;
     `machine` is a session or a machine id, whose config needs a [conveyor]. Also lateral_m, turn_rad, camera_error_m and kinds of the belt, turned and
-    places of a machine, [[zone]] (centre_m, size_m, machines). `size` finds how many machines are needed, from
+    places of a machine, [[zone]] (centre_m, size_m, machines). A machine may break down (mtbf_s, mttr_s), place into a
+    buffer (`into = "b"`) or take from one (`from = "b"` in place of belt and at_m): [[buffer]] with name, capacity,
+    start_parts and at_m = [x, y, z]; the answer then has each machine's share of time under repair, blocked and starved,
+    its availability and OEE without rejects. loss and picks_per_min are [mean, low, high] of a 95 % interval. `size` finds how many machines are needed, from
     [size] (machines = [1, 4], spacing_m, speed_m_s, max_loss). `full_s` (at most 30) also simulates every machine in
     full: the clearance between them and the motors' torques."""
     if full_s is not None and full_s > 30:
@@ -943,6 +946,20 @@ async def check_project(
         ctx, "project", ks.project_check, project_toml, configs=dict(_sessions), folder=None, offer=offer, path=path, lang=lang
     )
     return {**_plain(r), **({"written": path} if path else {}), "notes": ESTIMATES}
+
+
+@mcp.tool()
+async def tolerances(
+    session: str, poses: int = 20, samples: int = 2000, ctx: Context | None = None
+) -> dict[str, Any]:
+    """How far the tool stands off by manufacturing and assembly tolerances: mean, 95 % and 99.7 % per pose and over the
+    workspace, and which tolerance has the largest share. Settings in [tolerances]: class ("f", "m", "c", "v", ISO 2768-1
+    lengths), distribution ("normal", "uniform"), angle_rad, joint_place_m, zero_m, zero_rad, pitch_m_per_m, squareness_rad,
+    straightness_m_per_m. What is not set is assumed; the notes name it: tell the user."""
+    _at_most("poses", poses, 200)
+    _at_most("samples", samples, 20_000)
+    r = await _call(ctx, "tolerances", ks.tolerances, _config(session), poses=poses, samples=samples)
+    return {"rows": _plain(r["rows"]), "passed": r["passed"], "notes": " ".join([*r["notes"], ESTIMATES])}
 
 
 @mcp.tool()

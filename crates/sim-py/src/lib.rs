@@ -2286,6 +2286,7 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(design::urdf_as_machine_file, m)?)?;
     m.add_function(wrap_pyfunction!(design::use_catalog, m)?)?;
     m.add_function(wrap_pyfunction!(design::project_check, m)?)?;
+    m.add_function(wrap_pyfunction!(practice::tolerances, m)?)?;
     m.add_function(wrap_pyfunction!(practice::safety, m)?)?;
     m.add_function(wrap_pyfunction!(practice::electrics, m)?)?;
     m.add_function(wrap_pyfunction!(practice::calibration_poses, m)?)?;

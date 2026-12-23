@@ -892,6 +892,21 @@ def test_the_error_budget_adds_up_and_the_cycle_is_learnt():
         ks.learn(cfg, gain=2.5)
 
 
+def test_the_tolerances_are_findings_and_a_bar(tmp_path):
+    config = ks.Config(FIRST)
+    config["tolerances.class"] = "f"
+    found = ks.tolerances(config, poses=2, samples=200, report=str(tmp_path / "t.html"))
+    rows = {(r["quantity"], r["of"]): r["value"] for r in found["rows"]}
+    assert 0 < rows["tolerance_mean", "workspace"] < rows["tolerance_95", "workspace"] < rows["tolerance_997", "workspace"]
+    assert found["notes"] and (tmp_path / "t.html").exists()
+    # The same draw gives the same figures.
+    again = ks.tolerances(config, poses=2, samples=200)
+    assert [r["value"] for r in again["rows"]] == [r["value"] for r in found["rows"]]
+    with pytest.raises(ValueError):
+        ks.tolerances(config, samples=0)
+    assert all(m["geometry"] > 0 for m in ks.error_budget(config)["moments"])
+
+
 def test_the_safety_distance_and_the_cabinet_are_findings(tmp_path):
     config = ks.Config(FIRST)
     config["safety.device"] = "scanner"

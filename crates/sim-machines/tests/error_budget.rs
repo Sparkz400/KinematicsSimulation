@@ -7,7 +7,11 @@ use sim_machines::{find, translations};
 
 /// The belt axis with these effects and the loops' feedforward, nothing else.
 fn only(effects: &[&str]) -> Config {
-    let mut cfg = find("single-axis").unwrap().config();
+    only_of("single-axis", effects)
+}
+
+fn only_of(id: &str, effects: &[&str]) -> Config {
+    let mut cfg = find(id).unwrap().config();
     let all: Vec<String> = cfg.get("effects").unwrap().as_table().unwrap().keys().cloned().collect();
     for name in all {
         let kept = ["velocity_feedforward", "torque_feedforward", "fine_interpolation", "payload", "belt_damping"];
@@ -106,4 +110,42 @@ fn heat_and_pitch_are_the_growth_and_the_table_at_the_place() {
         let value = bar(m, cause).value * -m.direction[0];
         assert!((value - hand).abs() < 1e-9, "{cause}: {value:e} against {hand:e} at {x} m");
     }
+}
+
+/// The screw axis on end, empty, at rest at x: the nut carries 15 kg * 9.81 m/s^2 on three springs in series, the shaft over
+/// a = x + 0.1 m from its bearing (E A = 206 GPa * pi (21.2 mm)^2 / 4 = 7.272e7 N), the nut 3.5e8 and the bearing 7.5e8 N/m. At
+/// 0.7 m: 147.1 N * (11.0 + 2.86 + 1.33) nm/N = 2.23 um, of which the shaft has 72 %. The run's bar and the second way both
+/// give it, and with all three half as stiff again a third goes.
+#[test]
+fn the_screw_s_bar_has_its_shaft() {
+    let entry = find("screw-axis").unwrap();
+    let mut cfg = only_of("screw-axis", &["gravity", "joint_elasticity", "screw_stiffness_with_position"]);
+    cfg.set_text("effects.payload = false").unwrap();
+    cfg.set_text("slide.incline_deg = 90.0").unwrap();
+    let found = budget(entry, &cfg).unwrap();
+    let m = of(&found, "error-at-rest");
+    let ea = 2.06e11 * std::f64::consts::PI * 0.0212f64.powi(2) / 4.0;
+    let hand = 15.0 * 9.81 * ((m.pose[0] + 0.1) / ea + 1.0 / 3.5e8 + 1.0 / 7.5e8);
+    let screw = bar(m, "error-screw");
+    for value in [screw.value, screw.calculated.unwrap()] {
+        assert!((value / hand - 1.0).abs() < 0.01, "{value:e} against {hand:e} at {:?}", m.pose);
+    }
+    let lever = screw.lever.as_ref().unwrap();
+    assert!((lever.change / hand + 1.0 / 3.0).abs() < 0.01, "{lever:?}");
+}
+
+/// What the encoder's steps and the noise shake the axis by at a stop is in their own bars, and the swing beside them is the
+/// machine's own: well below half of what they are together, as on the same axis without either. Taken from the full run
+/// it would have both in it once more, at least their own size, and the scatter would be sqrt(2) times too large.
+#[test]
+fn the_scatter_counts_the_encoder_and_the_noise_once() {
+    let entry = find("single-axis").unwrap();
+    let shaken = budget(entry, &only(&["belt_stretch", "encoder_resolution", "sensor_noise"])).unwrap();
+    let still = budget(entry, &only(&["belt_stretch"])).unwrap();
+    let (m, alone) = (of(&shaken, "error-at-rest"), of(&still, "error-at-rest"));
+    let (swing, own) = (bar(m, "error-swing").value, bar(alone, "error-swing").value);
+    let shakes = ["error-encoder", "error-noise"].iter().map(|c| bar(m, c).value.powi(2)).sum::<f64>().sqrt();
+    println!("{swing:e} {own:e} {shakes:e} {:e}", m.scatter());
+    assert!(swing > 0.0 && swing < 0.4 * shakes && own < 0.4 * shakes, "{swing:e} {own:e} {shakes:e}");
+    assert!((m.scatter() / shakes.hypot(swing) - 1.0).abs() < 1e-9, "{:e}", m.scatter());
 }

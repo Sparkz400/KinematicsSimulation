@@ -573,6 +573,7 @@ pub enum ViewJob {
     /// The project of `Inputs::project`, every variant checked (`project`).
     Project,
     /// The commissioning tab's (`practice::study`).
+    Tolerances,
     Safety,
     Electrics,
     Measure,
@@ -678,7 +679,7 @@ impl Views {
             ViewJob::StandProfiles | ViewJob::BeamProfiles => {
                 profiles(entry, &config, &inputs.stand, kind == ViewJob::BeamProfiles).map_err(refused)
             }
-            ViewJob::Safety | ViewJob::Electrics | ViewJob::Measure | ViewJob::Calibrate => {
+            ViewJob::Tolerances | ViewJob::Safety | ViewJob::Electrics | ViewJob::Measure | ViewJob::Calibrate => {
                 crate::practice::study(kind, entry, &config, &inputs.practice)
                     .map(|(findings, found)| Done::Studied(Box::new((findings, found, inputs.practice.clone()))))
             }

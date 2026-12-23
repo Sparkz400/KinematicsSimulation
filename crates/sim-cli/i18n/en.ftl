@@ -463,6 +463,13 @@ cli-help-from-cad-2 = Without a plan: the solids of the file with volume and cen
 cli-help-from-cad-3 = --faces  Instead every round or flat face with the joint axis it gives.
 cli-help-from-cad-4 = --plan FILE  Joints, and which solid belongs to which link with what density or mass (TOML; the app writes it too).
 cli-help-from-cad-5 = --out FILE  With --plan: the machine file; the links' meshes go into a folder beside it.
+cli-help-brief-tolerances = How far the tool stands off by manufacturing and assembly tolerances.
+cli-help-tolerances-1 = sim-cli tolerances MACHINE [OPTIONS]
+cli-help-tolerances-2 = The tolerances stand in [tolerances] of the config or come with --set tolerances.class='"f"'; what is missing is assumed and named.
+cli-help-tolerances-3 = --poses N  Poses over the workspace, 20 by default.
+cli-help-tolerances-4 = --samples N  Machines drawn by chance, 2000 by default.
+cli-help-tolerances-5 = --seed N  Another draw of the machines, 1 by default.
+cli-help-tolerances-6 = --report FILE  Also as a report (.pdf or .html).
 cli-help-brief-safety = Safety distance from the machine's own stopping time (ISO 13855); an estimate, no proof.
 cli-help-safety-1 = sim-cli safety MACHINE [OPTIONS]
 cli-help-safety-2 = The device and the response times stand in [safety] of the config or come with --set safety.stop_category=0.

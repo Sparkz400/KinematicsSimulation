@@ -51,7 +51,14 @@ fn budget(ui: &mut Ui, model: &Model) {
     let (unit, per) = found.unit();
     for m in &found.moments {
         ui.label(format!("{}: {:.2} {unit} ({:.3} s)", tr(m.key), per * m.total, m.time));
-        let most = m.bars.iter().chain(&m.random).map(|b| b.value.abs()).fold(m.rest.abs(), f64::max).max(1e-12);
+        let most = m
+            .bars
+            .iter()
+            .chain(&m.random)
+            .chain(&m.geometry)
+            .map(|b| b.value.abs())
+            .fold(m.rest.abs(), f64::max)
+            .max(1e-12);
         let row = |ui: &mut Ui, name: String, value: f64, signed: bool, calculated: Option<f64>, lever: String| {
             ui.label(name);
             let (rect, _) = ui.allocate_exact_size(vec2(90.0, 12.0), Sense::hover());
@@ -74,7 +81,9 @@ fn budget(ui: &mut Ui, model: &Model) {
                     ui.weak(if head == "ui-error-share" { format!("{text} [{unit}]") } else { text });
                 }
                 ui.end_row();
-                for (b, signed) in m.bars.iter().map(|b| (b, true)).chain(m.random.iter().map(|b| (b, false))) {
+                for (b, signed) in
+                    m.bars.iter().map(|b| (b, true)).chain(m.random.iter().chain(&m.geometry).map(|b| (b, false)))
+                {
                     let lever = b.lever.as_ref().map_or(String::new(), |l| found.lever_text(l, &model.tr));
                     row(ui, tr(b.cause), b.value, signed, b.calculated, lever);
                 }
