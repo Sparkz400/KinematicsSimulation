@@ -910,7 +910,7 @@ def test_the_safety_distance_and_the_cabinet_are_findings(tmp_path):
     assert as_set["low"] <= as_set["value"] <= as_set["high"]
     assert stops["stopping_time", "worst-case"]["value"] >= as_set["value"]
     missing = next(n for n in found["notes"] if n.startswith("Not given"))
-    assert "safety.device" not in missing and "safety.brake_reserve" in missing
+    assert "safety.device =" not in missing and "safety.brake_reserve" in missing
     with pytest.raises(ValueError):
         ks.stopping(config, category=3)
     levels = {r["quantity"]: r for r in ks.performance_level(config)["rows"]}

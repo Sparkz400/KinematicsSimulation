@@ -1868,11 +1868,11 @@ Den Zyklus (oder eine Bahn, `--path DATEI`) an vielen Zeitpunkten anhalten und s
 $ sim-cli stop t-gantry --category 1 --points 3
 moment,trigger[s],tool_distance[m],stop_time[s],stood,peak_deceleration[m/s2],hard_stop,peak_dc_link[V],braking_resistor_energy[J],tripped,x_distance[m],z_distance[m]
 grid,0.0000,0.000001,0.0000,true,0.242,false,155.14,0.0000,false,0.000000,0.000001
-grid,2.0263,0.025451,0.5410,true,41.153,false,184.25,0.0000,false,0.025450,0.000147
-fastest_x,2.0800,0.026015,0.5413,true,39.599,false,188.47,0.0000,false,0.026015,0.000155
-grid,4.0527,0.000246,0.0296,true,18.031,false,224.02,0.0000,false,0.000062,0.000246
-fastest_z,4.3240,0.006424,0.0798,true,27.401,false,175.76,0.0000,false,0.000115,0.006424
-worst,2.0800,0.026015,0.5413,true,39.599,false,188.47,0.0000,false,0.026015,0.000155
+grid,2.0263,0.025451,0.0679,true,41.153,false,184.25,0.0000,false,0.025450,0.000147
+fastest_x,2.0800,0.026015,0.0687,true,39.599,false,188.47,0.0000,false,0.026015,0.000155
+grid,4.0527,0.000246,0.0053,true,18.031,false,224.02,0.0000,false,0.000062,0.000246
+fastest_z,4.3240,0.006424,0.0308,true,27.401,false,175.76,0.0000,false,0.000115,0.006424
+worst,2.0800,0.026015,0.0687,true,39.599,false,188.47,0.0000,false,0.026015,0.000155
 Ungünstigster Stopp: ausgelöst bei 2.0800 s (fastest_x)
 Bewertung des Stopps: stop-dc-link: 224.0 / 257.6 ok
 ```
