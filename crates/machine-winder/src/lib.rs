@@ -283,6 +283,9 @@ pub struct Winder {
     obstacle: f64,
     /// The web on the dancer's roller, which it turns by friction (`grip`).
     web: sim_core::Loose,
+    /// How far each roll's core sits off its shaft's axis now, and at severity 1 (`fault_law.roll_eccentricity_at_full_m`), m.
+    off_centre: [f64; 2],
+    off_centre_at_full: f64,
     /// Limits of the own verdicts: web's highest and lowest tension, dancer travel, inertia ratio, the motor's peak
     /// torque, its rated torque and its highest speed.
     limits: [f64; 7],
@@ -401,6 +404,8 @@ impl Winder {
             drives_off: false,
             obstacle: 0.0,
             web: sim_core::Loose { end: sim_core::LooseEnd::Web, ..Default::default() },
+            off_centre: [0.0; 2],
+            off_centre_at_full: sim_components::inject::law(cfg, "roll_eccentricity_at_full_m")?,
             limits: [
                 rating("ratings.web_max_tension_n"),
                 rating("ratings.web_min_tension_n"),
@@ -443,6 +448,11 @@ impl Winder {
         let c = &self.roll;
         let h = c.thickness * l / PI;
         [(c.full * c.full - h).max(c.core * c.core).sqrt(), (c.core * c.core + h).max(0.0).sqrt()]
+    }
+    /// How far the web's line stands off each roll's shaft (m) at the angles `phi`: the radius, and what a core that sits `e` off the
+    /// shaft's axis adds, e cos phi (`roll.unwind`/`eccentric`). The web's surface speed and its lever are both this.
+    fn levers(&self, r: [f64; 2], phi: [f64; 2]) -> [f64; 2] {
+        std::array::from_fn(|k| if self.off_centre[k] == 0.0 { r[k] } else { r[k] + self.off_centre[k] * phi[k].cos() })
     }
     /// The roll angles at the line position `l` with the dancer in the middle: s = phi (r0 + r) / 2 solved for phi.
     pub fn angles_at(&self, l: f64) -> [f64; 2] {
@@ -574,7 +584,8 @@ impl Winder {
         let (phi, w) = if self.elastic { ([s[0], s[1]], [s[3], s[4]]) } else { ([s[0], s[1]], [s[2], s[3]]) };
         e.r = [self.unwind_radius(phi[0]), self.rewind_radius(phi[1])];
         e.w = w;
-        e.v = [e.r[0] * w[0], e.r[1] * w[1]];
+        let lever = self.levers(e.r, phi);
+        e.v = [lever[0] * w[0], lever[1] * w[1]];
         e.j = e.r.map(|r| self.roll_inertia(r));
         if self.elastic {
             (e.y, e.vy, e.wd) = (s[2], s[5], s[6]);
@@ -628,7 +639,7 @@ impl Winder {
                     e.t[k] = (e.spring[k] + self.ea * self.damping_time * rate).max(0.0);
                 }
             }
-            let web = [e.t[0] * e.r[0], -e.t[1] * e.r[1]];
+            let web = [e.t[0] * lever[0], -e.t[1] * lever[1]];
             // The gearbox's loss factor of the torque going in, which depends on the roll's acceleration it gives, at its
             // fixed point (`mech::settled_loss`), then the roll with it.
             for k in 0..2 {
@@ -1103,6 +1114,19 @@ impl Machine for Winder {
             let y = 0.5 * (self.paid_out(s[0]) - self.wound_up(s[1]));
             out[0] += 2.0 * (at[0] - y) / self.unwind_radius(s[0]);
         }
+    }
+
+    fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
+        let kinds = vec!["eccentric"];
+        let part = |roll| sim_core::FaultPart { id: format!("roll.{roll}"), kinds: kinds.clone(), needs: Some("web_stretch") };
+        ROLLS.map(part).into()
+    }
+    fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
+        let Some(k) = ROLLS.iter().position(|r| part == format!("roll.{r}")).filter(|_| kind == "eccentric") else {
+            return false;
+        };
+        self.off_centre[k] = severity * self.off_centre_at_full;
+        true
     }
 
     fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {

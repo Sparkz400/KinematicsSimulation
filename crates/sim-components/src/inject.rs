@@ -107,12 +107,17 @@ fn maintenance(cfg: &Config) -> Result<Vec<Fault>, ConfigError> {
 enum Loosens {
     /// It passes at most `full` / s of the motor's peak torque.
     Torque,
+    /// Its teeth pass at most `full` / s of the motor's peak torque, then ride over each other to the next mesh
+    /// (`sim_core::Loose::ride`).
+    Teeth,
     /// It holds at most `full` / s of the belt's pretension (`Fault::full` is then the force).
     Tension,
     /// The web's friction on the roller is `full` / s, over the half turn it is wrapped.
     Web,
     /// It has a play of s `full` more, in the output's unit.
     Play,
+    /// The belt's way on the carriage is s `full` more, over the pulley's radius (`Fault::full` is then the angle).
+    Plate,
     /// Its pins have a clearance of s `full` more, a play of the drive's output over their lever.
     Pin,
 }
@@ -122,18 +127,26 @@ type Fits = fn(&Loose) -> bool;
 
 /// The kinds of what comes loose: part, kind, law, what it does and to which connections (`Machine::loose`). A machine lists
 /// those it has a connection for.
-const LOOSE_KINDS: [(&str, &str, &str, Loosens, Fits); 10] = [
+const LOOSE_KINDS: [(&str, &str, &str, Loosens, Fits); 13] = [
     ("pulley", "slip", "clamp_torque_share_at_full", Loosens::Torque, |l| l.end == LooseEnd::Pulley),
     ("pulley", "bore_wear", "pulley_play_at_full_rad", Loosens::Play, |l| l.end == LooseEnd::Pulley),
     ("pinion", "slip", "clamp_torque_share_at_full", Loosens::Torque, |l| l.end == LooseEnd::Pinion),
     ("coupling", "slip", "clamp_torque_share_at_full", Loosens::Torque, on_a_shaft),
     ("gearbox", "teeth_stripped", "teeth_torque_share_at_full", Loosens::Torque, |l| on_a_shaft(l) && l.geared),
+    ("gearbox", "ratcheting", "ratcheting_torque_share_at_full", Loosens::Teeth, |l| on_a_shaft(l) && l.tooth > 0.0),
     ("screw", "nut_loose", "nut_play_at_full_m", Loosens::Play, |l| l.end == LooseEnd::Screw),
     ("screw", "bearing_play", "bearing_play_at_full_m", Loosens::Play, |l| l.end == LooseEnd::Screw),
     ("clamp", "slip", "belt_clamp_share_at_full", Loosens::Tension, |l| l.end == LooseEnd::Clamp),
+    // The plate that holds both ends of the belt slides on the carriage as far as its screws let it.
+    ("clamp", "plate_loose", "clamp_plate_play_at_full_m", Loosens::Plate, |l| l.end == LooseEnd::Pulley),
+    // A stretch of belt without teeth: only while it lies on the pulley (`disturb::Element::Gate`).
+    ("belt", "bald_spot", "bald_spot_torque_share_at_full", Loosens::Torque, |l| l.end == LooseEnd::Pulley),
     ("web", "slip", "web_friction_at_full", Loosens::Web, |l| l.end == LooseEnd::Web),
     ("joint", "pin_wear", "pin_clearance_at_full_m", Loosens::Pin, |l| l.pin_lever.is_some()),
 ];
+
+/// The kind of `LOOSE_KINDS` that is loose at one place only.
+const GATED: &str = "bald_spot";
 
 /// The connection is in a drive train, not at a belt's end or under a web.
 fn on_a_shaft(l: &Loose) -> bool {
@@ -408,6 +421,10 @@ pub struct Injection {
     pub applied: Vec<f64>,
     /// The periodic and position-dependent disturbances of the faults (`disturb`), each with its fault's index.
     pub elements: Vec<(usize, crate::disturb::Element)>,
+    /// The law `belt_side_load_at_full`: a pulley bearing's side load over its radial one at severity 1 (`side_load_factor`).
+    pub side_load: f64,
+    /// The law `ratcheting_torque_riding`: what a strain wave gear's teeth pass while they ride over each other.
+    pub riding: f64,
 }
 
 /// The strain a build error puts on the belts, and the change of the pretension that makes, N: a tooth too few or too many over the
@@ -609,7 +626,7 @@ impl Injection {
                 continue;
             }
             // (`position_m` says where along an axis: nothing else has a place.)
-            if place.is_some() {
+            if place.is_some() && !(part.split('.').next() == Some("belt") && kind == GATED) {
                 return Err(ConfigError::Invalid(at("position_m")));
             }
             if part == "belt" && !machine_owns && BELT_KINDS.iter().any(|(k, _)| *k == kind) {
@@ -628,6 +645,23 @@ impl Injection {
                 }
                 let (_, _, law_name, loosens, _) = LOOSE_KINDS[row];
                 let mut full = law(cfg, law_name)?;
+                if loosens == Loosens::Plate {
+                    let radius = "geometry.pulley_radius_m";
+                    let lacks = |_| ConfigError::Part("error-fault-needs-value", radius.into());
+                    full /= cfg.positive(radius).map_err(lacks)?;
+                }
+                if kind == GATED {
+                    let of: Vec<usize> = loosened(machine, row, selector).iter().map(|&i| machine.loose()[i].0).collect();
+                    let other = build()?;
+                    for k in of {
+                        let gate = crate::disturb::gate(cfg, other.as_ref(), k, place, "bald_spot_width_m");
+                        let gate = gate.map_err(|e| match e {
+                            ConfigError::Invalid(_) => ConfigError::Invalid(at("position_m")),
+                            other => other,
+                        })?;
+                        elements.extend(gate.map(|g| (faults.len(), g)));
+                    }
+                }
                 if loosens == Loosens::Tension {
                     full *= cfg.f64("belt.pretension_n")?;
                     if full == 0.0 {
@@ -712,7 +746,9 @@ impl Injection {
         }
         faults.extend(maintenance(cfg)?);
         let applied = vec![0.0; faults.len()];
-        Ok(Self { faults, controller_knows, applied, elements })
+        let side_load = law(cfg, "belt_side_load_at_full")?;
+        let riding = law(cfg, "ratcheting_torque_riding")?;
+        Ok(Self { faults, controller_knows, applied, elements, side_load, riding })
     }
 
     /// The factor the cooling's fouling puts on the thermal resistance of the parts that warm, from the severities now (1 healthy).
@@ -744,28 +780,64 @@ impl Injection {
     /// Sets the limits and plays of `machine`'s connections (`Machine::loose`) as the faults have them now: the least limit
     /// and the sum of the plays where several act on one; sound ones without a fault. `peak` gives motor k's peak torque.
     /// A limit that falls in the run (`book`, not where a state is set again) lets go of what stands beyond it.
-    pub fn loosen(&self, machine: &mut dyn Machine, book: bool, peak: impl Fn(usize) -> f64) {
+    /// `angle` is where the motors stand, for a connection that is loose at one place only (`disturb::Element::Gate`).
+    pub fn loosen(&self, machine: &mut dyn Machine, book: bool, angle: &[f64], peak: impl Fn(usize) -> f64) {
         let mut now: Vec<(usize, f64, f64)> = machine.loose().iter().map(|(of, _)| (*of, f64::INFINITY, 0.0)).collect();
+        let mut ride = vec![0.0; now.len()];
         let levers: Vec<f64> = machine.loose().iter().map(|(_, l)| l.pin_lever.unwrap_or(1.0)).collect();
-        for (f, &s) in self.faults.iter().zip(&self.applied).filter(|(_, s)| **s > 0.0) {
+        for (n, (f, &s)) in self.faults.iter().zip(&self.applied).enumerate().filter(|(_, (_, s))| **s > 0.0) {
             let Some((row, selector)) = loose_kind(&f.part, &f.kind) else { continue };
             for i in loosened(machine, row, selector) {
                 let (of, limit, play) = &mut now[i];
+                let off_it = |(fault, element): &(usize, crate::disturb::Element)| match *element {
+                    crate::disturb::Element::Gate { motor, at, half } => {
+                        *fault == n && motor == *of && (angle[motor] - at).abs() > half
+                    }
+                    _ => false,
+                };
+                if self.elements.iter().any(off_it) {
+                    continue;
+                }
                 match LOOSE_KINDS[row].3 {
                     Loosens::Torque => *limit = limit.min(f.full * peak(*of) / s),
+                    Loosens::Teeth => {
+                        *limit = limit.min(f.full * peak(*of) / s);
+                        ride[i] = self.riding;
+                    }
                     Loosens::Tension => *limit = limit.min(f.full / s),
                     Loosens::Web => *limit = limit.min(std::f64::consts::PI * f.full / s),
-                    Loosens::Play => *play += 0.5 * f.full * s,
+                    Loosens::Play | Loosens::Plate => *play += 0.5 * f.full * s,
                     Loosens::Pin => *play += 0.5 * f.full * s / levers[i],
                 }
             }
         }
-        for (l, (_, limit, play)) in machine.loose_mut().into_iter().zip(now) {
+        for ((l, (_, limit, play)), ride) in machine.loose_mut().into_iter().zip(now).zip(ride) {
             if book && limit < l.limit {
                 l.fell_from = l.fell_from.max(l.limit);
             }
-            (l.limit, l.half_play) = (limit, play);
+            (l.limit, l.half_play, l.ride) = (limit, play, ride);
         }
+    }
+
+    /// Whether a connection is loose at one place only, so that `loosen` has to look every step.
+    pub fn gated(&self) -> bool {
+        let gate = |(fault, element): &(usize, crate::disturb::Element)| {
+            matches!(element, crate::disturb::Element::Gate { .. }) && self.applied[*fault] > 0.0
+        };
+        self.elements.iter().any(gate)
+    }
+
+    /// The factor on the equivalent load of motor `k`'s pulley bearing where a pulley out of line or a belt on its flange pushes it
+    /// sideways, by ISO 281 for a deep groove ball bearing: P = X Fr + Y Fa with X = 0.56 and Y = 1.99 where Fa / Fr is above
+    /// e = 0.22 (the row of light axial loads, Fa / C0 = 0.014), Fr below it.
+    pub fn side_load_factor(&self, k: usize) -> f64 {
+        let sideways = |(fault, element): &&(usize, crate::disturb::Element)| {
+            let kind = self.faults[*fault].kind.as_str();
+            matches!(*element, crate::disturb::Element::Turn { motor, .. } if motor == k)
+                && ((kind == "misaligned" && self.faults[*fault].part.starts_with("pulley")) || kind == "flange_rub")
+        };
+        let share = self.side_load * self.elements.iter().filter(sideways).map(|(i, _)| self.applied[*i]).sum::<f64>();
+        if share > 0.22 { (0.56 + 1.99 * share).max(1.0) } else { 1.0 }
     }
 
     /// The payload is gone from the plant (`payload`, `drop`, from severity 0.5), whatever the controller thinks.

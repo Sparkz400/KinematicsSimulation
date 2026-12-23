@@ -1914,6 +1914,9 @@ refused (`error-fault-unknown-part`, `error-fault-unknown-kind`), and so is one 
 | `pinion` | `slip` | a rack's pinion likewise | `clamp_torque_share_at_full` |
 | `coupling` | `slip` | a coupling's hub likewise, on any drive with a shaft | `clamp_torque_share_at_full` |
 | `gearbox` | `teeth_stripped` | a gearbox (ratio not 1) rides over its stripped teeth likewise | `teeth_torque_share_at_full` (0.02) |
+| `gearbox` | `ratcheting` | a drive with a `[strain_wave]` gear of ratio 30 and more: above the law's share / severity of the motor's peak torque the teeth part, pass `ratcheting_torque_riding` (0.2) of that on their way and catch again at the next mesh, π / ratio of the output on | `ratcheting_torque_share_at_full` (0.5) |
+| `belt` | `bald_spot` | the belt slips on the motor pulley as above, but only while the stretch without teeth at `position_m`, `bald_spot_width_m` (30 mm) long, lies on it | `bald_spot_torque_share_at_full` (0.05) |
+| `clamp` | `plate_loose` | severity × law of play between the belt's clamping plate and the carriage; it needs `geometry.pulley_radius_m` | `clamp_plate_play_at_full_m` (0.5 mm) |
 | `clamp` | `slip` | the belt's end on the carriage pays belt out above the law's share / severity of the pretension; needs `belt.pretension_n` above 0 | `belt_clamp_share_at_full` (0.5) |
 | `web` | `slip` | the web slides on the winder's dancer roller where its spans' pulls differ by more than exp(π μ), μ the law's friction / severity | `web_friction_at_full` (0.005) |
 | `pulley` | `bore_wear` | severity × law of play between shaft and pulley | `pulley_play_at_full_rad` (0.01 rad) |
@@ -2022,8 +2025,11 @@ Built so far. **Every machine's drives** take faults on the part `motor.<id>` (t
 | `gearbox` | `wave_generator_worn`, `spline_ripple` | 2, the strain wave's ellipse | drag up to 0.04; a torque of `misalignment_at_full` (0.1) |
 | `coupling` | `misaligned` | 2 | a torque of 0.1 |
 | `pulley` | `eccentric`, `misaligned`, `foreign_body` | 1/i | a torque of 0.1; drag up to `flange_rub_at_full` (0.08); a bump of 0.2 |
+| `belt` | `flange_rub` | the same at every angle | drag of `flange_side_friction_at_full` (0.03) of the pretension at the pulley's radius |
+| `belt` | `contaminated` | the teeth of the pulley, 2π r / pitch / i | a torque of `tooth_mesh_ripple_at_full` (0.03) |
 | `idler` | `eccentric`, `bearing` | 1/i × pulley over idler radius, and that times 3.585 | a torque of 0.1; drag up to 0.04 |
 | `screw` | `pitting`, `ball_return`, `support_bearing` | a spot on the shaft passing the balls, the balls entering the return, the outer race, each / i | drag up to 0.05, 0.05, 0.04 |
+| `screw` | `bent` | the same at every angle, by the speed | a shaft with a bow of severity × `screw_bow_at_full_m` (0.3 mm) swings out by e / √((1 − ρ²)² + (2 ζ ρ)²), ρ its speed over the critical one, ζ `screw_whirl_damping` (0.03), and takes the drag its damping makes of that; it needs `screw.root_diameter_m`, `length_m` and `mounting` |
 | `roll` | `out_of_round`, `splice` | 1/i | a torque of 0.1; a bump of 0.2 |
 | `brake` | `dragging` | the same at every angle | drag of `brake_drag_at_full` (0.15) of the brake's holding torque |
 
@@ -2035,6 +2041,11 @@ The others sit at `position_m` of an axis (`guide.x`; without a selector the axi
 | `guide` | `rail_step` | a jolt, against and then with the motion, no net work | 10 times the Coulomb friction over 10 mm |
 | `cable_chain` | `snag` | friction F sin² | 20 times `cable_chain.drag_n` over 50 mm |
 | `belt` | `cord_break`, `foreign_body` | the carriage stands E sin² ahead of its drive | 0.2 mm over 30 mm; 0.5 mm over 20 mm |
+| `belt` | `tracking_off` | from `position_m`, where it runs true, the belt steers aside: it meets the flange after `tracking_touch_travel_m` (0.2 m) / severity of travel and has climbed it after as much again; the drag grows between the two | `tracking_jam_at_full` (2) times the pretension |
+| `idler` | `runout` | the belt is longer and shorter by twice the throw, once per turn of the idler: the carriage gives way by the share of the loop on the side without it | a throw of `idler_runout_at_full_m` (0.2 mm) |
+| `guide` | `play` | the other linear axes, which the guide's carriage bears, move within the clearance before the rail holds them | `guide_play_at_full_m` (50 µm) either way |
+| `guide` | `rail_bowed` | the other linear axes stand E sin(π u) off over the travel | `rail_bow_at_full_m` (0.2 mm) |
+| `linear_motor` | `chips` | friction F sin² | `chips_drag_at_full` (0.02) of the magnets' attraction over 30 mm |
 | `rack` | `broken_tooth`, `segment_joint`, `pitch_error` | E sin² at the tooth; E more beyond the joint; E sin(2π x / P) all along | 0.3 mm and 0.1 mm over 6.7 mm; 0.05 mm with P = 0.5 m |
 | `screw` | `lead_error` | E x, from `position_m` | 0.1 mm per metre |
 
@@ -2053,7 +2064,11 @@ The others sit at `position_m` of an axis (`guide.x`; without a selector the axi
 | `cable`, `rope` | `frayed` | EA | `strand_stiffness_left_at_full` (0.7) | `cable_stretch`; `rope_stretch` |
 | `winch` | `friction` | the winch's Coulomb and viscous friction | `friction_at_full` (3) | `winch_friction` |
 | `telescope` | `jammed` | the telescope's slide friction from severity 0.5 | `seized_friction_at_full` (1000) | `telescope_friction` |
-| `linear_motor` | `gap_closed` | the attraction on the guide | `attraction_up_at_full` (1.3) | – |
+| `linear_motor` | `gap_closed`, `gap_opened` | the attraction on the guide; the motor's force constant and back-EMF with the root of it | `attraction_up_at_full` (1.3), `attraction_left_at_full` (0.7) | – |
+| `web` | `wrinkled` | `web.modulus_pa` (the tension runs in the strips that are tight; the web's mass is all there) | `web_width_carrying_at_full` (0.5) | `web_stretch` |
+| `guide` | `rail_sag` | `beam.bending_stiffness_nm2` (a rail that lost a support spans twice the length: 1 / 2³) | `rail_stiffness_left_at_full` (0.125) | `beam_sag`, `beam_vertical_mode` |
+
+`pulley/misaligned` and `belt/flange_rub` push the pulley's bearing sideways by severity × `belt_side_load_at_full` (0.5) of its radial load, which counts in its equivalent load (`radial_load_equivalent`, and with it the bearing's life). The winder's `roll.unwind` and `roll.rewind` take `eccentric`: the roll's core sits severity × `roll_eccentricity_at_full_m` (1 mm) off its shaft, so the web winds up more and less once per revolution (needs `web_stretch`). `guide/play` and `guide/rail_bowed` are refused on a machine with one linear axis alone (`error-fault-needs-cross-axis`): nothing stands across it that could show them.
 
 **The maintenance slider**: `maintenance.level` (0 well kept, 1 neglected), `maintenance.start_s` and `maintenance.ramp_s` (as a fault's) put every kind of wear above that has values and its effect on in the machine at that one severity, each through its own law. It is a list of faults like any other, in the fault report. Instead of `level`, `maintenance.hours` gives the age of the machine: the level is `(hours / life)^shape` (at most 1), with the life `service_life_h` (shipped 20 000 h: ball screw makers' design lives are 10 000 h for industrial machinery to 20 000 h for machine tools at L10, [MISUMI's selection](https://th.c.misumi-ec.com/book/THA_EconomySeries_e-catalog2025/files/basic-html/page1678.html), [THK](https://www.thk.com/eu/en/products/ball_screw/selection/0010/); planetary gearbox catalogues rate their service life at more than 20 000 h, e.g. [GAM](https://www.slideshare.net/slideshow/gam-inline-gearreducerscatalog/39777410), under stated load and speed, the bearings' L10 designed above 5 000 h at a service factor of 1 ([Design News](https://www.designnews.com/automation-motion-control/bearing-life-prediction-gearboxes-applied-overhung-loads)); belt makers give service factors and no life in hours; and the real life falls with the cube of the load) and the shape `wear_exponent` (1, linear; above 1 the machine stays good and then wears out fast), both [estimate]s that `maintenance.life_hours` and `maintenance.wear_exponent` replace for one config. `hours` together with `level` is refused. The cooling's fouling is part of the slider where `effects.part_heating` is on. No maker publishes the wear of a whole machine, so the laws are an assumption to replace with a measured service life.
 

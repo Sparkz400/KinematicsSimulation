@@ -2947,6 +2947,27 @@ Source: [`inject.rs`](../crates/sim-components/src/inject.rs) (the schedule), `S
   transmitted force on the error's slope, the pulley's and roll's changing radius (only its torque), and the resonance of a cracked race
   (its ripple is a sine at the pass frequency, not an impact). The elements are evaluated in every stage of the integration, their work
   is integrated with the state and booked in the budget's row `fault`; at severity 0 there is none and the step is the healthy one.
+- **Belts that run off, slip at one place or hang on a loose plate** (`disturb.toml`, `inject::LOOSE_KINDS`). The flange's friction is
+  0.03 P r / i at the motor (P the pretension, r the pulley's radius, i the ratio). A belt that steers aside by its travel s from where it runs true drags with
+  2 P clamp(severity × s / 0.2 m − 1, 0, 1). An idler thrown by e lengthens the belt by 2 e sin(s / r_idler); the two springs EA / L give the carriage the share
+  L_side / L of it, L the loop and L_side the part between carriage and motor pulley without the idler. A bald stretch is the slip above, its limit in
+  force only while the motor's angle has the stretch on the pulley (`disturb::Element::Gate`, looked at every step). A loose clamping plate is a play of the belt's
+  way on the carriage, over r an angle at the pulley. A side load F_a on a pulley's bearing counts by ISO 281 for a deep groove ball bearing: P = 0.56 F_r + 1.99 F_a where
+  F_a / F_r is above 0.22, F_r below (the row of light axial loads, as in New Hampshire Ball Bearings' engineering reference).
+- **A strain wave gear that ratchets** (`gearbox`/`ratcheting`, `mech::Gearbox::slide`): the flexspline has two teeth less than the circular spline, 2 i of them, so one
+  tooth is π / i of the output. Over the limit M the teeth part, pass 0.2 M while they ride and catch at the next multiple of π / i; the energy that takes,
+  (M² − (0.2 M)²) / (2 K₁) of the spring and 0.2 M over the rest of the way, is the row `fault`. The motor's encoder does not see it.
+- **A bent screw** (`screw`/`bent`): m y'' + c y' + k (y − e exp(iωt)) = 0 of the shaft's first bending mode, its mass half the shaft's and its critical speed the
+  one its rating check has, (λ / l)² √(E / ρ) d / 4: y = e / √((1 − ρ²)² + (2 ζ ρ)²). The damper takes c ω² y² of the drive, a torque c ω y² at the shaft. The drag is the steady one of the
+  speed of the moment (the time to swing up, 1 / (ζ ω_c), is left out); the shaft's side force on nut and bearings is not modelled.
+- **Guides** (`guide`/`play`, `rail_bowed`, `rail_sag`): what a guide does across its travel shows on the machine's other linear axes, as an error of their
+  transmission: e = 0.2 mm sin(π u) over the rail's length, or for a play e = the drive train's own deflection within ± 50 µm, so that nothing holds the
+  carriage there. A rail that spans twice the length has an eighth of its bending stiffness (F L³ / 48 E I). The rocking about the guide's own axes is not in it: no
+  machine but the ones with `carriage_modes` turns there.
+- **The linear motor's air gap**: the attraction goes with B², the force constant with B, so a gap that changes the attraction by a changes the force constant and the back-EMF
+  by √a (`DriveFaults::gap`).
+- **A roll off its axis and a wrinkled web** (winder): web speed and lever are both r + e cos φ, so the power is the same on both sides; in wrinkles half the width
+  carries, E at half.
 - **Diagnosis** (`diagnose.rs`, `pattern.rs`): the cycle with and without the faults, from the start over two passes, in means over 0.25 ms.
   Signals are ranked by RMS(faulty - healthy) / (max - min of healthy). The place is looked for in what loads each motor and not in the
   signal, which rings: Δload = Δtorque - J Δω̇, J the rigid inertia, for as long as the two machines' axes stay within 2 % of their

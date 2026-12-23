@@ -865,6 +865,20 @@ The faults of `[[fault]]` ([model reference](model-reference.md#fault-injection)
 | A belt a tooth short | EA p / (2.2 travel) = 1136.4 N more | 1136.4 N |
 | A resolver of unequal amplitudes; a velocity loop with 0.3 of its gains | 1.5 mrad 8 times per revolution (4 pole pairs); a setpoint step jumps the torque by 0.3 Kp Δω | 1.51 mrad; 0.3000 Kp Δω, healthy 1.0000 |
 | Seven disturbances in one cycle | the budget closes | 1e-4 J of 123 J unaccounted |
+| A belt on its flange | 0.03 × 300 N × 20 mm / 5 = 0.036 N m at the motor, half at severity 0.5 | 2e-4 N m | `a_belt_on_its_flange_costs_its_friction` |
+| A pulley pushed sideways by half its radial load | ISO 281: P = 0.56 + 1.99 × 0.5 = 1.555 times, the life 3.76 times shorter; at 0.2 of it (under e = 0.22) nothing | 1 % | `a_pulley_out_of_line_loads_its_bearing_sideways` |
+| A belt that steers aside | nothing for 0.2 m, 600 N from 0.4 m, 60 J between them | 1 % | `a_belt_that_steers_aside_climbs_its_flange_and_jams` |
+| Dirt in the teeth of a 20 mm pulley at 5 mm of pitch, 5 : 1 | 5.0265 times per revolution, 0.114 N m | 5 % | `a_dirty_belt_ripples_with_the_teeth_of_its_pulley` |
+| An idler 0.2 mm off, the carriage in the middle | a quarter of 0.4 mm: 0.1 mm | 4 % | `a_bent_idler_moves_the_carriage_by_its_share_of_the_belt` |
+| A bald stretch of belt | slips while it is on the pulley, 7.60 m/s² for 10, and nowhere else | 2 % | `a_bald_stretch_of_belt_slips_only_while_it_is_on_the_pulley` |
+| A clamping plate with 0.5 mm of clearance | 0.5 mm of lost motion | 3 % | `a_loose_clamping_plate_loses_its_clearance_at_a_reversal` |
+| A web in wrinkles; a roll 1 mm off its axis | the dancer at √(81 / 161) = 0.7093 of its frequency; it swings 0.5 mm | 1e-3; 5 % | `a_wrinkled_web_carries_on_half_its_width`, `a_roll_off_its_axis_swings_the_dancer_by_half_its_throw` |
+| A strain wave gear of 100 : 1 that ratchets | whole teeth of π / 100 = 31.4 mrad; per tooth the spring's fall and 0.2 M over the rest | 1e-6 of a tooth; 3e-3 | `a_strain_wave_gear_that_ratchets_leaves_the_joint_off_by_whole_teeth`, `mech` `a_strain_wave_gear_ratchets_by_whole_teeth` |
+| A screw of 21.2 mm root and 1 m bowed by 0.3 mm | 3.94e-3 N m at 300 rad/s, 0.3642 N m at its critical 418.6 rad/s | 3 % | `a_bent_screw_runs_away_at_its_critical_speed` |
+| The gantry's X guide with 50 µm of clearance; its rail bowed by 0.2 mm | Z down by 50 µm; up by 0.2 mm in the middle, 0.141 mm at a quarter | 2 % | `a_guide_with_play_or_a_bow_shows_across_its_travel` |
+| A rail over twice its span | 8 times the sag | 2 % | `a_rail_without_its_support_sags_eight_times_as_far` |
+| Chips on 30 mm of a linear motor's magnets | 0.02 A × 0.03 / 2 of work | 2 % | `chips_on_the_magnets_take_their_drag_over_their_length` |
+| Its air gap closed (1.3 of the attraction), opened (0.7) | the current at 1 / √1.3 = 0.877 and 1 / √0.7 = 1.195 | 1 % | `the_air_gap_moves_the_force_constant_with_the_root_of_the_attraction` |
 | A cable snapped on the planar cable robot | its tension 0 and its strain 1/2 T² l / EA is the row `fault`; the platform leaves its place | 2 % | `a_snapped_cable_holds_nothing_and_its_strain_is_the_fault_row` |
 | A link of the SCARA bent by 0.02 rad | the flange at 0.1625 (1 + e^(0.02 i)) and 0.275 turned by 0.02 more, 5 to 8.75 mm off | 0.02 mm | `a_bent_link_puts_the_flange_off_by_its_kink_times_the_lever` |
 | The six-axis arm's forearm broken in its middle | the masses beyond times g and their heights are the row `fault`; the piece falls g t² / 2 = 0.110 m in 0.15 s | 0.02 J, 1 mm | `a_broken_link_drops_what_it_carried_and_books_its_energy` |

@@ -999,6 +999,7 @@ budget-fault = Fault: stored energy that went with a failed part, friction of a 
 error-fault-unknown-part = A fault names a part this machine does not have: { $arg }
 error-fault-unknown-kind = This part has no such kind of fault: { $arg }
 error-fault-not-this-motor = This kind of motor has no such fault: { $arg }
+error-fault-needs-cross-axis = This guide's error shows across its travel, and the machine has no other linear axis to show it on: { $arg }
 error-fault-needs-elastic = This fault is an error of the drive train, which has to give for it, and the machine has to take a force at its carriage: { $arg }
 error-fault-too-fast = This fault comes back faster at the motor's top speed than the time step resolves, and would show as a slow ripple that is not there; take a smaller step or another geometry: { $arg }
 error-fault-no-such-plant = The machine cannot be built with what this fault makes of its values: { $arg }

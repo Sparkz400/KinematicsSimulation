@@ -430,3 +430,80 @@ cable_anchor_shift_at_full_m = 0.03
 # How much larger a winch's drum is with the cable lying on its own turns, at severity 1: 0.08. One layer of a 2 mm rope adds its
 # diameter to a drum of 25 mm radius. [estimate], bounds 0.02 to 0.2.
 drum_radius_added_at_full = 0.08
+
+# --- Belts: flanges, tracking, dirt, a bad stretch ---
+
+# The friction of a belt that has wandered against its pulley's flange at severity 1, as a share of its pretension, at the pulley's
+# radius: a side force of a tenth of the pretension (a toothed belt's tracking force) times 0.3, polyurethane on steel. [estimate], bounds
+# 0.005 to 0.15.
+flange_side_friction_at_full = 0.03
+
+# The travel from where it runs true over which a belt on a badly crowned or tilted pulley steers up to the flange at severity 1, m: a
+# belt moves aside by the tilt's tangent times its travel, 1 mm of clearance at 5 mm a metre (0.3 degrees). [estimate], bounds 0.02 to 5.
+tracking_touch_travel_m = 0.2
+
+# The drag of the belt when it has climbed the flange, as a multiple of its pretension: the edge rides on the rim and the teeth out of
+# their gaps. [estimate], bounds 0.5 to 10.
+tracking_jam_at_full = 2.0
+
+# The torque that swings with every tooth of the pulley as a belt full of oil and dust meshes, at severity 1, as a share of the motor's
+# peak torque. [estimate], bounds 0.005 to 0.1.
+tooth_mesh_ripple_at_full = 0.03
+
+# The throw of a bent or eccentric idler shaft at severity 1, m: 0.2 mm; the belt round it is longer and shorter by twice that. [estimate],
+# bounds 2e-5 to 1e-3.
+idler_runout_at_full_m = 0.0002
+
+# What the pulley still passes while a stretch of belt with its teeth sheared off lies on it, at severity 1, as a share of the motor's peak
+# torque, and how long the stretch is, m (six teeth of 5 mm). [estimate], bounds 0.005 to 0.5 and 0.01 to 0.2.
+bald_spot_torque_share_at_full = 0.05
+bald_spot_width_m = 0.03
+
+# The way a belt's clamping plate has on the carriage at severity 1 before its screws stop it, m: the clearance of an M5 screw in its
+# 5.5 mm hole. [estimate], bounds 5e-5 to 2e-3.
+clamp_plate_play_at_full_m = 0.0005
+
+# The side load a pulley out of line, or a belt on its flange, puts on its bearing at severity 1, as a share of the belt's radial pull.
+# [estimate], bounds 0.05 to 1.
+belt_side_load_at_full = 0.5
+
+# The share of a wrinkled web's width that carries its tension at severity 1. [estimate], bounds 0.2 to 0.9.
+web_width_carrying_at_full = 0.5
+
+# How far a roll's core sits off its shaft's axis at severity 1, m: 1 mm. [estimate], bounds 1e-4 to 5e-3.
+roll_eccentricity_at_full_m = 0.001
+
+# --- Strain wave gears ---
+
+# The torque at which a strain wave gear's teeth ride over each other (ratcheting), at severity 1, as a share of what the motor's peak torque
+# puts on it: a flexspline worn, or set off its centre when it was mounted, lets go below its rating. [estimate], bounds 0.1 to 1.5; what
+# the teeth still pass on the way to the next mesh, as a share of that torque. [estimate], bounds 0.05 to 0.6.
+ratcheting_torque_share_at_full = 0.5
+ratcheting_torque_riding = 0.2
+
+# --- Screws, guides, linear motors ---
+
+# How far a bent screw's middle runs out at severity 1, m: 0.3 mm (0.6 mm on the dial gauge). [estimate], bounds 5e-5 to 2e-3. And the
+# damping ratio of the shaft's first bending mode in its nut and bearings. [estimate], bounds 0.005 to 0.1.
+screw_bow_at_full_m = 0.0003
+screw_whirl_damping = 0.03
+
+# The clearance of a guide that has lost its preload, either way from the middle, at severity 1, m. [estimate], bounds 5e-6 to 1e-3.
+guide_play_at_full_m = 5e-5
+
+# How far a rail stands off its straight line in the middle of its travel at severity 1, m. [estimate], bounds 1e-5 to 2e-3.
+rail_bow_at_full_m = 0.0002
+
+# What a rail that has lost a support keeps of its bending stiffness at severity 1: it spans twice the length, and a beam sags with the cube
+# of its span, 1 / 2^3. [estimate], bounds 0.05 to 0.6 (a rail on more supports than two is held by its neighbours too).
+rail_stiffness_left_at_full = 0.125
+
+# The drag of iron chips on a linear motor's magnets, in the gap, at severity 1, as a share of the magnets' attraction, and how long the
+# place is, m. [estimate], bounds 0.002 to 0.2 and 0.005 to 0.1.
+chips_drag_at_full = 0.02
+chips_width_m = 0.03
+
+# What a linear motor's magnets keep of their attraction where the air gap has opened, at severity 1. The attraction goes with the square of
+# the field and the force constant with the field, so the motor keeps the root of it (as it gains the root of `attraction_up_at_full`).
+# [estimate], bounds 0.4 to 0.95.
+attraction_left_at_full = 0.7

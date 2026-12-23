@@ -7,6 +7,8 @@
 #   shape = "wave"    A sin(n theta): gives back what it takes
 #   shape = "bump"    one swing up and down within `disturbance_bump_share` of each period, nothing in between: no net work
 #   shape = "drag"    A (1 + cos(n theta)) / 2 against the motion: takes A / 2 on the mean
+#   shape = "whirl"   a bowed shaft (A its bow, m) that swings out towards its critical speed, and the drag its damping makes of that
+#   With `lever` (a radius on the gearbox's output) and `base` a force, A is that force's torque at the motor.
 # Along an axis (`width`, the law of the length of the spot; its middle is the fault's `position_m`, by default the middle of the axis):
 #   shape = "spot"    friction F sin^2(pi u) against the motion over the spot
 #   shape = "jolt"    a force F sin(2 pi u) over the spot, no net work
@@ -14,6 +16,13 @@
 #   shape = "step"    the carriage stands E further ahead beyond the spot than before it
 #   shape = "cyclic"  E sin(2 pi (x - x0) / width) ahead, all along the travel
 #   shape = "slope"   E (x - x0) ahead (E in m per m)
+#   shape = "climb"   friction F from the travel `width` / severity on either side of x0, whole after as much again: a belt that steers
+#                     to one side until it rides up the flange
+#   shape = "runout"  2 E sin(2 pi (x - x0) / width) times the share of the belt's loop between the motor's pulley and the carriage
+#   shape = "bow"     E sin(pi u) ahead over the whole travel
+#   shape = "play"    the drive train's deflection d itself within +- E, and E beyond: a clearance
+# `turn_of` is a radius whose circumference is the `width`. `across = true`: the place is the axis's own, and what stands off is every
+# other linear axis (a guide that is not straight, or has clearance, shows across its travel).
 
 [[disturbance]]
 part = "bearing"
@@ -256,3 +265,68 @@ kind = "lead_error"
 law = "screw_lead_error_m_m"
 shape = "slope"
 needs = ["screw.lead_m", "screw_?.lead_m"]
+
+[[disturbance]]
+part = "belt"
+kind = "flange_rub"
+law = "flange_side_friction_at_full"
+shape = "drag"
+order = "steady"
+base = ["belt.pretension_n"]
+lever = "geometry.pulley_radius_m"
+
+[[disturbance]]
+part = "belt"
+kind = "tracking_off"
+law = "tracking_jam_at_full"
+shape = "climb"
+width = "tracking_touch_travel_m"
+base = ["belt.pretension_n"]
+
+[[disturbance]]
+part = "belt"
+kind = "contaminated"
+law = "tooth_mesh_ripple_at_full"
+shape = "wave"
+order = "pulley_tooth"
+needs = ["belt.tooth_pitch_m"]
+
+[[disturbance]]
+part = "idler"
+kind = "runout"
+law = "idler_runout_at_full_m"
+shape = "runout"
+turn_of = "idler.radius_m"
+needs = ["idler.radius_m"]
+
+# A bowed screw shaft: what it takes of the drive grows with the cube of the speed and runs away at the shaft's critical speed.
+[[disturbance]]
+part = "screw"
+kind = "bent"
+law = "screw_bow_at_full_m"
+shape = "whirl"
+order = "output"
+needs = ["screw.length_m", "screw_?.length_m"]
+
+# A guide that has lost its preload: what stands across its travel moves by the clearance before its rail holds it.
+[[disturbance]]
+part = "guide"
+kind = "play"
+law = "guide_play_at_full_m"
+shape = "play"
+across = true
+
+[[disturbance]]
+part = "guide"
+kind = "rail_bowed"
+law = "rail_bow_at_full_m"
+shape = "bow"
+across = true
+
+[[disturbance]]
+part = "linear_motor"
+kind = "chips"
+law = "chips_drag_at_full"
+shape = "spot"
+width = "chips_width_m"
+base = ["linear_motor.attraction_force_n"]

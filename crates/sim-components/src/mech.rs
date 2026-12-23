@@ -1373,7 +1373,8 @@ impl Gearbox {
 
     /// The most the train passes at the output before something in it slips (`loose`), infinite where nothing is.
     fn slip_limit(&self) -> f64 {
-        self.loose.limit * self.ratio.abs()
+        let share = if self.loose.rides() { self.loose.ride } else { 1.0 };
+        share * self.loose.limit * self.ratio.abs()
     }
 
     /// The flanks' own K1, k_f = K1 / (1 - c K1) (K1 itself without a series spring), and the torque T_b = k_f b / 2 at
@@ -1450,8 +1451,23 @@ impl Gearbox {
         let (x, limit) = (Self::contact(twist, e), self.slip_limit());
         let fell_from = std::mem::take(&mut self.loose.fell_from) * self.ratio.abs();
         // A limit that fell: what stood up to the old one goes with the springs' energy (`Loose::fell_from`).
-        let end = self.holds(rotor_angle, x, u, limit);
-        let from = if fell_from > limit { self.holds(rotor_angle, x, u, fell_from) } else { end };
+        let mut end = self.holds(rotor_angle, x, u, limit);
+        let mut from = if fell_from > limit { self.holds(rotor_angle, x, u, fell_from) } else { end };
+        let (pitch, was) = (self.loose.tooth, self.loose.slipped);
+        let mut left_mesh = false;
+        if self.loose.ride > 0.0 && pitch > 0.0 && x != end {
+            // A gear that ratchets: its teeth part at the limit and catch again at the next ones, a whole tooth on.
+            let (rides, teeth) = (self.loose.rides(), was / pitch);
+            let next = if x > end { (teeth + 1e-9).floor() + 1.0 } else { (teeth - 1e-9).ceil() - 1.0 } * pitch;
+            if (was + x - end - next) * (x - end) >= 0.0 {
+                end = x - (next - was);
+                from = if from.abs() < end.abs() { end } else { from };
+                // (Exactly there, so that they are in mesh.)
+                self.loose.slipped = next - (x - end);
+            } else {
+                left_mesh = !rides;
+            }
+        }
         let here = self.at(self.nut(rotor_angle));
         let friction = |x: f64| here.hysteresis_torque(x, 0.0).0;
         let store = |x: f64, z: f64| {
@@ -1472,6 +1488,9 @@ impl Gearbox {
         }
         self.loose.heat += heat;
         self.loose.slipped += x - end;
+        if left_mesh {
+            self.loose.fell_from = self.loose.limit;
+        }
     }
 
     /// The contact twist at which springs, hysteresis and the Maxwell arm at its state `u` hold `limit` where they stand beyond
@@ -2265,6 +2284,26 @@ preload_n = 200.0
         assert!((t.output - 1e4 * 1e-4).abs() < 1e-9 && (t.rotor - t.output / 5.0).abs() < 1e-12);
         assert!((g.static_twist(1.0) - (1e-4 + 4e-4)).abs() < 1e-15);
         assert!((g.torque(5.0 * g.static_twist(-2.0), 0.0, 0.0, 0.0).output + 2.0).abs() < 1e-9);
+    }
+
+    /// By hand: a strain wave gear that lets go at 0.4 N m at the motor, M = 2 N m at its output, turned on against a held output. Its spring
+    /// winds up to M, 2e-4 rad, falls to 0.2 M while the teeth ride and catches again a whole tooth on, t = 2e-3 rad, whatever the
+    /// step: after 6.1e-3 rad of twist it has jumped three. A jump takes the spring's fall, (M^2 - (0.2 M)^2) / (2 K1) =
+    /// 1.92e-4 J, and the rest of the tooth at 0.2 M, 0.4 (2e-3 - 1.6e-4) = 7.36e-4 J. Sound (no limit) nothing of it is there.
+    #[test]
+    fn a_strain_wave_gear_ratchets_by_whole_teeth() {
+        let run = |limit: f64| {
+            let mut g = Gearbox { half_backlash: 0.0, ..gearbox() };
+            (g.loose.limit, g.loose.tooth, g.loose.ride) = (limit, 2e-3, 0.2);
+            for step in 0..=30_500 {
+                g.commit(step as f64 * 2e-7 * g.ratio, 0.0);
+            }
+            g.loose
+        };
+        let loose = run(0.4);
+        assert!((loose.slipped - 6e-3).abs() < 1e-12 && !loose.rides(), "{} rad", loose.slipped);
+        assert!((loose.heat / (3.0 * 9.28e-4) - 1.0).abs() < 3e-3, "{} J", loose.heat);
+        assert_eq!((run(f64::INFINITY).slipped, run(f64::INFINITY).heat), (0.0, 0.0));
     }
 
     /// By hand: a hub that holds 0.4 N m at the motor holds 0.4 i at the output. Turned one way against a held output the

@@ -2284,6 +2284,7 @@ impl Controller {
         let Some(drive) = self.drives.get_mut(k) else { return false };
         match kind {
             "magnet_loss" => drive.faults.flux_loss = severity * full,
+            "gap_closed" | "gap_opened" => drive.faults.gap = (1.0 + severity * (full - 1.0)).sqrt() - 1.0,
             "current_limit" => drive.faults.limit_scale = 1.0 - severity * (1.0 - full),
             "encoder_offset" => drive.faults.encoder_offset = severity * full,
             "amplifier_dead_band" => drive.faults.dead_band = severity * full,

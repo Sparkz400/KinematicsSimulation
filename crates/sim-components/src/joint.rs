@@ -108,7 +108,11 @@ impl RotaryJoint {
     ) -> Result<Self, ConfigError> {
         let rotor_inertia =
             cfg.positive("motor.rotor_inertia_kgm2")? + cfg.non_negative("gearbox.inertia_at_input_kgm2")?;
-        let gearbox = Gearbox::from_config(cfg)?;
+        let mut gearbox = Gearbox::from_config(cfg)?;
+        if cfg.get("strain_wave").is_ok() && gearbox.ratio.abs() >= 30.0 {
+            // A flexspline has two teeth fewer than the circular spline and gives i = z / 2: one of its z = 2 i teeth is pi / i.
+            gearbox.loose.tooth = std::f64::consts::PI / gearbox.ratio.abs();
+        }
         Ok(Self {
             coupled: gearbox.is_coupling(),
             gearbox,

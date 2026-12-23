@@ -1290,7 +1290,8 @@ impl Tally {
                 sums.into_load(steps, self.cubic[k].1, load);
             }
             let (cubed, weight) = self.radial_sums[k];
-            load.radial_load_equivalent = self.pulley_radial[k].map(|_| equivalent_load(cubed, weight));
+            let sideways = sim.injection.side_load_factor(k);
+            load.radial_load_equivalent = self.pulley_radial[k].map(|_| sideways * equivalent_load(cubed, weight));
             load.radial_load_peak = self.pulley_radial[k].map(|_| self.radial_peaks[k]);
             let p = sim.control.drive_params_of(k);
             load.winding_rise = p.settled_rise(load.thermal_current, load.iron_loss);
@@ -1734,7 +1735,7 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
-pub const RATINGS_BEYOND_DEFAULT: [&str; 359] = [
+pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     // The strength of struts, welds, bolts and the stand (`strength`).
     "strength",
     "strength.strut",
@@ -2132,6 +2133,27 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 359] = [
     "fault_law.rod_axial_damping_n_s_m",
     "fault_law.cable_anchor_shift_at_full_m",
     "fault_law.drum_radius_added_at_full",
+    "fault_law.flange_side_friction_at_full",
+    "fault_law.tracking_touch_travel_m",
+    "fault_law.tracking_jam_at_full",
+    "fault_law.tooth_mesh_ripple_at_full",
+    "fault_law.idler_runout_at_full_m",
+    "fault_law.bald_spot_torque_share_at_full",
+    "fault_law.bald_spot_width_m",
+    "fault_law.clamp_plate_play_at_full_m",
+    "fault_law.belt_side_load_at_full",
+    "fault_law.web_width_carrying_at_full",
+    "fault_law.roll_eccentricity_at_full_m",
+    "fault_law.ratcheting_torque_share_at_full",
+    "fault_law.ratcheting_torque_riding",
+    "fault_law.screw_bow_at_full_m",
+    "fault_law.screw_whirl_damping",
+    "fault_law.guide_play_at_full_m",
+    "fault_law.rail_bow_at_full_m",
+    "fault_law.rail_stiffness_left_at_full",
+    "fault_law.chips_drag_at_full",
+    "fault_law.chips_width_m",
+    "fault_law.attraction_left_at_full",
 ];
 
 fn at_most(check: &'static str, motor: Option<usize>, value: f64, limit: f64) -> Verdict {

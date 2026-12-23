@@ -999,6 +999,7 @@ budget-fault = Fehler: gespeicherte Energie, die mit einem ausgefallenen Teil ve
 error-fault-unknown-part = Ein Fehler nennt ein Teil, das diese Maschine nicht hat: { $arg }
 error-fault-unknown-kind = Dieses Teil hat keine Fehlerart dieses Namens: { $arg }
 error-fault-not-this-motor = Diese Motorart hat diesen Fehler nicht: { $arg }
+error-fault-needs-cross-axis = Der Fehler dieser Führung zeigt sich quer zu ihrem Weg, und die Maschine hat keine andere Linearachse, an der er sichtbar wäre: { $arg }
 error-fault-needs-elastic = Dieser Fehler ist ein Fehler des Antriebsstrangs, der dafür nachgeben muss, und die Maschine muss eine Kraft am Schlitten aufnehmen: { $arg }
 error-fault-too-fast = Dieser Fehler kommt bei der höchsten Drehzahl des Motors schneller wieder, als der Zeitschritt auflöst, und erschiene als langsame Welligkeit, die es nicht gibt; kleineren Schritt oder andere Geometrie wählen: { $arg }
 error-fault-no-such-plant = Mit den Werten, die dieser Fehler ergibt, lässt sich die Maschine nicht aufbauen: { $arg }

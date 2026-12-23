@@ -6,7 +6,7 @@
 //! speeds and accelerations alone is a level. Where it is none of these, that is said: a wrong place costs more than none.
 
 use crate::analysis::check_cancelled;
-use crate::disturb::Element;
+use crate::disturb::{Element, Shape};
 use crate::pattern;
 use crate::sim::Sim;
 use crate::{Command, CommandError};
@@ -338,7 +338,12 @@ pub fn diagnose(entry: &MachineEntry, cfg: &Config) -> Result<Diagnosis, ConfigE
     let place = place(&sim, &healthy.travel[..together], &|id| of(&healthy, id), &|id| of(&faulty, id));
     let expected = sim.injection.elements.iter().filter_map(|(_, element)| match *element {
         Element::Turn { order: 0.0, .. } => None,
+        // (A shaft that whirls, and a belt that slips over one place, push by the speed and by the load.)
+        Element::Turn { shape: Shape::Whirl, .. } => None,
         Element::Turn { motor, order, .. } => Some(Expected::Turning { motor, order, hz: order * top_hz(motor) }),
+        Element::Gate { .. } => None,
+        // (Along the whole travel, or by the load: no place.)
+        Element::Spot { shape: Shape::Bow | Shape::Play | Shape::Climb | Shape::Runout, .. } => None,
         Element::Spot { axis, at, .. } => Some(Expected::Along { axis, at }),
     });
     Ok(Diagnosis {

@@ -681,6 +681,11 @@ fn set_controller_fault(
     match (crate::inject::drive_of(machine, &fault.part), fault.part.as_str()) {
         (Some(k), _) => control.set_drive_fault(k, &fault.kind, severity, fault.full),
         (None, "supply" | "dc_link") => control.set_supply_fault(&fault.kind, severity, fault.full),
+        // (Its attraction on the guide is the plant's, `wear.toml`.)
+        (None, "linear_motor") if fault.kind.starts_with("gap_") => {
+            let motors = (0..machine.motors().len()).filter(|&k| machine.motor_linear(k));
+            motors.fold(true, |set, k| control.set_drive_fault(k, &fault.kind, severity, fault.full) && set)
+        }
         (None, "load_encoder" | "fieldbus") => control.set_bus_fault(&fault.kind, severity, fault.full),
         _ => return false,
     };
@@ -756,7 +761,7 @@ fn slipped(machine: &dyn Machine) -> Vec<f64> {
 /// stands where that one stands and a limit that is still the same has not fallen.
 fn hand_loose(machine: &mut dyn Machine, old: &dyn Machine) {
     for (l, (_, was)) in machine.loose_mut().into_iter().zip(old.loose()) {
-        *l = sim_core::Loose { end: l.end, geared: l.geared, pin_lever: l.pin_lever, ..*was };
+        *l = sim_core::Loose { end: l.end, geared: l.geared, pin_lever: l.pin_lever, tooth: l.tooth, ..*was };
     }
 }
 
@@ -1792,10 +1797,10 @@ impl Sim {
                 continue;
             }
             match element {
-                &crate::disturb::Element::Turn { motor, order, shape, full, of_peak } => {
-                    let full = if of_peak { full * peak(&self.control, motor) } else { full };
-                    self.loads.turn(motor, order, shape, severity * full);
+                &crate::disturb::Element::Turn { motor, .. } => {
+                    self.loads.turning(element, severity, peak(&self.control, motor));
                 }
+                crate::disturb::Element::Gate { .. } => {}
                 spot => spots.push((severity, spot.clone())),
             }
         }
@@ -1942,8 +1947,8 @@ impl Sim {
 
     /// Sets what the faults in force have loosened in the plant (`Injection::loosen`).
     fn loosen(&mut self, book: bool) {
-        let control = &self.control;
-        self.injection.loosen(self.machine.as_mut(), book, |k| {
+        let (control, angle) = (&self.control, self.motor_angles());
+        self.injection.loosen(self.machine.as_mut(), book, &angle, |k| {
             let p = control.drive_params_of(k);
             p.torque_of(p.max_current)
         });
@@ -2037,7 +2042,7 @@ impl Sim {
                 self.fault_energy += self.machine.energy(&self.state) - before;
             }
         }
-        if moved {
+        if moved || self.injection.gated() {
             // A play that opens lets go of what the spring held in it.
             let before = self.machine.energy(&self.state);
             self.loosen(book);
