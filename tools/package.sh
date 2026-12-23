@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Builds the release binaries and packs them, unsigned, into dist/kinematics-simulation-<version>-linux-x64.tar.gz
+# Builds the binaries (Cargo.toml's profile `ship`) and packs them, unsigned, into dist/kinematics-simulation-<version>-linux-x64.tar.gz
 # with README, licences, docs, the three example configs and THIRD-PARTY-LICENSES.md (see tools/package.ps1).
 # On macOS: kinematics-simulation-<version>-macos-universal.tar.gz, each binary built for arm64 and x86_64 and joined
 # with lipo (needs `rustup target add aarch64-apple-darwin x86_64-apple-darwin`).
@@ -14,19 +14,19 @@ packages="-p sim-app -p sim-cli -p sim-opcua -p sim-fmi"
 if [ "$(uname -s)" = Darwin ]; then
   platform=macos-universal
   fmi=libsim_fmi.dylib
-  mkdir -p "$target/release"
+  mkdir -p "$target/ship"
   for triple in aarch64-apple-darwin x86_64-apple-darwin; do
     # shellcheck disable=SC2086
-    cargo build --release --locked --target "$triple" $packages
+    cargo build --profile ship --locked --target "$triple" $packages
   done
   for file in sim-app sim-cli sim-opcua $fmi; do
-    lipo -create -output "$target/release/$file"       "$target/aarch64-apple-darwin/release/$file" "$target/x86_64-apple-darwin/release/$file"
+    lipo -create -output "$target/ship/$file"       "$target/aarch64-apple-darwin/ship/$file" "$target/x86_64-apple-darwin/ship/$file"
   done
 else
   platform=linux-x64
   fmi=libsim_fmi.so
   # shellcheck disable=SC2086
-  cargo build --release --locked $packages
+  cargo build --profile ship --locked $packages
 fi
 
 name="kinematics-simulation-$version-$platform"
@@ -35,7 +35,7 @@ rm -rf "$stage"
 mkdir -p "$stage/bin" "$stage/configs/t-gantry" "$stage/configs/single-axis"
 
 for file in sim-app sim-cli sim-opcua $fmi; do
-  cp "$target/release/$file" "$stage/bin/"
+  cp "$target/ship/$file" "$stage/bin/"
 done
 cp README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.md "$stage/"
 cp -R docs "$stage/docs"

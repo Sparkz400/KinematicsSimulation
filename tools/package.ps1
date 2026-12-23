@@ -1,4 +1,4 @@
-# Builds the release binaries and packs them, unsigned, into dist/kinematics-simulation-<version>-windows-x64.zip
+# Builds the binaries (Cargo.toml's profile `ship`) and packs them, unsigned, into dist/kinematics-simulation-<version>-windows-x64.zip
 # with README, licences, docs, the three example configs and THIRD-PARTY-LICENSES.md.
 # Run from anywhere: pwsh tools/package.ps1. Honours CARGO_TARGET_DIR.
 $ErrorActionPreference = 'Stop'
@@ -6,7 +6,7 @@ $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
 $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-cargo build --release --locked -p sim-app -p sim-cli -p sim-opcua -p sim-fmi
+cargo build --profile ship --locked -p sim-app -p sim-cli -p sim-opcua -p sim-fmi
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
@@ -16,7 +16,7 @@ if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force "$stage/bin", "$stage/configs/t-gantry", "$stage/configs/single-axis" | Out-Null
 
 foreach ($file in 'sim-app.exe', 'sim-cli.exe', 'sim-opcua.exe', 'sim_fmi.dll') {
-    Copy-Item (Join-Path $target "release/$file") "$stage/bin/"
+    Copy-Item (Join-Path $target "ship/$file") "$stage/bin/"
 }
 Copy-Item README.md, CHANGELOG.md, LICENSE-MIT, LICENSE-APACHE, THIRD-PARTY-LICENSES.md $stage
 Copy-Item -Recurse docs "$stage/docs"

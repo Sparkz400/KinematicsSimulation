@@ -69,8 +69,8 @@ jobs:
           name: package-${{ runner.os }}
           path: |
             dist/*
-            target/release/${{ matrix.fmi }}
-            target/release/sim-cli
+            target/ship/${{ matrix.fmi }}
+            target/ship/sim-cli
 
   # Builds the FMUs from the packaged binaries. Nothing from PyPI here and no write permission; the FMUs are attested
   # in the `release` job.
@@ -88,11 +88,11 @@ jobs:
       - name: FMUs with both binaries
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-          cli=artifacts/package-Linux/target/release/sim-cli
+          cli=artifacts/package-Linux/target/ship/sim-cli
           chmod +x $cli
-          both="--binary artifacts/package-Windows/target/release/sim_fmi.dll --binary artifacts/package-Linux/target/release/libsim_fmi.so"
+          both="--binary artifacts/package-Windows/target/ship/sim_fmi.dll --binary artifacts/package-Linux/target/ship/libsim_fmi.so"
           # The universal dylib serves both Mac architectures from darwin64 (FMI 2.0); it is not run here.
-          mac=artifacts/package-macOS/target/release/libsim_fmi.dylib
+          mac=artifacts/package-macOS/target/ship/libsim_fmi.dylib
           if [ -f $mac ]; then both="$both --binary $mac"; else echo "::warning::no macOS build: FMUs without darwin64"; fi
           mkdir -p fmu
           $cli fmu t-gantry $both --out fmu/t-gantry-$version.fmu
@@ -123,7 +123,7 @@ jobs:
         run: |
           pip install --require-hashes --only-binary :all: -r tools/ci-requirements-fmpy.txt
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-          cli=artifacts/package-Linux/target/release/sim-cli
+          cli=artifacts/package-Linux/target/ship/sim-cli
           chmod +x $cli
           python tools/check_fmu.py $cli artifacts/fmu/t-gantry-$version.fmu t-gantry
           python tools/check_fmu.py $cli artifacts/fmu/single-axis-$version.fmu single-axis

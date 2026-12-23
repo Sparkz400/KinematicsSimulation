@@ -49,7 +49,7 @@ jobs:
           working-directory: crates/sim-py
           manylinux: ${{ matrix.manylinux || 'off' }}
           container: ${{ matrix.container || '' }}
-          args: --release --locked --out dist
+          args: --profile ship --locked --out dist
       # The wheel imports and runs one analysis before it is kept.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
