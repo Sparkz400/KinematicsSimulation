@@ -2275,9 +2275,16 @@ fn fmu_writes_an_fmi3_archive_with_a_folder_per_architecture() {
     assert_eq!(attribute(&root.1, "fmiVersion"), Some("3.0"));
     let model = sim_fmi::Model::with_fmi(MACHINES[0], &text(&files[2].1), "en", 3).unwrap();
     assert_eq!(attribute(&root.1, "instantiationToken"), Some(model.guid.as_str()));
-    // Signed with the second it was written, which the GUID does not count.
+    // Signed with the second it was written and the program's commit, which the GUID does not count: the binary in the
+    // FMU knows neither, and works the GUID out again.
     let (before, dated) = xml.split_once("generationDateAndTime=\"").unwrap();
-    assert_eq!(format!("{before}{}", dated.split_once("\" ").unwrap().1), model.xml);
+    let plain = match sim_build::COMMIT {
+        Some(commit) if sim_build::MODIFIED => dated.replacen(&format!(" ({commit}, modified)"), "", 1),
+        Some(commit) => dated.replacen(&format!(" ({commit})"), "", 1),
+        None => dated.to_string(),
+    };
+    assert_eq!(plain.len() < dated.len(), sim_build::COMMIT.is_some());
+    assert_eq!(format!("{before}{}", plain.split_once("\" ").unwrap().1), model.xml);
     // A file that is no binary of a known architecture; a version that does not exist.
     let fake = dir.join("fake").join("sim_fmi.dll");
     std::fs::create_dir_all(fake.parent().unwrap()).unwrap();

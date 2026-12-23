@@ -226,8 +226,9 @@ impl Model {
         Ok(Self { entry, config_text: config_text.into(), lang: lang.into(), variables, guid, xml, fmi })
     }
 
-    /// The model description with who made the FMU, under which licence, which version of the model it is and when it was
-    /// written: what is given, nothing made up. The GUID stays: it stands for the variables, not for the paper.
+    /// The model description with who made the FMU, under which licence, which version of the model it is, when it was
+    /// written and by which commit of the program: what is given, nothing made up. The GUID stays: it stands for the
+    /// variables, not for the paper, and the FMU's binary, which works it out again, knows no commit.
     pub fn signed(mut self, by: &Signature) -> Self {
         let mut said = format!(r#"generationDateAndTime="{}""#, sim_components::report::now());
         for (name, value) in [("author", &by.author), ("version", &by.version), ("license", &by.licence)] {
@@ -236,6 +237,12 @@ impl Model {
             }
         }
         self.xml = self.xml.replacen("generationTool=", &format!("{said} generationTool="), 1);
+        let (commit, modified) = sim_components::provenance::commit();
+        if !commit.is_empty() {
+            let tool = format!("generationTool=\"sim-fmi {}", env!("CARGO_PKG_VERSION"));
+            let build = format!("{tool} ({commit}{})", if modified { ", modified" } else { "" });
+            self.xml = self.xml.replacen(&tool, &build, 1);
+        }
         self
     }
 
@@ -397,12 +404,7 @@ fn description(
 ) -> Result<String, ConfigError> {
     let v3 = fmi == 3;
     let mut x = String::new();
-    let tool = match sim_components::provenance::commit() {
-        ("", _) => format!("sim-fmi {}", env!("CARGO_PKG_VERSION")),
-        (commit, modified) => {
-            format!("sim-fmi {} ({commit}{})", env!("CARGO_PKG_VERSION"), if modified { ", modified" } else { "" })
-        }
-    };
+    let tool = format!("sim-fmi {}", env!("CARGO_PKG_VERSION"));
     let (name, about) = (escape(entry.id), escape(tr.tr(entry.key)));
     let _ = writeln!(x, r#"<?xml version="1.0" encoding="UTF-8"?>"#);
     if v3 {
