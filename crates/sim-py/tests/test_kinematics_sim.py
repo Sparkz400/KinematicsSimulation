@@ -918,7 +918,7 @@ def test_the_tolerances_are_findings_and_a_bar(tmp_path):
 
 
 def test_the_safety_distance_and_the_cabinet_are_findings(tmp_path):
-    config = ks.Config(FIRST)
+    config = ks.Config(ks.machines()[1]["id"])  # few uncertain values, so the worst stop is found soon
     config["safety.device"] = "scanner"
     config["safety.detection_capability_m"] = 0.07
     found = ks.safety(config, stops=2, report=str(tmp_path / "s.html"))
