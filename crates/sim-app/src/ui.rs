@@ -26,6 +26,7 @@ use toml::Value;
 pub mod cycle;
 mod design;
 pub mod lesson;
+mod precision;
 mod project;
 pub mod schematic;
 mod search_views;
@@ -1464,7 +1465,7 @@ fn path_targets(ui: &mut Ui, model: &Model, panels: PanelState, actions: &mut Ve
     if targets.is_empty() {
         return;
     }
-    egui::CollapsingHeader::new(format!("{} ({})", tr("ui-path"), targets.len())).id_salt("path-targets").show(
+    egui::CollapsingHeader::new(format!("{} ({})", tr("ui-path-targets"), targets.len())).id_salt("path-targets").show(
         ui,
         |ui| {
             ui.label(RichText::new(tr("ui-path-hint")).small().color(dim()));

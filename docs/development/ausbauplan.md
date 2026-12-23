@@ -1,6 +1,6 @@
 # Ausbauplan: vom Prüfwerkzeug zum Auslegungswerkzeug
 
-Stand 22. Dezember 2026, auf `main` e1bc8865 (Version 1.2.0). Gebaut sind die Wellen 0 bis 5, was daraus wurde steht in
+Stand 22. Dezember 2026, auf `main` e1bc8865 (Version 1.2.0). Gebaut sind alle Wellen, 0 bis 7, was daraus wurde steht in
 [PROGRESS.md](PROGRESS.md). Größen sind relativ
 (S, M, L), keine Zeitangaben. Jede Zeile „Schnitt“ ist ein eigener Pull Request, der für sich nützlich ist.
 
@@ -101,8 +101,17 @@ Diese Befunde bestimmen den Entwurf. Sie sind am Code gelesen, die mit „gemess
   ist darin nicht gemessen.
 - **S4:** Gestänge und Scheren stehen in einer Maschinendatei allein als eigene Maschine. Der Arm-Knoten macht es ebenso.
 
-**Stand:** Wellen 0 bis 5 sind gebaut ([PROGRESS.md](PROGRESS.md)). Abweichung in Welle 3: Das SCARA im Programm hat keine Größengesetze,
+**Stand:** Alle Wellen sind gebaut ([PROGRESS.md](PROGRESS.md)). Abweichung in Welle 3: Das SCARA im Programm hat keine Größengesetze,
 weil seine Längen in der URDF stehen; das aus Gelenkknoten (`machines/scara.toml`) hat sie seit Welle 4.
+
+**Abweichungen in Welle 6:** F2 liest DXF selbst statt über die Kiste `dxf`; der Rahmen des Werkstücks steht in `[program]`. Die Projektdatei
+heißt `project.toml`, mit englischen Schlüsseln wie alle anderen. Die Verwaltungsschale folgt den Vorlagen 4.0, 2.0, 1.1 und 1.1 der IDTA, nicht
+den im Plan genannten älteren; in der App gibt es sie nicht.
+
+**Abweichungen in Welle 7:** A2: Das Pressen ist eine Tabelle `press` an einem gewöhnlichen Segment, dazu kam die Prüfung `press-margin`. A3:
+Über einem Zehntel der Breite fällt die Prüfung durch, statt „nicht beurteilbar“ zu sagen; Quelle ist die Neufassung von NASA SP-106 durch
+Dodge. H2: nur die Mechanik; Verstärkungen und Takte der Regler stehen als Zahlen daneben. H3: J ist eine Matrix über alle Achsen, und wird ein
+Takt schlechter, lernt es tiefer weiter. H4: Steifigkeiten haben keinen Schalter; ihr Balken kommt aus dem Lauf mit doppelter Steifigkeit.
 
 **Abweichungen in Welle 1:** Die Armdämpfungen gehen mit L^0,5 und L^−1,5 (gleiches Dämpfungsmaß bei fester Ellbogenmasse), nicht mit L
 und 1/L. Die Knickprüfung der Unterarme ist nicht gebaut: In jeder erlaubten Größe bleibt mindestens die 2,5-fache Reserve. F1 hat

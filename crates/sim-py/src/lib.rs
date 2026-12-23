@@ -2278,6 +2278,8 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(design::capability, m)?)?;
     m.add_function(wrap_pyfunction!(design::cad, m)?)?;
     m.add_function(wrap_pyfunction!(design::linearise, m)?)?;
+    m.add_function(wrap_pyfunction!(design::error_budget, m)?)?;
+    m.add_function(wrap_pyfunction!(design::learn, m)?)?;
     m.add_function(wrap_pyfunction!(aas, m)?)?;
     m.add_function(wrap_pyfunction!(design::line, m)?)?;
     m.add_function(wrap_pyfunction!(design::urdf_as_machine_file, m)?)?;

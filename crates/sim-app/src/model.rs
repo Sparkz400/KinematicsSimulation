@@ -176,6 +176,8 @@ pub struct Inputs {
     /// profile; "" for none.
     pub parts: [String; PARTS.len()],
     pub stand: StandForm,
+    /// What a cycle's error is learnt from, and how (`sim_components::learn`).
+    pub learn: sim_components::learn::Settings,
     pub line: crate::line::LineForm,
     pub project: crate::project::ProjectForm,
     /// The "New machine" dialog while it is open (`new_machine::NewMachine`).
@@ -1389,6 +1391,7 @@ impl Model {
                 config_file: String::new(),
                 parts: Default::default(),
                 stand: StandForm::default(),
+                learn: Default::default(),
                 line: Default::default(),
                 project: Default::default(),
                 new_machine: None,

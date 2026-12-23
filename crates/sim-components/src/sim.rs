@@ -232,6 +232,8 @@ pub struct Sim {
     pub part_heating: bool,
     /// Whether the machine's friction and losses follow the parts' rises (effects.thermal_feedback).
     pub thermal_feedback: bool,
+    /// A correction learnt for the cycle's passes or the path (`learn`), added to the position setpoints. Not in a snapshot.
+    pub learned: Option<crate::learn::Playing>,
     /// effects.thermal_warm_start: the cycle analysis measures its pass with the windings and parts at the rises they
     /// settle at (`analysis::analyse_cycle_with`), not from cold.
     pub warm_start: bool,
@@ -803,6 +805,7 @@ impl Sim {
             heated,
             part_heating,
             thermal_feedback: cfg.bool("effects.thermal_feedback")?,
+            learned: None,
             warm_start: warm_start(cfg)?,
             losses: Vec::new(),
             space: crate::space::given(cfg)?,
@@ -1159,6 +1162,9 @@ impl Sim {
     }
 
     pub fn command(&mut self, command: Command) -> Result<(), CommandError> {
+        if let (Some(l), Command::Trajectory(_)) = (&mut self.learned, &command) {
+            l.origin = Some(self.step);
+        }
         let planner = self.model.as_deref().unwrap_or(self.machine.as_ref());
         self.control.command(command, planner)
     }
@@ -1313,7 +1319,20 @@ impl Sim {
         self.set_loads();
         self.mirror_model();
         let planner = self.model.as_deref().unwrap_or(self.machine.as_ref());
+        let (before, per) = (self.control.cycle_passes(), self.control.profile_steps());
+        if let Some(l) = self.learned.as_ref().filter(|_| self.step.is_multiple_of(per)) {
+            l.offsets(self.step, per, &mut self.control.setpoint_offset);
+        }
         self.control.update(self.step, planner, &self.state, &mut self.torque);
+        if let Some(l) = &mut self.learned {
+            let now = self.control.cycle_passes();
+            // A path's origin is its command's. A stopped cycle has no pass.
+            if !self.control.busy() {
+                l.origin = None;
+            } else if now != before && now >= 2 {
+                l.origin = Some(self.step);
+            }
+        }
         self.unmirror_model();
         // A pick the machine cannot make where the tool really is (a hook block that hangs inside the payload) is
         // refused as the cycle's segment is at load (`Machine::refuses_pick`), as the grip starts: the step the machine

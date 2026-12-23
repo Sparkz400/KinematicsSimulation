@@ -10,6 +10,8 @@ use crate::line;
 use crate::model::{Curves, Inputs, Job, Message, Table, short};
 use sim_components::analysis::{Progress, Verdict, utilisation};
 use sim_components::catalog::{self, Candidate, Drives, Options, vendor_of};
+use sim_components::error_budget::{Budget, budget};
+use sim_components::learn::{Learned, learn};
 use sim_components::order::{Grid, Ordered, Placement, best_order, best_place};
 use sim_components::search::{self, KinematicsRow, Task, TransmissionSweep};
 use sim_components::stand::{Choice, beam_choices, stand_choices};
@@ -550,6 +552,9 @@ pub enum ViewJob {
     Map,
     /// Where the cycle's time goes and which single change helps (`why::answer`).
     Why,
+    /// What the tool's error is made of (`error_budget`), and learning it away over the passes (`learn`).
+    ErrorBudget,
+    Learn,
     /// The cycle's jobs in the best order, and the best place of its task (`order`).
     Order,
     Place,
@@ -573,6 +578,8 @@ enum Done {
     LineRecord(Box<line::Recorded>),
     Profiles(bool, Vec<Choice>),
     Why(Answer),
+    ErrorBudget(Budget),
+    Learn(Box<(Learned, Vec<Verdict>)>),
     Order(Ordered),
     Place(Placement),
     Design(Box<Designed>),
@@ -591,6 +598,8 @@ pub struct Views {
     pub kinematics: Option<(Config, Vec<KinematicsRow>, Vec<bool>)>,
     pub map: Option<(Config, MoveMap)>,
     pub why: Option<(Config, Answer)>,
+    pub error_budget: Option<(Config, Budget)>,
+    pub learned: Option<(Config, Learned, Vec<Verdict>)>,
     pub order: Option<(Config, Ordered)>,
     pub place: Option<(Config, Placement)>,
     pub design: Option<Designed>,
@@ -638,6 +647,13 @@ impl Views {
             ViewJob::Kinematics => compare(entry, &config, &inputs).map(Done::Kinematics),
             ViewJob::Map => move_map(entry, &config, &inputs.map, progress).map(Done::Map),
             ViewJob::Why => why::answer(entry, &config).map(Done::Why).map_err(refused),
+            ViewJob::ErrorBudget => budget(entry, &config).map(Done::ErrorBudget).map_err(refused),
+            ViewJob::Learn => learn(entry, &config, inputs.learn)
+                .and_then(|l| {
+                    let load = sim_components::learn::analysed(entry, &config, &l)?;
+                    Ok(Done::Learn(Box::new((l, sim_components::analysis::verdicts(&config, &load)?))))
+                })
+                .map_err(refused),
             ViewJob::Order => best_order(entry, &config).map(Done::Order).map_err(refused),
             ViewJob::Place => {
                 best_place(entry, &config, inputs.task.goal, Grid::default()).map(Done::Place).map_err(refused)
@@ -698,6 +714,8 @@ impl Views {
                 }
                 Ok(Done::Map(map)) => self.map = Some((config, map)),
                 Ok(Done::Why(answer)) => self.why = Some((config, answer)),
+                Ok(Done::ErrorBudget(found)) => self.error_budget = Some((config, found)),
+                Ok(Done::Learn(found)) => self.learned = Some((config, found.0, found.1)),
                 Ok(Done::Order(found)) => self.order = Some((config, found)),
                 Ok(Done::Place(found)) => self.place = Some((config, found)),
                 Ok(Done::Profiles(beam, found)) => self.profiles = Some((config, beam, found)),

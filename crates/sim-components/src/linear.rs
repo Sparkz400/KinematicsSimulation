@@ -93,6 +93,29 @@ fn read(machine: &dyn Machine, s: &[f64]) -> Vec<f64> {
     [angle, speed, place, rate].concat()
 }
 
+fn switch_off(cfg: &mut Config, friction: Friction) -> Result<(), ConfigError> {
+    let switches = switches(cfg)?;
+    let off = |name: &str| {
+        CLOSED.contains(&name) || friction == Friction::None && (name.ends_with("friction") || PASSING.contains(&name))
+    };
+    for name in switches.iter().filter(|n| off(n)) {
+        cfg.set(&format!("effects.{name}"), false.into())?;
+    }
+    Ok(())
+}
+
+/// The switches of `cfg`'s effects.
+pub(crate) fn switches(cfg: &Config) -> Result<Vec<String>, ConfigError> {
+    Ok(cfg.get("effects")?.as_table().into_iter().flat_map(|t| t.keys().cloned()).collect())
+}
+
+/// `cfg` for a measurement of a machine in motion at rest: no friction to hold it, no play to stand in.
+pub(crate) fn in_motion(cfg: &Config) -> Result<Config, ConfigError> {
+    let mut cfg = cfg.clone();
+    switch_off(&mut cfg, Friction::None)?;
+    Ok(cfg)
+}
+
 /// The linear model of `cfg`'s machine at `pose` (`None`: its start pose).
 pub fn linearise(
     entry: &MachineEntry,
@@ -101,13 +124,7 @@ pub fn linearise(
     friction: Friction,
 ) -> Result<Linear, ConfigError> {
     let mut cfg = crate::catalog::resolve(entry, cfg)?;
-    let switches: Vec<String> = cfg.get("effects")?.as_table().into_iter().flat_map(|t| t.keys().cloned()).collect();
-    let off = |name: &str| {
-        CLOSED.contains(&name) || friction == Friction::None && (name.ends_with("friction") || PASSING.contains(&name))
-    };
-    for name in switches.iter().filter(|n| off(n)) {
-        cfg.set(&format!("effects.{name}"), false.into())?;
-    }
+    switch_off(&mut cfg, friction)?;
     let machine = (entry.build)(&cfg)?;
     let machine = machine.as_ref();
     let pose = match pose {
@@ -191,6 +208,25 @@ pub fn linearise(
     })
 }
 
+/// The x of A x = B, B's columns behind A's in `rows`, by Gauss with pivots; `None` for a singular A.
+pub(crate) fn solve(mut rows: Vec<Vec<Complex>>) -> Option<Vec<Vec<Complex>>> {
+    let (n, width) = (rows.len(), rows.first()?.len());
+    for k in 0..n {
+        let p = (k..n).max_by(|&i, &j| abs(rows[i][k]).total_cmp(&abs(rows[j][k])))?;
+        rows.swap(k, p);
+        if abs(rows[k][k]) == 0.0 {
+            return None;
+        }
+        for i in (0..n).filter(|&i| i != k) {
+            let f = div(rows[i][k], rows[k][k]);
+            for j in k..width {
+                rows[i][j] = sub(rows[i][j], mul(f, rows[k][j]));
+            }
+        }
+    }
+    Some((0..n).map(|k| rows[k][n..].iter().map(|b| div(*b, rows[k][k])).collect()).collect())
+}
+
 /// An id as it may stand in a script: a machine file's ids are its writer's text, and a line break or a quote in one would
 /// end the comment or the string it stands in.
 fn plain(id: &str) -> String {
@@ -203,31 +239,15 @@ impl Linear {
     pub fn response(&self, output: usize, input: usize, hz: f64) -> Option<Complex> {
         let (n, m) = (self.states.len(), self.inputs.len());
         let w = std::f64::consts::TAU * hz;
-        // Gauss with the right side as the last column.
-        let mut rows: Vec<Vec<Complex>> = (0..n)
+        let rows: Vec<Vec<Complex>> = (0..n)
             .map(|i| {
                 let own = |j: usize| [-self.a[i * n + j], if i == j { w } else { 0.0 }];
                 (0..n).map(own).chain([[self.b[i * m + input], 0.0]]).collect()
             })
             .collect();
-        for k in 0..n {
-            let p = (k..n).max_by(|&i, &j| abs(rows[i][k]).total_cmp(&abs(rows[j][k])))?;
-            rows.swap(k, p);
-            if abs(rows[k][k]) == 0.0 {
-                return None;
-            }
-            for i in 0..n {
-                if i != k {
-                    let f = div(rows[i][k], rows[k][k]);
-                    for j in k..=n {
-                        rows[i][j] = sub(rows[i][j], mul(f, rows[k][j]));
-                    }
-                }
-            }
-        }
-        let x = |k: usize| div(rows[k][n], rows[k][k]);
+        let x = solve(rows)?;
         Some((0..n).fold([self.d[output * m + input], 0.0], |sum, k| {
-            let part = mul([self.c[output * n + k], 0.0], x(k));
+            let part = mul([self.c[output * n + k], 0.0], x[k][0]);
             [sum[0] + part[0], sum[1] + part[1]]
         }))
     }

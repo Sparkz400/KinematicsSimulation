@@ -1309,6 +1309,21 @@ Tests in [`sim-machines/tests/press.rs`](../crates/sim-machines/tests/press.rs),
 | Gain at which the swing of the force starts to grow on 1e6 N/m | where the margin is 0 | dies away at +10°, grows at −10° |
 | Dead time 4 ms at 20 rad/s | 90° − 4.58° | 85.4° |
 
+## Hand calculations: linear model, learning, error budget
+
+Tests in [`linear.rs`](../crates/sim-machines/tests/linear.rs), [`learn.rs`](../crates/sim-machines/tests/learn.rs) and
+[`error_budget.rs`](../crates/sim-machines/tests/error_budget.rs) of sim-machines, and in [`learn.rs`](../crates/sim-components/src/learn.rs).
+
+| Quantity | By hand | Simulated |
+| --- | --- | --- |
+| Belt axis, motor torque to motor and tool, 5 to 500 Hz | the two-mass formula | within 3 %, the sweep within 2 % |
+| What a pass leaves of a harmonic, first-order loop | abs(Q (1 − g J′/J)) | 1e-12 |
+| Two axes, the first dragging the second by half, taken for uncoupled | 0.5 | 1e-12 |
+| Belt stretch at 10 m/s² | a / ω² | within 6 % |
+| Gearbox twist, 6 kg at 20 mm on 1e4 N m/rad | 2.4 µm | within 8 % |
+| Play 8.7e-4 rad at 20 mm | 8.7 µm | within 1 % |
+| Screw 10 K warm, 20 µm/m pitch error, at the stop | 11.5e-6 · 10 · x, 20e-6 · x | 1 nm |
+
 ## What is not validated
 
 - **The delta picker D3's geometry, masses and stiffnesses.** Autonox keeps them behind a registration; the arm lengths are scaled from Williams' estimate of an ABB IRB 360, the masses estimated. Its cycle time is compared with ABB's and Omron's printed figures, not asserted (they round the corners and run faster). Its forearms are rigid rods (their spin about their own axis with an estimated inertia), its upper arms' bending stiffnesses (in and out of their planes) estimates for a carbon tube; neither is compared with a measured delta.

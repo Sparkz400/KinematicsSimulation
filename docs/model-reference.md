@@ -2706,6 +2706,47 @@ efficiency with them. Play (`gearbox_backlash`, `gearbox_lost_motion`, `amplifie
 motor stands in the middle of it, joined to nothing. States joined to no other are left out. On the belt axis the model gives the
 two-mass formula worked out by hand within 3 % from 5 to 500 Hz and the simulated sweep (`sweep`) within 2 %.
 
+## Error budget
+
+Source: [`error_budget.rs`](../crates/sim-components/src/error_budget.rs)
+
+The error e = planned tool − tool of one repeated pass, at the stop with the largest mean over the second half of its dwell and at the largest
+error of a move. It is a vector over the machine's axes in m; where axes turn too, the way of the tool's point; of a single turning axis
+in rad. Each bar is taken along the error's own direction n, so bars add with their signs: |e| = following + Σ causes + rest.
+
+- A cause with a switch: e·n less that of the pass without the effect. A stiffness has none: with k doubled a deflection F/k halves, so the bar
+  is twice what doubling takes away.
+- Following: what the motors lag in a pass with every switched cause off. Heat and pitch error move an axis against its encoder without
+  touching the dynamics and are added exactly.
+- Without a sign, over the pass: encoder steps, noise, and the swing about the mean at the stop; added in squares.
+- The second way: half the play times the tool's way per motor turn; a count's spread q/√12 the same way; for compliances the
+  deflection under weight (`Machine::equilibrium`) and under inertia, from the linear model between 1 and 3 Hz per acceleration. It leaves out
+  friction and process forces.
+
+On the belt axis at 10 m/s²: belt a/ω², gearbox twist M r/K and play φ r/2 by hand within 6, 8 and 1 %
+([`error_budget.rs`](../crates/sim-machines/tests/error_budget.rs)).
+
+**Limits.** One cause at a time against the full machine: a strongly non-linear pair (friction and play at a stop) leaves a large rest.
+
+## Learning control
+
+Source: [`learn.rs`](../crates/sim-components/src/learn.rs), the correction played in `Sim::step`
+
+u₊ = Q (u + g J⁻¹ e), over the pass as one period, bin by bin of its Fourier series. J(ω) is the closed loop from the setpoints to what the source
+reads, a matrix over the axes since one axis's step moves the others, measured by a small step of every axis's setpoint at places of the
+pass; J⁻¹ is that of their mean. Q is a low-pass without phase. At each frequency a pass leaves at most σ_max(Q (1 − g J' J⁻¹)) of the
+error, J' the loop at the worst of the places; the corner is lowered until that is at most 0.9 everywhere, and a gain for which no
+corner does it is refused. A rad of a turning axis counts as 0.1 m beside one in m, there and in the choice of the best pass.
+
+What is measured is linear; the run is not. A pass that comes out worse than the best (a drive at its torque limit, knocking play)
+lowers the corner to 0.6 of it and goes on from the best; the second in a row ends the learning. The floor is the RMS between two passes without
+correction. By hand: the factor of a first-order loop per harmonic, and two axes that drag each other (0.5); in
+[`sim-machines/tests/learn.rs`](../crates/sim-machines/tests/learn.rs) the belt axis (encoder error 15 → 1.1 µm, the tool unmoved at 38 →
+43 µm; from the tool 38 → 0.3 µm) and an arm.
+
+**Limits.** The correction holds for this cycle and this load. Disturbances that differ from pass to pass stay. Whether a real drive takes a
+table of additive setpoints is up to its controller.
+
 ## Pressing and fixed stops
 
 Source: [`press.rs`](../crates/sim-components/src/press.rs), `Controller::press_on`, `at_stop` and `press_margin` in [`control.rs`](../crates/sim-components/src/control.rs), `Sim::pushes` in [`sim.rs`](../crates/sim-components/src/sim.rs)
@@ -2733,7 +2774,7 @@ Source: [`inject.rs`](../crates/sim-components/src/inject.rs) (the schedule), `S
 - **The machine works from what it was built with.** `set_fault(part, kind, severity)` is a setting, not an increment: a
   machine keeps its built values and gives the faulted ones as a function of the severity, so the same severity is the same
   machine whatever came before. After `Sim::restore` and `Sim::reconfigure` the simulation sets every fault again (a rebuilt
-  machine is healthy); the snapshot carries the severities, and the FMU's serialized state is format 9 (it carries the faults themselves, so a state set on another instance has the injected ones).
+  machine is healthy); the snapshot carries the severities, and the FMU's serialized state is format 10 (it carries the faults themselves, so a state set on another instance has the injected ones).
 - **The controller does not know.** With faults in the config and `fault_options.controller_knows` off, the simulation keeps
   a second machine built without them (`model`) and the controller reads that one (`Controller::update`: feedforward, the
   friction it expects, the torque the monitor compares). It is never stepped; before each step it is given what the machine

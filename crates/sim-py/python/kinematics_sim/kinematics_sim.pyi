@@ -389,6 +389,22 @@ def linearise(
     "C", "D" as arrays, the names "states", "inputs", "outputs", "pose", "friction", and "drives" (gains and cycles).
     `path` (.m or .py) writes the MATLAB script or Python module as well, its notes in `lang`."""
 
+def error_budget(config: Config) -> list[dict[str, Any]]:
+    """What the tool's error is made of at the cycle's worst stop and in the worst moment of a move, a dict each: moment,
+    time, pose, total, rest, scatter, and bars (columns cause, random, value, calculated, lever, factor, change)."""
+
+def learn(
+    config: Config,
+    *,
+    source: Literal["encoder", "scale", "tool"] = "encoder",
+    gain: float = 0.7,
+    cutoff_hz: float = 100.0,
+    passes: int = 10,
+    lang: Literal["en", "de"] = "en",
+) -> dict[str, Any]:
+    """Learns a repeated cycle's error away, pass by pass: passes (errors from each source), best, floor, cutoff_hz, factor
+    (what a pass leaves per frequency), table (the correction), verdicts judged with it, sentences."""
+
 def capability(config: Config, *, pose: Sequence[float] | None = None, lang: Literal["en", "de"] = "en") -> dict[str, Any]:
     """What the motors can do at the tool there (default the start pose): columns quantity (velocity, acceleration, force,
     stiffness), unit, x, y, z, least, most (in any direction), and sentences."""

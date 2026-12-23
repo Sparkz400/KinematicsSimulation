@@ -100,6 +100,8 @@ environment) and no `args` does the same.
 | `write_report` | The sizing report as HTML or PDF, into the output folder under a file name ending in `.html` or `.pdf`; `no_check_failed` (until 14 December 2026 `every_check_passed`, which it never said: a check not judged is no failure) |
 | `export_cad` | The machine's bodies as STEP or GLB, into the output folder |
 | `linear_model` | The mechanics as a linear model for MATLAB (.m) or Python (.py), into the output folder |
+| `error_budget` | What the tool's error is made of at the worst stop and in the worst moment of a move, and what one change would bring |
+| `learn_cycle` | A repeated cycle's error learnt away pass by pass, the checks judged with the correction |
 | `export_shell` | The machine as an Asset Administration Shell with its FMU (`.aasx`), into the output folder |
 | `export_fmu` | An FMI 2.0 or 3.0 FMU, into the output folder under a file name ending in `.fmu`, carrying the sim-fmi library the operator set up |
 

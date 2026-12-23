@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 mod design;
 mod help;
 mod line;
+mod precision;
 mod project;
 mod report;
 
@@ -77,7 +78,8 @@ const COMMON: [&str; 17] = [
     "--lang",
 ];
 /// Options without a value.
-const FLAGS: [&str; 13] = [
+const FLAGS: [&str; 14] = [
+    "--curve",
     "--cycle",
     "--time-optimal",
     "--bands",
@@ -419,6 +421,8 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         Some("stand") => &["--table", "--profile", "--at", "--choose", "--write"],
         Some("capability" | "cad") => &["--pose"],
         Some("linearise") => &["--pose", "--friction"],
+        Some("error-budget") => &[],
+        Some("learn") => &["--source", "--gain", "--cutoff-hz", "--passes", "--curve", "--table"],
         Some("line") => &["--repeats", "--time", "--full", "--size", "--write"],
         Some("design") => &[
             "--machines",
@@ -494,6 +498,8 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some("capability") => design::capability(args, tr),
         Some("cad") => cad(args, tr),
         Some("linearise") => linearise(args, tr),
+        Some("error-budget") => precision::error_budget(args, tr),
+        Some("learn") => precision::learn(args, tr),
         Some("urdf") => design::urdf(args),
         Some("line") => line::line(args, tr),
         Some("project") => project::project(args, tr),

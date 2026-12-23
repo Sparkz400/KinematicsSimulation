@@ -1912,6 +1912,11 @@ impl Controller {
         self.conveyor.as_ref().map(|c| (c, self.pass.as_ref()))
     }
 
+    /// Base steps to a profile cycle.
+    pub fn profile_steps(&self) -> u64 {
+        self.n_profile
+    }
+
     /// How often the cycle has started its first segment since the controller was made. The segment index
     /// alone does not tell one pass from the next when the cycle has a single segment.
     pub fn cycle_passes(&self) -> u64 {

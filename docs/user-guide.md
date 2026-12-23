@@ -2264,6 +2264,39 @@ Config file), Python's `linearise` and MCP's `linear_model` give the same.
   stand beside them in `drives`.
 - Check a design made with it on the full model afterwards (`step`, `margins`, `analyze`).
 
+### Where the error comes from
+
+`sim-cli error-budget single-axis` takes the tool's error apart at the cycle's worst stop and in the worst moment of a move: a row per
+cause (play, belt, screw, gearbox twist, friction, ripple, following error, heat, pitch error, the stand …) with its sign, so that the
+rows and the row `rest` add up to the error. The app shows the same as bars in the tab Design, "Where the error comes from".
+
+- `calculated` is a second way to the same figure, from the parts' data without the run. Where the two are far apart, look closer.
+- `lever` and `change` are a run with that value changed: `belt.stiffness_ea_n × 1.5: −20.3 µm`. The largest bar is not always the
+  cheapest to shorten.
+- `rest` is what the causes do to each other: friction that holds the belt stretched counts in both rows. It is shown and not shared out.
+  With a large rest, trust the levers more than the shares.
+- `random` rows (encoder steps, noise, swinging on at the stop) have no sign and are added in squares.
+- On an arm the error is the way of the tool's point in space, whichever joint it comes from.
+
+### Learn a repeated cycle's error away
+
+A machine that repeats its cycle makes the same error every time. `sim-cli learn single-axis` corrects the setpoints after each pass by
+what was wrong in it (iterative learning control) and prints the error after every pass, read three ways side by side.
+
+- `--source encoder` (default) learns from the motors' encoders, which every machine has. They do not see the belt stretch, so the tool
+  may stay as far off as before, or get worse; the columns `tool_…` show it. `--source scale` learns from a scale on the load, `--source
+  tool` from the tool itself, which no machine can: the best there would be.
+- `--gain`, `--cutoff-hz` and `--passes` set how much of the error a pass takes away, up to which frequency, and for how many passes. The
+  program measures the loop first and lowers the frequency until every pass must shrink the error; a gain for which nothing does is
+  refused. `--curve` prints what a pass leaves per frequency.
+- A pass may still be worse than the one before, where a drive reaches its torque limit or play knocks. Then it learns lower from the best
+  pass there was, and the best pass is the result.
+- The checks are judged with the correction: a smaller error does not hide an overloaded gearbox. Exit code 1 where one fails.
+- `--table FILE` writes the correction per axis over the cycle.
+- Only for a cycle that is the same each time: parts at random, a belt without a fixed cadence and `effects.fieldbus_jitter` are refused.
+
+The app has it in the tab Design ("Learn the cycle"), Python as `learn`, MCP as `learn_cycle`.
+
 ## Replay a drive trace and fit parameters
 
 **What a trace is.** A CSV file with a header line. Needed columns, at the motor shaft:
