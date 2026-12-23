@@ -65,6 +65,8 @@ def parse(text):
                 tables.append([])
             tables[-1].append((re.split(r"(?<!\\)\|", line.strip().strip("|")), n))
         row_before = row
+    # A line of prose may begin with |x| too: a table has the line of dashes.
+    tables = [t for t in tables if len(t) > 1 and all(re.fullmatch(r"\s*:?-+:?\s*", c) for c in t[1][0])]
     return headings, blocks, tables, prose
 
 

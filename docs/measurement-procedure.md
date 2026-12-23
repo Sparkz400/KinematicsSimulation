@@ -18,6 +18,37 @@ slow and fast) and `check` (the same axes at other speeds), both to be driven wi
 matches friction and masses and says how exact the model is on the run it has not seen. A drive's export goes through a mapping file (`--map`, section 5).
 Record the position setpoint from the same cycle as the position. The rest of this page is for more than that: stiffness, delays, a dataset to publish.
 
+## What you need, and which run gives what
+
+At the machine:
+
+- the machine with its safety functions working (section 1), one axis free to move over part of its travel, and somebody who may
+  operate it;
+- the drive's own tool with its trace function (Startdrive, TwinCAT Scope, the CODESYS trace) and access to the drive;
+- from the data sheets and the drive: the motor's rated torque and rotor inertia, the gearbox ratio, the travel per motor
+  revolution (pulley radius or screw lead), the encoder's counts per revolution, the drive's cycle times, loop gains and filters;
+- the mass that is on the axis while it is measured (payload, gripper, cables), weighed;
+- a computer with `sim-cli` or the app ([installing a release](install.md)); it can do its part later, at a desk.
+
+Which run (section 4) gives which value, the row of the report it is read off, and the key it is entered under in a copy of the
+machine's config. The keys are those of the belt axis (`single-axis`); [config-reference.md](config-reference.md) has the other
+machines'. `i` is the gearbox ratio, `r` the pulley radius.
+
+| Wanted | Run and sample time | Read off (`fit`; `identify`) | Entered under |
+| --- | --- | --- | --- |
+| Moved mass | `inertia-sines` or `cycle`, 1 ms | `moved_mass_kg`; `inertia_kg_m2` | `mass.carriage_kg`: add the difference between fitted and config; from `identify` (J − rotor − gearbox − pulley / i²) (i / r)², less the payload |
+| Viscous friction | `inertia-sines` or `friction-map`, 1 ms | `viscous_friction_n_s_m`; `viscous_nm_s_rad` | `friction_x.viscous_n_s_m` and `motor.friction_viscous_nm_s_rad`: both times fitted / config |
+| Coulomb friction | `friction-map`, 1 ms | `coulomb_friction_n`; `coulomb_nm` | `friction_x.coulomb_n`, `friction_x.stiction_n`, `motor.friction_coulomb_nm` and `motor.friction_breakaway_nm`: all times fitted / config |
+| Stribeck speed | `friction-map`, 1 ms | not given; `stribeck_speed_rad_s` | `friction_x.stribeck_m_s`: times r / i |
+| Presliding stiffness | `slow-reversal`, 1 ms or faster | `presliding_stiffness_n_m`; `presliding_stiffness_nm_rad` | `friction_x.bristle_stiffness_n_m`: from `identify` times (i / r)² |
+| Constant pull | any run that turns both ways, 1 ms | `constant_force_n`; `constant_torque_nm` | a slope: `geometry.incline_deg`; a cable's or spring's pull has no key |
+| Belt stiffness | the drive's frequency response, or ordinary moves | `stiffness_factor` (`--stiffness`), or the factor `--sweep` prints; `stiffness_nm_rad` | `belt.stiffness_ea_n`: times the factor, once the masses are right |
+| The drive's delays | any run, at the current-loop cycle | not given; `current_loop_time_constant_s`, `current_loop_dead_time_s` | compared with `drive.torque_filter_s` and `drive.current_delay_cycles`; the gains and filters themselves are entered as the drive has them |
+
+Enter a value with its uncertainty: `[bounds]` takes the key with a low and a high value, the value ± 2 standard errors. Then replay the
+`cycle` recording on the changed config (`sim-cli replay MACHINE --config FILE --trace cycle.csv --map map.toml`): the torque
+difference has to be smaller than before, on a recording nothing was fitted to as well.
+
 ## Contributing a measured machine, step by step
 
 Measured data is the only way to show that the simulator matches a real machine, and every dataset that comes in
@@ -95,7 +126,7 @@ The test moves run the axis without the machine's usual sequence and some of the
 
 ## 2. What to record
 
-Per motor, at the motor shaft. The names are the usual ones; the mapping file (step 5) tells the importer
+Per motor, at the motor shaft. The names are the usual ones; the mapping file (section 5) tells the importer
 which is which and what unit each has.
 
 | Signal | Needed for | SINAMICS S120 / S210 (Startdrive trace) | TwinCAT 3 (Scope) | CODESYS SoftMotion (trace) |
