@@ -2623,9 +2623,10 @@ fn the_bend_modes_lowest_is_the_exact_beams_over_tip_masses_and_inertias() {
     let (m, length) = (4.5, 0.8);
     let ei = 2.1e11 * sim_components::beam::tube_second_moment(0.06, 0.004);
     let mut worst: f64 = 0.0;
-    for ratio in [0.0, 0.25, 0.5, 1.0, 2.0, 3.0] {
+    for ratio in [0.0_f64, 0.25, 0.5, 1.0, 2.0, 3.0] {
         for turning in [0.0, 0.1, 0.3] {
-            let (tip, j) = (ratio * m, turning * m * length * length);
+            // A moving link of 0 kg is refused (`rigid`): a milligram stands for none.
+            let (tip, j) = ((ratio * m).max(1e-6), turning * m * length * length);
             let machine = tube_with_tip(
                 "sweep",
                 (m, [3.546e-3, 0.24, 0.24]),

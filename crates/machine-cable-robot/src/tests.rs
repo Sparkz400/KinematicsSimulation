@@ -259,6 +259,8 @@ fn the_platform_hangs_where_the_motors_put_it() {
     }
     let end = [0.4, 0.0, 1.1, 0.0, 0.0, 0.05];
     let mut cfg = SPATIAL.config();
+    // The box ends at 0.035 rad for the brakes' sake; the hand figures are of 0.05.
+    cfg.set_text("workspace.tool_max = [0.4, 0.3, 1.4, 0.05, 0.05, 0.05]").unwrap();
     cfg.set_text(&format!("start.pose = {end:?}")).unwrap();
     let sim = sim_components::Sim::new(&SPATIAL, &cfg).unwrap();
     let slack = sim.machine.setpoint_slack();

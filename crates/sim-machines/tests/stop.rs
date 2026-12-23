@@ -126,3 +126,33 @@ fn a_stop_that_does_not_end_is_flagged_and_fails_the_stopping_distance() {
     let link = found.verdicts.iter().find(|v| v.check == "stop-dc-link").unwrap();
     assert!(found.stops.iter().all(|s| !s.tripped) && link.value < link.limit && !link.ok, "{link:?}");
 }
+
+/// A machine that no longer travels but rings is followed until its swing stays within the standstill window, beyond the
+/// time a travelling one gets (3.1 s here): the Delta H4 with twice its largest payload inertia and its least friction and
+/// damping turns its tool to and fro by more than 1 mrad for 3.7 s. It was `ended: false`, as at the machine's worst corner
+/// (3.004 s), where `safety` gave no distance.
+#[test]
+fn a_ringing_tool_is_followed_until_it_stands() {
+    let entry = sim_machines::find("delta-h4").unwrap();
+    let mut cfg = entry.config();
+    for edit in [
+        "tool.payload_inertia_kgm2 = 0.04",
+        "tool.inertia_kgm2 = 0.006",
+        "joint.friction_coulomb_nm = 0.15",
+        "joint.friction_viscous_nm_s_rad = 0.03",
+        "gearbox.damping_nm_s_rad = 4.0",
+        "plate.amplifier_stiffness_nm_rad = 1500.0",
+        "plate.amplifier_damping_nm_s_rad = 0.1",
+        "motor.friction_coulomb_nm = 0.03",
+        "motor.friction_viscous_nm_s_rad = 1.2e-4",
+        "motor.friction_breakaway_nm = 0.05",
+        "gearbox.no_load_torque_nm = 0.7",
+    ] {
+        cfg.set_text(edit).unwrap();
+    }
+    let found = study(entry, &cfg, StopCategory::One, 5).unwrap();
+    let longest = found.stops.iter().map(|s| s.time).fold(0.0, f64::max);
+    println!("longest {longest} s");
+    assert!(found.stops.iter().all(|s| s.ended && !s.hard_stop), "{:?}", found.stops);
+    assert!(longest > 3.1, "{longest}");
+}
