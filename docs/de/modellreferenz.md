@@ -1739,3 +1739,665 @@ Last in der Lage, det M λ² − (k_1 M_22 + k_2 M_11) λ + k_1 k_2 = 0, Dämpfu
 Werkzeug an ihren Getrieben bei gehaltenen Rotoren, √(K / m) / 2π, Dämpfung c / (2 √(K m)); die niedrigste zuerst. `resonance_hz`
 ist die niedrigste der Ebene (wofür ein Shaper auf der Bahn da ist). Im Auslieferungszustand bei x = −0,04 m auf der Linie der Startlage: 45,60 und 47,27 Hz in der Ebene, 142,24 Hz
 und 501,11 Hz (die Spindel des Hubs in der Höhe der Startlage, `effects.screw_stiffness_with_position`) (`sim-cli modes parallel-scara`).
+
+## Hexapod (sechs Elektrozylinder)
+
+Quelle: [`machine-hexapod/src/lib.rs`](../../crates/machine-hexapod/src/lib.rs) (id `hexapod`); die Geometrie unter
+[Mechanismen](mechanismen.md#hexapod). Eine Stewart-Gough-Plattform auf sechs Zylindern mit Kugelgewindetrieb, jeder ein
+Gelenk von `chain::JointMachine` (`RotaryJoint` mit einem `BallScrew`). Werkzeug (x, y, z, rx, ry, rz), die Orientierung ein Rotationsvektor.
+
+```text
+invers    P_i = p + R a_i,  d_i = P_i − B_i,  L_i = |d_i|,  q_i = L_i − L_closed
+Winder    q̇_i = u_i · v + (b_i × u_i) · w   (Zeilen von J),   direkt: Newton auf dem Winder ab der Grundstellung auf 1e-13 m
+Dynamik   M_ξ ξ̇ + c + g = Jᵀ f,   q̈ = J ξ̇ + a0,   M_q = J⁻ᵀ M_ξ J⁻¹,   h = J⁻ᵀ (c + g − M_ξ J⁻¹ a0),   M_q q̈ + h = f
+```
+
+Jedes Bein sind zwei Körper, wie am [Tripod](#tripod): der Teil der Kolbenstange (`leg.platform_share` von `leg.mass_kg`,
+Schwerpunkt `leg.platform_part_centre_m` vom Plattformgelenk) und der Teil des Gehäuses (der Rest, Schwerpunkt
+`leg.base_part_centre_m` vom Basisgelenk), jeder mit seiner Trägheit quer zum Bein, mit u = d / L drehend; jeder fügt m Aᵀ A + I_t A_uᵀ A_u zu M_ξ und
+m Aᵀ (a0 + g e_z) + I_t A_uᵀ ü zu c + g hinzu. Die Nutzlast ist eine Punktmasse in der Mitte der Plattform mit eigener
+Trägheit (`mass.payload_inertia_kgm2`, mit der Plattform drehend). Die Rotoren drehen längs ihrer Beine (im Impuls des Gestells) und schwenken mit ihnen (`effects.rotor_gyroscopic`, im Auslieferungszustand aus): Der Drehimpuls h = J i q' eines Rotors längs u dreht sich wie u, sein Bein muss ihm also das Moment h u' geben; das Kardangelenk der Basis nimmt kein Moment quer zum Bein auf, das Bein gibt es also als Kräftepaar über seine Gelenke an die Plattform weiter, F = h (u × u') / L am Plattformgelenk mit seinem Moment b × F (`rotor_gyroscopic`). F steht rechtwinklig zur Geschwindigkeit des Gelenks: Sie leistet keine Arbeit. h nimmt die Rotordrehzahl als i q' (der Rotor des elastischen Modells unterscheidet sich um die Dehnungsrate der Spindel). Gegen die Rate des Rotorimpulses in `frame_momentum` auf 1e-7 geprüft (`the_rotors_turning_with_their_legs_push_the_platform_as_their_momentum_turns`: J i = 0,185583 N m s je m/s, die 2,9537e-4 kg m² des Rotors sind die des Motors mit denen von Spindel und Kupplung, das h der Kette selbst; in der Grundstellung mit 0,1 m/s längs x gibt Bein 1 seinem Rotor 1,410e-3 N m und der Plattform (0; −2,563e-3; −2,653e-4) N; 0,030 N und 1,3e-3 N m beim Geschwindigkeitswinder des Tests; die Energie bleibt damit erhalten); eingeschaltet verschieben sich die Spitzenmomente des Standardzyklus um bis zu 0,078 % (Motor 2), darum ist es im Auslieferungszustand aus.
+**Ablehnungen**: `error-hexapod-joint-angle`, ein Bein steiler als `workspace.max_joint_angle_deg` gegen die Normale der
+Basis oder der Plattform (die Stangen gegen beide geprüft), und `error-hexapod-singularity`. Prüfurteile: die der Spindeln.
+Nicht modelliert: Reibung und Spiel in den Gelenken. Die Körper der Stangen gegen die Flächen von Plattform und Basis: Die Konfiguration hat weder Platte noch Gelenkgehäuse, also keinen Kontakt; die Ablehnung nach dem Gelenkwinkel (`workspace.max_joint_angle_deg`, 40°) hält die Beine jeder angenommenen Lage mindestens 50° von beiden Flächen (über den mitgelieferten Quader, 5⁶ Lagen, steht das steilste Bein 41,4° zur Normale der Basis und 47,0° zu der der Plattform, die Ecken über 40° abgelehnt).
+
+## Seilroboter
+
+Quelle: [`machine-cable-robot/src/lib.rs`](../../crates/machine-cable-robot/src/lib.rs): `cable-planar` (ein Schlitten als
+Punktmasse in einer senkrechten Ebene an 4 Seilen, Werkzeug x, z) und `cable-spatial` (eine Plattform an 8 Seilen, Werkzeug x, y, z, rx, ry,
+rz); Geometrie und Statik unter [Mechanismen](mechanismen.md#cable-robots). Jedes Seil verlässt seine Winde über eine
+schwenkbare Seilrolle vom Radius r und läuft gerade zu seinem Anschlagpunkt: L = r β + l_f, dL/dP = −u.
+
+**Seilkräfte.** Die Strukturmatrix A (Spalten (u, b × u)) hält eine Dyname w mit A t = w; genommen werden die Seilkräfte,
+die `cable.reference_tension_n` am nächsten liegen, innerhalb von `cable.min_tension_n` bis `cable.breaking_load_n` / `cable.safety_factor`
+(ein kleines QP, `distribute`). Eine Lage, deren Gewicht keine Seilkräfte im Band halten, wird abgelehnt. Der zeitoptimale
+Plan hält die Seilkräfte jeder Lage, Geschwindigkeit und Beschleunigung in diesem Band (`rigid_tensions_moving`, `tension_band`), wobei der Anteil
+`profile.tension_reserve` des Raums zurückgehalten wird.
+
+**Dynamik.** M ξ̇ + c + g = A t. Jede Winde ist ein `RotaryJoint` in Metern Seil (der Trommelradius der Hebel, ihre Trägheit
+J / r² am Seil, Lagerreibung `winch.friction_*`, Anschläge an ihrer Kapazität). Elastisch (`effects.cable_stretch`) zieht
+ein Seil der freien Länge l straff mit t = EA (L − l) / l, die Trommel mit t (1 + (L − l) / (2l)); mit
+`effects.cable_damping` ein Dämpfer c / l (`cable.specific_damping_n_s`). Starr ist l = L(Lage), und die Trägheit der Winden kommt
+über G = −Aᵀ zu der der Plattform.
+
+**Seilgewicht und Durchhang** (`cable.mass_per_m_kg` ρ, immer dabei, wenn der Schlüssel gesetzt ist; 0, wo er fehlt). Das
+freie Seilstück hängt an beiden Enden: V = ρ g L (z_P − z_E) / 2, am Anschlagpunkt die Kraft ρ g / 2 (L e_z − (z_P − z_E) u) und ihr Moment.
+Der Durchhang ist die flache Parabel: mit w = ρ g, l_h dem waagerechten Teil des Seilstücks und t0 = EA (L − l) / l,
+
+```text
+T³ − t0 T² − c / 2 = 0,   c = (w l_h)² EA l_f / (12 L)         die Sehnenkraft T, die eine positive Wurzel (`sagged`)
+dT/dt0 = 1 / (1 + c / T³)                                       der Ersatzmodul nach Ernst
+W = T² / 2 − c / T,   Energie (l / EA) W                         die Plattform nimmt T, die Trommel T L / l − W / EA
+```
+
+ein Seil ist also bei jedem t0 straff (schlaff hängt es mit T = √(c / (2|t0|))). Starre Seile haben keinen Durchhang. W
+ändert sich mit der Lage auch über c (seit dem 22. November): Bei festem t0 ist dW/dc = −1/(2T) (aus dT/dc = T / (2 (T³ + c))),
+der Anschlagpunkt nimmt also neben T u F = l / (2 EA T) ∇_P c auf, mit ihrem Moment (`sag_pull`). ∇_P c in geschlossener Form (`sag_gradient`):
+c (2 ∇l_h / l_h + ∇l_f / l_f + u / L), ∇l_f = q / l_f (q von der Mitte der Seilrolle zum Anschlagpunkt; die Mitte der
+schwenkbaren Rolle bewegt sich nur quer zu ihrer Ebene), und die Richtung des Seils dreht mit ∇u = −n nᵀ / l_f + (e_z × u) e_vᵀ / P_u (n ihre
+Normale in der Ebene der Rolle, e_v die Normale der Ebene, P_u der Abstand des Anschlagpunkts von der Schwenkachse), l_h = l_f |u_h|;
+auf 1,2e-14 N gleich zentralen Differenzen über 202 räumliche Lagen (`the_sags_gradient_is_its_differences`) und auf
+1e-9 N längs des ganzen räumlichen Zyklus (einmal in einem Lauf geprüft). 1,9e-5 N am ebenen Roboter bei 0,01 kg/m und
+100 N, 3,6e-3 N an einem räumlichen Seil, das mit 0,4 N fast schlaff hängt, gegen die 1e-11 N der Seilkräfte in Ruhe. Die
+Dynamik, der Ruhezustand und das elastische `forward` nehmen sie mit, die Kraft der Seile ist also der Gradient ihrer
+Energie (`the_sagging_cables_pull_is_the_gradient_of_their_energy`: 1,2e-9 N, ohne sie 1,9e-5 N).
+Der Lauf des räumlichen Zyklus dauert 6,5 s gegen 5,0 s ohne sie (9,4 s mit Vorwärtsdifferenzen). Seine Zahlen: die
+effektiven Momente und Fehler auf ihre Stellen unverändert; das Spitzenmoment des Motors 1 2,454134 N m ohne sie, 2,454051 mit
+ihr (2,454135 mit den Differenzen, deren Kraft um etwa 1e-11 N abweicht: Die Spitze sitzt auf einem Augenblick, den kleine
+Kräfte verschieben), die der anderen Motoren auf 4e-6 N m.
+
+**Das Stück von der Trommel zur Seilrolle** (mit `effects.cable_inertia`; `frame.run_lengths_m` r, eines je Seil, `[estimate]`
+0,15 m): Jede Trommel sitzt bei D = E + r a, a die Richtung der Winde vom Schwenkpunkt E der Seilrolle. Das Seil dieses
+Stücks, ρ r, läuft mit der Geschwindigkeit der Trommel (eine Masse am Seil neben der der Trommel), und das abgegebene Seil
+wird von der Höhe der Trommel auf die der Seilrolle gehoben, h = z_E − z_D = −r a_z: sein Potential ρ g h l, die Trommel um ρ g h zurückgezogen (0,049 N bei 10 g/m
+und 0,5 m; die oberen Trommeln, über ihren Seilrollen, vorwärts gezogen) und starr die Plattform um ρ g h u. Bis zum
+22. November war dieser Hub `winch.drop_m` (im Auslieferungszustand 0), getrennt von dem Stück. In der Energie (`the_cables_run_along_with_the_drums`).
+Mit dem Schalter steht das Seil auch in Masse, erstem Moment und Impuls des Gestells (`cable_momentum`): ganz, ρ (Kapazität +
+r), das aufgewickelte Seil bei D, das Stück von D nach E, das mit l' daran entlangläuft, die freie Länge l von E zum
+Anschlagpunkt P (die Umschlingung der Rolle gerade genommen), deren Punkte beim Anteil f sich mit (1 − f) a + f P' bewegen, a = l' (P − E) / l, wie
+die kinetische Energie sie hat: erstes Moment ρ ((Kapazität − l) D + r (D + E) / 2 + l (E + P) / 2), Impuls
+ρ (l' (E − D) + l (a + P') / 2), genau dessen Rate, Drehimpuls ρ (l' D × E + l (E × (a + P') / 2 + (P − E) ×
+(a / 6 + P' / 3))); gegen 4000 von Hand summierte Punkte jedes Stücks auf 1e-9, das erste Moment bewegt sich mit dem Impuls
+und das Gewicht am ersten Moment (testkit), starr und elastisch. Das V des Gewichts und das erste Moment nehmen für das
+Seilstück dieselbe Masse, ρ l (elastisch l die freie Länge, ein Zustand; starr l = L): V + g · c ist in zwei beliebigen
+Zuständen bis auf die Rundung gleich (1e-12, `the_cables_run_along_with_the_drums`).
+
+**Die eigene Trägheit der Seile** (`effects.cable_inertia`, im Auslieferungszustand aus, mit ρ). Das Seil läuft mit der
+Geschwindigkeit l' der Trommel an sich entlang: die Windungen auf der Trommel mit ihr (am Trommelradius, also mit l'), das
+abgegebene Seil längs seines Wegs und seines freien Stücks. Alles davon, `winch.capacity_m` der Trommel von seinem Ende auf
+der Trommel bis zum Anschlagpunkt, ist eine konstante Masse ρ · Kapazität am Seil neben dem J / r² der Trommel (0,05 kg neben 0,444 kg am räumlichen Roboter, 0,015 kg neben 0,32 kg am
+ebenen), in den Gleichungen beider Modelle, der Vorsteuerung und der kinetischen Energie. Im Impuls des Gestells dreht das
+Seil auf der Trommel, ρ (Kapazität − l), außerdem mit ihr um h, neben Masse und Impuls des ganzen Seils oben, ein Grund
+unter dem Roboter spürt die Seile also. Seit dem 22. November nimmt der Schalter auch
+das Schwenken des Seilstücks quer zu sich mit: Das gerade Stück dreht um seinen Austrittspunkt, seine Querschnitte haben
+s / l_f der Geschwindigkeit des Anschlagpunkts quer zum Seil, also T = μ |v_⊥|² / 2 mit μ = ρ l_f / 3: eine Masse M = μ (1 − u uᵀ) am Anschlagpunkt, die
+sich mit dessen Ort ändert, in der Massenmatrix der Plattform (`platform_mass_at`, auch der der Vorsteuerung und der
+Eigenformen) und in der kinetischen Energie. Ihre Geschwindigkeitsglieder nach Lagrange am Anschlagpunkt als Massenpunkt (`swing_bias`):
+F = M (w × (w × b)) + μ' v_⊥ − μ (u' (u · v) + u (u' · v)) − ρ/6 ∇l_f |v_⊥|² + μ (u · v) ∇uᵀ v, μ' = ρ/3 ∇l_f · v,
+u' = ∇u v (die Gradienten von `span_gradients`), mit ihrem Moment b × F. Tests: die Masse des ebenen Roboters in der Mitte
+von Hand, die Leistung des Schwenkens längs einer Bewegung des räumlichen gegen die Rate seiner Energie auf 4,5e-7
+(`the_cables_swing_with_their_anchors`), die Energiebilanz starr und elastisch geschlossen. Eingeschaltet (Längsbewegung
+und Schwenken) geht das Spitzenmoment des räumlichen Zyklus von 2,4541 auf 2,4562 N m (+0,09 %), sein Schleppfehler von 0,2045 auf 0,2055 mm, sein Fehler im Verweilen von
+0,0357 auf 0,0344 mm; der Schleppfehler des ebenen von 0,6499 auf 0,6502 mm. Der Lauf dauert 14,7 s gegen 6,5 s ohne.
+Eine Trommel 0,5 m unter ihrer Seilrolle verschiebt das räumliche Spitzenmoment um −0,01 %.
+Der Drall der Winden steht im Impuls des Gestells um
+`frame.winch_spin_axes`.
+
+Die Motorwinkel einer Lage (`inverse`) sind die der freien Längen, die die Plattform dort mit den Seilkräften der
+Verteilung in Ruhe halten, l = L / (1 + t / EA), Lagesollwerte und Momentenvorsteuerung verlangen also dieselbe Vorspannung.
+
+## Brückenkran
+
+Quelle: [`machine-overhead-crane/src/lib.rs`](../../crates/machine-overhead-crane/src/lib.rs), mit dem erweiterten Modell in
+[`full.rs`](../../crates/machine-overhead-crane/src/full.rs); die Maschine unter [Mechanismen](mechanismen.md#overhead-crane-machine-overhead-crane).
+Eine Brücke auf einer Kranbahn (x), eine Katze auf ihrem Träger (y) und ein Hubwerk, das das Seil auf seine Trommel wickelt;
+jeder Antrieb ein Motor hinter einem Getriebe mit seinem Rad oder seiner Trommel als Hebel (`RotaryJoint` mit einem
+`Converter`). Das Werkzeug ist der Haken, wie ihn die Antriebe stellen: x, y und die Höhe, die das Seil der Trommel dem
+leeren Haken gibt. Das Seil läuft gerade von der Seilrolle T = (x_b, y_t, H) (`crane.rope_exit_height_m`) zur Last P:
+
+```text
+L = |P − T|,  u = (P − T) / L,  e = L − l                  l das freie Seil, das die Trommel abgegeben hat
+t = EA e / l + c / l (L̇ − l̇)  solange e > 0, nie unter 0   (effects.rope_stretch; c mit effects.rope_damping)
+(m_b + m_t) ẍ = drive_x + t u_x − F_roll,x + stops         m_t ÿ = drive_y + t u_y − F_roll,y + stops
+J_drum / r² l̈ = drive_l + t (1 + e / (2l)) + stops         m P̈ = −t u − m g e_z
+F_roll = w N tanh(v / v_s),  N = (Masse der Räder) g + t (−u_z)   (effects.guide_friction, `crane.rolling_*`)
+```
+
+Die Antriebe sind starr mit den Rotoren an der Achse (i² J_rotor) und dem Verlustfaktor des Getriebes auf der übertragenen Leistung.
+`resonance_hz` ist das 1 / (2π) √(g / L) des Pendels bei der Seillänge, wo der Plan steht. In Ruhe hängt die Last an einem
+von ihrem Gewicht gedehnten Seil, l = L / (1 + m g / EA); die Motorwinkel rechnen nur mit dem Gewicht des leeren Hakens, die
+Trommel steht also still, wenn die Nutzlast an- oder abgehängt wird. Mit ausgeschaltetem `effects.rope_stretch` ist das Seil starr, L = l, seine Kraft
+die Zwangskraft.
+
+Fünf weitere Effekte, jeder mit eigenem Schalter (im Auslieferungszustand aus; ausgeschaltet genau das Modell oben), gemeinsam
+durch eine Massenmatrix über q = (x_c, y, l, P1 (3) [, d (3)] [, ψ]) gelöst, M(q) q̈ = f(q, q̇), wobei jede Punktmasse m Jᵀ J zu M und Jᵀ (F − m
+J̇ q̇) zu f hinzufügt:
+
+- `effects.rope_mass` (`rope.mass_per_m_kg_m` μ): Das Material des freien Seils läuft mit der Geschwindigkeit der Trommel von
+  der Seilrolle ab, seine Geschwindigkeit linear von v_A = v_S + l̇ u bis v_P, K = μ l / 6 (|v_A|² + v_A · v_P + |v_P|²); das
+  aufgewickelte Seil bewegt sich mit der Katze und der Oberfläche der Trommel, K_w = μ (Kapazität − l) (|v_S|² + l̇²) / 2; V = μ g [l (H + z_P) / 2 + (Kapazität − l)
+  H]. Die Lagrange-Gleichungen mit der wachsenden Masse μ l; nichts wird als Verlust gebucht. `rope.tension` ist die am Ende der Trommel, (m +
+  μ l) g in Ruhe, `rope.shortfall` die des Hakens.
+- `effects.hook_block`: die Unterflasche (`crane.hook_mass_kg`) bei P1 am Seil, die Last bei P2 = P1 + d an einem Anschlagseil von
+  `crane.sling_length_m` l_s: ein sphärisches Doppelpendel. Das Anschlagseil hat das EA und die spezifische Dämpfung des
+  Hauptseils, t_s = EA e_s / l_s + c ė_s / l_s mit e_s = |d| − l_s, nie unter 0 und 0, solange e_s ≤ 0: Es wird schlaff, wenn
+  die Last auf dem Boden steht und die Unterflasche weiter gesenkt wird, oder bei einem Springen, und nimmt den Ruck, wenn es
+  wieder straff wird, in seiner Dehnung auf (sein Dämpfer, mit `effects.rope_damping`, bucht, was dabei verloren geht, als den des Seils). In Ruhe ist es
+  auf l_s (1 + m g / EA) gedehnt; eine Aufnahme hängt die Nutzlast in dieser Länge lotrecht unter die Unterflasche oder stellt
+  sie, wo das unter dem Boden läge, mit schlaffem Anschlagseil auf den Boden. Die Signale der
+  Last sind die von P2. Weiter gesenkt landet die Unterflasche auf der Nutzlast: ihr Quader (0,16 m hoch) auf dem der
+  Nutzlast (0,4 m), die der Szene, ihr Punkt h = 0,28 m über dem der Nutzlast, über dem Quader der Nutzlast. Ein einseitiger Kontakt auf
+  dem Seilstück, d_z ≥ −h: ruhend daran eine Zwangsbedingung d̈_z = 0, deren Druck (Unterflasche hinauf, Nutzlast hinunter)
+  nie negativ ist, mit der des Bodens gelöst; eine herabkommende landet am Ende des Schritts, plastisch, die beiden mit einer
+  senkrechten Geschwindigkeit (der der Nutzlast, wo sie auf dem Boden steht, sonst der ihres gemeinsamen Impulses), mit `power.other` wie
+  das Aufsetzen auf dem Boden gebucht. Seit dem 21. November 2026 (vorher ging sie hindurch): 1,2 m über das Aufsetzen der Nutzlast hinaus gesenkt ruht die
+  Unterflasche 0,28 m darüber, das Seil schlaff, und der Boden trägt beide, (15 + 250) g = 2598,762 N; die
+  114,37 J des Falls sind beim Aufsetzen gebucht, kein Schritt erzeugte Energie, und ein straffes Seil hebt sie wieder ab
+  (`a_hook_block_lowered_beyond_the_sling_lands_on_the_payload`; am starren Seil ebenso, und das eingeholte Seil hebt die
+  Unterflasche allein, während die Nutzlast stehen bleibt, wo sie war: `a_hook_block_on_the_rigid_rope_lands_on_the_payload_and_lifts_off_alone`,
+  vor dem 22. November hob sich die Nutzlast um 2 mm). Seit dem 22. November auch ihre Seiten (`Crane::faces`): überlappen
+  sich die Quader in der Höhe und längs einer Seite, h = 0,36 m längs x und 0,34 m längs y, derselbe einseitige Kontakt auf
+  d_x oder d_y des Seilstücks, ruhend und aufsetzend (plastisch, mit der Geschwindigkeit des gemeinsamen Impulses; die Oberseite zuerst, wo beide gelten);
+  0,5 m/s in die Seite einer stehenden Nutzlast lassen beide mit 15 x 0,5 / 265 m/s und buchen 1,769 J
+  (`the_hook_block_meets_the_payloads_sides`). Längs der Flächen reibt sie mit Coulomb-Reibung mu_f N (`crane.hook_block_friction_coefficient`, N der Druck der Fläche, ihre Leistung in der Zeile des Bodens: `the_hook_block_rubs_along_the_payloads_top`); auch an der Unterseite der Nutzlast (eine Nutzlast über dem Quader der Unterflasche, 0 < d_z <= 0,28 m, darauf ruhend oder darauf fallen gelassen: plastisch, die Nutzlast auf die Oberseite des Quaders zurückgesetzt, `a_payload_let_fall_onto_the_hook_block_lands_on_its_top`). Eine losgelassene Nutzlast (`free`, mit Unterflasche und Boden) bleibt als freier Körper in der Maschine: Die Koordinaten ihres Seilstücks gehören ihr, das Anschlagseil gibt keine Kraft, ihr Gewicht und die Kontakte (der Boden, die Flächen, die Reibung an beiden) sind die einzigen, und ihre kinetische und potentielle Energie stehen in der Energie der Maschine, so dass das Loslassen nur die elastische Energie des Anschlagseils mit dem Greifer bucht (etwa 2 J bei den 250 kg am Anschlagseil von 1 m mit EA 1,44e6 N) und eine Aufnahme an Ort und Stelle nichts. Sie fällt ab Ort und Geschwindigkeit des Greifers (exakt für konstantes g), landet auf dem Boden (plastisch, das m g h des Falls mit `power.other` gebucht: `a_payload_let_go_in_the_air_falls_to_the_floor`) und steht dort, ein Quader, auf den die Unterflasche trifft (als `payload-set-down` gezeichnet); eine darauf ruhende Unterflasche bleibt (vorher fiel sie hindurch, `a_hook_block_on_the_payload_stays_on_it_when_the_payload_is_let_go`), und eine von oben darauf gesenkte landet wie zuvor auf ihrer Oberseite. Die nächste Aufnahme nimmt sie, wo sie liegt, wenn das Anschlagseil sie erreicht (das Seilstück höchstens so lang wie das Anschlagseil: dieses schlaff, nichts gebucht); sonst ist diese Nutzlast fort, und die Last der Aufnahme erscheint lotrecht unter der Unterflasche wie die der ersten (die Aufnahmestation des Zyklus). Die Bücher schließen über Aufnahme, Loslassen in der Luft, Fall, Ruhe, eine darauf gesenkte Unterflasche und die erneute Aufnahme (`the_energy_closes_through_pick_release_fall_rest_hook_block_on_top_and_re_pick`). Ohne Boden oder Unterflasche verschwindet die Nutzlast wie zuvor mit dem Greifer. Eine Aufnahme am Greifer mit der Unterflasche innerhalb der Nutzlast wird in der Simulation abgelehnt wie der Abschnitt beim Laden (`Sim::pick_refused`). Ein Absetzen
+  an schlaffem Seil setzt die Unterflasche nicht mehr ans Ende des Seils (vorher entstanden 28 J). Eine Unterflasche, die bei
+  einer Aufnahme schon tiefer als die Oberseite der Nutzlast hängt (weniger als 0,28 m über deren Punkt), wird weder hinausgedrückt, was Energie
+  erzeugte, noch darin festgehalten (`a_hook_block_inside_the_payload_at_a_pick_is_neither_pushed_out_nor_held`).
+- `effects.joint_elasticity`: jeder Antrieb das elastische Gelenk der anderen Maschinen, Steifigkeit, Dämpfung und Spiel des
+  Getriebes zwischen dem Rotor (einem Zustand) und dem Rad oder der Trommel. Damit sind die mitgelieferten Regelkreise stabil (`sim-cli margins
+  overhead-crane --set effects.joint_elasticity=true`): Brücke 177,4 Hz, 51,7°, 9,68 dB; Katze 182,8 Hz, 51,0°,
+  9,86 dB; Hubwerk 49,5 Hz, 78,2°, 20,68 dB.
+- `effects.bridge_skew`: die Brücke ein starrer Träger auf zwei Kopfträgern bei x_A,B = x_c ∓ ψ g / 2 (g =
+  `crane.bridge_gauge_m`), jeder mit einem Antrieb nach der Konfiguration der Brücke, die sich ihren Befehl teilen, Q_x = F_A + F_B, Q_ψ = (F_B −
+  F_A) g / 2; die Seitensteifigkeit der Räder (`crane.bridge_wheel_lateral_stiffness_n_m`, über
+  `crane.bridge_wheelbase_m`) hält den Schräglauf mit k_ψ ψ, gedämpft mit `crane.bridge_skew_damping_ratio`. Die Katze sitzt
+  bei x_c + ψ (y − y_c), und ihr Ort teilt die Radlast auf die beiden Seiten auf.
+- `effects.floor_contact`: Der stehende Körper (der Punkt der Last oder der der Unterflasche) ist eine einseitige
+  Zwangsbedingung a_z = 0 bei `crane.floor_height_m` mit N ≥ 0, N = −a_z,free / (J_z M⁻¹ J_zᵀ), und Coulomb-Reibung μ_f N
+  (`crane.floor_friction_coefficient`, über `crane.rolling_smoothing_m_s` geglättet), mit N iteriert; auch das starre Seil
+  achtet den Boden, und ein straff werdendes Seil hebt die Last. Ein auf den Boden fallender Körper läuft im Schritt weiter,
+  der ihn in Ruhe auf den Boden zurücksetzt (plastisch, mit `power.other` gebucht); die Zwangsbedingung hält nur einen
+  ruhenden Körper, der Druck des Bodens leistet also keine Arbeit.
+
+**Eigenformen** (`Machine::modes`, die niedrigste zuerst): das Pendeln (und mit der Unterflasche die obere Wurzel des
+Doppelpendels), die Eigenformen längs des Seils bei gehaltenen Motoren und der Schräglauf des Trägers. Längs des Seils, nach
+unten positiv: die Trommel mit `effects.joint_elasticity` (J / r² und das aufgewickelte Seil am k_g des Hubwerkgetriebes),
+der Haken am elastischen Seil, die Nutzlast am Anschlagseil. Das Seil an seiner Ruhedehnung linearisiert, K = EA / l [L² / l², −L / l; −L / l, 1] auf (l, L), und
+sein Dämpfer c / l auf L̇ − l̇, seine eigene Masse μ l / 6 [2, 1; 1, 2]; das starre Seil bindet den Haken an die Trommel.
+Gehaltene starre Antriebe halten die Trommel: Das Springen ist √(EA / (l m)), 6,77 Hz bei den 265 kg bei z = 2 m. Mit elastischen Antrieben auch die Fahrwerke an
+ihren Getrieben (die Brücke mit dem Schräglauf an denen beider Kopfträger), die Last an ihrem Pendel zurückgelassen: die Brücke
+10,49 Hz, die Katze 41,09 Hz, das Hubwerk und das Springen 108,2 und 6,30 Hz. Das mit freien Motoren linearisierte Modell hat
+die Rotoren darin und höhere Zahlen (die Antriebe bei 65,7, 88,0 und 111,0 Hz, das Springen bei 11,4 Hz; an starren Antrieben 12,14 Hz
+mit freier Trommel und freiem Rotor). Die gehaltene Eigenform der Brücke ist, was die Konfiguration die Antiresonanz des
+Antriebs nennt: Der mitgelieferte Drehzahlregler (etwa 4,5 Hz am starren Antrieb) hält den Rotor dort nicht.
+
+Weggelassen: die Biegung des Seils an der Seilrolle und die eigene Drehung der Last (eine Punktmasse).
+
+## Kurbel- und Kurvenmaschinen
+
+Quelle: [`machine-crank-cam`](../../crates/machine-crank-cam/src/lib.rs); die Mechanismen unter
+[Mechanismen](mechanismen.md#crank-and-cam-mechanisms-machine-crank-cam). Jede ist ein motorgetriebenes Gelenk
+(`chain::JointMachine`), Motor, Getriebe, Antrieb, Reibungsvorsteuerung, `rigid_checks` und die Zweimassenform sind also die
+der Gelenkmaschine; jede kann ihre elektronische Kurvenscheibe fahren (`cam.run`, im Auslieferungszustand aus: Dann laufen die Zyklusabschnitte der Konfiguration).
+Die [Kniehebelpresse](#toggle-press) ist die sechste.
+
+**Schubkurbel** (`slider-crank`, [`crank.rs`](../../crates/machine-crank-cam/src/crank.rs)): x(θ) = r cos θ + √(l² − r²
+sin² θ) ab der Mitte der Kurbel, θ = 0 am äußeren Totpunkt. Die Masse der Pleuelstange wird bei `rod.crank_end_share` geteilt:
+
+```text
+J(θ) = J_crank + m_pin r² + m_x x'²,   Geschwindigkeitsglied m_x x' x'' θ̇²,   V = g (m_x x sin β + m_pin r sin(θ + β))
+```
+
+β = `slider.incline_deg`. Die Prozesskraft (`effects.process_force`, eine Tabelle über den Abstand des Schiebers vom äußeren
+Totpunkt) drückt zurück, solange der Schieber nach außen fährt, nicht auf dem Rückweg: Moment −F x'. Stangenkraft, Führungslast und
+Last des Kurbellagers werden beurteilt (`ratings.rod_max_force_n`, `slider_guide_max_load_n`, `crank_bearing_max_load_n`).
+
+**Rotationsmesser** (`rotary-knife`, [`knife.rs`](../../crates/machine-crank-cam/src/knife.rs)): eine Walze vom Radius R mit n
+Messern; im Synchronbereich ±α um jeden Schnitt läuft das Messer mit der Bahn (Steigung 1/R), zwischen den Schnitten nimmt ein Gesetz nach VDI 2143
+den Rest der Teilung 2π/n − 2α über L − 2Rα Bahn. Der Schnitt bremst die Walze mit einer Tabelle über den Winkel, solange sie
+vorwärts dreht.
+
+**Fliegende Säge** (`flying-saw`, [`saw.rs`](../../crates/machine-crank-cam/src/saw.rs)): ein Schlitten an einer Zahnstange; je
+Schnittlänge synchronisiert er sich auf (Geschwindigkeit nach 3u² − 2u³ überblendet, v²/(2a) Weg), läuft über das
+Schnittfenster W mit dem Material, verlässt es und kehrt nach `saw.return_law` über den Rest zurück, L − 2v²/a − W Material. Der Schnitt schiebt längs des Materials mit einer
+Tabelle über den Weg in das Fenster hinein.
+
+**Kurvenscheibe** (`disc-cam`, [`disc.rs`](../../crates/machine-crank-cam/src/disc.rs)): ein Rollenstößel an einem Schlitten, Versatz e,
+auf einer Scheibe vom Grundkreisradius r_b; Hub s(θ) aus Abschnitten nach VDI 2143, s0 = √((r_b + r_r)² − e²), tan φ = (s' − e) / (s0 + s).
+Auf der Scheibe ist N = (m s̈ + F0 + k s + m g) / cos φ, J(θ) = J_disc + m s'², das Moment aus Feder und Gewicht (F0 + k s + m g) s'.
+
+`effects.follower_lift_off` (im Auslieferungszustand aus) lässt den Stößel die Scheibe verlassen: Sein Hub ist s + g mit dem Spalt g als
+passivem Gelenk und mit der Coulomb-Reibung der Führung F_f = F_g tanh(v / 1 mm/s) (F_g = `follower.guide_friction_n`), die das Modell
+ohne Abheben nicht hat:
+
+```text
+(J_disc + m s'²) θ̈ + m s' g̈ + m s' s'' θ̇² + (F0 + k s_f + m g + F_f) s' = τ
+m s' θ̈ + m g̈ + m s'' θ̇² + F0 + k s_f + m g + F_f = F_c
+F_c = max(0, Q(d) + c_d ḋ),  d = −g,  d = 3.84e-5 Q^0.9 / l^0.8 (mm, N, mm)     Linienkontakt der Rolle nach Palmgren
+c_d = 2 ζ √(Q / (0.9 d) m)   (`follower.contact_damping_ratio`),   Energie 9/19 d Q
+```
+
+Die Leistung des Dämpfers und die Reibung der Führung werden als Verluste gebucht, die Energiebilanz schließt also durch einen Aufprall hindurch. Signale
+`follower.gap`, `follower.off_disc`; die Vorsteuerung nimmt den Stößel auf der Scheibe an.
+
+## Rundschalttische (Malteserkreuz, Kurvenschrittgetriebe)
+
+Quelle: [`indexer.rs`](../../crates/machine-crank-cam/src/indexer.rs) (`geneva-drive`, `cam-indexer`). Ein Antrieb schaltet einen
+Tisch mit n Stationen je Umdrehung um eine weiter und hält ihn in der Rast. θ = 0 in der Mitte des Schritts; der Schritt läuft über |θ − 2πk| < h.
+
+```text
+Malteser λ = sin(π/n),  tan φ = λ sin x / (1 − λ cos x),  φ' = λ (cos x − λ) / (1 − 2λ cos x + λ²),  h = π/2 − π/n
+Kurve    φ = (2π/n) s(u),  u = (x + h) / (2h),  s der modifizierte Sinus (Spitze der Beschleunigung 5.528, der Geschwindigkeit 1.760)
+Last     J(θ) = J_driver + J_t φ'²,  J_t = J_wheel + J_table + m r_s²,  Geschwindigkeitsglied J_t φ' φ'' θ̇²
+```
+
+Die Beschleunigung des Malteserkreuzes springt beim Eintritt des Zapfens um tan(π/n) θ̇² (der Antrieb spürt es nicht, dort ist φ' = 0); der Zapfen
+drückt den Schlitz mit F = T / r. Die Rollen der Kurve auf dem Teilkreisradius r_p nehmen F = T / r_p auf; mit `indexer.cam_radius_m`
+R_c neigt sich der Kontakt um den Druckwinkel der Kurve, tan α = r_p φ' / R_c, N = F / cos α (Signal `indexer.pressure_angle`
+nur mit dem Schlüssel; ohne ihn α = 0). In der Rast hält die Sperrscheibe (der Raststeg) das Rad innerhalb von
+`indexer.locking_play_rad`. Das ω_n² = k / J_s des Schwingens nimmt die eigene Trägheit der Tischseite, das Rad von der Kurve gehalten.
+
+Der Tisch schwingt an seiner Welle (`table.stiffness_nm_rad` k, `table.damping_ratio` ζ). Als Vorgabe wird dieses Schwingen
+neben der Dynamik ausgerechnet, x'' + 2ζω_n x' + ω_n² x = −φ'' θ̇², ω_n² = k / J_s, wobei seine Amplitude A am Ende des Schritts mit
+exp(−ζ ω_n t) auf `ratings.index_settling_tolerance_m` am Stationsradius abklingt, ohne zurückzuwirken. Amplitude und
+Einschwingzeit sind bei jedem ζ die des freien Abklingens selbst nach dem Schritt: seine größte Verdrehung und sein letzter
+Zeitpunkt jenseits der Toleranz (die exakte Lösung dicht abgelesen, `decay`), sie laufen also stetig durch ζ = 1, wo das
+A der Hüllkurve unbegrenzt wächst (ω_d → 0). Die Einschwingzeit springt um bis zu eine halbe Periode, wo eine Spitze des
+Schwingens mehr das Band überschreitet (beim Malteserkreuz mit 60 je Minute und ζ = 0,03: 5,68 ms; ln(A / Toleranz) / (ζ ω_n) der Hüllkurve
+gibt 9,26 ms). Mit
+`effects.table_twist` (im Auslieferungszustand aus) ist die Verdrehung x ein passives Gelenk (J_s = J_table + m r_s²):
+
+```text
+(J_d + J_t φ'²) θ̈ + J_s φ' ẍ + J_t φ' φ'' θ̇² = τ
+J_s φ' θ̈ + J_s ẍ + J_s φ'' θ̇² = −k x − c ẋ,   c = 2ζ √(k J_s)
+```
+
+das Schwingen wirkt also auf den Antrieb und seinen Regelkreis zurück; Signal `table.twist`, Verlust `power.table_twist`; der Teilungsfehler in der
+Rast bekommt |x| am Stationsradius hinzu. Die Vorsteuerung kennt den starren Tisch.
+
+**Impuls des Gestells** (für einen [nachgiebigen Grund](#compliant-base); seit dem 21. November 2026, vorher keiner): Im System der
+Szene dreht das Rad mit φ' θ̇ um +y und der Tisch mit der Rate seiner Verdrehung dazu, die Teile je ein Punkt am
+Stationsradius (n davon gleichmäßig um den Tisch: kein Impuls, ihr erstes Moment in seiner Mitte), Antrieb und Rotor auf
+der Antriebswelle, die Kurbel des Malteserkreuzes um −y neben dem Rad, die Welle der Kurve rechtwinklig zu der des Tellers, längs z. In
+der Mitte des Schritts bei θ̇ = 2 rad/s mit den 0,01 N m s des Rotors: Malteserkreuz mit sechs 1,1 − 0,02 − 0,01 = 1,07 N m s um
+y (1,33 mit der Verdrehung, die mit 0,5 rad/s dreht), Kurvenschrittgetriebe 0,950186 um y und 0,034 um z
+(`the_frame_momentum_is_the_hand_calculated_one`). Der Tisch steht waagerecht, wie das Potential ihn hat (0): Sein Gewicht leistet keine
+Arbeit, und `testkit::weight_is_at_the_first_moment` hat nichts zu beurteilen (es verlangt, dass sich das erste Moment senkrecht bewegt).
+
+## Achsen des Gelenkbaukastens (Spindel, Zahnstange, Linearmotor, Rundtisch)
+
+Quelle: [`slide.rs`](../../crates/machine-joint-kit/src/slide.rs), [`table.rs`](../../crates/machine-joint-kit/src/table.rs);
+die Übertragungen unter [Mechanismen](mechanismen.md#ball-screw). Je ein Gelenk von `chain::JointMachine`.
+
+- `screw-axis`, `rack-axis`, `linear-motor-axis`: M = m (Schlitten und Nutzlast), h = m g sin(`slide.incline_deg`). Spindel
+  und Zahnstange sind `transmission::Converter` hinter dem Getriebe; der Linearmotor treibt den Schlitten unmittelbar, sein
+  `[motor]` in N und m gelesen (die Masse des Primärteils als Trägheit des Rotors), seine Anziehungskraft drückt auf die Führungen
+  (`axis.x.guide_load`) und erhöht die Reibung. Das Vorgleiten der Schlitten steht [oben](#slide-presliding-friction).
+- `rotary-table`: eine Trägheit um z, kein Moment der Schwerkraft, hinter `table.gear` = "planetary", "strain-wave" oder "worm". Eine
+  Schnecke treibt mit tan γ / tan(γ + ρ') und wird mit tan(γ − ρ') / tan γ zurückgetrieben (`WormGear`, das Rückverhältnis des
+  Getriebes); eine Schnecke mit nicht positivem Rückwirkungsgrad hemmt sich selbst, und der Tisch lehnt sie ab (`worm.lead_angle_deg`).
+  Der Motor der Schnecke dreht um die eigene Achse der Schnecke (`worm.motor_axis`, quer zu z), der Rotor eines Planetengetriebes um z mit
+  dem Tisch, der eines Wellgetriebes dagegen.
+
+## Palettierer
+
+Quelle: [`arm.rs`](../../crates/machine-joint-kit/src/arm.rs), [`config/palletiser.toml`](../../crates/machine-joint-kit/config/palletiser.toml)
+(`palletiser`): ein vierachsiger Arm aus `builtin:palletiser`, seine URDF-Gelenke Summen der Gelenke der Motoren (`arm.joint_coupling`),
+so dass ein Parallelogramm den Flansch waagerecht hält; Newton-Euler auf der Kette wie bei den [Armen](#arms-in-tool-space-scara-six-axis-arm).
+Die Stangen des Parallelogramms, die die URDF weglässt, können eigene Körper sein (`arm.bars_on`, `bars_turns_with`, `bars_pin_m`,
+`bars_mass_kg`, `bars_com_m`, `bars_inertia_kgm2`): Stange i an einem Punkt eines Glieds gelagert, zu einem anderen parallel bleibend und
+mit ihm drehend, ihre Punkte bewegen sich mit v_pin + ω_turns × (r − pin). Der Palettierer hat das Antriebsparallelogramm
+seines Unterarms seit dem 22. November so (Schätzungen): die Kurbel, 6 kg, auf der Welle des Motors 3 am Drehpunkt des Oberarms, mit dem
+Unterarm drehend, ihr Schwerpunkt 0,15 m hinter dem Drehpunkt; die Stange, 8 kg, vom Ende der Kurbel zum hinteren Hebel des
+Unterarms (0,3 m hinter dem Ellbogen), parallel zum Oberarm. Bei senkrechtem Oberarm und waagerechtem Unterarm nehmen ihre Gewichte
+(8 × 0,3 + 6 × 0,15) g = 32,36 N m vom Gelenk des Unterarms, 0,2023 N m am Motor 3, nichts am Motor 2
+(`the_palletisers_rod_and_crank_hold_by_hand`); die gehaltene Eigenform des Turms in der Startlage liegt bei 8,21 Hz (8,30 ohne
+sie). Die MuJoCo-Referenz vergleicht allein die Kette der URDF.
+
+**Die Dehnung der Stange** (`effects.bar_elasticity`, im Auslieferungszustand aus; `arm.bars_axial_stiffness_n_m`, `bars_carries`). Der
+Unterarm ist an der Spitze des Oberarms gelagert und wird allein von der Stange gedreht, die axiale Steifigkeit k der Stange liegt also nicht
+in Reihe mit der Biegung des Arms (die Biegung bewegt das Ende der Stange quer zu ihr, eine Änderung ihrer Länge zweiter Ordnung), sondern mit
+dem Getriebe des Gelenks, dessen Drehung sie trägt, am Hebel c, dem Abstand ihres Bolzens vom Gelenk ihres Glieds:
+K = 1 / (1 / k_g + 1 / (k c²)). Die Stange des Palettierers, ein 1 m langes Stahlrohr von ihren 8 kg, E A / L = 2,14e8 N/m an 0,3 m:
+1,926e7 N m/rad neben den 2e5 des Motors 3, K = 197944,6 N m/rad, die Eigenfrequenz seines Strangs das 0,9948-Fache
+(`the_parallelogram_rod_stretches_in_series_with_motor_threes_gearbox`). Der Dämpfer des Getriebes bleibt parallel zu K.
+
+**Der auf der Stange wippende Unterarm** (`effects.bar_rocking`, im Auslieferungszustand aus, seit dem 22. November; damit ist die
+Reihenfeder oben aus). Der Unterarm wippt auf der Feder der Stange als eigenes Gelenk r, passiv, nach den Gelenken der Motoren
+(vor einer schwingenden Nutzlast): k c² hält es, `arm.bars_axial_damping_n_s_m` c_a dämpft es mit c_a c² (sein Verlust
+`power.bar_rocking`, sein Winkel `bar.rocking`). Käme r nur zum Ellbogen hinzu, drehte die Kurbel mit dem Unterarm, und
+die Spalten des Motorgelenks und von r in der Massenmatrix wären gleich: singulär. Also dreht r die URDF-Gelenke, wie es das
+getragene Motorgelenk tut (seine Spalte von `arm.joint_coupling`: den Unterarm und das Handgelenk zurück, denn das eigene Waagerechthalten des Flanschs
+ist starr), und die Kurbel, vor dem ersten Körper gelagert, den r bewegt, dreht allein mit dem Motorgelenk (`Arm::bodies` nimmt
+sie aus den Körpern bei r = 0); allein ihre Trägheit unterscheidet die beiden, und eine Konfiguration ohne eine solche Kurbel wird abgelehnt.
+An einer Wippe mit einem Motor (Kurbel 0,18 kg m², Unterarm und Stange 6,72 kg m² um den Drehpunkt) bei gehaltenem Motor sind die Eigenformen
+die der zwei Massen von Hand, det(diag(k_g, k c²) − ω² [[I_c + I_f, I_f], [I_f, I_f]]) = 0: 26,96 Hz und 1676 Hz (die Kurbel
+zwischen den Federn), auf 1e-6 (`the_rocking_forearm_rings_as_the_two_masses_by_hand`). In Ruhe gibt der Unterarm auf der
+Stange um −h_r / (k c²) nach (`passive_rest`, durch Fixpunkt): am Palettierer mit senkrechtem Oberarm, waagerechtem Unterarm und Karton g (20 × 0,55 +
+33 × 1,2 − 8 × 0,3) / 1,926e7 = 2,4542e-5 rad, auf 1e-6 (`the_palletisers_forearm_sags_on_its_rod_by_hand`); die Energie
+bleibt starr und elastisch erhalten (1,0e-8 J von 2,8 mJ, 6,1e-9 J von 10,2 mJ), und die Verlustbilanz schließt
+(`the_rocking_forearm_keeps_the_energy`). Das Wippen steht im Werkzeugraum in der Werkzeuglage (`Mechanism::passive_shift`: der
+Flansch mit r abzüglich dem ohne; er steht in Ruhe 1,2 m × 2,45e-5 rad ≈ 29 µm tiefer, was `equilibrium` aus den Gelenken
+herausnimmt, die es ausrechnet, die Lage liest sich also wie befohlen, `the_rocking_forearm_moves_the_tool_pose`). Die Stränge des
+Planers und die gehaltenen Eigenformen eines Arms mit mehreren Motoren nehmen es frei als eigene Koordinate (der Strang des
+tragenden Motors ist der der niedrigen Zweimassenform, 26,96 Hz und nicht die 27,10 Hz des gehaltenen Unterarms), und der Dämpfer
+c_a c² der Stange steht in den Dämpfungszahlen der Eigenformen, φᵀCφ / (2 ω φᵀMφ) von Hand
+(`an_arms_held_modes_and_trains_take_the_rocking_forearm_free`). Nicht darin: die gekoppelten Eigenformen der beidseitigen
+Biegung der Glieder, die die passiven Gelenke noch halten.
+
+**Ein Viergelenk ungleicher Glieder** (`arm.four_bar_*`, seit dem 22. November). Eine Schleife, die die URDF weglässt und deren
+Stangen nicht zu einem Glied parallel bleiben: Ein Kurbelpunkt C an einem Glied treibt eine Koppel der Länge l_c zum Punkt T, den eine Schwinge der
+Länge l_f von ihrem Lager F an einem anderen hält, in der Ebene rechtwinklig zu n. T aus dem Schluss der Schleife: d der Teil von
+C − F in der Ebene, e = d / |d|, cos a = (l_f² + |d|² − l_c²) / (2 l_f |d|), T = F + l_f (cos a e ± sin a n × e). Die Raten aus
+der Jacobi-Matrix der Schleife im System des Glieds mit dem Lager (das mit ω_g dreht): C bewegt sich dort mit c', die Schwinge dreht mit λ n mit
+λ = (T − C) · c' / ((T − C) · (n × (T − F))), die Koppel mit μ n mit μ = (T'_rel − c') · (n × (T − C)) / l_c². Jede Stange ein
+gleichmäßiger Stab; ihre Massenmatrix und ihre Geschwindigkeitsglieder nach Kanes Gleichungen wie die der parallelen Stangen (`bar_dynamics`), ihr Gewicht im
+Potential. Am SCARA (Schwinge 0,12 m und 0,3 kg an Glied 1, Koppel 0,2 m und 0,5 kg ab 0,08 m außen an Glied 2) stimmt die
+Massenmatrix über die Gelenke 1 und 2 in zwei Lagen auf 1e-7 mit der der geschlossenen Form überein, und die Energie bleibt erhalten
+(`a_four_bar_of_unequal_links_closes_and_carries_its_bars_mass_by_hand`). An biegenden Gliedern (seit dem 22. November, vorher
+abgelehnt): Die beiden Bolzen bewegen sich mit einer Form wie die Punkte ihrer Körper (am gebogenen Glied bei dessen Form), und die Stangen drehen, wie
+die Jacobi-Matrix der Schleife sie bei diesen ausgelenkten Bolzen hat (`bar_field`; die Drehung des Bezugsglieds fällt heraus). Ihr Grenzfall, ein
+Parallelogramm mit dem Lager auf der Achse des Gelenks 1, gibt die Eigenformen der beiden parallelen Stangen auf 1e-9; die Energie bleibt mit
+rückwirkender Biegung erhalten (`a_four_bar_on_a_bending_link_has_the_parallelograms_modes_in_its_limit`). Die Massen der Formen werden
+bei Gelenkwinkeln null genommen, ein Viergelenk, das dort in einem Totpunkt steht (flach oder offen), wird mit Biegung also abgelehnt.
+
+**Biegende Glieder mit Stangen** (seit dem 22. November; vorher abgelehnt). Eine Stange, die an einem Körper vor einem gebogenen Glied gelagert ist
+und mit einem Körper dahinter dreht (die Kurbel: am Turm gelagert, mit dem Unterarm drehend, über den Oberarm hinweg), gibt
+die Drehung dieses Körpers von vor dem Glied vor: Die Biegung des Glieds in der Ebene seiner Gelenke (der Ebene, in der die Bolzen drehen) bewegt diesen Körper und
+alles dahinter mit der Spitze, dreht sie aber nicht (`BentLink::held_from`; `field` gibt ihnen nur die Bewegung der Spitze, wie es
+`field_rate` und die Verschiebung des Flanschs tun), sie zählen also mit ihrer Masse und nicht mit ihrer Drehträgheit, wie an einem
+Kragarm mit Spitzenmasse und ohne Drehträgheit an der Spitze. Die Stangen haben eigene Felder (`bar_field`): Der Bolzen bewegt sich wie die
+Punkte seines Körpers (am gebogenen Glied selbst bei der Form, wo er sitzt, `BentLink::shape_at`, hinter dem Gelenk
+nichts), die Stange dreht wie der Körper, mit dem sie dreht; eine Stange, die mit dem gebogenen Glied dreht und dahinter gelagert ist (die Stange im engeren Sinn),
+ist die dem Glied gegenüberliegende Seite des Parallelogramms und dreht mit dessen Sehne, w(1) d / L, sie schwenkt also um ihr anderes
+Ende. Aus der Ebene der Gelenke heraus und in der Verdrillung halten die Bolzen nicht, und die Körper nehmen wie zuvor die Neigung der Spitze an. Der
+Oberarm des Palettierers (Stahlrohr 150 × 10 mm, 25 kg) in seiner Ebene, einseitig: von Hand das Ritz-Paar von 25 kg mit
+53 + 8/3 = 55,67 kg an der Spitze, 52,9823 Hz (und 1015,8 Hz), was die Eigenformen der Maschine geben; der exakte Kragarm nach Euler-Bernoulli
+mit dieser Spitzenmasse und ohne Drehträgheit schwingt mit 52,9800 Hz (die exakte Eigenform allein, beidseitig noch so, 53,626 Hz,
++1,2 %); ohne die Stangen, der Unterarm mit der Neigung der Spitze drehend, 29,79 Hz (35,17 Hz mit der exakten Eigenform allein). Beidseitig bleibt die Energie mit Schwerkraft bis auf die Größenordnung des Integrators erhalten, 1,8e-8 J der 2,8 mJ, die ein Puls hineinsteckt, über 10 s (6,9e-9 J ohne die Stangen), die Anschläge der Gelenke ausgeschaltet. Mit eingeschalteten Anschlägen erreicht der schwingende Oberarm seinen Anschlag bei 0,9 rad, dessen Dämpfer innerhalb eines Schritts greift: Die Schritte, die auf einen Anschlag treffen, werden 16-mal feiner geteilt (`mech::STOP_SUBSTEPS`, `HardStop::met_within`: in einem Anschlag oder bei der Geschwindigkeit näher als zwei Schritte), 5,3e-9 J (`the_parallelogram_holds_the_forearm_against_the_upper_arms_bend`; vor dem 22. November 1,3e-5 J, in einem Schritt bei jedem Kontakt). Kein Standardzyklus trifft einen Anschlag, es wird also keiner geteilt.
+Weggelassen: die eigene Steifigkeit der Schleife über das Halten der Drehung hinaus (Stange und Kurbel starr) und die allgemeine Geometrie einer Schleife: Die
+Regel ist die des Parallelogramms (die Stange parallel zur Sehne des Glieds). Mit `effects.payload_swing` hängt die Nutzlast an einem Drehpunkt um zwei Achsen, zwei passive
+Gelenke auf `arm.payload_swing_stiffness_nm_rad` und `_damping_nm_s_rad`.
+
+## Moverstrecke
+
+Quelle: [`machine-mover-track/src/lib.rs`](../../crates/machine-mover-track/src/lib.rs) (`mover-track`); die Strecke unter
+[Mechanismen](mechanismen.md#movers-on-a-closed-track-machine-mover-track). Unabhängige Mover auf einer geschlossenen Schleife aus zwei
+Geraden und zwei 180°-Kurven (konstanter Radius oder mit Klothoiden), jeder ein Gelenk von `chain::JointMachine` längs der
+Mittellinie s (m), von den Spulen darunter in N und m getrieben wie die Linearmotorachse. Die Strecke liegt waagerecht: M = m je
+Mover, keine weitere Kraft.
+
+```text
+k(s) = (θ(s + w/2) − θ(s − w/2)) / w                 die Krümmung über den Radstand w
+guide load = √((F_a − m v² k)² + (m g)²)              Führungslast: Anziehung abzüglich Fliehkraft, und das Gewicht
+Schwerpunkt e außen: Radius R + e, Querbeschleunigung v² k (1 + e k), Masse m (1 + e k)²
+```
+
+Über m v² k = F_a hebt der Mover ab (`mover.<k>.liftoff_ratio`). Der Strom eines Movers ist der seiner Kraft, I = F / k_t,
+zuzüglich dessen, was die Sättigung zum Maximalstrom hin kostet (`DriveParams::current_for`), nach der Länge seiner Magnetplatte über jedem Segment
+auf die Segmente darunter verteilt; der Kupferverlust R I² jedes Segments erwärmt es über einen Wärmewiderstand und eine
+Zeitkonstante (`segment.temperature_rise`). Der Zyklus ist eine Kurvenscheibe (`track.cycle` "index" oder "flying") oder, mit `cam.run =
+false`, die Abschnitte der Konfiguration.
+
+**Eigenformen** (`Machine::modes`, `resonance_hz`, der der Input Shaper folgt): bei gehaltenen Motoren Körper und Nutzlast
+jedes Movers an seiner Kupplung (`joint_elasticity`, die Steifigkeit k = 2e7 N/m des Getriebes im Auslieferungszustand) zur gehaltenen Platte,
+sqrt(k / m (1 + e k̄)²) / 2π: 694,28 Hz am mitgelieferten Mover (1,051 kg), sein Dämpfungsgrad c ω / 2k; der Strang des
+Planers (`Machine::trains`) ist derselbe, der Anteil der Last 1,051 / 1,251. Mit freier Platte ist die Zweimassenform
+sqrt(k (1/m + 1/m_plate)) / 2π = 1736,39 Hz; bis zum 21. November gab eine Strecke mit einem Mover diese an (die
+Eigenform der Kette für ein einzelnes Gelenk), während ihr Strang der gehaltene war (`the_movers_modes_are_the_held_two_mass_mode`).
+
+**Impuls des Gestells** (für einen [nachgiebigen Grund](#compliant-base); seit dem 21. November 2026, vorher keiner), in der Ebene der Strecke
+(x längs der ersten Geraden, y quer, z nach oben): Körper und Nutzlast jedes Movers in seinem Schwerpunkt p(s) + e n(θ̄), θ̄ die
+über den Radstand gemittelte Richtung (`Track::mean_heading`), deren Rate längs s die Krümmung k̄ ist, die die Dynamik nimmt,
+er läuft also mit v t + e k̄ v längs θ̄ (v (1 + e k) auf einem konstanten Radius, wie seine Masse m (1 + e k)² es hat); die Magnetplatte,
+der Rotor, auf der Mittellinie mit der Geschwindigkeit des Rotors, wie das Primärteil des Gelenkbaukastens. p(s) und seine Richtung t sind die der
+Tabelle der Kurve (`Track::tangent`), das erste Moment bewegt sich also genau mit dem Impuls. Ein Mover auf der zweiten Geraden mit 1,5 m/s:
+−1,8765 N s längs x und d · 1,8765 N m s um z (d die Breite der Strecke); in einem Bogen konstanten Radius mit e = 35 mm, um
+dessen Mitte 1,051 · 1,5 (R + e)² / R + 0,2 · 1,5 R = 0,36968 N m s (`the_frame_momentum_is_the_hand_calculated_one`).
+Die Strecke liegt waagerecht: Das Gewicht leistet keine Arbeit, das erste Moment behält seine Höhe, und
+`testkit::weight_is_at_the_first_moment` hat nichts zu beurteilen.
+
+## Schneckenstufe (Maschinendateien)
+
+Quelle: [`sim-netlist/src/worm.rs`](../../crates/sim-netlist/src/worm.rs) (`machine.worm` einer [Maschinendatei](maschinendateien.md)).
+Eine Schnecke, die sich zurücktreiben lässt (Rückwirkungsgrad über 0), gibt das Moment t ihrer Feder weiter, wie es ein Getriebe tut: t η vorwärts, t
+η_back⁻¹, solange die Last sie zurücktreibt, η aus der Ruhe über 0,5 W eingeblendet. Eine Schnecke mit einem Rückwirkungsgrad von 0 oder weniger hemmt sich
+selbst und folgt in beiden Modellen ohne die Ausblendung dem Coulombschen Gesetz an ihrem Eingriff. Von o, dem, was das Rad aufnimmt, bremst der Eingriff
+mit D = hinein − o von
+
+```text
+(1/η − 1) s o            auf der treibenden Flanke (s o > 0),     η = tan g / tan(g + p)
+(1 − η_back) (−s o)       auf der durchziehenden (s o < 0),        η_back = tan(g − p) / tan g   (unter 0, wo g < p)
+```
+
+s das Vorzeichen ihrer Drehzahl, der Eingriff nimmt also nur Leistung auf. In Ruhe hält die Reibung alles zwischen den Werten der beiden
+Flanken; eine selbsthemmende Schnecke hält ihre Last ohne Motormoment. Elastisch (`worm_drag`): o ist das Moment der Getriebefeder, der
+Rotor bekommt die Bremskraft dazu, und unter 1e-3 rad/s des Rads (`STICK_SPEED`, das Band nach Karnopp) haftet sie, wobei die Bremskraft die Drehzahl
+über 1 ms (`STICK_TIME_S`) innerhalb der Werte herausnimmt. Starr (`rigid_locking`): o wird neben den Beschleunigungen gelöst; auf
+der durchziehenden Flanke, die mit einem schweren Rad keine eindeutige starre Lösung hat (Painlevé-Paradoxon), nimmt die Bremskraft ihre
+Last aus dem Moment o_rest, das das Rad in Ruhe hält, wobei die größere der Bremskräfte beider Flanken sie verbindet, so dass die
+Lösung eine einzige Antwort hat; eine Schnecke, die sich unter durchziehender Last ohne Motormoment bewegt, bremst mit (1 − η_back) o_rest,
+hält an und haftet unter der Haftgeschwindigkeit.
+
+## Nachgiebiger Grund
+
+Quelle: [`sim-components/src/base.rs`](../../crates/sim-components/src/base.rs). Mit `effects.base_compliance` steht jede Maschine und jede Maschinendatei auf einem Grund, der nachgibt: ein starrer Körper auf Federn in bis zu sechs Richtungen, Verschiebung längs x, y, z und eine kleine Neigung um x, y, z durch `base.pivot_m`, im System der Werkzeuglage (x, y, z des Werkzeugs; das x der Schlitten längs ihrer Achse). Jede Richtung mit einer Steifigkeit über 0 ist ein Zustand d und seine Rate nach denen der Maschine:
+
+```text
+M d'' + 2 ζ sqrt(k M) d' + k d = L                          (je Richtung; M = base.mass_kg, oder base.inertia_*_kgm2 bei einer Neigung)
+F = −dp/dt + m g + F_ext,   T = −dL/dt + c × g + r_ext × F_ext   (um den Ursprung; um den Drehpunkt T − P × F)
+L = (F, T) − (F, T) in Ruhe in der Startlage
+```
+
+p und L sind Impuls und Drehimpuls von allem, was sich auf dem Grund bewegt (`Machine::frame_momentum`: Körper, Arme, der Drall von Rotoren und Riemenscheiben), m und c seine Masse und sein erstes Moment, F_ext eine Prozesskraft von einem Werkstück auf dem Boden; die Motoren drücken auf ihre Statoren, wie sie die Last drücken, der Grund bekommt dp/dt also zurück. dp/dt wird längs der eigenen Zustandsraten der Maschine genommen, durch zentrale Differenzen über ±1 µs. Was stehen bleibt, hebt sich gegen die Last der Startlage auf, bei der der Grund ausgerichtet wurde: Das Gewicht einer Maschine senkt ihn nicht, ihr nach außen fahrendes Gewicht schon. M ist alles, was mit dem Grund schwingt, die Maschine darauf eingeschlossen, die Eigenfrequenz einer Richtung ist also sqrt(k / M) / 2π (die Eigenformen führen sie auf, und `resonance_hz` nimmt für den Input Shaper die niedrigste, die das Werkzeug längs seiner ersten Achse bewegt).
+
+Das Werkzeug fährt auf dem Grund mit, und das Werkstück steht auf dem Boden: Die Werkzeuglage ist die der Maschine plus die Bewegung des Grunds am Werkzeug, u + θ × (r − P) für die Achsen x, y, z und θ für die Drehungen (rx, ry, rz, c um z; `Machine::base_shift`); die Winkel der Motoren werden auf dem Grund gemessen und sehen sie nicht. In Ruhe steht die Maschine um die Auslenkung des Grunds unter ihrer Last versetzt, so dass das Werkzeug in seiner Lage ist. Die Szene bewegt sich als Ganzes um die Bewegung des Grunds am Werkzeug, überhöht. Signale `base.<x|y|z|rx|ry|rz>`.
+
+Prüfungen: Eine in Ruhe gehaltene Kraft verschiebt Grund und Werkzeug um F / k (Einzelachse, 50 N auf 2,5e6 N/m: 20 µm); nach einer Bewegung schwingt ein ungedämpfter Grund mit sqrt(k / M) / 2π (100 kg auf 2,5e6 N/m: 25,165 Hz, halbe Periode 19,869 ms, in der Position des Werkzeugs); der Impuls jeder Maschine ist die Rate ihres ersten Moments (`testkit::frame_momentum_moves_its_first_moment`). Beidseitig: Ein Schlitten (4 kg) an einer Feder (2e5 N/m) zu einem Grund von 200 kg auf 8e5 N/m schwingt in den Eigenformen des Zweimassensystems aus der geschlossenen Form, 10,057 Hz und 35,981 Hz, jede in ihrer Form (auf 1e-6 der Amplitude; einseitig schwingt der Grund mit 10,066 Hz, was der Schlitten auch tut); ein freier Grund und ein darauf geschwungener Arm behalten ihren Impuls (auf 1e-9); der Arm unter Schwerkraft auf einem Grund längs x, z und in der Neigung behält seine Energie (`testkit::energy_conservation`; ohne die Drehung der Schwerkraft durch die Neigung driftet sie um 0,32 %) und schließt die Verlustbilanz, und ebenso der H4 (einseitig driftet er um 4,5 %); am T-Portal gibt ein beidseitiger Grund längs X mit der Masse des Gestells und dem, was darauf fährt (30 + 11 kg und die 0,42 kg des Riemens), seiner Steifigkeit und Dämpfung die Bewegung der Gestellform (`effects.frame_compliance`) auf 5e-15 m bei einem Schwanken von 0,149 mm.
+
+**Beidseitig** (`effects.base_reaction`, mit `base_compliance`; in jeder mitgelieferten Konfiguration aus). Ohne diesen Schalter ist die Kopplung einseitig: Die eigene Dynamik der Maschine spürt die Beschleunigung des Grunds nicht, die Motoren sehen das Schwanken weder in ihrem Schleppfehler noch halten sie dagegen, und die Energie des Grunds steht nicht in der Bilanz; exakt, wo der Grund viel schwerer ist als das, was sich auf ihm bewegt, oder die Regelung die Achsen steif an ihm hält. Mit ihm wirkt die Beschleunigung des Grunds auf alles, was sich auf ihm bewegt, als Trägheitskraft, aus demselben Impuls abgeleitet, nicht je Maschine geschrieben. Der Impuls der Maschine ist linear in ihren Geschwindigkeiten v (den Zuständen, mit denen sich ihr Impuls bewegt und deren Änderung mehr als Geschwindigkeiten bewegt: Eine ausgeschaltete, auf null gehaltene Gestellform oder Werkzeugbiegung ist keine; in der Startlage bestimmt), P = A(q) v, linear und um den Drehpunkt; A macht aus der Beschleunigung a des Grunds die verallgemeinerten Kräfte −Aᵀ a auf die Geschwindigkeiten, wie es aus der Schwerkraft A_linᵀ g macht. Die Massenmatrix der Maschine über ihre Geschwindigkeiten ist die Hesse-Matrix ihrer kinetischen Energie, M = ∂²E/∂v², aus `Machine::energy` bei Einheitsgeschwindigkeiten (durch Polarisation: exakt, da E quadratisch in v ist). Grund und Maschine werden bei jeder Auswertung der Ableitungen gemeinsam gelöst, ohne Verzug:
+
+```text
+(M_B − A M⁻¹ Aᵀ) a = L − k d − c d' − A M⁻¹ Aᵀ w        (über die nachgiebigen Richtungen; L wie oben, mit den eigenen Raten der Maschine)
+v'' = v₀'' + M⁻¹ Aᵀ (w − a)                            (v₀'': die eigenen Beschleunigungen der Maschine)
+w = (g × θ, 0)                                          (die Neigung θ des Grunds dreht die Schwerkraft im System der Maschine)
+E_B = ½ M_B d'² + d' · P + ½ k d² − θ · (c × g − c₀ × g)
+```
+
+E_B, die Energie des Grunds (sein Schwanken, sein Schwanken mit dem Impuls der Maschine, seine Federn, die Arbeit des Gewichts an seiner Neigung), steht in `Machine::energy` und in den Signalen `energy.kinetic`, `energy.elastic` und `energy.potential`; seine Dämpfung c d'² ist das Signal `power.base`, die Verlustbilanz schließt also mit eingeschaltetem Grund. M_B − A M⁻¹ Aᵀ muss positiv sein: Ein Grund, der leichter ist als das, was die Maschine auf ihm bewegt, wird abgelehnt (`base.mass_kg`, `base.inertia_*_kgm2`). Die Kosten: Jede Auswertung nimmt die Energie der Maschine bei 1 + n + n(n − 1)/2 Geschwindigkeitssätzen und ihren Impuls bei n + 3 (n Geschwindigkeiten: 4 am starren H4, 9 elastisch mit seinem Verstärker).
+
+Annahmen (Abkürzung in `base.rs`): Die Kreisel- und Fliehkraftglieder der Neigungsraten des Grunds an der Maschine (zweiter Ordnung in der kleinen Neigung; sie leisten keine Arbeit, die Energie bleibt also erhalten) und die Änderung der Trägheit des Grunds mit der Lage der Maschine sind weggelassen; die Arbeit der Prozesskraft am bewegten Grund steht nicht in der Bilanz. Das Gestell des T-Portals und der Maschinendateien (`frame_compliance`) ist der beidseitige Grund längs einer Achse, in Reihe mit diesem. Die Riementriebe der Maschinendateien zählen den Drall ihrer Riemenscheiben, Rotoren und Umlenkrollen um die Normale der Riemenebene (den des Rotors einer Spindel um deren Achse); der Schneckenmotor des Tischs dreht um die eigene Achse der Schnecke (`worm.motor_axis`), das T-Portal zählt den Drall seiner Umlenkrollen und den Drehimpuls seiner Riementrume (`idler_angular`, `belt_angular`); der Arm des Parallel-SCARA hat sein erstes Moment m c aus `mass.upper_arm_cg_m` (sein Gewicht liegt außerhalb der Ebene), die Rotoren der Kurbel- und Kurvenmaschinen drehen um −y mit ihrer Kurbel, Walze oder Scheibe (das Ritzel der Säge um y), und der Schnitt des Messers wirkt am Schnittpunkt.
+
+Die Zyklen der Standardkonfigurationen mit den mitgelieferten Schätzungen (`[base]` jeder Konfiguration): Grund aus → ein, einseitig → ein, beidseitig (`base_reaction`), Spitze des Schleppfehlers und Spitze des Fehlers im Verweilen (was das Prüfurteil zum Einschwingen beurteilt), m (rad, wo das Werkzeug eine Drehung ist oder die Gelenke sind). Gemessen am 15. November 2026, wiederholt am 17. November; nach den Modelländerungen vom November 2026 stichprobenweise am D3 (aus, einseitig), am T-Portal (aus) und an der Einzelachse (aus, beidseitig) geprüft, die bis zur dritten Stelle übereinstimmen, und am 21. November 2026 die Zeilen von T-Portal, Spindelachse, Zahnstangenachse, Parallel-SCARA und Hexapod (nach der Dämpfung von Spindel und Zahnstange, der Spindelsteifigkeit an der Mutter und dem Gewicht der Riementrume des T-Portals) und jede Zeile außer dem Sechsachsarm und dem Palettierer noch einmal am 26. November 2026 (die Zahlen oben; diese beiden am 28. November) (`sim-cli analyze ID --set effects.friction_feedforward=false`, mit `--set effects.base_compliance=true` und dann `--set effects.base_reaction=true`); der H4 (sein Getriebe SP+ 100), der Rundtisch, der SCARA und der Sechsachsarm (mit der Kennlinie des Wellgetriebes des Gelenkbaukastens) noch einmal am 14. Dezember 2026; die beidseitigen Läufe dauerten 3- bis 10-mal so lange wie die einseitigen (der H4 161 s gegen 17 s, der SCARA 301 s gegen 34 s).
+
+| Maschine | Grund | Spitze des Schleppfehlers aus → einseitig → beidseitig | Spitze im Verweilen aus → einseitig → beidseitig |
+| --- | --- | --- | --- |
+| D2 | 300 kg, 15/15/40 Hz | 1,061e-3 → 1,270e-3 → 1,277e-3 | 3,696e-4 → 3,714e-4 → 3,555e-4 |
+| D3 | 300 kg, 15/15/40 Hz | 1,460e-3 → 1,601e-3 → 1,625e-3 | 3,052e-4 → 3,177e-4 → 3,002e-4 |
+| D4 | 300 kg, 15/15/40 Hz | 3,655e-3 → 3,806e-3 → 3,844e-3 | 3,879e-4 → 3,463e-4 → 3,707e-4 |
+| H4 | 300 kg, 15/15/40 Hz | 1,913e-3 → 2,196e-3 → 2,222e-3 | 3,636e-4 → 3,686e-4 → 3,417e-4 |
+| H4, seine Drehung c (rad) | | 1,761e-2 → 1,761e-2 → 1,699e-2 | 3,273e-3 → 3,273e-3 → 3,385e-3 |
+| Lineardelta | 300 kg, 15/15/40 Hz | 7,004e-4 → 7,136e-4 → 6,811e-4 | 7,352e-5 → 9,171e-5 → 6,653e-5 |
+| Parallel-SCARA | 300 kg, 15/15/40 Hz | 1,012e-3 → 1,227e-3 → 1,336e-3 | 3,347e-4 → 5,910e-4 → 3,200e-4 |
+| T-Portal | 150 kg, 20/20/50 Hz | 2,015e-4 → 2,759e-4 → 2,358e-4 | 4,88e-5 → 5,03e-5 → 5,49e-5 |
+| Einzelachse | 100 kg, 25 Hz längs x | 2,011e-4 → 2,115e-4 → 2,078e-4 | 2,076e-5 → 2,534e-5 → 2,542e-5 |
+| Spindelachse | 100 kg, 25 Hz längs x | 7,985e-5 → 1,764e-4 → 1,819e-4 | 4,52e-5 → 1,181e-4 → 1,040e-4 |
+| Zahnstangenachse | 100 kg, 25 Hz längs x | 1,184e-4 → 4,012e-4 → 3,643e-4 | 6,17e-5 → 1,634e-4 → 9,30e-5 |
+| Linearmotorachse | 100 kg, 25 Hz längs x | 5,652e-5 → 2,538e-4 → 2,776e-4 | 2,954e-5 → 1,324e-4 → 1,460e-4 |
+| Rundtisch (rad) | 20 kg m², 30 Hz Verdrehung | 1,813e-3 → 2,026e-3 → 2,035e-3 | 3,41e-5 → 4,04e-5 → 4,63e-5 |
+| SCARA (rad, Gelenke) | 30 kg m² Neigungen, 5 Verdrehung | 1,504e-3 → 1,504e-3 → 1,538e-3 | 2,705e-4 → 2,705e-4 → 2,721e-4 |
+| Sechsachsarm (rad, Gelenke) | 60 kg m² Neigungen, 10 Verdrehung | 2.796e-3 → 2.796e-3 → abgelehnt | 1.533e-3 → 1.533e-3 → abgelehnt |
+| Palettierer (m) | wie der Sechsachsarm | 5.794e-3 → 7.071e-3 → abgelehnt | 2.185e-3 → 2.735e-3 → abgelehnt |
+| Schubkurbel, Rotationsmesser, fliegende Säge, Kurvenscheibe | 20 kg m², 30 Hz Verdrehung um z | unverändert (4.444e-3 rad, 11.15e-3 rad, 3.814e-4 m, 3.190e-4 rad aus; einseitig und beidseitig gleich, 26. November) | unverändert |
+| Hexapod | 150 kg, 20/20/50 Hz | 2,540e-5 → 1,470e-4 → 1,482e-4 | 1,551e-5 → 4,144e-5 → 4,65e-5 |
+| Ebener Seilroboter | 20 kg m², 30 Hz Verdrehung um z | 7.142e-4, unverändert | 1.577e-4, unverändert |
+| Räumlicher Seilroboter, seine Drehung (rad) | wie der ebene | 1.441e-3, unverändert (Ort 2.977e-4 m unverändert) | 7.217e-4 → 7.204e-4 → 7.138e-4 (Ort 3.674e-5 → 3.680e-5 → 3.704e-5 m) |
+
+Der Fehler der Deltas im Verweilen ist ihr eigenes Einschwingen, das die 0,1 mm Schwanken des Grunds in der Phase verschiebt; der Schleppfehler des T-Portals wächst einseitig um 37 %, da seine Querfahrt das Gestell längs x schiebt, und beidseitig um 17 %, wo die Antriebe den Wagen gegen das Schwanken des Gestells halten, sein Fehler im Verweilen ist aber um 13 % höher. Die Achsen auf ihrem Bett (25 Hz) spüren es am meisten: Einseitig steht das Schwanken des Betts ganz im Fehler des Werkzeugs, beidseitig ist der Fehler der Zahnstangenachse im Verweilen um 43 % kleiner, da ihr Antrieb den Schlitten über dem bewegten Bett still hält. Wo das Werkzeug die Gelenke sind (SCARA, Sechsachsarm), bewegt der einseitige Grund nichts (`base_shift`), und nur der beidseitige zeigt sich, in den Motoren. Beidseitig wurden der Sechsachsarm und der Palettierer abgelehnt: Die 60 kg m² ihres Sockels um x sind weniger, als der Arm dort auf ihm bewegt (64,6 kg m²; der Palettierer 110 und 185 kg m² um x und y), `base.inertia_*_kgm2` dieser Konfigurationen muss also erhöht werden, bevor sie auf einem beidseitigen Grund stehen können. Der Grund der Kurbel- und Kurvenmaschinen dreht nur um z, und ihre Bewegung liegt in der x-z-Ebene: Er bewegt sich nicht. Der beidseitige Zyklus des Hexapods (elastische Beine), am 15. November nach 20 Minuten abgebrochen, lief am 17. November.
+
+## Bewegungssteuerung
+
+Quelle: [`control.rs`](../../crates/sim-components/src/control.rs).
+
+Die Steuerung plant in Werkzeugkoordinaten und führt je Motor einen Antrieb. In jedem Profiltakt:
+
+1. Die laufende Bewegung gibt Lage-, Geschwindigkeits- und Beschleunigungssollwerte je Werkzeugachse: eine Punkt-zu-Punkt-Bewegung, der Zyklus, eine Trajektorie oder ein interpolierter externer Sollwert.
+2. Der [Input Shaper](#input-shaper) verteilt sie über die Zeit, falls eingeschaltet.
+3. Die inverse Transformation gibt die Lagesollwerte der Motoren. Drehzahl- und Beschleunigungssollwerte der Motoren sind die inverse Transformation längs des Plans einen Augenblick voraus und zurück (erste und zweite zentrale Differenz, siehe [Feininterpolation](#fine-interpolation-and-precontrol)).
+4. Das starre Modell der Maschine gibt die Momentenvorsteuerung für Solllage, -geschwindigkeit und -beschleunigung, oder die konstante Trägheit jedes Motors mal seine Beschleunigung (`drive.torque_feedforward_model`).
+5. Mit `effects.fieldbus_delay` bekommen die Antriebe, was vor `profile.fieldbus_delay_cycles` Takten gerechnet wurde. Mit `effects.fieldbus_jitter` braucht jedes Telegramm j Takte mehr, j je Telegramm gleichverteilt von 0 bis `profile.fieldbus_jitter_cycles` gezogen (pseudozufällig aus `drive.noise_seed`, eine eigene Folge, jeder Lauf ist also derselbe), und die Antriebe nehmen das neueste eingetroffene Telegramm: Ein verspätetes lässt ihnen das vorige, das sie mit dessen Geschwindigkeit und Beschleunigung fortführen (die Zeit seit dem Sollwert läuft weiter, der extrapolierte Sollwert steht also nicht einen Takt still und springt dann um zwei), und Telegramme treffen nie in falscher Reihenfolge ein. Mit N Takten Jitter ist das benutzte Telegramm mit der Wahrscheinlichkeit Π_{k=0..i} (N − k) / (N + 1) um mehr als i Takte älter als die Verzögerung: N = 1 gibt 0 oder 1 Takt, je zur Hälfte.
+
+Die Sollwertsignale und der Bahnfehler der Analyse sind die der Steuerung, vor der Feldbusverzögerung. Die Signale `axis.<id>.position_setpoint`, `.velocity_setpoint` und `.acceleration_setpoint` sind die vom letzten Profiltakt gesetzten, bis zum nächsten gehalten; `setpoint_age` ist, wie lange das bei der Abtastung her war (0 bis ein Profiltakt).
+
+### Lagefehler des Werkzeugs
+
+Der Lagefehler des Werkzeugs ist der Plan im Augenblick der Abtastung abzüglich dessen, wo das Werkzeug steht, die Länge über die Achsen in m (die Achsen in rad getrennt, in rad): je Achse p + (v + a t / 2) t − x, mit p, v, a den gehaltenen Sollwerten oben, t = `setpoint_age` und x = `axis.<id>.position` (das Werkzeug, wie die Maschine es hat: Riemendehnung, Durchbiegung und Gestellverformung eingeschlossen, anders als der geberseitige `following_error` der Antriebe). Der Plan ist der der Steuerung, nach dem Shaper und vor der Feldbusverzögerung, eine Feldbusverzögerung ist also Teil des Fehlers. Er ist die „Tool position error, peak“ der Analyse (`tracking_error_peak_m`, `Controller::plan_now` bei jeder Abtastung des Durchlaufs), die Laufzahl, die Bahnfärbung und das Diagramm im Reiter Ansichten der Desktop-App (`charts::axis_errors`, aus den Spalten des Laufs) und das Diagramm des Berichts. Nicht gegen den für den Takt gehaltenen Sollwert: Das rechnete das Werkzeug bei Fahrt um bis zu den Weg eines Takts daneben, 0,79 mm bei 1 m/s mit dem Profiltakt von 1 ms des T-Portals, wo der Fehler 0,18 mm beträgt. Einer Laufdatei ohne `setpoint_age` (vor dem Signal aufgezeichnet) wird das Alter aus ihrer eigenen Zeitfolge ausgerechnet (`charts::setpoint_age_of`): Der Profiltakt T ist die kürzeste Zeit zwischen Abtastungen mit verschiedenen Achssollwerten (die Abtastperiode, wo sie sich bei jeder Abtastung unterscheiden), die Steuerung setzt sie bei jedem Vielfachen von T der Simulationszeit nach der Abtastung dieses Augenblicks, das Alter bei t > 0 ist also t abzüglich des letzten Vielfachen von T davor, in (0, T]. Eine Datei, die mit einem Mehrfachen ihres Profiltakts abgetastet ist, enthält den Takt nicht und liest ihn als ihre Abtastperiode. Tests: `the_tool_error_is_one_number_in_the_run_the_chart_and_the_analysis` (sim-app), `a_run_file_without_the_setpoint_age_has_it_from_its_timing` (sim-machines, das T-Portal alle 1 und 0,25 ms abgetastet: das Alter auf 1e-13 s gleich dem aufgezeichneten, der Fehler derselbe; gegen den gehaltenen las er 0,446 statt 0,082 mm), `the_setpoint_age_of_a_run_without_it_follows_from_its_timing`.
+
+| Befehl | Verhalten |
+| --- | --- |
+| Bewegen | Synchronisierte Punkt-zu-Punkt-Bewegung. Abgelehnt, solange eine Bewegung läuft oder außerhalb der Hübe |
+| Zyklus | Fährt die konfigurierten Abschnitte der Reihe nach, wiederholend. Bei der Ankunft schaltet die Nutzlast auf den Zustand des Abschnitts, und die Verweilzeit läuft. Mit `effects.gripper_time` verweilt ein Abschnitt, der den Zustand des Greifers ändert, mindestens dessen Schließ- oder Öffnungszeit (in ganzen Profiltakten), und die Maschine übernimmt (gibt ab) die Masse der Nutzlast linear über diese Zeit, wobei der Greifer hält, wenn sie um ist (siehe „Greifer“ unten). Mit Input Shaping ist ein Abschnitt mit Verweilzeit oder Greiferaktion angekommen, wenn es der geformte Sollwert ist |
+| Stopp | Beendet den laufenden Abschnitt und bleibt dann stehen. Eine Schnellstopprampe gibt es nicht |
+| Sollwert (SPS) | Lineare Interpolation vom jetzigen zum neuen Sollwert über `profile.setpoint_interval_s`, gezählt ab dem Profiltakt, in dem der Sollwert kam, so dass einem Strom von einem Sollwert je Intervall ohne Pause gefolgt wird. Der Geschwindigkeitssollwert ist der der Interpolation, bis einschließlich des Takts der Ankunft; der Beschleunigungssollwert ist 0. Ein Sollwert, der weiter vom letzten liegt, als die Achse in einem Intervall mit ihrer Geschwindigkeitsgrenze fährt, wird abgelehnt |
+| Trajektorie | Lagen zu Zeiten. Ein kubischer Spline durch die Punkte mit stetiger Beschleunigung (C2, `profile.trajectory_spline = "c2"`), an beiden Enden in Ruhe: Die Geschwindigkeiten in den Punkten lösen m_{i−1}/h + 2 m_i (1/h + 1/h′) + m_{i+1}/h′ = 3 ((p_i − p_{i−1})/h² + (p_{i+1} − p_i)/h′²), h und h′ die Abstände vor und nach Punkt i (ein tridiagonales System). Mit `"hermite"` wie vor dem 14. November 2026: die Geschwindigkeit in jedem Punkt die Steigung zwischen seinen Nachbarn (von fünf, wo sie gleichen Abstand haben), wobei die Beschleunigung in jedem Punkt springt. Lagen bis `Machine::setpoint_slack` jenseits des Fahrbereichs werden genommen (als Vorgabe 0,1 mm; einige Maschinen setzen einen eigenen Wert, darunter der Delta H4, der Waferroboter und die Seilroboter das, was sich ihre Getriebe in Ruhe irgendwo im Bereich verdrehen können, und der Kran die Dehnung des längsten Seils durch die Nutzlast plus 0,1 mm): Der Sollwert einer ruhenden Maschine ist, wo ihre Motoren stehen, und das liegt am Ende eines Hubs einige hundertstel Millimeter dahinter. Lagen einer geplanten Bahn, die die Rundung (um weniger als einen Nanometer) aus dem Bereich bringt, werden auf dessen Ende gesetzt |
+| Sperren / Freigeben | Antriebe aus: Die laufende Bewegung wird verworfen. Jeder andere Befehl wird bis zur Freigabe abgelehnt |
+
+**Greifer** (`effects.gripper_time`, `[gripper]`, `crates/sim-components/src/gripper.rs`). Backen (`kind = "mechanical"`) schließen in `close_s` und öffnen in `open_s`. Ein Vakuumgreifer (`kind = "vacuum"`): Der Erzeuger mit dem Saugstrom Q evakuiert den Sauger vom Volumen V als Verzögerung erster Ordnung auf sein Vakuum p_v zu, Δp(t) = p_v (1 − e^(−tQ/V)), und das Teil ist gegriffen, wenn der Vakuumschalter p_hold sieht: t_grip = V/Q · ln(p_v / (p_v − p_hold)). Mit Q_vent belüftet lässt er bei p_release los: t_release = V/Q_vent · ln(p_v / p_release). Der Sauger der Fläche A hält längs seiner Achse A · p_hold. Solange der Zyklus für diese Zeit beim Aufnehmen oder Ablegen steht, beurteilt das Prüfurteil zum Einschwingen ihn wie zuvor (die zweite Hälfte der Verweilzeit, die nun mindestens die Zeit des Greifers dauert).
+
+Die Übernahme (`Controller::payload_share`, `Machine::set_payload_share`): Über die Zeit T des Greifers (seine Schließ- oder Öffnungszeit, in ganzen Profiltakten) trägt die Maschine beim Greifen den Anteil s(t) = t / T der Nutzlastmasse und beim Loslassen 1 − t / T, t ab der Ankunft, in jedem Grundschritt ausgewertet; ihr Gewicht, ihre Trägheit und das starre Modell der Vorsteuerung mit ihm. Das Signal `payload` ist dieser Anteil. Eine Aufnahme, die die Maschine dort, wo ihr Werkzeug steht, ablehnt (`Machine::refuses_pick`: die Unterflasche des Krans innerhalb der Nutzlast), wird abgelehnt, wenn der Greifer zu schließen beginnt, bevor sie etwas davon trägt, und der Greifer hält an (`a_pick_with_the_gripper_time_is_refused_as_the_gripper_starts_to_close`). Wo die Maschine die Last mit einem Hub ablegt oder aufnimmt (die Plattform des Scherenhubtischs, die sich auf die Auflage ihrer Last setzt und von ihr abhebt), geht die Last von der Auflage auf die Maschine über, wie die Steifigkeiten von Auflage und Maschine sie sich teilen, über eine Zeit und nicht in einem Grundschritt, und die Rampe steht dafür. Wo Backen oder ein Sauger ein Teil von einer festen Auflage nehmen, trägt die Auflage das Gewicht des Teils, bis die Maschine es abhebt: Das Greifen selbst nimmt kein Gewicht, und die Rampe über die Schließzeit ist dort eine Wahl zur Glättung, nicht die Physik, die das Gewicht mit dem Beginn des Hebens übergäbe. In beiden Fällen: Als Sprung ließen die 200 kg auf dem Scherenhubtisch das Getriebe innerhalb eines Schritts von 15,6 µs von 31,2 auf 37,1 N m schwingen, und die Spitze, die das Prüfurteil sah, hing davon ab, ob die Abtastung eines Grundschritts diese Zacke traf (35,94 / 36,96 N m bei 62,5 / 31,25 µs). Die Gerade ist die einfachste stetige Form; die Steifigkeit der Backen oder der Auflage, die die wirkliche Kurve gibt, ist nicht modelliert. Die Energie, die der Anteil bringt oder nimmt, wird bei jedem Schritt in der Zeile der Nutzlast der Bilanz gebucht. Maschinen, deren Nutzlast keine einfache Masse ist (das Anschlagseil des Brückenkrans, das Schwingen am Gelenkarm), nehmen sie als Sprung, wenn der Greifer fertig ist. Tests: `the_scissor_lift_takes_its_load_over_linearly_over_the_gripper_time`, `the_scissor_lifts_budget_closes_while_the_load_is_taken_over` (machine_file_linkage), `every_machine_with_a_payload_mass_carries_the_share_taken_over` (effects).
+
+Das Prüfurteil `gripper-hold` (Vakuumgreifer, mit `ratings.gripper_safety_factor` S): Der Sauger sitzt oben auf dem Teil, seine Achse senkrecht. Das gehaltene Teil der Masse m (die Nutzlast) zieht bei der Beschleunigung a des Werkzeugs mit m (a_z + g) vom Sauger ab und schiebt mit m |a_xy| zur Seite, was der Sauger durch Reibung μ (`gripper.friction_coefficient`) auf dem hält, was der Zug von seiner Kraft übrig lässt; es rutscht, wenn m |a_xy| > μ (A p_hold − m (a_z + g)). Das Prüfurteil beurteilt das Höchste, was das Teil über den gemessenen Durchlauf verlangt, m (a_z + g) + m |a_xy| / μ, gegen A p_hold / S. Die Beschleunigung ist die des Werkzeugs längs seiner Achsen x, y, z (in m), aus seiner im Abstand einer Millisekunde abgetasteten Geschwindigkeit, solange der Greifer hält und nicht arbeitet; eine Maschine ohne solche Achsen wird nicht beurteilt. Der Optimierer beurteilt es wie jedes andere Prüfurteil. Tests: `the_vacuum_gripper_takes_the_hand_calculated_times_and_holds_area_times_pressure`, `the_part_asks_the_hold_exactly_at_the_hand_calculated_slip_acceleration` (gripper.rs); `the_gripper_time_lengthens_the_dwells_and_moves_the_payload_switch_by_hand`, `the_gripper_hold_judges_the_held_part_against_the_cup_and_the_optimiser_keeps_to_it` (Einzelachse).
+
+Der Sollwert der Steuerung beginnt, wo die Motoren stehen, einige Mikrometer neben der konfigurierten Startlage (Riemendehnung und Getriebeverdrehung unter Last), der erste Schritt hat also keinen Ruck.
+
+Der Schleppfehler je Werkzeugachse (Signal `axis.<id>.following_error`) sind die mit der direkten Transformation umgerechneten Schleppfehler der Motoren. Er ist eine geberseitige Zahl und sieht weder die Riemendehnung noch das geneigte Werkzeug, es sei denn, die Lageregler schließen über lastseitige Messsysteme (`effects.load_encoder`).
+
+**Prüfung der Achsgrenzen gegen die Motorgrenzen.** Beim Übernehmen einer Konfiguration, für jede Kombination der Achsrichtungen in der Mitte des Arbeitsbereichs: die Motordrehzahl bei den Geschwindigkeitsgrenzen der Achsen gegen `drive.rated_speed_rad_s` und das Vorsteuermoment bei den Beschleunigungsgrenzen der Achsen gegen `drive.peak_torque_nm`. Eine Diagonalfahrt belastet einen Motor mit beiden Achsen. Verletzungen werden gemeldet, nicht erzwungen.
+
+## Profilgenerator
+
+Quelle: [`profile.rs`](../../crates/sim-components/src/profile.rs).
+
+Eine ruckbegrenzte S-Kurve aus sieben Abschnitten von Ruhe zu Ruhe: Ruck auf, konstante Beschleunigung, Ruck ab, Konstantfahrt und das Spiegelbild. Mit den Grenzen v, a, j:
+
+```text
+t_j = a / j,  t_a = v/a − a/j         wenn v · j ≥ a²      (Beschleunigungsgrenze erreicht)
+t_j = sqrt(v / j),  t_a = 0           sonst
+```
+
+Reicht der Weg nicht, um die Geschwindigkeit der Konstantfahrt zu erreichen, wird die Spitzengeschwindigkeit gesenkt: Die Phase konstanter Beschleunigung wird verkürzt und fällt bei sehr kurzen Bewegungen weg (t_j = cbrt(d / 2j)).
+
+Eine Bewegung mehrerer Achsen ist ein einziges Profil, das eine Gerade von 0 bis 1 durchläuft. Seine Grenzen sind die engsten aller bewegten Achsen (Grenze / |Weg|), alle Achsen beginnen und enden also gemeinsam, und keine überschreitet ihre eigenen Grenzen.
+
+**Formen** (`profile.shape` oder `shape` eines `[[cycle.segment]]`):
+
+| Form | Gesetz | Spitzen über einen Weg h in T |
+|---|---|---|
+| `s-curve` | sieben Abschnitte (oben) | die Grenzen |
+| `sin2` | Geschwindigkeit v·sin²(π t / (2 T_r)) über jede Rampe von T_r, dazwischen Konstantfahrt (Bestehorn) | a = (π/2) v / T_r in der Mitte der Rampe, Ruck (π²/2) v / T_r² an ihren Enden; T_r = max(π v / (2a), π sqrt(v / (2j))) |
+| `poly345` | s = h (10u³ − 15u⁴ + 6u⁵), u = t / T (VDI 2143), keine Konstantfahrt | v 1,875 h/T, a 5,7735 h/T², Ruck 60 h/T³ (an den Enden) |
+| `poly4567` | s = h (35u⁴ − 84u⁵ + 70u⁶ − 20u⁷), keine Konstantfahrt | v 2,1875 h/T, a 7,5132 h/T², Ruck 52,5 h/T³ (an den Enden null) |
+
+Ein Polynomgesetz nimmt das kürzeste T, das alle drei Spitzen einhält: T = max(c_v h/v, sqrt(c_a h/a), cbrt(c_j h/j)).
+
+**Eigenes Bremsen**: Mit `profile.deceleration_ratio` unter 1 hat die Bremsrampe diesen Anteil der Beschleunigungsgrenzen; S-Kurve und sin² beschleunigen dann auf einer Rampe und bremsen auf einer anderen, jede die kürzeste innerhalb ihrer Grenze, und die Geschwindigkeit der Konstantfahrt ist die Grenze, wo beide Rampen in den Weg passen, sonst die Geschwindigkeit, bei der sie ihn allein zurücklegen (Bisektion: Sie legen v (T_up(v) + T_down(v)) / 2 zurück). Ein Polynomgesetz hält die niedrigere der beiden ein. Mit dem Verhältnis 1 ist die S-Kurve die geschlossene Form oben.
+
+**Schwerkraft** (`profile.vertical_axis`, `up_acceleration_ratio`): Die hebende Achse hat für eine Beschleunigung nach oben diesen Anteil ihrer Beschleunigungsgrenze. Beim Anfahren beschleunigt jede Achse auf ihr Ziel zu, beim Bremsen von ihm weg; eine Bewegung nach oben fährt also innerhalb der gesenkten Grenze an und bremst (beschleunigt nach unten) innerhalb der vollen, eine nach unten umgekehrt.
+
+**Zeitstreckung** (`Profile::stretched`): Ein auf das k-Fache seiner kürzesten Dauer gestrecktes Profil hat dieselbe Form mit den Grenzen v/k, a/k², j/k³, für einen Planer, der Bewegungen auf eine Dauer synchronisiert.
+
+## Programme: G-Code und Roboterprogramme
+
+Quelle: [`program.rs`](../../crates/sim-components/src/program.rs). `sim-cli run|analyze --path FILE` und das Bahnfeld der App lesen eine Datei nach ihrer Endung in Bahnstücke (Geraden und Bögen, `path::Piece`) für den Bahnplaner unten: `.nc`, `.ngc`, `.gcode`, `.g`, `.cnc`, `.tap` als G-Code, `.src` als KUKA KRL, `.mod` und `.prg` als ABB RAPID, eine Datei mit Zeilen, die mit `MoveL`, `MoveJ`, `MoveC` beginnen, als Roboterbewegungen in CSV und alles andere als Bahndatei. Die Teilmengen und was mit seiner Zeile abgelehnt wird, stehen im [Benutzerhandbuch](benutzerhandbuch.md#programs-g-code-and-robot-programs).
+
+- **Bögen**: G2/G3 in der Ebene von G17 (X, Y), G18 (Z, X) oder G19 (Y, Z), im Uhrzeigersinn von der Plusseite der Normalen (Z, Y, X) gesehen. Die Mitte ist der Anfang plus I, J, K oder kommt aus R: auf der Mittelsenkrechten der Sehne bei sqrt(R² − d²/4) von deren Mitte, bei G2 mit R > 0 (dem kürzeren Bogen) rechts der Sehne, mit R < 0 links. Anfang und Ende müssen auf 1e-4 des Radius (und 1 µm) gleich weit von der Mitte liegen. Die Richtung wird nach der Orientierung der Achsen der Ebene unter denen der Maschine in die des Planers umgesetzt (`cw` mit der ersten Achse nach rechts und der zweiten nach oben bei zwei Achsen; von +z, -y oder +x bei dreien). Die Normale der Ebene geht mit dem Bogen mit (`Piece::Arc::plane`, aus G17/G18/G19 nach der Position, aus den drei Punkten eines MoveC oder CIRC): Bei drei Achsen oder mehr liegt ein Halbkreis, dessen Ende seinem Anfang gegenüberliegt, in dieser Ebene, wo Anfang, Ende und Mitte allein sie offen lassen; ein Stück ohne Ebene nimmt die erste der Ebenen x-y, x-z und y-z, die den Radius des Anfangs enthält.
+- **MoveC und CIRC**: der Kreis durch Anfang, Hilfspunkt und Ende, seine Mitte s + ((|u|² w − |w|² u) × n) / (2 |n|²) mit u = via − s, w = end − s, n = u × w; die Richtung nach n gegen die Blickseite des Planers.
+- **Vorschübe**: Jede Bewegung hat die Geschwindigkeit längs der Bahn, auf die sie begrenzt ist (G1/G2/G3 mit F je Minute, in Längeneinheiten, in Grad bei einem Satz, der nur Drehachsen bewegt, und bei einem Satz mit beiden setzt der Weg der Linearachsen mit F die Zeit, und die Drehachsen folgen darin, `G1 C90 F3600` dauert also 1,5 s und `G1 X10 C90 F600` 1 s; G2/G3 mit I, J, K und ohne Ende ist ein Vollkreis, als drei Bögen von 120 Grad geplant; bei RAPID dessen Geschwindigkeit, `v100` in mm/s oder die TCP-Geschwindigkeit eines speeddata; bei KRL `$VEL.CP` in m/s für LIN und CIRC); die Lesart von F ist die der Siemens SINUMERIK mit ihrer voreingestellten FGROUP (die Geometrieachsen; Fanucs Zählung von Grad wie mm in einem gemischten Satz ist nicht übernommen, keine Primärquelle). Ein Lauf wird innerhalb der Achsgrenzen geplant, wobei die Bahngeschwindigkeit jedes Stücks auf dessen eigenen Vorschub begrenzt ist (`path::plan_feeds`: Die Geschwindigkeitsgrenze jedes Stücks und die Geschwindigkeit, für die seine Übergangskurven bemessen sind, nicht höher als sein Vorschub). In G-Code ist F modal, und die Bewegungen zwischen zwei G0 sind ein Lauf, ein von Satz zu Satz wechselnder Vorschub ändert die Grenze also ohne Halt (`F600 G1 X10`, `F1200 G1 X20`, `F600 G1 X30` fahren 10 mm mit 10 mm/s, 10 mm mit 20 mm/s, 10 mm mit 10 mm/s; die Übergänge werden mit dem niedrigeren Vorschub durchfahren, und über den Wechsel wird weder eine Ecke verrundet noch eine Übergangskurve gelegt); eine Ecke hält die Bahn an wie ohne Vorschub. Ein KRL- oder RAPID-Lauf folgt der Geschwindigkeit, mit der er gelesen wurde, und die Läufe folgen mit einem Halt dazwischen aufeinander; G0, `vmax`, PTP und die Roboter-CSV fahren an den Grenzen der Achsen, mit `--time-optimal` so schnell, wie es die Motoren erlauben. Vor dem 14. November begrenzte der Vorschub jede Achse, und eine Diagonale fuhr bis zu sqrt 2 schneller. An einem Arm im Werkzeugraum (Achsen x, y, z, rx, ry, rz) ist die Geschwindigkeit eines Roboterprogramms die des Werkzeugmittelpunkts, allein der Position, und die Umorientierung hat ihre eigene Grenze, `program.orientation_speed_rad_s` (Vorgabe 500 Grad je Sekunde, der Standardwert von RAPIDs `v_ori`; RAPIDs eigenes `v_ori` im speeddata und KRLs `$VEL.ORI1` werden nicht gelesen): Eine Bewegung dauert so lange wie das Längere aus dem Weg des Werkzeugmittelpunkts (bei CIRC oder MoveC längs des Bogens) durch seine Geschwindigkeit und dem Winkel zwischen ihren beiden Orientierungen durch jene Rate, und ihre Grenze längs der Bahn, deren Länge die Radiant des Rotationsvektors mit den Metern zählt, ist diese Länge durch diese Zeit (`program::tcp_cap`); eine Bewegung, die nur umorientiert, fährt mit der Rate. G-Code behält seine Vorschubregel. Die Orientierung geht auf Geraden wie auf Bögen nach Slerp, mit gleichmäßiger Rate um eine Achse.
+- **Orientierungen**: An einer Maschine mit den Achsen rx, ry, rz (einem Arm im Werkzeugraum) werden RAPIDs Quaternion [q1, q2, q3, q4] (q1 der Skalarteil, normiert) und KRLs A, B, C (R = Rz(A) Ry(B) Rx(C), weggelassene Komponenten beibehalten) in den Rotationsvektor umgerechnet, den diese Achsen nehmen (`rigid::from_quaternion`, `rigid::log`).
+
+- **Werkstückkoordinatensystem** ([`frame.rs`](../../crates/sim-components/src/frame.rs)): p' = R p + t mit R = Rz Ry Rx (`program.frame_turn_rad`) und t (`program.frame_origin_m`). Das Programm wird ab R^T (Start − t) gelesen, so dass sich inkrementelle Bewegungen und weggelassene Komponenten auf das Werkstück beziehen, und jedes Stück wird dann hineingelegt. Die Achse eines Bogens (die Normale, um die er gegen den Uhrzeigersinn dreht) wird mit R gedreht und seine Richtung nach der Blickseite des Planers neu angegeben. Eine Orientierung als Rotationsvektor wird zu log(R exp(r)). Ihre beiden Enden liegen dann in der Länge des Planers, die Radiant mit Metern zählt, verschieden weit auseinander: Die Grenzen werden mit dem Verhältnis skaliert, so dass die Zeit der Bewegung bleibt.
+- **Zeichnungen** ([`dxf.rs`](../../crates/sim-components/src/dxf.rs)): Der Bogen einer Polylinie mit dem Bulge b dreht um 4 atan b, seine Mitte liegt (1 − b²) / (4 b) der Sehne links von deren Mitte. Ein rationaler Spline wird nach de Boors Rekursion an acht Punkten je Knotenspanne ausgewertet und als die glatte Kurve des Planers durch sie gelegt. Ein gerundetes Quadrat mit Seite a und Radius r kommt 4 (a − 2 r) + 2 π r lang heraus, seine vier Bögen als Bögen.
+
+## Überschleifen
+
+`effects.corner_blending`: Der nächste Zyklusabschnitt beginnt, während der laufende sein Bremsen noch vor sich hat, und der Restweg der alten Bewegung wird zur neuen addiert. Der Vorlauf ist das Kleinste aus `profile.blend_time_s`, der Bremszeit der laufenden und der Rampenzeit der nächsten Bewegung. Es geschieht nur, wo die Maschine nicht halten muss: Der Abschnitt hat weder Verweilzeit noch Greiferaktion, keine Achse kehrt um, und kein anderes Überschleifen läuft.
+
+Da beide Bewegungen auf ihren Rampen sind, addieren sich die Geschwindigkeiten bei Zyklen aus Heben, Querfahren und Senken zu nicht mehr als einer der beiden Geschwindigkeiten der Konstantfahrt. Bei anderen Zyklusformen wird die Summe zweier Abschnitte auf einer Achse nicht gegen die Grenzen geprüft.
+
+## Bahnplaner
+
+Quelle: [`path.rs`](../../crates/sim-components/src/path.rs). Beide Planer machen aus Geraden, Bögen und Splines Lagen zu Zeiten, eine je Profiltakt, die dann als Trajektorie laufen. Eine *Ecke* ist ein Übergang, an dem die Richtung um mehr als 1 mrad dreht; beide Planer halten dort, es sei denn, `profile.corner_tolerance_m` verrundet sie (unten).
+
+**Eckenverrundung (`profile.corner_tolerance_m`, `round_corners`).** Eine Ecke zwischen zwei Geraden mit den Richtungen t_a und t_b wird durch eine Kurve von d vor der Ecke bis d dahinter ersetzt, ein Polynom in u von 0 bis 2d:
+
+```text
+p(u) = Ecke − d t_a + t_a u + (t_b − t_a) (u³ / (4 d²) − u⁴ / (16 d³))
+```
+
+Sie geht mit einer Geschwindigkeit nach u von 1 in den Richtungen der Geraden ab und an und hat an beiden Enden keine zweite Ableitung, die Bahn springt also weder in Position noch in Richtung noch in Krümmung (G2), und die Beschleunigung keiner Achse springt. Ihre Mitte liegt 3 d / 16 · (t_b − t_a) von der Ecke, 3 d sin θ / 16 von jeder Geraden bei einer Drehung θ; dort dreht sie mit einer Krümmung von 3 |t_b − t_a| / (d |t_a + t_b|²), bei einem rechten Winkel 3√2 / (2d), einem Radius von √2 d / 3. d wird so gewählt, dass der größte Abstand der Kurve von den beiden Geraden (an 65 Stellen gemessen, er wächst mit d) die Toleranz ist: d = 16/3 davon bei einem rechten Winkel, wo der engste Radius das 2,51-Fache der Toleranz ist (eine kreisförmige Rundung derselben Abweichung hätte das 3,41-Fache: Die Kurve bezahlt G2 mit einer engeren Mitte). d ist höchstens die Hälfte jeder der beiden Geraden, zwei verrundete Ecken überlappen sich also nie. Die Kurve ist für die Planer ein Splineabschnitt. Eine Drehung um fast einen Halbkreis (die Kurve hielte fast an) und eine Ecke an mehr als sechs Achsen bleiben Halte.
+
+Eine Ecke neben einem Bogen oder einem Spline (`round_corner`) wird durch die quintische Hermite-Kurve in u von 0 bis h = 2d verrundet, die das Stück davor d vor der Ecke mit dessen Richtung t₀ und Krümmungsvektor k₀ verlässt und d weiter auf dem Stück danach mit t₁ und k₁ ankommt, an beiden Enden mit einer Geschwindigkeit nach u von 1 (in τ = u / h):
+
+```text
+p = p₀ + h t₀ τ + h² k₀ τ² / 2 + (10 (p₁ − p₀) − h (6 t₀ + 4 t₁) − h² (3 k₀ − k₁) / 2) τ³
+    + (15 (p₀ − p₁) + h (8 t₀ + 7 t₁) + h² (3 k₀ / 2 − k₁)) τ⁴ + (6 (p₁ − p₀) − 3 h (t₀ + t₁) − h² (k₀ − k₁) / 2) τ⁵
+```
+
+die Bahn behält also an beiden Enden Ort, Richtung und Krümmung (G2); zwischen zwei Geraden (k = 0) ist sie die Kurve oben. Ihre Abweichung wird an 65 Stellen gegen die ersetzten Teile der beiden Stücke gemessen (als Streckenzüge aus je 64 Teilen), und d wird mit Toleranz durch Abweichung skaliert, bis die Abweichung bis zu 2 % unter der Toleranz liegt (höchstens 30-mal, höchstens die Hälfte jedes der beiden Stücke). Eine Gerade in einen Bogen vom Radius 1 m unter rechtem Winkel mit 0,1 mm beginnt die Kurve 0,533 mm vor der Ecke, wie zwischen zwei Geraden, da sich der Bogen über d nur um d² / (2R) = 0,14 µm biegt; die Kurve endet mit der Krümmung des Bogens von 1 / m (`a_line_arc_corner_is_rounded_within_the_corner_tolerance`). Was vom Bogen übrig bleibt, ist derselbe Bogen ab dem Ende der Kurve; von einem Splineabschnitt das Polynom ab diesem Parameter. Verrunden ist nicht immer schneller als Halten: Die Kurve muss mit einer Geschwindigkeit durchfahren werden, deren Zentripetalbeschleunigung und deren Änderung innerhalb der Grenzen bleiben, und das ist am T-Portal bei 100 m/s³ langsamer als Halten und Anfahren (die quadratische Bahn `line,0.5,0.35` `line,0.5,0.05` ab (0,1; 0,35), `sim-cli analyze t-gantry --path FILE --time-optimal [--set profile.corner_tolerance_m=0.02]`, `cycle_s` mit seinen 0,3 s Ruhe: zeitoptimal 1,262 s mit Halt, 1,365 s innerhalb von 20 mm verrundet, 17. November 2026; vorher 1,306 s mit Halt). Bei 2000 m/s³ (`--set axis.x.max_jerk_m_s3=2000 --set axis.z.max_jerk_m_s3=2000`) war Verrunden am 15. November schneller (0,978 s gegen 0,920 s) und ist es nicht mehr: 0,869 s mit Halt gegen 0,888 s verrundet. Test: `a_right_angled_corner_is_rounded_within_the_tolerance_at_the_hand_calculated_radius`.
+
+**Mehr als drei Achsen.** Eine Gerade läuft auf beliebig vielen Achsen. Ein Spline läuft auf zwei bis sechs: der kubische Spline durch alle Positionen seiner Stützpunkte, sein Parameter der gerade Abstand über alle Achsen. Ein Bogen auf drei Achsen oder mehr (`arc,`, das Ende mit einer Position je Achse, die Mitte mit dreien) liegt wie am Delta auf den ersten dreien, und die anderen Achsen (die Drehung eines SCARA oder des D4, die Orientierung eines Arms im Werkzeugraum) gehen gleichmäßig mit dem Weg längs des Bogens (`Geo::Carried`): Das Stück zählt den Weg über alle Achsen, sqrt(L² + |Δ|²) für das L des Bogens und die Änderung Δ der anderen Achsen, so dass seine Richtung wie auf einer Geraden die Länge 1 hat. Test: `a_four_axis_arc_keeps_its_fourth_axis_linear_in_the_arc_length`. Die Orientierung eines Arms (rx, ry, rz) geht nach dem Slerp der Quaternionen zwischen ihren beiden Enden mit, wie auf einer Geraden (`Geo::Slerp`; auf einem Bogen `Geo::Carried::turn`, `arc_on`): Das Werkzeug dreht mit gleichmäßiger Rate um eine feste Achse, was es komponentenweise im Rotationsvektor nicht täte, wo die beiden Rotationsvektoren nicht parallel sind. Wo sie es sind (`one_axis`), sind Slerp und komponentenweise Interpolation dasselbe, und das Stück bekommt seine Zeiten wie zuvor. Übergangskurven und angeglichene Splines bleiben Sache von zwei und drei Achsen.
+
+### Innerhalb der Achsgrenzen (Vorgabe)
+
+Jedes Stück bekommt eine Grenze für Geschwindigkeit, Beschleunigung und Ruck längs der Bahn, die auf ihm überall gelten:
+
+- **Gerade:** die engste von Grenze / |Richtungskomponente| über die Achsen.
+- **Bogen vom Radius R:** Die Richtung dreht durch die Achsen, für die Länge des Vektors gilt also die kleinste Grenze irgendeiner Achse. Längs der Bahn (t) und zur Mitte hin (n), bei der Geschwindigkeit v:
+
+  ```text
+  Beschleunigung = t · dv/dt + n · v²/R
+  Ruck           = t · (d²v/dt² − v³/R²) + n · 3 · v · dv/dt / R
+  ```
+
+  Die Grenzen werden im Verhältnis 3 : 4 : 5 aufgeteilt. Beschleunigung: 0,6 längs, 0,8 zur Mitte. Ruck: 0,4 für die Rampen und 0,4 für v³/R², und 0,6 zur Mitte. Also ist v ≤ min(v_max, sqrt(0,8 a R), cbrt(0,4 j R²)), und die Beschleunigung längs des Bogens ist höchstens min(0,6 a, 0,2 j R / v).
+
+- **Bogen mit mitgeführten anderen Achsen** (eine Schraubenlinie, `Geo::Carried`): Mit s dem Anteil des Wegs des Stücks, der auf dem Bogen liegt, zählt er für die Beschleunigung als Bogen vom Radius R / s² und im v³-Glied des Rucks mit R² / s³ statt R².
+- **Torsion** (ein Splineabschnitt auf drei Achsen oder mehr): Der Ruck hat einen dritten Teil, b · v³ κ τ längs der Binormalen. Er nimmt den Anteil g der Ruckgrenze, den v³ κ τ bei der Geschwindigkeit braucht, die die volle Grenze erlaubt, höchstens 0,3 (`BINORMAL_SHARE`), und die anderen beiden Teile nehmen sqrt(1 − g²) ihrer Anteile, so dass die drei zusammen innerhalb der Grenze bleiben; für sich begrenzt die Binormale v auf cbrt(0,3 j / max κτ). Eine ebene Kurve hat g = 0.
+- **Orientierung nach Slerp** (die Gerade eines Arms, `Geo::Slerp`, oder ein Bogen, dessen Orientierung nach Slerp dreht): Die Raten des Rotationsvektors sind nicht die der Sehne, und das Stück biegt sich (bis zu 0,2 je rad bei einer Vierteldrehung um eine geneigte Achse). Seine Ableitungen nach dem Weg p′, p″, p‴ werden längs des Stücks gelesen (p′ und p″ an 257 Stellen, die Parabel der besten Stelle für das Größte von p′; p‴ durch dritte Differenzen an 33 Stellen im Abstand eines Zwanzigstels des Stücks), und je Achszeile w gilt mit P1, P2, P3 als dem Größten von |w · p′|, |w · p″|, |w · p‴|: v ≤ min(v_max / P1, sqrt(0,5 a_max / P2), cbrt(0,25 j_max / P3)); die Beschleunigung ≤ min((a_max − P2 v²) / P1, 0,25 j_max / (3 P2 v)); der Ruck der Rampen ≤ (j_max − 3 P2 v a − P3 v³) / P1 (`sampled`). Eine Drehung um eine feste Achse biegt sich nicht (P2 = P3 = 0), und die Grenzen sind die einer Geraden durch P1.
+
+- **Übergang** (keine Ecke): Die Richtung darf ein wenig drehen und die Krümmung springen (Gerade in Bogen), wodurch Geschwindigkeiten und Beschleunigungen der Achsen springen. Über einen Profiltakt genommen darf jeder der beiden Sprünge die Hälfte der Ruckgrenze einer Achse nutzen. Für eine Gerade in einen Bogen ist das v = sqrt(0,5 j T R): 0,07 m/s bei 0,1 m mit 100 m/s³ und einem Takt von 1 ms. Übergangskurven (unten) nehmen den Sprung weg.
+- **Übergangskurve:** zählt als Bogen ihres engsten Radius R. Ihre Krümmung ändert sich längs ihr um dk je Weg, was dem Ruck n · v³ · dk hinzufügt; das bekommt 0,4 der 0,6 zur Mitte und das Glied 3 v dv/dt / R die anderen 0,2. Also zusätzlich v ≤ cbrt(0,4 j / dk), und die Beschleunigung längs der Kurve ist höchstens 0,2 j R / (3 v).
+
+- **Splineabschnitt:** Aufeinanderfolgende `spline`-Stücke sind ein kubischer Spline durch ihre Punkte: Der Parameter u läuft mit dem geraden Abstand zwischen den Stützpunkten, jeder Abschnitt ist kubisch in u, und erste und zweite Ableitung nach u stimmen in jedem Stützpunkt überein, Position, Richtung und Krümmung springen dort also nicht. An einem Ende nimmt die Kurve die Richtung der Geraden oder des Bogens an, an die sie anschließt (die erste Ableitung ist dieser Einheitsvektor); ohne Anschluss endet sie ohne zweite Ableitung. Die Ableitungen in den Punkten folgen aus einem System mit drei Einträgen je Zeile. Jeder Abschnitt ist für die Zeitplanung ein Stück. Der Weg längs ihm ist eine Tabelle an 65 Werten von u (Gauß-Legendre mit fünf Punkten je Teil), nach dem Newton-Verfahren umgekehrt. Seine Krümmung k = (p′ × p″) / |p′|³ und deren Änderung je Weg werden an 257 Stellen genommen; der größte Wert von beiden, um 5 % für das dazwischen Liegende erhöht, gibt dem Abschnitt seine Grenzen wie bei einer Übergangskurve: ein Bogen vom Radius 1 / k_max mit dk = max |dk/ds|. Ein Abschnitt läuft also nirgends schneller, als es seine engste Stelle erlaubt, und die Geschwindigkeit ändert sich von Abschnitt zu Abschnitt, nicht innerhalb eines Abschnitts. Wo ein Spline an eine Gerade oder einen Bogen anschließt, springt die Krümmung, und die Übergangsregel oben bremst die Bahn dort, es sei denn, eine Bahntoleranz erlaubt, das Ende des Splines anzugleichen (unten). Ein Abschnitt ist ein Polynom fünften Grades, wo er angeglichen wurde, sonst ein kubisches. Eine Kurve, deren |p′| irgendwo unter 0,05 fällt (im Mittel 1), wird abgelehnt: Ihre Stützpunkte und Endrichtungen ließen sie auf der Stelle umkehren.
+
+Die Vorausschau senkt dann die Übergangsgeschwindigkeiten, bis jedes Stück lang genug ist, um von der Geschwindigkeit an seinem Anfang zu der an seinem Ende zu wechseln. Auf jedem Stück geht die Geschwindigkeit über eine ruckbegrenzte Rampe auf die höchste, für die das Stück Platz hat, bleibt dort und geht über eine zweite Rampe auf die Geschwindigkeit an seinem Ende. Beiderseits eines Übergangs werden zwei Takte mit gleichbleibender Geschwindigkeit gehalten.
+
+### Übergangskurven (`profile.path_tolerance_m`)
+
+Mit einer Toleranz über null planen beide Planer eine geänderte Bahn: Wo eine Gerade und ein Bogen oder zwei Bögen in derselben Richtung aufeinandertreffen, wird eine Kurve eingesetzt, deren Krümmung k gleichmäßig mit dem Weg von der des einen Stücks zu der des anderen geht (eine Klothoide). Bei der Geschwindigkeit v ändert sich die Beschleunigung zur Mitte dann mit der Rate v³ dk / L, statt zu springen (L: Länge der Kurve, dk: Sprung der Krümmung, 1/R bei einer Geraden in einen Bogen).
+
+Zwischen eine Gerade und einen Kreis, die sich berühren, passt eine solche Kurve nicht. Sie passt, wenn der Kreis nach innen gerückt wird um
+
+```text
+e = L² / (24 R)          erstes Glied; der Code löst die genaue Länge durch Halbieren
+```
+
+Jeder Bogen mit Übergang behält also seine Mitte und bekommt den Radius R − e, und die Kurven ersetzen etwa L/2 der Stücke beiderseits jedes Übergangs. Die geplante Bahn liegt nirgends weiter von der gegebenen als das größte e, das `path::deviation` meldet. Jeder Bogen bekommt sein eigenes L:
+
+```text
+L = min( max über die beiden Übergänge des Bogens von v³ dk / (0.4 j),  sqrt(24 · Toleranz · R) )
+```
+
+mit v der Geschwindigkeitsgrenze des langsameren der beiden Stücke eines Übergangs und j der kleinsten Ruckgrenze irgendeiner Achse. Ist ein Bogen um sein e nach innen gerückt, liegt eine Gerade daneben um e von ihm entfernt, und die Kurve dort wird etwa L lang. Zwei gegensinnig drehende Bögen liegen um die Summe ihrer e auseinander, was bei jedem L passt. Zwei gleichsinnig drehende Bögen liegen um die Differenz ihrer e auseinander (der engere rückt weiter nach innen), und die ist nur bei einem gemeinsamen L positiv: Bögen, die gleichsinnig drehend ineinander übergehen, teilen sich ein L, das längste, das einer von ihnen braucht, und das kürzeste, das einer von ihnen erlaubt. Jede Kurve wird dann genau eingepasst: Ihre Länge ist die, bei der die Kreise, die zu ihren beiden Enden passen, so weit auseinanderliegen wie die wirklichen, und sie wird so gedreht und gelegt, dass sie zusammenfallen. Ein Punkt auf der Kurve ist die längs ihr aufsummierte Richtung (Simpson-Regel, 64 Intervalle).
+
+**Ein Bogen mit einem festen Ende.** Ein Bogen an einer Ecke, an einem Ende der Bahn oder wo ein Spline an ihn anschließt muss an diesem Ende dort enden, wo es ihm gegeben ist, in der gegebenen Richtung. Trifft sein anderes Ende auf eine Gerade oder einen Bogen in dessen Richtung, schrumpft sein Kreis um s, und seine Mitte rückt um s auf das feste Ende zu: Der neue Kreis geht in derselben Richtung durch das feste Ende (er berührt den alten dort von innen) und liegt am anderen Ende um s (1 − cos φ) innerhalb des alten, φ der Winkel, um den der Bogen dreht. Dieser Spalt wird zu e = L² / (24 R) gemacht, also s = e / (1 − cos φ), und die Kurve zur Geraden oder zum nächsten Bogen hin wird wie oben eingepasst (neben einem Bogen wird der Spalt für dessen Einrücken als e genommen, und die Kurve wird dort eingepasst, wo die Kreise sind). Beim Winkel θ vom festen Ende liegt der neue Kreis r − sqrt(r² − 2 s (r − s)(1 − cos θ)) vom alten, was bis θ = π wächst, wo es 2 s ist: etwa e am freien Ende eines Bogens von bis zu einer halben Drehung. Ein Bogen, der weiter dreht, bekommt s ≤ Toleranz / 2, also e = (Toleranz / 2)(1 − cos φ) und ein kürzeres L (`an_arc_fixed_at_one_end_that_turns_three_quarters_gets_its_curve`: 270°, r = 0,1 m, 0,1 mm: s = e = 0,05 mm, L = sqrt(24 e r) = 10,95 mm, 0,1 mm gemeldet). Gemeldet wird das größere von e und diesem Abstand. Das geschieht bei Bögen, deren Radius über der Hälfte des früheren bleibt, nicht bei einer ganzen Drehung (kein freies Ende); bei einer Vierteldrehung ist s = e, und die Zahlen sind die eines freien Bogens (`an_arc_at_an_end_or_a_corner_gets_its_transition_curve`: 15,49 mm, 0,3957 m/s in den Bogen statt 0,0707 m/s bei 0,1 mm).
+
+**Auf drei Achsen.** Eine Gerade, die einen Bogen in dessen Richtung trifft, liegt in der Ebene des Bogens, und ebenso eine Gerade oder ein Bogen, die diese Gerade in deren Richtung treffen und (auf 1 nm) in der Ebene liegen. Eine solche Folge von Stücken wird in ihrer Ebene mit Übergängen versehen, auf den Koordinaten längs des Anfangsradius des ersten Bogens und seiner dortigen Richtung, mit den Geschwindigkeiten der Stücke im Raum, und in den Raum zurückgelegt; die Kurven behalten ihre Ebene, und die Abweichung ist die in der Ebene. Eine Gerade zwischen zwei Bögen in verschiedenen Ebenen liegt in beiden und wird halbiert, jede Hälfte geht mit ihrem Bogen. Zwei Bögen, die sich in ihrer Richtung in verschiedenen Ebenen treffen, behalten ihren Übergang, den die Bahn mit der Übergangsgeschwindigkeit durchfährt: Eine Kurve zwischen ihnen müsste aus einer Ebene in die andere drehen (mit Torsion), und das ebene Einpassen hat dort kein Gegenstück. Übergänge zu Splines werden wie auf zwei Achsen angeglichen. `a_path_in_a_tilted_plane_gets_its_transition_curves` (Delta, ein Viertelbogen von 0,1 m in einer um 30° geneigten Ebene, 0,1 mm): L = sqrt(24 e r) = 15,49 mm, e = 0,1 mm gemeldet, 0,551 s gegen 0,616 s innerhalb der Achsgrenzen.
+
+**Ein in eine Gerade oder einen Bogen hinein angeglichener Spline.** Ein Spline verlässt eine Gerade oder einen Bogen in dessen Richtung mit einer Geschwindigkeit nach u von 1, aber mit der Krümmung, die seine Stützpunkte verlangen, die Krümmung springt am Übergang also um dk. Mit einer Toleranz bekommt der Abschnitt neben dem Übergang über eine Länge l von ihm aus (u von 0 bis l, w = u / l)
+
+```text
+delta(u) = D · l² · w² (1 − w)³ / 2
+```
+
+hinzu, D die Änderung der zweiten Ableitung quer zur Richtung, die die Krümmung am Übergang zu der des Nachbarn macht (|D| = dk). delta hat bei w = 1 weder Wert noch erste oder zweite Ableitung und bei w = 0 nur die zweite (D), der Übergang behält also Ort und Richtung, die Krümmung dort wird die des Nachbarn, der Rest des Splines bleibt, wie er war, und der angeglichene Teil ist ein Polynom fünften Grades, zeitlich geplant wie ein Abschnitt. Das Größte von w² (1 − w)³ / 2 ist 0,01728 (bei w = 0,4), der Spline verschiebt sich also um höchstens 0,01728 dk l², und
