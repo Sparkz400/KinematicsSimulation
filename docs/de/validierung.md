@@ -611,7 +611,7 @@ Der R-θ-Z-Arm mit Gliedern an Stahlbändern (`machine-wafer-handler`). L = 0,32
 
 ## Handrechnungen: Arme im Werkzeugraum
 
-Der SCARA und der Sechsachsarm mit eingeschaltetem `kinematics.tool_space` ([Mechanismen](mechanismen.md#tool-space)), an den Konfigurationen `config/scara-tool.toml` und `config/arm-tool.toml`. Alle in `machine-joint-kit`.
+Der SCARA und der Sechsachsarm mit eingeschaltetem `kinematics.tool_space` ([Mechanismen](mechanismen.md#werkzeugraum)), an den Konfigurationen `config/scara-tool.toml` und `config/arm-tool.toml`. Alle in `machine-joint-kit`.
 
 | Was verglichen wird | Gegen | Toleranz | Test |
 | --- | --- | --- | --- |
@@ -649,7 +649,7 @@ Der 3-RPS-Kipptisch ([Mechanismen](mechanismen.md#tripod)), seine Standardkonfig
 
 ## Handrechnungen: Arm auf einer Fahrachse
 
-Der Sechsachsarm auf seiner Fahrachse (`arm-on-track`, [Mechanismen](mechanismen.md#an-arm-on-a-track), [Modellreferenz](modellreferenz.md#arm-on-a-track)), starr und verlustfrei, der Arm quer zur Fahrachse gestreckt (Gelenk 2 bei π/2, die anderen bei 0). Aus `urdf/arm-on-track.urdf`: Σ m y = 12 · 0,15 + 7 · 0,23 + 4 · 0,60 + 2 · 0,83 + 1,5 · 0,89 + 6 · 0,95 = 14,505 kg m (die Nutzlast 0,05 m vor dem Flansch), Σ m z = 80 · 0,1 + 18 · 0,70 + 12 · 1,15 + 7 · 1,53 + 13,5 · 1,57 = 66,305 kg m über der Ebene der Wagen, zusammen 130,5 kg. Alle in `machine-joint-kit`; das Verhältnis der Fahrachse 10 / (0,002 · 30 / (2 cos 19,5283°)) Radiant am Motor je Meter.
+Der Sechsachsarm auf seiner Fahrachse (`arm-on-track`, [Mechanismen](mechanismen.md#ein-roboter-auf-einer-schiene), [Modellreferenz](modellreferenz.md#arm-on-a-track)), starr und verlustfrei, der Arm quer zur Fahrachse gestreckt (Gelenk 2 bei π/2, die anderen bei 0). Aus `urdf/arm-on-track.urdf`: Σ m y = 12 · 0,15 + 7 · 0,23 + 4 · 0,60 + 2 · 0,83 + 1,5 · 0,89 + 6 · 0,95 = 14,505 kg m (die Nutzlast 0,05 m vor dem Flansch), Σ m z = 80 · 0,1 + 18 · 0,70 + 12 · 1,15 + 7 · 1,53 + 13,5 · 1,57 = 66,305 kg m über der Ebene der Wagen, zusammen 130,5 kg. Alle in `machine-joint-kit`; das Verhältnis der Fahrachse 10 / (0,002 · 30 / (2 cos 19,5283°)) Radiant am Motor je Meter.
 
 | Was verglichen wird | Gegen | Toleranz | Test |
 | --- | --- | --- | --- |
@@ -665,7 +665,7 @@ Am 15. November 2026 von Hand herausgenommen: Ohne die Momente in den Lasten der
 
 ## Handrechnungen: Hexapod mit Drehantrieben
 
-Die Sechsachsplattform auf Kurbeln (`hexapod-rotary`, [Mechanismen](mechanismen.md#hexapod-with-rotary-actuators-6-rss)), an ihrer Standardkonfiguration; Bein 1 in der waagerechten Pose (0; 0; 0,4 m): B bei 0,5 m und −5°, P bei 0,3 m und −55°, d = (−0,573576; −0,819152; 0). Alle in `machine-hexapod-rotary`; die Zahlen auch aus einem unabhängigen numpy-Skript derselben Formeln.
+Die Sechsachsplattform auf Kurbeln (`hexapod-rotary`, [Mechanismen](mechanismen.md#hexapod-mit-drehantrieben-6-rss)), an ihrer Standardkonfiguration; Bein 1 in der waagerechten Pose (0; 0; 0,4 m): B bei 0,5 m und −5°, P bei 0,3 m und −55°, d = (−0,573576; −0,819152; 0). Alle in `machine-hexapod-rotary`; die Zahlen auch aus einem unabhängigen numpy-Skript derselben Formeln.
 
 | Was verglichen wird | Gegen | Toleranz | Test |
 | --- | --- | --- | --- |

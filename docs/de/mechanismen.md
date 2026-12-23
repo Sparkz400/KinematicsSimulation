@@ -505,6 +505,67 @@ sim-cli verdicts flying-saw --set cam.run=true --set material.speed_m_s=1.2
 Moment und Schleppfehler kommen wie bei jeder Maschine aus dem Antriebsmodell; die Formeln der Kurvenscheiben und
 Mechanismen sind in `cam.rs` und den Tests von `machine-crank-cam` von Hand nachgerechnet (unten).
 
+### Rundschalttisch: Malteserkreuz und Kurvenschrittgetriebe (`geneva-drive`, `cam-indexer`)
+
+Ein Rundschalttisch schaltet je Umdrehung seines Antriebs um eine seiner n Stationen weiter und steht dazwischen still
+(die Rast), während die Stationen arbeiten. Das Gelenk ist der Winkel theta des Antriebs, 0 in der Mitte einer Teilung;
+der Tischwinkel phi(theta) folgt ihm über |theta - 2 pi k| < h und steht außerhalb still, je Umdrehung eine Station
+weiter (`src/indexer.rs`).
+
+- **Malteserkreuz** (`geneva-drive`): n radiale Schlitze, der Zapfen auf einer Kurbel vom Radius a tritt beim Achsabstand
+  C = a / sin(pi / n) radial in einen Schlitz ein. Mit lambda = sin(pi / n) und x, dem Kurbelwinkel ab der Verbindungslinie
+  der Mittelpunkte: tan(phi) = lambda sin x / (1 - lambda cos x), phi' = lambda (cos x - lambda) / (1 - 2 lambda cos x +
+  lambda²), phi'' = -lambda (1 - lambda²) sin x / (1 - 2 lambda cos x + lambda²)². Der Zapfen steckt über 2h = pi - 2 pi / n
+  der Umdrehung in einem Schlitz: Der Tisch bewegt sich über (n - 2) / (2n) davon und rastet über (n + 2) / (2n) (n = 6: ein
+  Drittel und zwei Drittel; das manchmal als Rast genannte „(n - 2) / (2n)“ ist der Anteil der Bewegung). Größtes
+  Drehzahlverhältnis lambda / (1 - lambda) (2,414, 1, 0,620 für n = 4, 6, 8), größtes Beschleunigungsverhältnis 5,41, 1,35,
+  0,700. Das Rad beginnt und endet in Ruhe, aber mit phi'' = ±tan(pi / n): Seine Beschleunigung springt, der Ruck ist
+  unendlich, und das Moment am Rad und die Kraft des Zapfens auf den Schlitz springen um J tan(pi / n) theta'² (12,5 N m und
+  121 N am mitgelieferten Tisch bei 60 Umdrehungen je Minute). Die Kurbel spürt den Sprung nicht (ihr Moment ist
+  J phi' phi'' theta'², und dort ist phi' = 0); der Tisch schon. Die Zapfenkraft ist das Moment am Rad durch den Abstand des
+  Zapfens von der Radmitte, C sqrt(1 - 2 lambda cos x + lambda²), quer zum radialen Schlitz. In der Rast hält die
+  Sperrscheibe das Rad.
+- **Kurvenschrittgetriebe** (`cam-indexer`), die moderne Alternative: Eine Globoidkurve mit Rollenstern bewegt den Tisch nach
+  dem modifizierten Sinus (VDI 2143: im ersten und letzten Achtel ein Viertelsinus der Beschleunigung, dazwischen ein halber
+  Sinus mit einem Drittel der Frequenz; größte Beschleunigung 4 pi² / (4 + pi) = 5,528, größte Geschwindigkeit 1,760) über
+  `indexer.index_angle_deg` ihrer Umdrehung und hält ihn über den Rest auf ihrem Raststeg. Kein Sprung der Beschleunigung an
+  beiden Enden: Ihr Ruck ist endlich. Die Rollen auf dem Teilkreisradius des Rollensterns nehmen dessen Moment über diesen
+  Radius auf, entlang der Normalen mit `indexer.cam_radius_m` (R_c): tan α = r_p φ' / R_c, N = F / cos α (mitgeliefert: α = 35°
+  an der schnellsten Stelle; die größte Kraft, in der Verzögerung, 2,1 % mehr: 359,8 N gegen 352,5 N bei 60 Teilungen je Minute).
+
+Das Rad, der Tisch und seine Teile (`mass.payload_kg` bei `table.station_radius_m`) ergeben J(theta) = J_driver + J_t phi'² und
+das Geschwindigkeitsglied J_t phi' phi'' theta'²; der Tisch liegt waagerecht, die Schwerkraft tut also nichts (ebenso
+Prozesskraft und Gestellnachgiebigkeit, ein Schalter, den diese Maschinen nicht lesen). Die **Teilgenauigkeit** in der Rast ist
+die der Verriegelung: das halbe `indexer.locking_play_rad` am Stationsradius (`index-accuracy` gegen
+`ratings.index_max_error_m`), gleich wie groß der Schleppfehler des Motors ist, denn die Sperrscheibe oder der Raststeg hält
+den Tisch, nicht der Servoantrieb. **Einschwingen**: Der Tisch verdreht sich auf seiner Welle gegen das gehaltene Rad
+(`table.stiffness_nm_rad` k, `table.damping_ratio`); über die Teilung folgt seine Verdrehung
+x'' + 2 zeta w_n x' + w_n² x = -phi'' theta'², w_n² = k / J_s mit J_s, dem Tisch und seinen Teilen (das Rad, von Kurve oder
+Zapfen gehalten, gehört nicht zur Eigenform), und das Schwingen, das am Ende der Teilung bleibt, klingt mit exp(-zeta w_n t) ab.
+Das Signal `table.settling_time` ist die Zeit, die der Tisch nach einer mit der jetzigen Antriebsdrehzahl gefahrenen Teilung
+über `ratings.index_settling_tolerance_m` hinaus schwingt (am Stationsradius), gelöst über 2000 Schritte mit der exakten Lösung
+des Schwingers für eine gehaltene Kraft: der letzte Zeitpunkt, zu dem die Verdrehung selbst in ihrem freien Abklingen nach der
+Teilung außerhalb des Bands liegt. Es springt um bis zu eine halbe Periode der Schwingung (5 ms), wo die Drehzahl des Antriebs
+eine weitere Spitze über das Band lässt. `index-settling` beurteilt es gegen `ratings.index_max_settling_s`. Am mitgelieferten
+Tisch (w_n = 620 rad/s, zeta 0,03) hinterlässt der Sprung des Malteserkreuzes 59 µrad, 11,9 µm, die bei 60 Teilungen je Minute
+in 5,7 ms auf 10 µm abklingen (5,7 ms im Lauf; 8,9 und 9,3 ms vor dem 13. Dezember 2026, als die Hüllkurve der Schwingung
+genommen wurde) und in 56 ms im Servozyklus, der die Teilung mit bis zu 10 rad/s fährt (59 ms davor); der modifizierte Sinus des
+Kurvenschrittgetriebes hinterlässt 8 µrad (sein Ruck durch w_n³) und ist eingeschwungen, wenn die Teilung endet. Das
+Schwingen wird neben der Dynamik gerechnet, nicht in ihr: Der Antrieb sieht es nicht. Mit `effects.table_twist` ist die
+Verdrehung ein eigenes passives Gelenk x: (J_d + J_t φ'²) θ'' + J_s φ' x'' + J_t φ' φ'' θ'² = Moment und
+J_s (φ' θ'' + x'' + φ'' θ'²) = −k x − c x', J_s der Tisch mit seinen Teilen, J_t mit dem Rad, c = 2 ζ √(k J_s); das Schwingen
+wirkt dann auf den Antrieb zurück (Signal `table.twist`, der Verlust des Dämpfers `power.table_twist`), und das Moment der Kurve
+am Rad ist J_w a_w abzüglich k x + c x' der Welle. Das Schwingen als Gelenk ist dasselbe wie das daneben gerechnete: 5,930e-5 rad
+gegen 5,940e-5 nach der Teilung des Malteserkreuzes bei 60 je Minute.
+
+Der mitgelieferte Zyklus dreht den Antrieb um eine Umdrehung (eine Teilung) aus der Mitte einer Rast und zurück;
+`config/geneva-drive-cam.toml` und `config/cam-indexer-cam.toml` drehen ihn mit 60 Umdrehungen je Minute weiter:
+
+```text
+sim-cli verdicts geneva-drive --config crates/machine-crank-cam/config/geneva-drive-cam.toml
+sim-cli verdicts cam-indexer --set cam.run=true --set indexer.turns_per_min=90
+```
+
 ## Fünfgelenk in der waagerechten Ebene (parallel-scara)
 
 Der Parallel-SCARA `parallel-scara` (eigenes Crate, keine Gelenkmaschine) ist ein liegendes Fünfgelenk: zwei Arme

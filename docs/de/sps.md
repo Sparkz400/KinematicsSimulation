@@ -94,6 +94,7 @@ Jede Variable ist ein Skalar (ValueRank −1) im Namensraum `urn:kinematics-simu
 | `command.move`, `command.cycle`, `command.disable`, `command.enable`, `command.path_time_optimal`, `command.run_path`, `command.reset_pacing` | Boolean | BOOL | lesen, schreiben |
 | `command.path` | String | STRING | lesen, schreiben |
 | `command.fault` | String | STRING | lesen, schreiben |
+| `command.stop_category` | Int32 | DINT | lesen, schreiben |
 | `status.busy` | Boolean | BOOL | lesen |
 | `status.refused` | String | STRING | lesen |
 | `status.overruns`, `status.cycles`, `status.steps`, `status.client_writes`, `status.client_reads` | UInt64 | ULINT | lesen |

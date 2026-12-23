@@ -2,7 +2,7 @@
 
 Neu hier? Zuerst die [Erste Auslegung in 10 Minuten](schnellstart.md).
 
-Was der Simulator liefert, was hinter den Zahlen steht und wo seine Grenzen liegen. Installation und Einstieg: die [deutsche Einstiegsseite](https://sparkz400.github.io/KinematicsSimulation/docs/de/); ein Rundgang mit echten Ausgaben steht im englischen [Overview](ueberblick.md).
+Was der Simulator Ihnen sagen kann, was nicht, und ein Rundgang von fünf Minuten durch die Befehlszeile mit echten Ausgaben. Installation und Einstieg: die [deutsche Einstiegsseite](README.md) und [Installation](installation.md).
 
 ## Was das Programm aussagen kann und was nicht
 
@@ -25,7 +25,17 @@ Für eine Maschine, die in einer Konfigurationsdatei beschrieben ist, liefert es
 
 Die Motoren sind permanenterregte Servomotoren, zweiphasige Hybrid-Schrittmotoren an einem gesteuerten Antrieb ohne Rückführung oder Asynchronmotoren an einem Frequenzumrichter (U/f oder feldorientiert); eine Maschinendatei kann Pneumatikzylinder mit ihren Ventilen neben die Servoachsen setzen.
 
-Was hinter den Zahlen steht ([validation.md](validierung.md)): Handrechnungen zu jedem Bauteil und jeder Kennzahl; unabhängige Implementierungen (die Bewegung des T-Portals gegen SciPy, die Starrkörperdynamik der Roboter und die Lage ihres Flanschs gegen MuJoCo 4.0.1 (auf 1e-9 relativ geprüft, die größte gesehene Abweichung 2e-14), die Dynamik des D3 gegen eine Lagrange-Rechnung in SymPy und seine Massenaufteilung gegen ein Mehrkörpermodell in MuJoCo, die inverse Dynamik von D2 und Linear-Delta gegen Lagrange-Rechnungen (D4 und H4 haben keine solche Referenz), der geschlossene Regelkreis des Antriebs an der Einzelachse gegen eine Python-Implementierung nach der Modellreferenz); Messdaten eines Kugelgewinde-Prüfstands (unten); Herstellerformeln und Querprüfungen zwischen Herstellerdokumenten; Property-Tests und Fuzz-Ziele für alle Leser von Dateien. Diese Prüfungen belegen, dass die Gleichungen wie dokumentiert gelöst und die Katalogdaten richtig gelesen werden; MuJoCo, eine Implementierung anderer Leute, kann auch eine falsche Gleichung in der Kette der Roboter finden. Sie belegen nicht, dass die Parameter eine reale Maschine beschreiben.
+Was hinter den Zahlen steht ([docs/de/validierung.md](validierung.md)):
+
+| Geprüft gegen | Was | Wo |
+| --- | --- | --- |
+| Handrechnungen | Zu jedem Bauteil und jeder Kennzahl der Analyse gibt es einen Test, der sie mit einer von Hand gerechneten Zahl vergleicht: Riemenfrequenz, Reibungswerte, Lose, Zyklusmoment, Wicklungstemperatur, Zwischenkreisspannung, Führungs- und Wellenlasten, Bahnfehler, Stopps, Schritt- und Asynchronmotor, der Zylinder und mehr | [Validierung](validierung.md) |
+| Unabhängige Implementierungen | Die Bewegung des T-Portals ohne Regelung gegen SciPy (0,2 % des Wegs); die Starrkörperdynamik der Roboter und die Lage ihres Flanschs gegen MuJoCo 4.0.1 (sechs URDF-Dateien, je 60 Zustände, auf 1e-9 relativ geprüft, die größte gesehene Abweichung 2e-14); die Dynamik des D3 gegen eine Lagrange-Rechnung in SymPy und seine Massenaufteilung gegen ein Mehrkörpermodell in MuJoCo; die inverse Dynamik von D2, Linear-Delta, D4 und H4 gegen Lagrange-Rechnungen; der geschlossene Regelkreis des Antriebs an der Einzelachse gegen eine Python-Implementierung, die nach der Modellreferenz geschrieben ist (vier Stufen, 5e-10 bis 1,1e-4 der Spitze jedes Signals) | [unabhängige Referenz](validierung.md#unabhängige-referenz) |
+| Messdaten | Ein Kugelgewinde-Prüfstand des ISW der Universität Stuttgart (öffentliche Aufzeichnungen), nachgefahren und angepasst; was übereinstimmte und was nicht, steht unten. Eine Zeile je Datensatz, erzeugt aus dem jeweiligen `fit --dataset --report`: [datasets/RESULTS.md](../../datasets/RESULTS.md); eine Maschine hinzufügen: [eine vermessene Maschine beitragen](messanleitung.md#eine-vermessene-maschine-beitragen-schritt-für-schritt) | [gegen Messdaten](validierung.md#gegen-messdaten), [Ergebnisse je Datensatz](../../datasets/RESULTS.md) |
+| Formeln und Dokumente der Hersteller | Festos eigene Momentenformel für die EXCT-30 auf 2 %; dieselben Siemens-Motoren, von zwei Skripten aus zwei Dokumenten gelesen, müssen übereinstimmen; Katalogwerte müssen zu ihrer eigenen Physik passen | [Katalog](../catalogue.md) (englisch) |
+| Schlechte Eingaben | Property-Tests von Konfigurationen, Maschinendateien, Programmen, Aufzeichnungen, URDF, CAD-Dateien (STEP, DXF) und den C-Funktionen der FMU; jede Zahl jeder mitgelieferten Konfiguration auf schlechte Werte gesetzt; Fuzz-Ziele für die Leser nicht vertrauenswürdiger Eingaben | [Validierung](validierung.md) |
+
+Diese Prüfungen belegen, dass die Gleichungen wie dokumentiert gelöst und die Katalogdaten richtig gelesen werden; MuJoCo, eine Implementierung anderer Leute, kann auch eine falsche Gleichung in der Kette der Roboter finden. Sie belegen nicht, dass die Parameter eine reale Maschine beschreiben.
 
 **Eine Maschine wurde vermessen, von anderen; sonst keine.** Den Kugelgewinde-Prüfstand des ISW Stuttgart ([`datasets/isw-ball-screw-axis`](../../datasets/isw-ball-screw-axis/), CC BY 4.0) fährt der Simulator mit den aufgezeichneten Sollwerten nach. Mit der Reibung, die an seiner S-Profil-Aufzeichnung angepasst ist, weicht das simulierte Motormoment vom gemessenen um 4,6 % der Spitze im Effektivwert ab (27 % am ungünstigsten Abtastwert); an den beiden Aufzeichnungen, die als Prüfung zurückgehalten sind, um 2,1 % und 6,1 % (72 % und 25 %; die 72 % und der kleine Anteil der Sinus-Aufzeichnung kommen vom Ruck, mit dem sie endet: ohne ihn 13,1 % und 34 % ihrer eigenen Spitze, Zahlen, die kein Test prüft; [datasets/RESULTS.md](../../datasets/RESULTS.md)). Die Anpassung legt die bewegte Masse 57 kg unter die 549 kg der Konfiguration (92 kg vor dem Wirkungsgrad der Spindel), die Haltekraft im Stillstand hat in einer Prüfung das falsche Vorzeichen, und die erste Eigenfrequenz des Modells liegt bei 137 Hz, wo die Frequenzgänge des Prüfstands 123 bis 134 Hz ergeben. Für jede andere Konfiguration sind Reibung, Dämpfung, Steifigkeit von Führung und Gestell, Riemenvorspannung, Wicklungswiderstand und Wicklungsinduktivität sowie die Daten von Zwischenkreis und Bremswiderstand Schätzungen. Die Konfigurationen sagen das selbst: [`exct-30.toml`](../../crates/machine-t-gantry/exct-30.toml) kennzeichnet jeden Wert mit `[catalogue]` oder `[estimate]`, und jede Konfiguration hat eine Tabelle `[bounds]` mit einer unteren und einer oberen Grenze für ihre Schätzwerte. Tendenzen und Vergleiche (dieser Motor gegen jenen, mit und ohne Input Shaping) sind belastbar. Absolute Zahlen sind so gut wie die Schätzungen. Mit `verdicts --bands` sehen Sie, wie weit sich ein Ergebnis mit ihnen verschiebt.
 
@@ -44,3 +54,227 @@ Weitere Grenzen, die zählen:
 - Die Hexapods und der räumliche Seilroboter rechnen auf einem Kern nur etwa 1,5-mal schneller als Echtzeit (Prozessorzeit von `sim-cli run --cycle`); auf einem langsamen oder ausgelasteten Rechner können sie zurückfallen.
 
 Was noch nicht gebaut ist: [ROADMAP.md](../../ROADMAP.md) (englisch).
+
+## Rundgang in fünf Minuten
+
+Alle Befehle geben CSV auf der Standardausgabe aus oder mit `--out DATEI` in eine Datei. Meldungen und Fehler gehen auf den Fehlerstrom. Die Ausgaben unten sind echt, mit ausgelassenen Spalten und Zeilen, wo es gekennzeichnet ist; mit `--lang de` kommen die Meldungen auf Deutsch. Weitere Beispiele, jedes getestet: [examples/README.md](../../examples/README.md).
+
+**Die Maschinen.**
+
+```text
+$ cargo run -q --release -p sim-cli -- list
+t-gantry	T-gantry
+single-axis	Single axis
+delta-d3	Delta picker (3 arms)
+delta-d2	Planar delta picker (2 arms)
+parallel-scara	Parallel SCARA (five-bar in the horizontal plane, Z stroke, tool turn)
+delta-linear	Linear delta (3 belt axes)
+delta-d4	Delta picker (3 arms and a turning tool)
+delta-h4	Quattro-type delta (4 arms, two-part plate)
+screw-axis	Ball screw axis
+rack-axis	Rack and pinion axis
+linear-motor-axis	Linear motor axis
+rotary-table	Rotary indexing table
+urdf-arm	Six-axis arm (URDF)
+scara	SCARA arm (URDF)
+slider-crank	Slider-crank (servo press)
+rotary-knife	Rotary knife (cross cutter)
+flying-saw	Flying saw
+palletiser	Palletiser (URDF, parallelogram)
+hexapod	Hexapod (6 electric cylinders)
+cable-planar	Planar cable robot (4 cables)
+cable-spatial	Spatial cable robot (8 cables)
+disc-cam	Disc cam with roller follower
+tripod	Tripod (3-RPS, 3 electric cylinders)
+wafer-handler	Wafer handler (R-theta-Z arm with banded links)
+toggle-press	Toggle press (knuckle-joint press)
+arm-on-track	Six-axis arm on a linear track (URDF, rack and pinion)
+winder	Winder and unwinder with dancer
+hexapod-rotary	Six-axis platform on cranks (6-RSS, rotary actuators)
+geneva-drive	Indexing table with Geneva drive
+cam-indexer	Indexing table with cam index drive
+mover-track	Mover track (independent movers on a closed loop)
+overhead-crane	Overhead crane (bridge, trolley, hoist)
+```
+
+Eine Maschinendatei läuft wie eine eingebaute Maschine: `sim-cli verdicts --machine-file machines/h-bot.toml` oder `sim-app --machine-file machines/h-bot.toml`.
+
+**Zyklusanalyse des T-Portals in der Standardkonfiguration.** Eine Zeile je Motor, gemessen über den zweiten Durchlauf des Pick-and-Place-Zyklus. Die ersten sieben von 40 Spalten:
+
+```text
+$ cargo run -q --release -p sim-cli -- analyze t-gantry
+Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
+motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,thermal_utilisation,...
+a,6.080000,0.551836,0.167886,200.4760,0.1459,0.1322,...
+b,6.080000,0.460941,0.156326,200.4713,0.1214,0.1231,...
+```
+
+**Prüfurteile.** Derselbe Zyklus, beurteilt gegen die Motordaten und die `[ratings]` der Konfiguration:
+
+```text
+$ cargo run -q --release -p sim-cli -- verdicts t-gantry
+Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
+check,motor,value,limit,result,unit,source,note
+motor-peak,a,0.1459,1.000,ok,1,not-stated,
+motor-thermal,a,1.265,100.0,ok,K,not-stated,
+motor-s1,a,0.1679,1.270,ok,N m,estimate,
+...
+gearbox-peak,a,2.167,312.0,ok,N m,catalogue,
+pulley-bearing-life,a,472099,20000,ok,h,catalogue,
+gearbox-life,a,5718879537553,20000,ok,h,catalogue,life-above-1e6-h
+belt-tooth-load,a,0.1902,1.000,ok,1,placeholder,
+dc-link-energy,a,6.171,6.205,ok,J,placeholder,
+braking-resistor-continuous,a,0.001240,20.00,ok,W,placeholder,
+braking-resistor-peak,a,1.209,500.0,ok,W,placeholder,
+dc-link-overvoltage,a,224.3,257.6,ok,V,not-stated,
+motor-peak,b,0.1214,1.000,ok,1,not-stated,
+...
+dc-link-energy,b,6.205,6.205,ok,J,placeholder,link-full
+braking-resistor-continuous,b,1.008,20.00,ok,W,placeholder,
+braking-resistor-peak,b,35.52,500.0,ok,W,placeholder,
+dc-link-overvoltage,b,224.7,257.6,ok,V,not-stated,
+settling,,0.00004390,0.0001000,ok,m,not-stated,
+belt-tension,,333.6,1500,ok,N,placeholder,
+belt-least-tension,,205.5,0,ok,N,not-stated,
+guide-load,,176.2,2000,ok,N,placeholder,
+guide-life,,3825455,20000,ok,h,placeholder,life-above-1e6-h
+thermal-warm-start,,0.000006931,0.1000,ok,K,fixed,
+```
+
+Die drei Lebensdauern stehen in Stunden: das Lager, das den Riemenzug an jeder Scheibenwelle aufnimmt (ISO 281, mit ihrem a_ISO für Schmierung und Verunreinigung), die Planetenlager des Getriebes (Formel von Siemens) und die Führung, jede gegen die 20000 h aus `ratings.required_life_h`. Der Zyklus wird warm beurteilt: mit den Wicklungen bei den Übertemperaturen, auf die sie sich einstellen, wenn er lange wiederholt wird (die erste Zeile, auf dem Fehlerstrom, und die Zeile `thermal-warm-start`). `motor-s1` ist das Effektivmoment bei der mittleren Drehzahl gegen die S1-Kennlinie des Motors. `belt-tooth-load` ist die Zahnbelastung des Riemens bezogen auf das, was seine Zähne bei der Drehzahl der Scheibe zulassen (Verfahren von Megadyne): Kein Riemenhersteller veröffentlicht eine Lebensdauer in Stunden.
+
+Der Zwischenkreis wird simuliert (`effects.dc_link`). Das Bremsen von Motor B füllt die Kondensatoren: 6,2 J Platz zwischen der Zwischenkreisspannung von 155 V und der Schaltschwelle des Bremschoppers von 224,65 V. Das ist `ok`, weil die Konfiguration einen Bremswiderstand hat, der den Rest verheizt und in den nächsten beiden Zeilen beurteilt wird. Werte werden mit vier signifikanten Stellen ausgegeben.
+
+**Eine Katalogmaschine.** [`exct-30.toml`](../../crates/machine-t-gantry/exct-30.toml) ist eine Festo EXCT-30 mit zwei Siemens-Motoren 1FK2205-4AF:
+
+```text
+$ cargo run -q --release -p sim-cli -- verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml
+Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
+check,motor,value,limit,result,unit,source,note
+motor-peak,a,0.2992,1.000,ok,1,catalogue,
+motor-thermal,a,9.020,100.0,ok,K,catalogue,
+...
+pulley-torque,a,3.172,12.50,ok,N m,catalogue,
+gearbox-radial-load,a,984.0,2000,ok,N,estimate,
+pulley-bearing-life,a,325953,20000,ok,h,estimate,
+belt-tooth-load,a,0.3580,1.000,ok,1,catalogue,
+dc-link-energy,a,9.943,9.943,ok,J,estimate,link-full
+braking-resistor-continuous,a,8.022,100.0,ok,W,catalogue,
+braking-resistor-peak,a,199.1,5700,ok,W,catalogue,
+dc-link-overvoltage,a,770.0,820.0,ok,V,catalogue,
+...
+settling,,0.00003682,0.0001000,ok,m,not-stated,
+belt-tension,,555.1,2140,ok,N,estimate,
+belt-least-tension,,256.5,0,ok,N,not-stated,
+guide-load,,184.6,2000,ok,N,estimate,
+guide-life,,3768649,20000,ok,h,estimate,life-above-1e6-h
+thermal-warm-start,,0.00005625,0.1000,ok,K,fixed,
+```
+
+Die kleinste Riemenspannung im Zyklus beträgt 256 N. Mit `--bands` rechnet derselbe Befehl den Zyklus mit jedem Wert, der Grenzen hat, an seiner unteren und an seiner oberen Grenze, einen nach dem anderen: Der schlaffste Abschnitt behält 156 N, und das Werkzeug liegt im Verweilen höchstens 0,040 mm daneben. Mit `--bands --samples 200` liegen in 200 Läufen alle Werte mit Grenzen zugleich zwischen ihren Grenzen: im ungünstigsten Fall 139 N und 0,043 mm. Mit `--bands --worst` (einer Suche nach der ungünstigsten Ecke der Grenzen) sind es 88 N und 0,087 mm gegen 0,1 mm. In allen dreien besteht jede Prüfung bis auf eine: Die Lager der Scheibenwellen halten wie geschrieben 324100 h und bestehen in beiden Bandarten (mindestens 72800 h einzeln, 55400 h in den Stichproben), verfehlen die 20000 h aber an der ungünstigsten Ecke (9950 h, jeder Wert mit Grenzen zugleich gegen sie); Festo veröffentlicht zu ihnen keine Daten, und ihre Tragzahl und Schmierwerte sind Schätzungen. Ein früherer Stand dieser Konfiguration bestand `belt-least-tension` und `settling` im ungünstigsten Fall nicht. Dafür wurde die Riemenvorspannung von 300 N auf 450 N erhöht, die Ruckgrenze von X von 500 auf 150 m/s³ gesenkt, Input Shaping und Überschleifen eingeschaltet und ein zweiter Input Shaper bei 17,5 Hz hinzugefügt; die Kommentare in der Datei nennen die Gründe.
+
+**Ein Motor mit Namen.** `--motor ARTIKEL` setzt einen Motor aus dem Siemens-Katalog S210 in jede Konfiguration ein:
+
+```text
+$ cargo run -q --release -p sim-cli -- verdicts t-gantry --motor 1FK2104-5AK
+Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
+check,motor,value,limit,result,unit,source,note
+motor-peak,a,0.1084,1.000,ok,1,catalogue,
+motor-thermal,a,4.537,100.0,ok,K,not-stated,
+...
+dc-link-energy,a,6.573,75.18,ok,J,placeholder,
+dc-link-overvoltage,a,565.3,896.7,ok,V,catalogue,
+...
+```
+
+Der Motor bringt den 540-V-Zwischenkreis seiner Einspeisung mit. Bremsschwelle und Abschaltschwelle der Konfiguration werden mit der Zwischenkreisspannung skaliert (aus 224,65 V und 257,6 V bei 155,13 V werden 782 V und 897 V), und ihre Drehzahlverstärkung wird auf den Rotor des Motors neu eingestellt. Siehe [Benutzerhandbuch](benutzerhandbuch.md#eine-reale-katalogmaschine-prüfen).
+
+**Die Suche.** Jeder Motor 1FK2 im Zyklus der EXCT-30, jeder mit dem Umrichter, den der Katalog ihm zuordnet, zuerst die, die bestehen, die günstigsten zuerst (kein Katalog hat Preise; das eingebaute Gewicht von Motoren und Getrieben steht dafür):
+
+```text
+$ cargo run -q --release -p sim-cli -- search t-gantry --config crates/machine-t-gantry/exct-30.toml --series 1FK2
+Not simulated (a part the config cannot take, or a cycle that does not run; the reason is in the table): 0 / 28 candidates
+Search time on 16: ... s
+axis,motor,gearbox,drive,vendor,supply,mass_kg,cost_kg,result,tightest_check,tightest_utilisation,peak_torque_nm,winding_rise_k,...
+,1FK2204-5AF,,6SL3210-5HE10-8UF0,siemens,400v,2.90,5.80,ok,settling,0.5944,3.4446,21.86,...
+,1FK2204-5AK,,6SL3210-5HE11-5UF0,siemens,400v,2.90,5.80,ok,settling,0.5947,3.4440,25.70,...
+...
+,1FK2205-4AF,,6SL3210-5HE11-5UF0,siemens,400v,5.20,10.40,ok,gearbox-radial-load,0.5009,3.7048,9.02,...
+...
+,1FK2104-6AF,,6SL3210-5HE11-0UF0,siemens,400v,3.40,6.80,FAIL,settling,1.1674,3.3008,11.46,...
+,1FK2104-5AF,,6SL3210-5HE10-8UF0,siemens,400v,2.85,5.70,FAIL,settling,2.1533,3.1877,20.72,...
+,1FK2104-4AF,,6SL3210-5HE10-4UF0,siemens,400v,2.05,4.10,FAIL,settling,7.2693,3.5525,104.01,...
+...
+,1FK2210-4AC,,6SL3210-5HE17-0UF0,siemens,400v,27.00,54.00,FAIL,belt-least-tension,inf,13.1525,21.17,...
+```
+
+Die leichtesten Motoren, die bestehen, 1FK2204-5AF und -5AK (2,90 kg), begrenzt das Verweilen (0,59 der Toleranz), ebenso den 1FK2204-6AF (0,50), und ab dem 1FK2205-2AF ist die engste Prüfung der Riemenzug an einer Scheibenwelle (1000 N von 2000 N), den der Motor kaum ändert; die 1FK2104 bestehen `settling` nicht (0,12 mm der 6AF, 0,22 mm der 5AF, 0,73 mm der 4AF und der 4AK, gegen 0,1 mm); `winding_rise_k` und `peak_torque_nm` unterscheiden sie. `--supply s120` durchsucht die S120-Motoren mit ihren Motor Modules, `--gearboxes NRK` fügt Getriebe hinzu an einer Maschine, die eines hat, und `--axes` probiert jeden Motor auch auf jeder Katalogachse von der Art der Maschine (für diese hier Festo EXCT und Bahr ELZI: 338 Kandidaten; die Bahr ELZI 40 kommt leichter heraus als die EXCT-30). Ein Antrieb, ein Riemen oder eine Achse lässt sich wie ein Motor nennen (`--drive`, `--belt AT5-25`, `--axis ELZI-40`). Die Tabelle geht weiter mit Rang, Energie, thermischer Auslastung und Auslastung des Antriebs, Schleppfehler, Trägheitsverhältnis, den nicht bestandenen Prüfungen, dem, was der Katalog den Schätzungen überließ, und einer Spalte je Prüfung; `--rank-by energy` (oder eine gewichtete Mischung) ordnet nach dem, worauf es ankommt, `--drives neighbours` probiert die benachbarten Antriebsgrößen, mehrere `--config` mit `--weights` beurteilen eine Mischung von Einsatzfällen, `--robust N` ordnet die besten noch einmal an der ungünstigsten Ecke ihrer Grenzen, `sim-cli transmission` fährt Übersetzung oder Scheibenradius auf der Suche nach dem Optimum durch, und `sim-cli compare-kinematics AUFGABE.toml --machines t-gantry,delta-d3,...` rechnet eine Pick-and-Place-Aufgabe auf mehreren Kinematiken nebeneinander ([welcher Antrieb passt am besten](benutzerhandbuch.md#welcher-antrieb-passt-am-besten-rangfolge-lastmix-übersetzung-und-kinematikvergleich)).
+
+**Der Optimierer.** Ein kürzerer Zyklus, der weiterhin jede Prüfung besteht, auch in den Fehlerbändern:
+
+```text
+$ cargo run -q --release -p sim-cli -- optimise t-gantry --config crates/machine-t-gantry/exct-30.toml
+setting,before,after
+cycle_s,2.0480,1.7560
+dwell_error_peak_m,3.544e-5,5.006e-5
+dwell_angle_error_peak_rad,0.000e0,0.000e0
+bands_fastest_cycle_s,,1.3900
+bands_fastest_fails,,belt-least-tension settling
+bands_steps_back,,4
+bands_excused,,
+Cycles simulated: search + error bands 40 + 834
+axis.x.max_acceleration_m_s2,25.0,56.25
+axis.x.max_velocity_m_s,2.5,3.75
+axis.z.max_acceleration_m_s2,15.0,33.75
+axis.z.max_velocity_m_s,1.5,2.25
+effects.input_shaping,true,false
+```
+
+Die Suche beurteilt die Konfiguration, wie sie geschrieben ist; ihre schnellste Einstellung, 1,39 s, besteht `belt-least-tension` und `settling` in den Fehlerbändern nicht (jeder Wert mit Grenzen an seiner unteren und an seiner oberen Grenze, wie `verdicts --bands`). Darum geht der Optimierer vier Schritte seiner Suche zurück, auf 1,756 s, die auch dort bestehen. Die Bänder ändern einen Wert nach dem anderen: An der ungünstigsten Ecke der Grenzen (`verdicts --bands --worst` mit den fünf Einstellungen oben) besteht dieses Ergebnis `settling` nicht (0,24 mm gegen 0,1 mm; der Riemen behält 33 N; und `pulley-bearing-life` nicht, wie dort auch die geschriebene Konfiguration), es nimmt also die Reserven zurück, die die Konfiguration für ihren ungünstigsten Fall bekommen hat. `optimise --worst` beurteilt das Ergebnis stattdessen an dieser Ecke, um den Preis einer weit längeren Suche.
+
+**Eine Pfaddatei.** Geraden, Bögen und Splines, von dort, wo die Maschine steht (das T-Portal in der Standardkonfiguration beginnt bei 0,1, 0,35):
+
+```text
+$ cat examples/corner.path
+# A path on the T-gantry's two axes (x, z in m): line, arc, line, from the start pose (0.1, 0.35).
+# The first path file printed in docs/overview.md; see docs/user-guide.md, "Run a path and read path error".
+line,0.5,0.35
+arc,0.6,0.25,0.5,0.25,cw
+line,0.6,0.05
+
+$ cargo run -q --release -p sim-cli -- analyze t-gantry --path examples/corner.path
+Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
+motor,cycle_s,peak_torque_nm,...,path_error_peak_m,path_error_rms_m,tracking_error_peak_m,...
+a,2.128000,0.542380,...,1.299e-4,4.397e-5,1.771e-4,...
+b,2.128000,0.302509,...,1.299e-4,4.397e-5,1.771e-4,...
+```
+
+Mit `--time-optimal` dauert derselbe Pfad 1,658 s statt 2,128 s (beide mit 0,3 s Ruhe am Ende), und der Bahnfehler steigt von 0,13 mm auf 0,17 mm. Dieser Plan nimmt Geschwindigkeit und Beschleunigung aus dem, was die Maschine hergibt, statt aus den Achsgrenzen, und hält die Ruckgrenzen der Achsen ein. Er hält Punkt für Punkt entlang des Pfads jede Grenze ein, die ein Prüfurteil an einem Punkt beurteilt: die Drehmoment-Drehzahl-Kennlinien und Drehzahlen der Motoren, den Höchststrom der Antriebe, Moment und Eintriebsdrehzahl des Getriebes, die Riemenscheibe, die Riemenspannung, die Führungen, die Spitzenleistung des Bremswiderstands und die eigenen Teile der Maschine; nicht, was über den ganzen Zyklus beurteilt wird (Erwärmung, S1, Effektivstrom, Lebensdauern), das zeigt die Analyse.
+
+In den Achsgrenzen kriecht der Pfad mit 0,07 m/s in den Bogen hinein und aus ihm heraus, weil dort die Beschleunigung zum Mittelpunkt springt. Mit `--set profile.path_tolerance_m=0.0001` darf der Planer an beiden Enden des Bogens Übergangskurven einlegen: Der Pfad weicht dann um bis zu 0,1 mm von dem der Datei ab, fährt mit 0,40 m/s in den Bogen und dauert 1,890 s.
+
+Zeilen `spline,x,z`, die aufeinander folgen, bilden eine glatte Kurve durch ihre Punkte:
+
+```text
+$ cat examples/curve.path
+# A path on the T-gantry's two axes (x, z in m): a line, a smooth curve through two via points (spline), a line,
+# from the start pose (0.1, 0.35). The second path file printed in docs/overview.md; see docs/user-guide.md, "Run a path".
+line,0.3,0.35
+spline,0.45,0.3
+spline,0.55,0.15
+line,0.55,0.05
+
+$ cargo run -q --release -p sim-cli -- analyze t-gantry --path examples/curve.path
+Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
+motor,cycle_s,peak_torque_nm,...,path_error_peak_m,path_error_rms_m,tracking_error_peak_m,...
+a,2.101000,0.541474,...,1.373e-4,4.482e-5,1.771e-4,...
+b,2.101000,0.297791,...,1.373e-4,4.482e-5,1.771e-4,...
+```
+
+Die Kurve verlässt die erste Gerade in deren Richtung und endet in der Richtung der letzten. Wo sie an eine Gerade anschließt, springt die Krümmung, darum ist der Pfad dort langsam, wie eine Gerade in einen Bogen.
+
+**Mehr im Benutzerhandbuch:** Anhaltewege (`sim-cli stop`), der eigene Regler mit Momenten- oder Drehzahlvorgabe (Pythons `ks.Sim`, `command.mode.<motor>` der FMU), eine Riemenachse mit Schrittmotor und ein Hubwerk mit Asynchronmotor, ein Pneumatikzylinder neben einer Servoachse, eine gemessene Aufzeichnung nachfahren und anpassen ([Benutzerhandbuch](benutzerhandbuch.md)).
+
+![Das T-Portal in der App mit ihren Bedienfeldern](../images/3d-view.png)
+
+**Die App** tut dasselbe aus ihrem rechten Bedienfeld heraus: die Zyklusanalyse mit ihren Prüfungen und deren Fehlerbändern (ein Wert nach dem anderen oder als Stichproben, auch über die Verläufe gezeichnet), die Rangfolge der Empfindlichkeiten, der Optimierer, die Motorsuche mit einer Schaltfläche, die einen Motor in die laufende Maschine setzt, Pfade und Aufzeichnungen aus Dateien (ein geplanter Pfad wird auch in der 3D-Ansicht gezeichnet, der gefahrene nach Fehler, Geschwindigkeit oder Auslastung gefärbt; eine nachgefahrene Aufzeichnung wird gegen ihre Simulation aufgetragen), die Arbeitspunkte über der Drehmoment-Drehzahl-Kennlinie, der Frequenzgang der Mechanik mit der Anpassung der Riemensteifigkeit, die in der 3D-Ansicht schwingenden Eigenformen, die Karte des Arbeitsraums und die Hilfe zum Einstellen der Regler.

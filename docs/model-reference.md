@@ -2572,7 +2572,7 @@ For the machine, sampled once per millisecond:
 | Belt tension, lowest and highest | Over all signals `belt.<n>.tension` |
 | Belt slack time | Increase of `belt.slack_time` over the pass. Counted every integration step, so it also catches what falls between the samples |
 | Radial load peak | max over all signals `pulley.<id>.radial_load` |
-| Guide load | Per guide the peak and the cubic mean over distance, cbrt(Σ load³ |v| / Σ |v|) with v the guide's axis speed (as the pulley's radial load). The peak is the highest of all guides; the mean and the life are those of the guide that wears out first |
+| Guide load | Per guide the peak and the cubic mean over distance, cbrt(Σ load³ \|v\| / Σ \|v\|) with v the guide's axis speed (as the pulley's radial load). The peak is the highest of all guides; the mean and the life are those of the guide that wears out first |
 | Guide life | L10 = (C / P)³ · 50 km with C = `ratings.guide_dynamic_load_rating_n` and P that cubic mean |
 | Guide speed, guide life in hours | The mean \|speed\| of that guide's axis (the tool's speed along it, once per millisecond); L10 · 1000 / (v · 3600) h |
 | Path error | Distance from the tool position to the polyline of the setpoints of the last 0.5 s (the nearest of its pieces). Peak and RMS. The tool position is the machine's tool state: on the T-gantry the tool tip over the floor, frame deflection included |

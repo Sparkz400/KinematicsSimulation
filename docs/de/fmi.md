@@ -150,7 +150,7 @@ python -m venv .venv
 .venv/Scripts/fmpy simulate t-gantry-3.fmu --stop-time 0.1 --output-file sim3.csv
 ```
 
-`tools/check_fmu.py` prüft die FMU mit dem Validator von fmpy (das XSD der FMI-Version der FMU, Variablennamen, Modellstruktur, Startwerte, Kausalität und Variabilität, Einheiten), simuliert sie mit fmpy 1 s lang im Standardschritt, vergleicht jeden Ausgang mit `sim-cli run` und nimmt dann über die Anbindung der C-Funktionen in fmpy nach 5 Schritten einen FMU-Zustand, prüft, dass die 7 Schritte danach auf derselben Instanz und serialisiert auf einer zweiten Bit für Bit wiederkommen, und prüft, dass Richtungsableitung und finite Differenz null sind; seit dem 14. November 2026 danach eine Fahrt und eine zeitoptimale Bahn über die Eingänge gegen `sim-cli run --move` und `sim-cli run --path DATEI --time-optimal` (Ergebnisse in der englischen Fassung). Ergebnis für alle sechs FMUs:
+`tools/check_fmu.py` prüft die FMU mit dem Validator von fmpy (das XSD der FMI-Version der FMU, Variablennamen, Modellstruktur, Startwerte, Kausalität und Variabilität, Einheiten), simuliert sie mit fmpy 1 s lang im Standardschritt, vergleicht jeden Ausgang mit `sim-cli run` und nimmt dann über die Anbindung der C-Funktionen in fmpy nach 5 Schritten einen FMU-Zustand, prüft, dass die 7 Schritte danach auf derselben Instanz und serialisiert auf einer zweiten Bit für Bit wiederkommen, und prüft, dass Richtungsableitung und finite Differenz null sind; dann eine Fahrt und eine zeitoptimale Bahn über die Eingänge gegen die Befehlszeile (Teile 4 und 5, unten). Ergebnis für alle sechs FMUs:
 
 ```
 FMU state: restored bit for bit, serialized 360 bytes and restored bit for bit; directional derivative and finite difference zero
@@ -178,6 +178,62 @@ python -m OMSimulator t-gantry-3.fmu --stopTime 1.0 --resultFile oms-3.csv
 ```
 
 Es meldete "t-gantry-2.fmu conforms to the FMI-2.0 schema" und "t-gantry-3.fmu conforms to the FMI-3.0 schema" und simulierte beide 1 s lang im Standardschritt von 0,01 s. Seine 101 Zeilen aller 96 Ausgänge weichen für beide Versionen um höchstens 5,0e-10 vom Spitzenwert des jeweiligen Signals von `sim-cli run` ab.
+
+Am 14. November 2026 bekam `tools/check_fmu.py` einen vierten Teil: die erste Achse, über `command.target.*` und `command.move` 10 mm verfahren, gegen `sim-cli run --move`, mit eingeschaltetem `logEvents` (eine Meldung) und danach allen Kategorien aus (keine Meldung). Derselbe Aufbau, fmpy 0.3.32, numpy 2.2.6, Python 3.14.3; die FMUs nach FMI 2.0 von `t-gantry`, `single-axis` und `t-gantry` mit `exct-30.toml` und die FMU nach FMI 3.0 von `machines/h-bot.toml` (wie in CI):
+
+```
+FMU state: restored bit for bit, serialized 417 bytes and restored bit for bit; directional derivative and finite difference zero
+move input: worst 4.5e-10 against sim-cli run --move; log categories: one logEvents message, none with logging off
+t-gantry  (FMI 2.0): 0 validator problems, 96 outputs, 101 rows, worst 5.0e-10 (axis.x.position): ok
+move input: worst 4.5e-10 against sim-cli run --move; log categories: one logEvents message, none with logging off
+single-axis  (FMI 2.0): 0 validator problems, 51 outputs, 101 rows, worst 5.0e-10 (axis.x.position): ok
+move input: worst 4.5e-10 against sim-cli run --move; log categories: one logEvents message, none with logging off
+t-gantry crates/machine-t-gantry/exct-30.toml (FMI 2.0): 0 validator problems, 94 outputs, 101 rows, worst 5.0e-10 (axis.x.position): ok
+FMU state: restored bit for bit, serialized 407 bytes and restored bit for bit; directional derivative and finite difference zero
+move input: worst 4.5e-10 against sim-cli run --move; log categories: one logEvents message, none with logging off
+machines/h-bot.toml  (FMI 3.0): 0 validator problems, 90 outputs, 101 rows, worst 4.9e-10 (motor.b.torque_rest): ok
+```
+
+Später am 14. November 2026 kam ein fünfter Teil hinzu (die Ausgaben hier stammen von diesem Tag; die Anzahlen vom 17. November stehen im Lauf danach): dasselbe Ziel als Pfaddatei über `command.path_file` und `command.run_path` mit dem Parameter `time_optimal`, gegen `sim-cli run --path DATEI --time-optimal`; und der serialisierte Zustand enthält nun die Momentaufnahme (Format 3). Derselbe Aufbau:
+
+```
+FMU state: restored bit for bit, serialized 3840 bytes and restored bit for bit; directional derivative and finite difference zero
+move input: worst 4.5e-10 against sim-cli run --move; log categories: one logEvents message, none with logging off
+time-optimal path input: worst 4.5e-10 against sim-cli run --path --time-optimal
+t-gantry  (FMI 2.0): 0 validator problems, 102 outputs, 101 rows, worst 4.9e-10 (axis.z.friction_load_scale): ok
+FMU state: restored bit for bit, serialized 2244 bytes and restored bit for bit; directional derivative and finite difference zero
+move input: worst 4.5e-10 against sim-cli run --move; log categories: one logEvents message, none with logging off
+time-optimal path input: worst 4.5e-10 against sim-cli run --path --time-optimal
+single-axis  (FMI 2.0): 0 validator problems, 54 outputs, 101 rows, worst 5.0e-10 (axis.x.position): ok
+FMU state: restored bit for bit, serialized 3750 bytes and restored bit for bit; directional derivative and finite difference zero
+move input: worst 4.5e-10 against sim-cli run --move; log categories: one logEvents message, none with logging off
+time-optimal path input: worst 4.5e-10 against sim-cli run --path --time-optimal
+machines/h-bot.toml  (FMI 3.0): 0 validator problems, 96 outputs, 101 rows, worst 4.9e-10 (motor.b.torque): ok
+```
+
+Am 17. November 2026, mit den FMUs des letzten Builds dieses Tages, exportiert mit `sim-cli fmu` (fmpy 0.3.32, numpy 2.5.4, Python 3.14.3; die FMUs nach FMI 2.0 von `t-gantry`, `single-axis` und `t-gantry` mit `exct-30.toml`, die nach FMI 3.0 von `machines/h-bot.toml` und `t-gantry`), bestehen alle fünf Teile. Es sind jetzt 115 Ausgänge beim T-Portal, 61 bei der Einzelachse, 113 bei der EXCT-30 und 110 beim H-Bot, und 18, 13, 18 und 18 Eingänge (je Achse ein Sollwert und ein Ziel, je Motor eine Betriebsart, ein Moment und eine Drehzahl, und acht weitere):
+
+```
+FMU state: restored bit for bit, serialized 5246 bytes and restored bit for bit; directional derivative and finite difference zero
+move input: worst 4.5e-10 against sim-cli run --move; log categories: one logEvents message, none with logging off
+time-optimal path input: worst 4.5e-10 against sim-cli run --path --time-optimal
+t-gantry  (FMI 2.0): 0 validator problems, 115 outputs, 101 rows, worst 5.0e-10 (axis.x.position): ok
+FMU state: restored bit for bit, serialized 3043 bytes and restored bit for bit; directional derivative and finite difference zero
+move input: worst 4.7e-10 against sim-cli run --move; log categories: one logEvents message, none with logging off
+time-optimal path input: worst 4.5e-10 against sim-cli run --path --time-optimal
+single-axis  (FMI 2.0): 0 validator problems, 61 outputs, 101 rows, worst 5.0e-10 (axis.x.position): ok
+FMU state: restored bit for bit, serialized 8569 bytes and restored bit for bit; directional derivative and finite difference zero
+move input: worst 4.6e-10 against sim-cli run --move; log categories: one logEvents message, none with logging off
+time-optimal path input: worst 4.5e-10 against sim-cli run --path --time-optimal
+t-gantry crates/machine-t-gantry/exct-30.toml (FMI 2.0): 0 validator problems, 113 outputs, 101 rows, worst 5.0e-10 (axis.z.friction_load_scale): ok
+FMU state: restored bit for bit, serialized 5145 bytes and restored bit for bit; directional derivative and finite difference zero
+move input: worst 4.5e-10 against sim-cli run --move; log categories: one logEvents message, none with logging off
+time-optimal path input: worst 4.5e-10 against sim-cli run --path --time-optimal
+machines/h-bot.toml  (FMI 3.0): 0 validator problems, 110 outputs, 101 rows, worst 4.9e-10 (motor.b.torque_command): ok
+t-gantry  (FMI 3.0): 0 validator problems, 115 outputs, 101 rows, worst 5.0e-10 (axis.x.position): ok
+```
+
+Die Ausgaben von davor bleiben, wie sie waren: Ihre Anzahlen sind die der damaligen FMUs.
 
 Nicht ausgeführt: `fmusim` der Modelica Association (Reference-FMUs) und der FMU Compliance Checker. Keines von beiden ist in einem Paketverzeichnis veröffentlicht: `pip index versions` findet keine Distribution namens `fmusim`, `reference-fmus`, `fmi-compliance-checker` oder `fmucheck`, und conda ist hier nicht installiert. Beide werden als Binärdateien in GitHub-Releases verteilt, die nicht heruntergeladen wurden.
 

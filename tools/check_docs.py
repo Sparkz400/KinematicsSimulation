@@ -95,10 +95,14 @@ def numbers(cells):
     return Counter(n.replace(",", ".") for n in NUMBER.findall(text))
 
 
-def code(lines):
-    """The lines of a code block without comments, which are translated."""
-    bare = (re.sub(r"(^|\s)(#|//|<!--).*", "", line).rstrip() for line in lines)
-    return [line for line in bare if line]
+def code(language, lines):
+    """What both languages share of a code block. Comments are translated; outside TOML so are printed text and made-up
+    names (`report.pdf`), and German commands say `--lang de`: there the number of lines, the numbers and the options."""
+    bare = [line for line in (re.sub(r"(^|\s)(#|//|<!--).*", "", line).rstrip() for line in lines) if line]
+    if language == "toml":
+        return bare
+    text = "\n".join(bare)
+    return len(bare), Counter(NUMBER.findall(text)), Counter(re.findall(r"(?<!\S)--[a-z][a-z0-9-]*", text)) - Counter({"--lang": 99})
 
 
 def section(items, start, end):
@@ -124,7 +128,7 @@ def compare(en, de):
             out.append((from_de, f"{title}: code blocks: English {len(blocks[0])}, German {len(blocks[1])}"))
         else:
             for (lang_en, lines_en, n_en), (lang_de, lines_de, n_de) in zip(*blocks):
-                if lang_en != lang_de or code(lines_en) != code(lines_de):
+                if lang_en != lang_de or code(lang_en, lines_en) != code(lang_de, lines_de):
                     out.append((n_de, f"code block differs from the English one at line {n_en}"))
         tables = section(t_en, from_en, to_en), section(t_de, from_de, to_de)
         if len(tables[0]) != len(tables[1]):
@@ -149,7 +153,7 @@ def broken_rows(text):
     prose = parse(text)[3]
     head = None
     for i, (n, line) in enumerate(prose):
-        if not line.startswith("| ") or not line.rstrip().endswith("|"):
+        if not line.startswith("|") or not line.rstrip().endswith("|"):
             head = None
             continue
         cells = len(re.split(r"(?<!\\)\|", line.strip().strip("|")))
@@ -198,6 +202,8 @@ def test():
     assert compare(en, de) == []
     assert "numbers" in compare(en, de.replace("1,5", "1,6"))[0][1]
     assert "code block" in compare(en, de.replace("k = 1", "k = 2"))[0][1]
+    sh = "# A\n```sh\nx a.toml --n 2\n```\n"
+    assert compare(sh, sh.replace("a.toml", "b.toml --lang de")) == [] != compare(sh, sh.replace("--n", "--m"))
     assert "headings" in compare(en, de.replace("## Ü", "### Ü"))[0][1]
     assert "rows" in compare(en, de.replace("| 1,5 `k = 2` | b |\n", ""))[0][1]
     assert anchors(de + "## Ü (c)\n") == {"ä", "ü-c", "ü-c-1"}
