@@ -998,7 +998,7 @@ fn paired_s120(article: &str, supply: &str) -> &'static str {
 
 /// Which drives the search tries with each motor: the one the catalogue pairs with it (`paired_drive`), that one and
 /// the next size down and up (`drive_neighbours`), or every drive of the supply (`drives_for`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Drives {
     #[default]
     Paired,

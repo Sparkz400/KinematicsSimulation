@@ -1033,8 +1033,8 @@ hoist, S210 drives), its wheel or drum the lever: 30:1 on 80 mm wheels, 25:1 on 
   With the trolley free to roll it is a two-mass pendulum, ω² = g / L (1 + m / M), M the trolley with its rotor at the
   rail. Rigid (`effects.rope_stretch` off) the rope keeps its free length: its tension is the constraint force that
   keeps L'' = l'', solved in closed form each step; that model's rope also pushes (it is the reference for a taut rope).
-- **The drives** are rigid (`joint::RotaryJoint` with a `transmission::Converter`; the gearboxes' backlash and twist are
-  read and not used, the crane's give is its rope's), the gearbox's efficiency on the power it passes, the motors' own
+- **The drives** are rigid (`joint::RotaryJoint` with a `transmission::Converter`; the gearboxes' backlash and twist act
+  only with `effects.joint_elasticity`, else the crane's give is its rope's), the gearbox's efficiency on the power it passes, the motors' own
   friction, ripple and holding brake as on every machine. The wheels roll against `crane.rolling_coefficient` (0.006)
   times their load, the bridge's and trolley's weight and the rope's pull down (`effects.guide_friction`). Buffers
   at the rails' ends and stops at an empty and a full drum (`effects.hard_stops`).
@@ -1084,9 +1084,10 @@ sim-cli verdicts overhead-crane
 sim-cli modes overhead-crane --axis-index 2
 ```
 
-Left out (shortcuts in the code): the rope's own mass (0.14 kg/m against 265 kg) and its bending at the sheave, a hook
-block and a load that swing on their own (a double pendulum) or twist, a bridge on two drives that can skew, and the
-load standing on the floor during pick and set-down.
+Switches of their own, off in the shipped config (the model above): the rope's own mass (`effects.rope_mass`, 0.126 kg/m
+against 265 kg), a hook block and a load that swing on their own (`effects.hook_block`, a double pendulum), a bridge on
+two drives that can skew (`effects.bridge_skew`), the gearboxes' backlash and twist (`effects.joint_elasticity`) and the load standing on the floor during pick and set-down
+(`effects.floor_contact`). Left out: the rope's bending at the sheave and the load's own turning.
 
 ## What is checked by hand
 

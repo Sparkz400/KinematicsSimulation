@@ -102,7 +102,7 @@ pub fn draw_arrows(
         }
     }
     let drawn = drawn.get_or_insert_with(|| {
-        [ui::LIMIT, TORQUE].map(|color| {
+        [ui::over_limit(), TORQUE].map(|color| {
             let mesh = meshes.add(straight_arrow(1.0, 0.1).mesh());
             let color = palette(color);
             // Lit from within a little: an arrow keeps its colour in the machine's shade.
@@ -273,6 +273,37 @@ pub fn belt_cut(state: &State) -> bool {
         .fault_list()
         .iter()
         .any(|f| f.part == "belt" && f.kind == "cut" && f.severity >= 0.5 && f.start_s <= now)
+}
+
+/// The signs that say in the view what its colours say: at each part drawn close to its limit or over it (the load view)
+/// its share, and where the travelled path is farthest past the tolerance its error.
+pub fn signs(state: &State, scene: &Scene) -> Vec<(Vec3, String)> {
+    let mut signs = Vec::new();
+    if state.overlays.load && !state.model.views.machine_hidden() {
+        // One of a belt's many strips and teeth is enough.
+        let mut seen: Vec<&str> = Vec::new();
+        for part in &scene.parts {
+            let nth = seen.iter().filter(|id| **id == part.id).count();
+            seen.push(part.id);
+            if (nth > 0 && part.id.starts_with("belt")) || part.id == "belt-tooth" {
+                continue;
+            }
+            if let Some(text) = ui::load_text(&state.model, part.id, nth) {
+                signs.push((part_transform(part).translation, text));
+            }
+        }
+    }
+    let by = ui::TrailColor::FollowingError;
+    if let Some(limit) = state.overlays.tolerance.filter(|_| state.overlays.trail == by) {
+        let error = |p: &TrailPoint| trail_value(p, by);
+        let worst = state.trail_points.iter().max_by(|a, b| error(a).total_cmp(&error(b)));
+        signs.extend(
+            worst
+                .filter(|p| error(p) > limit)
+                .map(|p| (to_bevy(p.at), format!("{} {:.3} mm", ui::sign(ui::over_limit()), 1e3 * error(p)))),
+        );
+    }
+    signs
 }
 
 /// The scene's parts the config's faults act on by the time shown, with what the faults panel calls each.

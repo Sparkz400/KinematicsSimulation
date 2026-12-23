@@ -1,7 +1,7 @@
 # SPS-Inbetriebnahme
 
 Die OPC-UA-Kopplung (`sim-opcua`) lässt eine Maschine in Echtzeit laufen und eine SPS sie fahren. Diese Seite beschreibt die PLCopen-Motion-Schnittstelle, den Echtzeittakt und seine Messung, die Beispiele in Strukturiertem Text und den Dauertest. Die übrigen Knoten der Kopplung (Signale, Ziele, Sollwerte, Bahnen, Zyklus) stehen im [Benutzerhandbuch](benutzerhandbuch.md).
-English version: [PLC virtual commissioning](../plc.md).
+English version: [PLC virtual commissioning](sps.md).
 
 ## Kopplung starten
 
@@ -94,6 +94,7 @@ Jede Variable ist ein Skalar (ValueRank −1) im Namensraum `urn:kinematics-simu
 | `command.move`, `command.cycle`, `command.disable`, `command.enable`, `command.path_time_optimal`, `command.run_path`, `command.reset_pacing` | Boolean | BOOL | lesen, schreiben |
 | `command.path` | String | STRING | lesen, schreiben |
 | `command.fault` | String | STRING | lesen, schreiben |
+| `command.stop_category` | Int32 | DINT | lesen, schreiben |
 | `status.busy` | Boolean | BOOL | lesen |
 | `status.refused` | String | STRING | lesen |
 | `status.overruns`, `status.cycles`, `status.steps`, `status.client_writes`, `status.client_reads` | UInt64 | ULINT | lesen |

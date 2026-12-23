@@ -149,7 +149,7 @@ impl Family {
 /// What the dialog holds while it is open: the family picked, the text of every field (in the order of its `fields`),
 /// the machine's name, and the parts as the config file row names them (motor, supply, gearbox, drive, belt, axis; ""
 /// keeps the template's).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct NewMachine {
     pub family: usize,
     pub values: Vec<String>,
@@ -174,8 +174,9 @@ impl NewMachine {
             return Self { family, values: Vec::new(), name: String::new(), parts: Default::default() };
         }
         let template = FAMILIES[family].read();
+        let typed = |v| crate::numbers::shown(&plain(v));
         let values =
-            template.fields.iter().map(|f| template.config.f64(&f.path).map_or(String::new(), plain)).collect();
+            template.fields.iter().map(|f| template.config.f64(&f.path).map_or(String::new(), typed)).collect();
         let part = |key| template.config.get(&format!("parts.{key}")).ok().and_then(Value::as_str).unwrap_or_default();
         Self { family, values, name: String::new(), parts: PARTS_KEYS.map(|key| part(key).to_string()) }
     }
@@ -191,7 +192,7 @@ impl NewMachine {
     /// Each field's value, or the field's index where its text is no number in its range.
     pub fn numbers(&self) -> Result<Vec<f64>, usize> {
         let read = |(i, (f, text)): (usize, (&Field, &String))| {
-            text.trim().parse::<f64>().ok().filter(|v| (f.low..=f.high).contains(v)).ok_or(i)
+            crate::numbers::typed(text).filter(|v| (f.low..=f.high).contains(v)).ok_or(i)
         };
         FAMILIES[self.family].fields().iter().zip(&self.values).enumerate().map(read).collect()
     }

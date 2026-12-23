@@ -10,6 +10,15 @@ Arbeitspunkten über der Drehmoment-Drehzahl-Kennlinie. Dazu ein Frequenzgang un
 an eine gemessene Aufzeichnung. Nichts verlässt den Browser; ein Server muss nur zwei Dateien ausliefern. Die Seite ist
 deutsch und englisch (Umschalter oben; zuerst die Sprache des Browsers).
 
+Sie ist die Werkbank ohne Installation: jede eingebaute Maschine und jede Maschinendatei aus `machines/` in der Auswahl;
+ein Formular über der Konfiguration (Motor, Einspeisung, Getriebe, Antrieb, Riemen und Achse aus dem Katalog, Massen und
+Nutzlast, die Profilgrenzen der Achsen, die Verstärkungen des Drehzahlreglers und hinter einem Filter jede andere Zahl),
+das eine Änderung in das TOML der Konfiguration selbst schreibt und deren Kommentare behält; die Konfiguration als
+TOML-Datei gespeichert und aus einer geöffnet; die Tabelle der Prüfurteile von `sim-cli verdicts` mit der Reserve jeder
+Prüfung; Scopes von Lage, Drehzahl, Moment, Strom, Schleppfehler und Übertemperatur der Wicklung je Motor über einen
+Durchlauf des Zyklus oder den Lauf eines Pfads, mit Zoom und den Werten unter dem Zeiger; und ein Link zum Teilen, der
+die geänderten Werte im Fragment der URL trägt.
+
 **Live-Seite:** https://sparkz400.github.io/KinematicsSimulation/, bei jedem Push auf `main` vom Workflow
 [`pages.yml`](../../.github/workflows/pages.yml) gebaut.
 
@@ -69,12 +78,15 @@ Modul (`file:corexy.toml`) oder eine von der Seite übergebene (`upload:<Dateina
 | --- | --- | --- |
 | 0 | Sprache | jede Maschine: `[{"id", "name", "file", "of"}]`, die eingebauten, dann die Maschinendateien unter ihrem eigenen `[machine]`-Namen (übersetzt, wo der Name ein Übersetzungsschlüssel ist, sonst wie die Datei ihn schreibt); `of` ist die eingebaute Maschine, deren Namen eine Datei trägt (die Seite schreibt „Dateiform der eingebauten Maschine“ dazu), sonst null |
 | 1 | Maschine | `{"config"}`: die Standardkonfiguration (einer Maschinendatei: die Datei) |
-| 2 | Maschine, Sprache und Optionen, Konfiguration | die Auslegungsprüfung: `machine`, `cycle_s`, `tripped`, `warnings`, die maschinenweiten Spalten von `sim-cli analyze`, `motors` (jede Spalte je Motor von `sim-cli analyze` unter ihrem Namen, `points` die Arbeitspunkte, `curve` der Umriss der Spitzenkennlinie, `s1` der Dauerbetrieb), `verdicts` |
+| 2 | Maschine, Sprache und Optionen, Konfiguration | die Auslegungsprüfung: `machine`, `cycle_s`, `tripped`, `warnings`, die maschinenweiten Spalten von `sim-cli analyze`, `motors` (jede Spalte je Motor von `sim-cli analyze` unter ihrem Namen, `points` die Arbeitspunkte, `curve` der Umriss der Spitzenkennlinie, `s1` der Dauerbetrieb), `verdicts` (Prüfung, Beschriftung, Motor, Wert, Grenze, Reserve, ok) |
 | 3 | Maschine, Sprache und Optionen, Konfiguration | startet die 3D-Ansicht: `{"dt_s", "centre", "radius", "motors", "sample"}` |
 | 4 | Dateiname, Sprache, Maschinendatei (TOML, oder JSON nach der Endung `.json` des Namens) | `{"id", "name", "config"}`: die Datei geprüft wie von `sim-cli --machine-file` (ein Fehler nennt Datei und Zeile; eine JSON-Datei wird zuerst in TOML gewandelt wie von `sim_machines::load_file`) |
 | 5 | Maschine, Sprache und Optionen, Konfiguration | `{"motor", "amplitude_nm", "points": [[Frequenz Hz, Verstärkung rad/s je N m, Phase °]], "note"}` wie `sim-cli sweep`; `note` nennt die ausgelassenen Frequenzen (die Maschine ist dorthin gedriftet, wo ihr Modell keine Antwort hat, oder nie eingeschwungen), leer, wo keine war |
 | 6 | Maschine, Sprache und Optionen, Konfiguration, `---`, Aufzeichnung, eine Zeile `%%%`, Zuordnungsdatei, eine Zeile `%%%`, gemessener Frequenzgang (jedes darf leer sein, nicht Aufzeichnung und Frequenzgang zugleich) | `{"rows": [[Größe, von, Konfiguration, angepasst, Standardfehler]], "advice", "units"}` wie `sim-cli fit`: die Aufzeichnung in den Spalten des Simulators oder über die Zuordnungsdatei (`--map`); Option `stiffness` (`stiffness-key=` für einen anderen Schlüssel als den der Riemen) wie `--stiffness`; der Frequenzgang mit `motor=K`, `amplitude=NM` wie `--sweep` |
 | 7 | Sprache, dann Übersetzungsschlüssel, einer je Zeile | `{Schlüssel: Text}`: die Texte der Seite (`crates/sim-wasm/i18n/*.ftl`) und diese Schlüssel aus den Übersetzungen des Simulators |
+| 8 | Maschine, Sprache, Konfiguration | das Formular: `params` (`path`, `group`, `label`, `value` als TOML-Text: jede Zahl außer `[effects]` und `[bounds]`, beschriftet wie im Parameterbereich der App) und `parts` (`key`, `value`, `options`: die Einspeisungen, die Motoren der Einspeisung der Konfiguration, die Getriebe, die an den genannten Motor passen, die Antriebe der Einspeisung, die Riemenachsen) |
+| 9 | Maschine, Sprache, Konfiguration, `---`, Zeilen `Pfad = Wert` | `{"config", "changed", "compact"}`: die Werte über ihren eigenen Text in der Konfiguration gesetzt (Kommentare und Anordnung bleiben; ein unbekannter Schlüssel oder ein anderer Typ wird abgelehnt, wie `Config::set_text` ihn ablehnt), jeder Wert, der von der Vorgabe der Maschine abweicht, als Zeile `Pfad = Wert`, und ob diese Zeilen auf der Vorgabe die Konfiguration wiedergeben |
+| 10 | Maschine, Sprache, Konfiguration | die Scopes: `step_s`, `time`, `signals` (`id`, `label`, `unit`) und je Motor `data`, ein Feld je Signal: `angle`, `speed`, `torque`, `current`, `following_error`, `winding_temperature` eines Durchlaufs des Zyklus, wie `record_cycle` (`sim-cli compare`) ihn aufhebt, oder mit der Option `path` des Laufs eines Pfads aus dem Stillstand bis 0,3 s nach seinem Ende, einmal je Millisekunde, 6 signifikante Stellen |
 
 Optionen: `path` fährt den Pfad nach `---` (Format: `sim_components::path`, die Datei von `sim-cli --path`) ab der
 Startpose statt des Zyklus, in den Achsgrenzen oder mit `time-optimal` so schnell, wie die Motoren können (Anfragen 2
@@ -84,11 +96,13 @@ Punkte statt 120 an: jeder ist ein eigener Lauf).
 
 ## Was gerechnet wird
 
-Dieselbe Rechnung wie `sim-cli verdicts` und `sim-cli analyze` für den Zyklus der Konfiguration oder den Pfad, mit jeder
-Spalte, die `sim-cli analyze` schreibt (Gehäuseerwärmung, Überlast des Antriebs, Effektiv- und Spitzenstrom, Energien,
-Zwischenkreis, Lebensdauern, Riemenkraft, Bahn- und Folgefehler, Änderung beim Warmstart). Was die Seite nicht gibt:
+Dieselbe Rechnung wie `sim-cli verdicts` und `sim-cli analyze` für den Zyklus der Konfiguration oder den Pfad: ein
+Durchlauf, gemessen, nachdem die Maschine in den Zyklus eingeschwungen ist, oder der Pfad einmal durchgefahren,
+beurteilt gegen die Motor- und Antriebsdaten und die `[ratings]` der Konfiguration, mit jeder Spalte, die
+`sim-cli analyze` schreibt (Gehäuseerwärmung, Überlast des Antriebs, Effektiv- und Spitzenstrom, Energien,
+Zwischenkreis, Lebensdauern, Riemenspannung, Bahn- und Folgefehler, Änderung beim Warmstart). Was die Seite nicht gibt:
 `--breakdown` und `--budget` von `analyze` (die Effektansichten; die Seite rechnet ohne sie, wie `verdicts`), die
-Fehlerbänder von `verdicts --bands` und die Katalogsuche.
+Fehlerbänder und Stichproben von `verdicts --bands` und die Katalogsuche.
 
 Eine Größe, deren Effekt aus ist, zeigt „–“ (null in der Antwort), nicht die 0, die die Analyse darin lässt: die
 Erwärmung des Gehäuses ohne `effects.motor_thermal_nodes`, die Überlast des Antriebs ohne `effects.drive_overload`,
@@ -99,30 +113,73 @@ ohne Achse in m, die Fehler seiner Drehung (in rad) an einer ohne Achse in rad. 
 Bremswiderstand, der nie zuschaltete, ein Riemen, der nie durchhing.
 
 Die Zahlen stimmen mit denen der Kommandozeile auf vier bis fünf gültige Stellen überein, nicht bitgenau: WebAssembly
-rechnet `sin`, `exp` und Ähnliches mit Rusts libm, der native Build mit der Mathematikbibliothek der Plattform. Ein
+rechnet `sin`, `exp` und Ähnliches mit Rusts libm, der native Build mit der Mathematikbibliothek der Plattform, und die
+Simulation verstärkt die Unterschiede im letzten Bit. Ein
 gemessenes Beispiel: 0,4600761 N m Spitzenmoment im Browser gegen 0,4601061 N m aus `sim-cli`. Ein Urteil nahe an seiner
 Grenze kann deshalb anders ausfallen. Unter `[parts]` genannte Teile kommen aus dem eingebauten Katalog.
 
 Die Arbeitspunkte sind die der Analyse (Motordrehzahl und -moment, einmal je Millisekunde), über dem Umriss von
 `DriveParams::torque_curve` (Spitzenmoment von Motor und Antrieb in beide Richtungen, an den Ecken und 40 Drehzahlen
-dazwischen) und dem S1-Kasten (Bemessungsmoment bis zur Bemessungsdrehzahl), wie in der App.
+dazwischen, damit sich eine Kennlinie mit Feldschwächung krümmt) und dem S1-Kasten (Bemessungsmoment bis zur
+Bemessungsdrehzahl), wie in der App.
+
+Die Tabelle der Prüfurteile gibt Wert und Grenze aus wie `sim-cli verdicts` (vier signifikante Stellen, kein Exponent),
+und „Als CSV speichern“ schreibt dessen Zeilen `check,motor,value,limit,result,unit,source,note` (die letzten drei wie
+bei [`sim-cli verdicts`](benutzerhandbuch.md)). Die Tabelle nennt die Quelle jeder Grenze, zeigt eine Lebensdauer über
+10^6 h als „> 1e6“ ohne Reserve und führt die Prüfungen auf, die nicht beurteilt wurden, mit dem Grund; die
+Zusammenfassung zählt sie und sagt dann nie, alles sei bestanden. Die Reserve ist die des Auslegungsberichts: was von der
+Grenze übrig ist, 1 − Wert / Grenze, oder 1 − Grenze / Wert bei einer Prüfung, die über ihrer Grenze bleiben muss
+(`analysis::utilisation`); eine Prüfung besteht genau dort, wo sie nicht unter 0 liegt, und eine unter 10 % kennzeichnet
+die Seite rot.
+
+## Scopes, das Formular und der Link zum Teilen
+
+„Auslegung prüfen“ rechnet nach den Prüfurteilen die Scopes: den Zyklus der Konfiguration noch einmal, über seinen
+zweiten Durchlauf aufgezeichnet wie von `sim-cli compare`, eine Zeile je Millisekunde (ein Durchlauf von mehr als 30 s
+behält jede n-te Zeile, höchstens 30.000). Ein Diagramm je Signal, jeder Motor in seiner Farbe. Ziehen über einen Scope
+vergrößert diesen Abschnitt, Strg + Mausrad (oder eine Pinch-Geste auf dem Trackpad) zoomt um den Zeiger, das einfache
+Mausrad scrollt die Seite, ein Doppelklick oder „Zoom zurücksetzen“ zeigt den ganzen Durchlauf; die Zeit am Zeiger und
+der Wert jedes Motors dort stehen in der Ecke jedes Scopes. Jede Pixelspalte zeichnet den kleinsten und größten Wert
+ihrer Zeilen, wie die Zeitverläufe. Mit einem Pfad statt des Zyklus zeichnen sie den Lauf des Pfads aus der Startpose
+auf, von seinem Anfang bis 0,3 s nach seinem Ende (wie die Auslegungsprüfung ihn rechnet); ein Pfad, der länger als 30 s
+läuft, wird vom Anfang an in jeder n-ten Millisekunde aufgezeichnet, n aus seiner Dauer gewählt, sodass die Seite nie
+jede Millisekunde davon hält.
+
+Das Formular ist Anfrage 8 über der Konfiguration im Editor. Ein geändertes Feld geht an Anfrage 9, die den Wert über
+seinen eigenen Text in der Konfiguration schreibt (so speichert auch die App eine Konfiguration über ihre Datei), und die
+3D-Ansicht startet damit neu; die Auslegungsprüfung wird von Hand noch einmal gerechnet. Das Feld eines Teils nimmt jeden
+Namen und bietet die des Katalogs an (ein Getriebe nur zu einem genannten Motor); leer behält es die eigenen Werte der
+Konfiguration. „Konfiguration öffnen…“ liest eine TOML-Konfiguration in den Editor, „Konfiguration speichern“ schreibt den
+Text des Editors als `<Maschine>.toml`.
+
+Der Link zum Teilen ist die Adresse der Seite mit einem Fragment (hinter `#`, das Browser nicht an einen Server
+schicken): `m=<Maschine>`, dann `set=<Pfad> = <Wert>` für jeden Wert, der von der Vorgabe der Maschine abweicht, oder, wo
+diese Zeilen die Konfiguration nicht wiedergeben (ein geändertes Feld von Werten, etwa ein Zyklusabschnitt), `toml=` die
+ganze Konfiguration, mit Deflate gepackt und in base64url; `path=` und `optimal=1` für einen Pfad. Die Seite hält ihre
+Adresse aktuell, während sich die Konfiguration ändert, und „Link zum Teilen kopieren“ kopiert sie; wer ihn öffnet, bekommt
+Maschine, Konfiguration und Pfad gesetzt. Eine von der Platte geöffnete Maschinendatei hat keinen Link: Ihr Text ist nicht
+im Modul dessen, der den Link öffnet.
 
 ## 3D-Ansicht, Verläufe und Spur
 
 Anfrage 3 stellt die Maschine ruhend in ihre Startpose, startet Zyklus oder Pfad und antwortet Grundschritt, Kugel um die
 Szene für die Kamera, die Motoren und die Zahlen je Probe. Dann rechnet `frame(seconds)` die Simulation um so viele
-Sekunden weiter (ganze Grundschritte) und gibt einen Zeiger auf `frame_len()` 32-Bit-Gleitkommazahlen zurück:
+Sekunden weiter (ganze Grundschritte) und gibt einen Zeiger auf `frame_len()` 32-Bit-Gleitkommazahlen zurück, kein JSON:
 
 | Zahlen | was |
 | --- | --- |
-| 8, der Kopf | Simulationszeit (s), Zykluszeit (s; NaN vor dem ersten ganzen Durchlauf), x, y, z des Werkzeugs (m; NaN ohne Abbildung), Anzahl der Teile, der Hindernisse, der Proben |
-| 20 je Teil | das Netz (0: Würfel der Kantenlänge 1, 1: Zylinder mit Durchmesser und Länge 1 entlang y), die 4×4-Matrix (spaltenweise, Szenenkoordinaten, z nach oben), die Farbe |
+| 8, der Kopf | Simulationszeit (s), Zykluszeit (s, der letzte ganze Durchlauf von einem Beginn des Zyklus bis zum nächsten; NaN vor dem ersten), x, y, z des Werkzeugs in der Szene (m; NaN, wo die Maschine keine Abbildung hat), Anzahl der Teile, der Hindernisse, der Proben |
+| 20 je Teil | das Netz (0: Würfel der Kantenlänge 1, 1: Zylinder mit Durchmesser und Länge 1 entlang y, beide mit der Mitte im Ursprung), die 4×4-Matrix, die das Netz auf das Teil bringt (spaltenweise, Szenenkoordinaten, z nach oben), die Farbe (Rot, Grün, Blau in 0..1) |
 | 20 je Hindernis | wie ein Teil, Netz 2: der Würfel durchscheinend, auf den Quader des Hindernisses gestreckt; grau, rot, solange ein Teil es berührt |
 | `sample` je Probe | eine je Millisekunde seit dem letzten Bild: Zeit, x, y, z des Werkzeugs, sein Abstand von der Planposition (m), dann je Motor kleinster und größter Wert von Moment, Momentensollwert (N m), Drehzahl, Drehzahlsollwert (rad/s) und Schleppfehler (rad) über die Grundschritte dieser Millisekunde |
 
 `frame` lehnt eine Zeit ab, die nicht endlich, kleiner als 0 oder größer als 60 s ist: Es gibt null zurück und lässt den
 Fehler als Antwort bei `out_ptr`. (Eine unendliche Zeit trieb die Schrittzahl bis zur größten Ganzzahl und hängte die
 Seite auf.)
+
+Die Matrix trägt die Form des Teils mit seiner Lage: Ein Riementrum ändert seine Länge, während die Maschine fährt, und
+die Zahl der Riemenstreifen kann sich von einem Bild zum nächsten ändern; die Seite zeichnet also, was das Bild enthält.
+Die Farben sind die der Desktop-App (`scene::part_color`).
 
 Die Seite zeichnet mit WebGL2 ohne Bibliothek. Das einfache Mausrad scrollt die Seite (ein Hinweis über der Ansicht sagt, wie man zoomt). Maus: Ziehen dreht,
 Umschalt + Ziehen oder Ziehen mit rechter oder mittlerer Taste verschiebt, Strg + Mausrad (auf dem Mac Cmd; eine
@@ -131,8 +188,9 @@ Doppelklick oder „Einpassen“ passt die Ansicht neu ein. Touch: Senkrechtes W
 dreht die Maschine um die Hochachse, zwei Finger zoomen (Pinch), verschieben seitlich und kippen
 die Ansicht beim Ziehen nach oben oder unten (zwei Finger scrollen die Seite nie; ein senkrechtes Verschieben gibt es auf dem Touchscreen nicht mehr, an seiner
 Stelle wird gekippt). Anhalten/Weiter und Neustart (mit
-Konfiguration, Bewegung und Pfad aus dem Editor). Die Spur ist der Weg des Werkzeugs, ein Punkt je Millisekunde, gefärbt
-nach seinem Abstand von der Planposition auf einer festen, auf der Seite eingestellten Skala: blau bei keinem, gelb bei
+Konfiguration, Bewegung und Pfad aus dem Editor). Die Legende zeigt Simulationszeit, Zykluszeit und Werkzeugposition;
+ein orangefarbener Würfel markiert das Werkzeug. Die Spur ist der Weg des Werkzeugs, ein Punkt je Millisekunde, gefärbt
+nach seinem Abstand von der Planposition (die Spur „Schleppfehler“ der App) auf einer festen, auf der Seite eingestellten Skala: blau bei keinem, gelb bei
 der Hälfte, rot beim eingestellten Wert (2 mm, solange nicht geändert), magenta darüber. Die letzten 40.000 Punkte
 bleiben.
 
@@ -145,8 +203,10 @@ zeichnet Arbeitspunkte und Frequenzgang.
 
 ## Unterschiede zum nativen Programm
 
-WebAssembly startet keine Threads. Die Analysen, die nativ die Prozessoren teilen, laufen dort nacheinander. Die Seite
-bietet Auslegungsprüfung, Frequenzgang und Anpassung. Maschinendateien sind TOML oder JSON. Die Anpassung nimmt eine
+WebAssembly startet keine Threads. Die Analysen, die nativ die Prozessoren teilen (Fehlerbänder, Stichprobenläufe, die
+Katalogsuche, die Stabilitätsreserven, der Vergleich eines Effekts an und aus, die Kandidaten des Optimierers), laufen
+dort nacheinander; der Code nimmt einen einzigen Thread, wo `std::thread::available_parallelism` einen nennt oder keinen
+kennt. Die Seite bietet Auslegungsprüfung, Frequenzgang und Anpassung, jede ein Lauf oder eine Reihe kurzer Läufe. Maschinendateien sind TOML oder JSON. Die Anpassung nimmt eine
 Aufzeichnung in den Spalten des Simulators oder einen Herstellerexport über seine Zuordnungsdatei (zuerst öffnen; eine
 UTF-16-Datei wie ein CODESYS-`.trace` wird nach ihrer Bytereihenfolgemarke gelesen) und passt Massen und Reibung an, mit
 dem angekreuzten Feld die Steifigkeit aus den eigenen Fahrten der Aufzeichnung und aus einem gemessenen Frequenzgang
@@ -154,15 +214,33 @@ dem angekreuzten Feld die Steifigkeit aus den eigenen Fahrten der Aufzeichnung u
 
 ## Tests
 
-`cargo test -p sim-wasm --release` rechnet die Anfragen des Moduls nativ: die Liste, die Auslegungsprüfung gegen die
-Funktionen der Kommandozeile, Konfiguration von der Seite, die C-Funktionen; die acht Maschinendateien aus `machines/`,
-eine übergebene Datei mit derselben Prüfung wie die eingebaute Kopie, ein falscher Schlüssel mit Datei und Zeile
-abgelehnt; die Prüfung eines Pfads gegen `analyse_trajectory`, auch zeitoptimal, die Ansicht am Ende des Pfads wie ein
-nativer Lauf, ein unlesbarer und ein leerer Pfad abgelehnt; `frame` mit unendlicher, NaN-, negativer und zu langer Zeit
-abgelehnt; das Bild jeder Maschine gegen ihre native Szene, Datensätze, Begrenzungsquader und ein Hindernis von Hand,
-die Zykluszeit der Ansicht, die Proben von 0,5 s (500 bei 1 ms, mit dem größten Moment und kleinsten Schleppfehler eines
-nativen Laufs Schritt für Schritt); die Spalten von `analyze`, die Ecken der Kennlinie von Hand, der Frequenzgang gegen
-`frequency_sweep`, eine Aufzeichnung ohne die Spalten des Simulators abgelehnt, die Texte in beiden Sprachen.
+`cargo test -p sim-wasm --release` rechnet die Anfragen des Moduls nativ: jede Maschine aufgeführt, die Auslegungsprüfung
+mit denselben Prüfungen, Werten und derselben Zykluszeit wie die Analyse- und Prüffunktionen der Befehlszeile, eine
+Konfiguration von der Seite wie eine Konfigurationsdatei gelesen (ein falsch geschriebener Schlüssel mit Namen
+abgelehnt) und die C-Funktionen, die JSON zurückgeben. Maschinendateien: die acht aus `machines/` aufgeführt und
+gerechnet, eine übergebene mit derselben Auslegungsprüfung wie die eingebaute Kopie, ein falsch geschriebener Schlüssel
+mit Datei und Zeile abgelehnt. Pfade: die Auslegungsprüfung eines Pfads gegen `analyse_trajectory` derselben geplanten
+Posen, auch zeitoptimal, die Ansicht steht, wo ein nativer Lauf des Pfads steht, ein unlesbarer und ein leerer Pfad
+abgelehnt. Das Bild: für eine unendliche, eine NaN-, eine negative und eine zu lange Zeit abgelehnt und danach wieder
+laufend. Für die 3D-Ansicht: das Bild jeder Maschine gegen ihre Szene aus einer nativen Simulation, in der Startpose und
+nach 0,5 s ihres Zyklus (Netz, Mitte, Streckung entlang jeder Achse und Farbe jedes Teils, die Werkzeugposition), zwei
+Datensätze, ein Begrenzungsquader und der Datensatz eines Hindernisses von Hand gerechnet, ein Hindernis der
+Konfiguration im Bild, die Zykluszeit der Ansicht gegen die der Auslegungsprüfung und die Proben von 0,5 s (500 bei 1 ms,
+mit dem größten Moment und dem kleinsten Schleppfehler eines nativen Laufs Schritt für Schritt). Die Spalten von
+`analyze` der Auslegungsprüfung gegen die native Analyse, die Ecken der Drehmoment-Drehzahl-Kennlinie von Hand, der
+Frequenzgang gegen `frequency_sweep`, eine Aufzeichnung ohne die Spalten des Simulators abgelehnt, eine
+JSON-Maschinendatei mit der Auslegungsprüfung ihres TOML-Texts, die Scopes eines Pfads bis 0,3 s nach seinem Ende, die
+Anpassung des Datensatzes `example-synthetic-belt-axis` über seine Zuordnungsdatei Zahl für Zahl wie `import` und
+`fit_rigid` (mit der Option für die Steifigkeit wie `fit_move_stiffness`), ein gemessener Frequenzgang angepasst, wie
+`fit_sweep` ihn anpasst, und die Texte der Seite in beiden Sprachen mit jedem englischen Schlüssel auf Deutsch. Die
+Werkbank: die Reserve jedes Prüfurteils (eine von Hand, und eine Prüfung besteht genau dort, wo ihre Reserve nicht unter
+0 liegt), die Scopes gegen die Zeilen von `record_cycle`, Werte, Beschriftungen und Katalognamen des Formulars, eine
+Änderung mit jedem erhaltenen Kommentar der Vorgabe geschrieben und bei unbekanntem Schlüssel oder anderem Typ
+abgelehnt, die Zeilen des Links zum Teilen, die dieselbe Konfiguration wiedergeben, und die Änderung eines Felds von
+Werten, durch die er den ganzen Text trägt. Und das gebaute `sim_wasm.wasm` in Node gegen die nativen Zahlen gerechnet
+(`the_wasm_build_agrees_with_the_native_numbers`): Werte, Grenzen und Reserven der Prüfurteile, Zykluszeit und die
+Spitzen- und Effektivwerte der Scopes je Signal am T-Portal und an der CoreXY-Datei auf 1e-4 relativ; er besteht mit
+einem Hinweis, wo das Modul nicht gebaut ist oder Node fehlt (der CI-Job `wasm` baut das Modul vor seinen Tests).
 
 Die Seite selbst lief im kopflosen Chrome (puppeteer-core mit dem installierten Chrome, 14. November 2026): das T-Portal
 in Echtzeit mit seinen Verläufen, die Prüfung bestanden bei 6,080 s Zyklus; auf Deutsch die CoreXY-Maschinendatei mit

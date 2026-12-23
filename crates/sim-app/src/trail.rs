@@ -215,12 +215,12 @@ pub fn draw(
         planned: overlays.planned,
     };
     let color = |p: &TrailPoint| match paint.range {
-        _ if paint.tolerance.is_some_and(|limit| trail_value(p, by) > limit) => palette(ui::LIMIT),
+        _ if paint.tolerance.is_some_and(|limit| trail_value(p, by) > limit) => palette(ui::over_limit()),
         Some((low, high)) => {
             let [r, g, b] = ui::trail_color(((trail_value(p, by) - low) / (high - low).max(1e-12)) as f32);
             Color::srgb(r, g, b)
         }
-        None => palette(ui::ACTUAL),
+        None => palette(ui::measured()),
     };
     let time = state.timeline.time.unwrap_or(f64::INFINITY);
     for piece in &mut state.trail.pieces {
@@ -251,7 +251,8 @@ pub fn draw(
                         line.line(to_bevy(p.planned), place(p), GAP);
                     }
                 }
-                _ => line.linestrip(piece.line(time).map(|p| to_bevy(p.planned)), palette(ui::PLAN).with_alpha(0.35)),
+                _ => line
+                    .linestrip(piece.line(time).map(|p| to_bevy(p.planned)), palette(ui::planned()).with_alpha(0.35)),
             });
         }
         piece.lines = lines_of;
@@ -286,7 +287,9 @@ pub fn draw_run(
         }
         let of = [LineOf::Plan, LineOf::Coloured][i];
         set_line(slot, of, &mut commands, (&mut assets, &lines), |line| match (of, run, &colours) {
-            (LineOf::Plan, Some(points), _) => line.linestrip(points.iter().map(|p| to_bevy(*p)), palette(ui::PLAN)),
+            (LineOf::Plan, Some(points), _) => {
+                line.linestrip(points.iter().map(|p| to_bevy(*p)), palette(ui::planned()))
+            }
             (_, _, Some(colours)) => {
                 let low = colours.values.iter().copied().fold(f64::INFINITY, f64::min);
                 let high = colours.values[colours.worst];

@@ -3,7 +3,10 @@
 //! this and calls its methods.
 
 use crate::design::{StandForm, TakeOver};
+use crate::draft::Draft;
+use crate::numbers;
 use crate::runs::{Channel, History, Quantity, Run, RunKind, RunStore, Thinned, Trace as ScopeTrace, Units, plot_line};
+use crate::scope_math::ScopeMath;
 use crate::session::{Event, Request, Session, extend_trail};
 use sim_components::analysis::on_window;
 use sim_components::analysis::{
@@ -142,7 +145,8 @@ pub enum Analysis {
 }
 
 /// What the analysis panel is asked with, as typed.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Inputs {
     /// The cycle analysis also runs the cycle with every bounded value at its bounds, for the error bands.
     pub bands: bool,
@@ -221,6 +225,57 @@ pub struct Inputs {
     /// or machine file to start from ("" for the config shown).
     pub run_set: String,
     pub run_file: String,
+}
+
+/// As a first start has them; the sweep's torque comes from the machine (`default_sweep_amplitude`).
+impl Default for Inputs {
+    fn default() -> Self {
+        Inputs {
+            bands: false,
+            samples: 0,
+            worst: false,
+            supply: supplies()[1].into(),
+            series: String::new(),
+            gearboxes: String::new(),
+            axes: false,
+            search: Default::default(),
+            map: Default::default(),
+            task: Default::default(),
+            path_file: String::new(),
+            path_frame: None,
+            path_drawing: None,
+            path_timed: false,
+            time_optimal: false,
+            trace_file: String::new(),
+            trace_map: String::new(),
+            trace_stiffness: false,
+            config_file: String::new(),
+            parts: Default::default(),
+            stand: StandForm::default(),
+            learn: Default::default(),
+            practice: Default::default(),
+            cad_file: String::new(),
+            line: Default::default(),
+            project: Default::default(),
+            new_machine: None,
+            sweep_from: 5.0,
+            sweep_to: 500.0,
+            sweep_count: SWEEP_POINTS,
+            sweep_amplitude: 0.0,
+            sweep_file: String::new(),
+            sweep_motor: 0,
+            compare_effect: String::new(),
+            compare_quantity: "quantity-torque".into(),
+            workspace_z: None,
+            workspace_by: Default::default(),
+            path_colour: None,
+            path_probe: None,
+            assignment: String::new(),
+            param_filter: String::new(),
+            run_set: String::new(),
+            run_file: String::new(),
+        }
+    }
 }
 
 pub use sim_components::catalog::supplies;
@@ -1304,6 +1359,8 @@ pub struct Model {
     /// The runs kept for comparing (`runs`), and the units speeds and lengths are shown in.
     pub runs: RunStore,
     pub units: Units,
+    /// The user's formulas over the signals, and the scopes' cursors.
+    pub math: ScopeMath,
     /// Runs being recorded (`record_run`), and CSV files being written (`export_traces`, `export_overlay`).
     run_jobs: Vec<Job<Run>>,
     export_jobs: Vec<Job<Vec<Message>>>,
@@ -1324,6 +1381,8 @@ pub struct Model {
     /// Target of the next point-to-point move, per axis.
     pub target: Vec<f64>,
     pub messages: Vec<Message>,
+    /// The draft of another run the work shown is from (`open_draft`), until this run has written its own.
+    pub restored: Option<std::path::PathBuf>,
     pub tuning_axis: usize,
     pub tuning: Option<Tuning>,
     tuning_job: Option<Job<Tuning>>,
@@ -1397,7 +1456,7 @@ fn without_parts(config: &Config) -> Config {
 /// changed), the config is written plainly, without comments.
 /// `sim-wasm` has a copy of this (`edited`): the layers below the front ends may not use `toml_edit`
 /// (crates/sim-machines/tests/architecture.rs), and a front end cannot use another; keep the two alike.
-fn saved_text(config: &Config, text: &str) -> Result<String, Message> {
+pub(crate) fn saved_text(config: &Config, text: &str) -> Result<String, Message> {
     let plain = config.to_text().map_err(|e| (e.key(), e.detail().to_string()))?;
     let (Ok(doc), Ok(old)) = (toml_edit::Document::parse(text), Config::parse(text)) else { return Ok(plain) };
     // Each new value replaces the old one's text: a document written out anew would group dotted keys that the file
@@ -1530,6 +1589,7 @@ impl Model {
             freezes: 0,
             runs: RunStore::default(),
             units: Units::default(),
+            math: ScopeMath::default(),
             run_jobs: Vec::new(),
             export_jobs: Vec::new(),
             overlay: Vec::new(),
@@ -1543,55 +1603,12 @@ impl Model {
             exaggeration: 1.0,
             target: Vec::new(),
             messages: Vec::new(),
+            restored: None,
             tuning_axis: 0,
             tuning: None,
             tuning_job: None,
             report_job: None,
-            inputs: Inputs {
-                bands: false,
-                samples: 0,
-                worst: false,
-                supply: supplies()[1].into(),
-                series: String::new(),
-                gearboxes: String::new(),
-                axes: false,
-                search: Default::default(),
-                map: Default::default(),
-                task: Default::default(),
-                path_file: String::new(),
-                path_frame: None,
-                path_drawing: None,
-                path_timed: false,
-                time_optimal: false,
-                trace_file: String::new(),
-                trace_map: String::new(),
-                trace_stiffness: false,
-                config_file: String::new(),
-                parts: Default::default(),
-                stand: StandForm::default(),
-                learn: Default::default(),
-                practice: Default::default(),
-                cad_file: String::new(),
-                line: Default::default(),
-                project: Default::default(),
-                new_machine: None,
-                sweep_from: 5.0,
-                sweep_to: 500.0,
-                sweep_count: SWEEP_POINTS,
-                sweep_amplitude,
-                sweep_file: String::new(),
-                sweep_motor: 0,
-                compare_effect: String::new(),
-                compare_quantity: "quantity-torque".into(),
-                workspace_z: None,
-                workspace_by: Default::default(),
-                path_colour: None,
-                path_probe: None,
-                assignment: String::new(),
-                param_filter: String::new(),
-                run_set: String::new(),
-                run_file: String::new(),
-            },
+            inputs: Inputs { sweep_amplitude, ..Inputs::default() },
             cycle_report: None,
             cycle_marks: None,
             bands: None,
@@ -1736,10 +1753,12 @@ impl Model {
         // The runs kept are compared across machines and configs: they stay, as do the units.
         // So are the jobs that report on them and what was said (a refusal at start-up).
         let (runs, units, run_jobs) = (std::mem::take(&mut self.runs), self.units, std::mem::take(&mut self.run_jobs));
+        let formulas = std::mem::take(&mut self.math.formulas);
         let (report_job, export_jobs, mut messages) =
             (self.report_job.take(), std::mem::take(&mut self.export_jobs), std::mem::take(&mut self.messages));
         let left = std::mem::replace(self, fresh);
         (self.runs, self.units, self.run_jobs) = (runs, units, run_jobs);
+        self.math.formulas = formulas;
         // The limits said are those of the config left.
         messages.retain(|(key, _)| !key.starts_with("limit-"));
         self.messages.splice(0..0, messages);
@@ -2337,6 +2356,76 @@ impl Model {
         self.config != self.clean
     }
 
+    /// There is work no file has: edits, or a machine that was made here and never saved.
+    pub fn unsaved(&self) -> bool {
+        self.dirty() || (self.file.is_empty() && !MACHINES.iter().any(|m| m.id == self.entry.id))
+    }
+
+    /// Writes down the work as it is now (`draft`), off the window's thread.
+    pub fn draft(&self) -> impl FnOnce() -> Result<Draft, Message> + Send + use<> {
+        let (config, text) = (self.config.clone(), self.config_text.clone());
+        let mut draft = Draft {
+            machine: self.entry.id.to_string(),
+            file: self.file.clone(),
+            saved_s: 0,
+            at: Default::default(),
+            text: String::new(),
+            drawing: self.drawing.as_ref().map(|d| d.text.clone()),
+            inputs: self.inputs.clone(),
+        };
+        move || {
+            draft.text = saved_text(&config, &text)?;
+            draft.saved_s = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs());
+            Ok(draft)
+        }
+    }
+
+    /// Opens a draft in place of the machine shown: as unsaved as it was, over the file it was of, which is only read.
+    pub fn open_draft(&mut self, draft: Draft) {
+        let lang = self.lang;
+        let (file, text, id) = (draft.file.clone(), draft.text, draft.machine);
+        let start = move || {
+            let own = toml::from_str::<toml::Table>(&text).is_ok_and(|t| t.get("machine").is_some_and(Value::is_table));
+            let entry = if own {
+                sim_machines::load_text(&text, &id).map_err(refusal)?
+            } else {
+                sim_machines::find(&id).ok_or(("ui-draft-unreadable", id))?
+            };
+            // Written by the version before, where the crash was before an update.
+            let text = if own { text } else { upgrade::read(upgrade::Kind::Config, text, &file) };
+            let config =
+                if own { entry.config() } else { sim_components::load_config(entry, &text).map_err(refusal)? };
+            let mut model = Self::with_config(entry, lang, config, text).map_err(refusal)?;
+            // What is saved is the file as it is now; of a machine that was made here and never saved, nothing.
+            let saved = std::fs::read(&file).ok().and_then(|bytes| {
+                let text = decode(&bytes);
+                match own {
+                    true => sim_machines::load_text(&text, entry.id).ok().map(|e| e.config()),
+                    false => sim_components::load_config(entry, &text).ok(),
+                }
+            });
+            if let Some(saved) = saved.or_else(|| (!own).then(|| entry.config())) {
+                model.clean = saved;
+            }
+            Ok(model)
+        };
+        let (file, drawing, inputs, at) = (draft.file, draft.drawing, draft.inputs, draft.at);
+        self.open_machine(Opened::File, start, move |model, _| {
+            let motors = model.session.motors.len().saturating_sub(1);
+            let config_file = if file.to_ascii_lowercase().ends_with(".json") { String::new() } else { file.clone() };
+            // A family this version has not is of a draft of another.
+            let new_machine = inputs.new_machine.clone().filter(|form| form.family < FAMILIES.len());
+            let sweep_motor = inputs.sweep_motor.min(motors);
+            model.inputs = Inputs { config_file, sweep_motor, new_machine, ..inputs };
+            model.file = file;
+            model.restored = Some(at);
+            if let Some(text) = drawing {
+                model.redraw(text);
+            }
+            model.say(("ui-draft-restored", String::new()));
+        });
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undone.is_empty()
     }
@@ -2378,7 +2467,12 @@ impl Model {
     /// a key the config does not have, a value of another type or text that is no assignment is refused with the
     /// CLI's message; a value the simulation refuses (outside a bound) comes back with `poll`, as with any edit.
     pub fn set_value(&mut self, assignment: &str) {
-        self.change(None, |entry, config| sim_components::set_config_text(entry, config, assignment));
+        match numbers::assignment(assignment) {
+            Ok(assignment) => {
+                self.change(None, |entry, config| sim_components::set_config_text(entry, config, &assignment))
+            }
+            Err(number) => self.say(("ui-number-refused", number)),
+        }
     }
 
     /// `sim-app --set path=value`, each in turn, before the window opens: the machine restarts with them, and a
@@ -2412,6 +2506,7 @@ impl Model {
         upgrade::noted().into_iter().for_each(|message| self.say(message));
         self.take_events();
         self.take_answers();
+        self.work_scopes();
         self.cache().settle();
         self.polled = started.elapsed();
     }
@@ -2643,7 +2738,7 @@ impl Model {
 
     /// What the scopes show, as a key for caches: the frozen window or the live history's newest sample, and the
     /// window's length.
-    fn view_key(&self) -> ViewKey {
+    pub(crate) fn view_key(&self) -> ViewKey {
         let rows = self.frozen.as_ref().unwrap_or(&self.history);
         (rows.id(), rows.pushed(), self.freezes, self.window_s.to_bits())
     }
@@ -2686,17 +2781,28 @@ impl Model {
     /// Writes what the scopes show (every signal, the visible time window) as CSV, in the background: a minute of the
     /// six-axis arm is some hundred megabytes of text. The message comes with `poll`.
     pub fn export_traces(&mut self, path: &std::path::Path) {
-        let header: Vec<String> = self.session.signals.iter().map(|s| format!("{}[{}]", s.id, s.unit)).collect();
-        let (path, rows) = (path.to_path_buf(), self.shown_rows());
+        let mut header: Vec<String> = self.session.signals.iter().map(|s| format!("{}[{}]", s.id, s.unit)).collect();
+        let mut formulas = Vec::new();
+        for formula in &self.math.formulas {
+            let Ok(parsed) = formula.parse(&self.session.signals) else { continue };
+            // What parts the columns or ends the line has no place in a name.
+            let name = formula.name.replace([',', ';', '"', '\n', '\r', '\t'], " ");
+            header.push(format!("{name}[{}]", parsed.unit));
+            formulas.push(parsed);
+        }
+        let (path, rows, comma) = (path.to_path_buf(), self.shown_rows(), self.units.comma);
         self.write_in_background(move || {
             use std::io::Write;
+            let own: Vec<Vec<f64>> = formulas.iter().map(|f| f.over(&rows)).collect();
             let write = || -> std::io::Result<()> {
                 sim_core::files::write_atomic_with(&path, |file| {
                     let mut file = std::io::BufWriter::new(file);
-                    writeln!(file, "{}", header.join(","))?;
-                    for row in rows.iter() {
-                        let cells: Vec<String> = row.iter().map(|v| format!("{v:.9e}")).collect();
-                        writeln!(file, "{}", cells.join(","))?;
+                    writeln!(file, "{}", numbers::csv_row(header.join(","), comma, true))?;
+                    for (i, row) in rows.iter().enumerate() {
+                        let values = row.iter().chain(own.iter().map(|column| &column[i]));
+                        let cell = |v: &f64| if v.is_finite() { format!("{v:.9e}") } else { String::new() };
+                        let cells: Vec<String> = values.map(cell).collect();
+                        writeln!(file, "{}", numbers::csv_row(cells.join(","), comma, false))?;
                     }
                     file.flush()
                 })
@@ -2746,8 +2852,15 @@ impl Model {
     // ---------------------------------------------------------------------------------------
     // Runs
 
+    /// The first and the last time the scopes show.
+    pub fn scopes_span(&self) -> Option<(f64, f64)> {
+        let rows = self.frozen.as_ref().unwrap_or(&self.history);
+        let first = rows.iter().nth(self.window_start(rows))?[0];
+        rows.back().map(|last| (first, last[0]))
+    }
+
     /// The rows of the scopes' window (live or frozen), to keep or to write.
-    fn shown_rows(&self) -> History {
+    pub(crate) fn shown_rows(&self) -> History {
         let rows = self.frozen.as_ref().unwrap_or(&self.history);
         rows.tail(self.window_start(rows))
     }
@@ -3981,7 +4094,8 @@ impl Model {
     pub fn export_overlay(&mut self, path: &std::path::Path) {
         let Some(fit) = &self.trace_fit else { return };
         let ids: Vec<&str> = self.session.motors.iter().map(|m| m.id).collect();
-        let (text, path) = (overlay_csv(&ids, &fit.measured, &fit.simulated), path.to_path_buf());
+        let text = numbers::csv(overlay_csv(&ids, &fit.measured, &fit.simulated), self.units.comma);
+        let path = path.to_path_buf();
         self.write_in_background(move || match sim_core::files::write_atomic(&path, text) {
             Ok(()) => Ok(("ui-overlay-exported", path.display().to_string())),
             Err(e) => Err(("ui-export-failed", format!("{}: {e}", path.display()))),
