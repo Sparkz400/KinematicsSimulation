@@ -101,9 +101,20 @@ pub struct Trace {
     pub tool_rates: Vec<[Vec<f64>; 2]>,
 }
 
+/// A table with semicolons between its cells and a decimal comma in them, as a German Excel writes it, with commas and
+/// points; any other as it is.
+fn with_points(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.lines().find(|l| !l.trim().is_empty()).is_some_and(|head| head.contains(';')) {
+        text.replace(',', ".").replace(';', ",").into()
+    } else {
+        text.into()
+    }
+}
+
 /// The named columns of a CSV table with a header line. A unit in brackets after a column's name is
 /// dropped; columns that are not asked for are ignored.
 pub fn columns(text: &str, names: &[String]) -> Result<Vec<Vec<f64>>, TraceError> {
+    let text = with_points(text);
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
     let header: Vec<&str> =
         lines.next().unwrap_or("").split(',').map(|h| h.split('[').next().unwrap_or("").trim()).collect();
@@ -155,6 +166,7 @@ impl Trace {
             .map(|_| MotorTrace { setpoint: next(), angle: next(), speed: next(), torque: next() })
             .collect();
         // The axes' speed and acceleration setpoints, where every axis named in the header has both.
+        let text = &with_points(text);
         let header: Vec<&str> = text
             .lines()
             .find(|l| !l.trim().is_empty())
@@ -437,6 +449,18 @@ mod tests {
     /// A jerk-limited start, a row every millisecond: jerk 1000 m/s³ for 13.5 ms, then none (the step lies between rows
     /// 13 and 14). Every row's speed and acceleration are the curve's own: a = j min(t, T), v = j t² / 2 up to T and
     /// j T (t - T / 2) after it.
+    /// What the app writes for a German Excel is read as the same table with points; a thousand grouped in it, which would
+    /// have two points then, is refused.
+    #[test]
+    fn a_table_with_semicolons_has_decimal_commas() {
+        let names = ["time".to_string(), "x".to_string()];
+        let read = |text: &str| columns(text, &names);
+        let points = read("time[s],y,x[m]\n0.5,7,1.25e-1\n1,8,-2\n").unwrap();
+        assert_eq!(points, [[0.5, 1.0], [0.125, -2.0]]);
+        assert_eq!(read("time[s];y;x[m]\n0,5;7;1,25e-1\n1;8;-2\n").unwrap(), points);
+        assert!(read("time;x\n0,5;1.234,5\n").is_err());
+    }
+
     #[test]
     fn the_rates_of_a_row_are_those_of_the_piecewise_cubic_through_it() {
         let (j, big_t) = (1000.0, 0.0135);

@@ -870,6 +870,12 @@ pub fn tool_force_on_rates<M: Machine + ?Sized>(
     Some(rates.map(on).collect())
 }
 
+impl std::fmt::Debug for MachineEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "MachineEntry({})", self.id)
+    }
+}
+
 /// One line of the registration list.
 pub struct MachineEntry {
     pub id: &'static str,
