@@ -518,6 +518,21 @@ $ sim-cli search t-gantry --config crates/machine-t-gantry/exct-30.toml --series
 | `peak_torque_nm` | Highest peak torque of any motor of the machine; with `--motor-id` of that motor |
 | `winding_rise_k` | Highest settled winding rise of any motor; with `--motor-id` of that motor |
 
+**Other makers.** Since 14 November 2026 the catalogue has, beside Siemens, the servo motors and drives of eight more makers, every value from a public document of the maker (page or table in the table's metadata, no estimates). `--vendor all` tries them all together; the columns `vendor` and `supply` say whose a candidate is.
+
+| Maker | Motors, drives | Supplies | Pairing of motor and drive |
+| --- | --- | --- | --- |
+| Beckhoff | AM8000/AM8500, AX8000 and AX5000 | `beckhoff-400v`, `beckhoff-480v` | Not published: the smallest drive that carries the stall current |
+| B&R | 8LSA..-3, ACOPOS P3 | `br-400v` | From the 8LS manual |
+| Kollmorgen | AKM, AKM2G, AKD | `kollmorgen-240v`, `kollmorgen-400v` | AKM2G from the selection guide; AKM by stall current |
+| Lenze | MCS, m850, i950 | `lenze-400v` | From the selection tables |
+| Mitsubishi | HK-KT, HK-ST, MR-J5 | `mitsubishi-200v`, `mitsubishi-400v` | Combination table (standard torque) |
+| Rexroth | MS2N, ctrlX DRIVE | `rexroth-400v` | Not published: by stall current |
+| SEW | CMP, MOVIDRIVE system/modular | `sew-400v` | MOVIDRIVE system's motor-inverter assignment |
+| Yaskawa | SGM7J, SGM7A, SGD7S | `yaskawa-200v`, `yaskawa-400v` | Combination tables |
+
+What is missing and how the simulator fills the gaps (rated values SEW and Kollmorgen do not print, stall values Yaskawa and Mitsubishi do not print, the peak current of Mitsubishi's amplifiers, DC link data), the sources and the plausibility checks are in the [catalogue](catalogue.md#other-makers).
+
 Every candidate is simulated. Before 14 November the catalogue numbers were a screen first: the motor speed at the highest axis speeds against the shared rated speed, the rigid torque at the highest accelerations against the shared peak torque, every axis at its limits at once. That ruled out motors that pass every verdict (on EXCT-30 at 400 V 32 of 84, on the CoreXY 21), so the verdicts judge now: `motor-peak` against the torque-speed curve, `motor-speed` against the maximum speed. A candidate that cannot run (a part the config cannot take, a cycle refused) is listed with `NaN` and why. The error stream says how many candidates that were, with `--gearboxes` how many motors no gearbox of the series fits (they are tried with the config's own, `gearbox` empty), and how long the search took on how many cores.
 
 Each candidate's velocity gain is retuned by the rule of [parts by name](#check-a-real-catalogue-machine): the square root of (ratio of the inertia the motors turn) × (ratio of the rotor inertias), against the config's own numbers. A linear motor's gain goes with the whole moving mass alone: its coil moves with the load, joined by nothing elastic. `--gearbox NAME` for the whole search and `--gearboxes SERIES` give the same result for the same pair: the gearbox's inertia has a key of its own (`gearbox.inertia_at_input_kgm2`) and stays when a motor goes in.
@@ -2644,9 +2659,24 @@ Limits for this task:
 - A sweep with a small amplitude finds no dip when friction is on. A sweep at 0.05 N m gives `No stiffness fitted: the measured sweep or the config's own shows no dip with both flanks inside the swept range.` That is a failure like any other: `fit` ends with exit code 2, after writing what a trace gave. The sweep also has to contain the dip and both its flanks. Its frequencies have to be above zero.
 - All of this was tested on traces the simulator made, with added noise. No trace of a real drive has been read.
 
-**Vendor traces.** `replay`, `fit` and `identify` take `--map FILE` beside `--trace FILE`: a mapping that says which signals of an export of a SINAMICS (Startdrive), TwinCAT Scope or CODESYS trace, or of any CSV, are the position setpoint, position, speed, torque and torque setpoint, and how to convert their units (LU, increments, mm, 1/min, %, ‰) to rad, rad/s and N m at the motor shaft. A template is in [datasets/template/map.toml](../datasets/template/map.toml).
+**Vendor traces.** `replay`, `fit` and `identify` take `--map FILE` beside `--trace FILE`: a mapping that says which signals of an export of a SINAMICS (Startdrive), TwinCAT Scope or CODESYS trace, or of any CSV, are the position setpoint, position, speed, torque and torque setpoint, and how to convert their units (LU, increments, mm, 1/min, %, ‰) to rad, rad/s and N m at the motor shaft. Read are:
 
-**Identification without a config.** `sim-cli identify --trace FILE --map FILE` fits one motor's drive train from its own trace: total inertia, viscous, Coulomb and (where the trace shows it) Stribeck friction, the LuGre presliding stiffness, a constant torque, and the lag and dead time from torque setpoint to torque and from position setpoint to position. With `--from HZ --to HZ` (a trace with a noise excitation), `--sweep FILE` or `--step-from S` (a torque step) also stiffness and damping between motor and load as a two-mass model. Every value with its standard error and 95 % interval, and how well each model reproduces the trace. Which test moves to record, at which sample rate, and how to read the result: [Measuring a drive train](measurement-procedure.md). Measured datasets are published in [datasets/](../datasets/README.md) and checked with `sim-cli check-dataset DIR`.
+| Format | Export | What it rests on |
+| --- | --- | --- |
+| `sinamics` | Trace in Startdrive / TIA Portal, "Export measurement" as CSV | Siemens does not describe the layout of the CSV file; it is assumed. Its own format `.ttrecx` is not described and is not read. |
+| `twincat` | TwinCAT 3 Scope View, export as CSV with the full header | The layout of real exports of Scope 3.4. `.svdx` is not described and is not read. |
+| `codesys` | CODESYS trace as `.trace`, `.txt` or `.trace.csv` | Real exports of an environment built on CODESYS V3.5 SP20. |
+| `csv` | any other table | |
+
+Separators (comma, semicolon, tab) and a decimal comma are recognised, and so are units in `[..]` or `(..)` after the name, a line of units, header lines above the table, counters that wrap (`wrap`), and signals with a sample time or a time offset of their own (`time_offset_s`). A template with one block per format is in [datasets/template/map.toml](../datasets/template/map.toml).
+
+**Identification without a config.**
+
+```text
+sim-cli identify --trace trace.csv --map map.toml --out report.csv --overlay compare.csv
+```
+
+fits one motor's drive train from its own trace: total inertia, viscous, Coulomb and (where the trace shows it) Stribeck friction, the LuGre presliding stiffness, a constant torque, and the lag and dead time from torque setpoint to torque and from position setpoint to position. With `--from HZ --to HZ` (a trace with a noise excitation), `--sweep FILE` or `--step-from S` (a torque step) also stiffness and damping between motor and load as a two-mass model. Every value with its standard error and 95 % interval, and how well each model reproduces the trace. Which test moves to record, at which sample rate, and how to read the result: [Measuring a drive train](measurement-procedure.md). Measured datasets are published in [datasets/](../datasets/README.md) and checked with `sim-cli check-dataset DIR`.
 
 ### How exact is my model?
 

@@ -140,9 +140,9 @@ def compare(en, de):
                 out.append((n_de, f"table: English {len(table_en)} rows (line {n_en}), German {len(table_de)}"))
                 continue
             for (cells_en, n_en), (cells_de, n_de) in zip(table_en, table_de):
-                if len(cells_en) != len(cells_de):
+                if len(cells_en) > len(cells_de):  # a German table may name a key in German in a column of its own
                     out.append((n_de, f"columns: English {len(cells_en)} (line {n_en}), German {len(cells_de)}"))
-                elif (in_en := numbers(cells_en)) != (in_de := numbers(cells_de)):
+                elif (in_en := numbers(cells_en)) - (in_de := numbers(cells_de)) or len(cells_en) == len(cells_de) and in_en != in_de:
                     out.append((n_de, f"numbers: only English (line {n_en}) {sorted((in_en - in_de).elements())}, "
                                 f"only German {sorted((in_de - in_en).elements())}"))
     return out

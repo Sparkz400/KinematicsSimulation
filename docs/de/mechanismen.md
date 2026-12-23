@@ -91,6 +91,18 @@ Getriebeausgang, vor Spindel oder Ritzel. Der Wirkungsgrad des Wandlers wird get
 (`RotaryJoint::extra_efficiency`): Mit `effects.thermal_feedback` ändert die Temperatur des Getriebes nur dessen Anteil. Ein Schiebegelenk liest Reibung, Hub und Anschläge seiner Führungen
 aus `[slide]` (`RotaryJoint::linear_from_config`).
 
+Mit `effects.slide_presliding` (in `common.toml` des Gelenkbaukastens, im Auslieferungszustand aus; eine Konfiguration ohne
+den Schlüssel hat ihn aus) ist die Reibung der Führungen, mit dem Reibmoment der Vorspannung einer Spindelmutter und der
+Reibung aus der Anziehungskraft eines Linearmotors, ein Zustand des Vorgleitens (Modellreferenz, „Schlitten: Vorgleiten“) an
+Stelle der geglätteten Coulomb-Stufe. Seine Schlüssel in `[slide]`, in jeder Schlittenkonfiguration des Baukastens
+(Spindel, Zahnstange, Linearmotor, die Pinole des SCARA):
+
+| Schlüssel | Einheit | Was | Mitgeliefert |
+| --- | --- | --- | --- |
+| `friction_breakaway_n` | N | Die Losbrechkraft der Führungen in Ruhe; das Reibmoment der Mutter und die Reibung aus der Anziehung kommen dazu wie zum Coulomb-Wert; unter dem Coulomb-Wert zählt sie als dieser | das 1,5-Fache von `friction_coulomb_n`, Schätzung, Grenzen vom Coulomb-Wert bis zum Doppelten |
+| `friction_stribeck_m_s` | m/s | Die Geschwindigkeit, über der der Wert vom Losbrechen auf Coulomb fällt, exp(−(v / v_st)²) | 0,001, Schätzung, Grenzen 2e-4 bis 5e-3 |
+| `presliding_stiffness_n_m` | N/m | Dahls σ: die Steigung der Reibung über dem Weg, wo sie bei einer Umkehr dreht; von einem Gleitwert aus geht sie nach Wert · ln 2 / σ durch null | 1e7, Schätzung, Grenzen 2e6 bis 5e7 |
+
 ## Kugelgewindetrieb
 
 `transmission::BallScrew`, Konfiguration `[screw]`. Die Formeln sind die der ISO 3408-5 und der Herstellerkataloge:
@@ -1070,6 +1082,7 @@ Hebel: 30:1 auf Rädern von 80 mm, 25:1 auf 50 mm, 40:1 auf einer Trommel von 80
 ```text
 sim-cli verdicts overhead-crane --set effects.input_shaping=true
 sim-cli verdicts overhead-crane
+sim-cli modes overhead-crane --axis-index 2
 ```
 
 ## Was von Hand nachgerechnet ist
