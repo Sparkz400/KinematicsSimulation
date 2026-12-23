@@ -3368,7 +3368,8 @@ pass 2                 measured from where pass 1 left the rises r_2: settles th
 pass 3                 measured with every rise put at s_2 at its start: r_3 = s_2
 pass k + 1             the fixed point of the straight course through the passes: r_(k+1) = r_k + (1 − B)⁻¹ (s_k − r_k),
                        B each rise's own slope m = (s_k − s_(k−1)) / (r_k − r_(k−1)), clamped to [−20, 0.5], corrected
-                       to pass through every pass before too (Broyden's update)
+                       to pass through every pass before too (Broyden's update); m alone where that step is
+                       longer than 2 max |s_k − r_k|
                        or, where passes within 1 K lie on both sides, the balance r = Σ λ_k r_k, Σ λ_k (s_k − r_k) = 0
 stop                   when max |s_k − r_k| ≤ 0.1 K (WARM_START_TOLERANCE_K), or after 4 warm passes (WARM_START_PASSES)
 ```
