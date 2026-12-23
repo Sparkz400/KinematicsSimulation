@@ -65,6 +65,20 @@ doc = false
 bench = false
 
 [[bin]]
+name = "step"
+path = "fuzz_targets/step.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dxf"
+path = "fuzz_targets/dxf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "tables"
 path = "fuzz_targets/tables.rs"
 test = false
