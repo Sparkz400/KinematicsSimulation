@@ -588,6 +588,8 @@ pub enum ViewJob {
     Measure,
     Calibrate,
     CoupledMargins,
+    /// The velocity loops' gains raised to their margins (`tune::velocity_loops`).
+    Tune,
     Strength,
     FullPhysics,
     /// The STEP file of `Inputs::cad_file` (`cad::read`).
@@ -708,6 +710,7 @@ impl Views {
             | ViewJob::Measure
             | ViewJob::Calibrate
             | ViewJob::CoupledMargins
+            | ViewJob::Tune
             | ViewJob::Strength
             | ViewJob::FullPhysics => crate::practice::study(kind, entry, &config, &inputs.practice)
                 .map(|(findings, found)| Done::Studied(Box::new((findings, found, inputs.practice.clone())))),
@@ -811,5 +814,91 @@ impl Views {
             }
         }
         said
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ViewJob;
+    use crate::model::Analysis;
+
+    /// Every computation the app starts is a command of `sim-cli`, or stands in the parity table of docs/integrations.md among
+    /// what is none, with the reasons: a new one does not compile until its row is named here.
+    #[test]
+    fn parity_of_the_apps_computations_is_in_the_documentation() {
+        let analysis = |kind: Analysis| match kind {
+            Analysis::Cycle => "`verdicts`",
+            Analysis::Sensitivity => "`sensitivity`",
+            Analysis::Optimise => "`optimise`",
+            Analysis::Search => "`search`",
+            Analysis::Path => "`analyze`",
+            Analysis::Trace => "`replay`",
+            Analysis::Sweep => "`sweep`",
+            Analysis::SweepFit => "`fit`",
+            Analysis::Compare => "`compare`",
+        };
+        let view = |kind: ViewJob| match kind {
+            ViewJob::Sweep => "`transmission`",
+            ViewJob::Kinematics => "`compare-kinematics`",
+            ViewJob::Map => "Maps of torque and following error over short moves",
+            ViewJob::Why => "`why`",
+            ViewJob::ErrorBudget => "`error-budget`",
+            ViewJob::Learn => "`learn`",
+            ViewJob::Order => "`order`",
+            ViewJob::Place => "`place`",
+            ViewJob::Design => "`design`",
+            ViewJob::StandProfiles | ViewJob::BeamProfiles => "`stand`",
+            ViewJob::Elements(_) => "`search`",
+            ViewJob::Line | ViewJob::LineSize | ViewJob::LineRecord => "`line`",
+            ViewJob::Project => "`project`",
+            ViewJob::Tolerances => "`tolerances`",
+            ViewJob::Safety => "`safety`",
+            ViewJob::Stop => "`stop`",
+            ViewJob::Electrics => "`electrics`",
+            ViewJob::Accuracy => "`accuracy`",
+            ViewJob::Performance => "`performance`",
+            ViewJob::Measure => "`measure`",
+            ViewJob::Calibrate => "`calibrate`",
+            ViewJob::CoupledMargins => "`coupled-margins`",
+            ViewJob::Tune => "`tune`",
+            ViewJob::Strength => "`strength`",
+            ViewJob::FullPhysics => "`full-physics`",
+            ViewJob::Cad => "`from-cad`",
+        };
+        use Analysis::*;
+        let analyses = [Cycle, Sensitivity, Optimise, Search, Path, Trace, Analysis::Sweep, SweepFit, Compare];
+        let views = [
+            ViewJob::Sweep,
+            ViewJob::Kinematics,
+            ViewJob::Map,
+            ViewJob::Why,
+            ViewJob::ErrorBudget,
+            ViewJob::Learn,
+            ViewJob::Order,
+            ViewJob::Place,
+            ViewJob::Design,
+            ViewJob::StandProfiles,
+            ViewJob::Elements("brake"),
+            ViewJob::Line,
+            ViewJob::Project,
+            ViewJob::Tolerances,
+            ViewJob::Safety,
+            ViewJob::Stop,
+            ViewJob::Electrics,
+            ViewJob::Accuracy,
+            ViewJob::Performance,
+            ViewJob::Measure,
+            ViewJob::Calibrate,
+            ViewJob::CoupledMargins,
+            ViewJob::Tune,
+            ViewJob::Strength,
+            ViewJob::FullPhysics,
+            ViewJob::Cad,
+        ];
+        let page = include_str!("../../../docs/integrations.md");
+        for row in analyses.map(analysis).into_iter().chain(views.map(view)) {
+            let line = page.lines().find(|line| line.starts_with(&format!("| {row} | \"")));
+            assert!(line.is_some(), "no row {row} with the app's label");
+        }
     }
 }

@@ -6367,6 +6367,7 @@ dependencies = [
  "sim-build",
  "sim-components",
  "sim-core",
+ "sim-fmi",
  "sim-machines",
  "sim-netlist",
  "toml",

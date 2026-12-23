@@ -1,6 +1,6 @@
 //! The commissioning tab: stopping, the safety distance, the stop function's performance level, cables and cabinet, the
 //! positioning accuracy, the measuring runs with how exact the model is, the geometry from measured poses, the tolerances,
-//! all loops' stability together, the parts' strength and the cycle with full physics (`sim_components::{practice, measure,
+//! all loops' stability together, the velocity loops tuned to their margins, the parts' strength and the cycle with full physics (`sim_components::{practice, measure,
 //! calibrate, tolerances, mimo, strength, full_physics}`). The computations are jobs of `search_views`; here are their
 //! inputs, their files and what goes to disk.
 
@@ -10,7 +10,7 @@ use sim_components::finding::Findings;
 use sim_components::import::{Mapping, decode, import};
 use sim_components::practice::{self, How, Study};
 use sim_components::trace::{Trace, TraceError};
-use sim_components::{accuracy, calibrate, catalog, full_physics, measure, mimo, strength, tolerances};
+use sim_components::{accuracy, calibrate, catalog, full_physics, measure, mimo, strength, tolerances, tune};
 use sim_core::{Config, ConfigError, MachineEntry};
 use std::path::Path;
 
@@ -30,6 +30,8 @@ pub struct PracticeForm {
     pub poses: usize,
     pub poses_file: String,
     pub known_frame: bool,
+    /// The margins the velocity loops are tuned to, and whether a notch is tried.
+    pub tune: tune::Targets,
     /// The config's keys that rest on estimates, as the full-physics study names them (`Model::assume`).
     pub assumed: Vec<String>,
 }
@@ -46,6 +48,7 @@ impl Default for PracticeForm {
             poses: 40,
             poses_file: String::new(),
             known_frame: false,
+            tune: tune::Targets::default(),
             assumed: Vec::new(),
         }
     }
@@ -74,6 +77,7 @@ impl Studied {
             | ViewJob::CoupledMargins
             | ViewJob::Strength
             | ViewJob::FullPhysics => PracticeForm::default(),
+            ViewJob::Tune => PracticeForm { tune: f.tune, ..PracticeForm::default() },
             ViewJob::Calibrate => {
                 PracticeForm { poses_file: f.poses_file.clone(), known_frame: f.known_frame, ..PracticeForm::default() }
             }
@@ -135,6 +139,10 @@ pub fn study(
             tolerances::study(entry, &cfg, tolerances::Settings::default()).map(|f| (f, None)).map_err(refused)
         }
         ViewJob::CoupledMargins => mimo::study(entry, config).map(|f| (f, None)).map_err(refused),
+        ViewJob::Tune => {
+            let done = tune::velocity_loops(entry, &cfg, &form.tune).map_err(refused)?;
+            Ok((done.findings(&form.tune), Some(done.config)))
+        }
         ViewJob::Strength => strength::study(entry, config).map(|f| (f, None)).map_err(refused),
         ViewJob::FullPhysics => {
             let assumed: Vec<&str> = form.assumed.iter().map(String::as_str).collect();

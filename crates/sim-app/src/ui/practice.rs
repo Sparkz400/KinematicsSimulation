@@ -1,5 +1,5 @@
 //! The commissioning tab: stopping, safety distance, performance level, cables and cabinet, accuracy, measuring runs with
-//! how exact the model is, the geometry from measured poses, and the tolerances (`sim_app::practice`).
+//! how exact the model is, the geometry from measured poses, the tolerances and the velocity loops tuned (`sim_app::practice`).
 
 use super::*;
 use sim_app::design::TakeOver;
@@ -87,11 +87,24 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
     result(ui, model, ViewJob::Tolerances, form, actions);
     for (kind, title, name) in [
         (ViewJob::CoupledMargins, "mimo-title", "mimo"),
+        (ViewJob::Tune, "tune-title", "tune"),
         (ViewJob::Strength, "strength-title", "strength"),
         (ViewJob::FullPhysics, "full-title", "full"),
     ] {
         ui.separator();
         head(ui, model, title, &format!("ui-practice-{name}-hint"));
+        if kind == ViewJob::Tune {
+            ui.horizontal_wrapped(|ui| {
+                for (key, value, unit) in [
+                    ("ui-practice-tune-phase", &mut form.tune.phase_margin_deg, "°"),
+                    ("ui-practice-tune-gain", &mut form.tune.gain_margin_db, " dB"),
+                ] {
+                    let name = ui.label(tr(key));
+                    ui.add(DragValue::new(value).range(1.0..=80.0).speed(0.5).suffix(unit)).labelled_by(name.id);
+                }
+                ui.checkbox(&mut form.tune.notch, tr("ui-practice-tune-notch"));
+            });
+        }
         run(ui, model, kind, &format!("ui-practice-{name}-run"), actions);
         result(ui, model, kind, form, actions);
     }
