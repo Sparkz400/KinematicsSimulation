@@ -296,7 +296,7 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
             unprinted.push(*id);
         }
         if printed.and_then(|p| p.1).is_some_and(|bare| lengths[k] > bare && lengths[k] <= longest) {
-            found.note("electrics-line-filter", format!("{id}"));
+            found.note("electrics-line-filter", id.to_string());
         }
         found.rows.push(Finding::new("motor_torque_in_air", *id, 100.0 * m.utilisation / keeps, "%").at_most(100.0));
     }
@@ -557,7 +557,7 @@ mod tests {
     /// 42 degC at 1200 m is read at 45 degC and 1500 m: 0.93; in the cold it gives no more than its rating.
     #[test]
     fn the_line_s_distortion_and_the_motors_air() {
-        assert!((distortion(0.65) - 1.1283).abs() < 1e-3 && (distortion(0.90) - 0.4309).abs() < 1e-3);
+        assert!((100.0 * distortion(0.65) - 112.83).abs() < 0.1 && (100.0 * distortion(0.90) - 43.09).abs() < 0.1);
         assert_eq!(motor_derating(42.0, 1200.0), Some(0.93));
         assert_eq!(
             (motor_derating(20.0, 0.0), motor_derating(60.0, 0.0), motor_derating(20.0, 5e3)),

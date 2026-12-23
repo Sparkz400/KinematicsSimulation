@@ -31,7 +31,7 @@ pub struct Stop {
     /// one), and each tool axis, in its unit: the farthest, not the path, so that ringing at the end does not add up.
     pub tool_distance: f64,
     pub axis_distance: Vec<f64>,
-    /// From the trigger until every axis stays below the standstill speed (`standstill_speeds`), s.
+    /// From the trigger until every axis stands (`Standstill`), s.
     pub time: f64,
     /// The machine stood within the stop's horizon (`horizon`). A stop that did not has its distance and time cut
     /// short by the horizon: they are what it had come to by then, not where it ends.
@@ -68,12 +68,43 @@ const STANDING_S: f64 = 0.1;
 /// The longest pass of a cycle, s.
 const LONGEST_PASS_S: f64 = 60.0;
 
-/// The speed below which each axis stands (`safety.standstill_speed_m_s`, `_rad_s`), in its unit per second: an absolute
-/// one, as a share of the axis's own speed limit would call a fast axis standing at a speed that still hurts. An axis that
-/// rings on its belt and brake moves until its swing is that slow too.
-fn standstill_speeds(cfg: &Config, axes: &[sim_core::AxisInfo]) -> Result<Vec<f64>, ConfigError> {
-    let of = |unit: &str| practice::positive(cfg, &format!("safety.standstill_speed_{unit}_s"));
-    axes.iter().map(|a| of(if a.unit == "m" { "m" } else { "rad" })).collect()
+/// Whether one axis stands: slower than the low speed `slow`, an absolute one, as a share of the axis's own speed limit
+/// would call a fast axis standing at a speed that still hurts. An axis that has turned round is not travelling any more
+/// but swinging on its belt and brake: it stands while it stays within `window` of where it last turned, as a drive's safe
+/// operating stop (SOS) watches a place and not a speed.
+struct Standstill {
+    slow: f64,
+    window: f64,
+    way: f64,
+    turned: Option<f64>,
+}
+
+impl Standstill {
+    fn new(slow: f64, window: f64) -> Self {
+        Self { slow, window, way: 0.0, turned: None }
+    }
+
+    /// The axis's place and speed after a step; whether it moves.
+    fn moves(&mut self, x: f64, v: f64) -> bool {
+        if v * self.way < 0.0 {
+            self.turned = Some(x);
+        }
+        if v != 0.0 {
+            self.way = v;
+        }
+        v.abs() >= self.slow && self.turned.is_none_or(|at| (x - at).abs() > self.window)
+    }
+}
+
+/// Each axis's standstill speed (`safety.standstill_speed_m_s`, `_rad_s`) and window (`safety.standstill_window_m`,
+/// `_rad`), in its unit.
+fn standstill(cfg: &Config, axes: &[sim_core::AxisInfo]) -> Result<Vec<[f64; 2]>, ConfigError> {
+    let of = |axis: &sim_core::AxisInfo| {
+        let unit = if axis.unit == "m" { "m" } else { "rad" };
+        let slow = practice::positive(cfg, &format!("safety.standstill_speed_{unit}_s"))?;
+        Ok([slow, practice::number(cfg, &format!("safety.standstill_window_{unit}"), 0.0)?])
+    };
+    axes.iter().map(of).collect()
 }
 
 /// A run of the config's cycle or path, from its start.
@@ -153,7 +184,7 @@ fn stops_at(
     moments: &[(u64, Moment)],
 ) -> Result<(Vec<Stop>, crate::drive::DriveParams), ConfigError> {
     let mut sim = started(entry, cfg)?;
-    let slow = standstill_speeds(cfg, sim.machine.axes())?;
+    let slow = standstill(cfg, sim.machine.axes())?;
     let mut kept: Vec<Snapshot> = Vec::new();
     // Each moment: kept on the run again, then stopped from.
     crate::analysis::plan_steps(2 * moments.len());
@@ -182,7 +213,7 @@ fn stops_at(
 /// the longest of the drives' OFF3 ramps from their speeds plus the brakes' delay (`Control::stop_ramp_time`) and each
 /// tool axis's speed over its acceleration limit (a category 2 stop's), at least `SHORTEST_HORIZON_S`, plus the time
 /// it has to stand. A stop still moving then is not `ended`.
-fn stop(sim: &mut Sim, at: &Snapshot, moment: Moment, category: StopCategory, slow: &[f64]) -> Stop {
+fn stop(sim: &mut Sim, at: &Snapshot, moment: Moment, category: StopCategory, slow: &[[f64; 2]]) -> Stop {
     sim.restore(at).expect("a snapshot of this simulation");
     let axes = sim.machine.axes().to_vec();
     let metres: Vec<bool> = if axes.iter().any(|a| a.unit == "m") {
@@ -217,6 +248,7 @@ fn stop(sim: &mut Sim, at: &Snapshot, moment: Moment, category: StopCategory, sl
     let every = (1e-3 / sim.dt).round().max(1.0) as u64;
     let (from, mut last) = (pose.clone(), rate.clone());
     let (mut steps, mut still) = (0u64, 0.0);
+    let mut stands: Vec<Standstill> = slow.iter().map(|[v, window]| Standstill::new(*v, *window)).collect();
     while still < STANDING_S && (steps as f64) * sim.dt < horizon {
         sim.step();
         steps += 1;
@@ -231,7 +263,10 @@ fn stop(sim: &mut Sim, at: &Snapshot, moment: Moment, category: StopCategory, sl
             result.peak_deceleration = result.peak_deceleration.max(speed(&change) / (every as f64 * sim.dt));
             last.clone_from(&rate);
         }
-        if rate.iter().zip(slow).any(|(v, slow)| v.abs() >= *slow) {
+        // Every axis is looked at, also behind one that moves: each keeps where it turned.
+        let moving =
+            stands.iter_mut().zip(pose.iter().zip(&rate)).fold(false, |any, (s, (x, v))| s.moves(*x, *v) || any);
+        if moving {
             (result.time, still) = (steps as f64 * sim.dt, 0.0);
         } else {
             still += sim.dt;
@@ -414,8 +449,13 @@ pub fn findings(
     Ok(found)
 }
 
-const STANDSTILL: [&str; 3] =
-    ["safety.standstill_speed_m_s", "safety.standstill_speed_rad_s", "safety.brake_torque_low_share"];
+const STANDSTILL: [&str; 5] = [
+    "safety.standstill_speed_m_s",
+    "safety.standstill_speed_rad_s",
+    "safety.standstill_window_m",
+    "safety.standstill_window_rad",
+    "safety.brake_torque_low_share",
+];
 
 /// Says what the worst case was found with, the five values that matter most by name.
 pub(crate) fn note_worst(found: &mut Findings, case: &WorstCase) {
@@ -434,4 +474,25 @@ pub(crate) fn note_worst(found: &mut Findings, case: &WorstCase) {
         found.note("stop-worst-not-ended", "");
     }
     found.note("stop-worst-search", "");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 10 mm/s and 1 mm. A swing of 0.3 mm at 25 Hz is 0.0003 * 2 pi * 25 = 47 mm/s fast: it stands once it has turned,
+    /// its whole swing being 0.6 mm. One of 0.8 mm swings 1.6 mm and moves; with no window the small one does too.
+    #[test]
+    fn standing_is_a_low_speed_and_no_ringing() {
+        let mut axis = Standstill::new(0.01, 1e-3);
+        assert!(axis.moves(0.100, 0.04) && !axis.moves(0.101, 0.009));
+        let last = |amplitude: f64, window: f64| {
+            let (w, dt) = (2.0 * std::f64::consts::PI * 25.0, 1e-4);
+            let mut axis = Standstill::new(0.01, window);
+            let swing = |t: f64| (0.1 + amplitude * (w * t).sin(), amplitude * w * (w * t).cos());
+            (1..2000).map(|i| swing(i as f64 * dt)).map(|(x, v)| axis.moves(x, v)).rposition(|m| m).unwrap() as f64 * dt
+        };
+        assert!((last(3e-4, 1e-3) - 0.01).abs() < 1e-3, "{}", last(3e-4, 1e-3));
+        assert!(last(8e-4, 1e-3) > 0.18 && last(3e-4, 0.0) > 0.18);
+    }
 }

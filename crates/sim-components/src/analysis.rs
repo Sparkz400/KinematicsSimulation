@@ -1512,7 +1512,7 @@ pub fn analyse_cycle(sim: &mut Sim) -> Result<CycleLoad, CommandError> {
 
 /// The highest torque each motor needs to hold the machine still against gravity: over the ends (and the middles, up to
 /// four axes) of the strokes, then from each motor's worst pose along one axis after the other. A pose the machine refuses
-/// (`Machine::unreachable`: out of reach, or beyond what a cable robot's cables can hold) is left out.
+/// (`Machine::unreachable`: out of reach, or where no cable forces hold it) is left out.
 pub(crate) fn torque_at_rest(machine: &dyn sim_core::Machine) -> Vec<f64> {
     let ends: Vec<[f64; 2]> = machine.axes().iter().map(|a| [a.min, a.max]).collect();
     let (n, motors) = (ends.len(), machine.motors().len());
@@ -1780,7 +1780,7 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
-pub const RATINGS_BEYOND_DEFAULT: [&str; 374] = [
+pub const RATINGS_BEYOND_DEFAULT: [&str; 376] = [
     // The protective device, the wiring and the cabinet (`practice`).
     "safety",
     "safety.device",
@@ -1798,6 +1798,8 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 374] = [
     "safety.supplement_z_m",
     "safety.standstill_speed_m_s",
     "safety.standstill_speed_rad_s",
+    "safety.standstill_window_m",
+    "safety.standstill_window_rad",
     "safety.brake_reserve",
     "safety.brake_torque_low_share",
     "wiring",
@@ -2208,8 +2210,10 @@ pub(crate) fn brake_limit(cfg: &Config, id: &str) -> Result<Option<f64>, ConfigE
     if torque <= 0.0 || !cfg.bool("effects.holding_brake").unwrap_or(false) {
         return Ok(None);
     }
-    let bound = [format!("bounds.motor.{id}.brake_torque_nm"), "bounds.motor.brake_torque_nm".into()];
-    let low = bound.iter().find_map(|key| cfg.f64s(key).ok()?.first().copied()).filter(|low| *low <= torque);
+    // The shared brake's bounds are not those of a motor with a brake of its own.
+    let path = Some(format!("motor.{id}.brake_torque_nm")).filter(|path| cfg.f64(path).is_ok());
+    let bound = cfg.f64s(&format!("bounds.{}", path.as_deref().unwrap_or("motor.brake_torque_nm"))).ok();
+    let low = bound.and_then(|b| b.first().copied()).filter(|low| *low <= torque);
     let share = crate::practice::number(cfg, "safety.brake_torque_low_share", 0.0)?.min(1.0);
     Ok(Some(low.unwrap_or(share * torque) / crate::practice::positive(cfg, "safety.brake_reserve")?))
 }

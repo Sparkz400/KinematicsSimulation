@@ -85,7 +85,8 @@ pub(super) fn studied(
 ) -> PyResult<Py<PyDict>> {
     language(lang)?;
     let (entry, named) = (config.entry, config.cfg.clone());
-    let found = py.detach(|| commissioning::study(entry, &named, what, how)).map_err(|e| config_error(entry, e))?;
+    let found =
+        py.detach(|| commissioning::study(entry, &named, &named, what, how)).map_err(|e| config_error(entry, e))?;
     told(py, entry, &found, lang, report)
 }
 

@@ -39,9 +39,7 @@ fn tell(
 /// configured (`sim_components::practice::study`). `--points N` moments to stop at, `--nominal` without the worst case,
 /// `--bands` with the lowest and highest value of each row over `--samples N` (20) runs, from `--seed N`.
 pub(super) fn study(args: &Args, what: Study, tr: &Translations) -> Result<(), Failure> {
-    // Checks the options and the config; the study puts the parts in itself.
-    machine_and_config(args)?;
-    let (entry, named) = named_config(args)?;
+    let ((entry, named), (_, cfg)) = (named_config(args)?, machine_and_config(args)?);
     if !args.flag("--bands")
         && let Some(option) = ["--samples", "--seed"].into_iter().find(|o| args.option(o).is_some())
     {
@@ -53,8 +51,8 @@ pub(super) fn study(args: &Args, what: Study, tr: &Translations) -> Result<(), F
         samples: if args.flag("--bands") { args.whole("--samples", 20, 1, 100_000)? } else { 0 },
         seed: args.whole("--seed", 1, 0, super::MOST)? as u64,
     };
-    let named = super::path_instead(args, entry, named)?;
-    tell(args, entry, &commissioning::study(entry, &named, what, how)?, None, tr)
+    let cfg = super::path_instead(args, entry, cfg)?;
+    tell(args, entry, &commissioning::study(entry, &named, &cfg, what, how)?, None, tr)
 }
 
 /// `calibrate <machine>`: `--plan N` poses to measure as a table, or with `--poses FILE` the arms' lengths and the motors'

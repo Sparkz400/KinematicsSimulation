@@ -2098,6 +2098,7 @@ names it with its value. `--bands` draws the estimates between the bounds of the
 | `safety.stop_category` | 1 | 0, 1 or 2 (IEC 60204-1), as `sim-cli stop --category` |
 | `safety.distance_m` | 0.0 | The distance as mounted, which is then checked; 0: none |
 | `safety.standstill_speed_m_s`, `safety.standstill_speed_rad_s` | 0.01, 0.01 | The speed below which an axis stands: 10 mm/s, the safe low speed of presses, also for `sim-cli stop` |
+| `safety.standstill_window_m`, `safety.standstill_window_rad` | 0.001, 0.001 | How far an axis that has turned round may swing on its belt and brake and still stand, from one turning point to the next, as a drive's safe operating stop (SOS) watches a place (estimate). 0: it moves until its swing is slow too |
 | `safety.brake_reserve` | 1.3 | How many times gravity's torque a holding brake has to hold (`brake-reserve`; DGUV FBHM-005) |
 | `safety.brake_torque_low_share` | 0.8 | The share of its torque a holding brake is sure to have where `[bounds]` says nothing about it |
 | `wiring.motor_cable_length_m` | 10.0 | One value, or a list with one per motor |

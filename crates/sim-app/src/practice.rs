@@ -119,7 +119,7 @@ pub fn study(
     if let Some(what) = what {
         let samples = if what == Study::Performance { 0 } else { form.samples };
         let how = How { stops: form.stops, worst: form.worst, samples, ..How::default() };
-        return practice::study(entry, config, what, how).map(|found| (found, None)).map_err(refused);
+        return practice::study(entry, config, config, what, how).map(|found| (found, None)).map_err(refused);
     }
     let cfg = catalog::resolve(entry, config).map_err(refused)?;
     match kind {

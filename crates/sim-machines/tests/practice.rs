@@ -392,15 +392,22 @@ fn a_refused_pose_asks_nothing_of_the_brakes() {
 /// The single axis standing upright: gravity asks (4 + 20) kg * 9.81 * 0.02 m / 5 = 0.942 N m of the brake at the motor, with
 /// a payload of 20 kg, and 0.235 N m with the config's 2 kg. Its brake of 1 N m is worn to 0.8 and has to hold 1.3 times the
 /// load: it may carry 0.8 / 1.3 = 0.615 N m. With bounds of its own, [0.3, 1.0], 0.3 / 1.3 = 0.231 N m. Lying, nothing pulls.
+/// The crane's hoist has a brake of its own, 12 N m: 0.8 * 12 / 1.3 = 7.385 N m, whatever bounds the shared one has.
 #[test]
 fn a_holding_brake_has_a_reserve_over_gravity() {
+    let of = |entry: &MachineEntry, cfg: &Config| {
+        let load = sim_components::analysis::analyse_cycle(&mut sim_components::Sim::new(entry, cfg).unwrap()).unwrap();
+        let verdicts = sim_components::analysis::verdicts(cfg, &load).unwrap();
+        verdicts.into_iter().find(|v| v.check == "brake-reserve")
+    };
+    let crane = find("overhead-crane").unwrap();
+    assert!(crane.config().f64s("bounds.motor.brake_torque_nm").is_ok());
+    let hoist = of(crane, &crane.config()).unwrap();
+    assert!((hoist.limit - 0.8 * 12.0 / 1.3).abs() < 1e-9 && hoist.ok, "{hoist:?}");
     let entry = find("single-axis").unwrap();
     let judged = |mut cfg: Config, changes: &[&str]| {
         changes.iter().for_each(|text| set_config_text(entry, &mut cfg, text).unwrap());
-        let load =
-            sim_components::analysis::analyse_cycle(&mut sim_components::Sim::new(entry, &cfg).unwrap()).unwrap();
-        let verdicts = sim_components::analysis::verdicts(&cfg, &load).unwrap();
-        verdicts.into_iter().find(|v| v.check == "brake-reserve")
+        of(entry, &cfg)
     };
     assert_eq!(judged(entry.config(), &[]), None);
     let up = "geometry.incline_deg = 90.0";
@@ -461,18 +468,18 @@ fn bands_hold_what_the_config_gives() {
     cfg.set("effects.thermal_warm_start", false.into()).unwrap();
     let how = How { stops: 0, worst: false, samples: 4, seed: 3 };
     for what in [Study::Safety, Study::Stop(None), Study::Electrics] {
-        let found = study(entry, &cfg, what, how).unwrap();
+        let found = study(entry, &cfg, &cfg, what, how).unwrap();
         let wide = found.rows.iter().filter(|r| r.band.is_some_and(|b| b[1] > b[0])).count();
         assert!(wide > 2, "{what:?}: {}", found.csv());
         for r in &found.rows {
             let [low, high] = r.band.unwrap_or_else(|| panic!("{r:?}"));
             assert!(low <= r.value && r.value <= high, "{r:?}");
         }
-        assert!(found.notes.iter().any(|n| n.0 == "practice-banded" && n.1 == "6"));
+        assert!(found.notes.iter().any(|n| n.0 == "practice-banded" && n.1 == "4"));
     }
     set_config_text(entry, &mut cfg, "safety.controller_response_s = 0.02").unwrap();
-    let safety = study(entry, &cfg, Study::Safety, how).unwrap();
-    assert_eq!(safety, study(entry, &cfg, Study::Safety, how).unwrap());
+    let safety = study(entry, &cfg, &cfg, Study::Safety, how).unwrap();
+    assert_eq!(safety, study(entry, &cfg, &cfg, Study::Safety, how).unwrap());
     let band = |quantity: &str| safety.get(quantity, "").unwrap().band.unwrap();
     let [low, high] = band("device_response");
     assert!((0.01..0.015).contains(&low) && high > 0.015 && high <= 0.03, "{low} {high}");

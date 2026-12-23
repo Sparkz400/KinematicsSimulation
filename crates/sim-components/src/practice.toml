@@ -33,6 +33,11 @@ distance_m = 0.0
 # axis the same at an arm of 1 m.
 standstill_speed_m_s = 0.01
 standstill_speed_rad_s = 0.01
+# [estimate] What an axis that has come to rest may still swing by on its belt and brake, from one turning point to the next:
+# 1 mm, and 1 mm at an arm of 1 m. A drive's safe operating stop (SOS) watches such a window while people are in the machine
+# (Siemens SINAMICS S120, Safety Integrated function manual). 0: it moves until its swing is slow too.
+standstill_window_m = 0.001
+standstill_window_rad = 0.001
 # How many times the torque gravity asks for a holding brake has to hold: the test torque of DGUV FBHM-005 (vertical axes).
 brake_reserve = 1.3
 # [estimate] What wear and oil leave of a brake's holding torque where the config has no [bounds] for it (DGUV FBHM-005 says that

@@ -231,7 +231,15 @@ pub fn study(entry: &MachineEntry, cfg: &Config, grid: usize, worst: bool) -> Re
         Device::TwoHand => &[],
         Device::Guard => &["guard_reach_m"],
     };
-    let common = ["device", "edition", "stop_category", "standstill_speed_m_s", "standstill_speed_rad_s"];
+    let common = [
+        "device",
+        "edition",
+        "stop_category",
+        "standstill_speed_m_s",
+        "standstill_speed_rad_s",
+        "standstill_window_m",
+        "standstill_window_rad",
+    ];
     let brakes = ["brake_reserve", "brake_torque_low_share"];
     let brakes = if found.rows.iter().any(|r| r.quantity == "brake_load") { &brakes[..] } else { &[] };
     let used = common[..2].iter().chain(own).chain(&responses).chain(&common[2..]).chain(brakes);

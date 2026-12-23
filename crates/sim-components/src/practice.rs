@@ -66,9 +66,16 @@ pub fn stop_category(cfg: &Config) -> Result<StopCategory, ConfigError> {
     number.and_then(StopCategory::from_number).ok_or_else(|| ConfigError::Invalid(key.into()))
 }
 
-/// Makes a study of the config `named`, whose `[parts]` still name its drives.
-pub fn study(entry: &MachineEntry, named: &Config, what: Study, how: How) -> Result<Findings, ConfigError> {
-    let cfg = crate::catalog::resolve(entry, named)?;
+/// Makes a study of the config `cfg`. `named` is the config whose `[parts]` still name its drives: `cfg` itself, or the
+/// one it was made from.
+pub fn study(
+    entry: &MachineEntry,
+    named: &Config,
+    cfg: &Config,
+    what: Study,
+    how: How,
+) -> Result<Findings, ConfigError> {
+    let cfg = crate::catalog::resolve(entry, cfg)?;
     let one = |cfg: &Config, worst: bool| match what {
         Study::Safety => safety::study(entry, cfg, how.stops, worst),
         Study::Stop(category) => {
