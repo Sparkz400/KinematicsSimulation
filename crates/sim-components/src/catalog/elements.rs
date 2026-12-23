@@ -87,6 +87,9 @@ pub fn estimated_element_data(kind: &str, name: &str) -> Vec<&'static str> {
     let lacks = |column: &str| number(&row, column).is_none();
     let mut out = Vec::new();
     match kind {
+        "coupling" => out.push("coupling-damping"),
+        // The hose to the ejector is not in the cup's volume, nor what the part's surface is made of.
+        "cup" => out.push("cup-hose-friction"),
         "brake" if lacks("engage_delay_s") => out.push("brake-engage-delay"),
         // No maker prints a pinion's inertia: that of a solid disc, and the config's own where the weight is missing.
         "pinion" => out.push("pinion-inertia"),
