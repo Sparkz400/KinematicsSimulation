@@ -35,6 +35,8 @@ pub struct Stepper {
     pub microstep: f64,
     /// The current vector's amplitude the drive sets, A: sqrt 2 times a phase's current in a full step.
     pub current: f64,
+    /// The torque over speed (rad/s, N m) a named motor's maker prints; empty without one. It limits `torque_curve`.
+    pub printed: Vec<[f64; 2]>,
 }
 
 impl Stepper {
@@ -50,7 +52,17 @@ impl Stepper {
             0.0
         };
         let current = cfg.positive("drive.stepper_current_a")?;
-        Ok(Self { teeth, detent, microstep: TAU / (4.0 * teeth * microsteps), current })
+        let printed = match cfg.f64s("motor.pull_out_speed_rad_s") {
+            Err(ConfigError::Missing(_)) => Vec::new(),
+            speeds => {
+                let (speeds, torques) = (speeds?, cfg.f64s("motor.pull_out_torque_nm")?);
+                if speeds.len() != torques.len() || speeds.is_empty() || speeds.windows(2).any(|w| w[0] >= w[1]) {
+                    return Err(ConfigError::Invalid("motor.pull_out_speed_rad_s".into()));
+                }
+                speeds.into_iter().zip(torques).map(|(w, t)| [w, t]).collect()
+            }
+        };
+        Ok(Self { teeth, detent, microstep: TAU / (4.0 * teeth * microsteps), current, printed })
     }
 
     /// The torque of phase currents at the rotor's electrical angle `e`.
@@ -190,9 +202,12 @@ impl Stepper {
         p.kt * most_in_phase(p, self, speed.abs(), supply, -1.0)
     }
 
-    /// (lowest, highest) torque at a speed, as `DriveParams::torque_curve`: the pull-out curve and its braking side.
+    /// (lowest, highest) torque at a speed, as `DriveParams::torque_curve`: the pull-out curve and its braking side. Motoring
+    /// it is the lower of `pull_out` and the maker's printed curve (`printed`): the circuit alone gives the full current up
+    /// to about twice the speed at which Festo's curves of the EMMT-ST begin to fall.
     pub fn torque_curve(&self, p: &DriveParams, speed: f64, supply: f64) -> (f64, f64) {
-        let (motoring, braking) = (self.pull_out(p, speed, supply), self.braking(p, speed, supply));
+        let printed = crate::drive::interpolate_clamped(&self.printed, speed.abs()).unwrap_or(f64::INFINITY);
+        let (motoring, braking) = (self.pull_out(p, speed, supply).min(printed), self.braking(p, speed, supply));
         if speed >= 0.0 { (-braking, motoring) } else { (-motoring, braking) }
     }
 }
@@ -252,6 +267,7 @@ mod tests {
                 detent: 0.0,
                 microstep: TAU / (4.0 * 50.0 * 16.0),
                 current: 2.0,
+                printed: Vec::new(),
             }),
             ..crate::drive::tests::params()
         }

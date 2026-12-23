@@ -1053,6 +1053,21 @@ async def find_motor(
     }
 
 
+@mcp.tool()
+async def find_part(session: str, kind: str, top: int = 5, ctx: Context | None = None) -> dict[str, Any]:
+    """Every catalogue part of a `kind` (coupling, brake, pinion, rack, valve, cup, ejector, bearing, chain) in place of the
+    session's on its cycle, motor and all else as they are; the passing ones first, the lightest at the top; the top N."""
+    r = await _call(ctx, "search_parts", ks.search_parts, _config(session), kind)
+    rows = _rows(r)
+    return {
+        "candidates_searched": len(rows),
+        "candidates_passing": sum(1 for x in rows if x["passes"]),
+        **_capped(rows, top),
+        "notes": "refused: why the machine does not take the part. estimated: what the maker does not print and the run "
+        f"estimates or keeps from the config. Apply one with set_config_values on parts.{kind} (part_number). " + ESTIMATES,
+    }
+
+
 def _toml_value(text: Any) -> Any:
     """A TOML number, bool or string as its value (their TOML and JSON spellings agree; tomllib needs 3.11)."""
     try:

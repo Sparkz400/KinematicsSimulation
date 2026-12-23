@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:open-drive-catalogue:schema:1:bearing",
+  "$comment": "Schema 1 of the catalogue. Every value in SI units, given in each number's \"unit\"; an empty CSV field is a value the source does not give.",
+  "title": "bearing",
+  "description": "A rolling bearing.",
+  "type": "object",
+  "required": [
+    "part_number"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "part_number": {
+      "type": "string"
+    },
+    "vendor": {
+      "type": "string"
+    },
+    "kind": {
+      "type": "string"
+    },
+    "bore_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m"
+    },
+    "outside_diameter_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m"
+    },
+    "width_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m"
+    },
+    "dynamic_load_rating_n": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N",
+      "description": "C, for a rating life of a million turns."
+    },
+    "static_load_rating_n": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N",
+      "description": "C0."
+    },
+    "fatigue_load_limit_n": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N",
+      "description": "Cu."
+    },
+    "limiting_speed_rad_s": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "rad/s"
+    },
+    "reference_speed_rad_s": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "rad/s"
+    },
+    "calculation_factor_f0": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "1",
+      "description": "For the axial factors of a deep groove ball bearing."
+    },
+    "mass_kg": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg"
+    },
+    "source": {
+      "type": "string"
+    }
+  }
+}

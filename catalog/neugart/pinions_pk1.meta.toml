@@ -1,0 +1,25 @@
+schema_version = 1
+class = "pinion"
+key = ["part_number"]
+default_source = "rack_2026"
+notes = '''
+Read by: parts.pinion (sim-components catalog/elements.rs); the check neugart_pinions_and_racks_agree_with_their_geometry.
+The pinion PK1, on the toothed output shaft of a Neugart gearbox of the named frame. Neugart prints no order number for it;
+part_number is put together from type, module, teeth, helical (H) or straight (S) teeth, and gearbox frame.
+max_torque_nm, max_feed_force_n: the largest torque and feed force; an application factor is the user's.
+gearbox_frame: the smaller of the frames in the table's heading for the group (070 stands for 060 / 070, 090 for 080 / 090, 115 for 115 / 120, 142
+  for 142 / 155), found by the output shaft length on page 163.
+Moment of inertia: not printed. The simulator takes that of a solid disc of the pinion's mass and pitch diameter, and says so.
+Misprints: the weight of the helical module 3 pinion with 22 teeth is "094": empty here. Its tip diameter, 76.62 mm, is 2 mm
+  below what its neighbours and its own profile shift give (78.62), and is kept as printed.
+Not here: the pinions PM1 and PM2 for flange gearboxes.
+'''
+
+[[sources]]
+id = "rack_2026"
+document = 'Neugart, catalogue chapter "Rack and pinion", Neugart Rack System, English'
+date = "2026-05"
+locator = 'pages 162 and 163 (pinion PK1: technical data, dimensions)'
+method = "script:tools/extract_neugart_rack.py"
+url = "https://cdn.neugart.com/fileadmin/user_upload/Downloads/Catalog_Chapters/05_2026/Ritzel/Neugart-Rack-System_2026_05_EN.pdf"
+retrieved = "2026-12-23"

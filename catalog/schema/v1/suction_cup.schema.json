@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:open-drive-catalogue:schema:1:suction_cup",
+  "$comment": "Schema 1 of the catalogue. Every value in SI units, given in each number's \"unit\"; an empty CSV field is a value the source does not give.",
+  "title": "suction_cup",
+  "description": "A vacuum suction cup.",
+  "type": "object",
+  "required": [
+    "part_number"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "part_number": {
+      "type": "string"
+    },
+    "vendor": {
+      "type": "string"
+    },
+    "series": {
+      "type": "string"
+    },
+    "order_number": {
+      "type": "string"
+    },
+    "shape": {
+      "type": "string"
+    },
+    "material": {
+      "type": "string"
+    },
+    "connection": {
+      "type": "string"
+    },
+    "diameter_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m"
+    },
+    "effective_diameter_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m",
+      "description": "Of the area the vacuum acts on."
+    },
+    "force_vacuum_pa": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "Pa",
+      "description": "Vacuum below ambient the force is printed at."
+    },
+    "holding_force_n": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N",
+      "description": "The maker's theoretical holding force at force_vacuum_pa, without a safety factor."
+    },
+    "volume_m3": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m3",
+      "description": "Air to be drawn out of the cup."
+    },
+    "height_compensation_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m",
+      "description": "How far the cup gives way when it is pressed on."
+    },
+    "mass_kg": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg"
+    },
+    "source": {
+      "type": "string"
+    }
+  }
+}

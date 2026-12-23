@@ -1723,7 +1723,7 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
-pub const RATINGS_BEYOND_DEFAULT: [&str; 328] = [
+pub const RATINGS_BEYOND_DEFAULT: [&str; 339] = [
     // The protective device, the wiring and the cabinet (`practice`).
     "safety",
     "safety.device",
@@ -1915,6 +1915,18 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 328] = [
     "conveyor.source.spread",
     "conveyor.source.camera_error",
     "conveyor.source.kinds",
+    // The machine elements of the catalogue (`catalog::ELEMENTS`) and what a named stepper brings.
+    "parts.coupling",
+    "parts.brake",
+    "parts.pinion",
+    "parts.rack",
+    "parts.valve",
+    "parts.cup",
+    "parts.ejector",
+    "parts.bearing",
+    "parts.chain",
+    "motor.pull_out_speed_rad_s",
+    "motor.pull_out_torque_nm",
     "motor.kind",
     "motor.rotor_teeth",
     "motor.detent_torque_nm",

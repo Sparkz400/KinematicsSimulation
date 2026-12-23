@@ -217,6 +217,8 @@ preload_n = 50.0
 [motor]
 # "servo" (the default), "stepper" or "induction" (see docs/config-reference.md).
 kind = "stepper"
+# A catalogue motor in its place: parts.motor = "EMMT-ST-57-M" (Festo, 1.12 N m at 6.6 A), with a drive of 6 A
+# (ratings.drive_rated_current_a).
 # A 1.8 degree hybrid stepper: 50 rotor teeth, 200 full steps a turn.
 rotor_teeth = 50.0
 # With effects.detent_torque [estimate]: about 3 % of the holding torque.
@@ -520,6 +522,8 @@ bearing_reliability_percent = 90.0
 # 1500 N of average radial force for 30000 h at 100 r/min in the middle of the shaft (Table 7-14 of the
 # configuration manual "Planetary gearboxes for S-1FK2 and S-1FT2 servomotors", 01/2023) give
 # C = 1500 N * (30000 * 60 * 100 / 10^6)^(1/3) = 8469 N.
+# A catalogue bearing in its place: parts.bearing = "6205-C" (Schaeffler, C 15900 N); parts.chain = "08B-1" (iwis) puts
+# a roller chain in the belt's.
 pulley_bearing_load_rating_n = 8469.0
 # The life modification factor a_ISO of ISO 281:2007 on that bearing's life, L_nm = a1 * a_ISO * L10, from the viscosity
 # ratio kappa = nu / nu1 (nu1 from the mean diameter and the pulley's mean speed by the standard's formula), the

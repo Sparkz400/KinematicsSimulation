@@ -185,7 +185,7 @@ pub fn is_linear_motor(cfg: &Config) -> bool {
 
 /// The tables of a config with the same keys as one of its tables, e.g. those with `lead_m` and `root_diameter_m`:
 /// `[screw]` of a screw axis, `[screw_z]` of a machine file.
-fn tables_with(cfg: &Config, keys: &[&str]) -> Vec<String> {
+pub(super) fn tables_with(cfg: &Config, keys: &[&str]) -> Vec<String> {
     let mut found: HashMap<String, usize> = HashMap::new();
     for (path, _) in cfg.leaves() {
         if let Some((table, key)) = path.split_once('.')
