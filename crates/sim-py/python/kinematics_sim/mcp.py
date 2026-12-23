@@ -716,6 +716,21 @@ STANDING = ["cycle_s", "energy_j", "passes", "tightest_check", "tightest_utilisa
 
 
 @mcp.tool()
+async def explain_checks(session: str, check: str | None = None, ctx: Context | None = None) -> dict[str, Any]:
+    """How each check's value and limit are worked out: the formula, the numbers put in and what each of them is (a config
+    key or a figure of the simulated cycle). `check` keeps one (e.g. motor-s1); without it all of them, short."""
+    r = await _call(ctx, "explain", ks.explain, _config(session))
+    if check is not None and check not in {x["check"] for x in r}:
+        raise ToolError(f"no check {check} here; there are: {', '.join(sorted({x['check'] for x in r}))}")
+    rows = [
+        {"check": x["check"], "motor": x["motor"], "lines": x["lines"] if check else x["lines"][:1],
+         "section": f"docs/model-reference.md#{x['section']}"}
+        for x in r if check in (None, x["check"])
+    ]
+    return {**_capped(rows, MAX_ROWS), "notes": ESTIMATES}
+
+
+@mcp.tool()
 async def why_this_cycle_time(
     session: str, apply: int | None = None, save_as: str | None = None, ctx: Context | None = None
 ) -> dict[str, Any]:

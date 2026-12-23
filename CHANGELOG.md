@@ -9,6 +9,7 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Added
 
+- `sim-cli verdicts --explain`, also in the app, the sizing report, Python and MCP: each check's formula with this cycle's numbers.
 - `[payload.liquid]`: an open cup or tray in the gripper, the check `liquid-spill` for the wave at its rim, and `shape_moves`, which
   lets the input shaper calm it.
 - Pressing with a force and driving to a fixed stop: `[contact]`, `[force_control]`, and `press`, `torque_limit`, `until = "contact"` in

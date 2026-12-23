@@ -23,6 +23,8 @@ pub struct MotorLoad {
     /// Highest ratio of the torque the velocity loop asks for to the torque the drive has available at
     /// that speed. Above 1 the cycle asks for more than the torque-speed curve gives.
     pub utilisation: f64,
+    /// The moment of that ratio: the torque asked for and the torque there was, N m.
+    pub hardest: [f64; 2],
     /// RMS torque over the torque the motor can give continuously. Above 1 the motor overheats on this cycle.
     pub thermal_utilisation: f64,
     pub rms_current: f64,
@@ -1240,7 +1242,10 @@ impl Tally {
             let (low, high) = sim.control.motor_torque_curve(k, self.speed[k]);
             let demand = drive.torque_demand;
             let available = if demand >= 0.0 { high } else { -low };
-            load.utilisation = load.utilisation.max(demand.abs() / available.max(1e-9));
+            let used = demand.abs() / available.max(1e-9);
+            if used > load.utilisation {
+                (load.utilisation, load.hardest) = (used, [demand.abs(), available.max(1e-9)]);
+            }
             if sampled {
                 self.thinning[k].push(&mut load.points, self.plot_limit, (self.speed[k], torque));
                 if sim.control.drive_params_of(k).overload.is_some() {
@@ -2677,11 +2682,18 @@ pub fn guide_life_km(cfg: &Config, load: &CycleLoad) -> Option<f64> {
 /// known.
 pub fn guide_life_h(cfg: &Config, load: &CycleLoad) -> Option<f64> {
     let rating = cfg.f64("ratings.guide_dynamic_load_rating_n").ok()?;
-    let a1 = reliability_factor(cfg)?;
-    let hours = |g: &GuideLoad| -> Option<f64> {
-        Some((rating / g.equivalent).powi(3) * 50.0 * 1e3 / (g.speed? * 3600.0) * a1)
-    };
-    guides_of(load).iter().filter_map(hours).reduce(f64::min)
+    let g = shortest_lived_guide(cfg, load)?;
+    Some((rating / g.equivalent).powi(3) * 50.0 * 1e3 / (g.speed? * 3600.0) * reliability_factor(cfg)?)
+}
+
+/// The guide whose life in hours is the shortest: the one with the highest F^3 v.
+pub fn shortest_lived_guide(cfg: &Config, load: &CycleLoad) -> Option<GuideLoad> {
+    cfg.f64("ratings.guide_dynamic_load_rating_n").ok()?;
+    let wear = |g: &GuideLoad| g.speed.map(|v| g.equivalent.powi(3) * v);
+    guides_of(load)
+        .into_iter()
+        .filter(|g| g.speed.is_some())
+        .max_by(|a, b| wear(a).unwrap_or(0.0).total_cmp(&wear(b).unwrap_or(0.0)))
 }
 
 /// The guides of a load: `CycleLoad::guides` with a load across them, or the one pair of `guide_load` and
@@ -2939,10 +2951,20 @@ pub fn motor_bearing_life_h(cfg: &Config, m: &MotorLoad) -> Option<f64> {
 /// machine file whose other motors drive belts). A rating, not a life: no belt maker publishes a life in hours or load
 /// cycles for these belts.
 pub fn belt_tooth_utilisation(cfg: &Config, m: &MotorLoad) -> Result<Option<f64>, ConfigError> {
+    let Some([torque, rating, teeth]) = belt_tooth_worst(cfg, m)? else { return Ok(None) };
+    let cfg = &own_config(cfg, m);
+    let get = |key: &str| cfg.f64(key);
+    let force = torque / get("geometry.pulley_radius_m")? * get("ratings.belt_service_factor")?;
+    Ok(Some(force / (rating * get("ratings.belt_width_mm")? / 10.0 * teeth.min(12.0))))
+}
+
+/// The speed at which `belt_tooth_utilisation` is highest: the torque there (N m), what a tooth carries there (N per cm of
+/// width) and the teeth in mesh.
+pub fn belt_tooth_worst(cfg: &Config, m: &MotorLoad) -> Result<Option<[f64; 3]>, ConfigError> {
     let cfg = &own_config(cfg, m);
     let Ok(rpm) = cfg.f64s("ratings.belt_tooth_load_rpm") else { return Ok(None) };
     let get = |key: &str| cfg.f64(key).ok();
-    let (Some(width), Some(teeth), Some(factor), Some(radius)) = (
+    let (Some(_), Some(teeth), Some(_), Some(radius)) = (
         get("ratings.belt_width_mm"),
         get("ratings.belt_teeth_in_mesh"),
         get("ratings.belt_service_factor"),
@@ -2964,15 +2986,10 @@ pub fn belt_tooth_utilisation(cfg: &Config, m: &MotorLoad) -> Result<Option<f64>
         Some(wrap) => wrap * radius / cfg.positive("belt.tooth_pitch_m")?,
         None => teeth,
     };
-    let capacity = |n: f64| allowed(n) * width / 10.0 * teeth.min(12.0);
     let band_rpm = |i: usize| (i + 1) as f64 * SPEED_BAND * 30.0 / std::f64::consts::PI / ratio;
-    Ok(Some(
-        m.gearbox_torque_by_speed
-            .iter()
-            .enumerate()
-            .map(|(i, torque)| torque / radius * factor / capacity(band_rpm(i)))
-            .fold(0.0, f64::max),
-    ))
+    let bands = m.gearbox_torque_by_speed.iter().enumerate().map(|(i, torque)| [*torque, allowed(band_rpm(i)), teeth]);
+    let worst = bands.max_by(|a, b| (a[0] / a[1]).total_cmp(&(b[0] / b[1])));
+    Ok(Some(worst.unwrap_or([0.0, allowed(0.0), teeth])))
 }
 
 /// The low and high bound of every uncertain parameter of a config, as (path, low, high).

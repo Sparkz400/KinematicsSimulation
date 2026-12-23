@@ -2,6 +2,7 @@
 
 import csv
 import io
+import math
 import os
 import re
 import subprocess
@@ -733,6 +734,14 @@ def test_a_value_that_never_ends_is_refused_not_a_crash():
     for endless in (loop, itertools.count()):
         with pytest.raises(ValueError):
             cfg["sim.dt_s"] = endless
+
+
+def test_a_verdicts_formula_gives_its_number():
+    rows = {(r["check"], r["motor"]): r for r in ks.explain(ks.Config(ks.machines()[1]["id"]))}
+    s1 = next(r for (check, _), r in rows.items() if check == "motor-s1")
+    a, t = (term["value"] for term in s1["formula"]["terms"])
+    assert s1["formula"]["text"] == "sqrt(A / T)" and math.isclose(math.sqrt(a / t), s1["value"], rel_tol=1e-12)
+    assert s1["lines"][0].startswith("Value: sqrt(A / T) = sqrt(")
 
 
 def test_why_order_place_and_design_match_the_cli(tmp_path):

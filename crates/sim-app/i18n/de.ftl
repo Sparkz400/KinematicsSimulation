@@ -88,6 +88,7 @@ ui-verdict-passes = bestanden
 ui-verdict-fails = nicht bestanden
 ui-verdict-above = Der Wert muss über der Grenze bleiben, und kein Riemenabschnitt darf ohne Spannung sein; der Anteil ist Grenze durch Wert.
 ui-verdict-judged-otherwise = Besteht oder nicht nach mehr als dem Wert gegen die Grenze (siehe die Prüfung im Benutzerhandbuch), daher ohne Anteilsbalken.
+ui-verdict-formula = Formel mit den Zahlen dieses Zyklus
 ui-motion = Bewegung
 ui-move = Ziel anfahren
 ui-start-cycle = Zyklus starten

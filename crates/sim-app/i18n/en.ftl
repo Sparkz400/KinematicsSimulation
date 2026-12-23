@@ -88,6 +88,7 @@ ui-verdict-passes = passes
 ui-verdict-fails = fails
 ui-verdict-above = The value has to stay above the limit, and no belt section may go without tension; the share is the limit over the value.
 ui-verdict-judged-otherwise = Passes or fails by more than the value against the limit (see the check in the user guide), so it has no share bar.
+ui-verdict-formula = Formula with this cycle's numbers
 ui-motion = Motion
 ui-move = Move to target
 ui-start-cycle = Start cycle

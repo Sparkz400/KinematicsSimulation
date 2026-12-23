@@ -393,6 +393,22 @@ Eine unbekannte Artikelnummer wird abgelehnt: `Der Katalog kennt dieses Bauteil 
 
 Die Achse von `exct-30.toml` mit Namen einzusetzen gibt deren eigene Zahlen zurück (der Test `an_axis_by_name_gives_the_numbers_of_the_hand_written_exct_30`): Der neu angepasste Schlitten hat 7,136 kg gegen 7,16 kg in der Datei, die Riemenmasse aus der AT5-Tabelle 97,9 g/m gegen den Schätzwert 0,1 kg/m der Datei.
 
+### Woher die Zahl einer Prüfung kommt
+
+`verdicts --explain` hängt an die Tabelle die Formeln jeder Prüfung an, mit den Zahlen dieses Zyklus und der Herkunft jeder Zahl:
+
+```console
+$ sim-cli verdicts single-axis --explain --lang de
+...
+Wert: sqrt(A / T) = sqrt(0.08863 / 2.202) = 0.2006 N m
+  A = 0.08863 N^2 m^2 s (Moment zum Quadrat, über den Zyklus aufsummiert)
+  T = 2.202 s (Zykluszeit)
+```
+
+Ein Wert ohne Formel, der am simulierten Zyklus abgelesen wurde, sagt das; die Lebensdauer der Verzahnung, eine Summe über das
+Lastkollektiv, hat noch keine. Die App klappt dasselbe unter der oben gewählten Prüfung auf, der Auslegungsbericht führt es auf,
+Python hat es als `explain`, MCP als `explain_checks`.
+
 ## Den leichtesten Motor finden
 
 ```text

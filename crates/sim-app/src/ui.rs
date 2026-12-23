@@ -1540,8 +1540,31 @@ fn picked_check(ui: &mut Ui, model: &Model, check: &'static str, panels: PanelSt
             "ui-verdict-at-most"
         };
         ui.label(RichText::new(tr(direction)).small().color(dim()));
+        formulas(ui, model, verdicts, check);
     });
     ui.add_space(6.0);
+}
+
+/// The picked check's formulas with the numbers of the analysed cycle, folded away until asked for.
+fn formulas(ui: &mut Ui, model: &Model, verdicts: &[Verdict], check: &str) {
+    let Some(marks) = &model.cycle_marks else { return };
+    let tr = |key: &str| model.tr.tr(key).to_string();
+    egui::CollapsingHeader::new(tr("ui-verdict-formula")).id_salt("check-formula").show(ui, |ui| {
+        for (v, e) in verdicts.iter().zip(&marks.explained).filter(|(v, _)| v.check == check) {
+            let Some((e, unit)) = e else { continue };
+            if let Some(k) = v.motor {
+                ui.label(RichText::new(tr(model.session.motors[k].key)).strong());
+            }
+            for line in e.lines(v, unit, &model.tr) {
+                ui.label(RichText::new(line).small());
+            }
+        }
+        if let Some(e) =
+            verdicts.iter().zip(&marks.explained).find(|(v, _)| v.check == check).and_then(|(_, e)| e.as_ref())
+        {
+            ui.label(RichText::new(format!("docs/model-reference.md#{}", e.0.section)).small().color(dim()));
+        }
+    });
 }
 
 /// A verdict's value, limit and share of the limit as cells of a grid row, and the row's end.

@@ -83,6 +83,7 @@ environment) and no `args` does the same.
 | `find_motor` | The catalogue search: the top N motors with drive and gearbox, passing and cheapest first, with what each fails and which of its values are estimates |
 | `stand_and_profiles` | The stand of profiles under the machine, its weight and lowest frequencies; every catalogue profile there or as the beam |
 | `why_this_cycle_time` | Where the cycle's time goes and which single changes help, each simulated; `apply` keeps one as a session |
+| `explain_checks` | How each check's value and limit are worked out: the formula, the numbers put in and what each of them is; `check` keeps one |
 | `best_order_and_place` | The jobs in the order with the shortest ways, or the best place of the whole task for time, energy or reserve |
 | `design_machine` | A machine for a task: dimensions, place, pace and motors searched together, three proposals to keep as sessions |
 | `line_of_machines` | Several machines at the same belts, from sessions: parts nobody takes, picks a minute, how busy each is; `size` finds how many are needed, `full_s` simulates them in full |
