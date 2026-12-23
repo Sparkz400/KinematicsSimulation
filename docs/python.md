@@ -3,8 +3,9 @@
 `kinematics_sim` runs the simulator from Python: the machines, their configs, runs, the cycle analysis, the verdicts with
 their error bands, the catalogue sizing, the cycle optimiser, the frequency sweep and the fitting and identification
 from measured traces, the loop analyses (step, Bode, tuning, margins, modes), sensitivity, replay, effect comparison,
-the sizing report, the dataset check and the FMU export. Every command of `sim-cli` is a function (`list` is
-`machines`; what the functions leave out is listed at the end), and they give the same numbers (the tests in
+the sizing report, the dataset check and the FMU export. Every command of `sim-cli` but `bundle` and `rerun` is a
+function (`list` is `machines`; the [table of the front ends](integrations.md#which-front-end-has-what) has them all, and
+what the functions leave out is listed at the end), and they give the same numbers (the tests in
 `crates/sim-py/tests` compare them). Results come as NumPy arrays and as dicts of equal-length columns;
 `pandas.DataFrame(result)` takes every table as it is.
 
@@ -110,6 +111,14 @@ pd.DataFrame(ks.sizing(cfg, series="1FK2"))             # every catalogue motor 
 | `report(cfg, path, bands=False, lang="en")` | the sizing report as PDF (a path ending in .pdf) or HTML; returns whether every check passed | `sim-cli report` |
 | `check_dataset(path)` | what keeps a dataset folder from being published, one text per problem; empty: ready | `sim-cli check-dataset` |
 | `fmu(cfg, path, binaries=[...], fmi=2, lang="en")` | the machine as an FMI 2.0 or 3.0 FMU ([FMI](fmi.md)) carrying the sim-fmi binaries named (`cargo build -p sim-fmi --release` builds the one of this platform) | `sim-cli fmu [--binary FILE]` |
+| `diagnose(cfg, report=None, lang="en")` | which signal shows the config's `[[fault]]` entries best and where in it to look, from the cycle with them and without them: `signals`, `place`, `expected`, `sentences`; no recording is read | `sim-cli diagnose` |
+| `workspace(cfg, z=None, points=61, report=None, lang="en")` | where a parallel machine reaches on a slice: `condition` and `acceleration_m_s2` per node (y first), and over the travel range `reached_share`, `worst_condition`, `least_acceleration_m_s2` | `sim-cli workspace` |
+| `parts(cfg, prices=None, report=None, lang="en")` | the catalogue parts the config names, with count, `mass_kg` (NaN where unknown), what is `estimated`, and with a price list's text their `price`; `total` names what lacks a mass or a price | `sim-cli parts` |
+| `transmission(cfg, key="gearbox.ratio", low=None, high=None, count=9, gearboxes=None)` | the gear ratio or pulley radius over a range, each on the cycle, with `best` and the `classic` one of least torque per acceleration | `sim-cli transmission` |
+| `compare_kinematics(task, machines, supply=, vendor=, series="", gearboxes=, drives="paired", rank_by="cost")` | one task (a task file's text) on several machines (ids or configs), the catalogue searched on each | `sim-cli compare-kinematics` |
+| `tune(cfg, phase_margin_deg=None, gain_margin_db=None, notch=True)` | per motor the largest velocity gain that keeps the margins at every pose of the cycle, the notches, and the tuned `config` | `sim-cli tune` |
+| `parameters(cfg, family=None)` | the drive settings with the SINAMICS parameter of each | `sim-cli parameters` |
+| `upgrade_text(text)` | an earlier version's file as this one has it, and what changed | `sim-cli upgrade` |
 
 `path` and `trajectory` take the text of a path file or a trajectory file (formats: `sim_components::path`), not a file
 name: `ks.analyze(cfg, path=open("pick.path").read())`. `trace_file`, `map_file` and `sweep_file` take file names, as the
@@ -257,6 +266,6 @@ Windows with CPython 3.14 in 19 minutes, most of it the worst-corner search and 
 What the command line writes to the error stream beside its table (the clearance of a planned path to obstacles, the
 thermal start of the measured pass, the conveyor's picks, the search's timing and screened count, the deviation of a
 planned path) has no place in the results. `analyze`'s `--breakdown` and `--budget` tables, `optimise`'s TOML of the new
-cycle have no argument. `path=` takes the text of a path file only, not
-a G-code, KRL, RAPID or robot CSV program as `--path FILE` does. `fmu` needs the sim-fmi binaries named. `sim-cli
-search --robust`, `transmission` and `compare-kinematics` have no function yet. Messages are in English only.
+cycle and `search`'s `--robust` have no argument. `path=` takes the text; `path_file=` says what the file is called, by which a
+G-code, KRL, RAPID or robot CSV program is told from a path file. `fmu` needs the sim-fmi binaries named. Error messages are
+in English only; the texts in results come in the language of `lang`.

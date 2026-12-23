@@ -18,7 +18,9 @@ sim-cli fmu t-gantry --fmi 3 --out t-gantry-3.fmu    # FMI 3.0 Co-Simulation
 | `libsim_fmi.so` | `binaries/linux64/sim_fmi.so` | `binaries/x86_64-linux/sim_fmi.so` (oder `aarch64-linux`) |
 | `libsim_fmi.dylib` | `binaries/darwin64/sim_fmi.dylib` | `binaries/x86_64-darwin/sim_fmi.dylib` oder `binaries/aarch64-darwin/sim_fmi.dylib` |
 
-Für FMI 3.0 wird die Architektur aus dem Kopf der Binärdatei gelesen (dem Maschinenfeld einer PE-Datei, `e_machine` einer ELF-Datei, `cputype` einer 64-Bit-Mach-O-Datei). Eine Datei ohne einen solchen Kopf, darunter eine universelle (fat) Mach-O-Datei, wird abgelehnt: FMI 3.0 will einen Ordner je Architektur, also je Architektur eine `.dylib` bauen und beide übergeben.
+Für FMI 3.0 wird die Architektur aus dem Kopf der Binärdatei gelesen (dem Maschinenfeld einer PE-Datei, `e_machine` einer ELF-Datei, `cputype` einer 64-Bit-Mach-O-Datei). Eine universelle (fat) Mach-O-Datei, wie das macOS-Paket sie hat, wird zerlegt: Der Teil jeder Architektur kommt in seinen eigenen Ordner. Eine Datei ohne einen solchen Kopf wird abgelehnt.
+
+**In der App**: Der Knopf FMU… (Reiter Konfigurationsdatei) schreibt die Maschine, wie sie auf dem Schirm steht. Das Fenster nennt Maschine und Konfiguration, fragt nach FMI 2.0 oder 3.0 und listet Eingänge, Ausgänge und Parameter; eine FMU trägt immer alle, und das importierende Programm wählt aus. Sie wird im Hintergrund geschrieben, lässt sich abbrechen (es bleibt keine halbe Datei) und meldet, wo die Datei liegt. Die Bibliothek `sim_fmi` kommt aus dem Ordner des Programms, wohin Installer und Pakete sie legen, oder bei einem Entwicklungsstand aus dem Build-Ordner; fehlt sie, sagt die Meldung, welche Datei wohin gehört. Aus demselben Fenster geht die Maschine als [Verwaltungsschale](integrationen.md) mit der FMU darin hinaus.
 
 ## Variablen
 

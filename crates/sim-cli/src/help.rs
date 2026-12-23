@@ -207,4 +207,84 @@ mod tests {
             assert!(common.contains(option), "{option} is not in\n{common}");
         }
     }
+
+    /// The rows of a page's table whose first cell is `head`: their cells.
+    fn table(page: &'static str, head: &str) -> Vec<Vec<&'static str>> {
+        let first = format!("| {head} |");
+        let rows = page.lines().skip_while(|line| !line.starts_with(&first)).skip(2);
+        rows.take_while(|line| line.starts_with('|'))
+            .map(|line| line.trim_matches('|').split(" | ").map(str::trim).collect())
+            .collect()
+    }
+
+    /// The names a cell gives; `None` for a dash, which has to come with its reason.
+    fn names(cell: &str) -> Option<Vec<&str>> {
+        if let Some(reason) = cell.strip_prefix('—') {
+            assert!(reason.trim().len() >= 6, "a dash without its reason: {cell}");
+            return None;
+        }
+        let names: Vec<&str> = cell.split(", ").map(|name| name.trim_matches('`')).collect();
+        assert!(cell.matches('`').count() == 2 * names.len(), "names or a dash with the reason: {cell}");
+        Some(names)
+    }
+
+    /// The parity table of docs/integrations.md has every command, every function of the Python module and every tool of the
+    /// MCP server, and nothing that is not there; each command has its counterpart in the app, in Python and over MCP, or
+    /// the reason why not; what it says the app shows is a text of the app, and the German page gives the same names.
+    #[test]
+    fn parity_of_the_front_ends_is_in_the_documentation() {
+        use std::collections::BTreeSet;
+        let pages = [
+            ("en", include_str!("../../../docs/integrations.md"), "What", ['"', '"']),
+            ("de", include_str!("../../../docs/de/integrationen.md"), "Was", ['„', '“']),
+        ];
+        let stubs = include_str!("../../sim-py/python/kinematics_sim/kinematics_sim.pyi");
+        let server = include_str!("../../sim-py/python/kinematics_sim/mcp.py");
+        let word = |line: &'static str| line.split(['(', ':']).next().unwrap();
+        let functions: BTreeSet<&str> = stubs
+            .lines()
+            .filter_map(|line| line.strip_prefix("def ").or(line.strip_prefix("class ")).map(word))
+            .filter(|name| !["Cancelled", "MachineRow"].contains(name))
+            .collect();
+        let tools: BTreeSet<&str> = server
+            .split("\n@_tool\n")
+            .skip(1)
+            .filter_map(|text| text.trim_start_matches("async ").strip_prefix("def ").map(word))
+            .collect();
+        assert!(functions.len() > 50 && tools.len() > 50, "{functions:?} {tools:?}");
+        let mut given = Vec::new();
+        for (lang, page, what, quotes) in pages {
+            let (commands, others) = (table(page, "`sim-cli`"), table(page, what));
+            let listed: Vec<&str> = commands.iter().map(|row| row[0].trim_matches('`')).collect();
+            assert_eq!(listed, COMMANDS, "{lang}: every command, in the order of the help");
+            let all = || commands.iter().chain(&others);
+            for (column, there) in [(2, &functions), (3, &tools)] {
+                let named: BTreeSet<&str> = all().filter_map(|row| names(row[column])).flatten().collect();
+                assert_eq!(&named, there, "{lang}, column {column}: the page, then the code");
+            }
+            assert!(others.iter().all(|row| names(row[4]).is_none()), "{lang}: no command, with its reason");
+            // The texts of the app, as its language files have them.
+            let app = [sim_components::I18N, APP].concat();
+            let texts: BTreeSet<&str> = app
+                .iter()
+                .filter(|(l, _)| *l == lang)
+                .flat_map(|(_, text)| text.lines())
+                .filter_map(|line| line.split_once(" = ").map(|(_, text)| text))
+                .collect();
+            for cell in all().map(|row| row[1]) {
+                if !cell.starts_with('—') {
+                    let labels: Vec<&str> = cell.split(quotes).filter(|text| !["", ", "].contains(text)).collect();
+                    let unknown: Vec<_> = labels.iter().filter(|label| !texts.contains(**label)).collect();
+                    assert!(!labels.is_empty() && unknown.is_empty(), "{lang}: not in the app: {unknown:?} of {cell}");
+                } else {
+                    names(cell);
+                }
+            }
+            given.push(all().map(|row| (names(row[2]), names(row[3]), row[1].starts_with('—'))).collect::<Vec<_>>());
+        }
+        assert_eq!(given[0], given[1], "the same on both pages");
+    }
+
+    const APP: &[(&str, &str)] =
+        &[("en", include_str!("../../sim-app/i18n/en.ftl")), ("de", include_str!("../../sim-app/i18n/de.ftl"))];
 }
