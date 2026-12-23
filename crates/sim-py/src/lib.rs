@@ -6,6 +6,7 @@
 //! Every long call releases the GIL, so Python threads can run several at once.
 
 mod design;
+mod insight;
 mod practice;
 
 use numpy::{PyArray1, PyArray2};
@@ -82,7 +83,7 @@ impl PyConfig {
                 .map_err(|e| config_error(self.entry, e))?;
         }
         let schema = sim_components::schema(self.entry, &cfg).map_err(|e| config_error(self.entry, e))?;
-        cfg.check_keys(&schema, &sim_components::analysis::RATINGS_BEYOND_DEFAULT)
+        cfg.check_keys(&schema, sim_components::analysis::RATINGS_BEYOND_DEFAULT)
             .map_err(|e| config_error(self.entry, e))?;
         self.cfg = cfg;
         Ok(())
@@ -2408,6 +2409,14 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(practice::measure, m)?)?;
     m.add_function(wrap_pyfunction!(practice::cad_solids, m)?)?;
     m.add_function(wrap_pyfunction!(practice::from_cad, m)?)?;
+    m.add_function(wrap_pyfunction!(insight::diagnose, m)?)?;
+    m.add_function(wrap_pyfunction!(insight::workspace, m)?)?;
+    m.add_function(wrap_pyfunction!(insight::parts, m)?)?;
+    m.add_function(wrap_pyfunction!(insight::transmission, m)?)?;
+    m.add_function(wrap_pyfunction!(insight::compare_kinematics, m)?)?;
+    m.add_function(wrap_pyfunction!(insight::tune, m)?)?;
+    m.add_function(wrap_pyfunction!(insight::parameters, m)?)?;
+    m.add_function(wrap_pyfunction!(insight::upgrade_text, m)?)?;
     m.add_function(wrap_pyfunction!(faults, m)?)?;
     m.add_function(wrap_pyfunction!(fault_run, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;

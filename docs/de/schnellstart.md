@@ -7,7 +7,7 @@ Eine Maschine, eine Änderung, ein Urteil. Die Zahlen unten sind echte Ausgaben 
 
 - **Browser, ohne Installation:** die [Seite](https://sparkz400.github.io/KinematicsSimulation/) öffnen. Alles rechnet
   in Ihrem Browser.
-- **Kommandozeile:** `sim-cli` aus einem Release ([Installation](../install.md)). Nur sie hat die Motorsuche und den
+- **Kommandozeile:** `sim-cli` aus einem Release ([Installation](installation.md)). Nur sie hat die Motorsuche und den
   Bericht.
 - **Desktop-App:** dieselben Schritte mit Fenster; siehe [Benutzerhandbuch](benutzerhandbuch.md).
 
@@ -129,5 +129,5 @@ Urteile, „Konfiguration speichern“ die geänderte Konfiguration, „Link zum
 ## Weiter
 
 - Was eine Prüfung bedeutet und was das Modell weglässt: [Benutzerhandbuch](benutzerhandbuch.md),
-  [Validierung](../validation.md).
+  [Validierung](validierung.md).
 - Eine eigene Maschine: [Maschinendateien](maschinendateien.md).

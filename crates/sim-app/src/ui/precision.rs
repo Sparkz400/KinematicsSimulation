@@ -26,16 +26,11 @@ pub(super) fn views(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &m
     });
     ui.horizontal_wrapped(|ui| {
         ui.label(tr("ui-learn-gain"));
-        ui.add(DragValue::new(&mut inputs.learn.gain).range(0.05..=3.0).speed(0.01));
+        ui.add(drag(&mut inputs.learn.gain).range(0.05..=3.0).speed(0.01));
         ui.label(tr("ui-learn-cutoff"));
-        ui.add(
-            DragValue::new(&mut inputs.learn.cutoff_hz)
-                .range(LOWEST_CUTOFF_HZ..=HIGHEST_CUTOFF_HZ)
-                .speed(1.0)
-                .suffix(" Hz"),
-        );
+        ui.add(drag(&mut inputs.learn.cutoff_hz).range(LOWEST_CUTOFF_HZ..=HIGHEST_CUTOFF_HZ).speed(1.0).suffix(" Hz"));
         ui.label(tr("ui-learn-passes"));
-        ui.add(DragValue::new(&mut inputs.learn.passes).range(1..=50));
+        ui.add(drag(&mut inputs.learn.passes).range(1..=50));
         view_button(ui, model, ViewJob::Learn, actions);
     });
     ui.weak(tr("ui-learn-hint"));
@@ -50,7 +45,7 @@ fn budget(ui: &mut Ui, model: &Model) {
     outdated_mark(ui, model, config);
     let (unit, per) = found.unit();
     for m in &found.moments {
-        ui.label(format!("{}: {:.2} {unit} ({:.3} s)", tr(m.key), per * m.total, m.time));
+        ui.label(numbers::shown(&format!("{}: {:.2} {unit} ({:.3} s)", tr(m.key), per * m.total, m.time)));
         let most = m
             .bars
             .iter()
@@ -64,12 +59,16 @@ fn budget(ui: &mut Ui, model: &Model) {
             let (rect, _) = ui.allocate_exact_size(vec2(90.0, 12.0), Sense::hover());
             let (middle, half) = (rect.center().x, 0.5 * rect.width() * (value / most) as f32);
             ui.painter().vline(middle, rect.y_range(), (1.0, dim()));
-            let color = ink(if signed { ACTUAL } else { NOTE });
+            let color = ink(if signed { measured() } else { noted() });
             let bar =
                 egui::Rect::from_two_pos(pos2(middle, rect.top() + 1.0), pos2(middle + half, rect.bottom() - 1.0));
             ui.painter().rect_filled(bar, 1.0, color);
-            ui.label(if signed { format!("{:+.2}", per * value) } else { format!("±{:.2}", per * value) });
-            ui.weak(calculated.map_or(String::new(), |c| format!("{:+.2}", per * c)))
+            ui.label(if signed {
+                numbers::shown(&format!("{:+.2}", per * value))
+            } else {
+                numbers::shown(&format!("±{:.2}", per * value))
+            });
+            ui.weak(calculated.map_or(String::new(), |c| numbers::shown(&format!("{:+.2}", per * c))))
                 .on_hover_text(model.tr.tr("error-calculated-hint"));
             ui.weak(lever);
             ui.end_row();
@@ -100,7 +99,7 @@ fn learned(ui: &mut Ui, model: &Model) {
     let tr = |key: &str| model.tr.tr(key).to_string();
     outdated_mark(ui, model, config);
     for line in found.sentences(verdicts, &model.tr) {
-        ui.add(Label::new(line).wrap());
+        ui.add(Label::new(numbers::shown(&line)).wrap());
     }
     let unit = if found.angle { "µrad" } else { "µm" };
     let source = found.settings.source;
@@ -112,12 +111,14 @@ fn learned(ui: &mut Ui, model: &Model) {
         .height(150.0)
         .x_axis_label(tr("ui-learn-pass"))
         .y_axis_label(format!("RMS [{unit}]"))
-        .y_axis_formatter(|mark, _| format!("{:.3}", 10f64.powf(mark.value)))
+        .y_axis_formatter(|mark, _| numbers::shown(&format!("{:.3}", 10f64.powf(mark.value))))
         .legend(egui_plot::Legend::default())
         .show(ui, |plot| {
             for (i, (s, key)) in shown.iter().enumerate() {
                 if i == 0 || *s != Source::Tool {
-                    plot.line(Line::new(tr(key), of(*s as usize)).color(ink([NOTE, ACTUAL][i])));
+                    let (points, color) = (of(*s as usize), ink([noted(), measured()][i]));
+                    shapes(plot, &points, color);
+                    plot.line(Line::new(tr(key), points).color(color));
                 }
             }
         });
@@ -129,7 +130,7 @@ fn learned(ui: &mut Ui, model: &Model) {
         .include_y(0.0)
         .include_y(1.0)
         .show(ui, |plot| {
-            plot.line(Line::new("", factor).color(ink(ACTUAL)));
-            plot.hline(HLine::new("", SAFE).color(ink(NOTE)).style(LineStyle::dashed_dense()));
+            plot.line(Line::new("", factor).color(ink(measured())));
+            plot.hline(HLine::new("", SAFE).color(ink(noted())).style(LineStyle::dashed_dense()));
         });
 }

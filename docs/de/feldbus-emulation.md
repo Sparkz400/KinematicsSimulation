@@ -1,7 +1,7 @@
 # Feldbus-Emulation: ein simulierter Antrieb an EtherCAT oder PROFINET
 
 Entwurfsnotiz. Die Frage: Kann der Simulator einer echten SPS als Servoantrieb an EtherCAT oder PROFINET erscheinen, sodass die Motion-Software der SPS (TwinCAT NC, CODESYS SoftMotion, S7-1500-Technologieobjekte) ihn wie einen echten Antrieb fährt? Heute spricht die SPS über OPC UA mit dem Simulator ([SPS-Inbetriebnahme](sps.md)); das ist azyklisch und weit langsamer als ein Antriebsbus.
-English version: [Fieldbus emulation](../fieldbus-emulation.md).
+English version: [Fieldbus emulation](feldbus-emulation.md).
 
 Ergebnis: möglich, aber nicht mit dem Simulator allein. EtherCAT braucht Slave-Hardware; PROFINET RT-Klasse 1 geht mit einer gewöhnlichen Netzwerkkarte unter Linux, braucht aber eine Echtzeitschleife mit 1 ms. Gebaut wurde hier keins von beiden. Die Fakten wurden am 13.11.2026 geprüft; die Quellen sind verlinkt.
 

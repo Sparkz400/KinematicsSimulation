@@ -427,3 +427,28 @@ kind = "gap_closed"
 law = "attraction_up_at_full"
 slider = false
 keys = ["linear_motor.attraction_force_n"]
+
+# A web in wrinkles: the tension runs in the strips that are drawn tight, and only their width stretches (its mass is all there).
+[[wear]]
+part = "web"
+kind = "wrinkled"
+law = "web_width_carrying_at_full"
+slider = false
+needs_any = ["web_stretch"]
+keys = ["web.modulus_pa"]
+
+# A rail that has lost a support hangs over twice the span.
+[[wear]]
+part = "guide"
+kind = "rail_sag"
+law = "rail_stiffness_left_at_full"
+slider = false
+needs_any = ["beam_sag", "beam_vertical_mode"]
+keys = ["beam.bending_stiffness_nm2"]
+
+[[wear]]
+part = "linear_motor"
+kind = "gap_opened"
+law = "attraction_left_at_full"
+slider = false
+keys = ["linear_motor.attraction_force_n"]

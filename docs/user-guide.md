@@ -291,7 +291,7 @@ placeholder or a value no tag names, which a run with `--bands` tests at their b
 | `settling-angle` | `dwell_angle_error_peak_rad` | `ratings.settling_tolerance_rad` | rad |
 | `tracking` | `tracking_error_peak_m` | `ratings.tracking_tolerance_m` (no shipped config sets it) | m |
 | `tracking-angle` | `tracking_angle_error_peak_rad` | `ratings.tracking_tolerance_rad` (no shipped config sets it) | rad |
-| `gripper-hold` | the most the held part asks of a vacuum cup, m (a_z + g) + m |a_xy| / μ (with a vacuum `[gripper]`) | its hold A p_hold over `ratings.gripper_safety_factor` | N |
+| `gripper-hold` | the most the held part asks of a vacuum cup, m (a_z + g) + m \|a_xy\| / μ (with a vacuum `[gripper]`) | its hold A p_hold over `ratings.gripper_safety_factor` | N |
 | `brake-reserve` | torque at rest a holding brake holds against gravity, at the worst pose with payload (with `effects.holding_brake`) | the low end of the brake's torque over `safety.brake_reserve` | N m |
 | `belt-tension` | highest belt tension | `ratings.belt_max_tension_n` | N |
 | `belt-least-tension` | lowest belt tension | `ratings.belt_min_tension_n` | N |
@@ -460,7 +460,7 @@ The search runs every motor of the catalogue that is offered at the supply on th
 
 **Cost.** No catalogue file has a price, and Siemens publishes no list prices on a server that can be read automatically (its Industry Mall refuses such access). The installed weight stands in for the price: `cost_kg` is motor and gearbox times the number of motors that take the candidate (not those with a motor of their own, `[motor.<id>]` or `[parts.<id>]`), plus the axis where one of the catalogue is tried (`--axes`). Passing candidates are ranked by it, then by `mass_kg`. For a motor search on a fixed machine the two give the same order.
 
-**Parts list.** `sim-cli parts MACHINE` lists what the config names from the catalogue, one line per part: `part,part_number,count,maker,mass_kg,table,estimated`. `estimated` names what the maker does not print and the run takes from an estimate or the config. Weight and price are those of all pieces; the weight is empty where the catalogue has none (drives, and a belt, whose length no config has). `--prices FILE` adds the price of each line and says the total, or which parts your list lacks. The same table is in the sizing report and in the app under Config file (both without prices). A drive for two axes is counted once per motor. The shipped configs, but for the EXCT-30, name no part and have an empty list.
+**Parts list.** `sim-cli parts MACHINE` lists what the config names from the catalogue, one line per part: `part,part_number,count,maker,mass_kg,table,estimated`. `estimated` names what the maker does not print and the run takes from an estimate or the config. Weight and price are those of all pieces; the weight is empty where the catalogue has none (drives, and a belt, whose length no config has). `--prices FILE` adds the price of each line and says the total, or which parts your list lacks. `--report FILE.pdf` (or .html) writes the list as a report. The same table is in the sizing report and in the app under Config file (both without prices); Python has `parts`, MCP `parts_list`. A drive for two axes is counted once per motor. The shipped configs, but for the EXCT-30, name no part and have an empty list.
 
 **Your own parts.** Parts the catalogue does not have, or that you have better data of, go into a folder laid out as the catalogue is, with only the tables you add to:
 
@@ -517,6 +517,21 @@ $ sim-cli search t-gantry --config crates/machine-t-gantry/exct-30.toml --series
 | `tightest_utilisation` | Value over limit of that check |
 | `peak_torque_nm` | Highest peak torque of any motor of the machine; with `--motor-id` of that motor |
 | `winding_rise_k` | Highest settled winding rise of any motor; with `--motor-id` of that motor |
+
+**Other makers.** Since 14 November 2026 the catalogue has, beside Siemens, the servo motors and drives of eight more makers, every value from a public document of the maker (page or table in the table's metadata, no estimates). `--vendor all` tries them all together; the columns `vendor` and `supply` say whose a candidate is.
+
+| Maker | Motors, drives | Supplies | Pairing of motor and drive |
+| --- | --- | --- | --- |
+| Beckhoff | AM8000/AM8500, AX8000 and AX5000 | `beckhoff-400v`, `beckhoff-480v` | Not published: the smallest drive that carries the stall current |
+| B&R | 8LSA..-3, ACOPOS P3 | `br-400v` | From the 8LS manual |
+| Kollmorgen | AKM, AKM2G, AKD | `kollmorgen-240v`, `kollmorgen-400v` | AKM2G from the selection guide; AKM by stall current |
+| Lenze | MCS, m850, i950 | `lenze-400v` | From the selection tables |
+| Mitsubishi | HK-KT, HK-ST, MR-J5 | `mitsubishi-200v`, `mitsubishi-400v` | Combination table (standard torque) |
+| Rexroth | MS2N, ctrlX DRIVE | `rexroth-400v` | Not published: by stall current |
+| SEW | CMP, MOVIDRIVE system/modular | `sew-400v` | MOVIDRIVE system's motor-inverter assignment |
+| Yaskawa | SGM7J, SGM7A, SGD7S | `yaskawa-200v`, `yaskawa-400v` | Combination tables |
+
+What is missing and how the simulator fills the gaps (rated values SEW and Kollmorgen do not print, stall values Yaskawa and Mitsubishi do not print, the peak current of Mitsubishi's amplifiers, DC link data), the sources and the plausibility checks are in the [catalogue](catalogue.md#other-makers).
 
 Every candidate is simulated. Before 14 November the catalogue numbers were a screen first: the motor speed at the highest axis speeds against the shared rated speed, the rigid torque at the highest accelerations against the shared peak torque, every axis at its limits at once. That ruled out motors that pass every verdict (on EXCT-30 at 400 V 32 of 84, on the CoreXY 21), so the verdicts judge now: `motor-peak` against the torque-speed curve, `motor-speed` against the maximum speed. A candidate that cannot run (a part the config cannot take, a cycle refused) is listed with `NaN` and why. The error stream says how many candidates that were, with `--gearboxes` how many motors no gearbox of the series fits (they are tried with the config's own, `gearbox` empty), and how long the search took on how many cores.
 
@@ -1332,14 +1347,16 @@ payload. The tool pose is (x, y, z, c); paths are written `line,x,y,z,c`. The cy
 25 mm on the stroke, up, across 305 mm with the tool turned by 90°, down, up and back, the pick 20 mm above the place,
 so every axis moves on each traverse: 0.906 s.
 
-    $ sim-cli verdicts parallel-scara
-    motor-peak,1,0.4959,1.000,ok
-    gearbox-peak,1,137.4,347.0,ok
-    motor-peak,3,0.4585,1.000,ok
-    ...
-    settling,,0.0003347,0.0005000,ok
-    screw-speed,3,1513,5160,ok
-    singularity,,1.135,5.000,ok
+```text
+$ sim-cli verdicts parallel-scara
+motor-peak,1,0.4959,1.000,ok
+gearbox-peak,1,137.4,347.0,ok
+motor-peak,3,0.4585,1.000,ok
+...
+settling,,0.0003347,0.0005000,ok
+screw-speed,3,1513,5160,ok
+singularity,,1.135,5.000,ok
+```
 
 Every check passes, with `--bands` too. The plate carries 12.8 kg (the two units, the carriage and the payload) against
 the D2's 6.4 kg, so the axes accelerate at 30 m/s² instead of 50. Their gearboxes are the D2's SP100 now, and at 50
@@ -1347,8 +1364,10 @@ the D2's 6.4 kg, so the axes accelerate at 30 m/s² instead of 50. Their gearbox
 gearboxes at 225 N m of their T2B of 347 N m, motor 1 at 0.83 of its peak. Switch an axis off with `--set z_axis.enabled=false` or `--set tool_turn.enabled=false`, and give the cycle
 targets and `start.pose` with as many values, e.g.
 
-    $ sim-cli verdicts parallel-scara --set tool_turn.enabled=false --set 'start.pose=[0.1525,-0.5,0.075]' \
-        --set 'cycle.segment=[{target=[0.1525,-0.5,0.05],dwell_s=0.035,payload=false}, ...]'
+```text
+$ sim-cli verdicts parallel-scara --set tool_turn.enabled=false --set 'start.pose=[0.1525,-0.5,0.075]' \
+    --set 'cycle.segment=[{target=[0.1525,-0.5,0.05],dwell_s=0.035,payload=false}, ...]'
+```
 
 ### The wafer handler
 
@@ -1361,16 +1380,18 @@ swaps a 300 mm wafer between a load port and a chamber 90° apart at r = 0.55 m 
 chamber while rising, extend and settle, lower the wafer onto it, draw back, turn back while lowering, extend under the
 next wafer and settle, lift it, draw it back to r = 0.05 m: 7.76 s.
 
-    $ sim-cli verdicts wafer-handler
-    motor-peak,1,0.06877,1.000,ok
-    ...
-    settling,,0.00004754,0.0001500,ok
-    settling-angle,,0.0001133,0.0002000,ok
-    wafer-slip,,1.830,2.452,ok
-    effector-direction,,0.00001268,0.0005000,ok
-    elbow-band-slack,,0.06467,0.5000,ok
-    wrist-band-slack,,0.01172,0.5000,ok
-    singularity,,1.226,4.000,ok
+```text
+$ sim-cli verdicts wafer-handler
+motor-peak,1,0.06877,1.000,ok
+...
+settling,,0.00004754,0.0001500,ok
+settling-angle,,0.0001133,0.0002000,ok
+wafer-slip,,1.830,2.452,ok
+effector-direction,,0.00001268,0.0005000,ok
+elbow-band-slack,,0.06467,0.5000,ok
+wrist-band-slack,,0.01172,0.5000,ok
+singularity,,1.226,4.000,ok
+```
 
 The motors are lightly loaded: what limits the cycle is the wafer on its friction pads (`wafer.hold = "pads"`, μ 0.3),
 `wafer-slip`, its in-plane acceleration against μ g over the safety factor 1.2. Turning fast pushes the wafer outwards
@@ -2316,7 +2337,7 @@ belt.damping_n_s_m=200.0,m,178.9,64.3,11.43,1.602,253.5,,ok
 
 The default configs' velocity gains were chosen with it: at least 35° of phase margin and 6 dB of gain margin in every run of `--bands`, also with `--set effects.motor_friction=false --set effects.guide_friction=false` (friction damps the loop near standstill, as the measurement holds the machine, but not in a cruise). Found: T-gantry 0.04 N m s/rad, at least 46.2° and 8.38 dB, 35.7° and 7.42 dB with friction off, then 0.037 (22 November 2026), when the margins took the cycle's poses: 0.04 left 33.0° with friction off at the left with Z down, 0.037 at least 35.7° and 7.7 dB there; single axis 0.025, at least 50.3° and 10.83 dB, 39.1° and 10.05 dB with friction off (measured 17 November 2026 on the configs as shipped). The gain of 0.08 the configs had before left the T-gantry 12° and 2 dB (motor B hunted in its gearbox backlash in a cruise) and the single axis 1° and 0.3 dB (it went unstable with the belt at its stiffest bound). The EXCT-30 was tuned the same way, from 0.6 (34.9° and 6.6 dB, 29.6° and 5.8 dB with friction off) to 0.45: at least 48.8° and 9.36 dB, 40.6° and 8.61 dB with friction off (17 November). The figures for the earlier gains are from before 13 November, measured without the phase unwrapped. With the guides' bristle damping fading (`effects.bristle_damping_fade`, on as shipped since 13 December 2026) the least margins with friction on are lower, those with friction off unchanged: single axis 47.0° and 10.79 dB, T-gantry 45.9° and 9.09 dB (49.6° before), EXCT-30 46.3° and 9.35 dB (48.8° and 9.36 dB before); every run passes.
 
-**Finding the gains: `sim-cli tune`.** `tune MACHINE [--phase-margin DEG] [--gain-margin DB] [--no-notch]` does by program what the paragraph above did by hand. For each motor, in the order the machine lists them, it looks for the largest `drive.velocity_kp_nm_s_rad` at which the least phase margin and the least gain margin over all poses of the cycle (the start pose and every target of `cycle.segment`, as `margins` takes them) reach the targets (35° and 6 dB, the pair the shipped configs are held to) and the loop is stable at every pose (`result` `ok` in `margins`). It starts at the config's own gain, doubles or halves it up to eight times until the targets are met and missed, then bisects six times (1.1 % resolution): at most 15 measurements per motor, each measuring every motor at every pose, with friction as configured and again with motor and guide friction off (the switches `margins` is held to in the tests: `effects.motor_friction` and the first of `effects.guide_friction`, `joint_friction`, `winch_friction`, `dancer_friction` the config has; friction damps the loop near standstill but not in a cruise), so a gain has to meet the targets in both (the least margins in the table are over both passes, the pose of the second named `friction=off ...`; a config with friction off already is measured once). `drive.velocity_tn_s` stays. `drive.kv_1_s` stays at the config's own where the gain rises and is lowered where the gain falls, so that the position loop keeps its own margin Kp/J (Tn + 1/Kv) (the catalogue's retune does the same with a floor of 1.25); `tune` prints the rows of the keys it changed, and a motor's `--set` words are on the error stream. Motors act on each other through the mechanics, so after the last motor all motors are measured once more with all tuned gains set; a motor that misses the targets there is lowered by 20 % (at most four times) and named. The gains it prints are those of that last measurement. Where no gain meets the targets (or the joint check fails after four rounds) the rows say `FAIL`, the exit code is 1 and the gains are the best found. `--bands` is not part of it: the shipped gains were also held over the `[bounds]`, so a tuned gain can be higher than a shipped one; run `margins --bands` on the result (the single axis: `tune` gives 0.042 against the shipped 0.025, which keeps 50° and 10.8 dB over its bounds where 0.042 keeps 30° and 6.0 dB; the rotary knife 0.33 against 0.20, 26° and 5.4 dB over its bounds against 43° and 10.0 dB; those figures are from before 25 November 2026, when `tune` took friction as configured alone: the T-gantry's 0.049 and 0.051 against the shipped 0.037 left 33° with friction off, which is why the shipped gain is lower). The table has per key `before` and `after` and the least phase margin and gain margin over the poses before and after, each with the pose it occurs at; nothing is written to a file. Unlike `tuning`, which only measures one axis's step and frequency response, `tune` changes the gains and measures the loops. Notch: for each motor in turn, where the gain margin stops its gain (the next gain up misses the gain margin) at a resonance (the next gain's sensitivity peaks at a mode of the machine or up to 1.5 times above it), `tune` puts the notch (`effects.notch_filter`, `drive.notch_frequency_hz`) on the machine's mode that makes the peak (the highest mode `sim-cli modes` reports at or below it, at that pose; on the peak itself a notch lags the loop where it already turns), 0.7 times that frequency wide (the flying saw's hand-tuned ratio), searches the gain again and keeps the notch only where the gain is at least 15 % higher with it; the `--set` words then include the notch. `--no-notch` leaves it out. The switch belongs to the whole machine: where a notch is kept it is on, and every motor without one gets `drive.<id>.notch_frequency_hz=0` (0 Hz is no notch) in the `--set` words, which add a motor's own key where the config has none. The desktop app and the Python module do not have this yet.
+**Finding the gains: `sim-cli tune`.** `tune MACHINE [--phase-margin DEG] [--gain-margin DB] [--no-notch]` does by program what the paragraph above did by hand. For each motor, in the order the machine lists them, it looks for the largest `drive.velocity_kp_nm_s_rad` at which the least phase margin and the least gain margin over all poses of the cycle (the start pose and every target of `cycle.segment`, as `margins` takes them) reach the targets (35° and 6 dB, the pair the shipped configs are held to) and the loop is stable at every pose (`result` `ok` in `margins`). It starts at the config's own gain, doubles or halves it up to eight times until the targets are met and missed, then bisects six times (1.1 % resolution): at most 15 measurements per motor, each measuring every motor at every pose, with friction as configured and again with motor and guide friction off (the switches `margins` is held to in the tests: `effects.motor_friction` and the first of `effects.guide_friction`, `joint_friction`, `winch_friction`, `dancer_friction` the config has; friction damps the loop near standstill but not in a cruise), so a gain has to meet the targets in both (the least margins in the table are over both passes, the pose of the second named `friction=off ...`; a config with friction off already is measured once). `drive.velocity_tn_s` stays. `drive.kv_1_s` stays at the config's own where the gain rises and is lowered where the gain falls, so that the position loop keeps its own margin Kp/J (Tn + 1/Kv) (the catalogue's retune does the same with a floor of 1.25); `tune` prints the rows of the keys it changed, and a motor's `--set` words are on the error stream. Motors act on each other through the mechanics, so after the last motor all motors are measured once more with all tuned gains set; a motor that misses the targets there is lowered by 20 % (at most four times) and named. The gains it prints are those of that last measurement. Where no gain meets the targets (or the joint check fails after four rounds) the rows say `FAIL`, the exit code is 1 and the gains are the best found. `--bands` is not part of it: the shipped gains were also held over the `[bounds]`, so a tuned gain can be higher than a shipped one; run `margins --bands` on the result (the single axis: `tune` gives 0.042 against the shipped 0.025, which keeps 50° and 10.8 dB over its bounds where 0.042 keeps 30° and 6.0 dB; the rotary knife 0.33 against 0.20, 26° and 5.4 dB over its bounds against 43° and 10.0 dB; those figures are from before 25 November 2026, when `tune` took friction as configured alone: the T-gantry's 0.049 and 0.051 against the shipped 0.037 left 33° with friction off, which is why the shipped gain is lower). The table has per key `before` and `after` and the least phase margin and gain margin over the poses before and after, each with the pose it occurs at; nothing is written to a file. Unlike `tuning`, which only measures one axis's step and frequency response, `tune` changes the gains and measures the loops. Notch: for each motor in turn, where the gain margin stops its gain (the next gain up misses the gain margin) at a resonance (the next gain's sensitivity peaks at a mode of the machine or up to 1.5 times above it), `tune` puts the notch (`effects.notch_filter`, `drive.notch_frequency_hz`) on the machine's mode that makes the peak (the highest mode `sim-cli modes` reports at or below it, at that pose; on the peak itself a notch lags the loop where it already turns), 0.7 times that frequency wide (the flying saw's hand-tuned ratio), searches the gain again and keeps the notch only where the gain is at least 15 % higher with it; the `--set` words then include the notch. `--no-notch` leaves it out. The switch belongs to the whole machine: where a notch is kept it is on, and every motor without one gets `drive.<id>.notch_frequency_hz=0` (0 Hz is no notch) in the `--set` words, which add a motor's own key where the config has none. The app has it on the Commissioning tab (Tune the loops: the margins, with or without a notch, and a button that takes the result into the config), Python has `tune`, MCP `tune_loops`.
 
 **The step response as a trace:**
 
@@ -2423,7 +2444,7 @@ sim-cli parameters t-gantry --config crates/machine-t-gantry/exct-30.toml
 motor,key,value,unit,parameter,name,parameter_value,parameter_unit,basis
 ```
 
-The columns `motor,key,value,unit` are the config's; `parameter,name,parameter_value,parameter_unit` the drive's (the name as the Siemens document prints it); `basis` is `printed` where the parameter's quantity and unit are the document's and the conversion only changes the unit (Nms/rad stays, 0.02 s is 20 ms), `derived` where the relation is worked out here from what the document prints, and `none` where there is no parameter (the parameter columns are empty; a number is never guessed). The family comes from the config's drive part: an S210 converter of `converters_s210.csv` or an S120 Motor Module of `motor_modules_s120.csv` (`--drive`, or `[parts] drive`); `--family s120|s210` names it where the config has none. A config without a catalogue drive, or with another maker's, is refused with a message that names the two families (the S210 New generation, the 6SL5310 converters, is not in the document and is refused too). Rotary servo motors only: a linear motor's gains have other units (N s/m), a stepper or an induction motor has no such cascade. A setting whose effect is off in the config (the notch, the speed filter, the monitoring settings) was not used by the simulation and has no row. One line on the error stream says that the list is an aid to be checked against the drive's own firmware version: the numbers come from Siemens' SINAMICS S120/S150 List Manual 07/2018 (LH1) and the S210 Operating Instructions 09/2022, the pages are in `catalog/siemens/parameters_s120.meta.toml` and `parameters_s210.meta.toml`.
+The columns `motor,key,value,unit` are the config's; `parameter,name,parameter_value,parameter_unit` the drive's (the name as the Siemens document prints it); `basis` is `printed` where the parameter's quantity and unit are the document's and the conversion only changes the unit (Nms/rad stays, 0.02 s is 20 ms), `derived` where the relation is worked out here from what the document prints, and `none` where there is no parameter (the parameter columns are empty; a number is never guessed). The family comes from the config's drive part: an S210 converter of `converters_s210.csv` or an S120 Motor Module of `motor_modules_s120.csv` (`--drive`, or `[parts] drive`); `--family s120|s210` names it where the config has none. A config without a catalogue drive, or with another maker's, is refused with a message that names the two families (the S210 New generation, the 6SL5310 converters, is not in the document and is refused too). Rotary servo motors only: a linear motor's gains have other units (N s/m), a stepper or an induction motor has no such cascade. A setting whose effect is off in the config (the notch, the speed filter, the monitoring settings) was not used by the simulation and has no row. One line on the error stream says that the list is an aid to be checked against the drive's own firmware version: the numbers come from Siemens' SINAMICS S120/S150 List Manual 07/2018 (LH1) and the S210 Operating Instructions 09/2022, the pages are in `catalog/siemens/parameters_s120.meta.toml` and `parameters_s210.meta.toml`. The app shows the same list under Config file (Drive parameters for commissioning), Python has `parameters`, MCP `drive_parameters`.
 
 | Config key | S120 servo | S210 | Conversion |
 | --- | --- | --- | --- |
@@ -2644,9 +2665,24 @@ Limits for this task:
 - A sweep with a small amplitude finds no dip when friction is on. A sweep at 0.05 N m gives `No stiffness fitted: the measured sweep or the config's own shows no dip with both flanks inside the swept range.` That is a failure like any other: `fit` ends with exit code 2, after writing what a trace gave. The sweep also has to contain the dip and both its flanks. Its frequencies have to be above zero.
 - All of this was tested on traces the simulator made, with added noise. No trace of a real drive has been read.
 
-**Vendor traces.** `replay`, `fit` and `identify` take `--map FILE` beside `--trace FILE`: a mapping that says which signals of an export of a SINAMICS (Startdrive), TwinCAT Scope or CODESYS trace, or of any CSV, are the position setpoint, position, speed, torque and torque setpoint, and how to convert their units (LU, increments, mm, 1/min, %, ‰) to rad, rad/s and N m at the motor shaft. A template is in [datasets/template/map.toml](../datasets/template/map.toml).
+**Vendor traces.** `replay`, `fit` and `identify` take `--map FILE` beside `--trace FILE`: a mapping that says which signals of an export of a SINAMICS (Startdrive), TwinCAT Scope or CODESYS trace, or of any CSV, are the position setpoint, position, speed, torque and torque setpoint, and how to convert their units (LU, increments, mm, 1/min, %, ‰) to rad, rad/s and N m at the motor shaft. Read are:
 
-**Identification without a config.** `sim-cli identify --trace FILE --map FILE` fits one motor's drive train from its own trace: total inertia, viscous, Coulomb and (where the trace shows it) Stribeck friction, the LuGre presliding stiffness, a constant torque, and the lag and dead time from torque setpoint to torque and from position setpoint to position. With `--from HZ --to HZ` (a trace with a noise excitation), `--sweep FILE` or `--step-from S` (a torque step) also stiffness and damping between motor and load as a two-mass model. Every value with its standard error and 95 % interval, and how well each model reproduces the trace. Which test moves to record, at which sample rate, and how to read the result: [Measuring a drive train](measurement-procedure.md). Measured datasets are published in [datasets/](../datasets/README.md) and checked with `sim-cli check-dataset DIR`.
+| Format | Export | What it rests on |
+| --- | --- | --- |
+| `sinamics` | Trace in Startdrive / TIA Portal, "Export measurement" as CSV | Siemens does not describe the layout of the CSV file; it is assumed. Its own format `.ttrecx` is not described and is not read. |
+| `twincat` | TwinCAT 3 Scope View, export as CSV with the full header | The layout of real exports of Scope 3.4. `.svdx` is not described and is not read. |
+| `codesys` | CODESYS trace as `.trace`, `.txt` or `.trace.csv` | Real exports of an environment built on CODESYS V3.5 SP20. |
+| `csv` | any other table | |
+
+Separators (comma, semicolon, tab) and a decimal comma are recognised, and so are units in `[..]` or `(..)` after the name, a line of units, header lines above the table, counters that wrap (`wrap`), and signals with a sample time or a time offset of their own (`time_offset_s`). A template with one block per format is in [datasets/template/map.toml](../datasets/template/map.toml).
+
+**Identification without a config.**
+
+```text
+sim-cli identify --trace trace.csv --map map.toml --out report.csv --overlay compare.csv
+```
+
+fits one motor's drive train from its own trace: total inertia, viscous, Coulomb and (where the trace shows it) Stribeck friction, the LuGre presliding stiffness, a constant torque, and the lag and dead time from torque setpoint to torque and from position setpoint to position. With `--from HZ --to HZ` (a trace with a noise excitation), `--sweep FILE` or `--step-from S` (a torque step) also stiffness and damping between motor and load as a two-mass model. Every value with its standard error and 95 % interval, and how well each model reproduces the trace. Which test moves to record, at which sample rate, and how to read the result: [Measuring a drive train](measurement-procedure.md). Measured datasets are published in [datasets/](../datasets/README.md) and checked with `sim-cli check-dataset DIR`.
 
 ### How exact is my model?
 
@@ -2813,7 +2849,7 @@ Fault: no drive monitor tripped on it
 
 `--fault PART:KIND[:SEVERITY[:START_S]]` (severity 1 and start 0 where left out; it may repeat) injects the fault. It is an entry of the config's `[[fault]]` list: faults of one part and kind there and those of `[maintenance]` all act together (two friction faults multiply), whatever their order. The report names, per fault, the monitor that caught it and how long after the start, or says none did. A fault the machine cannot take stops the run with the reason and changes nothing. The severity is 0 (healthy) to 1 (as bad as the kind goes) and the law that turns it into a change of the part is in [`faults.toml`](../crates/sim-components/faults.toml) and `wear.toml`, replaced per config by `[fault_law.NAME]`; the shipped laws are estimates, see [what is not validated](validation.md#what-is-not-validated).
 
-**What tells a fault.** `sim-cli diagnose MACHINE --fault ...` runs two passes of the cycle with the faults and without them and names the signal that differs most (each motor's torque, current, speed and following error, each axis's position; the RMS of the difference over the healthy signal's range), and where in it to look: a pattern in a motor's load that comes back so many times per revolution, with its frequency at the run's top speed, or a stretch of the travel where the load differs every time the axis passes. Where the fault has a geometry of its own (a bearing's ball pass, a dent's place) the last lines give what it predicts, to compare. That geometry is an example (`[fault_law]`: a 6205 bearing, a planetary stage with an 18-tooth sun), not the part in your machine: enter yours before you compare it with a measured spectrum. In the app the button Diagnose in the Faults section does the same.
+**What tells a fault.** `sim-cli diagnose MACHINE --fault ...` runs two passes of the cycle with the faults and without them and names the signal that differs most (each motor's torque, current, speed and following error, each axis's position; the RMS of the difference over the healthy signal's range), and where in it to look: a pattern in a motor's load that comes back so many times per revolution, with its frequency at the run's top speed, or a stretch of the travel where the load differs every time the axis passes. Where the fault has a geometry of its own (a bearing's ball pass, a dent's place) the last lines give what it predicts, to compare. That geometry is an example (`[fault_law]`: a 6205 bearing, a planetary stage with an 18-tooth sun), not the part in your machine: enter yours before you compare it with a measured spectrum. In the app the button Diagnose in the Faults section does the same, in Python `diagnose`, over MCP `diagnose_faults`; `--report FILE.pdf` (or .html) writes it as a report. No recording of a real machine is read: for that there are `replay` and `identify`.
 
 ```text
 $ sim-cli diagnose single-axis --fault bearing:inner_race
@@ -2826,9 +2862,15 @@ Next: motor.m.current (RMS: healthy 4.4621e-1 A, faulty 5.9613e-1 A, difference 
 
 If neither a pattern nor a place stands out it says so: a change of level (more friction, a weaker motor) has none, a load that changes in some other way is called not clear, and one below what a drive reads its current to too small. A motor that turns only a revolution or two in the cycle (a delta's arms) seldom shows a pattern; a longer or steady move shows it better. Two axes that move together cannot be told apart by place, and a fault whose tooth comes round once in the whole travel looks like a place. It compares a simulation with itself; on a real machine the healthy run is a measurement taken when it was new.
 
-**Faults at one place.** A dent in the rail, dirt, a broken belt cord, a rack tooth: `--set 'fault=[{part="guide", kind="dent", position_m=0.3}]'` says where along the axis; without `position_m` it is the middle of the travel.
+**Faults at one place.** A dent in the rail, dirt, a broken belt cord, a rack tooth: `--set 'fault=[{part="guide", kind="dent", position_m=0.3}]'` says where along the axis; without `position_m` it is the middle of the travel. `belt:bald_spot` (a stretch without teeth, which slips only on the pulley) and `belt:tracking_off` (a belt that runs off to its flange) take it too.
 
-**Loose parts.** `pulley:slip`, `pinion:slip`, `coupling:slip` and `gearbox:teeth_stripped` pass a limited torque and slide above it; `clamp:slip` lets the belt out at the carriage, `web:slip` floats the web over the winder's roller. `pulley:bore_wear`, `screw:nut_loose`, `screw:bearing_play` and `joint:pin_wear` are play. What has slipped stays slipped: the motor's encoder does not see it, so the tool ends beside its target until the axis is homed again (`load_encoder` sees it). The heat of the sliding is the energy budget's row `fault`. `--fault pulley.a:slip:0.5` loosens one drive only. The values at severity 1 are estimates in [the config reference](config-reference.md#fault-fault_options-and-fault_law).
+**Belts, guides and screws that are not true.** `belt:flange_rub`, `belt:contaminated`, `idler:runout` and `screw:bent` show in the motor's torque or in the carriage's place, a bent screw only near its critical speed. `guide:play` and `guide:rail_bowed` show across the travel, on the axes the guide carries; a machine with one linear axis refuses them. `gearbox:ratcheting` lets a strain wave gear jump whole teeth under too much torque.
+
+**Motors, drives and the supply.** `motor.m:turn_short`, `motor.m:transistor_open`, `motor.m:hall_stuck`, `motor.m:current_offset` and, on an induction motor, `motor.m:rotor_bar_broken` make the torque swing with the motor's electrical angle; `sim-cli diagnose` names the order the pole pairs give. `motor.m:ground_short` switches the drives off at once. `motor.m:drive_fan_stopped` takes minutes to show. `brake:engages_late` lets a vertical axis fall before it holds. `supply:phase_loss`, `supply:mains_high`, `supply:regen_failed`, `dc_link:resistor_undersized` and `dc_link:resistor_fouled` need the DC link simulated (`effects.dc_link`); a fault that lacks its effect names it.
+
+**Sensors, switches and the control's clock.** `load_encoder:dirt` puts the axis off beyond the dirty place. `reference_switch.x:moved` puts it off everywhere, from the next homing on (the start, or an enable); with `reference_switch.x:lost` the drives stay off. `limit_switch.x:lost` lets an axis run on, and needs the switches in the config (`limit_switch.overtravel_m`). `motor.m:temperature_sensor_low` needs a trip to miss (`drive.motor_temperature_trip_rise_k`). `fieldbus:plc_slow`, `fieldbus:clock_drift` and `motor.m:sync_lost` make the setpoints late. On the winder `dancer:sensor_drift` moves the dancer off its middle.
+
+**Loose parts.** `pulley:slip`, `pinion:slip`, `coupling:slip` and `gearbox:teeth_stripped` pass a limited torque and slide above it; `clamp:slip` lets the belt out at the carriage, `clamp:plate_loose` lets its plate slide between its screws, `web:slip` floats the web over the winder's roller. `pulley:bore_wear`, `screw:nut_loose`, `screw:bearing_play` and `joint:pin_wear` are play. What has slipped stays slipped: the motor's encoder does not see it, so the tool ends beside its target until the axis is homed again (`load_encoder` sees it). The heat of the sliding is the energy budget's row `fault`. `--fault pulley.a:slip:0.5` loosens one drive only. The values at severity 1 are estimates in [the config reference](config-reference.md#fault-fault_options-and-fault_law).
 
 **Wear of the whole machine.** `maintenance.level` (0 well kept, 1 neglected) or `maintenance.hours` (the age; 20 000 h is a life) puts every kind of wear the machine has values for at that severity at once. A neglected machine draws more energy for the same cycle and ends up further from its setpoints.
 
@@ -2951,7 +2993,7 @@ cargo build --release -p sim-fmi                                   # the FMU's b
 sim-cli fmu t-gantry --config crates/machine-t-gantry/exct-30.toml --out exct30.fmu
 ```
 
-`fmu` writes the machine with its config (the default, or `--config`, `--motor`, `--supply`, `--gearbox` and `--set` as for every command) as an FMI 2.0 Co-Simulation FMU. The FMU runs the same simulation as `sim-cli run`: drives, controller, every switched-on effect. Import it in Simulink (FMU block), OpenModelica (`File > Import > FMU`, or `importFMU`), Dymola (`File > Import > FMU`) or any other FMI 2.0 tool; a controller or PLC model there sends the position setpoints and reads back the signals. FMI 2.0 is the default because every one of those tools imports 2.0 Co-Simulation; `--fmi 3` writes an FMI 3.0 Co-Simulation FMU instead, with the same variables and the binaries under `binaries/<architecture>-<system>` (for example `binaries/x86_64-windows`). [FMI export](fmi.md) describes both versions, the FMU state, the derivatives, why there is no Model Exchange, how the FMUs were validated and how to import them.
+`fmu` writes the machine with its config (the default, or `--config`, `--motor`, `--supply`, `--gearbox` and `--set` as for every command) as an FMI 2.0 Co-Simulation FMU. The FMU runs the same simulation as `sim-cli run`: drives, controller, every switched-on effect. Import it in Simulink (FMU block), OpenModelica (`File > Import > FMU`, or `importFMU`), Dymola (`File > Import > FMU`) or any other FMI 2.0 tool; a controller or PLC model there sends the position setpoints and reads back the signals. FMI 2.0 is the default because every one of those tools imports 2.0 Co-Simulation; `--fmi 3` writes an FMI 3.0 Co-Simulation FMU instead, with the same variables and the binaries under `binaries/<architecture>-<system>` (for example `binaries/x86_64-windows`). The app's button FMU… (tab Config file) writes the same FMU, in the background, and the Asset Administration Shell with it. [FMI export](fmi.md) describes both versions, the FMU state, the derivatives, why there is no Model Exchange, how the FMUs were validated and how to import them.
 
 What is in the FMU:
 
@@ -3090,6 +3132,77 @@ The window has a bar on top (machine, language, run controls, units, theme and t
 | Loop response: Measure the velocity loops | Measures every motor's velocity loop as `sim-cli margins` does (the same measurement, refined around resonances), in the background on a copy of the machine: a progress bar counts the points measured of those planned (the refinement adds to them), and "Cancel" stops it. Per motor (picked at the top): crossover, phase margin, gain margin and peak sensitivity, green where the loop is stable and red where not; a Bode plot of magnitude and phase with the open loop L, the closed loop T = L / (1 + L) and the plant from the motor's air-gap torque to its speed (in dB of 1 rad/s per N m: the mechanics with friction, without current loop, filters and delays), the phase margin marked at the crossover and the gain margin where the phase crosses −180°, the machine's resonances at the start pose as grey dotted lines, and the input shaper's frequencies (amber) and the notch filter's (pink) dashed where they are on; under it the Nyquist plot of L where \|L\| is at most 4, with the critical point −1 and the unit circle. With friction on, the plant leads at low frequencies: at a tenth of the rated torque the friction's bristles hold the axis like a spring (the single axis +47° at 10 Hz); without friction it lags by 90°, an inertia |
 | Scope plots | One plot per quantity, one line per axis or motor; a motor has one colour in every plot of the app (the scopes, the operating points, the sweep, the runs). Setpoints are dashed in the colour of their actual value. Shared time axis and cursor; min, max, span and RMS per trace, the names in their colours below the plot (no legend over the lines); units switch to mm and µm by themselves unless rpm or mm is picked in the top bar. A long window is drawn with the lowest and highest sample of each of 3000 stretches, so a peak one sample wide still shows |
 
+### Settings, shortcuts and where files go
+
+**Settings** (the cog in the top bar, or Ctrl+,) has the text size from 85 % to 250 %, a second palette for colour blindness, the decimal
+comma for other programs, and the folders. All of it is kept in `settings.toml`.
+
+**Files.** Recordings go to `Kinematics Simulation` in your videos folder, exports and reports to the same name in your documents, as the
+system names these folders; "Other folder…" picks one of your own for both, and "Back to the usual folders" undoes that. The file dialogs
+start there, and a message about a written file has an "Open folder" button. A folder that cannot be written to is said, and nothing is
+recorded. If the app is started from its own folder, as the installed shortcut does, a file name typed without a folder means your documents.
+
+**Numbers.** In German the window shows a decimal comma. Every number field takes 1,5 and 1.5 in both languages, and thousands with a space
+(1 234.5), or 1.234,5 and 1,234.5. What could be two numbers is refused with a message, and the old value stays: 1.234 in the
+German window, 1,234 in the English one. Config and machine files, and "Set a value" with a list or a text, are TOML and keep the point. "Decimal
+comma in CSV files and copied text" is for an Excel set to German: 1,5 and semicolons between the columns. A trace written like that is read again.
+
+**Copying.** Ctrl+C, Ctrl+X and Ctrl+V work in every text field. "Copy table" under a table, "Copy" at the messages, and "Copy all values" and
+"Copy values here" (right click on a plot) copy text with tabs, which a spreadsheet puts into its cells.
+
+**Keys.** F1 lists them. In a text field the keys belong to the field.
+
+| Key | Does |
+| --- | --- |
+| Ctrl+S, Ctrl+Shift+S | Save the config to its file; save it to another one |
+| Ctrl+O, Ctrl+N | Open a file; New machine… |
+| Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z | Undo, redo |
+| Space | Run or pause; while the timeline shows the past: play or stop |
+| Esc | Close a dialog; else let go of what is picked |
+| F1, Ctrl+, | Help, settings |
+| Tab, Shift+Tab, Enter, arrows | To the next control and back, press it, change a slider |
+| Left, right | One recorded picture back or on, with the mouse over the 3D view |
+
+**Without telling colours apart.** The verdicts carry a sign beside their colour (✔ passes, ⚠ close to its limit or to be looked at,
+✖ over its limit), in the panels and in the 3D view. "Colours for colour blindness" picks ten colours that stay apart with red, green or blue
+blindness as well, and puts a shape on every line of the plots and beside its name. Every control has a name for a screen reader
+(tested in the panels' accessibility tree; not tried with a screen reader yet).
+
+**After a crash.** What you changed and did not save is kept as a draft two seconds after you stop changing it, and every 15 seconds while you
+go on. A proper end leaves none. After a crash the next start offers it: "Restore" opens the work as it was, not yet saved; "Discard" deletes
+it; "Later" asks again next time. Your own file is never written to. A crash also writes a log with version, system, machine, the last
+actions and where it happened; names of your folders are left out as far as possible, but read it before you send it to anybody. Drafts and logs are in the folder of the
+settings, not in the one for exports ("Drafts and crash logs" in the settings opens it). A calculation that crashes in the background is told and logged,
+and the app goes on. A crash inside a system driver leaves no log; the draft is there all the same.
+
+**From a terminal.** `sim-app --help` and `sim-app --version` print and end. On Windows the app opens no console window; started from a terminal it
+writes to that one. If it cannot start, it says so there, or in a message box where there is no terminal.
+
+### Cursors, formulas and a window for the plots
+
+**Cursors.** Tick "Cursors" in the scopes' bar: two lines, A and B, stand in every plot. Drag them, type their times, or right click a plot and take
+"Cursor A here". Under each plot stand for each line the value at A and at B, the difference, the slope, and between the two the lowest and highest value,
+mean, RMS and integral ("Copy table" beside the times takes those of all lines). They are worked out from every sample, not from the points drawn, with straight lines from sample to sample. While the
+simulation runs the cursors stay at their times, and once these have left the window the figures are "–": freeze the scopes first.
+
+**Formulas.** Tick "Formulas" and "Add a formula": a name and a text such as
+
+```text
+motor.a.torque * motor.a.speed
+mean(axis.x.following_error; 1) * 1000
+integral(max(motor.a.torque * motor.a.speed; 0))
+```
+
+"Insert" lists the functions and the machine's signals. There are `+ - * / ^`, brackets, `pi`, and `abs sqrt sin cos tan asin acos atan exp ln sign min max`,
+by time `derivative` and `integral` (from the left edge of the window), and `mean(value; seconds)`, the mean over so many seconds about each
+moment. Two values are parted by a semicolon. Signals are in SI units, whatever the plots show. The unit is worked out too: torque times
+speed is W, its integral J. Metres added to newtons, or a function that does not exist, is an error named with its place, and marked in the text. A moment
+without a value (the root of a negative number) is left out of the line. Formulas are kept in the settings for every machine; one that
+names a signal the machine shown does not have says so and draws nothing. They are the last columns of "Export CSV".
+
+**A window for the plots.** "Own window" in the scopes' bar moves the plots to a second window, for another screen. Everything in it works as
+before. Closing it, or "Bring them back", puts them under the view again. While it is closed it costs nothing.
+
 ### Build a machine without text
 
 Start with "New machine…" and open "Schematic…" or "Build on in 3D". Both change the same machine file, and what you change in one is
@@ -3134,7 +3247,7 @@ recalculated by a test. A lesson is a file in `lessons/` with its texts in the a
 
 ![The corner path on the T-gantry coloured by its path error, the worst point read out](images/app-coloured-path.png)
 
-**Workspace map by acceleration** (Path tab). The map, for every machine that tells the condition number of its kinematics (the deltas, the parallel SCARA, the arms in tool space, the hexapod, the cable robots; the linear delta since 15 November 2026), is coloured by the condition number or by the largest acceleration the motors can give the tool there in its worst direction: with T = A a + g the rigid model's motor torques, motor k holds |g_k| + |A_k . d| a up to its peak torque, so the acceleration in every direction is the smallest (T_peak,k - |g_k|) / |A_k| (the weight is held). Dark where the machine does best, light where it does worst, for both. The pointer shows both numbers. `sim-cli workspace MACHINE [--z V] [--points N]` writes the map as CSV: the first two axes, condition number, whether the machine goes there, acceleration in m/s². The slice is at `--z`, the value of the third axis in its unit (a `--z` outside its range is refused), named on the error stream (`Workspace map: the slice at ry = 0.0000 rad` on the tripod). The two columns carry the axes' ids, with the unit where it is not m: `x,y` on a machine moving its tool in x, y and z, `z,rx_rad` on the tripod, whose map is its height against a tilt (before 13 December 2026 those columns were called x and y, and `--z` a height). The map's other axes (beyond the first three) stand at the middle of their ranges, as the app's (`shapes::slice_pose`). At the linear delta's centre both numbers are those of the hand calculation (`the_workspace_map_has_the_hand_calculated_condition_and_acceleration_at_the_linear_deltas_centre`).
+**Workspace map by acceleration** (Path tab). The map, for every machine that tells the condition number of its kinematics (the deltas, the parallel SCARA, the arms in tool space, the hexapod, the cable robots; the linear delta since 15 November 2026), is coloured by the condition number or by the largest acceleration the motors can give the tool there in its worst direction: with T = A a + g the rigid model's motor torques, motor k holds |g_k| + |A_k . d| a up to its peak torque, so the acceleration in every direction is the smallest (T_peak,k - |g_k|) / |A_k| (the weight is held). Dark where the machine does best, light where it does worst, for both. The pointer shows both numbers. `sim-cli workspace MACHINE [--z V] [--points N]` writes the map as CSV: the first two axes, condition number, whether the machine goes there, acceleration in m/s². `--report FILE.pdf` (or .html) writes the share of the travel range reached, the worst condition number and the least acceleration; Python has `workspace`, MCP `workspace_map`. The slice is at `--z`, the value of the third axis in its unit (a `--z` outside its range is refused), named on the error stream (`Workspace map: the slice at ry = 0.0000 rad` on the tripod). The two columns carry the axes' ids, with the unit where it is not m: `x,y` on a machine moving its tool in x, y and z, `z,rx_rad` on the tripod, whose map is its height against a tilt (before 13 December 2026 those columns were called x and y, and `--z` a height). The map's other axes (beyond the first three) stand at the middle of their ranges, as the app's (`shapes::slice_pose`). At the linear delta's centre both numbers are those of the hand calculation (`the_workspace_map_has_the_hand_calculated_condition_and_acceleration_at_the_linear_deltas_centre`).
 
 ![The linear delta's workspace map by the acceleration in the worst direction](images/app-workspace-acceleration.png)
 

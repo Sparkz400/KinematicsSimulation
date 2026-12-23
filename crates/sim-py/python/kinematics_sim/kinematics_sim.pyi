@@ -293,6 +293,66 @@ def faults(config: Config) -> dict[str, list[Any]]:
     """Every part and kind of fault the machine takes: part, kind, ok (the config takes it) and reason (why not, else "").
     Inject one with `config["fault"] = [{"part": ..., "kind": ..., "severity": 1.0, "start_s": 0.5}]`."""
 
+def diagnose(config: Config, *, report: str | None = None, lang: Literal["en", "de"] = "en") -> dict[str, Any]:
+    """Which signal shows the config's faults best and where in it to look, from the cycle with them and without them:
+    signals (columns signal, unit, healthy, faulty, difference, share), place (kind "turning" with motor, order, hz,
+    amplitude_nm, share; "along" with axis, unit, from, to, share; "everywhere", "unclear", "too-small", "nothing"),
+    expected (what the fault's geometry says), tripped_s, parted_s, compared_s, sentences. `report` writes .pdf or .html.
+    ValueError where the config has no fault."""
+
+def workspace(
+    config: Config, *, z: float | None = None, points: int = 61, report: str | None = None,
+    lang: Literal["en", "de"] = "en",
+) -> dict[str, Any]:
+    """The workspace map at `z` of the third axis (default the middle of its range), `points` (2 to 1001) nodes a side: x, y,
+    and per node (y first) condition (inf out of reach), goes and acceleration_m_s2 (what the motors' peak torque gives in
+    the worst direction); z, axes, units, rated_condition; over the travel range reached_share, worst_condition,
+    above_rated_share, least_acceleration_m_s2, most_acceleration_m_s2. ValueError for a machine without such a map."""
+
+def parts(
+    config: Config, *, prices: str | None = None, report: str | None = None, lang: Literal["en", "de"] = "en"
+) -> dict[str, Any]:
+    """The catalogue parts the config names: part, part_number, count, maker, mass_kg (of all pieces, NaN where unknown),
+    table, estimated (what the maker does not print), with `prices` (a price list's text) price; and total (mass_kg,
+    mass_missing, price, currency, price_missing; price None where one is missing)."""
+
+def transmission(
+    config: Config, *, key: Literal["gearbox.ratio", "geometry.pulley_radius_m"] = "gearbox.ratio",
+    low: float | None = None, high: float | None = None, count: int = 9, gearboxes: str | None = None,
+) -> dict[str, Any]:
+    """The gear ratio or pulley radius from `low` to `high` (half to twice the config's), each on the cycle: kind, value,
+    gearbox, torque_per_acceleration, inertia_ratio, cycle_s, passes, tightest_check, tightest_utilisation; classic (the
+    least torque per acceleration), best and torque_unit. `gearboxes`: a series whose gearboxes are tried around the best."""
+
+def compare_kinematics(
+    task: str,
+    machines: Sequence[str | Config],
+    *,
+    supply: str | None = None,
+    vendor: str | None = None,
+    series: str = "",
+    gearboxes: str | None = None,
+    drives: Literal["paired", "neighbours", "all"] = "paired",
+    rank_by: str = "cost",
+) -> dict[str, Any]:
+    """One task (a task file's text) on several machines (ids or configs), the catalogue searched on each: per machine
+    refused, meets, passes, motor, gearbox, drive, supply, cost_kg, cycle_s, target_s, energy_j, tightest_check, ..."""
+
+def tune(
+    config: Config, *, phase_margin_deg: float | None = None, gain_margin_db: float | None = None, notch: bool = True
+) -> dict[str, Any]:
+    """Per motor the largest velocity gain that keeps the margins (35 degrees, 6 dB) at every pose of the cycle: motor,
+    kp_before, kp_after, kv_before, kv_after, phase_before_deg, gain_before_db, phase_after_deg, gain_after_db, met,
+    lowered_together; all_met, notches (columns), settings (`path=value` words) and the tuned config."""
+
+def parameters(config: Config, *, family: Literal["s120", "s210"] | None = None) -> dict[str, Any]:
+    """The drive settings with the SINAMICS parameter of each: motor, key, value, unit, parameter, name, parameter_value
+    (NaN where none is known), parameter_unit, basis. Check each number against the drive's own firmware version."""
+
+def upgrade_text(text: str) -> tuple[str, list[str]]:
+    """The text of a config, machine, task, project or line file of an earlier version as this one has it, and what
+    changed (empty: it is up to date)."""
+
 def fault_run(
     config: Config,
     *,

@@ -74,7 +74,7 @@ pub fn draw_solids(
         let colour = match link {
             None => own.with_luminance(0.6),
             Some(0) => Color::srgb(0.35, 0.37, 0.4),
-            Some(k) => palette(ui::PALETTE[(k - 1) % ui::PALETTE.len()]),
+            Some(k) => palette(ui::colours()[(k - 1) % ui::colours().len()]),
         };
         if materials.get(material).is_some_and(|m| m.base_color != colour)
             && let Some(mut m) = materials.get_mut(material)
@@ -91,7 +91,7 @@ pub fn draw_solids(
                 let (p, n) = (face.positions[i as usize], face.normals[i as usize]);
                 at(links[s].unwrap_or(0), std::array::from_fn(|c| f64::from(p[c]) + 2e-4 * f64::from(n[c])))
             });
-            gizmos.linestrip([corner[0], corner[1], corner[2], corner[0]], palette(ui::ACTUAL));
+            gizmos.linestrip([corner[0], corner[1], corner[2], corner[0]], palette(ui::measured()));
         }
     }
     let [low, high] = state.bounds.map_or([Vec3::ZERO, Vec3::ONE], |(l, h)| [l, h]);
@@ -99,7 +99,7 @@ pub fn draw_solids(
     for (k, joint) in work.plan.joints.iter().enumerate() {
         let size = joint.axis.iter().map(|a| a * a).sum::<f64>().sqrt().max(1e-12);
         let end = |by: f64| at(k, std::array::from_fn(|i| joint.origin[i] + by * joint.axis[i] / size));
-        gizmos.arrow(end(-long), end(long), palette(ui::PALETTE[k % ui::PALETTE.len()]));
+        gizmos.arrow(end(-long), end(long), palette(ui::colours()[k % ui::colours().len()]));
     }
     if let Some(tool) = work.plan.tool {
         gizmos.sphere(Isometry3d::from_translation(at(work.plan.joints.len(), tool)), 0.03 * long as f32, Color::WHITE);

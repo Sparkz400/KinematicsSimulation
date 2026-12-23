@@ -3,6 +3,7 @@
 //! `SIM_APP_SETTINGS` points. Nothing here reads the environment or the disk of its own accord, so that the tests
 //! and the developer hooks can keep clear of the user's file (`path`).
 
+use crate::formula::Formula;
 use crate::model::Message;
 use std::path::{Path, PathBuf};
 
@@ -17,7 +18,16 @@ pub struct Settings {
     pub view_controls: Option<bool>,
     pub rpm: Option<bool>,
     pub mm: Option<bool>,
+    /// Files for other programs, and what is copied, have a decimal comma.
+    pub comma: Option<bool>,
     pub speed: Option<f64>,
+    /// How large the window's text is, 1 as made; and the colours that tell apart for the colour blind too.
+    pub text_size: Option<f64>,
+    pub distinct: Option<bool>,
+    /// Where recordings, exports and reports go, in place of the system's own folders for them (`places`).
+    pub folder: Option<String>,
+    /// The user's formulas over the scopes' signals.
+    pub formulas: Option<Vec<Formula>>,
     /// The config or machine file last opened or saved, and the id of the machine that was shown.
     pub config_file: Option<String>,
     pub machine: Option<String>,
@@ -42,13 +52,26 @@ impl Settings {
         let text = |key: &str| table.get(key).and_then(toml::Value::as_str).map(str::to_string);
         let flag = |key: &str| table.get(key).and_then(toml::Value::as_bool);
         let number = |key: &str| table.get(key).and_then(toml::Value::as_float).filter(|x| x.is_finite() && *x >= 0.0);
+        let formulas = table.get("formula").and_then(toml::Value::as_array).map(|list| {
+            let formula = |f: &toml::Value| {
+                let text = |key: &str| f.get(key).and_then(toml::Value::as_str).map(str::to_string);
+                let comma = f.get("decimal_comma").and_then(toml::Value::as_bool).unwrap_or(false);
+                Some(Formula { name: text("name")?, text: text("text")?, comma })
+            };
+            list.iter().filter_map(formula).collect()
+        });
         Ok(Self {
+            formulas,
             lang: text("language"),
             light: flag("light"),
             quality: text("quality"),
             view_controls: flag("view_controls"),
             rpm: flag("rpm"),
             mm: flag("mm"),
+            comma: flag("decimal_comma"),
+            text_size: number("text_size"),
+            distinct: flag("distinct_colours"),
+            folder: text("folder").filter(|f| !f.trim().is_empty()),
             speed: table.get("speed").and_then(toml::Value::as_float).filter(|s| s.is_finite() && *s > 0.0),
             config_file: text("config_file").filter(|f| !f.is_empty()),
             machine: text("machine"),
@@ -74,6 +97,7 @@ impl Settings {
             ("quality", &self.quality),
             ("config_file", &self.config_file),
             ("machine", &self.machine),
+            ("folder", &self.folder),
         ];
         for (key, value) in strings {
             if let Some(value) = value {
@@ -85,6 +109,8 @@ impl Settings {
             ("view_controls", self.view_controls),
             ("rpm", self.rpm),
             ("mm", self.mm),
+            ("decimal_comma", self.comma),
+            ("distinct_colours", self.distinct),
             ("simple", self.simple),
             ("hints_seen", self.hints_seen),
         ];
@@ -93,12 +119,26 @@ impl Settings {
                 table.insert(key.into(), value.into());
             }
         }
-        for (key, value) in
-            [("speed", self.speed), ("kwh_price", self.kwh_price), ("hours_per_year", self.hours_per_year)]
-        {
+        let numbers = [
+            ("speed", self.speed),
+            ("text_size", self.text_size),
+            ("kwh_price", self.kwh_price),
+            ("hours_per_year", self.hours_per_year),
+        ];
+        for (key, value) in numbers {
             if let Some(value) = value {
                 table.insert(key.into(), value.into());
             }
+        }
+        if let Some(formulas) = self.formulas.as_ref().filter(|list| !list.is_empty()) {
+            let formula = |f: &Formula| {
+                let mut table = toml::Table::new();
+                table.insert("name".into(), f.name.clone().into());
+                table.insert("text".into(), f.text.clone().into());
+                table.insert("decimal_comma".into(), f.comma.into());
+                toml::Value::Table(table)
+            };
+            table.insert("formula".into(), formulas.iter().map(formula).collect::<Vec<_>>().into());
         }
         table.to_string()
     }
@@ -198,7 +238,12 @@ mod tests {
             view_controls: Some(true),
             rpm: Some(true),
             mm: Some(false),
+            comma: Some(true),
             speed: Some(0.25),
+            text_size: Some(1.25),
+            distinct: Some(true),
+            folder: Some("my exports".into()),
+            formulas: Some(vec![Formula { name: "Power".into(), text: "1,5*motor.a.torque".into(), comma: true }]),
             config_file: Some("my machine.toml".into()),
             machine: Some("some-machine".into()),
             simple: Some(true),

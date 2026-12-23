@@ -6,7 +6,7 @@ Riemen Kugelgewindetriebe, Zahnstangen, Linearmotoren, Rundtische und Schneckeng
 Parallelkoppelgetriebe mit zwei oder drei Armen, oder ein Scherenhubtisch), dazu Achsen,
 Grenzwerte, Fehlerbänder, Regelkreise und Zyklus einer Maschinenkonfiguration. Kommandozeile, App und SPS-Anbindung
 laden sie zur Laufzeit aus einem Pfad. Die englische Fassung ist [machine-files.md](../machine-files.md); die
-Referenzdokumente, auf die verwiesen wird, gibt es nur auf Englisch.
+Konfigurationsreferenz, auf die verwiesen wird, gibt es nur auf Englisch.
 
 - [Was eine Maschinendatei ist](#was-eine-maschinendatei-ist)
 - [Eine Maschinendatei verwenden](#eine-maschinendatei-verwenden)
@@ -265,7 +265,7 @@ Motorsignale und von `--motor N`.
 | | `key` | | Übersetzungsschlüssel seines Namens; Vorgabe `belt-section-<id>`; Signale `belt.<id>.*` |
 | `body` | `mass_kg` | Pflicht | Masse, kg |
 | | `payload_kg` | | Nutzlast, die er trägt, solange `effects.payload` an ist und der Greifer sie hält, kg |
-| | `axes` | Pflicht | die Achsen, mit denen er sich bewegt |; Drehachsen darunter nehmen ihn mit herum, die erste ganz außen
+| | `axes` | Pflicht | die Achsen, mit denen er sich bewegt; Drehachsen darunter nehmen ihn mit herum, die erste ganz außen |
 | | `offset_m` | | sein Schwerpunkt von dort, wo seine Achsen ihn hinstellen, `[x, y, z]`, m: auf Drehachsen von dort, wo sich ihre Achsen treffen, bei Winkel 0, mit ihnen gedreht ([unten](#ein-portal-das-giert-und-werkzeuge-auf-drehachsen)); auf geraden Achsen allein ein fester Versatz, den nur sein Ort im Impuls des Rahmens nimmt (der Wagen des T-Portals `geometry.z_com_drop_m` über seiner Z-Achse: jeder Eintrag eines Punkts, hier und in jedem `at_m`, `tool_m` und `table_pivot_m`, ist eine Zahl oder der Pfad einer, wie in einem Zahlenfeld) |
 | `guide` | `axis` | Pflicht | die Achse, die sie führt; höchstens eine Führung je Achse; ihr Verlust ist `power.<id>` |
 | | `friction` | Pflicht | die Tabelle ihrer Reibwerte, aufgebaut wie `[friction_x]` |
@@ -274,10 +274,10 @@ Motorsignale und von `--motor N`.
 | | `overhang_axis`, `lever_m`, `spacing_m` | mit `overhang` | die Achse, der Hebel des Schwerpunkts des Überhangs und der Abstand der beiden Führungswagen, m; das Kippen legt 2 m a Hebel / Abstand auf sie |
 | | `lever_axis` | | eine Achse, deren Weg den Hebel verkürzt |
 | | `side_load` | | die Führung trägt auch die Trägheitskraft m a des Überhangs; Vorgabe false |
-
 | `axis` | `cable_chain` | | die Achse schleppt eine am Ende 0 befestigte Energiekette (`effects.cable_chain`, Werte in `[cable_chain]`); Vorgabe false |
 | `pulley` | `at_m` | | wo die 3D-Ansicht sie zeichnet, `[x, y, z]`, m (von ihrem Körper aus, wo sie einen hat); Vorgabe an einem Ende der ersten Achse; ihre Lage in der Ebene ihres Riemens (`plane` des Abschnitts), aus der die Umschlingung (`effects.belt_wrap`) und die Orte der Trume des Riemens im Rahmenimpuls gerechnet werden |
 | | `body` | | ein Körper, auf dem sie mitfährt (ein Motor auf einer bewegten Achse, wie der Y-Motor der Portale auf der Brücke): `at_m` ist dann von diesem Körper aus |
+| `pulley`, `idler` | `clockwise` | | der Riemen läuft im Uhrzeigersinn um sie, den Routen in ihrer Reihenfolge nach, in der Ebene ihres Riemens gesehen: von vorn (x nach rechts, z nach oben) in x-z, von oben (x nach rechts, y nach hinten) in x-y, von +x (y nach rechts, z nach oben) in y-z; ihr Drall im Rahmenimpuls und die Umschlingung nehmen diesen Sinn; Vorgabe false; `at_m` ist ihre Lage in dieser Ebene |
 | `section` | `route` | | die Scheiben, Umlenkrollen und Körper (eine Klemme daran), an denen der Abschnitt vorbeiläuft, der Reihe nach, für die 3D-Ansicht; Vorgabe seine Scheiben und der Körper, an dem er geklemmt ist |
 | | `plane` | | die Ebene, in der sein Riemen läuft und um deren Normale seine Räder drehen: `"x-z"` stehend entlang x (um y), `"x-y"` flach (um z), `"y-z"` stehend entlang y (um x); die Orte der Räder seiner Route in ihr geben den Trumen des Riemens ihre Orte im Rahmenimpuls, der Umschlingung und der Prüfung der Räder; Abschnitte, die sich eine Scheibe oder Umlenkrolle teilen, liegen in einer Ebene (sonst abgelehnt); Vorgabe `"x-z"`, oder `"x-y"` für alle Abschnitte, wo sich die Länge eines Abschnitts mit Achsen entlang x und entlang y und keiner entlang z ändert (beim H-Bot, beim CoreXY). Die Y-Riemen der mitgelieferten Portale und Gantrys liegen flach (`"x-y"`, die Scheibe auf der Brücke); die 3D-Ansicht zeichnet die Räder eines `"y-z"`-Riemens nach vorn gewandt |
 | `idler` | `speed` | Pflicht | Riemengeschwindigkeit an ihr je Geschwindigkeit jeder Achse, m/s je m/s (`effects.idlers`), positiv in der Richtung, in die eine positive Drehung der ersten Scheibe, die ihren Abschnitt speist, den Riemen bewegt (der Drehsinn ihres Dralls im Rahmenimpuls) |
@@ -299,7 +299,6 @@ Motorsignale und von `--motor N`.
 | | `payload_inertia_kgm2` | | die seiner Last, solange `effects.payload` an ist und der Greifer sie hält, kg m² |
 | | `friction_coulomb_nm`, `friction_viscous_nm_s_rad` | | Coulomb- und viskose Reibung seines Lagers an der Achse, mit `effects.guide_friction`; Vorgabe 0 |
 | | `strain_wave` | | die Tabelle der Lebensdauerwerte seines Wellgetriebes, aufgebaut wie `[strain_wave]` |
-| `pulley`, `idler` | `clockwise` | | der Riemen läuft im Uhrzeigersinn um sie, den Routen in ihrer Reihenfolge nach, in der Ebene ihres Riemens gesehen: von vorn (x nach rechts, z nach oben) in x-z, von oben (x nach rechts, y nach hinten) in x-y, von +x (y nach rechts, z nach oben) in y-z; ihr Drall im Rahmenimpuls und die Umschlingung nehmen diesen Sinn; Vorgabe false; `at_m` ist ihre Lage in dieser Ebene |
 | `worm` | `gearbox` | Pflicht | dieses Getriebe ist eine Schneckenstufe ([unten](#schneckengetriebe)); eine Schnecke je Getriebe |
 | | `ratio` | Pflicht | ihre Übersetzung, anstelle der des Getriebes |
 | | `efficiency`, `back_efficiency` | Pflicht | angetrieben von der Schnecke (über 0, höchstens 1) und rückwärts vom Rad (höchstens 1; 0 oder weniger sperrt selbst, was ein angetriebenes eta unter 0,5 verlangt) |
@@ -340,7 +339,7 @@ Ein Zylinder sitzt am Werkzeug (sein Gewicht gehört in den Körper der Achse, d
 sein Ventil: ein `[[cycle.segment]]` mit `valves = { <id> = "extend" }` (oder `"retract"`, `"centre"`) schaltet es, sobald
 das Segment angekommen ist, und `wait = ["<id>.extended"]` hält die Verweilzeit des Segments an, bis der Endlagensensor
 meldet. Er geht neben jedem Mechanismus einer Datei. `machines/pneumatic-axis.toml` ist eine Servo-X mit einem
-pneumatischen Z; das Modell steht unter „Pneumatic cylinder“ in [model-reference.md](../model-reference.md), das
+pneumatischen Z; das Modell steht unter „Pneumatic cylinder“ in [model-reference.md](modellreferenz.md), das
 Beispiel in [mechanismen.md](mechanismen.md).
 
 ## Motoren, die sich unterscheiden
@@ -496,7 +495,7 @@ Band unter der Oberkante, dessen Boden ein Bogen durch beide Ränder und die Mit
 der Jacobi-Matrix, die ein Ziel haben darf, `max_condition_number`. Jedes ist eine Zahl oder der Pfad einer Zahl; die
 Datei des ebenen Delta nennt `[geometry]`, `[mass]` und `[workspace]` des Crates.
 
-Das Modell ist das des Crates (Modellreferenz, englisch): inverse Kinematik mit Ellbogen außen, direkte Kinematik als
+Das Modell ist das des Crates ([Modellreferenz](modellreferenz.md)): inverse Kinematik mit Ellbogen außen, direkte Kinematik als
 unterer Schnittpunkt zweier Kreise von Unterarmlänge um die Ellbogen, die Jacobi-Matrix J = J_x^-1 J_q der
 Beinbedingungen, und die Dynamik zweier Arme um ihre Gelenke mit einer Punktmasse an der Platte (die Masse jedes
 Unterarmpaars geteilt, der Anteil r am Ellbogen): M(theta) theta'' = tau_gear + Q_g - m_nt J^T J_x^-1 w + tau_joint mit
@@ -939,7 +938,7 @@ ist die Zeile die des Felds im Knoten. Die Zeile wird bei TOML-Dateien gefunden;
 
 Eine Maschinendatei baut eine `ConfigMachine`: ein Riemenportal beliebiger Riemenführung mit n Achsen q und ebenso
 vielen Motoren. Es ist das Modell der Crates Einzelachse und T-Portal, für jede Riemenführung aufgeschrieben (die
-[Modellreferenz](../model-reference.md) leitet es für diese her):
+[Modellreferenz](modellreferenz.md) leitet es für diese her):
 
 - Riemenabschnitt s hat die Länge L_s = L0_s + Σ_i c_si q_i, dazu die Zähne im Eingriff an jeder angetriebenen
   Scheibe, an der er endet (`Belt::tooth_length`), und Scheibe k speist je Radiant f_sk r_k Riemen in ihn ein.

@@ -25,12 +25,12 @@ pub fn bars(ui: &mut Ui, model: &Model, panels: PanelState, live: bool, width: f
             ui.label(RichText::new(tr("ui-cycle")).small().color(dim())).on_hover_text(tr("ui-cycle-hint"));
             if let Some((times, measured)) = &times {
                 let key = if *measured { "ui-cycle-measured" } else { "ui-cycle-planned" };
-                let total = format!("{:.3} s", times.iter().sum::<f64>());
+                let total = numbers::shown(&format!("{:.3} s", times.iter().sum::<f64>()));
                 ui.label(RichText::new(model.tr.tr_arg(key, &total)).small().color(dim()));
             }
             // A cycle repeats: with the part held after every segment it is gripped once and never let go.
             if segments.iter().all(carries) {
-                ui.label(RichText::new(tr("ui-cycle-never-released")).small().color(ink(NOTE)));
+                ui.label(RichText::new(tr("ui-cycle-never-released")).small().color(ink(noted())));
             }
         });
         // Each bar its narrowest and its share of what is left; without times all alike.
@@ -53,7 +53,7 @@ pub fn bars(ui: &mut Ui, model: &Model, panels: PanelState, live: bool, width: f
             let response = ui.interact(*rect, ui.id().with(("cycle-segment", i)), Sense::click_and_drag());
             let name = model.tr.tr_arg("ui-cycle-segment", &(i + 1).to_string());
             response.widget_info(|| egui::WidgetInfo::selected(WidgetType::Button, true, chosen == Some(i), &name));
-            let color = if carries(segment) { PLAN } else { ACTUAL };
+            let color = if carries(segment) { planned() } else { measured() };
             let painter = ui.painter().with_clip_rect(*rect);
             painter.rect_filled(*rect, 3.0, color.gamma_multiply(if response.hovered() { 0.45 } else { 0.3 }));
             // The dwell at its end, darker.
@@ -111,7 +111,7 @@ fn segment(
         if let Some(Value::Array(target)) = table.get_mut("target") {
             for (axis, value) in model.session.axes.iter().zip(target) {
                 let Some(mut at) = number_of(value) else { continue };
-                let drag = DragValue::new(&mut at).speed(0.005).range(axis.min..=axis.max).max_decimals(4);
+                let drag = drag(&mut at).speed(0.005).range(axis.min..=axis.max).max_decimals(4);
                 let label = ui.label(format!("{} [{}]", tr(axis.key), axis.unit));
                 if ui.add(drag).labelled_by(label.id).changed() {
                     *value = Value::Float(at);
@@ -120,7 +120,7 @@ fn segment(
         }
         let label = ui.label(tr("ui-cycle-dwell"));
         let mut rest = table.get("dwell_s").and_then(number_of).unwrap_or(0.0);
-        let drag = DragValue::new(&mut rest).speed(0.005).range(0.0..=1e4).max_decimals(3);
+        let drag = drag(&mut rest).speed(0.005).range(0.0..=1e4).max_decimals(3);
         if ui.add(drag).labelled_by(label.id).changed() {
             table.insert("dwell_s".into(), Value::Float(rest));
         }

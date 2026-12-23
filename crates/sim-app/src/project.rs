@@ -6,7 +6,8 @@ use sim_components::project::{Checked, Project};
 use sim_machines::project;
 use std::path::Path;
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ProjectForm {
     pub folder: String,
     /// What the machine shown is called when it goes in as a variant.

@@ -13,7 +13,8 @@ use std::sync::atomic::Ordering;
 /// Between two recorded scenes, simulated s.
 const FRAME: f64 = 0.02;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct LineForm {
     pub file: String,
     /// How long the full simulation records, s.
@@ -22,7 +23,9 @@ pub struct LineForm {
 
 impl Default for LineForm {
     fn default() -> Self {
-        Self { file: "examples/line.toml".into(), seconds: 10.0 }
+        // The installed app has no examples beside it: the field is empty then.
+        let example = Some("examples/line.toml").filter(|file| Path::new(file).is_file());
+        Self { file: example.unwrap_or_default().into(), seconds: 10.0 }
     }
 }
 
@@ -84,7 +87,7 @@ pub fn size(form: &LineForm) -> Result<Sized, Message> {
         Some(text) => {
             let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("line");
             let to = path.with_file_name(format!("{stem}-found.toml"));
-            std::fs::write(&to, text).map_err(|e| wrong(format!("{}: {e}", to.display())))?;
+            sim_core::files::write_atomic(&to, text).map_err(|e| wrong(format!("{}: {e}", to.display())))?;
             Some(to.display().to_string())
         }
     };

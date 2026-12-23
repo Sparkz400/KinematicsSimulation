@@ -1389,7 +1389,8 @@ impl Tally {
                 sums.into_load(steps, self.cubic[k].1, load);
             }
             let (cubed, weight) = self.radial_sums[k];
-            load.radial_load_equivalent = self.pulley_radial[k].map(|_| equivalent_load(cubed, weight));
+            let sideways = sim.injection.side_load_factor(k);
+            load.radial_load_equivalent = self.pulley_radial[k].map(|_| sideways * equivalent_load(cubed, weight));
             load.radial_load_peak = self.pulley_radial[k].map(|_| self.radial_peaks[k]);
             let p = sim.control.drive_params_of(k);
             load.winding_rise = p.settled_rise(load.thermal_current, load.iron_loss);
@@ -1892,7 +1893,7 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
-pub const RATINGS_BEYOND_DEFAULT: [&str; 407] = [
+pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     // The strength of struts, welds, bolts and the stand (`strength`).
     "strength",
     "strength.strut",
@@ -1903,6 +1904,12 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 407] = [
     "ratings.stand_min_buckling_factor",
     // The disk margin all loops together are to keep (`mimo`).
     "ratings.min_disk_margin",
+    // At which temperature rise of its winding, by its sensor, a drive switches off (`fault::Settings`).
+    "drive.motor_temperature_trip_rise_k",
+    // The limit switches beyond the travel (`switches`).
+    "limit_switch",
+    "limit_switch.overtravel_m",
+    "limit_switch.overtravel_rad",
     // What manufacture and assembly leave of the dimensions (`tolerances`).
     "tolerances",
     "tolerances.class",
@@ -2339,6 +2346,56 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 407] = [
     "fault_law.rod_axial_damping_n_s_m",
     "fault_law.cable_anchor_shift_at_full_m",
     "fault_law.drum_radius_added_at_full",
+    "fault_law.flange_side_friction_at_full",
+    "fault_law.tracking_touch_travel_m",
+    "fault_law.tracking_jam_at_full",
+    "fault_law.tooth_mesh_ripple_at_full",
+    "fault_law.idler_runout_at_full_m",
+    "fault_law.bald_spot_torque_share_at_full",
+    "fault_law.bald_spot_width_m",
+    "fault_law.clamp_plate_play_at_full_m",
+    "fault_law.belt_side_load_at_full",
+    "fault_law.web_width_carrying_at_full",
+    "fault_law.roll_eccentricity_at_full_m",
+    "fault_law.ratcheting_torque_share_at_full",
+    "fault_law.ratcheting_torque_riding",
+    "fault_law.screw_bow_at_full_m",
+    "fault_law.screw_whirl_damping",
+    "fault_law.guide_play_at_full_m",
+    "fault_law.rail_bow_at_full_m",
+    "fault_law.rail_stiffness_left_at_full",
+    "fault_law.chips_drag_at_full",
+    "fault_law.chips_width_m",
+    "fault_law.attraction_left_at_full",
+    "fault_law.turns_shorted_at_full",
+    "fault_law.rotor_bar_resistance_at_full",
+    "fault_law.brake_late_at_full_s",
+    "fault_law.drive_sink_resistance_added",
+    "fault_law.drive_sink_share",
+    "fault_law.drive_sink_derating_band",
+    "fault_law.drive_sink_time_constant_s",
+    "fault_law.transistor_open_at_full",
+    "fault_law.loop_gain_up_at_full",
+    "fault_law.current_gain_left_at_full",
+    "fault_law.current_gain_up_at_full",
+    "fault_law.gate_glitch_at_full_s",
+    "fault_law.overload_room_left_at_full",
+    "fault_law.mains_high_at_full",
+    "fault_law.mains_frequency_hz",
+    "fault_law.resistor_cooling_left_at_full",
+    "fault_law.resistor_size_left_at_full",
+    "fault_law.current_offset_at_full",
+    "fault_law.current_sensor_gain_at_full",
+    "fault_law.temperature_sensor_off_at_full_k",
+    "fault_law.scale_dirt_lost_at_full",
+    "fault_law.scale_dirt_width",
+    "fault_law.reference_switch_moved_at_full_m",
+    "fault_law.reference_switch_moved_at_full_rad",
+    "fault_law.limit_switch_moved_at_full_m",
+    "fault_law.limit_switch_moved_at_full_rad",
+    "fault_law.plc_slow_cycles_at_full",
+    "fault_law.clock_drift_at_full",
+    "fault_law.dancer_sensor_offset_at_full_m",
 ];
 
 fn at_most(check: &'static str, motor: Option<usize>, value: f64, limit: f64) -> Verdict {

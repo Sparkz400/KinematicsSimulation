@@ -238,7 +238,7 @@ pub fn best_order(entry: &MachineEntry, cfg: &Config) -> Result<Ordered, ConfigE
 }
 
 /// What the best place is best at.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Goal {
     Cycle,
     Energy,

@@ -25,7 +25,7 @@ def test_the_set_sweep_example_prints_one_row_per_value():
 def test_the_fmu_controller_example_follows_its_move(tmp_path):
     # The FMU example of examples/README.md: a PD in torque mode through fmpy. Needs sim-cli and sim_fmi built.
     pytest.importorskip("fmpy")
-    cli = ROOT / "target" / "release" / ("sim-cli.exe" if os.name == "nt" else "sim-cli")
+    cli = pathlib.Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "release" / ("sim-cli.exe" if os.name == "nt" else "sim-cli")
     if not cli.exists():
         pytest.skip("build sim-cli and sim-fmi first: cargo build -p sim-cli -p sim-fmi --release")
     # The machine the example's own docstring exports (no machine name outside its crate: the architecture test).

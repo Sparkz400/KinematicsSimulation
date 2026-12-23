@@ -3,11 +3,12 @@
 //! shaper's and notch filter's frequencies as vertical lines, and the Nyquist plot of L around the critical point.
 //! The measurement is `sim_app::frequency`'s, in the background with progress and a cancel button.
 
-use crate::ui::{Action, LIMIT, PALETTE, PASS, PLAN, hertz, ink, key_row, plot};
+use crate::ui::{Action, colours, hertz, ink, key_row, over_limit, passing, planned, plot, shapes};
 use bevy_egui::egui::{self, Color32, RichText, Ui};
 use egui_plot::{HLine, Line, LineStyle, MarkerShape, PlotUi, Points, VLine};
 use sim_app::frequency::{Response, closed_loop, phase_crossover, phases};
 use sim_app::model::Model;
+use sim_app::numbers;
 use sim_components::analysis::LoopPoint;
 
 /// What the tab asks of the model.
@@ -28,11 +29,25 @@ pub fn apply(model: &mut Model, action: LoopAction) {
     }
 }
 
-const OPEN: Color32 = PALETTE[0];
-const CLOSED: Color32 = PALETTE[2];
-const PLANT: Color32 = PALETTE[3];
-const NOTCH: Color32 = PALETTE[1];
+fn open() -> Color32 {
+    colours()[0]
+}
+fn closed() -> Color32 {
+    colours()[2]
+}
+fn plant() -> Color32 {
+    colours()[3]
+}
+fn notch() -> Color32 {
+    colours()[1]
+}
 const MODE: Color32 = Color32::GRAY;
+
+/// A curve in its colour, with that colour's shape.
+fn drawn(plot: &mut PlotUi<'_>, name: String, points: Vec<[f64; 2]>, color: Color32) {
+    shapes(plot, &points, color);
+    plot.line(Line::new(name, points).color(color).width(1.8));
+}
 
 /// The Nyquist plot shows L where |L| is at most this: the neighbourhood of -1, where stability is decided.
 const NYQUIST_REACH: f64 = 4.0;
@@ -62,12 +77,12 @@ pub fn loop_response(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
     });
     let Some((config, response)) = &state.result else { return };
     if *config != model.config {
-        ui.label(RichText::new(tr("ui-analysis-outdated")).color(ink(PLAN)));
+        ui.label(RichText::new(tr("ui-analysis-outdated")).color(ink(planned())));
     }
     let (Some(points), Some(m)) = (response.curves.get(state.motor), response.margins.get(state.motor)) else {
         return;
     };
-    let colour = if m.stable() { PASS } else { LIMIT };
+    let colour = if m.stable() { passing() } else { over_limit() };
     ui.horizontal_wrapped(|ui| {
         let values = [
             ("ui-loop-crossover", m.crossover_hz, tr("unit-hz")),
@@ -81,7 +96,7 @@ pub fn loop_response(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
                 // No gain crossover in the band: nothing to measure, the verdict is the gain margin's alone.
                 ui.label(RichText::new("–").monospace().color(colour)).on_hover_text(tr("ui-loop-no-crossover"));
             } else {
-                ui.label(RichText::new(format!("{value:.1} {unit}")).monospace().color(colour));
+                ui.label(RichText::new(numbers::shown(&format!("{value:.1} {unit}"))).monospace().color(colour));
             }
         }
         ui.weak(format!("{} {}", points.len(), tr("ui-loop-points")));
@@ -97,17 +112,17 @@ pub fn loop_response(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
                 at += ", effects.payload = false";
             }
         }
-        ui.label(RichText::new(model.tr.tr_arg("loop-hammers", &at)).color(ink(LIMIT)));
+        ui.label(RichText::new(numbers::shown(&model.tr.tr_arg("loop-hammers", &at))).color(ink(over_limit())));
     } else if !m.stable() {
-        ui.label(RichText::new(tr("ui-loop-unstable")).color(ink(LIMIT)));
+        ui.label(RichText::new(tr("ui-loop-unstable")).color(ink(over_limit())));
     }
     let mut keys = vec![
-        (tr("ui-loop-open"), OPEN, false),
-        (tr("ui-loop-closed"), CLOSED, false),
-        (tr("ui-loop-plant"), PLANT, false),
+        (tr("ui-loop-open"), open(), false),
+        (tr("ui-loop-closed"), closed(), false),
+        (tr("ui-loop-plant"), plant(), false),
         (tr("ui-loop-mode"), MODE, true),
     ];
-    for (key, colour) in [("ui-loop-shaper", PLAN), ("ui-loop-notch", NOTCH)] {
+    for (key, colour) in [("ui-loop-shaper", planned()), ("ui-loop-notch", notch())] {
         if response.markers.iter().any(|(k, _)| *k == key) {
             keys.push((tr(key), colour, true));
         }
@@ -126,11 +141,12 @@ pub fn loop_response(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
             let line = |value: fn(&LoopPoint) -> [f64; 2]| -> Vec<[f64; 2]> {
                 points.iter().map(|p| [at(p.frequency), db(value(p))]).collect()
             };
-            plot.line(Line::new(tr("ui-loop-open"), line(|p| [p.re, p.im])).color(OPEN).width(1.8));
-            plot.line(Line::new(tr("ui-loop-closed"), line(closed_loop)).color(CLOSED).width(1.8));
-            plot.line(Line::new(tr("ui-loop-plant"), line(|p| p.plant)).color(PLANT).width(1.4));
+            drawn(plot, tr("ui-loop-open"), line(|p| [p.re, p.im]), open());
+            drawn(plot, tr("ui-loop-closed"), line(closed_loop), closed());
+            drawn(plot, tr("ui-loop-plant"), line(|p| p.plant), plant());
             if let Some(f) = crossing.filter(|_| m.gain_margin_db.is_finite()) {
-                let gm = format!("{} {:.1} {}", tr("ui-loop-gain-margin"), m.gain_margin_db, tr("unit-db"));
+                let gm =
+                    numbers::shown(&format!("{} {:.1} {}", tr("ui-loop-gain-margin"), m.gain_margin_db, tr("unit-db")));
                 plot.vline(VLine::new(gm.clone(), at(f)).color(colour));
                 plot.points(Points::new(gm, vec![[at(f), -m.gain_margin_db]]).color(colour).radius(5.0));
             }
@@ -145,12 +161,12 @@ pub fn loop_response(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
             let line = |values: Vec<f64>| -> Vec<[f64; 2]> {
                 points.iter().zip(values).map(|(p, phase)| [at(p.frequency), phase]).collect()
             };
-            let open = line(phases(points.iter().map(|p| [p.re, p.im])));
-            plot.line(Line::new(tr("ui-loop-open"), open).color(OPEN).width(1.8));
-            plot.line(Line::new(tr("ui-loop-closed"), line(phases(points.iter().map(closed_loop)))).color(CLOSED));
-            plot.line(Line::new(tr("ui-loop-plant"), line(phases(points.iter().map(|p| p.plant)))).color(PLANT));
+            let curve = line(phases(points.iter().map(|p| [p.re, p.im])));
+            drawn(plot, tr("ui-loop-open"), curve, open());
+            drawn(plot, tr("ui-loop-closed"), line(phases(points.iter().map(closed_loop))), closed());
+            drawn(plot, tr("ui-loop-plant"), line(phases(points.iter().map(|p| p.plant))), plant());
             if m.crossover_hz.is_finite() {
-                let pm = format!("{} {:.1}°", tr("ui-loop-phase-margin"), m.phase_margin_deg);
+                let pm = numbers::shown(&format!("{} {:.1}°", tr("ui-loop-phase-margin"), m.phase_margin_deg));
                 plot.vline(VLine::new(pm.clone(), at(m.crossover_hz)).color(colour));
                 let phase = -180.0 + m.phase_margin_deg;
                 plot.points(Points::new(pm, vec![[at(m.crossover_hz), phase]]).color(colour).radius(5.0));
@@ -164,12 +180,12 @@ pub fn loop_response(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
 fn markers(plot: &mut PlotUi, model: &Model, response: &Response) {
     let tr = |key: &str| model.tr.tr(key).to_string();
     for hz in &response.modes {
-        let name = format!("{} {hz:.1} {}", tr("ui-loop-mode"), tr("unit-hz"));
+        let name = numbers::shown(&format!("{} {hz:.1} {}", tr("ui-loop-mode"), tr("unit-hz")));
         plot.vline(VLine::new(name, hz.log10()).color(MODE).style(LineStyle::dotted_dense()));
     }
     for (key, hz) in &response.markers {
-        let colour = if *key == "ui-loop-shaper" { PLAN } else { NOTCH };
-        let name = format!("{} {hz:.1} {}", tr(key), tr("unit-hz"));
+        let colour = if *key == "ui-loop-shaper" { planned() } else { notch() };
+        let name = numbers::shown(&format!("{} {hz:.1} {}", tr(key), tr("unit-hz")));
         plot.vline(VLine::new(name, hz.log10()).color(colour).style(LineStyle::dashed_dense()));
     }
 }
@@ -179,7 +195,7 @@ fn markers(plot: &mut PlotUi, model: &Model, response: &Response) {
 fn nyquist(ui: &mut Ui, model: &Model, points: &[LoopPoint]) {
     let tr = |key: &str| model.tr.tr(key).to_string();
     ui.strong(tr("ui-loop-nyquist"));
-    key_row(ui, &[(tr("ui-loop-critical"), LIMIT, false), (tr("ui-loop-unit-circle"), MODE, true)]);
+    key_row(ui, &[(tr("ui-loop-critical"), over_limit(), false), (tr("ui-loop-unit-circle"), MODE, true)]);
     plot(("loop-nyquist", model.loop_response.motor)).height(260.0).data_aspect(1.0).show(ui, |plot| {
         let circle: Vec<[f64; 2]> =
             (0..=120).map(|i| (i as f64 * std::f64::consts::TAU / 120.0).sin_cos()).map(|(s, c)| [c, s]).collect();
@@ -190,11 +206,14 @@ fn nyquist(ui: &mut Ui, model: &Model, points: &[LoopPoint]) {
             if p.re.hypot(p.im) <= NYQUIST_REACH {
                 piece.push([p.re, p.im]);
             } else if !piece.is_empty() {
-                plot.line(Line::new(tr("ui-loop-open"), std::mem::take(&mut piece)).color(OPEN).width(1.8));
+                drawn(plot, tr("ui-loop-open"), std::mem::take(&mut piece), open());
             }
         }
         plot.points(
-            Points::new(tr("ui-loop-critical"), vec![[-1.0, 0.0]]).color(LIMIT).shape(MarkerShape::Cross).radius(7.0),
+            Points::new(tr("ui-loop-critical"), vec![[-1.0, 0.0]])
+                .color(over_limit())
+                .shape(MarkerShape::Cross)
+                .radius(7.0),
         );
     });
 }

@@ -3,8 +3,9 @@
 `kinematics_sim` runs the simulator from Python: the machines, their configs, runs, the cycle analysis, the verdicts with
 their error bands, the catalogue sizing, the cycle optimiser, the frequency sweep and the fitting and identification
 from measured traces, the loop analyses (step, Bode, tuning, margins, modes), sensitivity, replay, effect comparison,
-the sizing report, the dataset check and the FMU export. Every command of `sim-cli` is a function (`list` is
-`machines`; what the functions leave out is listed at the end), and they give the same numbers (the tests in
+the sizing report, the dataset check and the FMU export. Every command of `sim-cli` but `bundle` and `rerun` is a
+function (`list` is `machines`; the [table of the front ends](integrations.md#which-front-end-has-what) has them all, and
+what the functions leave out is listed at the end), and they give the same numbers (the tests in
 `crates/sim-py/tests` compare them). Results come as NumPy arrays and as dicts of equal-length columns;
 `pandas.DataFrame(result)` takes every table as it is.
 
@@ -62,7 +63,7 @@ pd.DataFrame(ks.sizing(cfg, series="1FK2"))             # every catalogue motor 
 | `label(cfg, key, lang="en")` | the text of a message key for the machine, e.g. `"check-motor-thermal"` (what a verdict judges, with its unit); a key with no text comes back as it is | the texts of `sim-app` and the report |
 | `run(cfg, cycle=, move_to=, path=, path_file=, trajectory=, time_optimal=, time=2.0, every=16, disable_at=)` | `{signal id: array}` over `time` seconds, sampled every `every` base steps | `sim-cli run` |
 | `analyze(cfg, path=, path_file=, trajectory=, time_optimal=, points=False)` | the load per motor over one pass of the cycle, or over a path; `points=True` adds the operating points per motor as an (n, 2) array of speed (rad/s) and torque (N m); `torque_unit` and `speed_unit` give each motor's units (`"N m"` and `"rad/s"`, on a linear motor `"N"` and `"m/s"`) | `sim-cli analyze` (the column names are fixed: on a linear motor `*_torque_nm` holds N and `peak_speed_rad_s` m/s; the CLI's trailing `torque_unit,speed_unit` columns, and those of `--points` and `--breakdown`) |
-| `path_notes(cfg, path, path_file=None)` | what is worth knowing about a program that reads: a workpiece frame it names without its place, a drawing's contours, open ends and entities not read |
+| `path_notes(cfg, path, path_file=None)` | what is worth knowing about a program that reads: a workpiece frame it names without its place, a drawing's contours, open ends and entities not read | the notes of `sim-cli analyze --path` |
 | `verdicts(cfg, bands=False, samples=None, seed=1, worst=False, path=None, path_file=None, time_optimal=False)` | the checks; with `bands` their lowest and highest value over the `[bounds]` and whether the worst case passes; with `samples` N runs drawn between the bounds and the share that passed; with `bands=True, worst=True` the worst corner per check: `worst`, `limit`, `worst_ok`, `at_high_bound` and `at_low_bound` (lists of parameters), and `runs`; with `path` (the text of a path file or robot CSV, or with `path_file` a program by that name's extension) the path's run is judged in place of the cycle | `sim-cli verdicts [--bands] [--samples N --seed S] [--worst] [--path FILE [--time-optimal]]` |
 | `sizing(cfg, supply=None, vendor=None, series="", gearboxes=None, axes=False, motor_id=None, drives="paired", rank_by="cost", duties=None, path=None, path_file=None, time_optimal=False)` | every catalogue motor on the config's cycle, passing and cheapest first; `supply` one of the catalogue's (`"400v"` when left out), `vendor` a maker's supplies or `"all"` makers', with the columns `vendor` and `supply`; `drives` `"paired"`, `"neighbours"` or `"all"`, `rank_by` as `--rank-by` (`"energy"`, `"cost=1,energy=0.5"`, ...), `duties` a duty mix as a list of `(Config, weight)`, the first the config searched on. The columns of the wide table: `rank`, `front`, `cycle_s`, `energy_j`, `thermal_utilisation`, `drive_current_utilisation`, `following_error_m`, `settling_error_m`, `inertia_ratio`, `failing` and `estimated` (lists), `u_<check>` per check (NaN where a candidate has none), `torque_unit` (of `peak_torque_nm`: `"N"` on a machine of linear motors, else `"N m"`, the CLI's trailing column); with `path` each candidate runs the path in place of the cycle | `sim-cli search [--drives] [--rank-by] [--config --config --weights] [--path FILE [--time-optimal]]` |
 | `search_parts(cfg, kind)` | every catalogue part of one kind (`coupling`, `brake`, `pinion`, `rack`, `valve`, `cup`, `ejector`, `bearing`, `chain`) on this cycle, passing first | `sim-cli search --part` |
@@ -72,8 +73,8 @@ pd.DataFrame(ks.sizing(cfg, series="1FK2"))             # every catalogue motor 
 | `capability(cfg, pose=None, lang="en")` | what the motors can do at the tool there: per `quantity` (`velocity`, `acceleration`, `force`, `stiffness`) how far along `x`, `y`, `z`, the `least` and the `most` in any direction, and `sentences` | `sim-cli capability` |
 | `cad(cfg, path, pose=None)` | the machine's bodies as a STEP or GLB file, by the ending; envelopes, not a manufacturing drawing | `sim-cli cad` |
 | `linearise(cfg, pose=None, friction="none", path=None)` | the mechanics as a linear model around rest: `A`, `B`, `C`, `D` as arrays, `states`, `inputs`, `outputs`, `drives`; `path` writes it as .m or .py | `sim-cli linearise` |
-| `error_budget(cfg)` | what the tool's error is made of at the worst stop and in the worst moment of a move, a dict each with `total`, `rest`, `scatter`, `geometry` (what `[tolerances]` make there, one standard deviation, or `None`) and `bars` (columns `cause`, `random`, `value`, `calculated`, `lever`, `factor`, `change`) |
-| `learn(cfg, source="encoder", gain=0.7, cutoff_hz=100.0, passes=10, lang="en")` | a repeated cycle's error learnt away: `passes` (errors from encoder, scale and tool), `best`, `floor`, `factor`, `table`, `verdicts` judged with the correction, `sentences` |
+| `error_budget(cfg)` | what the tool's error is made of at the worst stop and in the worst moment of a move, a dict each with `total`, `rest`, `scatter`, `geometry` (what `[tolerances]` make there, one standard deviation, or `None`) and `bars` (columns `cause`, `random`, `value`, `calculated`, `lever`, `factor`, `change`) | `sim-cli error-budget` |
+| `learn(cfg, source="encoder", gain=0.7, cutoff_hz=100.0, passes=10, lang="en")` | a repeated cycle's error learnt away: `passes` (errors from encoder, scale and tool), `best`, `floor`, `factor`, `table`, `verdicts` judged with the correction, `sentences` | `sim-cli learn` |
 | `aas(cfg, shell, path, binaries=, fmi=2, lang="en")` | the machine as an Asset Administration Shell with its FMU; `shell` the text of a shell file | `sim-cli aas` |
 | `line(text, configs=None, folder=".", repeats=None, time_s=None, full_s=None, size=False, lang="en")` | several machines at the same belts, from a line file's text: `loss`, `picks_per_min`, `made_per_min` (mean and the ends of its 95 % interval, NaN with a single run), `quick` (`machines` with their shares of time busy, down, blocked and starved, availability and OEE, `belts`, `buffers`, as columns), with `full_s` also `full` and `clearance_m`; with `size` the lines `tried`, each with `fits` (true, false, or `None` where the runs do not decide it), and the text of the best `line`. `configs` gives configs by the names the text uses as `machine` | `sim-cli line` |
 | `urdf_as_machine_file(text, name)` | a URDF file's text as a machine file's | `sim-cli urdf` |
@@ -110,6 +111,14 @@ pd.DataFrame(ks.sizing(cfg, series="1FK2"))             # every catalogue motor 
 | `report(cfg, path, bands=False, lang="en")` | the sizing report as PDF (a path ending in .pdf) or HTML; returns whether every check passed | `sim-cli report` |
 | `check_dataset(path)` | what keeps a dataset folder from being published, one text per problem; empty: ready | `sim-cli check-dataset` |
 | `fmu(cfg, path, binaries=[...], fmi=2, lang="en")` | the machine as an FMI 2.0 or 3.0 FMU ([FMI](fmi.md)) carrying the sim-fmi binaries named (`cargo build -p sim-fmi --release` builds the one of this platform) | `sim-cli fmu [--binary FILE]` |
+| `diagnose(cfg, report=None, lang="en")` | which signal shows the config's `[[fault]]` entries best and where in it to look, from the cycle with them and without them: `signals`, `place`, `expected`, `sentences`; no recording is read | `sim-cli diagnose` |
+| `workspace(cfg, z=None, points=61, report=None, lang="en")` | where a parallel machine reaches on a slice: `condition` and `acceleration_m_s2` per node (y first), and over the travel range `reached_share`, `worst_condition`, `least_acceleration_m_s2` | `sim-cli workspace` |
+| `parts(cfg, prices=None, report=None, lang="en")` | the catalogue parts the config names, with count, `mass_kg` (NaN where unknown), what is `estimated`, and with a price list's text their `price`; `total` names what lacks a mass or a price | `sim-cli parts` |
+| `transmission(cfg, key="gearbox.ratio", low=None, high=None, count=9, gearboxes=None)` | the gear ratio or pulley radius over a range, each on the cycle, with `best` and the `classic` one of least torque per acceleration | `sim-cli transmission` |
+| `compare_kinematics(task, machines, supply=, vendor=, series="", gearboxes=, drives="paired", rank_by="cost")` | one task (a task file's text) on several machines (ids or configs), the catalogue searched on each | `sim-cli compare-kinematics` |
+| `tune(cfg, phase_margin_deg=None, gain_margin_db=None, notch=True)` | per motor the largest velocity gain that keeps the margins at every pose of the cycle, the notches, and the tuned `config` | `sim-cli tune` |
+| `parameters(cfg, family=None)` | the drive settings with the SINAMICS parameter of each | `sim-cli parameters` |
+| `upgrade_text(text)` | an earlier version's file as this one has it, and what changed | `sim-cli upgrade` |
 
 `path` and `trajectory` take the text of a path file or a trajectory file (formats: `sim_components::path`), not a file
 name: `ks.analyze(cfg, path=open("pick.path").read())`. `trace_file`, `map_file` and `sweep_file` take file names, as the
@@ -257,6 +266,6 @@ Windows with CPython 3.14 in 19 minutes, most of it the worst-corner search and 
 What the command line writes to the error stream beside its table (the clearance of a planned path to obstacles, the
 thermal start of the measured pass, the conveyor's picks, the search's timing and screened count, the deviation of a
 planned path) has no place in the results. `analyze`'s `--breakdown` and `--budget` tables, `optimise`'s TOML of the new
-cycle have no argument. `path=` takes the text of a path file only, not
-a G-code, KRL, RAPID or robot CSV program as `--path FILE` does. `fmu` needs the sim-fmi binaries named. `sim-cli
-search --robust`, `transmission` and `compare-kinematics` have no function yet. Messages are in English only.
+cycle and `search`'s `--robust` have no argument. `path=` takes the text; `path_file=` says what the file is called, by which a
+G-code, KRL, RAPID or robot CSV program is told from a path file. `fmu` needs the sim-fmi binaries named. Error messages are
+in English only; the texts in results come in the language of `lang`.

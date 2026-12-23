@@ -37,7 +37,7 @@ impl GridMap {
         for k in 0..n * n {
             if let Some(color) = color(k) {
                 let centre = map.place(map.at(x, k % n), map.at(y, k / n));
-                painter.rect_filled(Rect::from_center_size(centre, vec2(cell + 0.5, cell + 0.5)), 0.0, color);
+                fill(&painter, Rect::from_center_size(centre, vec2(cell + 0.5, cell + 0.5)), color);
             }
         }
         map
@@ -72,7 +72,7 @@ impl GridMap {
     pub fn label_axes(&self, ui: &Ui, across: String, up: String) {
         let painter = ui.painter_at(self.rect);
         let label = |pos: egui::Pos2, align: egui::Align2, text: String| {
-            painter.text(pos, align, text, FontId::proportional(11.0), dim())
+            painter.text(pos, align, text, FontId::proportional(sized(11.0)), dim())
         };
         label(
             self.rect.left_bottom() + vec2(2.0, -2.0),
@@ -95,7 +95,9 @@ pub(super) fn scale_color(f: f64) -> Color32 {
 
 /// The colour of a check's utilisation: the scale up to 1, red above it.
 fn utilisation_color(u: f64) -> Option<Color32> {
-    u.is_finite().then(|| if u > 1.0 { LIMIT } else { scale_color(u) }).or((u == f64::INFINITY).then_some(LIMIT))
+    u.is_finite()
+        .then(|| if u > 1.0 { over_limit() } else { scale_color(u) })
+        .or((u == f64::INFINITY).then_some(over_limit()))
 }
 
 /// The motor search: its options as `sim-cli search` takes them, the ranked table with a button per row that names
@@ -176,7 +178,7 @@ pub(super) fn search(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &
         ui.label(tr("ui-search-duties")).on_hover_text(tr("ui-search-duties-hint"));
         ui.add(TextEdit::singleline(&mut s.duties).hint_text(tr("ui-search-duties-placeholder")).desired_width(160.0));
         ui.label(tr("ui-search-top"));
-        ui.add(DragValue::new(&mut s.top).range(0..=6));
+        ui.add(drag(&mut s.top).range(0..=6));
         run_button(ui, model, "ui-search-run", Analysis::Search, actions);
         if found.is_some() && ui.button(tr("ui-clear")).clicked() {
             actions.push(Action::Clear(Analysis::Search));
@@ -186,6 +188,7 @@ pub(super) fn search(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &
         heading(ui, model, "ui-search-ranked", Analysis::Search);
         table(
             ui,
+            model,
             "ui-search-ranked",
             rows,
             Some((&tr("ui-search-use"), &mut |row| actions.push(Action::UseCandidate(row)))),
@@ -207,8 +210,9 @@ pub(super) fn search(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &
 /// A gearbox series typed (a size prefix such as "NRK070" too), with `none` as its hint where empty, and a menu
 /// beside it of the catalogue's makers and series (`catalog::gearbox_series`) that fills it in.
 fn series_list(ui: &mut Ui, model: &Model, id: &str, none: &str, series: &mut String) {
-    ui.add(TextEdit::singleline(series).id_salt(id).hint_text(model.tr.tr(none)).desired_width(110.0));
-    ui.menu_button("\u{25be}", |ui| {
+    let field = ui.add(TextEdit::singleline(series).id_salt(id).hint_text(model.tr.tr(none)).desired_width(110.0));
+    named(field, model.tr.tr("ui-search-gearboxes"));
+    let list = ui.menu_button("\u{25be}", |ui| {
         for g in std::iter::once(String::new()).chain(sim_components::catalog::gearbox_series()) {
             let label = if g.is_empty() { model.tr.tr(none).to_string() } else { g.clone() };
             if ui.selectable_label(*series == g, label).clicked() {
@@ -217,10 +221,22 @@ fn series_list(ui: &mut Ui, model: &Model, id: &str, none: &str, series: &mut St
             }
         }
     });
+    named(list.response, model.tr.tr("ui-pick-from-list"));
 }
 
 /// Rows of the heat map: the first of the ranking.
 const MAP_ROWS: usize = 40;
+
+/// A map's cell in its colour, crossed out where that says over the limit.
+fn fill(painter: &egui::Painter, cell: Rect, color: Color32) {
+    painter.rect_filled(cell, 0.0, color);
+    if color == over_limit() {
+        let line = Stroke::new(1.0, Color32::from_rgb(20, 24, 28));
+        let inner = cell.shrink(0.2 * cell.height());
+        painter.line_segment([inner.left_top(), inner.right_bottom()], line);
+        painter.line_segment([inner.left_bottom(), inner.right_top()], line);
+    }
+}
 
 /// The candidates × checks heat map: per candidate in the order of the ranking, per check its utilisation in the
 /// trail's colours up to 1 and red above; the checks' names written upwards over their columns.
@@ -237,7 +253,7 @@ fn check_map(ui: &mut Ui, model: &Model, candidates: &[sim_components::catalog::
     let size = vec2(label_w + col_w * map.checks.len() as f32, head_h + row_h * rows as f32);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     let painter = ui.painter_at(rect);
-    let font = FontId::proportional(10.0);
+    let font = FontId::proportional(sized(10.0));
     for (j, check) in map.checks.iter().enumerate() {
         let galley = painter.layout_no_wrap(tr(&model.check_key(check, None)), font.clone(), dim());
         let pos = egui::pos2(rect.left() + label_w + col_w * (j as f32 + 0.5) - 6.0, rect.top() + head_h - 2.0);
@@ -256,11 +272,7 @@ fn check_map(ui: &mut Ui, model: &Model, candidates: &[sim_components::catalog::
         for (j, &u) in row.iter().enumerate() {
             if let Some(color) = utilisation_color(u) {
                 let left = rect.left() + label_w + col_w * j as f32;
-                painter.rect_filled(
-                    Rect::from_min_size(egui::pos2(left, top), vec2(col_w - 1.0, row_h - 1.0)),
-                    0.0,
-                    color,
-                );
+                fill(&painter, Rect::from_min_size(egui::pos2(left, top), vec2(col_w - 1.0, row_h - 1.0)), color);
             }
         }
     }
@@ -282,7 +294,7 @@ fn check_map(ui: &mut Ui, model: &Model, candidates: &[sim_components::catalog::
     }
     ui.horizontal(|ui| {
         scale_bar(ui, "0", "1", trail_color);
-        ui.colored_label(ink(LIMIT), format!("■ {}", tr("ui-search-heatmap-over")));
+        ui.colored_label(ink(over_limit()), format!("{} {}", sign(over_limit()), tr("ui-search-heatmap-over")));
     });
 }
 
@@ -303,7 +315,7 @@ fn cost_margin(ui: &mut Ui, model: &Model, candidates: &[sim_components::catalog
     plot("search-scatter").height(200.0).x_axis_label(tr("ui-search-cost")).y_axis_label(tr("ui-search-margin")).show(
         ui,
         |plot| {
-            plot.hline(HLine::new(tr("ui-search-margin"), 0.0).color(LIMIT).style(LineStyle::dashed_dense()));
+            plot.hline(HLine::new(tr("ui-search-margin"), 0.0).color(over_limit()).style(LineStyle::dashed_dense()));
             plot.line(Line::new(tr("ui-search-front"), front.clone()).color(chalk()).width(1.2));
             for p in &points {
                 let f = if high > low { (p.energy - low) / (high - low) } else { 0.5 };
@@ -350,9 +362,14 @@ fn operating_points(ui: &mut Ui, model: &Model, candidates: &[sim_components::ca
             .y_axis_label(model.motor_torque_label(k))
             .show(ui, |plot| {
                 let motors = load.motors.iter().filter(|m| c.motor.is_empty() || m.id == c.motor);
-                for (m, color) in motors.zip(PALETTE.iter().cycle()) {
+                for (m, color) in motors.zip(colours().iter().cycle()) {
                     let points: Vec<[f64; 2]> = m.points.iter().map(|(s, t)| [s * rpm, *t]).collect();
-                    plot.points(Points::new(m.id.to_string(), points).color(*color).radius(1.0));
+                    plot.points(
+                        Points::new(m.id.to_string(), points)
+                            .color(*color)
+                            .shape(shape(*color))
+                            .radius(if told_apart() { 3.0 } else { 1.0 }),
+                    );
                 }
                 for (k, line) in curves.iter().flat_map(|chart| chart.peak.iter().chain(chart.s1.iter()).enumerate()) {
                     let (key, color, style) = if k < 2 {
@@ -379,7 +396,7 @@ fn failed(ui: &mut Ui, model: &Model, candidates: &[sim_components::catalog::Can
             ui,
             |ui| {
                 for v in failures(c) {
-                    ui.colored_label(ink(LIMIT), failure_line(&model.tr, v, &keys, &model.session.motor_linear));
+                    ui.colored_label(ink(over_limit()), failure_line(&model.tr, v, &keys, &model.session.motor_linear));
                 }
             },
         );
@@ -414,17 +431,28 @@ fn elements(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<A
         outdated_mark(ui, model, config);
         let passing = found.iter().filter(|c| c.passes()).count();
         if passing == 0 {
-            ui.colored_label(ink(NOTE), tr("ui-elements-none"));
+            ui.colored_label(ink(noted()), tr("ui-elements-none"));
         } else {
             ui.label(model.tr.tr_arg("ui-elements-count", &format!("{passing} / {}", found.len())));
         }
         let listed = || found.iter().enumerate().filter(|(_, c)| c.passes()).take(LISTED);
+        let heads =
+            [&format!("ui-parts-{kind}"), "report-maker", "report-weight", "ui-search-tightest", "ui-search-share"];
+        let cells = |c: &sim_components::catalog::ElementCandidate| {
+            let (check, share) = c.tightest().unwrap_or(("", 0.0));
+            let mass = c.mass_kg.map_or("–".into(), |m| format!("{m:.3}"));
+            let check = tr(&model.check_key(check, None));
+            vec![c.name.clone(), c.maker.to_string(), mass, check, sim_app::model::short(share)]
+        };
+        if passing > 0 {
+            copy_button(ui, model, "ui-copy-table", || {
+                std::iter::once(heads.map(tr).to_vec()).chain(listed().map(|(_, c)| cells(c))).collect()
+            });
+        }
         Grid::new("search-elements").num_columns(6).striped(true).show(ui, |ui| {
             // The button first: the panel may be narrower than the table.
             ui.label("");
-            for key in
-                [&format!("ui-parts-{kind}"), "report-maker", "report-weight", "ui-search-tightest", "ui-search-share"]
-            {
+            for key in heads {
                 ui.label(RichText::new(tr(key)).color(dim()));
             }
             ui.end_row();
@@ -433,12 +461,9 @@ fn elements(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<A
                 if take.on_hover_text(tr("ui-take-over-hint")).clicked() {
                     actions.push(Action::TakeOver(TakeOver::Element(i)));
                 }
-                ui.label(&c.name);
-                ui.label(c.maker);
-                ui.label(c.mass_kg.map_or("–".into(), |m| format!("{m:.3}")));
-                let (check, share) = c.tightest().unwrap_or(("", 0.0));
-                ui.label(tr(&model.check_key(check, None)));
-                ui.label(short(share));
+                let cells = cells(c);
+                cells[..2].iter().for_each(|name| drop(ui.label(name)));
+                cells[2..].iter().for_each(|cell| drop(ui.label(numbers::shown(cell))));
                 ui.end_row();
             }
         });
@@ -465,11 +490,11 @@ fn ratio_sweep(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Ve
             ui.radio_value(&mut s.sweep_key, key.to_string(), tr(label));
         }
         ui.label(tr("ui-ratio-from"));
-        ui.add(DragValue::new(&mut s.sweep_from).speed(0.01).range(0.0..=1000.0));
+        ui.add(drag(&mut s.sweep_from).speed(0.01).range(0.0..=1000.0));
         ui.label(tr("ui-ratio-to"));
-        ui.add(DragValue::new(&mut s.sweep_to).speed(0.01).range(0.0..=1000.0));
+        ui.add(drag(&mut s.sweep_to).speed(0.01).range(0.0..=1000.0));
         ui.label(tr("ui-ratio-count"));
-        ui.add(DragValue::new(&mut s.sweep_count).range(2..=40));
+        ui.add(drag(&mut s.sweep_count).range(2..=40));
         ui.label(tr("ui-search-gearboxes")).on_hover_text(tr("ui-ratio-snap-hint"));
         series_list(ui, model, "ratio-snap", "ui-ratio-snap-none", &mut s.sweep_snap);
         view_button(ui, model, ViewJob::Sweep, actions);
@@ -488,24 +513,26 @@ fn ratio_sweep(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Ve
     };
     let marks = |plot: &mut egui_plot::PlotUi| {
         plot.vline(VLine::new(tr("ui-ratio-classic"), sweep.classic).color(chalk()).style(LineStyle::dashed_dense()));
-        plot.vline(VLine::new(tr("ui-ratio-best"), sweep.best).color(PASS));
+        plot.vline(VLine::new(tr("ui-ratio-best"), sweep.best).color(passing()));
     };
     let tightest = |r: &sim_components::search::SweepRow| r.tightest.map_or(f64::NAN, |t| t.1);
     let across = tr(if inputs.search.sweep_key == "gearbox.ratio" { "ui-ratio-gear" } else { "ui-ratio-pulley" });
     plot("ratio-inertia").height(140.0).x_axis_label(across.clone()).y_axis_label(tr("ui-kinematics-inertia")).show(
         ui,
         |plot| {
-            plot.line(Line::new(tr("ui-kinematics-inertia"), line(&|r| r.inertia_ratio)).color(PALETTE[0]).width(1.8));
+            plot.line(
+                Line::new(tr("ui-kinematics-inertia"), line(&|r| r.inertia_ratio)).color(colours()[0]).width(1.8),
+            );
             marks(plot);
         },
     );
     plot("ratio-margin").height(140.0).x_axis_label(across).y_axis_label(tr("ui-search-share")).show(ui, |plot| {
-        plot.line(Line::new(tr("ui-search-share"), line(&tightest)).color(PALETTE[1]).width(1.8));
-        plot.hline(HLine::new(tr("ui-search-share"), 1.0).color(LIMIT).style(LineStyle::dashed_dense()));
+        plot.line(Line::new(tr("ui-search-share"), line(&tightest)).color(colours()[1]).width(1.8));
+        plot.hline(HLine::new(tr("ui-search-share"), 1.0).color(over_limit()).style(LineStyle::dashed_dense()));
         for r in &sweep.snapped {
             plot.points(
                 Points::new(r.gearbox.clone(), vec![[r.value, tightest(r)]])
-                    .color(PALETTE[2])
+                    .color(colours()[2])
                     .shape(MarkerShape::Square)
                     .radius(4.0),
             );
@@ -513,7 +540,7 @@ fn ratio_sweep(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Ve
         marks(plot);
     });
     if !sweep.snapped.is_empty() {
-        key_row(ui, &[(tr("ui-ratio-catalogue"), PALETTE[2], true)]);
+        key_row(ui, &[(tr("ui-ratio-catalogue"), colours()[2], true)]);
     }
 }
 
@@ -534,7 +561,7 @@ fn kinematics(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec
     });
     let Some((config, rows, linear)) = &model.views.kinematics else { return };
     outdated_mark(ui, model, config);
-    table(ui, "kinematics", &sim_app::search_views::kinematics_table(&model.tr, rows, linear), None);
+    table(ui, model, "kinematics", &sim_app::search_views::kinematics_table(&model.tr, rows, linear), None);
 }
 
 /// The button that starts one of these views' computations, or a spinner while it runs.
@@ -549,7 +576,7 @@ pub(super) fn view_button(ui: &mut Ui, model: &Model, kind: ViewJob, actions: &m
 /// The mark on a result of a config that has changed since.
 pub(super) fn outdated_mark(ui: &mut Ui, model: &Model, config: &sim_core::Config) {
     if *config != model.config {
-        ui.colored_label(ink(NOTE), model.tr.tr("ui-analysis-outdated"));
+        ui.colored_label(ink(noted()), model.tr.tr("ui-analysis-outdated"));
     }
 }
 
@@ -588,9 +615,9 @@ pub(super) fn move_maps(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions
         });
         ui.label(format!("{} [{}]", tr("ui-map-distance"), axes[m.axis.min(axes.len() - 1)].unit))
             .on_hover_text(tr("ui-map-distance-hint"));
-        ui.add(DragValue::new(&mut m.distance).speed(0.001).range(0.0..=10.0));
+        ui.add(drag(&mut m.distance).speed(0.001).range(0.0..=10.0));
         ui.label(tr("ui-map-nodes"));
-        ui.add(DragValue::new(&mut m.n).range(2..=15));
+        ui.add(drag(&mut m.n).range(2..=15));
         view_button(ui, model, ViewJob::Map, actions);
     });
     let Some((config, map)) = &model.views.map else { return };
