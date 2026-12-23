@@ -150,7 +150,9 @@ def _at_most(name: str, value: int, limit: int) -> None:
 
 
 def _store(name: str, cfg: ks.Config) -> str | None:
-    """Keeps `cfg` as session `name`, the most recently used; the session dropped to stay within MAX_SESSIONS, or None."""
+    """Keeps `cfg` as session `name`, the most recently used; the session dropped to stay within MAX_SESSIONS, or None.
+    Whatever way the config came about, the files it names are checked: every result of the session reads them."""
+    _check_files(cfg.named_files(), cfg.machine)
     _sessions.pop(name, None)
     dropped = next(iter(_sessions)) if len(_sessions) >= MAX_SESSIONS else None
     if dropped is not None:
@@ -298,7 +300,12 @@ def _file_allowed(value: str) -> bool:
     folder = os.environ.get("KINEMATICS_SIM_MCP_IN_DIR")
     if not folder:
         return False
-    try:  # a relative path is the server's working directory's, as the core opens it
+    try:
+        # A share or another drive is refused by its name: resolving it makes Windows sign in to the computer it names.
+        drive = lambda p: os.path.splitdrive(os.path.abspath(p))[0].casefold()  # noqa: E731
+        if drive(value) not in (drive(folder), drive(Path(folder).resolve())):
+            return False
+        # A relative path is the server's working directory's, as the core opens it.
         target = Path(value).resolve()  # follows links, so one pointing out of the folder is caught
         inside = target.is_relative_to(Path(folder).resolve())
         return inside and target.is_file() and target.stat().st_size <= MAX_INPUT_BYTES
@@ -306,78 +313,34 @@ def _file_allowed(value: str) -> bool:
         return False
 
 
-def _check_files(files: dict[str, Any], machine: str) -> None:
-    """Refuses (one fixed message) any file setting of `files` (key: value) that is not allowed."""
+def _check_files(files: list[tuple[str, str]], machine: str) -> None:
+    """Refuses (one fixed message) any file setting of `files` (key, value) that is not allowed."""
     try:
-        default = ks.Config(machine).leaves()
+        default = ks.Config(machine).named_files()
     except (KeyError, ValueError):  # a machine file's machine has no registered default
-        default = {}
-    for key, value in files.items():
-        if isinstance(value, str) and value and value != default.get(key) and not _file_allowed(value):
-            raise ToolError(FILE_REFUSED)
+        default = []
+    if any(value and (key, value) not in default and not _file_allowed(value) for key, value in files):
+        raise ToolError(FILE_REFUSED)
 
 
-def _file_settings(leaves: dict[str, Any]) -> dict[str, Any]:
-    return {k: v for k, v in leaves.items() if k.rsplit(".", 1)[-1].endswith("_file")}
+def _value_file_settings(value: Any, key: str = "") -> list[tuple[str, str]]:
+    """The file settings in a value for `key`, through tables and lists of any depth, as the core's `named_files` finds
+    them in the finished config: this runs before the value is assigned, which opens what it names."""
+    if isinstance(value, dict):
+        return [f for k, v in value.items() for f in _value_file_settings(v, f"{key}.{k}" if key else k)]
+    if isinstance(value, (list, tuple)):
+        return [f for item in value for f in _value_file_settings(item, key)]
+    named = isinstance(value, str) and key.endswith("_file") and not value.startswith("builtin:")
+    return [(key, value)] if named else []
 
 
-def _value_file_settings(values: dict[str, Any], prefix: str = "") -> dict[str, Any]:
-    """The file settings among `values` (dotted key: value), found through nested tables before anything assigns them."""
-    out: dict[str, Any] = {}
-    for k, v in values.items():
-        key = f"{prefix}{k}"
-        if isinstance(v, dict):
-            out.update(_value_file_settings(v, key + "."))
-        elif isinstance(v, list):  # an array of tables: the tables' keys are under the array's key
-            for item in v:
-                if isinstance(item, dict):
-                    out.update(_value_file_settings(item, key + "."))
-        elif key.rsplit(".", 1)[-1].endswith("_file"):
-            out[key] = v
-    return out
-
-
-def _toml_file_settings(text: str) -> dict[str, Any]:
-    """The file settings of TOML text, found before the core would open them while it reads the text."""
+def _toml_file_settings(text: str) -> list[tuple[str, str]]:
+    """The file settings of TOML text (a config, a task), also those its `set` lines write, as the core's own parser reads
+    them: taken before the core opens them while it reads the text."""
     try:
-        import tomllib
-    except ImportError:  # Python 3.10: no parser at hand, so any text that could spell a file key is refused
-        lower = text.lower()
-        if "_file" in lower or "\\u" in lower or "\\x" in lower:
-            raise ToolError(FILE_REFUSED) from None
-        return {}
-    try:
-        tree = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as e:
-        # Refused here: the core's parser may read what this one does not, and would then open what it names.
+        return ks.named_files(text)
+    except ValueError as e:
         raise ToolError(f"the TOML text could not be read: {e}") from None
-
-    def walk(node: Any, path: str) -> dict[str, Any]:
-        found: dict[str, Any] = {}
-        for k, v in (node.items() if isinstance(node, dict) else []):
-            here = f"{path}.{k}" if path else k
-            if isinstance(v, list):
-                found.update({a: b for item in v for a, b in walk(item, here).items()})
-            elif isinstance(v, dict):
-                found.update(walk(v, here))
-            elif k.endswith("_file"):
-                found[here] = v
-        return found
-
-    return walk(tree, "")
-
-
-def _task_file_settings(text: str) -> dict[str, Any]:
-    """The file settings of a task file's text: its own keys and those its `set` lines write ("a.b_file = ...")."""
-    found = _toml_file_settings(text)
-    try:
-        import tomllib
-    except ImportError:  # the text spells no file key (above), so its `set` lines do not either
-        return found
-    lines = tomllib.loads(text).get("set", [])
-    for line in lines if isinstance(lines, list) else [lines]:
-        found.update(_toml_file_settings(str(line)))
-    return found
 
 
 def _fmi_binaries() -> list[str]:
@@ -555,8 +518,6 @@ def set_config_values(session: str, values: dict[str, Any]) -> dict[str, Any]:
             errors.append(_key_error(trial, k, e))
     if errors:
         raise ToolError("nothing was changed. " + "; ".join(errors))
-    # After the values are in: a value may be a table with a file setting inside, which only the leaves show.
-    _check_files(_file_settings(trial.leaves()), trial.machine)
     _store(session, trial)
     return {"session": session, "set": {k: _plain(trial[k]) for k in values}}
 
@@ -1083,7 +1044,7 @@ async def design_machine(
     also accuracy_m, life_h, max_power_w, [[job]], [space] and [[forbidden]] (centre_m, size_m), [sizes]. `machines` are
     ids (default: every one that can be sized); a `series` such as "1FK2" makes it faster. `save_as` keeps the proposals as
     sessions NAME-lightest, NAME-fastest and NAME-economical."""
-    _check_files(_task_file_settings(task_toml), "")  # `set` is written into every machine's config, which reads the file
+    _check_files(_toml_file_settings(task_toml), "")  # `set` is written into every machine's config, which reads the file
     r = await _call(
         ctx, "design", ks.design, task_toml, machines=machines, series=series, supply=supply, quick=not thorough
     )
@@ -1098,7 +1059,6 @@ async def design_machine(
     if save_as and r["proposals"]:
         out["saved_as"] = [f"{save_as}-{k}" for k in r["proposals"]]
         for k, p in r["proposals"].items():
-            _check_files(_file_settings(p["config"].leaves()), p["config"].machine)
             _store(f"{save_as}-{k}", p["config"])
     return out
 

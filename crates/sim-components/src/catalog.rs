@@ -167,7 +167,7 @@ pub fn use_directories(dir: Option<&std::path::Path>, own: Option<&std::path::Pa
     let mut texts: Vec<(&'static str, String)> = Vec::new();
     if let Some(dir) = dir {
         let read = |name: &str| {
-            std::fs::read_to_string(dir.join(name))
+            sim_core::files::read_to_string(dir.join(name))
                 .map_err(|e| ConfigError::Part("error-catalog-read", format!("{}: {e}", dir.join(name).display())))
         };
         let manifest: toml::Table = read("catalog.toml")?

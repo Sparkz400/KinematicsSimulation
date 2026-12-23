@@ -138,8 +138,13 @@ Nach einem halben Jahr weiß niemand mehr, aus welcher Konfiguration eine Tabell
 - `sim-cli bundle ergebnis.zip verdicts t-gantry --config meine.toml` führt einen Befehl aus und packt alles in eine Zip-Datei (oder einen Ordner): die gelesenen
   Dateien, die Konfiguration mit den eingesetzten Katalogteilen, die benutzten Katalogzeilen und die Ergebnisse.
 - `sim-cli rerun ergebnis.zip` rechnet es noch einmal und sagt zu jedem Ergebnis, ob die Zahlen gleich sind: Beendigungscode 1, wenn eines abweicht,
-  dazu wie viele Werte und um wie viel höchstens. Ist das Programm oder der Katalog ein anderer als damals, sagt es das. Ein fremdes Paket kann
-  außerhalb seines eigenen Ordners weder lesen noch schreiben.
+  dazu wie viele Werte und um wie viel höchstens. Ist das Programm oder der Katalog ein anderer als damals, sagt es das. Der Lauf
+  bleibt im Ordner des Pakets: Ein vollständiger Pfad, ein Laufwerk, ein Netzwerkpfad, ein `..` nach draußen oder eine Verknüpfung wird abgelehnt,
+  bevor etwas geöffnet wird, egal wo der Name steht. Ebenso ein Paket mit einer `.toml`- oder `.json`-Datei, die sich nicht lesen lässt.
+- `bundle` nennt jede Datei, die es aufnimmt. Sehen Sie die Liste durch, bevor Sie das Paket weitergeben, vor allem bei einer fremden Konfiguration:
+  Eine Datei, die sie nennt, geht mit.
+- Eine von der Konfiguration genannte Datei über 100 MB, oder etwas anderes als eine gewöhnliche Datei, bekommt keine Prüfsumme; das Ergebnis sagt es
+  (`not_hashed`).
 
 ### Eine ältere Konfigurationsdatei
 

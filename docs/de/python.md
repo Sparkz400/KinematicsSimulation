@@ -82,6 +82,7 @@ pd.DataFrame(ks.sizing(cfg, series="1FK2"))             # jeder Katalogmotor auf
 | `strength(config, report=None, lang="en")` | Stäbe, Schweißnähte, Schrauben und Gestell unter den Kräften des Zyklus, Form wie bei `safety` | `sim-cli strength` |
 | `coupled_margins(config, report=None, lang="en")` | die Stabilität aller Regelkreise zusammen, Form wie bei `safety` | `sim-cli coupled-margins` |
 | `full_physics(config, report=None, lang="en")` | der Zyklus mit allen physikalischen Effekten: jede Zeile hat zusätzlich `before` und `note` | `sim-cli full-physics` |
+| `config.named_files()`, `named_files(text)` | die Dateien, die eine Konfiguration nennt (Schlüssel auf `_file`), als (Schlüssel, Name); mit einem TOML-Text, ohne sie zu öffnen | |
 | `config.made_with()`, `build()` | worauf ein Ergebnis beruht: `version`, `commit` und `modified` des Programms, die Prüfsummen von Konfiguration und Katalog, `assumed`; jedes Ergebnis einer Konfiguration trägt es als `result.made_with` | `sim-cli --version`, die Datei `<out>.source.toml` |
 | `calibration_poses(config, poses=40)`, `calibrate(config, table, known_frame=False, report=None, lang="en")` | die Tabelle der zu messenden Posen; aus der ausgefüllten die echten Maße und Nullpunkte, und `config` damit | `sim-cli calibrate` |
 | `measuring_runs(config, folder, lang="en")`, `measure(config, trace_file=, checks=(), map_file=None, report=None, lang="en")` | Messfahrten und Anleitung; wie genau das Modell vor und nach dem Abgleich ist, und `config` mit den abgeglichenen Werten | `sim-cli measure` |

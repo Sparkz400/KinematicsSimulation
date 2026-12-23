@@ -83,6 +83,7 @@ pd.DataFrame(ks.sizing(cfg, series="1FK2"))             # every catalogue motor 
 | `strength(config, report=None, lang="en")` | struts, welds, bolts and the stand's members on the cycle's forces, as `safety` gives its findings | `sim-cli strength` |
 | `coupled_margins(config, report=None, lang="en")` | the stability of all loops together, as `safety` gives its findings | `sim-cli coupled-margins` |
 | `full_physics(config, report=None, lang="en")` | the cycle with every physical effect on: each row also has `before` and `note` | `sim-cli full-physics` |
+| `config.named_files()`, `named_files(text)` | the files a config names (keys ending in `_file`), as (key, name); of a TOML text without opening them | |
 | `config.made_with()`, `build()` | what a result rests on: the program's `version`, `commit` and `modified`, the hashes of config and catalogue, `assumed`; every result of a config carries it as `result.made_with` | `sim-cli --version`, the file `<out>.source.toml` |
 | `calibration_poses(config, poses=40)`, `calibrate(config, table, known_frame=False, report=None, lang="en")` | the table of poses to measure; from the filled one the real dimensions and zeros, and `config` with them | `sim-cli calibrate` |
 | `measuring_runs(config, folder, lang="en")`, `measure(config, trace_file=, checks=(), map_file=None, report=None, lang="en")` | the runs to drive and the instructions; how exact the model is before and after the match, and `config` with the matched values | `sim-cli measure` |

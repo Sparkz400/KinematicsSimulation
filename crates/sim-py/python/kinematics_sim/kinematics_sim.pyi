@@ -27,6 +27,9 @@ def build() -> dict[str, Any]:
     """The program itself: `version`, `commit` ("" for a build without git), `modified` (the source was changed since that
     commit) and `catalogue_sha256`."""
 
+def named_files(text: str) -> list[tuple[str, str]]:
+    """`Config.named_files` of the TOML text of a config or a task, without opening them; what its `set` lines name too."""
+
 class Cancelled(Exception):
     """A `Job` was cancelled while its callable ran."""
 
@@ -70,6 +73,9 @@ class Config:
         """One `path = value` assignment with the value in TOML syntax, exactly as `sim-cli --set` takes it."""
     def copy(self) -> Config: ...
     def leaves(self) -> dict[str, Any]: ...
+    def named_files(self) -> list[tuple[str, str]]:
+        """The files the config names (a key ending in `_file`), as (key, name); not an empty name or one built in."""
+
     def to_toml(self) -> str: ...
     def made_with(self) -> dict[str, Any]:
         """What a result of this config is made with: `version`, `commit` and `modified` of the program, `catalogue_sha256`,

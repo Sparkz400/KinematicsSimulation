@@ -1,8 +1,9 @@
 //! `bundle` and `rerun`: a result with all it was made from in one folder or zip, and the check that it comes out again.
 
-use super::{Args, CHECK_FAILED, Failure, help, io, output, read, text_and_configs, write_file};
+use super::{Args, CHECK_FAILED, Failure, help, io, output, text_and_configs, write_file};
 use sim_components::{catalog, provenance};
-use sim_core::Translations;
+use sim_core::config::{assigned_files, named_files};
+use sim_core::{ConfigError, Translations, files};
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -19,6 +20,9 @@ const WRITES: &[(&str, &[&str])] = &[
 ];
 /// Commands that would write outside the bundle or run another one.
 const NOT_BUNDLED: [&str; 4] = ["bundle", "rerun", "upgrade", "project"];
+/// The environment variable with the folder a run may not leave (`sim_core::files::confine`). Not an option: the words of
+/// a bundle's command could then say something about it.
+pub(super) const CONFINED: &str = "KINEMATICS_SIM_CONFINED";
 const RESULTS: &str = "../results/";
 const OUTPUT: &str = "output.csv";
 const MESSAGES: &str = "messages.txt";
@@ -47,11 +51,12 @@ impl Workplace {
         Ok(made)
     }
 
-    /// Runs the command in `files`; its exit code.
+    /// Runs the command in `files`, held to this folder; its exit code.
     fn run(&self, words: &[String]) -> Result<i32, Failure> {
         let program = std::env::current_exe().map_err(io)?;
-        let done =
-            std::process::Command::new(program).args(words).current_dir(self.0.join("files")).output().map_err(io)?;
+        let mut command = std::process::Command::new(program);
+        command.args(words).current_dir(self.0.join("files")).env(CONFINED, &self.0);
+        let done = command.output().map_err(io)?;
         let code = done.status.code().unwrap_or(2);
         if code > 1 {
             return Err(wrong(String::from_utf8_lossy(&done.stderr).trim().to_string()));
@@ -69,85 +74,105 @@ impl Drop for Workplace {
     }
 }
 
-/// Every file below `root` with its path from there, in order.
-fn below(root: &Path) -> Result<Vec<(String, Vec<u8>)>, Failure> {
-    fn walk(root: &Path, at: &Path, out: &mut Vec<(String, Vec<u8>)>) -> std::io::Result<()> {
+/// Every file below `root` with its path from there, in order. A link is refused: the folder may be someone else's, and
+/// what it points to would be read and shown.
+fn below(root: &Path, tr: &Translations) -> Result<Vec<(String, Vec<u8>)>, Failure> {
+    fn walk(root: &Path, at: &Path, out: &mut Vec<(String, Vec<u8>)>) -> std::io::Result<Option<PathBuf>> {
         for entry in std::fs::read_dir(at)? {
-            let path = entry?.path();
-            if path.is_dir() {
-                walk(root, &path, out)?;
-            } else {
+            let entry = entry?;
+            let (path, kind) = (entry.path(), entry.file_type()?);
+            if kind.is_dir() {
+                if let Some(link) = walk(root, &path, out)? {
+                    return Ok(Some(link));
+                }
+            } else if kind.is_file() {
                 let name = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
                 out.push((name, std::fs::read(&path)?));
+            } else {
+                return Ok(Some(path));
             }
         }
-        Ok(())
+        Ok(None)
     }
     let mut out = Vec::new();
-    walk(root, root, &mut out).map_err(|e| wrong(format!("{}: {e}", root.display())))?;
+    match walk(root, root, &mut out) {
+        Ok(None) => {}
+        Ok(Some(link)) => return Err(wrong(format!("{}: {}", link.display(), tr.tr("cli-bundle-link")))),
+        Err(e) => return Err(wrong(format!("{}: {e}", root.display()))),
+    }
     out.sort();
     Ok(out)
 }
 
-/// A path that stays below where it starts from.
-fn stays(name: &str) -> bool {
-    !name.starts_with(['/', '\\'])
-        && Path::new(name).components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
-}
-
-/// Whether a text, taken as a path, names something outside the folder it is read from.
+/// Whether a text, taken as a path, may lead out of the folder it is read from. This only says early and clearly what is
+/// wrong with a bundle; what holds the run in its folder is `sim_core::files::confine`.
 fn climbs(text: &str) -> bool {
-    Path::new(text).components().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
+    text.starts_with(['/', '\\'])
+        || Path::new(text).components().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
 }
 
-/// The texts of a TOML or JSON file: one of them may name another file.
-fn texts_in(path: &Path) -> Vec<String> {
-    fn walk(value: &Value, out: &mut Vec<String>) {
+/// The table in a TOML or JSON file, `None` for any other file. One that cannot be read here is refused: what it names
+/// would go unseen.
+fn table_in(path: &Path, name: &str) -> Result<Option<toml::Table>, Failure> {
+    let ends = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if !["toml", "json"].contains(&ends.as_str()) {
+        return Ok(None);
+    }
+    let text = std::fs::read_to_string(path).map_err(|e| wrong(format!("{name}: {e}")))?;
+    let text = if ends == "json" { sim_machines::json_to_toml(&text) } else { Ok(text) };
+    let table = text.and_then(|text| text.parse().map_err(|e: toml::de::Error| ConfigError::Parse(e.to_string())));
+    table.map(Some).map_err(|e| wrong(format!("{name}: {}", e.detail())))
+}
+
+/// The files a table names in a setting (`named_files`), of which one leads out of its folder.
+fn way_out(table: &toml::Table) -> Option<String> {
+    named_files(table, true).into_iter().map(|(_, name)| name).find(|name| climbs(name))
+}
+
+/// Copies a file or folder to `to`, and the files it names, which lie beside it or where the command was given. Each is
+/// said: a config from someone else may name a file that is not meant to be passed on.
+fn bring(from: &Path, to: &Path, tr: &Translations) -> Result<(), Failure> {
+    fn texts(value: &Value, out: &mut Vec<String>) {
         match value {
-            Value::Table(t) => t.values().for_each(|v| walk(v, out)),
-            Value::Array(a) => a.iter().for_each(|v| walk(v, out)),
+            Value::Table(t) => t.values().for_each(|v| texts(v, out)),
+            Value::Array(a) => a.iter().for_each(|v| texts(v, out)),
             Value::String(s) => out.push(s.clone()),
             _ => {}
         }
     }
-    let mut out = Vec::new();
-    let text = std::fs::read_to_string(path).unwrap_or_default();
-    let text = match path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
-        "toml" => text,
-        "json" => sim_machines::json_to_toml(&text).unwrap_or_default(),
-        _ => return out,
-    };
-    if let Ok(table) = text.parse::<toml::Table>() {
-        walk(&Value::Table(table), &mut out);
-    }
-    out
-}
-
-/// Copies a file or folder to `to`, and the files it names, which lie beside it or where the command was given.
-fn bring(from: &Path, to: &Path) -> Result<(), Failure> {
     if to.exists() {
         return Ok(());
     }
-    let failed = |e: std::io::Error| wrong(format!("{}: {e}", from.display()));
+    let shown = from.display().to_string();
+    let failed = |e: std::io::Error| wrong(format!("{shown}: {e}"));
     std::fs::create_dir_all(to.parent().unwrap_or(to)).map_err(failed)?;
     if from.is_dir() {
         std::fs::create_dir(to).map_err(failed)?;
         for entry in std::fs::read_dir(from).map_err(failed)? {
-            let path = entry.map_err(failed)?.path();
-            bring(&path, &to.join(path.file_name().unwrap_or_default()))?;
+            let entry = entry.map_err(failed)?;
+            if entry.file_type().map_err(failed)?.is_symlink() {
+                return Err(wrong(format!("{}: {}", entry.path().display(), tr.tr("cli-bundle-link"))));
+            }
+            bring(&entry.path(), &to.join(entry.file_name()), tr)?;
         }
         return Ok(());
     }
     std::fs::copy(from, to).map_err(failed)?;
-    for name in texts_in(from) {
-        let beside = from.parent().unwrap_or(Path::new("")).join(&name);
-        let Some(found) = [beside, PathBuf::from(&name)].into_iter().find(|p| !name.is_empty() && p.is_file()) else {
-            continue;
-        };
-        if !stays(&name) {
-            return Err(wrong(format!("{}: {name}", from.display())));
+    eprintln!("{}", tr.tr_arg("cli-bundle-took", &shown));
+    let Some(table) = table_in(from, &shown)? else { return Ok(()) };
+    if let Some(name) = way_out(&table) {
+        return Err(wrong(format!("{shown}: {name}")));
+    }
+    let mut names: Vec<String> = named_files(&table, true).into_iter().map(|(_, name)| name).collect();
+    texts(&Value::Table(table), &mut names);
+    // Any other text that leads out is no file for the run either; it is not even looked for (`files::within`).
+    for name in names.iter().filter(|name| !name.is_empty() && !climbs(name)) {
+        let near = [from.parent().unwrap_or(Path::new("")), Path::new("")];
+        let found =
+            near.iter().filter_map(|base| files::within(base, base, Path::new(name)).ok()).find(|p| p.is_file());
+        if let Some(found) = found {
+            bring(&found, &to.parent().unwrap_or(to).join(name), tr)?;
         }
-        bring(&found, &to.parent().unwrap_or(to).join(&name))?;
     }
     Ok(())
 }
@@ -183,7 +208,7 @@ pub(super) fn bundle(args: &Args, tr: &Translations) -> Result<(), Failure> {
                 }
                 own = format!("{n}-{name}");
             }
-            bring(path, &place.0.join("files").join(&own))?;
+            bring(path, &place.0.join("files").join(&own), tr)?;
             told.push(own);
         } else {
             told.push(word.clone());
@@ -214,7 +239,7 @@ pub(super) fn bundle(args: &Args, tr: &Translations) -> Result<(), Failure> {
             keep(&format!("catalogue/{name}"), rows.as_bytes())?;
         }
     }
-    let files = below(&place.0)?;
+    let files = below(&place.0, tr)?;
     if zipped {
         write_file(out, &sim_fmi::zip(&files))?;
     } else {
@@ -252,39 +277,41 @@ fn apart(old: &[u8], new: &[u8]) -> (usize, f64) {
     (count, largest)
 }
 
-/// Whether a word of a bundle's command leaves the bundle: such a file may come from someone else, and running it must
-/// neither read nor write what lies elsewhere.
+/// Whether a word of a bundle's command leaves the bundle, itself or by the file it assigns to a setting: an early word
+/// on it, as `climbs`.
 fn leaves(word: &str) -> bool {
-    let own = word.strip_prefix(RESULTS).is_some_and(stays);
-    !own && word.split(['=', '"', ',', '[', ']', ' ']).any(|piece| !stays(piece))
+    let own = word.strip_prefix(RESULTS).is_some_and(|name| !climbs(name));
+    let value = word.split_once('=').map_or("", |(_, value)| value.trim());
+    !own && (climbs(word) || climbs(value) || assigned_files(word).iter().any(|(_, name)| climbs(name)))
 }
 
-/// `rerun BUNDLE`: runs the command of a bundle again with the files in it, and says of each result whether it is the
+/// `rerun BUNDLE`: runs the command of a bundle again with the files in it, which opens nothing outside them, and says of each result whether it is the
 /// same: `file,result,values_different,largest_relative_difference`; exit code 1 where one is not. A different commit,
 /// catalogue or config is said on the error stream.
 pub(super) fn rerun(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let path = args.positional(1).ok_or(Failure("cli-usage", String::new()))?;
     let files = if Path::new(path).is_dir() {
-        below(Path::new(path))?
+        below(Path::new(path), tr)?
     } else {
         let bytes = std::fs::read(path).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))?;
         sim_fmi::unzip(&bytes).ok_or_else(|| wrong(tr.tr_arg("cli-rerun-not-zip", path)))?
     };
     let place = Workplace::new()?;
     for (name, bytes) in files.iter().filter(|(name, _)| name == "bundle.toml" || name.starts_with("files/")) {
-        if !stays(name) {
+        if climbs(name) {
             return Err(wrong(name.clone()));
         }
         let to = place.0.join(name);
         std::fs::create_dir_all(to.parent().unwrap_or(&place.0))
             .and_then(|()| std::fs::write(&to, bytes))
             .map_err(io)?;
-        if let Some(outside) = texts_in(&to).iter().find(|t| name != "bundle.toml" && climbs(t)) {
+        if name != "bundle.toml"
+            && let Some(outside) = table_in(&to, name)?.as_ref().and_then(way_out)
+        {
             return Err(wrong(format!("{name}: {outside}")));
         }
     }
-    let text = read(&place.0.join("bundle.toml").to_string_lossy())?;
-    let table: toml::Table = text.parse().map_err(|e: toml::de::Error| wrong(format!("bundle.toml: {e}")))?;
+    let table = table_in(&place.0.join("bundle.toml"), "bundle.toml")?.unwrap_or_default();
     let words: Vec<String> = table
         .get("command")
         .and_then(Value::as_array)
@@ -313,7 +340,7 @@ pub(super) fn rerun(args: &Args, tr: &Translations) -> Result<(), Failure> {
             eprintln!("{}", tr.tr_arg("cli-rerun-other", &format!("{key}: {} -> {now}", was(key))));
         }
     }
-    let again = below(&place.0.join("results"))?;
+    let again = below(&place.0.join("results"), tr)?;
     let mut out = output(args, "--out")?;
     writeln!(out, "file,result,values_different,largest_relative_difference").map_err(io)?;
     let mut same = table.get("exit_code").and_then(Value::as_integer) == Some(code.into());
@@ -357,14 +384,23 @@ mod tests {
 
     #[test]
     fn a_bundle_may_not_reach_out_of_itself() {
-        for word in
-            ["/etc/passwd", "../../x", r"\\host\share", "a=/x", "program.file=\"//host/x\"", "../results/../../x"]
-        {
+        for word in [
+            "/etc/passwd",
+            "../../x",
+            r"\\host.invalid\share",
+            "a=/x",
+            "a.b_file=\"//host.invalid/x\"",
+            "../results/../../x",
+            "a.b_file='../../x'",
+            "a={b_file='../x'}",
+            "a.b_file\t=\t'../x'",
+            "a.b_file=[\n'../x']",
+            "a.b_file=['../x']",
+        ] {
             assert!(leaves(word), "{word}");
         }
-        assert!(
-            climbs("../x.csv") && climbs("/x") && climbs("a/../../x") && !climbs("a/x.csv") && !climbs("1FK2104-5AK")
-        );
+        assert!(climbs("../x.csv") && climbs("/x") && climbs("a/../../x"));
+        assert!(!climbs("a/x.csv") && !climbs("1FK2104-5AK"));
         for word in ["verdicts", "--set", "payload.mass_kg=2.5", "../results/a.csv", "configs/a.toml", "x=[1, 2]"] {
             assert!(!leaves(word), "{word}");
         }

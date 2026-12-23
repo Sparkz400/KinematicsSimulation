@@ -357,17 +357,22 @@ def test_file_settings_are_refused_outside_the_input_folder(tmp_path, monkeypatc
         before = server._sessions["s"][key]
         steps = [("create_session", {"name": "t", "machine": machine, "toml": _toml_with(machine, key, p)}) for p in paths]
         steps += [("set_config_values", {"session": "s", "values": {key: p}}) for p in paths]
+        # Also in lists of any depth, which the core reads too (`made_with` hashed what they named).
+        for value in ([paths[0]], [["", [paths[1]]]], [{leaf: [paths[0]]}]):
+            steps += [("set_config_values", {"session": "s", "values": {v: w}}) for v, w in
+                      ((key, value), (section, {leaf: value}))]
+            line = f"{leaf} = {json.dumps(value).replace(': ', ' = ')}"
+            text = re.sub(rf"^{leaf} = .*$", lambda _, line=line: line, ks.Config(machine).to_toml(), flags=re.M)
+            steps += [("create_session", {"name": "t", "machine": machine, "toml": text})]
         steps += [("set_config_values", {"session": "s", "values": {section: {leaf: paths[0]}}})]
         text = _refusals(*steps)
         assert "KINEMATICS_SIM_MCP_IN_DIR" in text and not any(p in text for p in paths)
         assert server._sessions["s"][key] == before and "t" not in server._sessions  # nothing was changed or made
 
-    # Text the server's own TOML parser cannot read is refused before the core sees it (the core's parser might read
-    # it and open what it names): no session is made, and the path is not in the answer.
-    if sys.version_info >= (3, 11):
-        unread = _toml_with(arm, "arm.urdf_file", paths[0]) + "\nbroken = [1, 2\n"
-        text = _refusals(("create_session", {"name": "u", "machine": arm, "toml": unread}))
-        assert "the TOML text could not be read" in text and paths[0] not in text and "u" not in server._sessions
+    # Text that cannot be read is refused before a config is made of it: no session, and the path is not in the answer.
+    unread = _toml_with(arm, "arm.urdf_file", paths[0]) + "\nbroken = [1, 2\n"
+    text = _refusals(("create_session", {"name": "u", "machine": arm, "toml": unread}))
+    assert "the TOML text could not be read" in text and paths[0] not in text and "u" not in server._sessions
 
     # Allowed: the built-in name and the empty value (the defaults), and a file inside the folder, on both paths.
     for machine, key, name in ((arm, "arm.urdf_file", "arm.urdf"), (cam, "cam.table_file", "cam.csv")):
@@ -379,6 +384,29 @@ def test_file_settings_are_refused_outside_the_input_folder(tmp_path, monkeypatc
     # Without the variable nothing but the defaults is allowed.
     monkeypatch.delenv("KINEMATICS_SIM_MCP_IN_DIR")
     _refusals(("set_config_values", {"session": "d", "values": {"cam.table_file": str(inside / "cam.csv")}}))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows signs in to a share")
+def test_a_share_is_refused_without_asking_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("KINEMATICS_SIM_MCP_IN_DIR", str(tmp_path))
+    real, asked = Path.resolve, []
+    monkeypatch.setattr(Path, "resolve", lambda p, *a: asked.append(str(p)) or real(p, *a) if "host" not in str(p)
+                        else pytest.fail("the share was asked"))
+    for name in (r"\\host.invalid\share\x", "//host.invalid/share/x", r"\\?\UNC\host.invalid\share\x"):
+        assert not server._file_allowed(name)
+    assert asked
+
+
+def test_no_config_with_a_file_outside_the_folder_becomes_a_session(tmp_path, monkeypatch):
+    # Shows: the last check asks the core itself which files the finished config names, whatever way it came about.
+    monkeypatch.setenv("KINEMATICS_SIM_MCP_IN_DIR", str(tmp_path / "in"))
+    (tmp_path / "cam.csv").write_text((ROOT / "examples/press-cam.csv").read_text())
+    cfg = ks.Config(_machine_with("cam.table_file"))
+    cfg["cam.table_file"] = str(tmp_path / "cam.csv")
+    assert cfg.named_files() == [("cam.table_file", str(tmp_path / "cam.csv"))]
+    with pytest.raises(server.ToolError):
+        server._store("x", cfg)
+    assert "x" not in server._sessions
 
 
 def test_a_link_out_of_the_input_folder_is_refused(tmp_path, monkeypatch):

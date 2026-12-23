@@ -6,7 +6,9 @@ use crate::catalog;
 use crate::marks::{Origins, Source};
 use crate::report::Block;
 use sha2::{Digest, Sha256};
-use sim_core::{Config, ConfigError, MachineEntry, Translations};
+use sim_core::{Config, ConfigError, MachineEntry, Translations, files};
+use std::io::Read;
+use std::path::Path;
 use std::sync::OnceLock;
 use toml::{Table, Value};
 
@@ -41,6 +43,23 @@ pub fn sha256<'a>(parts: impl IntoIterator<Item = &'a [u8]>) -> String {
     let mut hash = Sha256::new();
     parts.into_iter().for_each(|p| hash.update(p));
     hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The largest file that is hashed: far above any URDF or cam table, and no wait for one that is something else.
+const LARGEST_HASHED: u64 = 100_000_000;
+
+/// The hash of a file the config names, or why there is none (`provenance-<reason>`). Only a regular file is opened: a
+/// device or a pipe may never end.
+fn file_hash(name: &str, largest: u64) -> Result<String, &'static str> {
+    let unread = |_| "unreadable";
+    let path = files::place(Path::new(name)).map_err(unread)?;
+    if !std::fs::metadata(&path).map_err(unread)?.is_file() {
+        return Err("not-a-file");
+    }
+    let mut bytes = Vec::new();
+    // Counted as it is read: the length a file states may be wrong or grow.
+    std::fs::File::open(&path).and_then(|f| f.take(largest + 1).read_to_end(&mut bytes)).map_err(unread)?;
+    if bytes.len() as u64 > largest { Err("too-large") } else { Ok(sha256([bytes.as_slice()])) }
 }
 
 /// Every value of the config as "path = value", lists' values by their place, in the order of the paths: the same for
@@ -80,8 +99,8 @@ pub fn catalog_hash() -> &'static str {
 pub struct Provenance {
     pub machine: String,
     pub config_sha256: String,
-    /// The files the config names: the key, the name and the hash of what is in it ("" where it cannot be read).
-    pub files: Vec<(String, String, String)>,
+    /// The files the config names: the key, the name and the hash of what is in it, or why there is none (`file_hash`).
+    pub files: Vec<(String, String, Result<String, &'static str>)>,
     /// The values that rest on an estimate or a placeholder, with which of the two: path, value, source.
     pub assumed: Vec<(String, String, Source)>,
     /// The values of which the config does not say where they are from.
@@ -104,7 +123,7 @@ impl Provenance {
             effects_off: Vec::new(),
         };
         for (key, name) in resolved.named_files() {
-            let hash = std::fs::read(&name).map_or(String::new(), |bytes| sha256([bytes.as_slice()]));
+            let hash = file_hash(&name, LARGEST_HASHED);
             out.files.push((key, name, hash));
         }
         let mut seen = std::collections::BTreeSet::new();
@@ -139,6 +158,7 @@ impl Provenance {
         let some = |list: Vec<String>| if list.is_empty() { t("provenance-none") } else { list.join(", ") };
         let mut rows = vec![vec![t("provenance-config"), self.config_sha256.clone()]];
         for (key, name, hash) in &self.files {
+            let hash = hash.clone().unwrap_or_else(|why| t(&format!("provenance-{why}")));
             rows.push(vec![format!("{} {key}", t("provenance-file")), format!("{name}: {hash}")]);
         }
         let estimates = self.assumed.iter().map(|(path, value, _)| format!("{path} = {value}")).collect();
@@ -181,7 +201,11 @@ pub fn table(of: Option<&Provenance>, command: &[String]) -> Table {
     out.insert("not_stated".into(), list(&p.not_stated));
     let table = |rows: Vec<(String, Value)>| Value::Table(rows.into_iter().collect());
     let files = p.files.iter().map(|(key, name, hash)| {
-        table(vec![("key".into(), text(key)), ("file".into(), text(name)), ("sha256".into(), text(hash))])
+        let hash = match hash {
+            Ok(hash) => ("sha256".into(), text(hash)),
+            Err(why) => ("not_hashed".into(), text(why)),
+        };
+        table(vec![("key".into(), text(key)), ("file".into(), text(name)), hash])
     });
     out.insert("file".into(), Value::Array(files.collect()));
     let assumed = p.assumed.iter().map(|(path, value, source)| {
@@ -206,5 +230,20 @@ mod tests {
         assert_eq!(one, hash("format_version = 1\na = { y = [2.0], x = 1.0 }\nb = true\n"));
         assert_eq!(one, sha256([b"a.x = 1.0\na.y[0] = 2.0\nb = true\nformat_version = 1\n".as_slice()]));
         assert_ne!(one, hash("format_version = 1\nb = true\n[a]\nx = 1.0\ny = [2.1]\n"));
+    }
+
+    /// A file of exactly the largest size is hashed, one byte more is said to be too large; a folder is no file, and one
+    /// that is not there cannot be read.
+    #[test]
+    fn only_a_file_of_a_sane_size_is_hashed() {
+        let folder = std::env::temp_dir().join(format!("sim-provenance-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("abc").display().to_string();
+        std::fs::write(&file, "abc").unwrap();
+        assert_eq!(file_hash(&file, 3), Ok(sha256([b"abc".as_slice()])));
+        assert_eq!(file_hash(&file, 2), Err("too-large"));
+        assert_eq!(file_hash(&folder.display().to_string(), 3), Err("not-a-file"));
+        assert_eq!(file_hash(&format!("{file}d"), 3), Err("unreadable"));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

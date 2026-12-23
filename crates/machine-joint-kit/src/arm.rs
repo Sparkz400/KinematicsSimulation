@@ -448,9 +448,8 @@ pub fn chain(cfg: &Config) -> Result<Chain, ConfigError> {
         cfg.get("arm.urdf_file")?.as_str().ok_or_else(|| ConfigError::Invalid("arm.urdf_file".into()))?.to_string();
     let text = match BUILTIN.iter().find(|(n, _)| *n == name) {
         Some((_, text)) => text.to_string(),
-        None => {
-            std::fs::read_to_string(&name).map_err(|e| ConfigError::Invalid(format!("arm.urdf_file: {name}: {e}")))?
-        }
+        None => sim_core::files::read_to_string(&name)
+            .map_err(|e| ConfigError::Invalid(format!("arm.urdf_file: {name}: {e}")))?,
     };
     Chain::from_urdf(&text)
 }

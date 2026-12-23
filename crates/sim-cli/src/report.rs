@@ -44,7 +44,7 @@ pub(super) fn run(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(&base)?;
     let machine = (entry.build)(&cfg)?;
     let motors = machine.motors().to_vec();
-    std::fs::create_dir_all(out).map_err(io)?;
+    sim_core::files::create_dir_all(out).map_err(io)?;
     let write = |name: &str, text: &str| crate::write_file(&out.join(name).to_string_lossy(), text.as_bytes());
 
     let measured_or_not = if data.synthetic { "synthetic (made by a simulator)" } else { "measured" };
@@ -75,8 +75,10 @@ pub(super) fn run(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let mut plots = String::new();
     for (i, r) in traces.iter().enumerate() {
         let role = if i == 0 { "fit" } else { "check" };
-        let text =
-            decode(&std::fs::read(dir.join(&r.file)).map_err(|e| Failure("cli-error-io", format!("{}: {e}", r.file)))?);
+        let text = decode(
+            &sim_core::files::read(dir.join(&r.file))
+                .map_err(|e| Failure("cli-error-io", format!("{}: {e}", r.file)))?,
+        );
         let measured = import(&text, &Mapping::parse(&read(&dir.join(&r.map).to_string_lossy())?)?)?.trace;
         if measured.motors.len() != motors.len() {
             return Err(Failure(

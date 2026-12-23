@@ -1,26 +1,103 @@
 //! Writing a file the user may already have: a failure must never leave it truncated. The front ends (the app, the
 //! command line) write every user file through here.
+//!
+//! And the one place that says which files may be opened at all (`place`): what a config, task, line or project file
+//! names, and what a command is given, is read and written through here, so that a process that runs someone else's
+//! files (`confine`) opens nothing outside its folder, whichever way the name came in.
 
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::io::{Error, ErrorKind, Result, Write};
+use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
+
+/// The folder this process stays in and the working folder that relative names start from, both with links resolved.
+static CONFINED: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
+
+/// From now on this process opens files below `root` only, which the working folder has to be in. It cannot be undone.
+pub fn confine(root: &Path) -> Result<()> {
+    let root = std::fs::canonicalize(root)?;
+    let from = std::fs::canonicalize(std::env::current_dir()?)?;
+    if !from.starts_with(&root) {
+        return Err(outside());
+    }
+    CONFINED.get_or_init(|| (root, from));
+    Ok(())
+}
+
+fn outside() -> Error {
+    Error::new(ErrorKind::PermissionDenied, "leads out of the folder it has to stay in")
+}
+
+/// `name`, taken from the folder `from`, where that lies in `root`: a full path, a drive, a share, a `..` out of `root`
+/// and any link on the way are refused. Decided part by part before anything is opened: only asking whether a file is
+/// there makes Windows sign in to the computer a share or a link names.
+pub fn within(root: &Path, from: &Path, name: &Path) -> Result<PathBuf> {
+    let mut at = from.to_path_buf();
+    // On every system, so that a file is refused on the one it was not written on too.
+    if name.to_string_lossy().starts_with(['/', '\\']) {
+        return Err(outside());
+    }
+    for part in name.components() {
+        let went = match part {
+            Component::CurDir => true,
+            Component::ParentDir => at.pop(),
+            Component::Normal(part) => {
+                at.push(part);
+                true
+            }
+            Component::Prefix(_) | Component::RootDir => false,
+        };
+        let link = |at: &Path| std::fs::symlink_metadata(at).is_ok_and(|m| m.file_type().is_symlink());
+        if !went || !at.starts_with(root) || link(&at) {
+            return Err(outside());
+        }
+    }
+    Ok(at)
+}
+
+/// The path to open for `path`: itself, or in a confined process where it lies in its folder (`within`). A name of
+/// something built in that got here is one there is not, and no path.
+pub fn place(path: &Path) -> Result<PathBuf> {
+    if path.to_string_lossy().starts_with("builtin:") {
+        return Err(Error::new(ErrorKind::NotFound, "nothing built in has this name"));
+    }
+    CONFINED.get().map_or_else(|| Ok(path.to_path_buf()), |(root, from)| within(root, from, path))
+}
+
+/// `std::fs::read`, of a file that may be opened (`place`); so the next ones.
+pub fn read(path: impl AsRef<Path>) -> Result<Vec<u8>> {
+    std::fs::read(place(path.as_ref())?)
+}
+
+pub fn read_to_string(path: impl AsRef<Path>) -> Result<String> {
+    std::fs::read_to_string(place(path.as_ref())?)
+}
+
+pub fn create_dir_all(path: impl AsRef<Path>) -> Result<()> {
+    std::fs::create_dir_all(place(path.as_ref())?)
+}
+
+/// What lies in the folder `path`, as paths that start with it.
+pub fn entries(path: &Path) -> Result<Vec<PathBuf>> {
+    std::fs::read_dir(place(path)?)?.map(|entry| Ok(path.join(entry?.file_name()))).collect()
+}
 
 /// A new, empty file beside `path` (in the same folder, so that a rename moves it over `path`), its name ending in
 /// `path`'s, so that its extension is `path`'s. The name is not secret: it is created only where nothing is, so that a
 /// file or link already at it (one planted to make the write go elsewhere) is never opened, and the next name is tried.
-pub fn create_beside(path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
-    let path = &target_of(path);
-    let name = path.file_name().ok_or_else(|| std::io::Error::other("no file name"))?;
+pub fn create_beside(path: &Path) -> Result<(PathBuf, std::fs::File)> {
+    let path = &target_of(&place(path)?);
+    let name = path.file_name().ok_or_else(|| Error::other("no file name"))?;
     for n in 0..100 {
         let mut temp_name = std::ffi::OsString::from(format!(".{}-{n}-", std::process::id()));
         temp_name.push(name);
         let temp = path.with_file_name(temp_name);
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&temp) {
             Ok(file) => return Ok((temp, file)),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e),
         }
     }
-    Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "no free temporary name beside the file"))
+    Err(Error::new(ErrorKind::AlreadyExists, "no free temporary name beside the file"))
 }
 
 /// The file `path` stands for: where a link points, so that a write replaces the file and not the link; `path` itself
@@ -31,9 +108,9 @@ fn target_of(path: &Path) -> PathBuf {
 
 /// The temporary file renamed over `path` when `done` is Ok (with the permissions of the file it replaces), removed when
 /// anything failed.
-pub fn finish(temp: &Path, path: &Path, done: std::io::Result<()>) -> std::io::Result<()> {
-    let path = &target_of(path);
+pub fn finish(temp: &Path, path: &Path, done: Result<()>) -> Result<()> {
     let done = done.and_then(|()| {
+        let path = &target_of(&place(path)?);
         if let Ok(old) = std::fs::metadata(path) {
             std::fs::set_permissions(temp, old.permissions())?;
         }
@@ -48,7 +125,7 @@ pub fn finish(temp: &Path, path: &Path, done: std::io::Result<()>) -> std::io::R
 /// Runs `write` on a new file beside `path` (`create_beside`) and renames it over `path` when that succeeded, so that
 /// `path` is either the old file or the whole new one. For a writer that opens the file by its name (an image's
 /// encoder): it opens the file made here, which no one else could have put there.
-pub fn write_atomic_via(path: &Path, write: impl FnOnce(&Path) -> std::io::Result<()>) -> std::io::Result<()> {
+pub fn write_atomic_via(path: &Path, write: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
     let (temp, file) = create_beside(path)?;
     drop(file);
     let done = write(&temp);
@@ -56,10 +133,7 @@ pub fn write_atomic_via(path: &Path, write: impl FnOnce(&Path) -> std::io::Resul
 }
 
 /// `write_atomic_via` for a writer that takes the open file.
-pub fn write_atomic_with(
-    path: &Path,
-    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
-) -> std::io::Result<()> {
+pub fn write_atomic_with(path: &Path, write: impl FnOnce(&mut std::fs::File) -> Result<()>) -> Result<()> {
     let (temp, mut file) = create_beside(path)?;
     let done = write(&mut file).and_then(|()| file.flush()).and_then(|()| file.sync_all());
     drop(file);
@@ -67,7 +141,7 @@ pub fn write_atomic_with(
 }
 
 /// `bytes` as the whole content of `path`, by `write_atomic_with`.
-pub fn write_atomic(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
+pub fn write_atomic(path: &Path, bytes: impl AsRef<[u8]>) -> Result<()> {
     write_atomic_with(path, |file| file.write_all(bytes.as_ref()))
 }
 
@@ -150,6 +224,40 @@ mod tests {
         assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link was replaced");
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Whatever spells a way out is refused, also `..` after a folder and a link; what stays is found. No host is asked:
+    /// the share is refused by its name alone.
+    #[test]
+    fn a_name_stays_in_its_folder() {
+        let root = folder("within");
+        let from = root.join("files");
+        std::fs::create_dir_all(from.join("a")).unwrap();
+        let refused = |name: &str| within(&root, &from, Path::new(name)).is_err();
+        for name in [
+            "/x",
+            r"\x",
+            r"\\host.invalid\share\x",
+            "//host.invalid/share/x",
+            "../../x",
+            "a/../../../x",
+            "a/../../../within/x",
+        ] {
+            assert!(refused(name), "{name}");
+        }
+        assert!(!cfg!(windows) || (refused("C:/x") && refused("C:x") && refused(r"a\..\..\..\x")));
+        for (name, at) in [("a/x.csv", "files/a/x.csv"), ("./a/../x", "files/x"), ("../results/x", "results/x")] {
+            assert_eq!(within(&root, &from, Path::new(name)).unwrap(), root.join(at), "{name}");
+        }
+        // With no folder above it, `..` is no way back to the start.
+        assert!(within(Path::new(""), Path::new(""), Path::new("../x")).is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("/", from.join("link")).unwrap();
+            assert!(refused("link/etc/passwd") && refused("link"));
+        }
+        assert!(read("builtin:/../files.rs").is_err());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// The new file has the permissions of the one it replaces.

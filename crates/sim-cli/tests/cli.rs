@@ -3411,8 +3411,9 @@ fn a_bundle_runs_again_and_a_changed_figure_is_found() {
     let entry = one_motor();
     std::fs::write(file("mine.toml"), entry.default_config).unwrap();
     let load = "mass.payload_kg=1.5";
-    let told = ["verdicts", entry.id, "--config", &file("mine.toml"), "--set", load, "--out", &file("v.csv")];
-    assert!(cli(&told).status.code().unwrap() < 2);
+    let own = file("mine.toml");
+    let told = ["parameters", entry.id, "--family", "s120", "--config", &own, "--set", load, "--out", &file("v.csv")];
+    assert_eq!(cli(&told).status.code(), Some(0));
     let side: toml::Table = std::fs::read_to_string(file("v.csv.source.toml")).unwrap().parse().unwrap();
     assert_eq!(side["version"].as_str(), Some(env!("CARGO_PKG_VERSION")));
     assert_eq!(side["config_sha256"].as_str().map(str::len), Some(64));
@@ -3445,6 +3446,132 @@ fn a_bundle_runs_again_and_a_changed_figure_is_found() {
     assert_eq!(cli(&["rerun", &file("b")]).status.code(), Some(2));
     // A folder with something in it is not written over.
     assert_eq!(cli(&[&["bundle", &file("b")], &told[..]].concat()).status.code(), Some(2));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// The machine whose links come from a URDF file, and its config with that file named.
+fn with_file(name: &str) -> (&'static sim_core::MachineEntry, String) {
+    let entry = MACHINES.iter().find(|m| m.config().get("arm.urdf_file").is_ok()).unwrap();
+    let named = |l: &str| if l.starts_with("urdf_file = ") { format!("urdf_file = {name}") } else { l.into() };
+    (entry, entry.default_config.lines().map(named).collect::<Vec<String>>().join("\n"))
+}
+
+/// A six-axis arm's URDF, found without naming the machine it belongs to.
+fn a_urdf() -> std::path::PathBuf {
+    let crates = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/..")).unwrap();
+    crates.map(|c| c.unwrap().path().join("urdf/six-axis.urdf")).find(|f| f.is_file()).unwrap()
+}
+
+/// Held to a folder, the program opens nothing outside it, whatever word, quoting, file or extension the name comes in
+/// by; a file inside is read. `host.invalid` is no computer (RFC 2606), and the name alone is refused.
+#[test]
+fn a_confined_run_opens_nothing_outside_its_folder() {
+    let folder = own_folder("confined");
+    let inside = folder.join("place/files");
+    std::fs::create_dir_all(&inside).unwrap();
+    let (entry, own) = with_file("'own.urdf'");
+    for file in [folder.join("secret.urdf"), inside.join("own.urdf")] {
+        std::fs::copy(a_urdf(), file).unwrap();
+    }
+    std::fs::write(inside.join("own.toml"), own).unwrap();
+    std::fs::write(inside.join("other.cfg"), with_file("'../../secret.urdf'").1).unwrap();
+    let run = |words: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sim-cli"));
+        command.args(words).current_dir(&inside).env("KINEMATICS_SIM_CONFINED", folder.join("place"));
+        let done = command.output().unwrap();
+        (done.status.code(), text(&done.stderr))
+    };
+    let (code, said) =
+        run(&["parameters", entry.id, "--family", "s120", "--config", "own.toml", "--out", "../results.csv"]);
+    assert_eq!(code, Some(0), "{said}");
+    let full = folder.join("secret.urdf").display().to_string().replace('\\', "/");
+    let set = |value: String| ["parameters", entry.id, "--family", "s120", "--set", &value].map(String::from);
+    let mut ways: Vec<Vec<String>> = ["'../../secret.urdf'", "'//host.invalid/share/x'", r"'\\host.invalid\share\x'"]
+        .iter()
+        .flat_map(|name| [format!("arm.urdf_file={name}"), format!("arm.urdf_file\t=\t{name}")])
+        .chain([format!("arm.urdf_file='{full}'"), format!("arm.urdf_file='''\n{full}'''")])
+        .map(|value| set(value).to_vec())
+        .collect();
+    ways.extend(
+        [
+            &["parameters", entry.id, "--family", "s120", "--config", "other.cfg"][..],
+            &["parameters", entry.id, "--family", "s120", "--config", "../../secret.toml"],
+            &["parameters", entry.id, "--family", "s120", "--config", "own.toml", "--out", "../../out.csv"],
+            &[
+                "parameters",
+                entry.id,
+                "--family",
+                "s120",
+                "--config",
+                "own.toml",
+                "--catalog-extra",
+                "//host.invalid/share",
+            ],
+            &["urdf", &full],
+            &["verdicts", "--machine-file", "../../secret.urdf"],
+            &["check-dataset", "../.."],
+        ]
+        .map(|words| words.iter().map(|w| w.to_string()).collect()),
+    );
+    for words in &ways {
+        let (code, said) = run(&words.iter().map(String::as_str).collect::<Vec<_>>());
+        // The dataset's check says of every file it cannot open that it is missing.
+        let refused = said.contains("leads out of the folder") || words[0] == "check-dataset";
+        assert!(code != Some(0) && refused, "{words:?}: {code:?} {said}");
+    }
+    assert!(!folder.join("out.csv").exists());
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// A bundle with a file named in its config is made, says which files it took and gives the same again. One made by
+/// someone else that names, in whatever way, a file outside itself is refused, and so is one whose files cannot be read.
+#[test]
+fn a_bundle_from_someone_else_stays_in_itself() {
+    let folder = own_folder("foreign");
+    let (entry, own) = with_file("'own.urdf'");
+    std::fs::copy(a_urdf(), folder.join("own.urdf")).unwrap();
+    std::fs::write(folder.join("own.toml"), own).unwrap();
+    let path = |name: &str| folder.join(name).display().to_string();
+    let made =
+        cli(&["bundle", &path("good"), "parameters", entry.id, "--family", "s120", "--config", &path("own.toml")]);
+    assert_eq!(made.status.code(), Some(0), "{}", text(&made.stderr));
+    assert!(text(&made.stderr).lines().any(|l| l.contains("own.urdf")), "{}", text(&made.stderr));
+    let again = cli(&["rerun", &path("good")]);
+    assert_eq!(again.status.code(), Some(0), "{}{}", text(&again.stdout), text(&again.stderr));
+    assert!(text(&again.stdout).contains("output.csv,same,0,"), "{}", text(&again.stdout));
+
+    let mut n = 0;
+    let mut refused = |command: &[&str], file: &str, content: &str| {
+        n += 1;
+        let bundle = folder.join(format!("bad{n}"));
+        std::fs::create_dir_all(bundle.join("files")).unwrap();
+        std::fs::write(bundle.join("files").join(file), content).unwrap();
+        std::fs::write(bundle.join("bundle.toml"), format!("command = {command:?}\nexit_code = 0\n")).unwrap();
+        let done = cli(&["rerun", &bundle.display().to_string()]);
+        assert_eq!(done.status.code(), Some(2), "{command:?} {file}: {}", text(&done.stdout));
+        text(&done.stderr)
+    };
+    let set = |value| ["parameters", entry.id, "--family", "s120", "--set", value];
+    for value in [
+        "arm.urdf_file='C:/x'",
+        "arm.urdf_file='../../x'",
+        "arm={urdf_file='../../x'}",
+        "arm.urdf_file\t=\t'../../x'",
+        "arm.urdf_file='''\n../../x'''",
+        r"arm.urdf_file='\\host.invalid\share\x'",
+    ] {
+        refused(&set(value), "a.csv", "");
+    }
+    let plain = ["parameters", entry.id, "--family", "s120"];
+    assert!(refused(&plain, "a.json", "{ \"urdf_file\": \"../x\"").contains("files/a.json"));
+    assert!(refused(&plain, "a.toml", "urdf_file = '../x").contains("files/a.toml"));
+    let nested = r#"set = ["arm.urdf_file='../../x'"]"#;
+    assert!(refused(&["design", "task.toml"], "task.toml", nested).contains("files/task.toml: ../../x"));
+    let hidden = with_file("'../../x'").1;
+    assert!(
+        refused(&["parameters", entry.id, "--family", "s120", "--config", "a.cfg"], "a.cfg", &hidden)
+            .contains("leads out")
+    );
     std::fs::remove_dir_all(folder).unwrap();
 }
 

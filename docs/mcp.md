@@ -139,11 +139,11 @@ The result gives the full path written, to show the user. The FMU's binaries nev
 The same holds for reading. A few config values name a file the simulator opens when the machine is built: any key
 ending in `_file` (`arm.urdf_file`, a cam's `table_file`). Through `create_session` and `set_config_values` a model
 may leave such a value empty or at the machine's own default (the built-in URDF names), or name a file of at most 5 MB
-inside the folder in `KINEMATICS_SIM_MCP_IN_DIR`, checked after resolving the path, and before any value is assigned (a
-file setting inside a table is found too, so a refused path is never opened) (`..` and links out of the folder
-are refused; a relative path is the server's working directory's). Anything else gets one fixed refusal that does not
-say whether the file exists. Python 3.10 has no TOML parser in its library, so there `create_session(toml=...)` refuses
-any text with `_file` in it. The CLI and the app read any path.
+inside the folder in `KINEMATICS_SIM_MCP_IN_DIR`. That is checked after resolving the path and before any value is assigned, so a
+refused path is never opened; `..` and links out of the folder are refused, and a network path by its name alone. A
+relative path is the server's working directory's. File settings inside tables, lists of any depth and a task's `set`
+lines count too: the simulator's own reader lists them, and the finished config is asked again before it becomes a
+session. Anything else gets one fixed refusal that does not say whether the file exists. The CLI and the app read any path.
 
 The resource `kinematics-sim://limits` is a summary of [what it can and cannot tell you](overview.md#what-it-can-and-cannot-tell-you);
 the prompt `size_a_motor` (argument: a description of the machine) walks a model through describe, configure,

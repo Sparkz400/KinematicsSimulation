@@ -361,7 +361,7 @@ impl Config {
 
     /// The files the config names (`arm.urdf_file`, `cam.table_file`), key and name; not an empty name or one built in.
     pub fn named_files(&self) -> Vec<(String, String)> {
-        named_files(&self.0)
+        named_files(&self.0, false)
     }
 
     /// Every scalar value with its dotted path, for the parameter panel and the translation check.
@@ -382,21 +382,32 @@ impl Config {
     }
 }
 
-/// `Config::named_files` of a table, in arrays of tables too.
-pub fn named_files(table: &Table) -> Vec<(String, String)> {
-    fn walk(prefix: &str, value: &Value, out: &mut Vec<(String, String)>) {
+/// `Config::named_files` of a table, in arrays of any depth too; with `assigned` also what the assignments among its
+/// texts name (`set = ["arm.urdf_file = 'a.urdf'"]` of a task, line or project file), read as `set_text` reads them.
+pub fn named_files(table: &Table, assigned: bool) -> Vec<(String, String)> {
+    fn walk(prefix: &str, value: &Value, assigned: bool, out: &mut Vec<(String, String)>) {
         match value {
-            Value::Table(t) => t.iter().for_each(|(key, v)| walk(&format!("{prefix}.{key}"), v, out)),
-            Value::Array(a) => a.iter().for_each(|v| walk(prefix, v, out)),
+            Value::Table(t) => t.iter().for_each(|(key, v)| walk(&format!("{prefix}.{key}"), v, assigned, out)),
+            Value::Array(a) => a.iter().for_each(|v| walk(prefix, v, assigned, out)),
             Value::String(name) if prefix.ends_with("_file") && !name.is_empty() && !name.starts_with("builtin:") => {
                 out.push((prefix.trim_start_matches('.').to_string(), name.clone()));
+            }
+            Value::String(text) if assigned => {
+                if let Ok((path, value)) = assignment_of(text) {
+                    walk(path, &value, assigned, out);
+                }
             }
             _ => {}
         }
     }
     let mut out = Vec::new();
-    table.iter().for_each(|(key, v)| walk(key, v, &mut out));
+    table.iter().for_each(|(key, v)| walk(key, v, assigned, &mut out));
     out
+}
+
+/// `named_files` of one assignment (`--set`); none of a text that is no assignment.
+pub fn assigned_files(assignment: &str) -> Vec<(String, String)> {
+    named_files(&Table::from_iter([("set".to_string(), Value::String(assignment.into()))]), true)
 }
 
 /// The largest and the smallest non-zero size of a number a config may hold, in its SI unit. The shipped configs and the
@@ -480,6 +491,19 @@ mod tests {
     use super::*;
 
     const TEXT: &str = "format_version = 1\n[a]\nmass_kg = 2.0\non = true\n[a.b]\nlist = [1, 2.5]\n";
+
+    /// A file's name is found in lists of any depth, and with `assigned` in the assignments a list holds, however they
+    /// are quoted; the plain walk takes those for texts.
+    #[test]
+    fn the_files_a_table_names_are_found_wherever_they_stand() {
+        let text = "set = [\"a.b_file = 'x'\", 'a = { b_file = \"y\" }', 'c = 1', 'words']\n\
+                    d_file = ['z', ['zz']]\n[[e]]\nf_file = 'g'\nh_file = 'builtin:i'\nj_file = ''\n";
+        let table: Table = text.parse().unwrap();
+        let names = |assigned| -> Vec<String> { named_files(&table, assigned).into_iter().map(|(_, n)| n).collect() };
+        assert_eq!(names(false), ["z", "zz", "g"]);
+        assert_eq!(names(true), ["z", "zz", "g", "x", "y"]);
+        assert_eq!(assigned_files("a.b_file=[\n'x']"), [("a.b_file".to_string(), "x".to_string())]);
+    }
 
     /// A typo of one letter finds the path it was meant for (also one missing from the config altogether, `Unknown`), a
     /// name far off finds none, a path of the config itself is no typo of itself, and a refused value is shown.

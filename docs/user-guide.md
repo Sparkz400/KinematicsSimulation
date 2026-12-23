@@ -134,8 +134,12 @@ Six months later nobody knows which config a table was made from. So the program
 - `sim-cli bundle result.zip verdicts t-gantry --config mine.toml` runs a command and packs everything into one zip (or folder): the files it read, the config
   with the catalogue's parts put in, the catalogue rows used, and the results.
 - `sim-cli rerun result.zip` runs it again and says for each result whether the figures are the same: exit code 1 if one differs, with how many
-  values and by how much at most. If the program or catalogue is another one than then, it says so. A bundle from someone else can neither read
-  nor write outside its own folder.
+  values and by how much at most. If the program or catalogue is another one than then, it says so. The run is held to the bundle's own folder: a
+  full path, a drive, a network path, `..` out of it or a link is refused before anything is opened, wherever the name stands. So is a bundle
+  with a `.toml` or `.json` that cannot be read.
+- `bundle` lists every file it takes in. Look through the list before you pass the bundle on, above all if the config came from someone else: a
+  file it names goes with it.
+- A file named by the config that is larger than 100 MB, or is no regular file, is not hashed; the result says so (`not_hashed`).
 
 ### An older config file
 

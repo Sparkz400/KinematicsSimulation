@@ -240,6 +240,13 @@ impl Args {
 }
 
 fn main() {
+    // First of all: nothing in the words may open a file before it.
+    if let Some(folder) = std::env::var_os(bundle::CONFINED)
+        && let Err(e) = sim_core::files::confine(std::path::Path::new(&folder))
+    {
+        eprintln!("{}: {e}", bundle::CONFINED);
+        std::process::exit(2);
+    }
     let (words, bad_word) = expand_words(std::env::args().skip(1).collect());
     let args = Args(words);
     sim_components::provenance::built_from(sim_build::COMMIT, sim_build::MODIFIED);
@@ -488,7 +495,8 @@ fn made_with(args: &Args) -> Result<(), Failure> {
     let Some(path) = args.option("--out") else { return Ok(()) };
     let ends = |ends: &[&str]| ends.iter().any(|end| path.to_ascii_lowercase().ends_with(end));
     // A device or a pipe has nothing beside it.
-    if ends(&[".pdf", ".html", ".toml"]) || !std::path::Path::new(path).is_file() {
+    let file = sim_core::files::place(std::path::Path::new(path)).is_ok_and(|p| p.is_file());
+    if ends(&[".pdf", ".html", ".toml"]) || !file {
         return Ok(());
     }
     // A command without one machine's config: the program and the catalogue alone.
@@ -853,7 +861,7 @@ fn tell_run(tr: &Translations, sim: &Sim) {
 }
 
 fn read(path: &str) -> Result<String, Failure> {
-    std::fs::read_to_string(path).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))
+    sim_core::files::read_to_string(path).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))
 }
 
 /// `read` of a file with a version (`sim_core::upgrade`): an older one comes as this build reads it.
@@ -1242,7 +1250,7 @@ fn fitted_band(
 /// machine is replayed or fitted, the mapping's motors have to be the machine's, in its order. How the export was
 /// read other than it says (lines skipped, a time without unit taken as ms) goes to stderr.
 fn load_trace(args: &Args, path: &str, motors: &[sim_core::MotorInfo], tr: &Translations) -> Result<Imported, Failure> {
-    let text = decode(&std::fs::read(path).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))?);
+    let text = decode(&sim_core::files::read(path).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))?);
     let imported = match args.option("--map") {
         Some(map) => {
             let imported = import(&text, &Mapping::parse(&read(map)?)?)?;
@@ -1503,12 +1511,13 @@ impl Atomic {
         let target = std::path::PathBuf::from(path);
         // Only a file, or a name where nothing is, is replaced. A device or a pipe (`/dev/null`, and Windows' `NUL`,
         // whose metadata is an error) is written to directly: there is nothing to replace.
-        let replaced = match std::fs::metadata(&target) {
+        let place = sim_core::files::place(&target).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))?;
+        let replaced = match std::fs::metadata(&place) {
             Ok(m) => m.is_file(),
             Err(e) => e.kind() == std::io::ErrorKind::NotFound,
         };
         if !replaced {
-            return Ok(Box::new(std::io::BufWriter::new(std::fs::File::create(&target).map_err(io)?)));
+            return Ok(Box::new(std::io::BufWriter::new(std::fs::File::create(&place).map_err(io)?)));
         }
         let (temp, file) =
             sim_core::files::create_beside(&target).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))?;
@@ -3089,7 +3098,9 @@ fn fmu(args: &Args) -> Result<(), Failure> {
 /// The binaries of `--binary` for an FMU, by default the one beside this program: file name and content.
 fn fmu_binaries(args: &Args) -> Result<Vec<(String, Vec<u8>)>, Failure> {
     let mut binaries: Vec<std::path::PathBuf> = args.options("--binary").into_iter().map(Into::into).collect();
-    if binaries.is_empty() {
+    // The program's own lies beside it, not in the folder a rerun is held to.
+    let own = binaries.is_empty();
+    if own {
         let name =
             format!("{}{}{}", std::env::consts::DLL_PREFIX, sim_fmi::MODEL_IDENTIFIER, std::env::consts::DLL_SUFFIX);
         binaries.push(std::env::current_exe().map_err(io)?.with_file_name(name));
@@ -3099,7 +3110,7 @@ fn fmu_binaries(args: &Args) -> Result<Vec<(String, Vec<u8>)>, Failure> {
         if sim_fmi::binary_path(&name).is_none() {
             return Err(Failure("fmi-error-binary", binary.display().to_string()));
         }
-        let bytes = std::fs::read(binary);
+        let bytes = if own { std::fs::read(binary) } else { sim_core::files::read(binary) };
         Ok((name, bytes.map_err(|e| Failure("cli-error-fmu-binary", format!("{}: {e}", binary.display())))?))
     };
     binaries.iter().map(read).collect()

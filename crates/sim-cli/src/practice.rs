@@ -107,7 +107,7 @@ pub(super) fn measure(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let machine = (entry.build)(&cfg)?;
     if let Some(folder) = args.option("--plan") {
         let runs = measuring::plan(entry, &cfg)?;
-        std::fs::create_dir_all(folder).map_err(|e| Failure("cli-error-io", format!("{folder}: {e}")))?;
+        sim_core::files::create_dir_all(folder).map_err(|e| Failure("cli-error-io", format!("{folder}: {e}")))?;
         for (name, bytes) in measuring::files(machine.as_ref(), &runs, tr) {
             write_file(&Path::new(folder).join(name).to_string_lossy(), &bytes)?;
         }
@@ -130,7 +130,7 @@ pub(super) fn measure(args: &Args, tr: &Translations) -> Result<(), Failure> {
 /// (`sim_machines::cad_machine`) the machine file `--out` and the meshes of its links beside it.
 pub(super) fn from_cad(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let path = args.positional(1).ok_or(Failure("cli-usage", String::new()))?;
-    let bytes = std::fs::read(path).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))?;
+    let bytes = sim_core::files::read(path).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))?;
     let model = step::read(&bytes, step::TOLERANCE_M).map_err(|e| Failure(e.key, format!("{path} {}", e.detail)))?;
     model.skipped.iter().for_each(|(key, what)| eprintln!("{}: {what}", tr.tr(key)));
     let Some(plan) = args.option("--plan") else {

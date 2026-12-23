@@ -210,6 +210,12 @@ impl PyConfig {
         from_toml(py, &toml::Value::Table(table(Some(&made), &[])))
     }
 
+    /// The files the config names (a key ending in `_file`), as (key, name); not an empty name or one built in. They are
+    /// opened when the machine is built and to say what a result was made with.
+    fn named_files(&self) -> Vec<(String, String)> {
+        self.cfg.named_files()
+    }
+
     /// Every value with its dotted path.
     fn leaves(&self, py: Python<'_>) -> PyResult<Py<PyDict>> {
         let out = PyDict::new(py);
@@ -318,6 +324,24 @@ fn label(config: &PyConfig, key: &str, lang: &str) -> PyResult<String> {
         return Err(PyValueError::new_err(format!("unknown language: {lang}")));
     }
     Ok(translations(lang, config.entry).tr(key).to_string())
+}
+
+/// `Config.named_files` of the TOML text of a config or a task before it is read as one, which opens them: what its
+/// `set` lines name too, and what it names as an upgrade would write it.
+#[pyfunction]
+fn named_files(text: &str) -> PyResult<Vec<(String, String)>> {
+    use sim_core::upgrade::{Kind, upgrade};
+    let named = |text: &str| -> PyResult<Vec<(String, String)>> {
+        let table = text.parse().map_err(|e: toml::de::Error| PyValueError::new_err(e.message().to_string()))?;
+        Ok(sim_core::config::named_files(&table, true))
+    };
+    let mut out = named(text)?;
+    for kind in [Kind::Config, Kind::Task] {
+        if let Ok(Some((upgraded, _))) = upgrade(kind, text) {
+            out.extend(named(&upgraded)?);
+        }
+    }
+    Ok(out)
 }
 
 /// Every signal of a run of this config, in the order `run` gives them: `{"id": [...], "unit": [...]}`.
@@ -2280,6 +2304,7 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyConfig>()?;
     m.add_class::<PySim>()?;
     m.add_function(wrap_pyfunction!(machines, m)?)?;
+    m.add_function(wrap_pyfunction!(named_files, m)?)?;
     m.add_function(wrap_pyfunction!(signals, m)?)?;
     m.add_function(wrap_pyfunction!(label, m)?)?;
     m.add_function(wrap_pyfunction!(run, m)?)?;

@@ -9,11 +9,12 @@ use std::path::{Path, PathBuf};
 
 /// `project.toml` of a folder, or the file itself.
 fn file(path: &Path) -> PathBuf {
-    if path.is_dir() { path.join("project.toml") } else { path.into() }
+    let folder = sim_core::files::place(path).is_ok_and(|p| p.is_dir());
+    if folder { path.join("project.toml") } else { path.into() }
 }
 
 fn read(path: &Path) -> Result<String, String> {
-    std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
+    sim_core::files::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn write(path: &Path, text: &str) -> Result<(), String> {
@@ -34,7 +35,7 @@ pub fn new(folder: &Path, name: &str) -> Result<PathBuf, String> {
     if path.exists() {
         return Err(format!("{}: exists", path.display()));
     }
-    std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    sim_core::files::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     write(&path, &new_file(name))?;
     Ok(path)
 }
