@@ -534,6 +534,11 @@ jobs:
         run: python tools/catalog.py validate
       - name: Tool tests
         run: python -m unittest discover -s tools/tests -v
+      # The German documents against the English ones: the same chapters, tables, code and numbers, and links that lead
+      # somewhere.
+      - name: German documents
+        if: ${{ !cancelled() }}
+        run: python ../tools/check_docs.py test && python ../tools/check_docs.py
 
   # The one check main's branch protection requires: green when every job above is green or was left out on purpose
   # (a pull request without Windows runs no Windows job, whose check would otherwise never report). Not "skipped":

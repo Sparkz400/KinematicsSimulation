@@ -5,8 +5,8 @@ wie eine Netzliste verschaltet (Motor, Getriebe, Riemenscheibe, Riemenabschnitte
 Riemen Kugelgewindetriebe, Zahnstangen, Linearmotoren, Rundtische und Schneckengetriebe, oder ein
 Parallelkoppelgetriebe mit zwei oder drei Armen, oder ein Scherenhubtisch), dazu Achsen,
 Grenzwerte, Fehlerbänder, Regelkreise und Zyklus einer Maschinenkonfiguration. Kommandozeile, App und SPS-Anbindung
-laden sie zur Laufzeit aus einem Pfad. Die englische Fassung ist [machine-files.md](maschinendateien.md); die
-Referenzdokumente, auf die verwiesen wird, gibt es nur auf Englisch.
+laden sie zur Laufzeit aus einem Pfad. Die englische Fassung ist [machine-files.md](../machine-files.md); die
+Konfigurationsreferenz, auf die verwiesen wird, gibt es nur auf Englisch.
 
 - [Was eine Maschinendatei ist](#was-eine-maschinendatei-ist)
 - [Eine Maschinendatei verwenden](#eine-maschinendatei-verwenden)
@@ -495,7 +495,7 @@ Band unter der Oberkante, dessen Boden ein Bogen durch beide Ränder und die Mit
 der Jacobi-Matrix, die ein Ziel haben darf, `max_condition_number`. Jedes ist eine Zahl oder der Pfad einer Zahl; die
 Datei des ebenen Delta nennt `[geometry]`, `[mass]` und `[workspace]` des Crates.
 
-Das Modell ist das des Crates (Modellreferenz, englisch): inverse Kinematik mit Ellbogen außen, direkte Kinematik als
+Das Modell ist das des Crates ([Modellreferenz](modellreferenz.md)): inverse Kinematik mit Ellbogen außen, direkte Kinematik als
 unterer Schnittpunkt zweier Kreise von Unterarmlänge um die Ellbogen, die Jacobi-Matrix J = J_x^-1 J_q der
 Beinbedingungen, und die Dynamik zweier Arme um ihre Gelenke mit einer Punktmasse an der Platte (die Masse jedes
 Unterarmpaars geteilt, der Anteil r am Ellbogen): M(theta) theta'' = tau_gear + Q_g - m_nt J^T J_x^-1 w + tau_joint mit

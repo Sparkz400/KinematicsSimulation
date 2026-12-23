@@ -1,5 +1,7 @@
 # Measuring a drive train for the simulator
 
+Deutsche Fassung: [Messanleitung](de/messanleitung.md).
+
 How to record traces on a real machine so that `sim-cli identify` and `sim-cli fit` can fit inertia,
 friction, stiffness, damping and the drive's delays to them. This covers what to record, which test moves,
 how fast to sample, how to export the trace, and how to read the result. Publishing the result is

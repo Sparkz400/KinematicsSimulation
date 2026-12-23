@@ -1,5 +1,7 @@
 # Validation
 
+Deutsche Fassung: [Validierung](de/validierung.md).
+
 What the simulator has been compared with, and what it has not.
 
 **The short version.** Every check below proves one of two things: that the equations are solved as documented, or that the catalogue data was read correctly. The independent implementations by other people (MuJoCo for the arms and the D3's mass split) can also catch a wrong equation for the model as documented. None proves that the parameters describe a real machine. The project has measured no machine of its own; one public measurement of a ball screw axis, made by ISW Stuttgart, is compared [below](#against-measured-data), and it is the only measured machine.

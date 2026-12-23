@@ -1,5 +1,7 @@
 # Model reference
 
+Deutsche Fassung: [Modellreferenz](de/modellreferenz.md).
+
 The equations the simulator solves, taken from the code and its comments. Each section names the source file. Config keys are written as `table.key`; their units are in the [config reference](config-reference.md).
 
 - [Structure of one time step](#structure-of-one-time-step)
@@ -3461,7 +3463,7 @@ element; its volume belongs in the dead volumes), the cylinder's reaction on the
 
 ## Known shortcuts
 
-Every place where the code carries a `shortcut:` comment (`git grep -n "shortcut:"`, 26 on 17 November 2026), in the Rust crates, the Python package, and three Python tools outside the simulator (marked *tool*).
+Every place where the code carries a `shortcut:` comment (`git grep -n "shortcut:" -- crates catalog/tools tools`, 35 on 23 December 2026), in the Rust crates, the Python package, and three Python tools outside the simulator (marked *tool*).
 
 | Where | Shortcut | When to upgrade |
 | --- | --- | --- |
@@ -3470,7 +3472,13 @@ Every place where the code carries a `shortcut:` comment (`git grep -n "shortcut
 | [`sim-components/src/path.rs`](../crates/sim-components/src/path.rs), `smoothed` | The speed curve's sweeps stop at a change of 1e-7 of its highest or after `CURVE_SWEEPS`; a sharp dip converges by about 1 % a sweep | Solve the bends directly (a parabola around each dip) if a machine's dips need more |
 | [`sim-components/src/analysis.rs`](../crates/sim-components/src/analysis.rs), `repeating_peak` | Where the drive's overload image tripped in the pass, the drive lowered its current and the image is no longer linear in its start; the peak is that of the pass as it ran, corrected as if it were (it is at or above the trip anyway) | — (the verdict fails either way) |
 | [`sim-components/src/analysis.rs`](../crates/sim-components/src/analysis.rs), `life_modification_factor` | κ below 0.1, where ISO 281 gives no factor, is taken as 0.1 (a_ISO 0.1); above 4 as 4, as the standard says | If a machine runs its bearings that slowly with that thin a lubricant |
-| [`sim-components/src/analysis.rs`](../crates/sim-components/src/analysis.rs), `loop_margins` | A rising crossing of the gain beyond −1 with nothing to undo (an unstable open loop) is not counted | — |
+| [`sim-components/src/chain.rs`](../crates/sim-components/src/chain.rs), `add_balance` | A balancer spring's own rate is not in the held modes (`coupled_modes`): some N/mm beside a drive's N/µm | — |
+| [`sim-core/src/balance.rs`](../crates/sim-core/src/balance.rs), `with_weights` | No frame momentum from here where a counterweight rides along or sits on a lever: only the machine knows where that is in space | — |
+| [`sim-components/src/gripper.rs`](../crates/sim-components/src/gripper.rs), module | The product that may tip has no moment of inertia of its own | Add it when tall parts are turned fast |
+| [`sim-components/src/liquid.rs`](../crates/sim-components/src/liquid.rs), `Watch` | What the liquid felt is kept every millisecond, 32 bytes each | Thin it when paths of hours carry liquid |
+| [`sim-components/src/line.rs`](../crates/sim-components/src/line.rs), the full simulation's step | Neighbouring machines are looked at every 5 ms, some millimetres apart at the speeds of these machines | Every millisecond where a contact has to be timed |
+| [`sim-components/src/route.rs`](../crates/sim-components/src/route.rs), the router | An axis of no range is divided by 1e-12, not 0; it cannot move, so the unit cube is flat there | — |
+| [`sim-components/src/dxf.rs`](../crates/sim-components/src/dxf.rs), `MOST_EDGES` | Joining and ordering compare every edge with every other, a second at 20,000 edges, the most that is taken | A grid of the ends |
 | [`sim-components/src/catalog.rs`](../crates/sim-components/src/catalog.rs), `motor_data` | A maker that prints no standstill values (Yaskawa, Mitsubishi) has its rated ones stand for them, one that prints no rated torque (SEW CMP) its standstill one: a few per cent too much at speed | With the makers' rated data |
 | [`sim-components/src/catalog.rs`](../crates/sim-components/src/catalog.rs), `apply_motor` | The winding resistance from the Siemens braking table stays an estimate; the table's conditions (rated values, no saturation) hold for the peak alone | With the motor's data sheet |
 | [`sim-components/src/catalog.rs`](../crates/sim-components/src/catalog.rs), `apply_drive` | The makers publish no base-load current; the S210's share of the rated current stands in | With published base-load currents |
@@ -3479,10 +3487,13 @@ Every place where the code carries a `shortcut:` comment (`git grep -n "shortcut
 | [`sim-components/src/charts.rs`](../crates/sim-components/src/charts.rs), `torque_speed` | No S3 line in the torque-speed chart: no catalogue the simulator reads gives S3 data | With that data |
 | [`sim-components/src/drive.rs`](../crates/sim-components/src/drive.rs), `flux` | The rotor has no temperature of its own | Give it a node if magnet heating by eddy currents matters |
 | [`sim-components/src/report.rs`](../crates/sim-components/src/report.rs), `width` | Bold text is taken as 6 % wider; the bold metrics are not in the table | If a bold column ever needs to fit exactly |
+| [`machine-t-gantry/src/lib.rs`](../crates/machine-t-gantry/src/lib.rs), the sections' forces | In a torn belt section the belt's mass still moves with the pulleys and the carriage as before | — |
 | [`machine-joint-kit/src/arm.rs`](../crates/machine-joint-kit/src/arm.rs), `dynamics` | Without the payload the swing's joints carry a unit inertia of their own, apart from the arm, so that they stay solvable | Drop them when the payload goes and add them back when it comes |
 | [`sim-netlist/src/lib.rs`](../crates/sim-netlist/src/lib.rs), `no_suite_configs` | A machine file brings no loss-free configs for the standard suite; the tests build their own | — |
+| [`sim-netlist/src/lib.rs`](../crates/sim-netlist/src/lib.rs), `Cache` | Every distinct machine-file text stays for the life of the process, about the file's size per edit and reopening in the app | When a session of hundreds of edits shows it |
 | [`sim-netlist/src/machine.rs`](../crates/sim-netlist/src/machine.rs), `ConfigMachine::new` | An axis without a guide fades its cable chain's drag out below 1 cm/s | Give the axis a guide to set the speed |
 | [`sim-app/src/main.rs`](../crates/sim-app/src/main.rs), `cad_mesh` | The CAD mesh has the size of the config as it was converted (stroke, Z length); edited in the app, the mesh no longer matches | Check the stroke, if someone edits it often |
+| [`sim-app/src/schematic.rs`](../crates/sim-app/src/schematic.rs), a test | The new nodes of kinds that no file in `machines/` has (`linear_motor`, `worm`) are not tried | Once a machine file has one |
 | [`sim-app/src/ui.rs`](../crates/sim-app/src/ui.rs), `usage` | `dc-link-energy` is named, as a verdict does not say how it judges; at its limit the chopper holds the voltage, so a share there says only that the resistor took over | When verdicts carry how they judge |
 | [`sim-app/src/ui.rs`](../crates/sim-app/src/ui.rs), `concerns` | Load colours rely on the scene's part ids and on the k-th "motor", "gearbox", "pulley" being motor k's | The machine naming the parts each check concerns |
 | [`sim-app/src/ui.rs`](../crates/sim-app/src/ui.rs), `inspector` | A label is near its part within 0.2 m of the part's middle | Labels naming their part, when a machine puts them further away |
@@ -3500,10 +3511,11 @@ Not marked as shortcuts in the code, but worth knowing. Most are stated in the s
 | --- | --- |
 | Motor | One equivalent winding; with `effects.field_weakening` (on in the shipped configs) the q axis of a d-q model. No phases, PWM or inverter dead time; the speed losses (`effects.iron_loss`) heat the motor by the rated data's thermal split and drag the shaft by the printed rated torque's gap, one exponent over speed for both. The field-weakening d current takes the unsaturated back-EMF (a voltage reserve of up to the saturation's share). The stepper and the induction motor are models of their own |
 | Drive | Delays are whole cycles; the fieldbus jitter is whole profile cycles, evenly spread, frame by frame independent. The same settings for every drive. The filters are generic, not a vendor's |
+| Loop margins | A rising crossing of the negative real axis beyond −1 that no falling one undoes (an unstable open loop) is not counted; the servo loops' open loops are stable |
 | Thermal | One thermal mass per winding, gearbox and guide (`effects.part_heating`); no belt temperature (the belt is at ambient). With `effects.thermal_feedback` guide friction and gearbox losses follow the temperatures (one viscosity law for all lubricants); without it `effects.temperature` is two factors set by hand |
 | DC link | One per drive, or one for all with the sum of their capacitances; feedback into the line only through an ideal line module of one efficiency (`effects.regenerative_supply`); no resistor heating, no Line Module capacitance or busbar resistance; the bleeder draws only while the drives are disabled |
 | Belt | Mass lumped on the pulleys, or summed run by run where the runs move over ground otherwise (T-gantry, the coupled-belt and portal machine files). Sideways span vibration as first-mode frequencies only, no amplitude (`effects.belt_span_vibration`); tooth jump with a quasi-static climb-out law and the belt sliding over a sinusoidal ridge (`effects.belt_tooth_jump`); no wear |
-| Friction | Guide loads from the commanded acceleration of a loss-free rigid machine, not from the true one. No moments on single guide blocks |
+| Friction | Guide loads from the commanded acceleration of a loss-free rigid machine, not from the true one. Moments on a guide block only on the linear delta, whose rod joints may stand off the guide's centre (`geometry.rod_joint_along_m` and the like) |
 | Gearbox | One teeth's efficiency (with `effects.gearbox_drag` the efficiency falls at part load and with speed and the cold; with `effects.gearbox_mesh_friction` its loss is a mesh friction that sticks, in the elastic models only); the friction's bound in proportion to the torque the spring passes, not to the mean of input and output; constant stiffness unless `effects.gearbox_stiffness_curve`; hard dead zone |
 | Frame | One mode, in X only |
 | Z axis | Rigid body leaning on a compliant guide, in X only |

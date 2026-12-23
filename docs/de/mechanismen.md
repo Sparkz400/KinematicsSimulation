@@ -6,7 +6,7 @@ SCARA-Roboter, beide aus URDF-Dateien gelesen. Ihre Teile sind Komponenten in `s
 Konfigurationsdatei beschriebene Maschine sie später verschalten kann; die sechs Maschinen liegen im Crate
 `machine-joint-kit` und werden wie jede andere Maschine gerechnet und ausgelegt.
 
-Die englische Fassung dieses Dokuments ist [mechanisms.md](mechanismen.md). Die Namen der Prüfungen, Signale und
+Die englische Fassung dieses Dokuments ist [mechanisms.md](../mechanisms.md). Die Namen der Prüfungen, Signale und
 Konfigurationsschlüssel sind englische Bezeichner und in beiden Sprachen gleich.
 
 - [Die Maschinen](#die-maschinen)
@@ -783,7 +783,7 @@ verbunden. Die Standardkonfiguration ist eine kleine Bewegungsplattform: 35 kg P
 SP100-04-50 an S210-Umrichtern 6SL3210-5HE10-8UF0 (Katalog). Werkzeuglage und Achsen wie beim Hexapod; die Gelenke sind die Kurbelwinkel (rad, 0 waagrecht,
 positiv hebt die Spitze). Jede Kurbel ist ein Gelenk von `chain::JointMachine` mit einem `joint::RotaryJoint`
 (Getriebesteifigkeit, Spiel, Wirkungsgrad, Reibung des Kurbellagers, Anschläge) wie bei den Delta-Pickern. Siehe die
-[Modellreferenz](modellreferenz.md#hexapod-with-rotary-actuators-6-rss) und die
+[Modellreferenz](modellreferenz.md#hexapod-mit-drehantrieben-6-rss) und die
 [Konfigurationsreferenz](../config-reference.md#hexapod-with-rotary-actuators).
 
 - Geometrie: die Mitten der Kurbelachsen paarweise bei 120 k ± `platform.base_half_angle_deg` auf
@@ -935,7 +935,7 @@ an einem 1FK2206-2AF mit Haltebremse hinter einem Planetengetriebe mit Übersetz
 von 80 mm auf einer senkrechten Führung, 4 kg und ein Gewicht von 2 kg, von einem Pneumatikzylinder nach unten gedrückt,
 ±50 mm Weg. Die Bahnposition läuft über die ersten 6 m des Wickels (`roll.run_from_m`, `run_m`), wo der Abwickler voll
 ist und der Aufwickler auf seinem Kern; der Zyklus fährt 3 m vor und zurück. Das Modell steht in der
-[Modellreferenz](modellreferenz.md#winder-with-dancer).
+[Modellreferenz](modellreferenz.md#wickler-mit-tänzer).
 
 | Kennung | Mechanismus | Übertragung | Werkzeuglage | Eigene Prüfungen |
 | --- | --- | --- | --- | --- |
