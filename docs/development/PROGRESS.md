@@ -6176,3 +6176,19 @@ The [plan](ausbauplan.md)'s first two waves; what the four trials of wave 0 gave
   3.0.1 and parts 1.0; the IDTA has published 4.0 and 1.1 since, and those are written. `tools/aas/check_shell.py` (CI) runs the
   IDTA's test tool, which knows none of the four templates, and then compares each submodel with its template: elements, amounts,
   kinds and value types. Not in the app, which exports no FMU either.
+
+## Design tool, wave 7 (ausbau-welle-2-7, 2026-12-23)
+
+- **A2, pressing.** `press.rs`, `[contact]`, `[force_control]`, `press`, `torque_limit` and `until = "contact"` in a segment; the drives' loops
+  stay as they are. `sim-machines/tests/press.rs`: time constant, force at a stop, and the gain at which it starts to swing against
+  the margin's. FMU state format 10.
+- **A3, liquid.** `[payload.liquid]` as a pendulum per direction; it does not push back on the machine.
+- **H1, formulas.** `explain.rs`; worked out again from the terms shown, every one gives its check's value.
+- **H2, linear model.** `linear.rs`; against the two-mass formula and the simulated sweep.
+- **H3, learning.** `learn.rs`. Tried on every shipped machine: judged by the axes in m alone, the SCARA's joints swung up to 0.04 rad while the
+  figure fell, and single loops let coupled deltas grow. Since then the loop is a matrix, the error the way of the tool's point, and the
+  best pass counts the turns (`an_arm_is_judged_by_its_turning_joints_too`, `axes_that_drag_each_other_count_in_the_factor`).
+- **H4, error budget.** `error_budget.rs`, `sim-machines/tests/error_budget.rs`.
+- **Open.** On stiff parallel machines with play (the deltas) learning stops at a tenth to a half of the error; on the rotary table at
+  four fifths. The hexapods, tripod and arms take 25 to 80 s for either command. The overhead crane fails its sway check with the encoder's
+  correction, and the command says so.

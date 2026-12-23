@@ -58,7 +58,7 @@ def test_the_tools_are_listed_with_descriptions():
         "list_machines", "describe_machine", "create_session", "list_sessions", "get_config", "set_config_values",
         "config_diff", "check_sizing", "analyze_cycle", "run_path", "find_motor", "optimise_cycle", "loop_margins",
         "positioning_accuracy", "sensitivity", "write_report", "export_fmu", "list_faults", "inject_fault", "clear_faults",
-        "explain_checks", "why_this_cycle_time", "best_order_and_place", "design_machine", "line_of_machines", "check_project", "export_cad", "linear_model", "export_shell",
+        "explain_checks", "why_this_cycle_time", "best_order_and_place", "design_machine", "line_of_machines", "check_project", "export_cad", "linear_model", "error_budget", "learn_cycle", "export_shell",
         "tool_capability", "stand_and_profiles",
         "run_with_faults",
     }
@@ -562,3 +562,16 @@ def test_linear_model_writes_a_script_and_names_its_states():
     assert "Friction: stuck" in text and "sys = ss(A, B, C, D" in text and r["inputs"] == ["motor.m.torque"]
     refused, why = calls(("linear_model", {"session": AXIS, "file_name": "axis.exe"}))[0]
     assert refused and ".py" in str(why)
+
+
+def test_the_error_is_taken_apart_and_learnt_away():
+    (_, found), (_, learnt), (refused, why) = calls(
+        ("error_budget", {"session": AXIS}),
+        ("learn_cycle", {"session": AXIS, "passes": 4}),
+        ("learn_cycle", {"session": AXIS, "gain": 2.5}),
+    )
+    for m in found["moments"]:
+        signed = sum(b["um"] for b in m["bars"] if b["kind"] == "signed")
+        assert abs(signed + m["rest_um"] - m["total_um"]) < 0.01
+    assert learnt["source_rms_um"][-1] < 0.3 * learnt["source_rms_um"][0] and learnt["best_pass"] > 0
+    assert refused and "gain" in str(why)

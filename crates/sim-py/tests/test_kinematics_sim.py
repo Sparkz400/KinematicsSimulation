@@ -876,3 +876,17 @@ def test_the_linear_model_is_the_machines_mechanics(tmp_path):
     assert sum(abs(np.linalg.eigvals(m["A"])) < 1.0) >= 1
     with pytest.raises(ValueError):
         ks.linearise(cfg, friction="some")
+
+
+def test_the_error_budget_adds_up_and_the_cycle_is_learnt():
+    cfg = ks.Config(AXIS)
+    for m in ks.error_budget(cfg):
+        bars = m["bars"]
+        signed = sum(v for v, r in zip(bars["value"], bars["random"]) if not r)
+        assert m["total"] > 0 and math.isclose(signed + m["rest"], m["total"], rel_tol=1e-9)
+    r = ks.learn(cfg, source="tool", passes=5)
+    rms = r["passes"]["tool_rms"]
+    assert len(rms) == 6 and rms[-1] < 0.1 * rms[0] and max(r["factor"]["factor"]) <= 0.9
+    assert len(r["table"]["time"]) == len(r["table"]["x"]) and r["sentences"]
+    with pytest.raises(ks.ConfigError if hasattr(ks, "ConfigError") else ValueError):
+        ks.learn(cfg, gain=2.5)

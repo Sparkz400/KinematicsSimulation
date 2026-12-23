@@ -43,6 +43,8 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
     ui.weak(tr("ui-place-hint"));
     place(ui, model, actions);
     ui.separator();
+    precision::views(ui, model, inputs, actions);
+    ui.separator();
     ui.strong(tr("ui-stand"));
     ui.weak(tr("ui-stand-hint"));
     stand(ui, model, &mut inputs.stand, actions);

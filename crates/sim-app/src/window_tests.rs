@@ -1187,6 +1187,37 @@ fn every_tool_tab_starts_its_computation() {
     });
 }
 
+/// The design tab's error budget and learning: both run in the background and are shown with their figures; a gain the
+/// loop does not allow is refused with a message.
+#[test]
+fn the_error_is_taken_apart_and_learnt_away() {
+    let mut d = Driver::of(MACHINES[1], "en");
+    d.tab("ui-design");
+    {
+        let mut state = d.state_mut();
+        let model = &mut state.model;
+        for kind in [ViewJob::ErrorBudget, ViewJob::Learn] {
+            model.views.start(kind, model.entry, &model.config, &model.inputs);
+        }
+    }
+    d.wait_result("both", |d| d.state().model.views.error_budget.is_some() && d.state().model.views.learned.is_some());
+    d.settle();
+    {
+        let state = d.state();
+        let (_, learned, verdicts) = state.model.views.learned.as_ref().unwrap();
+        assert!(learned.best > 0 && !verdicts.is_empty());
+        assert_eq!(state.model.views.error_budget.as_ref().unwrap().1.moments.len(), 2);
+    }
+    {
+        let mut state = d.state_mut();
+        let model = &mut state.model;
+        model.inputs.learn.gain = 2.5;
+        model.views.start(ViewJob::Learn, model.entry, &model.config, &model.inputs);
+    }
+    d.wait_result("the refusal", |d| !d.state().model.views.any_running());
+    assert!(d.messages().contains(&"error-learn-unstable"), "{:?}", d.messages());
+}
+
 /// A check picked in the top bar says how its value and limit are worked out, with the numbers of the cycle analysed.
 #[test]
 fn a_picked_check_unfolds_its_formula() {
@@ -2380,7 +2411,7 @@ fn a_click_in_the_view_adds_a_target_where_it_looked_and_a_drag_adds_none() {
     d.tab("ui-parameters");
     let before = d.state().model.waypoints();
     assert!(before.len() > 1 && d.state().model.can_place());
-    let header = format!("{} ({})", d.tr("ui-path"), before.len());
+    let header = format!("{} ({})", d.tr("ui-path-targets"), before.len());
     d.click(Role::Button, &header);
     d.settle();
     let label = d.tr("ui-path-place");
@@ -2420,7 +2451,7 @@ fn a_way_round_a_box_is_drawn_first_and_only_then_taken_and_undo_takes_it_out() 
         d.state_mut().model.set_value(setting);
     }
     d.wait("the cycle set", |d| d.state().model.waypoints().len() == 2);
-    let header = format!("{} (2)", d.tr("ui-path"));
+    let header = format!("{} (2)", d.tr("ui-path-targets"));
     d.click(Role::Button, &header);
     d.settle();
     d.button_of("ui-route-find");

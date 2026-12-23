@@ -188,6 +188,14 @@ fn every_label_exists_in_every_language() {
         .filter(|l| !l.contains('{') && !l.ends_with('-'))
         .collect();
     assert!(ui_keys.len() >= 15);
+    // A label twice in a file: the later one stands in both places.
+    for text in [include_str!("../i18n/en.ftl"), include_str!("../i18n/de.ftl")] {
+        let mut keys: Vec<&str> = text.lines().filter_map(|l| l.split_once(" = ")).map(|(k, _)| k).collect();
+        let count = keys.len();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), count);
+    }
     let mut model = Model::new(MACHINES[0], "en");
     for entry in MACHINES {
         model.set_machine(entry);

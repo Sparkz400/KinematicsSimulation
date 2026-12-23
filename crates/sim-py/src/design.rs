@@ -313,6 +313,99 @@ pub(super) fn linearise(
     Ok(out.unbind())
 }
 
+/// What the tool's error is made of (`sim_components::error_budget`), as `sim-cli error-budget`: one dict per moment (the
+/// worst stop, the worst moment of a move) with "moment", "time", "pose", "total", "rest", "scatter", and "bars" as
+/// columns: "cause", "random", "value", "calculated", "lever", "factor", "change". m, or rad without an axis in m.
+#[pyfunction]
+pub(super) fn error_budget(py: Python<'_>, config: &PyConfig) -> PyResult<Py<PyList>> {
+    use sim_components::error_budget::Bar;
+    let (entry, cfg) = (config.entry, config.cfg.clone());
+    let found = py.detach(|| sim_components::error_budget::budget(entry, &cfg)).map_err(|e| config_error(entry, e))?;
+    let out = PyList::empty(py);
+    for m in &found.moments {
+        let row = PyDict::new(py);
+        row.set_item("moment", m.key.trim_start_matches("error-"))?;
+        row.set_item("time", m.time)?;
+        row.set_item("pose", &m.pose)?;
+        row.set_item("total", m.total)?;
+        row.set_item("rest", m.rest)?;
+        row.set_item("scatter", m.scatter())?;
+        let bars: Vec<&Bar> = m.bars.iter().chain(&m.random).collect();
+        let lever = |f: fn(&sim_components::error_budget::Lever) -> f64| {
+            super::column(py, bars.iter().map(|b| b.lever.as_ref().map_or(f64::NAN, f)))
+        };
+        let table = PyDict::new(py);
+        table.set_item("cause", bars.iter().map(|b| &b.cause["error-".len()..]).collect::<Vec<_>>())?;
+        table.set_item("random", (0..bars.len()).map(|i| i >= m.bars.len()).collect::<Vec<_>>())?;
+        table.set_item("value", super::column(py, bars.iter().map(|b| b.value)))?;
+        table.set_item("calculated", super::column(py, bars.iter().map(|b| b.calculated.unwrap_or(f64::NAN))))?;
+        let paths = bars.iter().map(|b| b.lever.as_ref().map(|l| l.paths.clone()).unwrap_or_default());
+        table.set_item("lever", paths.collect::<Vec<_>>())?;
+        table.set_item("factor", lever(|l| l.factor))?;
+        table.set_item("change", lever(|l| l.change))?;
+        row.set_item("bars", table)?;
+        out.append(row)?;
+    }
+    Ok(out.unbind())
+}
+
+/// Learns a repeated cycle's error away (`sim_components::learn`), as `sim-cli learn`: "passes" (columns "encoder_rms",
+/// "encoder_peak", "scale_...", "tool_..."), "best", "floor", "cutoff_hz", "factor" (columns "hz", "factor"), "table"
+/// (columns "time" and one per axis), "verdicts" (columns, judged with the correction) and "sentences" in `lang`.
+#[pyfunction]
+#[pyo3(signature = (config, *, source="encoder", gain=0.7, cutoff_hz=100.0, passes=10, lang="en"))]
+pub(super) fn learn(
+    py: Python<'_>,
+    config: &PyConfig,
+    source: &str,
+    gain: f64,
+    cutoff_hz: f64,
+    passes: usize,
+    lang: &str,
+) -> PyResult<Py<PyDict>> {
+    use sim_components::learn::{self, Settings, Source};
+    language(lang)?;
+    let source = Source::from_name(source)
+        .ok_or_else(|| PyValueError::new_err(format!("source: {source} (encoder, scale, tool)")))?;
+    let (entry, cfg) = (config.entry, config.cfg.clone());
+    let (l, verdicts) = py
+        .detach(|| -> Result<_, ConfigError> {
+            let l = learn::learn(entry, &cfg, Settings { source, gain, cutoff_hz, passes })?;
+            let load = learn::analysed(entry, &cfg, &l)?;
+            Ok((l, sim_components::analysis::verdicts(&cfg, &load)?))
+        })
+        .map_err(|e| config_error(entry, e))?;
+    let out = PyDict::new(py);
+    let table = PyDict::new(py);
+    for (i, s) in Source::ALL.iter().enumerate() {
+        table.set_item(format!("{}_rms", s.name()), super::column(py, l.passes.iter().map(|p| p.rms[i])))?;
+        table.set_item(format!("{}_peak", s.name()), super::column(py, l.passes.iter().map(|p| p.peak[i])))?;
+    }
+    out.set_item("passes", table)?;
+    out.set_item("best", l.best)?;
+    out.set_item("floor", l.floor)?;
+    out.set_item("cutoff_hz", l.cutoff_hz)?;
+    let factor = PyDict::new(py);
+    factor.set_item("hz", super::column(py, l.factor.iter().map(|f| f.0)))?;
+    factor.set_item("factor", super::column(py, l.factor.iter().map(|f| f.1)))?;
+    out.set_item("factor", factor)?;
+    let table = PyDict::new(py);
+    let count = l.table.axes.first().map_or(0, Vec::len);
+    table.set_item("time", super::column(py, (0..count).map(|k| k as f64 * l.table.cycle)))?;
+    for (a, values) in super::built(config)?.axes().iter().zip(&l.table.axes) {
+        table.set_item(a.id, super::column(py, values.iter().copied()))?;
+    }
+    out.set_item("table", table)?;
+    let judged = PyDict::new(py);
+    judged.set_item("check", verdicts.iter().map(|v| v.check).collect::<Vec<_>>())?;
+    judged.set_item("value", super::column(py, verdicts.iter().map(|v| v.value)))?;
+    judged.set_item("limit", super::column(py, verdicts.iter().map(|v| v.limit)))?;
+    judged.set_item("ok", verdicts.iter().map(|v| v.ok).collect::<Vec<_>>())?;
+    out.set_item("verdicts", judged)?;
+    out.set_item("sentences", l.sentences(&verdicts, &translations(lang, entry)))?;
+    Ok(out.unbind())
+}
+
 /// Writes the machine as it is drawn to `path`, as `sim-cli cad`: STEP or GLB by the ending.
 #[pyfunction]
 #[pyo3(signature = (config, path, *, pose=None))]

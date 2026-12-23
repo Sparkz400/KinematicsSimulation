@@ -193,11 +193,6 @@ impl Model {
         }
     }
 
-    /// Whether the machine shown is a machine file's, with nodes to build on.
-    pub fn can_build(&self) -> bool {
-        self.config.get("machine").is_ok()
-    }
-
     /// The body drawn as the `nth` part `id` of the scene (`Machine::scene` draws a carriage for each in turn).
     pub fn body_of(&self, (id, nth): (&str, usize)) -> Option<String> {
         let bodies = self.config.array("machine.body").ok().filter(|_| id == "carriage")?;

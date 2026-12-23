@@ -104,6 +104,12 @@ def _machine_ids() -> list[str]:
     return [m["id"] for m in ks.machines()]
 
 
+def _um(x: float) -> float | None:
+    """m as micrometres (rad as microradians), None for a figure that is not there."""
+    return None if x != x else round(1e6 * float(x), 4)
+
+
+
 def _at_most(name: str, value: int, limit: int) -> None:
     if value > limit:
         raise ToolError(f"{name} is {value}, more than the limit of {limit} this server allows; give {limit} or fewer")
@@ -821,6 +827,43 @@ async def stand_and_profiles(
         out["saved_as"] = save_as
         out["session_dropped"] = _store(save_as, r["config"])
     return out
+
+
+@mcp.tool()
+async def error_budget(session: str, ctx: Context | None = None) -> dict[str, Any]:
+    """What the tool's error is made of at the cycle's worst stop and in the worst moment of a move: each cause's share
+    (play, belt, friction, following error, heat ...) in micrometres with its sign, the same worked out without the run
+    where possible, and what changing one config value would bring."""
+    moments = []
+    for m in await _call(ctx, "error_budget", ks.error_budget, _config(session)):
+        bars = m["bars"]
+        rows = [
+            {"cause": c, "kind": "random" if bars["random"][i] else "signed", "um": _um(bars["value"][i]),
+             "calculated_um": _um(bars["calculated"][i]), "lever": bars["lever"][i][:2],
+             "factor": _plain(bars["factor"][i]), "change_um": _um(bars["change"][i])}
+            for i, c in enumerate(bars["cause"])
+        ]
+        moments.append({"moment": m["moment"], "time_s": m["time"], "total_um": _um(m["total"]),
+                        "rest_um": _um(m["rest"]), "scatter_um": _um(m["scatter"]), "bars": rows})
+    return {"moments": moments, "notes": "'rest' is what the causes do to each other; it is not shared out. " + ESTIMATES}
+
+
+@mcp.tool()
+async def learn_cycle(
+    session: str, source: str = "encoder", gain: float = 0.7, cutoff_hz: float = 100.0, passes: int = 10,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    """Iterative learning control: a repeated cycle's error corrected pass by pass (at most 30). `source` is what it learns
+    from: "encoder" (the motors; does not see the belt stretch), "scale" (a scale on the load) or "tool" (no machine can;
+    for comparison). The checks are judged with the correction."""
+    _at_most("passes", passes, 30)
+    r = await _call(ctx, "learn", ks.learn, _config(session), source=source, gain=gain, cutoff_hz=cutoff_hz, passes=passes)
+    p, v = r["passes"], r["verdicts"]
+    return {
+        "sentences": r["sentences"], "best_pass": r["best"], "floor_um": _um(r["floor"]), "cutoff_hz": r["cutoff_hz"],
+        "source_rms_um": [_um(x) for x in p[f"{source}_rms"]], "tool_rms_um": [_um(x) for x in p["tool_rms"]],
+        "failed_checks": sorted({c for c, ok in zip(v["check"], v["ok"]) if not ok}), "notes": ESTIMATES,
+    }
 
 
 @mcp.tool()

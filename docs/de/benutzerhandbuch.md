@@ -2228,6 +2228,40 @@ für NumPy. Der Knopf Lineares Modell… in der App (Reiter Konfigurationsdatei)
   Verstärkungen und Takte stehen daneben in `drives`.
 - Einen damit entworfenen Regler danach am vollen Modell prüfen (`step`, `margins`, `analyze`).
 
+### Woher der Fehler kommt
+
+`sim-cli error-budget single-axis` zerlegt den Fehler des Werkzeugs am schlechtesten Halt des Zyklus und im schlechtesten Moment einer Fahrt:
+eine Zeile je Ursache (Spiel, Riemen, Spindel, Getriebeverdrehung, Reibung, Welligkeit, Schleppfehler, Wärme, Steigungsfehler, Gestell …)
+mit Vorzeichen, sodass die Zeilen und die Zeile `rest` den Fehler ergeben. Die App zeigt dasselbe als Balken im Reiter Auslegung,
+„Woher der Fehler kommt“.
+
+- `calculated` ist ein zweiter Weg zur selben Zahl, aus den Daten der Teile ohne den Lauf. Liegen beide weit auseinander, genauer hinsehen.
+- `lever` und `change` sind ein Lauf mit geändertem Wert: `belt.stiffness_ea_n × 1.5: −20,3 µm`. Der längste Balken ist nicht immer der
+  billigste.
+- `rest` ist, was die Ursachen miteinander tun: Reibung, die den Riemen gespannt hält, zählt in beiden Zeilen. Er wird gezeigt und nicht
+  verteilt. Ist der Rest groß, sagen die Hebel mehr als die Anteile.
+- Zeilen mit `random` (Geberstufen, Rauschen, Nachschwingen am Halt) haben kein Vorzeichen und werden quadratisch addiert.
+- Bei einem Arm ist der Fehler der Weg des Werkzeugpunkts im Raum, aus welchem Gelenk er auch kommt.
+
+### Den Fehler eines wiederholten Zyklus weglernen
+
+Eine Maschine, die ihren Zyklus wiederholt, macht jedes Mal denselben Fehler. `sim-cli learn single-axis` korrigiert die Sollwerte nach jedem
+Takt um das, was in ihm falsch war (iterativ lernende Regelung), und gibt den Fehler nach jedem Takt aus, auf drei Arten nebeneinander gelesen.
+
+- `--source encoder` (Standard) lernt aus den Gebern der Motoren, die jede Maschine hat. Sie sehen die Riemendehnung nicht: Das Werkzeug kann
+  so weit daneben bleiben wie vorher oder schlechter werden; die Spalten `tool_…` zeigen es. `--source scale` lernt aus einem Messsystem an
+  der Last, `--source tool` am Werkzeug selbst, was keine Maschine kann: das Beste, was ginge.
+- `--gain`, `--cutoff-hz` und `--passes`: wie viel des Fehlers ein Takt wegnimmt, bis zu welcher Frequenz und wie viele Takte lang. Das
+  Programm misst zuerst den Regelkreis und senkt die Frequenz, bis jeder Takt den Fehler verkleinern muss; eine Verstärkung, bei der das nie
+  gelingt, wird abgelehnt. `--curve` gibt je Frequenz aus, was ein Takt übrig lässt.
+- Trotzdem kann ein Takt schlechter sein als der davor, wo ein Antrieb an seine Momentengrenze kommt oder Spiel schlägt. Dann wird vom bisher
+  besten Takt aus tiefer gelernt, und der beste Takt ist das Ergebnis.
+- Die Prüfungen laufen mit der Korrektur: Ein kleinerer Fehler verdeckt kein überlastetes Getriebe. Rückgabewert 1, wenn eine durchfällt.
+- `--table DATEI` schreibt die Korrektur je Achse über den Zyklus.
+- Nur für einen Zyklus, der jedes Mal gleich ist: Zufallsteile, ein Band ohne festen Takt und `effects.fieldbus_jitter` werden abgelehnt.
+
+In der App im Reiter Auslegung („Den Zyklus lernen“), in Python `learn`, über MCP `learn_cycle`.
+
 ## Eine Antriebsaufzeichnung nachfahren und Parameter anpassen
 
 **Was eine Aufzeichnung ist.** Eine CSV-Datei mit einer Kopfzeile. Benötigte Spalten, bezogen auf die Motorwelle:

@@ -9,6 +9,8 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Added
 
+- `sim-cli error-budget`, also in the app, Python and MCP: what the tool's error is made of, cause by cause, and what one change brings.
+- `sim-cli learn`, also in the app, Python and MCP: a repeated cycle's error corrected pass by pass (iterative learning control).
 - `sim-cli linearise`, also in the app, Python and MCP: the mechanics as a linear state-space model for MATLAB or Python.
 - `sim-cli verdicts --explain`, also in the app, the sizing report, Python and MCP: each check's formula with this cycle's numbers.
 - `[payload.liquid]`: an open cup or tray in the gripper, the check `liquid-spill` for the wave at its rim, and `shape_moves`, which
