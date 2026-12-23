@@ -415,7 +415,7 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         Some("order") => &["--write"],
         Some("place") => &["--goal", "--write"],
         Some("stand") => &["--table", "--profile", "--at", "--choose", "--write"],
-        Some("capability") => &["--pose"],
+        Some("capability" | "cad") => &["--pose"],
         Some("line") => &["--repeats", "--time", "--full", "--size", "--write"],
         Some("design") => &[
             "--machines",
@@ -488,6 +488,7 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some("place") => design::place(args, tr),
         Some("stand") => design::stand(args, tr),
         Some("capability") => design::capability(args, tr),
+        Some("cad") => cad(args, tr),
         Some("urdf") => design::urdf(args),
         Some("line") => line::line(args, tr),
         Some("project") => project::project(args, tr),
@@ -2975,6 +2976,23 @@ fn fmu(args: &Args) -> Result<(), Failure> {
         files.push((inside, bytes));
     }
     write_file(path, &sim_fmi::zip(&files))
+}
+
+/// `cad <machine> --out FILE.step|.glb [--pose V1,V2,...]`: the machine as it is drawn (`sim_components::cad`), at the
+/// pose or at the start.
+fn cad(args: &Args, tr: &Translations) -> Result<(), Failure> {
+    let (entry, cfg) = machine_and_config(args)?;
+    let path = args.option("--out").ok_or(Failure("cli-error-missing-value", "--out".into()))?;
+    let pose = args.option("--pose").map(|text| {
+        let values: Result<Vec<f64>, _> = text.split(',').map(|v| v.trim().parse()).collect();
+        values.map_err(|_| Failure("cli-error-bad-argument", format!("--pose {text}")))
+    });
+    let scene = sim_components::cad::drawn(entry, &cfg, pose.transpose()?.as_deref())?;
+    let file = sim_components::cad::file(path, entry.id, &scene)
+        .ok_or_else(|| Failure("cli-error-bad-argument", format!("--out {path}")))?;
+    write_file(path, &file)?;
+    eprintln!("{}", tr.tr_arg("cad-written", path));
+    Ok(())
 }
 
 /// `report <machine> --out FILE`: the sizing report a customer signs (`sim_components::report`): the machine, plots of

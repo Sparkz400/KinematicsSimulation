@@ -10,7 +10,7 @@ __version__: str
 __all__ = [
     "Config", "Sim", "Job", "Cancelled", "machines", "signals", "label", "run", "analyze", "verdicts", "sizing", "sweep", "optimise", "fit", "identify",
     "step", "bode", "tuning", "margins", "modes", "sensitivity", "global_sensitivity", "replay", "compare", "report", "check_dataset", "fmu",
-    "why", "best_order", "best_place", "design", "line", "stand", "profile_choices", "capability", "urdf_as_machine_file", "use_catalog", "project_check",
+    "why", "best_order", "best_place", "design", "line", "stand", "profile_choices", "capability", "cad", "urdf_as_machine_file", "use_catalog", "project_check",
     "path_notes", "not_judged", "faults", "fault_run",
     "accuracy", "__version__",
 ]
@@ -372,6 +372,10 @@ def line(
     loss and picks_per_min (mean and half its 95 % interval), quick (machines and belts as columns), sentences; with
     `full_s` also full and clearance_m, from every machine simulated in full that long. With `size` instead tried (columns)
     and line, the text of the line with the fewest machines, or None."""
+
+def cad(config: Config, path: str, *, pose: Sequence[float] | None = None) -> None:
+    """Writes the machine as it is drawn to a .step, .stp or .glb file: envelope bodies by name and in place, not a
+    manufacturing drawing."""
 
 def capability(config: Config, *, pose: Sequence[float] | None = None, lang: Literal["en", "de"] = "en") -> dict[str, Any]:
     """What the motors can do at the tool there (default the start pose): columns quantity (velocity, acceleration, force,

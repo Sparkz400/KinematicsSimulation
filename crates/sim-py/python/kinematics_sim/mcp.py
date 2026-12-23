@@ -809,6 +809,17 @@ async def stand_and_profiles(
 
 
 @mcp.tool()
+async def export_cad(
+    session: str, file_name: str, pose: list[float] | None = None, ctx: Context | None = None
+) -> dict[str, Any]:
+    """Writes the machine as a STEP (.step) or GLB (.glb) file into the server's output folder, at a pose or at the start:
+    boxes and cylinders by name and in place, for planning the room it takes."""
+    path = str(_output_file(file_name, (".step", ".stp", ".glb")))
+    await _call(ctx, "cad", ks.cad, _config(session), path, pose=pose)
+    return {"written": path, "notes": "Envelope bodies, not a manufacturing drawing."}
+
+
+@mcp.tool()
 async def tool_capability(session: str, pose: list[float] | None = None, ctx: Context | None = None) -> dict[str, Any]:
     """What the motors can do at the tool in a pose (default the start pose, axis units): the highest speed, acceleration
     and force and the drives' stiffness along x, y and z, and the least and most in any direction. Low along one way means

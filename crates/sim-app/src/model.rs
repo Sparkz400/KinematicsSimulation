@@ -695,9 +695,11 @@ fn record_path(sim: &mut Sim, points: Vec<(f64, Vec<f64>)>) -> Result<Vec<Vec<f6
     Ok(rows)
 }
 /// Messages of the analysis panel, and the reasons a search gives for a motor it did not run.
-const NOTES: [&str; 31] = [
+const NOTES: [&str; 33] = [
     "ui-overlay-exported",
     "ui-report-written",
+    "cad-written",
+    "ui-cad-failed",
     "ui-report-failed",
     "ui-config-opened",
     "ui-config-saved",
@@ -2642,6 +2644,17 @@ impl Model {
 
     pub fn report_running(&self) -> bool {
         self.report_job.is_some()
+    }
+
+    /// Writes the machine as it stands now for a CAD program (`sim_components::cad`), STEP or GLB by the ending.
+    pub fn export_cad(&mut self, path: &str) {
+        let written = match sim_components::cad::file(path, self.entry.id, &self.scene) {
+            Some(file) => {
+                sim_core::files::write_atomic(std::path::Path::new(path), file).map_err(|e| format!("{path}: {e}"))
+            }
+            None => Err(path.to_string()),
+        };
+        self.say(written.map_or_else(|e| ("ui-cad-failed", e), |()| ("cad-written", path.to_string())));
     }
 
     /// Writes the sizing report of the config as it is now (`sim_components::report`) to `path`, as PDF for a name

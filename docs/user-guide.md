@@ -737,6 +737,14 @@ The app has all of it in its tab Project: the variants side by side, the machine
 written. In Python it is `project_check`, over MCP `check_project`. Customers' names and prices stay in your folder: no error
 message repeats them.
 
+### The machine as a CAD file
+
+`sim-cli cad delta-d3 --out delta.step` writes the bodies the 3D view draws, boxes and cylinders by name, in place and in colour, as a
+STEP assembly in mm (AP214, z up); `--out delta.glb` writes the same as GLB in m. `--pose 0,0.1,-0.8` puts the tool elsewhere than at the
+start. The app's button CAD file… (tab Config file) writes the machine as it stands on the screen, Python has `cad`, MCP `export_cad`.
+The bodies are envelopes for planning the room the machine takes, **not a manufacturing drawing**; the file says so too. Toothed belts
+and webs are strips 4 mm thick, ropes and rods are round.
+
 ### Why does the cycle take this long?
 
 `sim-cli why <machine>` splits the cycle time by its causes: an axis at its speed, acceleration or jerk limit, a motor at its

@@ -6168,4 +6168,7 @@ The [plan](ausbauplan.md)'s first two waves; what the four trials of wave 0 gave
 - **E3 and E4, projects and offers.** `project.rs` (sim-components) reads `project.toml` and holds variants to requirements, `project.rs`
   (sim-machines) keeps the folder; the offer is a `Report` with a picture block (JPEG and PNG without transparency go into a PDF
   as they are). The plan named the file `projekt.toml`; it is `project.toml`, as every other key and file is English. The sum is worked by
-  hand in `a_project_holds_its_variants_to_what_was_asked_and_makes_the_offer`.
+  hand in `a_project_holds_its_variants_to_what_was_asked_and_makes_the_offer`. A file named by a project or line file must be
+  relative to it (`sim_machines::beside`): one from someone else reaches no share and no other drive.
+- **E5, CAD output.** `cad.rs` writes STEP and GLB itself. `tools/cad/test_cad_export.py` reads both back with OpenCascade (CI):
+  every solid valid, its volume by formula, its place the scene's.

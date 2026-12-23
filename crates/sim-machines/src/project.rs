@@ -106,7 +106,7 @@ pub fn variant(
     let (entry, cfg) = line_parts(folder, machine, config, set)?;
     let own = (crate::find(machine).is_none() && !machine.to_ascii_lowercase().ends_with(".urdf")).then_some(machine);
     let text = match config.or(own) {
-        Some(file) => read(&folder.join(file))?,
+        Some(file) => read(&crate::beside(folder, file)?)?,
         None => entry.default_config.to_string(),
     };
     Ok((entry, cfg, text))

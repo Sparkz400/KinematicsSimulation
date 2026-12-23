@@ -103,6 +103,17 @@ pub fn load_file(path: &Path) -> Result<&'static MachineEntry, FileError> {
         .map_err(|(error, line)| fail(error, line))
 }
 
+/// The file a line or project file names: beside it, or reached from there (`../machines/a.toml`). A full path, a drive or a
+/// share is refused, since such a file may come from someone else: opening it must not reach for another computer or read
+/// what lies anywhere here.
+pub fn beside(folder: &Path, name: &str) -> Result<std::path::PathBuf, String> {
+    use std::path::Component;
+    let path = Path::new(name);
+    let near = !name.starts_with(['/', '\\'])
+        && path.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir | Component::ParentDir));
+    if near { Ok(folder.join(path)) } else { Err(format!("{name}: must be a path relative to the file that names it")) }
+}
+
 /// One machine of a line file (`sim_components::line::Resolve`): `machine` an id or a machine file, `config` a file in place
 /// of its default, `set` assignments; files are looked for from `folder`.
 pub fn line_parts(
@@ -114,12 +125,12 @@ pub fn line_parts(
     let refused = |e: ConfigError| format!("{}: {}", e.key(), e.detail());
     let entry = match find(machine) {
         Some(entry) => entry,
-        None if machine.contains('.') => load_file(&folder.join(machine)).map_err(|e| e.to_string())?,
+        None if machine.contains('.') => load_file(&beside(folder, machine)?).map_err(|e| e.to_string())?,
         None => return Err(format!("no machine {machine}")),
     };
     let mut cfg = match config {
         Some(file) => {
-            let text = std::fs::read_to_string(folder.join(file)).map_err(|e| format!("{file}: {e}"))?;
+            let text = std::fs::read_to_string(beside(folder, file)?).map_err(|e| format!("{file}: {e}"))?;
             Config::parse(&text).map_err(|e| format!("{file}: {}: {}", e.key(), e.detail()))?
         }
         None => entry.config(),
@@ -140,7 +151,7 @@ pub fn load_line(path: &Path) -> Result<sim_components::line::Line, String> {
 
 /// A project file's text (`sim_components::project::Project::parse`), the files it names in `folder`.
 pub fn project_file(text: &str, folder: &Path) -> Result<sim_components::project::Project, String> {
-    let file = |name: &str| std::fs::read(folder.join(name)).map_err(|e| format!("{name}: {e}"));
+    let file = |name: &str| std::fs::read(beside(folder, name)?).map_err(|e| format!("{name}: {e}"));
     sim_components::project::Project::parse(text, &|m, c, s| project::variant(folder, m, c, s), &file)
 }
 

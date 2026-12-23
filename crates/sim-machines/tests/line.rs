@@ -153,7 +153,7 @@ fn kinds_go_where_they_are_taken_and_a_wrong_file_says_what() {
     assert!(out.machines.iter().all(|m| (share(m.picked) - 0.25).abs() < 0.04), "{out:?}");
     let wrong = |from: &str, to: &str| Line::parse(&text.replacen(from, to, 1), &resolve).err().unwrap();
     assert!(wrong("rule = \"first\"", "rule = \"last\"").starts_with("rule:"));
-    assert!(wrong("speed_m_s = 0.3", "speed = 0.3").contains("speed: not a key"));
+    assert!(wrong("speed_m_s = 0.3", "speed = 0.3").contains("speed: no such key"));
     assert!(wrong("belt = \"in\"", "belt = \"out\"").contains("belt: no such belt"));
     let sizes =
         format!("{text}[size]\nmachines = [1, 50]\nspacing_m = {0:?}\nspeed_m_s = {0:?}\nmax_loss = 0.1\n", [1.0; 5]);

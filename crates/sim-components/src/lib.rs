@@ -15,6 +15,7 @@ pub mod balance;
 pub mod base;
 pub mod beam;
 pub mod board;
+pub mod cad;
 pub mod cam;
 pub mod catalog;
 pub mod chain;

@@ -2247,6 +2247,16 @@ fn panels(
                     model.export_report(&path.display().to_string());
                 }
             }
+            Action::ExportCad => {
+                let picked = rfd::FileDialog::new()
+                    .add_filter("STEP", &["step", "stp"])
+                    .add_filter("GLB", &["glb"])
+                    .set_file_name(format!("{}.step", model.entry.id))
+                    .save_file();
+                if let Some(path) = picked {
+                    model.export_cad(&path.display().to_string());
+                }
+            }
             Action::TuningAxis(axis) => model.tuning_axis = axis,
             Action::RunTuning => model.run_tuning(model.tuning_axis),
             Action::CloseTuning => model.tuning = None,
