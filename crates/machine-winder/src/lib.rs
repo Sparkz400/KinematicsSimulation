@@ -74,6 +74,8 @@ pub static ENTRY: MachineEntry = MachineEntry {
 };
 
 const G: f64 = 9.80665;
+/// Where the rolls' shafts stand, -x the unwind and +x the rewind, m (the drawing's; no force depends on it).
+const ROLL_X: f64 = 0.35;
 /// Below this power a gearbox's efficiency fades out, so a gearbox at rest has no torque step (as `mech::Gearbox`).
 const EFFICIENCY_FADE_W: f64 = 0.5;
 
@@ -281,6 +283,9 @@ pub struct Winder {
     drives_off: bool,
     /// An obstacle's push on the dancer, down along its travel y (`Machine::set_tool_force`), N, held until changed.
     obstacle: f64,
+    /// Its push on the rolls as they grow or shrink: a torque about each one's shaft, N m; in the rigid model a pull on
+    /// the web wound up, N (the second).
+    obstacle_on_rolls: [f64; 2],
     /// The web on the dancer's roller, which it turns by friction (`grip`).
     web: sim_core::Loose,
     /// Limits of the own verdicts: web's highest and lowest tension, dancer travel, inertia ratio, the motor's peak
@@ -400,6 +405,7 @@ impl Winder {
             trim_speed: 0.0,
             drives_off: false,
             obstacle: 0.0,
+            obstacle_on_rolls: [0.0; 2],
             web: sim_core::Loose { end: sim_core::LooseEnd::Web, ..Default::default() },
             limits: [
                 rating("ratings.web_max_tension_n"),
@@ -628,7 +634,8 @@ impl Winder {
                     e.t[k] = (e.spring[k] + self.ea * self.damping_time * rate).max(0.0);
                 }
             }
-            let web = [e.t[0] * e.r[0], -e.t[1] * e.r[1]];
+            let on = self.obstacle_on_rolls;
+            let web = [e.t[0] * e.r[0] + on[0], -e.t[1] * e.r[1] + on[1]];
             // The gearbox's loss factor of the torque going in, which depends on the roll's acceleration it gives, at its
             // fixed point (`mech::settled_loss`), then the roll with it.
             for k in 0..2 {
@@ -645,18 +652,17 @@ impl Winder {
             // R w_d' = (a_u + a_r) / 2 into the dancer's and the roller's balance: two equations in T1 and T2. Solved
             // with the gearboxes' loss factors at the torques the solution passes (to the fixed point, from loss-free).
             let rate = [-h * w[0] * w[0] / TAU, h * w[1] * w[1] / TAU];
-            let (md, jd) = (0.5 * m, self.roller_inertia / (2.0 * rd * rd));
+            let (md, jd, on) = (0.5 * m, self.roller_inertia / (2.0 * rd * rd), self.obstacle_on_rolls[1] * e.r[1]);
             let solve = |factor: [f64; 2]| {
                 let j: [f64; 2] = std::array::from_fn(|k| self.geared_inertia(e.r[k], factor[k]));
                 let kk = [e.r[0] * e.r[0] / j[0], e.r[1] * e.r[1] / j[1]];
-                let b =
-                    [e.r[0] * factor[0] * drive[0] / j[0] + rate[0], e.r[1] * factor[1] * drive[1] / j[1] + rate[1]];
+                let driven = [factor[0] * drive[0], factor[1] * drive[1] + on];
+                let b = [e.r[0] * driven[0] / j[0] + rate[0], e.r[1] * driven[1] / j[1] + rate[1]];
                 let (a11, a12, b1) = (1.0 + md * kk[0], 1.0 + md * kk[1], push - md * (b[0] - b[1]));
                 let (a21, a22, b2) = (1.0 + jd * kk[0], -(1.0 + jd * kk[1]), -e.roller / rd - jd * (b[0] + b[1]));
                 let det = a11 * a22 - a12 * a21;
                 let t = [(b1 * a22 - a12 * b2) / det, (a11 * b2 - a21 * b1) / det];
-                let acc =
-                    [(factor[0] * drive[0] + t[0] * e.r[0]) / j[0], (factor[1] * drive[1] - t[1] * e.r[1]) / j[1]];
+                let acc = [(driven[0] + t[0] * e.r[0]) / j[0], (driven[1] - t[1] * e.r[1]) / j[1]];
                 let surface = [b[0] + kk[0] * t[0], b[1] - kk[1] * t[1]];
                 (t, acc, surface)
             };
@@ -1058,11 +1064,25 @@ impl Machine for Winder {
         self.energy_parts(&self.eval(s, &[0.0, 0.0])).iter().sum()
     }
 
-    /// What moves and can hit an obstacle: the dancer's slide and the weight on it, as `scene` draws them (the rolls turn
-    /// in place).
+    /// What moves and can hit an obstacle: the dancer's slide and the weight on it, as `scene` draws them; the rolls are
+    /// `collision_capsules`.
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {
         let y = self.eval(s, &[0.0, 0.0]).y;
         sim_core::scene::scene_boxes(&self.dancer_parts(y), &["dancer-slide", "payload"])
+    }
+    /// The rolls, which turn in place but grow and shrink: each a cylinder at its radius, its round ends within its width.
+    fn collision_capsules(&self, s: &[f64]) -> Vec<sim_core::Capsule> {
+        let radii = [self.unwind_radius(s[0]), self.rewind_radius(s[1])];
+        std::iter::zip([-ROLL_X, ROLL_X], radii)
+            .map(|(x, radius)| {
+                let end = (0.5 * self.width - radius).max(0.0);
+                sim_core::Capsule { from: [x, -end, 0.0], to: [x, end, 0.0], radius }
+            })
+            .collect()
+    }
+    /// None: the rolls' shafts stand still, and the dancer's stops keep it under them.
+    fn self_collision_capsules(&self, _s: &[f64]) -> Vec<sim_core::Capsule> {
+        Vec::new()
     }
 
     fn set_payload_attached(&mut self, attached: bool) {
@@ -1074,34 +1094,40 @@ impl Machine for Winder {
     fn set_brake_engaged(&mut self, engaged: bool) {
         self.drives_off = engaged;
     }
-    /// What can touch is the dancer (`collision_bodies`), which the web holds and no motor moves: the push acts on its
-    /// travel y, in the dancer's balance; its power is the crash row.
+    /// What can touch is the dancer, which the web holds and no motor moves, and a roll, whose surface moves out or in by
+    /// the web's thickness a turn (`collision_bodies`, `collision_capsules`). The push acts on the dancer's travel y, in its
+    /// balance, and on the two rolls' angles, or in the rigid model on the web wound up, r w of the rewind's angle: beside y
+    /// its other coordinate. An obstacle does not rub: no friction on the roll's surface.
     fn set_tool_force(&mut self, force: &[f64]) -> bool {
         self.obstacle = force[0];
+        self.obstacle_on_rolls = if self.elastic { [force[1], force[2]] } else { [0.0, force[1]] };
         true
     }
     fn contact_axes(&self) -> usize {
-        1
+        if self.elastic { 3 } else { 2 }
     }
-    /// The dancer's travel y (down) and its rate, as `eval` takes them.
+    /// The dancer's travel y (down) and the rolls' angles, in the rigid model y and the web wound up; and their rates.
     fn contact_state(&self, s: &[f64], pos: &mut [f64], vel: &mut [f64]) {
         if self.elastic {
-            (pos[0], vel[0]) = (s[2], s[5]);
+            pos[..3].copy_from_slice(&[s[2], s[0], s[1]]);
+            vel[..3].copy_from_slice(&[s[5], s[3], s[4]]);
         } else {
-            let r = [self.unwind_radius(s[0]), self.rewind_radius(s[1])];
-            pos[0] = 0.5 * (self.paid_out(s[0]) - self.wound_up(s[1]));
-            vel[0] = 0.5 * (r[0] * s[2] - r[1] * s[3]);
+            let (wound, v) =
+                (self.wound_up(s[1]), [self.unwind_radius(s[0]) * s[2], self.rewind_radius(s[1]) * s[3]]);
+            pos[..2].copy_from_slice(&[0.5 * (self.paid_out(s[0]) - wound), wound]);
+            vel[..2].copy_from_slice(&[0.5 * (v[0] - v[1]), v[1]]);
         }
     }
-    /// The dancer at travel `at`: in the rigid model the unwind turned on by the web that takes (2 dy at its radius).
+    /// In the rigid model the rolls turned on (to the first order in the move) to where the dancer and the web stand so.
     fn contact_placed(&self, s: &[f64], at: &[f64], out: &mut Vec<f64>) {
         out.clear();
         out.extend_from_slice(s);
         if self.elastic {
-            out[2] = at[0];
+            (out[2], out[0], out[1]) = (at[0], at[1], at[2]);
         } else {
-            let y = 0.5 * (self.paid_out(s[0]) - self.wound_up(s[1]));
-            out[0] += 2.0 * (at[0] - y) / self.unwind_radius(s[0]);
+            let (paid, wound) = (self.paid_out(s[0]), self.wound_up(s[1]));
+            out[0] += (2.0 * at[0] + at[1] - paid) / self.unwind_radius(s[0]);
+            out[1] += (at[1] - wound) / self.rewind_radius(s[1]);
         }
     }
 
@@ -1309,7 +1335,7 @@ impl Machine for Winder {
     /// shaded by its tension against the setpoint.
     fn scene(&self, s: &[f64], out: &mut Scene) {
         let e = self.eval(s, &[0.0, 0.0]);
-        let (x, width, rd) = (0.35, self.width, self.roller_radius);
+        let (x, width, rd) = (ROLL_X, self.width, self.roller_radius);
         let depth = 0.5 * (self.spans[0] + self.spans[1]) + e.y;
         let phi = [s[0], s[1]];
         out.labels.clear();

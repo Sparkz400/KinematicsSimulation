@@ -994,8 +994,7 @@ fn on_a_compliant_base_the_t_gantry_stops_at_the_face() {
     assert_eq!(two, one);
 }
 
-/// The winder's moving parts are its dancer and the weight on it (`collision_bodies`), which the web holds and no motor
-/// moves: the push acts on the dancer's travel (`Machine::contact_state`). A slab under it, its top 0.05 mm above the
+/// The winder's dancer and the weight on it (`collision_bodies`) are held by the web and moved by no motor: the push acts on the dancer's travel (`Machine::contact_state`). A slab under it, its top 0.05 mm above the
 /// dancer's lowest point at the start: it lifts the dancer, which then stands on it by F / k (at 141 N), and the
 /// budget of a line move of 0.05 m closes with the crash row (negative: the slab gives back the start's overlap).
 #[test]
@@ -1015,7 +1014,7 @@ fn the_winders_dancer_stands_on_a_slab_by_its_spring() {
     let target = vec![line[0] + 0.05];
 
     let mut sim = Sim::new(entry, &cfg).unwrap();
-    assert!(sim.machine.set_tool_force(&[0.0]), "the winder takes the push on its dancer");
+    assert!(sim.machine.set_tool_force(&[0.0; 3]), "the winder takes the push on its dancer");
     sim.command(Command::MoveTo(target.clone())).unwrap();
     sim.run(3.0, |_| {});
     let (depth, force) = (-sim.clearance, sim.contact_force);
@@ -1036,6 +1035,30 @@ fn the_winders_dancer_stands_on_a_slab_by_its_spring() {
         budget.unaccounted(),
         budget.supply
     );
+}
+
+/// The rewind roll grows into a wall. By hand r^2 = r_c^2 + h s / pi (core 45 mm, web 50 um): winding 3 m on from the start
+/// takes its radius from r_0 = r(s_0) to r_1, and a wall 0.05 mm off its side at the start is then r_1 - r_0 - 0.05 mm deep
+/// in it, F = k times that (to 1 %: the dancer's few micrometres of web), the work 1/2 k d^2 in the crash row, and the
+/// budget closes. The motor hardly notices, F h / (2 pi) at the shaft. Before 23 December 2026 the roll was no body.
+#[test]
+fn the_rewind_roll_grows_into_a_wall_beside_it() {
+    let entry = find("winder").unwrap();
+    let start = entry.config().f64s("start.pose").unwrap()[0];
+    let radius = |s: f64| (0.045f64 * 0.045 + 50e-6 * s / std::f64::consts::PI).sqrt();
+    let deep = radius(start + 3.0) - radius(start) - 5e-5;
+    let face = 0.35 + radius(start) + 5e-5;
+    let wall = format!("obstacles = [{{ name = \"wall\", centre_m = [{}, 0.0, 0.0], size_m = [2.0, 5.0, 0.1] }}]", face + 1.0);
+    let mut sim = Sim::new(entry, &with(entry, &[&wall, "effects.crash = true"])).unwrap();
+    let points = sim.plan_path(&[Piece::Line(vec![start + 3.0])], false).unwrap();
+    let load = sim_components::analysis::analyse_trajectory(&mut sim, points).unwrap();
+    let budget = load.budget.unwrap();
+    let crash = budget.rows.iter().find(|r| r.id == "crash").map_or(0.0, |r| r.energy);
+    println!("{} m deep, by hand {deep}; {} N; crash {crash} J of {} J, {} open", -sim.clearance, sim.contact_force, budget.supply, budget.unaccounted());
+    assert!(deep > 1e-4 && (-sim.clearance / deep - 1.0).abs() < 0.01, "{} against {deep}", -sim.clearance);
+    assert!((sim.contact_force / (1e7 * deep) - 1.0).abs() < 0.01, "{} N", sim.contact_force);
+    assert!((crash / (0.5e7 * deep * deep) - 1.0).abs() < 0.03, "crash {crash} J");
+    assert!(budget.unaccounted().abs() < PUSH_BUDGET_TOLERANCE * budget.supply, "{} J open", budget.unaccounted());
 }
 
 /// With the T-gantry's Z axis leaning, its parts stand back from the tool's point each by its own lever: the payload
