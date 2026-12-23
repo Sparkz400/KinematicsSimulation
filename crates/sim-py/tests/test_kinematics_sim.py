@@ -861,3 +861,18 @@ def test_a_project_holds_variants_to_requirements(tmp_path):
     assert path.read_bytes().startswith(b"%PDF")
     with pytest.raises(ValueError, match="requirement"):
         ks.project_check(text.replace("min = 2.5", ""), configs={"mine": c}, folder=None)
+
+
+def test_the_linear_model_is_the_machines_mechanics(tmp_path):
+    cfg = ks.Config(AXIS)
+    m = ks.linearise(cfg, path=str(tmp_path / "model.py"))
+    n, inputs, outputs = len(m["states"]), len(m["inputs"]), len(m["outputs"])
+    assert m["A"].shape == (n, n) and m["B"].shape == (n, inputs) and m["C"].shape == (outputs, n)
+    # The file, run, gives the same matrices.
+    space: dict = {}
+    exec((tmp_path / "model.py").read_text(encoding="utf-8"), space)  # noqa: S102
+    assert np.allclose(space["A"], m["A"]) and space["states"] == m["states"] and space["drives"] == m["drives"]
+    # Without friction the axis is free: one push, and it goes on: an eigenvalue at 0 twice.
+    assert sum(abs(np.linalg.eigvals(m["A"])) < 1.0) >= 1
+    with pytest.raises(ValueError):
+        ks.linearise(cfg, friction="some")

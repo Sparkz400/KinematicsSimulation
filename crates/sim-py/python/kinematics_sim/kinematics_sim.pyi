@@ -381,6 +381,14 @@ def cad(config: Config, path: str, *, pose: Sequence[float] | None = None) -> No
     """Writes the machine as it is drawn to a .step, .stp or .glb file: envelope bodies by name and in place, not a
     manufacturing drawing."""
 
+def linearise(
+    config: Config, *, pose: Sequence[float] | None = None, friction: Literal["none", "stuck"] = "none",
+    path: str | None = None, lang: Literal["en", "de"] = "en",
+) -> dict[str, Any]:
+    """The mechanics as a linear model around rest at a pose (default the start pose), without the control loops: "A", "B",
+    "C", "D" as arrays, the names "states", "inputs", "outputs", "pose", "friction", and "drives" (gains and cycles).
+    `path` (.m or .py) writes the MATLAB script or Python module as well, its notes in `lang`."""
+
 def capability(config: Config, *, pose: Sequence[float] | None = None, lang: Literal["en", "de"] = "en") -> dict[str, Any]:
     """What the motors can do at the tool there (default the start pose): columns quantity (velocity, acceleration, force,
     stiffness), unit, x, y, z, least, most (in any direction), and sentences."""

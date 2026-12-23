@@ -2257,6 +2257,16 @@ fn panels(
                     model.export_cad(&path.display().to_string());
                 }
             }
+            Action::ExportLinear(friction) => {
+                let picked = rfd::FileDialog::new()
+                    .add_filter("MATLAB", &["m"])
+                    .add_filter("Python", &["py"])
+                    .set_file_name("model.m")
+                    .save_file();
+                if let Some(path) = picked {
+                    model.export_linear(&path.display().to_string(), friction);
+                }
+            }
             Action::TuningAxis(axis) => model.tuning_axis = axis,
             Action::RunTuning => model.run_tuning(model.tuning_axis),
             Action::CloseTuning => model.tuning = None,

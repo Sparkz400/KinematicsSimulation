@@ -2696,6 +2696,16 @@ The angular frequency is √(g/l), g with the vessel's acceleration along its ow
 
 **Limits.** Linear theory. Beyond a tenth of the width the liquid splashes and starts to turn round (F. T. Dodge, *The New "Dynamic Behavior of Liquids in Moving Containers"*, SwRI 2000, the revision of NASA SP-106, section 5.1), so no wave above that passes, whatever the freeboard; its number is then not a height to rely on. The liquid does not push back on the machine: that is right as long as m₁ is small beside what the axis moves. Near the first mode's own frequency a round vessel's wave turns round at less than that height too. No lid, foam or splashing.
 
+## Linear model
+
+Source: [`linear.rs`](../crates/sim-components/src/linear.rs), `linearised` in [`shapes.rs`](../crates/sim-components/src/shapes.rs)
+
+A, B and C are central differences of the simulation's own equations at rest (`Machine::equilibrium`) with the holding torques on; D = 0.
+Without friction the switches ending in `friction` are off, and cogging, tooth meshing, stiction and the gearbox's load-dependent
+efficiency with them. Play (`gearbox_backlash`, `gearbox_lost_motion`, `amplifier_backlash`) is off either way: at rest without load the
+motor stands in the middle of it, joined to nothing. States joined to no other are left out. On the belt axis the model gives the
+two-mass formula worked out by hand within 3 % from 5 to 500 Hz and the simulated sweep (`sweep`) within 2 %.
+
 ## Pressing and fixed stops
 
 Source: [`press.rs`](../crates/sim-components/src/press.rs), `Controller::press_on`, `at_stop` and `press_margin` in [`control.rs`](../crates/sim-components/src/control.rs), `Sim::pushes` in [`sim.rs`](../crates/sim-components/src/sim.rs)

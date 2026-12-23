@@ -2250,6 +2250,20 @@ No direct parameter, listed as `none`, and why: `current_kp_v_a` (the simulator'
 
 An example by hand: with `drive.kv_1_s` 50 1/s on an S120, p2538 is 50 / 16.667 = 3.0; with a notch of 60 Hz and a bandwidth of 20 Hz, p1658 and p1660 are 60 Hz and p1659 is 20 / (2 × 60) = 0.167. `--set` goes on top of the resolved parts as in every command, so `--set drive.velocity_kp_nm_s_rad=0.3` shows 0.3 in the list, where a motor by name would have had its gain retuned.
 
+### Design your own controller on a linear model
+
+`sim-cli linearise single-axis --out axis.m` writes the machine's mechanics about rest as ẋ = A x + B u, y = C x + D u: the motor torques in,
+each motor's angle and speed and the tool's place and rate out, every state, input and output by name. In MATLAB or Octave the script
+makes the matrices and `sys = ss(A, B, C, D, …)`; `--out axis.py` writes the same for NumPy. The app's button Linear model… (tab
+Config file), Python's `linearise` and MCP's `linear_model` give the same.
+
+- `--friction none` (default) leaves the friction out, and cogging with it: right for a machine that moves. `--friction stuck` keeps the
+  contacts as the stiff springs they are for micrometres about rest. The file's head says which it is.
+- `--pose 0.3` linearises somewhere else than at the start pose. A delta has another inertia at every place: write several.
+- Gear play is taken as closed. The control loops are **not** in the matrices, since they are sampled and delayed; their gains and cycles
+  stand beside them in `drives`.
+- Check a design made with it on the full model afterwards (`step`, `margins`, `analyze`).
+
 ## Replay a drive trace and fit parameters
 
 **What a trace is.** A CSV file with a header line. Needed columns, at the motor shaft:

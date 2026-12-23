@@ -58,7 +58,7 @@ def test_the_tools_are_listed_with_descriptions():
         "list_machines", "describe_machine", "create_session", "list_sessions", "get_config", "set_config_values",
         "config_diff", "check_sizing", "analyze_cycle", "run_path", "find_motor", "optimise_cycle", "loop_margins",
         "positioning_accuracy", "sensitivity", "write_report", "export_fmu", "list_faults", "inject_fault", "clear_faults",
-        "explain_checks", "why_this_cycle_time", "best_order_and_place", "design_machine", "line_of_machines", "check_project", "export_cad", "export_shell",
+        "explain_checks", "why_this_cycle_time", "best_order_and_place", "design_machine", "line_of_machines", "check_project", "export_cad", "linear_model", "export_shell",
         "tool_capability", "stand_and_profiles",
         "run_with_faults",
     }
@@ -554,3 +554,11 @@ def test_a_project_is_checked_and_its_offer_written(tmp_path, monkeypatch):
         assert error, said
     error, _ = calls(("check_project", {"project_toml": text + '[offer]\nprices = "p.csv"\n'}))[0]
     assert error
+
+
+def test_linear_model_writes_a_script_and_names_its_states():
+    r = call("linear_model", session=AXIS, file_name="axis.m", friction="stuck")
+    text = Path(r["written"]).read_text(encoding="utf-8")
+    assert "Friction: stuck" in text and "sys = ss(A, B, C, D" in text and r["inputs"] == ["motor.m.torque"]
+    refused, why = calls(("linear_model", {"session": AXIS, "file_name": "axis.exe"}))[0]
+    assert refused and ".py" in str(why)

@@ -3210,6 +3210,9 @@ fn a_project_takes_the_machine_shown_and_writes_its_offer() {
     let step = folder.join("machine.step");
     d.state_mut().model.export_cad(&step.display().to_string());
     assert!(std::fs::read_to_string(&step).unwrap().contains("not a manufacturing drawing"));
+    let linear = folder.join("model.m");
+    d.state_mut().model.export_linear(&linear.display().to_string(), sim_components::linear::Friction::None);
+    assert!(std::fs::read_to_string(&linear).unwrap().contains("sys = ss(A, B, C, D"));
     let offer = folder.join("offer.html");
     d.state_mut().model.write_offer(0, &offer.display().to_string());
     assert!(std::fs::read_to_string(offer).unwrap().contains("First"));

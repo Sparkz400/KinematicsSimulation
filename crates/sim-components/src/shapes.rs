@@ -6,19 +6,19 @@
 use sim_core::{Config, ConfigError, Machine, MachineEntry};
 
 /// A complex number as [re, im].
-type C = [f64; 2];
+pub type C = [f64; 2];
 
-fn mul(a: C, b: C) -> C {
+pub(crate) fn mul(a: C, b: C) -> C {
     [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]]
 }
-fn sub(a: C, b: C) -> C {
+pub(crate) fn sub(a: C, b: C) -> C {
     [a[0] - b[0], a[1] - b[1]]
 }
-fn div(a: C, b: C) -> C {
+pub(crate) fn div(a: C, b: C) -> C {
     let d = b[0] * b[0] + b[1] * b[1];
     [(a[0] * b[0] + a[1] * b[1]) / d, (a[1] * b[0] - a[0] * b[1]) / d]
 }
-fn abs(a: C) -> f64 {
+pub(crate) fn abs(a: C) -> f64 {
     a[0].hypot(a[1])
 }
 

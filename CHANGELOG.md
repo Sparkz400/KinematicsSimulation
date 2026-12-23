@@ -9,6 +9,7 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Added
 
+- `sim-cli linearise`, also in the app, Python and MCP: the mechanics as a linear state-space model for MATLAB or Python.
 - `sim-cli verdicts --explain`, also in the app, the sizing report, Python and MCP: each check's formula with this cycle's numbers.
 - `[payload.liquid]`: an open cup or tray in the gripper, the check `liquid-spill` for the wave at its rim, and `shape_moves`, which
   lets the input shaper calm it.

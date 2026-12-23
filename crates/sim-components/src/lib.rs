@@ -40,6 +40,7 @@ pub mod induction;
 pub mod inject;
 pub mod joint;
 pub mod line;
+pub mod linear;
 pub mod liquid;
 mod loop_search;
 pub mod loose;
