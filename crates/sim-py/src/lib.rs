@@ -5,6 +5,8 @@
 //!
 //! Every long call releases the GIL, so Python threads can run several at once.
 
+mod design;
+
 use numpy::{PyArray1, PyArray2};
 use pyo3::exceptions::{PyKeyError, PyOverflowError, PyValueError};
 use pyo3::prelude::*;
@@ -343,10 +345,8 @@ fn poses(
     }
     let Some(text) = path else { return Ok(None) };
     let tr = texts(entry);
-    let orientation_speed =
-        sim_components::program::orientation_speed_of(cfg).map_err(|e| tr.tr_arg(e.key(), e.detail()))?;
-    let run =
-        PathRun { file: path_file.unwrap_or("path").into(), program: text.into(), time_optimal, orientation_speed };
+    let reading = sim_components::program::Reading::of(cfg).map_err(|e| tr.tr_arg(e.key(), e.detail()))?;
+    let run = PathRun { file: path_file.unwrap_or("path").into(), program: text.into(), time_optimal, reading };
     sim.plan_run(&run).map(Some).map_err(|e| match e {
         // Line 0: the error is of the whole path file, not of one line.
         PathRunError::Read(e) if e.line == 0 => format!("path: {}", tr.tr_arg(e.key, &e.detail)),
@@ -537,6 +537,19 @@ fn load_columns<'py>(
         out.set_item("points", list)?;
     }
     Ok(out)
+}
+
+/// What is worth knowing about a path or program that reads, as `sim-cli --path` says it on its error stream: a workpiece
+/// frame it names and nothing gives the place of (`program.frame_origin_m`), and of a drawing (`path_file` ending in
+/// `.dxf`) its contours, the ones that do not close and what is not read.
+#[pyfunction]
+#[pyo3(signature = (config, path, *, path_file=None))]
+fn path_notes(py: Python<'_>, config: PyRef<PyConfig>, path: &str, path_file: Option<&str>) -> PyResult<Vec<String>> {
+    let entry = config.entry;
+    let reading = sim_components::program::Reading::of(&config.cfg).map_err(|e| config_error(entry, e))?;
+    let notes = py.detach(|| sim_components::program::notes(path_file.unwrap_or("path"), path, &reading));
+    let tr = texts(entry);
+    Ok(notes.iter().map(|(key, detail)| tr.tr_arg(key, detail)).collect())
 }
 
 /// The config with `path` (the text of a path file or of robot moves as CSV; with `path_file` a program by that file's
@@ -765,7 +778,7 @@ fn sizing(
     path_file: Option<&str>,
     time_optimal: bool,
 ) -> PyResult<Py<PyDict>> {
-    use sim_components::catalog::{Candidate, Drives, Options, Parts, SUPPLIES, search, vendor_of};
+    use sim_components::catalog::{Candidate, Drives, Options, Parts, search, supplies as known, vendor_of};
     use sim_components::search::{front, parse_ranking, rank_by as ranked};
     if motor_id.is_some() && axes {
         return Err(PyValueError::new_err("give motor_id or axes=True, not both"));
@@ -775,12 +788,12 @@ fn sizing(
     let cfg = instead(config.cfg.clone())?;
     let own = Parts::of(&cfg).map(|p| p.supply.to_string()).unwrap_or_default();
     let supplies: Vec<&str> = match (supply, vendor) {
-        (None, Some(_)) => SUPPLIES.to_vec(),
+        (None, Some(_)) => known().to_vec(),
         (supply, _) => vec![supply.or(Some(own.as_str()).filter(|s| !s.is_empty())).unwrap_or("400v")],
     };
     let maker = vendor.filter(|v| *v != "all");
     let supplies: Vec<&str> = supplies.into_iter().filter(|s| maker.is_none_or(|v| vendor_of(s) == v)).collect();
-    if supplies.is_empty() || !supplies.iter().all(|s| SUPPLIES.contains(s)) {
+    if supplies.is_empty() || !supplies.iter().all(|s| known().contains(s)) {
         return Err(PyValueError::new_err(format!("no supply of the catalogue: {supply:?}, vendor {vendor:?}")));
     }
     let drives: Drives = drives.parse().map_err(|_| PyValueError::new_err(format!("drives: {drives}")))?;
@@ -1789,8 +1802,32 @@ fn check_dataset(py: Python<'_>, path: PathBuf) -> Vec<String> {
 /// .so or .dylib each, one per platform), which Python has none of beside it: build them with
 /// `cargo build -p sim-fmi --release`.
 #[pyfunction]
-#[pyo3(signature = (config, path, *, binaries, fmi=2, lang="en"))]
-fn fmu(config: &PyConfig, path: PathBuf, binaries: Vec<PathBuf>, fmi: u8, lang: &str) -> PyResult<()> {
+#[pyo3(signature = (config, path, *, binaries, fmi=2, lang="en", author="", model_version="", licence=""))]
+#[allow(clippy::too_many_arguments)] // Python names them.
+fn fmu(
+    config: &PyConfig,
+    path: PathBuf,
+    binaries: Vec<PathBuf>,
+    fmi: u8,
+    lang: &str,
+    author: &str,
+    model_version: &str,
+    licence: &str,
+) -> PyResult<()> {
+    let by = sim_fmi::Signature { author: author.into(), version: model_version.into(), licence: licence.into() };
+    let (model, binaries) = fmu_parts(config, &binaries, fmi, lang)?;
+    let bytes = model.signed(&by).archive(binaries).map_err(|e| packed(config, e))?;
+    std::fs::write(&path, bytes).map_err(|e| PyValueError::new_err(format!("{}: {e}", path.display())))
+}
+
+fn packed(config: &PyConfig, (key, detail): (&'static str, String)) -> PyErr {
+    PyValueError::new_err(sim_fmi::texts("en", config.entry).tr_arg(key, &detail))
+}
+
+/// The FMU of `fmu` before it is packed, and its binaries read.
+type FmuParts = (sim_fmi::Model, Vec<(String, Vec<u8>)>);
+
+fn fmu_parts(config: &PyConfig, binaries: &[PathBuf], fmi: u8, lang: &str) -> PyResult<FmuParts> {
     if fmi != 2 && fmi != 3 {
         return Err(PyValueError::new_err(format!("fmi {fmi}: 2 or 3")));
     }
@@ -1803,20 +1840,24 @@ fn fmu(config: &PyConfig, path: PathBuf, binaries: Vec<PathBuf>, fmi: u8, lang: 
     let entry = config.entry;
     let text = config.cfg.to_text().map_err(|e| config_error(entry, e))?;
     let model = sim_fmi::Model::for_export(entry, &text, lang, fmi).map_err(|e| config_error(entry, e))?;
-    let mut files = model.files();
-    for binary in &binaries {
-        let name = binary.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        let bytes = std::fs::read(binary).map_err(|e| PyValueError::new_err(format!("{}: {e}", binary.display())))?;
-        let inside = if fmi == 3 { sim_fmi::binary_path3(name, &bytes) } else { sim_fmi::binary_path(name) };
-        let inside =
-            inside.ok_or_else(|| PyValueError::new_err(format!("not a sim-fmi binary: {}", binary.display())))?;
-        // Two binaries for one platform would be two entries of one name in the archive.
-        if files.iter().any(|(p, _)| *p == inside) {
-            return Err(PyValueError::new_err(format!("two binaries for {inside}")));
-        }
-        files.push((inside, bytes));
-    }
-    std::fs::write(&path, sim_fmi::zip(&files)).map_err(|e| PyValueError::new_err(format!("{}: {e}", path.display())))
+    let read = |binary: &PathBuf| {
+        let name = binary.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+        let bytes = std::fs::read(binary).map_err(|e| PyValueError::new_err(format!("{}: {e}", binary.display())));
+        Ok::<_, PyErr>((name, bytes?))
+    };
+    Ok((model, binaries.iter().map(read).collect::<PyResult<_>>()?))
+}
+
+/// The machine as an Asset Administration Shell (.aasx) with its FMU, as `sim-cli aas`; `shell` the text of the shell file.
+#[pyfunction]
+#[pyo3(signature = (config, shell, path, *, binaries, fmi=2, lang="en"))]
+fn aas(config: &PyConfig, shell: &str, path: PathBuf, binaries: Vec<PathBuf>, fmi: u8, lang: &str) -> PyResult<()> {
+    let shell = sim_components::shell::Shell::parse(shell).map_err(PyValueError::new_err)?;
+    let (model, binaries) = fmu_parts(config, &binaries, fmi, lang)?;
+    let model = model.signed(&sim_fmi::shell::signature(&shell));
+    let bytes = sim_fmi::shell::package(&shell, &model, binaries, (&config.base, &config.cfg, &config.text))
+        .map_err(|e| packed(config, e))?;
+    std::fs::write(&path, bytes).map_err(|e| PyValueError::new_err(format!("{}: {e}", path.display())))
 }
 
 /// The columns of `Sim.fault_report` for `sim`.
@@ -2206,6 +2247,7 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(label, m)?)?;
     m.add_function(wrap_pyfunction!(run, m)?)?;
     m.add_function(wrap_pyfunction!(analyze, m)?)?;
+    m.add_function(wrap_pyfunction!(path_notes, m)?)?;
     m.add_function(wrap_pyfunction!(verdicts, m)?)?;
     m.add_function(wrap_pyfunction!(not_judged, m)?)?;
     m.add_function(wrap_pyfunction!(sizing, m)?)?;
@@ -2226,6 +2268,23 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(check_dataset, m)?)?;
     m.add_function(wrap_pyfunction!(fmu, m)?)?;
     m.add_function(wrap_pyfunction!(accuracy, m)?)?;
+    m.add_function(wrap_pyfunction!(design::why, m)?)?;
+    m.add_function(wrap_pyfunction!(design::explain, m)?)?;
+    m.add_function(wrap_pyfunction!(design::best_order, m)?)?;
+    m.add_function(wrap_pyfunction!(design::best_place, m)?)?;
+    m.add_function(wrap_pyfunction!(design::design, m)?)?;
+    m.add_function(wrap_pyfunction!(design::stand, m)?)?;
+    m.add_function(wrap_pyfunction!(design::profile_choices, m)?)?;
+    m.add_function(wrap_pyfunction!(design::capability, m)?)?;
+    m.add_function(wrap_pyfunction!(design::cad, m)?)?;
+    m.add_function(wrap_pyfunction!(design::linearise, m)?)?;
+    m.add_function(wrap_pyfunction!(design::error_budget, m)?)?;
+    m.add_function(wrap_pyfunction!(design::learn, m)?)?;
+    m.add_function(wrap_pyfunction!(aas, m)?)?;
+    m.add_function(wrap_pyfunction!(design::line, m)?)?;
+    m.add_function(wrap_pyfunction!(design::urdf_as_machine_file, m)?)?;
+    m.add_function(wrap_pyfunction!(design::use_catalog, m)?)?;
+    m.add_function(wrap_pyfunction!(design::project_check, m)?)?;
     m.add_function(wrap_pyfunction!(faults, m)?)?;
     m.add_function(wrap_pyfunction!(fault_run, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;

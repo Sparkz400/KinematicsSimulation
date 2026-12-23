@@ -48,6 +48,7 @@ Test files, abbreviated in the tables:
 - [Hand calculations: tripod](#hand-calculations-tripod)
 - [Hand calculations: arm on a track](#hand-calculations-arm-on-a-track)
 - [Hand calculations: picking from a conveyor](#hand-calculations-picking-from-a-conveyor)
+- [Hand calculations: a line of several machines](#hand-calculations-a-line-of-several-machines)
 - [Hand calculations: pneumatic cylinder](#hand-calculations-pneumatic-cylinder)
 - [Hand calculations: toggle press](#hand-calculations-toggle-press)
 - [Hand calculations: winder with dancer](#hand-calculations-winder-with-dancer)
@@ -695,6 +696,21 @@ on its default config; leg 1 at the level pose (0, 0, 0.4 m): B at 0.5 m and −
 | RMS torque of a belt pick at 0.3 m/s against a stationary pick, single axis with inertia alone | sqrt of the ratio of ∫a² dt of the bang-bang moves with the reduced acceleration plus 1.2 v² / T per blend: 0.8876 (measured 0.8877) | 0.02 | `a_belt_pick_changes_the_rms_torque_by_the_hand_estimated_share`, conveyor |
 | Belt, slats and parts in the scene; an obstacle at the place | 1 band, 10 slats, part 0 at 0.15 m at 0.5 s; `collision` fails | 1e-9 m | `the_scene_draws_the_belt_its_slats_and_its_parts`, `an_obstacle_at_the_place_fails_the_collision_check`, conveyor |
 
+## Hand calculations: a line of several machines
+
+Tests in `sim-machines/tests/line.rs`, unless said otherwise.
+
+| What is compared | Against | Tolerance | Test |
+| --- | --- | --- | --- |
+| Loss of one machine that can only grip at one spot (no part can wait), parts at random, load ρ = 0.8, 8 runs of 1 h | Erlang's loss for one server without a queue, ρ / (1 + ρ) = 44.4 %, whatever the pass times; busy 44.4 % | 1 % of the parts | `parts_at_random_past_one_machine_without_a_waiting_place_are_lost_by_erlangs_formula` |
+| Even parts 1.1 passes apart; twice as many past two machines, by each rule | No loss; no loss, and half each with `share` | 1 %; 2 % | `even_parts_are_taken_as_long_as_there_is_time_for_them` |
+| The quick way against the full simulation, two machines | The same passes and picks | 2 %; one pick | `the_quick_line_is_the_full_one` |
+| Two machines across the belt from each other, with and without a shared zone | Apart by more than 20 mm; overlapping | – | `a_shared_zone_keeps_two_machines_apart` |
+| Machines needed for 1.2 times what one can do | 2 | – | `the_sizing_finds_how_many_machines_a_stream_needs` |
+| Kinds with shares 1/4, 1/4, 1/2, the last taken by nobody | Lost: 1/2; picked 1/4 each | 5 %; 4 % | `kinds_go_where_they_are_taken_and_a_wrong_file_says_what` |
+| `[conveyor.source]` with the pattern and no spread | The conveyor without it, bit for bit | 0 | `a_source_of_its_own_moves_the_parts_and_a_plain_one_changes_nothing` |
+| Mean and variance of the random gaps; three draws | m and (m − g)²; written down | 4 standard errors; 0 | `a_random_stream_has_its_mean_its_least_gap_and_its_shares`, sim-components |
+
 ## Hand calculations: pneumatic cylinder
 
 The cylinder of `sim_components::pneumatic` (unit tests there, a DSBC-32-like cylinder: A1 = 8.0425e-4 m², A2 =
@@ -1260,6 +1276,53 @@ checked on functions whose indices are known in closed form; on the machines onl
 | Single axis: slide friction against the lubricant's viscosity (which only the bearings' life reads) | RMS torque: both frictions μ* > 0 with μ = μ* (more friction, more torque in every step); the lubricant μ* = σ = 0 and Sobol' S_T = 0 with interval (0, 0) | exact | `friction_moves_the_rms_torque_and_the_lubricant_does_not`, global_sensitivity |
 | T-gantry, Morris 10 trajectories: the slackest belt section's margin against the pretension (200 to 400 N) | The section's tension rises one to one with the pretension: μ* = 200 N, σ ≈ 0 (found 200.0 N, σ 0.002 N) | as found, shown in the user guide | run by hand, not a test |
 | Python against the command line | The same rows and μ* | 1e-3 relative | `test_global_sensitivity_matches_the_cli`, sim-py |
+
+## Hand calculations: balancers, products, stands and laws of size
+
+| What | By hand | Test |
+| --- | --- | --- |
+| Counterweight 8 kg against 10 kg, 1:1, at rest and at 5 m/s² | 19.61 N, 109.61 N | `the_counterweight_takes_its_weight_and_adds_its_mass` |
+| Gas spring 80 N × 1.3 over 0.2 m; at 50 °C | 104 N, 18.4 J; × 323.15/293.15 | `the_gas_spring_pushes_with_its_stroke` |
+| Balanced machines at rest, energy, losses, momentum | the standard suite's checks | `balanced_machines_pass_the_suites_checks` |
+| A gantry of 2 m × 0.75 m | beam 2.3 m, Z axis 5.875 kg, structure 17.925 kg | `a_resized_gantry_keeps_its_beam_on_its_posts` |
+| Beam deflection and stress under the gantry's carriage | F a² b² / (3 E I L), M / W | `the_beam_is_stressed_as_by_hand_and_judged` |
+
+## Hand calculations: liquids
+
+Tests in [`liquid.rs`](../crates/sim-components/src/liquid.rs) and [`sim-machines/tests/liquid.rs`](../crates/sim-machines/tests/liquid.rs).
+
+| Quantity | By hand | Simulated |
+| --- | --- | --- |
+| Cup R 50 mm, 100 mm of water: mass, first mode, its share, pendulum | 0.785 kg, 3.02 Hz, 22.7 %, 27.2 mm | the same |
+| Tray 200 mm long, 100 mm deep | 1.89 Hz, 47.3 % | the same |
+| 2 m/s² put on at once, undamped | 10.2 mm × 1.837 | within 0.1 % |
+| The belt axis at 1.8 m/s² for one period, unshaped and shaped | 16.9 mm, 9.2 mm | 17.3 mm, within 5 % |
+
+## Hand calculations: pressing, fixed stops
+
+Tests in [`sim-machines/tests/press.rs`](../crates/sim-machines/tests/press.rs), on the belt axis without friction and give.
+
+| Quantity | By hand | Simulated |
+| --- | --- | --- |
+| Time constant of the force at K_f = 5e-4 m/(N s) on 1e4 N/m | 1/(K_f k) = 200 ms | within 5 ms |
+| Force at a stop with 20 % of 3.8 N m, ratio 5, radius 20 mm | 190 N | 190.0 N |
+| Gain at which the swing of the force starts to grow on 1e6 N/m | where the margin is 0 | dies away at +10°, grows at −10° |
+| Dead time 4 ms at 20 rad/s | 90° − 4.58° | 85.4° |
+
+## Hand calculations: linear model, learning, error budget
+
+Tests in [`linear.rs`](../crates/sim-machines/tests/linear.rs), [`learn.rs`](../crates/sim-machines/tests/learn.rs) and
+[`error_budget.rs`](../crates/sim-machines/tests/error_budget.rs) of sim-machines, and in [`learn.rs`](../crates/sim-components/src/learn.rs).
+
+| Quantity | By hand | Simulated |
+| --- | --- | --- |
+| Belt axis, motor torque to motor and tool, 5 to 500 Hz | the two-mass formula | within 3 %, the sweep within 2 % |
+| What a pass leaves of a harmonic, first-order loop | abs(Q (1 − g J′/J)) | 1e-12 |
+| Two axes, the first dragging the second by half, taken for uncoupled | 0.5 | 1e-12 |
+| Belt stretch at 10 m/s² | a / ω² | within 6 % |
+| Gearbox twist, 6 kg at 20 mm on 1e4 N m/rad | 2.4 µm | within 8 % |
+| Play 8.7e-4 rad at 20 mm | 8.7 µm | within 1 % |
+| Screw 10 K warm, 20 µm/m pitch error, at the stop | 11.5e-6 · 10 · x, 20e-6 · x | 1 nm |
 
 ## What is not validated
 

@@ -1,10 +1,14 @@
 //! The registration list: the one place outside a machine crate that names a machine.
 //! App, CLI and PLC link pick every machine up from here.
 
-use sim_core::{Config, ConfigError, MachineEntry, Translations};
+use sim_core::{Config, ConfigError, Machine, MachineEntry, Translations};
 use std::path::Path;
 
 pub use sim_netlist::FileError;
+
+pub mod project;
+mod urdf;
+pub use urdf::machine_file as urdf_as_machine_file;
 
 pub static MACHINES: &[&MachineEntry] = &[
     &machine_t_gantry::ENTRY,
@@ -80,16 +84,98 @@ pub fn translations(lang: &str, machine: &MachineEntry) -> Translations {
 }
 
 /// A machine from a machine file (TOML, or JSON by its extension), checked in full against the tables the registered
-/// machines have; see docs/machine-files.md. Front ends take it like an entry of `MACHINES`. An error names the line
+/// machines have; see docs/machine-files.md. A URDF file (by its extension) is read as the machine file of its arm
+/// (`urdf_as_machine_file`). Front ends take it like an entry of `MACHINES`. An error names the line
 /// in a TOML file; in a JSON file the key alone.
 pub fn load_file(path: &Path) -> Result<&'static MachineEntry, FileError> {
     let fail = |error, line| FileError { file: path.into(), line, error };
     let text = std::fs::read_to_string(path).map_err(|e| fail(ConfigError::Parse(e.to_string()), None))?;
     let json = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json"));
-    let toml_text = if json { json_to_toml(&text).map_err(|e| fail(e, None))? } else { text };
-    let known = known_configs();
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("machine");
-    sim_netlist::from_text(&toml_text, !json, stem, known).map_err(|(error, line)| fail(error, line))
+    let urdf = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("urdf"));
+    let toml_text = match (json, urdf) {
+        (true, _) => json_to_toml(&text).map_err(|e| fail(e, None))?,
+        (_, true) => urdf_as_machine_file(&text, stem).map_err(|e| fail(e, None))?,
+        _ => text,
+    };
+    let known = known_configs();
+    sim_netlist::from_text(&toml_text, !json && !urdf, stem, known, build_arm)
+        .map_err(|(error, line)| fail(error, line))
+}
+
+/// The file a line or project file names: beside it, or reached from there (`../machines/a.toml`). A full path, a drive or a
+/// share is refused, since such a file may come from someone else: opening it must not reach for another computer or read
+/// what lies anywhere here.
+pub fn beside(folder: &Path, name: &str) -> Result<std::path::PathBuf, String> {
+    use std::path::Component;
+    let path = Path::new(name);
+    let near = !name.starts_with(['/', '\\'])
+        && path.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir | Component::ParentDir));
+    if near { Ok(folder.join(path)) } else { Err(format!("{name}: must be a path relative to the file that names it")) }
+}
+
+/// One machine of a line file (`sim_components::line::Resolve`): `machine` an id or a machine file, `config` a file in place
+/// of its default, `set` assignments; files are looked for from `folder`.
+pub fn line_parts(
+    folder: &Path,
+    machine: &str,
+    config: Option<&str>,
+    set: &[String],
+) -> Result<(&'static MachineEntry, Config), String> {
+    let refused = |e: ConfigError| format!("{}: {}", e.key(), e.detail());
+    // A file one of these names (a cam's table, an arm's URDF) is held to the same rule, before anything opens it: read
+    // off what the parsed config holds, so that no other reading of the text can miss one.
+    let near = |files: Vec<(String, String)>| files.iter().try_for_each(|(_, name)| beside(folder, name).map(|_| ()));
+    let entry = match find(machine) {
+        Some(entry) => entry,
+        None if machine.contains('.') => {
+            let path = beside(folder, machine)?;
+            // A URDF is no table and names no config's files; any other file has to parse before it is opened as one.
+            if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("urdf")) {
+                let text = std::fs::read_to_string(&path).map_err(|e| format!("{machine}: {e}"))?;
+                let json = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json"));
+                let text = if json { json_to_toml(&text).map_err(refused)? } else { text };
+                let table: toml::Table = text.parse().map_err(|e: toml::de::Error| format!("{machine}: {e}"))?;
+                near(sim_core::config::named_files(&table))?;
+            }
+            load_file(&path).map_err(|e| e.to_string())?
+        }
+        None => return Err(format!("no machine {machine}")),
+    };
+    let mut cfg = match config {
+        Some(file) => {
+            let text = std::fs::read_to_string(beside(folder, file)?).map_err(|e| format!("{file}: {e}"))?;
+            Config::parse(&text).map_err(|e| format!("{file}: {}: {}", e.key(), e.detail()))?
+        }
+        None => entry.config(),
+    };
+    near(cfg.named_files())?;
+    for assignment in set {
+        sim_components::set_config_text(entry, &mut cfg, assignment).map_err(refused)?;
+        // Each before the next, which may build the machine and so open the file.
+        near(cfg.named_files())?;
+    }
+    Ok((entry, cfg))
+}
+
+/// A line file (`sim_components::line::Line::parse`), the files it names beside it.
+pub fn load_line(path: &Path) -> Result<sim_components::line::Line, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let folder = path.parent().unwrap_or(Path::new("."));
+    sim_components::line::Line::parse(&text, &|m, c, s| line_parts(folder, m, c, s))
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// A project file's text (`sim_components::project::Project::parse`), the files it names in `folder`.
+pub fn project_file(text: &str, folder: &Path) -> Result<sim_components::project::Project, String> {
+    let file = |name: &str| std::fs::read(beside(folder, name)?).map_err(|e| format!("{name}: {e}"));
+    sim_components::project::Project::parse(text, &|m, c, s| project::variant(folder, m, c, s), &file)
+}
+
+/// The arm a machine file wires joint by joint (`sim_netlist::joint`): the joint kit's, its chain the file's.
+pub fn build_arm(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
+    let arm = sim_netlist::Netlist::parse(cfg)?.arm.ok_or_else(|| ConfigError::Missing("machine.joint".into()))?;
+    machine_joint_kit::build_chain(cfg, arm.chain, arm.ratios)
 }
 
 /// The default configs of the registered machines, parsed once: the keys a machine file may have.
@@ -101,7 +187,7 @@ fn known_configs() -> &'static [Config] {
 /// A machine file's TOML text, checked as `load_file` checks a file, with `id` where `machine.id` names none: for an
 /// FMU, which carries the file among its resources. The same text and id give the same entry, as `load_file` does.
 pub fn load_text(toml_text: &str, id: &str) -> Result<&'static MachineEntry, ConfigError> {
-    sim_netlist::from_text(toml_text, false, id, known_configs()).map_err(|(error, _)| error)
+    sim_netlist::from_text(toml_text, false, id, known_configs(), build_arm).map_err(|(error, _)| error)
 }
 
 /// A JSON machine file as the TOML text of the same config.

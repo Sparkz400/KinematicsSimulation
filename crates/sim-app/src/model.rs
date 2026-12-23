@@ -2,6 +2,7 @@
 //! the config being edited, the scope history, tuning and analysis results. The window code only draws
 //! this and calls its methods.
 
+use crate::design::{StandForm, TakeOver};
 use crate::runs::{Channel, History, Quantity, Run, RunKind, RunStore, Units, plot_line};
 use crate::session::{Event, Request, Session, extend_trail};
 use sim_components::analysis::{
@@ -24,8 +25,9 @@ use sim_components::identify::{
 };
 use sim_components::import::{Mapping, decode, import};
 use sim_components::motor_fit::{Identified, QUANTITIES};
+use sim_components::stand::{Table as StandTable, with_profile};
 use sim_components::trace::{Trace, TraceError, differences, overlay_csv, per_axis_fit, replay};
-use sim_components::{Command, CommandError, Sim, path};
+use sim_components::{Command, CommandError, Sim, path, set_config_text};
 use sim_core::{
     Config, ConfigError, Machine, MachineEntry, Mode, MotorInfo, Scene, SignalInfo, TEMPERATURE_PREFIX, TORQUE_PARTS,
     Translations,
@@ -44,7 +46,11 @@ pub const HISTORY: usize = 60_000;
 pub type Message = (&'static str, String);
 
 mod new_machine;
+mod schematic;
 pub use new_machine::{FAMILIES, NewMachine};
+pub use schematic::{AXES, Draw, Drawing, Handle};
+mod lesson;
+pub use lesson::Course;
 mod simple;
 pub use simple::{Outcome, Verdicts};
 
@@ -138,7 +144,7 @@ pub struct Inputs {
     pub samples: usize,
     /// With the error bands: also search per check for the worst corner of the bounds (`verdict_worst`).
     pub worst: bool,
-    /// Motor search: a supply of `SUPPLIES`, how the article numbers start, a gearbox series or nothing, and whether
+    /// Motor search: a supply of `supplies`, how the article numbers start, a gearbox series or nothing, and whether
     /// every axis of the catalogue of the machine's kind is tried too (`search_axes`).
     pub supply: String,
     pub series: String,
@@ -146,6 +152,8 @@ pub struct Inputs {
     pub axes: bool,
     /// The search's other options, the ratio sweep and the kinematics comparison (`search_views`).
     pub search: crate::search_views::SearchInputs,
+    /// The task of the design search (`design::TaskForm`).
+    pub task: crate::design::TaskForm,
     /// The path tab's maps of peak torque and following error (`search_views::move_map`).
     pub map: crate::search_views::MapInputs,
     /// Path: the file, whether it holds poses at times and not lines and arcs, and whether lines and arcs
@@ -153,6 +161,10 @@ pub struct Inputs {
     pub path_file: String,
     pub path_timed: bool,
     pub time_optimal: bool,
+    /// Where the path's workpiece lies, m and degrees, in place of the config's (`program::Reading`); `None`: the config's.
+    pub path_frame: Option<[f64; 6]>,
+    /// How a drawing is run, in place of the config's: the speed (m/s) and the lift between contours (m).
+    pub path_drawing: Option<[f64; 2]>,
     pub trace_file: String,
     /// A mapping file for a vendor's trace export (`sim-cli --map`); "" for a trace in the simulator's columns.
     pub trace_map: String,
@@ -160,8 +172,14 @@ pub struct Inputs {
     pub trace_stiffness: bool,
     /// The config file to open or save.
     pub config_file: String,
-    /// Part names as typed, in the order of `PARTS`: motor article, supply, gearbox, drive, belt and axis; "" for none.
-    pub parts: [String; 6],
+    /// Part names as typed, in the order of `PARTS`: motor article, supply, gearbox, drive, belt, axis and the beam's
+    /// profile; "" for none.
+    pub parts: [String; PARTS.len()],
+    pub stand: StandForm,
+    /// What a cycle's error is learnt from, and how (`sim_components::learn`).
+    pub learn: sim_components::learn::Settings,
+    pub line: crate::line::LineForm,
+    pub project: crate::project::ProjectForm,
     /// The "New machine" dialog while it is open (`new_machine::NewMachine`).
     pub new_machine: Option<NewMachine>,
     /// Frequency response: lowest and highest frequency in Hz, number of frequencies and torque amplitude in
@@ -194,8 +212,7 @@ pub struct Inputs {
     pub run_file: String,
 }
 
-/// The supplies the motor catalogue has data for: the S210 at 230 V and 400 V, and the S120.
-pub const SUPPLIES: &[&str] = sim_components::catalog::SUPPLIES;
+pub use sim_components::catalog::supplies;
 
 /// A path as it was planned, run on a simulation of its own and judged.
 pub struct PathRun {
@@ -210,6 +227,8 @@ pub struct PathRun {
     pub deviation: f64,
     /// The deviation of each run of a program from its pieces (one value for a path of one run).
     pub deviations: Vec<f64>,
+    /// What is worth knowing about the program (`program::notes`).
+    pub notes: Vec<String>,
     /// The motors' torque-speed curves, for its operating points (`torque_speed_curves`).
     pub curves: Curves,
     /// The path as it was run, every signal once per millisecond, with the analysis's distance to the path
@@ -479,6 +498,9 @@ struct Cache {
     machine: Option<(Config, Option<Box<dyn Machine>>)>,
     /// Each motor's highest rotor speed, for the config (`Model::motor_speeds`).
     motor_speed: Option<(Config, Vec<f64>)>,
+    /// Each motor's limits, for the config, and the body last asked for with what it is of (`Model::ability`).
+    ability_limits: Option<(Config, Vec<sim_components::ability::Limit>)>,
+    ability: Option<(sim_components::ability::Quantity, Vec<f64>, Option<Arc<Ability>>)>,
     /// The planned time of each segment of the cycle, for the config (`Model::segment_times`).
     plan: Option<(Config, Option<Vec<f64>>)>,
     /// The parts list, for the config (`Model::parts`).
@@ -490,6 +512,9 @@ struct Cache {
     /// The run comparison's plots (`Model::run_plots`), for the runs' version, the units and the language.
     run_plots: Option<((u64, Units, &'static str), Arc<Vec<RunPlot>>)>,
 }
+
+/// The tool's point in the scene and what the motors can do there (`Model::ability`).
+pub type Ability = ([f64; 3], sim_components::ability::Body);
 
 /// The ids of a machine's belt sections.
 /// The report of a sweep of every motor from each motor's response. A motor at which every frequency was left out (the
@@ -672,9 +697,11 @@ fn record_path(sim: &mut Sim, points: Vec<(f64, Vec<f64>)>) -> Result<Vec<Vec<f6
     Ok(rows)
 }
 /// Messages of the analysis panel, and the reasons a search gives for a motor it did not run.
-const NOTES: [&str; 31] = [
+const NOTES: [&str; 33] = [
     "ui-overlay-exported",
     "ui-report-written",
+    "cad-written",
+    "ui-cad-failed",
     "ui-report-failed",
     "ui-config-opened",
     "ui-config-saved",
@@ -706,7 +733,7 @@ const NOTES: [&str; 31] = [
     "ui-analysis-figure",
 ];
 /// The names of `[parts]`; a motor of the search goes into the first three, its drive and axis into two more.
-const PARTS: [&str; 6] = sim_components::catalog::PART_KEYS;
+pub const PARTS: [&str; 7] = sim_components::catalog::PART_KEYS;
 const SENSITIVITY_KEYS: [&str; 6] = [
     "ui-analysis-parameter",
     "ui-analysis-low",
@@ -717,7 +744,14 @@ const SENSITIVITY_KEYS: [&str; 6] = [
 ];
 const OPTIMISED_KEYS: [&str; 3] = ["ui-analysis-setting", "ui-analysis-before", "ui-analysis-after"];
 /// Every check a cycle can be judged by (`verdicts`); each has a label "check-<name>".
-pub const CHECKS: [&str; 58] = [
+pub const CHECKS: [&str; 75] = [
+    "balancer-stroke",
+    "balancer-rope",
+    "brake-holds-alone",
+    "beam-deflection",
+    "beam-stress",
+    "stand-first-mode",
+    "stand-stress",
     "motor-peak",
     "motor-thermal",
     "stepper-synchronism",
@@ -770,6 +804,16 @@ pub const CHECKS: [&str; 58] = [
     "cam-jerk",
     "collision",
     "self-collision",
+    "fits-space",
+    "supply-power",
+    "gripper-hold",
+    "product-tip",
+    "product-slip",
+    "liquid-spill",
+    "press-force",
+    "press-overshoot",
+    "press-travel",
+    "press-margin",
     "thermal-warm-start",
     "thermal-cycle-repeat",
     "pick-tracking",
@@ -948,6 +992,16 @@ pub struct FaultEntry {
     pub rest: toml::Table,
 }
 
+/// One entry of the config's `obstacles` as the panel shows it (`Model::obstacle_list`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ObstacleEntry {
+    pub name: String,
+    pub centre: [f64; 3],
+    pub size: [f64; 3],
+    /// Its contact stiffness and damping, its motion and whether the cycle waits for it, as the config has them.
+    pub rest: toml::Table,
+}
+
 /// The least size of an obstacle's edge, m (the config refuses 0), and the edge of a new one.
 pub const MIN_OBSTACLE_M: f64 = 1e-3;
 const NEW_OBSTACLE_M: f64 = 0.1;
@@ -998,15 +1052,25 @@ pub fn short_pair(value: f64, limit: f64, ok: bool) -> (String, String) {
 pub struct CycleMarks {
     pub sources: Vec<sim_components::marks::Source>,
     pub notes: Vec<Vec<sim_components::marks::Note>>,
+    /// The formulas of the value and the limit (`sim_components::explain`), and the unit of both.
+    pub explained: Vec<Option<(sim_components::explain::Explained, String)>>,
     pub not_judged: Vec<sim_components::marks::NotJudged>,
     pub counts: sim_components::marks::Counts,
 }
 
 impl CycleMarks {
     /// `None` where the config cannot be resolved or built: the verdicts are then shown without marks.
-    fn new(model: &Model, config: &Config, verdicts: &[Verdict], bands: Option<&[Band]>) -> Option<Self> {
-        use sim_components::marks::{Counts, Origins, not_judged, notes};
+    fn new(
+        model: &Model,
+        config: &Config,
+        load: &CycleLoad,
+        verdicts: &[Verdict],
+        bands: Option<&[Band]>,
+    ) -> Option<Self> {
+        use sim_components::explain::explain;
+        use sim_components::marks::{Counts, Origins, not_judged, notes, unit};
         let resolved = sim_components::catalog::resolve(model.entry, config).ok()?;
+        let machine = (model.entry.build)(&resolved).ok()?;
         let origins = Origins::new(model.entry, &model.config_text, config, &resolved).ok()?;
         let ids: Vec<&str> = model.session.motors.iter().map(|m| m.id).collect();
         let band = |v: &Verdict| {
@@ -1023,6 +1087,7 @@ impl CycleMarks {
         Some(CycleMarks {
             sources: verdicts.iter().map(|v| origins.verdict(v, &ids)).collect(),
             notes: verdicts.iter().map(|v| notes(&band(v), bands.is_some(), &model.tr)).collect(),
+            explained: verdicts.iter().map(|v| Some((explain(&resolved, load, v).ok()?, unit(&*machine, v)))).collect(),
             counts: Counts::of(&all, bands.is_some(), not_judged.len()),
             not_judged,
         })
@@ -1037,7 +1102,7 @@ pub struct Model {
     pub config: Config,
     /// The text the config was read from (the machine's default or a file), whose comments and layout a
     /// saved file keeps.
-    config_text: String,
+    pub(crate) config_text: String,
     /// The file the config was last opened from or saved to ("" for none): apart from the field a path is typed
     /// into, which may name a file about to be opened. A JSON machine file is held here too (to be reopened at the
     /// next start), though Save does not write over it (`save_target`).
@@ -1053,6 +1118,8 @@ pub struct Model {
     /// The configs before each edit (`UNDO_STEPS` at most, oldest first) and those undone, for `undo` and `redo`.
     undone: Vec<Config>,
     redone: Vec<Config>,
+    /// The machine as a schematic, while it is open.
+    pub drawing: Option<Drawing>,
     /// The path and time of the last edit of one value, so that a drag is one step (`record_edit`).
     last_edit: Option<(String, std::time::Instant)>,
     pub session: Session,
@@ -1140,6 +1207,8 @@ pub struct Model {
     pub insight: crate::insight::Insight,
     /// What the simple mode shows and has under way (`model/simple.rs`).
     pub simple: simple::Simple,
+    /// The lesson under way: this model is then the lesson's, and the user's waits in it.
+    pub course: Option<Course>,
 }
 
 /// A config without the names of its motor, gearbox and drive: what a motor search does not depend on, because it puts its
@@ -1271,6 +1340,7 @@ impl Model {
             default: entry.config(),
             undone: Vec::new(),
             redone: Vec::new(),
+            drawing: None,
             last_edit: None,
             config,
             config_text: text,
@@ -1303,13 +1373,16 @@ impl Model {
                 bands: false,
                 samples: 0,
                 worst: false,
-                supply: SUPPLIES[1].into(),
+                supply: supplies()[1].into(),
                 series: String::new(),
                 gearboxes: String::new(),
                 axes: false,
                 search: Default::default(),
                 map: Default::default(),
+                task: Default::default(),
                 path_file: String::new(),
+                path_frame: None,
+                path_drawing: None,
                 path_timed: false,
                 time_optimal: false,
                 trace_file: String::new(),
@@ -1317,6 +1390,10 @@ impl Model {
                 trace_stiffness: false,
                 config_file: String::new(),
                 parts: Default::default(),
+                stand: StandForm::default(),
+                learn: Default::default(),
+                line: Default::default(),
+                project: Default::default(),
                 new_machine: None,
                 sweep_from: 5.0,
                 sweep_to: 500.0,
@@ -1358,6 +1435,7 @@ impl Model {
             loop_response: Default::default(),
             insight: Default::default(),
             simple: Default::default(),
+            course: None,
         };
         model.target = model.config.f64s("start.pose").unwrap_or_default();
         model.show_parts();
@@ -1528,11 +1606,11 @@ impl Model {
     }
 
     /// Names the parts typed in `inputs.parts` in the config and applies it to the running simulation, as
-    /// the motor search's button does. A name the catalogue does not have is refused, and so is any name in a
-    /// config without `[parts]`, as on the command line.
+    /// the motor search's button does. A name the catalogue does not have is refused; a config without
+    /// `[parts]` gets the table, as on the command line.
     pub fn apply_parts(&mut self) {
         let names = self.inputs.parts.clone().map(|name| name.trim().to_string());
-        if !names[1].is_empty() && !SUPPLIES.contains(&names[1].as_str()) {
+        if !names[1].is_empty() && !supplies().contains(&names[1].as_str()) {
             return self.say(("ui-search-bad-supply", names[1].clone()));
         }
         self.name_parts(names.each_ref().map(String::as_str));
@@ -1596,12 +1674,28 @@ impl Model {
     }
 
     /// The obstacles of the config as the editor lists them: none where it has none or the list does not read.
-    pub fn obstacle_list(&self) -> Vec<sim_core::Obstacle> {
-        sim_components::collision::obstacles(&self.config).unwrap_or_default()
+    pub fn obstacle_list(&self) -> Vec<ObstacleEntry> {
+        if sim_components::collision::obstacles(&self.config).is_err() {
+            return Vec::new();
+        }
+        let number = |v: &Value| v.as_float().or_else(|| v.as_integer().map(|i| i as f64)).unwrap_or(0.0);
+        let list = self.config.array("obstacles").cloned().unwrap_or_default();
+        let entry = |item: Value| {
+            let Value::Table(mut rest) = item else { return ObstacleEntry::default() };
+            let mut three = |key: &str| {
+                let values =
+                    rest.remove(key).and_then(|v| v.as_array().map(|a| a.iter().map(number).collect::<Vec<_>>()));
+                values.and_then(|v| v.try_into().ok()).unwrap_or_default()
+            };
+            let (centre, size) = (three("centre_m"), three("size_m"));
+            let name = rest.remove("name").and_then(|n| n.as_str().map(String::from)).unwrap_or_default();
+            ObstacleEntry { name, centre, size, rest }
+        };
+        list.into_iter().map(entry).collect()
     }
 
     /// Writes `list` as the config's `obstacles`: the edits of a field close together (a drag) are one step to undo.
-    pub fn set_obstacles(&mut self, list: &[sim_core::Obstacle]) {
+    pub fn set_obstacles(&mut self, list: &[ObstacleEntry]) {
         self.write_obstacles(list, true);
     }
 
@@ -1615,22 +1709,14 @@ impl Model {
     }
 
     /// `list` as the config's `obstacles`, one edit: undo takes it back whole, and with `merge` the edits close
-    /// together are one step. A size is kept above `MIN_OBSTACLE_M` (the config refuses 0), and the contact stiffness and
-    /// damping are written only where they are not the defaults, so that the list stays what a person would write.
-    fn write_obstacles(&mut self, list: &[sim_core::Obstacle], merge: bool) {
-        use sim_components::collision::{CONTACT_DAMPING, CONTACT_STIFFNESS};
+    /// together are one step. A size is kept above `MIN_OBSTACLE_M` (the config refuses 0).
+    fn write_obstacles(&mut self, list: &[ObstacleEntry], merge: bool) {
         let triple = |v: [f64; 3]| Value::Array(v.iter().map(|x| Value::Float(*x)).collect());
         let entries = list.iter().map(|o| {
-            let mut table = toml::Table::new();
+            let mut table = o.rest.clone();
             table.insert("name".into(), Value::String(o.name.clone()));
-            table.insert("centre_m".into(), triple(o.aabb.centre));
-            table.insert("size_m".into(), triple(o.aabb.size.map(|s| s.max(MIN_OBSTACLE_M))));
-            if o.stiffness != CONTACT_STIFFNESS {
-                table.insert("stiffness_n_m".into(), Value::Float(o.stiffness));
-            }
-            if o.damping != CONTACT_DAMPING {
-                table.insert("damping_n_s_m".into(), Value::Float(o.damping));
-            }
+            table.insert("centre_m".into(), triple(o.centre));
+            table.insert("size_m".into(), triple(o.size.map(|s| s.max(MIN_OBSTACLE_M))));
             Value::Table(table)
         });
         let before = self.config.clone();
@@ -1939,12 +2025,11 @@ impl Model {
         let mut list = self.obstacle_list();
         let name = (list.len() + 1..).map(|n| format!("obstacle-{n}")).find(|n| list.iter().all(|o| &o.name != n));
         let tool = self.scene.tool.unwrap_or([0.0; 3]);
-        list.push(sim_core::Obstacle {
+        list.push(ObstacleEntry {
             name: name.unwrap_or_default(),
-            aabb: sim_core::Aabb { centre: [tool[0] + 0.3, tool[1], tool[2]], size: [NEW_OBSTACLE_M; 3] },
-            contact: false,
-            stiffness: sim_components::collision::CONTACT_STIFFNESS,
-            damping: sim_components::collision::CONTACT_DAMPING,
+            centre: [tool[0] + 0.3, tool[1], tool[2]],
+            size: [NEW_OBSTACLE_M; 3],
+            rest: Default::default(),
         });
         self.write_obstacles(&list, false);
     }
@@ -2185,7 +2270,7 @@ impl Model {
                         self.say(("verdict-not-finite", String::new()));
                     }
                     let note = tripped(&load);
-                    self.cycle_marks = CycleMarks::new(self, &config, &verdicts, bands.as_deref());
+                    self.cycle_marks = CycleMarks::new(self, &config, &load, &verdicts, bands.as_deref());
                     (self.cycle_report, self.bands, self.band_samples, self.worst) =
                         (Some((load, verdicts, curve)), bands, samples, worst);
                     note
@@ -2583,6 +2668,32 @@ impl Model {
         self.report_job.is_some()
     }
 
+    /// Writes the machine as it stands now for a CAD program (`sim_components::cad`), STEP or GLB by the ending.
+    pub fn export_cad(&mut self, path: &str) {
+        let written = match sim_components::cad::file(path, self.entry.id, &self.scene) {
+            Some(file) => {
+                sim_core::files::write_atomic(std::path::Path::new(path), file).map_err(|e| format!("{path}: {e}"))
+            }
+            None => Err(path.to_string()),
+        };
+        self.say(written.map_or_else(|e| ("ui-cad-failed", e), |()| ("cad-written", path.to_string())));
+    }
+
+    /// Writes the mechanics as a linear model at the start pose (`sim_components::linear`), MATLAB or Python by the ending.
+    pub fn export_linear(&mut self, path: &str, friction: sim_components::linear::Friction) {
+        let said = match sim_components::linear::linearise(self.entry, &self.config, None, friction) {
+            Err(e) => (e.key(), e.detail().to_string()),
+            Ok(model) => match model.file(path, self.entry.id, &self.tr) {
+                None => ("ui-linear-failed", path.to_string()),
+                Some(text) => match sim_core::files::write_atomic(std::path::Path::new(path), text) {
+                    Ok(()) => ("ui-linear-written", path.to_string()),
+                    Err(e) => ("ui-linear-failed", format!("{path}: {e}")),
+                },
+            },
+        };
+        self.say(said);
+    }
+
     /// Writes the sizing report of the config as it is now (`sim_components::report`) to `path`, as PDF for a name
     /// ending in .pdf and as HTML otherwise, with the error bands where the analysis panel asks for them. In the
     /// background: the cycle and the bands take a while.
@@ -2595,8 +2706,7 @@ impl Model {
             let write = || -> Result<Message, Message> {
                 let report = sim_components::report::make(entry, &text, &source, &config, &config, bands, &tr)
                     .map_err(|e| (e.key(), e.detail().to_string()))?;
-                let bytes =
-                    if path.to_lowercase().ends_with(".pdf") { report.pdf() } else { report.html(lang).into_bytes() };
+                let bytes = report.file(&path, lang).map_err(|e| (e.key(), e.detail().to_string()))?;
                 sim_core::files::write_atomic(std::path::Path::new(&path), bytes)
                     .map_err(|e| ("ui-report-failed", format!("{path}: {e}")))?;
                 Ok(("ui-report-written", path.clone()))
@@ -2795,6 +2905,23 @@ impl Model {
                     Analysis::Path => {
                         let unreadable = |line: String| ("ui-file-line", format!("{}: {line}", inputs.path_file));
                         let text = read(&inputs.path_file)?;
+                        let mut config = config;
+                        let mut keys = Vec::new();
+                        if let Some(f) = inputs.path_frame {
+                            keys.push(format!("program.frame_origin_m = {:?}", &f[..3]));
+                            keys.push(format!(
+                                "program.frame_turn_rad = {:?}",
+                                [f[3], f[4], f[5]].map(f64::to_radians)
+                            ));
+                        }
+                        if let Some([speed, lift]) = inputs.path_drawing {
+                            keys.push(format!("program.dxf_speed_m_s = {speed:?}"));
+                            keys.push(format!("program.dxf_lift_m = {lift:?}"));
+                        }
+                        for key in &keys {
+                            sim_components::set_config_text(entry, &mut config, key).map_err(refused)?;
+                        }
+                        let mut said = Vec::new();
                         let (mut sim, from_here) = match &standing {
                             Some(pose) => start_at_setpoint(entry, &config, pose).map_err(refused)?,
                             None => (Sim::new(entry, &config).map_err(refused)?, config.clone()),
@@ -2803,16 +2930,17 @@ impl Model {
                             (path::parse_trajectory(&text).map_err(unreadable)?, vec![0.0])
                         } else {
                             // A path file, or a G-code or robot program (`program::read`, by the file's extension),
-                            // a robot's reorientation at the config's `program.orientation_speed_rad_s`.
-                            let speed = sim_components::program::orientation_speed_of(&config).map_err(refused)?;
+                            // as the config's `[program]` says.
+                            let reading = sim_components::program::Reading::of(&config).map_err(refused)?;
                             let runs = sim_components::program::read_with(
                                 &inputs.path_file,
                                 &text,
                                 sim.machine.axes(),
                                 sim.control.planned_pos(),
-                                speed,
+                                &reading,
                             )
                             .map_err(|e| ("ui-file-line", format!("{}:{}: {}", inputs.path_file, e.line, e.detail)))?;
+                            said = sim_components::program::notes(&inputs.path_file, &text, &reading);
                             match sim_components::program::as_path(&runs) {
                                 Some(pieces) => (
                                     sim.plan_path(pieces, inputs.time_optimal).map_err(command)?,
@@ -2845,6 +2973,7 @@ impl Model {
                                 verdicts,
                                 deviation,
                                 deviations,
+                                notes: said.iter().map(|(key, detail)| tr.tr_arg(key, detail)).collect(),
                                 curves: recorded.torque_speed(),
                                 run: recorded.clone(),
                             },
@@ -2971,16 +3100,20 @@ impl Model {
             or_own(candidate.drive, "drive"),
             own("belt"),
             or_own(&candidate.axis, "axis"),
+            own("beam"),
         ];
         self.name_parts(names.each_ref().map(String::as_str));
     }
 
-    /// Names motor, supply, gearbox, drive, belt and axis in `[parts]` of the config and applies it to the running
+    /// Names motor, supply, gearbox, drive, belt, axis and beam in `[parts]` of the config and applies it to the running
     /// simulation. Names the catalogue does not have are refused here, before the config changes.
-    fn name_parts(&mut self, names: [&str; 6]) {
+    fn name_parts(&mut self, names: [&str; PARTS.len()]) {
         let mut config = self.config.clone();
-        let named =
-            PARTS.iter().zip(names).try_for_each(|(key, name)| config.set_text(&format!("parts.{key} = {name:?}")));
+        // A machine without a beam has no such name: only one typed is refused there.
+        let given = |key: &str, name: &str| !name.is_empty() || self.config.get(&format!("parts.{key}")).is_ok();
+        let named = PARTS.iter().zip(names).filter(|(key, name)| given(key, name)).try_for_each(|(key, name)| {
+            sim_components::set_config_text(self.entry, &mut config, &format!("parts.{key} = {name:?}"))
+        });
         match named.and_then(|()| sim_components::catalog::resolve(self.entry, &config)) {
             Ok(_) => {
                 let before = std::mem::replace(&mut self.config, config);
@@ -3009,6 +3142,100 @@ impl Model {
         }
         self.record_edit(before, None);
         self.reconfigure();
+    }
+
+    /// Puts a found change into the running config, as an edit to undo; one found for a config changed since is refused.
+    /// A proposal is a machine of its own: `open_proposal`.
+    pub fn take_over(&mut self, what: TakeOver) {
+        let (found_for, config) = match what {
+            TakeOver::Lever(i) => {
+                let Some((config, answer)) = &self.views.why else { return };
+                let Some(lever) = answer.levers.get(i) else { return };
+                (config, lever.change.apply(self.entry, config))
+            }
+            TakeOver::Order => {
+                let Some((config, found)) = &self.views.order else { return };
+                (config, Ok(found.config.clone()))
+            }
+            TakeOver::Place => {
+                let Some((config, found)) = &self.views.place else { return };
+                (config, Ok(found.config.clone()))
+            }
+            TakeOver::Stand => {
+                let form = &self.inputs.stand;
+                let table = self.with_machine(|m| StandTable::place(m)).map(|top| StandTable {
+                    size: form.size,
+                    top,
+                    profile: form.profile.trim().into(),
+                });
+                match table {
+                    Some(table) => (&self.config, table.under(self.entry, &self.config)),
+                    None => return,
+                }
+            }
+            TakeOver::Profile(i) => {
+                let Some((config, beam, found)) = &self.views.profiles else { return };
+                let Some(choice) = found.get(i) else { return };
+                let taken = if *beam {
+                    let mut config = config.clone();
+                    set_config_text(self.entry, &mut config, &format!("parts.beam = {:?}", choice.name))
+                        .map(|()| config)
+                } else {
+                    with_profile(self.entry, config, &choice.name)
+                };
+                (config, taken)
+            }
+            TakeOver::Proposal(_) | TakeOver::Variant(_) => {
+                self.open_proposal(what);
+                return;
+            }
+        };
+        if *found_for != self.config {
+            return self.say(("ui-analysis-stale", String::new()));
+        }
+        match config {
+            Ok(config) => {
+                let before = std::mem::replace(&mut self.config, config);
+                self.record_edit(before, None);
+                self.reconfigure();
+                self.show_parts();
+            }
+            Err(e) => self.say((e.key(), e.detail().into())),
+        }
+    }
+
+    /// Opens a proposal of the design search, or a variant of the project, as the machine shown, not yet in a file. True
+    /// where it opened.
+    pub fn open_proposal(&mut self, what: TakeOver) -> bool {
+        let found = match what {
+            TakeOver::Proposal(i) => self.views.design.as_ref().and_then(|d| d.found.all.get(i)).and_then(|p| {
+                let entry = MACHINES.iter().copied().find(|m| m.id == p.machine)?;
+                Some((entry, p.config.clone(), entry.default_config.to_string()))
+            }),
+            TakeOver::Variant(i) => self
+                .views
+                .project
+                .as_ref()
+                .and_then(|p| p.project.variants.get(i))
+                .map(|v| (v.entry, v.config.clone(), v.text.clone())),
+            _ => None,
+        };
+        let Some((entry, config, text)) = found else { return false };
+        match Self::with_config(entry, self.lang, config, text) {
+            Ok(mut fresh) => {
+                // The proposals and variants stay, to open another of them.
+                fresh.views.design = self.views.design.take();
+                fresh.views.project = self.views.project.take();
+                self.restart(fresh);
+                self.inputs.config_file = String::new();
+                self.say(("ui-design-opened", self.tr.tr(entry.key).to_string()));
+                true
+            }
+            Err(e) => {
+                self.say((e.key(), e.detail().into()));
+                false
+            }
+        }
     }
 
     fn header(&self, keys: &[&str]) -> Vec<String> {
@@ -3701,6 +3928,39 @@ impl Model {
             cache.motor_speed = Some((self.config.clone(), speeds));
         }
         cache.motor_speed.as_ref().map(|(_, speeds)| speeds.clone()).unwrap_or_default()
+    }
+
+    /// What the motors can do at the tool where it is at `time` (the newest sample at `None`): the tool's point in the
+    /// scene and the body around it (`ability::body`). `None` for a machine that has none there. Worked out anew where
+    /// the pose has moved by a thousandth (of a metre or a radian).
+    pub fn ability(&self, time: Option<f64>, quantity: sim_components::ability::Quantity) -> Option<Arc<Ability>> {
+        let last = self.history.len().checked_sub(1)?;
+        let row = self.history.get(time.map_or(last, |t| self.history.first_at(t).min(last)))?;
+        let at = |id: &str| self.session.signals.iter().position(|s| s.id == format!("axis.{id}.position"));
+        let pose: Vec<f64> = self.session.axes.iter().map(|a| Some(row[at(a.id)?])).collect::<Option<_>>()?;
+        {
+            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            if cache.ability_limits.as_ref().is_none_or(|(config, _)| *config != self.config) {
+                let limits = Sim::new(self.entry, &self.config).map(|sim| sim_components::ability::limits(&sim));
+                cache.ability_limits = Some((self.config.clone(), limits.unwrap_or_default()));
+                cache.ability = None;
+            }
+            if let Some((of, kept, body)) = &cache.ability
+                && *of == quantity
+                && kept.len() == pose.len()
+                && kept.iter().zip(&pose).all(|(a, b)| (a - b).abs() < 1e-3)
+            {
+                return body.clone();
+            }
+        }
+        let limits = self.cache.lock().unwrap_or_else(|e| e.into_inner()).ability_limits.clone()?.1;
+        let body = self.with_machine(|machine| {
+            let body = sim_components::ability::body(machine, &pose, &limits, quantity)?;
+            Some(Arc::new((machine.scene_point(&pose)?, body)))
+        });
+        let body = body.flatten();
+        self.cache.lock().unwrap_or_else(|e| e.into_inner()).ability = Some((quantity, pose, body.clone()));
+        body
     }
 
     fn friction_of(&self, machine: &dyn Machine, motor_speed: &[f64]) -> Vec<FrictionView> {

@@ -1,12 +1,14 @@
 """FreeCAD side of the sizing check, without any GUI: tag objects, collect them as bodies, write the config,
 run sim-cli. SimSizing.FCMacro is the dialog on top; test_freecad_macro.py runs this under freecadcmd."""
 
+import math
 import tempfile
 from pathlib import Path
 
 import FreeCAD as App
 
 import cadmass
+import cadpath
 
 GROUP = "Sim sizing"
 PARAMS = "User parameter:BaseApp/Preferences/Macros/SimSizing"
@@ -103,3 +105,29 @@ def report_lines(machine, roles, out, rows):
     lines.append(f"  {len(rows)} checks, {failed} FAIL")
     return lines
 
+
+def edges(selection):
+    """The selected edges (Gui.Selection.getSelectionEx()) for cadpath, where the whole document has them, mm."""
+    out = []
+    for sel in selection:
+        shape = sel.Object.Shape.copy()
+        # Inside an App::Part the shape is in the container's coordinates.
+        shape.Placement = sel.Object.getGlobalPlacement()
+        found = [shape.getElement(n) for n in sel.SubElementNames if n.startswith("Edge")]
+        for e in found or ([] if shape.Solids else shape.Edges):
+            kind = e.Curve.TypeId
+            arc = kind == "Part::GeomCircle"
+            first, last = e.ParameterRange
+            # A circle's parameter is its angle.
+            n = 1 if kind == "Part::GeomLine" else math.ceil((last - first) / (2 * math.pi / 3) - 1e-9) if arc else 24
+            points = [tuple(e.valueAt(first + (last - first) * i / n)) for i in range(n + 1)]
+            what = "arc" if arc else "line" if n == 1 else "spline"
+            out.append((what, points, tuple(e.Curve.Center) if arc else None))
+    return out
+
+
+def export_path(doc, selection, axes, file):
+    """The selected edges as the path file `file`."""
+    text = cadpath.path_text(edges(selection), axes, doc.Name)
+    Path(file).write_text(text, encoding="utf-8", newline="\n")
+    return text

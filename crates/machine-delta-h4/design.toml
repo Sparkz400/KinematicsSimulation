@@ -1,0 +1,111 @@
+# The four-arm delta's dimensions a design may change, and what of the config hangs on each (docs/config-reference.md,
+# "design.toml"; the laws are the three-arm delta's, whose file says why). [estimate] every min and max: from half to at
+# most two and a half times the shipped size.
+stays = [
+    "geometry.forearm_spacing_m",
+    "geometry.carriage_drop_m",
+    "mass.elbow_kg",
+    "mass.elbow_twist_inertia_kgm2",
+    "mass.forearm_elbow_share",
+    "mass.carriage_kg",
+    "mass.payload_kg",
+    "upper_arm.youngs_modulus_pa",
+]
+
+# A longer arm of the same tube: the machine works its stiffness out of the tube (`[upper_arm]`), so only the mass and the
+# dampings hang on it here.
+[[dimension]]
+key = "geometry.upper_arm_m"
+min = 0.25
+max = 1.0
+scales = [
+    { key = "mass.upper_arm_kg", power = 1.0 },
+    { key = "mass.upper_arm_cg_m", power = 1.0 },
+    { key = "mass.upper_arm_inertia_kgm2", power = 3.0 },
+    { key = "upper_arm.bending_damping_nm_s_rad", power = 0.5 },
+    { key = "upper_arm.lateral_damping_n_s_m", power = -1.5 },
+]
+
+# A thicker tube of the same wall: E I as d^3, its mass as d; so the damping at the same ratio, sqrt(k m) with the mass
+# mostly the elbow's and the forearms', as d^1.5.
+[[dimension]]
+key = "upper_arm.tube_outer_diameter_m"
+min = 0.04
+max = 0.12
+scales = [
+    { key = "mass.upper_arm_kg", power = 1.0 },
+    { key = "mass.upper_arm_inertia_kgm2", power = 1.0 },
+    { key = "upper_arm.bending_damping_nm_s_rad", power = 1.5 },
+    { key = "upper_arm.lateral_damping_n_s_m", power = 1.5 },
+]
+
+# A thicker wall: mass and E I as t (a thin tube).
+[[dimension]]
+key = "upper_arm.tube_wall_m"
+min = 0.0015
+max = 0.005
+scales = [
+    { key = "mass.upper_arm_kg", power = 1.0 },
+    { key = "mass.upper_arm_inertia_kgm2", power = 1.0 },
+    { key = "upper_arm.bending_damping_nm_s_rad", power = 0.5 },
+    { key = "upper_arm.lateral_damping_n_s_m", power = 0.5 },
+]
+
+# Of the forearm pair's 0.7 kg the two tubes are 0.34 kg (0.17 kg each, default.toml): a share of 0.49.
+[[dimension]]
+key = "geometry.forearm_m"
+min = 0.55
+max = 1.7
+scales = [
+    { key = "mass.forearm_pair_kg", power = 1.0, share = 0.49 },
+    { key = "mass.forearm_rod_spin_inertia_kgm2", power = 1.0 },
+]
+
+# [estimate] half of a plate part is the bar out to its two forearms, the rest its joints.
+[[dimension]]
+key = "geometry.plate_radius_m"
+min = 0.04
+max = 0.14
+scales = [{ key = "mass.plate_part_kg", power = 1.0, share = 0.5 }]
+
+[[dimension]]
+key = "geometry.base_radius_m"
+min = 0.12
+max = 0.5
+
+[[range]]
+key = "workspace.radius_m"
+with = ["geometry.upper_arm_m", "geometry.forearm_m"]
+
+[[range]]
+key = "workspace.top_z_m"
+with = ["geometry.upper_arm_m", "geometry.forearm_m"]
+
+[[range]]
+key = "workspace.height_edge_m"
+with = ["geometry.upper_arm_m", "geometry.forearm_m"]
+
+[[range]]
+key = "workspace.height_centre_m"
+with = ["geometry.upper_arm_m", "geometry.forearm_m"]
+
+# What its own structure weighs beside the bought parts, without the frame it hangs on.
+[[weight]]
+key = "mass.upper_arm_kg"
+count = 4.0
+
+[[weight]]
+key = "mass.elbow_kg"
+count = 4.0
+
+[[weight]]
+key = "mass.forearm_pair_kg"
+count = 4.0
+
+[[weight]]
+key = "mass.plate_part_kg"
+count = 2.0
+
+[[weight]]
+key = "mass.carriage_kg"
+count = 1.0

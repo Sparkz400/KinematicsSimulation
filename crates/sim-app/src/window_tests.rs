@@ -402,7 +402,11 @@ impl Driver {
     /// still.
     fn tab(&mut self, key: &str) {
         let label = self.tr(key);
-        let is_tab = |w: &Widget| w.role == Role::Button && w.label == label && w.toggled.is_some();
+        // The bottom panel has a "Runs" of its own.
+        let bottom = self.regions()[3];
+        let is_tab = |w: &Widget| {
+            w.role == Role::Button && w.label == label && w.toggled.is_some() && !bottom.contains_rect(w.rect)
+        };
         let tab = self.find_where(&format!("the tab {label}"), is_tab);
         if tab.toggled != Some(true) {
             let at = tab.rect.center();
@@ -923,6 +927,7 @@ fn every_label(d: &mut Driver) -> std::collections::BTreeSet<String> {
         "ui-analysis",
         "ui-effect-views",
         "ui-search",
+        "ui-design",
         "ui-path",
         "ui-trace",
         "ui-sweep-tab",
@@ -956,10 +961,15 @@ fn every_label_changes_with_the_language() {
         .collect();
     let alike =
         ["400v", "cost", "N m", "m", "mm", "mrad/s", "µm", "µrad", "Position [m]", "Simulation", "Live", "Motor"];
-    let alike =
-        [&alike[..], &["Motor A", "Motor A [N m]", "Motor B", "Motor B [N m]", "Pause", "Plan", "Filter"]].concat();
-    // The cycle's bars, "Segment 1" and on.
-    let untranslated: Vec<_> = same.iter().filter(|l| !alike.contains(l) && !l.starts_with("Segment ")).collect();
+    let alike = [
+        &alike[..],
+        &["Motor A", "Motor A [N m]", "Motor B", "Motor B [N m]", "Pause", "Plan", "Filter", "examples/line.toml"],
+    ]
+    .concat();
+    // The cycle's bars, "Segment 1" and on, and a coordinate, "x -150".
+    let coordinate = |l: &str| l.split_once(' ').is_some_and(|(axis, v)| axis.len() == 1 && v.parse::<f64>().is_ok());
+    let numbered = |l: &str| l.starts_with("Segment ") || coordinate(l);
+    let untranslated: Vec<_> = same.iter().filter(|l| !alike.contains(l) && !numbered(l)).collect();
     assert!(untranslated.is_empty(), "{untranslated:?}");
     assert!(same.len() > 10 && de.len() > 50, "{} labels in German", de.len());
 }
@@ -1038,6 +1048,7 @@ fn nothing_is_cut_off_or_overlaps_in_either_language() {
             "ui-analysis",
             "ui-effect-views",
             "ui-search",
+            "ui-design",
             "ui-path",
             "ui-trace",
             "ui-sweep-tab",
@@ -1176,6 +1187,57 @@ fn every_tool_tab_starts_its_computation() {
     });
 }
 
+/// The design tab's error budget and learning: both run in the background and are shown with their figures; a gain the
+/// loop does not allow is refused with a message.
+#[test]
+fn the_error_is_taken_apart_and_learnt_away() {
+    let mut d = Driver::of(MACHINES[1], "en");
+    d.tab("ui-design");
+    {
+        let mut state = d.state_mut();
+        let model = &mut state.model;
+        for kind in [ViewJob::ErrorBudget, ViewJob::Learn] {
+            model.views.start(kind, model.entry, &model.config, &model.inputs);
+        }
+    }
+    d.wait_result("both", |d| d.state().model.views.error_budget.is_some() && d.state().model.views.learned.is_some());
+    d.settle();
+    {
+        let state = d.state();
+        let (_, learned, verdicts) = state.model.views.learned.as_ref().unwrap();
+        assert!(learned.best > 0 && !verdicts.is_empty());
+        assert_eq!(state.model.views.error_budget.as_ref().unwrap().1.moments.len(), 2);
+    }
+    {
+        let mut state = d.state_mut();
+        let model = &mut state.model;
+        model.inputs.learn.gain = 2.5;
+        model.views.start(ViewJob::Learn, model.entry, &model.config, &model.inputs);
+    }
+    d.wait_result("the refusal", |d| !d.state().model.views.any_running());
+    assert!(d.messages().contains(&"error-learn-unstable"), "{:?}", d.messages());
+}
+
+/// A check picked in the top bar says how its value and limit are worked out, with the numbers of the cycle analysed.
+#[test]
+fn a_picked_check_unfolds_its_formula() {
+    let mut d = Driver::new();
+    d.tab("ui-analysis");
+    let label = d.tr("ui-analysis-run-cycle");
+    let tools = d.regions()[TOOLS];
+    let run =
+        d.find_where("run the cycle", |w| w.role == Role::Button && w.label == label && tools.contains_rect(w.rect));
+    d.click_at(Vec2::new(run.rect.center().x, run.rect.center().y));
+    d.wait_result("the cycle's result", |d| d.state().model.cycle_report.is_some());
+    d.state_mut().panels.check = Some("motor-s1");
+    d.settle();
+    d.button_of("ui-verdict-formula");
+    d.settle();
+    let marks = d.state().model.cycle_marks.as_ref().unwrap();
+    let texts = marks.explained.iter().flatten().filter_map(|(e, _)| e.value.as_ref()).map(|f| f.text);
+    assert!(texts.into_iter().any(|t| t == "sqrt(A / T)"));
+}
+
 #[test]
 fn a_path_from_a_file_is_planned_run_and_drawn_as_two_lines() {
     let mut d = Driver::new();
@@ -1196,6 +1258,30 @@ fn a_path_from_a_file_is_planned_run_and_drawn_as_two_lines() {
     let (planned, travelled) =
         (store.config::<PlanLine>().0, store.config::<bevy::gizmos::config::DefaultGizmoConfigGroup>().0);
     assert!(planned.depth_bias > travelled.depth_bias && planned.line.width > travelled.line.width);
+}
+
+/// The workpiece's frame of the Path tab puts a drawing where it says, and what the drawing holds is said.
+#[test]
+fn a_drawing_is_run_where_its_frame_puts_it() {
+    let mut d = Driver::new();
+    d.tab("ui-path");
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/plate.dxf");
+    d.state_mut().model.inputs.path_file = file.into();
+    d.settle();
+    for key in ["ui-path-frame", "ui-path-drawing"] {
+        let label = d.tr(key);
+        d.click(Role::CheckBox, &label);
+        d.settle();
+    }
+    assert_eq!(d.state().model.inputs.path_drawing, Some([0.1, 0.0]));
+    d.state_mut().model.inputs.path_frame = Some([0.4, 0.0, 0.2, 0.0, 0.0, 0.0]);
+    press(&mut d, "ui-path-run");
+    d.wait_result("the drawing's analysis", |d| d.state().model.path_run.is_some());
+    let state = d.state();
+    let run = state.model.path_run.as_ref().unwrap();
+    assert!(run.notes.len() == 1 && run.notes[0].ends_with('2'), "{:?}", run.notes);
+    let low = run.points.iter().map(|(_, p)| p[1]).fold(f64::INFINITY, f64::min);
+    assert!((low - 0.2).abs() < 1e-6, "{low}");
 }
 
 #[test]
@@ -1433,6 +1519,7 @@ fn at_1280_by_720_the_panels_keep_their_widths_and_the_view_stays_free() {
             "ui-analysis",
             "ui-effect-views",
             "ui-search",
+            "ui-design",
             "ui-path",
             "ui-trace",
             "ui-sweep-tab",
@@ -2174,17 +2261,13 @@ fn an_obstacle_added_in_the_parameter_panel_reaches_the_config_and_the_scene_and
     });
     let added = d.state().model.obstacle_list();
     assert_eq!(added[0].name, "obstacle-1");
-    assert_eq!(added[0].aabb.size, [0.1; 3]);
+    assert_eq!(added[0].size, [0.1; 3]);
     // An edge of 0: kept at the least size, the other two as they were.
     let mut flat = added.clone();
-    flat[0].aabb.size[0] = 0.0;
+    flat[0].size[0] = 0.0;
     d.state_mut().model.set_obstacles(&flat);
     d.wait("the edge kept above 0", |d| {
-        d.state()
-            .model
-            .obstacle_list()
-            .first()
-            .is_some_and(|o| o.aabb.size == [sim_app::model::MIN_OBSTACLE_M, 0.1, 0.1])
+        d.state().model.obstacle_list().first().is_some_and(|o| o.size == [sim_app::model::MIN_OBSTACLE_M, 0.1, 0.1])
     });
     d.settle();
     d.button_of("ui-obstacle-remove");
@@ -2193,9 +2276,43 @@ fn an_obstacle_added_in_the_parameter_panel_reaches_the_config_and_the_scene_and
     d.state_mut().model.undo();
     d.wait("the box back", |d| d.state().model.obstacle_list().len() == 1);
     d.state_mut().model.undo();
-    d.wait("the edge back", |d| d.state().model.obstacle_list().first().is_some_and(|o| o.aabb.size == [0.1; 3]));
+    d.wait("the edge back", |d| d.state().model.obstacle_list().first().is_some_and(|o| o.size == [0.1; 3]));
     d.state_mut().model.undo();
     d.wait("the box gone", |d| d.state().model.obstacle_list().is_empty());
+}
+
+/// An obstacle put on a belt in the panel becomes boxes that ride through the view and that the cycle may wait for; as
+/// one that goes from place to place it gets two of them, and closed for a repeat a third, back where it began. A motion
+/// the panel does not write is kept when the name is edited.
+#[test]
+fn an_obstacle_is_given_a_motion_in_the_panel() {
+    let mut d = Driver::new();
+    d.tab("ui-parameters");
+    let header = format!("{} (0)", d.tr("ui-obstacles"));
+    d.click(Role::Button, &header);
+    d.settle();
+    d.button_of("ui-obstacle-add");
+    d.wait("the box in the config", |d| d.state().model.obstacle_list().len() == 1);
+    let motion = |d: &Driver| d.state().model.obstacle_list()[0].rest.get("motion").cloned();
+    d.button_of("ui-obstacle-belt");
+    d.wait("a belt", |d| motion(d).is_some_and(|m| m.get("pitch_m").is_some()));
+    d.wait("its boxes in the view", |d| d.state().model.scene.obstacles.len() > 1);
+    d.button_of("ui-obstacle-goes");
+    d.wait("two places", |d| motion(d).and_then(|m| Some(m.get("at_s")?.as_array()?.len())) == Some(2));
+    let repeat = d.tr("ui-obstacle-repeat").to_string();
+    d.click(Role::CheckBox, &repeat);
+    d.wait("closed", |d| motion(d).and_then(|m| Some(m.get("at_s")?.as_array()?.len())) == Some(3));
+    let wait = d.tr("ui-obstacle-wait").to_string();
+    d.click(Role::CheckBox, &wait);
+    d.wait("waited for", |d| d.state().model.obstacle_list()[0].rest.get("wait").is_some());
+    let mut renamed = d.state().model.obstacle_list();
+    renamed[0].name = "cart".into();
+    let was = renamed[0].rest.clone();
+    d.state_mut().model.set_obstacles(&renamed);
+    d.wait("renamed", |d| d.state().model.obstacle_list()[0].name == "cart");
+    assert_eq!(d.state().model.obstacle_list()[0].rest, was);
+    d.button_of("ui-obstacle-stands");
+    d.wait("standing", |d| d.state().model.obstacle_list()[0].rest.is_empty());
 }
 
 /// "Diagnose" in the fault panel runs the cycle with and without the fault and shows what tells it: a dent in the middle of the travel at
@@ -2294,7 +2411,7 @@ fn a_click_in_the_view_adds_a_target_where_it_looked_and_a_drag_adds_none() {
     d.tab("ui-parameters");
     let before = d.state().model.waypoints();
     assert!(before.len() > 1 && d.state().model.can_place());
-    let header = format!("{} ({})", d.tr("ui-path"), before.len());
+    let header = format!("{} ({})", d.tr("ui-path-targets"), before.len());
     d.click(Role::Button, &header);
     d.settle();
     let label = d.tr("ui-path-place");
@@ -2334,7 +2451,7 @@ fn a_way_round_a_box_is_drawn_first_and_only_then_taken_and_undo_takes_it_out() 
         d.state_mut().model.set_value(setting);
     }
     d.wait("the cycle set", |d| d.state().model.waypoints().len() == 2);
-    let header = format!("{} (2)", d.tr("ui-path"));
+    let header = format!("{} (2)", d.tr("ui-path-targets"));
     d.click(Role::Button, &header);
     d.settle();
     d.button_of("ui-route-find");
@@ -2367,7 +2484,7 @@ fn a_target_is_dragged_by_its_sphere_and_a_click_adds_after_the_one_asked_for() 
     let mut d = Driver::new();
     d.tab("ui-parameters");
     let before = d.state().model.waypoints();
-    let header = format!("{} ({})", d.tr("ui-path"), before.len());
+    let header = format!("{} ({})", d.tr("ui-path-targets"), before.len());
     d.click(Role::Button, &header);
     d.settle();
     let label = d.tr("ui-path-place");
@@ -2478,7 +2595,7 @@ fn the_new_machine_dialog_makes_a_machine_that_runs_its_cycle() {
     d.button_of("ui-new-machine");
     let field = |d: &mut Driver, path: &str| {
         let family = &sim_app::model::FAMILIES[0];
-        let label = d.state().model.new_machine_label(family.fields.iter().find(|f| f.path == path).unwrap());
+        let label = d.state().model.new_machine_label(family.fields().iter().find(|f| f.path == path).unwrap());
         beside(d, &label)
     };
     let stroke = field(&mut d, "geometry.stroke_m");
@@ -2541,14 +2658,14 @@ fn in_sight(d: &mut Driver, role: Role, key: &str) -> egui::Rect {
         let Some(found) = found else { return Err("no such widget".into()) };
         // Still, and not on its way there: a wheel's scroll runs on for some frames.
         let still = std::mem::replace(&mut before, found.rect) == found.rect;
-        if panel.shrink(12.0).contains_rect(found.rect) {
+        if panel.shrink2(egui::vec2(4.0, 12.0)).contains_rect(found.rect) {
             d.frames(2);
             return if still { Ok(found.rect) } else { Err("still scrolling".into()) };
         }
         d.move_to(Vec2::new(middle.x, middle.y));
         d.wheel(if found.rect.center().y > middle.y { -80.0 } else { 80.0 }, MouseScrollUnit::Pixel);
         d.frames(20);
-        Err(format!("{:?}", found.rect))
+        Err(format!("{:?} in {panel:?}", found.rect))
     })
 }
 
@@ -2793,4 +2910,348 @@ fn the_simple_panel_is_not_cut_off_in_either_language() {
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// "Why?" from the design tab: the answer names the causes and the levers, and "Take over" makes the change in the
+/// config, one step to undo.
+#[test]
+fn why_is_answered_and_a_change_taken_over() {
+    let mut d = Driver::new();
+    d.tab("ui-design");
+    let run = d.tr("ui-view-run");
+    let first = d.in_region(TOOLS, Role::Button).into_iter().find(|w| w.label == run).expect("why's button");
+    d.click_at(Vec2::new(first.rect.center().x, first.rect.center().y));
+    d.wait_result("the answer", |d| d.state().model.views.why.is_some());
+    let before = d.state().model.config.clone();
+    d.settle();
+    let take = d.tr("ui-take-over");
+    let button = d.in_region(TOOLS, Role::Button).into_iter().find(|w| w.label == take).expect("a change to take over");
+    d.click_at(Vec2::new(button.rect.center().x, button.rect.center().y));
+    d.wait("the change made", |d| d.state().model.config != before);
+    // Found for the config as it was: a second one is refused until it is asked again.
+    let changed = d.state().model.config.clone();
+    d.state_mut().model.take_over(TakeOver::Lever(1));
+    assert!(d.state().model.config == changed && d.messages().contains(&"ui-analysis-stale"));
+    d.state_mut().model.undo();
+    assert!(d.state().model.config == before);
+}
+
+/// A task in the simple mode: the form behind "I have a task", the search, and a proposal opened as the machine shown;
+/// a search stopped keeps the best of what it had.
+#[test]
+fn a_task_gives_a_machine_to_open() {
+    use sim_app::search_views::ViewJob;
+    let mut d = Driver::new();
+    d.state_mut().panels.simple = true;
+    d.frames(3);
+    d.settle();
+    d.button_of("simple-task-title");
+    d.settle();
+    d.state_mut().model.inputs.task.machines = vec![MACHINES[1].id];
+    d.state_mut().model.inputs.task.payload_kg = 5.0;
+    d.state_mut().model.inputs.task.per_min = 40.0;
+    // The single belt axis: along x.
+    d.state_mut().model.inputs.task.lift_m = 0.0;
+    d.button_of("ui-design-run");
+    d.wait("the search", |d| d.state().model.views.running(ViewJob::Design));
+    d.wait_result("something simulated", |d| d.state().model.views.seen.lock().unwrap().len() > 3);
+    d.state().model.cancel_job(JobRef::View(ViewJob::Design));
+    d.wait("the best of what was simulated", |d| d.state().model.views.design.is_some());
+    assert!(!d.state().model.views.design.as_ref().unwrap().found.all.is_empty());
+    d.button_of("ui-design-run");
+    d.wait_result("the proposals", |d| {
+        !d.state().model.views.running(ViewJob::Design)
+            && d.state().model.views.design.as_ref().is_some_and(|x| x.found.sets > 0)
+    });
+    let found = &d.state().model.views.design.as_ref().unwrap().found;
+    let [cheapest, ..] = found.proposals.expect("an axis does 40 parts of 5 kg a minute");
+    let config = found.all[cheapest].config.clone();
+    let open = d.tr("ui-design-open");
+    assert!(d.has(Role::Button, &open));
+    open_proposal(&mut d.state_mut(), TakeOver::Proposal(cheapest));
+    assert_eq!(d.state().model.entry.id, MACHINES[1].id);
+    assert!(d.state().model.config == config && d.state().model.views.design.is_some());
+    d.frames(5);
+}
+
+/// The design tab's stand: a table put under the machine is in the config and in the scene, its profiles are found, and
+/// one taken over replaces it; undone, the machine stands as before.
+#[test]
+fn a_machine_is_put_on_a_table_and_its_profile_chosen() {
+    use sim_app::search_views::ViewJob;
+    let mut d = Driver::new();
+    d.tab("ui-design");
+    let before = d.state().model.config.clone();
+    press(&mut d, "ui-stand-put");
+    d.wait("the stand", |d| sim_components::stand::given(&d.state().model.config));
+    let members = |d: &Driver| {
+        let mut scene = sim_core::Scene::default();
+        d.state().model.with_machine(|m| {
+            let (mut s, mut t) = (Vec::new(), vec![0.0; m.motors().len()]);
+            m.equilibrium(&d.state().model.config.f64s("start.pose").unwrap(), &mut s, &mut t);
+            m.scene(&s, &mut scene);
+        });
+        scene.parts.iter().filter(|p| p.id == "stand-member").count()
+    };
+    // Sixteen members, each in two halves.
+    assert_eq!(members(&d), 32);
+    let model = &mut d.state_mut().model;
+    model.views.start(ViewJob::StandProfiles, model.entry, &model.config, &model.inputs);
+    d.wait_result("the profiles", |d| d.state().model.views.profiles.is_some());
+    let (_, beam, found) = d.state().model.views.profiles.clone().unwrap();
+    let i = found.iter().position(|c| c.ok).expect("some profile is stiff enough");
+    assert!(!beam && found[i].hz.unwrap() >= 15.0 && found[..i].iter().all(|c| c.hz.unwrap() < 15.0));
+    d.settle();
+    d.state_mut().model.take_over(TakeOver::Profile(i));
+    let member = &d.state().model.config.array("stand.member").unwrap()[0];
+    assert_eq!(member.get("profile").and_then(|p| p.as_str()), Some(found[i].name.as_str()));
+    d.state_mut().model.undo();
+    d.state_mut().model.undo();
+    assert!(d.state().model.config == before);
+}
+
+/// The schematic as a user would use it: opened on a new belt axis, an upright screw axis put on the carriage, the new
+/// machine there with two motors; a box picked shows its values, one typed goes to the machine; taken back it is gone.
+#[test]
+fn an_axis_is_put_on_in_the_schematic() {
+    let mut d = Driver::new();
+    d.tab("ui-config");
+    d.button_of("ui-new-machine");
+    d.button_of("ui-new-create");
+    d.wait("the belt axis", |d| d.state().model.entry.id == "new-axis");
+    d.tab("ui-config");
+    d.button_of("schematic-open");
+    d.wait("the schematic", |d| d.state().model.drawing.is_some());
+    let motors = |d: &Driver| d.state().model.session.motors.len();
+    assert_eq!(motors(&d), 1);
+    d.settle();
+    d.button_of("schematic-add-axis");
+    d.settle();
+    let upright = d.tr("schematic-upright");
+    let screw = d.tr("schematic-axis-screw");
+    let row = d.find_where("the screw axis's row", |w| w.label == screw || w.value == screw).rect;
+    let button = d.find_where("its upright button", |w| {
+        w.role == Role::Button && w.label == upright && (w.rect.center().y - row.center().y).abs() < 8.0
+    });
+    d.click_at(Vec2::new(button.rect.center().x, button.rect.center().y));
+    d.eventually("the axis put on", |d| {
+        if motors(d) == 2 { Ok(()) } else { Err(format!("{:?}", d.state().model.messages)) }
+    });
+    let node = format!("carriage {}", d.tr("node-body"));
+    d.settle();
+    // A box is told in the canvas's own coordinates, before the zoom.
+    let at = d.find(Role::Button, &node).rect.center();
+    let at = d.app.world_mut().query::<&mut EguiContext>().iter_mut(d.app.world_mut()).find_map(|mut c| {
+        let zoomed = c.get_mut().memory(|m| m.to_global.values().find(|t| t.scaling != 1.0).copied());
+        zoomed.map(|t| t * at)
+    });
+    let at = at.expect("a zoomed canvas");
+    d.click_at(Vec2::new(at.x, at.y));
+    d.wait("the carriage picked", |d| {
+        d.state().model.drawing.as_ref().is_some_and(|s| s.selected.as_deref() == Some("carriage"))
+    });
+    let mass = d.tr("param-mass_kg");
+    d.settle();
+    let field = d.find_where("its mass", |w| w.role == Role::TextInput && w.label == mass).rect;
+    d.type_into(field, "7.5");
+    d.enter();
+    d.eventually("the mass in the machine", |d| {
+        let m = &d.state().model;
+        let mass = m.config.f64("mass.carriage_kg").unwrap();
+        if mass == 7.5 { Ok(()) } else { Err(format!("{mass} {field:?} {:?}", m.messages)) }
+    });
+    // The schematic's own, in the row of its other buttons: the setup panel has one of that name.
+    let (undo, add) = (d.tr("schematic-undo"), d.tr("schematic-add-axis"));
+    for _ in 0..2 {
+        d.settle();
+        let row = d.find(Role::Button, &add).rect.center().y;
+        let at = d.find_where("the schematic's undo", |w| w.label == undo && (w.rect.center().y - row).abs() < 8.0);
+        d.click_at(Vec2::new(at.rect.center().x, at.rect.center().y));
+    }
+    d.wait("the axis gone again", |d| motors(d) == 1);
+}
+
+/// Built on in the 3D view: the end of an axis pulled to a longer stroke, the camera staying; the carriage clicked is
+/// what the next axis goes on.
+#[test]
+fn a_machine_is_built_on_in_the_view() {
+    let mut d = Driver::new();
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../machines/xyz-portal.toml");
+    d.state_mut().model.open_config(file);
+    d.state_mut().model.paused = true;
+    show_anew(&mut d.state_mut());
+    d.settle();
+    d.tab("ui-config");
+    d.button_of("schematic-build");
+    d.wait("building", |d| d.state().model.stroke_handles().len() == 3);
+    d.settle();
+    d.camera_still();
+    let handle = d.state().model.stroke_handles()[0].clone();
+    let from = d.on_screen(to_bevy(handle.to));
+    let to = d.on_screen(to_bevy(handle.end(1.2 * handle.stroke)));
+    let before = camera(&mut d);
+    d.drag(MouseButton::Left, from, to - from, 8);
+    d.eventually("the longer stroke", |d| {
+        let m = &d.state().model;
+        let now = m.stroke_handles().first().map_or(0.0, |h| h.stroke);
+        if (now / handle.stroke - 1.2).abs() < 0.03 { Ok(()) } else { Err(format!("{now} {:?}", m.messages)) }
+    });
+    assert_eq!(before.rotation, camera(&mut d).rotation, "the view did not turn");
+    let carriage = |d: &Driver| d.state().model.drawing.as_ref().and_then(|s| s.selected.clone());
+    d.state_mut().model.draw(Draw::Select(Some("y_carriage".into())));
+    d.settle();
+    assert_eq!(carriage(&d).as_deref(), Some("y_carriage"));
+    let said = d.state().model.tr.tr_arg("schematic-build-picked", "y_carriage");
+    d.find_where("what is picked", |w| w.label == said || w.value == said);
+}
+
+/// What the tool can do, switched on in the view's controls: the body is there with its values and words, follows the
+/// quantity picked, and goes when switched off.
+#[test]
+fn what_the_tool_can_do_is_drawn_and_told() {
+    use sim_components::ability::Quantity;
+    let mut d = Driver::new();
+    d.button_of("ui-view-more");
+    d.settle();
+    for quantity in [Quantity::Velocity, Quantity::Stiffness] {
+        let name = d.tr(quantity.key());
+        d.click(Role::RadioButton, &name);
+        d.eventually("the body picked", |d| {
+            if d.state().overlays.ability == Some(quantity) { Ok(()) } else { Err("another".into()) }
+        });
+        d.settle();
+        let body = d.state().model.ability(None, quantity).expect("the default machine has one");
+        assert!(body.1.most > 0.0 && !body.1.faces.is_empty());
+        let words = sim_components::ability::words(&d.state().model.tr, quantity, &body.1);
+        for line in words {
+            d.find_where("its words", |w| w.label == line || w.value == line);
+        }
+    }
+    let off = d.tr("ui-view-ability-off");
+    d.click(Role::RadioButton, &off);
+    d.eventually("no body", |d| if d.state().overlays.ability.is_none() { Ok(()) } else { Err("still".into()) });
+}
+
+/// A lesson from the simple mode as a learner takes it: picked from the list, on to the step with something to do, that
+/// solved by "Show me", ended; the machine from before is back, with its edit and what undoes it.
+#[test]
+fn a_lesson_is_taken_and_leaves_the_machine_as_it_was() {
+    let mut d = Driver::new();
+    d.button_of("simple-mode");
+    d.settle();
+    let (id, before) = (d.state().model.entry.id, d.state().model.config.clone());
+    d.state_mut().model.set_param("effects.gravity", toml::Value::Boolean(false));
+    let edited = d.state().model.config.clone();
+    assert_ne!(before, edited);
+    d.settle();
+    d.button_of("lessons");
+    d.settle();
+    let title = format!("1. {}", d.tr("lesson-axis-and-motor"));
+    d.click(Role::Button, &title);
+    let step = |d: &Driver| d.state().model.course.as_ref().map(|c| c.step);
+    d.wait("the first step", |d| step(d) == Some(0));
+    d.wait("its torque", |d| d.state().model.course.as_ref().is_some_and(|c| c.measured[0].is_some()));
+    assert_ne!(d.state().model.config, edited);
+    assert!(d.state().model.lit("motor"));
+    for i in 1..4 {
+        d.settle();
+        d.button_of("lesson-next");
+        d.wait("the next step", |d| step(d) == Some(i));
+    }
+    d.settle();
+    assert!(!d.state().model.course.as_ref().unwrap().done());
+    d.button_of("lesson-show-me");
+    d.wait("the goal met", |d| d.state().model.course.as_ref().is_some_and(|c| c.done()));
+    d.settle();
+    d.button_of("lesson-finish");
+    d.wait("the end", |d| step(d).is_none());
+    assert_eq!((d.state().model.entry.id, &d.state().model.config), (id, &edited));
+    d.state_mut().model.undo();
+    assert_eq!(d.state().model.config, before);
+}
+
+/// A line file's numbers, and its full simulation as a recording that the 3D view plays in place of the machine: more
+/// parts than the machine has, framed anew, back to the machine at the switch.
+#[test]
+fn a_line_is_worked_out_and_played_in_the_view() {
+    let mut d = Driver::new();
+    let folder = std::env::temp_dir().join(format!("sim-line-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let id = MACHINES[0].id;
+    // Beside the line file: one from elsewhere is refused.
+    std::fs::copy(format!("{}/../machine-{id}/conveyor.toml", env!("CARGO_MANIFEST_DIR")), folder.join("cell.toml"))
+        .unwrap();
+    let machine = |name: &str, at: f64| {
+        format!(
+            "[[machine]]\nname = \"{name}\"\nmachine = \"{id}\"\nconfig = \"cell.toml\"\nbelt = \"in\"\nat_m = {at}\n"
+        )
+    };
+    let belt = "[[belt]]\nname = \"in\"\nlength_m = 4.0\nspeed_m_s = 0.2\nparts_per_min = 20.0\n";
+    let file = folder.join("two.toml");
+    let text = format!("time_s = 60.0\nrepeats = 2\n{belt}{}{}", machine("a", 0.8), machine("b", 2.5));
+    std::fs::write(&file, text).unwrap();
+    d.tab("ui-design");
+    d.state_mut().model.inputs.line.file = file.display().to_string();
+    d.state_mut().model.inputs.line.seconds = 1.0;
+    d.settle();
+    let alone = d.state().parts.len();
+    press(&mut d, "ui-line-run");
+    d.wait_result("the line's numbers", |d| d.state().model.views.line.is_some() || !d.messages().is_empty());
+    assert!(d.state().model.views.line.is_some(), "{:?}", d.messages());
+    press(&mut d, "ui-line-record");
+    d.wait_result("the recording", |d| d.state().model.views.line_shown);
+    d.wait("the line drawn", |d| d.state().line_drawn && d.state().parts.len() > alone);
+    d.wait("it plays", |d| d.state().model.views.recorded.as_ref().is_some_and(|r| r.time > 0.1));
+    let show = in_sight(&mut d, Role::CheckBox, "ui-line-show").center();
+    d.click_at(Vec2::new(show.x, show.y));
+    d.wait("the machine again", |d| !d.state().line_drawn && d.state().parts.len() == alone);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// The project tab: the machine shown goes into a folder as a variant, is checked beside the requirements, chosen, its offer
+/// written; and a variant opens as the machine shown with the project still there.
+#[test]
+fn a_project_takes_the_machine_shown_and_writes_its_offer() {
+    let mut d = Driver::new();
+    let folder = std::env::temp_dir().join(format!("sim-project-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    d.tab("ui-project-tab");
+    d.state_mut().model.inputs.project.folder = folder.display().to_string();
+    d.settle();
+    press(&mut d, "ui-project-new");
+    let file = folder.join("project.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, text + "\n[[requirement]]\nname = \"Quick\"\nof = \"cycle_time_s\"\nmax = 1000.0\n").unwrap();
+    d.state_mut().model.inputs.project.name = "First".into();
+    d.settle();
+    let shown = d.state().model.config.clone();
+    press(&mut d, "ui-project-add");
+    d.wait_result("the check", |d| d.state().model.views.project.is_some());
+    {
+        let state = d.state();
+        let opened = state.model.views.project.as_ref().unwrap();
+        assert!(opened.project.variants[0].config.same_as(&shown));
+        assert_eq!(opened.checked[0].held[0].ok, Some(true));
+    }
+    d.state_mut().model.set_variant_status(0, "chosen");
+    d.settle();
+    {
+        let state = d.state();
+        let project = &state.model.views.project.as_ref().unwrap().project;
+        assert!(project.variants[0].status == "chosen" && project.changes.last().unwrap().text.contains("First: "));
+    }
+    let step = folder.join("machine.step");
+    d.state_mut().model.export_cad(&step.display().to_string());
+    assert!(std::fs::read_to_string(&step).unwrap().contains("not a manufacturing drawing"));
+    let linear = folder.join("model.m");
+    d.state_mut().model.export_linear(&linear.display().to_string(), sim_components::linear::Friction::None);
+    assert!(std::fs::read_to_string(&linear).unwrap().contains("sys = ss(A, B, C, D"));
+    let offer = folder.join("offer.html");
+    d.state_mut().model.write_offer(0, &offer.display().to_string());
+    assert!(std::fs::read_to_string(offer).unwrap().contains("First"));
+    let edited = d.state().model.config.clone();
+    open_proposal(&mut d.state_mut(), TakeOver::Variant(0));
+    d.frames(5);
+    assert!(d.state().model.config.same_as(&edited) && d.state().model.views.project.is_some());
+    std::fs::remove_dir_all(folder).unwrap();
 }

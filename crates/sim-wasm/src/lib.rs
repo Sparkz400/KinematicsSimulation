@@ -239,17 +239,22 @@ fn machine(id: &str, lang: &str) -> Result<&'static MachineEntry, String> {
 fn read_file(id: &str, name: &str, lang: &str, text: &str) -> Result<&'static MachineEntry, String> {
     let known: Vec<Config> = MACHINES.iter().map(|m| m.config()).collect();
     let json = name.to_ascii_lowercase().ends_with(".json");
+    let urdf = name.to_ascii_lowercase().ends_with(".urdf");
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
     let tr = translations(lang, MACHINES[0]);
     let converted = if json {
         sim_machines::json_to_toml(text).map_err(|e| tr.tr_arg(e.key(), e.detail()))?
+    } else if urdf {
+        sim_machines::urdf_as_machine_file(text, stem).map_err(|e| tr.tr_arg(e.key(), e.detail()))?
     } else {
         text.to_string()
     };
-    let entry = sim_netlist::from_text(&converted, !json, stem, &known).map_err(|(e, line)| {
-        let at = line.map_or(String::new(), |line| format!(":{line}"));
-        tr.tr_arg(e.key(), &format!("{name}{at}: {}", e.detail()))
-    })?;
+    let entry = sim_netlist::from_text(&converted, !json && !urdf, stem, &known, sim_machines::build_arm).map_err(
+        |(e, line)| {
+            let at = line.map_or(String::new(), |line| format!(":{line}"));
+            tr.tr_arg(e.key(), &format!("{name}{at}: {}", e.detail()))
+        },
+    )?;
     FILES.with(|f| {
         let mut files = f.borrow_mut();
         files.retain(|(k, _)| k != id);
@@ -296,8 +301,8 @@ fn planned_path(
         return Ok(None);
     }
     // Read as `sim-cli --path` reads a file of no known extension: a path, or robot moves as CSV.
-    let speed = sim_components::program::orientation_speed_of(cfg).map_err(|e| tr.tr_arg(e.key(), e.detail()))?;
-    let runs = sim_components::program::read_with("", r.extra, sim.machine.axes(), sim.control.planned_pos(), speed)
+    let reading = sim_components::program::Reading::of(cfg).map_err(|e| tr.tr_arg(e.key(), e.detail()))?;
+    let runs = sim_components::program::read_with("", r.extra, sim.machine.axes(), sim.control.planned_pos(), &reading)
         .map_err(|e| tr.tr_arg("web-path-unreadable", &e.detail))?;
     if runs.iter().all(|run| run.pieces.is_empty()) {
         return Err(tr.tr("web-path-empty").to_string());
@@ -409,12 +414,12 @@ impl Player {
         let tool = self.scene.tool.map_or([f32::NAN; 3], |p| p.map(|v| v as f32));
         self.frame.clear();
         let samples = self.samples.len() / sample_len(self.speed.len());
-        let (parts, obstacles) = (self.scene.parts.len(), self.scene.obstacles.len());
+        let (parts, obstacles) = (self.scene.parts.len(), self.scene.obstacles.iter().filter(|o| !o.away).count());
         let head = [self.sim.time(), self.cycle_s, tool[0].into(), tool[1].into(), tool[2].into()];
         self.frame.extend(head.map(|v| v as f32));
         self.frame.extend([parts, obstacles, samples].map(|n| n as f32));
         self.scene.parts.iter().for_each(|part| record(part, &mut self.frame));
-        self.scene.obstacles.iter().for_each(|o| record_obstacle(o, &mut self.frame));
+        self.scene.obstacles.iter().filter(|o| !o.away).for_each(|o| record_obstacle(o, &mut self.frame));
         self.frame.extend_from_slice(&self.samples);
     }
 
@@ -972,6 +977,7 @@ fn form(r: &Request) -> Result<String, String> {
             "gearbox" if !motor.is_empty() => catalog::gearboxes_for_motor(&motor, ""),
             "drive" => catalog::drives_for(&supply).into_iter().map(|d| d.0.to_string()).collect(),
             "axis" => catalog::axis_names(),
+            "beam" => catalog::profiles().iter().map(|p| p.name.to_string()).collect(),
             _ => Vec::new(),
         };
         let options: Vec<String> = options.iter().map(|o| quote(o)).collect();

@@ -1,0 +1,21 @@
+schema_version = 1
+class = "beam_profile"
+key = ["profile"]
+default_source = "item-web"
+notes = '''
+item's profiles of the lines 5, 6, 8, 10 and 12 with their plain cross-section, one row each (the variants with closed
+grooves, the coloured ones and those sold by the bundle are not taken; the numbers do not depend on the colour).
+item draws the first side of the name along x: an 80x40 stands 80 wide and 40 high, so i_x_m4 is the smaller one.
+"light" and "E" (economy) have the same outside but much less stiffness: 8 80x40 101 cm4, light 69.5 cm4, E 57.8 cm4.
+Kept as printed (the check skips exactly these): 8 40x32 light and 8 80x32 light weigh 8 % less than their area does in aluminium.
+6 90x30 light and 6 90x60 light: no torsion constant given.
+'''
+
+[[sources]]
+id = "item-web"
+document = "item Industrietechnik GmbH, product pages of the aluminium profiles, section Technical Data"
+date = "2026-12-22"
+locator = "Technical Data: Cross-sectional area, Moment of Inertia (torsional, x-axis, y-axis), Resistance Moment, Weight"
+method = "script:tools/extract_profiles.py"
+url = "https://www.item24.com/en-il/profile-8-80x40-natural-2604"
+retrieved = "2026-12-22"

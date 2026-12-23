@@ -69,6 +69,7 @@ use sim_components::mech::{
     ShaftFriction, ThermalFeedback, ToothJump, ToothMesh, drive_excitations, span_detuning, span_frequency,
 };
 use sim_components::transmission::{BallScrew, LinearMotor, RackPinion, StrainWave};
+use sim_core::balance::{Balance, Balancer};
 use sim_core::scene::{MOTOR_PART, drive_unit, idler};
 use sim_core::{
     AxisInfo, BeltSection, Config, ConfigError, ENERGY_PARTS, FRICTION_SIGNALS, FrictionContact, LOSS_PREFIX, Label,
@@ -209,6 +210,7 @@ struct BeamMode {
     /// The belt's runs riding on w (kg): [in the kinetic energy, in the weight and first moment, of them moving along
     /// the vertical axis whole]. Constant: the riding runs keep their length together (checked when built).
     belt: [f64; 3],
+    ratings: sim_components::beam::BeamRatings,
 }
 
 /// How far a belt run rides down with the beam's mode w (`BeamMode::belt`): whole (1) where it moves along the vertical
@@ -536,6 +538,9 @@ pub struct ConfigMachine {
     tcp: Option<TcpNode>,
     /// A dual-drive gantry's two motors, the first the master (`Machine::gantry_motors`), whether or not its bridge yaws.
     gantry_motors: Option<[usize; 2]>,
+    balance: Balance,
+    /// The bodies that are counterweights: body, the axis whose rope they hang on, mass times ratio is `Balance`'s.
+    weights: Vec<(usize, usize, f64)>,
 }
 
 // ----------------------------------------------------------------------------------------------------------------
@@ -674,7 +679,8 @@ impl ConfigMachine {
             force[g.axis] += guide(i, &g.friction, v[g.axis], scale);
         }
         let ((idlers, _), drag, gravity) = (self.idler_friction(&v), self.chain_drag(&v), self.gravity(&q));
-        let friction: Vec<f64> = (0..n).map(|i| force[i] - idlers[i] + drag[i]).collect();
+        let friction: Vec<f64> =
+            (0..n).map(|i| force[i] - idlers[i] + drag[i] + self.balance.drag(i, q[i], v[i])).collect();
         let held: Vec<f64> = (0..n).map(|i| friction[i] - gravity[i]).collect();
         let (weight, passed) = (self.to_motors(&gravity), self.to_motors(&held));
         for (kk, out) in out.iter_mut().enumerate() {
@@ -1175,6 +1181,7 @@ impl ConfigMachine {
                 mass_per_m: cfg.positive("beam.mass_kg_m")?,
                 damping_ratio: cfg.non_negative("beam.damping_ratio")?,
                 belt: [0.0; 3],
+                ratings: sim_components::beam::BeamRatings::of(cfg)?,
             })
         } else {
             None
@@ -1305,6 +1312,8 @@ impl ConfigMachine {
             beam,
             worms_configured: worms.clone(),
             worms,
+            balance: Balance::default(),
+            weights: Vec::new(),
         })
     }
 
@@ -1748,7 +1757,7 @@ impl ConfigMachine {
         let n = self.n();
         let mut out = vec![vec![0.0; n]; n];
         for (i, m) in self.mass().into_iter().enumerate() {
-            out[i][i] = m + if self.chain_axes[i] { self.chain.mass(q[i]).0 } else { 0.0 };
+            out[i][i] = m + self.balance.inertia(i) + if self.chain_axes[i] { self.chain.mass(q[i]).0 } else { 0.0 };
         }
         self.general_mass(q, &mut out);
         for (row, idle) in out.iter_mut().zip(self.idler_mass()) {
@@ -1784,6 +1793,7 @@ impl ConfigMachine {
         }
         let (_, rise) = self.runs_height(q);
         out.iter_mut().zip(rise).for_each(|(f, r)| *f -= self.g * r);
+        out.iter_mut().enumerate().for_each(|(i, f)| *f += self.balance.force(i, q[i]));
         out
     }
     /// The belt's runs' weight where the frame momentum has their mass: the height of their first moment (`runs_mass`'s
@@ -1815,7 +1825,8 @@ impl ConfigMachine {
             .filter(|b| b.general)
             .map(|b| self.body_mass(b) * self.g * self.body_point(b, q)[2])
             .sum();
-        straight + general + self.g * self.runs_height(q).0
+        let balance: f64 = q.iter().enumerate().map(|(i, q)| self.balance.potential(i, *q)).sum();
+        straight + general + self.g * self.runs_height(q).0 + balance
     }
     /// Pulleys and rotors seen on the axes, J_pulley + i^2 J_rotor per motor, through K.
     fn drive_mass(&self) -> Vec<Vec<f64>> {
@@ -1952,7 +1963,8 @@ impl ConfigMachine {
     /// The load on a guide: the weight across its axis of what it carries, and with an overhang the tilt
     /// 2 m a lever / spacing (and with side_load the overhang's inertia force m a).
     fn guide_load(&self, g: &Guide, q: &[f64], acc: &[f64]) -> f64 {
-        let weight: f64 = g.carries.iter().map(|&b| self.body_mass(&self.bodies[b]) * self.g_across[g.axis]).sum();
+        let carried = g.carries.iter().map(|&b| self.body_mass(&self.bodies[b])).sum::<f64>();
+        let weight = (carried + self.balance.carried(g.axis)) * self.g_across[g.axis];
         let Some(o) = &g.overhang else { return weight };
         let side = self.body_mass(&self.bodies[o.body]) * acc[o.axis];
         let lever = o.lever - o.lever_axis.map_or(0.0, |a| q[a]);
@@ -2194,7 +2206,7 @@ impl ConfigMachine {
         if let Some(b) = &self.beam {
             let (at, (carried, riding)) = (self.beam_row(), self.beam_load());
             mass[at][at] = carried + self.beam_mode(q)[1] + b.belt[0];
-            let riding = riding + b.belt[2];
+            let riding = riding + b.belt[2] - self.balance.coupling(b.vertical, b.axis);
             (mass[b.vertical][at], mass[at][b.vertical]) = (-riding, -riding);
         }
         mass
@@ -2228,7 +2240,7 @@ impl ConfigMachine {
         let mut force: Vec<f64> = (0..n)
             .map(|i| {
                 let belt: f64 = self.sections.iter().zip(&sec).map(|(x, f)| -x.c[i] * f.tension).sum();
-                belt - friction[i] + idlers[i] - drag[i] - bearing[i]
+                belt - friction[i] + idlers[i] - drag[i] - bearing[i] - self.balance.drag(i, q[i], vq[i])
                     + self.stop_force(i, q[i], vq[i])
                     + gravity[i]
                     + driven[i]
@@ -2373,7 +2385,9 @@ impl ConfigMachine {
                 let mesh: f64 = (0..m)
                     .map(|kk| self.r[kk] * self.mesh_force(kk, self.r[kk] * angle[kk] / self.ratio[kk]) * self.k[kk][i])
                     .sum();
-                mesh - friction[i] + self.stop_force(i, q[i], v[i]) + gravity[i] + idlers[i] - drag[i]
+                mesh - friction[i] + self.stop_force(i, q[i], v[i]) + gravity[i] + idlers[i]
+                    - drag[i]
+                    - self.balance.drag(i, q[i], v[i])
                     + chain[i]
                     + process[i]
                     + self.axis_push.get(i).unwrap_or(&0.0)
@@ -2722,6 +2736,9 @@ impl ConfigMachine {
         if self.beam.is_some() {
             powers.push(self.beam_mode(q)[2] * self.deflection(s).1.powi(2));
         }
+        if self.balance.has_friction() {
+            powers.push((0..n).map(|i| self.balance.drag(i, q[i], vq[i]) * vq[i]).sum());
+        }
         (powers, gear_loss, brake)
     }
 
@@ -2763,7 +2780,9 @@ impl ConfigMachine {
         let gravity: Vec<f64> = self.gravity(q).iter().map(|g| -g).collect();
         let (idlers, drag) = (self.idler_friction(vq).0, self.chain_drag(vq));
         let bearing = self.bearing_force(vq);
-        let resisting: Vec<f64> = (0..n).map(|i| friction[i] - idlers[i] + drag[i] + bearing[i]).collect();
+        let resisting: Vec<f64> = (0..n)
+            .map(|i| friction[i] - idlers[i] + drag[i] + bearing[i] + self.balance.drag(i, q[i], vq[i]))
+            .collect();
         let [inertia, gravity, friction_at] = [inertia, gravity, resisting].map(|f| self.to_motors(&f));
         for kk in 0..m {
             let parts = [
@@ -2860,6 +2879,14 @@ impl ConfigMachine {
         }
         if self.beam.is_some() {
             out.push(SignalInfo::new(format!("{LOSS_PREFIX}beam"), "group-beam", "quantity-damping-power", "W"));
+        }
+        if self.balance.has_friction() {
+            out.push(SignalInfo::new(
+                format!("{LOSS_PREFIX}balancer"),
+                "group-balancer",
+                "quantity-friction-power",
+                "W",
+            ));
         }
         out.extend(ENERGY_PARTS.map(|part| {
             SignalInfo::new(format!("energy.{part}"), "group-energy", &format!("quantity-energy-{part}"), "J")
@@ -3554,6 +3581,10 @@ impl Machine for ConfigMachine {
                 let (e, (x, dx)) = (self.dirs[beam.vertical], self.deflection(s));
                 (0..3).for_each(|k| (r[k], w[k]) = (r[k] - x * e[k], w[k] - dx * e[k]));
             }
+            // A counterweight goes down on its rope as its axis goes up.
+            if let Some(&(_, axis, ratio)) = self.weights.iter().find(|w| w.0 == b) {
+                (r[2], w[2]) = (r[2] - ratio * q[axis], w[2] - ratio * v[axis]);
+            }
             sim_components::base::add_point(&mut f, self.body_mass(body), r, w);
             // The beam's own mass moves with its mode: its point s from the left post, at r_c + (s - a) e along the beam
             // from the carriage's point r_c (a its place on the beam), by -phi(s; x) w along the vertical, at
@@ -4232,8 +4263,11 @@ impl Machine for ConfigMachine {
                 "m",
             ));
         }
-        if self.beam.is_some() {
+        if let Some(b) = &self.beam {
             out.push(SignalInfo::new("beam.deflection", "group-beam", "quantity-deflection", "m"));
+            if b.ratings.modulus.is_some() {
+                out.push(SignalInfo::new("beam.stress", "group-beam", "quantity-bending-stress", "Pa"));
+            }
         }
         if let Some(g) = &self.gantry {
             for (name, quantity, unit) in [
@@ -4313,6 +4347,7 @@ impl Machine for ConfigMachine {
                 _ => {}
             }
         }
+        out.extend(self.balance.signal_infos());
         self.effect_infos(&mut out);
         out
     }
@@ -4337,6 +4372,8 @@ impl Machine for ConfigMachine {
                 limit_keys: vec![g.tolerance_key.clone()],
             }));
         }
+        out.extend(self.beam.iter().flat_map(|b| b.ratings.checks()));
+        out.extend(self.balance.checks());
         for (kk, d) in self.direct.iter().enumerate() {
             let Some(d) = d else { continue };
             let id = self.motors[kk].id;
@@ -4374,11 +4411,26 @@ impl Machine for ConfigMachine {
     fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
         let kinds = || vec!["cut", "pretension_loss"];
         let part = |s: &Section| sim_core::FaultPart { id: s.id.into(), kinds: kinds(), needs: Some("belt_stretch") };
-        self.sections.iter().map(part).collect()
+        self.sections.iter().map(part).chain(self.balance.fault_parts()).collect()
+    }
+    /// A straight axis's counterweight is one more body, on the axes that carry it.
+    fn set_balance(&mut self, items: Vec<Balancer>) -> Result<(), String> {
+        let axes: Vec<(&str, &str)> = self.axes.iter().map(|a| (a.id, a.unit)).collect();
+        self.balance = Balance::placed(items, &axes)?;
+        for (axis, on, mass, ratio) in self.balance.weights() {
+            let axes: Vec<bool> = (0..self.dirs.len()).map(|i| on.contains(&i)).collect();
+            let across = self.gantry.as_ref().is_some_and(|g| axes[g.axis] && g.across.is_some_and(|a| axes[a]));
+            self.weights.push((self.bodies.len(), axis, ratio));
+            let (payload, rotaries, offset) = (0.0, Vec::new(), [0.0; 3]);
+            self.bodies.push(Body { mass, payload, axes, rotaries, offset, general: across });
+        }
+        Ok(())
     }
     /// A tear has no half: from severity 0.5. A loss of pretension leaves the belt longer at rest: L / (1 + T / EA).
     fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
-        let Some(i) = self.sections.iter().position(|s| s.id == part) else { return false };
+        let Some(i) = self.sections.iter().position(|s| s.id == part) else {
+            return self.balance.set_fault(part, kind, severity);
+        };
         match kind {
             "cut" => self.cut[i] = severity >= 0.5,
             "pretension_loss" => {
@@ -4459,8 +4511,12 @@ impl Machine for ConfigMachine {
         if self.lean_node.is_some() {
             out.push(self.tip(q) * self.leaning(s).0);
         }
-        if self.beam.is_some() {
-            out.push(self.deflection(s).0);
+        if let Some(b) = &self.beam {
+            let (w, x) = (self.deflection(s).0, q[b.axis]);
+            out.push(w);
+            let own = b.mass_per_m * sim_components::beam::G;
+            let moment = sim_components::beam::span_moment(b.stiffness(x) * w, own, b.span, b.at(x));
+            out.extend(b.ratings.modulus.map(|modulus| moment / modulus));
         }
         if let Some(g) = &self.gantry {
             let (yaw, rate) = (q[g.coord], vq[g.coord]);
@@ -4502,6 +4558,11 @@ impl Machine for ConfigMachine {
                 DirectKind::Rotary(Some(gear)) => out.push(gear.signal(force, speed * self.ratio[kk])),
                 _ => {}
             }
+        }
+        if !self.balance.is_empty() {
+            let mut rate = vec![0.0; self.state_len()];
+            self.derivatives(s, torque, &mut rate);
+            self.balance.signals(q, vq, &rate[self.vel()..self.vel() + n], out);
         }
     }
     fn effect_signals(&self, s: &[f64], torque: &[f64], out: &mut Vec<f64>) {

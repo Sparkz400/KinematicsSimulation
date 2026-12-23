@@ -1,5 +1,6 @@
 //! Core: fixed-step integrator, state vector, signals, config loading, test harness. Knows no physics.
 
+pub mod balance;
 pub mod config;
 pub mod files;
 pub mod i18n;

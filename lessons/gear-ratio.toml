@@ -1,0 +1,29 @@
+# Speed against torque: what a gearbox trades.
+machine = "single-axis"
+set = { "gearbox.ratio" = 5.0 }
+
+[[step]]
+highlight = ["gearbox"]
+cycle = true
+show = ["motor-speed", "peak-torque"]
+
+[[step]]
+highlight = ["motor", "gearbox"]
+cycle = true
+set = { "gearbox.ratio" = 8.0 }
+show = ["motor-speed", "peak-torque"]
+claim = [{ measure = "motor-speed", against = 1, least = 1.55, most = 1.65 }]
+
+[[step]]
+highlight = ["motor", "gearbox"]
+cycle = true
+set = { "gearbox.ratio" = 3.0 }
+show = ["motor-speed", "peak-torque"]
+claim = [{ measure = "peak-torque", against = 1, least = 1.4, most = 1.6 }]
+
+[[step]]
+highlight = ["gearbox"]
+cycle = true
+set = { "gearbox.ratio" = 8.0 }
+show = ["motor-speed", "peak-torque"]
+goal = { key = "gearbox.ratio", label = "param-ratio", unit = "", min = 2.0, max = 10.0, measure = "motor-speed", at_most = 300.0, solution = 5.0 }

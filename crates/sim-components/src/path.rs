@@ -722,7 +722,7 @@ const FIRST_ARC: f64 = 1e-3;
 /// For every later arc: how far the stated end may be off the circle through the stated end before it.
 const ARC_TOLERANCE: f64 = 1e-5;
 
-fn piece_end(piece: &Piece) -> &Vec<f64> {
+pub(crate) fn piece_end(piece: &Piece) -> &Vec<f64> {
     let (Piece::Line(to) | Piece::Arc { to, .. } | Piece::Spline(to)) = piece;
     to
 }
@@ -6105,5 +6105,139 @@ line,0.3,0.13",
         let hand = (1250.0 * 1e-3 / 10.0_f64).sqrt() * 1e-3;
         assert!(off >= hand * 0.98 && off <= hand * 1.02, "{off} m per step against {hand}");
         assert!(on > 1.5 * off, "{on} m per step in the plane");
+    }
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+    use crate::frame::Frame;
+    use crate::program::Run;
+    use crate::rigid::{exp, log, matmul, mul, rpy};
+
+    fn axes(ids: &[&'static str]) -> Vec<AxisInfo> {
+        let unit = |id: &str| if ["x", "y", "z"].contains(&id) { "m" } else { "rad" };
+        ids.iter()
+            .map(|id| AxisInfo {
+                id,
+                key: id,
+                unit: unit(id),
+                min: -9.0,
+                max: 9.0,
+                max_vel: 1.0,
+                max_acc: 1.0,
+                max_jerk: 1.0,
+            })
+            .collect()
+    }
+
+    /// The path of placed pieces is the pieces' own path, point by point moved by hand: p' = R p + t. For a quarter, a
+    /// half and three quarters of a turn, either way round, in the drawing's plane and upright to it, with the plane
+    /// stated and not, in frames that turn an arc's plane over, upright and by half.
+    #[test]
+    fn a_placed_path_is_the_path_moved_and_turned() {
+        let xyz = axes(&["x", "y", "z"]);
+        let start = [0.1, 0.0, 0.0];
+        let arc = |to: [f64; 3], clockwise, plane| Piece::Arc { to: to.into(), centre: vec![0.0; 3], clockwise, plane };
+        let mut tried = 0;
+        for turn in
+            [[0.0; 3], [0.0, 0.0, 0.7], [3.0, 0.2, 0.0], [std::f64::consts::FRAC_PI_2, 0.0, 0.3], [0.0, 2.0, 1.0]]
+        {
+            for (to, plane) in [
+                ([0.0, 0.1, 0.0], None),
+                ([0.0, 0.0, 0.1], None),
+                ([0.0, 0.0, 0.1], Some([0.0, 1.0, 0.0])),
+                ([-0.1, 0.0, 0.0], None),
+                ([-0.1, 0.0, 0.0], Some([0.0, 0.0, 1.0])),
+                ([-0.1, 0.0, 0.0], Some([0.0, 1.0, 0.0])),
+                ([-0.1, 0.0, 0.0], Some([0.0, -1.0, 0.0])),
+            ] {
+                for clockwise in [false, true] {
+                    let frame = Frame { origin: [0.3, -0.2, 0.5], turn: rpy(turn) };
+                    let pieces = vec![arc(to, clockwise, plane), Piece::Line(vec![0.05, 0.05, 0.05])];
+                    let out = |p: &[f64]| -> Vec<f64> {
+                        let v = mul(&frame.turn, [p[0], p[1], p[2]]);
+                        (0..3).map(|k| v[k] + frame.origin[k]).collect()
+                    };
+                    let mut runs =
+                        [Run { feed: None, caps: Vec::new(), pieces: pieces.clone(), corner: None, dwell_s: 0.0 }];
+                    frame.place(&xyz, &start, &mut runs);
+                    let (own, _) = given(&start, &pieces, 1e-6).unwrap();
+                    let (placed, _) = given(&out(&start), &runs[0].pieces, 1e-6).unwrap();
+                    assert_eq!(own.len(), placed.len());
+                    for (a, b) in own.iter().zip(&placed) {
+                        for s in [0.0, 0.3, 0.5, 1.0] {
+                            let (a, b) = (out(&a.at(s * a.length())[0]), &b.at(s * b.length())[0]);
+                            assert!(distance(&a, b) < 1e-9, "{turn:?} {to:?} {clockwise} {plane:?}: {a:?} {b:?}");
+                        }
+                    }
+                    tried += 1;
+                }
+            }
+        }
+        assert_eq!(tried, 70);
+    }
+
+    /// Two axes x and z: a turn about y by 90 degrees takes the drawing's x to -z and its z to x, and an arc stays one that
+    /// turns the same way. A shift along y or a turn about z leaves the machine's plane and is refused.
+    #[test]
+    fn two_axes_take_a_frame_in_their_plane_only() {
+        let xz = axes(&["x", "z"]);
+        let frame = Frame { origin: [1.0, 0.0, 0.0], turn: rpy([0.0, std::f64::consts::FRAC_PI_2, 0.0]) };
+        let piece = Piece::Arc { to: vec![0.0, 0.1], centre: vec![0.0, 0.0], clockwise: false, plane: None };
+        let mut runs = [Run { feed: None, caps: Vec::new(), pieces: vec![piece], corner: None, dwell_s: 0.0 }];
+        frame.place(&xz, &[0.1, 0.0], &mut runs);
+        let Piece::Arc { to, centre, clockwise, .. } = &runs[0].pieces[0] else { panic!() };
+        assert!(distance(to, &[1.1, 0.0]) < 1e-12 && distance(centre, &[1.0, 0.0]) < 1e-12 && !clockwise);
+        let back = frame.start(&xz, &[1.0, -0.1]).unwrap();
+        assert!(distance(&back, &[0.1, 0.0]) < 1e-12, "{back:?}");
+        for bad in [
+            Frame { origin: [0.0, 0.1, 0.0], turn: rpy([0.0; 3]) },
+            Frame { origin: [0.0; 3], turn: rpy([0.0, 0.0, 0.1]) },
+        ] {
+            assert_eq!(bad.start(&xz, &[0.0, 0.0]).unwrap_err().key, "program-error-frame");
+        }
+        assert!(frame.start(&axes(&["a", "b"]), &[0.0, 0.0]).is_err());
+        // Pieces of another number of positions are left for the planner to refuse.
+        let xyz = axes(&["x", "y", "z"]);
+        for piece in [
+            Piece::Arc { to: vec![0.0, 0.1], centre: vec![0.0, 0.0], clockwise: false, plane: None },
+            Piece::Arc { to: vec![0.0, 0.1, 0.0], centre: vec![0.0, 0.0], clockwise: false, plane: None },
+            Piece::Line(vec![0.0]),
+        ] {
+            let mut runs =
+                [Run { feed: None, caps: Vec::new(), pieces: vec![piece.clone()], corner: None, dwell_s: 0.0 }];
+            frame.place(&xyz, &[0.1, 0.0, 0.0], &mut runs);
+            assert_eq!(runs[0].pieces, [piece]);
+            assert!(given(&[0.1, 0.0, 0.0], &runs[0].pieces, 1e-6).is_err());
+        }
+    }
+
+    /// An arm's orientation turns with the frame, R' = F R, and so does the turn of a tool with one axis about z; the time
+    /// of a move stays: its cap over its length is the same in both.
+    #[test]
+    fn the_tool_turns_with_the_frame() {
+        let arm = axes(&["x", "y", "z", "rx", "ry", "rz"]);
+        let frame = Frame { origin: [0.0; 3], turn: rpy([0.4, -0.3, 1.2]) };
+        let (start, to) = ([0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.1, 0.0, 0.0, 0.5, 0.0, 0.0]);
+        let mut runs = [Run {
+            feed: Some(0.2),
+            caps: vec![0.2],
+            pieces: vec![Piece::Line(to.to_vec())],
+            corner: None,
+            dwell_s: 0.0,
+        }];
+        frame.place(&arm, &start, &mut runs);
+        let Piece::Line(placed) = &runs[0].pieces[0] else { panic!() };
+        let by_hand = log(&matmul(&frame.turn, &exp([0.5, 0.0, 0.0])));
+        assert!(distance(&placed[3..], &by_hand) < 1e-12);
+        let first = log(&frame.turn);
+        let long = (0.01 + distance(&first, &by_hand).powi(2)).sqrt();
+        assert!((long / runs[0].caps[0] - distance(&start, &to) / 0.2).abs() < 1e-12);
+        assert_eq!(runs[0].feed, Some(runs[0].caps[0]));
+
+        let with_c = axes(&["x", "y", "z", "c"]);
+        let flat = Frame { origin: [0.0; 3], turn: rpy([0.0, 0.0, 0.5]) };
+        assert!((flat.start(&with_c, &[0.0, 0.0, 0.0, 0.7]).unwrap()[3] - 0.2).abs() < 1e-12);
     }
 }

@@ -1,10 +1,11 @@
 //! Motion controller: plans in tool coordinates, transforms to motor setpoints, and runs one drive
 //! per motor. It works on any machine through the machine interface.
 
-use crate::conveyor::{Conveyor, Pass};
+use crate::conveyor::{Conveyor, Pass, Planned};
 use crate::drive::{Drive, DriveMode, DriveParams, Motor, WINDING_STATES, quantise, shared_dc_link};
 use crate::fault::{self, Fault, Monitor, Watch};
 use crate::path::{self, Piece};
+use crate::press;
 use crate::profile::{MotionLaw, Move, Shape};
 use crate::shaper;
 use sim_core::{CamMaster, Config, ConfigError, Machine};
@@ -99,6 +100,18 @@ struct Segment {
     /// `wait`: the end-position sensors ([valve, 0 retracted or 1 extended]) its dwell waits for before it counts.
     #[serde(default)]
     wait: Vec<(usize, usize)>,
+    /// `torque_limit`, `until = "contact"` and `press` (`crate::press`).
+    #[serde(default)]
+    stop: Option<press::Stop>,
+    #[serde(default)]
+    press: Option<press::Order>,
+}
+
+impl Segment {
+    /// Whether it ends at a stop, not at its target.
+    fn contact_error(&self) -> Option<f64> {
+        self.stop.as_ref().and_then(|s| s.contact_error)
+    }
 }
 
 /// One mode an input shaper cancels: its impulses (`shaper::impulses`, times in half damped periods), half its damped
@@ -172,6 +185,26 @@ fn no_override() -> f64 {
     1.0
 }
 
+/// What the plan does at the moment, for saying what the time of a cycle goes to (`crate::why`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Phase {
+    /// Nothing under way, or waiting for a part or an end-position sensor.
+    Wait,
+    /// On its way: by the axes' limits, or with `torque` as fast as the motors allow (`profile.cycle_timing`).
+    Move {
+        torque: bool,
+    },
+    /// The plan has arrived and waits for the shaped setpoint.
+    Settle,
+    Dwell,
+    /// The gripper closes or opens (effects.gripper_time, or a grip on the belt).
+    Gripper,
+    /// Slaves on an electronic cam, their time the master's.
+    Master,
+    /// Pressing on the workpiece, by the force control.
+    Press,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 enum Motion {
     Idle,
@@ -184,6 +217,18 @@ enum Motion {
     },
     Dwell {
         until_tick: u64,
+    },
+    /// The cycle's segment presses on the workpiece (`crate::press`): its axis's setpoint started at `from` and moves
+    /// into the workpiece at `speed`; `held` counts the time, s, since the force was first within its tolerance.
+    Pressing {
+        from: f64,
+        speed: f64,
+        held: Option<f64>,
+    },
+    /// A move of the cycle that waits at rest for its way to be free (`Controller::ticks_until_free`).
+    Held {
+        until_tick: u64,
+        then: Box<Motion>,
     },
     /// Linear interpolation from `from` to `to` between two ticks.
     Following {
@@ -420,6 +465,22 @@ pub struct Controller {
     ss1_time: f64,
     #[serde(default)]
     halt: Option<Halt>,
+    /// The moving obstacles the cycle's moves wait for (`collision::Motion::wait`), and the clearance they keep to
+    /// them (`profile.min_clearance_m`).
+    #[serde(default)]
+    waits_for: (Vec<sim_core::Obstacle>, f64),
+    /// On a line: when to look for a part again (`conveyor::Planned::Wait`).
+    #[serde(default)]
+    pass_wait: f64,
+    /// `[force_control]`, what it keeps, and what each segment that presses or drives to a stop came to last.
+    #[serde(default)]
+    force_control: Option<press::ForceControl>,
+    /// The liquid the tool carries (`[payload.liquid]`).
+    pub liquid: Option<crate::liquid::Liquid>,
+    #[serde(default)]
+    pub pressing: press::State,
+    #[serde(default)]
+    pressed: Vec<press::Pressed>,
 }
 
 /// How the two drives of a dual-drive gantry are kept in step, beyond each following the common setpoint.
@@ -596,6 +657,12 @@ impl Controller {
             brake_timer: 0.0,
             ss1_time: f64::INFINITY,
             halt: None,
+            waits_for: Default::default(),
+            pass_wait: 0.0,
+            force_control: None,
+            liquid: None,
+            pressing: Default::default(),
+            pressed: Vec::new(),
         };
         c.apply_config(cfg, machine)?;
         // Nothing moves yet: the shaper is in use from the first cycle on.
@@ -696,6 +763,9 @@ impl Controller {
         let n_position = steps(cfg, "drive.position_cycle_s", dt)?;
         let n_profile = steps(cfg, "profile.cycle_s", dt)?;
         let profile_cycle = n_profile as f64 * dt;
+        let mut obstacles = crate::collision::obstacles(cfg)?;
+        obstacles.retain(|o| o.motion.as_ref().is_some_and(|m| m.wait));
+        let waits_for = (obstacles, cfg.non_negative("profile.min_clearance_m")?);
         let setpoint_ticks = steps(cfg, "profile.setpoint_interval_s", profile_cycle)?;
         let params = DriveParams::from_config(cfg, dt, n_velocity as f64 * dt)?;
         let mut motor_params = machine
@@ -812,7 +882,10 @@ impl Controller {
             .collect::<Result<Vec<_>>>()?;
         let guides = reported.iter().any(|s| s.id.ends_with(".guide_load"));
         let guide = if guides { cfg.f64("ratings.guide_max_load_n").unwrap_or(f64::INFINITY) } else { f64::INFINITY };
-        let mut segments = Vec::new();
+        let mut segments: Vec<Segment> = Vec::new();
+        let workpiece = press::Workpiece::from_config(cfg, machine)?;
+        let force_control = press::ForceControl::from_config(cfg, workpiece.as_ref())?;
+        let liquid = crate::liquid::Liquid::from_config(cfg)?;
         let gripper = crate::gripper::Gripper::from_config(cfg)?;
         for (i, segment) in cfg.array("cycle.segment")?.iter().enumerate() {
             let bad = || ConfigError::Invalid(format!("cycle.segment[{i}]"));
@@ -903,7 +976,22 @@ impl Controller {
                 path: via,
                 corner,
                 law: MotionLaw { shape, ..law.clone() },
+                stop: press::Stop::of(segment, i)?,
+                press: press::Order::of(segment, i)?,
             });
+            let s = &segments[i];
+            if s.stop.is_some() && motor_params.iter().any(|p| p.motor.open_loop()) {
+                // A motor without a velocity loop has no torque to limit.
+                return Err(ConfigError::Invalid(format!("cycle.segment[{i}].torque_limit")));
+            }
+            if let Some(order) = &s.press {
+                let f = force_control.as_ref().ok_or_else(|| ConfigError::Missing("force_control".into()))?;
+                let mut end = s.target.clone();
+                end[f.axis] += f.direction * order.max_travel;
+                if !in_range(machine, &end) {
+                    return Err(range_error(machine, &end, format!("cycle.segment[{i}].press.max_travel_m")));
+                }
+            }
         }
         // A pick (a segment that attaches the payload after one that left it off, the cycle running round) the machine
         // refuses for its own reason, with the segment.
@@ -1102,7 +1190,10 @@ impl Controller {
             .iter()
             .map(|m| reported.iter().position(|s| s.id == format!("motor.{}.torque_friction", m.id)))
             .collect();
-        (self.law, self.spline_c2) = (law, spline_c2);
+        (self.law, self.spline_c2, self.waits_for) = (law, spline_c2, waits_for);
+        self.force_control = force_control;
+        self.liquid = liquid;
+        self.pressed.retain(|p| self.segments.get(p.segment).is_some_and(|s| s.press.is_some() || s.stop.is_some()));
         (self.pending_shaper, self.fieldbus_delay, self.fieldbus_jitter) =
             (Some(shaper), fieldbus_delay, fieldbus_jitter);
         Ok(())
@@ -1137,14 +1228,14 @@ impl Controller {
         };
         let scale_motion = |motion: &mut Motion| match motion {
             // A conveyor pass runs on the simulated time, which a new profile cycle does not change.
-            Motion::Idle | Motion::Conveyor => {}
+            Motion::Idle | Motion::Conveyor | Motion::Pressing { .. } => {}
             Motion::Moving { start_tick, tail, .. } => {
                 scale(start_tick);
                 if let Some((_, old_start)) = tail {
                     scale(old_start);
                 }
             }
-            Motion::Dwell { until_tick } => scale(until_tick),
+            Motion::Dwell { until_tick } | Motion::Held { until_tick, .. } => scale(until_tick),
             Motion::Following { start_tick, .. }
             | Motion::Trajectory { start_tick, .. }
             | Motion::Cam { start_tick, .. }
@@ -1402,6 +1493,7 @@ impl Controller {
     fn disable(&mut self) {
         (self.motion, self.cycle, self.stopping, self.enabled) = (Motion::Idle, None, false, false);
         (self.reacting, self.halt) = (None, None);
+        self.drives.iter_mut().for_each(|d| d.torque_window = None);
     }
 
     /// Whether the holding brakes are asked to hold: with the drives off, and at the end of a category 1 stop once all
@@ -1464,6 +1556,7 @@ impl Controller {
             self.fault = Some(Fault { monitor, drive: k, time, pose, stopping, stopped: None });
         }
         (self.motion, self.cycle, self.stopping) = (Motion::Idle, None, false);
+        self.drives.iter_mut().for_each(|d| d.torque_window = None);
         let ramps = self.drives.iter_mut().zip(&self.fault_settings).map(|(d, s)| {
             d.pulses_off = s.deceleration().is_none();
             (!d.pulses_off).then(|| d.measured_speed())
@@ -1791,6 +1884,8 @@ impl Controller {
                 self.motion,
                 Motion::Moving { .. }
                     | Motion::Dwell { .. }
+                    | Motion::Pressing { .. }
+                    | Motion::Held { .. }
                     | Motion::Trajectory { .. }
                     | Motion::Conveyor
                     | Motion::Cam { .. }
@@ -1807,9 +1902,19 @@ impl Controller {
         self.cycle
     }
 
+    /// Puts the conveyor on a line (`crate::line`).
+    pub fn conveyor_mut(&mut self) -> Option<&mut Conveyor> {
+        self.conveyor.as_mut()
+    }
+
     /// The conveyor of `[conveyor]`, where the config has one, and the pass of its cycle under way or last run.
     pub fn conveyor(&self) -> Option<(&Conveyor, Option<&Pass>)> {
         self.conveyor.as_ref().map(|c| (c, self.pass.as_ref()))
+    }
+
+    /// Base steps to a profile cycle.
+    pub fn profile_steps(&self) -> u64 {
+        self.n_profile
     }
 
     /// How often the cycle has started its first segment since the controller was made. The segment index
@@ -1833,6 +1938,40 @@ impl Controller {
         self.drive_params_of(k).torque_curve(speed)
     }
 
+    /// What the plan does at its last cycle.
+    pub fn phase(&self) -> Phase {
+        let since = |start: u64| if start == u64::MAX { 0.0 } else { (self.tick - start) as f64 * self.profile_cycle };
+        // At or past the end up to the rounding of a time counted in ticks.
+        let over = |start: u64, duration: f64| since(start) >= duration - 1e-9;
+        match &self.motion {
+            Motion::Idle => Phase::Wait,
+            Motion::Moving { mv, start_tick, tail } if tail.is_none() && over(*start_tick, mv.duration()) => {
+                Phase::Settle
+            }
+            Motion::Moving { .. } | Motion::Following { .. } | Motion::Halting { .. } => Phase::Move { torque: false },
+            Motion::Trajectory { points, start_tick, .. } => match points.last() {
+                Some(last) if over(*start_tick, last.0) => Phase::Settle,
+                _ => Phase::Move { torque: self.cycle_time_optimal },
+            },
+            Motion::Dwell { .. } if self.gripping.is_some() => Phase::Gripper,
+            Motion::Dwell { until_tick: u64::MAX } => Phase::Wait,
+            Motion::Dwell { .. } => Phase::Dwell,
+            Motion::Held { .. } => Phase::Wait,
+            Motion::Pressing { .. } => Phase::Press,
+            Motion::Conveyor => match (&self.conveyor, &self.pass) {
+                (Some(_), Some(pass)) if self.clock < pass.start => Phase::Wait,
+                (Some(conveyor), Some(pass)) if conveyor.gripping(pass, self.clock).is_some() => Phase::Gripper,
+                _ => Phase::Move { torque: false },
+            },
+            Motion::Cam { .. } => Phase::Master,
+        }
+    }
+
+    /// The plan's speed and acceleration, before input shaping.
+    pub fn planned_rates(&self) -> (&[f64], &[f64]) {
+        (&self.raw_vel, &self.raw_acc)
+    }
+
     /// How far a dwell of the cycle has run, from 0 to 1; `None` outside a dwell.
     pub fn dwell_progress(&self) -> Option<f64> {
         let (Motion::Dwell { until_tick }, Some(_)) = (&self.motion, self.cycle) else { return None };
@@ -1845,6 +1984,180 @@ impl Controller {
     /// and the payload counts as held or let go when the gripper is done, its mass taken over meanwhile
     /// (`payload_share`); without, at once.
     fn arrive(&mut self, i: usize, tick: u64) -> Motion {
+        let s = &self.segments[i];
+        if let (Some(_), Some(f)) = (&s.press, &self.force_control) {
+            self.pressing.begin();
+            return Motion::Pressing { from: self.set_pos[f.axis], speed: 0.0, held: None };
+        }
+        if s.contact_error().is_some() {
+            // At the target, and no stop on the way.
+            self.stopped(i, false);
+        }
+        self.arrive_done(i, tick)
+    }
+
+    /// Notes how segment `i`'s drive to a stop ended, the tool at its setpoint now.
+    fn stopped(&mut self, i: usize, found: bool) {
+        let before = &self.segments[(i + self.segments.len() - 1) % self.segments.len()].target;
+        let way = |to: &[f64]| to.iter().zip(before).map(|(a, b)| (a - b).powi(2)).sum::<f64>().sqrt();
+        let (travel, max_travel) = (way(&self.tool_now()), way(&self.segments[i].target));
+        let [end, peak] = self.pressing.forces();
+        self.note(press::Pressed { segment: i, force: None, end, peak, travel, max_travel, found });
+    }
+
+    fn note(&mut self, pressed: press::Pressed) {
+        self.pressed.retain(|p| p.segment != pressed.segment);
+        self.pressed.push(pressed);
+    }
+
+    /// Where the drives' encoders have the tool.
+    fn tool_now(&self) -> Vec<f64> {
+        self.set_pos.iter().zip(&self.tool_error).map(|(set, off)| set - off).collect()
+    }
+
+    /// What each segment that presses or drives to a stop came to on its last pass.
+    pub fn pressed(&self) -> &[press::Pressed] {
+        &self.pressed
+    }
+
+    /// Whether the setpoint is not what the tool is to follow: while a segment presses, and on the way to and at a stop.
+    pub fn gives_way(&self) -> bool {
+        let segment = self.cycle.and_then(|i| self.segments.get(i));
+        matches!(self.motion, Motion::Pressing { .. })
+            || segment.is_some_and(|s| {
+                s.contact_error().is_some() || s.press.is_some() && matches!(self.motion, Motion::Dwell { .. })
+            })
+    }
+
+    /// The phase margin of the force control on the stiffest workpiece its bounds allow, degrees (`press::margin_deg`):
+    /// behind the sensor, a profile cycle to compute and half of one the speed is held for, the fieldbus, what the
+    /// position loop lags without the speed feedforward, and the input shaper's mean delay; the workpiece, the drive
+    /// trains and the servo giving way. `None` without one.
+    pub fn press_margin(&self, machine: &dyn Machine) -> Option<f64> {
+        let f = self.force_control.as_ref()?;
+        let at = &self.segments.iter().find(|s| s.press.is_some())?.target;
+        let sensor = if let press::Source::Sensor { delay, .. } = f.source { delay } else { 0.0 };
+        let p = self.motor_params.iter().min_by(|a, b| a.kv.total_cmp(&b.kv))?;
+        let lag = (1.0 - p.velocity_ff).max(0.0) / p.kv;
+        let shaped = self.shaper_delays(machine, at).0.get(f.axis).copied().unwrap_or(0.0);
+        let cycles = 1.5 + self.fieldbus_delay as f64;
+        let dead = sensor + cycles * self.profile_cycle + lag + shaped;
+        let mut angle = vec![0.0; self.drives.len()];
+        machine.inverse(at, &mut angle);
+        let moves = crate::disturb::jacobian(machine, &angle);
+        let train = crate::disturb::compliance(machine, &angle, f.axis).map_or(0.0, |c| c[f.axis][f.axis]);
+        let fixed = train + 1.0 / f.stiffest;
+        let inertias = rigid_inertias(machine, at);
+        Some(press::margin_deg(f.gain, dead, |w| {
+            // The force on the axis comes to each motor through its travel per radian, and its give back the same way.
+            let mut out = [fixed, 0.0];
+            for ((p, way), inertia) in self.motor_params.iter().zip(&moves[f.axis]).zip(&inertias) {
+                let gives = press::servo_gives([p.kv, p.kp, p.ki], *inertia, w);
+                (0..2).for_each(|i| out[i] += way * way * gives[i]);
+            }
+            out
+        }))
+    }
+
+    /// The force the force control reads, N.
+    fn measured_force(&mut self, f: &press::ForceControl, machine: &dyn Machine) -> f64 {
+        match f.source {
+            press::Source::Sensor { delay, noise } => self.pressing.sensed(delay, noise, self.profile_cycle),
+            press::Source::Current => {
+                // The work of the force on a step along the axis is what the torques above the weight's do on the motors'.
+                let motors = self.drives.len();
+                let (mut state, mut hold) = (Vec::new(), vec![0.0; motors]);
+                machine.equilibrium(&self.set_pos, &mut state, &mut hold);
+                let (h, mut at) = (1e-5, self.set_pos.clone());
+                let (mut ahead, mut behind) = (vec![0.0; motors], vec![0.0; motors]);
+                at[f.axis] += h;
+                machine.inverse(&at, &mut ahead);
+                at[f.axis] -= 2.0 * h;
+                machine.inverse(&at, &mut behind);
+                let each = (0..motors).map(|k| (self.drives[k].torque - hold[k]) * (ahead[k] - behind[k]) / (2.0 * h));
+                f.direction * each.sum::<f64>()
+            }
+        }
+    }
+
+    /// One profile cycle of pressing: the force error as a speed into the workpiece, within the approach speed and the
+    /// axis's acceleration, taken up from the speed the last cycle had, so without a step from the move before it.
+    fn press_on(&mut self, from: f64, speed: f64, held: Option<f64>, machine: &dyn Machine) -> Motion {
+        let (dt, tick) = (self.profile_cycle, self.tick);
+        let Some(i) = self.cycle else { return Motion::Idle };
+        let (Some(order), Some(f)) = (self.segments[i].press.clone(), self.force_control.clone()) else {
+            // A changed config no longer presses here.
+            (self.set_vel, self.set_acc) = (vec![0.0; self.set_vel.len()], vec![0.0; self.set_acc.len()]);
+            return self.arrive_done(i, tick);
+        };
+        let force = self.measured_force(&f, machine);
+        let held = match held {
+            Some(time) => Some(time + dt),
+            None => ((force - order.force).abs() <= f.tolerance).then_some(0.0),
+        };
+        let travel = f.direction * (self.set_pos[f.axis] - from);
+        // The end by the count of the cycles, not by a sum of them that rounding leaves short.
+        let done = held.is_some_and(|t| t >= order.hold - 0.5 * dt);
+        if done || travel >= order.max_travel {
+            self.set_vel.fill(0.0);
+            self.set_acc.fill(0.0);
+            let [end, peak] = self.pressing.forces();
+            self.note(press::Pressed {
+                segment: i,
+                force: Some(order.force),
+                end,
+                peak,
+                travel,
+                max_travel: order.max_travel,
+                found: done,
+            });
+            return self.arrive_done(i, tick);
+        }
+        let most = machine.axes()[f.axis].max_acc * dt;
+        let wanted = (f.gain * (order.force - force)).clamp(-order.approach, order.approach);
+        let next = wanted.clamp(speed - most, speed + most);
+        self.set_pos[f.axis] += f.direction * 0.5 * (speed + next) * dt;
+        self.set_vel[f.axis] = f.direction * next;
+        self.set_acc[f.axis] = f.direction * (next - speed) / dt;
+        Motion::Pressing { from, speed: next, held }
+    }
+
+    /// The torque each drive is held to on the way to a stop and at it: `torque_limit` of its peak about what holds the
+    /// weight here (the S120's torque limits move with its weight compensation alike).
+    fn set_torque_window(&mut self, machine: &dyn Machine) {
+        let limit = self.cycle.and_then(|i| self.segments.get(i)?.stop.as_ref()).map(|s| s.torque_limit);
+        let mut hold = vec![0.0; self.drives.len()];
+        if limit.is_some() {
+            machine.equilibrium(&self.set_pos, &mut Vec::new(), &mut hold);
+        }
+        for ((drive, p), hold) in self.drives.iter_mut().zip(&self.motor_params).zip(hold) {
+            drive.torque_window = limit.map(|share| {
+                let room = share * p.peak_torque;
+                [hold - room, hold + room]
+            });
+        }
+    }
+
+    /// Whether a segment that looks for its stop has its setpoint at the target, and the tool still kept from it: it may
+    /// yet come to stand (it swings on the stop), or come loose and arrive.
+    fn kept_back(&self) -> bool {
+        let error = self.cycle.and_then(|i| self.segments.get(i)?.contact_error());
+        error.is_some_and(|error| self.tool_error.iter().any(|e| e.abs() > error))
+    }
+
+    /// Whether the segment under way has met its stop: then it ends here (`arrive_done`).
+    fn at_stop(&mut self) -> Option<usize> {
+        let i = self.cycle?;
+        let error = self.segments.get(i)?.contact_error()?;
+        if !matches!(self.motion, Motion::Moving { .. } | Motion::Trajectory { .. }) {
+            return None;
+        }
+        let at = self.tool_now();
+        self.pressing.stands(&at, &self.tool_error, error, self.profile_cycle).then_some(i)
+    }
+
+    /// Segment `i` is done at `tick`, its force or stop too: see `arrive`.
+    fn arrive_done(&mut self, i: usize, tick: u64) -> Motion {
         let s = &self.segments[i];
         let grip = if s.payload != self.payload_attached { s.grip_ticks } else { 0 };
         if grip == 0 {
@@ -2255,12 +2568,13 @@ impl Controller {
                 // With input shaping the setpoint arrives after the plan. Where the gripper acts or the cycle
                 // dwells, both wait for the setpoint: the tool is not there before.
                 let waits = self.cycle.is_some_and(|i| {
-                    self.segments[i].dwell_ticks > 0 || self.segments[i].payload != self.payload_attached
+                    let s = &self.segments[i];
+                    s.dwell_ticks > 0 || s.payload != self.payload_attached || s.press.is_some()
                 });
                 // The shaper's oldest copy is its whole length old, read between two stored cycles.
                 let lag = if waits { self.shaper_span(machine, &self.set_pos).ceil() } else { 0.0 };
                 let arrival = mv.duration() + lag * dt;
-                self.motion = if t >= arrival && tail.is_none() {
+                self.motion = if t >= arrival && tail.is_none() && !self.kept_back() {
                     match self.cycle {
                         Some(i) => self.arrive(i, tick),
                         None => Motion::Idle,
@@ -2354,6 +2668,12 @@ impl Controller {
                     self.motion = Motion::Dwell { until_tick };
                 }
             }
+            Motion::Pressing { from, speed, held } => self.motion = self.press_on(from, speed, held, machine),
+            Motion::Held { until_tick, then } => {
+                self.set_vel.fill(0.0);
+                self.set_acc.fill(0.0);
+                self.motion = if tick >= until_tick { *then } else { Motion::Held { until_tick, then } };
+            }
             Motion::Trajectory { points, speeds, accelerations, start_tick } => {
                 let start_tick = if start_tick == u64::MAX { tick } else { start_tick };
                 let t = (tick - start_tick) as f64 * dt;
@@ -2364,10 +2684,10 @@ impl Controller {
                     // A cycle segment's path arrives as a move does (see above): the gripper acts and the dwell starts
                     // once the shaped setpoint is there, where the segment waits for it.
                     if let Some(i) = self.cycle {
-                        let waits =
-                            self.segments[i].dwell_ticks > 0 || self.segments[i].payload != self.payload_attached;
+                        let s = &self.segments[i];
+                        let waits = s.dwell_ticks > 0 || s.payload != self.payload_attached || s.press.is_some();
                         let lag = if waits { self.shaper_span(machine, &self.set_pos).ceil() } else { 0.0 };
-                        self.motion = if t >= points[last].0 + lag * dt {
+                        self.motion = if t >= points[last].0 + lag * dt && !self.kept_back() {
                             self.arrive(i, tick)
                         } else {
                             Motion::Trajectory { points, speeds, accelerations, start_tick }
@@ -2399,6 +2719,14 @@ impl Controller {
                 }
             }
         }
+
+        if let Some(i) = self.at_stop() {
+            self.stopped(i, true);
+            self.set_vel.fill(0.0);
+            self.set_acc.fill(0.0);
+            self.motion = self.arrive_done(i, tick);
+        }
+        self.set_torque_window(machine);
 
         // A changed shaper is taken once the plan stands still and the shaper's store holds nothing but where
         // it stands: then the setpoint is the plan, with the old shaper and with the new, and does not step.
@@ -2671,7 +2999,8 @@ impl Controller {
         let (mut pos, mut vel, mut acc) = (vec![0.0; n], vec![0.0; n], vec![0.0; n]);
         let since = |start: u64| (x - start as f64) * dt;
         match &plan.motion {
-            Motion::Idle | Motion::Dwell { .. } => return None,
+            // (Pressing goes by what it feels, which no plan knows: the cycles it has stored are read between.)
+            Motion::Idle | Motion::Dwell { .. } | Motion::Held { .. } | Motion::Pressing { .. } => return None,
             Motion::Moving { mv, start_tick, tail } => {
                 let old = tail.as_ref().map(|(old, start)| (old, since(*start)));
                 move_at(mv, since(*start_tick), old, [&mut pos, &mut vel, &mut acc]);
@@ -2886,11 +3215,13 @@ impl Controller {
             || blending_already
             || segment.dwell_ticks > 0
             || segment.payload != self.payload_attached
+            || segment.press.is_some()
+            || segment.stop.is_some()
         {
             return None;
         }
         let next_index = (i + 1) % self.segments.len();
-        if self.segments[next_index].path.is_some() {
+        if self.segments[next_index].path.is_some() || self.segments[next_index].stop.is_some() {
             return None;
         }
         let next = Move::with_law(
@@ -2906,6 +3237,12 @@ impl Controller {
         if t < current.duration() - lead {
             return None;
         }
+        // Not into a way that is not free: the move ends, and the next one waits.
+        let next = Motion::Moving { mv: next, start_tick: u64::MAX, tail: None };
+        if self.ticks_until_free(machine, &next, self.segments[next_index].dwell_ticks) > 0 {
+            return None;
+        }
+        let Motion::Moving { mv: next, .. } = next else { return None };
         self.cycle = Some(next_index);
         self.passes += (next_index == 0) as u64;
         Some(next)
@@ -2954,21 +3291,33 @@ impl Controller {
             // Planned for the shaped setpoint: the part each axis's mean shaper delay ahead, and its grip and release
             // longer by the shaper's span (see `Conveyor::plan`).
             let shaping = self.shaper_delays(machine, &self.set_pos);
-            let reachable = |pose: &[f64]| in_range(machine, pose);
+            if self.clock < self.pass_wait {
+                return;
+            }
             let Some(conveyor) = &mut self.conveyor else { return };
-            self.pass = conveyor.plan(machine.axes(), self.clock, &self.set_pos, &reachable, &shaping);
-            if self.pass.is_some() {
-                self.passes += 1;
-                self.motion = Motion::Conveyor;
-            } else {
-                // No part can be picked: the cycle ends.
-                self.cycle = None;
+            match conveyor.plan_for(machine, self.clock, &self.set_pos, &shaping) {
+                Planned::Pass(pass) => {
+                    self.pass = Some(pass);
+                    self.passes += 1;
+                    self.motion = Motion::Conveyor;
+                }
+                Planned::Wait(until) => self.pass_wait = until,
+                // The cycle ends.
+                Planned::Nothing => (self.pass, self.cycle) = (None, None),
             }
             return;
+        }
+        // From a stop the way goes on from where the tool stands, not from the setpoint it was kept from.
+        let was = self.pressed.iter().find(|p| p.segment == last && p.force.is_none() && p.found);
+        if was.is_some() && self.segments[last].contact_error().is_some() {
+            self.set_pos = self.tool_now();
         }
         let next = (last + 1) % self.segments.len();
         self.cycle = Some(next);
         self.passes += (next == 0) as u64;
+        if self.segments[next].stop.is_some() {
+            self.pressing.begin();
+        }
         // A path through via points, planned from where the plan stands; were it refused from there (the first segment,
         // from the start pose), the straight move. Timed as fast as the motors allow, the straight way too; refused, as
         // the axis limits time it.
@@ -3000,8 +3349,62 @@ impl Controller {
                 tail: None,
             },
         };
+        let wait = self.ticks_until_free(machine, &self.motion, self.segments[next].dwell_ticks);
+        if wait > 0 {
+            let then = Box::new(std::mem::replace(&mut self.motion, Motion::Idle));
+            self.motion = Motion::Held { until_tick: self.tick + wait, then };
+        }
+    }
+
+    /// How many profile cycles from now `motion`, with the `dwell` after it, has to wait until it keeps
+    /// `profile.min_clearance_m` to every obstacle it waits for (`waits_for`), looked at every `WAY_STEP_S` with the
+    /// machine at rest at each pose. 0 where it need not, or where no start within `LONGEST_WAIT_S` is free: it then goes
+    /// at once, and the check "collision" judges what comes of it.
+    fn ticks_until_free(&self, machine: &dyn Machine, motion: &Motion, dwell: u64) -> u64 {
+        let (obstacles, clearance) = &self.waits_for;
+        if obstacles.is_empty() {
+            return 0;
+        }
+        let duration = match motion {
+            Motion::Moving { mv, .. } => mv.duration(),
+            Motion::Trajectory { points, .. } => points.last().map_or(0.0, |p| p.0),
+            _ => return 0,
+        } + dwell as f64 * self.profile_cycle;
+        let n = self.set_pos.len();
+        let (mut pos, mut vel, mut acc) = (vec![0.0; n], vec![0.0; n], vec![0.0; n]);
+        let (mut state, mut torque) = (Vec::new(), vec![0.0; machine.motors().len()]);
+        let samples = (duration / WAY_STEP_S).ceil() as usize;
+        let way: Vec<(f64, crate::collision::Bodies)> = (0..=samples)
+            .map(|k| {
+                let t = (k as f64 * WAY_STEP_S).min(duration);
+                let out = [&mut pos, &mut vel, &mut acc];
+                match motion {
+                    Motion::Moving { mv, .. } => move_at(mv, t, None, out),
+                    Motion::Trajectory { points, speeds, accelerations, .. } => {
+                        path_at(points, speeds, accelerations.as_deref(), t, self.profile_cycle, out)
+                    }
+                    _ => {}
+                }
+                machine.equilibrium(&pos, &mut state, &mut torque);
+                (t, crate::collision::Bodies::of(machine, &state))
+            })
+            .collect();
+        let mut moved = obstacles.clone();
+        let mut free = |start: f64| {
+            way.iter().all(|(t, bodies)| {
+                moved.iter_mut().for_each(|o| o.move_to(self.clock + start + t));
+                crate::collision::nearest(bodies, &moved).is_none_or(|(_, (_, _, gap))| gap >= *clearance)
+            })
+        };
+        let step = (WAY_STEP_S / self.profile_cycle).round().max(1.0) as u64;
+        let last = (LONGEST_WAIT_S / self.profile_cycle) as u64;
+        (0..=last).step_by(step as usize).find(|k| free(*k as f64 * self.profile_cycle)).unwrap_or(0)
     }
 }
+
+/// How often a way is looked at for `Controller::ticks_until_free`, and the starts tried, s; and the longest wait.
+const WAY_STEP_S: f64 = 0.01;
+const LONGEST_WAIT_S: f64 = 60.0;
 
 /// A path given as poses at times as the controller runs it: a cubic through them, at rest at both ends. With `c2`
 /// the cubic spline whose acceleration is continuous at every point (`c2_speeds`); without, the speed at each point is
@@ -3205,7 +3608,7 @@ fn line_at(from: &[f64], to: &[f64], done: f64, time: f64, [pos, vel, acc]: [&mu
 fn plan_key(motion: &Motion, pass: Option<&Pass>, tick: u64) -> [u64; 4] {
     let at = |start: u64, before: u64| if start == u64::MAX { tick - before } else { start };
     match motion {
-        Motion::Idle | Motion::Dwell { .. } => [0, 0, 0, 0],
+        Motion::Idle | Motion::Dwell { .. } | Motion::Held { .. } | Motion::Pressing { .. } => [0, 0, 0, 0],
         Motion::Moving { start_tick, tail, .. } => {
             [1, at(*start_tick, 0), tail.as_ref().map_or(u64::MAX, |(_, start)| *start), 0]
         }
@@ -3306,7 +3709,7 @@ fn named_axes(machine: &dyn Machine, ids: Option<&toml::Value>, path: &str) -> R
 /// (`profile.shaper_frequency_hz`, `shaper_damping`), the second (`shaper2_frequency_hz`, `shaper2_damping`; half period
 /// 0 at 0 Hz), both of `profile.shaper_type` on `profile.shaper_axes`, following the pose with
 /// `effects.shaper_follows_pose`; then each entry of `profile.shaper_modes` (`frequency_hz`, `damping`, and `type` and
-/// `axes` where it has them), fixed. A value out of its range is refused also with shaping off.
+/// `axes` where it has them), fixed; and with `payload.liquid.shape_moves` the liquid's first mode along x and y. A value out of its range is refused also with shaping off.
 fn shaper_modes(cfg: &Config, machine: &dyn Machine, profile_cycle: f64) -> Result<Option<Vec<ShaperMode>>> {
     let kind_of = |name: Option<&str>, path: &str| {
         name.and_then(shaper::Kind::from_name).ok_or_else(|| ConfigError::Invalid(path.into()))
@@ -3350,13 +3753,28 @@ fn shaper_modes(cfg: &Config, machine: &dyn Machine, profile_cycle: f64) -> Resu
         };
         modes.push(mode(kind, frequency, damping, named_axes(machine, entry.get("axes"), &path)?, None));
     }
-    Ok(cfg.bool("effects.input_shaping")?.then_some(modes))
+    let mut on = cfg.bool("effects.input_shaping")?;
+    // The liquid in the payload (`payload.liquid.shape_moves`), alone where the shaping is off otherwise.
+    if let Some(liquid) = crate::liquid::Liquid::from_config(cfg)?.filter(|l| l.shape_moves) {
+        if !on {
+            modes.clear();
+            modes.resize_with(2, || mode(kind, 0.0, 0.0, vec![false; machine.axes().len()], None));
+        }
+        for (id, first) in ["x", "y"].into_iter().zip(liquid.modes()) {
+            let axes: Vec<bool> = machine.axes().iter().map(|a| a.id == id && a.unit == "m").collect();
+            if axes.contains(&true) {
+                modes.push(mode(kind, first.frequency_hz(), liquid.damping, axes, None));
+                on = true;
+            }
+        }
+    }
+    Ok(on.then_some(modes))
 }
 
 /// The motion law of a config's moves (`profile.shape`, `deceleration_ratio`, and `vertical_axis` with
 /// `up_acceleration_ratio`: an axis id, "-" before it where up is its minus direction, "" for none). The ratios are
 /// shares of the axes' limits, above 0 and at most 1.
-fn motion_law(cfg: &Config, machine: &dyn Machine) -> Result<MotionLaw> {
+pub(crate) fn motion_law(cfg: &Config, machine: &dyn Machine) -> Result<MotionLaw> {
     let shape =
         Shape::from_name(text(cfg, "profile.shape")?).ok_or_else(|| ConfigError::Invalid("profile.shape".into()))?;
     let share = |path: &str| {
@@ -3390,6 +3808,17 @@ pub struct CyclePlan {
     segments: Vec<(Vec<f64>, f64, bool)>,
     /// Per segment how long its dwell or gripper waits for the shaped setpoint, s (`Controller::shaper_span`).
     waits: Vec<f64>,
+}
+
+/// One way of a cycle (`CyclePlan::legs`): its move, the rest after it (s), and whether the payload hangs on the tool on
+/// the way and after it.
+pub struct Leg {
+    pub from: Vec<f64>,
+    pub to: Vec<f64>,
+    pub mv: Move,
+    pub rest: f64,
+    pub carried: bool,
+    pub payload: bool,
 }
 
 impl CyclePlan {
@@ -3436,6 +3865,24 @@ impl CyclePlan {
             }
         }
         Ok(Some(Self { axes: machine.axes().to_vec(), law: motion_law(cfg, machine)?, blend_time, segments, waits }))
+    }
+
+    /// The ways of a pass, each from the segment before's target to its own.
+    pub fn legs(&self) -> Vec<Leg> {
+        let n = self.segments.len();
+        (0..n)
+            .map(|i| {
+                let (from, (to, dwell, payload)) = (&self.segments[(i + n - 1) % n], &self.segments[i]);
+                Leg {
+                    from: from.0.clone(),
+                    to: to.clone(),
+                    mv: Move::with_law(&from.0, to, &self.axes, &self.law),
+                    rest: self.waits[i] + dwell,
+                    carried: from.2,
+                    payload: *payload,
+                }
+            })
+            .collect()
     }
 
     /// The time of a pass in s, once it repeats, with every speed limit `pace` times, every acceleration limit

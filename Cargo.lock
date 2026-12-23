@@ -6363,9 +6363,11 @@ dependencies = [
  "bevy_egui",
  "egui_plot",
  "rfd",
+ "serde",
  "sim-components",
  "sim-core",
  "sim-machines",
+ "sim-netlist",
  "toml",
  "toml_edit",
 ]
@@ -6386,6 +6388,7 @@ version = "1.2.0"
 dependencies = [
  "proptest",
  "serde",
+ "serde_json",
  "sim-core",
  "toml",
 ]

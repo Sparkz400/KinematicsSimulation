@@ -68,6 +68,15 @@ impl Solid {
         self.index.extend(corners);
     }
 
+    /// A flat face with its corners in order, seen from either side.
+    pub fn face(&mut self, corners: &[Vec3]) {
+        let Some((first, rest)) = corners.split_first() else { return };
+        for pair in rest.windows(2) {
+            let n = (pair[0] - first).cross(pair[1] - first).normalize_or(Vec3::Y);
+            self.triangle([*first, pair[0], pair[1]], [n; 3]);
+        }
+    }
+
     /// `other`, turned and moved by `place` (a rotation and a translation), as part of this one.
     pub fn add(&mut self, other: &Solid, place: Transform) {
         let first = self.position.len() as u32;

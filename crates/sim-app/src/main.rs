@@ -41,8 +41,11 @@ use bevy_egui::{
 };
 use look::{Design, Drawn, Solids, Textures};
 use orbit::Orbit;
-use sim_app::model::{Analysis, JobRef, Message, Model};
+use sim_app::design::TakeOver;
+use sim_app::model::{Analysis, Draw, JobRef, Message, Model};
+use sim_app::project::ProjectAction;
 use sim_app::runs::{History, Run, RunKind, Units, trail_until};
+use sim_app::search_views::ViewJob;
 use sim_app::session::{Event, Request, Session, TrailPoint};
 use sim_app::settings::{self, Settings};
 use sim_app::video;
@@ -79,6 +82,8 @@ struct State {
     overlays: ui::Overlays,
     /// The quality is the one the last run left: no weak graphics card lowers it (`stage::suit_card`).
     quality_picked: bool,
+    /// The end of an axis being pulled in the view (`Model::stroke_handles`) and the stroke it has there, m.
+    pull: Option<(sim_app::model::Handle, f64)>,
     /// The tabs shown and the check picked.
     panels: ui::PanelState,
     /// The panels' look is set: once, on the first frame.
@@ -100,6 +105,8 @@ struct State {
     trail_points: Vec<TrailPoint>,
     /// The machine tells a mode to show, and whether the session was last asked to show it.
     has_mode: bool,
+    /// The drawn parts are the recorded line's (`line::Recorded`), not the machine's.
+    line_drawn: bool,
     mode_sent: bool,
     /// The effect (its config path) the compare switch picks, and the run with it switched while compared, drawn
     /// by `ghost_parts`.
@@ -125,6 +132,8 @@ enum Ask {
     Open(String),
     /// The machine of the "New machine" dialog, made when the question is answered.
     New,
+    /// A proposal of the design search or a variant of the project, opened as the machine shown.
+    Proposal(TakeOver),
     Close,
 }
 
@@ -237,10 +246,12 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     model.units = Units { rpm: stored.rpm.unwrap_or(false), mm: stored.mm.unwrap_or(false) };
     model.set_speed(stored.speed.unwrap_or(1.0).clamp(*ui::SPEEDS.start(), *ui::SPEEDS.end()));
-    // `sim-app --catalog DIR`: the catalogue from a directory instead of the compiled-in one. Before a machine file is
-    // opened, which may name parts.
-    if let Some(dir) = args.windows(2).find(|w| w[0] == "--catalog").map(|w| &w[1])
-        && let Err(e) = sim_components::catalog::use_directory(std::path::Path::new(dir))
+    // `sim-app --catalog DIR`: the catalogue from a directory instead of the compiled-in one, `--catalog-extra DIR` the
+    // company's own parts over it. Before a machine file is opened, which may name parts.
+    let folder = |option: &str| args.windows(2).find(|w| w[0] == option).map(|w| std::path::Path::new(&w[1]));
+    if let (dir, own) = (folder("--catalog"), folder("--catalog-extra"))
+        && (dir.is_some() || own.is_some())
+        && let Err(e) = sim_components::catalog::use_directories(dir, own)
     {
         eprintln!("{}", model.tr.tr_arg(e.key(), e.detail()));
         std::process::exit(2);
@@ -334,9 +345,10 @@ fn restore(model: &mut Model, stored: &Settings) {
 
 /// What is saved of the window's state, when it changes (`save_settings`).
 fn settings_of(state: &State) -> Settings {
-    let model = &state.model;
+    // What a lesson shows is not the user's.
+    let model = state.model.own();
     Settings {
-        lang: Some(model.lang.to_string()),
+        lang: Some(state.model.lang.to_string()),
         light: Some(state.panels.light),
         quality: Some(state.overlays.quality.id().to_string()),
         view_controls: Some(state.overlays.controls),
@@ -405,6 +417,7 @@ fn add_app(app: &mut App, model: Model) {
             moved: false,
             overlays: ui::Overlays::default(),
             quality_picked: false,
+            pull: None,
             panels: ui::PanelState::default(),
             themed: false,
             meshes: MeshSource::default(),
@@ -417,6 +430,7 @@ fn add_app(app: &mut App, model: Model) {
             was_paused: false,
             trail_points: Vec::new(),
             has_mode: false,
+            line_drawn: false,
             mode_sent: false,
             compare_effect: String::new(),
             ghost: None,
@@ -437,6 +451,7 @@ fn add_app(app: &mut App, model: Model) {
             Update,
             (
                 (sync_scene, belt::sync_belts, fill_obstacles, sync_ghost, paint_cad_parts, marks::draw_arrows).chain(),
+                marks::draw_ability,
                 draw_paths,
                 orbit_camera,
                 camera_projection,
@@ -626,6 +641,9 @@ fn load_mesh(asset_server: &AssetServer, mesh: CadFile) -> Handle<WorldAsset> {
 /// The scene the 3D view draws: the newest, or while the timeline is away from it the one recorded last at or
 /// before the timeline's time.
 fn shown<'a>(model: &'a Model, recorded: &'a VecDeque<(f64, Scene)>, timeline: ui::Timeline) -> &'a Scene {
+    if let Some(line) = model.views.line_scene() {
+        return line;
+    }
     let Some(time) = timeline.time else { return &model.scene };
     let after = recorded.partition_point(|(t, _)| *t <= time);
     recorded.get(after.saturating_sub(1)).map_or(&model.scene, |(_, scene)| scene)
@@ -634,6 +652,9 @@ fn shown<'a>(model: &'a Model, recorded: &'a VecDeque<(f64, Scene)>, timeline: u
 /// The colour of the `index`-th part of `scene` in the load view (`ui::load_color`), where that is switched on.
 fn load_color(state: &State, scene: &Scene, index: usize) -> Option<Color> {
     let id = scene.parts[index].id;
+    if state.model.views.line_shown {
+        return None;
+    }
     let nth = scene.parts[..index].iter().filter(|p| p.id == id).count();
     state.overlays.load.then(|| ui::load_color(&state.model, id, nth)).flatten().map(palette)
 }
@@ -660,6 +681,7 @@ fn paint_cad_parts(
         let coloured = part.heat.is_some()
             || part.highlight != 0.0
             || state.overlays.xray
+            || state.model.lit(part.id)
             || load_color(&state, scene, *index).is_some();
         for entity in children.iter_descendants(root) {
             let Ok((mut material, vendor)) = meshes.get_mut(entity) else { continue };
@@ -710,14 +732,22 @@ fn draw_paths(state: Res<State>, mut gizmos: Gizmos, mut wide: Gizmos<PathGizmos
             gizmos.grid(flat, cells, Vec2::splat(step), palette(ui::dim()).with_alpha(0.7));
         }
     }
-    // Where each axis takes the tool, from its lower to its upper limit.
-    if state.overlays.travel {
+    // The rest is the machine's, which a line shown hides.
+    let line = state.model.views.line_shown;
+    if state.overlays.travel && !line {
         for (_, line) in &state.model.session.travel {
             gizmos.linestrip(line.iter().map(|p| to_bevy(*p)), TRAVEL);
             for end in [line[0], line[line.len() - 1]] {
                 gizmos.sphere(Isometry3d::from_translation(to_bevy(end)), 0.008, TRAVEL);
             }
         }
+    }
+    // The ends of the axes to pull their strokes by, and how far the one pulled goes.
+    for handle in state.model.stroke_handles().into_iter().filter(|_| !line) {
+        let pulled = state.pull.as_ref().filter(|(h, _)| h.axis == handle.axis).map(|p| p.1);
+        let end = to_bevy(handle.end(pulled.unwrap_or(handle.stroke)));
+        gizmos.line(to_bevy(handle.from), end, palette(ui::ACTUAL));
+        gizmos.sphere(Isometry3d::from_translation(end), 0.022, palette(ui::ACTUAL));
     }
     let scene = shown(&state.model, &state.recorded, state.timeline);
     // The part's own box, a little larger so that it shows around it. A CAD part's box is the size the scene gives
@@ -741,7 +771,7 @@ fn draw_paths(state: Res<State>, mut gizmos: Gizmos, mut wide: Gizmos<PathGizmos
     }
     // The obstacles' edges, over their translucent faces (`fill_obstacles`), red while a part touches one, and the
     // clearance to the nearest as a line (its value is a label, `panels`).
-    for obstacle in &scene.obstacles {
+    for obstacle in scene.obstacles.iter().filter(|o| !o.away) {
         let (centre, size) = (to_bevy(obstacle.aabb.centre), to_bevy(obstacle.aabb.size).abs());
         let colour = palette(if obstacle.contact { ui::LIMIT } else { ui::dim() });
         gizmos.cube(Transform::from_translation(centre).with_scale(size), colour.with_alpha(0.6));
@@ -1072,13 +1102,24 @@ fn sync_scene(
         let next = time + clock.delta_secs_f64() * timeline.speed;
         (timeline.time, timeline.playing) = (Some(next.min(*end)), next < *end);
     }
+    if state.model.views.line_shown {
+        state.model.views.recorded.iter_mut().for_each(|r| r.play(clock.delta_secs_f64()));
+    }
+    if state.model.views.line_shown != state.line_drawn {
+        // The machine or the line in its place: drawn and framed anew.
+        state.line_drawn = !state.line_drawn;
+        state.part_ids.clear();
+        state.panels.part = None;
+    }
     let scene = shown(&state.model, &state.recorded, state.timeline);
     let ids: Vec<&'static str> = scene.parts.iter().map(|p| p.id).collect();
     // Nothing is drawn before the panels have been laid out once: the camera is fitted to the view they leave.
     if state.view_rect[2] <= state.view_rect[0] {
         return;
     }
-    let source = MeshSource::of(&state.model);
+    // A recorded line may be of several configs, so its parts are drawn as boxes, not as the machine's CAD meshes.
+    let line = state.model.views.line_shown;
+    let source = if line { MeshSource::default() } else { MeshSource::of(&state.model) };
     if ids != state.part_ids || source != state.meshes {
         // The parts changed order, or one came or went (the payload), or it is another machine or config file.
         // The drawn parts stay, matched again by id and by how many of that id came before (the second
@@ -1130,7 +1171,7 @@ fn sync_scene(
                 scene.parts.iter().flat_map(corners).fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), wider);
             // The camera frames the parts wherever the axes take them (`Session::reach`): a lift that starts low rises
             // out of the start's box.
-            let reach = &state.model.session.reach;
+            let reach = if line { &Vec::new() } else { &state.model.session.reach };
             state.outline = scene.parts.iter().chain(reach).flat_map(corners).filter(|c| c.is_finite()).collect();
             let floor = stand::floor(&scene.parts, reach);
             // What the machine could reach below its own floor is not framed.
@@ -1141,7 +1182,7 @@ fn sync_scene(
             if let Some(old) = state.stand.take() {
                 commands.entity(old).despawn();
             }
-            let beams = stand::beams(&scene.parts, reach, floor);
+            let beams = if line { Vec::new() } else { stand::beams(&scene.parts, reach, floor) };
             if !beams.is_empty() {
                 state.outline.extend(beams.iter().flat_map(|(at, size)| [*at - *size / 2.0, *at + *size / 2.0]));
                 let bundle = (Mesh3d(meshes.add(stand::mesh(&beams))), MeshMaterial3d(stage.stand.clone()));
@@ -1193,7 +1234,9 @@ fn sync_scene(
         };
         // A meaning colour (heat, load, belt tension) is drawn as matt paint on every part: on metal the same colour
         // would read differently on a profile than on a motor.
-        let meaning = bad.or(load).or((part.heat.is_some() || part.highlight != 0.0).then(|| part_color(part)));
+        // Cyan: what the lesson under way speaks of.
+        let lit = state.model.lit(part.id).then(|| part_color(part).mix(&palette(ui::ACTUAL), 0.7));
+        let meaning = bad.or(lit).or(load).or((part.heat.is_some() || part.highlight != 0.0).then(|| part_color(part)));
         let finish = match meaning {
             Some(_) => look::MEANING,
             None => look::finish(part, design.unwrap_or_else(|| look::design(part, &[]))),
@@ -1261,8 +1304,10 @@ fn fill_obstacles(
     }
     for (obstacle, (entity, material)) in scene.obstacles.iter().zip(faces.iter()) {
         if let Ok(mut transform) = transforms.get_mut(*entity) {
+            // One off its belt is not there.
+            let there = if obstacle.away { 0.0 } else { 1.0 };
             *transform = Transform::from_translation(to_bevy(obstacle.aabb.centre))
-                .with_scale(to_bevy(obstacle.aabb.size).abs());
+                .with_scale(to_bevy(obstacle.aabb.size).abs() * there);
         }
         let color = palette(if obstacle.contact { ui::LIMIT } else { ui::dim() }).with_alpha(0.22);
         if materials.get(material).is_some_and(|m| m.base_color != color)
@@ -1323,6 +1368,32 @@ fn orbit_camera(
     if buttons.just_pressed(MouseButton::Left) {
         *pressed_at = window.cursor_position().filter(|_| over_view);
     }
+    // While the machine is built on, the end of an axis's travel can be taken (within 14 pixels) and pulled along it; let
+    // go, the machine has the stroke.
+    if buttons.just_pressed(MouseButton::Left)
+        && let Some(at) = pressed_at.as_ref().copied()
+    {
+        let seen = |p: [f64; 3]| on_screen(lens, seen_from, &state, to_bevy(p)).map(|s| s.distance(at));
+        let near = state.model.stroke_handles().into_iter().filter_map(|h| Some((seen(h.to)?, h)));
+        let nearest = near.min_by(|a, b| a.0.total_cmp(&b.0)).filter(|(d, _)| *d < 14.0);
+        state.pull = nearest.map(|(_, h)| (h.clone(), h.stroke));
+        if state.pull.is_some() {
+            *pressed_at = None;
+        }
+    }
+    if let (Some((handle, _)), Some(at)) = (state.pull.clone(), window.cursor_position())
+        && let Some(ray) = ray_at(lens, seen_from, &state, at)
+    {
+        let scene = |v: Vec3| [v.x as f64, -v.z as f64, v.y as f64];
+        let stroke = state.model.pulled(&handle, scene(ray.origin), scene(*ray.direction));
+        state.pull = Some((handle, stroke));
+    }
+    if !buttons.pressed(MouseButton::Left)
+        && let Some((handle, stroke)) = state.pull.take()
+        && (stroke - handle.stroke).abs() > 1e-9
+    {
+        draw(&mut state, Draw::Stroke(handle.axis.into(), stroke));
+    }
     // With the path switch on, a target in the view can be taken by its sphere (within 12 pixels) and dragged: the
     // pose follows where the pointer looks, and the camera does not turn.
     if buttons.just_pressed(MouseButton::Left)
@@ -1349,6 +1420,7 @@ fn orbit_camera(
     if buttons.just_released(MouseButton::Left)
         && let (Some(from), Some(at)) = (pressed_at.take(), window.cursor_position())
         && from.distance(at) < 4.0
+        && !state.model.views.line_shown
     {
         // With the path switch on, a click adds a target to the cycle where the pointer looks, and picks nothing.
         if state.panels.place {
@@ -1398,6 +1470,12 @@ fn orbit_camera(
         let ids = &state.part_ids;
         let picked = index.map(|i| (ids[i], ids[..i].iter().filter(|id| **id == ids[i]).count()));
         state.panels.part = picked;
+        // Built on in the view, the carriage clicked is what the next axis goes on.
+        if state.model.drawing.is_some()
+            && let Some(body) = picked.and_then(|part| state.model.body_of(part))
+        {
+            state.model.draw(Draw::Select(Some(body)));
+        }
         match focus {
             Some(Some(part)) => {
                 state.orbit.target = part.translation;
@@ -1499,6 +1577,7 @@ fn moving(state: &State) -> bool {
         || state.recording.is_some()
         || !state.encodings.is_empty()
         || state.model.working()
+        || (state.model.views.line_shown && state.model.views.recorded.as_ref().is_some_and(|r| r.playing))
 }
 
 /// The window's update rate: every frame while it is `busy` (something moves, or input came a moment ago), otherwise
@@ -1612,6 +1691,7 @@ fn panels(
     // The simple mode has one panel, right of the view.
     let simple = state.panels.simple;
     if simple {
+        state.model.poll_lesson();
         state.model.refresh_simple();
         if state.model.simple.start_again {
             actions.push(Action::StartSimple);
@@ -1727,6 +1807,7 @@ fn panels(
                     },
                     compare: (state.ghost.is_some(), &state.compare_effect),
                     recording: state.recording.is_some(),
+                    time: state.timeline.time,
                 };
                 // Within the view: in German in a narrow window its rows ran over the tools panel; now they wrap.
                 let room = egui::vec2((right.left() - left.right() - 36.0).max(100.0), ui.available_height());
@@ -1739,7 +1820,8 @@ fn panels(
     });
     // The timeline floats over the view's bottom edge, once there is a scene to go back to.
     let span = state.recorded.front().zip(state.recorded.back()).map(|((first, _), (last, _))| (*first, *last));
-    let span = span.filter(|_| !simple);
+    let line = state.model.views.line_shown;
+    let span = span.filter(|_| !simple && !line);
     let timeline = span.filter(|_| !recording).map(|span| {
         let width = (right.left() - left.right() - 36.0).max(100.0);
         let area = egui::Area::new("timeline".into())
@@ -1831,11 +1913,16 @@ fn panels(
         (0, middle, state.model.tr.tr_arg("ui-clearance", &format!("{:.1}", gap * 1e3)))
     });
     // Each axis's limits at the ends of its travel (`draw_paths`), with the axis's name and unit.
-    let travel = state.model.session.travel.iter().filter(|_| state.overlays.travel).flat_map(|(i, line)| {
+    let travel = state.model.session.travel.iter().filter(|_| state.overlays.travel && !line).flat_map(|(i, line)| {
         let axis = &state.model.session.axes[*i];
         let name = state.model.tr.tr(axis.key);
         [(line[0], axis.min), (line[line.len() - 1], axis.max)]
             .map(|(end, limit)| (2, to_bevy(end), format!("{name} {limit:.3} {}", axis.unit)))
+    });
+    // Each stroke that can be pulled, the one pulled as it would be.
+    let strokes = state.model.stroke_handles().into_iter().filter(|_| !line).map(|h| {
+        let stroke = state.pull.as_ref().filter(|(p, _)| p.axis == h.axis).map_or(h.stroke, |p| p.1);
+        (0, to_bevy(h.end(stroke)), format!("{} {stroke:.3} {}", h.axis, "m"))
     });
     // Each label where its point is seen, if that is in the view.
     let view = egui::Rect::from_min_max(egui::pos2(view_left, view_top), egui::pos2(view_right, view_bottom));
@@ -1846,6 +1933,7 @@ fn panels(
         .chain(ghost)
         .chain(clearance)
         .chain(travel)
+        .chain(strokes)
         // The values are the expert's: no layperson's figures.
         .filter(|_| !simple)
         .enumerate()
@@ -1945,21 +2033,26 @@ fn panels(
         let redo = ctx.input_mut(|i| {
             i.consume_key(command | egui::Modifiers::SHIFT, egui::Key::Z) || i.consume_key(command, egui::Key::Y)
         });
+        // The schematic's own steps while it is open.
+        let drawing = state.model.drawing.is_some();
         if redo {
-            actions.push(Action::Redo);
+            actions.push(if drawing { Action::Draw(Draw::Redo) } else { Action::Redo });
         } else if ctx.input_mut(|i| i.consume_key(command, egui::Key::Z)) {
-            actions.push(Action::Undo);
+            actions.push(if drawing { Action::Draw(Draw::Undo) } else { Action::Undo });
         }
     }
     if let Some(ask) = &state.ask {
         let key = match ask {
             Ask::Machine(_) => "ui-unsaved-machine",
-            Ask::Open(_) | Ask::New => "ui-unsaved-open",
+            Ask::Open(_) | Ask::New | Ask::Proposal(_) => "ui-unsaved-open",
             Ask::Close => "ui-unsaved-close",
         };
         ui::unsaved(ctx, &state.model, key, &mut actions);
     } else {
         ui::new_machine(ctx, &state.model, &mut actions);
+        let [x0, y0, x1, y1] = state.view_rect;
+        let view = egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1));
+        ui::schematic::window(ctx, &state.model, view, &mut actions);
     }
 
     for action in actions {
@@ -1970,6 +2063,39 @@ fn panels(
             Action::Machine(entry) => switch_machine(state, entry),
             Action::NewMachine if model.dirty() => state.ask = Some(Ask::New),
             Action::NewMachine => new_machine(state),
+            Action::Draw(what) => draw(state, what),
+            Action::OpenAssembly(carrier, upright) => {
+                let picked = rfd::FileDialog::new().add_filter("toml", &["toml"]).pick_file();
+                match picked.map(std::fs::read_to_string) {
+                    Some(Ok(part)) => draw(state, Draw::Insert(part, carrier, upright)),
+                    Some(Err(e)) => model.messages.push(("ui-file-unreadable", e.to_string())),
+                    None => {}
+                }
+            }
+            Action::SaveAssembly(axis) => {
+                let part = model.drawing.as_ref().map(|d| sim_app::schematic::assembly(&d.text, &axis));
+                match part {
+                    Some(Ok(part)) => {
+                        if let Some(path) = save_path("toml", "toml", &format!("axis-{axis}.toml")) {
+                            match sim_core::files::write_atomic(&path, &part) {
+                                Ok(()) => model.messages.push(("schematic-axis-kept", path.display().to_string())),
+                                Err(e) => model.messages.push(("ui-export-failed", format!("{}: {e}", path.display()))),
+                            }
+                        }
+                    }
+                    Some(Err(e)) => model.messages.push(e),
+                    None => {}
+                }
+            }
+            Action::TakeOver(what @ (TakeOver::Proposal(_) | TakeOver::Variant(_))) => {
+                if model.dirty() && !(simple && model.only_sliders()) {
+                    state.ask = Some(Ask::Proposal(what));
+                } else {
+                    open_proposal(state, what);
+                }
+            }
+            Action::Project(action) => project(model, action),
+            Action::TakeOver(what) => model.take_over(what),
             Action::Undo => model.undo(),
             Action::Redo => model.redo(),
             Action::Answer(answer) => {
@@ -1988,6 +2114,7 @@ fn panels(
                         Ask::Machine(entry) => switch_machine(state, entry),
                         Ask::Open(path) => open_file(state, &path),
                         Ask::New => new_machine(state),
+                        Ask::Proposal(what) => open_proposal(state, what),
                         Ask::Close => {
                             exit.write(AppExit::Success);
                         }
@@ -2027,6 +2154,10 @@ fn panels(
             Action::Panels(panels) => {
                 // Another theme is put in place next frame.
                 state.themed &= panels.light == state.panels.light;
+                if !panels.simple {
+                    end_lesson(state);
+                }
+                let model = &mut state.model;
                 if panels.simple != state.panels.simple {
                     model.show_simple(panels.simple);
                     // The view has another size, and the simple mode no switches for the timeline, the mode shown and
@@ -2116,6 +2247,26 @@ fn panels(
                     model.export_report(&path.display().to_string());
                 }
             }
+            Action::ExportCad => {
+                let picked = rfd::FileDialog::new()
+                    .add_filter("STEP", &["step", "stp"])
+                    .add_filter("GLB", &["glb"])
+                    .set_file_name(format!("{}.step", model.entry.id))
+                    .save_file();
+                if let Some(path) = picked {
+                    model.export_cad(&path.display().to_string());
+                }
+            }
+            Action::ExportLinear(friction) => {
+                let picked = rfd::FileDialog::new()
+                    .add_filter("MATLAB", &["m"])
+                    .add_filter("py", &["py"])
+                    .set_file_name("model.m")
+                    .save_file();
+                if let Some(path) = picked {
+                    model.export_linear(&path.display().to_string(), friction);
+                }
+            }
             Action::TuningAxis(axis) => model.tuning_axis = axis,
             Action::RunTuning => model.run_tuning(model.tuning_axis),
             Action::CloseTuning => model.tuning = None,
@@ -2125,6 +2276,12 @@ fn panels(
             Action::Cancel(job) => model.cancel_job(job),
             Action::ApplyOptimised => model.apply_optimised(),
             Action::UseCandidate(row) => model.use_candidate(row),
+            Action::ShowLine(shown) => model.views.line_shown = shown && model.views.recorded.is_some(),
+            Action::PlayLine(time, playing) => {
+                if let Some(r) = &mut model.views.recorded {
+                    (r.time, r.playing) = (time.clamp(0.0, r.length()), playing);
+                }
+            }
             Action::RunView(kind) => model.views.start(kind, model.entry, &model.config, &model.inputs),
             Action::OpenConfig(dialog) => {
                 if let Some(path) = config_path(model, dialog, false, &model.inputs.config_file) {
@@ -2156,6 +2313,16 @@ fn panels(
             }
             Action::TraceBands => model.trace_bands(),
             Action::Dial(i, value) => model.set_dial(i, value),
+            Action::Lesson(Some(i)) => {
+                model.start_lesson(i, state.overlays.ability);
+                show_lesson(state);
+            }
+            Action::Lesson(None) => end_lesson(state),
+            Action::LessonStep(i) => {
+                model.lesson_step(i);
+                show_lesson(state);
+            }
+            Action::LessonValue(value) => model.lesson_value(value),
             Action::Broken(i, broken) => model.set_broken(i, broken),
             Action::StartSimple => {
                 forget_run(state);
@@ -2175,7 +2342,12 @@ fn switch_machine(state: &mut State, entry: &'static sim_core::MachineEntry) {
     if state.panels.simple {
         state.model.show_simple(true);
     }
-    // Forget the drawn parts, so the camera frames the new machine; its scenes start anew, live.
+    show_anew(state);
+}
+
+/// Another machine is shown: forgets the drawn parts, so that the camera frames it; its scenes start anew, live.
+fn show_anew(state: &mut State) {
+    state.model.views.line_shown = false;
     state.part_ids.clear();
     forget_run(state);
     state.panels.part = None;
@@ -2184,15 +2356,32 @@ fn switch_machine(state: &mut State, entry: &'static sim_core::MachineEntry) {
     state.recorded.clear();
 }
 
+/// A step of the lesson under way is shown: its machine, seen from where the step looks, with what it draws at the tool.
+fn show_lesson(state: &mut State) {
+    let Some(course) = &state.model.course else { return };
+    let step = &course.lesson.step[course.step];
+    let (camera, ability) = (step.camera, step.ability());
+    show_anew(state);
+    state.overlays.ability = ability;
+    if let Some([yaw, pitch]) = camera {
+        (state.orbit.yaw, state.orbit.pitch) = (yaw.to_radians(), pitch.to_radians());
+    }
+    state.fit = true;
+}
+
+/// The lesson under way, if one is, ends: the user's machine is back, and what the view drew.
+fn end_lesson(state: &mut State) {
+    let Some(before) = state.model.course.as_ref().map(|c| c.ability_before) else { return };
+    state.model.end_lesson();
+    state.overlays.ability = before;
+    show_anew(state);
+}
+
 /// Opens the config or machine file `path`, forgetting the drawn parts so that the camera frames the machine as the
 /// file sets it up (another machine, where the file is of one).
 fn open_file(state: &mut State, path: &str) {
     state.model.open_config(path);
-    state.part_ids.clear();
-    state.panels.part = None;
-    forget_run(state);
-    go_live(state);
-    state.recorded.clear();
+    show_anew(state);
 }
 
 /// Makes and opens the machine of the "New machine" dialog, which closes where it opened; the camera frames it as
@@ -2201,11 +2390,49 @@ fn new_machine(state: &mut State) {
     let Some(form) = state.model.inputs.new_machine.clone() else { return };
     if state.model.new_machine(&form) {
         state.model.inputs.new_machine = None;
-        state.part_ids.clear();
-        state.panels.part = None;
-        forget_run(state);
-        go_live(state);
-        state.recorded.clear();
+        show_anew(state);
+    }
+}
+
+/// A change of the schematic; where it makes another machine, the view starts over with it.
+fn draw(state: &mut State, what: Draw) {
+    if state.model.draw(what) {
+        show_anew(state);
+    }
+}
+
+/// What the project tab asks for (`sim_app::project`); the system's dialogs hold up the window until they are closed.
+fn project(model: &mut Model, action: ProjectAction) {
+    match action {
+        ProjectAction::Pick => {
+            if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                model.inputs.project.folder = folder.display().to_string();
+            }
+        }
+        ProjectAction::New => model.new_project(),
+        ProjectAction::Add => {
+            if model.add_to_project() {
+                model.views.start(ViewJob::Project, model.entry, &model.config, &model.inputs);
+            }
+        }
+        ProjectAction::Status(i, status) => model.set_variant_status(i, status),
+        ProjectAction::Offer(i) => {
+            let dialog = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).add_filter("HTML", &["html"]);
+            if let Some(path) = dialog.set_file_name("offer.pdf").save_file() {
+                model.write_offer(i, &path.display().to_string());
+            }
+        }
+    }
+}
+
+/// Opens a proposal of the design search or a variant of the project in place of the machine shown.
+fn open_proposal(state: &mut State, what: TakeOver) {
+    if state.model.open_proposal(what) {
+        state.panels.look.task = false;
+        if state.panels.simple {
+            state.model.show_simple(true);
+        }
+        show_anew(state);
     }
 }
 
@@ -2240,6 +2467,7 @@ fn on_close_request(
     if requests.read().count() == 0 {
         return;
     }
+    end_lesson(&mut state);
     if state.model.dirty() && !(state.panels.simple && state.model.only_sliders()) {
         state.ask = Some(Ask::Close);
     } else {
@@ -2373,7 +2601,7 @@ fn config_path(model: &Model, dialog: bool, save: bool, start: &str) -> Option<S
     let mut files = rfd::FileDialog::new().add_filter("toml", &["toml"]);
     // Machine files may be JSON (docs/machine-files.md); a config is saved as TOML.
     if !save {
-        files = files.add_filter("json", &["json"]);
+        files = files.add_filter("json", &["json"]).add_filter("urdf", &["urdf"]);
     }
     if let Some(folder) = typed.parent().filter(|folder| folder.is_dir()) {
         files = files.set_directory(folder);
@@ -2510,6 +2738,7 @@ fn developer_hooks(
                 trail,
                 tube: has("tube"),
                 tool_view: has("toolview"),
+                ability: sim_components::ability::Quantity::ALL.into_iter().find(|q| has(q.key())),
                 controls: has("controls"),
                 triad: has("triad"),
                 grid: has("grid"),
@@ -2535,6 +2764,8 @@ fn developer_hooks(
                 ("cycle", ui::ToolTab::Cycle),
                 ("effects", ui::ToolTab::EffectViews),
                 ("search", ui::ToolTab::Search),
+                ("design", ui::ToolTab::Design),
+                ("project", ui::ToolTab::Project),
                 ("path", ui::ToolTab::Path),
                 ("trace", ui::ToolTab::Trace),
                 ("sweep", ui::ToolTab::Sweep),
@@ -2663,7 +2894,6 @@ fn developer_hooks(
                 kinds.push(Analysis::Cycle);
             }
             // The search tab's ratio sweep and kinematics comparison (of a task file), the path tab's move maps.
-            use sim_app::search_views::ViewJob;
             let mut views = Vec::new();
             if asked("SIM_APP_RATIO").is_some() {
                 views.push(ViewJob::Sweep);

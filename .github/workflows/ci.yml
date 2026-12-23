@@ -439,6 +439,17 @@ jobs:
       - name: FMU check helpers
         if: ${{ !cancelled() }}
         run: python -m unittest tools/test_check_fmu.py -v
+      # The Asset Administration Shell against the IDTA's test tool and its submodel templates.
+      - name: Administration shell
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          pip install aas-test-engines==1.0.3
+          cli=target/release/sim-cli
+          $cli aas single-axis --motor 1FK2104-5AK --shell examples/shell.toml --out axis.aasx
+          $cli aas t-gantry --config crates/machine-t-gantry/exct-30.toml --fmi 3 --shell examples/shell.toml --out gantry.aasx
+          $cli aas delta-d3 --lang de --shell examples/shell.toml --out delta.aasx
+          python tools/aas/check_shell.py axis.aasx gantry.aasx delta.aasx
       # STEP reading needs OpenCascade (cadquery-ocp); the FreeCAD macro's test skips without FreeCAD. The tests find
       # the sim-cli built above in target/release.
       - name: CAD mass tests
@@ -446,7 +457,7 @@ jobs:
         shell: bash
         run: |
           pip install cadquery-ocp==8.0.1.1.0
-          python -m unittest discover -s tools/cad -p test_cadmass.py -v
+          python -m unittest discover -s tools/cad -p 'test_cad*.py' -v
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ !cancelled() }}
         with:

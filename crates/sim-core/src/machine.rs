@@ -550,6 +550,12 @@ pub trait Machine: Send {
     /// the friction and losses that change with it.
     fn set_part_temperatures(&mut self, _rises: &[f64]) {}
 
+    /// Puts counterweights, gas springs and springs on the axes (`[[balancer]]`), once, right after the build. `Err` names
+    /// the key that does not fit the machine; by default it takes none.
+    fn set_balance(&mut self, _items: Vec<crate::balance::Balancer>) -> Result<(), String> {
+        Err("effects.balancer".into())
+    }
+
     /// The parts of the machine that can fail (fault injection, `[[fault]]` of a config): each with the id a fault
     /// names it by, the kinds of failure the machine models for it, and the effect switch it needs. None by default.
     fn fault_parts(&self) -> Vec<FaultPart> {

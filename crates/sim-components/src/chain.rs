@@ -14,6 +14,7 @@
 
 use crate::joint::RotaryJoint;
 use crate::mech::ThermalFeedback;
+use sim_core::balance::{Balance, Balancer};
 use sim_core::{
     AxisInfo, ENERGY_PARTS, FRICTION_SIGNALS, FrameMomentum, FrictionContact, LOSS_PREFIX, Machine, MotorInfo,
     RatingCheck, Scene, SignalInfo, TORQUE_PARTS, ThermalPart,
@@ -772,6 +773,7 @@ pub struct JointMachine<M: Mechanism> {
     push_jacobian: std::sync::Mutex<(Vec<f64>, Vec<f64>)>,
     /// `Machine::take_fault_energy`.
     fault_energy: f64,
+    balance: Balance,
 }
 
 /// How far (m or rad) the joints may move before the push's Jacobian is worked out again (`push_on_joints`).
@@ -831,7 +833,22 @@ impl<M: Mechanism> JointMachine<M> {
             push: Vec::new(),
             push_jacobian: std::sync::Mutex::new((Vec::new(), Vec::new())),
             fault_energy: 0.0,
+            balance: Balance::default(),
         }
+    }
+
+    /// The balancers (`[[balancer]]`) in the driven joints' mass matrix (`all` wide) and load at q: their inertia, the
+    /// counterweights the joint carries along, their force and, at the speeds qd, their friction.
+    /// shortcut: a spring's own rate is not in the held modes (`coupled_modes`); it is some N/mm beside a drive's N/um.
+    fn add_balance(&self, q: &[f64], mass: &mut [f64], bias: &mut [f64], all: usize) {
+        for k in 0..if self.balance.is_empty() { 0 } else { self.n() } {
+            mass[k * all + k] += self.balance.inertia(k) + self.balance.carried(k);
+            bias[k] -= self.balance.force(k, q[k]);
+        }
+    }
+    /// The balancers' friction on joint k.
+    fn balance_drag(&self, k: usize, q: &[f64], qd: &[f64]) -> f64 {
+        if self.balance.is_empty() { 0.0 } else { self.balance.drag(k, q[k], qd[k]) }
     }
 
     /// What the machine works out from the mechanism once, after a fault changed that.
@@ -1147,6 +1164,7 @@ impl<M: Mechanism> JointMachine<M> {
         if p == 0 {
             let (mut mass, mut bias) = (vec![0.0; n * n], vec![0.0; n]);
             self.mechanism.dynamics(q, qd, &mut mass, &mut bias);
+            self.add_balance(q, &mut mass, &mut bias, n);
             return (mass, bias);
         }
         let rest = |x: &[f64]| -> Vec<f64> { x.iter().copied().chain(std::iter::repeat_n(0.0, p)).collect() };
@@ -1174,7 +1192,7 @@ impl<M: Mechanism> JointMachine<M> {
         for (k, joint) in self.joints.iter().enumerate() {
             let (j, v) = (&joint.drive, qd[k]);
             let load = (0..n).map(|c| mass[k * n + c] * qdd[c]).sum::<f64>() + bias[k];
-            out[k] = j.shaft.torque(j.ratio() * v) + gear(k, j, load, v);
+            out[k] = j.shaft.torque(j.ratio() * v) + gear(k, j, load, v) + self.balance_drag(k, &q, &qd) / j.ratio();
         }
     }
 
@@ -1183,6 +1201,7 @@ impl<M: Mechanism> JointMachine<M> {
         let all = q.len();
         let (mut mass, mut bias) = (vec![0.0; all * all], vec![0.0; all]);
         self.mechanism.dynamics(q, qd, &mut mass, &mut bias);
+        self.add_balance(q, &mut mass, &mut bias, all);
         (mass, bias)
     }
 
@@ -1241,7 +1260,9 @@ impl<M: Mechanism> JointMachine<M> {
         }
         process.iter_mut().zip(&self.axis_push).for_each(|(p, f)| *p += f);
         let rest: Vec<f64> = (0..n)
-            .map(|k| self.joints[k].drive.output_torque(q[k], qd[k]) - bias[k] + process[k])
+            .map(|k| {
+                self.joints[k].drive.output_torque(q[k], qd[k]) - bias[k] + process[k] - self.balance_drag(k, q, qd)
+            })
             .chain((0..p).map(|i| springs[i] - bias[n + i]))
             .collect();
         let coupling = self.flex_coupling(s);
@@ -1330,7 +1351,7 @@ impl<M: Mechanism> JointMachine<M> {
         let all = q.len();
         let mut kinetic =
             0.5 * (0..all).map(|i| (0..all).map(|j| qd[i] * mass[i * all + j] * qd[j]).sum::<f64>()).sum::<f64>();
-        let mut potential = self.mechanism.potential(&q);
+        let mut potential = self.mechanism.potential(&q) + (0..n).map(|k| self.balance.potential(k, q[k])).sum::<f64>();
         let mut elastic: f64 = (0..n).map(|k| self.joints[k].drive.stop_energy(q[k])).sum::<f64>()
             + self.passive.iter().zip(&q[n..]).map(|((k, _), q)| 0.5 * k * q * q).sum::<f64>();
         // Two-way modes (`FlexCoupling`): d'^T p + 1/2 d'^T M_d d', -d^T Q_g and their springs.
@@ -1398,6 +1419,9 @@ impl<M: Mechanism> JointMachine<M> {
             let (q, qd) = self.all_joints(s);
             powers.push(self.mechanism.loss_power(&q, &qd));
         }
+        if self.balance.has_friction() {
+            powers.push((0..n).map(|k| self.balance_drag(k, q, qd) * qd[k]).sum());
+        }
         Losses { powers, gear_at_rotor }
     }
 
@@ -1421,7 +1445,10 @@ impl<M: Mechanism> JointMachine<M> {
             let parts = [
                 (moving + bias[k] - gravity[k] + j.reflected_inertia() * acc[k]) / i,
                 gravity[k] / i,
-                j.shaft.torque(rotor_speed[k]) + held + losses.gear_at_rotor[k] + j.friction.torque_at(q[k], qd[k]) / i,
+                j.shaft.torque(rotor_speed[k])
+                    + held
+                    + losses.gear_at_rotor[k]
+                    + (j.friction.torque_at(q[k], qd[k]) + self.balance_drag(k, q, qd)) / i,
             ];
             out.extend(parts);
             out.push(torque[k] - parts.iter().sum::<f64>());
@@ -1494,6 +1521,14 @@ impl<M: Mechanism> JointMachine<M> {
         }
         if let Some((id, owner)) = self.mechanism.loss_row() {
             out.push(SignalInfo::new(format!("{LOSS_PREFIX}{id}"), owner, "quantity-damping-power", "W"));
+        }
+        if self.balance.has_friction() {
+            out.push(SignalInfo::new(
+                format!("{LOSS_PREFIX}balancer"),
+                "group-balancer",
+                "quantity-friction-power",
+                "W",
+            ));
         }
         out.extend(ENERGY_PARTS.map(|part| {
             SignalInfo::new(format!("energy.{part}"), "group-energy", &format!("quantity-energy-{part}"), "J")
@@ -1592,7 +1627,7 @@ impl<M: Mechanism> Machine for JointMachine<M> {
         let (q, qd) = self.all_joints(s);
         let spin: Vec<f64> =
             self.rotors(s).1.iter().zip(&self.joints).map(|(w, j)| j.drive.rotor_inertia * w).collect();
-        self.mechanism.frame_momentum(&q, &qd, &spin)
+        self.mechanism.frame_momentum(&q, &qd, &spin).and_then(|f| self.balance.with_weights(f, &q, &qd))
     }
     fn axes(&self) -> &[AxisInfo] {
         &self.axes
@@ -1605,7 +1640,12 @@ impl<M: Mechanism> Machine for JointMachine<M> {
     }
 
     fn rating_checks(&self) -> Vec<RatingCheck> {
-        self.mechanism.rating_checks()
+        self.mechanism.rating_checks().into_iter().chain(self.balance.checks()).collect()
+    }
+    fn set_balance(&mut self, items: Vec<Balancer>) -> Result<(), String> {
+        let joints: Vec<(&str, &str)> = self.joints.iter().map(|j| (j.id, j.unit)).collect();
+        self.balance = Balance::placed(items, &joints)?;
+        Ok(())
     }
     fn cam(&self) -> Option<sim_core::CamMaster> {
         self.mechanism.cam()
@@ -1747,6 +1787,7 @@ impl<M: Mechanism> Machine for JointMachine<M> {
             (m, b, pr, r)
         };
         self.mechanism.dynamics(qa, qda, mass, bias);
+        self.add_balance(qa, mass, bias, all);
         let springs = self.passive_torque(&qa[n..], &qda[n..]);
         self.mechanism.process_torque(q, qd, process);
         // An obstacle's push at the tool acts on the joints beyond the gearboxes, as the process does.
@@ -1766,7 +1807,7 @@ impl<M: Mechanism> Machine for JointMachine<M> {
             if let Some(i) = self.arm_slot(k) {
                 out[i] = j.gearbox.arm(s[2 * n + k], q[k], u).1;
             }
-            rhs[k] = gear.output - bias[k] + j.output_torque(q[k], qd[k]) + process[k];
+            rhs[k] = gear.output - bias[k] + j.output_torque(q[k], qd[k]) + process[k] - self.balance_drag(k, q, qd);
             out[2 * n + k] = s[3 * n + k];
             out[3 * n + k] = rotor_acc;
             out[4 * n + k] = brake_rate;
@@ -2137,9 +2178,12 @@ impl<M: Mechanism> Machine for JointMachine<M> {
     }
 
     fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
-        self.mechanism.fault_parts()
+        self.mechanism.fault_parts().into_iter().chain(self.balance.fault_parts()).collect()
     }
     fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
+        if self.balance.set_fault(part, kind, severity) {
+            return true;
+        }
         let taken = self.mechanism.set_fault(part, kind, severity);
         if taken {
             self.mechanism_changed();
@@ -2320,6 +2364,7 @@ impl<M: Mechanism> Machine for JointMachine<M> {
             let (id, quantity, unit) = m.kind.signal();
             SignalInfo::new(format!("link.{}.{id}", m.link + 1), JOINT_KEYS[m.link], quantity, unit)
         }));
+        out.extend(self.balance.signal_infos());
         self.effect_infos(&mut out);
         out
     }
@@ -2345,6 +2390,9 @@ impl<M: Mechanism> Machine for JointMachine<M> {
         let jerk = if self.mechanism.reads_jerk() { self.joint_jerk(s, torque) } else { vec![0.0; acc.len()] };
         self.mechanism.signals_with_jerk(q, qd, &acc, &jerk, &force, out);
         out.extend_from_slice(self.flex_state(s).0);
+        if !self.balance.is_empty() {
+            self.balance.signals(q, qd, &acc, out);
+        }
     }
     fn effect_signals(&self, s: &[f64], torque: &[f64], out: &mut Vec<f64>) {
         self.view_signals(s, torque, out);

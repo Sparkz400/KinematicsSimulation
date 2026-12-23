@@ -103,6 +103,7 @@ sim-cli COMMAND MACHINE [options]
 | `--out FILE` | Die CSV-Daten in eine Datei schreiben statt auf die Standardausgabe. Die Datei wird neben dem Ziel geschrieben und darüber verschoben, wenn der Befehl sein Ergebnis hat; ein fehlschlagender Befehl lässt eine vorhandene Datei, wie sie war |
 | `--lang en` oder `de` | Sprache der Meldungen. Die Spaltennamen der CSV-Ausgabe werden nicht übersetzt |
 | `--catalog ORDNER` | Liest den Bauteilkatalog aus ORDNER, einer Kopie von [`catalog/`](../../catalog) mit derselben Schemaversion, statt des eingebauten; jede Tabelle des eingebauten Katalogs muss darin sein (eine ältere Kopie, der eine Tabelle fehlt, wird mit dem Dateinamen abgelehnt), und eine Tabelle, der eine Spalte fehlt oder deren Zeile weniger Felder hat als der Kopf, wird mit Dateiname und Spalte oder Zeile abgelehnt. Auch `sim-app` nimmt die Option |
+| `--catalog-extra ORDNER` | Eigene Bauteile über dem Katalog (siehe „Eigene Bauteile“ unten) |
 
 Regeln, über die man leicht stolpert:
 
@@ -392,6 +393,22 @@ Eine unbekannte Artikelnummer wird abgelehnt: `Der Katalog kennt dieses Bauteil 
 
 Die Achse von `exct-30.toml` mit Namen einzusetzen gibt deren eigene Zahlen zurück (der Test `an_axis_by_name_gives_the_numbers_of_the_hand_written_exct_30`): Der neu angepasste Schlitten hat 7,136 kg gegen 7,16 kg in der Datei, die Riemenmasse aus der AT5-Tabelle 97,9 g/m gegen den Schätzwert 0,1 kg/m der Datei.
 
+### Woher die Zahl einer Prüfung kommt
+
+`verdicts --explain` hängt an die Tabelle die Formeln jeder Prüfung an, mit den Zahlen dieses Zyklus und der Herkunft jeder Zahl:
+
+```console
+$ sim-cli verdicts single-axis --explain --lang de
+...
+Wert: sqrt(A / T) = sqrt(0.08863 / 2.202) = 0.2006 N m
+  A = 0.08863 N^2 m^2 s (Moment zum Quadrat, über den Zyklus aufsummiert)
+  T = 2.202 s (Zykluszeit)
+```
+
+Ein Wert ohne Formel, der am simulierten Zyklus abgelesen wurde, sagt das; die Lebensdauer der Verzahnung, eine Summe über das
+Lastkollektiv, hat noch keine. Die App klappt dasselbe unter der oben gewählten Prüfung auf, der Auslegungsbericht führt es auf,
+Python hat es als `explain`, MCP als `explain_checks`.
+
 ## Den leichtesten Motor finden
 
 ```text
@@ -424,7 +441,25 @@ Die Suche fährt den Zyklus der Konfiguration mit jedem Motor des Katalogs, der 
 
 **Stückliste.** `sim-cli parts MASCHINE` listet, was die Konfiguration aus dem Katalog nennt, eine Zeile je Bauteil: `part,part_number,count,maker,mass_kg,table`. Gewicht und Preis gelten für alle Stück zusammen; das Gewicht ist leer, wo der Katalog keines hat (Antriebe, und Riemen, deren Länge keine Konfiguration kennt). `--prices DATEI` fügt den Preis jeder Zeile hinzu und nennt die Summe oder die Bauteile, die in Ihrer Liste fehlen. Dieselbe Tabelle steht im Auslegungsbericht und in der App unter Konfigurationsdatei (beide ohne Preise). Ein Antrieb für zwei Achsen zählt je Motor einmal. Die ausgelieferten Konfigurationen außer der EXCT-30 nennen kein Bauteil, ihre Liste ist leer.
 
-**Eigene Preise.** Das Gewicht ist ein Ersatz; eine eigene Preisliste ersetzt es ([warum keine mitgelieferte Tabelle Preise hat](../catalogue.md#what-stands-in-for-the-price)). Schreiben Sie eine CSV mit der Kopfzeile `part_number,price`, ein Teil je Zeile, `#`-Anmerkungen und Leerzeilen erlaubt, und geben Sie sie als `--prices DATEI` an. Die Artikelnummern sind die Texte, die die Tabelle in den Spalten `motor`, `gearbox`, `drive` und `axis` ausgibt; der Preis ist eine positive Zahl in der Währung Ihrer Wahl (die Datei trägt keine, das Programm gibt keine aus). Der `price` eines Kandidaten ist die Summe über Motor, Getriebe, Antrieb und Achse, jedes mal der Zahl, die die Maschine davon nimmt (drei Motoren kaufen dreimal Motor, Getriebe und Antrieb; ein Motor mit eigenem `[parts.<id>]` kauft seine eigenen, einer mit Werten von Hand keine; die beibehaltene Achse und der Riemen der Konfiguration zählen mit; eine mechanische Achse wie `25-10K3-FDC+FNS25x4` ist ihre Spindel und ihre vier Wagen `FNS25`; mit `--motor-id` nur die Teile dieses Motors), und er besteht nur, wo jedes Teil in Ihrer Liste steht. Mit `--prices` ist die Vorgabe `--rank-by price` (bestandene Kandidaten mit Preis zuerst, billigster zuerst, bei Gleichstand in der Gewichtsreihenfolge; die ohne Preis danach), die Tabelle bekommt neben `cost_kg` die Spalte `price` (leer, wo es keinen gibt), und der Fehlerstrom nennt, wie viele Kandidaten keinen Preis haben, und bis zu zehn Artikelnummern zum Ergänzen. Eine doppelte Artikelnummer, ein Preis, der keine positive Zahl ist, oder eine fehlende Kopfzeile wird mit Datei und Zeile abgelehnt. `--rank-by price` ist auch ein Kriterium für Mischungen (`price=1,energy=0.5`), aber eine Mischung kann einen Kandidaten ohne Preis nicht einordnen, daher wird sie abgelehnt, solange ein bestandener keinen hat; ohne `--prices` wird sie ebenfalls abgelehnt.
+**Eigene Bauteile.** Bauteile, die der Katalog nicht hat oder zu denen Sie bessere Daten haben, kommen in einen Ordner, der wie der Katalog aufgebaut ist und nur die Tabellen enthält, die Sie ergänzen:
+
+```text
+teile/
+  acme/motors_xm.csv      ein Hersteller, den der Katalog nicht hat
+  acme/drives_xd.csv
+  neugart/gearbox_ple.csv Zeilen anstelle der des Katalogs oder daneben
+  prices.csv
+$ sim-cli search t-gantry --catalog-extra teile --supply acme-400v
+```
+
+- Eine neue Tabelle ist von einer dieser Arten, erkennbar am Dateinamen: `motors_*.csv`, `drives_*.csv`, `gearbox_*.csv`, `belt_axes_*.csv`, `linear_motors_*.csv`, `motor_shafts.csv`, `ball_screws.csv`, `linear_guides.csv`. Die Spalten sind die des Katalogs ([Schema](../../catalog/README.md#schema-1), SI-Einheiten); nötig sind nur die, die die Zeile benennen, bei einem Motor außerdem Trägheit, Masse, höchstes Moment, höchster Strom und höchste Drehzahl. Zeilen lassen sich auch zu jeder Motor-, Umrichter-, Getriebe-, Riemen-, Achs- oder Profiltabelle des Katalogs ergänzen.
+- Eine Zeile mit dem Schlüssel einer Katalogzeile (Artikelnummer und Netzspannung; Größe, Flansch und Übersetzung eines Getriebes) tritt an deren Stelle.
+- Ein Hersteller mit Motoren ist ein eigener Anschluss, `acme-400v`, überall, wo nach einem gefragt wird.
+- Jede Zeile wird am Schema des Katalogs und an dessen Prüfungen gemessen: Eine Nennleistung, die nicht Moment mal Drehzahl ist, ein Maximalmoment unter dem Stillstandsmoment oder ein zugeordneter Umrichter, den keine Tabelle hat, wird mit Datei und Zeile abgelehnt.
+- Stückliste und Bericht kennzeichnen ein solches Bauteil als eigene Daten. `prices.csv` ist die Preisliste, die `parts` nimmt, wenn `--prices` keine nennt.
+- Die App kennt dieselbe Option; Python hat `use_catalog(extra=...)`, der MCP-Server die Umgebungsvariable `KINEMATICS_SIM_MCP_CATALOG_EXTRA`.
+
+**Eigene Preise.** Das Gewicht ist ein Ersatz; eine eigene Preisliste ersetzt es ([warum keine mitgelieferte Tabelle Preise hat](../catalogue.md#what-stands-in-for-the-price)). Schreiben Sie eine CSV mit der Kopfzeile `part_number,price`, ein Teil je Zeile, `#`-Anmerkungen und Leerzeilen erlaubt, und geben Sie sie als `--prices DATEI` an. Die Artikelnummern sind die Texte, die die Tabelle in den Spalten `motor`, `gearbox`, `drive` und `axis` ausgibt; der Preis ist eine positive Zahl in der Währung Ihrer Wahl (diese Datei trägt keine, das Programm gibt keine aus; die Kopfzeile `part_number,price,currency,date` hat eine Währung für die ganze Liste und den Tag jedes Preises, `2026-12-01`). Der `price` eines Kandidaten ist die Summe über Motor, Getriebe, Antrieb und Achse, jedes mal der Zahl, die die Maschine davon nimmt (drei Motoren kaufen dreimal Motor, Getriebe und Antrieb; ein Motor mit eigenem `[parts.<id>]` kauft seine eigenen, einer mit Werten von Hand keine; die beibehaltene Achse und der Riemen der Konfiguration zählen mit; eine mechanische Achse wie `25-10K3-FDC+FNS25x4` ist ihre Spindel und ihre vier Wagen `FNS25`; mit `--motor-id` nur die Teile dieses Motors), und er besteht nur, wo jedes Teil in Ihrer Liste steht. Mit `--prices` ist die Vorgabe `--rank-by price` (bestandene Kandidaten mit Preis zuerst, billigster zuerst, bei Gleichstand in der Gewichtsreihenfolge; die ohne Preis danach), die Tabelle bekommt neben `cost_kg` die Spalte `price` (leer, wo es keinen gibt), und der Fehlerstrom nennt, wie viele Kandidaten keinen Preis haben, und bis zu zehn Artikelnummern zum Ergänzen. Eine doppelte Artikelnummer, ein Preis, der keine positive Zahl ist, oder eine fehlende Kopfzeile wird mit Datei und Zeile abgelehnt. `--rank-by price` ist auch ein Kriterium für Mischungen (`price=1,energy=0.5`), aber eine Mischung kann einen Kandidaten ohne Preis nicht einordnen, daher wird sie abgelehnt, solange ein bestandener keinen hat; ohne `--prices` wird sie ebenfalls abgelehnt.
 
 ```text
 $ cat prices.csv
@@ -644,6 +679,142 @@ h-bot,refused,task-axis-missing z,,,,,,,1.5000,false,,,,,,,0,0,
 Der leichteste Motor des Portals besteht, sein Zyklus dauert bei den eigenen Achsgrenzen des Portals aber 2,07 s statt der verlangten 1,5 s; beide Deltas schaffen ihn in 0,76 s. Der Zyklus ist so geplant, wie jede Konfiguration ihn plant; für einen Vergleich an den Grenzen der Motoren die Zeitplanung in `set` setzen.
 
 Die Python-Funktion `sizing` gibt dieselben Spalten aus ([Python](python.md)).
+
+## Von der Aufgabe zur Maschine, und warum ein Zyklus so lange dauert
+
+Vier Befehle legen aus, statt Vorhandenes zu prüfen. In der App stehen sie im Reiter **Auslegung**, im einfachen Modus als **Ich
+habe eine Aufgabe** über den Maschinenkarten und **Warum dauert das so lange?** unter einem Ergebnis.
+
+### Eine Maschine für eine Aufgabe
+
+`sim-cli design AUFGABE.toml` sucht Maße, Lage, Achsgrenzen, Motoren, Getriebe und Antriebe zusammen und schlägt drei Maschinen
+vor: die leichteste (mit `--prices DATEI` die günstigste), die schnellste und die sparsamste. Alle drei schaffen die Aufgabe und
+bestehen jede Prüfung. `--write PREFIX` schreibt sie als Konfigurationen.
+
+```text
+$ sim-cli design examples/design-task.toml --quick --series 1FK2 --write picker
+```
+
+Die Aufgabendatei ist die von `compare-kinematics` mit weiteren Schlüsseln:
+
+| Schlüssel | Bedeutung |
+| --- | --- |
+| `[[job]]` mit `pick`, `place` | Mehrere Aufträge nacheinander, statt `pick` und `place` |
+| `accuracy_m` | Wie nah am Ziel das Werkzeug sein muss, wenn eine Verweilzeit beginnt (`settling`) |
+| `life_h` | Die Lebensdauer, die Führungen, Getriebe und Lager erreichen müssen |
+| `max_power_w` | Die höchste mittlere Leistung aus dem Netz (`supply-power`) |
+| `[space]` mit `centre_m`, `size_m` | Der Raum, in dem die ganze Maschine über den Zyklus bleiben muss (`fits-space`) |
+| `[[forbidden]]` mit `name`, `centre_m`, `size_m` | Kästen, die sie meiden muss (`collision`) |
+| `mount = "free"` oder `[mount]` mit `at_m`, `turn_deg` | Wo die Maschine steht: gesucht; oder an einem Ort, in Vierteldrehungen um z gedreht. Ohne Angabe liegt die Aufgabe in der Mitte der Achsbereiche |
+| `[sizes]` | Maße, die eingehalten werden, nach Konfigurationsschlüssel: ein Wert oder `[kleinstes, größtes]` |
+
+So sucht es: Ein lateinischer Hyperwürfel aus `--sets` Sätzen von Maßen und Lagen (2000, mit `--quick` 400) wird an der starren
+Maschine gewogen, was keine Simulation kostet: Erreicht sie jeden Punkt, passt sie in den Raum, wie stark sind die Motoren
+belastet? Die besten `--simulated` (50, mit `--quick` 5) und einige zufällig gezogene werden mit jedem passenden Motor simuliert,
+danach die besten in kleinen Schritten verfeinert und so lange beschleunigt, bis eine Prüfung fällt. Alles Vorgeschlagene wurde
+simuliert und geprüft. Die volle Suche prüft die Vorschläge auch in den Fehlerbändern. Das Ergebnis ist das beste gefundene, nicht
+bewiesen das beste überhaupt; derselbe `--seed` gibt dasselbe Ergebnis. Schafft nichts die Aufgabe, sagt es, was am nächsten
+kommt und woran es scheitert, und endet mit Code 1.
+
+Welche Maße sich ändern dürfen, steht in der `design.toml` der Maschine
+([Konfigurationsreferenz](../config-reference.md#designtoml)). Ohne `--machines` wird jede Maschine probiert, die eine hat; das dauert einige Minuten (`--quick`: unter einer Minute je Maschine).
+`--machine-file` nimmt eine Maschinendatei dazu. Das Gewicht ist das der Motoren, Getriebe und bewegten Teile, ohne Gestell.
+`examples/design-task.toml` zeigt jeden Schlüssel.
+
+### Gestell, Träger und Gegengewicht
+
+`sim-cli stand <maschine> --table 1.4x0.6x0.8 --profile "8 80x80" --write aus.toml` stellt eine Maschine auf einen Tisch aus
+Aluminiumprofil; es gibt Gewicht und Spannung jedes Stabs und die tiefsten Eigenfrequenzen aus. `--choose stand` probiert dort
+jedes Profil von item und Bosch Rexroth, `--choose beam` als Träger des T-Portals, und nennt das leichteste, das die Grenzen in
+`[ratings]` hält. In der App: **Auslegung**, Abschnitt *Gestell und Träger*. Ohne `stand.joint_stiffness_nm_rad` gelten die Ecken
+als vollkommen steif; ein echtes Gestell ist also weicher.
+
+Ein Gegengewicht, eine Gasfeder oder eine Feder, die einer Hubachse hilft, ist ein `[[balancer]]` in der Konfiguration
+([Konfigurationsreferenz](../config-reference.md#balancer)), mit `effects.balancer = true`:
+
+```toml
+[[balancer]]
+axis = "z"
+kind = "counterweight"
+mass_kg = 5.0
+carried_by = ["x"]
+```
+
+Die Prüfurteile sagen dann auch, ob das Seil straff bleibt, ob der Hub der Feder reicht und ob die Bremse die Last allein hält, wenn
+der Ausgleich ausfällt.
+
+`[payload.product]` sagt, wie hoch und breit das Produkt ist; `product-tip` und `product-slip` sagen, ob es stehen bleibt.
+
+### Ein Kundenprojekt und das Angebot
+
+Ein Projekt ist ein Ordner mit einer `project.toml`: was der Kunde fordert, die Maschinen, die dafür probiert wurden, wie weit jede ist, und was
+das Angebot braucht. [`examples/project`](../../examples/project/project.toml) ist eines.
+
+```text
+$ sim-cli project new zelle-7 --name "Zelle 7"
+$ sim-cli project add zelle-7 t-gantry --config meine.toml --motor 1FK2205-4AF --name "Portal"
+$ sim-cli project check zelle-7
+$ sim-cli project status zelle-7 "Portal" chosen
+$ sim-cli project offer zelle-7 --out angebot.pdf --lang de
+```
+
+`add` kopiert die Konfigurationsdatei mit ihren Kommentaren in den Ordner und schreibt, was die Kommandozeile darüber setzt, als `set` der
+Variante. `check` lässt jede Variante laufen und gibt eine Tabelle aus, eine Zeile je Variante, mit Wert und Ergebnis zu jeder Anforderung; der
+Rückgabewert ist 1, wenn keine Variante alle erfüllt. Eine Anforderung betrifft eine dieser Größen (`of`), zwischen `min` und `max`:
+
+| `of` | Was |
+| --- | --- |
+| `cycle_time_s`, `energy_j`, `power_w` | Eines Durchlaufs: Zeit, Energie aus dem Netz, eins durchs andere |
+| `path_error_m`, `tracking_error_m`, `dwell_error_m` | Wie weit das Werkzeug von seiner Bahn, von seinem Sollwert und beim Verweilen vom Ziel war |
+| `parts_mass_kg`, `price` | Die in `[parts]` genannten Bauteile, beim Preis samt den eigenen Positionen des Angebots; offen, wo Katalog oder Preisliste eines nicht haben |
+| `checks` | Wie viele Prüfungen der Simulation durchfallen (ohne Grenze `max = 0`) |
+| eine Prüfung, `motor-thermal` | Ihr Wert am Motor, der seiner Grenze am nächsten ist; ohne `min` und `max` gilt ihre eigene Grenze |
+| ein Konfigurationswert, `mass.payload_kg` | Der Wert selbst |
+
+Das Angebot hat das Logo (PNG, JPEG oder SVG; ein PDF nimmt ein JPEG oder ein PNG ohne Transparenz), die Firma, die Leistungsdaten gegen
+das Geforderte, die Bauteile mit Preisen und die Annahmen: eigene Hinweise, die Prüfungen, die auf Schätzungen beruhen, und die nicht
+beurteilten. `markup = 0.25` verkauft die Bauteile zum 1,25-Fachen der Listenpreise; das Angebot sagt das nicht. Ein Bauteil ohne Preis bleibt
+im Angebot sichtbar offen, und die Summe heißt dann unvollständig.
+
+In der App steht das alles im Reiter Projekt: die Varianten nebeneinander, die gezeigte Maschine per Knopf hinzugefügt, eine Variante geöffnet,
+das Angebot geschrieben. In Python ist es `project_check`, über MCP `check_project`. Kundennamen und Preise bleiben in Ihrem Ordner: Keine
+Fehlermeldung wiederholt sie.
+
+### Die Maschine als CAD-Datei
+
+`sim-cli cad delta-d3 --out delta.step` schreibt die Körper, die die 3D-Ansicht zeichnet: Quader und Zylinder mit Namen, Lage und Farbe, als
+STEP-Baugruppe in mm (AP214, z nach oben); `--out delta.glb` schreibt dasselbe als GLB in m. `--pose 0,0.1,-0.8` stellt das Werkzeug woanders hin
+als an den Start. Der Knopf CAD-Datei… der App (Reiter Konfigurationsdatei) schreibt die Maschine, wie sie auf dem Schirm steht; in Python ist es `cad`, über
+MCP `export_cad`. Die Körper sind Hüllen für den Einbauraum, **keine Fertigungszeichnung**; das steht auch in der Datei. Zahnriemen und
+Bahnen sind Streifen von 4 mm Dicke, Seile und Stangen sind rund.
+
+### Die Maschine als Verwaltungsschale
+
+`sim-cli aas t-gantry --config meine.toml --shell shell.toml --out maschine.aasx --lang de` schreibt ein Paket, das andere Programme der
+Industrie 4.0 lesen (AASX Package Explorer, BaSyx): Typenschild, technische Daten, Stückliste und Simulationsmodell mit FMU, jeweils nach
+der Teilmodell-Vorlage der IDTA (02006 4.0, 02003 2.0, 02011 1.1, 02005 1.1). [`examples/shell.toml`](../../examples/shell.toml) zeigt, was von
+Ihnen kommt: eine eigene Adresse, mit der jede Kennung beginnt, wer die Maschine wo baut, Name und Nummern des Produkts und die Version des
+Modells. Nichts wird erfunden: Was fehlt, wird mit seinem Schlüssel abgelehnt oder bleibt weg. Die Stückliste hat, was `[parts]` nennt, und
+fehlt, wo die Konfiguration nichts nennt. Mit `serial_number` gilt die Schale einer einzelnen Maschine, ohne einem Typ. Die Werte sind die der
+Simulation, und die Schale sagt das. `tools/aas/check_shell.py` prüft ein Paket mit dem Testwerkzeug der IDTA und gegen die Vorlagen.
+Nicht abgedeckt: das Signieren des Pakets und ältere Fassungen der Vorlagen.
+
+### Warum dauert der Zyklus so lange?
+
+`sim-cli why <maschine>` teilt die Zykluszeit nach Ursachen auf: eine Achse an ihrer Geschwindigkeits-, Beschleunigungs- oder
+Ruckgrenze, ein Motor an seinem Moment, Verweilzeiten, Greifer, Warten auf Sensor oder Teil, Ausschwingen. Dann probiert es
+einzelne Änderungen, jede in einem eigenen Lauf, und sagt, was sie an Zeit, Energie und Reserve bringt: eine Grenze 20 % höher,
+ein Maß 10 % größer oder kleiner, ein Zehntel weniger Verweilzeit, der nächste Motor, ein Schalter wie die Reibungsvorsteuerung.
+Fällt eine Prüfung, kommen zuerst die Änderungen, mit denen sie besteht oder näher herankommt. Zwei Änderungen zusammen addieren
+sich nicht; dafür gibt es `optimise` und `design`. In der App hat jede einen Knopf **Übernehmen**, den Rückgängig wieder
+zurücknimmt. Der Auslegungsbericht hat die Antwort vor den Prüfurteilen.
+
+### Beste Reihenfolge und beste Lage
+
+`sim-cli order <maschine>` bringt die Aufträge eines Zyklus in die Reihenfolge mit den kürzesten Wegen dazwischen: bis zwölf
+Aufträge bewiesen, darüber durch Tauschen. `sim-cli place <maschine> --goal cycle|energy|reserve` verschiebt und dreht die ganze
+Aufgabe im Arbeitsraum und simuliert die besten Lagen; die Tabelle hat jede probierte Lage, für eine Karte. `--write DATEI`
+schreibt die Konfiguration mit dem Gefundenen.
 
 ## Einfluss unsicherer Parameter erkennen und mit Fehlerbändern beurteilen
 
@@ -1417,6 +1588,65 @@ Festo druckt für kein VUVG-Ventil C und b; die des ausgelieferten Ventils sind 
 geschätzt. Der Zylinder wirkt nicht auf die Achse zurück, die ihn trägt (seine Masse gehört in die des Schlittens), und
 ein Proportionalventil gibt es noch nicht.
 
+## Mit einer Kraft pressen oder auf einen Anschlag fahren
+
+Ein Werkstück auf einer Achse ist ein `[contact]`, die Regelung der Kraft `[force_control]`. Ein Abschnitt presst dann nach seiner
+Ankunft, oder er endet dort, wo er auf einen Anschlag trifft:
+
+```toml
+[contact]
+axis = "x"
+direction = 1                 # das Werkzeug fährt zu größerem x hinein
+position_m = 0.5
+stiffness_n_per_m = 1.0e6     # [estimate]
+damping_ns_per_m = 1000.0     # [estimate]
+
+[force_control]
+source = "sensor"             # oder "current": ohne Sensor, mit dem Fehler der Reibung
+gain_m_per_ns = 2.0e-5
+sensor_delay_s = 0.002
+sensor_noise_n = 0.5
+tolerance_n = 5.0
+
+[[cycle.segment]]
+target = [0.499]
+dwell_s = 0.0
+payload = true
+press = { force_n = 200.0, approach_m_s = 0.02, max_travel_m = 0.01, hold_s = 0.5 }
+
+[[cycle.segment]]             # mit 20 % des Spitzenmoments auf den Anschlag
+target = [0.6]
+dwell_s = 0.3
+payload = true
+torque_limit = 0.2
+until = "contact"
+contact_error_m = 0.002
+```
+
+`verdicts` beurteilt dann die Kraft am Ende (`press-force`), den Weg bis dahin oder bis zum Anschlag (`press-travel`) und, mit
+`ratings.press_max_overshoot` und `ratings.press_min_phase_margin_deg`, das Überschwingen und wie weit die Regelung am steifsten
+Werkstück aus `[bounds]` vom Schwingen entfernt ist. `sim-cli why` zeigt die Zeit, die das Pressen braucht. Das Signal heißt
+`contact.force`. Ein steifes Werkstück braucht eine kleine Verstärkung: Die Zeitkonstante ist 1/(Verstärkung · Steifigkeit), hier
+50 ms. Was das Modell weglässt, steht unter [Pressing and fixed stops](../model-reference.md#pressing-and-fixed-stops).
+
+## Einen offenen Becher tragen, ohne zu verschütten
+
+```toml
+[payload.liquid]
+shape = "cylinder"            # oder "box" mit size_m = [x, y]
+radius_m = 0.05
+fill_m = 0.1
+freeboard_m = 0.015           # von der Flüssigkeit bis zum Rand
+density_kg_m3 = 1000.0
+damping = 0.01                # [estimate]
+shape_moves = true            # der Eingangsformer beruhigt die Flüssigkeit
+```
+
+`verdicts` beurteilt dann die höchste Welle am Rand (`liquid-spill`). Ein Becher von 100 mm, 100 mm hoch mit Wasser gefüllt, schwingt mit
+3,0 Hz: Eine Fahrt, die mit 1,8 m/s² anläuft, treibt die Welle 17 mm hoch, dieselbe darauf geformte Fahrt 9 mm. Das kostet Zeit: Die
+geformte Fahrt dauert bis zu einer Schwingung länger. Die Nutzlast muss die Flüssigkeit enthalten. Wo das endet, steht unter
+[Liquids](../model-reference.md#liquids): Wellen über einem Zehntel der Gefäßbreite gelten nie als sicher.
+
 ## Einen Wickler auslegen
 
 `winder` ist eine Bahnanlage: ein Abwickler, ein Tänzer, ein Aufwickler, beide Wickel zentral angetrieben (Einzelheiten
@@ -1605,6 +1835,7 @@ Lauf: Anhalteweg je Achse ab der Abschaltung (die Maschine stand um) 0.0001 (0.5
 - Die App zeichnet die Hindernisse als durchscheinende Quader mit ihren Kanten, rot solange berührt, den Abstand zum nächsten als rote Linie mit seinem Wert in mm und die erste Berührung als rote Marke auf der Zeitleiste. Schalten die Antriebe ab, sagen die Meldungen sofort, welcher Motor wann über welche Überwachung abgeschaltet hat und wie jeder Antrieb anhält, während 3D-Ansicht und Scopes die Achsen die Rampe herunterfahren oder austrudeln zeigen; steht die Maschine, wie weit jede Achse ab der Abschaltung fuhr.
 - Der Abstand gilt zwischen den Quadern von Werkzeug, Schlitten, Z-Achse, Plattform und Nutzlast, wie die 3D-Ansicht sie zeichnet (nicht ihren CAD-Formen), und den Kapseln der schrägen Teile: Unterarmstäbe und Oberarme des Delta-Pickers und das Teleskop des D4, jedes die Punkte innerhalb der halben gezeichneten Breite um seine gezeichnete Strecke, genau, wie schräg es auch steht.
 
+- **Bewegte Hindernisse.** Ein Eintrag mit `motion` bewegt sich: ein Wagen von Ort zu Ort zu festen Zeiten (`motion = { at_s = [0.0, 1.0, 2.0], shift_m = [[0, 0, 0], [0, 0.5, 0], [0, 0, 0]], repeat = true }`) oder Kisten auf einem Band (`motion = { velocity_m_s = [0.5, 0, 0], length_m = 1.0, pitch_m = 0.4 }`). Der Lauf hält die Maschine gegen jedes Hindernis dort, wo es gerade ist, mit `effects.crash` auch mit der Geschwindigkeit beider gegeneinander; die Energiebilanz nennt, womit das Hindernis geschoben hat (Zeile `obstacles`). Eine Bahn mit Zeiten (`--time-optimal`) wird zu diesen Zeiten geprüft; wo es keine gibt (geplanter Zyklus, `optimise`, Umfahrung, `order`), zählt der ganze Raum, den das Hindernis überstreicht. Mit `wait = true` wartet jede Fahrt des Zyklus in Ruhe, bis sie mit `profile.min_clearance_m` Abstand vorbeikommt (höchstens 60 s, alle 10 ms geprüft), und die Planung lässt das Hindernis aus. Der Lauf zeigt nur die Zeit, die er abdeckt: Ein Hindernis, das alle 7 s kommt, trifft ein Prüfurteil über einen Zyklus von 2 s nicht. In der App stellst du im Abschnitt Hindernisse ein, ob ein Quader steht, von Ort zu Ort fährt oder auf einem Band liegt.
 - **Die eigenen Teile der Maschine gegeneinander.** `run` und `verdicts` sagen außerdem, getrennt von der Zahl der Hindernisse, den kleinsten Abstand zwischen zwei Teilen der Maschine selbst entlang der geplanten Bahn oder des Zyklus, in mm, welche zwei (`Quader N` ist der N-te Quader, `Kapsel N` die N-te Kapsel der Kollisionsteile der Maschine, ab 1 gezählt) und in welcher Lage: `Geplante Bahn: kleinster Abstand zwischen den eigenen Teilen der Maschine (Abstand, die beiden Teile, Lage) ...`. Geprüft wird in jeder Lage, die auch die Hindernisprüfung abtastet (jeden Millimeter, die Maschine im Stillstand), und gegen dasselbe `profile.min_clearance_m` beurteilt: ein kleinerer Abstand oder eine Überlappung heißt `die eigenen Teile der Maschine kommen sich zu nah oder berühren sich`. Hindernisse braucht es dafür nicht. Welche Paare zählen: Teile, die sich in der Startlage der Maschine (`start.pose`, mit Nutzlast und ohne) berühren (auf 1 nm), überlappen oder näher als der Abstand liegen, gelten als verbunden (ein Schlitten auf seiner Schiene, eine Nutzlast auf ihrem Schlitten, ein Glied an seinem Gelenk) und werden nicht gegeneinander geprüft, gleich in welcher Lage eine Bahn beginnt; jedes andere Paar wird geprüft. **Diese Regel sieht keine Kollision zwischen Teilen, die schon in der Startlage in Kontakt oder näher als der Abstand sind.** Die Arme, SCARAs, der Palettierer und der Delta mit vier Armen (Plattenteile mit ihren Stäben, Stäbe mit ihrem Arm, der Schlitten mit den Plattenteilen, dem Werkzeug und der Nutzlast; der Schlitten, unter der Platte aufgehängt, wird gegen die Stäbe geprüft, deren Enden die Drehung des Werkzeugs über ihn hinweg verschiebt: 28 mm an der engsten Stelle) geben ihre Nachbarschaft stattdessen genau an (Glied mit dem nächsten Glied, über ein Glied ohne Länge hinweg, und mit den Gliedern ohne Länge am Ende des nächsten, wie dem Punkt am Flansch eines SCARA; der Flansch mit den letzten beiden Gliedern) und zeichnen dafür ihre Glieder als Kapseln; ihre Stäbe, wie gezeichnet, enthalten weder Sockel noch Motoren. Eine Maschine ohne zwei verbleibende Teile zum Vergleichen (die meisten, die nur den Werkzeugpunkt geben, und die Linearachsen, deren Nutzlast auf dem Schlitten sitzt) sagt in `verdicts` `Die eigenen Teile der Maschine werden nicht gegeneinander geprüft`: das heißt „nicht geprüft“, nicht „frei“. Der Lauf wird wie bei den Hindernissen beurteilt: jede Millisekunde des Laufs (wie die Hindernisse, jeden Schritt) dieselben Paare in der simulierten Lage, auch wo sich nur die Maschine bewegt (eine pendelnde Last in einer Verweilzeit, eine auslaufende Achse); der kleinste Wert im Lauf ist die Prüfung `self-collision` gegen `profile.min_clearance_m`, nicht bestanden bei jeder Berührung, mit dem Exit-Code; eine nicht geprüfte Maschine hat diese Zeile nicht, wie `collision` ohne Hindernisse. Eine zeitoptimale Bahn, die zwei Teile so nah bringt, wird abgelehnt (`error-path-self-collision`), eine innerhalb der Achsgrenzen geplant und gemeldet. Die Teile drücken einander in der Simulation nicht: nichts hält einen Lauf deswegen an.
 
 ## Wie weit fährt sie nach einem Not-Halt?
@@ -1672,6 +1903,7 @@ $ sim-cli run delta-d3 --path greifen.mod --time-optimal
 | `.nc`, `.ngc`, `.gcode`, `.g`, `.cnc`, `.tap` | G-Code (DIN 66025 / ISO 6983) | G0 Eilgang, G1 Gerade, G2/G3 Kreisbogen (Mittelpunkt I, J, K vom Anfang aus oder R; R < 0 der längere Bogen), F Vorschub je Minute, G17/G18/G19 Ebene, G20 Zoll / G21 mm (Vorgabe), G90 absolut (Vorgabe) / G91 inkrementell; X, Y, Z, A, B, C für die Achsen mit diesen Kennungen (A, B, C in Grad); G4 P (Verweilzeit in Sekunden), G61, G64 und G64 P (Eckenmodi, siehe unten). Ohne Wirkung angenommen: N-, O-, M-, S-, T-Wörter, G40, G49, G54, G80, G94, Kommentare `( )` und `;`, `%`-Zeilen; M2 und M30 beenden das Programm |
 | `.src` | KUKA KRL | `PTP {X 100, Y 0, Z 500}`, `LIN {...}`, `CIRC {Hilfspunkt}, {Ende}` in mm und Grad; weggelassene Komponenten bleiben vom Punkt davor; A, B, C, S, T und weitere bewegen Achsen dieses Namens, wo die Maschine sie hat, und entfallen sonst. Bei einem Arm im Werkzeugraum (Achsen x, y, z, rx, ry, rz) sind A, B, C die Orientierung (Rz(A) Ry(B) Rx(C)). `$VEL.CP = 0.2` (m/s) ist die Bahngeschwindigkeit der folgenden LIN- und CIRC-Bewegungen; PTP fährt mit den Grenzwerten der Achsen |
 | `.mod`, `.prg` | ABB RAPID | `MoveL`, `MoveJ`, `MoveC` zu Robtargets an Ort und Stelle (`[[x, y, z], [q1, q2, q3, q4], ...]`) oder vereinbart (`CONST robtarget p10 := [[...]];`), Positionen in mm; bei einem Arm im Werkzeugraum ist das Quaternion die Orientierung. Die Geschwindigkeit: `v100` (mm/s), `vmax` (die Grenzwerte der Achsen), an Ort und Stelle `[250, 500, 5000, 1000]` oder vereinbart (`VAR speeddata vfast := [...];`), ihre TCP-Geschwindigkeit; die Zone entfällt |
+| `.dxf` | Zeichnung (DXF als Text) | LINE, ARC, CIRCLE, LWPOLYLINE und POLYLINE mit ihren Bögen, SPLINE, aus dem Modellbereich. Siehe „Eine Zeichnung als Bahn“ unten |
 | jede andere, mit Zeilen `MoveL`, `MoveJ`, `MoveC` | Roboterbewegungen als CSV | `MoveL,x,y,z`, `MoveJ,x,y,z`, `MoveC,Hilfspunkt...,Ende...`: ein Wert je Achse in m (rad) |
 | jede andere | Bahndatei | wie oben |
 
@@ -1681,6 +1913,32 @@ $ sim-cli run delta-d3 --path greifen.mod --time-optimal
 - `profile.feed_override` (Vorgabe 1, über 0 und höchstens 2: die Grenze dieses Simulators, keine eines Herstellers; die Korrekturschalter von Sinumerik und LinuxCNC gehen bis 200 %) multipliziert den programmierten Vorschub jeder Bewegung, die einen hat (G1, G2, G3, die Geschwindigkeit einer RAPID-Bewegung, `$VEL.CP` eines KRL-LIN oder -CIRC); G0, `vmax`, PTP und Roboter-CSV haben keinen Vorschub und werden nicht skaliert, und die Grenzwerte der Achsen gelten weiter: 2 bei einem Vorschub über der halben Grenze fährt mit der Grenze. Es ist ein Planungswert, in der Konfiguration oder mit `--set` gesetzt; die laufende Simulation (OPC UA) ändert ihn nicht. Bei 1 ist der Plan der ohne den Schlüssel.
 - Ein PTP oder MoveJ ist eine Gerade in den Achsen der Maschine wie ein MoveL: Die Leser passen zu Maschinen, deren Achsen Positionen sind (Portale, Deltas), und zu Armen im Werkzeugraum.
 - Alles andere wird mit seiner Zeile abgelehnt: ein anderer G-Befehl (G41, G81, ...) oder Buchstabe, ein G4 ohne P oder mit einem P außerhalb von 0 bis 3600 oder mit einer Bewegung im Satz, ein negatives G64 P, ein G1 vor jedem F, eine Achse, die die Maschine nicht hat, ein Kreisbogen, der auch die dritte Achse der Ebene bewegt (eine Helix), ein Kreisbogen, dessen Anfang und Ende verschieden weit vom Mittelpunkt liegen, MoveAbsJ, PTP_REL, SPLINE, ein benannter KRL-Punkt, ein nicht vereinbartes Robtarget.
+
+### Wo das Werkstück liegt
+
+Eine Bahndatei, ein Programm oder eine Zeichnung gilt in den Koordinaten der Maschine, es sei denn, ein Rahmen sagt, wo ihr Nullpunkt liegt:
+
+```text
+$ sim-cli analyze delta-d3 --path tasche.nc --frame 0.05,0,-0.8,0,0,0.785
+```
+
+`--frame X,Y,Z[,RX,RY,RZ]` (m und rad) steht für `program.frame_origin_m` und `program.frame_turn_rad` der Konfiguration: der Nullpunkt der Datei in den Koordinaten der Maschine und eine Drehung um deren x-, dann y-, dann z-Achse. Kreisbögen bleiben Kreisbögen, auch wenn der Rahmen ihre Ebene kippt; die Orientierung eines Arms dreht sich mit dem Rahmen, ebenso die Werkzeugachse `c`, wenn der Rahmen nur um z dreht. Ein Portal mit den Achsen x und z nimmt einen Rahmen, der die Bahn in seiner Ebene lässt (Verschiebung in x und z, Drehung um y); jeder andere wird abgelehnt.
+
+G54, `\WObj` einer RAPID-Bewegung und `$BASE` in KRL nennen einen solchen Rahmen; seine Werte stehen in der Steuerung, nicht im Programm. Ohne Rahmen liest der Simulator das Programm in Maschinenkoordinaten und sagt das, mit dem Wort und seiner Zeile. In der App steht der Rahmen im Reiter „Bahn“ unter der Datei, in m und Grad.
+
+### Eine Zeichnung als Bahn
+
+```text
+$ sim-cli analyze delta-d3 --path platte.dxf --frame 0,0,-0.85 --set program.dxf_speed_m_s=0.2 --set program.dxf_lift_m=0.02 --lang de
+Konturen in der Zeichnung: 2
+```
+
+- Kanten, deren Enden höchstens `program.dxf_join_m` auseinanderliegen (0,01 mm, wenn nicht angegeben), werden eine Kontur. Die nächstgelegene Kontur kommt zuerst; dazwischen fährt die Maschine an den Grenzen der Achsen, um `program.dxf_lift_m` entlang der dritten Achse abgehoben, wo das gesetzt ist.
+- `program.dxf_speed_m_s` ist die Geschwindigkeit entlang der Konturen; ohne Angabe fahren auch sie an den Grenzen der Achsen.
+- x und y der Zeichnung sind die ersten beiden Achsen der Maschine (x und z bei einem Portal mit diesen beiden). Die dritte Achse steht auf 0 des Rahmens, ohne Rahmen dort, wo die Maschine steht.
+- Die Einheit nennt die Datei (`$INSUNITS`). Eine Datei ohne Einheit wird abgelehnt, bis `program.dxf_unit_m` sie angibt (0.001 für Millimeter).
+- Konturen, die sich nicht schließen, werden mit ihren beiden Enden in mm genannt, ebenso, was nicht gelesen wird: Blöcke (INSERT), Texte, Schraffuren, Ellipsen. Blöcke vor dem Export auflösen. Binäre DXF-Dateien und Elemente außerhalb der Zeichnungsebene werden abgelehnt.
+- Kanten eines 3D-Modells: Das FreeCAD-Makro in `tools/cad` speichert die ausgewählten Kanten als Bahndatei.
 
 ## Prüfurteile, Suche und Optimierung auf einer Bahn
 
@@ -1716,7 +1974,32 @@ parts-missed,,0,0,ok,1/min,fixed,
 - Das T-Portal, der D2, der D4 und der Linear-Delta haben ein Förderband-Beispiel neben ihrer Standardkonfiguration (`crates/machine-t-gantry/conveyor.toml` und entsprechend): Die Deltas greifen ein Teil je Sekunde von einem Band mit 0,3 m/s (der D4 dreht jedes um 90 Grad zum Ablageort), das T-Portal ein Teil alle 5 s von einem Band mit 0,1 m/s, sein Durchlauf dauert etwa 3,7 s.
 - Mit `conveyor.ramp_s` beschleunigt das Band zuerst; auch während der Rampe wird gegriffen, das Teil dort getroffen, wo es ist, mit seiner Geschwindigkeit dann.
 - Mit Input Shaping werden die Durchläufe für den geformten Sollwert geplant: das Teil eine mittlere Verzögerung des Shapers voraus, Greifen und Ablegen um den Shaper länger, sodass der Greifer schließt, während der geformte Sollwert auf dem Teil ist.
+- Mit einer Tabelle [`[conveyor.source]`](../config-reference.md#conveyor) kommen die Teile zufällig, liegen irgendwo quer auf dem Band, sind von mehreren Sorten mit eigenen Ablageorten, und eine Kamera sieht sie mit einem kleinen Fehler.
 - Wie jede Bewegung eines Durchlaufs geplant wird und was ein Griff oder ein verpasstes Teil ist, steht in der [Modellreferenz](../model-reference.md#picking-from-a-conveyor) (englisch).
+
+### Eine Linie aus mehreren Maschinen
+
+`sim-cli line LINIE.toml` rechnet mehrere Maschinen an denselben Bändern. In [`examples/line.toml`](../../examples/line.toml) greifen zwei Delta-Picker 90 zufällig kommende Teile je Minute:
+
+```text
+$ sim-cli line examples/line.toml --full 5 --lang de
+way,kind,name,parts,lost,picked,picks_per_min,busy,pass_s
+quick,belt,in,5397.0,5.2,,,,
+quick,machine,first,,,3769.6,62.83,0.9861,0.9418
+quick,machine,second,,,1622.6,27.04,0.4247,0.9426
+Teile, die niemand genommen hat (95 % Vertrauen): 0.10 % ± 0.05 %
+Griffe je Minute, alle Maschinen zusammen: 89.9 ± 0.8
+...
+Kleinster Abstand zweier Maschinen: first / second: 457 mm (1.85 s)
+```
+
+- **Der schnelle Weg** springt mit der Bewegungsplanung der Maschinen selbst von Durchlauf zu Durchlauf: acht Läufe zu je einer Stunde in einigen Sekunden. Jeder Lauf hat andere Teile; genannt wird der Mittelwert mit seinem 95-%-Vertrauensbereich. `--repeats` und `--time` ändern Anzahl und Dauer.
+- **`--full S`** simuliert außerdem jede Maschine S Sekunden lang voll, alle im Gleichschritt: der kleinste Abstand zweier Maschinen, Effektivwert und Spitze jedes Motormoments. Die Durchläufe beider Wege stimmen auf 2 % überein.
+- **`--size`** probiert die Anzahlen, Abstände und Bandgeschwindigkeiten aus `[size]` der Datei und nennt die wenigsten Maschinen, die höchstens den Anteil `max_loss` der Teile verlieren; `--write DATEI` schreibt diese Linie. Verliert jede zu viel, ist der Rückgabewert 1.
+- In der App hat der Reiter Auslegung den Abschnitt *Eine Linie aus mehreren Maschinen*: dieselben Zahlen, und *Voll simulieren* zeichnet die Linie auf und spielt sie in der 3D-Ansicht anstelle der Maschine ab. Das dauert länger als die gezeigte Zeit, deshalb eine Aufzeichnung und kein Livebild.
+- Nicht dabei: ein gemeinsamer Zwischenkreis, Puffer zwischen Bändern und Störzeiten.
+
+Die Schlüssel der Datei stehen im [englischen Handbuch](../user-guide.md#a-line-of-several-machines).
 
 ## Die Form der Bewegungen wählen
 
@@ -1930,6 +2213,54 @@ Die Spalten `motor,key,value,unit` sind die der Konfiguration, `parameter,name,p
 Kein direkter Parameter, als `none` gelistet, und warum: `current_kp_v_a` (die Verstärkung des Simulators gehört zu seiner einen Wicklung, dem Dreifachen einer Phase, und Siemens druckt keine Konvention für p1715, auf die sich umrechnen ließe; die S210-Dokumente nennen p1715 nur in der Abhilfe eines Alarms, ohne Eintrag), `torque_filter_s` (ein Tiefpass erster Ordnung auf dem Momentensollwert: die Stromsollwertfilter nehmen ein PT2 oder ein allgemeines Filter, kein PT1, und die S210 listet keine; p1414 bis p1416 filtern den Drehzahlsollwert, an anderer Stelle der Schleife), `torque_feedforward_factor` (ein Servo hat keinen Wichtungsparameter: p1402.4 schaltet die Momentenvorsteuerung ein und das Trägheitsmoment, p0341 und p0342 mit p1498 für die Last, legt sie fest; p1496 gibt es nur bei der Vektorregelung), `following_error_window_rad` und `standstill_window_rad` (p2546 und p2542 stehen in den Längeneinheiten des Antriebs, die von der Einstellung p2506 der Achse abhängen), `ss1_time_s` (p9652 ist ein Safety-Integrated-Parameter, hier nicht gelesen) und bei einer S210 jeder Schlüssel, für den sie keine Zeile hat: die S210 hat keinen Lageregler (ihr Kv ist nur lesbar, r5276; die Lageschleife liegt in der übergeordneten Steuerung), in ihren Dokumenten wurden keine Parameter des Stromreglers oder der Stromsollwertfilter gefunden und keine Ruck- oder Beschleunigungsgrenzen. Die Reibkennlinie (p3820 ff.) wird nicht gelistet: sie besteht aus zehn Wertepaaren (Drehzahl, Moment), die die Konfiguration als eigene Listen hält. Weitere Parameternummern, die die Dokumentation nennt, sind keine Einstellungen der ausgelegten Regelkreise und haben keine Zeile: Widerstand und Induktivität der Motorwicklung (p0350, p0356), die Funktionsmodule (p0108, zum Beispiel Bit 6, DSC mit Spline) und die Lebenszeichen-Toleranz eines zyklischen Feldbusses (p0925).
 
 Ein Beispiel von Hand: mit `drive.kv_1_s` 50 1/s an einer S120 ist p2538 gleich 50 / 16,667 = 3,0; mit einer Kerbe von 60 Hz und einer Bandbreite von 20 Hz sind p1658 und p1660 gleich 60 Hz und p1659 gleich 20 / (2 × 60) = 0,167. `--set` gilt wie bei jedem Befehl über den aufgelösten Bauteilen: `--set drive.velocity_kp_nm_s_rad=0.3` zeigt 0,3 in der Liste, wo ein Motor per Name seine Verstärkung nachgeführt bekäme.
+
+### Einen eigenen Regler am linearen Modell entwerfen
+
+`sim-cli linearise single-axis --out achse.m` schreibt die Mechanik der Maschine um die Ruhelage als ẋ = A x + B u, y = C x + D u: hinein gehen
+die Motormomente, heraus kommen Winkel und Drehzahl jedes Motors sowie Ort und Geschwindigkeit des Werkzeugs, jeder Zustand, Eingang und
+Ausgang mit Namen. In MATLAB oder Octave erzeugt das Skript die Matrizen und `sys = ss(A, B, C, D, …)`; `--out achse.py` schreibt dasselbe
+für NumPy. Der Knopf Lineares Modell… in der App (Reiter Konfigurationsdatei), `linearise` in Python und `linear_model` über MCP liefern dasselbe.
+
+- `--friction none` (Standard) lässt die Reibung weg und mit ihr das Rasten: richtig für eine Maschine in Fahrt. `--friction stuck` behält
+  die Kontakte als die steifen Federn, die sie bei Mikrometern um die Ruhelage sind. Der Kopf der Datei nennt die Wahl.
+- `--pose 0.3` linearisiert an einer anderen Stelle als der Startlage. Ein Delta hat überall eine andere Trägheit: mehrere schreiben.
+- Getriebespiel gilt als geschlossen. Die Regler stehen **nicht** in den Matrizen, weil sie abgetastet und verzögert sind; ihre
+  Verstärkungen und Takte stehen daneben in `drives`.
+- Einen damit entworfenen Regler danach am vollen Modell prüfen (`step`, `margins`, `analyze`).
+
+### Woher der Fehler kommt
+
+`sim-cli error-budget single-axis` zerlegt den Fehler des Werkzeugs am schlechtesten Halt des Zyklus und im schlechtesten Moment einer Fahrt:
+eine Zeile je Ursache (Spiel, Riemen, Spindel, Getriebeverdrehung, Reibung, Welligkeit, Schleppfehler, Wärme, Steigungsfehler, Gestell …)
+mit Vorzeichen, sodass die Zeilen und die Zeile `rest` den Fehler ergeben. Die App zeigt dasselbe als Balken im Reiter Auslegung,
+„Woher der Fehler kommt“.
+
+- `calculated` ist ein zweiter Weg zur selben Zahl, aus den Daten der Teile ohne den Lauf. Liegen beide weit auseinander, genauer hinsehen.
+- `lever` und `change` sind ein Lauf mit geändertem Wert: `belt.stiffness_ea_n × 1.5: −20,3 µm`. Der längste Balken ist nicht immer der
+  billigste.
+- `rest` ist, was die Ursachen miteinander tun: Reibung, die den Riemen gespannt hält, zählt in beiden Zeilen. Er wird gezeigt und nicht
+  verteilt. Ist der Rest groß, sagen die Hebel mehr als die Anteile.
+- Zeilen mit `random` (Geberstufen, Rauschen, Nachschwingen am Halt) haben kein Vorzeichen und werden quadratisch addiert.
+- Bei einem Arm ist der Fehler der Weg des Werkzeugpunkts im Raum, aus welchem Gelenk er auch kommt.
+
+### Den Fehler eines wiederholten Zyklus weglernen
+
+Eine Maschine, die ihren Zyklus wiederholt, macht jedes Mal denselben Fehler. `sim-cli learn single-axis` korrigiert die Sollwerte nach jedem
+Takt um das, was in ihm falsch war (iterativ lernende Regelung), und gibt den Fehler nach jedem Takt aus, auf drei Arten nebeneinander gelesen.
+
+- `--source encoder` (Standard) lernt aus den Gebern der Motoren, die jede Maschine hat. Sie sehen die Riemendehnung nicht: Das Werkzeug kann
+  so weit daneben bleiben wie vorher oder schlechter werden; die Spalten `tool_…` zeigen es. `--source scale` lernt aus einem Messsystem an
+  der Last, `--source tool` am Werkzeug selbst, was keine Maschine kann: das Beste, was ginge.
+- `--gain`, `--cutoff-hz` und `--passes`: wie viel des Fehlers ein Takt wegnimmt, bis zu welcher Frequenz (höchstens 500 Hz) und wie viele Takte lang. Das
+  Programm misst zuerst den Regelkreis und senkt die Frequenz, bis jeder Takt den Fehler verkleinern muss; eine Verstärkung, bei der das nie
+  gelingt, wird abgelehnt. `--curve` gibt je Frequenz aus, was ein Takt übrig lässt.
+- Trotzdem kann ein Takt schlechter sein als der davor, wo ein Antrieb an seine Momentengrenze kommt oder Spiel schlägt. Dann wird vom bisher
+  besten Takt aus tiefer gelernt, und der beste Takt ist das Ergebnis.
+- Die Prüfungen laufen mit der Korrektur: Ein kleinerer Fehler verdeckt kein überlastetes Getriebe. Rückgabewert 1, wenn eine durchfällt.
+- `--table DATEI` schreibt die Korrektur je Achse über den Zyklus.
+- Nur für einen Zyklus, der jedes Mal gleich ist: Zufallsteile, ein Band ohne festen Takt und `effects.fieldbus_jitter` werden abgelehnt.
+
+In der App im Reiter Auslegung („Den Zyklus lernen“), in Python `learn`, über MCP `learn_cycle`.
 
 ## Eine Antriebsaufzeichnung nachfahren und Parameter anpassen
 
@@ -2483,8 +2814,10 @@ Das Fenster hat oben eine Leiste (Maschine, Sprache, Ablauf, Einheiten, Farbsche
 | Oszilloskope (Überschrift) | Welche Größen gezeichnet werden |
 | Konfigurationsdatei: Datei, Öffnen, Speichern | Ein Dateiname, eingetippt. „Öffnen“ lädt sie als Konfiguration der gezeigten Maschine, wie `--config FILE`: Sie ersetzt die laufende Konfiguration und startet die Simulation neu, wie ein Wechsel der Maschine. Eine Konfiguration einer anderen Maschine (die die gezeigte Maschine ablehnt und eine andere liest) wechselt zu dieser Maschine und wird dort geöffnet. Eine Datei, die nicht lesbar ist oder die keine Maschine annimmt (ein falsch geschriebener Schlüssel, ein Wert außerhalb seines Bereichs), wird unter „Meldungen“ beantwortet, und die laufende Konfiguration bleibt. „Speichern“ schreibt die Konfiguration, wie sie jetzt ist, mit jeder Änderung aus den Feldern „Effekte“ und „Parameter“ und an den Bauteilnamen. Wo nur Werte geändert wurden, behält die Datei die Kommentare und den Aufbau der Datei, aus der die Konfiguration gelesen wurde (der geöffneten Datei oder der Standardkonfiguration der Maschine); wo eine Liste geändert wurde, wird sie schlicht geschrieben, ohne Kommentare. Ein Wechsel der Maschine leert das Dateifeld, und „Speichern“ schreibt nicht über eine Datei, die die Konfiguration einer anderen Maschine enthält: Es meldet das unter Meldungen und lässt die Datei, wie sie ist; ebenso nicht über eine Maschinendatei (mit einer `[machine]`-Tabelle), außer die Konfiguration wurde aus dieser Datei geöffnet. Jede Datei, die die App schreibt (Konfiguration, Einstellungen, Bericht, CSV, Diagramm), wird zuerst neben das Ziel in eine temporäre Datei geschrieben und dann darüber umbenannt; ein fehlgeschlagenes Schreiben lässt die alte Datei unversehrt |
 | Konfigurationsdatei: Öffnen…, Speichern unter… | Dasselbe mit dem Dateidialog des Systems, der dort beginnt, wohin das Feld zeigt. Das Fenster wartet, solange der Dialog offen ist |
-| Konfigurationsdatei: Neue Maschine… | Ein geführter Anfang für eine eigene Maschine in einer von drei Bauformen: eine Linearachse mit einem Riemen und einem Motor, ein zweiachsiges Portal mit X und Z an einem Riemen (T-Form), ein Delta-Picker mit drei Armen. Jede Bauform beginnt mit ihrer Maschinendatei in `machines/` (`single-axis.toml`, `t-gantry.toml`, `delta-d3.toml`). Der Dialog fragt die Hauptwerte ab (Hübe, die Neigung der Achse, Massen und Nutzlast, beim Delta Radien und Armlängen, und die höchste Geschwindigkeit und Beschleunigung der Achsen), jeden mit Einheit und dem Bereich, den er annimmt; ein Wert außerhalb seines Bereichs wird rot markiert, und „Erzeugen und öffnen“ bleibt aus. Die Ziele des Zyklus und die Startpose wachsen mit einem Hub (beim Delta mit dem Unterarm: eine erste Schätzung seines Arbeitsraums; die Ziele prüfen). Motor, Netzspannung, Getriebe, Antrieb, Riemen und Achse werden aus den Kataloglisten der Zeile „Konfigurationsdatei“ gewählt (leer: die der Vorlage; das Delta hat keinen Riemen). „Erzeugen und öffnen“ öffnet die Maschine wie eine Maschinendatei, noch ohne Datei: „Speichern unter…“ schreibt sie, mit einem Kopf, der auflistet, was eingetippt und gewählt wurde. Jeder andere Wert bleibt der der Vorlage, eine Schätzung [estimate], wenn sein Kommentar nicht [catalogue] sagt; `[bounds]` sind die der Vorlage. Noch nicht angeboten: eine Einzelachse mit Kugelgewindetrieb (`machines/` hat keine solche Datei als Vorlage) |
-| Konfigurationsdatei: Motor-Artikelnummer, Netzspannung, Getriebe, Artikelnummer des Antriebs, Riemen, Achse, Bauteile einsetzen | Die Bauteile, die `[parts]` der Konfiguration benennt, so gezeigt, wie die Konfiguration sie hat. Neben jedem Feld steht eine Liste „Katalog“ der Artikel, die zu dem passen, was davor benannt ist (die Motoren und Antriebe der Netzspannung, die Getriebe des Motors, die Standardriemen als Profil und Breite, die Achsen), durch Tippen darin eingegrenzt; ein Klick setzt den Artikel ins Feld, in das man weiter tippen kann. „Bauteile einsetzen“ benennt das Eingetippte in der laufenden Konfiguration, wie `--motor`, `--supply`, `--gearbox`, `--drive`, `--belt` und `--axis` und wie „Einsetzen“ der Motorsuche: einen Motor mit seiner Artikelnummer (`1FK2104-5AK`), die Netzspannung `230v`, `400v` oder `s120`, ein Getriebe als Baugröße-Flansch-Übersetzung (`NRK070-04-5`), einen Antrieb mit seiner Artikelnummer (`6SL3210-5HE11-5UF0`), einen Riemen als Profil-Breite (`AT5-25`), eine Achse mit Namen (`EXCT-30`, `ELZI-40`); ein leeres Feld benennt keines. Ein Name, den der Katalog nicht hat, wird unter „Meldungen“ abgelehnt, ebenso jeder Name in einer Konfiguration ohne `[parts]` |
+| Konfigurationsdatei: Neue Maschine… | Ein geführter Anfang für eine eigene Maschine aus einer der 18 Maschinendateien in `machines/`: Riemenachsen und Portale, Spindeln, Zahnstangen, Linearmotoren, Deltas, ein SCARA, ein Scherenhubtisch. Der Dialog fragt die Maße der Vorlage (die ihres `[design]`, an denen Massen und Riemen hängen), Massen und Nutzlast und die höchste Geschwindigkeit und Beschleunigung der Achsen, jeweils mit Einheit und erlaubtem Bereich; ein Wert außerhalb wird rot, und Erstellen bleibt aus. Motor, Versorgung, Getriebe, Antrieb, Riemen und Achse kommen aus den Kataloglisten (leer: die der Vorlage). „Erstellen und öffnen“ öffnet die Maschine wie eine Maschinendatei, noch ohne Datei: „Speichern unter…“ schreibt sie. Jeder andere Wert bleibt der der Vorlage, eine Schätzung ([estimate]), wenn sein Kommentar nicht [catalogue] sagt |
+| Konfigurationsdatei: Schaltplan… | Die Maschinendatei als Kästen (Motor, Getriebe, Scheibe, Riemenabschnitt, Achse, Körper, Führung, ...) und Linien dazwischen; die Werte des gewählten Kastens stehen daneben. Siehe [Eine Maschine ohne Text bauen](#eine-maschine-ohne-text-bauen). Eine Maschine, die zum Programm gehört, hat keinen Schaltplan: mit Neue Maschine… beginnen |
+| Konfigurationsdatei: In 3D weiterbauen | Dieselbe Maschinendatei in der 3D-Ansicht weitergebaut: die Enden der Achsen ziehen, einen Wagen anklicken und eine Achse daraufsetzen |
+| Konfigurationsdatei: Motor-Artikelnummer, Netzspannung, Getriebe, Artikelnummer des Antriebs, Riemen, Achse, Bauteile einsetzen | Die Bauteile, die `[parts]` der Konfiguration benennt, so gezeigt, wie die Konfiguration sie hat. Neben jedem Feld steht eine Liste „Katalog“ der Artikel, die zu dem passen, was davor benannt ist (die Motoren und Antriebe der Netzspannung, die Getriebe des Motors, die Standardriemen als Profil und Breite, die Achsen), durch Tippen darin eingegrenzt; ein Klick setzt den Artikel ins Feld, in das man weiter tippen kann. „Bauteile einsetzen“ benennt das Eingetippte in der laufenden Konfiguration, wie `--motor`, `--supply`, `--gearbox`, `--drive`, `--belt` und `--axis` und wie „Einsetzen“ der Motorsuche: einen Motor mit seiner Artikelnummer (`1FK2104-5AK`), die Netzspannung `230v`, `400v` oder `s120`, ein Getriebe als Baugröße-Flansch-Übersetzung (`NRK070-04-5`), einen Antrieb mit seiner Artikelnummer (`6SL3210-5HE11-5UF0`), einen Riemen als Profil-Breite (`AT5-25`), eine Achse mit Namen (`EXCT-30`, `ELZI-40`); ein leeres Feld benennt keines. Ein Name, den der Katalog nicht hat, wird unter „Meldungen“ abgelehnt; eine Konfiguration ohne `[parts]` bekommt die Tabelle |
 | Analyse: Zyklus analysieren und beurteilen | Die Zyklusanalyse und die Prüfungen, als drei Tabellen: die Kennwerte der Maschine (Zykluszeit, Bahnfehler, Abstand vom Ziel beim Verweilen, kleinste Riemenkraft, Zeit mit schlaffem Trum, Radialkraft auf eine Scheibenwelle, Führungsbelastung, Lebensdauer der Führung), die Belastung je Motor (Spitzenmoment, Effektivmoment, kubisch gemitteltes Moment, Übertemperatur der Wicklung, aufgenommene und rückgespeiste Energie, Energie und mittlere Leistung am Bremswiderstand, höchste Zwischenkreisspannung) und eine Zeile je Prüfung Eine Größe, die nur mit ihrem Effekt berechnet wird (Bremswiderstand und höchste Zwischenkreisspannung mit `dc_link`, die Rückspeisung ins Netz mit `regenerative_supply`, die Übertemperatur von Ständer und Gehäuse mit `motor_thermal_nodes`, das thermische Abbild des Antriebs mit `drive_overload`), steht als „–“, solange der Effekt aus ist, und der Zeiger darauf sagt, welcher Schalter sie braucht; ebenso eine Lebensdauer oder die Zahnlast des Riemens, wo Maschine oder Konfiguration dafür keine Nenngröße oder Last geben, statt einer 0, die als berechnet gelesen würde. |
 | Analyse: mit Fehlerbändern, Stichproben | Angekreuzt fährt „Zyklus analysieren und beurteilen“ den Zyklus zusätzlich mit jedem Wert aus `[bounds]` an seiner unteren und oberen Grenze (zwei weitere Zyklen je Wert) und zeigt eine vierte Tabelle: je Prüfung den kleinsten und den größten Wert, das Ergebnis im ungünstigsten Fall und „Bestandene Läufe [%]“. Dasselbe wie `sim-cli verdicts --bands`. Steht im Zahlenfeld „Stichproben“ neben dem Kontrollkästchen eine Zahl über 0, wird der Zyklus stattdessen so oft mit allen Werten aus `[bounds]` zugleich zwischen ihren Grenzen gefahren, und die Tabelle trägt die Überschrift „Die Prüfungen mit allen unsicheren Werten zugleich zwischen ihren Grenzen“. Dasselbe wie `--bands --samples N`; die App nimmt immer den Startwert (`--seed`) 1. Mit „ungünstigste Ecke“ (nur zusammen mit den Fehlerbändern) sucht sie zusätzlich je Prüfung die ungünstigste Ecke der Grenzen und zeigt eine Tabelle mit dem ungünstigsten Wert, dem Grenzwert dort, dem Ergebnis und den Werten an ihrer oberen und an ihrer unteren Grenze. Dasselbe wie `--bands --worst`; das braucht viele Zyklen mehr |
 | Effekt-Ansichten | Klappt auf, wenn ein Zyklus analysiert wurde; ihr eigener Knopf „Zyklus analysieren und beurteilen“ tut dasselbe wie der im Teil Analyse. „Wofür jeder Motor sein Moment braucht“: je Motor ein Plot über das Zeitfenster der Oszilloskope mit den vier Anteilen seines Moments (Trägheit, Schwerkraft, Reibung, Riemen und Rest) und gestrichelt dem Moment selbst, das sie zusammen ergeben; Zeitachse und Cursor teilt er mit den Oszilloskopen. „Momentanteile über den analysierten Zyklus“: je Anteil und Motor Spitze und Effektivwert, wie `sim-cli analyze --breakdown` sie schreibt. „Energiebilanz des analysierten Zyklus“: die Einspeisung, jeder Verlust und Speicher, der nicht genau null ist, und was nicht zugeordnet ist, in J und in Prozent der Einspeisung, wie `--budget` sie schreibt, und darunter dasselbe als Flussdiagramm: von der Einspeisung (und jedem Speicher, der Energie zurückgab) links zu dem, was die elektrische Seite verlor (Kupfer, Bremswiderstand, Netz), und der Wellenarbeit in der Mitte, und von der Wellenarbeit weiter zu dem, was die Maschine verlor oder speicherte (Führungen, Wellen, Getriebe, Dämpfer, kinetische und potentielle Energie), rechts, jedes Band so breit wie seine Energie; ein Balken, zu schmal für seinen Namen, hat ihn im Tooltip. „Reibung je Führung“: je Führung die Reibkraft beim stationären Gleiten über der Geschwindigkeit (durchgezogen) und ihre Coulomb-, viskosen und Haftanteile (gestrichelt) bei der jetzigen Führungslast, der Punkt, an dem die Führung gerade ist, und eine Tabelle mit Geschwindigkeit, den drei Anteilen, der Kraft und dem Lastfaktor jetzt. „Temperaturen“: die Übertemperatur jeder Wicklung und, mit der Erwärmung von Getriebe und Führung, jedes Getriebes und jeder Führung über das Zeitfenster der Oszilloskope, die Tabelle mit jetzt, Endwert im analysierten Zyklus, zulässiger Übertemperatur und Anteil des Endwerts daran, und die Farbskala der 3D-Ansicht. „Riemenabschnitte“: Riemenkraft (Vorspannung gestrichelt) und Dehnung je Abschnitt, die Tabelle beider jetzt und die Farbskala des Riemens. „Effekt ein und aus“: ein Effekt, eine Größe und „Vergleichen“; beide Läufe übereinander, aus gestrichelt, und je Linie Spitze und Effektivwert der Differenz. Über jedem Plot die Namen seiner Linien in ihren Farben. Siehe [Sehen, wohin Moment und Energie gehen](#sehen-wohin-moment-und-energie-gehen) |
@@ -2493,6 +2826,7 @@ Das Fenster hat oben eine Leiste (Maschine, Sprache, Ablauf, Einheiten, Farbsche
 | Analyse: Empfindlichkeit | Die acht Parameter mit `[bounds]`, von denen der Zyklus am stärksten abhängt |
 | Analyse: Zyklus optimieren | Der Optimierer; mit angehakten „Fehlerbändern“ muss sein Ergebnis auch in den Bändern bestehen (die Zeilen unter den Einstellungen nennen, wie schnell er nach der Konfiguration, wie sie dasteht, wurde und woran das dort scheitert). Unter der Tabelle die Front der Energie je Zyklus über der Zykluszeit, das Ergebnis markiert. „Diese Einstellungen in die laufende Maschine übernehmen“ setzt sein Ergebnis in die Konfiguration ein |
 | Motorsuche | Netzspannung (230v, 400v, s120, s210new-230v/-400v oder die eines anderen Herstellers, z. B. beckhoff-400v), der Anfang der Artikelnummern (leer: jeder Motor des Katalogs) und wahlweise eine Getriebebaureihe wie `NRK` oder `NRK070`; angekreuzt probiert „Jede Achse des Katalogs“ jeden Motor zusätzlich auf jeder Achse des Katalogs, die zur Art der Maschine passt (`--axes`). „Suchen“ fährt jeden solchen Motor auf dem Zyklus und listet sie auf, bestandene zuerst, günstigste zuerst (die eingebaute Masse steht für den Preis), mit Getriebe, Achse, der Masse von Motor und Getriebe, der eingebauten Masse und der knappsten Prüfung oder dem Grund, aus dem ein Motor oder eine Achse nicht gefahren wurde. „Einsetzen“ in einer Zeile benennt diesen Motor, seine Netzspannung, sein Getriebe, seinen Antrieb und seine Achse in `[parts]` der laufenden Konfiguration. Dasselbe wie `sim-cli search` „Artikelnummer beginnt mit“ zeigt leer ein Beispiel; „Getriebebaureihe“ nimmt eine eingetippte Baureihe (auch einen Baugrößen-Anfang wie `NRK070`) oder eine aus der Liste daneben (die Hersteller des Katalogs und ihre Tabellen; leer behält das Getriebe der Konfiguration, die Liste des Übersetzungsdurchlaufs ebenso); „Rangfolge nach“ wählt ein Kriterium aus einer Liste, das Feld daneben nimmt eine gewichtete Mischung. |
+| Auslegung | „Warum dauert der Zyklus so lange?“, die beste Reihenfolge der Aufträge, die beste Lage der Aufgabe mit Karte, und eine Maschine für eine Aufgabe: die Aufgabe als Felder oder Aufgabendatei, die zu probierenden Maschinen und drei Vorschläge mit Maßen, Teilen und Prüfungen, die besten Kompromisse aus Gewicht und Zeit und „Als Maschine öffnen“. Abbrechen behält das Beste des schon Simulierten. Siehe [Von der Aufgabe zur Maschine](#von-der-aufgabe-zur-maschine-und-warum-ein-zyklus-so-lange-dauert) |
 | Bahn | Ein Dateiname, eingetippt. „Geraden, Kreisbögen und Splines“ ist eine Bahndatei, geplant innerhalb der Achsgrenzwerte oder, angekreuzt, „So schnell, wie die Motoren es erlauben“; „Posen mit Zeiten“ ist eine Datei mit einer zeitlich vorgegebenen Bahn. „Planen, fahren und analysieren“ plant die Bahn von dort, wo der Sollwert der Maschine steht (ihre erste Pose ist der laufende Sollwert: Die eigene Simulation stellt ihr Werkzeug um eine Ruhedurchbiegung daneben, so dass ihr Sollwert dort steht), analysiert sie mit einer eigenen Simulation (Dauer, Abweichung durch Übergangsbögen, Bahnfehler, Lagefehler des Werkzeugs, Belastungen, Prüfungen), zeichnet die geplante Bahn als Diagramm im Bedienfeld und als Linie in der 3D-Ansicht und lässt die Maschine in der 3D-Ansicht sie fahren. Dasselbe wie `sim-cli analyze --path` oder `--trajectory`. Unter den Tabellen die Betriebspunkte der Bahn über den Drehmoment-Drehzahl-Kennlinien, wie beim Zyklus (`--points` mit `--path`). Beim Delta die Arbeitsraumkarte: ein waagerechter Schnitt in der Höhe, die der Schieberegler einstellt, vom Verfahrbereich bis eine halbe Breite darüber hinaus nach jeder Seite, jeder Punkt gefärbt nach der Konditionszahl der Jacobi-Matrix (1 dunkel, die zulässige `ratings.max_condition_number` hell, rot darüber); blass, wo die Arme hinreichen, die Maschine aber nicht hinfährt (außerhalb des Arbeitsraums, hinter einem Gelenkanschlag, über `workspace.max_condition_number`), leer außer Reichweite; der Rahmen ist der Verfahrbereich, und der Mauszeiger zeigt die Konditionszahl unter ihm |
 | Aufzeichnung, Zuordnung | Ein Dateiname, eingetippt, und für den Export eines Herstellerwerkzeugs seine Zuordnungsdatei (wie `--map` sie nimmt; leer für eine Aufzeichnung in den Spalten des Simulators). „Nachfahren und anpassen“ fährt die Antriebsaufzeichnung nach und zeigt je Motor, wie weit die Simulation von ihr abweicht (Moment und Schleppfehler, Effektivwert und Spitze), je Achse die angepasste Masse, Reibung und konstante Kraft neben den Werten der Konfiguration (bei Delta, SCARA und Arm den Faktor der Nutzlast und je Motor zusätzliche Trägheit, Reibung und konstantes Moment), mit dem, was in der Konfiguration zu ändern ist; angekreuzt fügt „Riemensteifigkeit aus den Bewegungen“ den Faktor auf die Riemensteifigkeit hinzu (`fit --stiffness`, rund zwanzig Nachläufe mehr); und je Motor, was die Aufzeichnung für sich sagt: Trägheit, Reibung, die Verzögerungen der Regelkreise, jeweils mit Standardfehler und 95-%-Intervall, und wie gut jedes Modell die Aufzeichnung trifft. Dasselbe wie `sim-cli replay`, `fit --trace` und `identify --trace`. Die Startpose der Konfiguration muss dort liegen, wo die Aufzeichnung beginnt. Darunter „Aufzeichnung gegen Simulation“: Motormoment, Motordrehzahl und Schleppfehler am Motor über der Zeit, die Aufzeichnung durchgezogen und die Simulation gestrichelt, eine Farbe je Motor. „CSV exportieren“ dort schreibt sie in eine Datei, die der Dateidialog des Systems erfragt (anfangs `replay-overlay-<Datum>_<Uhrzeit>.csv`), dieselbe Datei wie `sim-cli replay --out` Unter der Überlagerung das Residuum: gemessen weniger simuliert, je Motor für Moment und Schleppfehler, auf der Zeitachse und dem Cursor der Überlagerung. |
 | Frequenzgang der Mechanik | Von, bis, Frequenzen und Momentamplitude, wie `sim-cli sweep` sie nimmt (anfangs 5 bis 500 Hz, 120, und 1,5 N m oder 40 % des Spitzenmoments des Antriebs, wo das weniger ist). „Jeden Motor messen“ misst den Frequenzgang im offenen Kreis vom Moment jedes Motors zu seiner Drehzahl, wie `sim-cli sweep --motor N` für einen: Betrag in dB und Phase über der Frequenz, eine Linie je Motor, und je Motor den Einbruch, bei dem die Last am Riemen schwingt (Resonanz und Dämpfungsgrad des Einbruchs mit der niedrigsten Frequenz; leer, wo der Bereich keinen Einbruch mit beiden Flanken enthält). Die Voreinstellungen zeigen ihn an jedem Motor der Standardmaschinen. Vorher taten sie das nicht: Die Amplitude war 0,05 N m, bei der die Haftreibung die Motoren hält, nicht der Bereich. Ein Wechsel der Maschine oder das Öffnen einer Konfiguration setzt die Amplitude auf die Voreinstellung dieser Konfiguration, sofern keine andere eingetippt wurde |
@@ -2502,6 +2836,43 @@ Das Fenster hat oben eine Leiste (Maschine, Sprache, Ablauf, Einheiten, Farbsche
 | Diagramme der Oszilloskope | Ein Diagramm je Größe, eine Linie je Achse oder Motor; ein Motor hat in jedem Diagramm der App dieselbe Farbe (Oszilloskope, Betriebspunkte, Frequenzgang, Läufe). Sollwerte sind gestrichelt in der Farbe ihres Istwerts gezeichnet. Gemeinsame Zeitachse und gemeinsamer Cursor; Min, Max, Spanne und Effektivwert je Kurve, die Namen in ihren Farben unter dem Diagramm (keine Legende über den Linien); die Einheiten wechseln von selbst auf mm und µm, außer 1/min oder mm ist in der oberen Leiste gewählt. Ein langes Fenster wird mit dem kleinsten und größten Wert jedes von 3000 Abschnitten gezeichnet, so dass eine Spitze von einem Abtastwert Breite sichtbar bleibt |
 
 In den Ergebnistabellen der Analyse steht „in Ordnung“ für `ok` und „NICHT BESTANDEN“ für `FAIL`.
+
+### Eine Maschine ohne Text bauen
+
+Mit „Neue Maschine…“ beginnen und „Schaltplan…“ oder „In 3D weiterbauen“ öffnen. Beide ändern dieselbe Maschinendatei, und was in dem
+einen geändert wird, steht im anderen; Rückgängig und Wiederholen nehmen jeden Schritt zurück, und „Speichern unter…“ schreibt die Datei
+mit ihren Kommentaren.
+
+- **Schaltplan.** Kästen ziehen, mit Strg und dem Rad vergrößern. Ein gewählter Kasten zeigt seine Werte: Zahlen, womit er verbunden
+  ist, und bei Motoren, Getrieben und Antrieben den Katalog. „Teil hinzufügen“ setzt einen Kasten dazu, „Achse anbauen“ eine ganze Achse
+  (Riemen, Kugelgewindetrieb, Zahnstange oder drehend) mit Motor, Antriebsstrang, Führung und Körper auf den genannten Wagen, waagrecht
+  oder aufrecht. „Achse speichern…“ legt eine Achse mit all ihren Werten als Datei ab, um sie auf eine andere Maschine zu setzen („Aus einer
+  Datei…“).
+- **In der 3D-Ansicht.** Am Ende jeder geraden Achse sitzt eine Kugel. Zieht man sie, geht der Hub in ganzen Zentimetern, hält am
+  fernsten Ziel des Zyklus an und rastet am Hub einer anderen Achse ein; Riemen, Massen und Verstärkungen folgen nach den
+  [Maßgesetzen](maschinendateien.md#maßgesetze) der Maschine. Einen Wagen anklicken, dann „Achse anbauen“, setzt eine darauf.
+- **Eine halbe Maschine.** Solange etwas fehlt, läuft die letzte ganze Maschine weiter, und der Kasten, dem etwas fehlt, ist markiert,
+  mit dem, was fehlt („Achse z hat keinen Antrieb“).
+
+Eine Achse, die ihren Antrieb mit einer anderen teilt (H-Bot, T-Portal), lässt sich nicht allein abnehmen; Deltas und Scherenhubtische
+stehen allein in einer Datei, und ein Arm aus Gelenken wächst und schrumpft an seinem letzten Gelenk.
+
+### Was das Werkzeug in einer Lage kann
+
+„Mehr…“ an der Ansicht hat „Werkzeug kann“: Geschwindigkeit, Beschleunigung, Kraft oder Steifigkeit. Der blaue Körper um das Werkzeug reicht in
+jede Richtung so weit, wie die Motoren es in dieser Lage mit höchster Drehzahl und Spitzenmoment können; die blasse Ellipse ist die
+des Lehrbuchs. Ein Satz vergleicht die Richtungen. Ein flacher Körper heißt: eine schwache Richtung; nahe einer Singularität fällt der
+Körper zusammen. `sim-cli capability <maschine> --pose 0.2,0.4` schreibt dieselben Zahlen. Der Körper zeigt, was die Motoren für einen
+Augenblick könnten: Getriebe, Riemen und Wärme sind Sache der Prüfurteile. Seilroboter zeigen nur Geschwindigkeit und Steifigkeit.
+
+### Geführte Lektionen
+
+„Lernen: zehn kurze Lektionen“ über den Maschinen des einfachen Modus listet zehn kurze mit drei bis fünf Schritten: Achse und Motor, Übersetzung, Trägheitsverhältnis, schwingende Riemen,
+Ruck und Shaper, Vorsteuerung, Singularität, warum parallel schnell ist, Lose, und warum ein Motor warm wird. Jeder Schritt fährt die
+echte Simulation an einer der Maschinen, färbt die Teile, um die es geht, cyan und zeigt die Werte, von denen er spricht; der letzte
+Schritt ist eine kleine Aufgabe mit einem Schieber. Die eigene Maschine liegt solange beiseite und ist danach wieder da. Jede Zahl, die
+eine Lektion behauptet, rechnet ein Test nach. Eine Lektion ist eine Datei in `lessons/`, ihre Texte stehen in den Sprachdateien der App
+(`lesson-<name>-...`).
 
 ### Eigenformen, der gefärbte Pfad, die Güte des Arbeitsraums und die Fehlerbänder
 

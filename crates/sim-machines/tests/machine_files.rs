@@ -27,8 +27,8 @@ fn pair(id: &str, file_name: &str, changes: &[&str]) -> [(&'static MachineEntry,
     }
     let mut b = from_file.config();
     for change in changes {
-        a.set_text(change).unwrap();
-        b.set_text(change).unwrap();
+        sim_components::set_config_text(krate, &mut a, change).unwrap();
+        sim_components::set_config_text(from_file, &mut b, change).unwrap();
     }
     [(krate, a), (from_file, b)]
 }
@@ -447,7 +447,7 @@ fn refused(change: impl Fn(&str) -> String) -> (ConfigError, Option<usize>) {
     let broken = change(&text);
     assert_ne!(broken, text, "the change applies");
     let known: Vec<Config> = MACHINES.iter().map(|m| m.config()).collect();
-    match sim_netlist::from_text(&broken, true, "broken", &known) {
+    match sim_netlist::from_text(&broken, true, "broken", &known, sim_machines::build_arm) {
         Ok(_) => panic!("a broken file loaded"),
         Err((error, line)) => {
             if let Some(line) = line {
@@ -511,9 +511,9 @@ fn a_broken_machine_file_is_refused_with_its_key_and_line() {
     let (e, _) = refused(without_lean);
     assert_eq!(e, ConfigError::Missing("machine.lean (effects.tool_flex)".into()));
     let (e, _) = refused(|t: &str| {
-        t.replacen("belt_wrap = false", "belt_wrap = true", 1).replacen("at_m = [1.15, -0.03, 0.06]\n", "", 1)
+        t.replacen("belt_wrap = false", "belt_wrap = true", 1).replacen("at_m = [-0.15, -0.03, 0.06]\n", "", 1)
     });
-    assert_eq!(e, ConfigError::Invalid("effects.belt_wrap (pulley_b has no at_m)".into()));
+    assert_eq!(e, ConfigError::Invalid("effects.belt_wrap (pulley_a has no at_m)".into()));
     let (e, line) = refused(one("lever_axis = \"z\"\nlateral", "lever_axis = \"y\"\nlateral"));
     assert_eq!(e, ConfigError::Invalid("machine.lean[z_lean].lever_axis = \"y\"".into()));
     assert_eq!(line, Some(line_with(&text, "lateral_stiffness_n_m = \"tool_flex") - 1));
@@ -810,7 +810,8 @@ fn the_portal_moves_and_holds_as_worked_out_by_hand() {
 fn a_motors_own_tables_are_checked() {
     let text = std::fs::read_to_string(root().join("machines/xyz-portal.toml")).unwrap().replace("\r\n", "\n");
     let known: Vec<Config> = MACHINES.iter().map(|m| m.config()).collect();
-    let refused = |text: String| sim_netlist::from_text(&text, true, "x", &known).err().map(|(e, _)| e);
+    let refused =
+        |text: String| sim_netlist::from_text(&text, true, "x", &known, sim_machines::build_arm).err().map(|(e, _)| e);
     let typo = text.replacen("[motor.mz]\nrotor_inertia_kgm2", "[motor.mz]\nrotor_inertia_kg", 1);
     assert_eq!(refused(typo), Some(ConfigError::Unknown("motor.mz.rotor_inertia_kg".into())));
     let belt = text.replacen("[motor.mz]\n", "[parts.mz]\nbelt = \"AT5-25\"\n\n[motor.mz]\n", 1);
@@ -1210,4 +1211,24 @@ fn a_belt_axis_friction_characteristic_is_its_own_models_friction() {
     }
     // The single axis, its file, the induction lift, the pneumatic axis's servo and the stepper axis.
     assert!(checked >= 5, "{checked} characteristics checked");
+}
+
+/// A counterweight riding on the T-gantry's carriage beside a gas spring with friction, and an axis with a
+/// counterweight: the file machine moves, holds and reports them as the crates do, elastic, rigid and on the beam's mode.
+#[test]
+fn a_balanced_machine_file_is_its_crate() {
+    let on = "effects.balancer = true";
+    let gantry = "balancer = [{ axis = \"z\", kind = \"counterweight\", mass_kg = 3.0, ratio = 0.5, carried_by = [\"x\"], \
+        friction_n = 4.0 }, { axis = \"z\", kind = \"gas_spring\", force_n = 40.0, progression = 1.3, stroke_m = 0.6, \
+        released_at_m = 0.55, friction_n = 6.0 }]";
+    let beam = "effects.beam_vertical_mode = true";
+    for more in [&[][..], &["effects.belt_stretch = false"], &[beam]] {
+        let changes = [&[gantry, on], more].concat();
+        same_machine("t-gantry", "t-gantry.toml", &changes, &[], &format!("balanced gantry {more:?}"));
+    }
+    let axis = "balancer = [{ axis = \"x\", kind = \"counterweight\", mass_kg = 3.0, friction_n = 4.0 }]";
+    for more in [&[][..], &["effects.belt_stretch = false"]] {
+        let changes = [&[axis, on], more].concat();
+        same_machine("single-axis", "single-axis.toml", &changes, &[], &format!("balanced axis {more:?}"));
+    }
 }

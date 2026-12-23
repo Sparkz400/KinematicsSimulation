@@ -12,6 +12,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import cadpath  # noqa: E402
 import cadmass  # noqa: E402
 import step_mass  # noqa: E402
 
@@ -250,6 +251,22 @@ class PureTests(unittest.TestCase, Close):
                                       "guide-life,,40000,20000,ok\ngearbox-peak,a,80,64,FAIL\nbelt-least-tension,,10,0,ok\n")
         self.assertEqual([r["margin"] for r in rows], [0.5, 0.5, -0.25, 1.0])
         self.assertEqual([r["ok"] for r in rows], [True, True, False, True])
+
+    def test_edges_as_a_path(self):
+        # A line, then a quarter circle about (10, 5) up to (15, 5), given back to front and out of order.
+        quarter = ("arc", [(15, 5, 0), (10, 0, 0)], (10, 5, 0))
+        text = cadpath.path_text([quarter, ("line", [(0, 0, 0), (10, 0, 0)], None)], "xy")
+        self.assertIn(text.split("\n", 1)[1], (
+            "line,0,0\nline,0.01,0\narc,0.015,0.005,0.01,0.005,ccw\n",
+            "line,0.015,0.005\narc,0.01,0,0.01,0.005,cw\nline,0,0\n"))
+        # The x-z plane is seen from -y, x to the right and z up, alike for two axes and three.
+        upright = [("arc", [(1, 0, 0), (0, 0, 1)], (0, 0, 0))]
+        self.assertTrue(cadpath.path_text(upright, "xz").endswith("ccw\n"))
+        self.assertTrue(cadpath.path_text(upright, "xyz").endswith("ccw\n"))
+        with self.assertRaisesRegex(ValueError, "plane"):
+            cadpath.path_text(upright, "xy")
+        with self.assertRaisesRegex(ValueError, "do not meet"):
+            cadpath.path_text([quarter, ("line", [(0, 0, 0), (9, 0, 0)], None)])
 
     def test_applied_config_loads_in_sim_cli(self):
         sim = cadmass.find_sim_cli()

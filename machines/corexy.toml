@@ -179,6 +179,21 @@ drive_monitoring = false
 pulley_radius_m = 0.02
 stroke_x_m = 0.5
 stroke_y_m = 0.5
+# What hangs on the strokes: each belt's length and free spans at zero, the far wheels' places ([design] below).
+belt_a2_m = 1.6
+belt_b1_m = 1.0
+belt_b2_m = 1.0
+span_a_3_m = 0.25
+span_a_4_m = 0.25
+span_a_5_m = 0.55
+span_a_6_m = 0.55
+span_b_1_m = 0.15
+span_b_2_m = 0.55
+span_b_3_m = 0.15
+span_b_4_m = 0.15
+span_b_6_m = 0.55
+idler_y_m = 0.63
+idler_x_m = 0.58
 
 [mass]
 # The gantry (the beam the head runs on), which moves in Y; the head, which moves in X on it and in Y with it.
@@ -309,6 +324,9 @@ stiffness_k3_nm_rad = 10000.0
 # against yawing, and its damping.
 [gantry]
 width_m = 0.6
+# Where belt A and belt B pull on it, from its centre.
+lever_a_m = -0.3
+lever_b_m = 0.3
 inertia_kgm2 = 0.12
 stiffness_nm_rad = 5000.0
 damping_nm_s_rad = 2.0
@@ -811,7 +829,7 @@ id = "pulley_b"
 gearbox = "gearbox_b"
 radius_m = "geometry.pulley_radius_m"
 inertia_kgm2 = "pulley.inertia_kgm2"
-at_m = [0.58, -0.13, 0.06]
+at_m = ["geometry.idler_x_m", -0.13, 0.06]
 pos = [300, 300]
 
 # Belt A: from its clamp on the head along the gantry to its left end and along Y to motor A (0.3 m + x + y), and
@@ -826,7 +844,7 @@ pos = [450, -80]
 
 [[machine.section]]
 id = "a2"
-length_m = 1.6
+length_m = "geometry.belt_a2_m"
 axes = { x = -1, y = -1 }
 pulleys = { pulley_a = -1 }
 route = ["pulley_a", "back_left_a", "back_right_a", "gantry_right_a", "head"]
@@ -835,7 +853,7 @@ pos = [450, 60]
 # Belt B, crossing A: 1.0 m + x - y from the head to motor B, 1.0 m - x + y back.
 [[machine.section]]
 id = "b1"
-length_m = 1.0
+length_m = "geometry.belt_b1_m"
 axes = { x = 1, y = -1 }
 pulleys = { pulley_b = 1 }
 route = ["head", "gantry_left_b", "back_left_b", "back_right_b", "pulley_b"]
@@ -843,7 +861,7 @@ pos = [450, 240]
 
 [[machine.section]]
 id = "b2"
-length_m = 1.0
+length_m = "geometry.belt_b2_m"
 axes = { x = -1, y = 1 }
 pulleys = { pulley_b = -1 }
 route = ["pulley_b", "gantry_right_b", "head"]
@@ -886,7 +904,7 @@ speed = { x = 1, y = 1 }
 radius_m = 0.012
 inertia_kgm2 = 2.0e-6
 friction_nm = 0.002
-at_m = [-0.08, 0.63, 0.06]
+at_m = [-0.08, "geometry.idler_y_m", 0.06]
 pos = [1050, 0]
 
 [[machine.idler]]
@@ -895,7 +913,7 @@ speed = { x = 1, y = -1 }
 radius_m = 0.012
 inertia_kgm2 = 2.0e-6
 friction_nm = 0.002
-at_m = [-0.08, 0.63, 0.06]
+at_m = [-0.08, "geometry.idler_y_m", 0.06]
 pos = [1200, 0]
 
 [[machine.idler]]
@@ -904,7 +922,7 @@ speed = { x = 1, y = 1 }
 radius_m = 0.012
 inertia_kgm2 = 2.0e-6
 friction_nm = 0.002
-at_m = [0.58, 0.63, 0.06]
+at_m = ["geometry.idler_x_m", "geometry.idler_y_m", 0.06]
 pos = [1050, 100]
 
 [[machine.idler]]
@@ -913,7 +931,7 @@ speed = { x = 1, y = -1 }
 radius_m = 0.012
 inertia_kgm2 = 2.0e-6
 friction_nm = 0.002
-at_m = [0.58, 0.63, 0.06]
+at_m = ["geometry.idler_x_m", "geometry.idler_y_m", 0.06]
 pos = [1200, 100]
 
 [[machine.idler]]
@@ -943,7 +961,7 @@ radius_m = 0.012
 inertia_kgm2 = 2.0e-6
 friction_nm = 0.002
 body = "gantry"
-at_m = [0.58, 0.0, 0.0]
+at_m = ["geometry.idler_x_m", 0.0, 0.0]
 pos = [1050, 300]
 
 [[machine.idler]]
@@ -953,7 +971,7 @@ radius_m = 0.012
 inertia_kgm2 = 2.0e-6
 friction_nm = 0.002
 body = "gantry"
-at_m = [0.58, 0.0, 0.0]
+at_m = ["geometry.idler_x_m", 0.0, 0.0]
 pos = [1200, 300]
 
 # The free spans along the routes, with the belt's speed over ground per speed of X and Y along x and y of the 3D view,
@@ -995,32 +1013,32 @@ section = "a1"
 length_m = 0.15
 axes = { y = 1 }
 velocity_y = { x = 1, y = 1 }
-yaw_lever_m = -0.3
+yaw_lever_m = "gantry.lever_a_m"
 
 [[machine.span]]
 id = "a_3"
 section = "a2"
-length_m = 0.25
+length_m = "geometry.span_a_3_m"
 velocity_y = { x = -1, y = -1 }
 
 [[machine.span]]
 id = "a_4"
 section = "a2"
-length_m = 0.25
+length_m = "geometry.span_a_4_m"
 velocity_x = { x = -1, y = -1 }
 
 [[machine.span]]
 id = "a_5"
 section = "a2"
-length_m = 0.55
+length_m = "geometry.span_a_5_m"
 axes = { y = -1 }
 velocity_y = { x = 1, y = 1 }
-yaw_lever_m = 0.3
+yaw_lever_m = "gantry.lever_b_m"
 
 [[machine.span]]
 id = "a_6"
 section = "a2"
-length_m = 0.55
+length_m = "geometry.span_a_6_m"
 axes = { x = -1 }
 velocity_x = { x = 1 }
 velocity_y = { y = 1 }
@@ -1028,7 +1046,7 @@ velocity_y = { y = 1 }
 [[machine.span]]
 id = "b_1"
 section = "b1"
-length_m = 0.15
+length_m = "geometry.span_b_1_m"
 axes = { x = 1 }
 velocity_x = { x = 1 }
 velocity_y = { y = 1 }
@@ -1036,21 +1054,21 @@ velocity_y = { y = 1 }
 [[machine.span]]
 id = "b_2"
 section = "b1"
-length_m = 0.55
+length_m = "geometry.span_b_2_m"
 axes = { y = -1 }
 velocity_y = { x = -1, y = 1 }
-yaw_lever_m = -0.3
+yaw_lever_m = "gantry.lever_a_m"
 
 [[machine.span]]
 id = "b_3"
 section = "b1"
-length_m = 0.15
+length_m = "geometry.span_b_3_m"
 velocity_x = { x = -1, y = 1 }
 
 [[machine.span]]
 id = "b_4"
 section = "b1"
-length_m = 0.15
+length_m = "geometry.span_b_4_m"
 velocity_y = { x = 1, y = -1 }
 
 [[machine.span]]
@@ -1059,12 +1077,12 @@ section = "b2"
 length_m = 0.45
 axes = { y = 1 }
 velocity_y = { x = -1, y = 1 }
-yaw_lever_m = 0.3
+yaw_lever_m = "gantry.lever_b_m"
 
 [[machine.span]]
 id = "b_6"
 section = "b2"
-length_m = 0.55
+length_m = "geometry.span_b_6_m"
 axes = { x = -1 }
 velocity_x = { x = 1 }
 velocity_y = { y = 1 }
@@ -1083,5 +1101,77 @@ width_m = "gantry.width_m"
 inertia_kgm2 = "gantry.inertia_kgm2"
 stiffness_nm_rad = "gantry.stiffness_nm_rad"
 damping_nm_s_rad = "gantry.damping_nm_s_rad"
-sections = { a1 = -0.3, a2 = -0.3, b1 = 0.3, b2 = 0.3 }
+sections = { a1 = "gantry.lever_a_m", a2 = "gantry.lever_a_m", b1 = "gantry.lever_b_m", b2 = "gantry.lever_b_m" }
 pos = [1050, 150]
+
+# This machine's sizes, and what of the config hangs on each, as a machine's design.toml says it (docs/config-reference.md,
+# "design.toml"): the New machine dialog and sim-cli resize take them from here. [estimate] every min and max.
+[design]
+stays = [
+    "geometry.span_b_1_m",
+    "mass.head_kg",
+    "mass.payload_kg",
+]
+
+# The gantry is 0.1 m wider than the X stroke, and is a beam: its mass goes with its width, its inertia with the cube
+# (m L^2 / 12), its yaw stiffness and damping, the two rails' springs across it, with the square.
+[[design.dimension]]
+key = "geometry.stroke_x_m"
+min = 0.4
+max = 1.5
+scales = [
+    { key = "geometry.belt_b2_m", power = 1.0, share = 0.5 },
+    { key = "geometry.span_a_4_m", power = 1.0, share = 2.0 },
+    { key = "geometry.span_a_6_m", power = 1.0, share = 0.909090909091 },
+    { key = "geometry.span_b_3_m", power = 1.0, share = 3.33333333333 },
+    { key = "geometry.span_b_6_m", power = 1.0, share = 0.909090909091 },
+    { key = "geometry.idler_x_m", power = 1.0, share = 0.862068965517 },
+    { key = "gantry.width_m", power = 1.0, share = 0.833333333333 },
+    { key = "gantry.lever_a_m", power = 1.0, share = 0.833333333333 },
+    { key = "gantry.lever_b_m", power = 1.0, share = 0.833333333333 },
+    { key = "gantry.inertia_kgm2", power = 1.0, share = 0.833333333333 },
+    { key = "gantry.inertia_kgm2", power = 1.0, share = 0.833333333333 },
+    { key = "gantry.inertia_kgm2", power = 1.0, share = 0.833333333333 },
+    { key = "gantry.stiffness_nm_rad", power = 1.0, share = 0.833333333333 },
+    { key = "gantry.stiffness_nm_rad", power = 1.0, share = 0.833333333333 },
+    { key = "gantry.damping_nm_s_rad", power = 1.0, share = 0.833333333333 },
+    { key = "gantry.damping_nm_s_rad", power = 1.0, share = 0.833333333333 },
+    { key = "mass.carriage_kg", power = 1.0, share = 0.833333333333 },
+]
+
+[[design.dimension]]
+key = "geometry.stroke_y_m"
+min = 0.4
+max = 1.5
+scales = [
+    { key = "geometry.span_a_3_m", power = 1.0, share = 2.0 },
+    { key = "geometry.span_a_5_m", power = 1.0, share = 0.909090909091 },
+    { key = "geometry.span_b_2_m", power = 1.0, share = 0.909090909091 },
+    { key = "geometry.span_b_4_m", power = 1.0, share = 3.33333333333 },
+    { key = "geometry.idler_y_m", power = 1.0, share = 0.793650793651 },
+]
+
+[[design.dimension]]
+key = "geometry.pulley_radius_m"
+min = 0.0096
+max = 0.05
+scales = [
+    { key = "pulley.inertia_kgm2", power = 4.0 },
+]
+
+# The belt sections that grow with both strokes: their free spans together.
+[[design.sum]]
+key = "geometry.belt_a2_m"
+of = ["geometry.span_a_3_m", "geometry.span_a_4_m", "geometry.span_a_5_m", "geometry.span_a_6_m"]
+
+[[design.sum]]
+key = "geometry.belt_b1_m"
+of = ["geometry.span_b_1_m", "geometry.span_b_2_m", "geometry.span_b_3_m", "geometry.span_b_4_m"]
+
+[[design.weight]]
+key = "mass.carriage_kg"
+count = 1.0
+
+[[design.weight]]
+key = "mass.head_kg"
+count = 1.0

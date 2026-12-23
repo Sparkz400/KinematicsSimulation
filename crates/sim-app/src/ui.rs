@@ -11,10 +11,11 @@ use bevy_egui::egui::{
     TextWrapMode, Ui, vec2,
 };
 use egui_plot::{AxisHints, GridInput, GridMark, HLine, Line, LineStyle, Plot, Points, VLine, log_grid_spacer};
-use sim_app::model::{Analysis, Inputs, JobRef, Model, SUPPLIES, Table, display_scale, heat_color, part_color, short};
+use sim_app::model::{Analysis, Inputs, JobRef, Model, PARTS, Table, display_scale, heat_color, part_color, short};
 use sim_app::runs::{owner_slot, plot_line};
 use sim_components::Command;
 use sim_components::analysis::{AT_LEAST, Verdict, utilisation};
+use sim_components::linear::Friction;
 use sim_core::scene::MOTOR_PART;
 use sim_core::{MachineEntry, Scene};
 use sim_machines::{LANGUAGES, MACHINES};
@@ -23,6 +24,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use toml::Value;
 
 pub mod cycle;
+mod design;
+pub mod lesson;
+mod precision;
+mod project;
+pub mod schematic;
 mod search_views;
 pub mod simple;
 
@@ -171,6 +177,8 @@ pub struct Overlays {
     pub tube: bool,
     /// A small picture from in front of the tool, in the view's corner.
     pub tool_view: bool,
+    /// What the motors can do at the tool, as a body around it (`Model::ability`).
+    pub ability: Option<sim_components::ability::Quantity>,
     /// The top of the travelled path's colour scale, fixed by the user in SI units (m/s or m); `None`: the highest
     /// value along the path.
     pub scale: Option<f64>,
@@ -234,6 +242,39 @@ pub struct ViewInfo<'a> {
     pub compare: (bool, &'a str),
     /// The view is being recorded (`sim_app::video`).
     pub recording: bool,
+    /// The time shown, `None` live (`Timeline::time`).
+    pub time: Option<f64>,
+}
+
+/// Which of the tool's abilities the view shows (`Overlays::ability`), with its values along x, y and z and in words.
+fn ability_row(ui: &mut Ui, model: &Model, overlays: Overlays, time: Option<f64>, actions: &mut Vec<Action>) {
+    use sim_components::ability::{Quantity, words};
+    let tr = |key: &str| model.tr.tr(key).to_string();
+    let mut shown = overlays;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr("ui-view-ability")).on_hover_text(tr("ui-view-ability-hint"));
+        ui.radio_value(&mut shown.ability, None, tr("ui-view-ability-off"));
+        for quantity in Quantity::ALL {
+            ui.radio_value(&mut shown.ability, Some(quantity), tr(quantity.key()));
+        }
+    });
+    if shown != overlays {
+        actions.push(Action::Overlays(shown));
+    }
+    let Some(quantity) = overlays.ability else { return };
+    let Some(ability) = model.ability(time, quantity) else {
+        ui.weak(tr("ability-none"));
+        return;
+    };
+    let body = &ability.1;
+    let most = body.along.iter().copied().fold(0.0, f64::max);
+    let (scale, unit) = display_scale(most, quantity.unit());
+    let ways = ["x", "y", "z"].iter().zip(body.along).filter(|(_, v)| *v > 0.0);
+    let ways: Vec<String> = ways.map(|(way, v)| format!("{way} {}", number(v * scale))).collect();
+    ui.label(format!("{} {unit}", ways.join(", ")));
+    words(&model.tr, quantity, body).into_iter().for_each(|line| {
+        ui.weak(line);
+    });
 }
 
 /// The timeline under the 3D view: which of the recorded scenes the view draws, and whether they replay.
@@ -281,6 +322,10 @@ pub enum ToolTab {
     Cycle,
     EffectViews,
     Search,
+    /// "Why?", the best order and place, and a machine for a task (`design`).
+    Design,
+    /// A customer's project: variants beside requirements, and the offer (`project`).
+    Project,
     Path,
     Trace,
     Sweep,
@@ -323,6 +368,12 @@ pub enum Action {
     Machine(&'static MachineEntry),
     /// Make and open the machine the "New machine" dialog describes (`Model::new_machine`).
     NewMachine,
+    /// A change of the schematic (`Model::draw`).
+    Draw(sim_app::model::Draw),
+    /// An axis saved to a file by `SaveAssembly`, asked for and put on a body (the frame), level or standing up.
+    OpenAssembly(Option<String>, bool),
+    /// An axis with everything that makes it one, to a file.
+    SaveAssembly(String),
     Language(&'static str),
     Pause(bool),
     Speed(f64),
@@ -344,7 +395,7 @@ pub enum Action {
     Command(Command),
     Param(String, Value),
     /// The obstacles of the config, as the editor now has them; a new one beside the tool.
-    Obstacles(Vec<sim_core::Obstacle>),
+    Obstacles(Vec<sim_app::model::ObstacleEntry>),
     AddObstacle,
     RemoveObstacle(usize),
     /// The faults of the config, as the panel now has them; a new one of a part and kind; one taken out.
@@ -381,6 +432,9 @@ pub enum Action {
     ExportOverlay,
     /// The sizing report goes to a file the system's dialog asks for.
     ExportReport,
+    ExportCad,
+    /// The mechanics as a linear model at the start pose, with or without friction.
+    ExportLinear(Friction),
     TuningAxis(usize),
     RunTuning,
     CloseTuning,
@@ -395,6 +449,13 @@ pub enum Action {
     UseCandidate(usize),
     /// One of the search tab's other computations, or the path tab's move maps (`sim_app::search_views`).
     RunView(sim_app::search_views::ViewJob),
+    /// A change of "why?", the best order or place goes into the config; a proposal is opened as the machine shown.
+    TakeOver(sim_app::design::TakeOver),
+    Project(sim_app::project::ProjectAction),
+    /// The 3D view plays the recorded line, or shows the machine again.
+    ShowLine(bool),
+    /// Where the recorded line's replay stands, and whether it plays.
+    PlayLine(f64, bool),
     /// The config file field: open it, or save the config to it; with `true`, a file dialog asks for the file first.
     OpenConfig(bool),
     SaveConfig(bool),
@@ -422,6 +483,10 @@ pub enum Action {
     Broken(usize, bool),
     StartSimple,
     MakeItWork,
+    /// A lesson started, or the one under way ended (`None`); its step shown; its goal's value.
+    Lesson(Option<usize>),
+    LessonStep(usize),
+    LessonValue(f64),
 }
 
 /// How much of its limit a check uses (`analysis::utilisation`): 1 is at the limit, above 1 over it. `None` where
@@ -792,6 +857,7 @@ pub fn view_controls(
                 }
             });
         });
+        ability_row(ui, model, overlays, view.time, actions);
         ui.horizontal_wrapped(|ui| {
             let mut shown = overlays;
             ui.label(tr("ui-view-trail"));
@@ -1162,8 +1228,8 @@ fn obstacles(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
                         }
                     });
                     for (label, values, least) in [
-                        ("ui-obstacle-centre", &mut obstacle.aabb.centre, -100.0),
-                        ("ui-obstacle-size", &mut obstacle.aabb.size, sim_app::model::MIN_OBSTACLE_M),
+                        ("ui-obstacle-centre", &mut obstacle.centre, -100.0),
+                        ("ui-obstacle-size", &mut obstacle.size, sim_app::model::MIN_OBSTACLE_M),
                     ] {
                         ui.horizontal(|ui| {
                             for (axis, value) in ["x", "y", "z"].iter().zip(values.iter_mut()) {
@@ -1173,6 +1239,7 @@ fn obstacles(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
                             ui.label(RichText::new(tr(label)).small().color(dim()));
                         });
                     }
+                    obstacle_motion(ui, &tr, &mut obstacle.rest);
                 });
             }
             if let Some(i) = removed {
@@ -1185,6 +1252,123 @@ fn obstacles(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
             }
         },
     );
+}
+
+/// How an obstacle moves (`motion` of its entry, `rest`): it stands, goes from place to place at times, or rides on a
+/// belt; and whether the cycle's moves wait for it.
+fn obstacle_motion(ui: &mut Ui, tr: &dyn Fn(&str) -> String, rest: &mut toml::Table) {
+    use toml::Value::{Array, Boolean, Float, Table};
+    let number = |v: &toml::Value| v.as_float().or_else(|| v.as_integer().map(|i| i as f64)).unwrap_or(0.0);
+    let three = |v: Option<&toml::Value>| -> [f64; 3] {
+        let values: Vec<f64> = v.and_then(|v| v.as_array()).map(|a| a.iter().map(number).collect()).unwrap_or_default();
+        values.try_into().unwrap_or_default()
+    };
+    let triple = |v: [f64; 3]| Array(v.iter().map(|x| Float(*x)).collect());
+    let motion = rest.get("motion").and_then(|m| m.as_table()).cloned();
+    let kind = match &motion {
+        None => 0,
+        Some(m) if m.contains_key("at_s") => 1,
+        Some(_) => 2,
+    };
+    ui.horizontal(|ui| {
+        for (k, key) in ["ui-obstacle-stands", "ui-obstacle-goes", "ui-obstacle-belt"].into_iter().enumerate() {
+            if !ui.selectable_label(kind == k, tr(key)).clicked() || kind == k {
+                continue;
+            }
+            let table =
+                |list: [(&str, toml::Value); 3]| Table(list.map(|(k, v)| (k.to_string(), v)).into_iter().collect());
+            match k {
+                0 => {
+                    rest.remove("motion");
+                    rest.remove("wait");
+                }
+                1 => {
+                    let shift = Array(vec![triple([0.0; 3]), triple([0.0, 0.5, 0.0])]);
+                    let at = Array(vec![Float(0.0), Float(1.0)]);
+                    rest.insert("motion".into(), table([("at_s", at), ("shift_m", shift), ("repeat", Boolean(false))]));
+                }
+                _ => {
+                    let (speed, length, pitch) = (triple([0.0, 0.2, 0.0]), Float(1.0), Float(0.4));
+                    let belt = [("velocity_m_s", speed), ("length_m", length), ("pitch_m", pitch)];
+                    rest.insert("motion".into(), table(belt));
+                }
+            }
+        }
+    });
+    let Some(mut motion) = motion.filter(|_| rest.contains_key("motion")) else { return };
+    let was = motion.clone();
+    let drag = |ui: &mut Ui, value: &mut f64, range: std::ops::RangeInclusive<f64>, prefix: &str| {
+        ui.add(DragValue::new(value).speed(0.005).range(range).max_decimals(4).prefix(prefix));
+    };
+    let place = |ui: &mut Ui, values: &mut [f64; 3]| {
+        for (axis, value) in ["x ", "y ", "z "].into_iter().zip(values.iter_mut()) {
+            drag(ui, value, -100.0..=100.0, axis);
+        }
+    };
+    if kind == 1 {
+        let list = |key: &str| motion.get(key).and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        let mut rows: Vec<(f64, [f64; 3])> =
+            list("at_s").iter().map(number).zip(list("shift_m").iter().map(|s| three(Some(s)))).collect();
+        let mut repeat = motion.get("repeat").and_then(|r| r.as_bool()).unwrap_or(false);
+        let mut gone = None;
+        let many = rows.len() > 2;
+        for (k, (t, shift)) in rows.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                drag(ui, t, 0.0..=1e4, "s ");
+                place(ui, shift);
+                if many && ui.small_button("×").on_hover_text(tr("ui-obstacle-remove")).clicked() {
+                    gone = Some(k);
+                }
+            });
+        }
+        if let Some(k) = gone {
+            rows.remove(k);
+        }
+        ui.horizontal(|ui| {
+            if ui.small_button(tr("ui-obstacle-place")).clicked()
+                && let [.., (t0, _), (t1, last)] = rows[..]
+            {
+                rows.push((2.0 * t1 - t0, last));
+            }
+            ui.checkbox(&mut repeat, tr("ui-obstacle-repeat"));
+        });
+        // Over and over it begins where it ends: at the first place again.
+        if repeat
+            && let (Some((t0, first)), Some((t1, last))) = (rows.first().copied(), rows.last().copied())
+            && first != last
+        {
+            rows.push((2.0 * t1 - t0, first));
+        }
+        motion.insert("at_s".into(), Array(rows.iter().map(|r| Float(r.0)).collect()));
+        motion.insert("shift_m".into(), Array(rows.iter().map(|r| triple(r.1)).collect()));
+        motion.insert("repeat".into(), Boolean(repeat));
+    } else {
+        let mut velocity = three(motion.get("velocity_m_s"));
+        ui.horizontal(|ui| {
+            place(ui, &mut velocity);
+            ui.label(RichText::new(tr("ui-obstacle-speed")).small().color(dim()));
+        });
+        motion.insert("velocity_m_s".into(), triple(velocity));
+        ui.horizontal(|ui| {
+            for (key, label) in [("length_m", "ui-obstacle-length"), ("pitch_m", "ui-obstacle-pitch")] {
+                let mut value = motion.get(key).map_or(0.0, number);
+                drag(ui, &mut value, 0.01..=100.0, "");
+                ui.label(RichText::new(tr(label)).small().color(dim()));
+                motion.insert(key.into(), Float(value));
+            }
+        });
+    }
+    if motion != was && rest.get("motion").and_then(|m| m.as_table()) == Some(&was) {
+        rest.insert("motion".into(), Table(motion));
+    }
+    let mut wait = rest.get("wait").and_then(|w| w.as_bool()).unwrap_or(false);
+    if ui.checkbox(&mut wait, tr("ui-obstacle-wait")).on_hover_text(tr("ui-obstacle-wait-hint")).changed() {
+        if wait {
+            rest.insert("wait".into(), Boolean(true))
+        } else {
+            rest.remove("wait")
+        };
+    }
 }
 
 /// The faults of the config (`[[fault]]`): each one's part, kind, severity, start and ramp, Remove, and a choice of part and kind to
@@ -1281,7 +1465,7 @@ fn path_targets(ui: &mut Ui, model: &Model, panels: PanelState, actions: &mut Ve
     if targets.is_empty() {
         return;
     }
-    egui::CollapsingHeader::new(format!("{} ({})", tr("ui-path"), targets.len())).id_salt("path-targets").show(
+    egui::CollapsingHeader::new(format!("{} ({})", tr("ui-path-targets"), targets.len())).id_salt("path-targets").show(
         ui,
         |ui| {
             ui.label(RichText::new(tr("ui-path-hint")).small().color(dim()));
@@ -1360,8 +1544,31 @@ fn picked_check(ui: &mut Ui, model: &Model, check: &'static str, panels: PanelSt
             "ui-verdict-at-most"
         };
         ui.label(RichText::new(tr(direction)).small().color(dim()));
+        formulas(ui, model, verdicts, check);
     });
     ui.add_space(6.0);
+}
+
+/// The picked check's formulas with the numbers of the analysed cycle, folded away until asked for.
+fn formulas(ui: &mut Ui, model: &Model, verdicts: &[Verdict], check: &str) {
+    let Some(marks) = &model.cycle_marks else { return };
+    let tr = |key: &str| model.tr.tr(key).to_string();
+    egui::CollapsingHeader::new(tr("ui-verdict-formula")).id_salt("check-formula").show(ui, |ui| {
+        for (v, e) in verdicts.iter().zip(&marks.explained).filter(|(v, _)| v.check == check) {
+            let Some((e, unit)) = e else { continue };
+            if let Some(k) = v.motor {
+                ui.label(RichText::new(tr(model.session.motors[k].key)).strong());
+            }
+            for line in e.lines(v, unit, &model.tr) {
+                ui.label(RichText::new(line).small());
+            }
+        }
+        if let Some(e) =
+            verdicts.iter().zip(&marks.explained).find(|(v, _)| v.check == check).and_then(|(_, e)| e.as_ref())
+        {
+            ui.label(RichText::new(format!("docs/model-reference.md#{}", e.0.section)).small().color(dim()));
+        }
+    });
 }
 
 /// A verdict's value, limit and share of the limit as cells of a grid row, and the row's end.
@@ -1417,6 +1624,13 @@ fn inspector(
                 }
             });
         });
+        let body = model.body_of((id, nth)).filter(|_| model.drawing.is_none());
+        if let Some(body) = body
+            && ui.button(tr("schematic-build")).on_hover_text(tr("schematic-build-tip")).clicked()
+        {
+            use sim_app::model::Draw;
+            actions.extend([Draw::Open(false), Draw::Select(Some(body))].map(Action::Draw));
+        }
         // The labels drawn near the part are its live values.
         // shortcut: near is within 0.2 m of the part's middle, which fits drive units of a few hundred millimetres; upgrade to
         // labels naming their part when a machine puts them further away.
@@ -1542,6 +1756,8 @@ pub fn tools(
         (ToolTab::Cycle, "ui-analysis"),
         (ToolTab::EffectViews, "ui-effect-views"),
         (ToolTab::Search, "ui-search"),
+        (ToolTab::Design, "ui-design"),
+        (ToolTab::Project, "ui-project-tab"),
         (ToolTab::Path, "ui-path"),
         (ToolTab::Trace, "ui-trace"),
         (ToolTab::Sweep, "ui-sweep-tab"),
@@ -1570,6 +1786,8 @@ pub fn tools(
             }
             ToolTab::EffectViews => effects(ui, model, &mut inputs, actions),
             ToolTab::Search => search_views::search(ui, model, &mut inputs, actions),
+            ToolTab::Design => design::tab(ui, model, &mut inputs, actions),
+            ToolTab::Project => project::tab(ui, model, &mut inputs, actions),
             ToolTab::Path => path(ui, model, &mut inputs, actions),
             ToolTab::Trace => trace(ui, model, &mut inputs, actions),
             ToolTab::Sweep => sweep(ui, model, &mut inputs, actions),
@@ -2505,6 +2723,12 @@ fn config(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Act
         if ui.button(tr("ui-new-machine")).clicked() {
             inputs.new_machine = Some(sim_app::model::NewMachine::new(0));
         }
+        if ui.button(tr("schematic-open")).on_hover_text(tr("schematic-open-hint")).clicked() {
+            actions.push(Action::Draw(sim_app::model::Draw::Open(true)));
+        }
+        if ui.button(tr("schematic-build")).on_hover_text(tr("schematic-build-tip")).clicked() {
+            actions.push(Action::Draw(sim_app::model::Draw::Open(false)));
+        }
         let report = ui
             .add_enabled(!model.report_running(), egui::Button::new(tr("ui-report-export")))
             .on_hover_text(tr("ui-report-export-hint"));
@@ -2512,6 +2736,19 @@ fn config(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Act
             actions.push(Action::ExportReport);
         }
         job_bar(ui, model, JobRef::Report, 110.0, actions);
+        if ui.button(tr("ui-cad-export")).on_hover_text(tr("ui-cad-export-hint")).clicked() {
+            actions.push(Action::ExportCad);
+        }
+        ui.menu_button(tr("ui-linear-export"), |ui| {
+            for (key, friction) in [("ui-linear-none", Friction::None), ("ui-linear-stuck", Friction::Stuck)] {
+                if ui.button(tr(key)).clicked() {
+                    actions.push(Action::ExportLinear(friction));
+                    ui.close();
+                }
+            }
+        })
+        .response
+        .on_hover_text(tr("ui-linear-export-hint"));
     });
     parts_fields(ui, model, &mut inputs.parts);
     if ui.button(tr("ui-parts-apply")).clicked() {
@@ -2526,9 +2763,10 @@ fn config(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Act
     }
 }
 
-/// The parts by name, as `[parts]` has them (motor, supply, gearbox, drive, belt, axis), each also picked from the
+/// The parts by name, as `[parts]` has them (motor, supply, gearbox, drive, belt, axis, the beam's profile where the
+/// machine has one), each also picked from the
 /// catalogue.
-fn parts_fields(ui: &mut Ui, model: &Model, parts: &mut [String; 6]) {
+fn parts_fields(ui: &mut Ui, model: &Model, parts: &mut [String; PARTS.len()]) {
     let tr = |key: &str| model.tr.tr(key).to_string();
     // Each name over its field: flowed in a row, a label wrapped to the end of the line before its field and read as
     // the name of the field before it.
@@ -2542,17 +2780,22 @@ fn parts_fields(ui: &mut Ui, model: &Model, parts: &mut [String; 6]) {
         "ui-parts-drive",
         "ui-parts-belt",
         "ui-search-axis",
+        "ui-parts-beam",
     ];
     for (i, (key, field)) in keys.into_iter().zip(parts.iter_mut()).enumerate() {
+        if PARTS[i] == "beam" && model.config.get("beam.bending_stiffness_nm2").is_err() {
+            continue;
+        }
         let name = ui.label(tr(key));
         let articles = || -> Vec<String> {
             use sim_components::catalog;
             match i {
                 0 => catalog::motor_articles_for(&supply_name).into_iter().map(String::from).collect(),
-                1 => SUPPLIES.iter().map(|s| s.to_string()).collect(),
+                1 => sim_components::catalog::supplies().iter().map(|s| s.to_string()).collect(),
                 2 => catalog::gearboxes_for_motor(&motor_name, ""),
                 3 => catalog::drives_for(&supply_name).into_iter().map(|(name, ..)| name.to_string()).collect(),
                 4 => catalog::belt_names(),
+                6 => catalog::profiles().iter().map(|p| p.name.to_string()).collect(),
                 _ => catalog::axis_names(),
             }
         };
@@ -2584,8 +2827,7 @@ pub fn new_machine(ctx: &egui::Context, model: &Model, actions: &mut Vec<Action>
                 |ui| {
                     for (i, family) in FAMILIES.iter().enumerate() {
                         if ui.selectable_label(form.family == i, tr(family.key)).clicked() && form.family != i {
-                            form =
-                                NewMachine { name: form.name.clone(), parts: form.parts.clone(), ..NewMachine::new(i) };
+                            form = NewMachine { name: form.name.clone(), ..NewMachine::new(i) };
                         }
                     }
                 },
@@ -2598,22 +2840,25 @@ pub fn new_machine(ctx: &egui::Context, model: &Model, actions: &mut Vec<Action>
         ui.strong(tr("ui-new-values"));
         let wrong = form.numbers().err();
         let family = &FAMILIES[form.family];
-        Grid::new("new-values").num_columns(2).show(ui, |ui| {
-            for (i, (field, text)) in family.fields.iter().zip(form.values.iter_mut()).enumerate() {
-                let label = model.new_machine_label(field);
-                let name = if wrong == Some(i) {
-                    ui.colored_label(ink(LIMIT), label.as_str())
-                } else {
-                    ui.label(label.as_str())
-                };
-                ui.add(TextEdit::singleline(text).desired_width(90.0)).labelled_by(name.id);
-                ui.end_row();
-            }
+        let height = 0.4 * ctx.content_rect().height();
+        egui::ScrollArea::vertical().id_salt("new-scroll").max_height(height).show(ui, |ui| {
+            Grid::new("new-values").num_columns(2).show(ui, |ui| {
+                for (i, (field, text)) in family.fields().iter().zip(form.values.iter_mut()).enumerate() {
+                    let label = model.new_machine_label(field);
+                    let name = if wrong == Some(i) {
+                        ui.colored_label(ink(LIMIT), label.as_str())
+                    } else {
+                        ui.label(label.as_str())
+                    };
+                    ui.add(TextEdit::singleline(text).desired_width(90.0)).labelled_by(name.id);
+                    ui.end_row();
+                }
+            });
         });
         ui.strong(tr("ui-new-parts"));
         // A delta has no belt: its belt and belt axis stay the template's.
-        let shown = if family.belt { 6 } else { 4 };
-        let mut parts = form.parts.clone();
+        let shown = if family.belt() { 6 } else { 4 };
+        let mut parts: [String; PARTS.len()] = std::array::from_fn(|i| form.parts.get(i).cloned().unwrap_or_default());
         parts_fields(ui, model, &mut parts);
         form.parts[..shown].clone_from_slice(&parts[..shown]);
         ui.add_space(6.0);
@@ -2676,6 +2921,38 @@ fn path(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Actio
             actions.push(Action::Clear(Analysis::Path));
         }
     });
+    if !inputs.path_timed {
+        ui.horizontal_wrapped(|ui| {
+            let mut own = inputs.path_frame.is_some();
+            if ui.checkbox(&mut own, tr("ui-path-frame")).on_hover_text(tr("ui-path-frame-hint")).changed() {
+                inputs.path_frame = own.then_some([0.0; 6]);
+            }
+            if let Some(frame) = &mut inputs.path_frame {
+                for (i, (value, name)) in frame.iter_mut().zip(["x", "y", "z", "rx", "ry", "rz"]).enumerate() {
+                    let (speed, unit) = if i < 3 { (0.001, " m") } else { (0.5, "°") };
+                    ui.label(name);
+                    ui.add(egui::DragValue::new(value).speed(speed).suffix(unit));
+                }
+            }
+        });
+        if inputs.path_file.to_ascii_lowercase().ends_with(".dxf") {
+            ui.horizontal_wrapped(|ui| {
+                let mut own = inputs.path_drawing.is_some();
+                if ui.checkbox(&mut own, tr("ui-path-drawing")).on_hover_text(tr("ui-path-drawing-hint")).changed() {
+                    inputs.path_drawing = own.then_some([0.1, 0.0]);
+                }
+                if let Some([speed, lift]) = &mut inputs.path_drawing {
+                    ui.label(tr("ui-path-drawing-speed"));
+                    ui.add(egui::DragValue::new(speed).speed(0.005).range(1e-4..=100.0).suffix(" m/s"));
+                    ui.label(tr("ui-path-drawing-lift"));
+                    ui.add(egui::DragValue::new(lift).speed(0.001).suffix(" m"));
+                }
+            });
+        }
+    }
+    for note in model.path_run.iter().flat_map(|run| &run.notes) {
+        ui.label(note);
+    }
     if let Some((across, up, points)) = model.path_plot() {
         heading(ui, model, "ui-path-planned", Analysis::Path);
         let plot = plot("path-planned").height(200.0).x_axis_label(&across).y_axis_label(up);

@@ -56,7 +56,6 @@ param-spring_n_m = Return spring stiffness [N/m]
 param-spring_preload_n = Return spring preload [N]
 param-disc_max_contact_force_n = Highest contact force of the roller [N]
 param-disc_max_pressure_angle_deg = Largest pressure angle [°]
-quantity-contact-force = Contact force
 quantity-pressure-angle = Pressure angle
 check-disc-contact-force = Contact force between disc and roller
 check-disc-pressure-angle = Pressure angle of the follower

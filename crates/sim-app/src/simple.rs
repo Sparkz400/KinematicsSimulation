@@ -521,6 +521,10 @@ fn remedy(check: &str) -> &'static [&'static str] {
         | "tracking-angle"
         // Nothing damps a load on a rope: it swings on through any pause.
         | "residual-sway"
+        // Neither does the liquid's or the product's weight change when it goes.
+        | "liquid-spill"
+        | "product-tip"
+        | "product-slip"
         | "thermal-cycle-repeat" => &["slower"],
         "settling" | "settling-angle" | "index-settling" | "station-settling" | "index-accuracy" => {
             &["lighter-pause", "pause", "slower"]
@@ -528,6 +532,7 @@ fn remedy(check: &str) -> &'static [&'static str] {
         // The way is what no pace and no weight changes.
         "collision"
         | "self-collision"
+        | "fits-space"
         | "singularity"
         | "crank-ball-joint"
         | "crank-dead-centre"
@@ -550,7 +555,12 @@ fn remedy(check: &str) -> &'static [&'static str] {
         | "effector-direction"
         | "disc-pressure-angle"
         | "web-slack"
-        | "mover-gap" => &[],
+        | "mover-gap"
+        // The force control's own values, which no slider sets.
+        | "press-force"
+        | "press-overshoot"
+        | "press-travel"
+        | "press-margin" => &[],
         c if c.ends_with("-parasitic") => &[],
         _ => &["gentler-slower", "lighter-slower", "lighter", "slower"],
     }
@@ -585,7 +595,7 @@ pub fn advice(check: &str, kinds: &[&str]) -> Option<&'static str> {
     remedy(check).iter().copied().find(|class| can(class, kinds))
 }
 
-/// `value` as this mode writes numbers: with the decimal mark of the language ("simple-decimal-mark"), and a space
+/// `value` as this mode writes numbers: with the decimal mark of the language ("decimal-mark"), and a space
 /// between the thousands.
 pub fn decimal(tr: &Translations, value: f64, decimals: usize) -> String {
     let text = format!("{:.decimals$}", value.abs());
@@ -598,7 +608,7 @@ pub fn decimal(tr: &Translations, value: f64, decimals: usize) -> String {
         out.push(digit);
     }
     if !rest.is_empty() {
-        out.push_str(tr.tr("simple-decimal-mark"));
+        out.push_str(tr.tr("decimal-mark"));
         out.push_str(rest);
     }
     out

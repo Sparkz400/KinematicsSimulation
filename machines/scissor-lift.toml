@@ -593,3 +593,35 @@ tilt_stiffness_x_nm_rad = 0.0
 tilt_stiffness_y_nm_rad = 0.0
 tilt_stiffness_z_nm_rad = 0.0
 
+# This machine's sizes, and what of the config hangs on each, as a machine's design.toml says it (docs/config-reference.md,
+# "design.toml"): the New machine dialog and sim-cli resize take them from here. [estimate] every min and max.
+[design]
+stays = [
+    "lift.stages",
+    "lift.lead_m",
+    "lift.screw_efficiency",
+    "lift.screw_inertia_kgm2",
+    "lift.platform_kg",
+    "lift.payload_kg",
+    "lift.stop_stiffness_n_m",
+    "lift.stop_damping_n_s_m",
+]
+
+# The arms' tubes go with their length, the heights with it at the same angles; the platform stays.
+[[design.dimension]]
+key = "lift.arm_m"
+min = 0.4
+max = 2.5
+scales = [
+    { key = "lift.min_height_m", power = 1.0 },
+    { key = "lift.max_height_m", power = 1.0 },
+    { key = "lift.arms_kg", power = 1.0 },
+]
+
+[[design.weight]]
+key = "lift.arms_kg"
+count = 1.0
+
+[[design.weight]]
+key = "lift.platform_kg"
+count = 1.0

@@ -43,6 +43,7 @@
 //! is the coupled one along one axis: the portal's posts swaying under its beam; the base is what the whole machine
 //! stands on, in series with it.
 
+use crate::stand::Stand;
 use sim_core::{
     AxisInfo, BASE_AXES, BeltSection, Config, ConfigError, ENERGY_PARTS, FrameMomentum, FrictionContact, LOSS_PREFIX,
     Machine, Mode, MotorInfo, RatingCheck, Scene, SignalInfo, ThermalPart,
@@ -54,20 +55,76 @@ pub const DOFS: [&str; 6] = ["x", "y", "z", "rx", "ry", "rz"];
 /// The step of the central difference that takes the momentum's rate of change, s.
 const H: f64 = 1e-6;
 
-#[derive(Debug, Clone, Copy)]
-struct Dof {
+/// What sways: its directions and, over them (row by row), its mass, stiffness and damping. The configured springs give
+/// each direction its own (diagonal matrices); a frame (`stand::Stand`) couples them.
+struct Springs {
     /// Which of `DOFS`.
-    index: usize,
-    mass: f64,
-    stiffness: f64,
-    damping: f64,
+    dofs: Vec<usize>,
+    mass: Vec<f64>,
+    stiffness: Vec<f64>,
+    damping: Vec<f64>,
+    /// Each mode with its shape over `dofs`.
+    modes: Vec<(Mode, Vec<f64>)>,
+}
+
+impl Springs {
+    /// Springs of their own along each direction: (direction, mass, stiffness, damping ratio).
+    fn own(each: &[(usize, f64, f64, f64)]) -> Self {
+        let n = each.len();
+        let diagonal = |value: &dyn Fn(f64, f64, f64) -> f64| {
+            let mut out = vec![0.0; n * n];
+            each.iter().enumerate().for_each(|(k, &(_, m, s, zeta))| out[k * (n + 1)] = value(m, s, zeta));
+            out
+        };
+        let mode = |(k, &(_, m, s, zeta)): (usize, &(usize, f64, f64, f64))| {
+            let mut shape = vec![0.0; n];
+            shape[k] = 1.0;
+            (Mode { hz: (s / m).sqrt() / std::f64::consts::TAU, damping: zeta }, shape)
+        };
+        Self {
+            dofs: each.iter().map(|e| e.0).collect(),
+            mass: diagonal(&|m, _, _| m),
+            stiffness: diagonal(&|_, s, _| s),
+            damping: diagonal(&|m, s, zeta| 2.0 * zeta * (s * m).sqrt()),
+            modes: each.iter().enumerate().map(mode).collect(),
+        }
+    }
+
+    /// A frame's, in all six directions.
+    fn of_stand(stand: &Stand, zeta: f64) -> Self {
+        let modes = crate::chain::generalized_eigen(&stand.mass, &stand.stiffness, 6).unwrap_or_default();
+        let hz = |w2: f64| w2.max(0.0).sqrt() / std::f64::consts::TAU;
+        Self {
+            dofs: (0..6).collect(),
+            mass: stand.mass.clone(),
+            stiffness: stand.stiffness.clone(),
+            damping: stand.damping.clone(),
+            modes: modes.into_iter().map(|(w2, shape)| (Mode { hz: hz(w2), damping: zeta }, shape)).collect(),
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.dofs.len()
+    }
+
+    /// Row `k` of a matrix over the directions times `x`.
+    fn row(&self, matrix: &[f64], k: usize, x: &[f64]) -> f64 {
+        matrix[k * self.len()..].iter().zip(x).map(|(a, b)| a * b).sum()
+    }
+
+    /// x^T A y over the directions.
+    fn form(&self, matrix: &[f64], x: &[f64]) -> f64 {
+        (0..self.len()).map(|k| x[k] * self.row(matrix, k, x)).sum()
+    }
 }
 
 /// A machine on a compliant base. Its state is the machine's, then the base's deflection in each compliant direction,
 /// then their rates.
 pub struct Based {
     inner: Box<dyn Machine>,
-    dofs: Vec<Dof>,
+    springs: Springs,
+    /// The structure the springs come from, where the config describes one (`[[stand.member]]`).
+    stand: Option<Stand>,
     pivot: [f64; 3],
     /// The static load at the start pose (about the origin), which the base was set up under.
     reference: [f64; 6],
@@ -151,12 +208,8 @@ fn weight(f: &FrameMomentum) -> [f64; 6] {
     [g[0], g[1], g[2], t[0], t[1], t[2]]
 }
 
-/// The machine on a compliant base with effects.base_compliance, as it is without. A config without the switch (one
-/// written before 14 November 2026) has a rigid base.
-pub fn mount(cfg: &Config, machine: Box<dyn Machine>) -> Result<Box<dyn Machine>, ConfigError> {
-    if cfg.get("effects.base_compliance").is_err() || !cfg.bool("effects.base_compliance")? {
-        return Ok(machine);
-    }
+/// The springs `[base]` gives and the point they tilt about.
+fn configured(cfg: &Config) -> Result<(Springs, [f64; 3]), ConfigError> {
     let mass = cfg.positive("base.mass_kg")?;
     let mut dofs = Vec::new();
     for (index, id) in DOFS.iter().enumerate() {
@@ -171,18 +224,32 @@ pub fn mount(cfg: &Config, machine: Box<dyn Machine>) -> Result<Box<dyn Machine>
         };
         let zeta = cfg.non_negative(&format!("base.damping_ratio_{id}"))?;
         if k > 0.0 {
-            dofs.push(Dof { index, mass: m, stiffness: k, damping: 2.0 * zeta * (k * m).sqrt() });
+            dofs.push((index, m, k, zeta));
         }
     }
-    let pivot = match cfg.f64s("base.pivot_m")?[..] {
-        [x, y, z] => [x, y, z],
-        _ => return Err(ConfigError::Invalid("base.pivot_m".into())),
-    };
+    match cfg.f64s("base.pivot_m")?[..] {
+        [x, y, z] => Ok((Springs::own(&dofs), [x, y, z])),
+        _ => Err(ConfigError::Invalid("base.pivot_m".into())),
+    }
+}
+
+/// The machine on a compliant base with effects.base_compliance, as it is without. A config without the switch (one
+/// written before 14 November 2026) has a rigid base.
+pub fn mount(cfg: &Config, mut machine: Box<dyn Machine>) -> Result<Box<dyn Machine>, ConfigError> {
+    crate::balance::mount(cfg, machine.as_mut())?;
+    if cfg.get("effects.base_compliance").is_err() || !cfg.bool("effects.base_compliance")? {
+        return Ok(machine);
+    }
     let pose = crate::sim::start_pose(cfg, machine.as_ref())?;
     let (mut state, mut torque) = (Vec::new(), vec![0.0; machine.motors().len()]);
     machine.equilibrium(&pose, &mut state, &mut torque);
     let at_rest =
         machine.frame_momentum(&state).ok_or_else(|| ConfigError::Invalid("effects.base_compliance".into()))?;
+    let stand = Stand::of(cfg, at_rest.gravity)?;
+    let (springs, pivot) = match &stand {
+        Some(stand) => (Springs::of_stand(stand, cfg.non_negative("stand.damping_ratio")?), stand.centre),
+        None => configured(cfg)?,
+    };
     let mut signals = Vec::new();
     machine.base_signals(&state, &torque, &mut signals);
     let reaction = (cfg.get("effects.base_reaction").is_ok() && cfg.bool("effects.base_reaction")?)
@@ -192,7 +259,8 @@ pub fn mount(cfg: &Config, machine: Box<dyn Machine>) -> Result<Box<dyn Machine>
         external_reference: external_wrench(&at_rest),
         inner_base_signals: signals.len(),
         inner: machine,
-        dofs,
+        springs,
+        stand,
         pivot,
         reaction,
         push: Vec::new(),
@@ -200,12 +268,15 @@ pub fn mount(cfg: &Config, machine: Box<dyn Machine>) -> Result<Box<dyn Machine>
     // What sways must be heavier than what the machine moves on it along each direction: M_B - A M^-1 A^T > 0.
     if let Some(r) = &based.reaction {
         let (_, g) = based.coupling(r, &state);
-        if let Some(d) = based.dofs.iter().find(|d| !(d.mass - g[d.index][d.index] > 0.0)) {
-            let axis = ["x", "y", "z"][d.index % 3];
-            return Err(ConfigError::Invalid(if d.index < 3 {
-                "base.mass_kg".into()
-            } else {
-                format!("base.inertia_{axis}_kgm2")
+        let (dofs, m) = (&based.springs.dofs, based.springs.len());
+        let light = (0..m).find(|&k| !(based.springs.mass[k * (m + 1)] - g[dofs[k]][dofs[k]] > 0.0));
+        if let Some(k) = light {
+            let axis = ["x", "y", "z"][dofs[k] % 3];
+            return Err(ConfigError::Invalid(match (&based.stand, dofs[k] < 3) {
+                (Some(_), true) => "stand.machine_mass_kg".into(),
+                (Some(_), false) => "stand.machine_inertia_kgm2".into(),
+                (None, true) => "base.mass_kg".into(),
+                (None, false) => format!("base.inertia_{axis}_kgm2"),
             }));
         }
     }
@@ -267,6 +338,21 @@ fn static_load(m: &FrameMomentum) -> [f64; 6] {
     [force[0], force[1], force[2], weight[0] + outside[0], weight[1] + outside[1], weight[2] + outside[2]]
 }
 
+/// Where the machine's frame lies in the scene: each of its axes there, whether the map is a reflection (-1) and the
+/// base's pivot.
+struct ScenePlace {
+    columns: [[f64; 3]; 3],
+    handed: f64,
+    pivot: [f64; 3],
+}
+
+impl ScenePlace {
+    /// A direction of the machine's frame in the scene.
+    fn along(&self, v: [f64; 3]) -> [f64; 3] {
+        std::array::from_fn(|i| (0..3).map(|k| self.columns[k][i] * v[k]).sum())
+    }
+}
+
 impl Based {
     fn n(&self) -> usize {
         self.inner.state_len()
@@ -274,11 +360,9 @@ impl Based {
 
     /// The base's deflection (or rate, `rates`) in all six directions, zero where it is rigid.
     fn full(&self, s: &[f64], rates: bool) -> [f64; 6] {
-        let at = self.n() + if rates { self.dofs.len() } else { 0 };
+        let at = self.n() + if rates { self.springs.len() } else { 0 };
         let mut d = [0.0; 6];
-        for (k, dof) in self.dofs.iter().enumerate() {
-            d[dof.index] = s[at + k];
-        }
+        self.springs.dofs.iter().enumerate().for_each(|(k, &dof)| d[dof] = s[at + k]);
         d
     }
 
@@ -338,7 +422,7 @@ impl Based {
     /// The base's share of the energy at state `s` with effects.base_reaction, as [kinetic, potential, elastic]: its
     /// sway with the machine's momentum, the weight's work on its tilt, its springs.
     fn reaction_energy(&self, r: &Reaction, s: &[f64]) -> [f64; 3] {
-        let (n, m) = (self.n(), self.dofs.len());
+        let (n, m) = (self.n(), self.springs.len());
         let f = self.inner.frame_momentum(&s[..n]).unwrap_or_default();
         let (p, rate) = (momentum(&f, self.pivot), self.full(s, true));
         let about = |w: [f64; 6]| {
@@ -347,19 +431,16 @@ impl Based {
         };
         let (now, then) = (about(weight(&f)), about(r.weight));
         let mut parts = [(0..6).map(|j| rate[j] * p[j]).sum(), 0.0, 0.0];
-        for (k, d) in self.dofs.iter().enumerate() {
-            let (x, v) = (s[n + k], s[n + m + k]);
-            parts[0] += 0.5 * d.mass * v * v;
-            parts[1] -= x * (now[d.index] - then[d.index]);
-            parts[2] += 0.5 * d.stiffness * x * x;
-        }
+        parts[0] += 0.5 * self.springs.form(&self.springs.mass, &s[n + m..n + 2 * m]);
+        parts[1] -= self.springs.dofs.iter().zip(&s[n..]).map(|(&d, x)| x * (now[d] - then[d])).sum::<f64>();
+        parts[2] += 0.5 * self.springs.form(&self.springs.stiffness, &s[n..n + m]);
         parts
     }
 
     /// The base's row of the loss budget, W: its damping loss less the work the process force does on it as it moves.
     fn damping_power(&self, s: &[f64]) -> f64 {
-        let at = self.n() + self.dofs.len();
-        let damping: f64 = self.dofs.iter().enumerate().map(|(k, d)| d.damping * s[at + k] * s[at + k]).sum();
+        let at = self.n() + self.springs.len();
+        let damping = self.springs.form(&self.springs.damping, &s[at..at + self.springs.len()]);
         let f = self.inner.frame_momentum(&s[..self.n()]).unwrap_or_default();
         let now = external_wrench(&f);
         let mut w: [f64; 6] = std::array::from_fn(|j| now[j] - self.external_reference[j]);
@@ -373,7 +454,7 @@ impl Based {
     /// coordinates (`contact_state`, after the machine's), its virtual work per unit of each wherever the parts touch.
     /// Zero without a push.
     fn pushed(&self, _state: &[f64]) -> Vec<f64> {
-        let m = self.dofs.len();
+        let m = self.springs.len();
         let k = self.inner.contact_axes();
         if self.push.len() < k + m {
             return vec![0.0; m];
@@ -384,7 +465,8 @@ impl Based {
     /// The base's deflection at rest under the machine at state `s` (its own).
     fn rest(&self, s: &[f64]) -> Vec<f64> {
         let load = self.load(s, &vec![0.0; s.len()]);
-        self.dofs.iter().map(|d| load[d.index] / d.stiffness).collect()
+        let load: Vec<f64> = self.springs.dofs.iter().map(|&d| load[d]).collect();
+        crate::chain::solve(&self.springs.stiffness, &load).unwrap_or_else(|| vec![f64::NAN; load.len()])
     }
 
     /// The tool pose's move by the base's deflection `d` at the pose `pose` the machine alone has.
@@ -394,12 +476,9 @@ impl Based {
         out
     }
 
-    /// The base's modes: frequency, damping, which direction.
-    fn base_modes(&self) -> impl Iterator<Item = (Mode, usize)> + '_ {
-        self.dofs.iter().enumerate().map(|(k, d)| {
-            let w = (d.stiffness / d.mass).sqrt();
-            (Mode { hz: w / std::f64::consts::TAU, damping: d.damping / (2.0 * d.mass * w) }, k)
-        })
+    /// The base's modes.
+    fn base_modes(&self) -> impl Iterator<Item = Mode> + '_ {
+        self.springs.modes.iter().map(|(mode, _)| *mode)
     }
 
     /// Where the base's move (`scale` times) takes a point `p` of the scene: by the base's translation plus its tilt
@@ -409,6 +488,19 @@ impl Based {
     /// with the sign of its determinant. The pivot in the scene lies where the tool's point lies, less its distance to
     /// the pivot in the machine's frame. (A direction the scene point does not show is taken along the scene's own axis.)
     fn scene_mover(&self, s: &[f64], scale: f64) -> Option<impl Fn([f64; 3]) -> [f64; 3]> {
+        let place = self.scene_place(s)?;
+        let d = self.full(s, false);
+        let t = place.along([d[0], d[1], d[2]]).map(|v| scale * v);
+        let theta = place.along([d[3], d[4], d[5]]).map(|v| scale * v * place.handed);
+        let pivot = place.pivot;
+        Some(move |p: [f64; 3]| {
+            let turned = cross(theta, std::array::from_fn(|k| p[k] - pivot[k]));
+            std::array::from_fn(|k| p[k] + t[k] + turned[k])
+        })
+    }
+
+    /// How the machine's frame lies in the scene (see `scene_mover`) at the machine's state `s`.
+    fn scene_place(&self, s: &[f64]) -> Option<ScenePlace> {
         let n = self.inner.axes().len();
         let (mut pose, mut vel) = (vec![0.0; n], vec![0.0; n]);
         self.inner.tool_state(&s[..self.n()], &mut pose, &mut vel);
@@ -432,30 +524,21 @@ impl Based {
                 columns[k] = std::array::from_fn(|i| if i == free { 1.0 } else { 0.0 });
             }
         }
-        let map = |v: [f64; 3]| -> [f64; 3] { std::array::from_fn(|i| (0..3).map(|k| columns[k][i] * v[k]).sum()) };
-        let det = {
-            let c = columns;
-            let x = cross(c[0], c[1]);
-            (0..3).map(|i| x[i] * c[2][i]).sum::<f64>().signum()
-        };
-        let d = self.full(s, false);
-        let t = map([d[0], d[1], d[2]]).map(|v| scale * v);
-        let theta = map([d[3], d[4], d[5]]).map(|v| scale * v * if det < 0.0 { -1.0 } else { 1.0 });
+        let x = cross(columns[0], columns[1]);
+        let det: f64 = (0..3).map(|i| x[i] * columns[2][i]).sum();
+        let mut place = ScenePlace { columns, handed: if det < 0.0 { -1.0 } else { 1.0 }, pivot: [0.0; 3] };
         let axes = self.inner.axes();
         let found = BASE_AXES[0].map(|id| axes.iter().position(|a| a.id == id));
-        let pivot: [f64; 3] = if found.iter().any(Option::is_some) {
+        place.pivot = if found.iter().any(Option::is_some) {
             let at_tool: [f64; 3] = std::array::from_fn(|k| found[k].map_or(0.0, |i| pose[i]) - self.pivot[k]);
-            let away = map(at_tool);
+            let away = place.along(at_tool);
             std::array::from_fn(|k| from[k] - away[k])
         } else {
             // Tool axes that are joints tell nothing of where the tool is in the frame: the scene's origin is the
             // frame's (as the axes are where the scene shows no translation).
-            map(self.pivot)
+            place.along(self.pivot)
         };
-        Some(move |p: [f64; 3]| {
-            let turned = cross(theta, std::array::from_fn(|k| p[k] - pivot[k]));
-            std::array::from_fn(|k| p[k] + t[k] + turned[k])
-        })
+        Some(place)
     }
 
     /// The machine's capsules `capsules` as the base's sway moves them (`scene_mover`).
@@ -476,8 +559,19 @@ impl Machine for Based {
     fn base_shift(&self, tool_pose: &[f64], pivot: [f64; 3], shift: &[f64; 6], out: &mut [f64]) {
         self.inner.base_shift(tool_pose, pivot, shift, out)
     }
+    /// The machine's, and the highest stress in the frame's members against `ratings.stand_max_stress_pa`.
     fn rating_checks(&self) -> Vec<RatingCheck> {
-        self.inner.rating_checks()
+        let mut checks = self.inner.rating_checks();
+        checks.extend(self.stand.as_ref().and_then(|f| f.max_stress).map(|limit| RatingCheck {
+            check: "stand-stress",
+            signal: "stand.stress".into(),
+            motor: None,
+            limit,
+            life: false,
+            pair: None,
+            limit_keys: RatingCheck::keys(&["ratings.stand_max_stress_pa"]),
+        }));
+        checks
     }
     fn axes(&self) -> &[AxisInfo] {
         self.inner.axes()
@@ -495,7 +589,7 @@ impl Machine for Based {
         self.inner.forward(motors, tool)
     }
     fn state_len(&self) -> usize {
-        self.n() + 2 * self.dofs.len()
+        self.n() + 2 * self.springs.len()
     }
     /// The tool, not the machine on a rigid base, at `tool`: the machine stands off by the base's deflection under it.
     fn equilibrium(&self, tool: &[f64], state: &mut Vec<f64>, torque: &mut [f64]) {
@@ -504,7 +598,7 @@ impl Machine for Based {
             self.inner.equilibrium(&pose, state, torque);
             let mut d = [0.0; 6];
             for (k, value) in self.rest(state).into_iter().enumerate() {
-                d[self.dofs[k].index] = value;
+                d[self.springs.dofs[k]] = value;
             }
             let shift = self.tool_shift(&pose, &d);
             pose = tool.iter().zip(&shift).map(|(t, s)| t - s).collect();
@@ -512,20 +606,24 @@ impl Machine for Based {
         self.inner.equilibrium(&pose, state, torque);
         let rest = self.rest(state);
         state.extend(rest);
-        state.extend(vec![0.0; self.dofs.len()]);
+        state.extend(vec![0.0; self.springs.len()]);
     }
     fn derivatives(&self, state: &[f64], torque: &[f64], out: &mut [f64]) {
         let n = self.n();
         self.inner.derivatives(&state[..n], torque, &mut out[..n]);
         let load = self.load(&state[..n], &out[..n]);
-        let m = self.dofs.len();
+        let (s, m) = (&self.springs, self.springs.len());
         let pushed = self.pushed(state);
+        let (deflection, rate) = state[n..n + 2 * m].split_at(m);
+        out[n..n + m].copy_from_slice(rate);
         let Some(r) = &self.reaction else {
-            for (k, d) in self.dofs.iter().enumerate() {
-                let (x, v) = (state[n + k], state[n + m + k]);
-                out[n + k] = v;
-                out[n + m + k] = (load[d.index] - d.stiffness * x - d.damping * v + pushed[k]) / d.mass;
+            let mut acc: Vec<f64> = (0..m)
+                .map(|k| load[s.dofs[k]] - s.row(&s.stiffness, k, deflection) - s.row(&s.damping, k, rate) + pushed[k])
+                .collect();
+            if !crate::chain::solve_in_place(&mut s.mass.clone(), &mut acc) {
+                acc.fill(f64::NAN);
             }
+            out[n + m..n + 2 * m].copy_from_slice(&acc);
             return;
         };
         // Base and machine together (see the module): (M_B - G) a = L - k d - c d' - G w, then v'' += X (w - a).
@@ -534,21 +632,20 @@ impl Machine for Based {
         let tilt = cross(r.gravity, [d[3], d[4], d[5]]);
         let w = [tilt[0], tilt[1], tilt[2], 0.0, 0.0, 0.0];
         let (mut matrix, mut rhs) = (vec![0.0; m * m], vec![0.0; m]);
-        for (k, dk) in self.dofs.iter().enumerate() {
-            let (i, x, v) = (dk.index, state[n + k], state[n + m + k]);
-            rhs[k] =
-                load[i] - dk.stiffness * x - dk.damping * v - (0..6).map(|j| g[i][j] * w[j]).sum::<f64>() + pushed[k];
-            for (l, dl) in self.dofs.iter().enumerate() {
-                matrix[k * m + l] = if k == l { dk.mass } else { 0.0 } - g[i][dl.index];
+        for (k, &i) in s.dofs.iter().enumerate() {
+            rhs[k] = load[i]
+                - s.row(&s.stiffness, k, deflection)
+                - s.row(&s.damping, k, rate)
+                - (0..6).map(|j| g[i][j] * w[j]).sum::<f64>()
+                + pushed[k];
+            for (l, &j) in s.dofs.iter().enumerate() {
+                matrix[k * m + l] = s.mass[k * m + l] - g[i][j];
             }
         }
         let acc = crate::chain::solve(&matrix, &rhs).unwrap_or_else(|| vec![f64::NAN; m]);
         let mut push = w;
-        for (k, dk) in self.dofs.iter().enumerate() {
-            push[dk.index] -= acc[k];
-            out[n + k] = state[n + m + k];
-            out[n + m + k] = acc[k];
-        }
+        s.dofs.iter().zip(&acc).for_each(|(&d, a)| push[d] -= a);
+        out[n + m..n + 2 * m].copy_from_slice(&acc);
         for (k, &i) in r.speeds.iter().enumerate() {
             out[i] += (0..6).map(|j| x[k][j] * push[j]).sum::<f64>();
         }
@@ -631,13 +728,8 @@ impl Machine for Based {
         if let Some(r) = &self.reaction {
             return self.inner.energy(&state[..self.n()]) + self.reaction_energy(r, state).iter().sum::<f64>();
         }
-        let (n, m) = (self.n(), self.dofs.len());
-        let base: f64 = self
-            .dofs
-            .iter()
-            .enumerate()
-            .map(|(k, d)| 0.5 * d.mass * state[n + m + k].powi(2) + 0.5 * d.stiffness * state[n + k].powi(2))
-            .sum();
+        let (n, m, s) = (self.n(), self.springs.len(), &self.springs);
+        let base = 0.5 * (s.form(&s.mass, &state[n + m..n + 2 * m]) + s.form(&s.stiffness, &state[n..n + m]));
         self.inner.energy(&state[..n]) + base
     }
     fn set_payload_attached(&mut self, attached: bool) {
@@ -686,7 +778,7 @@ impl Machine for Based {
     /// which is the touching part's only where it is at the tool: a gantry whose leaning Z axis has contact
     /// coordinates of its own (`x, z, q, u`) sprang back off a slab on its compliant base.
     fn contact_axes(&self) -> usize {
-        self.inner.contact_axes() + self.dofs.len()
+        self.inner.contact_axes() + self.springs.len()
     }
     fn push_substeps(&self) -> u32 {
         self.inner.push_substeps()
@@ -697,7 +789,7 @@ impl Machine for Based {
     /// drives it. So there the base's rates are left out (0), and the crash row books the push's work on the machine
     /// alone; its work on the base goes where the base's other loads' does (`pushed`). Two-way they are in.
     fn contact_state(&self, state: &[f64], pos: &mut [f64], vel: &mut [f64]) {
-        let (n, m, k) = (self.n(), self.dofs.len(), self.inner.contact_axes());
+        let (n, m, k) = (self.n(), self.springs.len(), self.inner.contact_axes());
         self.inner.contact_state(&state[..n], &mut pos[..k], &mut vel[..k]);
         for j in 0..m {
             pos[k + j] = state[n + j];
@@ -706,7 +798,7 @@ impl Machine for Based {
     }
     /// The machine's parts placed at `at`'s first coordinates, the base deflected by the rest, its rates as they are.
     fn contact_placed(&self, state: &[f64], at: &[f64], out: &mut Vec<f64>) {
-        let (n, m, k) = (self.n(), self.dofs.len(), self.inner.contact_axes());
+        let (n, m, k) = (self.n(), self.springs.len(), self.inner.contact_axes());
         self.inner.contact_placed(&state[..n], &at[..k], out);
         out.truncate(n);
         out.extend_from_slice(&at[k..k + m]);
@@ -777,14 +869,17 @@ impl Machine for Based {
             (hz, shape)
         });
         let base = self
-            .base_modes()
-            .filter_map(|(mode, k)| {
-                let mut unit = [0.0; 6];
-                unit[self.dofs[k].index] = 1.0;
-                let along = self.tool_shift(tool_pose, &unit)[0];
-                (along.abs() > 1e-12).then(|| {
+            .springs
+            .modes
+            .iter()
+            .filter_map(|(mode, sway)| {
+                let mut moved = [0.0; 6];
+                self.springs.dofs.iter().zip(sway).for_each(|(&d, x)| moved[d] = *x);
+                let along = self.tool_shift(tool_pose, &moved)[0];
+                let most = moved.iter().fold(0.0_f64, |a, x| a.max(x.abs()));
+                (along.abs() > 1e-9 * most).then(|| {
                     let mut shape = vec![0.0; len];
-                    shape[self.n() + k] = 1.0 / along;
+                    sway.iter().enumerate().for_each(|(k, x)| shape[self.n() + k] = x / along);
                     (mode.hz, shape)
                 })
             })
@@ -796,21 +891,21 @@ impl Machine for Based {
     }
     fn modes(&self, tool_pose: &[f64]) -> Vec<Mode> {
         let mut modes = self.inner.modes(tool_pose);
-        modes.extend(self.base_modes().map(|(mode, _)| mode));
+        modes.extend(self.base_modes());
         modes.sort_by(|a, b| a.hz.total_cmp(&b.hz));
         modes
     }
     /// The machine's own with the base's, as `modes`.
     fn modes_small_amplitude(&self, tool_pose: &[f64]) -> Vec<Mode> {
         let mut modes = self.inner.modes_small_amplitude(tool_pose);
-        modes.extend(self.base_modes().map(|(mode, _)| mode));
+        modes.extend(self.base_modes());
         modes.sort_by(|a, b| a.hz.total_cmp(&b.hz));
         modes
     }
     /// The machine's own with the base's, as `modes`.
     fn sway_modes(&self, tool_pose: &[f64]) -> Vec<Mode> {
         let mut modes = self.inner.sway_modes(tool_pose);
-        modes.extend(self.base_modes().map(|(mode, _)| mode));
+        modes.extend(self.base_modes());
         modes.sort_by(|a, b| a.hz.total_cmp(&b.hz));
         modes
     }
@@ -832,6 +927,9 @@ impl Machine for Based {
     fn setpoint_slack(&self) -> f64 {
         self.inner.setpoint_slack()
     }
+    fn set_balance(&mut self, items: Vec<sim_core::balance::Balancer>) -> Result<(), String> {
+        self.inner.set_balance(items)
+    }
     fn cam(&self) -> Option<sim_core::CamMaster> {
         self.inner.cam()
     }
@@ -847,11 +945,13 @@ impl Machine for Based {
     /// The machine's base signals, the base's deflections (`base.<dof>`, m or rad), then the machine's effect signals.
     fn signal_infos(&self) -> Vec<SignalInfo> {
         let mut infos = self.inner.signal_infos();
-        let base = self.dofs.iter().map(|d| {
-            let id = DOFS[d.index];
-            SignalInfo::new(format!("base.{id}"), "base", &format!("quantity-base-{id}"), ["m", "rad"][d.index / 3])
+        let base = self.springs.dofs.iter().map(|&d| {
+            let id = DOFS[d];
+            SignalInfo::new(format!("base.{id}"), "base", &format!("quantity-base-{id}"), ["m", "rad"][d / 3])
         });
-        infos.splice(self.inner_base_signals..self.inner_base_signals, base);
+        let stress =
+            self.stand.as_ref().map(|_| SignalInfo::new("stand.stress", "stand", "quantity-stand-stress", "Pa"));
+        infos.splice(self.inner_base_signals..self.inner_base_signals, base.chain(stress));
         if self.reaction.is_some() {
             infos.push(SignalInfo::new(format!("{LOSS_PREFIX}base"), "base", "quantity-damping-power", "W"));
         }
@@ -860,7 +960,8 @@ impl Machine for Based {
     fn base_signals(&self, state: &[f64], torque: &[f64], out: &mut Vec<f64>) {
         let n = self.n();
         self.inner.base_signals(&state[..n], torque, out);
-        out.extend_from_slice(&state[n..n + self.dofs.len()]);
+        out.extend_from_slice(&state[n..n + self.springs.len()]);
+        out.extend(self.stand.as_ref().map(|f| f.highest_stress(&self.full(state, false))));
     }
     /// The machine's, with effects.base_reaction the base's energy in its `energy.*` and its damping loss last.
     fn effect_signals(&self, state: &[f64], torque: &[f64], out: &mut Vec<f64>) {
@@ -892,6 +993,24 @@ impl Machine for Based {
         }
         out.labels.iter_mut().for_each(|l| l.pos = mover(l.pos));
         out.arrows.iter_mut().for_each(|a| a.pos = mover(a.pos));
+        // The frame's members, swayed as far, each shaded by its stress against the limit where there is one.
+        let (Some(stand), Some(place)) = (&self.stand, self.scene_place(state)) else { return };
+        let d = self.full(state, false);
+        let stress = stand.stresses(&d);
+        let at = |p: [f64; 3]| -> [f64; 3] {
+            let v = place.along(std::array::from_fn(|k| p[k] - self.pivot[k]));
+            std::array::from_fn(|k| place.pivot[k] + v[k])
+        };
+        for (from, to, width, member) in stand.lines(&d.map(|v| v * out.exaggeration)) {
+            let used = stand.max_stress.map_or(0.0, |limit| (stress[member] / limit).min(1.0));
+            let part = sim_core::Part::new(
+                "stand-member",
+                sim_core::Shape::Segment { to: at(to), width },
+                at(from),
+                [0.6, 0.62, 0.65],
+            );
+            out.parts.push(part.highlighted(used as f32));
+        }
     }
     fn scene_point(&self, tool_pose: &[f64]) -> Option<[f64; 3]> {
         self.inner.scene_point(tool_pose)
@@ -1285,11 +1404,11 @@ mod tests {
         let at_rest = inner.frame_momentum(&state).unwrap();
         let reaction = Reaction::new(&inner, &state, &torque, pivot, &at_rest);
         assert_eq!(reaction.speeds, [1]);
-        let free = |index, mass| Dof { index, mass, stiffness: 0.0, damping: 0.0 };
-        let dofs = vec![free(0, 20.0), free(2, 20.0), free(4, 2.0)];
+        let free = [(0, 20.0, 0.0, 0.0), (2, 20.0, 0.0, 0.0), (4, 2.0, 0.0, 0.0)];
         let m = Based {
             inner: Box::new(inner),
-            dofs: dofs.clone(),
+            springs: Springs::own(&free),
+            stand: None,
             pivot,
             reference: static_load(&at_rest),
             external_reference: external_wrench(&at_rest),
@@ -1305,9 +1424,9 @@ mod tests {
             let pulse = if t < 0.2 { 4.0 * (std::f64::consts::PI * t / 0.2).sin().powi(2) } else { 0.0 };
             advance(&m, &mut rk, &mut state, &[pulse], dt, 1);
             let p = momentum(&m.frame_momentum(&state).unwrap(), pivot);
-            for (k, d) in dofs.iter().enumerate() {
-                own = own.max(p[d.index].abs());
-                total = total.max((d.mass * state[5 + k] + p[d.index]).abs());
+            for (k, &(index, mass, ..)) in free.iter().enumerate() {
+                own = own.max(p[index].abs());
+                total = total.max((mass * state[5 + k] + p[index]).abs());
             }
         }
         assert!(own > 0.1 && total < 1e-9 * own, "the arm's momentum up to {own}, with the base's {total}");
@@ -1328,6 +1447,50 @@ mod tests {
         let damped = on(0.05).unwrap();
         assert_eq!(damped.signal_infos().last().unwrap().id, "power.base");
         sim_core::testkit::loss_budget(damped.as_ref());
+    }
+
+    /// The arm on a stand (`stand::Stand`) of four soft posts, its coupled matrices instead of `[base]`'s springs: it rests
+    /// where K d = the arm's weight less the start pose's, zero; two-way, undamped, it keeps the energy, and damped the
+    /// loss budget closes. Its modes are the stand's own, and its signals the six directions and the highest stress.
+    #[test]
+    fn a_machine_on_a_stand_keeps_the_energy_and_closes_the_loss_budget() {
+        let on = |zeta: f64| {
+            let text = format!(
+                r#"
+format_version = 1
+[stand]
+carries = ["a1", "b1", "c1", "d1"]
+machine_mass_kg = 60.0
+machine_centre_m = [0.05, 0.0, -0.1]
+machine_inertia_kgm2 = [3.0, 4.0, 3.0]
+damping_ratio = {zeta}
+joint_stiffness_nm_rad = 1e4
+node = [
+  {{ id = "a0", at_m = [-0.3, -0.2, -1.0], fixed = true }}, {{ id = "a1", at_m = [-0.3, -0.2, -0.2] }},
+  {{ id = "b0", at_m = [0.3, -0.2, -1.0], fixed = true }}, {{ id = "b1", at_m = [0.3, -0.2, -0.2] }},
+  {{ id = "c0", at_m = [-0.3, 0.2, -1.0], fixed = true }}, {{ id = "c1", at_m = [-0.3, 0.2, -0.2] }},
+  {{ id = "d0", at_m = [0.3, 0.2, -1.0], fixed = true }}, {{ id = "d1", at_m = [0.3, 0.2, -0.2] }},
+]
+member = [
+  {{ from = "a0", to = "a1", tube_mm = [30, 30, 2] }}, {{ from = "b0", to = "b1", tube_mm = [30, 30, 2] }},
+  {{ from = "c0", to = "c1", tube_mm = [30, 30, 2] }}, {{ from = "d0", to = "d1", tube_mm = [30, 30, 2] }},
+]
+"#
+            );
+            let mut cfg = base_config(true, -FRAC_PI_2, [0.0; 6], 0.0, [0.0; 3]).to_text().unwrap();
+            cfg.push_str(&text.replace("format_version = 1", ""));
+            mount(&Config::parse(&cfg).unwrap(), Box::new(arm(9.81))).unwrap()
+        };
+        sim_core::testkit::energy_conservation(on(0.0).as_ref());
+        let damped = on(0.05);
+        sim_core::testkit::loss_budget(damped.as_ref());
+        let ids: Vec<String> = damped.signal_infos().into_iter().map(|s| s.id).collect();
+        let at = ids.iter().position(|id| id == "base.x").unwrap();
+        assert_eq!(&ids[at..at + 7], ["base.x", "base.y", "base.z", "base.rx", "base.ry", "base.rz", "stand.stress"]);
+        let modes = damped.sway_modes(&[-FRAC_PI_2]);
+        assert!(
+            modes.len() >= 6 && modes.iter().any(|m| (m.damping - 0.05).abs() < 1e-12 && m.hz > 1.0 && m.hz < 40.0)
+        );
     }
 
     /// The process force's work on the moving base is in the base's row. The slider dwells under 50 N along x on a base

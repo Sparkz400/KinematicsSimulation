@@ -788,3 +788,97 @@ stiffness_z_n_m = 1.9e7
 tilt_stiffness_x_nm_rad = 0.0
 tilt_stiffness_y_nm_rad = 0.0
 tilt_stiffness_z_nm_rad = 0.0
+
+# This machine's sizes, and what of the config hangs on each, as a machine's design.toml says it (docs/config-reference.md,
+# "design.toml"): the New machine dialog and sim-cli resize take them from here. [estimate] every min and max.
+[design]
+stays = [
+    "geometry.forearm_spacing_m",
+    "mass.elbow_kg",
+    "mass.elbow_twist_inertia_kgm2",
+    "mass.forearm_elbow_share",
+    "mass.payload_kg",
+]
+
+# A longer arm of the same tube (round, uniform). Its mass and centre go with L, its inertia about the shoulder m L^2 / 3
+# with L^3. Its stiffnesses are a cantilever's: 3 E I / L as a turn about the shoulder, 3 E I / L^3 as a move across.
+# The dampings keep the damping ratio, 2 zeta sqrt(k m), with what vibrates mostly the elbow block and the forearms' share
+# on it (0.38 kg against 33 / 140 of the tube, 0.21 kg), which stay as they are: across, sqrt(L^-3); in the plane, that mass's
+# inertia about the shoulder goes with L^2, so sqrt(L^-1 L^2).
+[[design.dimension]]
+key = "geometry.upper_arm_m"
+min = 0.2
+max = 0.8
+scales = [
+    { key = "mass.upper_arm_kg", power = 1.0 },
+    { key = "mass.upper_arm_cg_m", power = 1.0 },
+    { key = "mass.upper_arm_inertia_kgm2", power = 3.0 },
+    { key = "upper_arm.bending_stiffness_nm_rad", power = -1.0 },
+    { key = "upper_arm.lateral_stiffness_n_m", power = -3.0 },
+    { key = "upper_arm.bending_damping_nm_s_rad", power = 0.5 },
+    { key = "upper_arm.lateral_damping_n_s_m", power = -1.5 },
+]
+
+# Longer forearms of the same tube. Of the pair's 0.5 kg the two tubes are 0.3 kg (0.15 kg each, default.toml), the ball
+# cups the rest. The longest is set by buckling, which no check looks at: Euler's pi^2 E I / L^2 of the 20 x 1.5 mm tube,
+# E 100 GPa and I = pi (20^4 - 17^4) / 64 = 3754 mm^4, is 4105 N at 0.95 m and 1647 N at 1.5 m. With the rated payload at
+# 50 m/s^2 along all three axes at once a rod carries at most 390 N in the shipped size and 660 N in the sizes this file
+# allows (worked out apart, over the working range where the condition number is below 5): 2.5 times is left at the least.
+[[design.dimension]]
+key = "geometry.forearm_m"
+min = 0.475
+max = 1.5
+scales = [
+    { key = "mass.forearm_pair_kg", power = 1.0, share = 0.6 },
+    { key = "mass.forearm_rod_spin_inertia_kgm2", power = 1.0 },
+]
+
+# The platform. [estimate] of its 1.2 kg an aluminium disc 10 mm thick out to the ball joints, 2700 pi 0.05^2 0.01 = 0.21 kg,
+# goes with the radius squared; the flange, the joints and the gripper's plate stay.
+[[design.dimension]]
+key = "geometry.platform_radius_m"
+min = 0.025
+max = 0.1
+scales = [{ key = "mass.platform_kg", power = 2.0, share = 0.18 }]
+
+# The shoulders' distance from the middle: nothing that moves gets heavier.
+[[design.dimension]]
+key = "geometry.base_radius_m"
+min = 0.1
+max = 0.4
+
+# A machine of another size has a working range of another size: a design takes these with the arms' reach, the sum of
+# upper arm and forearm. (`--resize` leaves the range as it is: there the task is given.)
+[[design.range]]
+key = "workspace.radius_m"
+with = ["geometry.upper_arm_m", "geometry.forearm_m"]
+
+[[design.range]]
+key = "workspace.top_z_m"
+with = ["geometry.upper_arm_m", "geometry.forearm_m"]
+
+[[design.range]]
+key = "workspace.height_edge_m"
+with = ["geometry.upper_arm_m", "geometry.forearm_m"]
+
+[[design.range]]
+key = "workspace.height_centre_m"
+with = ["geometry.upper_arm_m", "geometry.forearm_m"]
+
+# What its own structure weighs beside the bought parts: three arms with their elbows and forearms, and the platform. The
+# frame it hangs on is not in it.
+[[design.weight]]
+key = "mass.upper_arm_kg"
+count = 3.0
+
+[[design.weight]]
+key = "mass.elbow_kg"
+count = 3.0
+
+[[design.weight]]
+key = "mass.forearm_pair_kg"
+count = 3.0
+
+[[design.weight]]
+key = "mass.platform_kg"
+count = 1.0

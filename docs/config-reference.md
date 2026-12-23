@@ -58,7 +58,7 @@ For the EXCT-30 config the file itself is the authority: its `[catalogue]` and `
 | --- | --- | --- | --- |
 | `format_version` | T E S | – | Format of the file. Must be 1 |
 | `scene.meshes_dir` | every machine | – | Optional table `[scene]` with one key, read by the app's 3D view only: a directory, relative to the config or machine file (or absolute), in which `<part id>.glb` is the CAD mesh of the part with that id (glTF binary, textures embedded, sized and placed as the part is). A part without a file, and a config without the key, are drawn as boxes, cylinders and bars as before. In no shipped config; a file or the parameter field may add it (`scene.meshes_dir = "meshes"`). See [machine files](machine-files.md#meshes-for-the-3d-view) |
-| `obstacles` | T E S D | – | Obstacles in the work area: a list of boxes with their edges along the axes of the 3D view (scene coordinates, m: x right, y into the depth, z up), each a table with `name` (text), `centre_m` and `size_m` (three numbers each, the sizes above 0), and optionally its contact `stiffness_n_m` (above 0, [estimate] 1e7: a steel fixture on a machine bed, some 10 N/µm; [bounds] 1e6 to 1e8) and `damping_n_s_m` (not negative, [estimate] 1e4: near critical for a few kilograms), which push back on a part in it with `effects.crash`; another key in an entry is refused. `[]` in all four files: no obstacles, and nothing changes. Write `obstacles = [{ name = "fixture", centre_m = [...], size_m = [...] }]`, or `[[obstacles]]` tables at the end of a file without the `obstacles = []` line. A config without the key has none. The tool is where the 3D view draws it: T and E at (`geometry.span_min_m` + x, −0.05, z − `stroke_z_m` − `span_min_m` − 0.042), S at (`span_min_m` + x, −0.03, 0.06), D at (x, y, z). What can hit an obstacle, the clearance kept (`profile.min_clearance_m`) and the crash are in the [model reference](model-reference.md#obstacles-and-crash) |
+| `obstacles` | T E S D | – | Obstacles in the work area: a list of boxes with their edges along the axes of the 3D view (scene coordinates, m: x right, y into the depth, z up), each a table with `name` (text), `centre_m` and `size_m` (three numbers each, the sizes above 0), and optionally its contact `stiffness_n_m` (above 0, [estimate] 1e7: a steel fixture on a machine bed, some 10 N/µm; [bounds] 1e6 to 1e8) and `damping_n_s_m` (not negative, [estimate] 1e4: near critical for a few kilograms), which push back on a part in it with `effects.crash`; `motion` makes it move from `centre_m`: `{ at_s, shift_m, repeat }`, places (three numbers each, m, from the centre) at rising times (s), straight between them, at rest before the first and after the last, or with `repeat = true` over and over (the last place is then the first); or `{ velocity_m_s, length_m, pitch_m, start_m }`, a belt it rides on: a box every `pitch_m`, each going `length_m` at that velocity and coming in again at the start, the first `start_m` (0) along at time 0. With `wait = true` each move of the cycle starts only when its way is free of it; another key in an entry is refused. `[]` in all four files: no obstacles, and nothing changes. Write `obstacles = [{ name = "fixture", centre_m = [...], size_m = [...] }]`, or `[[obstacles]]` tables at the end of a file without the `obstacles = []` line. A config without the key has none. The tool is where the 3D view draws it: T and E at (`geometry.span_min_m` + x, −0.05, z − `stroke_z_m` − `span_min_m` − 0.042), S at (`span_min_m` + x, −0.03, 0.06), D at (x, y, z). What can hit an obstacle, the clearance kept (`profile.min_clearance_m`) and the crash are in the [model reference](model-reference.md#obstacles-and-crash) |
 
 ## `[sim]`
 
@@ -719,6 +719,100 @@ One drive per motor, all with the same settings. The parameter numbers of a SINA
 | `torque_band` | T E S D | – | The drive trips when its torque is further from the torque the model expects (its torque feedforward, before its weight) than this share of its peak torque, as a robot controller detects a collision; 0 off. 0 in all files. With `drive.torque_feedforward_model = "inertia"` the feedforward has no gravity, so the expected torque also holds what the rigid model needs to hold the planned pose (its torque at rest there, worked out with the setpoints): a held load is expected and does not trip the band, a lasting extra load does. The expected torque also has the friction: what the machine's own friction model takes of the motor's torque at the machine's state (`motor.<id>.torque_friction`), so the guides' breakaway and presliding, the shaft's Stribeck curve and the gearbox's mesh friction count as they act through a start or a reversal; on a machine that does not report that signal, the friction at the planned speed (the friction feedforward's characteristic where the drive has one, else the machine's steady model) | choice | `drive_monitoring` |
 | `braking_module` | T E S D | on/off | The axes brake through one braking resistor for all, as an S120 line-up through its Braking Module: `verdicts` judges the sum of their braking power against `ratings.braking_resistor_continuous_w` (the mean of the sum) and `_peak_w` (the peak of the summed power, step by step), once for the machine. Off in all four files: each axis has a resistor of its own, as an S210, and is judged alone. A drive by name sets it: on for an S120 Motor Module, off for an S210. Optional in a config file (off) | choice | `verdicts` |
 
+## `[[balancer]]`
+
+Optional, with `effects.balancer = true`: counterweights, gas springs and springs that carry part of what an axis holds. The belt
+axis, the T-gantry's Z, the joint machines (screw, rack, linear motor, table, SCARA and arms) and machine files take them; a
+machine that cannot is refused by `effects.balancer`. The model: [model reference](model-reference.md#weight-balancers).
+
+| Key | Unit | Meaning |
+| --- | --- | --- |
+| `axis` | | The axis it helps by its id (`z`), on a joint machine the joint's (`2`). |
+| `kind` | | `counterweight`, `gas_spring` or `spring`. |
+| `mass_kg` | kg | The counterweight's mass. |
+| `ratio` | | How far it goes per metre of the axis, 1 where left out; negative where the axis's plus direction is down. |
+| `carried_by` | | The axes that carry the counterweight along; on the T-gantry `["x"]`. |
+| `force_n` | N | A gas spring's force pushed out (makers' F1, at 20 °C); a spring's preload. |
+| `progression` | | A gas spring's force pushed in over its force pushed out (makers' x, 1.2 to 1.5). |
+| `stiffness_n_m` | N/m | A spring's rate. |
+| `stroke_m` | m | Its travel: a gas spring needs it, a spring is judged by it (`balancer-stroke`). |
+| `released_at_m` | m | Where the axis stands with the spring fully out. |
+| `temperature_c` | °C | The gas's, 20 where left out: the force goes with the absolute temperature. |
+| `friction_n` | N | Of the rope's pulleys or the rod's seal, 0 where left out. |
+| `lever_m`, `level_rad` | m, rad | On a turning joint: the counterweight's lever, and the joint's position with the lever level. |
+| `lever_m`, `anchor_m`, `dead_centre_rad`, `released_length_m` | m, rad | On a turning joint: a spring between a point `lever_m` from the joint on the arm and one `anchor_m` from it on the frame; the position with both in line; its length fully out. A gas spring pushes, a spring pulls. |
+
+Checks: `balancer-stroke`, `balancer-rope` (the counterweight's acceleration against g: its rope goes slack), and
+`brake-holds-alone` (`motor.brake_torque_nm` against the torque at rest without the balancer, worst corner of the strokes).
+
+## `[stand]`
+
+Optional, with `effects.base_compliance = true`: the stand under the machine as members, in place of the stiffnesses and masses of
+`[base]`. `sim-cli stand` and the app write one.
+
+| Key | Unit | Meaning |
+| --- | --- | --- |
+| `carries` | | The nodes the machine is bolted to. |
+| `machine_centre_m`, `machine_mass_kg`, `machine_inertia_kgm2` | m, kg, kg m² | The machine's own fixed parts: centre of mass, mass, moments of inertia about it. |
+| `damping_ratio` | | Of every mode of the machine on its stand; `sim-cli stand` writes 0.02 [estimate]. |
+| `joint_stiffness_nm_rad` | N m/rad | How stiff a screwed corner is; left out: perfectly stiff, which real corners are not. |
+| `[[stand.node]]` | | `id`, `at_m`, and `fixed` (bolted down), `pinned` (on a foot) or `mass_kg` (something mounted there). |
+| `[[stand.member]]` | | `from`, `to`, and `profile` (a catalogue name such as `"8 80x80"`) or `tube_mm = [height, width, wall]` with `material` `"steel"` or `"aluminium"`; `turn_deg` turns it about its length. |
+
+Checks: `stand-first-mode` against `ratings.stand_min_frequency_hz` and `stand-stress` against `ratings.stand_max_stress_pa`. A
+beam by name (`parts.beam`, the same profiles) sets the T-gantry's bending stiffness and mass per metre; `beam-deflection` and
+`beam-stress` judge it against `ratings.beam_max_deflection_m` and `ratings.beam_max_stress_pa`.
+
+## `[payload.product]`
+
+Optional: what the payload is, so that a run tells whether it tips, slips or peels off its cup.
+
+| Key | Unit | Meaning |
+| --- | --- | --- |
+| `base_m` | m | Its base: `[width, depth]`, or one number, a round one's diameter. |
+| `centre_height_m` | m | Its centre of mass above the base. |
+| `support` | | `"stands"` (on a tray, a table, a mover) or `"suction"` (under a cup). |
+| `friction_coefficient` | | Between product and support, for one that stands. |
+
+Checks: `product-tip` and `product-slip`, times `ratings.product_safety_factor`; under a cup `gripper-hold` takes the tilting
+moment at `gripper.lever_m` too.
+
+## `[payload.liquid]`
+
+Optional: the payload is an open vessel of liquid (see [Liquids](model-reference.md#liquids)).
+
+| Key | Unit | Meaning |
+| --- | --- | --- |
+| `shape` | – | `"cylinder"` with `radius_m`, or `"box"` with `size_m = [x, y]`, m |
+| `fill_m`, `freeboard_m` | m | How deep it is filled, and how far the rim is above that |
+| `density_kg_m3` | kg/m^3 | Of the liquid. Its mass has to fit into the payload's, which is what the motors carry |
+| `damping` | 1 | The first mode's damping ratio, from 0 to below 1. An estimate belongs into `[bounds]`: water in a bare cup hardly damps, 0.005 to 0.02 [estimate] |
+| `shape_moves` | true/false | The input shaper takes the liquid's frequency too, of the kind `profile.shaper_type`, on the axes x and y; also with `effects.input_shaping` off. The moves take up to a period longer. False where left out |
+
+Check: `liquid-spill`.
+
+## `[space]`
+
+Optional: the room the machine has to fit into, a box with sides along x, y and z, by `centre_m` and `size_m` (m). Judged by
+`fits-space` over the whole cycle, on the machine's drawn parts. Less than 1 mm beyond a wall counts as touching it [estimate].
+
+## `[contact]` and `[force_control]`
+
+Optional: a workpiece the tool pushes on, and the control of the force (see [Pressing and fixed stops](model-reference.md#pressing-and-fixed-stops)).
+
+| Key | Unit | Meaning |
+| --- | --- | --- |
+| `contact.axis`, `contact.direction` | –, 1 or -1 | The axis in m it stands on, and which way the tool moves into it |
+| `contact.position_m` | m | Where its face is on that axis |
+| `contact.stiffness_n_per_m`, `contact.damping_ns_per_m` | N/m, N s/m | How it pushes back. An estimate belongs into `[bounds]`: the control's margin is judged at the high end |
+| `contact.curve` | m, N | In place of the stiffness: points `[travel, force]`, rising, from (0, 0) on, joined by lines. It pushes back along the same curve: no permanent deformation |
+| `force_control.source` | – | `"sensor"`, or `"current"`: from the motors' torque less the weight's, so with the friction's error |
+| `force_control.gain_m_per_ns` | m/(N s) | K_f: the speed per newton the force is short |
+| `force_control.sensor_delay_s`, `force_control.sensor_noise_n` | s, N | With a sensor: how late it reads, and the standard deviation of its noise |
+| `force_control.tolerance_n` | N | How near the force has to come for the hold to begin, and to be at its end (`press-force`) |
+
+Checks: `press-force`, `press-travel`, and with their ratings `press-overshoot` and `press-margin`.
+
 ## `[ratings]`
 
 What the parts allow. `sim-cli verdicts` judges a cycle against these. **A rating that is left out is not judged.** With `effects.dc_link` the capacitance, the braking threshold, the resistor's peak power, the trip level and the discharge time constant are required, because the simulated DC link is built from them (with `effects.regenerative_supply` also the line module's maximum power and efficiency), and the threshold has to lie between `drive.bus_voltage_v` and `dc_link_overvoltage_v`. `verdicts` refuses a threshold at or below `drive.bus_voltage_v` with the effect off as well: it would leave the capacitors a negative room.
@@ -782,6 +876,9 @@ What the parts allow. `sim-cli verdicts` judges a cycle against these. **A ratin
 | `dc_link_discharge_time_constant_s` | T E S | s | With `effects.dc_link`: time constant R C with which a disabled drive's DC link discharges through its bleeder and the drive's own consumption, down to the bus level the rectifier holds. 130 s in all three: Siemens asks to wait 5 minutes after switching off for the DC link to discharge, taken as 600 V falling to 60 V, 300 s / ln 10. Required with `effects.dc_link`. No cycle uses it, so its bounds get no runs | none | estimate, bounds 30 to 300 s |
 | `line_module_rated_power_w` | T E S | W | With `effects.regenerative_supply`: rated power of the line module. 16 kW, the smallest S120 Active Line Module 6SL3130-7TE21-6AA4 in [`line_modules_s120.csv`](../catalog/siemens/line_modules_s120.csv) | `line-module-continuous`: the mean power through it, drawn and fed back | catalogue |
 | `line_module_max_power_w` | T E S | W | With `effects.regenerative_supply`: the most it feeds back; the simulated line module never feeds back more. 35 kW, the same module's maximum power. Required with the effect | `line-module-peak`: the highest power through it either way | catalogue |
+| `max_mean_power_w` | any | W | Optional. The most mean power the machine may draw from the supply over the cycle | `supply-power` | the task (`max_power_w` of a task file) |
+| `press_max_overshoot` | any | share | Optional. How far the pressing force may go over its setpoint | `press-overshoot` | – |
+| `press_min_phase_margin_deg` | any | deg | Optional. The least phase margin of the force control on the stiffest workpiece its `[bounds]` allow; 45 is usual | `press-margin` | – |
 | `line_module_efficiency` | T E S | fraction | With `effects.dc_link`: the line module's (or an S210's rectifier's) efficiency both ways: of what it draws from the line that share arrives in the DC link, of what it feeds back (`effects.regenerative_supply`) that share arrives in the mains; the rest is its loss (budget row `line_module`). Above 0, at most 1. 0.98 from the catalogue's 0.28 kW loss at 16 kW; at the small powers of these machines a guess. Required with `dc_link` since 14 November 2026; its bounds get runs only with it | none | estimate, bounds 0.95 to 0.99 |
 | `housing_max_rise_k` | T E S | K | Optional. The housing's highest rise that the utilisation chart (`charts-housing`) holds its rise against, with `effects.motor_thermal_nodes`. Absent: the winding's rated rise `motor.rated_temperature_rise_k`, as before | none | |
 
@@ -1691,6 +1788,9 @@ The cycle is a list of segments, run in order and repeated. All three configs ha
 | `corners_m` | m | Optional, in no shipped file; with `via`. The via points are then joined by lines (to the first, between them and from the last to `target`), and their corners rounded within this tolerance in place of `profile.corner_tolerance_m`: the optimiser writes it for a lift whose two corners it rounds, and for a way round obstacles that the router found (`route.rs`: via points on straight lines through the free axes, the tolerance the largest of corner, corner/2, corner/4, 0 that keeps the clearance and the machine's own parts apart) (via points the two corners at the lift's height, the tolerance 3/16 of the height above the lowest the clearance allows, so that the curves start there). At least 0 |
 | `valves` | – | Optional; a machine with pneumatic cylinders (`machines/pneumatic-axis.toml`). Commands to cylinders' valves by the cylinder's id, given once the segment has arrived, as the gripper acts: `{ z = "extend" }`, `"retract"` or `"centre"` (the closed centre of a 5/3 valve; a 5/2 valve stays where it is). The valve switches after its own delay. An unknown id or command is refused (`cycle.segment[i].valves`) |
 | `wait` | – | Optional, with cylinders. End-position sensors the segment's dwell waits for, `["z.extended"]` or `"z.retracted"`: the dwell counts from when all of them report (each after its sensor delay), so the next segment, an X move say, starts only with the cylinder there. A sensor that never reports holds the cycle there |
+| `torque_limit` | share, 0 to 1 | Optional. Each drive gives at most this share of its peak torque on the way and in the dwell, counted about the torque that holds the weight there. While it is in force the drive's own monitoring (following error, standstill, blocked, torque band) waits |
+| `until`, `contact_error_m` | –, the axis's unit | Optional, with `torque_limit`: `until = "contact"` ends the segment at a fixed stop, once the tool lags its setpoint by more than `contact_error_m` on an axis and has stood for 10 ms [estimate]. The dwell counts from there, still pushing with the limited torque; the next segment starts from where the tool stands. A target reached without a stop fails `press-travel` |
+| `press` | table | Optional, needs [`[force_control]`](#contact-and-force_control). Once the segment has arrived it presses: `{ force_n, approach_m_s, max_travel_m, hold_s }`: the force, the highest speed it is approached with, how far the setpoint may go on from the target, and how long the force is held from when it is first within `force_control.tolerance_n`. The dwell counts after that |
 
 T and E: lower, dwell (grip), lift, traverse, lower, dwell (release), lift, traverse back; six segments. S: a shuttle between x = 0.9 and x = 0.1 with a dwell of 0.1 s at each end; two segments.
 
@@ -1711,6 +1811,12 @@ Optional and in no shipped file; read with `[path]`. On a machine whose tool spa
 | Key | Unit | Meaning |
 | --- | --- | --- |
 | `orientation_speed_rad_s` | rad/s | How fast a robot program turns the tool. Left out: 500 degrees per second (8.7266 rad/s), the default of ABB RAPID's `v_ori` |
+| `frame_origin_m` | m | Where the zero point of a path file, program or drawing lies in the machine's coordinates, [x, y, z] (`--frame`). Left out: at the machine's own |
+| `frame_turn_rad` | rad | How the file's coordinates are turned about the machine's x, then y, then z axis, [rx, ry, rz]. Left out: not |
+| `dxf_unit_m` | m | Metres per unit of a drawing. Left out: as its `$INSUNITS` says; a drawing without it is refused |
+| `dxf_join_m` | m | Ends of a drawing's edges this near are one point. Left out: 1e-5 |
+| `dxf_speed_m_s` | m/s | Speed along a drawing's contours. Left out: the axes' limits |
+| `dxf_lift_m` | m | How far the third axis lifts between two contours. Left out: 0 |
 
 ## `[[fault]]`, `[fault_options]` and `[fault_law]`
 
@@ -1939,6 +2045,17 @@ Picking from a moving belt conveyor (goal 3), for every machine whose tool axes 
 | `place_direction`, `place_speed_m_s` | –, m/s | A second belt the place lies on, as `direction` and `speed_m_s`; speed 0: a fixed place | [1, 0, 0], 0 |
 | `tracking_tolerance_m` | m | The verdict `pick-tracking`: the most the tool may be from the part along the belt during a grip, above 0 | 0.001 |
 
+**`[conveyor.source]`** (optional; every key of it is needed where it is there): where the parts come and how they lie. Without it they come by `pitch_s` and `arrivals_s`, all in the same place.
+
+| Key | Unit | Meaning |
+| --- | --- | --- |
+| `arrival` | – | `"pattern"`: by `pitch_s` and `arrivals_s`; `"random"`: at random (Poisson) with the pattern's mean gap, `pitch_s` / the number of `arrivals_s` |
+| `min_gap_s` | s | With `"random"`: the least time between two parts, below the mean gap; the rest of the gap is exponentially distributed |
+| `seed` | – | A whole number; the same seed gives the same parts on every computer |
+| `spread` | m, rad | One value per axis: a part lies anywhere within ± this of the grip pose, evenly |
+| `camera_error` | m, rad | One value per axis: the tool goes to where the camera sees the part, within ± this of where it lies; `pick-tracking` counts only along the belt |
+| `kinds` | – | Kinds of parts, `[{ name = "a", share = 3.0, place = [0.1, -0.3, -0.8] }]`: how often each comes beside the others, and where it is placed (`place = []`: at `conveyor.place`); `[]`: one kind |
+
 The results: `analyze` says the picks a minute (60 / the measured pass's time, one part per pass), the tracking error and the parts missed a minute on its error stream; `verdicts` judges `pick-tracking` against `tracking_tolerance_m` and `parts-missed` (parts a minute that pass the window unpicked) against 0.
 
 ## `[gripper]`
@@ -1962,8 +2079,8 @@ With the example the cup grips in 0.12 ln(80/20) = 0.166 s, lets go in 0.03 ln 8
 
 ## `design.toml`
 
-Not part of a config: the dimensions `--resize` may change on a machine and what of its config hangs on each, next to its
-crate's config. Today the three-arm delta has one. A value is multiplied by 1 − share + share · r^power, r the dimension's new
+Not part of a config: the dimensions `--resize` and the search `sim-cli design` may change on a machine and what of its config
+hangs on each, next to its crate's config. A value is multiplied by 1 − share + share · r^power, r the dimension's new
 over its old value.
 
 | Key | Meaning |
@@ -1971,6 +2088,12 @@ over its old value.
 | `stays` | The numbers beside the scaled ones that hang on no dimension; a test looks that none is forgotten. |
 | `[[dimension]]` | One dimension: `key`, its config value, and `min` and `max`, the range it may take [estimate]. |
 | `scales` | What hangs on it: `key`, `power` and `share`, the part of the value that follows (1 where left out). Its `[bounds]` follow in proportion. |
+| `[[range]]` | A value that bounds the working range and follows the reach: `key`, and `with`, the dimensions whose sum it goes in proportion to. |
+| `[[weight]]` | What the design search counts as the machine's structure: `key`, a mass in the config, and `count`, how many there are; `times` names a length for a mass per metre. |
+| `[[sum]]` | A value that is the sum of dimensions, such as an arm's reach: `key`, and `of`, the keys it adds up. |
+
+The T-gantry, the single axis and the delta machines (three arms, linear, four axes, four arms) have one. A machine file brings
+its own as `[design]`, `[[design.dimension]]` and so on (`machines/xyz-portal.toml`).
 
 ## `simple.toml`
 

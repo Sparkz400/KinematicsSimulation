@@ -180,6 +180,20 @@ pulley_radius_m = 0.02
 stroke_x_m = 1.0
 stroke_y_m = 0.5
 stroke_z_m = 0.3
+# Each belt's run over its far idler (section 2) at zero, its two free spans, and the idler's place: the stroke and what
+# lies beyond its ends ([design] below keeps them so for another stroke).
+belt_x_m = 2.3
+belt_y_m = 1.3
+belt_z_m = 0.9
+span_x_far_m = 1.2
+span_x_back_m = 1.1
+span_y_far_m = 0.7
+span_y_back_m = 0.6
+span_z_far_m = 0.5
+span_z_back_m = 0.4
+idler_x_m = 1.1
+idler_y_m = 0.63
+idler_z_m = 0.4
 
 [mass]
 # The X carriage (the portal's bridge), the Y carriage on it, and the Z slide on that, which carries the payload.
@@ -908,7 +922,7 @@ pos = [450, -60]
 
 [[machine.section]]
 id = "x2"
-length_m = 2.3
+length_m = "geometry.belt_x_m"
 axes = { x = -1 }
 pulleys = { pulley_x = -1 }
 route = ["pulley_x", "far_x", "bridge"]
@@ -927,7 +941,7 @@ pos = [450, 240]
 
 [[machine.section]]
 id = "y2"
-length_m = 1.3
+length_m = "geometry.belt_y_m"
 axes = { y = -1 }
 pulleys = { pulley_y = -1 }
 route = ["pulley_y", "far_y", "y_carriage"]
@@ -947,7 +961,7 @@ pos = [450, 540]
 
 [[machine.section]]
 id = "z2"
-length_m = 0.9
+length_m = "geometry.belt_z_m"
 axes = { z = -1 }
 pulleys = { pulley_z = -1 }
 route = ["pulley_z", "far_z", "z_slide"]
@@ -964,7 +978,7 @@ speed = { x = 1 }
 radius_m = 0.012
 inertia_kgm2 = 2.0e-6
 friction_nm = 0.002
-at_m = [1.1, -0.05, 0.06]
+at_m = ["geometry.idler_x_m", -0.05, 0.06]
 
 [[machine.idler]]
 id = "far_y"
@@ -973,7 +987,7 @@ radius_m = 0.012
 inertia_kgm2 = 2.0e-6
 friction_nm = 0.002
 body = "bridge"
-at_m = [0.0, 0.63, 0.0]
+at_m = [0.0, "geometry.idler_y_m", 0.0]
 
 [[machine.idler]]
 id = "far_z"
@@ -982,7 +996,7 @@ radius_m = 0.012
 inertia_kgm2 = 2.0e-6
 friction_nm = 0.002
 body = "y_carriage"
-at_m = [0.0, 0.0, 0.4]
+at_m = [0.0, 0.0, "geometry.idler_z_m"]
 
 # The free spans, with the belt's speed over ground per axis speed along x, y and z of the 3D view, so that the belts'
 # mass is summed run by run. Each belt is a loop clamped to its carriage: the run from the clamp to the motor and the
@@ -1013,13 +1027,13 @@ velocity_x = { x = 1 }
 [[machine.span]]
 id = "x_2"
 section = "x2"
-length_m = 1.2
+length_m = "geometry.span_x_far_m"
 velocity_x = { x = -1 }
 
 [[machine.span]]
 id = "x_3"
 section = "x2"
-length_m = 1.1
+length_m = "geometry.span_x_back_m"
 axes = { x = -1 }
 velocity_x = { x = 1 }
 
@@ -1034,14 +1048,14 @@ velocity_y = { y = 1 }
 [[machine.span]]
 id = "y_2"
 section = "y2"
-length_m = 0.7
+length_m = "geometry.span_y_far_m"
 velocity_x = { x = 1 }
 velocity_y = { y = -1 }
 
 [[machine.span]]
 id = "y_3"
 section = "y2"
-length_m = 0.6
+length_m = "geometry.span_y_back_m"
 axes = { y = -1 }
 velocity_x = { x = 1 }
 velocity_y = { y = 1 }
@@ -1058,7 +1072,7 @@ velocity_z = { z = 1 }
 [[machine.span]]
 id = "z_2"
 section = "z2"
-length_m = 0.5
+length_m = "geometry.span_z_far_m"
 velocity_x = { x = 1 }
 velocity_y = { y = 1 }
 velocity_z = { z = -1 }
@@ -1066,7 +1080,7 @@ velocity_z = { z = -1 }
 [[machine.span]]
 id = "z_3"
 section = "z2"
-length_m = 0.4
+length_m = "geometry.span_z_back_m"
 axes = { z = -1 }
 velocity_x = { x = 1 }
 velocity_y = { y = 1 }
@@ -1111,3 +1125,63 @@ id = "guide_z"
 axis = "z"
 friction = "friction_z"
 pos = [900, 600]
+
+# The portal's sizes a design may change, and what of the config hangs on each, as a machine's design.toml says it
+# (docs/config-reference.md, "design.toml"; docs/machine-files.md). [estimate] every min and max.
+[design]
+stays = ["mass.payload_kg", "mass.y_carriage_kg"]
+
+[[design.dimension]]
+key = "geometry.stroke_x_m"
+min = 0.4
+max = 3.0
+scales = [
+    { key = "geometry.belt_x_m", power = 1.0, share = 0.869565217391 },
+    { key = "geometry.span_x_far_m", power = 1.0, share = 0.833333333333 },
+    { key = "geometry.span_x_back_m", power = 1.0, share = 0.909090909091 },
+    { key = "geometry.idler_x_m", power = 1.0, share = 0.909090909091 },
+]
+
+# [estimate] 2.0 of the bridge's 6 kg are the profile the Y carriage runs on, 0.5 of its 0.57 m along the stroke: 0.29.
+[[design.dimension]]
+key = "geometry.stroke_y_m"
+min = 0.2
+max = 1.5
+scales = [
+    { key = "geometry.belt_y_m", power = 1.0, share = 0.769230769231 },
+    { key = "geometry.span_y_far_m", power = 1.0, share = 0.714285714286 },
+    { key = "geometry.span_y_back_m", power = 1.0, share = 0.833333333333 },
+    { key = "geometry.idler_y_m", power = 1.0, share = 0.793650793651 },
+    { key = "mass.carriage_kg", power = 1.0, share = 0.29 },
+]
+
+# [estimate] the Z slide's profile, 3.5 kg/m: 1.05 of its 2.5 kg along the stroke.
+[[design.dimension]]
+key = "geometry.stroke_z_m"
+min = 0.1
+max = 1.0
+scales = [
+    { key = "geometry.belt_z_m", power = 1.0, share = 0.666666666667 },
+    { key = "geometry.span_z_far_m", power = 1.0, share = 0.6 },
+    { key = "geometry.span_z_back_m", power = 1.0, share = 0.75 },
+    { key = "geometry.idler_z_m", power = 1.0, share = 0.75 },
+    { key = "mass.z_slide_kg", power = 1.0, share = 0.42 },
+]
+
+[[design.dimension]]
+key = "geometry.pulley_radius_m"
+min = 0.0096
+max = 0.05
+scales = [{ key = "pulley.inertia_kgm2", power = 4.0 }]
+
+[[design.weight]]
+key = "mass.carriage_kg"
+count = 1.0
+
+[[design.weight]]
+key = "mass.y_carriage_kg"
+count = 1.0
+
+[[design.weight]]
+key = "mass.z_slide_kg"
+count = 1.0

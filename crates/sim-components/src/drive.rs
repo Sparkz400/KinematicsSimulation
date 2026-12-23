@@ -1340,6 +1340,10 @@ pub struct Drive {
     /// Time since the profile generator last wrote the setpoints; the controller adds a base step after each.
     pub since_setpoint: f64,
     pub torque_ff: f64,
+    /// The lowest and highest torque of the moment, within what the motor and drive can give: a drive to a fixed stop
+    /// (`Controller`, `torque_limit` of a segment). Its fault monitors wait meanwhile, as a stop is no fault there.
+    #[serde(default)]
+    pub torque_window: Option<[f64; 2]>,
     /// With `drive.friction_feedforward_model = "machine"` (`Precontrol::machine_friction`): the friction the machine's
     /// own model has along the plan (`Machine::planned_friction`), written with the setpoints; 0 otherwise.
     #[serde(default)]
@@ -1759,6 +1763,10 @@ impl Drive {
         if let (true, Some(o), false) = (self.overloaded, &p.overload, matches!(p.motor, Motor::Induction(_))) {
             let most = p.torque_of(o.base_current);
             (low, high) = (low.max(-most), high.min(most));
+        }
+        if let Some([least, most]) = self.torque_window {
+            // (Where the curve leaves less than the weight needs, the curve's end.)
+            (low, high) = (least.clamp(low, high), most.clamp(low, high));
         }
         self.torque_demand = out;
         self.at_limit = out + self.torque_injection > high || out + self.torque_injection < low;

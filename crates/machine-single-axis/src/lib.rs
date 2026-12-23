@@ -11,6 +11,7 @@ use sim_components::mech::{
     Belt, CableChain, Gearbox, HardStop, HoldingBrake, JUMP_STATES, Lugre, Ripple, SectionForce, ShaftFriction,
     ThermalFeedback, ToothJump, ToothMesh, drive_excitations, span_detuning, span_frequency, wrap_angle,
 };
+use sim_core::balance::{Balance, Balancer};
 use sim_core::{
     AxisInfo, BeltSection, Config, ConfigError, ENERGY_PARTS, FRICTION_SIGNALS, FrictionContact, LOSS_PREFIX, Label,
     Machine, MachineEntry, Mode, MotorInfo, Part, Scene, Shape, SignalInfo, TORQUE_PARTS, ThermalPart,
@@ -22,7 +23,7 @@ pub static ENTRY: MachineEntry = MachineEntry {
     default_config: include_str!("../default.toml"),
     i18n: &[("en", include_str!("../i18n/en.ftl")), ("de", include_str!("../i18n/de.ftl"))],
     simple: include_str!("../simple.toml"),
-    design: "",
+    design: include_str!("../design.toml"),
     build,
     suite_configs,
 };
@@ -142,6 +143,9 @@ pub struct SingleAxis {
     wrap: bool,
     axes: [AxisInfo; 1],
     motors: [MotorInfo; 1],
+    balance: Balance,
+    /// The axis's angle above the horizontal, rad: a counterweight hangs plumb beside it.
+    incline: f64,
 }
 
 // Elastic state: [x, a, p, vx, va, wp, s, slack, brake]. a: pulley angle, p: motor shaft angle, s: friction
@@ -168,8 +172,10 @@ impl SingleAxis {
         out: &mut [f64],
     ) {
         let (r, ratio, v) = (self.r, self.gearbox.ratio, vel[0]);
-        let force = guide(0, &self.friction, v, self.load_scale()) + self.chain.drag(v, self.friction.stribeck_v);
-        let weight = (self.m() + self.chain.mass(pos[0]).0) * self.g_along;
+        let force = guide(0, &self.friction, v, self.load_scale())
+            + self.chain.drag(v, self.friction.stribeck_v)
+            + self.balance.drag(0, pos[0], v);
+        let weight = self.weight(pos[0]);
         let loss = self.gearbox.loss_factor((force + weight) * r, v / r);
         out[0] = self.shaft.torque(ratio * v / r) + r / ratio * ((force + weight) / loss - weight);
     }
@@ -260,6 +266,8 @@ impl SingleAxis {
                 max_jerk: cfg.positive("axis.x.max_jerk_m_s3")?,
             }],
             motors: [MotorInfo { id: "m", key: "motor-m" }],
+            balance: Balance::default(),
+            incline,
         };
         let geo = m.geo(0.0);
         m.mat0 = geo.map(|g| m.belt.rest_length(g));
@@ -275,6 +283,14 @@ impl SingleAxis {
 
     fn m(&self) -> f64 {
         self.m_carriage + self.payload_share * self.m_payload
+    }
+    /// What the carriage moves at x: itself, its payload, the chain's moving run and a counterweight.
+    fn moved(&self, x: f64) -> f64 {
+        self.m() + self.chain.mass(x).0 + self.balance.inertia(0)
+    }
+    /// The weight along the axis at x that the belt holds up, less what a balancer takes of it.
+    fn weight(&self, x: f64) -> f64 {
+        (self.m() + self.chain.mass(x).0) * self.g_along - self.balance.force(0, x)
     }
     /// Inertia at the pulley: pulley plus rotor seen through the gearbox.
     fn j(&self) -> f64 {
@@ -293,7 +309,7 @@ impl SingleAxis {
     /// Unstretched belt per section at rest at x: the carriage's balance T2 - T1 = its weight along the axis less what
     /// pushes it at rest (the process force while dwelling); the belt total fixes the level.
     fn rest_material(&self, x: f64) -> Vec<f64> {
-        let weight = (self.m() + self.chain.mass(x).0) * self.g_along - self.extra_force(x, 0.0);
+        let weight = self.weight(x) - self.extra_force(x, 0.0);
         self.belt.static_material(&self.geo(x), &[0.0, weight], self.held().iter().sum())
     }
     /// `mat0` with the belt that has slid out of the clamps into each section.
@@ -336,7 +352,10 @@ impl SingleAxis {
     /// up chain costs (see `CableChain::mass`), and the process force while the cycle dwells.
     fn extra_force(&self, x: f64, v: f64) -> f64 {
         let process = if self.dwelling { self.process } else { 0.0 };
-        process - self.chain.drag(v, self.friction.stribeck_v) - 0.5 * self.chain.mass(x).1 * v * v
+        process
+            - self.chain.drag(v, self.friction.stribeck_v)
+            - self.balance.drag(0, x, v)
+            - 0.5 * self.chain.mass(x).1 * v * v
     }
 
     /// The rotor angle the gearbox's flanks see: the rotor's less what it has skipped (`gear_offset`).
@@ -351,14 +370,13 @@ impl SingleAxis {
         let gear = self.gearbox.torque(self.rotor(s), s[5], s[1], s[4]);
         out[..3].copy_from_slice(&s[3..6]);
         // The chain's moving run has inertia and, on an incline, weight like the carriage; it does not load the guide.
-        let m = self.m() + self.chain.mass(s[0]).0;
         out[3] = (sec[1].tension - sec[0].tension - ff
             + self.stop_force(s[0], s[3])
             + self.extra_force(s[0], s[3])
             + self.push
-            + self.axis_push)
-            / m
-            - self.g_along;
+            + self.axis_push
+            - self.weight(s[0]))
+            / self.moved(s[0]);
         let belt_torque = self.r_mat * (sec[0].material - sec[1].material);
         // While its teeth are out of mesh the pulley feels only the ridge it holds the sliding belt back with.
         let on_pulley = self.jump.as_ref().map_or(belt_torque, |j| j.pulley_torque(&s[JUMP..], belt_torque, r));
@@ -386,8 +404,8 @@ impl SingleAxis {
         let brake = self.brake.torque(self.brake_engaged, speed, s[3]).0;
         let drive = ratio * (self.ripple.apply(torque[0], angle) - self.shaft.torque(speed) - brake) / r;
         let (ff, ds) = self.friction.eval(s[1], s[2], self.load_scale());
-        let m = self.m() + self.chain.mass(s[0]).0;
-        let load = self.mesh.force(s[0]) - ff - m * self.g_along
+        let m = self.moved(s[0]);
+        let load = self.mesh.force(s[0]) - ff - self.weight(s[0])
             + self.stop_force(s[0], s[1])
             + self.extra_force(s[0], s[1])
             + self.push
@@ -407,8 +425,9 @@ impl SingleAxis {
     fn energy_parts(&self, s: &[f64]) -> [f64; 3] {
         // The chain's moving run weighs mass_per_m (length0 + x / 2): lifted from 0 to x, that integrates to this.
         let chain_height = self.chain.mass_per_m * (self.chain.length0 * s[0] + 0.25 * s[0] * s[0]);
-        let potential = (self.m() * s[0] + chain_height) * self.g_along;
-        let (chain, stops) = (self.chain.mass(s[0]).0, self.stops.energy(s[0], self.axes[0].max));
+        let potential = (self.m() * s[0] + chain_height) * self.g_along + self.balance.potential(0, s[0]);
+        let (chain, stops) =
+            (self.chain.mass(s[0]).0 + self.balance.inertia(0), self.stops.energy(s[0], self.axes[0].max));
         if !self.elastic {
             return [0.5 * (self.m_total() + chain) * s[1] * s[1], potential, stops];
         }
@@ -478,6 +497,12 @@ impl SingleAxis {
         )
     }
 
+    /// What the balancer's friction takes, where it has some.
+    fn balance_loss(&self, s: &[f64]) -> Option<f64> {
+        let v = if self.elastic { s[3] } else { s[1] };
+        self.balance.has_friction().then(|| self.balance.drag(0, s[0], v) * v)
+    }
+
     /// The signals of the effect views, in the order of `effect_infos`, with the transpose r / i:
     /// inertia = r / i ((m + J / r^2) a + m' v^2 / 2), a the carriage's acceleration and J pulley and rotor seen at the
     /// pulley, as a rigid machine would turn them; gravity = r / i * m g sin(incline); friction = shaft friction +
@@ -488,7 +513,7 @@ impl SingleAxis {
         let scale = self.load_scale();
         let ff = self.friction.eval(v, state, scale).0;
         let drag = self.chain.drag(v, self.friction.stribeck_v);
-        let (chain_mass, chain_growth) = self.chain.mass(x);
+        let chain_growth = self.chain.mass(x).1;
         let (mut angle, mut speed) = ([0.0], [0.0]);
         self.motor_state(s, &mut angle, &mut speed);
         let speed = speed[0];
@@ -501,11 +526,11 @@ impl SingleAxis {
         } else {
             self.rigid_solve(s, torque).0
         };
-        let m = self.m() + chain_mass;
+        let m = self.moved(x);
         let parts = [
             r / ratio * ((m + self.j() / (r * r)) * acc + 0.5 * chain_growth * v * v),
-            r / ratio * m * self.g_along,
-            self.shaft.torque(speed) + brake + gear_loss + r / ratio * (ff + drag),
+            r / ratio * self.weight(x),
+            self.shaft.torque(speed) + brake + gear_loss + r / ratio * (ff + drag + self.balance.drag(0, x, v)),
         ];
         out.extend(parts);
         out.push(torque[0] - parts.iter().sum::<f64>());
@@ -513,6 +538,7 @@ impl SingleAxis {
         if self.jump.is_some() {
             out.push(self.jump_loss);
         }
+        out.extend(self.balance_loss(s));
         out.extend(self.energy_parts(s));
         out.push(v);
         out.extend(self.friction.split(v, state, scale));
@@ -575,6 +601,14 @@ impl SingleAxis {
                 "W",
             ));
         }
+        if self.balance.has_friction() {
+            out.push(SignalInfo::new(
+                format!("{LOSS_PREFIX}balancer"),
+                "group-balancer",
+                "quantity-friction-power",
+                "W",
+            ));
+        }
         out.extend(ENERGY_PARTS.map(|part| {
             SignalInfo::new(format!("energy.{part}"), "group-energy", &format!("quantity-energy-{part}"), "J")
         }));
@@ -611,7 +645,7 @@ impl Machine for SingleAxis {
         };
         let chain = self.chain.mass(x).0;
         let chain_moment = self.chain.mass_per_m * (self.chain.length0 * x + 0.25 * x * x);
-        Some(sim_core::FrameMomentum {
+        let f = sim_core::FrameMomentum {
             linear: [(self.m() + chain) * v, 0.0, 0.0],
             angular: [0.0, self.j_pulley * pulley + self.j_rotor * rotor, 0.0],
             mass: self.m() + chain,
@@ -620,7 +654,11 @@ impl Machine for SingleAxis {
             // An obstacle's push is not in it: a compliant base takes it through the tool's shift (`base::Based`).
             external: [if self.dwelling { self.process } else { 0.0 }, 0.0, 0.0],
             external_at: [x, 0.0, 0.0],
-        })
+        };
+        // The counterweight hangs plumb; without gravity to say so, the incline does.
+        let level = f.gravity;
+        let plumb = sim_core::FrameMomentum { gravity: [-self.incline.sin(), 0.0, -self.incline.cos()], ..f };
+        self.balance.with_weights(plumb, &[x], &[v]).map(|f| sim_core::FrameMomentum { gravity: level, ..f })
     }
     fn axes(&self) -> &[AxisInfo] {
         &self.axes
@@ -649,7 +687,7 @@ impl Machine for SingleAxis {
     fn equilibrium(&self, tool: &[f64], state: &mut Vec<f64>, torque: &mut [f64]) {
         let (x, r, ratio) = (tool[0], self.r, self.gearbox.ratio);
         // The weight along the axis less what pushes the carriage at rest (the process force while dwelling).
-        let weight = (self.m() + self.chain.mass(x).0) * self.g_along - self.extra_force(x, 0.0);
+        let weight = self.weight(x) - self.extra_force(x, 0.0);
         if !self.elastic {
             *state = vec![x, 0.0, 0.0, 0.0];
             let shaft = (weight - self.mesh.force(x)) * r / ratio;
@@ -697,14 +735,14 @@ impl Machine for SingleAxis {
     }
 
     fn feedforward_torque(&self, pos: &[f64], acc: &[f64], out: &mut [f64]) {
-        let chain = self.chain.mass(pos[0]).0;
-        out[0] = ((self.m_total() + chain) * acc[0] + (self.m() + chain) * self.g_along) * self.r / self.gearbox.ratio;
+        let mass = self.moved(pos[0]) + self.j() / (self.r * self.r);
+        out[0] = (mass * acc[0] + self.weight(pos[0])) * self.r / self.gearbox.ratio;
     }
 
     /// T2 - T1 = F, the force on the carriage and what it carries (without pulley and rotor), and the belt keeps its
     /// length: (T1 - P) L1 + (T2 - P) L2 = 0. So T1 = P - F L2 / (L1 + L2), T2 = P + F L1 / (L1 + L2).
     fn rigid_tensions(&self, pos: &[f64], acc: &[f64], out: &mut Vec<f64>) {
-        let force = (self.m() + self.chain.mass(pos[0]).0) * (acc[0] + self.g_along);
+        let force = self.moved(pos[0]) * acc[0] + self.weight(pos[0]);
         let [l1, l2] = self.geo(pos[0]);
         let p = self.belt.pretension;
         out.extend([p - force * l2 / (l1 + l2), p + force * l1 / (l1 + l2)]);
@@ -847,7 +885,15 @@ impl Machine for SingleAxis {
                 needs: Some("belt_stretch"),
             });
         }
+        parts.extend(self.balance.fault_parts());
         parts
+    }
+    fn set_balance(&mut self, items: Vec<Balancer>) -> Result<(), String> {
+        self.balance = Balance::placed(items, &[("x", "m")])?;
+        Ok(())
+    }
+    fn rating_checks(&self) -> Vec<sim_core::RatingCheck> {
+        self.balance.checks()
     }
     fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
         match (part, kind) {
@@ -859,7 +905,7 @@ impl Machine for SingleAxis {
                 self.gear_skip_state.0 = severity >= 0.5;
                 self.gear_skip_state.1 &= self.gear_skip_state.0;
             }
-            _ => return false,
+            _ => return self.balance.set_fault(part, kind, severity),
         }
         true
     }
@@ -945,6 +991,7 @@ impl Machine for SingleAxis {
             }));
             out.push(SignalInfo::new("belt.span_detuning", "group-belt", "quantity-span-detuning", ""));
         }
+        out.extend(self.balance.signal_infos());
         self.effect_infos(&mut out);
         out
     }
@@ -1018,6 +1065,12 @@ impl Machine for SingleAxis {
         if let Some(mass) = self.span_mass {
             self.span_signals(s, mass, out);
         }
+        if !self.balance.is_empty() {
+            let mut rate = vec![0.0; self.state_len()];
+            self.derivatives(s, torque, &mut rate);
+            let v = if self.elastic { 3 } else { 1 };
+            self.balance.signals(&s[..1], &s[v..=v], &rate[v..=v], out);
+        }
     }
     fn effect_signals(&self, s: &[f64], torque: &[f64], out: &mut Vec<f64>) {
         self.view_signals(s, torque, out);
@@ -1027,6 +1080,7 @@ impl Machine for SingleAxis {
         if self.jump.is_some() {
             out.push(self.jump_loss);
         }
+        out.extend(self.balance_loss(s));
     }
 
     fn scene(&self, s: &[f64], out: &mut Scene) {

@@ -1,5 +1,7 @@
 //! Programs read into path pieces (`path::Piece`) for the path planner: a subset of G-code (DIN 66025 / ISO 6983), robot
-//! moves as CSV, and subsets of KUKA KRL and ABB RAPID. `read` picks the reader by the file's extension.
+//! moves as CSV, subsets of KUKA KRL and ABB RAPID, and drawings (`dxf`). `read` picks the reader by the file's extension.
+//! `program.frame_origin_m` and `program.frame_turn_rad` say where the workpiece lies (`frame`), in whose coordinates the
+//! file is then read; what a program itself says of its frame (G54, `$BASE`, `\WObj`) is not read, and `notes` says so.
 //!
 //! G-code (`.nc`, `.ngc`, `.gcode`, `.g`, `.cnc`, `.tap`), one block per line:
 //! - G0 rapid, G1 line, G2 clockwise and G3 counterclockwise arc (seen from the plus side of the plane's normal),
@@ -56,6 +58,8 @@
 //! path's length over that time. A move with no speed (PTP, MoveJ, `vmax`) stays at the axes' limits. G-code keeps its
 //! feed rule above.
 
+use crate::dxf::Drawing;
+use crate::frame::Frame;
 use crate::path::Piece;
 use sim_core::AxisInfo;
 
@@ -103,7 +107,7 @@ pub struct ProgramError {
     pub detail: String,
 }
 
-type Result<T> = std::result::Result<T, ProgramError>;
+type Result<T, E = ProgramError> = std::result::Result<T, E>;
 
 fn fail<T>(line: usize, key: &'static str, detail: impl Into<String>) -> Result<T> {
     Err(ProgramError { line, key, detail: detail.into() })
@@ -112,20 +116,101 @@ fn fail<T>(line: usize, key: &'static str, detail: impl Into<String>) -> Result<
 /// The program in `text`, read by the file's extension (see the module): G-code, KRL, RAPID, robot moves as CSV, else a
 /// path file (`path::parse`, one run at the axes' limits). Planned from `start`, on a machine with `axes`.
 pub fn read(file_name: &str, text: &str, axes: &[AxisInfo], start: &[f64]) -> Result<Vec<Run>> {
-    read_with(file_name, text, axes, start, ORIENTATION_SPEED)
+    read_with(file_name, text, axes, start, &Reading::default())
 }
 
-/// `read` with the tool's reorientation speed `orientation_speed` (rad/s) for the robot programs on a machine whose tool
-/// has an orientation (`program.orientation_speed_rad_s`).
-pub fn read_with(
-    file_name: &str,
-    text: &str,
-    axes: &[AxisInfo],
-    start: &[f64],
-    orientation_speed: f64,
-) -> Result<Vec<Run>> {
-    let extension = file_name.rsplit_once('.').map_or("", |(_, e)| e).to_ascii_lowercase();
-    match extension.as_str() {
+/// What a config says of how its programs are read (`[program]`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reading {
+    /// How fast a robot program turns the tool, rad/s (`program.orientation_speed_rad_s`), `ORIENTATION_SPEED` without the
+    /// key.
+    pub orientation_speed: f64,
+    /// Where the workpiece lies; `None`: programs are written in the machine's coordinates.
+    pub frame: Option<Frame>,
+    pub drawing: Drawing,
+}
+
+impl Default for Reading {
+    fn default() -> Self {
+        Self { orientation_speed: ORIENTATION_SPEED, frame: None, drawing: Drawing::default() }
+    }
+}
+
+impl Reading {
+    pub fn of(cfg: &sim_core::Config) -> std::result::Result<Self, sim_core::ConfigError> {
+        Ok(Self { orientation_speed: orientation_speed_of(cfg)?, frame: Frame::of(cfg)?, drawing: Drawing::of(cfg)? })
+    }
+}
+
+fn extension(file_name: &str) -> String {
+    file_name.rsplit_once('.').map_or("", |(_, e)| e).to_ascii_lowercase()
+}
+
+/// What to say beside a program's path: a translation key and its detail.
+pub type Note = (&'static str, String);
+
+/// What is worth knowing about a program that reads: a frame it names that nothing gives the values of, and what a drawing
+/// has beside its closed contours.
+pub fn notes(file_name: &str, text: &str, reading: &Reading) -> Vec<Note> {
+    let named = |line: &str| -> Option<&'static str> {
+        let line = line.to_ascii_uppercase();
+        match extension(file_name).as_str() {
+            "nc" | "ngc" | "gcode" | "g" | "cnc" | "tap" => {
+                let code = line.split(['(', ';']).next().unwrap_or("").replace(' ', "");
+                let after = code.split_once("G54")?.1;
+                (!after.starts_with(|c: char| c.is_ascii_digit() || c == '.')).then_some("G54")
+            }
+            "src" => line.split(';').next().filter(|l| l.contains("$BASE") || l.contains("BAS(#BASE")).map(|_| "$BASE"),
+            "mod" | "prg" => {
+                let code = line.split('!').next()?;
+                let object = code.split_once("\\WOBJ:=")?.1.trim_start();
+                (!object.starts_with("WOBJ0")).then_some("\\WObj")
+            }
+            _ => None,
+        }
+    };
+    let mut out = Vec::new();
+    if reading.frame.is_none()
+        && let Some((n, name)) = text.lines().enumerate().find_map(|(n, l)| Some((n, named(l)?)))
+    {
+        out.push(("program-note-frame", format!("{name} ({})", n + 1)));
+    }
+    if extension(file_name) == "dxf"
+        && let Ok(found) = crate::dxf::found(text, &reading.drawing)
+    {
+        out.push(("program-note-contours", found.contours.to_string()));
+        if !found.open.is_empty() {
+            let end = |p: [f64; 2]| format!("{:.3}, {:.3}", p[0] * 1e3, p[1] * 1e3);
+            let ends: Vec<String> = found.open.iter().map(|[a, b]| format!("({}) / ({})", end(*a), end(*b))).collect();
+            // The first few say where to look.
+            let more = if ends.len() > 5 { " ..." } else { "" };
+            out.push(("program-note-open", format!("{}: {}{more}", ends.len(), ends[..ends.len().min(5)].join("; "))));
+        }
+        if !found.skipped.is_empty() {
+            let kinds: Vec<String> = found.skipped.iter().map(|(kind, n)| format!("{n} {kind}")).collect();
+            out.push(("program-note-skipped", kinds.join(", ")));
+        }
+    }
+    out
+}
+
+/// `read` as the config says (`Reading`).
+pub fn read_with(file_name: &str, text: &str, axes: &[AxisInfo], start: &[f64], reading: &Reading) -> Result<Vec<Run>> {
+    let Some(frame) = &reading.frame else { return read_from(file_name, text, axes, start, reading) };
+    let start = frame.start(axes, start)?;
+    let mut runs = read_from(file_name, text, axes, &start, reading)?;
+    frame.place(axes, &start, &mut runs);
+    Ok(runs)
+}
+
+fn read_from(file_name: &str, text: &str, axes: &[AxisInfo], start: &[f64], reading: &Reading) -> Result<Vec<Run>> {
+    let orientation_speed = reading.orientation_speed;
+    match extension(file_name).as_str() {
+        "dxf" => {
+            // The drawing lies at 0 of its frame, without one where the machine stands.
+            let z = axes.get(2).filter(|a| a.id == "z").and(start.get(2)).copied();
+            crate::dxf::read(text, start, z.map(|z| if reading.frame.is_some() { 0.0 } else { z }), &reading.drawing)
+        }
         "nc" | "ngc" | "gcode" | "g" | "cnc" | "tap" => gcode(text, axes, start),
         "src" => krl_with(text, axes, start, orientation_speed),
         "mod" | "prg" => rapid_with(text, axes, start, orientation_speed),
@@ -500,7 +585,7 @@ fn robot_pose(axes: &[AxisInfo], from: &[f64], components: &[(String, f64)]) -> 
 }
 
 /// The indices of the axes rx, ry, rz, where the machine's tool has an orientation as a rotation vector.
-fn rotation_axes(axes: &[AxisInfo]) -> Option<[usize; 3]> {
+pub(crate) fn rotation_axes(axes: &[AxisInfo]) -> Option<[usize; 3]> {
     let at = |id: &str| axes.iter().position(|a| a.id == id);
     Some([at("rx")?, at("ry")?, at("rz")?])
 }
@@ -520,9 +605,8 @@ fn rotation_of_abc([a, b, c]: [f64; 3]) -> [f64; 3] {
 /// ABB's `v_ori` (RAPID speeddata); `program.orientation_speed_rad_s` sets it.
 pub const ORIENTATION_SPEED: f64 = 500.0 * std::f64::consts::PI / 180.0;
 
-/// The config's `program.orientation_speed_rad_s` (above 0), `ORIENTATION_SPEED` where it has none: the value the front
-/// ends pass to `read_with`, as the simulator's own path run does.
-pub fn orientation_speed_of(cfg: &sim_core::Config) -> std::result::Result<f64, sim_core::ConfigError> {
+/// The config's `program.orientation_speed_rad_s` (above 0), `ORIENTATION_SPEED` where it has none: see `Reading`.
+fn orientation_speed_of(cfg: &sim_core::Config) -> std::result::Result<f64, sim_core::ConfigError> {
     let key = "program.orientation_speed_rad_s";
     if cfg.get(key).is_ok() { cfg.positive(key) } else { std::result::Result::Ok(ORIENTATION_SPEED) }
 }

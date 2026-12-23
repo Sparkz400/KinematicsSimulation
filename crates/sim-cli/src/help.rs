@@ -9,7 +9,7 @@ const WIDTH: usize = 100;
 const COLUMN: usize = 30;
 
 /// The commands, in the order of the overview.
-pub(super) const COMMANDS: [&str; 30] = [
+pub(super) const COMMANDS: [&str; 44] = [
     "list",
     "run",
     "analyze",
@@ -18,6 +18,14 @@ pub(super) const COMMANDS: [&str; 30] = [
     "search",
     "transmission",
     "compare-kinematics",
+    "design",
+    "why",
+    "order",
+    "place",
+    "stand",
+    "capability",
+    "cad",
+    "line",
     "verdicts",
     "sensitivity",
     "step",
@@ -26,6 +34,7 @@ pub(super) const COMMANDS: [&str; 30] = [
     "margins",
     "tune",
     "modes",
+    "linearise",
     "workspace",
     "faults",
     "diagnose",
@@ -36,10 +45,15 @@ pub(super) const COMMANDS: [&str; 30] = [
     "compare",
     "stop",
     "accuracy",
+    "error-budget",
+    "learn",
     "report",
     "parts",
+    "project",
     "fmu",
+    "aas",
     "parameters",
+    "urdf",
 ];
 
 /// The topics beside the commands: the options every command takes, the path formats and the units.

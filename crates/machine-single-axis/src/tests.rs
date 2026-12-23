@@ -2949,6 +2949,38 @@ fn a_limited_tally_keeps_the_worst_held_sample_and_judges_as_the_whole_run() {
     }
 }
 
+/// A carton stands on the carriage, 60 mm deep along the travel, its centre of mass 40 mm up, mu 0.6. The cycle's 10 m/s^2
+/// use 10 x 0.04 / (9.80665 x 0.03) = 136 % of what tips it and 10 / (0.6 x 9.80665) = 170 % of what the friction holds; at
+/// 3 m/s^2 it stands (41 % and 51 %). Seen within 7 %: the carriage overshoots the ramp a little, at the
+/// lower acceleration, whose ramp is shorter, up to a quarter.
+#[test]
+fn a_carton_on_the_carriage_tips_and_slips_in_the_fast_cycle_alone() {
+    use sim_components::analysis::{analyse_cycle, verdicts};
+    let judged = |acceleration: f64| {
+        let mut cfg = with_gripper(
+            JAWS,
+            &["effects.belt_stretch = false", &format!("axis.x.max_acceleration_m_s2 = {acceleration:?}")],
+        );
+        cfg = Config::parse(&format!(
+            "{}\n[payload.product]\nbase_m = [0.06, 0.4]\ncentre_height_m = 0.04\nsupport = \"stands\"\n\
+             friction_coefficient = 0.6\n",
+            cfg.to_text().unwrap()
+        ))
+        .unwrap();
+        let load = analyse_cycle(&mut Sim::new(&ENTRY, &cfg).unwrap()).unwrap();
+        let all = verdicts(&cfg, &load).unwrap();
+        ["product-tip", "product-slip"].map(|c| all.iter().find(|v| v.check == c).unwrap().clone())
+    };
+    for a in [10.0, 3.0] {
+        let [tip, slip] = judged(a);
+        let by_hand = [a * 0.04 / (9.80665 * 0.03), a / (0.6 * 9.80665)];
+        let most = if a > 5.0 { 0.07 } else { 0.3 };
+        assert!((tip.value / by_hand[0] - 1.0).abs() < most, "{a}: {tip:?}");
+        assert!((slip.value / by_hand[1] - 1.0).abs() < most, "{a}: {slip:?}");
+        assert!(tip.ok == (a < 5.0) && slip.ok == (a < 5.0));
+    }
+}
+
 /// Drive modes from outside (`DriveMode`): torque and speed setpoints of an outside controller on the rigid axis.
 mod outside_control {
     use super::*;

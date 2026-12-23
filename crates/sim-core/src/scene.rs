@@ -121,7 +121,7 @@ impl Default for Scene {
 
 /// A box with its edges along the scene's axes: an obstacle, or a part of the machine that can hit one
 /// (`Machine::collision_bodies`). Metres, in scene coordinates.
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Aabb {
     pub centre: [f64; 3],
     pub size: [f64; 3],
@@ -259,13 +259,103 @@ impl Capsule {
 /// An obstacle of the config (`[[obstacles]]`), and whether a part of the machine touches it now. With effects.crash
 /// it pushes back on a part that goes into it with `stiffness` (N/m) times the depth and `damping` (N s/m) times the
 /// speed into it.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Obstacle {
     pub name: String,
     pub aabb: Aabb,
     pub contact: bool,
     pub stiffness: f64,
     pub damping: f64,
+    /// How it moves (`[[obstacles]] motion`); `None` stands. `moved_to` puts the box where it is then.
+    #[serde(default)]
+    pub motion: Option<Motion>,
+    /// Its velocity where it is, m/s.
+    #[serde(default)]
+    pub velocity: [f64; 3],
+    /// It is off the belt it rides on: neither drawn nor in the way.
+    #[serde(default)]
+    pub away: bool,
+}
+
+/// How an obstacle moves from `home`, where its config has its centre.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Motion {
+    pub home: [f64; 3],
+    pub course: Course,
+    /// The cycle's moves wait until it is out of their way (`wait = true`).
+    pub wait: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Course {
+    /// Straight from place to place (from home, m) at times (s, rising); before the first at the first, after the last
+    /// at the last, or with `repeat` from the first again.
+    Places { places: Vec<(f64, [f64; 3])>, repeat: bool },
+    /// On a belt: from home, `ahead` metres in at time 0, on at `velocity` for `length` metres and, `round` metres after
+    /// it entered, in again.
+    Belt { velocity: [f64; 3], ahead: f64, length: f64, round: f64 },
+}
+
+impl Course {
+    /// How far from home it is at time `t`, its velocity there, and whether it is there at all.
+    fn at(&self, t: f64) -> ([f64; 3], [f64; 3], bool) {
+        match self {
+            Self::Places { places, repeat } => {
+                let (Some(first), Some(last)) = (places.first(), places.last()) else {
+                    return ([0.0; 3], [0.0; 3], true);
+                };
+                let t = if *repeat && t > first.0 { first.0 + (t - first.0) % (last.0 - first.0) } else { t };
+                let next = places.partition_point(|p| p.0 <= t);
+                if next == 0 || next == places.len() {
+                    return (if next == 0 { first.1 } else { last.1 }, [0.0; 3], true);
+                }
+                let ((t0, a), (t1, b)) = (places[next - 1], places[next]);
+                let v = std::array::from_fn(|i| (b[i] - a[i]) / (t1 - t0));
+                (std::array::from_fn(|i| a[i] + v[i] * (t - t0)), v, true)
+            }
+            Self::Belt { velocity, ahead, length, round } => {
+                let speed = velocity.iter().map(|v| v * v).sum::<f64>().sqrt();
+                let s = (ahead + speed * t).rem_euclid(*round);
+                (velocity.map(|v| v / speed * s), *velocity, s <= *length)
+            }
+        }
+    }
+}
+
+impl Obstacle {
+    /// Puts it where it is at time `t`, s; one that stands is left as it is.
+    pub fn move_to(&mut self, t: f64) {
+        let Some(motion) = &self.motion else { return };
+        let (shift, velocity, there) = motion.course.at(t);
+        self.aabb.centre = std::array::from_fn(|i| motion.home[i] + shift[i]);
+        (self.velocity, self.away) = (if there { velocity } else { [0.0; 3] }, !there);
+    }
+
+    /// The boxes it sweeps over all time, each standing: one per way from place to place, or the belt's tunnel. One
+    /// that stands is its own.
+    pub fn swept(&self) -> Vec<Self> {
+        let Some(motion) = &self.motion else { return vec![self.clone()] };
+        let ways: Vec<[[f64; 3]; 2]> = match &motion.course {
+            Course::Places { places, .. } if places.len() > 1 => places.windows(2).map(|w| [w[0].1, w[1].1]).collect(),
+            Course::Places { places, .. } => places.iter().map(|p| [p.1; 2]).collect(),
+            Course::Belt { velocity, length, .. } => {
+                let speed = velocity.iter().map(|v| v * v).sum::<f64>().sqrt();
+                vec![[[0.0; 3], velocity.map(|v| v / speed * length)]]
+            }
+        };
+        ways.into_iter()
+            .map(|[a, b]| Self {
+                aabb: Aabb {
+                    centre: std::array::from_fn(|i| motion.home[i] + 0.5 * (a[i] + b[i])),
+                    size: std::array::from_fn(|i| self.aabb.size[i] + (b[i] - a[i]).abs()),
+                },
+                motion: None,
+                velocity: [0.0; 3],
+                away: false,
+                ..self.clone()
+            })
+            .collect()
+    }
 }
 
 /// The boxes among `parts` (as a machine draws them in its scene) whose id is one of `ids`, turned or not: what

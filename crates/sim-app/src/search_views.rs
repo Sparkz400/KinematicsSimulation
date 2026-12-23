@@ -5,15 +5,23 @@
 //! kinematics on one task (`sim-cli compare-kinematics`); and for the path tab maps of peak torque and following error
 //! over a plane of the workspace, from a grid of short moves (`move_map`). The window draws them in `ui/search_views.rs`.
 
+use crate::design::{Designed, StandForm};
+use crate::line;
 use crate::model::{Curves, Inputs, Job, Message, Table, short};
 use sim_components::analysis::{Progress, Verdict, utilisation};
-use sim_components::catalog::{self, Candidate, Drives, Options, SUPPLIES, vendor_of};
+use sim_components::catalog::{self, Candidate, Drives, Options, vendor_of};
+use sim_components::error_budget::{Budget, budget};
+use sim_components::learn::{Learned, learn};
+use sim_components::order::{Grid, Ordered, Placement, best_order, best_place};
 use sim_components::search::{self, KinematicsRow, Task, TransmissionSweep};
+use sim_components::stand::{Choice, beam_choices, stand_choices};
+use sim_components::synthesis::{Proposal, judge};
+use sim_components::why::{self, Answer};
 use sim_components::{Command, Sim};
 use sim_core::{Config, ConfigError, MachineEntry, Translations};
 use sim_machines::MACHINES;
-use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
+use std::sync::{Arc, Mutex};
 
 /// The search's options beyond those of `Inputs` (supply, series, gearbox series, axes), as `sim-cli search` takes them,
 /// and the inputs of the ratio sweep and of the kinematics comparison.
@@ -82,10 +90,10 @@ impl Default for MapInputs {
     }
 }
 
-/// The makers of the supplies, each once, in the order of `SUPPLIES`.
+/// The makers of the supplies, each once, in the order of `catalog::supplies`.
 pub fn vendors() -> Vec<&'static str> {
     let mut out: Vec<&'static str> = Vec::new();
-    for supply in SUPPLIES {
+    for supply in catalog::supplies() {
         let vendor = vendor_of(supply);
         if !out.contains(&vendor) {
             out.push(vendor);
@@ -95,9 +103,9 @@ pub fn vendors() -> Vec<&'static str> {
 }
 
 /// The supplies a search runs at: with a maker every one of that maker's ("all": every one), else `supply` alone.
-/// Empty where neither names one of `SUPPLIES`.
+/// Empty where neither names one of `catalog::supplies`.
 pub fn supplies(vendor: &str, supply: &str) -> Vec<&'static str> {
-    SUPPLIES
+    catalog::supplies()
         .iter()
         .copied()
         .filter(|s| match vendor {
@@ -542,9 +550,39 @@ pub enum ViewJob {
     Sweep,
     Kinematics,
     Map,
+    /// Where the cycle's time goes and which single change helps (`why::answer`).
+    Why,
+    /// What the tool's error is made of (`error_budget`), and learning it away over the passes (`learn`).
+    ErrorBudget,
+    Learn,
+    /// The cycle's jobs in the best order, and the best place of its task (`order`).
+    Order,
+    Place,
+    /// A machine for the task of `Inputs::task` (`design::design`).
+    Design,
+    /// Every profile of the catalogue in the stand, or as the beam (`stand`).
+    StandProfiles,
+    BeamProfiles,
+    /// The line of `Inputs::line`: its numbers, how many machines it needs, and a recording of it (`line`).
+    Line,
+    LineSize,
+    LineRecord,
+    /// The project of `Inputs::project`, every variant checked (`project`).
+    Project,
 }
 
 enum Done {
+    Project(Box<crate::project::Opened>),
+    Line(Box<line::Counted>),
+    LineSize(line::Sized),
+    LineRecord(Box<line::Recorded>),
+    Profiles(bool, Vec<Choice>),
+    Why(Answer),
+    ErrorBudget(Budget),
+    Learn(Box<(Learned, Vec<Verdict>)>),
+    Order(Ordered),
+    Place(Placement),
+    Design(Box<Designed>),
     Sweep(TransmissionSweep),
     Kinematics(Vec<KinematicsRow>),
     Map(MoveMap),
@@ -559,7 +597,39 @@ pub struct Views {
     /// With, per row, whether its machine's motors are linear (the unit of "motor-speed"), found once.
     pub kinematics: Option<(Config, Vec<KinematicsRow>, Vec<bool>)>,
     pub map: Option<(Config, MoveMap)>,
+    pub why: Option<(Config, Answer)>,
+    pub error_budget: Option<(Config, Budget)>,
+    pub learned: Option<(Config, Learned, Vec<Verdict>)>,
+    pub order: Option<(Config, Ordered)>,
+    pub place: Option<(Config, Placement)>,
+    pub design: Option<Designed>,
+    pub project: Option<crate::project::Opened>,
+    pub line: Option<line::Counted>,
+    pub line_size: Option<line::Sized>,
+    /// The recorded line, and whether the 3D view plays it in place of the machine.
+    pub recorded: Option<line::Recorded>,
+    pub line_shown: bool,
+    /// The profiles, true for the beam's, else the stand's.
+    pub profiles: Option<(Config, bool, Vec<Choice>)>,
+    /// What the design search under way has simulated so far, and its task: a cancelled one is judged by it.
+    pub seen: Arc<Mutex<Vec<Proposal>>>,
+    task: Option<Task>,
     jobs: Vec<(ViewJob, Config, Job<Done>)>,
+}
+
+/// The profiles for the stand or the beam against the form's limits, where the config has none of its own.
+fn profiles(entry: &MachineEntry, config: &Config, form: &StandForm, beam: bool) -> Result<Done, ConfigError> {
+    let mut asked = sim_components::catalog::resolve(entry, config)?;
+    let (key, limit) = if beam {
+        ("ratings.beam_max_deflection_m", form.most_deflection_m)
+    } else {
+        ("ratings.stand_min_frequency_hz", form.least_hz)
+    };
+    if asked.get(key).is_err() {
+        sim_components::set_config_text(entry, &mut asked, &format!("{key} = {limit:?}"))?;
+    }
+    let found = if beam { beam_choices(entry, &asked)? } else { stand_choices(entry, &asked)? };
+    Ok(Done::Profiles(beam, found))
 }
 
 impl Views {
@@ -567,10 +637,35 @@ impl Views {
     pub fn start(&mut self, kind: ViewJob, entry: &'static MachineEntry, config: &Config, inputs: &Inputs) {
         let (config, inputs) = (config.clone(), inputs.clone());
         let started = config.clone();
+        if kind == ViewJob::Design {
+            // An earlier search's thread may still be putting into the old list.
+            (self.seen, self.task) = (Arc::default(), inputs.task.task().ok());
+        }
+        let seen = self.seen.clone();
         let job = Job::spawn(move |progress| match kind {
             ViewJob::Sweep => ratio_sweep(entry, &config, &inputs.search).map(Done::Sweep),
             ViewJob::Kinematics => compare(entry, &config, &inputs).map(Done::Kinematics),
             ViewJob::Map => move_map(entry, &config, &inputs.map, progress).map(Done::Map),
+            ViewJob::Why => why::answer(entry, &config).map(Done::Why).map_err(refused),
+            ViewJob::ErrorBudget => budget(entry, &config).map(Done::ErrorBudget).map_err(refused),
+            ViewJob::Learn => learn(entry, &config, inputs.learn)
+                .and_then(|l| {
+                    let load = sim_components::learn::analysed(entry, &config, &l)?;
+                    Ok(Done::Learn(Box::new((l, sim_components::analysis::verdicts(&config, &load)?))))
+                })
+                .map_err(refused),
+            ViewJob::Order => best_order(entry, &config).map(Done::Order).map_err(refused),
+            ViewJob::Place => {
+                best_place(entry, &config, inputs.task.goal, Grid::default()).map(Done::Place).map_err(refused)
+            }
+            ViewJob::StandProfiles | ViewJob::BeamProfiles => {
+                profiles(entry, &config, &inputs.stand, kind == ViewJob::BeamProfiles).map_err(refused)
+            }
+            ViewJob::Project => crate::project::check(&inputs.project).map(|found| Done::Project(Box::new(found))),
+            ViewJob::Line => line::count(&inputs.line).map(|found| Done::Line(Box::new(found))),
+            ViewJob::LineSize => line::size(&inputs.line).map(Done::LineSize),
+            ViewJob::LineRecord => line::record(&inputs.line, progress).map(|r| Done::LineRecord(Box::new(r))),
+            ViewJob::Design => crate::design::design(&inputs, &seen).map(|found| Done::Design(Box::new(found))),
         });
         self.jobs.push((kind, started, job));
     }
@@ -584,6 +679,11 @@ impl Views {
         self.jobs.iter().any(|job| job.0 == kind)
     }
 
+    /// The recorded line while the 3D view shows it.
+    pub fn line_scene(&self) -> Option<&sim_core::Scene> {
+        self.recorded.as_ref().filter(|_| self.line_shown).map(line::Recorded::scene)
+    }
+
     pub fn any_running(&self) -> bool {
         !self.jobs.is_empty()
     }
@@ -593,12 +693,12 @@ impl Views {
     pub fn poll(&mut self) -> Vec<Message> {
         let mut said = Vec::new();
         let mut done = Vec::new();
-        self.jobs.retain(|(_, config, job)| {
+        self.jobs.retain(|(kind, config, job)| {
             let Some(answer) = crate::model::answer(job) else { return true };
-            done.push((config.clone(), answer));
+            done.push((*kind, config.clone(), answer));
             false
         });
-        for (config, answer) in done {
+        for (kind, config, answer) in done {
             match answer {
                 Ok(Done::Sweep(s)) => self.sweep = Some((config, s)),
                 Ok(Done::Kinematics(rows)) => {
@@ -613,7 +713,25 @@ impl Views {
                     self.kinematics = Some((config, rows, linear));
                 }
                 Ok(Done::Map(map)) => self.map = Some((config, map)),
-                Err(message) => said.push(message),
+                Ok(Done::Why(answer)) => self.why = Some((config, answer)),
+                Ok(Done::ErrorBudget(found)) => self.error_budget = Some((config, found)),
+                Ok(Done::Learn(found)) => self.learned = Some((config, found.0, found.1)),
+                Ok(Done::Order(found)) => self.order = Some((config, found)),
+                Ok(Done::Place(found)) => self.place = Some((config, found)),
+                Ok(Done::Profiles(beam, found)) => self.profiles = Some((config, beam, found)),
+                Ok(Done::Project(found)) => self.project = Some(*found),
+                Ok(Done::Line(found)) => self.line = Some(*found),
+                Ok(Done::LineSize(found)) => self.line_size = Some(found),
+                Ok(Done::LineRecord(found)) => (self.recorded, self.line_shown) = (Some(*found), true),
+                Ok(Done::Design(found)) => self.design = Some(*found),
+                Err(message) => {
+                    said.push(message);
+                    // Stopped: the best of what it had simulated.
+                    let seen = std::mem::take(&mut *self.seen.lock().unwrap_or_else(|e| e.into_inner()));
+                    if let (ViewJob::Design, Some(task), false) = (kind, self.task.take(), seen.is_empty()) {
+                        self.design = Some(Designed { found: judge(&task, seen, false), task });
+                    }
+                }
             }
         }
         said

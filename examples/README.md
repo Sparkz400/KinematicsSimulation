@@ -317,6 +317,14 @@ sim-cli analyze t-gantry --path examples/pocket.nc
 
 `cycle_s` follows from the feeds: F is the speed along the path, with a stop between moves at different feeds.
 
+## A drawing
+
+[`plate.dxf`](plate.dxf): a rounded square of 100 mm and a hole of 30 mm, in the workpiece's own coordinates; `--frame` puts it into the machine.
+
+```bash
+sim-cli analyze delta-d3 --path examples/plate.dxf --frame 0,0,-0.85 --set program.dxf_speed_m_s=0.2 --set program.dxf_lift_m=0.02
+```
+
 ## A trajectory file
 
 [`move.traj`](move.traj): poses at times on the single belt axis; the controller runs a cubic curve through them.
@@ -400,3 +408,20 @@ One CSV row per payload: peak and RMS torque rise with it, and `all_checks_pass`
 
 [`pick-place-task.toml`](pick-place-task.toml) is the task file of `sim-cli compare-kinematics` (user guide, "Which
 kinematics for a task"). It runs a motor search per machine, minutes in all, so the test leaves it out.
+
+## A project
+
+[`project/project.toml`](project/project.toml): two machines held to what a customer asked for, and the offer for one of them.
+
+```sh
+sim-cli project check examples/project
+sim-cli project offer examples/project "Belt axis" --out offer.html
+```
+
+## An Asset Administration Shell
+
+[`shell.toml`](shell.toml): who makes the machine, for `sim-cli aas`. Every name in it is made up.
+
+```sh
+sim-cli aas single-axis --motor 1FK2104-5AK --shell examples/shell.toml --out axis.aasx
+```

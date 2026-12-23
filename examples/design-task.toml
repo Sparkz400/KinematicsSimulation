@@ -1,0 +1,39 @@
+# A task for `sim-cli design examples/design-task.toml` (docs/user-guide.md, "From a task to a machine"): the search finds
+# sizes, place and motors that do it. The same file works for `compare-kinematics`. Positions are x, y, z in m, z up.
+pick = [-0.15, 0.0, 0.0]
+place = [0.15, 0.0, 0.0]
+lift_m = 0.025
+dwell_s = 0.035
+payload_kg = 1.0
+rate_per_min = 90
+# Several jobs instead of pick and place, done one after the other:
+# [[job]]
+# pick = [-0.15, 0.0, 0.0]
+# place = [0.15, 0.0, 0.0]
+#
+# What the machine has to keep; each one is a check: the tool this near to its target when a dwell starts, the parts'
+# life, the mean power from the supply.
+# accuracy_m = 0.0005
+# life_h = 20000
+# max_power_w = 500
+#
+# Where the machine stands: "free" leaves it to the search. A table says it: the zero of the machine's tool coordinates
+# in the task's, and quarter turns about z.
+mount = "free"
+# [mount]
+# at_m = [0.0, 0.0, 0.9]
+# turn_deg = 90
+#
+# The room the whole machine has to fit into, and boxes it has to stay out of.
+# [space]
+# centre_m = [0.0, 0.0, 0.5]
+# size_m = [1.6, 1.6, 1.4]
+# [[forbidden]]
+# name = "post"
+# centre_m = [0.5, 0.0, 0.2]
+# size_m = [0.1, 0.1, 0.6]
+#
+# Sizes the search has to keep to, by config key: a value, or the least and the most.
+# [sizes]
+# "geometry.upper_arm_m" = [0.3, 0.5]
+# "geometry.base_radius_m" = 0.2

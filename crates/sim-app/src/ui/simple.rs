@@ -17,6 +17,10 @@ pub struct Look {
     /// The price of a kWh and the hours a machine runs in a year, where the user has set them.
     pub price: Option<f64>,
     pub hours: Option<f64>,
+    /// "I have a task" is open in place of the machines' cards.
+    pub task: bool,
+    /// The lessons are.
+    pub lessons: bool,
 }
 
 /// The price of a kWh and the hours of a year until the user sets them: [estimate] what industry pays in the EU, about,
@@ -149,6 +153,35 @@ fn pictogram(ui: &Ui, group: &str, rect: Rect, color: Color32) {
 /// Step 1: the machine shown, and the cards of the others behind five buttons for what they are for.
 fn machines(ui: &mut Ui, model: &Model, panels: PanelState, actions: &mut Vec<Action>) {
     let look = panels.look;
+    let text = RichText::new(model.tr.tr(if look.task { "simple-task-close" } else { "simple-task-title" })).size(15.0);
+    let button = egui::Button::new(text).selected(look.task);
+    if wide(ui, button, 32.0).on_hover_text(model.tr.tr("simple-task-what")).clicked() {
+        actions.push(Action::Panels(PanelState { look: Look { task: !look.task, lessons: false, ..look }, ..panels }));
+    }
+    ui.add_space(4.0);
+    let text = RichText::new(model.tr.tr(if look.lessons { "lessons-close" } else { "lessons" })).size(15.0);
+    let button = egui::Button::new(text).selected(look.lessons);
+    if wide(ui, button, 32.0).on_hover_text(model.tr.tr("lessons-what")).clicked() {
+        let look = Look { lessons: !look.lessons, task: false, ..look };
+        actions.push(Action::Panels(PanelState { look, ..panels }));
+    }
+    ui.add_space(4.0);
+    if look.lessons {
+        ui.add(Label::new(RichText::new(model.tr.tr("lessons-what")).color(dim())).wrap());
+        lesson::list(ui, model, actions);
+        return;
+    }
+    if look.task {
+        ui.add(Label::new(RichText::new(model.tr.tr("simple-task-what")).color(dim())).wrap());
+        let mut inputs = model.inputs.clone();
+        design::form(ui, model, &mut inputs.task, false);
+        if inputs != model.inputs {
+            actions.push(Action::Inputs(inputs));
+        }
+        design::run(ui, model, actions);
+        design::proposals(ui, model, actions);
+        return;
+    }
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         let width = (ui.available_width() - 4.0 * 4.0) / GROUPS.len() as f32;
@@ -409,6 +442,16 @@ fn verdict(ui: &mut Ui, model: &Model, panels: PanelState, found: &Verdicts, act
         return;
     };
     figures(ui, model, panels, shown, actions);
+    let why = sim_app::search_views::ViewJob::Why;
+    if model.views.running(why) {
+        ui.horizontal(|ui| job_bar(ui, model, JobRef::View(why), 180.0, actions));
+    } else if wide(ui, egui::Button::new(model.tr.tr("simple-why")), 30.0)
+        .on_hover_text(model.tr.tr("simple-why-hint"))
+        .clicked()
+    {
+        actions.push(Action::RunView(why));
+    }
+    design::answer(ui, model, 3, actions);
     if found.estimates {
         let note = RichText::new(model.tr.tr("simple-estimates")).size(12.5).color(dim());
         ui.add(Label::new(note).wrap()).on_hover_text(model.tr.tr("simple-estimates-hint"));
@@ -490,6 +533,9 @@ fn faults_to_try(ui: &mut Ui, model: &Model, faults: &[(String, String)], broken
 
 /// The simple mode's panel.
 pub fn panel(ui: &mut Ui, model: &Model, panels: PanelState, scroll: Option<f32>, actions: &mut Vec<Action>) {
+    if let Some(course) = &model.course {
+        return lesson::panel(ui, model, course, actions);
+    }
     let Some(shown) = &model.simple.shown else { return };
     let tr = |key: &str| model.tr.tr(key).to_string();
     let hint = panels.look.hint;
@@ -556,7 +602,7 @@ pub fn panel(ui: &mut Ui, model: &Model, panels: PanelState, scroll: Option<f32>
 
 /// The first-run hint shown, in a card over the view: its text, on, back and skip.
 pub fn hints(ui: &mut Ui, model: &Model, panels: PanelState, actions: &mut Vec<Action>) {
-    let Some(i) = panels.look.hint else { return };
+    let Some(i) = panels.look.hint.filter(|_| model.course.is_none()) else { return };
     let tr = |key: &str| model.tr.tr(key).to_string();
     let frame = Frame::new().fill(graphite()).stroke(Stroke::new(1.5, ACTUAL)).corner_radius(8).inner_margin(16);
     frame.show(ui, |ui| {

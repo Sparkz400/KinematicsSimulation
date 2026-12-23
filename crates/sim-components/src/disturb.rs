@@ -396,14 +396,13 @@ pub fn check(machine: &mut dyn Machine, state: &[f64], part: &str, elements: &[E
     Ok(())
 }
 
-/// The forces on the axes that move axis `i` alone by 1 m with the motors held at `angle`, N/m: the column of K = C^-1, C the drive
-/// trains' compliance there (`Machine::axis_drive`), else each motor's K_k at its shaft (`Machine::trains`) through its travel per
-/// radian, C = J diag(1 / K_k) J^T. `None` where the axis's train is rigid.
-fn holding(machine: &dyn Machine, angle: &[f64], i: usize) -> Option<Vec<f64>> {
+/// The drive trains' compliance at the axes with the motors held at `angle`, m/N: C of `holding`, its row and column `i`
+/// at least. `None` where the train of axis `i` is not known.
+pub(crate) fn compliance(machine: &dyn Machine, angle: &[f64], i: usize) -> Option<Vec<Vec<f64>>> {
     let mut pose = vec![0.0; machine.axes().len()];
     machine.forward(angle, &mut pose);
-    let compliance = match machine.axis_drive(&pose) {
-        Some(drive) => drive.compliance,
+    match machine.axis_drive(&pose) {
+        Some(drive) => Some(drive.compliance),
         None => {
             let (trains, inertia) = (machine.trains(&pose), crate::control::rigid_inertias(machine, &pose));
             let give = |k: usize| {
@@ -418,21 +417,28 @@ fn holding(machine: &dyn Machine, angle: &[f64], i: usize) -> Option<Vec<f64>> {
                     row.iter_mut().zip(&moves).for_each(|(c, b)| *c += give * a[k] * b[k]);
                 }
             }
-            out
+            Some(out)
         }
-    };
+    }
+}
+
+/// The forces on the axes that move axis `i` alone by 1 m with the motors held at `angle`, N/m: the column of K = C^-1, C the drive
+/// trains' compliance there (`Machine::axis_drive`), else each motor's K_k at its shaft (`Machine::trains`) through its travel per
+/// radian, C = J diag(1 / K_k) J^T. `None` where the axis's train is rigid.
+fn holding(machine: &dyn Machine, angle: &[f64], i: usize) -> Option<Vec<f64>> {
+    let compliance = compliance(machine, angle, i)?;
     if !(compliance[i][i] > 0.0) {
         return None;
     }
     // The axes that share a belt or a motor with it.
-    let with: Vec<usize> = (0..pose.len())
+    let with: Vec<usize> = (0..compliance.len())
         .filter(|&j| compliance[i][j].abs() > 1e-9 * (compliance[i][i] * compliance[j][j]).sqrt())
         .collect();
     let block: Vec<f64> =
         with.iter().flat_map(|&a| with.iter().map(move |&b| (a, b))).map(|(a, b)| compliance[a][b]).collect();
     let unit: Vec<f64> = with.iter().map(|&j| f64::from(u8::from(j == i))).collect();
     let solved = crate::chain::solve(&block, &unit)?;
-    let mut out = vec![0.0; pose.len()];
+    let mut out = vec![0.0; compliance.len()];
     with.iter().zip(solved).for_each(|(&j, f)| out[j] = f);
     Some(out)
 }

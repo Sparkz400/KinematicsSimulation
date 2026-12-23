@@ -99,6 +99,7 @@ sim-cli COMMAND MACHINE [options]
 | `--out FILE` | Write the CSV to a file instead of standard output. The file is written beside the target and moved over it when the command has its result, so a failing command leaves an existing file as it was |
 | `--lang en` or `de` | Language of messages. The CSV headers are not translated |
 | `--catalog DIR` | Read the component catalogue from DIR, a copy of [`catalog/`](../catalog) of the same schema version, instead of the one built in; every table of the built-in catalogue must be there (a copy older than a table is refused, naming the file), and a table with a missing column or a short row is refused, naming the file and the column or line (see [catalogue](catalogue.md)). `sim-app` takes it too |
+| `--catalog-extra DIR` | Your own parts over the catalogue (see "Your own parts" below) |
 
 Rules that are easy to trip over:
 
@@ -382,6 +383,25 @@ An unknown article is refused: `The catalogue has no such part: motor 1FK9`. A m
 
 Naming the axis of `exct-30.toml` gives its own numbers back (the test `an_axis_by_name_gives_the_numbers_of_the_hand_written_exct_30`): the carriage fitted again is 7.136 kg against the file's 7.16 kg, the belt's mass from the AT5 table 97.9 g/m against the file's estimate of 0.1 kg/m.
 
+### Where a check's number comes from
+
+`verdicts --explain` adds each check's formulas after the table, with this cycle's numbers and where each of them comes from:
+
+```console
+$ sim-cli verdicts single-axis --explain
+...
+RMS torque at the mean speed against the S1 curve [N m], Motor
+Value: sqrt(A / T) = sqrt(0.08863 / 2.202) = 0.2006 N m
+  A = 0.08863 N^2 m^2 s (torque squared, summed over the cycle)
+  T = 2.202 s (cycle time)
+Limit: 1.270 N m (torque motor and drive give at that speed)
+docs/model-reference.md#torque-speed-curve
+```
+
+A value that is no formula but was read off the simulated cycle says so; the gearing's life, a sum over the load spectrum, has none yet.
+The app unfolds the same under the check picked in the top bar, the sizing report lists it, Python has it as `explain`, MCP as
+`explain_checks`.
+
 ## Find the lightest motor
 
 ```text
@@ -414,7 +434,25 @@ The search runs every motor of the catalogue that is offered at the supply on th
 
 **Parts list.** `sim-cli parts MACHINE` lists what the config names from the catalogue, one line per part: `part,part_number,count,maker,mass_kg,table`. Weight and price are those of all pieces; the weight is empty where the catalogue has none (drives, and a belt, whose length no config has). `--prices FILE` adds the price of each line and says the total, or which parts your list lacks. The same table is in the sizing report and in the app under Config file (both without prices). A drive for two axes is counted once per motor. The shipped configs, but for the EXCT-30, name no part and have an empty list.
 
-**Your own prices.** Weight is a stand-in; a price list of your own replaces it ([why no shipped table has prices](catalogue.md#what-stands-in-for-the-price)). Write a CSV with the header `part_number,price`, one part per line, `#` notes and blank lines allowed, and give it as `--prices FILE`. The part numbers are the strings the table prints in its columns `motor`, `gearbox`, `drive` and `axis`; the price is a positive number in whatever currency you use (the file carries none and the program prints none). A candidate's `price` is the sum over its motor, gearbox, drive and axis, each times how many of it the machine takes (three motors buy three of the motor, the gearbox and the drive; a motor with its own `[parts.<id>]` buys its own, one with hand-entered values none; the config's kept axis and belt count too; a mechanical axis such as `25-10K3-FDC+FNS25x4` is its screw and its four `FNS25` carriages; with `--motor-id` that motor's parts alone), and exists only where every part is in your list. With `--prices` the default ranking becomes `--rank-by price` (priced passing candidates first, cheapest first, ties in the weight order; unpriced ones after them), the table gets a `price` column beside `cost_kg` (empty where there is none), and the error stream says how many candidates have no price and names up to ten part numbers to add. A duplicate part number, a price that is not a positive number or a missing header is refused with file and line. `--rank-by price` is also a criterion for mixes (`price=1,energy=0.5`), but a mix cannot place a candidate without a price, so it is refused while a passing one has none; without `--prices` it is refused too.
+**Your own parts.** Parts the catalogue does not have, or that you have better data of, go into a folder laid out as the catalogue is, with only the tables you add to:
+
+```text
+parts/
+  acme/motors_xm.csv      a maker the catalogue does not have
+  acme/drives_xd.csv
+  neugart/gearbox_ple.csv rows in place of the catalogue's, or beside them
+  prices.csv
+$ sim-cli search t-gantry --catalog-extra parts --supply acme-400v
+```
+
+- A new table is of one of these kinds, told by its file name: `motors_*.csv`, `drives_*.csv`, `gearbox_*.csv`, `belt_axes_*.csv`, `linear_motors_*.csv`, `motor_shafts.csv`, `ball_screws.csv`, `linear_guides.csv`. The columns are the catalogue's ([schema](../catalog/README.md#schema-1), SI units); only those that name the row must be there, and a motor needs its inertia, mass, highest torque, current and speed too. Rows can also be added to any motor, drive, gearbox, belt, axis or profile table the catalogue has.
+- A row with the key of one of the catalogue's (part number and line voltage; size, frame and ratio of a gearbox) stands in its place.
+- A maker with motors is a supply of its own, `acme-400v`, wherever a supply is asked for.
+- Every row is held to the catalogue's schema and to its checks: a rated power that is not torque times speed, a maximum torque below the static one, a paired drive that no table has are refused with the file and the line.
+- The parts list and the report mark such a part as your own data. `prices.csv` is the price list `parts` takes when `--prices` names none.
+- The app takes the same option; Python has `use_catalog(extra=...)`, the MCP server the environment variable `KINEMATICS_SIM_MCP_CATALOG_EXTRA`.
+
+**Your own prices.** Weight is a stand-in; a price list of your own replaces it ([why no shipped table has prices](catalogue.md#what-stands-in-for-the-price)). Write a CSV with the header `part_number,price`, one part per line, `#` notes and blank lines allowed, and give it as `--prices FILE`. The part numbers are the strings the table prints in its columns `motor`, `gearbox`, `drive` and `axis`; the price is a positive number in whatever currency you use (this file carries none and the program prints none; the header `part_number,price,currency,date` has one currency for the whole list and the day of each price, `2026-12-01`). A candidate's `price` is the sum over its motor, gearbox, drive and axis, each times how many of it the machine takes (three motors buy three of the motor, the gearbox and the drive; a motor with its own `[parts.<id>]` buys its own, one with hand-entered values none; the config's kept axis and belt count too; a mechanical axis such as `25-10K3-FDC+FNS25x4` is its screw and its four `FNS25` carriages; with `--motor-id` that motor's parts alone), and exists only where every part is in your list. With `--prices` the default ranking becomes `--rank-by price` (priced passing candidates first, cheapest first, ties in the weight order; unpriced ones after them), the table gets a `price` column beside `cost_kg` (empty where there is none), and the error stream says how many candidates have no price and names up to ten part numbers to add. A duplicate part number, a price that is not a positive number or a missing header is refused with file and line. `--rank-by price` is also a criterion for mixes (`price=1,energy=0.5`), but a mix cannot place a candidate without a price, so it is refused while a passing one has none; without `--prices` it is refused too.
 
 ```text
 $ cat prices.csv
@@ -619,6 +657,139 @@ h-bot,refused,task-axis-missing z,,,,,,,1.5000,false,,,,,,,0,0,
 The gantry's lightest motor passes, but its cycle at the gantry's own axis limits takes 2.07 s against the 1.5 s asked; both deltas make it in 0.76 s. The cycle is timed as each config times it; to compare at the motors' limits, set the timing in `set`.
 
 The Python function `sizing` gives the same columns ([Python](python.md)).
+
+## From a task to a machine, and why a cycle takes as long as it does
+
+Four commands design instead of checking what is there. The app has them on the tab **Design**, its simple mode as **I have a
+task** above the machines' cards and **Why does it take this long?** under a result.
+
+### A machine for a task
+
+`sim-cli design TASK.toml` searches dimensions, place, speed limits, motors, gearboxes and drives together and proposes three
+machines: the lightest (with `--prices FILE` the cheapest), the fastest and the most economical, all of which do the task and
+pass every check. `--write PREFIX` writes them as configs.
+
+```text
+$ sim-cli design examples/design-task.toml --quick --series 1FK2 --write picker
+```
+
+The task file is the one of `compare-kinematics` with these keys more:
+
+| Key | Meaning |
+| --- | --- |
+| `[[job]]` with `pick`, `place` | Several jobs, done one after the other, in place of `pick` and `place` |
+| `accuracy_m` | How near to its target the tool has to be when a dwell starts (`settling`) |
+| `life_h` | The life the guides, gearboxes and bearings have to reach |
+| `max_power_w` | The most mean power from the supply (`supply-power`) |
+| `[space]` with `centre_m`, `size_m` | The room the whole machine has to stay in over its cycle (`fits-space`) |
+| `[[forbidden]]` with `name`, `centre_m`, `size_m` | Boxes it has to stay out of (`collision`) |
+| `mount = "free"`, or `[mount]` with `at_m`, `turn_deg` | Where the machine stands: searched; or at a place, turned by quarter turns about z. Left out: the task in the middle of the axes' ranges |
+| `[sizes]` | Dimensions kept to, by config key: a value or `[least, most]` |
+
+How it searches: a Latin hypercube of `--sets` sets of dimensions and places (2000, `--quick` 400) is weighed on the rigid
+machine, which costs no simulation: whether it reaches every point, fits the room and how its motors are strained. The best
+`--simulated` (50, `--quick` 5) and a few drawn at random are simulated with every motor that fits, then the best are refined
+in small steps and driven faster until a check fails. Everything proposed was simulated and judged. The full search also judges
+the proposals in the error bands. The result is the best found, not proven to be the best there is; the same `--seed` gives the
+same result. Where nothing does the task it says what comes nearest and what fails there, and exits 1.
+
+Which dimensions a machine may change stands in its `design.toml` ([config reference](config-reference.md#designtoml)). Without
+`--machines` every machine that has one is tried, which takes some minutes (`--quick`: under a minute each); `--machine-file` adds a machine file. The weight is that of the motors,
+gearboxes and moving structure, not of the frame. `examples/design-task.toml` has every key.
+
+### The stand, the beam and the counterweight
+
+`sim-cli stand <machine> --table 1.4x0.6x0.8 --profile "8 80x80" --write out.toml` puts a machine on a table of aluminium profile;
+it prints each member's weight and stress and the lowest frequencies. `--choose stand` tries every profile of item and Bosch
+Rexroth there, `--choose beam` as the T-gantry's beam, and names the lightest that keeps the limits in `[ratings]`. In the app:
+**Design**, section *Stand and beam*. Corners count as perfectly stiff unless `stand.joint_stiffness_nm_rad` says otherwise, so a
+real stand is softer.
+
+A counterweight, a gas spring or a spring that helps a lifting axis is a `[[balancer]]` in the config
+([config reference](config-reference.md#balancer)), with `effects.balancer = true`:
+
+```toml
+[[balancer]]
+axis = "z"
+kind = "counterweight"
+mass_kg = 5.0
+carried_by = ["x"]
+```
+
+The verdicts then also say whether the rope stays taut, whether the spring's stroke is enough and whether the brake holds the load
+alone if the balancer fails.
+
+A `[payload.product]` says how tall and wide the product is; the verdicts `product-tip` and `product-slip` say whether it stays put.
+
+### A customer's project, and the offer
+
+A project is a folder with a `project.toml`: what the customer asked for, the machines tried for it, how far each has got, and what
+the offer needs. [`examples/project`](../examples/project/project.toml) is one.
+
+```text
+$ sim-cli project new cell-7 --name "Cell 7"
+$ sim-cli project add cell-7 t-gantry --config my.toml --motor 1FK2205-4AF --name "Gantry"
+$ sim-cli project check cell-7
+$ sim-cli project status cell-7 "Gantry" chosen
+$ sim-cli project offer cell-7 --out offer.pdf
+```
+
+`add` copies the config file into the folder, with its comments, and writes what the command line sets on top as the variant's `set`.
+`check` runs every variant and prints a table, one line per variant, with the value and the result of every requirement; the exit code is
+1 where no variant meets them all. A requirement is about one of these (`of`), within `min` and `max`:
+
+| `of` | What |
+| --- | --- |
+| `cycle_time_s`, `energy_j`, `power_w` | Of one pass: its time, the energy from the supply, the two divided |
+| `path_error_m`, `tracking_error_m`, `dwell_error_m` | How far the tool was from its path, from its setpoint, and from its target in a dwell |
+| `parts_mass_kg`, `price` | The parts named in `[parts]`, with the offer's own positions in the price; open where the catalogue or the price list lacks one |
+| `checks` | How many of the simulation's checks fail (`max = 0` without a limit) |
+| a check, `motor-thermal` | Its value, on the motor nearest its limit; without `min` and `max` its own limit counts |
+| a config value, `mass.payload_kg` | The value itself |
+
+The offer has the logo (PNG, JPEG or SVG; a PDF takes a JPEG or a PNG without transparency), the company, the performance against
+what was asked, the parts with prices and the assumptions: your notes, the checks that rest on estimates, and the ones not
+judged. `markup = 0.25` sells the parts at 1.25 times the prices of the list; the offer does not say it. A part without a price stays
+in the offer as open, and the sum is then called incomplete.
+
+The app has all of it in its tab Project: the variants side by side, the machine shown added with a button, a variant opened, the offer
+written. In Python it is `project_check`, over MCP `check_project`. Customers' names and prices stay in your folder: no error
+message repeats them.
+
+### The machine as a CAD file
+
+`sim-cli cad delta-d3 --out delta.step` writes the bodies the 3D view draws, boxes and cylinders by name, in place and in colour, as a
+STEP assembly in mm (AP214, z up); `--out delta.glb` writes the same as GLB in m. `--pose 0,0.1,-0.8` puts the tool elsewhere than at the
+start. The app's button CAD file… (tab Config file) writes the machine as it stands on the screen, Python has `cad`, MCP `export_cad`.
+The bodies are envelopes for planning the room the machine takes, **not a manufacturing drawing**; the file says so too. Toothed belts
+and webs are strips 4 mm thick, ropes and rods are round.
+
+### The machine as an Asset Administration Shell
+
+`sim-cli aas t-gantry --config my.toml --shell shell.toml --out machine.aasx` writes a package that other programs of Industry 4.0 read (AASX
+Package Explorer, BaSyx): the nameplate, the technical data, the parts and the simulation model with its FMU, each after the IDTA's
+submodel template (02006 4.0, 02003 2.0, 02011 1.1, 02005 1.1). [`examples/shell.toml`](../examples/shell.toml) says what is needed from you: an
+address of your own that every id starts with, who makes the machine and where, the product's name and numbers, and the version of the
+model. Nothing is made up: what is missing is refused by its key or stays out. The list of parts has what `[parts]` names and is left
+out where the config names none. With a `serial_number` the shell is that of one machine, without of a type. The values are those of
+the simulation, and the shell says so. `tools/aas/check_shell.py` checks a package with the IDTA's own test tool and against the templates.
+Not covered: signing the package, and the older versions of the templates.
+
+### Why does the cycle take this long?
+
+`sim-cli why <machine>` splits the cycle time by its causes: an axis at its speed, acceleration or jerk limit, a motor at its
+torque, dwells, grippers, waiting for a sensor or a part, settling. Then it tries single changes, each in a run of its own, and
+says what each brings in time, energy and reserve: a limit 20 % higher, a dimension 10 % larger or smaller, a tenth less dwell,
+the next motor, a switch such as the friction feedforward. Where a check fails, the changes that make it pass or bring it nearer
+come first. Two changes together do not add up; for that there are `optimise` and `design`. In the app each has a button **Take
+over**, which one Undo takes back. The sizing report has the answer before its verdicts.
+
+### The best order and the best place
+
+`sim-cli order <machine>` puts the jobs of a cycle with several picks and places in the order with the shortest ways between
+them: up to twelve jobs proven, more by swapping. `sim-cli place <machine> --goal cycle|energy|reserve` moves and turns the
+whole task within the working range and simulates the best places; the table has every place tried, for a map. `--write FILE`
+writes the config with what was found.
 
 ## See which unknown parameters matter, and judge with error bands
 
@@ -1416,6 +1587,65 @@ speed the same way (0.05 l/(s bar): 0.072 m/s). A cylinder whose dead volume is 
 Festo prints C and b for no VUVG valve; the shipped valve's are estimated from its nominal flow. The cylinder does not
 act back on the axis carrying it (its mass belongs in the carriage's), and there is no proportional valve yet.
 
+## Press with a force, or drive to a stop
+
+A workpiece on an axis is a `[contact]`; how the force is controlled is `[force_control]`. A segment then presses after it has
+arrived, or ends where it meets a stop:
+
+```toml
+[contact]
+axis = "x"
+direction = 1                 # the tool moves into it towards larger x
+position_m = 0.5
+stiffness_n_per_m = 1.0e6     # [estimate]
+damping_ns_per_m = 1000.0     # [estimate]
+
+[force_control]
+source = "sensor"             # or "current": no sensor, with the friction's error
+gain_m_per_ns = 2.0e-5
+sensor_delay_s = 0.002
+sensor_noise_n = 0.5
+tolerance_n = 5.0
+
+[[cycle.segment]]
+target = [0.499]
+dwell_s = 0.0
+payload = true
+press = { force_n = 200.0, approach_m_s = 0.02, max_travel_m = 0.01, hold_s = 0.5 }
+
+[[cycle.segment]]             # drive to a stop with 20 % of the peak torque
+target = [0.6]
+dwell_s = 0.3
+payload = true
+torque_limit = 0.2
+until = "contact"
+contact_error_m = 0.002
+```
+
+`verdicts` then judges the force at the end (`press-force`), the way to it or to the stop (`press-travel`) and, with
+`ratings.press_max_overshoot` and `ratings.press_min_phase_margin_deg`, the overshoot and how far the control is from swinging on
+the stiffest workpiece `[bounds]` allow. `sim-cli why` shows the time the pressing takes. The signal is `contact.force`. A stiff
+workpiece needs a small gain: the time constant is 1/(gain · stiffness), 50 ms here. See
+[Pressing and fixed stops](model-reference.md#pressing-and-fixed-stops) for what is left out.
+
+## Carry an open cup without spilling
+
+```toml
+[payload.liquid]
+shape = "cylinder"            # or "box" with size_m = [x, y]
+radius_m = 0.05
+fill_m = 0.1
+freeboard_m = 0.015           # from the liquid to the rim
+density_kg_m3 = 1000.0
+damping = 0.01                # [estimate]
+shape_moves = true            # let the input shaper calm the liquid
+```
+
+`verdicts` then judges the highest wave at the rim (`liquid-spill`). A 100 mm cup, 100 mm deep in water, swings at 3.0 Hz: a move that
+starts at 1.8 m/s² sends the wave up 17 mm, the same move shaped for it 9 mm. The price is time: the shaped move takes up to a
+period longer. The payload's mass has to include the liquid. See [Liquids](model-reference.md#liquids) for where this ends: waves
+above a tenth of the vessel's width are never called safe.
+
 ## Size a winder
 
 `winder` is a web line: an unwind roll, a dancer, a rewind roll, both rolls centre-driven (details in
@@ -1594,9 +1824,10 @@ Run: stopping distance per axis from the trip (the machine stood at) 0.0001 (0.5
 - `run` says before the run what the move, path or cycle keeps from the obstacles as planned, and after it the run's least clearance and its first contact: when, how fast the tool went and where; with the crash the largest contact force, the force now and the impact energy; and when the drives tripped, which monitor of which motor, how each drive stops and how far each axis went from the trip until the machine stood. Nothing is said without obstacles or a trip.
 - `verdicts` says the same of the cycle as planned and judges the run with the check `collision`: its least clearance against `profile.min_clearance_m`, failing at any contact. Without obstacles the check is not made.
 - `effects.crash` (off by default) makes the obstacles push back, with their contact stiffness and damping (`stiffness_n_m`, `damping_n_s_m` in an obstacle's entry; 1e7 N/m and 1e4 N s/m without), with the drives on or off: the axes in contact are blocked, the others go on. A drive at its current limit pushes with its peak torque times ratio over pulley radius (950 N on the single axis) and stays there as long as nothing trips it. Off, contacts are reported and the machine moves through.
+- **Moving obstacles.** An entry with `motion` moves: a cart from place to place at times (`motion = { at_s = [0.0, 1.0, 2.0], shift_m = [[0, 0, 0], [0, 0.5, 0], [0, 0, 0]], repeat = true }`), or boxes on a belt (`motion = { velocity_m_s = [0.5, 0, 0], length_m = 1.0, pitch_m = 0.4 }`). The run holds the machine against each where it is then, with `effects.crash` with the speed of the two into each other, and the energy budget says what the obstacle pushed with (row `obstacles`). A path planned with its times (`--time-optimal`) is checked against them at those times; where no times are given (the planned path of a cycle, `optimise`, the way round an obstacle, `order`), the whole room the obstacle sweeps counts. With `wait = true` in the entry each move of the cycle waits at rest until it passes the obstacle with `profile.min_clearance_m` to spare (at most 60 s, looked at every 10 ms), and the plans leave the obstacle out. The run shows only the times it covers: an obstacle that comes every 7 s is not met by a verdict over a cycle of 2 s.
 - `effects.drive_monitoring` (off by default) has the drives watch themselves as servo drives do: the following error against a window (`drive.following_error_window_rad`, 1 rad at the motor), the following error at standstill against a tighter one, a motor held at its torque limit at low speed for 3 s, and optionally the torque against the model's. The first that trips stops all drives, each by `drive.fault_reaction` (per motor as `[drive.<id>]`): `"off3"` ramps down on the fast-stop ramp (`off3_ramp_s`, 0.1 s from the rated speed), `"off1"` on the normal ramp (`off1_ramp_s`, 1 s), `"current_limit"` brakes at the torque limit, `"sto"` lets the motor coast. A blocked axis trips some window / speed after the contact (8 ms on the single axis at 1 m/s); an axis not in contact stops within v² / (2a) of its ramp. Enabling the drives acknowledges the trip; enabled again, they can take the machine out of the obstacle, and a move into it trips them again. A PLCopen axis reports a crash as ErrorID 8 once the drives are off.
 - `--time-optimal` refuses a path that comes nearer than the clearance; `optimise` takes no setting whose run does.
-- In the app, the Parameters tab has an Obstacles section: each box with its name, centre and size (dragged or typed, in the 3D view's coordinates, in m; an edge stays above 1 mm because the config refuses 0), Remove and Add obstacle (a 0.1 m cube beside the tool). Every change is written as the whole `obstacles` list through the same path as any other edit, so undo, redo, Save and the running simulation take it as they take a parameter; writing the list rewrites that entry without its comments.
+- In the app, the Parameters tab has an Obstacles section: each box with its name, centre and size (dragged or typed, in the 3D view's coordinates, in m; an edge stays above 1 mm because the config refuses 0), Remove and Add obstacle (a 0.1 m cube beside the tool), and whether it stands, goes from place to place or rides on a belt. Every change is written as the whole `obstacles` list through the same path as any other edit, so undo, redo, Save and the running simulation take it as they take a parameter; writing the list rewrites that entry without its comments.
 - **The cycle as bars.** Over the replay bar lies one bar per segment of the cycle, as long as it takes: as planned, and once a whole pass has run, as measured. The rest at its target is darker, amber bars hold the part, a line runs along with the machine. A click opens a segment and marks its target in the view: target, rest, whether it holds the part, and with pneumatic valves what it commands and waits for; Duplicate and Remove are beside them. Dragging a bar puts the segment in another place. A cycle that never puts the part down is said. Every edit is one undo step. A target the machine cannot reach is refused with its reason. The bars are not shown where a cam or a conveyor runs in place of the segments.
 - **A path by clicking.** The Parameters tab also lists the cycle's targets (Path targets) with Remove, and a switch, Click in the view to add a target. With it on, a click in the 3D view (not a drag, which still turns the camera) adds a segment to `cycle.segment`, no dwell, with the payload of the last one, at the pose that puts the tool where the pointer looks; the line through the targets, closed on the first, is drawn in the view. The pose comes from the machine's own mapping into the scene by least squares (`pick::pose_on_ray`, no code per machine): a machine with two axes in a plane (the T-gantry) lands where the ray meets its plane, one with three (the portal, a delta) on the ray at the depth of the last target, so a click in Front, Side or Top with the parallel camera sets the two coordinates you see; an axis that does not move the tool in the scene (a yaw) keeps the last target's value. A ray no pose within the axes' limits meets (more than 1 mm off) adds nothing and says so in Messages. One click is one undo step. Each target has After (the next click adds after it, not at the end) and Remove; with the switch on, a target is taken by its sphere in the view (within 12 pixels) and dragged, the whole drag one undo step (`a_target_is_dragged_by_its_sphere_and_a_click_adds_after_the_one_asked_for`). Find a way round looks for the ways in the background and draws them as lines through their via points in the view, changing nothing; Use this way writes them into the cycle (one undo step), Drop it forgets them, and any other edit of the config drops them (`a_way_round_a_box_is_drawn_first_and_only_then_taken_and_undo_takes_it_out`). `optimise` finds the way round the obstacles between the targets. Tests: `an_oblique_ray_through_the_gantrys_plane_gives_back_the_pose_it_went_through`, `a_ray_down_through_the_portals_volume_lands_at_the_seeds_depth_by_hand`, `a_click_in_the_view_adds_a_target_where_it_looked_and_a_drag_adds_none`.
 - The app draws the obstacles as translucent boxes with their edges, red while touched, the clearance to the nearest as a red line with its value in mm, and the first contact as a red mark on the timeline. When the drives trip, Messages says at once which motor tripped when, on which monitor, and how each drive stops, while the 3D view and the scopes show the axes ramping down or coasting; once the machine stands, how far each axis went from the trip.
@@ -1692,6 +1923,7 @@ $ sim-cli run delta-d3 --path pick.mod --time-optimal
 | `.nc`, `.ngc`, `.gcode`, `.g`, `.cnc`, `.tap` | G-code (DIN 66025 / ISO 6983) | G0 rapid, G1 line, G2/G3 arc (centre I, J, K from the start, or R; R < 0 the longer arc), F feed per minute, G17/G18/G19 plane, G20 inch / G21 mm (default), G90 absolute (default) / G91 incremental; X, Y, Z, A, B, C for the axes of those ids (A, B, C in degrees); G4 P (dwell in seconds), G61, G64 and G64 P (corner modes, see below). Taken without effect: N, O, M, S, T words, G40, G49, G54, G80, G94, comments `( )` and `;`, `%` lines; M2 and M30 end the program |
 | `.src` | KUKA KRL | `PTP {X 100, Y 0, Z 500}`, `LIN {...}`, `CIRC {aux}, {end}` in mm and degrees; components left out are kept from the point before; A, B, C, S, T and others move axes of those names where the machine has them and are left out otherwise. On an arm in tool space (axes x, y, z, rx, ry, rz) A, B, C are the orientation (Rz(A) Ry(B) Rx(C)). `$VEL.CP = 0.2` (m/s) is the speed along the path of the LIN and CIRC moves after it; PTP runs at the axes' limits |
 | `.mod`, `.prg` | ABB RAPID | `MoveL`, `MoveJ`, `MoveC` to robtargets in place (`[[x, y, z], [q1, q2, q3, q4], ...]`) or declared (`CONST robtarget p10 := [[...]];`), positions in mm; on an arm in tool space the quaternion is the orientation. The speed: `v100` (mm/s), `vmax` (the axes' limits), in place `[250, 500, 5000, 1000]` or declared (`VAR speeddata vfast := [...];`), its TCP speed; the zone is left out |
+| `.dxf` | drawing (DXF as text) | LINE, ARC, CIRCLE, LWPOLYLINE and POLYLINE with their arcs, SPLINE, from the model space. See "A drawing as a path" below |
 | any other, with lines `MoveL`, `MoveJ`, `MoveC` | robot moves as CSV | `MoveL,x,y,z`, `MoveJ,x,y,z`, `MoveC,via...,end...`: one value per axis in m (rad) |
 | any other | path file | as above |
 
@@ -1701,6 +1933,32 @@ $ sim-cli run delta-d3 --path pick.mod --time-optimal
 - `profile.feed_override` (default 1, above 0 and at most 2: this simulator's limit, not a vendor's; Sinumerik's and LinuxCNC's override switches go to 200 %) multiplies the programmed feed of every move with one (G1, G2, G3, a RAPID move's speed, a KRL LIN or CIRC's `$VEL.CP`); G0, `vmax`, PTP and robot CSV, which have no feed, are not scaled, and the axes' limits still hold, so 2 on a feed above half the limit runs at the limit. It is a planning value, set in the config or with `--set`; the running simulation (OPC UA) does not change it. At 1 the plan is the one without the key.
 - A PTP or MoveJ is a straight line in the machine's axes, as a MoveL: the readers suit machines whose axes are positions (gantries, deltas) and arms in tool space.
 - Anything else is refused with its line: another G code (G41, G81, ...) or letter, a G4 without P or with a P outside 0 to 3600 or a move in its block, a negative G64 P, a G1 before any F, an axis the machine does not have, an arc that also moves the plane's third axis (a helix), an arc whose start and end are at different distances from its centre, MoveAbsJ, PTP_REL, SPLINE, a named KRL point, an undeclared robtarget.
+
+### Where the workpiece lies
+
+A path file, a program or a drawing is read in the machine's coordinates, unless a frame says where its zero point lies:
+
+```text
+$ sim-cli analyze delta-d3 --path pocket.nc --frame 0.05,0,-0.8,0,0,0.785
+```
+
+`--frame X,Y,Z[,RX,RY,RZ]` (m and rad) is `program.frame_origin_m` and `program.frame_turn_rad` of the config: the file's zero point in the machine's coordinates, and a turn about the machine's x, then y, then z axis. Arcs stay arcs, also where the frame tilts their plane; an arm's orientation turns with the frame, and so does a tool's axis `c` where the frame turns about z only. A gantry with the axes x and z takes a frame that keeps the path in its plane (a shift in x and z, a turn about y); any other is refused.
+
+G54, a RAPID move's `\WObj` and KRL's `$BASE` name such a frame, and its values stand in the control, not in the program. Without a frame the simulator reads the program in the machine's coordinates and says so, with the word and its line. In the app the frame stands under the file in the Path tab, in m and degrees.
+
+### A drawing as a path
+
+```text
+$ sim-cli analyze delta-d3 --path plate.dxf --frame 0,0,-0.85 --set program.dxf_speed_m_s=0.2 --set program.dxf_lift_m=0.02
+Contours in the drawing: 2
+```
+
+- Edges whose ends lie within `program.dxf_join_m` (0.01 mm where left out) become one contour. The contours run nearest first; between them the machine moves at the axes' limits, lifted by `program.dxf_lift_m` along the third axis where that is set.
+- `program.dxf_speed_m_s` is the speed along the contours; left out, they too run at the axes' limits.
+- The drawing's x and y are the machine's first two axes (x and z on a gantry with those two). The third axis is at 0 of the frame, without a frame where the machine stands.
+- The unit is the file's own (`$INSUNITS`). A file that names none is refused until `program.dxf_unit_m` says it (0.001 for millimetres).
+- Contours that do not close are said with their two ends in mm, and so is what is not read: blocks (INSERT), texts, hatches, ellipses. Explode blocks before the export. Binary DXF and entities out of the drawing's plane are refused.
+- Edges of a 3D model: the FreeCAD macro in `tools/cad` saves the edges selected as a path file.
 
 ## Verdicts, search and optimise on a path
 
@@ -1739,6 +1997,43 @@ Conveyor: picks, tracking error during the grip along the belt, parts missed 63.
 - The T-gantry, the D2, the D4 and the linear delta have a conveyor example next to their default config (`crates/machine-t-gantry/conveyor.toml` and likewise): the deltas pick a part a second from a belt at 0.3 m/s (the D4 turns each by 90 degrees to the place), the T-gantry a part every 5 s from a belt at 0.1 m/s, its pass taking about 3.7 s.
 - With `conveyor.ramp_s` the belt speeds up first; parts are picked during the ramp too, met where they are with their speed then.
 - With input shaping the passes are planned for the shaped setpoint: the part a mean shaper delay ahead and grip and release longer by the shaper, so the gripper closes while the shaped setpoint is on the part.
+- With a [`[conveyor.source]`](config-reference.md#conveyor) table the parts come at random, lie anywhere across the belt, are of several kinds that go to different places, and are seen by a camera that is off by a little.
+
+### A line of several machines
+
+`sim-cli line LINE.toml` works out several machines at the same belts. [`examples/line.toml`](../examples/line.toml) has two deltas picking 90 parts a minute that come at random:
+
+```text
+$ sim-cli line examples/line.toml --full 5
+way,kind,name,parts,lost,picked,picks_per_min,busy,pass_s
+quick,belt,in,5397.0,5.2,,,,
+quick,machine,first,,,3769.6,62.83,0.9861,0.9418
+quick,machine,second,,,1622.6,27.04,0.4247,0.9426
+Parts nobody took (95 % confidence): 0.10 % ± 0.05 %
+Picks a minute, all machines together: 89.9 ± 0.8
+...
+Least distance between two machines: first / second: 457 mm (1.85 s)
+```
+
+- **The quick way** goes from pass to pass with the machines' own pass planner: eight runs of an hour in some seconds. Each run has other parts, and what is said is their mean with its 95 % confidence interval. `--repeats` and `--time` change how many and how long.
+- **`--full S`** also simulates every machine in full, all in step, for S seconds: the least distance between two machines, and each motor's effective and peak torque. The passes of the two ways agree within 2 %.
+- **`--size`** tries the numbers of machines, spacings and belt speeds of the file's `[size]` and names the fewest machines that lose no more than `max_loss` of the parts; `--write FILE` keeps that line. A line that loses too much gives exit code 1.
+- In the app the tab Design has a section *A line of several machines*: the same numbers, and *Simulate in full* records the line and plays it in the 3D view in place of the machine. It takes longer than the time it shows, so it is a recording and not live.
+- Not in it: a DC link shared by the machines, buffers between belts, and downtimes.
+
+A line file:
+
+| Key | Meaning |
+| --- | --- |
+| `rule` | Who takes a part: `"first"` (default) the first along the belt that can, `"share"` each in turn, `"nearest"` whoever grips it first |
+| `seed`, `time_s`, `repeats` | The parts' seed (1), how long a run lasts (3600 s) and how many runs (10) |
+| `[[belt]]` `name`, `start_m`, `length_m`, `speed_m_s`, `ramp_s` | A belt along +x of the 3D view from `start_m` ([0, 0, 0]) |
+| `parts_per_min`, `arrival`, `min_spacing_m` | How many parts, `"even"` (default) or `"random"`, and the least distance from one to the next |
+| `lateral_m`, `turn_rad`, `camera_error_m`, `kinds` | How far beside the belt's middle and how turned a part lies at most, how far off the camera is, and the kinds with their shares (`{ a = 1, b = 3 }`) |
+| `[[machine]]` `name`, `machine`, `config`, `set`, `belt`, `at_m` | A machine id or machine file, its config (which needs a `[conveyor]`; files are looked for beside the line file), changes as with `--set`, its belt, and where the machine's zero stands along it. Belt speed, parts and where the belt runs come from the line |
+| `turned`, `places` | Stands on the other side of the belt (half a turn); which kinds it takes and where it puts each (`{ a = [0.1, -0.3, -0.8] }`), without it every kind |
+| `[[zone]]` `name`, `centre_m`, `size_m`, `machines` | A room only one of these machines may be in at a time; the others wait outside |
+| `[size]` `machines`, `spacing_m`, `speed_m_s`, `max_loss` | For `--size`: the least and the most machines, the spacings and belt speeds to try, and the share of parts that may be lost |
 
 ## Shape the moves
 
@@ -1955,6 +2250,53 @@ No direct parameter, listed as `none`, and why: `current_kp_v_a` (the simulator'
 
 An example by hand: with `drive.kv_1_s` 50 1/s on an S120, p2538 is 50 / 16.667 = 3.0; with a notch of 60 Hz and a bandwidth of 20 Hz, p1658 and p1660 are 60 Hz and p1659 is 20 / (2 × 60) = 0.167. `--set` goes on top of the resolved parts as in every command, so `--set drive.velocity_kp_nm_s_rad=0.3` shows 0.3 in the list, where a motor by name would have had its gain retuned.
 
+### Design your own controller on a linear model
+
+`sim-cli linearise single-axis --out axis.m` writes the machine's mechanics about rest as ẋ = A x + B u, y = C x + D u: the motor torques in,
+each motor's angle and speed and the tool's place and rate out, every state, input and output by name. In MATLAB or Octave the script
+makes the matrices and `sys = ss(A, B, C, D, …)`; `--out axis.py` writes the same for NumPy. The app's button Linear model… (tab
+Config file), Python's `linearise` and MCP's `linear_model` give the same.
+
+- `--friction none` (default) leaves the friction out, and cogging with it: right for a machine that moves. `--friction stuck` keeps the
+  contacts as the stiff springs they are for micrometres about rest. The file's head says which it is.
+- `--pose 0.3` linearises somewhere else than at the start pose. A delta has another inertia at every place: write several.
+- Gear play is taken as closed. The control loops are **not** in the matrices, since they are sampled and delayed; their gains and cycles
+  stand beside them in `drives`.
+- Check a design made with it on the full model afterwards (`step`, `margins`, `analyze`).
+
+### Where the error comes from
+
+`sim-cli error-budget single-axis` takes the tool's error apart at the cycle's worst stop and in the worst moment of a move: a row per
+cause (play, belt, screw, gearbox twist, friction, ripple, following error, heat, pitch error, the stand …) with its sign, so that the
+rows and the row `rest` add up to the error. The app shows the same as bars in the tab Design, "Where the error comes from".
+
+- `calculated` is a second way to the same figure, from the parts' data without the run. Where the two are far apart, look closer.
+- `lever` and `change` are a run with that value changed: `belt.stiffness_ea_n × 1.5: −20.3 µm`. The largest bar is not always the
+  cheapest to shorten.
+- `rest` is what the causes do to each other: friction that holds the belt stretched counts in both rows. It is shown and not shared out.
+  With a large rest, trust the levers more than the shares.
+- `random` rows (encoder steps, noise, swinging on at the stop) have no sign and are added in squares.
+- On an arm the error is the way of the tool's point in space, whichever joint it comes from.
+
+### Learn a repeated cycle's error away
+
+A machine that repeats its cycle makes the same error every time. `sim-cli learn single-axis` corrects the setpoints after each pass by
+what was wrong in it (iterative learning control) and prints the error after every pass, read three ways side by side.
+
+- `--source encoder` (default) learns from the motors' encoders, which every machine has. They do not see the belt stretch, so the tool
+  may stay as far off as before, or get worse; the columns `tool_…` show it. `--source scale` learns from a scale on the load, `--source
+  tool` from the tool itself, which no machine can: the best there would be.
+- `--gain`, `--cutoff-hz` and `--passes` set how much of the error a pass takes away, up to which frequency (500 Hz at most), and for how many passes. The
+  program measures the loop first and lowers the frequency until every pass must shrink the error; a gain for which nothing does is
+  refused. `--curve` prints what a pass leaves per frequency.
+- A pass may still be worse than the one before, where a drive reaches its torque limit or play knocks. Then it learns lower from the best
+  pass there was, and the best pass is the result.
+- The checks are judged with the correction: a smaller error does not hide an overloaded gearbox. Exit code 1 where one fails.
+- `--table FILE` writes the correction per axis over the cycle.
+- Only for a cycle that is the same each time: parts at random, a belt without a fixed cadence and `effects.fieldbus_jitter` are refused.
+
+The app has it in the tab Design ("Learn the cycle"), Python as `learn`, MCP as `learn_cycle`.
+
 ## Replay a drive trace and fit parameters
 
 **What a trace is.** A CSV file with a header line. Needed columns, at the motor shaft:
@@ -2162,6 +2504,7 @@ unaccounted,-4.028368e-4,-0.000003
 | `windings`, `capacitors` | What the windings' inductance and the DC link capacitors hold more at the end than at the start |
 | `energy.kinetic`, `.potential`, `.elastic` | What the machine holds more at the end of the pass than at the start; near zero for a repeating cycle |
 | `payload` | Energy that left with the payload put down, less what came with the one picked up |
+| `obstacles` | With `effects.crash` and a moving obstacle: the work the moving obstacles pushed with, negative as they put it in |
 | `crash` | With `effects.crash`: the work the obstacles' pushes took out of the machine (what their damping lost and their springs hold) |
 | `unaccounted` | What the rows leave of the supply. Below 0.1 % of it on every config, the loss-free ones included. The electrical side alone (supply against copper, resistor, mains, line module, windings, capacitors and the work of the torques on the shafts) is checked to a millionth of the supply: the winding current is integrated together with the mechanics |
 
@@ -2479,8 +2822,10 @@ The window has a bar on top (machine, language, run controls, units, theme and t
 | Scopes (heading) | Which quantities are plotted |
 | Config file: File, Open, Save | A file name, typed in. "Open" loads it as a config of the machine shown, as `--config FILE` does: it replaces the running config and restarts the simulation, as switching machine does. A config of another machine (one the machine shown refuses and another reads) switches to that machine and opens it there. A file that cannot be read or that no machine takes (a misspelt key, a value out of range) is answered under Messages, and the running config stays. "Save" writes the config as it is now, every change of the Effects and Parameters panels and of the part names included. Where only values were changed, the file keeps the comments and the layout of the file the config was read from (the opened file, or the machine's default config); where an array was changed it is written plainly, without comments. Switching machine empties the file field, and "Save" does not write over a file that holds another machine's config: it says so under Messages and leaves the file as it is; nor over a machine file (one with a `[machine]` table) unless the config was opened from that file. Every file the app writes (a config, the settings, a report, a CSV, a plot) is written to a temporary file beside it and renamed over it, so a failed write leaves the old file whole |
 | Config file: Open…, Save as… | The same with the system's file dialog, which starts where the field points. The window waits while the dialog is open |
-| Config file: New machine… | A guided start for a machine of your own, in one of three families: a linear axis with one belt and one motor, a two-axis gantry with X and Z on one belt (T-type), a delta picker with three arms. Each family starts from its machine file in `machines/` (`single-axis.toml`, `t-gantry.toml`, `delta-d3.toml`). The dialog asks the main values (strokes, the axis's incline, masses and payload, or the delta's radii and arm lengths, and the axes' highest speed and acceleration), each with its unit and the range it accepts; a value out of its range is marked red and Create stays off. The cycle's targets and the start pose scale with a stroke (with the delta, with the forearm: a first guess at its workspace; check the targets). Motor, supply, gearbox, drive, belt and axis are picked from the catalogue lists of the config file row (empty: the template's own; the delta has no belt). "Create and open" opens the machine as a machine file is opened, not yet in a file: "Save as…" writes it, with a header that lists what was typed and picked. Every other value stays the template's, an [estimate] unless its comment says [catalogue]; `[bounds]` are the template's. Not offered yet: a single axis on a ball screw (`machines/` has no such file to start from) |
-| Config file: Motor article, Supply, Gearbox, Drive article, Belt, Axis, Use parts | The parts `[parts]` of the config names, shown as the config has them. Beside each field a "Catalogue" list of the articles that fit what is named before it (the supply's motors and drives, the motor's gearboxes, the standard belts as profile and width, the axes), narrowed by typing in it; picking one puts it in the field, which can still be typed in. "Use parts" names what is typed there in the running config, as `--motor`, `--supply`, `--gearbox`, `--drive`, `--belt` and `--axis` do and as "Use" of the motor search does: a motor by its article number (`1FK2104-5AK`), the supply `230v`, `400v` or `s120`, a gearbox as size-frame-ratio (`NRK070-04-5`), a drive by its article number (`6SL3210-5HE11-5UF0`), a belt as profile-width (`AT5-25`), an axis by name (`EXCT-30`, `ELZI-40`); an empty field names none. A name the catalogue does not have is refused under Messages, and so is any name in a config without `[parts]` |
+| Config file: New machine… | A guided start for a machine of your own from one of the 18 machine files in `machines/`: belt axes and portals, screws, racks, linear motors, deltas, a SCARA, a scissor lift. The dialog asks the template's dimensions (those of its `[design]`, on which masses and belts hang), masses and payload and the axes' highest speed and acceleration, each with its unit and the range it accepts; a value out of its range is marked red and Create stays off. Motor, supply, gearbox, drive, belt and axis are picked from the catalogue lists (empty: the template's own). "Create and open" opens the machine as a machine file is opened, not yet in a file: "Save as…" writes it. Every other value stays the template's, an [estimate] unless its comment says [catalogue] |
+| Config file: Schematic… | The machine file as boxes (motor, gearbox, pulley, belt section, axis, body, guide, ...) and lines between them; the values of the box picked stand beside it. See [Build a machine without text](#build-a-machine-without-text). A machine that comes with the program has no schematic: start with New machine… |
+| Config file: Build on in 3D | The same machine file built on in the 3D view: pull the ends of its axes, click a carriage and put an axis on it |
+| Config file: Motor article, Supply, Gearbox, Drive article, Belt, Axis, Use parts | The parts `[parts]` of the config names, shown as the config has them. Beside each field a "Catalogue" list of the articles that fit what is named before it (the supply's motors and drives, the motor's gearboxes, the standard belts as profile and width, the axes), narrowed by typing in it; picking one puts it in the field, which can still be typed in. "Use parts" names what is typed there in the running config, as `--motor`, `--supply`, `--gearbox`, `--drive`, `--belt` and `--axis` do and as "Use" of the motor search does: a motor by its article number (`1FK2104-5AK`), the supply `230v`, `400v` or `s120`, a gearbox as size-frame-ratio (`NRK070-04-5`), a drive by its article number (`6SL3210-5HE11-5UF0`), a belt as profile-width (`AT5-25`), an axis by name (`EXCT-30`, `ELZI-40`); an empty field names none. A name the catalogue does not have is refused under Messages; a config without `[parts]` gets the table |
 | Analysis: Analyse and judge the cycle | The cycle analysis and the verdicts, as three tables: the figures of the machine (cycle time, path error, off target while dwelling, lowest belt tension, slack time, radial load, guide load, guide life), the load on each motor (peak, RMS and cubic-mean torque, winding rise, energy drawn and fed back, the braking resistor's energy and mean power, highest DC link voltage) and one row per check A figure that is only worked out with its effect on (the braking resistor and the highest DC link voltage with `dc_link`, the mains with `regenerative_supply`, the stator and housing rise with `motor_thermal_nodes`, the drive's thermal image with `drive_overload`) reads "–" while that effect is off, and the pointer on it says which switch it needs; so does a life or the belt's tooth load where the machine or config gives no rating or load for it, instead of a 0 that would read as computed. |
 | Analysis: with error bands, samples | Ticked, "Analyse and judge the cycle" also runs the cycle with every value of `[bounds]` at its low and its high bound (two more cycles per value) and adds a fourth table: per check the lowest and the highest value, the worst-case result and "Runs passed [%]". The same as `sim-cli verdicts --bands`. With a number above 0 in the field "samples" beside the tick box, the cycle is instead run that often with all values of `[bounds]` between their bounds at once, and the table is headed "The checks with all uncertain values between their bounds at once". The same as `--bands --samples N`; the app always uses seed 1. With "worst corner" (only together with the error bands) it also searches per check for the worst corner of the bounds and shows a table of the worst value, the limit there, the result and the values at their high and at their low bound. The same as `--bands --worst`; it takes many more cycles |
 | Analysis: operating points | After "Analyse and judge the cycle": one chart per motor (small multiples), each from that motor's own drive: the motor torque over the motor speed once per millisecond of the cycle, coloured from the start of the cycle (dark blue) to its end (light rose), over the peak curve (dashed: the peak torque, faded or field-weakened as the drive model gives it, sampled at 241 speeds), the rated S1 torque (dotted, both ways up to the rated speed), the voltage limit at the lowest DC link voltage of the cycle (red: what the winding's R, L and kE leave at that voltage, `DriveParams::voltage_limited_torque`) and the drive's current limit (red dashed, `ratings.drive_max_current_a` times Kt). The large marker is the RMS point: the RMS torque at the mean absolute speed. Below it the same points as a table that scrolls. The same as `sim-cli analyze --points`. There is no S3 line: no catalogue the simulator reads gives S3 data |
@@ -2489,6 +2834,7 @@ The window has a bar on top (machine, language, run controls, units, theme and t
 | Analysis: Sensitivity | The eight parameters with `[bounds]` that the cycle depends on most |
 | Analysis: Optimise the cycle | The optimiser; with "error bands" ticked, its result has to pass in the bands too (the rows below the settings say how fast it got on the config as written and what that fails there). Below the table the front of energy per cycle against cycle time, the result marked. "Apply these settings to the running machine" puts its result into the config |
 | Motor search | Supply (230v, 400v, s120, s210new-230v/-400v or another maker's, e.g. beckhoff-400v), how the article numbers start (empty: every motor of the catalogue) and optionally a gearbox series such as `NRK` or `NRK070`; ticked, "Every axis of the catalogue" tries each motor on every catalogue axis of the machine's kind as well (`--axes`). "Search" runs every such motor on the cycle and lists them, passing ones first, cheapest first (installed mass stands in for the price), with gearbox, axis, the mass of motor and gearbox, the installed mass, and the check nearest to its limit or the reason a motor or an axis was not run. "Use" in a row names that motor, its supply, its gearbox, its drive and its axis in `[parts]` of the running config. The same as `sim-cli search` "Article number starts with" shows an example where empty; "Gearbox series" takes a series typed (a size prefix such as `NRK070` too) or picked from the list beside it (the catalogue's makers and their tables; empty keeps the config's gearbox, the ratio sweep's list likewise); "Rank by" picks one criterion from a list, and the field beside it takes a weighted mix. |
+| Design | "Why does the cycle take this long?", the best order of the jobs, the best place of the task with a map, and a machine for a task: the task as fields or a task file, the machines to try, and three proposals with their dimensions, parts and checks, the best compromises of weight against time, and "Open as machine". Cancel keeps the best of what was simulated. See [from a task to a machine](#from-a-task-to-a-machine-and-why-a-cycle-takes-as-long-as-it-does) |
 | Path | A file name, typed in. "Lines, arcs and splines" is a path file, planned within the axis limits or, ticked, "As fast as the motors allow"; "Poses at times" is a trajectory file. "Plan, run and analyse" plans the path from where the machine's setpoint stands (its first pose is the live setpoint: the simulation of its own stands its tool one rest sag off it, so that its setpoint is there), analyses it on a simulation of its own (duration, deviation by transition curves, path error, tool position error, loads, checks), draws the planned path as a plot in the panel and as a line in the 3D view, and has the machine in the 3D view run it. The same as `sim-cli analyze --path` or `--trajectory`. Below the tables, the path's operating points over the torque-speed curves, as for the cycle (`--points` with `--path`). On the delta, the workspace map: a horizontal slice at the height the slider sets, from the travel range to half its width beyond each side, each point coloured by the condition number of the Jacobian (1 dark, the rated `ratings.max_condition_number` light, red beyond it); faint where the arms reach but the machine does not go (outside the working envelope, beyond a joint's stop, above `workspace.max_condition_number`), empty out of reach; the frame is the travel range, and the pointer shows the condition number under it |
 | Trace, Mapping | A file name, typed in, and for a vendor's export its mapping file (as `--map` takes it; empty for a trace in the simulator's columns). "Replay and fit" replays the drive trace and shows per motor how far the simulation is from it (torque and following error, RMS and peak), per axis the fitted mass, friction and constant force next to the config's (on the delta, the SCARA and the arm the payload's factor and per motor added inertia, friction and constant torque), with what to change in the config; ticked, "Belt stiffness from the moves" adds the factor on the belts' stiffness (`fit --stiffness`, some twenty replays more); and per motor what the trace says by itself: inertia, friction, the loops' lags, each with its standard error and 95 % interval, and how well each model reproduces the trace. The same as `sim-cli replay`, `fit --trace` and `identify --trace`. The config's start pose has to be where the trace starts. Below, "Trace against replay": motor torque, motor speed and following error at the motor over the time, the trace solid and the simulation dashed, one colour per motor. "Export CSV" there writes them to a file the system's dialog asks for (`replay-overlay-<date>_<time>.csv` to start with), the same file as `sim-cli replay --out` Under the overlay, the residual: measured less simulated, per motor for the torque and the following error, on the overlay's time axis and cursor. |
 | Frequency response of the mechanics | From, to, frequencies and torque amplitude as `sim-cli sweep` takes them (5 to 500 Hz, 120, and 1.5 N m or 40 % of the drive's peak torque where that is less, at the start). "Measure every motor" measures the open-loop response from each motor's torque to its speed, as `sim-cli sweep --motor N` does for one: gain in dB and phase over the frequency, one line per motor, and per motor the dip where the load swings on the belt (resonance and damping ratio of the dip lowest in frequency; empty where the range does not hold a dip with both its flanks). The defaults show it on every motor of the default machines. Before, they did not: the amplitude was 0.05 N m, at which stiction holds the motors, not the range. Switching machine or opening a config sets the amplitude to that config's default unless another one was typed |
@@ -2496,6 +2842,40 @@ The window has a bar on top (machine, language, run controls, units, theme and t
 | Tuning: Measure step and frequency response | Step response and closed-loop response of one axis, with rise time, overshoot, settling time and bandwidth; below them the modes the machine reports over that axis's stroke, with the shaper frequencies dashed |
 | Loop response: Measure the velocity loops | Measures every motor's velocity loop as `sim-cli margins` does (the same measurement, refined around resonances), in the background on a copy of the machine: a progress bar counts the points measured of those planned (the refinement adds to them), and "Cancel" stops it. Per motor (picked at the top): crossover, phase margin, gain margin and peak sensitivity, green where the loop is stable and red where not; a Bode plot of magnitude and phase with the open loop L, the closed loop T = L / (1 + L) and the plant from the motor's air-gap torque to its speed (in dB of 1 rad/s per N m: the mechanics with friction, without current loop, filters and delays), the phase margin marked at the crossover and the gain margin where the phase crosses −180°, the machine's resonances at the start pose as grey dotted lines, and the input shaper's frequencies (amber) and the notch filter's (pink) dashed where they are on; under it the Nyquist plot of L where \|L\| is at most 4, with the critical point −1 and the unit circle. With friction on, the plant leads at low frequencies: at a tenth of the rated torque the friction's bristles hold the axis like a spring (the single axis +47° at 10 Hz); without friction it lags by 90°, an inertia |
 | Scope plots | One plot per quantity, one line per axis or motor; a motor has one colour in every plot of the app (the scopes, the operating points, the sweep, the runs). Setpoints are dashed in the colour of their actual value. Shared time axis and cursor; min, max, span and RMS per trace, the names in their colours below the plot (no legend over the lines); units switch to mm and µm by themselves unless rpm or mm is picked in the top bar. A long window is drawn with the lowest and highest sample of each of 3000 stretches, so a peak one sample wide still shows |
+
+### Build a machine without text
+
+Start with "New machine…" and open "Schematic…" or "Build on in 3D". Both change the same machine file, and what you change in one is
+in the other; Undo and Redo take back every step, and "Save as…" writes the file with its comments.
+
+- **Schematic.** Drag boxes, zoom with Ctrl and the wheel. A box picked shows its values: numbers, what it is connected to, and for
+  motors, gearboxes and drives the catalogue. "Add part" adds a box, "Add axis" a whole axis (belt, ball screw, rack or turning)
+  with its motor, drive train, guide and body on the carriage you name, level or upright. "Save axis…" keeps an axis with all its
+  values as a file, to put it on another machine ("From a file…").
+- **In the 3D view.** A ball sits at the end of every straight axis. Pull it: the stroke goes by whole centimetres, stops at the
+  farthest target of the cycle and catches at another axis's stroke; belt, masses and gains follow by the machine's
+  [laws of size](machine-files.md#laws-of-size). Click a carriage, then "Add axis", to put one on it.
+- **Half a machine.** While something is missing the last whole machine keeps running, and the box that lacks something is marked with
+  what it lacks ("axis z has no drive").
+
+An axis whose drive is shared with another (an H-bot, a T-gantry) cannot be taken off alone; deltas and scissor lifts stand alone
+in a file, and an arm of joints grows and shrinks at its last joint.
+
+### What the tool can do in a pose
+
+"More…" on the view has "Tool can": speed, acceleration, force or stiffness. The blue body around the tool reaches as far in every
+direction as the motors can at their highest speed and peak torque in that pose; the pale ellipse is the textbook's. A sentence says
+how the ways compare. A flat body is a weak direction, and near a singularity the body collapses. `sim-cli capability <machine>
+--pose 0.2,0.4` writes the same numbers. The body tells what the motors could do for a moment: gearbox, belt and heat are the
+verdicts' matter. Cable robots show speed and stiffness only.
+
+### Guided lessons
+
+"Learn: ten short lessons" above the machines of the simple mode lists ten short ones of three to five steps: axis and motor, gear ratio, inertia ratio, swinging belts, jerk and
+shaper, feedforward, singularity, why parallel is fast, backlash, and why a motor gets warm. Each step runs the real simulation on
+one of the machines, marks the parts it is about in cyan and shows the values it speaks of; the last step is a small task with a
+slider. Your own machine is put aside while a lesson runs and is back when it ends. Every number a lesson claims is
+recalculated by a test. A lesson is a file in `lessons/` with its texts in the app's language files (`lesson-<name>-...`).
 
 ### Modes, the coloured path, the workspace's quality and the error bands
 

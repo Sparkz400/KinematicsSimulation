@@ -17,6 +17,8 @@ Referenzdokumente, auf die verwiesen wird, gibt es nur auf Englisch.
 - [Koppelgetriebe: der ebene und der räumliche Delta](#koppelgetriebe-der-ebene-und-der-räumliche-delta)
 - [Ein Scherenhubtisch](#ein-scherenhubtisch)
 - [Schneckengetriebe](#schneckengetriebe)
+- [Arme, Gelenk für Gelenk](#arme-gelenk-für-gelenk)
+- [Maßgesetze](#maßgesetze)
 - [Die Umschlingung des Riemens und eine sich neigende Achse](#die-umschlingung-des-riemens-und-eine-sich-neigende-achse)
 - [Die anderen Beispiele: ein CoreXY und ein XYZ-Portal](#die-anderen-beispiele-ein-corexy-und-ein-xyz-portal)
 - [Netze für die 3D-Ansicht](#netze-für-die-3d-ansicht)
@@ -319,6 +321,7 @@ Motorsignale und von `--motor N`.
 | | `table` | | die Drehachsen, die das Werkstück tragen (ein Rund- oder Schwenktisch), die äußerste zuerst: x, y und z des Werkzeugs sind die der Spitze auf dem Werkstück |
 | | `table_pivot_m` | | mit `table`: wo sich die Achsen des Tischs treffen, in den Koordinaten der Linearachsen, `[x, y, z]`, m; ohne Angabe `[0, 0, 0]` |
 | | `tool_m` | Pflicht | die Werkzeugspitze von dort, wo sich die Achsen des Kopfs treffen (ohne Kopf vom Punkt der Linearachsen), `[x, y, z]` bei Winkel 0, m |
+| `joint` | `moves`, `ratio`, `mass_kg` | Pflicht | ein Gelenk eines seriellen Arms mit dem Glied, das es trägt ([unten](#arme-gelenk-für-gelenk)) |
 
 Es gibt so viele Motoren wie Achsen und einen mehr für jeden Antrieb eines Portals über den ersten hinaus. Eine Datei nennt jede Liste, die sie verwendet; `axis` und `motor` immer,
 `gearbox`, `pulley` und `section`, wo Riemen getrieben werden, `body`, wo eine Achse einen bewegt; die anderen dürfen
@@ -614,6 +617,45 @@ und Last von ihr verlangen: von -(1 / eta - 1) des gehaltenen Moments (heben) bi
 darüber bricht sie los. Mit demselben Wirkungsgrad in beide Richtungen ist sie der Rundtisch des Gelenkbaukastens mit
 `table.gear = "worm"`. Mit `effects.thermal_feedback` folgen ihre Wirkungsgrade ihrer Temperatur wie die eines
 Getriebes: 1 - eta wird in beide Richtungen zu (1 - eta) (1 - s + s nu / nu_ref), eine selbsthemmende bleibt gesperrt.
+
+## Arme, Gelenk für Gelenk
+
+Ein serieller Arm ist eine Datei allein aus `[[machine.joint]]`-Knoten, in der Reihenfolge vom Sockel zum Werkzeug. Das k-te
+Gelenk ist die Achse `jk` (Grenzen in `[axis.jk]`) mit Motor k (`[motor.k]`, `[gearbox.k]`, `[strain_wave.k]`, ... über den
+gemeinsamen Tabellen). Es ist dasselbe Modell wie ein Arm aus einer URDF-Datei, aber seine Längen und Massen sind Werte der
+Datei, die eine Auslegung ändern kann. `machines/scara.toml` ist der so geschriebene SCARA; sein Zyklus ist auf 1e-9 der seines
+Crates (`sim-machines/tests/machine_file_joints.rs`).
+
+```toml
+[[machine.joint]]
+id = "arm2"
+moves = "turns"                       # dreht; "slides" schiebt: auf [screw], oder [rack], wo die Datei eine hat
+along = [0.0, 0.0, 1.0]               # die Linie, um die es dreht oder entlang der es schiebt; das ist die Vorgabe
+at_m = ["geometry.arm1_m", 0.0, 0.0]  # vom Gelenk davor
+min_rad = -2.5                        # seine Anschläge; min_m, max_m, wo es schiebt
+max_rad = 2.5
+ratio = "gearbox.2.ratio"
+mass_kg = "mass.arm2_kg"
+diameter_m = 0.09                     # seine Trägheit als die eines Rundstabs; oder inertias_kgm2 = [xx, yy, zz]
+```
+
+| Feld | Bedeutung |
+| ---- | --------- |
+| `turned_rad` | wie sein System gegen das Glied davor gedreht ist: Roll, Nick, Gier wie in URDF; Vorgabe 0 |
+| `offset_m` | der Schwerpunkt des Glieds vom Gelenk aus; Vorgabe auf halbem Weg zum nächsten |
+| `inertias_kgm2`, `products_kgm2` | seine Trägheit um seinen Schwerpunkt, `[xx, yy, zz]` und `[xy, xz, yz]`, kg m² |
+| `tool_m`, `tool_turned_rad` | am letzten Gelenk: der Flansch von ihm aus, und wie er gedreht ist |
+
+`sim-cli urdf arm.urdf --out arm.toml` schreibt eine solche Datei aus einer URDF-Datei: feste Gelenke gehen in ihre Glieder ein,
+jeder Motor, jedes Getriebe und jede Grenze ist eine Schätzung ([estimate]), die zu ersetzen ist. Die Netze einer URDF werden nicht
+übernommen. Gelenke mischen sich in einer Datei nicht mit Riemen oder Körpern.
+
+## Maßgesetze
+
+`[design]` sagt, wie die Werte der Maschine folgen, wenn sich ein Maß ändert: für `--resize`, die Suche `sim-cli design`, den Dialog
+„Neue Maschine“ der App und die Hübe, die man in ihrer 3D-Ansicht zieht. Die Tabellen sind die der
+[`design.toml`](../config-reference.md#designtoml): `[[design.dimension]]` mit `scales`, `[[design.range]]`, `[[design.weight]]`,
+`[[design.sum]]`, und `stays` für die Werte, die an keinem Maß hängen.
 
 ## Die Umschlingung des Riemens und eine sich neigende Achse
 
@@ -1029,11 +1071,12 @@ Maschine; an ihnen ist nichts besonders für Maschinendateien.
   einer Spindel.
 - Der Eingriffswinkel einer Zahnstange ist für jede 20 Grad, und die Axialkraft ihres Ritzels bleibt aus der Last der
   Welle heraus.
-- Die Arme eines Scherenhubtischs zählen nur mit ihrer senkrechten Bewegung (ihr Drehen und die seitliche Bewegung der
-  Füße bleiben aus seiner Masse heraus), er hat eine Spindel am Fuß der untersten Stufe (keinen Zylinder zwischen den
+- Die Arme eines Scherenhubtischs zählen als gleichmäßige Stäbe (ihre senkrechte und seitliche Bewegung und ihr Drehen sind in
+  seiner Masse; die Rollen der gleitenden Füße haben keine eigene), er hat eine Spindel am Fuß der untersten Stufe (keinen Zylinder zwischen den
   Armen), und er mischt sich nicht mit Riemen, Spindeln oder Körpern. Die Datei eines Koppelgetriebes oder
   Scherenhubtischs kann keine anderen Mechanismen daneben tragen. Die Eigenformen des räumlichen Delta nehmen das
-  Getriebe seines ersten Arms für alle drei.
+  Getriebe jedes Arms.
+- Das Gieren eines Portals: eines je Datei, kleine Winkel (die Seiten bewegen sich um die Breite mal den Winkel); die Antriebe
   folgen jeder dem gemeinsamen Sollwert, es gibt also keinen Master/Slave- oder kreuzgekoppelten Gleichlauf in den
   Antrieben (das wäre Sache der Regelung), und der Gleichlauffehler ist, was zwei gleiche Lageregler übrig lassen. Die
   Gierbeiwerte eines Abschnitts sind Zahlen aus seiner Führung, nicht aus seiner `route` gerechnet; ein Körper auf der
@@ -1051,7 +1094,9 @@ Maschine; an ihnen ist nichts besonders für Maschinendateien.
 - Andere Eigenformen als die des Riemens: der Rahmen geht in die des Riemens ein, wo er schwingt, die eigene
   Steifigkeit der Führungen und Motoren nicht, und die Biegung eines Körpers ist nicht modelliert.
 - Abschnitts- und Trumlängen sind Zahlen (oder Pfade), keine Formeln: eine, die von einem Hub abhängt, folgt einer
-  Änderung dieses Hubs nicht von selbst.
+  Änderung dieses Hubs nur, wo `[design]` der Datei sagt wie ([Maßgesetze](#maßgesetze)).
+- Ein Arm aus Gelenken trägt keinen Riemen, Körper, kein Portal und kein Koppelgetriebe in derselben Datei, und seine Gelenke
+  liegen in einer Reihe: keine geschlossenen Ketten.
 
 - `sim-cli list` und die Maschinenliste der App zeigen nur die eingetragenen Maschinen; eine Datei wird geöffnet, nicht
   aufgeführt.

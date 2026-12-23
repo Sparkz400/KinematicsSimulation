@@ -140,3 +140,4 @@ web-note = Hinweis
 web-scopes = Scopes über einen Durchlauf des Zyklus oder der Bahn
 web-scopes-help = Über einen Scope ziehen zum Vergrößern, Strg + Mausrad zum Zoomen, Doppelklick oder Zurücksetzen für den ganzen Durchlauf; Zeiger darüber für die Werte.
 web-reset-zoom = Zoom zurücksetzen
+web-part-beam = Trägerprofil (Katalog)

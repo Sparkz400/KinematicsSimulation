@@ -322,6 +322,7 @@ pub(crate) fn read(
         return Err(ConfigError::Invalid(format!("{} (one motor per arm, each with its gearbox)", node.at("arms"))));
     }
     Ok(Netlist {
+        arm: None,
         axes: axis_nodes,
         motors: motor_nodes,
         sections: Vec::new(),

@@ -16,6 +16,8 @@ Deutsche Fassung: [Maschinendateien](de/maschinendateien.md).
 - [Linkages: the planar and the spatial delta](#linkages-the-planar-and-the-spatial-delta)
 - [A scissor lift](#a-scissor-lift)
 - [Worm gears](#worm-gears)
+- [Arms, joint by joint](#arms-joint-by-joint)
+- [Laws of size](#laws-of-size)
 - [The belt's wrap and a leaning axis](#the-belts-wrap-and-a-leaning-axis)
 - [The other examples: a CoreXY and an XYZ portal](#the-other-examples-a-corexy-and-an-xyz-portal)
 - [Meshes for the 3D view](#meshes-for-the-3d-view)
@@ -313,6 +315,7 @@ the file. The order of the motors in the file is the order of the motor signals 
 | | `table` | | the rotary axes that carry the workpiece (a rotary or tilting table), outermost first: the tool's x, y and z are the tip's on the workpiece |
 | | `table_pivot_m` | | with `table`: where the table's axes meet, in the straight axes' coordinates, `[x, y, z]`, m; default `[0, 0, 0]` |
 | | `tool_m` | required | the tool's tip from where the head's rotaries' axes meet (from the straight axes' point without a head), `[x, y, z]` at angle 0, m |
+| `joint` | `moves`, `ratio`, `mass_kg` | required | a joint of a serial arm with the link it carries ([below](#arms-joint-by-joint)) |
 
 There are as many motors as axes, and one more for each drive of a gantry beyond the first. A file names each list it uses; `axis` and `motor` are always there, `gearbox`,
 `pulley` and `section` where belts are driven, `body` where an axis moves one, and the others may be left out.
@@ -590,6 +593,43 @@ motor and the load ask of it: from -(1 / eta - 1) of the held torque (lifting) t
 beyond, it breaks loose. With the same efficiency both ways it is the joint kit's rotary table with
 `table.gear = "worm"`. With `effects.thermal_feedback` its efficiencies follow its temperature as a gearbox's does:
 1 - eta becomes (1 - eta) (1 - s + s nu / nu_ref) both ways, a self-locking worm staying locked.
+
+## Arms, joint by joint
+
+A serial arm is a file of `[[machine.joint]]` nodes alone, in the order from the base to the tool. The k-th joint is axis `jk`
+(limits in `[axis.jk]`) with motor k (`[motor.k]`, `[gearbox.k]`, `[strain_wave.k]`, ... over the shared tables). It is the
+same model as an arm out of a URDF file, but its lengths and masses are values of the file, which a design can change.
+`machines/scara.toml` is the SCARA written so; its cycle is its crate's to 1e-9 (`sim-machines/tests/machine_file_joints.rs`).
+
+```toml
+[[machine.joint]]
+id = "arm2"
+moves = "turns"                       # or "slides": on [screw], or [rack] where the file has one
+along = [0.0, 0.0, 1.0]               # the line it turns about or slides along; this is the default
+at_m = ["geometry.arm1_m", 0.0, 0.0]  # from the joint before
+min_rad = -2.5                        # its stops; min_m, max_m where it slides
+max_rad = 2.5
+ratio = "gearbox.2.ratio"
+mass_kg = "mass.arm2_kg"
+diameter_m = 0.09                     # its inertia as a round bar's; or inertias_kgm2 = [xx, yy, zz]
+```
+
+| field | meaning |
+| ----- | ------- |
+| `turned_rad` | how its frame is turned against the link before it: roll, pitch, yaw as in URDF; default 0 |
+| `offset_m` | the link's centre of mass from the joint; default halfway to the next one |
+| `inertias_kgm2`, `products_kgm2` | its inertia about its centre of mass, `[xx, yy, zz]` and `[xy, xz, yz]`, kg m² |
+| `tool_m`, `tool_turned_rad` | on the last joint: the flange from it, and how it is turned |
+
+`sim-cli urdf arm.urdf --out arm.toml` writes such a file from a URDF file: its fixed joints are folded in, each motor, gearbox
+and limit is an [estimate] to replace. A URDF's meshes are not taken over. Joints do not mix with belts or bodies in one file.
+
+## Laws of size
+
+`[design]` says how the machine's values follow when a dimension changes, for `--resize`, the search `sim-cli design`, the app's
+New machine dialog and the strokes pulled in its 3D view. Its tables are those of
+[`design.toml`](config-reference.md#designtoml): `[[design.dimension]]` with `scales`, `[[design.range]]`, `[[design.weight]]`,
+`[[design.sum]]`, and `stays` for the values that hang on no dimension.
 
 ## The belt's wrap and a leaning axis
 
@@ -989,8 +1029,9 @@ machine; nothing about them is particular to machine files.
   drag sits at the motor with a smoothing in rad/s.
 - Modes other than the belt's: the frame enters the belt's mode where it sways, but the guides' and the motors' own
   stiffness do not, and a body's bending is not modelled.
-- Section and span lengths are numbers (or paths), not formulas: one whose length depends on a stroke does not follow a
-  change of that stroke by itself.
+- Section and span lengths are numbers (or paths), not formulas: one whose length depends on a stroke follows a change of
+  that stroke only where the file's `[design]` says how ([laws of size](#laws-of-size)).
+- An arm of joints carries no belt, body, gantry or linkage in the same file, and its joints are in a row: no closed loops.
 
 - `sim-cli list` and the app's machine list show the registered machines only; a file is opened, not listed.
 

@@ -1,0 +1,49 @@
+# A project (`sim-cli project check examples/project`): what the machine has to do, the machines tried for it, and the
+# offer. The customer, the company and the assembly price are made up.
+
+[project]
+name = "Feeding station"
+customer = "Example customer"
+status = "open"            # open, offered, ordered, delivered, lost
+
+[[requirement]]
+name = "Cycle time"
+of = "cycle_time_s"
+max = 2.5
+
+[[requirement]]
+name = "Payload"
+of = "mass.payload_kg"     # a value of the config
+min = 3.0
+
+[[requirement]]
+name = "Winding temperature"
+of = "motor-thermal"       # a check: without min and max, its own limit
+
+[[variant]]
+name = "Belt axis"
+machine = "single-axis"
+set = ['parts.motor_supply = "400v"', 'parts.motor = "1FK2104-5AK"', 'mass.payload_kg = 3.5']
+status = "proposed"        # idea, proposed, chosen, rejected
+note = "One belt axis, 400 V"
+
+[[variant]]
+name = "Gantry"
+machine = "t-gantry"
+config = "../../crates/machine-t-gantry/exct-30.toml"
+status = "idea"
+
+[[change]]
+date = "2026-12-23"
+text = "First two variants"
+
+[offer]
+number = "2026-001"
+company = ["Example Machines Ltd", "1 Example Street"]
+valid_until = "2027-01-31"
+markup = 0.25              # on the parts' purchase prices (prices = "prices.csv"); the offer does not say it
+notes = ["Prices without tax and transport."]
+
+[[offer.position]]
+text = "Assembly and commissioning"
+price = 1500
