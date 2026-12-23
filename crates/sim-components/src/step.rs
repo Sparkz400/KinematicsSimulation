@@ -188,6 +188,8 @@ struct Loader<'a, 'f> {
     file: &'f File<'a>,
     tolerance: f64,
     model: Model,
+    /// What `skip` has said.
+    said: HashSet<(&'static str, String)>,
     drawn: HashMap<u64, Option<Rc<Drawn>>>,
     /// The solids not to be loaded again.
     done: HashSet<u64>,
@@ -225,6 +227,7 @@ impl<'a, 'f> Loader<'a, 'f> {
             file,
             tolerance,
             model: Model::default(),
+            said: HashSet::new(),
             drawn: HashMap::new(),
             done: HashSet::new(),
             colors: HashMap::new(),
@@ -242,7 +245,7 @@ impl<'a, 'f> Loader<'a, 'f> {
     fn skip(&mut self, key: &'static str, id: u64, of: &str) {
         let what = self.file.show(id);
         let entry = (key, if of.is_empty() { what } else { format!("{of}: {what}") });
-        if !self.model.skipped.contains(&entry) {
+        if self.said.insert(entry.clone()) {
             self.model.skipped.push(entry);
         }
     }
