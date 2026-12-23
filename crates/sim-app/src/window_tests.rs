@@ -1913,7 +1913,8 @@ fn a_bearing_is_searched_and_taken_over() {
     assert!(d.state().model.parts().iter().any(|p| p.kind == "bearing" && p.name == found[0].name));
     d.tab("ui-config");
     let [bearing, valve] = ["ui-parts-bearing", "ui-parts-valve"].map(|key| d.tr(key));
-    assert!(d.has(Role::Label, &bearing) && !d.has(Role::Label, &valve));
+    d.find_where(&bearing, |w| w.role == Role::Label && w.value == bearing);
+    assert!(!d.widgets().iter().any(|w| w.role == Role::Label && w.value == valve));
 }
 
 /// The aids of the 3D view switch on from its controls, each to its own overlay: the triad, the grid, the travel limits

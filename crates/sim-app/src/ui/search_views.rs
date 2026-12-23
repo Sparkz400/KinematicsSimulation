@@ -418,28 +418,35 @@ fn elements(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<A
         } else {
             ui.label(model.tr.tr_arg("ui-elements-count", &format!("{passing} / {}", found.len())));
         }
+        let listed = || found.iter().enumerate().filter(|(_, c)| c.passes()).take(LISTED);
         Grid::new("search-elements").num_columns(6).striped(true).show(ui, |ui| {
-            let heads = [&format!("ui-parts-{kind}"), "report-maker", "report-weight", "ui-check", "ui-search-share"];
-            for key in heads.into_iter().chain(["ui-search-estimated"]) {
+            // The button first: the panel may be narrower than the table.
+            ui.label("");
+            for key in
+                [&format!("ui-parts-{kind}"), "report-maker", "report-weight", "ui-search-tightest", "ui-search-share"]
+            {
                 ui.label(RichText::new(tr(key)).color(dim()));
             }
             ui.end_row();
-            for (i, c) in found.iter().enumerate().filter(|(_, c)| c.passes()).take(LISTED) {
+            for (i, c) in listed() {
+                let take = ui.push_id(("element", i), |ui| ui.small_button(tr("ui-take-over"))).inner;
+                if take.on_hover_text(tr("ui-take-over-hint")).clicked() {
+                    actions.push(Action::TakeOver(TakeOver::Element(i)));
+                }
                 ui.label(&c.name);
                 ui.label(c.maker);
                 ui.label(c.mass_kg.map_or("–".into(), |m| format!("{m:.3}")));
                 let (check, share) = c.tightest().unwrap_or(("", 0.0));
                 ui.label(tr(&model.check_key(check, None)));
                 ui.label(short(share));
-                let estimated: Vec<String> = c.estimated.iter().map(|e| tr(&format!("estimate-{e}"))).collect();
-                ui.label(estimated.join(", "));
-                let take = ui.push_id(("element", i), |ui| ui.small_button(tr("ui-take-over"))).inner;
-                if take.on_hover_text(tr("ui-take-over-hint")).clicked() {
-                    actions.push(Action::TakeOver(TakeOver::Element(i)));
-                }
                 ui.end_row();
             }
         });
+        let estimated: std::collections::BTreeSet<_> = listed().flat_map(|(_, c)| &c.estimated).collect();
+        if !estimated.is_empty() {
+            let names: Vec<String> = estimated.iter().map(|e| tr(&format!("estimate-{e}"))).collect();
+            ui.add(Label::new(format!("{}: {}", tr("ui-search-estimated"), names.join(", "))).wrap());
+        }
     }
     ui.separator();
 }

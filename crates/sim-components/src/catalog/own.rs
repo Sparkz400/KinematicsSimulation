@@ -419,13 +419,16 @@ fn plausible(kind: &Kind, maker: &str, row: &HashMap<String, String>) -> Result<
         "couplings.csv" => {
             let (rated, most) = (need("rated_torque_nm")?, need("max_torque_nm")?);
             say(most >= rated, format!("max_torque_nm = {most}, rated_torque_nm = {rated}"))?;
-            (need("torsional_stiffness_nm_rad")?, need("max_speed_rad_s")?);
+            need("torsional_stiffness_nm_rad")?;
+            need("max_speed_rad_s")?;
             if get("inertia_kgm2").is_none() {
-                (need("hub_inertia_kgm2")?, need("element_inertia_kgm2")?);
+                need("hub_inertia_kgm2")?;
+                need("element_inertia_kgm2")?;
             }
         }
         "holding_brakes.csv" => {
-            (need("holding_torque_nm")?, need("inertia_kgm2")?);
+            need("holding_torque_nm")?;
+            need("inertia_kgm2")?;
         }
         "pinions_" => {
             let (d, m, z) = (need("pitch_diameter_m")?, need("module_m")?, need("teeth")?);
@@ -434,7 +437,9 @@ fn plausible(kind: &Kind, maker: &str, row: &HashMap<String, String>) -> Result<
             need("max_feed_force_n")?;
         }
         "racks.csv" => {
-            (need("module_m")?, need("helix_angle_rad")?, need("length_m")?);
+            need("module_m")?;
+            need("helix_angle_rad")?;
+            need("length_m")?;
         }
         "valves.csv" => {
             let (b, c) = (need("critical_pressure_ratio")?, need("sonic_conductance_m3_s_pa")?);
@@ -451,7 +456,9 @@ fn plausible(kind: &Kind, maker: &str, row: &HashMap<String, String>) -> Result<
             need("volume_m3")?;
         }
         "vacuum_generators.csv" => {
-            (need("max_suction_flow_m3_s")?, need("vent_time_1_litre_s")?, need("vent_residual_vacuum_pa")?);
+            need("max_suction_flow_m3_s")?;
+            need("vent_time_1_litre_s")?;
+            need("vent_residual_vacuum_pa")?;
             say(get("max_vacuum").is_none_or(|v| v < 1.0), format!("max_vacuum = {}", row["max_vacuum"]))?;
         }
         "deep_groove_bearings.csv" => {
@@ -460,7 +467,9 @@ fn plausible(kind: &Kind, maker: &str, row: &HashMap<String, String>) -> Result<
             need("dynamic_load_rating_n")?;
         }
         "roller_chains.csv" => {
-            (need("pitch_m")?, need("mass_kg_m")?, need("min_tensile_strength_n")?);
+            need("pitch_m")?;
+            need("mass_kg_m")?;
+            need("min_tensile_strength_n")?;
         }
         "stepper_motors.csv" => {
             for column in ["phase_resistance_ohm", "phase_inductance_h", "rotor_inertia_kgm2", "pole_pairs"] {

@@ -3431,6 +3431,13 @@ pub fn search_elements(entry: &MachineEntry, cfg: &Config, kind: &str) -> Result
     let own = Parts::of(cfg)?;
     let count = elements::find(kind, own.elements[at]).map_or(1.0, |(_, count, _)| count);
     let names = element_names(kind);
+    // A bearing changes only ratings and a rack nothing: the cycle is run once for all of them.
+    let cycle = matches!(kind, "bearing" | "rack").then(|| {
+        let mut parts = own;
+        parts.elements[at] = "";
+        judge(entry, &with_named(entry, cfg, &parts).ok()?).ok()
+    });
+    let cycle = cycle.flatten().map(|(load, _)| load);
     let mut found = crate::analysis::on_all_cores(names.len(), |i| {
         let name = if count > 1.0 { format!("{}x{count}", names[i]) } else { names[i].to_string() };
         let mut parts = own;
@@ -3440,10 +3447,16 @@ pub fn search_elements(entry: &MachineEntry, cfg: &Config, kind: &str) -> Result
         });
         let (verdicts, refused) = match with_named(entry, cfg, &parts) {
             Err(e) => (Vec::new(), e.detail().to_string()),
-            Ok(with) => match judge(entry, &with) {
-                Ok((_, verdicts)) => (verdicts, String::new()),
-                Err(reason) => (Vec::new(), reason.to_string()),
-            },
+            Ok(with) => {
+                let judged = match &cycle {
+                    Some(load) => verdicts(&with, load).map_err(|_| "config"),
+                    None => judge(entry, &with).map(|(_, verdicts)| verdicts),
+                };
+                match judged {
+                    Ok(verdicts) => (verdicts, String::new()),
+                    Err(reason) => (Vec::new(), reason.to_string()),
+                }
+            }
         };
         let estimated = estimated_element_data(kind, &name);
         ElementCandidate { name: name.clone(), maker, mass_kg, verdicts, refused, estimated }

@@ -2,7 +2,7 @@
 //! gives worked out by hand: couplings, brakes, pinions, racks, valves, cups, ejectors, bearings, chains, stepper and
 //! induction motors.
 
-use sim_components::analysis::{analyse_cycle, verdicts};
+use sim_components::analysis::{Verdict, analyse_cycle, verdicts};
 use sim_components::catalog::{
     ELEMENTS, PART_KEYS, Parts, apply_motor, candidate_config, element_names, estimated_element_data, has_place,
     induction_circuit, motor_config, parts_list, resolve, resolve_but, search, search_elements,
@@ -358,6 +358,20 @@ fn the_searches_find_pinions_and_steppers() {
     assert!(masses.windows(2).all(|m| m[0] <= m[1]), "{masses:?}");
     assert!(found.iter().all(|c| c.maker == "neugart"));
     assert!(search_elements(entry, &entry.config(), "motor").is_err());
+    // The bearings share one run of the cycle: each has the verdicts it gets in a run of its own.
+    let entry = file("stepper-axis.toml");
+    let found = search_elements(entry, &entry.config(), "bearing").unwrap();
+    let values = |v: &[Verdict]| v.iter().map(|v| (v.check, v.value, v.limit)).collect::<Vec<_>>();
+    for c in found.iter().filter(|c| c.refused.is_empty()).step_by(100) {
+        let config = named(entry, &[("bearing", &c.name)]);
+        let load = analyse_cycle(&mut Sim::new(entry, &config).unwrap()).unwrap();
+        assert_eq!(
+            values(&c.verdicts),
+            values(&verdicts(&resolve(entry, &config).unwrap(), &load).unwrap()),
+            "{}",
+            c.name
+        );
+    }
     let entry = file("stepper-axis.toml");
     let options = sim_components::catalog::Options::default();
     let found = search(entry, &entry.config(), &["230v", "400v"], &|a| a.starts_with("EMMT"), &options).unwrap();
