@@ -711,7 +711,7 @@ def test_identify_with_step_from_on_a_trace_of_a_header_only_is_refused_not_a_pa
 def test_a_drawing_runs_in_its_frame():
     drawing = (ROOT / "examples" / "plate.dxf").read_text()
     cfg = ks.Config(FIRST)
-    cfg.set("program.frame_origin_m", [0.4, 0.0, 0.2])
+    cfg.set("program.frame_origin_m = [0.4, 0.0, 0.2]")
     assert ks.path_notes(cfg, drawing, path_file="plate.dxf") == ["Contours in the drawing: 2"]
     assert ks.analyze(cfg, path=drawing, path_file="plate.dxf")["cycle_s"][0] > 0
 
@@ -835,13 +835,13 @@ def test_own_parts_stand_over_the_catalogue(tmp_path):
     code = (
         "import sys, kinematics_sim as ks\n"
         "ks.use_catalog(extra=sys.argv[1])\n"
-        "print(ks.design.__name__, len(ks.search(ks.Config(ks.machines()[1]['id']), supply='acme-400v')['motor']))\n"
+        "print(set(ks.sizing(ks.Config(ks.machines()[1]['id']), supply='acme-400v')['motor']))\n"
         "try: ks.use_catalog(extra=sys.argv[1])\n"
         "except ValueError as e: print(e)\n"
     )
     out = subprocess.run([sys.executable, "-c", code, str(tmp_path)], capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
-    assert out.stdout.startswith("4e-05") and "already chosen" in out.stdout
+    assert out.stdout.startswith("{'XM-1'}") and "already chosen" in out.stdout
 
 
 def test_a_project_holds_variants_to_requirements(tmp_path):
@@ -864,7 +864,7 @@ def test_a_project_holds_variants_to_requirements(tmp_path):
 
 
 def test_the_linear_model_is_the_machines_mechanics(tmp_path):
-    cfg = ks.Config(AXIS)
+    cfg = ks.Config(ks.machines()[1]["id"])
     m = ks.linearise(cfg, path=str(tmp_path / "model.py"))
     n, inputs, outputs = len(m["states"]), len(m["inputs"]), len(m["outputs"])
     assert m["A"].shape == (n, n) and m["B"].shape == (n, inputs) and m["C"].shape == (outputs, n)
@@ -879,7 +879,7 @@ def test_the_linear_model_is_the_machines_mechanics(tmp_path):
 
 
 def test_the_error_budget_adds_up_and_the_cycle_is_learnt():
-    cfg = ks.Config(AXIS)
+    cfg = ks.Config(ks.machines()[1]["id"])
     for m in ks.error_budget(cfg):
         bars = m["bars"]
         signed = sum(v for v, r in zip(bars["value"], bars["random"]) if not r)

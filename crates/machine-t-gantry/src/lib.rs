@@ -2562,6 +2562,15 @@ impl Machine for TGantry {
             [cx + (p[0] - cx) * cos - p[1] * sin, (p[0] - cx) * sin + p[1] * cos]
         };
         out.parts.extend(hanging);
+        // A counterweight behind the beam, a steel plate 160 by 40 mm on its rope over the carriage: down as Z goes up.
+        for (_, _, mass, ratio) in self.balance.weights() {
+            let height = mass / (7850.0 * 0.16 * 0.04);
+            let at = -beam_half - ratio * z;
+            let rope = Shape::Segment { to: [cx, 0.13, at], width: 0.006 };
+            out.parts.push(part("balancer-rope", rope, [cx, 0.13, beam_half], [0.3, 0.3, 0.33]));
+            let weight = Shape::Box { size: [0.16, 0.04, height] };
+            out.parts.push(part("counterweight", weight, [cx, 0.13, at - height / 2.0], [0.3, 0.32, 0.36]));
+        }
         // Positive pulley angles turn clockwise seen from the front (the top of the pulley moves right).
         drive_unit(&mut out.parts, [0.0, 0.0], y, r, -pulley[0], -rotor[0], [0.9, 0.45, 0.1]);
         drive_unit(&mut out.parts, [end, 0.0], y, r, -pulley[1], -rotor[1], [0.1, 0.45, 0.9]);

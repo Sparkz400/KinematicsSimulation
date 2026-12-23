@@ -6129,7 +6129,7 @@ The [plan](ausbauplan.md)'s first two waves; what the four trials of wave 0 gave
 - **B5, laws of size.** `design.toml` for five more machines, `[design]` in machine files. The four-arm delta's tube is a dimension
   too. The SCARA has none: its lengths are in its URDF. On `examples/design-task.toml` all seven machines take 9.5 min, one with
   `--quick` 60 to 100 s.
-- **Open.** Hexapods and crank drives take no balancer. The counterweight is not drawn on the T-gantry.
+- **Open.** Hexapods and crank drives take no balancer.
 
 ## Design tool, wave 4 (ausbau-welle-2-7, 2026-12-23)
 
