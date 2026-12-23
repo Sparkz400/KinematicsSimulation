@@ -85,10 +85,34 @@ pub fn log(r: &M3) -> V3 {
     col.map(|v| sign * v / norm * angle)
 }
 
-/// The rotation of a rotation vector.
+/// The rotation of a rotation vector. Below 0.01 rad, where Newton's steps turn a platform, by the series of sin a / a
+/// and (1 - cos a) / a^2, whose first terms left out (a^8 / 9! and a^8 / 10!) are under 1e-21.
 pub fn exp(r: V3) -> M3 {
-    let angle = dot(r, r).sqrt();
-    if angle == 0.0 { IDENTITY } else { about(r.map(|v| v / angle), angle) }
+    let square = dot(r, r);
+    if square < 1e-4 {
+        let s = 1.0 - square / 6.0 * (1.0 - square / 20.0 * (1.0 - square / 42.0));
+        let v = 0.5 - square / 24.0 * (1.0 - square / 30.0 * (1.0 - square / 56.0));
+        let c = 1.0 - v * square;
+        return [
+            [c + r[0] * r[0] * v, r[0] * r[1] * v - r[2] * s, r[0] * r[2] * v + r[1] * s],
+            [r[1] * r[0] * v + r[2] * s, c + r[1] * r[1] * v, r[1] * r[2] * v - r[0] * s],
+            [r[2] * r[0] * v - r[1] * s, r[2] * r[1] * v + r[0] * s, c + r[2] * r[2] * v],
+        ];
+    }
+    let angle = square.sqrt();
+    about(r.map(|v| v / angle), angle)
+}
+
+/// The inverse left Jacobian of the rotation vector r, a = |r|: r' = J_l^-1 w for the angular velocity w in space.
+/// J_l^-1 = 1 - [r]x / 2 + (1 / a^2 - (1 + cos a) / (2 a sin a)) [r]x^2, [r]x^2 = r r^T - a^2 1.
+pub fn left_jacobian_inverse(r: V3) -> M3 {
+    let a2 = dot(r, r);
+    let a = a2.sqrt();
+    let c2 = if a < 1e-4 { 1.0 / 12.0 + a2 / 720.0 } else { 1.0 / a2 - (1.0 + a.cos()) / (2.0 * a * a.sin()) };
+    let skew = [[0.0, -r[2], r[1]], [r[2], 0.0, -r[0]], [-r[1], r[0], 0.0]];
+    std::array::from_fn(|i| {
+        std::array::from_fn(|j| if i == j { 1.0 - c2 * a2 } else { 0.0 } - 0.5 * skew[i][j] + c2 * r[i] * r[j])
+    })
 }
 
 /// The unit quaternion (w, x, y, z) of a rotation vector.
@@ -263,7 +287,41 @@ const ON_STACK: usize = 12;
 /// `f` with room for `n` values: the dynamics run four times a step, and the heap's allocations were a tenth of the
 /// work on a six-joint arm.
 fn scratch<T: Copy + Default, R>(n: usize, f: impl FnOnce(&mut [T]) -> R) -> R {
-    if n <= ON_STACK { f(&mut [T::default(); ON_STACK][..n]) } else { f(&mut vec![T::default(); n]) }
+    room::<T, ON_STACK, R>(n, f)
+}
+
+/// `f` with room for `n` values, on the stack up to `N` of them, on the heap beyond.
+pub fn room<T: Copy + Default, const N: usize, R>(n: usize, f: impl FnOnce(&mut [T]) -> R) -> R {
+    if n <= N { f(&mut [T::default(); N][..n]) } else { f(&mut vec![T::default(); n]) }
+}
+
+/// A body's frame in the base frame at given joints and speeds (`Chain::dynamics_with`): its joint's axis, its spin, its
+/// origin's velocity, and the rates of both while no joint accelerates (the velocity terms alone).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BodyMotion {
+    pub rot: M3,
+    pub origin: V3,
+    pub axis: V3,
+    pub prismatic: bool,
+    pub spin: V3,
+    pub turning: V3,
+    velocity: V3,
+    acceleration: V3,
+}
+
+impl BodyMotion {
+    /// The velocity and the acceleration (at q'' = 0) of the body's point at `p` in the base frame.
+    pub fn at(&self, p: V3) -> (V3, V3) {
+        let arm = sub(p, self.origin);
+        let swing = cross(self.spin, arm);
+        (add(self.velocity, swing), add(self.acceleration, add(cross(self.turning, arm), cross(self.spin, swing))))
+    }
+
+    /// What this body's joint gives a point at `p` on it, or on a body beyond it, per unit of its speed: the point's
+    /// velocity and the turn.
+    pub fn column(&self, p: V3) -> (V3, V3) {
+        if self.prismatic { (self.axis, [0.0; 3]) } else { (cross(self.axis, sub(p, self.origin)), self.axis) }
+    }
 }
 
 impl Chain {
@@ -301,8 +359,19 @@ impl Chain {
 
     /// The tip's position in the base frame.
     pub fn tip(&self, q: &[f64]) -> (M3, V3) {
-        let (rot, pos) = *self.frames(q).last().unwrap_or(&(IDENTITY, [0.0; 3]));
+        let (mut rot, mut pos) = (IDENTITY, [0.0; 3]);
+        for i in 0..self.len() {
+            let (r, p) = self.link(i, q[i]);
+            pos = add(pos, mul(&rot, p));
+            rot = matmul(&rot, &r);
+        }
         (matmul(&rot, &self.tip_rot), add(pos, mul(&rot, self.tip_pos)))
+    }
+
+    /// The last body with the payload `extra` in its frame merged into it.
+    fn last(&self, extra: Option<Inertial>) -> Inertial {
+        let own = self.bodies.last().map(|b| b.inertial).unwrap_or_default();
+        extra.map_or(own, |payload| own.merged(&payload, &IDENTITY, [0.0; 3]))
     }
 
     /// Recursive Newton-Euler: the joint torques (forces for prismatic joints) that give the accelerations `qdd` at
@@ -318,21 +387,14 @@ impl Chain {
         tau: &mut [f64],
     ) {
         let links: Vec<(M3, V3)> = (0..self.len()).map(|i| self.link(i, q[i])).collect();
-        self.newton_euler(&links, qd, qdd, g, extra, tau);
+        self.newton_euler(&links, qd, qdd, g, self.last(extra), tau);
     }
 
     /// `inverse_dynamics` with each body's frame in the one before it (`link`) worked out already: the mass matrix
-    /// takes n + 1 passes at the same positions, and the links' rotations are most of a pass's work.
-    fn newton_euler(
-        &self,
-        links: &[(M3, V3)],
-        qd: &[f64],
-        qdd: &[f64],
-        g: f64,
-        extra: Option<Inertial>,
-        tau: &mut [f64],
-    ) {
-        scratch(self.len(), |forces| self.newton_euler_into(links, qd, qdd, g, extra, tau, forces));
+    /// takes n + 1 passes at the same positions, and the links' rotations are most of a pass's work; `last` is the last body
+    /// with its payload.
+    fn newton_euler(&self, links: &[(M3, V3)], qd: &[f64], qdd: &[f64], g: f64, last: Inertial, tau: &mut [f64]) {
+        scratch(self.len(), |forces| self.newton_euler_into(links, qd, qdd, g, last, tau, forces));
     }
 
     /// `newton_euler` with room for each body's force and moment.
@@ -342,7 +404,7 @@ impl Chain {
         qd: &[f64],
         qdd: &[f64],
         g: f64,
-        extra: Option<Inertial>,
+        last: Inertial,
         tau: &mut [f64],
         forces: &mut [(V3, V3)],
     ) {
@@ -363,10 +425,7 @@ impl Chain {
                 dw = add(add(dw_in, scale(b.axis, qdd[i])), scale(cross(w_in, b.axis), qd[i]));
                 a = a_here;
             }
-            let mut body = b.inertial;
-            if let (true, Some(payload)) = (i + 1 == n, extra) {
-                body = body.merged(&payload, &IDENTITY, [0.0; 3]);
-            }
+            let body = if i + 1 == n { last } else { b.inertial };
             let ac = add(a, add(cross(dw, body.com), cross(w, cross(w, body.com))));
             let force = scale(ac, body.mass);
             let moment = add(mul(&body.inertia, dw), cross(w, mul(&body.inertia, w)));
@@ -393,7 +452,7 @@ impl Chain {
     /// acceleration of joint j.
     pub fn mass_matrix(&self, q: &[f64], extra: Option<Inertial>, out: &mut [f64]) {
         let links: Vec<(M3, V3)> = (0..self.len()).map(|i| self.link(i, q[i])).collect();
-        self.mass_matrix_at(&links, extra, out);
+        self.mass_matrix_at(&links, self.last(extra), out);
     }
 
     /// The mass matrix from each body's Jacobian, in one pass along the chain: M = sum over the bodies k of
@@ -401,10 +460,10 @@ impl Chain {
     /// revolute joint j moves it by a_j x (c_k - o_j) and turns it by a_j, a prismatic one moves it by a_j), I_k its
     /// inertia about its centre in the base frame. The same matrix as n passes of Newton-Euler with a unit acceleration
     /// each, at a fraction of the work.
-    fn mass_matrix_at(&self, links: &[(M3, V3)], extra: Option<Inertial>, out: &mut [f64]) {
+    fn mass_matrix_at(&self, links: &[(M3, V3)], last: Inertial, out: &mut [f64]) {
         let n = self.len();
         scratch(n, |axes| {
-            scratch(n, |origins| scratch(n, |columns| self.mass_matrix_into(links, extra, out, axes, origins, columns)))
+            scratch(n, |origins| scratch(n, |columns| self.mass_matrix_into(links, last, out, axes, origins, columns)))
         });
     }
 
@@ -412,7 +471,7 @@ impl Chain {
     fn mass_matrix_into(
         &self,
         links: &[(M3, V3)],
-        extra: Option<Inertial>,
+        last: Inertial,
         out: &mut [f64],
         axes: &mut [V3],
         origins: &mut [V3],
@@ -428,10 +487,7 @@ impl Chain {
             let b = &self.bodies[k];
             axes[k] = mul(&rot, b.axis);
             origins[k] = pos;
-            let mut body = b.inertial;
-            if let (true, Some(payload)) = (k + 1 == n, extra) {
-                body = body.merged(&payload, &IDENTITY, [0.0; 3]);
-            }
+            let body = if k + 1 == n { last } else { b.inertial };
             let c = add(pos, mul(&rot, body.com));
             let turned = matmul(&matmul(&rot, &body.inertia), &transpose(&rot));
             for j in 0..=k {
@@ -454,14 +510,61 @@ impl Chain {
     /// The mass matrix (`mass_matrix`) and the torques at zero acceleration (velocity terms and gravity,
     /// `inverse_dynamics` with q'' = 0) at once, the links worked out once for both.
     pub fn dynamics(&self, q: &[f64], qd: &[f64], g: f64, extra: Option<Inertial>, mass: &mut [f64], bias: &mut [f64]) {
-        let n = self.len();
-        scratch(n, |links: &mut [(M3, V3)]| {
+        self.dynamics_with(q, qd, g, extra, mass, bias, &mut []);
+    }
+
+    /// `dynamics`, and every body's motion into `motions` where it has room for them (else empty).
+    #[allow(clippy::too_many_arguments)]
+    pub fn dynamics_with(
+        &self,
+        q: &[f64],
+        qd: &[f64],
+        g: f64,
+        extra: Option<Inertial>,
+        mass: &mut [f64],
+        bias: &mut [f64],
+        motions: &mut [BodyMotion],
+    ) {
+        let last = self.last(extra);
+        scratch(self.len(), |links: &mut [(M3, V3)]| {
             for (i, link) in links.iter_mut().enumerate() {
                 *link = self.link(i, q[i]);
             }
-            self.mass_matrix_at(links, extra, mass);
-            scratch(q.len(), |rest: &mut [f64]| self.newton_euler(links, qd, rest, g, extra, bias));
+            self.mass_matrix_at(links, last, mass);
+            scratch(q.len(), |rest: &mut [f64]| self.newton_euler(links, qd, rest, g, last, bias));
+            self.motions_at(links, qd, motions);
         });
+    }
+
+    /// Every body's motion at joints `q` and speeds `qd` (`BodyMotion`).
+    pub fn motions(&self, q: &[f64], qd: &[f64], out: &mut [BodyMotion]) {
+        scratch(self.len(), |links: &mut [(M3, V3)]| {
+            for (i, link) in links.iter_mut().enumerate() {
+                *link = self.link(i, q[i]);
+            }
+            self.motions_at(links, qd, out);
+        });
+    }
+
+    fn motions_at(&self, links: &[(M3, V3)], qd: &[f64], out: &mut [BodyMotion]) {
+        let mut on = BodyMotion { rot: IDENTITY, ..BodyMotion::default() };
+        for (i, out) in out.iter_mut().enumerate() {
+            let (b, (r, p)) = (&self.bodies[i], &links[i]);
+            let origin = add(on.origin, mul(&on.rot, *p));
+            let (velocity, acceleration) = on.at(origin);
+            let rot = matmul(&on.rot, r);
+            let axis = mul(&rot, b.axis);
+            // Along or about the joint's axis, which the body before it turns.
+            let (rate, turned) = (scale(axis, qd[i]), scale(cross(on.spin, axis), qd[i]));
+            on = if b.prismatic {
+                let (velocity, acceleration) = (add(velocity, rate), add(acceleration, scale(turned, 2.0)));
+                BodyMotion { rot, origin, axis, prismatic: true, velocity, acceleration, ..on }
+            } else {
+                let (spin, turning) = (add(on.spin, rate), add(on.turning, turned));
+                BodyMotion { rot, origin, axis, prismatic: false, spin, turning, velocity, acceleration }
+            };
+            *out = on;
+        }
     }
 
     /// Potential energy in gravity g: the sum of m g z of every centre of mass.
@@ -831,6 +934,24 @@ fn xml_elements(text: &str) -> Result<Vec<Element>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The rotation of a small vector by its series is Rodrigues' formula, 1 + sin a K + (1 - cos a) K^2 with the unit
+    /// axis' K, to the rounding (1 - cos a by 2 sin^2 (a / 2)), on both sides of the 0.01 rad where the two change over.
+    #[test]
+    fn a_small_rotation_is_rodrigues_formula() {
+        for a in [1e-9f64, 1e-5, 1e-3, 0.0099999, 0.0100001, 0.3] {
+            let n = [2.0 / 7.0, -3.0 / 7.0, 6.0 / 7.0];
+            let k = [[0.0, -n[2], n[1]], [n[2], 0.0, -n[0]], [-n[1], n[0], 0.0]];
+            let (k2, rot) = (matmul(&k, &k), exp(n.map(|v| v * a)));
+            for i in 0..3 {
+                for j in 0..3 {
+                    let one = if i == j { 1.0 } else { 0.0 };
+                    let by_hand = one + a.sin() * k[i][j] + 2.0 * (0.5 * a).sin().powi(2) * k2[i][j];
+                    assert!((rot[i][j] - by_hand).abs() < 3e-16, "{a} rad, {i}{j}: {} {by_hand}", rot[i][j]);
+                }
+            }
+        }
+    }
 
     /// A double pendulum in the x-z plane: two revolute joints about y, links 1 m and 0.5 m, point masses 2 kg and 1 kg at
     /// their ends, and a fixed tool 0.6 m from the elbow with 0.5 kg that merges into the second body.

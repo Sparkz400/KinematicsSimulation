@@ -215,8 +215,8 @@ fn motor_angles_no_pose_fits_give_the_pose_the_platform_takes() {
                     continue;
                 }
                 let misfit = |pose: &[f64]| -> f64 {
-                    let lengths = robot.rest_lengths(pose).unwrap();
-                    lengths.iter().zip(&free).map(|(l, f)| (l - f).powi(2)).sum::<f64>().sqrt()
+                    let spans = robot.spans(pose).unwrap();
+                    spans.iter().zip(&free).map(|(s, f)| (s.length - f).powi(2)).sum::<f64>().sqrt()
                 };
                 let best = misfit(&pose);
                 for axis in 0..n {
@@ -436,20 +436,20 @@ fn the_sag_softens_the_cable_by_ernsts_modulus() {
     let spans = robot.spans(&CENTRE).unwrap();
     let s = &spans[0];
     let (l, h) = (s.length / 1.01, 1e-7);
-    let (e, c) = (s.length - l, robot.sag(s));
+    let (e, c) = (s.length - l, s.sag);
     let t0 = robot.ea * e / l;
     assert!((t0 - 1000.0).abs() < 1e-9 * 1000.0);
     // c at the horizontal part of the straight span, 1.260952 m x 0.785495 = 0.990472 m, times l_f / L = 1.260952 /
     // 1.283539: 77.2386 N^3; T - 1000 N = c / (2 T^2) = 3.86193e-5 N.
     assert!((c - 77.2386).abs() < 2e-3, "{c}");
     assert!((sagged(t0, c) - 1000.0 - 3.86193e-5).abs() < 1e-9);
-    let pull = robot.drum_share(sagged(t0, c), t0, c, e, l);
+    let pull = robot.drum_share(sagged(t0, c), c, e, l);
     let energy = |l: f64| robot.spring_energy(s, l);
     assert!((pull + (energy(l + h) - energy(l - h)) / (2.0 * h)).abs() < 1e-5, "{pull}");
     // And slack by 1 % it still hangs: the drum's pull is the energy's derivative there too.
     let l = s.length * 1.01;
     let (e, t0) = (s.length - l, robot.ea * (s.length - l) / l);
-    let pull = robot.drum_share(sagged(t0, c), t0, c, e, l);
+    let pull = robot.drum_share(sagged(t0, c), c, e, l);
     assert!(pull > 0.0 && (pull + (energy(l + h) - energy(l - h)) / (2.0 * h)).abs() < 1e-6, "{pull}");
     // At rest the platform and the drums hold with the sagged tensions (the elastic model's equilibrium).
     let (mut state, mut torque) = (Vec::new(), vec![0.0; 4]);
@@ -560,10 +560,7 @@ fn the_sags_gradient_is_its_differences() {
             let Some(spans) = robot.spans(&pose) else { continue };
             for (k, s) in spans.iter().enumerate() {
                 let anchor = sub(s.exit, scale(s.u, s.straight));
-                let at = |p: V3| {
-                    let (length, straight, u, exit) = span(&robot.cables[k], robot.pulley, p).unwrap();
-                    robot.sag(&Span { length, straight, u, exit, b: s.b, dz: 0.0 })
-                };
+                let at = |p: V3| robot.sag(&span(&robot.cables[k], robot.pulley, p).unwrap());
                 let exact = robot.sag_gradient(k, s).unwrap();
                 let pull = s.length / (2.0 * robot.ea * 100.0);
                 for i in 0..3 {
@@ -578,6 +575,42 @@ fn the_sags_gradient_is_its_differences() {
     }
     println!("the closed form off the differences by {worst:e} N");
     assert!(worst < 1e-9, "{worst} N");
+}
+
+/// `forward`'s Newton slope against central differences of the residual over the twist (0.1 um, 0.1 urad): the same to
+/// 1e-6 of its largest entry, what the change of grad c leaves out (`wrench_slope`; 5e-5 N over a metre) being far below.
+#[test]
+fn the_wrench_slope_is_its_differences() {
+    for (entry, pose) in [(&PLANAR, &[0.2, 0.9][..]), (&SPATIAL, &[0.2, -0.1, 1.1, 0.05, -0.03, 0.08][..])] {
+        let robot = CableRobot::new(&entry.config()).unwrap();
+        let (n, m) = (robot.n(), robot.m());
+        let spans = robot.spans(pose).unwrap();
+        let free: Vec<f64> =
+            spans.iter().zip(robot.static_tensions(pose).unwrap()).map(|(s, t)| robot.free_for(s, t)).collect();
+        let still = vec![0.0; m];
+        let wrench = |pose: &[f64]| -> Vec<f64> {
+            let spans = robot.spans(pose).unwrap();
+            let t = robot.tensions(&spans, &still, &free, &still).platform;
+            let (a, pull) = (robot.structure(&spans), robot.sag_pull(&spans, &free, &t));
+            let weight = robot.cable_weight(&spans, Some(&free)).0;
+            (0..n).map(|r| (0..m).map(|k| a[r * m + k] * t[k]).sum::<f64>() + pull[r] - weight[r]).collect()
+        };
+        let slope = robot.wrench_slope(&spans, &free, &robot.tensions(&spans, &still, &free, &still).platform);
+        let largest = slope.iter().fold(0.0f64, |s, v| s.max(v.abs()));
+        assert!(largest > 1e3, "{slope:?}");
+        for c in 0..n {
+            let mut step = vec![0.0; n];
+            step[c] = 1e-7;
+            let up = wrench(&robot.moved(pose, &step));
+            step[c] = -1e-7;
+            let down = wrench(&robot.moved(pose, &step));
+            for r in 0..n {
+                let want = (up[r] - down[r]) / 2e-7;
+                let got = slope[r * n + c];
+                assert!((got - want).abs() < 1e-6 * largest, "{} {r} {c}: {got} against {want}", entry.id);
+            }
+        }
+    }
 }
 
 /// The cables' swing across themselves (effects.cable_inertia). Planar at the centre: each cable's straight span l_f

@@ -1,9 +1,12 @@
 //! What is needed to build and commission the machine: `tolerances`, `safety`, `stop`, `electrics`, `accuracy`, `performance`,
-//! `calibrate`, `measure` and `from-cad`.
+//! `calibrate`, `measure` and `from-cad`; and what the machine bears: `coupled-margins`, `strength` and `full-physics`.
 
-use super::{Args, Failure, io, judged, load_trace, machine_and_config, named_config, output, read, write_file};
+use super::{
+    Args, Failure, io, judged, load_trace, machine_and_config, named_config, output, read, text_and_configs, write_file,
+};
 use sim_components::finding::Findings;
 use sim_components::practice::{How, Study};
+use sim_components::provenance::Provenance;
 use sim_components::tolerances as fits;
 use sim_components::trace::{Trace, TraceError};
 use sim_components::{calibrate as calibration, measure as measuring, practice as commissioning, step};
@@ -25,7 +28,10 @@ fn tell(
     out.write_all(found.csv().as_bytes()).and_then(|()| out.flush()).map_err(io)?;
     found.note_texts(tr).iter().for_each(|line| eprintln!("{line}"));
     if let Some(path) = args.option("--report") {
-        let report = found.report(tr.tr(entry.key), tr);
+        let (_, text, _, named, cfg) = text_and_configs(args)?;
+        let resolved = sim_components::catalog::resolve(entry, &cfg)?;
+        let made = Provenance::of(entry, &text, &named, &resolved)?;
+        let report = found.report(tr.tr(entry.key), Some(&made), tr);
         write_file(path, &report.file(path, args.option("--lang").unwrap_or("en"))?)?;
     }
     if let (Some(path), Some(config)) = (args.option("--write"), config) {
@@ -47,6 +53,35 @@ pub(super) fn tolerances(args: &Args, tr: &Translations) -> Result<(), Failure> 
         seed: args.whole("--seed", 1, 0, 1_000_000_000)? as u64,
     };
     tell(args, entry, &fits::study(entry, &cfg, settings)?, None, tr)
+}
+
+/// `coupled-margins <machine>`: the stability of all motors' loops together at the cycle's poses (`sim_components::mimo`).
+pub(super) fn coupled_margins(args: &Args, tr: &Translations) -> Result<(), Failure> {
+    let (entry, cfg) = machine_and_config(args)?;
+    tell(args, entry, &sim_components::mimo::study(entry, &cfg)?, None, tr)
+}
+
+/// `strength <machine>`: struts, welds, bolts and the stand on the cycle's forces (`sim_components::strength`).
+pub(super) fn strength(args: &Args, tr: &Translations) -> Result<(), Failure> {
+    let (entry, cfg) = machine_and_config(args)?;
+    tell(args, entry, &sim_components::strength::study(entry, &cfg)?, None, tr)
+}
+
+/// `full-physics <machine>`: the cycle with every physical effect on against the config (`sim_components::full_physics`).
+pub(super) fn full_physics(args: &Args, tr: &Translations) -> Result<(), Failure> {
+    let (entry, text, _, named, cfg) = text_and_configs(args)?;
+    tell(args, entry, &with_full_physics(entry, &text, &named, &cfg)?, None, tr)
+}
+
+pub(super) fn with_full_physics(
+    entry: &MachineEntry,
+    text: &str,
+    named: &Config,
+    cfg: &Config,
+) -> Result<Findings, Failure> {
+    let made = Provenance::of(entry, text, named, &sim_components::catalog::resolve(entry, cfg)?)?;
+    let assumed: Vec<&str> = made.assumed.iter().map(|(key, ..)| key.as_str()).collect();
+    Ok(sim_components::full_physics::study(entry, cfg, &assumed)?)
 }
 
 /// `safety`, `stop --worst`, `electrics`, `accuracy --bands` and `performance <machine>`: one study of the machine as it is
@@ -93,7 +128,7 @@ pub(super) fn measure(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let machine = (entry.build)(&cfg)?;
     if let Some(folder) = args.option("--plan") {
         let runs = measuring::plan(entry, &cfg)?;
-        std::fs::create_dir_all(folder).map_err(|e| Failure("cli-error-io", format!("{folder}: {e}")))?;
+        sim_core::files::create_dir_all(folder).map_err(|e| Failure("cli-error-io", format!("{folder}: {e}")))?;
         for (name, bytes) in measuring::files(machine.as_ref(), &runs, tr) {
             write_file(&Path::new(folder).join(name).to_string_lossy(), &bytes)?;
         }
@@ -116,7 +151,7 @@ pub(super) fn measure(args: &Args, tr: &Translations) -> Result<(), Failure> {
 /// (`sim_machines::cad_machine`) the machine file `--out` and the meshes of its links beside it.
 pub(super) fn from_cad(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let path = args.positional(1).ok_or(Failure("cli-usage", String::new()))?;
-    let bytes = std::fs::read(path).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))?;
+    let bytes = sim_core::files::read(path).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))?;
     let model = step::read(&bytes, step::TOLERANCE_M).map_err(|e| Failure(e.key, format!("{path} {}", e.detail)))?;
     model.skipped.iter().for_each(|(key, what)| eprintln!("{}: {what}", tr.tr(key)));
     let Some(plan) = args.option("--plan") else {

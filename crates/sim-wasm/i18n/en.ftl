@@ -134,6 +134,7 @@ web-share-upload = A machine file opened here cannot be shared by link: save the
 web-share-changed = { $arg } value(s) changed from the default
 web-verdicts = Verdicts (as sim-cli verdicts)
 web-verdicts-csv = Save as CSV
+web-verdicts-source = Save what it was calculated with
 web-margin = Margin
 web-source = Limit from
 web-note = Note

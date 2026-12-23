@@ -4,7 +4,7 @@ What the simulator has been compared with, and what it has not.
 
 **The short version.** Every check below proves one of two things: that the equations are solved as documented, or that the catalogue data was read correctly. The independent implementations by other people (MuJoCo for the arms and the D3's mass split) can also catch a wrong equation for the model as documented. None proves that the parameters describe a real machine. The project has measured no machine of its own; one public measurement of a ball screw axis, made by ISW Stuttgart, is compared [below](#against-measured-data), and it is the only measured machine.
 
-All checks are automated tests. Run them with `cargo test --workspace`, or as [CONTRIBUTING.md](../CONTRIBUTING.md) does with cargo-nextest (the Python tests with pytest, see the CI workflow). The workspace has **3411 tests** (22 December 2026; the 2510 of the default run passed that day, the 901 slow and by-hand ones were not run then). At 1979 tests, in the final full run of 16 November 2026 (`cargo nextest run --workspace --cargo-profile quick --exclude sim-py --profile full`) 1920 of 1920 passed, the 29 OPC UA tests against the wall clock passed run one at a time, and the 30 long sweeps passed (see CONTRIBUTING.md); the Python tests are counted apart. Beside them: property tests (proptest) of every reader of untrusted input, fuzz targets in [`fuzz/`](../fuzz) run weekly by a workflow, and benchmarks per machine (`crates/sim-machines/benches/simulate.rs`, not run in CI).
+All checks are automated tests. Run them with `cargo test --workspace`, or as [CONTRIBUTING.md](../CONTRIBUTING.md) does with cargo-nextest (the Python tests with pytest, see the CI workflow). The workspace has **3411 tests** (22 December 2026; the 2510 of the default run passed that day, the 901 slow and by-hand ones were not run then). At 1979 tests, in the final full run of 16 November 2026 (`cargo nextest run --workspace --cargo-profile quick --exclude sim-py --profile full`) 1920 of 1920 passed, the 29 OPC UA tests against the wall clock passed run one at a time, and the 30 long sweeps passed (see CONTRIBUTING.md); the Python tests are counted apart. Beside them: property tests (proptest) of every reader of untrusted input, fuzz targets in [`fuzz/`](../fuzz) run weekly by a workflow, and benchmarks per machine (`crates/sim-machines/benches/simulate.rs`, run on main, which only warn) and a count of the work a simulated second of each machine takes (`crates/sim-machines/tests/work.rs`, on every pull request, which fails where it grows by more than a tenth).
 
 Test files, abbreviated in the tables:
 
@@ -1375,7 +1375,34 @@ Tests in [`sim-machines/tests/tolerances.rs`](../crates/sim-machines/tests/toler
 - **Not checked:** the standards' own texts of 2024 and the makers' breaker curves were not read, only public reprints; no performance level was compared with SISTEMA; all recordings and poses were simulated; no real machine has been matched or calibrated. Loss and warmth of a real cabinet were not
   measured. No STEP export of SolidWorks, NX or Inventor was read.
 
+## Hand calculations: strength
+
+Tests in [`strength.rs`](../crates/sim-components/src/strength.rs) and [`stand.rs`](../crates/sim-components/src/stand.rs).
+
+| Quantity | By hand or published | Simulated |
+| --- | --- | --- |
+| Rainflow of a repeating history | ASTM E1049-85, 5.4.5: ranges 3, 4, 7, 9 | the same |
+| Cycles endured, category 90, γ 1.15, 60 and 50 MPa; shear 100, 60 and 40 MPa | IDEA StatiCa's published example of EN 1993-1-9: 4 438 235, 10 200 230; 12 787 467, 97 104 831 | within 0.1 % |
+| Damage of its three blocks, normal and shear | 0.632, 0.148 | the same |
+| Johnson and Euler, aluminium 2024 | meet at a slenderness of 66.7 and half the yield stress (published); 5666.4 N, 97.2 kN by hand | within 0.1 % |
+| Preload of an M12 8.8, thread friction 0.14 | 41.9 kN (table of VDI 2230 as Bossard prints it) | 41.98 kN |
+| A strut, a seam and a flange over two samples of a load | each share worked out in the test | within 0.2 % |
+| A post in a frame | Euler's load | see `a_post_buckles_at_eulers_load` |
+
+## Hand calculations: all loops together
+
+Tests in [`mimo.rs`](../crates/sim-components/src/mimo.rs) and [`full_physics.rs`](../crates/sim-machines/tests/full_physics.rs) of sim-machines.
+
+| Quantity | By hand or published | Simulated |
+| --- | --- | --- |
+| Spinning satellite (each loop alone has endless gain margin) | α = 0.099751 | the same |
+| Two coupled loops | eigenvalues of L; peak of T 1.3416, 43.88°, 2.499 dB | the same |
+| Two loops that turn each other, each alone stable at any gain | unstable from a coupling of 1; at 0.9 all gains +1.830 dB | the same |
+| Belt axis, one motor | peak of S, phase and gain margin of its single loop, measured by `margins` | within 1 %, 0.5°, 0.2 dB |
+
 ## What is not validated
+
+- **Strength and margins of a real machine.** No part has been tested to failure and no loop's disk margin measured on a drive.
 
 - **The delta picker D3's geometry, masses and stiffnesses.** Autonox keeps them behind a registration; the arm lengths are scaled from Williams' estimate of an ABB IRB 360, the masses estimated. Its cycle time is compared with ABB's and Omron's printed figures, not asserted (they round the corners and run faster). Its forearms are rigid rods (their spin about their own axis with an estimated inertia), its upper arms' bending stiffnesses (in and out of their planes) estimates for a carbon tube; neither is compared with a measured delta.
 - **The overhead crane against a real crane.** No crane has been measured: its masses, the rope's EA and damping, the
@@ -1463,7 +1490,7 @@ does not say whether a fit lies inside them. The model's first mode is taken at 
 the position of each frequency response. The contribution form and guide have not been used by anyone outside the
 project yet. The report's texts are in English only.
 
-**Warm-started kinematics (16 November 2026).** The hexapod's and the platform on cranks' dynamics start Newton's forward kinematics from the pose at the nearest point of a grid of joint positions (1 mm of leg, 1 mrad of crank), and the cable robots' elastic `forward` from the pose and Jacobian at the nearest point of a 1 mm grid of free lengths, for speed; the pose is a function of the joints alone, not of what was called before (an earlier version started from the last call's pose, which made a run, its replay and an analysis with and without its effect views differ at the rounding, and a fit of a trace onto its own run diverge) (see the [mechanisms](mechanisms.md)). The tests `the_default_cycle_keeps_its_figures` (hexapod, platform on cranks) and `the_default_cycles_keep_their_figures` (both cable robots) compare each motor's peak and RMS torque, the energy it drew and fed back, and the tool's path, tracking and angle errors over the default cycle with the figures recorded before. The cable robots' moved by up to 1.5e-5. The hexapods' moved by up to 1.1e-4, about as far as moving only Newton's start by 1e-9 to 1e-7 m in the old code moved them (up to 7e-5): the closed loop amplifies rounding-level changes of the pose that far. The tests allow 1e-3, also for other platforms, whose maths library rounds sine and arc tangent differently in the last bit; that difference was not measured (no Linux run here). Not checked: that the warm start converges to the same pose far from the default cycle (it falls back to the old start where it does not converge).
+**Warm-started kinematics (16 November 2026; 23 December 2026).** The dynamics of the hexapod, the platform on cranks and the tripod start Newton's forward kinematics from the pose at the nearest point of a grid of joint positions (1 mm of leg, 1 mrad of crank), that of the four-arm delta from a grid of 1 mrad of its arms, and step with the inverse kept from there while each step shrinks the miss a hundredfold; the cable robots' `forward` starts from the box's centre at every call. Beside that every one of them keeps the last pose found and gives it again for the same joints to the bit. Both are functions of the joints alone, not of what was called before (an earlier version started from the last call's pose, which made a run, its replay and an analysis with and without its effect views differ at the rounding, and a fit of a trace onto its own run diverge) (see the [mechanisms](mechanisms.md); `the_pose_does_not_depend_on_what_was_asked_before` on both hexapods, `the_pose_depends_on_the_elbows_alone_not_on_what_was_asked_before` on the four-arm delta). The tests `the_default_cycle_keeps_its_figures` (hexapod, platform on cranks) and `the_default_cycles_keep_their_figures` (both cable robots) compare each motor's peak and RMS torque, the energy it drew and fed back, and the tool's path, tracking and angle errors over the default cycle with the figures recorded before the grid. On 16 November the hexapods' moved by up to 1.1e-4, about as far as moving only Newton's start by 1e-9 to 1e-7 m in the old code moved them (up to 7e-5): the closed loop amplifies rounding-level changes of the pose that far. The tests allow 1e-3, also for other platforms, whose maths library rounds sine and arc tangent differently in the last bit; that difference was not measured (no Linux run here). Not checked: that the warm start converges to the same pose far from the default cycle (where the start from the grid does not converge, the one from the centre is taken, on the four-arm delta that from the trilateration).
 
 **Catalogue data.** Cross-checks find values in the wrong row or column. They cannot find a number misread into another plausible number where nothing ties it to a second value. The misprints found are listed in the [catalogue](catalogue.md#misprints-and-inconsistencies-found-in-the-vendor-documents) document; there may be more.
 
@@ -1485,7 +1512,9 @@ the grid's.
 runner and was never run on a Mac; its FMU binary is not run by `check_fmu.py`, which runs on Linux. The attestations
 and `SHA256SUMS` were not produced by a real release before 1.0.0 was tagged. The benchmark check
 (`.github/workflows/bench.yml`) compares each run on main with the one before, on shared runners that differ by 10 to
-20 % between runs: it warns only, and a slowdown spread over several pushes of under 15 % each is never warned about.
+20 % between runs: it warns only, and a slowdown spread over several pushes of under 15 % each is never warned about there. The count of
+work on every pull request (`crates/sim-machines/tests/work.rs`) does see it, but not what costs time without running
+more code or allocating more: slower instructions, cache misses, a library's own work.
 
 **Indexing tables** (`geneva-drive`, `cam-indexer`). The Geneva and modified-sine kinematics are checked against the
 textbook formulas, not against a measured indexer; every mass, inertia, stiffness, play and rating is an estimate. The

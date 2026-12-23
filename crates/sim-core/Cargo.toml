@@ -9,6 +9,8 @@ publish = false
 [dependencies]
 toml.workspace = true
 serde.workspace = true
+# Brings an older file up to date with its comments kept (`upgrade`).
+toml_edit.workspace = true
 
 [lints]
 workspace = true

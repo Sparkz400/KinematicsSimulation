@@ -100,7 +100,9 @@ impl TaskForm {
             return Task::parse(&self.text()).map_err(|e| ("ui-design-bad-task", e));
         }
         let bytes = std::fs::read(file).map_err(|e| ("ui-file-unreadable", format!("{file}: {e}")))?;
-        Task::parse(&sim_components::import::decode(&bytes)).map_err(|e| ("ui-file-line", format!("{file}: {e}")))
+        let text = sim_components::import::decode(&bytes);
+        let text = sim_core::upgrade::read(sim_core::upgrade::Kind::Task, text, file);
+        Task::parse(&text).map_err(|e| ("ui-file-line", format!("{file}: {e}")))
     }
 }
 

@@ -18,6 +18,7 @@ use sim_components::fallen::Fallen;
 use sim_core::FaultPart;
 
 /// The arm as built: what the failures are worked out from.
+#[derive(Clone)]
 struct Healthy {
     chain: Chain,
     moving: Chain,
@@ -29,6 +30,7 @@ struct Healthy {
 }
 
 /// The arm before the break, bent links and all: what the inverse kinematics and the falling piece are of.
+#[derive(Clone)]
 struct Whole {
     chain: Chain,
     moving: Chain,
@@ -44,6 +46,7 @@ struct LinkState {
     through: bool,
 }
 
+#[derive(Clone)]
 pub(super) struct Failures {
     bend_angle: f64,
     crack_left: f64,

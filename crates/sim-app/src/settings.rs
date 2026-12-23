@@ -6,9 +6,6 @@
 use crate::model::Message;
 use std::path::{Path, PathBuf};
 
-/// The file's layout; a file of another one is ignored, not guessed at.
-const VERSION: i64 = 1;
-
 /// The values kept; `None` where the file has none (a first start), so that the default shows.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Settings {
@@ -35,10 +32,13 @@ pub struct Settings {
 impl Settings {
     /// The settings in `text`; a text that is no TOML, or of another version of the file, is refused.
     pub fn parse(text: &str) -> Result<Self, Message> {
+        use sim_core::upgrade::{Kind, upgrade};
+        let upgraded = upgrade(Kind::Settings, text).map_err(|e| match e {
+            sim_core::ConfigError::Parse(e) => ("ui-settings-ignored", e),
+            _ => ("ui-settings-outdated", String::new()),
+        })?;
+        let text = upgraded.as_ref().map_or(text, |(text, _)| text);
         let table = text.parse::<toml::Table>().map_err(|e| ("ui-settings-ignored", e.message().to_string()))?;
-        if table.get("version").and_then(toml::Value::as_integer) != Some(VERSION) {
-            return Err(("ui-settings-outdated", String::new()));
-        }
         let text = |key: &str| table.get(key).and_then(toml::Value::as_str).map(str::to_string);
         let flag = |key: &str| table.get(key).and_then(toml::Value::as_bool);
         let number = |key: &str| table.get(key).and_then(toml::Value::as_float).filter(|x| x.is_finite() && *x >= 0.0);
@@ -68,7 +68,7 @@ impl Settings {
 
     pub fn to_text(&self) -> String {
         let mut table = toml::Table::new();
-        table.insert("version".into(), VERSION.into());
+        table.insert("version".into(), sim_core::upgrade::Kind::Settings.current().into());
         let strings = [
             ("language", &self.lang),
             ("quality", &self.quality),

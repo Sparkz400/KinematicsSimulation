@@ -15,6 +15,7 @@ crate-type = ["cdylib"]
 [dependencies]
 sim-core.workspace = true
 sim-components.workspace = true
+sim-build.workspace = true
 sim-machines.workspace = true
 # The FMU export, as sim-cli has it (`fmu`).
 sim-fmi = { path = "../sim-fmi" }

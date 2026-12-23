@@ -22,7 +22,7 @@ mod other_motors;
 pub use other_motors::{Circuit, induction_circuit, motor_kind, other_motor_articles};
 mod own;
 mod parts;
-pub use parts::{Part, parts_list};
+pub use parts::{Part, parts_list, used_rows};
 mod profiles;
 pub use profiles::{ALUMINIUM_E, ALUMINIUM_G, Profile, profile, profiles};
 
@@ -150,6 +150,11 @@ fn table_names() -> impl Iterator<Item = &'static str> {
     TABLES.iter().map(|(name, _)| *name).chain(LOADED.get().map_or(&[][..], |l| &l.more).iter().copied())
 }
 
+/// Every table with its text, the manifest with them.
+pub fn texts() -> impl Iterator<Item = (&'static str, &'static str)> {
+    table_names().map(|name| (name, table(name)))
+}
+
 /// The supplies a motor can be named for: `SUPPLIES`, and those of the company's own makers.
 pub fn supplies() -> &'static [&'static str] {
     LOADED.get().map_or(SUPPLIES, |l| &l.supplies)
@@ -180,7 +185,7 @@ pub fn use_directories(dir: Option<&std::path::Path>, own: Option<&std::path::Pa
     let mut texts: Vec<(&'static str, String)> = Vec::new();
     if let Some(dir) = dir {
         let read = |name: &str| {
-            std::fs::read_to_string(dir.join(name))
+            sim_core::files::read_to_string(dir.join(name))
                 .map_err(|e| ConfigError::Part("error-catalog-read", format!("{}: {e}", dir.join(name).display())))
         };
         let manifest: toml::Table = read("catalog.toml")?

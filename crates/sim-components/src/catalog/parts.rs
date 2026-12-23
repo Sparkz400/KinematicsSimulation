@@ -155,6 +155,32 @@ pub fn parts_list(entry: &MachineEntry, named: &Config, resolved: &Config) -> Re
     Ok(lines)
 }
 
+/// The rows of the catalogue that `list` names, as tables of their own: the notes and the header of each, and the parts'
+/// rows; of a motor and a drive every table's that has the part number (its shaft, its thermal data).
+pub fn used_rows(list: &[Part]) -> Vec<(&'static str, String)> {
+    let is = |p: &Part, r: &Row| match p.kind {
+        "gearbox" => gearbox_name(r) == p.name.strip_suffix("-r").unwrap_or(&p.name),
+        "belt" => p.name.starts_with(&format!("{}-", r["profile"])),
+        "beam" | "profile" => r["profile"] == p.name,
+        _ => r.get("size").is_some_and(|size| format!("{}-{size}", r["series"]) == p.name),
+    };
+    let used = |name: &str, r: &Row| {
+        list.iter().any(|p| r.get("part_number") == Some(&p.name.as_str()) || (p.table == name && is(p, r)))
+    };
+    let mut out = Vec::new();
+    for (name, text) in super::texts().filter(|(name, _)| name.ends_with(".csv")) {
+        let lines = text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty());
+        let (header, body) = (lines.clone().take(1), lines.skip(1));
+        let kept: Vec<&str> = body.zip(rows(text)).filter(|(_, r)| used(name, r)).map(|(line, _)| line).collect();
+        if !kept.is_empty() {
+            let notes = text.lines().filter(|l| l.starts_with('#'));
+            let all = notes.chain(header).chain(kept);
+            out.push((name, all.fold(String::new(), |all, line| all + line.trim_end() + "\n")));
+        }
+    }
+    out
+}
+
 /// The catalogue table a part is in, and whether its row there is of the company's own. The Siemens motors have a table for the S120 and one for the other supplies.
 fn table_of(kind: &str, name: &str, supply: &str) -> (&'static str, bool) {
     let size = |r: &Row| format!("{}-{}", r["series"], r["size"]);

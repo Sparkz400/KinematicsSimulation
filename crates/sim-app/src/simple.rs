@@ -808,7 +808,7 @@ pub fn make_it_work(entry: &MachineEntry, cfg: &Config, offer: &Offer, progress:
         ["motor-", "drive-", "dc-link-", "braking-", "line-module-"].iter().any(|p| check.starts_with(p))
     };
     let supply = Parts::of(&config).map_err(refused)?.supply.to_string();
-    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let cores = sim_components::analysis::threads();
     let search_s = one_run_s * (catalog::motor_articles_for(&supply).len() / cores + 1) as f64;
     if !failed.is_empty() && failed.iter().all(of_drives) && search_s < SEARCH_S {
         let found = catalog::search(entry, &config, &[supply.as_str()], &|_| true, &catalog::Options::default());

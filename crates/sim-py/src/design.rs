@@ -9,6 +9,7 @@ use sim_components::order::{self, Goal, Grid};
 use sim_components::synthesis::{self, Effort, Parts, Proposal, roles};
 use sim_components::task::Task;
 use sim_components::why::{Change, Standing, answer as why_answer};
+use sim_core::upgrade::{self, Kind};
 use sim_core::{Config, ConfigError, MachineEntry};
 use sim_machines::{LANGUAGES, MACHINES, translations};
 use std::sync::Mutex;
@@ -514,7 +515,9 @@ pub(super) fn design(
     lang: &str,
 ) -> PyResult<Py<PyDict>> {
     language(lang)?;
-    let task = Task::parse(task).map_err(PyValueError::new_err)?;
+    let task = upgrade::read(Kind::Task, task.to_string(), "task");
+    let task = Task::parse(&task).map_err(PyValueError::new_err)?;
+    super::warn_upgrades(py)?;
     let supply = *supplies().iter().find(|s| **s == supply).ok_or_else(|| {
         PyValueError::new_err(format!("no supply of the catalogue: {supply}; known: {}", supplies().join(", ")))
     })?;
@@ -613,7 +616,9 @@ pub(super) fn project_check(
         }
         None => Err("no file is read here".to_string()),
     };
-    let found = Project::parse(project, &resolve, &file).map_err(PyValueError::new_err)?;
+    let project = upgrade::read(Kind::Project, project.to_string(), "project");
+    let found = Project::parse(&project, &resolve, &file).map_err(PyValueError::new_err)?;
+    super::warn_upgrades(py)?;
     let checked = py.detach(|| found.check());
     let rows = pyo3::types::PyList::empty(py);
     for (v, c) in found.variants.iter().zip(&checked) {
@@ -700,7 +705,9 @@ pub(super) fn line(
         }
     };
     let out = PyDict::new(py);
-    let mut line = Line::parse(text, &resolve).map_err(PyValueError::new_err)?;
+    let text = upgrade::read(Kind::Line, text.to_string(), "line");
+    let mut line = Line::parse(&text, &resolve).map_err(PyValueError::new_err)?;
+    super::warn_upgrades(py)?;
     if size {
         let (tried, best) = py.detach(|| line.size(&resolve)).map_err(PyValueError::new_err)?;
         let rows = PyDict::new(py);

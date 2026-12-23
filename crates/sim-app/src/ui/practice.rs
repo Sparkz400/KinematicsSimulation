@@ -85,6 +85,16 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
     settings(ui, model, "tolerances", actions);
     run(ui, model, ViewJob::Tolerances, "ui-practice-tolerances-run", actions);
     result(ui, model, ViewJob::Tolerances, form, actions);
+    for (kind, title, name) in [
+        (ViewJob::CoupledMargins, "mimo-title", "mimo"),
+        (ViewJob::Strength, "strength-title", "strength"),
+        (ViewJob::FullPhysics, "full-title", "full"),
+    ] {
+        ui.separator();
+        head(ui, model, title, &format!("ui-practice-{name}-hint"));
+        run(ui, model, kind, &format!("ui-practice-{name}-run"), actions);
+        result(ui, model, kind, form, actions);
+    }
 }
 
 fn head(ui: &mut Ui, model: &Model, title: &str, hint: &str) {

@@ -283,7 +283,8 @@ fn the_steady_friction_of_a_rising_platform_is_the_hand_calculated_one() {
 
 /// The default cycle's figures as they were before the speed work of 16 November 2026, recorded then on Windows, when
 /// the dynamics' forward kinematics started Newton from home at every call. Now it starts from the nearest point of a
-/// grid of leg lengths (`warm_pose`), so the pose depends on the legs alone and not on the last call, and stops within the same 1e-13 m, a change at the rounding of the pose; the closed loop amplifies
+/// grid of leg lengths (`place`), so the pose depends on the legs alone and not on the last call, a change at the
+/// rounding of the pose; the closed loop amplifies
 /// such changes: moving only Newton's start from home by 1e-9 to 1e-7 m in the old code moved these figures by up to
 /// 7e-5 (the energy motor 2 fed back), the peak torques by up to 3e-6, the path errors by up to 7e-5. The warm start
 /// moved them by up to 1.1e-4 (motor 1's peak torque), the rest by up to 2.4e-5. Another platform's maths library,
@@ -492,4 +493,45 @@ fn a_sweep_that_tips_the_platform_over_is_refused_not_nan() {
     let both = frequency_sweep(&ENTRY, &cfg, 0, &[1.0, 20.0], 1.5).unwrap();
     assert!(both.len() == 1 && both[0].frequency == 20.0, "{both:?}");
     assert_eq!(left_out(&[1.0, 20.0], &both).as_deref(), Some("1.00 Hz"));
+}
+
+/// The acceleration worked out in the platform's twist is the one of the joints' own equation, M q'' + h = f solved with
+/// `dynamics`' M and h, to 1e-9 of it: off centre, turned and moving, with the payload and without.
+#[test]
+fn the_acceleration_in_the_twist_is_the_one_of_the_joints_equation() {
+    let mut mech = mechanism(&ENTRY.config());
+    let mut q = [0.0; 6];
+    assert!(mech.geo.inverse(&[0.03, -0.02, 0.5, 0.06, -0.04, 0.08], &mut q));
+    let (qd, force) = ([0.1, -0.08, 0.05, 0.12, -0.1, 0.03], [400.0, -250.0, 90.0, 310.0, -120.0, 55.0]);
+    for share in [0.0, 1.0] {
+        mech.set_payload_share(share);
+        let (mut mass, mut bias, mut acc) = ([0.0; 36], [0.0; 6], [0.0; 6]);
+        mech.dynamics(&q, &qd, &mut mass, &mut bias);
+        assert!(mech.accelerate(&q, &qd, &force, &mut acc));
+        for i in 0..6 {
+            let held = (0..6).map(|c| mass[i * 6 + c] * acc[c]).sum::<f64>() + bias[i];
+            assert!((held - force[i]).abs() < 1e-9 * 400.0, "joint {i}, payload {share}: {held} against {}", force[i]);
+        }
+    }
+}
+
+/// The pose is a function of the joints alone, to the bit: a mechanism asked at other joints before, over the grid of
+/// Newton's starts and far off, gives what a fresh one gives.
+#[test]
+fn the_pose_does_not_depend_on_what_was_asked_before() {
+    let (cfg, mut q) = (ENTRY.config(), [0.0; 6]);
+    let used = mechanism(&cfg);
+    assert!(used.geo.inverse(&[0.03, -0.02, 0.5, 0.06, -0.04, 0.08], &mut q));
+    let pose = |mech: &Hexapod, q: &[f64]| {
+        let mut tool = [0.0; 6];
+        mech.forward(q, &mut tool);
+        assert!(tool.iter().all(|v| v.is_finite()));
+        tool.map(f64::to_bits)
+    };
+    for k in 0..40 {
+        let at: [f64; 6] = std::array::from_fn(|i| q[i] + 4.7e-4 * ((k * (i + 3)) % 17) as f64);
+        pose(&used, &at);
+        pose(&used, &q.map(|v| v + 0.02));
+        assert_eq!(pose(&used, &at), pose(&mechanism(&cfg), &at), "step {k}");
+    }
 }

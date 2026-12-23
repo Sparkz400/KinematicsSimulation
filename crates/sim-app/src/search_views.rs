@@ -21,7 +21,7 @@ use sim_components::stand::{Choice, beam_choices, stand_choices};
 use sim_components::synthesis::{Proposal, judge};
 use sim_components::why::{self, Answer};
 use sim_components::{Command, Sim};
-use sim_core::{Config, ConfigError, MachineEntry, Translations};
+use sim_core::{Config, ConfigError, MachineEntry, Translations, upgrade};
 use sim_machines::MACHINES;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
@@ -149,7 +149,7 @@ fn duty_mix(entry: &MachineEntry, config: &Config, text: &str) -> Result<Vec<(Co
             .filter(|w: &f64| *w > 0.0 && w.is_finite())
             .ok_or_else(|| ("ui-search-bad-duty", part.to_string()))?;
         let bytes = std::fs::read(file).map_err(|e| ("ui-file-unreadable", format!("{file}: {e}")))?;
-        let text = sim_components::import::decode(&bytes);
+        let text = upgrade::read(upgrade::Kind::Config, sim_components::import::decode(&bytes), file);
         let cfg = sim_components::load_config(entry, &text).map_err(refused)?;
         out.push((catalog::resolve(entry, &cfg).map_err(refused)?, weight));
     }
@@ -318,8 +318,8 @@ pub fn compare(entry: &'static MachineEntry, config: &Config, inputs: &Inputs) -
     let s = &inputs.search;
     let file = s.task_file.trim();
     let bytes = std::fs::read(file).map_err(|e| ("ui-file-unreadable", format!("{file}: {e}")))?;
-    let task =
-        Task::parse(&sim_components::import::decode(&bytes)).map_err(|e| ("ui-file-line", format!("{file}: {e}")))?;
+    let text = upgrade::read(upgrade::Kind::Task, sim_components::import::decode(&bytes), file);
+    let task = Task::parse(&text).map_err(|e| ("ui-file-line", format!("{file}: {e}")))?;
     let ids: Vec<&str> = s.machines.split(',').map(str::trim).filter(|id| !id.is_empty()).collect();
     let machines: Vec<(&MachineEntry, Config)> = if ids.is_empty() {
         vec![(entry, config.clone())]
@@ -526,12 +526,13 @@ pub fn move_map(entry: &MachineEntry, config: &Config, m: &MapInputs, progress: 
 /// (no new run starts then).
 pub(crate) fn on_cores<T: Send>(count: usize, progress: &Progress, work: impl Fn(usize) -> T + Sync) -> Option<Vec<T>> {
     progress.total.fetch_add(count, Relaxed);
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(count.max(1));
+    let threads = sim_components::analysis::threads().min(count.max(1));
     let next = std::sync::atomic::AtomicUsize::new(0);
     let mut out: Vec<(usize, T)> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..threads)
             .map(|_| {
                 scope.spawn(|| {
+                    crate::threads::give_way();
                     let mut done = Vec::new();
                     loop {
                         let k = next.fetch_add(1, Relaxed);
@@ -586,6 +587,9 @@ pub enum ViewJob {
     Performance,
     Measure,
     Calibrate,
+    CoupledMargins,
+    Strength,
+    FullPhysics,
     /// The STEP file of `Inputs::cad_file` (`cad::read`).
     Cad,
 }
@@ -636,6 +640,8 @@ pub struct Views {
     /// The CAD file being made into a machine, and whether the 3D view shows it in place of the machine.
     pub cad: Option<CadWork>,
     pub cad_shown: bool,
+    /// The machine file being written from it (`Model::build_cad`).
+    pub cad_build: Option<Job<String>>,
     /// The profiles, true for the beam's, else the stand's.
     pub profiles: Option<(Config, bool, Vec<Choice>)>,
     /// The machine elements of a kind (`catalog::ELEMENTS`), tried on the cycle.
@@ -700,7 +706,10 @@ impl Views {
             | ViewJob::Accuracy
             | ViewJob::Performance
             | ViewJob::Measure
-            | ViewJob::Calibrate => crate::practice::study(kind, entry, &config, &inputs.practice)
+            | ViewJob::Calibrate
+            | ViewJob::CoupledMargins
+            | ViewJob::Strength
+            | ViewJob::FullPhysics => crate::practice::study(kind, entry, &config, &inputs.practice)
                 .map(|(findings, found)| Done::Studied(Box::new((findings, found, inputs.practice.clone())))),
             ViewJob::Cad => crate::cad::read(inputs.cad_file.trim()).map(|work| Done::Cad(Box::new(work))),
             ViewJob::Project => crate::project::check(&inputs.project).map(|found| Done::Project(Box::new(found))),

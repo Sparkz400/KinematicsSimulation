@@ -110,7 +110,7 @@ Rules that are easy to trip over:
 - A config file may only have keys that the machine's default config has: a misspelt key is refused (`Configuration has a value this machine does not know: mass.cariage_kg`). The exceptions are `[bounds]`, which has its own check, and `ratings.pulley_max_torque_nm`.
 - Numbers are checked when a config is read. NaN and infinity are refused for every value, a negative number where the quantity cannot be negative (a payload, a damping, a backlash, the belt pretension), and a start pose outside the axis ranges. The message names the key: `Configuration value is out of range: gearbox.backlash_rad`.
 - A failure prints one line on the error stream and exits with code 2.
-- `sim-cli help` lists the commands, one to a line, in the language of `--lang`; `sim-cli help COMMAND` (or `sim-cli COMMAND --help`) prints the options of one command, `sim-cli help options` those every command takes, `sim-cli help paths` the path file formats and `sim-cli help units` the units of the columns. A call with wrong or missing arguments names the help of its command. `sim-cli --version` (or `-V`) prints the version.
+- `sim-cli help` lists the commands, one to a line, in the language of `--lang`; `sim-cli help COMMAND` (or `sim-cli COMMAND --help`) prints the options of one command, `sim-cli help options` those every command takes, `sim-cli help paths` the path file formats and `sim-cli help units` the units of the columns. A call with wrong or missing arguments names the help of its command. `sim-cli --version` (or `-V`) prints the version and the git commit.
 - Exit codes: 0 when the command ran and everything it judged passes, 1 when it ran and printed a failing row (`FAIL` in the result column of `verdicts`, `margins`, `report`'s checks, `replay --tolerance` and `fit --within`, or among the verdicts `stop` and `accuracy` print on the error stream), 2 for a usage or config error. The table is printed in full before the code is 1, so a script can read the rows and test the code. The overhead crane's default config fails `residual-sway` on purpose, so `verdicts` exits 1 on it.
 - A result that is not finite (an unstable loop gives `inf` or `nan`, and so does a winding that heats up without end) is named on the error stream after the table: run `sim-cli margins MACHINE` to measure the loops.
 - If the axis limits ask more of a motor than the drive data allows, commands that start a simulation directly (`run`) print a warning on the error stream and carry on:
@@ -122,6 +122,31 @@ Rules that are easy to trip over:
   ```
 
   The check compares the motor speed at the highest axis speeds with `drive.rated_speed_rad_s`, and the rigid-model torque at the highest axis accelerations with `drive.peak_torque_nm`, for every combination of axis directions.
+
+### Where does this result come from?
+
+Six months later nobody knows which config a table was made from. So the program writes it down:
+
+- Beside `--out result.csv` lies `result.csv.source.toml`: the program's version and git commit (`modified = true` if its source had been changed
+  since), the command, the SHA-256 of the config's values and of the catalogue, every value that is an estimate or a placeholder, and the
+  effects that were off. A report has the same on a page of its own.
+- `sim-cli --version` prints the commit. A program built without git says so.
+- `sim-cli bundle result.zip verdicts t-gantry --config mine.toml` runs a command and packs everything into one zip (or folder): the files it read, the config
+  with the catalogue's parts put in, the catalogue rows used, and the results.
+- `sim-cli rerun result.zip` runs it again and says for each result whether the figures are the same: exit code 1 if one differs, with how many
+  values and by how much at most. If the program or catalogue is another one than then, it says so. The run is held to the bundle's own folder: a
+  full path, a drive, a network path, `..` out of it or a link is refused before anything is opened, wherever the name stands. So is a bundle
+  with a `.toml` or `.json` that cannot be read.
+- `bundle` lists every file it takes in. Look through the list before you pass the bundle on, above all if the config came from someone else: a
+  file it names goes with it.
+- A file named by the config that is larger than 100 MB, or is no regular file, is not hashed; the result says so (`not_hashed`).
+
+### An older config file
+
+A file of an older version is read as this version writes it. Every change is named, for instance
+`An older file, a value has a new name: mine.toml: tool_gearbox -> gearbox.4`. Effects and values that did not exist yet are set so that the
+simulation does what it did before. `sim-cli upgrade mine.toml` writes the file in its new form with your comments, `--out OTHER` to another file.
+That holds for configs, machine files, tasks, projects, lines and the app's settings. A file from a newer version is refused: update the program.
 
 ## Size a motor for a cycle
 
@@ -726,6 +751,50 @@ alone if the balancer fails.
 
 A `[payload.product]` says how tall and wide the product is; the verdicts `product-tip` and `product-slip` say whether it stays put.
 
+### Do rods, welds and bolts hold?
+
+Say in the config which signal loads which part, and every run judges it:
+
+```toml
+[strength]
+fatigue_safety_factor = 1.35         # [estimate]
+
+[[strength.weld]]
+id = "bracket"
+force = "axis.x.guide_load"              # a signal of your machine
+area_m2 = 4.0e-4
+detail_category_pa = 40e6            # [estimate] from the table of your standard
+
+[[strength.bolt]]
+id = "gearbox flange"
+size = "M8"
+grade = "8.8"
+count = 4
+axial = "axis.x.guide_load"
+thread_friction = 0.12               # [estimate]
+tightening_factor = 1.6
+load_factor = 0.2                    # [estimate]
+settling_loss_n = 1500.0             # [estimate]
+```
+
+`sim-cli strength MACHINE --config FILE` lists every strut, weld and bolt and the members of a `[stand]`: buckling, yielding, fatigue
+over `ratings.required_life_h`, the joint opening or slipping. Each figure is the share of what the part bears; over 1 it fails. A share of 0
+for fatigue means that no swing of the cycle is large enough to count.
+
+```text
+$ sim-cli strength single-axis --config mine.toml
+quantity,of,value,standard_error,unit,limit,result
+weld-fatigue,bracket,0.000000e0,,,1.000000e0,ok
+bolt-stress,gearbox flange,8.226566e-1,,,1.000000e0,ok
+bolt-opening,gearbox flange,1.160313e-3,,,1.000000e0,ok
+bolt-fatigue,gearbox flange,2.471777e-4,,,1.000000e0,ok
+```
+
+`verdicts`, the report and the app's checks show the worst part of each. All keys are in the
+[config reference](config-reference.md#strength), the formulas and what they leave out in the [model reference](model-reference.md#strength).
+In the app: tab Commissioning; in Python `strength`, over MCP `strength_of_parts`. It is a layout check: the proof for a certificate has
+conditions a program cannot see, such as how the weld is made and tested.
+
 ### A customer's project, and the offer
 
 A project is a folder with a `project.toml`: what the customer asked for, the machines tried for it, how far each has got, and what
@@ -1032,6 +1101,23 @@ Limits for this task:
 - The bounds are themselves estimates. In the default configs only friction, damping, stiffness, pretension, ripple and gearbox efficiency are bounded, not the masses, inertias and backlash.
 - Where a bound changes a rating (the EXCT-30 config bounds its DC link ratings), the `limit` column still shows the nominal limit.
 - A bound on a key that the config does not have is refused. So is a pair where low is above high.
+
+### With everything the real machine does
+
+Many effects are off in the shipped configs, so that a first run is fast and simple: warm magnets, sensor noise, the bus's delay, a base that
+gives way, a brake that needs time. `sim-cli full-physics MACHINE` switches on every one the config has values for and shows the cycle before and
+after:
+
+- one row per verdict and main figure, `before` and `value`; `note` says which verdict fails now (`full-fails-now`) or passes now;
+- then one row per effect (`full_effect_share`), the strongest first (on the T-gantry, for one, the gearbox's drag, then the beam's sag; its
+  belt span's resonance is a check that then fails): how much of a limit it uses up alone, and which check moves most. The
+  shares do not add up to the whole change, since effects act on each other;
+- on the error stream what could not be switched on and why (another effect excludes it, a value is missing, the machine refuses it), and
+  which of the effects rest on estimates. Read those before you trust a verdict that has flipped.
+
+What is a choice and not physics stays as the config has it: input shaping, corner blending, notch filters, a load encoder, regenerative
+supply, drive monitoring, the crash check. `sim-cli report MACHINE --full-physics` puts the table into the report. In the app: tab
+Commissioning; in Python and over MCP `full_physics`.
 
 ## Shorten a cycle
 
@@ -2360,6 +2446,20 @@ No direct parameter, listed as `none`, and why: `current_kp_v_a` (the simulator'
 
 An example by hand: with `drive.kv_1_s` 50 1/s on an S120, p2538 is 50 / 16.667 = 3.0; with a notch of 60 Hz and a bandwidth of 20 Hz, p1658 and p1660 are 60 Hz and p1659 is 20 / (2 × 60) = 0.167. `--set` goes on top of the resolved parts as in every command, so `--set drive.velocity_kp_nm_s_rad=0.3` shows 0.3 in the list, where a motor by name would have had its gain retuned.
 
+### All loops at once
+
+`margins` opens one loop and leaves the others closed. Where motors pull on the same thing, each loop can look good alone and the
+machine still be close to the edge. `sim-cli coupled-margins MACHINE` measures all loops together, at every pose of the cycle:
+
+- `mimo_stable`: 1 if the machine is stable with all loops closed.
+- `mimo_disk_margin`, and as gain and phase `mimo_gain_margin` and `mimo_phase_margin`: by how much every loop may change at once, each in its
+  own way, without the machine becoming unstable. Take these for a coupled machine.
+- `mimo_common_gain_margin`, `mimo_common_phase_margin`: the same if all loops change alike.
+- `mimo_sensitivity_peak`, `mimo_complementary_peak`: how much a disturbance is made larger at worst.
+
+`ratings.min_disk_margin` sets the least that passes (0.67 is 6 dB and 37° in every loop); without it only stable or not is judged. In the
+app: tab Commissioning; in Python `coupled_margins`, over MCP `stability_of_all_loops`. [How it is measured](model-reference.md#all-loops-together).
+
 ### Design your own controller on a linear model
 
 `sim-cli linearise single-axis --out axis.m` writes the machine's mechanics about rest as ẋ = A x + B u, y = C x + D u: the motor torques in,
@@ -2930,6 +3030,8 @@ The app remembers its language, theme, the 3D view's quality and whether all its
 The window has a bar on top (machine, language, run controls, units, theme and the tightest checks), the 3D view in the middle, the setup on the left (motion, effects, parameters, config file), the tools on the right (analysis, effect views, search, path, trace, frequency response, tuning, runs, torque & error, loop response) and the scopes at the bottom. The tables below go through the controls by what they do; the panel each is in follows from that layout.
 
 **3D view.** Each part is drawn as what its id in the scene says it is, at its true size: motors with ribs, a flange, an encoder cap and connectors, planetary gearboxes, toothed pulleys with their flanges, aluminium profiles with T-slots, guide rails, bolted plates, rods with ball joints, laid ropes. Their materials (anodised and brushed aluminium, machined steel, painted castings, rubber) and the studio they mirror are made by the app. None of it changes the simulation. Pulleys, motor shafts and idlers turn. The belt is one toothed band that runs round them with its teeth: one every 5 mm on a belt under 12 m, every 10 mm under 30 m and every 20 mm beyond, whatever the config's pitch; the grey marks on it, 40 mm apart, show its travel from afar. Belt sections shift to red above pretension and to blue below. Labels show each motor's speed in rpm and each axis position. Where labels crowd, a motor's keeps its place first, then the machine's other values, then forces and travel limits. A label stands beside the machine where there is room, never over another label, at most 165 pixels from its point (a thin line ties it back), and stays there while the machine moves. Eight are written at most, without the forces and travel limits you switch on: with more, only the motors' are, and the others, like one with no room left, are small dark dots at their points that show the label while the pointer is on them. A machine whose fixed parts hang in the air (a delta's base plate) stands on a plain grey stand: it is drawn like the floor, is no part of the machine or its model, and cannot be picked. Drag with the left mouse button to orbit, with the right or middle button to pan, use the wheel to zoom; the camera glides to where you send it. Double-click a part to bring the camera to it, and empty space to see the whole machine again. "Turntable" turns the camera slowly round the machine for showing it. A drag that starts on a panel leaves the camera alone, and as long as you have not moved the camera, it frames the machine anew when the window, a panel or the machine changes, with everything its axes reach in view. When a path is planned (the Path part of the right panel), the view draws the planned path as a wide yellow line where the tool will go, and over it in a thinner light blue line the path the tool tip really travels once the machine runs it. The view's controls colour that travelled path by the tool's speed or by its path error: its distance from the path the plan drew (the setpoints the drives follow), the same distance whose peak the path's analysis gives as its path error. Until 14 November it was measured from the plan's newest setpoint, which moves once per profile cycle (1 ms) while the tool moves on, and read up to the speed times the cycle too high (1.09 mm where the analysis gave 0.76 mm, on a square of the T-gantry). "Fixed scale" sets the scale's top by hand, so that two runs read alike; with the path error, "Tolerance" draws points further off red. The timeline under the view scrubs the recorded scenes: the travelled path ends at the time shown, and the compared run (the ghost) is shown at that time too. "Forces" draws the machine's force arrows in red and, round the axis of each turning motor, its torque at the time shown in violet, with the values. "Plan" also draws a pale line where the plan had the tool before. While the machine runs its cycle and no path, a line shows the tool's way over the time window of the scopes, fading at its end, and coloured by the speed where the controls say so (by the path error only on a path). A part that touches an obstacle turns red, and a part a fault of the config acts on turns reddish from the fault's start, with the fault written at it (faults of what the view does not show, such as the supply, are not marked). Four switches among the view's controls help to read it: "Axes" draws the machine's x (red), y (green) and z (blue) in the bottom left corner as the camera sees them; "Grid" draws a grid on the floor in cells of 1, 2 or 5 times a power of ten, whose size in mm is written beside it; "Travel" draws, for each axis that moves the tool in the view, the line it travels from its lower to its upper limit (the other axes where the machine started), with the limits written at its ends; "Orthographic" draws without perspective, so that the Front, Side and Top buttons give true elevations. All four start off. "Quality" sets how much the view asks of the graphics card: low draws one plain shadow map, for a laptop; medium, the default, adds finer shadows, the shade in corners and where parts meet, and a glow on highlights; high adds soft-edged shadows, the machine mirrored in the floor and smoother edges (four times the pixels). The choice is kept with the settings. A computer without a graphics card of its own (one that draws with the processor or its built-in graphics) starts at low until you pick another. A config's `scene.meshes_dir` names a folder of `<part id>.glb` models ([machine files](machine-files.md#meshes-for-the-3d-view)). While the simulation is paused and nothing is touched, the window redraws only about four times a second (and at once on any input), so that it takes next to no processor or graphics time; it draws every frame while the simulation runs, the timeline replays, the camera glides or turns, the view is recorded or a background job is under way.
+
+**What the window waits for.** Nothing long is worked out by the part of the app that draws the window. A machine or file you pick, a lesson, a proposal and a change in the schematic are made ready in the background: the machine shown runs on until the other one takes its place, a turning mark in the top bar says so, and Cancel beside it keeps the machine shown. Edits made and runs started meanwhile are not taken, since they would go with it, and a message says so; a stop still acts at once. The tables and pictures worked out from the config (the workspace map, the friction curves, the parts list, the body of what the motors can do, the segments' planned times) show the values from before a change until the new ones are there, with the same mark. While a target, a fault or a slider is dragged, only its newest place counts: those passed over in between are not simulated. The analyses use all processors but three (half of them where there are fewer than six) and give way to the window, the drawing and the simulation. "Frame times" among the view's switches shows how long the last 600 frames took: the median, what 95 % and 99 % of them stayed within, and the longest, for the whole frame, the window's work with its three parts (simulation data, panels, 3D scene), and the drawing.
 
 **Left panel, top to bottom:**
 

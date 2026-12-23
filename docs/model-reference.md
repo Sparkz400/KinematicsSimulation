@@ -36,6 +36,17 @@ Source: [`integrate.rs`](../crates/sim-core/src/integrate.rs).
 
 Classical fourth-order Runge-Kutta with `sim.substeps` (4) sub-steps per base step, so the mechanical step is 15.6 µs. The integrator treats the state as one vector and does not know which entries are positions. The simulation (`Sim::step` in [`sim.rs`](../crates/sim-components/src/sim.rs)) hands it the machine's state with seven entries per drive appended (`WINDING_STATES`), and one more for the work of an obstacle's push (`effects.crash`). For the servo the first four are the winding current and, from zero at the start of the step, the electrical energy ∫ u i dt, the copper loss ∫ R i² dt and the shaft work ∫ τ ω dt; the other three rest. A stepper and an induction motor keep their phase currents or fluxes there. The machine and the core know nothing of the windings; the drive gives their rates (`DriveParams::winding_rates`).
 
+**The winding's own part is exact** (since 23 December 2026). A servo's current, and each of a stepper's two, settles with its winding's time constant L / R: i' = −λ i + n(t, x), λ = R / L, with the voltage held over the step and the back-EMF and the couplings in n. The sub-steps take −λ i out of the Runge-Kutta scheme by its integrating factor (Lawson's method, `Rk4::step_relaxing`), about the value the current would settle at under its rate at the start of the sub-step. With k₁ to k₄ the stages' whole rates, E = e^{−λ h / 2} and F(t) = (1 − e^{−λ t}) / λ, only what changes within the sub-step is left to the scheme, mᵢ = kᵢ − k₁ + λ (iᵢ − i₁):
+
+```text
+i₂  = i + F(h/2) k₁
+i₃  = i + F(h/2) k₁ + h/2 m₂
+i₄  = i + F(h) k₁ + h E m₃
+i⁺  = i + F(h) k₁ + h/6 (2 E (m₂ + m₃) + m₄)
+```
+
+At a constant speed the current is exact whatever h λ is, and the scheme keeps the fourth order in everything else, the energies ∫ u i dt, ∫ R i² dt and ∫ τ ω dt among them, which the plain stages integrate with the same currents. The reference point matters: about u / R, the back-EMF left to the scheme, the drive's trace was off the independent reference by 1e-8 of its peak, a hundred times the plain scheme's error (`the_drive_with_delays_filters_feedforward_and_limits_matches_the_python_reference`). Solving the winding exactly between two half steps of the rest (Strang's splitting) keeps only the second order and the energies apart by as much: the test `the_relaxing_step_keeps_the_order_and_the_energy_a_splitting_loses` halves the step of a motor on a winding and finds the error falling at least 16 times with the one and 4 times with the other. An induction motor's four fluxes, which the frame's turning couples, stay in the plain scheme.
+
 Assumptions: the winding voltages are held over a base step (zero-order hold), as an inverter would; the torque follows the current within the step. Friction, backlash and belt slack are not handled as events; they are integrated through with the fixed step. The step-size test (halving the step changes the travel by less than 1 %) is what justifies that.
 
 ## Belt sections
@@ -2708,6 +2719,37 @@ efficiency with them. Play (`gearbox_backlash`, `gearbox_lost_motion`, `amplifie
 motor stands in the middle of it, joined to nothing. States joined to no other are left out. On the belt axis the model gives the
 two-mass formula worked out by hand within 3 % from 5 to 500 Hz and the simulated sweep (`sweep`) within 2 %.
 
+## All loops together
+
+Source: [`mimo.rs`](../crates/sim-components/src/mimo.rs)
+
+`margins` opens one loop and leaves the others closed. Changes that come to all loops at once can do more. With every loop closed a small
+sine torque is added at one motor after the other and the torque after that point is measured at all of them: the columns of
+S = (I + L)⁻¹ and with T = I − S everything else, over the same frequencies and in the same poses as `margins`; the velocity and position
+loops are both in it, since both are closed. That needs one simulation a motor and pose and sees the drives as they are sampled and
+delayed, which the linear state space model does not have.
+
+- Sensitivity peaks: the largest singular value of S and of T.
+- Stability of the nominal machine: the run settles, and each eigenvalue λ of L (from those of S, followed over the frequency) keeps clear of
+  −1: the generalised Nyquist criterion on the loci. Their smallest margins hold where **all** gains or **all** phases change alike.
+- Disk margin α: the least size of a complex change f = (1 + δ/2) / (1 − δ/2), |δ| ≤ α, in each loop on its own, that makes the machine
+  unstable: 1 / max µ(S − I/2) over the frequency. Guaranteed in every loop at once and independently: gain up and down by
+  (1 + α/2) / (1 − α/2), phase by 2 atan(α/2). µ is bounded from above by scaling (Osborne), so the margin is never shown too large by
+  that step; for up to three loops the bound is exact.
+- `ratings.min_disk_margin` is the limit; without it only stable or not is judged. α = 0.67 is 6 dB and 37°.
+- Reference: Seiler, Packard, Gahinet, *An Introduction to Disk Margins*, IEEE Control Systems Magazine 40(5), 2020.
+
+## Full physics
+
+Source: [`full_physics.rs`](../crates/sim-components/src/full_physics.rs), the list of switches [`effects.toml`](../crates/sim-components/src/effects.toml)
+
+Every switch of `[effects]` is in one of two lists: physics, which happens on the machine whether it is simulated or not, or a choice of
+whoever builds and commissions it (input shaping, notch filters, a load encoder, regenerative supply, monitoring …). The study switches on
+the physics that is off, one after the other in the list's order, and keeps each one that the machine still accepts. Of two that exclude
+each other the first stays, and the other is named with the reason; so is one whose values the config lacks. Nothing is filled in for it.
+An effect's own share is the change it makes alone to the nominal machine: that of the verdict whose utilisation moves most. The shares
+need not add up to the whole change. What a result rests on is named: the new effects' values and their marks.
+
 ## Error budget
 
 Source: [`error_budget.rs`](../crates/sim-components/src/error_budget.rs)
@@ -3501,11 +3543,43 @@ a counterweight that hangs straight beside it. The faults `balancer/lost` and `b
 chord, with the flexibility L / (6 E I) [[2, −1], [−1, 2]] + diag(1/k₁, 1/k₂) of beam and corners. The structure is reduced to the
 machine's six coordinates by its static shapes (Guyan) and becomes the base's stiffness and mass; its damping has the ratio
 `stand.damping_ratio` in every mode. Exact for loads through the machine, the lowest frequency a little high. The stress is
-N/A + M/W at the ends and middles, the stand's own weight included. Left out: shear (members shorter than about ten times their
-depth) and buckling.
+N/A + M/W at the ends and middles, the stand's own weight included. Shear makes a member softer by 12 E I / (G A_v L²) (Timoshenko),
+A_v = A h / (b + h) for the web of a tube. Buckling: [strength](#strength).
 
 The gantry's beam: deflection the quasi-static sag plus the mode, stress M/W of the moving load at the carriage plus the beam's own
 weight.
+
+## Strength
+
+Source: [`strength.rs`](../crates/sim-components/src/strength.rs), for the stand [`stand.rs`](../crates/sim-components/src/stand.rs)
+
+`[strength]` puts signals on struts, welds and bolts. They are read once a millisecond over the cycle, as for every rating check; a
+swing faster than that is not in the spectrum. Each check is a share of what the part bears, at most 1.
+
+| Part | Formula | From |
+| --- | --- | --- |
+| Strut, slenderness s = K L / √(I/A) | s ≥ √(2 π² E / Re): F_k = π² E A / s² (Euler); below: Re A (1 − Re s² / (4 π² E)) (J. B. Johnson); share F S / F_k | textbook; the two meet at half the yield stress |
+| Fatigue: ranges | rainflow of the repeating cycle, begun at its highest point | ASTM E1049-85, 5.4.5 |
+| Fatigue: cycles endured | Δσ_C / γ_Mf at 2·10⁶; normal stress slope 3 to 5·10⁶, 5 to 10⁸, none beyond; shear slope 5 to 10⁸ | EN 1993-1-9:2005, 7.1 |
+| Fatigue: sum | D = Σ n / N, normal and shear added | Palmgren and Miner; EN 1993-1-9, 8(3) |
+| Bolt preload | F_M = 0.9 R_p A_s / √(1 + 3 (3/2 d₂/d_s (P/(π d₂) + 1.155 µ_G))²), least F_M / α_A − F_Z | VDI 2230 part 1 |
+| Bolt stress | √(σ_z² + 3 (0.5 τ)²) / R_p, σ_z = (F_M + Φ F_A) / A_s | VDI 2230 part 1 |
+| Joint opens | (1 − Φ) F_A / F_V,min | VDI 2230 part 1 |
+| Joint slips | F_Q S / (q µ_T (F_V,min − (1 − Φ) F_A)) | VDI 2230 part 1 |
+| Bolt fatigue | Φ ΔF_A / (2 A_s) against 0.85 (150 / d + 45) N/mm², rolled before heat treatment | VDI 2230 part 1 |
+| Stand buckles | the least factor a on the members' highest compressions at which K − a K_G is singular (geometric stiffness, two elements a member) | textbook |
+| Member gives way sideways | M_cr = π / L √(E I_side G I_t) against its highest bending | textbook, equal end moments |
+
+- `curve = "iiw"` goes on with the slope 3 (shear 5) without a knee. The IIW recommendations put theirs at 10⁷ cycles (10⁸ for shear) and go
+  on with another slope; what that is for loads of changing height could not be checked in a public source, so the program stays on the
+  safe side of it.
+- Mean stress is not credited: a range counts the same in compression, as in EN 1993-1-9 for welds as they come from welding.
+- Not judged: the bolt's bending and an eccentric clamp, the pressure under its head, the thread's engagement (`load_factor` is given and
+  not worked out), plates that buckle, the throat of a fillet weld beyond the nominal stress you enter, notch and hot-spot stresses.
+  Members' highest compressions are taken together even where they come at different moments, which is on the safe side.
+- **It is a layout check and no certificate**: the formulas are those of the standards named, checked against the published examples listed in
+  [validation](validation.md); the standards themselves have more conditions than are asked here. EN 1993-1-9 is meant in its edition of 2005; the edition of 2025 was
+  not available.
 
 ## A product that tips or slips
 

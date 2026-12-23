@@ -5,7 +5,7 @@
 
 use super::{TABLES, compiled};
 use serde_json::Value;
-use sim_core::ConfigError;
+use sim_core::{ConfigError, files};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -214,26 +214,26 @@ pub(super) struct Own {
 pub(super) fn read(dir: &Path, base: &dyn Fn(&str) -> Option<String>) -> Result<Own, ConfigError> {
     let unread =
         |path: &Path, e: std::io::Error| ConfigError::Part("error-catalog-read", format!("{}: {e}", path.display()));
-    let mut files: Vec<(String, std::path::PathBuf)> = Vec::new();
-    for maker in std::fs::read_dir(dir).map_err(|e| unread(dir, e))? {
-        let maker = maker.map_err(|e| unread(dir, e))?.path();
-        if !maker.is_dir() {
+    let mut found: Vec<(String, std::path::PathBuf)> = Vec::new();
+    for maker in files::entries(dir).map_err(|e| unread(dir, e))? {
+        if !files::place(&maker).is_ok_and(|m| m.is_dir()) {
             continue;
         }
         let name = maker.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        for file in std::fs::read_dir(&maker).map_err(|e| unread(&maker, e))? {
-            let path = file.map_err(|e| unread(&maker, e))?.path();
+        for path in files::entries(&maker).map_err(|e| unread(&maker, e))? {
             if path.extension().is_some_and(|e| e == "csv") {
-                files.push((format!("{name}/{}", path.file_name().unwrap_or_default().to_string_lossy()), path));
+                found.push((format!("{name}/{}", path.file_name().unwrap_or_default().to_string_lossy()), path));
             }
         }
     }
-    files.sort();
+    found.sort();
     let prices = dir.join("prices.csv");
-    let prices = prices.is_file().then(|| std::fs::read_to_string(&prices).map_err(|e| unread(&prices, e)));
+    let prices = files::place(&prices)
+        .is_ok_and(|p| p.is_file())
+        .then(|| files::read_to_string(&prices).map_err(|e| unread(&prices, e)));
     let mut own = Vec::new();
-    for (name, path) in files {
-        let text = std::fs::read_to_string(&path).map_err(|e| unread(&path, e))?;
+    for (name, path) in found {
+        let text = files::read_to_string(&path).map_err(|e| unread(&path, e))?;
         let (kind, rows) = checked(&name, &text)?;
         own.push((name, kind, rows));
     }

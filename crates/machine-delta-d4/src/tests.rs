@@ -706,3 +706,24 @@ fn the_budget_closes_with_the_gearbox_body_and_with_lost_motion() {
         sim_core::testkit::loss_budget((ENTRY.build)(&cfg).unwrap().as_ref());
     }
 }
+
+/// The conveyor file as it was shipped until 14 November 2026 (`git show 396a315d^:crates/machine-delta-d4/conveyor.toml`),
+/// from before the tool gearbox was `gearbox.4`: read with its names of today it is a machine this build simulates, its
+/// values where they belong.
+#[test]
+fn the_shipped_file_of_two_versions_ago_still_runs() {
+    use sim_core::upgrade::{Change, Kind, upgrade};
+    let old = include_str!("../tests/conveyor-2026-11-14.toml");
+    let (new, changes) = upgrade(Kind::Config, old).unwrap().unwrap();
+    let was: toml::Table = old.parse().unwrap();
+    let cfg = Config::parse(old).unwrap();
+    assert_eq!(cfg.get("gearbox.4.ratio"), Ok(&was["tool_gearbox"]["ratio"]));
+    assert_eq!(cfg.get("ratings.4.gearbox_max_torque_nm"), Ok(&was["ratings"]["tool_gearbox_max_torque_nm"]));
+    assert!(changes.contains(&Change::Added { key: "effects.tool_gearbox_body".into(), value: "false".into() }));
+    // Every comment is still there.
+    let comments = |text: &str| text.lines().filter(|l| l.trim_start().starts_with('#')).count();
+    assert_eq!(comments(&new), comments(old));
+    let mut sim = sim_components::Sim::new(&ENTRY, &cfg).unwrap();
+    let load = sim_components::analysis::analyse_cycle(&mut sim).unwrap();
+    assert!(!load.tripped && load.duration > 0.0);
+}

@@ -1,7 +1,8 @@
 //! The registration list: the one place outside a machine crate that names a machine.
 //! App, CLI and PLC link pick every machine up from here.
 
-use sim_core::{Config, ConfigError, Machine, MachineEntry, Translations};
+use sim_core::upgrade::{self, Kind};
+use sim_core::{Config, ConfigError, Machine, MachineEntry, Translations, files};
 use std::path::Path;
 
 pub use sim_netlist::FileError;
@@ -90,7 +91,7 @@ pub fn translations(lang: &str, machine: &MachineEntry) -> Translations {
 /// in a TOML file; in a JSON file the key alone.
 pub fn load_file(path: &Path) -> Result<&'static MachineEntry, FileError> {
     let fail = |error, line| FileError { file: path.into(), line, error };
-    let text = std::fs::read_to_string(path).map_err(|e| fail(ConfigError::Parse(e.to_string()), None))?;
+    let text = files::read_to_string(path).map_err(|e| fail(ConfigError::Parse(e.to_string()), None))?;
     let json = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json"));
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("machine");
     let urdf = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("urdf"));
@@ -99,6 +100,8 @@ pub fn load_file(path: &Path) -> Result<&'static MachineEntry, FileError> {
         (_, true) => urdf_as_machine_file(&text, stem).map_err(|e| fail(e, None))?,
         _ => text,
     };
+    // `from_text` upgrades an older file itself; here it is noted with its name.
+    upgrade::read(Kind::Config, toml_text.clone(), &path.display().to_string());
     let known = known_configs();
     sim_netlist::from_text(&toml_text, !json && !urdf, stem, known, build_arm)
         .map_err(|(error, line)| fail(error, line))
@@ -133,11 +136,11 @@ pub fn line_parts(
             let path = beside(folder, machine)?;
             // A URDF is no table and names no config's files; any other file has to parse before it is opened as one.
             if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("urdf")) {
-                let text = std::fs::read_to_string(&path).map_err(|e| format!("{machine}: {e}"))?;
+                let text = files::read_to_string(&path).map_err(|e| format!("{machine}: {e}"))?;
                 let json = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json"));
                 let text = if json { json_to_toml(&text).map_err(refused)? } else { text };
                 let table: toml::Table = text.parse().map_err(|e: toml::de::Error| format!("{machine}: {e}"))?;
-                near(sim_core::config::named_files(&table))?;
+                near(sim_core::config::named_files(&table, true))?;
             }
             load_file(&path).map_err(|e| e.to_string())?
         }
@@ -145,8 +148,9 @@ pub fn line_parts(
     };
     let mut cfg = match config {
         Some(file) => {
-            let text = std::fs::read_to_string(beside(folder, file)?).map_err(|e| format!("{file}: {e}"))?;
-            Config::parse(&text).map_err(|e| format!("{file}: {}: {}", e.key(), e.detail()))?
+            let text = files::read_to_string(beside(folder, file)?).map_err(|e| format!("{file}: {e}"))?;
+            Config::parse(&upgrade::read(Kind::Config, text, file))
+                .map_err(|e| format!("{file}: {}: {}", e.key(), e.detail()))?
         }
         None => entry.config(),
     };
@@ -161,7 +165,8 @@ pub fn line_parts(
 
 /// A line file (`sim_components::line::Line::parse`), the files it names beside it.
 pub fn load_line(path: &Path) -> Result<sim_components::line::Line, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let text = files::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let text = upgrade::read(Kind::Line, text, &path.display().to_string());
     let folder = path.parent().unwrap_or(Path::new("."));
     sim_components::line::Line::parse(&text, &|m, c, s| line_parts(folder, m, c, s))
         .map_err(|e| format!("{}: {e}", path.display()))
@@ -169,7 +174,7 @@ pub fn load_line(path: &Path) -> Result<sim_components::line::Line, String> {
 
 /// A project file's text (`sim_components::project::Project::parse`), the files it names in `folder`.
 pub fn project_file(text: &str, folder: &Path) -> Result<sim_components::project::Project, String> {
-    let file = |name: &str| std::fs::read(beside(folder, name)?).map_err(|e| format!("{name}: {e}"));
+    let file = |name: &str| files::read(beside(folder, name)?).map_err(|e| format!("{name}: {e}"));
     sim_components::project::Project::parse(text, &|m, c, s| project::variant(folder, m, c, s), &file)
 }
 

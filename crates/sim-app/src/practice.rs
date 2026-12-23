@@ -1,7 +1,8 @@
 //! The commissioning tab: stopping, the safety distance, the stop function's performance level, cables and cabinet, the
-//! positioning accuracy, the measuring runs with how exact the model is, the geometry from measured poses, and the tolerances
-//! (`sim_components::{practice, measure, calibrate, tolerances}`). The computations are jobs of
-//! `search_views`; here are their inputs, their files and what goes to disk.
+//! positioning accuracy, the measuring runs with how exact the model is, the geometry from measured poses, the tolerances,
+//! all loops' stability together, the parts' strength and the cycle with full physics (`sim_components::{practice, measure,
+//! calibrate, tolerances, mimo, strength, full_physics}`). The computations are jobs of `search_views`; here are their
+//! inputs, their files and what goes to disk.
 
 use crate::model::{Message, Model};
 use crate::search_views::ViewJob;
@@ -9,7 +10,7 @@ use sim_components::finding::Findings;
 use sim_components::import::{Mapping, decode, import};
 use sim_components::practice::{self, How, Study};
 use sim_components::trace::{Trace, TraceError};
-use sim_components::{accuracy, calibrate, catalog, measure, tolerances};
+use sim_components::{accuracy, calibrate, catalog, full_physics, measure, mimo, strength, tolerances};
 use sim_core::{Config, ConfigError, MachineEntry};
 use std::path::Path;
 
@@ -29,6 +30,8 @@ pub struct PracticeForm {
     pub poses: usize,
     pub poses_file: String,
     pub known_frame: bool,
+    /// The config's keys that rest on estimates, as the full-physics study names them (`Model::assume`).
+    pub assumed: Vec<String>,
 }
 
 impl Default for PracticeForm {
@@ -43,6 +46,7 @@ impl Default for PracticeForm {
             poses: 40,
             poses_file: String::new(),
             known_frame: false,
+            assumed: Vec::new(),
         }
     }
 }
@@ -65,7 +69,11 @@ impl Studied {
                 PracticeForm { stops: f.stops, worst: f.worst, samples: f.samples, ..PracticeForm::default() }
             }
             ViewJob::Electrics | ViewJob::Accuracy => PracticeForm { samples: f.samples, ..PracticeForm::default() },
-            ViewJob::Performance | ViewJob::Tolerances => PracticeForm::default(),
+            ViewJob::Performance
+            | ViewJob::Tolerances
+            | ViewJob::CoupledMargins
+            | ViewJob::Strength
+            | ViewJob::FullPhysics => PracticeForm::default(),
             ViewJob::Calibrate => {
                 PracticeForm { poses_file: f.poses_file.clone(), known_frame: f.known_frame, ..PracticeForm::default() }
             }
@@ -126,6 +134,12 @@ pub fn study(
         ViewJob::Tolerances => {
             tolerances::study(entry, &cfg, tolerances::Settings::default()).map(|f| (f, None)).map_err(refused)
         }
+        ViewJob::CoupledMargins => mimo::study(entry, config).map(|f| (f, None)).map_err(refused),
+        ViewJob::Strength => strength::study(entry, config).map(|f| (f, None)).map_err(refused),
+        ViewJob::FullPhysics => {
+            let assumed: Vec<&str> = form.assumed.iter().map(String::as_str).collect();
+            full_physics::study(entry, config, &assumed).map(|f| (f, None)).map_err(refused)
+        }
         ViewJob::Calibrate => {
             let text = text_of(&form.poses_file)?;
             let poses = calibrate::parse(entry, &cfg, &text).map_err(refused)?;
@@ -164,41 +178,54 @@ fn trace_of(file: &str, map: &str, motors: &[sim_core::MotorInfo]) -> Result<Tra
     Ok(trace)
 }
 
+/// `bytes` written to `path`: what is said of it.
+pub(crate) fn written(path: &str, bytes: Result<Vec<u8>, Message>) -> Message {
+    let done = bytes.and_then(|bytes| {
+        sim_core::files::write_atomic(Path::new(path), bytes).map_err(|e| ("ui-report-failed", format!("{path}: {e}")))
+    });
+    done.map_or_else(|e| e, |()| ("ui-project-written", path.to_string()))
+}
+
 impl Model {
-    fn practice_written(&mut self, path: &str, bytes: Result<Vec<u8>, Message>) {
-        let written = bytes.and_then(|bytes| {
-            sim_core::files::write_atomic(Path::new(path), bytes)
-                .map_err(|e| ("ui-report-failed", format!("{path}: {e}")))
-        });
-        self.messages.push(written.map_or_else(|e| e, |()| ("ui-project-written", path.to_string())));
+    /// Puts the keys that rest on estimates into the tab's inputs, for the full-physics study.
+    pub fn assume(&mut self) {
+        let keys = self.made_with()().map(|made| made.assumed.into_iter().map(|(key, ..)| key).collect());
+        self.inputs.practice.assumed = keys.unwrap_or_default();
     }
 
     /// The measuring runs and the instructions into `folder`.
     pub fn write_runs(&mut self, folder: &str) {
-        let files = catalog::resolve(self.entry, &self.config).and_then(|cfg| {
-            let runs = measure::plan(self.entry, &cfg)?;
-            Ok(measure::files((self.entry.build)(&cfg)?.as_ref(), &runs, &self.tr))
-        });
-        match files.map_err(refused) {
-            Ok(files) => {
-                for (name, bytes) in files {
-                    self.practice_written(&Path::new(folder).join(name).display().to_string(), Ok(bytes));
-                }
+        let (entry, config, tr, folder) = (self.entry, self.config.clone(), self.tr.clone(), folder.to_string());
+        self.write_soon(move || {
+            let files = catalog::resolve(entry, &config).and_then(|cfg| {
+                let runs = measure::plan(entry, &cfg)?;
+                Ok(measure::files((entry.build)(&cfg)?.as_ref(), &runs, &tr))
+            });
+            let path = |name: String| Path::new(&folder).join(name).display().to_string();
+            match files {
+                Ok(files) => files.into_iter().map(|(name, bytes)| written(&path(name), Ok(bytes))).collect(),
+                Err(e) => vec![refused(e)],
             }
-            Err(e) => self.messages.push(e),
-        }
+        });
     }
 
     /// The table of poses to measure into `path`.
     pub fn write_poses(&mut self, path: &str) {
-        let n = self.inputs.practice.poses;
-        let table = catalog::resolve(self.entry, &self.config).and_then(|cfg| calibrate::plan(self.entry, &cfg, n));
-        self.practice_written(path, table.map(String::into_bytes).map_err(refused));
+        let (entry, config, n) = (self.entry, self.config.clone(), self.inputs.practice.poses);
+        let path = path.to_string();
+        self.write_soon(move || {
+            let table = catalog::resolve(entry, &config).and_then(|cfg| calibrate::plan(entry, &cfg, n));
+            vec![written(&path, table.map(String::into_bytes).map_err(refused))]
+        });
     }
 
     pub fn write_study(&mut self, kind: ViewJob, path: &str) {
         let Some(study) = self.views.studied(kind) else { return };
-        let report = study.findings.report(self.tr.tr(self.entry.key), &self.tr);
-        self.practice_written(path, report.file(path, self.lang).map_err(refused));
+        let (made, tr, title) = (self.made_with(), self.tr.clone(), self.tr.tr(self.entry.key).to_string());
+        let (findings, path, lang) = (study.findings.clone(), path.to_string(), self.lang);
+        self.write_soon(move || {
+            let file = made().and_then(|made| findings.report(&title, Some(&made), &tr).file(&path, lang));
+            vec![written(&path, file.map_err(refused))]
+        });
     }
 }

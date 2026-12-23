@@ -265,7 +265,7 @@ pub fn make(
         ("report-machine-name", tr.tr(entry.key).to_string()),
         ("report-config", source.to_string()),
         ("report-date", today()),
-        ("report-version", env!("CARGO_PKG_VERSION").to_string()),
+        ("report-version", crate::provenance::build_text(tr)),
         ("report-cycle-time", format!("{duration:.3} s")),
         ("report-result", summary),
     ];
@@ -473,7 +473,7 @@ pub fn make(
     });
     blocks.push(Block::Table(head, verdict_rows.collect()));
     // The formulas, of a run of their own: the verdicts' keeps no figures.
-    let load = crate::analysis::analyse_cycle_with(&mut Sim::new(entry, &resolved)?, false);
+    let load = crate::analysis::configured_cycle(entry, &resolved);
     if let Ok(load) = load {
         let rows = crate::explain::blocks(&*sim.machine, &resolved, &load, &nominal, tr)?;
         blocks.push(Block::Heading(t("report-formulas")));
@@ -530,6 +530,9 @@ pub fn make(
         .filter(|(path, _)| path != "format_version")
         .map(|(path, v)| (vec![path.clone(), value(&path, v), source_of(&path)], false));
     blocks.push(Block::Table(vec![t("report-parameter"), t("report-value"), t("report-source")], inputs.collect()));
+
+    let made = crate::provenance::Provenance::of(entry, text, named, &resolved)?;
+    blocks.extend(crate::provenance::blocks(Some(&made), tr));
 
     blocks.push(Block::Heading(t("report-sign-off")));
     blocks.push(Block::Text(t("report-sign-off-text")));

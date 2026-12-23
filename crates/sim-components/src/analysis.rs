@@ -8,6 +8,8 @@ use sim_core::{
     Config, ConfigError, LOSS_PREFIX, Machine, MachineEntry, Mode, RatingCheck, Rk4, SignalInfo, TORQUE_PARTS,
     ThermalPart, advance,
 };
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 
 /// The load on one motor over one pass of the cycle.
 #[derive(Debug, Clone, Default)]
@@ -269,6 +271,8 @@ pub struct CycleLoad {
     /// |signal|, or for a life check the life in hours, 1 / the mean damage rate (infinite where nothing wore), of a
     /// check with a `pair` the two halves' lives combined (`paired_life`).
     pub checks: Vec<(RatingCheck, f64)>,
+    /// What the parts of `[strength]` were judged by, each on its own (`strength::Watch`).
+    pub strength: Vec<crate::strength::Judged>,
     /// Where the config has obstacles: the least clearance to them over the whole run, the way to the cycle and its
     /// first pass included (`Sim::least_clearance`), m; and the run's first contact with one.
     pub clearance: Option<f64>,
@@ -634,6 +638,7 @@ pub struct Tally {
     /// The machine's rating checks, the places of their signal and `pair`, and per check the highest |signal| and the
     /// sums of the signal and its pair, one per sample.
     checks: Vec<(RatingCheck, usize, Option<usize>, f64, [f64; 2])>,
+    strength: Option<crate::strength::Watch>,
     /// The checks on `plan.<signal>` (a limit the plan keeps: an arm's flange spin), their places among
     /// `Machine::rating_checks` (and so in `Machine::rigid_checks`), and the highest |value| on the setpoint's rigid
     /// motion, once per sample.
@@ -849,6 +854,8 @@ impl Tally {
             .filter(|(_, c)| c.signal.starts_with("plan.") && !c.life)
             .map(|(i, c)| (c, i, 0.0))
             .collect();
+        let strength = sim.strength.as_ref().map(|s| crate::strength::Watch::new(s, &infos));
+        let strength_places: Vec<usize> = strength.iter().flat_map(|s| s.places()).collect();
         let base_only = tensions
             .iter()
             .chain(&radial)
@@ -858,6 +865,7 @@ impl Tally {
             .chain(&detuning)
             .chain(&condition)
             .chain(&check_places)
+            .chain(&strength_places)
             .all(|&i| i < base.len());
         Self {
             gear: sim.machine.motors().iter().map(gear).collect(),
@@ -894,6 +902,7 @@ impl Tally {
             condition_peak: 0.0,
             space_margin: f64::INFINITY,
             checks,
+            strength,
             plan_checks,
             radial_peak: 0.0,
             guide_loads: vec![(0.0, 0.0); guides.len()],
@@ -1035,6 +1044,9 @@ impl Tally {
                 if let Some(j) = pair {
                     sums[1] += self.sample[*j];
                 }
+            }
+            if let Some(strength) = &mut self.strength {
+                strength.sample(&self.sample);
             }
             // A limit of the plan on the setpoint as the rigid model moves along it: the simulated machine's own
             // signal counts what the plan cannot hold (the gears' ringing, the servo's steps).
@@ -1363,6 +1375,7 @@ impl Tally {
             motors: self.loads,
             budget,
             part_rises,
+            strength: self.strength.take().map(|s| s.finish(duration)).unwrap_or_default(),
             checks: std::mem::take(&mut self.checks)
                 .into_iter()
                 .map(|(c, _, _, peak, [sum, pair])| {
@@ -1585,6 +1598,7 @@ fn held_alone(sim: &mut Sim) -> Vec<f64> {
 /// `analyse_cycle`, with the effect views (`MotorLoad::torque_parts`, `CycleLoad::budget`) only where `views` asks
 /// for them: they cost one more evaluation of the machine per step, and no verdict needs them.
 pub fn analyse_cycle_with(sim: &mut Sim, views: bool) -> Result<CycleLoad, CommandError> {
+    heavy("analyse_cycle");
     // Every sequential batch of cycles (searches, the sweeps below) goes through here: where a job is cancelled.
     check_cancelled();
     let held_alone = held_alone(sim);
@@ -1780,7 +1794,17 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
-pub const RATINGS_BEYOND_DEFAULT: [&str; 399] = [
+pub const RATINGS_BEYOND_DEFAULT: [&str; 407] = [
+    // The strength of struts, welds, bolts and the stand (`strength`).
+    "strength",
+    "strength.strut",
+    "strength.weld",
+    "strength.bolt",
+    "strength.fatigue_safety_factor",
+    "strength.stand_detail_category_pa",
+    "ratings.stand_min_buckling_factor",
+    // The disk margin all loops together are to keep (`mimo`).
+    "ratings.min_disk_margin",
     // What manufacture and assembly leave of the dimensions (`tolerances`).
     "tolerances",
     "tolerances.class",
@@ -2308,6 +2332,9 @@ pub fn utilisation(v: &Verdict) -> f64 {
 /// `pulley_bearing_life_h`, `gearbox_life_h`, `gearbox_gearing_life_h`, `motor_bearing_life_h` and `guide_life_h` against
 /// `ratings.required_life_h` (they pass at or above it); "belt-tooth-load" judges `belt_tooth_utilisation` against 1.
 ///
+/// The checks of `strength::CHECKS` judge the parts of `[strength]` and the stand's buckling, each by the part that uses the
+/// most of what it bears, against 1.
+///
 /// "singularity" judges the highest condition number of the kinematics' Jacobian in the cycle
 /// (`CycleLoad::condition_peak`, where the machine reports it) against `ratings.max_condition_number`: near a singularity
 /// the motors' torques and speeds for a tool force or speed grow without bound, and a tool force or speed for the motors'
@@ -2597,6 +2624,7 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
             at_most(check.check, check.motor, *value, check.limit)
         });
     }
+    out.extend(crate::strength::worst(&load.strength).map(|j| at_most(j.check, None, j.value, 1.0)));
     // The least clearance to the obstacles against `profile.min_clearance_m`; a contact fails whatever the limit.
     if let Some(clearance) = load.clearance {
         let limit = cfg.non_negative("profile.min_clearance_m")?;
@@ -3351,20 +3379,53 @@ impl Band {
     }
 }
 
-/// The cycle of a config, judged.
-fn judged(entry: &MachineEntry, cfg: &Config) -> Result<Vec<Verdict>, ConfigError> {
+/// How many cycles `configured_cycle` keeps.
+const KEPT_CYCLES: usize = 8;
+
+/// The cycle of a config as it is configured (its parts in), measured without the effect views, as `analyse_cycle_with`
+/// on a new `Sim` gives it. The last few are kept, by machine, config and the contents of the files it names: the
+/// verdicts, the error bands, the worst case, the sensitivities, the report and what helps the cycle each start from
+/// this run, and a run is the same whenever it is made (docs/validation.md). The changed configs of a search are not
+/// kept: each is run once.
+pub fn configured_cycle(entry: &MachineEntry, cfg: &Config) -> Result<Arc<CycleLoad>, ConfigError> {
+    static KEPT: Mutex<VecDeque<(Vec<u8>, Arc<CycleLoad>)>> = Mutex::new(VecDeque::new());
+    // A run that panicked did so outside the lock.
+    let kept = || KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    check_cancelled();
+    let mut key = format!("{}\n{}", entry.id, cfg.to_text()?).into_bytes();
+    for (_, file) in cfg.named_files() {
+        key.push(0);
+        key.extend(std::fs::read(&file).unwrap_or_default());
+    }
+    if let Some((_, load)) = kept().iter().find(|(k, _)| *k == key) {
+        return Ok(load.clone());
+    }
+    let load = analyse_cycle_with(&mut Sim::new(entry, cfg)?, false).map_err(|e| ConfigError::Invalid(e.key.into()))?;
+    let load = Arc::new(load);
+    let mut kept = kept();
+    kept.truncate(KEPT_CYCLES - 1);
+    kept.push_front((key, load.clone()));
+    Ok(load)
+}
+
+/// The cycle of a config, judged; `configured`: the config as it is, not one a search changed (`configured_cycle`).
+fn judged(entry: &MachineEntry, cfg: &Config, configured: bool) -> Result<Vec<Verdict>, ConfigError> {
+    if configured {
+        return verdicts(cfg, &*configured_cycle(entry, cfg)?);
+    }
     let load = analyse_cycle_with(&mut Sim::new(entry, cfg)?, false).map_err(|e| ConfigError::Invalid(e.key.into()))?;
     verdicts(cfg, &load)
 }
 
 /// The cycle of each config `make(0..count)` makes, judged; the runs are independent, so they share the processors.
-/// In the order of `make`.
+/// In the order of `make`. `configured`: run 0 is the config as it is.
 fn judge_each(
     entry: &MachineEntry,
+    configured: bool,
     count: usize,
     make: impl Fn(usize) -> Result<Config, ConfigError> + Sync,
 ) -> Vec<Result<Vec<Verdict>, ConfigError>> {
-    on_all_cores(count, |run| make(run).and_then(|cfg| judged(entry, &cfg)))
+    on_all_cores(count, |run| make(run).and_then(|cfg| judged(entry, &cfg, configured && run == 0)))
 }
 
 /// The most threads `on_all_cores` starts; 0: one per processor.
@@ -3376,12 +3437,52 @@ pub fn set_max_threads(count: usize) {
     MAX_THREADS.store(count, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// How many threads `on_all_cores` starts at most: one per processor, or `set_max_threads`.
-fn threads() -> usize {
+/// How many threads `on_all_cores` starts at most: one per processor, or `set_max_threads`. For other work in parallel
+/// too, so that it keeps to the same share.
+pub fn threads() -> usize {
     match MAX_THREADS.load(std::sync::atomic::Ordering::Relaxed) {
         0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
         count => count,
     }
+}
+
+/// What `set_worker_start` was given.
+static WORKER_START: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+/// Has every thread `on_all_cores` starts call `start` first: how a front end with a window ranks them below it. The
+/// first call counts.
+pub fn set_worker_start(start: fn()) {
+    let _ = WORKER_START.set(start);
+}
+
+/// Whether a window waits for this thread (`set_window`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Window {
+    No,
+    /// Its next frame does: what takes longer than a frame belongs in another thread.
+    Yes,
+    /// As `Yes`, and work that takes longer (`heavy`) panics: for tests.
+    Guarded,
+}
+
+thread_local! {
+    static WINDOW: std::cell::Cell<Window> = const { std::cell::Cell::new(Window::No) };
+}
+
+/// Says whether a window waits for this thread, and gives back what was said before.
+pub fn set_window(window: Window) -> Window {
+    WINDOW.replace(window)
+}
+
+/// Whether a window waits for this thread: work a caller elsewhere would wait for is then done in the background.
+pub fn on_window() -> bool {
+    WINDOW.get() != Window::No
+}
+
+/// At the start of work that takes longer than a frame of a window may: named and refused where the thread is guarded.
+#[track_caller]
+pub fn heavy(what: &str) {
+    assert!(WINDOW.get() != Window::Guarded, "{what} on the window's thread: the window stands still meanwhile");
 }
 
 thread_local! {
@@ -3500,6 +3601,7 @@ pub(crate) fn step_done() {
 /// job with the `Cancelled` unwind.
 pub(crate) fn on_all_cores<T: Send>(count: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
     use std::sync::atomic::Ordering::Relaxed;
+    heavy("on_all_cores");
     let job = current_job();
     plan_steps(count);
     let cancelled = || job.as_ref().is_some_and(|job| job.cancel.load(Relaxed));
@@ -3526,7 +3628,11 @@ pub(crate) fn on_all_cores<T: Send>(count: usize, work: impl Fn(usize) -> T + Sy
         worker()
     } else {
         std::thread::scope(|scope| {
-            let workers: Vec<_> = (0..threads).map(|_| scope.spawn(worker)).collect();
+            let ranked = || {
+                WORKER_START.get().inspect(|start| start());
+                worker()
+            };
+            let workers: Vec<_> = (0..threads).map(|_| scope.spawn(ranked)).collect();
             // All joined before one is passed on: a worker left to the scope would replace the payload.
             let joined: Vec<_> = workers.into_iter().map(|worker| worker.join()).collect();
             let mut runs = Vec::new();
@@ -3556,7 +3662,7 @@ fn envelope(
     changed: impl Fn(usize) -> Result<Config, ConfigError> + Sync,
 ) -> Result<Vec<Band>, ConfigError> {
     // Run 0 is the config as it is.
-    bands_of(judge_each(entry, count + 1, |run| if run == 0 { Ok(cfg.clone()) } else { changed(run - 1) }))
+    bands_of(judge_each(entry, true, count + 1, |run| if run == 0 { Ok(cfg.clone()) } else { changed(run - 1) }))
 }
 
 /// The bands of these judged runs: per check the envelope, whether every run passed, and the share that did.
@@ -3757,7 +3863,7 @@ fn worst_search(
         set_bounded(cfg, &bounds[i].0, if high { bounds[i].2 } else { bounds[i].1 })
     };
     // Run 0 is the config as it is, then each parameter at its low and at its high bound.
-    let alone = judge_each(entry, 2 * n + 1, |run| {
+    let alone = judge_each(entry, true, 2 * n + 1, |run| {
         let mut changed = cfg.clone();
         if run > 0 {
             set(&mut changed, (run - 1) / 2, run % 2 == 0)?;
@@ -3808,7 +3914,7 @@ fn worst_search(
                 new.push(corner);
             }
         }
-        let judged = judge_each(entry, new.len(), |k| {
+        let judged = judge_each(entry, false, new.len(), |k| {
             let mut changed = cfg.clone();
             for (i, high) in new[k].iter().enumerate() {
                 set(&mut changed, i, *high)?;
@@ -5086,7 +5192,7 @@ pub fn sensitivity(
     // Run 0 is the config as it is, then each parameter at its low and at its high value.
     let mut runs = on_all_cores(2 * varied.len() + 1, |k| {
         if k == 0 {
-            return run(cfg);
+            return configured_cycle(entry, cfg).ok().map(|load| (*load).clone());
         }
         let (path, _, bounds) = varied[(k - 1) / 2];
         let mut changed = cfg.clone();
@@ -5300,7 +5406,7 @@ fn closed_loop_steps(frequency: f64, dt: f64) -> (u64, u64) {
 }
 
 /// (settle, measure) steps of one frequency of `velocity_loop_response` (`loop_point`): at least 0.1 s and 5 periods each.
-fn loop_steps(frequency: f64, dt: f64) -> (u64, u64) {
+pub(crate) fn loop_steps(frequency: f64, dt: f64) -> (u64, u64) {
     (whole_periods(frequency, dt, 0.1, 5.0), whole_periods(frequency, dt, 0.1, 5.0))
 }
 
@@ -5377,7 +5483,7 @@ pub struct StepResponse {
 }
 
 /// Tool position of one axis, after letting the machine come to rest at its start pose.
-fn settled(entry: &MachineEntry, cfg: &Config, axis: usize) -> Result<(Sim, f64), ConfigError> {
+pub(crate) fn settled(entry: &MachineEntry, cfg: &Config, axis: usize) -> Result<(Sim, f64), ConfigError> {
     check_cancelled();
     let mut sim = Sim::new(entry, cfg)?;
     if axis >= sim.machine.axes().len() {
@@ -5508,7 +5614,7 @@ pub fn velocity_loop_response(
 }
 
 /// The config a velocity loop is measured with (`velocity_loop_response`): effects.gearbox_efficiency off.
-fn lossless(cfg: &Config) -> Result<Config, ConfigError> {
+pub(crate) fn lossless(cfg: &Config) -> Result<Config, ConfigError> {
     let mut lossless = cfg.clone();
     if lossless.get("effects.gearbox_efficiency").is_ok() {
         lossless.set_text("effects.gearbox_efficiency = false")?;
@@ -5949,7 +6055,7 @@ fn margin_states(cfg: &Config) -> Result<Vec<(Vec<f64>, bool)>, ConfigError> {
 
 /// `cfg` with the machine starting at `pose`, with the payload gone (`effects.payload` off: its mass is 0) where it is
 /// not `payload`.
-fn at_pose(cfg: &Config, pose: &[f64], payload: bool) -> Result<Config, ConfigError> {
+pub(crate) fn at_pose(cfg: &Config, pose: &[f64], payload: bool) -> Result<Config, ConfigError> {
     let mut at = cfg.clone();
     at.set_text(&format!("start.pose = {pose:?}"))?;
     if !payload {
@@ -7021,6 +7127,7 @@ line_module_efficiency = 0.9
             budget: None,
             part_rises: Vec::new(),
             checks: Vec::new(),
+            strength: Vec::new(),
             clearance: None,
             contact: None,
             own_clearance: None,

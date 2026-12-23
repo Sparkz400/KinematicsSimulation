@@ -77,6 +77,7 @@ pub fn bar(ui: &mut Ui, model: &Model, panels: PanelState, recording: bool, acti
             actions.push(Action::Pause(!model.paused));
         }
         recording_sign(ui, model, recording, actions);
+        catching_up(ui, model, actions);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui.button(tr("simple-hints-again")).on_hover_text(tr("simple-hints-again-hint")).clicked() {
                 let look = Look { hint: Some(0), ..panels.look };

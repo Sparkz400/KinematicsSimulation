@@ -404,7 +404,7 @@ fn the_rotors_turning_with_their_legs_do_not_push_the_platform() {
     let mut q = [0.0; 3];
     assert!(mech.geo.inverse(&tool, &mut q));
     let legs = mech.geo.legs(&tool);
-    let a = Lu::new(&mech.geo.constraint_matrix(&legs)).unwrap().columns();
+    let a = leg_columns(&Lu::new(&mech.geo.constraint_matrix(&legs)).unwrap()).unwrap();
     let qd = [0.07, -0.05, 0.04];
     let xi: [f64; 6] = std::array::from_fn(|r| (0..3).map(|c| a[c][r] * qd[c]).sum());
     let (v, w) = ([xi[0], xi[1], xi[2]], [xi[3], xi[4], xi[5]]);

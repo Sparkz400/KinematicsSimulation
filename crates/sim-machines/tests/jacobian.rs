@@ -49,6 +49,56 @@ fn the_jacobian_undoes_every_machines_own_speeds() {
     assert!(off.is_empty(), "{off:#?}");
 }
 
+/// The tool's speed a machine reports (`Machine::tool_state`, the arms and platforms through a Jacobian of their own
+/// formulas) is the one its forward kinematics gives: motors moved on at the speeds they have for 20 us either way.
+#[test]
+fn the_tools_speed_is_the_forward_kinematics_rate() {
+    let mut off = Vec::new();
+    for entry in MACHINES {
+        let mut cfg = entry.config();
+        // As above: the elastic cable robots' tool is where the platform is, not where the motors would hold it.
+        if entry.id.starts_with("cable-") {
+            cfg.set_text("effects.cable_stretch = false").unwrap();
+        }
+        let m = (entry.build)(&cfg).unwrap();
+        let (axes, motors) = (m.axes().len(), m.motors().len());
+        let mut pose = sim_core::testkit::mid_pose(m.as_ref());
+        for (p, a) in pose.iter_mut().zip(m.axes()) {
+            *p += 0.03 * (a.max - a.min).min(1.0);
+        }
+        if m.unreachable(&pose, 0.0).is_some() {
+            pose = sim_core::testkit::mid_pose(m.as_ref());
+        }
+        let mut angle = vec![0.0; motors];
+        m.inverse(&pose, &mut angle);
+        let (mut state, mut hold) = (Vec::new(), vec![0.0; motors]);
+        for axis in 0..axes {
+            m.equilibrium(&pose, &mut state, &mut hold);
+            let want: Vec<f64> = (0..axes).map(|i| if i == axis { 0.1 } else { 0.0 }).collect();
+            m.set_tool_velocity(&mut state, &want);
+            let (mut at, mut speed) = (vec![0.0; motors], vec![0.0; motors]);
+            m.motor_state(&state, &mut at, &mut speed);
+            let (mut pos, mut vel) = (vec![0.0; axes], vec![0.0; axes]);
+            m.tool_state(&state, &mut pos, &mut vel);
+            const DT: f64 = 2e-5;
+            let forward = |sign: f64| {
+                let (moved, mut tool): (Vec<f64>, _) =
+                    (angle.iter().zip(&speed).map(|(a, w)| a + sign * DT * w).collect(), vec![0.0; axes]);
+                m.forward(&moved, &mut tool);
+                tool
+            };
+            for (i, (up, down)) in forward(1.0).iter().zip(forward(-1.0)).enumerate() {
+                let by_differences = (up - down) / (2.0 * DT);
+                // At the elastic machines' rest the gears stand off the motors' pose by some milliradians.
+                if (vel[i] - by_differences).abs() > 1e-3 * 0.1 {
+                    off.push(format!("{}: axis {axis} at 0.1, axis {i} {} against {by_differences}", entry.id, vel[i]));
+                }
+            }
+        }
+    }
+    assert!(off.is_empty(), "{off:#?}");
+}
+
 /// The single axis: a belt pulley of radius r behind a gearbox of ratio i moves the carriage r / i per radian.
 #[test]
 fn a_belt_axis_moves_its_pulley_radius_over_the_ratio() {
