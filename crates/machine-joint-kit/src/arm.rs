@@ -38,13 +38,16 @@ use sim_components::catalog::{GUIDE_CARRIAGES, motor_config};
 use sim_components::chain::{FlexCoupling, FlexKind, FlexMode, JOINT_KEYS, MOTOR_IDS, MOTOR_KEYS, Mechanism};
 use sim_components::joint::RotaryJoint;
 use sim_components::rigid::{
-    Body, BodyState, Chain, IDENTITY, Inertial, M3, V3, about, add, cross, dot, exp, matmul, mul, transpose,
+    Body, BodyMotion, BodyState, Chain, IDENTITY, Inertial, M3, V3, about, add, cross, dot, exp, matmul, mul, room,
+    transpose,
 };
 use sim_components::transmission::{BallScrew, RackPinion, StrainWave};
-use sim_core::{Config, ConfigError, Frame, Label, Machine, Part, RatingCheck, Scene, Shape, SignalInfo};
+use sim_core::{AxisInfo, Config, ConfigError, Frame, Label, Machine, Part, RatingCheck, Scene, Shape, SignalInfo};
 use std::f64::consts::TAU;
 
 mod failures;
+#[cfg(test)]
+mod tests;
 use failures::Failures;
 
 const BUILTIN: [(&str, &str); 6] = [
@@ -60,6 +63,7 @@ const AXIS_IDS: [&str; 7] = ["j1", "j2", "j3", "j4", "j5", "j6", "j7"];
 /// The SCARA's tool axes in closed form.
 const SCARA_AXES: [(&str, &str); 4] = [("x", "axis-x"), ("y", "axis-y"), ("z", "axis-z"), ("c", "axis-tool-c")];
 
+#[derive(Clone)]
 pub struct Arm {
     /// The URDF's chain: the kinematics.
     chain: Chain,
@@ -388,7 +392,9 @@ fn bar_field(link: &BentLink, states: &[BodyState], bar: &Bar, state: &BodyState
     // shape), the loop's point and the bars' turns follow from the loop's Jacobian at them (`Closure::rates`, the
     // ground's turn taken as none: the absolute turns do not depend on it).
     if let Some(c) = &bar.closure {
-        let Some(geometry) = c.geometry(states, bar.on, bar.pin) else { return ([f64::NAN; 3], [f64::NAN; 3]) };
+        let Some(geometry) = c.geometry(|k| (states[k].rot, states[k].origin), bar.on, bar.pin) else {
+            return ([f64::NAN; 3], [f64::NAN; 3]);
+        };
         let [_, crank, pivot, n] = geometry;
         let (cv, fv) = (moved(c.crank, crank), moved(bar.on, pivot));
         let (lambda, mu) = c.rates(geometry, cv, fv, [0.0; 3]);
@@ -495,20 +501,20 @@ impl Closure {
     /// with C, F and n; `None` where it does not close.
     fn solve(&self, states: &[BodyState], ground: usize, pin: V3) -> Option<[V3; 7]> {
         let (g, c) = (&states[ground], &states[self.crank]);
-        let [tip, crank, pivot, n] = self.geometry(states, ground, pin)?;
+        let [tip, crank, pivot, n] = self.geometry(|k| (states[k].rot, states[k].origin), ground, pin)?;
         let speed = |b: &BodyState, at: V3| add(b.velocity, cross(b.spin, sub(at, b.com)));
         let (cv, fv) = (speed(c, crank), speed(g, pivot));
         let (lambda, mu) = self.rates([tip, crank, pivot, n], cv, fv, g.spin);
         Some([tip, crank, pivot, n, [lambda, mu, 0.0], cv, fv])
     }
 
-    /// The loop's point T, the crank point C, the pivot F and the plane's normal n (`Closure`); `None` where it does not
-    /// close.
-    fn geometry(&self, states: &[BodyState], ground: usize, pin: V3) -> Option<[V3; 4]> {
-        let (g, c) = (&states[ground], &states[self.crank]);
-        let n = mul(&g.rot, self.normal);
-        let crank = add(c.origin, mul(&c.rot, self.crank_pin));
-        let pivot = add(g.origin, mul(&g.rot, pin));
+    /// The loop's point T, the crank point C, the pivot F and the plane's normal n (`Closure`) with body k's frame at
+    /// `place(k)`; `None` where it does not close.
+    fn geometry(&self, place: impl Fn(usize) -> (M3, V3), ground: usize, pin: V3) -> Option<[V3; 4]> {
+        let ((g_rot, g), (c_rot, c)) = (place(ground), place(self.crank));
+        let n = mul(&g_rot, self.normal);
+        let crank = add(c, mul(&c_rot, self.crank_pin));
+        let pivot = add(g, mul(&g_rot, pin));
         let raw = sub(crank, pivot);
         let d = sub(raw, n.map(|v| v * dot(n, raw)));
         let length = dot(d, d).sqrt();
@@ -532,6 +538,29 @@ impl Closure {
         let tip_rel = cross(n, from_pivot).map(|v| v * lambda);
         let mu = dot(sub(tip_rel, rel), cross(n, from_crank)) / self.coupler.powi(2);
         (lambda, mu)
+    }
+
+    /// `rates` and what they change by while no joint accelerates: its two quotients differentiated, the points moving as
+    /// their bodies do (`motions`), the normal turning with the ground and T with the follower.
+    fn rates_moving(&self, points: [V3; 4], motions: &[BodyMotion], ground: usize) -> ([f64; 2], [f64; 2]) {
+        let [tip, crank, pivot, n] = points;
+        let ((cv, ca), (fv, fa)) = (motions[self.crank].at(crank), motions[ground].at(pivot));
+        let (wg, dwg) = (motions[ground].spin, motions[ground].turning);
+        let (lambda, mu) = self.rates(points, cv, fv, wg);
+        let (from_crank, from_pivot, dn) = (sub(tip, crank), sub(tip, pivot), cross(wg, n));
+        let follower = cross(add(wg, n.map(|v| v * lambda)), from_pivot);
+        let (d_from_crank, d_from_pivot) = (sub(add(fv, follower), cv), follower);
+        let rel = sub(sub(cv, fv), cross(wg, sub(crank, pivot)));
+        let d_rel = sub(sub(ca, fa), add(cross(dwg, sub(crank, pivot)), cross(wg, sub(cv, fv))));
+        let (across, d_across) = (cross(n, from_pivot), add(cross(dn, from_pivot), cross(n, d_from_pivot)));
+        let d_lambda = (dot(d_from_crank, rel) + dot(from_crank, d_rel)
+            - lambda * (dot(d_from_crank, across) + dot(from_crank, d_across)))
+            / dot(from_crank, across);
+        let apart = sub(across.map(|v| v * lambda), rel);
+        let d_apart = sub(add(across.map(|v| v * d_lambda), d_across.map(|v| v * lambda)), d_rel);
+        let d_square = add(cross(dn, from_crank), cross(n, d_from_crank));
+        let d_mu = (dot(d_apart, cross(n, from_crank)) + dot(apart, d_square)) / self.coupler.powi(2);
+        ([lambda, mu], [d_lambda, d_mu])
     }
 }
 
@@ -818,7 +847,15 @@ pub fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
 }
 
 /// The arm of `chain`, its joints' gear ratios `ratios`: `build`'s from the URDF file, a machine file's from its joints.
-pub fn build_chain(cfg: &Config, mut chain: Chain, ratios: Vec<f64>) -> Result<Box<dyn Machine>, ConfigError> {
+pub fn build_chain(cfg: &Config, chain: Chain, ratios: Vec<f64>) -> Result<Box<dyn Machine>, ConfigError> {
+    let (arm, joints, axes) = assemble(cfg, chain, ratios)?;
+    machine(cfg, arm, joints, axes)
+}
+
+/// The arm, its motors' joints (each with its gear's lever and its unit) and its tool axes.
+type Assembled = (Arm, Vec<(RotaryJoint, Option<f64>, &'static str)>, Vec<AxisInfo>);
+
+fn assemble(cfg: &Config, mut chain: Chain, ratios: Vec<f64>) -> Result<Assembled, ConfigError> {
     let bars = bars(cfg, &mut chain)?;
     let u = chain.len();
     let coupling = coupling(cfg, u)?;
@@ -1123,7 +1160,7 @@ pub fn build_chain(cfg: &Config, mut chain: Chain, ratios: Vec<f64>) -> Result<B
             .map(|(k, (id, key, unit))| axis(cfg, id, key, unit, (min[k], max[k])))
             .collect::<Result<_, _>>()?;
     }
-    machine(cfg, arm, joints, axes)
+    Ok((arm, joints, axes))
 }
 
 fn offset_v(offset: &[f64]) -> V3 {
@@ -1135,7 +1172,79 @@ fn payload_about(in_tip: &Inertial, tip_rot: &M3) -> Inertial {
     Inertial { inertia: matmul(&matmul(tip_rot, &in_tip.inertia), &transpose(tip_rot)), ..*in_tip }
 }
 
+/// Joints whose working values the dynamics keep on the stack (`room`); a longer chain takes the heap.
+const ROOM: usize = 10;
+
 impl Arm {
+    /// The dynamics of the chain `moving` and the bars, M_c and h_c over the chain's joints, taken to the mechanism's
+    /// joints q (qm = T q): M = T^T M_c T, h = T^T h_c. A bar pinned before the rocking's first body (the crank) turns with
+    /// the motor joint alone: it goes by the joints without the rocking, and by T without its column (`Rocking`).
+    fn dynamics_through(&self, moving: &Chain, q: &[f64], qd: &[f64], mass: &mut [f64], bias: &mut [f64]) {
+        let (all, l, n) = (q.len(), moving.len(), self.ratios.len());
+        mass[..all * all].fill(0.0);
+        bias[..all].fill(0.0);
+        let apart = |bar: &&Bar| self.rocking.as_ref().is_some_and(|r| all > n && bar.on < r.first);
+        room::<f64, { 3 * ROOM + 3 * ROOM * ROOM }, _>(3 * l + l * l + 2 * l * all, |numbers| {
+            let (qm, rest) = numbers.split_at_mut(l);
+            let (qdm, rest) = rest.split_at_mut(l);
+            let (hc, rest) = rest.split_at_mut(l);
+            let (mc, rest) = rest.split_at_mut(l * l);
+            let (t, mt) = rest.split_at_mut(l * all);
+            for (rc, t) in t.iter_mut().enumerate() {
+                *t = self.joint_share(rc / all, rc % all);
+            }
+            let chain_joints = |t: &[f64], v: &[f64], out: &mut [f64]| {
+                for (out, row) in out.iter_mut().zip(t.chunks(all)) {
+                    *out = row.iter().zip(v).map(|(t, v)| t * v).sum();
+                }
+            };
+            let mut add_share = |t: &[f64], mc: &[f64], hc: &[f64]| {
+                for (mt, row) in mt.chunks_mut(all).zip(mc.chunks(l)) {
+                    for (j, mt) in mt.iter_mut().enumerate() {
+                        *mt = row.iter().enumerate().map(|(c, m)| m * t[c * all + j]).sum();
+                    }
+                }
+                for i in 0..all {
+                    bias[i] += (0..l).map(|r| t[r * all + i] * hc[r]).sum::<f64>();
+                    for j in 0..all {
+                        mass[i * all + j] += (0..l).map(|r| t[r * all + i] * mt[r * all + j]).sum::<f64>();
+                    }
+                }
+            };
+            room::<BodyMotion, ROOM, _>(l, |motions| {
+                chain_joints(t, q, qm);
+                chain_joints(t, qd, qdm);
+                let seen = if self.bars.is_empty() { &mut [][..] } else { &mut motions[..] };
+                moving.dynamics_with(qm, qdm, self.g, self.extra(), mc, hc, seen);
+                self.bars.iter().filter(|b| !apart(b)).for_each(|bar| self.bar_dynamics(bar, motions, mc, hc));
+                add_share(t, mc, hc);
+                if self.bars.iter().any(|b| apart(&b)) {
+                    t.iter_mut().skip(n).step_by(all).for_each(|t| *t = 0.0);
+                    chain_joints(t, q, qm);
+                    chain_joints(t, qd, qdm);
+                    moving.motions(qm, qdm, motions);
+                    mc.fill(0.0);
+                    hc.fill(0.0);
+                    self.bars.iter().filter(apart).for_each(|bar| self.bar_dynamics(bar, motions, mc, hc));
+                    add_share(t, mc, hc);
+                }
+            });
+        });
+    }
+
+    /// T: how far the moving chain's joint `r` turns per unit of the mechanism's joint `c`, the motors' through the
+    /// coupling, the rocking's through its column, the swing's one to one.
+    fn joint_share(&self, r: usize, c: usize) -> f64 {
+        let (n, rocks, u) = (self.ratios.len(), self.rocks(), self.chain.len());
+        match (&self.coupling, &self.rocking) {
+            (Some(rows), _) if r < u && c < n => rows[r][c],
+            (None, _) if r < u && c < n => f64::from(u8::from(r == c)),
+            (_, Some(rock)) if r < u && c == n => rock.column[r],
+            _ if r >= u && c >= n + rocks => f64::from(u8::from(r - u == c - n - rocks)),
+            _ => 0.0,
+        }
+    }
+
     /// The URDF's joints at the motors' joints `q`, with the rocking where `q` has it (`Rocking`; a swinging payload's
     /// joints after it are left out).
     fn full(&self, q: &[f64]) -> Vec<f64> {
@@ -1263,36 +1372,68 @@ impl Arm {
         BodyState { inertial: bar.inertial, rot: b.rot, origin: pin, axis: [0.0; 3], com, velocity, spin: b.spin }
     }
 
-    /// The bars' share of the mass matrix and the bias (`dynamics`), by Kane's equations: a bar's v and w are linear in
-    /// q' (J_j: at unit speed of joint j), so M_ij += m J_v,i . J_v,j + J_w,i . I J_w,j and h_i += J_v,i . m (a0 + g z) +
-    /// J_w,i . (I a0_w + w x I w), with a0 and a0_w its accelerations at q'' = 0 (J' q': its speeds at q' while q moves
-    /// by -+1 us of q', central differences) and I its inertia in the base frame.
-    fn bar_dynamics(&self, q: &[f64], qd: &[f64], mass: &mut [f64], bias: &mut [f64]) {
-        let (all, h, n) = (q.len(), 1e-6, self.bars.len());
-        let bars = |q: &[f64], qd: &[f64]| {
-            let states = self.bodies(q, qd);
-            states[states.len() - n..].to_vec()
-        };
-        let shifted = |s: f64| -> Vec<f64> { q.iter().zip(qd).map(|(q, v)| q + s * v).collect() };
-        let (now, behind, ahead) = (bars(q, qd), bars(&shifted(-h), qd), bars(&shifted(h), qd));
-        let columns: Vec<Vec<BodyState>> =
-            (0..all).map(|j| bars(q, &(0..all).map(|c| f64::from(u8::from(c == j))).collect::<Vec<_>>())).collect();
-        for (b, bar) in now.iter().enumerate() {
-            let m = bar.inertial.mass;
-            let inertia = matmul(&matmul(&bar.rot, &bar.inertial.inertia), &transpose(&bar.rot));
-            let rate = |x: V3, y: V3| -> V3 { std::array::from_fn(|i| (y[i] - x[i]) / (2.0 * h)) };
-            let (a0, a0_w) = (rate(behind[b].velocity, ahead[b].velocity), rate(behind[b].spin, ahead[b].spin));
-            let force = [m * a0[0], m * a0[1], m * (a0[2] + self.g)];
-            let moment = add(mul(&inertia, a0_w), cross(bar.spin, mul(&inertia, bar.spin)));
-            for i in 0..all {
-                let (vi, wi) = (columns[i][b].velocity, columns[i][b].spin);
-                bias[i] += dot(vi, force) + dot(wi, moment);
-                for j in 0..all {
-                    let (vj, wj) = (columns[j][b].velocity, columns[j][b].spin);
-                    mass[i * all + j] += m * dot(vi, vj) + dot(wi, mul(&inertia, wj));
+    /// A bar's share of the chain's mass matrix and bias (l x l and l, over the URDF's joints), by Kane's equations: with
+    /// v = sum J_v,j q_j' its centre's velocity and w = sum J_w,j q_j' its turn, M_ij += m J_v,i . J_v,j + J_w,i . I J_w,j
+    /// and h_i += J_v,i . m (a0 + g z) + J_w,i . (I a0_w + w x I w), a0 and a0_w its accelerations at q'' = 0 and I its
+    /// inertia in the base frame. A joint moves the bar's pin as it moves the body it is on and turns the bar as it turns
+    /// the body it stays parallel to; a four-bar's bars turn as the loop has them (`Closure::rates`, `rates_moving`).
+    fn bar_dynamics(&self, bar: &Bar, motions: &[BodyMotion], mass: &mut [f64], bias: &mut [f64]) {
+        let l = motions.len();
+        let on = &motions[bar.on];
+        room::<(V3, V3), ROOM, _>(l, |columns| {
+            let still = ([0.0; 3], [0.0; 3]);
+            let column = |j: usize, body: usize, p: V3| if j <= body { motions[j].column(p) } else { still };
+            let (rot, spin, turning, a0);
+            if let Some(c) = &bar.closure {
+                let Some(points) = c.geometry(|k| (motions[k].rot, motions[k].origin), bar.on, bar.pin) else {
+                    mass.fill(f64::NAN);
+                    bias.fill(f64::NAN);
+                    return;
+                };
+                let [tip, crank, pivot, n] = points;
+                let (rates, d_rates) = c.rates_moving(points, motions, bar.on);
+                let (k, start, body, length) =
+                    if c.is_coupler { (1, crank, c.crank, c.coupler) } else { (0, pivot, bar.on, c.follower) };
+                let x = sub(tip, start).map(|v| v / length);
+                let y = cross(n, x);
+                let half = x.map(|v| 0.5 * length * v);
+                rot = [[x[0], y[0], n[0]], [x[1], y[1], n[1]], [x[2], y[2], n[2]]];
+                let turned = |ground: V3, rate: f64| add(ground, n.map(|v| v * rate));
+                spin = turned(on.spin, rates[k]);
+                turning = add(turned(on.turning, d_rates[k]), cross(on.spin, n).map(|v| v * rates[k]));
+                let (from, start_a0) = motions[body].at(start);
+                let (follower, _) = on.at(pivot);
+                let tip_speed = add(follower, cross(turned(on.spin, rates[0]), sub(tip, pivot)));
+                a0 = add(start_a0, add(cross(turning, half), cross(spin, sub(tip_speed, from).map(|v| 0.5 * v))));
+                for (j, out) in columns.iter_mut().enumerate() {
+                    let ((cv, _), (fv, wg)) = (column(j, c.crank, crank), column(j, bar.on, pivot));
+                    let (lambda, mu) = c.rates(points, cv, fv, wg);
+                    let turn = turned(wg, if c.is_coupler { mu } else { lambda });
+                    *out = (add(if c.is_coupler { cv } else { fv }, cross(turn, half)), turn);
+                }
+            } else {
+                let with = &motions[bar.turns];
+                let pin = add(on.origin, mul(&on.rot, bar.pin));
+                let arm = mul(&with.rot, bar.inertial.com);
+                (rot, spin, turning) = (with.rot, with.spin, with.turning);
+                a0 = add(on.at(pin).1, add(cross(turning, arm), cross(spin, cross(spin, arm))));
+                for (j, out) in columns.iter_mut().enumerate() {
+                    let turn = column(j, bar.turns, pin).1;
+                    *out = (add(column(j, bar.on, pin).0, cross(turn, arm)), turn);
                 }
             }
-        }
+            let m = bar.inertial.mass;
+            let inertia = matmul(&matmul(&rot, &bar.inertial.inertia), &transpose(&rot));
+            let force = [m * a0[0], m * a0[1], m * (a0[2] + self.g)];
+            let moment = add(mul(&inertia, turning), cross(spin, mul(&inertia, spin)));
+            for (i, (vi, wi)) in columns.iter().enumerate() {
+                bias[i] += dot(*vi, force) + dot(*wi, moment);
+                let turned = mul(&inertia, *wi);
+                for (j, (vj, wj)) in columns.iter().enumerate() {
+                    mass[i * l + j] += m * dot(*vi, *vj) + dot(turned, *wj);
+                }
+            }
+        });
     }
 
     /// Over the bodies of `states`, each with its fields (`field`): per mode its momentum p = sum m t . v + r . I w,
@@ -1529,6 +1670,9 @@ impl Arm {
 }
 
 impl Mechanism for Arm {
+    fn as_it_is(&self) -> Option<Self> {
+        Some(self.clone())
+    }
     /// The bodies' (`Chain::momentum` of the chain the dynamics are of, the payload with the last or on the swing) and
     /// each motor's rotor spinning about the axis of the joint it turns (`motor_body`, `rotor_axis`), its momentum the
     /// rotors' `spinning` at the motor's speed.
@@ -1710,44 +1854,12 @@ impl Mechanism for Arm {
         let all = q.len();
         let detached_swing = self.swing.is_some() && !(self.attached && self.payload.mass > 0.0);
         let moving = if detached_swing { &self.chain } else { &self.moving };
-        // Uncoupled and without a swing the moving chain's joints are the mechanism's own.
-        let joints;
-        let (qm, qdm) = if self.coupling.is_none() && all == self.chain.len() {
-            (q, qd)
-        } else {
-            joints = (self.moving_joints(q), self.moving_joints(qd));
-            (&joints.0[..], &joints.1[..])
-        };
-        let l = moving.len();
-        let (mut ml, mut hl) = (vec![0.0; l * l], vec![0.0; l]);
-        moving.dynamics(&qm[..l], &qdm[..l], self.g, self.extra(), &mut ml, &mut hl);
         let (n, rocks) = (self.ratios.len(), self.rocks());
-        // T: the moving chain's joints per mechanism joint (l x all): the motors' through the coupling, the rocking's
-        // through its column, the swing's one to one.
-        let tm: Vec<f64> = (0..l * all)
-            .map(|rc| {
-                let (r, c, u) = (rc / all, rc % all, self.chain.len());
-                match (&self.coupling, &self.rocking) {
-                    (Some(rows), _) if r < u && c < n => rows[r][c],
-                    (None, _) if r < u && c < n => f64::from(u8::from(r == c)),
-                    (_, Some(rock)) if r < u && c == n => rock.column[r],
-                    _ if r >= u && c >= n + rocks => f64::from(u8::from(r - u == c - n - rocks)),
-                    _ => 0.0,
-                }
-            })
-            .collect();
-        let t = |r: usize, c: usize| tm[r * all + c];
-        // M_urdf T, once for every row of the result (l x all).
-        let ml_t: Vec<f64> =
-            (0..l * all).map(|rj| (0..l).map(|c| ml[rj / all * l + c] * t(c, rj % all)).sum()).collect();
-        for i in 0..all {
-            bias[i] = (0..l).map(|r| t(r, i) * hl[r]).sum();
-            for j in 0..all {
-                mass[i * all + j] = (0..l).map(|r| t(r, i) * ml_t[r * all + j]).sum();
-            }
-        }
-        if !self.bars.is_empty() {
-            self.bar_dynamics(q, qd, mass, bias);
+        if self.coupling.is_none() && self.rocking.is_none() && self.bars.is_empty() && all == moving.len() {
+            // The moving chain's joints are the mechanism's own.
+            moving.dynamics(q, qd, self.g, self.extra(), mass, bias);
+        } else {
+            self.dynamics_through(moving, q, qd, mass, bias);
         }
         if detached_swing {
             // shortcut: without the payload the swing's joints carry nothing: a unit inertia of their own, apart from the
@@ -2015,7 +2127,8 @@ impl Mechanism for Arm {
         if let (Some(_), Tool::Pose(p)) = (self.angular_limits, &self.tool) {
             // The motors' joints: the passive ones' rates do not move the planned flange.
             let n = self.ratios.len();
-            let (w, a) = p.angular_motion(&|q: &[f64]| self.tip(q), &q[..n], &qd[..n], &qdd[..n]);
+            let [q, qd, qdd] = [q, qd, qdd].map(|v| self.full(&v[..n]));
+            let (w, a) = p.angular_motion(&self.chain, &q, &qd, &qdd);
             out.extend([w, a]);
         }
     }

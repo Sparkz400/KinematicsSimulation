@@ -2143,11 +2143,26 @@ fn the_flanges_angular_speed_and_acceleration_follow_from_the_joint_axes() {
     let chain = arm::chain(&cfg).unwrap();
     let fk = |q: &[f64]| chain.tip(q);
     let home = cfg.f64s("kinematics.home_joints").unwrap();
-    let pose = tool::Pose::new(&fk, home, vec![0, 1, 2, 3, 4, 5], 0.86, 30.0).unwrap();
-    let q = [0.0, 0.2, -0.3, 0.0, 0.0, 0.0];
-    let (w, a) = pose.angular_motion(&fk, &q, &[0.5, 0.3, 0.4, 0.0, 0.0, 0.0], &[2.0, 1.0, 2.0, 0.0, 0.0, 0.0]);
-    near(w, 0.74f64.sqrt(), 1e-6, "angular speed");
-    near(a, 13.1225f64.sqrt(), 1e-4, "angular acceleration");
+    let motion = |axes: Vec<usize>| {
+        let pose = tool::Pose::new(&fk, home.clone(), axes, 0.86, 30.0).unwrap();
+        let q = [0.0, 0.2, -0.3, 0.0, 0.0, 0.0];
+        pose.angular_motion(&chain, &q, &[0.5, 0.3, 0.4, 0.0, 0.0, 0.0], &[2.0, 1.0, 2.0, 0.0, 0.0, 0.0])
+    };
+    let (w, a) = motion(vec![0, 1, 2, 3, 4, 5]);
+    near(w, 0.74f64.sqrt(), 1e-12, "angular speed");
+    near(a, 13.1225f64.sqrt(), 1e-12, "angular acceleration");
+    // Without rz (a tool of rx and ry): the flange is turned by b = q2 + q3 = -0.1 about y, so d_z = R e_z =
+    // (sin b, 0, cos b), and what is left of w is v = w - (w . d_z) d_z, its rate v' = dw/dt - (dw/dt . d_z + w . d_z') d_z
+    // - (w . d_z) d_z' with d_z' = w x d_z.
+    let (sin, cos) = (-0.1f64).sin_cos();
+    let (w, dw, d) = ([0.0, 0.7, 0.5], [-0.35, 3.0, 2.0], [sin, 0.0, cos]);
+    let turned = [0.7 * cos, 0.5 * sin, -0.7 * sin];
+    let (along, rate) = (0.5 * cos, -0.35 * sin + 2.0 * cos + w[1] * turned[1] + w[2] * turned[2]);
+    let left: [f64; 3] = std::array::from_fn(|i| w[i] - along * d[i]);
+    let left_rate: [f64; 3] = std::array::from_fn(|i| dw[i] - rate * d[i] - along * turned[i]);
+    let (w, a) = motion(vec![0, 1, 2, 3, 4]);
+    near(w, left.iter().map(|v| v * v).sum::<f64>().sqrt(), 1e-12, "angular speed without rz");
+    near(a, left_rate.iter().map(|v| v * v).sum::<f64>().sqrt(), 1e-12, "angular acceleration without rz");
 }
 
 /// A time-optimal line that turns the six-axis arm's flange 0.5 rad about the vertical and tilts it 0.2 rad (0.538 rad
@@ -2196,7 +2211,7 @@ fn a_reorienting_time_optimal_line_keeps_the_flanges_angular_limits() {
         let qd: Vec<f64> = (0..6).map(|c| (joints[k + 1][c] - joints[k - 1][c]) / (2.0 * dt)).collect();
         let qdd: Vec<f64> =
             (0..6).map(|c| (joints[k + 1][c] - 2.0 * joints[k][c] + joints[k - 1][c]) / (dt * dt)).collect();
-        let (speed, acc) = pose.angular_motion(&fk, &joints[k], &qd, &qdd);
+        let (speed, acc) = pose.angular_motion(&chain, &joints[k], &qd, &qdd);
         let (w_size, dw_size) =
             (w.iter().map(|v| v * v).sum::<f64>().sqrt(), dw.iter().map(|v| v * v).sum::<f64>().sqrt());
         worst = [worst[0].max((speed - w_size).abs()), worst[1].max((acc - dw_size).abs())];

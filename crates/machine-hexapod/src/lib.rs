@@ -11,8 +11,8 @@
 //! ```text
 //! inverse   P_i = p + R a_i,  d_i = P_i - B_i,  L_i = |d_i|,  q_i = L_i - L_closed                   (closed form)
 //! twist     xi = (v, w): q_i' = u_i . v + (b_i x u_i) . w,  u_i = d_i / L_i,  b_i = R a_i,  rows of J
-//! forward   Newton on the twist: xi = J^-1 (q - q(x)), p += v, R = exp(w) R, from the home pose, until |q - q(x)|
-//!           < 1e-13 m; refused (NaN) where it does not converge within 40 steps
+//! forward   Newton on the twist: xi = J^-1 (q - q(x)), p += v, R = exp(w) R, from the home pose, one step past |q - q(x)|
+//!           < 1e-11 m (`platform::settle`); refused (NaN) where it does not converge within 40 steps
 //! dynamics  M_xi xi' + c + g = J^T f,  M_xi = diag(m 1, R I R^T),  c = (0, w x I_w w),  g = (0, 0, m g, 0, 0, 0)
 //!           q'' = J xi' + a0,  a0_i = (|w_i|^2 - (u_i . w_i)^2) / L_i + u_i . (w x (w x b_i)),  w_i = v + w x b_i
 //!           so in leg space: M_q = J^-T M_xi J^-1,  h = J^-T (c + g - M_xi J^-1 a0),  M_q q'' + h = f
@@ -44,11 +44,12 @@
 //! spin about the leg's axis is free between the two joints and nothing excites it.
 
 use sim_components::chain::{
-    JOINT_KEYS, JointMachine, JointSpec, Lu, MOTOR_IDS, MOTOR_KEYS, Mechanism, condition_number, solve,
+    JOINT_KEYS, JointMachine, JointSpec, Last, Lu, MOTOR_IDS, MOTOR_KEYS, Mechanism, condition_number, solve,
 };
 use sim_components::joint::RotaryJoint;
 use sim_components::mech::{HardStop, ShaftFriction, ThermalFeedback};
-use sim_components::rigid::{M3, V3, add, cross, dot, exp, log, matmul, mul, transpose};
+use sim_components::platform::{Anchors, LegAt, LegPart, M6, settle, solve_mass, times};
+use sim_components::rigid::{M3, V3, add, cross, dot, exp, left_jacobian_inverse, log, matmul, mul, transpose};
 use sim_components::transmission::BallScrew;
 use sim_core::{
     AxisInfo, Config, ConfigError, Label, Machine, MachineEntry, MotorInfo, Part, RatingCheck, Scene, Shape, SignalInfo,
@@ -119,11 +120,6 @@ fn norm(a: V3) -> f64 {
     dot(a, a).sqrt()
 }
 
-/// The inverse of J (rows), column by column; `None` where it is singular.
-fn inverse(j: &[[f64; 6]; 6]) -> Option<[[f64; 6]; 6]> {
-    Lu::new(j)?.inverse()
-}
-
 /// The legs at a platform pose: unit vectors u_i from base to platform joint, lengths L_i, and the platform joints'
 /// offsets b_i = R a_i from the platform centre (base frame).
 #[derive(Debug, Clone, Copy)]
@@ -148,6 +144,12 @@ pub struct Geometry {
     pub max_condition: f64,
     /// The pose Newton's forward kinematics starts from: the centre of the tool's box.
     pub home: [f64; 6],
+}
+
+impl Legs {
+    fn leg(&self, i: usize) -> LegAt {
+        LegAt { u: self.u[i], length: self.length[i], b: self.b[i] }
+    }
 }
 
 impl Geometry {
@@ -220,34 +222,28 @@ impl Geometry {
 
     /// The tool pose for leg extensions, by Newton's method from `home`; NaN where it does not converge.
     pub fn forward(&self, q: &[f64], tool: &mut [f64]) {
-        let home = ([self.home[0], self.home[1], self.home[2]], Self::rotation(&self.home));
-        let Some((p, r, _)) = self.solve_from(q, home.0, home.1) else {
-            tool.iter_mut().for_each(|v| *v = f64::NAN);
-            return;
-        };
-        let rv = log(&r);
-        tool[..6].copy_from_slice(&[p[0], p[1], p[2], rv[0], rv[1], rv[2]]);
+        match self.solve_from(q, self.start(), None) {
+            Some((p, r, _)) => tool[..6].copy_from_slice(&Self::tool(p, &r)),
+            None => tool.iter_mut().for_each(|v| *v = f64::NAN),
+        }
     }
 
-    /// Newton's method on the twist from the platform at `p` turned by `r` until every leg is within 1e-13 m of its
-    /// length for `q`: the platform's centre, rotation and its legs there; `None` where it does not converge within 40
-    /// steps.
-    fn solve_from(&self, q: &[f64], mut p: V3, mut r: M3) -> Option<(V3, M3, Legs)> {
-        for _ in 0..40 {
-            let legs = self.legs_at(p, &r);
-            let miss: [f64; 6] = std::array::from_fn(|i| q[i] + self.closed - legs.length[i]);
-            let worst = miss.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-            if !worst.is_finite() {
-                return None;
-            }
-            if worst < 1e-13 {
-                return Some((p, r, legs));
-            }
-            let step = Lu::new(&Self::jacobian_rows(&legs)).and_then(|lu| lu.solve(miss))?;
-            p = add(p, [step[0], step[1], step[2]]);
-            r = matmul(&exp([step[3], step[4], step[5]]), &r);
-        }
-        None
+    /// The platform's place at `home`.
+    fn start(&self) -> (V3, M3) {
+        ([self.home[0], self.home[1], self.home[2]], Self::rotation(&self.home))
+    }
+
+    /// The tool pose of the platform at `p` turned by `r`.
+    fn tool(p: V3, r: &M3) -> [f64; 6] {
+        let rv = log(r);
+        [p[0], p[1], p[2], rv[0], rv[1], rv[2]]
+    }
+
+    /// The platform's centre, rotation and its legs for the extensions `q`, by Newton's method from the platform at
+    /// `place`, J^-1 near by `chord` (`platform::settle`); `None` where it does not converge.
+    fn solve_from(&self, q: &[f64], place: (V3, M3), chord: Option<&M6>) -> Option<(V3, M3, Legs)> {
+        let miss = |_, legs: &Legs| std::array::from_fn(|i| q[i] + self.closed - legs.length[i]);
+        settle(place, chord, |p, r| self.legs_at(p, r), miss, Self::jacobian_rows)
     }
 
     /// The steepest leg angle at the joints, rad: against the base's normal and against the platform's.
@@ -271,60 +267,28 @@ impl Geometry {
     }
 }
 
-/// The pose at a point of the leg extensions' grid (`ANCHOR_STEP`) the dynamics' Newton starts from: the grid point's
-/// index, its leg extensions, the platform's centre and rotation, and J^-1 there.
-#[derive(Debug, Clone, Copy)]
-struct Found {
-    key: [i64; 6],
-    q: [f64; 6],
-    p: V3,
-    r: M3,
-    jinv: [[f64; 6]; 6],
-}
-
 /// The grid of leg extensions the dynamics' Newton starts from, m: from the nearest point, so the pose is a function
 /// of the extensions alone, whatever was called before (a run, its replay and a perturbed run give the same numbers).
 const ANCHOR_STEP: f64 = 1e-3;
 
-/// The last grid point's pose behind a lock (`Mechanism` is `Send`, and the integrator calls `dynamics` through `&self`).
-#[derive(Debug, Default)]
-struct LastFound(std::sync::Mutex<Option<Found>>);
-
-impl LastFound {
-    fn get(&self) -> Option<Found> {
-        self.0.lock().ok().and_then(|f| *f)
-    }
-    fn set(&self, found: Option<Found>) {
-        if let Ok(mut f) = self.0.lock() {
-            *f = found;
-        }
-    }
-}
-
-impl Clone for LastFound {
-    fn clone(&self) -> Self {
-        Self(std::sync::Mutex::new(self.get()))
-    }
-}
-
-/// One body of a leg: its mass, its centre's distance from the joint it hangs on, its inertia across the leg about its
-/// centre, and whether it hangs on the platform joint (else on the base joint).
+/// The platform's place at the legs' extensions: its centre and rotation, its legs, J by rows and factored.
 #[derive(Debug, Clone, Copy)]
-struct LegPart {
-    mass: f64,
-    centre: f64,
-    inertia: f64,
-    on_platform: bool,
+struct Place {
+    p: V3,
+    r: M3,
+    legs: Legs,
+    j: M6,
+    lu: Lu<6>,
 }
 
-/// A leg part's motion at a pose and twist: A (its velocity per twist, as columns), its acceleration `a0` at zero twist
-/// acceleration, the leg direction's rate per twist `au` (columns) and its second derivative `u2` at zero twist
-/// acceleration.
-struct PartMotion {
-    a: [V3; 6],
-    a0: V3,
-    au: [V3; 6],
-    u2: V3,
+/// The platform's motion at the legs' extensions and rates: its place, the legs' acceleration a0 at none of the twist's
+/// (the twist is xi = J^-1 q'), and over the twist the mass matrix and what the platform and the legs' parts take of the
+/// wrench at xi' = 0.
+struct Motion {
+    at: Place,
+    a0: [f64; 6],
+    mass: M6,
+    held: [f64; 6],
 }
 
 #[derive(Clone)]
@@ -342,8 +306,9 @@ pub struct Hexapod {
     parts: [LegPart; 2],
     g: f64,
     required_life: Option<f64>,
-    /// The grid point's pose the dynamics' Newton starts from (`warm_pose`).
-    last: LastFound,
+    /// The grid point's pose Newton starts from, and the last place found (`place`).
+    anchors: Anchors,
+    last: Last<6, Place>,
     /// Each leg's rotor's angular momentum per m/s of its leg, J i (the rotor's inertia times the screw's ratio), N m s
     /// per m/s, for `rotor_gyroscopic` (0 with `effects.rotor_gyroscopic` off). The rotor's speed taken as i q', the
     /// elastic model's own rotor speed differing by the screw's stretch rate.
@@ -443,7 +408,8 @@ impl Hexapod {
             parts,
             g: if cfg.bool("effects.gravity")? { G } else { 0.0 },
             required_life: cfg.f64("ratings.required_life_h").ok(),
-            last: LastFound::default(),
+            anchors: Anchors::default(),
+            last: Last::default(),
             rotor_spin: if cfg.get("effects.rotor_gyroscopic").is_ok() && cfg.bool("effects.rotor_gyroscopic")? {
                 joint.rotor_inertia * joint.ratio()
             } else {
@@ -492,100 +458,58 @@ impl Hexapod {
         self.mass + self.payload_share * self.payload
     }
 
-    /// The pose for leg extensions, its legs and rotation; `None` where the forward kinematics fails.
-    fn pose(&self, q: &[f64]) -> Option<([f64; 6], Legs, M3)> {
-        let mut tool = [0.0; 6];
-        self.geo.forward(q, &mut tool);
-        if !tool.iter().all(|v| v.is_finite()) {
-            return None;
-        }
-        Some((tool, self.geo.legs(&tool), Geometry::rotation(&tool)))
+    /// The platform's place for leg extensions: Newton from the pose at the nearest point of the `ANCHOR_STEP` grid
+    /// (`Anchors`; the grid point's own from home) with J^-1 there, which takes two cheap steps instead of about five
+    /// from home (`Geometry::forward`); from home where that does not converge. `None` where the forward kinematics fails
+    /// or J is singular.
+    fn place(&self, q: &[f64]) -> Option<Place> {
+        let home = |q: &[f64]| self.geo.solve_from(q, self.geo.start(), None);
+        self.last.at(q, || {
+            let (p, r, legs) = self
+                .anchors
+                .start(q, ANCHOR_STEP, |grid| {
+                    let (p, r, legs) = home(grid)?;
+                    let inverse = Lu::new(&Geometry::jacobian_rows(&legs))?.inverse()?;
+                    Some(((p, r), inverse, inverse))
+                })
+                .and_then(|(start, chord)| self.geo.solve_from(q, start, Some(&chord)))
+                .or_else(|| home(q))?;
+            let j = Geometry::jacobian_rows(&legs);
+            Some(Place { p, r, legs, j, lu: Lu::new(&j)? })
+        })
     }
 
-    /// The legs, the platform's rotation and J^-1 for leg extensions, for the dynamics, which runs four times a
-    /// sub-step: Newton starts from the pose at the nearest point of the `ANCHOR_STEP` grid moved by J^-1 (q - q_grid),
-    /// which takes it two steps instead of about five from home (`forward`); from home where that does not converge.
-    /// The grid point's pose (from home) is kept until the legs leave its cell. The pose differs from `forward`'s by
-    /// Newton's tolerance (1e-13 m on the legs). `None` where the forward kinematics fails or J is singular.
-    fn warm_pose(&self, q: &[f64]) -> Option<(Legs, M3, [[f64; 6]; 6])> {
-        let key: [i64; 6] = std::array::from_fn(|i| (q[i] / ANCHOR_STEP).round() as i64);
-        let anchor = self.last.get().filter(|f| f.key == key).or_else(|| {
-            let g: [f64; 6] = std::array::from_fn(|i| key[i] as f64 * ANCHOR_STEP);
-            let (tool, legs, r) = self.pose(&g)?;
-            let jinv = inverse(&Geometry::jacobian_rows(&legs))?;
-            let found = Found { key, q: g, p: [tool[0], tool[1], tool[2]], r, jinv };
-            self.last.set(Some(found));
-            Some(found)
+    /// The tool pose for leg extensions and its legs (`place`).
+    fn pose(&self, q: &[f64]) -> Option<([f64; 6], Place)> {
+        self.place(q).map(|at| (Geometry::tool(at.p, &at.r), at))
+    }
+
+    /// The platform's motion; `None` where the forward kinematics fails or J is singular.
+    fn motion(&self, q: &[f64], qd: &[f64]) -> Option<Motion> {
+        let at = self.place(q)?;
+        let legs = &at.legs;
+        let xi = at.lu.solve(std::array::from_fn(|i| qd[i]))?;
+        let twist @ (v, w) = ([xi[0], xi[1], xi[2]], [xi[3], xi[4], xi[5]]);
+        let a0 = std::array::from_fn(|i| {
+            let wi = add(v, cross(w, legs.b[i]));
+            let along = dot(legs.u[i], wi);
+            (dot(wi, wi) - along * along) / legs.length[i] + dot(legs.u[i], cross(w, cross(w, legs.b[i])))
         });
-        let warm = anchor.and_then(|f| {
-            let xi: [f64; 6] = std::array::from_fn(|r| (0..6).map(|c| f.jinv[r][c] * (q[c] - f.q[c])).sum());
-            self.geo.solve_from(q, add(f.p, [xi[0], xi[1], xi[2]]), matmul(&exp([xi[3], xi[4], xi[5]]), &f.r))
-        });
-        let (r, legs) = match warm {
-            Some((_, r, legs)) => (r, legs),
-            None => {
-                let (_, legs, r) = self.pose(q)?;
-                (r, legs)
-            }
-        };
-        Some((legs, r, inverse(&Geometry::jacobian_rows(&legs))?))
+        let (mut mass, iw) = self.twist_mass(&at.r);
+        let gyro = cross(w, mul(&iw, w));
+        let mut held = [0.0, 0.0, self.moving() * self.g, gyro[0], gyro[1], gyro[2]];
+        for i in 0..6 {
+            legs.leg(i).add_parts(&self.parts, twist, self.g, &mut mass, &mut held);
+        }
+        let rotors = self.rotor_gyroscopic(legs, &xi, qd);
+        (0..6).for_each(|k| held[k] -= rotors[k]);
+        Some(Motion { at, a0, mass, held })
     }
 
     /// The platform's inertia about its centre in the platform frame, with the payload's as it is attached.
     fn platform_inertia(&self) -> M3 {
         let extra = self.payload_inertia.map(|row| row.map(|v| self.payload_share * v));
         std::array::from_fn(|i| std::array::from_fn(|j| self.inertia[i][j] + extra[i][j]))
-    }
-
-    /// Leg i's part `part` at a pose with the platform's twist `xi`: see the module's derivation.
-    fn part_motion(&self, i: usize, legs: &Legs, xi: &[f64; 6], part: &LegPart) -> PartMotion {
-        let (u, l, b) = (legs.u[i], legs.length[i], legs.b[i]);
-        let (v, w) = ([xi[0], xi[1], xi[2]], [xi[3], xi[4], xi[5]]);
-        let (d1, d2) = (add(v, cross(w, b)), cross(w, cross(w, b)));
-        let rate = dot(u, d1);
-        let up = sub(d1, u.map(|x| x * rate)).map(|x| x / l);
-        let rate2 = dot(up, d1) + dot(u, d2);
-        let u2: V3 = std::array::from_fn(|k| (d2[k] - 2.0 * up[k] * rate - u[k] * rate2) / l);
-        // The twist's unit columns: the platform joint's velocity per v_k (e_k) and per w_k (e_k x b).
-        let unit = |k: usize| -> V3 {
-            let e: V3 = std::array::from_fn(|r| if r == k % 3 { 1.0 } else { 0.0 });
-            if k < 3 { e } else { cross(e, b) }
-        };
-        let au: [V3; 6] = std::array::from_fn(|k| {
-            let d = unit(k);
-            let along = dot(u, d);
-            std::array::from_fn(|r| (d[r] - u[r] * along) / l)
-        });
-        let c = part.centre;
-        if part.on_platform {
-            PartMotion {
-                a: std::array::from_fn(|k| sub(unit(k), au[k].map(|x| x * c))),
-                a0: sub(d2, u2.map(|x| x * c)),
-                au,
-                u2,
-            }
-        } else {
-            PartMotion { a: au.map(|col| col.map(|x| x * c)), a0: u2.map(|x| x * c), au, u2 }
-        }
-    }
-
-    /// The leg parts' mass matrix over the twist (6 x 6) and their share of c + g at the twist `xi` (zero twist
-    /// acceleration), over all legs.
-    fn parts_terms(&self, legs: &Legs, xi: &[f64; 6]) -> ([[f64; 6]; 6], [f64; 6]) {
-        let (mut m, mut held) = ([[0.0; 6]; 6], [0.0; 6]);
-        for i in 0..6 {
-            for part in self.parts.iter().filter(|p| p.mass > 0.0 || p.inertia > 0.0) {
-                let pm = self.part_motion(i, legs, xi, part);
-                let accel = [pm.a0[0], pm.a0[1], pm.a0[2] + self.g];
-                for r in 0..6 {
-                    held[r] += part.mass * dot(pm.a[r], accel) + part.inertia * dot(pm.au[r], pm.u2);
-                    for c in 0..6 {
-                        m[r][c] += part.mass * dot(pm.a[r], pm.a[c]) + part.inertia * dot(pm.au[r], pm.au[c]);
-                    }
-                }
-            }
-        }
-        (m, held)
     }
 
     /// Where leg i's part `part` has its centre with the platform at `p`.
@@ -613,8 +537,8 @@ impl Hexapod {
         out
     }
 
-    /// The platform's mass matrix over its twist (6 x 6).
-    fn twist_mass(&self, r: &M3) -> [[f64; 6]; 6] {
+    /// The platform's mass matrix over its twist, and its inertia in the base's directions.
+    fn twist_mass(&self, r: &M3) -> (M6, M3) {
         let iw = matmul(&matmul(r, &self.platform_inertia()), &transpose(r));
         let mut m = [[0.0; 6]; 6];
         for k in 0..3 {
@@ -623,89 +547,83 @@ impl Hexapod {
                 m[3 + k][3 + c] = iw[k][c];
             }
         }
-        m
+        (m, iw)
     }
 
     /// The forces the legs push the platform with to hold it at rest at a tool pose: J^-T (0, 0, m g, 0, 0, 0), N.
     pub fn static_leg_forces(&self, tool: &[f64]) -> Option<[f64; 6]> {
-        let jt: Vec<f64> = {
-            let j = Geometry::jacobian(&self.geo.legs(tool));
-            (0..36).map(|k| j[(k % 6) * 6 + k / 6]).collect()
-        };
+        let legs = self.geo.legs(tool);
+        let j = Geometry::jacobian(&legs);
+        let jt: Vec<f64> = (0..36).map(|k| j[(k % 6) * 6 + k / 6]).collect();
         // The weight is c + g at rest: the platform's and the payload's, and the leg parts' (m g times the z row of A).
-        let (_, parts) = self.parts_terms(&self.geo.legs(tool), &[0.0; 6]);
         let mut weight = [0.0, 0.0, self.moving() * self.g, 0.0, 0.0, 0.0];
-        weight.iter_mut().zip(parts).for_each(|(w, p)| *w += p);
+        for i in 0..6 {
+            legs.leg(i).add_parts(&self.parts, ([0.0; 3], [0.0; 3]), self.g, &mut [[0.0; 6]; 6], &mut weight);
+        }
         let f = solve(&jt, &weight)?;
         Some(std::array::from_fn(|i| f[i]))
     }
 }
 
 impl Mechanism for Hexapod {
+    fn as_it_is(&self) -> Option<Self> {
+        Some(self.clone())
+    }
     fn own_legs(&self) -> bool {
         true
     }
     fn dynamics(&self, q: &[f64], qd: &[f64], mass: &mut [f64], bias: &mut [f64]) {
-        let Some((legs, r, jinv)) = self.warm_pose(q) else {
+        let Some((m, jinv)) = self.motion(q, qd).and_then(|m| m.at.lu.inverse().map(|inv| (m, inv))) else {
             mass.fill(f64::NAN);
             bias.fill(f64::NAN);
             return;
         };
-        let xi: [f64; 6] = std::array::from_fn(|r| (0..6).map(|c| jinv[r][c] * qd[c]).sum());
-        let (v, w) = ([xi[0], xi[1], xi[2]], [xi[3], xi[4], xi[5]]);
-        let a0: [f64; 6] = std::array::from_fn(|i| {
-            let wi = add(v, cross(w, legs.b[i]));
-            let along = dot(legs.u[i], wi);
-            (dot(wi, wi) - along * along) / legs.length[i] + dot(legs.u[i], cross(w, cross(w, legs.b[i])))
-        });
-        let mut mx = self.twist_mass(&r);
-        let iw = [[mx[3][3], mx[3][4], mx[3][5]], [mx[4][3], mx[4][4], mx[4][5]], [mx[5][3], mx[5][4], mx[5][5]]];
-        let gyro = cross(w, mul(&iw, w));
-        let (parts_mass, parts_held) = self.parts_terms(&legs, &xi);
-        (0..6).for_each(|r| (0..6).for_each(|c| mx[r][c] += parts_mass[r][c]));
-        let jinv_a0: [f64; 6] = std::array::from_fn(|r| (0..6).map(|c| jinv[r][c] * a0[c]).sum());
-        let rotors = self.rotor_gyroscopic(&legs, &xi, qd);
-        let wrench: [f64; 6] = std::array::from_fn(|k| {
-            let held = [0.0, 0.0, self.moving() * self.g, gyro[0], gyro[1], gyro[2]][k] + parts_held[k] - rotors[k];
-            held - (0..6).map(|c| mx[k][c] * jinv_a0[c]).sum::<f64>()
-        });
+        let at_a0 = times(&m.mass, &times(&jinv, &m.a0));
         // M_xi J^-1, once for every column of M_q.
-        let mx_jinv: [[f64; 6]; 6] =
-            std::array::from_fn(|k| std::array::from_fn(|j| (0..6).map(|l| mx[k][l] * jinv[l][j]).sum::<f64>()));
+        let mx_jinv: M6 =
+            std::array::from_fn(|k| std::array::from_fn(|j| (0..6).map(|l| m.mass[k][l] * jinv[l][j]).sum::<f64>()));
         for i in 0..6 {
-            bias[i] = (0..6).map(|k| jinv[k][i] * wrench[k]).sum();
+            bias[i] = (0..6).map(|k| jinv[k][i] * (m.held[k] - at_a0[k])).sum();
             for j in 0..6 {
                 mass[i * 6 + j] = (0..6).map(|k| jinv[k][i] * mx_jinv[k][j]).sum();
             }
         }
     }
+    /// In the twist, without J^-1: M_xi xi' = J^T f - c - g, q'' = J xi' + a0.
+    fn accelerate(&self, q: &[f64], qd: &[f64], force: &[f64], acc: &mut [f64]) -> bool {
+        let found = self.motion(q, qd).and_then(|m| {
+            let wrench = std::array::from_fn(|k| (0..6).map(|i| m.at.j[i][k] * force[i]).sum::<f64>() - m.held[k]);
+            Some((times(&m.at.j, &solve_mass(&m.mass, wrench)?), m.a0))
+        });
+        match found {
+            Some((along, a0)) => (0..6).for_each(|i| acc[i] = along[i] + a0[i]),
+            None => acc.fill(f64::NAN),
+        }
+        true
+    }
     /// The platform with the payload at its centre p with its twist (v, w): m v, p x m v + R I R^T w, its first moment
     /// m p; each leg's two parts as points with their velocity A xi and their turn I_t u x u'. Each leg's rotor spins
     /// along the leg's u_i.
     fn frame_momentum(&self, q: &[f64], qd: &[f64], rotor_spin: &[f64]) -> Option<sim_core::FrameMomentum> {
-        let (tool, legs, r) = self.pose(q)?;
-        let jinv = inverse(&Geometry::jacobian_rows(&legs))?;
-        let xi: [f64; 6] = std::array::from_fn(|r| (0..6).map(|c| jinv[r][c] * qd[c]).sum());
+        let Place { p, r, legs, lu, .. } = self.place(q)?;
+        let xi = lu.solve(std::array::from_fn(|i| qd[i]))?;
         let mut f = sim_core::FrameMomentum { gravity: [0.0, 0.0, -self.g], ..Default::default() };
-        sim_components::base::add_point(&mut f, self.moving(), [tool[0], tool[1], tool[2]], [xi[0], xi[1], xi[2]]);
+        sim_components::base::add_point(&mut f, self.moving(), p, [xi[0], xi[1], xi[2]]);
         let iw = matmul(&matmul(&r, &self.platform_inertia()), &transpose(&r));
         let turning = mul(&iw, [xi[3], xi[4], xi[5]]);
         (0..3).for_each(|k| f.angular[k] += turning[k]);
-        let p = [tool[0], tool[1], tool[2]];
         for i in 0..6 {
-            for part in self.parts.iter().filter(|p| p.mass > 0.0 || p.inertia > 0.0) {
-                let pm = self.part_motion(i, &legs, &xi, part);
-                let speed: V3 = std::array::from_fn(|k| (0..6).map(|c| pm.a[c][k] * xi[c]).sum());
+            for part in &self.parts {
+                let moves = legs.leg(i).motion(part, ([xi[0], xi[1], xi[2]], [xi[3], xi[4], xi[5]]));
                 let at = self.part_position(i, &legs, p, part);
-                sim_components::base::add_point(&mut f, part.mass, at, speed);
+                sim_components::base::add_point(&mut f, part.mass, at, moves.velocity);
                 if !part.on_platform {
                     // The base-joint part's mass at its joint does not move (`FrameMomentum`): only its offset counts.
                     f.mass -= part.mass;
                     (0..3).for_each(|k| f.first_moment[k] -= part.mass * self.geo.base[i][k]);
                 }
                 // The part's turn about its own centre across the leg: u x u'.
-                let rate: V3 = std::array::from_fn(|k| (0..6).map(|c| pm.au[c][k] * xi[c]).sum());
-                let spin = cross(legs.u[i], rate);
+                let spin = cross(legs.u[i], moves.turn);
                 (0..3).for_each(|k| f.angular[k] += part.inertia * spin[k]);
             }
         }
@@ -715,13 +633,12 @@ impl Mechanism for Hexapod {
         Some(f)
     }
     fn potential(&self, q: &[f64]) -> f64 {
-        self.pose(q).map_or(f64::NAN, |(tool, legs, _)| {
-            let p = [tool[0], tool[1], tool[2]];
+        self.place(q).map_or(f64::NAN, |Place { p, legs, .. }| {
             let parts: f64 = (0..6)
                 .flat_map(|i| self.parts.iter().map(move |part| (i, part)))
                 .map(|(i, part)| part.mass * self.part_position(i, &legs, p, part)[2])
                 .sum();
-            self.g * (self.moving() * tool[2] + parts)
+            self.g * (self.moving() * p[2] + parts)
         })
     }
     fn set_payload_attached(&mut self, attached: bool) {
@@ -732,7 +649,28 @@ impl Mechanism for Hexapod {
     }
 
     fn forward(&self, q: &[f64], tool: &mut [f64]) {
-        self.geo.forward(q, tool);
+        match self.pose(q) {
+            Some((pose, ..)) => tool[..6].copy_from_slice(&pose),
+            None => tool.fill(f64::NAN),
+        }
+    }
+    /// The twist per leg J^-1, its turns as the rotation vector's rates (`left_jacobian_inverse`).
+    fn forward_with_jacobian(&self, q: &[f64], tool: &mut [f64], jac: &mut [f64]) -> bool {
+        match self.pose(q).and_then(|(pose, at)| Some((pose, at.lu.inverse()?))) {
+            Some((pose, jinv)) => {
+                tool[..6].copy_from_slice(&pose);
+                let turns = left_jacobian_inverse([pose[3], pose[4], pose[5]]);
+                for c in 0..6 {
+                    let turn = mul(&turns, [jinv[3][c], jinv[4][c], jinv[5][c]]);
+                    (0..3).for_each(|r| (jac[r * 6 + c], jac[(3 + r) * 6 + c]) = (jinv[r][c], turn[r]));
+                }
+            }
+            None => {
+                tool.fill(f64::NAN);
+                jac.fill(f64::NAN);
+            }
+        }
+        true
     }
     fn inverse(&self, tool: &[f64], q: &mut [f64]) -> bool {
         self.geo.inverse(tool, q)
@@ -778,7 +716,7 @@ impl Mechanism for Hexapod {
     /// Base and platform as hexagons through their joints, each leg as its cylinder and rod, the motors below the
     /// base joints.
     fn scene(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
-        let Some((tool, legs, _)) = self.pose(q) else { return };
+        let Some((tool, Place { legs, .. })) = self.pose(q) else { return };
         let p = [tool[0], tool[1], tool[2]];
         let top: Vec<V3> = (0..6).map(|i| add(p, legs.b[i])).collect();
         for i in 0..6 {

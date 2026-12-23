@@ -234,9 +234,10 @@ fn the_virtual_work_agrees_with_the_forces_along_the_rods() {
     mech.dynamics(&q, &qd, &mut mass, &mut bias);
     let f = mech.rod_forces(&q, &qd, &qdd).unwrap();
     let m = mech.motion(&q, &qd).unwrap();
-    let xi_acc: Vec<f64> = (0..6).map(|r| m.xi0[r] + (0..6).map(|c| m.k[r * 6 + c] * qdd[c]).sum::<f64>()).collect();
+    let k = crank_rates(&m.at.lu, &m.at.legs).unwrap();
+    let xi_acc: Vec<f64> = (0..6).map(|r| m.xi0[r] + (0..6).map(|c| k[r][c] * qdd[c]).sum::<f64>()).collect();
     let (w, w_acc) = ([m.xi[3], m.xi[4], m.xi[5]], [xi_acc[3], xi_acc[4], xi_acc[5]]);
-    for (i, leg) in m.legs.iter().enumerate() {
+    for (i, leg) in m.at.legs.iter().enumerate() {
         let tau: f64 = (0..6).map(|c| mass[i * 6 + c] * qdd[c]).sum::<f64>() + bias[i];
         let a_low = add(scale(leg.t, qdd[i]), scale(leg.t2, qd[i] * qd[i]));
         let a_high = add(add([xi_acc[0], xi_acc[1], xi_acc[2]], cross(w_acc, leg.b)), cross(w, cross(w, leg.b)));
@@ -374,4 +375,45 @@ fn the_default_sweep_gives_its_steady_points_and_its_fit_recovers_the_stiffness(
     let (factor, error) = fit.stiffness();
     assert!((factor - 1.0).abs() < 0.01 && error < 0.1, "× {factor} ± {error}: {fit:?}");
     assert!(named.starts_with(&format!("{:.2}", missing[0])) && named.ends_with(" Hz"), "{named}");
+}
+
+/// The acceleration worked out in the platform's twist is the one of the joints' own equation, M q'' + h = f solved with
+/// `dynamics`' M and h, to 1e-9 of it: off centre, turned and moving, with the payload and without.
+#[test]
+fn the_acceleration_in_the_twist_is_the_one_of_the_joints_equation() {
+    let mut mech = mechanism(&ENTRY.config());
+    let mut q = [0.0; 6];
+    assert!(mech.geo.inverse(&[0.03, -0.02, 0.42, 0.06, -0.04, 0.08], &mut q));
+    let (qd, force) = ([0.4, -0.3, 0.2, 0.5, -0.6, 0.1], [400.0, -250.0, 90.0, 310.0, -120.0, 55.0]);
+    for share in [0.0, 1.0] {
+        mech.set_payload_share(share);
+        let (mut mass, mut bias, mut acc) = ([0.0; 36], [0.0; 6], [0.0; 6]);
+        mech.dynamics(&q, &qd, &mut mass, &mut bias);
+        assert!(mech.accelerate(&q, &qd, &force, &mut acc));
+        for i in 0..6 {
+            let held = (0..6).map(|c| mass[i * 6 + c] * acc[c]).sum::<f64>() + bias[i];
+            assert!((held - force[i]).abs() < 1e-9 * 400.0, "joint {i}, payload {share}: {held} against {}", force[i]);
+        }
+    }
+}
+
+/// The pose is a function of the joints alone, to the bit: a mechanism asked at other joints before, over the grid of
+/// Newton's starts and far off, gives what a fresh one gives.
+#[test]
+fn the_pose_does_not_depend_on_what_was_asked_before() {
+    let (cfg, mut q) = (ENTRY.config(), [0.0; 6]);
+    let used = mechanism(&cfg);
+    assert!(used.geo.inverse(&[0.03, -0.02, 0.42, 0.06, -0.04, 0.08], &mut q));
+    let pose = |mech: &RotaryPlatform, q: &[f64]| {
+        let mut tool = [0.0; 6];
+        mech.forward(q, &mut tool);
+        assert!(tool.iter().all(|v| v.is_finite()));
+        tool.map(f64::to_bits)
+    };
+    for k in 0..40 {
+        let at: [f64; 6] = std::array::from_fn(|i| q[i] + 4.7e-4 * ((k * (i + 3)) % 17) as f64);
+        pose(&used, &at);
+        pose(&used, &q.map(|v| v + 0.02));
+        assert_eq!(pose(&used, &at), pose(&mechanism(&cfg), &at), "step {k}");
+    }
 }

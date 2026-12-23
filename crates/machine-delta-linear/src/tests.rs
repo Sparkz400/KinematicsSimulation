@@ -18,6 +18,34 @@ fn close(a: f64, b: f64, tolerance: f64, what: &str) {
     assert!((a - b).abs() <= tolerance * b.abs().max(1e-12), "{what}: {a} against {b} by hand");
 }
 
+impl LinearDelta {
+    /// Each guide's equivalent load with the plate at the pose of `h`, accelerating at `acc`.
+    fn guide_loads(&self, h: V3, acc: V3) -> V3 {
+        self.guide_loads_at(h, self.pose(h).0, acc).map(|(load, _)| load)
+    }
+}
+
+/// `guide_loads_of`, the load of many accelerations at one place, is `guide_loads_at`'s to rounding, with the joints off
+/// the guides' centres and moment ratings, upright and leaning columns.
+#[test]
+fn the_guides_load_split_by_the_pull_is_the_whole_one() {
+    let offsets = ["geometry.rod_joint_outward_m = 0.04", "geometry.rod_joint_tangent_m = 0.01"];
+    for lean in ["geometry.column_incline_deg = 0.0", "geometry.column_incline_deg = 10.0"] {
+        let mut d = delta(&[offsets[0], offsets[1], lean]);
+        d.guide_moment_max = [Some(90.0); 3];
+        assert!(d.joint_moments(0, [0.0, 0.0, 1.0], 100.0).0 > 0.0);
+        let h = d.legs.inverse([0.05, -0.1, -1.2]).unwrap();
+        let p = d.pose(h).0;
+        let loads = d.guide_loads_of(h, p);
+        for acc in [[0.0; 3], [30.0, -12.0, 8.0], [-5.0, 40.0, -9.80665]] {
+            let (whole, split) = (d.guide_loads(h, acc), loads(acc));
+            for k in 0..3 {
+                assert!((whole[k] - split[k]).abs() < 1e-12 * whole[k], "{acc:?}: {whole:?} {split:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn the_linear_delta_passes_the_standard_suite() {
     sim_core::testkit::run_standard_suite(&ENTRY);

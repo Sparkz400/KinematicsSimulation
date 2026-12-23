@@ -36,6 +36,17 @@ Source: [`integrate.rs`](../crates/sim-core/src/integrate.rs).
 
 Classical fourth-order Runge-Kutta with `sim.substeps` (4) sub-steps per base step, so the mechanical step is 15.6 µs. The integrator treats the state as one vector and does not know which entries are positions. The simulation (`Sim::step` in [`sim.rs`](../crates/sim-components/src/sim.rs)) hands it the machine's state with seven entries per drive appended (`WINDING_STATES`), and one more for the work of an obstacle's push (`effects.crash`). For the servo the first four are the winding current and, from zero at the start of the step, the electrical energy ∫ u i dt, the copper loss ∫ R i² dt and the shaft work ∫ τ ω dt; the other three rest. A stepper and an induction motor keep their phase currents or fluxes there. The machine and the core know nothing of the windings; the drive gives their rates (`DriveParams::winding_rates`).
 
+**The winding's own part is exact** (since 23 December 2026). A servo's current, and each of a stepper's two, settles with its winding's time constant L / R: i' = −λ i + n(t, x), λ = R / L, with the voltage held over the step and the back-EMF and the couplings in n. The sub-steps take −λ i out of the Runge-Kutta scheme by its integrating factor (Lawson's method, `Rk4::step_relaxing`), about the value the current would settle at under its rate at the start of the sub-step. With k₁ to k₄ the stages' whole rates, E = e^{−λ h / 2} and F(t) = (1 − e^{−λ t}) / λ, only what changes within the sub-step is left to the scheme, mᵢ = kᵢ − k₁ + λ (iᵢ − i₁):
+
+```text
+i₂  = i + F(h/2) k₁
+i₃  = i + F(h/2) k₁ + h/2 m₂
+i₄  = i + F(h) k₁ + h E m₃
+i⁺  = i + F(h) k₁ + h/6 (2 E (m₂ + m₃) + m₄)
+```
+
+At a constant speed the current is exact whatever h λ is, and the scheme keeps the fourth order in everything else, the energies ∫ u i dt, ∫ R i² dt and ∫ τ ω dt among them, which the plain stages integrate with the same currents. The reference point matters: about u / R, the back-EMF left to the scheme, the drive's trace was off the independent reference by 1e-8 of its peak, a hundred times the plain scheme's error (`the_drive_with_delays_filters_feedforward_and_limits_matches_the_python_reference`). Solving the winding exactly between two half steps of the rest (Strang's splitting) keeps only the second order and the energies apart by as much: the test `the_relaxing_step_keeps_the_order_and_the_energy_a_splitting_loses` halves the step of a motor on a winding and finds the error falling at least 16 times with the one and 4 times with the other. An induction motor's four fluxes, which the frame's turning couples, stay in the plain scheme.
+
 Assumptions: the winding voltages are held over a base step (zero-order hold), as an inverter would; the torque follows the current within the step. Friction, backlash and belt slack are not handled as events; they are integrated through with the fixed step. The step-size test (halving the step changes the travel by less than 1 %) is what justifies that.
 
 ## Belt sections
