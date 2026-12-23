@@ -1909,7 +1909,7 @@ plus_minus = 5.0e-5
 
 What you leave out is estimated and named in the result; all keys are in [`[tolerances]`](config-reference.md#tolerances). `--poses` and `--samples` change how much is tried. The figure is that of a machine as assembled, without load, heat and play:
 what the parts give under load is in `verdicts` and `error-budget`, and with a `[tolerances]` table in the config `error-budget` shows this one beside them. A machine that was measured and
-[calibrated](#the-real-leg-lengths-and-zero-points) is better. In the app: first part of the tab Commissioning; in Python and over MCP `tolerances`.
+[calibrated](#the-real-leg-lengths-and-zero-points) is better. In the app: last part of the tab Commissioning; in Python and over MCP `tolerances`.
 
 ### Cables, fuse and cabinet
 

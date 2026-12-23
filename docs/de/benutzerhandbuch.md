@@ -1913,7 +1913,7 @@ plus_minus = 5.0e-5
 
 Was fehlt, wird geschätzt und im Ergebnis genannt; alle Schlüssel stehen unter [`[tolerances]`](../config-reference.md#tolerances) (englisch). `--poses` und `--samples` ändern, wie viel probiert wird. Die Zahl gilt für die Maschine, wie sie montiert ist, ohne Last,
 Wärme und Spiel: Was die Teile unter Last nachgeben, steht in `verdicts` und `error-budget`, und mit einer Tabelle `[tolerances]` in der Konfiguration zeigt `error-budget` auch diesen Fehler daneben. Eine vermessene und
-[kalibrierte](#die-echten-armlängen-und-nullpunkte) Maschine ist besser. In der App: erster Teil des Reiters Inbetriebnahme; in Python und über MCP `tolerances`.
+[kalibrierte](#die-echten-armlängen-und-nullpunkte) Maschine ist besser. In der App: letzter Teil des Reiters Inbetriebnahme; in Python und über MCP `tolerances`.
 
 ### Leitungen, Absicherung und Schaltschrank
 

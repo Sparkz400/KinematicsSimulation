@@ -1,6 +1,6 @@
-//! The commissioning tab: the tolerances, the safety distance, cables and cabinet, the measuring runs with how exact the model is, and the
-//! geometry from measured poses (`sim_components::{tolerances, safety, electrics, measure, calibrate}`). The computations are jobs of
-//! `search_views`; here are their inputs, their files and what goes to disk.
+//! The commissioning tab: the safety distance, cables and cabinet, the measuring runs with how exact the model is, the
+//! geometry from measured poses, and the tolerances (`sim_components::{safety, electrics, measure, calibrate, tolerances}`).
+//! The computations are jobs of `search_views`; here are their inputs, their files and what goes to disk.
 
 use crate::model::{Message, Model};
 use crate::search_views::ViewJob;

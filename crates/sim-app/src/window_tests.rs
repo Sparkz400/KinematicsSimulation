@@ -3336,14 +3336,6 @@ fn the_commissioning_tab_sizes_and_matches() {
     use toml::Value;
     let mut d = Driver::new();
     d.tab("ui-practice");
-    press(&mut d, "ui-practice-tolerances-run");
-    d.wait_result("the tolerances", |d| d.state().model.views.studied(ViewJob::Tolerances).is_some());
-    let said = |d: &Driver| {
-        let state = d.state();
-        let found = &state.model.views.studied(ViewJob::Tolerances).unwrap().findings;
-        found.get("tolerance_95", "workspace").is_some() && found.notes.iter().any(|n| n.0 == "tolerances-assumed")
-    };
-    assert!(said(&d));
     d.state_mut().model.set_param("safety.device", Value::String("scanner".into()));
     d.state_mut().model.set_param("safety.detection_capability_m", Value::Float(0.07));
     assert!(d.messages().is_empty(), "{:?}", d.messages());
@@ -3410,4 +3402,13 @@ fn the_commissioning_tab_sizes_and_matches() {
     d.state_mut().model.write_study(ViewJob::Measure, &file("report.html"));
     assert!(std::fs::read_to_string(file("report.html")).unwrap().contains("mass.carriage_kg"));
     std::fs::remove_dir_all(folder).unwrap();
+
+    press(&mut d, "ui-practice-tolerances-run");
+    d.wait_result("the tolerances", |d| d.state().model.views.studied(ViewJob::Tolerances).is_some());
+    let said = |d: &Driver| {
+        let state = d.state();
+        let found = &state.model.views.studied(ViewJob::Tolerances).unwrap().findings;
+        found.get("tolerance_95", "workspace").is_some() && found.notes.iter().any(|n| n.0 == "tolerances-assumed")
+    };
+    assert!(said(&d));
 }
