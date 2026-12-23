@@ -5,7 +5,7 @@ wie eine Netzliste verschaltet (Motor, Getriebe, Riemenscheibe, Riemenabschnitte
 Riemen Kugelgewindetriebe, Zahnstangen, Linearmotoren, Rundtische und Schneckengetriebe, oder ein
 Parallelkoppelgetriebe mit zwei oder drei Armen, oder ein Scherenhubtisch), dazu Achsen,
 Grenzwerte, Fehlerbänder, Regelkreise und Zyklus einer Maschinenkonfiguration. Kommandozeile, App und SPS-Anbindung
-laden sie zur Laufzeit aus einem Pfad. Die englische Fassung ist [machine-files.md](../machine-files.md); die
+laden sie zur Laufzeit aus einem Pfad. Die englische Fassung ist [machine-files.md](maschinendateien.md); die
 Referenzdokumente, auf die verwiesen wird, gibt es nur auf Englisch.
 
 - [Was eine Maschinendatei ist](#was-eine-maschinendatei-ist)
@@ -340,7 +340,7 @@ Ein Zylinder sitzt am Werkzeug (sein Gewicht gehört in den Körper der Achse, d
 sein Ventil: ein `[[cycle.segment]]` mit `valves = { <id> = "extend" }` (oder `"retract"`, `"centre"`) schaltet es, sobald
 das Segment angekommen ist, und `wait = ["<id>.extended"]` hält die Verweilzeit des Segments an, bis der Endlagensensor
 meldet. Er geht neben jedem Mechanismus einer Datei. `machines/pneumatic-axis.toml` ist eine Servo-X mit einem
-pneumatischen Z; das Modell steht unter „Pneumatic cylinder“ in [model-reference.md](../model-reference.md), das
+pneumatischen Z; das Modell steht unter „Pneumatic cylinder“ in [model-reference.md](modellreferenz.md), das
 Beispiel in [mechanismen.md](mechanismen.md).
 
 ## Motoren, die sich unterscheiden
@@ -939,7 +939,7 @@ ist die Zeile die des Felds im Knoten. Die Zeile wird bei TOML-Dateien gefunden;
 
 Eine Maschinendatei baut eine `ConfigMachine`: ein Riemenportal beliebiger Riemenführung mit n Achsen q und ebenso
 vielen Motoren. Es ist das Modell der Crates Einzelachse und T-Portal, für jede Riemenführung aufgeschrieben (die
-[Modellreferenz](../model-reference.md) leitet es für diese her):
+[Modellreferenz](modellreferenz.md) leitet es für diese her):
 
 - Riemenabschnitt s hat die Länge L_s = L0_s + Σ_i c_si q_i, dazu die Zähne im Eingriff an jeder angetriebenen
   Scheibe, an der er endet (`Belt::tooth_length`), und Scheibe k speist je Radiant f_sk r_k Riemen in ihn ein.

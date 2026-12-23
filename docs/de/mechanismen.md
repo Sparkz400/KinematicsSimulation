@@ -6,7 +6,7 @@ SCARA-Roboter, beide aus URDF-Dateien gelesen. Ihre Teile sind Komponenten in `s
 Konfigurationsdatei beschriebene Maschine sie später verschalten kann; die sechs Maschinen liegen im Crate
 `machine-joint-kit` und werden wie jede andere Maschine gerechnet und ausgelegt.
 
-Die englische Fassung dieses Dokuments ist [mechanisms.md](../mechanisms.md). Die Namen der Prüfungen, Signale und
+Die englische Fassung dieses Dokuments ist [mechanisms.md](mechanismen.md). Die Namen der Prüfungen, Signale und
 Konfigurationsschlüssel sind englische Bezeichner und in beiden Sprachen gleich.
 
 - [Die Maschinen](#die-maschinen)
@@ -521,7 +521,7 @@ Einheiten mit ihren Motoren, der Schlitten, die Nutzlast) zählt zur Masse der P
 stehen senkrecht zur Ebene und koppeln sonst nicht mit ihr. Die Werkzeugpose ist (x, y), (x, y, z), (x, y, c) oder
 (x, y, z, c), wie die beiden Schalter es sagen. Mit `effects.joint_elasticity` (mitgeliefert an) sind Hub und Drehung
 elastisch wie die Gelenke der Arme: der Läufer ein eigener Körper, dazwischen die Feder von Kupplung und Spindel (in
-Reihe) oder des Drehgetriebes. Siehe die [Modellreferenz](../model-reference.md).
+Reihe) oder des Drehgetriebes. Siehe die [Modellreferenz](modellreferenz.md).
 
 ## Zweiteilige Plattform mit Zahnstangen-Übersetzung (delta-h4)
 
@@ -586,7 +586,7 @@ Station geprüft, `effector-direction`); ein Trum, das seine ganze Vorspannung v
 Kupplung und Spindel des Hubs ebenfalls eine Feder (in Reihe 4,56e7 N/m am fernen Ende der Mutter; mit `effects.screw_stiffness_with_position`, mitgeliefert an, an der
 Stelle der Mutter): Die Säule schwingt darauf bei gehaltenem Läufer mit 432 Hz in der Höhe der Startpose (321 Hz am
 fernen Ende), und die größte Kraft der Spindel im Standardzyklus steigt von 171,9 N (starr) auf 184,5 N. Siehe die
-[Modellreferenz](../model-reference.md#wafer-handler) und die
+[Modellreferenz](modellreferenz.md#wafer-handler) und die
 [Konfigurationsreferenz](../config-reference.md#wafer-handler).
 
 ## Parallelkinematiken: Hexapod und Seilroboter
@@ -710,7 +710,7 @@ verbunden. Die Standardkonfiguration ist eine kleine Bewegungsplattform: 35 kg P
 SP100-04-50 an S210-Umrichtern 6SL3210-5HE10-8UF0 (Katalog). Werkzeuglage und Achsen wie beim Hexapod; die Gelenke sind die Kurbelwinkel (rad, 0 waagrecht,
 positiv hebt die Spitze). Jede Kurbel ist ein Gelenk von `chain::JointMachine` mit einem `joint::RotaryJoint`
 (Getriebesteifigkeit, Spiel, Wirkungsgrad, Reibung des Kurbellagers, Anschläge) wie bei den Delta-Pickern. Siehe die
-[Modellreferenz](../model-reference.md#hexapod-with-rotary-actuators-6-rss) und die
+[Modellreferenz](modellreferenz.md#hexapod-with-rotary-actuators-6-rss) und die
 [Konfigurationsreferenz](../config-reference.md#hexapod-with-rotary-actuators).
 
 - Geometrie: die Mitten der Kurbelachsen paarweise bei 120 k ± `platform.base_half_angle_deg` auf
@@ -825,7 +825,7 @@ Fahrt 12,3 µm Bewegung in 0,2 s) in jedem Lauf über die Grenzen (`sim-cli marg
 Die meisten Bestückautomaten haben neben ihren Servoachsen einen pneumatischen Antrieb: einen Z-Hub, einen
 Greiferschlitten, einen Stopper. Eine Maschinendatei fügt ihn mit einem Knoten `[[machine.cylinder]]` hinzu, dessen
 Tabelle `values` Zylinder, Ventil, Schlauch, Drosseln und Dämpfung enthält (`sim_components::pneumatic`, Schlüssel in
-[config-reference.md](../config-reference.md), Modell in [model-reference.md](../model-reference.md)). Er ist keine
+[config-reference.md](../config-reference.md), Modell in [model-reference.md](modellreferenz.md)). Er ist keine
 Werkzeugachse: kein Antrieb bewegt ihn, und die Steuerung plant für ihn nichts. Der Zyklus schaltet sein Ventil, sobald
 ein Segment angekommen ist (`valves = { z = "extend" }`), und wartet auf seine Endlagensensoren
 (`wait = ["z.extended"]`), bevor die Verweilzeit zählt und das nächste Segment beginnt.
@@ -862,7 +862,7 @@ an einem 1FK2206-2AF mit Haltebremse hinter einem Planetengetriebe mit Übersetz
 von 80 mm auf einer senkrechten Führung, 4 kg und ein Gewicht von 2 kg, von einem Pneumatikzylinder nach unten gedrückt,
 ±50 mm Weg. Die Bahnposition läuft über die ersten 6 m des Wickels (`roll.run_from_m`, `run_m`), wo der Abwickler voll
 ist und der Aufwickler auf seinem Kern; der Zyklus fährt 3 m vor und zurück. Das Modell steht in der
-[Modellreferenz](../model-reference.md#winder-with-dancer).
+[Modellreferenz](modellreferenz.md#winder-with-dancer).
 
 | Kennung | Mechanismus | Übertragung | Werkzeuglage | Eigene Prüfungen |
 | --- | --- | --- | --- | --- |
@@ -1177,7 +1177,7 @@ Bahn zwischen 30 und 250 N; ein Halt der Kategorie 1 nahe einem Ende des Wickels
   wenn der Stößel steigt (die Auffederung des Gestells ist eine masselose Feder, die Hebel sind starr), die Schnittkraft von Messer und Säge nur vorwärts.
 - Der Linear-Delta (`delta-linear`, drei Riemenachsen an Säulen, die sich neigen können,
   `geometry.column_incline_deg`) ist eine Parallelkinematik und keine dieser Maschinen; siehe die
-  [Modellreferenz](../model-reference.md#linear-delta).
+  [Modellreferenz](modellreferenz.md#linear-delta).
 
 - Hexapod: Das Drehen der Beine um ihre Basisgelenke und die Trägheit der Nutzlast fehlen; eine Steifigkeit je Bein
   (die der Spindel an der Mutter, `effects.screw_stiffness_with_position`, mitgeliefert an). Seine Eigenfrequenzen werden bei gehaltenen Motoren angegeben wie die der Roboter (`sim-cli modes hexapod`).

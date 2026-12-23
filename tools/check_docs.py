@@ -1,6 +1,7 @@
 """Checks the documents under docs/ (CI job `catalogue`, tools/prepr.ps1; needs only Python):
 
-- every relative link and anchor in docs/*.md and docs/de/*.md leads somewhere;
+- every relative link and anchor in docs/*.md and docs/de/*.md leads somewhere, and every table row stands in a table
+  and has as many cells as its head;
 - each German document (docs/de/) has the build of its English one: the same headings (level by level), the same code
   blocks, the same tables with the same rows, and the same numbers in each row.
 
@@ -65,9 +66,12 @@ def parse(text):
                 tables.append([])
             tables[-1].append((re.split(r"(?<!\\)\|", line.strip().strip("|")), n))
         row_before = row
-    # A line of prose may begin with |x| too: a table has the line of dashes.
-    tables = [t for t in tables if len(t) > 1 and all(re.fullmatch(r"\s*:?-+:?\s*", c) for c in t[1][0])]
-    return headings, blocks, tables, prose
+    return headings, blocks, [t for t in tables if is_table(t)], prose
+
+
+def is_table(rows):
+    """A line of prose may begin with |x| too: a table has the line of dashes."""
+    return len(rows) > 1 and all(re.fullmatch(r"\s*:?-+:?\s*", c) for c in rows[1][0])
 
 
 def slug(title):
@@ -86,8 +90,8 @@ def anchors(text):
 
 
 def numbers(cells):
-    """A row's numbers without the code in it; a decimal comma counts as a point."""
-    text = re.sub(r"`[^`]*`|\]\([^)]*\)", " ", " | ".join(cells))
+    """A row's numbers without code and the unit 1/min (English r/min); a decimal comma counts as a point."""
+    text = re.sub(r"`[^`]*`|\]\([^)]*\)|\b1/(min|s)\b", " ", " | ".join(cells))
     return Counter(n.replace(",", ".") for n in NUMBER.findall(text))
 
 
@@ -140,6 +144,24 @@ def compare(en, de):
     return out
 
 
+def broken_rows(text):
+    out = []
+    prose = parse(text)[3]
+    head = None
+    for i, (n, line) in enumerate(prose):
+        if not line.startswith("| ") or not line.rstrip().endswith("|"):
+            head = None
+            continue
+        cells = len(re.split(r"(?<!\\)\|", line.strip().strip("|")))
+        if head is None:
+            head = cells
+            if i + 1 == len(prose) or not re.fullmatch(r"\|(\s*:?-+:?\s*\|)+\s*", prose[i + 1][1]):
+                out.append((n, "a row outside a table (a blank line above it, or text between it and the table?)"))
+        elif cells != head:
+            out.append((n, f"{cells} cells in a table of {head} columns"))
+    return out
+
+
 def broken_links(path):
     out = []
     for n, line in parse(path.read_text(encoding="utf-8"))[3]:
@@ -155,7 +177,7 @@ def broken_links(path):
 def main():
     found = []
     for path in sorted(DOCS.glob("*.md")) + sorted((DOCS / "de").glob("*.md")):
-        found += [(path, n, m) for n, m in broken_links(path)]
+        found += [(path, n, m) for n, m in broken_links(path) + broken_rows(path.read_text(encoding="utf-8"))]
     for stem in sorted({p.stem for p in DOCS.glob("*.md")} - ENGLISH_ONLY - PAIRS.keys()):
         found.append((DOCS / f"{stem}.md", 0, "neither a German twin (PAIRS) nor in ENGLISH_ONLY of tools/check_docs.py"))
     for en, de in PAIRS.items():
@@ -179,6 +201,9 @@ def test():
     assert "headings" in compare(en, de.replace("## Ü", "### Ü"))[0][1]
     assert "rows" in compare(en, de.replace("| 1,5 `k = 2` | b |\n", ""))[0][1]
     assert anchors(de + "## Ü (c)\n") == {"ä", "ü-c", "ü-c-1"}
+    assert broken_rows(en) == broken_rows(de) == []
+    assert [n for n, _ in broken_rows(en.replace("| 1.5", "\n| 1.5"))] == [6]
+    assert "cells" in broken_rows(en.replace("| a |", "| |a| |"))[0][1]
     print("ok")
 
 

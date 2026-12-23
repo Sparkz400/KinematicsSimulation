@@ -202,7 +202,7 @@ Kaskade (0,172 gegen 0,174 N m) und bleibt ohne Integrator 0,05 rad vor dem Ziel
 ## Parameterstudien
 
 Jeder lange Aufruf gibt Pythons globale Interpretersperre frei, so dass ein Thread-Pool mehrere auf allen Prozessoren
-rechnet (Beispiel in der englischen Fassung, [python.md](../python.md#parameter-sweeps)).
+rechnet (Beispiel in der englischen Fassung, [python.md](python.md#parameterstudien)).
 
 `crates/sim-py/examples/parameter_sweep.ipynb` ist ein durchgerechnetes Beispiel: die Nutzlast des T-Portals von 0,5 kg
 bis 8 kg, Spitzen- und Effektivmoment, thermische Auslastung und die Prüfurteile je Masse, und die Signale eines Laufs
@@ -213,7 +213,7 @@ als DataFrame. Die Testsuite führt es von oben bis unten aus.
 Ein `Job` zählt die Läufe der Analysen, die in ihm aufgerufen werden, und stoppt sie von einem anderen Thread aus (der
 MCP-Server tut das, wenn ein Aufruf die Zeit überschreitet). `job.cancel()` startet keinen neuen Lauf; `job.run` löst
 `kinematics_sim.Cancelled` (eine `Exception`) aus, sobald die laufenden Läufe zu Ende sind (Beispiel in der englischen
-Fassung, [python.md](../python.md#cancel-a-long-call)). `job.done` und `job.total` geben die fertigen und die bisher
+Fassung, [python.md](python.md#einen-langen-aufruf-abbrechen)). `job.done` und `job.total` geben die fertigen und die bisher
 geplanten Läufe an (spätere Stapel kommen dazu). Jede Funktion, die der Aufruf in diesem Thread aufruft, gehört zum Job;
 löst sie etwas anderes aus, bleibt ihr Fehler. Ein Job, der vor `run` abgebrochen wird, beendet den ersten Stapel
 sofort. Aufrufe ohne Job laufen wie bisher zu Ende.

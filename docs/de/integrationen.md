@@ -2,7 +2,7 @@
 
 Der Simulator legt eine Maschine anhand einer Konfigurationsdatei aus. Diese Seite beschreibt, wie Werte aus dem
 CAD in diese Datei kommen und wie die Bewertungen als Dokument herauskommen, das ein Kunde unterschreibt. Die
-englische Fassung ist [../integrations.md](../integrations.md).
+englische Fassung ist [../integrations.md](integrationen.md).
 
 | Teil | Ort | Stand |
 |---|---|---|
