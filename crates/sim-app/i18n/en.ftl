@@ -226,6 +226,7 @@ ui-job-cancelled = A computation in the background was cancelled. The results fr
 ui-job-cancel = Cancel
 ui-opening = Getting the machine you picked ready. The one shown runs on until then.
 ui-opening-edit = Not changed: another machine is being opened in place of this one.
+ui-opening-start = Not started: another machine is being opened in place of this one. Start again once it is there.
 ui-catching-up = Working this out anew. Until it is done you see the values from before your last change.
 ui-analysis-stale = The configuration has changed since this result was computed. Take the change back, or compute it again.
 ui-analysis-apply = Apply these settings to the running machine

@@ -1565,10 +1565,17 @@ fn the_drives_can_be_disabled_and_enabled_from_the_app(entry: &'static MachineEn
         .map(|(i, _)| i)
         .collect();
     assert_eq!(currents.len(), model.session.motors.len());
+    // What the simulation had ahead of the last sample read here is still from before the command: read on until none is.
+    model.poll();
     model.command(Command::Disable);
-    run(&mut model, 0.3);
-    let flowing = model.history.iter().rev().take(100).any(|row| currents.iter().any(|&i| row[i] != 0.0));
-    assert!(!flowing, "{}: current while disabled", entry.id);
+    let flowing =
+        |model: &Model| model.history.iter().rev().take(100).any(|row| currents.iter().any(|&i| row[i] != 0.0));
+    let asked = Instant::now();
+    while flowing(&model) && asked.elapsed() < PATIENCE {
+        run(&mut model, 0.1);
+    }
+    run(&mut model, 0.1);
+    assert!(!flowing(&model), "{}: current while disabled", entry.id);
     model.command(Command::MoveTo(model.target.clone()));
     // The refusal comes back from the simulation's thread; on a slow machine after more than 0.1 s of simulated
     // time, so wait for it (10 s at most) rather than for the clock.

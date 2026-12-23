@@ -505,6 +505,31 @@ pub enum Action {
     LessonValue(f64),
 }
 
+impl Action {
+    /// Whether it sets the machine shown, or a computation about it, going. A stop does not.
+    pub fn starts(&self) -> bool {
+        use sim_app::cad::CadAction;
+        match self {
+            Action::Command(command) => !matches!(command, Command::Stop | Command::Disable | Command::Halt(_)),
+            Action::Target(..)
+            | Action::Compare(true, _)
+            | Action::FindRoute
+            | Action::DiagnoseFaults
+            | Action::RunTuning
+            | Action::RunAnalysis(_)
+            | Action::RunView(_)
+            | Action::FindModes
+            | Action::TraceBands
+            | Action::Loop(crate::loop_view::LoopAction::Run)
+            | Action::Project(_)
+            | Action::Cad(CadAction::Pick | CadAction::Build)
+            | Action::StartSimple
+            | Action::MakeItWork => true,
+            _ => false,
+        }
+    }
+}
+
 /// How much of its limit a check uses (`analysis::utilisation`): 1 is at the limit, above 1 over it. `None` where
 /// the share says nothing: a limit of 0 (a failing check is then simply over, `INFINITY`; a passing one has used
 /// none of it), or a check whose result is not its value against its limit (the DC link's energy passes as long as

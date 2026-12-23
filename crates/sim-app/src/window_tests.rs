@@ -164,7 +164,8 @@ impl Driver {
     }
 
     /// Until the panels' controls stand still: the same controls at the same places two frames running (a tab's rows
-    /// that wrap are laid out from the frame before, a group opens with an animation).
+    /// that wrap are laid out from the frame before, a group opens with an animation), and nothing they show still being
+    /// worked out in the background, which moves them when it comes.
     fn settle(&mut self) {
         let controls = |d: &mut Self| -> Vec<(Role, String, [i32; 4])> {
             let interactive = |r: Role| {
@@ -191,9 +192,10 @@ impl Driver {
         let mut last = controls(self);
         self.eventually("the panels standing still", |d| {
             let now = controls(d);
-            let still = now == last && !now.is_empty();
+            let caught_up = d.state().model.catching_up().is_none();
+            let still = now == last && !now.is_empty() && caught_up;
             last = now;
-            if still { Ok(()) } else { Err(format!("{} controls moving", last.len())) }
+            if still { Ok(()) } else { Err(format!("{} controls moving, caught up: {caught_up}", last.len())) }
         });
     }
 
@@ -3457,6 +3459,34 @@ fn the_commissioning_tab_sizes_and_matches() {
     d.state_mut().model.write_study(ViewJob::Measure, &file("report.html"));
     assert!(std::fs::read_to_string(file("report.html")).unwrap().contains("mass.carriage_kg"));
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// Picked, another machine is built while the one shown runs on. What is started meanwhile would be gone with that one
+/// and is refused aloud; what stops it still does, and the new machine takes the first start given to it.
+#[test]
+fn a_start_is_not_lost_while_another_machine_opens() {
+    let mut d = Driver::new();
+    d.on_window(|d| switch_machine(&mut d.state_mut(), MACHINES[1]));
+    // No frame since: the machine cannot have come yet.
+    let mut state = d.state_mut();
+    assert!(state.model.machine_leaves());
+    for (action, left) in [
+        (ui::Action::Command(Command::StartCycle), true),
+        (ui::Action::RunAnalysis(Analysis::Cycle), true),
+        (ui::Action::StartSimple, true),
+        (ui::Action::Command(Command::Stop), false),
+        (ui::Action::Command(Command::Disable), false),
+    ] {
+        state.model.messages.clear();
+        assert_eq!(left_behind(&mut state.model, &action), left);
+        assert_eq!(state.model.messages.iter().any(|m| m.0 == "ui-opening-start"), left);
+    }
+    drop(state);
+    d.wait("the other machine", |d| d.state().model.entry.id == MACHINES[1].id);
+    let start = ui::Action::Command(Command::StartCycle);
+    assert!(!left_behind(&mut d.state_mut().model, &start));
+    command(&mut d.state_mut(), Command::StartCycle);
+    d.wait("its cycle", |d| d.state().model.segment_now().is_some());
 }
 
 /// Whatever the user does, no frame of the window waits for it: the machines heaviest for it (the first in the list, the

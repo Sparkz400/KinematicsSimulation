@@ -981,6 +981,17 @@ fn shown_ghost(ghost: &Ghost, timeline: ui::Timeline) -> &Scene {
     ghost.recorded.get(after.saturating_sub(1)).map_or(&ghost.scene, |(_, scene)| scene)
 }
 
+/// Whether what `action` starts would go with the machine shown, another being opened in its place: it is said and not
+/// done, as an edit is, and not started on the next one either, which would move on its own some time after the click.
+/// What stops the machine shown always does.
+fn left_behind(model: &mut Model, action: &Action) -> bool {
+    let left = model.machine_leaves() && action.starts();
+    if left {
+        model.say(("ui-opening-start", String::new()));
+    }
+    left
+}
+
 /// A command for the machine, and the same for the run compared beside it, so that both do the same.
 fn command(state: &mut State, command: Command) {
     if let Some(ghost) = &state.ghost {
@@ -2138,6 +2149,9 @@ fn panels(
 
     for action in actions {
         let model = &mut state.model;
+        if left_behind(model, &action) {
+            continue;
+        }
         match action {
             Action::Machine(entry) if simple && model.only_sliders() => switch_machine(state, entry),
             Action::Machine(entry) if model.dirty() => state.ask = Some(Ask::Machine(entry)),

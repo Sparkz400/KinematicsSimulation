@@ -226,6 +226,7 @@ ui-job-cancelled = Eine Berechnung im Hintergrund wurde abgebrochen. Die bisheri
 ui-job-cancel = Abbrechen
 ui-opening = Die gewählte Maschine wird vorbereitet. Bis dahin läuft die gezeigte weiter.
 ui-opening-edit = Nicht geändert: Statt dieser Maschine wird gerade eine andere geöffnet.
+ui-opening-start = Nicht gestartet: Statt dieser Maschine wird gerade eine andere geöffnet. Starten Sie noch einmal, sobald sie da ist.
 ui-catching-up = Wird neu berechnet. Bis dahin sehen Sie die Werte von vor Ihrer letzten Änderung.
 ui-analysis-stale = Die Konfiguration wurde geändert, seit dieses Ergebnis berechnet wurde. Die Änderung zurücknehmen oder neu berechnen.
 ui-analysis-apply = Diese Einstellungen in die laufende Maschine übernehmen

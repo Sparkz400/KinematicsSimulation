@@ -201,7 +201,7 @@ impl Model {
     /// left it.)
     pub fn start_simple(&mut self) {
         // Another machine on its way is the one to start, once it is there.
-        if self.opening.as_ref().is_some_and(|o| o.kind != Opened::Start) {
+        if self.machine_leaves() {
             return;
         }
         (self.simple.start_again, self.simple.refused) = (false, false);

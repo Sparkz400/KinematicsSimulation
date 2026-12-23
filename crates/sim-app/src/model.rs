@@ -1653,8 +1653,9 @@ impl Model {
             Ok((fresh, amplitude)) => {
                 let mut left = model.restart(fresh, amplitude);
                 then(model, &mut left);
-                // A minute of samples and the results take a while to give back.
-                std::thread::spawn(move || drop(left));
+                // A minute of samples takes a while to give back; the rest goes here, and its jobs stop with it.
+                let samples = (std::mem::replace(&mut left.history, History::new(1)), left.frozen.take());
+                std::thread::spawn(move || drop(samples));
                 true
             }
             Err(message) => {
@@ -1684,6 +1685,11 @@ impl Model {
     }
 
     /// What is being opened (the machine shown stays until it is there), and since when.
+    /// Another machine is being opened in place of the one shown.
+    pub fn machine_leaves(&self) -> bool {
+        self.opening.as_ref().is_some_and(|o| o.kind != Opened::Start)
+    }
+
     pub fn opening(&self) -> Option<(Opened, std::time::Instant)> {
         self.opening.as_ref().map(|o| (o.kind, o.since))
     }
@@ -1866,7 +1872,7 @@ impl Model {
 
     /// Adds a message, unless it only repeats the last one: a refusal that comes back with every edit
     /// would otherwise bury everything else.
-    pub(crate) fn say(&mut self, message: Message) {
+    pub fn say(&mut self, message: Message) {
         if self.messages.last() != Some(&message) {
             self.messages.push(message);
         }
