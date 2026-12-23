@@ -191,11 +191,12 @@ max_acceleration_rad_s2 = 10.0
 max_jerk_rad_s3 = 400.0
 
 # The box the platform may move in (x, y, z in m; rx, ry, rz in rad); the poses in it outside the wrench-feasible
-# workspace are refused (3 % of it). [estimate] Cables from corner to corner hold little moment: turns of 0.05 rad
-# already take some cables near the band's top.
+# workspace are refused. [estimate] Cables from corner to corner hold little moment: from turns of 0.04 rad on some
+# cables reach the band's top in the box's corners, and its 1000 N ask 6 N m of the brake on the motor (30 mm drum, 5:1),
+# more than one of 8 N m holds with a reserve (the check brake-reserve). At 0.035 rad it is less than 4.1 N m.
 [workspace]
-tool_min = [-0.4, -0.3, 0.8, -0.05, -0.05, -0.05]
-tool_max = [0.4, 0.3, 1.4, 0.05, 0.05, 0.05]
+tool_min = [-0.4, -0.3, 0.8, -0.035, -0.035, -0.035]
+tool_max = [0.4, 0.3, 1.4, 0.035, 0.035, 0.035]
 
 # One drive per motor, all with the same settings. Cycle times must be whole multiples of sim.dt_s.
 [drive]

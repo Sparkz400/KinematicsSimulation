@@ -1491,7 +1491,8 @@ schlaff, während der Schlitten mit 10 m/s² nach rechts oben beschleunigte, was
 Seilkräfte im Band die Plattform mit Nutzlast halten, wird als außerhalb des kraftfähigen Arbeitsraums abgelehnt. Die
 Seile dehnen sich mit EA / l, daher ändern sich Steifigkeit und Eigenfrequenzen über den Arbeitsraum (`sim-cli modes`):
 24,6 Hz in der Mitte des ebenen Roboters. Die Seile des räumlichen laufen von Ecke zu Ecke und halten wenig Moment:
-schon Drehungen von 0,05 rad bringen einige nahe an die Obergrenze des Bands, und seine Plattform steht in den
+schon Drehungen von 0,04 rad bringen einige an die Obergrenze des Bands. Darum darf er sich um 0,035 rad drehen (an der
+Obergrenze hätten die Haltebremsen der Motoren keine Reserve, `brake-reserve`). Seine Plattform steht in den
 Verweilzeiten bis zu 1,03 mrad neben ihrer Orientierung (`settling-angle`, gegen 2 mrad; ihre Lage 0,04 mm daneben,
 gegen 1 mm).
 
@@ -1867,13 +1868,12 @@ Den Zyklus (oder eine Bahn, `--path DATEI`) an vielen Zeitpunkten anhalten und s
 $ sim-cli stop t-gantry --category 1 --points 3
 moment,trigger[s],tool_distance[m],stop_time[s],stood,peak_deceleration[m/s2],hard_stop,peak_dc_link[V],braking_resistor_energy[J],tripped,x_distance[m],z_distance[m]
 grid,0.0000,0.000001,0.0000,true,0.242,false,155.14,0.0000,false,0.000000,0.000001
-grid,2.0263,0.025459,0.6373,true,43.268,false,184.40,0.0000,false,0.025459,0.000118
-energy,2.0800,0.026013,0.6344,true,38.664,false,188.91,0.0000,false,0.026013,0.000128
-fastest_x,2.0860,0.026013,0.6148,true,38.169,false,189.43,0.0000,false,0.026013,0.000117
-grid,4.0527,0.000247,0.0358,true,18.033,false,224.03,0.0000,false,0.000057,0.000246
-fastest_z,4.3240,0.006421,0.0982,true,27.575,false,176.03,0.0000,false,0.000098,0.006420
-worst,2.0800,0.026013,0.6344,true,38.664,false,188.91,0.0000,false,0.026013,0.000128
-Ungünstigster Stopp: ausgelöst bei 2.0800 s (energy)
+grid,2.0263,0.025451,0.5410,true,41.153,false,184.25,0.0000,false,0.025450,0.000147
+fastest_x,2.0800,0.026015,0.5413,true,39.599,false,188.47,0.0000,false,0.026015,0.000155
+grid,4.0527,0.000246,0.0296,true,18.031,false,224.02,0.0000,false,0.000062,0.000246
+fastest_z,4.3240,0.006424,0.0798,true,27.401,false,175.76,0.0000,false,0.000115,0.006424
+worst,2.0800,0.026015,0.5413,true,39.599,false,188.47,0.0000,false,0.026015,0.000155
+Ungünstigster Stopp: ausgelöst bei 2.0800 s (fastest_x)
 Bewertung des Stopps: stop-dc-link: 224.0 / 257.6 ok
 ```
 

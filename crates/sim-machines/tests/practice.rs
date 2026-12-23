@@ -372,6 +372,23 @@ fn the_worst_stop_is_the_heaviest_with_the_weakest_and_slowest_brake() {
     }
 }
 
+/// The spatial cable robot turned further than its cables can hold: such poses are refused, and no brake is asked for them.
+/// By hand: its band ends at 10000 N / 10 = 1000 N, on the 30 mm drum behind 5:1 that is 1000 * 0.03 / 5 = 6.0 N m.
+#[test]
+fn a_refused_pose_asks_nothing_of_the_brakes() {
+    let entry = find("cable-spatial").unwrap();
+    let mut cfg = entry.config();
+    for (key, turn) in [("workspace.tool_min", -0.15), ("workspace.tool_max", 0.15)] {
+        let mut ends = cfg.f64s(key).unwrap();
+        ends[3..].fill(turn);
+        set_config_text(entry, &mut cfg, &format!("{key} = {ends:?}")).unwrap();
+    }
+    let mut sim = sim_components::Sim::new(entry, &cfg).unwrap();
+    let held = sim_components::analysis::analyse_cycle(&mut sim).unwrap().held;
+    let most = held.iter().fold(0.0, |a: f64, t| a.max(*t));
+    assert!(most > 1.5 && most <= 6.0, "{held:?}");
+}
+
 /// The single axis standing upright: gravity asks (4 + 20) kg * 9.81 * 0.02 m / 5 = 0.942 N m of the brake at the motor, with
 /// a payload of 20 kg, and 0.235 N m with the config's 2 kg. Its brake of 1 N m is worn to 0.8 and has to hold 1.3 times the
 /// load: it may carry 0.8 / 1.3 = 0.615 N m. With bounds of its own, [0.3, 1.0], 0.3 / 1.3 = 0.231 N m. Lying, nothing pulls.

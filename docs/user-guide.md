@@ -1499,7 +1499,8 @@ value: by how much); with 60 N of pretension the planar robot's bottom-left cabl
 accelerated up and right at 10 m/s², which 120 N prevent. A target where no tensions in the band hold the platform with
 its payload is refused as outside the wrench-feasible workspace. The cables stretch with EA / l, so the stiffness and
 the modes change over the workspace (`sim-cli modes`): 24.6 Hz at the planar robot's centre. The spatial robot's cables
-run from corner to corner and hold little moment: turns of 0.05 rad already take some near the band's top, and its
+run from corner to corner and hold little moment: turns of 0.04 rad already take some to the band's top, so it may turn
+by 0.035 rad (at the band's top the motors' holding brakes would have no reserve, `brake-reserve`), and its
 platform rests up to 1.03 mrad off its orientation in the dwells (`settling-angle`, against 2 mrad; its position
 0.04 mm off, against 1 mm).
 
@@ -1863,13 +1864,12 @@ Stop the cycle (or a path, `--path FILE`) at many moments and see how far the ma
 $ sim-cli stop t-gantry --category 1 --points 3
 moment,trigger[s],tool_distance[m],stop_time[s],stood,peak_deceleration[m/s2],hard_stop,peak_dc_link[V],braking_resistor_energy[J],tripped,x_distance[m],z_distance[m]
 grid,0.0000,0.000001,0.0000,true,0.242,false,155.14,0.0000,false,0.000000,0.000001
-grid,2.0263,0.025459,0.6373,true,43.268,false,184.40,0.0000,false,0.025459,0.000118
-energy,2.0800,0.026013,0.6344,true,38.664,false,188.91,0.0000,false,0.026013,0.000128
-fastest_x,2.0860,0.026013,0.6148,true,38.169,false,189.43,0.0000,false,0.026013,0.000117
-grid,4.0527,0.000247,0.0358,true,18.033,false,224.03,0.0000,false,0.000057,0.000246
-fastest_z,4.3240,0.006421,0.0982,true,27.575,false,176.03,0.0000,false,0.000098,0.006420
-worst,2.0800,0.026013,0.6344,true,38.664,false,188.91,0.0000,false,0.026013,0.000128
-Worst stop: triggered at 2.0800 s (energy)
+grid,2.0263,0.025451,0.5410,true,41.153,false,184.25,0.0000,false,0.025450,0.000147
+fastest_x,2.0800,0.026015,0.5413,true,39.599,false,188.47,0.0000,false,0.026015,0.000155
+grid,4.0527,0.000246,0.0296,true,18.031,false,224.02,0.0000,false,0.000062,0.000246
+fastest_z,4.3240,0.006424,0.0798,true,27.401,false,175.76,0.0000,false,0.000115,0.006424
+worst,2.0800,0.026015,0.5413,true,39.599,false,188.47,0.0000,false,0.026015,0.000155
+Worst stop: triggered at 2.0800 s (fastest_x)
 Stop verdict: stop-dc-link: 224.0 / 257.6 ok
 ```
 

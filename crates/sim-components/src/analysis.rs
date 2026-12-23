@@ -1511,8 +1511,8 @@ pub fn analyse_cycle(sim: &mut Sim) -> Result<CycleLoad, CommandError> {
 }
 
 /// The highest torque each motor needs to hold the machine still against gravity: over the ends (and the middles, up to
-/// four axes) of the strokes, then from each motor's worst pose along one axis after the other. A pose out of reach has no
-/// torque (NaN) and is left out.
+/// four axes) of the strokes, then from each motor's worst pose along one axis after the other. A pose the machine refuses
+/// (`Machine::unreachable`: out of reach, or beyond what a cable robot's cables can hold) is left out.
 pub(crate) fn torque_at_rest(machine: &dyn sim_core::Machine) -> Vec<f64> {
     let ends: Vec<[f64; 2]> = machine.axes().iter().map(|a| [a.min, a.max]).collect();
     let (n, motors) = (ends.len(), machine.motors().len());
@@ -1530,7 +1530,11 @@ pub(crate) fn torque_at_rest(machine: &dyn sim_core::Machine) -> Vec<f64> {
         _ => &[0.5],
     };
     let mut worst = vec![(0.0_f64, (0..n).map(|i| at(i, 0.5)).collect::<Vec<f64>>()); motors];
+    let slack = machine.setpoint_slack();
     let look = |pose: Vec<f64>, worst: &mut Vec<(f64, Vec<f64>)>| {
+        if machine.unreachable(&pose, slack).is_some() {
+            return;
+        }
         for (w, t) in worst.iter_mut().zip(holds(&pose)) {
             if t.abs() > w.0 {
                 *w = (t.abs(), pose.clone());
