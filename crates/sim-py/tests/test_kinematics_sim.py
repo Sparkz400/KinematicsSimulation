@@ -205,6 +205,16 @@ def test_sizing_ranks_passing_motors_first():
     assert passes == sorted(passes, reverse=True)
 
 
+def test_search_parts_tries_every_part_of_a_kind():
+    # Every machine has a motor a brake can sit on.
+    found = ks.search_parts(ks.Config(LAST), "brake")
+    assert {len(c) for c in found.values()} == {22} and set(found["maker"]) == {"mayr"}
+    passes = list(found["passes"])
+    assert passes == sorted(passes, reverse=True)
+    with pytest.raises(ValueError):
+        ks.search_parts(ks.Config(LAST), "wheel")
+
+
 @pytest.mark.slow
 def test_sizing_gives_the_wide_table_and_ranks_by_energy():
     # The columns of `sim-cli search`: figures per candidate, one utilisation column per check, and the front.
@@ -890,6 +900,21 @@ def test_the_error_budget_adds_up_and_the_cycle_is_learnt():
     assert len(r["table"]["time"]) == len(r["table"]["x"]) and r["sentences"]
     with pytest.raises(ks.ConfigError if hasattr(ks, "ConfigError") else ValueError):
         ks.learn(cfg, gain=2.5)
+
+
+def test_the_tolerances_are_findings_and_a_bar(tmp_path):
+    config = ks.Config(FIRST)
+    config["tolerances.class"] = "f"
+    found = ks.tolerances(config, poses=2, samples=200, report=str(tmp_path / "t.html"))
+    rows = {(r["quantity"], r["of"]): r["value"] for r in found["rows"]}
+    assert 0 < rows["tolerance_mean", "workspace"] < rows["tolerance_95", "workspace"] < rows["tolerance_997", "workspace"]
+    assert found["notes"] and (tmp_path / "t.html").exists()
+    # The same draw gives the same figures.
+    again = ks.tolerances(config, poses=2, samples=200)
+    assert [r["value"] for r in again["rows"]] == [r["value"] for r in found["rows"]]
+    with pytest.raises(ValueError):
+        ks.tolerances(config, samples=0)
+    assert all(m["geometry"] > 0 for m in ks.error_budget(config))
 
 
 def test_the_safety_distance_and_the_cabinet_are_findings(tmp_path):

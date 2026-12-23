@@ -1,8 +1,10 @@
-//! What is needed to build and commission the machine: `safety`, `stop`, `electrics`, `accuracy`, `performance`, `calibrate`, `measure` and `from-cad`.
+//! What is needed to build and commission the machine: `tolerances`, `safety`, `stop`, `electrics`, `accuracy`, `performance`,
+//! `calibrate`, `measure` and `from-cad`.
 
 use super::{Args, Failure, io, judged, load_trace, machine_and_config, named_config, output, read, write_file};
 use sim_components::finding::Findings;
 use sim_components::practice::{How, Study};
+use sim_components::tolerances as fits;
 use sim_components::trace::{Trace, TraceError};
 use sim_components::{calibrate as calibration, measure as measuring, practice as commissioning, step};
 use sim_core::{Config, MachineEntry, Translations};
@@ -33,6 +35,18 @@ fn tell(
     }
     judged(found.passed());
     Ok(())
+}
+
+/// `tolerances <machine>`: how far the tool stands off by manufacture and assembly (`sim_components::tolerances`).
+pub(super) fn tolerances(args: &Args, tr: &Translations) -> Result<(), Failure> {
+    let (entry, cfg) = machine_and_config(args)?;
+    let d = fits::Settings::default();
+    let settings = fits::Settings {
+        poses: args.whole("--poses", d.poses, 1, 1000)?,
+        samples: args.whole("--samples", d.samples, 100, 100_000)?,
+        seed: args.whole("--seed", 1, 0, 1_000_000_000)? as u64,
+    };
+    tell(args, entry, &fits::study(entry, &cfg, settings)?, None, tr)
 }
 
 /// `safety`, `stop --worst`, `electrics`, `accuracy --bands` and `performance <machine>`: one study of the machine as it is

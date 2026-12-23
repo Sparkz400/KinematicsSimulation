@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [config, machine_file, trace_import, trace_run, program, urdf, tables]
+        target: [config, machine_file, trace_import, trace_run, program, urdf, tables, step, dxf]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -55,6 +55,8 @@ jobs:
             trace_run) cp fuzz/seeds/trace_run/* "$corpus" ;;
             program) cp fuzz/seeds/program/* "$corpus" ;;
             urdf) cp crates/machine-joint-kit/urdf/*.urdf "$corpus" ;;
+            step) cp crates/sim-components/tests/step/*.step "$corpus" ;;
+            dxf) cp fuzz/seeds/dxf/* examples/*.dxf "$corpus" ;;
             tables) cp fuzz/seeds/cam/* fuzz/seeds/trajectory/* "$corpus" ;;
           esac
 

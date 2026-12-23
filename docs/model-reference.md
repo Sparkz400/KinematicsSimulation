@@ -2685,16 +2685,18 @@ Hand calculations in [`sim-machines/tests/collision.rs`](../crates/sim-machines/
 
 Source: [`liquid.rs`](../crates/sim-components/src/liquid.rs)
 
-`[payload.liquid]`: the wave at the rim of an open vessel, from linear theory. The first sideways mode in each direction is a pendulum of the length l with the share m₁ of the liquid's mass; its angle is the slope of the wave.
+`[payload.liquid]`: the wave at the rim of an open vessel, and its push on the machine, from linear theory. The sideways modes in each direction are pendulums of the length lₙ with the share mₙ of the liquid's mass; a pendulum's angle is the slope of its part of the wave.
 
-| | l | m₁/m | Part c of a steady slope |
+| | lₙ | mₙ/m | Part cₙ of a steady slope |
 | --- | --- | --- | --- |
-| Round, radius R, ξ = 1.8412 | R / (ξ tanh(ξh/R)) | 2 tanh(ξh/R) / ((ξh/R)(ξ² − 1)) | 2/(ξ² − 1) = 0.837 |
-| Rectangular, side a | a / (π tanh(πh/a)) | 8 tanh(πh/a) / (π³h/a) | 8/π² = 0.811 |
+| Round, radius R, ξₙ the zeros of J₁': 1.8412, 5.3314, 8.5363, ... | R / (ξ tanh(ξh/R)) | 2 tanh(ξh/R) / ((ξh/R)(ξ² − 1)) | 2/(ξ² − 1) = 0.837, 0.073, 0.028, ... |
+| Rectangular, side a, j = 2n − 1 | a / (jπ tanh(jπh/a)) | 8 tanh(jπh/a) / (j³π³h/a) | 8/(jπ)² = 0.811, 0.090, 0.032, ... |
 
-The angular frequency is √(g/l), g with the vessel's acceleration along its own axis. The height at the wall is half the width × (c θ + (1 − c) a/g): the higher modes follow at once. The two directions add as a vector in a round vessel and in the corner of a rectangular one. The pendulum runs along the simulated motion, turned with the tool, every millisecond, exactly for the acceleration held over it; the pass is run through twice, so that a vessel carried on from pass to pass still swings.
+The angular frequency is √(g/l), g with the vessel's acceleration along its own axis. The height at the wall is half the width × Σ cₙθₙ over the first 40 modes, all with the one damping ratio. What is left, 0.5 % of a steady slope, is added at twice the steepest slope so far, which it cannot pass: the wave is never told too low, and at most 1 % too high. The two directions add as a vector in a round vessel and in the corner of a rectangular one. The pendulum runs along the simulated motion, turned with the tool, every millisecond, exactly for the acceleration held over it; the pass is run through twice, so that a vessel carried on from pass to pass still swings.
 
-**Limits.** Linear theory. Beyond a tenth of the width the liquid splashes and starts to turn round (F. T. Dodge, *The New "Dynamic Behavior of Liquids in Moving Containers"*, SwRI 2000, the revision of NASA SP-106, section 5.1), so no wave above that passes, whatever the freeboard; its number is then not a height to rely on. The liquid does not push back on the machine: that is right as long as m₁ is small beside what the axis moves. Near the first mode's own frequency a round vessel's wave turns round at less than that height too. No lid, foam or splashing.
+**Limits.** Linear theory. Beyond a tenth of the width the liquid splashes and starts to turn round (F. T. Dodge, *The New "Dynamic Behavior of Liquids in Moving Containers"*, SwRI 2000, the revision of NASA SP-106, section 5.1), so no wave above that passes, whatever the freeboard; its number is then not a height to rely on. Near the first mode's own frequency a round vessel's wave turns round at less than that height too. No lid, foam or splashing.
+
+**What the machine feels.** The payload's mass is that of the liquid at rest in it. Each of the first five modes adds mₙ g (θₙ − θ at rest), at the height of its pivot, h + (2 − cosh kh)/(k sinh kh) above the bottom with k = ξ/R or jπ/a: a force and a moment on the tool on a machine that takes a force there, else at the motors through the kinematics. A mode lags a sudden start, so that the axis first moves m − Σmₙ and half a swing later m + m₁. The modes above them have together under 0.2 % of the mass. The force is held over a step of the simulation; its work is in the budget's row of the payload. With `effects.payload` off nothing pushes and only the wave is worked out.
 
 ## Linear model
 
@@ -2718,9 +2720,11 @@ in rad. Each bar is taken along the error's own direction n, so bars add with th
   is twice what doubling takes away.
 - Following: what the motors lag in a pass with every switched cause off. Heat and pitch error move an axis against its encoder without
   touching the dynamics and are added exactly.
-- Without a sign, over the pass: encoder steps, noise, and the swing about the mean at the stop; added in squares.
+- Without a sign, over the pass: encoder steps, noise, and the swing about the mean at the stop; added in squares. The swing is taken from a pass with counts a thousand times as fine and without noise, or both would be in it once more.
+- A screw is three springs in series, its shaft, nut and bearing; the bar and its lever change all three.
+- With `[tolerances]` a bar of its own: one standard deviation of what [the tolerances](#manufacturing-and-assembly-tolerances) make along the error's direction there. It is in neither sum: the simulated machine is exactly its drawing.
 - The second way: half the play times the tool's way per motor turn; a count's spread q/√12 the same way; for compliances the
-  deflection under weight (`Machine::equilibrium`) and under inertia, from the linear model between 1 and 3 Hz per acceleration. It leaves out
+  deflection under weight (`Machine::equilibrium`) and under inertia, from the linear model between 1 and 3 Hz per acceleration; for a screw the force on its nut, from the rigid model, over the stiffness of shaft, nut and bearing where the nut stands. It leaves out
   friction and process forces.
 
 On the belt axis at 10 m/s²: belt a/ω², gearbox twist M r/K and play φ r/2 by hand within 6, 8 and 1 %
@@ -2800,11 +2804,37 @@ Least squares over measured minus computed tool pose, by Gauss-Newton with diffe
 device's frame (all six values, or two shifts and one turn for a machine in a plane). Angles count the short way round. Metres and radians are weighed by how far each kind misses after the fit, refitted until the ratio stands: a poor angle does not spoil a good place, and the standard errors are of each kind's own scatter. A motor's zero is what is added to the encoder's angle for the true one. On a machine whose motors each drive a leg of their own, each leg has its own dimensions and the pose is the one all legs agree on.
 Every fifth pose is held out and only checked. Values the poses cannot separate are left at the config's and named.
 
+## Manufacturing and assembly tolerances
+
+Source: [`tolerances.rs`](../crates/sim-components/src/tolerances.rs)
+
+The controller sends the motors to the angles that the drawing gives for a pose; the machine built is another, and its tool stands elsewhere. `[tolerances]` says how far each
+cause may be off, one standard deviation being a third of the tolerance (an even spread: 1/√3 of it):
+
+| Cause | Moves the tool by |
+| --- | --- |
+| Dimensions, those `calibrate` finds; on a machine whose motors each drive a leg of their own, one per leg | the machine's own `forward`, built again with them |
+| Zero of each motor, at the slide or behind the gearbox | the same `forward` at the other angle |
+| Pitch of screw, rack, belt or scale, per motor | the angle times the relative error. A dimension that only scales a motor's reading (pulley, lead) is not a length but this; one that only shifts it (a rail's stroke) is the zero. Below 0.5 mm (a foil) the classes have no value: left out and named |
+| Two straight axes out of square | angle × travel of the axis that leans, from its zero |
+| A straight axis not straight | (T/2)(A sin + B cos)(2πs) over the travel, T from peak to peak: the same spread everywhere |
+| A robot's joint axis out of its direction | the turn about the joint's nearest point to the tool: angle × distance |
+| A robot's joint off its place, where a URDF file has the lengths | the shift itself, in every pose |
+
+- **Monte Carlo**: 2000 machines, each cause drawn anew; the figure is the length of the tool's error (and of its turn) at the cycle's start and at 20 poses over the workspace: the mean, and what 95 % and 99.7 % of the machines keep.
+- **Linear sum**: σ² = Σ (∂x/∂pᵢ σᵢ)², from difference quotients one deviation wide. It gives each cause's share and checks the first way; above 5 % between the two (with few machines, above three standard errors of the first) the result says so.
+
+The default tolerances are estimates: lengths of ISO 2768-1 class m ([amesweb.info](https://amesweb.info/fits-tolerances/iso-2768-linear-dimensions-tolerances.aspx) lists them), a rolled screw of class C7 ([THK](https://www.thk.com/eu/en/products/ball_screw/selection/0002/)) and a rail of class Normal ([THK](https://tech.thk.com/en/products/pdf/en_a01_076.pdf)); the
+rest are our own. Every one that a config does not set is named in the result.
+
+**Limits.** Against the machine's own frame, without load, heat, play and controller. What is the same in every pose is taught away in practice, so the figure is the absolute accuracy of a machine that was not measured. The lean of joints on the legs of a
+parallel machine is not counted and named. Causes are independent of each other; parts sorted or adjusted at assembly get their own `[[tolerances.of]]`.
+
 ## Measuring runs and match
 
 The recording's position setpoints are replayed (`trace::replay`), and the torque difference is brought down by changing Coulomb and viscous friction, the masses the motors feel, and the rotors'
 inertia, in at most six rounds. The slopes come from the rigid model at the recorded setpoints; a value that follows from the others is left
-out. The payload is off for all of it. The error is the RMS of the torque difference over the recording's peak torque. A recording finer than the setpoints' own cycle is first
+out. The payload is off for all of it. The error is the RMS of the torque difference over the recording's peak torque. A constant pull that none of these explains (a cable, a spring, a sensor's offset) is a value of its own per motor: it is added to the replayed torque, or it would hide smaller errors, and reported with its standard error. A recording finer than the setpoints' own cycle is first
 thinned to one row per setpoint: its staircase would otherwise be read as acceleration.
 
 ## Pressing and fixed stops
@@ -3064,6 +3094,7 @@ Source: [`conveyor.rs`](../crates/sim-components/src/conveyor.rs), the conveyor 
 - **Results** (`CycleLoad::conveyor`): the measured pass is one pick, so the picks a minute are 60 / its time; a machine faster than the parts waits, and its passes come a pitch apart. The tracking error is the most the tool's measured pose, taken along the belt, was from the part's during the grip. The parts missed a minute are those the belt brings beyond the picks a minute, or those missed in the measured pass, whichever is more: one pass cannot see misses that come in bursts. The pass lasts a whole number of steps, so a belt that brings its parts at the pass's own rate differs from it by rounding alone; a surplus counts, as it is, where it is more than one step moves the pass's rate, 60 · dt / T² a minute (`analysis::missed_per_minute`; 1.5e-4 for a pass of 5 s at 62.5 µs). The verdicts are `pick-tracking` (against `conveyor.tracking_tolerance_m`) and `parts-missed` (against 0).
 - **Where the parts come and lie** ([`parts.rs`](../crates/sim-components/src/parts.rs), `[conveyor.source]`): with `"random"` the gaps are g + (m − g) E, g the least gap, m the mean and E = −ln(1 − U) exponentially distributed: a Poisson stream where g = 0. Every draw U(seed, channel, n) is SplitMix64 of the seed, what is drawn and the part's number, so a part is the same whoever asks first; the logarithm is computed here from +, ×, ÷ alone, so that every platform gives the same bits. A part lies evenly within ± `spread` of the grip pose; the tool goes to where the camera sees it, evenly within ± `camera_error` of that.
 - **Several machines at a belt** ([`line.rs`](../crates/sim-components/src/line.rs), [`board.rs`](../crates/sim-components/src/board.rs)): one list says which part is whose. Each machine plans its next pass as above when it is free, and asks the list for a part: with `first` it leaves a part alone as long as a machine before it on the belt may still take it, with `share` part k is that of machine k mod n and goes to those behind it when that one gives it up, with `nearest` it leaves it to a machine whose grip would begin earlier. A part is lost once it has left every window. The quick way goes from the end of one pass to the next with this planner and nothing else; the full simulation runs the machines' controllers in steps of 1 ms with the same list, so both take the same parts, and the passes differ by when a controller looks (its profile cycle).
+- **Buffers and breakdowns**: a machine may take from a buffer or place into one. Before a pass it waits for a part (starved) and for a free place (blocked); the place is kept from then on, and the part is in the buffer once released. The time between two breakdowns (mean `mtbf_s`, running time only) and each repair (mean `mttr_s`) are drawn exponentially; a pass under way is finished first. Of a machine's time the shares busy, down, blocked and starved make 1; its availability is running over running and repair, its OEE the shortest pass times the picks over the time, as every part counts as good. The loss of runs that lose nothing is bounded by the rule of three, −ln(0.05) clumps over the parts that came, a clump being what lies on the belts at once and comes during a mean repair. The sizing looks after 3, 6, 12, 24 and 48 runs, each time with a 99 % interval, so that several looks do not make it careless, and stops once the interval is on one side of `max_loss`; else the line is told as undecided.
 - **A shared zone** is booked with the pass: from the samples of the plan (10 ms) at which a part of the machine is in the zone, 20 ms before to 30 ms after; a pass whose stay would meet another's starts later. The full simulation measures the distance between any two machines' parts every 5 ms.
 - **The confidence interval** is Student's t over the runs, each with its own seed; within one run the picks are not independent, so nothing is said from one run alone.
 - **Obstacles**: `check_cycle` plans the passes for two pitches' worth of parts from the start pose at time 0 (without input shaping) and checks them every 5 ms with the payload as each holds it; the live check (see above) judges the run, and `collision` fails where a pass comes too near.
@@ -3480,4 +3511,4 @@ weight.
 
 `[payload.product]` (`gripper.rs`): with F the force the product's mass asks for in its own frame, one that stands tips when
 |F_x| h > F_z b/2 and slips when |F_xy| > µ F_z; under a cup what the pull leaves of the hold has to carry the larger of |F_xy| / µ
-and |F_xy| h / r. The centre of mass takes a turning tool's own acceleration with it. The product's moment of inertia is left out.
+and |F_xy| h / r. The cup is that of `[gripper]`, with or without `effects.gripper_time`; where the table or the safety factor is missing, the check is listed as not judged with the keys it lacks. The centre of mass takes a turning tool's own acceleration with it. The product's moment of inertia is left out.

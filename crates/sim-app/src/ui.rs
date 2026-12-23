@@ -2762,7 +2762,7 @@ fn config(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Act
         .response
         .on_hover_text(tr("ui-linear-export-hint"));
     });
-    parts_fields(ui, model, &mut inputs.parts);
+    parts_fields(ui, model, Some(&model.config), &mut inputs.parts);
     if ui.button(tr("ui-parts-apply")).clicked() {
         actions.push(Action::ApplyParts);
     }
@@ -2775,46 +2775,53 @@ fn config(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Act
     }
 }
 
-/// The parts by name, as `[parts]` has them (motor, supply, gearbox, drive, belt, axis, the beam's profile where the
-/// machine has one), each also picked from the
-/// catalogue.
-fn parts_fields(ui: &mut Ui, model: &Model, parts: &mut [String; PARTS.len()]) {
+/// The parts by name, as `[parts]` has them (the first of `PARTS`, as many as `parts` has), each also picked from the
+/// catalogue. Of the kinds after the axis those `config` has a place for or names; `None` for a machine not yet made.
+fn parts_fields(ui: &mut Ui, model: &Model, config: Option<&sim_core::Config>, parts: &mut [String]) {
+    use sim_components::catalog;
     let tr = |key: &str| model.tr.tr(key).to_string();
     // Each name over its field: flowed in a row, a label wrapped to the end of the line before its field and read as
     // the name of the field before it.
     // Each also from the catalogue's articles that fit what is named before it: the supply's motors and drives, the
     // motor's gearboxes. Typing stays; a belt of another width than the list's is typed (it is interpolated).
     let (motor_name, supply_name) = (parts[0].clone(), parts[1].clone());
-    let keys = [
-        "ui-parts-motor",
-        "ui-search-supply",
-        "ui-search-gearbox",
-        "ui-parts-drive",
-        "ui-parts-belt",
-        "ui-search-axis",
-        "ui-parts-beam",
-    ];
-    for (i, (key, field)) in keys.into_iter().zip(parts.iter_mut()).enumerate() {
-        if PARTS[i] == "beam" && model.config.get("beam.bending_stiffness_nm2").is_err() {
+    for (kind, field) in PARTS.into_iter().zip(parts.iter_mut()) {
+        let has_place = |kind: &str| match kind {
+            "beam" => config.is_some_and(|c| c.get("beam.bending_stiffness_nm2").is_ok()),
+            _ => config.is_some_and(|c| catalog::has_place(c, kind)),
+        };
+        if !["motor", "motor_supply", "gearbox", "drive", "belt", "axis"].contains(&kind)
+            && !has_place(kind)
+            && field.is_empty()
+        {
             continue;
         }
-        let name = ui.label(tr(key));
+        let key = match kind {
+            "motor_supply" => "ui-search-supply".to_string(),
+            "gearbox" | "axis" => format!("ui-search-{kind}"),
+            _ => format!("ui-parts-{kind}"),
+        };
+        let name = ui.label(tr(&key));
         let articles = || -> Vec<String> {
-            use sim_components::catalog;
-            match i {
-                0 => catalog::motor_articles_for(&supply_name).into_iter().map(String::from).collect(),
-                1 => sim_components::catalog::supplies().iter().map(|s| s.to_string()).collect(),
-                2 => catalog::gearboxes_for_motor(&motor_name, ""),
-                3 => catalog::drives_for(&supply_name).into_iter().map(|(name, ..)| name.to_string()).collect(),
-                4 => catalog::belt_names(),
-                6 => catalog::profiles().iter().map(|p| p.name.to_string()).collect(),
-                _ => catalog::axis_names(),
+            let strings = |names: Vec<&'static str>| names.into_iter().map(String::from).collect();
+            match kind {
+                "motor" => strings(match config {
+                    Some(config) => catalog::articles_for(config, &supply_name),
+                    None => catalog::motor_articles_for(&supply_name),
+                }),
+                "motor_supply" => strings(catalog::supplies().to_vec()),
+                "gearbox" => catalog::gearboxes_for_motor(&motor_name, ""),
+                "drive" => strings(catalog::drives_for(&supply_name).into_iter().map(|(name, ..)| name).collect()),
+                "belt" => catalog::belt_names(),
+                "axis" => catalog::axis_names(),
+                "beam" => catalog::profiles().iter().map(|p| p.name.to_string()).collect(),
+                _ => strings(catalog::element_names(kind)),
             }
         };
         ui.horizontal(|ui| {
             ui.add(TextEdit::singleline(&mut *field).desired_width((ui.available_width() - 110.0).max(60.0)))
                 .labelled_by(name.id);
-            catalogue_list(ui, model, key, field, articles);
+            catalogue_list(ui, model, &key, field, articles);
         });
     }
 }
@@ -2870,9 +2877,7 @@ pub fn new_machine(ctx: &egui::Context, model: &Model, actions: &mut Vec<Action>
         ui.strong(tr("ui-new-parts"));
         // A delta has no belt: its belt and belt axis stay the template's.
         let shown = if family.belt() { 6 } else { 4 };
-        let mut parts: [String; PARTS.len()] = std::array::from_fn(|i| form.parts.get(i).cloned().unwrap_or_default());
-        parts_fields(ui, model, &mut parts);
-        form.parts[..shown].clone_from_slice(&parts[..shown]);
+        parts_fields(ui, model, None, &mut form.parts[..shown]);
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             if ui.add_enabled(wrong.is_none(), egui::Button::new(tr("ui-new-create"))).clicked() {

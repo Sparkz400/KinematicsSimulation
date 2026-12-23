@@ -1,0 +1,159 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:open-drive-catalogue:schema:1:pinion",
+  "$comment": "Schema 1 of the catalogue. Every value in SI units, given in each number's \"unit\"; an empty CSV field is a value the source does not give.",
+  "title": "pinion",
+  "description": "A pinion for a rack. Table rack: the racks.",
+  "type": "object",
+  "required": [
+    "part_number"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "part_number": {
+      "type": "string"
+    },
+    "vendor": {
+      "type": "string"
+    },
+    "series": {
+      "type": "string"
+    },
+    "module_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m"
+    },
+    "teeth": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "1"
+    },
+    "helix_angle_rad": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "rad",
+      "description": "0 for straight teeth."
+    },
+    "gearbox_frame": {
+      "type": "string",
+      "description": "Frame size of the maker's gearbox the pinion is mounted on."
+    },
+    "pitch_diameter_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m",
+      "description": "m z / cos(helix angle): what rolls on the rack."
+    },
+    "profile_shift_factor": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "1"
+    },
+    "feed_per_rev_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m"
+    },
+    "max_torque_nm": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N m"
+    },
+    "max_feed_force_n": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N",
+      "description": "At the pitch circle, 2 T / d."
+    },
+    "tip_diameter_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m"
+    },
+    "width_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m"
+    },
+    "quality": {
+      "type": "string",
+      "description": "Gear quality as the maker names it (DIN 3962, ISO 1328)."
+    },
+    "mass_kg": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg"
+    },
+    "source": {
+      "type": "string"
+    }
+  },
+  "$defs": {
+    "rack": {
+      "type": "object",
+      "required": [
+        "part_number"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "part_number": {
+          "type": "string"
+        },
+        "vendor": {
+          "type": "string"
+        },
+        "series": {
+          "type": "string"
+        },
+        "order_number": {
+          "type": "string"
+        },
+        "module_m": {
+          "type": "number",
+          "minimum": 0,
+          "unit": "m"
+        },
+        "helix_angle_rad": {
+          "type": "number",
+          "minimum": 0,
+          "unit": "rad"
+        },
+        "length_m": {
+          "type": "number",
+          "minimum": 0,
+          "unit": "m"
+        },
+        "teeth": {
+          "type": "number",
+          "minimum": 0,
+          "unit": "1"
+        },
+        "width_m": {
+          "type": "number",
+          "minimum": 0,
+          "unit": "m"
+        },
+        "pitch_line_height_m": {
+          "type": "number",
+          "minimum": 0,
+          "unit": "m",
+          "description": "From the rack's back to its pitch line (h0)."
+        },
+        "quality": {
+          "type": "string"
+        },
+        "mass_kg": {
+          "type": "number",
+          "minimum": 0,
+          "unit": "kg",
+          "description": "Of the whole length."
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "description": "A rack: one length of a module and helix angle."
+    }
+  }
+}

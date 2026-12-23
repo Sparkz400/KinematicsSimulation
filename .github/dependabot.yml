@@ -1,8 +1,37 @@
-# GitHub Actions only: Cargo dependencies are pinned with "=" and upgraded by hand (CONTRIBUTING.md, rule 6),
-# because each upgrade needs a new THIRD-PARTY-LICENSES.md.
+# New versions once a month, in one pull request per ecosystem. Every version is pinned exactly (CONTRIBUTING.md, rule 6),
+# so nothing changes without its commit. A Cargo pull request is red in the job "lint" until THIRD-PARTY-LICENSES.md is
+# written again: check it out, run `python tools/third_party_licenses.py`, commit and push.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # The workspace and the fuzz targets, whose lock file is their own.
+  - package-ecosystem: cargo
+    directories: ["/", "/fuzz"]
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 2
+    groups:
+      cargo:
+        patterns: ["*"]
+    # The window's libraries go together and change the code around them: raised by hand, between phases.
+    ignore:
+      - dependency-name: "bevy*"
+      - dependency-name: "egui*"
+
+  # What the workflows install from PyPI (tools/ci-requirements-*.txt). A list with hashes names every package it pulls
+  # in: where a new version needs another one, the job "catalogue" says so.
+  - package-ecosystem: pip
+    directory: /tools
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 2
+    groups:
+      pip:
+        patterns: ["*"]

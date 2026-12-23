@@ -14,6 +14,34 @@ const MOTORS: &str = "part_number,line_voltage_v,static_torque_nm,stall_current_
 const DRIVES: &str =
     "part_number,line_voltage_v,axes,rated_output_current_a,max_output_current_a\nHD-3,400,1,3.0,9.0\n";
 
+/// A table with the first row of the catalogue's `like`, its part number begun with "own-", its maker "house" and `changes` (column, value) made.
+fn row_like(like: &str, changes: &[(&str, &str)]) -> String {
+    let table = std::fs::read_to_string(format!("{}/../../catalog/{like}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let (header, first) = (table.lines().next().unwrap(), table.lines().nth(1).unwrap());
+    let mut fields: Vec<String> = first.split(',').map(String::from).collect();
+    let at = |column: &str| header.split(',').position(|c| c == column).unwrap_or_else(|| panic!("{like}: {column}"));
+    fields[at("part_number")].insert_str(0, "own-");
+    fields[at("vendor")] = "house".into();
+    changes.iter().for_each(|(column, value)| fields[at(column)] = value.to_string());
+    format!("{header}\n{}\n", fields.join(","))
+}
+
+/// The machine elements and motors of `[parts]`, each with a change its check refuses: (own file, the catalogue's table, the
+/// column, a wrong value). "" is a value the simulator needs; the others contradict the row's own physics.
+const ELEMENTS: [(&str, &str, &str, &str); 11] = [
+    ("couplings.csv", "mayr/couplings.csv", "max_torque_nm", "1"),
+    ("holding_brakes.csv", "mayr/holding_brakes.csv", "inertia_kgm2", ""),
+    ("pinions_x.csv", "neugart/pinions_pk1.csv", "pitch_diameter_m", "0.5"),
+    ("racks.csv", "neugart/racks.csv", "module_m", ""),
+    ("valves.csv", "festo/valves.csv", "critical_pressure_ratio", "0.97"),
+    ("suction_cups.csv", "festo/suction_cups.csv", "holding_force_n", "3400"),
+    ("vacuum_generators.csv", "festo/vacuum_generators.csv", "max_suction_flow_m3_s", ""),
+    ("deep_groove_bearings.csv", "schaeffler/deep_groove_bearings.csv", "bore_m", "5"),
+    ("roller_chains.csv", "iwis/roller_chains.csv", "min_tensile_strength_n", ""),
+    ("stepper_motors.csv", "festo/stepper_motors.csv", "phase_resistance_ohm", ""),
+    ("induction_motors_x.csv", "siemens/induction_motors_1le1003.csv", "rated_power_w", "75000"),
+];
+
 /// Own rows are held to the catalogue's schema and plausibility, each refusal with its file and line; the accepted ones are
 /// a supply of their own, are found by their part number, replace the catalogue's row of the same key, and are marked in
 /// the parts list.
@@ -49,6 +77,9 @@ fn own_parts_are_checked_and_stand_over_the_catalogues() {
     let row = MOTORS.lines().nth(1).unwrap();
     refused(motors, &format!("{MOTORS}{row}\n"), &["line 3", "HM-40"]);
     refused("house/drives_hd.csv", &DRIVES.replace("9.0", "2.0"), &["max_output_current_a = 2"]);
+    for (file, like, column, wrong) in ELEMENTS {
+        refused(&format!("house/{file}"), &row_like(like, &[(column, wrong)]), &[file, column]);
+    }
     std::fs::remove_dir_all(dir.join("ho-use")).ok();
     std::fs::remove_dir_all(dir.join("siemens")).ok();
     assert!(use_directories(None, Some(&dir)).is_err(), "a folder without a table");
@@ -66,6 +97,9 @@ fn own_parts_are_checked_and_stand_over_the_catalogues() {
     let braked = header.split(',').position(|c| c == "rotor_inertia_with_brake_kgm2").unwrap();
     (fields[place], fields[braked]) = ("0.000123", "");
     std::fs::write(dir.join("beckhoff/motors_am8000.csv"), format!("{header}\n{}\n", fields.join(","))).unwrap();
+    for (file, like, ..) in ELEMENTS {
+        std::fs::write(dir.join("house").join(file), row_like(like, &[])).unwrap();
+    }
     std::fs::write(dir.join("prices.csv"), "part_number,price,currency,date\nHM-40,410,EUR,2026-12-01\n").unwrap();
     use_directories(None, Some(&dir)).unwrap();
 
@@ -91,6 +125,14 @@ fn own_parts_are_checked_and_stand_over_the_catalogues() {
     let list = parts_list(entry, &named, &resolve(entry, &named).unwrap()).unwrap();
     assert_eq!(list[0].source(), "house/motors_hm.csv (own)");
     assert_eq!((list[0].maker(), list[0].mass_kg, list[1].own), ("house", Some(2.4), true));
+    // An own coupling by name, the catalogue's first under another number: 17000 N m/rad.
+    let screw = &machine_joint_kit::SCREW;
+    let mut coupled = screw.config();
+    sim_components::set_config_text(screw, &mut coupled, "parts.coupling = \"own-ROBA-DS-3\"").unwrap();
+    let with = resolve(screw, &coupled).unwrap();
+    assert_eq!(with.f64("gearbox.stiffness_nm_rad").unwrap(), 17_000.0);
+    let coupling = parts_list(screw, &coupled, &with).unwrap().into_iter().find(|p| p.kind == "coupling").unwrap();
+    assert_eq!((coupling.source().as_str(), coupling.own), ("house/couplings.csv (own)", true));
     let prices = PriceList::parse(own_prices().unwrap()).unwrap();
     assert_eq!((prices.of(&list[0]), prices.of(&list[1])), (Some(410.0), None));
     assert_eq!((prices.currency.as_str(), prices.date("HM-40")), ("EUR", "2026-12-01"));

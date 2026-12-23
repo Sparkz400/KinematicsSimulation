@@ -6,6 +6,7 @@
 //! ixy ixz iyy iyz izz>`) and `<joint type="revolute|continuous|prismatic|fixed">` (`<parent link>`, `<child link>`,
 //! `<origin xyz rpy>`, `<axis xyz>`, `<limit lower upper>`). Visuals, collisions, meshes, transmissions, Gazebo tags
 //! and comments are skipped. No xacro: run `xacro` first. The links must form one chain from the root (no branches).
+//! A link behind a moving joint has to name its mass; one that is only a frame hangs on a fixed joint.
 
 use sim_core::ConfigError;
 
@@ -526,8 +527,9 @@ impl Chain {
     pub fn from_urdf(text: &str) -> Result<Self, ConfigError> {
         let bad = |what: &str| ConfigError::Invalid(format!("urdf: {what}"));
         let elements = xml_elements(text).map_err(|e| bad(&e))?;
-        // Links by name with their inertials; joints as (type, parent, child, origin, axis, limits).
-        let mut links: Vec<(String, Inertial)> = Vec::new();
+        // Links by name with their inertials and whether the file has a mass; joints as (type, parent, child, origin, axis,
+        // limits).
+        let mut links: Vec<(String, Inertial, bool)> = Vec::new();
         struct Joint {
             kind: String,
             parent: String,
@@ -547,7 +549,7 @@ impl Chain {
                     let mut inertial = Inertial::default();
                     let (mut rot, mut origin) = (IDENTITY, [0.0; 3]);
                     let mut k = i + 1;
-                    let mut in_inertial = false;
+                    let (mut in_inertial, mut weighed) = (false, false);
                     while k < elements.len() && elements[k].depth > 1 {
                         let c = &elements[k];
                         if c.depth == 2 {
@@ -558,7 +560,7 @@ impl Chain {
                                     origin = c.vec("xyz")?;
                                     rot = rpy(c.vec("rpy")?);
                                 }
-                                "mass" => inertial.mass = c.number("value")?,
+                                "mass" => (inertial.mass, weighed) = (c.number("value")?, true),
                                 "inertia" => {
                                     let v = |k: &str| c.number(k);
                                     let (xx, xy, xz, yy, yz, zz) =
@@ -575,7 +577,7 @@ impl Chain {
                     }
                     inertial.com = origin;
                     inertial.inertia = matmul(&matmul(&rot, &inertial.inertia), &transpose(&rot));
-                    links.push((name, inertial));
+                    links.push((name, inertial, weighed));
                     i = k;
                     continue;
                 }
@@ -628,12 +630,16 @@ impl Chain {
         // The root: the link that is no joint's child.
         let root = links
             .iter()
-            .find(|(name, _)| joints.iter().all(|j| &j.child != name))
+            .find(|(name, ..)| joints.iter().all(|j| &j.child != name))
             .ok_or_else(|| bad("no root link"))?
             .0
             .clone();
         let inertial_of = |name: &str| {
-            links.iter().find(|(n, _)| n == name).map(|(_, i)| *i).ok_or_else(|| bad(&format!("no link {name}")))
+            links
+                .iter()
+                .find(|(n, ..)| n == name)
+                .map(|(_, i, w)| (*i, *w))
+                .ok_or_else(|| bad(&format!("no link {name}")))
         };
         let mut chain = Chain { bodies: Vec::new(), tip_rot: IDENTITY, tip_pos: [0.0; 3] };
         // Fixed joints before the first moving one fold into where it sits on the base.
@@ -647,7 +653,7 @@ impl Chain {
                 [j] => j,
                 _ => return Err(bad(&format!("link {current} branches; only a serial chain is read"))),
             };
-            let child = inertial_of(&j.child)?;
+            let (child, weighed) = inertial_of(&j.child)?;
             match j.kind.as_str() {
                 "fixed" => {
                     // Into the body before it, or on the way to the first joint.
@@ -661,6 +667,9 @@ impl Chain {
                     }
                 }
                 "revolute" | "continuous" | "prismatic" => {
+                    if !weighed {
+                        return Err(bad(&format!("link {} moves and has no <inertial> with a <mass>", j.child)));
+                    }
                     // Over the largest component first, so that neither a huge nor a tiny axis overflows its square.
                     let largest = j.axis.iter().fold(0f64, |m, a| m.max(a.abs()));
                     let axis = j.axis.map(|a| a / largest);
@@ -696,6 +705,10 @@ impl Chain {
         }
         if chain.bodies.is_empty() {
             return Err(bad("no moving joint"));
+        }
+        // As a CAD file's link without a part (`cad_machine`): a joint that carries nothing is a mass left out.
+        if let Some(b) = chain.bodies.iter().find(|b| b.inertial.mass <= 0.0) {
+            return Err(bad(&format!("link {} moves and weighs 0 kg, what is fixed to it included", b.name)));
         }
         // Each number of the file is finite, but sums and products of huge ones (a link merged far out) need not be.
         let finite = |b: &Body| {
@@ -927,6 +940,29 @@ mod tests {
             "<robot><link name=\"a\"/><link name=\"b\"/><joint name=\"j\" type=\"planar\"><parent link=\"a\"/><child link=\"b\"/></joint></robot>",
         ] {
             assert!(Chain::from_urdf(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// A link that a joint moves and that names no mass, or 0 kg with nothing heavy fixed to it, would weigh nothing: it is
+    /// refused by its name. A frame on a fixed joint needs no mass, and a link of 0 kg may carry its part on one.
+    #[test]
+    fn a_moving_link_without_a_mass_is_refused_and_a_fixed_frame_is_not() {
+        let urdf = |arm: &str, tool: &str| {
+            let link = |name: &str, inertial: &str| format!("<link name=\"{name}\">{inertial}</link>");
+            let joint = |kind: &str, from: &str, to: &str| {
+                format!("<joint name=\"{to}\" type=\"{kind}\"><parent link=\"{from}\"/><child link=\"{to}\"/></joint>")
+            };
+            let links = link("base", "") + &link("arm", arm) + &link("tool", tool);
+            format!("<robot>{links}{}{}</robot>", joint("revolute", "base", "arm"), joint("fixed", "arm", "tool"))
+        };
+        let mass = |m: &str| format!("<inertial><mass value=\"{m}\"/></inertial>");
+        for (arm, tool) in [("", ""), ("", &mass("1")[..]), ("<inertial/>", ""), (&mass("0"), "")] {
+            let said = Chain::from_urdf(&urdf(arm, tool)).unwrap_err();
+            assert!(said.detail().contains("link arm"), "{arm} {tool}: {said:?}");
+        }
+        for (arm, tool, kg) in [("2", "", 2.0), ("2", "1", 3.0), ("0", "1", 1.0)] {
+            let tool = if tool.is_empty() { String::new() } else { mass(tool) };
+            assert_eq!(Chain::from_urdf(&urdf(&mass(arm), &tool)).unwrap().bodies[0].inertial.mass, kg);
         }
     }
 

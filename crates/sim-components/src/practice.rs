@@ -1,5 +1,6 @@
-//! The settings of `safety`, `stop`, `electrics` and `performance`: a config's own tables, and `practice.toml` for what they
-//! leave out; which those were (`assumed`), and what the uncertain values do to a study (`banded`).
+//! The settings of `tolerances`, `safety`, `stop`, `electrics` and `performance`: a config's own tables,
+//! and `practice.toml` for what they leave out; which those were (`assumed`), and what the uncertain values do to a study
+//! (`banded`).
 
 use crate::finding::Findings;
 use crate::{StopCategory, accuracy, electrics, performance, safety, stop};
@@ -184,6 +185,8 @@ pub(crate) fn set_motor_value(cfg: &mut Config, motors: usize, id: &str, key: &s
 /// What a key that is a word may be.
 pub fn choices(key: &str) -> &'static [&'static str] {
     match key {
+        "tolerances.class" => &crate::tolerances::CLASSES,
+        "tolerances.distribution" => &crate::tolerances::DISTRIBUTIONS,
         "safety.device" => &crate::safety::DEVICES,
         "safety.edition" => &crate::safety::EDITIONS,
         "stop_function.severity" => &["S1", "S2"],

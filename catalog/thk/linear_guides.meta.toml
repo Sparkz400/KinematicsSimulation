@@ -28,7 +28,7 @@ static_moment_x: MC, the static permissible moment in the rolling direction; sta
 carriage_mass: block mass in kg; rail_mass: kg/m, as printed.
 dynamic moments, seal_drag, friction_force, preload_class: THK prints static moments only and gives no seal
   resistance or preload force on these pages; empty.
-NOT checked against the document (22 December 2026): the rows were extracted by the script from the chunk PDFs of
+NOT checked against the document (22 December 2026, and again without an answer from tech.thk.com on 23 December 2026): the rows were extracted by the script from the chunk PDFs of
   2026-11-25 and never compared with the catalogue by a second reading. On 22 December tech.thk.com answered every PDF
   (en_a01_094.pdf, en_a01_192.pdf, en_a01_060.pdf, pdf_download.php) with HTTP 503 "THK Group site is not available"
   (site maintenance), and the full catalogue on www.thk.com needs a member login, which is not used here. The product page

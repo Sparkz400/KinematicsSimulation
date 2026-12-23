@@ -17,6 +17,11 @@ type Result<T> = std::result::Result<T, ConfigError>;
 pub const STEEL_E: f64 = 2.06e11;
 pub const STEEL_DENSITY: f64 = 7850.0;
 
+/// E A of a solid steel shaft, N.
+pub fn shaft_ea(diameter: f64) -> f64 {
+    STEEL_E * (PI * diameter * diameter / 4.0)
+}
+
 /// How a screw shaft is held at its two ends, for its critical speed and buckling load.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Mounting {
@@ -218,7 +223,8 @@ const OPERATING_PRELOAD: f64 = 0.6;
 /// Config `[screw]`: `lead_m`, `nominal_diameter_m`, `root_diameter_m`, `length_m` (between the bearings, or from the
 /// fixed bearing to the free end), `mounting` (as `Mounting::parse`), `efficiency`, `friction_coefficient` (with
 /// effects.screw_lead_efficiency, `lead_efficiency`), `nut_stiffness_n_m`,
-/// `bearing_stiffness_n_m`, `preload_n`, `dynamic_load_rating_n` (Ca), `static_load_rating_n` (C0a), `load_factor`
+/// `bearing_stiffness_n_m`, optionally `stiffness_ea_n` (the shaft's E A, steel's of the root section where absent),
+/// `preload_n`, `dynamic_load_rating_n` (Ca), `static_load_rating_n` (C0a), `load_factor`
 /// (fw), `static_safety_factor`, `critical_speed_factor`, `buckling_safety_factor`, `max_dn` (d n with d in mm and n in
 /// r/min; 0 for none), and optionally `axial_damping_ratio` (the damping ratio of the mass behind the nut on the screw's
 /// axial spring, from the nut, the bearings and the guides: `Converter::apply_back`; 0 where it is absent). With
@@ -236,6 +242,8 @@ pub struct BallScrew {
     pub back_efficiency: f64,
     pub nut_stiffness: f64,
     pub bearing_stiffness: f64,
+    /// The shaft's axial stiffness E A, N.
+    pub shaft_ea: f64,
     pub preload: f64,
     pub dynamic_rating: f64,
     pub static_rating: f64,
@@ -305,6 +313,7 @@ impl BallScrew {
             back_efficiency,
             nut_stiffness: p("nut_stiffness_n_m")?,
             bearing_stiffness: p("bearing_stiffness_n_m")?,
+            shaft_ea: if cfg.get("screw.stiffness_ea_n").is_ok() { p("stiffness_ea_n")? } else { shaft_ea(root) },
             preload: cfg.non_negative("screw.preload_n")?,
             dynamic_rating: p("dynamic_load_rating_n")?,
             static_rating: p("static_load_rating_n")?,
@@ -391,7 +400,7 @@ impl BallScrew {
     /// fixed-fixed shaft held at both ends: A E L / (x (L - x))): shaft, nut and bearings in series. The shaft's
     /// share at least that of its whole length.
     pub fn stiffness(&self, x: f64) -> f64 {
-        let ae = STEEL_E * self.section().1;
+        let ae = self.shaft_ea;
         let x = x.clamp(1e-3 * self.length, self.length);
         let shaft = match self.mounting {
             Mounting::FixedFixed => ae * self.length / (x * (self.length - x).max(1e-3 * self.length)),
@@ -464,7 +473,7 @@ impl BallScrew {
     pub fn travel(&self, x: f64) -> Option<TravelCompliance> {
         let fixed_bearing_at = self.fixed_bearing_at?;
         let mut t = TravelCompliance {
-            ae: STEEL_E * self.section().1,
+            ae: self.shaft_ea,
             length: self.length,
             both_ends: self.mounting == Mounting::FixedFixed,
             fixed_bearing_at,
@@ -876,6 +885,7 @@ mod tests {
             back_efficiency: 0.9,
             nut_stiffness: 5e8,
             bearing_stiffness: 1e9,
+            shaft_ea: shaft_ea(0.021),
             preload: 500.0,
             dynamic_rating: 15000.0,
             static_rating: 30000.0,

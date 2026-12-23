@@ -468,6 +468,13 @@ cli-help-from-cad-2 = Ohne Plan: die Körper der Datei mit Volumen und Schwerpun
 cli-help-from-cad-3 = --faces  Stattdessen jede runde oder ebene Fläche mit der Gelenkachse, die sie ergibt.
 cli-help-from-cad-4 = --plan DATEI  Gelenke, und welcher Körper mit welcher Dichte oder Masse zu welchem Glied gehört (TOML; auch die App schreibt sie).
 cli-help-from-cad-5 = --out DATEI  Mit --plan: die Maschinendatei; die Netze der Glieder kommen in einen Ordner daneben.
+cli-help-brief-tolerances = Wie weit das Werkzeug durch Fertigungs- und Montagetoleranzen danebensteht.
+cli-help-tolerances-1 = sim-cli tolerances MASCHINE [OPTIONEN]
+cli-help-tolerances-2 = Die Toleranzen stehen in [tolerances] der Konfiguration oder kommen mit --set tolerances.class='"f"'; was fehlt, wird angenommen und genannt.
+cli-help-tolerances-3 = --poses N  Posen über den Arbeitsraum, üblich 20.
+cli-help-tolerances-4 = --samples N  Zufällig gezogene Maschinen, üblich 2000.
+cli-help-tolerances-5 = --seed N  Eine andere Ziehung der Maschinen, üblich 1.
+cli-help-tolerances-6 = --report DATEI  Auch als Bericht (.pdf oder .html).
 cli-help-brief-safety = Sicherheitsabstand aus dem Anhalteweg der Maschine (ISO 13855); eine Schätzung, kein Nachweis.
 cli-help-safety-1 = sim-cli safety MASCHINE [OPTIONEN]
 cli-help-safety-2 = Schutzeinrichtung und Reaktionszeiten stehen in [safety] der Konfiguration oder kommen mit --set safety.stop_category=0.
@@ -504,3 +511,13 @@ cli-help-measure-6 = --write DATEI  Die Konfiguration mit den abgeglichenen Wert
 cli-help-measure-7 = --report DATEI  Der Bericht „So genau ist das Modell“ (.pdf oder .html).
 cli-help-measure-8 = Rückgabewert 1, wenn der Abgleich eine Gegenprobe verschlechtert oder die Momentreserve den Fehler nicht deckt.
 cli-measure-planned = Messfahrten und Anleitung liegen in { $arg }.
+cli-help-options-20 = --coupling NAME  Aus dem Katalog: Kupplung an einem Getriebe der Übersetzung 1.
+cli-help-options-21 = --brake NAME  Aus dem Katalog: Haltebremse am Motor.
+cli-help-options-22 = --pinion NAME  Aus dem Katalog: Ritzel einer Zahnstangenachse.
+cli-help-options-23 = --rack NAME  Aus dem Katalog: Zahnstange, die zum Ritzel passen muss.
+cli-help-options-24 = --valve NAME  Aus dem Katalog: Ventil an den Pneumatikzylindern.
+cli-help-options-25 = --cup NAME  Aus dem Katalog: Sauger, NAMExN für N Stück.
+cli-help-options-26 = --ejector NAME  Aus dem Katalog: Ejektor des Vakuumgreifers.
+cli-help-options-27 = --bearing NAME  Aus dem Katalog: Lager der Riemenscheiben.
+cli-help-options-28 = --chain NAME  Aus dem Katalog: Rollenkette statt des Riemens.
+cli-help-search-14 = --part ART  Probiert statt der Motoren jedes Bauteil dieser Art im Katalog: coupling, brake, pinion, rack, valve, cup, ejector, bearing oder chain.

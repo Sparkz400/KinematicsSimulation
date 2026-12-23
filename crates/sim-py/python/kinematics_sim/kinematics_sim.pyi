@@ -8,7 +8,7 @@ import numpy.typing as npt
 
 __version__: str
 __all__ = [
-    "Config", "Sim", "Job", "Cancelled", "machines", "signals", "label", "run", "analyze", "verdicts", "sizing", "sweep", "optimise", "fit", "identify",
+    "Config", "Sim", "Job", "Cancelled", "machines", "signals", "label", "run", "analyze", "verdicts", "sizing", "search_parts", "sweep", "optimise", "fit", "identify",
     "step", "bode", "tuning", "margins", "modes", "sensitivity", "global_sensitivity", "replay", "compare", "report", "check_dataset", "fmu",
     "why", "explain", "best_order", "best_place", "design", "line", "stand", "profile_choices", "capability", "cad", "aas", "urdf_as_machine_file", "use_catalog", "project_check",
     "path_notes", "not_judged", "faults", "fault_run",
@@ -191,6 +191,13 @@ def sizing(
 ) -> dict[str, Any]:
     """Every catalogue motor on the config's cycle, passing first, ranked by `rank_by`; the columns of `sim-cli search`,
     with torque_unit the unit of peak_torque_nm ("N" on a machine of linear motors)."""
+
+def search_parts(
+    config: Config,
+    kind: Literal["coupling", "brake", "pinion", "rack", "valve", "cup", "ejector", "bearing", "chain"],
+) -> dict[str, Any]:
+    """Every catalogue part of a kind in place of the config's on its cycle, passing first, the lightest at the top:
+    part_number, maker, mass_kg, passes, tightest_check, tightest_utilisation, refused and estimated."""
 
 def sweep(
     config: Config,
@@ -377,9 +384,10 @@ def line(
 ) -> dict[str, Any]:
     """Several machines at the same belts, from the text of a line file (its `machine` a name of `configs`, a machine id or a
     file; files are looked for in `folder`, with None no file is opened):
-    loss and picks_per_min (mean and half its 95 % interval), quick (machines and belts as columns), sentences; with
-    `full_s` also full and clearance_m, from every machine simulated in full that long. With `size` instead tried (columns)
-    and line, the text of the line with the fewest machines, or None."""
+    loss, picks_per_min and made_per_min (each the mean and the low and high end of its 95 % interval, NaN from a single
+    run), quick (machines, belts and buffers as columns), sentences; with `full_s` also full and clearance_m, from every
+    machine simulated in full that long. With `size` instead tried (columns; fits None where the runs do not decide it),
+    line, the text of the line with the fewest machines, or None, and sentences."""
 
 def cad(config: Config, path: str, *, pose: Sequence[float] | None = None) -> None:
     """Writes the machine as it is drawn to a .step, .stp or .glb file: envelope bodies by name and in place, not a
@@ -395,7 +403,8 @@ def linearise(
 
 def error_budget(config: Config) -> list[dict[str, Any]]:
     """What the tool's error is made of at the cycle's worst stop and in the worst moment of a move, a dict each: moment,
-    time, pose, total, rest, scatter, and bars (columns cause, random, value, calculated, lever, factor, change)."""
+    time, pose, total, rest, scatter, geometry (what the `[tolerances]` of the config leave the tool off by with 95 %, beside
+    the sum; None without them), and bars (columns cause, random, value, calculated, lever, factor, change)."""
 
 def learn(
     config: Config,
@@ -429,6 +438,14 @@ def project_check(
 def use_catalog(catalog: str | PathLike[str] | None = None, *, extra: str | PathLike[str] | None = None) -> None:
     """The catalogue from a folder (a copy of `catalog/`) in place of the built-in one, and over it the company's own parts
     from `extra`. For the whole process and once, before any part is looked up."""
+
+def tolerances(
+    config: Config, *, poses: int = 20, samples: int = 2000, seed: int = 1, report: str | None = None,
+    lang: Literal["en", "de"] = "en",
+) -> dict[str, Any]:
+    """How far the tool stands off by manufacturing and assembly tolerances ([tolerances] of the config), at the cycle's start
+    and over `poses` of the workspace: findings as `safety` gives them. "tolerance_mean", "tolerance_95" and
+    "tolerance_997" of "workspace" and of each pose, "tolerance_share_..." what each tolerance has of the variance, in %."""
 
 def safety(
     config: Config, *, stops: int = 20, worst: bool = True, bands: int = 0, seed: int = 1, report: str | None = None,

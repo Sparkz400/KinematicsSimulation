@@ -1780,7 +1780,19 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
-pub const RATINGS_BEYOND_DEFAULT: [&str; 376] = [
+pub const RATINGS_BEYOND_DEFAULT: [&str; 399] = [
+    // What manufacture and assembly leave of the dimensions (`tolerances`).
+    "tolerances",
+    "tolerances.class",
+    "tolerances.distribution",
+    "tolerances.angle_rad",
+    "tolerances.joint_place_m",
+    "tolerances.zero_m",
+    "tolerances.zero_rad",
+    "tolerances.pitch_m_per_m",
+    "tolerances.squareness_rad",
+    "tolerances.straightness_m_per_m",
+    "tolerances.of",
     // The protective device, the wiring and the cabinet (`practice`).
     "safety",
     "safety.device",
@@ -1923,6 +1935,8 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 376] = [
     "gearbox.hysteresis_stiffness_factor",
     "gearbox.mesh_stiffness_factor",
     "rack.pressure_angle_deg",
+    // A screw shaft's axial stiffness, where its root section does not give it (`transmission::BallScrew`).
+    "screw.stiffness_ea_n",
     // The housing's highest rise (`charts::utilisation`).
     "ratings.housing_max_rise_k",
     // The maker's printed S1 curve (`s1_torque`).
@@ -2021,6 +2035,18 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 376] = [
     "conveyor.source.spread",
     "conveyor.source.camera_error",
     "conveyor.source.kinds",
+    // The machine elements of the catalogue (`catalog::ELEMENTS`) and what a named stepper brings.
+    "parts.coupling",
+    "parts.brake",
+    "parts.pinion",
+    "parts.rack",
+    "parts.valve",
+    "parts.cup",
+    "parts.ejector",
+    "parts.bearing",
+    "parts.chain",
+    "motor.pull_out_speed_rad_s",
+    "motor.pull_out_torque_nm",
     "motor.kind",
     "motor.rotor_teeth",
     "motor.detent_torque_nm",

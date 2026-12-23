@@ -74,6 +74,9 @@ struct Push {
     rate: f64,
     /// A workpiece's force over the depth in place of the stiffness (`press::Workpiece::curve`); empty: the stiffness.
     curve: Vec<[f64; 2]>,
+    /// No obstacle but a force held over the step (the liquid's in the payload): `slope` is then what it is on each
+    /// coordinate, N or N m.
+    held: bool,
 }
 
 impl Push {
@@ -81,6 +84,9 @@ impl Push {
     /// stiffness times the depth there plus the damping times the speed of the two into each other, pushing only (an
     /// obstacle does not pull a part back).
     fn force(&self, from: &[f64], angle: &[f64], speed: &[f64], after: f64) -> f64 {
+        if self.held {
+            return 1.0;
+        }
         let moved: f64 = self.slope.iter().zip(angle.iter().zip(from)).map(|(g, (a, f))| g * (a - f)).sum();
         let into = -self.slope.iter().zip(speed).map(|(g, w)| g * w).sum::<f64>() - self.rate;
         let depth = self.depth - moved - self.rate * after;
@@ -199,7 +205,7 @@ pub struct Sim {
     /// takes it over or gives it back.
     payload_share: f64,
     /// What switching the payload has added to the machine's energy since the start: a payload picked up brings
-    /// its energy along, one put down takes it away, unless the machine keeps it as a free body (the crane's with the
+    /// its energy along, one put down takes it away, a liquid swinging in it gives and takes, unless the machine keeps it as a free body (the crane's with the
     /// hook block and the floor: letting go books the sling's elastic energy alone, a pick of it where it lies nothing).
     pub payload_energy: f64,
     /// The work the obstacles' pushes took out of the machine since the start (effects.crash, `pushes`): what the
@@ -275,6 +281,8 @@ pub struct Sim {
     /// The workpiece of `[contact]` (`press`), and its force on the machine at the end of the last step, N.
     pub workpiece: Option<crate::press::Workpiece>,
     pub workpiece_force: f64,
+    /// The liquid the payload is (`[payload.liquid]`), swinging in its vessel and pushing the machine.
+    slosh: Option<crate::liquid::Slosh>,
     /// Per obstacle the clearance after the last step (`check_obstacles`).
     gaps: Vec<f64>,
     /// The obstacles' pushes over the step under way, and the motor angles they are linear about.
@@ -355,6 +363,8 @@ pub struct Snapshot {
     workpiece_force: f64,
     gaps: Vec<f64>,
     absorbed: f64,
+    #[serde(default)]
+    slosh: Option<crate::liquid::Slosh>,
 }
 
 /// A path in place of the cycle (`[path]` of a config, see `with_path`): the text of a path file or a program
@@ -776,7 +786,9 @@ impl Sim {
         let workpiece = crate::press::Workpiece::from_config(cfg, machine.as_ref())?;
         let (heated, part_heating) = (heated_parts(cfg, machine.as_ref())?, heats(cfg)?);
         let motors = torque.len();
+        let slosh = control.sloshes(cfg, machine.as_ref())?;
         Ok(Self {
+            slosh,
             rk: Rk4::new(state.len()),
             rk_joint: Rk4::new(state.len() + WINDING_STATES * motors + STEP_ENTRIES),
             joint: Vec::new(),
@@ -1019,6 +1031,10 @@ impl Sim {
         (self.warm_start, self.path) = (warm_start, path);
         (self.space, self.obstacles, self.crash, self.min_clearance) = (space, obstacles, crash, min_clearance);
         self.workpiece = workpiece;
+        let old = std::mem::replace(&mut self.slosh, self.control.sloshes(cfg, machine.as_ref())?);
+        if let (Some(new), Some(old)) = (&mut self.slosh, old) {
+            new.carry_on(old);
+        }
         let now = self.time();
         self.obstacles.iter_mut().for_each(|o| o.move_to(now));
         let limits: Vec<f64> = self.machine.loose().iter().map(|(_, l)| l.limit).collect();
@@ -1087,6 +1103,7 @@ impl Sim {
             workpiece_force: self.workpiece_force,
             gaps: self.gaps.clone(),
             absorbed: self.absorbed,
+            slosh: self.slosh.clone(),
         }
     }
 
@@ -1142,6 +1159,7 @@ impl Sim {
         self.gaps.clone_from(&s.gaps);
         (self.contact_force, self.absorbed) = (s.contact_force, s.absorbed);
         self.workpiece_force = s.workpiece_force;
+        self.slosh = s.slosh.clone().or(self.slosh.take());
         // The pushes are those of the next step, which works them out afresh; until then the restored state has none.
         self.pushes.clear();
         // What the machine keeps between steps, as `step` sets it.
@@ -1531,15 +1549,17 @@ impl Sim {
         self.pushes.clear();
         self.on_workpiece = false;
         let (axes, contact) = (self.machine.axes().len(), self.machine.contact_axes());
+        let swung = self.swung();
         // The probe also clears the force of the last step.
-        let tool_route = (self.crash || self.workpiece.is_some()) && self.machine.set_tool_force(&vec![0.0; contact]);
+        let pushed = self.crash || self.workpiece.is_some() || self.slosh.is_some();
+        let tool_route = pushed && self.machine.set_tool_force(&vec![0.0; contact]);
         self.tool_push = false;
         let near: Vec<usize> = (0..self.obstacles.len())
             .filter(|&k| self.crash && self.gaps.get(k).is_some_and(|g| *g < PUSH_RANGE))
             .collect();
         let workpiece =
             self.workpiece.as_ref().filter(|w| -depth_in(w, self.machine.as_ref(), &self.state) < PUSH_RANGE);
-        if near.is_empty() && workpiece.is_none() {
+        if near.is_empty() && workpiece.is_none() && swung.is_none() {
             return;
         }
         let machine = self.machine.as_ref();
@@ -1552,6 +1572,32 @@ impl Sim {
             machine.motor_state(&self.state, &mut angle, &mut speed);
         }
         angle.truncate(dim);
+        // The liquid's force on the tool's axes by its virtual work on these coordinates.
+        if let Some(force) = swung {
+            let place = |at: &[f64]| -> Vec<f64> {
+                let (mut tool, mut state, mut rate) = (vec![0.0; axes], Vec::new(), vec![0.0; axes]);
+                if tool_route {
+                    machine.contact_placed(&self.state, at, &mut state);
+                    machine.tool_state(&state, &mut tool, &mut rate);
+                } else {
+                    machine.forward(at, &mut tool);
+                }
+                tool
+            };
+            let slope = (0..dim).map(|m| {
+                let mut at = angle.clone();
+                at[m] += SLOPE_STEP;
+                let up = place(&at);
+                at[m] -= 2.0 * SLOPE_STEP;
+                let moved = up.iter().zip(place(&at)).map(|(u, d)| (u - d) / (2.0 * SLOPE_STEP));
+                force.iter().zip(moved).map(|(f, by)| f * by).sum()
+            });
+            let slope: Vec<f64> = slope.collect();
+            if slope.iter().all(|s| s.is_finite()) {
+                let (depth, stiffness, damping, rate) = (0.0, 0.0, 0.0, 0.0);
+                self.pushes.push(Push { depth, slope, stiffness, damping, rate, curve: Vec::new(), held: true });
+            }
+        }
         let (mut tool, mut state, mut torque) = (vec![0.0; axes], Vec::new(), vec![0.0; motors]);
         let mut gaps_at = |at: &[f64]| -> Vec<f64> {
             if tool_route {
@@ -1579,7 +1625,7 @@ impl Sim {
         };
         // The workpiece's behind the obstacles'.
         let mut slopes = vec![vec![0.0; dim]; depths.len()];
-        for m in 0..dim {
+        for m in 0..if depths.is_empty() { 0 } else { dim } {
             let mut at = angle.clone();
             at[m] += SLOPE_STEP;
             let up = gaps_at(&at);
@@ -1606,12 +1652,12 @@ impl Sim {
                 0.0
             };
             if depth.is_finite() && rate.is_finite() && slope.iter().all(|g| g.is_finite()) {
-                self.pushes.push(Push { depth, slope, stiffness, damping, rate, curve: Vec::new() });
+                self.pushes.push(Push { depth, slope, stiffness, damping, rate, curve: Vec::new(), held: false });
             }
         }
         if let Some((w, depth, slope)) = own.filter(|(_, d, s)| d.is_finite() && s.iter().all(|g| g.is_finite())) {
             let (stiffness, damping, curve) = (w.stiffness, w.damping, w.curve.clone());
-            self.pushes.push(Push { depth, slope, stiffness, damping, rate: 0.0, curve });
+            self.pushes.push(Push { depth, slope, stiffness, damping, rate: 0.0, curve, held: false });
             self.on_workpiece = true;
         }
         self.push_from = angle;
@@ -1619,6 +1665,17 @@ impl Sim {
         if self.tool_push {
             self.tool_buffers = std::array::from_fn(|_| vec![0.0; contact]);
         }
+    }
+
+    /// What the liquid in the payload adds to the payload's own force on the tool's axes over the coming step, from how the
+    /// tool moved in the last (`liquid::Slosh`); `None` without one, or while the tool does not hold it.
+    fn swung(&mut self) -> Option<Vec<f64>> {
+        let (slosh, n) = (self.slosh.as_mut()?, self.machine.axes().len());
+        let (mut tool, mut rate) = (vec![0.0; n], vec![0.0; n]);
+        self.machine.tool_state(&self.state, &mut tool, &mut rate);
+        let mut force = slosh.push(&tool, &rate, self.payload_share > 0.0, self.dt)?;
+        force.iter_mut().for_each(|f| *f *= self.payload_share);
+        Some(force)
     }
 
     /// The step done: the obstacles' force at its end (`contact_force`), and the work their pushes took out of the
@@ -1654,9 +1711,24 @@ impl Sim {
             self.machine.motor_state(&self.state, &mut angle, &mut speed);
             push_torques(&self.pushes, &self.push_from, &angle, &speed, self.dt, &mut torque).0
         };
-        self.contact_force = all - self.workpiece_force;
+        let held = self.pushes.first().filter(|p| p.held);
+        self.contact_force = all - self.workpiece_force - held.map_or(0.0, |_| 1.0);
         let n = self.joint.len();
         let (given, taken) = if n < STEP_ENTRIES { (0.0, 0.0) } else { (self.joint[n - 3], self.joint[n - 1]) };
+        // What the liquid gave is the payload's: its force, held over the step, times the way.
+        let taken = taken
+            + held.map_or(0.0, |push| {
+                let (mut at, mut speed) = (self.push_from.clone(), self.push_from.clone());
+                if self.tool_push {
+                    self.machine.contact_state(&self.state, &mut at, &mut speed);
+                } else {
+                    self.machine.motor_state(&self.state, &mut at, &mut speed);
+                }
+                let work = push.slope.iter().zip(at.iter().zip(&self.push_from)).map(|(f, (a, b))| f * (a - b));
+                let work = work.sum::<f64>();
+                self.payload_energy += work;
+                work
+            });
         // What the contacts took: out of the machine, and out of the moving obstacles.
         self.obstacle_energy += given;
         self.crash_energy += taken + given;
@@ -1746,7 +1818,11 @@ impl Sim {
         joint.clear();
         joint.extend_from_slice(state);
         joint.resize(n + WINDING_STATES * torque.len() + STEP_ENTRIES, 0.0);
-        let finer = if *tool_push { PUSH_SUBSTEPS * machine.push_substeps().max(1) } else { 1 };
+        let finer = if *tool_push && pushes.iter().any(|p| !p.held) {
+            PUSH_SUBSTEPS * machine.push_substeps().max(1)
+        } else {
+            1
+        };
         let substeps = *substeps * finer.max(*cuts);
         let h = *dt / substeps as f64;
         let [pos, vel, force] = tool_buffers;
@@ -2051,7 +2127,11 @@ impl Sim {
         }
         // The work the load torque of a fault takes out of the machine over the step, and the obstacles' pushes (`pushed`).
         joint.extend([0.0; STEP_ENTRIES]);
-        let finer = if *tool_push { PUSH_SUBSTEPS * machine.push_substeps().max(1) } else { 1 };
+        let finer = if *tool_push && pushes.iter().any(|p| !p.held) {
+            PUSH_SUBSTEPS * machine.push_substeps().max(1)
+        } else {
+            1
+        };
         let substeps = *substeps * finer.max(*cuts);
         let h = *dt / substeps as f64;
         for _ in 0..substeps {

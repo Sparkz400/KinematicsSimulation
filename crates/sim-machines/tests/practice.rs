@@ -5,6 +5,7 @@ use sim_components::calibrate::{Pose, fit, parse, plan};
 use sim_components::finding::Findings;
 use sim_components::practice::{How, Study, study};
 use sim_components::rigid::{exp, mul};
+use sim_components::trace::Trace;
 use sim_components::{electrics, safety, set_config_text};
 use sim_core::{Config, MachineEntry};
 use sim_machines::find;
@@ -515,26 +516,12 @@ fn a_stop_that_does_not_end_gives_no_distance() {
     assert_eq!(found.get("mounted_distance", "").unwrap().ok, Some(false));
 }
 
-/// The planned runs driven on a machine whose carriage is 1.5 kg heavier and whose shaft has twice the Coulomb friction:
-/// matched on the first, the model's torque on the second is off by less than a twentieth of what it was, and the carriage
-/// and the friction come out as the machine has them, to 1 %.
-#[test]
-fn the_measured_runs_bring_the_model_to_the_machine() {
-    use sim_components::measure::{evaluate, plan};
-    use sim_components::trace::Trace;
-    let entry = find("single-axis").unwrap();
-    let mut cfg = entry.config();
-    // The machine is driven empty, as the instructions say; the config carries its payload.
-    cfg.set_text("effects.payload = true").unwrap();
-    let mut real = cfg.clone();
-    real.set_text("effects.payload = false").unwrap();
-    let of = |cfg: &Config, key: &str| cfg.f64(key).unwrap();
-    real.set("mass.carriage_kg", (of(&cfg, "mass.carriage_kg") + 1.5).into()).unwrap();
-    for key in ["motor.friction_coulomb_nm", "motor.friction_breakaway_nm"] {
-        real.set(key, (of(&cfg, key) + of(&cfg, "motor.friction_coulomb_nm")).into()).unwrap();
-    }
-    let record = |run: &sim_components::measure::Run| {
-        let mut sim = sim_components::Sim::new(entry, &real).unwrap();
+/// The measuring runs planned for `cfg`, driven by the machine `real` with one motor: a row a millisecond.
+fn recorded(entry: &MachineEntry, cfg: &Config, real: &Config) -> [Trace; 2] {
+    let runs = sim_components::measure::plan(entry, cfg).unwrap();
+    [0, 1].map(|i| {
+        let run = &runs[i];
+        let mut sim = sim_components::Sim::new(entry, real).unwrap();
         let end = run.points.last().unwrap().0;
         sim.command(sim_components::Command::Trajectory(run.points.clone())).unwrap();
         let mut trace = Trace { motors: vec![Default::default()], ..Default::default() };
@@ -546,9 +533,65 @@ fn the_measured_runs_bring_the_model_to_the_machine() {
             sim.step();
         }
         trace
-    };
-    let runs = plan(entry, &cfg).unwrap();
-    let (fit, check) = (record(&runs[0]), record(&runs[1]));
+    })
+}
+
+/// A cable that pulls all the time with 30 % of the highest torque shifts the drive's torque by just that: a recording with
+/// c added to every row. Alone it is found to 1 % and leaves next to no error; the model before is off by c, 30 % of the
+/// recording's peak without the pull. Beside it 5 % too much dry friction, some thousandths of the peak, is found too, to a
+/// tenth of the change, and stays hidden without the constant.
+#[test]
+fn a_constant_pull_is_found_and_hides_no_friction_error() {
+    use sim_components::measure::evaluate;
+    let entry = find("single-axis").unwrap();
+    let mut cfg = entry.config();
+    cfg.set_text("effects.payload = false").unwrap();
+    let had = cfg.f64("motor.friction_coulomb_nm").unwrap();
+    for more in [0.0, 0.05 * had] {
+        let mut real = cfg.clone();
+        for key in ["motor.friction_coulomb_nm", "motor.friction_breakaway_nm"] {
+            real.set(key, (cfg.f64(key).unwrap() + more).into()).unwrap();
+        }
+        let mut runs = recorded(entry, &cfg, &real);
+        let peak = runs[0].motors[0].torque.iter().fold(0.0f64, |a, t| a.max(t.abs()));
+        let pull = 0.3 * peak;
+        runs.iter_mut().for_each(|r| r.motors[0].torque.iter_mut().for_each(|t| *t += pull));
+        let [fit, check] = runs;
+        let matched = evaluate(entry, &cfg, &fit, &[("check".into(), check)]).unwrap();
+        let of = |q: &str, of: &str| {
+            matched.findings.get(q, of).unwrap_or_else(|| panic!("{q}: {}", matched.findings.csv()))
+        };
+        let constant = of("constant_left", "m");
+        assert!((constant.value / pull - 1.0).abs() < 0.01 && constant.error.is_some(), "{pull} {constant:?}");
+        // c of a peak that has it on top: 0.3 / 1.3.
+        let before = of("torque_off_before", "fit m").value;
+        assert!((before - 100.0 * 0.3 / 1.3).abs() < 0.5, "{before}");
+        assert!(of("torque_off_after", "check m").value < 0.3, "{}", matched.findings.csv());
+        let change = of("matched_coulomb_change", "").value;
+        assert!((change - more).abs() < 0.1 * 0.05 * had, "{more} {change}\n{}", matched.findings.csv());
+        assert!(matched.findings.passed(), "{}", matched.findings.csv());
+        assert!(matched.findings.notes.iter().any(|(key, of)| *key == "measure-constant" && of == "m"));
+    }
+}
+
+/// The planned runs driven on a machine whose carriage is 1.5 kg heavier and whose shaft has twice the Coulomb friction:
+/// matched on the first, the model's torque on the second is off by less than a twentieth of what it was, and the carriage
+/// and the friction come out as the machine has them, to 1 %.
+#[test]
+fn the_measured_runs_bring_the_model_to_the_machine() {
+    use sim_components::measure::evaluate;
+    let entry = find("single-axis").unwrap();
+    let mut cfg = entry.config();
+    // The machine is driven empty, as the instructions say; the config carries its payload.
+    cfg.set_text("effects.payload = true").unwrap();
+    let mut real = cfg.clone();
+    real.set_text("effects.payload = false").unwrap();
+    let of = |cfg: &Config, key: &str| cfg.f64(key).unwrap();
+    real.set("mass.carriage_kg", (of(&cfg, "mass.carriage_kg") + 1.5).into()).unwrap();
+    for key in ["motor.friction_coulomb_nm", "motor.friction_breakaway_nm"] {
+        real.set(key, (of(&cfg, key) + of(&cfg, "motor.friction_coulomb_nm")).into()).unwrap();
+    }
+    let [fit, check] = recorded(entry, &cfg, &real);
     let matched = evaluate(entry, &cfg, &fit, &[("check".into(), check.clone())]).unwrap();
     let value = |q: &str, of: &str| matched.findings.get(q, of).unwrap().value;
     let (before, after) = (value("torque_off_before", "check m"), value("torque_off_after", "check m"));

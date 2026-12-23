@@ -1,7 +1,27 @@
-# What `safety`, `stop`, `electrics` and `performance` take where a config does not say. A config may set every key (a study
-# names those it took from here); docs/config-reference.md says what each means.
+# What `tolerances`, `safety`, `stop`, `electrics` and `performance` take where a config does not say. A config may set
+# every key (a study names those it took from here); docs/config-reference.md says what each means.
 
 format_version = 1
+
+[tolerances]
+# [estimate] Lengths without a tolerance of their own: ISO 2768-1 "f", "m", "c" or "v".
+class = "m"
+# [estimate] "normal", the tolerance being three standard deviations, or "uniform" between its ends.
+distribution = "normal"
+# [estimate] Angles without a tolerance of their own: 10 minutes of arc.
+angle_rad = 0.0029
+# [estimate] A robot's joint against the one before, where the config has no lengths (a URDF file has them).
+joint_place_m = 0.0005
+# [estimate] How exactly an axis is set to its zero: a slide, and a joint at its output side.
+zero_m = 0.0001
+zero_rad = 0.0003
+# [estimate] Pitch error of screw, rack or belt per travel: 0.05 mm in 300 mm, a rolled screw of class C7 (THK).
+pitch_m_per_m = 0.000167
+# [estimate] Straight axes out of square, and the axis of a joint out of its direction.
+squareness_rad = 0.0002
+# [estimate] An axis's path from peak to peak per length of its travel: 0.015 mm on 1.0 to 1.25 m, a rail of the class Normal
+# (THK) on a bed that is flat.
+straightness_m_per_m = 0.000015
 
 [safety]
 # [requirement] "light-curtain", "scanner", "two-hand" or "guard".

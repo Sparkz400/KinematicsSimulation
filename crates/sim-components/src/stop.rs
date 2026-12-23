@@ -493,7 +493,8 @@ mod tests {
             let moved: Vec<bool> = (0..2000).map(|i| swing(i as f64 * dt)).map(|(x, v)| axis.moves(x, v)).collect();
             moved.iter().rposition(|m| *m).unwrap() as f64 * dt
         };
-        assert!((last(3e-4, 1e-3) - 0.01).abs() < 1e-3, "{}", last(3e-4, 1e-3));
+        // Slower than 10 mm/s before its first turn, where cos(w t) = 0.01 / (3e-4 * 157.08) = 0.2122: at 8.64 ms.
+        assert!((last(3e-4, 1e-3) - 8.64e-3).abs() < 1.5e-4, "{}", last(3e-4, 1e-3));
         assert!(last(8e-4, 1e-3) > 0.18 && last(3e-4, 0.0) > 0.18);
     }
 }

@@ -707,6 +707,11 @@ Tests in `sim-machines/tests/line.rs`, unless said otherwise.
 | The quick way against the full simulation, two machines | The same passes and picks | 2 %; one pick | `the_quick_line_is_the_full_one` |
 | Two machines across the belt from each other, with and without a shared zone | Apart by more than 20 mm; overlapping | – | `a_shared_zone_keeps_two_machines_apart` |
 | Machines needed for 1.2 times what one can do | 2 | – | `the_sizing_finds_how_many_machines_a_stream_needs` |
+| Two machines that lose nothing, parts at random, 4 runs of 10 min | The loss is at most −ln 0.05 × 1.67 parts on the belt at once / 403 parts = 1.24 % | 1e-9 | `runs_without_a_loss_bound_it_and_one_run_has_no_interval` |
+| The line of the first row, allowed 50 % and 40 %; one allowed exactly its mean | Fits; does not, both after 3 runs; undecided after 48 | – | `the_sizing_decides_by_the_interval_or_says_that_it_cannot` |
+| One machine that never lacks parts, MTBF 20 s, MTTR 5 s, 8 runs of 12,000 s | Available MTBF / (MTBF + MTTR) = 80 %, picks 0.8 of those without breakdowns | 1 % | `a_machine_that_breaks_down_is_available_for_mtbf_over_mtbf_and_mttr` |
+| Two such machines with a buffer of 10 s of work between them | The Markov chain solved by hand: each works 4.5 / 6.125 = 73.5 % of the time, 8.2 % blocked or starved (66.7 % without a buffer, Buzacott; 80 % with an endless one) | 1 % of the time | `a_buffer_between_two_machines_carries_them_over_breakdowns_as_the_markov_chain_says` |
+| A buffer and breakdowns, the quick way against the full simulation | The same picks and breakdowns | one | `the_quick_line_with_a_buffer_and_breakdowns_is_the_full_one` |
 | Kinds with shares 1/4, 1/4, 1/2, the last taken by nobody | Lost: 1/2; picked 1/4 each | 5 %; 4 % | `kinds_go_where_they_are_taken_and_a_wrong_file_says_what` |
 | `[conveyor.source]` with the pattern and no spread | The conveyor without it, bit for bit | 0 | `a_source_of_its_own_moves_the_parts_and_a_plain_one_changes_nothing` |
 | Mean and variance of the random gaps; three draws | m and (m − g)²; written down | 4 standard errors; 0 | `a_random_stream_has_its_mean_its_least_gap_and_its_shares`, sim-components |
@@ -1295,8 +1300,11 @@ Tests in [`liquid.rs`](../crates/sim-components/src/liquid.rs) and [`sim-machine
 | --- | --- | --- |
 | Cup R 50 mm, 100 mm of water: mass, first mode, its share, pendulum | 0.785 kg, 3.02 Hz, 22.7 %, 27.2 mm | the same |
 | Tray 200 mm long, 100 mm deep | 1.89 Hz, 47.3 % | the same |
-| 2 m/s² put on at once, undamped | 10.2 mm × 1.837 | within 0.1 % |
-| The belt axis at 1.8 m/s² for one period, unshaped and shaped | 16.9 mm, 9.2 mm | 17.3 mm, within 5 % |
+| 2 m/s² put on at once, undamped, 100 mm tray 100 mm deep | 10.2 mm × 1.939, the sum over 2000 modes | × 1.944; with the first mode alone × 1.811 |
+| The same on the cup | × 1.864 (five modes) to 1.941 (what is left of the slope at twice its size) | × 1.905 |
+| The belt axis at 1.8 m/s² for one period, undamped, unshaped and shaped | 9.18 mm × 1.777 = 16.3 mm (40 modes), 9.2 mm | within 5 % |
+| A 2 kg cart without a drive under the cup, let go with the water at 0.05 rad | 3.02 Hz × √(1 + m₁/M) = 3.167 Hz, 0.24 mm from end to end | 3.167 Hz, within 2 % |
+| The belt axis carrying 1.70 kg of water, half a period after the start | m₁ a r / i = 2.22e-3 N m more than the same mass held fast | 2.33e-3 N m; the energy budget closes |
 
 ## Hand calculations: pressing, fixed stops
 
@@ -1323,6 +1331,25 @@ Tests in [`linear.rs`](../crates/sim-machines/tests/linear.rs), [`learn.rs`](../
 | Gearbox twist, 6 kg at 20 mm on 1e4 N m/rad | 2.4 µm | within 8 % |
 | Play 8.7e-4 rad at 20 mm | 8.7 µm | within 1 % |
 | Screw 10 K warm, 20 µm/m pitch error, at the stop | 11.5e-6 · 10 · x, 20e-6 · x | 1 nm |
+| A screw on end, 15 kg at rest: shaft, nut and bearing in series | m g ((x + 0.1) / EA + 1/3.5e8 + 1/7.5e8), 2.23 µm at 0.7 m; a third less with all three half as stiff again | bar, second way and lever within 1 % |
+| Encoder steps and noise at a stop beside the machine's own swing | the root of the sum of the three squares, the swing without the other two | swing 0.03 µm beside 0.40 µm |
+
+## Hand calculations: tolerances
+
+Tests in [`sim-machines/tests/tolerances.rs`](../crates/sim-machines/tests/tolerances.rs), 6000 machines each, one cause at a time.
+
+| Quantity | By hand | Tolerance |
+| --- | --- | --- |
+| Portal, zeros ±0.3 mm on three axes: mean and 95 % | √(8/π) · 0.1 = 0.1596 mm, 0.2795 mm | 2 %, 3 % |
+| Portal, rails 6e-4 out of straight | half the band over three, on each axis towards the two others | 1.5 % |
+| SCARA, first arm ±0.3 mm: mean, 95 %, 99.7 % | 0.0798, 0.196, 0.297 mm in every pose | 6 % |
+| SCARA, shoulder and elbow leaning by ±3e-4 rad | 1e-4 · √(r₁² + r₂²), straight up | 3 % |
+| Linear delta, each of the three rods ±0.3 mm on its own, in the middle | 63 µm along z, 200 µm along x and y, 289 µm together (as one error for all three: 110 µm) | mean within the bounds of two and three like directions, 2 % |
+| Six-joint arm out of a URDF file, joints' places ±0.3 mm | √18 · 0.1 = 0.424 mm | 1.5 % |
+| The bar in the error budget, a zero of ±0.3 mm | 0.1 mm; the other figures as without `[tolerances]` | 1 nm |
+| Every machine as shipped: Monte Carlo against the linear sum | equal | 11 % (400 machines) |
+
+**Not checked:** against a measured series of machines; the default tolerances are estimates.
 
 ## Hand calculations: safety distance, cabinet, calibration, measuring runs, CAD
 
@@ -1341,7 +1368,8 @@ Tests in [`linear.rs`](../crates/sim-machines/tests/linear.rs), [`learn.rs`](../
 - Calibration: a linear delta with one rod 0.8 mm longer and one zero 3 mrad off, whose real poses come from formulas in the test and not from the simulator's kinematics
   (`a_linear_delta_s_longer_rod_and_wrong_zero_are_found`); a wrong zero on a hexapod and a SCARA, and the zeros used as the note says leave no error (`the_zeros_used_as_the_note_says_leave_no_error`).
 - Match: a single axis 1.5 kg heavier with twice the friction, found to 1 %, the torque error on the other run down to less than a twentieth
-  (`the_measured_runs_bring_the_model_to_the_machine`). Tried by hand on a delta (upper arm 0.90 to 1.17 kg: 1.1698 found) and a SCARA (3.9 kg: 3.8997).
+  (`the_measured_runs_bring_the_model_to_the_machine`). A constant pull of 30 % of the peak torque is found to 1 %, alone and beside 5 % more friction, which is found to a tenth of the change
+  (`a_constant_pull_is_found_and_hides_no_friction_error`). Tried by hand on a delta (upper arm 0.90 to 1.17 kg: 1.1698 found) and a SCARA (3.9 kg: 3.8997).
 - STEP: volume and inertia of thirteen files within 1e-4 of OpenCascade; a link from CAD holds the torque its density, volume and lever give, to 1e-3
   (`a_link_from_cad_weighs_what_its_volume_does`).
 - **Not checked:** the standards' own texts of 2024 and the makers' breaker curves were not read, only public reprints; no performance level was compared with SISTEMA; all recordings and poses were simulated; no real machine has been matched or calibrated. Loss and warmth of a real cabinet were not

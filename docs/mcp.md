@@ -89,6 +89,7 @@ environment) and no `args` does the same.
 | `line_of_machines` | Several machines at the same belts, from sessions: parts nobody takes, picks a minute, how busy each is; `size` finds how many are needed, `full_s` simulates them in full |
 | `check_project` | A customer's project: every variant held to every requirement, and with `offer` its offer written to the output folder |
 | `safety_distance` | How far a light curtain, scanner, two-hand control or guard has to stand from the machine, from its longest stop within the bounds (ISO 13855, edition 2010 or 2024); no safety proof |
+| `tolerances` | How far the tool stands off by manufacturing and assembly tolerances, per pose and over the workspace, and which tolerance matters most |
 | `stopping_time` | Time and way of a stop, as configured and at the worst within the bounds |
 | `performance_level` | The performance level the stop function needs and reaches (ISO 13849-1:2015); no safety proof |
 | `cables_and_cabinet` | Motor cables, voltage drop, supply, breaker, short circuit, harmonics and the cabinet's warmth from the cycle's currents |
@@ -102,6 +103,7 @@ environment) and no `args` does the same.
 | `inject_fault` | Adds a fault (part, kind, severity, start, ramp) to the session's config list, as `--fault`: faults there layer, so the same fault again compounds and severity 0 does not clear one (`clear_faults` does), unlike Python's `Sim.inject_fault`, which replaces; refused in words, with nothing changed, where the machine cannot take it |
 | `clear_faults` | Takes every fault out of a session |
 | `run_with_faults` | Runs the cycle (or a path) and says what each fault did: its severity now, whether the run reached its start, and whether a drive's monitoring tripped after it (which monitor, which motor, how long after) |
+| `find_part` | Every catalogue part of one kind (coupling, brake, pinion, rack, valve, cup, ejector, bearing, chain) in place of the session's on its cycle, the passing ones first, the lightest at the top; why the machine does not take one, and what is estimated |
 | `write_report` | The sizing report as HTML or PDF, into the output folder under a file name ending in `.html` or `.pdf`; `no_check_failed` (until 14 December 2026 `every_check_passed`, which it never said: a check not judged is no failure) |
 | `export_cad` | The machine's bodies as STEP or GLB, into the output folder |
 | `linear_model` | The mechanics as a linear model for MATLAB (.m) or Python (.py), into the output folder |

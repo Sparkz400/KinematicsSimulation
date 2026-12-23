@@ -1,6 +1,6 @@
 //! The commissioning tab: stopping, the safety distance, the stop function's performance level, cables and cabinet, the
-//! positioning accuracy, the measuring runs with how exact the model is, and the geometry from measured poses
-//! (`sim_components::{practice, measure, calibrate}`). The computations are jobs of
+//! positioning accuracy, the measuring runs with how exact the model is, the geometry from measured poses, and the tolerances
+//! (`sim_components::{practice, measure, calibrate, tolerances}`). The computations are jobs of
 //! `search_views`; here are their inputs, their files and what goes to disk.
 
 use crate::model::{Message, Model};
@@ -9,7 +9,7 @@ use sim_components::finding::Findings;
 use sim_components::import::{Mapping, decode, import};
 use sim_components::practice::{self, How, Study};
 use sim_components::trace::{Trace, TraceError};
-use sim_components::{accuracy, calibrate, catalog, measure};
+use sim_components::{accuracy, calibrate, catalog, measure, tolerances};
 use sim_core::{Config, ConfigError, MachineEntry};
 use std::path::Path;
 
@@ -65,7 +65,7 @@ impl Studied {
                 PracticeForm { stops: f.stops, worst: f.worst, samples: f.samples, ..PracticeForm::default() }
             }
             ViewJob::Electrics | ViewJob::Accuracy => PracticeForm { samples: f.samples, ..PracticeForm::default() },
-            ViewJob::Performance => PracticeForm::default(),
+            ViewJob::Performance | ViewJob::Tolerances => PracticeForm::default(),
             ViewJob::Calibrate => {
                 PracticeForm { poses_file: f.poses_file.clone(), known_frame: f.known_frame, ..PracticeForm::default() }
             }
@@ -123,6 +123,9 @@ pub fn study(
     }
     let cfg = catalog::resolve(entry, config).map_err(refused)?;
     match kind {
+        ViewJob::Tolerances => {
+            tolerances::study(entry, &cfg, tolerances::Settings::default()).map(|f| (f, None)).map_err(refused)
+        }
         ViewJob::Calibrate => {
             let text = text_of(&form.poses_file)?;
             let poses = calibrate::parse(entry, &cfg, &text).map_err(refused)?;
